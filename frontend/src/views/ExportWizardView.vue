@@ -39,7 +39,7 @@
     </div>
 
     <!-- ============ 第 2 步：查询配置 ============ -->
-    <div v-show="stepIndex === 1" ref="aiCondRef">
+    <div v-show="stepIndex === 1" ref="aiCondRef" data-testid="legacy-query-conditions">
       <el-empty v-if="!selectedDefs.length" :description="t('views.export.emptySelect')" />
       <el-card v-for="code in selectedDefs" :key="code" shadow="never" class="mb-3">
         <template #header>
@@ -81,7 +81,14 @@
         </el-button>
       </el-alert>
       <div class="flex items-center mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="startingExport" :disabled="jobRunning" @click="onStartExportClick">
+        <el-button
+          v-if="!isReadOnly"
+          type="primary"
+          :loading="startingExport"
+          :disabled="jobRunning"
+          data-testid="manual-export-start"
+          @click="onStartExportClick"
+        >
           {{ exportJob ? t('views.export.reExport') : t('views.export.startExport') }}
         </el-button>
         <template v-if="exportResults.length">
@@ -144,6 +151,13 @@
       </template>
     </div>
   </TaskWizard>
+  <ExportFilterLaunchDialog
+    v-if="filterLaunchOpen && taskId !== null"
+    :open="filterLaunchOpen"
+    :task-id="taskId"
+    @update:open="filterLaunchOpen = $event"
+    @launched="onFilterLaunched"
+  />
 </template>
 
 <script setup lang="ts">
@@ -152,9 +166,8 @@ import { useI18n } from 'vue-i18n'
  * 导出配置向导（三步：选择配置 → 查询配置 → 导出）。
  *
  * 与蓝本的关键差别（功能差异，理由见证据文档 V6）：
- * 1. 条件表单与选中集**落库**（`POST /tasks/{id}/select-defs`、`PUT /tasks/{id}/items/{code}/condition`），
- *    刷新页面/换机恢复不丢；蓝本是前端 stepData 单存。**写入点只有一个**：`persistStepData`
- *    （推进步骤 `confirm_step` / 开始导出），AI 的 `set_conditions` 只改页面草案，不写业务后台；
+ * 1. 人工启动由固定筛选弹窗一次提交全部配置的当前值，后端冻结后执行；不再从
+ *    `TaskItem.conditionJson` 恢复本次启动输入。旧 QUERY_COND 与 `startExport` 仅保留给旧链，Task 6 清理；
  * 2. 导出结果来自后端已落盘的 EXPORT 文件（`GET /tasks/{id}/files/{code}`）而不是内存行数组，
  *    与后端 ExportJobRunner/发布链路同源；
  * 3. 进度通道为 SSE（`JOB_PROGRESS`/`JOB_DONE`）+ 轮询兜底，蓝本是纯轮询。
@@ -165,6 +178,7 @@ import { ElMessage } from 'element-plus'
 import { head, isEqual, uniq } from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import ConditionForm from '@/components/wizard/ConditionForm.vue'
+import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import SpreadGrid from '@/components/SpreadGrid.vue'
 import TaskWizard from '@/components/TaskWizard.vue'
@@ -271,7 +285,7 @@ const creatingTask = ref(false)
 const stepIndex = ref(0)
 const selectedDefs = ref<string[]>([])
 /**
- * 任务详情是否已**应用**到本页（选中集 / 条件草案 / 步骤 / 状态已按服务端事实恢复并 `enterPage`）。
+ * 任务详情是否已**应用**到本页（选中集 / 步骤 / 状态已按服务端事实恢复并 `enterPage`）。
  *
  * 为什么单独成一个事实：`restore_task` / 同页绑定只同步写 `workspace.taskId`，`/tasks/{id}`
  * 还在路上时本页的勾选集仍是空的。契约层据此等（`export.taskDetailReady` 探针，见
@@ -291,6 +305,7 @@ const condErrors = reactive<Record<string, string>>({})
 
 const persisting = ref(false)
 const startingExport = ref(false)
+const filterLaunchOpen = ref(false)
 let exportStartOwner: object | null = null
 const savingFiles = ref(false)
 
@@ -709,13 +724,6 @@ function restoreExportTaskState(loaded: Task): void {
   task.value = loaded
   selectedDefs.value = (loaded.items ?? []).map((item) => item.defCode)
   const restoredConditions: Record<string, FieldQueryCondition> = {}
-  for (const item of loaded.items ?? []) {
-    const condition = parseConditionJson(item.conditionJson)
-    draftModels[item.defCode] = draftModelFromCondition(condition)
-    if (condition) {
-      restoredConditions[item.defCode] = condition
-    }
-  }
   const restoredStep = STEP_KEYS.indexOf(loaded.currentStep as (typeof STEP_KEYS)[number])
   stepIndex.value = restoredStep >= 0 ? restoredStep : 0
   workspace.enterPage({
@@ -728,34 +736,6 @@ function restoreExportTaskState(loaded: Task): void {
     selectedDefs: [...selectedDefs.value],
     queryConditions: restoredConditions
   })
-}
-
-async function recoverConditionDrafts(generation: number, forTask: number): Promise<boolean> {
-  recoveredConditionDraft = null
-  const ai = useAiStore()
-  const sessionId = ai.sessionId
-  if (sessionId.trim() === '') {
-    return true
-  }
-  try {
-    const projection = await aiApi.conditionDrafts(sessionId, forTask)
-    if (generation !== taskGeneration || taskId.value !== forTask || ai.sessionId !== sessionId
-      || projection.complete !== true || typeof projection.fingerprint !== 'string' || projection.fingerprint === '') {
-      return false
-    }
-    if (projection.items.length > 0) {
-      const prepared = prepareConditionBatch({ items: [...projection.items] })
-      if (!prepared.ok) {
-        return false
-      }
-      applyConditionBatch(prepared.items.filter((item) => !isEqual(serverConditionOf(item.defCode), item.condition)))
-    }
-    recoveredConditionDraft = projection
-    return true
-  } catch (error) {
-    logCaughtError(error, 'export-wizard:condition-draft-recovery')
-    return false
-  }
 }
 
 function isCurrentConditionBatch(items: ConditionDraftProjection['items']): boolean {
@@ -840,10 +820,6 @@ async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
     return { taskOk: false, filesOk: false }
   }
   restoreExportTaskState(loaded)
-  if (!await recoverConditionDrafts(generation, loaded.id ?? taskId.value ?? 0)) {
-    return { taskOk: false, filesOk: false }
-  }
-  // 详情与未提交条件草案均已按权威事实应用；恢复证据不足时保持未就绪并禁止默认空条件提交。
   taskDetailReady.value = true
   await resumeJobs()
   if (generation !== taskGeneration) {
@@ -1020,6 +996,7 @@ async function retryLoadLists(): Promise<void> {
  * 留着它只会在组件卸载时再报一次"有未保存编辑"的假警报。
  */
 function resetTaskScopedState(): void {
+  filterLaunchOpen.value = false
   taskGeneration += 1
   // 换任务 = 详情重新起飞：在新任务 `enterPage` 之前，本页不得对外的"详情已应用"作任何背书
   taskDetailReady.value = false
@@ -1511,7 +1488,7 @@ function onConditionChange(code: string, value: ConditionDraftModel): void {
 
 // ── 第 3 步：导出作业 ──────────────────────────────────────────────────────────
 
-/** `startExport` 的结构化结局；`notified` = 失败原因已自行 toast（按钮侧不重复提示）。 */
+/** 旧 `startExport` 链的结构化结局；`notified` = 失败原因已自行 toast。 */
 interface StartExportOutcome {
   ok: boolean
   /** 固定安全中文模型回执 */
@@ -1526,7 +1503,7 @@ interface StartExportOutcome {
 }
 
 /**
- * 启动导出作业（按钮 / `export.start` 页面能力共用）。
+ * 旧 `export.start` 页面能力；人工按钮已改走固定筛选弹窗，本链由 Task 6 清理。
  *
  * **落库闸**：导出作业读的是服务端 `TaskItem.conditionJson`，所以"条件没落库"就等于按**旧条件**
  * 导出（旧条件为空 ⇒ 导出全量），而界面会用用户看到的条件去解释结果 —— W-06 的"说 A 实际给 B"。
@@ -1701,18 +1678,15 @@ async function startExport(
   }
 }
 
-/**
- * 界面「开始导出」按钮：先判脏，未保存编辑必须显式确认丢弃才继续。
- *
- * 与 AI 入口的分工：`export.start` 拿不到用户确认，脏时一律失败并给出可行动文案；
- * 用户点击侧多这一步复选框确认（不可撤销：重导出会替换服务端文件）。
- */
-async function onStartExportClick(): Promise<void> {
-  const outcome = await startExport({ confirmDiscardUnsaved: true })
-  const displayReason = outcome.displayReason
-  if (!outcome.ok && displayReason && outcome.notified !== true) {
-    ElMessage.warning(displayReason)
-  }
+/** 人工入口只打开统一弹窗；取值、校验、失败保稿与启动防重由弹窗单一 owner 承担。 */
+function onStartExportClick(): void {
+  filterLaunchOpen.value = true
+}
+
+async function onFilterLaunched(job: Job): Promise<void> {
+  filterLaunchOpen.value = false
+  jobBatch.value += 1
+  await canAttachJob(job)
 }
 
 function beginWatchJob(jobId: number, generation: number = taskGeneration): void {

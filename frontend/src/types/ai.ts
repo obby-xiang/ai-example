@@ -22,6 +22,7 @@ import type { TaskStatus } from './task'
 import type { ResultView } from './resultview'
 import type { SheetToolMeta } from '@/utils/sheet-tools'
 import type { ErrorCard } from '@/utils/error-card'
+import type { ExportFilterItemInput, ExportJobInput } from './export-filter'
 
 declare module './sse' {
   interface SseToolResultFrame {
@@ -93,6 +94,8 @@ export interface ConfirmRequest {
   approved: boolean
   /** 拒绝原因，会原样回填给模型（放行时可空） */
   reason?: string | null
+  /** start_export 批准时提交用户刚编辑的完整配置、筛选值与草案身份。 */
+  input?: ExportJobInput
 }
 
 /** 确认结果（POST /api/ai/confirm 的响应体，**裸对象**，不套 ApiResponse）。 */
@@ -718,6 +721,8 @@ export interface ToolPart extends MessagePartBase {
    * `outcomeStatus` 单表映射，当前写入点只在 tool_result。
    */
   outcome?: ToolOutcome
+  /** start_export 待决卡的可编辑草稿；确认失败回退时保留用户修改。 */
+  exportFilterDraft?: ExportFilterItemInput[]
   /** 该工具段当前是否在等人工/前端动作（确认门待放行、前端工具待执行） */
   requiresAction: boolean
   /**

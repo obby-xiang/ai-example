@@ -116,6 +116,7 @@ import {
 } from '@/types/sse'
 import { GENERATIVE_FORM_TOOL, MIRROR_VERSION, type ActiveGenerativeForm, type AiBusyRunRef, type AiHealth, type AiHistory, type AiHistoryCompactionEvent, type AiHistoryMessage, type AiLoadErrorScope, type AiLoadErrorView, type AiPreparingRun, type AiRecoveryGap, type AiRecoveryGapReason, type AiRunCurrent, type AiRunCurrentEntry, type AiSessionMirror, type AuthoritativeTerminalFacts, type ChatMessage, type ContextUsage, type GateStaleCode, type GateSubmission, type MessagePart, type MessageTruncationFields, type PendingToolCall, type SessionPurgeResponse, type SheetPreviewLevel, type SheetWritePlan, type SheetWriteResult, type ToolPart, type ToolPartPatch, type ToolRunStatus } from '@/types/ai'
 import type { FormSpec, FormValueIssue } from '@/types/form-schema'
+import type { ExportJobInput } from '@/types/export-filter'
 import { FORM_DRAFT_PREFIX, clearFormDraft, flushFormDraft, loadFormDraft, pruneFormDrafts, scheduleFormDraft } from '@/utils/form-draft'
 import { workspaceOwnerEvidence } from '@/utils/workspace-owner'
 import { parseFormSchema, checkFormValues } from '@/types/form-schema'
@@ -10116,7 +10117,7 @@ export const useAiStore = defineStore('ai', {
      * 宿主消息与工具段，不得回落到全局单槽 `pendingToolCall`。省略 id 时保留旧单槽兜底
      * （既有调用方的兼容路径）。
      */
-    async confirm(approved: boolean, reason?: string, toolCallId?: string): Promise<void> {
+    async confirm(approved: boolean, reason?: string, toolCallId?: string, input?: ExportJobInput): Promise<void> {
       if (this.businessWriteBlocked) {
         return
       }
@@ -10207,7 +10208,7 @@ export const useAiStore = defineStore('ai', {
       const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recovery?.byToolCallId.get(toolCallId), targetPart)
       try {
         await aiApi.confirm(
-          { runId, toolCallId, approved, reason: reason ?? null },
+          { runId, toolCallId, approved, reason: reason ?? null, ...(input ? { input } : {}) },
           // R7：身份头显式随请求发出（拦截器在微任务里跑，点击后立刻切身份时它读到的是新身份）。
           { headers: identityHeaders(identityAtDecision), workspaceOwnerEvidence: ownerEvidence }
         )

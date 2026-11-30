@@ -1,12 +1,21 @@
 package com.example.configmgr.job.controller;
 
+import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaResponse;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.service.JobCancellationRegistry;
 import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.task.entity.TaskItem;
+import com.example.configmgr.task.repo.TaskItemRepository;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -29,13 +39,49 @@ public class JobController {
 
     private final JobService jobService;
     private final ConfigStagingRowRepository stagingRowRepository;
+    private final ExportLaunchService exportLaunchService;
+    private final ExportFilterSchemaService exportFilterSchemaService;
+    private final ExportFilterOptionService exportFilterOptionService;
+    private final TaskItemRepository taskItemRepository;
+
+    public record CreateJobRequest(@JsonProperty("jobType") String jobType,
+                                   @JsonProperty("input") ExportJobInput input) {
+    }
 
     @PostMapping("/tasks/{taskId}/jobs")
     public ResponseEntity<ApiResponse<Job>> createJob(@PathVariable Long taskId,
-                                                       @RequestBody Map<String, String> body) {
-        Job.JobType jobType = Job.JobType.valueOf(body.get("jobType"));
+                                                      @RequestBody CreateJobRequest body) {
+        Job.JobType jobType = Job.JobType.valueOf(body.jobType());
+        if (jobType == Job.JobType.EXPORT) {
+            if (body.input() == null) {
+                throw new IllegalArgumentException("A complete export input is required");
+            }
+            if (!taskId.equals(body.input().taskId())) {
+                throw new IllegalArgumentException("Export input task does not match the request path");
+            }
+            Job launched = this.exportLaunchService.launch(body.input());
+            return ResponseEntity.status(201).body(ApiResponse.ok(launched));
+        }
         Job job = jobService.createAndStart(taskId, jobType);
         return ResponseEntity.status(201).body(ApiResponse.ok(job));
+    }
+
+    @GetMapping("/tasks/{taskId}/export-filter-schema")
+    public ApiResponse<ExportFilterSchemaResponse> exportFilterSchema(@PathVariable Long taskId) {
+        List<ExportFilterSchemaResponse.Schema> schema = new ArrayList<>();
+        List<ExportJobInput.Item> currentValues = new ArrayList<>();
+        for (TaskItem item : this.taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {
+            schema.add(new ExportFilterSchemaResponse.Schema(item.getDefCode(),
+                    this.exportFilterSchemaService.schemaFor(item.getDefCode())));
+            currentValues.add(new ExportJobInput.Item(item.getDefCode(), Map.of()));
+        }
+        String fingerprint = ToolPreflightService.exportFingerprint(taskId, currentValues);
+        return ApiResponse.ok(new ExportFilterSchemaResponse(schema, currentValues, 0L, fingerprint));
+    }
+
+    @GetMapping("/export-filter-options")
+    public ApiResponse<List<Map<String, String>>> exportFilterOptions(@RequestParam String provider) {
+        return ApiResponse.ok(this.exportFilterOptionService.options(provider));
     }
 
     @GetMapping("/tasks/{taskId}/jobs")

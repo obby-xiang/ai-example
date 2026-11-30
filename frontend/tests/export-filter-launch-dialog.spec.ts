@@ -1,0 +1,436 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
+import ExportWizardView from '@/views/ExportWizardView.vue'
+import type { ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse } from '@/types/export-filter'
+import { ApiError } from '@/api/http'
+
+const api = vi.hoisted(() => ({
+  options: vi.fn(),
+  launch: vi.fn(),
+  schema: vi.fn()
+}))
+const routeHolder = vi.hoisted(() => ({
+  route: null as unknown as { query: { taskId: string } }
+}))
+const wizardApi = vi.hoisted(() => ({
+  getTask: vi.fn(),
+  getFiles: vi.fn(),
+  listJobs: vi.fn(),
+  getIssues: vi.fn(),
+  createJob: vi.fn(),
+  listDefinitions: vi.fn(),
+  goToStep: vi.fn()
+}))
+vi.mock('@/api/export-filter', () => ({
+  exportFilterApi: { options: api.options, launch: api.launch, schema: api.schema }
+}))
+vi.mock('@/utils/log-caught-error', () => ({ logCaughtError: vi.fn() }))
+vi.mock('@/api/tasks', () => ({ tasksApi: wizardApi }))
+vi.mock('@/api/jobs', () => ({ jobsApi: wizardApi }))
+vi.mock('@/api/definitions', () => ({ definitionsApi: wizardApi }))
+vi.mock('@/api/ai', () => ({ aiApi: { conditionDrafts: vi.fn() } }))
+vi.mock('vue-router', async (importOriginal) => {
+  const { reactive } = await import('vue')
+  if (routeHolder.route === null) {
+    routeHolder.route = reactive({ query: { taskId: '7' } })
+  }
+  return {
+    ...(await importOriginal<object>()) as object,
+    useRoute: () => routeHolder.route,
+    useRouter: () => ({ replace: vi.fn(), push: vi.fn() })
+  }
+})
+vi.mock('element-plus', () => ({
+  ElMessage: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }
+}))
+vi.mock('@/components/SpreadGrid.vue', async () => {
+  const { defineComponent } = await import('vue')
+  return { default: defineComponent({ name: 'SpreadGrid', template: '<div />' }) }
+})
+vi.mock('@/components/JobProgress.vue', async () => {
+  const { defineComponent } = await import('vue')
+  return { default: defineComponent({ name: 'JobProgress', template: '<div data-testid="job-progress" />' }) }
+})
+vi.mock('@/components/TaskWizard.vue', async () => {
+  const { defineComponent } = await import('vue')
+  return { default: defineComponent({ name: 'TaskWizard', template: '<div><slot /></div>' }) }
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
+const schema: ExportFilterSchema[] = [{
+  defCode: 'CURRENCY',
+  fields: [
+    { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
+    { key: 'category', label: '分类', control: 'SINGLE_SELECT', required: false, optionProvider: 'dynamic:category' }
+  ]
+}]
+
+beforeEach(() => {
+  api.options.mockReset()
+  api.launch.mockReset()
+  api.schema.mockReset()
+  HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  })
+  HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+  })
+})
+
+describe('ExportFilterLaunchDialog', () => {
+  it('preserves inputs when option loading or launch fails', async () => {
+    const options = deferred<ExportFilterOption[]>()
+    api.options.mockReturnValue(options.promise)
+    api.launch.mockRejectedValue(new ApiError('Request failed', 500, 'SERVER', null))
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        open: true,
+        taskId: 7,
+        schema,
+        currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+        revision: 3,
+        fingerprint: 'fp-pending'
+      }
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="options-loading-CURRENCY-category"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('USD')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(api.launch).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('dialog').attributes('open')).toBeDefined()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('USD')
+    expect(wrapper.find('[data-testid="options-loading-CURRENCY-category"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="export-filter-launch-error"]').exists()).toBe(true)
+  })
+
+  it('loads and submits all configurations in one launch request', async () => {
+    const loadedSchema: ExportFilterSchema[] = [
+      { defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] },
+      {
+        defCode: 'DOC_TYPE',
+        fields: [{
+          key: 'category', label: '分类', control: 'SINGLE_SELECT', required: false,
+          options: [{ value: 'INVOICE', label: '发票' }]
+        }]
+      }
+    ]
+    api.schema.mockResolvedValue({
+      schema: loadedSchema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }, { defCode: 'DOC_TYPE', conditions: {} }],
+      revision: 0,
+      fingerprint: 'fp-initial'
+    })
+    api.launch.mockResolvedValue({ id: 19, taskId: 7, jobType: 'EXPORT', status: 'PENDING' })
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: { open: true, taskId: 7 }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('USD')
+    await wrapper.get('[data-testid="filter-DOC_TYPE-category"][value="INVOICE"]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(api.schema).toHaveBeenCalledWith(7)
+    expect(api.launch).toHaveBeenCalledTimes(1)
+    expect(api.launch).toHaveBeenCalledWith(7, {
+      taskId: 7,
+      items: [
+        { defCode: 'CURRENCY', conditions: { code: 'USD' } },
+        { defCode: 'DOC_TYPE', conditions: { category: 'INVOICE' } }
+      ],
+      revision: 0,
+      fingerprint: 'fp-initial'
+    })
+    expect(wrapper.emitted('launched')).toHaveLength(1)
+    expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
+  })
+
+  it('reloads schema values and identity when taskId changes', async () => {
+    const taskB = deferred<{
+      schema: ExportFilterSchema[]
+      currentValues: Array<{ defCode: string; conditions: Record<string, string> }>
+      revision: number
+      fingerprint: string
+    }>()
+    api.schema.mockResolvedValueOnce({
+      schema: [{ defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }],
+      currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+      revision: 1,
+      fingerprint: 'fp-a'
+    }).mockReturnValueOnce(taskB.promise)
+    api.launch.mockResolvedValue({ id: 20, taskId: 8, jobType: 'EXPORT', status: 'PENDING' })
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: { open: true, taskId: 7 }
+    })
+    await flushPromises()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('USD')
+
+    await wrapper.setProps({ taskId: 8 })
+    await wrapper.vm.$nextTick()
+    expect(api.schema).toHaveBeenCalledTimes(2)
+    expect(api.schema).toHaveBeenNthCalledWith(2, 8)
+    expect(wrapper.find('[data-testid="filter-CURRENCY-code"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('USD')
+
+    taskB.resolve({
+      schema: [{ defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }],
+      currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }],
+      revision: 2,
+      fingerprint: 'fp-b'
+    })
+    await flushPromises()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('CNY')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.launch).toHaveBeenCalledWith(8, {
+      taskId: 8,
+      items: [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }],
+      revision: 2,
+      fingerprint: 'fp-b'
+    })
+  })
+
+  it('accepts only latest schema request across task changes and stale failure', async () => {
+    const firstA = deferred<ExportFilterSchemaResponse>()
+    const taskB = deferred<ExportFilterSchemaResponse>()
+    const latestA = deferred<ExportFilterSchemaResponse>()
+    api.schema.mockReturnValueOnce(firstA.promise)
+      .mockReturnValueOnce(taskB.promise)
+      .mockReturnValueOnce(latestA.promise)
+    api.launch.mockResolvedValue({ id: 21, taskId: 7, jobType: 'EXPORT', status: 'PENDING' })
+    const response = (code: string, revision: number, fingerprint: string): ExportFilterSchemaResponse => ({
+      schema: [{ defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }],
+      currentValues: [{ defCode: 'CURRENCY', conditions: { code } }],
+      revision,
+      fingerprint
+    })
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: { open: true, taskId: 7 }
+    })
+    await wrapper.vm.$nextTick()
+    await wrapper.setProps({ taskId: 8 })
+    await wrapper.vm.$nextTick()
+    await wrapper.setProps({ taskId: 7 })
+    await wrapper.vm.$nextTick()
+    expect(api.schema.mock.calls.map((call) => call[0])).toEqual([7, 8, 7])
+
+    latestA.resolve(response('CNY', 3, 'fp-a-latest')
+    )
+    await flushPromises()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('CNY')
+    taskB.resolve(response('USD', 2, 'fp-b-stale'))
+    await flushPromises()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('CNY')
+    firstA.reject(new ApiError('Request failed', 500, 'SERVER', null))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="export-filter-launch-error"]').exists()).toBe(false)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.launch).toHaveBeenCalledWith(7, {
+      taskId: 7,
+      items: [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }],
+      revision: 3,
+      fingerprint: 'fp-a-latest'
+    })
+  })
+
+  it('hydrates pending values without overwriting edits or in flight launch', async () => {
+    const confirmation = deferred<unknown>()
+    const launchHandler = vi.fn().mockReturnValue(confirmation.promise)
+    const pendingSchema: ExportFilterSchema[] = [{
+      defCode: 'CURRENCY',
+      fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }]
+    }]
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        currentValues: [],
+        revision: 0,
+        fingerprint: '',
+        launchHandler
+      }
+    })
+    await wrapper.vm.$nextTick()
+    expect(api.schema).not.toHaveBeenCalled()
+
+    await wrapper.setProps({
+      schema: pendingSchema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }],
+      revision: 5,
+      fingerprint: 'fp-5'
+    })
+    await wrapper.vm.$nextTick()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('CNY')
+
+    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('EUR')
+    await wrapper.setProps({
+      schema: [...pendingSchema],
+      currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+      revision: 5,
+      fingerprint: 'fp-5'
+    })
+    await wrapper.vm.$nextTick()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('EUR')
+
+    await wrapper.get('[data-testid="export-filter-submit"]').trigger('click')
+    expect(launchHandler).toHaveBeenCalledWith({
+      taskId: 7,
+      items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR' } }],
+      revision: 5,
+      fingerprint: 'fp-5'
+    })
+    await wrapper.setProps({
+      schema: [...pendingSchema],
+      currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+      revision: 6,
+      fingerprint: 'fp-6'
+    })
+    await wrapper.vm.$nextTick()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('EUR')
+    confirmation.resolve(undefined)
+    await flushPromises()
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('EUR')
+  })
+
+  it('allows only one job for repeated submit clicks', async () => {
+    const launched = deferred<{ id: number }>()
+    api.launch.mockReturnValue(launched.promise)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        open: true,
+        taskId: 7,
+        schema: [{ defCode: 'CURRENCY', fields: [] }],
+        currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+        revision: 0,
+        fingerprint: 'fp-initial'
+      }
+    })
+    const button = wrapper.get('[data-testid="export-filter-submit"]')
+    await button.trigger('click')
+    await button.trigger('click')
+    expect(api.launch).toHaveBeenCalledTimes(1)
+
+    launched.resolve({ id: 19 })
+    await flushPromises()
+    expect(wrapper.emitted('launched')).toHaveLength(1)
+  })
+})
+
+describe('ExportWizardView fixed filter launch', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    routeHolder.route.query.taskId = '7'
+    wizardApi.getTask.mockReset()
+    wizardApi.getFiles.mockReset()
+    wizardApi.listJobs.mockReset()
+    wizardApi.getIssues.mockReset()
+    wizardApi.createJob.mockReset()
+    wizardApi.listDefinitions.mockReset()
+    wizardApi.goToStep.mockReset()
+    wizardApi.getTask.mockResolvedValue({
+      id: 7,
+      type: 'EXPORT',
+      title: '导出任务',
+      status: 'ACTIVE',
+      currentStep: 'EXPORT',
+      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY', conditionJson: '{"fields":[{"fieldCode":"code","operator":"EQ","value":"OLD"}]}' }]
+    })
+    wizardApi.getFiles.mockResolvedValue([])
+    wizardApi.listJobs.mockResolvedValue([])
+    wizardApi.getIssues.mockResolvedValue({ content: [] })
+    wizardApi.listDefinitions.mockResolvedValue([])
+    wizardApi.goToStep.mockResolvedValue({})
+  })
+
+  it('opens the filter dialog and keeps only job outcome after launch', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ExportWizardView, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia],
+        stubs: {
+          DefSelector: true,
+          ConditionForm: true,
+          ExportFilterLaunchDialog: true,
+          'el-alert': true,
+          'el-empty': true,
+          'el-card': true,
+          'el-divider': true,
+          'el-checkbox': true,
+          'el-checkbox-group': true,
+          'el-tab-pane': true,
+          'el-tabs': true,
+          'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' }
+        }
+      }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="manual-export-start"]').trigger('click')
+    const dialog = wrapper.findComponent(ExportFilterLaunchDialog)
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.props('open')).toBe(true)
+    expect(dialog.props('currentValues')).toEqual([])
+    expect(wizardApi.createJob).not.toHaveBeenCalled()
+
+    dialog.vm.$emit('launched', { id: 19, taskId: 7, jobType: 'EXPORT', status: 'COMPLETED' })
+    dialog.vm.$emit('update:open', false)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="job-progress"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="export-filter-fields"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="legacy-query-conditions"]').attributes('style')).toContain('display: none')
+    expect(wizardApi.createJob).not.toHaveBeenCalled()
+  })
+
+  it('closes the filter dialog when the task changes', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ExportWizardView, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia],
+        stubs: {
+          DefSelector: true,
+          ConditionForm: true,
+          ExportFilterLaunchDialog: true,
+          'el-alert': true,
+          'el-empty': true,
+          'el-card': true,
+          'el-divider': true,
+          'el-checkbox': true,
+          'el-checkbox-group': true,
+          'el-tab-pane': true,
+          'el-tabs': true,
+          'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' }
+        }
+      }
+    })
+    await flushPromises()
+    await wrapper.get('[data-testid="manual-export-start"]').trigger('click')
+    expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(true)
+
+    routeHolder.route.query.taskId = '8'
+    await flushPromises()
+    expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(false)
+    expect(wizardApi.createJob).not.toHaveBeenCalled()
+  })
+})

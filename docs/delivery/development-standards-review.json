@@ -10235,6 +10235,288 @@
           "reason": "八个ExportStartFormTest方法与tamperedPendingExportDraftIsRejectedWithoutLaunch、confirmRequestPassesCompleteEditedInputToGate及改造后的exportCorrectionKeepsOriginalTextAndStartExportHitl均分别取得独立RED后GREEN；主控返修中alwaysPrefillsEditableFilterForm先实际USD后改CNY、legacyConditionIsNeverReadWhenCurrentDraftIsMissing先读取not-json失败、currentDraftReadFailureCannotBecomeAnEmptyForm先未抛读取异常，三项各自独立RED后于15:31至15:33分别1/1 GREEN。宿主层hostParksEmptyFilterFormWithoutCallingLegacyConditions与hostFilterCardUsesCurrentDraftInsteadOfLegacyUsd分别于15:56和15:57因旧canStartExport被调用而NOT_DUE取得RED，移除后于15:59分别1/1 GREEN；默认全量、草案读取异常、pending篡改拒绝及16:03完整批准链再次各1/1通过。missingActionWithKnownDefinitionsAndEmptyConditionsParksForConfirmation及既有拒绝/取消方法分别单方法回归通过，未运行类级、文件级、批量、循环或全量测试。八个生产文件经IDEA format.bat -allowDefaults输出8/8 OK，返修ToolPreflightService与ExportStartForm分别再次单文件OK；mvn -o -DskipTests compile为BUILD SUCCESS，宿主返修GREEN已实际重新编译374个生产源文件。真实Redis、真实接口、服务日志和全仓回归均NOT_RUN，未启动服务、未使用CU或子代理、未commit/push。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:fe2d0df794d288c1fb3390cc1ed09384c4e2a8230e0d5f5fe8a3590fb525a527",
+      "status": "reviewed",
+      "reason": "对当前暂存的16个纳管文件逐文件逐hunk自审，并核对四个测试文件；测试文件不进入v3指纹。固定四控件只按schema显示公共字段，默认空值表示全部数据，AI预填可编辑；动态选项以每字段requestSeq拒绝旧响应，失败保留原选项与输入并提供重试，不以空数组伪造全选。统一弹窗一次提交完整多配置items，launch owner与AI gate submission共同防重，失败保留输入且不关闭。AI pending从args承接schema/currentValues/revision/fingerprint，编辑草稿保留在ToolPart，批准经store和api把完整input交给ConfirmRequest，拒绝不带input且不写stopped。人工向导不再恢复conditionJson，旧QUERY_COND和旧startExport代码保留给Task 6；REST新增只读schema/options，EXPORT缺少input明确拒绝，合法请求只走ExportLaunchService冻结启动，其他作业类型保留原路径。已剔除IDEA产生的全文件空白改写和无关getIssues缩进hunk，最终工作区与暂存区一致。",
+      "reviewedAt": "2026-11-30T17:35:42+08:00",
+      "reviewer": "Kimi主控待复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "新增固定导出筛选字段与统一启动弹窗：精确/模糊文本、单选、多选均由schema驱动，公共字段按配置显隐，空输入默认全量；动态选项具备loading/error/retry/requestSeq，多配置共用一份可编辑草稿并一次提交。",
+          "reason": "让用户核对本次实际导出值，避免通用操作符、旧条件恢复、异步旧响应和重复点击造成错误或重复作业。",
+          "impact": "新增ExportFilterFields、ExportFilterLaunchDialog、export-filter类型与API；人工和AI共用输入形状，非法值及启动失败保留输入，成功后才进入进度/结果面。"
+        },
+        {
+          "change": "AI start_export合并卡承接pending schema/currentValues/revision/fingerprint，ToolPart保存编辑草稿，ConfirmRequest新增可选input并在批准时完整提交当前items。",
+          "reason": "批准值必须与随后Redis冻结和Runner执行值一致，不能只提交approved或丢失用户编辑。",
+          "impact": "AiPanel、types/sse、types/ai、stores/ai和api/ai形成完整确认链；确认失败恢复待决并显示错误，拒绝不启动且不标记stopped，其他确认工具保留无input兼容路径。"
+        },
+        {
+          "change": "新增GET /api/tasks/{taskId}/export-filter-schema和GET /api/export-filter-options；POST /api/tasks/{taskId}/jobs接受可选input，但EXPORT必须提供完整input且taskId一致，并统一调用ExportLaunchService.launch。",
+          "reason": "人工页面需要同一schema/options来源和Task 3冻结启动语义，禁止REST继续以无快照createAndStart启动EXPORT。",
+          "impact": "人工默认currentValues为空条件，revision=0且指纹按完整items计算；EXPORT无input或跨任务input失败关闭，非EXPORT作业请求保持旧行为。"
+        },
+        {
+          "change": "人工导出页不再从TaskItem.conditionJson或AI condition-drafts恢复本次启动输入，旧QUERY_COND和旧startExport代码暂不删除。",
+          "reason": "旧数据库条件不得污染本次固定筛选草案，同时遵守Task 6再清理旧链的边界。",
+          "impact": "页面加载只恢复选中集/步骤/状态，弹窗从REST空值开始；旧条件恢复函数移除，旧条件相关页面能力和QUERY_COND保留待后续清理。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaResponse.java",
+          "status": "checked",
+          "reason": "schema/currentValues使用不可变List副本，JSON字段显式命名，revision以字符串表示long；嵌套Schema携带defCode和固定字段，未包含conditionJson或敏感值。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "CreateJobRequest显式映射jobType/input；EXPORT校验完整input和路径taskId后仅调用统一launch，无input不再回落旧createAndStart，schema只读任务defCode与固定schema，options复用现有provider。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "confirm仍透传完整请求对象，新增注释明确start_export的input与approved同体提交，没有裁剪items或另建确认端点。"
+        },
+        {
+          "path": "frontend/src/api/export-filter.ts",
+          "status": "checked",
+          "reason": "schema/options使用只读GET并编码provider，launch通过既有POST jobs发送jobType=EXPORT及完整input，复用统一http错误处理与TaskJobCreateRequest。"
+        },
+        {
+          "path": "frontend/src/api/jobs.ts",
+          "status": "checked",
+          "reason": "旧createJob请求体改以TaskJobCreateRequest显式建模，运行时路径和jobType不变；EXPORT无input由后端拒绝，未添加第二套执行逻辑。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "仅有效start_export pending替换通用门卡为合并筛选卡，其他工具沿用原门卡；pending解析校验taskId/revision/fingerprint及数组形状，编辑草稿写回ToolPart，批准携带input、拒绝不带input并展示失败原因。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterFields.vue",
+          "status": "checked",
+          "reason": "四控件按schema渲染并保留非法当前值，必填/选项错误逐字段显示；每字段requestSeq同时守卫成功、失败和finally，provider变化触发新请求，失败不清空已有选项或输入。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "dialog与inline共用同一draft/validate/submit owner，schema加载后一次提交全部items，双击和表单重复提交只执行一次；异常保留打开状态和草稿，AI serverError与本地错误统一可见。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增全量提示、动态选项状态、重试、字段错误和启动操作英文文案，与zh-CN键集一致，未暴露技术标识或原始异常。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增全量提示、动态选项状态、重试、字段错误和启动操作中文文案，与en-US键集一致，失败文案明确保留输入。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "confirm新增第四可选参数input并仅在有值时加入请求，保留原有点击即入gateSubmissions、失败回退、取消终态吸收和旧三参调用兼容。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "ConfirmRequest.input为可选additive字段，ToolPart.exportFilterDraft保存可编辑items，现有消息parts镜像可继续携带草稿且其他工具不受影响。"
+        },
+        {
+          "path": "frontend/src/types/export-filter.ts",
+          "status": "checked",
+          "reason": "统一四控件、schema、items和ExportJobInput形状，revision兼容REST字符串与AI数字表示，conditions只允许字符串或字符串数组。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "SseExportFilterPending明确挂起args中的taskId/schema/currentValues/revision/fingerprint，不新增SSE帧类型或改变现有帧字段。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "TaskJobCreateRequest统一jobType和可选input请求形状，供旧jobs API与新export-filter API复用，TaskItem.conditionJson类型暂未删除。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "人工按钮只打开弹窗，成功挂接作业进度；移除conditionJson及condition-drafts恢复调用，旧QUERY_COND和startExport保留，完成页不显示新筛选节点。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有Vue、原生表单控件、Tailwind、Spring MVC、Jackson、Task 1 schema/options和Task 3 launch及既有ToolPreflightService指纹函数；package.json、pom.xml和锁文件未改，没有新增依赖或第二套执行框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "两个Java生产文件新增及触及方法均低于50行和圈复杂度20，控制块保留大括号，无通配或static import；响应集合不可变，record显式@JsonProperty，revision用@JsonFormat字符串，未使用Lombok equals/hashCode或直接Boolean拆箱。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "后端新增参数异常使用固定英文技术消息，前端通过userFacingErrorText和i18n显示安全业务文案，不回显原始异常、条件正文或内部ID；选项失败以可见error/retry呈现，未吞成空成功，未新增日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "中英文16个键同步，字段使用原生label/fieldset、错误role=alert和loading role=status；弹窗采用原生dialog/showModal及overscroll containment，AI保持单卡，操作区在字段外，完成页只保留进度/结果。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "API/SSE均为additive可选字段，requestSeq阻止旧响应，单一owner与既有gate submission防重；EXPORT复用冻结launch，未新增Redis键、数据库访问、线程池、SCAN或跨实例内存事实源，拒绝/取消不产生启动作业。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批只处理完整JSON对象和表单字符串，没有修改字节流、增量UTF-8、SSE分帧、代理对、字素簇或文本截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "五个fields测试、四个dialog/wizard测试和两个AI测试均分别取得独立RED后GREEN，并于最终暂存内容逐测试名再次1/1通过；后端JobControllerTest#exposesFixedFiltersAndLaunchesExportWithTheCompleteFrozenInput先缺ExportFilterSchemaResponse编译RED，服务实现后GREEN，再因EXPORT无input未拒绝取得断言RED，最终1/1通过。16个生产文件经IDEA format.bat输出OK，formatter退出阶段发生第三方MTStartupLicenseCheckActivity disposed异常；全文件空白改写已恢复并按原项目风格重放功能hunks，未把噪声纳入暂存。mvn -o -DskipTests compile为BUILD SUCCESS，npm run typecheck通过，git diff --check通过。未运行文件级/批量/循环/全量测试，未启动服务；真实浏览器、REST、Redis Cluster及多实例均NOT_RUN，未使用CU或子代理，未commit/push。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:cbfe6f34833c353b37fb4f381760d5ae5d88d166da04e4934377de4a02b5dcf0",
+      "status": "reviewed",
+      "reason": "Kimi主控与DeepSeek已对当前暂存全部16个纳管文件完成逐文件逐hunk复核：taskId切换会重置并重新加载任务快照，pending仅在revision变化时水合且同revision编辑和launchOwner在途不被覆盖；initializeSchema以单调schemaRequestSeq和taskId校验阻止旧成功/旧失败写入，inline不走人工REST。AI批准提交完整ConfirmRequest.input，REST EXPORT统一调用ExportLaunchService冻结启动。taskId切换、pending水合、schema乱序、AI预填、动态旧响应及双击一作业等指定测试均通过，typecheck、IDEA Reformat和diff检查通过。主控及DeepSeek全部复核通过，证据见<deepseek-task5-filter-dialog>/review.md和<deepseek-task5-filter-dialog>/schema-race-review.md；当前工作区与暂存区一致。",
+      "reviewedAt": "2026-11-30T18:15:01+08:00",
+      "reviewer": "Kimi主控逐hunk复核+DeepSeek独立复测 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "固定导出筛选字段与统一弹窗按schema提供精确/模糊文本、单选、多选，空输入默认全量，动态选项含loading/error/retry/requestSeq，多配置一次提交。",
+          "reason": "保证本次输入可编辑且不受旧条件、旧异步响应或重复点击影响。",
+          "impact": "新增ExportFilterFields、ExportFilterLaunchDialog及共用types/api，失败保留输入，成功后只进入进度/结果面。"
+        },
+        {
+          "change": "AI start_export pending承接schema/currentValues/revision/fingerprint，ToolPart保存编辑草稿，批准经store/api提交完整ConfirmRequest.input。",
+          "reason": "确保用户批准值与后续冻结执行值一致，而非仅提交approved。",
+          "impact": "AiPanel、types/sse、types/ai、stores/ai和api/ai形成确认链，失败保留编辑，拒绝不启动且不写stopped。"
+        },
+        {
+          "change": "新增只读export-filter-schema/options端点，POST jobs的EXPORT必须携带完整且taskId一致的input并只走ExportLaunchService.launch。",
+          "reason": "人工启动必须与AI共用Task 3冻结语义，禁止无快照createAndStart。",
+          "impact": "EXPORT无input失败关闭，其他作业类型保持原路径；人工默认currentValues为空条件。"
+        },
+        {
+          "change": "人工页面不恢复TaskItem.conditionJson或condition-drafts，任务改绑时关闭旧弹窗并由ExportFilterLaunchDialog重新加载taskId对应schema；pending仅在revision变化时水合，编辑中同revision刷新和启动在途均不覆盖。",
+          "reason": "主控复核发现schemaLoaded会跨taskId复用且pending后续水合未同步，旧任务条件、旧schema或迟到的pending都不得污染本次启动输入。",
+          "impact": "taskId watcher重置加载状态、错误和本地快照后重新初始化；schemaRequestSeq与taskId双重校验使旧成功/失败不能覆盖最新状态；pending watcher按revision同步，inline等待水合而不请求人工schema，launchOwner在途保持当前提交值。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaResponse.java",
+          "status": "checked",
+          "reason": "schema/currentValues为不可变List副本，JSON字段显式命名，revision固定字符串表示，未携带旧conditionJson。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "EXPORT校验完整input和taskId后仅走统一launch，无input不再回落createAndStart；schema/options复用Task 1只读服务，其他作业类型不变。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "confirm继续原样透传完整请求体，注释明确start_export的input与approved同体提交，没有裁剪items。"
+        },
+        {
+          "path": "frontend/src/api/export-filter.ts",
+          "status": "checked",
+          "reason": "schema/options使用只读GET并编码provider，launch复用POST jobs提交EXPORT及完整input和统一错误处理。"
+        },
+        {
+          "path": "frontend/src/api/jobs.ts",
+          "status": "checked",
+          "reason": "旧createJob以TaskJobCreateRequest显式建模，运行时URL和jobType保持不变，未增加第二套执行入口。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "有效start_export pending使用合并筛选卡，其他工具保持原门卡；解析校验元数据，编辑写回ToolPart，批准带input、拒绝不带input并显示失败。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterFields.vue",
+          "status": "checked",
+          "reason": "四控件按schema显示并保留非法值，逐字段错误清晰；requestSeq守卫成功/失败/finally，旧响应不覆盖，失败不清空选项或输入。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "dialog与inline共用draft/validate/submit owner；initializeSchema以单调schemaRequestSeq和taskId校验阻止旧成功/失败写状态，taskId watcher重新请求任务快照，pending watcher仅按revision水合且launchOwner在途不覆盖，inline不请求人工schema。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "全量、选项状态、重试、字段错误和启动英文文案与中文键集一致，不暴露技术标识或原始异常。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "全量、选项状态、重试、字段错误和启动中文文案与英文键集一致，失败明确保留输入。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "confirm新增可选input并仅在有值时加入请求，保留gateSubmissions防重、失败回退、取消吸收和旧调用兼容。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "ConfirmRequest.input为additive可选字段，ToolPart.exportFilterDraft保存当前编辑items，其他工具形状不变。"
+        },
+        {
+          "path": "frontend/src/types/export-filter.ts",
+          "status": "checked",
+          "reason": "统一控件/schema/items/input类型，revision兼容REST字符串和AI数字，conditions只允许字符串或字符串数组。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "SseExportFilterPending明确挂起args中的schema/currentValues/revision/fingerprint，未新增帧类型或改变现有帧。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "TaskJobCreateRequest统一jobType与可选input形状，供新旧API复用，conditionJson类型留待Task 6。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "人工按钮只打开弹窗，成功挂接进度，不恢复旧条件；resetTaskScopedState新增filterLaunchOpen=false，在代次递增前关闭旧任务表单，避免跨任务提交。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用Vue原生表单、Tailwind、Spring MVC、Jackson、Task 1 schema/options、Task 3 launch和既有指纹函数；manifest和锁文件未改，没有新依赖或并行执行框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "两个Java文件新增及触及方法低于50行和圈复杂度20，控制块有大括号，无通配/static import；响应集合不可变，JSON显式字段和long字符串格式完整，未生成Lombok equals/hashCode。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "后端参数异常使用固定英文，前端错误经userFacingErrorText和i18n安全呈现，选项失败可见且可重试，不回显原始异常或条件正文，未新增日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "中英文16键同步，原生label/fieldset、role=alert/status和dialog/showModal提供可访问交互，AI保持单卡，完成只显示进度/结果，任务切换不残留旧弹窗。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "API/SSE字段additive可选，选项requestSeq阻止旧选项响应，schemaRequestSeq与taskId校验阻止旧schema成功/失败覆盖，pending仅按revision水合且launchOwner在途不覆盖；launch owner与gate submission防重，REST统一冻结launch，未新增Redis、数据库或跨实例内存事实源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅处理完整JSON对象和表单字符串，没有字节流、增量UTF-8、SSE分帧、代理对、字素簇或正文截断变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "主控接受的DeepSeek补强新增accepts only latest schema request across task changes and stale failure，A→B→A后以最新A成功为起点，旧B成功把CNY覆盖成USD取得RED；加入schemaRequestSeq/taskId守卫后旧B成功不覆盖、旧A失败不显示、提交保留最新A revision/fingerprint，最终1/1 GREEN。reloads schema values and identity、hydrates pending values、allows only one job三个指定回归分别1/1通过，npm run typecheck通过，返修文件经IDEA format.bat -allowDefaults输出OK。此前14个前端用例及一个后端单方法均独立RED后GREEN，后端compile为BUILD SUCCESS。未运行文件级/批量/循环/全量测试，未启动服务；真实浏览器、REST、Redis Cluster及多实例NOT_RUN，未使用CU或子代理，未commit/push。"
+        }
+      }
     }
   ]
 }

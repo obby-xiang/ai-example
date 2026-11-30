@@ -1,0 +1,90 @@
+package com.example.configmgr.job.controller;
+
+import com.example.configmgr.ai.gate.ToolPreflightService;
+import com.example.configmgr.common.ApiResponse;
+import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.export.filter.ExportFilterControl;
+import com.example.configmgr.export.filter.ExportFilterDefinition;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaResponse;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportLaunchService;
+import com.example.configmgr.job.entity.Job;
+import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.task.entity.TaskItem;
+import com.example.configmgr.task.repo.TaskItemRepository;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class JobControllerTest {
+
+    @Test
+    void exposesFixedFiltersAndLaunchesExportWithTheCompleteFrozenInput() {
+        JobService jobService = mock(JobService.class);
+        ConfigStagingRowRepository stagingRows = mock(ConfigStagingRowRepository.class);
+        ExportLaunchService launchService = mock(ExportLaunchService.class);
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
+        TaskItemRepository taskItems = mock(TaskItemRepository.class);
+        JobController controller = new JobController(jobService, stagingRows, launchService, schemaService,
+                optionService, taskItems);
+        TaskItem selected = new TaskItem();
+        selected.setTaskId(7L);
+        selected.setDefCode("TAX_RATE");
+        selected.setConditionJson("old conditions must not be read");
+        ExportFilterDefinition field = new ExportFilterDefinition(
+                "taxType", "税种类型", ExportFilterControl.MULTI_SELECT, "static:TAX_RATE.taxType", false);
+        when(taskItems.findByTaskIdOrderBySortOrder(7L)).thenReturn(List.of(selected));
+        when(schemaService.schemaFor("TAX_RATE")).thenReturn(List.of(field));
+        when(optionService.options("static:TAX_RATE.taxType"))
+                .thenReturn(List.of(Map.of("value", "VAT", "label", "增值税")));
+
+        ApiResponse<ExportFilterSchemaResponse> schema = controller.exportFilterSchema(7L);
+        ApiResponse<List<Map<String, String>>> options = controller.exportFilterOptions("static:TAX_RATE.taxType");
+
+        List<ExportJobInput.Item> initialItems = List.of(new ExportJobInput.Item("TAX_RATE", Map.of()));
+        assertThat(schema.getData().schema()).hasSize(1);
+        assertThat(schema.getData().schema().getFirst().defCode()).isEqualTo("TAX_RATE");
+        assertThat(schema.getData().schema().getFirst().fields()).containsExactly(field);
+        assertThat(schema.getData().currentValues()).isEqualTo(initialItems);
+        assertThat(schema.getData().revision()).isZero();
+        assertThat(schema.getData().fingerprint())
+                .isEqualTo(ToolPreflightService.exportFingerprint(7L, initialItems));
+        assertThat(options.getData()).containsExactly(Map.of("value", "VAT", "label", "增值税"));
+
+        ExportJobInput input = new ExportJobInput(7L, List.of(
+                new ExportJobInput.Item("TAX_RATE", Map.of("taxType", List.of("VAT")))), 0L,
+                schema.getData().fingerprint());
+        Job launched = new Job();
+        launched.setId(19L);
+        launched.setTaskId(7L);
+        launched.setJobType(Job.JobType.EXPORT);
+        when(launchService.launch(input)).thenReturn(launched);
+
+        ResponseEntity<ApiResponse<Job>> response = controller.createJob(7L,
+                new JobController.CreateJobRequest("EXPORT", input));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getData()).isSameAs(launched);
+        verify(launchService).launch(input);
+        assertThatThrownBy(() -> controller.createJob(7L, new JobController.CreateJobRequest("EXPORT", null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("complete export input");
+        verify(jobService, never()).createAndStart(anyLong(), any());
+    }
+}

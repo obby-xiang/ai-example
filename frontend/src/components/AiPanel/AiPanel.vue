@@ -553,7 +553,7 @@
                           <!-- 确认卡保持单层：标题直接表达动作，字段表只保留必要业务参数，
                                状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。
                                待决与只读卡均保留必要后果；不可逆操作另有勾选批准门。 -->
-                          <div data-testid="hitl-gate">
+                          <div v-if="!exportFilterPending(part)" data-testid="hitl-gate">
                             <!-- 字段表在内滚动；后果说明、复选框与操作按钮在外。 -->
                             <div
                               v-if="gateRows(part).length > 0"
@@ -625,6 +625,20 @@
                               </span>
                             </div>
                           </div>
+                          <ExportFilterLaunchDialog
+                            v-else
+                            inline
+                            :open="true"
+                            :task-id="exportFilterPending(part)!.taskId"
+                            :schema="exportFilterPending(part)!.schema"
+                            :current-values="part.exportFilterDraft ?? exportFilterPending(part)!.currentValues"
+                            :revision="exportFilterPending(part)!.revision"
+                            :fingerprint="exportFilterPending(part)!.fingerprint"
+                            :server-error="part.reason"
+                            :launch-handler="(input) => decide(true, part.toolCallId, input)"
+                            @update:model-value="part.exportFilterDraft = $event"
+                            @cancel="decide(false, part.toolCallId)"
+                          />
                         </template>
 
                         <div v-else-if="part.kind2 === 'FRONTEND' && part.name === GENERATIVE_FORM_TOOL" class="min-w-0">
@@ -1266,6 +1280,7 @@ import { deriveCopyText, numericArgOf, partDiagnosticOf, isPartResultInternal, i
 import { projectDisplayText } from '@/utils/display-text'
 import { isRenderableView } from '@/utils/resultview'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
+import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import ResultViewRenderer from '@/components/AiPanel/resultview/ResultViewRenderer.vue'
 import SheetPreviewCard from '@/components/AiPanel/SheetPreviewCard.vue'
 import UploadHandoffCard from '@/components/AiPanel/UploadHandoffCard.vue'
@@ -1288,6 +1303,8 @@ import { identityFingerprint } from '@/utils/ai-identity'
 import { parseToolArgs } from '@/utils/frontend-tools'
 import type { SheetAppliedSummary } from '@/utils/sheet-tools'
 import type { FormSpec } from '@/types/form-schema'
+import type { ExportJobInput } from '@/types/export-filter'
+import type { SseExportFilterPending } from '@/types/sse'
 import type { ErrorCardVariant } from '@/utils/error-card'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { takeGraphemePrefix } from '@/utils/graphemes'
@@ -4926,13 +4943,31 @@ function keepCurrentCardExpanded(toolCallId: string): void {
   }
 }
 
-async function decide(approved: boolean, toolCallId: string): Promise<void> {
+function exportFilterPending(part: ToolPart): SseExportFilterPending | null {
+  if (part.name !== 'start_export' || !part.args) {
+    return null
+  }
+  try {
+    const value = JSON.parse(part.args) as Partial<SseExportFilterPending>
+    if (typeof value.taskId !== 'number' || !Number.isFinite(value.taskId)
+      || typeof value.revision !== 'number' || !Number.isFinite(value.revision)
+      || typeof value.fingerprint !== 'string'
+      || !Array.isArray(value.schema) || !Array.isArray(value.currentValues)) {
+      return null
+    }
+    return value as SseExportFilterPending
+  } catch {
+    return null
+  }
+}
+
+async function decide(approved: boolean, toolCallId: string, input?: ExportJobInput): Promise<void> {
   if (ai.businessWriteBlocked) {
     return
   }
   keepCurrentCardExpanded(toolCallId)
   const reason = approved ? undefined : '用户拒绝执行'
-  await ai.confirm(approved, reason, toolCallId)
+  await ai.confirm(approved, reason, toolCallId, input)
 }
 
 /** GF-B：表单提交（值已由 FormRenderer 按 schema 做过客户端复核）。 */

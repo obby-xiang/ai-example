@@ -1,4 +1,6 @@
 import { logCaughtError } from '@/utils/log-caught-error'
+import type { ExportJobInput } from './export-filter'
+import type { JobType } from './job'
 /**
  * 任务与任务条目契约。
  *
@@ -8,6 +10,11 @@ import { logCaughtError } from '@/utils/log-caught-error'
 
 /** 任务类型（Task.TaskType）。 */
 export type TaskType = 'EXPORT' | 'IMPORT'
+
+export interface TaskJobCreateRequest {
+  jobType: JobType
+  input?: ExportJobInput
+}
 
 /** 任务状态（Task.TaskStatus）。 */
 export type TaskStatus = 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | 'FAILED'

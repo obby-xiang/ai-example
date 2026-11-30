@@ -52,6 +52,7 @@ export function reattachRun(
 
 /**
  * POST /api/ai/confirm（HITL 放行/拒绝；重复 toolCallId → 409 DUPLICATE_TOOL_CALL_ID）。
+ * start_export 的 `input` 与 approved 同属一个请求体，完整透传当前编辑值，不在客户端裁成批准标志。
  *
  * <p>`config` 用于显式身份头与挂起归属证据：身份头避免切身份后误发；归属证据决定能否附带当前工作区。
  */

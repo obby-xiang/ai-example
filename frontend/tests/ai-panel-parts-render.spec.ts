@@ -6865,3 +6865,84 @@ describe('定稿：预检用户摘要', () => {
     wrapper.unmount()
   })
 })
+
+
+describe('Task 5 fixed export filter confirmation', () => {
+  const pendingArgs = JSON.stringify({
+    taskId: 7,
+    items: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+    currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+    schema: [{
+      defCode: 'CURRENCY',
+      fields: [
+        { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
+        { key: 'name', label: '名称', control: 'FUZZY_TEXT', required: false }
+      ]
+    }],
+    revision: 4,
+    fingerprint: 'fp-pending'
+  })
+
+  it('renders editable pending export filters and confirms complete edited input', async () => {
+    const wrapper = await mountPanel([
+      buildMessage([{
+        kind: 'tool', seg: 0, toolCallId: 'export-1', name: 'start_export', kind2: 'CONFIRM',
+        status: 'pending', args: pendingArgs, requiresAction: true
+      }])
+    ])
+    const store = useAiStore()
+    store.activeRunId = 'run-1'
+    store.suspended = true
+
+    expect(wrapper.find('[data-testid="export-filter-fields"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('EUR')
+    await wrapper.get('[data-testid="filter-CURRENCY-name"]').setValue('Euro')
+    await wrapper.get('[data-testid="export-filter-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    expect(api.confirm.mock.calls[0]![0]).toMatchObject({
+      runId: 'run-1',
+      toolCallId: 'export-1',
+      approved: true,
+      input: {
+        taskId: 7,
+        items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', name: 'Euro' } }],
+        revision: 4,
+        fingerprint: 'fp-pending'
+      }
+    })
+    wrapper.unmount()
+  })
+
+  it('preserves edit on failed confirmation and rejects without stopped', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { ApiError } = await import('@/api/http')
+    api.confirm.mockRejectedValueOnce(new ApiError('Request failed', 500, 'SERVER', null))
+    const wrapper = await mountPanel([
+      buildMessage([{
+        kind: 'tool', seg: 0, toolCallId: 'export-2', name: 'start_export', kind2: 'CONFIRM',
+        status: 'pending', args: pendingArgs, requiresAction: true
+      }])
+    ])
+    const store = useAiStore()
+    store.activeRunId = 'run-1'
+    store.suspended = true
+    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('EUR')
+    await wrapper.get('[data-testid="export-filter-submit"]').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('EUR')
+    expect(wrapper.find('[data-testid="export-filter-launch-error"]').exists()).toBe(true)
+    expect(store.messages[0]!.stopped).not.toBe(true)
+
+    await wrapper.get('[data-testid="export-filter-cancel"]').trigger('click')
+    await flushPromises()
+    expect(api.confirm).toHaveBeenCalledTimes(2)
+    expect(api.confirm.mock.calls[1]![0]).toMatchObject({ approved: false, toolCallId: 'export-2' })
+    expect(api.confirm.mock.calls[1]![0].input).toBeUndefined()
+    expect(store.messages[0]!.stopped).not.toBe(true)
+    consoleError.mockRestore()
+    wrapper.unmount()
+  })
+})

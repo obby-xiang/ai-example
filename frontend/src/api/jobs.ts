@@ -4,10 +4,12 @@ import { del, get, post } from './http'
 import type { PageResult } from '@/types/api'
 import type { ConfigStagingRow } from '@/types/data'
 import type { Job, JobCancelResult, JobStatus, JobType, ValidationIssue } from '@/types/job'
+import type { TaskJobCreateRequest } from '@/types/task'
 
 /** 创建并启动作业（201；执行在事务提交后异步开始）。 */
 export function createJob(taskId: number, jobType: JobType): Promise<Job> {
-  return post<Job>(`/tasks/${taskId}/jobs`, { jobType })
+  const request: TaskJobCreateRequest = { jobType }
+  return post<Job>(`/tasks/${taskId}/jobs`, request)
 }
 
 /** 任务的全部作业（createdAt DESC, id DESC）。 */

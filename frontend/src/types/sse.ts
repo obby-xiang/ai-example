@@ -16,6 +16,7 @@
  */
 
 import type { ResultView } from './resultview'
+import type { ExportFilterItemInput, ExportFilterSchema } from './export-filter'
 
 /** 挂起种类（PendingToolCall.KIND_*）。 */
 export type ToolKind = 'CONFIRM' | 'FRONTEND' | 'BACKEND'
@@ -355,6 +356,15 @@ export interface SseToolResultFrame extends SseFrameBase {
    * 只含 target / impact / conditionSummary / publishMode（内部 checks / reportHash 不下发）。
    */
   preflight?: ToolPreflightSummary | null
+}
+
+/** start_export 挂起 args 内的固定筛选 schema、当前值与草案身份。 */
+export interface SseExportFilterPending {
+  taskId: number
+  schema: ExportFilterSchema[]
+  currentValues: ExportFilterItemInput[]
+  revision: number
+  fingerprint: string
 }
 
 /** HITL 确认请求（挂起等待口径）。 */
