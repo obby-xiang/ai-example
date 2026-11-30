@@ -10702,6 +10702,24 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅URL路径与请求头字符串，不修改流式解析、Unicode或SSE。"},
         "verification-review": {"status": "checked", "reason": "单test name首次RED证明/tasks缺X-Tenant-Id，生产修复后同一命令1/1 PASS，/tasks与/tasks/42均携带7/71且/ai/tenants无身份头；npm run typecheck通过，两个生产TS文件IDEA Reformat OK，第三方MTStartupLicenseCheckActivity disposed异常已记录，git diff --cached --check通过。主控仅代码复核未重复测试；未运行类级/批量/循环/全量测试，未使用CU。726728fb真实DeepSeek报告记录REST合法启动与身份负例PASS、浏览器P0首败；本修复后的真实浏览器、刷新恢复、清空摘要和DeepSeek最终复测仍NOT_RUN，未commit/push。"}
       }
+    },
+    {
+      "fingerprint": "sha256:25ebd27ec4c070f4a5142853b1257174d199d11d99cceb62014d613f6fe00000",
+      "status": "reviewed",
+      "reason": "Kimi主控复核并沉淀268f8ec5真实DeepSeek最终验收证据。仅更新既有测试文档：三个指定AI场景由NOT_RUN改为PASS，补充人工全量/CNY、清空摘要、同页刷新、身份边界、日志分类与真实NOT_RUN/NOT_RERUN；不把未测通用矩阵、其它恢复形态、Cluster、多实例或en-US写成通过。",
+      "reviewedAt": "2026-12-01T04:03:20+08:00",
+      "reviewer": "Kimi主控 / DeepSeek独立真实复测",
+      "specChanges": [],
+      "files": [],
+      "domains": {
+        "dependency-reuse": {"status": "not-affected", "reason": "仅测试证据文档，无依赖或生产实现变化。"},
+        "java-api-style": {"status": "not-affected", "reason": "仅Markdown文档，无Java或前端生产代码变化。"},
+        "logging-exception-safety": {"status": "checked", "reason": "如实记录ERROR 0、5条lease-less write WARN及零PRECHECK_STALE/上游拒绝/transcript-degraded，不隐藏既有告警。"},
+        "toc-interaction": {"status": "checked", "reason": "文档记录真实卡片、人工弹窗和无独立筛选节点结果，同时保留最终回执未正向写全部数据的展示观察项。"},
+        "protocol-redis-concurrency": {"status": "not-affected", "reason": "仅记录同页刷新revision 3；未修改Redis/协议/并发代码，Cluster和多实例仍NOT_RUN。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅中文测试文档，无流式解析改动。"},
+        "verification-review": {"status": "checked", "reason": "证据来自DeepSeek独立报告<deepseek-268f8ec5-final>/report.md及截图/导出文件，五个run均deepseek-v4-pro；A/B/C/D/E1/E2/H PASS，F/G NOT_RERUN，其它恢复形态/Cluster/多实例/en-US NOT_RUN。主控已读完整报告，未伪称运行批量或全量测试。"}
+      }
     }
   ]
 }
