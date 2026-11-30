@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.LongConsumer;
 
 @Slf4j
 @Service
@@ -59,7 +60,9 @@ public class JobService {
      */
     private static final String IMPORT_FILE_TYPE = "UPLOAD";
 
-    /** 新增机器可读码（A5）：预检查文件指纹缺失或与当前 UPLOAD 件不一致 —— 视同"未预检查"。 */
+    /**
+     * 新增机器可读码（A5）：预检查文件指纹缺失或与当前 UPLOAD 件不一致 —— 视同"未预检查"。
+     */
     public static final String PRECHECK_STALE_CODE = ErrorCodes.PRECHECK_STALE;
 
     /**
@@ -110,7 +113,9 @@ public class JobService {
         return null;
     }
 
-    /** 任务原始记录（AI 预检要读标题/类型/状态做目标摘要；找不到即 empty）。 */
+    /**
+     * 任务原始记录（AI 预检要读标题/类型/状态做目标摘要；找不到即 empty）。
+     */
     public Optional<Task> findTask(Long taskId) {
         return taskId == null ? Optional.empty() : taskService.findByIdRaw(taskId);
     }
@@ -153,6 +158,16 @@ public class JobService {
      */
     @Transactional
     public Job createAndStart(Long taskId, Job.JobType jobType) {
+        return createAndStart(taskId, jobType, ignored -> {
+        });
+    }
+
+    @Transactional
+    public Job createAndStartExport(Long taskId, LongConsumer freezeInput) {
+        return createAndStart(taskId, Job.JobType.EXPORT, freezeInput);
+    }
+
+    private Job createAndStart(Long taskId, Job.JobType jobType, LongConsumer beforeStart) {
         // R1-13：与 TaskService.delete 共用任务行锁，锁顺序固定 task → job。
         // 删除先提交时这里拿不到任务行 → 404；建作业先提交时删除看到 PENDING → 409。
         taskService.lockForUpdate(taskId);
@@ -167,6 +182,7 @@ public class JobService {
         job.setJobType(jobType);
         job.setStatus(Job.JobStatus.PENDING);
         job = jobRepository.save(job);
+        beforeStart.accept(job.getId());
         if (jobType == Job.JobType.EXPORT) {
             // select-defs 会回落到首步；作业已真实创建后恢复权威 EXPORT 步，失败/取消也不再回首步。
             taskService.goToStep(taskId, TaskSteps.EXPORT);
@@ -395,7 +411,9 @@ public class JobService {
         return null;
     }
 
-    /** 最近一次预检查作业（AI 预检据此给出"预检指纹"的可读依据；找不到即 empty）。 */
+    /**
+     * 最近一次预检查作业（AI 预检据此给出"预检指纹"的可读依据；找不到即 empty）。
+     */
     public Optional<Job> latestPrecheck(Long taskId) {
         return jobRepository.findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(taskId, Job.JobType.PRECHECK);
     }
@@ -435,8 +453,7 @@ public class JobService {
             FileStorageService.FileDigest current;
             try {
                 current = fileStorageService.digest(file.getStoragePath());
-            }
-            catch (IOException e) {
+            } catch (IOException e) {
                 log.warn("Current upload fingerprint could not be read taskId={} defCode={}", taskId, defCode, e);
                 return stale(defCode, "the current " + IMPORT_FILE_TYPE + " file is unreadable");
             }
@@ -452,7 +469,9 @@ public class JobService {
         return null;
     }
 
-    /** 解析指纹摘要；任何形态异常（缺失/非 JSON/非对象）都回落为空对象 —— 从严分支由此触发。 */
+    /**
+     * 解析指纹摘要；任何形态异常（缺失/非 JSON/非对象）都回落为空对象 —— 从严分支由此触发。
+     */
     private JsonNode parseFingerprintSummary(String resultJson) {
         if (StringUtils.isBlank(resultJson)) {
             return MissingNode.getInstance();
@@ -461,8 +480,7 @@ public class JobService {
             JsonNode node = this.objectMapper.readTree(resultJson);
             return node != null && node.isObject() ? node
                     : MissingNode.getInstance();
-        }
-        catch (Exception e) {
+        } catch (Exception e) {
             log.warn("Precheck fingerprint summary unparseable, treated as missing", e);
             return MissingNode.getInstance();
         }

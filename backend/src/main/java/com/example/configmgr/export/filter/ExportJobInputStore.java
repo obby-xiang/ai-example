@@ -114,8 +114,7 @@ public class ExportJobInputStore {
 
     private String fingerprint(long taskId, ExportFilterDraftStore.Draft confirmed) {
         try {
-            String source = taskId + "\n" + confirmed.revision() + "\n"
-                    + this.canonicalMapper.writeValueAsString(confirmed.items());
+            String source = taskId + "\n" + this.canonicalMapper.writeValueAsString(confirmed.items());
             return "sha256:" + DigestUtils.sha256Hex(source);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to fingerprint export job input", ex);

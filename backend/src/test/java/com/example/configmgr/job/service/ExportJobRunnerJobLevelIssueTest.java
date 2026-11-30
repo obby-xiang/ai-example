@@ -76,7 +76,8 @@ class ExportJobRunnerJobLevelIssueTest {
             this.taskSseService, this.appProperties, this.objectMapper, this.cancellationRegistry,
             this.progressService, this.terminalWriter, this.issueRepository,
             mock(com.example.configmgr.data.service.ConfigDataService.class),
-            new JobHeartbeatRegistry(org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class), "memory", this.appProperties, org.mockito.Mockito.mock(com.example.configmgr.job.repo.JobRepository.class), this.cancellationRegistry));
+            new JobHeartbeatRegistry(org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class), "memory", this.appProperties, org.mockito.Mockito.mock(com.example.configmgr.job.repo.JobRepository.class), this.cancellationRegistry),
+            mock(com.example.configmgr.export.filter.ExportJobInputStore.class));
 
     @Test
     void outerFailureWritesJobLevelIssueWithSentinelDefCode() {

@@ -1,5 +1,6 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
@@ -9,6 +10,8 @@ import com.example.configmgr.data.service.QueryCondition;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
 import com.example.configmgr.job.entity.Job;
@@ -64,6 +67,7 @@ public class ExportJobRunner {
     private final ValidationIssueRepository issueRepository;
     private final ConfigDataService configDataService;
     private final JobHeartbeatRegistry heartbeatRegistry;
+    private final ExportJobInputStore inputStore;
 
     /**
      * 作业级 issue 的 {@code def_code} 哨兵值（{@code validation_issues.def_code} 为 NOT NULL，
@@ -77,11 +81,23 @@ public class ExportJobRunner {
 
     @Transactional
     public void run(Job job) {
+        try {
+            runExport(job);
+        } finally {
+            deleteInput(job);
+        }
+    }
+
+    private void runExport(Job job) {
         final Long jobId = job.getId();
         final Long taskId = job.getTaskId();
         RunSnapshot snapshot = new RunSnapshot();
         registerRollbackConvergence(job, snapshot);
         RunState state = new RunState();
+        ExportJobInput input = readInput(job, snapshot, state);
+        if (input == null) {
+            return;
+        }
         issueRepository.deleteByJobId(jobId);
         var items = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
         if (items.isEmpty()) {
@@ -97,7 +113,7 @@ public class ExportJobRunner {
         state.totalRows = JobProgressTotals.denominator(estimatedRows, 0, items.size());
         progressService.markRunning(jobId, state.totalRows);
         try {
-            processItems(job, items, estimatedRows, snapshot, state);
+            processItems(job, items, input, estimatedRows, snapshot, state);
         } catch (Exception e) {
             log.error("Export job failed", e);
             state.errorCount++;
@@ -121,6 +137,41 @@ public class ExportJobRunner {
                 doneEvent(job, status), TaskSteps.EXPORT);
     }
 
+    private ExportJobInput readInput(Job job, RunSnapshot snapshot, RunState state) {
+        try {
+            ExportJobInput input = this.inputStore.read(RequestContextUtils.getTenantId(),
+                    RequestContextUtils.getUserId(), job.getId());
+            if (input == null) {
+                throw new IllegalStateException("Frozen export job input is missing");
+            }
+            if (input.taskId() != job.getTaskId()) {
+                throw new IllegalStateException("Frozen export job input belongs to another task");
+            }
+            return input;
+        } catch (Exception e) {
+            failInputRead(job, snapshot, state, e);
+            return null;
+        }
+    }
+
+    private void deleteInput(Job job) {
+        try {
+            this.inputStore.delete(RequestContextUtils.getTenantId(), RequestContextUtils.getUserId(), job.getId());
+        } catch (Exception e) {
+            log.error("Export job input cleanup failed jobId={}", job.getId(), e);
+        }
+    }
+
+    private void failInputRead(Job job, RunSnapshot snapshot, RunState state, Exception failure) {
+        log.error("Export job input could not be read jobId={}", job.getId(), failure);
+        state.errorCount = 1;
+        snapshot.errors = 1;
+        issueRepository.deleteByJobId(job.getId());
+        saveIssue(job.getId(), JOB_LEVEL_DEF_CODE, "导出作业失败: " + issueMessage());
+        terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
+                doneEvent(job, Job.JobStatus.FAILED));
+    }
+
     private void registerRollbackConvergence(Job job, RunSnapshot snapshot) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -138,7 +189,7 @@ public class ExportJobRunner {
         }
     }
 
-    private void processItems(Job job, List<TaskItem> items, int estimatedRows,
+    private void processItems(Job job, List<TaskItem> items, ExportJobInput input, int estimatedRows,
                               RunSnapshot snapshot, RunState state) throws Exception {
         for (TaskItem item : items) {
             if (cancellationRegistry.isCancelled(job.getId())) {
@@ -155,20 +206,21 @@ public class ExportJobRunner {
                 break;
             }
             state.startedItems++;
-            processItem(job, item, itemId, items.size(), estimatedRows, state);
+            processItem(job, item, input, itemId, items.size(), estimatedRows, state);
             if (state.cancelled) {
                 break;
             }
         }
     }
 
-    private void processItem(Job job, TaskItem sourceItem, Long itemId, int itemCount,
+    private void processItem(Job job, TaskItem sourceItem, ExportJobInput input, Long itemId, int itemCount,
                              int estimatedRows, RunState state) throws Exception {
         ItemState item = new ItemState();
         String defCode = sourceItem.getDefCode();
         try {
             ConfigDefinition def = definitionService.findByCode(defCode);
-            QueryCondition cond = configDataService.parseCondition(sourceItem.getConditionJson());
+            QueryCondition cond = configDataService.parseCondition(
+                    objectMapper.writeValueAsString(frozenItem(input, defCode).conditions()));
             StoredFile storedFile = fileStorage.allocate(".xlsx");
             item.storageKey = storedFile.key();
             fileStorage.deleteAfterRollback(item.storageKey);
@@ -184,6 +236,15 @@ public class ExportJobRunner {
         }
     }
 
+    private ExportJobInput.Item frozenItem(ExportJobInput input, String defCode) {
+        for (ExportJobInput.Item item : input.items()) {
+            if (defCode.equals(item.defCode())) {
+                return item;
+            }
+        }
+        throw new IllegalStateException("Frozen export job input is missing a task item");
+    }
+
     private List<Map<String, Object>> filterAndWrite(Job job, ConfigDefinition def, String defCode,
                                                      QueryCondition cond, StoredFile storedFile, Long itemId,
                                                      int itemCount, int estimatedRows, RunState state, ItemState item)
@@ -191,6 +252,7 @@ public class ExportJobRunner {
         List<Map<String, Object>> filtered = new ArrayList<>();
         heartbeatRegistry.hold(job.getId());
         try {
+            this.inputStore.renew(RequestContextUtils.getTenantId(), RequestContextUtils.getUserId(), job.getId());
             List<ConfigDataRow> allRows = dataRowRepository.findByDefCodeOrderByRowKey(defCode);
             item.defTotal = allRows.size();
             state.discoveredRows += item.defTotal;
@@ -221,7 +283,8 @@ public class ExportJobRunner {
                                                  ItemState item, List<Map<String, Object>> filtered) throws Exception {
         for (ConfigDataRow r : allRows) {
             item.rowsSeen++;
-            Map<String, Object> data = objectMapper.readValue(r.getDataJson(), new TypeReference<>() {});
+            Map<String, Object> data = objectMapper.readValue(r.getDataJson(), new TypeReference<>() {
+            });
             if (!ConditionEvaluator.matches(data, cond)) {
                 continue;
             }
@@ -314,7 +377,9 @@ public class ExportJobRunner {
         private boolean persisted;
     }
 
-    /** 当前事务是否已标记回滚（此时提交会被整批丢弃，继续跑只是白写）。 */
+    /**
+     * 当前事务是否已标记回滚（此时提交会被整批丢弃，继续跑只是白写）。
+     */
     private static boolean isRollbackOnly() {
         return TransactionSynchronizationManager.isActualTransactionActive()
                 && TransactionAspectSupport.currentTransactionStatus().isRollbackOnly();
@@ -357,12 +422,16 @@ public class ExportJobRunner {
         issueRepository.save(issue);
     }
 
-    /** 对外只落通用失败说明；异常详情由对应日志保留。 */
+    /**
+     * 对外只落通用失败说明；异常详情由对应日志保留。
+     */
     private static String issueMessage() {
         return "导出失败，请查看服务日志或稍后重试";
     }
 
-    /** 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。 */
+    /**
+     * 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。
+     */
     private void publishProgress(Job job, ConfigDefinition def, int processed, int total) {
         int pct = total > 0 ? (processed * 100 / total) : 0;
         taskSseService.publish(job.getTaskId(), "JOB_PROGRESS", Map.of(

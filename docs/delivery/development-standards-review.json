@@ -10058,6 +10058,77 @@
           "reason": "原八个新测试分别以独立Maven -Dtest=类#方法命令取得RED后GREEN，其中draft显式续期的初版写续期断言因既有行为直接PASS而未计作RED，改为缺失renew接口后重新完成RED/GREEN。主控浅拷贝返修新增deepFreezesNestedConditionsWithoutChangingReadSemantics，先因原fields.clear后冻结快照也变为空取得断言RED，递归修复后独立GREEN，并分别复跑freezeIsIdempotentAndRejectsDifferentSnapshot与freezesCompleteInputAndRenewsWithJobHeartbeat各1/1 GREEN；未运行类级、文件级、批量、循环或全量测试。三个生产文件及返修ExportJobInput均经IDEA format.bat -allowDefaults逐文件OK，后端mvn -o -DskipTests compile为BUILD SUCCESS且显示classes up to date，返修GREEN已实际编译373个生产源文件。真实Redis、Spring容器、服务和接口均NOT_RUN，未使用CU或子代理，未commit/push。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:384fa729e90d543e58cf90b8575ef071976ab58e6256d6b2f45eadfe40f1dbb2",
+      "status": "reviewed",
+      "reason": "对当前暂存的ExportJobInputStore指纹hunk、ExportLaunchService新增全部hunk、JobService启动回调hunk、ExportJobRunner冻结输入读取/续期/清理及条件执行hunk逐段自审，并核对四个测试文件；IDEA Reformat产生的既有注释换行和catch风格hunk也逐一检查，未夹带TaskItem.conditionJson、条件PUT、QUERY_COND、V5、AI卡或前端修改。启动在任务行锁与既有互斥内生成jobId后一次冻结完整快照，再登记并启动Runner；Runner只从tenant/user/jobId对应的Redis快照构造条件，读取异常、缺失和任务不匹配均失败关闭。主控逐hunk复核及DeepSeek两轮独立复测通过，launch-runner与revision-review证据分别见<deepseek-task3-launch-runner>/review.md和<deepseek-task3-launch-runner>/revision-review.md。执行指纹仅由taskId+canonical items决定，revision仅保留为编辑元数据，不参与执行幂等或授权判断；相同执行输入跨revision幂等返回首个冻结快照，不同items继续拒绝覆盖。Ruling：Task 3仅内部完成，AiTools/JobController在Task 4/5接线；revision不进入执行指纹。九个新增测试方法均独立RED后GREEN，未运行类级、文件级、批量、循环或全量测试。",
+      "reviewedAt": "2026-11-30T14:05:07+08:00",
+      "reviewer": "Kimi主控逐hunk复核+DeepSeek独立复测 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "新增ExportLaunchService.launch(ExportJobInput)，将四控件当前值重新校验并规范化为EQ/CONTAINS/IN字段条件；空表单和空多选不生成字段条件，配置集合必须与任务items完整匹配，非法字段、选项、标量和缺失必填值在创建作业前拒绝。JobService新增导出启动回调，在jobId生成后、Runner登记前一次冻结完整多配置快照；执行fingerprint只由taskId和canonical items内容决定，revision仅保留为pending编辑元数据，不参与执行幂等或授权判断，重复请求继续受既有互斥与终态守卫约束。",
+          "reason": "统一AI和人工后续入口的启动语义，避免使用编辑前摘要、旧任务条件、部分配置写入或重复作业；主控与DeepSeek复核进一步明确伪造或过期revision不得把相同执行输入误判为不同快照。",
+          "impact": "Task 3仅内部完成统一启动服务、指纹返修和JobService必要接入；旧createAndStart签名保持不变，AiTools/JobController在Task 4/5接线，当前未修改控制器、AI工具或前端。相同taskId和规范化items跨revision幂等返回首个冻结快照，revision字段仍保留。"
+        },
+        {
+          "change": "ExportJobRunner删除对TaskItem.conditionJson的读取，改为仅从ExportJobInputStore读取并校验冻结输入；不可读、缺失或taskId不匹配直接FAILED且不产出全量文件，每个处理项续期输入TTL，Runner退出时精确删除输入并记录清理失败。",
+          "reason": "确保执行使用批准时的不可变快照，输入存储故障不得被解释为明确全部数据，同时让快照寿命与作业生命周期一致。",
+          "impact": "直接驱动Runner但未提供冻结输入的旧路径不再具有全量回退；TaskItem.conditionJson字段、旧条件PUT、QUERY_COND和V5仍按边界保留给Task 6，未新增双读。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java",
+          "status": "checked",
+          "reason": "指纹源仅保留taskId和ORDER_MAP_ENTRIES_BY_KEYS后的完整items JSON，不再拼接confirmed.revision；首次冻结仍保存revision元数据，相同执行输入的后续freeze经同一指纹读取并返回首个快照，不同items继续拒绝覆盖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java",
+          "status": "checked",
+          "reason": "launch先基于任务items和schema校验完整提交，再固定当前tenant/user并在JobService回调中一次freeze；文本空白和空多选仅表示未使用字段，required单独拒绝，单选/多选现读白名单选项，所有非法输入均在作业创建前抛出且不伪造空条件。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java",
+          "status": "checked",
+          "reason": "run的finally只负责有日志的精确快照清理，runExport保持既有进度、取消和终态流程；readInput对Redis异常、null和跨task输入失败关闭，processItem只序列化冻结conditions并沿用ConfigDataService校验，未保留TaskItem.conditionJson回退；每项renew与既有heartbeat hold/release配对。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "原createAndStart通过空LongConsumer保持原协议，createAndStartExport复用同一task行锁、终态/互斥/runner存活守卫；beforeStart位于jobRepository.save生成ID之后以及goToStep、cancellationRegistry和beginRunner之前，冻结异常在同一事务入口冒泡，不启动部分作业。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用Task 1 schema/options、Task 2 Redis快照、现有JobService互斥、ConfigDataService条件解析和Apache Commons StringUtils；pom.xml及锁文件未改，未新增存储、规则引擎或条件框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "四个生产文件新增及触及方法均不超过50行且圈复杂度低于20，控制块保留大括号，无通配import；规范化返回不可变Map/List，未修改入参或共享集合并显式处理null、标量类型和required，指纹返修仅删除revision哈希输入且保留record字段，未新增JSON实体、Lombok equals/hashCode或布尔getter。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增技术日志使用英文并只带jobId，异常对象作为最后Throwable参数；校验异常使用固定英文消息且不回显原始条件，作业issue继续采用通用用户文案。读取失败不吞成成功，清理失败独立error记录且不覆盖先前业务结果。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端启动与Runner及对应测试，没有前端、AI卡、i18n、用户交互、滚动区或渲染hunk。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "冻结回调复用任务行锁和既有跨实例互斥，Redis键继续包含tenant/user/jobId且单键操作无跨槽；执行幂等仅比较taskId与canonical items，revision不再制造伪差异，不同items仍不可覆盖；快照一次完整写入、逐项续期并在Runner退出精确删除，没有KEYS/SCAN/PERSIST或AI会话数据库访问，缺失和故障均fail-closed而非全量降级。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批处理Java对象、完整JSON字符串和既有XLSX链，没有字节流、增量UTF-8、SSE分帧、代理对、字素簇或正文截断改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "原五个ExportLaunchServiceTest方法和三个ExportJobRunnerTest方法分别独立RED后GREEN；主控与DeepSeek复核返修新增ExportJobInputStoreTest#sameTaskAndItemsRemainIdempotentAcrossRevisions，先因revision 3到99被误判为不同快照取得1 error RED，移除哈希revision后1/1 GREEN，并分别复跑freezeIsIdempotentAndRejectsDifferentSnapshot、freezesAndStartsExactlyOneJobWithCurrentValues、readsOnlyFrozenJobInput各1/1 GREEN。原三个生产文件及本次ExportJobInputStore均经IDEA format.bat -allowDefaults输出OK；本次formatter退出阶段另报第三方MTStartupLicenseCheckActivity disposed异常并已记录。mvn -o -DskipTests compile为BUILD SUCCESS且classes up to date，本次GREEN已实际重新编译374个生产源文件。未运行类级/文件级/批量/循环/全量测试，未启动服务；真实Redis、Cluster、多实例和旧入口端到端均为NOT_RUN，主控复核仍待确认。"
+        }
+      }
     }
   ]
 }

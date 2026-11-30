@@ -84,6 +84,23 @@ class ExportJobInputStoreTest {
     }
 
     @Test
+    void sameTaskAndItemsRemainIdempotentAcrossRevisions() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new ObjectMapper(), new AppProperties());
+        ExportFilterDraftStore.Draft firstDraft = new ExportFilterDraftStore.Draft(
+                List.of(item("CURRENCY", "CNY")), 3L);
+        ExportFilterDraftStore.Draft sameItemsWithAnotherRevision = new ExportFilterDraftStore.Draft(
+                List.of(item("CURRENCY", "CNY")), 99L);
+
+        ExportJobInput first = store.freeze(1L, 101L, 501L, 42L, firstDraft);
+        ExportJobInput repeated = store.freeze(1L, 101L, 501L, 42L, sameItemsWithAnotherRevision);
+
+        assertThat(repeated).isEqualTo(first);
+        assertThat(repeated.revision()).isEqualTo(3L);
+        assertThat(store.read(1L, 101L, 501L)).isEqualTo(first);
+    }
+
+    @Test
     void deletesFrozenInputAtTerminalCleanup() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
         ExportJobInputStore store = new ExportJobInputStore(fake.redis, new ObjectMapper(), new AppProperties());
