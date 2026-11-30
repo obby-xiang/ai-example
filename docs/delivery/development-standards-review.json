@@ -10129,6 +10129,112 @@
           "reason": "原五个ExportLaunchServiceTest方法和三个ExportJobRunnerTest方法分别独立RED后GREEN；主控与DeepSeek复核返修新增ExportJobInputStoreTest#sameTaskAndItemsRemainIdempotentAcrossRevisions，先因revision 3到99被误判为不同快照取得1 error RED，移除哈希revision后1/1 GREEN，并分别复跑freezeIsIdempotentAndRejectsDifferentSnapshot、freezesAndStartsExactlyOneJobWithCurrentValues、readsOnlyFrozenJobInput各1/1 GREEN。原三个生产文件及本次ExportJobInputStore均经IDEA format.bat -allowDefaults输出OK；本次formatter退出阶段另报第三方MTStartupLicenseCheckActivity disposed异常并已记录。mvn -o -DskipTests compile为BUILD SUCCESS且classes up to date，本次GREEN已实际重新编译374个生产源文件。未运行类级/文件级/批量/循环/全量测试，未启动服务；真实Redis、Cluster、多实例和旧入口端到端均为NOT_RUN，主控复核仍待确认。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:00ff9c44b03463205042c945301d2cfc676d1c8da2cb24030468647c8f8fa286",
+      "status": "reviewed",
+      "reason": "对当前暂存的八个Task 4生产文件逐文件逐hunk自审，并核对两个测试文件；DefinitionSelectionForm另有IDEA全文件缩进与注释换行，已同时检查完整空白diff和最终语义。选择卡对已知CURRENCY仍显示，明确defCodes替换默认、缺失时由Task 1默认服务补CURRENCY，导出不再自动代选。start_export在预检前写session/run草案并携带schema/currentValues/revision/fingerprint；ConfirmRequest将完整编辑输入经AiController送到ConfirmGate，gate在任何批准状态写入前核对pending、当前草案、revision、defCode序列和服务端指纹，写入并确认run/toolCall快照后由manager重读，AiTools只调用ExportLaunchService.launch。主控裁决明确禁止任何阶段从TaskItem.conditionJson预填或恢复；prepareExport只用任务items确定defCode，并读取session/run当前草案，缺失配置默认{}、无草案默认全量，草案读取异常fail-closed。宿主层复核进一步发现canStartExport会在prepareExport前读取旧字段，本次移除该唯一调用并仅保留任务类型、EXPORT执行步、非空items、continuation意图及现有作业互斥，不放宽取消状态。主控与DeepSeek最终宿主复核确认：旧conditionJson预填读取及ConditionsForm宿主门禁调用均已移除，当前session/run草案CNY仍可编辑，批准时以当前输入重新校验并冻结，pending/草案篡改在写入前拒绝；prepareExport默认全量、草案CNY预填及两个ExportStartForm宿主场景共4个宿主测试均独立通过。证据见<deepseek-task4-ai-export-card>/host-review.md。未修改前端、TaskItem、QUERY_COND、旧清理链、Task 3 Runner、依赖或任何数据库会话状态。",
+      "reviewedAt": "2026-11-30T16:13:32+08:00",
+      "reviewer": "Kimi主控逐hunk复核+DeepSeek独立复测 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "导出配置选择卡始终显示；用户明确defCodes只作为可编辑预填并替换默认，未明确时使用ExportFilterSchemaService默认CURRENCY，已知CURRENCY不再走自动select_definitions代选。",
+          "reason": "确保用户能核对并修改实际配置集合，避免宿主在已知配置时绕过人工选择；空配置集合仍由表单required和启动items检查禁止。",
+          "impact": "仅调整DefinitionSelectionForm及对应选择测试，创建确认仍只创建任务，不创建作业；旧任务和普通浏览不因历史配置自动产生新选择卡。"
+        },
+        {
+          "change": "start_export pending新增schema、currentValues、items、revision和服务端fingerprint；ConfirmRequest新增可选input并原样传递到ConfirmGate，批准时写入并确认当前编辑草案，执行只读run/toolCall确认快照。",
+          "reason": "合并筛选编辑与启动确认，使用户批准的值与Runner冻结值一致，并保留旧客户端无input时其他确认工具的兼容路径。",
+          "impact": "ToolPreflightService、ExportStartForm、ConfirmRequest、AiController、ConfirmGate和SpToolCallingManager形成完整HITL链；草案不可读、revision或defCode不一致、pending指纹被篡改均拒绝且不批准、不启动。"
+        },
+        {
+          "change": "AiTools.startExport改为接收确认后的完整ExportJobInput并只调用ExportLaunchService.launch，不再调用旧createAndStart；预检摘要不再读取任务旧条件，空conditions={}表示全量。",
+          "reason": "统一Task 3当前schema/options重校验和taskId+canonical items执行指纹，避免编辑前摘要、客户端指纹或旧条件造成错误导出。",
+          "impact": "AI启动与人工Task 3服务共用同一冻结入口；缺少确认输入、确认快照或启动服务均失败关闭，其他start_precheck/import/publish工具保持不变。"
+        },
+        {
+          "change": "主控裁决禁止任何阶段从TaskItem.conditionJson预填或恢复；prepareExport只以任务items确定defCode集合，条件仅来自本次session/run草案，缺失配置默认{}，无草案默认全量，读取异常不得降级为全量。",
+          "reason": "用户明确不存数据库且不兼容旧逻辑，CNY只能来自本次草案，数据库旧字段即使为USD或not-json也不得影响启动卡。",
+          "impact": "删除Task 4新增currentValues/addCurrentValue及ExportFilterControl依赖，保留既有schema/revision/pending/ConfirmRequest/Gate/Manager链；Task 3 Runner和其他旧清理由后续任务处理。"
+        },
+        {
+          "change": "宿主挂卡前置不再调用conditionsForm.canStartExport；isExportReady只校验EXPORT类型、执行步和非空items，continuation与作业互斥维持原判据。",
+          "reason": "主控与DeepSeek发现旧ConditionWorkflow会在prepareExport之前读取TaskItem.conditionJson并把坏JSON置malformed，使默认{}卡片无法出现；任何阶段均不得恢复旧字段。",
+          "impact": "旧conditionJson=not-json仍可挂默认空卡，旧USD只显示本次草案CNY；空选择、在途作业和取消状态没有放宽，conditionsForm字段及构造器留Task 6清理。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "选择判据hunk移除已知defCodes跳过，导出页禁止旧自动代选，defaultValue优先本轮明确候选、否则复用默认服务；页面归属、目录闭集、空目录和重复id防重仍保留，IDEA缩进和注释hunk未夹带其他逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "宿主start_export在inspect前以当前run/session调用prepareExport；删除conditionsForm.canStartExport旧读取，isExportReady仅保留EXPORT类型、执行步和非空items，continuation、在途/终态作业互斥、重复toolCall、取消状态和park失败语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "新增五参submitDecision保留四参委托；仅批准的start_export读取并核对pending和session/run草案，revision/defCode/fingerprint不符、读写失败或确认值不一致均保持PENDING，合法编辑write+confirm后才进入既有原子决策与唤醒路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "初次预检生成可编辑草案，批准执行在台账重放之后、资源锁和认领之前重读run/toolCall确认快照；不可读时settleBlocked且不启动，既有恰好一次、取消和重放边界未改，formatter仅调整相邻既有格式。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "prepareExport从任务items和固定schema构建表单与白名单选项，defCode匹配session/run当前草案条件，缺失配置默认{}，无草案默认全量且read异常原样上抛；已删除新增getConditionJson/currentValues/addCurrentValue读取及转换，草案revision由Task 2存储产生，canonical fingerprint不含revision，空items仍被HAS_ITEMS拒绝。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "生产@Tool注解startExport已接收taskId/items/revision/fingerprint并构造ExportJobInput交给统一launch，启动服务和输入缺失抛出固定英文异常，不再调用createAndStart(EXPORT)；旧startExport(Long) overload留Task 6统一删除，其他作业工具和createdJobId记录保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "有input时调用五参gate，无input时保留旧四参Mockito及客户端兼容；草案校验REJECTED映射409/PRECHECK_STALE和通用刷新文案，不返回异常消息、条件正文或内部状态。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/ConfirmRequest.java",
+          "status": "checked",
+          "reason": "新增可选input承载完整ExportJobInput并显式@JsonProperty，保留原四参和五参构造器；toString仍只含runId/toolCallId/approved，不输出筛选值、fingerprint或上下文。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用Task 1 schema/options、Task 2 DraftStore、Task 3 ExportLaunchService、Jackson、Apache Commons Codec/Collections/StringUtils和Spring可选注入；pom.xml与锁文件未改，未新增并行草案、指纹或启动框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增及触及Java方法均低于50行且圈复杂度低于20，控制块使用大括号，无通配import；集合使用不可变副本或既有不可变Item，未修改外部集合，JSON新增字段显式命名且long沿用字符串格式，ConfirmRequest.toString不泄露输入，未新增Lombok equals/hashCode或直接Boolean拆箱。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增技术日志使用英文并只含runId/toolCallId，异常对象作为最后Throwable；控制器仅返回通用业务码和刷新文案，草案读取、篡改和启动配置缺失均失败关闭，不吞成空条件、全量成功或假批准。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "后端选择卡默认项和启动合并卡schema/currentValues保证可见可编辑，CURRENCY仍显示、CNY可改、空表单全量；未修改前端源码、卡片样式、滚动区或新增技术话术，刷新提示使用通用中文业务文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "草案沿用session/run与run/toolCall归属键、TTL和单键revision/confirm语义，批准前核对pending和当前revision，确认后manager按同一run/toolCall读取；执行指纹只由taskId+canonical items决定，台账重放先于草案读取，未新增数据库、KEYS/SCAN/PERSIST、线程池或跨实例内存事实源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批只处理完整Java对象和完整JSON字符串，没有修改字节流、增量UTF-8、SSE分帧、代理对、字素簇或文本截断代码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "八个ExportStartFormTest方法与tamperedPendingExportDraftIsRejectedWithoutLaunch、confirmRequestPassesCompleteEditedInputToGate及改造后的exportCorrectionKeepsOriginalTextAndStartExportHitl均分别取得独立RED后GREEN；主控返修中alwaysPrefillsEditableFilterForm先实际USD后改CNY、legacyConditionIsNeverReadWhenCurrentDraftIsMissing先读取not-json失败、currentDraftReadFailureCannotBecomeAnEmptyForm先未抛读取异常，三项各自独立RED后于15:31至15:33分别1/1 GREEN。宿主层hostParksEmptyFilterFormWithoutCallingLegacyConditions与hostFilterCardUsesCurrentDraftInsteadOfLegacyUsd分别于15:56和15:57因旧canStartExport被调用而NOT_DUE取得RED，移除后于15:59分别1/1 GREEN；默认全量、草案读取异常、pending篡改拒绝及16:03完整批准链再次各1/1通过。missingActionWithKnownDefinitionsAndEmptyConditionsParksForConfirmation及既有拒绝/取消方法分别单方法回归通过，未运行类级、文件级、批量、循环或全量测试。八个生产文件经IDEA format.bat -allowDefaults输出8/8 OK，返修ToolPreflightService与ExportStartForm分别再次单文件OK；mvn -o -DskipTests compile为BUILD SUCCESS，宿主返修GREEN已实际重新编译374个生产源文件。真实Redis、真实接口、服务日志和全仓回归均NOT_RUN，未启动服务、未使用CU或子代理、未commit/push。"
+        }
+      }
     }
   ]
 }

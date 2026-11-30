@@ -2,7 +2,6 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.context.CompactionFuse;
 import com.example.configmgr.ai.context.ContextEstimator;
@@ -19,7 +18,6 @@ import com.example.configmgr.ai.context.TurnBudgetPlan;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
-
 import com.example.configmgr.ai.form.ConditionsForm;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.history.SyntheticMessages;
@@ -58,6 +56,7 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -311,6 +310,13 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 会传 null（生产由容器注入唯一实例）；预检只对 {@link ToolPreflightService#supports(String)} 的工具生效。
      */
     private final ToolPreflightService preflight;
+
+    private ExportFilterDraftStore exportFilterDraftStore;
+
+    @Autowired(required = false)
+    public void setExportFilterDraftStore(ExportFilterDraftStore draftStore) {
+        this.exportFilterDraftStore = draftStore;
+    }
 
     /**
      * L1 资源互斥（B23L1 批③b）：执行前的任务级/作业级锁。null = 不取锁 —— 只有单元测试的
@@ -733,10 +739,14 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     public static final String TOOL_CONTEXT_SUPPRESS_REASONING = "suppressReasoningContent";
 
-    /** 只存在于单次 create_entry correction Prompt 的进程内工具上下文。 */
+    /**
+     * 只存在于单次 create_entry correction Prompt 的进程内工具上下文。
+     */
     public static final String TOOL_CONTEXT_CREATE_ENTRY_CORRECTION = "createEntryCorrection";
 
-    /** correction 的结构化来源；缺失时按 references-unresolved 严格校验。 */
+    /**
+     * correction 的结构化来源；缺失时按 references-unresolved 严格校验。
+     */
     public static final String TOOL_CONTEXT_CREATE_ENTRY_CORRECTION_MODE = "createEntryCorrectionMode";
 
     public static final String CREATE_ENTRY_CORRECTION_MISSING_ACTION = "missing-action";
@@ -973,8 +983,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private Map<String, CreateTaskReferenceResolver.Resolution> bindPendingArguments(String runId, AiContext context,
-                                                                                    Prompt prompt,
-                                                                                    List<PendingToolCall> pendings) {
+                                                                                     Prompt prompt,
+                                                                                     List<PendingToolCall> pendings) {
         Map<String, CreateTaskReferenceResolver.Resolution> resolutions = new LinkedHashMap<>();
         for (PendingToolCall pending : pendings) {
             CreateTaskReferenceResolver.Resolution resolution = resolveCreateTaskReferences(runId, pending, prompt);
@@ -1008,8 +1018,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         if (resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED) {
             pending.setArguments(resolution.canonicalArguments());
-        }
-        else if (resolution.status() == CreateTaskReferenceResolver.Status.FAILED) {
+        } else if (resolution.status() == CreateTaskReferenceResolver.Status.FAILED) {
             blockCreateTaskReferences(runId, pending, resolution);
         }
         return resolution;
@@ -1066,9 +1075,11 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    /** MISSING_ACTION 允许宿主后续收集空条件；REFERENCES_UNRESOLVED 仍要求完整非空条件。 */
+    /**
+     * MISSING_ACTION 允许宿主后续收集空条件；REFERENCES_UNRESOLVED 仍要求完整非空条件。
+     */
     private void prepareCorrectedCreateTaskBatch(ToolBatchState state, List<PendingToolCall> pendings,
-            Map<String, CreateTaskReferenceResolver.Resolution> createTaskResolutions) {
+                                                 Map<String, CreateTaskReferenceResolver.Resolution> createTaskResolutions) {
         PendingToolCall candidate = pendings.getFirst();
         CreateTaskReferenceResolver.Resolution resolution = createTaskResolutions.get(candidate.getToolCallId());
         if (pendings.size() == 1 && isResolvedCreateTask(candidate, resolution)
@@ -1088,7 +1099,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static boolean isResolvedCreateTask(PendingToolCall pending,
-            CreateTaskReferenceResolver.Resolution resolution) {
+                                                CreateTaskReferenceResolver.Resolution resolution) {
         return TOOL_CREATE_TASK.equals(pending.getName())
                 && !com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(pending.getArguments())
                 && resolution != null && resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED;
@@ -1132,7 +1143,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private boolean isInternalCreateTaskReferenceRejection(ToolBatchState state, PendingToolCall pending,
-            CreateTaskReferenceResolver.Resolution resolution) {
+                                                           CreateTaskReferenceResolver.Resolution resolution) {
         return state.pendings.size() == 1 && !isCreateEntryCorrection(state.prompt)
                 && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(resolution.failureCode());
     }
@@ -1200,6 +1211,10 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.beacon.markPassiveActivity(state.runId);
         ToolPreflightService.PreflightReport report;
         try {
+            if (AiToolNames.START_EXPORT.equals(pending.getName())) {
+                pending.setArguments(this.preflight.prepareExport(state.snapshot.getSessionId(), state.runId,
+                        pending.getArguments()));
+            }
             report = this.preflight.inspect(pending.getName(), pending.getArguments(), state.context);
         } catch (RuntimeException ex) {
             blockPreflightUnavailable(state.runId, pending, ex);
@@ -3091,7 +3106,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             + ToolOutcome.CODE_RESOURCE_LOCKED + "）：该任务已有作业在执行，本次未执行。"
             + "请等待该作业收尾后重新发起（资源锁会随对方收尾释放）。";
 
-    /** 共享互斥状态不可确认时的失败关闭口径：不执行、不认领，恢复后可重新发起。 */
+    /**
+     * 共享互斥状态不可确认时的失败关闭口径：不执行、不认领，恢复后可重新发起。
+     */
     public static final String RESOURCE_LOCK_UNAVAILABLE_TEXT = ToolPreflightService.APPROVED_NOT_EXECUTED + "（"
             + ToolOutcome.CODE_PRECHECK_UNAVAILABLE + "）：执行前无法确认资源互斥状态，本次未执行。"
             + "请稍后重新发起该操作并重新确认。";
@@ -3214,6 +3231,10 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (ledger != null) {
             return replayLedger(runId, pending, ledger);
         }
+        String unreadableExport = applyConfirmedExportInput(runId, pending);
+        if (unreadableExport != null) {
+            return unreadableExport;
+        }
 
         // ①.5 确认门执行前复核：批准时看到的预检报告必须仍是当前那份（reportHash 一致），
         // 不一致 ⇒ 不执行并要求重新确认（旧报告不是执行授权）。
@@ -3244,6 +3265,32 @@ public class SpToolCallingManager implements ToolCallingManager {
         } finally {
             // 终态与异常路径都必须归还（只放本次创建的那一任；重入没有释放权）
             locks.close();
+        }
+    }
+
+    private String applyConfirmedExportInput(String runId, PendingToolCall pending) {
+        if (!AiToolNames.START_EXPORT.equals(pending.getName())
+                || !PendingToolCall.APPROVED.equals(pending.getStatus())) {
+            return null;
+        }
+        try {
+            if (this.exportFilterDraftStore == null) {
+                throw new IllegalStateException("Confirmed export filter store is not configured");
+            }
+            ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.readConfirmed(runId,
+                    pending.getToolCallId());
+            Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+            if (taskId == null) {
+                throw new IllegalArgumentException("Confirmed export task is missing");
+            }
+            ToolPreflightService.confirmedExportInput(taskId, confirmed);
+            pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("confirmed export filter input is unreadable; execution refused runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), ex);
+            return settleBlocked(runId, pending, ToolOutcome.CODE_PRECHECK_UNAVAILABLE,
+                    PRECHECK_REVERIFY_UNAVAILABLE_TEXT);
         }
     }
 
@@ -3617,12 +3664,10 @@ public class SpToolCallingManager implements ToolCallingManager {
             T result = awaitBounded(future, timeout, tool, cancellationRunId);
             checkBoundedCancellation(cancellationRunId);
             return result;
-        }
-        catch (RuntimeException | Error ex) {
+        } catch (RuntimeException | Error ex) {
             future.cancel(true);
             throw ex;
-        }
-        finally {
+        } finally {
             closeCancellationListener(listener, cancellationRunId);
         }
     }
@@ -3637,8 +3682,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     return call.call();
                 }
             }));
-        }
-        catch (RejectedExecutionException ex) {
+        } catch (RejectedExecutionException ex) {
             log.warn("bounded executor saturated (capacity {}); call not executed tool={} toolCallId={}",
                     this.toolTimeoutThreads, tool, callId, ex);
             throw new ToolExecutorSaturatedException(tool, this.toolTimeoutThreads);
@@ -3648,23 +3692,19 @@ public class SpToolCallingManager implements ToolCallingManager {
     private <T> T awaitBounded(Future<T> future, Duration timeout, String tool, String cancellationRunId) {
         try {
             return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        }
-        catch (TimeoutException ex) {
+        } catch (TimeoutException ex) {
             future.cancel(true);
             throw new ToolExecutionTimeoutException(timeout, tool);
-        }
-        catch (CancellationException ex) {
+        } catch (CancellationException ex) {
             checkBoundedCancellation(cancellationRunId);
             throw new StreamViolationException(StreamViolationException.CANCELLED,
                     "Bounded execution was cancelled (tool=" + tool + ")");
-        }
-        catch (InterruptedException ex) {
+        } catch (InterruptedException ex) {
             future.cancel(true);
             Thread.currentThread().interrupt();
             throw new StreamViolationException(StreamViolationException.CANCELLED,
                     "Bounded execution wait interrupted; finishing the run as cancelled (tool=" + tool + ")");
-        }
-        catch (ExecutionException ex) {
+        } catch (ExecutionException ex) {
             Throwable cause = ex.getCause() == null ? ex : ex.getCause();
             if (cause instanceof RuntimeException runtime) {
                 throw runtime;
@@ -3685,8 +3725,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         try {
             listener.close();
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             log.warn("could not close bounded cancellation listener runId={}", runId, ex);
         }
     }
@@ -4027,7 +4066,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private String modelData(PendingToolCall pending, String text) {
         return ToolResultEnvelope.of(pending.effectiveOutcome(), pending.effectiveCode(), text,
-                pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId())
+                        pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId())
                 .toModelJson(this.limiter, pending.getName());
     }
 
@@ -4671,7 +4710,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         return builder.build();
     }
 
-    /** 抑制当前工具分片的推理时，继承上一条 assistant 的推理；没有则返回空串。 */
+    /**
+     * 抑制当前工具分片的推理时，继承上一条 assistant 的推理；没有则返回空串。
+     */
     private static String reasoningBeforeToolCall(Prompt prompt) {
         List<Message> instructions = prompt.getInstructions();
         for (int index = instructions.size() - 1; index >= 0; index--) {

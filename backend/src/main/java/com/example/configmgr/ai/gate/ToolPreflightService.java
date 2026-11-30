@@ -5,7 +5,6 @@ import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.ai.slot.ConditionAssessment;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -29,9 +28,18 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterDefinition;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -225,6 +233,9 @@ public class ToolPreflightService {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    private static final ObjectMapper CANONICAL_JSON = JSON.copy()
+            .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+
     private final JobService jobService;
 
     private final TaskFileRepository taskFileRepository;
@@ -233,6 +244,27 @@ public class ToolPreflightService {
 
     @Autowired(required = false)
     private ConfigDataRowRepository dataRowRepository;
+
+    private ExportFilterSchemaService exportFilterSchemaService;
+
+    private ExportFilterOptionService exportFilterOptionService;
+
+    private ExportFilterDraftStore exportFilterDraftStore;
+
+    @Autowired(required = false)
+    public void setExportFilterSchemaService(ExportFilterSchemaService schemaService) {
+        this.exportFilterSchemaService = schemaService;
+    }
+
+    @Autowired(required = false)
+    public void setExportFilterOptionService(ExportFilterOptionService optionService) {
+        this.exportFilterOptionService = optionService;
+    }
+
+    @Autowired(required = false)
+    public void setExportFilterDraftStore(ExportFilterDraftStore draftStore) {
+        this.exportFilterDraftStore = draftStore;
+    }
 
     /**
      * 配置定义只读校验（{@code create_task(defCodes=…)} 的候选必须逐个存在才允许创建）。
@@ -271,6 +303,119 @@ public class ToolPreflightService {
 
     public static boolean supports(String toolName) {
         return isSupported(toolName);
+    }
+
+    public String prepareExport(String sessionId, String runId, String argumentsJson) {
+        if (this.exportFilterSchemaService == null || this.exportFilterDraftStore == null) {
+            throw new IllegalStateException("Export filter form is not configured");
+        }
+        Long taskId = taskIdOf(argumentsJson);
+        Task task = this.jobService.findTask(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("Export task does not exist"));
+        ExportFilterDraftStore.Draft current = this.exportFilterDraftStore.read(sessionId, runId);
+        List<ExportJobInput.Item> items = exportItems(task, current);
+        ExportFilterDraftStore.Draft draft = this.exportFilterDraftStore.write(sessionId, runId, items);
+        try {
+            ObjectNode arguments = (ObjectNode) JSON.readTree(argumentsJson);
+            arguments.set("items", JSON.valueToTree(draft.items()));
+            arguments.set("currentValues", JSON.valueToTree(draft.items()));
+            arguments.set("schema", JSON.valueToTree(exportSchema(task)));
+            arguments.put("revision", draft.revision());
+            arguments.put("fingerprint", exportFingerprint(taskId, draft.items()));
+            return JSON.writeValueAsString(arguments);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to create export filter form", ex);
+        }
+    }
+
+    public static String exportFingerprint(long taskId, List<ExportJobInput.Item> items) {
+        try {
+            return "sha256:" + DigestUtils.sha256Hex(taskId + "\n" + CANONICAL_JSON.writeValueAsString(items));
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to fingerprint export filter values", ex);
+        }
+    }
+
+    public static ExportJobInput readExportInput(String argumentsJson) {
+        try {
+            JsonNode arguments = JSON.readTree(argumentsJson);
+            List<ExportJobInput.Item> items = JSON.convertValue(arguments.path("items"),
+                    new TypeReference<List<ExportJobInput.Item>>() {
+                    });
+            return new ExportJobInput(arguments.path("taskId").asLong(), items,
+                    arguments.path("revision").asLong(), arguments.path("fingerprint").asText());
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Pending export input is invalid", ex);
+        }
+    }
+
+    public static ExportJobInput confirmedExportInput(long taskId, ExportFilterDraftStore.Draft confirmed) {
+        if (confirmed == null) {
+            throw new IllegalArgumentException("Confirmed export filter draft is missing");
+        }
+        return new ExportJobInput(taskId, confirmed.items(), confirmed.revision(),
+                exportFingerprint(taskId, confirmed.items()));
+    }
+
+    public static String confirmedExportArguments(String argumentsJson, ExportFilterDraftStore.Draft confirmed) {
+        try {
+            ObjectNode arguments = (ObjectNode) JSON.readTree(argumentsJson);
+            long taskId = arguments.path("taskId").asLong();
+            ExportJobInput input = confirmedExportInput(taskId, confirmed);
+            arguments.set("items", JSON.valueToTree(input.items()));
+            arguments.set("currentValues", JSON.valueToTree(input.items()));
+            arguments.put("revision", input.revision());
+            arguments.put("fingerprint", input.fingerprint());
+            return JSON.writeValueAsString(arguments);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to update confirmed export filter values", ex);
+        }
+    }
+
+    private List<ExportJobInput.Item> exportItems(Task task, ExportFilterDraftStore.Draft current) {
+        List<ExportJobInput.Item> items = new ArrayList<>();
+        for (TaskItem item : CollectionUtils.emptyIfNull(task.getItems())) {
+            items.add(new ExportJobInput.Item(item.getDefCode(), currentConditions(current, item.getDefCode())));
+        }
+        return items;
+    }
+
+    private static Map<String, Object> currentConditions(ExportFilterDraftStore.Draft current, String defCode) {
+        if (current != null) {
+            for (ExportJobInput.Item item : current.items()) {
+                if (defCode.equals(item.defCode())) {
+                    return item.conditions();
+                }
+            }
+        }
+        return Map.of();
+    }
+
+    private List<Map<String, Object>> exportSchema(Task task) {
+        List<Map<String, Object>> schema = new ArrayList<>();
+        for (TaskItem item : CollectionUtils.emptyIfNull(task.getItems())) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("defCode", item.getDefCode());
+            entry.put("fields", exportFields(this.exportFilterSchemaService.schemaFor(item.getDefCode())));
+            schema.add(entry);
+        }
+        return schema;
+    }
+
+    private List<Map<String, Object>> exportFields(List<ExportFilterDefinition> definitions) {
+        List<Map<String, Object>> fields = new ArrayList<>();
+        for (ExportFilterDefinition definition : definitions) {
+            Map<String, Object> field = new LinkedHashMap<>();
+            field.put("key", definition.key());
+            field.put("label", definition.label());
+            field.put("control", definition.control());
+            field.put("required", definition.required());
+            if (definition.optionProvider() != null) {
+                field.put("options", this.exportFilterOptionService.options(definition.optionProvider()));
+            }
+            fields.add(field);
+        }
+        return fields;
     }
 
     /**
@@ -339,16 +484,17 @@ public class ToolPreflightService {
         // ⑥ 目标一致（把 ToolTargetResolver 的"参数目标 vs 工作区任务"判据前移；执行前仍复核）
         checks.add(targetConsistencyCheck(taskId, task.isPresent(), context, english));
 
-        // ⑦ 导出：与 confirm_step 同一套步骤/条件预检（AI 直接 start_export 不得绕过条件收集）
         if (TOOL_EXPORT.equals(toolName)) {
             checks.add(exportStepCheck(taskId, task.orElse(null), english));
-            checks.add(exportConditionCheck(taskId, task.orElse(null), english));
+            checks.add(exportDraftConditionCheck(taskId, argumentsJson, english));
         }
 
         Task present = task.orElse(null);
         String publishMode = publishModeOf(jobType, present, context);
         Impact impact = impactOf(toolName, taskId, present, english, publishMode);
-        ConditionView conditions = conditionViewOf(present);
+        ConditionView conditions = TOOL_EXPORT.equals(toolName)
+                ? new ConditionView(english ? "Review filter values in the confirmation card" : "在确认卡中核对筛选条件",
+                "editable") : conditionViewOf(present);
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(toolName, target, checks, impact.fact(), conditions.fact(), publishMode);
         return new PreflightReport(pass, target, checks, impact.text(), conditions.text(), publishMode, reportHash);
@@ -926,50 +1072,24 @@ public class ToolPreflightService {
                         : "任务 #" + taskId + " 尚未进入导出步骤；请按导出向导依次完成前置步骤");
     }
 
-    /**
-     * 导出条件检查：每个配置项都必须已设置或明确不设（逐项核对）。
-     *
-     * <p>条件未决定/JSON 无法解析时不得按全量发起（Task 1 第 1/3 项）；明确不设（{@code "{}"}）
-     * 与任何算子的已设置条件都算"有答案"。
-     */
-    private static PreflightReport.Check exportConditionCheck(Long taskId, Task task, boolean english) {
-        if (task == null) {
-            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, false, argsOf("taskId", taskId),
-                    english ? "Task not found; filter conditions cannot be checked" : "任务不存在，无法检查筛选条件");
-        }
-        String step = StringUtils.trimToEmpty(task.getCurrentStep());
-        if (step.isEmpty()) {
-            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, false,
-                    argsOf("taskId", taskId, "step", step),
-                    english
-                            ? "Current step of task #" + taskId + " is unknown; filter conditions cannot be checked "
-                            + "item by item. Open the export wizard and confirm the current step first"
-                            : "任务 #" + taskId + " 的当前步骤未知，无法逐项核对筛选条件；请先打开导出向导并确认当前步骤");
-        }
-        boolean atExport = TaskSteps.isExportExecutionStep(step);
-        ConditionAssessment.Assessment assessment = ConditionAssessment.of(task);
-        List<String> undecided = new ArrayList<>();
-        for (String defCode : assessment.undecidedDefCodes()) {
-            // 手工已经推进到 EXPORT 的空白条件（conditionJson=null）代表用户留空 = 全量：
-            // 只在权威步骤 EXPORT 时生效；SELECT_DEFS/QUERY_COND 的 null 仍是未决定，必须收集。
-            // 坏 JSON/残缺结构（unparseable=true）在 EXPORT 也继续拒绝。
-            if (atExport && isBlankCondition(task, defCode)) {
-                continue;
+    private static PreflightReport.Check exportDraftConditionCheck(Long taskId, String argumentsJson,
+                                                                   boolean english) {
+        try {
+            JsonNode items = JSON.readTree(argumentsJson).path("items");
+            if (!items.isArray()) {
+                throw new IllegalArgumentException("Export items must be an array");
             }
-            undecided.add(defCode);
+            for (JsonNode item : items) {
+                if (!item.path("conditions").isObject()) {
+                    throw new IllegalArgumentException("Export item conditions must be an object");
+                }
+            }
+            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, true, argsOf("taskId", taskId), "");
+        } catch (Exception ex) {
+            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, false, argsOf("taskId", taskId),
+                    english ? "The editable export filter form is invalid"
+                            : "可编辑的导出筛选表单无效，请重新打开确认卡");
         }
-        Map<String, Object> args = argsOf("taskId", taskId, "step", step, "undecided", undecided);
-        if (undecided.isEmpty()) {
-            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, true, args, "");
-        }
-        String detail = english
-                ? "Filter conditions are not set for task #" + taskId + ": " + String.join(", ", undecided)
-                + (assessment.hasUnparseable() ? " (some filter conditions are invalid)" : "")
-                + "; set them first, or explicitly leave them empty to export all data"
-                : "任务 #" + taskId + " 的筛选条件尚未设置：" + String.join(", ", undecided)
-                + (assessment.hasUnparseable() ? "（部分筛选条件无效）" : "")
-                + "；请先设置筛选条件，或明确留空以导出全部数据";
-        return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, false, args, detail);
     }
 
     // ── 条件摘要 / 发布模式（AR-02：只三字段，不恢复旧预检区） ────────────────

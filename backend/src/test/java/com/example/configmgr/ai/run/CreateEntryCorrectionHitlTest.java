@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
@@ -9,6 +10,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.CreateTaskEvidenceResolver;
 import com.example.configmgr.ai.gate.CreateTaskReferenceResolver;
+import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.ToolPreflightService;
@@ -29,11 +31,20 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.ai.web.AiChatRequest;
+import com.example.configmgr.ai.web.AiController;
+import com.example.configmgr.ai.web.ConfirmRequest;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterControl;
+import com.example.configmgr.export.filter.ExportFilterDefinition;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -68,6 +79,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
@@ -78,6 +91,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -133,6 +148,12 @@ class CreateEntryCorrectionHitlTest {
 
     private final JobService jobService = mock(JobService.class);
 
+    private final ExportLaunchService exportLaunchService = mock(ExportLaunchService.class);
+
+    private final ExportFilterDraftStore exportDraftStore = mock(ExportFilterDraftStore.class);
+
+    private final ExportFilterSchemaService exportSchemaService = mock(ExportFilterSchemaService.class);
+
     private final DefinitionService definitionService = mock(DefinitionService.class);
 
     private final ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
@@ -171,6 +192,7 @@ class CreateEntryCorrectionHitlTest {
         this.toolContext.getBeanFactory().registerSingleton("definitionService", this.definitionService);
         this.toolContext.getBeanFactory().registerSingleton("taskService", this.taskService);
         this.toolContext.getBeanFactory().registerSingleton("jobService", this.jobService);
+        this.toolContext.getBeanFactory().registerSingleton("exportLaunchService", this.exportLaunchService);
         this.toolContext.getBeanFactory().registerSingleton("runStore", this.store);
         this.toolContext.registerBean(AiTools.class);
         this.toolContext.registerBean(ToolRegistry.class);
@@ -181,11 +203,16 @@ class CreateEntryCorrectionHitlTest {
         when(resumes.getIfAvailable()).thenAnswer(invocation -> this.resumeService);
         this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
                 this.beacon, List.of(), resumes, Runnable::run);
+        this.gate.setExportFilterDraftStore(this.exportDraftStore);
         this.preflight = org.mockito.Mockito.spy(new ToolPreflightService(this.jobService, mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), this.definitionService));
+        this.preflight.setExportFilterSchemaService(this.exportSchemaService);
+        this.preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
+        this.preflight.setExportFilterDraftStore(this.exportDraftStore);
         this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, toolRegistry,
                 this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of(),
                 preflight, null, null, null, this.properties);
+        this.manager.setExportFilterDraftStore(this.exportDraftStore);
         CreateTaskReferenceResolver referenceResolver = new CreateTaskReferenceResolver(() -> List.of(
                 new SlotDefinition("CURRENCY", "货币字典", List.of(
                         new SlotDefinition.SlotField("code", "货币代码", true, List.of())))), this.mapper,
@@ -1055,6 +1082,89 @@ class CreateEntryCorrectionHitlTest {
     }
 
     @Test
+    void tamperedPendingExportDraftIsRejectedWithoutLaunch() {
+        this.resumeService = null;
+        RunSnapshot snapshot = new RunSnapshot();
+        snapshot.setRunId(RUN_ID);
+        snapshot.setSessionId(SESSION_ID);
+        snapshot.setStatus(RunSnapshot.SUSPENDED);
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            this.store.save(snapshot);
+        }
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId("call-start-export");
+        pending.setName(AiToolNames.START_EXPORT);
+        pending.setKind(PendingToolCall.KIND_CONFIRM);
+        pending.setStatus(PendingToolCall.PENDING);
+        pending.setArguments("{\"taskId\":42,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}],"
+                + "\"revision\":99,\"fingerprint\":\"sha256:tampered\"}");
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            this.store.putPending(RUN_ID, pending);
+        }
+        ExportFilterDraftStore.Draft current = new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY"))), 1L);
+        when(this.exportDraftStore.read(SESSION_ID, RUN_ID)).thenReturn(current);
+        ExportJobInput submitted = new ExportJobInput(42L, current.items(), 1L, "sha256:client");
+
+        ConfirmGate.Submission submission;
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            submission = this.gate.submitDecision(RUN_ID, "call-start-export", true, "approved", submitted);
+        }
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
+        assertThat(this.store.pending(RUN_ID, "call-start-export").getStatus()).isEqualTo(PendingToolCall.PENDING);
+        org.mockito.Mockito.verify(this.exportDraftStore, org.mockito.Mockito.never())
+                .write(anyString(), anyString(), any());
+        verifyNoInteractions(this.exportLaunchService);
+    }
+
+    @Test
+    void confirmRequestPassesCompleteEditedInputToGate() throws Exception {
+        ConfirmGate controllerGate = mock(ConfirmGate.class);
+        RunStore controllerStore = mock(RunStore.class);
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId("call-start-export");
+        pending.setName(AiToolNames.START_EXPORT);
+        pending.setKind(PendingToolCall.KIND_CONFIRM);
+        pending.setStatus(PendingToolCall.PENDING);
+        pending.setArguments("{\"taskId\":42}");
+        when(controllerStore.pendingLenient(RUN_ID, "call-start-export")).thenReturn(pending);
+        when(controllerStore.instanceId()).thenReturn("test-instance");
+        ExportJobInput edited = new ExportJobInput(42L, List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "USD"))), 7L, "sha256:edited");
+        when(controllerGate.submitDecision(org.mockito.ArgumentMatchers.eq(RUN_ID),
+                org.mockito.ArgumentMatchers.eq("call-start-export"), org.mockito.ArgumentMatchers.eq(true),
+                org.mockito.ArgumentMatchers.eq("approved"), any(ExportJobInput.class)))
+                .thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, false, null,
+                        ConfirmGate.ResumeTrigger.notApplicable()));
+        AiController controller = new AiController(mock(AiAvailability.class), null, null, null, null, null, null,
+                controllerGate, controllerStore, this.registry, this.cancellations, null, null, this.mapper,
+                this.properties, null, null);
+        ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        ConfirmRequest request = new ConfirmRequest(RUN_ID, "call-start-export", true, "approved", null, edited);
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/ai/confirm")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(this.mapper.writeValueAsString(request)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+
+        ArgumentCaptor<ExportJobInput> forwarded = ArgumentCaptor.forClass(ExportJobInput.class);
+        org.mockito.Mockito.verify(controllerGate).submitDecision(org.mockito.ArgumentMatchers.eq(RUN_ID),
+                org.mockito.ArgumentMatchers.eq("call-start-export"), org.mockito.ArgumentMatchers.eq(true),
+                org.mockito.ArgumentMatchers.eq("approved"), forwarded.capture());
+        assertThat(forwarded.getValue().items()).singleElement().satisfies(item -> {
+            assertThat(item.defCode()).isEqualTo("CURRENCY");
+            assertThat(item.conditions()).containsEntry("code", "USD");
+        });
+        assertThat(forwarded.getValue().revision()).isEqualTo(7L);
+        assertThat(forwarded.getValue().fingerprint()).isEqualTo("sha256:edited");
+    }
+
+    @Test
     void exportCorrectionKeepsOriginalTextAndStartExportHitl() throws Exception {
         this.properties.getPark().setEnabled(false);
         Task ready = new Task();
@@ -1066,6 +1176,7 @@ class CreateEntryCorrectionHitlTest {
         TaskItem item = new TaskItem();
         item.setDefCode("CURRENCY");
         item.setStatus("READY");
+        item.setConditionJson("{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}");
         ready.setItems(List.of(item));
         when(this.taskService.findById(42L)).thenReturn(ready);
         when(this.taskService.findByIdRaw(42L)).thenReturn(Optional.of(ready));
@@ -1076,7 +1187,23 @@ class CreateEntryCorrectionHitlTest {
         started.setTaskId(42L);
         started.setJobType(Job.JobType.EXPORT);
         started.setStatus(Job.JobStatus.RUNNING);
-        when(this.jobService.createAndStart(42L, Job.JobType.EXPORT)).thenReturn(started);
+        when(this.exportLaunchService.launch(any(ExportJobInput.class))).thenReturn(started);
+        when(this.exportSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false),
+                new ExportFilterDefinition("name", "货币名称", ExportFilterControl.FUZZY_TEXT, null, false)));
+        AtomicLong draftRevision = new AtomicLong();
+        AtomicReference<ExportFilterDraftStore.Draft> currentDraft = new AtomicReference<>();
+        when(this.exportDraftStore.write(anyString(), anyString(), any())).thenAnswer(invocation -> {
+            ExportFilterDraftStore.Draft written = new ExportFilterDraftStore.Draft(
+                    invocation.getArgument(2, List.class), draftRevision.incrementAndGet());
+            currentDraft.set(written);
+            return written;
+        });
+        when(this.exportDraftStore.read(anyString(), anyString())).thenAnswer(invocation -> currentDraft.get());
+        when(this.exportDraftStore.confirm(anyString(), anyString(), anyString()))
+                .thenAnswer(invocation -> currentDraft.get());
+        when(this.exportDraftStore.readConfirmed(anyString(), anyString()))
+                .thenAnswer(invocation -> currentDraft.get());
         PendingToolCall created = new PendingToolCall();
         created.setToolCallId("call-create-export");
         created.setName(AiToolNames.CREATE_TASK);
@@ -1116,7 +1243,9 @@ class CreateEntryCorrectionHitlTest {
             wire.awaitType("confirm_request", 5000L);
             try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-                assertThat(this.gate.submitDecision(RUN_ID, "call-start-export", true, "approved").outcome())
+                ExportJobInput edited = new ExportJobInput(42L, List.of(new ExportJobInput.Item("CURRENCY",
+                        Map.of("code", "USD"))), 1L, "sha256:client-value-is-not-authoritative");
+                assertThat(this.gate.submitDecision(RUN_ID, "call-start-export", true, "approved", edited).outcome())
                         .isEqualTo(ConfirmGate.Outcome.ACCEPTED);
             }
             assertThat(driving.get(10, TimeUnit.SECONDS).getStatus()).isEqualTo(RunSnapshot.DONE);
@@ -1124,7 +1253,16 @@ class CreateEntryCorrectionHitlTest {
             executor.shutdownNow();
         }
 
-        org.mockito.Mockito.verify(this.jobService).createAndStart(42L, Job.JobType.EXPORT);
+        ArgumentCaptor<ExportJobInput> launched = ArgumentCaptor.forClass(ExportJobInput.class);
+        org.mockito.Mockito.verify(this.exportLaunchService).launch(launched.capture());
+        assertThat(launched.getValue().items()).singleElement().satisfies(launchedItem -> {
+            assertThat(launchedItem.defCode()).isEqualTo("CURRENCY");
+            assertThat(launchedItem.conditions()).containsEntry("code", "USD");
+        });
+        assertThat(launched.getValue().revision()).isEqualTo(2L);
+        assertThat(launched.getValue().fingerprint()).isNotEqualTo("sha256:client-value-is-not-authoritative");
+        org.mockito.Mockito.verify(this.jobService, org.mockito.Mockito.never())
+                .createAndStart(42L, Job.JobType.EXPORT);
         org.mockito.Mockito.verify(this.taskService, org.mockito.Mockito.never())
                 .createIdempotent(any(), anyString(), anyString());
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))

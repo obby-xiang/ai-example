@@ -4,7 +4,6 @@ import com.example.configmgr.common.BlankText;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.PlainTextToolResultConverter;
@@ -21,6 +20,8 @@ import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.service.ConditionOperators;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -117,6 +118,13 @@ public class AiTools {
     private final JobService jobService;
 
     private final RunStore runStore;
+
+    private ExportLaunchService exportLaunchService;
+
+    @Autowired(required = false)
+    public void setExportLaunchService(ExportLaunchService launchService) {
+        this.exportLaunchService = launchService;
+    }
 
     @Autowired
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService,
@@ -569,8 +577,9 @@ public class AiTools {
      * 而"在任务中心一句话驱动导出"这条路径的起点上下文就是 {@code page:tasks}（无 taskType）——
      * 不补这一档，模型能在同一轮里把向导驱动到「导出执行」步，却<b>拿不到启动作业的入口</b>
      * （S44d 证据 V2-a 实测：模型如实回复"披露的工具里没有可以直接触发导出的入口"）。
-     * 作业创建仍走与 REST 相同的服务层（{@link JobService}，FR-5.4 单一事实源），
-     * 该调整不影响既有的 {@code task:EXPORT/EXPORT} 披露（向导内照旧可用），见 S44d 证据【待裁决】1。
+     * 作业创建统一走 {@link ExportLaunchService}：确认门写回的完整 items、revision 和当前值指纹
+     * 在启动前重新校验并冻结，不再读取任务旧条件，也不进入 {@code createAndStart} 的旧启动入口。
+     * 该调整不影响既有的 {@code task:EXPORT/EXPORT} 披露（向导内照旧可用）。
      *
      * <p><b>S4.4e 裁决⑥：风险等级由 {@code WRITE} 升为 {@code DANGER}，纳入确认门（FR-5.3 明文）</b>——
      * 与 {@link #startPublish} 同一套 {@code gate/ConfirmGate}：执行前挂起并向前端渲染确认卡片，
@@ -587,17 +596,24 @@ public class AiTools {
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
     @ToolCategory(ToolMeta.Category.J)
     public String startExport(
-            @ToolParam(description = "任务ID") Long taskId, ToolContext toolContext) {
-        // R-137（T6 重抛面）：作业发起失败/被守卫拒绝（含 TASK_FINALIZED 409）不再吞成字符串 ——
-        // 抛出后由 SpToolCallingManager.executeOnce 捕获置 ok=false（框架既有通道），
-        // 模型看到"工具执行失败：<中文文案>"，工具卡不再出现"ok=true 但卡面写失败"的自相矛盾
-        Job job = jobService.createAndStart(taskId, Job.JobType.EXPORT);
+            @ToolParam(description = "任务ID") Long taskId,
+            @ToolParam(description = "确认卡中的完整配置及当前筛选值", required = false) List<ExportJobInput.Item> items,
+            @ToolParam(description = "确认卡草案版本", required = false) Long revision,
+            @ToolParam(description = "确认卡当前值指纹", required = false) String fingerprint,
+            ToolContext toolContext) {
+        if (this.exportLaunchService == null) {
+            throw new IllegalStateException("Export launch service is not configured");
+        }
+        if (taskId == null || items == null || revision == null || StringUtils.isBlank(fingerprint)) {
+            throw new IllegalArgumentException("Confirmed export input is incomplete");
+        }
+        Job job = this.exportLaunchService.launch(new ExportJobInput(taskId, items, revision, fingerprint));
         recordCreatedJobId(job, toolContext);
         return String.format("导出作业已启动（作业 #%d），进度由页面展示", job.getId());
     }
 
     public String startExport(Long taskId) {
-        return startExport(taskId, null);
+        return startExport(taskId, null, null, null, null);
     }
 
     private static void recordCreatedJobId(Job job, ToolContext toolContext) {
@@ -804,7 +820,9 @@ public class AiTools {
             @JsonProperty("fields") @ToolParam(description = "字段级过滤条件（多条之间 AND），省略表示不按字段过滤", required = false) List<FieldCondition> fields) {
     }
 
-    /** 单字段条件。 */
+    /**
+     * 单字段条件。
+     */
     public record FieldCondition(
             @JsonProperty("fieldCode") @ToolParam(description = "字段编码，例如 code；其他工具保持字段编码语义，不接受标签或 null；仅 create_task 还可传精确字段标签，字段未知时传 null，由宿主解析或在创建前收集") String fieldCode,
             @JsonProperty("operator") @ToolParam(description = "操作符（闭集，见 ConditionOperators）：" + ConditionOperators.JOINED_NAMES) String operator,

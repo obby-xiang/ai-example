@@ -30,6 +30,8 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -454,6 +456,13 @@ public class ConfirmGate {
             this.retryExecutor.shutdownNow();
             Thread.currentThread().interrupt();
         }
+    }
+
+    private ExportFilterDraftStore exportFilterDraftStore;
+
+    @Autowired(required = false)
+    public void setExportFilterDraftStore(ExportFilterDraftStore draftStore) {
+        this.exportFilterDraftStore = draftStore;
     }
 
     /**
@@ -1845,7 +1854,12 @@ public class ConfirmGate {
      * {@code event=approval_decided}，让"有人点过、但没生效"这类形态在日志里也有痕迹。
      */
     public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason) {
-        Submission submission = doSubmitDecision(runId, toolCallId, approved, reason);
+        return submitDecision(runId, toolCallId, approved, reason, null);
+    }
+
+    public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason,
+                                     ExportJobInput input) {
+        Submission submission = doSubmitDecision(runId, toolCallId, approved, reason, input);
         traceDecision(runId, toolCallId, approved ? "approve" : "reject", submission.pending(),
                 String.valueOf(submission.outcome()), "user");
         return submission;
@@ -1873,7 +1887,8 @@ public class ConfirmGate {
      * 此时按"本次抢到"继续 —— 语义回落到批②b 之前的"实例内互斥"口径，而不是把一次合法提交
      * 打成 NPE。这是刻意的降级分支，不是给生产路径留的后门。
      */
-    private Submission doSubmitDecision(String runId, String toolCallId, boolean approved, String reason) {
+    private Submission doSubmitDecision(String runId, String toolCallId, boolean approved, String reason,
+                                        ExportJobInput input) {
         PendingToolCall pending = pendingForWrite(runId, toolCallId);
         if (pending == null) {
             return new Submission(Outcome.NOT_FOUND, null, false, null);
@@ -1883,6 +1898,12 @@ public class ConfirmGate {
         }
         if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
+        }
+        if (approved && AiToolNames.START_EXPORT.equals(pending.getName())) {
+            Submission rejected = prepareExportConfirmation(runId, pending, input);
+            if (rejected != null) {
+                return rejected;
+            }
         }
         String decidedStatus = approved ? PendingToolCall.APPROVED : PendingToolCall.REJECTED;
         pending.setStatus(decidedStatus);
@@ -1927,6 +1948,66 @@ public class ConfirmGate {
             settleParkedToolCall(runId, pending, pending.getResultText());
         }
         return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
+    }
+
+    private Submission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {
+        try {
+            Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+            String sessionId = snapshotSessionId(runId);
+            ExportFilterDraftStore.Draft current = this.exportFilterDraftStore == null ? null
+                    : this.exportFilterDraftStore.read(sessionId, runId);
+            ExportJobInput pendingInput = ToolPreflightService.readExportInput(pending.getArguments());
+            assertExportSubmission(taskId, current, input, pendingInput);
+            ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
+            if (written == null || written.revision() != current.revision() + 1L
+                    || !sameDefinitions(current.items(), written.items())) {
+                throw new IllegalStateException("Export filter draft revision changed during confirmation");
+            }
+            ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(sessionId, runId,
+                    pending.getToolCallId());
+            assertConfirmedDraft(taskId, written, confirmed);
+            pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("export filter confirmation rejected; pending decision unchanged runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), ex);
+            return new Submission(Outcome.REJECTED, pending, false, FrontendToolGuard.Verdict.reject(
+                    "EXPORT_DRAFT_REJECTED", "导出筛选内容需要重新核对，请刷新后重试。", List.of()));
+        }
+    }
+
+    private static void assertExportSubmission(Long taskId, ExportFilterDraftStore.Draft current,
+                                               ExportJobInput input, ExportJobInput pendingInput) {
+        if (taskId == null || current == null || input == null || pendingInput.taskId() != taskId
+                || input.taskId() != taskId || input.revision() != current.revision()
+                || pendingInput.revision() != current.revision()
+                || !sameDefinitions(current.items(), input.items())
+                || !sameDefinitions(current.items(), pendingInput.items())
+                || !ToolPreflightService.exportFingerprint(taskId, current.items())
+                .equals(pendingInput.fingerprint())) {
+            throw new IllegalArgumentException("Export filter submission does not match the pending draft");
+        }
+    }
+
+    private static void assertConfirmedDraft(long taskId, ExportFilterDraftStore.Draft written,
+                                             ExportFilterDraftStore.Draft confirmed) {
+        if (confirmed == null || confirmed.revision() != written.revision()
+                || !ToolPreflightService.exportFingerprint(taskId, written.items())
+                .equals(ToolPreflightService.exportFingerprint(taskId, confirmed.items()))) {
+            throw new IllegalStateException("Confirmed export filter draft does not match the submitted values");
+        }
+    }
+
+    private static boolean sameDefinitions(List<ExportJobInput.Item> expected, List<ExportJobInput.Item> actual) {
+        if (expected == null || actual == null || expected.isEmpty() || expected.size() != actual.size()) {
+            return false;
+        }
+        for (int index = 0; index < expected.size(); index++) {
+            if (!expected.get(index).defCode().equals(actual.get(index).defCode())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -2189,8 +2270,8 @@ public class ConfirmGate {
     }
 
     private Submission submitAcceptedFrontendResult(String runId, String toolCallId, PendingToolCall pending,
-                                                     String result, String source, String outcome, String code,
-                                                     FrontendToolGuard.Verdict verdict) {
+                                                    String result, String source, String outcome, String code,
+                                                    FrontendToolGuard.Verdict verdict) {
         pending.setStatus(PendingToolCall.FRONTEND_RESULT);
         ToolOutcome declared = ToolOutcome.fromWire(outcome);
         // 表单已经通过结构化复核并被本入口受理；空对象与留空提交同样是确定结果。
@@ -2244,7 +2325,7 @@ public class ConfirmGate {
      * 第一个认领该工具名的复核器的回灌判定；没有复核器返回 null（= 该工具不受闸门约束）。
      */
     private FrontendToolGuard.Verdict inspectResult(String runId, PendingToolCall pending, String result,
-                                                     String outcome, boolean cancelled) {
+                                                    String outcome, boolean cancelled) {
         for (FrontendToolGuard guard : this.frontendGuards) {
             if (guard.isSupported(pending.getName())) {
                 return guard.inspectResult(runId, pending.getToolCallId(), pending.getArguments(), result, outcome, cancelled);

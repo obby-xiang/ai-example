@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.web;
 
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
@@ -1045,7 +1044,11 @@ public class AiController {
     private ConfirmGate.Submission submitConfirmation(ConfirmRequest request, boolean approved, String reason) {
         AiTrace.bind(request.runId(), null);
         try {
-            return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason);
+            if (request.input() == null) {
+                return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason);
+            }
+            return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason,
+                    request.input());
         } finally {
             AiTrace.clear();
         }
@@ -1062,6 +1065,10 @@ public class AiController {
         if (submission.outcome() == ConfirmGate.Outcome.DUPLICATE) {
             return json(HttpStatus.CONFLICT,
                     duplicateToolCall(request.runId(), request.toolCallId(), submission.pending().getStatus()));
+        }
+        if (submission.outcome() == ConfirmGate.Outcome.REJECTED) {
+            return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.PRECHECK_STALE,
+                    "导出筛选内容需要重新核对，请刷新后重试。"));
         }
         return null;
     }
@@ -2874,7 +2881,7 @@ public class AiController {
      * <p>生产记忆里的 {@code responseData} 是 {@code toModelJson} 的产物
      * （{@code （声明）<tool_result>{…}</tool_result>}）。只做 {@link #unwrapEnvelope} 会因"整串不是以
      * {@code {} 开头"而原样返回 ⇒ 卡面出现声明与内部信封 JSON。两步固定顺序：外壳 → 信封。</p>
-     */
+    */
     private String historyMessageText(String responseData) {
         return unwrapEnvelope(ToolResultEnvelope.unwrapModelJson(responseData));
     }

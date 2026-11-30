@@ -17,6 +17,7 @@ import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSteps;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,11 +68,11 @@ public class ExportStartForm extends HostForm {
         }
         try {
             Long taskId = context.getTaskId();
-            if (taskId == null || this.taskService == null || this.conditionsForm == null || this.preflight == null) {
+            if (taskId == null || this.taskService == null || this.preflight == null) {
                 return ParkResult.NOT_DUE;
             }
             Task task = this.taskService.findById(taskId);
-            if (!isExportReady(task) || !this.conditionsForm.canStartExport(task)) {
+            if (!isExportReady(task)) {
                 return ParkResult.NOT_DUE;
             }
             List<PendingToolCall> pendings = this.store.pendings(runId);
@@ -83,7 +84,8 @@ public class ExportStartForm extends HostForm {
                     || !this.store.ledgerFor(runId, toolCallId).isEmpty() || hasJobConflict(taskId)) {
                 return ParkResult.NOT_DUE;
             }
-            String arguments = "{\"taskId\":" + taskId + "}";
+            String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
+                    "{\"taskId\":" + taskId + "}");
             ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context);
             if (!report.pass()) {
                 log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
@@ -108,7 +110,8 @@ public class ExportStartForm extends HostForm {
     }
 
     private static boolean isExportReady(Task task) {
-        return task != null && task.getType() == Task.TaskType.EXPORT && TaskSteps.isExportExecutionStep(task.getCurrentStep());
+        return task != null && task.getType() == Task.TaskType.EXPORT && TaskSteps.isExportExecutionStep(task.getCurrentStep())
+                && CollectionUtils.isNotEmpty(task.getItems());
     }
 
     public static boolean hasContinuationIntent(List<PendingToolCall> pendings, Long taskId) {
