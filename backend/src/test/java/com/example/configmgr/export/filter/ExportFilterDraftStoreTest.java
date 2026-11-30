@@ -58,6 +58,24 @@ class ExportFilterDraftStoreTest {
     }
 
     @Test
+    void emptyItemsRemainAnArrayAcrossRevisions() throws Exception {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), new AiProperties());
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            ExportFilterDraftStore.Draft first = store.write("session-1", "run-1", List.of());
+            ExportFilterDraftStore.Draft revised = store.write("session-1", "run-1", List.of());
+
+            assertThat(first.revision()).isEqualTo(1L);
+            assertThat(revised.revision()).isEqualTo(2L);
+            assertThat(revised.items()).isEmpty();
+            assertThat(store.read("session-1", "run-1")).isEqualTo(revised);
+            String raw = fake.strings.values().iterator().next();
+            assertThat(new ObjectMapper().readTree(raw).path("items").isArray()).isTrue();
+        }
+    }
+
+    @Test
     void keepsConfirmationOwnedByRunAndToolCall() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
         AiProperties properties = new AiProperties();
@@ -247,7 +265,10 @@ final class ExportFilterRedisFake {
             List<ExportJobInput.Item> items = MAPPER.readValue(String.valueOf(args[0]), new TypeReference<>() {
             });
             ExportFilterDraftStore.Draft written = new ExportFilterDraftStore.Draft(items, revision);
-            put(key, MAPPER.writeValueAsString(written), Duration.ofMillis(Long.parseLong(String.valueOf(args[1]))));
+            String raw = items.isEmpty() && !body.contains("#items == 0")
+                    ? "{\"items\":{},\"revision\":\"" + revision + "\"}"
+                    : MAPPER.writeValueAsString(written);
+            put(key, raw, Duration.ofMillis(Long.parseLong(String.valueOf(args[1]))));
             return revision;
         }
         if (body.contains("EXPORT_JOB_FREEZE")) {

@@ -36,26 +36,24 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * <b>宿主确定性的定义选择表单</b>：新建任务到达选择步骤后，由宿主挂起一张平铺多选表单
+ * <b>宿主确定性的定义选择表单</b>：新建或既有任务到达选择步骤后，由宿主挂起一张平铺多选表单
  * （{@code purpose=SELECT_DEFINITIONS}），不再把这一交互留给模型自由决定。
  *
  * <h2>被替换掉的自由裁量</h2>
  * 同一现场下模型的输出不可控：它可能写成文字反问（"请告诉我导出哪个配置"），也可能自己拼一份
- * 带层级 / 级联的 options。用户口径是确定性的：<b>新任务 + 停在选择步骤 + 配置未知 ⇒ 宿主直接发
+ * 带层级 / 级联的 options。用户口径是确定性的：<b>任务停在选择步骤 ⇒ 宿主直接发
  * 平铺多选</b>，选项来自 {@link DefinitionCatalog}（{@code value=defCode}、{@code label=定义名称}），
  * 不需要 {@code dependsOn}、不需要模型先 {@code list_config_defs}。
  *
  * <h2>触发判据（全部成立才挂起）</h2>
  * <ol>
- * <li><b>新任务链</b>：本轮台账里有 {@code create_task} 且回执带真实任务号 —— 这是"用户主动新建"
- * 的<b>唯一</b>证据。用户只是浏览/打开既有页面（没有 create_task）时一律不弹，旧任务配置也不会
- * 成为"新任务的已知配置"（判据只看本轮台账与<b>新任务</b>自己的权威值）；</li>
+ * <li><b>当前任务</b>：权威上下文带真实 {@code taskId}；新建与既有任务使用同一判据；</li>
  * <li><b>页面归属证据</b>：{@code page}/{@code taskId}/{@code step} 的判定（见下一条）来自权威
- * 上下文；"当前页属于新任务"可由本 run 成功导航到该任务的 {@code navigate_to} 回执证明，
+ * 上下文；"当前页属于当前任务"可由本 run 成功导航到该任务的 {@code navigate_to} 回执证明，
  * 也可由回灌时持久化的 {@code pageId + selectionSynced} 当前页面事实证明（手工切任务没有导航条目）。
  * 两者都没有 ⇒ 交回模型路径，不猜页面；去重仍靠"同一任务只挂一次"的确定性
  * {@code toolCallId}（最后一条）；</li>
- * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号就是本轮新建的那个、权威步骤 {@code SELECT_DEFS}；</li>
+ * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号非空、权威步骤 {@code SELECT_DEFS}；</li>
  * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填，用户明确给出的配置替换默认项；
  * 未明确时由 {@link ExportFilterSchemaService#defaultDefCodes()} 提供默认项。已知 CURRENCY 也必须显示，
  * 不再经 {@code select_definitions} 自动代选；{@code unavailable=true} 是读取失败，不得生成新表；</li>
@@ -93,7 +91,7 @@ import java.util.Set;
  * <h2>唯一的接入点：{@code ResumeService} 的批间交棒点</h2>
  * {@code navigate_to} 是前端工具 —— 生产 {@code park=true} 时它在等待处就结束了首轮执行
  * （{@code RunParkedException}），结算、批间上下文刷新与"下一跳"全部发生在
- * {@code ResumeService#resume}。于是"新任务到达选择步骤之后、模型再被问之前"的确定点只有一个：
+ * {@code ResumeService#resume}。于是"任务到达选择步骤之后、模型再被问之前"的确定点只有一个：
  * 续跑侧<b>整批结算 + 权威同步 + 工作区段重写之后、记忆窗口/压缩与交棒之前</b>（那里的
  * {@code nextHopContext} 才是"下一跳那份上下文"，槽位也已按新任务的权威值重算过）。
  * 首轮执行循环的尾部因此<b>不</b>另挂一处：park 下那条路只在"前端抢在 park 判定之前回灌"的
@@ -621,23 +619,18 @@ public class DefinitionSelectionForm extends HostForm {
     /**
      * 判据 + 表单正文（不含任何外置写）。
      *
-     * <p>判据<b>按任务状态驱动</b>：本轮 {@code create_task} 成功、上下文任务号就是它、
+     * <p>判据<b>按任务状态驱动</b>：上下文带任务号、
      * 页面归属有本 run 导航回执或已同步页面事实、页/步骤是导出向导的 {@code SELECT_DEFS}、
      * 本批未被处理、同一任务未挂过。槽位候选用于预填，未明确候选由默认配置服务补全。
      *
      * @return {@code empty} = 不该由宿主发这张表单
      */
     Optional<String> argumentsIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch) {
-        Long createdTaskId = createdTaskInRun(runId);
-        if (createdTaskId == null) {
-            // 普通浏览/打开既有任务：不是新任务链
+        Long taskId = context.getTaskId();
+        if (taskId == null) {
             return Optional.empty();
         }
-        if (context.getTaskId() == null || !createdTaskId.equals(context.getTaskId())) {
-            // 还在旧任务上（或根本没到向导）：旧任务的配置不能被当成新任务的已知信息
-            return Optional.empty();
-        }
-        if (!hasNavigatedToTaskInRun(runId, createdTaskId) && !hasPersistedPageFact(context)) {
+        if (!hasNavigatedToTaskInRun(runId, taskId) && !hasPersistedPageFact(context)) {
             // 没有导航回执或已同步页面事实：交回模型
             return Optional.empty();
         }
@@ -652,35 +645,35 @@ public class DefinitionSelectionForm extends HostForm {
             // 读取不可用 ≠ 配置缺失：不得据此生成新的收集动作
             return Optional.empty();
         }
-        if (hasIssued(runId, toolCallId(createdTaskId))) {
+        if (hasIssued(runId, toolCallId(taskId))) {
             return Optional.empty();
         }
-        return buildArguments(createdTaskId, slots.defCodes());
+        return buildArguments(taskId, slots.defCodes());
     }
 
     /**
      * 平铺多选的表单正文（<b>纯函数</b>）：选项就是 {@link DefinitionCatalog} 的配置项。
      *
-     * <p>{@code defaultValue} 只取本轮明确候选或固定默认服务，不读取旧任务选择；
+     * <p>{@code defaultValue} 只取当前上下文的明确候选或固定默认服务，不直接读取任务条目；
      * 不生成 {@code optionsFrom}（不需要 {@code dependsOn} 层级：选项平铺）。
      *
      * @return {@code empty} = 目录为空 / 不可枚举 / 超出平铺上限（<b>不得</b>下发空表或残表）
      */
-    private Optional<String> buildArguments(Long createdTaskId, List<String> selectedCodes) {
+    private Optional<String> buildArguments(Long taskId, List<String> selectedCodes) {
         List<SlotDefinition> definitions;
         try {
             definitions = this.catalog == null ? List.of() : this.catalog.list();
         } catch (RuntimeException ex) {
-            log.warn("could not read definition catalog; host skips the definition selection form taskId={}", createdTaskId, ex);
+            log.warn("could not read definition catalog; host skips the definition selection form taskId={}", taskId, ex);
             return Optional.empty();
         }
         if (CollectionUtils.isEmpty(definitions)) {
-            log.info("definition catalog is empty; host skips the empty form taskId={} (fall back to failure recovery and the model path)", createdTaskId);
+            log.info("definition catalog is empty; host skips the empty form taskId={} (fall back to failure recovery and the model path)", taskId);
             return Optional.empty();
         }
         if (definitions.size() > GenerativeFormRules.MAX_OPTIONS) {
             log.warn("definition count {} exceeds flat limit {}; host skips the truncated form taskId={} (fall back to model path)",
-                    definitions.size(), GenerativeFormRules.MAX_OPTIONS, createdTaskId);
+                    definitions.size(), GenerativeFormRules.MAX_OPTIONS, taskId);
             return Optional.empty();
         }
         List<Map<String, Object>> options = new ArrayList<>(definitions.size());
@@ -691,7 +684,7 @@ public class DefinitionSelectionForm extends HostForm {
                     || !seen.add(value)) {
                 // 编码缺失/过长/重复：这不是"少一项"，而是"这张表选不全" —— 交给模型侧路径
                 log.warn("definition code cannot be flattened (missing/too long/duplicate); host skips the truncated form taskId={} code={}",
-                        createdTaskId, value);
+                        taskId, value);
                 return Optional.empty();
             }
             Map<String, Object> option = new LinkedHashMap<>();

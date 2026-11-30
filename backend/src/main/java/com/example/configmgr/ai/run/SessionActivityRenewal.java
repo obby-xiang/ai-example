@@ -8,6 +8,7 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -123,6 +124,7 @@ public class SessionActivityRenewal {
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
                 keys.addAll(sessionKeys(tenantId, userId, sessionId, dataKey));
                 for (String historicalRunId : runIds) {
+                    keys.add(ExportFilterDraftStore.draftKey(sessionId, historicalRunId));
                     addRunKeys(keys, SessionKeyRegistry.Renewal.HEARTBEAT, historicalRunId);
                     addRunKeys(keys, SessionKeyRegistry.Renewal.READ, historicalRunId);
                     addRunKeys(keys, SessionKeyRegistry.Renewal.WRITE, historicalRunId);
@@ -311,6 +313,7 @@ public class SessionActivityRenewal {
                 }
                 keys.add("ai:form:att:form:" + TenantKeyScope.segmentOf(tenantId, userId) + runId + ":"
                         + entry.getKey());
+                keys.add(ExportFilterDraftStore.confirmedKey(runId, String.valueOf(entry.getKey())));
             }
             return !budget.isOverLimit();
         } catch (RuntimeException ex) {

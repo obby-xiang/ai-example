@@ -10622,6 +10622,59 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "本批仅处理完整JSON对象和表单字符串，未修改字节流、增量UTF-8、SSE分帧、代理对、字素簇或正文截断逻辑。"},
         "verification-review": {"status": "checked", "reason": "主控/DeepSeek指出的fields=[]、非fields、未知operator、启动非法形状、绕过预检写失败、correction空条件及共享happy path均先取得独立RED再GREEN；Resume/启动卡写失败持久化也通过暂时回退调用方处理取得RED后恢复GREEN。最终空白文本+有效CNY只保留CNY、全空白字段得到{}、空白多选不调用options均独立RED→GREEN；conditions=[]与空字符串均先误写全量取得RED，修复后零写入并保留阻断标记/cause，归一全空白摘要显示不筛选且实际筛选摘要不变。非字符串、fields=[]、非fields、未知operator及冻结主链复跑通过。16个生产文件此前IDEA format.bat输出OK，本次共享校验器再次输出OK，最终compile/typecheck通过；formatter退出阶段第三方MTStartupLicenseCheckActivity disposed异常已记录。readOnlyEndpointShowsTheSameDisclosure独立失败与SpToolCallingManagerDynamicDisclosureTest另两项失败/超时的归因均UNKNOWN，未擅修。未运行类级/批量/循环/全量测试，未启动服务；真实浏览器、REST、Redis Cluster、多实例和DeepSeek真实复测均NOT_RUN，未使用CU或子代理，未commit/push。"}
       }
+    },
+    {
+      "fingerprint": "sha256:67b39c64eda3cb3e820fefed14494fc5ff3de262dbbfa42f9364b4a3cb8453ab",
+      "status": "reviewed",
+      "reason": "Kimi主控对当前暂存区逐文件逐hunk复核Task 6全分支收尾，K3.1 Pro施工。Memurai空items在多次revision后仍保存为JSON数组；既有任务与新建任务共用SELECT_DEFS可编辑选择卡；换任务精确清理当前session/run草案，Runner只执行冻结input.items；draft/confirmed键纳入续期和销毁。人工/api/tasks启动纳入既有TenantIdentityFilter，确认编辑同时刷新preflight摘要/reportHash，恢复历史回溯最近一条非空reasoningContent且不改变suppressReasoning。PostgreSQL补齐V5。全部改动保留身份校验、有界枚举、TTL和fail-closed语义。",
+      "reviewedAt": "2026-12-01T03:25:04+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "导出草案空items显式保存为JSON数组，draft/confirmed键纳入会话续期与完整销毁。",
+          "reason": "Memurai把空Lua表编码为对象，第二次revision会无法反序列化；关联键必须与会话保持同生命周期。",
+          "impact": "空草案可跨revision读写；续期沿用有界run/pending枚举，销毁按session/run/toolCallId精确删除，失败保留run与pending供重试。"
+        },
+        {
+          "change": "既有任务到达已同步的导出SELECT_DEFS步骤时也挂起可编辑选择卡，显式defCodes作为defaultValue。",
+          "reason": "原createdTaskInRun门槛让既有任务绕过人工核对，与新建和既有任务均需可见选择的规格冲突。",
+          "impact": "继续使用当前上下文taskId、页面证据、目录约束和同任务防重；明确配置只预填，不自动代选。"
+        },
+        {
+          "change": "换任务清理当前run导出草案，Runner只执行冻结input.items及其conditions，PostgreSQL补齐V5。",
+          "reason": "旧草案不得污染新任务，启动后的实时task_items变化不得改变已启动作业，H2与PostgreSQL迁移版本必须对齐。",
+          "impact": "RunContextRefresher与AiController经snapshotOwner精确删除当前session/run草案且不删confirmed；PostgreSQL与H2均删除condition_json。"
+        },
+        {
+          "change": "人工任务接口纳入既有身份过滤；确认编辑刷新导出preflight；恢复工具调用时继承最近一条非空推理。",
+          "reason": "人工启动因/api/tasks无RequestContext而400；清空筛选后摘要仍可能显示CNY；最近工具assistant无推理时恢复请求缺少上游要求的reasoning_content。",
+          "impact": "/api/tasks合法头建立身份、缺头或非法头仍拒绝且finally清理；空筛选摘要为不筛选（全部数据）并与fresh inspect同hash；恢复只复用真实历史推理，不伪造内容或改变correction抑制语义。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "选择卡改用当前上下文taskId，既有任务不再被create_task台账门槛排除；页面证据、目录约束、显式预填和防重保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "生产preflight可用时确认写回同时刷新arguments与preflight，inspect不通过则拒绝；轻装配保留原参数写回，不绕过草案一致性校验。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java", "status": "checked", "reason": "换任务/离任务时通过snapshotOwner精确删除本run草案，依赖或归属不可用时失败；runId同步路径不扩大数据库访问。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "恢复执行与确认门共用preflight刷新；reasoningBeforeToolCall继续向前找最近非空真实推理，空历史仍返回空串，不修改suppressReasoning。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "确认后由同一inspect重算摘要与reportHash；当前items任一有效条件显示已设置筛选，全部空条件显示不筛选（全部数据），指纹包含当前导出输入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java", "status": "checked", "reason": "每个已知run增加draft续期，每个pending toolCallId增加confirmed续期；复用既有身份作用域、有界游标、预算和pipeline。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java", "status": "checked", "reason": "在deleteRun移除发现面前删除draft和已知confirmed键，失败进入errors并保留run供重试，不触碰其他会话。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java", "status": "checked", "reason": "/api/tasks及子路径在AI排除判断前纳入同一过滤器，合法身份只存在于请求期间，既有精确排除、非法组合拒绝和finally清理不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "工作区任务绑定传入runId执行同一草案清理；生产复用RunContextRefresher，standalone轻装配保留旧static extra行为。"},
+        {"path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java", "status": "checked", "reason": "过滤器注册注释同步为AI对话面与任务业务面，注册顺序和实际排除规则不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java", "status": "checked", "reason": "Lua仅对#items==0显式生成items=[]，非空仍cjson.encode且revision原子递增；续期与销毁复用公开键拼接口。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java", "status": "checked", "reason": "执行项、估算和条件全部来自冻结input.items，移除实时TaskItemRepository依赖；进度、取消、状态写和输入清理保持原路径。"},
+        {"path": "backend/src/main/resources/db/postgresql/V5__drop_task_item_condition_json.sql", "status": "checked", "reason": "与H2 V5逐字一致执行ALTER TABLE task_items DROP COLUMN condition_json，不保留旧列或数据改写。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有TenantIdentityFilter、ToolPreflightService.inspect、ExportFilterDraftStore键拼接、RunStore.snapshotOwner、HostForm、冻结ExportJobInput和有界续期/销毁机制；未新增依赖、数据库表或并行框架。"},
+        "java-api-style": {"status": "checked", "reason": "逐hunk检查新增/触及Java方法，控制块保留大括号，无通配/static import；集合、null、JSON revision和Lombok边界保持，未直接拆箱Boolean。"},
+        "logging-exception-safety": {"status": "checked", "reason": "身份、preflight和草案归属失败均拒绝执行；销毁失败保留安全错误摘要与重试证据，不伪造成功，不向用户暴露Redis键、原始异常或上游响应体。"},
+        "toc-interaction": {"status": "checked", "reason": "选择卡继续可编辑预填；空筛选摘要是业务语言不筛选（全部数据），人工启动无新增技术提示；未增加滚动区、确认层级或技术话术。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "空数组Lua单键原子写并沿用TTL；续期有界，换任务/销毁按身份精确键删除且失败关闭，Runner只认冻结输入；确认reportHash由当前输入重算，AI会话状态未访问业务数据库。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "本批仅处理完整JSON、Lua字符串、历史消息元数据和既有键集合，未修改字节流、增量UTF-8、SSE分帧或正文截断。"},
+        "verification-review": {"status": "checked", "reason": "K3.1 Pro对空items、选择卡、换任务、冻结Runner、PostgreSQL、续期/销毁及本次三项缺陷均执行独立单点RED→GREEN；conditions:null现有守卫首次PASS，未伪造RED。合法/缺失身份分别1/1 PASS；清空CNY摘要/hash 1/1 PASS；早前非空推理恢复及suppress控制1/1 PASS。真实临时Memurai两次revision得到items=[]且TTL存在，实例已关闭。mvn -o -DskipTests compile BUILD SUCCESS，git diff --cached --check通过；本批无前端改动，typecheck NOT_RUN。5个新增触及生产文件IDEA Reformat均OK，既有TenantIdentityFilter缩进噪声已恢复；第三方MTStartupLicenseCheckActivity disposed异常已记录。主控仅代码复核未重复测试；未运行类级/批量/循环/全量测试，未使用CU。两项disclosure失败/超时归因仍UNKNOWN；真实服务、浏览器、DeepSeek、Cluster和多实例最终复测NOT_RUN，未commit/push。"}
+      }
     }
   ]
 }

@@ -461,6 +461,13 @@ public class ConfirmGate {
 
     private ExportFilterDraftStore exportFilterDraftStore;
 
+    private ToolPreflightService preflight;
+
+    @Autowired(required = false)
+    public void setPreflight(ToolPreflightService preflight) {
+        this.preflight = preflight;
+    }
+
     @Autowired(required = false)
     public void setExportFilterDraftStore(ExportFilterDraftStore draftStore) {
         this.exportFilterDraftStore = draftStore;
@@ -1967,7 +1974,13 @@ public class ConfirmGate {
             ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(sessionId, runId,
                     pending.getToolCallId());
             assertConfirmedDraft(taskId, written, confirmed);
-            pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
+            if (this.preflight == null) {
+                pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
+            } else {
+                RunSnapshot snapshot = this.store.get(runId);
+                AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
+                this.preflight.refreshConfirmedExport(pending, context, confirmed);
+            }
             return null;
         } catch (RuntimeException ex) {
             RunSnapshot snapshot = null;

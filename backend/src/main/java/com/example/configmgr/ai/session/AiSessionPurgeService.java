@@ -14,6 +14,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.file.FileStorageService;
 import io.lettuce.core.RedisFuture;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
@@ -70,7 +71,9 @@ import java.util.concurrent.CompletableFuture;
  * <li>{@code chat:mem:*}（当前身份键 + <b>本会话的 staging 中间态</b>）；staging 由同槽会话索引精确枚举，
  * 删除与索引摘成员走同槽 Lua 的有界 pipeline；残留或结果不可知一律 {@code complete=false}；</li>
  * <li>该会话每一轮的<b>13 个 run 级键</b>（委托 {@link RunStore#deleteRun(String)}，按 run 逐个删，
- * 不使用 KEYS/通配删除）；观测/取消键与 xtrim/固定 xack 以逐 run 单键 DEL pipeline 精确销毁；</li>
+ * 不使用 KEYS/通配删除）；观测/取消键与 xtrim/固定 xack 以逐 run 单键 DEL pipeline 精确销毁；
+ * 同一 run 的导出筛选 draft 与 pending toolCallId 对应的 confirmed 键也在删除 run 发现键前精确销毁，
+ * 失败保留 run 与 pending 供重试；</li>
  * <li><b>会话→run 索引</b>：{@code ai:session:runs:<sid>} 是轮次候选的唯一发现面（首轮创建时
  * 原子登记、写失败 fail-closed；删除轮次 SREM）。本类只读本会话候选，并对每个候选核对快照的
  * {@code sessionId} 与租户身份；索引读失败 ⇒ 枚举整次中止（一个数据键都还没删）；</li>
@@ -208,6 +211,9 @@ public class AiSessionPurgeService {
     private final SessionPurgePendingStore pendingStore;
 
     private final AiProperties properties;
+
+    @Autowired(required = false)
+    private ExportFilterDraftStore exportFilterDraftStore;
 
     private final Duration activeWait;
 
@@ -1233,12 +1239,33 @@ public class AiSessionPurgeService {
             runViews.add(new RunView(target.runId(), status, false, false, false));
             return;
         }
+        deleteExportFilterState(execution.sessionId(), target.runId(), errors);
+        if (errors.size() != errorCount) {
+            runViews.add(new RunView(target.runId(), status, false, false, false));
+            return;
+        }
         try {
             this.runStore.deleteRun(target.runId());
             runViews.add(new RunView(target.runId(), status, false, true, false));
         } catch (RuntimeException ex) {
             errors.add("run[" + target.runId() + "]: 13 键删除失败（可重试）：" + safeFailure());
             runViews.add(new RunView(target.runId(), status, false, false, false));
+        }
+    }
+
+    private void deleteExportFilterState(String sessionId, String runId, List<String> errors) {
+        if (this.exportFilterDraftStore == null) {
+            return;
+        }
+        try {
+            this.exportFilterDraftStore.delete(sessionId, runId);
+            for (var pending : this.runStore.pendingsLenient(runId)) {
+                if (pending != null && StringUtils.isNotBlank(pending.getToolCallId())) {
+                    this.exportFilterDraftStore.deleteConfirmed(runId, pending.getToolCallId());
+                }
+            }
+        } catch (RuntimeException ex) {
+            errors.add("run[" + runId + "]: export filter draft deletion failed (retryable): " + safeFailure());
         }
     }
 

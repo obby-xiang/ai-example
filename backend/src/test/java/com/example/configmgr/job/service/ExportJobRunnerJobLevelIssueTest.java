@@ -1,16 +1,17 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
-import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
-import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -47,7 +49,7 @@ class ExportJobRunnerJobLevelIssueTest {
 
     private final ConfigDataRowRepository dataRowRepository = mock(ConfigDataRowRepository.class);
 
-    private final TaskItemRepository taskItemRepository = mock(TaskItemRepository.class);
+    private final ExportJobInputStore inputStore = mock(ExportJobInputStore.class);
 
     private final TaskService taskService = mock(TaskService.class);
 
@@ -72,20 +74,18 @@ class ExportJobRunnerJobLevelIssueTest {
     private final ValidationIssueRepository issueRepository = mock(ValidationIssueRepository.class);
 
     private final ExportJobRunner runner = new ExportJobRunner(this.definitionService, this.dataRowRepository,
-            this.taskItemRepository, this.taskService, this.taskFileRepository, this.excelWriter, this.fileStorage,
+            this.taskService, this.taskFileRepository, this.excelWriter, this.fileStorage,
             this.taskSseService, this.appProperties, this.objectMapper, this.cancellationRegistry,
             this.progressService, this.terminalWriter, this.issueRepository,
             mock(com.example.configmgr.data.service.ConfigDataService.class),
             new JobHeartbeatRegistry(org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class), "memory", this.appProperties, org.mockito.Mockito.mock(com.example.configmgr.job.repo.JobRepository.class), this.cancellationRegistry),
-            mock(com.example.configmgr.export.filter.ExportJobInputStore.class));
+            this.inputStore);
 
     @Test
     void outerFailureWritesJobLevelIssueWithSentinelDefCode() {
-        TaskItem item = new TaskItem();
-        item.setTaskId(1L);
-        item.setDefCode(SYS_PARAM);
-        item.setSortOrder(0);
-        when(this.taskItemRepository.findByTaskIdOrderBySortOrder(1L)).thenReturn(List.of(item));
+        when(this.inputStore.read(anyLong(), anyLong(), org.mockito.ArgumentMatchers.eq(77L)))
+                .thenReturn(new ExportJobInput(1L, List.of(new ExportJobInput.Item(SYS_PARAM, Map.of())),
+                        1L, "sha256:job-level-issue"));
         // 循环内、项级 try 之外的第一个语句即失败 ⇒ 走外层作业级 catch
         when(this.cancellationRegistry.isCancelled(anyLong()))
                 .thenThrow(new IllegalStateException("模拟外层中断：任务条目读取后的不可恢复错误"));
@@ -96,7 +96,9 @@ class ExportJobRunnerJobLevelIssueTest {
         job.setJobType(Job.JobType.EXPORT);
         job.setStatus(Job.JobStatus.PENDING);
 
-        this.runner.run(job);
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            this.runner.run(job);
+        }
 
         // 幂等清理先执行（与 PrecheckJobRunner 同口径）
         verify(this.issueRepository).deleteByJobId(77L);

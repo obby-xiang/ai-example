@@ -19,6 +19,7 @@ import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.config.AppProperties;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.file.FileStorageService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.h2.jdbcx.JdbcDataSource;
@@ -249,6 +250,55 @@ class AiSessionPurgeServiceTest {
 	}
 
 	// ── 会话级 create_task 候选草案（ai:ctdraft）：精确单键删除 + 失败可重试 ─────
+
+	@Test
+	void purgeDeletesExportDraftAndConfirmedKeysWithoutTouchingAnotherRun() throws Exception {
+		seedFullSession(SESSION_A, "run-a", "call-a");
+		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
+				this.fixture.mapper, this.fixture.properties);
+		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
+		String draft = ExportFilterDraftStore.draftKey(SESSION_A, "run-a");
+		String confirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
+		String otherDraft = ExportFilterDraftStore.draftKey(SESSION_B, "run-b");
+		String otherConfirmed = ExportFilterDraftStore.confirmedKey("run-b", "call-b");
+		this.fixture.fake.strings.put(draft, "{}");
+		this.fixture.fake.strings.put(confirmed, "{}");
+		this.fixture.fake.strings.put(otherDraft, "{}");
+		this.fixture.fake.strings.put(otherConfirmed, "{}");
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		assertThat(this.fixture.fake.strings).doesNotContainKey(draft).doesNotContainKey(confirmed);
+		assertThat(this.fixture.fake.strings).containsKey(otherDraft).containsKey(otherConfirmed);
+	}
+
+	@Test
+	void exportDraftDeleteFailureKeepsRunDiscoverableForRetry() throws Exception {
+		seedFullSession(SESSION_A, "run-a", "call-a");
+		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
+				this.fixture.mapper, this.fixture.properties);
+		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
+		String draft = ExportFilterDraftStore.draftKey(SESSION_A, "run-a");
+		String confirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
+		this.fixture.fake.strings.put(draft, "{}");
+		this.fixture.fake.strings.put(confirmed, "{}");
+		this.fixture.fake.failDeleteContaining = "ai:export:";
+
+		AiSessionPurgeService.PurgeResult partial = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(partial.complete()).isFalse();
+		assertThat(partial.errors()).anyMatch(error -> error.contains("export filter draft"));
+		assertThat(this.fixture.fake.strings).containsKey(draft).containsKey(confirmed);
+		assertThat(this.fixture.store.get("run-a")).isNotNull();
+		assertThat(this.fixture.pendingStore.current(SESSION_A)).isNotNull();
+
+		this.fixture.fake.failDeleteContaining = null;
+		AiSessionPurgeService.PurgeResult retry = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(retry.complete()).isTrue();
+		assertThat(this.fixture.fake.strings).doesNotContainKey(draft).doesNotContainKey(confirmed);
+	}
 
 	@Test
 	void purgeDeletesTheSessionCreateTaskDraftKey() {

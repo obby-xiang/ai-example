@@ -41,7 +41,12 @@ public class ExportFilterDraftStore {
             if not ok or type(items) ~= 'table' then
               return -1
             end
-            local value = cjson.encode({items = items, revision = tostring(revision)})
+            local value
+            if #items == 0 then
+              value = '{"items":[],"revision":"' .. revision .. '"}'
+            else
+              value = cjson.encode({items = items, revision = tostring(revision)})
+            end
             redis.call('SET', KEYS[1], value, 'PX', ARGV[2])
             return revision
             """, Long.class);
@@ -136,7 +141,7 @@ public class ExportFilterDraftStore {
         }
     }
 
-    private static String draftKey(String sessionId, String runId) {
+    public static String draftKey(String sessionId, String runId) {
         if (StringUtils.isBlank(sessionId) || StringUtils.isBlank(runId)) {
             throw new IllegalArgumentException("sessionId and runId must not be blank");
         }
@@ -144,7 +149,7 @@ public class ExportFilterDraftStore {
                 + ":run:" + escape(runId) + "}";
     }
 
-    private static String confirmedKey(String runId, String toolCallId) {
+    public static String confirmedKey(String runId, String toolCallId) {
         if (StringUtils.isBlank(runId) || StringUtils.isBlank(toolCallId)) {
             throw new IllegalArgumentException("runId and toolCallId must not be blank");
         }

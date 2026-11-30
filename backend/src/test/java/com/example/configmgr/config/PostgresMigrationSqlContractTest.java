@@ -26,6 +26,18 @@ class PostgresMigrationSqlContractTest {
 	private static final Path PG_DIR = Path.of("src/main/resources/db/postgresql");
 
 	@Test
+	void v5DropsLegacyTaskItemConditionJsonOnPostgres() throws IOException {
+		Path h2 = Path.of("src/main/resources/db/migration/V5__drop_task_item_condition_json.sql");
+		Path postgres = PG_DIR.resolve("V5__drop_task_item_condition_json.sql");
+
+		assertThat(postgres).isRegularFile();
+		assertThat(Files.readString(postgres, StandardCharsets.UTF_8))
+				.isEqualTo(Files.readString(h2, StandardCharsets.UTF_8));
+		assertThat(Files.readString(postgres, StandardCharsets.UTF_8).replaceAll("\\s+", " ").trim())
+				.isEqualTo("ALTER TABLE task_items DROP COLUMN condition_json;");
+	}
+
+	@Test
 	void v6ScopesConstraintExistenceToCurrentSchemaAndTable() throws IOException {
 		String sql = stripComments(Files.readString(PG_DIR.resolve("V6__task_child_fk.sql"),
 				StandardCharsets.UTF_8));

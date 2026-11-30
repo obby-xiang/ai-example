@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
@@ -385,6 +386,16 @@ public class ToolPreflightService {
         }
     }
 
+    public void refreshConfirmedExport(PendingToolCall pending, AiContext context,
+                                       ExportFilterDraftStore.Draft confirmed) {
+        pending.setArguments(confirmedExportArguments(pending.getArguments(), confirmed));
+        PreflightReport refreshed = inspect(pending.getName(), pending.getArguments(), context);
+        if (!refreshed.pass()) {
+            throw new IllegalStateException("Confirmed export preflight failed");
+        }
+        pending.setPreflight(refreshed.asMap());
+    }
+
     private List<ExportJobInput.Item> exportItems(Task task, ExportFilterDraftStore.Draft current) {
         List<ExportJobInput.Item> items = new ArrayList<>();
         for (TaskItem item : CollectionUtils.emptyIfNull(task.getItems())) {
@@ -505,9 +516,8 @@ public class ToolPreflightService {
         Task present = task.orElse(null);
         String publishMode = publishModeOf(jobType, present, context);
         Impact impact = impactOf(toolName, taskId, present, english, publishMode);
-        ConditionView conditions = TOOL_EXPORT.equals(toolName)
-                ? new ConditionView(english ? "Review filter values in the confirmation card" : "在确认卡中核对筛选条件",
-                "editable") : new ConditionView("", "none");
+        ConditionView conditions = TOOL_EXPORT.equals(toolName) ? exportConditionView(argumentsJson, english)
+                : new ConditionView("", "none");
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(toolName, target, checks, impact.fact(), conditions.fact(), publishMode);
         return new PreflightReport(pass, target, checks, impact.text(), conditions.text(), publishMode, reportHash);
@@ -1087,6 +1097,19 @@ public class ToolPreflightService {
     // ── 筛选摘要 / 发布模式 ─────────────────────────────────────────────────
 
     private record ConditionView(String text, String fact) {
+    }
+
+    private static ConditionView exportConditionView(String argumentsJson, boolean english) {
+        try {
+            ExportJobInput input = readExportInput(argumentsJson);
+            boolean filtered = input.items().stream().anyMatch(item -> !item.conditions().isEmpty());
+            String summary = filtered ? english ? "Filter conditions set" : "已设置筛选条件"
+                    : english ? "No filters (all data)" : "不筛选（全部数据）";
+            return new ConditionView(summary, "export-filter:" + exportFingerprint(input.taskId(), input.items()));
+        } catch (RuntimeException ex) {
+            return new ConditionView(english ? "Review filter values in the confirmation card" : "在确认卡中核对筛选条件",
+                    "editable");
+        }
     }
 
     private static ConditionView continuationConditionViewOf(Task task) {

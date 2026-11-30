@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -48,10 +49,9 @@ import static org.mockito.Mockito.when;
  *
  * <h2>本用例锁的口径</h2>
  * <ol>
- * <li>只在新任务链（本轮台账里确有 {@code create_task} 成功）+ 权威上下文的 taskId 是<b>那个</b>任务 +
- * 页/步骤是 {@code export}/{@code SELECT_DEFS} + 配置未知时挂起；导航是否成功、导航到哪都不参与判定
- * （前端导航有等待上限，瞬时边等不到时表单仍须出现）；普通浏览既有页面不弹；</li>
- * <li>已知配置（槽位里有 defCodes）不弹 —— 仍走 {@code select_definitions}；</li>
+ * <li>新建或既有任务 + 页/步骤是 {@code export}/{@code SELECT_DEFS} 时挂起；导航是否成功、导航到哪都不参与判定
+ * （前端导航有等待上限，瞬时边等不到时表单仍须出现）；</li>
+ * <li>已知配置（槽位里有 defCodes）作为可编辑表单的预填值，不再绕过人工核对；</li>
  * <li>目录为空/读取失败/超出平铺上限 ⇒ <b>不生成空表单</b>（走既有失败恢复，模型侧照旧）；</li>
  * <li>表单正文仍由既有白名单闸门（{@link GenerativeFormGuard}）与既有回灌/取消路径承认 ——
  * 本批不新增表单框架，也不新增中断路径。</li>
@@ -158,19 +158,22 @@ class DefinitionSelectionFormTest {
 				"{\"" + DefinitionSelectionForm.FIELD_KEY + "\":[\"CURRENCY\",\"FX_RATE\"]}").accepted()).isTrue();
 	}
 
-	// ── ② 已知配置不弹 ────────────────────────────────────────────────────
+	// ── ② 已知配置保留为可编辑预填 ──────────────────────────────────────────
 
 	@Test
-	void knownConfigNeverPopsTheForm() {
+	void knownConfigPrefillsTheEditableForm() {
 		Map<String, Object> extra = new LinkedHashMap<>();
 		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
+		extra.put("pageId", "export");
+		extra.put("selectionSynced", true);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(extra),
-				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
+		Optional<String> arguments = this.form.argumentsIfDue(RUN_ID, selectionStepContext(extra),
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK)));
 
-		assertThat(parked).as("配置已确定 ⇒ 不弹表单，直接走 select_definitions").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
-		verifyNoInteractions(this.gate);
+		assertThat(arguments).isPresent();
+		JsonNode field = parse(arguments.orElseThrow()).path("form").path("fields").get(0);
+		assertThat(field.path("defaultValue")).hasSize(1);
+		assertThat(field.path("defaultValue").get(0).asText()).isEqualTo("CURRENCY");
 	}
 
 	@Test
@@ -242,14 +245,25 @@ class DefinitionSelectionFormTest {
 	// ── ③ 权威状态判据：导航边不参与；普通浏览 / 别的页面 / 别的步骤 / 别的任务不弹 ──
 
 	@Test
-	void browsingAnExistingTaskNeverPopsTheForm() {
+	void existingTaskWithSyncedSelectionStepPopsThePrefilledForm() {
 		when(this.store.ledger(RUN_ID)).thenReturn(List.of());
+		Map<String, Object> extra = knownConfig();
+		extra.put("pageId", "export");
+		extra.put("selectionSynced", true);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
-				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
+		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(extra), List.of(), history());
 
-		assertThat(parked).as("没有 create_task 的普通浏览 ⇒ 宿主不得弹表单").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		assertThat(parked).as("既有任务停在已同步的选择步骤 ⇒ 宿主也应弹表单").isTrue();
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<PendingToolCall>> captor = ArgumentCaptor.forClass(List.class);
+		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), eq(this.codec),
+				org.mockito.ArgumentMatchers.isNull());
+		PendingToolCall pending = captor.getValue().get(0);
+		assertThat(pending.getToolCallId()).isEqualTo("host-def-form-42");
+		JsonNode field = parse(pending.getArguments()).path("form").path("fields").get(0);
+		assertThat(field.path("defaultValue")).hasSize(1);
+		assertThat(field.path("defaultValue").get(0).asText()).isEqualTo("CURRENCY");
 	}
 
 	@Test

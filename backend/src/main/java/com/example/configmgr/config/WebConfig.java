@@ -76,7 +76,7 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     /**
-     * 租户/用户身份边界（2026-10-30）：{@code /api/ai/*} 下的对话数据面读取
+     * 租户/用户身份边界（2026-10-30）：{@code /api/ai/*} 对话数据面与 {@code /api/tasks/*} 任务业务面读取
      * {@code X-Tenant-Id}/{@code X-User-Id} 并建立上下文；模型配置/健康/工具/身份目录除外
      * （见 {@code TenantIdentityFilter#shouldNotFilter}）。排在安全响应头之后。
      */

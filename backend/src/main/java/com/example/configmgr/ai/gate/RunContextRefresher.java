@@ -185,11 +185,11 @@ public class RunContextRefresher {
         AiContext before = ObjectUtils.getIfNull(current, AiContext::empty);
         AiContext base = copyOf(before);
         if (TOOL_NAVIGATE.equals(settled.getName())) {
-            applyNavigate(base, settled);
+            applyNavigate(runId, base, settled);
         } else if (TOOL_CREATE_TASK.equals(settled.getName())) {
             applyCreateTask(runId, base, settled);
         } else {
-            applyConfirmStep(base, settled);
+            applyConfirmStep(runId, base, settled);
         }
         return base.equals(before) ? Optional.empty() : Optional.of(base);
     }
@@ -212,14 +212,14 @@ public class RunContextRefresher {
             return Optional.empty();
         }
         AiContext base = copyOf(current);
-        applyTask(base, requireTask(current.getTaskId()));
+        applyTask(null, base, requireTask(current.getTaskId()));
         return base.equals(current) ? Optional.empty() : Optional.of(base);
     }
 
     /**
      * 导航：page/taskId 来自入参；有 taskId 时 type/step/status 来自任务权威值。
      */
-    private void applyNavigate(AiContext base, PendingToolCall settled) {
+    private void applyNavigate(String runId, AiContext base, PendingToolCall settled) {
         JsonNode args = parse(settled.getArguments());
         String page = text(args == null ? null : args.get("page"));
         Long taskId = longOf(args == null ? null : args.get("taskId"));
@@ -230,10 +230,10 @@ public class RunContextRefresher {
             base.setTaskType(null);
             base.setStep(null);
             base.setTaskStatus(null);
-            clearTaskScopedExtra(base);
+            clearTaskScopedState(runId, base);
         } else {
             Task task = requireTask(taskId);
-            applyTask(base, task);
+            applyTask(runId, base, task);
             if (page == null) {
                 page = pageOf(task.getType());
             }
@@ -256,7 +256,7 @@ public class RunContextRefresher {
         Long previousTaskId = base.getTaskId();
         Task task = requireTask(taskId);
         boolean sameTask = taskId.equals(previousTaskId);
-        applyTask(base, task);
+        applyTask(runId, base, task);
         // applyTask 已在切换任务时清空旧任务槽位与页面事实；同一任务的幂等重放/跨 run 继续
         // 必须保留这些事实，只替换本次 create_task 的候选，不重复触发收集。
         clearCreateTaskCandidates(base);
@@ -402,7 +402,7 @@ public class RunContextRefresher {
      * <p>任务定位：条目入参带 {@code taskId} 就用它，否则沿用<b>当前上下文</b>的 taskId；两者都没有 ⇒
      * 不动上下文（没有任务就没有可刷新的步骤事实，WARN 一条即可）。
      */
-    private void applyConfirmStep(AiContext base, PendingToolCall settled) {
+    private void applyConfirmStep(String runId, AiContext base, PendingToolCall settled) {
         JsonNode args = parse(settled.getArguments());
         Long taskId = longOf(args == null ? null : args.get("taskId"));
         if (taskId == null) {
@@ -414,26 +414,40 @@ public class RunContextRefresher {
             return;
         }
         Task task = requireTask(taskId);
-        applyTask(base, task);
+        applyTask(runId, base, task);
         if (StringUtils.isBlank(base.getPage())) {
             applyPage(base, pageOf(task.getType()));
         }
     }
 
     /**
-     * 任务权威值落到上下文。**任务号变化时清掉任务作用域的服务端 extra**（旧任务槽位与
-     * create_task 候选），下一跳由 {@link TaskSlotResolver} 按目标任务重算 ——
+     * 任务权威值落到上下文。**任务号变化时清掉任务作用域的服务端 extra 与当前 run 的导出筛选草案**
+     * （旧任务槽位与 create_task 候选），下一跳由 {@link TaskSlotResolver} 按目标任务重算 ——
      * 防止旧任务的配置/条件压掉新任务的选择表或条件收集。
      */
-    private static void applyTask(AiContext base, Task task) {
+    private void applyTask(String runId, AiContext base, Task task) {
         Long previous = base.getTaskId();
         base.setTaskId(task.getId());
         base.setTaskType(task.getType() == null ? null : task.getType().name());
         base.setStep(task.getCurrentStep());
         base.setTaskStatus(task.getStatus() == null ? null : task.getStatus().name());
         if (previous == null || !previous.equals(task.getId())) {
-            clearTaskScopedExtra(base);
+            clearTaskScopedState(runId, base);
         }
+    }
+
+    public void clearTaskScopedState(String runId, AiContext base) {
+        if (StringUtils.isNotBlank(runId)) {
+            if (this.runStore == null || this.exportFilterDraftStore == null) {
+                throw new IllegalStateException("Export filter draft cleanup is unavailable");
+            }
+            RunStore.SnapshotOwner owner = this.runStore.snapshotOwner(runId);
+            if (owner.state() != RunStore.SnapshotOwner.State.ATTRIBUTED || StringUtils.isBlank(owner.sessionId())) {
+                throw new IllegalStateException("Cannot resolve the current session for export filter draft cleanup");
+            }
+            this.exportFilterDraftStore.delete(owner.sessionId(), runId);
+        }
+        clearTaskScopedExtra(base);
     }
 
     /**

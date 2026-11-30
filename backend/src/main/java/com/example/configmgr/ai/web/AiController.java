@@ -179,6 +179,9 @@ public class AiController {
     private final RunStore runStore;
 
     @Autowired(required = false)
+    private RunContextRefresher runContextRefresher;
+
+    @Autowired(required = false)
     private ContextStateStore contextStateStore;
 
     private final RunRegistry runRegistry;
@@ -865,7 +868,7 @@ public class AiController {
                     "当前任务已切换，请返回原任务后再处理"));
         }
         try {
-            AiContext merged = mergeWorkspaceFacts(server, effective);
+            AiContext merged = mergeWorkspaceFacts(runId, server, effective);
             snapshot.setContext(merged.toMap());
             this.runStore.save(snapshot);
             log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}", runId,
@@ -950,7 +953,7 @@ public class AiController {
      * 页面事实合并：页面/步骤与任务绑定取客户端当前值；换任务时旧任务槽位、候选和发布模式一并作废。
      * 同一任务的重复回灌仍保留服务端任务事实与已有发布模式，避免无意翻转预检输入。
      */
-    private static AiContext mergeWorkspaceFacts(AiContext server, AiChatRequest.Context client) {
+    private AiContext mergeWorkspaceFacts(String runId, AiContext server, AiChatRequest.Context client) {
         Map<String, Object> clientExtra = client.extra() == null ? Map.of() : client.extra();
         boolean taskChanged = server.getTaskId() == null ? client.taskId() != null
                 : !server.getTaskId().equals(client.taskId());
@@ -958,7 +961,11 @@ public class AiController {
                 taskChanged ? client.taskType() : server.getTaskType(), client.step(), client.taskId(),
                 taskChanged ? client.taskStatus() : server.getTaskStatus(), new LinkedHashMap<>(server.getExtra()));
         if (taskChanged) {
-            RunContextRefresher.clearTaskScopedExtra(merged);
+            if (this.runContextRefresher == null) {
+                RunContextRefresher.clearTaskScopedExtra(merged);
+            } else {
+                this.runContextRefresher.clearTaskScopedState(runId, merged);
+            }
             merged.getExtra().remove("importMode");
         }
         Map<String, Object> extra = merged.getExtra();

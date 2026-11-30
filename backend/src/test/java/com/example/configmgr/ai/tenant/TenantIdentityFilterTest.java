@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>
  * 三件事必须同时成立：<b>缺身份直接拒绝</b>（不落任何默认识别）、<b>组合要校验</b>
  * （目录外的拼装不放行）、<b>合法身份只在请求期间存在</b>（请求结束必须清理，不留在线程上）。
- * 模型配置与业务接口不纳入本边界。
+ * 模型配置不纳入本边界；任务业务接口与对话数据面一样需要合法身份。
  */
 class TenantIdentityFilterTest {
 
@@ -89,6 +89,40 @@ class TenantIdentityFilterTest {
 		assertThat(tenantSeenByChain.get()).isEqualTo(2L);
 		assertThat(userSeenByChain.get()).isEqualTo(202L);
 		assertThatThrownBy(RequestContextUtils::getTenantId).as("请求结束必须清理身份").isInstanceOf(IllegalStateException.class);
+	}
+
+	@Test
+	void taskLaunchWithValidIdentityIsBoundAndClearedAfterwards() throws Exception {
+		MockHttpServletRequest request = request("POST", "/api/tasks/42/jobs", "2", "202");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		AtomicReference<Long> tenantSeenByChain = new AtomicReference<>();
+		AtomicReference<Long> userSeenByChain = new AtomicReference<>();
+		FilterChain chain = (req, res) -> {
+			tenantSeenByChain.set(RequestContextUtils.getTenantId());
+			userSeenByChain.set(RequestContextUtils.getUserId());
+		};
+
+		new TenantIdentityFilter(this.mapper).doFilter(request, response, chain);
+
+		assertThat(tenantSeenByChain.get()).isEqualTo(2L);
+		assertThat(userSeenByChain.get()).isEqualTo(202L);
+		assertThatThrownBy(RequestContextUtils::getTenantId).isInstanceOf(IllegalStateException.class);
+	}
+
+	@Test
+	void taskLaunchWithoutIdentityHeadersIsRejectedBeforeTheChain() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/tasks/42/jobs");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		AtomicBoolean chainCalled = new AtomicBoolean(false);
+		FilterChain chain = (req, res) -> chainCalled.set(true);
+
+		new TenantIdentityFilter(this.mapper).doFilter(request, response, chain);
+
+		assertThat(chainCalled).isFalse();
+		assertThat(response.getStatus()).isEqualTo(400);
+		JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
+		assertThat(body.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
+		assertThat(RequestContextUtils.currentOrNull()).isNull();
 	}
 
 	@Test

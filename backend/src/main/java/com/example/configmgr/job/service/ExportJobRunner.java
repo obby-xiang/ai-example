@@ -19,9 +19,7 @@ import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
 import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.task.entity.TaskFile;
-import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
-import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -40,7 +38,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 导出作业执行器：逐配置项按查询条件过滤已发布行 → 写 Excel + task_files（导出结果）。
+ * 导出作业执行器：按冻结输入逐配置项过滤已发布行 → 写 Excel + task_files（导出结果）。
+ * 启动后的任务条目变更不改变本次作业的配置项或筛选条件。
  *
  * <p>状态/进度落库口径见 {@link JobProgressService}（⑤）：进度按"<b>已扫描行数 / 待扫描行数</b>"
  * 报（不再用"命中行数 / 待扫描行数"——那会让进度条与真实工作量脱节），
@@ -53,7 +52,6 @@ public class ExportJobRunner {
 
     private final DefinitionService definitionService;
     private final ConfigDataRowRepository dataRowRepository;
-    private final TaskItemRepository taskItemRepository;
     private final TaskService taskService;
     private final TaskFileRepository taskFileRepository;
     private final ExcelWriter excelWriter;
@@ -99,7 +97,7 @@ public class ExportJobRunner {
             return;
         }
         issueRepository.deleteByJobId(jobId);
-        var items = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
+        var items = input.items();
         if (items.isEmpty()) {
             saveIssue(jobId, JOB_LEVEL_DEF_CODE,
                     "任务 #" + taskId + " 没有任何配置项（0 条目），导出作业没有可处理的数据，作业未成功");
@@ -108,12 +106,12 @@ public class ExportJobRunner {
             return;
         }
         int estimatedRows = items.stream()
-                .mapToInt(i -> (int) dataRowRepository.countByDefCode(i.getDefCode()))
+                .mapToInt(i -> (int) dataRowRepository.countByDefCode(i.defCode()))
                 .sum();
         state.totalRows = JobProgressTotals.denominator(estimatedRows, 0, items.size());
         progressService.markRunning(jobId, state.totalRows);
         try {
-            processItems(job, items, input, estimatedRows, snapshot, state);
+            processItems(job, items, estimatedRows, snapshot, state);
         } catch (Exception e) {
             log.error("Export job failed", e);
             state.errorCount++;
@@ -189,9 +187,9 @@ public class ExportJobRunner {
         }
     }
 
-    private void processItems(Job job, List<TaskItem> items, ExportJobInput input, int estimatedRows,
+    private void processItems(Job job, List<ExportJobInput.Item> items, int estimatedRows,
                               RunSnapshot snapshot, RunState state) throws Exception {
-        for (TaskItem item : items) {
+        for (ExportJobInput.Item item : items) {
             if (cancellationRegistry.isCancelled(job.getId())) {
                 state.cancelled = true;
                 break;
@@ -199,28 +197,28 @@ public class ExportJobRunner {
             snapshot.processed = state.processedRows;
             snapshot.total = state.totalRows;
             snapshot.errors = state.errorCount;
-            String defCode = item.getDefCode();
+            String defCode = item.defCode();
             Long itemId = progressService.startItem(job.getId(), defCode);
             if (itemId == null) {
                 state.cancelled = true;
                 break;
             }
             state.startedItems++;
-            processItem(job, item, input, itemId, items.size(), estimatedRows, state);
+            processItem(job, item, itemId, items.size(), estimatedRows, state);
             if (state.cancelled) {
                 break;
             }
         }
     }
 
-    private void processItem(Job job, TaskItem sourceItem, ExportJobInput input, Long itemId, int itemCount,
+    private void processItem(Job job, ExportJobInput.Item sourceItem, Long itemId, int itemCount,
                              int estimatedRows, RunState state) throws Exception {
         ItemState item = new ItemState();
-        String defCode = sourceItem.getDefCode();
+        String defCode = sourceItem.defCode();
         try {
             ConfigDefinition def = definitionService.findByCode(defCode);
             QueryCondition cond = configDataService.parseCondition(
-                    objectMapper.writeValueAsString(frozenItem(input, defCode).conditions()));
+                    objectMapper.writeValueAsString(sourceItem.conditions()));
             StoredFile storedFile = fileStorage.allocate(".xlsx");
             item.storageKey = storedFile.key();
             fileStorage.deleteAfterRollback(item.storageKey);
@@ -234,15 +232,6 @@ public class ExportJobRunner {
         } catch (Exception e) {
             handleItemFailure(job, defCode, itemId, itemCount, estimatedRows, state, item, e);
         }
-    }
-
-    private ExportJobInput.Item frozenItem(ExportJobInput input, String defCode) {
-        for (ExportJobInput.Item item : input.items()) {
-            if (defCode.equals(item.defCode())) {
-                return item;
-            }
-        }
-        throw new IllegalStateException("Frozen export job input is missing a task item");
     }
 
     private List<Map<String, Object>> filterAndWrite(Job job, ConfigDefinition def, String defCode,

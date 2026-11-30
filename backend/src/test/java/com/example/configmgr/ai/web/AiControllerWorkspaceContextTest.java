@@ -6,6 +6,7 @@ import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.ContextFieldGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
+import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -58,6 +59,8 @@ class AiControllerWorkspaceContextTest {
 	private final ConfirmGate gate = mock(ConfirmGate.class);
 
 	private final RunStore runStore = mock(RunStore.class);
+
+	private final RunContextRefresher contextRefresher = mock(RunContextRefresher.class);
 
 	private final ObjectMapper mapper = new ObjectMapper();
 
@@ -285,6 +288,7 @@ class AiControllerWorkspaceContextTest {
 		assertThat(stored.getTaskId()).isEqualTo(42L);
 		assertThat(stored.getTaskType()).isEqualTo("EXPORT");
 		assertThat(stored.getTaskStatus()).isEqualTo("ACTIVE");
+		verify(this.contextRefresher).clearTaskScopedState(eq(RUN), any(AiContext.class));
 	}
 
 	// ── I-2：只在"决策会被受理"的前置条件下写上下文 ─────────────────────────
@@ -530,6 +534,7 @@ class AiControllerWorkspaceContextTest {
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(built, "contextFieldGate", new ContextFieldGate());
+		ReflectionTestUtils.setField(built, "runContextRefresher", this.contextRefresher);
 		ResourceBundleMessageSource source = new ResourceBundleMessageSource();
 		source.setBasename("messages");
 		source.setDefaultEncoding(java.nio.charset.StandardCharsets.UTF_8.name());

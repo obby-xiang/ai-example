@@ -31,6 +31,7 @@ import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -274,6 +275,27 @@ class SpToolCallingManagerRecoveryTest {
 		assertThat(this.store.pending(RUN_ID, UNKNOWN_APPROVED_CALL_ID).getStatus())
 			.isEqualTo(PendingToolCall.BLOCKED);
 		assertThat(this.startImport.invocations.get()).as("kind 缺失绝不执行").isZero();
+	}
+
+	@Test
+	void latestToolAssistantWithoutReasoningInheritsEarlierNonBlankReasoning() {
+		AssistantMessage earlier = AssistantMessage.builder().content("early answer")
+				.properties(Map.of("reasoningContent", "early-proof")).build();
+		AssistantMessage recent = AssistantMessage.builder().content("")
+				.properties(Map.of())
+				.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "read_tasks_probe", "{}")))
+				.build();
+		Prompt prompt = new Prompt(List.of(earlier, recent));
+
+		String reasoning = ReflectionTestUtils.invokeMethod(SpToolCallingManager.class, "reasoningBeforeToolCall", prompt);
+		AssistantMessage restored = ReflectionTestUtils.invokeMethod(SpToolCallingManager.class,
+				"assistantWithTurnContent", recent, "", reasoning, true);
+
+		assertThat(reasoning).isEqualTo("early-proof");
+		assertThat(restored.getMetadata()).containsEntry("reasoningContent", "early-proof");
+		AssistantMessage suppressed = ReflectionTestUtils.invokeMethod(SpToolCallingManager.class,
+				"assistantWithTurnContent", recent, "", "", true);
+		assertThat(suppressed.getMetadata()).doesNotContainKey("reasoningContent");
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────

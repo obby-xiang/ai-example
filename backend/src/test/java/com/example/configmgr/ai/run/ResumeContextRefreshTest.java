@@ -19,6 +19,8 @@ import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -167,7 +169,7 @@ class ResumeContextRefreshTest {
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
 				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
 		// 可选注入：与生产装配同一个刷新器（轻装配面不注入 = 不刷新，既有用例语义不变）
-		this.service.setContextRefresher(new RunContextRefresher(this.taskService));
+		this.service.setContextRefresher(contextRefresher());
 	}
 
 	/** 换一份存储替身（故障注入用例用同一套装配重建 ResumeService）。 */
@@ -175,7 +177,17 @@ class ResumeContextRefreshTest {
 		this.store = replacement;
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
 				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
-		this.service.setContextRefresher(new RunContextRefresher(this.taskService));
+		this.service.setContextRefresher(contextRefresher());
+	}
+
+	private RunContextRefresher contextRefresher() {
+		RunContextRefresher refresher = new RunContextRefresher(this.taskService);
+		RunStore owners = mock(RunStore.class);
+		when(owners.snapshotOwner(anyString())).thenReturn(new RunStore.SnapshotOwner(
+				RunStore.SnapshotOwner.State.ATTRIBUTED, SESSION_ID));
+		refresher.setExportFilterDependencies(owners, mock(ExportFilterDraftStore.class),
+				mock(ExportFilterConditionValidator.class));
+		return refresher;
 	}
 
 	@AfterEach

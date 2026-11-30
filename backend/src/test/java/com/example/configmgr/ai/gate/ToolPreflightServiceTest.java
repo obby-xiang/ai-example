@@ -1,11 +1,14 @@
 package com.example.configmgr.ai.gate;
 
+import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -474,6 +477,35 @@ class ToolPreflightServiceTest {
 		assertThat(rejected.pass()).isFalse();
 		assertThat(failure(rejected, ToolPreflightService.CheckCode.CREATE_CONDITIONS.label(false)))
 				.contains("一个").doesNotContain("set_conditions");
+	}
+
+	@Test
+	void confirmedExportRefreshesPreflightSummaryAndHashWhenFiltersAreCleared() throws Exception {
+		ToolPreflightService validated = createConditionValidationService();
+		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("CURRENCY", 0)));
+		stubTask(task);
+		List<ExportJobInput.Item> cny = List.of(new ExportJobInput.Item("CURRENCY", Map.of("fields", List.of(
+				Map.of("fieldCode", "code", "operator", "EQ", "value", "CNY")))));
+		String arguments = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+				"taskId", 5L, "items", cny, "currentValues", cny, "revision", 1L,
+				"fingerprint", ToolPreflightService.exportFingerprint(5L, cny)));
+		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", 5L, "ACTIVE", Map.of());
+		PendingToolCall pending = new PendingToolCall();
+		pending.setName("start_export");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments(arguments);
+		pending.setPreflight(validated.inspect("start_export", arguments, context).asMap());
+		assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo("已设置筛选条件");
+		String oldHash = String.valueOf(pending.getPreflight().get("reportHash"));
+
+		validated.refreshConfirmedExport(pending, context,
+				new ExportFilterDraftStore.Draft(List.of(new ExportJobInput.Item("CURRENCY", Map.of())), 2L));
+
+		assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo("不筛选（全部数据）");
+		assertThat(pending.getPreflight().get("reportHash")).isNotEqualTo(oldHash);
+		assertThat(pending.getPreflight().get("reportHash"))
+				.isEqualTo(validated.inspect("start_export", pending.getArguments(), context).reportHash());
 	}
 
 	// ── helpers ────────────────────────────────────────────────────────────

@@ -81,6 +81,24 @@ class CreateTaskExportFilterDraftTest {
     }
 
     @Test
+    void switchingTasksDeletesCurrentRunDraftWithoutTouchingConfirmations() {
+        long nextTaskId = 43L;
+        when(this.taskService.findByIdRaw(nextTaskId)).thenReturn(Optional.of(task(nextTaskId)));
+        PendingToolCall createNext = settledCreateTask("""
+                {"type":"EXPORT","defCodes":[],"conditions":{}}
+                """);
+        createNext.setCreatedTaskId(nextTaskId);
+        AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE",
+                Map.of(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, true));
+
+        AiContext switched = this.refresher.next(RUN_ID, current, createNext).orElseThrow();
+
+        verify(this.draftStore).delete(SESSION_ID, RUN_ID);
+        verify(this.draftStore, never()).deleteConfirmed(anyString(), anyString());
+        assertThat(switched.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED);
+    }
+
+    @Test
     void createTaskMapsEveryFixedControlIntoTheCurrentRunDraft() {
         when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
                 definition("code", ExportFilterControl.EXACT_TEXT),
@@ -177,6 +195,11 @@ class CreateTaskExportFilterDraftTest {
         assertThat(blocked.getExtra()).containsEntry(
                 RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, Boolean.TRUE);
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+    }
+
+    @Test
+    void createTaskRejectsNullConditionsWithoutWritingADraft() throws Exception {
+        assertNonObjectConditionsBlocked("{\"type\":\"EXPORT\",\"defCodes\":[\"FILTERS\"],\"conditions\":null}");
     }
 
     @Test
@@ -302,8 +325,12 @@ class CreateTaskExportFilterDraftTest {
     }
 
     private Task task() {
+        return task(TASK_ID);
+    }
+
+    private Task task(long taskId) {
         Task task = new Task();
-        task.setId(TASK_ID);
+        task.setId(taskId);
         task.setType(Task.TaskType.EXPORT);
         task.setCurrentStep("SELECT_DEFS");
         task.setStatus(Task.TaskStatus.ACTIVE);

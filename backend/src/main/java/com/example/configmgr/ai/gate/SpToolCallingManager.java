@@ -3112,7 +3112,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (ledger != null) {
             return replayLedger(runId, pending, ledger);
         }
-        String unreadableExport = applyConfirmedExportInput(runId, pending);
+        String unreadableExport = applyConfirmedExportInput(runId, pending, context);
         if (unreadableExport != null) {
             return unreadableExport;
         }
@@ -3149,7 +3149,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private String applyConfirmedExportInput(String runId, PendingToolCall pending) {
+    private String applyConfirmedExportInput(String runId, PendingToolCall pending, AiContext context) {
         if (!AiToolNames.START_EXPORT.equals(pending.getName())
                 || !PendingToolCall.APPROVED.equals(pending.getStatus())) {
             return null;
@@ -3165,7 +3165,11 @@ public class SpToolCallingManager implements ToolCallingManager {
                 throw new IllegalArgumentException("Confirmed export task is missing");
             }
             ToolPreflightService.confirmedExportInput(taskId, confirmed);
-            pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
+            if (this.preflight == null) {
+                pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
+            } else {
+                this.preflight.refreshConfirmedExport(pending, context, confirmed);
+            }
             return null;
         } catch (RuntimeException ex) {
             log.warn("confirmed export filter input is unreadable; execution refused runId={} toolCallId={}", runId,
@@ -4600,14 +4604,16 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 抑制当前工具分片的推理时，继承上一条 assistant 的推理；没有则返回空串。
+     * 抑制当前工具分片的推理时，继承最近一条非空 assistant 推理；没有则返回空串。
      */
     private static String reasoningBeforeToolCall(Prompt prompt) {
         List<Message> instructions = prompt.getInstructions();
         for (int index = instructions.size() - 1; index >= 0; index--) {
             if (instructions.get(index) instanceof AssistantMessage assistant) {
                 Object reasoning = assistant.getMetadata().get("reasoningContent");
-                return reasoning instanceof String text ? text : "";
+                if (reasoning instanceof String text && StringUtils.isNotEmpty(text)) {
+                    return text;
+                }
             }
         }
         return "";
