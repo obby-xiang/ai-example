@@ -63,34 +63,17 @@ import java.util.stream.Collectors;
  * 机制见 {@code gate/ConfirmGate}，无需工具名清单）；确认门自 2026-10-20 起<b>不再超时</b>
  * ——一直等到用户批准/拒绝/取消；</li>
  * <li><b>前端指令</b>：{@code open_export_file_editor} / {@code download_export_files} /
- * {@code navigate_to} / {@code select_definitions} / {@code set_conditions} / {@code confirm_step} /
- * {@code generative_form}
+ * {@code navigate_to} / {@code select_definitions} / {@code confirm_step} / {@code generative_form}
  * （{@code @ToolChannel(FRONTEND)}）—— 副作用在浏览器里，后端方法体是哨兵桩，
  * 由 {@code SpToolCallingManager} 挂起并由 {@code POST /api/ai/frontend-tool-result} 回灌结果。
  * 其中 {@code generative_form}（DC-15）额外挂了两道后端闸门（schema 白名单校验 / 回灌类型复核），
  * 见 {@link #generativeForm}。</li>
  * </ul>
  *
- * <h2>工作区动作（S4.4d：AI 一句话驱动向导；S4.4e：条件参数镜像前端契约）</h2>
- * {@code navigate_to} / {@code select_definitions} / {@code set_conditions} / {@code confirm_step}
- * 是"任务向导的驱动动作"：按 S4.4c 已实测生效的前端动作表（{@code utils/frontend-tools.ts} 的
- * {@code WORKSPACE_ACTIONS}）登记，<b>参数名与前端契约逐字一致</b>（{@code page/taskId}、
- * {@code codes/mode}、{@code items}、{@code step}）—— 后端只负责披露，
- * 下发与执行沿用既有 {@code frontend_tool_request} 通道。
- *
- * <p>披露口径（三重防线之一，见 {@code ToolScope}）：{@code definitions/data} 等非向导页面不披露
- * 向导动作；<b>同一批</b>模型发起的多次调用共享同一份披露集（scope 判据在批首冻结，
- * 一批工具不允许自我扩权）。<b>2026-10-28 步骤披露收口</b>：三个步骤级向导动作按<b>它能成功的步骤</b>
- * 披露（与前端动作表的 {@code allowSteps} 同源）—— {@code select_definitions} 只在
- * {@code task:EXPORT/SELECT_DEFS} 与 {@code task:IMPORT/UPLOAD}，{@code set_conditions} 只在
- * {@code task:EXPORT/QUERY_COND}，{@code confirm_step} 在 {@code task:EXPORT}/{@code task:IMPORT}
- * 全任务内（它本身就是推进步骤的手段）。旧口径"按任务类型宽披露"会让模型在 {@code SELECT_DEFS}
- * 直接调 {@code set_conditions}，被前端 {@code allowSteps} 守卫拒绝。批与批之间按真实结果刷新：
- * {@code navigate_to}/{@code create_task}/{@code confirm_step} 成功结算后运行上下文
- * （页面/任务/权威步骤）写入本轮快照，下一跳由 {@code ToolRegistry#forContext} 重算披露面。
- *
- * <p>{@code set_conditions} 仅接受非空 {@code items}，每项包含 defCode 与该配置项自己的
- * {@link FieldQueryCondition}；完整有序 items 决定幂等身份。见 {@link #setConditions}。
+ * <h2>工作区动作</h2>
+ * {@code navigate_to} / {@code select_definitions} / {@code confirm_step} 通过既有前端通道驱动向导。
+ * 配置选择只在 SELECT_DEFS/UPLOAD 披露，步骤推进在整个任务内披露；导出筛选值由启动确认卡承载，
+ * 不再提供独立的条件工具。工具批之间按真实结果刷新页面、任务与权威步骤，下一跳重新计算披露面。
  *
  * <p>创建任务的缺口已在 S4.4e 补齐（{@link #createTask}）：{@code create_task} 走 BACKEND 通道，
  * 与任务中心/REST 同一服务层，P1 N7 到此收口。
@@ -100,7 +83,7 @@ import java.util.stream.Collectors;
  * <ul>
  * <li>工具名 → {@link AiToolNames}（含 {@code ConfirmTool} 的"工具 → 作业/任务类型"表，
  *     预检/目标校验/资源锁共用）；{@code @ToolScope} 的步骤级标签也由该表的常量组合，</li>
- * <li>步骤名/序列/条件步 → {@code TaskSteps}（见 {@link ToolParam} 描述里的 step 枚举），</li>
+ * <li>步骤名与序列 → {@code TaskSteps}（见 {@link ToolParam} 描述里的 step 枚举），</li>
  * <li>表单用途 → {@code FormPurposes}（{@code GenerativeFormRules#purposeOf} 是同一入口），</li>
  * <li>算子闭集 → {@link ConditionOperators}（{@code ConditionEvaluator}、向导守卫、表格写守卫、
  *     预检摘要共用；{@code @ToolParam} 描述引用 {@link ConditionOperators#JOINED_NAMES}，类初始化对账）。</li>
@@ -426,8 +409,7 @@ public class AiTools {
      * <p><b>为什么需要它</b>：S44d 的 V2/V3 实测里 AI 只能 {@code list_tasks} 选已有任务，
      * 空任务中心的"帮我新建一个导出任务并导出 CONFIG_CODE"走不通（当年登记为【待裁决】2）。
      * 补齐后的链路：{@code create_task} → {@code navigate_to(page, taskId)}
-     * → {@code select_definitions} →（{@code set_conditions}）→ {@code confirm_step}
-     * → {@code start_export}（确认门）。
+     * → {@code select_definitions} → {@code confirm_step} → 筛选启动确认卡 → {@code start_export}。
      *
      * <p><b>披露范围（{@code *}）</b>：任务中心、任意业务页面以及没有显式工作区上下文的场景都可创建任务；
      * 已有任务或已完成任务页面也可按用户要求另建一条，无需先导航回任务中心。
@@ -451,17 +433,14 @@ public class AiTools {
      * @param openWizard  是否让宿主创建后自动打开向导；省略 = true
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
-    @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出/导入任务时直接调用（任务中心、已有任务或已完成任务页面都适用）：不要先追问配置项、筛选条件或数据文件，也不要用 list_config_defs 或 get_config_def 代替创建或作为创建前置。"
-            + "需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 还必须显式传 conditions：defCodes 与 conditions 独立判断，空条件不能成为省略已知配置的理由；条件未决定时传 {}，不得省略。"
-            + "单配置且条件已知时 defCodes=[该项] 并传非空 conditions；非空 conditions 只允许一个 defCode。多配置且条件已知时保留全部已知 defCodes，创建载荷 conditions={}，随后一次 set_conditions(items) 物化逐项条件；多配置不同或相同条件均走该分支。此时 {} 只表示创建载荷不承载逐项条件，不表示用户条件未知，更不是明确不设。"
-            + "defCodes/conditions 只是候选（只存在会话/Redis 里，随会话失效）：创建时只建任务，不写配置项勾选、不写条件条目，也不改业务库条件。用户提及配置时，defCodes 必须保留其编码或名称，由宿主唯一解析为权威编码；只有未提及时才传空数组，不得因不知道内部编码而省略。"
-            + "紧凑修饰也可构成条件，不要求出现“筛选”“条件”或等号关键词；能确定所属配置、算子和值/范围时即保留条件；字段未知时传 fieldCode=null，由宿主解析或在创建前收集，不得丢弃条件或猜测。已解析槽位直接用于创建，未决结构化引用由宿主在创建前集中收集；后续 select_definitions/set_conditions 只物化草案。条件已知（对话里已给）时由前端 set_conditions 形成草案，宿主不再弹条件表；条件未知时宿主提供 conditionMode=ALL/CUSTOM 表单。"
-            + "ALL 或 CUSTOM 留空均由宿主直接 confirm_step，不调用模型或 set_conditions；CUSTOM 非空文本才由模型解析并通过一次 set_conditions(items) 形成草案。"
-            + "条件表单由宿主统一发放，模型不得自行调用 SET_CONDITIONS 表单。"
-            + "标题不追问，缺省按类型生成；类型无法判断时才用 TASK_TYPE 表单。旧任务状态不自动带入。前置：确认卡批准后才会创建；同一轮最多一次；创建不等于执行。"
-            + "“创建任务”只是流程入口，不等于“只创建”；未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true。"
-            + "只有用户明确把本次意图限定为创建后停止（不继续配置、不打开向导、不启动后续流程）时，才传 openWizard=false；宿主不得自动导航、代选或发配置表单，返回任务 id 后即可收尾；以后明确打开/配置仍可继续。"
-            + "原始意图是完整导出/导入时，批准后继续用 navigate_to(page=..., taskId=...) 打开向导，完成所需配置/条件和启动确认；SUSPENDED 不得提前 DONE。",
+    @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出/导入任务时直接调用，不要先用目录查询或文字追问代替创建。"
+            + "需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 省略 conditions 或传 {} 均为明确全量，原始未决条件必须保留不得清空，禁止 fields=[]。"
+            + "非空 conditions 只允许一个 defCode，字段必须属于该配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理，公共范围字段不得传入。"
+            + "defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。"
+            + "紧凑修饰也可构成条件；字段无法唯一确定时保留 fieldCode=null，由宿主解析或收集，不得猜测。"
+            + "标题不追问，缺省按类型生成；类型无法判断时才用 TASK_TYPE 表单。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。"
+            + "未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。"
+            + "完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，SUSPENDED 不得提前 DONE。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
@@ -470,7 +449,7 @@ public class AiTools {
             @ToolParam(description = "任务类型：EXPORT（导出配置）/ IMPORT（导入配置）") String type,
             @ToolParam(description = "任务标题，不传则按类型生成默认标题", required = false) String title,
             @ToolParam(description = "必传：配置定义编码或名称的结构化数组，例如 [\"CONFIG_CODE\"]；未提及时显式传 []，提及时保留引用并由宿主解析，仅作宿主槽位候选，不在创建时隐式落库", required = true) String[] defCodes,
-            @ToolParam(description = "导出任务必传的条件对象；条件未决定时也传 {}，不得省略。导入任务不传", required = false) FieldQueryCondition conditions,
+            @ToolParam(description = "导出任务可省略的条件对象；省略或传 {} 均为明确全量，原始未决条件必须保留不得清空，禁止 fields=[]。导入任务不传", required = false) FieldQueryCondition conditions,
             @ToolParam(description = "是否另建独立任务；省略或 false 表示可续接当前任务", required = false) Boolean independent,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
             ToolContext toolContext) {
@@ -518,10 +497,9 @@ public class AiTools {
                     task.getId(), task.getTitle(), task.getCurrentStep(), reusedTaskFacts(task));
         }
         return String.format("已创建%s任务 #%d（标题：%s，当前步骤：%s）。创建不等于执行：尚未启动任何作业；"
-                        + "defCodes/conditions 只是候选，任务尚未勾选配置项、条件也未提交业务库。"
+                        + "defCodes 仅用于配置选择卡预选，筛选条件仅进入当前导出草案。"
                         + "用户明确限定创建后停止时可返回任务号收尾。" + nextAction
-                        + "勾选与条件都只形成前端草案，业务库由前端在下一步/启动作业前提交，"
-                        + "不要重复调用 set_conditions，也不要声称已设置/已勾选。",
+                        + "配置选择仍需确认，启动导出前还需核对筛选启动确认卡。",
                 export ? "导出" : "导入", task.getId(), task.getTitle(), task.getCurrentStep());
     }
 
@@ -535,11 +513,9 @@ public class AiTools {
 
     private static String reusedTaskFacts(Task task) {
         if (CollectionUtils.isEmpty(task.getItems())) {
-            return "当前没有任务条目，也没有已提交业务库的条目条件。";
+            return "当前没有任务条目。";
         }
-        return task.getItems().stream()
-                .map(item -> item.getDefCode() + (BlankText.isBlank(item.getConditionJson())
-                        ? "（条件未提交业务库）" : "（条件已提交业务库：" + item.getConditionJson() + "）"))
+        return task.getItems().stream().map(item -> item.getDefCode())
                 .collect(Collectors.joining("、", "当前任务条目：", "。"));
     }
 
@@ -610,10 +586,6 @@ public class AiTools {
         Job job = this.exportLaunchService.launch(new ExportJobInput(taskId, items, revision, fingerprint));
         recordCreatedJobId(job, toolContext);
         return String.format("导出作业已启动（作业 #%d），进度由页面展示", job.getId());
-    }
-
-    public String startExport(Long taskId) {
-        return startExport(taskId, null, null, null, null);
     }
 
     private static void recordCreatedJobId(Job job, ToolContext toolContext) {
@@ -787,32 +759,6 @@ public class AiTools {
     }
 
     /**
-     * 批量查询条件草案。类型化 record 让 Schema 显式包含 items、每项 defCode/conditions 及字段条件结构；
-     * 运行前由 WizardActionGuard 整批校验。工具只形成前端草案，业务库仍由后续步骤提交。
-     */
-    @Tool(name = AiToolNames.SET_CONDITIONS, description = "批量设置导出查询条件草案（前端执行，不写业务库）。"
-            + "items 必须是非空数组，每项只含 defCode 和显式 conditions，defCode 不得重复；不同配置项可给不同条件。"
-            + "已知条件直接使用；所有项均通过定义、字段、算子、取值和任务选中校验后才整批下发，任一项失败则整批零写入。"
-            + "未勾选/未绑定任一项也整批拒绝。批量项中某项明确不设时 conditions 传恰好空对象 {}；"
-            + "若全部配置项均不筛选，宿主在 conditionMode=ALL 或 CUSTOM 留空后直接 confirm_step，不调用本工具。"
-            + "缺失、null、fields:[]、scopeKeys:[] 均被拒绝。"
-            + "只有完整有序 items 完全相同的调用才幂等复用；任一项、条件或顺序变化都是新修改。"
-            + "只能在 EXPORT/QUERY_COND 使用；设置后由 confirm_step 或启动作业前的前端 persistStepData 提交业务库。")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_QUERY_COND})
-    @ToolRisk(ToolMeta.RiskLevel.WRITE)
-    @ToolCategory(ToolMeta.Category.U)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String setConditions(
-            @ToolParam(description = "非空批量项；每项只含 defCode/conditions，defCode 不得重复") List<ConditionItem> items) {
-        return FRONTEND_STUB;
-    }
-
-    public record ConditionItem(
-            @JsonProperty("defCode") @ToolParam(description = "配置定义编码") String defCode,
-            @JsonProperty("conditions") @ToolParam(description = "该项查询条件；明确不设筛选传 {}") FieldQueryCondition conditions) {
-    }
-
-    /**
      * 查询条件对象 —— 前端契约 {@code frontend/src/types/condition.ts#FieldQueryCondition} 的逐字段镜像。
      */
     public record FieldQueryCondition(
@@ -840,94 +786,29 @@ public class AiTools {
      * {@code confirm_step} 仍是同一条路径。回执必须如实说明实际写回了哪些配置项。
      */
     @Tool(name = AiToolNames.CONFIRM_STEP, description = "确认并推进向导步骤（前端执行），需已导航到导出/导入向导；本工具只推进步骤，不启动作业。"
-            + "默认不传 step，只前进一步；step 仅在用户点名目标步骤或明确要求跳过筛选时才传，合法目标步骤仍须完成必经步骤，不要擅自跳步。"
-            + "前置：当前步骤校验通过。只推进到目标步骤时，目标达成即可收尾；完整执行时下一批按最新披露继续（不要在同一批里连续推进）；"
-            + "推进失败即停，如实说明原因与当前步骤，不要重试推进或跳步（回执给出明确纠正指引且本次零副作用时，"
-            + "允许一次不同的纠正动作；同参数/同目标仍在禁止之列）。step 的合法枚举：导出向导 SELECT_DEFS/QUERY_COND/EXPORT；"
-            + "导入向导 UPLOAD/PRECHECK/IMPORT/PUBLISH（导入没有 SELECT_DEFS 步）。用户已提出筛选条件时也照此推进：先到 QUERY_COND，下一批再 set_conditions。"
-            + "禁止从 SELECT_DEFS 直接跳到 EXPORT（那条路会跳过 QUERY_COND 与条件收集，会被宿主零副作用拒绝）；即使传 step，也必须先完成 QUERY_COND 才能推进到 EXPORT。"
-            + "未设筛选是正常状态（= 全量导出）：进入 QUERY_COND 后不要自行下发 SET_CONDITIONS 表单；"
-            + "条件表单使用 conditionMode=ALL/CUSTOM；ALL 或 CUSTOM 留空均由宿主直接 confirm_step，不调用模型或 set_conditions，不要重复收集或用文字追问。"
-            + "CUSTOM 非空文本才由模型解析；条件已知但还没有草案、或 CUSTOM 非空回灌还没 set_conditions 时，confirm_step 会被零副作用拒绝并指回 set_conditions："
-            + "先通过一次 set_conditions(items) 形成批量草案，下一批再推进（业务库由前端在本步提交，模型不写库）。"
-            + "本步认可本轮已结算的批量结构化草案与 conditionMode=ALL/CUSTOM 空条件决定；"
-            + "本工具必须单独成批：同一批里还有其它工具时会被零副作用拒绝并要求先单独调用 confirm_step"
-            + "（条件表需要单独一张卡；混批挂起会先外置整批历史、吞掉同批其它调用的卡与回执）；start_export 预检仍校验业务库里的最终条件。")
+            + "默认不传 step，只前进一步；合法目标步骤仍须完成必经步骤。导出步骤为 SELECT_DEFS/EXPORT，导入步骤为 UPLOAD/PRECHECK/IMPORT/PUBLISH。"
+            + "前置：当前步骤校验通过。只推进到目标步骤时，目标达成即可收尾；完整执行时下一批按最新披露继续，不要在同一批里连续推进。"
+            + "推进失败即停，如实说明原因与当前步骤，不要重试推进或跳步。"
+            + "导出配置选择确认后进入 EXPORT，由筛选启动确认卡核对当前草案并冻结输入；本工具不代替启动确认。"
+            + "本工具必须单独成批，同一批里的其它调用不得与它混用。")
     @ToolScope({AiToolNames.SCOPE_TASK_EXPORT, AiToolNames.SCOPE_TASK_IMPORT})
     @ToolRisk(ToolMeta.RiskLevel.WRITE)
     @ToolCategory(ToolMeta.Category.U)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String confirmStep(
-            @ToolParam(description = "目标步骤（可选）：导出向导只能 SELECT_DEFS/QUERY_COND/EXPORT；导入向导只能 UPLOAD/PRECHECK/IMPORT/PUBLISH（导入没有 SELECT_DEFS 步）。不传则推进到下一步", required = false) String step) {
+            @ToolParam(description = "目标步骤（可选）：导出向导只能 SELECT_DEFS/EXPORT；导入向导只能 UPLOAD/PRECHECK/IMPORT/PUBLISH。不传则推进到下一步", required = false) String step) {
         return FRONTEND_STUB;
     }
 
     // ==================== 生成式表单（DC-15：限定形态生成式 UI 的后端工具） ====================
 
     /**
-     * 生成式表单：在对话内渲染一张<b>白名单 schema 驱动</b>的表单，等用户填写后回灌值、继续本轮。
-     *
-     * <h2>两个场景（DC-15 明文）</h2>
-     * <ul>
-     * <li>{@code scenario=FILTER} —— <b>筛选条件填写</b>：用户不必为了填值而手动跳到导出向导的
-     * 「查询条件」步，在对话里就能填。<b>表单只收集值、不推进步骤</b>（提交后向导仍在原步骤，
-     * 权威步骤只由前端「下一步」/ {@code confirm_step} 改变）——"用户无需手动跳步"不等于
-     * AI 可以跳过 {@code confirm_step}：拿到值后仍按当前披露面继续，例如当前是 {@code SELECT_DEFS}
-     * 时，下一批要先 {@code confirm_step} 到 {@code QUERY_COND} 才能 {@code set_conditions}；</li>
-     * <li>{@code scenario=CLARIFY} —— <b>询问澄清</b>：信息不足时给用户一张结构化选择/表单，
-     * 避免自由文本往返（对应 DC-15 的"模型向用户提问时给出结构化选择/表单"）。</li>
-     * </ul>
-     *
-     * <p>2026-10-28（任务槽位批）：表单还要显式给 {@code purpose}
-     * （{@code SELECT_DEFINITIONS} / {@code SET_CONDITIONS} / {@code TASK_TYPE} /
-     * {@code GENERAL_CLARIFY}，缺省后者），
-     * 宿主按 purpose + 任务槽位判断"这张表还有没有真实缺口"，不按标题猜用途。
-     *
-     * <p>{@code TASK_TYPE} 固定为单个 enum 单选 {@code EXPORT/IMPORT}（类型未知才用，
-     * 已确定时零副作用拒绝并指回 {@code create_task}）；{@code SET_CONDITIONS} 使用
-     * {@code conditionMode=ALL/CUSTOM} 与 CUSTOM 可见的非必填文本框。ALL 或 CUSTOM 留空由宿主直接
-     * {@code confirm_step}；CUSTOM 非空文本才由模型结构化并经一次 {@code set_conditions(items)} 形成批量草案。
-     *
-     * <p>条件草案不写业务库；业务数据库由前端在下一步（{@code confirm_step}）/启动作业前
-     * {@code persistStepData} 提交。已知条件走批量草案时不弹表。
-     *
-     * <h2>披露范围（{@code *}）</h2>
-     * 本工具是通用信息收集能力：两个场景都可用于任务中心、任意业务页面以及没有显式工作区上下文的场景。
-     * 实际是否下发仍由真实信息缺口、purpose、任务槽位与下列后端闸门决定，
-     * 不因全局披露绕过步骤或槽位校验。
-     *
-     * <h2>四道后端闸门（本工具与其它前端工具的区别）</h2>
-     * <ol>
-     * <li><b>schema 白名单</b>（{@code form/GenerativeFormRules}，下发前）：
-     * 类型仅限 text/number/boolean/date/enum/multi_select，属性仅限白名单那几个，其余一律
-     * {@code FORM_SCHEMA_REJECTED} 且<b>不挂起、不下发</b>（前端永远看不到非法表单）；</li>
-     * <li><b>槽位放行</b>（下发前，2026-10-28）：{@code purpose=SELECT_DEFINITIONS} 且配置项已确定、
-     * 或 {@code purpose=SET_CONDITIONS} 且条件已覆盖全部配置项 ⇒ {@code FORM_SLOTS_ALREADY_KNOWN}
-     * 且<b>不挂起、不下发</b>（零副作用），把模型引回 select_definitions / set_conditions；缺槽位、
-     * 歧义与真实 {@code GENERAL_CLARIFY} 放行，但未绑定任务的创建入口不先收集配置项/条件
-     * （2026-10-29 追加：{@code TASK_TYPE} 且任务类型已确定、
-     * {@code SET_CONDITIONS} 且当前步骤已在 {@code EXPORT}/之后，同样零副作用拒绝）；</li>
-     * <li><b>回灌类型复核</b>（回灌时）：值必须与 schema 的类型逐字段相符（number 是数、date 是
-     * {@code yyyy-MM-dd} 合法日期、enum/multi_select 的值必须在选项内、未知字段拒绝、必填缺失拒绝），
-     * 不符即 400 {@code FORM_RESULT_REJECTED} 且<b>挂起保持未决</b>（可修正后重试）；</li>
-     * <li><b>取消终态</b>：用户关闭表单 ⇒ 前端以 {@code POST /api/ai/frontend-tool-result{...,cancelled:true}}
-     * 回灌，待决条目落 {@code FRONTEND_CANCELLED}（明确终态，不会无限悬置），恢复准入随即将当前 run
-     * 终止为 {@code CANCELLED}；不再调用模型，也不再发同类表单。</li>
-     * </ol>
-     * <b>等待没有上限</b>（用户裁决 2026-10-20 第 2 条）：{@code generative_form} 等的是人填表，
-     * 不套用 {@code app.ai.hitl.frontend-tool-timeout}（那个键只给 {@code navigate_to} 等即时执行类
-     * 前端工具做后端回执兜底）—— 用户不提交就一直等，直到提交或前端以 {@code cancelled=true} 放弃。
-     * 无论如何<b>不能</b>把"没收到回执"读成"工具未执行"：前端工具的副作用可能已经发生
-     * （例如表单已提交、文件已落盘），即时执行类前端工具真超时时的结局语义是<b>结局未知</b>
-     * （{@code FRONTEND_TIMEOUT}，见 {@code ConfirmGate#expireFrontend}）。
-     *
-     * <p><b>方法体是哨兵桩</b>（{@link #FRONTEND_STUB}）：副作用（渲染表单、收集值）在前端，
-     * 后端只挂起与回灌；schema 与回灌的校验在挂起机制里（{@code SpToolCallingManager}/
-     * {@code ConfirmGate} + {@code FrontendToolGuard}），不在此处。
+     * 白名单 schema 驱动的通用信息收集表单。任务类型与配置项使用显式 purpose，
+     * 通用澄清可缺省；已知槽位不重复询问。导出筛选值只在启动确认卡中核对，
+     * 不通过本工具恢复旧条件步骤。表单提交不推进步骤，取消形成真实终态。
      */
     @Tool(name = AiToolNames.GENERATIVE_FORM, description = "在对话内渲染结构化表单并等待用户填写，只用于真实信息缺口，不用于已知信息、预填确认或取消后自动重问。"
-            + "purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT/IMPORT 单选；SET_CONDITIONS 由宿主统一发放，模型不得自行调用。"
-            + "条件表单使用 conditionMode=ALL/CUSTOM；ALL 或 CUSTOM 留空均由宿主直接 confirm_step，CUSTOM 非空文本才交模型结构化。"
+            + "purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT/IMPORT 单选；导出筛选值在启动确认卡中核对，不使用本工具收集。"
             + "配置项已明确时直接使用 select_definitions。字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，"
             + "禁止 HTML、脚本和自定义属性；attachment 只能由用户上传，不得预填。"
             + "披露时保留完整当前 Schema 和联动能力，高级联动仍受后端白名单与闭集数据源校验。表单只收集值，不推进向导步骤；"
@@ -950,16 +831,15 @@ public class AiTools {
      * 入参<b>原文</b>的判定 —— record 反序列化会静默丢掉未知属性，而"白名单外的属性一律拒绝"
      * 恰恰要求看得见它们。两者的属性名由用例对账锁定（防止改了 record 却忘了白名单）。
      *
-     * @param scenario 场景：{@code FILTER}（收集筛选/查询条件）/ {@code CLARIFY}（信息不足时澄清）
-     * @param purpose  用途：{@code SELECT_DEFINITIONS}/{@code SET_CONDITIONS}/{@code TASK_TYPE}/{@code GENERAL_CLARIFY}
+     * @param scenario 场景：{@code CLARIFY}（信息不足时澄清）
+     * @param purpose  用途：{@code SELECT_DEFINITIONS}/{@code TASK_TYPE}/{@code GENERAL_CLARIFY}
      *                 （可选，缺省 {@code GENERAL_CLARIFY}；宿主按它判断槽位是否已齐）
      * @param title    表单标题（可选）
      * @param fields   字段列表（1..20）
      */
     public record FormSpec(
-            @ToolParam(description = "场景：FILTER（收集筛选/查询条件）或 CLARIFY（信息不足时向用户澄清）") String scenario,
-            @ToolParam(description = "用途（选择/条件/类型表单必须显式给）：SELECT_DEFINITIONS（收集配置项选择）/ "
-                    + "SET_CONDITIONS（收集筛选条件：只在 QUERY_COND，conditionMode=ALL/CUSTOM 加 CUSTOM 可选文本；ALL 或 CUSTOM 留空=全量）/ "
+            @ToolParam(description = "场景：CLARIFY（信息不足时向用户澄清）") String scenario,
+            @ToolParam(description = "用途（选择/类型表单必须显式给）：SELECT_DEFINITIONS（收集配置项选择）/ "
                     + "TASK_TYPE（收集任务类型：只在类型未知时，单个 enum 单选 EXPORT/IMPORT）/ "
                     + "GENERAL_CLARIFY（通用澄清，缺省）。宿主按用途判断槽位是否已齐，"
                     + "禁止靠标题猜用途", required = false) String purpose,

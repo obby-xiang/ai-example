@@ -1,6 +1,9 @@
 package com.example.configmgr.data.service;
 
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.service.ExportJobRunner;
@@ -69,6 +72,8 @@ class ConditionOperatorGuardTest {
     private TaskService taskService;
     @Autowired
     private ExportJobRunner exportJobRunner;
+    @Autowired
+    private ExportJobInputStore inputStore;
 
     // ── 求值器单元面 ──
 
@@ -130,13 +135,15 @@ class ConditionOperatorGuardTest {
         Task task = taskService.create(Task.TaskType.EXPORT, "S5F-守卫③-未知操作符");
         long taskId = task.getId();
         taskService.selectDefs(taskId, List.of(DEF));
-        taskService.setCondition(taskId, DEF, betweenJson());
 
         Job job = new Job();
         job.setTaskId(taskId);
         job.setJobType(Job.JobType.EXPORT);
         job.setStatus(Job.JobStatus.PENDING);
         job = jobRepository.save(job);
+        this.inputStore.freeze(1L, 101L, job.getId(), taskId, new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item(DEF, Map.of("fields", List.of(
+                        Map.of("fieldCode", "paramKey", "operator", "BETWEEN", "value", "a"))))), 1L));
         exportJobRunner.run(job);
 
         Job finished = jobRepository.findById(job.getId()).orElseThrow();

@@ -38,6 +38,7 @@ import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterControl;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
@@ -113,7 +114,8 @@ class CreateEntryCorrectionHitlTest {
 
     private static final String UNRESOLVED_ARGUMENTS = "{\"type\":\"EXPORT\",\"defCodes\":[\"cny货币字典\"],\"conditions\":{}}";
 
-    private static final String ARGUMENTS = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[],\"conditions\":{\"fields\":[]}}";
+    private static final String ARGUMENTS = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],"
+            + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}";
 
     private final InMemoryRunStore store = new InMemoryRunStore(true) {
         @Override
@@ -207,6 +209,10 @@ class CreateEntryCorrectionHitlTest {
         this.preflight = org.mockito.Mockito.spy(new ToolPreflightService(this.jobService, mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), this.definitionService));
         this.preflight.setExportFilterSchemaService(this.exportSchemaService);
+        this.preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
+                this.exportSchemaService, mock(ExportFilterOptionService.class)));
+        when(this.exportSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
         this.preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         this.preflight.setExportFilterDraftStore(this.exportDraftStore);
         this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, toolRegistry,
@@ -581,8 +587,11 @@ class CreateEntryCorrectionHitlTest {
             return new ProviderRuntime(base.providerId(), base.providerCode(), base.modelId(), base.baseUrl(),
                     base.completionsPath(), base.runtimeKey(), options, base.api(), recoveredModel, base.chatClient());
         });
+        when(this.exportSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
         unresolvedThenCorrected(AiToolNames.CREATE_TASK,
-                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[],\"conditions\":{\"fields\":[]}}");
+                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+                        + "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}");
 
         chat();
 
@@ -595,7 +604,10 @@ class CreateEntryCorrectionHitlTest {
                 assertThat(tool.getFunction().getName()).isEqualTo(AiToolNames.CREATE_TASK));
         assertThat(correction.extraBody()).containsEntry("thinking", Map.of("type", "disabled"));
         assertThat(correction.toolChoice()).isNull();
-        assertThat(correction.messages().getLast().content()).contains("conditions.fields=[]");
+        assertThat(correction.messages().getLast().content())
+                .contains("禁止 conditions.fields=[]")
+                .contains("原始未决条件必须保留")
+                .contains("只有原始用户明确不筛选时 conditions={} 才合法");
         org.mockito.Mockito.verify(this.providerRegistry, org.mockito.Mockito.times(2))
                 .forReasoningRecovery(any(), org.mockito.ArgumentMatchers.eq(recovery));
     }
@@ -1176,7 +1188,6 @@ class CreateEntryCorrectionHitlTest {
         TaskItem item = new TaskItem();
         item.setDefCode("CURRENCY");
         item.setStatus("READY");
-        item.setConditionJson("{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}");
         ready.setItems(List.of(item));
         when(this.taskService.findById(42L)).thenReturn(ready);
         when(this.taskService.findByIdRaw(42L)).thenReturn(Optional.of(ready));

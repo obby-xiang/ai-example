@@ -131,7 +131,7 @@ function task(type: 'EXPORT' | 'IMPORT', step: string, defCodes: string[]) {
     type,
     status: 'IN_PROGRESS',
     currentStep: step,
-    items: defCodes.map((defCode, index) => ({ id: index + 1, defCode, conditionJson: null })),
+    items: defCodes.map((defCode, index) => ({ id: index + 1, defCode })),
     settingsJson: null
   }
 }

@@ -6,7 +6,7 @@
  * 它直接 `tasksApi.selectDefs` 落库并写工作区。页面并不在场，任务里的选中集却已被改写：
  * 页面一旦挂载又按任务详情回灌，AI 与用户看到的是两条互相覆盖的事实。
  *
- * 收口口径：草案写类动作（`select_defs` / `set_conditions` / `goto_step`）只认**页面能力 handler**；
+ * 收口口径：草案写类动作（`select_defs` / `goto_step`）只认**页面能力 handler**；
  * handler 未注册 ⇒ 确定性失败（`handled=false`，文案「页面未就绪」），零业务 API、零工作区写、
  * 零 `workspace_changed`（不得假成功）。handler 已注册时交给页面（与用户手点同一套页面逻辑），
  * 契约层不再自己发写请求 —— 正常 handler 路径的页面语义由页面侧用例覆盖。

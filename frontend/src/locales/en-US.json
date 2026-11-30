@@ -391,12 +391,10 @@
         "unrecoverable": "Unrecoverable"
       },
       "scenario": {
-        "filter": "Filter criteria",
         "clarify": "Confirm details"
       },
       "purpose": {
         "selectDefinitions": "Select configuration items",
-        "setConditions": "Set filter conditions",
         "taskType": "Select task type"
       },
       "selectPlaceholder": "Select {label}",
@@ -1090,10 +1088,6 @@
       "summary": "Select definitions",
       "withCount": "Select definitions ({count})"
     },
-    "set_conditions": {
-      "title": "Set query conditions",
-      "summary": "Set query conditions"
-    },
     "set_import_mode": {
       "title": "Set import mode",
       "summary": "Set import mode",
@@ -1158,9 +1152,6 @@
     "export": {
       "selectDefs": {
         "title": "Select definitions"
-      },
-      "setConditions": {
-        "title": "Set query conditions"
       },
       "start": {
         "title": "Start export job"

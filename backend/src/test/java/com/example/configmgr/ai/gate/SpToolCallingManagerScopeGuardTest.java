@@ -237,28 +237,25 @@ class SpToolCallingManagerScopeGuardTest {
     /**
      * 向导写（WRITE / FRONTEND）在范围内：走前端挂起等回执，<b>不会</b>变成后端确认卡。
      *
-     * <p>这条锁住"风险档只用于如实披露"的口径：把 {@code set_conditions} 标成 WRITE 后，
+     * <p>这条锁住"风险档只用于如实披露"的口径：把 {@code select_definitions} 标成 WRITE 后，
      * 若哪天有人顺手把通道优先级改成"风险优先"，确认门就会拦住一次表单状态写 —— 那是无意义弹窗。
      */
     @Test
     void inScopeWizardWriteSuspendsAsFrontendWithoutConfirmCard() {
         stubRun();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("export", "EXPORT", "QUERY_COND", 7L, null)));
-        when(this.toolRegistry.channelOf("set_conditions")).thenReturn(ToolMeta.Channel.FRONTEND);
-        when(this.toolRegistry.riskOf("set_conditions")).thenReturn(ToolMeta.RiskLevel.WRITE);
-        when(this.toolRegistry.isContextMatched(eq("set_conditions"), any(AiContext.class))).thenReturn(true);
+        when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, null)));
+        when(this.toolRegistry.channelOf("select_definitions")).thenReturn(ToolMeta.Channel.FRONTEND);
+        when(this.toolRegistry.riskOf("select_definitions")).thenReturn(ToolMeta.RiskLevel.WRITE);
+        when(this.toolRegistry.isContextMatched(eq("select_definitions"), any(AiContext.class))).thenReturn(true);
         when(this.gate.awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
             PendingToolCall pending = invocation.getArgument(1);
             pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-            pending.setResultText("已批量设置查询条件（CURRENCY、REGION）");
+            pending.setResultText("已选择配置项（CURRENCY、REGION）");
             return pending;
         });
-        String args = "{\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"fields\":"
-                + "[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}},"
-                + "{\"defCode\":\"REGION\",\"conditions\":{\"fields\":"
-                + "[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"XN\"}]}}]}";
+        String args = "{\"codes\":[\"CURRENCY\",\"REGION\"],\"mode\":\"REPLACE\"}";
 
-        this.manager.executeToolCalls(prompt("set_conditions", args), response("set_conditions", args));
+        this.manager.executeToolCalls(prompt("select_definitions", args), response("select_definitions", args));
 
         // 请求帧由 ConfirmGate 发（此处 gate 是替身），本类能断言的是"确实进入了前端等待、
         // 而不是确认门等待"—— 这正是"WRITE 档不新增无意义确认卡"的接线证据。
@@ -274,10 +271,10 @@ class SpToolCallingManagerScopeGuardTest {
     @Test
     void rejectedWizardArgumentsNeverSuspendOrReachTheFrontend() {
         stubRun();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("export", "EXPORT", "QUERY_COND", 7L, null)));
-        when(this.toolRegistry.channelOf("set_conditions")).thenReturn(ToolMeta.Channel.FRONTEND);
-        when(this.toolRegistry.riskOf("set_conditions")).thenReturn(ToolMeta.RiskLevel.WRITE);
-        when(this.toolRegistry.isContextMatched(eq("set_conditions"), any(AiContext.class))).thenReturn(true);
+        when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, null)));
+        when(this.toolRegistry.channelOf("select_definitions")).thenReturn(ToolMeta.Channel.FRONTEND);
+        when(this.toolRegistry.riskOf("select_definitions")).thenReturn(ToolMeta.RiskLevel.WRITE);
+        when(this.toolRegistry.isContextMatched(eq("select_definitions"), any(AiContext.class))).thenReturn(true);
         var definitions = mock(com.example.configmgr.definition.service.DefinitionService.class);
         var definition = new com.example.configmgr.definition.entity.ConfigDefinition();
         definition.setCode("CURRENCY");
@@ -288,18 +285,15 @@ class SpToolCallingManagerScopeGuardTest {
         var guarded = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
                 this.beacon, this.cancellations, this.limiter,
                 List.of(new WizardActionGuard(definitions)));
-        // 第一项合法、第二项缺 conditions：整批拒绝，第一项也不得形成草案
-        String args = "{\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"fields\":["
-                + "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}},"
-                + "{\"defCode\":\"REGION\"}]}";
+        String args = "{\"codes\":[],\"mode\":\"REPLACE\"}";
 
-        ToolExecutionResult result = guarded.executeToolCalls(prompt("set_conditions", args),
-                response("set_conditions", args));
+        ToolExecutionResult result = guarded.executeToolCalls(prompt("select_definitions", args),
+                response("select_definitions", args));
 
         ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
         assertThat(envelope.ok()).isFalse();
         assertThat(envelope.code()).isEqualTo(WizardActionGuard.REJECTED_CODE);
-        assertThat(envelope.message()).contains("conditions");
+        assertThat(envelope.message()).contains("codes");
         verify(this.gate, never()).awaitFrontendResult(anyString(), any(PendingToolCall.class));
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
         verify(this.emitter, never()).frontendToolRequest(any(PendingToolCall.class), any());

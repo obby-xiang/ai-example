@@ -437,8 +437,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         Set<String> tags = buildTags(ctx);
         List<ToolCallback> disclosed = callbackMap.entrySet().stream()
                 .filter(e -> {
-                    if (!hasTaskBinding(e.getKey(), ctx) || !isConditionStructuringAllowed(e.getKey(), ctx)
-                            || !isKbAllowed(e.getKey())) {
+                    if (!isKbAllowed(e.getKey())) {
                         return false;
                     }
                     ToolMeta meta = metaMap.get(e.getKey());
@@ -450,29 +449,6 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 .map(Map.Entry::getValue)
                 .collect(Collectors.toList());
         return disclosed.isEmpty() ? List.of() : disclosed;
-    }
-
-    /**
-     * 条件结构化交棒保留当前动作与只读辅助能力，不开放创建任务、下发表单或启动作业。
-     */
-    private static final Set<String> CONDITION_STRUCTURING_TOOLS = Set.of(
-            AiToolNames.GET_CONFIG_DEF, AiToolNames.LIST_CONFIG_DEFS,
-            AiToolNames.SET_CONDITIONS, AiToolNames.CONFIRM_STEP,
-            "kb_search", "kb_read_doc", "kb_lookup_term", "read_tool_result");
-
-    /**
-     * 交棒标记只在 {@code QUERY_COND} 生效（离开步骤 = 完整工具面恢复，判据与披露面同源）。
-     */
-    private static boolean isConditionStructuringAllowed(String name, AiContext ctx) {
-        if (ctx == null || !"QUERY_COND".equals(ctx.getStep()) || ctx.getExtra() == null
-                || !Boolean.TRUE.equals(ctx.getExtra().get(AiContext.EXTRA_CONDITION_STRUCTURE_HANDOFF))) {
-            return true;
-        }
-        return CONDITION_STRUCTURING_TOOLS.contains(name);
-    }
-
-    private static boolean hasTaskBinding(String name, AiContext ctx) {
-        return !AiToolNames.SET_CONDITIONS.equals(name) || ctx != null && ctx.getTaskId() != null;
     }
 
     private boolean isKbAllowed(String name) {
@@ -527,8 +503,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         AiContext effective = ctx == null ? AiContext.empty() : ctx;
         ToolMeta meta = metaMap.get(name);
         boolean scopeOk = meta == null || isScopeAllowed(meta, buildTags(effective));
-        return scopeOk && hasTaskBinding(name, effective) && !isSheetDisabled(name)
-                && isConditionStructuringAllowed(name, effective) && isKbAllowed(name);
+        return scopeOk && !isSheetDisabled(name) && isKbAllowed(name);
     }
 
     public boolean matchesContext(String name, AiContext ctx) {

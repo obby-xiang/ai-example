@@ -4,7 +4,6 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.annotation.JsonIgnore;
-
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -305,9 +304,6 @@ public class ResumeService {
     public void setDefinitionSelectionForm(com.example.configmgr.ai.form.DefinitionSelectionForm form) {
         this.definitionSelectionForm = form;
     }
-
-    @Autowired(required = false)
-    private com.example.configmgr.ai.form.ConditionsForm conditionsForm;
 
     @Autowired(required = false)
     private com.example.configmgr.ai.form.ExportStartForm exportStartForm;
@@ -1629,9 +1625,7 @@ public class ResumeService {
     private ResumeResult parkResumeIfDue(ResumeState state) {
         ResumeResult result = parkDefinitionForms(state);
         if (result != null) return result;
-        result = parkConditionForms(state);
-        if (result != null) return result;
-        return persistConditionHandoff(state);
+        return parkExportStart(state);
     }
 
     private ResumeResult parkDefinitionForms(ResumeState state) {
@@ -1656,17 +1650,7 @@ public class ResumeService {
         return new ResumeResult(Outcome.ACCEPTED, state.body);
     }
 
-    private ResumeResult parkConditionForms(ResumeState state) {
-        state.enteredQueryCond = state.settledInBatch.stream()
-                .anyMatch(pending -> pending != null && "confirm_step".equals(pending.getName())
-                        && com.example.configmgr.ai.tool.ToolOutcome.OK == pending.effectiveOutcome());
-        if (this.conditionsForm != null && this.conditionsForm.parkIfDueAtQueryCond(state.runId, state.nextHopContext,
-                state.history, !state.enteredQueryCond)) {
-            state.body.put("resumed", false);
-            state.body.put("reason", conditionParkReason(state.runId));
-            state.body.put("taskId", state.nextHopContext.getTaskId());
-            return new ResumeResult(Outcome.ACCEPTED, state.body);
-        }
+    private ResumeResult parkExportStart(ResumeState state) {
         com.example.configmgr.ai.form.ExportStartForm.ParkResult exportPark = this.exportStartForm == null
                 ? com.example.configmgr.ai.form.ExportStartForm.ParkResult.NOT_DUE
                 : this.exportStartForm.parkIfDueAtExportResult(state.runId, state.nextHopContext, state.history);
@@ -1682,30 +1666,6 @@ public class ResumeService {
             state.body.put("taskId", state.nextHopContext.getTaskId());
             return new ResumeResult(Outcome.ACCEPTED, state.body);
         }
-        return null;
-    }
-
-    private ResumeResult persistConditionHandoff(ResumeState state) {
-        boolean handoff = state.nextHopContext.getExtra() != null && Boolean.TRUE.equals(
-                state.nextHopContext.getExtra().get(AiContext.EXTRA_CONDITION_STRUCTURE_HANDOFF));
-        if (handoff && !"QUERY_COND".equals(state.nextHopContext.getStep())) {
-            Map<String, Object> extra = new LinkedHashMap<>(state.nextHopContext.getExtra());
-            extra.remove(AiContext.EXTRA_CONDITION_STRUCTURE_HANDOFF);
-            state.nextHopContext = AiContext.of(state.nextHopContext.getPage(), state.nextHopContext.getTaskType(),
-                    state.nextHopContext.getStep(), state.nextHopContext.getTaskId(), state.nextHopContext.getTaskStatus(),
-                    extra);
-            handoff = false;
-            if (!isPersistHandoffContext(state.runId, state.snapshot, state.nextHopContext)) {
-                return resumeStatusWriteRefused(state.runId, state.body);
-            }
-        } else if (handoff && !isPersistHandoffContext(state.runId, state.snapshot, state.nextHopContext)) {
-            return resumeStatusWriteRefused(state.runId, state.body);
-        }
-        state.conditionInstruction = state.enteredQueryCond && handoff
-                ? SyntheticMessages.internalUser(SyntheticMessages.EXPORT_CORRECTION_PREFIX
-                + "当前只处理筛选条件：需要字段信息时调用 get_config_def；用户已给条件时调用 set_conditions；"
-                + "用户未给条件时调用 confirm_step，由宿主收集一次。不要用正文解释或反问代替这些动作。",
-                SyntheticMessages.Kind.CORRECTION, "condition-handoff") : null;
         return null;
     }
 
@@ -1824,10 +1784,6 @@ public class ResumeService {
     }
 
     private ResumeResult completeResumeHandoff(ResumeState state) {
-        if (state.conditionInstruction != null) {
-            state.history = new ArrayList<>(state.history);
-            state.history.add(state.conditionInstruction);
-        }
         state.body.put("resumed", true);
         state.body.put("rebuiltTools", state.rebuilt);
         state.body.put("promptMessageCount", state.history.size());
@@ -1985,8 +1941,6 @@ public class ResumeService {
         private List<PendingToolCall> settledInBatch;
         private final List<String> rebuilt = new ArrayList<>();
         private int rebuiltToolTokens;
-        private boolean enteredQueryCond;
-        private Message conditionInstruction;
         private ContextCompactor.Outcome compaction;
 
         private ResumeState(String runId, String resumeKey, LeaseService.Lease lease, boolean freshLease,
@@ -2008,7 +1962,7 @@ public class ResumeService {
      * 首轮的刷新点在 {@code SpToolCallingManager} 执行循环的尾部。生产 {@code app.ai.park.enabled=true}
      * 时 {@code create_task} / {@code navigate_to} / {@code confirm_step} 都在<b>那个点之前</b>就挂起
      * （{@code RunParkedException} 直接结束这一轮），刷新一次都跑不到 —— 续跑随后拿请求边界的旧
-     * {@link AiContext} 构造下一跳，于是步骤工具（{@code select_definitions} / {@code set_conditions} /
+     * {@link AiContext} 构造下一跳，于是步骤工具（{@code select_definitions} / {@code confirm_step} /
      * {@code start_export}）永远不披露。
      *
      * <h2>三条口径</h2>
@@ -2094,6 +2048,10 @@ public class ResumeService {
                 if (next != null && next.isPresent()) {
                     current = next.get();
                 }
+            } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
+                current = ex.context();
+                log.warn("post-batch export filter draft write failed; keeping blocked context runId={} tool={}", runId,
+                        entry.getName(), ex);
             } catch (RuntimeException ex) {
                 // 保留旧上下文继续折下一条：一条读库失败不代表整批结果不可用
                 log.warn("post-batch context refresh failed, keeping old context (resume unaffected) runId={} tool={}", runId,
@@ -2155,46 +2113,6 @@ public class ResumeService {
             log.warn("pre-handoff task slot recompute failed, keeping old slots (resume unaffected) runId={}", runId, ex);
             return context;
         }
-    }
-
-    /**
-     * 条件交棒的既有原因码：候选草案（{@code set_conditions}）单独标识；条件表及其明确留空后的
-     * 确定推进沿用 {@code CONDITIONS_FORM_PARKED}，不新增协议值。
-     *
-     * <p>事实源是刚挂起的待决条目（{@code park} 已写盘）；读失败按条件表返回（既有文案，不新增失败路径）。
-     */
-    private String conditionParkReason(String runId) {
-        try {
-            for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
-                if (pending != null && PendingToolCall.PENDING.equals(pending.getStatus())
-                        && AiToolNames.SET_CONDITIONS.equals(pending.getName())) {
-                    return "CONDITION_DRAFTS_PARKED";
-                }
-            }
-        } catch (RuntimeException ex) {
-            log.warn("cannot distinguish conditional handoff payload, returning conditional parked runId={}", runId, ex);
-        }
-        return "CONDITIONS_FORM_PARKED";
-    }
-
-    /**
-     * 条件结构化交棒标记的写回口（置位/清理都走这里）。
-     *
-     * <p>为什么必须落库：披露面用的是<b>本跳</b>这份内存上下文，而执行面的第三道防线
-     * （{@code ToolRegistry#matchesContext}）读的是<b>快照</b>上下文，{@link AiContext#fromMap}
-     * 又是拷贝 —— 只改内存对象时 guard 与下一次续跑都看不到。
-     *
-     * <p>写门与其它交棒写点同源（{@code saveStatusUnlessCancelled}）：取消已先到 / 租约只读 /
-     * fence 陈旧 ⇒ {@code false}，调用方必须<b>不驱动模型</b>（本方法不驱动任何东西，不引入双驱动）。
-     */
-    private boolean isPersistHandoffContext(String runId, RunSnapshot snapshot, AiContext context) {
-        snapshot.setContext(context.toMap());
-        if (this.store.isStatusSavedUnlessCancelled(snapshot)) {
-            return true;
-        }
-        log.info("condition handoff context write refused by write gate runId={} step={} (recheck cancel/authority, no drive)",
-                runId, context.getStep());
-        return false;
     }
 
     /**

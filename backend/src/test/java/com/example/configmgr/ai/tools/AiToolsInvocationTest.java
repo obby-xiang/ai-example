@@ -171,11 +171,11 @@ class AiToolsInvocationTest {
     @Test
     void exportToolChainRunsRealJobAndWritesFile() throws Exception {
         long taskId = firstId(aiTools.createTask("EXPORT", "S5A-AI-导出", null, null, ctx("s5a-create-4")));
-        taskService.selectDefs(taskId, List.of(SYS_PARAM));
-        taskService.setCondition(taskId, SYS_PARAM,
-                "{\"fields\":[{\"fieldCode\":\"paramKey\",\"operator\":\"CONTAINS\",\"value\":\"param.2\"}]}");
+        taskService.selectDefs(taskId, List.of("CURRENCY"));
 
-        assertThat(aiTools.startExport(taskId)).contains("导出作业已启动");
+        assertThat(aiTools.startExport(taskId, List.of(new com.example.configmgr.export.filter.ExportJobInput.Item(
+                "CURRENCY", Map.of("code", "CNY"))), 1L, "sha256:confirmed", null))
+                .contains("导出作业已启动");
 
         Job job = awaitJob(taskId, Job.JobType.EXPORT);
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
@@ -183,8 +183,8 @@ class AiToolsInvocationTest {
 
         // param.2、param.20~29 = 11 行；导出文件由作业真落盘
         TaskFile file = taskFileRepository
-                .findByTaskIdAndDefCodeAndFileType(taskId, SYS_PARAM, "EXPORT").orElseThrow();
-        assertThat(file.getRowCount()).isEqualTo(11);
+                .findByTaskIdAndDefCodeAndFileType(taskId, "CURRENCY", "EXPORT").orElseThrow();
+        assertThat(file.getRowCount()).isEqualTo(1);
         assertThat(fileStorage.read(file.getStoragePath())).isNotEmpty();
     }
 

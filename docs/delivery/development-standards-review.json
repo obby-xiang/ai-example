@@ -10517,6 +10517,111 @@
           "reason": "主控接受的DeepSeek补强新增accepts only latest schema request across task changes and stale failure，A→B→A后以最新A成功为起点，旧B成功把CNY覆盖成USD取得RED；加入schemaRequestSeq/taskId守卫后旧B成功不覆盖、旧A失败不显示、提交保留最新A revision/fingerprint，最终1/1 GREEN。reloads schema values and identity、hydrates pending values、allows only one job三个指定回归分别1/1通过，npm run typecheck通过，返修文件经IDEA format.bat -allowDefaults输出OK。此前14个前端用例及一个后端单方法均独立RED后GREEN，后端compile为BUILD SUCCESS。未运行文件级/批量/循环/全量测试，未启动服务；真实浏览器、REST、Redis Cluster及多实例NOT_RUN，未使用CU或子代理，未commit/push。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0048b61cc20d0aa73a4bfa1f78c2a3b94737df5ece18594e66734e9a33c7fca6",
+      "status": "reviewed",
+      "reason": "Kimi主控与DeepSeek最终复核通过：K3.1 Pro按当前暂存区逐文件逐hunk复核Task 6，ExportFilterConditionValidator统一创建预检、启动卡预检、RunContextRefresher和ExportLaunchService的字段白名单、operator、选项、必填与值形状校验。缺失conditions或{}明确全量；可选空白文本与空白单选/多选元素仅跳过且保留其他有效条件，不调用选项校验，空多选仅该字段未使用。conditions=[]、空字符串等非对象在persist入口先拒绝，fields=[]、非fields、未声明字段、非法operator、非字符串及未知多余键继续拒绝，归一后无有效字段的创建摘要也显示不筛选/全部数据。所有草案写失败以保留cause的IllegalStateException和EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED阻断，SpToolCallingManager/ResumeService保存标记。correction禁止fields=[]且保留原未决条件，生产旧conditionJson/QUERY_COND/set_conditions/startExport(Long)/FILTER scenario已清理，数据浏览普通筛选保留，tools.yaml版本为2026-11-30.1。主控final-validation-review与DeepSeek non-object-review证据见<deepseek-task6-legacy-removal>/final-validation-review.md和<deepseek-task6-legacy-removal>/non-object-review.md。",
+      "reviewedAt": "2026-12-01T01:20:45+08:00",
+      "reviewer": "Kimi主控逐hunk复核+DeepSeek独立复测 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "create_task与启动卡统一使用共享ExportFilterConditionValidator，缺失conditions或{}为明确全量，可选空白文本与空白选择元素仅跳过且归一摘要显示不筛选/全部数据；非对象conditions、fields=[]、非fields、未声明字段、非法operator、非字符串及未知多余键继续拒绝。",
+          "reason": "主控明确可选空白字符串不是类型错误，同时非对象JSON不得被isEmpty误当显式全量，归一后无有效字段也不能显示已设置。",
+          "impact": "共享校验器过滤空白值且只有非空选择调用optionService；persist在isEmpty前先要求JSON object，非法创建不进入确认或启动，绕过预检也抛出带cause的阻断异常并保存EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED。"
+        },
+        {
+          "change": "create-entry correction禁止fields=[]并要求保留原始未决条件，只有原始明确不筛选才允许conditions={}；REFERENCES_UNRESOLVED非空条件保护保持不变。",
+          "reason": "旧提示会引导模型用fields=[]表示全量，与共享校验拒绝的非法形状冲突，且可能清空原始条件。",
+          "impact": "ResilientChatService、AiTools及tools.yaml同步新指令，corrected empty conditions继续fail-closed，不为通过测试放宽保护。"
+        },
+        {
+          "change": "删除TaskItem.conditionJson、条件PUT、QUERY_COND、set_conditions及旧表单/投影/恢复链，新增V5删除condition_json列。",
+          "reason": "旧链已被Redis草案、冻结输入和统一ExportLaunchService替代，禁止兼容委托、旧字段双读或旧列保留。",
+          "impact": "实体、REST、AI工具披露、GenerativeForm、Run/Resume、前端类型与workspace状态全部收敛到选择配置→筛选弹窗→进度结果。"
+        },
+        {
+          "change": "清理GenerativeFormRules的FILTER scenario、AiPanel残留SET_CONDITIONS标题与locale无用键，旧测试同步迁移或删除，tools.yaml版本确认为2026-11-30.1。",
+          "reason": "旧生成式条件表单与统一筛选启动确认卡重复，残留投影和测试会固化已删除协议。",
+          "impact": "仅CLARIFY保留，数据浏览本地ConditionForm与普通筛选能力不删除，ExportWizardView注释改为配置选择与启动冻结语义。"
+        },
+        {
+          "change": "前端ExportWizardView收敛为两步，旧startExport、条件恢复、queryConditions和专用条件工具链删除；数据浏览共用ConditionForm不删除。",
+          "reason": "人工与AI均只读当前草案并冻结启动，旧条件不再参与恢复或作业输入。",
+          "impact": "人工按钮只打开统一筛选弹窗，AI启动结果继续挂接JobProgress；通用数据浏览查询条件组件和类型仍可用。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java", "status": "checked", "reason": "即时执行前端工具注释与清单移除set_conditions并改为5项，配置语义未改。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ConditionDraftProjectionService.java", "status": "checked", "reason": "旧condition-drafts投影类及其生产消费者全部删除，无兼容读取。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ConditionsForm.java", "status": "checked", "reason": "旧宿主条件表单、QUERY_COND推进和条件闸实现整体删除，run/resume/gate依赖已先清理。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "配置选择成功后明确推进EXPORT而非QUERY_COND，保留选择确认和幂等挂起。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ExportConditionWorkflow.java", "status": "checked", "reason": "旧任务conditionJson工作流及条件三态计划已无生产消费者，直接删除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java", "status": "checked", "reason": "构造器不再依赖ConditionsForm；prepareExport抛出阻断异常时保存标记上下文并返回NOT_DUE，写失败或非法形状均不生成启动确认卡。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java", "status": "checked", "reason": "用途闭集移除SET_CONDITIONS，保留SELECT_DEFINITIONS、TASK_TYPE和GENERAL_CLARIFY。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java", "status": "checked", "reason": "仅保留任务类型和配置选择槽位校验，旧条件步骤/草案/引导分支全部删除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java", "status": "checked", "reason": "SCENARIOS仅保留CLARIFY，旧FILTER收集场景及无消费者说明删除，通用澄清字段白名单与数据浏览普通筛选不受影响。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java", "status": "checked", "reason": "仅同步现行示例注释为select_definitions，通用宿主挂起机制不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "确认草案写失败统一保留cause并保存EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED，决策保持未批准，不以REJECTED文案掩盖存储失败或继续启动。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java", "status": "checked", "reason": "persist在isEmpty前先要求conditions为JSON object，数组/空字符串等不再误写全量；所有RuntimeException包装为保留cause的ExportFilterDraftWriteException并携带阻断上下文，空{}与空候选合法。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "旧条件决策已删除；创建后刷新及start_export预检捕获写异常时保存阻断快照并阻止出卡，REFERENCES_UNRESOLVED非空保护保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "创建与启动预检统一调用共享校验器，缺失conditions、{}或归一后无有效字段均显示不筛选/全部数据，实际有效条件仍显示已设置；fields=[]、非fields、非法operator和非字符串拒绝，prepareExport写失败携带阻断上下文。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java", "status": "checked", "reason": "会话任务候选只保存defCodes，保存/合并逻辑不再读写conditions，TTL与单键CAS保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java", "status": "checked", "reason": "提示规则不再披露set_conditions或QUERY_COND，启动筛选值仅在确认卡核对。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "correction禁止fields=[]并要求原始未决条件不得清空，仅原始明确不筛选允许{}，REFERENCES_UNRESOLVED非空保护未放宽；旧条件表挂起已删除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "续跑不再恢复旧条件交棒；捕获草案写异常后保留并持久化阻断上下文，WARN继续不再丢标记或默认可启动。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/ConditionAssessment.java", "status": "checked", "reason": "旧conditionJson三态解析类已无生产引用，直接删除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/ConditionCommand.java", "status": "checked", "reason": "旧条件命令record及conditionJson字段无生产消费者，直接删除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java", "status": "checked", "reason": "槽位只保留任务类型和defCodes，旧任务条件读取与三态判断全部移除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlots.java", "status": "checked", "reason": "TaskSlots收敛为taskType/defCodes/unavailable，不再序列化旧条件槽位。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/AiContext.java", "status": "checked", "reason": "删除conditionStructureHandoff标记，页面/任务/step/extra结构其余不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java", "status": "checked", "reason": "ALL和scope中移除set_conditions及EXPORT_QUERY_COND，旧工具不能披露。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java", "status": "checked", "reason": "工作区只渲染任务类型和配置项，旧条件文本、未决定及全量提示不再生成。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java", "status": "checked", "reason": "披露与执行匹配移除条件交棒过滤和set_conditions任务绑定，其他scope/KB规则保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java", "status": "checked", "reason": "删除set_conditions专用minItems分支，通用$defs提升逻辑不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/WizardActionGuard.java", "status": "checked", "reason": "校验器仅负责select_definitions的编码/mode/定义，批量条件与任务条件选中检查已删除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "旧set_conditions/startExport(Long)已删除；create_task描述改为缺失或{}均全量并禁止fields=[]，FormSpec场景只保留CLARIFY，启动确认卡冻结输入语义一致。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "GET /ai/condition-drafts及投影依赖删除，其他AI会话接口不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java", "status": "checked", "reason": "共享校验器复用Task 1 schema/options，严格拒绝fields=[]、未知键、非法operator和非字符串；可选空白文本与空白选择元素在归一阶段跳过，仅非空选择调用optionService，其他有效字段保留且不写null。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java", "status": "checked", "reason": "实际启动不再保留第二套私有规范化，选择匹配后委托共享校验器，空{}全量、空多选未使用、选项校验和冻结幂等保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java", "status": "checked", "reason": "条件PUT、JSON转换helper和ObjectMapper依赖删除，任务选择/步骤/文件接口保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/entity/TaskItem.java", "status": "checked", "reason": "实体移除condition_json字段，选择配置所需的defCode/sortOrder/status保留。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java", "status": "checked", "reason": "setCondition写入口删除，步骤白名单提示改为SELECT_DEFS/EXPORT，任务/作业链不改。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/service/TaskSteps.java", "status": "checked", "reason": "EXPORT序列收敛SELECT_DEFS→EXPORT，条件步常量及条件门方法删除，导入序列不变。"},
+        {"path": "backend/src/main/resources/ai/tools.yaml", "status": "checked", "reason": "版本保持2026-11-30.1，create_task改为缺失或{}全量并禁止fields=[]，confirm_step保留筛选启动确认卡与冻结输入说明，无旧工具条目。"},
+        {"path": "backend/src/main/resources/db/migration/V5__drop_task_item_condition_json.sql", "status": "checked", "reason": "唯一迁移语句ALTER TABLE task_items DROP COLUMN condition_json，不保留旧列。"},
+        {"path": "frontend/src/api/ai.ts", "status": "checked", "reason": "conditionDrafts API、类型导入和aiApi注册删除，其他会话请求/确认input透传不变。"},
+        {"path": "frontend/src/api/tasks.ts", "status": "checked", "reason": "setCondition条件PUT及tasksApi注册删除，selectDefs/goToStep/文件链保留。"},
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "删除SET_CONDITIONS标题映射及FILTER推断，未显式purpose时只按配置定义或GENERAL_CLARIFY展示，不影响其他卡片。"},
+        {"path": "frontend/src/components/wizard/ConditionForm.vue", "status": "checked", "reason": "数据浏览共用ConditionForm及全部条件交互保留，仅更新为通用条件能力注释，未删除组件。"},
+        {"path": "frontend/src/locales/en-US.json", "status": "checked", "reason": "删除setConditions用途、export.setConditions和scenario.filter无用键，其他英文i18n与中文键集保持一致。"},
+        {"path": "frontend/src/locales/zh-CN.json", "status": "checked", "reason": "删除setConditions用途、export.setConditions和scenario.filter无用键，其他中文i18n与英文键集保持一致。"},
+        {"path": "frontend/src/stores/ai.ts", "status": "checked", "reason": "静默成功ui_event集合移除set_conditions，确认/取消/深层状态行为不变。"},
+        {"path": "frontend/src/stores/workspace.ts", "status": "checked", "reason": "queryConditions及set_conditions事件/handler/标签全部删除，select_defs/goto_step和任务隔离逻辑保留。"},
+        {"path": "frontend/src/types/ai.ts", "status": "checked", "reason": "ConditionDraftProjection类型和QUERY_COND注释删除，ConfirmRequest.input等其他AI类型不变。"},
+        {"path": "frontend/src/types/condition.ts", "status": "checked", "reason": "通用条件类型/解析/stringify保留，注释改为冻结输入与数据浏览，不再指向TaskItem.conditionJson。"},
+        {"path": "frontend/src/types/task.ts", "status": "checked", "reason": "TaskSteps.EXPORT改为SELECT_DEFS/EXPORT，TaskItem.conditionJson类型删除，业务任务/作业/文件类型保留。"},
+        {"path": "frontend/src/types/tools.ts", "status": "checked", "reason": "normalizeConditionBatch、SetConditionItem及set_conditions ui_event类型/白名单删除，其他工具事件不变。"},
+        {"path": "frontend/src/types/workspace.ts", "status": "checked", "reason": "export.setConditions/export.start handler和queryConditions删除，WorkspaceSnapshot仅保留当前选择/导入模式等事实。"},
+        {"path": "frontend/src/utils/card-content.ts", "status": "checked", "reason": "QUERY_COND卡片文案分支删除，EXPORT与其他步骤映射保留。"},
+        {"path": "frontend/src/utils/condition-payload.ts", "status": "checked", "reason": "set_conditions专用载荷校验文件无生产消费者，直接删除。"},
+        {"path": "frontend/src/utils/format.ts", "status": "checked", "reason": "QUERY_COND步骤标签删除，其他任务步骤标签保持。"},
+        {"path": "frontend/src/utils/frontend-tools.ts", "status": "checked", "reason": "WORKSPACE_ACTIONS、参数归一、特殊执行与ui_event分发中的set_conditions全部移除，select_definitions/confirm_step保留。"},
+        {"path": "frontend/src/utils/tool-summaries.ts", "status": "checked", "reason": "set_conditions摘要分支和旧注释删除，其他工具摘要映射不变。"},
+        {"path": "frontend/src/views/AiFeedbackView.vue", "status": "checked", "reason": "仅删除进入页面时的queryConditions空初始化，反馈视图其余行为不变。"},
+        {"path": "frontend/src/views/AiSettingsView.vue", "status": "checked", "reason": "仅删除工作区queryConditions空初始化，模型设置/探针行为不变。"},
+        {"path": "frontend/src/views/DataBrowserView.vue", "status": "checked", "reason": "仅删除两处queryConditions空初始化，数据浏览本地ConditionForm、筛选和分页能力完整保留。"},
+        {"path": "frontend/src/views/ExportWizardView.vue", "status": "checked", "reason": "两步向导只保留选择配置与筛选启动/进度结果，旧条件编辑/恢复/startExport/createJob及专用handler全部删除，统一弹窗防重和任务切换行为保持。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用Task 1固定schema/options、ExportLaunchService既有规范化出口、Jackson、Spring、Vue与ConditionForm；共享校验器只是抽取同一规则，无新增依赖或第二套并行条件框架。"},
+        "java-api-style": {"status": "checked", "reason": "新增/触及Java方法均在50行与圈复杂度20内，控制块有大括号，无通配/static import；草案items不可变，JSON字段/long格式沿用既有注解，未引入Lombok equals/hashCode或直接Boolean拆箱。"},
+        "logging-exception-safety": {"status": "checked", "reason": "非法字段、空fields容器和非法值容器使用固定英文参数异常，草案写失败以runId/taskId安全摘要WARN留痕，不向用户或模型回显原始异常体；失败不包装为空成功或未经选择的静默全量。"},
+        "toc-interaction": {"status": "checked", "reason": "导出向导只保留选择配置、统一筛选弹窗和进度结果，预检空表单中英文均明确不筛选/全部数据，旧中英文工具文案同步删除；数据浏览ConditionForm及可访问交互不删。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "草案按当前tenant/session/run写入并沿用既有TTL，创建不写TaskItem；显式conditions={}是有意全量而非缺失回退，写失败标记阻断宿主和直接启动，旧字段不双读，AI/人工继续一次冻结启动。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "本批仅处理完整JSON对象和表单字符串，未修改字节流、增量UTF-8、SSE分帧、代理对、字素簇或正文截断逻辑。"},
+        "verification-review": {"status": "checked", "reason": "主控/DeepSeek指出的fields=[]、非fields、未知operator、启动非法形状、绕过预检写失败、correction空条件及共享happy path均先取得独立RED再GREEN；Resume/启动卡写失败持久化也通过暂时回退调用方处理取得RED后恢复GREEN。最终空白文本+有效CNY只保留CNY、全空白字段得到{}、空白多选不调用options均独立RED→GREEN；conditions=[]与空字符串均先误写全量取得RED，修复后零写入并保留阻断标记/cause，归一全空白摘要显示不筛选且实际筛选摘要不变。非字符串、fields=[]、非fields、未知operator及冻结主链复跑通过。16个生产文件此前IDEA format.bat输出OK，本次共享校验器再次输出OK，最终compile/typecheck通过；formatter退出阶段第三方MTStartupLicenseCheckActivity disposed异常已记录。readOnlyEndpointShowsTheSameDisclosure独立失败与SpToolCallingManagerDynamicDisclosureTest另两项失败/超时的归因均UNKNOWN，未擅修。未运行类级/批量/循环/全量测试，未启动服务；真实浏览器、REST、Redis Cluster、多实例和DeepSeek真实复测均NOT_RUN，未使用CU或子代理，未commit/push。"}
+      }
     }
   ]
 }

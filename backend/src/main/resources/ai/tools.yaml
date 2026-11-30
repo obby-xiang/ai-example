@@ -1,113 +1,4 @@
-# 工具定义覆盖（阶段 A：classpath YAML）
-#
-# 契约（本批裁决 D-3）：**注解是缺省，本文件是可选覆盖**。
-# - 只有写了的字段才覆盖；`description` / `inputSchema` 缺省 ⇒ 用 `@Tool` / `@ToolParam` 反射值；
-# - 写了 `inputSchema` 就与反射 schema 对账（property 名/类型 + required 集合），漂移即启动失败；
-# - `modelName` 缺省 = `toolKey`；`titleKey` 缺省 = `tool.<toolKey>.title`；
-# - `status` 缺省视为 published。
-#
-# 模型侧 description 保持稳定中文单语，不随用户 locale 切换；注解缺省与有效覆盖按语义同步，
-# 前端镜像只同步工具边界，不把展示文案当作另一套模型定义。
-#
-# 改 description 会击穿 prompt 缓存（tools → system → messages 前缀），故将来改描述
-# 必须发新 version 并留痕，禁止"保存即生效"式编辑。
-# 2026-10-27.2 → 2026-10-27.3（2026-10-28 步骤披露与筛选链路收口）：向导动作按**能成功的步骤**披露，
-# set_conditions 只能在 QUERY_COND 调、SELECT_DEFS 下必须先 confirm_step 推进；描述与注解 @ToolScope
-# 同批改（披露面与前端 allowSteps 同源），改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.3 → 2026-10-27.4（2026-10-28 已知信息复用收口）：用户已明确的配置项/筛选条件与值直接用于工具，
-# generative_form 只补真实信息缺口（不用于已知信息、预填确认、取消后自动重问）；描述与注解 @Tool 同批改，
-# 改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.4 → 2026-10-27.5（2026-10-28 槽位填充 + 条件放行）：表单用途 purpose 显式化
-# （SELECT_DEFINITIONS/SET_CONDITIONS/GENERAL_CLARIFY，缺省 GENERAL_CLARIFY），宿主按 purpose 与
-# 「任务槽位」判断槽位是否已齐；槽位已确定的收集表单被零副作用拒绝（FORM_SLOTS_ALREADY_KNOWN）。
-# 2026-10-27.5 → 2026-10-27.6（2026-10-29 规则冲突统一）：任务已完成（COMPLETED）不再是下载/打开编辑器的
-# 理由（只在用户明确意图时调用，状态不是授权）；未设筛选按「全量」呈现（不设条件即全量，不再反复收集条件）。
-# 2026-10-27.6 → 2026-10-27.7（2026-10-29 复核返修）：confirm_step 的"失败即停"补第 29 条零副作用一次纠正例外
-# （同参数/同目标仍禁），YAML 与 AiTools 注解回落同批；改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.7 → 2026-10-27.8（2026-10-29 审核问题 1/2，新建任务口径）：无论任务中心还是已有/已完成任务页面，
-# 用户明确要新建导出/导入任务就直接调 create_task（只 type + 可选 title，不先追问配置/文件、不先用
-# list_config_defs 摸底）；旧任务的配置/步骤/完成状态不属于新任务（除非用户明确要求沿用）。
-# 2026-10-27.8 → 2026-10-27.9（2026-10-29 闭环批：任务类型与筛选条件收集口径）：类型未知必须用
-# generative_form(purpose=TASK_TYPE) 的单个 enum 单选（EXPORT/IMPORT），不文字反问；类型已确定时零副作用
-# 拒绝并指回 create_task。条件只在 QUERY_COND 用一个非必填自由文本框（longText 可选）收集，留空即全量推进；
-# 条件已明确或已到 EXPORT 及之后不再收条件表单（该口径已在 .10 收紧为只在 QUERY_COND，见下条）。
-# 描述与注解 @Tool 同批改，version 同步升。
-# 2026-10-27.9 → 2026-10-27.10（2026-10-29 返修：条件框只在 QUERY_COND 出现一次）：守卫收成
-# 「有明确步骤时只有 QUERY_COND 允许 SET_CONDITIONS」（SELECT_DEFS/EXPORT/DONE/导入链一律零副作用拒绝）；
-# 规则 30 / confirm_step / set_conditions 的描述统一为「进入 QUERY_COND 给一次非必填自由文本框，留空直接推进，
-# 不得重复收集或文字追问」，删除与规则 26 冲突的「不要为条件弹表单」旧口径。
-# 2026-10-27.11 → 2026-10-27.12（Task 1 导出条件与一轮闭环）：confirm_step 增加"禁止 SELECT_DEFS 直接跳 EXPORT"
-# 与"条件已知/非空回灌未落库时零副作用拒绝并指回 set_conditions"；generative_form 的条件表回灌非空文本必须先
-# set_conditions 落库再 confirm_step（**该条的"落库"表述已被 .17 的草案口径取代**：只形成草案，业务库由前端
-# 在下一步/启动作业前提交；历史句保留不改）。改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.10 → 2026-10-27.11（2026-10-29 已知信息口径补强）：配置已明确不只看编码 ——
-# 中文名称/别名、以及模型已用 list_config_defs / get_config_def 确认过的编码映射同样算已知，
-# 确认后直接 select_definitions，不下发选择表单（系统提示词总纲与规则 30 同批改）。
-# 2026-10-27.12 → 2026-10-27.13（2026-10-30 元数据协议统一）：工具名的唯一注册定义改为
-# AiToolNames（@Tool(name) 与闸门/预检共用）；本文件的 toolKey 是同一名字的声明式镜像，
-# ToolRegistry 启动时拒绝指向未注册工具的 toolKey。list_config_defs 描述补"最多前 20 个 + 总数"
-# （有界披露与稳定顺序），改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.15 → 2026-10-27.16（2026-10-30 条件收集单通道）：EXPORT 创建必须显式给 conditions
-# （已知传结构、未决定传 {}）；SET_CONDITIONS 只由宿主发放，真实空对象回灌按明确不设筛选收口。
-# 2026-10-27.16 → 2026-10-27.17（2026-10-30 条件草案与提交边界，提示词/文档批）：create_task 的
-# defCodes/conditions 只是候选，不在创建时写业务条目；select_definitions/set_conditions 只形成前端草案，
-# 业务库只由前端在下一步/启动作业前 persistStepData 提交；confirm_step 认可本轮已结算的结构化草案与
-# 留空（明确不设）决定，start_export 预检仍校验业务库最终条件。create_task 恢复「任务中心、已有任务
-# 或已完成任务页面都适用」。改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.17 → 2026-10-27.18（2026-10-31 有界披露上限上调）：list_config_defs / list_tasks 的
-# @Tool 描述上限 20 → 50（截断告知与总条数后缀随 AiTools 常量自动变 50，仍 < result-budget.model.max-rows
-# 的 200）；本文件对这两个工具仍只覆盖 title，描述真值在 @Tool 注解。改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.18 → 2026-10-27.19（2026-10-31 明确不设筛选的写入口径）：set_conditions 的**恰好空对象** {}
-# 是"该配置项明确不设筛选"（前端 condition-payload 落成 "{}"、ConditionAssessment 判 EXPLICIT_UNSET、后端
-# WizardActionGuard 放行）；缺失/null/fields:[]/scopeKeys:[] 仍拒绝。用户答"无/不筛选/全部"时，模型对表单
-# 覆盖项用一次 set_conditions(items) 批量给出，各项 conditions 均为 {}，不要重发 SET_CONDITIONS；confirm_step 认可逐项
-# 结算的空对象草案，拒绝理由只点名仍无草案的剩余项。create_task 的 {} 仍是"条件未决定"，不等于明确不设。
-# YAML 与 AiTools 注解、系统提示词同批改，改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.19 → 2026-10-27.20（2026-10-31 条件链 fail-closed 收口）：set_conditions 只能对任务已勾选的
-# 配置项调用（未勾选/未绑定零副作用拒绝），相同 defCode + 完全相同入参的重复调用幂等复用（不同值=修改照常执行）；
-# confirm_step 必须单独成批（混批时零副作用拒绝并要求先单独调用，避免 park 先外置整批历史、吞掉同批调用）；
-# 条件收集失败（park 未启用/挂起写失败/读任务异常/条件表未结算）一律零副作用拒绝，不再按全量放行。
-# YAML 与 AiTools 注解、系统提示词同批改，改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.20 → 2026-10-27.21（2026-11-03 移除预估行数）：预估数据行数工具整体下线（AiTools 注解、
-# AiToolNames 注册表、本文件对应 toolKey 三处同批删除）；模型不再有"预估数据行数"这一读取能力。
-# 2026-10-27.22 → 2026-10-27.23：AI 精确行数工具下线；REST/UI 的独立计数能力不变。
-# 2026-10-27.23 → 2026-10-27.24（2026-11-05 渐进式披露）：表单默认使用基础 Schema，联动按需披露；
-# 统一 attachment 白名单；新增当前 run 的非 KB 截断结果有界回读工具。
-# 2026-10-27.24 → 2026-10-27.25：披露时保留完整当前 Schema 和联动能力，修正旧描述。
-# 2026-10-27.25 → 2026-10-27.26：删除 confirm_step 的“第 29 条”编号引用，直接描述零副作用纠正例外。
-# 2026-10-27.26 → 2026-10-27.27：create_task 新增 openWizard；create-only 显式传 false，禁止宿主自动续接。
-# 2026-10-27.27 → 2026-10-27.28：明确“创建任务”不等于只创建；默认完整续接，false 仅对应用户明确限定创建后停止。
-# 2026-10-27.28 → 2026-10-27.29（2026-11-07 工具描述消歧）：以有效 YAML 冻结并同步 create_task、
-# 编辑器/下载、向导步骤和基础只读工具；补齐注解缺省与前端镜像的语义边界，不改工具名、Schema、风险、
-# 披露、确认门或执行；改描述必升 version（破 prompt 缓存）。
-# 2026-10-27.29 → 2026-10-27.30：create_task 明确直接创建并复用已知配置名/编码和条件；
-# 不把 list_config_defs、list_tasks、get_workspace_state 或 get_config_def 作为创建前置，创建不等于启动。
-# 2026-10-27.30 → 2026-10-27.31：create_task 禁止任何只读工具作为创建前置；
-# 配置编码待确认也先创建，由宿主继续选择/补充。
-# 2026-10-27.31 → 2026-10-27.32：创建或配置完成不授权自动启动作业；
-# 只有用户后续单独明确要求开始/启动/执行，才可调用 start_export/start_precheck/start_import/start_publish。
-# 2026-10-27.32 → 2026-10-27.33：撤销后续独立启动请求要求；创建、配置、启动确认在同一 run 连续推进，
-# HITL 仍在真实执行前逐次确认，只有用户明确只创建/创建后停止才允许创建后收尾。
-# 2026-10-27.33 → 2026-10-27.34：任务 COMPLETED 不单独作为重复导出判据；只有已有成功 EXPORT 作业才禁止重复导出。
-# 2026-10-27.34 → 2026-10-27.35：item IMPORTED/任务 COMPLETED 不等于已发布；只有已有成功 PUBLISH 作业才禁止重复发布。
-# 2026-10-27.35 → 2026-10-27.36：start_export 按本 run 条目去重；旧任务、openWizard=false 后明确启动及 park 未启用等路径保留模型调用。
-# 2026-10-27.36 → 2026-10-27.37（2026-11-13 批量条件协议）：set_conditions 仅接受 items 批量项，
-# 整批校验、逐项恢复、完整有序幂等；create_task 非空 conditions 只允许一个 defCode。
-# 2026-10-27.37 → 2026-10-27.38：补已知条件直接复用、一次批量明确不设和未勾选整批拒绝的描述。
-# 2026-10-27.38 → 2026-10-27.39（2026-11-13 条件模式与批量摘要）：条件表单统一为
-# conditionMode=ALL/CUSTOM；ALL 或 CUSTOM 留空由宿主直接 confirm_step，CUSTOM 非空文本才由模型结构化，
-# 多配置项真实条件只通过一次 set_conditions(items) 批量设置；启动确认按原始 JSON 聚合并保留逐项指纹。
-# 2026-10-27.39 → 2026-10-27.40（2026-11-13 创建槽位提示契约）：defCodes 与 conditions 独立判断，
-# 唯一映射的编码/名称/别名必须传入，紧凑修饰也可构成条件；已知槽位不推迟到后续表单，后续工具只物化草案。
-# 同版未合入返修：单配置已知条件使用非空 conditions；多配置已知条件保留全部 defCodes、创建载荷传 {}，
-# 随后一次 set_conditions(items) 物化相同或不同的逐项条件；紧凑修饰须唯一确定配置、字段、算子和值/范围。
-# 2026-10-27.40 → 2026-10-27.41（2026-11-13 创建提示减负）：SYSTEM_PROMPT 与 PromptRulePacks
-# 只保留行动优先和已知信息复用；单/多配置、唯一映射与紧凑条件的详细契约集中在 create_task 有效描述，
-# @ToolParam 仅保留参数形状和局部约束；不改 Schema、批量能力、预检或确认门。
-# 2026-10-27.41 → 2026-10-27.42（2026-11-25 结构化业务引用）：create_task 的 defCodes 必传，
-# 未提及时传 []，提及时传编码或名称；字段未知时保留条件并传 fieldCode=null。未决引用由宿主在创建前
-# 解析或集中收集，不再省略已提及配置或先创建后补充；注解、YAML、系统提示和纠正提示同批。
-version: 2026-10-27.42
+version: 2026-11-30.1
 lang: zh
 tools:
   - toolKey: list_config_defs
@@ -145,32 +36,14 @@ tools:
   - toolKey: create_task
     title: 创建任务
     description: >-
-      用户明确要新建导出/导入任务时直接调用 create_task（任务中心、已有任务或已完成任务页面都适用）：
-      已知配置名/编码和条件直接复用，不要先追问配置项、筛选条件或数据文件；
-      不得以任何只读工具作为创建前置，包括 list_config_defs 和 get_config_def；
-      配置引用未决时由宿主在创建前集中收集，不得省略用户已提及的配置。
-      需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 还必须显式传 conditions：
-      defCodes 与 conditions 独立判断，空条件不能成为省略已知配置的理由；条件未决定时传 {}，不得省略。
-      单配置且条件已知时 defCodes=[该项] 并传非空 conditions；非空 conditions 只允许一个 defCode。
-      多配置且条件已知时保留全部已知 defCodes，创建载荷 conditions={}，随后一次 set_conditions(items) 物化逐项条件；多配置不同或相同条件均走该分支。
-      此时 {} 只表示创建载荷不承载逐项条件，不表示用户条件未知，更不是明确不设。
-      defCodes/conditions 只是候选（只存在会话/Redis 里，随会话失效）：创建时只建任务，不写配置项勾选、不写条件条目，也不改业务库条件。
-      用户提及配置时，defCodes 必须保留其编码或名称，由宿主唯一解析为权威编码；只有未提及时才传空数组，不得因不知道内部编码而省略。
-      紧凑修饰也可构成条件，不要求出现“筛选”“条件”或等号关键词；能确定所属配置、算子和值/范围时即保留条件；字段未知时传 fieldCode=null，由宿主解析或在创建前收集，不得丢弃条件或猜测。
-      已解析槽位直接用于创建，未决结构化引用由宿主在创建前集中收集；后续 select_definitions/set_conditions 只物化草案。
-      条件已知（对话里已给）时由前端 set_conditions 形成草案，宿主不再弹条件表；条件未知时宿主提供
-      conditionMode=ALL/CUSTOM 表单；ALL 或 CUSTOM 留空均由宿主直接 confirm_step，不调用模型或 set_conditions；
-      CUSTOM 非空文本才由模型解析并通过一次 set_conditions(items) 形成草案。条件表单由宿主统一发放，
-      模型不得自行调用 SET_CONDITIONS 表单。标题不追问，缺省按类型生成；类型无法判断时才用 TASK_TYPE 表单。
-      旧任务状态不自动带入。前置：确认卡批准后才会创建；同一轮最多一次；创建不等于启动。
-      “创建任务”只是流程入口，不等于“只创建”；未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true。
-      只有用户明确把本次意图限定为创建后停止（不继续配置、不打开向导、不启动后续流程）时，才传 openWizard=false；
-      宿主不得自动导航、代选或发配置表单，返回任务 id 后即可收尾；以后明确打开/配置仍可继续。
-      原始意图是完整导出/导入时，批准后继续用 navigate_to(page=..., taskId=...) 打开向导，
-      在同一 run 连续完成所需配置/条件和启动确认，批准后再真实执行；SUSPENDED 不得提前 DONE。
-      本 run 已有 start_export 条目时不得重复调用；旧任务、openWizard=false 后明确启动、park 未启用或宿主未生成条目时，
-      模型仍按披露调用 start_export；导入仍按披露调用相应启动工具。
-      不得要求用户另发一轮开始或执行；启动确认不可绕过，只有用户明确只创建/创建后停止时才允许创建后收尾。
+      用户明确要新建导出/导入任务时直接调用 create_task，不以 list_config_defs 或 get_config_def 作为创建前置。
+      需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 省略 conditions 或传 {} 均为明确全量，原始未决条件必须保留不得清空，禁止 fields=[]。
+      非空 conditions 只允许一个 defCode，字段必须属于该配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、
+      FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理，公共范围字段不得传入。字段未知时保留 fieldCode=null，由宿主解析或收集，不得猜测。
+      defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。
+      标题不追问，缺省按类型生成；类型无法判断时才用 TASK_TYPE 表单。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。
+      未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。
+      完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，批准后才真实执行；SUSPENDED 不得提前 DONE。
   - toolKey: start_export
     title: 启动导出作业
     description: >-
@@ -219,52 +92,23 @@ tools:
       且当前在「选择配置」步（导出 SELECT_DEFS / 导入 UPLOAD）—— 只在它被披露的步骤调用。
       选择项优先用本工具，不要用开放式文字询问。用户已明确配置定义时直接调用，不用表单重复询问（编码、中文名称/别名、或已用 list_config_defs / get_config_def 确认的映射都算已明确）。
       勾选后不要声称已写入业务库：确认与提交由下一步（confirm_step）完成。
-  - toolKey: set_conditions
-    title: 批量设置查询条件
-    description: >-
-      批量设置导出查询条件草案（前端执行，不写业务库）。items 是 1..N 非空数组，每项仅 defCode/conditions，
-      defCode 不得重复，每项必须显式携带 conditions；不同配置项可给不同字段和条件。
-      已知条件直接使用；所有项都通过定义、字段、算子、取值和任务选中校验后才整批下发；任一项失败则整批零写入、零草案。
-      未勾选/未绑定任一项也整批拒绝。批量项中某项明确不设时 conditions 传恰好空对象 {}；
-      若全部配置项均不筛选，宿主在 conditionMode=ALL 或 CUSTOM 留空后直接 confirm_step，不调用本工具。
-      缺失、null、fields:[]、scopeKeys:[] 均被拒绝。
-      只有完整有序 items 完全相同的调用才幂等复用；任一项、条件或顺序变化都是新修改，迟到旧回执不得覆盖。
-      前置：EXPORT 任务且当前在 QUERY_COND 步骤；CUSTOM 非空文本由模型解析后才调用。
-      设置后由前端在 confirm_step 或启动作业前 persistStepData 提交业务库，不得声称已落库/已生效。
-      若当前是 SELECT_DEFS，先单独 confirm_step 到 QUERY_COND，下一批再调用本工具。
   - toolKey: confirm_step
     title: 确认步骤
     description: >-
       确认并推进向导步骤（前端执行），需已导航到导出/导入向导；本工具只推进步骤，不启动作业。
-      默认不传 step，只前进一步；step 仅在用户点名目标步骤或明确要求跳过筛选时才传，
-      合法目标步骤仍须完成必经步骤，不要擅自跳步。前置：当前步骤校验通过。只推进到目标步骤时，
-      目标达成即可收尾；完整执行时下一批按最新披露继续（不要在同一批里连续推进）；推进失败即停，如实说明原因与当前步骤，
-      不要重试推进或跳步（回执给出明确纠正指引且本次零副作用时，
-      允许一次不同的纠正动作；同参数/同目标仍在禁止之列）。step 的合法枚举：导出向导 SELECT_DEFS/QUERY_COND/EXPORT；
-      导入向导 UPLOAD/PRECHECK/IMPORT/PUBLISH（导入没有 SELECT_DEFS 步）。
-      用户已提出筛选条件时也照此推进：先到 QUERY_COND，下一批再 set_conditions。
-      禁止从 SELECT_DEFS 直接跳到 EXPORT（那条路会跳过 QUERY_COND 与条件收集，会被宿主零副作用拒绝）；
-      即使传 step，也必须先完成 QUERY_COND 才能推进到 EXPORT。
-      未设筛选是正常状态（= 全量导出）：进入 QUERY_COND 后不要自行下发 SET_CONDITIONS 表单；
-      条件表单使用 conditionMode=ALL/CUSTOM；ALL 或 CUSTOM 留空均由宿主直接 confirm_step，
-      不调用模型或 set_conditions，不要重复收集或用文字追问。CUSTOM 非空文本才由模型解析；
-      条件已知但还没有草案、或 CUSTOM 非空回灌还没 set_conditions 时，confirm_step 会被零副作用拒绝
-      并指回 set_conditions：先通过一次 set_conditions(items) 形成批量草案，下一批再推进（业务库由前端在本步提交，模型不写库）。
-      本步认可本轮已结算的批量结构化草案与 conditionMode=ALL/CUSTOM 空条件决定；
-      本工具必须单独成批：同一批里还有其它工具时会被零副作用拒绝并要求先单独调用 confirm_step
-      （条件表需要单独一张卡；混批挂起会先外置整批历史、吞掉同批其它调用的卡与回执）；
-      start_export 预检仍校验业务库里的最终条件。
+      默认不传 step，只前进一步；合法目标步骤仍须完成必经步骤。导出步骤为 SELECT_DEFS/EXPORT，导入步骤为 UPLOAD/PRECHECK/IMPORT/PUBLISH。
+      前置：当前步骤校验通过。只推进到目标步骤时，目标达成即可收尾；完整执行时下一批按最新披露继续，不要在同一批里连续推进。
+      推进失败即停，如实说明原因与当前步骤，不要重试推进或跳步。
+      导出配置选择确认后进入 EXPORT，由筛选启动确认卡核对当前草案并冻结输入；本工具不代替启动确认。
+      本工具必须单独成批，同一批里的其它调用不得与它混用。
   - toolKey: generative_form
     title: 生成式表单
     description: >-
       在对话内渲染结构化表单并等待用户填写，只用于真实信息缺口，不用于已知信息、预填确认或取消后自动重问。
-      purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT/IMPORT 单选；SET_CONDITIONS 由宿主统一发放，
-      模型不得自行调用。条件表单使用 conditionMode=ALL/CUSTOM；ALL 或 CUSTOM 留空均由宿主直接 confirm_step，
-      CUSTOM 非空文本才交模型结构化。配置项已明确时直接使用 select_definitions。字段类型统一为
-      text/number/boolean/date/enum/multi_select/attachment，禁止 HTML、脚本和自定义属性；attachment 只能由用户上传，
-      不得预填。披露时保留完整当前 Schema 和联动能力，高级联动仍受后端白名单与闭集数据源校验。
-      表单只收集值，不推进向导步骤；
-      用户提交后的字段值在统一信封 message 中，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。
+      purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT/IMPORT 单选；导出筛选值在启动确认卡中核对，不使用本工具收集。
+      配置项已明确时直接使用 select_definitions。字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，
+      禁止 HTML、脚本和自定义属性；attachment 只能由用户上传，不得预填。披露时保留完整当前 Schema 和联动能力，高级联动仍受后端白名单与闭集数据源校验。
+      表单只收集值，不推进向导步骤；用户提交后的字段值在统一信封 message 中，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。
   - toolKey: read_tool_result
     title: 读取截断工具结果
     description: >-

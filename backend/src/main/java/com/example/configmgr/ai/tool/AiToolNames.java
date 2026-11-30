@@ -57,8 +57,6 @@ public final class AiToolNames {
 
 	public static final String SELECT_DEFINITIONS = "select_definitions";
 
-	public static final String SET_CONDITIONS = "set_conditions";
-
 	public static final String CONFIRM_STEP = "confirm_step";
 
 	public static final String GENERATIVE_FORM = "generative_form";
@@ -99,10 +97,12 @@ public final class AiToolNames {
 
 	public static final String UI_REQUEST_UPLOAD = "ui_request_upload";
 
-	/** 全部业务工具名（顺序 = {@code AiTools} 的声明顺序，便于对照）。 */
+    /**
+     * 全部业务工具名（顺序 = {@code AiTools} 的声明顺序，便于对照）。
+     */
 	public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_CONFIG_DEF, LIST_TASKS, GET_WORKSPACE_STATE,
 			CHECK_JOB_STATUS, CREATE_TASK, START_EXPORT, START_PRECHECK, START_IMPORT, START_PUBLISH,
-			OPEN_EXPORT_FILE_EDITOR, DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, SELECT_DEFINITIONS, SET_CONDITIONS,
+            OPEN_EXPORT_FILE_EDITOR, DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, SELECT_DEFINITIONS,
 			CONFIRM_STEP, GENERATIVE_FORM, READ_SHEET_SUMMARY, AGGREGATE_SHEET, INSPECT_COLUMNS, REVIEW_CELLS,
 			FIND_ROWS, NORMALIZE_COLUMN, REPLACE_VALUES, UPDATE_ROWS, UNDO_LAST_SHEET_EDIT, UI_SNAPSHOT, UI_CLICK,
 			UI_FILL, UI_SELECT, UI_SCROLL, UI_HIGHLIGHT, UI_REQUEST_UPLOAD);
@@ -117,10 +117,10 @@ public final class AiToolNames {
 
 	public static final String SCOPE_TASK_IMPORT = "task:IMPORT";
 
-	/** 步骤级披露标签（{@code task:<type>/<step>}）：步骤名取自 {@link TaskSteps}，不另抄字面量。 */
+    /**
+     * 步骤级披露标签（{@code task:<type>/<step>}）：步骤名取自 {@link TaskSteps}，不另抄字面量。
+     */
 	public static final String SCOPE_EXPORT_SELECT_DEFS = SCOPE_TASK_EXPORT + "/" + TaskSteps.SELECT_DEFS;
-
-	public static final String SCOPE_EXPORT_QUERY_COND = SCOPE_TASK_EXPORT + "/" + TaskSteps.QUERY_COND;
 
 	public static final String SCOPE_EXPORT_EXECUTION = SCOPE_TASK_EXPORT + "/" + TaskSteps.EXPORT;
 
@@ -165,12 +165,16 @@ public final class AiToolNames {
 			return this.jobType;
 		}
 
-		/** 该作业类型要求任务本身是哪一类（导出任务发 EXPORT，其余都发在导入任务上）。 */
+        /**
+         * 该作业类型要求任务本身是哪一类（导出任务发 EXPORT，其余都发在导入任务上）。
+         */
 		public Task.TaskType taskType() {
 			return this.taskType;
 		}
 
-		/** 工具名 → 登记项；非作业发起工具返回 empty。 */
+        /**
+         * 工具名 → 登记项；非作业发起工具返回 empty。
+         */
 		public static Optional<ConfirmTool> of(String toolName) {
 			if (StringUtils.isBlank(toolName)) {
 				return Optional.empty();
@@ -187,7 +191,9 @@ public final class AiToolNames {
 	private AiToolNames() {
 	}
 
-	/** 是否登记在册（null/空白 = false）。 */
+    /**
+     * 是否登记在册（null/空白 = false）。
+     */
 	public static boolean isKnown(String toolName) {
 		return StringUtils.isNotBlank(toolName) && ALL.contains(toolName);
 	}

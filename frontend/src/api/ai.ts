@@ -24,7 +24,6 @@ import type {
   AiHistory,
   SessionPurgeResponse,
   AiRunCurrent,
-  ConditionDraftProjection,
   ConfirmRequest,
   ConfirmResult,
   FrontendToolResultAck,
@@ -230,7 +229,12 @@ export async function uploadFormAttachment(
     form,
     context.signal ? { signal: context.signal } : undefined
   )
-  const payload = unwrapApiData(body) as Partial<{ fileId: string; fileName: string; size: number; contentType: string }>
+    const payload = unwrapApiData(body) as Partial<{
+        fileId: string;
+        fileName: string;
+        size: number;
+        contentType: string
+    }>
   if (!payload || typeof payload.fileId !== 'string') {
     throw new Error('Attachment upload failed: response is missing fileId')
   }
@@ -328,12 +332,6 @@ export function runsCurrent(sessionId: string): Promise<AiRunCurrent> {
   return get<AiRunCurrent>(`/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`)
 }
 
-/** GET /api/ai/condition-drafts（当前会话、当前任务的服务端权威草案投影）。 */
-export function conditionDrafts(sessionId: string, taskId: number): Promise<ConditionDraftProjection> {
-  const query = `sessionId=${encodeURIComponent(sessionId)}&taskId=${encodeURIComponent(String(taskId))}`
-  return get<ConditionDraftProjection>(`/ai/condition-drafts?${query}`)
-}
-
 export function resumeRun(runId: string): Promise<{
   resumed: boolean
   historyComplete?: boolean
@@ -356,7 +354,6 @@ export const aiApi = {
   deleteHistory,
   health,
   runsCurrent,
-  conditionDrafts,
   resumeRun,
   feedbackSubmit,
   feedbackList

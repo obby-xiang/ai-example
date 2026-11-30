@@ -2,8 +2,8 @@
  * 导出向导页面能力的"作废后零写"回归锁（2026-10-29）。
  *
  * 页面 handler 拿到 `UiEventLifetime`（第二参数）后，必须在**入口**与**每个 await 之后**
- * 读它：预算到点或用户停止 ⇒ 不写选中集 / 条件 / 工作区 / 步骤。本文件覆盖三条可达写入口
- * （selectDefs / setConditions / nextStep）与一条在途路径（confirm_step 落库 await 期间停止）。
+ * 读它：预算到点或用户停止 ⇒ 不写选中集 / 筛选输入 / 工作区 / 步骤。本文件覆盖三条可达写入口
+ * （selectDefs / nextStep / filterLaunch）与一条在途路径（confirm_step 落库 await 期间停止）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
@@ -88,8 +88,8 @@ function exportTask() {
     id: 7,
     type: 'EXPORT',
     status: 'IN_PROGRESS',
-    currentStep: 'QUERY_COND',
-    items: [{ id: 1, defCode: 'CURRENCY', conditionJson: null }],
+    currentStep: 'EXPORT',
+    items: [{ id: 1, defCode: 'CURRENCY' }],
     settingsJson: null
   }
 }
@@ -132,20 +132,6 @@ describe('R1 入口即作废：三条写入口零写', () => {
     expect(reply).toMatchObject({ ok: false })
     expect((reply as { reason: string }).reason).toContain('预算已到点或本轮已停止')
     expect(workspace.selectedDefs).toEqual(before)
-  })
-
-  it('export.setConditions：作废 ⇒ 零 setCondition、工作区无该条件', async () => {
-    await mountWizard()
-    const workspace = useWorkspaceStore()
-
-    const reply = await getPageHandler('export.setConditions')?.(
-      { defCode: 'CURRENCY', conditions: { fields: [{ fieldCode: 'code', operator: 'EQ', value: 'CNY' }] } },
-      abandonedLifetime
-    )
-
-    expect(reply).toMatchObject({ ok: false })
-    expect(api.setCondition).not.toHaveBeenCalled()
-    expect(workspace.queryConditions).toEqual({})
   })
 
   it('export.nextStep：作废 ⇒ 零落库、零步骤推进（工作区 step 不变）', async () => {
@@ -197,35 +183,6 @@ describe('R2 在途作废：confirm_step 落库 await 期间停止 ⇒ 不切步
 
     expect(workspace.step).toBe(before)
     expect(api.goToStep).not.toHaveBeenCalled()
-  })
-})
-
-describe('R3 export.start 在 persist await 期间被作废（复审 I-3）', () => {
-  it('stop() 落在落库 await 窗口 ⇒ 零 createJob，回执直说"已提交、未写工作区"，不套"未能落库/旧条件"', async () => {
-    await mountWizard()
-    await getPageHandler('export.selectDefs')?.({ defCodes: ['CURRENCY'] })
-
-    let releaseSelect: (value: unknown) => void = () => {}
-    api.selectDefs.mockImplementation(() => new Promise((resolve) => {
-      releaseSelect = resolve
-    }))
-
-    const store = useAiStore()
-    store.$patch({ loading: true, activeRunId: 'run-1' })
-    const pending = executeFrontendTool({ name: 'export.start', args: {}, budgetMs: 5_000 })
-    await vi.waitFor(() => {
-      expect(api.selectDefs).toHaveBeenCalled()
-    })
-
-    await store.stop()
-    releaseSelect({})
-
-    const execution = await pending
-
-    expect(api.createJob).not.toHaveBeenCalled()
-    expect(execution.result).toContain('已提交给任务 #7')
-    expect(execution.result).not.toContain('未能落库')
-    expect(execution.result).not.toContain('旧条件')
   })
 })
 

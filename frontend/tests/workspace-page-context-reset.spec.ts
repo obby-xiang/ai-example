@@ -8,7 +8,7 @@
  *    把**其它页**的写事件当「任务已结束」误拒。
  *
  * 复位边界（「不扩大清空」）：只复位页面级事实（taskType/step/taskId/taskStatus/selectedDefs/
- * queryConditions/importMode）；任务身份实际变化时作废旧任务待同步动作，身份不变时保留；
+ * importMode）；任务身份实际变化时作废旧任务待同步动作，身份不变时保留；
  * `dataVersion` 与契约版本始终保留。本页显式声明的值（数据页正在浏览的 selectedDefs）必须保留。
  *
  * 批次4 口径不回退：`taskStatus` 仍随 `buildContext()` 顶层上报（复位后为 null）。
@@ -28,11 +28,10 @@ describe('批次5A 工作区：进入页面即复位未声明的页面级上下�
       pageId: 'export',
       page: 'export',
       taskType: 'EXPORT',
-      step: 'QUERY_COND',
+      step: 'EXPORT',
       taskId: 7,
       taskStatus: 'COMPLETED',
       selectedDefs: ['CURRENCY'],
-      queryConditions: { CURRENCY: { fields: {} } },
       importMode: 'MERGE'
     })
     const versionBefore = workspace.dataVersion
@@ -41,7 +40,6 @@ describe('批次5A 工作区：进入页面即复位未声明的页面级上下�
     workspace.enterPage({ pageId: 'tasks', page: 'tasks', taskType: null, step: null, taskId: null })
     expect(workspace.taskStatus).toBeNull()
     expect(workspace.selectedDefs).toEqual([])
-    expect(workspace.queryConditions).toEqual({})
     expect(workspace.importMode).toBeNull()
 
     // ② taskId 7 → null 是实际身份变化：旧任务动作作废，只留本次进页；版本号单调 +1
@@ -58,7 +56,6 @@ describe('批次5A 工作区：进入页面即复位未声明的页面级上下�
       taskId: null,
       taskStatus: null,
       selectedDefs: ['DEMO'],
-      queryConditions: {},
       importMode: null
     })
     expect(workspace.taskId).toBeNull()

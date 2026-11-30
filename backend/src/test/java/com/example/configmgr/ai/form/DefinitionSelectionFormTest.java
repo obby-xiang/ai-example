@@ -121,7 +121,7 @@ class DefinitionSelectionFormTest {
 		JsonNode arguments = parse(pending.getArguments());
 		JsonNode form = arguments.path("form");
 		assertThat(form.path("purpose").asText()).isEqualTo(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS);
-		assertThat(form.path("scenario").asText()).isIn("CLARIFY", "FILTER");
+		assertThat(form.path("scenario").asText()).isIn("CLARIFY", "CLARIFY");
 		JsonNode fields = form.path("fields");
 		assertThat(fields).hasSize(1);
 		JsonNode field = fields.get(0);
@@ -163,7 +163,7 @@ class DefinitionSelectionFormTest {
 	@Test
 	void knownConfigNeverPopsTheForm() {
 		Map<String, Object> extra = new LinkedHashMap<>();
-		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY"), List.of()).toMap());
+		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(extra),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
@@ -296,7 +296,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void stepPastSelectionNeverPopsTheForm() {
-		AiContext context = AiContext.of("export", "EXPORT", "QUERY_COND", TASK_ID, "ACTIVE", Map.of());
+		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of());
 
 		boolean parked = this.form.parkIfDue(RUN_ID, context, List.of(navigateTo(TASK_ID, ToolOutcome.OK)),
 				history());
@@ -443,7 +443,7 @@ class DefinitionSelectionFormTest {
 	/** 已落条目的已知配置（选择成功之后交棒上下文里应有的槽位）。 */
 	private static Map<String, Object> knownConfig() {
 		Map<String, Object> extra = new LinkedHashMap<>();
-		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY"), List.of()).toMap());
+		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
 		return extra;
 	}
 

@@ -1,55 +1,64 @@
 <template>
   <!-- 收起态：48px 竖排条（蓝本 AiPanel.vue:2-7） -->
   <div
-    v-if="!ai.expanded"
-    class="h-full flex flex-col items-center pt-4 gap-2 cursor-pointer text-[#57606a]"
-    @click="ai.toggleExpand()"
+      v-if="!ai.expanded"
+      class="h-full flex flex-col items-center pt-4 gap-2 cursor-pointer text-[#57606a]"
+      @click="ai.toggleExpand()"
   >
     <span
-      class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px]"
-      :class="[collapsedActivityStyle.shell, collapsedActivityStyle.motion]"
-      aria-hidden="true"
+        class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px]"
+        :class="[collapsedActivityStyle.shell, collapsedActivityStyle.motion]"
+        aria-hidden="true"
     >
-      <span v-if="collapsedActivityState === 'recovering'" class="flex items-center gap-[3px]" data-testid="collapsed-recovery-loading">
+      <span v-if="collapsedActivityState === 'recovering'" class="flex items-center gap-[3px]"
+            data-testid="collapsed-recovery-loading">
         <span
-          v-for="delay in RECOVERY_DOT_DELAYS"
-          :key="delay"
-          class="h-[4px] w-[4px] rounded-full bg-[#2563eb] recovery-loading-dot"
-          :style="{ animationDelay: delay }"
+            v-for="delay in RECOVERY_DOT_DELAYS"
+            :key="delay"
+            class="h-[4px] w-[4px] rounded-full bg-[#2563eb] recovery-loading-dot"
+            :style="{ animationDelay: delay }"
         ></span>
       </span>
-      <svg v-else class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
+      <svg v-else class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+           stroke-linecap="round" stroke-linejoin="round"><path
+          d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path
+          d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
     </span>
     <span class="writing-vertical text-[13px]">{{ t('ai.panel.assistant') }}</span>
   </div>
 
   <!-- R-165 S5a 项 9：focus-visible 聚焦环（demo v7 14b 口径）——根容器一条任意变体覆盖面板内
        **全部**原生 button（含 v-html 注入的代码块复制钮），无需逐钮挂类。 -->
-  <div v-else class="ai-chat h-full flex flex-col [&_button:focus-visible]:outline-none [&_button:focus-visible]:ring-2 [&_button:focus-visible]:ring-[#2563eb]/40">
+  <div v-else
+       class="ai-chat h-full flex flex-col [&_button:focus-visible]:outline-none [&_button:focus-visible]:ring-2 [&_button:focus-visible]:ring-[#2563eb]/40">
     <!-- 头部（蓝本 AiPanel.vue:10-19） -->
     <div class="flex items-center gap-2.5 px-3 py-2.5 border-0 border-b border-solid border-[#ebeef5]">
-      <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] bg-[#eff4ff] text-[#2563eb]" aria-hidden="true">
-        <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
+      <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] bg-[#eff4ff] text-[#2563eb]"
+            aria-hidden="true">
+        <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><path
+            d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path
+            d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
       </span>
       <div class="flex-1 min-w-0 text-sm font-semibold text-[#303133]">{{ t('ai.panel.implementer') }}</div>
       <button
-        type="button"
-        class="inline-flex h-6 items-center justify-center whitespace-nowrap rounded-[3px] border-0 bg-transparent px-[11px] py-[5px] text-xs font-medium leading-none text-[#606266] shadow-none transition-colors duration-100 hover:text-[#2563eb] active:text-[#1d4ed8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40"
-        data-testid="new-chat"
-        :title="t('ai.panel.newChat')"
-        :disabled="ai.restoringRecovery"
-        @click="newChat"
+          type="button"
+          class="inline-flex h-6 items-center justify-center whitespace-nowrap rounded-[3px] border-0 bg-transparent px-[11px] py-[5px] text-xs font-medium leading-none text-[#606266] shadow-none transition-colors duration-100 hover:text-[#2563eb] active:text-[#1d4ed8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40"
+          data-testid="new-chat"
+          :title="t('ai.panel.newChat')"
+          :disabled="ai.restoringRecovery"
+          @click="newChat"
       >
         {{ t('ai.panel.newChat') }}
       </button>
       <button
-        type="button"
-        class="ml-3 inline-flex h-6 items-center justify-center rounded-[3px] border-0 bg-transparent px-[11px] py-[5px] text-xs font-medium leading-none text-[#606266] shadow-none transition-colors duration-100 hover:text-[#2563eb] active:text-[#1d4ed8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40"
-        :title="t('ai.panel.collapse')"
-        :aria-label="t('ai.panel.collapse')"
-        @click="ai.toggleExpand()"
+          type="button"
+          class="ml-3 inline-flex h-6 items-center justify-center rounded-[3px] border-0 bg-transparent px-[11px] py-[5px] text-xs font-medium leading-none text-[#606266] shadow-none transition-colors duration-100 hover:text-[#2563eb] active:text-[#1d4ed8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/40"
+          :title="t('ai.panel.collapse')"
+          :aria-label="t('ai.panel.collapse')"
+          @click="ai.toggleExpand()"
       >
-        <ArrowRight class="h-3 w-3" aria-hidden="true" />
+        <ArrowRight class="h-3 w-3" aria-hidden="true"/>
       </button>
     </div>
 
@@ -81,10 +90,10 @@
         <span class="text-[11.8px] text-[#57606a] break-words [overflow-wrap:anywhere]">{{ identityRetryDetail }}</span>
       </div>
       <button
-        type="button"
-        data-testid="retry-identity"
-        class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
-        @click="retryIdentity"
+          type="button"
+          data-testid="retry-identity"
+          class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
+          @click="retryIdentity"
       >
         {{ t('ai.panel.identityRetry') }}
       </button>
@@ -94,15 +103,16 @@
       <span :class="alertIcon('error')" aria-hidden="true">!</span>
       <div class="flex-1 min-w-0">
         <b class="block text-[12.6px] [font-weight:650] text-[#1f2328]">{{ recoveryErrorLabel() }}</b>
-        <span class="block text-[11.8px] text-[#57606a] break-words [overflow-wrap:anywhere]">{{ recoveryErrorText() }}</span>
+        <span
+            class="block text-[11.8px] text-[#57606a] break-words [overflow-wrap:anywhere]">{{ recoveryErrorText() }}</span>
       </div>
       <button
-        v-if="ai.manualRecovery?.reason !== 'transcript-degraded' && ai.manualRecovery?.reason !== 'archive-window'"
-        type="button"
-        data-testid="retry-history"
-        class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
-        :disabled="ai.restoringRecovery"
-        @click="retryRecoveryLoad()"
+          v-if="ai.manualRecovery?.reason !== 'transcript-degraded' && ai.manualRecovery?.reason !== 'archive-window'"
+          type="button"
+          data-testid="retry-history"
+          class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
+          :disabled="ai.restoringRecovery"
+          @click="retryRecoveryLoad()"
       >
         {{ t(ai.manualRecovery?.reason === 'unconfirmed' ? 'ai.panel.reviewRecovery' : 'ai.panel.retryRecovery') }}
       </button>
@@ -112,42 +122,45 @@
          R-165 S3a（R11 指挥官裁决）：error 级通知改走 v7 `.enotice` 红族（浅红底 + 浅红描边 + 圆角 9 + ! 圆标）。
          上方已有池饱和专属 Alert 时，本槽不再叠一遍同义文案。 -->
     <div
-      v-if="noticeBarVisible"
-      class="m-2 flex items-center gap-[8px] border px-[11px] py-[8px] text-[12.6px]"
-      :class="noticeIsError
+        v-if="noticeBarVisible"
+        class="m-2 flex items-center gap-[8px] border px-[11px] py-[8px] text-[12.6px]"
+        :class="noticeIsError
         ? 'border-solid border-[#f0d5d0] bg-[#fdf1ef] text-[#1f2328] rounded-[9px]'
         : 'border-dashed border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a] rounded-[10px]'"
-      data-testid="notice-bar"
+        data-testid="notice-bar"
     >
       <span
-        v-if="noticeIsError"
-        class="flex-[0_0_14px] w-[14px] h-[14px] rounded-[50%] border-solid border-[1.3px] border-[#c0392b] text-[#c0392b] text-[9px] font-bold flex items-center justify-center"
-        aria-hidden="true"
+          v-if="noticeIsError"
+          class="flex-[0_0_14px] w-[14px] h-[14px] rounded-[50%] border-solid border-[1.3px] border-[#c0392b] text-[#c0392b] text-[9px] font-bold flex items-center justify-center"
+          aria-hidden="true"
       >!</span>
-      <span v-else class="flex-[0_0_15px] w-[15px] h-[15px] rounded-[50%] border-solid border-[1.2px] border-[#8b949e] text-[#8b949e] text-[9px] flex items-center justify-center" aria-hidden="true">—</span>
+      <span v-else
+            class="flex-[0_0_15px] w-[15px] h-[15px] rounded-[50%] border-solid border-[1.2px] border-[#8b949e] text-[#8b949e] text-[9px] flex items-center justify-center"
+            aria-hidden="true">—</span>
       <!-- S6 批1（长内容审计 #7）：通知文本包一层 span —— 原为匿名 flex 项，不可 min-w-0 缩也不可折行，
            后端 5xx 长文案会顶开通知槽（或被他处 overflow-hidden 硬裁）。 -->
       <span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{{ noticeText }}</span>
       <!-- 批次2（N5）：409 SESSION_BUSY 的恢复入口 —— 通知文案不暴露 runId/重挂术语，
            动作把用户带回**仍在进行**的那一轮（store 适配器，见 recoveryBridge 注释）。 -->
       <button
-        v-if="canReturnToActiveRun()"
-        type="button"
-        data-testid="return-active-run"
-        :aria-label="t('ai.panel.returnToActiveRunHint')"
-        class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[9px] py-[3px] text-[11.8px] text-[#2563eb] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
-        :disabled="ai.restoringRecovery"
-        @click="returnToActiveRun()"
+          v-if="canReturnToActiveRun()"
+          type="button"
+          data-testid="return-active-run"
+          :aria-label="t('ai.panel.returnToActiveRunHint')"
+          class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[9px] py-[3px] text-[11.8px] text-[#2563eb] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
+          :disabled="ai.restoringRecovery"
+          @click="returnToActiveRun()"
       >
         {{ t('ai.panel.returnToActiveRun') }}
       </button>
       <button
-        type="button"
-        class="flex-none border-0 bg-transparent px-[3px] text-[14px] leading-none text-[#8b949e] hover:text-[#1f2328]"
-        data-testid="dismiss-notice"
-        :aria-label="t('ai.panel.dismiss')"
-        @click="ai.dismissNotice()"
-      >×</button>
+          type="button"
+          class="flex-none border-0 bg-transparent px-[3px] text-[14px] leading-none text-[#8b949e] hover:text-[#1f2328]"
+          data-testid="dismiss-notice"
+          :aria-label="t('ai.panel.dismiss')"
+          @click="ai.dismissNotice()"
+      >×
+      </button>
     </div>
 
     <!-- 工作区动作回执（AI→业务方向）：成功且结果已在工具卡/业务页可见时由 store 静默
@@ -155,38 +168,40 @@
     <div v-if="uiEventReceiptVisible" :class="alertBox('gray')" data-testid="alert-ui-event">
       <span :class="alertIcon('gray')" aria-hidden="true">i</span>
       <div class="flex-1 min-w-0">
-        <b class="block text-[12.6px] [font-weight:650] text-[#1f2328] break-words [overflow-wrap:anywhere]">{{ t('ai.panel.uiEvent', { message: ai.lastUiEventResult?.message ?? '' }) }}</b>
+        <b class="block text-[12.6px] [font-weight:650] text-[#1f2328] break-words [overflow-wrap:anywhere]">{{
+          t('ai.panel.uiEvent', { message: ai.lastUiEventResult?.message ?? '' }) }}</b>
       </div>
       <button
-        type="button"
-        class="flex-none border-0 bg-transparent px-[3px] text-[14px] leading-none text-[#8b949e] hover:text-[#1f2328]"
-        data-testid="dismiss-ui-event"
-        :aria-label="t('ai.panel.dismiss')"
-        @click="ai.dismissUiEventReceipt()"
-      >×</button>
+          type="button"
+          class="flex-none border-0 bg-transparent px-[3px] text-[14px] leading-none text-[#8b949e] hover:text-[#1f2328]"
+          data-testid="dismiss-ui-event"
+          :aria-label="t('ai.panel.dismiss')"
+          @click="ai.dismissUiEventReceipt()"
+      >×
+      </button>
     </div>
 
     <!-- AI 可视可操作专项（设计稿 §3.10）：操作条落在**消息流之上、panel header 之下** ——
          不进 composer 底栏（那是模型配置批③ 的 model-picker 落点）。停止复用既有停止语义
          （`ai.stop()` 同时置"后续界面动词一律拒绝"，已执行的不回滚）。 -->
     <div
-      v-if="aiOperating"
-      class="mx-2 mt-2 flex items-center gap-[8px] rounded-[9px] border border-solid border-[#dbeafe] bg-[#eff6ff] px-[11px] py-[7px]"
-      data-testid="ai-operating-bar"
+        v-if="aiOperating"
+        class="mx-2 mt-2 flex items-center gap-[8px] rounded-[9px] border border-solid border-[#dbeafe] bg-[#eff6ff] px-[11px] py-[7px]"
+        data-testid="ai-operating-bar"
     >
       <span class="inline-flex flex-none items-center text-[#2563eb]" aria-hidden="true">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor">
-          <path d="M8 1.5l1.2 3.2 3.2 1.2-3.2 1.2L8 10.3 6.8 7.1 3.6 5.9l3.2-1.2z" />
+          <path d="M8 1.5l1.2 3.2 3.2 1.2-3.2 1.2L8 10.3 6.8 7.1 3.6 5.9l3.2-1.2z"/>
         </svg>
       </span>
       <span class="min-w-0 flex-1 text-[12.4px] leading-[1.5] text-[#1f2328] break-words [overflow-wrap:anywhere]">
         {{ uiOperatingText }}
       </span>
       <button
-        type="button"
-        class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
-        data-testid="ai-operating-stop"
-        @click="stop"
+          type="button"
+          class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
+          data-testid="ai-operating-stop"
+          @click="stop"
       >
         {{ t('ai.panel.stop') }}
       </button>
@@ -207,758 +222,823 @@
            平滑回底（`scroll-smooth`）也挂在这条 `:class` 上（见 backToBottom 注释）—— 本绑定每次重渲
            都会整串覆写 className，命令式 `classList.add` 会在这里被静默抹掉。 -->
       <div
-        ref="msgWrapRef"
-        role="log"
-        :aria-label="t('ai.panel.logAria')"
-        :aria-busy="logBusy ? 'true' : 'false'"
-        class="flex-1 overflow-y-auto overflow-x-hidden p-3"
-        :class="[SCROLLBAR_CLASS, followBottom ? '[overflow-anchor:none]' : '', smoothBackActive ? 'scroll-smooth' : '']"
-        @scroll.passive="onMsgScroll"
-        @wheel.passive="markUserScrollIntent"
-        @touchstart.passive="markUserScrollIntent"
-        @keydown="markUserScrollIntent"
+          ref="msgWrapRef"
+          role="log"
+          :aria-label="t('ai.panel.logAria')"
+          :aria-busy="logBusy ? 'true' : 'false'"
+          class="flex-1 overflow-y-auto overflow-x-hidden p-3"
+          :class="[SCROLLBAR_CLASS, followBottom ? '[overflow-anchor:none]' : '', smoothBackActive ? 'scroll-smooth' : '']"
+          @scroll.passive="onMsgScroll"
+          @wheel.passive="markUserScrollIntent"
+          @touchstart.passive="markUserScrollIntent"
+          @keydown="markUserScrollIntent"
       >
-      <!-- 批 D · D2②：**内容层**单独一层（RO 的观测目标）。滚动容器自身的盒子被 flex 定死，
-           内容长高时它自己的 box 不变 ⇒ 观测它对内容增长完全不触发；观测内容层才等于
-           "内容高度变了"。纯布局容器：无内边距、无定位，视觉零变化。 -->
-      <div ref="msgContentRef">
-      <!-- 历史对账期骨架屏（苞 B 项 4）：消费 store 的 historyLoaded —— 与空态互斥
-           （无消息且对账未完 → 骨架屏；对账完成后才轮到空态/消息流）。
-           R-165 S2：el-skeleton 退场 → 自绘 demo v7 `.sk` 渐变条（bg-[linear-gradient(...)] +
-           bg-[length:220%_100%]）。v7 的 `animate-shimmer` 是 demo 临时 config 的私有动画
-           （仓库 tailwind.config.js 禁改），改用内置 `animate-pulse`（同语义的无限循环渐隐，
-           仓库无 shimmer keyframes 可挂）。 -->
-      <div v-if="!ai.messages.length && !ai.historyLoaded" data-testid="history-skeleton" class="p-2" aria-hidden="true">
-        <div v-for="(bar, i) in SKELETON_BARS" :key="i" :class="bar"></div>
-      </div>
-      <article
-        v-else-if="!ai.messages.length"
-        class="m-3 rounded-[14px] border border-solid border-[#dbe6ff] bg-[#f8faff] p-[16px]"
-        data-testid="empty-state"
-      >
-        <div class="flex items-start gap-[11px]">
-          <span class="grid h-[36px] w-[36px] flex-none place-items-center rounded-[11px] bg-[#2563eb] text-white shadow-[0_4px_12px_rgba(37,99,235,0.18)]" aria-hidden="true">
-            <svg class="h-[19px] w-[19px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
-          </span>
-          <div class="min-w-0">
-            <h2 class="text-[15px] font-semibold leading-[1.45] tracking-[-0.01em] text-[#1f2328]">{{ t('ai.panel.greeting') }}</h2>
-            <p class="mt-[3px] text-[12.2px] leading-[1.6] text-[#57606a]">{{ t('ai.panel.welcomeTagline') }}</p>
+        <!-- 批 D · D2②：**内容层**单独一层（RO 的观测目标）。滚动容器自身的盒子被 flex 定死，
+             内容长高时它自己的 box 不变 ⇒ 观测它对内容增长完全不触发；观测内容层才等于
+             "内容高度变了"。纯布局容器：无内边距、无定位，视觉零变化。 -->
+        <div ref="msgContentRef">
+          <!-- 历史对账期骨架屏（苞 B 项 4）：消费 store 的 historyLoaded —— 与空态互斥
+               （无消息且对账未完 → 骨架屏；对账完成后才轮到空态/消息流）。
+               R-165 S2：el-skeleton 退场 → 自绘 demo v7 `.sk` 渐变条（bg-[linear-gradient(...)] +
+               bg-[length:220%_100%]）。v7 的 `animate-shimmer` 是 demo 临时 config 的私有动画
+               （仓库 tailwind.config.js 禁改），改用内置 `animate-pulse`（同语义的无限循环渐隐，
+               仓库无 shimmer keyframes 可挂）。 -->
+          <div v-if="!ai.messages.length && !ai.historyLoaded" data-testid="history-skeleton" class="p-2"
+               aria-hidden="true">
+            <div v-for="(bar, i) in SKELETON_BARS" :key="i" :class="bar"></div>
           </div>
-        </div>
-        <p class="mt-[15px] text-[11.8px] font-medium text-[#57606a]">{{ t('ai.panel.welcomePrompt') }}</p>
-        <div class="mt-[8px] flex flex-col gap-[8px]">
-          <button
-            v-for="chip in visibleEmptyStateChips"
-            :key="chip.id"
-            type="button"
-            class="group flex w-full items-center gap-[10px] rounded-[10px] border border-solid border-[#dbe6ff] bg-white px-[11px] py-[9px] text-left transition-colors duration-[150ms] motion-reduce:transition-none hover:border-[#9bbcff] hover:bg-[#fbfdff] disabled:cursor-not-allowed disabled:opacity-60"
-            :disabled="!chipsAvailable"
-            data-testid="suggestion-chip"
-            :data-suggestion-id="chip.id"
-            :aria-label="t('ai.suggestions.fillAria', { text: t(`ai.suggestions.${chip.title}`) })"
-            @click="fillPreset(t(`ai.suggestions.${chip.prompt}`))"
+          <article
+              v-else-if="!ai.messages.length"
+              class="m-3 rounded-[14px] border border-solid border-[#dbe6ff] bg-[#f8faff] p-[16px]"
+              data-testid="empty-state"
           >
-            <span class="grid h-[26px] w-[26px] flex-none place-items-center rounded-[7px] bg-[#eff4ff] text-[13px] font-semibold text-[#2563eb]" aria-hidden="true">{{ chip.icon }}</span>
-            <span class="min-w-0 flex-1">
+            <div class="flex items-start gap-[11px]">
+          <span
+              class="grid h-[36px] w-[36px] flex-none place-items-center rounded-[11px] bg-[#2563eb] text-white shadow-[0_4px_12px_rgba(37,99,235,0.18)]"
+              aria-hidden="true">
+            <svg class="h-[19px] w-[19px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                 stroke-linecap="round" stroke-linejoin="round"><path
+                d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path
+                d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
+          </span>
+              <div class="min-w-0">
+                <h2 class="text-[15px] font-semibold leading-[1.45] tracking-[-0.01em] text-[#1f2328]">{{
+                  t('ai.panel.greeting') }}</h2>
+                <p class="mt-[3px] text-[12.2px] leading-[1.6] text-[#57606a]">{{ t('ai.panel.welcomeTagline') }}</p>
+              </div>
+            </div>
+            <p class="mt-[15px] text-[11.8px] font-medium text-[#57606a]">{{ t('ai.panel.welcomePrompt') }}</p>
+            <div class="mt-[8px] flex flex-col gap-[8px]">
+              <button
+                  v-for="chip in visibleEmptyStateChips"
+                  :key="chip.id"
+                  type="button"
+                  class="group flex w-full items-center gap-[10px] rounded-[10px] border border-solid border-[#dbe6ff] bg-white px-[11px] py-[9px] text-left transition-colors duration-[150ms] motion-reduce:transition-none hover:border-[#9bbcff] hover:bg-[#fbfdff] disabled:cursor-not-allowed disabled:opacity-60"
+                  :disabled="!chipsAvailable"
+                  data-testid="suggestion-chip"
+                  :data-suggestion-id="chip.id"
+                  :aria-label="t('ai.suggestions.fillAria', { text: t(`ai.suggestions.${chip.title}`) })"
+                  @click="fillPreset(t(`ai.suggestions.${chip.prompt}`))"
+              >
+                <span
+                    class="grid h-[26px] w-[26px] flex-none place-items-center rounded-[7px] bg-[#eff4ff] text-[13px] font-semibold text-[#2563eb]"
+                    aria-hidden="true">{{ chip.icon }}</span>
+                <span class="min-w-0 flex-1">
               <span class="block text-[12.4px] font-medium leading-[1.45] text-[#1f2328]">{{ t(`ai.suggestions.${chip.title}`) }}</span>
               <span class="mt-[1px] block text-[11px] leading-[1.45] text-[#8b949e]">{{ t(`ai.suggestions.${chip.hint}`) }}</span>
             </span>
-            <span class="flex-none text-[16px] leading-none text-[#c7cdd6] transition-colors motion-reduce:transition-none group-hover:text-[#2563eb]" aria-hidden="true">›</span>
-          </button>
-        </div>
-        <div class="mt-[11px] text-[11px] leading-[1.6] text-[#8b949e]" data-testid="storage-notice">
-          {{ t('ai.suggestions.fillNote') }}
-        </div>
-      </article>
+                <span
+                    class="flex-none text-[16px] leading-none text-[#c7cdd6] transition-colors motion-reduce:transition-none group-hover:text-[#2563eb]"
+                    aria-hidden="true">›</span>
+              </button>
+            </div>
+            <div class="mt-[11px] text-[11px] leading-[1.6] text-[#8b949e]" data-testid="storage-notice">
+              {{ t('ai.suggestions.fillNote') }}
+            </div>
+          </article>
 
-      <!-- 分页（R-154 #16）：本机还留着更早的展示历史 ⇒ 消息流内**单个**「加载更早」入口。 -->
-      <div v-if="ai.historyHasMore" class="mb-2 flex justify-center">
-        <button
-          type="button"
-          data-testid="load-earlier-history"
-          :disabled="ai.historyPageLoading"
-          :class="SUGGESTION_CHIP"
-          @click="loadEarlierHistory"
-        >
-          {{ ai.historyPageLoading ? t('ai.panel.loadEarlierHistoryLoading') : t('ai.panel.loadEarlierHistory') }}
-        </button>
-      </div>
+          <!-- 分页（R-154 #16）：本机还留着更早的展示历史 ⇒ 消息流内**单个**「加载更早」入口。 -->
+          <div v-if="ai.historyHasMore" class="mb-2 flex justify-center">
+            <button
+                type="button"
+                data-testid="load-earlier-history"
+                :disabled="ai.historyPageLoading"
+                :class="SUGGESTION_CHIP"
+                @click="loadEarlierHistory"
+            >
+              {{ ai.historyPageLoading ? t('ai.panel.loadEarlierHistoryLoading') : t('ai.panel.loadEarlierHistory') }}
+            </button>
+          </div>
 
-      <!-- 消息间距由元信息行承担；无元信息行的纯卡片消息由消息容器承担。 -->
-      <div
-        v-for="(m, mi) in ai.messages"
-        :key="m.id"
-        :data-msg-id="m.id"
-        v-memo="messageMemo(m, mi)"
-        class="group flex"
-        :class="[m.role === 'user' ? 'flex-row-reverse' : '', cardOnlyMessageGapClass(m, mi)]"
-      >
-        <!-- R-163 T3：双侧去头像（demo v6 场景 2）——消息行 = 内容 + 元信息行，无头像列 -->
-        <!-- 内容列：正文/卡片 + 元信息行（R-157 #1：操作行挪气泡外、卡片下沿独立行） -->
-        <div class="min-w-0 flex-1 flex flex-col" :class="m.role === 'user' ? 'items-end' : 'items-start'">
-        <!-- R-160 M4（issue #14③ 方案 A）：容器层一刀切 —— overflow:hidden + min-width:0；
-             R-163 T3：用户消息 = 内容-only 卡片；助手回复 = 无气泡全宽（透明底）。
-             R-163B G3：用户气泡对齐 demo —— 中性灰 #f6f7f9 + 1px #eef0f3 边框 +
-             圆角 12/12/3/12 + max-width 86%（色彩纪律：蓝只用于状态）。
-             R-165 S2：字号改**按 role 分派**（原为同特异度两条 text-[*] 并存 —— 与 S1 §5② 同源风险：
-             两条任意值工具类同为 (0,1,0)，胜负由产出顺序决定；用户气泡必须恒 13.5px / 助手 13.8px）。
-             R-165 S4：① `w-full` 按 role 分派 —— 用户侧去掉后气泡按内容贴身收窄（`max-w-[86%]` 才真生效；
-             原 w-full 使短文本也恒占 86% 宽）；助手侧保留全宽。
-             ② 垂直内边距按 role 分派 —— 助手侧去 `py-2` 只留 `px-2.5`（v7 AI 正文无垂直内边距，
-             工具卡 `mt-1.5` 得以贴正文下沿；原 py-2 把「用户末行→AI 首行」多顶 8px）。 -->
-        <!-- S6 批1（长内容审计 #4：AI 正文长无空格 token）：助手侧气泡容器补 `[overflow-wrap:anywhere]`
-             —— 原只有用户侧带 `break-words`，助手侧长 URL / 长标识符被外层 `overflow-hidden` 硬裁。
-             （md-body 根容器仍不声明 —— 那里加会把长英文标识符按任意位置断开，口径见 markdown.ts G1③。） -->
-        <div
-          class="min-w-0 overflow-hidden px-2.5 leading-[1.7]"
-          :class="m.role === 'user'
+          <!-- 消息间距由元信息行承担；无元信息行的纯卡片消息由消息容器承担。 -->
+          <div
+              v-for="(m, mi) in ai.messages"
+              :key="m.id"
+              :data-msg-id="m.id"
+              v-memo="messageMemo(m, mi)"
+              class="group flex"
+              :class="[m.role === 'user' ? 'flex-row-reverse' : '', cardOnlyMessageGapClass(m, mi)]"
+          >
+            <!-- R-163 T3：双侧去头像（demo v6 场景 2）——消息行 = 内容 + 元信息行，无头像列 -->
+            <!-- 内容列：正文/卡片 + 元信息行（R-157 #1：操作行挪气泡外、卡片下沿独立行） -->
+            <div class="min-w-0 flex-1 flex flex-col" :class="m.role === 'user' ? 'items-end' : 'items-start'">
+              <!-- R-160 M4（issue #14③ 方案 A）：容器层一刀切 —— overflow:hidden + min-width:0；
+                   R-163 T3：用户消息 = 内容-only 卡片；助手回复 = 无气泡全宽（透明底）。
+                   R-163B G3：用户气泡对齐 demo —— 中性灰 #f6f7f9 + 1px #eef0f3 边框 +
+                   圆角 12/12/3/12 + max-width 86%（色彩纪律：蓝只用于状态）。
+                   R-165 S2：字号改**按 role 分派**（原为同特异度两条 text-[*] 并存 —— 与 S1 §5② 同源风险：
+                   两条任意值工具类同为 (0,1,0)，胜负由产出顺序决定；用户气泡必须恒 13.5px / 助手 13.8px）。
+                   R-165 S4：① `w-full` 按 role 分派 —— 用户侧去掉后气泡按内容贴身收窄（`max-w-[86%]` 才真生效；
+                   原 w-full 使短文本也恒占 86% 宽）；助手侧保留全宽。
+                   ② 垂直内边距按 role 分派 —— 助手侧去 `py-2` 只留 `px-2.5`（v7 AI 正文无垂直内边距，
+                   工具卡 `mt-1.5` 得以贴正文下沿；原 py-2 把「用户末行→AI 首行」多顶 8px）。 -->
+              <!-- S6 批1（长内容审计 #4：AI 正文长无空格 token）：助手侧气泡容器补 `[overflow-wrap:anywhere]`
+                   —— 原只有用户侧带 `break-words`，助手侧长 URL / 长标识符被外层 `overflow-hidden` 硬裁。
+                   （md-body 根容器仍不声明 —— 那里加会把长英文标识符按任意位置断开，口径见 markdown.ts G1③。） -->
+              <div
+                  class="min-w-0 overflow-hidden px-2.5 leading-[1.7]"
+                  :class="m.role === 'user'
             ? 'max-w-[86%] rounded-[12px] bg-[#f6f7f9] border border-solid border-[#eef0f3] break-words text-[13.5px] py-2'
             : 'text-[13.8px] w-full [overflow-wrap:anywhere]'"
-          :data-testid="'msg-bubble-' + m.id"
-        >
-          <!-- 消息体：块分派（批4④ A5' → R-154 单卡化）——groupParts 把段序列分派为 text/activity 块；
-               R-154 #13+14 起 activity 恒为单段卡（组壳已拆），展开态读 store 三态
-               （expandedBlocks ?? defaultExpanded，D4/D6/D-C6）；key 用块稳定 id
-               （成员 toolCallId / kind-seg，加消息命名空间前缀，收口修 F1/红队 M-1），禁用数组下标（§7 R4-3 / D5）。 -->
-          <template v-for="(block, bi) in blocksOf(m)" :key="block.id">
-            <!-- R-163 T1 正文块：markdown-it → DOMPurify 白名单 → v-html 唯一链路。 -->
-            <!-- R-163B G4 → R-165 S5b：v-html 内交互（代码块复制 / mermaid 卡四钮：复制源码 · tab 切换 ·
-                 复位 · 全屏）走事件委托（onMdBodyClick），不在注入 HTML 内联任何脚本。 -->
-            <!-- R-165 S4：md-body 容器按 role 挂两条修正类（全部走任意变体类）：
-                 ① `[&>*:last-child]:!mb-0` —— 压掉末段下外边距（用直接子选择器覆盖
-                    p/ul/ol/blockquote/pre/figure 全部末块形态。这是「用户末行→AI 首行」多出的
-                    12px 根因，S3a §5.4 光学间距偏差来源；S5c 起末块外边距的声明方已从
-                    ai-chat.css 换成 markdown.ts 注入的工具类，`!` 保留为双保险）。
-                 ② 用户侧 `[&_p]:text-[13.5px]`+`[&_li]:text-[13.5px]` —— 根容器自身声明 13.8px
-                    （MD_BODY_ROOT_CLASS）会压过气泡容器的继承值，改用内部选择器直接命中 p/li
-                    才真落地（`.md-body li` 无字号声明，13.5 经 ul 继承下游，同为直命中口径）。
-                 R-165 S5c：正文排版（13.8px / 1.7 / --ink）从 `.ai-chat .md-body`（ai-chat.css）
-                 改为根容器随行工具类 MD_BODY_ROOT_CLASS，层级元素由渲染层逐标签注入。 -->
-            <div
-              v-if="block.kind === 'text'"
-              :ref="m.role === 'user' ? userBodyRefFor(m.id) : undefined"
-              v-memo="blockMemo(block, m)"
-              :class="[
+                  :data-testid="'msg-bubble-' + m.id"
+              >
+                <!-- 消息体：块分派（批4④ A5' → R-154 单卡化）——groupParts 把段序列分派为 text/activity 块；
+                     R-154 #13+14 起 activity 恒为单段卡（组壳已拆），展开态读 store 三态
+                     （expandedBlocks ?? defaultExpanded，D4/D6/D-C6）；key 用块稳定 id
+                     （成员 toolCallId / kind-seg，加消息命名空间前缀，收口修 F1/红队 M-1），禁用数组下标（§7 R4-3 / D5）。 -->
+                <template v-for="(block, bi) in blocksOf(m)" :key="block.id">
+                  <!-- R-163 T1 正文块：markdown-it → DOMPurify 白名单 → v-html 唯一链路。 -->
+                  <!-- R-163B G4 → R-165 S5b：v-html 内交互（代码块复制 / mermaid 卡四钮：复制源码 · tab 切换 ·
+                       复位 · 全屏）走事件委托（onMdBodyClick），不在注入 HTML 内联任何脚本。 -->
+                  <!-- R-165 S4：md-body 容器按 role 挂两条修正类（全部走任意变体类）：
+                       ① `[&>*:last-child]:!mb-0` —— 压掉末段下外边距（用直接子选择器覆盖
+                          p/ul/ol/blockquote/pre/figure 全部末块形态。这是「用户末行→AI 首行」多出的
+                          12px 根因，S3a §5.4 光学间距偏差来源；S5c 起末块外边距的声明方已从
+                          ai-chat.css 换成 markdown.ts 注入的工具类，`!` 保留为双保险）。
+                       ② 用户侧 `[&_p]:text-[13.5px]`+`[&_li]:text-[13.5px]` —— 根容器自身声明 13.8px
+                          （MD_BODY_ROOT_CLASS）会压过气泡容器的继承值，改用内部选择器直接命中 p/li
+                          才真落地（`.md-body li` 无字号声明，13.5 经 ul 继承下游，同为直命中口径）。
+                       R-165 S5c：正文排版（13.8px / 1.7 / --ink）从 `.ai-chat .md-body`（ai-chat.css）
+                       改为根容器随行工具类 MD_BODY_ROOT_CLASS，层级元素由渲染层逐标签注入。 -->
+                  <div
+                      v-if="block.kind === 'text'"
+                      :ref="m.role === 'user' ? userBodyRefFor(m.id) : undefined"
+                      v-memo="blockMemo(block, m)"
+                      :class="[
                 'md-body',
                 MD_BODY_ROOT_CLASS,
                 blockSpacingClass(blocksOf(m), bi),
                 m.role === 'user' ? MD_BODY_USER_CLASS : MD_BODY_AI_CLASS,
                 m.role === 'user' && isUserMsgCollapsed(m.id) ? USER_MSG_COLLAPSE_CLASS : ''
               ]"
-              v-html="markdownHtml(m, block)"
-              @click="onMdBodyClick"
-            ></div>
-            <span
-              v-if="block.kind === 'text' && textPartOf(block)?.truncated"
-              class="ml-1 inline-block h-[7px] w-[7px] rounded-full bg-[#8b949e] align-middle"
-              role="img"
-              :aria-label="t('ai.panel.truncated')"
-              :title="textTruncationTitle(block)"
-              data-testid="text-truncated-badge"
-            ></span>
+                      v-html="markdownHtml(m, block)"
+                      @click="onMdBodyClick"
+                  ></div>
+                  <span
+                      v-if="block.kind === 'text' && textPartOf(block)?.truncated"
+                      class="ml-1 inline-block h-[7px] w-[7px] rounded-full bg-[#8b949e] align-middle"
+                      role="img"
+                      :aria-label="t('ai.panel.truncated')"
+                      :title="textTruncationTitle(block)"
+                      data-testid="text-truncated-badge"
+                  ></span>
 
-            <div
-              v-else-if="block.kind === 'event'"
-              v-memo="blockMemo(block, m)"
-              role="separator"
-              :aria-label="t('ai.panel.compactionEventAria')"
-              class="my-2.5 flex select-none items-center gap-2 text-[11.5px] text-[#8b949e]"
-              data-testid="compaction-event"
-            >
-              <span class="h-px flex-1 bg-[#e3e6ea]" aria-hidden="true"></span>
-              <span aria-hidden="true">{{ t('ai.panel.compactionEvent') }}</span>
-              <span class="h-px flex-1 bg-[#e3e6ea]" aria-hidden="true"></span>
-            </div>
-
-            <template v-else>
-              <template v-for="part in block.parts" :key="part.kind === 'tool' ? part.toolCallId : part.kind + '-' + part.seg">
-                <!-- 思考卡保留轻量灰底、真实计时与单一正文滚动区。 -->
-                <article
-                  v-if="part.kind === 'reasoning' && part.text"
-                  v-memo="partMemo(part, block)"
-                  :class="['overflow-hidden rounded-[10px] border border-solid border-[#e3e6ea] bg-[#f6f7f9]', blockSpacingClass(blocksOf(m), bi)]"
-                >
-                  <ReasoningHeader
-                    :part="part"
-                    :block-id="block.id"
-                    :expanded="isBlockExpanded(block)"
-                    :truncated-title="truncationTitle(part)"
-                    @toggle="toggleBlock(block)"
-                  />
                   <div
-                    :id="'reasoning-body-' + block.id"
-                    v-show="isBlockExpanded(block)"
-                    class="border-0 border-l-2 border-solid border-[#e3e6ea] px-[10px] pb-[10px]"
-                    :data-testid="'reasoning-body-' + block.id"
+                      v-else-if="block.kind === 'event'"
+                      v-memo="blockMemo(block, m)"
+                      role="separator"
+                      :aria-label="t('ai.panel.compactionEventAria')"
+                      class="my-2.5 flex select-none items-center gap-2 text-[11.5px] text-[#8b949e]"
+                      data-testid="compaction-event"
                   >
-                    <div :class="['max-h-[min(280px,35vh)] overflow-y-auto whitespace-pre-wrap break-words text-[12.6px] leading-[1.7] text-[#57606a]', SCROLLBAR_CLASS]" :data-testid="'reasoning-scroll-' + block.id">{{ part.text }}</div>
+                    <span class="h-px flex-1 bg-[#e3e6ea]" aria-hidden="true"></span>
+                    <span aria-hidden="true">{{ t('ai.panel.compactionEvent') }}</span>
+                    <span class="h-px flex-1 bg-[#e3e6ea]" aria-hidden="true"></span>
                   </div>
-                </article>
-                <template v-else-if="part.kind === 'tool'">
-                  <!-- 普通工具、HITL 与主面板 GF 共用卡头；卡体沿用各自真实业务状态。 -->
-                  <article
-                    v-memo="partMemo(part, block)"
-                    :class="[cardShellClass(part), blockSpacingClass(blocksOf(m), bi)]"
-                    :data-testid="cardTestId(part)"
-                  >
-                    <BusinessCardHeader
-                      v-if="!hasIndependentCardHeader(part)"
-                      :icon="cardIconName(part)"
-                      :title="cardTitle(part)"
-                      :status="cardStatusLabel(part)"
-                      :tone="cardStatusTone(part)"
-                      :expanded="isBlockExpanded(block)"
-                      :controls="'business-card-body-' + block.id"
-                      :class="isReadOnlyLike(part) ? 'ro-hd' : ''"
-                      :data-testid="cardToggleTestId(part, block)"
-                      :data-icon-type="cardTypeOf(part)"
-                      :data-card-icon-testid="'card-icon-' + part.toolCallId"
-                      :data-card-title-testid="'card-title-' + part.toolCallId"
-                      :data-card-status-testid="cardStatusTestId(part)"
-                      :data-card-state="cardPresentationStatusKey(part)"
-                      @toggle="onCardHeadClick(block, part)"
-                    />
-                    <!-- 已决 HITL / GF 保持原字段或表单只读，不另建回执卡。 -->
-                    <div
-                      v-if="isReadOnlyLike(part)"
-                      :id="'business-card-body-' + block.id"
-                      v-show="isBlockExpanded(block)"
-                      class="px-[10px] pb-[10px]"
-                      :data-testid="'ro-body-' + part.toolCallId"
-                    >
-                      <template v-if="part.name !== GENERATIVE_FORM_TOOL">
-                        <div :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
 
-                          <div
-                            v-if="gateRows(part).length > 0"
-                            class="rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
-                            :data-testid="'ro-rows-' + part.toolCallId"
-                          >
-                            <div
-                              v-for="row in gateRows(part)"
-                              :key="row.key"
-                              class="flex gap-[10px] border-0 border-b border-solid border-[#eef0f3] py-[7px] text-[13px] leading-[1.5] last:border-b-0"
-                            >
-                              <span class="min-w-0 max-w-[40%] flex-[0_1_auto] truncate text-[12.4px] text-[#8b949e]" :title="row.label ?? row.key">{{ row.label ?? row.key }}</span>
-                              <span class="min-w-0 flex-1 break-words">{{ row.value }}</span>
-                            </div>
-                          </div>
-                          <div
-                            v-if="gateConsequenceText(part)"
-                            class="text-[11.9px] leading-[1.6] text-[#57606a]"
-                            :data-testid="'ro-consequence-' + part.toolCallId"
-                          >{{ gateConsequenceText(part) }}</div>
-                          <div
-                            v-if="readOnlyReasonText(part)"
-                            class="rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6] whitespace-pre-wrap break-words"
-                            :class="diagnosticOf(part) === 'staleGate'
-                              ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
-                              : 'border-[#f0d5d0] bg-[#fdf1ef] text-[#c0392b]'"
-                            :data-testid="'ro-reason-' + part.toolCallId"
-                            :data-diagnostic="diagnosticOf(part) ?? 'none'"
-                          >{{ readOnlyReasonText(part) }}</div>
-                        </div>
-                      </template>
-                      <template v-else>
-                        <div v-if="cardFormSpec(part)" :data-testid="'ro-form-' + part.toolCallId">
-                          <FormRenderer
-                            :schema="(cardFormSpec(part) as FormSpec)"
-                            readonly
-                            :submitting="false"
-                            :error="null"
-                            :initial-values="readOnlyFormValues(part)"
-                            :full-title="formBodyTitle(part)"
-                            :read-only-reason="readOnlyReasonText(part) || null"
-                            :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
-                          />
-                        </div>
-                        <div v-else :class="['flex max-h-[min(320px,45vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
-
-                          <div class="text-[12.6px] text-[#57606a]">{{ t('ai.panel.formUnavailable') }}</div>
-                          <div
-                            v-if="readOnlyReasonText(part)"
-                            class="whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
-                            :class="diagnosticOf(part) === 'staleGate'
-                              ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
-                              : 'border-[#f0d5d0] bg-[#fdf1ef] text-[#c0392b]'"
-                            :data-testid="'ro-reason-' + part.toolCallId"
-                            :data-diagnostic="diagnosticOf(part) ?? 'none'"
-                          >{{ readOnlyReasonText(part) }}</div>
-                        </div>
-                      </template>
-                    </div>
-                    <template v-else-if="canShowCardBody(part)">
-                      <div
-                        :id="'business-card-body-' + block.id"
-                        v-show="hasIndependentCardHeader(part) || isBlockExpanded(block)"
-                        :class="hasIndependentCardHeader(part) ? 'flex flex-col' : 'flex flex-col px-[10px] pb-[10px]'"
-                        :data-testid="'block-body-' + block.id"
+                  <template v-else>
+                    <template v-for="part in block.parts"
+                              :key="part.kind === 'tool' ? part.toolCallId : part.kind + '-' + part.seg">
+                      <!-- 思考卡保留轻量灰底、真实计时与单一正文滚动区。 -->
+                      <article
+                          v-if="part.kind === 'reasoning' && part.text"
+                          v-memo="partMemo(part, block)"
+                          :class="['overflow-hidden rounded-[10px] border border-solid border-[#e3e6ea] bg-[#f6f7f9]', blockSpacingClass(blocksOf(m), bi)]"
                       >
-                      <div
-                        v-if="!part.requiresAction && !hasIndependentCardHeader(part)"
-                        :class="['flex flex-col gap-[8px] overflow-y-auto', toolContentLimitClass(part), SCROLLBAR_CLASS]"
-                      >
-
-                        <div v-if="paramRows(part).length">
-                          <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{ t('ai.panel.args') }}</div>
-                          <div class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[2px]" :data-testid="'args-rows-' + part.toolCallId">
-                            <div
-                              v-for="row in paramRows(part)"
-                              :key="row.key"
-                              class="flex gap-[10px] border-0 border-b border-solid border-[#eef0f3] py-[6px] text-[12.6px] leading-[1.5] last:border-b-0"
-                            >
-                              <span class="flex-[0_0_72px] break-words text-[12px] text-[#8b949e]">{{ row.label ?? row.key }}</span>
-                              <span class="min-w-0 flex-1 break-words">{{ row.value }}</span>
-                            </div>
-                          </div>
-                        </div>
-                        <div v-if="!isBlankText(toolResultText(part)) && !hasViewOutput(part) && !isOutputSupersededByDiagnostics(part)">
-                          <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{ t('ai.panel.output') }}</div>
-                          <div data-testid="tool-output-text" class="whitespace-pre-wrap break-words rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[8px] text-[12.1px] leading-[1.6] text-[#606266] [overflow-wrap:anywhere]">
-                            {{ toolResultText(part) }}<span
-                              v-if="part.truncated"
-                              class="ml-1 inline-block rounded bg-[#8b949e] px-1 align-middle text-[10px] leading-4 text-white"
-                              :title="truncationTitle(part)"
-                              data-testid="truncated-badge"
-                            >{{ t('ai.panel.truncated') }}</span>
-                          </div>
-                        </div>
-                        <div v-if="faceReasonText(part)" class="rounded-[9px] border border-solid border-[#f0d5d0] bg-[#fdf1ef] px-[10px] py-[7px] text-[12.4px] text-[#c0392b]" data-testid="tool-error" :data-diagnostic="diagnosticOf(part) ?? 'none'">
-                          <span class="block whitespace-pre-wrap break-words">{{ t('ai.panel.reasonPrefix', { text: faceReasonText(part) }) }}</span>
-                        </div>
-                        <ResultViewRenderer
-                          v-if="part.resultView"
-                          :view="part.resultView"
-                          :document-text="part.result ?? null"
+                        <ReasoningHeader
+                            :part="part"
+                            :block-id="block.id"
+                            :expanded="isBlockExpanded(block)"
+                            :truncated-title="truncationTitle(part)"
+                            @toggle="toggleBlock(block)"
                         />
-                        <div v-else-if="conflictRows(part).length" class="overflow-hidden rounded-[8px] border border-solid border-[#eef0f3]" data-testid="conflict-table">
-                          <div class="border-0 border-b border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[9px] py-[5px] text-[11.4px] [font-weight:650] text-[#57606a]">
-                            <span class="inline-block w-[34%]">{{ t('ai.panel.definition') }}</span><span class="inline-block w-[26%]">{{ t('ai.panel.rowKey') }}</span><span class="inline-block w-[40%]">{{ t('ai.panel.reason') }}</span>
-                          </div>
-                          <div>
-                            <div
-                              v-for="row in conflictRows(part)"
-                              :key="row.defCode + '#' + row.rowKey"
-                              class="border-0 border-b border-solid border-[#eef0f3] px-[9px] py-[6px] text-[12.2px] text-[#1f2328] last:border-b-0"
-                            >
-                              <span class="inline-block w-[34%] align-top font-mono text-[11.6px] break-words">{{ row.defCode }}</span>
-                              <span class="inline-block w-[26%] align-top font-mono text-[11.6px] break-words">{{ row.rowKey }}</span>
-                              <span class="inline-block w-[40%] align-top break-words">{{ row.message }}</span>
-                            </div>
+                        <div
+                            :id="'reasoning-body-' + block.id"
+                            v-show="isBlockExpanded(block)"
+                            class="border-0 border-l-2 border-solid border-[#e3e6ea] px-[10px] pb-[10px]"
+                            :data-testid="'reasoning-body-' + block.id"
+                        >
+                          <div
+                              :class="['max-h-[min(280px,35vh)] overflow-y-auto whitespace-pre-wrap break-words text-[12.6px] leading-[1.7] text-[#57606a]', SCROLLBAR_CLASS]"
+                              :data-testid="'reasoning-scroll-' + block.id">{{ part.text }}
                           </div>
                         </div>
-                      </div>
-                      <template v-if="part.requiresAction || hasIndependentCardHeader(part)">
-                        <template v-if="part.kind2 === 'CONFIRM' && part.status === 'pending'">
-                          <!-- 确认卡保持单层：标题直接表达动作，字段表只保留必要业务参数，
-                               状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。
-                               待决与只读卡均保留必要后果；不可逆操作另有勾选批准门。 -->
-                          <div v-if="!exportFilterPending(part)" data-testid="hitl-gate">
-                            <!-- 字段表在内滚动；后果说明、复选框与操作按钮在外。 -->
+                      </article>
+                      <template v-else-if="part.kind === 'tool'">
+                        <!-- 普通工具、HITL 与主面板 GF 共用卡头；卡体沿用各自真实业务状态。 -->
+                        <article
+                            v-memo="partMemo(part, block)"
+                            :class="[cardShellClass(part), blockSpacingClass(blocksOf(m), bi)]"
+                            :data-testid="cardTestId(part)"
+                        >
+                          <BusinessCardHeader
+                              v-if="!hasIndependentCardHeader(part)"
+                              :icon="cardIconName(part)"
+                              :title="cardTitle(part)"
+                              :status="cardStatusLabel(part)"
+                              :tone="cardStatusTone(part)"
+                              :expanded="isBlockExpanded(block)"
+                              :controls="'business-card-body-' + block.id"
+                              :class="isReadOnlyLike(part) ? 'ro-hd' : ''"
+                              :data-testid="cardToggleTestId(part, block)"
+                              :data-icon-type="cardTypeOf(part)"
+                              :data-card-icon-testid="'card-icon-' + part.toolCallId"
+                              :data-card-title-testid="'card-title-' + part.toolCallId"
+                              :data-card-status-testid="cardStatusTestId(part)"
+                              :data-card-state="cardPresentationStatusKey(part)"
+                              @toggle="onCardHeadClick(block, part)"
+                          />
+                          <!-- 已决 HITL / GF 保持原字段或表单只读，不另建回执卡。 -->
+                          <div
+                              v-if="isReadOnlyLike(part)"
+                              :id="'business-card-body-' + block.id"
+                              v-show="isBlockExpanded(block)"
+                              class="px-[10px] pb-[10px]"
+                              :data-testid="'ro-body-' + part.toolCallId"
+                          >
+                            <template v-if="part.name !== GENERATIVE_FORM_TOOL">
+                              <div
+                                  :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
+
+                                <div
+                                    v-if="gateRows(part).length > 0"
+                                    class="rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
+                                    :data-testid="'ro-rows-' + part.toolCallId"
+                                >
+                                  <div
+                                      v-for="row in gateRows(part)"
+                                      :key="row.key"
+                                      class="flex gap-[10px] border-0 border-b border-solid border-[#eef0f3] py-[7px] text-[13px] leading-[1.5] last:border-b-0"
+                                  >
+                                    <span
+                                        class="min-w-0 max-w-[40%] flex-[0_1_auto] truncate text-[12.4px] text-[#8b949e]"
+                                        :title="row.label ?? row.key">{{ row.label ?? row.key }}</span>
+                                    <span class="min-w-0 flex-1 break-words">{{ row.value }}</span>
+                                  </div>
+                                </div>
+                                <div
+                                    v-if="gateConsequenceText(part)"
+                                    class="text-[11.9px] leading-[1.6] text-[#57606a]"
+                                    :data-testid="'ro-consequence-' + part.toolCallId"
+                                >{{ gateConsequenceText(part) }}
+                                </div>
+                                <div
+                                    v-if="readOnlyReasonText(part)"
+                                    class="rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6] whitespace-pre-wrap break-words"
+                                    :class="diagnosticOf(part) === 'staleGate'
+                              ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
+                              : 'border-[#f0d5d0] bg-[#fdf1ef] text-[#c0392b]'"
+                                    :data-testid="'ro-reason-' + part.toolCallId"
+                                    :data-diagnostic="diagnosticOf(part) ?? 'none'"
+                                >{{ readOnlyReasonText(part) }}
+                                </div>
+                              </div>
+                            </template>
+                            <template v-else>
+                              <div v-if="cardFormSpec(part)" :data-testid="'ro-form-' + part.toolCallId">
+                                <FormRenderer
+                                    :schema="(cardFormSpec(part) as FormSpec)"
+                                    readonly
+                                    :submitting="false"
+                                    :error="null"
+                                    :initial-values="readOnlyFormValues(part)"
+                                    :full-title="formBodyTitle(part)"
+                                    :read-only-reason="readOnlyReasonText(part) || null"
+                                    :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
+                                />
+                              </div>
+                              <div v-else
+                                   :class="['flex max-h-[min(320px,45vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
+
+                                <div class="text-[12.6px] text-[#57606a]">{{ t('ai.panel.formUnavailable') }}</div>
+                                <div
+                                    v-if="readOnlyReasonText(part)"
+                                    class="whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
+                                    :class="diagnosticOf(part) === 'staleGate'
+                              ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
+                              : 'border-[#f0d5d0] bg-[#fdf1ef] text-[#c0392b]'"
+                                    :data-testid="'ro-reason-' + part.toolCallId"
+                                    :data-diagnostic="diagnosticOf(part) ?? 'none'"
+                                >{{ readOnlyReasonText(part) }}
+                                </div>
+                              </div>
+                            </template>
+                          </div>
+                          <template v-else-if="canShowCardBody(part)">
                             <div
-                              v-if="gateRows(part).length > 0"
-                              class="max-h-[min(280px,35vh)] overflow-y-auto rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
-                              :class="SCROLLBAR_CLASS"
-                              data-testid="gate-rows"
+                                :id="'business-card-body-' + block.id"
+                                v-show="hasIndependentCardHeader(part) || isBlockExpanded(block)"
+                                :class="hasIndependentCardHeader(part) ? 'flex flex-col' : 'flex flex-col px-[10px] pb-[10px]'"
+                                :data-testid="'block-body-' + block.id"
                             >
                               <div
-                                v-for="row in gateRows(part)"
-                                :key="row.key"
-                                class="flex gap-[10px] border-0 border-b border-solid border-[#eef0f3] py-[7px] text-[13px] leading-[1.5] last:border-b-0"
+                                  v-if="!part.requiresAction && !hasIndependentCardHeader(part)"
+                                  :class="['flex flex-col gap-[8px] overflow-y-auto', toolContentLimitClass(part), SCROLLBAR_CLASS]"
                               >
-                                <span class="min-w-0 max-w-[40%] flex-[0_1_auto] truncate text-[12.4px] text-[#8b949e]" :title="row.label ?? row.key">{{ row.label ?? row.key }}</span>
-                                <span class="min-w-0 flex-1 break-words">{{ row.value }}</span>
-                              </div>
-                            </div>
-                            <div
-                              v-if="gateConsequenceText(part)"
-                              class="mt-[8px] text-[12.2px] leading-[1.55] text-[#57606a]"
-                              data-testid="gate-consequence"
-                            >{{ gateConsequenceText(part) }}</div>
-                            <div v-if="part.irreversible" class="flex pt-[10px]" data-testid="gate-ack-row">
-                              <label
-                                class="flex cursor-pointer items-start gap-[6px] text-[12.2px] leading-[1.5] text-[#1f2328]"
-                                data-testid="gate-ack"
-                              >
-                                <input
-                                  type="checkbox"
-                                  class="mt-[2px] flex-none cursor-pointer accent-[#2563eb]"
-                                  data-testid="gate-ack-box"
-                                  :checked="isGateAcked(part.toolCallId)"
-                                  :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
-                                  @change="onGateAckChange(part.toolCallId, $event)"
+
+                                <div v-if="paramRows(part).length">
+                                  <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{
+                                    t('ai.panel.args') }}
+                                  </div>
+                                  <div
+                                      class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[2px]"
+                                      :data-testid="'args-rows-' + part.toolCallId">
+                                    <div
+                                        v-for="row in paramRows(part)"
+                                        :key="row.key"
+                                        class="flex gap-[10px] border-0 border-b border-solid border-[#eef0f3] py-[6px] text-[12.6px] leading-[1.5] last:border-b-0"
+                                    >
+                                      <span class="flex-[0_0_72px] break-words text-[12px] text-[#8b949e]">{{ row.label ?? row.key }}</span>
+                                      <span class="min-w-0 flex-1 break-words">{{ row.value }}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                <div
+                                    v-if="!isBlankText(toolResultText(part)) && !hasViewOutput(part) && !isOutputSupersededByDiagnostics(part)">
+                                  <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{
+                                    t('ai.panel.output') }}
+                                  </div>
+                                  <div data-testid="tool-output-text"
+                                       class="whitespace-pre-wrap break-words rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[8px] text-[12.1px] leading-[1.6] text-[#606266] [overflow-wrap:anywhere]">
+                                    {{ toolResultText(part) }}<span
+                                      v-if="part.truncated"
+                                      class="ml-1 inline-block rounded bg-[#8b949e] px-1 align-middle text-[10px] leading-4 text-white"
+                                      :title="truncationTitle(part)"
+                                      data-testid="truncated-badge"
+                                  >{{ t('ai.panel.truncated') }}</span>
+                                  </div>
+                                </div>
+                                <div v-if="faceReasonText(part)"
+                                     class="rounded-[9px] border border-solid border-[#f0d5d0] bg-[#fdf1ef] px-[10px] py-[7px] text-[12.4px] text-[#c0392b]"
+                                     data-testid="tool-error" :data-diagnostic="diagnosticOf(part) ?? 'none'">
+                                  <span class="block whitespace-pre-wrap break-words">{{ t('ai.panel.reasonPrefix', { text: faceReasonText(part) }) }}</span>
+                                </div>
+                                <ResultViewRenderer
+                                    v-if="part.resultView"
+                                    :view="part.resultView"
+                                    :document-text="part.result ?? null"
                                 />
-                                <span class="min-w-0 break-words">{{ gateAckText(part) }}</span>
-                              </label>
-                            </div>
-                            <div
-                              class="flex flex-wrap items-center gap-[8px] pt-[10px]"
-                              data-testid="gate-actions"
-                              :aria-busy="isGateSubmitting(part.toolCallId)"
-                            >
+                                <div v-else-if="conflictRows(part).length"
+                                     class="overflow-hidden rounded-[8px] border border-solid border-[#eef0f3]"
+                                     data-testid="conflict-table">
+                                  <div
+                                      class="border-0 border-b border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[9px] py-[5px] text-[11.4px] [font-weight:650] text-[#57606a]">
+                                    <span class="inline-block w-[34%]">{{ t('ai.panel.definition') }}</span><span
+                                      class="inline-block w-[26%]">{{ t('ai.panel.rowKey') }}</span><span
+                                      class="inline-block w-[40%]">{{ t('ai.panel.reason') }}</span>
+                                  </div>
+                                  <div>
+                                    <div
+                                        v-for="row in conflictRows(part)"
+                                        :key="row.defCode + '#' + row.rowKey"
+                                        class="border-0 border-b border-solid border-[#eef0f3] px-[9px] py-[6px] text-[12.2px] text-[#1f2328] last:border-b-0"
+                                    >
+                                      <span class="inline-block w-[34%] align-top font-mono text-[11.6px] break-words">{{ row.defCode }}</span>
+                                      <span class="inline-block w-[26%] align-top font-mono text-[11.6px] break-words">{{ row.rowKey }}</span>
+                                      <span class="inline-block w-[40%] align-top break-words">{{ row.message }}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                              <template v-if="part.requiresAction || hasIndependentCardHeader(part)">
+                                <template v-if="part.kind2 === 'CONFIRM' && part.status === 'pending'">
+                                  <!-- 确认卡保持单层：标题直接表达动作，字段表只保留必要业务参数，
+                                       状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。
+                                       待决与只读卡均保留必要后果；不可逆操作另有勾选批准门。 -->
+                                  <div v-if="!exportFilterPending(part)" data-testid="hitl-gate">
+                                    <!-- 字段表在内滚动；后果说明、复选框与操作按钮在外。 -->
+                                    <div
+                                        v-if="gateRows(part).length > 0"
+                                        class="max-h-[min(280px,35vh)] overflow-y-auto rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
+                                        :class="SCROLLBAR_CLASS"
+                                        data-testid="gate-rows"
+                                    >
+                                      <div
+                                          v-for="row in gateRows(part)"
+                                          :key="row.key"
+                                          class="flex gap-[10px] border-0 border-b border-solid border-[#eef0f3] py-[7px] text-[13px] leading-[1.5] last:border-b-0"
+                                      >
+                                        <span
+                                            class="min-w-0 max-w-[40%] flex-[0_1_auto] truncate text-[12.4px] text-[#8b949e]"
+                                            :title="row.label ?? row.key">{{ row.label ?? row.key }}</span>
+                                        <span class="min-w-0 flex-1 break-words">{{ row.value }}</span>
+                                      </div>
+                                    </div>
+                                    <div
+                                        v-if="gateConsequenceText(part)"
+                                        class="mt-[8px] text-[12.2px] leading-[1.55] text-[#57606a]"
+                                        data-testid="gate-consequence"
+                                    >{{ gateConsequenceText(part) }}
+                                    </div>
+                                    <div v-if="part.irreversible" class="flex pt-[10px]" data-testid="gate-ack-row">
+                                      <label
+                                          class="flex cursor-pointer items-start gap-[6px] text-[12.2px] leading-[1.5] text-[#1f2328]"
+                                          data-testid="gate-ack"
+                                      >
+                                        <input
+                                            type="checkbox"
+                                            class="mt-[2px] flex-none cursor-pointer accent-[#2563eb]"
+                                            data-testid="gate-ack-box"
+                                            :checked="isGateAcked(part.toolCallId)"
+                                            :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
+                                            @change="onGateAckChange(part.toolCallId, $event)"
+                                        />
+                                        <span class="min-w-0 break-words">{{ gateAckText(part) }}</span>
+                                      </label>
+                                    </div>
+                                    <div
+                                        class="flex flex-wrap items-center gap-[8px] pt-[10px]"
+                                        data-testid="gate-actions"
+                                        :aria-busy="isGateSubmitting(part.toolCallId)"
+                                    >
                               <span
-                                v-if="hasGateAckRequirement(part)"
-                                class="text-[12.2px] text-[#b45309]"
-                                data-testid="gate-ack-hint"
+                                  v-if="hasGateAckRequirement(part)"
+                                  class="text-[12.2px] text-[#b45309]"
+                                  data-testid="gate-ack-hint"
                               >{{ t('ai.hitl.ackHint') }}</span>
-                              <span class="ml-auto flex flex-none items-center gap-[8px] whitespace-nowrap">
+                                      <span class="ml-auto flex flex-none items-center gap-[8px] whitespace-nowrap">
                                 <button
-                                  type="button"
-                                  class="flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-[#e3e6ea] transition-all duration-[150ms] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:opacity-50 disabled:cursor-default"
-                                  :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
-                                  @click="decide(false, part.toolCallId)"
+                                    type="button"
+                                    class="flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-[#e3e6ea] transition-all duration-[150ms] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:opacity-50 disabled:cursor-default"
+                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
+                                    @click="decide(false, part.toolCallId)"
                                 >{{ t('ai.panel.reject') }}</button>
                                 <button
-                                  type="button"
-                                  class="flex-none whitespace-nowrap min-w-[72px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-transparent transition-all duration-[150ms] bg-[#2563eb] text-white font-semibold hover:brightness-[1.08] disabled:opacity-50 disabled:cursor-default disabled:bg-[#8b949e] disabled:font-normal"
-                                  :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || hasGateAckRequirement(part)"
-                                  @click="decide(true, part.toolCallId)"
+                                    type="button"
+                                    class="flex-none whitespace-nowrap min-w-[72px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-transparent transition-all duration-[150ms] bg-[#2563eb] text-white font-semibold hover:brightness-[1.08] disabled:opacity-50 disabled:cursor-default disabled:bg-[#8b949e] disabled:font-normal"
+                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || hasGateAckRequirement(part)"
+                                    @click="decide(true, part.toolCallId)"
                                 >
                                   <span
-                                    v-if="isGateSubmitting(part.toolCallId)"
-                                    class="mr-[6px] inline-block h-[11px] w-[11px] animate-spin rounded-[50%] border-[1.5px] border-solid border-[rgba(255,255,255,.4)] border-t-white align-[-1px] motion-reduce:animate-none"
-                                    data-testid="gate-syncing"
-                                    aria-hidden="true"
+                                      v-if="isGateSubmitting(part.toolCallId)"
+                                      class="mr-[6px] inline-block h-[11px] w-[11px] animate-spin rounded-[50%] border-[1.5px] border-solid border-[rgba(255,255,255,.4)] border-t-white align-[-1px] motion-reduce:animate-none"
+                                      data-testid="gate-syncing"
+                                      aria-hidden="true"
                                   ></span>
                                   {{ isGateSubmitting(part.toolCallId) ? t('ai.panel.submitting') : t('ai.panel.approve') }}
                                 </button>
                               </span>
-                            </div>
-                          </div>
-                          <ExportFilterLaunchDialog
-                            v-else
-                            inline
-                            :open="true"
-                            :task-id="exportFilterPending(part)!.taskId"
-                            :schema="exportFilterPending(part)!.schema"
-                            :current-values="part.exportFilterDraft ?? exportFilterPending(part)!.currentValues"
-                            :revision="exportFilterPending(part)!.revision"
-                            :fingerprint="exportFilterPending(part)!.fingerprint"
-                            :server-error="part.reason"
-                            :launch-handler="(input) => decide(true, part.toolCallId, input)"
-                            @update:model-value="part.exportFilterDraft = $event"
-                            @cancel="decide(false, part.toolCallId)"
-                          />
-                        </template>
+                                    </div>
+                                  </div>
+                                  <ExportFilterLaunchDialog
+                                      v-else
+                                      inline
+                                      :open="true"
+                                      :task-id="exportFilterPending(part)!.taskId"
+                                      :schema="exportFilterPending(part)!.schema"
+                                      :current-values="part.exportFilterDraft ?? exportFilterPending(part)!.currentValues"
+                                      :revision="exportFilterPending(part)!.revision"
+                                      :fingerprint="exportFilterPending(part)!.fingerprint"
+                                      :server-error="part.reason"
+                                      :launch-handler="(input) => decide(true, part.toolCallId, input)"
+                                      @update:model-value="part.exportFilterDraft = $event"
+                                      @cancel="decide(false, part.toolCallId)"
+                                  />
+                                </template>
 
-                        <div v-else-if="part.kind2 === 'FRONTEND' && part.name === GENERATIVE_FORM_TOOL" class="min-w-0">
-                          <!-- GF-B：生成式表单挂起 —— 渲染 FormRenderer 等用户填写（同 toolCallId 可重发/取消） -->
-                          <!-- T2a-D#3（D10 不扩判据）：同 toolCallId 至多一个 FormRenderer —— 只渲染在宿主
-                               消息（最后一条持该挂起调用的消息）上；非宿主消息不再出独立 tag 列（D-C7 已删） -->
-                          <!-- 2026-10-20 卡面一致性裁决（demo 场景四）：嵌入态**单框** —— FormRenderer 走
-                               flat（自绘描边/底色/外边距整块退役，只剩字段与操作行），外框由统一卡容器承担；
-                               时限脚注随去超时裁决退役（表单一直可填）。 -->
-                          <FormRenderer
-                            v-if="liveForm && liveForm.toolCallId === part.toolCallId && m.id === formHostMessageId"
-                            :key="liveForm.toolCallId"
-                            :schema="liveForm.form"
-                            :submitting="liveForm.status === 'submitting'"
-                            :disabled="ai.restoringRecovery"
-                            :business-write-blocked="ai.businessWriteBlocked"
-                            :error="liveForm.error"
-                            :field-errors="liveForm.fieldErrors"
-                            :initial-values="liveForm.values"
-                            :full-title="formBodyTitle(part)"
-                            :upload-context="{ runId: liveForm.runId, toolCallId: liveForm.toolCallId, sessionId: ai.sessionId, signal: formAttachmentAbort.signal }"
-                            :show-header="false"
-                            flat
-                            @submit="onFormSubmit"
-                            @cancel="onFormCancel"
-                            @draft="onFormDraft"
-                          />
-                          <!-- 已提交、结局未到（`isFormAwaitingOutcome`）：同一张表单**原样锁定**在同一张卡里
-                               —— 此时活动表单已置 submitted（`liveForm` 不再提供表单），卡由上方
-                               `isReadOnlyLike` 的只读体分支承接（`ro-form-*` + 段上的 `submittedValues`），
-                               这里不再重复渲一份：不闪普通工具卡 / 不闪 schema，结局帧到达后形态不变。
-                               AR-07（批次4 集成返修）：排队中的表单一律有说明 + 取消出口 ——
-                               它还没轮到呈现，不能靠"卡体空白"让用户以为坏了；也不能逼用户先处理
-                               前面那张才能收口这一张（取消出口恒在）。运行态到期时本块与卡头下方的
-                               「本轮运行态已失效」提示并存：到期只说明后端保留期，不改变"这张仍可
-                               本地收口"（取消 = 本地终态 + cancelled 回灌）。 -->
-                          <div
-                            v-else-if="formQueuePosition(part.toolCallId) > 0"
-                            class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[8px]"
-                            data-testid="gf-queue-card"
-                            :data-tool-call-id="part.toolCallId"
-                          >
-                            <div class="flex flex-wrap items-center gap-[8px] text-[12.2px] leading-[1.5] text-[#1f2328]">
-                              <span class="flex-none font-semibold" data-testid="gf-queue-position">{{ t('ai.panel.gfQueue.position', { position: formQueuePosition(part.toolCallId), total: formQueueTotal() }) }}</span>
-                              <span class="min-w-0 flex-1 break-words text-[#57606a]" data-testid="gf-queue-hint">{{ t('ai.panel.gfQueue.hint') }}</span>
-                            </div>
-                            <div class="mt-[8px] flex justify-end">
-                              <button
-                                type="button"
-                                class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
-                                data-testid="gf-queue-cancel"
-                                :disabled="ai.businessWriteBlocked"
-                                @click="onQueuedFormCancel(part.toolCallId)"
-                              >{{ t('ai.panel.gfQueue.cancel') }}</button>
-                            </div>
-                          </div>
-                        </div>
+                                <div v-else-if="part.kind2 === 'FRONTEND' && part.name === GENERATIVE_FORM_TOOL"
+                                     class="min-w-0">
+                                  <!-- GF-B：生成式表单挂起 —— 渲染 FormRenderer 等用户填写（同 toolCallId 可重发/取消） -->
+                                  <!-- T2a-D#3（D10 不扩判据）：同 toolCallId 至多一个 FormRenderer —— 只渲染在宿主
+                                       消息（最后一条持该挂起调用的消息）上；非宿主消息不再出独立 tag 列（D-C7 已删） -->
+                                  <!-- 2026-10-20 卡面一致性裁决（demo 场景四）：嵌入态**单框** —— FormRenderer 走
+                                       flat（自绘描边/底色/外边距整块退役，只剩字段与操作行），外框由统一卡容器承担；
+                                       时限脚注随去超时裁决退役（表单一直可填）。 -->
+                                  <FormRenderer
+                                      v-if="liveForm && liveForm.toolCallId === part.toolCallId && m.id === formHostMessageId"
+                                      :key="liveForm.toolCallId"
+                                      :schema="liveForm.form"
+                                      :submitting="liveForm.status === 'submitting'"
+                                      :disabled="ai.restoringRecovery"
+                                      :business-write-blocked="ai.businessWriteBlocked"
+                                      :error="liveForm.error"
+                                      :field-errors="liveForm.fieldErrors"
+                                      :initial-values="liveForm.values"
+                                      :full-title="formBodyTitle(part)"
+                                      :upload-context="{ runId: liveForm.runId, toolCallId: liveForm.toolCallId, sessionId: ai.sessionId, signal: formAttachmentAbort.signal }"
+                                      :show-header="false"
+                                      flat
+                                      @submit="onFormSubmit"
+                                      @cancel="onFormCancel"
+                                      @draft="onFormDraft"
+                                  />
+                                  <!-- 已提交、结局未到（`isFormAwaitingOutcome`）：同一张表单**原样锁定**在同一张卡里
+                                       —— 此时活动表单已置 submitted（`liveForm` 不再提供表单），卡由上方
+                                       `isReadOnlyLike` 的只读体分支承接（`ro-form-*` + 段上的 `submittedValues`），
+                                       这里不再重复渲一份：不闪普通工具卡 / 不闪 schema，结局帧到达后形态不变。
+                                       AR-07（批次4 集成返修）：排队中的表单一律有说明 + 取消出口 ——
+                                       它还没轮到呈现，不能靠"卡体空白"让用户以为坏了；也不能逼用户先处理
+                                       前面那张才能收口这一张（取消出口恒在）。运行态到期时本块与卡头下方的
+                                       「本轮运行态已失效」提示并存：到期只说明后端保留期，不改变"这张仍可
+                                       本地收口"（取消 = 本地终态 + cancelled 回灌）。 -->
+                                  <div
+                                      v-else-if="formQueuePosition(part.toolCallId) > 0"
+                                      class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[8px]"
+                                      data-testid="gf-queue-card"
+                                      :data-tool-call-id="part.toolCallId"
+                                  >
+                                    <div
+                                        class="flex flex-wrap items-center gap-[8px] text-[12.2px] leading-[1.5] text-[#1f2328]">
+                                      <span class="flex-none font-semibold" data-testid="gf-queue-position">{{ t('ai.panel.gfQueue.position', { position: formQueuePosition(part.toolCallId), total: formQueueTotal() }) }}</span>
+                                      <span class="min-w-0 flex-1 break-words text-[#57606a]"
+                                            data-testid="gf-queue-hint">{{ t('ai.panel.gfQueue.hint') }}</span>
+                                    </div>
+                                    <div class="mt-[8px] flex justify-end">
+                                      <button
+                                          type="button"
+                                          class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
+                                          data-testid="gf-queue-cancel"
+                                          :disabled="ai.businessWriteBlocked"
+                                          @click="onQueuedFormCancel(part.toolCallId)"
+                                      >{{ t('ai.panel.gfQueue.cancel') }}
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
 
-                        <!-- AI 表格操作专项 §3.3bis：写预览卡（计数 / 采样 diff / 全量 diff 三档）。
-                             数据只在浏览器渲染，不上送；大批量须勾选“我了解影响范围”。 -->
-                        <div v-else-if="isSheetPreviewPart(part)" class="min-w-0">
-                          <SheetPreviewCard
-                            :plan="sheetPreviewFor(part)"
-                            :applying="isSheetPreviewApplying(part)"
-                            :applied-summary="appliedSummaryFor(part)"
-                            :disabled="ai.businessWriteBlocked"
-                            @apply="onSheetPreviewApply"
-                            @cancel="onSheetPreviewCancel"
-                            @abandon="onSheetPreviewAbandon(part.toolCallId)"
-                            @level="onSheetPreviewLevel"
-                          />
-                        </div>
+                                <!-- AI 表格操作专项 §3.3bis：写预览卡（计数 / 采样 diff / 全量 diff 三档）。
+                                     数据只在浏览器渲染，不上送；大批量须勾选“我了解影响范围”。 -->
+                                <div v-else-if="isSheetPreviewPart(part)" class="min-w-0">
+                                  <SheetPreviewCard
+                                      :plan="sheetPreviewFor(part)"
+                                      :applying="isSheetPreviewApplying(part)"
+                                      :applied-summary="appliedSummaryFor(part)"
+                                      :disabled="ai.businessWriteBlocked"
+                                      @apply="onSheetPreviewApply"
+                                      @cancel="onSheetPreviewCancel"
+                                      @abandon="onSheetPreviewAbandon(part.toolCallId)"
+                                      @level="onSheetPreviewLevel"
+                                  />
+                                </div>
 
-                        <!-- AI 可视可操作专项 §3.3.7：上传交接卡（唯一新增的人围栏外观）。
-                             「选择文件」= 用户手势（picker 必须在同步栈里被调）；「放弃」= cancelled=true。
-                             刷新后区域仍注册 ⇒ 可继续；区域不在该页 ⇒ 主按钮禁用 + 只能放弃。 -->
-                        <div v-else-if="isUploadHandoffPart(part)" class="min-w-0">
-                          <UploadHandoffCard
-                            :status="uploadHandoffStatus(part)"
-                            :accept="uploadHandoffAccept(part)"
-                            :label="uploadHandoffLabel(part)"
-                            :reason="uploadHandoffReason(part)"
-                            :file-name="uploadHandoffFileName(part)"
-                            :interactive="part.requiresAction"
-                            :disabled="ai.businessWriteBlocked"
-                            @choose="onUploadHandoffChoose"
-                            @cancel="onUploadHandoffCancel(part.toolCallId)"
-                          />
-                        </div>
+                                <!-- AI 可视可操作专项 §3.3.7：上传交接卡（唯一新增的人围栏外观）。
+                                     「选择文件」= 用户手势（picker 必须在同步栈里被调）；「放弃」= cancelled=true。
+                                     刷新后区域仍注册 ⇒ 可继续；区域不在该页 ⇒ 主按钮禁用 + 只能放弃。 -->
+                                <div v-else-if="isUploadHandoffPart(part)" class="min-w-0">
+                                  <UploadHandoffCard
+                                      :status="uploadHandoffStatus(part)"
+                                      :accept="uploadHandoffAccept(part)"
+                                      :label="uploadHandoffLabel(part)"
+                                      :reason="uploadHandoffReason(part)"
+                                      :file-name="uploadHandoffFileName(part)"
+                                      :interactive="part.requiresAction"
+                                      :disabled="ai.businessWriteBlocked"
+                                      @choose="onUploadHandoffChoose"
+                                      @cancel="onUploadHandoffCancel(part.toolCallId)"
+                                  />
+                                </div>
+                              </template>
+
+                            </div>
+                          </template>
+                        </article>
                       </template>
-
-                    </div>
                     </template>
-                  </article>
+                  </template>
                 </template>
-              </template>
-            </template>
-          </template>
 
-          <!-- 批次 7C：>10k 字符的本条消息只出**一条**中性降级提示（消息 id 维度，不是段维度；
-               `renderMarkdown` 只在该消息首个降级帧返回文案，后续帧/重渲不重复）。 -->
-          <div
-            v-if="degradeNotices[degradeNoticeKey(m.id)]"
-            class="mt-[6px] flex items-start gap-[6px] rounded-[9px] border border-dashed border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[9px] py-[6px] text-[11.5px] leading-[1.6] text-[#57606a]"
-            :data-testid="'degrade-notice-' + m.id"
-            role="note"
-          >
-            <span class="flex-[0_0_14px] text-center" aria-hidden="true">—</span>
-            <span class="min-w-0 break-words [overflow-wrap:anywhere]">{{ degradeNotices[degradeNoticeKey(m.id)] }}</span>
-          </div>
+                <!-- 批次 7C：>10k 字符的本条消息只出**一条**中性降级提示（消息 id 维度，不是段维度；
+                     `renderMarkdown` 只在该消息首个降级帧返回文案，后续帧/重渲不重复）。 -->
+                <div
+                    v-if="degradeNotices[degradeNoticeKey(m.id)]"
+                    class="mt-[6px] flex items-start gap-[6px] rounded-[9px] border border-dashed border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[9px] py-[6px] text-[11.5px] leading-[1.6] text-[#57606a]"
+                    :data-testid="'degrade-notice-' + m.id"
+                    role="note"
+                >
+                  <span class="flex-[0_0_14px] text-center" aria-hidden="true">—</span>
+                  <span class="min-w-0 break-words [overflow-wrap:anywhere]">{{ degradeNotices[degradeNoticeKey(m.id)] }}</span>
+                </div>
 
-          <!-- R-165 S4 → S5a 项 6：用户长消息「展开/收起」—— 真溢出（正文高 > 184px = 8 行）才出；
-               折叠态 = 限高 + overflow:hidden + 底部渐隐（mask 任意值类），展开态为该消息本地态；
-               真溢出才渲染（单一 measure 读 scrollHeight 口径）。
-               问题1 偏差修正批 aj11（demo 该点改后样张）：钮形态由被裁决废掉的 v7.3 现状形态
-               （12.2px 蓝字 / 贴内容 6px / 「展开」）改终裁形态 —— 11.5px #57606a（hover 转蓝）·
-               底部左对齐（block text-left）· 距内容 8px · 文案「展开 ▾ / 收起 ▴」+ aria-expanded。 -->
-          <button
-            v-if="m.role === 'user' && userMsgOverflowed.has(m.id)"
-            type="button"
-            class="mt-[8px] block text-left border-0 bg-transparent p-0 font-[inherit] text-[11.5px] text-[#57606a] transition-colors duration-[150ms] hover:text-[#2563eb]"
-            :data-testid="'user-msg-more-' + m.id"
-            :aria-expanded="userMsgExpanded.has(m.id)"
-            @click="toggleUserMsg(m.id)"
-          >
-            {{ userMsgExpanded.has(m.id) ? t('ai.panel.collapseMsg') : t('ai.panel.expandMsg') }}
-          </button>
-        </div>
+                <!-- R-165 S4 → S5a 项 6：用户长消息「展开/收起」—— 真溢出（正文高 > 184px = 8 行）才出；
+                     折叠态 = 限高 + overflow:hidden + 底部渐隐（mask 任意值类），展开态为该消息本地态；
+                     真溢出才渲染（单一 measure 读 scrollHeight 口径）。
+                     问题1 偏差修正批 aj11（demo 该点改后样张）：钮形态由被裁决废掉的 v7.3 现状形态
+                     （12.2px 蓝字 / 贴内容 6px / 「展开」）改终裁形态 —— 11.5px #57606a（hover 转蓝）·
+                     底部左对齐（block text-left）· 距内容 8px · 文案「展开 ▾ / 收起 ▴」+ aria-expanded。 -->
+                <button
+                    v-if="m.role === 'user' && userMsgOverflowed.has(m.id)"
+                    type="button"
+                    class="mt-[8px] block text-left border-0 bg-transparent p-0 font-[inherit] text-[11.5px] text-[#57606a] transition-colors duration-[150ms] hover:text-[#2563eb]"
+                    :data-testid="'user-msg-more-' + m.id"
+                    :aria-expanded="userMsgExpanded.has(m.id)"
+                    @click="toggleUserMsg(m.id)"
+                >
+                  {{ userMsgExpanded.has(m.id) ? t('ai.panel.collapseMsg') : t('ai.panel.expandMsg') }}
+                </button>
+              </div>
 
-        <!-- 单条消息的活动态与终态组严格互斥：活动态只显示工作/等待/压缩或恢复三点；
-             用户消息与已终态助手消息显示时间戳、终态标识、复制提示及消息操作按钮。 -->
-        <div
-          v-if="canShowMetaRow(m)"
-          class="flex items-center gap-2 text-xs text-[#8b949e] w-full max-w-[82%]"
-          :class="[msgGapClass(mi), m.role === 'user' ? 'mt-[6px] flex-row-reverse' : 'mt-[12px]']"
-          :data-testid="'msg-ops-' + m.id"
-        >
+              <!-- 单条消息的活动态与终态组严格互斥：活动态只显示工作/等待/压缩或恢复三点；
+                   用户消息与已终态助手消息显示时间戳、终态标识、复制提示及消息操作按钮。 -->
+              <div
+                  v-if="canShowMetaRow(m)"
+                  class="flex items-center gap-2 text-xs text-[#8b949e] w-full max-w-[82%]"
+                  :class="[msgGapClass(mi), m.role === 'user' ? 'mt-[6px] flex-row-reverse' : 'mt-[12px]']"
+                  :data-testid="'msg-ops-' + m.id"
+              >
           <span class="flex items-center gap-1 min-h-[18px]">
             <span
-              v-if="activityStateOf(m) === 'recovering'"
-              class="flex items-center gap-[3px] px-[3px]"
-              data-testid="recovery-loading"
-              role="status"
-              :aria-label="t('ai.panel.recoveryLoading')"
+                v-if="activityStateOf(m) === 'recovering'"
+                class="flex items-center gap-[3px] px-[3px]"
+                data-testid="recovery-loading"
+                role="status"
+                :aria-label="t('ai.panel.recoveryLoading')"
             >
               <span
-                v-for="delay in RECOVERY_DOT_DELAYS"
-                :key="delay"
-                class="h-[4px] w-[4px] rounded-full bg-[#2563eb] recovery-loading-dot"
-                :style="{ animationDelay: delay }"
-                aria-hidden="true"
+                  v-for="delay in RECOVERY_DOT_DELAYS"
+                  :key="delay"
+                  class="h-[4px] w-[4px] rounded-full bg-[#2563eb] recovery-loading-dot"
+                  :style="{ animationDelay: delay }"
+                  aria-hidden="true"
               ></span>
             </span>
             <span
-              v-else-if="activityStateOf(m) === 'waiting'"
-              data-testid="park-waiting"
-              class="inline-flex items-center gap-[5px] text-[12.2px] text-[#b45309] tracking-[.3px]"
+                v-else-if="activityStateOf(m) === 'waiting'"
+                data-testid="park-waiting"
+                class="inline-flex items-center gap-[5px] text-[12.2px] text-[#b45309] tracking-[.3px]"
             >
               <span class="w-[7px] h-[7px] rounded-full bg-[#b45309] animate-breathe" aria-hidden="true"></span>
               <span class="animate-breathe-text">{{ t('ai.panel.waiting') }}</span>
             </span>
             <span
-              v-else-if="activityStateOf(m) === 'compacting'"
-              data-testid="compaction-message"
-              class="inline-flex items-center gap-[5px] text-[12.2px] text-[#7c3aed] tracking-[.3px]"
+                v-else-if="activityStateOf(m) === 'compacting'"
+                data-testid="compaction-message"
+                class="inline-flex items-center gap-[5px] text-[12.2px] text-[#7c3aed] tracking-[.3px]"
             >
               <span class="w-[7px] h-[7px] rounded-full bg-[#7c3aed] animate-breathe" aria-hidden="true"></span>
               <span class="animate-breathe-text">{{ compactingLabel(m) }}</span>
             </span>
             <span
-              v-else-if="activityStateOf(m) === 'working' || isFading(m)"
-              :class="[BREATH_CLASS, isFading(m) ? FADE_OUT_CLASS : '']"
-              data-testid="loading-breath"
+                v-else-if="activityStateOf(m) === 'working' || isFading(m)"
+                :class="[BREATH_CLASS, isFading(m) ? FADE_OUT_CLASS : '']"
+                data-testid="loading-breath"
             >
-              <span class="w-[7px] h-[7px] rounded-full bg-[#2563eb] animate-breathe"></span><span class="text-[12.2px] text-[#57606a] tracking-[.5px] animate-breathe-text">{{ t('ai.panel.breathing') }}</span>
+              <span class="w-[7px] h-[7px] rounded-full bg-[#2563eb] animate-breathe"></span><span
+                class="text-[12.2px] text-[#57606a] tracking-[.5px] animate-breathe-text">{{ t('ai.panel.breathing') }}</span>
             </span>
             <span v-else-if="canShowTimestamp(m)" class="text-[#8b949e]" data-testid="msg-timestamp">{{ formatProgressiveTs(m.timestamp) }}</span>
           </span>
-          <div
-            v-if="isTerminalMessage(m)"
-            class="flex items-center gap-2"
-          >
+                <div
+                    v-if="isTerminalMessage(m)"
+                    class="flex items-center gap-2"
+                >
             <span
-              v-if="copyState && copyState.id === m.id && !copyState.ok"
-              :data-testid="'copy-hint-' + m.id"
-              class="text-xs text-[#c0392b]"
+                v-if="copyState && copyState.id === m.id && !copyState.ok"
+                :data-testid="'copy-hint-' + m.id"
+                class="text-xs text-[#c0392b]"
             >
               {{ t(copyState.empty ? 'ai.panel.copyEmpty' : 'ai.panel.copyFailed') }}
             </span>
-            <!-- 批G · S3：停止可见 —— 消息尾「已停止」标识（与「继续」入口互斥：停掉的轮不出继续） -->
-            <span
-              v-if="m.role === 'assistant' && m.stopped"
-              :data-testid="'msg-stopped-' + m.id"
-              class="inline-flex items-center gap-[4px] rounded-[6px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[6px] py-[1px] text-[10.5px] leading-[1.6] text-[#57606a]"
-            >
+                  <!-- 批G · S3：停止可见 —— 消息尾「已停止」标识（与「继续」入口互斥：停掉的轮不出继续） -->
+                  <span
+                      v-if="m.role === 'assistant' && m.stopped"
+                      :data-testid="'msg-stopped-' + m.id"
+                      class="inline-flex items-center gap-[4px] rounded-[6px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[6px] py-[1px] text-[10.5px] leading-[1.6] text-[#57606a]"
+                  >
               <span class="block h-[6px] w-[6px] rounded-[1px] bg-[#8b949e]" aria-hidden="true"></span>
               {{ t('ai.round.stopped') }}
             </span>
-            <!-- 截断专项：模型输出达到长度上限（finish_reason=length）⇒ 这条回答不完整。
-                 可见徽标用既有 warning 色调（与工具卡 warning 状态同族），sr-only 补全语义供读屏；
-                 不使用 live region（持久状态，读屏顺读即可，不做打断式播报）。 -->
-            <span
-              v-if="m.role === 'assistant' && m.truncated"
-              :data-testid="'msg-truncated-' + m.id"
-              class="inline-flex items-center gap-[4px] rounded-[6px] border border-solid border-[#fde68a] bg-[#fffbeb] px-[6px] py-[1px] text-[10.5px] leading-[1.6] text-[#b45309]"
-            >
+                  <!-- 截断专项：模型输出达到长度上限（finish_reason=length）⇒ 这条回答不完整。
+                       可见徽标用既有 warning 色调（与工具卡 warning 状态同族），sr-only 补全语义供读屏；
+                       不使用 live region（持久状态，读屏顺读即可，不做打断式播报）。 -->
+                  <span
+                      v-if="m.role === 'assistant' && m.truncated"
+                      :data-testid="'msg-truncated-' + m.id"
+                      class="inline-flex items-center gap-[4px] rounded-[6px] border border-solid border-[#fde68a] bg-[#fffbeb] px-[6px] py-[1px] text-[10.5px] leading-[1.6] text-[#b45309]"
+                  >
               <span class="block h-[6px] w-[6px] rounded-[1px] bg-[#b45309]" aria-hidden="true"></span>
               {{ t('ai.panel.truncated') }}
               <span class="sr-only">{{ t('ai.round.truncatedHint') }}</span>
             </span>
-            <!-- 失败/断流的最后一条助手消息统一给「继续」：无论有无正文/思考，都走正常发送并显示一条
-                 「继续」用户消息；停止/取消、unconfirmed、非末轮不出。配额错误卡已带「继续」时，
-                 元信息行不再重复（见 isErrorCardContinueVisible）。
-                 普通 regenerate 本批不做 ⇒ **入口不渲染**（无禁用 / unsupported 死 UI）。 -->
-            <button
-              v-if="canShowContinue(m)"
-              type="button"
-              data-testid="continue-round"
-              :aria-label="t('ai.panel.resumeChat')"
-              class="group/tip relative inline-flex items-center justify-center h-7 rounded-[8px] border-0 bg-transparent px-[6px] text-xs text-[#2563eb] transition hover:bg-[#eff4ff]"
-              :disabled="ai.businessWriteBlocked"
-              @click="continueTurn(m)"
-            >
-              {{ t('ai.panel.continue') }}
-              <span :class="TIP_CLASS">{{ t('ai.panel.resumeChat') }}<span :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
-            </button>
-            <!-- R-163 T3：赞踩（仅助手行）——28×28 热区、本地态、选中互斥可取消；
-                 R-165 S1：全 Tailwind 图标按钮（demo v7 `.icon-btn` 配方），SVG 照搬 v7（描边 1.6/15×15）；
-                 色板按态整体换（选中态不挂 hover:*，免与 hover 工具类争顺序），赞蓝族、踩红族
-                 （R-163 T3 语义保留）；`is-on` 只驱动 SVG 填充。
-                 R-165 S2：原生 title 换 demo v7 `.tip` 黑底气泡（见 TIP_CLASS）；无障碍名改由 aria-label 承载。 -->
-            <button
-              v-if="m.role === 'assistant'"
-              type="button"
-              :data-testid="'feedback-up-' + m.id"
-              :aria-label="feedbackOf(m.id) === 1 ? t('ai.panel.unlike') : t('ai.panel.like')"
-              :aria-pressed="feedbackOf(m.id) === 1"
-              :class="[ICON_BTN_CLASS, feedbackOf(m.id) === 1 ? ICON_BTN_ON_BLUE : ICON_BTN_IDLE]"
-              @click="rateMessage(m, 1)"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z"></path><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>
-              <span :class="TIP_CLASS">{{ feedbackOf(m.id) === 1 ? t('ai.panel.unlike') : t('ai.panel.like') }}<span :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
-            </button>
-            <button
-              v-if="m.role === 'assistant'"
-              type="button"
-              :data-testid="'feedback-down-' + m.id"
-              :aria-label="feedbackOf(m.id) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')"
-              :aria-pressed="feedbackOf(m.id) === -1"
-              :class="[ICON_BTN_CLASS, feedbackOf(m.id) === -1 ? ICON_BTN_ON_RED : ICON_BTN_IDLE]"
-              @click="rateMessage(m, -1)"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3H10z"></path><path d="M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"></path></svg>
-              <span :class="TIP_CLASS">{{ feedbackOf(m.id) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike') }}<span :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
-            </button>
-            <button
-              v-if="m.role === 'user'"
-              type="button"
-              :class="[ICON_BTN_CLASS, ICON_BTN_IDLE]"
-              :data-testid="'edit-msg-' + m.id"
-              :aria-label="t('ai.panel.editMessage')"
-              @click="editMessage(m)"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>
-              <span :class="TIP_CLASS">{{ t('ai.panel.editMessage') }}<span :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
-            </button>
-            <button
-              type="button"
-              :class="[ICON_BTN_CLASS, ICON_BTN_IDLE, COPY_STATE_CLASS, isMsgCopied(m.id) ? 'is-copied' : '']"
-              :data-testid="'copy-msg-' + m.id"
-              :aria-label="t('ai.panel.copyMessage')"
-              @click="copyMessage(m)"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true" class="i-copy"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-              <svg viewBox="0 0 24 24" aria-hidden="true" class="i-check"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              <span :class="TIP_CLASS">{{ t('ai.panel.copyMessage') }}<span :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
-            </button>
-          </div>
-        </div>
+                  <!-- 失败/断流的最后一条助手消息统一给「继续」：无论有无正文/思考，都走正常发送并显示一条
+                       「继续」用户消息；停止/取消、unconfirmed、非末轮不出。配额错误卡已带「继续」时，
+                       元信息行不再重复（见 isErrorCardContinueVisible）。
+                       普通 regenerate 本批不做 ⇒ **入口不渲染**（无禁用 / unsupported 死 UI）。 -->
+                  <button
+                      v-if="canShowContinue(m)"
+                      type="button"
+                      data-testid="continue-round"
+                      :aria-label="t('ai.panel.resumeChat')"
+                      class="group/tip relative inline-flex items-center justify-center h-7 rounded-[8px] border-0 bg-transparent px-[6px] text-xs text-[#2563eb] transition hover:bg-[#eff4ff]"
+                      :disabled="ai.businessWriteBlocked"
+                      @click="continueTurn(m)"
+                  >
+                    {{ t('ai.panel.continue') }}
+                    <span :class="TIP_CLASS">{{ t('ai.panel.resumeChat') }}<span :class="TIP_ARROW_CLASS"
+                                                                                 aria-hidden="true"></span></span>
+                  </button>
+                  <!-- R-163 T3：赞踩（仅助手行）——28×28 热区、本地态、选中互斥可取消；
+                       R-165 S1：全 Tailwind 图标按钮（demo v7 `.icon-btn` 配方），SVG 照搬 v7（描边 1.6/15×15）；
+                       色板按态整体换（选中态不挂 hover:*，免与 hover 工具类争顺序），赞蓝族、踩红族
+                       （R-163 T3 语义保留）；`is-on` 只驱动 SVG 填充。
+                       R-165 S2：原生 title 换 demo v7 `.tip` 黑底气泡（见 TIP_CLASS）；无障碍名改由 aria-label 承载。 -->
+                  <button
+                      v-if="m.role === 'assistant'"
+                      type="button"
+                      :data-testid="'feedback-up-' + m.id"
+                      :aria-label="feedbackOf(m.id) === 1 ? t('ai.panel.unlike') : t('ai.panel.like')"
+                      :aria-pressed="feedbackOf(m.id) === 1"
+                      :class="[ICON_BTN_CLASS, feedbackOf(m.id) === 1 ? ICON_BTN_ON_BLUE : ICON_BTN_IDLE]"
+                      @click="rateMessage(m, 1)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z"></path>
+                      <path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path>
+                    </svg>
+                    <span
+                        :class="TIP_CLASS">{{ feedbackOf(m.id) === 1 ? t('ai.panel.unlike') : t('ai.panel.like') }}<span
+                        :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+                  </button>
+                  <button
+                      v-if="m.role === 'assistant'"
+                      type="button"
+                      :data-testid="'feedback-down-' + m.id"
+                      :aria-label="feedbackOf(m.id) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')"
+                      :aria-pressed="feedbackOf(m.id) === -1"
+                      :class="[ICON_BTN_CLASS, feedbackOf(m.id) === -1 ? ICON_BTN_ON_RED : ICON_BTN_IDLE]"
+                      @click="rateMessage(m, -1)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3H10z"></path>
+                      <path d="M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"></path>
+                    </svg>
+                    <span :class="TIP_CLASS">{{ feedbackOf(m.id) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike') }}<span
+                        :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+                  </button>
+                  <button
+                      v-if="m.role === 'user'"
+                      type="button"
+                      :class="[ICON_BTN_CLASS, ICON_BTN_IDLE]"
+                      :data-testid="'edit-msg-' + m.id"
+                      :aria-label="t('ai.panel.editMessage')"
+                      @click="editMessage(m)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 20h9"></path>
+                      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
+                    </svg>
+                    <span :class="TIP_CLASS">{{ t('ai.panel.editMessage') }}<span :class="TIP_ARROW_CLASS"
+                                                                                  aria-hidden="true"></span></span>
+                  </button>
+                  <button
+                      type="button"
+                      :class="[ICON_BTN_CLASS, ICON_BTN_IDLE, COPY_STATE_CLASS, isMsgCopied(m.id) ? 'is-copied' : '']"
+                      :data-testid="'copy-msg-' + m.id"
+                      :aria-label="t('ai.panel.copyMessage')"
+                      @click="copyMessage(m)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" class="i-copy">
+                      <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true" class="i-check">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                    <span :class="TIP_CLASS">{{ t('ai.panel.copyMessage') }}<span :class="TIP_ARROW_CLASS"
+                                                                                  aria-hidden="true"></span></span>
+                  </button>
+                </div>
+              </div>
 
-        <!-- R-165 S5c：错误卡族（demo v7.7 裁决区 08 改后口径）。铁律 = **内联于对话流、按错误发生
-             的位置插入，绝不做顶部固定**（位置 static，非 fixed/sticky）——故挂在「出错那一轮」的
-             消息上（store 写 `m.errorCard`），紧随该轮元信息行渲染，与顶部 Alert 族互不替代：
-             409 SESSION_BUSY / 503 挂起池饱和 / 503 AI 不可用走各自的顶部 Alert（不重复出卡），
-             本卡只承载「本轮出错」的三变体分派（429 红 / 内容过滤灰 / 上下文超限蓝）+
-             未分类故障的通用红卡。分类与文案见 utils/error-card.ts。 -->
-        <div
-          v-if="m.errorCard"
-          class="w-full flex items-start gap-[8px] border border-solid rounded-[10px] px-[10px] py-[8px] mb-2.5"
-          :class="ERROR_CARD_TONE[m.errorCard.variant].box"
-          :data-testid="'error-card-' + m.id"
-          :data-variant="m.errorCard.variant"
-        >
+              <!-- R-165 S5c：错误卡族（demo v7.7 裁决区 08 改后口径）。铁律 = **内联于对话流、按错误发生
+                   的位置插入，绝不做顶部固定**（位置 static，非 fixed/sticky）——故挂在「出错那一轮」的
+                   消息上（store 写 `m.errorCard`），紧随该轮元信息行渲染，与顶部 Alert 族互不替代：
+                   409 SESSION_BUSY / 503 挂起池饱和 / 503 AI 不可用走各自的顶部 Alert（不重复出卡），
+                   本卡只承载「本轮出错」的三变体分派（429 红 / 内容过滤灰 / 上下文超限蓝）+
+                   未分类故障的通用红卡。分类与文案见 utils/error-card.ts。 -->
+              <div
+                  v-if="m.errorCard"
+                  class="w-full flex items-start gap-[8px] border border-solid rounded-[10px] px-[10px] py-[8px] mb-2.5"
+                  :class="ERROR_CARD_TONE[m.errorCard.variant].box"
+                  :data-testid="'error-card-' + m.id"
+                  :data-variant="m.errorCard.variant"
+              >
           <span
-            class="flex-[0_0_15px] w-[15px] h-[15px] rounded-[50%] border-solid border-[1.3px] text-[9px] mt-[2px] flex items-center justify-center"
-            :class="ERROR_CARD_TONE[m.errorCard.variant].icon"
-            aria-hidden="true"
+              class="flex-[0_0_15px] w-[15px] h-[15px] rounded-[50%] border-solid border-[1.3px] text-[9px] mt-[2px] flex items-center justify-center"
+              :class="ERROR_CARD_TONE[m.errorCard.variant].icon"
+              aria-hidden="true"
           >{{ ERROR_CARD_TONE[m.errorCard.variant].glyph }}</span>
-          <div class="flex-1 min-w-0">
-            <b class="block text-[12.2px] [font-weight:650] text-[#1f2328]">{{ m.errorCard.title }}</b>
-            <span
-              class="mt-[2px] block break-words text-[11.6px] leading-[1.55] text-[#57606a]"
-              :data-testid="'error-card-summary-' + m.id"
-            >{{ m.errorCard.summary || t('ai.card.error.summary.generic') }}</span>
-            <span v-if="errorCardGuide(m)" class="mt-[3px] block text-[11.4px] leading-[1.55] text-[#57606a]">{{ errorCardGuide(m) }}</span>
+                <div class="flex-1 min-w-0">
+                  <b class="block text-[12.2px] [font-weight:650] text-[#1f2328]">{{ m.errorCard.title }}</b>
+                  <span
+                      class="mt-[2px] block break-words text-[11.6px] leading-[1.55] text-[#57606a]"
+                      :data-testid="'error-card-summary-' + m.id"
+                  >{{ m.errorCard.summary || t('ai.card.error.summary.generic') }}</span>
+                  <span v-if="errorCardGuide(m)" class="mt-[3px] block text-[11.4px] leading-[1.55] text-[#57606a]">{{ errorCardGuide(m) }}</span>
+                </div>
+                <button
+                    v-if="m.errorCard.action && isErrorCardActionVisible(m)"
+                    type="button"
+                    class="flex-none border-0 bg-transparent p-0 text-[11.5px]"
+                    :class="ERROR_CARD_TONE[m.errorCard.variant].action"
+                    :data-testid="'error-card-action-' + m.id"
+                    :disabled="isErrorCardActionDisabled(m)"
+                    @click="runErrorCardAction(m)"
+                ><span class="border-b border-[#e3e6ea]">{{ errorCardActionLabel(m) }}</span></button>
+              </div>
+            </div>
           </div>
-          <button
-            v-if="m.errorCard.action && isErrorCardActionVisible(m)"
-            type="button"
-            class="flex-none border-0 bg-transparent p-0 text-[11.5px]"
-            :class="ERROR_CARD_TONE[m.errorCard.variant].action"
-            :data-testid="'error-card-action-' + m.id"
-            :disabled="isErrorCardActionDisabled(m)"
-            @click="runErrorCardAction(m)"
-          ><span class="border-b border-[#e3e6ea]">{{ errorCardActionLabel(m) }}</span></button>
-        </div>
-        </div>
-      </div>
 
-      </div>
+        </div>
       </div>
 
       <!-- R-154 #5：上滑暂停跟随后浮出的「回到底部」——点击恢复跟随并滚底。
@@ -969,12 +1049,12 @@
            定位仍 `bottom-3`（定位父级 = 消息滚动容器，下沿 = composer 顶，S3a 裁决保留）+
            `left-1/2 -translate-x-1/2` 水平居中；z-[6] 同 v7 `.fab`。 -->
       <button
-        v-if="showBackToBottom && ai.messages.length > 0"
-        type="button"
-        data-testid="back-to-bottom"
-        :title="t('ai.panel.backToBottom')"
-        class="absolute bottom-3 left-1/2 -translate-x-1/2 z-[6] whitespace-nowrap rounded-full border border-solid border-[#e3e6ea] bg-white px-3 py-1.5 text-xs text-[#57606a] shadow-[0_2px_8px_rgba(0,0,0,0.13)] transition-colors duration-[150ms] hover:text-[#1f2328]"
-        @click="backToBottom"
+          v-if="showBackToBottom && ai.messages.length > 0"
+          type="button"
+          data-testid="back-to-bottom"
+          :title="t('ai.panel.backToBottom')"
+          class="absolute bottom-3 left-1/2 -translate-x-1/2 z-[6] whitespace-nowrap rounded-full border border-solid border-[#e3e6ea] bg-white px-3 py-1.5 text-xs text-[#57606a] shadow-[0_2px_8px_rgba(0,0,0,0.13)] transition-colors duration-[150ms] hover:text-[#1f2328]"
+          @click="backToBottom"
       >
         {{ t('ai.panel.backToBottom') }}
       </button>
@@ -987,21 +1067,22 @@
          普通 Enter 空闲走 send，流式中 preventDefault 后静默；Shift+Enter 不拦截；
          IME 组合期（isComposing / keyCode 229 / compositionend 约 30ms）不误发；失焦复位组合态。 -->
     <div
-      class="border-0 border-t border-solid border-[#eef0f3] bg-white px-[14px] py-[10px]"
+        class="border-0 border-t border-solid border-[#eef0f3] bg-white px-[14px] py-[10px]"
     >
-      <div class="rounded-[12px] border border-solid border-[#e3e6ea] bg-white transition-[border-color,box-shadow] duration-[150ms] focus-within:border-[#2563eb] focus-within:ring-2 focus-within:ring-[#2563eb]/40">
+      <div
+          class="rounded-[12px] border border-solid border-[#e3e6ea] bg-white transition-[border-color,box-shadow] duration-[150ms] focus-within:border-[#2563eb] focus-within:ring-2 focus-within:ring-[#2563eb]/40">
         <textarea
-          ref="composerRef"
-          v-model="inputText"
-          rows="1"
-          data-testid="composer-input"
-          :maxlength="MESSAGE_MAX_CHARS"
-          class="block min-h-[40px] max-h-[101px] w-full resize-none overflow-y-auto rounded-t-[12px] border-0 bg-transparent px-[11px] pb-[7px] pt-[11px] font-[inherit] text-[13px] leading-[1.6] text-[#1f2328] [outline:none] [field-sizing:content] placeholder:text-[#8b949e]"
-          :placeholder="inputPlaceholder"
-          @keydown="onComposerKeydown"
-          @compositionstart="onComposerCompositionStart"
-          @compositionend="onComposerCompositionEnd"
-          @blur.capture="onComposerBlur"
+            ref="composerRef"
+            v-model="inputText"
+            rows="1"
+            data-testid="composer-input"
+            :maxlength="MESSAGE_MAX_CHARS"
+            class="block min-h-[40px] max-h-[101px] w-full resize-none overflow-y-auto rounded-t-[12px] border-0 bg-transparent px-[11px] pb-[7px] pt-[11px] font-[inherit] text-[13px] leading-[1.6] text-[#1f2328] [outline:none] [field-sizing:content] placeholder:text-[#8b949e]"
+            :placeholder="inputPlaceholder"
+            @keydown="onComposerKeydown"
+            @compositionstart="onComposerCompositionStart"
+            @compositionend="onComposerCompositionEnd"
+            @blur.capture="onComposerBlur"
         />
         <div class="relative flex items-center gap-[6px] px-[9px] pb-[7px] pt-0">
           <!-- 批 F · F1（用户裁决 2026-10-22）：参数 popover 整段退场（批 E · E1 只移了模型选择器）。
@@ -1010,34 +1091,38 @@
                发送/停止钮与 ContextPill 的位置不动。 -->
           <span class="flex-1"></span>
           <span
-            v-if="composerCounterVisible"
-            data-testid="composer-count"
-            class="mr-[2px] flex-none text-[10.5px] leading-[1.6] tabular-nums"
-            :class="composerCounterClass"
+              v-if="composerCounterVisible"
+              data-testid="composer-count"
+              class="mr-[2px] flex-none text-[10.5px] leading-[1.6] tabular-nums"
+              :class="composerCounterClass"
           >{{ composerCounterText }}</span>
           <!-- 上下文占用圆环常驻；摘要只在收到 done.context 或端点重建后更新（流式中不跳动） -->
-          <ContextPill />
+          <ContextPill/>
           <button
-            v-if="ai.loading || ai.suspended"
-            type="button"
-            data-testid="stop-btn"
-            class="group/tip relative ml-auto flex h-[28px] w-[28px] flex-none items-center justify-center rounded-full border-0 bg-[#1f2328] transition-all duration-[150ms] hover:brightness-[1.15] focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 focus-visible:ring-offset-0 disabled:cursor-default disabled:opacity-60 disabled:hover:brightness-100"
-            :aria-label="ai.stopping ? t('ai.round.stopping') : t('ai.round.stop')"
-            :disabled="ai.stopping"
-            @click="stop"
+              v-if="ai.loading || ai.suspended"
+              type="button"
+              data-testid="stop-btn"
+              class="group/tip relative ml-auto flex h-[28px] w-[28px] flex-none items-center justify-center rounded-full border-0 bg-[#1f2328] transition-all duration-[150ms] hover:brightness-[1.15] focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 focus-visible:ring-offset-0 disabled:cursor-default disabled:opacity-60 disabled:hover:brightness-100"
+              :aria-label="ai.stopping ? t('ai.round.stopping') : t('ai.round.stop')"
+              :disabled="ai.stopping"
+              @click="stop"
           >
             <span class="block h-[9px] w-[9px] rounded-[2px] bg-white" aria-hidden="true"></span>
-            <span class="tip" :class="TIP_CLASS" aria-hidden="true">{{ ai.stopping ? t('ai.round.stopping') : t('ai.round.stop') }}<span class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+            <span class="tip" :class="TIP_CLASS" aria-hidden="true">{{ ai.stopping ? t('ai.round.stopping') : t('ai.round.stop') }}<span
+                class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
           </button>
           <button
-            v-else
-            type="button"
-            data-testid="send-btn"
-            class="group/tip relative ml-auto flex h-[28px] w-[28px] flex-none items-center justify-center rounded-full border-0 bg-[#2563eb] text-[13px] leading-none text-white transition-all duration-[150ms] hover:brightness-[1.08] disabled:cursor-default disabled:bg-[#8b949e] disabled:text-white focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 focus-visible:ring-offset-0"
-            :aria-label="t('ai.panel.send')"
-            :disabled="!canSubmit"
-            @click="send"
-          >↑<span class="tip" :class="TIP_CLASS" aria-hidden="true">{{ t('ai.panel.send') }}<span class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span></button>
+              v-else
+              type="button"
+              data-testid="send-btn"
+              class="group/tip relative ml-auto flex h-[28px] w-[28px] flex-none items-center justify-center rounded-full border-0 bg-[#2563eb] text-[13px] leading-none text-white transition-all duration-[150ms] hover:brightness-[1.08] disabled:cursor-default disabled:bg-[#8b949e] disabled:text-white focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 focus-visible:ring-offset-0"
+              :aria-label="t('ai.panel.send')"
+              :disabled="!canSubmit"
+              @click="send"
+          >↑<span class="tip" :class="TIP_CLASS" aria-hidden="true">{{ t('ai.panel.send') }}<span class="tip-arrow"
+                                                                                                  :class="TIP_ARROW_CLASS"
+                                                                                                  aria-hidden="true"></span></span>
+          </button>
         </div>
       </div>
       <!-- M5（复审）：播报节流 —— 计数文本自身**不带** aria-live（否则每敲一个字都播报一次），
@@ -1052,116 +1137,149 @@
          工具条 −/+/百分比/复位/复制源码/下载 SVG/关闭 全为图标钮（aria-label + tip）；
          Esc / 点 scrim 关闭；role=dialog + aria-modal；SVG 容器 select-text（图中文字可直接框选）。 -->
     <div
-      v-if="mmdViewerOpen"
-      class="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-[22px]"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="t('ai.panel.mermaidViewer')"
-      data-testid="mmd-viewer"
-      @click.self="closeMmdViewer"
+        v-if="mmdViewerOpen"
+        class="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-[22px]"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('ai.panel.mermaidViewer')"
+        data-testid="mmd-viewer"
+        @click.self="closeMmdViewer"
     >
-      <div class="flex h-[min(760px,88vh)] w-[min(1180px,94vw)] flex-col rounded-[10px] border border-solid border-[#e3e6ea] bg-white shadow-[0_18px_48px_rgba(0,0,0,.28)]">
-        <div class="flex flex-none items-center gap-[8px] rounded-t-[9px] border-0 border-b border-solid border-[#eef0f3] bg-[#f6f7f9] px-[12px] py-[8px] text-[12.4px]">
+      <div
+          class="flex h-[min(760px,88vh)] w-[min(1180px,94vw)] flex-col rounded-[10px] border border-solid border-[#e3e6ea] bg-white shadow-[0_18px_48px_rgba(0,0,0,.28)]">
+        <div
+            class="flex flex-none items-center gap-[8px] rounded-t-[9px] border-0 border-b border-solid border-[#eef0f3] bg-[#f6f7f9] px-[12px] py-[8px] text-[12.4px]">
           <span class="text-[#9370DB] text-[11px]">◈</span>
           <b class="[font-weight:650]" data-testid="mmd-viewer-title">{{ mmdViewerTitle }}</b>
           <span class="font-mono text-[10.5px] text-[#8b949e]">适配 · 缩放</span>
           <span class="ml-auto flex items-center gap-[6px]">
             <button
-              type="button"
-              :class="MMD_ICON_BTN_CLASS"
-              data-testid="mmd-zoom-out"
-              :aria-label="t('ai.panel.zoomOut')"
-              @click="zoomMmdViewer(1 / 1.25)"
+                type="button"
+                :class="MMD_ICON_BTN_CLASS"
+                data-testid="mmd-zoom-out"
+                :aria-label="t('ai.panel.zoomOut')"
+                @click="zoomMmdViewer(1 / 1.25)"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path></svg>
-              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.zoomOut') }}<span class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.zoomOut') }}<span class="tip-arrow"
+                                                                                    :class="TIP_ARROW_CLASS"
+                                                                                    aria-hidden="true"></span></span>
             </button>
-            <span class="min-w-[46px] text-center font-mono text-[11.5px] tabular-nums text-[#57606a]" data-testid="mmd-zoom-pct">{{ mmdViewerPct }}%</span>
+            <span class="min-w-[46px] text-center font-mono text-[11.5px] tabular-nums text-[#57606a]"
+                  data-testid="mmd-zoom-pct">{{ mmdViewerPct }}%</span>
             <button
-              type="button"
-              :class="MMD_ICON_BTN_CLASS"
-              data-testid="mmd-zoom-in"
-              :aria-label="t('ai.panel.zoomIn')"
-              @click="zoomMmdViewer(1.25)"
+                type="button"
+                :class="MMD_ICON_BTN_CLASS"
+                data-testid="mmd-zoom-in"
+                :aria-label="t('ai.panel.zoomIn')"
+                @click="zoomMmdViewer(1.25)"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
-              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.zoomIn') }}<span class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.zoomIn') }}<span class="tip-arrow"
+                                                                                   :class="TIP_ARROW_CLASS"
+                                                                                   aria-hidden="true"></span></span>
             </button>
             <span class="mx-[2px] h-[18px] w-[1px] bg-[#e3e6ea]"></span>
             <button
-              type="button"
-              :class="MMD_ICON_BTN_CLASS"
-              data-testid="mmd-reset"
-              :aria-label="t('ai.panel.resetZoom')"
-              @click="resetMmdViewer"
+                type="button"
+                :class="MMD_ICON_BTN_CLASS"
+                data-testid="mmd-reset"
+                :aria-label="t('ai.panel.resetZoom')"
+                @click="resetMmdViewer"
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><path d="M3 4v5h5"></path></svg>
-              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.resetZoom') }}<span class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><path
+                  d="M3 4v5h5"></path></svg>
+              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.resetZoom') }}<span class="tip-arrow"
+                                                                                      :class="TIP_ARROW_CLASS"
+                                                                                      aria-hidden="true"></span></span>
             </button>
             <button
-              type="button"
-              :class="[MMD_COPY_ICON_BTN_CLASS, mmdViewerCopied ? 'is-copied' : '']"
-              data-testid="mmd-copy"
-              :aria-label="t('ai.panel.copySource')"
-              @click="copyMmdViewerSource"
+                type="button"
+                :class="[MMD_COPY_ICON_BTN_CLASS, mmdViewerCopied ? 'is-copied' : '']"
+                data-testid="mmd-copy"
+                :aria-label="t('ai.panel.copySource')"
+                @click="copyMmdViewerSource"
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true" class="i-copy"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="i-copy"><rect x="9" y="9" width="13" height="13"
+                                                                               rx="2"></rect><path
+                  d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <svg viewBox="0 0 24 24" aria-hidden="true" class="i-check"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.copySource') }}<span class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.copySource') }}<span class="tip-arrow"
+                                                                                       :class="TIP_ARROW_CLASS"
+                                                                                       aria-hidden="true"></span></span>
             </button>
             <button
-              type="button"
-              :class="MMD_ICON_BTN_CLASS"
-              data-testid="mmd-download"
-              :aria-label="t('ai.panel.downloadSvg')"
-              @click="downloadMmdViewerSvg"
+                type="button"
+                :class="MMD_ICON_BTN_CLASS"
+                data-testid="mmd-download"
+                :aria-label="t('ai.panel.downloadSvg')"
+                @click="downloadMmdViewerSvg"
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
-              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.downloadSvg') }}<span class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path
+                  d="M5 21h14"></path></svg>
+              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.downloadSvg') }}<span class="tip-arrow"
+                                                                                        :class="TIP_ARROW_CLASS"
+                                                                                        aria-hidden="true"></span></span>
             </button>
             <button
-              type="button"
-              :class="MMD_ICON_BTN_CLASS"
-              data-testid="mmd-close"
-              :aria-label="t('ai.panel.closeFullscreen')"
-              @click="closeMmdViewer"
+                type="button"
+                :class="MMD_ICON_BTN_CLASS"
+                data-testid="mmd-close"
+                :aria-label="t('ai.panel.closeFullscreen')"
+                @click="closeMmdViewer"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.closeFullscreen') }}<span class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+              <span class="tip" :class="TIP_CLASS">{{ t('ai.panel.closeFullscreen') }}<span class="tip-arrow"
+                                                                                            :class="TIP_ARROW_CLASS"
+                                                                                            aria-hidden="true"></span></span>
             </button>
           </span>
         </div>
         <div
-          ref="mmdViewerStageRef"
-          tabindex="-1"
-          class="relative min-h-0 flex-1 cursor-grab select-none overflow-hidden rounded-b-[9px] bg-[#fbfbfc]"
-          data-testid="mmd-viewer-stage"
-          @wheel.prevent="onMmdViewerWheel"
-          @mousedown="onMmdViewerDragStart"
+            ref="mmdViewerStageRef"
+            tabindex="-1"
+            class="relative min-h-0 flex-1 cursor-grab select-none overflow-hidden rounded-b-[9px] bg-[#fbfbfc]"
+            data-testid="mmd-viewer-stage"
+            @wheel.prevent="onMmdViewerWheel"
+            @mousedown="onMmdViewerDragStart"
         >
-          <div ref="mmdViewerPanRef" data-testid="mmd-viewer-pan" class="absolute inset-0 flex items-center justify-center [transform:translateX(var(--px,0px))_translateY(var(--py,0px))]">
-            <div ref="mmdViewerZoomRef" data-testid="mmd-viewer-zoom" v-html="mmdViewerSvg" class="flex-none select-text"></div>
+          <div ref="mmdViewerPanRef" data-testid="mmd-viewer-pan"
+               class="absolute inset-0 flex items-center justify-center [transform:translateX(var(--px,0px))_translateY(var(--py,0px))]">
+            <div ref="mmdViewerZoomRef" data-testid="mmd-viewer-zoom" v-html="mmdViewerSvg"
+                 class="flex-none select-text"></div>
           </div>
         </div>
       </div>
     </div>
 
     <dialog
-      ref="newChatDialogRef"
-      class="m-auto max-h-[calc(100dvh-32px)] w-[min(360px,calc(100vw-32px))] overflow-auto overscroll-contain rounded-[14px] border border-solid border-[#e3e6ea] bg-white p-0 text-[#1f2328] shadow-[0_24px_64px_rgba(16,24,40,0.24)] backdrop:bg-[rgba(15,23,42,0.4)]"
-      aria-labelledby="new-chat-title"
-      aria-describedby="new-chat-desc new-chat-note"
-      data-testid="new-chat-dialog"
-      @close="onNewChatDialogClose"
+        ref="newChatDialogRef"
+        class="m-auto max-h-[calc(100dvh-32px)] w-[min(360px,calc(100vw-32px))] overflow-auto overscroll-contain rounded-[14px] border border-solid border-[#e3e6ea] bg-white p-0 text-[#1f2328] shadow-[0_24px_64px_rgba(16,24,40,0.24)] backdrop:bg-[rgba(15,23,42,0.4)]"
+        aria-labelledby="new-chat-title"
+        aria-describedby="new-chat-desc new-chat-note"
+        data-testid="new-chat-dialog"
+        @close="onNewChatDialogClose"
     >
       <form method="dialog" class="px-[18px] pb-[16px] pt-[18px]">
-        <span class="grid h-[30px] w-[30px] place-items-center rounded-full border border-solid border-[#f0d5d0] bg-[#fdf1ef] text-[15px] font-bold leading-none text-[#c0392b]" aria-hidden="true">!</span>
-        <h2 id="new-chat-title" class="m-0 mt-[10px] text-[15.5px] leading-[1.45] [font-weight:650]">{{ t('ai.panel.newChatConfirm.title') }}</h2>
-        <p id="new-chat-desc" class="m-0 mt-[6px] text-[12.8px] leading-[1.7] text-[#57606a]">{{ t('ai.panel.newChatConfirm.description') }}</p>
-        <p v-show="newChatNote !== null" id="new-chat-note" class="m-0 mt-[8px] rounded-[8px] border border-solid border-[#fde68a] bg-[#fffbeb] px-[9px] py-[7px] text-[12.2px] leading-[1.65] text-[#b45309]">{{ newChatNote }}</p>
+        <span
+            class="grid h-[30px] w-[30px] place-items-center rounded-full border border-solid border-[#f0d5d0] bg-[#fdf1ef] text-[15px] font-bold leading-none text-[#c0392b]"
+            aria-hidden="true">!</span>
+        <h2 id="new-chat-title" class="m-0 mt-[10px] text-[15.5px] leading-[1.45] [font-weight:650]">{{
+          t('ai.panel.newChatConfirm.title') }}</h2>
+        <p id="new-chat-desc" class="m-0 mt-[6px] text-[12.8px] leading-[1.7] text-[#57606a]">{{
+          t('ai.panel.newChatConfirm.description') }}</p>
+        <p v-show="newChatNote !== null" id="new-chat-note"
+           class="m-0 mt-[8px] rounded-[8px] border border-solid border-[#fde68a] bg-[#fffbeb] px-[9px] py-[7px] text-[12.2px] leading-[1.65] text-[#b45309]">
+          {{ newChatNote }}</p>
         <div class="mt-[16px] flex justify-end gap-[8px]">
-          <button type="submit" value="cancel" autofocus class="rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[14px] py-[6px] text-[12.8px] leading-[1.5] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]">{{ t('ai.panel.newChatConfirm.cancel') }}</button>
-          <button type="submit" value="confirm" class="rounded-[8px] border border-solid border-transparent bg-[#c0392b] px-[14px] py-[6px] text-[12.8px] font-semibold leading-[1.5] text-white transition-all duration-[150ms] hover:brightness-[1.06]">{{ t('ai.panel.newChatConfirm.confirm') }}</button>
+          <button type="submit" value="cancel" autofocus
+                  class="rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[14px] py-[6px] text-[12.8px] leading-[1.5] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]">
+            {{ t('ai.panel.newChatConfirm.cancel') }}
+          </button>
+          <button type="submit" value="confirm"
+                  class="rounded-[8px] border border-solid border-transparent bg-[#c0392b] px-[14px] py-[6px] text-[12.8px] font-semibold leading-[1.5] text-white transition-all duration-[150ms] hover:brightness-[1.06]">
+            {{ t('ai.panel.newChatConfirm.confirm') }}
+          </button>
         </div>
       </form>
     </dialog>
@@ -1237,13 +1355,13 @@
  * 块间距统一为 Markdown→卡 16px、卡→卡 10px、卡→Markdown 12px；
  * 原始 JSON、轮次标识与机器诊断原文不上用户卡面。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { head } from 'lodash'
-import { ArrowRight } from '@element-plus/icons-vue'
-import { useAiStore } from '@/stores/ai'
-import { useI18n } from 'vue-i18n'
-import { formatProgressiveTs } from '@/utils/format'
-import { cardFieldLabel, localizedCardFieldValue, canShowCardField } from '@/utils/card-content'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {head} from 'lodash'
+import {ArrowRight} from '@element-plus/icons-vue'
+import {useAiStore} from '@/stores/ai'
+import {useI18n} from 'vue-i18n'
+import {formatProgressiveTs} from '@/utils/format'
+import {cardFieldLabel, localizedCardFieldValue, canShowCardField} from '@/utils/card-content'
 import {
   COPY_ICON_BTN_CLASS,
   COPY_ICON_SVGS,
@@ -1258,7 +1376,7 @@ import {
   renderMermaidSvg,
   setStreamFlushHandler
 } from '@/utils/markdown'
-import { toolSummary } from '@/utils/tool-summaries'
+import {toolSummary} from '@/utils/tool-summaries'
 import {
   argRows,
   cardStatusOf,
@@ -1276,9 +1394,17 @@ import {
   groupParts,
   type Block
 } from '@/utils/blocks'
-import { deriveCopyText, numericArgOf, partDiagnosticOf, isPartResultInternal, isSystemRejectPhantom, userTextArgsOf, type PartDiagnostic } from '@/utils/parts'
-import { projectDisplayText } from '@/utils/display-text'
-import { isRenderableView } from '@/utils/resultview'
+import {
+  deriveCopyText,
+  numericArgOf,
+  partDiagnosticOf,
+  isPartResultInternal,
+  isSystemRejectPhantom,
+  userTextArgsOf,
+  type PartDiagnostic
+} from '@/utils/parts'
+import {projectDisplayText} from '@/utils/display-text'
+import {isRenderableView} from '@/utils/resultview'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import ResultViewRenderer from '@/components/AiPanel/resultview/ResultViewRenderer.vue'
@@ -1295,22 +1421,31 @@ import {
   type BusinessCardFamily,
   type BusinessCardTone
 } from '@/components/AiPanel/cardPresentation'
-import { GENERATIVE_FORM_TOOL, type AiLoadErrorView, type ChatMessage, type MessagePart, type SheetPreviewLevel, type SheetWritePlan, type TextPart, type ToolPart } from '@/types/ai'
-import type { ActiveUploadHandoff } from '@/types/ui-handoff'
-import { SHEET_PREVIEW_TOOLS, UI_HANDOFF_TOOLS } from '@/types/tools'
-import { resolveAiRef } from '@/utils/ai-regions'
-import { identityFingerprint } from '@/utils/ai-identity'
-import { parseToolArgs } from '@/utils/frontend-tools'
-import type { SheetAppliedSummary } from '@/utils/sheet-tools'
-import type { FormSpec } from '@/types/form-schema'
-import type { ExportJobInput } from '@/types/export-filter'
-import type { SseExportFilterPending } from '@/types/sse'
-import type { ErrorCardVariant } from '@/utils/error-card'
-import { logCaughtError } from '@/utils/log-caught-error'
-import { takeGraphemePrefix } from '@/utils/graphemes'
+import {
+  GENERATIVE_FORM_TOOL,
+  type AiLoadErrorView,
+  type ChatMessage,
+  type MessagePart,
+  type SheetPreviewLevel,
+  type SheetWritePlan,
+  type TextPart,
+  type ToolPart
+} from '@/types/ai'
+import type {ActiveUploadHandoff} from '@/types/ui-handoff'
+import {SHEET_PREVIEW_TOOLS, UI_HANDOFF_TOOLS} from '@/types/tools'
+import {resolveAiRef} from '@/utils/ai-regions'
+import {identityFingerprint} from '@/utils/ai-identity'
+import {parseToolArgs} from '@/utils/frontend-tools'
+import type {SheetAppliedSummary} from '@/utils/sheet-tools'
+import type {FormSpec} from '@/types/form-schema'
+import type {ExportJobInput} from '@/types/export-filter'
+import type {SseExportFilterPending} from '@/types/sse'
+import type {ErrorCardVariant} from '@/utils/error-card'
+import {logCaughtError} from '@/utils/log-caught-error'
+import {takeGraphemePrefix} from '@/utils/graphemes'
 
 
-const { t, locale } = useI18n()
+const {t, locale} = useI18n()
 const ai = useAiStore()
 const formAttachmentAbort = ref(new AbortController())
 const sheetPreviewSnapshots = ref<Record<string, SheetWritePlan>>({})
@@ -1351,15 +1486,15 @@ watch(messageToolCallIdSignature, () => {
 
 watch(() => ai.activePreview, (plan) => {
   if (plan) {
-    sheetPreviewSnapshots.value[plan.toolCallId] = { ...plan }
+    sheetPreviewSnapshots.value[plan.toolCallId] = {...plan}
   }
-}, { immediate: true })
+}, {immediate: true})
 
 watch(() => ai.activeUploadHandoff, (handoff) => {
   if (handoff) {
-    uploadHandoffSnapshots.value[handoff.toolCallId] = { ...handoff }
+    uploadHandoffSnapshots.value[handoff.toolCallId] = {...handoff}
   }
-}, { immediate: true })
+}, {immediate: true})
 
 function resetFormAttachmentAbort(): void {
   formAttachmentAbort.value.abort()
@@ -1374,9 +1509,9 @@ function resetFormAttachmentAbort(): void {
  * 读屏据此延后播报，不把半截内容当最终结果念。
  */
 const logBusy = computed(() => !ai.historyLoaded
-  || ai.restoringRecovery
-  || ai.loading
-  || ai.messages.some((message) => message.streaming))
+    || ai.restoringRecovery
+    || ai.loading
+    || ai.messages.some((message) => message.streaming))
 
 /**
  * B4：消息级压缩秒表 —— 只在本轮真实处于压缩中时每秒推进，组件卸载/压缩结束即停。
@@ -1393,17 +1528,17 @@ function stopCompactingTicker(): void {
 }
 
 watch(
-  () => ai.messages.some((message) => message.compactingStartedAtMs !== undefined && !message.done),
-  (active) => {
-    stopCompactingTicker()
-    compactingNow.value = Date.now()
-    if (active) {
-      compactingTicker = setInterval(() => {
-        compactingNow.value = Date.now()
-      }, 1000)
-    }
-  },
-  { immediate: true }
+    () => ai.messages.some((message) => message.compactingStartedAtMs !== undefined && !message.done),
+    (active) => {
+      stopCompactingTicker()
+      compactingNow.value = Date.now()
+      if (active) {
+        compactingTicker = setInterval(() => {
+          compactingNow.value = Date.now()
+        }, 1000)
+      }
+    },
+    {immediate: true}
 )
 onBeforeUnmount(stopCompactingTicker)
 
@@ -1417,8 +1552,8 @@ function compactingSeconds(message: ChatMessage): number {
 function compactingLabel(message: ChatMessage): string {
   const seconds = compactingSeconds(message)
   return seconds > 0
-    ? t('ai.panel.compactingMessageElapsed', { seconds })
-    : t('ai.panel.compactingMessage')
+      ? t('ai.panel.compactingMessageElapsed', {seconds})
+      : t('ai.panel.compactingMessage')
 }
 
 /**
@@ -1430,6 +1565,7 @@ const compactingActive = computed(() => ai.messages.some((message) => isCompacti
 const compactionAnnouncement = ref('')
 /** 播报序号：清空→写入两步之间若又有新事件，旧的那次作废（只播最新事实）。 */
 let compactionAnnounceSeq = 0
+
 /**
  * live region 只在**文本变化**时播报：先清空并等一帧，再写入目标文案。
  * 这样连续两次相同文案（如两次 L1 提交都播「完成」）也各产生一次 DOM 变化，读屏会重读。
@@ -1443,6 +1579,7 @@ async function announceCompaction(text: string): Promise<void> {
   }
   compactionAnnouncement.value = text
 }
+
 watch(compactingActive, (active, was) => {
   if (active && !was) {
     void announceCompaction(t('ai.panel.compactingMessageAria'))
@@ -1450,21 +1587,21 @@ watch(compactingActive, (active, was) => {
 })
 // 没有紫色过程态（L1 / 回放）时，已提交事实到达也播一次完成（相同文案也会重播）
 watch(
-  () => ai.lastCommittedCompactionEventId,
-  (eventId) => {
-    if (eventId !== null && eventId !== '') {
-      void announceCompaction(t('ai.panel.compactionFinishedAria'))
+    () => ai.lastCommittedCompactionEventId,
+    (eventId) => {
+      if (eventId !== null && eventId !== '') {
+        void announceCompaction(t('ai.panel.compactionFinishedAria'))
+      }
     }
-  }
 )
 // 换会话：播报现场不跨会话（否则下一会话的首次同文案会被当成"没变化"吞掉）
 watch(
-  () => ai.sessionId,
-  () => {
-    resetFormAttachmentAbort()
-    compactionAnnounceSeq += 1
-    compactionAnnouncement.value = ''
-  }
+    () => ai.sessionId,
+    () => {
+      resetFormAttachmentAbort()
+      compactionAnnounceSeq += 1
+      compactionAnnouncement.value = ''
+    }
 )
 
 /**
@@ -1510,19 +1647,19 @@ function recoveryLoadError(): RecoveryLoadError | null {
     return null
   }
   if (recovery.reason === 'archive-window') {
-    return { scope: 'history', label: t('ai.panel.recoveryGap'), detail: t('ai.panel.recoveryGapHint') }
+    return {scope: 'history', label: t('ai.panel.recoveryGap'), detail: t('ai.panel.recoveryGapHint')}
   }
   if (recovery.reason === 'unconfirmed') {
-    return { scope: 'history', label: t('ai.panel.turnUnconfirmed'), detail: t('ai.panel.turnUnconfirmedHint') }
+    return {scope: 'history', label: t('ai.panel.turnUnconfirmed'), detail: t('ai.panel.turnUnconfirmedHint')}
   }
   if (recovery.reason === 'transcript-degraded') {
-    return { scope: 'history', label: t('ai.notice.transcriptDegraded'), detail: t('ai.panel.transcriptDegradedHint') }
+    return {scope: 'history', label: t('ai.notice.transcriptDegraded'), detail: t('ai.panel.transcriptDegradedHint')}
   }
   if (recovery.reason === 'first-frame') {
-    return { scope: 'current', label: t('ai.panel.recoveryFailed'), detail: t('ai.notice.firstFrameTimeout') }
+    return {scope: 'current', label: t('ai.panel.recoveryFailed'), detail: t('ai.notice.firstFrameTimeout')}
   }
   if (recovery.reason === 'interrupted') {
-    return { scope: 'current', label: t('ai.panel.recoveryFailed'), detail: t('ai.notice.interruptedKeepShort') }
+    return {scope: 'current', label: t('ai.panel.recoveryFailed'), detail: t('ai.notice.interruptedKeepShort')}
   }
   if (recovery.error === null) {
     return null
@@ -1771,10 +1908,30 @@ const FADE_OUT_CLASS = 'fade-out animate-fade-out'
  * 卡壳与动作钮的色族同源，避免「红壳配蓝钮」这类跨族混搭。
  */
 const ERROR_CARD_TONE: Record<ErrorCardVariant, { box: string; icon: string; glyph: string; action: string }> = {
-  quota: { box: 'border-[#f0d5d0] bg-[#fdf1ef]', icon: 'border-[#c0392b] text-[#c0392b] font-bold', glyph: '!', action: 'text-[#c0392b]' },
-  filter: { box: 'border-[#e3e6ea] bg-[#f6f7f9]', icon: 'border-[#8b949e] text-[#8b949e]', glyph: '⊘', action: 'text-[#57606a]' },
-  context: { box: 'border-[#cddcff] bg-[#eff4ff]', icon: 'border-[#2563eb] text-[#2563eb] font-bold', glyph: 'i', action: 'text-[#2563eb]' },
-  generic: { box: 'border-[#f0d5d0] bg-[#fdf1ef]', icon: 'border-[#c0392b] text-[#c0392b] font-bold', glyph: '!', action: 'text-[#c0392b]' }
+  quota: {
+    box: 'border-[#f0d5d0] bg-[#fdf1ef]',
+    icon: 'border-[#c0392b] text-[#c0392b] font-bold',
+    glyph: '!',
+    action: 'text-[#c0392b]'
+  },
+  filter: {
+    box: 'border-[#e3e6ea] bg-[#f6f7f9]',
+    icon: 'border-[#8b949e] text-[#8b949e]',
+    glyph: '⊘',
+    action: 'text-[#57606a]'
+  },
+  context: {
+    box: 'border-[#cddcff] bg-[#eff4ff]',
+    icon: 'border-[#2563eb] text-[#2563eb] font-bold',
+    glyph: 'i',
+    action: 'text-[#2563eb]'
+  },
+  generic: {
+    box: 'border-[#f0d5d0] bg-[#fdf1ef]',
+    icon: 'border-[#c0392b] text-[#c0392b] font-bold',
+    glyph: '!',
+    action: 'text-[#c0392b]'
+  }
 }
 
 /**
@@ -1784,8 +1941,8 @@ const ERROR_CARD_TONE: Record<ErrorCardVariant, { box: string; icon: string; gly
 function isErrorCardContinueVisible(message: ChatMessage): boolean {
   const card = message.errorCard
   return card != null && card.variant === 'quota'
-    && Boolean(card.action)
-    && isFailedLastAssistant(message)
+      && Boolean(card.action)
+      && isFailedLastAssistant(message)
 }
 
 function errorCardGuide(message: ChatMessage): string {
@@ -1798,8 +1955,8 @@ function errorCardGuide(message: ChatMessage): string {
 /** 错误卡动作文案：quota 卡固定按当前语言取「继续」（旧镜像里定格的旧文案不复活）。 */
 function errorCardActionLabel(message: ChatMessage): string {
   return message.errorCard?.variant === 'quota'
-    ? t('ai.card.error.quota.action')
-    : message.errorCard?.action ?? ''
+      ? t('ai.card.error.quota.action')
+      : message.errorCard?.action ?? ''
 }
 
 /**
@@ -2028,23 +2185,23 @@ const identityBlocked = computed(() => ai.directoryStatus !== 'ready' || !ai.ses
  * "正在发号"不是失败 —— 只用 `sessionReady=false` 判会导致每次切身份/首启都闪一次红条。
  */
 const identityRetryVisible = computed(
-  () => ai.directoryStatus === 'unavailable' || ai.sessionIssueFailed
+    () => ai.directoryStatus === 'unavailable' || ai.sessionIssueFailed
 )
 const identityRetryTitle = computed(
-  () => ai.directoryStatus === 'unavailable' ? t('ai.panel.identityUnavailable') : t('ai.panel.identityNotReady')
+    () => ai.directoryStatus === 'unavailable' ? t('ai.panel.identityUnavailable') : t('ai.panel.identityNotReady')
 )
 const identityRetryDetail = computed(
-  () => ai.directoryStatus === 'unavailable'
-    ? (ai.directoryError ?? t('ai.notice.directoryFailed'))
-    : t('ai.notice.sessionIssueFailed')
+    () => ai.directoryStatus === 'unavailable'
+        ? (ai.directoryError ?? t('ai.notice.directoryFailed'))
+        : t('ai.notice.sessionIssueFailed')
 )
 const chipsAvailable = computed(
-  () => !healthBlocksSend.value && !identityBlocked.value && ai.canSend && !ai.suspended && ai.pendingToolCall === null
+    () => !healthBlocksSend.value && !identityBlocked.value && ai.canSend && !ai.suspended && ai.pendingToolCall === null
 )
 const visibleEmptyStateChips = [
-  { id: 'listDefs', title: 'listDefsTitle', prompt: 'listDefsPrompt', hint: 'listDefsHint', icon: '≡' },
-  { id: 'createTask', title: 'createTaskTitle', prompt: 'createTaskPrompt', hint: 'createTaskHint', icon: '+' },
-  { id: 'knowledgeQa', title: 'knowledgeQaTitle', prompt: 'knowledgeQaPrompt', hint: 'knowledgeQaHint', icon: '?' }
+  {id: 'listDefs', title: 'listDefsTitle', prompt: 'listDefsPrompt', hint: 'listDefsHint', icon: '≡'},
+  {id: 'createTask', title: 'createTaskTitle', prompt: 'createTaskPrompt', hint: 'createTaskHint', icon: '+'},
+  {id: 'knowledgeQa', title: 'knowledgeQaTitle', prompt: 'knowledgeQaPrompt', hint: 'knowledgeQaHint', icon: '?'}
 ] as const
 
 function fillPreset(text: string): void {
@@ -2053,7 +2210,7 @@ function fillPreset(text: string): void {
   }
   inputText.value = text
   const composer = composerRef.value
-  composer?.focus({ preventScroll: true })
+  composer?.focus({preventScroll: true})
   composer?.setSelectionRange(text.length, text.length)
 }
 
@@ -2066,7 +2223,7 @@ const degradeReason = computed(() => ai.unavailableReason ?? t('ai.panel.degrade
 
 /** 输入始终可编辑；发送闸只拦发送，与建议 chip 共用同一份可执行状态。 */
 const canSubmit = computed(
-  () => chipsAvailable.value && inputText.value.trim().length > 0 && inputText.value.length <= MESSAGE_MAX_CHARS
+    () => chipsAvailable.value && inputText.value.trim().length > 0 && inputText.value.length <= MESSAGE_MAX_CHARS
 )
 
 /**
@@ -2103,7 +2260,7 @@ const composerTierAnnouncement = computed(() => {
     case 'near':
       return t('ai.panel.composer.near')
     case 'limit':
-      return t('ai.panel.composer.limit', { max: MESSAGE_MAX_CHARS })
+      return t('ai.panel.composer.limit', {max: MESSAGE_MAX_CHARS})
     case 'over':
       return t('ai.panel.composer.over')
     default:
@@ -2113,16 +2270,16 @@ const composerTierAnnouncement = computed(() => {
 
 const composerCounterText = computed(() => {
   if (composerOverLimit.value) {
-    return t('ai.panel.composer.overBy', { n: -composerRemaining.value })
+    return t('ai.panel.composer.overBy', {n: -composerRemaining.value})
   }
   if (composerRemaining.value === 0) {
-    return t('ai.panel.composer.limit', { max: MESSAGE_MAX_CHARS })
+    return t('ai.panel.composer.limit', {max: MESSAGE_MAX_CHARS})
   }
-  return t('ai.panel.composer.remaining', { n: composerRemaining.value })
+  return t('ai.panel.composer.remaining', {n: composerRemaining.value})
 })
 
 const composerCounterClass = computed(() => (
-  composerOverLimit.value ? 'text-[#c0392b]' : 'text-[#b45309]'
+    composerOverLimit.value ? 'text-[#c0392b]' : 'text-[#b45309]'
 ))
 
 /** compositionend 后约 30ms 内仍视为 IME 确认窗口（Safari 可能先送 compositionend 再送 Enter）。 */
@@ -2158,8 +2315,8 @@ function onComposerKeydown(event: KeyboardEvent): void {
     return
   }
   if (
-    composerCompositionEndedAt !== null &&
-    Date.now() - composerCompositionEndedAt < COMPOSITION_END_GUARD_MS
+      composerCompositionEndedAt !== null &&
+      Date.now() - composerCompositionEndedAt < COMPOSITION_END_GUARD_MS
   ) {
     event.preventDefault()
     return
@@ -2204,9 +2361,9 @@ const formHostMessageId = computed(() => {
   for (let i = ai.messages.length - 1; i >= 0; i -= 1) {
     const message = ai.messages[i]
     if (message?.parts.some((part) => part.kind === 'tool'
-      && part.toolCallId === toolCallId
-      && part.requiresAction
-      && (part.status === 'pending' || part.status === 'running'))) {
+        && part.toolCallId === toolCallId
+        && part.requiresAction
+        && (part.status === 'pending' || part.status === 'running'))) {
       return message.id
     }
   }
@@ -2222,14 +2379,14 @@ function isTerminalMessage(message: ChatMessage): boolean {
     return true
   }
   return (message.done && !message.streaming)
-    || message.stopped === true
-    || message.interrupted === true
-    || message.truncated === true
+      || message.stopped === true
+      || message.interrupted === true
+      || message.truncated === true
 }
 
 function isRecoveryLoading(message: ChatMessage): boolean {
   const recoveryPending = ai.restoringRecovery || recoveryErrorVisible.value
-    || ai.currentError !== null || ai.historyError !== null
+      || ai.currentError !== null || ai.historyError !== null
   return message.role === 'assistant' && recoveryPending && !isTerminalMessage(message)
 }
 
@@ -2244,9 +2401,9 @@ function isWaitingForAction(message: ChatMessage): boolean {
     return false
   }
   return message.parts.some((part) => part.kind === 'tool'
-    && part.requiresAction
-    && !isFormAwaitingOutcome(part)
-    && (part.kind2 === 'CONFIRM' || part.name === GENERATIVE_FORM_TOOL || isSheetPreviewPart(part) || isUploadHandoffPart(part)))
+      && part.requiresAction
+      && !isFormAwaitingOutcome(part)
+      && (part.kind2 === 'CONFIRM' || part.name === GENERATIVE_FORM_TOOL || isSheetPreviewPart(part) || isUploadHandoffPart(part)))
 }
 
 /**
@@ -2257,19 +2414,19 @@ function isWaitingForAction(message: ChatMessage): boolean {
  */
 function isCompacting(message: ChatMessage): boolean {
   return message.role === 'assistant'
-    && !isTerminalMessage(message)
-    && message.compactingStartedAtMs !== undefined
-    && !isWaitingForAction(message)
-    && !ai.restoringRecovery
+      && !isTerminalMessage(message)
+      && message.compactingStartedAtMs !== undefined
+      && !isWaitingForAction(message)
+      && !ai.restoringRecovery
 }
 
 function isBreathing(message: ChatMessage): boolean {
   const active = message.streaming || (isLastAssistantMessage(message) && ai.loading && !message.done)
   return message.role === 'assistant'
-    && active
-    && !isTerminalMessage(message)
-    && !isWaitingForAction(message)
-    && !isCompacting(message)
+      && active
+      && !isTerminalMessage(message)
+      && !isWaitingForAction(message)
+      && !isCompacting(message)
 }
 
 type MessageActivityState = 'working' | 'waiting' | 'compacting' | 'recovering' | 'idle'
@@ -2355,16 +2512,16 @@ function msgGapClass(index: number): string {
   const prev = index > 0 ? messages[index - 1] : undefined
   const self = messages[index]
   return prev !== undefined && self !== undefined && prev.role === self.role
-    ? MSG_GAP_SAME_SENDER
-    : MSG_GAP_OTHER_SENDER
+      ? MSG_GAP_SAME_SENDER
+      : MSG_GAP_OTHER_SENDER
 }
 
 function cardOnlyMessageGapClass(message: ChatMessage, index: number): string {
   const blocks = blocksOf(message)
   return message.errorCard == null && !canShowMetaRow(message)
-    && blocks.length > 0 && blocks.every((block) => block.kind === 'activity')
-    ? msgGapClass(index)
-    : ''
+  && blocks.length > 0 && blocks.every((block) => block.kind === 'activity')
+      ? msgGapClass(index)
+      : ''
 }
 
 /** 完成淡出记账 —— streaming true→false 时该消息进 300ms 淡出，
@@ -2392,30 +2549,30 @@ function isFading(message: ChatMessage): boolean {
 }
 
 watch(
-  () => ai.messages.map((m) => [m.id, m.streaming] as const),
-  (list) => {
-    const next = new Map(list)
-    for (const [id, streaming] of next) {
-      const was = prevStreaming.get(id)
-      if (was && !streaming) {
-        // 完成：同帧起 300ms 淡出，然后清账
-        setFading(id, true)
-        fadeTimers.set(id, setTimeout(() => {
-          fadeTimers.delete(id)
+    () => ai.messages.map((m) => [m.id, m.streaming] as const),
+    (list) => {
+      const next = new Map(list)
+      for (const [id, streaming] of next) {
+        const was = prevStreaming.get(id)
+        if (was && !streaming) {
+          // 完成：同帧起 300ms 淡出，然后清账
+          setFading(id, true)
+          fadeTimers.set(id, setTimeout(() => {
+            fadeTimers.delete(id)
+            setFading(id, false)
+          }, 300))
+        } else if (!was && streaming && fadingIds.value.has(id)) {
+          // 风险 3：快速连发 —— 新 delta 打断淡出
+          const timer = fadeTimers.get(id)
+          if (timer !== undefined) {
+            clearTimeout(timer)
+            fadeTimers.delete(id)
+          }
           setFading(id, false)
-        }, 300))
-      } else if (!was && streaming && fadingIds.value.has(id)) {
-        // 风险 3：快速连发 —— 新 delta 打断淡出
-        const timer = fadeTimers.get(id)
-        if (timer !== undefined) {
-          clearTimeout(timer)
-          fadeTimers.delete(id)
         }
-        setFading(id, false)
       }
+      prevStreaming = next
     }
-    prevStreaming = next
-  }
 )
 
 /**
@@ -2483,7 +2640,7 @@ function rememberDegradeNotice(messageId: string, notice: string | null): void {
     if (pendingDegradeNotices.size === 0) {
       return
     }
-    const next = { ...degradeNotices.value }
+    const next = {...degradeNotices.value}
     for (const [id, text] of pendingDegradeNotices) {
       next[id] = text
     }
@@ -2547,11 +2704,11 @@ function clearHistoryMdCache(): void {
  * （身份与 sessionId 通常一起变；任一侧先落地都清一次，重复清是幂等的。）
  */
 watch(
-  () => `${ai.sessionId ?? ''}\u0000${ai.identity?.tenantId ?? ''}\u0000${ai.identity?.userId ?? ''}`,
-  () => {
-    clearStreamMdCache()
-    clearHistoryMdCache()
-  }
+    () => `${ai.sessionId ?? ''}\u0000${ai.identity?.tenantId ?? ''}\u0000${ai.identity?.userId ?? ''}`,
+    () => {
+      clearStreamMdCache()
+      clearHistoryMdCache()
+    }
 )
 
 /** 可观测性（批次 7A）：命中/未命中不直接暴露 UI，供回归测试与后续 profile 打点。 */
@@ -2617,7 +2774,7 @@ function streamingMarkdownHtml(message: ChatMessage, blockKey: string, text: str
     hydrateMermaidIfNeeded(message.id, cached.mermaid)
     return cached.html
   }
-  const { html, mermaid, degradeNotice } = renderMarkdown(text, true, blockKey)
+  const {html, mermaid, degradeNotice} = renderMarkdown(text, true, blockKey)
   const carriedNotice = degradeNotice ?? cached?.degradeNotice ?? null
   setStreamEntry(blockKey, {
     text,
@@ -2646,10 +2803,10 @@ function historyMarkdownHtml(message: ChatMessage, blockKey: string, text: strin
     return hit.html
   }
   historyMdMisses += 1
-  const { html, mermaid, degradeNotice } = renderMarkdown(text, false, blockKey)
+  const {html, mermaid, degradeNotice} = renderMarkdown(text, false, blockKey)
   const carriedNotice = degradeNotice ?? streamNotice
   rememberDegradeNotice(message.id, carriedNotice)
-  const entry: MdHistoryEntry = { text, html, mermaid, degradeNotice: carriedNotice, bytes: estimateMdBytes(text, html) }
+  const entry: MdHistoryEntry = {text, html, mermaid, degradeNotice: carriedNotice, bytes: estimateMdBytes(text, html)}
   const replaced = historyMdCache.get(key)
   if (replaced !== undefined) {
     historyMdCacheBytes -= replaced.bytes
@@ -2671,8 +2828,8 @@ function markdownHtml(message: ChatMessage, block: Block): string {
   const blockKey = `${message.id}:${part.seg}`
   const localeKey = currentLocaleKey()
   return message.streaming
-    ? streamingMarkdownHtml(message, blockKey, text, localeKey)
-    : historyMarkdownHtml(message, blockKey, text, localeKey)
+      ? streamingMarkdownHtml(message, blockKey, text, localeKey)
+      : historyMarkdownHtml(message, blockKey, text, localeKey)
 }
 
 /** 段派生值按对象与 locale 缓存，段替换或切语言时重算。 */
@@ -2716,11 +2873,11 @@ function isSameStamp(left: readonly unknown[], right: readonly unknown[]): boole
 }
 
 function cachedForLocale<T>(
-  cache: WeakMap<ToolPart, LocaleCacheEntry<T>>,
-  part: ToolPart,
-  kind: keyof typeof toolDeriveMisses,
-  stamp: readonly unknown[],
-  compute: () => T
+    cache: WeakMap<ToolPart, LocaleCacheEntry<T>>,
+    part: ToolPart,
+    kind: keyof typeof toolDeriveMisses,
+    stamp: readonly unknown[],
+    compute: () => T
 ): T {
   const localeKey = currentLocaleKey()
   const hit = cache.get(part)
@@ -2729,7 +2886,7 @@ function cachedForLocale<T>(
   }
   toolDeriveMisses[kind] = (toolDeriveMisses[kind] ?? 0) + 1
   const value = compute()
-  cache.set(part, { locale: localeKey, stamp, value })
+  cache.set(part, {locale: localeKey, stamp, value})
   return value
 }
 
@@ -2791,6 +2948,7 @@ function flashCopied(btn: Element, ok: boolean): void {
   }, 2000)
   copyFlashTimers.set(btn, timer)
 }
+
 /** 注入 DOM 的复制钮反馈计时器（节点随 v-html 重建，卸载时统一清理）。 */
 const copyFlashTimers = new Map<Element, number>()
 
@@ -2845,14 +3003,14 @@ const MMD_ICON_FULL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9
 /** tip 气泡（`below` = 锚点翻到钮下方，见 MMD_TIP_BELOW_CLASS）。 */
 function mmdTipSpan(label: string, below = false): string {
   return `<span class="tip ${below ? MMD_TIP_BELOW_CLASS : TIP_CLASS}">${label}` +
-    `<span class="tip-arrow ${below ? MMD_TIP_ARROW_BELOW_CLASS : TIP_ARROW_CLASS}" aria-hidden="true"></span></span>`
+      `<span class="tip-arrow ${below ? MMD_TIP_ARROW_BELOW_CLASS : TIP_ARROW_CLASS}" aria-hidden="true"></span></span>`
 }
 
 /** SVG 填满由 fit/zoom 直接设置尺寸的 stage；viewBox 负责等比缩放。 */
 function prepareMermaidSvg(svg: string, extra = ''): string {
   const cls = `block h-full w-full max-w-none${extra === '' ? '' : ` ${extra}`}`
   return svg.replace(/<svg\b([^>]*)>/, (_match: string, attrs: string) =>
-    `<svg${attrs.replace(/\s(?:class|style|width|height)="[^"]*"/g, '')} class="${cls}">`
+      `<svg${attrs.replace(/\s(?:class|style|width|height)="[^"]*"/g, '')} class="${cls}">`
   )
 }
 
@@ -2881,31 +3039,31 @@ function mermaidFitScale(naturalW: number, naturalH: number, availableW: number,
 function buildMermaidCardHtml(svg: string | null): string {
   const hasSvg = svg !== null
   const head =
-    `<div class="${MMD_HEAD_CLASS}"><span class="${MMD_MARK_CLASS}">◈</span>` +
-    `<span class="${MMD_NAME_CLASS}">${t('ai.panel.diagramName')}</span>` +
-    (hasSvg
-      ? `<div class="${MMD_TABS_CLASS}" role="tablist" aria-label="${t('ai.panel.diagramView')}">` +
-        `<button type="button" class="${MMD_TAB_CLASS} is-on" role="tab" aria-selected="true" data-tab="preview">${t('ai.panel.tabPreview')}</button>` +
-        `<button type="button" class="${MMD_TAB_CLASS}" role="tab" aria-selected="false" data-tab="source">${t('ai.panel.tabSource')}</button></div>`
-      : '') +
-    (hasSvg
-      ? '<span class="ml-auto flex items-center gap-[5px]">' +
-        '<span class="mmdc-ipct min-w-[36px] text-center font-mono text-[10.5px] tabular-nums text-[#8b949e]">100%</span>' +
-        `<button type="button" class="${MMD_ICON_BTN_CLASS} mmdc-ireset" aria-label="${t('ai.panel.resetZoom')}">${MMD_ICON_RESET}${mmdTipSpan(t('ai.panel.resetZoom'), true)}</button>` +
-        `<button type="button" class="${MMD_ICON_BTN_CLASS} mmdc-full" aria-label="${t('ai.panel.fullscreen')}">${MMD_ICON_FULL}${mmdTipSpan(t('ai.panel.fullscreen'), true)}</button>` +
-        '</span>'
-      : '') +
-    '</div>'
+      `<div class="${MMD_HEAD_CLASS}"><span class="${MMD_MARK_CLASS}">◈</span>` +
+      `<span class="${MMD_NAME_CLASS}">${t('ai.panel.diagramName')}</span>` +
+      (hasSvg
+          ? `<div class="${MMD_TABS_CLASS}" role="tablist" aria-label="${t('ai.panel.diagramView')}">` +
+          `<button type="button" class="${MMD_TAB_CLASS} is-on" role="tab" aria-selected="true" data-tab="preview">${t('ai.panel.tabPreview')}</button>` +
+          `<button type="button" class="${MMD_TAB_CLASS}" role="tab" aria-selected="false" data-tab="source">${t('ai.panel.tabSource')}</button></div>`
+          : '') +
+      (hasSvg
+          ? '<span class="ml-auto flex items-center gap-[5px]">' +
+          '<span class="mmdc-ipct min-w-[36px] text-center font-mono text-[10.5px] tabular-nums text-[#8b949e]">100%</span>' +
+          `<button type="button" class="${MMD_ICON_BTN_CLASS} mmdc-ireset" aria-label="${t('ai.panel.resetZoom')}">${MMD_ICON_RESET}${mmdTipSpan(t('ai.panel.resetZoom'), true)}</button>` +
+          `<button type="button" class="${MMD_ICON_BTN_CLASS} mmdc-full" aria-label="${t('ai.panel.fullscreen')}">${MMD_ICON_FULL}${mmdTipSpan(t('ai.panel.fullscreen'), true)}</button>` +
+          '</span>'
+          : '') +
+      '</div>'
   const preview = hasSvg
-    ? `<div class="${MMD_PREVIEW_PANE_CLASS}" data-pane="preview">` +
+      ? `<div class="${MMD_PREVIEW_PANE_CLASS}" data-pane="preview">` +
       `<div class="${MMD_PAN_CLASS}"><div class="${MMD_STAGE_CLASS}">${svg}</div></div></div>`
-    : ''
+      : ''
   const source =
-    `<div class="${hasSvg ? MMD_SOURCE_PANE_CLASS : 'mmdc-pane'}" data-pane="source">` +
-    `<div class="${MMD_SOURCE_BAR_CLASS}"><span>${t('ai.panel.sourceLabel')}</span><span class="ml-auto">` +
-    `<button type="button" class="${COPY_ICON_BTN_CLASS} mmdc-copy" aria-label="${t('ai.panel.copySource')}">${COPY_ICON_SVGS}${mmdTipSpan(t('ai.panel.copySource'))}</button>` +
-    '</span></div>' +
-    `<div class="${MMD_SOURCE_BOX_CLASS}"></div></div>`
+      `<div class="${hasSvg ? MMD_SOURCE_PANE_CLASS : 'mmdc-pane'}" data-pane="source">` +
+      `<div class="${MMD_SOURCE_BAR_CLASS}"><span>${t('ai.panel.sourceLabel')}</span><span class="ml-auto">` +
+      `<button type="button" class="${COPY_ICON_BTN_CLASS} mmdc-copy" aria-label="${t('ai.panel.copySource')}">${COPY_ICON_SVGS}${mmdTipSpan(t('ai.panel.copySource'))}</button>` +
+      '</span></div>' +
+      `<div class="${MMD_SOURCE_BOX_CLASS}"></div></div>`
   return head + preview + source
 }
 
@@ -2939,7 +3097,7 @@ function initMermaidInline(card: HTMLElement): void {
   if (!box || !pan || !stage) {
     return
   }
-  const { width: naturalW, height: naturalH } = mermaidNaturalSize(stage.querySelector<SVGElement>('svg'))
+  const {width: naturalW, height: naturalH} = mermaidNaturalSize(stage.querySelector<SVGElement>('svg'))
   let z = 1
   let px = 0
   let py = 0
@@ -2983,13 +3141,13 @@ function initMermaidInline(card: HTMLElement): void {
   mermaidInlineFit.set(card, fit)
   fit()
   box.addEventListener(
-    'wheel',
-    (event) => {
-      event.preventDefault()
-      const rect = box.getBoundingClientRect()
-      setZoom(z * Math.pow(1.0015, -event.deltaY), event.clientX - rect.left, event.clientY - rect.top)
-    },
-    { passive: false }
+      'wheel',
+      (event) => {
+        event.preventDefault()
+        const rect = box.getBoundingClientRect()
+        setZoom(z * Math.pow(1.0015, -event.deltaY), event.clientX - rect.left, event.clientY - rect.top)
+      },
+      {passive: false}
   )
   let dragging = false
   let startX = 0
@@ -3139,9 +3297,9 @@ function onMmdViewerWheel(event: WheelEvent): void {
   }
   const rect = stage.getBoundingClientRect()
   setMmdViewerZoom(
-    mmdViewerZ * Math.pow(1.0015, -event.deltaY),
-    event.clientX - (rect.left + rect.width / 2),
-    event.clientY - (rect.top + rect.height / 2)
+      mmdViewerZ * Math.pow(1.0015, -event.deltaY),
+      event.clientX - (rect.left + rect.width / 2),
+      event.clientY - (rect.top + rect.height / 2)
   )
 }
 
@@ -3236,7 +3394,7 @@ function downloadMmdViewerSvg(): void {
   clone.setAttribute('width', box[2] ?? '980')
   clone.setAttribute('height', box[3] ?? '240')
   clone.removeAttribute('class')
-  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' }))
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], {type: 'image/svg+xml;charset=utf-8'}))
   const link = document.createElement('a')
   link.href = url
   link.download = 'mermaid-flow.svg'
@@ -3310,7 +3468,7 @@ async function renderMermaidSlot(bubble: Element, code: Element, source: string)
     const current = Array.from(bubble.querySelectorAll('pre > code.language-mermaid'))
     if (key !== '') {
       const keyed = current.find((slot) => slot.parentElement?.getAttribute('data-fence-key') === key
-        && slot.textContent === source)
+          && slot.textContent === source)
       if (!keyed) {
         return
       }
@@ -3365,9 +3523,9 @@ function scheduleMermaidSlot(bubble: Element, code: Element, source: string): vo
           void renderMermaidSlot(pending.bubble, target, pending.source)
         }
       }
-    }, { root, rootMargin: '200px' })
+    }, {root, rootMargin: '200px'})
   }
-  mermaidPending.set(code, { source, bubble })
+  mermaidPending.set(code, {source, bubble})
   mermaidObserver.observe(code)
 }
 
@@ -3385,7 +3543,7 @@ function hydrateMermaid(messageId: string, blocks: Array<{ index: number; key: s
     const message = ai.messages.find((item) => item.id === messageId)
     const text = message?.parts.map((part) => part.kind === 'text' ? part.text : '').join('') ?? ''
     if (message && text.length <= DEGRADE_AT_CHARS && !hasUnclosedFence(text)) {
-      registered = slots.map((code, index) => ({ index, key: '', source: code.textContent ?? '' }))
+      registered = slots.map((code, index) => ({index, key: '', source: code.textContent ?? ''}))
     }
   }
   // 问题1 偏差修正批 aj14d ③：按稳定 key（`data-fence-key`）绑槽位 —— 位置下标只作兜底
@@ -3457,12 +3615,12 @@ function blockPartSignature(part: MessagePart): BlockPartSignature {
 
 function isBlockPartSignatureMatch(part: MessagePart, signature: BlockPartSignature): boolean {
   return Object.is(part.kind, signature.kind)
-    && Object.is(part.seg, signature.seg)
-    && Object.is(part.kind === 'text' || part.kind === 'reasoning' ? part.text : undefined, signature.text)
-    && Object.is(part.kind === 'tool' ? part.toolCallId : undefined, signature.toolCallId)
-    && Object.is(part.kind === 'event' ? part.eventId : undefined, signature.eventId)
-    && Object.is(part.kind === 'tool' ? part.requiresAction : undefined, signature.requiresAction)
-    && (part.kind !== 'tool' || Object.is(signature.part, part))
+      && Object.is(part.seg, signature.seg)
+      && Object.is(part.kind === 'text' || part.kind === 'reasoning' ? part.text : undefined, signature.text)
+      && Object.is(part.kind === 'tool' ? part.toolCallId : undefined, signature.toolCallId)
+      && Object.is(part.kind === 'event' ? part.eventId : undefined, signature.eventId)
+      && Object.is(part.kind === 'tool' ? part.requiresAction : undefined, signature.requiresAction)
+      && (part.kind !== 'tool' || Object.is(signature.part, part))
 }
 
 function shouldShowToolPart(part: ToolPart): boolean {
@@ -3474,19 +3632,19 @@ function shouldShowToolPart(part: ToolPart): boolean {
   }
   const recoveryText = `${part.userTextCode ?? ''}\n${part.reason ?? ''}\n${part.result ?? ''}`
   return part.status !== 'blocked'
-    || part.decision !== undefined
-    || !recoveryText.includes('TOOL_ALREADY_CLAIMED')
+      || part.decision !== undefined
+      || !recoveryText.includes('TOOL_ALREADY_CLAIMED')
 }
 
 /** blocksOf 与 messageMemo 共用有界 LRU；仅在 parts 引用或逐段签名变化时重新分块。 */
 function blocksOf(message: ChatMessage): Block[] {
   const cached = blocksCache.get(message)
   if (cached && cached.parts === message.parts
-    && cached.signatures.length === message.parts.length
-    && cached.signatures.every((signature, index) => {
-      const part = message.parts[index]
-      return part !== undefined && isBlockPartSignatureMatch(part, signature)
-    })) {
+      && cached.signatures.length === message.parts.length
+      && cached.signatures.every((signature, index) => {
+        const part = message.parts[index]
+        return part !== undefined && isBlockPartSignatureMatch(part, signature)
+      })) {
     blocksCache.delete(message)
     blocksCache.set(message, cached)
     return cached.blocks
@@ -3577,16 +3735,16 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
   ]
   if (part.kind === 'reasoning') {
     deps.push(
-      part.text,
-      part.streaming,
-      part.startedAt,
-      part.endedAt,
-      part.lastFrameAt,
-      part.lastFrameLocalAt,
-      part.truncated,
-      part.noticeCode,
-      part.originalChars,
-      part.returnedChars
+        part.text,
+        part.streaming,
+        part.startedAt,
+        part.endedAt,
+        part.lastFrameAt,
+        part.lastFrameLocalAt,
+        part.truncated,
+        part.noticeCode,
+        part.originalChars,
+        part.returnedChars
     )
     return deps
   }
@@ -3605,33 +3763,33 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
     return deps
   }
   deps.push(
-    part.toolCallId,
-    part.name,
-    part.kind2,
-    part.status,
-    part.requiresAction,
-    part.args,
-    part.result,
-    part.userTextCode,
-    part.reason,
-    part.resultView,
-    part.preflight,
-    part.submittedValues,
-    part.decision,
-    part.decidedAt,
-    part.outcome,
-    part.irreversible,
-    part.truncated,
-    part.noticeCode,
-    part.originalChars,
-    part.returnedChars,
-    isReadOnlyLike(part),
-    cardTypeOf(part),
-    ai.gateSubmissionOf(part.toolCallId),
-    ai.gateAckOf(part.toolCallId),
-    ai.sheetApplied,
-    ai.sessionId,
-    ai.businessWriteBlocked
+      part.toolCallId,
+      part.name,
+      part.kind2,
+      part.status,
+      part.requiresAction,
+      part.args,
+      part.result,
+      part.userTextCode,
+      part.reason,
+      part.resultView,
+      part.preflight,
+      part.submittedValues,
+      part.decision,
+      part.decidedAt,
+      part.outcome,
+      part.irreversible,
+      part.truncated,
+      part.noticeCode,
+      part.originalChars,
+      part.returnedChars,
+      isReadOnlyLike(part),
+      cardTypeOf(part),
+      ai.gateSubmissionOf(part.toolCallId),
+      ai.gateAckOf(part.toolCallId),
+      ai.sheetApplied,
+      ai.sessionId,
+      ai.businessWriteBlocked
   )
   if (part.name === GENERATIVE_FORM_TOOL) {
     // 队列面只入**标量**（本卡位次 + 队列总数）：整条 `queuedForms` 数组身份入 memo，
@@ -3757,7 +3915,7 @@ function sheetPreviewTerminalStatus(part: ToolPart): SheetPreviewTerminalStatus 
 
 function isSheetPreviewPart(part: ToolPart): boolean {
   return isSheetPreviewTool(part)
-    && (part.requiresAction || sheetPreviewFor(part) !== null || appliedSummaryFor(part) !== null)
+      && (part.requiresAction || sheetPreviewFor(part) !== null || appliedSummaryFor(part) !== null)
 }
 
 function isUploadHandoffTool(part: ToolPart): boolean {
@@ -3787,7 +3945,7 @@ function uploadHandoffSnapshot(part: ToolPart): ActiveUploadHandoff | null {
 
 function isUploadHandoffPart(part: ToolPart): boolean {
   return isUploadHandoffTool(part) && (part.requiresAction
-    || (uploadHandoffTerminalStatus(part) !== null && uploadHandoffSnapshot(part) !== null))
+      || (uploadHandoffTerminalStatus(part) !== null && uploadHandoffSnapshot(part) !== null))
 }
 
 function hasIndependentCardHeader(part: ToolPart): boolean {
@@ -3842,8 +4000,8 @@ const aiOperating = computed(() => ai.uiAnnouncement !== null && (ai.loading || 
  * 可见操作条与 aria-live 共用同一句，避免「AI 正在操作…：AI 正在操作…」双前缀。
  */
 const uiOperatingText = computed(() => (ai.uiAnnouncement === null
-  ? ''
-  : t('ai.panel.uiOperating', { text: ai.uiAnnouncement })))
+    ? ''
+    : t('ai.panel.uiOperating', {text: ai.uiAnnouncement})))
 
 /**
  * 已应用的表格写工具段 → 改动摘要（治理批 §5.4 的卡面一行）。
@@ -3864,8 +4022,8 @@ function sheetPreviewFor(part: ToolPart): SheetWritePlan | null {
   const terminal = sheetPreviewTerminalStatus(part)
   if (terminal) {
     const snapshot = sheetPreviewSnapshots.value[part.toolCallId]
-      ?? (ai.activePreview?.toolCallId === part.toolCallId ? ai.activePreview : null)
-    return snapshot ? { ...snapshot, status: terminal } : null
+        ?? (ai.activePreview?.toolCallId === part.toolCallId ? ai.activePreview : null)
+    return snapshot ? {...snapshot, status: terminal} : null
   }
   return ai.activePreview?.toolCallId === part.toolCallId ? ai.activePreview : null
 }
@@ -3934,7 +4092,6 @@ function cardStatusTestId(part: ToolPart): string {
 
 const FORM_PURPOSE_TITLE_KEYS = {
   SELECT_DEFINITIONS: 'ai.gf.purpose.selectDefinitions',
-  SET_CONDITIONS: 'ai.gf.purpose.setConditions',
   TASK_TYPE: 'ai.gf.purpose.taskType'
 } as const
 
@@ -3962,7 +4119,7 @@ function formPurposeOf(part: ToolPart): FormPurpose | null {
   if (spec.fields.some((field) => field.optionsFrom?.sourceId === 'definitions')) {
     return 'SELECT_DEFINITIONS'
   }
-  return spec.scenario === 'FILTER' ? 'SET_CONDITIONS' : 'GENERAL_CLARIFY'
+  return 'GENERAL_CLARIFY'
 }
 
 function formCardTitle(part: ToolPart): string {
@@ -3999,11 +4156,11 @@ function cardStatusView(part: ToolPart): ReturnType<typeof cardStatusOf> {
   const queued = formQueuePosition(part.toolCallId) > 0
   const syncing = isGateSyncing(part.toolCallId)
   return cachedForLocale(
-    cardStatusCache,
-    part,
-    'cardStatus',
-    [part.name, part.kind2, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing],
-    () => cardStatusOf(part, { submitting, queued, syncing })
+      cardStatusCache,
+      part,
+      'cardStatus',
+      [part.name, part.kind2, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing],
+      () => cardStatusOf(part, {submitting, queued, syncing})
   )
 }
 
@@ -4042,8 +4199,8 @@ function cardStatusLabel(part: ToolPart): string {
 
 function cardStatusTone(part: ToolPart): BusinessCardTone {
   const terminal = isSheetPreviewTool(part)
-    ? sheetPreviewTerminalStatus(part)
-    : isUploadHandoffTool(part) ? uploadHandoffTerminalStatus(part) : null
+      ? sheetPreviewTerminalStatus(part)
+      : isUploadHandoffTool(part) ? uploadHandoffTerminalStatus(part) : null
   if (terminal) {
     return terminal === 'failed' ? 'red' : terminal === 'cancelled' ? 'gray' : 'green'
   }
@@ -4077,7 +4234,7 @@ function toolContentLimitClass(part: ToolPart): string {
  */
 function hasViewOutput(part: ToolPart): boolean {
   return cachedForLocale(outputByViewCache, part, 'hasViewOutput', [part.resultView, part.result], () => (
-    part.resultView != null && isRenderableView(part.resultView, part.result ?? null)
+      part.resultView != null && isRenderableView(part.resultView, part.result ?? null)
   ))
 }
 
@@ -4097,10 +4254,10 @@ function truncationTitle(part: TruncationCarrier): string {
   const returned = part.returnedChars
   const hasNumbers = original != null && returned != null
   if (part.noticeCode === 'frame_truncated' && hasNumbers) {
-    return t('ai.panel.truncatedFrame', { original, returned })
+    return t('ai.panel.truncatedFrame', {original, returned})
   }
   if (part.noticeCode === 'model_view_truncated' && hasNumbers) {
-    return t('ai.panel.truncatedModelView', { original, returned })
+    return t('ai.panel.truncatedModelView', {original, returned})
   }
   if (part.noticeCode === 'frame_limit_unreached') {
     return t('ai.panel.truncatedLimitUnreached')
@@ -4161,7 +4318,7 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
       try {
         return jsonValueText(JSON.parse(trimmed) as unknown, depth + 1, false)
       } catch (error) {
-          logCaughtError(error, 'components/AiPanel/AiPanel.vue:3012')
+        logCaughtError(error, 'components/AiPanel/AiPanel.vue:3012')
         return projectDisplayText(readableValue(value))
       }
     }
@@ -4182,7 +4339,7 @@ function displayToolResult(text: string | null | undefined): string {
     try {
       return jsonValueText(JSON.parse(raw) as unknown, 0, false)
     } catch (error) {
-        logCaughtError(error, 'components/AiPanel/AiPanel.vue:3032')
+      logCaughtError(error, 'components/AiPanel/AiPanel.vue:3032')
       // 非完整 JSON 继续走既有文本清理。
     }
   }
@@ -4202,12 +4359,12 @@ function toolResultText(part: ToolPart): string {
     return preflightResultText(args)
   }
   const createdTaskId = ['CREATE_TASK_TURN_LIMIT', 'CREATE_TASK_SUCCESS', 'CREATE_TASK_CREATE_ONLY'].includes(code)
-    ? numericArgOf(args, 'taskId')
-    : null
+      ? numericArgOf(args, 'taskId')
+      : null
   const key = code === 'CREATE_TASK_TURN_LIMIT' && createdTaskId !== null
-    ? 'ai.panel.toolResult.CREATE_TASK_TURN_LIMIT_WITH_ID'
-    : code.startsWith('ai.') ? code : `ai.panel.toolResult.${code}`
-  const translated = t(key, { ...args, id: createdTaskId ?? '' })
+      ? 'ai.panel.toolResult.CREATE_TASK_TURN_LIMIT_WITH_ID'
+      : code.startsWith('ai.') ? code : `ai.panel.toolResult.${code}`
+  const translated = t(key, {...args, id: createdTaskId ?? ''})
   return displayToolResult(translated === key ? part.result : translated)
 }
 
@@ -4216,8 +4373,8 @@ function preflightResultText(args: Record<string, unknown>): string {
   const items = reasons.length > 0 ? reasons : ['PREPARATION_REQUIRED']
   const lines = items.map((reason) => {
     const code = typeof reason === 'string' && ['MISSING_ITEMS', 'MISSING_UPLOAD', 'JOB_IN_FLIGHT', 'CONDITIONS_UNDECIDED'].includes(reason)
-      ? reason
-      : 'PREPARATION_REQUIRED'
+        ? reason
+        : 'PREPARATION_REQUIRED'
     return `- ${t(`ai.panel.preflightReasons.${code}`)}`
   })
   return `${t('ai.panel.preflightPrefix')}\n${lines.join('\n')}`
@@ -4330,10 +4487,10 @@ function toolLabel(name: string): string {
 const ALERT_BOX_BASE = 'm-2 flex items-start gap-[9px] border rounded-[10px] px-[11px] py-[9px]'
 const ALERT_ICON_BASE = 'flex-[0_0_15px] w-[15px] h-[15px] rounded-[50%] border-solid border-[1.4px] text-[10px] font-bold flex items-center justify-center mt-[2px]'
 const ALERT_TONE: Record<'error' | 'primary' | 'success' | 'gray', { box: string; ic: string }> = {
-  error: { box: 'border-solid border-[#f0d5d0] bg-[#fdf1ef]', ic: 'border-[#c0392b] text-[#c0392b]' },
-  primary: { box: 'border-solid border-[#cddcff] bg-[#eff4ff]', ic: 'border-[#2563eb] text-[#2563eb]' },
-  success: { box: 'border-solid border-[#cbe7d6] bg-[#edf7f0]', ic: 'border-[#1a7f45] text-[#1a7f45]' },
-  gray: { box: 'border-solid border-[#e3e6ea] bg-[#f6f7f9]', ic: 'border-[#8b949e] text-[#8b949e]' }
+  error: {box: 'border-solid border-[#f0d5d0] bg-[#fdf1ef]', ic: 'border-[#c0392b] text-[#c0392b]'},
+  primary: {box: 'border-solid border-[#cddcff] bg-[#eff4ff]', ic: 'border-[#2563eb] text-[#2563eb]'},
+  success: {box: 'border-solid border-[#cbe7d6] bg-[#edf7f0]', ic: 'border-[#1a7f45] text-[#1a7f45]'},
+  gray: {box: 'border-solid border-[#e3e6ea] bg-[#f6f7f9]', ic: 'border-[#8b949e] text-[#8b949e]'}
 }
 /** ghost 动作钮（v7 提示内按钮形制：白底细描边小圆角，悬停加深描边与字色）。
  *  批G · G5：「一键重挂」/「重挂该轮」按钮退场 —— 在途轮由刷新恢复静默续收，横幅与按钮一并不再存在。 */
@@ -4347,13 +4504,13 @@ const noticeIsError = computed(() => ai.notice !== null && ai.noticeSeverity ===
 
 /** 池饱和已有专属 Alert 时，通知槽不再重复同一事实。 */
 const noticeCoveredByAlert = computed(() => (ai.poolSaturated !== null
-  && (ai.noticeCode === 'ai.notice.poolSaturated' || ai.noticeCode === 'ai.notice.poolSaturatedWithSize'))
-  || (healthBlocksSend.value && ai.noticeCode === 'ai.notice.aiDisabled'))
+        && (ai.noticeCode === 'ai.notice.poolSaturated' || ai.noticeCode === 'ai.notice.poolSaturatedWithSize'))
+    || (healthBlocksSend.value && ai.noticeCode === 'ai.notice.aiDisabled'))
 
 /** 自动恢复通知静默；最终恢复失败由 recoveryErrorVisible 单独呈现。 */
 const noticeBarVisible = computed(() => ai.notice !== null
-  && ai.noticeCode !== 'ai.notice.upstreamRetry'
-  && !noticeCoveredByAlert.value)
+    && ai.noticeCode !== 'ai.notice.upstreamRetry'
+    && !noticeCoveredByAlert.value)
 
 /**
  * 工作区动作回执位是否渲染。
@@ -4382,8 +4539,8 @@ function gateConsequenceText(part: ToolPart): string | null {
   if (part.name === 'create_task') {
     const type = part.preflight?.target?.type?.toUpperCase()
     return type === 'EXPORT' || type === 'IMPORT'
-      ? t(`ai.hitl.createTaskConsequence.${type}`)
-      : null
+        ? t(`ai.hitl.createTaskConsequence.${type}`)
+        : null
   }
   const impact = part.preflight?.impact?.trim()
   return impact !== undefined && impact !== '' ? impact : null
@@ -4392,45 +4549,49 @@ function gateConsequenceText(part: ToolPart): string | null {
 /** 门卡卡体展示确认时的参数与 preflight 快照；权威快照覆盖同义参数，避免重复。 */
 function gateRows(part: ToolPart): FieldRow[] {
   return cachedForLocale(
-    gateRowsCache,
-    part,
-    'gateRows',
-    [part.args, part.preflight],
-    () => {
-      let rows = [...argRows(part, true)]
-      const preflight = part.preflight
-      if (!preflight) {
+      gateRowsCache,
+      part,
+      'gateRows',
+      [part.args, part.preflight],
+      () => {
+        let rows = [...argRows(part, true)]
+        const preflight = part.preflight
+        if (!preflight) {
+          return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && row.value.trim() !== ''))
+        }
+        const target = preflight.target
+        const targetRows: FieldRow[] = [
+          ...(target.taskId !== undefined && target.taskId !== null && `${target.taskId}` !== ''
+              ? [{key: 'taskId', label: cardFieldLabel('taskId'), value: String(target.taskId)}]
+              : []),
+          {
+            key: 'type',
+            label: cardFieldLabel('type'),
+            value: localizedCardFieldValue('type', target.type) ?? target.type
+          },
+          {key: 'title', label: cardFieldLabel('title'), value: target.title}
+        ]
+        for (const row of targetRows) {
+          if (!rows.some((existing) => existing.key === row.key)) {
+            rows.push(row)
+          }
+        }
+        const conditionSummary = preflight.conditionSummary?.trim()
+        if (conditionSummary) {
+          rows = rows.filter((row) => row.key !== 'conditions')
+          rows.push({key: 'conditions', label: cardFieldLabel('conditions'), value: conditionSummary})
+        }
+        const publishMode = preflight.publishMode?.trim()
+        if (publishMode) {
+          rows = rows.filter((row) => row.key !== 'mode')
+          rows.push({
+            key: 'mode',
+            label: cardFieldLabel('mode'),
+            value: localizedCardFieldValue('mode', publishMode) ?? publishMode
+          })
+        }
         return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && row.value.trim() !== ''))
       }
-      const target = preflight.target
-      const targetRows: FieldRow[] = [
-        ...(target.taskId !== undefined && target.taskId !== null && `${target.taskId}` !== ''
-          ? [{ key: 'taskId', label: cardFieldLabel('taskId'), value: String(target.taskId) }]
-          : []),
-        { key: 'type', label: cardFieldLabel('type'), value: localizedCardFieldValue('type', target.type) ?? target.type },
-        { key: 'title', label: cardFieldLabel('title'), value: target.title }
-      ]
-      for (const row of targetRows) {
-        if (!rows.some((existing) => existing.key === row.key)) {
-          rows.push(row)
-        }
-      }
-      const conditionSummary = preflight.conditionSummary?.trim()
-      if (conditionSummary) {
-        rows = rows.filter((row) => row.key !== 'conditions')
-        rows.push({ key: 'conditions', label: cardFieldLabel('conditions'), value: conditionSummary })
-      }
-      const publishMode = preflight.publishMode?.trim()
-      if (publishMode) {
-        rows = rows.filter((row) => row.key !== 'mode')
-        rows.push({
-          key: 'mode',
-          label: cardFieldLabel('mode'),
-          value: localizedCardFieldValue('mode', publishMode) ?? publishMode
-        })
-      }
-      return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && row.value.trim() !== ''))
-    }
   )
 }
 
@@ -4511,8 +4672,8 @@ async function loadEarlierHistory(): Promise<void> {
   const firstId = head(ai.messages)?.id ?? null
   const beforeTop = wrap?.scrollTop ?? 0
   const anchorBefore = firstId === null
-    ? null
-    : msgWrapRef.value?.querySelector(`[data-msg-id="${firstId}"]`) as HTMLElement | null
+      ? null
+      : msgWrapRef.value?.querySelector(`[data-msg-id="${firstId}"]`) as HTMLElement | null
   const beforeAnchorTop = anchorBefore?.getBoundingClientRect().top ?? null
   await ai.loadEarlierHistory()
   if (!wrap || firstId === null || beforeAnchorTop === null || followBottom.value) {
@@ -4558,7 +4719,7 @@ function editMessage(m: ChatMessage): void {
     return
   }
   inputText.value = deriveCopyText(m)
-  composerRef.value?.focus({ preventScroll: true })
+  composerRef.value?.focus({preventScroll: true})
 }
 
 /**
@@ -4575,18 +4736,18 @@ function editMessage(m: ChatMessage): void {
 function isFailedLastAssistant(message: ChatMessage): boolean {
   const last = ai.messages[ai.messages.length - 1]
   return message.role === 'assistant'
-    && last === message
-    // 只对**已收尾**的消息出恢复入口：流式/接管中的消息不是"失败的末条"
-    && message.done === true
-    && message.streaming !== true
-    && message.stopped !== true
-    && message.unconfirmed !== true
-    && ai.lastRoundOutcome !== 'unconfirmed'
-    && (message.errorCard != null
-      || message.code != null
-      || message.interrupted === true
-      || ai.lastRoundOutcome === 'error'
-      || ai.lastRoundOutcome === 'interrupted')
+      && last === message
+      // 只对**已收尾**的消息出恢复入口：流式/接管中的消息不是"失败的末条"
+      && message.done === true
+      && message.streaming !== true
+      && message.stopped !== true
+      && message.unconfirmed !== true
+      && ai.lastRoundOutcome !== 'unconfirmed'
+      && (message.errorCard != null
+          || message.code != null
+          || message.interrupted === true
+          || ai.lastRoundOutcome === 'error'
+          || ai.lastRoundOutcome === 'interrupted')
 }
 
 /**
@@ -4678,11 +4839,11 @@ function readOnlyFormValues(part: ToolPart): Record<string, unknown> | null {
  */
 let sendGeneration = 0
 watch(
-  () => [ai.sessionId, ai.identity?.tenantId, ai.identity?.userId],
-  () => {
-    sendGeneration += 1
-  },
-  { flush: 'sync' }
+    () => [ai.sessionId, ai.identity?.tenantId, ai.identity?.userId],
+    () => {
+      sendGeneration += 1
+    },
+    {flush: 'sync'}
 )
 
 async function send(): Promise<void> {
@@ -4705,12 +4866,12 @@ async function send(): Promise<void> {
   pinBottom()
   const generation = ++sendGeneration
   inputText.value = ''
-  composerRef.value?.focus({ preventScroll: true })
+  composerRef.value?.focus({preventScroll: true})
   const result = await ai.send(text)
   // 已被更晚的发送或外部换会话取代：这一轮不再拥有输入框。410 本地换号只放行
   // 结果明确绑定、且仍是当前身份/会话的回稿；其后再次换会话同样不得回稿。
   const canRestoreRecoveredDraft = result.composerRestoreSessionKey !== undefined
-    && result.composerRestoreSessionKey === `${ai.sessionId}\0${ai.identity === null ? '' : identityFingerprint(ai.identity)}`
+      && result.composerRestoreSessionKey === `${ai.sessionId}\0${ai.identity === null ? '' : identityFingerprint(ai.identity)}`
   if (generation !== sendGeneration && !canRestoreRecoveredDraft) {
     return
   }
@@ -4732,15 +4893,15 @@ async function send(): Promise<void> {
   //   · `not-sent`（`stopping` 等待期间被续收插队）连用户气泡都没有，同样会被吞。
   // 这两类都要求消息已不在 / 没有消息 ⇒ 回落既有回稿路径。真失败（error）`loading` 本就为假，一字不变。
   const takenOverByRecovery = ai.loading
-    && result.outcome === 'interrupted'
-    && result.userMessageId != null
-    && ai.messages.some((message) => message.id === result.userMessageId)
+      && result.outcome === 'interrupted'
+      && result.userMessageId != null
+      && ai.messages.some((message) => message.id === result.userMessageId)
   if (takenOverByRecovery) {
     return
   }
   // 失败 / 断流 / 未发送：原稿回流并聚焦。
   inputText.value = draft
-  composerRef.value?.focus({ preventScroll: true })
+  composerRef.value?.focus({preventScroll: true})
 }
 
 function stop(): void {
@@ -4772,7 +4933,7 @@ function canLegacyCopy(text: string): boolean {
     area.setSelectionRange(0, text.length)
     return document.execCommand('copy')
   } catch (error) {
-      logCaughtError(error, 'components/AiPanel/AiPanel.vue:3591')
+    logCaughtError(error, 'components/AiPanel/AiPanel.vue:3591')
     return false
   } finally {
     document.body.removeChild(area)
@@ -4783,14 +4944,14 @@ function messageCopyText(message: ChatMessage): string {
   const sections = [
     deriveCopyText(message),
     ...message.parts
-      .filter((part): part is ToolPart => part.kind === 'tool' && shouldShowToolPart(part))
-      .map((part) => toolSummary(part))
+        .filter((part): part is ToolPart => part.kind === 'tool' && shouldShowToolPart(part))
+        .map((part) => toolSummary(part))
   ]
   return sections.filter((section) => section.trim() !== '').join('\n\n')
 }
 
 function setCopyFeedback(id: string, ok: boolean, empty = false): void {
-  copyState.value = { id, ok, empty }
+  copyState.value = {id, ok, empty}
   if (copyTimer !== null) {
     clearTimeout(copyTimer)
   }
@@ -4812,7 +4973,7 @@ async function copyText(id: string, text: string): Promise<void> {
       await navigator.clipboard.writeText(text)
       ok = true
     } catch (error) {
-        logCaughtError(error, 'components/AiPanel/AiPanel.vue:3631')
+      logCaughtError(error, 'components/AiPanel/AiPanel.vue:3631')
       ok = canLegacyCopy(text)
     }
   } else {
@@ -4831,9 +4992,9 @@ async function copyMessage(message: ChatMessage): Promise<void> {
  */
 const newChatDialogRef = ref<HTMLDialogElement | null>(null)
 const newChatWaiting = computed(() => ai.suspended
-  || ai.pendingConfirm !== null
-  || ai.activeForm !== null
-  || ai.queuedForms.length > 0)
+    || ai.pendingConfirm !== null
+    || ai.activeForm !== null
+    || ai.queuedForms.length > 0)
 const newChatNeedsConfirmation = computed(() => ai.messages.length > 0 || ai.loading || newChatWaiting.value)
 const newChatNote = computed(() => {
   if (newChatWaiting.value) {
@@ -4908,7 +5069,7 @@ function gateAckText(part: ToolPart): string {
   }
   const key = `ai.hitl.action.${part.name}`
   const action = t(key)
-  return t('ai.hitl.irreversible', { action: action === key ? toolLabel(part.name) : action })
+  return t('ai.hitl.irreversible', {action: action === key ? toolLabel(part.name) : action})
 }
 
 /** 复选框变更即写回 store（用户取消勾选同样要落库 —— 勾选不是单向开关）。 */
@@ -4950,9 +5111,9 @@ function exportFilterPending(part: ToolPart): SseExportFilterPending | null {
   try {
     const value = JSON.parse(part.args) as Partial<SseExportFilterPending>
     if (typeof value.taskId !== 'number' || !Number.isFinite(value.taskId)
-      || typeof value.revision !== 'number' || !Number.isFinite(value.revision)
-      || typeof value.fingerprint !== 'string'
-      || !Array.isArray(value.schema) || !Array.isArray(value.currentValues)) {
+        || typeof value.revision !== 'number' || !Number.isFinite(value.revision)
+        || typeof value.fingerprint !== 'string'
+        || !Array.isArray(value.schema) || !Array.isArray(value.currentValues)) {
       return null
     }
     return value as SseExportFilterPending
@@ -5044,38 +5205,38 @@ function onFormDraft(values: Record<string, unknown>): void {
 // 以及把"内容增量"作为尺寸变化的证据交给统一调度。状态位（tailStatus / pendingCall.status）留在
 // 指纹里只为"再测一次"，量出来尺寸没变就不滚。
 watch(
-  () => {
-    const last = ai.messages[ai.messages.length - 1]
-    const tail = last ? last.parts[last.parts.length - 1] : undefined
-    const tailText = tail && (tail.kind === 'text' || tail.kind === 'reasoning') ? tail.text.length : 0
-    const tailStatus = tail && tail.kind === 'tool' ? tail.status : ''
-    return `${ai.messages.length}|${last ? last.parts.length : 0}|${tail ? tail.kind : ''}|${tailText}|${tailStatus}|${last && last.pendingCall ? last.pendingCall.status : ''}`
-  },
-  async () => {
-    // 内容增量证据：消息数 / 末消息段数 / 末段 kind / 末段正文变长 —— 文本变长必然改尺寸，
-    // 只是测量要等 DOM 补丁落地。状态位（tool status / pendingCall.status）不产生这条证据。
-    const shape = readStickShape()
-    if (shape.count !== stickShape.count
-      || shape.parts !== stickShape.parts
-      || shape.kind !== stickShape.kind
-      || shape.text > stickShape.text) {
-      contentChanged = true
+    () => {
+      const last = ai.messages[ai.messages.length - 1]
+      const tail = last ? last.parts[last.parts.length - 1] : undefined
+      const tailText = tail && (tail.kind === 'text' || tail.kind === 'reasoning') ? tail.text.length : 0
+      const tailStatus = tail && tail.kind === 'tool' ? tail.status : ''
+      return `${ai.messages.length}|${last ? last.parts.length : 0}|${tail ? tail.kind : ''}|${tailText}|${tailStatus}|${last && last.pendingCall ? last.pendingCall.status : ''}`
+    },
+    async () => {
+      // 内容增量证据：消息数 / 末消息段数 / 末段 kind / 末段正文变长 —— 文本变长必然改尺寸，
+      // 只是测量要等 DOM 补丁落地。状态位（tool status / pendingCall.status）不产生这条证据。
+      const shape = readStickShape()
+      if (shape.count !== stickShape.count
+          || shape.parts !== stickShape.parts
+          || shape.kind !== stickShape.kind
+          || shape.text > stickShape.text) {
+        contentChanged = true
+      }
+      stickShape = shape
+      // R-165 S4：用户消息长度也会随历史回读变化 —— 只把**末条用户消息**标脏，
+      // 不再逐 token 扫全部用户正文；助手流式 token 不产生任何 measure。
+      const last = ai.messages[ai.messages.length - 1]
+      if (last?.role === 'user') {
+        markUserMsgDirty(last.id)
+      }
+      // 批 D · D2①：watch 回调跑在**组件更新之前**（flush:'pre'），此时读到的 scrollHeight 还是
+      // 旧内容的高度。统一调度在 DOM 补丁之后再测量、再钉底（跟随态下才钉，尊重用户上滑）。
+      await nextTick()
+      if (dirtyUserMsgIds.size > 0) {
+        measureUserMsgOverflow()
+      }
+      scheduleStickToBottom()
     }
-    stickShape = shape
-    // R-165 S4：用户消息长度也会随历史回读变化 —— 只把**末条用户消息**标脏，
-    // 不再逐 token 扫全部用户正文；助手流式 token 不产生任何 measure。
-    const last = ai.messages[ai.messages.length - 1]
-    if (last?.role === 'user') {
-      markUserMsgDirty(last.id)
-    }
-    // 批 D · D2①：watch 回调跑在**组件更新之前**（flush:'pre'），此时读到的 scrollHeight 还是
-    // 旧内容的高度。统一调度在 DOM 补丁之后再测量、再钉底（跟随态下才钉，尊重用户上滑）。
-    await nextTick()
-    if (dirtyUserMsgIds.size > 0) {
-      measureUserMsgOverflow()
-    }
-    scheduleStickToBottom()
-  }
 )
 
 /**
@@ -5214,7 +5375,7 @@ function restoreMessageView(): void {
   followBottom.value = false
   if (snapshot) {
     const anchor = Array.from(wrap.querySelectorAll<HTMLElement>('[data-msg-id]'))
-      .find((row) => row.dataset.msgId === snapshot.anchorId)
+        .find((row) => row.dataset.msgId === snapshot.anchorId)
     if (anchor) {
       const currentOffset = anchor.getBoundingClientRect().top - wrap.getBoundingClientRect().top
       wrap.scrollTop += currentOffset - snapshot.anchorOffset
@@ -5230,7 +5391,7 @@ function detachMessageViewObservers(): void {
   msgResizeObserver = null
   lastMessageContentWidth = null
   if (msgScrollBound !== null) {
-    msgScrollBound.removeEventListener('scroll', onTableScrollCapture, { capture: true })
+    msgScrollBound.removeEventListener('scroll', onTableScrollCapture, {capture: true})
     msgScrollBound = null
   }
   mermaidObserver?.disconnect()
@@ -5255,7 +5416,7 @@ function attachMessageViewObservers(): void {
     msgResizeObserver = new ResizeObserver(onContentResized)
     msgResizeObserver.observe(msgContentRef.value ?? wrap)
   }
-  wrap.addEventListener('scroll', onTableScrollCapture, { capture: true, passive: true })
+  wrap.addEventListener('scroll', onTableScrollCapture, {capture: true, passive: true})
   msgScrollBound = wrap
 }
 
@@ -5265,12 +5426,12 @@ function attachMessageViewObservers(): void {
  * 只删"当前不存在"的 id，流式增量（消息仍在）不触发任何清理。
  */
 watch(
-  () => ai.messages.map((message) => message.id).join('\u0000'),
-  () => {
-    pruneUserMessageState()
-    // 消息树在本帧 patch 之后才摘节点：等 DOM 落地再判"是否还在当前容器里"。
-    void nextTick(() => pruneDetachedMermaidPending())
-  }
+    () => ai.messages.map((message) => message.id).join('\u0000'),
+    () => {
+      pruneUserMessageState()
+      // 消息树在本帧 patch 之后才摘节点：等 DOM 落地再判"是否还在当前容器里"。
+      void nextTick(() => pruneDetachedMermaidPending())
+    }
 )
 
 watch(() => ai.expanded, async (expanded) => {
@@ -5314,8 +5475,8 @@ function scheduleUserMsgWidthMeasure(): void {
 
 function onContentResized(entries: ResizeObserverEntry[] = []): void {
   const width = head(entries)?.contentRect.width
-    ?? (msgContentRef.value ?? msgWrapRef.value)?.getBoundingClientRect().width
-    ?? 0
+      ?? (msgContentRef.value ?? msgWrapRef.value)?.getBoundingClientRect().width
+      ?? 0
   if (lastMessageContentWidth !== null && width !== lastMessageContentWidth) {
     refitMermaidInline()
     for (const id of userBodyEls.keys()) {
@@ -5431,7 +5592,7 @@ defineExpose({
       return markdownHtmlCalls
     },
     get toolDeriveMisses() {
-      return { ...toolDeriveMisses }
+      return {...toolDeriveMisses}
     },
     get measurePasses() {
       return measurePasses.map((ids) => [...ids])

@@ -30,7 +30,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
       pageId: 'export',
       page: 'export',
       taskType: 'EXPORT',
-      step: 'QUERY_COND',
+      step: 'EXPORT',
       taskId: 42,
       selectedDefs: []
     })
@@ -42,7 +42,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     expect(body.runId).toBe('r-1')
     const context = body.context as Record<string, unknown>
     expect(context).toBeTruthy()
-    expect(context.step).toBe('QUERY_COND')
+    expect(context.step).toBe('EXPORT')
     expect(context.taskId).toBe(42)
     expect((context.extra as Record<string, unknown>).selectedDefs).toEqual([])
     expect((context.extra as Record<string, unknown>).selectionSynced).toBe(true)

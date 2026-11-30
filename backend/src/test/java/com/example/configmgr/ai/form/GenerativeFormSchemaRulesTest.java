@@ -23,7 +23,7 @@ class GenerativeFormSchemaRulesTest {
 
 	/** 正例：白名单六型各一个字段，可选属性也各用一遍。 */
 	private static final String VALID_FORM = """
-			{"scenario":"FILTER","title":"导出筛选条件","fields":[
+			{"scenario":"CLARIFY","title":"导出筛选条件","fields":[
 			  {"key":"keyword","label":"关键字","type":"text","required":true,"placeholder":"如 CNY","defaultValue":"CNY"},
 			  {"key":"minAmount","label":"最小金额","type":"number","placeholder":"0","defaultValue":10},
 			  {"key":"onlyEnabled","label":"只看启用","type":"boolean","defaultValue":true},
@@ -67,14 +67,14 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsFieldsThatAskForFreeHtmlOrScript() throws Exception {
 		String html = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"content","label":"内容","type":"html","value":"<img src=x onerror=alert(1)>"}
 				]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(html))))
 				.contains("不在白名单类型内").contains("html");
 
 		String scriptType = """
-				{"scenario":"FILTER","fields":[{"key":"c","label":"内容","type":"script"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"c","label":"内容","type":"script"}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(scriptType)))).contains("不在白名单类型内");
 	}
 
@@ -98,7 +98,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsUnknownFormLevelAttribute() throws Exception {
 		String form = """
-				{"scenario":"FILTER","layout":"two-column","fields":[
+				{"scenario":"CLARIFY","layout":"two-column","fields":[
 				  {"key":"k","label":"K","type":"text"}],"style":"color:red"}""";
 		List<String> reasons = GenerativeFormRules.schemaReasons(form(form));
 		assertThat(joined(reasons)).contains("form 不允许的属性").contains("layout").contains("style");
@@ -107,7 +107,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsOptionObjectsWithExtraAttributes() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[{"key":"k","label":"K","type":"enum",
+				{"scenario":"CLARIFY","fields":[{"key":"k","label":"K","type":"enum",
 				  "options":[{"value":"A","label":"甲","icon":"star"}]}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(form)))).contains("选项属性白名单").contains("icon");
 	}
@@ -117,7 +117,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsProtoFieldKey() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[{"key":"__proto__","label":"K","type":"text"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"__proto__","label":"K","type":"text"}]}""";
 		List<String> reasons = GenerativeFormRules.schemaReasons(form(form));
 		assertThat(joined(reasons)).contains("\"__proto__\" 是原型污染键")
 				.contains("__proto__/constructor/prototype");
@@ -128,7 +128,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsConstructorFieldKey() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[{"key":"constructor","label":"K","type":"text"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"constructor","label":"K","type":"text"}]}""";
 		List<String> reasons = GenerativeFormRules.schemaReasons(form(form));
 		assertThat(joined(reasons)).contains("\"constructor\" 是原型污染键")
 				.contains("__proto__/constructor/prototype");
@@ -138,7 +138,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsPrototypeFieldKey() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[{"key":"prototype","label":"K","type":"text"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"prototype","label":"K","type":"text"}]}""";
 		List<String> reasons = GenerativeFormRules.schemaReasons(form(form));
 		assertThat(joined(reasons)).contains("\"prototype\" 是原型污染键")
 				.contains("__proto__/constructor/prototype");
@@ -153,7 +153,7 @@ class GenerativeFormSchemaRulesTest {
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(missing)))).contains("scenario 必填");
 		String other = """
 				{"scenario":"WIZARD","fields":[{"key":"k","label":"K","type":"text"}]}""";
-		assertThat(joined(GenerativeFormRules.schemaReasons(form(other)))).contains("CLARIFY").contains("FILTER");
+		assertThat(joined(GenerativeFormRules.schemaReasons(form(other)))).contains("CLARIFY").contains("CLARIFY");
 	}
 
 	@Test
@@ -195,7 +195,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsIllegalFieldKeyCharsetAndDuplicates() throws Exception {
 		String bad = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"1st","label":"A","type":"text"},
 				  {"key":"dup","label":"B","type":"text"},
 				  {"key":"dup","label":"C","type":"text"}]}""";
@@ -206,11 +206,11 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsOptionTypesWithoutOptions() throws Exception {
 		String enumNoOptions = """
-				{"scenario":"FILTER","fields":[{"key":"k","label":"K","type":"enum"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"k","label":"K","type":"enum"}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(enumNoOptions)))).contains("options 必填");
 
 		String multiEmpty = """
-				{"scenario":"FILTER","fields":[{"key":"k","label":"K","type":"multi_select","options":[]}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"k","label":"K","type":"multi_select","options":[]}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(multiEmpty)))).contains("至少 1 个选项");
 	}
 
@@ -218,7 +218,7 @@ class GenerativeFormSchemaRulesTest {
 	void requiredOptionFieldWithNoResolvableOptionsIsRejectedAtSchemaTime() throws Exception {
 		// 级联映射没有任何分支 + required = 死路：用户永远填不了这张表单，必须在 schema 期拒绝并让模型重出
 		String deadEnd = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"kind","label":"类别","type":"enum","options":[{"value":"GLOBAL"}]},
 				  {"key":"def","label":"配置项","type":"enum","required":true,
 				   "optionsFrom":{"dependsOn":"kind","map":{}}}]}""";
@@ -229,7 +229,7 @@ class GenerativeFormSchemaRulesTest {
 
 		// 非必填可以留空：空分支只是"暂时没有可选项"，不是死路
 		String optional = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"kind","label":"类别","type":"enum","options":[{"value":"GLOBAL"}]},
 				  {"key":"def","label":"配置项","type":"enum",
 				   "optionsFrom":{"dependsOn":"kind","map":{}}}]}""";
@@ -238,7 +238,7 @@ class GenerativeFormSchemaRulesTest {
 		// 数据源级联的选项由后端数据决定，规则层不枚举 ⇒ 不按"空选项"拒绝（不越界）；
 		// definitions = 配置定义枚举源（父值 = 层级），是闭集内新增的合法来源
 		String sourced = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"level","label":"层级","type":"enum",
 				   "options":[{"value":"GLOBAL"},{"value":"REGION"},{"value":"PROJECT"}]},
 				  {"key":"def","label":"配置项","type":"enum","required":true,
@@ -249,7 +249,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsOptionsOnNonOptionType() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[{"key":"k","label":"K","type":"text",
+				{"scenario":"CLARIFY","fields":[{"key":"k","label":"K","type":"text",
 				  "options":[{"value":"A"}]}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(form)))).contains("仅 enum/multi_select 可带");
 	}
@@ -257,11 +257,11 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsBareStringOptionsAndDuplicateOptionValues() throws Exception {
 		String bare = """
-				{"scenario":"FILTER","fields":[{"key":"k","label":"K","type":"enum","options":["XN","HD"]}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"k","label":"K","type":"enum","options":["XN","HD"]}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(bare)))).contains("不接受裸字符串");
 
 		String dup = """
-				{"scenario":"FILTER","fields":[{"key":"k","label":"K","type":"enum",
+				{"scenario":"CLARIFY","fields":[{"key":"k","label":"K","type":"enum",
 				  "options":[{"value":"XN"},{"value":"XN"}]}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(dup)))).contains("与前一个选项重复");
 	}
@@ -276,7 +276,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void rejectsDefaultValuesThatDoNotMatchType() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"n","label":"N","type":"number","defaultValue":"10"},
 				  {"key":"d","label":"D","type":"date","defaultValue":"2026-02-30"},
 				  {"key":"b","label":"B","type":"boolean","defaultValue":"true"},
@@ -313,12 +313,12 @@ class GenerativeFormSchemaRulesTest {
 		// 负数上界不是"更严的约束"，而是无法满足的约束：值校验阶段 text.length() > -1 恒真，
 		// 用户填什么都过不了闸，挂起只能等到放弃。schema 阶段就拒，模型改一次即可用。
 		String negative = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"keyword","label":"关键字","type":"text","maxLength":-1}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(negative)))).contains("maxLength 不得为负");
 		// 0 是合法边界（只接受空串），不得被"负数"判据误伤
 		String zero = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"keyword","label":"关键字","type":"text","maxLength":0}]}""";
 		assertThat(GenerativeFormRules.schemaReasons(form(zero))).isEmpty();
 	}
@@ -327,13 +327,13 @@ class GenerativeFormSchemaRulesTest {
 	void rejectsNegativeMaxItemsAtSchemaStage() throws Exception {
 		// 同 maxLength：负数上界在值校验阶段是"任何选集都超限"，schema 阶段就拒。
 		String negative = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"defs","label":"配置项","type":"multi_select","maxItems":-1,
 				   "options":[{"value":"CURRENCY"}]}]}""";
 		assertThat(joined(GenerativeFormRules.schemaReasons(form(negative)))).contains("maxItems 不得为负");
 		// 0 是合法边界（只接受空选），不得被"负数"判据误伤
 		String zero = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"defs","label":"配置项","type":"multi_select","maxItems":0,
 				   "options":[{"value":"CURRENCY"}]}]}""";
 		assertThat(GenerativeFormRules.schemaReasons(form(zero))).isEmpty();
@@ -342,7 +342,7 @@ class GenerativeFormSchemaRulesTest {
 	@Test
 	void reportsEveryProblemInOnePass() throws Exception {
 		String messy = """
-				{"scenario":"FILTER","title":123,"fields":[
+				{"scenario":"CLARIFY","title":123,"fields":[
 				  {"key":"k","label":"K","type":"html"},
 				  {"key":"k","label":"","type":"text","onClick":"x"}]}""";
 		List<String> reasons = GenerativeFormRules.schemaReasons(form(messy));

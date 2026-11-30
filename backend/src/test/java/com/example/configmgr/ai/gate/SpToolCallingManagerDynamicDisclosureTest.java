@@ -185,10 +185,10 @@ class SpToolCallingManagerDynamicDisclosureTest {
         verify(this.store, atLeastOnce()).save(any(RunSnapshot.class));
 
         // 下一跳：同一份冻结 options，按新上下文重算披露面 —— 选择/推进可见，
-        // 但当前是 SELECT_DEFS：条件工具（前端只允许 QUERY_COND 用）与 start_export 仍不出现
+        // 但当前是 SELECT_DEFS：start_export 仍不出现
         List<String> nextHop = definitionNames(this.manager.resolveToolDefinitions(boundary));
         assertThat(nextHop).contains("navigate_to", "select_definitions", "confirm_step", "check_job_status");
-        assertThat(nextHop).doesNotContain("set_conditions", "start_export");
+        assertThat(nextHop).doesNotContain("start_export");
 
         // 下一批（新一批）选择配置：判据换成刷新后的上下文 ⇒ 放行
         ToolExecutionResult selectBatch = run(boundary,
@@ -305,41 +305,27 @@ class SpToolCallingManagerDynamicDisclosureTest {
         frontendSucceeds();
         ToolCallingChatOptions boundary = optionsFor(wizard);
         List<String> atSelectDefs = definitionNames(this.manager.resolveToolDefinitions(boundary));
-        // SELECT_DEFS：选配置与推进可见；set_conditions 不在披露面（前端 allowSteps 只允许 QUERY_COND，
-        // 披露了模型就会在错步调用 —— 2026-10-28 步骤披露收口）
         assertThat(atSelectDefs).contains("select_definitions", "confirm_step")
-            .doesNotContain("set_conditions", "start_export");
+            .doesNotContain("start_export");
 
-        // ① 推进到 QUERY_COND：步骤只认 TaskService（前端已把步骤落库），不从入参猜
-        this.taskState.set(task(7L, Task.TaskType.EXPORT, "QUERY_COND", Task.TaskStatus.ACTIVE));
-        ToolExecutionResult queryCond = run(boundary, call("c1", "confirm_step", "{}"));
-
-        assertThat(envelopeOf(queryCond, "c1").outcome()).isEqualTo(ToolOutcome.OK.wire());
-        AiContext afterQueryCond = persistedContext();
-        assertThat(afterQueryCond.getStep()).isEqualTo("QUERY_COND");
-        // 条目 args 里没有 taskId ⇒ 沿用当前上下文的那个任务
-        assertThat(afterQueryCond.getTaskId()).isEqualTo(7L);
-        assertThat(afterQueryCond.getTaskType()).isEqualTo("EXPORT");
-        // 条件工具已披露（QUERY_COND 正向披露），但还没到 EXPORT ⇒ start_export 仍不出现
-        List<String> atQueryCond = definitionNames(this.manager.resolveToolDefinitions(boundary));
-        assertThat(atQueryCond).contains("set_conditions", "confirm_step");
-        assertThat(atQueryCond).doesNotContain("start_export");
-
-        // ② 模型自报 step=EXPORT，但权威步骤仍是 QUERY_COND ⇒ 不得据此猜成 EXPORT
-        ToolExecutionResult guessed = run(boundary, call("c2", "confirm_step", "{\"step\":\"EXPORT\"}"));
-        assertThat(envelopeOf(guessed, "c2").outcome()).isEqualTo(ToolOutcome.OK.wire());
-        assertThat(persistedContext().getStep()).isEqualTo("QUERY_COND");
-        assertThat(definitionNames(this.manager.resolveToolDefinitions(boundary))).doesNotContain("start_export");
-
-        // ③ 真正推进到 EXPORT ⇒ 下一批才披露 start_export
+        // ① 推进到 EXPORT：步骤只认 TaskService（前端已把步骤落库），不从入参猜
         this.taskState.set(task(7L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
-        ToolExecutionResult export = run(boundary, call("c3", "confirm_step", "{}"));
+        ToolExecutionResult export = run(boundary, call("c1", "confirm_step", "{}"));
 
-        assertThat(envelopeOf(export, "c3").outcome()).isEqualTo(ToolOutcome.OK.wire());
+        assertThat(envelopeOf(export, "c1").outcome()).isEqualTo(ToolOutcome.OK.wire());
+        AiContext afterExport = persistedContext();
+        assertThat(afterExport.getStep()).isEqualTo("EXPORT");
+        assertThat(afterExport.getTaskId()).isEqualTo(7L);
+        assertThat(afterExport.getTaskType()).isEqualTo("EXPORT");
+        assertThat(definitionNames(this.manager.resolveToolDefinitions(boundary))).contains("start_export");
+
+        // ② 模型自报退回 SELECT_DEFS，但权威步骤仍是 EXPORT ⇒ 不得据此猜测或撤回启动披露
+        ToolExecutionResult guessed = run(boundary, call("c2", "confirm_step", "{\"step\":\"SELECT_DEFS\"}"));
+        assertThat(envelopeOf(guessed, "c2").outcome()).isEqualTo(ToolOutcome.OK.wire());
         assertThat(persistedContext().getStep()).isEqualTo("EXPORT");
         assertThat(definitionNames(this.manager.resolveToolDefinitions(boundary))).contains("start_export");
 
-        // ④ 动态披露不等于授权：start_export 仍是 DANGER+BACKEND，执行前照样弹确认门（HITL 不变）
+        // ③ 动态披露不等于授权：start_export 仍是 DANGER+BACKEND，执行前照样弹确认门（HITL 不变）
         assertThat(this.toolRegistry.riskOf("start_export")).isEqualTo(ToolMeta.RiskLevel.DANGER);
         assertThat(this.toolRegistry.channelOf("start_export")).isEqualTo(ToolMeta.Channel.BACKEND);
         confirmRejects();
@@ -375,15 +361,6 @@ class SpToolCallingManagerDynamicDisclosureTest {
         @ToolChannel(ToolMeta.Channel.FRONTEND)
         public String selectDefinitions(@ToolParam(description = "配置定义编码列表") String[] codes,
                 @ToolParam(description = "选择模式", required = false) String mode) {
-            return "前端哨兵桩（永不执行）";
-        }
-
-        @Tool(name = "set_conditions", description = "设置查询条件")
-        @ToolScope({ "task:EXPORT/QUERY_COND" })
-        @ToolRisk(ToolMeta.RiskLevel.WRITE)
-        @ToolCategory(ToolMeta.Category.U)
-        @ToolChannel(ToolMeta.Channel.FRONTEND)
-        public String setConditions(@ToolParam(description = "批量项") java.util.List<com.example.configmgr.ai.tools.AiTools.ConditionItem> items) {
             return "前端哨兵桩（永不执行）";
         }
 

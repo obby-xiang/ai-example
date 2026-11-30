@@ -45,7 +45,6 @@ class JobControllerTest {
         TaskItem selected = new TaskItem();
         selected.setTaskId(7L);
         selected.setDefCode("TAX_RATE");
-        selected.setConditionJson("old conditions must not be read");
         ExportFilterDefinition field = new ExportFilterDefinition(
                 "taxType", "税种类型", ExportFilterControl.MULTI_SELECT, "static:TAX_RATE.taxType", false);
         when(taskItems.findByTaskIdOrderBySortOrder(7L)).thenReturn(List.of(selected));

@@ -137,7 +137,7 @@ function task(id = 7) {
     type: 'IMPORT',
     status: 'ACTIVE',
     currentStep: 'UPLOAD',
-    items: [{ id: 1, defCode: 'CURRENCY', conditionJson: null }],
+    items: [{ id: 1, defCode: 'CURRENCY' }],
     settingsJson: null
   }
 }

@@ -30,7 +30,7 @@ class GenerativeFormRobustnessTest {
 
 	/** 静态映射级联：province 的可取值只在 country 选过之后才存在。 */
 	private static final String CASCADE = """
-			{"scenario":"FILTER","fields":[
+			{"scenario":"CLARIFY","fields":[
 			  {"key":"country","label":"国家","type":"enum","options":[{"value":"CN"},{"value":"US"}]},
 			  {"key":"province","label":"省份","type":"enum",
 			   "optionsFrom":{"dependsOn":"country","map":{
@@ -75,7 +75,7 @@ class GenerativeFormRobustnessTest {
 	@Test
 	void multiSelectCascadeValueWithoutParentIsRejected() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"country","label":"国家","type":"enum","options":[{"value":"CN"}]},
 				  {"key":"defs","label":"配置项","type":"multi_select",
 				   "optionsFrom":{"dependsOn":"country","map":{"CN":[{"value":"CURRENCY"}]}}}]}""";
@@ -90,7 +90,7 @@ class GenerativeFormRobustnessTest {
 	void sourceIdCascadeStaysUncheckedBecauseRulesCannotEnumerateIt() throws Exception {
 		// sourceId 的选项在后端数据源里，规则层无法枚举 ⇒ 不做成员校验（既有边界不扩大）
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"kind","label":"类别","type":"text"},
 				  {"key":"def","label":"配置项","type":"enum",
 				   "optionsFrom":{"dependsOn":"kind","sourceId":"definition_fields"}}]}""";
@@ -105,7 +105,7 @@ class GenerativeFormRobustnessTest {
 	@Test
 	void nonFiniteStepIsAFieldErrorAtSchemaTime() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"age","label":"年龄","type":"number","step":1e999}]}""";
 
 		List<FormIssue> issues = GenerativeFormRules.schemaIssues(schema(form));
@@ -117,7 +117,7 @@ class GenerativeFormRobustnessTest {
 	@Test
 	void nonFiniteMinAndMaxAreFieldErrorsAtSchemaTime() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"age","label":"年龄","type":"number","min":-1e999,"max":1e999}]}""";
 
 		List<FormIssue> issues = GenerativeFormRules.schemaIssues(schema(form));
@@ -131,7 +131,7 @@ class GenerativeFormRobustnessTest {
 	@Test
 	void pendingFormWithNonFiniteStepYieldsFieldErrorInsteadOfThrowing() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"age","label":"年龄","type":"number","step":1e999}]}""";
 
 		assertThatCode(() -> {
@@ -144,7 +144,7 @@ class GenerativeFormRobustnessTest {
 	@Test
 	void nonFiniteSubmittedNumberIsAValueErrorNotAnException() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"age","label":"年龄","type":"number","min":0,"step":1}]}""";
 
 		assertThatCode(() -> {
@@ -156,7 +156,7 @@ class GenerativeFormRobustnessTest {
 	@Test
 	void finiteStepStillValidatesAsBefore() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"age","label":"年龄","type":"number","min":0,"step":5}]}""";
 
 		assertThat(GenerativeFormRules.schemaIssues(schema(form))).isEmpty();

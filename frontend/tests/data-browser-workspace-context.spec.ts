@@ -1,7 +1,7 @@
 /**
  * 批次5A · 数据浏览页的页面上下文声明。
  *
- * 现场（审查 §5-4）：数据页只声明 `taskType/step`，不清 `taskId / taskStatus / queryConditions /
+ * 现场（审查 §5-4）：数据页只声明 `taskType/step`，不清 `taskId / taskStatus /
  * importMode` ⇒ 从导出/导入向导点进数据页后，下一轮上下文仍带着**别的任务**的终态与绑定。
  * 后果不是观感问题：`taskStatus=CANCELLED` 会让契约层只读守卫把数据页相关的写事件当
  * 「任务已结束」误拒。
@@ -100,11 +100,10 @@ describe('批次5A 数据页：进页即复位任务态，保留本页声明', (
       pageId: 'export',
       page: 'export',
       taskType: 'EXPORT',
-      step: 'QUERY_COND',
+      step: 'EXPORT',
       taskId: 7,
       taskStatus: 'CANCELLED',
       selectedDefs: ['CURRENCY'],
-      queryConditions: { CURRENCY: { fields: {} } },
       importMode: 'MERGE'
     })
 
@@ -125,7 +124,6 @@ describe('批次5A 数据页：进页即复位任务态，保留本页声明', (
     expect(workspace.taskId).toBeNull()
     expect(workspace.taskStatus).toBeNull()
     expect(workspace.importMode).toBeNull()
-    expect(workspace.queryConditions).toEqual({})
     // 本页声明保留：正在浏览的定义（不是被顺手清空）
     expect(workspace.selectedDefs).toEqual(['DEMO'])
     // 批次4 不回退：顶层仍上报 taskStatus（值 null）

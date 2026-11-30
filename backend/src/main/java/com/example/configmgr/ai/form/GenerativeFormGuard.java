@@ -1,14 +1,11 @@
 package com.example.configmgr.ai.form;
 
-import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.slot.TaskSlots;
-import com.example.configmgr.ai.slot.TaskSlots.ConditionSlot;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.file.FileStorageService;
-import com.example.configmgr.task.service.TaskSteps;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -48,11 +45,10 @@ import java.util.Set;
  * <h2>槽位放行（2026-10-28，任务槽位批）</h2>
  * 下发前在<b>原 schema 校验之后</b>再看 {@code purpose} 与 {@code AiContext.extra[taskSlots]}：
  * 槽位已确定的收集表单没有真实缺口 ⇒ 拒绝下发（{@code FORM_SLOTS_ALREADY_KNOWN}，零副作用），
- * 把模型引回 {@code select_definitions} / {@code set_conditions}。缺槽位、歧义与真实
- * {@code GENERAL_CLARIFY} 放行 —— 但未绑定任务的创建入口不先收集配置项/条件。
- * <p><b>缺省 purpose 固定为 GENERAL_CLARIFY</b>；选择和条件表单必须显式声明，标题、label、
+ * 把模型引回 {@code select_definitions}。缺槽位、歧义与真实 {@code GENERAL_CLARIFY} 放行，
+ * 但未绑定任务的创建入口不先收集配置项。导出筛选值只在启动确认卡核对。
+ * <p><b>缺省 purpose 固定为 GENERAL_CLARIFY</b>；选择和类型表单必须显式声明，标题、label、
  * scenario 与 definitions 数据源都不参与缺省推断。
- * 创建入口例外只认 purpose、defCodes/conditions 字段键与 definitions 数据源。
  * 上下文由
  * {@link FrontendToolGuard#inspectArguments(String, String, AiContext)} 传入；没有上下文时
  * （既有单测/兼容调用）槽位与步骤规则整体跳过。
@@ -61,8 +57,6 @@ import java.util.Set;
  * <ul>
  * <li><b>任务类型</b>（{@code purpose=TASK_TYPE}）：槽位里已有任务类型 ⇒ 零副作用拒绝并指回
  * {@code create_task(type=…)}；类型未知 ⇒ 放行（此时表单是唯一合法的收集方式，不能退回文字反问）。</li>
- * <li><b>筛选条件</b>（{@code purpose=SET_CONDITIONS}）：模型调用一律零副作用拒绝；
- * 只能由宿主在 QUERY_COND 且条件未决定时统一发放一次，避免模型与宿主双通道重复收集。</li>
  * </ul>
  */
 @Slf4j
@@ -111,7 +105,9 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 		return GenerativeFormRules.TOOL_NAME.equals(toolName);
 	}
 
-	/** 下发前的 schema 白名单校验：不合法 ⇒ 调用方不挂起、前端看不到这张表单。 */
+    /**
+     * 下发前的 schema 白名单校验：不合法 ⇒ 调用方不挂起、前端看不到这张表单。
+     */
 	@Override
 	public Verdict inspectArguments(String argumentsJson) {
 		return inspectArguments(GenerativeFormRules.TOOL_NAME, argumentsJson, null);
@@ -147,77 +143,39 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 		JsonNode form = arguments.get("form");
 		return inspectSlots(FormPurposes.resolve(form), form,
 				TaskSlots.fromExtra(context == null ? null : context.getExtra()),
-				context == null ? null : context.getStep(),
-				context == null ? null : context.getExtra(),
-				context == null ? null : context.getTaskId(),
-				context == null ? null : context.getPage());
+                context == null ? null : context.getTaskId(), context == null ? null : context.getPage());
 	}
 
 	/**
-	 * 槽位放行：purpose 与已解析槽位（以及当前步骤）的组合决定"这张表还有没有真实缺口"。
-	 *
-	 * <p>拒绝是<b>零副作用</b>的（调用方不挂起、不下发、不认领、不记台账），模型收到可读码与
-	 * 下一步指引后可按规则 29 做一次不同的纠正；创建入口的配置收集例外见 {@link #preCreateVerdict}。
-	 * 槽位 {@code unavailable=true} 时选择与条件收集同样失败关闭：读取不可用不是新缺口。
-	 *
-	 * <p>本批（2026-10-29 闭环批）新增两条：
-	 * <ul>
-	 * <li>{@code TASK_TYPE} 且任务类型已确定 ⇒ 拒绝并指回 {@code create_task}（类型不是缺口）；</li>
-	 * <li><b>{@code SET_CONDITIONS}</b>：<b>只有 {@code QUERY_COND} 允许</b>条件表单 ——
-	 * {@code SELECT_DEFS} 等前置步拒绝并指引先 {@code confirm_step} 推进；其它步骤（含 {@code EXPORT} 及之后）
-	 * 拒绝并指引按既有步骤链继续；步骤未知时按槽位规则兼容放行（未知 ≠ 关闭）。</li>
-	 * </ul>
+     * 已知任务类型或配置项不重复收集；读取不可用时不把未知伪装成缺口。
 	 */
-	private Verdict inspectSlots(String purpose, JsonNode form, TaskSlots slots, String step, Map<String, Object> extra,
-			Long taskId, String page) {
+    private Verdict inspectSlots(String purpose, JsonNode form, TaskSlots slots, Long taskId, String page) {
 		Verdict preCreate = preCreateVerdict(purpose, form, taskId, page);
 		if (preCreate != null) {
 			return preCreate;
 		}
-		if (slots.isUnavailable() && Set.of(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS,
-				GenerativeFormRules.PURPOSE_SET_CONDITIONS).contains(purpose)) {
-			log.warn("generative_form collection rejected because task slots are unavailable (not parked, not sent) purpose={}", purpose);
+        if (slots.isUnavailable() && GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS.equals(purpose)) {
 			return new Verdict(false, ErrorCodes.AI_CONTEXT_UNAVAILABLE,
-					"任务信息暂不可用，选择或条件收集未下发（零副作用）",
-					List.of("任务信息暂不可用，配置项与筛选条件均为未知，不是缺失", "请稍后重试，不要据此生成新的选择或条件收集动作"),
-					List.of(), null);
-		}
-		if (GenerativeFormRules.PURPOSE_SET_CONDITIONS.equals(purpose)) {
-			return new Verdict(false, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN,
-					"条件表单由宿主统一发放，本次模型表单未下发（零副作用）",
-					List.of("模型只负责传递结构化条件，不得自行下发 SET_CONDITIONS 表单",
-							"已知条件直接调用 set_conditions；条件未决定时由宿主在 QUERY_COND 统一收集一次"),
-					List.of(), null);
+                    "任务信息暂不可用，配置项选择未下发（零副作用）",
+                    List.of("任务信息暂不可用，配置项是未知而不是缺失", "请稍后重试，不要据此生成新的选择动作"), List.of(), null);
 		}
 		if (GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS.equals(purpose) && slots.hasDefCodes()) {
 			String known = String.join(", ", slots.defCodes());
 			List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.FORM_SLOT_ALREADY_KNOWN,
 					"已确定配置项：" + known + "（来源：任务/工作区或用户明确值）"));
-			List<String> reasons = List.of(
-					"已确定配置项：" + known + "（系统解析，不是猜测）",
+            List<String> reasons = List.of("已确定配置项：" + known + "（系统解析，不是猜测）",
 					"下一步：直接调用 select_definitions（codes=[" + quoted(known) + "]），不要再用表单重复收集");
-			log.warn("generative_form selection form rejected by slot gate (slot already decided; not parked, not sent) known={}", known);
 			return new Verdict(false, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN,
 					"配置项已确定，选择表单未下发（工具未执行、未向前端下发表单）", reasons, issues, null);
-		}
-		Verdict conditionFacts = conditionFactsVerdict(purpose, slots, extra, taskId);
-		if (conditionFacts != null) {
-			return conditionFacts;
 		}
 		if (GenerativeFormRules.PURPOSE_TASK_TYPE.equals(purpose) && slots.taskType() != null) {
 			String known = slots.taskType();
 			List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.FORM_SLOT_ALREADY_KNOWN,
 					"已确定任务类型：" + known + "（来源：任务/工作区或用户明确值）"));
-			List<String> reasons = List.of(
-					"已确定任务类型：" + known + "（系统解析，不是猜测）",
+            List<String> reasons = List.of("已确定任务类型：" + known + "（系统解析，不是猜测）",
 					"下一步：直接调用 create_task（type=" + known + "，title 可选），不要再用表单重复收集类型");
-			log.warn("generative_form task type form rejected by slot gate (task type already decided; not parked, not sent) known={}", known);
 			return new Verdict(false, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN,
 					"任务类型已确定，类型表单未下发（工具未执行、未向前端下发表单）", reasons, issues, null);
-		}
-		Verdict conditionStep = conditionStepVerdict(purpose, step);
-		if (conditionStep != null) {
-			return conditionStep;
 		}
 		return Verdict.accept();
 	}
@@ -237,8 +195,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 	}
 
 	private static boolean isCreationCollection(String purpose, JsonNode form) {
-		if (GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS.equals(purpose)
-				|| GenerativeFormRules.PURPOSE_SET_CONDITIONS.equals(purpose)) {
+        if (GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS.equals(purpose)) {
 			return true;
 		}
 		if (!FormPurposes.GENERAL_CLARIFY.equals(purpose)) {
@@ -254,121 +211,6 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 		return false;
 	}
 
-	private static Verdict conditionFactsVerdict(String purpose, TaskSlots slots, Map<String, Object> extra, Long taskId) {
-		if (GenerativeFormRules.PURPOSE_SET_CONDITIONS.equals(purpose) && hasCreateTaskConditions(extra, taskId)) {
-			List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.FORM_SLOT_ALREADY_KNOWN,
-					"创建任务时已给出结构化筛选条件（待宿主在 QUERY_COND 落库）"));
-			List<String> reasons = List.of(
-					"创建任务时已给出结构化筛选条件（随 create_task 参数进入运行上下文，不是猜测）",
-					"下一步：直接 confirm_step；到 QUERY_COND 时宿主会按同一份校验落库。若用户本轮要求改条件，"
-							+ "直接调用 set_conditions，不要再用表单重复收集");
-			log.warn("generative_form condition form rejected by create_task structured conditions (not parked, not sent)");
-			return new Verdict(false, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN,
-					"筛选条件已给出，条件表单未下发（工具未执行、未向前端下发表单）", reasons, issues, null);
-		}
-		if (GenerativeFormRules.PURPOSE_SET_CONDITIONS.equals(purpose) && !slots.needsConditionCollection()) {
-			String known = renderConditions(slots);
-			List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.FORM_SLOT_ALREADY_KNOWN,
-					"已确定条件：" + known + "（来源：任务/工作区或用户明确值）"));
-			List<String> reasons = List.of(
-					"已确定条件：" + known + "（系统逐项核对：已设置或已明确不设，不是猜测）",
-					"下一步：按既有步骤链调用 set_conditions；若当前是 SELECT_DEFS，先 confirm_step（不传 step）"
-							+ "推进到 QUERY_COND，下一批再 set_conditions");
-			log.warn("generative_form condition form rejected by slot gate (conditions already decided; not parked, not sent) known={}", known);
-			return new Verdict(false, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN,
-					"筛选条件已确定，条件表单未下发（工具未执行、未向前端下发表单）", reasons, issues, null);
-		}
-		return null;
-	}
-
-	private static Verdict conditionStepVerdict(String purpose, String step) {
-		if (!GenerativeFormRules.PURPOSE_SET_CONDITIONS.equals(purpose) || isConditionsStepAllowed(step)) {
-			return null;
-		}
-		String current = step.trim();
-		boolean before = isBeforeConditionStep(current);
-		List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.FORM_SLOT_ALREADY_KNOWN,
-				(before ? "条件表单只能在 QUERY_COND 下发：当前步骤 " : "查询条件步已关闭：当前步骤 ") + current
-						+ "（条件只在 QUERY_COND 收集）"));
-		List<String> reasons = before
-				? List.of(
-						"当前步骤 " + current + " 还不收集条件：条件只在 QUERY_COND 收集（系统状态，不是猜测）",
-						"下一步：先 confirm_step（不传 step）推进到 QUERY_COND，下一批再收集一次条件，"
-								+ "不要在这一批下发条件表单")
-				: List.of(
-						"当前步骤 " + current + " 已过 QUERY_COND 或不属于条件收集步：条件只在 QUERY_COND 收集，"
-								+ "此时要么已设置、要么按「未设筛选 = 全量」推进（系统状态，不是猜测）",
-						"下一步：按既有步骤链调用 confirm_step / start_export 继续，不要重复下发条件表单");
-		log.warn("generative_form condition form rejected by step gate (current step {} is not QUERY_COND; not parked, not sent) hint={}", current, before ? "prior step; call confirm_step first" : "later/non-condition step; continue the existing step chain");
-		return new Verdict(false, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN,
-				(before ? "条件表单只能在 QUERY_COND 下发" : "查询条件步已关闭")
-						+ "，条件表单未下发（工具未执行、未向前端下发表单）",
-				reasons, issues, null);
-	}
-
-	/**
-	 * 条件收集的步骤门：<b>有明确步骤时只有 {@code QUERY_COND} 允许条件表单</b>，
-	 * 其余步骤（{@code SELECT_DEFS}/{@code EXPORT}/{@code DONE}/导入链等）一律拒绝。
-	 *
-	 * <p>判据本体在 {@link GenerativeFormRules#conditionsStepAllowed} —— 条件表单的下发与这道闸门
-	 * <b>共用同一份实现</b>（两处各写一遍必然漂移：表单发的与闸门判的不是同一步骤）。
-	 */
-	private static boolean isConditionsStepAllowed(String step) {
-		return GenerativeFormRules.conditionsStepAllowed(step);
-	}
-
-	/** 是否还在 {@code QUERY_COND} 之前的前置步：指引是"先 confirm_step 推进"，而不是"步已关闭"。 */
-	private static boolean isBeforeConditionStep(String step) {
-		return TaskSteps.isBeforeConditionStep(step);
-	}
-
-	/**
-	 * 本轮 {@code create_task(conditions=…)} 是否已给出结构化筛选条件（服务端 extra，待 QUERY_COND 落库）。
-	 *
-	 * <p>条件表单因此没有真实缺口：模型不应再下发第二张表；宿主 {@code ConditionsForm} 会在
-	 * QUERY_COND 用同一份 {@code WizardActionGuard} 复核并落库。
-	 */
-	private static boolean hasCreateTaskConditions(Map<String, Object> extra, Long taskId) {
-		if (extra == null || taskId == null
-				|| !(extra.get(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS) instanceof Map<?, ?> conditions)
-				|| conditions.isEmpty()) {
-			return false;
-		}
-		// 候选只属于创建它的任务：切任务后不得再据此压掉新任务的条件表
-		return taskId.equals(boundTaskId(extra.get(RunContextRefresher.EXTRA_CREATE_TASK_TASK_ID)));
-	}
-
-	/** 绑定任务号（数字或数字文本；其它形态 = 没有绑定）。 */
-	private static Long boundTaskId(Object raw) {
-		if (raw instanceof Number number) {
-			return number.longValue();
-		}
-		if (raw == null) {
-			return null;
-		}
-		try {
-			return Long.valueOf(String.valueOf(raw).trim());
-		}
-		catch (NumberFormatException ex) {
-			return null;
-		}
-	}
-
-	private static String renderConditions(TaskSlots slots) {
-		List<String> rendered = new ArrayList<>();
-		for (ConditionSlot condition : slots.conditions()) {
-			rendered.add(condition.defCode() + "." + condition.fieldCode() + " = " + condition.value());
-		}
-		// EQ 以外的算子/范围键同样是"已确定条件"（Task 1 第 1 项）：拒绝理由必须把它们说全，
-		// 否则模型会以为系统只认 EQ、再去收集一遍
-		for (String text : slots.conditionTexts()) {
-			if (!rendered.contains(text)) {
-				rendered.add(text);
-			}
-		}
-		return rendered.isEmpty() ? "（逐项核对：已明确不设筛选）" : String.join("；", rendered);
-	}
-
 	private static String quoted(String joined) {
 		List<String> out = new ArrayList<>();
 		for (String code : joined.split(", ")) {
@@ -377,7 +219,9 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 		return String.join(", ", out);
 	}
 
-	/** 回灌前的填写值类型复核（无归属上下文：附件跳过归属校验）。 */
+    /**
+     * 回灌前的填写值类型复核（无归属上下文：附件跳过归属校验）。
+     */
 	@Override
 	public Verdict inspectResult(String argumentsJson, String resultJson) {
 		return inspectResult(null, null, argumentsJson, resultJson);
@@ -466,12 +310,10 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 				FormAttachmentStore.Attachment stored = this.attachments.find(ref.fileId());
 				if (stored != null) {
 					resolved.put(ref.fileId(), stored);
-				}
-				else if (log.isDebugEnabled()) {
+                } else if (log.isDebugEnabled()) {
 					log.debug("attachment registration is gone at consume time (expired or consumed) fileId={} runId={} toolCallId={}", ref.fileId(), runId, toolCallId);
 				}
-			}
-			catch (AiStateUnavailableException ex) {
+            } catch (AiStateUnavailableException ex) {
 				log.warn("could not read attachment registration before consuming (file kept until TTL) fileId={} runId={} toolCallId={}", ref.fileId(),
 						runId, toolCallId, ex);
 			}
@@ -484,14 +326,12 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 			try {
 				if (this.attachments.consume(entry.getKey())) {
 					deleteConsumedFile(entry.getValue());
-				}
-				else {
+                } else {
 					// 决策已定：不判失败、不改结论；该件至多留到 TTL（安全方向是多留不漏删）
 					log.warn("attachment was not consumed (already consumed or expired; decision persisted, no rollback) fileId={} runId={} toolCallId={}",
 							entry.getKey(), runId, toolCallId);
 				}
-			}
-			catch (AiStateUnavailableException ex) {
+            } catch (AiStateUnavailableException ex) {
 				log.warn("could not consume attachment (decision persisted, no rollback) fileId={} runId={} toolCallId={}", entry.getKey(),
 						runId, toolCallId, ex);
 			}
@@ -511,7 +351,9 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 		}
 	}
 
-	/** 用户放弃该表单：回收它名下所有仍未消费的登记与落盘文件。 */
+    /**
+     * 用户放弃该表单：回收它名下所有仍未消费的登记与落盘文件。
+     */
 	@Override
 	public void settleDiscardedResult(String runId, String toolCallId) {
 		reclaimFormLeftovers(runId, toolCallId, Set.of());
@@ -540,8 +382,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 					deleteConsumedFile(removed);
 				}
 			}
-		}
-		catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
 			// 回收失败不影响结论；残留件仍受登记 TTL 覆盖（与登记同寿）
 			log.warn("could not reclaim unsubmitted attachments on form closeout runId={} toolCallId={}", runId, toolCallId, ex);
 		}
@@ -563,8 +404,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 					parts.add(ref.key() + "=" + stored.fileName() + "（" + stored.size() + " 字节，fileId="
 							+ stored.fileId() + "）");
 				}
-			}
-			catch (AiStateUnavailableException ex) {
+            } catch (AiStateUnavailableException ex) {
 				// 元数据只是模型可见的补充信息；登记簿暂时不可用时不阻断已通过校验的回灌。
 			}
 		}
@@ -590,16 +430,14 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 						issues.add(FormIssue.field(ref.key(), FormIssueCodes.ATTACHMENT_CONSUMED,
 								"字段 " + ref.key() + " 的附件已被消费（同一 fileId 只能使用一次，fileId="
 										+ ref.fileId() + "），请重新上传后再提交"));
-					}
-					else {
+                    } else {
 						issues.add(FormIssue.field(ref.key(), FormIssueCodes.ATTACHMENT_NOT_FOUND,
 								"字段 " + ref.key() + " 的附件不存在或已过期（fileId=" + ref.fileId()
 										+ "），请重新上传后再提交"));
 					}
 					continue;
 				}
-			}
-			catch (AiStateUnavailableException ex) {
+            } catch (AiStateUnavailableException ex) {
 				issues.add(FormIssue.field(ref.key(), FormIssueCodes.ATTACHMENT_UNAVAILABLE,
 						"字段 " + ref.key() + " 的附件校验暂不可用，请稍后重试"));
 				continue;
@@ -633,14 +471,15 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 		}
 		try {
 			this.fileStorage.delete(stored.storagePath());
-		}
-		catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
 			log.warn("could not delete stored file after consuming attachment fileId={} storageKey={}", stored.fileId(),
 					stored.storagePath(), ex);
 		}
 	}
 
-	/** 本轮回灌里实际带了值的 attachment 字段（只收 fileId 形状合法的值）。 */
+    /**
+     * 本轮回灌里实际带了值的 attachment 字段（只收 fileId 形状合法的值）。
+     */
 	private List<AttachmentRef> attachmentRefs(JsonNode form, JsonNode values) {
 		List<AttachmentRef> refs = new ArrayList<>();
 		if (form == null || !form.isObject() || values == null || !values.isObject()) {
@@ -672,13 +511,14 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 		}
 		try {
 			return this.objectMapper.readTree(json);
-		}
-		catch (Exception ex) {
+        } catch (Exception ex) {
 			return null;
 		}
 	}
 
-	/** 错误信息里的原文摘要（防止把超长入参整段回灌进日志/错误体）。 */
+    /**
+     * 错误信息里的原文摘要（防止把超长入参整段回灌进日志/错误体）。
+     */
 	private static String abbreviate(String text) {
 		if (text == null) {
 			return "(空)";

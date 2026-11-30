@@ -1,10 +1,8 @@
 package com.example.configmgr.ai.slot;
 
 import com.example.configmgr.ai.observe.LogSampling;
-import com.example.configmgr.ai.slot.TaskSlots.ConditionSlot;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
-import com.example.configmgr.common.BlankText;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
@@ -102,8 +100,7 @@ public class TaskSlotResolver {
             }
             return TaskSlots.unavailable(taskType);
         }
-        // 自然语言不经这里：不解析 currentMessage/historyUserMessages（保留签名兼容）。
-        // 可信事实只有任务条目/工作区页面结构化选择；条件事实来自任务 conditionJson。
+        // 自然语言不经这里：可信事实只有任务条目、工作区选择和 create_task 结构化候选。
         PageSelection pageSelection = pageSelection(ctx);
         List<String> pageDefCodes = pageSelection.defCodes();
         List<String> taskDefCodes = taskDefCodes(task);
@@ -121,16 +118,7 @@ public class TaskSlotResolver {
         } else {
             authoritativeDefCodes = createTaskDefCodes;
         }
-        ConditionAssessment.Assessment conditionAssessment = ConditionAssessment.of(task);
-        List<ConditionSlot> conditions = eqConditions(conditionAssessment);
-        List<String> defCodes = authoritativeDefCodes;
-        if (defCodes.isEmpty()) {
-            conditions = List.of();
-        } else {
-            conditions = conditions.stream().filter(c -> defCodes.contains(c.defCode())).distinct().toList();
-        }
-        boolean atExport = task != null && "EXPORT".equalsIgnoreCase(trimStep(task.getCurrentStep()));
-        return withConditionState(taskType, defCodes, conditions, conditionAssessment, task, atExport);
+        return new TaskSlots(taskType, authoritativeDefCodes);
     }
 
     /**
@@ -149,67 +137,6 @@ public class TaskSlotResolver {
         }
         return AiContext.of(source.getPage(), source.getTaskType(), source.getStep(), source.getTaskId(),
                 source.getTaskStatus(), extra);
-    }
-
-    /**
-     * 逐项条件三态（禁止"任一配置项有条件就整体放行"）：已设置/明确不设不是缺口，
-     * 未决定/无法解析才是缺口；模型已知但未落库的条件也算"已有事实"，放行判定不得再弹表。
-     */
-    private static TaskSlots withConditionState(String taskType, List<String> defCodes,
-                                                List<ConditionSlot> conditions, ConditionAssessment.Assessment assessment, Task task,
-                                                boolean atExport) {
-        if (defCodes.isEmpty()) {
-            return new TaskSlots(taskType, List.of(), List.of(), List.of(), List.of(), List.of());
-        }
-        List<String> conditionDefCodes = new ArrayList<>();
-        List<String> undecidedDefCodes = new ArrayList<>();
-        List<String> conditionTexts = new ArrayList<>();
-        for (String defCode : defCodes) {
-            boolean userKnown = conditions.stream().anyMatch(slot -> defCode.equals(slot.defCode()));
-            ConditionAssessment.State state = assessment.stateOf(defCode);
-            if (userKnown || state == ConditionAssessment.State.SET) {
-                conditionDefCodes.add(defCode);
-            } else if (state == ConditionAssessment.State.EXPLICIT_UNSET
-                    || (atExport && state == ConditionAssessment.State.UNDECIDED && isConditionBlank(task, defCode))) {
-                // 明确不设：已有答案，不再收集。
-                // N-2：权威步骤已是 EXPORT 的 null/空白 = 用户留空（与预检同一口径）；
-                // 坏结构（unparseable）不在此列，仍是未决定。
-                continue;
-            } else {
-                undecidedDefCodes.add(defCode);
-            }
-        }
-        for (ConditionAssessment.ConditionFact fact : assessment.facts()) {
-            if (defCodes.contains(fact.defCode()) && !conditionTexts.contains(fact.render())) {
-                conditionTexts.add(fact.render());
-            }
-        }
-        for (ConditionSlot slot : conditions) {
-            String rendered = slot.fieldCode() + " = " + slot.value();
-            if (!conditionTexts.contains(rendered)) {
-                conditionTexts.add(rendered);
-            }
-        }
-        return new TaskSlots(taskType, defCodes, conditions, conditionDefCodes, undecidedDefCodes, conditionTexts);
-    }
-
-    /**
-     * 该配置项的任务条件 JSON 是否为 null 或 Unicode 空白（坏 JSON 不算）。
-     */
-    private static boolean isConditionBlank(Task task, String defCode) {
-        if (task == null || task.getItems() == null || defCode == null) {
-            return false;
-        }
-        for (TaskItem item : task.getItems()) {
-            if (item != null && defCode.equals(item.getDefCode())) {
-                return BlankText.isBlank(item.getConditionJson());
-            }
-        }
-        return false;
-    }
-
-    private static String trimStep(String step) {
-        return StringUtils.trimToEmpty(step);
     }
 
     // ── 权威值（任务/工作区） ────────────────────────────────────────────────
@@ -309,22 +236,6 @@ public class TaskSlotResolver {
             }
         }
         return codes.isEmpty() ? List.of() : codes;
-    }
-
-    private List<ConditionSlot> eqConditions(ConditionAssessment.Assessment assessment) {
-        List<ConditionSlot> out = new ArrayList<>();
-        for (ConditionAssessment.ConditionFact fact : assessment.facts()) {
-            if (!"EQ".equalsIgnoreCase(fact.operator()) || fact.fieldCode() == null
-                    || StringUtils.isBlank(fact.value())) {
-                // 范围/IN/比较运算不进"EQ 槽位"这个最小模型；它们仍由 conditionDefCodes 记为已设置
-                continue;
-            }
-            ConditionSlot slot = new ConditionSlot(fact.defCode(), fact.fieldCode(), fact.value());
-            if (slot.isComplete() && !out.contains(slot)) {
-                out.add(slot);
-            }
-        }
-        return out.isEmpty() ? List.of() : out;
     }
 
     private Task task(AiContext context) {

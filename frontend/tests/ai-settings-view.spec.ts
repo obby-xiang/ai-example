@@ -509,7 +509,6 @@ describe('批次5A 页面上下文：设置页进页即声明并复位工作区'
       taskId: null,
       taskStatus: null,
       selectedDefs: [],
-      queryConditions: {},
       importMode: null
     })
   })

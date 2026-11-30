@@ -54,7 +54,6 @@ function declareWorkspaceContext(): void {
     taskId: null,
     taskStatus: null,
     selectedDefs: [],
-    queryConditions: {},
     importMode: null
   })
 }

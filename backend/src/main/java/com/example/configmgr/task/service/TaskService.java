@@ -185,8 +185,7 @@ public class TaskService {
             tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             try {
                 return tx.execute(status -> createChecked(type, normalizedTitle, runToken, key, continuationTaskId));
-            }
-            catch (DataIntegrityViolationException conflict) {
+            } catch (DataIntegrityViolationException conflict) {
                 // 另一个实例（或另一线程）先落库：查重快照看不到未提交插入，由唯一约束拒绝。
                 // 冲突事务已回滚，另开事务回查赢家 —— 同键复用、同轮不同键明确冲突。
                 return resolveCreateConflict(runToken, key, conflict);
@@ -194,7 +193,9 @@ public class TaskService {
         }
     }
 
-    /** {@link #createIdempotent} 的事务体：查重 → 续跑复用/插入。 */
+    /**
+     * {@link #createIdempotent} 的事务体：查重 → 续跑复用/插入。
+     */
     private CreateOutcome createChecked(Task.TaskType type, String normalizedTitle, String runToken, String key,
                                         Long continuationTaskId) {
         if (runToken != null) {
@@ -209,8 +210,7 @@ public class TaskService {
                     return continued.get();
                 }
             }
-        }
-        else {
+        } else {
             Optional<Task> sameKey = this.taskRepository.findFirstByAiCreateKeyOrderByIdAsc(key);
             if (sameKey.isPresent()) {
                 Task existing = sameKey.get();
@@ -230,8 +230,7 @@ public class TaskService {
         }
         try {
             task.setSettingsJson(objectMapper.writeValueAsString(settings));
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                     "Could not serialize task settings", ex);
         }
@@ -268,8 +267,7 @@ public class TaskService {
         settings.put("aiCreateRuns", continuationRuns);
         try {
             existing.setSettingsJson(objectMapper.writeValueAsString(settings));
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                     "Could not serialize the task continuation marker", ex);
         }
@@ -291,7 +289,9 @@ public class TaskService {
         return "未命名任务";
     }
 
-    /** 预检与执行共用的续用资格：只有同意图且仍活跃的 AI 创建任务才可续用。 */
+    /**
+     * 预检与执行共用的续用资格：只有同意图且仍活跃的 AI 创建任务才可续用。
+     */
     public static boolean isContinuationEligible(Task task, Task.TaskType type, String title) {
         return task != null && task.getStatus() == Task.TaskStatus.ACTIVE
                 && StringUtils.isNotBlank(task.getAiCreateKey())
@@ -315,11 +315,9 @@ public class TaskService {
                         "Task settings are unreadable; the creation slot cannot be reused safely");
             }
             return settings;
-        }
-        catch (CodedIllegalStateException ex) {
+        } catch (CodedIllegalStateException ex) {
             throw ex;
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                     "Task settings are unreadable; the creation slot cannot be reused safely", ex);
         }
@@ -349,7 +347,9 @@ public class TaskService {
         return runs;
     }
 
-    /** 同轮已有任务：同键复用，不同键 = 本轮已创建过（单轮上限 1）。 */
+    /**
+     * 同轮已有任务：同键复用，不同键 = 本轮已创建过（单轮上限 1）。
+     */
     private CreateOutcome reuseOrConflict(Task existing, String key, String runToken) {
         if (key.equals(existing.getAiCreateKey())) {
             log.info("create_task same-run idempotency key hit, task reused taskId={} runId={}",
@@ -387,12 +387,10 @@ public class TaskService {
                         .map(existing -> new CreateOutcome(existing, true))
                         .orElse(null);
             });
-        }
-        catch (ConflictException e) {
+        } catch (ConflictException e) {
             // 回查到了赢家且判定"本轮已创建过"：这是权威业务结论，不是回查失败
             throw e;
-        }
-        catch (RuntimeException requeryFailure) {
+        } catch (RuntimeException requeryFailure) {
             // 回查自身失败：不改写成"可重试冲突"，保留原始完整性错误并附带回查失败
             log.error("create_task re-query failed after unique conflict idemKey={} runId={}",
                     key, runToken, requeryFailure);
@@ -407,7 +405,9 @@ public class TaskService {
         throw conflict;
     }
 
-    /** 幂等创建结果（{@code reused=true} = 命中已有键，未二次创建）。 */
+    /**
+     * 幂等创建结果（{@code reused=true} = 命中已有键，未二次创建）。
+     */
     public record CreateOutcome(Task task, boolean reused) {
     }
 
@@ -433,7 +433,9 @@ public class TaskService {
         return StringUtils.defaultIfEmpty(normalized, "未命名任务");
     }
 
-    /** 幂等键：name（规范化标题）+ parent（runId）+ 稳定参数（type）的 sha256。 */
+    /**
+     * 幂等键：name（规范化标题）+ parent（runId）+ 稳定参数（type）的 sha256。
+     */
     static String createIdempotencyKey(Task.TaskType type, String normalizedTitle, String runToken) {
         String material = "create_task|name=" + normalizedTitle + "|parent=" + StringUtils.defaultString(runToken, "-")
                 + "|params=" + type.name();
@@ -441,8 +443,7 @@ public class TaskService {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(material.getBytes(StandardCharsets.UTF_8));
             return Hex.encodeHexString(digest);
-        }
-        catch (NoSuchAlgorithmException ex) {
+        } catch (NoSuchAlgorithmException ex) {
             throw new CodedIllegalStateException(ErrorCodes.SHA256_UNAVAILABLE,
                     "SHA-256 is unavailable; cannot generate the creation idempotency key", ex);
         }
@@ -495,18 +496,6 @@ public class TaskService {
         return task;
     }
 
-    @Transactional
-    public void setCondition(Long taskId, String defCode, String conditionJson) {
-        TaskItem item = taskItemRepository.findByTaskIdAndDefCode(taskId, defCode)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task item", defCode));
-        item.setConditionJson(conditionJson);
-        item.setStatus("READY");
-        taskItemRepository.save(item);
-
-        Task task = taskRepository.findById(taskId)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
-    }
-
     /**
      * R-137（T4）步骤白名单：<b>事实源已上收到 {@link TaskSteps}</b>（步骤名/序列/首步/前后关系
      * 只有那一份；本类不再保留副本）。{@code DONE} 是两类任务通用的完成态。
@@ -528,7 +517,7 @@ public class TaskService {
         if (!STEP_FORMAT.matcher(normalized).matches()) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_INVALID, "Invalid target step format: " + step
                     + "; use uppercase letters, digits, and underscores (for example, "
-                    + TaskSteps.SELECT_DEFS + " or " + TaskSteps.QUERY_COND + ")");
+                    + TaskSteps.SELECT_DEFS + " or " + TaskSteps.EXPORT + ")");
         }
         if (!TaskSteps.isKnownFor(task.getType(), normalized)) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_NOT_IN_SEQUENCE,
@@ -814,7 +803,9 @@ public class TaskService {
         taskRepository.deleteById(taskId);
     }
 
-    /** Minor 6：单个文件删除失败不阻断其余文件（FileStorageService 自身吞 IOException，这里兜运行时异常）。 */
+    /**
+     * Minor 6：单个文件删除失败不阻断其余文件（FileStorageService 自身吞 IOException，这里兜运行时异常）。
+     */
     private void deletePhysicalFiles(List<TaskFile> files) {
         for (TaskFile file : files) {
             try {

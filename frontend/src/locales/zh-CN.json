@@ -391,12 +391,10 @@
         "unrecoverable": "不可恢复"
       },
       "scenario": {
-        "filter": "筛选条件",
         "clarify": "信息确认"
       },
       "purpose": {
         "selectDefinitions": "选择配置项",
-        "setConditions": "设置筛选条件",
         "taskType": "选择任务类型"
       },
       "selectPlaceholder": "请选择{label}",
@@ -1090,10 +1088,6 @@
       "summary": "选择配置项",
       "withCount": "选择配置项（{count} 项）"
     },
-    "set_conditions": {
-      "title": "设置查询条件",
-      "summary": "设置查询条件"
-    },
     "set_import_mode": {
       "title": "设置导入方式",
       "summary": "设置导入方式",
@@ -1158,9 +1152,6 @@
     "export": {
       "selectDefs": {
         "title": "选择配置项"
-      },
-      "setConditions": {
-        "title": "设置查询条件"
       },
       "start": {
         "title": "启动导出作业"

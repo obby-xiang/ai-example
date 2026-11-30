@@ -165,13 +165,13 @@ describe('① 回放按 toolCallId 与快照对账：已非 PENDING 只补展示
       name: 'confirm_step',
       kind2: 'FRONTEND',
       status: 'running',
-      args: '{"step":"QUERY_COND"}',
+      args: '{"step":"EXPORT"}',
       requiresAction: false
     })
 
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
       handlers.onFrame({ type: 'start', runId, sessionId: 's-gate', seq: 1 })
-      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId, 2, '{"step":"QUERY_COND"}'))
+      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId, 2, '{"step":"EXPORT"}'))
       handlers.onFrame(resultFrame('tc-step', 'confirm_step', runId, 3))
       return new Promise(() => {})
     })
@@ -198,7 +198,7 @@ describe('① 回放按 toolCallId 与快照对账：已非 PENDING 只补展示
       name: 'confirm_step',
       kind2: 'FRONTEND',
       status: 'running',
-      args: '{"step":"QUERY_COND"}',
+      args: '{"step":"EXPORT"}',
       requiresAction: false
     })
     store.upsertToolPart(host, {
@@ -213,7 +213,7 @@ describe('① 回放按 toolCallId 与快照对账：已非 PENDING 只补展示
 
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
       handlers.onFrame({ type: 'start', runId, sessionId: 's-gate2', seq: 1 })
-      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId, 2, '{"step":"QUERY_COND"}'))
+      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId, 2, '{"step":"EXPORT"}'))
       handlers.onFrame(resultFrame('tc-step', 'confirm_step', runId, 3))
       handlers.onFrame(requestFrame('tc-cond', 'set_condition', runId, 4, '{"defCode":"DEMO","conditions":{}}'))
       return new Promise(() => {})
@@ -243,7 +243,7 @@ describe('② confirm_step 幂等：目标步骤已达就不重复推进', () =>
       pageId: 'export',
       page: 'export',
       taskType: 'EXPORT',
-      step: 'QUERY_COND',
+      step: 'EXPORT',
       taskId: 7
     })
     frontendTools.executeFrontendTool.mockResolvedValue(SUCCESS)
@@ -256,12 +256,12 @@ describe('② confirm_step 幂等：目标步骤已达就不重复推进', () =>
       name: 'confirm_step',
       kind2: 'FRONTEND',
       status: 'pending',
-      args: '{"step":"QUERY_COND"}',
+      args: '{"step":"EXPORT"}',
       requiresAction: false
     })
     store.activeRunId = 'run-step'
 
-    await store.runFrontendTool(host, requestFrame('tc-idem', 'confirm_step', 'run-step', 2, '{"step":"QUERY_COND"}'))
+    await store.runFrontendTool(host, requestFrame('tc-idem', 'confirm_step', 'run-step', 2, '{"step":"EXPORT"}'))
 
     expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
     expect(api.frontendToolResult).toHaveBeenCalledWith(
@@ -289,12 +289,12 @@ describe('② confirm_step 幂等：目标步骤已达就不重复推进', () =>
       name: 'confirm_step',
       kind2: 'FRONTEND',
       status: 'pending',
-      args: '{"step":"QUERY_COND"}',
+      args: '{"step":"EXPORT"}',
       requiresAction: false
     })
     store.activeRunId = 'run-step2'
 
-    await store.runFrontendTool(host, requestFrame('tc-adv', 'confirm_step', 'run-step2', 2, '{"step":"QUERY_COND"}'))
+    await store.runFrontendTool(host, requestFrame('tc-adv', 'confirm_step', 'run-step2', 2, '{"step":"EXPORT"}'))
 
     expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
   })

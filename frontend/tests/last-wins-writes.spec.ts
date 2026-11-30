@@ -3,7 +3,7 @@
  *
  * ① `stores/task.ts#load`：快速翻页不得因为"已有请求在途"把新请求丢掉；旧页响应晚到不得覆盖新页。
  * ② `stores/workspace.ts#dispatchUiEvent(set_import_mode)`：PUT 在途期间换了任务 ⇒ 不得把模式写到新任务。
- *    （草案写类 `select_defs` / `set_conditions` / `goto_step` 已改为**只认页面 handler**、
+ *    （草案写类 `select_defs` / `goto_step` 已改为**只认页面 handler**、
  *    契约层不再自己发写请求，故这两条的"在途换任务"守卫随之收窄到仍由契约层直写的 `set_import_mode`；
  *    页面未挂载时的零写语义见 `workspace-ui-*-guard.spec.ts` / `goto-step-readonly-guard.spec.ts`。）
  * ③ `utils/frontend-tools.ts#executeFrontendTool` 预算到点：被抛弃的续体不得再写工作区

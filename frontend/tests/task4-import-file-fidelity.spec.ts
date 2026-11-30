@@ -185,7 +185,7 @@ function task(id: number, defCodes: string[]) {
     status: 'IN_PROGRESS',
     currentStep: 'UPLOAD',
     title: `任务 ${id}`,
-    items: defCodes.map((defCode, index) => ({ id: index + 1, defCode, conditionJson: null })),
+    items: defCodes.map((defCode, index) => ({ id: index + 1, defCode })),
     settingsJson: null
   }
 }

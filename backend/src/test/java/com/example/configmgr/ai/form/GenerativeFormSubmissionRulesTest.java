@@ -22,7 +22,7 @@ class GenerativeFormSubmissionRulesTest {
 
 	/** 覆盖六型的表单 schema（与回灌值一一对应）。 */
 	private static final String SCHEMA = """
-			{"scenario":"FILTER","fields":[
+			{"scenario":"CLARIFY","fields":[
 			  {"key":"keyword","label":"关键字","type":"text","required":true},
 			  {"key":"minAmount","label":"最小金额","type":"number"},
 			  {"key":"onlyEnabled","label":"只看启用","type":"boolean"},

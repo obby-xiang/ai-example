@@ -193,11 +193,9 @@ class KnownInfoHandoffResumeTest {
 	// ── ① 结构化已知配置与条件：导航到选择步不弹表，都在槽位里 ───────────────
 
 	@Test
-	void structuredKnownDefinitionAndConditionSurviveTheNavigationHandoff() {
-		// 已知事实来自任务条目（defCodes + conditionJson），不再由宿主解析原话；
-		// 页面尚未水合（未同步）⇒ 允许按任务条目回落，而不是"用户清空过"。
-		this.taskState.set(task(TASK_ID, "SELECT_DEFS",
-				"{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}"));
+	void structuredKnownDefinitionSurvivesTheNavigationHandoff() {
+		// 已知配置来自任务条目；页面尚未水合（未同步）⇒ 允许按任务条目回落。
+		this.taskState.set(task(TASK_ID, "SELECT_DEFS"));
 		seedCreatedTask();
 		seedSuspendedRun(List.of(navigateEntry()), List.of("导出CNY货币字典"),
 				wizardContext(unsyncedSelection()));
@@ -212,15 +210,11 @@ class KnownInfoHandoffResumeTest {
 		verify(this.chatService, never()).driveResumed(any(), any(), any(), any(), any());
 		assertHostDefinitionSelectParked("CURRENCY");
 
-		// 代选挂起后，权威配置与条件必须仍留在持久化下一跳上下文里（不得因"改走代选"而丢事实）
+		// 代选挂起后，权威配置必须仍留在持久化下一跳上下文里。
 		AiContext persisted = AiContext.fromMap(this.store.get(RUN_ID).getContext());
 		TaskSlots persistedSlots = TaskSlots.fromExtra(persisted.getExtra());
 		assertThat(persistedSlots.defCodes()).as("持久化上下文保留本轮已知配置项")
 			.containsExactly("CURRENCY");
-		assertThat(persistedSlots.conditions()).as("同一句里的 code=CNY 也是已知条件")
-			.extracting(TaskSlots.ConditionSlot::defCode, TaskSlots.ConditionSlot::fieldCode,
-					TaskSlots.ConditionSlot::value)
-			.containsExactly(org.assertj.core.groups.Tuple.tuple("CURRENCY", "code", "CNY"));
 	}
 
 	// ── ② 后续改选/清空：页面权威值赢过原始原话 ─────────────────────────────
@@ -402,11 +396,6 @@ class KnownInfoHandoffResumeTest {
 	}
 
 	private static Task task(Long id, String step) {
-		return task(id, step, null);
-	}
-
-	/** 带一条结构化配置项条目（{@code conditionJson} = null 表示"未决定"）的任务。 */
-	private static Task task(Long id, String step, String conditionJson) {
 		Task task = new Task();
 		task.setId(id);
 		task.setType(Task.TaskType.EXPORT);
@@ -417,7 +406,6 @@ class KnownInfoHandoffResumeTest {
 		item.setTaskId(id);
 		item.setDefCode("CURRENCY");
 		item.setSortOrder(0);
-		item.setConditionJson(conditionJson);
 		List<TaskItem> items = new java.util.ArrayList<>();
 		items.add(item);
 		task.setItems(items);
@@ -452,15 +440,6 @@ class KnownInfoHandoffResumeTest {
 		@ToolCategory(ToolMeta.Category.U)
 		@ToolChannel(ToolMeta.Channel.FRONTEND)
 		public String selectDefinitions(@ToolParam(description = "配置定义编码列表") String[] codes) {
-			return "前端哨兵桩（永不执行）";
-		}
-
-		@Tool(name = "set_conditions", description = "设置查询条件")
-		@ToolScope({ "task:EXPORT/QUERY_COND" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String setConditions(@ToolParam(description = "批量项") java.util.List<com.example.configmgr.ai.tools.AiTools.ConditionItem> items) {
 			return "前端哨兵桩（永不执行）";
 		}
 

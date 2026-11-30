@@ -66,16 +66,15 @@ class GenerativeFormGateTest {
 	private static final String CALL_ID = "call-form-1";
 
 	/** 合法 schema（一个必填 text 字段）。 */
-	private static final String VALID_ARGS = "{\"form\":{\"scenario\":\"FILTER\",\"fields\":["
+	private static final String VALID_ARGS = "{\"form\":{\"scenario\":\"CLARIFY\",\"fields\":["
 			+ "{\"key\":\"keyword\",\"label\":\"关键字\",\"type\":\"text\",\"required\":true}]}}";
 
-	/** 可挂起的合法表单：显式通用澄清（{@code scenario=FILTER} 会推断成 SET_CONDITIONS，
-	 *  而模型的条件表单已按单通道一律零副作用拒绝，不再有挂起可能）。 */
+	/** 可挂起的合法通用澄清表单。 */
 	private static final String SUSPEND_ARGS = "{\"form\":{\"purpose\":\"GENERAL_CLARIFY\",\"scenario\":\"CLARIFY\","
 			+ "\"fields\":[{\"key\":\"keyword\",\"label\":\"关键字\",\"type\":\"text\",\"required\":true}]}}";
 
 	/** 非法 schema：{@code type:"html"} 越白名单。 */
-	private static final String INVALID_ARGS = "{\"form\":{\"scenario\":\"FILTER\",\"fields\":["
+	private static final String INVALID_ARGS = "{\"form\":{\"scenario\":\"CLARIFY\",\"fields\":["
 			+ "{\"key\":\"content\",\"label\":\"内容\",\"type\":\"html\",\"html\":\"<img onerror=alert(1)>\"}]}}";
 
 	private final RunStore store = mock(RunStore.class);

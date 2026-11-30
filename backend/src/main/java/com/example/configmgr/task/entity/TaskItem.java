@@ -28,9 +28,6 @@ public class TaskItem {
     @Column(name = "sort_order")
     private int sortOrder = 0;
 
-    @Column(name = "condition_json", columnDefinition = "CLOB")
-    private String conditionJson;
-
     @Column(nullable = false, length = 32)
     private String status = "PENDING";
     // PENDING / READY / CHECKING / CHECKED / IMPORTING / IMPORTED / PUBLISHING / PUBLISHED / FAILED

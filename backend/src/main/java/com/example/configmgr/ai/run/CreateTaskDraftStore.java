@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
@@ -19,59 +18,25 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
- * <b>结构化 {@code create_task} 候选的任务级草案</b>（{@code defCodes} / {@code conditions}），
- * 以<b>会话</b>为 Redis 键、以 <b>taskId 为字段</b>存放。
- *
- * <h2>为什么需要它</h2>
- * 候选原本只写进运行上下文的 {@code extra}（{@code createTaskDefCodes}/{@code createTaskConditions}），
- * 那只在<b>单轮 run 的上下文快照</b>里活着 —— 换轮、上下文重建、续跑都可能丢；丢了之后
- * {@code ConditionsForm} 只能把"用户已经说过的条件"当成未知，反复问用户。任务号是跨轮稳定的锚点，
- * 于是 {@code create_task} <b>结算时</b>另存一份草案。
- *
- * <h2>键与寿命（会话销毁必须能删掉它）</h2>
- * {@code ai:ctdraft:{<tenantId>:<userId>:session:<escapedSessionId>}} —— <b>每个会话一个 HASH</b>：
- * <ul>
- * <li>field = {@code taskId}，value = 一份 JSON（{@code defCodes}/{@code conditions}/{@code atMs}）；
- * 同一会话里跨 run 的同号任务读到的是同一份事实（任务号在同一租户/用户内不复用）；</li>
- * <li><b>会话销毁只删一个已知键</b>：{@code AiSessionPurgeService} 按同一个
- * {@link #sessionKey(String)} 精确 {@code DEL}，<b>不需要扫描</b>；这是本族键刻意不按 taskId 独立
- * 建键的原因 —— 那种键在会话销毁时既枚举不到、也没有任何索引可依，只能等 TTL 自清（残留）；</li>
- * <li><b>单键</b>：写入是一条单键 EVAL（{@code HSET}+{@code PEXPIRE} 原子）、读取 {@code HGET}、会话销毁
- * {@code DEL} ⇒ Cluster 下不存在 {@code CROSSSLOT}；值和 TTL 同批送达，因此不会有"有值无 TTL"的残留键，
- * tag 只用于键族识别与同槽书写规范，读路径<b>不</b>做多键脚本；</li>
- * <li><b>tag 含身份</b>：与 {@link TenantKeyScope} 同一口径 —— 两个租户可以拥有同名 sessionId，
- * 键本身就不同；无身份过渡期退回 {@code {session:<sid>}} 独立命名空间（不冒充任何真实身份）；</li>
- * <li><b>TTL = min({@code app.ai.session-ttl}, 7 天)</b>：每次写入真实续期，不保留永久键。</li>
- * </ul>
- *
- * <h2>runId → sessionId</h2>
- * 写入/读取都以 <b>runId</b> 为入参，内部经 {@link RunStore#snapshotOwner(String)}（轻量：原始 JSON +
- * 流式读顶层 {@code sessionId}，不物化整份历史）解析会话号。快照不存在/没有 sessionId = 无可归属
- * （不建键、读不到）；快照<b>读失败或坏值</b>一律抛（{@link IllegalStateException}）——调用方必须按
- * <b>内部失败</b>口径处理，不能把它伪装成"没有候选"。
- *
- * <h2>信任边界</h2>
- * 这只是<b>候选事实</b>，绝不是任务事实：<b>绝不</b>写业务库（{@code tasks.settingsJson} / 任务条目）。
- * 条目条件的唯一写入者仍是前端的 {@code persistStepData}；读取方必须继续用与 {@code set_conditions}
- * 同一份 {@code WizardActionGuard} 复核后才生成页面草案。
- *
- * <p><b>空值语义</b>：空的 {@code conditions={}} 不表示"已知条件"——写侧遇到空的 defCodes/conditions
- * 一律不覆盖（并入已有明确候选取其非空项），读侧把空 conditions 当成"没有候选"。
+ * {@code create_task(defCodes=…)} 的会话级配置项候选，以 taskId 为 HASH 字段。
+ * 候选只用于后续选择卡预选，不写任务条目；导出筛选值由当前 run 的 ExportFilterDraftStore 独立承载。
+ * 每个键都有会话 TTL，会话销毁按键精确删除，Cluster 写入保持单键原子。
  */
 @Slf4j
 @Component
 public class CreateTaskDraftStore {
 
-	/** 键前缀（{@code ai:ctdraft:{<tenantId>:<userId>:session:<escapedSessionId>}}）。 */
+    /**
+     * 键前缀（{@code ai:ctdraft:{<tenantId>:<userId>:session:<escapedSessionId>}}）。
+     */
 	public static final String KEY_PREFIX = "ai:ctdraft:";
 
-	/** 兜底 TTL：与 {@link AiProperties#getSessionTtl()} 的默认值一致（24h）。 */
+    /**
+     * 兜底 TTL：与 {@link AiProperties#getSessionTtl()} 的默认值一致（24h）。
+     */
 	static final Duration DEFAULT_TTL = Duration.ofHours(24);
 
 	/**
@@ -132,7 +97,9 @@ public class CreateTaskDraftStore {
 		return KEY_PREFIX + "{" + TenantKeyScope.currentSegment() + "session:" + escapedSessionId(sessionId) + "}";
 	}
 
-	/** 无碰撞转义（顺序不能反：先 {@code %} 再花括号，避免二次转义）。 */
+    /**
+     * 无碰撞转义（顺序不能反：先 {@code %} 再花括号，避免二次转义）。
+     */
 	private static String escapedSessionId(String sessionId) {
 		return sessionId.replace("%", "%25").replace("{", "%7B").replace("}", "%7D");
 	}
@@ -146,18 +113,11 @@ public class CreateTaskDraftStore {
 	 * @param runId      本轮 id（经快照解析 sessionId；null/快照缺失 = 不写）
 	 * @param taskId     任务号（{@code <= 0} = 不写）
 	 * @param defCodes   本次 create_task 明确给出的配置项（空 = 不覆盖已有）
-	 * @param conditions 本次 create_task 明确给出的结构化条件（空/空对象 = 不覆盖已有）
 	 * @throws IllegalStateException 会话归属读取失败，或 Redis 写失败
 	 */
-	public void save(String runId, long taskId, List<String> defCodes, Map<?, ?> conditions) {
+    public void save(String runId, long taskId, List<String> defCodes) {
 		StringRedisTemplate redis = redis();
-		if (redis == null || taskId <= 0L) {
-			return;
-		}
-		boolean hasDefCodes = CollectionUtils.isNotEmpty(defCodes);
-		boolean hasConditions = MapUtils.isNotEmpty(conditions);
-		if (!hasDefCodes && !hasConditions) {
-			// 空候选不表示"已知"：不建键、不写字段，也不覆盖先前那份明确候选
+        if (redis == null || taskId <= 0L || CollectionUtils.isEmpty(defCodes)) {
 			return;
 		}
 		String sessionId = sessionIdOf(runId);
@@ -167,8 +127,7 @@ public class CreateTaskDraftStore {
 		String key = sessionKey(sessionId);
 		String field = Long.toString(taskId);
 		for (int attempt = 1; attempt <= 3; attempt++) {
-			MergeResult merged = mergeWithExisting(redis, key, field, taskId, hasDefCodes ? defCodes : null,
-					hasConditions ? conditions : null);
+            MergeResult merged = mergeWithExisting(redis, key, field, taskId, defCodes);
 			if (merged == null) {
 				return;
 			}
@@ -178,8 +137,7 @@ public class CreateTaskDraftStore {
 				if (applied != null && applied == 1L) {
 					return;
 				}
-			}
-			catch (RuntimeException ex) {
+            } catch (RuntimeException ex) {
 				throw new IllegalStateException("Failed to write session task draft sessionId=" + sessionId + " taskId=" + taskId, ex);
 			}
 		}
@@ -204,8 +162,7 @@ public class CreateTaskDraftStore {
 		Object raw;
 		try {
 			raw = redis.opsForHash().get(sessionKey(sessionId), Long.toString(taskId));
-		}
-		catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
 			throw new IllegalStateException("Failed to read session task draft sessionId=" + sessionId + " taskId=" + taskId, ex);
 		}
 		if (raw == null) {
@@ -214,14 +171,15 @@ public class CreateTaskDraftStore {
 		return parse(String.valueOf(raw), taskId);
 	}
 
-	/** 严格读取旧原文后合并；基础设施读失败直接中止，不得按空草案覆盖。 */
+    /**
+     * 严格读取旧原文后合并；基础设施读失败直接中止，不得按空草案覆盖。
+     */
 	private MergeResult mergeWithExisting(StringRedisTemplate redis, String key, String field, long taskId,
-			List<String> defCodes, Map<?, ?> conditions) {
+                                          List<String> defCodes) {
 		Object raw;
 		try {
 			raw = redis.opsForHash().get(key, field);
-		}
-		catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
 			throw new IllegalStateException("Failed to read session task draft; write aborted", ex);
 		}
 		Draft existing = raw == null ? null : parse(String.valueOf(raw), taskId);
@@ -232,21 +190,12 @@ public class CreateTaskDraftStore {
 		if (defCodes != null) {
 			mergedDefCodes.addAll(defCodes);
 		}
-		Map<String, Object> mergedConditions = new LinkedHashMap<>();
-		if (existing != null) {
-			mergedConditions.putAll(existing.conditions());
-		}
-		if (conditions != null) {
-			for (Map.Entry<?, ?> entry : conditions.entrySet()) {
-				mergedConditions.put(String.valueOf(entry.getKey()), entry.getValue());
-			}
-		}
-		if (mergedDefCodes.isEmpty() && mergedConditions.isEmpty()) {
+        if (mergedDefCodes.isEmpty()) {
 			return null;
 		}
 		String expectedRaw = ObjectUtils.toString(raw, "");
 		return new MergeResult(expectedRaw,
-				new Draft(java.util.List.copyOf(mergedDefCodes), mergedConditions, System.currentTimeMillis()));
+                new Draft(java.util.List.copyOf(mergedDefCodes), System.currentTimeMillis()));
 	}
 
 	private record MergeResult(String expectedRaw, Draft draft) {
@@ -265,8 +214,7 @@ public class CreateTaskDraftStore {
 		RunStore runs;
 		try {
 			runs = this.runStoreProvider == null ? null : this.runStoreProvider.getIfAvailable();
-		}
-		catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
 			if (LogSampling.canAcquire("task-draft-run-store-unavailable")) {
 				log.warn("RunStore unavailable, task draft skipped runId={}", runId, ex);
 			}
@@ -291,8 +239,7 @@ public class CreateTaskDraftStore {
 		Draft draft;
 		try {
 			draft = this.mapper.readValue(raw, Draft.class);
-		}
-		catch (Exception ex) {
+        } catch (Exception ex) {
 			throw new IllegalStateException("Cannot parse session task draft content taskId=" + taskId, ex);
 		}
 		if (draft == null) {
@@ -304,8 +251,7 @@ public class CreateTaskDraftStore {
 	private String write(Object value) {
 		try {
 			return this.mapper.writeValueAsString(value);
-		}
-		catch (Exception ex) {
+        } catch (Exception ex) {
 			throw new IllegalStateException("Failed to serialize session task draft", ex);
 		}
 	}
@@ -313,8 +259,7 @@ public class CreateTaskDraftStore {
 	private StringRedisTemplate redis() {
 		try {
 			return this.redisProvider == null ? null : this.redisProvider.getIfAvailable();
-		}
-		catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
 			// 轻装配/单测没有 Redis 模板：草案缺席，不影响调用方既有路径
 			if (LogSampling.canAcquire("task-draft-redis-unavailable")) {
 				log.warn("StringRedisTemplate unavailable, task draft skipped", ex);
@@ -324,23 +269,13 @@ public class CreateTaskDraftStore {
 	}
 
 	/**
-	 * 某个任务的草案内容（字段 {@code taskId} 的值）。
-	 *
-	 * @param defCodes   本次 create_task 明确给出的配置项（可能为空：只给了条件）
-	 * @param conditions 结构化条件（空 = 没有候选，<b>不是</b>"明确无筛选"）
-	 * @param atMs       写入时刻（毫秒；0 = 未知，仅排障用）
+     * 某个任务的配置项候选；旧 JSON 中的 conditions 字段不再读取。
 	 */
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	public record Draft(List<String> defCodes, Map<String, Object> conditions, long atMs) {
+    public record Draft(List<String> defCodes, long atMs) {
 
 		public Draft {
 			defCodes = defCodes == null ? List.of() : List.copyOf(defCodes);
-			conditions = conditions == null ? Map.of()
-					: Collections.unmodifiableMap(new LinkedHashMap<>(conditions));
-		}
-
-		public boolean hasConditions() {
-			return !this.conditions.isEmpty();
 		}
 
 	}

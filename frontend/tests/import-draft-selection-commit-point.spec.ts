@@ -142,8 +142,8 @@ function task(id = 7) {
     status: 'ACTIVE',
     currentStep: 'UPLOAD',
     items: [
-      { id: 1, defCode: 'CURRENCY', conditionJson: null },
-      { id: 2, defCode: 'COUNTRY', conditionJson: null }
+      { id: 1, defCode: 'CURRENCY' },
+      { id: 2, defCode: 'COUNTRY' }
     ],
     settingsJson: null
   }

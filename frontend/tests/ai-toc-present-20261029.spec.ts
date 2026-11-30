@@ -171,7 +171,7 @@ describe('1 · 同一事实只留一个提示面', () => {
     expect(wrapper.find('[data-testid="alert-ui-event"]').exists()).toBe(true)
 
     // ② 成功回执（handled=true）：无同步反馈可让位，回执位照常显示
-    store.lastUiEventResult = { event: 'set_conditions', handled: true, message: '已设置筛选条件' }
+    store.lastUiEventResult = { event: 'select_defs', handled: true, message: '已设置筛选条件' }
     await nextTick()
     expect(wrapper.find('[data-testid="alert-ui-event"]').exists()).toBe(true)
     wrapper.unmount()

@@ -59,7 +59,7 @@ import static org.mockito.Mockito.when;
  * 都在<b>唯一上下文刷新点</b>（{@code SpToolCallingManager} 执行循环尾部的
  * {@code refreshRunContext}）之前就挂起：执行循环被 {@code RunParkedException} 打断，刷新一次都
  * 跑不到。于是续跑一直用<b>请求边界</b>的旧 {@code context} 构造下一跳 —— 模型永远看不到
- * {@code select_definitions} / {@code set_conditions} / {@code start_export} 这些步骤工具。
+ * {@code select_definitions} / {@code confirm_step} / {@code start_export} 这些步骤工具。
  *
  * <h2>本用例钉住的三条口径</h2>
  * <ol>
@@ -221,7 +221,7 @@ class ResumeContextRefreshTest {
 		// ② 披露面：下一跳的工具集里出现步骤工具，且终止步骤的工具仍不出现
 		List<String> nextHopTools = toolNames(driveContext);
 		assertThat(nextHopTools).contains("select_definitions", "confirm_step");
-		assertThat(nextHopTools).doesNotContain("set_conditions", "start_export");
+		assertThat(nextHopTools).doesNotContain("start_export");
 
 		// ③ 同一批不扩权：结算用的 Prompt 仍是按<b>批首</b>旧上下文披露的那一份
 		ArgumentCaptor<Prompt> settlementPrompt = ArgumentCaptor.forClass(Prompt.class);
@@ -233,39 +233,54 @@ class ResumeContextRefreshTest {
 				.as("刷新只对下一跳生效：本批结算的披露面逐字等于批首（任务中心）那一份")
 				.containsExactlyInAnyOrderElementsOf(boundaryTools);
 			assertThat(callbacksOf(prompt))
-				.doesNotContain("select_definitions", "confirm_step", "set_conditions");
+				.doesNotContain("select_definitions", "confirm_step");
 		}
 	}
 
-	// ── B：连续推进（QUERY_COND → EXPORT）分别披露条件工具与启动工具 ────────────
+	@Test
+	void invalidCreateConditionsPersistBlockedContextAcrossResume() {
+		this.taskState.set(task(42L, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		PendingToolCall create = entry(CALL_CREATE, "create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[]}}",
+				PendingToolCall.KIND_CONFIRM, PendingToolCall.APPROVED, null,
+				"已创建导出任务 #42（当前步骤：SELECT_DEFS）");
+		create.setCreatedTaskId(42L);
+		RunContextRefresher refresher = new RunContextRefresher(this.taskService);
+		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
+				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
+		refresher.setExportFilterDependencies(this.store, mock(com.example.configmgr.export.filter.ExportFilterDraftStore.class),
+				new com.example.configmgr.export.filter.ExportFilterConditionValidator(schemas,
+						mock(com.example.configmgr.export.filter.ExportFilterOptionService.class)));
+		this.service.setContextRefresher(refresher);
+		seedSuspendedRun(List.of(create));
+		settleApprovedEntries();
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(AiContext.fromMap(this.store.get(RUN_ID).getContext()).getExtra())
+				.containsEntry(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, true);
+		assertThat(contextOfDriveResumed().getExtra())
+				.containsEntry(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, true);
+	}
+
+	// ── B：配置选择推进到 EXPORT 后披露启动工具 ─────────────────────────────
 
 	@Test
-	void consecutiveStepAdvancesDiscloseConditionThenStartExportAfterEachRefresh() {
+	void stepAdvanceToExportDisclosesStartExportAfterRefresh() {
 		AiContext wizard = AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE", null);
 		seedSuspendedRun(List.of(entry(CALL_STEP, "confirm_step", "{}", PendingToolCall.KIND_FRONTEND,
 				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(), "前端已执行：confirm_step")));
 		this.store.get(RUN_ID).setContext(wizard.toMap());
 		this.store.save(this.store.get(RUN_ID));
-
-		// 第一次推进：前端已把任务推进到 QUERY_COND（权威值），刷新后条件工具披露
-		this.taskState.set(task(42L, Task.TaskType.EXPORT, "QUERY_COND", Task.TaskStatus.ACTIVE));
+		this.taskState.set(task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
 		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
 			.thenReturn("已执行");
 
 		assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
 		AiContext afterFirst = contextOfDriveResumed();
-		assertThat(afterFirst.getStep()).isEqualTo("QUERY_COND");
-		List<String> atQueryCond = toolNames(afterFirst);
-		assertThat(atQueryCond).contains("set_conditions");
-		assertThat(atQueryCond).doesNotContain("start_export");
-
-		// 第二次 park → 续跑：步骤再推到 EXPORT，下一跳才披露 start_export
-		repark(wizard.toMap());
-		this.taskState.set(task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
-		assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		AiContext afterSecond = contextOfDriveResumed();
-		assertThat(afterSecond.getStep()).isEqualTo("EXPORT");
-		assertThat(toolNames(afterSecond)).contains("start_export");
+		assertThat(afterFirst.getStep()).isEqualTo("EXPORT");
+		assertThat(toolNames(afterFirst)).contains("start_export");
 	}
 
 	// ── C：刷新后给模型权威工作区状态（SYSTEM 的工作区段重写，其余历史不动）────
@@ -342,15 +357,15 @@ class ResumeContextRefreshTest {
 	 * <p>本用例锁五条：
 	 * <ol>
 	 * <li>交棒前按 {@code taskId} 读 {@code TaskService} 的权威 {@code type/currentStep/status}；</li>
-	 * <li>披露面按新步骤重算（QUERY_COND 才给 {@code set_conditions}）；</li>
-	 * <li>交棒历史的工作区段换成新步骤（模型看到 QUERY_COND）；</li>
+	 * <li>披露面按新步骤重算（EXPORT 才给 {@code start_export}）；</li>
+	 * <li>交棒历史的工作区段换成新步骤（模型看到 EXPORT）；</li>
 	 * <li>结果写回快照（下一次续跑/读侧同一份事实）；</li>
 	 * <li>批内结算仍用<b>批首</b>上下文（不扩权）。</li>
 	 * </ol>
 	 */
 	@Test
 	void nonRefreshToolBatchStillSyncsAuthoritativeStepBeforeHandoff() {
-		this.taskState.set(task(42L, Task.TaskType.EXPORT, "QUERY_COND", Task.TaskStatus.ACTIVE));
+		this.taskState.set(task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
 		seedSuspendedRun(List.of(entry("call-select", "select_definitions", "{\"codes\":[\"CURRENCY\"]}",
 				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(),
 				"前端已执行：select_definitions")));
@@ -362,22 +377,22 @@ class ResumeContextRefreshTest {
 
 		// ① 下一跳步骤/类型/状态来自任务权威值
 		AiContext drive = contextOfDriveResumed();
-		assertThat(drive.getStep()).isEqualTo("QUERY_COND");
+		assertThat(drive.getStep()).isEqualTo("EXPORT");
 		assertThat(drive.getTaskType()).isEqualTo("EXPORT");
 		assertThat(drive.getTaskStatus()).isEqualTo("ACTIVE");
 		// ② 披露面按新步骤重算
-		assertThat(toolNames(drive)).contains("set_conditions").doesNotContain("select_definitions");
+		assertThat(toolNames(drive)).contains("start_export").doesNotContain("select_definitions");
 		// ③ 工作区状态跟着换（交棒历史里的 SYSTEM 段）
-		assertThat(systemTextOfDriveResumed()).contains("当前步骤: QUERY_COND");
+		assertThat(systemTextOfDriveResumed()).contains("当前步骤: EXPORT");
 		// ④ 写回快照
-		assertThat(AiContext.fromMap(this.store.get(RUN_ID).getContext()).getStep()).isEqualTo("QUERY_COND");
+		assertThat(AiContext.fromMap(this.store.get(RUN_ID).getContext()).getStep()).isEqualTo("EXPORT");
 
 		// ⑤ 批内不扩权：结算 Prompt 仍是批首（SELECT_DEFS）那一份
 		ArgumentCaptor<Prompt> settlementPrompt = ArgumentCaptor.forClass(Prompt.class);
 		verify(this.toolCallingManager).resolvePending(eq(RUN_ID), settlementPrompt.capture(),
 				any(PendingToolCall.class));
 		assertThat(callbacksOf(settlementPrompt.getValue()))
-			.contains("select_definitions").doesNotContain("set_conditions");
+			.contains("select_definitions");
 	}
 
 	/**
@@ -385,7 +400,7 @@ class ResumeContextRefreshTest {
 	 */
 	@Test
 	void taskReadFailureOnlyWarnsAndKeepsTheSnapshotStep() {
-		this.taskState.set(task(42L, Task.TaskType.EXPORT, "QUERY_COND", Task.TaskStatus.ACTIVE));
+		this.taskState.set(task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
 		when(this.taskService.findByIdRaw(42L)).thenThrow(new IllegalStateException("读取任务失败（用例）"));
 		seedSuspendedRun(List.of(entry("call-select-fail", "select_definitions", "{\"codes\":[\"CURRENCY\"]}",
 				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(),
@@ -398,7 +413,7 @@ class ResumeContextRefreshTest {
 
 		AiContext drive = contextOfDriveResumed();
 		assertThat(drive.getStep()).as("读失败保留旧步骤").isEqualTo("SELECT_DEFS");
-		assertThat(toolNames(drive)).contains("select_definitions").doesNotContain("set_conditions");
+		assertThat(toolNames(drive)).contains("select_definitions");
 	}
 
 	/**
@@ -408,7 +423,7 @@ class ResumeContextRefreshTest {
 	@Test
 	void resumedSlotsFollowLatestPageFactsAndDropStaleTaskSlots() {
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
-		Task task = task(42L, Task.TaskType.EXPORT, "QUERY_COND", Task.TaskStatus.ACTIVE,
+		Task task = task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE,
 				"CURRENCY");
 		this.taskState.set(task);
 		when(this.taskService.findById(42L)).thenReturn(task);
@@ -418,7 +433,7 @@ class ResumeContextRefreshTest {
 		seedSuspendedContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE",
 				Map.of("pageId", "export", "selectedDefs", List.of(), "selectionSynced", true,
 						TaskSlots.EXTRA_KEY,
-						new TaskSlots("EXPORT", List.of("CURRENCY"), List.of()).toMap())));
+						new TaskSlots("EXPORT", List.of("CURRENCY")).toMap())));
 		settleApprovedEntries();
 
 		assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
@@ -426,7 +441,6 @@ class ResumeContextRefreshTest {
 		AiContext drive = contextOfDriveResumed();
 		assertThat(TaskSlots.fromExtra(drive.getExtra()).defCodes())
 			.as("页面显式空 + 已同步 ⇒ 权威空，旧槽位/任务条目都不得复活").isEmpty();
-		assertThat(TaskSlots.fromExtra(drive.getExtra()).conditions()).isEmpty();
 		assertThat(TaskSlots.fromExtra(AiContext.fromMap(this.store.get(RUN_ID).getContext()).getExtra()).defCodes())
 			.as("重算结果写回快照").isEmpty();
 	}
@@ -647,15 +661,6 @@ class ResumeContextRefreshTest {
 		@ToolChannel(ToolMeta.Channel.FRONTEND)
 		public String selectDefinitions(@ToolParam(description = "配置定义编码列表") String[] codes,
 				@ToolParam(description = "选择模式", required = false) String mode) {
-			return "前端哨兵桩（永不执行）";
-		}
-
-		@Tool(name = "set_conditions", description = "设置查询条件")
-		@ToolScope({ "task:EXPORT/QUERY_COND" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String setConditions(@ToolParam(description = "批量项") java.util.List<com.example.configmgr.ai.tools.AiTools.ConditionItem> items) {
 			return "前端哨兵桩（永不执行）";
 		}
 

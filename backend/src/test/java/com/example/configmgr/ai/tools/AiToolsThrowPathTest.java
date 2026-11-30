@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,7 +57,9 @@ class AiToolsThrowPathTest {
     @Test
     void startExportOnCancelledTaskThrowsInsteadOfString() {
         long taskId = cancelledExportTask();
-        assertThatThrownBy(() -> aiTools.startExport(taskId))
+        assertThatThrownBy(() -> aiTools.startExport(taskId, List.of(
+                new com.example.configmgr.export.filter.ExportJobInput.Item("CURRENCY", Map.of())),
+                1L, "sha256:confirmed", null))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("TASK_FINALIZED");
     }
@@ -127,7 +130,11 @@ class AiToolsThrowPathTest {
     // ───────────────────────── helpers ─────────────────────────
 
     private long cancelledExportTask() {
-        return taskWithStatus(Task.TaskType.EXPORT, Task.TaskStatus.CANCELLED);
+        Task task = taskService.create(Task.TaskType.EXPORT, "R137-AI-导出-取消");
+        taskService.selectDefs(task.getId(), List.of("CURRENCY"));
+        task.setStatus(Task.TaskStatus.CANCELLED);
+        taskRepository.save(task);
+        return task.getId();
     }
 
     private long cancelledImportTask() {

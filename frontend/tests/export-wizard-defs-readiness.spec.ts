@@ -120,7 +120,7 @@ function task() {
     type: 'EXPORT',
     status: 'IN_PROGRESS',
     currentStep: 'EXPORT',
-    items: [{ id: 1, defCode: 'DEMO', conditionJson: null }],
+    items: [{ id: 1, defCode: 'DEMO' }],
     settingsJson: null
   }
 }

@@ -68,10 +68,10 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 			CreateTaskDraftStore drafts = new CreateTaskDraftStore(provider(support.redis), support.mapper,
 					support.aiProperties, provider(runs));
 			valid &= support.stage(dataset, "draft_seed_real_snapshot", () -> {
-				drafts.save(runId, 101L, List.of("BASE"), Map.of("base", "1"));
+				drafts.save(runId, 101L, List.of("BASE"));
 				CreateTaskDraftStore.Draft seed = drafts.read(runId, 101L);
 				return support.check(dataset, "draft_seed_written",
-						seed != null && seed.defCodes().equals(List.of("BASE")) && seed.hasConditions(),
+						seed != null && seed.defCodes().equals(List.of("BASE")),
 						"real RunStore.snapshotOwner resolves the session before the draft write");
 			});
 
@@ -101,21 +101,20 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 				dataset.attributes.put("draftWriterSecondAlive", second.isAlive());
 				dataset.attributes.put("draftMergedDraft", String.valueOf(mergedDraft));
 				merged &= support.check(dataset, "draft_complementary_values_not_lost", mergedDraft != null
-						&& mergedDraft.defCodes().containsAll(List.of("BASE", "A", "B"))
-						&& mergedDraft.conditions().keySet().containsAll(java.util.Set.of("base", "A", "B")),
-						"concurrent complementary defCodes/conditions must merge rather than last-write-wins");
+						&& mergedDraft.defCodes().containsAll(List.of("BASE", "A", "B")),
+						"concurrent complementary defCodes must merge rather than last-write-wins");
 				return merged;
 			});
 
 			if (support.faultEnabled("hget")) {
 				valid &= support.stage(dataset, "draft_read_failure_preserves_old", () -> {
-					drafts.save(runId, 102L, List.of("KEEP"), Map.of("keep", "yes"));
+					drafts.save(runId, 102L, List.of("KEEP"));
 					support.faults.failNext("hget", draftKey);
-					boolean rejected = expectFailure(() -> drafts.save(runId, 102L, List.of("NEW"), Map.of()));
+					boolean rejected = expectFailure(() -> drafts.save(runId, 102L, List.of("NEW")));
 					support.faults.clear();
 					CreateTaskDraftStore.Draft after = drafts.read(runId, 102L);
 					return support.check(dataset, "draft_read_failure_no_overwrite", rejected && after != null
-							&& after.defCodes().equals(List.of("KEEP")) && after.conditions().containsKey("keep"),
+							&& after.defCodes().equals(List.of("KEEP")),
 							"HGET failure must abort the write and preserve the previous draft");
 				});
 			}
@@ -149,7 +148,7 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 	private static void save(CreateTaskDraftStore drafts, String runId, long taskId, String value,
 			List<Throwable> failures) {
 		try {
-			drafts.save(runId, taskId, List.of(value), Map.of(value, value));
+			drafts.save(runId, taskId, List.of(value));
 		}
 		catch (Throwable ex) {
 			failures.add(ex);

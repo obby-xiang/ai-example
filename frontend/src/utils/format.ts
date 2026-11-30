@@ -93,7 +93,6 @@ export const TASK_TYPE_LABELS: Record<TaskType, string> = {
 /** 步骤 key → 中文（与后端 @ToolScope 标签一致）。 */
 export const STEP_LABELS: Record<string, string> = {
   SELECT_DEFS: '选择配置项',
-  QUERY_COND: '查询条件',
   EXPORT: '导出执行',
   UPLOAD: '上传文件',
   PRECHECK: '预检查',

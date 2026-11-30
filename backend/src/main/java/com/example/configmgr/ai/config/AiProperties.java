@@ -779,11 +779,10 @@ public class AiProperties {
 		 * 即时执行类前端工具（{@code navigate_to} 等）的回执等待上限（<b>等机器</b>，默认 120s）。
 		 *
 		 * <p><b>哪些工具读本键</b>（用户裁决 2026-10-20 第 2 条）：只有"下发了就等一个机器回执"的
-		 * 即时执行类前端工具 —— 共 <b>6 个</b>：
+         * 即时执行类前端工具 —— 共 <b>5 个</b>：
 		 * <ul>
 		 * <li>{@code navigate_to}（页面导航）</li>
 		 * <li>{@code select_definitions}（选择配置项）</li>
-		 * <li>{@code set_conditions}（设置查询条件）</li>
 		 * <li>{@code confirm_step}（推进向导步骤）</li>
 		 * <li>{@code open_export_file_editor}（打开在线编辑器）</li>
 		 * <li>{@code download_export_files}（触发浏览器下载）</li>
@@ -842,7 +841,9 @@ public class AiProperties {
 		 */
 		private Duration interEventTimeout = Duration.ofSeconds(90);
 
-		/** 单轮最大尝试次数（首轮 + 重试次数-1）。 */
+        /**
+         * 单轮最大尝试次数（首轮 + 重试次数-1）。
+         */
 		private int maxAttempts = 2;
 
 		/**
@@ -943,10 +944,14 @@ public class AiProperties {
 		 */
 		private int maxDispatchRetries = 15;
 
-		/** 第一次重派发的间隔（缺省 2s；之后按 2 的幂递增，封顶见 {@link #dispatchRetryMaxDelay}）。 */
+        /**
+         * 第一次重派发的间隔（缺省 2s；之后按 2 的幂递增，封顶见 {@link #dispatchRetryMaxDelay}）。
+         */
 		private Duration dispatchRetryDelay = Duration.ofSeconds(2);
 
-		/** 重派发间隔的封顶（缺省 30s；避免指数退避把调度器占成高频轮询）。 */
+        /**
+         * 重派发间隔的封顶（缺省 30s；避免指数退避把调度器占成高频轮询）。
+         */
 		private Duration dispatchRetryMaxDelay = Duration.ofSeconds(30);
 
 	}
@@ -972,7 +977,9 @@ public class AiProperties {
 		 */
 		private boolean onStartup = false;
 
-		/** 启动扫描的延迟（等 Web 容器与 Redis 连接就绪，避免与启动路径抢资源）。 */
+        /**
+         * 启动扫描的延迟（等 Web 容器与 Redis 连接就绪，避免与启动路径抢资源）。
+         */
 		private Duration startupDelay = Duration.ofSeconds(8);
 
 		/**
@@ -1025,7 +1032,9 @@ public class AiProperties {
 		 */
 		private Duration zombieMargin = Duration.ofSeconds(60);
 
-		/** 单次启动扫描最多自动续跑多少轮（防止启动瞬间把挂起池占满）。 */
+        /**
+         * 单次启动扫描最多自动续跑多少轮（防止启动瞬间把挂起池占满）。
+         */
 		private int maxOnStartup = 10;
 
 		/**
@@ -1119,11 +1128,15 @@ public class AiProperties {
 			 */
 			private Duration ttl = Duration.ofMinutes(10);
 
-			/** watchdog 续期间隔（ADR-5 补记 CH-P4：锁须带续期）。 */
+            /**
+             * watchdog 续期间隔（ADR-5 补记 CH-P4：锁须带续期）。
+             */
 			private Duration watchdog = Duration.ofSeconds(30);
 		}
 
-		/** 会话销毁 pending 的自动重试闭环（{@code app.ai.session.purge-retry.*}）。 */
+        /**
+         * 会话销毁 pending 的自动重试闭环（{@code app.ai.session.purge-retry.*}）。
+         */
 		private PurgeRetry purgeRetry = new PurgeRetry();
 
 		/**
@@ -1262,32 +1275,46 @@ public class AiProperties {
 
 		private Callback callback = new Callback();
 
-		/** 模型侧（{@code role:tool} 回填）的预算与分档。 */
+        /**
+         * 模型侧（{@code role:tool} 回填）的预算与分档。
+         */
 		@Getter
 	@Setter
 	@ToString
 		public static class Model {
 
-			/** 回填模型的最大行数（0 = 不限；JSON 转义形态的 {@code \n} 也计行）。 */
+            /**
+             * 回填模型的最大行数（0 = 不限；JSON 转义形态的 {@code \n} 也计行）。
+             */
 			private int maxRows = 200;
 
-			/** 具名工具的默认字符上限（0 = 不限；G5 由 8000 提到 20000）。 */
+            /**
+             * 具名工具的默认字符上限（0 = 不限；G5 由 8000 提到 20000）。
+             */
 			private int defaultMaxChars = 20_000;
 
-			/** 拿不到工具名 / 未注册工具的兜底字符上限（0 = 不限；保留旧的 8000 口径）。 */
+            /**
+             * 拿不到工具名 / 未注册工具的兜底字符上限（0 = 不限；保留旧的 8000 口径）。
+             */
 			private int fallbackMaxChars = 8_000;
 
-			/** 逐工具覆盖（工具名 → 字符上限；0 = 该工具不限）。 */
+            /**
+             * 逐工具覆盖（工具名 → 字符上限；0 = 该工具不限）。
+             */
 			private Map<String, Integer> perTool = new LinkedHashMap<>();
 		}
 
-		/** 前端/SSE 侧的单帧预算。 */
+        /**
+         * 前端/SSE 侧的单帧预算。
+         */
 		@Getter
 	@Setter
 	@ToString
 		public static class Ui {
 
-			/** 单帧 JSON 的 UTF-8 字节上限的<b>单一事实源</b>（缺省 64KB）。 */
+            /**
+             * 单帧 JSON 的 UTF-8 字节上限的<b>单一事实源</b>（缺省 64KB）。
+             */
 			public static final int DEFAULT_MAX_FRAME_BYTES = 64 * 1024;
 
 			/**
@@ -1319,13 +1346,17 @@ public class AiProperties {
 			private int maxFrameBytes = DEFAULT_MAX_FRAME_BYTES;
 		}
 
-		/** 前端工具结果回灌端点（{@code POST /api/ai/frontend-tool-result}）的单条上限。 */
+        /**
+         * 前端工具结果回灌端点（{@code POST /api/ai/frontend-tool-result}）的单条上限。
+         */
 		@Getter
 	@Setter
 	@ToString
 		public static class Callback {
 
-			/** 回灌载荷的字符上限（超限<b>截断 + 标记</b>，不 400 —— 拒绝回灌会让这一轮永久挂起）。 */
+            /**
+             * 回灌载荷的字符上限（超限<b>截断 + 标记</b>，不 400 —— 拒绝回灌会让这一轮永久挂起）。
+             */
 			private int maxChars = 8_000;
 		}
 	}
@@ -1402,13 +1433,19 @@ public class AiProperties {
 	@ToString
 	public static class Lease {
 
-		/** 租约有效期（秒级冗余：续租间隔的三倍）。 */
+        /**
+         * 租约有效期（秒级冗余：续租间隔的三倍）。
+         */
 		private Duration ttl = Duration.ofSeconds(30);
 
-		/** 持有者的续租间隔。 */
+        /**
+         * 持有者的续租间隔。
+         */
 		private Duration renewInterval = Duration.ofSeconds(10);
 
-		/** 抢租失败后的退避重试间隔（TTL + 5s 余量）。 */
+        /**
+         * 抢租失败后的退避重试间隔（TTL + 5s 余量）。
+         */
 		private Duration retryDelay = Duration.ofSeconds(35);
 
 		/**
@@ -1440,7 +1477,9 @@ public class AiProperties {
 	@ToString
 	public static class Lock {
 
-		/** 是否启用资源互斥（{@code ai:lock:*}）。false ⇒ 使用方不抢锁、不释放（本层不续租，见 {@link Lease#getResourceTtl()}）。 */
+        /**
+         * 是否启用资源互斥（{@code ai:lock:*}）。false ⇒ 使用方不抢锁、不释放（本层不续租，见 {@link Lease#getResourceTtl()}）。
+         */
 		private boolean enabled = true;
 	}
 
@@ -1461,10 +1500,14 @@ public class AiProperties {
 	@ToString
 	public static class Input {
 
-		/** 单条 message 的字符上限的<b>单一事实源</b>（前端 {@code MESSAGE_MAX_CHARS} 与它同值）。 */
+        /**
+         * 单条 message 的字符上限的<b>单一事实源</b>（前端 {@code MESSAGE_MAX_CHARS} 与它同值）。
+         */
 		public static final int DEFAULT_MAX_CHARS = 2000;
 
-		/** 单条 message 的字符上限（2000）。 */
+        /**
+         * 单条 message 的字符上限（2000）。
+         */
 		private int maxChars = DEFAULT_MAX_CHARS;
 	}
 
@@ -1507,13 +1550,19 @@ public class AiProperties {
 		 */
 		private int reserveTokens = 13000;
 
-		/** L1（工具结果清除）触发线（对 {@code limit − reserve} 的百分比）。 */
+        /**
+         * L1（工具结果清除）触发线（对 {@code limit − reserve} 的百分比）。
+         */
 		private int l1Percent = 70;
 
-		/** L2（滑窗 + 递归摘要）触发线（批③ 已消费）。 */
+        /**
+         * L2（滑窗 + 递归摘要）触发线（批③ 已消费）。
+         */
 		private int l2Percent = 80;
 
-		/** L3（硬截断兜底）触发线（批③ 已消费）。 */
+        /**
+         * L3（硬截断兜底）触发线（批③ 已消费）。
+         */
 		private int l3Percent = 95;
 
 		/**
@@ -1526,22 +1575,34 @@ public class AiProperties {
 		 */
 		private int hysteresisPercent = 60;
 
-		/** 最近多少对工具结果不清理（L1 的 pin；调研"保留最近 3–5 对"取上限 = 保守）。 */
+        /**
+         * 最近多少对工具结果不清理（L1 的 pin；调研"保留最近 3–5 对"取上限 = 保守）。
+         */
 		private int keepToolPairs = 5;
 
-		/** 最近多少轮逐字保留（L2 的 pin；调研"保留最近 6–8 轮"取下限 = 省 token 优先；批③ 已消费）。 */
+        /**
+         * 最近多少轮逐字保留（L2 的 pin；调研"保留最近 6–8 轮"取下限 = 省 token 优先；批③ 已消费）。
+         */
 		private int keepRecentTurns = 6;
 
-		/** 摘要分块大小（token；批③ 已消费）。必须小于 {@link #reserveTokens}，保证摘要请求自身不越窗。 */
+        /**
+         * 摘要分块大小（token；批③ 已消费）。必须小于 {@link #reserveTokens}，保证摘要请求自身不越窗。
+         */
 		private int chunkTokens = 8000;
 
-		/** 一次摘要请求的硬上限（批③ 已消费；失败即熔断路径，不回退到截断）。 */
+        /**
+         * 一次摘要请求的硬上限（批③ 已消费；失败即熔断路径，不回退到截断）。
+         */
 		private Duration summaryTimeout = Duration.ofSeconds(60);
 
-		/** 连续失败多少次熔断（批③ 已消费；调研 §①"连续失败 3 次熔断"）。 */
+        /**
+         * 连续失败多少次熔断（批③ 已消费；调研 §①"连续失败 3 次熔断"）。
+         */
 		private int fuseThreshold = 3;
 
-		/** 熔断冷却窗（批③ 已消费；到点半开重试一次，失败重新计数 —— 不升指数，避免长尾锁死）。 */
+        /**
+         * 熔断冷却窗（批③ 已消费；到点半开重试一次，失败重新计数 —— 不升指数，避免长尾锁死）。
+         */
 		private Duration fuseCooldown = Duration.ofMinutes(10);
 
 	}
@@ -1564,46 +1625,74 @@ public class AiProperties {
 	@ToString
 	public static class Kb {
 
-		/** 总开关（关 = 不建索引、工具返回"知识库未启用"）。 */
+        /**
+         * 总开关（关 = 不建索引、工具返回"知识库未启用"）。
+         */
 		private boolean enabled = true;
 
-		/** 知识源类型：{@code local}（默认，读 {@link #dir}）/ {@code http}（生产形态，读 {@link Http}）。 */
+        /**
+         * 知识源类型：{@code local}（默认，读 {@link #dir}）/ {@code http}（生产形态，读 {@link Http}）。
+         */
 		private String source = "local";
 
-		/** local 源的知识目录（{@code *.md} + {@code manifest.json}）。 */
+        /**
+         * local 源的知识目录（{@code *.md} + {@code manifest.json}）。
+         */
 		private String dir = "./data/kb";
 
-		/** 索引目录（Lucene FSDirectory；热重载在其中的 tmp 子目录建新索引后原子切换）。 */
+        /**
+         * 索引目录（Lucene FSDirectory；热重载在其中的 tmp 子目录建新索引后原子切换）。
+         */
 		private String indexDir = "./data/kb-index";
 
-		/** 定时刷新间隔（默认 10m；0/负值启动失败，见 {@code verifyKb}）。 */
+        /**
+         * 定时刷新间隔（默认 10m；0/负值启动失败，见 {@code verifyKb}）。
+         */
 		private Duration refreshInterval = Duration.ofMinutes(10);
 
-		/** 单轮刷新的等待预算（默认 30s；不是不可中断底层 I/O 的硬截止）。 */
+        /**
+         * 单轮刷新的等待预算（默认 30s；不是不可中断底层 I/O 的硬截止）。
+         */
 		private Duration refreshWaitBudget = Duration.ofSeconds(30);
 
-		/** {@code kb_search} 的默认条数（5）。 */
+        /**
+         * {@code kb_search} 的默认条数（5）。
+         */
 		private int topKDefault = 5;
 
-		/** {@code kb_search} 的服务端硬上限（10；入参超限即强截）。 */
+        /**
+         * {@code kb_search} 的服务端硬上限（10；入参超限即强截）。
+         */
 		private int topKMax = 10;
 
-		/** {@code kb_read_doc} 的默认字符数（4000）。 */
+        /**
+         * {@code kb_read_doc} 的默认字符数（4000）。
+         */
 		private int readMaxCharsDefault = 4000;
 
-		/** {@code kb_read_doc} 的服务端字符上限（8000）。 */
+        /**
+         * {@code kb_read_doc} 的服务端字符上限（8000）。
+         */
 		private int readMaxCharsMax = 8000;
 
-		/** 切块的合并下限（300 字；同一章节内的短段落合并到它）。 */
+        /**
+         * 切块的合并下限（300 字；同一章节内的短段落合并到它）。
+         */
 		private int chunkMinChars = 300;
 
-		/** 切块的硬上限（800 字；超出必须切分，单个超长段落按它硬切）。 */
+        /**
+         * 切块的硬上限（800 字；超出必须切分，单个超长段落按它硬切）。
+         */
 		private int chunkMaxChars = 800;
 
-		/** 命中档 high 的相对阈值（对本次最高分取比，0.7）：原始 BM25 分不给模型，只给档位。 */
+        /**
+         * 命中档 high 的相对阈值（对本次最高分取比，0.7）：原始 BM25 分不给模型，只给档位。
+         */
 		private double matchHighRatio = 0.7;
 
-		/** 命中档 medium 的相对阈值（0.4；低于它为 low）。 */
+        /**
+         * 命中档 medium 的相对阈值（0.4；低于它为 low）。
+         */
 		private double matchMediumRatio = 0.4;
 
 		private Http http = new Http();
@@ -1621,30 +1710,44 @@ public class AiProperties {
 	@ToString
 		public static class Cache {
 
-			/** 是否启用缓存层（Redis 不可用时自动降级直连源，见 {@code CachedKbSource}）。 */
+            /**
+             * 是否启用缓存层（Redis 不可用时自动降级直连源，见 {@code CachedKbSource}）。
+             */
 			private boolean enabled = true;
 
-			/** 刷新权锁的 TTL（{@code SET NX PX}，默认 30s；持有者按 TTL/3 以 token 续租，崩溃后过期让位）。 */
+            /**
+             * 刷新权锁的 TTL（{@code SET NX PX}，默认 30s；持有者按 TTL/3 以 token 续租，崩溃后过期让位）。
+             */
 			private Duration lockTtl = Duration.ofSeconds(30);
 
-			/** 版本号轮询间隔（默认 30s）：其它实例在 manifest HASH 内随 JSON 原子发布 cv3 后，本实例最迟一个周期发现。 */
+            /**
+             * 版本号轮询间隔（默认 30s）：其它实例在 manifest HASH 内随 JSON 原子发布 cv3 后，本实例最迟一个周期发现。
+             */
 			private Duration versionPollInterval = Duration.ofSeconds(30);
 		}
 
-		/** 生产 HTTP 源（{@code app.ai.kb.http.*}）。 */
+        /**
+         * 生产 HTTP 源（{@code app.ai.kb.http.*}）。
+         */
 		@Getter
 	@Setter
 	@ToString
 		public static class Http {
 
-			/** 知识服务基地址（如 {@code https://kb.internal/api/kb}；manifest 与文档都相对它解析）。 */
+            /**
+             * 知识服务基地址（如 {@code https://kb.internal/api/kb}；manifest 与文档都相对它解析）。
+             */
 			@ToString.Exclude
 			private String baseUrl = "";
 
-			/** 连接超时（默认 5s）。 */
+            /**
+             * 连接超时（默认 5s）。
+             */
 			private Duration connectTimeout = Duration.ofSeconds(5);
 
-			/** 读超时（默认 10s）。 */
+            /**
+             * 读超时（默认 10s）。
+             */
 			private Duration readTimeout = Duration.ofSeconds(10);
 
 			/**

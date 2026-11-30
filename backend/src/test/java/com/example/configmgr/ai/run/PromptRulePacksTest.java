@@ -16,34 +16,29 @@ class PromptRulePacksTest {
 
     @Test
     void createTaskRulesKeepOnlyActionPriorityAndKnownInformation() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.SET_CONDITIONS));
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.CONFIRM_STEP));
 
         assertThat(rules).contains("用户明确新建时直接 create_task")
                 .contains("不先用列表摸底")
                 .contains("已知")
                 .contains("defCodes 必传；未提及时传 []，提及时传编码或名称")
                 .contains("字段未知时保留条件并传 fieldCode=null，由宿主在创建前解析或收集")
-                .doesNotContain("defCodes 与 conditions 独立判断")
-                .doesNotContain("单配置且条件已知")
-                .doesNotContain("多配置且条件已知")
-                .doesNotContain("紧凑修饰也可构成条件")
-                .doesNotContain("逐项各调用一次");
+                .doesNotContain("set_conditions")
+                .doesNotContain("QUERY_COND");
     }
 
     @Test
-    void conditionRulesUseHostModeAndSingleBatchWithoutPerItemCalls() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.SET_CONDITIONS, AiToolNames.CONFIRM_STEP));
+    void formRulesDoNotDiscloseLegacyConditionPurpose() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM, AiToolNames.CONFIRM_STEP));
 
-        assertThat(rules).contains("conditionMode=ALL/CUSTOM")
-                .contains("ALL 或 CUSTOM 留空均由宿主直接 confirm_step")
-                .contains("一次 set_conditions(items)")
-                .doesNotContain("create_task 的 {} 只表示条件未决定")
-                .doesNotContain("逐项各调用一次")
-                .doesNotContain("单个非必填自由文本框");
+        assertThat(rules).contains("导出筛选值在启动确认卡中核对和修改")
+                .doesNotContain("SET_CONDITIONS")
+                .doesNotContain("conditionMode")
+                .doesNotContain("QUERY_COND");
     }
 
     @Test
-    void toolDescriptionsAndYamlUseCurrentConditionWorkflowAndVersion() throws NoSuchMethodException {
+    void toolDescriptionsAndYamlUseFixedFilterLaunchWorkflowAndVersion() throws NoSuchMethodException {
         YamlToolDefinitionSource yamlSource = new YamlToolDefinitionSource();
         List<ToolDefinitionOverride> overrides = List.of(yamlSource.load().find(AiToolNames.CREATE_TASK),
                 yamlSource.load().find(AiToolNames.CONFIRM_STEP));
@@ -54,15 +49,12 @@ class PromptRulePacksTest {
                 AiTools.class.getMethod("confirmStep", String.class).getAnnotation(Tool.class));
 
         for (ToolDefinitionOverride override : overrides) {
-            assertThat(override.description()).contains("conditionMode=ALL/CUSTOM")
-                    .contains("ALL 或 CUSTOM 留空均由宿主直接 confirm_step")
-                    .doesNotContain("单个非必填自由文本框");
+            assertThat(override.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
         for (Tool annotation : annotations) {
-            assertThat(annotation.description()).contains("conditionMode=ALL/CUSTOM")
-                    .contains("ALL 或 CUSTOM 留空均由宿主直接 confirm_step")
-                    .doesNotContain("单个非必填自由文本框");
+            assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
-        assertThat(yamlSource.version()).isEqualTo("2026-10-27.42");
+        assertThat(yamlSource.version()).isEqualTo("2026-11-30.1");
     }
+
 }

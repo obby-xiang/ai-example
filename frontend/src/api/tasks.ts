@@ -33,11 +33,6 @@ export function selectDefs(id: number, defCodes: string[]): Promise<Task> {
   return post<Task>(`/tasks/${id}/select-defs`, { defCodes })
 }
 
-/** 设置某配置项的查询条件（conditionJson，条目转 READY）。 */
-export function setCondition(id: number, defCode: string, condition: unknown): Promise<void> {
-  return put<void>(`/tasks/${id}/items/${encodeURIComponent(defCode)}/condition`, { condition })
-}
-
 /** 跳转步骤（currentStep 白名单由后端与工具标签共同约束）。 */
 export function goToStep(id: number, step: string): Promise<Task> {
   return put<Task>(`/tasks/${id}/step`, { step })
@@ -114,6 +109,7 @@ export interface TaskEventsOptions {
 export interface TaskEventSubscription {
   readonly readyState: number
   onopen: ((ev: Event) => void) | null
+
   close(): void
 }
 
@@ -234,7 +230,6 @@ export const tasksApi = {
   createTask,
   deleteTask,
   selectDefs,
-  setCondition,
   goToStep,
   setImportMode,
   getFiles,

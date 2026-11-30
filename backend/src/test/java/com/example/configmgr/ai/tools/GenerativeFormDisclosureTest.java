@@ -69,8 +69,8 @@ class GenerativeFormDisclosureTest {
     void disclosedAtTaskCenterAndInsideTaskWizards() {
         // 场景①：任务中心（AI 面板的主现场）
         assertThat(namesFor(AiContext.of("tasks", null, null, null, null))).contains(GenerativeFormRules.TOOL_NAME);
-        // 场景①：导出向导（含「查询条件」步 —— 条件填写不必跳转向导）
-        for (String step : List.of("SELECT_DEFS", "QUERY_COND", "EXPORT")) {
+        // 场景①：导出向导
+        for (String step : List.of("SELECT_DEFS", "EXPORT")) {
             assertThat(namesFor(AiContext.of("export", "EXPORT", step, 1L, null)))
                     .as("EXPORT/%s 应披露 generative_form", step)
                     .contains(GenerativeFormRules.TOOL_NAME);
@@ -101,7 +101,6 @@ class GenerativeFormDisclosureTest {
                 AiContext.of("definitions", null, null, null, null),
                 AiContext.of("data", null, null, null, null),
                 AiContext.of("export", "EXPORT", "SELECT_DEFS", 1L, null),
-                AiContext.of("export", "EXPORT", "QUERY_COND", 1L, null),
                 AiContext.of("export", "EXPORT", "EXPORT", 1L, null),
                 AiContext.of("import", "IMPORT", "UPLOAD", 1L, null),
                 AiContext.of("import", "IMPORT", "PRECHECK", 1L, null),
@@ -117,7 +116,7 @@ class GenerativeFormDisclosureTest {
 
     @Test
     void toolBodyIsSentinelStub() {
-        AiTools.FormSpec form = new AiTools.FormSpec("FILTER", "筛选条件",
+        AiTools.FormSpec form = new AiTools.FormSpec("CLARIFY", "信息确认",
                 List.of(new AiTools.FormField("keyword", "关键字", "text", true, "CNY", null, "如 CNY",
                         null, null, null, null, null, null, null, null, null, null,
                         null, null, null, null, null)));
@@ -142,9 +141,9 @@ class GenerativeFormDisclosureTest {
         mockMvc.perform(get("/api/ai/tools").param("page", "data"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.toolNames").value(not(hasItem(GenerativeFormRules.TOOL_NAME))));
-        mockMvc.perform(get("/api/ai/tools").param("taskType", "EXPORT").param("step", "QUERY_COND"))
+        mockMvc.perform(get("/api/ai/tools").param("taskType", "EXPORT").param("step", "EXPORT"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.context").value("task:EXPORT/QUERY_COND"))
+                .andExpect(jsonPath("$.data.context").value("task:EXPORT/EXPORT"))
                 .andExpect(jsonPath("$.data.toolNames").value(hasItem(GenerativeFormRules.TOOL_NAME)));
     }
 

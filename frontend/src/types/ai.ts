@@ -38,6 +38,7 @@ declare module './sse' {
      */
     userTextArgs?: Record<string, unknown> | null
   }
+
   interface SseFrontendToolResultFrame {
     userTextCode?: string | null
     userTextArgs?: Record<string, unknown> | null
@@ -61,7 +62,7 @@ export interface AiChatContext {
   page?: string
   /** 任务类型标签：EXPORT / IMPORT（ToolScope 的 task:* 口径） */
   taskType?: 'EXPORT' | 'IMPORT' | null
-  /** 当前步骤 key：SELECT_DEFS / QUERY_COND / EXPORT / UPLOAD / PRECHECK / IMPORT / PUBLISH */
+    /** 当前步骤 key：SELECT_DEFS / EXPORT / UPLOAD / PRECHECK / IMPORT / PUBLISH */
   step?: string | null
   taskId?: number | null
   /**
@@ -455,7 +456,17 @@ export interface SessionPurgeResponse extends Record<string, unknown> {
  * cancelled=已取消（用户放弃 / 渲染器不可用 / 整轮取消），
  * skipped=已跳过（上游确定性失败导致本工具未执行；**一等状态**，不是 failed、不是空）。
  */
-export type ToolRunStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'rejected' | 'expired' | 'blocked' | 'unknown' | 'cancelled' | 'skipped'
+export type ToolRunStatus =
+    'pending'
+    | 'running'
+    | 'succeeded'
+    | 'failed'
+    | 'rejected'
+    | 'expired'
+    | 'blocked'
+    | 'unknown'
+    | 'cancelled'
+    | 'skipped'
 
 /** 工具卡的一次执行记录（同一轮可多次工具调用）。 */
 export interface ToolRun {
@@ -1262,13 +1273,6 @@ export interface AiRunCurrentEntry {
    * 复选框 —— 缺键 = 旧后端/普通确认卡（不加复选框，与既有形态一字不差）。
    */
   irreversible?: boolean
-}
-
-/** GET /api/ai/condition-drafts 的服务端权威草案投影。 */
-export interface ConditionDraftProjection {
-  complete: boolean
-  items: Array<{ defCode: string; conditions: unknown }>
-  fingerprint: string
 }
 
 export interface AiRunCurrentContext extends Omit<AiChatContext, 'taskId'> {

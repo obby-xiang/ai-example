@@ -44,7 +44,6 @@ class ExportJobRunnerTest {
     void readsOnlyFrozenJobInput() {
         Task task = this.taskService.create(Task.TaskType.EXPORT, "冻结输入唯一来源");
         this.taskService.selectDefs(task.getId(), List.of("CURRENCY"));
-        this.taskService.setCondition(task.getId(), "CURRENCY", "not-json");
         Job job = job(task.getId());
         ExportJobInput frozen = new ExportJobInput(task.getId(), List.of(
                 new ExportJobInput.Item("CURRENCY", Map.of("fields", List.of(

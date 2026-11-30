@@ -44,7 +44,7 @@ public final class ToolSchemaNormalizer {
     }
 
     /**
-     * 把参数级 {@code $defs} 合并提升到文档根，并补充 set_conditions 的非空批量约束。
+     * 把参数级 {@code $defs} 合并提升到文档根。
      *
      * @param toolName    工具名（用于报错定位和协议约束）
      * @param inputSchema 工具入参 schema 原文
@@ -64,11 +64,10 @@ public final class ToolSchemaNormalizer {
             return inputSchema;
         }
 
-        boolean batchConstrained = constrainBatchItems(toolName, document);
         List<DefsSite> sites = new ArrayList<>();
         collectSites(document, "", true, sites);
         if (sites.isEmpty()) {
-            return batchConstrained ? write(toolName, document) : inputSchema;
+            return inputSchema;
         }
 
         ObjectNode rootDefs = rootDefs(toolName, document);
@@ -80,21 +79,6 @@ public final class ToolSchemaNormalizer {
         }
         assertRefsResolvable(toolName, document);
         return write(toolName, document);
-    }
-
-    private static boolean constrainBatchItems(String toolName, ObjectNode document) {
-        if (!AiToolNames.SET_CONDITIONS.equals(toolName)) {
-            return false;
-        }
-        JsonNode items = document.path("properties").path("items");
-        if (!items.isObject() || !"array".equals(items.path("type").asText())) {
-            throw new IllegalStateException("set_conditions inputSchema items must be an array");
-        }
-        if (items.path("minItems").asInt() == 1) {
-            return false;
-        }
-        ((ObjectNode) items).put("minItems", 1);
-        return true;
     }
 
     private static void collectSites(JsonNode node, String path, boolean root, List<DefsSite> sites) {

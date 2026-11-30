@@ -46,7 +46,13 @@ import { getPageHandler, onWorkspaceEvent, reportUiEventResult, useWorkspaceStor
 import { useTaskStore } from '@/stores/task'
 import { TaskSteps } from '@/types/task'
 import { aiConfigErrorKey } from '@/constants/ai-settings-copy'
-import { deriveFrontendToolBudgetMs, abandonInFlightFrontendTools, executeFrontendTool, parseToolArgs, resolveSheetContext } from '@/utils/frontend-tools'
+import {
+    deriveFrontendToolBudgetMs,
+    abandonInFlightFrontendTools,
+    executeFrontendTool,
+    parseToolArgs,
+    resolveSheetContext
+} from '@/utils/frontend-tools'
 import { toolStatusOfOutcome } from '@/utils/ui-receipt'
 import { FRONTEND_TOOLS, UI_HANDOFF_TOOLS } from '@/types/tools'
 import type { ActiveUploadHandoff } from '@/types/ui-handoff'
@@ -153,6 +159,7 @@ export interface QueuedGenerativeForm {
 
 /** `send()` 收尾结果：composer 据此决定是否保稿与回稿。 */
 export type AiSendOutcome = 'ok' | 'error' | 'interrupted' | 'cancelled' | 'not-sent'
+
 export interface AiSendResult {
   outcome: AiSendOutcome
   /** 本轮新记录的用户消息 id；发送前早退时为 null。 */
@@ -204,6 +211,7 @@ interface SnapshotRecoveryPreload {
 
 interface HistoryCommitGuard {
   isValid(): boolean
+
   settle(): void
 }
 
@@ -333,10 +341,12 @@ function disposeAiPublishWatchers(sessionId: string): void {
 
 /** 所有权探活只在同一会话、同一现场代次内单飞。 */
 let ownershipProbe: { sessionId: string; epoch: number; task: Promise<void> } | null = null
+
 interface HealthProbeResult {
   health: AiHealth | null
   error: unknown | null
 }
+
 let healthProbe: Promise<HealthProbeResult> | null = null
 /** 目录加载单飞句柄（`ensureSession` 在需要身份时等待它，而不是让面板阻塞启动）。 */
 let directoryGate: Promise<void> | null = null
@@ -744,6 +754,7 @@ function disarmAllGateSync(): void {
   gateSyncTimers.clear()
   gateSyncAttempts.clear()
 }
+
 /** 会话镜像是否已启动（防止重复 $subscribe）。 */
 let mirrorStarted = false
 let mirrorTimer: ReturnType<typeof setTimeout> | null = null
@@ -901,7 +912,8 @@ function beginAutoRecoveryOperation(
   epoch: number,
   terminalFollowupRunId: string | null = null
 ): AutoRecoveryOperation {
-  let settle = (): void => {}
+    let settle = (): void => {
+    }
   const ended = new Promise<void>((resolve) => {
     settle = resolve
   })
@@ -1521,7 +1533,6 @@ const SILENT_SUCCESS_UI_EVENTS: ReadonlySet<string> = new Set([
   'restore_task',
   'goto_step',
   'select_defs',
-  'set_conditions',
   'set_import_mode',
   'cancel_job',
   'export_started',
@@ -1556,7 +1567,10 @@ export function createPageIdToken(): string {
  * `EXECUTED`**（`/confirm` 的 409 响应体与 `runs/current` 却正是这两个值），照用会把"已批准"
  * 读成"未定"⇒ 门卡永远收不了口。`null` = 条目仍未定（PENDING / 未知态）。
  */
-function gateReceiptOfStatus(status: unknown): { decision?: 'approved' | 'rejected' | 'cancel'; status: ToolRunStatus } | null {
+function gateReceiptOfStatus(status: unknown): {
+    decision?: 'approved' | 'rejected' | 'cancel';
+    status: ToolRunStatus
+} | null {
   switch (status) {
     case 'APPROVED':
       return { decision: 'approved', status: 'running' }
@@ -1649,7 +1663,9 @@ export type TabOwnership = 'unknown' | 'owner' | 'duplicate' | 'unsupported'
 /** 所有权通道的最小面（环境无 `BroadcastChannel` 时为 null）。 */
 interface OwnershipChannel {
   postMessage(data: unknown): void
+
   close(): void
+
   onmessage: ((event: { data: unknown }) => void) | null
 }
 
@@ -1707,6 +1723,7 @@ function persistTakenOverSession(sessionId: string, previous: string, identity: 
 export function heldSessionLockName(): string | null {
   return heldLock?.name ?? null
 }
+
 let ownershipChannel: OwnershipChannel | null = null
 let ownershipLifecycleBound = false
 /** 本页签曾在 pagehide 里"离开"过（bfcache 冻结 / 卸载）——`pageshow` 只在此时重认领。 */
@@ -1719,6 +1736,7 @@ let tabStore: TabOwnershipSink | null = null
 /** 生命周期回调需要的 store 最小面（避免闭包捕获某一个 pinia 实例）。 */
 interface TabOwnershipSink {
   revalidateTabOwnership(): Promise<void>
+
   /** 该 store 当前**会话**归属的身份（Task 3：生命周期广播按它发，不现读全局身份）。 */
   sessionIdentity: AiIdentity | null
 }
@@ -5834,7 +5852,10 @@ export const useAiStore = defineStore('ai', {
           // 段级归一），段级 streaming=true 假态随镜像存活；消费侧 openStreamPart /
           // sealTrailingStreamPart 读段 streaming（段边界假态）—— 与上一行消息级归一同口径，
           // 读取侧逐段归一。parts 是数组须逐段 map；**不收进** canSanitizeMirrorResidues（防职责扩大）。
-          parts: message.parts.map((part) => ('streaming' in part && part.streaming ? { ...part, streaming: false } : part))
+                        parts: message.parts.map((part) => ('streaming' in part && part.streaming ? {
+                            ...part,
+                            streaming: false
+                        } : part))
         })))
         // 批次6A 返修：思考段计时用**帧接收锚**（服务器 lastFrameAt ↔ 本地收帧时刻）。
         // 镜像不持久化该本地锚（AR-12），读回时用镜像写入时刻 `savedAt` 重播 —— 仍是本地钟，
@@ -7320,7 +7341,10 @@ export const useAiStore = defineStore('ai', {
         && item.runId === runId && item.unconfirmed === true)
       if (unconfirmedHost) {
         this.activeRunId = runId
-        this.sealAuthoritativeTerminal(runId, { unconfirmed: true, code: unconfirmedHost.code }, unconfirmedHost.id)
+                this.sealAuthoritativeTerminal(runId, {
+                    unconfirmed: true,
+                    code: unconfirmedHost.code
+                }, unconfirmedHost.id)
         return
       }
       if (isTerminalRunStatus(current.snapshotStatus)) {
@@ -7747,7 +7771,12 @@ export const useAiStore = defineStore('ai', {
         this.lastRoundOutcome = 'unconfirmed'
         this.followupReady = false
         if (publish) {
-          this.publishManualRecovery({ scope: 'history', reason: 'unconfirmed', error: null, runId: runId ?? undefined })
+                    this.publishManualRecovery({
+                        scope: 'history',
+                        reason: 'unconfirmed',
+                        error: null,
+                        runId: runId ?? undefined
+                    })
         }
         return false
       }
@@ -7924,7 +7953,12 @@ export const useAiStore = defineStore('ai', {
       this.lastRoundOutcome = 'unconfirmed'
       this.followupReady = false
       if (publish) {
-        this.publishManualRecovery({ scope: 'history', reason: 'unconfirmed', runId: this.activeRunId ?? undefined, error: null })
+                this.publishManualRecovery({
+                    scope: 'history',
+                    reason: 'unconfirmed',
+                    runId: this.activeRunId ?? undefined,
+                    error: null
+                })
       }
       return false
     },
@@ -11095,7 +11129,11 @@ export const useAiStore = defineStore('ai', {
       }
       const file = head(files)
       if (!file) {
-        this.activeUploadHandoff = { ...pickingHandoff, status: 'waiting', reason: translate('ai.notice.uploadNoFile') }
+                this.activeUploadHandoff = {
+                    ...pickingHandoff,
+                    status: 'waiting',
+                    reason: translate('ai.notice.uploadNoFile')
+                }
         return
       }
       const name = uploadFileNameOf(file)
@@ -12311,7 +12349,9 @@ export const useAiStore = defineStore('ai', {
      *
      * @returns null = 已停/墓碑/宿主缺失/会话已换；否则 completion 给出首次终态结局或 null（仍在途）
      */
-    canAdoptDuplicateClientRequest(runId: string, hostMessageId: string): { completion: Promise<AiSendOutcome | null> } | null {
+        canAdoptDuplicateClientRequest(runId: string, hostMessageId: string): {
+            completion: Promise<AiSendOutcome | null>
+        } | null {
       if (this.stopped || this.stoppedRunId === runId
         || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
         return null
@@ -12561,7 +12601,8 @@ export const useAiStore = defineStore('ai', {
       // Task 3：闸门与进行态都带**本次停止**的归属令牌，`finally` 只清自己那一次。
       const stopToken = {}
       activeStopToken = stopToken
-      let releaseStopGate: () => void = () => {}
+            let releaseStopGate: () => void = () => {
+            }
       const stopGate = new Promise<void>((resolve) => {
         releaseStopGate = resolve
       })
@@ -14657,7 +14698,8 @@ export const useAiStore = defineStore('ai', {
         sessionId,
         taskId,
         jobId,
-        dispose: () => {},
+                dispose: () => {
+                },
         settled: false,
         receiptApplied: false
       }

@@ -76,15 +76,15 @@ class TaskGoToStepGuardTest {
     @Test
     void failedTaskAllowsGoToStep() {
         long taskId = task(Task.TaskType.EXPORT, Task.TaskStatus.FAILED);
-        Task updated = taskService.goToStep(taskId, "QUERY_COND");
-        assertThat(updated.getCurrentStep()).isEqualTo("QUERY_COND");
+        Task updated = taskService.goToStep(taskId, "EXPORT");
+        assertThat(updated.getCurrentStep()).isEqualTo("EXPORT");
     }
 
     @Test
     void activeTaskAllowsGoToStep() {
         long taskId = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-        Task updated = taskService.goToStep(taskId, "QUERY_COND");
-        assertThat(updated.getCurrentStep()).isEqualTo("QUERY_COND");
+        Task updated = taskService.goToStep(taskId, "EXPORT");
+        assertThat(updated.getCurrentStep()).isEqualTo("EXPORT");
     }
 
     // ── step 校验（非空 + 格式 + 白名单）──
@@ -113,10 +113,10 @@ class TaskGoToStepGuardTest {
     void stepOutsideTaskTypeWhitelistRejected() {
         long exportId = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
         long importId = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
-        // EXPORT 白名单不含 UPLOAD/PUBLISH；IMPORT 白名单不含 QUERY_COND
+        // EXPORT 白名单不含 UPLOAD/PUBLISH；IMPORT 白名单不含 EXPORT
         assertThatThrownBy(() -> taskService.goToStep(exportId, "UPLOAD"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> taskService.goToStep(importId, "QUERY_COND"))
+        assertThatThrownBy(() -> taskService.goToStep(importId, "EXPORT"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -125,7 +125,6 @@ class TaskGoToStepGuardTest {
         long exportId = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
         long importId = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
         assertThat(taskService.goToStep(exportId, "SELECT_DEFS").getCurrentStep()).isEqualTo("SELECT_DEFS");
-        assertThat(taskService.goToStep(exportId, "QUERY_COND").getCurrentStep()).isEqualTo("QUERY_COND");
         assertThat(taskService.goToStep(exportId, "EXPORT").getCurrentStep()).isEqualTo("EXPORT");
         assertThat(taskService.goToStep(exportId, "DONE").getCurrentStep()).isEqualTo("DONE");
         assertThat(taskService.goToStep(importId, "UPLOAD").getCurrentStep()).isEqualTo("UPLOAD");

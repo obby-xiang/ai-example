@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import ExportWizardView from '@/views/ExportWizardView.vue'
+import ConditionForm from '@/components/wizard/ConditionForm.vue'
 import type { ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse } from '@/types/export-filter'
 import { ApiError } from '@/api/http'
 
@@ -21,7 +22,8 @@ const wizardApi = vi.hoisted(() => ({
   getIssues: vi.fn(),
   createJob: vi.fn(),
   listDefinitions: vi.fn(),
-  goToStep: vi.fn()
+  goToStep: vi.fn(),
+  setCondition: vi.fn()
 }))
 vi.mock('@/api/export-filter', () => ({
   exportFilterApi: { options: api.options, launch: api.launch, schema: api.schema }
@@ -30,7 +32,6 @@ vi.mock('@/utils/log-caught-error', () => ({ logCaughtError: vi.fn() }))
 vi.mock('@/api/tasks', () => ({ tasksApi: wizardApi }))
 vi.mock('@/api/jobs', () => ({ jobsApi: wizardApi }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: wizardApi }))
-vi.mock('@/api/ai', () => ({ aiApi: { conditionDrafts: vi.fn() } }))
 vi.mock('vue-router', async (importOriginal) => {
   const { reactive } = await import('vue')
   if (routeHolder.route === null) {
@@ -345,19 +346,50 @@ describe('ExportWizardView fixed filter launch', () => {
     wizardApi.createJob.mockReset()
     wizardApi.listDefinitions.mockReset()
     wizardApi.goToStep.mockReset()
+    wizardApi.setCondition.mockReset()
     wizardApi.getTask.mockResolvedValue({
       id: 7,
       type: 'EXPORT',
       title: '导出任务',
       status: 'ACTIVE',
       currentStep: 'EXPORT',
-      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY', conditionJson: '{"fields":[{"fieldCode":"code","operator":"EQ","value":"OLD"}]}' }]
+      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
     })
     wizardApi.getFiles.mockResolvedValue([])
     wizardApi.listJobs.mockResolvedValue([])
     wizardApi.getIssues.mockResolvedValue({ content: [] })
     wizardApi.listDefinitions.mockResolvedValue([])
     wizardApi.goToStep.mockResolvedValue({})
+  })
+
+  it('does not call legacy condition endpoint and keeps shared ConditionForm available', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ExportWizardView, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia],
+        stubs: {
+          DefSelector: true,
+          ConditionForm: true,
+          ExportFilterLaunchDialog: true,
+          'el-alert': true,
+          'el-empty': true,
+          'el-card': true,
+          'el-divider': true,
+          'el-checkbox': true,
+          'el-checkbox-group': true,
+          'el-tab-pane': true,
+          'el-tabs': true,
+          'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' }
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(ConditionForm).toBeDefined()
+    expect(wrapper.find('[data-testid="legacy-query-conditions"]').exists()).toBe(false)
+    expect(wizardApi.setCondition).not.toHaveBeenCalled()
   })
 
   it('opens the filter dialog and keeps only job outcome after launch', async () => {
@@ -397,7 +429,7 @@ describe('ExportWizardView fixed filter launch', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="job-progress"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="export-filter-fields"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="legacy-query-conditions"]').attributes('style')).toContain('display: none')
+    expect(wrapper.find('[data-testid="legacy-query-conditions"]').exists()).toBe(false)
     expect(wizardApi.createJob).not.toHaveBeenCalled()
   })
 

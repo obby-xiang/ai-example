@@ -2,7 +2,7 @@
  * 前端工具「作废后零写」回归锁（2026-10-29）。
  *
  * `UiEventLifetime.abandoned` 原先只在契约层 `dispatchUiEvent` 内被读到：页面能力 handler
- * （路由 2 / 4：selectDefs / setConditions / nextStep …）与登记执行器（路由 1）**收不到**
+ * （路由 2 / 4：selectDefs / nextStep / filterLaunch …）与登记执行器（路由 1）**收不到**
  * 这个标记。于是预算到点（回灌已发"超时"）或用户点了停止之后，被抛弃的续体仍会在下一次
  * await 之后写工作区 / 步骤 / 选中集 —— 面板出现"已超时又报同步"，下一轮上下文带着一条
  * 模型并未确认的动作。

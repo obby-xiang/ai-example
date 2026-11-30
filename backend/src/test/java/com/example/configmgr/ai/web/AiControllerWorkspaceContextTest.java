@@ -80,7 +80,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(jsonPath("$.accepted").value(true));
 
 		AiContext stored = AiContext.fromMap(snapshot.getContext());
-		assertThat(stored.getStep()).as("挂起期手动推进到 QUERY_COND").isEqualTo("QUERY_COND");
+		assertThat(stored.getStep()).as("挂起期手动推进到 EXPORT").isEqualTo("EXPORT");
 		assertThat(stored.getPage()).isEqualTo("export");
 		assertThat(stored.getTaskId()).isEqualTo(42L);
 		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of());
@@ -107,7 +107,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(jsonPath("$.accepted").value(true));
 
 		AiContext stored = AiContext.fromMap(snapshot.getContext());
-		assertThat(stored.getStep()).isEqualTo("QUERY_COND");
+		assertThat(stored.getStep()).isEqualTo("EXPORT");
 		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of());
 		verify(this.runStore).save(snapshot);
 	}
@@ -477,7 +477,7 @@ class AiControllerWorkspaceContextTest {
 		extra.put("selectionSynced", true);
 		// 客户端不可能伪造服务端槽位：闸门按白名单丢弃，页面事实不得被它压掉
 		extra.put("taskSlots", Map.of("defCodes", List.of("STALE")));
-		return new AiChatRequest.Context("export", "EXPORT", "QUERY_COND", 42L, "ACTIVE", extra);
+		return new AiChatRequest.Context("export", "EXPORT", "EXPORT", 42L, "ACTIVE", extra);
 	}
 
 	private static AiChatRequest.Context otherTaskContext() {
@@ -491,7 +491,7 @@ class AiControllerWorkspaceContextTest {
 		extra.put("selectedDefs", List.of("CURRENCY"));
 		extra.put("selectionSynced", true);
 		extra.put("importMode", "MERGE");
-		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY"), List.of()).toMap());
+		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
 		return extra;
 	}
 

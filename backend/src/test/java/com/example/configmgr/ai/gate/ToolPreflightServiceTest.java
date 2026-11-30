@@ -79,8 +79,6 @@ class ToolPreflightServiceTest {
 	void payloadCarriesImpactConditionSummaryAndAuthoritativePublishMode() {
 		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
 		TaskItem conditioned = item("ORDER", 0);
-		conditioned.setConditionJson("{\"scopeKeys\":[\"CN\"],\"fields\":["
-				+ "{\"fieldCode\":\"AMOUNT\",\"operator\":\"GT\",\"value\":100}]}");
 		task.setItems(List.of(conditioned));
 		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
 		stubTask(task);
@@ -93,7 +91,7 @@ class ToolPreflightServiceTest {
 		Map<String, Object> map = report.asMap();
 		assertThat(map).containsKeys("impact", "conditionSummary", "publishMode", "reportHash");
 		assertThat(map.get("impact")).isEqualTo("将发布 1 个配置定义 · 影响 42 行数据");
-		assertThat(String.valueOf(map.get("conditionSummary"))).contains("AMOUNT").contains("大于");
+		assertThat(String.valueOf(map.get("conditionSummary"))).isEmpty();
 		assertThat(map.get("publishMode")).as("发布模式只能取宿主设置，不得由模型文本决定").isEqualTo("REPLACE");
 
 		Task empty = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
@@ -241,124 +239,6 @@ class ToolPreflightServiceTest {
 		assertThat(failure(report, "目标一致")).contains("任务 #5").contains("任务 #8");
 	}
 
-	// ── 直接 start_export：与 confirm_step 同一套步骤/条件预检（Task 1 第 3 项） ──
-
-	@Test
-	void directExportBeforeTheExportStepIsBlocked() {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		task.setCurrentStep("QUERY_COND");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "步骤就绪")).contains("不能直接发起导出").contains("confirm_step");
-	}
-
-	/** I-1：SELECT_DEFS/QUERY_COND 的 null 仍是未决定，必须收集。 */
-	@Test
-	void directExportAtQueryCondWithBlankConditionIsStillBlocked() {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		task.setCurrentStep("QUERY_COND");
-		task.getItems().get(0).setConditionJson(null);
-		task.getItems().get(1).setConditionJson(null);
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "条件已决定")).contains("条件未决定").contains("set_conditions");
-	}
-
-	/** I-1：手工已推进到 EXPORT 的空白条件代表用户留空，start_export 可启动。 */
-	@Test
-	void directExportAtExportStepWithBlankConditionPasses() {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		task.setCurrentStep("EXPORT");
-		task.getItems().get(0).setConditionJson(null);
-		task.getItems().get(1).setConditionJson(null);
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isTrue();
-		assertThat(report.conditionSummary()).isEqualTo("2 个配置项均不筛选（全部数据）");
-	}
-
-	/** I-1：坏 JSON 即使已到 EXPORT 也继续拒绝。 */
-	@Test
-	void directExportAtExportStepWithBadJsonStillFails() {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		task.setCurrentStep("EXPORT");
-		task.getItems().get(0).setConditionJson("{bad json");
-		task.getItems().get(1).setConditionJson("{}");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "条件已决定")).contains("无法解析");
-	}
-
-	/** I-1：残缺结构（未知键）即使已到 EXPORT 也继续拒绝。 */
-	@Test
-	void directExportAtExportStepWithMalformedStructureStillFails() {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		task.setCurrentStep("EXPORT");
-		task.getItems().get(0).setConditionJson("{\"filters\":[]}");
-		task.getItems().get(1).setConditionJson("{}");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "条件已决定")).contains("无法解析");
-	}
-
-	@Test
-	void directExportWithExplicitlyUnsetConditionPasses() {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		task.setCurrentStep("EXPORT");
-		task.getItems().get(0).setConditionJson("{}");
-		task.getItems().get(1).setConditionJson("{}");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isTrue();
-		assertThat(report.conditionSummary()).isEqualTo("2 个配置项均不筛选（全部数据）");
-	}
-
-	@Test
-	void directExportWithNonEqConditionPasses() {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		task.setCurrentStep("EXPORT");
-		task.getItems().get(0).setConditionJson(
-				"{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"IN\",\"value\":[\"CNY\",\"USD\"]}]}");
-		task.getItems().get(1).setConditionJson("{}");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isTrue();
-		assertThat(report.conditionSummary()).contains("IN").contains("CNY");
-	}
-
-	/** 步骤未知不得"两边都放行"（fail-closed）：直接 start_export 不能绕过步骤事实。 */
-	@Test
-	void directExportWithUnknownStepFailsClosed() {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		task.setCurrentStep(null);
-		task.getItems().get(0).setConditionJson("{}");
-		task.getItems().get(1).setConditionJson("{}");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "步骤就绪")).contains("步骤未知").contains("不能确认");
-	}
-
 	@Test
 	void publishModeNeverComesFromConditionText() {
 		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
@@ -372,28 +252,26 @@ class ToolPreflightServiceTest {
 		assertThat(report.publishMode()).as("任务设置优先于上下文/模型文本").isEqualTo("MERGE");
 	}
 
-	/**
-	 * 2026-10-30 单通道口径：EXPORT 的 {@code create_task} 必须显式给出 conditions ——
-	 * 缺失即预检拒绝（不再"未提就省略"）；{@code {}} 合法 = 条件未决定，由宿主收集一次；
-	 * IMPORT 不要求（导入没有筛选步骤）。
-	 */
+	/** EXPORT 的 {@code create_task} 缺失 conditions 或显式 {} 均为明确全量。 */
 	@Test
-	void createTaskPreflightRequiresConditionsDecisionForExport() {
-		ToolPreflightService.PreflightReport missing = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"季度导出\"}", AiContext.empty());
-		assertThat(missing.pass()).as("缺 conditions 的导出创建必须被预检拒绝").isFalse();
-		assertThat(failure(missing, "创建条件合法"))
-			.contains("导出任务必须显式给出 conditions")
-			.contains("{}");
-
-		ToolPreflightService.PreflightReport undecided = this.service.inspect("create_task",
+	void createTaskPreflightAcceptsExplicitEmptyConditionsForExport() {
+		ToolPreflightService.PreflightReport explicitEmpty = this.service.inspect("create_task",
 				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"conditions\":{}}", AiContext.empty());
-		assertThat(undecided.pass()).as("{} = 条件未决定，合法").isTrue();
-		assertThat(undecided.conditionSummary()).contains("筛选条件未决定");
+		assertThat(explicitEmpty.pass()).as("{} = 显式全量，合法").isTrue();
+		assertThat(explicitEmpty.conditionSummary()).contains("不筛选（全部数据）");
 
 		ToolPreflightService.PreflightReport importMissing = this.service.inspect("create_task",
 				"{\"type\":\"IMPORT\",\"title\":\"季度导入\"}", AiContext.empty());
 		assertThat(importMissing.pass()).as("导入没有筛选步骤，不要求 conditions").isTrue();
+	}
+
+	@Test
+	void createTaskPreflightAllowsMissingConditionsAsExplicitFull() {
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"title\":\"季度导出\"}", AiContext.empty());
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.conditionSummary()).contains("不筛选（全部数据）");
 	}
 
 	@Test
@@ -402,8 +280,8 @@ class ToolPreflightServiceTest {
 				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"conditions\":{}}", AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
-		assertThat(report.impact()).contains("创建").contains("创建≠执行");
-		assertThat(report.conditionSummary()).contains("筛选条件未决定");
+		assertThat(report.impact()).contains("将创建 EXPORT 任务");
+		assertThat(report.conditionSummary()).contains("不筛选（全部数据）");
 		assertThat(report.asMap().get("publishMode")).isNull();
 
 		ToolPreflightService.PreflightReport bad = this.service.inspect("create_task", "{\"type\":\"NOPE\"}");
@@ -438,7 +316,72 @@ class ToolPreflightServiceTest {
 				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":[]}", AiContext.empty());
 		assertThat(malformedConditions.pass()).isFalse();
 		assertThat(failure(malformedConditions, ToolPreflightService.CheckCode.CREATE_CONDITIONS.label(false)))
-				.contains("筛选条件格式不正确");
+				.contains("筛选条件格式不正确")
+				.contains("不筛选（全部数据）")
+				.contains("{}");
+	}
+
+	@Test
+	void createTaskPreflightRejectsEmptyFieldsWithoutCreatingOrStarting() {
+		ToolPreflightService validated = createConditionValidationService();
+
+		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[]}}",
+				AiContext.empty());
+
+		assertThat(report.pass()).isFalse();
+		org.mockito.Mockito.verifyNoInteractions(this.jobService);
+	}
+
+	@Test
+	void createTaskPreflightRejectsNonFieldsPayloadWithoutCreatingOrStarting() {
+		ToolPreflightService validated = createConditionValidationService();
+
+		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"filters\":[]}}",
+				AiContext.empty());
+
+		assertThat(report.pass()).isFalse();
+		org.mockito.Mockito.verifyNoInteractions(this.jobService);
+	}
+
+	@Test
+	void createTaskPreflightRejectsUnknownOperatorWithoutCreatingOrStarting() {
+		ToolPreflightService validated = createConditionValidationService();
+
+		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"code\",\"operator\":\"LIKE\",\"value\":\"CNY\"}]}}",
+				AiContext.empty());
+
+		assertThat(report.pass()).isFalse();
+		org.mockito.Mockito.verifyNoInteractions(this.jobService);
+	}
+
+	@Test
+	void createTaskPreflightShowsAllDataWhenAllFieldsAreBlank() {
+		ToolPreflightService validated = createConditionValidationService();
+
+		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"  \"}]}}",
+				AiContext.empty());
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.conditionSummary()).contains("不筛选（全部数据）");
+	}
+
+	@Test
+	void createTaskPreflightKeepsSetSummaryForActualFilter() {
+		ToolPreflightService validated = createConditionValidationService();
+
+		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
+				AiContext.empty());
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.conditionSummary()).contains("已设置筛选条件");
 	}
 
 	@Test
@@ -448,20 +391,29 @@ class ToolPreflightServiceTest {
 		when(definitions.findByCode("REGION")).thenReturn(new ConfigDefinition());
 		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
+		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
+				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
+		validated.setExportFilterSchemaService(schemas);
+		validated.setExportFilterConditionValidator(new com.example.configmgr.export.filter.ExportFilterConditionValidator(
+				schemas, mock(com.example.configmgr.export.filter.ExportFilterOptionService.class)));
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new com.example.configmgr.export.filter.ExportFilterDefinition(
+				"code", "编码", com.example.configmgr.export.filter.ExportFilterControl.EXACT_TEXT, null, false)));
 		String multiple = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\",\"REGION\"],";
 
 		ToolPreflightService.PreflightReport rejected = validated.inspect("create_task",
-				multiple + "\"conditions\":{\"scopeKeys\":[\"XN\"]}}", AiContext.empty());
-		ToolPreflightService.PreflightReport undecided = validated.inspect("create_task",
+				multiple + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
+				AiContext.empty());
+		ToolPreflightService.PreflightReport explicitEmpty = validated.inspect("create_task",
 				multiple + "\"conditions\":{}}", AiContext.empty());
 		ToolPreflightService.PreflightReport single = validated.inspect("create_task",
 				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
-						+ "\"conditions\":{\"scopeKeys\":[\"XN\"]}}", AiContext.empty());
+						+ "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
+				AiContext.empty());
 
 		assertThat(rejected.pass()).isFalse();
 		assertThat(failure(rejected, ToolPreflightService.CheckCode.CREATE_CONDITIONS.label(false)))
 				.contains("一个");
-		assertThat(undecided.pass()).isTrue();
+		assertThat(explicitEmpty.pass()).isTrue();
 		assertThat(single.pass()).isTrue();
 	}
 
@@ -508,253 +460,6 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void allExplicitUnsetConditionsUseOneCountSummary() {
-		Task task = exportTaskWithConditions("{}", "{}", "{}");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.conditionSummary()).isEqualTo("3 个配置项均不筛选（全部数据）");
-	}
-
-	@Test
-	void equalRawConditionJsonGroupsDefinitionsDespitePropertyOrder() {
-		String first = "{\"scopeKeys\":[\"XN\"],\"fields\":["
-				+ "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}";
-		String reordered = "{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}],"
-				+ "\"scopeKeys\":[\"XN\"]}";
-		Task task = exportTaskWithConditions(first, reordered, "{}");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.conditionSummary()).isEqualTo(
-				"DEF_1、DEF_2：范围 = XN；code 等于 CNY；DEF_3：不筛选（全部数据）");
-	}
-
-	@Test
-	void differentRawConditionJsonKeepsGroupsEvenWhenRenderedFactsMatch() {
-		String numeric = "{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":1}]}";
-		String textual = "{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"1\"}]}";
-		Task task = exportTaskWithConditions(numeric, textual, numeric);
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.conditionSummary())
-				.isEqualTo("DEF_1、DEF_3：code 等于 1；DEF_2：code 等于 1");
-	}
-
-	@Test
-	void undecidedAndInvalidJsonAreNotAggregated() {
-		String condition = conditionValue("CNY");
-		Task task = exportTaskWithConditions(condition, condition, null, null, "{bad json", "{}");
-		task.setCurrentStep("QUERY_COND");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.conditionSummary()).isEqualTo("DEF_1、DEF_2：code 等于 CNY；"
-				+ "DEF_3：尚未设置筛选条件；DEF_4：尚未设置筛选条件；"
-				+ "DEF_5：筛选条件无效，请重新设置；DEF_6：不筛选（全部数据）");
-	}
-
-	@Test
-	void longSummaryTruncatesWithinGroupsWithoutDroppingTrailingGroups() {
-		Task task = exportTaskWithConditions(conditionValue("A".repeat(180)),
-				conditionValue("B".repeat(180)), conditionValue("C".repeat(180)));
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.conditionSummary()).hasSizeLessThanOrEqualTo(240)
-				.contains("DEF_1").contains("DEF_2").contains("DEF_3").contains("…");
-	}
-
-	@Test
-	void chineseGroupIdentifierOverflowUsesCountFallback() {
-		Task task = exportTaskWithConditions(distinctConditions(121));
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertNeutralChineseFallback(report.conditionSummary(), 121);
-	}
-
-	@Test
-	void englishGroupIdentifierOverflowUsesCountFallback() {
-		java.util.Locale previous = org.springframework.context.i18n.LocaleContextHolder.getLocale();
-		try {
-			org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
-			Task task = exportTaskWithConditions(distinctConditions(81));
-			stubTask(task);
-
-			ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-			assertNeutralEnglishFallback(report.conditionSummary(), 81);
-		}
-		finally {
-			org.springframework.context.i18n.LocaleContextHolder.setLocale(previous);
-		}
-	}
-
-	@Test
-	void identicalJsonSingleGroupUsesNeutralFallbackWhenIdentifiersOverflow() {
-		String shared = conditionValue("SAME");
-		Task task = exportTaskWithConditions(repeatedConditions(121, shared));
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertNeutralChineseFallback(report.conditionSummary(), 121);
-	}
-
-	@Test
-	void undecidedItemsUseNeutralFallbackWhenIdentifiersOverflow() {
-		Task task = exportTaskWithConditions(new String[121]);
-		task.setCurrentStep("QUERY_COND");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertNeutralChineseFallback(report.conditionSummary(), 121);
-	}
-
-	@Test
-	void invalidJsonItemsUseNeutralFallbackWhenIdentifiersOverflow() {
-		String[] conditions = repeatedConditions(121, "{bad json");
-		Task task = exportTaskWithConditions(conditions);
-		task.setCurrentStep("QUERY_COND");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertNeutralChineseFallback(report.conditionSummary(), 121);
-	}
-
-	@Test
-	void mixedStatesUseNeutralEnglishFallbackWhenIdentifiersOverflow() {
-		String[] conditions = new String[81];
-		java.util.Arrays.fill(conditions, 0, 40, conditionValue("SAME"));
-		java.util.Arrays.fill(conditions, 40, 60, "{}");
-		java.util.Arrays.fill(conditions, 70, 81, "{bad json");
-		Task task = exportTaskWithConditions(conditions);
-		task.setCurrentStep("QUERY_COND");
-		stubTask(task);
-		java.util.Locale previous = org.springframework.context.i18n.LocaleContextHolder.getLocale();
-		try {
-			org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
-
-			ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-			assertNeutralEnglishFallback(report.conditionSummary(), 81);
-		}
-		finally {
-			org.springframework.context.i18n.LocaleContextHolder.setLocale(previous);
-		}
-	}
-
-	private static String[] repeatedConditions(int count, String condition) {
-		String[] conditions = new String[count];
-		java.util.Arrays.fill(conditions, condition);
-		return conditions;
-	}
-
-	private static void assertNeutralChineseFallback(String summary, int count) {
-		assertThat(summary).hasSizeLessThanOrEqualTo(240)
-				.isEqualTo(count + " 个配置项的筛选条件详见任务")
-				.doesNotContain("不同筛选条件", "different filter conditions");
-	}
-
-	private static void assertNeutralEnglishFallback(String summary, int count) {
-		assertThat(summary).hasSizeLessThanOrEqualTo(240)
-				.isEqualTo("See the task for filter conditions of " + count + " configuration items")
-				.doesNotContain("不同筛选条件", "different filter conditions");
-	}
-
-	@Test
-	void shortGroupBudgetFlowsToLongGroupsWithoutTruncatingIdentifiers() {
-		String shared = conditionValue("S");
-		String[] conditions = new String[22];
-		java.util.Arrays.fill(conditions, 0, 20, shared);
-		conditions[20] = conditionValue("B".repeat(180));
-		conditions[21] = conditionValue("C".repeat(180));
-		Task task = exportTaskWithConditions(conditions);
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
-
-		assertThat(report.conditionSummary()).hasSize(240).endsWith("DEF_20：code 等于 S；"
-				+ "DEF_21：code 等于 " + "B".repeat(33) + "…；"
-				+ "DEF_22：code 等于 " + "C".repeat(33) + "…");
-	}
-
-	@Test
-	void summaryHandlesExact240And241CharacterBoundaries() {
-		Task exact = exportTaskWithConditions(conditionValue("X".repeat(226)));
-		stubTask(exact);
-		String exactSummary = this.service.inspect("start_export", "{\"taskId\":5}").conditionSummary();
-
-		Task overflow = exportTaskWithConditions(conditionValue("X".repeat(227)));
-		stubTask(overflow);
-		String overflowSummary = this.service.inspect("start_export", "{\"taskId\":5}").conditionSummary();
-
-		assertThat(exactSummary).hasSize(240).isEqualTo("DEF_1：code 等于 " + "X".repeat(226));
-		assertThat(overflowSummary).hasSize(240).isEqualTo("DEF_1：code 等于 " + "X".repeat(225) + "…");
-	}
-
-	@Test
-	void unicodeClustersStayWholeWhenConditionTextIsTruncated() {
-		for (String cluster : new String[] {"é", "😀", "👨‍👩‍👧‍👦"}) {
-			Task task = exportTaskWithConditions(conditionValue("X".repeat(224) + cluster + "Y"));
-			stubTask(task);
-
-			String summary = this.service.inspect("start_export", "{\"taskId\":5}").conditionSummary();
-
-			assertThat(summary).isEqualTo("DEF_1：code 等于 " + "X".repeat(224) + "…");
-		}
-	}
-
-	@Test
-	void reportHashIsIdenticalAcrossLanguagesForTheSameTask() {
-		Task task = exportTaskWithConditions(conditionValue("CNY"), conditionValue("USD"));
-		stubTask(task);
-		ToolPreflightService.PreflightReport chinese = this.service.inspect("start_export", "{\"taskId\":5}");
-		java.util.Locale previous = org.springframework.context.i18n.LocaleContextHolder.getLocale();
-		try {
-			org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
-			ToolPreflightService.PreflightReport english = this.service.inspect("start_export", "{\"taskId\":5}");
-
-			assertThat(english.conditionSummary()).isNotEqualTo(chinese.conditionSummary());
-			assertThat(english.reportHash()).isEqualTo(chinese.reportHash());
-		}
-		finally {
-			org.springframework.context.i18n.LocaleContextHolder.setLocale(previous);
-		}
-	}
-
-	private static String[] distinctConditions(int count) {
-		String[] conditions = new String[count];
-		for (int index = 0; index < count; index++) {
-			conditions[index] = conditionValue("V" + (index + 1));
-		}
-		return conditions;
-	}
-
-	@Test
-	void reportHashRetainsPerItemConditionFactsWhenDisplayIsGrouped() {
-		Task firstTask = exportTaskWithConditions(conditionValue("CNY"), conditionValue("CNY"));
-		stubTask(firstTask);
-		String firstHash = this.service.inspect("start_export", "{\"taskId\":5}").reportHash();
-
-		Task secondTask = exportTaskWithConditions(conditionValue("CNY"), conditionValue("USD"));
-		stubTask(secondTask);
-		String secondHash = this.service.inspect("start_export", "{\"taskId\":5}").reportHash();
-
-		assertThat(secondHash).isNotEqualTo(firstHash);
-	}
-
-	@Test
 	void createTaskRejectsMultipleNonEmptyConditionsWithBatchFollowUpDirection() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
@@ -768,26 +473,25 @@ class ToolPreflightServiceTest {
 
 		assertThat(rejected.pass()).isFalse();
 		assertThat(failure(rejected, ToolPreflightService.CheckCode.CREATE_CONDITIONS.label(false)))
-				.contains("set_conditions(items)").doesNotContain("逐项给出");
-	}
-
-	private static Task exportTaskWithConditions(String... conditionJsons) {
-		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		List<TaskItem> items = new java.util.ArrayList<>();
-		for (int index = 0; index < conditionJsons.length; index++) {
-			TaskItem item = item("DEF_" + (index + 1), index);
-			item.setConditionJson(conditionJsons[index]);
-			items.add(item);
-		}
-		task.setItems(items);
-		return task;
-	}
-
-	private static String conditionValue(String value) {
-		return "{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"" + value + "\"}]}";
+				.contains("一个").doesNotContain("set_conditions");
 	}
 
 	// ── helpers ────────────────────────────────────────────────────────────
+
+	private ToolPreflightService createConditionValidationService() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
+		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+				this.stagingRowRepository, definitions);
+		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
+				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
+		validated.setExportFilterSchemaService(schemas);
+		validated.setExportFilterConditionValidator(new com.example.configmgr.export.filter.ExportFilterConditionValidator(
+				schemas, mock(com.example.configmgr.export.filter.ExportFilterOptionService.class)));
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new com.example.configmgr.export.filter.ExportFilterDefinition(
+				"code", "编码", com.example.configmgr.export.filter.ExportFilterControl.EXACT_TEXT, null, false)));
+		return validated;
+	}
 
 	private void stubTask(Task task) {
 		when(this.jobService.findTask(task.getId())).thenReturn(Optional.of(task));
@@ -833,8 +537,6 @@ class ToolPreflightServiceTest {
 		TaskItem item = new TaskItem();
 		item.setDefCode(defCode);
 		item.setSortOrder(sortOrder);
-		// 默认"明确不设"（与前端清空后的落库形态一致）：本类的既有用例关注其它检查项
-		item.setConditionJson("{}");
 		return item;
 	}
 

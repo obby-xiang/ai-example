@@ -218,7 +218,8 @@ class ExportLaunchServiceTest {
                     mock(JobTerminalWriter.class), this.asyncJobExecutor, taskService, this.taskItemRepository,
                     mock(JobItemRepository.class), mock(TaskFileRepository.class), mock(FileStorageService.class),
                     new ObjectMapper(), mock(PlatformTransactionManager.class));
-            this.launchService = new ExportLaunchService(this.schemaService, this.optionService, this.inputStore,
+            this.launchService = new ExportLaunchService(
+                    new ExportFilterConditionValidator(this.schemaService, this.optionService), this.inputStore,
                     this.taskItemRepository, this.jobService);
         }
 

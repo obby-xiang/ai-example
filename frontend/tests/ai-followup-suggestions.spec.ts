@@ -121,7 +121,7 @@ describe('E2 规则建议：模板 + 上下文槽位（纯函数）', () => {
   it('恒 2–3 条、无重复、中文文案 ≤16 字（覆盖全部上下文组合）', () => {
     const pages = ['tasks', 'export', 'import', 'definitions', 'data', 'unknown']
     const tasks: Array<'EXPORT' | 'IMPORT' | null> = [null, 'EXPORT', 'IMPORT']
-    const steps = [null, 'SELECT_DEFS', 'QUERY_COND', 'EXPORT', 'UPLOAD', 'PRECHECK', 'IMPORT', 'PUBLISH']
+    const steps = [null, 'SELECT_DEFS', 'EXPORT', 'UPLOAD', 'PRECHECK', 'IMPORT', 'PUBLISH']
     const ids = [null, 7, 123456]
 
     for (const page of pages) {

@@ -5,19 +5,14 @@ import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.ai.slot.ConditionAssessment;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
-import com.example.configmgr.ai.tool.WizardActionGuard;
-import com.example.configmgr.common.BlankText;
 import com.example.configmgr.common.ConflictException;
-import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
-import com.example.configmgr.data.service.ConditionOperators;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
@@ -28,6 +23,7 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportFilterOptionService;
@@ -247,6 +243,8 @@ public class ToolPreflightService {
 
     private ExportFilterSchemaService exportFilterSchemaService;
 
+    private ExportFilterConditionValidator exportFilterConditionValidator;
+
     private ExportFilterOptionService exportFilterOptionService;
 
     private ExportFilterDraftStore exportFilterDraftStore;
@@ -254,6 +252,11 @@ public class ToolPreflightService {
     @Autowired(required = false)
     public void setExportFilterSchemaService(ExportFilterSchemaService schemaService) {
         this.exportFilterSchemaService = schemaService;
+    }
+
+    @Autowired(required = false)
+    public void setExportFilterConditionValidator(ExportFilterConditionValidator conditionValidator) {
+        this.exportFilterConditionValidator = conditionValidator;
     }
 
     @Autowired(required = false)
@@ -305,26 +308,36 @@ public class ToolPreflightService {
         return isSupported(toolName);
     }
 
-    public String prepareExport(String sessionId, String runId, String argumentsJson) {
-        if (this.exportFilterSchemaService == null || this.exportFilterDraftStore == null) {
-            throw new IllegalStateException("Export filter form is not configured");
-        }
-        Long taskId = taskIdOf(argumentsJson);
-        Task task = this.jobService.findTask(taskId)
-                .orElseThrow(() -> new IllegalArgumentException("Export task does not exist"));
-        ExportFilterDraftStore.Draft current = this.exportFilterDraftStore.read(sessionId, runId);
-        List<ExportJobInput.Item> items = exportItems(task, current);
-        ExportFilterDraftStore.Draft draft = this.exportFilterDraftStore.write(sessionId, runId, items);
+    public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context) {
         try {
-            ObjectNode arguments = (ObjectNode) JSON.readTree(argumentsJson);
-            arguments.set("items", JSON.valueToTree(draft.items()));
-            arguments.set("currentValues", JSON.valueToTree(draft.items()));
-            arguments.set("schema", JSON.valueToTree(exportSchema(task)));
-            arguments.put("revision", draft.revision());
-            arguments.put("fingerprint", exportFingerprint(taskId, draft.items()));
-            return JSON.writeValueAsString(arguments);
-        } catch (Exception ex) {
-            throw new IllegalStateException("Failed to create export filter form", ex);
+            if (this.exportFilterSchemaService == null || this.exportFilterDraftStore == null) {
+                throw new IllegalStateException("Export filter form is not configured");
+            }
+            Long taskId = taskIdOf(argumentsJson);
+            Task task = this.jobService.findTask(taskId)
+                    .orElseThrow(() -> new IllegalArgumentException("Export task does not exist"));
+            ExportFilterDraftStore.Draft current = this.exportFilterDraftStore.read(sessionId, runId);
+            List<ExportJobInput.Item> items = exportItems(task, current);
+            if (this.exportFilterConditionValidator == null) {
+                throw new IllegalStateException("Export filter validation is unavailable");
+            }
+            for (ExportJobInput.Item item : items) {
+                this.exportFilterConditionValidator.normalizeLaunchItem(item);
+            }
+            ExportFilterDraftStore.Draft draft = this.exportFilterDraftStore.write(sessionId, runId, items);
+            try {
+                ObjectNode arguments = (ObjectNode) JSON.readTree(argumentsJson);
+                arguments.set("items", JSON.valueToTree(draft.items()));
+                arguments.set("currentValues", JSON.valueToTree(draft.items()));
+                arguments.set("schema", JSON.valueToTree(exportSchema(task)));
+                arguments.put("revision", draft.revision());
+                arguments.put("fingerprint", exportFingerprint(taskId, draft.items()));
+                return JSON.writeValueAsString(arguments);
+            } catch (Exception ex) {
+                throw new IllegalStateException("Failed to create export filter form", ex);
+            }
+        } catch (RuntimeException ex) {
+            throw RunContextRefresher.exportFilterDraftWriteFailure(context, ex);
         }
     }
 
@@ -494,7 +507,7 @@ public class ToolPreflightService {
         Impact impact = impactOf(toolName, taskId, present, english, publishMode);
         ConditionView conditions = TOOL_EXPORT.equals(toolName)
                 ? new ConditionView(english ? "Review filter values in the confirmation card" : "在确认卡中核对筛选条件",
-                "editable") : conditionViewOf(present);
+                "editable") : new ConditionView("", "none");
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(toolName, target, checks, impact.fact(), conditions.fact(), publishMode);
         return new PreflightReport(pass, target, checks, impact.text(), conditions.text(), publishMode, reportHash);
@@ -685,24 +698,9 @@ public class ToolPreflightService {
         return null;
     }
 
-    private static boolean hasConditionEntries(JsonNode conditionsNode) {
-        if (conditionsNode == null || conditionsNode.isEmpty()) {
-            return false;
-        }
-        JsonNode fields = conditionsNode.get("fields");
-        return fields == null || !fields.isArray() || !fields.isEmpty();
-    }
-
     private PreflightReport.Check checkCreateConditions(ConditionsRequest requestedConditions, DefCodes requested,
                                                         List<String> defCodes, String type, boolean english) {
         JsonNode conditionsNode = requestedConditions.node();
-        if (!requestedConditions.present() && "EXPORT".equalsIgnoreCase(type)) {
-            return PreflightReport.check(CheckCode.CREATE_CONDITIONS, false,
-                    argsOf("reason", "missing conditions"),
-                    english ? "Export tasks require filter conditions; provide an empty condition set when undecided "
-                            + "(task not created)"
-                            : "导出任务必须包含筛选条件；暂不确定时请给出空条件（本次未创建）");
-        }
         if (!requestedConditions.present()) {
             return null;
         }
@@ -718,24 +716,25 @@ public class ToolPreflightService {
         } else if (conditionsNode == null || !conditionsNode.isObject()) {
             conditionsValid = false;
             appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
-                    "conditions must be an object; use {} when undecided", "conditions 必须是对象；条件未决定时传 {}",
-                    "The filter condition format is invalid; provide an empty condition set when undecided",
-                    "筛选条件格式不正确；暂不确定时请给出空条件"));
-        } else if (hasConditionEntries(conditionsNode)
+                    "conditions must be an object; use {} for no filters (all data)",
+                    "conditions 必须是对象；不筛选（全部数据）时传 {}",
+                    "The filter condition format is invalid; provide {} for no filters (all data)",
+                    "筛选条件格式不正确；不筛选（全部数据）时请给出空条件 {}"));
+        } else if (!conditionsNode.isEmpty()
                 && (!requested.present() || requested.invalid() || defCodes.size() != 1)) {
             conditionsValid = false;
             appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
                     "non-empty conditions require exactly one valid defCode",
                     "非空 conditions 只允许一个合法的 defCode",
-                    "Provide exactly one configuration item, then use one set_conditions(items) call for the others",
-                    "非空条件只允许一个配置项；不同配置项的条件请在创建后通过一次 set_conditions(items) 批量给出"));
-        } else if (hasConditionEntries(conditionsNode) && this.definitionService == null) {
+                    "Provide exactly one configuration item with its declared export filter fields",
+                    "非空条件只允许一个配置项，并且只能使用该配置项声明的固定筛选字段"));
+        } else if (!conditionsNode.isEmpty() && this.definitionService == null) {
             conditionsValid = false;
             appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
                     "Definition validation is unavailable; cannot create a task with conditions",
                     "配置定义校验不可用，不能带 conditions 创建任务",
                     "Configuration items cannot be verified right now; the task was not created", "暂时无法核对配置项，本次未创建"));
-        } else if (hasConditionEntries(conditionsNode)) {
+        } else if (!conditionsNode.isEmpty()) {
             conditionsValid = validateConditionDefinitions(defCodes, conditionsNode, conditionIssues, conditionDetails,
                     english);
         }
@@ -761,34 +760,20 @@ public class ToolPreflightService {
     private boolean validateConditionDefinitions(List<String> defCodes, JsonNode conditionsNode,
                                                  List<String> conditionIssues, List<String> conditionDetails,
                                                  boolean english) {
-        String probe;
-        try {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("defCode", defCodes.getFirst());
-            item.put("conditions", conditionsNode);
-            Map<String, Object> args = new LinkedHashMap<>();
-            args.put("items", List.of(item));
-            probe = JSON.writeValueAsString(args);
-        } catch (Exception ex) {
-            conditionIssues.add(english ? "conditions could not be serialized or validated" : "conditions 无法序列化或校验");
-            conditionDetails.add(english ? "Filter conditions cannot be validated" : "筛选条件无法校验");
-            if (LogSampling.canAcquire("preflight-condition-serialization")) {
-                log.warn("conditions could not be serialized or validated", ex);
-            }
+        if (this.exportFilterConditionValidator == null) {
+            conditionIssues.add(english ? "export filter validation is unavailable" : "导出筛选校验不可用");
+            conditionDetails.add(english ? "The task was not created" : "本次未创建");
             return false;
         }
-        var verdict = new WizardActionGuard(this.definitionService)
-                .inspectArgumentsFor(AiToolNames.SET_CONDITIONS, probe);
-        if (verdict.accepted()) {
+        try {
+            this.exportFilterConditionValidator.normalizeCreateConditions(defCodes.getFirst(), conditionsNode);
             return true;
+        } catch (IllegalArgumentException ex) {
+            conditionIssues.add(english ? "invalid declared export filter conditions" : "固定导出筛选条件无效");
+            conditionDetails.add(english ? "Check fields, operators, values and unknown keys"
+                    : "请检查筛选字段、operator、值和多余键");
+            return false;
         }
-        for (String reason : verdict.reasons()) {
-            if (conditionIssues.size() < 5) {
-                conditionIssues.add(reason);
-                conditionDetails.add(reason);
-            }
-        }
-        return false;
     }
 
     private record CreateImpact(String text, String fact, String conditionText, String conditionFact) {
@@ -797,7 +782,7 @@ public class ToolPreflightService {
     private CreateImpact renderCreateImpact(String argumentsJson, String type, String title, List<String> defCodes,
                                             ConditionsRequest requestedConditions, Task continuationTask, boolean english) {
         ConditionView continued = continuationTask == null ? null : continuationConditionViewOf(continuationTask);
-        String conditionText = createConditionText(requestedConditions, continued, type, english);
+        String conditionText = createConditionText(requestedConditions, continued, type, defCodes, english);
         CreateImpact impact = continuationTask != null
                 ? renderContinuationImpact(continuationTask, continued, conditionText, english)
                 : renderNewImpact(type, title, defCodes, requestedConditions, conditionText, english);
@@ -809,7 +794,7 @@ public class ToolPreflightService {
     }
 
     private String createConditionText(ConditionsRequest requested, ConditionView continued, String type,
-                                       boolean english) {
+                                       List<String> defCodes, boolean english) {
         if (continued != null) {
             return continued.text();
         }
@@ -817,11 +802,20 @@ public class ToolPreflightService {
             if (!"EXPORT".equalsIgnoreCase(type)) {
                 return "";
             }
-            return english ? "Filter conditions not set" : "尚未设置筛选条件";
+            return english ? "No filters (all data)" : "不筛选（全部数据）";
         }
         JsonNode node = requested.node();
         if (node != null && node.isEmpty()) {
-            return english ? "Set filter conditions after creation" : "创建后设置筛选条件";
+            return english ? "No filters (all data)" : "不筛选（全部数据）";
+        }
+        if ("EXPORT".equalsIgnoreCase(type) && this.exportFilterConditionValidator != null && !defCodes.isEmpty()) {
+            try {
+                if (this.exportFilterConditionValidator.normalizeCreateConditions(defCodes.getFirst(), node).isEmpty()) {
+                    return english ? "No filters (all data)" : "不筛选（全部数据）";
+                }
+            } catch (IllegalArgumentException ex) {
+                return english ? "Filter conditions set" : "已设置筛选条件";
+            }
         }
         return english ? "Filter conditions set" : "已设置筛选条件";
     }
@@ -1072,17 +1066,15 @@ public class ToolPreflightService {
                         : "任务 #" + taskId + " 尚未进入导出步骤；请按导出向导依次完成前置步骤");
     }
 
-    private static PreflightReport.Check exportDraftConditionCheck(Long taskId, String argumentsJson,
-                                                                   boolean english) {
+    private PreflightReport.Check exportDraftConditionCheck(Long taskId, String argumentsJson,
+                                                            boolean english) {
         try {
-            JsonNode items = JSON.readTree(argumentsJson).path("items");
-            if (!items.isArray()) {
-                throw new IllegalArgumentException("Export items must be an array");
+            if (this.exportFilterConditionValidator == null) {
+                throw new IllegalStateException("Export filter validation is unavailable");
             }
-            for (JsonNode item : items) {
-                if (!item.path("conditions").isObject()) {
-                    throw new IllegalArgumentException("Export item conditions must be an object");
-                }
+            ExportJobInput input = readExportInput(argumentsJson);
+            for (ExportJobInput.Item item : input.items()) {
+                this.exportFilterConditionValidator.normalizeLaunchItem(item);
             }
             return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, true, argsOf("taskId", taskId), "");
         } catch (Exception ex) {
@@ -1092,220 +1084,21 @@ public class ToolPreflightService {
         }
     }
 
-    // ── 条件摘要 / 发布模式（AR-02：只三字段，不恢复旧预检区） ────────────────
+    // ── 筛选摘要 / 发布模式 ─────────────────────────────────────────────────
 
-    /**
-     * 该配置项的条件 JSON 是否为 null 或 Unicode 空白（坏 JSON 不算）。
-     */
-    private static boolean isBlankCondition(Task task, String defCode) {
-        if (task == null || task.getItems() == null || defCode == null) {
-            return false;
-        }
-        for (TaskItem item : task.getItems()) {
-            if (item != null && defCode.equals(item.getDefCode())) {
-                return BlankText.isBlank(item.getConditionJson());
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 条件摘要的<b>结构化视图</b>：{@code text} 是人读摘要（按语言渲染），{@code fact} 是参与指纹的
-     * 语言中立事实串（同一条任务在任何语言下同值）。
-     */
     private record ConditionView(String text, String fact) {
     }
 
     private static ConditionView continuationConditionViewOf(Task task) {
-        if (task.getType() == Task.TaskType.EXPORT && (CollectionUtils.isEmpty(task.getItems()))) {
-            return new ConditionView(isEnglish() ? "Select configuration items, then set filter conditions"
-                    : "选择配置项后设置筛选条件", "undecided");
-        }
-        return conditionViewOf(task, false);
-    }
-
-    private static ConditionView conditionViewOf(Task task) {
-        return conditionViewOf(task, true);
-    }
-
-    private static ConditionView conditionViewOf(Task task, boolean manualExportBlankAsExplicit) {
-        boolean english = isEnglish();
-        if (task == null || task.getItems() == null) {
+        if (task.getType() != Task.TaskType.EXPORT) {
             return new ConditionView("", "none");
         }
-        ConditionAssessment.Assessment assessment = ConditionAssessment.of(task);
-        boolean export = task.getType() == Task.TaskType.EXPORT;
-        boolean manualExport = manualExportBlankAsExplicit && export
-                && TaskSteps.isExportExecutionStep(task.getCurrentStep());
-        Map<String, JsonNode> rawConditions = rawConditionsOf(task);
-        List<ConditionDisplayGroup> groups = new ArrayList<>();
-        StringBuilder fact = new StringBuilder();
-        int displayedItems = 0;
-        int explicitUnsetItems = 0;
-        for (ConditionAssessment.ItemCondition item : assessment.items()) {
-            ConditionAssessment.State state = effectiveConditionState(task, item, manualExport);
-            if (!export && state == ConditionAssessment.State.UNDECIDED) {
-                continue;
-            }
-            appendConditionFact(item, state, fact);
-            displayedItems++;
-            explicitUnsetItems += state == ConditionAssessment.State.EXPLICIT_UNSET ? 1 : 0;
-            addConditionGroup(groups, item, state, rawConditions.get(item.defCode()), english);
+        if (CollectionUtils.isEmpty(task.getItems())) {
+            return new ConditionView(isEnglish() ? "Select configuration items, then review filters at launch"
+                    : "选择配置项后在启动确认卡核对筛选条件", "selection-required");
         }
-        if (groups.isEmpty()) {
-            return new ConditionView("", "none");
-        }
-        if (displayedItems == explicitUnsetItems) {
-            return new ConditionView(english
-                    ? "All " + displayedItems + " configuration items have no filters (all data)"
-                    : displayedItems + " 个配置项均不筛选（全部数据）", fact.toString());
-        }
-        return new ConditionView(renderConditionGroups(groups, english), fact.toString());
-    }
-
-    private static ConditionAssessment.State effectiveConditionState(Task task, ConditionAssessment.ItemCondition item,
-                                                                     boolean manualExport) {
-        if (item.state() == ConditionAssessment.State.UNDECIDED && manualExport && !item.unparseable()
-                && isBlankCondition(task, item.defCode())) {
-            return ConditionAssessment.State.EXPLICIT_UNSET;
-        }
-        return item.state();
-    }
-
-    private static Map<String, JsonNode> rawConditionsOf(Task task) {
-        Map<String, JsonNode> rawConditions = new LinkedHashMap<>();
-        for (TaskItem item : task.getItems()) {
-            if (item == null || StringUtils.isBlank(item.getDefCode()) || BlankText.isBlank(item.getConditionJson())) {
-                continue;
-            }
-            try {
-                rawConditions.putIfAbsent(item.getDefCode(), JSON.readTree(item.getConditionJson()));
-            } catch (Exception ex) {
-                // ConditionAssessment owns the invalid state; it simply cannot join a valid JSON group.
-            }
-        }
-        return rawConditions;
-    }
-
-    private record ConditionDisplayGroup(JsonNode rawCondition, List<String> defCodes, String conditionText) {
-    }
-
-    private static void addConditionGroup(List<ConditionDisplayGroup> groups, ConditionAssessment.ItemCondition item,
-                                          ConditionAssessment.State state, JsonNode rawCondition, boolean english) {
-        if (state != ConditionAssessment.State.UNDECIDED && rawCondition != null) {
-            for (ConditionDisplayGroup group : groups) {
-                if (rawCondition.equals(group.rawCondition())) {
-                    group.defCodes().add(item.defCode());
-                    return;
-                }
-            }
-        }
-        List<String> defCodes = new ArrayList<>();
-        defCodes.add(item.defCode());
-        String conditionText = switch (state) {
-            case SET -> renderFacts(item.facts(), english);
-            case EXPLICIT_UNSET -> english ? "no filter (all data)" : "不筛选（全部数据）";
-            case UNDECIDED -> undecidedConditionText(item, english);
-        };
-        groups.add(new ConditionDisplayGroup(rawCondition, defCodes, conditionText));
-    }
-
-    private static String renderConditionGroups(List<ConditionDisplayGroup> groups, boolean english) {
-        String separator = english ? "; " : "；";
-        List<String> prefixes = new ArrayList<>(groups.size());
-        List<String> fullParts = new ArrayList<>(groups.size());
-        for (ConditionDisplayGroup group : groups) {
-            String prefix = conditionGroupPrefix(group, english);
-            prefixes.add(prefix);
-            fullParts.add(prefix + group.conditionText());
-        }
-        String fullSummary = String.join(separator, fullParts);
-        if (fullSummary.length() <= 240) {
-            return fullSummary;
-        }
-        int identifiersLength = conditionGroupIdentifiersLength(prefixes, separator);
-        if (identifiersLength > 240) {
-            return taskConditionsSummary(groups, english);
-        }
-        return truncateConditionGroups(groups, prefixes, separator, identifiersLength);
-    }
-
-    private static String conditionGroupPrefix(ConditionDisplayGroup group, boolean english) {
-        String codes = String.join(english ? ", " : "、", group.defCodes());
-        return codes + (english ? ": " : "：");
-    }
-
-    private static int conditionGroupIdentifiersLength(List<String> prefixes, String separator) {
-        int length = separator.length() * (prefixes.size() - 1);
-        for (String prefix : prefixes) {
-            length += prefix.length();
-        }
-        return length;
-    }
-
-    private static String taskConditionsSummary(List<ConditionDisplayGroup> groups, boolean english) {
-        int itemCount = 0;
-        for (ConditionDisplayGroup group : groups) {
-            itemCount += group.defCodes().size();
-        }
-        return english ? "See the task for filter conditions of " + itemCount + " configuration items"
-                : itemCount + " 个配置项的筛选条件详见任务";
-    }
-
-    private static String truncateConditionGroups(List<ConditionDisplayGroup> groups, List<String> prefixes,
-                                                  String separator, int identifiersLength) {
-        List<String> parts = new ArrayList<>(groups.size());
-        int remainingChars = 240 - identifiersLength;
-        for (int index = 0; index < groups.size(); index++) {
-            int remainingGroups = groups.size() - index;
-            int budget = remainingChars / remainingGroups;
-            String conditionText = truncateConditionText(groups.get(index).conditionText(), budget);
-            parts.add(prefixes.get(index) + conditionText);
-            remainingChars -= conditionText.length();
-        }
-        return String.join(separator, parts);
-    }
-
-    private static String truncateConditionText(String text, int maxChars) {
-        if (text.length() <= maxChars) {
-            return text;
-        }
-        if (maxChars <= 0) {
-            return "";
-        }
-        int end = GraphemeText.precedingBoundary(text, maxChars - 1);
-        return text.substring(0, end) + "…";
-    }
-
-    private static void appendConditionFact(ConditionAssessment.ItemCondition item, ConditionAssessment.State state,
-                                            StringBuilder fact) {
-        fact.append(item.defCode() == null ? "-" : item.defCode()).append(':').append(state.name())
-                .append(':').append(item.unparseable()).append(':');
-        for (ConditionAssessment.ConditionFact conditionFact : item.facts()) {
-            fact.append(conditionFact.fieldCode()).append('|').append(conditionFact.operator()).append('|')
-                    .append(conditionFact.value()).append(';');
-        }
-        fact.append('/');
-    }
-
-    private static String undecidedConditionText(ConditionAssessment.ItemCondition item, boolean english) {
-        if (item.unparseable()) {
-            return english ? "Filter conditions are invalid; set them again" : "筛选条件无效，请重新设置";
-        }
-        return english ? "Filter conditions not set" : "尚未设置筛选条件";
-    }
-
-    private static String renderFacts(List<ConditionAssessment.ConditionFact> facts, boolean english) {
-        List<String> rendered = new ArrayList<>(facts.size());
-        for (ConditionAssessment.ConditionFact fact : facts) {
-            if (ConditionOperators.SCOPE.equals(fact.operator())) {
-                rendered.add((english ? "scope = " : "范围 = ") + fact.value());
-            } else {
-                rendered.add(fact.fieldCode() + " " + ConditionOperators.label(fact.operator(), english)
-                        + (StringUtils.isBlank(fact.value()) ? "" : " " + fact.value()));
-            }
-        }
-        return String.join(english ? "; " : "；", rendered);
+        return new ConditionView(isEnglish() ? "Review current filter values in the launch confirmation card"
+                : "在启动确认卡核对当前筛选值", "current-launch-draft");
     }
 
     /**

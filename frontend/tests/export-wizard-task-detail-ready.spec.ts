@@ -64,8 +64,8 @@ const TASK_7 = {
   type: 'EXPORT',
   title: '演示导出任务',
   status: 'ACTIVE',
-  items: [{ defCode: 'DEMO', conditionJson: null }],
-  currentStep: 'QUERY_COND'
+  items: [{ defCode: 'DEMO' }],
+  currentStep: 'EXPORT'
 }
 
 /** 手动控制的 promise：让"详情在路上"这个窗口可观测。 */

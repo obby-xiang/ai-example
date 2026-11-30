@@ -1,79 +1,46 @@
 <template>
   <TaskWizard
-    :title="t('views.export.title')"
-    :subtitle="taskSubtitle"
-    :steps="WIZARD_STEPS"
-    :active-index="stepIndex"
-    :step-statuses="stepStatuses"
-    :read-only="isReadOnly"
-    :task-status="task?.status ?? null"
-    :prev-disabled="stepIndex === 0"
-    :show-prev="!isReadOnly"
-    :show-next="!isReadOnly && stepIndex < 2"
-    :next-loading="persisting"
-    @prev="goStep(stepIndex - 1)"
-    @next="nextStep"
-    @step-click="viewStep"
+      :title="t('views.export.title')"
+      :subtitle="taskSubtitle"
+      :steps="WIZARD_STEPS"
+      :active-index="stepIndex"
+      :step-statuses="stepStatuses"
+      :read-only="isReadOnly"
+      :task-status="task?.status ?? null"
+      :prev-disabled="stepIndex === 0"
+      :show-prev="!isReadOnly"
+      :show-next="!isReadOnly && stepIndex < 1"
+      :next-loading="persisting"
+      @prev="goStep(stepIndex - 1)"
+      @next="nextStep"
+      @step-click="viewStep"
   >
     <!-- ============ 第 1 步：选择配置 ============ -->
     <div v-show="stepIndex === 0">
       <el-alert
-        v-if="!taskId"
-        type="warning"
-        :closable="false"
-        show-icon
-        :title="t('views.export.noTask')"
-        :description="t('views.export.noTaskDesc')"
-        class="mb-3"
+          v-if="!taskId"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="t('views.export.noTask')"
+          :description="t('views.export.noTaskDesc')"
+          class="mb-3"
       >
         <el-button size="small" type="primary" :loading="creatingTask" class="mt-2" @click="createAndBindTask">
           {{ t('views.export.createAndEnter') }}
         </el-button>
       </el-alert>
       <div ref="aiExportSelectDefsRef">
-        <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly" ai-ref-prefix="export.selectDefs" />
+        <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
+                     ai-ref-prefix="export.selectDefs"/>
       </div>
       <div class="mt-2.5 text-[13px] text-[#909399]">
         {{ t('views.export.selectedSummary', { count: selectedDefs.length }) }}
       </div>
     </div>
 
-    <!-- ============ 第 2 步：查询配置 ============ -->
-    <div v-show="stepIndex === 1" ref="aiCondRef" data-testid="legacy-query-conditions">
-      <el-empty v-if="!selectedDefs.length" :description="t('views.export.emptySelect')" />
-      <el-card v-for="code in selectedDefs" :key="code" shadow="never" class="mb-3">
-        <template #header>
-          <div class="flex items-center gap-3">
-            <span class="font-semibold mr-auto">{{ defName(code) }}（{{ code }}）</span>
-          </div>
-        </template>
-        <ConditionForm
-          :fields="fieldsOf(code)"
-          :model-value="draftModels[code] ?? emptyDraftModel()"
-          :disabled="isReadOnly"
-          :ai-ref-prefix="`export.cond.${code}`"
-          :error="condErrors[code] ?? ''"
-          @update:model-value="(value) => onConditionChange(code, value)"
-        />
-        <div class="mt-2.5 flex items-center gap-2">
-          <el-button
-            size="small"
-            :loading="countingRows[code] === true"
-            :disabled="isReadOnly"
-            :data-ai-ref="`export.cond.${code}.count`"
-            @click="countExactRows(code)"
-          >
-            {{ t('views.export.countRows') }}
-          </el-button>
-          <span v-if="exactRowCounts[code] !== undefined" class="text-[12.5px] text-[#57606a]">
-            {{ t('views.export.exactRowCount', { count: exactRowCounts[code] }) }}
-          </span>
-        </div>
-      </el-card>
-    </div>
-
-    <!-- ============ 第 3 步：导出 ============ -->
-    <div v-show="stepIndex === 2">
+    <!-- ============ 第 2 步：筛选启动与导出结果 ============ -->
+    <div v-show="stepIndex === 1">
       <el-alert v-if="listsLoadError" type="error" :closable="false" show-icon class="mb-3">
         <div class="text-[13px]">{{ t('views.export.listsError.text', { reason: listsLoadError }) }}</div>
         <el-button size="small" type="primary" class="mt-2" :loading="retryingLists" @click="retryLoadLists">
@@ -82,35 +49,40 @@
       </el-alert>
       <div class="flex items-center mb-3">
         <el-button
-          v-if="!isReadOnly"
-          type="primary"
-          :loading="startingExport"
-          :disabled="jobRunning"
-          data-testid="manual-export-start"
-          @click="onStartExportClick"
+            v-if="!isReadOnly"
+            type="primary"
+            :disabled="jobRunning"
+            data-testid="manual-export-start"
+            @click="onStartExportClick"
         >
           {{ exportJob ? t('views.export.reExport') : t('views.export.startExport') }}
         </el-button>
         <template v-if="exportResults.length">
-          <el-divider direction="vertical" />
-          <el-button v-if="!jobRunning" size="small" :loading="isDownloadingDef(activeTab)" @click="downloadOne(activeTab)">
+          <el-divider direction="vertical"/>
+          <el-button v-if="!jobRunning" size="small" :loading="isDownloadingDef(activeTab)"
+                     @click="downloadOne(activeTab)">
             {{ t('views.export.downloadCurrent') }}
           </el-button>
-          <el-button v-if="!jobRunning" size="small" :disabled="!checkedDefs.length" :loading="isDownloadingPack('checked')" @click="downloadChecked">
+          <el-button v-if="!jobRunning" size="small" :disabled="!checkedDefs.length"
+                     :loading="isDownloadingPack('checked')" @click="downloadChecked">
             {{ t('views.export.downloadChecked', { count: checkedDefs.length }) }}
           </el-button>
-          <el-button v-if="!jobRunning" size="small" :loading="isDownloadingPack('all')" @click="downloadAll">{{ t('views.export.downloadAll') }}</el-button>
-          <el-button v-if="!isReadOnly" size="small" :loading="savingFiles" @click="saveEdits">{{ t('views.export.saveEdits') }}</el-button>
+          <el-button v-if="!jobRunning" size="small" :loading="isDownloadingPack('all')" @click="downloadAll">{{
+            t('views.export.downloadAll') }}
+          </el-button>
+          <el-button v-if="!isReadOnly" size="small" :loading="savingFiles" @click="saveEdits">{{
+            t('views.export.saveEdits') }}
+          </el-button>
         </template>
       </div>
 
       <JobProgress
-        :job="exportJob"
-        :issues="currentIssues"
-        :channel="channelState"
-        :error-message="jobErrorMessage"
-        :read-only="isReadOnly"
-        @cancel="cancelJob"
+          :job="exportJob"
+          :issues="currentIssues"
+          :channel="channelState"
+          :error-message="jobErrorMessage"
+          :read-only="isReadOnly"
+          @cancel="cancelJob"
       />
 
       <el-alert v-if="resultsStale" type="warning" :closable="false" show-icon class="my-3">
@@ -119,11 +91,11 @@
 
       <template v-if="exportResults.length">
         <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          class="my-3"
-          :title="t('views.export.editorHint')"
+            type="info"
+            :closable="false"
+            show-icon
+            class="my-3"
+            :title="t('views.export.editorHint')"
         />
         <el-checkbox-group v-model="checkedDefs" class="mb-2">
           <el-checkbox v-for="item in exportResults" :key="item.defCode" :value="item.defCode">
@@ -132,19 +104,19 @@
         </el-checkbox-group>
         <el-tabs v-model="activeTab" type="border-card" @tab-change="onTabChange">
           <el-tab-pane
-            v-for="item in exportResults"
-            :key="item.defCode"
-            :name="item.defCode"
-            :label="tabLabel(item)"
+              v-for="item in exportResults"
+              :key="item.defCode"
+              :name="item.defCode"
+              :label="tabLabel(item)"
           >
             <SpreadGrid
-              :ref="(el) => setGridRef(item.defCode, el)"
-              height="440px"
-              :read-only="isReadOnly"
-              :def-code="item.defCode"
-              :sheet-name="defName(item.defCode)"
-              @data-changed="onGridChanged"
-              @selection-changed="onGridSelectionChanged(item.defCode)"
+                :ref="(el) => setGridRef(item.defCode, el)"
+                height="440px"
+                :read-only="isReadOnly"
+                :def-code="item.defCode"
+                :sheet-name="defName(item.defCode)"
+                @data-changed="onGridChanged"
+                @selection-changed="onGridSelectionChanged(item.defCode)"
             />
           </el-tab-pane>
         </el-tabs>
@@ -152,63 +124,44 @@
     </div>
   </TaskWizard>
   <ExportFilterLaunchDialog
-    v-if="filterLaunchOpen && taskId !== null"
-    :open="filterLaunchOpen"
-    :task-id="taskId"
-    @update:open="filterLaunchOpen = $event"
-    @launched="onFilterLaunched"
+      v-if="filterLaunchOpen && taskId !== null"
+      :open="filterLaunchOpen"
+      :task-id="taskId"
+      @update:open="filterLaunchOpen = $event"
+      @launched="onFilterLaunched"
   />
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
+import {useI18n} from 'vue-i18n'
 /**
- * 导出配置向导（三步：选择配置 → 查询配置 → 导出）。
+ * 导出配置向导（两步：选择配置 → 筛选启动与结果）。
  *
- * 与蓝本的关键差别（功能差异，理由见证据文档 V6）：
- * 1. 人工启动由固定筛选弹窗一次提交全部配置的当前值，后端冻结后执行；不再从
- *    `TaskItem.conditionJson` 恢复本次启动输入。旧 QUERY_COND 与 `startExport` 仅保留给旧链，Task 6 清理；
+ * 人工启动由固定筛选弹窗一次提交全部配置的当前值，后端冻结后执行；
+ * 不恢复旧任务条件，也不经过旧条件 PUT 或无输入 createJob。
  * 2. 导出结果来自后端已落盘的 EXPORT 文件（`GET /tasks/{id}/files/{code}`）而不是内存行数组，
  *    与后端 ExportJobRunner/发布链路同源；
  * 3. 进度通道为 SSE（`JOB_PROGRESS`/`JOB_DONE`）+ 轮询兜底，蓝本是纯轮询。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { head, isEqual, uniq } from 'lodash'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {useRoute, useRouter} from 'vue-router'
+import {ElMessage} from 'element-plus'
+import {head, uniq} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
-import ConditionForm from '@/components/wizard/ConditionForm.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import SpreadGrid from '@/components/SpreadGrid.vue'
 import TaskWizard from '@/components/TaskWizard.vue'
-import { definitionsApi } from '@/api/definitions'
-import { dataApi } from '@/api/data'
-import { jobsApi } from '@/api/jobs'
-import { tasksApi } from '@/api/tasks'
-import { aiApi } from '@/api/ai'
-import { useTaskStore } from '@/stores/task'
-import { registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@/stores/workspace'
-import { noteAiPage, registerAiRegion, unregisterAiRegion } from '@/utils/ai-regions'
-import {
-  applyDraftEdit,
-  assertConditionBuildable,
-  draftContentEqual,
-  draftModelFromCondition,
-  emptyDraftModel,
-  InvalidConditionInputError,
-  isConditionEmpty,
-  parseConditionJson,
-  stringifyCondition,
-  type ConditionDraftModel,
-  type ConditionInputIssue,
-  type FieldQueryCondition
-} from '@/types/condition'
-import type { DataQuery } from '@/types/data'
-import type { ConfigDefinition, ConfigField } from '@/types/definition'
-import type { Job, ValidationIssue } from '@/types/job'
-import { TaskSteps, type Task, type TaskFile } from '@/types/task'
-import { normalizeConditionBatch, type WorkspaceActionSource } from '@/types/tools'
+import {definitionsApi} from '@/api/definitions'
+import {jobsApi} from '@/api/jobs'
+import {tasksApi} from '@/api/tasks'
+import {useTaskStore} from '@/stores/task'
+import {registerPageHandler, unregisterPageHandler, useWorkspaceStore} from '@/stores/workspace'
+import {noteAiPage, registerAiRegion, unregisterAiRegion} from '@/utils/ai-regions'
+import type {ConfigDefinition, ConfigField} from '@/types/definition'
+import type {Job, ValidationIssue} from '@/types/job'
+import {TaskSteps, type Task, type TaskFile} from '@/types/task'
+import {type WorkspaceActionSource} from '@/types/tools'
 import {
   downloadBlob,
   xlsxFileName,
@@ -222,29 +175,33 @@ import {
   unregisterFrontendToolExecutor,
   PAGE_HANDLER_OPEN_EXPORT_EDITOR
 } from '@/utils/frontend-tools'
-import { formatUiReceipt } from '@/utils/ui-receipt'
-import type { SheetAdapter } from '@/utils/sheet-tools'
-import { useAiStore } from '@/stores/ai'
-import { stepLabel } from '@/utils/format'
-import { definitionCodesProblem, normalizeDefinitionCodes } from '@/utils/definition-codes'
-import { validateConditionPayload } from '@/utils/condition-payload'
-import { watchJob, type JobChannelState } from '@/utils/job-watch'
-import { userFacingErrorText } from '@/utils/ui-error'
-import { logCaughtError } from '@/utils/log-caught-error'
-import { confirmIrreversible } from '@/utils/confirm-irreversible'
-import type { ConditionDraftProjection } from '@/types/ai'
-import { uiAbandonGuard, isUiAbandoned, uiAbandonedReply, uiStepAbandonedReply } from '@/utils/ui-lifetime'
+import {formatUiReceipt} from '@/utils/ui-receipt'
+import type {SheetAdapter} from '@/utils/sheet-tools'
+import {useAiStore} from '@/stores/ai'
+import {stepLabel} from '@/utils/format'
+import {definitionCodesProblem, normalizeDefinitionCodes} from '@/utils/definition-codes'
+import {watchJob, type JobChannelState} from '@/utils/job-watch'
+import {userFacingErrorText} from '@/utils/ui-error'
+import {logCaughtError} from '@/utils/log-caught-error'
+import {confirmIrreversible} from '@/utils/confirm-irreversible'
+import {uiAbandonGuard, isUiAbandoned, uiAbandonedReply, uiStepAbandonedReply} from '@/utils/ui-lifetime'
 
-const { t, locale } = useI18n()
+const {t, locale} = useI18n()
 
 /** 表格宿主的最小接口（defineExpose 出来的方法）。 */
 interface GridApi {
   loadFromXlsx(blob: Blob, fields: readonly ConfigField[]): Promise<{ missingHeaders: string[] }>
+
   loadData(fields: readonly ConfigField[], rows?: readonly Record<string, unknown>[]): void
+
   collectRows(): Array<Record<string, string>>
+
   toXlsxBlob(): Promise<Blob>
+
   validateLocal(): ExcelRowIssue[]
+
   getSheetAdapter(): SheetAdapter
+
   /** L-115：等表格内容落定（载入在途时挂起，无在途载入立即结算） */
   whenLoaded(): Promise<void>
 }
@@ -257,18 +214,9 @@ interface ExportResultItem {
 
 /** 步骤 key（与后端 @ToolScope 标签一致） */
 const STEP_KEYS = TaskSteps.EXPORT
-/**
- * 「查询条件」步的下标：**离开**该步时，条件草案才提交给任务（`goStep → persistStepData`）。
- *
- * 为什么单独成一个常量：空白草案默认不写（防止把"还没水合/没改"当成"无条件"），唯一例外是
- * 离开本步时提交 `{}` 表示"明确不设"（承接宿主条件表留空后的 `confirm_step`）。
- */
-const QUERY_COND_STEP_INDEX = STEP_KEYS.findIndex((key) => key === 'QUERY_COND')
-/** 步骤文案（与蓝本同名页一致；i18n L-69：label 由 locale 派生，渲染期读 ⇒ 切语言即重算） */
 const WIZARD_STEPS = computed(() => [
-  { key: STEP_KEYS[0], label: t('views.export.steps.select') },
-  { key: STEP_KEYS[1], label: t('views.export.steps.query') },
-  { key: STEP_KEYS[2], label: t('views.export.steps.export') }
+  {key: STEP_KEYS[0], label: t('views.export.steps.select')},
+  {key: STEP_KEYS[1], label: t('views.export.steps.export')}
 ])
 
 const route = useRoute()
@@ -295,18 +243,8 @@ const selectedDefs = ref<string[]>([])
  * 口径：只在 `enterPage` **之后**置 true，且不等定义列表 / 结果文件 / 作业 / 表格引擎 / 编辑器。
  */
 const taskDetailReady = ref(false)
-const draftModels = reactive<Record<string, ConditionDraftModel>>({})
-/**
- * 第 2 步的**服务端**校验失败原因（按配置项编码）。挂账 L-67：这类失败此前只有
- * 一闪而过的 `ElMessage`，模型在 `export.cond` 上读不到「为什么不行」；现在它落到
- * 条件表单区域内的 `role=alert` 承载里，直到用户/AI 改动条件才清空。
- */
-const condErrors = reactive<Record<string, string>>({})
-
 const persisting = ref(false)
-const startingExport = ref(false)
 const filterLaunchOpen = ref(false)
-let exportStartOwner: object | null = null
 const savingFiles = ref(false)
 
 /**
@@ -318,16 +256,16 @@ const savingFiles = ref(false)
  * 现在 `kind` 与 `defCode` 是两个维度，永不可能互相冒充（`def` 档才带编码）。
  */
 type DownloadSlot =
-  | { kind: 'def'; defCode: string }
-  | { kind: 'checked' }
-  | { kind: 'all' }
-  | { kind: 'ai-batch' }
+    | { kind: 'def'; defCode: string }
+    | { kind: 'checked' }
+    | { kind: 'all' }
+    | { kind: 'ai-batch' }
 
 const downloading = ref<DownloadSlot | null>(null)
 
 /** 单配置下载槽。 */
 function defSlot(defCode: string): DownloadSlot {
-  return { kind: 'def', defCode }
+  return {kind: 'def', defCode}
 }
 
 /** 当前是否正在下载**该编码**（配置编码与打包哨兵不再同域比较）。 */
@@ -379,19 +317,6 @@ const resultsBatch = ref(1)
 const filesLoadError = ref<string | null>(null)
 const jobsLoadError = ref<string | null>(null)
 const retryingLists = ref(false)
-/**
- * 条件草案被**改过**的配置项编码。
- *
- * 为什么必须有：`persistStepData` 此前对每个选中项无条件 `PUT condition`，草案未载入/未改动时
- * 解析结果是 `{}`，一次切步就把服务端（AI 刚设置的）条件覆盖成"无条件 = 全量导出"。现在未改过的
- * 草案只在解析出**非空**条件时才写（与 `condition.ts` 的既有接口保持一致，不改该文件）。
- */
-const touchedConditions = new Set<string>()
-
-const exactRowCounts = reactive<Record<string, number>>({})
-const countingRows = reactive<Record<string, boolean>>({})
-const rowCountRequests = new Map<string, object>()
-
 const gridRefs: Record<string, GridApi> = {}
 /**
  * **已成功载入**的结果表格（内容字节确实在表格里）。
@@ -405,11 +330,10 @@ const loadedGrids = new Set<string>()
  * 任务代次（A→B 改绑 = 新一代）：在途的保存/建作业/载入结局一旦发现代次变了就作废。
  *
  * 导出页此前完全没有代次：`saveEdits` 在 `await toXlsxBlob()` 之后实时读 `taskId.value` 发 PUT，
- * `startExport` 在 `persistStepData()` 的多个 await 之后实时读 `taskId.value` 建作业 ——
- * 换任务发生在这些窗口里时，A 的选中集/条件/表格字节会落到 B（"A 写进 B"的同族）。
+ * 统一筛选启动在 `persistStepData()` 的多个 await 之后实时读 `taskId.value` 冻结输入并建作业 ——
+ * 换任务发生在这些窗口里时，A 的选中集/筛选输入/表格字节会落到 B（"A 写进 B"的同族）。
  */
 let taskGeneration = 0
-let recoveredConditionDraft: ConditionDraftProjection | null = null
 /**
  * 在途下载的配置编码（批 A 补：同码并发防重）。
  *
@@ -425,7 +349,7 @@ const inFlightDownloads = new Set<string>()
  * 多文件打包"与"哪一批用户勾选"，`downloadingLabel` 各给文案；与配置编码（`{kind:'def'}`）
  * 天然不同域，不会互相冒充。
  */
-const AI_BATCH_DOWNLOAD_SLOT: DownloadSlot = { kind: 'ai-batch' }
+const AI_BATCH_DOWNLOAD_SLOT: DownloadSlot = {kind: 'ai-batch'}
 let stopWatchJob: (() => void) | null = null
 let gridDirty = false
 /**
@@ -442,29 +366,29 @@ const jobRunning = computed(() => exportJob.value !== null && ['PENDING', 'RUNNI
 const resultsStale = computed(() => resultsBatch.value < jobBatch.value)
 /** 旧结果横幅（含代次与作业状态；切语言即重算）。 */
 const staleResultsText = computed(() =>
-  t('views.export.staleResults.text', {
-    batch: resultsBatch.value,
-    count: exportResults.value.length,
-    jobBatch: jobBatch.value,
-    jobId: exportJob.value?.id ?? '—',
-    status: exportJob.value?.status ?? t('views.export.staleResults.unknownStatus')
-  })
+    t('views.export.staleResults.text', {
+      batch: resultsBatch.value,
+      count: exportResults.value.length,
+      jobBatch: jobBatch.value,
+      jobId: exportJob.value?.id ?? '—',
+      status: exportJob.value?.status ?? t('views.export.staleResults.unknownStatus')
+    })
 )
 /** 清单读取失败的可见原因（文件清单优先，两处都失败则并列）。 */
 const listsLoadError = computed(() => {
   const parts: string[] = []
   if (filesLoadError.value) {
-    parts.push(t('views.export.listsError.files', { reason: filesLoadError.value }))
+    parts.push(t('views.export.listsError.files', {reason: filesLoadError.value}))
   }
   if (jobsLoadError.value) {
-    parts.push(t('views.export.listsError.jobs', { reason: jobsLoadError.value }))
+    parts.push(t('views.export.listsError.jobs', {reason: jobsLoadError.value}))
   }
   return parts.length > 0 ? parts.join('; ') : null
 })
 
 const taskSubtitle = computed(() => {
   if (!task.value) {
-    return taskId.value ? t('views.export.taskBound', { id: taskId.value }) : ''
+    return taskId.value ? t('views.export.taskBound', {id: taskId.value}) : ''
   }
   return `#${task.value.id} · ${task.value.title}`
 })
@@ -475,7 +399,6 @@ const taskSubtitle = computed(() => {
  * cancelled 档，用 'wait' 表达）。前两步是纯页面步骤，恒为 ''。
  */
 const stepStatuses = computed<('' | 'error' | 'wait')[]>(() => [
-  '',
   '',
   exportJob.value?.status === 'FAILED' ? 'error' : exportJob.value?.status === 'CANCELLED' ? 'wait' : ''
 ])
@@ -491,11 +414,11 @@ const stepStatuses = computed<('' | 'error' | 'wait')[]>(() => [
  * `currentStep` 不能当判据：`TaskService.complete()`（唯一写 `DONE` 的方法）在仓内无调用点。
  */
 const isReadOnly = computed(
-  () =>
-    task.value?.status === 'CANCELLED' ||
-    (task.value?.type === 'EXPORT' &&
-      task.value?.status === 'COMPLETED' &&
-      exportJob.value?.status === 'COMPLETED')
+    () =>
+        task.value?.status === 'CANCELLED' ||
+        (task.value?.type === 'EXPORT' &&
+            task.value?.status === 'COMPLETED' &&
+            exportJob.value?.status === 'COMPLETED')
 )
 
 const jobErrorMessage = computed(() => {
@@ -503,7 +426,7 @@ const jobErrorMessage = computed(() => {
     return null
   }
   const first = currentIssues.value.find((issue) => issue.severity === 'ERROR')
-  return first ? first.message : t('views.export.jobFailed', { count: exportJob.value.errorCount })
+  return first ? first.message : t('views.export.jobFailed', {count: exportJob.value.errorCount})
 })
 
 // ── 选中集 → 工作区（issue #3：本页唯一写入口） ────────────────────────────────
@@ -551,24 +474,13 @@ function fieldsOf(code: string): readonly ConfigField[] {
 }
 
 /**
- * 任务条目里**服务端**现存的条件（`conditionJson`）；`null` = 没有条件 / 读不到 / 任务未加载。
- *
- * 用途：空草案的 `{}` 提交只允许发生在"服务端本来就没条件"的情形 —— 服务端已有条件
- * （别的客户端 / 另一次 AI 刚写、本页草案还没水合到）时空草案不得覆盖它。
- */
-function serverConditionOf(code: string): FieldQueryCondition | null {
-  const item = (task.value?.items ?? []).find((entry) => entry.defCode === code)
-  return parseConditionJson(item?.conditionJson)
-}
-
-/**
  * `select_definitions` 的编码校验（按**当前**定义列表；判据与文案与契约层兜底同源，
  * 见 `utils/definition-codes`）。
  *
  * @returns `null` = 全部编码可用；否则为可直接回灌的失败原因（点名无效码 + 可用码清单）
  */
 function selectDefsProblem(codes: readonly string[]): string | null {
-  return definitionCodesProblem(codes, defs.value.map((item) => item.code), { loading: defsLoading.value })
+  return definitionCodesProblem(codes, defs.value.map((item) => item.code), {loading: defsLoading.value})
 }
 
 /**
@@ -590,10 +502,10 @@ function fieldsUnavailableReason(code: string): string | null {
 
 function fieldsUnavailableUiReason(code: string): string | null {
   if (defOf(code) === null) {
-    return t('views.export.msg.definitionMissing', { code })
+    return t('views.export.msg.definitionMissing', {code})
   }
   if (fieldsOf(code).length === 0) {
-    return t('views.export.msg.definitionFieldsEmpty', { code })
+    return t('views.export.msg.definitionFieldsEmpty', {code})
   }
   return null
 }
@@ -602,10 +514,10 @@ function fieldsUnavailableUiReason(code: string): string | null {
  * 结果标签文案：旧批次（新作业已启动、还没换文件）在标签上点明代次，避免把上一批文件当成本次结果。
  */
 function tabLabel(item: ExportResultItem): string {
-  const base = t('views.export.optionLabel', { name: defName(item.defCode), rows: item.rowCount })
+  const base = t('views.export.optionLabel', {name: defName(item.defCode), rows: item.rowCount})
   return resultsStale.value
-    ? `${base}${t('views.export.staleResults.tabSuffix', { batch: resultsBatch.value })}`
-    : base
+      ? `${base}${t('views.export.staleResults.tabSuffix', {batch: resultsBatch.value})}`
+      : base
 }
 
 function setGridRef(code: string, el: unknown): void {
@@ -692,7 +604,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
  * 只在导出结果步且有结果时动作；已载入的跳过（不重载用户正在编辑的表）。
  */
 async function recoverGridsAfterDefinitions(): Promise<void> {
-  if (stepIndex.value !== 2 || exportResults.value.length === 0) {
+  if (stepIndex.value !== 1 || exportResults.value.length === 0) {
     return
   }
   const code = activeTab.value || head(exportResults.value)?.defCode || ''
@@ -720,10 +632,8 @@ interface TaskLoadOutcome {
 let inFlightTaskLoad: { generation: number; taskId: number; promise: Promise<TaskLoadOutcome> } | null = null
 
 function restoreExportTaskState(loaded: Task): void {
-  clearExactRowCounts()
   task.value = loaded
   selectedDefs.value = (loaded.items ?? []).map((item) => item.defCode)
-  const restoredConditions: Record<string, FieldQueryCondition> = {}
   const restoredStep = STEP_KEYS.indexOf(loaded.currentStep as (typeof STEP_KEYS)[number])
   stepIndex.value = restoredStep >= 0 ? restoredStep : 0
   workspace.enterPage({
@@ -733,65 +643,14 @@ function restoreExportTaskState(loaded: Task): void {
     step: STEP_KEYS[stepIndex.value],
     taskId: taskId.value,
     taskStatus: loaded.status,
-    selectedDefs: [...selectedDefs.value],
-    queryConditions: restoredConditions
+    selectedDefs: [...selectedDefs.value]
   })
-}
-
-function isCurrentConditionBatch(items: ConditionDraftProjection['items']): boolean {
-  const latest = new Map<string, FieldQueryCondition | null>()
-  if (items.length > 0) {
-    const prepared = prepareConditionBatch({ items: [...items] })
-    if (!prepared.ok) {
-      return false
-    }
-    for (const item of prepared.items) {
-      latest.set(item.defCode, item.condition)
-    }
-  }
-  for (const code of selectedDefs.value) {
-    const actual = assertConditionBuildable(draftModels[code] ?? emptyDraftModel())
-    if (!isEqual(latest.get(code) ?? null, actual)) {
-      return false
-    }
-  }
-  return true
-}
-
-async function verifyRecoveredConditionDraft(generation: number, forTask: number): Promise<boolean> {
-  const expected = recoveredConditionDraft
-  if (expected === null) {
-    return true
-  }
-  const ai = useAiStore()
-  const sessionId = ai.sessionId
-  if (sessionId.trim() === '') {
-    return false
-  }
-  try {
-    const latest = await aiApi.conditionDrafts(sessionId, forTask)
-    if (generation !== taskGeneration || taskId.value !== forTask || ai.sessionId !== sessionId
-      || latest.complete !== true || typeof latest.fingerprint !== 'string' || latest.fingerprint === '') {
-      return false
-    }
-    if (latest.fingerprint === expected.fingerprint) {
-      return isEqual(latest.items, expected.items)
-    }
-    if (!isCurrentConditionBatch(latest.items)) {
-      return false
-    }
-    recoveredConditionDraft = latest
-    return true
-  } catch (error) {
-    logCaughtError(error, 'export-wizard:condition-draft-recovery-check')
-    return false
-  }
 }
 
 async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
   if (taskId.value === null) {
     taskDetailReady.value = false
-    return { taskOk: false, filesOk: false }
+    return {taskOk: false, filesOk: false}
   }
   const generation = taskGeneration
   // 详情重新起飞：在 `enterPage` 之前一律不认"已应用"
@@ -805,27 +664,27 @@ async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
         taskDetailReady.value = false
         ElMessage.error(userFacingErrorText(error, t('views.export.msg.taskLoadFailed')))
       }
-      return { taskOk: false, filesOk: false }
+      return {taskOk: false, filesOk: false}
     }
   }
-  // 旧任务的详情晚到：不得覆盖新任务的标题/步骤/勾选/条件
+  // 旧任务的详情晚到：不得覆盖新任务的标题/步骤/勾选
   if (generation !== taskGeneration) {
-    return { taskOk: false, filesOk: false }
+    return {taskOk: false, filesOk: false}
   }
   // 类型相反 ⇒ 本页不是它的向导：**静默**改投对应向导（不弹提示、不回灌"打开失败"），
   // 否则导出页会拿一条导入任务恢复自己的选中集/步骤（"导入任务显示成导出向导"）。
   if (loaded.type === 'IMPORT') {
     taskDetailReady.value = false
-    await router.replace({ name: 'import-wizard', query: { taskId: String(taskId.value) } })
-    return { taskOk: false, filesOk: false }
+    await router.replace({name: 'import-wizard', query: {taskId: String(taskId.value)}})
+    return {taskOk: false, filesOk: false}
   }
   restoreExportTaskState(loaded)
   taskDetailReady.value = true
   await resumeJobs()
   if (generation !== taskGeneration) {
-    return { taskOk: false, filesOk: false }
+    return {taskOk: false, filesOk: false}
   }
-  return { taskOk: true, filesOk: await canLoadExistingResults() }
+  return {taskOk: true, filesOk: await canLoadExistingResults()}
 }
 
 async function loadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
@@ -839,7 +698,7 @@ async function loadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
     return await inFlight.promise
   }
   const promise = runLoadTask(preloaded)
-  inFlightTaskLoad = { generation, taskId: forTask, promise }
+  inFlightTaskLoad = {generation, taskId: forTask, promise}
   try {
     return await promise
   } finally {
@@ -935,12 +794,12 @@ async function canLoadExistingResults(): Promise<boolean> {
       return false
     }
     exportResults.value = files
-      .filter((file) => file.fileType === 'EXPORT')
-      .map((file) => ({
-        defCode: file.defCode,
-        fileName: file.fileName ?? xlsxFileName(file.defCode, defName(file.defCode)),
-        rowCount: file.rowCount ?? 0
-      }))
+        .filter((file) => file.fileType === 'EXPORT')
+        .map((file) => ({
+          defCode: file.defCode,
+          fileName: file.fileName ?? xlsxFileName(file.defCode, defName(file.defCode)),
+          rowCount: file.rowCount ?? 0
+        }))
     filesLoadError.value = null
     // 作业在途时服务端仍是**上一批**文件（导出作业在终态才写文件）：此时读到的是旧批次，
     // 不能把旧结果贴上"本批"的标签（否则"重导出前保留旧结果 + 标明代次"就名存实亡）。
@@ -1010,22 +869,6 @@ function resetTaskScopedState(): void {
   filesLoadError.value = null
   jobsLoadError.value = null
   retryingLists.value = false
-  // 条件草案是**任务级**现场：换任务即整份作废（连同"改过标记 / 字段错误"）。
-  //
-  // 为什么必须清（用户纯 UI 复现）：B 的任务详情还在路上时点「下一步」，
-  // `goStep → persistStepData` 遍历的是**新任务**的勾选集，却从 `draftModels` 取条件 ——
-  // A 的草案（非空且未标 touched）会被当成 B 的条件 PUT 上去（"说 A 实际给 B"的条件版）。
-  // 清空后由任务详情按 B 的 `items[].conditionJson` **重新水合**（`applyLoaded` 同一处），
-  // 本任务内切步骤、以及"停止时未提交表单草稿"的既有口径都不受影响（本函数只在换任务时跑）。
-  for (const code of Object.keys(draftModels)) {
-    delete draftModels[code]
-  }
-  for (const code of Object.keys(condErrors)) {
-    delete condErrors[code]
-  }
-  touchedConditions.clear()
-  recoveredConditionDraft = null
-  clearExactRowCounts()
   exportResults.value = []
   checkedDefs.value = []
   activeTab.value = ''
@@ -1042,8 +885,6 @@ function resetTaskScopedState(): void {
   // 任务级 loading 标志（N1）：在途操作的 finally 有"仅同代次复位"的守卫，换任务后不会自己清；
   // 不复位就是新任务页面上的按钮永久转圈（下一步/保存编辑/开始导出，直到刷新页面）。
   persisting.value = false
-  exportStartOwner = null
-  startingExport.value = false
   savingFiles.value = false
 }
 
@@ -1089,10 +930,10 @@ async function applyTaskBinding(id: number, preloaded?: Task): Promise<TaskLoadO
   taskId.value = id
   workspace.setTaskId(id, 'EXPORT', null)
   const promise = (async (): Promise<TaskLoadOutcome> => {
-    await router.replace({ name: 'export-wizard', query: { taskId: String(id) } })
+    await router.replace({name: 'export-wizard', query: {taskId: String(id)}})
     return await loadTask(preloaded)
   })()
-  inFlightBinding = { taskId: id, promise }
+  inFlightBinding = {taskId: id, promise}
   try {
     return await promise
   } finally {
@@ -1107,7 +948,7 @@ async function applyTaskBinding(id: number, preloaded?: Task): Promise<TaskLoadO
 
 /** 按步骤下标补齐该步的懒加载数据（写侧切步 `goStep` 与只读查看 `viewStep` 共用同一个钩子）。 */
 async function ensureStepLoaded(index: number): Promise<void> {
-  if (index === 2) {
+  if (index === 1) {
     await refreshResults()
   }
 }
@@ -1115,8 +956,7 @@ async function ensureStepLoaded(index: number): Promise<void> {
 /**
  * 步骤推进的结构化结局（批3③a D7）：goStep **永不 reject**（失败也 resolve，模板 `:14`
  * 直接绑定 `@prev`，reject 会变未处理拒绝）。
- * - persistStepData 失败 ⇒ **阻断推进**（勾选集/条件未落库，W-06 根面："AI 说设了条件、
- *   导出却是全量"）；
+ * - persistStepData 失败 ⇒ **阻断推进**（配置选择未落库，不能把未确认的选择当成权威事实）；
  * - syncStepToBackend 失败 ⇒ **不阻断**，但回灌/界面附带警告（网络抖动不得卡死向导，R-d）。
  */
 interface StepAdvanceOutcome {
@@ -1138,7 +978,7 @@ interface StepAdvanceOutcome {
  */
 async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceOutcome> {
   if (next < 0 || next >= STEP_KEYS.length) {
-    return { ok: false, reason: `目标步骤 ${next} 不在导出向导范围内` }
+    return {ok: false, reason: `目标步骤 ${next} 不在导出向导范围内`}
   }
   // 代次捕获（N2 导出孪生）：落库与步骤同步都是 await，换任务后不得把 A 的推进/响应算到 B 上
   const generation = taskGeneration
@@ -1146,17 +986,17 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
   // D7：先落库当前步数据再切步 —— persist 失败时界面必须停在原步（阻断推进）。
   const persisted = await persistStepData(generation, forTask, guard)
   if (generation !== taskGeneration) {
-    return { ok: false, reason: '任务已切换，本次未推进步骤' }
+    return {ok: false, reason: '任务已切换，本次未推进步骤'}
   }
   if (!persisted.ok) {
     return {
       ok: false,
-      reason: persisted.reason ?? '保存选择与条件失败',
+      reason: persisted.reason ?? '保存配置选择失败',
       displayReason: persisted.displayReason
     }
   }
   if (guard?.() === true) {
-    return { ok: false, reason: '前端工具预算已到点或本轮已停止：步骤未推进（工作区与页面步骤均未改动）' }
+    return {ok: false, reason: '前端工具预算已到点或本轮已停止：步骤未推进（工作区与页面步骤均未改动）'}
   }
   stepIndex.value = next
   workspace.setStep(STEP_KEYS[next] ?? null)
@@ -1166,23 +1006,23 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
   // D7/D8：服务端 currentStep 同步失败不阻断界面，但警告必须可见、可回灌。
   const synced = await syncStepToBackend(generation, forTask)
   if (generation !== taskGeneration) {
-    return { ok: false, reason: '任务已切换，本次未推进步骤' }
+    return {ok: false, reason: '任务已切换，本次未推进步骤'}
   }
   if (!synced.ok) {
     const syncWarning = '步骤已推进但服务端步骤同步失败，下次切步会重试'
     ElMessage.warning(t('views.export.msg.stepSyncWarning'))
-    return { ok: true, syncWarning }
+    return {ok: true, syncWarning}
   }
-  return { ok: true }
+  return {ok: true}
 }
 
 /**
  * 只读态点节点查看（施工卡 §S3b）：只切本地步骤 + 补齐该步数据，**零服务端写入**。
  *
- * 与 `goStep` 的分工（终案"点节点 = 查看，不是编辑"）：不调 `persistStepData`（不落库选中集与条件）、
+ * 与 `goStep` 的分工（终案"点节点 = 查看，不是编辑"）：不调 `persistStepData`（不落库配置选择）、
  * 不调 `workspace.setStep`（不把浏览动作写进 AI 渐进披露集）、不调 `syncStepToBackend`（不发 `PUT /step`）
  * —— 刷新后浏览位置仍以后端 `currentStep` 为准。
- * 第 3 步的标签懒加载仍走 `onTabChange → ensureGridLoaded`（`ensureStepLoaded(2)` 只负责刷结果与首个标签）。
+ * 结果步的标签懒加载仍走 `onTabChange → ensureGridLoaded`（`ensureStepLoaded(1)` 只负责刷结果与首个标签）。
  */
 async function viewStep(index: number): Promise<void> {
   if (index < 0 || index >= STEP_KEYS.length) {
@@ -1203,29 +1043,29 @@ async function viewStep(index: number): Promise<void> {
  * 不得写进 B 的 `task.value`（那会让 B 的只读态/按钮按 A 的状态算）。
  */
 async function syncStepToBackend(
-  generation: number = taskGeneration,
-  forTask: number | null = taskId.value
+    generation: number = taskGeneration,
+    forTask: number | null = taskId.value
 ): Promise<{ ok: boolean; reason?: string }> {
   if (forTask === null) {
-    return { ok: true }
+    return {ok: true}
   }
   const step = STEP_KEYS[stepIndex.value]
   if (!step) {
-    return { ok: true }
+    return {ok: true}
   }
   try {
     const updated = await tasksApi.goToStep(forTask, step)
     if (generation === taskGeneration) {
       task.value = updated
     }
-    return { ok: true }
+    return {ok: true}
   } catch (error) {
     logCaughtError(error, 'export-wizard:request')
     // 批3③b D11（R-143①）：单点提示 —— 本函数**不自弹**（原 ElMessage.error 删除），由调用方
     // goStep 只弹一条 warning（全仓仅两个调用方：Export/Import 向导的 goStep，不留静默路径）。
     // 结构化失败结局照常返回，由 goStep 带进回灌/界面。
     const reason = userFacingErrorText(error, t('api.error.safeUnknown'))
-    return { ok: false, reason }
+    return {ok: false, reason}
   }
 }
 
@@ -1253,145 +1093,51 @@ async function nextStep(): Promise<void> {
 }
 
 /**
- * 非法空输入 → 本地化成文（批次1A）。
- *
- * `issues` 只带 fieldCode / issue code，文案全部在 `views.export.conditionInput.*`：
- * 逐条成文后再由完整模板包住。落库闸与条件校验共用同一套模板，本文件不新增硬编码中文。
- */
-function describeConditionInputIssues(issues: readonly ConditionInputIssue[]): string {
-  const separator = t('views.export.conditionInput.separator')
-  const rendered = issues
-    .map((issue) =>
-      t('views.export.conditionInput.issue', {
-        field: issue.fieldCode,
-        reason: t(
-          issue.code === 'EMPTY_IN'
-            ? 'views.export.conditionInput.emptyIn'
-            : 'views.export.conditionInput.emptyValue'
-        )
-      })
-    )
-    .join(separator)
-  return t('views.export.conditionInput.invalid', { issues: rendered })
-}
-
-/**
- * `InvalidConditionInputError` 的成文（落库闸 catch 用）。
- *
- * 错误对象只带结构化 `issues`（不硬编码中文）；其它异常由调用方按服务端/本地来源
- * 分别走 i18n 兜底或保留本地人话。
- */
-function describeConditionInputError(error: InvalidConditionInputError): string {
-  return describeConditionInputIssues(error.issues)
-}
-
-/**
- * 选中集与查询条件落库（后端是这两者的权威存储）。返回结构化结局（批3③a D7 阻断判据）。
+ * 配置选择落库（后端是选中集的权威存储；筛选输入只由启动确认卡冻结）。返回结构化结局。
  *
  * 任务号与代次都在**入口捕获**：落库跨多个 await，实时读 `taskId.value` 会在"落库途中换任务"时
- * 把 A 的选中集/条件写到 B（I2）。代次变了即中止并如实回报，调用方不得据此建作业。
+ * 把 A 的选中集写到 B（I2）。代次变了即中止并如实回报，调用方不得据此建作业。
  *
  * @param guard 存活判据（AI 通道的预算到点 / 停止）：最后一个 await 之后、写工作区之前再问一次
  *   —— 落库（已发出的 HTTP）无法撤回，但"作废的续体不得再写工作区"必须守住。
  */
 async function persistStepData(
-  generation: number = taskGeneration,
-  forTask: number | null = taskId.value,
-  guard?: () => boolean
+    generation: number = taskGeneration,
+    forTask: number | null = taskId.value,
+    guard?: () => boolean
 ): Promise<{ ok: boolean; reason?: string; displayReason?: string }> {
   if (forTask === null) {
-    return { ok: true }
+    return {ok: true}
   }
   if (!taskDetailReady.value) {
-    return {
-      ok: false,
-      reason: '任务详情与查询条件尚未恢复，本次未保存或推进，请重新载入后重试',
-      displayReason: t('views.export.msg.taskLoadFailed')
-    }
-  }
-  if (!await verifyRecoveredConditionDraft(generation, forTask)) {
-    return {
-      ok: false,
-      reason: '查询条件草案已变化或无法核对，本次未保存或推进，请重新载入后重试',
-      displayReason: t('views.export.msg.taskLoadFailed')
-    }
+    return {ok: false, reason: '任务详情尚未恢复，本次未保存或推进', displayReason: t('views.export.msg.taskLoadFailed')}
   }
   persisting.value = true
   try {
     await tasksApi.selectDefs(forTask, [...selectedDefs.value])
     if (generation !== taskGeneration) {
-      return { ok: false, reason: '任务已切换，本次未落库（未把上一个任务的选中集写到新任务上）' }
-    }
-    // 当前步是不是「查询条件」步：只有**离开**它时，空白草案才需要显式提交 `{}`（"明确不设"）。
-    const leavingQueryCond = stepIndex.value === QUERY_COND_STEP_INDEX
-    for (const code of selectedDefs.value) {
-      const model = draftModels[code]
-      if (!model) {
-        continue
-      }
-      // 批次1A 的 fail-closed 入口：值算子空串 / IN 空取值会被压平成"无条件"。它抛出的
-      // `InvalidConditionInputError` 由下方 catch 统一成文（condErrors + 阻断建作业），
-      // 绝不把"非法空输入"当"全部数据"落库（否则一次切步就变成全量导出）。
-      const condition = assertConditionBuildable(model)
-      // 未改动且带 `verbatim` ⇒ **不写**：服务端保存的就是这份原条件（从任务 `conditionJson`
-      // 恢复），按字段合并出来的结果与之等价；再 PUT 一次只是重复网络写，且在"服务端已被
-      // 别处（另一次 AI / 用户操作）更新"时会把旧值写回去。
-      // 真正改动过（`touchedConditions`）才按合并结果落库 —— 那才是"界面上的新条件"。
-      // （AI `set_conditions` 只写草案并登记 touched，因此它设置的条件仍然会在本提交点落库。）
-      if (!touchedConditions.has(code) && model.verbatim !== undefined) {
-        continue
-      }
-      // 草案未改且解析为空 ⇒ **默认什么都不写**。服务端可能已有 AI 设置的条件（页面草案只是
-      // 还没载入/没回填）；这里一度无条件下发 `{}`，等于把"AI 说设了条件"改成"无条件导出全量"。
-      // 草案改过的（用户/AI 动过表单，含"故意清空"）与非空条件照原样落库。
-      //
-      // 唯一例外（2026-10-30 提交点收口）：**离开查询条件步**时，若草案确已按服务端事实水合
-      // （`taskDetailReady`）且服务端本来就没有条件，提交 `{}` 是"明确不设"的反馈 —— 否则
-      // 宿主把条件表留空后 `confirm_step`，后端条件闸看不到任何结算证据。选择配置步（以及
-      // 服务端已有条件）绝不因空草案写条件。
-      if (!touchedConditions.has(code) && isConditionEmpty(condition)) {
-        if (!leavingQueryCond || !taskDetailReady.value || !isConditionEmpty(serverConditionOf(code))) {
-          continue
-        }
-      }
-      await tasksApi.setCondition(forTask, code, stringifyCondition(condition))
-      if (generation !== taskGeneration) {
-        return { ok: false, reason: '任务已切换，本次未完成落库（未把上一个任务的条件写到新任务上）' }
-      }
-      touchedConditions.delete(code)
+      return {ok: false, reason: '任务已切换，本次未落库（未把上一个任务的选中集写到新任务上）'}
     }
     const refreshed = await tasksApi.getTask(forTask)
     if (generation !== taskGeneration) {
-      return { ok: false, reason: '任务已切换，本次未完成落库' }
+      return {ok: false, reason: '任务已切换，本次未完成落库'}
     }
     task.value = refreshed
     if (guard?.() === true) {
-      // 已作废（预算到点 / 停止）：落库确实发生了，但不得再写工作区（那会替一次已回灌
-      // "超时/已停止"的动作背书）。如实回"已提交、未写工作区"。
       return {
         ok: false,
-        reason: `前端工具预算已到点或本轮已停止：选择与条件已提交给任务 #${forTask}，未写入当前工作区`
+        reason: `前端工具预算已到点或本轮已停止：配置选择已提交给任务 #${forTask}，未写入当前工作区`
       }
     }
-    // issue #3：与 watch / AI handler 共用同一收敛点（此处落库后工作区通常已相等 ⇒ 短路，不重复记动作）
     syncSelectedDefsToWorkspace()
-    return { ok: true }
+    return {ok: true}
   } catch (error) {
-    const displayReason = error instanceof InvalidConditionInputError
-      ? describeConditionInputError(error)
-      : userFacingErrorText(error, t('api.error.safeUnknown'))
-    const reason = error instanceof InvalidConditionInputError
-      ? '查询条件格式无效，本次未完成落库'
-      : '选择与条件保存失败，本次未完成落库'
+    const displayReason = userFacingErrorText(error, t('api.error.safeUnknown'))
     if (generation !== taskGeneration) {
-      return { ok: false, reason: '任务已切换，本次未完成落库', displayReason: t('views.export.msg.saveAborted') }
-    }
-    // 挂账 L-67：落库失败同样落在条件表单区域内（只弹一次 ElMessage 读不到「为什么不行」）
-    for (const code of selectedDefs.value) {
-      condErrors[code] = displayReason
+      return {ok: false, reason: '任务已切换，本次未完成落库', displayReason: t('views.export.msg.saveAborted')}
     }
     ElMessage.error(displayReason)
-    return { ok: false, reason, displayReason }
+    return {ok: false, reason: `配置选择保存失败（${displayReason}），本次未完成落库`, displayReason}
   } finally {
     if (generation === taskGeneration) {
       persisting.value = false
@@ -1399,284 +1145,7 @@ async function persistStepData(
   }
 }
 
-// ── 第 2 步：查询条件 ──────────────────────────────────────────────────────────
-
-/**
- * 条件表单改动（用户 / AI 回填都走这里）：写入草案模型并清掉该配置项上一次的服务端错误
- * —— 陈旧告警会误导模型「仍然不合法」（挂账 L-67）。
- *
- * **无损纪律（R1 返修）**：带 `verbatim` 的草案是"无法用表单行表达的服务端条件"。
- * 用户改一个字段时 `ConditionForm` 会重建一份**不带 verbatim** 的模型；直接采用会把它
- * 字段（同字段多条件、取值含逗号…）按有损草案重写。故统一走 {@link applyDraftEdit}：
- * - 未编辑字段：原条件逐字保留（verbatim 继续携带，可继续编辑）；
- * - 编辑/删除字段：只按新草案处理；scopeKeys 变化不影响字段级原条件。
- * 内容确实没变（只是显示回写）时不记 `touchedConditions`。
- */
-function invalidateExactRowCount(code: string): void {
-  rowCountRequests.delete(code)
-  countingRows[code] = false
-  delete exactRowCounts[code]
-}
-
-function clearExactRowCounts(): void {
-  rowCountRequests.clear()
-  for (const code of Object.keys(exactRowCounts)) {
-    delete exactRowCounts[code]
-  }
-  for (const code of Object.keys(countingRows)) {
-    delete countingRows[code]
-  }
-}
-
-async function countExactRows(code: string): Promise<void> {
-  invalidateExactRowCount(code)
-  const generation = taskGeneration
-  const request = {}
-  let condition: FieldQueryCondition | null
-  try {
-    condition = assertConditionBuildable(draftModels[code] ?? emptyDraftModel())
-  } catch (error) {
-      logCaughtError(error, 'views/ExportWizardView.vue:1170')
-    condErrors[code] = error instanceof InvalidConditionInputError
-      ? describeConditionInputError(error)
-      : t('api.error.safeUnknown')
-    return
-  }
-  rowCountRequests.set(code, request)
-  countingRows[code] = true
-  delete condErrors[code]
-  try {
-    const params: DataQuery = {}
-    if (!isConditionEmpty(condition)) {
-      params.conditions = stringifyCondition(condition)
-    }
-    const result = await dataApi.countData(code, params)
-    if (generation !== taskGeneration || rowCountRequests.get(code) !== request) {
-      return
-    }
-    exactRowCounts[code] = result.count
-  } catch (error) {
-    if (generation === taskGeneration && rowCountRequests.get(code) === request) {
-      condErrors[code] = userFacingErrorText(error, t('views.data.msg.dataLoadFailed'))
-    }
-  } finally {
-    if (rowCountRequests.get(code) === request) {
-      rowCountRequests.delete(code)
-      countingRows[code] = false
-    }
-  }
-}
-
-function onConditionChange(code: string, value: ConditionDraftModel): void {
-  invalidateExactRowCount(code)
-  const previous = draftModels[code]
-  if (previous === undefined) {
-    draftModels[code] = value
-    touchedConditions.add(code)
-    delete condErrors[code]
-    return
-  }
-  draftModels[code] = applyDraftEdit(previous, value)
-  if (draftContentEqual(previous, value)) {
-    delete condErrors[code]
-    return
-  }
-  // 改过就登记：即使改成了空条件，也要落库（"故意清空"是用户的显式决定，不能被当成"未改"跳过）
-  touchedConditions.add(code)
-  delete condErrors[code]
-}
-
-// ── 第 3 步：导出作业 ──────────────────────────────────────────────────────────
-
-/** 旧 `startExport` 链的结构化结局；`notified` = 失败原因已自行 toast。 */
-interface StartExportOutcome {
-  ok: boolean
-  /** 固定安全中文模型回执 */
-  reason?: string
-  /** 失败分支的用户界面文案 */
-  displayReason?: string
-  notified?: boolean
-  job?: Job
-  taskId?: number
-  detached?: boolean
-  attachError?: string
-}
-
-/**
- * 旧 `export.start` 页面能力；人工按钮已改走固定筛选弹窗，本链由 Task 6 清理。
- *
- * **落库闸**：导出作业读的是服务端 `TaskItem.conditionJson`，所以"条件没落库"就等于按**旧条件**
- * 导出（旧条件为空 ⇒ 导出全量），而界面会用用户看到的条件去解释结果 —— W-06 的"说 A 实际给 B"。
- * 故 `persistStepData()` 失败时**不建作业**，并把原因如实交给调用方。
- *
- * **读闸（fail-closed）**：作业/文件清单读不到时无法确认"现有结果与在途作业"，此时建作业可能
- * 重复导出、也可能把旧结果当成新结果 —— 一律不建，先让用户走「重试读取」。
- *
- * **脏闸**：重导出会替换服务端导出文件，表格里未保存的编辑随之丢失。界面入口通过
- * `confirmDiscardUnsaved` 在同一入口锁内确认；AI 入口拿不到确认，故直接失败并给出可行动文案。
- *
- * **真实性**：`createJob` 一旦成功，后续失败（挂接抛错、建作业期间换任务）都不得退化成"未启动"——
- * 作业已在后端跑，回执必须是"已建在任务 #N、本页未跟踪、请勿重复发起"（`detached`/`attachError`）。
- */
-async function startExport(
-  options: { discardUnsaved?: boolean; confirmDiscardUnsaved?: boolean; guard?: () => boolean } = {}
-): Promise<StartExportOutcome> {
-  if (exportStartOwner !== null) {
-    return {
-      ok: false,
-      reason: '导出作业正在启动，请勿重复发起',
-      displayReason: t('views.export.msg.startInFlight')
-    }
-  }
-  const owner = {}
-  exportStartOwner = owner
-  startingExport.value = true
-  try {
-    if (taskId.value === null) {
-      const displayReason = t('views.export.msg.noTaskBound')
-      ElMessage.warning(displayReason)
-      return {
-        ok: false,
-        reason: '尚未绑定任务，本次未启动导出作业',
-        displayReason,
-        notified: true
-      }
-    }
-    const generation = taskGeneration
-    const forTask = taskId.value
-    if (selectedDefs.value.length === 0) {
-      const displayReason = t('views.export.msg.pickDefs')
-      ElMessage.warning(displayReason)
-      return {
-        ok: false,
-        reason: '未选择配置项，本次未启动导出作业',
-        displayReason,
-        notified: true
-      }
-    }
-    if (listsLoadError.value) {
-      return {
-        ok: false,
-        reason: '作业或文件清单读取失败，本次未启动导出作业，请先重试读取',
-        displayReason: t('views.export.msg.exportBlockedByLists', { reason: listsLoadError.value })
-      }
-    }
-    if (gridDirty && exportResults.value.length > 0 && options.discardUnsaved !== true) {
-      if (options.confirmDiscardUnsaved === true) {
-        const confirmed = await confirmIrreversible({
-          title: t('views.export.dialog.dirtyTitle'),
-          message: t('views.export.dialog.dirtyMessage'),
-          ack: t('views.export.dialog.dirtyAck'),
-          confirmText: t('views.export.dialog.dirtyConfirm'),
-          cancelText: t('views.export.dialog.dirtyKeep')
-        })
-        if (!confirmed) {
-          const displayReason = t('views.export.msg.dirtyCanceled')
-          ElMessage.info(displayReason)
-          return {
-            ok: false,
-            reason: '用户取消重新导出确认，本次未启动导出作业',
-            displayReason,
-            notified: true
-          }
-        }
-      } else {
-        return {
-          ok: false,
-          // 来源分流：AI 应用后的改动仍是"未保存"（拦下，避免静默丢弃），但回执不得说成
-          // "用户未保存" —— 那会让模型把 start_export 当成用户未决事项（2026-10-29 修复）。
-          reason: gridDirtyBy === 'ai'
-            ? '表格存在 AI 应用后尚未保存的编辑，本次未启动导出作业；请先保存或明确丢弃这些编辑'
-            : '表格存在尚未保存的编辑，本次未启动导出作业；请先保存或明确丢弃这些编辑',
-          displayReason: gridDirtyBy === 'ai'
-            ? t('views.export.msg.exportBlockedByAiDirty')
-            : t('views.export.msg.exportBlockedByDirty')
-        }
-      }
-    }
-    // 任务号与代次在入口捕获：落库 + createJob 都是 await，实时读 taskId.value 会在换任务后
-    // 把 A 的条件落到 B、并在 B 上建作业（"旧条件启动作业"的跨任务变体）
-    if (generation !== taskGeneration || forTask !== taskId.value) {
-      return {
-        ok: false,
-        reason: '任务已切换，本次未启动导出作业（避免把作业建到另一个任务上）',
-        displayReason: t('views.export.msg.saveAborted')
-      }
-    }
-    const persisted = await persistStepData(generation, forTask, options.guard)
-    if (!persisted.ok) {
-      if (options.guard?.() === true) {
-        // 已作废（预算到点 / 停止）而落库其实可能已完成：直说 persisted 的真实原因，
-        // 不得再包成"未能落库（会按旧条件导出）"—— 那是与事实相反的归因（复审 I-3）。
-        return {
-          ok: false,
-          reason: persisted.reason ?? '前端工具预算已到点或本轮已停止：本次未启动导出作业',
-          displayReason: persisted.displayReason ?? t('api.error.safeUnknown')
-        }
-      }
-      const reason = `查询条件与选中集未能落库（${persisted.reason ?? '保存失败'}），本次未启动导出作业`
-        + ' —— 否则会按服务端旧条件导出（可能是全量数据）'
-      return {
-        ok: false,
-        reason,
-        displayReason: persisted.displayReason ?? t('api.error.safeUnknown')
-      }
-    }
-    if (generation !== taskGeneration || forTask !== taskId.value) {
-      return {
-        ok: false,
-        reason: '任务已切换，本次未启动导出作业（避免把作业建到另一个任务上）',
-        displayReason: t('views.export.msg.saveAborted')
-      }
-    }
-    let created: Job | null = null
-    try {
-      const job = await jobsApi.createJob(forTask, 'EXPORT')
-      created = job
-      // 建作业在途时换了任务：作业属于 forTask，但不得显示/跟踪在新任务的页面上
-      if (generation !== taskGeneration || forTask !== taskId.value) {
-        return { ok: true, job, taskId: forTask, detached: true }
-      }
-      exportJob.value = job
-      // 新作业成功前**保留旧结果**，只推进批次号：模板据此把下面这批文件标成"第 N 次（旧结果）"，
-      // 作业完成并 `refreshResults` 铺开新文件后自然追平。此前在这里清空结果面 ⇒ 作业跑完前
-      // 页面既无结果也无从判断"下载到的是哪一批"。
-      jobBatch.value += 1
-      ElMessage.success(t('views.export.msg.jobStarted', { id: job.id ?? '' }))
-      beginWatchJob(job.id ?? 0, generation)
-      return { ok: true, job, taskId: forTask, detached: generation !== taskGeneration }
-    } catch (error) {
-      const displayReason = userFacingErrorText(
-        error,
-        t(created === null ? 'views.export.msg.jobStartFailed' : 'api.error.safeUnknown')
-      )
-      if (created !== null) {
-        // 作业已建：不能说"未启动"
-        return {
-          ok: true,
-          job: created,
-          taskId: forTask,
-          detached: generation !== taskGeneration,
-          attachError: '导出作业已创建，但本页未能跟踪，请勿重复发起'
-        }
-      }
-      if (generation === taskGeneration) {
-        ElMessage.error(displayReason)
-      }
-      return {
-        ok: false,
-        reason: '导出作业未能启动，请重试',
-        displayReason,
-        notified: true
-      }
-    }
-  } finally {
-    if (exportStartOwner === owner) {
-      exportStartOwner = null
-      startingExport.value = false
-    }
-  }
-}
+// ── 第 2 步：筛选启动与导出作业 ────────────────────────────────────────────────
 
 /** 人工入口只打开统一弹窗；取值、校验、失败保稿与启动防重由弹窗单一 owner 承担。 */
 function onStartExportClick(): void {
@@ -1704,7 +1173,7 @@ function beginWatchJob(jobId: number, generation: number = taskGeneration): void
         return
       }
       if (exportJob.value) {
-        exportJob.value = { ...exportJob.value, status: 'RUNNING', progress: payload.processed, total: payload.total }
+        exportJob.value = {...exportJob.value, status: 'RUNNING', progress: payload.processed, total: payload.total}
       }
     },
     onSnapshot: (job) => {
@@ -1842,14 +1311,14 @@ const gridLoads = new Map<string, Promise<{ ok: boolean; error: string }>>()
 
 function ensureGridLoaded(code: string): Promise<{ ok: boolean; error: string }> {
   if (!code) {
-    return Promise.resolve({ ok: false, error: '缺少配置编码' })
+    return Promise.resolve({ok: false, error: '缺少配置编码'})
   }
   const inFlight = gridLoads.get(code)
   if (inFlight) {
     return inFlight
   }
   if (loadedGrids.has(code)) {
-    return Promise.resolve({ ok: true, error: '' })
+    return Promise.resolve({ok: true, error: ''})
   }
   const run = loadGrid(code)
   gridLoads.set(code, run)
@@ -1863,13 +1332,13 @@ function ensureGridLoaded(code: string): Promise<{ ok: boolean; error: string }>
 
 async function loadGrid(code: string): Promise<{ ok: boolean; error: string }> {
   if (taskId.value === null) {
-    return { ok: false, error: '当前未绑定任务，无法读取结果文件' }
+    return {ok: false, error: '当前未绑定任务，无法读取结果文件'}
   }
   const generation = taskGeneration
   const forTask = taskId.value
   const grid = gridRefs[code]
   if (!grid) {
-    return { ok: false, error: `${code} 的结果表格组件未挂载（请重开该标签页重试）` }
+    return {ok: false, error: `${code} 的结果表格组件未挂载（请重开该标签页重试）`}
   }
   let fieldsProblem = fieldsUnavailableReason(code)
   // 启动窗：定义列表在途时等它就绪再判定（否则"定义还没回来"会被当成"0 字段"直接失败，
@@ -1877,7 +1346,7 @@ async function loadGrid(code: string): Promise<{ ok: boolean; error: string }> {
   if (fieldsProblem !== null && defOf(code) === null && defsInFlight !== null) {
     await canAwaitDefinitionsReady()
     if (generation !== taskGeneration) {
-      return { ok: false, error: '任务已切换，本次结果未载入' }
+      return {ok: false, error: '任务已切换，本次结果未载入'}
     }
     fieldsProblem = fieldsUnavailableReason(code)
   }
@@ -1885,36 +1354,36 @@ async function loadGrid(code: string): Promise<{ ok: boolean; error: string }> {
   // `toXlsxBlob()` 是空工作簿 —— 下载给用户空文件、保存则覆盖服务端真实结果。
   if (fieldsProblem !== null) {
     const reason = `${fieldsProblem}：无法把结果文件映射成表格列，本次未按 0 字段载入（否则会产出空文件）`
-      + '。请确认定义列表已加载后重试'
+        + '。请确认定义列表已加载后重试'
     ElMessage.error(reason)
-    return { ok: false, error: reason }
+    return {ok: false, error: reason}
   }
   try {
     const blob = await tasksApi.downloadFile(forTask, code)
     // 下载在途时换了任务：旧任务的字节不得画进新任务的面板
     if (generation !== taskGeneration) {
-      return { ok: false, error: '任务已切换，本次结果未载入' }
+      return {ok: false, error: '任务已切换，本次结果未载入'}
     }
-    const { missingHeaders } = await grid.loadFromXlsx(blob, fieldsOf(code))
+    const {missingHeaders} = await grid.loadFromXlsx(blob, fieldsOf(code))
     if (generation !== taskGeneration) {
-      return { ok: false, error: '任务已切换，本次结果未载入' }
+      return {ok: false, error: '任务已切换，本次结果未载入'}
     }
     // 内容真的进了表格才置位（C2：此前在下载前就置位 ⇒ 在途保存会写空工作簿）
     loadedGrids.add(code)
     if (missingHeaders.length > 0) {
-      ElMessage.warning(t('views.export.msg.missingHeaders', { code, headers: missingHeaders.join(', ') }))
+      ElMessage.warning(t('views.export.msg.missingHeaders', {code, headers: missingHeaders.join(', ')}))
     }
     // 交互专项：重跑导出 / 换任务重载 ⇒ 旧预览立即失效（硬闸仍是 previewId）
     useAiStore().onSheetReloaded(code)
-    return { ok: true, error: '' }
+    return {ok: true, error: ''}
   } catch (error) {
     if (generation === taskGeneration) {
       loadedGrids.delete(code)
       const reason = userFacingErrorText(error, t('api.error.safeUnknown'))
       ElMessage.error(reason)
-      return { ok: false, error: reason }
+      return {ok: false, error: reason}
     }
-    return { ok: false, error: '任务已切换，本次结果未载入' }
+    return {ok: false, error: '任务已切换，本次结果未载入'}
   }
 }
 
@@ -1948,10 +1417,10 @@ function onGridChanged(origin: 'user' | 'ai' = 'user'): void {
   if (!wasDirty) {
     // 契约联动：同一批编辑只记一次；来源按实际写入者记（AI 的写入不得冒充用户动作）
     workspace.touch(
-      origin === 'ai'
-        ? 'AI 已把改动写入导出结果表格（尚未保存到服务端文件）'
-        : '导出结果表格内容已修改（尚未保存到服务端文件）',
-      origin === 'ai' ? 'AI' : 'UI'
+        origin === 'ai'
+            ? 'AI 已把改动写入导出结果表格（尚未保存到服务端文件）'
+            : '导出结果表格内容已修改（尚未保存到服务端文件）',
+        origin === 'ai' ? 'AI' : 'UI'
     )
   } else if (origin === 'user' && wasAiOnly) {
     // 之前只有 AI 写过，现在用户也改了：补一条「界面」来源，别让用户改动挂在 AI 名下
@@ -1978,7 +1447,8 @@ interface XlsxSource {
   rowCount: number
 }
 
-class SafeDownloadError extends Error {}
+class SafeDownloadError extends Error {
+}
 
 function downloadErrorText(error: unknown, fallback: string): string {
   if (error instanceof SafeDownloadError) {
@@ -1998,12 +1468,12 @@ function downloadErrorText(error: unknown, fallback: string): string {
  * 3. 回落也失败 ⇒ 抛错点名"未载入原因 + 回落失败原因"，批量调用方整批不下载。
  */
 async function buildGridXlsx(
-  grid: GridApi,
-  code: string,
-  forTask: number | null,
-  fileName: string,
-  rowCount: number,
-  isSwitched: () => boolean
+    grid: GridApi,
+    code: string,
+    forTask: number | null,
+    fileName: string,
+    rowCount: number,
+    isSwitched: () => boolean
 ): Promise<XlsxSource> {
   const loaded = await ensureGridLoaded(code)
   if (isSwitched()) {
@@ -2014,11 +1484,11 @@ async function buildGridXlsx(
     if (isSwitched()) {
       throw new SafeDownloadError(t('views.export.msg.taskSwitchedNoDownload'))
     }
-    return { blob, fileName, source: 'grid', rowCount }
+    return {blob, fileName, source: 'grid', rowCount}
   }
   const loadReason = loaded.error || t('views.export.msg.gridNotLoaded')
   if (forTask === null) {
-    throw new SafeDownloadError(t('views.export.msg.downloadNotLoadedNoTask', { code, reason: loadReason }))
+    throw new SafeDownloadError(t('views.export.msg.downloadNotLoadedNoTask', {code, reason: loadReason}))
   }
   let fallback: Blob
   try {
@@ -2033,7 +1503,7 @@ async function buildGridXlsx(
   if (isSwitched()) {
     throw new SafeDownloadError(t('views.export.msg.taskSwitchedNoDownload'))
   }
-  return { blob: fallback, fileName, source: 'server', rowCount }
+  return {blob: fallback, fileName, source: 'server', rowCount}
 }
 
 async function buildXlsx(code: string): Promise<XlsxSource> {
@@ -2045,7 +1515,7 @@ async function buildXlsx(code: string): Promise<XlsxSource> {
   // 或让上游把这批空字节当成新结果）。
   const fieldsProblem = fieldsUnavailableUiReason(code)
   if (fieldsProblem !== null) {
-    throw new SafeDownloadError(t('views.export.msg.cannotBuildExportFile', { code, problem: fieldsProblem }))
+    throw new SafeDownloadError(t('views.export.msg.cannotBuildExportFile', {code, problem: fieldsProblem}))
   }
   // 任务号与代次在**入口**捕获：`ensureGridLoaded` / `toXlsxBlob` / 回落下载都是 await，
   // 期间换任务会把 A 的表格字节（或 A 的结果文件）当成 B 的文件交出去。代次一变即中止。
@@ -2063,7 +1533,7 @@ async function buildXlsx(code: string): Promise<XlsxSource> {
   if (isSwitched()) {
     throw new SafeDownloadError(t('views.export.msg.taskSwitchedNoDownload'))
   }
-  return { blob, fileName, source: 'server', rowCount }
+  return {blob, fileName, source: 'server', rowCount}
 }
 
 /** 逐码的字节来源说明（AI 回执用：发起时即可区分"在线编辑内容 / 回落服务端 / 真实 0 行"）。 */
@@ -2082,18 +1552,18 @@ function downloadedText(info: XlsxSource): string {
   return t('views.export.msg.downloadedWithNote', {
     name: info.fileName,
     origin: info.source === 'grid'
-      ? t('views.export.msg.sourceGrid')
-      : t('views.export.msg.sourceServerFallback'),
+        ? t('views.export.msg.sourceGrid')
+        : t('views.export.msg.sourceServerFallback'),
     rows: info.rowCount === 0
-      ? t('views.export.msg.serverRowsZero')
-      : t('views.export.msg.serverRows', { count: info.rowCount })
+        ? t('views.export.msg.serverRowsZero')
+        : t('views.export.msg.serverRows', {count: info.rowCount})
   })
 }
 
 /** 一次下载的结局（确定性面：字节构建 + 交给浏览器下载链路这一步是否成功）。 */
 type DownloadOutcome =
-  | { ok: true; fileName: string; source: 'grid' | 'server'; rowCount: number }
-  | { ok: false; reason: string }
+    | { ok: true; fileName: string; source: 'grid' | 'server'; rowCount: number }
+    | { ok: false; reason: string }
 
 /**
  * 一次下载**发起时**的「结果批次绑定」：批次号 + 任务代次 + 任务号。
@@ -2109,14 +1579,14 @@ interface DownloadBinding {
 }
 
 function captureDownloadBinding(): DownloadBinding {
-  return { batch: resultsBatch.value, generation: taskGeneration, task: taskId.value }
+  return {batch: resultsBatch.value, generation: taskGeneration, task: taskId.value}
 }
 
 /** 本次下载的绑定是否已失效（批次被换掉 / 任务被换掉 ⇒ 已构建的字节不属于当前结果面）。 */
 function isDownloadBindingBroken(binding: DownloadBinding): boolean {
   return binding.batch !== resultsBatch.value
-    || binding.generation !== taskGeneration
-    || binding.task !== taskId.value
+      || binding.generation !== taskGeneration
+      || binding.task !== taskId.value
 }
 
 /**
@@ -2127,7 +1597,7 @@ function isDownloadBindingBroken(binding: DownloadBinding): boolean {
  */
 class DownloadSuperseded extends Error {
   constructor() {
-    super(t('views.export.msg.downloadSuperseded', { batch: resultsBatch.value }))
+    super(t('views.export.msg.downloadSuperseded', {batch: resultsBatch.value}))
     this.name = 'DownloadSuperseded'
   }
 }
@@ -2159,11 +1629,11 @@ async function startDownload(code: string): Promise<XlsxSource> {
 async function downloadOne(code: string): Promise<DownloadOutcome> {
   if (!code) {
     ElMessage.warning(t('views.export.msg.pickDownload'))
-    return { ok: false, reason: '未提供配置编码' }
+    return {ok: false, reason: '未提供配置编码'}
   }
   if (inFlightDownloads.has(code)) {
-    ElMessage.info(t('views.export.msg.downloadInFlight', { code }))
-    return { ok: false, reason: `${code} 的下载已在进行中` }
+    ElMessage.info(t('views.export.msg.downloadInFlight', {code}))
+    return {ok: false, reason: `${code} 的下载已在进行中`}
   }
   inFlightDownloads.add(code)
   const slot = defSlot(code)
@@ -2171,17 +1641,17 @@ async function downloadOne(code: string): Promise<DownloadOutcome> {
   try {
     const built = await startDownload(code)
     ElMessage.success(downloadedText(built))
-    return { ok: true, fileName: built.fileName, source: built.source, rowCount: built.rowCount }
+    return {ok: true, fileName: built.fileName, source: built.source, rowCount: built.rowCount}
   } catch (error) {
     if (error instanceof DownloadSuperseded) {
       // 批次在构建期间被换掉：只提示一句，不当成失败（也确实没有文件被下载）
       ElMessage.info(error.message)
-      return { ok: false, reason: error.message }
+      return {ok: false, reason: error.message}
     }
     // 服务端异常原文不上屏；本地明确构造的人话错误保留。
     const reason = downloadErrorText(error, t('api.error.safeUnknown'))
     ElMessage.error(reason)
-    return { ok: false, reason }
+    return {ok: false, reason}
   } finally {
     inFlightDownloads.delete(code)
     releaseDownloadSlot(slot)
@@ -2204,21 +1674,21 @@ function startDownloadInBackground(code: string): void {
   const slot = defSlot(code)
   downloading.value = slot
   startDownload(code)
-    .then((built) => {
-      ElMessage.success(downloadedText(built))
-    })
-    .catch((error: unknown) => {
-      if (error instanceof DownloadSuperseded) {
-        // 换批作废：一句提示即可（不弹错误、也不产出回执）
-        ElMessage.info(error.message)
-        return
-      }
-      ElMessage.error(downloadErrorText(error, t('api.error.safeUnknown')))
-    })
-    .finally(() => {
-      inFlightDownloads.delete(code)
-      releaseDownloadSlot(slot)
-    })
+      .then((built) => {
+        ElMessage.success(downloadedText(built))
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DownloadSuperseded) {
+          // 换批作废：一句提示即可（不弹错误、也不产出回执）
+          ElMessage.info(error.message)
+          return
+        }
+        ElMessage.error(downloadErrorText(error, t('api.error.safeUnknown')))
+      })
+      .finally(() => {
+        inFlightDownloads.delete(code)
+        releaseDownloadSlot(slot)
+      })
 }
 
 /**
@@ -2241,42 +1711,42 @@ function startBatchDownloadInBackground(codes: readonly string[]): void {
   }
   downloading.value = AI_BATCH_DOWNLOAD_SLOT
   Promise.all(batch.map(async (code) => {
-    const { blob, fileName } = await buildXlsx(code)
-    return { name: fileName, blob }
+    const {blob, fileName} = await buildXlsx(code)
+    return {name: fileName, blob}
   }))
-    .then((entries) => {
-      // 逐码取字节这一段是 await：换批就到此为止，连 zip 都不必合成
-      if (isDownloadBindingBroken(binding)) {
-        throw new DownloadSuperseded()
-      }
-      return zipBlobs(entries)
-    })
-    .then((zipped) => {
-      // `zipBlobs` 也是异步：交付浏览器前再复检一次，绝不把上一批的 zip 交出去
-      if (isDownloadBindingBroken(binding)) {
-        throw new DownloadSuperseded()
-      }
-      downloadBlob(zipped, `export-${task}.zip`)
-      ElMessage.success(t('views.export.msg.zipDownloaded', { count: batch.length }))
-    })
-    .catch((error: unknown) => {
-      if (error instanceof DownloadSuperseded) {
-        // 换批作废 ≠ 打包失败：一句提示，且确实一个字节都没交给浏览器
-        ElMessage.info(error.message)
-        return
-      }
-      // 整批显式失败：不产出残缺 zip、不下载一部分（否则用户以为拿到了全部文件）
-      ElMessage.error(t('views.export.msg.zipBatchFailed', {
-        count: batch.length,
-        reason: downloadErrorText(error, t('api.error.safeUnknown'))
-      }))
-    })
-    .finally(() => {
-      for (const code of batch) {
-        inFlightDownloads.delete(code)
-      }
-      releaseDownloadSlot(AI_BATCH_DOWNLOAD_SLOT)
-    })
+      .then((entries) => {
+        // 逐码取字节这一段是 await：换批就到此为止，连 zip 都不必合成
+        if (isDownloadBindingBroken(binding)) {
+          throw new DownloadSuperseded()
+        }
+        return zipBlobs(entries)
+      })
+      .then((zipped) => {
+        // `zipBlobs` 也是异步：交付浏览器前再复检一次，绝不把上一批的 zip 交出去
+        if (isDownloadBindingBroken(binding)) {
+          throw new DownloadSuperseded()
+        }
+        downloadBlob(zipped, `export-${task}.zip`)
+        ElMessage.success(t('views.export.msg.zipDownloaded', {count: batch.length}))
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DownloadSuperseded) {
+          // 换批作废 ≠ 打包失败：一句提示，且确实一个字节都没交给浏览器
+          ElMessage.info(error.message)
+          return
+        }
+        // 整批显式失败：不产出残缺 zip、不下载一部分（否则用户以为拿到了全部文件）
+        ElMessage.error(t('views.export.msg.zipBatchFailed', {
+          count: batch.length,
+          reason: downloadErrorText(error, t('api.error.safeUnknown'))
+        }))
+      })
+      .finally(() => {
+        for (const code of batch) {
+          inFlightDownloads.delete(code)
+        }
+        releaseDownloadSlot(AI_BATCH_DOWNLOAD_SLOT)
+      })
 }
 
 async function downloadChecked(): Promise<void> {
@@ -2285,7 +1755,7 @@ async function downloadChecked(): Promise<void> {
     return
   }
   const batch = [...checkedDefs.value]
-  const slot: DownloadSlot = { kind: 'checked' }
+  const slot: DownloadSlot = {kind: 'checked'}
   downloading.value = slot
   try {
     if (batch.length === 1) {
@@ -2294,11 +1764,11 @@ async function downloadChecked(): Promise<void> {
       return
     }
     const entries = await Promise.all(batch.map(async (code) => {
-      const { blob, fileName } = await buildXlsx(code)
-      return { name: fileName, blob }
+      const {blob, fileName} = await buildXlsx(code)
+      return {name: fileName, blob}
     }))
     downloadBlob(await zipBlobs(entries), `export-selected-${taskId.value ?? 0}.zip`)
-    ElMessage.success(t('views.export.msg.zipDownloaded', { count: entries.length }))
+    ElMessage.success(t('views.export.msg.zipDownloaded', {count: entries.length}))
   } catch (error) {
     ElMessage.error(t('views.export.msg.zipBatchFailed', {
       count: batch.length,
@@ -2315,7 +1785,7 @@ async function downloadAll(): Promise<void> {
     return
   }
   const batch = exportResults.value.map((item) => item.defCode)
-  const slot: DownloadSlot = { kind: 'all' }
+  const slot: DownloadSlot = {kind: 'all'}
   downloading.value = slot
   try {
     if (batch.length === 1) {
@@ -2324,11 +1794,11 @@ async function downloadAll(): Promise<void> {
       return
     }
     const entries = await Promise.all(batch.map(async (code) => {
-      const { blob, fileName } = await buildXlsx(code)
-      return { name: fileName, blob }
+      const {blob, fileName} = await buildXlsx(code)
+      return {name: fileName, blob}
     }))
     downloadBlob(await zipBlobs(entries), `export-${taskId.value ?? 0}.zip`)
-    ElMessage.success(t('views.export.msg.zipDownloaded', { count: entries.length }))
+    ElMessage.success(t('views.export.msg.zipDownloaded', {count: entries.length}))
   } catch (error) {
     ElMessage.error(t('views.export.msg.zipBatchFailed', {
       count: batch.length,
@@ -2369,13 +1839,13 @@ interface SaveOutcome {
 async function saveEdits(): Promise<SaveOutcome> {
   if (taskId.value === null) {
     ElMessage.warning(t('views.export.msg.noTask'))
-    return { ok: false, saved: [], skipped: [], invalid: [], reason: t('views.export.msg.noTask') }
+    return {ok: false, saved: [], skipped: [], invalid: [], reason: t('views.export.msg.noTask')}
   }
   if (listsLoadError.value) {
     // fail-closed：清单都没读到，无法确认服务端现有文件是否就是要写的这份
-    const reason = t('views.export.msg.saveBlockedByLists', { reason: listsLoadError.value })
+    const reason = t('views.export.msg.saveBlockedByLists', {reason: listsLoadError.value})
     ElMessage.warning(reason)
-    return { ok: false, saved: [], skipped: [], invalid: [], reason }
+    return {ok: false, saved: [], skipped: [], invalid: [], reason}
   }
   const generation = taskGeneration
   const forTask = taskId.value
@@ -2437,54 +1907,51 @@ async function saveEdits(): Promise<SaveOutcome> {
   }
   if (aborted) {
     ElMessage.warning(t('views.export.msg.saveAborted'))
-    return { ok: false, saved, skipped, invalid, unsupported, reason: t('views.export.msg.saveAborted') }
+    return {ok: false, saved, skipped, invalid, unsupported, reason: t('views.export.msg.saveAborted')}
   }
   const incomplete = skipped.length + invalid.length + unsupported.length
   if (failed !== null || incomplete > 0) {
     const parts: string[] = []
     if (saved.length > 0) {
-      parts.push(t('views.export.msg.savePartSaved', { count: saved.length, codes: saved.join('、') }))
+      parts.push(t('views.export.msg.savePartSaved', {count: saved.length, codes: saved.join('、')}))
     }
     if (unsupported.length > 0) {
       parts.push(`${unsupported.join('、')} 的配置定义字段不可用（未写回，避免空文件覆盖服务端导出结果）`)
     }
     if (invalid.length > 0) {
-      parts.push(t('views.export.msg.savePartInvalid', { count: invalid.length, codes: invalid.join('、') }))
+      parts.push(t('views.export.msg.savePartInvalid', {count: invalid.length, codes: invalid.join('、')}))
     }
     if (skipped.length > 0) {
-      parts.push(t('views.export.msg.savePartSkipped', { count: skipped.length, codes: skipped.join('、') }))
+      parts.push(t('views.export.msg.savePartSkipped', {count: skipped.length, codes: skipped.join('、')}))
     }
     if (failed !== null) {
-      parts.push(t('views.export.msg.savePartWriteFailed', { reason: failed }))
+      parts.push(t('views.export.msg.savePartWriteFailed', {reason: failed}))
     }
-    const reason = t('views.export.msg.saveIncomplete', { parts: parts.join('; ') })
+    const reason = t('views.export.msg.saveIncomplete', {parts: parts.join('; ')})
     ElMessage.warning(reason)
-    return { ok: false, saved, skipped, invalid, unsupported, reason }
+    return {ok: false, saved, skipped, invalid, unsupported, reason}
   }
   gridDirty = false
   gridDirtyBy = 'user'
   ElMessage.success(t('views.export.msg.savedToServer'))
-  return { ok: true, saved, skipped: [], invalid: [] }
+  return {ok: true, saved, skipped: [], invalid: []}
 }
 
 // ── AI 页面能力（裁剪性：这些登记只影响 AI，手工操作不依赖它） ────────────────
 
 const HANDLER_NAMES = [
   'export.selectDefs',
-  'export.setConditions',
-  'export.start',
   'export.nextStep',
   PAGE_HANDLER_OPEN_EXPORT_EDITOR,
   'sheet.current',
   // 批 D · D3（问题 6）：AI 触发 start_export 后把作业绑进本页跟踪面
   'export.syncJob',
-  // 任务详情就绪探针（只读）：契约层导航/幂等判据据此等"选中集/条件/步骤已恢复"
+  // 任务详情就绪探针（只读）：契约层导航/幂等判据据此等"选中集/步骤已恢复"
   'export.taskDetailReady'
 ]
 
-/** visop 批 B：两个新增区域的 root（第 1 步配置项选择 / 第 2 步查询条件）。 */
+/** AI 配置选择区域的根节点。 */
 const aiExportSelectDefsRef = ref<HTMLElement | null>(null)
-const aiCondRef = ref<HTMLElement | null>(null)
 
 /** 跨任务绑定的结局（供两个执行器给出互相可区分、对 AI 可行动的文案）。 */
 type ToolTaskGate = { ok: true; isSwitched: boolean } | { ok: false; message: string }
@@ -2518,14 +1985,14 @@ async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate>
         return {
           ok: false,
           message: `任务 #${target} 的绑定没有完成（任务不可加载）：未执行本动作`
-            + `。请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务`
+              + `。请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务`
         }
       }
       if (!outcome.filesOk) {
-        return { ok: false, message: filesLoadFailedMessage(target) }
+        return {ok: false, message: filesLoadFailedMessage(target)}
       }
     }
-    return { ok: true, isSwitched: false }
+    return {ok: true, isSwitched: false}
   }
   let preloaded: Task
   try {
@@ -2536,20 +2003,20 @@ async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate>
     return {
       ok: false,
       message: `任务 #${target} 无法加载（${reason}）：未切换向导，当前仍${current}。`
-        + `请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务`
+          + `请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务`
     }
   }
   const outcome = await applyTaskBinding(target, preloaded)
   if (!outcome.filesOk) {
-    return { ok: false, message: filesLoadFailedMessage(target) }
+    return {ok: false, message: filesLoadFailedMessage(target)}
   }
-  return { ok: true, isSwitched: true }
+  return {ok: true, isSwitched: true}
 }
 
 /** 文件列表读取失败（"已切换但结论不可用"）的统一文案。 */
 function filesLoadFailedMessage(taskId: number): string {
   return `已切换到任务 #${taskId}，但它的导出文件列表读取失败（无法确认文件是否就绪）`
-    + '。请稍后重试，或提示用户在任务中心打开该任务确认导出结果'
+      + '。请稍后重试，或提示用户在任务中心打开该任务确认导出结果'
 }
 
 /** 目标任务里没有该配置的导出结果时的可区分文案（带上究竟是哪个任务、现有结果有哪些）。 */
@@ -2591,7 +2058,7 @@ function downloadingLabel(slot: DownloadSlot): string {
  * 回执点名无效码并给出可用码清单 —— 只下"能下的那几个"会让模型以为整批都已完成，
  * 而用户拿到的文件不全（静默丢弃）。
  *
- * 切页（非只读态 `goStep(2)`）同步失败的面（W-06/W-07）属批次 C，本批不改。
+ * 切页（非只读态 `goStep(1)`）同步失败的面（W-06/W-07）属批次 C，本批不改。
  */
 function downloadCodesProblem(defCodes: readonly string[]): string | null {
   const available = exportResults.value.map((item) => item.defCode)
@@ -2601,14 +2068,14 @@ function downloadCodesProblem(defCodes: readonly string[]): string | null {
   const invalid = defCodes.filter((code) => !available.includes(code))
   if (invalid.length > 0) {
     return `无效码 ${invalid.join('、')}；可用码清单 = ${available.join('、') || '（无）'}。`
-      + `请在任务 #${taskId.value} 上完成上述配置的导出后重试，或核对传入的 taskId 与 defCodes；本次未触发下载`
+        + `请在任务 #${taskId.value} 上完成上述配置的导出后重试，或核对传入的 taskId 与 defCodes；本次未触发下载`
   }
   const unusable = defCodes
-    .map((code) => [code, fieldsUnavailableReason(code)] as const)
-    .filter((entry): entry is readonly [string, string] => entry[1] !== null)
+      .map((code) => [code, fieldsUnavailableReason(code)] as const)
+      .filter((entry): entry is readonly [string, string] => entry[1] !== null)
   if (unusable.length > 0) {
     return `${unusable.map(([code, reason]) => `${code}：${reason}`).join('；')}。`
-      + '没有字段就无法确认导出文件的表格列，无法构建文件（不产出空文件）；本次未触发下载'
+        + '没有字段就无法确认导出文件的表格列，无法构建文件（不产出空文件）；本次未触发下载'
   }
   return null
 }
@@ -2618,48 +2085,48 @@ async function ensureDownloadStep(): Promise<string | null> {
     return null
   }
   if (isReadOnly.value) {
-    await viewStep(2)
+    await viewStep(1)
     return null
   }
-  const advanced = await goStep(2)
+  const advanced = await goStep(1)
   return advanced.ok ? null : `已预检通过，但无法切换到导出结果步骤：${advanced.reason}。本次未触发下载`
 }
 
 async function preflightDownload(
-  args: Record<string, unknown>
+    args: Record<string, unknown>
 ): Promise<{ ok: true; defCodes: string[] } | { ok: false; message: string }> {
   const rawCodes = Array.isArray(args.defCodes)
-    ? args.defCodes.map((item) => String(item)).filter((item) => item !== '')
-    : []
+      ? args.defCodes.map((item) => String(item)).filter((item) => item !== '')
+      : []
   // 去重：同一编码重复传入（模型抖动）不该退化成"2 个码"的 zip 分支，更不该在 zip 里出现
   // DEMO.xlsx / DEMO(2).xlsx 两份同源文件。
   const defCodes = uniq(rawCodes)
   if (defCodes.length === 0) {
-    return { ok: false, message: '缺少 defCodes（本工具必填非空）：请传入至少一个配置定义编码' }
+    return {ok: false, message: '缺少 defCodes（本工具必填非空）：请传入至少一个配置定义编码'}
   }
   // issue #2：与 open 执行器同因同修 —— 否则会拿**当前任务**（或当前任务里同名配置）的文件去下载
   const gate = await ensureTaskBoundForTool(args.taskId)
   if (!gate.ok) {
-    return { ok: false, message: `${gate.message}。${defCodes.join('、')} 的导出文件未下载` }
+    return {ok: false, message: `${gate.message}。${defCodes.join('、')} 的导出文件未下载`}
   }
   if (jobRunning.value) {
-    return { ok: false, message: `导出作业 #${exportJob.value?.id ?? ''} 尚未完成，本次未触发下载；请等待完成后再试` }
+    return {ok: false, message: `导出作业 #${exportJob.value?.id ?? ''} 尚未完成，本次未触发下载；请等待完成后再试`}
   }
   const problem = downloadCodesProblem(defCodes)
   if (problem !== null) {
-    return { ok: false, message: problem }
+    return {ok: false, message: problem}
   }
   const stepProblem = await ensureDownloadStep()
   if (stepProblem !== null) {
-    return { ok: false, message: stepProblem }
+    return {ok: false, message: stepProblem}
   }
-  return { ok: true, defCodes }
+  return {ok: true, defCodes}
 }
 
 /** 前置校验的结局（L-82）：正常落地 vs 显式上限到点。 */
 type GatedPreflight =
-  | { kind: 'settled'; result: { ok: true; defCodes: string[] } | { ok: false; message: string } }
-  | { kind: 'timeout' }
+    | { kind: 'settled'; result: { ok: true; defCodes: string[] } | { ok: false; message: string } }
+    | { kind: 'timeout' }
 
 /**
  * L-82：给 {@link preflightDownload} 加**显式等待上限**。
@@ -2675,11 +2142,11 @@ type GatedPreflight =
 async function preflightWithDeadline(args: Record<string, unknown>): Promise<GatedPreflight> {
   let timer: ReturnType<typeof setTimeout> | null = null
   const expired = new Promise<GatedPreflight>((resolve) => {
-    timer = setTimeout(() => resolve({ kind: 'timeout' }), DOWNLOAD_PREFLIGHT_TIMEOUT_MS)
+    timer = setTimeout(() => resolve({kind: 'timeout'}), DOWNLOAD_PREFLIGHT_TIMEOUT_MS)
   })
   try {
     return await Promise.race([
-      preflightDownload(args).then((result): GatedPreflight => ({ kind: 'settled', result })),
+      preflightDownload(args).then((result): GatedPreflight => ({kind: 'settled', result})),
       expired
     ])
   } finally {
@@ -2687,57 +2154,6 @@ async function preflightWithDeadline(args: Record<string, unknown>): Promise<Gat
       clearTimeout(timer)
     }
   }
-}
-
-interface PreparedConditionItem {
-  defCode: string
-  condition: FieldQueryCondition | null
-  model: ConditionDraftModel
-}
-
-type ConditionBatchPreparation =
-  | { ok: true; items: PreparedConditionItem[]; result: string }
-  | { ok: false; reason: string }
-
-function prepareConditionBatch(payload: Record<string, unknown>): ConditionBatchPreparation {
-  const items = normalizeConditionBatch(payload)
-  if (items === null) {
-    return { ok: false, reason: 'set_conditions 只接受 items：每项必须包含 defCode 和 conditions，且 defCode 不得重复' }
-  }
-  const prepared: PreparedConditionItem[] = []
-  for (const item of items) {
-    if (!selectedDefs.value.includes(item.defCode)) {
-      return {
-        ok: false,
-        reason: `配置项 ${item.defCode} 未勾选（不在当前任务的选中集）：本次整批未设置查询条件（未改动页面条件）。`
-          + '请先调用 select_definitions，或让用户在「选择配置」步勾选该配置项后再重试。'
-      }
-    }
-    const verdict = validateConditionPayload(item.conditions)
-    if (!verdict.ok) {
-      const reason = verdict.issues !== undefined && verdict.issues.length > 0
-        ? `${describeConditionInputIssues(verdict.issues)} 配置项 ${item.defCode} 非法，本次整批未设置查询条件`
-          + '（未改动页面条件）。请修正后重试：值算子必须填值；IN 至少一个值；'
-          + '要表达"空值判断"请用 EMPTY / NOT_EMPTY。'
-        : `配置项 ${item.defCode}：${verdict.reason}`
-      return { ok: false, reason }
-    }
-    prepared.push({
-      defCode: item.defCode,
-      condition: verdict.condition,
-      model: draftModelFromCondition(verdict.condition)
-    })
-  }
-  return { ok: true, items: prepared, result: `已设置 ${prepared.length} 个配置项的查询条件草案` }
-}
-
-function applyConditionBatch(items: readonly PreparedConditionItem[]): void {
-  for (const item of items) {
-    invalidateExactRowCount(item.defCode)
-    draftModels[item.defCode] = item.model
-    touchedConditions.add(item.defCode)
-  }
-  workspace.applyQueryConditionDrafts(items)
 }
 
 function registerHandlers(): void {
@@ -2753,10 +2169,13 @@ function registerHandlers(): void {
     const jobId = Number(payload.jobId)
     const jobTaskId = Number(payload.taskId)
     if (!Number.isInteger(jobId) || jobId <= 0) {
-      return { ok: false, reason: '未同步：作业号无效' }
+      return {ok: false, reason: '未同步：作业号无效'}
     }
     if (taskId.value === null || taskId.value !== jobTaskId) {
-      return { ok: false, reason: `未同步：该作业属于任务 #${jobTaskId}，当前导出向导绑定的是任务 #${taskId.value ?? '（无）'}` }
+      return {
+        ok: false,
+        reason: `未同步：该作业属于任务 #${jobTaskId}，当前导出向导绑定的是任务 #${taskId.value ?? '（无）'}`
+      }
     }
     const generation = taskGeneration
     let job: Job
@@ -2764,13 +2183,13 @@ function registerHandlers(): void {
       job = await jobsApi.getJob(jobId)
     } catch (error) {
       const reason = userFacingErrorText(error, t('views.export.msg.jobsListLoadFailed'))
-      return { ok: false, reason: `未同步：读取作业 #${jobId} 失败（${reason}）` }
+      return {ok: false, reason: `未同步：读取作业 #${jobId} 失败（${reason}）`}
     }
     if (job.taskId !== jobTaskId || job.jobType !== 'EXPORT') {
-      return { ok: false, reason: `未同步：作业 #${jobId} 不属于当前导出任务 #${jobTaskId}` }
+      return {ok: false, reason: `未同步：作业 #${jobId} 不属于当前导出任务 #${jobTaskId}`}
     }
     if (!await canAttachJob(job, generation)) {
-      return { ok: false, reason: '未同步：任务已切换或作业未绑定到当前导出向导' }
+      return {ok: false, reason: '未同步：任务已切换或作业未绑定到当前导出向导'}
     }
     if (job.status === 'COMPLETED') {
       await refreshResults()
@@ -2782,7 +2201,7 @@ function registerHandlers(): void {
   registerPageHandler('export.nextStep', async (payload, lifetime) => {
     // 施工卡 §S3e：只读态拦在 goStep 之前 —— 已结束任务不得借 AI 通道推进步骤（零写）
     if (isReadOnly.value) {
-      return { ok: false, reason: '任务已结束，仅供查看，不能推进步骤' }
+      return {ok: false, reason: '任务已结束，仅供查看，不能推进步骤'}
     }
     // 预算到点 / 本轮已停止 ⇒ 本 handler 一律零写（步骤、工作区都不动）
     if (isUiAbandoned(lifetime)) {
@@ -2791,10 +2210,10 @@ function registerHandlers(): void {
     const target = typeof payload.step === 'string' && payload.step !== '' ? payload.step : null
     const index = target ? STEP_KEYS.indexOf(target as (typeof STEP_KEYS)[number]) : stepIndex.value + 1
     if (index < 0 || index >= STEP_KEYS.length) {
-      return { ok: false, reason: `步骤 ${payload.step ?? index} 不在导出向导范围内（可选：${STEP_KEYS.join('、')}）` }
+      return {ok: false, reason: `步骤 ${payload.step ?? index} 不在导出向导范围内（可选：${STEP_KEYS.join('、')}）`}
     }
     if (index === stepIndex.value) {
-      return { ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。` }
+      return {ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。`}
     }
     // W-06 撒谎点本体收口（批3③a D7）：取 goStep 真实结局再回灌 —— persist 失败阻断推进
     // 时必须如实说"未推进"，否则模型会带着假的成功语义继续往下走。
@@ -2811,7 +2230,7 @@ function registerHandlers(): void {
       return {
         ok: false,
         reason: `步骤未推进：${advanced.reason ?? '保存当前步骤数据失败'}。界面仍停在「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」，`
-          + '请提示用户核对网络后重试，或手动在界面上操作。'
+            + '请提示用户核对网络后重试，或手动在界面上操作。'
       }
     }
     if (advanced.syncWarning) {
@@ -2823,7 +2242,7 @@ function registerHandlers(): void {
     // 施工卡 §S3e（收口修 F4，复核 minor-2）：只读态不改变所选配置项 —— 与导入侧
     // import.selectDefs 守卫对称（本批 10 处守卫的最后一块拼图）
     if (isReadOnly.value) {
-      return { ok: false, reason: '任务已结束，仅供查看，未变更所选配置项' }
+      return {ok: false, reason: '任务已结束，仅供查看，未变更所选配置项'}
     }
     // 预算到点 / 本轮已停止 ⇒ 选中集与工作区都不得再写（本 handler 全同步，入口判一次即可）
     if (isUiAbandoned(lifetime)) {
@@ -2834,59 +2253,13 @@ function registerHandlers(): void {
     // 选中集、不收敛工作区、不落库
     const problem = selectDefsProblem(codes)
     if (problem !== null) {
-      return { ok: false, reason: problem }
+      return {ok: false, reason: problem}
     }
     selectedDefs.value = payload.mode === 'ADD' ? uniq([...selectedDefs.value, ...codes]) : codes
-    for (const code of codes) {
-      draftModels[code] = draftModels[code] ?? emptyDraftModel()
-    }
     // issue #3：AI 走的是 handler 分支（`runPageHandler` 无 store 副作用），必须显式收敛；
     // 用 'AI' 保住来源（watch 随后比较已相等 ⇒ 短路，不会多记一条"界面"假动作）。
     syncSelectedDefsToWorkspace('AI')
     return `已选择配置项：${selectedDefs.value.join('、') || '（空）'}`
-  })
-
-  registerPageHandler('export.setConditions', (payload, lifetime) => {
-    if (isReadOnly.value) {
-      return { ok: false, reason: '任务已结束，仅供查看，未设置查询条件' }
-    }
-    if (isUiAbandoned(lifetime)) {
-      return uiAbandonedReply('设置查询条件')
-    }
-    const prepared = prepareConditionBatch(payload)
-    if (!prepared.ok) {
-      return prepared
-    }
-    applyConditionBatch(prepared.items)
-    return { ok: true, result: prepared.result }
-  })
-
-  registerPageHandler('export.start', async (_payload, lifetime) => {
-    // 施工卡 §S3e（§2.4 零写清单：createJob 在列）：只读态不得借 AI 通道新建导出作业
-    if (isReadOnly.value) {
-      return { ok: false, reason: '任务已结束，仅供查看，未启动导出作业' }
-    }
-    // 预算到点 / 停止 ⇒ 零写零建作业；在途作废由 startExport 透传给 persistStepData 复查
-    if (isUiAbandoned(lifetime)) {
-      return uiAbandonedReply('启动导出作业')
-    }
-    const outcome = await startExport({ guard: uiAbandonGuard(lifetime) })
-    if (!outcome.ok) {
-      // 条件没落库 / 清单读不到 / 有未保存编辑 ⇒ 未建作业：结构化失败。
-      // 各闸门的 `reason` 自带可行动指引（先重试读取 / 先保存或确认丢弃），这里不再追加
-      // 通用"重试"话术 —— 那会诱导用户在未处理脏编辑时重复发起。
-      return { ok: false, reason: outcome.reason ?? '导出作业未能启动，请重试' }
-    }
-    if (outcome.detached || outcome.attachError !== undefined) {
-      // 作业**已建**：成功形回执 + 明确"请勿重复发起"（不得再追加重试引导，否则会重复导出）
-      const where = outcome.taskId === undefined ? '原任务' : `任务 #${outcome.taskId}`
-      const why = outcome.detached ? '页面已切换到别的任务，本页未跟踪' : `本页未能跟踪（${outcome.attachError}）`
-      return {
-        ok: true,
-        result: `导出作业 #${outcome.job?.id ?? ''} 已建在${where}（${why}）。作业仍在后端继续，请勿重复发起；结果可在任务中心查看`
-      }
-    }
-    return `导出作业 #${outcome.job?.id ?? ''} 已启动`
   })
 
   // AI 表格操作专项：把**当前激活结果标签页**的表格适配器反向暴露给 AI 工具。
@@ -2894,7 +2267,7 @@ function registerHandlers(): void {
   registerPageHandler('sheet.current', async (payload) => {
     const code = String(payload.defCode ?? activeTab.value ?? '')
     if (!code) {
-      return { ok: false, reason: '当前没有激活的表格标签页。请先切到导出结果步骤并打开对应配置的标签。' }
+      return {ok: false, reason: '当前没有激活的表格标签页。请先切到导出结果步骤并打开对应配置的标签。'}
     }
     if (code !== activeTab.value) {
       return {
@@ -2906,11 +2279,11 @@ function registerHandlers(): void {
     // 读成 0 行、写进不存在的列。先如实拒绝。
     const fieldsProblem = fieldsUnavailableReason(code)
     if (fieldsProblem !== null) {
-      return { ok: false, reason: `${fieldsProblem}：表格列映射不可用，本次不交出表格能力。请确认定义列表已加载后重试。` }
+      return {ok: false, reason: `${fieldsProblem}：表格列映射不可用，本次不交出表格能力。请确认定义列表已加载后重试。`}
     }
     const grid = gridRefs[code]
     if (!grid || typeof grid.getSheetAdapter !== 'function') {
-      return { ok: false, reason: `${code} 的结果表格未挂载（请重开该标签页后重试）。` }
+      return {ok: false, reason: `${code} 的结果表格未挂载（请重开该标签页后重试）。`}
     }
     try {
       // L-115：表格可能仍在载入（首次进入该步 / 换任务重载）—— 必须等**内容**落定再交出适配器，
@@ -2918,7 +2291,7 @@ function registerHandlers(): void {
       // 不会重复下载；`whenLoaded()` 覆盖"已过下载、还在 fromJSON/写行"的那一段。
       const loaded = await ensureGridLoaded(code)
       if (!loaded.ok) {
-        return { ok: false, reason: `${code} 的结果表格未就绪：${loaded.error}` }
+        return {ok: false, reason: `${code} 的结果表格未就绪：${loaded.error}`}
       }
       await grid.whenLoaded()
       return {
@@ -2933,7 +2306,7 @@ function registerHandlers(): void {
       }
     } catch (error) {
       logCaughtError(error, 'export-wizard:request')
-      return { ok: false, reason: `${code} 的表格未就绪，请重试` }
+      return {ok: false, reason: `${code} 的表格未就绪，请重试`}
     }
   })
 
@@ -2946,7 +2319,7 @@ function registerHandlers(): void {
     if (!defCode) {
       // R7：参数错误必须结构化失败 —— 字符串会被 `interpretHandlerOutcome` 当成功（假成功）。
       // 其它刻意信息型回执（如只读态的「任务已结束，仅供查看…」）保持字符串不动。
-      return { ok: false, reason: '缺少 defCode，无法打开在线编辑器（未执行）' }
+      return {ok: false, reason: '缺少 defCode，无法打开在线编辑器（未执行）'}
     }
     // issue #2：payload.taskId 可能不是当前绑定的任务，先把目标任务绑定好再读 exportResults
     const gate = await ensureTaskBoundForTool(payload.taskId)
@@ -2962,13 +2335,13 @@ function registerHandlers(): void {
       throw new Error(`${noResultMessage(defCode)}。请在任务 #${taskId.value} 上完成 ${defCode} 的导出后重试，或核对传入的 taskId 与 defCode；本次未打开在线编辑器`)
     }
     // 施工卡 §S3e：切页同 `preflightDownload` —— 只读态走零写的 `viewStep`，非只读态取 goStep 结局
-    if (stepIndex.value !== 2) {
+    if (stepIndex.value !== 1) {
       if (isReadOnly.value) {
-        await viewStep(2)
+        await viewStep(1)
       } else {
         // 批3③a D7：W-06 残余入口收口 —— persist 失败阻断推进时结构化如实上报（A3 解读支），
         // 不得谎报"已打开在线编辑器"。
-        const advanced = await goStep(2, uiAbandonGuard(lifetime))
+        const advanced = await goStep(1, uiAbandonGuard(lifetime))
         if (!advanced.ok) {
           return {
             ok: false,
@@ -2990,8 +2363,8 @@ function registerHandlers(): void {
       return {
         ok: false,
         reason: `${defCode} 的在线编辑器表格未就绪（任务 #${taskId.value}）：${loaded.error}。`
-          + '导出结果步骤与该配置标签已切到前台，但表格位置是加载错误提示，没有可编辑的数据；'
-          + '请提示用户核对网络后重试，在此之前不要假设编辑器可用。'
+            + '导出结果步骤与该配置标签已切到前台，但表格位置是加载错误提示，没有可编辑的数据；'
+            + '请提示用户核对网络后重试，在此之前不要假设编辑器可用。'
       }
     }
     return `已打开任务 #${taskId.value} 的 ${defCode} 在线编辑器（导出结果表格）`
@@ -3037,7 +2410,7 @@ function registerHandlers(): void {
     if (!preflight.ok) {
       throw new Error(preflight.message)
     }
-    const { defCodes } = preflight
+    const {defCodes} = preflight
     // 内容来源在**发起时**就如实交代（"在线编辑内容 / 标签未载入回落服务端 / 真实 0 行"三态可区分）；
     // 失败只能落在异步侧（toast 点名"表格未载入 + 回落失败"），回执不预设成败。
     const sources = describeDownloadSources(defCodes)
@@ -3047,17 +2420,17 @@ function registerHandlers(): void {
       const requestedInFlight = inFlightDownloads.has(defCode)
       if (requestedInFlight || isDownloadingDef(defCode)) {
         return `任务 #${taskId.value} 的 ${defCode} 导出文件：页面上已有一次下载在进行中`
-          + `（${downloadingLabel(busy ?? defSlot(defCode))}），本次未重复发起。`
-          + '下载由浏览器执行，文件落盘以浏览器下载目录为准；本次调用到此结束，无需重试。'
+            + `（${downloadingLabel(busy ?? defSlot(defCode))}），本次未重复发起。`
+            + '下载由浏览器执行，文件落盘以浏览器下载目录为准；本次调用到此结束，无需重试。'
       }
       if (busy !== null) {
         return `任务 #${taskId.value} 的 ${defCode} 导出文件：本次未发起 ${defCode} 的下载`
-          + `（页面正有 ${downloadingLabel(busy)}在进行中），可稍后重试本项。`
+            + `（页面正有 ${downloadingLabel(busy)}在进行中），可稍后重试本项。`
       }
       startDownloadInBackground(defCode)
       return `已发起下载：任务 #${taskId.value} 的 ${defCode} 导出文件（${sources}）。`
-        + '下载由浏览器执行 —— 若弹出保存位置选择框或提示被拦截，请让用户在浏览器侧放行并确认；'
-        + '文件落盘以浏览器下载目录为准。本次调用到此结束，无需重试。'
+          + '下载由浏览器执行 —— 若弹出保存位置选择框或提示被拦截，请让用户在浏览器侧放行并确认；'
+          + '文件落盘以浏览器下载目录为准。本次调用到此结束，无需重试。'
     }
     const codeList = defCodes.join('、')
     // 场景②的判据：**本次请求的每个码都已在途**才算"重复投递"（同一笔打包被投递两次）。
@@ -3066,23 +2439,23 @@ function registerHandlers(): void {
     const requestedInFlight = defCodes.every((code) => inFlightDownloads.has(code))
     if (requestedInFlight) {
       return `任务 #${taskId.value} 的 ${codeList} 导出文件（共 ${defCodes.length} 个）：页面上已有一次下载在进行中`
-        + `（${downloadingLabel(busy ?? defSlot(head(defCodes) ?? ''))}），本次未重复发起。`
-        + '下载由浏览器执行，文件落盘以浏览器下载目录为准；本次调用到此结束，无需重试。'
+          + `（${downloadingLabel(busy ?? defSlot(head(defCodes) ?? ''))}），本次未重复发起。`
+          + '下载由浏览器执行，文件落盘以浏览器下载目录为准；本次调用到此结束，无需重试。'
     }
     if (busy !== null) {
       return `任务 #${taskId.value} 的 ${codeList} 导出文件（共 ${defCodes.length} 个）：本次未发起这笔打包下载`
-        + `（页面正有 ${downloadingLabel(busy)}在进行中），可稍后重试本项。`
+          + `（页面正有 ${downloadingLabel(busy)}在进行中），可稍后重试本项。`
     }
     startBatchDownloadInBackground(defCodes)
     return `已发起打包下载：任务 #${taskId.value} 的 ${defCodes.length} 个导出文件（${codeList}）`
-      + `将合并为单个 zip（内容来源：${sources}）。`
-      + '下载由浏览器执行 —— 若弹出保存位置选择框或提示被拦截，请让用户在浏览器侧放行并确认；'
-      + '文件落盘以浏览器下载目录为准。本次调用到此结束，无需重试。'
+        + `将合并为单个 zip（内容来源：${sources}）。`
+        + '下载由浏览器执行 —— 若弹出保存位置选择框或提示被拦截，请让用户在浏览器侧放行并确认；'
+        + '文件落盘以浏览器下载目录为准。本次调用到此结束，无需重试。'
   })
 }
 
 onMounted(async () => {
-  workspace.enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: STEP_KEYS[0], taskId: taskId.value })
+  workspace.enterPage({pageId: 'export', page: 'export', taskType: 'EXPORT', step: STEP_KEYS[0], taskId: taskId.value})
   // visop 批 B：声明 AI 当前页（换页才推进 epoch），再注册两个新区域
   noteAiPage('export')
   registerHandlers()
@@ -3091,14 +2464,7 @@ onMounted(async () => {
   registerAiExportRegions()
 })
 
-/**
- * visop 批 B / O-2：导出向导的两个区域。
- *
- * - `export.selectDefs`（`mutate-local`）：勾选/筛选只改本页与工作区的选中集，落库在推进步骤时；
- * - `export.cond`（`read`）：条件表单是**查询意图的可视面**，选择语义由注册动作 `set_conditions`
- *   承担（O-2 原文「原语只补看得见/点得着」）；只有文本取值框在元素级升为 `mutate-local`
- *   （`data-ai-risk` 显式授权）以获得 `fill` 写入口，其余控件动词收紧到 highlight/scroll。
- */
+/** 导出向导的配置选择区域；筛选值只在统一启动弹窗中编辑。 */
 function registerAiExportRegions(): void {
   const selectDefsRoot = aiExportSelectDefsRef.value
   if (selectDefsRoot) {
@@ -3108,17 +2474,6 @@ function registerAiExportRegions(): void {
       risk: 'mutate-local',
       page: 'export',
       label: '配置项选择（导出向导第 1 步）',
-      readOnly: () => isReadOnly.value
-    })
-  }
-  const condRoot = aiCondRef.value
-  if (condRoot) {
-    registerAiRegion({
-      id: 'export.cond',
-      root: condRoot,
-      risk: 'read',
-      page: 'export',
-      label: '查询条件（导出向导第 2 步）',
       readOnly: () => isReadOnly.value
     })
   }
@@ -3132,7 +2487,6 @@ onBeforeUnmount(() => {
   HANDLER_NAMES.forEach(unregisterPageHandler)
   unregisterFrontendToolExecutor('download_export_files')
   unregisterAiRegion('export.selectDefs')
-  unregisterAiRegion('export.cond')
   if (gridDirty) {
     ElMessage.warning(t('views.export.msg.unsavedEdits'))
   }
@@ -3157,7 +2511,7 @@ async function createAndBindTask(): Promise<void> {
       return
     }
     await applyTaskBinding(created.id)
-    ElMessage.success(t('views.export.msg.taskCreated', { id: created.id }))
+    ElMessage.success(t('views.export.msg.taskCreated', {id: created.id}))
   } finally {
     creatingTask.value = false
   }
@@ -3175,22 +2529,19 @@ async function createAndBindTask(): Promise<void> {
  * query 变为无 taskId 时不动绑定（导航回同一向导不该把已打开的任务清掉）。
  */
 watch(
-  () => route.query.taskId,
-  async (raw) => {
-    const parsed = Number(raw)
-    const id = Number.isFinite(parsed) && parsed > 0 ? parsed : null
-    if (id === null || id === taskId.value) {
-      return
+    () => route.query.taskId,
+    async (raw) => {
+      const parsed = Number(raw)
+      const id = Number.isFinite(parsed) && parsed > 0 ? parsed : null
+      if (id === null || id === taskId.value) {
+        return
+      }
+      await applyTaskBinding(id)
     }
-    await applyTaskBinding(id)
-  }
 )
 
-// 选中集变化：补齐条件模型（避免第 2 步出现未初始化卡片）+ 收敛进工作区（issue #3）
-watch(selectedDefs, (codes) => {
-  for (const code of codes) {
-    draftModels[code] = draftModels[code] ?? emptyDraftModel()
-  }
+// 选中集变化收敛进工作区（issue #3）
+watch(selectedDefs, () => {
   syncSelectedDefsToWorkspace()
 })
 
@@ -3200,15 +2551,15 @@ watch(selectedDefs, (codes) => {
  * 只读 `workspace.step`，不反向写回（用户切步走 goStep），因此不会形成回环。
  */
 watch(
-  () => workspace.step,
-  (step) => {
-    const index = step ? STEP_KEYS.indexOf(step as (typeof STEP_KEYS)[number]) : -1
-    if (index >= 0 && index !== stepIndex.value) {
-      stepIndex.value = index
-      if (index === 2) {
-        void refreshResults()
+    () => workspace.step,
+    (step) => {
+      const index = step ? STEP_KEYS.indexOf(step as (typeof STEP_KEYS)[number]) : -1
+      if (index >= 0 && index !== stepIndex.value) {
+        stepIndex.value = index
+        if (index === 1) {
+          void refreshResults()
+        }
       }
     }
-  }
 )
 </script>

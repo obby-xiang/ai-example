@@ -247,7 +247,7 @@ class TaskTypeFormTest {
 
 	private static Map<String, Object> knownType(String taskType) {
 		Map<String, Object> extra = new LinkedHashMap<>();
-		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots(taskType, List.of(), List.of()).toMap());
+		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots(taskType, List.of()).toMap());
 		return extra;
 	}
 

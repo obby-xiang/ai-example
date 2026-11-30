@@ -2,6 +2,7 @@ package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
+import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -17,6 +18,7 @@ import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterControl;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
@@ -28,6 +30,7 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.task.service.TaskSteps;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,13 +94,79 @@ class ExportStartFormTest {
     }
 
     @Test
-    void hostParksEmptyFilterFormWithoutCallingLegacyConditions() {
-        Task task = exportTask("not-json");
+    void legacyConditionStepAndSetConditionsAreNotDisclosed() {
+        assertThat(TaskSteps.sequence(Task.TaskType.EXPORT)).containsExactly(TaskSteps.SELECT_DEFS, TaskSteps.EXPORT);
+        assertThat(TaskSteps.isStepName("QUERY_COND")).isFalse();
+        assertThat(AiToolNames.ALL).doesNotContain("set_conditions");
+        assertThat(com.example.configmgr.ai.tools.AiTools.class.getDeclaredMethods())
+                .noneMatch(method -> method.getName().equals("setConditions"));
+        assertThat(ExportStartForm.class.getConstructors())
+                .allSatisfy(constructor -> assertThat(constructor.getParameterTypes())
+                        .noneMatch(type -> type.getSimpleName().equals("ConditionsForm")));
+    }
+
+    @Test
+    void legacyConditionPutAndTaskItemColumnAreRemoved() {
+        assertThat(com.example.configmgr.task.controller.TaskController.class.getDeclaredMethods())
+                .noneMatch(method -> method.getName().equals("setCondition"));
+        assertThat(TaskItem.class.getDeclaredFields()).noneMatch(field -> field.getName().equals("conditionJson"));
+    }
+
+    @Test
+    void draftWriteFailurePreventsEmptyLaunchForm() {
+        Task task = exportTask();
         JobService jobService = mock(JobService.class);
-        ConditionsForm conditionsForm = mock(ConditionsForm.class);
-        when(conditionsForm.canStartExport(task)).thenThrow(new IllegalStateException("legacy conditions called"));
         ToolPreflightService preflight = hostPreflight(jobService, task, null);
-        ExportStartForm form = hostForm(task, jobService, preflight, conditionsForm);
+        ExportStartForm form = hostForm(task, jobService, preflight);
+        stubHostContinuation();
+
+        ExportStartForm.ParkResult result = form.parkIfDueAtExportResult(RUN_ID,
+                AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE",
+                        Map.of(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, true)),
+                List.of(new UserMessage("start")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.NOT_DUE);
+    }
+
+    @Test
+    void draftWriteFailurePersistsBlockedContextAndPreventsCard() {
+        Task task = exportTask();
+        JobService jobService = mock(JobService.class);
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
+        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
+                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        preflight.setExportFilterSchemaService(this.filterSchemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
+                this.filterSchemaService, mock(ExportFilterOptionService.class)));
+        preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
+        ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+        preflight.setExportFilterDraftStore(draftStore);
+        when(this.filterSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
+        when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList()))
+                .thenThrow(new IllegalStateException("draft write failed"));
+        ExportStartForm form = hostForm(task, jobService, preflight);
+        stubHostContinuation();
+
+        ExportStartForm.ParkResult result = form.parkIfDueAtExportResult(RUN_ID,
+                AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()),
+                List.of(new UserMessage("start")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.NOT_DUE);
+        ArgumentCaptor<RunSnapshot> saved = ArgumentCaptor.forClass(RunSnapshot.class);
+        org.mockito.Mockito.verify(this.store).save(saved.capture());
+        assertThat(AiContext.fromMap(saved.getValue().getContext()).getExtra())
+                .containsEntry(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, true);
+        org.mockito.Mockito.verify(this.store, org.mockito.Mockito.never())
+                .saveSuspended(eq(RUN_ID), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void hostParksEmptyFilterFormWithoutCallingLegacyConditions() {
+        Task task = exportTask();
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, task, null);
+        ExportStartForm form = hostForm(task, jobService, preflight);
         stubHostContinuation();
 
         ExportStartForm.ParkResult result = form.parkIfDueAtExportResult(RUN_ID,
@@ -108,19 +177,16 @@ class ExportStartFormTest {
         JsonNode arguments = read(parkedPending().getArguments());
         assertThat(arguments.path("currentValues")).singleElement().satisfies(item ->
                 assertThat(item.path("conditions").isEmpty()).isTrue());
-        org.mockito.Mockito.verify(conditionsForm, org.mockito.Mockito.never()).canStartExport(any());
     }
 
     @Test
     void hostFilterCardUsesCurrentDraftInsteadOfLegacyUsd() {
-        Task task = exportTask("{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"USD\"}]}");
+        Task task = exportTask();
         JobService jobService = mock(JobService.class);
-        ConditionsForm conditionsForm = mock(ConditionsForm.class);
-        when(conditionsForm.canStartExport(task)).thenThrow(new IllegalStateException("legacy conditions called"));
         ExportFilterDraftStore.Draft current = new ExportFilterDraftStore.Draft(List.of(
                 new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY"))), 6L);
         ToolPreflightService preflight = hostPreflight(jobService, task, current);
-        ExportStartForm form = hostForm(task, jobService, preflight, conditionsForm);
+        ExportStartForm form = hostForm(task, jobService, preflight);
         stubHostContinuation();
 
         ExportStartForm.ParkResult result = form.parkIfDueAtExportResult(RUN_ID,
@@ -131,19 +197,20 @@ class ExportStartFormTest {
         JsonNode arguments = read(parkedPending().getArguments());
         assertThat(arguments.path("currentValues").get(0).path("conditions").path("code").asText())
                 .isEqualTo("CNY");
-        org.mockito.Mockito.verify(conditionsForm, org.mockito.Mockito.never()).canStartExport(any());
     }
 
     @Test
     void alwaysPrefillsEditableFilterForm() {
         JobService jobService = mock(JobService.class);
-        Task task = exportTask("{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"USD\"}]}");
+        Task task = exportTask();
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
         ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterSchemaService(schemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
+                schemaService, mock(ExportFilterOptionService.class)));
         preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         preflight.setExportFilterDraftStore(draftStore);
         when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
@@ -154,7 +221,7 @@ class ExportStartFormTest {
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
                 new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 7L));
 
-        JsonNode arguments = read(preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}"));
+        JsonNode arguments = read(preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}", AiContext.empty()));
 
         assertThat(arguments.path("schema")).hasSize(1);
         assertThat(arguments.path("schema").get(0).path("defCode").asText()).isEqualTo("CURRENCY");
@@ -169,17 +236,19 @@ class ExportStartFormTest {
     @Test
     void legacyConditionIsNeverReadWhenCurrentDraftIsMissing() {
         JobService jobService = mock(JobService.class);
-        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask("not-json")));
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
         ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
+                this.filterSchemaService, mock(ExportFilterOptionService.class)));
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterDraftStore(draftStore);
         when(this.filterSchemaService.schemaFor("CURRENCY")).thenReturn(List.of());
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
                 new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 1L));
 
-        JsonNode arguments = read(preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}"));
+        JsonNode arguments = read(preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}", AiContext.empty()));
 
         assertThat(arguments.path("currentValues")).singleElement().satisfies(item -> {
             assertThat(item.path("defCode").asText()).isEqualTo("CURRENCY");
@@ -191,10 +260,12 @@ class ExportStartFormTest {
     @Test
     void currentDraftReadFailureCannotBecomeAnEmptyForm() {
         JobService jobService = mock(JobService.class);
-        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask("{}")));
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
         ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
+                this.filterSchemaService, mock(ExportFilterOptionService.class)));
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterDraftStore(draftStore);
         IllegalStateException unreadable = new IllegalStateException("current draft read failed");
@@ -202,18 +273,22 @@ class ExportStartFormTest {
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
                 new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 1L));
 
-        assertThatThrownBy(() -> preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}"))
-                .isSameAs(unreadable);
+        assertThatThrownBy(() -> preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}", AiContext.empty()))
+                .isInstanceOf(IllegalStateException.class)
+                .cause().isSameAs(unreadable);
         org.mockito.Mockito.verify(draftStore, org.mockito.Mockito.never()).write(anyString(), anyString(), anyList());
     }
 
     @Test
     void emptyFormIgnoresLegacyConditionsButEmptySelectionCannotStart() {
         JobService jobService = mock(JobService.class);
-        Task task = exportTask("not-json");
+        Task task = exportTask();
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
         ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        preflight.setExportFilterSchemaService(this.filterSchemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
+                this.filterSchemaService, mock(ExportFilterOptionService.class)));
         String emptyForm = "{\"taskId\":42,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}],"
                 + "\"currentValues\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}],\"revision\":7}";
 
@@ -226,6 +301,45 @@ class ExportStartFormTest {
         ToolPreflightService.PreflightReport noDefinitions = preflight.inspect(AiToolNames.START_EXPORT,
                 emptySelection, AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()));
         assertThat(noDefinitions.pass()).as("starting without any selected definition is forbidden").isFalse();
+    }
+
+    @Test
+    void launchPreflightRejectsEmptyRawFields() {
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, exportTask(), null);
+        String arguments = "{\"taskId\":42,\"items\":[{\"defCode\":\"CURRENCY\","
+                + "\"conditions\":{\"fields\":[]}}],\"revision\":7}";
+
+        ToolPreflightService.PreflightReport report = preflight.inspect(AiToolNames.START_EXPORT, arguments,
+                AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()));
+
+        assertThat(report.pass()).isFalse();
+    }
+
+    @Test
+    void launchPreflightRejectsUnknownOperator() {
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, exportTask(), null);
+        String arguments = "{\"taskId\":42,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"fields\":["
+                + "{\"fieldCode\":\"code\",\"operator\":\"LIKE\",\"value\":\"CNY\"}]}}],\"revision\":7}";
+
+        ToolPreflightService.PreflightReport report = preflight.inspect(AiToolNames.START_EXPORT, arguments,
+                AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()));
+
+        assertThat(report.pass()).isFalse();
+    }
+
+    @Test
+    void launchPreflightSkipsBlankText() {
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, exportTask(), null);
+        String arguments = "{\"taskId\":42,\"items\":[{\"defCode\":\"CURRENCY\","
+                + "\"conditions\":{\"code\":\"  \"}}],\"revision\":7}";
+
+        ToolPreflightService.PreflightReport report = preflight.inspect(AiToolNames.START_EXPORT, arguments,
+                AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()));
+
+        assertThat(report.pass()).isTrue();
     }
 
     @Test
@@ -259,6 +373,8 @@ class ExportStartFormTest {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterSchemaService(schemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
+                schemaService, mock(ExportFilterOptionService.class)));
         preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         preflight.setExportFilterDraftStore(draftStore);
         when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
@@ -269,12 +385,11 @@ class ExportStartFormTest {
         return preflight;
     }
 
-    private ExportStartForm hostForm(Task task, JobService jobService, ToolPreflightService preflight,
-                                     ConditionsForm conditionsForm) {
+    private ExportStartForm hostForm(Task task, JobService jobService, ToolPreflightService preflight) {
         TaskService taskService = mock(TaskService.class);
         when(taskService.findById(TASK_ID)).thenReturn(task);
         return new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
-                new MessageJsonCodec(this.mapper), this.properties, taskService, jobService, preflight, conditionsForm);
+                new MessageJsonCodec(this.mapper), this.properties, taskService, jobService, preflight);
     }
 
     private void stubHostContinuation() {
@@ -304,10 +419,9 @@ class ExportStartFormTest {
         return captor.getValue().getFirst();
     }
 
-    private Task exportTask(String conditionJson) {
+    private Task exportTask() {
         TaskItem item = new TaskItem();
         item.setDefCode("CURRENCY");
-        item.setConditionJson(conditionJson);
         item.setStatus("READY");
         Task task = new Task();
         task.setId(TASK_ID);
@@ -328,7 +442,7 @@ class ExportStartFormTest {
 
     private AiContext selectionContext(List<String> defCodes) {
         Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", defCodes, List.of()).toMap());
+        extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", defCodes).toMap());
         extra.put("pageId", "export");
         extra.put("selectionSynced", true);
         return AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", extra);

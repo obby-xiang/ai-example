@@ -177,7 +177,8 @@
         :disabled="props.disabled || fields.length === 0"
         v-bind="aiAttrs(null, 'add', { 'data-ai-risk': 'mutate-local', 'data-ai-verbs': 'click,highlight', 'data-ai-label': '添加条件' })"
         @click="addRow"
-      >{{ t('wizard.condition.add') }}</el-button>
+      >{{ t('wizard.condition.add') }}
+      </el-button>
       <span class="text-xs text-[#c0c4cc]">{{ hint }}</span>
     </div>
   </div>
@@ -186,17 +187,15 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 /**
- * 动态条件表单（类型感知），导出向导第 2 步与数据浏览页共用。
+ * 动态条件表单（类型感知），供数据浏览等通用条件能力共用。
  *
  * 规则来源 `types/condition.ts`（后端口径的镜像）：
  * - 可选操作符随字段类型变（数值/日期有区间，枚举/引用有 IN，字符串有 EMPTY/NOT_EMPTY）；
  * - `BETWEEN` 是前端草案，提交时展开为 GTE + LTE 两条（后端无 BETWEEN）；
  * - 取值为空即视为"该字段未填 → 不提交"（EMPTY/NOT_EMPTY 例外，本就不带值）。
  *
- * AI 标注（visop 批 B）：传入 `aiRefPrefix`（区域 id，如 `export.cond.CURRENCY`）时，
- * 每行的字段 / 操作符 / 取值 / 删除与「添加条件」带 `data-ai-*`。选择类控件的**选择语义**
- * 仍由注册动作 `set_conditions` 承担（见设计稿 §2.2 批 B 的 O-2 口径：原语只补「看得见」），
- * 因此它们的动词集收紧到 `highlight,scroll`；文本取值框才是 `fill` 写入口。
+ * AI 标注：传入 `aiRefPrefix` 时，字段、操作符、取值、删除与「添加条件」带 `data-ai-*`；
+ * 选择类控件收紧到 `highlight,scroll`，文本取值框提供 `fill` 写入口。
  */
 import { computed, ref, watch } from 'vue'
 import { head } from 'lodash'

@@ -141,7 +141,7 @@ function task(type: 'EXPORT' | 'IMPORT', step: string) {
     type,
     status: 'IN_PROGRESS',
     currentStep: step,
-    items: [{ id: 1, defCode: 'DEMO', conditionJson: null }],
+    items: [{ id: 1, defCode: 'DEMO' }],
     settingsJson: null
   }
 }

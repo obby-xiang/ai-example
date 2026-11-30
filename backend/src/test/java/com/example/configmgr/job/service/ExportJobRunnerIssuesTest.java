@@ -1,11 +1,15 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -52,6 +56,10 @@ class ExportJobRunnerIssuesTest {
     private ExportJobRunner exportJobRunner;
     @Autowired
     private ValidationIssueRepository issueRepository;
+    @Autowired
+    private ExportJobInputStore inputStore;
+    @Autowired
+    private ObjectMapper objectMapper;
 
     /** 该作业下的 issue（走 issues 端点的服务层同一条读路径）。 */
     private List<ValidationIssue> issuesOf(Long jobId) {
@@ -65,8 +73,9 @@ class ExportJobRunnerIssuesTest {
         // 非法操作符（超长形态）：ConditionEvaluator.validate 抛 IllegalArgumentException，
         // 且异常消息长度远超列宽 1024 —— 同时覆盖"列宽保护"这条隐性坑
         String bogusOperator = "X".repeat(1200);
-        long taskId = exportTaskWithCondition("T3B-导出-项级失败", conditionJson("paramKey", bogusOperator));
-        Job job = runExport(taskId);
+        String condition = conditionText("paramKey", bogusOperator);
+        long taskId = exportTaskWithCondition("T3B-导出-项级失败", condition);
+        Job job = runExport(taskId, condition);
 
         assertThat(job.getStatus()).as("项级失败 → 作业 FAILED").isEqualTo(Job.JobStatus.FAILED);
         assertThat(job.getErrorCount()).as("ErrorCount 计入本次项级失败").isGreaterThanOrEqualTo(1);
@@ -98,7 +107,7 @@ class ExportJobRunnerIssuesTest {
         // 故"重跑"的语义只能由"开工时的 deleteByJobId 幂等清理"表达
         Task task = taskService.create(Task.TaskType.EXPORT, "T3B-导出-幂等");
         taskService.selectDefs(task.getId(), List.of(SYS_PARAM));
-        taskService.setCondition(task.getId(), SYS_PARAM, conditionJson("paramKey", "BOGUS_OP"));
+        String condition = conditionText("paramKey", "BOGUS_OP");
 
         Job job = new Job();
         job.setTaskId(task.getId());
@@ -109,7 +118,7 @@ class ExportJobRunnerIssuesTest {
         seedIssue(job.getId(), "LEGACY-B");
         assertThat(issuesOf(job.getId())).as("预置的历史 issue 已落库").hasSize(2);
 
-        exportJobRunner.run(jobRepository.findById(job.getId()).orElseThrow());
+        exportJobRunner.run(freezeInput(jobRepository.findById(job.getId()).orElseThrow(), condition));
 
         assertThat(issuesOf(job.getId()))
                 .as("开工时 deleteByJobId 清掉历史，最终只剩本轮的 issue（计数不叠加）")
@@ -132,21 +141,42 @@ class ExportJobRunnerIssuesTest {
 
     // ───────────────────────── helpers ─────────────────────────
 
-    private long exportTaskWithCondition(String title, String conditionJson) {
+    private long exportTaskWithCondition(String title, String conditionText) {
         Task task = taskService.create(Task.TaskType.EXPORT, title);
         taskService.selectDefs(task.getId(), List.of(SYS_PARAM));
-        taskService.setCondition(task.getId(), SYS_PARAM, conditionJson);
         return task.getId();
     }
 
     private Job runExport(Long taskId) {
+        return runExport(taskId, null);
+    }
+
+    private Job runExport(Long taskId, String conditionText) {
         Job job = new Job();
         job.setTaskId(taskId);
         job.setJobType(Job.JobType.EXPORT);
         job.setStatus(Job.JobStatus.PENDING);
         job = jobRepository.save(job);
-        exportJobRunner.run(job);
+        exportJobRunner.run(freezeInput(job, conditionText));
         return jobRepository.findById(job.getId()).orElseThrow();
+    }
+
+    private Job freezeInput(Job job, String conditionText) {
+        try {
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Object> conditions = conditionText == null ? java.util.Map.of()
+                    : this.objectMapper.readValue(conditionText, java.util.Map.class);
+            Task task = this.taskService.findById(job.getTaskId());
+            java.util.List<ExportJobInput.Item> items = task.getItems().stream()
+                    .map(item -> new ExportJobInput.Item(item.getDefCode(),
+                            SYS_PARAM.equals(item.getDefCode()) ? conditions : java.util.Map.of()))
+                    .toList();
+            this.inputStore.freeze(1L, 101L, job.getId(), job.getTaskId(),
+                    new ExportFilterDraftStore.Draft(items, 1L));
+            return job;
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private void seedIssue(Long jobId, String defCode) {
@@ -158,7 +188,7 @@ class ExportJobRunnerIssuesTest {
         issueRepository.save(legacy);
     }
 
-    private String conditionJson(String fieldCode, String operator) {
+    private String conditionText(String fieldCode, String operator) {
         return "{\"fields\":[{\"fieldCode\":\"" + fieldCode + "\",\"operator\":\"" + operator
                 + "\",\"value\":\"x\"}]}";
     }

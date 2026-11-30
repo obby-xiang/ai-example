@@ -145,7 +145,7 @@ class FrontendGuardPreSuspendTest {
 	void guardReceivesRunContextForSlotRelease() {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		snapshot.setContext(AiContext.of("tasks", null, null, null,
-				Map.of(TaskSlots.EXTRA_KEY, new TaskSlots(null, List.of("CURRENCY"), List.of()).toMap())).toMap());
+				Map.of(TaskSlots.EXTRA_KEY, new TaskSlots(null, List.of("CURRENCY")).toMap())).toMap());
 		this.store.save(snapshot);
 		this.manager = newManager(slotAwareGuard());
 

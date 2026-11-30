@@ -71,7 +71,7 @@ class SystemPromptRuleConflictUnificationTest {
 	/**
 	 * Task 1 第 4/5 项：条件与收尾口径只有一套。
 	 * <ul>
-	 * <li>「用户没提出就不要展开询问条件」与第 26 条「QUERY_COND 给一次非必填条件框」互相矛盾，删除；</li>
+	 * <li>「用户没提出就不要展开询问条件」与第 26 条「EXPORT 给一次非必填条件框」互相矛盾，删除；</li>
 	 * <li>禁止 {@code SELECT_DEFS} 直接跳 {@code EXPORT}；</li>
 	 * <li>导出收尾前必须发起 {@code start_export} 确认卡，且不得自动执行。</li>
 	 * </ul>

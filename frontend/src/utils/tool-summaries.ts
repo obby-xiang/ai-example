@@ -16,7 +16,7 @@
  *   navigate_to / open_export_file_editor / generative_form / 9 个表格工具
  * - 前端工具（utils/frontend-tools.ts 执行器）：navigate_to（别名 open_page / restore_task /
  *   goto_step）、open_export_file_editor、download_export_files、generative_form、
- *   select_definitions（别名 select_defs）、set_conditions、
+ *   select_definitions（别名 select_defs）、confirm_step、
  *   confirm_step、set_import_mode、run_job、cancel_job、download、
  *   refresh_defs / refresh_data / refresh_tasks
  */
@@ -24,7 +24,14 @@
 import { translate, type CopyArgs } from '@/composables/useCopy'
 import type { ToolPart, ToolRunStatus } from '@/types/ai'
 import { toolArgsOf } from '@/utils/blocks'
-import { configLevelText, importModeText, sheetScopeText, taskStepText, taskTypeText, workspacePageText } from '@/utils/card-content'
+import {
+    configLevelText,
+    importModeText,
+    sheetScopeText,
+    taskStepText,
+    taskTypeText,
+    workspacePageText
+} from '@/utils/card-content'
 
 /** 状态词全集（10 态）；兜底摘要与右状态标签共用同一份译文。 */
 export const TOOL_STATUSES: readonly ToolRunStatus[] = [
@@ -155,8 +162,6 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       const count = Array.isArray(codes) ? codes.length : 0
       return count > 0 ? optional(`tool.${name}.withCount`, { count }) : optional(`tool.${name}.summary`)
     }
-    case 'set_conditions':
-      return optional(`tool.${name}.summary`)
     case 'set_import_mode': {
       const mode = str(args, 'mode')
       return mode ? optional('tool.set_import_mode.withMode', { mode: importModeText(mode) }) : optional('tool.set_import_mode.summary')
@@ -191,7 +196,10 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       const defCode = str(args, 'defCode')
       const scope = str(args, 'scope')
       const scopeLabel = sheetScopeText(scope)
-      if (defCode && scope) return optional('tool.read_sheet_summary.withDefScope', { def: defCode, scope: scopeLabel })
+            if (defCode && scope) return optional('tool.read_sheet_summary.withDefScope', {
+                def: defCode,
+                scope: scopeLabel
+            })
       if (defCode) return optional('tool.read_sheet_summary.withDef', { def: defCode })
       if (scope) return optional('tool.read_sheet_summary.withScope', { scope: scopeLabel })
       return optional('tool.read_sheet_summary.summary')
@@ -224,7 +232,10 @@ function summaryFor(name: string, args: ToolArgs): string | null {
     case 'replace_values': {
       const search = str(args, 'search')
       const replace = str(args, 'replace')
-      return search ? optional('tool.replace_values.withSearch', { search, replace }) : optional('tool.replace_values.summary')
+            return search ? optional('tool.replace_values.withSearch', {
+                search,
+                replace
+            }) : optional('tool.replace_values.summary')
     }
     case 'update_rows': {
       const set = args['set']

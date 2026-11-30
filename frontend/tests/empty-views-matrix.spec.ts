@@ -126,11 +126,10 @@ describe('批次5A 设置类页面：AI 反馈进页即声明/复位工作区（
       pageId: 'export',
       page: 'export',
       taskType: 'EXPORT',
-      step: 'QUERY_COND',
+      step: 'EXPORT',
       taskId: 7,
       taskStatus: 'CANCELLED',
       selectedDefs: ['CURRENCY'],
-      queryConditions: { CURRENCY: {} },
       importMode: 'MERGE'
     })
     api.feedbackList.mockResolvedValue([])
@@ -147,7 +146,6 @@ describe('批次5A 设置类页面：AI 反馈进页即声明/复位工作区（
     expect(workspace.taskId).toBeNull()
     expect(workspace.taskStatus).toBeNull()
     expect(workspace.selectedDefs).toEqual([])
-    expect(workspace.queryConditions).toEqual({})
     expect(workspace.importMode).toBeNull()
     // 页面本身照常加载（声明不影响数据面）
     expect(api.feedbackList).toHaveBeenCalledTimes(1)

@@ -25,13 +25,13 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void schemaIssuesCarryKeyCodeAndHumanMessage() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"age","label":"年龄","type":"number","min":1,"max":120},
 				  {"key":"email","label":"邮箱","type":"text","format":"email"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(form))).isEmpty();
 
 		String bad = """
-				{"scenario":"FILTER","fields":[{"key":"email","label":"邮箱","type":"text","format":"regex"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"email","label":"邮箱","type":"text","format":"regex"}]}""";
 		List<FormIssue> issues = GenerativeFormRules.schemaIssues(form(bad));
 		assertThat(issues).hasSize(1);
 		FormIssue issue = issues.get(0);
@@ -45,7 +45,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void resultIssuesAreKeyedByFieldAndCodeIsMachineReadable() throws Exception {
 		String schema = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"email","label":"邮箱","type":"text","format":"email"},
 				  {"key":"age","label":"年龄","type":"number","integer":true}]}""";
 		List<FormIssue> issues = GenerativeFormRules.resultIssues(schema(schema),
@@ -75,14 +75,14 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void textLengthFormatAndHardCap() throws Exception {
 		String ok = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"mail","label":"邮箱","type":"text","format":"email","minLength":5,"maxLength":60},
 				  {"key":"tel","label":"电话","type":"text","format":"tel"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(ok))).isEmpty();
 
 		// 200 硬顶：maxLength 声明超过 200 直接拒绝
 		String tooLong = """
-				{"scenario":"FILTER","fields":[{"key":"k","label":"K","type":"text","maxLength":201}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"k","label":"K","type":"text","maxLength":201}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(tooLong))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.FIELD_MAX_LENGTH_TOO_LARGE);
 
@@ -99,11 +99,11 @@ class GenerativeFormProBatchRulesTest {
 
 		// variant 只有 text 能带，且取值只有 longText
 		String wrongVariant = """
-				{"scenario":"FILTER","fields":[{"key":"n","label":"N","type":"number","variant":"longText"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"n","label":"N","type":"number","variant":"longText"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(wrongVariant))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.FIELD_ATTRIBUTE_TYPE_UNSUPPORTED);
 		String unknownVariant = """
-				{"scenario":"FILTER","fields":[{"key":"t","label":"T","type":"text","variant":"richText"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"t","label":"T","type":"text","variant":"richText"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(unknownVariant))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.FIELD_VARIANT_UNSUPPORTED);
 	}
@@ -111,7 +111,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void modelSuppliedRegexIsRejected() throws Exception {
 		String regex = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"k","label":"K","type":"text","pattern":"^(a+)+$"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(regex))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.FIELD_EXTRA_ATTRIBUTE);
@@ -120,7 +120,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void textFormatIsEnforcedOnSubmit() throws Exception {
 		String schema = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"mail","label":"邮箱","type":"text","format":"email"},
 				  {"key":"url","label":"链接","type":"text","format":"url"},
 				  {"key":"tel","label":"电话","type":"text","format":"tel"},
@@ -137,7 +137,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void numberStepIntegerAndRangeRules() throws Exception {
 		String schema = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"n","label":"N","type":"number","min":1,"max":10,"step":0.5,"integer":false}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(schema))).isEmpty();
 		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":1.5}"))).isEmpty();
@@ -149,13 +149,13 @@ class GenerativeFormProBatchRulesTest {
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_OUT_OF_RANGE);
 
 		String integer = """
-				{"scenario":"FILTER","fields":[{"key":"i","label":"I","type":"number","integer":true}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"i","label":"I","type":"number","integer":true}]}""";
 		assertThat(GenerativeFormRules.resultIssues(schema(integer), values("{\"i\":2.0}"))).isEmpty();
 		assertThat(GenerativeFormRules.resultIssues(schema(integer), values("{\"i\":2.2}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_NOT_INTEGER);
 
 		String badBounds = """
-				{"scenario":"FILTER","fields":[{"key":"b","label":"B","type":"number","min":10,"max":1}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"b","label":"B","type":"number","min":10,"max":1}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(badBounds))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.FIELD_MIN_GREATER_THAN_MAX);
 	}
@@ -170,7 +170,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void numericComparisonIsExactBeyondDoublePrecision() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"n","label":"N","type":"number"},
 				  {"key":"eqFlag","label":"EQ","type":"text",
 				     "requiredWhen":{"key":"n","op":"eq","value":9007199254740993}},
@@ -184,7 +184,7 @@ class GenerativeFormProBatchRulesTest {
 			.isEmpty();
 
 		String bounds = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"v","label":"V","type":"number","min":9007199254740993},
 				  {"key":"w","label":"W","type":"number","integer":true}]}""";
 		assertThat(GenerativeFormRules.resultIssues(schema(bounds),
@@ -194,7 +194,7 @@ class GenerativeFormProBatchRulesTest {
 			.containsExactly(FormIssueCodes.VALUE_OUT_OF_RANGE);
 
 		String badBounds = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"b","label":"B","type":"number","min":9007199254740993,"max":9007199254740992}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(badBounds))).extracting(FormIssue::code)
 			.as("schema 的 min>max 也要按精确值判定")
@@ -204,18 +204,18 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void dateRangeRules() throws Exception {
 		String schema = """
-				{"scenario":"FILTER","fields":[{"key":"d","label":"D","type":"date","min":"2026-01-01","max":"2026-12-31"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"d","label":"D","type":"date","min":"2026-01-01","max":"2026-12-31"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(schema))).isEmpty();
 		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"d\":\"2026-06-01\"}"))).isEmpty();
 		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"d\":\"2025-12-31\"}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_OUT_OF_RANGE);
 
 		String badMin = """
-				{"scenario":"FILTER","fields":[{"key":"d","label":"D","type":"date","min":"2026/01/01"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"d","label":"D","type":"date","min":"2026/01/01"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(badMin))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.FIELD_DATE_BOUND_INVALID);
 		String inverted = """
-				{"scenario":"FILTER","fields":[{"key":"d","label":"D","type":"date","min":"2026-12-31","max":"2026-01-01"}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"d","label":"D","type":"date","min":"2026-12-31","max":"2026-01-01"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(inverted))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.FIELD_MIN_GREATER_THAN_MAX);
 	}
@@ -223,14 +223,14 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void multiSelectItemBounds() throws Exception {
 		String schema = """
-				{"scenario":"FILTER","fields":[{"key":"m","label":"M","type":"multi_select",
+				{"scenario":"CLARIFY","fields":[{"key":"m","label":"M","type":"multi_select",
 				  "options":[{"value":"A"},{"value":"B"},{"value":"C"}],"minItems":2,"maxItems":3}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(schema))).isEmpty();
 		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"m\":[\"A\",\"B\"]}"))).isEmpty();
 		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"m\":[\"A\"]}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_TOO_FEW_ITEMS);
 		String tooManySchema = """
-				{"scenario":"FILTER","fields":[{"key":"m","label":"M","type":"multi_select",
+				{"scenario":"CLARIFY","fields":[{"key":"m","label":"M","type":"multi_select",
 				  "options":[{"value":"A"}],"minItems":3,"maxItems":1}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(tooManySchema))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.FIELD_MIN_GREATER_THAN_MAX);
@@ -239,7 +239,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void blankTextCountsAsEmptyOnBothEnds() throws Exception {
 		String schema = """
-				{"scenario":"FILTER","fields":[{"key":"t","label":"T","type":"text","required":true}]}""";
+				{"scenario":"CLARIFY","fields":[{"key":"t","label":"T","type":"text","required":true}]}""";
 		// 前后端同源口径：纯空格 = 空（前端 checkFormValues 同判据）
 		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"t\":\"   \"}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_REQUIRED_MISSING);
@@ -258,7 +258,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void acceptsAllFiveLinkagePrimitivesWithinLimits() throws Exception {
 		String form = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"country","label":"国家","type":"enum","options":[{"value":"CN"},{"value":"US"}]},
 				  {"key":"province","label":"省份","type":"enum",
 				     "optionsFrom":{"dependsOn":"country","map":{"CN":[{"value":"SC"},{"value":"BJ"}],"US":[{"value":"CA"}]}},
@@ -272,20 +272,20 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void rejectsSelfReferenceAndCyclesAndDeepChains() throws Exception {
 		String self = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"a","label":"A","type":"text","visibleWhen":{"key":"a","op":"notEmpty"}}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(self))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.LINKAGE_SELF_REFERENCE);
 
 		String cycle = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"a","label":"A","type":"text","visibleWhen":{"key":"b","op":"notEmpty"}},
 				  {"key":"b","label":"B","type":"text","visibleWhen":{"key":"a","op":"notEmpty"}}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(cycle))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.LINKAGE_CYCLE);
 
 		String deep = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"a","label":"A","type":"text"},
 				  {"key":"b","label":"B","type":"text","visibleWhen":{"key":"a","op":"notEmpty"}},
 				  {"key":"c","label":"C","type":"text","visibleWhen":{"key":"b","op":"notEmpty"}},
@@ -297,20 +297,20 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void rejectsConditionsOnUndeclaredFieldsAndBadOperators() throws Exception {
 		String unknown = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"a","label":"A","type":"text","visibleWhen":{"key":"ghost","op":"eq","value":"x"}}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(unknown))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.LINKAGE_UNKNOWN_FIELD);
 
 		String badOp = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"a","label":"A","type":"text"},
 				  {"key":"b","label":"B","type":"text","visibleWhen":{"key":"a","op":"regex","value":".*"}}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(badOp))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.LINKAGE_OPERATOR_UNSUPPORTED);
 
 		String expression = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"a","label":"A","type":"text"},
 				  {"key":"b","label":"B","type":"text","visibleWhen":"a === 1 || alert(1)"}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(expression))).extracting(FormIssue::code)
@@ -320,21 +320,21 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void rejectsUnregisteredOrArbitraryOptionSources() throws Exception {
 		String url = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"def","label":"定义","type":"enum","options":[{"value":"X"}]},
 				  {"key":"f","label":"字段","type":"enum","optionsFrom":{"dependsOn":"def","sourceId":"https://evil.example/x"}}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(url))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.OPTIONS_SOURCE_UNKNOWN);
 
 		String script = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"def","label":"定义","type":"enum","options":[{"value":"X"}]},
 				  {"key":"f","label":"字段","type":"enum","optionsFrom":{"dependsOn":"def","sourceId":"javascript:alert(1)"}}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(script))).extracting(FormIssue::code)
 			.contains(FormIssueCodes.OPTIONS_SOURCE_UNKNOWN);
 
 		String ok = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"def","label":"定义","type":"enum","options":[{"value":"CURRENCY"}]},
 				  {"key":"f","label":"字段","type":"enum","optionsFrom":{"dependsOn":"def","sourceId":"definition_fields"}}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(ok))).isEmpty();
@@ -347,7 +347,7 @@ class GenerativeFormProBatchRulesTest {
 			.containsExactlyInAnyOrder("definition_fields", FormOptionSource.DefinitionOptionSource.ID);
 
 		String ok = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"level","label":"层级","type":"enum",
 				   "options":[{"value":"GLOBAL"},{"value":"REGION"},{"value":"PROJECT"}]},
 				  {"key":"def","label":"配置项","type":"enum","required":true,
@@ -359,7 +359,7 @@ class GenerativeFormProBatchRulesTest {
 
 		// 闭集没有变成开放面：近似 id / URL 一律拒
 		String nearMiss = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"level","label":"层级","type":"enum","options":[{"value":"GLOBAL"}]},
 				  {"key":"def","label":"配置项","type":"enum",
 				   "optionsFrom":{"dependsOn":"level","sourceId":"definitions_all"}}]}""";
@@ -370,7 +370,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void conditionalVisibilityDrivesRequirednessOnSubmit() throws Exception {
 		String schema = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"country","label":"国家","type":"enum","options":[{"value":"CN"},{"value":"US"}]},
 				  {"key":"province","label":"省份","type":"text","requiredWhen":{"key":"country","op":"eq","value":"CN"}},
 				  {"key":"zip","label":"邮编","type":"text","visibleWhen":{"key":"country","op":"eq","value":"US"}}]}""";
@@ -387,7 +387,7 @@ class GenerativeFormProBatchRulesTest {
 	@Test
 	void optionsFromMapValuesAreHonouredOnSubmit() throws Exception {
 		String schema = """
-				{"scenario":"FILTER","fields":[
+				{"scenario":"CLARIFY","fields":[
 				  {"key":"country","label":"国家","type":"enum","options":[{"value":"CN"},{"value":"US"}]},
 				  {"key":"province","label":"省份","type":"enum","required":true,
 				     "optionsFrom":{"dependsOn":"country","map":{"CN":[{"value":"SC"}],"US":[{"value":"CA"}]}}}]}""";

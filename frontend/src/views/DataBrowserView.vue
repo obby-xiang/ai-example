@@ -256,7 +256,6 @@ function applyDefSelection(code: string): void {
     taskId: null,
     taskStatus: null,
     selectedDefs: code ? [code] : [],
-    queryConditions: {},
     importMode: null
   })
 }
@@ -374,7 +373,6 @@ onMounted(async () => {
     taskId: null,
     taskStatus: null,
     selectedDefs: [],
-    queryConditions: {},
     importMode: null
   })
   await reload()

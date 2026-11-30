@@ -2255,7 +2255,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
 
   it('#12→S6：参数区 = 只读字段表（label-value 行 + 160px 内滚）；零 JSON 字符、零渐隐钮', async () => {
     const msg = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'export.start', kind2: 'BACKEND', status: 'succeeded', args: '{"a":1,"b":{"c":2},"nested":{"deep":{"x":1}}}', result: '结果', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'start_export', kind2: 'BACKEND', status: 'succeeded', args: '{"a":1,"b":{"c":2},"nested":{"deep":{"x":1}}}', result: '结果', requiresAction: false }
     ])
     const wrapper = await mountPanel([msg])
     await wrapper.find('[data-testid="block-toggle-a-1:c1"]').trigger('click')
@@ -2473,12 +2473,10 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
     wrapper.unmount()
   })
 
-  it('FRONTEND 向导工具 pending（全 10 个）：无 summaryFor 映射也不得把「原始工具名 · 等待确认」漏进卡头', async () => {
+  it('FRONTEND 向导工具 pending（全 8 个）：无 summaryFor 映射也不得把「原始工具名 · 等待确认」漏进卡头', async () => {
     const cases = [
       { id: 'wiz-download', raw: 'download_templates', title: '下载模板' },
       { id: 'wiz-export-select', raw: 'export.selectDefs', title: '选择配置项' },
-      { id: 'wiz-export-condition', raw: 'export.setConditions', title: '设置查询条件' },
-      { id: 'wiz-export-start', raw: 'export.start', title: '启动导出作业' },
       { id: 'wiz-export-editor', raw: 'export.openEditor', title: '打开在线编辑器' },
       { id: 'wiz-import-select', raw: 'import.selectDefs', title: '选择配置项' },
       { id: 'wiz-import-upload', raw: 'import.upload', title: '上传文件' },
@@ -3093,7 +3091,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
   it('M4：方案 A 容器层一刀切 —— 气泡 overflow:hidden + min-w-0；参数行容器 anywhere 断行', async () => {
     const wrapper = await mountPanel([
       buildMessage([
-        { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'export.start', kind2: 'BACKEND', status: 'succeeded', args: '{"long":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}', requiresAction: false }
+        { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'start_export', kind2: 'BACKEND', status: 'succeeded', args: '{"long":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}', requiresAction: false }
       ])
     ])
     const bubble = wrapper.find('[data-testid="msg-bubble-a-1"]').element as HTMLElement
@@ -3119,7 +3117,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     const wrapper = await mountPanel([
       buildMessage([
         { kind: 'reasoning', seg: 0, text: '想很久'.repeat(20), streaming: false },
-        { kind: 'tool', seg: 1, toolCallId: 'c1', name: 'export.start', kind2: 'BACKEND', status: 'succeeded', args: '{"a":1}', result: '结果', requiresAction: false }
+        { kind: 'tool', seg: 1, toolCallId: 'c1', name: 'start_export', kind2: 'BACKEND', status: 'succeeded', args: '{"a":1}', result: '结果', requiresAction: false }
       ])
     ])
     const html = wrapper.html()

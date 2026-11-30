@@ -75,7 +75,7 @@ function exportTask() {
     type: 'EXPORT',
     status: 'ACTIVE',
     currentStep: 'EXPORT',
-    items: [{ id: 1, defCode: 'CURRENCY', conditionJson: null }],
+    items: [{ id: 1, defCode: 'CURRENCY' }],
     settingsJson: null
   }
 }

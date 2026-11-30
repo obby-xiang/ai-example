@@ -81,8 +81,6 @@ export function taskStepText(value: unknown): string {
   switch (raw.toUpperCase()) {
     case 'SELECT_DEFS':
       return translate('views.export.steps.select')
-    case 'QUERY_COND':
-      return translate('views.export.steps.query')
     case 'EXPORT':
       return translate('views.export.steps.export')
     case 'UPLOAD':

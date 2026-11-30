@@ -130,9 +130,9 @@ public class DefinitionSelectionForm extends HostForm {
     static final String SELECT_DEFS_STEP = com.example.configmgr.task.service.TaskSteps.SELECT_DEFS;
 
     /**
-     * 条件收集步骤（宿主推进的显式目标：不交给前端按页面位置推断）。
+     * 导出启动步骤（宿主推进的显式目标，不交给前端按页面位置推断）。
      */
-    static final String QUERY_COND_STEP = com.example.configmgr.task.service.TaskSteps.QUERY_COND;
+    static final String EXPORT_STEP = com.example.configmgr.task.service.TaskSteps.EXPORT;
 
     /**
      * 导出向导页（{@link ContextBuilder#SELECTION_PAGE_IDS} 的成员）。
@@ -575,16 +575,10 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     /**
-     * 配置选择成功后，由宿主经既有前端 {@code confirm_step} 通道推进到条件步骤。
+     * 配置选择成功后，由宿主经既有前端 {@code confirm_step} 通道推进到导出启动步骤。
      * 本批已有推进调用、选择失败或页面已离开选择步骤时不重复下发。
      *
-     * <p>判据是既有的通用推进范围：任何任务停在 {@code EXPORT/SELECT_DEFS}、配置已知、本批有成功的
-     * {@code select_definitions} 且本批还没推进过 ⇒ 宿主推进；不要求"任务由本 run 新建"，也不要求
-     * 本 run 有导航回执 —— 后续 run / 旧任务里用户手动改选后的正常推进同样适用。
-     *
-     * <p>目标步骤<b>显式</b>写 {@code step=QUERY_COND}（而不是留空交给前端按"页面当前位置 +1"）：
-     * 空参数时前端的目标来自 {@code stepIndex+1}，页面状态与任务权威步骤不一致就会二次推进
-     * （QUERY_COND→EXPORT，跳过条件收集）或直接以"缺少 step"失败。确定性目标也让回执可对账。
+     * <p>目标步骤显式写 {@code step=EXPORT}，不依赖页面位置推断；启动前由当前草案生成筛选确认卡。
      */
     public boolean parkAdvanceIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
                                     List<Message> history) {
@@ -606,8 +600,8 @@ public class DefinitionSelectionForm extends HostForm {
             return false;
         }
         PendingToolCall advance = withToolTimeout(frontendTool(toolCallId, AiToolNames.CONFIRM_STEP,
-                "{\"step\":\"" + QUERY_COND_STEP + "\"}"));
-        log.info("definitions selected; host sends confirm_step to advance to the condition step runId={} taskId={}", runId, context.getTaskId());
+                "{\"step\":\"" + EXPORT_STEP + "\"}"));
+        log.info("definitions selected; host sends confirm_step to advance to export launch runId={} taskId={}", runId, context.getTaskId());
         return shouldPark(runId, history, advance);
     }
 

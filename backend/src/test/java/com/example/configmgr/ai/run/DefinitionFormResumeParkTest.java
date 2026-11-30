@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
-import com.example.configmgr.ai.form.ConditionsForm;
 import com.example.configmgr.ai.form.DefinitionSelectionForm;
 import com.example.configmgr.ai.form.GenerativeFormGuard;
 import com.example.configmgr.ai.form.GenerativeFormRules;
@@ -41,7 +40,6 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -52,7 +50,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -78,8 +75,7 @@ import static org.mockito.Mockito.when;
  * <li>已完成的旧任务（普通浏览，本轮没有 {@code create_task}）⇒ 不弹；</li>
  * <li>表单回灌后的续跑：照常交棒（选择值进历史）；</li>
  * <li>选择成功后的连续节点（{@code select_definitions} 成功 → 宿主挂起确定性 {@code confirm_step}，
- * 且目标步骤显式写 {@code QUERY_COND}）⇒ 宿主代替模型推进、不驱动模型，也不再问第二次配置；
- * 到 {@code QUERY_COND} 之后交棒前会先问条件表单，它挂起时同样不驱动模型。</li>
+ * 且目标步骤显式写 {@code EXPORT}）⇒ 宿主代替模型推进、不驱动模型，也不再问第二次配置。</li>
  * </ol>
  */
 class DefinitionFormResumeParkTest {
@@ -132,8 +128,6 @@ class DefinitionFormResumeParkTest {
 	private final TaskService taskService = mock(TaskService.class);
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
-
-	private final ConditionsForm conditionsForm = mock(ConditionsForm.class);
 
 	private final AtomicReference<Task> taskState = new AtomicReference<>();
 
@@ -193,7 +187,6 @@ class DefinitionFormResumeParkTest {
 		this.service.setDefinitionSelectionForm(new DefinitionSelectionForm(this.store, this.registry, gate,
 				this.codec, this.properties, this.catalog));
 		// 条件表在真实链路上是同一次交棒前的最后一个宿主动作；桩只回答"该不该挂起"，候选用例不在本类。
-		ReflectionTestUtils.setField(this.service, "conditionsForm", this.conditionsForm);
 	}
 
 	@AfterEach
@@ -304,7 +297,7 @@ class DefinitionFormResumeParkTest {
 		seedCreatedTask(NEW_TASK_ID);
 		// 现场：上下文还停在旧任务 #7 上，且带着旧任务解析出来的槽位（这是"旧任务配置"最典型的残留形态）
 		Map<String, Object> extra = new LinkedHashMap<>();
-		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY"), List.of()).toMap());
+		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
 		seedSuspendedRun(List.of(navigateEntry(NEW_TASK_ID)), "帮我新建一个导出任务",
 				AiContext.of("export", "EXPORT", "SELECT_DEFS", OLD_TASK_ID, "ACTIVE", extra));
 
@@ -430,170 +423,23 @@ class DefinitionFormResumeParkTest {
 		assertThat(advance.getKind()).isEqualTo(PendingToolCall.KIND_FRONTEND);
 		assertThat(advance.getStatus()).isEqualTo(PendingToolCall.PENDING);
 		assertThat(parse(advance.getArguments()).path("step").asText())
-			.as("推进目标是确定性的 QUERY_COND（不交给前端按页面位置推断：否则页面领先时会二次推进）")
-			.isEqualTo("QUERY_COND");
+			.as("推进目标是确定性的 EXPORT")
+			.isEqualTo("EXPORT");
 		verify(this.emitter).suspended(eq(List.of(advance)), anyString(), anyString(), anyString());
 		verify(this.emitter).frontendToolRequest(eq(advance), any());
-		// 停在选择步骤的推进处时，条件表单根本没有被问到（顺序：推进 → 配置表 → 条件表）
-		verify(this.conditionsForm, never()).parkIfDueAtQueryCond(anyString(), any(AiContext.class), any(),
-				anyBoolean());
 
-		// ③ 用户点过确认卡（回灌成功）后到 QUERY_COND：不再弹配置表，照常交棒
+		// ③ 用户点过确认卡（回灌成功）后到 EXPORT：不再弹配置表，照常交棒
 		settle(CALL_ADVANCE);
-		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "QUERY_COND",
+		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "EXPORT",
 				Task.TaskStatus.ACTIVE, "CURRENCY"));
 		repark(List.of(entry(CALL_STEP, "confirm_step", "{}", PendingToolCall.KIND_FRONTEND,
 				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire())));
 		this.service.resume(RUN_ID);
 
 		assertThat(this.store.pendingsLenient(RUN_ID))
-			.as("条件步骤同样不得被当成配置缺口再问一次").noneMatch(pending -> CALL_FORM.equals(pending.getToolCallId()));
+			.as("启动步骤同样不得被当成配置缺口再问一次").noneMatch(pending -> CALL_FORM.equals(pending.getToolCallId()));
 		AiContext second = contextOfDriveResumed();
-		assertThat(second.getStep()).isEqualTo("QUERY_COND");
-	}
-
-	// ── ⑦ QUERY_COND 交棒前先问条件表：它挂起时同样不驱动模型 ─────────────────
-
-	@Test
-	void queryCondParksTheConditionsFormBeforeHandoffAndThenNeverDrivesTheModel() {
-		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "QUERY_COND",
-				Task.TaskStatus.ACTIVE, "CURRENCY"));
-		seedCreatedTask(NEW_TASK_ID);
-		seedSuspendedRun(List.of(entry(CALL_STEP, "confirm_step", "{}", PendingToolCall.KIND_FRONTEND,
-				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire())), "帮我新建一个导出任务",
-				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
-		when(this.conditionsForm.parkIfDueAtQueryCond(eq(RUN_ID), any(AiContext.class), any(), anyBoolean()))
-			.thenReturn(true);
-
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
-
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(result.body()).containsEntry("reason", "CONDITIONS_FORM_PARKED");
-		assertThat(result.body()).containsEntry("resumed", false);
-		// 调用点就是交棒前那一份上下文（步骤已按任务权威值同步到 QUERY_COND）
-		ArgumentCaptor<AiContext> handoff = ArgumentCaptor.forClass(AiContext.class);
-		ArgumentCaptor<Boolean> allowUnknownForm = ArgumentCaptor.forClass(Boolean.class);
-		verify(this.conditionsForm).parkIfDueAtQueryCond(eq(RUN_ID), handoff.capture(), any(),
-				allowUnknownForm.capture());
-		assertThat(handoff.getValue().getStep()).isEqualTo("QUERY_COND");
-		assertThat(handoff.getValue().getTaskId()).isEqualTo(NEW_TASK_ID);
-		assertThat(allowUnknownForm.getValue())
-			.as("confirm_step 成功进入 QUERY_COND 的首次交棒：未知条件先交模型结构化").isFalse();
-		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(),
-				any());
-	}
-
-	// ── ⑦′ 首次 confirm 交棒 false；下一拍（非 confirm）交棒 true ─────────────
-
-	@Test
-	void confirmHandoffDisallowsTheUnknownFormOnceAndTheNextHandoffAllowsIt() {
-		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "QUERY_COND",
-				Task.TaskStatus.ACTIVE, "CURRENCY"));
-		seedCreatedTask(NEW_TASK_ID);
-		seedSuspendedRun(List.of(entry(CALL_STEP, "confirm_step", "{}", PendingToolCall.KIND_FRONTEND,
-				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire())), "帮我新建一个导出任务",
-				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
-
-		this.service.resume(RUN_ID);
-
-		ArgumentCaptor<Boolean> allowUnknownForm = ArgumentCaptor.forClass(Boolean.class);
-		verify(this.conditionsForm).parkIfDueAtQueryCond(eq(RUN_ID), any(AiContext.class), any(),
-				allowUnknownForm.capture());
-		assertThat(allowUnknownForm.getValue())
-			.as("首次交棒（confirm_step 成功进入 QUERY_COND）⇒ 不替模型决定未知条件").isFalse();
-		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
-				eq(this.emitter));
-
-		// 下一拍：本批没有 confirm_step（条件草案结算回灌），仍未知时宿主才收集
-		repark(List.of(entry("call-set-condition", "set_conditions", "{\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}]}", PendingToolCall.KIND_FRONTEND,
-				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire())));
-		this.service.resume(RUN_ID);
-
-		ArgumentCaptor<Boolean> allHandoffs = ArgumentCaptor.forClass(Boolean.class);
-		verify(this.conditionsForm, org.mockito.Mockito.times(2)).parkIfDueAtQueryCond(eq(RUN_ID),
-				any(AiContext.class), any(), allHandoffs.capture());
-		assertThat(allHandoffs.getAllValues())
-			.as("首次 confirm 交棒 false ⇒ 后续非 confirm 交棒 true").containsExactly(false, true);
-	}
-
-	// ── ⑦″ 首次交棒注入一条合成指令：不冒充用户原话，也不落快照 ──────────────
-
-	/**
-	 * 首次 {@code confirm_step} 成功进入 {@code QUERY_COND}、条件仍未决定时，交棒历史末尾有<b>恰好一条</b>
-	 * 合成内部指令（查定义 / 设条件 / 推进，且明确禁止正文反问）；真实用户原话原样保留，
-	 * 快照里的历史也不被这条指令污染（下一轮/再次续跑读到的仍是用户那条）。
-	 */
-	@Test
-	void firstConditionHandoffAddsOneSyntheticInstructionWithoutPollutingTheUserHistory() {
-		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "QUERY_COND",
-				Task.TaskStatus.ACTIVE, "CURRENCY"));
-		seedCreatedTask(NEW_TASK_ID);
-		seedSuspendedRun(List.of(entry(CALL_STEP, "confirm_step", "{}", PendingToolCall.KIND_FRONTEND,
-				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire())), "帮我新建一个导出任务",
-				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
-		// 生产里标记由 ConditionsForm 在 allowUnknownForm=false 且确实未决定时写入；
-		// 本类把条件表换成桩，故只复刻这一次写入（写入本身由 ConditionsFormStructureHandoffTest 锁）。
-		when(this.conditionsForm.parkIfDueAtQueryCond(eq(RUN_ID), any(AiContext.class), any(), eq(false)))
-			.thenAnswer(invocation -> {
-				AiContext context = invocation.getArgument(1);
-				Map<String, Object> extra = new LinkedHashMap<>(context.getExtra());
-				extra.put(AiContext.EXTRA_CONDITION_STRUCTURE_HANDOFF, Boolean.TRUE);
-				context.setExtra(extra);
-				return false;
-			});
-
-		this.service.resume(RUN_ID);
-
-		List<Message> handed = historyOfDriveResumed();
-		assertThat(handed).filteredOn(DefinitionFormResumeParkTest::isConditionStructureInstruction)
-			.as("首次交棒恰好一条合成内部指令").hasSize(1);
-		Message last = handed.get(handed.size() - 1);
-		assertThat(last).as("合成指令是本跳最后一条（模型紧接着做结构化）").isInstanceOf(UserMessage.class);
-		assertThat(last.getText())
-			.startsWith(com.example.configmgr.ai.history.SyntheticMessages.EXPORT_CORRECTION_PREFIX)
-			.contains("get_config_def", "set_conditions", "confirm_step")
-			.contains("反问");
-		// 真实用户原话不被替换/重排
-		assertThat(handed).filteredOn(message -> "帮我新建一个导出任务".equals(message.getText())).hasSize(1);
-		// 快照（真实历史/审计面）不含合成指令：它只属于这一跳的交棒视图
-		assertThat(this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson()))
-			.filteredOn(DefinitionFormResumeParkTest::isConditionStructureInstruction).isEmpty();
-		// 仍在 QUERY_COND：下一跳继续受限（标记保留）
-		assertThat(contextOfDriveResumed().getExtra())
-			.containsEntry(AiContext.EXTRA_CONDITION_STRUCTURE_HANDOFF, Boolean.TRUE);
-	}
-
-	// ── ⑦‴ 离开 QUERY_COND：清除标记并恢复完整工具面 ────────────────────────
-
-	@Test
-	void leavingQueryCondClearsTheHandoffMarkerBeforeHandoff() {
-		// 挂起期用户在向导里推进了步骤：上下文还停在 QUERY_COND 且带着标记，任务权威步骤已是 EXPORT
-		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "EXPORT",
-				Task.TaskStatus.ACTIVE, "CURRENCY"));
-		Map<String, Object> extra = new LinkedHashMap<>();
-		extra.put(AiContext.EXTRA_CONDITION_STRUCTURE_HANDOFF, Boolean.TRUE);
-		seedSuspendedRun(List.of(), "导出吧",
-				AiContext.of("export", "EXPORT", "QUERY_COND", NEW_TASK_ID, "ACTIVE", extra));
-
-		this.service.resume(RUN_ID);
-
-		AiContext handoff = contextOfDriveResumed();
-		assertThat(handoff.getStep()).isEqualTo("EXPORT");
-		assertThat(handoff.getExtra())
-			.as("离开 QUERY_COND ⇒ 标记清除（披露面恢复为完整工具面）")
-			.doesNotContainKey(AiContext.EXTRA_CONDITION_STRUCTURE_HANDOFF);
-		assertThat(AiContext.fromMap(this.store.get(RUN_ID).getContext()).getExtra())
-			.as("快照上下文同样不带标记").doesNotContainKey(AiContext.EXTRA_CONDITION_STRUCTURE_HANDOFF);
-		assertThat(historyOfDriveResumed())
-			.as("非首次 confirm 交棒不注入合成指令")
-			.filteredOn(DefinitionFormResumeParkTest::isConditionStructureInstruction).isEmpty();
-	}
-
-	/** 与 {@code SyntheticMessages#isSynthetic} 同一判据：导出收尾/条件交棒共用的内部指令前缀。 */
-	private static boolean isConditionStructureInstruction(Message message) {
-		String text = message == null ? null : message.getText();
-		return text != null
-				&& text.startsWith(com.example.configmgr.ai.history.SyntheticMessages.EXPORT_CORRECTION_PREFIX);
+		assertThat(second.getStep()).isEqualTo("EXPORT");
 	}
 
 	@Test
@@ -804,15 +650,6 @@ class DefinitionFormResumeParkTest {
 		@ToolCategory(ToolMeta.Category.U)
 		@ToolChannel(ToolMeta.Channel.FRONTEND)
 		public String selectDefinitions(@ToolParam(description = "配置定义编码列表") String[] codes) {
-			return "前端哨兵桩（永不执行）";
-		}
-
-		@Tool(name = "set_conditions", description = "设置查询条件")
-		@ToolScope({ "task:EXPORT/QUERY_COND" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String setConditions(@ToolParam(description = "批量项") java.util.List<com.example.configmgr.ai.tools.AiTools.ConditionItem> items) {
 			return "前端哨兵桩（永不执行）";
 		}
 

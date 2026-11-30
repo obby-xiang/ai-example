@@ -46,7 +46,7 @@ import {
   type WorkspacePageId
 } from '@/types/tools'
 import type { AiChatContext } from '@/types/ai'
-import type { ImportMode, QueryCondition, TaskStatus, TaskType } from '@/types/task'
+import type {ImportMode, TaskStatus, TaskType} from '@/types/task'
 import type {
   PageHandler,
   PageHandlerName,
@@ -89,7 +89,7 @@ const PAGE_LABEL_KEYS: Record<WorkspacePageId, string> = {
 let publishWatcherDispose: (() => void) | null = null
 
 type WorkspacePageState = Pick<WorkspaceSnapshot,
-  'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'queryConditions' | 'importMode'>
+    'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'importMode'>
 
 function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
   store.taskType = init.taskType ?? null
@@ -97,7 +97,6 @@ function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
   store.taskId = init.taskId ?? null
   store.taskStatus = init.taskStatus ?? null
   store.selectedDefs = init.selectedDefs === undefined ? [] : [...init.selectedDefs]
-  store.queryConditions = init.queryConditions === undefined ? {} : { ...init.queryConditions }
   store.importMode = init.importMode ?? null
 }
 
@@ -107,7 +106,6 @@ function patchWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
   if (init.taskId !== undefined) store.taskId = init.taskId
   if (init.taskStatus !== undefined) store.taskStatus = init.taskStatus
   if (init.selectedDefs !== undefined) store.selectedDefs = [...init.selectedDefs]
-  if (init.queryConditions !== undefined) store.queryConditions = { ...init.queryConditions }
   if (init.importMode !== undefined) store.importMode = init.importMode
 }
 
@@ -134,8 +132,6 @@ export const useWorkspaceStore = defineStore('workspace', {
     taskStatus: null as TaskStatus | null,
     /** 已选配置项编码 */
     selectedDefs: [] as string[],
-    /** 各配置项的查询条件（AI 驱动设置与用户手设共用） */
-    queryConditions: {} as Record<string, QueryCondition | unknown>,
     /** 导入模式 */
     importMode: null as ImportMode | null,
     /** 数据版本号：工作区状态每次变更自增，供 AI 判断是否需要重拉 */
@@ -182,7 +178,7 @@ export const useWorkspaceStore = defineStore('workspace', {
      *
      * <p><b>声明即全集</b>（批次5A）：带页面身份（`pageId`/`page`）的调用，是把本页的页面级上下文
      * **整体声明**一遍 —— `taskType` / `step` / `taskId` / `taskStatus` / `selectedDefs` /
-     * `queryConditions` / `importMode` 里**没声明的一律回中性值**。理由：这些字段是「当前任务 /
+         * `importMode` 里**没声明的一律回中性值**。理由：这些字段是「当前任务 /
      * 当前页」的事实，跨页残留会让下一轮上下文报错页 ——
      * <ul>
      * <li>残留 `taskType + step` ⇒ 后端披露面按 `task:*` 给工具，模型以为用户还在向导里；</li>
@@ -219,7 +215,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     /**
      * 身份切换（租户/用户）时的**旧工作区上下文收口**（前端身份专项 F-5）。
      *
-     * <p>为什么清：`taskId` / `selectedDefs` / `queryConditions` / `importMode` / `recentActions`
+         * <p>为什么清：`taskId` / `selectedDefs` / `importMode` / `recentActions`
      * 会随下一轮请求注入模型上下文（`buildContext().extra.recentActions` 等）并出现在
      * `get_workspace_state` 快照里 —— 换了租户/用户还带着上一个身份的这些字段，等于把旧身份
      * 的任务选择、筛选条件与动作时间线交给新身份的模型。身份只作用于 AI 对话域，但这几个字段
@@ -248,7 +244,6 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.taskType = null
       this.step = null
       this.selectedDefs = []
-      this.queryConditions = {}
       this.importMode = null
       this.recentActions = []
       this.dataVersion += 1
@@ -306,44 +301,6 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
       const joined = this.selectedDefs.join('、')
       this.touch(`已选择配置项：${joined || '（空）'}`, source)
-    },
-
-    setQueryConditions(defCode: string, conditions: QueryCondition | unknown): void {
-      this.queryConditions = { ...this.queryConditions, [defCode]: conditions }
-      this.touch(`设置 ${defCode} 的查询条件`, 'UI')
-    },
-
-    /**
-     * 清空某配置项的查询条件（显式清空 = 回到"导出全部"）。
-     *
-     * 为什么不是 `setQueryConditions(defCode, null)`：留着 `{ [defCode]: null }` 会被
-     * `get_workspace_state` / 上下文当成"已设置过条件"的占位（模型据此以为有筛选）；
-     * 契约层与页面统一走本方法**删键**，工作区里"没有这个键"才等于"无条件"。
-     */
-    clearQueryConditions(defCode: string): void {
-      if (!Object.prototype.hasOwnProperty.call(this.queryConditions, defCode)) {
-        return
-      }
-      const next = { ...this.queryConditions }
-      delete next[defCode]
-      this.queryConditions = next
-      this.touch(`清空 ${defCode} 的查询条件`, 'UI')
-    },
-
-    /** 整批替换 AI 条件草案；动作时间线由调用入口统一记一次，避免逐项产生卡片。 */
-    applyQueryConditionDrafts(items: readonly { defCode: string; condition: unknown | null }[]): void {
-      if (items.length === 0) {
-        return
-      }
-      const next = { ...this.queryConditions }
-      for (const item of items) {
-        if (item.condition === null) {
-          delete next[item.defCode]
-        } else {
-          next[item.defCode] = item.condition
-        }
-      }
-      this.queryConditions = next
     },
 
     setImportMode(mode: ImportMode | null): void {
@@ -438,7 +395,6 @@ export const useWorkspaceStore = defineStore('workspace', {
         taskId: this.taskId,
         taskStatus: this.taskStatus,
         selectedDefs: [...this.selectedDefs],
-        queryConditions: JSON.parse(JSON.stringify(this.queryConditions)) as Record<string, unknown>,
         importMode: this.importMode,
         dataVersion: this.dataVersion
       }
@@ -544,14 +500,14 @@ export function recordWorkspaceIntent(summary: string): void {
  * 草案写类事件：改的是任务里的选中集 / 条件 / 步骤。
  *
  * <p><b>只认页面能力 handler</b>：这三个动作的落库判据长在页面上（编码是否存在于当前定义列表、
- * 条件载荷是否合法、推进步骤前必须先把勾选集/条件 `persistStepData` 落库）。契约层自己发写请求
+ * 推进步骤前必须先把配置选择 `persistStepData` 落库）。契约层自己发写请求
  * 等于绕过页面状态直接改任务 —— 页面挂载后按任务详情回灌，界面与 AI 看到的是两份互相覆盖的事实；
  * `goto_step` 尤其危险：跳过 `persistStepData` 就"推进成功"，用户看到的是"已到下一步、什么都没有"。
  *
  * <p>因此页面未注册能力时一律**确定性失败**（「页面未就绪」，零业务 API、零工作区写），
  * 已注册则原样交给页面（与用户手点同路径）。
  */
-type DraftWriteEvent = 'select_defs' | 'set_conditions' | 'goto_step'
+type DraftWriteEvent = 'select_defs' | 'goto_step'
 
 /** 草案写动作所属向导。 */
 type DraftWizard = 'export' | 'import'
@@ -559,15 +515,12 @@ type DraftWizard = 'export' | 'import'
 /** 草案写动作 → 页面能力名（`registerPageHandler` 的名字即 handler 名）。 */
 const DRAFT_WRITE_HANDLERS: Record<DraftWriteEvent, Record<DraftWizard, string | null>> = {
   select_defs: { export: 'export.selectDefs', import: 'import.selectDefs' },
-  // 导入向导没有「编辑查询条件」这一能力（与后端 `set_conditions` 的 allowPages 一致）
-  set_conditions: { export: 'export.setConditions', import: null },
   goto_step: { export: 'export.nextStep', import: 'import.nextStep' }
 }
 
 /** 回执文案：动作名 / 未落地时如实陈述 / 交给页面且没拿到具体文案时的通用成功语。 */
 const DRAFT_WRITE_LABELS: Record<DraftWriteEvent, { action: string; undone: string; done: string }> = {
   select_defs: { action: '选择配置项', undone: '未变更所选配置项', done: '已变更所选配置项' },
-  set_conditions: { action: '设置查询条件', undone: '未设置查询条件', done: '已设置查询条件' },
   goto_step: { action: '推进步骤', undone: '未跳转步骤', done: '已跳转步骤' }
 }
 
@@ -725,7 +678,6 @@ function taskIdentityOfUiEvent(event: UiEvent, currentTaskId: number | null): nu
       return event.taskId
     case 'goto_step':
     case 'select_defs':
-    case 'set_conditions':
     case 'set_import_mode':
     case 'cancel_job':
       return currentTaskId
@@ -740,7 +692,7 @@ function taskIdentityOfUiEvent(event: UiEvent, currentTaskId: number | null): nu
  * 每个分支都落到**与用户手点相同**的 API/action 上，因此 AI 驱动与手工操作
  * 的后端副作用完全一致（不新建"AI 专用后门"）。
  *
- * <p>草案写类事件（`select_defs` / `set_conditions` / `goto_step`）**只认页面能力 handler**：
+ * <p>草案写类事件（`select_defs` / `goto_step`）**只认页面能力 handler**：
  * 页面未注册能力时返回「页面未就绪」的确定性失败，零业务 API、零工作区写 ——
  * 契约层不替页面落库（否则会绕过页面的编码/载荷判据与 `persistStepData`，
  * 见 {@link DRAFT_WRITE_HANDLERS}）。导航类（`open_page` / `restore_task` / `export_started` …）
@@ -850,33 +802,6 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
           handler,
           { defCodes: event.defCodes, mode: 'REPLACE' },
           'select_defs',
-          lifetime
-        )
-      }
-      case 'set_conditions': {
-        const taskId = workspace.taskId
-        if (taskId === null) {
-          return fail('当前没有进行中的任务，无法设置查询条件')
-        }
-        // 收口修 F6（红队 minor-4）：只读态守卫，与页面 handler 同口径
-        if (await isCurrentTaskReadOnly(workspace)) {
-          return fail('任务已结束，仅供查看，未设置查询条件')
-        }
-        if (isAbandoned()) {
-          return fail('前端工具预算已到点：本次未设置查询条件')
-        }
-        // 载荷校验与"显式 {} = 清空"的语义都在页面 handler（`export.setConditions`，与用户手点
-        // 同一判据链 `validateConditionPayload`）；契约层不再自己 PUT —— 页面未挂载时零写、
-        // 确定性失败（见 {@link DRAFT_WRITE_HANDLERS}）。
-        const wizard = draftWizardOf(workspace)
-        const handler = draftPageHandlerOf('set_conditions', wizard)
-        if (!handler) {
-          return draftNotReady('set_conditions', wizard)
-        }
-        return await runDraftHandler(
-          handler,
-          { items: event.items },
-          'set_conditions',
           lifetime
         )
       }

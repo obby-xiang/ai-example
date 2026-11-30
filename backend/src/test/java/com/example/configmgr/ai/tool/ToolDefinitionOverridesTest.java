@@ -263,7 +263,7 @@ class ToolDefinitionOverridesTest {
         List<String> declared = List.of("list_config_defs", "get_config_def", "list_tasks", "get_workspace_state",
                 "check_job_status", "create_task", "start_export", "start_precheck", "start_import",
                 "start_publish", "open_export_file_editor", "download_export_files", "navigate_to",
-                "select_definitions", "set_conditions", "confirm_step", "generative_form", "read_sheet_summary",
+                "select_definitions", "confirm_step", "generative_form", "read_sheet_summary",
                 "aggregate_sheet", "inspect_columns", "review_cells", "find_rows", "normalize_column", "replace_values",
                 "update_rows", "undo_last_sheet_edit");
         for (String tool : declared) {
@@ -284,43 +284,12 @@ class ToolDefinitionOverridesTest {
         assertNotNull(override);
         assertTrue(override.hasDescription(), "confirm_step 必须保留描述覆盖（否则回落注解）");
         assertTrue(override.description().contains("默认不传 step，只前进一步"), override.description());
-        assertTrue(override.description().contains("step 仅在用户点名目标步骤或"), override.description());
+        assertTrue(override.description().contains("合法目标步骤仍须完成必经步骤"), override.description());
         assertTrue(!override.description().contains("推进只对下一轮生效"),
                 "旧口径（推进只对下一轮生效）必须删除：" + override.description());
         assertTrue(override.description().contains("下一批按最新披露"), override.description());
         assertTrue(override.description().contains("失败即停"), override.description());
-        assertEquals("2026-10-27.23", shipped.version(), "改描述必须发新 version");
-    }
-
-    /**
-     * 2026-10-28 步骤披露收口：{@code set_conditions} 的模型侧描述必须点明它只能在
-     * {@code QUERY_COND} 步骤调用，并且当前在 SELECT_DEFS 时要先 {@code confirm_step}
-     * （不传 step）推进 —— 旧描述只写"前置：EXPORT 任务且当前在 QUERY_COND 步骤"，
-     * 模型在 SELECT_DEFS 被前端拒绝后无从知道下一步该做什么。
-     *
-     * <p>同时锁住 {@code confirm_step} 的步骤枚举：导出 SELECT_DEFS/QUERY_COND/EXPORT；
-     * 导入 UPLOAD/PRECHECK/IMPORT/PUBLISH（**导入没有 SELECT_DEFS 步**）。
-     */
-    @Test
-    void shippedSetConditionOverridePinsQueryCondStepAndConfirmStepGuidance() {
-        YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-        ToolDefinitionOverride setCondition = shipped.load().find("set_conditions");
-        assertNotNull(setCondition);
-        assertTrue(setCondition.hasDescription(), "set_conditions 必须保留描述覆盖（否则回落注解）");
-        String description = setCondition.description();
-        assertTrue(description.contains("QUERY_COND"), description);
-        assertTrue(description.contains("先 confirm_step"), description);
-        assertTrue(description.contains("推进到 QUERY_COND"), description);
-        assertTrue(description.contains("下一批"), description);
-        assertTrue(description.contains("SELECT_DEFS"), description);
-
-        ToolDefinitionOverride confirmStep = shipped.load().find("confirm_step");
-        assertNotNull(confirmStep);
-        String stepEnumeration = confirmStep.description();
-        assertTrue(stepEnumeration.contains("SELECT_DEFS/QUERY_COND/EXPORT"), stepEnumeration);
-        assertTrue(stepEnumeration.contains("UPLOAD/PRECHECK/IMPORT/PUBLISH"), stepEnumeration);
-        assertTrue(!stepEnumeration.contains("导入向导 SELECT_DEFS"),
-                "导入向导没有 SELECT_DEFS 步，旧枚举必须删除：" + stepEnumeration);
+        assertEquals("2026-11-30.1", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -356,10 +325,10 @@ class ToolDefinitionOverridesTest {
 
         ToolDefinitionOverride confirmStep = shipped.load().find("confirm_step");
         assertNotNull(confirmStep);
-        assertTrue(confirmStep.description().contains("未设筛选"), confirmStep.description());
-        assertTrue(confirmStep.description().contains("全量"), confirmStep.description());
+        assertTrue(confirmStep.description().contains("筛选启动确认卡"), confirmStep.description());
+        assertTrue(confirmStep.description().contains("冻结输入"), confirmStep.description());
 
-        assertEquals("2026-10-27.23", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-11-30.1", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -370,26 +339,20 @@ class ToolDefinitionOverridesTest {
      * <p>锁两面（YAML 覆盖 + {@code @Tool} 注解回落，YAML 缺描述时模型看到的就是注解那份）。
      */
     @Test
-    void shippedCreateTaskDescriptionBansPreCreationQuestionsAndOldTaskInheritance() {
+    void shippedCreateTaskDescriptionPinsExplicitFilterSemantics() {
         String yaml = createTaskDescriptionFromYaml();
         String annotation = createTaskDescriptionFromAnnotation();
 
         for (String description : List.of(yaml, annotation)) {
-            assertTrue(description.contains("已完成任务页面"), "建任务不限任务中心：" + description);
-            assertTrue(description.contains("不要先追问配置项、筛选条件或数据文件"), description);
-            assertTrue(description.contains("list_config_defs 代替创建"), description);
             assertTrue(description.contains("需要任务类型"), description);
-            assertTrue(description.contains("旧任务状态不自动带入"),
-                    "旧任务参数不自动带入新任务的结论必须写明：" + description);
-            // 2026-10-27.16（条件收集单通道）引入，本条断言随当前 pin 同步：导出创建必须显式给 conditions，未决定传 {}
-            assertTrue(description.contains("必须显式传 conditions"), description);
-            assertTrue(description.contains("未决定传 {}"), description);
-            // 2026-10-27.23：create_task 的 {} 仍只表示条件未决定，不得与 set_conditions 的"明确不设"混用
-            assertTrue(description.contains("只表示条件未决定"), description);
-            assertTrue(description.contains("navigate_to"), description);
+            assertTrue(description.contains("省略 conditions 或传 {} 均为明确全量"), description);
+            assertTrue(description.contains("原始未决条件必须保留不得清空"), description);
+            assertTrue(description.contains("禁止 fields=[]"), description);
+            assertTrue(description.contains("固定导出筛选 schema"), description);
+            assertTrue(description.contains("创建不等于执行"), description);
         }
 
-        assertEquals("2026-10-27.23", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
+        assertEquals("2026-11-30.1", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
     }
 
     private static String createTaskDescriptionFromYaml() {

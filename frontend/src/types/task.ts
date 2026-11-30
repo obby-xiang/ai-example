@@ -39,11 +39,11 @@ export type ImportMode = 'MERGE' | 'REPLACE'
 
 /**
  * 任务步骤 key（与后端 @ToolScope 的 task:<type>/<step> 标签一致）。
- * EXPORT: SELECT_DEFS → QUERY_COND → EXPORT（完成态 DONE）
+ * EXPORT: SELECT_DEFS → EXPORT（完成态 DONE）
  * IMPORT: UPLOAD → PRECHECK → IMPORT → PUBLISH（完成态 DONE）
  */
 export const TaskSteps = {
-  EXPORT: ['SELECT_DEFS', 'QUERY_COND', 'EXPORT'],
+    EXPORT: ['SELECT_DEFS', 'EXPORT'],
   IMPORT: ['UPLOAD', 'PRECHECK', 'IMPORT', 'PUBLISH'],
   DONE: 'DONE'
 } as const
@@ -53,7 +53,7 @@ export type ImportStep = (typeof TaskSteps.IMPORT)[number]
 /** 后端 currentStep 为自由字符串，故联合类型保留 string 分支 */
 export type TaskStep = ExportStep | ImportStep | 'DONE' | (string & {})
 
-/** 查询条件（后端 QueryCondition 的 JSON 形态，存于 TaskItem.conditionJson）。 */
+/** 数据浏览查询条件的 JSON 形态。 */
 export interface QueryCondition {
   /** 条件组：组间 AND，组内按 logic 组合 */
   groups?: ConditionGroup[]
@@ -79,8 +79,6 @@ export interface TaskItem {
   taskId: number
   defCode: string
   sortOrder: number
-  /** 查询条件的 JSON 字符串（后端为 String/CLOB） */
-  conditionJson?: string | null
   status: TaskItemStatus | string
 }
 

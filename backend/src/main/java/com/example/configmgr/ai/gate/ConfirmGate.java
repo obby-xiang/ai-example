@@ -22,6 +22,7 @@ import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.ai.tool.SheetAudit;
@@ -1969,10 +1970,22 @@ public class ConfirmGate {
             pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
             return null;
         } catch (RuntimeException ex) {
-            log.warn("export filter confirmation rejected; pending decision unchanged runId={} toolCallId={}", runId,
-                    pending.getToolCallId(), ex);
-            return new Submission(Outcome.REJECTED, pending, false, FrontendToolGuard.Verdict.reject(
-                    "EXPORT_DRAFT_REJECTED", "导出筛选内容需要重新核对，请刷新后重试。", List.of()));
+            RunSnapshot snapshot = null;
+            try {
+                snapshot = this.store.get(runId);
+            } catch (RuntimeException snapshotFailure) {
+                ex.addSuppressed(snapshotFailure);
+            }
+            AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
+            RunContextRefresher.ExportFilterDraftWriteException failure =
+                    RunContextRefresher.exportFilterDraftWriteFailure(context, ex);
+            if (snapshot != null) {
+                snapshot.setContext(failure.context().toMap());
+                this.store.save(snapshot);
+            }
+            log.warn("export filter draft write failed; blocked context saved runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), failure);
+            throw failure;
         }
     }
 

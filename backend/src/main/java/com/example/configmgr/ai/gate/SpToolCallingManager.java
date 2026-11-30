@@ -18,7 +18,6 @@ import com.example.configmgr.ai.context.TurnBudgetPlan;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
-import com.example.configmgr.ai.form.ConditionsForm;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.form.GenerativeFormRules;
@@ -435,22 +434,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     @Autowired(required = false)
     public void setContextRefresher(RunContextRefresher refresher) {
         this.contextRefresher = refresher;
-    }
-
-    /**
-     * confirm_step 的后置条件兜底（数据正确性）：缺失 = 不兜底（轻装配面 / 既有单测行为不变）。
-     *
-     * <p>只在单条 {@code confirm_step} 批次、且任务真实状态满足"QUERY_COND + 无条件 + 本轮未收集"
-     * 时挂起可选条件表单；条件已知 / 已到 EXPORT / 已收集过一律不拦。
-     */
-    private com.example.configmgr.ai.form.ConditionsForm conditionsForm;
-
-    /**
-     * 可选注入（缺失 = 不做 confirm_step 条件兜底）。
-     */
-    @Autowired(required = false)
-    public void setConditionsForm(com.example.configmgr.ai.form.ConditionsForm form) {
-        this.conditionsForm = form;
     }
 
     /**
@@ -991,10 +974,6 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (resolution != null) {
                 resolutions.put(pending.getToolCallId(), resolution);
             }
-            if (isCreateTaskReferenceBlocked(pending)) {
-                continue;
-            }
-            com.example.configmgr.ai.form.ConditionsForm.bindDraft(pending, runId, context);
         }
         return resolutions;
     }
@@ -1127,8 +1106,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (!isCreateEntryCorrection(state.prompt)) {
             parkTaskTypeIfDue(state, pending, batchSize);
         }
-        if (isConditionRejected(state, pending, batchSize) || isPreflightBlocked(state, pending)
-                || isCreateTaskBlocked(state, pending) || isFrontendSkipped(state, pending)) {
+        if (isPreflightBlocked(state, pending) || isCreateTaskBlocked(state, pending)
+                || isFrontendSkipped(state, pending)) {
             return;
         }
         state.suspended.add(pending);
@@ -1174,30 +1153,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private boolean isConditionRejected(ToolBatchState state, PendingToolCall pending, int batchSize) {
-        if (state.budgetArmed || state.stepsUsed >= state.maxToolSteps || this.conditionsForm == null
-                || !AiToolNames.CONFIRM_STEP.equals(pending.getName())
-                || !this.toolRegistry.isContextMatched(pending.getName(), state.context)) {
-            return false;
-        }
-        checkCancelled(state.runId);
-        String assistantBody = StringUtils.defaultString(state.assistant.getText());
-        ConditionsForm.ConfirmStepDecision decision = this.conditionsForm.inspectConfirmStep(state.runId,
-                state.context, pending, state.prompt.getInstructions(), assistantBody, state.assistant.getMetadata(),
-                batchSize == 1);
-        if (decision.parked()) {
-            commitTurnText(state.prompt);
-            recordParkedHostFormTranscript(state.runId, state.prompt, state.assistant);
-            throw new RunParkedException(state.runId, pending.getToolCallId(), PendingToolCall.KIND_FRONTEND);
-        }
-        if (!decision.rejected()) {
-            return false;
-        }
-        settleFrontendRejected(state.runId, pending, decision.code(), decision.message(), decision.reasons());
-        state.frontendRejected.add(pending.getToolCallId());
-        return true;
-    }
-
     private boolean isPreflightBlocked(ToolBatchState state, PendingToolCall pending) {
         if (isCreateTaskReferenceBlocked(pending)) {
             state.preflightBlocked.add(pending.getToolCallId());
@@ -1211,11 +1166,21 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.beacon.markPassiveActivity(state.runId);
         ToolPreflightService.PreflightReport report;
         try {
+            if (AiToolNames.START_EXPORT.equals(pending.getName())
+                    && RunContextRefresher.hasExportFilterDraftWriteFailure(state.context)) {
+                throw new IllegalStateException("Export filter draft write failed; launch remains blocked");
+            }
             if (AiToolNames.START_EXPORT.equals(pending.getName())) {
                 pending.setArguments(this.preflight.prepareExport(state.snapshot.getSessionId(), state.runId,
-                        pending.getArguments()));
+                        pending.getArguments(), state.context));
             }
             report = this.preflight.inspect(pending.getName(), pending.getArguments(), state.context);
+        } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
+            state.snapshot.setContext(ex.context().toMap());
+            this.store.save(state.snapshot);
+            blockPreflightUnavailable(state.runId, pending, ex);
+            state.preflightBlocked.add(pending.getToolCallId());
+            return true;
         } catch (RuntimeException ex) {
             blockPreflightUnavailable(state.runId, pending, ex);
             state.preflightBlocked.add(pending.getToolCallId());
@@ -1259,25 +1224,6 @@ public class SpToolCallingManager implements ToolCallingManager {
             settleFrontendRejected(state.runId, pending, verdict);
             state.frontendRejected.add(pending.getToolCallId());
             return true;
-        }
-        if (this.conditionsForm == null || !AiToolNames.SET_CONDITIONS.equals(pending.getName())) {
-            return false;
-        }
-        String replay = this.conditionsForm.settledSetConditionReplay(state.runId, state.context,
-                pending.getArguments());
-        if (replay != null) {
-            settleIdempotentReplay(state.runId, pending, replay);
-            state.idempotentReplay.put(pending.getToolCallId(), replay);
-            return true;
-        }
-        String signature = ConditionsForm.setConditionSignature(pending.getArguments());
-        if (signature != null) {
-            String firstCallId = state.batchSetConditionSeen.get(signature);
-            if (firstCallId != null) {
-                state.batchDuplicateOf.put(pending.getToolCallId(), firstCallId);
-                return true;
-            }
-            state.batchSetConditionSeen.put(signature, pending.getToolCallId());
         }
         return false;
     }
@@ -1415,14 +1361,6 @@ public class SpToolCallingManager implements ToolCallingManager {
             addFrontendRejectedResponse(state, pending);
             return;
         }
-        if (state.idempotentReplay.containsKey(pending.getToolCallId())) {
-            addIdempotentResponse(state, pending);
-            return;
-        }
-        if (state.batchDuplicateOf.containsKey(pending.getToolCallId())) {
-            addDuplicateResponse(state, pending);
-            return;
-        }
         if (state.preflightBlocked.contains(pending.getToolCallId())) {
             addPreflightBlockedResponse(state, pending);
             return;
@@ -1464,40 +1402,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, text, state.modelBudget)));
         traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());
-    }
-
-    private void addIdempotentResponse(ToolBatchState state, PendingToolCall pending) {
-        String text = state.idempotentReplay.get(pending.getToolCallId());
-        emitToolStartOnce(state.runId, state.toolStarted, pending);
-        state.out.frontendToolResult(pending, true, text);
-        ToolCallEndTrace.emitOnce(this.settlementObservations, state.runId, state.snapshot.getSessionId(), pending,
-                pending.getToolCallId(), pending.getName(), pending.getKind(), 0L, 0L, text, this.sheetAudit);
-        state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                modelData(pending, text, state.modelBudget)));
-    }
-
-    private void addDuplicateResponse(ToolBatchState state, PendingToolCall pending) {
-        PendingToolCall first = this.store.pendingLenient(state.runId,
-                state.batchDuplicateOf.get(pending.getToolCallId()));
-        emitToolStartOnce(state.runId, state.toolStarted, pending);
-        if (first != null && first.effectiveOutcome() == ToolOutcome.OK) {
-            String text = StringUtils.defaultString(first.getResultText());
-            settleIdempotentReplay(state.runId, pending, text);
-            state.out.frontendToolResult(pending, true, text);
-            ToolCallEndTrace.emitOnce(this.settlementObservations, state.runId, state.snapshot.getSessionId(), pending,
-                    pending.getToolCallId(), pending.getName(), pending.getKind(), 0L, 0L, text, this.sheetAudit);
-            state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                    modelData(pending, text, state.modelBudget)));
-            return;
-        }
-        String code = first == null ? ToolOutcome.CODE_TOOL_EXECUTION_FAILED : first.effectiveCode();
-        settleFrontendRejected(state.runId, pending, code, "同批重复的 set_conditions 未重复执行（首次未成功）",
-                List.of("同一批里出现了两条完全相同的 set_conditions：只执行第一条，本条未下发前端",
-                        "首次调用的结局：" + (first == null ? "未结算" : first.effectiveOutcome().wire())));
-        String text = frameText(pending.getResultText());
-        state.out.frontendToolResult(pending, false, text);
-        state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                modelData(pending, text, state.modelBudget)));
     }
 
     private void addPreflightBlockedResponse(ToolBatchState state, PendingToolCall pending) {
@@ -1677,9 +1581,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         private final Set<String> preflightBlocked = new HashSet<>();
         private final Set<String> createTaskBlocked = new HashSet<>();
         private final Set<String> frontendRejected = new HashSet<>();
-        private final Map<String, String> idempotentReplay = new HashMap<>();
-        private final Map<String, String> batchSetConditionSeen = new HashMap<>();
-        private final Map<String, String> batchDuplicateOf = new HashMap<>();
         private boolean createTaskSeenInBatch;
         private boolean createTaskChecked;
         private CreateTaskInRun createTaskPrior = CreateTaskInRun.NONE;
@@ -3028,26 +2929,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     private String settleFrontendRejected(String runId, PendingToolCall pending, FrontendToolGuard.Verdict verdict) {
         return settleFrontendRejected(runId, pending, verdict.code(), verdict.message(), verdict.reasons(),
                 verdict.issues());
-    }
-
-    /**
-     * F11：完全相同入参的 {@code set_conditions} 幂等重放的结算 —— 条目落成 {@code FRONTEND_RESULT/OK}
-     * （模型看到与首次一致的成功回执），但<b>本次没有下发前端、没有重复写</b>：
-     * {@code executed=false}（副作用属于首次调用），也不发会触发前端动作的请求帧。
-     */
-    private String settleIdempotentReplay(String runId, PendingToolCall pending, String resultText) {
-        pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-        pending.setOutcome(ToolOutcome.OK.wire());
-        pending.setCode(null);
-        pending.setReason(null);
-        pending.setExecuted(false);
-        pending.setExecutedBy(null);
-        pending.setResolvedAtMs(System.currentTimeMillis());
-        pending.setResultText(resultText);
-        this.store.putPending(runId, pending);
-        if (log.isDebugEnabled())
-            log.debug("set_conditions called again with identical arguments; idempotent replay (not re-sent to frontend) runId={} toolCallId={}", runId, pending.getToolCallId());
-        return resultText;
     }
 
     /**
@@ -4608,8 +4489,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             log.warn("cannot refresh run context after tool batch: RunContextRefresher not injected (next hop uses stale context; step tools may not be disclosed) runId={} tool={}", runId, settled.getName());
             return;
         }
+        RunSnapshot fresh = null;
         try {
-            RunSnapshot fresh = this.store.get(runId);
+            fresh = this.store.get(runId);
             if (fresh == null) {
                 return;
             }
@@ -4626,6 +4508,13 @@ public class SpToolCallingManager implements ToolCallingManager {
             this.store.save(fresh);
             if (log.isDebugEnabled())
                 log.debug("run context refreshed after tool batch runId={} tool={} page={} taskId={} taskType={} step={} status={}", runId, settled.getName(), after.getPage(), after.getTaskId(), after.getTaskType(), after.getStep(), after.getTaskStatus());
+        } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
+            if (fresh != null) {
+                fresh.setContext(ex.context().toMap());
+                this.store.save(fresh);
+            }
+            log.warn("export filter draft write failed; blocked context saved runId={} tool={}", runId,
+                    settled.getName(), ex);
         } catch (RuntimeException ex) {
             log.warn("failed to refresh run context after tool batch; keeping the old context (tool turn not blocked) runId={} tool={}", runId,
                     settled.getName(), ex);

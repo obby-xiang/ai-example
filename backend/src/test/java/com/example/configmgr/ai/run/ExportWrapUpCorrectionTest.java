@@ -81,7 +81,7 @@ class ExportWrapUpCorrectionTest {
 	void undisclosedOrNotAtExportStepDoesNotCorrect() {
 		assertThat(ResilientChatService.needsExportWrapUpCorrection(EXPORT_STEP, false, List.of(), "创建并导出", false, false))
 			.as("start_export 未披露 ⇒ 不纠正").isFalse();
-		AiContext queryCond = AiContext.of("export", "EXPORT", "QUERY_COND", 42L, "ACTIVE", Map.of());
+		AiContext queryCond = AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE", Map.of());
 		assertThat(ResilientChatService.needsExportWrapUpCorrection(queryCond, true, List.of(), "创建并导出", false, false))
 			.as("还没到 EXPORT ⇒ 不纠正").isFalse();
 	}
@@ -89,14 +89,16 @@ class ExportWrapUpCorrectionTest {
 	/** 纠正历史必须含本轮全部工具消息（否则纠正请求会重复副作用/丢工具结果）。 */
 	@Test
 	void correctionHistoryKeepsToolMessagesAndTheFirstAnswer() {
+		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
 		InMemoryRunStore store = new InMemoryRunStore();
 		ObjectMapper mapper = new ObjectMapper();
 		MessageJsonCodec codec = new MessageJsonCodec(mapper);
 		RunSnapshot snapshot = store.seedRun("run-correction-history", "s-correction-history");
 		AssistantMessage toolCall = AssistantMessage.builder().content("").toolCalls(List.of(
-				new AssistantMessage.ToolCall("call-1", "function", "set_conditions", "{\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}]}"))).build();
+				new AssistantMessage.ToolCall("call-1", "function", "start_export", "{\"taskId\":42}"))).build();
 		ToolResponseMessage toolResult = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "set_conditions", "{\"ok\":true}")))
+			.responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "start_export", "{\"ok\":true}")))
 			.build();
 		snapshot.setMessageJson(codec.serializeAll(List.of(new SystemMessage("SYS"), new UserMessage("导出"),
 				toolCall, toolResult)));
@@ -114,6 +116,7 @@ class ExportWrapUpCorrectionTest {
 		assertThat(history).anyMatch(message -> message instanceof ToolResponseMessage);
 		assertThat(history).anyMatch(message -> message instanceof AssistantMessage assistant
 				&& "第一段".equals(assistant.getText()));
+		}
 	}
 
 	/** I-2：EXPORT 页面的状态/条数问答不是导出意图，不得触发收尾纠正。 */
@@ -129,7 +132,7 @@ class ExportWrapUpCorrectionTest {
 	void exportProgressionInThisRunTriggersCorrectionEvenWithoutExportWords() {
 		assertThat(ResilientChatService.needsExportWrapUpCorrection(EXPORT_STEP, true, List.of(),
 				"继续这个任务", false, true))
-			.as("本 run 已有 create_task/select_definitions/confirm_step/set_conditions 证据").isTrue();
+			.as("本 run 已有 create_task/select_definitions/confirm_step/start_export 证据").isTrue();
 	}
 
 	/** 本 run 成功的 create_task(type=EXPORT) 即新建导出事实（不读 ai:ledger）。 */
@@ -177,7 +180,7 @@ class ExportWrapUpCorrectionTest {
 					ResilientChatService.exportWrapUpCorrection(42L),
 					com.example.configmgr.ai.history.SyntheticMessages.Kind.CORRECTION, "export-wrap-up");
 		ToolResponseMessage tool = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "set_conditions", "{}")))
+			.responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "start_export", "{}")))
 			.build();
 
 		List<Message> filtered = com.example.configmgr.ai.history.SyntheticMessages
@@ -224,11 +227,13 @@ class ExportWrapUpCorrectionTest {
 	/** 同轮推进到 EXPORT 后按<b>最新快照上下文</b>触发，而不是驱动起点的冻结上下文。 */
 	@Test
 	void correctionDueUsesTheLatestRunContext() {
+		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
 		InMemoryRunStore store = new InMemoryRunStore();
 		ObjectMapper mapper = new ObjectMapper();
 		MessageJsonCodec codec = new MessageJsonCodec(mapper);
 		RunSnapshot snapshot = store.seedRun("run-correction-latest", "s-correction-latest");
-		snapshot.setContext(AiContext.of("export", "EXPORT", "QUERY_COND", 42L, "ACTIVE", Map.of()).toMap());
+		snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE", Map.of()).toMap());
 		store.save(snapshot);
 		// 意图的结构化证据：本 run 已 resolved 的 create_task(type=EXPORT)（原话不参与判定）。
 		PendingToolCall createTask = new PendingToolCall();
@@ -236,7 +241,9 @@ class ExportWrapUpCorrectionTest {
 		createTask.setName("create_task");
 		createTask.setArguments("{\"type\":\"EXPORT\"}");
 		createTask.setStatus(PendingToolCall.EXECUTED);
+		createTask.setCreatedTaskId(42L);
 		createTask.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.OK.wire());
+		createTask.setResolvedAtMs(System.currentTimeMillis());
 		store.putPending("run-correction-latest", createTask);
 		ToolRegistry toolRegistry = mock(ToolRegistry.class);
 		ToolCallback startExport = mock(ToolCallback.class);
@@ -255,11 +262,12 @@ class ExportWrapUpCorrectionTest {
 				mock(ToolActivityBeacon.class), null);
 
 		assertThat(service.exportWrapUpCorrectionDue("run-correction-latest", EXPORT_STEP, "创建并导出"))
-			.as("快照仍是 QUERY_COND ⇒ 不触发（不拿冻结上下文冒充最新）").isFalse();
+			.as("快照仍是 SELECT_DEFS ⇒ 不触发（不拿冻结上下文冒充最新）").isFalse();
 
 		snapshot.setContext(EXPORT_STEP.toMap());
 		store.save(snapshot);
 		assertThat(service.exportWrapUpCorrectionDue("run-correction-latest", EXPORT_STEP, "创建并导出"))
 			.as("工具批刷新到 EXPORT 后按最新上下文触发").isTrue();
+		}
 	}
 }

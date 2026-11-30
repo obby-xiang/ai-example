@@ -7,14 +7,12 @@
  */
 
 import type { AiChatContext } from './ai'
-import type { ImportMode, QueryCondition, TaskStatus, TaskStep, TaskType } from './task'
+import type { ImportMode, TaskStatus, TaskStep, TaskType } from './task'
 import type { WorkspacePageId, UiEvent } from './tools'
 
 /** 工作区内可注册的页面能力名（AI 经页面向导执行动作时按名取 handler）。 */
 export type PageHandlerName =
   | 'export.selectDefs'
-  | 'export.setConditions'
-  | 'export.start'
   | 'export.nextStep'
   | 'import.selectDefs'
   | 'import.upload'
@@ -64,7 +62,7 @@ export type PageHandler = (
  */
 export type WorkspacePageContext = Pick<
   WorkspaceSnapshot,
-  'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'queryConditions' | 'importMode'
+  'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'importMode'
 >
 
 /** 工作区状态快照（AI 侧可读的摘要，raw 化前）。 */
@@ -96,8 +94,6 @@ export interface WorkspaceSnapshot {
   taskStatus: TaskStatus | null
   /** 任务已选配置项编码 */
   selectedDefs: string[]
-  /** 各配置项的查询条件 */
-  queryConditions: Record<string, QueryCondition | unknown>
   /** 导入模式 */
   importMode: ImportMode | null
   /**
@@ -111,8 +107,10 @@ export interface WorkspaceSnapshot {
 export interface WorkspaceContract {
   /** 注入到每次 chat / tool-result 请求的 Agent Context（六个顶层键，与后端 Context 一致） */
   buildContext(): AiChatContext
+
   /** 供 get_workspace_state 类工具拉取的完整快照 */
   snapshot(): WorkspaceSnapshot
+
   /**
    * 进入某页：**声明本页的页面级上下文（声明即全集）**。
    *
@@ -126,11 +124,13 @@ export interface WorkspaceContract {
    * `selectedDefs`）原样保留。
    */
   enterPage(init: Partial<WorkspaceSnapshot>): void
+
   /**
    * 服务端任务状态同步（作业终态后由页面刷新快照写回）：更新上下文与域层事实，
    * 不单独驱动披露收窄。不记 `recentActions` —— 这是事实同步，不是用户/AI 的动作。
    */
   setTaskStatus(status: TaskStatus | null): void
+
   /** ui_event 统一分发（与用户点击调用同一 store action） */
   dispatch(event: UiEvent): Promise<UiEventResult>
 }

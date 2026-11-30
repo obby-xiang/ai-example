@@ -434,21 +434,6 @@ public class ResilientChatService {
     }
 
     /**
-     * 宿主条件表单（进入 QUERY_COND 后直接挂一次；可选注入）。
-     *
-     * <p>缺失 = 不在续跑交棒点代模型挂表（既有轻装配/单测行为不变）。
-     */
-    private com.example.configmgr.ai.form.ConditionsForm conditionsForm;
-
-    /**
-     * 可选注入（进入 QUERY_COND 的宿主条件表单）。
-     */
-    @Autowired(required = false)
-    public void setConditionsForm(com.example.configmgr.ai.form.ConditionsForm form) {
-        this.conditionsForm = form;
-    }
-
-    /**
      * 可选注入（取消收尾的接管通路；缺失时退化为"拒写即退出"的旧口径）。
      */
     @Autowired(required = false)
@@ -1396,9 +1381,6 @@ public class ResilientChatService {
     private AttemptStep executeAttempt(AttemptLoopState state, AttemptRound round) {
         try {
             subscribeAndAwait(state, round);
-            if (isConditionParkAtWrapUp(state, round)) {
-                return AttemptStep.RETURN;
-            }
             if (isCorrectionDue(state, round)) {
                 return AttemptStep.CONTINUE;
             }
@@ -1437,18 +1419,6 @@ public class ResilientChatService {
         }
     }
 
-    private boolean isConditionParkAtWrapUp(AttemptLoopState state, AttemptRound round) {
-        UpstreamErrorClassifier.Finish finish = round.accumulator.isFinish();
-        if (state.correcting || StringUtils.isBlank(round.accumulator.text())
-                || finish != UpstreamErrorClassifier.Finish.STOP && finish != UpstreamErrorClassifier.Finish.UNKNOWN
-                || !isParkConditionsAtWrapUp(state.runId, round.accumulator)) {
-            return false;
-        }
-        log.info("conditional still undecided at reply close, host parked one condition form runId={}", state.runId);
-        stopKeepalive(state.keepalive);
-        return true;
-    }
-
     private boolean isCorrectionDue(AttemptLoopState state, AttemptRound round) {
         UpstreamErrorClassifier.Finish finish = round.accumulator.isFinish();
         String correctionText = round.accumulator.unpersistedText();
@@ -1482,7 +1452,7 @@ public class ResilientChatService {
         boolean due = missingAction
                 ? createEntryCorrectionDue(state.runId, state.context, state.originalFirstTurn)
                 : unresolvedRoundClosed && createEntryReferenceCorrectionDue(state.runId, state.context,
-                        state.originalFirstTurn);
+                state.originalFirstTurn);
         return due && isMarkCreateEntryCorrectionUsed(state.runId, round.accumulator.unpersistedText());
     }
 
@@ -1761,7 +1731,9 @@ public class ResilientChatService {
 
     }
 
-    /** 首轮 create_task 遗漏或引用未决补全的 run 级事实；旧 createTaskCorrection* 兼容键不参与判定。 */
+    /**
+     * 首轮 create_task 遗漏或引用未决补全的 run 级事实；旧 createTaskCorrection* 兼容键不参与判定。
+     */
     static final String CREATE_ENTRY_CORRECTION_MARKER = "createEntryCorrectionUsed";
 
     private boolean createEntryCorrectionDue(String runId, AiContext fallback, boolean originalFirstTurn) {
@@ -1903,12 +1875,12 @@ public class ResilientChatService {
             return new CreateEntryCorrectionRequest(SyntheticMessages.EXPORT_CORRECTION_PREFIX
                     + "上一次 create_task 因下列引用未唯一解析而失败。请依据原始对话、目录、未决项和 Schema，"
                     + "仅通过现有 create_task 返回一次完整参数，保留所有目标与条件，不得发明取值；"
-                    + "conditions={} 表示补全未完成，不能进入确认；原始用户明确不筛选时必须显式返回 conditions.fields=[]，"
+                    + "原始未决条件必须保留，禁止 conditions.fields=[]，不得用 conditions={} 或空 fields 清空原条件；"
+                    + "只有原始用户明确不筛选时 conditions={} 才合法，但本补全仍不得把原条件清空；"
                     + "否则必须返回完整筛选条件。不得调用其他工具或直接创建任务。若仍无法确定，如实说明，不要重复已展示正文。\n"
                     + this.objectMapper.writeValueAsString(input),
                     SpToolCallingManager.CREATE_ENTRY_CORRECTION_REFERENCES_UNRESOLVED);
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             throw new AiStateUnavailableException("Cannot build create-entry correction " + runId, ex);
         }
     }
@@ -1921,7 +1893,8 @@ public class ResilientChatService {
         return SyntheticMessages.EXPORT_CORRECTION_PREFIX
                 + "请依据原始对话和本次披露的 create_task Schema 复核：原始用户消息有明确创建意图时，"
                 + "必须调用一次 create_task，type 按原始意图传 EXPORT 或 IMPORT；"
-                + "EXPORT 条件未决定时传 conditions={}；IMPORT 不得附加 conditions。"
+                + "EXPORT 仅原始明确不筛选时传 conditions={}，原始未决条件必须保留不得清空，禁止 conditions.fields=[]；"
+                + "IMPORT 不得附加 conditions。"
                 + "defCodes 必传：未提及时传 []，提及时传配置编码或名称，由宿主在创建前解析或收集；"
                 + "字段未知时保留条件并传 fieldCode=null，不得省略已提及的配置或条件。配置定义和条件不是 create_task 的前置，"
                 + "不得先查询配置目录，不得只用文字追问或列步骤。"
@@ -2186,98 +2159,6 @@ public class ResilientChatService {
     }
 
     /**
-     * 模型正文收尾前：仅在当前 run、当前任务已有推进/条件设置证据时挂一次 QUERY_COND 条件表单。
-     */
-    private boolean isParkConditionsAtWrapUp(String runId, Accumulator accumulator) {
-        if (this.conditionsForm == null || accumulator == null) {
-            return false;
-        }
-        // 是否进入宿主判断只看"本轮有正文"；工具卡可能已经承载全部正文（unpersisted 为空）。
-        if (!StringUtils.isNotBlank(accumulator.text())) {
-            return false;
-        }
-        RunSnapshot snapshot = this.store.get(runId);
-        if (snapshot == null || !isConditionWorkflowEvidence(runId, AiContext.fromMap(snapshot.getContext()).getTaskId())) {
-            return false;
-        }
-        // 只有确实还有未落库余段时才补 assistant；已由工具卡持久化的正文不重复追加。
-        String segment = accumulator.unpersistedText();
-        AiContext latest = AiContext.fromMap(snapshot.getContext());
-        List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));
-        int textIndex = -1;
-        if (StringUtils.isNotBlank(segment)) {
-            if (isEndsWithAssistantText(history, segment)) {
-                AssistantMessage existing = (AssistantMessage) history.getLast();
-                textIndex = existing.getMetadata().get(TranscriptEntries.TRANSCRIPT_TEXT_ID_KEY) == null ? -1
-                        : history.size() - 1;
-            } else {
-                textIndex = history.size();
-                AssistantMessage text = assistantMessage(segment, storedReasoning(accumulator.unpersistedReasoning()));
-                Map<String, Object> metadata = new LinkedHashMap<>(text.getMetadata());
-                metadata.put(TranscriptEntries.TRANSCRIPT_TEXT_ID_KEY, java.util.UUID.randomUUID().toString());
-                history.add(AssistantMessage.builder().content(text.getText()).properties(metadata).build());
-            }
-        }
-        boolean parked = this.conditionsForm.parkIfDueAtQueryCond(runId, latest, history);
-        if (parked && textIndex >= 0) {
-            recordParkedWrapUpText(runId, snapshot, history, textIndex);
-        }
-        return parked;
-    }
-
-    private boolean isConditionWorkflowEvidence(String runId, Long currentTaskId) {
-        if (currentTaskId == null) {
-            return false;
-        }
-        try {
-            List<PendingToolCall> pendings = this.store.pendingsLenient(runId);
-            long latestTaskBindingAtMs = latestTaskBindingAtMs(pendings);
-            for (PendingToolCall pending : pendings) {
-                boolean workflowAction = AiToolNames.CONFIRM_STEP.equals(pending.getName())
-                        || AiToolNames.SET_CONDITIONS.equals(pending.getName());
-                if (workflowAction && pending.resolved() && pending.effectiveOutcome() == ToolOutcome.OK
-                        && isConditionEvidenceBelongsToTask(pending, currentTaskId)
-                        && (latestTaskBindingAtMs == 0L || conditionEvidenceAtMs(pending) > latestTaskBindingAtMs)) {
-                    return true;
-                }
-            }
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
-                log.warn("condition workflow evidence unavailable; skipping wrap-up form runId={} taskId={}",
-                        runId, currentTaskId, ex);
-        }
-        return false;
-    }
-
-    private static boolean isConditionEvidenceBelongsToTask(PendingToolCall pending, Long currentTaskId) {
-        Long draftTaskId = pending.getDraftTaskId();
-        Long argumentTaskId = ToolTargetResolver.taskIdOf(pending.getArguments());
-        if (draftTaskId != null && argumentTaskId != null && !draftTaskId.equals(argumentTaskId)) {
-            return false;
-        }
-        Long evidenceTaskId = ObjectUtils.defaultIfNull(draftTaskId, argumentTaskId);
-        // 普通 confirm_step 的既有 schema 不带 taskId，保留当前 run 的兼容路径；一旦条目带有
-        // 显式任务归属（宿主草案或扩展入参），不同任务的证据一律不得用于当前任务。
-        return evidenceTaskId == null || currentTaskId.equals(evidenceTaskId);
-    }
-
-    private static long latestTaskBindingAtMs(List<PendingToolCall> pendings) {
-        long latest = 0L;
-        for (PendingToolCall pending : pendings) {
-            if (AiToolNames.NAVIGATE_TO.equals(pending.getName()) && pending.resolved()
-                    && pending.effectiveOutcome() == ToolOutcome.OK
-                    && ToolTargetResolver.taskIdOf(pending.getArguments()) != null) {
-                latest = Math.max(latest, conditionEvidenceAtMs(pending));
-            }
-        }
-        return latest;
-    }
-
-    private static long conditionEvidenceAtMs(PendingToolCall pending) {
-        return pending.getRequestedAtMs() > 0L ? pending.getRequestedAtMs() : pending.getResolvedAtMs();
-    }
-
-    /**
      * 收尾纠正的模型请求：历史取自<b>最新快照</b>（工具批已把本轮的 assistant(tool_calls) 与工具结果
      * 写进 {@code messageJson}），再补上第一次已上屏、但<b>尚未作为工具卡落库</b>的 assistant 正文与
      * 内部纠正指令（已落库的正文不重复补）。
@@ -2374,7 +2255,7 @@ public class ResilientChatService {
 
     /**
      * 本 run 是否已经有<b>当前任务完整续接</b>的结构化事实：成功 create_task 的真实 createdTaskId
-     * 与当前任务一致，且原始 openWizard 允许续接。仅凭 confirm_step/select_definitions/set_conditions
+     * 与当前任务一致，且原始 openWizard 允许续接。仅凭 confirm_step/select_definitions/start_export
      * 不能推导启动意图；openWizard=false 也不由收尾纠正自动启动。
      */
     boolean exportProgressionObserved(String runId) {
@@ -3678,7 +3559,9 @@ public class ResilientChatService {
         cancelParked(runId, true);
     }
 
-    /** HITL 拒绝或放弃当前动作后结束 run；这不是主动停止整轮，不写 stopped。 */
+    /**
+     * HITL 拒绝或放弃当前动作后结束 run；这不是主动停止整轮，不写 stopped。
+     */
     public void cancelParkedForDecision(String runId) {
         cancelParked(runId, false);
     }
@@ -4155,30 +4038,6 @@ public class ResilientChatService {
         }
     }
 
-    private void recordParkedWrapUpText(String runId, RunSnapshot snapshot, List<Message> history, int textIndex) {
-        if (this.transcript == null) {
-            throw new StreamViolationException(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED,
-                    "Transcript store unavailable for parked wrap-up text runId=" + runId);
-        }
-        String entryId = TranscriptEntries.textEntryId(runId, (AssistantMessage) history.get(textIndex), textIndex);
-        List<TranscriptEntry> entries = new ArrayList<>(buildTerminalEntries(runId, snapshot, history, false).stream()
-                .filter(entry -> entryId.equals(entry.entryId())).toList());
-        if (entries.size() != 1) {
-            throw new StreamViolationException(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED,
-                    "Parked wrap-up text projection missing runId=" + runId + " entryId=" + entryId);
-        }
-        entries = completeTimeline(runId, snapshot, entries, false);
-        if (entries == null) {
-            throw new StreamViolationException(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE,
-                    "Parked wrap-up text timeline incomplete runId=" + runId + " entryId=" + entryId);
-        }
-        if (!this.transcript.append(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
-                snapshot.getRunEpoch())) {
-            throw new StreamViolationException(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED,
-                    "Parked wrap-up text append rejected runId=" + runId + " entryId=" + entryId);
-        }
-    }
-
     /**
      * B2：把一轮终态历史写进 transcript（成功/取消/空回复/失败共用）。
      *
@@ -4505,7 +4364,7 @@ public class ResilientChatService {
     }
 
     private TerminalTranscriptRecovery terminalRecoveryPrerequisite(RunSnapshot snapshot, String archivedText,
-                                                                     List<Message> history) {
+                                                                    List<Message> history) {
         if (!StringUtils.equals(snapshot.getFinalText(), archivedText)) {
             return terminalRecoveryFailure(snapshot, "final_text_mismatch", null,
                     history == null ? 0 : history.size());
@@ -4523,7 +4382,7 @@ public class ResilientChatService {
     }
 
     private TerminalTranscriptRecovery terminalRecoveryFailure(RunSnapshot snapshot, String stage, String entryId,
-                                                                int count) {
+                                                               int count) {
         logTerminalRecoveryFailure(snapshot.getRunId(), stage, entryId, count);
         return new TerminalTranscriptRecovery(true, false);
     }

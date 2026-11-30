@@ -7,6 +7,7 @@ import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -37,17 +38,14 @@ public class ExportStartForm extends HostForm {
 
     private final ToolPreflightService preflight;
 
-    private final ConditionsForm conditionsForm;
-
     @Autowired
     public ExportStartForm(RunStore store, RunRegistry registry, ConfirmGate gate, MessageJsonCodec codec,
                            AiProperties properties, TaskService taskService, JobService jobService,
-                           ToolPreflightService preflight, ConditionsForm conditionsForm) {
+                           ToolPreflightService preflight) {
         super(store, registry, gate, codec, properties);
         this.taskService = taskService;
         this.jobService = jobService;
         this.preflight = preflight;
-        this.conditionsForm = conditionsForm;
     }
 
     public enum ParkResult {
@@ -71,6 +69,10 @@ public class ExportStartForm extends HostForm {
             if (taskId == null || this.taskService == null || this.preflight == null) {
                 return ParkResult.NOT_DUE;
             }
+            if (RunContextRefresher.hasExportFilterDraftWriteFailure(context)) {
+                log.warn("export filter draft write failed; no empty launch confirmation parked runId={} taskId={}", runId, taskId);
+                return ParkResult.NOT_DUE;
+            }
             Task task = this.taskService.findById(taskId);
             if (!isExportReady(task)) {
                 return ParkResult.NOT_DUE;
@@ -85,7 +87,7 @@ public class ExportStartForm extends HostForm {
                 return ParkResult.NOT_DUE;
             }
             String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
-                    "{\"taskId\":" + taskId + "}");
+                    "{\"taskId\":" + taskId + "}", context);
             ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context);
             if (!report.pass()) {
                 log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
@@ -93,6 +95,14 @@ public class ExportStartForm extends HostForm {
                 return ParkResult.NOT_DUE;
             }
             return park(runId, history, confirm(toolCallId, arguments, report));
+        } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
+            RunSnapshot snapshot = this.store.get(runId);
+            if (snapshot != null) {
+                snapshot.setContext(ex.context().toMap());
+                this.store.save(snapshot);
+            }
+            log.warn("export filter draft write failed; blocked context saved and no launch confirmation parked runId={}", runId, ex);
+            return ParkResult.NOT_DUE;
         } catch (RuntimeException ex) {
             log.warn("host start_export confirmation was not parked (continue on existing path) runId={}", runId, ex);
             return ParkResult.NOT_DUE;

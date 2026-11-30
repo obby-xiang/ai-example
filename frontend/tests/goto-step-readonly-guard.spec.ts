@@ -3,7 +3,7 @@
  *
  * <p><b>只读守卫</b>：`dispatchUiEvent({type:'goto_step'})` 在任务只读态（CANCELLED /
  * COMPLETED 且最终作业成功）下必须 fail，不触达 `tasksApi.goToStep`（与 F6 五处同构：
- * select_defs / set_conditions / set_import_mode / run_job / cancel_job）。
+ * select_defs / set_import_mode / run_job / cancel_job）。
  * 只读判据 = stores/workspace.ts 的 isCurrentTaskReadOnly（本批既有函数）：
  * - CANCELLED ⇒ 只读；
  * - COMPLETED ⇒ 按类型核最终作业（IMPORT→PUBLISH、EXPORT→EXPORT 的最新一条 COMPLETED）。
@@ -59,7 +59,7 @@ describe('R-137 · goto_step 只读守卫（workspace.ts dispatchUiEvent）', ()
     const workspace = useWorkspaceStore()
     setTask(workspace, 'CANCELLED', 'EXPORT')
 
-    const result = await dispatchUiEvent({ type: 'goto_step', step: 'QUERY_COND' })
+    const result = await dispatchUiEvent({ type: 'goto_step', step: 'EXPORT' })
 
     expect(result.handled).toBe(false)
     expect(result.message).toContain('任务已结束')
@@ -71,7 +71,7 @@ describe('R-137 · goto_step 只读守卫（workspace.ts dispatchUiEvent）', ()
     setTask(workspace, 'COMPLETED', 'EXPORT')
     api.listJobs.mockResolvedValue([{ jobId: 1, jobType: 'EXPORT', status: 'COMPLETED' }])
 
-    const result = await dispatchUiEvent({ type: 'goto_step', step: 'QUERY_COND' })
+    const result = await dispatchUiEvent({ type: 'goto_step', step: 'EXPORT' })
 
     expect(result.handled).toBe(false)
     expect(result.message).toContain('任务已结束')
@@ -112,7 +112,7 @@ describe('页面 handler 未注册：goto_step 不得直推步骤（不绕 persi
     const workspace = useWorkspaceStore()
     setTask(workspace, 'ACTIVE', 'EXPORT')
 
-    const result = await dispatchUiEvent({ type: 'goto_step', step: 'QUERY_COND' })
+    const result = await dispatchUiEvent({ type: 'goto_step', step: 'EXPORT' })
 
     expect(result.handled).toBe(false)
     expect(result.message).toContain('页面未就绪')
@@ -143,11 +143,11 @@ describe('页面 handler 已注册：goto_step 交给页面（与用户点「下
       return '已推进到导出向导步骤「查询条件」'
     })
 
-    const result = await dispatchUiEvent({ type: 'goto_step', step: 'QUERY_COND' })
+    const result = await dispatchUiEvent({ type: 'goto_step', step: 'EXPORT' })
 
     expect(result.handled).toBe(true)
     expect(result.message).toBe('已推进到导出向导步骤「查询条件」')
-    expect(seen).toEqual([{ step: 'QUERY_COND' }])
+    expect(seen).toEqual([{ step: 'EXPORT' }])
     expect(api.goToStep).not.toHaveBeenCalled()
   })
 })
@@ -173,7 +173,7 @@ describe('AI 工具实际路径（confirm_step → goto_step 兜底）：页面�
 
     const execution = await executeFrontendTool({
       name: 'confirm_step',
-      args: { step: 'QUERY_COND' },
+      args: { step: 'EXPORT' },
       budgetMs: 5_000
     })
 

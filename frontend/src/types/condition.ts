@@ -5,7 +5,7 @@ import { head } from 'lodash'
  *
  * 核对源：backend/.../data/service/QueryCondition.java、ConditionEvaluator.java
  *         backend/.../data/controller/DataController.java#list / #count（两处 conditions 入参）
- *         backend/.../job/service/ExportJobRunner.java#parseCondition（读 TaskItem.conditionJson）
+ *         backend/.../job/service/ExportJobRunner.java（读取冻结导出输入）
  *
  * 形态（**与 types/task.ts 的 QueryCondition 不同**，后者是 a 棒按需求文档先写的
  * groups/conditions 草案；后端实际解析的是本文件的 `scopeKeys` + `fields[]`）：
@@ -482,12 +482,12 @@ export function isConditionEmpty(condition: FieldQueryCondition | null | undefin
     && (!condition.fields || condition.fields.length === 0)
 }
 
-/** 条件 JSON 字符串（提交给 setCondition / count 的 conditions 入参）。 */
+/** 条件 JSON 字符串（数据浏览等 conditions 入参）。 */
 export function stringifyCondition(condition: FieldQueryCondition | null): string {
   return JSON.stringify(condition ?? {})
 }
 
-/** 解析 conditionJson（任务条目回读 / 恢复向导用）。 */
+/** 解析条件 JSON；非法或空白输入返回 null。 */
 export function parseConditionJson(json: string | null | undefined): FieldQueryCondition | null {
   if (!json || !json.trim()) {
     return null

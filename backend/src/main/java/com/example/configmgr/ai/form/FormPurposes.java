@@ -8,31 +8,38 @@ import java.util.List;
  * 生成式表单 {@code purpose} 的<b>唯一注册定义与唯一解析入口</b>。
  *
  * <p>所有消费方共用显式用途和缺省值，不再按 scenario、字段或数据源形状猜测业务用途。
- * 缺省一律是 {@code GENERAL_CLARIFY}；选择和条件表单必须显式声明 purpose。
+ * 缺省一律是 {@code GENERAL_CLARIFY}；选择和类型表单必须显式声明 purpose。
  */
 public final class FormPurposes {
 
-	/** 收集配置项选择。 */
+    /**
+     * 收集配置项选择。
+     */
 	public static final String SELECT_DEFINITIONS = "SELECT_DEFINITIONS";
 
-	/** 收集筛选条件。 */
-	public static final String SET_CONDITIONS = "SET_CONDITIONS";
-
-	/** 收集任务类型（{@code EXPORT/IMPORT} 单个 enum 单选）。 */
+    /**
+     * 收集任务类型（{@code EXPORT/IMPORT} 单个 enum 单选）。
+     */
 	public static final String TASK_TYPE = "TASK_TYPE";
 
-	/** 通用澄清（也是缺省用途）。 */
+    /**
+     * 通用澄清（也是缺省用途）。
+     */
 	public static final String GENERAL_CLARIFY = "GENERAL_CLARIFY";
 
 	public static final String DEFAULT = GENERAL_CLARIFY;
 
-	/** 用途闭集（顺序即模型看到的描述顺序）。 */
-	public static final List<String> ALL = List.of(SELECT_DEFINITIONS, SET_CONDITIONS, TASK_TYPE, GENERAL_CLARIFY);
+    /**
+     * 用途闭集（顺序即模型看到的描述顺序）。
+     */
+    public static final List<String> ALL = List.of(SELECT_DEFINITIONS, TASK_TYPE, GENERAL_CLARIFY);
 
 	private FormPurposes() {
 	}
 
-	/** 是否登记在册（大小写敏感：线上取值就是大写常量）。 */
+    /**
+     * 是否登记在册（大小写敏感：线上取值就是大写常量）。
+     */
 	public static boolean isRegistered(String purpose) {
 		return purpose != null && ALL.contains(purpose);
 	}
@@ -65,7 +72,9 @@ public final class FormPurposes {
 		return explicit == null ? DEFAULT : explicit;
 	}
 
-	/** 该表单解析后的用途是否等于 {@code purpose}（宿主识别表单时用，例如"这是条件表吗"）。 */
+    /**
+     * 该表单解析后的用途是否等于 {@code purpose}（宿主识别表单时用，例如"这是条件表吗"）。
+     */
 	public static boolean is(JsonNode form, String purpose) {
 		return purpose != null && purpose.equals(resolve(form));
 	}

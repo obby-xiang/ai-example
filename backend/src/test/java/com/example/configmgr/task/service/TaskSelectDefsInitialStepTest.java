@@ -63,7 +63,7 @@ class TaskSelectDefsInitialStepTest {
     @Test
     void exportSelectDefsResetsAuthoritativeStepToSelectDefs() {
         Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-首步归属");
-        this.taskService.goToStep(task.getId(), "QUERY_COND");
+        this.taskService.goToStep(task.getId(), "EXPORT");
 
         Task updated = this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM"));
 

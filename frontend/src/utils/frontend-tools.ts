@@ -3,13 +3,13 @@
  *
  * **后端口径核对（批B 表格读侧补齐后复核，勿凭蓝本臆造）**：后端 `AiTools` 共 34 个 `@Tool`，
  * 其中带 `@ToolChannel(FRONTEND)` 的**有 23 个**：`open_export_file_editor`、`download_export_files`、
- * `navigate_to`、`select_definitions`、`set_conditions`、`confirm_step`、`generative_form`，
+ * `navigate_to`、`select_definitions`、`confirm_step`、`generative_form`，
  * 加上 AI 表格操作专项的 9 个表格工具（读 5 / 写 3 + 撤销 1；`normalize_column` 双档同名）。
  * 所以：
  * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具（18 个：2 个既有 + 9 个表格工具 + 7 个界面原语），
  *   完整实现（表格读工具与撤销经 `sheet.current` 页面能力取适配器；写工具由 store 预览特判）；
  * - 路由 2（兜底直调 `dispatchUiEvent`，与路由 3 是**同一落点**，并非"落回路由 3"）是**补丁②**：把蓝本形态的工作区动作（`navigate_to` /
- *   `select_definitions` / `set_conditions` / `confirm_step` 及蓝本别名）做成可执行能力表 ——
+ *   `select_definitions` / `confirm_step` 及蓝本别名）做成可执行能力表 ——
  *   这 4 个后端已标为 FRONTEND 并披露，故今天经任何 `frontend_tool_request` 帧或契约层驱动
  *   即可生效，前端零改动（见 `WORKSPACE_ACTIONS`）；
  * - `generative_form` 前端执行接入已落地（GF-B）：`stores/ai.ts` 对 `frontend_tool_request` 特判 +
@@ -35,12 +35,12 @@
  * 四条路由（AI 经 frontend_tool 帧驱动工作区的统一入口；编号与 `dispatchFrontendTool`
  * 内的分支注释一致，实读该方法确认共 4 条）：
  * 1. **后端披露的前端工具**（`FRONTEND_TOOLS`）：参数校验 + @ToolScope 校验 + 执行器/默认执行器；
- * 2. **工作区动作表**（`WORKSPACE_ACTIONS`：navigate_to / select_definitions / set_conditions /
+ * 2. **工作区动作表**（`WORKSPACE_ACTIONS`：navigate_to / select_definitions /
  *    confirm_step；别名经 `WORKSPACE_ACTION_ALIASES` 归一：select_config_defs /
  *    goto_step / advance_step / restore_task / open_page）：
  *    先找页面能力 handler，再落契约层 `dispatchUiEvent`（与用户点击**同一套** action）；
  *    其中 navigate_to 走 {@link runNavigateTo}，`restore_task` 更早一步被前置特判接走；
- * 3. **ui_event 同名动作**（`select_defs` / `set_conditions` / `goto_step` / `open_page` /
+ * 3. **ui_event 同名动作**（`select_defs` / `goto_step` / `open_page` /
  *    `download` / `run_job` …）：直接经契约层分发（导航类事件同样等页面就绪 + 任务绑定 + 详情应用）；
  * 4. **页面能力 handler**（页面经 `registerPageHandler` 反向暴露，名字即 handler 名；
  *    该页未登记时本分支走不到）。
@@ -67,7 +67,6 @@ import {
   UI_EVENT_TYPES,
   UI_TOOL_NAMES,
   findFrontendTool,
-  normalizeConditionBatch,
   type FrontendToolDescriptor,
   type FrontendToolExecution,
   type FrontendToolName,
@@ -1361,10 +1360,8 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
 /**
  * 工作区动作表。
  *
- * 名字来源（**核对过后端口径**）：`navigate_to` / `select_definitions` / `set_conditions` /
- * `confirm_step`；`set_conditions` 只接受批量 items，不再登记旧单条动作或别名。
- * 后端已披露 7 个 FRONTEND 工具，上述 4 个均在其中，故这些动作今天经「前端工具帧」或
- * 「契约层」触发；执行器与页面能力已就绪，后续工具接入时前端零改动。
+ * 名字来源（**核对过后端口径**）：`navigate_to` / `select_definitions` / `confirm_step`。
+ * 这些动作经「前端工具帧」或「契约层」触发；导出筛选值只在统一启动弹窗中编辑。
  *
  * `navigate_to` 只保留展示名与页面白名单（回灌文案、`toolDisplayName` 用）：
  * 它的执行体是 {@link runNavigateTo}（批次 5B 抽出 —— 要先查权威任务类型再等页面就绪，
@@ -1392,18 +1389,6 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
       }
       const task = args.task === 'import' ? 'import' : 'export'
       return { type: 'select_defs', task, defCodes: codes }
-    }
-  },
-  {
-    name: 'set_conditions',
-    displayName: '设置查询条件',
-    allowPages: ['export'],
-    allowSteps: ['QUERY_COND'],
-    needsTask: true,
-    handlerNames: ['export.setConditions'],
-    toUiEvent: (args) => {
-      const items = normalizeConditionBatch(args)
-      return items === null ? null : { type: 'set_conditions', items }
     }
   },
   {
@@ -1459,7 +1444,6 @@ const WORKSPACE_ACTION_REQUIRED_ARGS: Readonly<Record<string, string>> = {
   navigate_to: '缺少 page（页面标识：tasks / export / import / definitions / data）',
   restore_task: '缺少 taskId 或它不是数字',
   select_definitions: '缺少 codes（配置项编码列表，不能为空）',
-  set_conditions: '缺少 items（每项必须包含 defCode 和 conditions，且 defCode 不得重复）',
   confirm_step: '缺少 step（目标步骤标识）'
 }
 
@@ -1469,7 +1453,6 @@ const UI_EVENT_REQUIRED_ARGS: Readonly<Record<string, string>> = {
   restore_task: '缺少 taskId 或它不是数字',
   goto_step: '缺少 step 或它是空串',
   select_defs: '缺少 defCodes 或它不是数组',
-  set_conditions: '缺少 items（每项必须包含 defCode 和 conditions，且 defCode 不得重复）',
   set_import_mode: '缺少 mode 或它不是 MERGE / REPLACE',
   run_job: '缺少 taskId 或 jobType（EXPORT / PRECHECK / IMPORT / PUBLISH）',
   cancel_job: '缺少 jobId 或它不是数字',
@@ -1484,14 +1467,9 @@ function missingArgsHint(name: string, table: Readonly<Record<string, string>>):
   return table[name] ?? '缺少必要字段，请核对工具参数后重试'
 }
 
-/** 错步时只指出下一动作，不替调用方自动推进。 */
-const WORKSPACE_ACTION_STEP_HINT: Readonly<Record<string, string>> = {
-  set_conditions: '请先调用 confirm_step 推进到 QUERY_COND（不传 step，只前进一步），下一批再调用 set_conditions。'
-}
-
-/** 步骤不符提示：登记过的动作给专属指引，其余保持既有通用文案。 */
-function stepMismatchHint(name: string): string {
-  return WORKSPACE_ACTION_STEP_HINT[name] ?? '请先推进到可用步骤。'
+/** 步骤不符提示。 */
+function stepMismatchHint(_name: string): string {
+    return '请先推进到可用步骤。'
 }
 
 /** 动作执行：可用性（unavailable）→ 页面 handler（available）→ 契约层（available/degraded）。 */
@@ -1526,7 +1504,7 @@ async function runWorkspaceAction(
   lifetime: UiEventLifetime
 ): Promise<FrontendToolExecution> {
   // 导航是唯一需要"先查权威任务类型、后等页面就绪"的动作：单独成体（批次 5B）。
-  // 其余三条（选配置 / 设条件 / 推进步骤）留在本函数里按"本页动作"处理。
+    // 其余两条（选配置 / 推进步骤）留在本函数里按"本页动作"处理。
   if (action.name === 'navigate_to') {
     return await runNavigateTo(args, lifetime)
   }
@@ -1535,14 +1513,6 @@ async function runWorkspaceAction(
   if (gate) {
     return gate
   }
-  if (action.name === 'set_conditions' && normalizeConditionBatch(args) === null) {
-    return makeExecution({
-      outcome: 'failed',
-      availability: 'unavailable',
-      result: `${action.displayName}的参数不完整：${missingArgsHint(action.name, WORKSPACE_ACTION_REQUIRED_ARGS)}`
-    })
-  }
-
   for (const handlerName of action.handlerNames) {
     const handler = getPageHandler(handlerName)
     if (handler) {
@@ -1553,9 +1523,6 @@ async function runWorkspaceAction(
         action.displayName,
         lifetime
       )
-      if (action.name === 'set_conditions' && execution.outcome === 'ok' && lifetime.abandoned !== true) {
-        workspace.touch(execution.result, 'AI')
-      }
       return execution
     }
   }
@@ -1586,8 +1553,6 @@ function normalizeActionArgs(action: WorkspaceAction, args: Record<string, unkno
   switch (action.name) {
     case 'select_definitions':
       return { defCodes: toStringList(args.codes ?? args.defCodes), mode: args.mode === 'ADD' ? 'ADD' : 'REPLACE' }
-    case 'set_conditions':
-      return { items: args.items }
     case 'confirm_step':
       return { step: args.step ?? '' }
     default:
@@ -1652,7 +1617,10 @@ export async function resolveSheetContext(
     fields?: unknown
   }
   if (value.ok === false) {
-    return { ok: false, reason: typeof value.reason === 'string' && value.reason !== '' ? value.reason : '表格当前不可用。' }
+        return {
+            ok: false,
+            reason: typeof value.reason === 'string' && value.reason !== '' ? value.reason : '表格当前不可用。'
+        }
   }
   if (typeof value.defCode !== 'string' || !Array.isArray(value.fields) || !value.adapter || typeof value.adapter !== 'object') {
     return { ok: false, reason: '表格能力返回的结构不完整（缺少 defCode/fields/adapter），请重新打开该表格后重试。' }
@@ -2059,10 +2027,6 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
       return Array.isArray(codes)
         ? { type: 'select_defs', task, defCodes: codes.map((item) => String(item)) }
         : null
-    }
-    case 'set_conditions': {
-      const items = normalizeConditionBatch(args)
-      return items === null ? null : { type: 'set_conditions', items }
     }
     case 'set_import_mode': {
       const mode = args.mode
