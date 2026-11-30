@@ -9911,6 +9911,87 @@
           "reason": "逐行审读三份文档并交叉核对现有ConfirmRequest、ConfirmGate、AiController、SpToolCallingManager、TaskItem/conditionJson和ConditionsForm引用，修正后再次核对任务链闭合。第三份docs/verification测试方案同步补齐空多选、pending草案丢失及每批DeepSeek真实复测要求，全部结果仍NOT_RUN。本批未运行测试、编译、服务或真实模型，未使用CU或子代理，未提交或推送。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9fe31a4d676ef4eb2cbf6998dce9ddfbd7a4b413a9fc9d4ff553b03011e24744",
+      "status": "reviewed",
+      "reason": "逐文件逐hunk审查六个新增export/filter生产文件及两个单方法测试：schema只按编译期声明和DefinitionCatalog真实字段开放筛选，公共code/name按key复用且APPROVE_ROLE保留合法空schema，默认定义仅CURRENCY；选项key先经白名单解析，URL和未知字段拒绝，FormOptionSourceRegistry异常原样冒泡。主控复核发现公共code被误设为required=true，与默认导出全部数据冲突；本次返修将code及全部声明统一保持required=false，并以CURRENCY.code显式断言和默认schema全项非必填断言锁定。主控逐hunk代码复核通过；DeepSeek独立复测分别以独立Maven进程运行ExportFilterSchemaServiceTest#declaresOnlySupportedAndCommonFilters和ExportFilterOptionServiceTest#failsClosedWhenProviderIsUnknownOrFails，两项均exit 0且1/1通过，证据见<deepseek-task1-filter-schema>/review.md。未触碰Redis、启动、AI卡、前端、TaskItem、旧条件链或依赖清单。",
+      "reviewedAt": "2026-11-30T11:59:34+08:00",
+      "reviewer": "Kimi主控逐hunk复核+DeepSeek独立复测 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "新增EXACT_TEXT、FUZZY_TEXT、SINGLE_SELECT、MULTI_SELECT四控件及key/label/control/optionProvider/required筛选定义；默认导出定义集合固定为CURRENCY，公共筛选不强制施加到所有配置，全部筛选项required=false以保证默认导出全部数据。",
+          "reason": "落实Task 1固定声明模型和主控DEFAULT_EXPORT_DEF_CODES=[CURRENCY]裁决，同时允许配置无筛选项及只引用受支持公共定义；主控返修进一步明确货币字典等默认导出不得被code必填条件阻断。",
+          "impact": "仅新增export/filter schema与选项服务接口，后续任务可消费schemaFor、defaultDefCodes和options；既有导出启动、旧条件协议和前端行为尚未切换。"
+        },
+        {
+          "change": "新增static:<定义>.<字段>及固定service选项provider白名单，未知key抛出通用IllegalArgumentException，业务选项加载异常不转换为空列表。",
+          "reason": "限制选项来源到编译期声明和既有FormOptionSourceRegistry，避免任意URL加载及把真实读取失败伪装成无选项。",
+          "impact": "选项服务每次调用现读目录快照并构造有界provider映射，不在Spring构造器读取数据库；本批未增加REST端点、Redis状态或新外部访问面。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterControl.java",
+          "status": "checked",
+          "reason": "枚举hunk只包含要求的四个控件常量，顺序与schema测试断言一致，没有范围或动态规则操作符。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDefinition.java",
+          "status": "checked",
+          "reason": "record五个组件与任务接口逐项对应，JSON字段均显式@JsonProperty，key/label/control以既有Lombok @NonNull标明非空，optionProvider允许文本控件为null，required使用基本boolean。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterOptionProvider.java",
+          "status": "checked",
+          "reason": "函数式provider只暴露value/label字符串Map列表，不接收入URL、脚本或任意资源加载器，便于服务lambda复用既有业务选项入口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterOptionService.java",
+          "status": "checked",
+          "reason": "options按完整providerKey查不可变白名单，未知key使用固定英文消息且不回显输入；每次调用现读catalog，静态枚举与三个definitions层级及definition_fields服务来源均来自既有目录和FormOptionSourceRegistry，加载异常未catch或降级。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java",
+          "status": "checked",
+          "reason": "FILTER_DEFINITIONS只声明一次公共code/name及两个字段选项，CONFIGURATION_FILTER_KEYS按配置引用；schemaFor同时校验声明和目录字段并复制真实标签，无字段或无声明返回不可变空列表，DEFAULT_EXPORT_DEF_CODES只有CURRENCY。主控返修hunk仅把公共code的required由true改为false，name、category、taxType继续保持false，确保所有默认筛选项非必填。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/StaticExportFilterOptionProvider.java",
+          "status": "checked",
+          "reason": "构造器将目录optionValues按原顺序转换为不可变value/label选项，空值由@NonNull拒绝，未伪造远程结果或返回共享可变Map。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有DefinitionCatalog/SlotDefinition、FormOptionSourceRegistry、Apache Commons CollectionUtils/StringUtils、Spring @Service和Lombok @NonNull；pom.xml及锁文件未改，未引入通用规则引擎或第二套选项注册框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "六个Java文件方法均低于50行且圈复杂度低于20，控制块保留大括号，无通配或static import；集合返回不可变空列表或副本，record显式JSON字段且未使用Lombok equals/hashCode组合注解，非空参数使用现有@NonNull。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未知provider仅抛出固定英文IllegalArgumentException，不回显URL或内部异常；provider.options未捕获业务异常，因此堆栈、因果和真实失败保留，未新增日志、敏感输出、空成功或静默降级。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只有后端schema和选项提供器，未修改前端文案、i18n、卡片、滚动区或AI交互；测试中的中文标签仅作目录数据断言。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "新增服务没有REST/SSE/Redis写入、任务状态或AI会话数据库访问；仅通过既有定义目录和业务选项服务读取业务配置。provider映射是每次调用的局部不可变对象，构造器不读数据库，不作为跨实例事实源，多实例仍由既有存储提供一致数据。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批处理Java字符串key和内存选项列表，没有字节流、UTF-8解码、SSE分帧、代理对、字素簇或截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "两个新测试均先独立取得缺少生产类型的预期编译RED，再分别独立GREEN；重构后再次逐方法GREEN，未运行类级、文件级、批量、循环或全量测试。六个生产文件经IDEA format.bat -allowDefaults逐文件OK，首次formatter退出阶段另报第三方MTStartupLicenseCheckActivity disposed异常；初次mvn -o -DskipTests compile实际编译370源文件成功。主控返修时同一schema方法先因CURRENCY.code实际required=true与期望false取得1个断言RED，最小修改后1/1 GREEN；ExportFilterSchemaService.java再次IDEA Reformat输出OK，独立compile成功且本次GREEN已实际重新编译370源文件。未启动服务、未使用CU或子代理、未commit/push，真实接口与运行时验证NOT_RUN。"
+        }
+      }
     }
   ]
 }
