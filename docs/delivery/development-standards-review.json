@@ -9992,6 +9992,72 @@
           "reason": "两个新测试均先独立取得缺少生产类型的预期编译RED，再分别独立GREEN；重构后再次逐方法GREEN，未运行类级、文件级、批量、循环或全量测试。六个生产文件经IDEA format.bat -allowDefaults逐文件OK，首次formatter退出阶段另报第三方MTStartupLicenseCheckActivity disposed异常；初次mvn -o -DskipTests compile实际编译370源文件成功。主控返修时同一schema方法先因CURRENCY.code实际required=true与期望false取得1个断言RED，最小修改后1/1 GREEN；ExportFilterSchemaService.java再次IDEA Reformat输出OK，独立compile成功且本次GREEN已实际重新编译370源文件。未启动服务、未使用CU或子代理、未commit/push，真实接口与运行时验证NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:32deb17391858267033388a0cab8e9e8e7a5861f5c8fb5a10c63296e934e0dab",
+      "status": "reviewed",
+      "reason": "对当前暂存的三个新增export/filter生产文件和两个测试文件逐hunk自审：草案键包含当前tenant/user及session/run，确认草案键包含run/toolCall，作业输入键包含tenant/user/jobId；单键Lua原子推进revision并同时写值与TTL，冻结使用SET NX PX且同指纹重试幂等、不同快照拒绝覆盖。两个测试类分别验证完整多配置、跨实例、TTL/心跳、读取异常与null坏值fail-closed、显式删除和无永久键。未修改Task 1、启动、Runner、AI卡、前端、TaskItem、依赖或任何数据库访问。主控复核发现Item仅浅复制conditions，原调用方可通过fields嵌套List/Map改变已返回快照；本次最小返修在同一Item构造边界递归复制Map/List/数组，数组按JSON同义转为不可变List，嵌套null保持，Draft与ExportJobInput继续共用该语义，并以原对象修改、嵌套写拒绝、指纹稳定和read语义断言闭环。主控逐hunk复核及DeepSeek独立复测通过；ExportFilterDraftStoreTest#keepsRunOwnedDraftAndRevision、ExportJobInputStoreTest#freezesCompleteInputAndRenewsWithJobHeartbeat、ExportJobInputStoreTest#deepFreezesNestedConditionsWithoutChangingReadSemantics分别在独立Maven进程中均1/1通过，证据见<deepseek-task2-redis-snapshot>/review.md。主控裁决：批准前confirm草案可编辑更新revision，冻结后的job input才不可覆盖；重复confirm写入当前Draft属于批准前编辑，不与作业输入SET NX冻结边界冲突。",
+      "reviewedAt": "2026-11-30T12:58:32+08:00",
+      "reviewer": "Kimi主控逐hunk复核+DeepSeek独立复测 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "新增导出筛选会话草案、run/toolCall确认草案和tenant/user/jobId冻结作业输入三层Redis状态；作业输入包含taskId、完整items、revision和sha256指纹，冻结后不可覆盖；主控返修进一步明确conditions嵌套Map/List/数组均在Item构造时深层复制为不可变结构，杜绝原对象和消费方回写。",
+          "reason": "落实Task 2要求的跨实例草案归属、单调revision、完整多配置快照和启动输入不可变边界，避免后续作业读取可变的会话编辑状态。",
+          "impact": "仅新增ExportJobInput、ExportFilterDraftStore、ExportJobInputStore及对应测试接口；后续任务可显式写入、确认、续期、读取和删除，当前Runner与启动链尚未接线。"
+        },
+        {
+          "change": "草案采用有效会话TTL并支持真实活动显式续期，作业输入复用runner-active TTL并支持作业心跳续期；所有读取异常和null坏值上抛，三层状态均可按归属删除且禁止永久键。",
+          "reason": "活跃编辑和长作业需要匹配各自生命周期的回收边界，同时不能把Redis故障或坏值伪装成无草案并触发错误导出。",
+          "impact": "新键均通过SET PX或带正Duration的写入/续期产生有限寿命；终态清理可即时回收，真实Redis和接线后的终态调用仍属后续验证范围。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "WRITE_SCRIPT在单键内读取当前revision、递增并SET PX，坏JSON拒绝写；read/readConfirmed区分键不存在与读取/解析失败，confirm保存完整Draft且不被后续会话编辑回写，renew/delete均使用归属键且不扫描。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInput.java",
+          "status": "checked",
+          "reason": "record组件与taskId/items/revision/fingerprint契约逐项对应，Item携带defCode/conditions；items使用List.copyOf，conditions在构造时递归复制全部嵌套Map/List并以不可变视图隔离，数组经Array反射安全展开为同JSON语义的不可变List，null值/元素原样保留。JSON字段显式命名且taskId/revision固定为字符串数值表示。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java",
+          "status": "checked",
+          "reason": "freeze以taskId、revision和排序Map后的items JSON计算sha256，单键SET NX PX保证首次冻结；同指纹重读返回既有值，不同指纹抛出异常。read失败关闭，renew复用JobHeartbeatRegistry.runnerActiveTtlFor，delete按tenant/user/jobId精确回收。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有Spring Data Redis、Jackson、Apache Commons Codec/StringUtils、AiProperties、AppProperties和JobHeartbeatRegistry静态TTL推导；pom.xml与锁文件未改，没有新增规则引擎、数据库仓储或并行存储框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "三个Java文件的方法均低于50行和圈复杂度20，控制块保留大括号，无通配或static import；Item.immutableValue对Map/List/数组及null分别处理并递归防御复制，数组经java.lang.reflect.Array访问，返回不可变Map/List而非可变JSON包装。record显式@JsonProperty，long组件使用@JsonFormat字符串，Boolean续期结果通过Boolean.TRUE.equals判定，未使用Lombok equals/hashCode组合注解。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增日志或对外错误响应；Redis、序列化和反序列化异常均以英文IllegalStateException保留cause，未把读取失败、坏值、冻结冲突或缺失续期键包装为空成功，也未记录条件正文或连接信息。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅新增后端Redis状态record和存储类，未修改前端、用户文案、i18n、AI卡片、滚动区或渲染组件。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "三类键都含身份和各自session/run/toolCall/jobId边界，Lua仅操作单键因此Cluster无跨槽；revision原子递增、SET NX冻结和同指纹幂等覆盖多实例写入，所有写入/续期有正TTL且无KEYS、SCAN、PERSIST或数据库调用，终态可显式删除。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批只处理Java对象与完整JSON字符串及Redis标量值，没有字节流、增量UTF-8、SSE分帧、代理对、字素簇或正文截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "原八个新测试分别以独立Maven -Dtest=类#方法命令取得RED后GREEN，其中draft显式续期的初版写续期断言因既有行为直接PASS而未计作RED，改为缺失renew接口后重新完成RED/GREEN。主控浅拷贝返修新增deepFreezesNestedConditionsWithoutChangingReadSemantics，先因原fields.clear后冻结快照也变为空取得断言RED，递归修复后独立GREEN，并分别复跑freezeIsIdempotentAndRejectsDifferentSnapshot与freezesCompleteInputAndRenewsWithJobHeartbeat各1/1 GREEN；未运行类级、文件级、批量、循环或全量测试。三个生产文件及返修ExportJobInput均经IDEA format.bat -allowDefaults逐文件OK，后端mvn -o -DskipTests compile为BUILD SUCCESS且显示classes up to date，返修GREEN已实际编译373个生产源文件。真实Redis、Spring容器、服务和接口均NOT_RUN，未使用CU或子代理，未commit/push。"
+        }
+      }
     }
   ]
 }

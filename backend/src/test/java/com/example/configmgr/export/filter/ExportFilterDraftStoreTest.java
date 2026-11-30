@@ -1,0 +1,289 @@
+package com.example.configmgr.export.filter;
+
+import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class ExportFilterDraftStoreTest {
+
+    @Test
+    void keepsRunOwnedDraftAndRevision() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        AiProperties properties = new AiProperties();
+        properties.setSessionTtl(Duration.ofMinutes(5));
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
+        ExportFilterDraftStore otherInstance = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
+        List<ExportJobInput.Item> firstItems = List.of(
+                item("CURRENCY", "CNY"),
+                item("DOC_TYPE", "PURCHASE"));
+        List<ExportJobInput.Item> revisedItems = List.of(
+                item("CURRENCY", "USD"),
+                item("TAX_RATE", "VAT"));
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            ExportFilterDraftStore.Draft first = store.write("session-1", "run-1", firstItems);
+            ExportFilterDraftStore.Draft revised = store.write("session-1", "run-1", revisedItems);
+
+            assertThat(first.revision()).isEqualTo(1L);
+            assertThat(first.items()).containsExactlyElementsOf(firstItems);
+            assertThat(revised.revision()).isEqualTo(2L);
+            assertThat(revised.items()).containsExactlyElementsOf(revisedItems);
+            assertThat(otherInstance.read("session-1", "run-1")).isEqualTo(revised);
+            assertThat(store.read("session-1", "run-2")).isNull();
+            assertThat(store.read("session-2", "run-1")).isNull();
+            assertThat(fake.ttls.values()).containsExactly(Duration.ofMinutes(5));
+            assertThat(fake.permanentKeys()).isEmpty();
+        }
+    }
+
+    @Test
+    void keepsConfirmationOwnedByRunAndToolCall() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        AiProperties properties = new AiProperties();
+        properties.setSessionTtl(Duration.ofMinutes(5));
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
+        ExportFilterDraftStore otherInstance = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
+        List<ExportJobInput.Item> confirmedItems = List.of(item("CURRENCY", "CNY"), item("DOC_TYPE", "PURCHASE"));
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            store.write("session-1", "run-1", confirmedItems);
+            ExportFilterDraftStore.Draft confirmed = store.confirm("session-1", "run-1", "tool-1");
+            store.write("session-1", "run-1", List.of(item("CURRENCY", "USD")));
+
+            assertThat(confirmed.revision()).isEqualTo(1L);
+            assertThat(confirmed.items()).containsExactlyElementsOf(confirmedItems);
+            assertThat(otherInstance.readConfirmed("run-1", "tool-1")).isEqualTo(confirmed);
+            assertThat(store.readConfirmed("run-2", "tool-1")).isNull();
+            assertThat(store.readConfirmed("run-1", "tool-2")).isNull();
+            assertThat(store.readConfirmed("run-1", "tool-1").items()).containsExactlyElementsOf(confirmedItems);
+            assertThat(fake.ttls.values()).containsOnly(Duration.ofMinutes(5));
+            assertThat(fake.permanentKeys()).isEmpty();
+        }
+    }
+
+    @Test
+    void refreshesDraftTtlOnExplicitActivity() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        AiProperties properties = new AiProperties();
+        properties.setSessionTtl(Duration.ofMinutes(5));
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
+            fake.advance(Duration.ofMinutes(4));
+            store.renew("session-1", "run-1");
+            fake.advance(Duration.ofMinutes(4));
+
+            ExportFilterDraftStore.Draft draft = store.read("session-1", "run-1");
+            assertThat(draft).isNotNull();
+            assertThat(draft.revision()).isEqualTo(1L);
+            assertThat(draft.items()).containsExactly(item("CURRENCY", "CNY"));
+        }
+    }
+
+    @Test
+    void deletesDraftAndConfirmationByTheirOwners() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), new AiProperties());
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
+            store.confirm("session-1", "run-1", "tool-1");
+
+            store.delete("session-1", "run-1");
+            assertThat(store.read("session-1", "run-1")).isNull();
+            assertThat(store.readConfirmed("run-1", "tool-1")).isNotNull();
+
+            store.deleteConfirmed("run-1", "tool-1");
+            store.deleteConfirmed("run-1", "tool-1");
+            assertThat(store.readConfirmed("run-1", "tool-1")).isNull();
+            assertThat(fake.strings).isEmpty();
+            assertThat(fake.permanentKeys()).isEmpty();
+        }
+    }
+
+    @Test
+    void failsClosedWhenDraftCannotBeRead() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), new AiProperties());
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
+            store.confirm("session-1", "run-1", "tool-1");
+            fake.goDown();
+
+            assertThatThrownBy(() -> store.read("session-1", "run-1"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Failed to read export filter draft");
+            assertThatThrownBy(() -> store.readConfirmed("run-1", "tool-1"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Failed to read confirmed export filter draft");
+
+            fake.heal();
+            fake.corruptAll("null");
+            assertThatThrownBy(() -> store.read("session-1", "run-1"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Cannot parse export filter draft");
+            assertThatThrownBy(() -> store.readConfirmed("run-1", "tool-1"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Cannot parse confirmed export filter draft");
+        }
+    }
+
+    private static ExportJobInput.Item item(String defCode, String value) {
+        Map<String, Object> field = new LinkedHashMap<>();
+        field.put("fieldCode", "code");
+        field.put("operator", "EQ");
+        field.put("value", value);
+        return new ExportJobInput.Item(defCode, Map.of("fields", List.of(field)));
+    }
+
+}
+
+@SuppressWarnings("unchecked")
+final class ExportFilterRedisFake {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    final Map<String, String> strings = new ConcurrentHashMap<>();
+
+    final Map<String, Duration> ttls = new ConcurrentHashMap<>();
+
+    private final Map<String, Long> deadlines = new ConcurrentHashMap<>();
+
+    private final AtomicLong clockMs = new AtomicLong(1_000_000L);
+
+    final StringRedisTemplate redis = mock(StringRedisTemplate.class);
+
+    private final ValueOperations<String, String> values = mock(ValueOperations.class);
+
+    private volatile boolean down;
+
+    ExportFilterRedisFake() {
+        when(this.redis.opsForValue()).thenReturn(this.values);
+        when(this.values.get(anyString())).thenAnswer(invocation -> {
+            checkAlive();
+            return live(invocation.getArgument(0));
+        });
+        doAnswer(invocation -> {
+            checkAlive();
+            put(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2));
+            return null;
+        }).when(this.values).set(anyString(), anyString(), any(Duration.class));
+        when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                .thenAnswer(invocation -> execute(invocation.getArgument(0), invocation.getArgument(1),
+                        invocation.getArguments()));
+        when(this.redis.expire(anyString(), any(Duration.class))).thenAnswer(invocation -> {
+            checkAlive();
+            String key = invocation.getArgument(0);
+            if (live(key) == null) {
+                return false;
+            }
+            Duration ttl = invocation.getArgument(1);
+            this.ttls.put(key, ttl);
+            this.deadlines.put(key, this.clockMs.get() + ttl.toMillis());
+            return true;
+        });
+        when(this.redis.delete(anyString())).thenAnswer(invocation -> {
+            checkAlive();
+            String key = invocation.getArgument(0);
+            this.deadlines.remove(key);
+            this.ttls.remove(key);
+            return this.strings.remove(key) != null;
+        });
+    }
+
+    List<String> permanentKeys() {
+        return this.strings.keySet().stream().filter(key -> !this.deadlines.containsKey(key)).toList();
+    }
+
+    void advance(Duration duration) {
+        this.clockMs.addAndGet(duration.toMillis());
+    }
+
+    void goDown() {
+        this.down = true;
+    }
+
+    void heal() {
+        this.down = false;
+    }
+
+    void corruptAll(String raw) {
+        this.strings.replaceAll((key, value) -> raw);
+    }
+
+    private synchronized Object execute(RedisScript<?> script, List<String> keys, Object[] invocationArgs)
+            throws Exception {
+        checkAlive();
+        String body = script.getScriptAsString();
+        Object[] args = java.util.Arrays.copyOfRange(invocationArgs, 2, invocationArgs.length);
+        String key = keys.getFirst();
+        if (body.contains("EXPORT_DRAFT_WRITE")) {
+            String current = live(key);
+            long revision = current == null ? 1L
+                    : MAPPER.readValue(current, ExportFilterDraftStore.Draft.class).revision() + 1L;
+            List<ExportJobInput.Item> items = MAPPER.readValue(String.valueOf(args[0]), new TypeReference<>() {
+            });
+            ExportFilterDraftStore.Draft written = new ExportFilterDraftStore.Draft(items, revision);
+            put(key, MAPPER.writeValueAsString(written), Duration.ofMillis(Long.parseLong(String.valueOf(args[1]))));
+            return revision;
+        }
+        if (body.contains("EXPORT_JOB_FREEZE")) {
+            if (live(key) != null) {
+                return 0L;
+            }
+            put(key, String.valueOf(args[0]), Duration.ofMillis(Long.parseLong(String.valueOf(args[1]))));
+            return 1L;
+        }
+        throw new IllegalArgumentException("Unsupported script: " + body);
+    }
+
+    private void put(String key, String value, Duration ttl) {
+        if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+            throw new IllegalArgumentException("A finite positive TTL is required");
+        }
+        this.strings.put(key, value);
+        this.ttls.put(key, ttl);
+        this.deadlines.put(key, this.clockMs.get() + ttl.toMillis());
+    }
+
+    private String live(String key) {
+        Long deadline = this.deadlines.get(key);
+        if (deadline != null && deadline <= this.clockMs.get()) {
+            this.strings.remove(key);
+            this.deadlines.remove(key);
+            this.ttls.remove(key);
+            return null;
+        }
+        return this.strings.get(key);
+    }
+
+    private void checkAlive() {
+        if (this.down) {
+            throw new IllegalStateException("Redis unavailable");
+        }
+    }
+
+}
