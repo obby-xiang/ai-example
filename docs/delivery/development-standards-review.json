@@ -10675,6 +10675,33 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "本批仅处理完整JSON、Lua字符串、历史消息元数据和既有键集合，未修改字节流、增量UTF-8、SSE分帧或正文截断。"},
         "verification-review": {"status": "checked", "reason": "K3.1 Pro对空items、选择卡、换任务、冻结Runner、PostgreSQL、续期/销毁及本次三项缺陷均执行独立单点RED→GREEN；conditions:null现有守卫首次PASS，未伪造RED。合法/缺失身份分别1/1 PASS；清空CNY摘要/hash 1/1 PASS；早前非空推理恢复及suppress控制1/1 PASS。真实临时Memurai两次revision得到items=[]且TTL存在，实例已关闭。mvn -o -DskipTests compile BUILD SUCCESS，git diff --cached --check通过；本批无前端改动，typecheck NOT_RUN。5个新增触及生产文件IDEA Reformat均OK，既有TenantIdentityFilter缩进噪声已恢复；第三方MTStartupLicenseCheckActivity disposed异常已记录。主控仅代码复核未重复测试；未运行类级/批量/循环/全量测试，未使用CU。两项disclosure失败/超时归因仍UNKNOWN；真实服务、浏览器、DeepSeek、Cluster和多实例最终复测NOT_RUN，未commit/push。"}
       }
+    },
+    {
+      "fingerprint": "sha256:aa5d836540790a1782be563c669271a581278bb5ab264e18c2a5fa2910fe11b5",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核前端任务身份头回归修复，K3.1 Pro施工。726728fb真实DeepSeek复测证明REST身份矩阵正确，但浏览器任务列表、详情和导航因前端未给/api/tasks附加身份头而400。本批只把/tasks及子路径纳入既有isAiConversationPath，复用当前页签身份和原排除规则，不改后端、不绕过缺头拒绝。",
+      "reviewedAt": "2026-12-01T03:45:00+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "前端任务业务请求复用AI对话域同一租户/用户身份头。",
+          "reason": "后端/api/tasks已纳入TenantIdentityFilter，前端原仅/ai路径加头造成真实页面全部400。",
+          "impact": "/tasks和/tasks/{id}使用当前页签身份；/ai/tenants、模型配置、健康和其他非身份路径不加头，未选身份仍由后端fail-closed。"
+        }
+      ],
+      "files": [
+        {"path": "frontend/src/api/http.ts", "status": "checked", "reason": "仅同步请求拦截器身份范围注释，实际headers合并、无身份fail-closed和排除逻辑不变。"},
+        {"path": "frontend/src/utils/ai-identity.ts", "status": "checked", "reason": "规范URL后/tasks及/tasks/子路径直接纳入身份域，在AI排除判断之前返回；复用identityHeaders，不新增存储、头名、依赖或身份来源。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有axios拦截器、isAiConversationPath和identityHeaders，不新增依赖或第二套身份机制。"},
+        "java-api-style": {"status": "not-affected", "reason": "本批仅两个TypeScript生产文件，无Java改动。"},
+        "logging-exception-safety": {"status": "checked", "reason": "路径判断无异常吞没；未选身份仍不伪造空身份，由后端返回明确身份拒绝，其他请求错误处理不变。"},
+        "toc-interaction": {"status": "checked", "reason": "仅修复任务列表/详情/导航请求身份，不新增提示、卡片、点击步骤或技术文案。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "只增加HTTP请求头路径匹配，不涉及Redis、数据库、并发、租约或会话状态存储；前后端身份边界一致。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅URL路径与请求头字符串，不修改流式解析、Unicode或SSE。"},
+        "verification-review": {"status": "checked", "reason": "单test name首次RED证明/tasks缺X-Tenant-Id，生产修复后同一命令1/1 PASS，/tasks与/tasks/42均携带7/71且/ai/tenants无身份头；npm run typecheck通过，两个生产TS文件IDEA Reformat OK，第三方MTStartupLicenseCheckActivity disposed异常已记录，git diff --cached --check通过。主控仅代码复核未重复测试；未运行类级/批量/循环/全量测试，未使用CU。726728fb真实DeepSeek报告记录REST合法启动与身份负例PASS、浏览器P0首败；本修复后的真实浏览器、刷新恢复、清空摘要和DeepSeek最终复测仍NOT_RUN，未commit/push。"}
+      }
     }
   ]
 }

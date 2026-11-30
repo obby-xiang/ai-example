@@ -1,11 +1,11 @@
 import { logCaughtError } from '@/utils/log-caught-error'
 /**
- * AI 对话域的**租户/用户身份**（Task 4）。
+ * AI 对话域与任务业务请求的**租户/用户身份**（Task 4）。
  *
  * <h2>口径</h2>
  * <ul>
- * <li>身份只作用于 AI 对话域：会话、运行态、浏览器镜像、表单草稿、页签所有权与所有
- *   AI 请求头（{@code X-Tenant-Id} / {@code X-User-Id}）。业务数据与模型配置不纳入。</li>
+ * <li>身份作用于 AI 对话域与任务业务请求：会话、运行态、浏览器镜像、表单草稿、页签所有权与所有
+ *   AI/任务请求头（{@code X-Tenant-Id} / {@code X-User-Id}）。业务数据本身与模型配置不纳入。</li>
  * <li>身份存 {@code sessionStorage}（页签级，与其它页签状态同生命周期），键 {@link AI_IDENTITY_KEY}。</li>
  * <li>一旦选定身份，浏览器存储键一律带 {@code tenantId:userId} 指纹，不同身份**不共享**
  *   镜像、草稿、会话 id 与页签锁；无身份（尚未接入目录）时退回旧的单用户键形，避免
@@ -212,9 +212,9 @@ const IDENTITY_EXCLUDED_EXACT = ['/ai/health', '/ai/tools', '/ai/tenants']
 const IDENTITY_CONFIG_SUBTREES = ['/ai/providers', '/ai/models', '/ai/settings']
 
 /**
- * 该 AI 端点是否属于**对话域**（需要身份头）。
+ * 该 AI 或任务业务端点是否属于身份域（需要身份头）。
  *
- * <p>与后端 `TenantIdentityFilter` 的边界逐条对齐：`/ai` 根路径及其下除
+ * <p>与后端 `TenantIdentityFilter` 的边界逐条对齐：`/tasks` 子树，以及 `/ai` 根路径及其下除
  * {@link IDENTITY_EXCLUDED_EXACT}（仅精确路径）与 {@link IDENTITY_CONFIG_SUBTREES}（整棵子树）
  * 之外的全部入口都带身份头 —— 包括 `startup-resume` 的读取/扫描，以及 `tools/...` 子路径。
  */
@@ -227,6 +227,9 @@ export function isAiConversationPath(url: string): boolean {
   // 后端只剥一个结尾斜杠再比对（`/api/ai/tools/` 视同精确路径）。
   if (path.length > 1 && path.endsWith('/')) {
     path = path.slice(0, -1)
+  }
+  if (path === '/tasks' || path.startsWith('/tasks/')) {
+    return true
   }
   if (path !== '/ai' && !path.startsWith('/ai/')) {
     return false

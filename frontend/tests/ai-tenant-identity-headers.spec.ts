@@ -93,6 +93,30 @@ describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
       .toEqual(['/ai/tenants'])
   })
 
+  it('task list and detail reuse conversation identity headers while tenant directory stays unheaded', async () => {
+    writeAiIdentity({ tenantId: 7, userId: 71 })
+
+    await http.get('/tasks')
+    await http.get('/tasks/42')
+    await http.get('/ai/tenants')
+
+    const byUrl = (url: string): InternalAxiosRequestConfig => {
+      const found = captured.find((config) => config.url === url)
+      if (!found) {
+        throw new Error(`未捕获请求：${url}`)
+      }
+      return found
+    }
+    for (const url of ['/tasks', '/tasks/42']) {
+      const headers = byUrl(url).headers as { get?: (name: string) => string | null }
+      expect(headers.get?.('X-Tenant-Id')).toBe('7')
+      expect(headers.get?.('X-User-Id')).toBe('71')
+    }
+    const excluded = byUrl('/ai/tenants').headers as { get?: (name: string) => string | null }
+    expect(excluded.get?.('X-Tenant-Id') ?? null).toBeNull()
+    expect(excluded.get?.('X-User-Id') ?? null).toBeNull()
+  })
+
   it('19 位 long 长号取权威 sessionIdText（不经过 JSON.parse）', async () => {
     writeAiIdentity({ tenantId: 7, userId: 71 })
     const sessionId = await aiApi.createSession()
