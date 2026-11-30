@@ -9840,6 +9840,77 @@
           "reason": "真实B1首败来自主控DeepSeek复测e005b4d0，本批未冒充重新运行真实模型。CreateEntryCorrectionHitlTest#rejectedCreateTaskDoesNotCorrectAgainOrExecute先因history outcome cancelled而非rejected取得RED，修复后验证rejected/REJECTED、用户摘要、模型原文、assistant无stopped、pending REJECTED及零副作用GREEN。frontendCancelledToolKeepsFrontendCancellationInHistory先因RUN_CANCELLED而非FRONTEND_CANCELLED取得RED，恢复分支后GREEN。cancelledCreateTask补envelope/RUN_CANCELLED、history stopped=true及定稿摘要对照并GREEN；rejectedPlainStop、cancelledPlainStop和ResilientChatServiceMemoryWriteTest#parkedCancellationSettlesHistoryFramesAndEstimatedContext逐点GREEN。3个生产文件执行IDEA Reformat并剔除历史格式噪声，最终Maven -o -DskipTests compile实际重新编译364源文件成功。未运行类级/批量/循环/全量测试，未启动服务、未使用CU或子代理，前端无改动故未跑无关前端测试。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b2d9778fc52ee186d0e63361887a96bbc33e1c4c683c0605b7146fb55b204b85",
+      "status": "reviewed",
+      "reason": "仅做三份导出固定筛选设计、实施计划和测试方案的一致性复核，未修改生产或测试代码。发现并修正文档断链：Task 3过早删字段/步骤、AI确认编辑值未完整传入启动服务、前端确认请求缺当前值、ConditionsForm删除前未清理全部生产引用，以及每批DeepSeek真实复测被错误推迟到末尾。补齐空多选、pending草案丢失负例，保留全部NOT_RUN边界和后续施工限制。主控已核对三态Redis、当前输入确认链、删除顺序、指定场景和NOT_RUN边界，三份最终暂存文档及审查记录一致性复核通过，最终指纹匹配。",
+      "reviewedAt": "2026-11-30T11:10:57+08:00",
+      "reviewer": "Kimi主控逐段复核 / K3.1 Pro文档复核",
+      "specChanges": [
+        {
+          "change": "明确固定四类筛选控件、按需公共定义、后端动态选项、配置项选择始终确认及AI筛选启动合并卡；明确配置替换默认、未明确使用代码默认，CNY仅作可编辑预填。",
+          "reason": "保证三份文档逐项承接用户最终要求，不把公共筛选强制到所有配置，不跳过配置选择或启动确认。",
+          "impact": "设计、计划、指定AI场景和测试矩阵口径一致；创建确认、配置选择确认和筛选启动确认不重复、不遗漏。"
+        },
+        {
+          "change": "确认输入链补全为当前编辑值经ConfirmRequest/AiController/ConfirmGate写回pending，续跑仅按该当前输入调用ExportLaunchService；前端SSE类型、编辑态和api/ai.ts同步提交，Runner只读Redis冻结作业输入。",
+          "reason": "原计划只写确认请求携带值，未说明控制器、gate、续跑和前端如何传递，可能回到旧taskId/旧条件启动。",
+          "impact": "最新fingerprint来自当前编辑值；会话草案、确认冻结和作业输入三态可执行，pending草案或作业输入不可读均fail-closed，不静默全量。"
+        },
+        {
+          "change": "TaskItem.conditionJson、条件PUT、QUERY_COND和V5迁移移至Task 6，在全部新读链接通并清理生产引用后同批删除；ConditionsForm及旧草案投影先清引用再删，数据浏览ConditionForm保留。",
+          "reason": "Task 3提前删除会使Task 4/5仍引用旧字段或步骤而无法编译，直接删ConditionsForm也会留下生产引用断链。",
+          "impact": "计划按批次可编译、可执行，不保留旧协议兼容、旧字段双读或静默全量回退，不误删其他页面共用组件。"
+        },
+        {
+          "change": "每批均由K3.1 Pro施工、主控逐hunk代码复核、DeepSeek独立真实复测；新增空多选和pending草案丢失负例，所有测试状态继续NOT_RUN。",
+          "reason": "原文把真实复测统一推迟到全部任务完成后，与每批复测要求冲突，且缺少草案丢失和空多选语义验证。",
+          "impact": "验证按批次闭环，单点测试禁止批量；空表单明确全量与空多选未使用字段不混淆，不虚构PASS或真实模型验证结果。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/superpowers/plans/2026-11-30-export-fixed-filter-launch.md",
+          "status": "checked",
+          "reason": "逐任务核对可执行性后，修正ConfirmRequest实际路径并补AiController、SpToolCallingManager、前端api/types；Task 3不再提前删字段/步骤，Task 6补齐TaskItem/TaskService/run/resume/SpToolCallingManager及旧草案投影删除边界。每批复测要求与测试命令保持独立单点。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-11-30-export-fixed-filter-launch-design.md",
+          "status": "checked",
+          "reason": "确认固定筛选模型、公共定义可选、动态选项、选择确认和合并卡与用户要求一致；补清确认当前值经gate回写pending及Runner只读冻结快照，数据库迁移和ConditionsForm删除均以全部新消费者切换完成为前提。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅编辑既有设计、计划和测试方案Markdown，没有修改manifest、锁文件、生产imports或引入新依赖；文档仍要求后续复用现有业务服务和组件。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改Java/TypeScript/Vue源码，无集合、注解、JSON实体或控制块变化；仅在计划文档中调整类名、文件路径和删除顺序。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "文档明确schema、选项、校验、冻结、pending草案和作业输入读取失败均fail-closed并保留真实错误，不伪造空选项、空条件、全量结果或PASS，不隐藏原始回执。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "AI只预选/预填且配置项选择卡与筛选启动合并卡始终显示，用户可编辑CNY；人工页面才使用筛选弹窗。拒绝/取消不创建作业或误显示已停止，主动停止状态保持真实，创建和启动审批不绕过。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "文档保留Redis会话草案→确认冻结→作业输入三态及revision/fingerprint、TTL/心跳和多实例读取，Runner不读会话草案或任务旧条件；不新增数据库条件字段，旧列在新链接通后迁移删除。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批只修改中文Markdown设计与验证口径，未涉及UTF-8解码、SSE分帧、代理对、字素簇或截断实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐行审读三份文档并交叉核对现有ConfirmRequest、ConfirmGate、AiController、SpToolCallingManager、TaskItem/conditionJson和ConditionsForm引用，修正后再次核对任务链闭合。第三份docs/verification测试方案同步补齐空多选、pending草案丢失及每批DeepSeek真实复测要求，全部结果仍NOT_RUN。本批未运行测试、编译、服务或真实模型，未使用CU或子代理，未提交或推送。"
+        }
+      }
     }
   ]
 }
