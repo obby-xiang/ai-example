@@ -1219,6 +1219,23 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
+    void terminalTimelineReusesPersistedReasoningOnlyToolSegmentsWhenArchiveIsTruncated() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture("", "首个创建前的纯思考");
+
+        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
+
+        assertThat(completed).isNotNull();
+        TranscriptEntry actual = completed.stream()
+                .filter(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId()))
+                .findFirst().orElseThrow();
+        assertThat(actual.text()).isEmpty();
+        assertThat(actual.reasoning()).isEqualTo("首个创建前的纯思考");
+        assertThat(actual.segments()).isEqualTo(fixture.persistedAssistant().segments());
+        assertThat(actual.segments()).extracting(TranscriptEntry.SegmentView::kind)
+                .containsExactly("reasoning", "tool");
+    }
+
+    @Test
     void terminalTimelineRejectsPersistedToolSegmentsWithDifferentReasoning() {
         PersistedTimelineFixture fixture = persistedTimelineFixture();
         this.persisted.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
@@ -1492,18 +1509,26 @@ class TerminalTranscriptRecoveryTest {
     }
 
     private PersistedTimelineFixture persistedTimelineFixture() {
+        return persistedTimelineFixture("工具正文", "早期推理");
+    }
+
+    private PersistedTimelineFixture persistedTimelineFixture(String text, String reasoning) {
         PendingToolCall pending = pending("tool-1");
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(pending));
         when(this.store.pendings(RUN_ID)).thenReturn(List.of(pending));
-        AssistantMessage tools = AssistantMessage.builder().content("工具正文")
+        AssistantMessage tools = AssistantMessage.builder().content(text)
                 .toolCalls(List.of(toolCall("tool-1")))
-                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "早期推理"))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, reasoning))
                 .build();
         List<Message> history = List.of(new UserMessage("问"), tools, response("tool-1"));
-        RunSnapshot snapshot = snapshot(history, "工具正文");
+        RunSnapshot snapshot = snapshot(history, text);
         SseChatEmitter out = emitter();
-        out.reasoningDelta("早期推理");
-        emitText(out, "工具正文");
+        out.reasoningDelta(reasoning);
+        if (text.isEmpty()) {
+            out.reasoningEnd();
+        } else {
+            emitText(out, text);
+        }
         out.toolStart(pending);
         List<TranscriptEntry> initial = ReflectionTestUtils.invokeMethod(this.chatService, "buildTerminalEntries",
                 RUN_ID, snapshot, history, true);

@@ -10876,6 +10876,26 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "只控制完整reasoning字符串展示归属，不改变字符流、分帧或持久化正文。"},
         "verification-review": {"status": "checked", "reason": "单点模型→宿主→模型归属先见宿主复制模型思考RED，修复后1/1 GREEN，模型各自思考/时刻正确、宿主仅自身tool；终态宿主metadata保留但展示reasoning清空RED→GREEN；严格归档fallback复跑PASS。后端compile BUILD SUCCESS、6个生产文件Reformat OK、cached diff check通过。真实DeepSeek刷新/停止待最终复测，未运行批量/循环/全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:42fe9952fc8819f27eb7bc0b6cb76d15e2da53279c2da049e0fb7aef4a2f73b9",
+      "status": "reviewed",
+      "reason": "精确reasoning-only+tool单点在local完整且metadata一致时直接PASS，真实run首因仍需区分local不完整或内容不一致。Kimi主控复核，K3.1 Pro仅增加local candidate不匹配的安全DEBUG诊断，不改变匹配、归档或业务语义；另保留两个直接PASS的精确回归测试，不宣称问题已修。",
+      "reviewedAt": "2026-12-01T13:44:12+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "仅工具entry本地匹配失败且DEBUG开启时记录expected长度和最多20段的kind/textChars/toolCallId/entryId/seq/boundary；无正文/参数/密钥，归档fallback与返回不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用Slf4j与现有Map/List，无新增依赖。"},
+        "java-api-style": {"status": "checked", "reason": "诊断helper有界且方法规模符合规范，仅DEBUG构造样本。"},
+        "logging-exception-safety": {"status": "checked", "reason": "日志只含安全标量并限制20段，不输出实际/预期思考正文、工具参数或密钥，不吞异常。"},
+        "toc-interaction": {"status": "not-affected", "reason": "仅后端DEBUG，无UI或文案变化。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "只在emitLock内读现有local timeline，不写Redis/DB、不改变并发或归档窗口。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "仅计算Java字符串长度，不修改文本、分帧或匹配。"},
+        "verification-review": {"status": "checked", "reason": "日志单点先RED后GREEN，含安全摘要且两种敏感正文和参数均不出现；正常reasoning-only回归PASS。另两个精确回归直接PASS，明确非RED、非真实问题修复证据。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实诊断复现待执行。"}
+      }
     }
   ]
 }

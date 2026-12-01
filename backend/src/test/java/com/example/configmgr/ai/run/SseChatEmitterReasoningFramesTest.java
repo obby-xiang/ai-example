@@ -148,6 +148,45 @@ class SseChatEmitterReasoningFramesTest {
 	}
 
 	@Test
+	void localTranscriptMismatchLogsOnlySafeTimelineSummary() {
+		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+				.getLogger(SseChatEmitter.class);
+		ch.qos.logback.classic.Level previousLevel = logger.getLevel();
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+				new ch.qos.logback.core.read.ListAppender<>();
+		logs.start();
+		logger.setLevel(ch.qos.logback.classic.Level.DEBUG);
+		logger.addAppender(logs);
+		try {
+			PendingToolCall pending = new PendingToolCall();
+			pending.setToolCallId("call-safe");
+			pending.setName("create_task");
+			this.emitter.reasoningDelta("敏感实际思考正文");
+			this.emitter.toolStart(pending);
+			List<com.example.configmgr.ai.history.TranscriptEntry.ToolCallView> calls = List.of(
+					new com.example.configmgr.ai.history.TranscriptEntry.ToolCallView(
+							"call-safe", "function", "create_task", "{}"));
+
+			List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> result =
+					this.emitter.transcriptSegments("entry-safe", calls, "", "敏感预期思考正文");
+
+			assertThat(result).isNull();
+			List<String> messages = logs.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+					.toList();
+			assertThat(messages).anyMatch(message -> message.contains("local transcript candidate mismatch")
+					&& message.contains("runId=" + RUN_ID) && message.contains("entryId=entry-safe")
+					&& message.contains("expectedTextChars=0") && message.contains("expectedReasoningChars=8")
+					&& message.contains("localSegments=2") && message.contains("kind=reasoning")
+					&& message.contains("toolCallId=call-safe") && message.contains("messageBoundary="));
+			assertThat(String.join("\n", messages))
+					.doesNotContain("敏感实际思考正文", "敏感预期思考正文", "{}");
+		} finally {
+			logger.detachAppender(logs);
+			logger.setLevel(previousLevel);
+		}
+	}
+
+	@Test
 	void emptyReasoningChunkEmitsNoFrame() {
 		// 上游每帧都带 reasoning_content=""（spring-ai 缺省占位）：不得每帧发一个空思考 delta
 		this.emitter.reasoningDelta("");

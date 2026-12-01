@@ -263,6 +263,53 @@ class TranscriptWritePointsTest {
 	}
 
 	@Test
+	void pendingReasoningOnlyToolUsesCompleteLocalTimelineWhenArchiveIsTruncated() {
+		RunRegistry runRegistry = mock(RunRegistry.class);
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(), this.mapper,
+				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
+				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
+				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
+				new ToolResultLimiter(this.properties));
+		ReflectionTestUtils.setField(out, "deliveryIdentity",
+				new com.example.configmgr.ai.tenant.TenantUser(TENANT, USER));
+		when(runRegistry.find(RUN_ID)).thenReturn(out);
+		SpToolCallingManager manager = new SpToolCallingManager(this.store, runRegistry,
+				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
+				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
+		manager.setConversationTranscriptStore(this.transcript);
+		RunSnapshot snapshot = snapshot();
+		PendingToolCall pending = pending("create-reasoning-only");
+		String reasoning = "首个创建前的真实长思考".repeat(600);
+		int split = reasoning.length() / 2;
+		AssistantMessage assistant = AssistantMessage.builder().content("")
+			.properties(Map.of("reasoningContent", reasoning))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("create-reasoning-only", "function", "create_task", "{}")))
+			.build();
+		out.reasoningDelta(reasoning.substring(0, split));
+		out.reasoningDelta(reasoning.substring(split));
+		out.toolStart(pending);
+		FrameStore truncated = mock(FrameStore.class);
+		when(truncated.readFromWithStatus(anyString(), any(Long.class), any(Integer.class)))
+			.thenReturn(new FrameStore.ReadResult(List.of(), false, true));
+		ReflectionTestUtils.setField(out, "frames", truncated);
+
+		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
+				new Prompt(List.of(new UserMessage("原话"))), assistant, List.of(pending));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
+		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		TranscriptEntry persisted = entries.getValue().getFirst();
+		assertThat(persisted.text()).isEmpty();
+		assertThat(persisted.reasoning()).isEqualTo(reasoning);
+		assertThat(persisted.segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "tool");
+		assertThat(persisted.segments().getFirst().text()).isEqualTo(reasoning);
+		assertThat(persisted.segments().getFirst().startedAt()).isNotNull();
+		assertThat(persisted.segments().getFirst().lastFrameAt()).isNotNull();
+	}
+
+	@Test
 	void pendingToolTranscriptsKeepReasoningOwnershipAcrossModelHostModelEntries() throws Exception {
 		RunRegistry runRegistry = mock(RunRegistry.class);
 		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(), this.mapper,

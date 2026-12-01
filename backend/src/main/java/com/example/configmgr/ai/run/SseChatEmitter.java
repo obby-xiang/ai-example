@@ -245,6 +245,8 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 public class SseChatEmitter {
 
+    private static final int TRANSCRIPT_LOG_SEGMENT_LIMIT = 20;
+
     /**
      * 进程级共享资源的实例所有者；池本体只在所有者构造器中创建并随所有者关闭。
      */
@@ -3543,8 +3545,37 @@ public class SseChatEmitter {
             if (local != null) {
                 return local;
             }
+            if (!expectedCalls.isEmpty() && log.isDebugEnabled()) {
+                logLocalTranscriptMismatch(entryId, text, reasoning);
+            }
         }
         return archivedTranscriptSegments(entryId, expectedCalls, text, reasoning, correctionEvidence);
+    }
+
+    private void logLocalTranscriptMismatch(String entryId, String text, String reasoning) {
+        int total = this.transcriptTimeline.size();
+        log.debug("local transcript candidate mismatch runId={} entryId={} expectedTextChars={} "
+                        + "expectedReasoningChars={} localSegments={} localSegmentSample={}/{} segments={}",
+                this.runId, entryId, StringUtils.length(text), StringUtils.length(reasoning), total,
+                Math.min(total, TRANSCRIPT_LOG_SEGMENT_LIMIT), TRANSCRIPT_LOG_SEGMENT_LIMIT,
+                localTranscriptSegmentSummary());
+    }
+
+    private List<Map<String, Object>> localTranscriptSegmentSummary() {
+        int sampleSize = Math.min(this.transcriptTimeline.size(), TRANSCRIPT_LOG_SEGMENT_LIMIT);
+        List<Map<String, Object>> sample = new ArrayList<>(sampleSize);
+        for (int i = 0; i < sampleSize; i++) {
+            TranscriptSegment segment = this.transcriptTimeline.get(i);
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("kind", segment.kind);
+            view.put("textChars", segment.text == null ? 0 : segment.text.length());
+            view.put("toolCallId", segment.toolCallId);
+            view.put("entryId", segment.entryId);
+            view.put("seq", segment.seq);
+            view.put("messageBoundary", segment.messageBoundary);
+            sample.add(view);
+        }
+        return sample;
     }
 
     public List<TranscriptEntry.SegmentView> transcriptClaimedToolTextSegments(String text, String reasoning) {
