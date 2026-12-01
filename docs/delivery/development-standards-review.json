@@ -10720,6 +10720,55 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅中文测试文档，无流式解析改动。"},
         "verification-review": {"status": "checked", "reason": "证据来自DeepSeek独立报告<deepseek-268f8ec5-final>/report.md及截图/导出文件，五个run均deepseek-v4-pro；A/B/C/D/E1/E2/H PASS，F/G NOT_RERUN，其它恢复形态/Cluster/多实例/en-US NOT_RUN。主控已读完整报告，未伪称运行批量或全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:fa83f2ba17a84c11281f999d71c785ea6a98e531c634461594dd21170f35c05a",
+      "status": "reviewed",
+      "reason": "Kimi主控对35个暂存文件逐hunk复核，K3.1 Pro施工。本批只收敛思考相关实现：真实reasoning默认实时展示、保存并经历史恢复；删除display/persist独立开关和EmptyLength专用推理策略。通用requestExtraBody及seed配置值、ReasoningAwareOpenAiChatModel、ReasoningOrigin、supportsReasoning、correction suppressReasoningContent和前端思考UI均保持。普通空STOP/LENGTH沿用同一冻结runtime与请求参数做既有有界重试，首轮第二次尝试直接使用冻结fullHistory，避免memoryAdvisor重复写入空assistant/用户消息。",
+      "reviewedAt": "2026-12-01T10:57:37+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "删除app.ai.reasoning.display-enabled与persist-content，真实reasoning始终展示并保存。",
+          "reason": "模型是否思考由模型配置和通用请求参数决定，不再由项目第二套开关隐藏或丢弃。",
+          "impact": "有reasoning时实时SSE、terminal transcript、history reasoningContent/segment一致；无reasoning不伪造。已显示reasoning后仍按可见产出阻止自动重试。"
+        },
+        {
+          "change": "删除emptyLengthReasoningRecovery公开配置、持久列、运行快照及专用重试分支。",
+          "reason": "空LENGTH时临时改reasoningEffort/thinking/extraBody属于思考专用策略，增加状态与请求分叉。",
+          "impact": "空STOP/LENGTH统一走既有有界空回复重试，沿用同一冻结runtime、effort、通用extraBody、maxTokens和回放位；H2/PostgreSQL V6删除专用列，通用requestExtraBody不变。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java", "status": "checked", "reason": "仅删除EmptyLength专用配置读取；通用requestExtraBody严格JSON读取与supportsReasoning不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java", "status": "checked", "reason": "ModelCommand移除专用recovery字段及写入校验，通用requestExtraBody序列化和模型其他字段保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java", "status": "checked", "reason": "删除已为空的Reasoning配置类和属性，其他AI运行配置不动。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java", "status": "checked", "reason": "删除专用recovery runtime派生和策略比较；通用extraBody深合并、冻结恢复及同模型reasoning回放构造保留。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/EmptyLengthReasoningRecovery.java", "status": "checked", "reason": "专用策略record及校验无消费者，按规范直接删除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProviderModel.java", "status": "checked", "reason": "删除待V6迁移移除的专用持久列，requestExtraBody和supportsReasoning列保留。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "工具assistant终态段使用真实entry.reasoning，不再被显示开关置空；suppressReasoning与历史回放未改。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "实时reasoning直接发帧并记visible；历史和terminal对账统一真实值。删除专用recovery状态、帧和日志；普通重试保持有界守卫并使用同一冻结runtime/fullHistory。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java", "status": "checked", "reason": "快照仅删除专用恢复策略字段和摘要，通用effort/extraBody/replayEnabled继续冻结。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "首笔快照创建签名移除专用recovery参数，其他首写、身份与持久化语义不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/AiConfigController.java", "status": "checked", "reason": "模型读投影删除专用recovery，通用模型配置与能力字段不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "history不再过滤reasoning segment并透出真实reasoningContent；compaction summary排除保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/dto/ModelView.java", "status": "checked", "reason": "删除专用RecoveryView及公开字段，通用请求扩展不在此DTO暴露的边界不变。"},
+        {"path": "backend/src/main/resources/application.yml", "status": "checked", "reason": "删除app.ai.reasoning段；seed-request-extra-body及其thinking配置值原样保留，仅更新说明。"},
+        {"path": "backend/src/main/resources/db/migration/V6__drop_ai_model_empty_length_reasoning_recovery.sql", "status": "checked", "reason": "H2 V6仅删除已无消费者的专用列，不改写V4/V5。"},
+        {"path": "backend/src/main/resources/db/postgresql/V6__drop_ai_model_empty_length_reasoning_recovery.sql", "status": "checked", "reason": "PostgreSQL与H2逐字一致删除专用列，不影响request_extra_body。"},
+        {"path": "docs/03-技术方案文档-v2.1.md", "status": "checked", "reason": "现行技术方案删除专用策略示例和旧开关说明，改为真实reasoning展示/保存与同策略通用重试。"},
+        {"path": "docs/technical-design.md", "status": "checked", "reason": "空LENGTH当前设计同步为同冻结策略的通用有界重试，其他thinking配置说明不改。"},
+        {"path": "frontend/playwright.config.ts", "status": "checked", "reason": "删除已不存在的显示开关启动参数及旧注释，前端生产渲染和其他E2E配置不动。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有reasoningDelta、历史段、冻结runtime和通用空回复重试，净删除1011行中的专用分支，无新增依赖或并行框架。"},
+        "java-api-style": {"status": "checked", "reason": "逐hunk检查方法规模与复杂度；主要是参数/字段/分支删除，无通配/static import、无新增废弃委托，通用JSON字段保持。"},
+        "logging-exception-safety": {"status": "checked", "reason": "删除专用策略摘要与恢复标记，不隐藏真实上游错误；通用重试仍输出emptyReply、usage、终态和truncated，失败不包装成功。"},
+        "toc-interaction": {"status": "checked", "reason": "模型实际返回思考时复用现有思考中/思考过程与耗时UI并保留刷新历史，无新增提示、开关或技术话术；未返回时不伪造。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "RunSnapshot/RunStore只移除专用策略，通用冻结extraBody、回放位和run身份不变；首轮第二次请求用冻结fullHistory避免advisor重复记忆写，其他run块保持。V6仅业务模型配置表删列，AI会话运行数据仍Redis。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "reasoning仍按上游分片原样out.reasoningDelta并进入既有段对账，不拼接/截断字节或修改UTF-8分帧。"},
+        "verification-review": {"status": "checked", "reason": "K3.1 Pro逐单方法RED→GREEN：默认实时reasoning帧、history透出、terminal visible segments、同冻结runtime/extraBody的LENGTH重试、生产memory冻结历史及V6契约均通过；主控只代码复核未重复测试。mvn -o -DskipTests compile BUILD SUCCESS，13个生产Java/Playwright文件IDEA Reformat OK，git diff --cached --check通过，前端无生产改动typecheck NOT_RUN。未运行类级/批量/循环/全量测试，未使用CU；真实DeepSeek/浏览器/真实迁移NOT_RUN，既有disclosure与缺失旧V6测试引用不在本批处理。"}
+      }
     }
   ]
 }

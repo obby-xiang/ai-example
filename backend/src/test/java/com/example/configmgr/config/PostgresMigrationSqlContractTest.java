@@ -38,6 +38,19 @@ class PostgresMigrationSqlContractTest {
 	}
 
 	@Test
+	void v6DropsEmptyLengthReasoningRecoveryOnBothDialects() throws IOException {
+		Path h2 = Path.of("src/main/resources/db/migration/V6__drop_ai_model_empty_length_reasoning_recovery.sql");
+		Path postgres = PG_DIR.resolve("V6__drop_ai_model_empty_length_reasoning_recovery.sql");
+
+		assertThat(h2).isRegularFile();
+		assertThat(postgres).isRegularFile();
+		assertThat(Files.readString(postgres, StandardCharsets.UTF_8))
+				.isEqualTo(Files.readString(h2, StandardCharsets.UTF_8));
+		assertThat(Files.readString(postgres, StandardCharsets.UTF_8).replaceAll("\\s+", " ").trim())
+				.isEqualTo("ALTER TABLE ai_model DROP COLUMN empty_length_reasoning_recovery;");
+	}
+
+	@Test
 	void v6ScopesConstraintExistenceToCurrentSchemaAndTable() throws IOException {
 		String sql = stripComments(Files.readString(PG_DIR.resolve("V6__task_child_fk.sql"),
 				StandardCharsets.UTF_8));

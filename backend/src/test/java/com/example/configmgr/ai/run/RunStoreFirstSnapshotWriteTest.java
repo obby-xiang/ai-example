@@ -172,8 +172,7 @@ class RunStoreFirstSnapshotWriteTest {
 		public RunSnapshot createWithReasoningPolicy(String runId, String sessionId, AiContext context,
 				List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
 				RunSnapshot.FrozenParams frozen, Map<String, Object> requestExtraBody, String clientRequestId,
-				String requestText, long turnStartedAtMs, String reasoningEffort,
-				com.example.configmgr.ai.config.EmptyLengthReasoningRecovery recovery, boolean reasoningReplayEnabled) {
+				String requestText, long turnStartedAtMs, String reasoningEffort, boolean reasoningReplayEnabled) {
 			throw new AiStateUnavailableException("模拟首笔快照写失败 runId=" + runId);
 		}
 

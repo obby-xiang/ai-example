@@ -200,20 +200,18 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
-    void hiddenReasoningDoesNotBlockToolRecoveryAndStaysPersisted() {
+    void reasoningIsPersistedAndRecoveredIntoVisibleSegmentsByDefault() {
         PendingToolCall pending = pending("tool-1");
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(pending));
         when(this.store.pendings(RUN_ID)).thenReturn(List.of(pending));
         AssistantMessage tools = AssistantMessage.builder().content("")
                 .toolCalls(List.of(toolCall("tool-1")))
-                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "隐藏推理"))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "真实推理"))
                 .build();
         SseChatEmitter out = emitter();
         out.toolStart(pending);
+        out.reasoningDelta("真实推理");
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
-        AiProperties hidden = new AiProperties();
-        hidden.getReasoning().setDisplayEnabled(false);
-        ReflectionTestUtils.setField(this.chatService, "properties", hidden);
 
         Object result = recover(snapshot(List.of(new UserMessage("问"), tools, response("tool-1")), ""));
 
@@ -221,8 +219,9 @@ class TerminalTranscriptRecoveryTest {
         TranscriptEntry recovered = this.persisted.stream()
                 .filter(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
                 .findFirst().orElseThrow();
-        assertThat(recovered.reasoning()).isEqualTo("隐藏推理");
-        assertThat(recovered.segments()).noneMatch(segment -> "reasoning".equals(segment.kind()));
+        assertThat(recovered.reasoning()).isEqualTo("真实推理");
+        assertThat(recovered.segments()).anyMatch(segment -> "reasoning".equals(segment.kind())
+                && "真实推理".equals(segment.text()));
     }
 
     @Test
@@ -1492,7 +1491,6 @@ class TerminalTranscriptRecoveryTest {
 
     private ResilientChatService service(RunStore runStore, RunRegistry runRegistry) {
         AiProperties properties = new AiProperties();
-        properties.getReasoning().setDisplayEnabled(true);
         ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
                 new MessageJsonCodec(new ObjectMapper()), runStore, runRegistry, mock(ToolRegistry.class),
                 mock(ContextBuilder.class), mock(AiSessionService.class), properties, mock(CancellationRegistry.class),

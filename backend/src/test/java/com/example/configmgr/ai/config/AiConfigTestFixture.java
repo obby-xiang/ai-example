@@ -422,7 +422,6 @@ final class AiConfigTestFixture {
 		copy.setSupportsVision(source.getSupportsVision());
 		copy.setSupportsReasoning(source.getSupportsReasoning());
 		copy.setRequestExtraBody(source.getRequestExtraBody());
-		copy.setEmptyLengthReasoningRecovery(source.getEmptyLengthReasoningRecovery());
 		copy.setEnabled(source.isEnabled());
 		copy.setDefault(source.isDefault());
 		copy.setSortOrder(source.getSortOrder());

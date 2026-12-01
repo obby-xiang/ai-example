@@ -385,52 +385,6 @@ public class AiProviderRegistry {
     }
 
 
-    public ProviderRuntime forReasoningRecovery(ProviderRuntime initial, EmptyLengthReasoningRecovery recovery) {
-        if (recovery == null) {
-            return initial;
-        }
-        OpenAiChatOptions options = initial.options() == null ? OpenAiChatOptions.builder().build()
-                : OpenAiChatOptions.fromOptions(initial.options());
-        if (StringUtils.isNotBlank(recovery.reasoningEffort())) {
-            options.setReasoningEffort(recovery.reasoningEffort().trim());
-            Map<String, Object> extraBody = new LinkedHashMap<>(ObjectUtils.defaultIfNull(options.getExtraBody(), Map.of()));
-            extraBody.remove("reasoning_effort");
-            options.setExtraBody(extraBody);
-        }
-        mergeRequestExtraBody(options, recovery.requestExtraBody());
-        Boolean reasoningReplay = initial.chatModel() instanceof ReasoningAwareOpenAiChatModel reasoningModel
-                ? reasoningModel.isReasoningReplayEnabled() : null;
-        ChatModel model = newModel(initial.api(), options, initial.providerId(), reasoningReplay);
-        ChatClient client = ChatClient.builder(model).build();
-        return new ProviderRuntime(initial.providerId(), initial.providerCode(), initial.modelId(), initial.baseUrl(),
-                initial.completionsPath(), initial.runtimeKey(), options, initial.api(), model, client);
-    }
-
-    public EmptyLengthReasoningRecovery emptyLengthReasoningRecovery(Long providerId, String modelId) {
-        return this.configService.emptyLengthReasoningRecovery(providerId, modelId);
-    }
-
-    public static boolean hasDifferentReasoningPolicy(ProviderRuntime initial, ProviderRuntime recovery) {
-        if (initial == recovery || initial == null || recovery == null) {
-            return false;
-        }
-        return !reasoningPolicySignature(initial.options()).equals(reasoningPolicySignature(recovery.options()));
-    }
-
-    private static ReasoningPolicySignature reasoningPolicySignature(OpenAiChatOptions options) {
-        if (options == null) {
-            return new ReasoningPolicySignature(null, Map.of());
-        }
-        Map<String, Object> extraBody = new LinkedHashMap<>(ObjectUtils.defaultIfNull(options.getExtraBody(), Map.of()));
-        Object extensionEffort = extraBody.remove("reasoning_effort");
-        String effort = StringUtils.isNotBlank(options.getReasoningEffort()) ? options.getReasoningEffort().trim()
-                : extensionEffort instanceof String text && StringUtils.isNotBlank(text) ? text.trim() : null;
-        return new ReasoningPolicySignature(effort, extraBody);
-    }
-
-    private record ReasoningPolicySignature(String effort, Map<String, Object> extraBody) {
-    }
-
     /** 缓存条目数（取证/热生效用例：换 base-url 后仍是 1 条；条目身份变了才说明真的重建）。 */
     public int runtimeCount() {
         return this.runtimes.size();

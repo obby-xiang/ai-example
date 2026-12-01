@@ -772,11 +772,8 @@ class AiControllerHistoryPayloadTest {
 		return built;
 	}
 
-	/** AR-12 用例锁的是"历史透出思考"：展示开关显式打开（默认关闭）。 */
 	private static AiProperties displayProperties() {
-		AiProperties properties = new AiProperties();
-		properties.getReasoning().setDisplayEnabled(true);
-		return properties;
+		return new AiProperties();
 	}
 
 	@SuppressWarnings("unchecked")

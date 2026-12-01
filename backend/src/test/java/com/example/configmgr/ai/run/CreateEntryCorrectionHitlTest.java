@@ -295,7 +295,6 @@ class CreateEntryCorrectionHitlTest {
         when(this.providerRegistry.current()).thenReturn(runtime);
         when(this.providerRegistry.tryCurrent()).thenReturn(Optional.of(runtime));
         when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(runtime);
-        when(this.providerRegistry.forReasoningRecovery(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(this.providerRegistry.target(any(), anyString())).thenReturn(Optional.of(new AiConfigService.ChatTarget(
                 new AiConfigService.ResolvedProvider(7L, "openai", "http://placeholder", "/chat/completions",
                         "test-model", "sk-test-0123456789", "fp", false), "test-model", true)));
@@ -567,49 +566,6 @@ class CreateEntryCorrectionHitlTest {
                 .contains("\"fieldCode\":\"code\"").contains("\"value\":\"CNY\"");
         verifyNoInteractions(this.taskService);
         org.mockito.Mockito.verify(this.api).chatCompletionStream(any(ChatCompletionRequest.class), any());
-    }
-
-    @Test
-    void correctionDisclosesOnlyCreateTaskAndUsesReasoningRecovery() {
-        useRealChatClient();
-        useEmptyEvidence();
-        com.example.configmgr.ai.config.EmptyLengthReasoningRecovery recovery =
-                new com.example.configmgr.ai.config.EmptyLengthReasoningRecovery("low",
-                        Map.of("thinking", Map.of("type", "disabled")));
-        when(this.providerRegistry.emptyLengthReasoningRecovery(any(), any())).thenReturn(recovery);
-        when(this.providerRegistry.forReasoningRecovery(any(), any())).thenAnswer(invocation -> {
-            ProviderRuntime base = invocation.getArgument(0);
-            OpenAiChatOptions options = OpenAiChatOptions.fromOptions(base.options());
-            options.setReasoningEffort("low");
-            options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));
-            ReasoningAwareOpenAiChatModel recoveredModel = new ReasoningAwareOpenAiChatModel(base.api(), options,
-                    this.manager, RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
-            return new ProviderRuntime(base.providerId(), base.providerCode(), base.modelId(), base.baseUrl(),
-                    base.completionsPath(), base.runtimeKey(), options, base.api(), recoveredModel, base.chatClient());
-        });
-        when(this.exportSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
-                new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
-        unresolvedThenCorrected(AiToolNames.CREATE_TASK,
-                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
-                        + "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}");
-
-        chat();
-
-        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-        ArgumentCaptor<ChatCompletionRequest> upstream = ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
-                .chatCompletionStream(upstream.capture(), any());
-        ChatCompletionRequest correction = upstream.getAllValues().get(1);
-        assertThat(correction.tools()).singleElement().satisfies(tool ->
-                assertThat(tool.getFunction().getName()).isEqualTo(AiToolNames.CREATE_TASK));
-        assertThat(correction.extraBody()).containsEntry("thinking", Map.of("type", "disabled"));
-        assertThat(correction.toolChoice()).isNull();
-        assertThat(correction.messages().getLast().content())
-                .contains("禁止 conditions.fields=[]")
-                .contains("原始未决条件必须保留")
-                .contains("只有原始用户明确不筛选时 conditions={} 才合法");
-        org.mockito.Mockito.verify(this.providerRegistry, org.mockito.Mockito.times(2))
-                .forReasoningRecovery(any(), org.mockito.ArgumentMatchers.eq(recovery));
     }
 
     @Test

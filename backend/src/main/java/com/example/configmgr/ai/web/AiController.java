@@ -2614,9 +2614,6 @@ public class AiController {
     private List<Map<String, Object>> transcriptSegments(List<TranscriptEntry.SegmentView> entrySegments) {
         List<Map<String, Object>> segments = new ArrayList<>(entrySegments.size());
         for (TranscriptEntry.SegmentView segment : entrySegments) {
-            if (!this.properties.getReasoning().isDisplayEnabled() && "reasoning".equals(segment.kind())) {
-                continue;
-            }
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("kind", segment.kind());
             view.put("text", segment.text());
@@ -2629,7 +2626,7 @@ public class AiController {
 
     private void addAssistantStateFacts(Map<String, Object> item, TranscriptEntry entry) {
         if (!SyntheticMessages.ORIGIN_COMPACTION_SUMMARY.equals(entry.origin())
-                && this.properties.getReasoning().isDisplayEnabled() && StringUtils.isNotBlank(entry.reasoning())) {
+                && StringUtils.isNotBlank(entry.reasoning())) {
             item.put(ResilientChatService.REASONING_METADATA_KEY, entry.reasoning());
         }
         if (Boolean.TRUE.equals(entry.stopped())) {

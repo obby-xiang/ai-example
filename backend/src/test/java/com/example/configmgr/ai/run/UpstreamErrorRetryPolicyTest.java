@@ -247,49 +247,11 @@ class UpstreamErrorRetryPolicyTest {
 	}
 
 	/**
-	 * <b>隐藏思考不阻断安全自动重试，也不谎称 {@code _AFTER_PARTIAL}</b>（本批收口）。
-	 *
-	 * <p>展示开关默认关闭 ⇒ 思考从未发帧，用户端零可见产出：本次尝试仍满足重试三条件里的
-	 * "未产出内容"，按 {@code max-attempts} 自动重试；若最终仍失败，派生码必须用基础码
-	 * （{@code UPSTREAM_STREAM_INCOMPLETE}），不能带 {@code _AFTER_PARTIAL} 冒充"用户已看到半截"。
-	 */
-	@Test
-	void hiddenReasoningDoesNotBlockRetryAndNeverClaimsAfterPartial() {
-		assertThat(this.properties.getReasoning().isDisplayEnabled()).as("思考默认隐藏").isFalse();
-		this.properties.getResilience().setMaxAttempts(2);
-		when(this.chatModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.concat(Flux.just(reasoning("只在心里想")), Flux.error(http(500))),
-					Flux.just(chunk("答出来了"), terminal("stop")));
-
-		List<Map<String, Object>> frames = runTurn();
-
-		assertThat(FrameContract.types(frames)).as("隐藏思考后仍重试一次，第二次成功")
-			.containsExactly("start", "retry", "message_start", "delta", "message_end", "done");
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
-
-		// 反向：重试额度用尽且始终无可见产出 ⇒ 基础码，不派生 _AFTER_PARTIAL
-		String runId = "run-upstream-policy-hidden-reasoning-incomplete";
-		String sessionId = "s-upstream-policy-hidden-reasoning-incomplete";
-		seedRun(runId, sessionId);
-		this.properties.getResilience().setMaxAttempts(1);
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(reasoning("想了但没答")));
-
-		List<Map<String, Object>> second = runTurn(runId, sessionId);
-
-		assertThat(FrameContract.oneOfType(second, "error"))
-			.as("零可见产出 ⇒ 不得用 _AFTER_PARTIAL 冒充半截产出")
-			.containsEntry("code", ErrorCodes.UPSTREAM_STREAM_INCOMPLETE);
-		assertThat(this.store.get(runId).getError()).contains(ErrorCodes.UPSTREAM_STREAM_INCOMPLETE)
-			.doesNotContain(ResilientChatService.AFTER_PARTIAL);
-	}
-
-	/**
-	 * 反向锁：展示<b>开启</b>时思考帧已经发给用户，重试会叠出第二段思考且 retry 帧落在
-	 * reasoning delta 之后（帧序契约禁止）⇒ 不重试，派生码 {@code _AFTER_PARTIAL} 名副其实。
+	 * 思考帧已经发给用户，重试会叠出第二段思考且 retry 帧落在 reasoning delta 之后
+	 * （帧序契约禁止）⇒ 不重试，派生码 {@code _AFTER_PARTIAL} 名副其实。
 	 */
 	@Test
 	void displayedReasoningStillBlocksRetryAndKeepsTheAfterPartialCode() {
-		this.properties.getReasoning().setDisplayEnabled(true);
 		this.properties.getResilience().setMaxAttempts(3);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(reasoning("用户已经看到的思考")));
 

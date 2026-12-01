@@ -282,7 +282,6 @@ class SystemRejectedTranscriptTest {
 
 	private static ResilientChatService service(RunStore store) {
 		AiProperties properties = new AiProperties();
-		properties.getReasoning().setDisplayEnabled(true);
 		return new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 				new MessageJsonCodec(new ObjectMapper()), store, mock(RunRegistry.class), mock(ToolRegistry.class),
 				mock(ContextBuilder.class), mock(AiSessionService.class), properties, mock(CancellationRegistry.class),

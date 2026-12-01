@@ -129,7 +129,6 @@ class CreateEntryCorrectionTest {
         when(this.providerRegistry.current()).thenReturn(runtime());
         when(this.providerRegistry.tryCurrent()).thenReturn(Optional.of(runtime()));
         when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(runtime());
-        when(this.providerRegistry.forReasoningRecovery(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
         ToolCallback createTask = mock(ToolCallback.class);
         ToolDefinition definition = mock(ToolDefinition.class);
         when(definition.name()).thenReturn(AiToolNames.CREATE_TASK);

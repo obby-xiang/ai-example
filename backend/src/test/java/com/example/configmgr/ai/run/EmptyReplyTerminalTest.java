@@ -222,19 +222,22 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
-	void emptyLengthReplyFailsAsTruncatedWithoutSameRequestRetry() {
+	void emptyLengthReplyRetriesOnceBeforeTruncatedFailure() {
 		this.properties.getResilience().setMaxAttempts(3);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
 
 		FrameWire wire = runTurn();
 
 		List<Map<String, Object>> frames = clientView(wire);
-		assertThat(FrameContract.types(frames)).containsExactly("start", "error");
+		assertThat(FrameContract.types(frames)).containsExactly("start", "retry", "error");
+		assertThat(FrameContract.oneOfType(frames, "retry"))
+			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE)
+			.containsEntry("emptyReply", true);
 		assertThat(FrameContract.oneOfType(frames, "error"))
 			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE)
 			.containsEntry("truncated", true)
 			.containsEntry("terminalSignal", "finishReason=length");
-		verify(this.chatModel).stream(any(Prompt.class));
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
 		assertThat(snapshot.getError()).contains(ResilientChatService.EMPTY_REPLY_CODE);
@@ -242,50 +245,7 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
-	void firstTurnEmptyLengthUsesConfiguredRecovery() {
-		org.springframework.ai.openai.OpenAiChatOptions initialOptions =
-				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("high")
-					.extraBody(Map.of("thinking", Map.of("type", "enabled"))).build();
-		org.springframework.ai.openai.OpenAiChatOptions recoveryOptions =
-				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("low")
-					.extraBody(Map.of("thinking", Map.of("type", "disabled"))).build();
-		ChatClient initialClient = chatClient(Flux.just(terminal("length")));
-		ChatClient recoveryClient = chatClient(Flux.just(chunk("首轮恢复正文"), terminal("stop")));
-		ProviderRuntime initialRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
-				"/chat/completions", "test|runtime", initialOptions, null, this.chatModel, initialClient);
-		ChatModel recoveryModel = mock(ChatModel.class);
-		when(recoveryModel.getDefaultOptions()).thenReturn(recoveryOptions);
-		when(recoveryModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(chunk("首轮恢复正文"), terminal("stop")));
-		ProviderRuntime recoveryRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
-				"/chat/completions", "test|runtime", recoveryOptions, null, recoveryModel, recoveryClient);
-		when(this.providerRegistry.current()).thenReturn(initialRuntime);
-		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(initialRuntime));
-		com.example.configmgr.ai.config.EmptyLengthReasoningRecovery policy =
-				new com.example.configmgr.ai.config.EmptyLengthReasoningRecovery("low",
-						Map.of("thinking", Map.of("type", "disabled")));
-		when(this.providerRegistry.emptyLengthReasoningRecovery(null, "test-model")).thenReturn(policy);
-		when(this.providerRegistry.forReasoningRecovery(initialRuntime, policy)).thenReturn(recoveryRuntime);
-		List<Message> beforeAttempt = List.of(new UserMessage("历史问题"), AssistantMessage.builder().content("历史回答")
-			.properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "保留的历史推理")).build());
-		when(this.chatMemory.get(SESSION_ID)).thenReturn(beforeAttempt);
-		SseChatEmitter out = this.registry.of(RUN_ID);
-		FrameWire wire = FrameWire.attachTo(out);
-
-		this.service.chat(RUN_ID, new com.example.configmgr.ai.web.AiChatRequest(SESSION_ID, "你好", null, null, null), out);
-
-		assertThat(FrameContract.types(clientView(wire))).containsExactly("start", "retry", "message_start", "delta",
-				"message_end", "done");
-		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
-		assertThat(snapshot.getReasoningEffort()).isEqualTo("high");
-		assertThat(snapshot.getEmptyLengthReasoningRecovery()).isEqualTo(policy);
-		assertThat(snapshot.getMaxTokens()).isEqualTo(8192);
-		verify(this.chatMemory, never()).add(SESSION_ID, beforeAttempt);
-	}
-
-	@Test
-	void productionMemoryAndChatClientRecoveryUsesOnlyFrozenHistoryAndPreservesOtherRuns() {
+	void productionMemoryAndChatClientRetryUsesOnlyFrozenHistoryAndPreservesOtherRuns() {
 		RunBlocksRepository repository = new RunBlocksRepository();
 		UserMessage otherRunUser = new UserMessage("其他run的问题");
 		AssistantMessage otherRunAssistant = AssistantMessage.builder().content("其他run的回答")
@@ -297,25 +257,14 @@ class EmptyReplyTerminalTest {
 					.chatMemoryRepository(repository).maxMessages(100).build(), repository, 100);
 		org.springframework.ai.openai.OpenAiChatOptions initialOptions =
 				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("high").build();
-		org.springframework.ai.openai.OpenAiChatOptions recoveryOptions =
-				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("low").build();
-		RecordingChatModel initialModel = new RecordingChatModel(initialOptions, Flux.just(terminal("length")));
-		RecordingChatModel recoveryModel = new RecordingChatModel(recoveryOptions,
+		RecordingChatModel initialModel = new RecordingChatModel(initialOptions, Flux.just(terminal("length")),
 				Flux.just(chunk("恢复正文"), terminal("stop")));
 		ChatClient initialClient = ChatClient.builder(initialModel)
 			.defaultAdvisors(new com.example.configmgr.ai.memory.IdentityBoundChatMemoryAdvisor(productionMemory)).build();
-		ChatClient recoveryClient = ChatClient.builder(recoveryModel)
-			.defaultAdvisors(new com.example.configmgr.ai.memory.IdentityBoundChatMemoryAdvisor(productionMemory)).build();
 		ProviderRuntime initialRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
 				"/chat/completions", "test|runtime", initialOptions, null, initialModel, initialClient);
-		ProviderRuntime recoveryRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
-				"/chat/completions", "test|runtime", recoveryOptions, null, recoveryModel, recoveryClient);
-		com.example.configmgr.ai.config.EmptyLengthReasoningRecovery policy =
-				new com.example.configmgr.ai.config.EmptyLengthReasoningRecovery("low", Map.of());
 		when(this.providerRegistry.current()).thenReturn(initialRuntime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(initialRuntime));
-		when(this.providerRegistry.emptyLengthReasoningRecovery(null, "test-model")).thenReturn(policy);
-		when(this.providerRegistry.forReasoningRecovery(initialRuntime, policy)).thenReturn(recoveryRuntime);
 		ResilientChatService productionService = new ResilientChatService(this.providerRegistry, productionMemory,
 				repository, this.codec, this.store, this.registry, this.toolRegistry, this.contextBuilder,
 				this.sessionService, this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
@@ -325,9 +274,8 @@ class EmptyReplyTerminalTest {
 		productionService.chat(RUN_ID, new com.example.configmgr.ai.web.AiChatRequest(SESSION_ID, "本轮问题", null, null,
 				null), out);
 
-		assertThat(initialModel.prompts).hasSize(1);
-		assertThat(recoveryModel.prompts).hasSize(1);
-		List<Message> secondUpstream = recoveryModel.prompts.getFirst().getInstructions();
+		assertThat(initialModel.prompts).hasSize(2);
+		List<Message> secondUpstream = initialModel.prompts.get(1).getInstructions();
 		assertThat(secondUpstream).hasSize(4);
 		assertThat(secondUpstream.getFirst()).isInstanceOf(org.springframework.ai.chat.messages.SystemMessage.class);
 		assertThat(secondUpstream.subList(1, 4)).extracting(Message::getText)
@@ -342,86 +290,62 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
-	void emptyLengthUsesTheFrozenReasoningRecoveryWithoutChangingMaxTokens() throws Exception {
+	void emptyLengthRetriesWithTheSameFrozenRuntimeAndRequestPolicy() throws Exception {
 		this.properties.getResilience().setMaxAttempts(3);
 		org.springframework.ai.openai.OpenAiChatOptions initialOptions =
 				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("high")
 					.extraBody(Map.of("thinking", Map.of("type", "enabled"))).build();
-		org.springframework.ai.openai.OpenAiChatOptions recoveryOptions =
-				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("low")
-					.extraBody(Map.of("thinking", Map.of("type", "disabled"))).build();
 		when(this.chatModel.getDefaultOptions()).thenReturn(initialOptions);
-		ChatModel recoveryModel = mock(ChatModel.class);
-		when(recoveryModel.getDefaultOptions()).thenReturn(recoveryOptions);
 		ProviderRuntime initialRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
 				"/chat/completions", "test|runtime", initialOptions, null, this.chatModel, mock(ChatClient.class));
-		ProviderRuntime recoveryRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
-				"/chat/completions", "test|runtime", recoveryOptions, null, recoveryModel, mock(ChatClient.class));
 		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean()))
 			.thenReturn(initialRuntime);
 		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
 			.thenReturn(initialRuntime);
 		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
 			.thenReturn(initialRuntime);
-		when(this.providerRegistry.forReasoningRecovery(any(), any())).thenReturn(recoveryRuntime);
 		RunSnapshot seeded = this.store.get(RUN_ID);
 		seeded.freezeParams(new RunSnapshot.FrozenParams(null, null, 8192, false));
 		seeded.freezeRequestExtraBody(initialOptions.getExtraBody());
-		this.mapper.readerForUpdating(seeded).readValue("{\"reasoningEffort\":\"high\",\"emptyLengthReasoningRecovery\":{"
-				+ "\"reasoningEffort\":\"low\",\"requestExtraBody\":{\"thinking\":{\"type\":\"disabled\"}}}}");
+		this.mapper.readerForUpdating(seeded).readValue("{\"reasoningEffort\":\"high\"}");
 		this.store.save(seeded);
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
-		when(recoveryModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(chunk("恢复后的正文"), terminal("stop")));
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")),
+				Flux.just(chunk("恢复后的正文"), terminal("stop")));
 
 		FrameWire wire = runTurn();
 
 		List<Map<String, Object>> frames = clientView(wire);
-		assertThat(FrameContract.types(frames)).containsExactly("start", "retry", "message_start", "delta",
-				"message_end", "done");
-		assertThat(FrameContract.oneOfType(frames, "retry")).containsEntry("emptyLengthReasoningRecovery", true);
-		org.mockito.ArgumentCaptor<Prompt> initialPrompt = org.mockito.ArgumentCaptor.forClass(Prompt.class);
-		org.mockito.ArgumentCaptor<Prompt> recoveryPrompt = org.mockito.ArgumentCaptor.forClass(Prompt.class);
-		verify(this.chatModel).stream(initialPrompt.capture());
-		verify(recoveryModel).stream(recoveryPrompt.capture());
-		org.springframework.ai.openai.OpenAiChatOptions initialWire =
-				(org.springframework.ai.openai.OpenAiChatOptions) initialPrompt.getValue().getOptions();
-		org.springframework.ai.openai.OpenAiChatOptions recoveryWire =
-				(org.springframework.ai.openai.OpenAiChatOptions) recoveryPrompt.getValue().getOptions();
-		assertThat(initialWire.getReasoningEffort()).isEqualTo("high");
-		assertThat(recoveryWire.getReasoningEffort()).isEqualTo("low");
-		assertThat(recoveryWire.getMaxTokens()).isEqualTo(initialWire.getMaxTokens()).isEqualTo(8192);
-		assertThat(recoveryPrompt.getValue().getInstructions()).isEqualTo(initialPrompt.getValue().getInstructions());
+		assertThat(FrameContract.oneOfType(frames, "retry")).containsEntry("emptyReply", true);
+		org.mockito.ArgumentCaptor<Prompt> prompts = org.mockito.ArgumentCaptor.forClass(Prompt.class);
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(prompts.capture());
+		org.springframework.ai.openai.OpenAiChatOptions firstWire =
+				(org.springframework.ai.openai.OpenAiChatOptions) prompts.getAllValues().get(0).getOptions();
+		org.springframework.ai.openai.OpenAiChatOptions secondWire =
+				(org.springframework.ai.openai.OpenAiChatOptions) prompts.getAllValues().get(1).getOptions();
+		assertThat(secondWire.getReasoningEffort()).isEqualTo(firstWire.getReasoningEffort()).isEqualTo("high");
+		assertThat(secondWire.getExtraBody()).isEqualTo(firstWire.getExtraBody());
+		assertThat(secondWire.getMaxTokens()).isEqualTo(firstWire.getMaxTokens()).isEqualTo(8192);
+		assertThat(prompts.getAllValues().get(1).getInstructions())
+			.isEqualTo(prompts.getAllValues().get(0).getInstructions());
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(this.store.get(RUN_ID).getFinalText()).isEqualTo("恢复后的正文");
-		assertThat(this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson()))
-			.filteredOn(AssistantMessage.class::isInstance)
-			.singleElement()
-			.satisfies(message -> assertThat(((AssistantMessage) message).getText()).isEqualTo("恢复后的正文"));
 	}
 
 	@Test
-	void recoveryFramesExposeBothUsagesAndFrozenPolicies() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
+	void emptyLengthRetryFramesExposeUsage() {
 		when(this.chatModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(terminal("length", 11, 8192, 8192)));
-		when(recoveryModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(chunk("正文"), terminal("stop", 13, 21, 5)));
+			.thenReturn(Flux.just(terminal("length", 11, 8192, 8192)),
+					Flux.just(chunk("正文"), terminal("stop", 13, 21, 5)));
 
 		FrameWire wire = runTurn();
 
 		List<Map<String, Object>> frames = clientView(wire);
 		Map<String, Object> retry = FrameContract.oneOfType(frames, "retry");
-		assertThat(retry).containsEntry("emptyLengthReasoningRecovery", true);
+		assertThat(retry).containsEntry("emptyReply", true);
 		assertThat((Map<String, Object>) retry.get("usage"))
 			.containsEntry("completionTokens", 8192)
 			.containsEntry("reasoningTokens", 8192);
-		assertThat((Map<String, Object>) retry.get("initialReasoningPolicy"))
-			.containsEntry("reasoningEffort", "high");
-		assertThat((Map<String, Object>) retry.get("recoveryReasoningPolicy"))
-			.containsEntry("reasoningEffort", "low");
 		Map<String, Object> done = FrameContract.oneOfType(frames, "done");
-		assertThat(done).containsEntry("emptyLengthReasoningRecovery", true);
 		assertThat((Map<String, Object>) done.get("usage"))
 			.containsEntry("completionTokens", 21)
 			.containsEntry("reasoningTokens", 5);
@@ -430,25 +354,21 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
-	void nonEmptyLengthAfterRecoveryStillEndsDoneAndTruncated() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
-		when(recoveryModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(chunk("恢复后半截"), terminal("length")));
+	void nonEmptyLengthAfterRetryStillEndsDoneAndTruncated() {
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")),
+				Flux.just(chunk("重试后半截"), terminal("length")));
 
 		FrameWire wire = runTurn();
 
 		Map<String, Object> done = FrameContract.oneOfType(clientView(wire), "done");
-		assertThat(done).containsEntry("truncated", true).containsEntry("emptyLengthReasoningRecovery", true);
+		assertThat(done).containsEntry("truncated", true);
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
 	}
 
 	@Test
-	void emptyLengthRecoveryFailureStillEndsAsTruncatedEmptyReply() throws Exception {
+	void emptyLengthRetryFailureStillEndsAsTruncatedEmptyReply() {
 		this.properties.getResilience().setMaxAttempts(4);
-		ChatModel recoveryModel = configureRecovery();
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
-		when(recoveryModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
 
 		FrameWire wire = runTurn();
 
@@ -456,54 +376,47 @@ class EmptyReplyTerminalTest {
 		assertThat(FrameContract.types(frames)).containsExactly("start", "retry", "error");
 		assertThat(FrameContract.oneOfType(frames, "error"))
 			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE)
-			.containsEntry("truncated", true)
-			.containsEntry("emptyLengthReasoningRecovery", true);
-		verify(this.chatModel).stream(any(Prompt.class));
-		verify(recoveryModel).stream(any(Prompt.class));
+			.containsEntry("truncated", true);
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
 	@Test
-	void visibleReasoningBeforeEmptyLengthBlocksRecovery() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
-		this.properties.getReasoning().setDisplayEnabled(true);
+	void visibleReasoningBeforeEmptyLengthBlocksRetry() {
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.just(reasoning("可见思考"), terminal("length")));
 
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
-		verify(recoveryModel, never()).stream(any(Prompt.class));
+		verify(this.chatModel).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
 	@Test
-	void toolCallBeforeEmptyLengthBlocksRecovery() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
+	void toolCallBeforeEmptyLengthBlocksRetry() {
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(toolCallTerminal("length")));
 
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
-		verify(recoveryModel, never()).stream(any(Prompt.class));
+		verify(this.chatModel).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
 	@Test
-	void sideEffectBeforeEmptyLengthBlocksRecovery() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
+	void sideEffectBeforeEmptyLengthBlocksRetry() {
 		when(this.beacon.startedCount(RUN_ID)).thenReturn(0L, 1L);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
 
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
-		verify(recoveryModel, never()).stream(any(Prompt.class));
+		verify(this.chatModel).stream(any(Prompt.class));
 	}
 
 	@Test
-	void pendingToolRoundBeforeEmptyLengthBlocksRecovery() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
+	void pendingToolRoundBeforeEmptyLengthBlocksRetry() {
 		RunSnapshot pending = this.store.get(RUN_ID);
 		pending.setStatus(RunSnapshot.SUSPENDED);
 		PendingToolCall call = new PendingToolCall();
@@ -517,78 +430,57 @@ class EmptyReplyTerminalTest {
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
-		verify(recoveryModel, never()).stream(any(Prompt.class));
+		verify(this.chatModel).stream(any(Prompt.class));
 	}
 
 	@Test
-	void exhaustedTotalBudgetBlocksRecovery() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
+	void exhaustedTotalBudgetBlocksEmptyLengthRetry() {
 		this.properties.getResilience().setTotalBudget(java.time.Duration.ZERO);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
 
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
-		verify(recoveryModel, never()).stream(any(Prompt.class));
+		verify(this.chatModel).stream(any(Prompt.class));
 	}
 
 	@Test
-	void exhaustedAttemptBudgetBlocksRecovery() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
+	void exhaustedAttemptBudgetBlocksEmptyLengthRetry() {
 		this.properties.getResilience().setMaxAttempts(1);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
 
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
-		verify(recoveryModel, never()).stream(any(Prompt.class));
-	}
-
-	@Test
-	void identicalRecoveryPolicyKeepsSingleCallFailure() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
-		when(this.providerRegistry.forReasoningRecovery(any(), any()))
-			.thenAnswer(invocation -> invocation.getArgument(0));
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
-
-		FrameWire wire = runTurn();
-
-		assertThat(FrameContract.types(clientView(wire))).containsExactly("start", "error");
-		verify(recoveryModel, never()).stream(any(Prompt.class));
 		verify(this.chatModel).stream(any(Prompt.class));
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
 	@Test
-	void cancelDuringRecoveryBackoffPreventsSecondUpstream() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
+	void cancelDuringEmptyLengthRetryBackoffPreventsSecondUpstream() {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
 
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.oneOfType(clientView(wire), "done")).containsEntry("cancelled", true);
-		verify(recoveryModel, never()).stream(any(Prompt.class));
+		verify(this.chatModel).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 	}
 
 	@Test
-	void cancelDuringRecoveryExecutionKeepsCancelledTerminal() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
-		when(recoveryModel.stream(any(Prompt.class))).thenReturn(Flux.error(
-				new StreamViolationException(StreamViolationException.CANCELLED, "cancel during recovery")));
+	void cancelDuringEmptyLengthRetryExecutionKeepsCancelledTerminal() {
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")),
+				Flux.error(new StreamViolationException(StreamViolationException.CANCELLED, "cancel during retry")));
 
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.oneOfType(clientView(wire), "done")).containsEntry("cancelled", true);
-		verify(recoveryModel).stream(any(Prompt.class));
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 	}
 
 	@Test
-	void whitespaceOnlyLengthDoesNotRecover() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
+	void whitespaceOnlyLengthDoesNotRetry() {
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.just(chunk(" \n"), terminal("length")));
 
@@ -597,12 +489,12 @@ class EmptyReplyTerminalTest {
 		List<Map<String, Object>> frames = clientView(wire);
 		assertThat(FrameContract.types(frames)).doesNotContain("retry").contains("error");
 		assertThat(FrameContract.oneOfType(frames, "error")).containsEntry("truncated", true);
-		verify(recoveryModel, never()).stream(any(Prompt.class));
+		verify(this.chatModel).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
 	@Test
-	void emptyStopFollowedByLengthKeepsLatchedStopSignalAndMarksTruncated() {
+	void emptyStopFollowedByLengthKeepsLatchedStopSignalAndMarksTruncatedAcrossRetry() {
 		this.properties.getResilience().setMaxAttempts(3);
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.just(terminal("stop"), terminal("length")));
@@ -610,12 +502,12 @@ class EmptyReplyTerminalTest {
 		FrameWire wire = runTurn();
 
 		List<Map<String, Object>> frames = clientView(wire);
-		assertThat(FrameContract.types(frames)).containsExactly("start", "error");
+		assertThat(FrameContract.types(frames)).containsExactly("start", "retry", "error");
 		assertThat(FrameContract.oneOfType(frames, "error"))
 			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE)
 			.containsEntry("truncated", true)
 			.containsEntry("terminalSignal", "finishReason=stop");
-		verify(this.chatModel).stream(any(Prompt.class));
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
@@ -637,23 +529,6 @@ class EmptyReplyTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(snapshot.getFinalText()).isEqualTo("半截正文");
-	}
-
-	@Test
-	void nonEmptyLengthWithRecoveryPolicyStillEndsDoneWithoutRecovery() throws Exception {
-		ChatModel recoveryModel = configureRecovery();
-		when(this.chatModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(chunk("半截正文"), terminal("length")));
-
-		FrameWire wire = runTurn();
-
-		List<Map<String, Object>> frames = clientView(wire);
-		assertThat(FrameContract.types(frames)).containsExactly("start", "message_start", "delta", "message_end",
-				"done");
-		assertThat(FrameContract.oneOfType(frames, "done")).containsEntry("truncated", true)
-			.doesNotContainKey("emptyLengthReasoningRecovery");
-		verify(recoveryModel, never()).stream(any(Prompt.class));
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
 	}
 
 	// ── ② 纯空白 → FAILED + EMPTY_REPLY（且已开的正文段先收尾） ──
@@ -905,45 +780,20 @@ class EmptyReplyTerminalTest {
 	 */
 	@Test
 	void reasoningOnlyEmptyReplyIsNotRetried() {
-		this.properties.getReasoning().setDisplayEnabled(true);
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.just(reasoning("先想一下"), terminal("stop")));
 
 		FrameWire wire = runTurn();
 
 		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.ofType(frames, "delta"))
+				.anyMatch(frame -> "reasoning".equals(frame.get("kind")));
 		assertThat(FrameContract.types(frames)).as("已出思考 ⇒ 直接空回复失败，不重试")
 				.doesNotContain("retry")
 				.contains("error");
 		assertThat(FrameContract.oneOfType(frames, "error"))
 				.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE);
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
-	}
-
-	/**
-	 * <b>隐藏思考不算用户可见产出</b>（本批收口）：展示开关默认关闭时，思考只进累加器、
-	 * 不发 {@code reasoning} 帧 —— 用户屏幕上什么都没出现。正文为空 ⇒ 仍属"零可见产出"，
-	 * 按仅模型步重试一次；此时 {@code retry} 帧之前没有任何 delta，帧序契约不被破坏。
-	 */
-	@Test
-	void hiddenReasoningOnlyEmptyReplyStillRetriesTheModelStepOnce() {
-		assertThat(this.properties.getReasoning().isDisplayEnabled()).as("思考默认隐藏").isFalse();
-		when(this.chatModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(reasoning("先在心里过一遍"), terminal("stop")),
-					Flux.just(chunk("第二次答出来了"), terminal("stop")));
-
-		FrameWire wire = runTurn();
-
-		List<Map<String, Object>> frames = clientView(wire);
-		assertThat(FrameContract.types(frames)).as("隐藏思考不占帧：retry 是这一轮的第一条非终态帧")
-			.containsExactly("start", "retry", "message_start", "delta", "message_end", "done");
-		assertThat(FrameContract.oneOfType(frames, "retry")).containsEntry("emptyReply", true)
-			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE);
-		assertThat(frames).as("展示关闭 ⇒ 一个 reasoning delta 都不发")
-			.noneMatch(frame -> "delta".equals(frame.get("type")) && "reasoning".equals(frame.get("kind")));
-		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
-		assertThat(snapshot.getFinalText()).isEqualTo("第二次答出来了");
 	}
 
 	// ── ⑤ 终态判定函数（参数化，A13/A14） ──
@@ -1012,6 +862,12 @@ class EmptyReplyTerminalTest {
 		private RecordingChatModel(org.springframework.ai.openai.OpenAiChatOptions options, Flux<ChatResponse> responses) {
 			this.options = options;
 			this.responses = responses;
+		}
+
+		private RecordingChatModel(org.springframework.ai.openai.OpenAiChatOptions options, Flux<ChatResponse> first,
+				Flux<ChatResponse> second) {
+			this.options = options;
+			this.responses = Flux.defer(() -> this.prompts.size() == 1 ? first : second);
 		}
 
 		@Override
@@ -1093,36 +949,6 @@ class EmptyReplyTerminalTest {
 		when(spec.stream()).thenReturn(stream);
 		when(stream.chatResponse()).thenReturn(responses);
 		return client;
-	}
-
-	private ChatModel configureRecovery() throws Exception {
-		org.springframework.ai.openai.OpenAiChatOptions initialOptions =
-				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("high")
-					.extraBody(Map.of("thinking", Map.of("type", "enabled"))).build();
-		org.springframework.ai.openai.OpenAiChatOptions recoveryOptions =
-				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("low")
-					.extraBody(Map.of("thinking", Map.of("type", "disabled"))).build();
-		when(this.chatModel.getDefaultOptions()).thenReturn(initialOptions);
-		ChatModel recoveryModel = mock(ChatModel.class);
-		when(recoveryModel.getDefaultOptions()).thenReturn(recoveryOptions);
-		ProviderRuntime initialRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
-				"/chat/completions", "test|runtime", initialOptions, null, this.chatModel, mock(ChatClient.class));
-		ProviderRuntime recoveryRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
-				"/chat/completions", "test|runtime", recoveryOptions, null, recoveryModel, mock(ChatClient.class));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean()))
-			.thenReturn(initialRuntime);
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
-			.thenReturn(initialRuntime);
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
-			.thenReturn(initialRuntime);
-		when(this.providerRegistry.forReasoningRecovery(any(), any())).thenReturn(recoveryRuntime);
-		RunSnapshot seeded = this.store.get(RUN_ID);
-		seeded.freezeParams(new RunSnapshot.FrozenParams(null, null, 8192, false));
-		seeded.freezeRequestExtraBody(initialOptions.getExtraBody());
-		this.mapper.readerForUpdating(seeded).readValue("{\"reasoningEffort\":\"high\",\"emptyLengthReasoningRecovery\":{"
-				+ "\"reasoningEffort\":\"low\",\"requestExtraBody\":{\"thinking\":{\"type\":\"disabled\"}}}}");
-		this.store.save(seeded);
-		return recoveryModel;
 	}
 
 	private static ChatResponse chunk(String text) {
