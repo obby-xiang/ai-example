@@ -1200,6 +1200,7 @@ class TerminalTranscriptRecoveryTest {
     @Test
     void terminalTimelineReusesStrictlyMatchingPersistedToolSegmentsWhenArchiveIsTruncated() {
         PersistedTimelineFixture fixture = persistedTimelineFixture();
+        org.mockito.Mockito.clearInvocations(this.transcript);
 
         List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
 
@@ -1241,6 +1242,8 @@ class TerminalTranscriptRecoveryTest {
         List<TranscriptEntry> fresh = new ArrayList<>(fixture.freshEntries());
         fresh.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
                 ? entry.withContent("后来重建正文", "后来重建推理") : entry);
+        SseChatEmitter currentPath = mock(SseChatEmitter.class);
+        when(this.registry.find(RUN_ID)).thenReturn(currentPath);
 
         List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fresh);
 
@@ -1253,6 +1256,10 @@ class TerminalTranscriptRecoveryTest {
         assertThat(actual.segments()).isEqualTo(fixture.persistedAssistant().segments());
         assertThat(actual.atMs()).isEqualTo(fixture.persistedAssistant().atMs());
         assertThat(actual.turnStartedAtMs()).isEqualTo(fixture.persistedAssistant().turnStartedAtMs());
+        org.mockito.Mockito.verify(currentPath, org.mockito.Mockito.never()).transcriptToolContent(
+                org.mockito.ArgumentMatchers.anyList(), anyString(), any(), any());
+        org.mockito.Mockito.verify(currentPath, org.mockito.Mockito.never()).transcriptSegments(
+                anyString(), org.mockito.ArgumentMatchers.anyList(), anyString(), any(), any());
     }
 
     @Test

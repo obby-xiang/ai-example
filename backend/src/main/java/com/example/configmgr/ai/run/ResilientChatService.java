@@ -4153,25 +4153,30 @@ public class ResilientChatService {
             entries.set(index, entry.withSegments(List.of()));
             return true;
         }
-        String displayReasoning = entry.reasoning();
-        SseChatEmitter.TranscriptContent actual = out.transcriptToolContent(requiredCalls, entry.text(),
-                displayReasoning, correctionEvidence);
-        String text = actual == null ? entry.text() : actual.text();
-        String reasoning = actual == null ? displayReasoning : actual.reasoning();
-        List<TranscriptEntry.SegmentView> segments = out.transcriptSegments(entry.entryId(), requiredCalls,
-                text, reasoning, correctionEvidence);
-        TranscriptEntry recovered = null;
-        if (CollectionUtils.isEmpty(segments)) {
-            recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
-            if (recovered != null) {
-                segments = recovered.segments();
+        TranscriptEntry recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
+        List<TranscriptEntry.SegmentView> segments;
+        if (recovered != null) {
+            segments = recovered.segments();
+            entries.set(index, recovered);
+        } else {
+            String displayReasoning = entry.reasoning();
+            SseChatEmitter.TranscriptContent actual = out.transcriptToolContent(requiredCalls, entry.text(),
+                    displayReasoning, correctionEvidence);
+            String text = actual == null ? entry.text() : actual.text();
+            String reasoning = actual == null ? displayReasoning : actual.reasoning();
+            segments = out.transcriptSegments(entry.entryId(), requiredCalls, text, reasoning, correctionEvidence);
+            if (CollectionUtils.isEmpty(segments)) {
+                recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
+                if (recovered != null) {
+                    segments = recovered.segments();
+                }
             }
+            if (CollectionUtils.isEmpty(segments)) {
+                return false;
+            }
+            entries.set(index, recovered != null ? recovered
+                    : entry.withContent(text, entry.reasoning() == null ? reasoning : entry.reasoning()).withSegments(segments));
         }
-        if (CollectionUtils.isEmpty(segments)) {
-            return false;
-        }
-        entries.set(index, recovered != null ? recovered : entry.withContent(text, entry.reasoning() == null ? reasoning : entry.reasoning())
-                .withSegments(segments));
         for (TranscriptEntry.SegmentView segment : segments) {
             if ("tool".equals(segment.kind()) && segment.toolCallId() != null) {
                 toolSegments.put(segment.toolCallId(), segment);

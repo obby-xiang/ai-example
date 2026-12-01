@@ -11107,6 +11107,26 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "本批仅判断Java工具名字符串和任务上下文，不读取或修改SSE、正文、reasoning及字节流。"},
         "verification-review": {"status": "checked", "reason": "代表夹具真实注册create/start/read/nav/download/open/GF/UI/表格，先见多工具RED后仅create且其他执行匹配false；未知类型/ACTIVE/任务中心/IMPORT/read回归通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:f95361774874e76ae3ad819e468ad1aeda4451def57351d1e025366f71d6f6cd",
+      "status": "reviewed",
+      "reason": "终态不再重复重建已结算工具entry。Kimi主控复核，K3.1 Pro将严格persistedToolEntry校验置于local/archive之前，合法即复用完整可见entry并更新状态；只有新entry或persisted无效才走当前时间线。原run/entry/tool/required/visibility/自身段完整校验不放宽。",
+      "reviewedAt": "2026-12-01T18:51:45+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "persisted优先避免已结算历史依赖整段归档，新entry仍严格当前校验，失败fallback保留。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用现有严格persistedToolEntry，无新增依赖。"},
+        "java-api-style": {"status": "checked", "reason": "分支重排后方法规模/复杂度仍符合规范。"},
+        "logging-exception-safety": {"status": "checked", "reason": "新entry缺段和persisted损坏仍失败，不掩盖真实不完整。"},
+        "toc-interaction": {"status": "checked", "reason": "已显示正文/思考/工具不被后续聚合覆盖，减少误降级。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "严格同run/entry复用并更新状态，单次有界persisted读取，无新键。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "仅选择完整持久段，不修改流式文本。"},
+        "verification-review": {"status": "checked", "reason": "当前路径先调用emitter被NeverWantedButInvoked RED，修复后persisted优先且两方法不调用；新entry缺段、工具不一致、自身段损坏及原长归档回归均通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"}
+      }
     }
   ]
 }
