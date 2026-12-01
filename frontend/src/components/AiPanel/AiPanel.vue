@@ -707,7 +707,7 @@
                                       :business-write-blocked="ai.businessWriteBlocked"
                                       :launch-handler="(input) => decide(true, part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
-                                      @cancel="decide(false, part.toolCallId)"
+                                      @cancel="decide(false, part.toolCallId, $event)"
                                   />
                                 </template>
 

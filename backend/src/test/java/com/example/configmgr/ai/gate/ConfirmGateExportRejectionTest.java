@@ -1,0 +1,176 @@
+package com.example.configmgr.ai.gate;
+
+import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ConfirmGateExportRejectionTest {
+
+    private static final String RUN_ID = "run-export-rejection";
+    private static final String SESSION_ID = "session-export-rejection";
+    private static final String TOOL_CALL_ID = "call-export-rejection";
+    private static final long TASK_ID = 7L;
+
+    private final RequestContextUtils.SafeCloseable identity = RequestContextUtils.useContext(1L, 101L);
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final InMemoryRunStore store = new InMemoryRunStore(true);
+    private final RunRegistry registry = mock(RunRegistry.class);
+    private final SseChatEmitter emitter = mock(SseChatEmitter.class);
+    private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
+    private final ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+    private final ToolPreflightService preflight = mock(ToolPreflightService.class);
+    private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(),
+            this.cancellations, mock(ToolActivityBeacon.class), List.of());
+
+    private ExportFilterDraftStore.Draft current;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        this.current = new ExportFilterDraftStore.Draft(List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "CNY", "name", "旧名称"))), 4L);
+        RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+        snapshot.setStatus(RunSnapshot.RUNNING);
+        this.store.save(snapshot);
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(TOOL_CALL_ID);
+        pending.setName(AiToolNames.START_EXPORT);
+        pending.setKind(PendingToolCall.KIND_CONFIRM);
+        pending.setStatus(PendingToolCall.PENDING);
+        pending.setArguments(arguments(this.current.items(), this.current.revision()));
+        this.store.seedPending(RUN_ID, pending);
+        when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+        when(this.cancellations.cancelState(anyString()))
+                .thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+        when(this.draftStore.read(SESSION_ID, RUN_ID)).thenReturn(this.current);
+        when(this.preflight.inspect(anyString(), anyString(), any())).thenReturn(
+                new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", "", null, "valid"));
+        when(this.draftStore.write(org.mockito.ArgumentMatchers.eq(SESSION_ID),
+                org.mockito.ArgumentMatchers.eq(RUN_ID), org.mockito.ArgumentMatchers.anyList()))
+                .thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 5L));
+        doAnswer(invocation -> {
+            PendingToolCall target = invocation.getArgument(0);
+            ExportFilterDraftStore.Draft draft = invocation.getArgument(2);
+            target.setArguments(ToolPreflightService.confirmedExportArguments(target.getArguments(), draft));
+            target.setPreflight(Map.of("target", Map.of("taskId", TASK_ID)));
+            return null;
+        }).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any());
+        this.gate.setExportFilterDraftStore(this.draftStore);
+        this.gate.setPreflight(this.preflight);
+    }
+
+    @AfterEach
+    void tearDown() {
+        this.identity.close();
+    }
+
+    @Test
+    void rejectionPersistsEditedValuesWithoutConfirmedDraftOrExecution() throws Exception {
+        List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "EUR", "name", "欧元")));
+        ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "用户拒绝", input);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        assertThat(submission.resumeTrigger().triggered()).isFalse();
+        PendingToolCall rejected = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+        assertThat(rejected.isExecuted()).isFalse();
+        JsonNode arguments = this.mapper.readTree(rejected.getArguments());
+        assertThat(arguments.path("revision").asLong()).isEqualTo(5L);
+        assertThat(arguments.path("currentValues").get(0).path("conditions").path("code").asText())
+                .isEqualTo("EUR");
+        assertThat(arguments.path("currentValues").get(0).path("conditions").path("name").asText())
+                .isEqualTo("欧元");
+        verify(this.draftStore).write(SESSION_ID, RUN_ID, edited);
+        verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void rejectionWithoutInputKeepsLegacyArgumentsAndSkipsDraftWrites() {
+        String original = this.store.pending(RUN_ID, TOOL_CALL_ID).getArguments();
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "用户拒绝");
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        PendingToolCall rejected = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+        assertThat(rejected.getArguments()).isEqualTo(original);
+        verify(this.draftStore, never()).read(anyString(), anyString());
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+        verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void invalidRejectionInputStillRejectsWithoutSavingEdits() {
+        String original = this.store.pending(RUN_ID, TOOL_CALL_ID).getArguments();
+        List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "EUR", "name", "欧元")));
+        ExportJobInput invalid = new ExportJobInput(TASK_ID, edited, this.current.revision() - 1L,
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "用户拒绝", invalid);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        PendingToolCall rejected = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+        assertThat(rejected.getArguments()).isEqualTo(original);
+        verify(this.draftStore).read(SESSION_ID, RUN_ID);
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+        verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void approvalStillConfirmsTheWrittenDraft() throws Exception {
+        List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "EUR", "name", "欧元")));
+        ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(edited, 5L);
+        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID)).thenReturn(confirmed);
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+        assertThat(this.mapper.readTree(approved.getArguments()).path("revision").asLong()).isEqualTo(5L);
+        verify(this.draftStore).write(SESSION_ID, RUN_ID, edited);
+        verify(this.draftStore).confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID);
+    }
+
+    private String arguments(List<ExportJobInput.Item> items, long revision) throws Exception {
+        return """
+                {"taskId":7,"items":%s,"currentValues":%s,"schema":[{"defCode":"CURRENCY","defName":"货币字典","fields":[{"key":"code","label":"编码","control":"EXACT_TEXT","required":false},{"key":"name","label":"名称","control":"FUZZY_TEXT","required":false}]}],"revision":%s,"fingerprint":%s}
+                """.formatted(this.mapper.writeValueAsString(items), this.mapper.writeValueAsString(items),
+                revision, this.mapper.writeValueAsString(ToolPreflightService.exportFingerprint(TASK_ID, items)));
+    }
+}

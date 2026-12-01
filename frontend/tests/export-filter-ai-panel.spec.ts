@@ -135,7 +135,7 @@ describe('AI export filter terminal rendering', () => {
     await wrapper.vm.$nextTick()
     expectSameForm(wrapper, true)
 
-    store.messages = [message('succeeded')]
+    store.messages = [message('rejected')]
     const historyPart = store.messages[0]!.parts[0] as ToolPart
     historyPart.args = args(finalItems)
     historyPart.requiresAction = false

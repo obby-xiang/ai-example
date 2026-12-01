@@ -11003,6 +11003,35 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅完整schema/表单值转换，无流式文本改动。"},
         "verification-review": {"status": "checked", "reason": "后端空组过滤/defName及前端FormRenderer复用、公共展开、未选过滤、四控件/动态options、终态同构最终值均单点RED→GREEN；人工CNY/全量、防重和原表单数据源回归GREEN。后端compile BUILD SUCCESS、前端typecheck 0、13个生产文件Reformat OK、cached diff check通过；真实浏览器视觉/流程待复测，未运行批量/循环/全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:bde4de96c4f092bc18a991a27c4dd4d2459b909abd7090cb5bb13af07082f158",
+      "status": "reviewed",
+      "reason": "真实复测边界返修：COMPLETED/CANCELLED任务上的直接导出应进入新建意图，ACTIVE仍可复用；筛选拒绝携带编辑值时需保留有效公共name/code供只读历史恢复。Kimi主控复核，K3.1 Pro施工。拒绝只校验并写下一版draft/更新pending展示，不confirm冻结、不执行；无input保持旧路径，无效输入安全WARN后继续REJECTED。批准原路径不变。",
+      "reviewedAt": "2026-12-01T17:23:27+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "终态任务上的直接导出按新建处理；有效拒绝编辑值可随历史恢复。",
+          "reason": "已完成页面继续发起导出不应被既有taskId压制；拒绝后同构表单也应保留用户最后有效编辑。",
+          "impact": "ACTIVE普通执行不自动新建，终态否定/疑问仍不创建；拒绝无confirmed key/无job/无第三跳，无效编辑不保存且不阻塞拒绝。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "共享writeExportSubmission严格校验identity/revision/definitions/fingerprint；批准confirm，拒绝仅有效draft和preflight展示写回，失败不锁pending。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java", "status": "checked", "reason": "isReusableTask排除COMPLETED/CANCELLED，其他否定/疑问/ACTIVE规则不变。"},
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "inline cancel把完整input传decide(false)，批准路径不变。"},
+        {"path": "frontend/src/components/export/ExportFilterLaunchDialog.vue", "status": "checked", "reason": "currentInput统一提交/拒绝载荷，inline cancel带当前items/revision/fingerprint，人工cancel仍无参。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用现有draft/preflight/decide通道，无新增依赖或旁路。"},
+        "java-api-style": {"status": "checked", "reason": "共享helper规模有界、record显式身份，控制块明确。"},
+        "logging-exception-safety": {"status": "checked", "reason": "无效拒绝输入不保存且WARN留痕，但仍允许拒绝；不伪造draft/confirmed或执行成功。"},
+        "toc-interaction": {"status": "checked", "reason": "拒绝刷新后只读表单保留最后有效name/code；拒绝状态不变。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "revision/fingerprint/definitions严格核对，拒绝只写draft不confirm，无新键；批准冻结语义不变。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅完整JSON/表单值处理。"},
+        "verification-review": {"status": "checked", "reason": "终态COMPLETED创建意图及ACTIVE/否定/疑问边界单点通过；前端拒绝input先undefined RED后完整GREEN；后端有效拒绝revision更新、无confirm/job/第三跳及无input/无效/批准对照均单点通过；history最终EUR/欧元恢复通过。后端compile、前端typecheck、4个生产文件Reformat和cached diff check通过；真实复验待执行。"}
+      }
     }
   ]
 }

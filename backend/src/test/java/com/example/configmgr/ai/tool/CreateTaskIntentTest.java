@@ -126,6 +126,43 @@ class CreateTaskIntentTest {
     }
 
     @Test
+    void completedTaskContextAllowsDirectExportAsNewCreation() {
+        AiContext context = AiContext.of("tasks", "EXPORT", null, 898L, "COMPLETED", Map.of());
+
+        CreateTaskIntent intent = CreateTaskIntent.resolve("导出cny货币字典", context);
+
+        assertThat(intent.isCreationRequested()).isTrue();
+        assertThat(intent.taskType()).isEqualTo("EXPORT");
+    }
+
+    @Test
+    void cancelledTaskContextAllowsDirectImportAsNewCreation() {
+        AiContext context = AiContext.of("tasks", "IMPORT", null, 898L, "CANCELLED", Map.of());
+
+        CreateTaskIntent intent = CreateTaskIntent.resolve("导入货币字典", context);
+
+        assertThat(intent.isCreationRequested()).isTrue();
+        assertThat(intent.taskType()).isEqualTo("IMPORT");
+    }
+
+    @Test
+    void activeTaskContextKeepsDirectExportAsExecution() {
+        AiContext context = AiContext.of("tasks", "EXPORT", null, 898L, "ACTIVE", Map.of());
+
+        CreateTaskIntent intent = CreateTaskIntent.resolve("导出cny货币字典", context);
+
+        assertThat(intent.isCreationRequested()).isFalse();
+    }
+
+    @Test
+    void terminalTaskNegationAndQuestionAreNotNewCreation() {
+        AiContext context = AiContext.of("tasks", "EXPORT", null, 898L, "COMPLETED", Map.of());
+
+        assertThat(CreateTaskIntent.resolve("不要导出", context).isCreationRequested()).isFalse();
+        assertThat(CreateTaskIntent.resolve("如何导出", context).isCreationRequested()).isFalse();
+    }
+
+    @Test
     void englishTypeConflictRemainsAmbiguous() {
         CreateTaskIntent intent = CreateTaskIntent.resolve("create a task for export or import");
 

@@ -100,7 +100,7 @@ const emit = defineEmits<{
   'update:modelValue': [value: ExportFilterItemInput[]]
   launched: [job: Job]
   confirmed: []
-  cancel: []
+  cancel: [input?: ExportJobInput]
 }>()
 
 const {t} = useI18n()
@@ -204,7 +204,20 @@ function cancel(): void {
     dialogRef.value?.close()
     emit('update:open', false)
   }
+  if (props.inline) {
+    emit('cancel', currentInput())
+    return
+  }
   emit('cancel')
+}
+
+function currentInput(): ExportJobInput {
+  return {
+    taskId: props.taskId,
+    items: draft.value,
+    revision: activeRevision.value,
+    fingerprint: activeFingerprint.value
+  }
 }
 
 function submitInline(items: ExportFilterItemInput[]): void {
@@ -221,12 +234,7 @@ async function submit(): Promise<void> {
   launching.value = true
   launchError.value = ''
   try {
-    const input = {
-      taskId: props.taskId,
-      items: draft.value,
-      revision: activeRevision.value,
-      fingerprint: activeFingerprint.value
-    }
+    const input = currentInput()
     const result = props.launchHandler
         ? await props.launchHandler(input)
         : await exportFilterApi.launch(props.taskId, input)

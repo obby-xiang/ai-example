@@ -1913,6 +1913,9 @@ public class ConfirmGate {
                 return rejected;
             }
         }
+        if (!approved && input != null && AiToolNames.START_EXPORT.equals(pending.getName())) {
+            preserveRejectedExport(runId, pending, input);
+        }
         String decidedStatus = approved ? PendingToolCall.APPROVED : PendingToolCall.REJECTED;
         pending.setStatus(decidedStatus);
         pending.setReason(StringUtils.isBlank(reason)
@@ -1960,27 +1963,11 @@ public class ConfirmGate {
 
     private Submission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {
         try {
-            Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
-            String sessionId = snapshotSessionId(runId);
-            ExportFilterDraftStore.Draft current = this.exportFilterDraftStore == null ? null
-                    : this.exportFilterDraftStore.read(sessionId, runId);
-            ExportJobInput pendingInput = ToolPreflightService.readExportInput(pending.getArguments());
-            assertExportSubmission(taskId, current, input, pendingInput);
-            ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
-            if (written == null || written.revision() != current.revision() + 1L
-                    || !sameDefinitions(current.items(), written.items())) {
-                throw new IllegalStateException("Export filter draft revision changed during confirmation");
-            }
-            ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(sessionId, runId,
+            ExportSubmission prepared = writeExportSubmission(runId, pending, input, false);
+            ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(prepared.sessionId(), runId,
                     pending.getToolCallId());
-            assertConfirmedDraft(taskId, written, confirmed);
-            if (this.preflight == null) {
-                pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
-            } else {
-                RunSnapshot snapshot = this.store.get(runId);
-                AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-                this.preflight.refreshConfirmedExport(pending, context, confirmed);
-            }
+            assertConfirmedDraft(prepared.taskId(), prepared.written(), confirmed);
+            refreshExportDraft(runId, pending, confirmed);
             return null;
         } catch (RuntimeException ex) {
             RunSnapshot snapshot = null;
@@ -2002,6 +1989,62 @@ public class ConfirmGate {
         }
     }
 
+    private void preserveRejectedExport(String runId, PendingToolCall pending, ExportJobInput input) {
+        try {
+            ExportSubmission prepared = writeExportSubmission(runId, pending, input, true);
+            refreshExportDraft(runId, pending, prepared.written());
+        } catch (RuntimeException ex) {
+            log.warn("export filter rejection draft was not saved; rejection continues runId={} toolCallId={}",
+                    runId, pending.getToolCallId(), ex);
+        }
+    }
+
+    private ExportSubmission writeExportSubmission(String runId, PendingToolCall pending, ExportJobInput input,
+                                                   boolean validateBeforeWrite) {
+        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+        String sessionId = snapshotSessionId(runId);
+        ExportFilterDraftStore.Draft current = this.exportFilterDraftStore == null ? null
+                : this.exportFilterDraftStore.read(sessionId, runId);
+        ExportJobInput pendingInput = ToolPreflightService.readExportInput(pending.getArguments());
+        assertExportSubmission(taskId, current, input, pendingInput);
+        if (validateBeforeWrite) {
+            validateExportSubmission(runId, pending, input);
+        }
+        ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
+        if (written == null || written.revision() != current.revision() + 1L
+                || !sameDefinitions(current.items(), written.items())) {
+            throw new IllegalStateException("Export filter draft revision changed during confirmation");
+        }
+        return new ExportSubmission(taskId, sessionId, written);
+    }
+
+    private void validateExportSubmission(String runId, PendingToolCall pending, ExportJobInput input) {
+        if (this.preflight == null) {
+            return;
+        }
+        String candidate = ToolPreflightService.confirmedExportArguments(pending.getArguments(),
+                new ExportFilterDraftStore.Draft(input.items(), input.revision()));
+        RunSnapshot snapshot = this.store.get(runId);
+        AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
+        ToolPreflightService.PreflightReport report = this.preflight.inspect(pending.getName(), candidate, context);
+        if (report == null || !report.pass()) {
+            throw new IllegalArgumentException("Export filter submission values are invalid");
+        }
+    }
+
+    private void refreshExportDraft(String runId, PendingToolCall pending, ExportFilterDraftStore.Draft written) {
+        if (this.preflight == null) {
+            pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), written));
+            return;
+        }
+        RunSnapshot snapshot = this.store.get(runId);
+        AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
+        this.preflight.refreshConfirmedExport(pending, context, written);
+    }
+
+    private record ExportSubmission(long taskId, String sessionId, ExportFilterDraftStore.Draft written) {
+    }
+
     private static void assertExportSubmission(Long taskId, ExportFilterDraftStore.Draft current,
                                                ExportJobInput input, ExportJobInput pendingInput) {
         if (taskId == null || current == null || input == null || pendingInput.taskId() != taskId
@@ -2010,7 +2053,9 @@ public class ConfirmGate {
                 || !sameDefinitions(current.items(), input.items())
                 || !sameDefinitions(current.items(), pendingInput.items())
                 || !ToolPreflightService.exportFingerprint(taskId, current.items())
-                .equals(pendingInput.fingerprint())) {
+                .equals(pendingInput.fingerprint())
+                || !ToolPreflightService.exportFingerprint(taskId, current.items())
+                .equals(input.fingerprint())) {
             throw new IllegalArgumentException("Export filter submission does not match the pending draft");
         }
     }

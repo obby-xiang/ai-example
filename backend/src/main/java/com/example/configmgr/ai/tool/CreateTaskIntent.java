@@ -48,11 +48,16 @@ public record CreateTaskIntent(boolean isCreationRequested, String taskType) {
                 || userText.contains("为什么") || userText.contains("是否") || userText.contains("能否")
                 || userText.contains("吗") || userText.contains("?") || userText.contains("？")
                 || NON_CREATION_ACTION.matcher(userText).find();
-        boolean existingTask = context != null && context.getTaskId() != null;
+        boolean reusableTask = isReusableTask(context);
         boolean creation = !NEGATED_ACTION.matcher(userText).find() && !nonCreationAction
-                && (explicitCreate || !existingTask && (export || importTask));
+                && (explicitCreate || !reusableTask && (export || importTask));
         String type = export == importTask ? null : export ? "EXPORT" : "IMPORT";
         return new CreateTaskIntent(creation, type);
+    }
+
+    private static boolean isReusableTask(AiContext context) {
+        return context != null && context.getTaskId() != null
+                && !StringUtils.equalsAnyIgnoreCase(context.getTaskStatus(), "COMPLETED", "CANCELLED");
     }
 
     public static AiContext enrich(AiContext context, String userText) {

@@ -6927,6 +6927,7 @@ describe('Task 5 fixed export filter confirmation', () => {
     store.activeRunId = 'run-1'
     store.suspended = true
     await wrapper.get('#gf-field-def0_code').setValue('EUR')
+    await wrapper.get('#gf-field-common_name').setValue('Euro')
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
 
@@ -6938,7 +6939,12 @@ describe('Task 5 fixed export filter confirmation', () => {
     await flushPromises()
     expect(api.confirm).toHaveBeenCalledTimes(2)
     expect(api.confirm.mock.calls[1]![0]).toMatchObject({ approved: false, toolCallId: 'export-2' })
-    expect(api.confirm.mock.calls[1]![0].input).toBeUndefined()
+    expect(api.confirm.mock.calls[1]![0].input).toEqual({
+      taskId: 7,
+      items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', name: 'Euro' } }],
+      revision: 4,
+      fingerprint: 'fp-pending'
+    })
     expect(store.messages[0]!.stopped).not.toBe(true)
     consoleError.mockRestore()
     wrapper.unmount()
