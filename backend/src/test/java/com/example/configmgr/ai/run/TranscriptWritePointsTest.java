@@ -26,6 +26,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -262,6 +263,54 @@ class TranscriptWritePointsTest {
 	}
 
 	@Test
+	void pendingToolTranscriptKeepsAssistantReasoningAndRealTimeline() {
+		RunRegistry runRegistry = mock(RunRegistry.class);
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(), this.mapper,
+				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
+				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
+				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
+				new ToolResultLimiter(this.properties));
+		ReflectionTestUtils.setField(out, "deliveryIdentity",
+				new com.example.configmgr.ai.tenant.TenantUser(TENANT, USER));
+		when(runRegistry.find(RUN_ID)).thenReturn(out);
+		SpToolCallingManager manager = new SpToolCallingManager(this.store, runRegistry,
+				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
+				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
+		manager.setConversationTranscriptStore(this.transcript);
+		RunSnapshot snapshot = snapshot();
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("c-reasoning");
+		pending.setName("list_tasks");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		AssistantMessage assistant = AssistantMessage.builder()
+			.content("工具正文")
+			.properties(Map.of("reasoningContent", "真实推理"))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("c-reasoning", "function", "list_tasks", "{}")))
+			.build();
+		out.reasoningDelta("真实推理");
+		out.textStart();
+		out.delta("工具正文");
+		out.textEnd(4);
+		out.toolStart(pending);
+
+		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
+				new Prompt(List.of(new UserMessage("原话"))), assistant, List.of(pending));
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
+		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		TranscriptEntry persisted = entries.getValue().getFirst();
+		assertThat(persisted.text()).isEqualTo("工具正文");
+		assertThat(persisted.reasoning()).isEqualTo("真实推理");
+		assertThat(persisted.segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "text", "tool");
+		assertThat(persisted.segments().getFirst().startedAt()).isNotNull();
+		assertThat(persisted.segments().getFirst().endedAt()).isNotNull();
+		assertThat(persisted.segments().getFirst().lastFrameAt()).isNotNull();
+	}
+
+	@Test
 	void suspendWritesThePendingToolCardToo() {
 		SpToolCallingManager manager = new SpToolCallingManager(this.store, mock(RunRegistry.class),
 				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
@@ -286,6 +335,8 @@ class TranscriptWritePointsTest {
 		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).extracting(TranscriptEntry::kind)
 			.containsExactly("assistant", "tool");
+		assertThat(entries.getValue().getFirst().reasoning()).isNull();
+		assertThat(entries.getValue().getFirst().segments()).isEmpty();
 		assertThat(entries.getValue().get(1).toolCallId()).isEqualTo("c-1");
 	}
 

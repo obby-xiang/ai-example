@@ -10825,6 +10825,26 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "段正文与reasoning按完整字符串精确对账，不修改流式分帧、Unicode或归档窗口。"},
         "verification-review": {"status": "checked", "reason": "K3.1 Pro单方法验证：归档truncated时严格匹配段及三个时刻复用且readPage恰一次RED→GREEN；不同reasoning拒绝RED→GREEN；无persisted对照保持失败（如实非RED）。后端compile BUILD SUCCESS，IDEA Reformat OK，cached diff check通过；主控只代码复核。真实DeepSeek C/D待复测，未运行批量/循环/全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:33d9691a89954da7886d55139fd335cf251107bc127404fcfc1e9641db59b709",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核工具条目思考写入根因修复，K3.1 Pro施工。SpToolCallingManager.assistantTranscript此前只传assistant.text，TranscriptEntries.assistant将reasoning固定为null，导致pending/settlement两个共用写点持久化空reasoning及不完整segments，后续fresh terminal又对不上。本批仅从AssistantMessage.metadata读取真实reasoningContent并withContent写入，无metadata保持null。",
+      "reviewedAt": "2026-12-01T12:35:19+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "统一assistantTranscript写点保留真实reasoning并用同一值构建segments；pending和settlement共用，correction suppress仍由assistant metadata体现，无额外分支。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用TranscriptEntry.withContent与既有metadata键，无新增依赖或工具。"},
+        "java-api-style": {"status": "checked", "reason": "生产仅3行，类型模式匹配和null处理清晰，不改变方法签名或集合语义。"},
+        "logging-exception-safety": {"status": "checked", "reason": "不吞异常、不伪造reasoning；metadata缺失/非字符串保持null。"},
+        "toc-interaction": {"status": "checked", "reason": "pending/settled工具卡刷新可恢复原思考正文与真实时间，无新增提示或UI。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "同entryId写点数据与fresh terminal一致，避免错误覆盖；不新增Redis/DB键或并发路径。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "只读取完整metadata字符串并复用既有segments，不改变流式字符处理。"},
+        "verification-review": {"status": "checked", "reason": "单点pendingToolTranscriptKeepsAssistantReasoningAndRealTimeline先见reasoning=null RED，修复后1/1 GREEN，reasoning→text→tool及三个时刻完整；无reasoning host对照1/1 PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek待复测，未运行批量/循环/全量测试。"}
+      }
     }
   ]
 }

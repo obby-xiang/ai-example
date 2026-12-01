@@ -4396,8 +4396,9 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private TranscriptEntry assistantTranscript(String runId, RunSnapshot snapshot, long turnStartedAtMs, long atMs,
                                                 AssistantMessage assistant, List<TranscriptEntry.ToolCallView> calls, Map<String, Object> states) {
+        Object reasoning = assistant.getMetadata() == null ? null : assistant.getMetadata().get("reasoningContent");
         TranscriptEntry entry = TranscriptEntries.assistant(runId, turnStartedAtMs, atMs, assistant.getText(), calls,
-                states);
+                states).withContent(assistant.getText(), reasoning instanceof String text ? text : null);
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
             SseChatEmitter out = this.registry.find(runId);
             String visibleReasoning = entry.reasoning();
