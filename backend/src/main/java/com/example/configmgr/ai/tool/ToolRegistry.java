@@ -427,8 +427,8 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * Returns the list of ToolCallbacks visible in the given context.
      *
      * <p>披露与执行前的 {@link #matchesContext} 共用 scope、任务绑定、表格开关、条件交棒和 KB 开关判据；
-     * 任务状态通常不在这里特判，能否启动作业由既有预检与作业事实裁决；唯一例外是终态旧任务上的明确新建意图，
-     * 旧启动动作由 {@link CreateTaskIntent} 统一阻断。KB 关闭时三个 KB 工具不披露，
+     * 任务状态通常不在这里特判，能否启动作业由既有预检与作业事实裁决；终态旧任务上的新建路由由
+     * {@link CreateTaskIntent} 统一处理，类型确定的首轮仅允许 create_task。KB 关闭时三个 KB 工具不披露，
      * 直接伪造调用也会被拒绝。
      *
      * <p>工具级按需披露只过滤回调，不改写其 Schema；generative_form 实际披露时保留
@@ -438,8 +438,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         Set<String> tags = buildTags(ctx);
         List<ToolCallback> disclosed = callbackMap.entrySet().stream()
                 .filter(e -> {
-                    if (!CreateTaskIntent.isPrerequisiteReadAllowed(e.getKey(), ctx)
-                            || !CreateTaskIntent.isExistingTaskActionAllowed(e.getKey(), ctx)) {
+                    if (!CreateTaskIntent.isToolAllowed(e.getKey(), ctx)) {
                         return false;
                     }
                     if (!isKbAllowed(e.getKey())) {
@@ -508,8 +507,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         AiContext effective = ctx == null ? AiContext.empty() : ctx;
         ToolMeta meta = metaMap.get(name);
         boolean scopeOk = meta == null || isScopeAllowed(meta, buildTags(effective));
-        return scopeOk && CreateTaskIntent.isPrerequisiteReadAllowed(name, effective)
-                && CreateTaskIntent.isExistingTaskActionAllowed(name, effective) && !isSheetDisabled(name) && isKbAllowed(name);
+        return scopeOk && CreateTaskIntent.isToolAllowed(name, effective) && !isSheetDisabled(name) && isKbAllowed(name);
     }
 
     public boolean matchesContext(String name, AiContext ctx) {

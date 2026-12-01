@@ -93,11 +93,19 @@ public record CreateTaskIntent(boolean isCreationRequested, String taskType) {
         };
     }
 
-    public static boolean isPrerequisiteReadAllowed(String name, AiContext context) {
+    public static boolean isToolAllowed(String name, AiContext context) {
+        CreateTaskIntent intent = fromContext(context);
+        if (intent.isCreationRequested() && intent.taskType() != null && isTerminalTask(context)) {
+            return AiToolNames.CREATE_TASK.equals(name);
+        }
+        return isPrerequisiteReadAllowed(name, context) && isExistingTaskActionAllowed(name, context);
+    }
+
+    private static boolean isPrerequisiteReadAllowed(String name, AiContext context) {
         return !isPrerequisiteReadTool(name) || !fromContext(context).isCreationRequested();
     }
 
-    public static boolean isExistingTaskActionAllowed(String name, AiContext context) {
+    private static boolean isExistingTaskActionAllowed(String name, AiContext context) {
         return !isExistingTaskActionTool(name) || !fromContext(context).isCreationRequested()
                 || !isTerminalTask(context);
     }

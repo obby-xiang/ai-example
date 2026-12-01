@@ -11086,6 +11086,27 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅工具披露与提示文本。"},
         "verification-review": {"status": "checked", "reason": "终态EXPORT旧start_export披露先存在RED后仅create_task且执行匹配false；ACTIVE恢复、CANCELLED IMPORT三旧动作、无taskId和原read阻断均单点通过。后端compile、3个生产文件Reformat、cached diff check通过；真实终态页复验待执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:69d7bf656b80bce57448065b8dceb4e4b680d1912738a7c9300987ae7c61719c",
+      "status": "reviewed",
+      "reason": "终态类型确定新建仍披露18个无关工具并空回复，需将首轮路由收敛为仅create_task。Kimi主控复核，K3.1 Pro以CreateTaskIntent.isToolAllowed统一披露和执行：creation+terminal+明确type时仅create，type未知保留generative_form澄清，ACTIVE恢复全部正常工具。",
+      "reviewedAt": "2026-12-01T18:33:23+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java", "status": "checked", "reason": "集中create-only及原read/old-action准入，无SpToolCallingManager分散分支。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java", "status": "checked", "reason": "forContext/isContextMatched共用isToolAllowed，注释同步。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用现有工具注册与意图，无新增依赖。"},
+        "java-api-style": {"status": "checked", "reason": "简单集中判据，规模/复杂度符合规范。"},
+        "logging-exception-safety": {"status": "checked", "reason": "不掩盖空回复，伪造非创建调用仍被拒绝。"},
+        "toc-interaction": {"status": "checked", "reason": "类型确定的再次导出直接创建确认，类型未知保留澄清。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "披露与执行一致，ACTIVE恢复，无新存储。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "本批仅判断Java工具名字符串和任务上下文，不读取或修改SSE、正文、reasoning及字节流。"},
+        "verification-review": {"status": "checked", "reason": "代表夹具真实注册create/start/read/nav/download/open/GF/UI/表格，先见多工具RED后仅create且其他执行匹配false；未知类型/ACTIVE/任务中心/IMPORT/read回归通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"}
+      }
     }
   ]
 }
