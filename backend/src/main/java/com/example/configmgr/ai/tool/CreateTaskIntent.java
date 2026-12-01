@@ -56,8 +56,12 @@ public record CreateTaskIntent(boolean isCreationRequested, String taskType) {
     }
 
     private static boolean isReusableTask(AiContext context) {
+        return context != null && context.getTaskId() != null && !isTerminalTask(context);
+    }
+
+    private static boolean isTerminalTask(AiContext context) {
         return context != null && context.getTaskId() != null
-                && !StringUtils.equalsAnyIgnoreCase(context.getTaskStatus(), "COMPLETED", "CANCELLED");
+                && StringUtils.equalsAnyIgnoreCase(context.getTaskStatus(), "COMPLETED", "CANCELLED");
     }
 
     public static AiContext enrich(AiContext context, String userText) {
@@ -91,6 +95,19 @@ public record CreateTaskIntent(boolean isCreationRequested, String taskType) {
 
     public static boolean isPrerequisiteReadAllowed(String name, AiContext context) {
         return !isPrerequisiteReadTool(name) || !fromContext(context).isCreationRequested();
+    }
+
+    public static boolean isExistingTaskActionAllowed(String name, AiContext context) {
+        return !isExistingTaskActionTool(name) || !fromContext(context).isCreationRequested()
+                || !isTerminalTask(context);
+    }
+
+    private static boolean isExistingTaskActionTool(String name) {
+        return switch (StringUtils.defaultString(name)) {
+            case AiToolNames.START_EXPORT, AiToolNames.START_PRECHECK, AiToolNames.START_IMPORT,
+                 AiToolNames.START_PUBLISH -> true;
+            default -> false;
+        };
     }
 
     public static String withTaskType(String argumentsJson, String taskType) {

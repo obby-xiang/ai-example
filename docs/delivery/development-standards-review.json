@@ -11058,6 +11058,34 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "保留完整可见字符串和段，不修改流式解析。"},
         "verification-review": {"status": "checked", "reason": "fresh内容不同但persisted自身完整先null RED后成功且保留原文/思考/时刻；工具不同/段损坏/缺entry仍拒绝；取消snapshot旧CNY+pending新EUR/欧元先旧值RED后messageJson/transcript均新值、REJECTED无job；无settled回落通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:65fd3b0ff2ed97130d1e50fec6147b35bd1b3513695780cd9b513cbb87265914",
+      "status": "reviewed",
+      "reason": "终态任务页空回复根因是同时披露旧start_export和新create_task，模型三轮耗尽8192 reasoning无工具。Kimi主控复核，K3.1 Pro在CreateTaskIntent统一旧任务动作准入：仅明确创建且旧taskId COMPLETED/CANCELLED时阻断start_export/precheck/import/publish；新任务ACTIVE恢复。ToolRegistry披露和执行匹配共用，系统提示同步明确再次完整导出/导入直接新建。",
+      "reviewedAt": "2026-12-01T18:17:25+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "终态旧任务上的明确新建首轮不披露旧任务启动动作。",
+          "reason": "避免禁止重复旧作业与新建任务两套动作同时可选导致模型不确定和空回复。",
+          "impact": "直接create_task，创建后ACTIVE新任务恢复启动确认；ACTIVE普通执行和无taskId场景不变。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "仅新增终态再次导出/导入直接新建的提示口径，确认门不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java", "status": "checked", "reason": "统一旧任务动作工具集合和terminal条件，ACTIVE/无taskId放行。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java", "status": "checked", "reason": "forContext/isContextMatched并列使用read与旧动作准入，注释同步唯一状态例外。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用现有CreateTaskIntent/ToolRegistry，无新依赖或分散特例。"},
+        "java-api-style": {"status": "checked", "reason": "小helper和switch集合，方法规模/复杂度符合规范。"},
+        "logging-exception-safety": {"status": "checked", "reason": "不掩盖空回复；从披露源头消除已确定冲突，不伪造工具结果。"},
+        "toc-interaction": {"status": "checked", "reason": "用户再次导出直接看到创建确认，不增加提示或确认层级。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "披露与执行匹配同一context判据，无新存储/并发分支，后续ACTIVE启动恢复。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅工具披露与提示文本。"},
+        "verification-review": {"status": "checked", "reason": "终态EXPORT旧start_export披露先存在RED后仅create_task且执行匹配false；ACTIVE恢复、CANCELLED IMPORT三旧动作、无taskId和原read阻断均单点通过。后端compile、3个生产文件Reformat、cached diff check通过；真实终态页复验待执行。"}
+      }
     }
   ]
 }

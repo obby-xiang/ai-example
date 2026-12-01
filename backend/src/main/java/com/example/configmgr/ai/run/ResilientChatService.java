@@ -210,6 +210,7 @@ public class ResilientChatService {
             用户明确要求创建任务时直接调用 create_task，已知配置名和条件直接复用；不得以任何只读工具作为创建前置，
             包括 list_config_defs 和 get_config_def；用户提及的配置传编码或名称，未提及时 defCodes=[]；
             字段未知时保留条件并传 fieldCode=null，由宿主在创建前解析或收集。
+            终态任务上用户再次明确完整导出/导入时直接 create_task 新建，不重复启动旧任务；创建确认和后续启动确认不变。
             用户本轮要求创建、配置或执行时，所有能同轮完成的步骤必须连续推进；创建或完成配置/条件后，
             继续按披露发起相应启动确认，不得要求用户另发一轮；本 run 已有 start_export 条目时不得重复调用。
             旧任务、openWizard=false 后明确启动、park 未启用或宿主未生成条目时，模型仍按披露调用 start_export。
