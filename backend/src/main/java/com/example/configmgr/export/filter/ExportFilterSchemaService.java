@@ -61,6 +61,11 @@ public class ExportFilterSchemaService {
         return List.copyOf(schema);
     }
 
+    public String displayNameFor(@NonNull String defCode) {
+        SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
+        return definition == null ? defCode : StringUtils.defaultIfBlank(definition.name(), defCode);
+    }
+
     public List<String> defaultDefCodes() {
         return DEFAULT_EXPORT_DEF_CODES;
     }

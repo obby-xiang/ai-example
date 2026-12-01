@@ -1,0 +1,145 @@
+import type {
+    ExportFilterItemInput,
+    ExportFilterSchema,
+    ExportFilterField
+} from '@/types/export-filter'
+import type {FormFieldSpec, FormSpec} from '@/types/form-schema'
+
+export interface ExportFilterFieldBinding {
+    formKey: string
+    defCode: string | null
+    conditionKey: string
+}
+
+export interface ExportFilterFormPlan {
+    form: FormSpec
+    bindings: ExportFilterFieldBinding[]
+    commonTargets: string[]
+    selectedItems: ExportFilterItemInput[]
+}
+
+export interface ExportFilterFormLabels {
+    commonTitle: string
+    commonLabel: string
+}
+
+export function createExportFilterFormPlan(
+    schema: readonly ExportFilterSchema[],
+    currentValues: readonly ExportFilterItemInput[],
+    labels: ExportFilterFormLabels
+): ExportFilterFormPlan {
+    const selectedCodes = new Set(currentValues.map((item) => item.defCode))
+    const selectedSchema = schema.filter((entry) => selectedCodes.has(entry.defCode))
+    const fields: FormFieldSpec[] = [{
+        key: 'common_name',
+        label: selectedSchema.flatMap((entry) => entry.fields).find((field) => field.key === 'name')?.label ?? labels.commonLabel,
+        type: 'text',
+        required: false,
+        sectionKey: '__common__',
+        sectionTitle: labels.commonTitle
+    }]
+    const bindings: ExportFilterFieldBinding[] = [{formKey: 'common_name', defCode: null, conditionKey: 'name'}]
+    const commonTargets = selectedSchema.filter((entry) => entry.fields.some((field) => field.key === 'name'))
+        .map((entry) => entry.defCode)
+    selectedSchema.forEach((entry, entryIndex) => {
+        let sectionPending = true
+        entry.fields.forEach((field) => {
+            if (field.key === 'name') {
+                return
+            }
+            const formKey = `def${entryIndex}_${field.key}`
+            const adapted = toExportFormField(field, formKey)
+            fields.push({
+                ...adapted,
+                ...(sectionPending ? {
+                    sectionKey: entry.defCode,
+                    sectionTitle: entry.defName ?? entry.defCode,
+                    sectionHint: entry.defName === undefined ? undefined : entry.defCode
+                } : {})
+            })
+            sectionPending = false
+            bindings.push({formKey, defCode: entry.defCode, conditionKey: field.key})
+        })
+    })
+    return {
+        form: {scenario: 'FILTER', fields},
+        bindings,
+        commonTargets,
+        selectedItems: currentValues.map((item) => ({
+            defCode: item.defCode,
+            conditions: {...item.conditions}
+        }))
+    }
+}
+
+function toExportFormField(field: ExportFilterField, formKey: string): FormFieldSpec {
+    const base = {key: formKey, label: field.label, required: field.required}
+    if (field.control === 'EXACT_TEXT' || field.control === 'FUZZY_TEXT') {
+        return {...base, type: 'text'}
+    }
+    if (field.control === 'SINGLE_SELECT') {
+        return {
+            ...base,
+            type: 'enum',
+            variant: 'radio',
+            defaultValue: '',
+            ...(field.options === undefined ? {} : {options: field.options}),
+            ...(field.options === undefined && field.optionProvider
+                ? {optionsFrom: {dependsOn: '', sourceId: field.optionProvider}}
+                : {})
+        }
+    }
+    return {
+        ...base,
+        type: 'multi_select',
+        defaultValue: [],
+        ...(field.options === undefined ? {} : {options: field.options}),
+        ...(field.options === undefined && field.optionProvider
+            ? {optionsFrom: {dependsOn: '', sourceId: field.optionProvider}}
+            : {})
+    }
+}
+
+export function exportFilterInitialValues(plan: ExportFilterFormPlan): Record<string, unknown> {
+    const values: Record<string, unknown> = {}
+    for (const binding of plan.bindings) {
+        const defCode = binding.defCode ?? plan.commonTargets[0]
+        const item = plan.selectedItems.find((candidate) => candidate.defCode === defCode)
+        values[binding.formKey] = item?.conditions[binding.conditionKey] ?? ''
+    }
+    return values
+}
+
+export function exportFilterItems(
+    plan: ExportFilterFormPlan,
+    values: Record<string, unknown>
+): ExportFilterItemInput[] {
+    const items = plan.selectedItems.map((item) => ({
+        defCode: item.defCode,
+        conditions: {...item.conditions}
+    }))
+    for (const binding of plan.bindings) {
+        if (binding.defCode === null) {
+            for (const item of items) {
+                if (plan.commonTargets.includes(item.defCode)) {
+                    writeCondition(item, binding.conditionKey, values[binding.formKey])
+                }
+            }
+            continue
+        }
+        const item = items.find((candidate) => candidate.defCode === binding.defCode)
+        if (!item) {
+            continue
+        }
+        writeCondition(item, binding.conditionKey, values[binding.formKey])
+    }
+    return items
+}
+
+function writeCondition(item: ExportFilterItemInput, key: string, value: unknown): void {
+    if ((typeof value === 'string' && value.trim() !== '') || (Array.isArray(value) && value.length > 0)) {
+        item.conditions[key] = value as string | string[]
+    } else {
+        delete item.conditions[key]
+    }
+}

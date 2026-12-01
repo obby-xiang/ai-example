@@ -14,7 +14,21 @@
     <h1 v-if="!inline" id="export-filter-launch-title" class="pb-[12px] text-[16px] font-semibold text-[#1f2328]">
       {{ t('exportFilter.launchTitle') }}
     </h1>
-    <form class="flex flex-col" @submit.prevent="submit">
+    <ExportFilterForm
+        v-if="inline"
+        :key="activeRevision"
+        v-model="draft"
+        :schema="activeSchema"
+        :submitting="launching"
+        :error="visibleLaunchError || null"
+        :readonly="readonly"
+        :business-write-blocked="businessWriteBlocked"
+        :read-only-reason="readOnlyReason"
+        :read-only-reason-tone="readOnlyReasonTone"
+        @submit="submitInline"
+        @cancel="cancel"
+    />
+    <form v-else class="flex flex-col" @submit.prevent="submit">
       <ExportFilterFields ref="fieldsRef" v-model="draft" :schema="activeSchema"/>
       <p
           v-if="visibleLaunchError !== ''"
@@ -28,7 +42,7 @@
             class="min-h-[36px] rounded-[8px] border border-solid border-[#8b949e] bg-white px-[13px] text-[13px] text-[#57606a]"
             data-testid="export-filter-cancel"
             @click="cancel"
-        >{{ inline ? t('ai.panel.reject') : t('exportFilter.cancel') }}
+        >{{ t('exportFilter.cancel') }}
         </button>
         <button
             type="submit"
@@ -36,7 +50,7 @@
             :disabled="launching"
             data-testid="export-filter-submit"
             @click="submit"
-        >{{ launching ? t('exportFilter.launching') : inline ? t('ai.panel.approve') : t('exportFilter.launch') }}
+        >{{ launching ? t('exportFilter.launching') : t('exportFilter.launch') }}
         </button>
       </div>
     </form>
@@ -47,6 +61,7 @@
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import ExportFilterFields from './ExportFilterFields.vue'
+import ExportFilterForm from './ExportFilterForm.vue'
 import {exportFilterApi} from '@/api/export-filter'
 import type {ExportFilterItemInput, ExportFilterSchema, ExportJobInput} from '@/types/export-filter'
 import type {Job} from '@/types/job'
@@ -62,6 +77,10 @@ const props = withDefaults(defineProps<{
   inline?: boolean
   serverError?: string | null
   launchHandler?: (input: ExportJobInput) => Promise<unknown>
+  readonly?: boolean
+  businessWriteBlocked?: boolean
+  readOnlyReason?: string | null
+  readOnlyReasonTone?: 'neutral' | 'error'
 }>(), {
   schema: undefined,
   currentValues: () => [],
@@ -69,7 +88,11 @@ const props = withDefaults(defineProps<{
   fingerprint: '',
   inline: false,
   serverError: null,
-  launchHandler: undefined
+  launchHandler: undefined,
+  readonly: false,
+  businessWriteBlocked: false,
+  readOnlyReason: null,
+  readOnlyReasonTone: 'error'
 })
 
 const emit = defineEmits<{
@@ -174,7 +197,7 @@ async function syncOpenState(): Promise<void> {
 }
 
 function cancel(): void {
-  if (launchOwner !== null) {
+  if (props.readonly || launchOwner !== null) {
     return
   }
   if (!props.inline) {
@@ -184,8 +207,13 @@ function cancel(): void {
   emit('cancel')
 }
 
+function submitInline(items: ExportFilterItemInput[]): void {
+  draft.value = items
+  void submit()
+}
+
 async function submit(): Promise<void> {
-  if (launchOwner !== null || fieldsRef.value?.validate() !== true) {
+  if (props.readonly || launchOwner !== null || (!props.inline && fieldsRef.value?.validate() !== true)) {
     return
   }
   const owner = {}

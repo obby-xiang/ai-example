@@ -4,6 +4,7 @@ import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterOptionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaResponse;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
@@ -71,8 +72,11 @@ public class JobController {
         List<ExportFilterSchemaResponse.Schema> schema = new ArrayList<>();
         List<ExportJobInput.Item> currentValues = new ArrayList<>();
         for (TaskItem item : this.taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {
-            schema.add(new ExportFilterSchemaResponse.Schema(item.getDefCode(),
-                    this.exportFilterSchemaService.schemaFor(item.getDefCode())));
+            List<ExportFilterDefinition> fields = this.exportFilterSchemaService.schemaFor(item.getDefCode());
+            if (!fields.isEmpty()) {
+                schema.add(new ExportFilterSchemaResponse.Schema(item.getDefCode(),
+                        this.exportFilterSchemaService.displayNameFor(item.getDefCode()), fields));
+            }
             currentValues.add(new ExportJobInput.Item(item.getDefCode(), Map.of()));
         }
         String fingerprint = ToolPreflightService.exportFingerprint(taskId, currentValues);

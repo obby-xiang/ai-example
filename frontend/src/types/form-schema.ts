@@ -60,7 +60,7 @@ export interface FormFieldSpec {
   defaultValue?: unknown
   options?: FormFieldOption[]
   placeholder?: string
-  variant?: 'longText'
+  variant?: 'longText' | 'radio'
   minLength?: number
   maxLength?: number
   format?: TextFormat
@@ -75,6 +75,10 @@ export interface FormFieldSpec {
   disabledWhen?: FormCondition
   optionsFrom?: FormOptionsFrom
   defaultFrom?: FormDefaultFrom
+  /** 可选的轻量分组标题；仅改变字段前的文本标题，不增加卡片或表单嵌套。 */
+  sectionKey?: string
+  sectionTitle?: string
+  sectionHint?: string
   /**
    * 防御性解析标记：该字段的联动声明不可用（引用未声明字段 / 非法 op / 非对象形态）。
    * 处置口径 = **fail-closed**：字段按不可见处理（宁可少渲染，也不猜模型想表达什么）。
@@ -459,6 +463,9 @@ function initialValueOf(field: FormFieldSpec): unknown {
     // 2A 批（裁决 §1.4 / §3「枚举初值合法默认」）：enum 的初值必须落在合法枚举内 ——
     // defaultValue 缺省 / 非法（不在 options 内）时取**首个选项**，不再回落空串。
     case 'enum':
+      if (field.variant === 'radio') {
+        return candidate === '' || (typeof candidate === 'string' && isInOptions(field, candidate)) ? candidate : ''
+      }
       if (typeof candidate === 'string' && isInOptions(field, candidate)) {
         return candidate
       }

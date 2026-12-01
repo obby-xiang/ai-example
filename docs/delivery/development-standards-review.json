@@ -10965,6 +10965,44 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅完整用户文本意图与JSON参数，不修改流式解析。"},
         "verification-review": {"status": "checked", "reason": "明确导出/导入、披露与执行、引用条件保留、确认门均有单点证据；否定/疑问/下载/打开/已有taskId等过宽判据经主控返修并逐反例RED→GREEN。导入补类型初版仅GREEN已如实记录，后续边界反例均RED→GREEN。后端compile BUILD SUCCESS、生产文件Reformat OK、cached diff check通过；真实DeepSeek耗时待最终复测，未运行批量/循环/全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:8649953f263d960cf9b2b4141324e73b86db4461e9e852b07f0e55ad13605707",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核筛选表单改造，K3.1 Pro施工。AI inline改用实际FormRenderer及薄schema适配，不再自绘确认按钮/嵌套配置卡；公共name固定显示一次并只展开到声明该字段的已选items，空专属组过滤且业务defName透出。pending/success/rejected/cancelled/history复用同构只读表单，人工仍dialog。通用ExportJobInput、revision/fingerprint、Redis和启动/Runner不变。",
+      "reviewedAt": "2026-12-01T16:34:14+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "AI筛选启动交互统一为现有表单卡，固定公共筛选区，终态保留同一表单只读。",
+          "reason": "后端CONFIRM只是写操作授权，不应形成另一套视觉和终态摘要；筛选卡必须始终存在且不显示空配置组。",
+          "impact": "公共name不适用配置忽略，已选items完整保留；成功/拒绝/取消和刷新使用最终值，只读不编辑，人工弹窗与统一启动链不变。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "AI schema过滤fields空组并加入业务defName，currentValues/items不删，冻结链不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaResponse.java", "status": "checked", "reason": "人工schema响应增加非空defName显式JSON字段。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java", "status": "checked", "reason": "复用DefinitionCatalog返回业务名称，缺失回落defCode。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java", "status": "checked", "reason": "人工schema同样过滤空组、保留全部currentValues并补defName。"},
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "readOnlyLike识别start_export schema后仍渲染同一inline表单，终态只读最终draft/currentValues，不回gateRows。"},
+        {"path": "frontend/src/components/AiPanel/FormRenderer.vue", "status": "checked", "reason": "增加可选轻量section/radio和optionLoader适配，原默认数据源、字段和样式保持；动态初值在options加载前不丢。"},
+        {"path": "frontend/src/components/export/ExportFilterForm.vue", "status": "checked", "reason": "直接包FormRenderer flat，提交/取消/draft均经既有表单事件与ExportJobInput适配。"},
+        {"path": "frontend/src/components/export/ExportFilterLaunchDialog.vue", "status": "checked", "reason": "inline切换ExportFilterForm并支持readonly，人工仍原dialog/Fields；提交防重、保留revision/fingerprint。"},
+        {"path": "frontend/src/locales/en-US.json", "status": "checked", "reason": "仅新增公共筛选和名称英文文案。"},
+        {"path": "frontend/src/locales/zh-CN.json", "status": "checked", "reason": "仅新增公共筛选和名称中文文案，与英文键一致。"},
+        {"path": "frontend/src/types/export-filter.ts", "status": "checked", "reason": "defName可选类型与后端additive响应对齐。"},
+        {"path": "frontend/src/types/form-schema.ts", "status": "checked", "reason": "可选radio/section类型扩展，radio空值合法，不改其他enum默认规则。"},
+        {"path": "frontend/src/utils/export-filter-form.ts", "status": "checked", "reason": "薄适配只选currentValues配置、公共name去重与按targets展开；空白/空多选删除字段，未知条件保留给服务端fail-closed。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "实际复用FormRenderer和既有ExportJobInput/API，无新增依赖、组件样式体系或启动旁路。"},
+        "java-api-style": {"status": "checked", "reason": "后端方法规模小、JSON字段显式、集合非空；前端类型additive且无不必要依赖。"},
+        "logging-exception-safety": {"status": "checked", "reason": "option加载/表单错误沿用FormRenderer保稿；未知条件不静默删除，仍由服务端拒绝；空值只跳过对应字段。"},
+        "toc-interaction": {"status": "checked", "reason": "表单按钮/标签/错误/间距与现有FormRenderer一致，公共区始终存在，无空配置组/嵌套卡，终态同构只读。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "仍提交完整taskId/items/revision/fingerprint，经原确认门和冻结输入，无Redis/DB结构变化。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅完整schema/表单值转换，无流式文本改动。"},
+        "verification-review": {"status": "checked", "reason": "后端空组过滤/defName及前端FormRenderer复用、公共展开、未选过滤、四控件/动态options、终态同构最终值均单点RED→GREEN；人工CNY/全量、防重和原表单数据源回归GREEN。后端compile BUILD SUCCESS、前端typecheck 0、13个生产文件Reformat OK、cached diff check通过；真实浏览器视觉/流程待复测，未运行批量/循环/全量测试。"}
+      }
     }
   ]
 }

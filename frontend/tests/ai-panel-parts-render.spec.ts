@@ -6887,15 +6887,15 @@ describe('Task 5 fixed export filter confirmation', () => {
         kind: 'tool', seg: 0, toolCallId: 'export-1', name: 'start_export', kind2: 'CONFIRM',
         status: 'pending', args: pendingArgs, requiresAction: true
       }])
-    ])
+    ], { realForm: true })
     const store = useAiStore()
     store.activeRunId = 'run-1'
     store.suspended = true
 
-    expect(wrapper.find('[data-testid="export-filter-fields"]').exists()).toBe(true)
-    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('EUR')
-    await wrapper.get('[data-testid="filter-CURRENCY-name"]').setValue('Euro')
-    await wrapper.get('[data-testid="export-filter-submit"]').trigger('click')
+    expect(wrapper.find('[data-testid="gf-fields"]').exists()).toBe(true)
+    await wrapper.get('#gf-field-def0_code').setValue('EUR')
+    await wrapper.get('#gf-field-common_name').setValue('Euro')
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
 
     expect(api.confirm).toHaveBeenCalledTimes(1)
@@ -6922,19 +6922,19 @@ describe('Task 5 fixed export filter confirmation', () => {
         kind: 'tool', seg: 0, toolCallId: 'export-2', name: 'start_export', kind2: 'CONFIRM',
         status: 'pending', args: pendingArgs, requiresAction: true
       }])
-    ])
+    ], { realForm: true })
     const store = useAiStore()
     store.activeRunId = 'run-1'
     store.suspended = true
-    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('EUR')
-    await wrapper.get('[data-testid="export-filter-submit"]').trigger('click')
+    await wrapper.get('#gf-field-def0_code').setValue('EUR')
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
 
-    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('EUR')
-    expect(wrapper.find('[data-testid="export-filter-launch-error"]').exists()).toBe(true)
+    expect((wrapper.get('#gf-field-def0_code').element as HTMLInputElement).value).toBe('EUR')
+    expect(wrapper.find('[data-testid="gf-error"]').exists()).toBe(true)
     expect(store.messages[0]!.stopped).not.toBe(true)
 
-    await wrapper.get('[data-testid="export-filter-cancel"]').trigger('click')
+    await wrapper.get('[data-testid="gf-cancel"]').trigger('click')
     await flushPromises()
     expect(api.confirm).toHaveBeenCalledTimes(2)
     expect(api.confirm.mock.calls[1]![0]).toMatchObject({ approved: false, toolCallId: 'export-2' })

@@ -1,6 +1,8 @@
 package com.example.configmgr.job.controller;
 
 import com.example.configmgr.ai.gate.ToolPreflightService;
+import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.export.filter.ExportFilterControl;
@@ -14,6 +16,7 @@ import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -33,6 +36,46 @@ import static org.mockito.Mockito.when;
 class JobControllerTest {
 
     @Test
+    void exportSchemaOmitsEmptyGroupsButRetainsTheirItems() {
+        JobService jobService = mock(JobService.class);
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        TaskItemRepository taskItems = mock(TaskItemRepository.class);
+        JobController controller = new JobController(jobService, mock(ConfigStagingRowRepository.class),
+                mock(ExportLaunchService.class), schemaService, mock(ExportFilterOptionService.class), taskItems);
+        TaskItem selected = new TaskItem();
+        selected.setTaskId(7L);
+        selected.setDefCode("APPROVE_ROLE");
+        when(taskItems.findByTaskIdOrderBySortOrder(7L)).thenReturn(List.of(selected));
+        when(schemaService.schemaFor("APPROVE_ROLE")).thenReturn(List.of());
+
+        ApiResponse<ExportFilterSchemaResponse> response = controller.exportFilterSchema(7L);
+
+        assertThat(response.getData().schema()).isEmpty();
+        assertThat(response.getData().currentValues()).singleElement().satisfies(item ->
+                assertThat(item.defCode()).isEqualTo("APPROVE_ROLE"));
+    }
+
+    @Test
+    void exportSchemaCarriesBusinessDefinitionName() throws Exception {
+        DefinitionCatalog catalog = () -> List.of(new SlotDefinition("CURRENCY", "货币字典", List.of(
+                new SlotDefinition.SlotField("code", "货币代码", true, List.of()))));
+        ExportFilterSchemaService schemaService = new ExportFilterSchemaService(catalog);
+        TaskItemRepository taskItems = mock(TaskItemRepository.class);
+        JobController controller = new JobController(mock(JobService.class), mock(ConfigStagingRowRepository.class),
+                mock(ExportLaunchService.class), schemaService, mock(ExportFilterOptionService.class), taskItems);
+        TaskItem selected = new TaskItem();
+        selected.setTaskId(7L);
+        selected.setDefCode("CURRENCY");
+        when(taskItems.findByTaskIdOrderBySortOrder(7L)).thenReturn(List.of(selected));
+
+        ApiResponse<ExportFilterSchemaResponse> response = controller.exportFilterSchema(7L);
+
+        String json = new ObjectMapper().writeValueAsString(response.getData());
+        assertThat(new ObjectMapper().readTree(json).path("schema").get(0).path("defName").asText())
+                .isEqualTo("货币字典");
+    }
+
+    @Test
     void exposesFixedFiltersAndLaunchesExportWithTheCompleteFrozenInput() {
         JobService jobService = mock(JobService.class);
         ConfigStagingRowRepository stagingRows = mock(ConfigStagingRowRepository.class);
@@ -49,6 +92,7 @@ class JobControllerTest {
                 "taxType", "税种类型", ExportFilterControl.MULTI_SELECT, "static:TAX_RATE.taxType", false);
         when(taskItems.findByTaskIdOrderBySortOrder(7L)).thenReturn(List.of(selected));
         when(schemaService.schemaFor("TAX_RATE")).thenReturn(List.of(field));
+        when(schemaService.displayNameFor("TAX_RATE")).thenReturn("税率配置");
         when(optionService.options("static:TAX_RATE.taxType"))
                 .thenReturn(List.of(Map.of("value", "VAT", "label", "增值税")));
 

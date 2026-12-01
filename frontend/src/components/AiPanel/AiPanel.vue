@@ -456,7 +456,21 @@
                               class="px-[10px] pb-[10px]"
                               :data-testid="'ro-body-' + part.toolCallId"
                           >
-                            <template v-if="part.name !== GENERATIVE_FORM_TOOL">
+                            <template v-if="exportFilterPending(part)">
+                              <ExportFilterLaunchDialog
+                                  inline
+                                  readonly
+                                  :open="true"
+                                  :task-id="exportFilterPending(part)!.taskId"
+                                  :schema="exportFilterPending(part)!.schema"
+                                  :current-values="part.exportFilterDraft ?? exportFilterPending(part)!.currentValues"
+                                  :revision="exportFilterPending(part)!.revision"
+                                  :fingerprint="exportFilterPending(part)!.fingerprint"
+                                  :read-only-reason="readOnlyReasonText(part) || null"
+                                  :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
+                              />
+                            </template>
+                            <template v-else-if="part.name !== GENERATIVE_FORM_TOOL">
                               <div
                                   :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
 
@@ -690,6 +704,7 @@
                                       :revision="exportFilterPending(part)!.revision"
                                       :fingerprint="exportFilterPending(part)!.fingerprint"
                                       :server-error="part.reason"
+                                      :business-write-blocked="ai.businessWriteBlocked"
                                       :launch-handler="(input) => decide(true, part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
                                       @cancel="decide(false, part.toolCallId)"

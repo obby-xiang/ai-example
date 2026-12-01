@@ -418,9 +418,15 @@ public class ToolPreflightService {
     private List<Map<String, Object>> exportSchema(Task task) {
         List<Map<String, Object>> schema = new ArrayList<>();
         for (TaskItem item : CollectionUtils.emptyIfNull(task.getItems())) {
+            List<ExportFilterDefinition> definitions = this.exportFilterSchemaService.schemaFor(item.getDefCode());
+            if (CollectionUtils.isEmpty(definitions)) {
+                continue;
+            }
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("defCode", item.getDefCode());
-            entry.put("fields", exportFields(this.exportFilterSchemaService.schemaFor(item.getDefCode())));
+            entry.put("defName", StringUtils.defaultIfBlank(
+                    this.exportFilterSchemaService.displayNameFor(item.getDefCode()), item.getDefCode()));
+            entry.put("fields", exportFields(definitions));
             schema.add(entry);
         }
         return schema;

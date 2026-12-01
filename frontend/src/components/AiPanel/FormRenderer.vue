@@ -8,6 +8,15 @@
       <div class="flex flex-col gap-[8px]">
         <p v-if="fullTitle" class="m-0 break-words text-[12.6px] font-semibold leading-[1.55] text-[#1f2328] [overflow-wrap:anywhere]" data-testid="gf-full-title">{{ fullTitle }}</p>
         <div v-for="field in visibleFields" :key="field.key">
+          <div
+            v-if="isSectionStart(field)"
+            class="mb-[4px] mt-[4px] flex flex-wrap items-baseline gap-x-[6px] first:mt-0"
+            data-testid="gf-section"
+            :data-section-key="field.sectionKey"
+          >
+            <span class="break-words text-[12.6px] font-semibold text-[#1f2328]">{{ field.sectionTitle }}</span>
+            <span v-if="field.sectionHint" class="break-words text-[11.4px] text-[#8b949e]">{{ field.sectionHint }}</span>
+          </div>
           <div v-if="!readonly && isAdvancedGroupStart(field)">
             <button
               type="button"
@@ -19,7 +28,7 @@
           </div>
           <template v-if="isFieldOpen(field)">
             <label
-              v-if="field.type !== 'multi_select'"
+              v-if="field.type !== 'multi_select' && field.variant !== 'radio'"
               :for="controlId(field)"
               class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
               :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
@@ -115,6 +124,49 @@
               :aria-describedby="describedBy(field)"
               @input="setValue(field.key, ($event.target as HTMLInputElement).value)"
             />
+            <fieldset
+              v-else-if="field.type === 'enum' && field.variant === 'radio'"
+              :id="controlId(field)"
+              class="m-0 min-w-0 border-0 p-0"
+              :aria-invalid="fieldIssues(field).length > 0"
+              :aria-describedby="describedBy(field)"
+            >
+              <legend
+                class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
+                :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
+              >{{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span></legend>
+              <span class="flex flex-wrap gap-[6px]">
+                <label class="inline-flex min-h-[24px] items-center gap-[5px] text-[12.2px] text-[#57606a]">
+                  <input
+                    type="radio"
+                    :name="controlId(field)"
+                    value=""
+                    class="m-0 accent-[#2563eb]"
+                    :checked="textValue(field.key) === ''"
+                    :disabled="isDisabled(field)"
+                    @change="setValue(field.key, '')"
+                  />
+                  {{ t('ai.gf.selectPlaceholder', { label: field.label }) }}
+                </label>
+                <label
+                  v-for="option in optionsOf(field)"
+                  :key="option.value"
+                  class="inline-flex min-h-[24px] items-center gap-[5px] text-[12.2px] text-[#57606a]"
+                >
+                  <input
+                    type="radio"
+                    :name="controlId(field)"
+                    :value="option.value"
+                    class="m-0 accent-[#2563eb]"
+                    :checked="textValue(field.key) === option.value"
+                    :disabled="isDisabled(field)"
+                    :aria-required="isRequired(field)"
+                    @change="setValue(field.key, option.value)"
+                  />
+                  {{ option.label ?? option.value }}
+                </label>
+              </span>
+            </fieldset>
             <select
               v-else-if="field.type === 'enum'"
               :id="controlId(field)"
@@ -393,6 +445,8 @@ const props = withDefaults(defineProps<{
   readOnlyReasonTone?: 'neutral' | 'error'
   /** 后端结构化错误按字段归属，与本地复核结果合并渲染。 */
   fieldErrors?: FormValueIssue[] | null
+  /** 可选数据源适配；缺省保持 generative_form 的既有 source API。 */
+  optionLoader?: (sourceId: string) => Promise<readonly FormFieldOption[]>
   /** 附件上传归属；缺省时上传控件禁用。 */
   uploadContext?: UploadContext | null
 }>(), {
@@ -463,7 +517,8 @@ function initialModel(): Record<string, FormModelValue> {
         base[field.key] = value
       }
     } else if (field.type === 'enum') {
-      if (typeof value === 'string' && (field.options ?? []).some((option) => option.value === value)) {
+      if (typeof value === 'string' && (field.optionsFrom?.sourceId !== undefined
+        || (field.options ?? []).some((option) => option.value === value))) {
         base[field.key] = value
       }
     } else if (field.type === 'number') {
@@ -476,8 +531,12 @@ function initialModel(): Record<string, FormModelValue> {
       }
     } else if (field.type === 'multi_select') {
       if (Array.isArray(value)) {
-        const allowed = new Set((field.options ?? []).map((option) => option.value))
-        base[field.key] = value.filter((item): item is string => typeof item === 'string' && allowed.has(item))
+        if (field.optionsFrom?.sourceId !== undefined) {
+          base[field.key] = value.filter((item): item is string => typeof item === 'string')
+        } else {
+          const allowed = new Set((field.options ?? []).map((option) => option.value))
+          base[field.key] = value.filter((item): item is string => typeof item === 'string' && allowed.has(item))
+        }
       }
     }
   }
@@ -548,6 +607,14 @@ watch(
 
 const disabled = computed(() => props.readonly === true || props.submitting || props.disabled === true)
 const visibleFields = computed(() => props.schema.fields.filter((field) => isFieldVisible(field, model.value)))
+
+function isSectionStart(field: FormFieldSpec): boolean {
+  if (!field.sectionTitle) {
+    return false
+  }
+  const index = visibleFields.value.findIndex((candidate) => candidate.key === field.key)
+  return index === 0 || visibleFields.value[index - 1]?.sectionKey !== field.sectionKey
+}
 
 /**
  * 常用条件一屏能放下的字段数（AR-07 / Task 7 Step 3「常用筛选一屏，高级渐进披露」）。
@@ -876,10 +943,11 @@ async function refreshSourceOptions(field: FormFieldSpec): Promise<void> {
   // 序号先行推进（含空父值分支）：清空父值同样让在途请求失效，慢响应不得回填
   const seq = (sourceRequestSeq.get(field.key) ?? 0) + 1
   sourceRequestSeq.set(field.key, seq)
-  const parent = model.value[from.dependsOn]
+  const requiresParent = from.dependsOn !== ''
+  const parent = requiresParent ? model.value[from.dependsOn] : ''
   const isCurrent = (): boolean => sourceRequestSeq.get(field.key) === seq
-    && model.value[from.dependsOn] === parent
-  if (typeof parent !== 'string' || parent === '') {
+    && (!requiresParent || model.value[from.dependsOn] === parent)
+  if (requiresParent && (typeof parent !== 'string' || parent === '')) {
     externalOptions.value = { ...externalOptions.value, [field.key]: EMPTY_FORM_FIELD_OPTIONS }
     sourceLoading[field.key] = false
     sourceFailed[field.key] = false
@@ -889,7 +957,9 @@ async function refreshSourceOptions(field: FormFieldSpec): Promise<void> {
   sourceFailed[field.key] = false
   const failureKey = `${field.key}:${parent}`
   try {
-    const resolved = await formOptionSource(from.sourceId, parent)
+    const resolved = props.optionLoader
+      ? { options: await props.optionLoader(from.sourceId) }
+      : await formOptionSource(from.sourceId, parent as string)
     if (!isCurrent()) {
       return
     }

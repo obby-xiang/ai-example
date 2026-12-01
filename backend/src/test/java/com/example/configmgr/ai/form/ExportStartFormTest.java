@@ -258,6 +258,29 @@ class ExportStartFormTest {
     }
 
     @Test
+    void emptyDedicatedFieldsAreOmittedFromLaunchSchemaButItemsRemain() {
+        JobService jobService = mock(JobService.class);
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
+        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
+                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        preflight.setExportFilterSchemaService(this.filterSchemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
+                this.filterSchemaService, mock(ExportFilterOptionService.class)));
+        preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
+        ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+        preflight.setExportFilterDraftStore(draftStore);
+        when(this.filterSchemaService.schemaFor("CURRENCY")).thenReturn(List.of());
+        when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
+                new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 1L));
+
+        JsonNode arguments = read(preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}", AiContext.empty()));
+
+        assertThat(arguments.path("schema")).isEmpty();
+        assertThat(arguments.path("currentValues")).singleElement().satisfies(item ->
+                assertThat(item.path("defCode").asText()).isEqualTo("CURRENCY"));
+    }
+
+    @Test
     void currentDraftReadFailureCannotBecomeAnEmptyForm() {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));

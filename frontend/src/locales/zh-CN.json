@@ -1768,6 +1768,8 @@
   },
   "exportFilter": {
     "allDataHint": "不填写筛选条件时导出全部数据。",
+    "commonFilters": "公共筛选",
+    "commonName": "名称",
     "allDataOption": "全部数据",
     "optionsLoading": "正在加载选项…",
     "optionsError": "选项未能加载，已填写的内容保留。",

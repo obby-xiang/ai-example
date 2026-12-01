@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
+import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import ConditionForm from '@/components/wizard/ConditionForm.vue'
 import type { ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse } from '@/types/export-filter'
@@ -90,6 +91,165 @@ beforeEach(() => {
 })
 
 describe('ExportFilterLaunchDialog', () => {
+  it('uses the flat FormRenderer and its actions for the AI inline card', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        schema,
+        currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+        revision: 3,
+        fingerprint: 'fp-pending'
+      }
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.findComponent(FormRenderer).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="export-filter-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="export-filter-cancel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="export-filter-fields"]').exists()).toBe(false)
+    expect(wrapper.find('fieldset[data-testid^="filter-group-"]').exists()).toBe(false)
+  })
+
+  it('keeps the card and one common name filter when a selected configuration has no dedicated fields', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        schema: [{ defCode: 'APPROVE_ROLE', defName: '审批角色', fields: [] }],
+        currentValues: [{ defCode: 'APPROVE_ROLE', conditions: {} }],
+        revision: 3,
+        fingerprint: 'fp-pending'
+      }
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.find('#gf-field-common_name').exists()).toBe(true)
+    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(1)
+    expect(wrapper.find('[data-section-key="APPROVE_ROLE"]').exists()).toBe(false)
+  })
+
+  it('does not render configurations absent from the selected current values', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        schema: [
+          { defCode: 'CURRENCY', defName: '货币字典', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] },
+          { defCode: 'DOC_TYPE', defName: '单据类型', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }
+        ],
+        currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+        revision: 3,
+        fingerprint: 'fp-pending'
+      }
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('[data-section-key="CURRENCY"]').exists()).toBe(true)
+    expect(wrapper.find('[data-section-key="DOC_TYPE"]').exists()).toBe(false)
+    expect(wrapper.find('#gf-field-def1_code').exists()).toBe(false)
+  })
+
+  it('keeps text radio and checkbox controls through the FormRenderer adapter', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        schema: [{
+          defCode: 'CURRENCY',
+          defName: '货币字典',
+          fields: [
+            { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
+            { key: 'name', label: '名称', control: 'FUZZY_TEXT', required: false },
+            {
+              key: 'category', label: '分类', control: 'SINGLE_SELECT', required: false,
+              options: [{ value: 'INVOICE', label: '发票' }]
+            },
+            {
+              key: 'taxTypes', label: '税种', control: 'MULTI_SELECT', required: false,
+              options: [{ value: 'VAT', label: '增值税' }, { value: 'SERVICE', label: '服务税' }]
+            }
+          ]
+        }],
+        currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+        revision: 3,
+        fingerprint: 'fp-pending'
+      }
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('#gf-field-common_name').attributes('type')).toBe('text')
+    expect(wrapper.find('#gf-field-def0_code').attributes('type')).toBe('text')
+    expect(wrapper.findAll('#gf-field-def0_category input[type="radio"]')).toHaveLength(2)
+    expect(wrapper.findAll('#gf-field-def0_taxTypes input[type="checkbox"]')).toHaveLength(2)
+  })
+
+  it('loads dynamic options and submits the complete AI export identity', async () => {
+    api.options.mockResolvedValue([{ value: 'INVOICE', label: '发票' }])
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        schema,
+        currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'CNY', category: 'INVOICE' } }],
+        revision: 3,
+        fingerprint: 'fp-pending',
+        launchHandler
+      }
+    })
+    await flushPromises()
+
+    expect(api.options).toHaveBeenCalledWith('dynamic:category')
+    const selected = wrapper.get('#gf-field-def0_category input[value="INVOICE"]')
+    expect((selected.element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('#gf-field-def0_code').setValue('EUR')
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(launchHandler).toHaveBeenCalledWith({
+      taskId: 7,
+      items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', category: 'INVOICE' } }],
+      revision: 3,
+      fingerprint: 'fp-pending'
+    })
+  })
+
+  it('shows the all-data meaning and submits an explicitly empty filter', async () => {
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        schema: [{ defCode: 'APPROVE_ROLE', defName: '审批角色', fields: [] }],
+        currentValues: [{ defCode: 'APPROVE_ROLE', conditions: {} }],
+        revision: 3,
+        fingerprint: 'fp-pending',
+        launchHandler
+      }
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.get('[data-testid="gf-full-title"]').text()).toContain('不填写筛选条件时导出全部数据')
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+    expect(launchHandler).toHaveBeenCalledWith({
+      taskId: 7,
+      items: [{ defCode: 'APPROVE_ROLE', conditions: {} }],
+      revision: 3,
+      fingerprint: 'fp-pending'
+    })
+  })
+
   it('preserves inputs when option loading or launch fails', async () => {
     const options = deferred<ExportFilterOption[]>()
     api.options.mockReturnValue(options.promise)
@@ -279,9 +439,9 @@ describe('ExportFilterLaunchDialog', () => {
       fingerprint: 'fp-5'
     })
     await wrapper.vm.$nextTick()
-    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('CNY')
+    expect((wrapper.get('#gf-field-def0_code').element as HTMLInputElement).value).toBe('CNY')
 
-    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('EUR')
+    await wrapper.get('#gf-field-def0_code').setValue('EUR')
     await wrapper.setProps({
       schema: [...pendingSchema],
       currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
@@ -289,9 +449,9 @@ describe('ExportFilterLaunchDialog', () => {
       fingerprint: 'fp-5'
     })
     await wrapper.vm.$nextTick()
-    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('EUR')
+    expect((wrapper.get('#gf-field-def0_code').element as HTMLInputElement).value).toBe('EUR')
 
-    await wrapper.get('[data-testid="export-filter-submit"]').trigger('click')
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     expect(launchHandler).toHaveBeenCalledWith({
       taskId: 7,
       items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR' } }],
@@ -305,10 +465,10 @@ describe('ExportFilterLaunchDialog', () => {
       fingerprint: 'fp-6'
     })
     await wrapper.vm.$nextTick()
-    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('EUR')
+    expect((wrapper.get('#gf-field-def0_code').element as HTMLInputElement).value).toBe('EUR')
     confirmation.resolve(undefined)
     await flushPromises()
-    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('EUR')
+    expect((wrapper.get('#gf-field-def0_code').element as HTMLInputElement).value).toBe('EUR')
   })
 
   it('allows only one job for repeated submit clicks', async () => {
@@ -328,6 +488,12 @@ describe('ExportFilterLaunchDialog', () => {
     await button.trigger('click')
     await button.trigger('click')
     expect(api.launch).toHaveBeenCalledTimes(1)
+    expect(api.launch).toHaveBeenCalledWith(7, {
+      taskId: 7,
+      items: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: 0,
+      fingerprint: 'fp-initial'
+    })
 
     launched.resolve({ id: 19 })
     await flushPromises()

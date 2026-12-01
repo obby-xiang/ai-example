@@ -16,6 +16,7 @@ export interface ExportFilterField {
 
 export interface ExportFilterSchema {
     defCode: string
+    defName?: string
     fields: ExportFilterField[]
 }
 
