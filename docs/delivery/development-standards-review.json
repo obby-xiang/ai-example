@@ -10916,6 +10916,26 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅调整写点顺序，不修改文本或分帧。"},
         "verification-review": {"status": "checked", "reason": "真实executeToolCalls→persistSuspendedBatch单点未手工预发toolStart，先见segments=[] RED，移动后1/1 GREEN，reasoning→tool真实递增seq/时刻、toolStart恰一次且先于request；模型/宿主归属对照PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek长链/刷新/停止待复测，未运行批量/循环/全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:5f47042ea57ac905898789b028d0488b25b757094badd8376d56bdd6f65ff1cd",
+      "status": "reviewed",
+      "reason": "工具后第二段纯reasoning主动停止时，cancelledRoundMessages只检查partial正文和inFlight，忽略非空reasoning，导致已显示思考及stopped未持久化。Kimi主控复核，K3.1 Pro将空气泡判据收敛为正文/思考均空且无calls；真实纯思考停止现在追加无tool calls的stopped assistant，HITL空reasoning与零内容取消不变。",
+      "reviewedAt": "2026-12-01T14:32:24+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "仅修改取消空气泡条件及注释，复用既有cancelledMetadata保留真实reasoning和stopped，其他取消/工具配对逻辑不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有取消消息构造，无新增依赖。"},
+        "java-api-style": {"status": "checked", "reason": "生产仅条件与注释变化，方法规模不变。"},
+        "logging-exception-safety": {"status": "checked", "reason": "不再丢弃真实停止思考，零内容取消仍不写空气泡。"},
+        "toc-interaction": {"status": "checked", "reason": "工具后纯思考停止刷新保留该段和已停止，无新增提示。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "stopped assistant随原快照/transcript写点持久化，无新键或并发分支，工具配对不变。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "只调整空内容判断，不修改文本。"},
+        "verification-review": {"status": "checked", "reason": "真实Accumulator/persistCancelledSnapshot单点先无stopped assistant RED，修复后1/1 GREEN，第二段reasoning/stopped保留且前置工具不重复；零内容对照PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek F待复验，未运行批量/循环/全量测试。"}
+      }
     }
   ]
 }

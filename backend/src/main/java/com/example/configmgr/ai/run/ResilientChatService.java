@@ -3326,7 +3326,7 @@ public class ResilientChatService {
      *     请求被上游以"tool_calls 没有对应 tool 响应"拒绝，配对完整性是记忆面的硬约束；</li>
      * <li>历史里已经出现过该 toolCallId（异常流程下的重复挂起）时不重复造消息。</li>
      * </ol>
-     * 都不满足（无正文且无 in-flight）⇒ 返回空列表（旧口径：不写空气泡）。
+     * 都不满足（无正文、无思考且无 in-flight）⇒ 返回空列表（旧口径：不写空气泡）。
      *
      * <p><b>L-98</b>：这条半截 assistant 同时携带本段已产生的思考全文（键
      * {@link #REASONING_METADATA_KEY}）—— 取消不是"丢历史"的理由，后续每一轮都要能回填。
@@ -3351,7 +3351,7 @@ public class ResilientChatService {
                     cancelledRoundToolResult(settled == null ? item : settled, resultText).toJson()));
         }
         List<Message> out = new ArrayList<>(2);
-        if (!StringUtils.isNotBlank(partial) && calls.isEmpty()) {
+        if (!StringUtils.isNotBlank(partial) && calls.isEmpty() && !StringUtils.isNotBlank(reasoning)) {
             return out;
         }
         Map<String, Object> metadata = new LinkedHashMap<>();

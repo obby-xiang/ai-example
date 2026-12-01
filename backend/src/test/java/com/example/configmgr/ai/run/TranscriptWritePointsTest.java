@@ -139,6 +139,73 @@ class TranscriptWritePointsTest {
 		assertThat(entries.getValue()).extracting(TranscriptEntry::text).containsExactly("原话", "半截");
 	}
 
+	@Test
+	void cancelAfterToolsPersistsReasoningOnlyStoppedAssistantWithoutDuplicatingHistory() throws Exception {
+		PendingToolCall completed = new PendingToolCall();
+		completed.setToolCallId("tool-done");
+		completed.setName("list_tasks");
+		completed.setKind(PendingToolCall.KIND_BACKEND);
+		completed.setStatus(PendingToolCall.EXECUTED);
+		completed.setOutcome("ok");
+		completed.setResultText("工具结果");
+		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(completed));
+		when(this.store.pendings(RUN_ID)).thenReturn(List.of(completed));
+		AssistantMessage toolAssistant = AssistantMessage.builder().content("")
+			.properties(Map.of("reasoningContent", "前置思考"))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("tool-done", "function", "list_tasks", "{}")))
+			.build();
+		List<Message> history = List.of(new UserMessage("原话"), toolAssistant,
+				org.springframework.ai.chat.messages.ToolResponseMessage.builder()
+					.responses(List.of(new org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse(
+							"tool-done", "list_tasks", "工具结果")))
+					.build());
+		RunSnapshot snapshot = cancellationSnapshot(history);
+		Object accumulator = accumulator("第二段纯思考");
+
+		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+				accumulator, 1, snapshot, "", true);
+
+		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
+		assertThat(cancelled).hasSize(4);
+		assertThat(cancelled).filteredOn(message -> message instanceof AssistantMessage assistant
+				&& assistant.hasToolCalls()).hasSize(1);
+		AssistantMessage stopped = (AssistantMessage) cancelled.getLast();
+		assertThat(stopped.getText()).isEmpty();
+		assertThat(stopped.hasToolCalls()).isFalse();
+		assertThat(stopped.getMetadata()).containsEntry("reasoningContent", "第二段纯思考")
+			.containsEntry("stopped", true);
+		assertThat(cancelled).filteredOn(message -> message.getMetadata().get("reasoningContent") != null)
+			.hasSize(2);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
+		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		assertThat(entries.getValue()).filteredOn(entry -> Boolean.TRUE.equals(entry.stopped()))
+			.singleElement().satisfies(entry -> {
+				assertThat(entry.text()).isEmpty();
+				assertThat(entry.reasoning()).isEqualTo("第二段纯思考");
+				assertThat(entry.toolCalls()).isEmpty();
+			});
+		assertThat(entries.getValue()).filteredOn(entry -> "tool-done".equals(entry.toolCallId()))
+			.hasSize(1);
+	}
+
+	@Test
+	void cancelWithoutTextReasoningOrInFlightDoesNotAppendAssistant() throws Exception {
+		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
+		Object accumulator = accumulator("");
+
+		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+				accumulator, 1, snapshot, "", true);
+
+		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
+		assertThat(cancelled).singleElement().isInstanceOf(UserMessage.class);
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
+		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		assertThat(entries.getValue()).noneMatch(entry -> "assistant".equals(entry.kind()));
+	}
+
 	/**
 	 * 失败终态：用户原文必须补写；<b>可见正文</b>的历史 assistant 也保留（当前契约：
 	 * {@code includeLastAssistant} 只决定"无正文/无失败事实的空 assistant"是否写入，不裁可见历史）。
@@ -428,6 +495,30 @@ class TranscriptWritePointsTest {
 		assertThat(entries.getValue().getFirst().reasoning()).isNull();
 		assertThat(entries.getValue().getFirst().segments()).isEmpty();
 		assertThat(entries.getValue().get(1).toolCallId()).isEqualTo("c-1");
+	}
+
+	private RunSnapshot cancellationSnapshot(List<Message> history) {
+		RunSnapshot snapshot = snapshot();
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setModelId("test-model");
+		snapshot.setMessageJson(this.codec.serializeAll(history));
+		snapshot.setInFlightToolCalls(List.of());
+		when(this.store.get(RUN_ID)).thenReturn(snapshot);
+		when(this.store.isStatusSavedUnlessCancelled(snapshot)).thenReturn(true);
+		return snapshot;
+	}
+
+	private static Object accumulator(String reasoning) throws Exception {
+		Class<?> type = Class.forName("com.example.configmgr.ai.run.ResilientChatService$Accumulator");
+		java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor(String.class);
+		constructor.setAccessible(true);
+		Object accumulator = constructor.newInstance(RUN_ID);
+		if (!reasoning.isEmpty()) {
+			java.lang.reflect.Method append = type.getDeclaredMethod("reasoning", String.class, boolean.class);
+			append.setAccessible(true);
+			append.invoke(accumulator, reasoning, true);
+		}
+		return accumulator;
 	}
 
 	private RunSnapshot snapshot() {
