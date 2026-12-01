@@ -191,6 +191,71 @@ class TranscriptWritePointsTest {
 	}
 
 	@Test
+	void cancelUsesLatestRejectedPendingArgumentsInsteadOfStaleSnapshot() throws Exception {
+		String stale = "{\"taskId\":7,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"CNY\",\"name\":\"旧名称\"}}],\"revision\":2}";
+		String latest = "{\"taskId\":7,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"EUR\",\"name\":\"欧元\"}}],\"currentValues\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"EUR\",\"name\":\"欧元\"}}],\"revision\":3}";
+		PendingToolCall inFlight = new PendingToolCall();
+		inFlight.setToolCallId("export-rejected");
+		inFlight.setName("start_export");
+		inFlight.setKind(PendingToolCall.KIND_CONFIRM);
+		inFlight.setStatus(PendingToolCall.PENDING);
+		inFlight.setArguments(stale);
+		PendingToolCall settled = new PendingToolCall();
+		settled.setToolCallId("export-rejected");
+		settled.setName("start_export");
+		settled.setKind(PendingToolCall.KIND_CONFIRM);
+		settled.setStatus(PendingToolCall.REJECTED);
+		settled.setOutcome("rejected");
+		settled.setArguments(latest);
+		settled.setResultText("用户拒绝，未执行");
+		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
+		snapshot.setInFlightToolCalls(List.of(inFlight));
+		when(this.store.pending(RUN_ID, "export-rejected")).thenReturn(settled);
+		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(settled));
+		when(this.store.pendings(RUN_ID)).thenReturn(List.of(settled));
+
+		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+				accumulator(""), 1, snapshot, "", true);
+
+		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
+		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
+				&& candidate.hasToolCalls()).map(AssistantMessage.class::cast).findFirst().orElseThrow();
+		assertThat(assistant.getToolCalls().getFirst().arguments()).isEqualTo(latest);
+		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+		assertThat(settled.getCreatedJobId()).isNull();
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
+		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		TranscriptEntry transcriptAssistant = entries.getValue().stream()
+				.filter(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
+				.findFirst().orElseThrow();
+		assertThat(transcriptAssistant.toolCalls().getFirst().arguments()).isEqualTo(latest);
+		assertThat(transcriptAssistant.toolCallStates().get("export-rejected")).asString().contains("REJECTED");
+	}
+
+	@Test
+	void cancelWithoutSettledPendingKeepsSnapshotArguments() throws Exception {
+		PendingToolCall inFlight = new PendingToolCall();
+		inFlight.setToolCallId("snapshot-only");
+		inFlight.setName("start_export");
+		inFlight.setKind(PendingToolCall.KIND_CONFIRM);
+		inFlight.setStatus(PendingToolCall.PENDING);
+		inFlight.setArguments("{\"revision\":2,\"code\":\"CNY\"}");
+		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
+		snapshot.setInFlightToolCalls(List.of(inFlight));
+		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(inFlight));
+		when(this.store.pendings(RUN_ID)).thenReturn(List.of(inFlight));
+
+		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+				accumulator(""), 1, snapshot, "", true);
+
+		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
+		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
+				&& candidate.hasToolCalls()).map(AssistantMessage.class::cast).findFirst().orElseThrow();
+		assertThat(assistant.getToolCalls().getFirst().arguments()).isEqualTo(inFlight.getArguments());
+	}
+
+	@Test
 	void cancelWithoutTextReasoningOrInFlightDoesNotAppendAssistant() throws Exception {
 		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
 		Object accumulator = accumulator("");

@@ -3341,11 +3341,13 @@ public class ResilientChatService {
             if (item.getToolCallId() == null || isHistoryHasToolCall(history, item.getToolCallId())) {
                 continue;
             }
+            PendingToolCall settled = this.store.pending(snapshot.getRunId(), item.getToolCallId());
+            String arguments = settled != null && StringUtils.isNotBlank(settled.getArguments())
+                    ? settled.getArguments() : item.getArguments();
             calls.add(new AssistantMessage.ToolCall(item.getToolCallId(),
-                    ObjectUtils.defaultIfNull(item.getType(), "function"), item.getName(), item.getArguments()));
+                    ObjectUtils.defaultIfNull(item.getType(), "function"), item.getName(), arguments));
             String text = StringUtils.isNotBlank(item.getResultText()) ? item.getResultText()
                     : userStopped ? "本轮对话已被用户取消，该工具未执行。" : "本轮对话已结束，该工具未执行。";
-            PendingToolCall settled = this.store.pending(snapshot.getRunId(), item.getToolCallId());
             String resultText = settled != null && StringUtils.isNotBlank(settled.getResultText())
                     ? settled.getResultText() : text;
             responses.add(new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
@@ -4157,13 +4159,17 @@ public class ResilientChatService {
         String reasoning = actual == null ? displayReasoning : actual.reasoning();
         List<TranscriptEntry.SegmentView> segments = out.transcriptSegments(entry.entryId(), requiredCalls,
                 text, reasoning, correctionEvidence);
+        TranscriptEntry recovered = null;
         if (CollectionUtils.isEmpty(segments)) {
-            segments = persistedToolSegments(entry, requiredCalls, text, reasoning, persistedEntries.find(entry));
+            recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
+            if (recovered != null) {
+                segments = recovered.segments();
+            }
         }
         if (CollectionUtils.isEmpty(segments)) {
             return false;
         }
-        entries.set(index, entry.withContent(text, entry.reasoning() == null ? reasoning : entry.reasoning())
+        entries.set(index, recovered != null ? recovered : entry.withContent(text, entry.reasoning() == null ? reasoning : entry.reasoning())
                 .withSegments(segments));
         for (TranscriptEntry.SegmentView segment : segments) {
             if ("tool".equals(segment.kind()) && segment.toolCallId() != null) {
@@ -4173,12 +4179,11 @@ public class ResilientChatService {
         return true;
     }
 
-    private static List<TranscriptEntry.SegmentView> persistedToolSegments(TranscriptEntry entry,
-            List<TranscriptEntry.ToolCallView> requiredCalls, String text, String reasoning, TranscriptEntry persisted) {
+    private static TranscriptEntry persistedToolEntry(TranscriptEntry entry,
+                                                      List<TranscriptEntry.ToolCallView> requiredCalls, TranscriptEntry persisted) {
         if (persisted == null || !"assistant".equals(persisted.kind())
                 || !StringUtils.equals(entry.runId(), persisted.runId())
                 || !StringUtils.equals(entry.entryId(), persisted.entryId())
-                || !StringUtils.equals(text, persisted.text()) || !StringUtils.equals(reasoning, persisted.reasoning())
                 || CollectionUtils.isEmpty(persisted.segments())
                 || !hasKnownSegmentRequirements(entry) || !hasKnownSegmentRequirements(persisted)
                 || !hasSameTranscriptReasoningVisibility(entry, persisted)
@@ -4194,10 +4199,12 @@ public class ResilientChatService {
         List<String> segmentToolIds = persisted.segments().stream().filter(segment -> "tool".equals(segment.kind()))
                 .map(TranscriptEntry.SegmentView::toolCallId).toList();
         if (!toolIds.equals(persistedToolIds) || !requiredIds.equals(persistedRequiredIds)
-                || !requiredIds.equals(segmentToolIds)) {
+                || !requiredIds.equals(segmentToolIds)
+                || !isPersistedSegmentContentComplete(persisted.segments(), persisted.text(), persisted.reasoning())) {
             return null;
         }
-        return isPersistedSegmentContentComplete(persisted.segments(), text, reasoning) ? persisted.segments() : null;
+        return persisted.withToolCallStates(entry.toolCallStates()).withOutcome(entry.outcome(), entry.errorCardKey(),
+                entry.unconfirmed(), entry.errorCode(), entry.errorMessage());
     }
 
     private static boolean hasKnownSegmentRequirements(TranscriptEntry entry) {

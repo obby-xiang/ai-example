@@ -1236,7 +1236,40 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
-    void terminalTimelineRejectsPersistedToolSegmentsWithDifferentReasoning() {
+    void terminalTimelineKeepsPersistedVisibleContentWhenFreshAggregationDiffers() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture();
+        List<TranscriptEntry> fresh = new ArrayList<>(fixture.freshEntries());
+        fresh.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
+                ? entry.withContent("后来重建正文", "后来重建推理") : entry);
+
+        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fresh);
+
+        assertThat(completed).isNotNull();
+        TranscriptEntry actual = completed.stream()
+                .filter(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId()))
+                .findFirst().orElseThrow();
+        assertThat(actual.text()).isEqualTo(fixture.persistedAssistant().text());
+        assertThat(actual.reasoning()).isEqualTo(fixture.persistedAssistant().reasoning());
+        assertThat(actual.segments()).isEqualTo(fixture.persistedAssistant().segments());
+        assertThat(actual.atMs()).isEqualTo(fixture.persistedAssistant().atMs());
+        assertThat(actual.turnStartedAtMs()).isEqualTo(fixture.persistedAssistant().turnStartedAtMs());
+    }
+
+    @Test
+    void terminalTimelineRejectsPersistedEntryWithDifferentToolId() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture();
+        List<TranscriptEntry> fresh = new ArrayList<>(fixture.freshEntries());
+        fresh.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
+                ? withToolCalls(entry, List.of(new TranscriptEntry.ToolCallView(
+                "different-tool", "function", AiToolNames.CREATE_TASK, "{}"))) : entry);
+
+        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fresh);
+
+        assertThat(completed).isNull();
+    }
+
+    @Test
+    void terminalTimelineRejectsPersistedEntryWhoseReasoningDoesNotMatchSegments() {
         PersistedTimelineFixture fixture = persistedTimelineFixture();
         this.persisted.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
                 ? entry.withContent(entry.text(), "不一致的持久化推理") : entry);
@@ -1506,6 +1539,16 @@ class TerminalTranscriptRecoveryTest {
         assertThat(plain.text()).isEqualTo(text);
         assertThat(plain.reasoning()).isEqualTo(reasoning);
         assertThat(plain.entryId()).endsWith("following-plain");
+    }
+
+    private static TranscriptEntry withToolCalls(TranscriptEntry entry,
+                                                 List<TranscriptEntry.ToolCallView> toolCalls) {
+        return new TranscriptEntry(entry.entryId(), entry.kind(), entry.runId(), entry.turnStartedAtMs(), entry.atMs(),
+                entry.text(), entry.reasoning(), entry.stopped(), entry.truncated(), toolCalls, entry.toolCallStates(),
+                entry.toolCallId(), entry.name(), entry.kind2(), entry.status(), entry.result(), entry.code(),
+                entry.toolTruncated(), entry.toolStrategy(), entry.toolOriginalChars(), entry.toolReturnedChars(),
+                entry.errorCode(), entry.errorMessage(), entry.outcome(), entry.errorCardKey(), entry.unconfirmed(),
+                entry.segments());
     }
 
     private PersistedTimelineFixture persistedTimelineFixture() {

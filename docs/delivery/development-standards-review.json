@@ -11032,6 +11032,32 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅完整JSON/表单值处理。"},
         "verification-review": {"status": "checked", "reason": "终态COMPLETED创建意图及ACTIVE/否定/疑问边界单点通过；前端拒绝input先undefined RED后完整GREEN；后端有效拒绝revision更新、无confirm/job/第三跳及无input/无效/批准对照均单点通过；history最终EUR/欧元恢复通过。后端compile、前端typecheck、4个生产文件Reformat和cached diff check通过；真实复验待执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:a60ec8d1614ba949dcc6993504cad227cc98a576b12bcdfd0f40a6a984d63e0d",
+      "status": "reviewed",
+      "reason": "长归档终态与拒绝保值最后两个写点修复：fresh messageJson聚合不得覆盖同run/entry已实际展示且自身完整的persisted可见工具entry；取消重建应使用最新settled pending arguments而非snapshot旧inFlight参数。Kimi主控复核，K3.1 Pro施工。仍严格校验工具ID/required/visibility/persisted自身段完整性，缺entry/工具不同/段损坏继续fail-closed。",
+      "reviewedAt": "2026-12-01T17:51:49+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "终态归档裁剪时保留已结算可见entry的内容与段，取消历史使用最新pending参数。",
+          "reason": "后续聚合metadata和旧snapshot都不是用户已见内容/最新决策参数的权威。",
+          "impact": "保留实际正文/思考/工具/时刻，仅更新当前toolCallStates/outcome；拒绝只读表单恢复EUR/欧元等最新有效值，无作业。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "persistedToolEntry复用完整可见entry并更新状态；cancelledRoundMessages优先settled.arguments，settled缺失回落snapshot，其他工具配对不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用现有TranscriptEntry/pending读取，无新增依赖。"},
+        "java-api-style": {"status": "checked", "reason": "helper保持规模/复杂度约束，条件与record调用清晰。"},
+        "logging-exception-safety": {"status": "checked", "reason": "缺entry/工具不一致/持久段自身损坏仍失败，不把不完整数据包装成功。"},
+        "toc-interaction": {"status": "checked", "reason": "长链不再误丢可见历史，拒绝刷新显示最终有效筛选值。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "同run/entry/tool严格对账，仅读取现有Redis pending/transcript，无新键或执行旁路。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "保留完整可见字符串和段，不修改流式解析。"},
+        "verification-review": {"status": "checked", "reason": "fresh内容不同但persisted自身完整先null RED后成功且保留原文/思考/时刻；工具不同/段损坏/缺entry仍拒绝；取消snapshot旧CNY+pending新EUR/欧元先旧值RED后messageJson/transcript均新值、REJECTED无job；无settled回落通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"}
+      }
     }
   ]
 }
