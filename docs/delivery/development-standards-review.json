@@ -10799,6 +10799,32 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "正文和reasoning仍按完整帧文本累加，只读取数值atMs，不修改字符流、分帧或截断逻辑。"},
         "verification-review": {"status": "checked", "reason": "K3.1 Pro四个单点RED→GREEN：归档重建帧时刻、/history时刻透出、前端2秒耗时与正文、裁剪entry唯一reasoning→text→tool及完整段不重复。后端compile BUILD SUCCESS、前端typecheck通过、5个生产文件IDEA Reformat OK、cached diff check通过；主控只代码复核。真实DeepSeek原B/D场景尚待复测，未运行类级/批量/循环/全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d99a16d1e25d65854fc4fbc46bebdfa69492f0fb4c4c3c13df69e4bc6a2fcdaa",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核长思考归档结算修复，K3.1 Pro施工。真实reasoning使单轮SSE超过有界6000帧后，早期事件正常裁剪；终态从fresh message history重建所有段时忽略此前工具结算已成功持久化的证据，误报AI_TRANSCRIPT_INCOMPLETE。本批在local/archive验证失败时才lazy读取一次ConversationTranscriptStore，严格复用同run/entry、同正文/思考/工具/requirements且段内容完整的既有SegmentView；任何不一致仍fail-closed。",
+      "reviewedAt": "2026-12-01T12:16:26+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "终态transcript可复用早期已持久化且严格匹配的工具段，处理长reasoning导致的有界事件归档裁剪。",
+          "reason": "归档窗口裁剪不等于工具段丢失，既有结算证据应继续有效；不得靠放大窗口或关闭完整性校验掩盖。",
+          "impact": "正常当前归档优先；裁剪时保留已验证正文/思考/工具及真实帧时刻。持久化读取失败、缺段或任何不匹配仍AI_TRANSCRIPT_INCOMPLETE。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "PersistedEntryLookup每次completeTimeline至多一次有界lazy读；严格校验run/entry/tool IDs/required状态/text/reasoning及段聚合内容，复用完整段和时刻并继续tool链接，其他correction/plain规则不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用现有ConversationTranscriptStore.readPage和SegmentView，无新增依赖、窗口扩容或并行存储。"},
+        "java-api-style": {"status": "checked", "reason": "新增helper均在50行/复杂度20内，控制块显式大括号；集合返回与record身份键符合现有风格。"},
+        "logging-exception-safety": {"status": "checked", "reason": "persisted读取失败/截断、不一致和缺段保持原AI_TRANSCRIPT_INCOMPLETE，不忽略异常或伪造完整归档。"},
+        "toc-interaction": {"status": "checked", "reason": "避免长思考工具链被误标已停止，历史保留原卡片/思考；无新增提示或UI。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "仅复用既有Redis transcript有界分页，单次lazy缓存避免逐entry重复读；不新增DB/Redis键，run/entry/tool身份严格一致。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "段正文与reasoning按完整字符串精确对账，不修改流式分帧、Unicode或归档窗口。"},
+        "verification-review": {"status": "checked", "reason": "K3.1 Pro单方法验证：归档truncated时严格匹配段及三个时刻复用且readPage恰一次RED→GREEN；不同reasoning拒绝RED→GREEN；无persisted对照保持失败（如实非RED）。后端compile BUILD SUCCESS，IDEA Reformat OK，cached diff check通过；主控只代码复核。真实DeepSeek C/D待复测，未运行批量/循环/全量测试。"}
+      }
     }
   ]
 }

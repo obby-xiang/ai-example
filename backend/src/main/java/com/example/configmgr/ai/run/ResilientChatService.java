@@ -4050,7 +4050,7 @@ public class ResilientChatService {
                 ? new SseChatEmitter.CorrectionEvidence(correctionPrefix(snapshot), CorrectionPrefixes.parkedFullText(snapshot))
                 : null;
         Map<String, TranscriptEntry.SegmentView> toolSegments = populateAssistantSegments(out, entries, correctionActive,
-                correctionEvidence, forceEmitter);
+                correctionEvidence, forceEmitter, new PersistedEntryLookup(snapshot));
         if (toolSegments == null) {
             return null;
         }
@@ -4099,12 +4099,13 @@ public class ResilientChatService {
                                                                                List<TranscriptEntry> entries,
                                                                                boolean correctionActive,
                                                                                SseChatEmitter.CorrectionEvidence correctionEvidence,
-                                                                               boolean recoveryAttempt) {
+                                                                               boolean recoveryAttempt,
+                                                                               PersistedEntryLookup persistedEntries) {
         Map<String, TranscriptEntry.SegmentView> toolSegments = new LinkedHashMap<>();
         for (int i = 0; i < entries.size(); i++) {
             TranscriptEntry entry = entries.get(i);
             if ("assistant".equals(entry.kind()) && CollectionUtils.isNotEmpty(entry.toolCalls())
-                    && !isToolAssistantPopulated(out, entries, i, toolSegments, correctionEvidence)) {
+                    && !isToolAssistantPopulated(out, entries, i, toolSegments, correctionEvidence, persistedEntries)) {
                 if (recoveryAttempt) {
                     logTerminalRecoveryFailure(entry.runId(), "entry_unresolved", entry.entryId(), 1);
                 }
@@ -4140,7 +4141,8 @@ public class ResilientChatService {
 
     private boolean isToolAssistantPopulated(SseChatEmitter out, List<TranscriptEntry> entries, int index,
                                              Map<String, TranscriptEntry.SegmentView> toolSegments,
-                                             SseChatEmitter.CorrectionEvidence correctionEvidence) {
+                                             SseChatEmitter.CorrectionEvidence correctionEvidence,
+                                             PersistedEntryLookup persistedEntries) {
         TranscriptEntry entry = entries.get(index);
         List<TranscriptEntry.ToolCallView> requiredCalls = requiredTranscriptCalls(entry);
         if (requiredCalls.isEmpty()) {
@@ -4155,6 +4157,9 @@ public class ResilientChatService {
         List<TranscriptEntry.SegmentView> segments = out.transcriptSegments(entry.entryId(), requiredCalls,
                 text, reasoning, correctionEvidence);
         if (CollectionUtils.isEmpty(segments)) {
+            segments = persistedToolSegments(entry, requiredCalls, text, reasoning, persistedEntries.find(entry));
+        }
+        if (CollectionUtils.isEmpty(segments)) {
             return false;
         }
         entries.set(index, entry.withContent(text, entry.reasoning() == null ? reasoning : entry.reasoning())
@@ -4165,6 +4170,67 @@ public class ResilientChatService {
             }
         }
         return true;
+    }
+
+    private static List<TranscriptEntry.SegmentView> persistedToolSegments(TranscriptEntry entry,
+            List<TranscriptEntry.ToolCallView> requiredCalls, String text, String reasoning, TranscriptEntry persisted) {
+        if (persisted == null || !"assistant".equals(persisted.kind())
+                || !StringUtils.equals(entry.runId(), persisted.runId())
+                || !StringUtils.equals(entry.entryId(), persisted.entryId())
+                || !StringUtils.equals(text, persisted.text()) || !StringUtils.equals(reasoning, persisted.reasoning())
+                || CollectionUtils.isEmpty(persisted.segments())
+                || !hasKnownSegmentRequirements(entry) || !hasKnownSegmentRequirements(persisted)
+                || !entry.toolCallStates().keySet().equals(persisted.toolCallStates().keySet())
+                || requiredCalls.stream().anyMatch(call -> call == null || StringUtils.isBlank(call.id()))) {
+            return null;
+        }
+        List<String> toolIds = entry.toolCalls().stream().map(TranscriptEntry.ToolCallView::id).toList();
+        List<String> persistedToolIds = persisted.toolCalls().stream().map(TranscriptEntry.ToolCallView::id).toList();
+        List<String> requiredIds = requiredCalls.stream().map(TranscriptEntry.ToolCallView::id).toList();
+        List<String> persistedRequiredIds = requiredTranscriptCalls(persisted).stream()
+                .map(TranscriptEntry.ToolCallView::id).toList();
+        List<String> segmentToolIds = persisted.segments().stream().filter(segment -> "tool".equals(segment.kind()))
+                .map(TranscriptEntry.SegmentView::toolCallId).toList();
+        if (!toolIds.equals(persistedToolIds) || !requiredIds.equals(persistedRequiredIds)
+                || !requiredIds.equals(segmentToolIds)) {
+            return null;
+        }
+        return isPersistedSegmentContentComplete(persisted.segments(), text, reasoning) ? persisted.segments() : null;
+    }
+
+    private static boolean hasKnownSegmentRequirements(TranscriptEntry entry) {
+        for (TranscriptEntry.ToolCallView call : entry.toolCalls()) {
+            if (call == null) {
+                return false;
+            }
+            Object state = entry.toolCallStates().get(call.id());
+            if (!(state instanceof Map<?, ?> values)
+                    || !(values.get("transcriptSegmentRequired") instanceof Boolean)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isPersistedSegmentContentComplete(List<TranscriptEntry.SegmentView> segments,
+            String text, String reasoning) {
+        StringBuilder actualText = new StringBuilder();
+        StringBuilder actualReasoning = new StringBuilder();
+        for (TranscriptEntry.SegmentView segment : segments) {
+            if (segment == null || segment.kind() == null) {
+                return false;
+            }
+            switch (segment.kind()) {
+                case "text" -> actualText.append(StringUtils.defaultString(segment.text()));
+                case "reasoning" -> actualReasoning.append(StringUtils.defaultString(segment.text()));
+                case "tool" -> {
+                }
+                default -> {
+                    return false;
+                }
+            }
+        }
+        return StringUtils.equals(text, actualText.toString()) && StringUtils.equals(reasoning, actualReasoning.toString());
     }
 
     private void populatePlainAssistant(SseChatEmitter out, List<TranscriptEntry> entries, int index,
@@ -4486,6 +4552,36 @@ public class ResilientChatService {
         return recoveredEntries.stream().anyMatch(entry -> entry.entryId().equals(persisted.entryId()));
     }
 
+    private final class PersistedEntryLookup {
+
+        private final RunSnapshot snapshot;
+
+        private Map<TranscriptEntryIdentity, TranscriptEntry> entries;
+
+        private PersistedEntryLookup(RunSnapshot snapshot) {
+            this.snapshot = snapshot;
+        }
+
+        private TranscriptEntry find(TranscriptEntry entry) {
+            if (this.entries == null) {
+                this.entries = loadEntries();
+            }
+            return this.entries.get(new TranscriptEntryIdentity(entry.runId(), entry.entryId()));
+        }
+
+        private Map<TranscriptEntryIdentity, TranscriptEntry> loadEntries() {
+            List<TranscriptEntry> persisted = readPersistedEntries(this.snapshot.getSessionId(), this.snapshot);
+            if (persisted == null) {
+                return Map.of();
+            }
+            Map<TranscriptEntryIdentity, TranscriptEntry> loaded = new LinkedHashMap<>();
+            for (TranscriptEntry entry : persisted) {
+                loaded.put(new TranscriptEntryIdentity(entry.runId(), entry.entryId()), entry);
+            }
+            return loaded;
+        }
+    }
+
     private List<TranscriptEntry> readPersistedEntries(String sessionId, RunSnapshot snapshot) {
         List<TranscriptEntry> entries = new ArrayList<>();
         Long before = null;
@@ -4532,6 +4628,9 @@ public class ResilientChatService {
     }
 
     private record EntryReconciliation(List<TranscriptEntry> entries, Set<String> supersededEntryIds) {
+    }
+
+    private record TranscriptEntryIdentity(String runId, String entryId) {
     }
 
     private record TextSegmentKey(String runId, long seq) {

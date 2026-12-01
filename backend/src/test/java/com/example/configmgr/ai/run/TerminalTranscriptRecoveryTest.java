@@ -1198,6 +1198,48 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
+    void terminalTimelineReusesStrictlyMatchingPersistedToolSegmentsWhenArchiveIsTruncated() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture();
+
+        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
+
+        assertThat(completed).isNotNull();
+        TranscriptEntry actual = completed.stream()
+                .filter(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId()))
+                .findFirst().orElseThrow();
+        assertThat(actual.segments()).isEqualTo(fixture.persistedAssistant().segments());
+        assertThat(actual.segments()).filteredOn(segment -> "reasoning".equals(segment.kind()))
+                .singleElement().satisfies(segment -> {
+                    assertThat(segment.startedAt()).isNotNull();
+                    assertThat(segment.endedAt()).isNotNull();
+                    assertThat(segment.lastFrameAt()).isNotNull();
+                });
+        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.times(1))
+                .readPage(anyString(), anyLong(), anyLong(), any(), any());
+    }
+
+    @Test
+    void terminalTimelineRejectsPersistedToolSegmentsWithDifferentReasoning() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture();
+        this.persisted.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
+                ? entry.withContent(entry.text(), "不一致的持久化推理") : entry);
+
+        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
+
+        assertThat(completed).isNull();
+    }
+
+    @Test
+    void terminalTimelineStillFailsWhenArchiveIsTruncatedWithoutPersistedEntry() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture();
+        this.persisted.clear();
+
+        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
+
+        assertThat(completed).isNull();
+    }
+
+    @Test
     void missingToolPairingIsRejectedWithoutWrites() {
         PendingToolCall pending = pending("tool-1");
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(pending));
@@ -1447,6 +1489,49 @@ class TerminalTranscriptRecoveryTest {
         assertThat(plain.text()).isEqualTo(text);
         assertThat(plain.reasoning()).isEqualTo(reasoning);
         assertThat(plain.entryId()).endsWith("following-plain");
+    }
+
+    private PersistedTimelineFixture persistedTimelineFixture() {
+        PendingToolCall pending = pending("tool-1");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(pending));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(pending));
+        AssistantMessage tools = AssistantMessage.builder().content("工具正文")
+                .toolCalls(List.of(toolCall("tool-1")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "早期推理"))
+                .build();
+        List<Message> history = List.of(new UserMessage("问"), tools, response("tool-1"));
+        RunSnapshot snapshot = snapshot(history, "工具正文");
+        SseChatEmitter out = emitter();
+        out.reasoningDelta("早期推理");
+        emitText(out, "工具正文");
+        out.toolStart(pending);
+        List<TranscriptEntry> initial = ReflectionTestUtils.invokeMethod(this.chatService, "buildTerminalEntries",
+                RUN_ID, snapshot, history, true);
+        List<TranscriptEntry> populated = completeTerminalTimeline(snapshot, initial);
+        assertThat(populated).isNotNull();
+        TranscriptEntry persistedAssistant = populated.stream()
+                .filter(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
+                .findFirst().orElseThrow();
+        assertThat(persistedAssistant.segments()).isNotEmpty();
+        this.persisted.add(persistedAssistant);
+        List<TranscriptEntry> fresh = ReflectionTestUtils.invokeMethod(this.chatService, "buildTerminalEntries",
+                RUN_ID, snapshot, history, true);
+        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
+        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+        FrameStore truncated = mock(FrameStore.class);
+        when(truncated.readFromWithStatus(anyString(), any(Long.class), any(Integer.class)))
+                .thenReturn(new FrameStore.ReadResult(List.of(), false, true));
+        ReflectionTestUtils.setField(out, "frames", truncated);
+        return new PersistedTimelineFixture(snapshot, fresh, persistedAssistant);
+    }
+
+    private List<TranscriptEntry> completeTerminalTimeline(RunSnapshot snapshot, List<TranscriptEntry> entries) {
+        return ReflectionTestUtils.invokeMethod(this.chatService, "completeTimeline", RUN_ID, snapshot, entries,
+                true, false);
+    }
+
+    private record PersistedTimelineFixture(RunSnapshot snapshot, List<TranscriptEntry> freshEntries,
+                                            TranscriptEntry persistedAssistant) {
     }
 
     private Object recover(RunSnapshot snapshot) {
