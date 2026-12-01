@@ -111,9 +111,67 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void missingTypeStaysOnTaskTypePath() {
-        PendingToolCall pending = bind("{\"defCodes\":[],\"conditions\":{}}", "创建导出任务");
+    void explicitExportCompletesMissingTypeBeforeReferenceResolution() {
+        PendingToolCall pending = bind("{\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":null,\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
+                "导出cny货币字典");
+
+        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
+        assertThat(read(pending.getArguments()).path("defCodes").get(0).asText()).isEqualTo("CURRENCY");
+        assertThat(read(pending.getArguments()).path("conditions").path("fields").get(0).path("fieldCode").asText())
+                .isEqualTo("code");
+        assertThat(read(pending.getArguments()).path("conditions").path("fields").get(0).path("value").asText())
+                .isEqualTo("CNY");
+    }
+
+    @Test
+    void explicitImportCompletesInvalidType() {
+        PendingToolCall pending = bind("{\"type\":\"UNKNOWN\",\"defCodes\":[]}", "导入货币字典");
+
+        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("IMPORT");
+    }
+
+    @Test
+    void conflictingOrUnknownTypeStaysOnTaskTypePath() {
+        PendingToolCall conflict = bind("{\"defCodes\":[]}", "创建任务，导出还是导入？");
+        PendingToolCall unknown = bind("{\"defCodes\":[]}", "创建一个任务");
+        PendingToolCall readOnly = bind("{\"defCodes\":[]}", "什么是导出？");
+
+        assertThat(TaskTypeForm.typeMissingOrInvalid(conflict.getArguments())).isTrue();
+        assertThat(TaskTypeForm.typeMissingOrInvalid(unknown.getArguments())).isTrue();
+        assertThat(TaskTypeForm.typeMissingOrInvalid(readOnly.getArguments())).isTrue();
+    }
+
+    @Test
+    void existingTaskIdDoesNotCompleteTypeForImplicitChineseExport() {
+        AiContext context = AiContext.of("tasks", "EXPORT", null, 42L, Map.of());
+        PendingToolCall pending = bind("{\"defCodes\":[]}", "导出货币字典", context);
+
         assertThat(TaskTypeForm.typeMissingOrInvalid(pending.getArguments())).isTrue();
+    }
+
+    @Test
+    void explicitExportWithoutTypeReachesConfirmationWithoutTaskTypeForm() {
+        com.example.configmgr.ai.form.TaskTypeForm form = mock(com.example.configmgr.ai.form.TaskTypeForm.class);
+        ReflectionTestUtils.setField(this.manager, "taskTypeForm", form);
+        installResolver(() -> List.of(currencySlot()));
+        when(this.preflightProbe.inspect(eq("create_task"), anyString(), any(AiContext.class)))
+                .thenReturn(new ToolPreflightService.PreflightReport(true, Map.of("type", "EXPORT"), List.of(),
+                        "valid", "", null, "valid-report"));
+        when(this.gate.awaitDecision(anyString(), any(PendingToolCall.class))).thenAnswer(invocation -> {
+            PendingToolCall pending = invocation.getArgument(1);
+            pending.setStatus(PendingToolCall.REJECTED);
+            return pending;
+        });
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> executeCallsForUser("导出cny货币字典",
+                new AssistantMessage.ToolCall("call-create", "function", "create_task",
+                        "{\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}")))
+                .isInstanceOf(com.example.configmgr.ai.run.StreamViolationException.class);
+
+        ArgumentCaptor<PendingToolCall> confirmation = ArgumentCaptor.forClass(PendingToolCall.class);
+        verify(this.gate).awaitDecision(eq("run-pending-arguments"), confirmation.capture());
+        assertThat(read(confirmation.getValue().getArguments()).path("type").asText()).isEqualTo("EXPORT");
+        verify(form, never()).parkIfCreateTaskMissingType(anyString(), any(AiContext.class), anyString(), anyList(), any(), any());
     }
 
     @Test
@@ -388,12 +446,16 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     private PendingToolCall bind(String arguments, String userText) {
+        return bind(arguments, userText, AiContext.empty());
+    }
+
+    private PendingToolCall bind(String arguments, String userText, AiContext context) {
         installResolver(() -> List.of(currencySlot()));
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId("call-create");
         pending.setName("create_task");
         pending.setArguments(arguments);
-        ReflectionTestUtils.invokeMethod(this.manager, "bindPendingArguments", "run-pending-arguments", AiContext.empty(),
+        ReflectionTestUtils.invokeMethod(this.manager, "bindPendingArguments", "run-pending-arguments", context,
                 new Prompt(List.of(new UserMessage(userText))), List.of(pending));
         return pending;
     }
@@ -408,6 +470,10 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     private ToolExecutionResult executeCalls(AssistantMessage.ToolCall... calls) {
+        return executeCallsForUser("structured arguments only", calls);
+    }
+
+    private ToolExecutionResult executeCallsForUser(String userText, AssistantMessage.ToolCall... calls) {
         String runId = "run-pending-arguments";
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(runId);
@@ -421,7 +487,7 @@ class SpToolCallingManagerPendingArgumentsTest {
         when(this.toolRegistry.riskOf("create_task")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(this.toolRegistry.isContextMatched(eq("create_task"), any(AiContext.class))).thenReturn(true);
         ToolCallingChatOptions options = ToolCallingChatOptions.builder().toolContext(Map.of("runId", runId)).build();
-        Prompt prompt = new Prompt(List.of(new UserMessage("structured arguments only")), options);
+        Prompt prompt = new Prompt(List.of(new UserMessage(userText)), options);
         AssistantMessage assistant = AssistantMessage.builder().toolCalls(List.of(calls)).build();
         return this.manager.executeToolCalls(prompt, new ChatResponse(List.of(new Generation(assistant))));
     }

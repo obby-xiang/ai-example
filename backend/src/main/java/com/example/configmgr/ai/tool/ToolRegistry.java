@@ -437,6 +437,9 @@ public class ToolRegistry implements SmartInitializingSingleton {
         Set<String> tags = buildTags(ctx);
         List<ToolCallback> disclosed = callbackMap.entrySet().stream()
                 .filter(e -> {
+                    if (!CreateTaskIntent.isPrerequisiteReadAllowed(e.getKey(), ctx)) {
+                        return false;
+                    }
                     if (!isKbAllowed(e.getKey())) {
                         return false;
                     }
@@ -503,7 +506,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         AiContext effective = ctx == null ? AiContext.empty() : ctx;
         ToolMeta meta = metaMap.get(name);
         boolean scopeOk = meta == null || isScopeAllowed(meta, buildTags(effective));
-        return scopeOk && !isSheetDisabled(name) && isKbAllowed(name);
+        return scopeOk && CreateTaskIntent.isPrerequisiteReadAllowed(name, effective) && !isSheetDisabled(name) && isKbAllowed(name);
     }
 
     public boolean matchesContext(String name, AiContext ctx) {

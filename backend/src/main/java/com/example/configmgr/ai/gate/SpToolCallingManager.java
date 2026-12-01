@@ -45,6 +45,7 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.CreateTaskIntent;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.ai.tool.SheetAudit;
 import com.example.configmgr.ai.tool.SheetSwitches;
@@ -970,7 +971,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                                                                      List<PendingToolCall> pendings) {
         Map<String, CreateTaskReferenceResolver.Resolution> resolutions = new LinkedHashMap<>();
         for (PendingToolCall pending : pendings) {
-            CreateTaskReferenceResolver.Resolution resolution = resolveCreateTaskReferences(runId, pending, prompt);
+            CreateTaskReferenceResolver.Resolution resolution = resolveCreateTaskReferences(runId, context, pending, prompt);
             if (resolution != null) {
                 resolutions.put(pending.getToolCallId(), resolution);
             }
@@ -978,8 +979,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         return resolutions;
     }
 
-    private CreateTaskReferenceResolver.Resolution resolveCreateTaskReferences(String runId, PendingToolCall pending,
-                                                                               Prompt prompt) {
+    private CreateTaskReferenceResolver.Resolution resolveCreateTaskReferences(String runId, AiContext context,
+                                                                               PendingToolCall pending, Prompt prompt) {
+        completeCreateTaskType(pending, prompt, context);
         if (!TOOL_CREATE_TASK.equals(pending.getName())
                 || com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(pending.getArguments())) {
             return null;
@@ -1001,6 +1003,17 @@ public class SpToolCallingManager implements ToolCallingManager {
             blockCreateTaskReferences(runId, pending, resolution);
         }
         return resolution;
+    }
+
+    private void completeCreateTaskType(PendingToolCall pending, Prompt prompt, AiContext context) {
+        if (!TOOL_CREATE_TASK.equals(pending.getName())
+                || !com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(pending.getArguments())) {
+            return;
+        }
+        CreateTaskIntent intent = CreateTaskIntent.resolve(lastRealUserText(prompt), context);
+        if (intent.isCreationRequested() && intent.taskType() != null) {
+            pending.setArguments(CreateTaskIntent.withTaskType(pending.getArguments(), intent.taskType()));
+        }
     }
 
     private boolean shouldUseEvidence(CreateTaskReferenceResolver.Resolution resolution) {
@@ -1286,12 +1299,13 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static boolean isCreatePrerequisiteReadTool(String name) {
-        return switch (name) {
-            case AiToolNames.LIST_CONFIG_DEFS, AiToolNames.GET_CONFIG_DEF, AiToolNames.LIST_TASKS,
-                 AiToolNames.GET_WORKSPACE_STATE, AiToolNames.UI_SNAPSHOT, "read_tool_result", "kb_search",
-                 "kb_read_doc", "kb_lookup_term" -> true;
-            default -> false;
-        };
+        return CreateTaskIntent.isPrerequisiteReadTool(name);
+    }
+
+    private boolean shouldSkipReadBeforeCreate(ToolBatchState state) {
+        return isCreateTaskAwaitingExecution(state.runId)
+                || CreateTaskIntent.fromContext(state.context).isCreationRequested()
+                || CreateTaskIntent.resolve(lastRealUserText(state.prompt), state.context).isCreationRequested();
     }
 
     private ToolResponseMessage.ToolResponse skipAsReadBeforeCreate(String runId, PendingToolCall pending) {
@@ -1346,7 +1360,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             addPreflightBlockedResponse(state, pending);
             return;
         }
-        if (isCreatePrerequisiteReadTool(pending.getName()) && isCreateTaskAwaitingExecution(state.runId)) {
+        if (isCreatePrerequisiteReadTool(pending.getName()) && shouldSkipReadBeforeCreate(state)) {
             emitToolStartOnce(state.runId, state.toolStarted, pending);
             state.responses.add(skipAsReadBeforeCreate(state.runId, pending));
             traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());

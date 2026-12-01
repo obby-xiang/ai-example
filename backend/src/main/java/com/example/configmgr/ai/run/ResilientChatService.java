@@ -43,6 +43,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
+import com.example.configmgr.ai.tool.CreateTaskIntent;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
@@ -597,7 +598,7 @@ public class ResilientChatService {
 
     private FirstTurnMemory prepareFirstTurnMemory(String runId, AiChatRequest request) {
         String sessionId = request.sessionId();
-        AiContext context = toContext(request.context());
+        AiContext context = CreateTaskIntent.enrich(toContext(request.context()), request.message());
         boolean existed = this.sessionService.ensure(sessionId);
         boolean firstTurn = false;
         try {

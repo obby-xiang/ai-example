@@ -10936,6 +10936,35 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "只调整空内容判断，不修改文本。"},
         "verification-review": {"status": "checked", "reason": "真实Accumulator/persistCancelledSnapshot单点先无stopped assistant RED，修复后1/1 GREEN，第二段reasoning/stopped保留且前置工具不重复；零内容对照PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek F待复验，未运行批量/循环/全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:191de4421372670e2b5e0f9a780bb8091eb2fab2c41f2ef9d2d689d19fff45b1",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核并返修创建意图边界，K3.1 Pro施工。原明确导出仍先list/get且create_task缺type直接TASK_TYPE。本批新增CreateTaskIntent统一当前原话+上下文判据，明确创建时ToolRegistry披露/执行匹配和SpToolCallingManager执行层共同阻断预查询；缺/非法type按同一判据补EXPORT/IMPORT。否定、疑问、下载/打开既有资源、既有taskId普通执行不判新建，冲突/未知保持TASK_TYPE。",
+      "reviewedAt": "2026-12-01T15:42:48+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "明确新任务创建时直接create_task，确定的任务类型可补齐，不再要求目录预查询或重复类型表。",
+          "reason": "提示词无法阻止模型预查询，结构化缺type也不应覆盖用户原话已明确的导出/导入类型。",
+          "impact": "披露、执行匹配、跳过预查询和类型补全共用CreateTaskIntent；创建确认/引用条件/宿主后续链不变，纯查询和歧义场景不受影响。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "引用解析前按当前原话+context补确定类型；预查询跳过复用同一intent，创建确认与条件解析保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "首轮把当前原始消息intent写入AiContext并随run冻结，不解析模型正文。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java", "status": "checked", "reason": "轻量record集中创建/类型、否定/疑问/既有资源和taskId规则；withTaskType仅改JSON type，异常保持原参数并走既有歧义门。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java", "status": "checked", "reason": "forContext披露和isContextMatched执行共用预查询准入，非创建目录查询保持。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用ToolRegistry/SpToolCallingManager/AiContext和CreateTaskReferenceResolver，无新增依赖或第二套执行链。"},
+        "java-api-style": {"status": "checked", "reason": "新增record方法规模有界，JSON ObjectMapper/Jackson与正则均为既有依赖，控制块明确。"},
+        "logging-exception-safety": {"status": "checked", "reason": "冲突/未知/否定/疑问不猜类型，JSON补写失败保留原参数由TASK_TYPE处理，不伪造创建成功。"},
+        "toc-interaction": {"status": "checked", "reason": "明确导出不再先查目录或重复问类型；真正歧义仍保留类型表，创建确认不绕过。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "仅AiContext extra随既有run快照冻结，无新DB/Redis键；披露与执行判定同源，未新增并发路径。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅完整用户文本意图与JSON参数，不修改流式解析。"},
+        "verification-review": {"status": "checked", "reason": "明确导出/导入、披露与执行、引用条件保留、确认门均有单点证据；否定/疑问/下载/打开/已有taskId等过宽判据经主控返修并逐反例RED→GREEN。导入补类型初版仅GREEN已如实记录，后续边界反例均RED→GREEN。后端compile BUILD SUCCESS、生产文件Reformat OK、cached diff check通过；真实DeepSeek耗时待最终复测，未运行批量/循环/全量测试。"}
+      }
     }
   ]
 }
