@@ -10896,6 +10896,26 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "仅计算Java字符串长度，不修改文本、分帧或匹配。"},
         "verification-review": {"status": "checked", "reason": "日志单点先RED后GREEN，含安全摘要且两种敏感正文和参数均不出现；正常reasoning-only回归PASS。另两个精确回归直接PASS，明确非RED、非真实问题修复证据。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实诊断复现待执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c0c157d297071f301ee54848ab146504248bebb7f9e217ac1a5f1cb1961ba630",
+      "status": "reviewed",
+      "reason": "真实安全诊断定位首个长思考工具卡缺失根因：persistSuspendedBatch在预发布tool_start之前recordPendingTranscript，首次local只有reasoning，后续local只有tool；长链archive已trim则无法补全。Kimi主控复核，K3.1 Pro仅在canPublishRequestsAheadOfLoop路径把record移到既有emitToolStartOnce之后，tool_start仍恰一次且先于request，不合成seq、不放宽校验，非预发布路径不变。",
+      "reviewedAt": "2026-12-01T14:05:43+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "缓存publishAhead避免双读；预发布路径先真实toolStart再持久化pending transcript，确保reasoning/tool共享完整local时间线与真实seq，请求发布顺序不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有emitToolStartOnce与recordPendingTranscript，仅调整调用时序，无新增依赖。"},
+        "java-api-style": {"status": "checked", "reason": "方法规模/复杂度保持，控制块明确，无新增硬编码。"},
+        "logging-exception-safety": {"status": "checked", "reason": "不忽略写段失败、不伪造seq或隐藏transcript错误。"},
+        "toc-interaction": {"status": "checked", "reason": "首个纯思考创建卡可在长思考后完整恢复，无新增UI。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "tool_start唯一发射口及去重不变，tool_start先于request；record获得真实归档序号，非预发布路径不变。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅调整写点顺序，不修改文本或分帧。"},
+        "verification-review": {"status": "checked", "reason": "真实executeToolCalls→persistSuspendedBatch单点未手工预发toolStart，先见segments=[] RED，移动后1/1 GREEN，reasoning→tool真实递增seq/时刻、toolStart恰一次且先于request；模型/宿主归属对照PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek长链/刷新/停止待复测，未运行批量/循环/全量测试。"}
+      }
     }
   ]
 }

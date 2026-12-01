@@ -1320,13 +1320,17 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (isSuspendedHopPersisted(state.runId, state.assistant)) {
             commitTurnText(state.prompt);
         }
-        recordPendingTranscript(state.runId, state.snapshot, state.prompt, state.assistant, pendings);
+        boolean publishAhead = this.gate.canPublishRequestsAheadOfLoop();
+        if (!publishAhead) {
+            recordPendingTranscript(state.runId, state.snapshot, state.prompt, state.assistant, pendings);
+        }
         state.out.suspended(state.suspended, this.store.runKey(state.runId), this.store.pendingKey(state.runId),
                 this.store.instanceId());
-        if (this.gate.canPublishRequestsAheadOfLoop()) {
+        if (publishAhead) {
             for (PendingToolCall pending : state.suspended) {
                 emitToolStartOnce(state.runId, state.toolStarted, pending);
             }
+            recordPendingTranscript(state.runId, state.snapshot, state.prompt, state.assistant, pendings);
         }
         this.gate.publishRequestsForParkedBatch(state.runId, state.suspended);
     }

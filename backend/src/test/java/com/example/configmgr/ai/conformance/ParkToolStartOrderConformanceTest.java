@@ -4,6 +4,8 @@ import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -14,12 +16,14 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -83,6 +87,8 @@ class ParkToolStartOrderConformanceTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	/** 真编解码（续跑要按快照 messageJson 重建历史；mock 会返回 null 让续跑链断掉）。 */
 	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
 
@@ -96,6 +102,7 @@ class ParkToolStartOrderConformanceTest {
 
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.properties.getPark().setEnabled(true);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
@@ -106,6 +113,13 @@ class ParkToolStartOrderConformanceTest {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	@Test
@@ -145,6 +159,50 @@ class ParkToolStartOrderConformanceTest {
 			.hasSize(2);
 		assertThat(this.store.pending(RUN_ID, CALLS[0]).getStatus()).isEqualTo(PendingToolCall.PENDING);
 		assertThat(this.store.pending(RUN_ID, CALLS[1]).getStatus()).isEqualTo(PendingToolCall.PENDING);
+	}
+
+	@Test
+	void reasoningOnlyPendingTranscriptIsRecordedAfterPrepublishedToolStart() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setCreatedAtMs(500L);
+		snapshot.setTurnStartedAtMs(600L);
+		this.store.save(snapshot);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
+		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+		SpToolCallingManager manager = manager();
+		manager.setConversationTranscriptStore(transcript);
+		String reasoning = "首个创建前的纯思考".repeat(100);
+		this.registry.of(RUN_ID).reasoningDelta(reasoning);
+		AssistantMessage assistant = AssistantMessage.builder().content("")
+			.properties(Map.of("reasoningContent", reasoning))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("call-reasoning-only", "function", "generative_form",
+					"{\"form\":{\"scenario\":\"FILTER\"}}")))
+			.build();
+		ChatResponse response = new ChatResponse(List.of(new Generation(assistant)));
+
+		assertThatThrownBy(() -> manager.executeToolCalls(prompt(), response))
+			.isInstanceOf(RunParkedException.class);
+
+		@SuppressWarnings("unchecked")
+		org.mockito.ArgumentCaptor<List<TranscriptEntry>> entries =
+				org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(transcript).append(eq(SESSION_ID), eq(1L), eq(101L), entries.capture(), any(Long.class));
+		TranscriptEntry persisted = entries.getValue().getFirst();
+		assertThat(persisted.text()).isEmpty();
+		assertThat(persisted.reasoning()).isEqualTo(reasoning);
+		assertThat(persisted.segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "tool");
+		assertThat(persisted.segments().getFirst().startedAt()).isNotNull();
+		assertThat(persisted.segments().getFirst().lastFrameAt()).isNotNull();
+		assertThat(persisted.segments().get(0).seq()).isLessThan(persisted.segments().get(1).seq());
+		assertThat(persisted.segments().get(1).toolCallId()).isEqualTo("call-reasoning-only");
+		assertThat(persisted.segments().get(1).seq()).isPositive();
+		List<Map<String, Object>> events = this.store.events(RUN_ID);
+		assertThat(countOf(events, "tool_start", "call-reasoning-only")).isEqualTo(1);
+		assertThat(indexOf(events, "tool_start", "call-reasoning-only"))
+			.isLessThan(indexOf(events, "frontend_tool_request", "call-reasoning-only"));
 	}
 
 	/**
