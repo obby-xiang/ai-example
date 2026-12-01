@@ -263,7 +263,7 @@ class TranscriptWritePointsTest {
 	}
 
 	@Test
-	void pendingToolTranscriptKeepsAssistantReasoningAndRealTimeline() {
+	void pendingToolTranscriptsKeepReasoningOwnershipAcrossModelHostModelEntries() throws Exception {
 		RunRegistry runRegistry = mock(RunRegistry.class);
 		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(), this.mapper,
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
@@ -278,36 +278,79 @@ class TranscriptWritePointsTest {
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
 		manager.setConversationTranscriptStore(this.transcript);
 		RunSnapshot snapshot = snapshot();
-		PendingToolCall pending = new PendingToolCall();
-		pending.setToolCallId("c-reasoning");
-		pending.setName("list_tasks");
-		pending.setKind(PendingToolCall.KIND_BACKEND);
-		pending.setStatus(PendingToolCall.PENDING);
-		AssistantMessage assistant = AssistantMessage.builder()
-			.content("工具正文")
-			.properties(Map.of("reasoningContent", "真实推理"))
-			.toolCalls(List.of(new AssistantMessage.ToolCall("c-reasoning", "function", "list_tasks", "{}")))
-			.build();
-		out.reasoningDelta("真实推理");
+		PendingToolCall firstModel = pending("model-1");
+		AssistantMessage firstAssistant = toolAssistant("model-1", "模型正文一", "模型思考一");
+		out.reasoningDelta("模型思考一");
 		out.textStart();
-		out.delta("工具正文");
-		out.textEnd(4);
-		out.toolStart(pending);
-
+		out.delta("模型正文一");
+		out.textEnd(5);
+		out.toolStart(firstModel);
 		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
-				new Prompt(List.of(new UserMessage("原话"))), assistant, List.of(pending));
+				new Prompt(List.of(new UserMessage("原话"))), firstAssistant, List.of(firstModel));
+
+		PendingToolCall host = ReflectionTestUtils.invokeMethod(
+				Class.forName("com.example.configmgr.ai.form.HostForm"), "frontendTool",
+				"host-nav", "navigate_to", "{}");
+		AssistantMessage hostAssistant = toolAssistant("host-nav", "", "模型思考一");
+		out.toolStart(host);
+		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
+				new Prompt(List.of(new UserMessage("原话"))), hostAssistant, List.of(host));
+
+		PendingToolCall secondModel = pending("model-2");
+		AssistantMessage secondAssistant = toolAssistant("model-2", "模型正文二", "模型思考二");
+		out.reasoningDelta("模型思考二");
+		out.textStart();
+		out.delta("模型正文二");
+		out.textEnd(5);
+		out.toolStart(secondModel);
+		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
+				new Prompt(List.of(new UserMessage("原话"))), secondAssistant, List.of(secondModel));
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		TranscriptEntry persisted = entries.getValue().getFirst();
-		assertThat(persisted.text()).isEqualTo("工具正文");
-		assertThat(persisted.reasoning()).isEqualTo("真实推理");
-		assertThat(persisted.segments()).extracting(TranscriptEntry.SegmentView::kind)
+		verify(this.transcript, org.mockito.Mockito.times(3))
+			.append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		TranscriptEntry first = entries.getAllValues().get(0).getFirst();
+		TranscriptEntry hostEntry = entries.getAllValues().get(1).getFirst();
+		TranscriptEntry secondModelEntry = entries.getAllValues().get(2).getFirst();
+		assertThat(first.reasoning()).isEqualTo("模型思考一");
+		assertThat(first.segments()).extracting(TranscriptEntry.SegmentView::kind)
 			.containsExactly("reasoning", "text", "tool");
-		assertThat(persisted.segments().getFirst().startedAt()).isNotNull();
-		assertThat(persisted.segments().getFirst().endedAt()).isNotNull();
-		assertThat(persisted.segments().getFirst().lastFrameAt()).isNotNull();
+		assertThat(first.segments().getFirst().startedAt()).isNotNull();
+		assertThat(first.segments().getFirst().endedAt()).isNotNull();
+		assertThat(first.segments().getFirst().lastFrameAt()).isNotNull();
+		assertThat(hostEntry.reasoning()).isNull();
+		assertThat(hostEntry.text()).isEmpty();
+		assertThat(hostEntry.segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("tool");
+		assertThat(hostEntry.segments().getFirst().toolCallId()).isEqualTo("host-nav");
+		assertThat(secondModelEntry.reasoning()).isEqualTo("模型思考二");
+		assertThat(secondModelEntry.segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "text", "tool");
+		assertThat(secondModelEntry.segments().getFirst().text()).isEqualTo("模型思考二");
+
+		com.example.configmgr.ai.gate.ToolPreflightService.PreflightReport report =
+				mock(com.example.configmgr.ai.gate.ToolPreflightService.PreflightReport.class);
+		when(report.asMap()).thenReturn(Map.of());
+		PendingToolCall exportHost = ReflectionTestUtils.invokeMethod(
+				com.example.configmgr.ai.form.ExportStartForm.class, "confirm", "host-export", "{}", report);
+		assertThat(TranscriptEntries.toolCallState(exportHost, PendingToolCall.PENDING))
+			.containsEntry("transcriptReasoningVisible", false);
+	}
+
+	private static PendingToolCall pending(String id) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(id);
+		pending.setName("list_tasks");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		return pending;
+	}
+
+	private static AssistantMessage toolAssistant(String id, String text, String reasoning) {
+		return AssistantMessage.builder().content(text).properties(Map.of("reasoningContent", reasoning))
+			.toolCalls(List.of(new AssistantMessage.ToolCall(id, "function", "list_tasks", "{}")))
+			.build();
 	}
 
 	@Test

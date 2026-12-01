@@ -183,6 +183,22 @@ public final class TranscriptEntries {
                 .withOrigin(SyntheticMessages.ORIGIN_COMPACTION_SUMMARY);
     }
 
+    public static String visibleReasoning(AssistantMessage assistant, List<TranscriptEntry.ToolCallView> calls,
+                                          Map<String, Object> states) {
+        String reasoning = stringOf(assistant.getMetadata(), REASONING_KEY);
+        if (reasoning == null || calls.isEmpty()) {
+            return reasoning;
+        }
+        for (TranscriptEntry.ToolCallView call : calls) {
+            Object state = call == null ? null : states.get(call.id());
+            if (!(state instanceof Map<?, ?> values)
+                    || !Boolean.FALSE.equals(values.get("transcriptReasoningVisible"))) {
+                return reasoning;
+            }
+        }
+        return null;
+    }
+
     private static TranscriptEntry assistantEntry(AssistantMessage assistant, int index, int currentRunStart,
                                                   int lastAssistant, boolean includeLastAssistant, Map<String, PendingToolCall> pendings, String runId,
                                                   long turnStartedAtMs, long atMs) {
@@ -203,7 +219,7 @@ public final class TranscriptEntries {
         Map<String, Object> states = mapOf(metadata, TOOL_CALL_STATES_KEY);
         String entryId = calls.isEmpty() ? textEntryId(runId, assistant, index) : assistantEntryId(runId, calls);
         return new TranscriptEntry(entryId, "assistant", runId, turnStartedAtMs, atMs, assistant.getText(),
-                stringOf(metadata, REASONING_KEY),
+                visibleReasoning(assistant, calls, states),
                 metadata != null && Boolean.TRUE.equals(metadata.get(STOPPED_KEY)) ? Boolean.TRUE : null,
                 metadata != null && Boolean.TRUE.equals(metadata.get(TRUNCATED_KEY)) ? Boolean.TRUE : null,
                 calls.isEmpty() ? null : calls, states, null, null, null, null, null, null, null, null, null, null,
@@ -299,6 +315,7 @@ public final class TranscriptEntries {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("status", status);
         state.put("transcriptSegmentRequired", pending.isTranscriptSegmentRequired());
+        state.put("transcriptReasoningVisible", pending.isTranscriptReasoningVisible());
         if (!PendingToolCall.PENDING.equals(status) && !PendingToolCall.APPROVED.equals(status)) {
             ToolOutcome persisted = ToolOutcome.fromWire(pending.getOutcome());
             state.put("outcome", (persisted == null ? ToolOutcome.UNKNOWN : persisted).wire());

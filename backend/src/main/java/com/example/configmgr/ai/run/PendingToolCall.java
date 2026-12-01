@@ -181,6 +181,12 @@ public class PendingToolCall {
     private boolean transcriptSegmentRequired = true;
 
     /**
+     * 工具条目是否拥有协议 assistant 上的可见思考。模型调用缺省 true；宿主合成工具不继承模型思考。
+     */
+    @JsonProperty("transcriptReasoningVisible")
+    private boolean transcriptReasoningVisible = true;
+
+    /**
      * 结果信封的结局（终态写点必填；缺失不得推断成成功）。
      */
     @JsonProperty("outcome")
@@ -443,6 +449,7 @@ public class PendingToolCall {
         out.put("arguments", this.arguments);
         out.put("status", this.status);
         out.put("transcriptSegmentRequired", this.transcriptSegmentRequired);
+        out.put("transcriptReasoningVisible", this.transcriptReasoningVisible);
         out.put("outcome", effectiveOutcome().wire());
         out.put("code", effectiveCode());
         out.put("reason", this.reason);

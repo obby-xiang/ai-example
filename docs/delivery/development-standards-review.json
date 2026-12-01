@@ -10845,6 +10845,37 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "只读取完整metadata字符串并复用既有segments，不改变流式字符处理。"},
         "verification-review": {"status": "checked", "reason": "单点pendingToolTranscriptKeepsAssistantReasoningAndRealTimeline先见reasoning=null RED，修复后1/1 GREEN，reasoning→text→tool及三个时刻完整；无reasoning host对照1/1 PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek待复测，未运行批量/循环/全量测试。"}
       }
+    },
+    {
+      "fingerprint": "sha256:7b947a663e0eea278d1315b9ba5bf9f86c881fa1c4e017127a787014181496d4",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核模型/宿主工具思考归属修复，K3.1 Pro施工。Resume协议回放必须保留完整assistantMetadata，但展示层不能据此让宿主合成工具继承模型可见思考。本批新增PendingToolCall.transcriptReasoningVisible，模型默认true，HostForm与ExportStartForm宿主构造明确false；pending/Redis/toolCallStates/pending和terminal写点统一由TranscriptEntries.visibleReasoning判断，AssistantMessage.metadata不改。",
+      "reviewedAt": "2026-12-01T13:04:51+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "工具pending携带可见思考归属，模型工具拥有自身思考，宿主合成工具不继承协议metadata中的模型思考。",
+          "reason": "同一协议assistantMetadata会被宿主续跑复用，直接作为展示内容会重复/增殖思考段。",
+          "impact": "混合批保留一次模型思考，全宿主entry展示reasoning=null；协议回放metadata完整，transcriptSegmentRequired不变，严格持久化复用额外校验归属一致。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java", "status": "checked", "reason": "宿主start_export确认pending明确无可见思考归属，业务确认逻辑不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java", "status": "checked", "reason": "所有经frontendTool构造的宿主nav/form/select/confirm统一false，无工具名/ID前缀判断。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "pending/settlement共用visibleReasoning，模型保留真实段，宿主不复制继承metadata。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java", "status": "checked", "reason": "toolCallState透出归属；挂起和终态assistantEntry共用visibleReasoning，calls为空plain assistant保持原思考。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java", "status": "checked", "reason": "新增默认true的JSON字段及asMap投影，模型与既有数据默认可拥有思考，宿主显式false。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "严格persisted fallback要求归属布尔已知且fresh/persisted一致，未知/不一致继续fail-closed。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用PendingToolCall与toolCallStates现有持久化/投影通道，无新增依赖、存储或工具名清单。"},
+        "java-api-style": {"status": "checked", "reason": "新增helper有界且控制块明确，布尔字段默认true并有显式JsonProperty，方法规模/复杂度符合规范。"},
+        "logging-exception-safety": {"status": "checked", "reason": "归属未知时持久化复用仍拒绝，不伪造完整历史；协议metadata未删除或改写。"},
+        "toc-interaction": {"status": "checked", "reason": "模型思考只出现在所属工具entry，宿主导航/表单不重复展示；无新增提示或UI。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "标记随pending JSON和toolCallStates跨挂起/续跑传递，同run/entry严格对账，无新Redis/DB键；协议assistantMetadata原样回放。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "只控制完整reasoning字符串展示归属，不改变字符流、分帧或持久化正文。"},
+        "verification-review": {"status": "checked", "reason": "单点模型→宿主→模型归属先见宿主复制模型思考RED，修复后1/1 GREEN，模型各自思考/时刻正确、宿主仅自身tool；终态宿主metadata保留但展示reasoning清空RED→GREEN；严格归档fallback复跑PASS。后端compile BUILD SUCCESS、6个生产文件Reformat OK、cached diff check通过。真实DeepSeek刷新/停止待最终复测，未运行批量/循环/全量测试。"}
+      }
     }
   ]
 }

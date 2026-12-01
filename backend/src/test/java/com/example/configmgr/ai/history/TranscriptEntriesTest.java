@@ -70,6 +70,33 @@ class TranscriptEntriesTest {
 			.contains("\"origin\":\"COMPACTION_SUMMARY\"");
 	}
 
+	@Test
+	void terminalHostEntryHidesInheritedReasoningWithoutChangingProtocolMetadata() throws Exception {
+		ObjectMapper mapper = new ObjectMapper()
+			.disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+		PendingToolCall host = mapper.readValue("{\"toolCallId\":\"host-nav\",\"name\":\"navigate_to\","
+				+ "\"transcriptReasoningVisible\":false}", PendingToolCall.class);
+		Map<String, Object> states = TranscriptEntries.statesFrom(List.of(host),
+				Map.of("host-nav", PendingToolCall.PENDING));
+		AssistantMessage assistant = AssistantMessage.builder().content("")
+			.properties(Map.of("reasoningContent", "模型思考", "toolCallStates", states))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("host-nav", "function", "navigate_to", "{}")))
+			.build();
+
+		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(
+				List.of(new UserMessage("原话"), assistant), Map.of("host-nav", host), "run-a", 1L,
+				true, Map.of(), null);
+
+		assertThat(entries).singleElement().satisfies(entry -> {
+			assertThat(entry.reasoning()).isNull();
+			assertThat(entry.text()).isEmpty();
+			assertThat(entry.toolCallStates()).isEqualTo(states);
+		});
+		assertThat(assistant.getMetadata()).containsEntry("reasoningContent", "模型思考");
+		assertThat(assistant.getMetadata().get("toolCallStates")).isEqualTo(states);
+		assertThat(host.asMap()).containsEntry("transcriptReasoningVisible", false);
+	}
+
 	/**
 	 * 终态投影只写本 run：快照里携带的旧轮 assistant/user 不得被重复写成本轮条目。
 	 * 成功/取消（includeLastAssistant=true）写最后一条终稿；空回复/失败（false）不写。

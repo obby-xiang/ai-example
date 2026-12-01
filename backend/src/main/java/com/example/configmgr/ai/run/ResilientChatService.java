@@ -4180,6 +4180,7 @@ public class ResilientChatService {
                 || !StringUtils.equals(text, persisted.text()) || !StringUtils.equals(reasoning, persisted.reasoning())
                 || CollectionUtils.isEmpty(persisted.segments())
                 || !hasKnownSegmentRequirements(entry) || !hasKnownSegmentRequirements(persisted)
+                || !hasSameTranscriptReasoningVisibility(entry, persisted)
                 || !entry.toolCallStates().keySet().equals(persisted.toolCallStates().keySet())
                 || requiredCalls.stream().anyMatch(call -> call == null || StringUtils.isBlank(call.id()))) {
             return null;
@@ -4205,7 +4206,19 @@ public class ResilientChatService {
             }
             Object state = entry.toolCallStates().get(call.id());
             if (!(state instanceof Map<?, ?> values)
-                    || !(values.get("transcriptSegmentRequired") instanceof Boolean)) {
+                    || !(values.get("transcriptSegmentRequired") instanceof Boolean)
+                    || !(values.get("transcriptReasoningVisible") instanceof Boolean)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasSameTranscriptReasoningVisibility(TranscriptEntry entry, TranscriptEntry persisted) {
+        for (TranscriptEntry.ToolCallView call : entry.toolCalls()) {
+            Map<?, ?> current = (Map<?, ?>) entry.toolCallStates().get(call.id());
+            Map<?, ?> previous = (Map<?, ?>) persisted.toolCallStates().get(call.id());
+            if (!Objects.equals(current.get("transcriptReasoningVisible"), previous.get("transcriptReasoningVisible"))) {
                 return false;
             }
         }

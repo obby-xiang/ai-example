@@ -157,6 +157,7 @@ public class ExportStartForm extends HostForm {
         pending.setType("function");
         pending.setArguments(arguments);
         pending.setKind(PendingToolCall.KIND_CONFIRM);
+        pending.setTranscriptReasoningVisible(false);
         pending.setIrreversible(false);
         pending.setPreflight(report.asMap());
         return pending;

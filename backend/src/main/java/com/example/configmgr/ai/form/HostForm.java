@@ -307,6 +307,7 @@ abstract class HostForm {
         pending.setType("function");
         pending.setArguments(arguments);
         pending.setKind(PendingToolCall.KIND_FRONTEND);
+        pending.setTranscriptReasoningVisible(false);
         // 前端动作是"收集/应用值"，不是不可逆写：不要不确定性的复选框语义
         pending.setIrreversible(false);
         return pending;
