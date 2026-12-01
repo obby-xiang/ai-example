@@ -2619,6 +2619,15 @@ public class AiController {
             view.put("text", segment.text());
             view.put("toolCallId", segment.toolCallId());
             view.put("seq", segment.seq());
+            if (segment.startedAt() != null) {
+                view.put("startedAt", segment.startedAt());
+            }
+            if (segment.endedAt() != null) {
+                view.put("endedAt", segment.endedAt());
+            }
+            if (segment.lastFrameAt() != null) {
+                view.put("lastFrameAt", segment.lastFrameAt());
+            }
             segments.add(view);
         }
         return segments.isEmpty() ? List.of() : segments;

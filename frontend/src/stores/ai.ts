@@ -4293,7 +4293,8 @@ type IdentifiedHistoryToolCall = HistoryToolCall & { id: string }
 
 /**
  * 只按 `segments` 的真实帧序建段；缺失/结构非法返回 null，由调用方走不含工具序的文本兜底。
- * `text` / `reasoningContent` / `toolCalls` 只是旧聚合字段，不再参与顺序校验或补段。
+ * `text` / `toolCalls` 只提供旧聚合字段的展示模板。归档裁剪后 segments 缺 reasoning 时，
+ * 用该条目真实 `reasoningContent` 补回一个无精确时间/顺序证据的思考段；已有 reasoning 段不重复补。
  */
 function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): MessagePart[] | null {
   if (!Array.isArray(item.segments)) {
@@ -4336,8 +4337,18 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
       kind: segment.kind,
       text: segment.text,
       streaming: false,
+      ...(segment.kind === 'reasoning' ? {
+        startedAt: segment.startedAt,
+        endedAt: segment.endedAt,
+        lastFrameAt: segment.lastFrameAt
+      } : {}),
       ...persistentIdentity
     } as MessagePart)
+  }
+  const aggregateReasoning = fallback.find((part) => part.kind === 'reasoning')
+  const hasReasoning = parts.some((part) => part.kind === 'reasoning')
+  if (aggregateReasoning && !hasReasoning) {
+    parts.unshift({ ...aggregateReasoning })
   }
   parts.forEach((part, seg) => {
     part.seg = seg
@@ -6249,9 +6260,9 @@ export const useAiStore = defineStore('ai', {
         // 全部调用都被隐藏（幻影卡 / 缺稳定 id）⇒ 不补空 text 段：那会留下一个空气泡。
         const allCallsHidden = (item.toolCalls ?? []).length > 0 && calls.length === 0
         const hasTextPart = !blankText || (calls.length === 0 && !allCallsHidden)
-        // 批次6A 返修 / AR-12：历史 assistant 自带的思考正文（记忆 metadata.reasoningContent，
-        // 通道有该键才展示）→ 一条 `streaming=false` 的思考段。**不带任何计时字段**：历史已完成
-        // 轮不显示耗时、不回算；通道缺键则不出思考卡（不伪造、不新写持久化）。
+        // 聚合 reasoningContent 先形成无计时的 legacy 模板；规范 segments 自带真实帧时间时由
+        // orderedHistoryParts 透出，只有 segments 缺 reasoning 才用这个模板补回唯一思考段。
+        // 通道缺 reasoningContent 则不出思考卡，也不新写持久化。
         const reasoningText = typeof item.reasoningContent === 'string' ? item.reasoningContent : ''
         const hasReasoningPart = reasoningText.trim() !== ''
         const textSeg = hasReasoningPart ? 1 : 0

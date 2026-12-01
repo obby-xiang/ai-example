@@ -112,11 +112,18 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
 		}
 	}
 
-	/** 按成功归档帧顺序记录的可展示段；seq 是该段首帧的归档序号。 */
+	/** 按成功归档帧顺序记录的可展示段；seq 是该段首帧的归档序号，时间只取真实帧 atMs。 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	public record SegmentView(@JsonProperty("kind") String kind, @JsonProperty("text") String text,
 			@JsonProperty("toolCallId") String toolCallId,
-			@JsonProperty("seq") @JsonFormat(shape = JsonFormat.Shape.STRING) long seq) {
+			@JsonProperty("seq") @JsonFormat(shape = JsonFormat.Shape.STRING) long seq,
+			@JsonProperty("startedAt") @JsonFormat(shape = JsonFormat.Shape.STRING) Long startedAt,
+			@JsonProperty("endedAt") @JsonFormat(shape = JsonFormat.Shape.STRING) Long endedAt,
+			@JsonProperty("lastFrameAt") @JsonFormat(shape = JsonFormat.Shape.STRING) Long lastFrameAt) {
+		public SegmentView(String kind, String text, String toolCallId, long seq) {
+			this(kind, text, toolCallId, seq, null, null, null);
+		}
+
 		@Override
 		public String toString() {
 			return "SegmentView[kind=" + this.kind + ", toolCallId=" + this.toolCallId + ", seq=" + this.seq

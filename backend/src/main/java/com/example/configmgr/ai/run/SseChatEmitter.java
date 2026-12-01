@@ -4093,7 +4093,8 @@ public class SseChatEmitter {
     private static List<TranscriptEntry.SegmentView> transcriptSegmentViews(List<TranscriptSegment> segments) {
         return segments.stream()
                 .map(segment -> new TranscriptEntry.SegmentView(segment.kind,
-                        segment.text == null ? null : segment.text.toString(), segment.toolCallId, segment.seq))
+                        segment.text == null ? null : segment.text.toString(), segment.toolCallId, segment.seq,
+                        segment.startedAt, segment.endedAt, segment.lastFrameAt))
                 .toList();
     }
 
@@ -4118,10 +4119,16 @@ public class SseChatEmitter {
 
     private static void recordTranscriptFrame(List<TranscriptSegment> timeline, Map<String, Object> frame, long seq) {
         String type = String.valueOf(frame.get("type"));
+        Long atMs = frame.get("atMs") instanceof Number number ? number.longValue() : null;
+        String kind = frame.get("kind") instanceof String value ? value : null;
         if (("message_start".equals(type) || "message_end".equals(type))
-                && ("text".equals(frame.get("kind")) || "reasoning".equals(frame.get("kind")))) {
+                && ("text".equals(kind) || "reasoning".equals(kind))) {
             if (!timeline.isEmpty()) {
-                timeline.getLast().messageBoundary = true;
+                TranscriptSegment last = timeline.getLast();
+                last.messageBoundary = true;
+                if ("message_end".equals(type) && kind.equals(last.kind)) {
+                    last.endedAt = atMs;
+                }
             }
             return;
         }
@@ -4129,12 +4136,16 @@ public class SseChatEmitter {
             if (!(frame.get("text") instanceof String text) || text.isEmpty()) {
                 return;
             }
-            String kind = "reasoning".equals(frame.get("kind")) ? "reasoning" : "text";
+            String deltaKind = "reasoning".equals(kind) ? "reasoning" : "text";
             TranscriptSegment last = timeline.isEmpty() ? null : timeline.getLast();
-            if (last != null && kind.equals(last.kind) && !last.messageBoundary) {
+            if (last != null && deltaKind.equals(last.kind) && !last.messageBoundary) {
                 last.text.append(text);
+                last.lastFrameAt = atMs;
             } else {
-                timeline.add(new TranscriptSegment(kind, text, null, seq, null));
+                TranscriptSegment segment = new TranscriptSegment(deltaKind, text, null, seq, null);
+                segment.startedAt = atMs;
+                segment.lastFrameAt = atMs;
+                timeline.add(segment);
             }
             return;
         }
@@ -4174,6 +4185,12 @@ public class SseChatEmitter {
         private final long seq;
 
         private String entryId;
+
+        private Long startedAt;
+
+        private Long endedAt;
+
+        private Long lastFrameAt;
 
         private boolean messageBoundary;
 

@@ -279,6 +279,10 @@ export interface AiHistoryMessage extends MessageTruncationFields {
     text?: string | null
     toolCallId?: string | null
     seq: number
+    /** 本段真实 SSE 帧时刻；缺省 = 无时间证据，不显示耗时。 */
+    startedAt?: number
+    endedAt?: number
+    lastFrameAt?: number
   }>
   /** 失败终帧的机器码与诊断原文；空白正文的失败条目也据此保留并重建错误卡。 */
   errorCode?: string
@@ -635,10 +639,10 @@ export interface TextPart extends MessagePartBase, MessageTruncationFields {
  * 思考段（`delta{kind:'reasoning'}` 的累积分段；L-91 起后端真实产出）。
  *
  * 批次6A / AR-12：服务端时刻三段（`startedAt` / `endedAt` / `lastFrameAt`）全部取帧的 `atMs`；
- * 刷新在途时随段入镜像（**只进浏览器镜像，不入历史/后端/记忆**），续收/重连的后续帧继续抬高。
+ * 实时与历史 segments 都只读真实帧时间，在途刷新随段入镜像，不写回后端记忆。
  * 实时的本地推进用 `lastFrameLocalAt`（收帧那一刻的本地钟）做**接收锚**换算 —— 不拿本地 now
  * 直接减服务端 atMs（两端钟差会整段偏移）；刷新读回时该本地锚由镜像 `savedAt` 重播，
- * 离线期间也按这个锚计入。历史载荷没有这些键
+ * 离线期间也按这个锚计入。历史段缺这些键
  * ⇒ 面板不显示耗时（`reasoningElapsedMs` 返回 null），不伪造。
  */
 export interface ReasoningPart extends MessagePartBase, MessageTruncationFields {

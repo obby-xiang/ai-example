@@ -103,6 +103,24 @@ class AiControllerHistoryTranscriptTest {
 	}
 
 	@Test
+	void historyReasoningSegmentsExposeTheirRecordedFrameTimestamps() throws Exception {
+		TranscriptEntry.SegmentView reasoning = new ObjectMapper()
+				.disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+				.readValue("{\"kind\":\"reasoning\",\"text\":\"历史思考\",\"seq\":2,"
+						+ "\"startedAt\":\"1000\",\"endedAt\":\"3000\",\"lastFrameAt\":\"2500\"}",
+						TranscriptEntry.SegmentView.class);
+		TranscriptEntry assistant = TranscriptEntries.assistant("run-a", 1L, 20L, "正文", null, null)
+				.withSegments(List.of(reasoning));
+		stubPage(List.of(assistant), 1L, null, false);
+
+		mockMvc().perform(get("/api/ai/history/s-1"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].segments[0].startedAt").value(1000))
+				.andExpect(jsonPath("$.data.messages[0].segments[0].endedAt").value(3000))
+				.andExpect(jsonPath("$.data.messages[0].segments[0].lastFrameAt").value(2500));
+	}
+
+	@Test
 	void transcriptToolEntriesExposeToolCallsAndResponses() throws Exception {
 		stubPage(List.of(TranscriptEntries.user("run-a", 1L, 10L, "问题"),
 				TranscriptEntries.assistant("run-a", 1L, 20L, "",

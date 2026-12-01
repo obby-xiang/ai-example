@@ -10769,6 +10769,36 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "reasoning仍按上游分片原样out.reasoningDelta并进入既有段对账，不拼接/截断字节或修改UTF-8分帧。"},
         "verification-review": {"status": "checked", "reason": "K3.1 Pro逐单方法RED→GREEN：默认实时reasoning帧、history透出、terminal visible segments、同冻结runtime/extraBody的LENGTH重试、生产memory冻结历史及V6契约均通过；主控只代码复核未重复测试。mvn -o -DskipTests compile BUILD SUCCESS，13个生产Java/Playwright文件IDEA Reformat OK，git diff --cached --check通过，前端无生产改动typecheck NOT_RUN。未运行类级/批量/循环/全量测试，未使用CU；真实DeepSeek/浏览器/真实迁移NOT_RUN，既有disclosure与缺失旧V6测试引用不在本批处理。"}
       }
+    },
+    {
+      "fingerprint": "sha256:2fa128295818764dbae7e4e7d5ce4ca2cc34544e608cc9aa7c6f4bdc263bd4b3",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核ed3f552e真实DeepSeek复测暴露的两个思考历史缺口，K3.1 Pro施工。普通问答刷新后耗时丢失是因为归档段未保存/透出真实帧atMs；长工具链归档truncated后segments缺reasoning，前端只采用tool/text段而忽略entry聚合reasoningContent。本批只贯通真实段时刻，并在缺reasoning段时补回唯一无伪造时间的聚合思考块。",
+      "reviewedAt": "2026-12-01T11:41:34+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "历史reasoning segments携带真实startedAt/endedAt/lastFrameAt；归档裁剪缺段时用聚合reasoningContent补回内容。",
+          "reason": "开启思考展示后，刷新必须保留原思考内容和已有真实耗时，归档裁剪不能只保留工具卡而丢思考。",
+          "impact": "完整归档恢复真实耗时；裁剪归档恢复思考内容但不伪造精确时间/顺序；已有reasoning段不重复，archive truncated和降级语义保持。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java", "status": "checked", "reason": "SegmentView增加可空真实帧时刻，保留原四参构造供无时间证据调用；不改变seq/tool身份。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "从首个delta记录startedAt、后续delta推进lastFrameAt、匹配message_end记录endedAt；仅使用帧atMs并贯通SegmentView。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "历史段仅在有时间证据时输出三个数值时刻，正文/tool/seq投影不变。"},
+        {"path": "frontend/src/stores/ai.ts", "status": "checked", "reason": "规范segments映射真实ReasoningPart时刻；仅无reasoning段时在该entry正文/工具前补唯一聚合思考，已有段不重复。"},
+        {"path": "frontend/src/types/ai.ts", "status": "checked", "reason": "AiHistory segments声明可空真实帧时刻，注释同步历史有证据显示耗时、缺证据不伪造。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有TranscriptSegment、SegmentView、/history和ReasoningPart，无新增依赖、存储或UI组件。"},
+        "java-api-style": {"status": "checked", "reason": "记录组件使用显式@JsonProperty和可空Long，原构造委托保留实际消费者；触及方法保持既有规模和显式控制块。"},
+        "logging-exception-safety": {"status": "checked", "reason": "不吞掉archive truncated或degraded，不用估算时间掩盖归档缺口；缺证据仅不显示耗时，内容来自真实entry。"},
+        "toc-interaction": {"status": "checked", "reason": "刷新后原思考块和真实耗时恢复，正文/工具卡布局不变；不新增提示、开关或技术文案。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "仅历史投影与归档帧重建，不新增数据库/Redis键或写入；段身份/seq和归档降级状态不变。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "正文和reasoning仍按完整帧文本累加，只读取数值atMs，不修改字符流、分帧或截断逻辑。"},
+        "verification-review": {"status": "checked", "reason": "K3.1 Pro四个单点RED→GREEN：归档重建帧时刻、/history时刻透出、前端2秒耗时与正文、裁剪entry唯一reasoning→text→tool及完整段不重复。后端compile BUILD SUCCESS、前端typecheck通过、5个生产文件IDEA Reformat OK、cached diff check通过；主控只代码复核。真实DeepSeek原B/D场景尚待复测，未运行类级/批量/循环/全量测试。"}
+      }
     }
   ]
 }

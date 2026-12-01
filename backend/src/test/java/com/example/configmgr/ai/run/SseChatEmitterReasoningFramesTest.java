@@ -129,6 +129,25 @@ class SseChatEmitterReasoningFramesTest {
 	}
 
 	@Test
+	void transcriptReasoningSegmentUsesRecordedFrameTimes() {
+		this.emitter.reasoningDelta("先想");
+		this.emitter.reasoningDelta("一步");
+		this.emitter.textStart();
+
+		List<Map<String, Object>> archived = archivedFrames();
+		org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
+				new java.util.ArrayList<>());
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments =
+				this.emitter.transcriptSegments("history-reasoning", List.of(), "", "先想一步");
+
+		assertThat(segments).hasSize(1);
+		Map<String, Object> view = new ObjectMapper().convertValue(segments.getFirst(), Map.class);
+		assertThat(view).containsEntry("startedAt", String.valueOf(archived.get(1).get("atMs")))
+				.containsEntry("endedAt", String.valueOf(archived.get(3).get("atMs")))
+				.containsEntry("lastFrameAt", String.valueOf(archived.get(2).get("atMs")));
+	}
+
+	@Test
 	void emptyReasoningChunkEmitsNoFrame() {
 		// 上游每帧都带 reasoning_content=""（spring-ai 缺省占位）：不得每帧发一个空思考 delta
 		this.emitter.reasoningDelta("");

@@ -337,6 +337,64 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
     }
   })
 
+  it('历史 segments 的真实帧时间恢复耗时且正文不变', async () => {
+    const store = useAiStore()
+    store.messages = store.buildHistoryMessages([{
+      entryId: 'entry-history-time', type: 'ASSISTANT', text: '正文不变', reasoningContent: '历史思考',
+      segments: [
+        { kind: 'reasoning', text: '历史思考', seq: 2, startedAt: 1_000, endedAt: 3_000, lastFrameAt: 2_500 },
+        { kind: 'text', text: '正文不变', seq: 4 }
+      ]
+    }])
+
+    const message = store.messages[0]!
+    const reasoning = message.parts.find((part) => part.kind === 'reasoning')
+    expect(reasoning).toMatchObject({
+      kind: 'reasoning', text: '历史思考', startedAt: 1_000, endedAt: 3_000, lastFrameAt: 2_500
+    })
+    expect(message.content).toBe('正文不变')
+    expect(message.parts.find((part) => part.kind === 'text')).toMatchObject({ text: '正文不变' })
+    const wrapper = await mountPanel(store.messages)
+    expect(wrapper.find('[data-testid^="reasoning-timer-"]').text()).toContain('2 秒')
+    wrapper.unmount()
+  })
+
+  it('裁剪历史缺 reasoning 段时补回聚合思考且完整段不重复', () => {
+    const store = useAiStore()
+    const toolCall = { id: 'call-1', type: 'function', name: 'list_tasks', arguments: '{}' }
+    const truncated = store.buildHistoryMessages([{
+      entryId: 'entry-truncated', type: 'ASSISTANT', text: '工具前正文', reasoningContent: '聚合思考',
+      toolCalls: [toolCall],
+      toolCallStates: { 'call-1': { status: 'EXECUTED', outcome: 'ok', kind: 'BACKEND' } },
+      segments: [
+        { kind: 'text', text: '工具前正文', seq: 4 },
+        { kind: 'tool', toolCallId: 'call-1', seq: 5 }
+      ]
+    }])[0]!
+
+    expect(truncated.parts.map((part) => part.kind)).toEqual(['reasoning', 'text', 'tool'])
+    expect(truncated.parts.filter((part) => part.kind === 'reasoning')).toHaveLength(1)
+    expect(truncated.parts[0]).toMatchObject({ text: '聚合思考' })
+    expect(truncated.parts[0]).not.toHaveProperty('startedAt')
+    expect(truncated.parts[0]).not.toHaveProperty('endedAt')
+    expect(truncated.parts[0]).not.toHaveProperty('lastFrameAt')
+    expect(truncated.content).toBe('工具前正文')
+    expect(truncated.parts.filter((part) => part.kind === 'tool')).toHaveLength(1)
+
+    const complete = store.buildHistoryMessages([{
+      entryId: 'entry-complete', type: 'ASSISTANT', text: '工具前正文', reasoningContent: '聚合思考',
+      toolCalls: [toolCall],
+      toolCallStates: { 'call-1': { status: 'EXECUTED', outcome: 'ok', kind: 'BACKEND' } },
+      segments: [
+        { kind: 'reasoning', text: '聚合思考', seq: 3 },
+        { kind: 'text', text: '工具前正文', seq: 4 },
+        { kind: 'tool', toolCallId: 'call-1', seq: 5 }
+      ]
+    }])[0]!
+    expect(complete.parts.filter((part) => part.kind === 'reasoning')).toHaveLength(1)
+    expect(complete.parts.map((part) => part.kind)).toEqual(['reasoning', 'text', 'tool'])
+  })
+
   it('无起点（历史/旧帧）不显示计时；log 有可访问名、非加载非流式时 aria-busy=false', async () => {
     const wrapper = await mountPanel([messageWithReasoning('历史已完成思考', '答案')])
 
