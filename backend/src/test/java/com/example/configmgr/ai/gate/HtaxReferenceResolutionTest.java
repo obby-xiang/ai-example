@@ -95,6 +95,46 @@ class HtaxReferenceResolutionTest {
     }
 
     @Test
+    void compositeDefinitionWithMultipleConfigurationCandidatesStaysUnresolved() {
+        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(() -> List.of(
+                new SlotDefinition("A", "税则配置", List.of()),
+                new SlotDefinition("B", "税则配置", List.of())), this.mapper);
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["0021税则配置"],"conditions":{}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.UNRESOLVED);
+        assertThat(resolution.canonicalArguments()).contains("0021税则配置");
+        assertThat(resolution.unresolved()).singleElement().satisfies(reference -> {
+            assertThat(reference.kind()).isEqualTo(CreateTaskReferenceResolver.Kind.DEFINITION);
+            assertThat(reference.reason()).isEqualTo(Reason.AMBIGUOUS);
+            assertThat(reference.options()).containsExactly("A", "B");
+        });
+        assertThat(resolver.taxUnitCandidates("""
+                {"type":"EXPORT","defCodes":["0021税则配置"],"conditions":{}}
+                """)).extracting(com.example.configmgr.export.filter.TaxUnitOption::taxCalcCommunityCode)
+                .containsExactly("0021");
+    }
+
+    @Test
+    void compositeDefinitionWithAmbiguousTaxUnitPrefillsNothing() throws Exception {
+        CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
+                {"type":"EXPORT","defCodes":["Synthetic Tax Unit 000税制配置"],"conditions":{}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(read(resolution.canonicalArguments()).path("defCodes").get(0).asText()).isEqualTo(DEF_040);
+        assertThat(read(resolution.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(resolution.resolutionAudits()).singleElement().satisfies(audit -> {
+            assertThat(audit.reason()).isEqualTo("TAX_UNIT_AMBIGUOUS");
+            assertThat(audit.originalReference()).isEqualTo("Synthetic Tax Unit 000税制配置");
+            assertThat(audit.resolvedDefCode()).isEqualTo(DEF_040);
+            assertThat(audit.condition()).isNull();
+        });
+    }
+
+    @Test
     void partialMultiCandidateTaxUnitReferenceStaysUnresolvedWithoutChoosingAnyValue() throws Exception {
         String arguments = """
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[

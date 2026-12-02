@@ -118,6 +118,8 @@ class CreateEntryCorrectionHitlTest {
 
     private static final String DEF_050 = "MERP_HTAX_SS_050";
 
+    private static final String DEF_140 = "MERP_HTAX_SS_140";
+
     private static final String UNRESOLVED_ARGUMENTS = "{\"type\":\"EXPORT\",\"defCodes\":[\"cny货币字典\"],\"conditions\":{}}";
 
     private static final String ARGUMENTS = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],"
@@ -209,7 +211,9 @@ class CreateEntryCorrectionHitlTest {
                         openTextField("taxCategoryType", "税种类型",
                                 new SlotDefinition.SlotOption("VAT", "增值税"),
                                 new SlotDefinition.SlotOption("Reverse Charge", "抵销税"),
-                                new SlotDefinition.SlotOption("WHT Income Tax", "代扣所得税")))));
+                                new SlotDefinition.SlotOption("WHT Income Tax", "代扣所得税")))),
+                new SlotDefinition(DEF_140, "税则配置", List.of(
+                        new SlotDefinition.SlotField("taxRuleCode", "税则编码", true, List.of()))));
     }
 
     private static SlotDefinition.SlotField enumField(String code, String label,
@@ -271,6 +275,10 @@ class CreateEntryCorrectionHitlTest {
                         null, false),
                 new ExportFilterDefinition("taxCategoryType", "税种类型", ExportFilterControl.EXACT_TEXT,
                         null, false)));
+        when(this.exportSchemaService.schemaFor(DEF_140)).thenReturn(List.of(
+                new ExportFilterDefinition("taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT,
+                        null, false),
+                new ExportFilterDefinition("taxRuleCode", "税则编码", ExportFilterControl.EXACT_TEXT, null, false)));
         this.preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         this.preflight.setExportFilterDraftStore(this.exportDraftStore);
         this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, toolRegistry,
@@ -564,6 +572,104 @@ class CreateEntryCorrectionHitlTest {
 
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
         org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", RUN_ID);
+    }
+
+    @Test
+    void compositeDefinitionAndExactTaxUnitCreatesWithPublicPrefill() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"0021税则配置\"],"
+                + "\"conditions\":{}}";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments()).contains("\"defCodes\":[\"MERP_HTAX_SS_140\"]")
+                .contains("\"fieldCode\":\"taxCalcCommunityCode\"")
+                .contains("\"operator\":\"IN\"").contains("\"value\":[\"0021\"]");
+        assertThat(pending.getConditionPrefillAudit().get("inferences")).asString()
+                .contains("0021税则配置", DEF_140, "EXACT_TAX_UNIT");
+        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
+                .doesNotContainKey("createEntryCorrectionUsed");
+
+        stubCreatedTask();
+        ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", RUN_ID);
+        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
+                .chatCompletionStream(any(ChatCompletionRequest.class), any());
+    }
+
+    @Test
+    void compositeDefinitionKeepsExistingLegalConditions() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"0021税则配置\"],"
+                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"taxRuleCode\",\"operator\":\"EQ\","
+                + "\"value\":\"RULE001\"}]}}";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments()).contains("\"fieldCode\":\"taxRuleCode\"")
+                .contains("\"value\":\"RULE001\"").doesNotContain("taxCalcCommunityCode");
+        assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString()
+                .contains("taxRuleCode", "RULE001");
+        assertThat((java.util.List<Map<String, Object>>) pending.getConditionPrefillAudit().get("inferences"))
+                .allSatisfy(inference -> assertThat(inference).containsEntry("applied", false));
+    }
+
+    @Test
+    void compositeDefinitionDoesNotOverwriteExistingPublicValue() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"0021税则配置\"],"
+                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"EQ\","
+                + "\"value\":\"0001\"}]}}";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments()).contains("\"fieldCode\":\"taxCalcCommunityCode\"")
+                .contains("\"value\":[\"0001\"]").doesNotContain("0021");
+        assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString()
+                .contains("taxCalcCommunityCode", "0001");
+        assertThat((java.util.List<Map<String, Object>>) pending.getConditionPrefillAudit().get("inferences"))
+                .allSatisfy(inference -> assertThat(inference).containsEntry("applied", false));
+    }
+
+    @Test
+    void differentCompositeTaxUnitsDoNotOverwriteEachOther() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\","
+                + "\"defCodes\":[\"0001税制配置\",\"0002税种配置\"],\"conditions\":{}}";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments()).contains("\"conditions\":{}")
+                .doesNotContain("taxCalcCommunityCode");
+        assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString()
+                .isEqualTo("{}");
+        assertThat((java.util.List<Map<String, Object>>) pending.getConditionPrefillAudit().get("inferences"))
+                .allSatisfy(inference -> assertThat(inference).containsEntry("applied", false));
     }
 
     @Test

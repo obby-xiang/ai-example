@@ -1908,6 +1908,8 @@ public class ResilientChatService {
             input.put("originalArguments", original.getArguments());
             input.put("originalUserMessage", originalUserMessage);
             input.set("definitions", this.objectMapper.valueToTree(this.definitionCatalog.list()));
+            input.set("taxUnitCandidates", this.objectMapper.valueToTree(
+                    this.createTaskReferenceResolver.taxUnitCandidates(original.getArguments())));
             input.set("unresolved", this.objectMapper.valueToTree(resolution.unresolved()));
             input.put("createTaskDescription", tools.getFirst().getToolDefinition().description());
             input.set("createTaskSchema", this.objectMapper.readTree(tools.getFirst().getToolDefinition().inputSchema()));
@@ -1916,6 +1918,8 @@ public class ResilientChatService {
                     + "仅通过现有 create_task 重新生成完整参数，而不是只修 defCodes；保留所有目标与条件，不得发明取值；"
                     + "EXPORT 必须显式传 conditions；defCodes 只放配置编码或名称，原始用户同时提到配置与数据限定时，"
                     + "必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes；字段未知时传 fieldCode=null，不得省略条件；"
+                    + "defCodes 条目同时含配置名称和限定片段时，只能按目录中的唯一配置名和精确计税单元候选拆解，"
+                    + "多个配置或取值候选时保持未决，不得任选；条件无法唯一解析时仅不预填，不得阻塞已知配置创建；"
                     + "原始未决条件必须保留，禁止 conditions.fields=[]，不得用 conditions={} 或空 fields 清空原条件；"
                     + "只有原始用户明确不筛选时 conditions={} 才合法，但本补全仍不得把原条件清空；"
                     + "否则必须返回完整筛选条件。不得调用其他工具或直接创建任务。若仍无法确定，如实说明，不要重复已展示正文。\n"

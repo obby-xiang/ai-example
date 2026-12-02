@@ -986,11 +986,26 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private static Map<String, Object> conditionPrefillAudit(String runId, PendingToolCall pending,
                                                              CreateTaskReferenceResolver.Resolution resolution) {
-        if (resolution.discardedConditions().isEmpty()) {
+        if (resolution.discardedConditions().isEmpty() && resolution.resolutionAudits().isEmpty()) {
             return null;
         }
         Map<String, Object> audit = new LinkedHashMap<>();
         audit.put("originalConditions", resolution.originalConditions());
+        List<Map<String, Object>> inferences = new ArrayList<>();
+        for (CreateTaskReferenceResolver.ResolutionAudit item : resolution.resolutionAudits()) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("fieldIndex", item.fieldIndex());
+            entry.put("kind", item.kind());
+            entry.put("reason", item.reason());
+            entry.put("originalReference", item.originalReference());
+            entry.put("resolvedDefCode", item.resolvedDefCode());
+            entry.put("condition", item.condition());
+            entry.put("applied", item.applied());
+            inferences.add(entry);
+            log.info("create_task directory reference resolved runId={} toolCallId={} fieldIndex={} kind={} reason={} defCode={}",
+                    runId, pending.getToolCallId(), item.fieldIndex(), item.kind(), item.reason(), item.resolvedDefCode());
+        }
+        audit.put("inferences", inferences);
         List<Map<String, Object>> discarded = new ArrayList<>();
         for (CreateTaskReferenceResolver.DiscardedCondition item : resolution.discardedConditions()) {
             Map<String, Object> entry = new LinkedHashMap<>();

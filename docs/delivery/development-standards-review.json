@@ -11436,6 +11436,44 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "transcript优先完整归档后核对本地片段，正文/reasoning/toolCall配对及完整性不放宽；压缩只按run与token边界处理消息，不新增Unicode切片或SSE帧变化。"},
         "verification-review": {"status": "checked", "reason": "独立多轮审查最终APPROVED；report.md、report-review-fixes.md、final-fixes.md、frontend-report.md、data-report.md仅作各自单点和编译证据边界，不冒充本审查重跑。主控最新后端test-compile BUILD SUCCESS，前端build成功且3293 modules transformed；真实DeepSeek/浏览器尚未本批复测，N根因未证实未改，不写全场景PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:b69baa1b2c8a00da8b00f7e3a9123ffd59977ce5c57c58fd643cde719b800ee4",
+      "status": "reviewed",
+      "reason": "DeepSeek C1目录驱动复合引用修复共3个纳管生产文件，2个测试文件按规范排除。独立审查先识别conditions覆盖Important，返修后确认非空原始条件不注入、多推断冲突不覆盖且原始审计保留，C1最终APPROVED；未扩大为真实模型或全场景通过。",
+      "reviewedAt": "2026-12-03T07:27:34+08:00",
+      "reviewer": "Kimi Code独立复审代理（C1 APPROVED）",
+      "specChanges": [
+        {
+          "change": "完整code/name未命中时，才按配置目录唯一名称后缀与计税单元目录前缀解析复合defCode，例如0021税则配置解析为140及公共0021。",
+          "reason": "模型可能把配置名和限定片段放在同一结构化条目，原纯完整匹配无法解析，但不能场景硬编码或模糊错选。",
+          "impact": "唯一配置加精确单元生成taxCalcCommunityCode IN公共预填；前缀无候选仍按未知配置澄清，不扫描用户正文或按供应商特判。"
+        },
+        {
+          "change": "复合解析的多配置、多计税单元及多owner冲突不猜值，correction只接收相关且有界的计税单元候选。",
+          "reason": "歧义引用不能由实现任选，候选提示也不能无界膨胀。",
+          "impact": "多配置保持UNRESOLVED并最多给20个编码，多单元歧义仅不预填，correction候选按目录有界提供且仍要求唯一拆解。"
+        },
+        {
+          "change": "非空原始conditions完全不注入推断，公共原值和多推断冲突均不覆盖，原始conditions与applied状态进入内部审计。",
+          "reason": "可选推断不能替换用户已有合法条件，也不能让后一个推断覆盖前一个。",
+          "impact": "已有字段和公共值原样保留并走原规范化；仅空条件、单owner且同一推断时才应用，其他情况无预填但不阻断创建，start_export严格校验不变。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java", "status": "checked", "reason": "目录复合解析在完整匹配后执行，配置唯一、前缀候选和精确单元约束明确；统一推断避免覆盖，原始conditions与候选审计保留。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "conditionPrefillAudit并列持久化inferences/discarded，含原引用、条件及applied事实，日志只输出安全标量且原确认/创建门不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "correction仅additive提供相关有界taxUnitCandidates，并继续要求唯一配置和精确单元拆解，不引入关键词语义或新增工具。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有DefinitionCatalog、TaxUnitCatalog、ExportFilterConditionValidator、pending审计与create-entry correction，无新增依赖、目录副本或业务映射。"},
+        "java-api-style": {"status": "checked", "reason": "复合解析、推断收集和候选投影使用方法及record集合边界明确，空集合不返回null，新增方法规模有界且格式化未改变条件语义。"},
+        "logging-exception-safety": {"status": "checked", "reason": "未知配置、歧义和候选读取失败不伪装成功；原始值保留在内部审计，日志仅含字段位置、原因和defCode等安全摘要。"},
+        "toc-interaction": {"status": "checked", "reason": "C1可生成准确公共预填，多候选仍需澄清，已有条件和冲突不覆盖；用户可在卡中核对补填，未增加无行动价值提示。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "继续使用现有pending持久化和一次correction，候选有界；不改变创建确认、条件冻结、start_export校验或Redis访问边界。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "本批只解析结构化defCode/conditions和目录字符串，不修改SSE正文、reasoning、Unicode字素、token分帧或transcript处理。"},
+        "verification-review": {"status": "checked", "reason": "独立C1审查最终APPROVED；c1-fix.md所列单点RED/GREEN仅作其证据边界，不冒充复审重跑，主控mvn test-compile为BUILD SUCCESS。真实DeepSeek本轮C1修复前FAIL、修复后尚未重测，因此不写真实场景PASS。"}
+      }
     }
   ]
 }

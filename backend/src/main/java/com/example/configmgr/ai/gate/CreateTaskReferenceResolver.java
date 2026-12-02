@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Component
@@ -86,22 +87,23 @@ public class CreateTaskReferenceResolver {
                 throw new IllegalStateException("definition catalog returned null");
             }
             List<UnresolvedReference> unresolved = new ArrayList<>();
-            List<SlotDefinition> definitions = resolveDefinitions(root, catalogEntries, unresolved);
+            String originalConditions = root.path("conditions").isMissingNode() ? null : root.get("conditions").toString();
+            DefinitionResolution definitions = resolveDefinitions(root, catalogEntries, unresolved);
             if (!unresolved.isEmpty()) {
                 return new Resolution(Status.UNRESOLVED, argumentsJson, unresolved, UNRESOLVED_CODE);
             }
-            ConditionPrefill prefill = resolveOptionalConditions(root, definitions);
+            ConditionPrefill prefill = resolveOptionalConditions(root, definitions.definitions(), definitions.audits(),
+                    originalConditions);
             return new Resolution(Status.RESOLVED, this.mapper.writeValueAsString(root), List.of(), null,
-                    prefill.originalConditions(), prefill.discarded());
+                    prefill.originalConditions(), prefill.discarded(), prefill.audits());
         } catch (Exception ex) {
             log.warn("could not resolve structured create_task references; creation remains blocked", ex);
             return new Resolution(Status.FAILED, argumentsJson, List.of(), FAILED_CODE);
         }
     }
 
-    private ConditionPrefill resolveOptionalConditions(ObjectNode root, List<SlotDefinition> definitions) {
-        JsonNode conditions = root.get("conditions");
-        String original = conditions == null ? null : conditions.toString();
+    private ConditionPrefill resolveOptionalConditions(ObjectNode root, List<SlotDefinition> definitions,
+                                                       List<ResolutionAudit> audits, String original) {
         List<UnresolvedReference> invalid = new ArrayList<>();
         List<DiscardedCondition> discarded = new ArrayList<>();
         try {
@@ -109,7 +111,7 @@ public class CreateTaskReferenceResolver {
         } catch (IllegalArgumentException ex) {
             clearConditions(root);
             return new ConditionPrefill(original,
-                    List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE", original)));
+                    List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE", original)), audits);
         }
         if (!invalid.isEmpty()) {
             discarded.addAll(discardInvalidFields(root, invalid));
@@ -123,7 +125,7 @@ public class CreateTaskReferenceResolver {
                 discarded.add(new DiscardedCondition(-1, "EXPORT_FILTER", "INVALID_PREFILL", candidate));
             }
         }
-        return new ConditionPrefill(discarded.isEmpty() ? null : original, discarded);
+        return new ConditionPrefill(discarded.isEmpty() && audits.isEmpty() ? null : original, discarded, audits);
     }
 
     private List<DiscardedCondition> discardInvalidFields(ObjectNode root, List<UnresolvedReference> invalid) {
@@ -163,7 +165,8 @@ public class CreateTaskReferenceResolver {
         return codes;
     }
 
-    private record ConditionPrefill(String originalConditions, List<DiscardedCondition> discarded) {
+    private record ConditionPrefill(String originalConditions, List<DiscardedCondition> discarded,
+                                    List<ResolutionAudit> audits) {
     }
 
     /**
@@ -192,7 +195,7 @@ public class CreateTaskReferenceResolver {
         }
     }
 
-    private List<SlotDefinition> resolveDefinitions(ObjectNode root, List<SlotDefinition> catalogEntries,
+    private DefinitionResolution resolveDefinitions(ObjectNode root, List<SlotDefinition> catalogEntries,
                                                     List<UnresolvedReference> unresolved) {
         JsonNode references = root.get("defCodes");
         if (references == null || references.isNull()) {
@@ -202,6 +205,8 @@ public class CreateTaskReferenceResolver {
             throw new IllegalArgumentException("defCodes must be an array");
         }
         List<SlotDefinition> resolved = new ArrayList<>();
+        List<ResolutionAudit> audits = new ArrayList<>();
+        JsonNode originalConditions = root.get("conditions");
         for (int index = 0; index < array.size(); index++) {
             JsonNode referenceNode = array.get(index);
             if (referenceNode.isNull()) {
@@ -214,16 +219,107 @@ public class CreateTaskReferenceResolver {
             String reference = referenceNode.asText();
             List<SlotDefinition> matches = StringUtils.isBlank(reference) ? List.of()
                     : catalogEntries.stream().filter(entry -> isDefinitionMatch(reference, entry)).toList();
+            CompositeDefinition composite = matches.isEmpty() ? compositeDefinition(index, reference, catalogEntries) : null;
+            if (composite != null) {
+                matches = composite.matches();
+                if (composite.audit() != null) {
+                    audits.add(composite.audit());
+                }
+            }
             if (matches.size() == 1) {
                 SlotDefinition match = matches.getFirst();
                 array.set(index, this.mapper.getNodeFactory().textNode(match.code()));
                 resolved.add(match);
             } else {
-                unresolved.add(unresolved(Kind.DEFINITION, index, -1, reference, List.of(),
+                List<String> candidates = matches.stream().map(SlotDefinition::code).distinct().limit(20).toList();
+                unresolved.add(unresolved(Kind.DEFINITION, index, -1, reference, candidates,
                         matchReason(reference, matches.size())));
             }
         }
-        return resolved;
+        applyInferredConditions(root, originalConditions, audits);
+        return new DefinitionResolution(resolved, audits);
+    }
+
+    private CompositeDefinition compositeDefinition(int index, String reference, List<SlotDefinition> catalogEntries) {
+        String candidate = StringUtils.trim(reference);
+        List<SlotDefinition> matches = catalogEntries.stream()
+                .filter(entry -> entry != null && StringUtils.isNotBlank(entry.name())
+                        && candidate.length() > entry.name().trim().length()
+                        && candidate.endsWith(entry.name().trim()))
+                .toList();
+        if (matches.isEmpty()) {
+            return null;
+        }
+        if (matches.size() > 1) {
+            return new CompositeDefinition(matches, null);
+        }
+        SlotDefinition definition = matches.getFirst();
+        String prefix = compositePrefix(candidate, List.of(definition));
+        TaxUnitMatch taxUnit = taxUnitMatch(prefix);
+        if (taxUnit.exact().isEmpty() && taxUnit.candidates().isEmpty()) {
+            return null;
+        }
+        String reason = taxUnit.exact().size() == 1 ? "EXACT_TAX_UNIT"
+                : taxUnit.reason() == Reason.AMBIGUOUS ? "TAX_UNIT_AMBIGUOUS" : "TAX_UNIT_NOT_FOUND";
+        String condition = taxUnit.exact().size() == 1 ? inferredTaxUnitCondition(taxUnit.exact().getFirst()) : null;
+        return new CompositeDefinition(matches,
+                new ResolutionAudit(index, "DIRECTORY_COMPOSITE", reason, reference, definition.code(), condition));
+    }
+
+    private void applyInferredConditions(ObjectNode root, JsonNode originalConditions, List<ResolutionAudit> audits) {
+        if (!isEmptyConditions(originalConditions)) {
+            return;
+        }
+        List<ResolutionAudit> candidates = audits.stream().filter(audit -> audit.condition() != null).toList();
+        Set<String> owners = candidates.stream().map(ResolutionAudit::resolvedDefCode).collect(Collectors.toSet());
+        Set<String> conditions = candidates.stream().map(ResolutionAudit::condition).collect(Collectors.toSet());
+        if (candidates.isEmpty() || owners.size() != 1 || conditions.size() != 1) {
+            return;
+        }
+        ResolutionAudit selected = candidates.getFirst();
+        try {
+            root.set("conditions", this.mapper.readTree(selected.condition()));
+            audits.replaceAll(audit -> audit == selected ? selected.withApplied(true) : audit);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Could not apply directory-driven condition prefill", ex);
+        }
+    }
+
+    private static boolean isEmptyConditions(JsonNode conditions) {
+        return conditions == null || conditions.isNull() || conditions.isObject() && conditions.isEmpty();
+    }
+
+    private String inferredTaxUnitCondition(TaxUnitOption unit) {
+        ObjectNode conditions = this.mapper.createObjectNode();
+        ArrayNode fields = conditions.putArray("fields");
+        ObjectNode field = fields.addObject();
+        field.put("fieldCode", TaxUnitCatalog.COMMON_FIELD_CODE);
+        field.put("operator", "IN");
+        field.putArray("value").add(unit.taxCalcCommunityCode());
+        return conditions.toString();
+    }
+
+    private String compositePrefix(String reference, List<SlotDefinition> catalogEntries) {
+        String candidate = StringUtils.trim(reference);
+        String prefix = null;
+        int longestName = -1;
+        for (SlotDefinition entry : catalogEntries) {
+            if (entry == null || StringUtils.isBlank(entry.name())) {
+                continue;
+            }
+            String name = entry.name().trim();
+            if (candidate.length() > name.length() && candidate.endsWith(name) && name.length() > longestName) {
+                prefix = candidate.substring(0, candidate.length() - name.length()).trim();
+                longestName = name.length();
+            }
+        }
+        return prefix;
+    }
+
+    private record CompositeDefinition(List<SlotDefinition> matches, ResolutionAudit audit) {
+    }
+
+    private record DefinitionResolution(List<SlotDefinition> definitions, List<ResolutionAudit> audits) {
     }
 
     private static boolean isDefinitionMatch(String reference, SlotDefinition definition) {
@@ -381,6 +477,36 @@ public class CreateTaskReferenceResolver {
                         || unit.taxCalcCommunityNameAlias().contains(reference)).toList();
         Reason reason = candidates.size() > 1 ? Reason.AMBIGUOUS : Reason.NOT_FOUND;
         return new TaxUnitMatch(List.of(), candidates, reason);
+    }
+
+    public List<TaxUnitOption> taxUnitCandidates(String argumentsJson) {
+        try {
+            JsonNode references = this.mapper.readTree(argumentsJson).path("defCodes");
+            if (!(references instanceof ArrayNode array)) {
+                return List.of();
+            }
+            List<SlotDefinition> definitions = this.catalog.list();
+            Set<TaxUnitOption> candidates = new LinkedHashSet<>();
+            for (JsonNode reference : array) {
+                if (!reference.isTextual()) {
+                    continue;
+                }
+                String prefix = compositePrefix(reference.asText(), definitions);
+                if (prefix == null) {
+                    continue;
+                }
+                TaxUnitMatch match = taxUnitMatch(prefix);
+                if (!match.exact().isEmpty()) {
+                    candidates.addAll(match.exact());
+                } else {
+                    candidates.addAll(match.candidates().stream().limit(20).toList());
+                }
+            }
+            return List.copyOf(candidates);
+        } catch (Exception ex) {
+            log.warn("could not resolve tax unit candidates for create correction", ex);
+            return List.of();
+        }
     }
 
     private static boolean isExactTaxUnit(String reference, TaxUnitOption unit) {
@@ -588,15 +714,35 @@ public class CreateTaskReferenceResolver {
 
     public record Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,
                              String failureCode, String originalConditions,
-                             List<DiscardedCondition> discardedConditions) {
+                             List<DiscardedCondition> discardedConditions, List<ResolutionAudit> resolutionAudits) {
+        public Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,
+                          String failureCode, String originalConditions,
+                          List<DiscardedCondition> discardedConditions) {
+            this(status, canonicalArguments, unresolved, failureCode, originalConditions, discardedConditions, List.of());
+        }
+
         public Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,
                           String failureCode) {
-            this(status, canonicalArguments, unresolved, failureCode, null, List.of());
+            this(status, canonicalArguments, unresolved, failureCode, null, List.of(), List.of());
         }
 
         public Resolution {
             unresolved = unresolved == null ? List.of() : List.copyOf(unresolved);
             discardedConditions = discardedConditions == null ? List.of() : List.copyOf(discardedConditions);
+            resolutionAudits = resolutionAudits == null ? List.of() : List.copyOf(resolutionAudits);
+        }
+    }
+
+    public record ResolutionAudit(int fieldIndex, String kind, String reason, String originalReference,
+                                  String resolvedDefCode, String condition, boolean applied) {
+        public ResolutionAudit(int fieldIndex, String kind, String reason, String originalReference,
+                               String resolvedDefCode, String condition) {
+            this(fieldIndex, kind, reason, originalReference, resolvedDefCode, condition, false);
+        }
+
+        private ResolutionAudit withApplied(boolean applied) {
+            return new ResolutionAudit(this.fieldIndex, this.kind, this.reason, this.originalReference,
+                    this.resolvedDefCode, this.condition, applied);
         }
     }
 
