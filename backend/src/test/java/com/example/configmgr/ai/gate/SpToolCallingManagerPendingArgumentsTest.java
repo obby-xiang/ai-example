@@ -111,11 +111,11 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void explicitExportCompletesMissingTypeBeforeReferenceResolution() {
+    void missingTypeIsNotCompletedFromUserText() {
         PendingToolCall pending = bind("{\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":null,\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
                 "导出cny货币字典");
 
-        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
+        assertThat(TaskTypeForm.typeMissingOrInvalid(pending.getArguments())).isTrue();
         assertThat(read(pending.getArguments()).path("defCodes").get(0).asText()).isEqualTo("CURRENCY");
         assertThat(read(pending.getArguments()).path("conditions").path("fields").get(0).path("fieldCode").asText())
                 .isEqualTo("code");
@@ -124,10 +124,11 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void explicitImportCompletesInvalidType() {
+    void invalidTypeIsNotCompletedFromUserText() {
         PendingToolCall pending = bind("{\"type\":\"UNKNOWN\",\"defCodes\":[]}", "导入货币字典");
 
-        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("IMPORT");
+        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("UNKNOWN");
+        assertThat(TaskTypeForm.typeMissingOrInvalid(pending.getArguments())).isTrue();
     }
 
     @Test
@@ -147,31 +148,6 @@ class SpToolCallingManagerPendingArgumentsTest {
         PendingToolCall pending = bind("{\"defCodes\":[]}", "导出货币字典", context);
 
         assertThat(TaskTypeForm.typeMissingOrInvalid(pending.getArguments())).isTrue();
-    }
-
-    @Test
-    void explicitExportWithoutTypeReachesConfirmationWithoutTaskTypeForm() {
-        com.example.configmgr.ai.form.TaskTypeForm form = mock(com.example.configmgr.ai.form.TaskTypeForm.class);
-        ReflectionTestUtils.setField(this.manager, "taskTypeForm", form);
-        installResolver(() -> List.of(currencySlot()));
-        when(this.preflightProbe.inspect(eq("create_task"), anyString(), any(AiContext.class)))
-                .thenReturn(new ToolPreflightService.PreflightReport(true, Map.of("type", "EXPORT"), List.of(),
-                        "valid", "", null, "valid-report"));
-        when(this.gate.awaitDecision(anyString(), any(PendingToolCall.class))).thenAnswer(invocation -> {
-            PendingToolCall pending = invocation.getArgument(1);
-            pending.setStatus(PendingToolCall.REJECTED);
-            return pending;
-        });
-
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> executeCallsForUser("导出cny货币字典",
-                new AssistantMessage.ToolCall("call-create", "function", "create_task",
-                        "{\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}")))
-                .isInstanceOf(com.example.configmgr.ai.run.StreamViolationException.class);
-
-        ArgumentCaptor<PendingToolCall> confirmation = ArgumentCaptor.forClass(PendingToolCall.class);
-        verify(this.gate).awaitDecision(eq("run-pending-arguments"), confirmation.capture());
-        assertThat(read(confirmation.getValue().getArguments()).path("type").asText()).isEqualTo("EXPORT");
-        verify(form, never()).parkIfCreateTaskMissingType(anyString(), any(AiContext.class), anyString(), anyList(), any(), any());
     }
 
     @Test
@@ -217,18 +193,6 @@ class SpToolCallingManagerPendingArgumentsTest {
         assertThat(canonical.path("conditions").path("fields").get(0).path("value").asText()).isEqualTo("CNY");
         verify(this.preflightProbe).inspect(eq("create_task"), anyString(), any(AiContext.class));
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-    }
-
-    @Test
-    void lastRealUserTextIgnoresSyntheticMessages() {
-        Prompt prompt = new Prompt(List.of(new UserMessage("first-real"),
-                com.example.configmgr.ai.history.SyntheticMessages.internalUser("synthetic-last",
-                        com.example.configmgr.ai.history.SyntheticMessages.Kind.CORRECTION, "synthetic"),
-                new UserMessage("last-real")));
-
-        String actual = ReflectionTestUtils.invokeMethod(this.manager, "lastRealUserText", prompt);
-
-        assertThat(actual).isEqualTo("last-real");
     }
 
     @Test

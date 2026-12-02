@@ -5,49 +5,56 @@ import {
 } from '@/utils/export-filter-form'
 import type { ExportFilterSchema } from '@/types/export-filter'
 
-const labels = { commonTitle: '公共筛选', commonLabel: '名称' }
+const labels = { commonTitle: '公共筛选' }
+const commonField = { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT' as const, required: false }
 
 describe('export filter FormRenderer adapter', () => {
-  it('expands common name only into selected configurations that declare it', () => {
+  it('expands one common tax unit filter into all selected configurations as unique codes', () => {
     const schema: ExportFilterSchema[] = [
       {
-        defCode: 'CURRENCY',
-        defName: '货币字典',
+        defCode: 'MERP_HTAX_SS_040',
+        defName: '税制配置',
         fields: [
-          { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
-          { key: 'name', label: '名称', control: 'FUZZY_TEXT', required: false }
+          { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
+          commonField
         ]
       },
       {
-        defCode: 'DOC_TYPE',
-        defName: '单据类型',
-        fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }]
+        defCode: 'MERP_HTAX_SS_050',
+        defName: '税种配置',
+        fields: [{ key: 'taxCategoryType', label: '税种类型', control: 'EXACT_TEXT', required: false }, commonField]
       },
-      {
-        defCode: 'UNSELECTED',
-        fields: [{ key: 'name', label: '名称', control: 'FUZZY_TEXT', required: false }]
-      }
+      { defCode: 'UNSELECTED', fields: [commonField] }
     ]
     const plan = createExportFilterFormPlan(schema, [
-      { defCode: 'CURRENCY', conditions: {} },
-      { defCode: 'DOC_TYPE', conditions: {} }
+      { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } },
+      { defCode: 'MERP_HTAX_SS_050', conditions: {} }
     ], labels)
 
-    const items = exportFilterItems(plan, { common_name: '人民币', def0_code: 'CNY' })
+    const items = exportFilterItems(plan, {
+      common_tax_unit: ['TU0001', 'TU0002', 'TU0001'],
+      def0_taxRegimeCode: 'R2'
+    })
 
-    expect(items).toEqual([
-      { defCode: 'CURRENCY', conditions: { code: 'CNY', name: '人民币' } },
-      { defCode: 'DOC_TYPE', conditions: {} }
+    expect(plan.form.fields.map((field) => field.key)).toEqual([
+      'common_tax_unit', 'def0_taxRegimeCode', 'def1_taxCategoryType'
     ])
-    expect(plan.form.fields.map((field) => field.key)).not.toContain('def0_name')
+    expect(plan.form.fields[0]?.optionsFrom).toEqual({ dependsOn: '', sourceId: 'tax-units' })
+    expect(plan.form.fields.map((field) => field.key)).not.toContain('common_name')
+    expect(items).toEqual([
+      {
+        defCode: 'MERP_HTAX_SS_040',
+        conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'], taxRegimeCode: 'R2' }
+      },
+      { defCode: 'MERP_HTAX_SS_050', conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] } }
+    ])
   })
 
   it('treats blank text and empty multi-select as unused while preserving unknown values for server rejection', () => {
     const schema: ExportFilterSchema[] = [{
-      defCode: 'CURRENCY',
+      defCode: 'MERP_HTAX_SS_040',
       fields: [
-        { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
-        { key: 'name', label: '名称', control: 'FUZZY_TEXT', required: false },
+        { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
         {
           key: 'taxTypes', label: '税种', control: 'MULTI_SELECT', required: false,
           options: [{ value: 'VAT', label: '增值税' }]
@@ -55,16 +62,15 @@ describe('export filter FormRenderer adapter', () => {
       ]
     }]
     const plan = createExportFilterFormPlan(schema, [{
-      defCode: 'CURRENCY',
-      conditions: { code: 'CNY', name: '旧名称', taxTypes: ['VAT'], tenantId: '7' }
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'R1', taxTypes: ['VAT'], tenantId: '7' }
     }], labels)
 
     const items = exportFilterItems(plan, {
-      common_name: '  ',
-      def0_code: '',
+      def0_taxRegimeCode: '',
       def0_taxTypes: []
     })
 
-    expect(items).toEqual([{ defCode: 'CURRENCY', conditions: { tenantId: '7' } }])
+    expect(items).toEqual([{ defCode: 'MERP_HTAX_SS_040', conditions: { tenantId: '7' } }])
   })
 })

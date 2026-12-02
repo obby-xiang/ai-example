@@ -6894,7 +6894,7 @@ describe('Task 5 fixed export filter confirmation', () => {
 
     expect(wrapper.find('[data-testid="gf-fields"]').exists()).toBe(true)
     await wrapper.get('#gf-field-def0_code').setValue('EUR')
-    await wrapper.get('#gf-field-common_name').setValue('Euro')
+    await wrapper.get('#gf-field-def0_name').setValue('Euro')
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
 
@@ -6927,7 +6927,7 @@ describe('Task 5 fixed export filter confirmation', () => {
     store.activeRunId = 'run-1'
     store.suspended = true
     await wrapper.get('#gf-field-def0_code').setValue('EUR')
-    await wrapper.get('#gf-field-common_name').setValue('Euro')
+    await wrapper.get('#gf-field-def0_name').setValue('Euro')
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
 

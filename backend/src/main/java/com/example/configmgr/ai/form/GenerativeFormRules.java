@@ -190,7 +190,7 @@ public final class GenerativeFormRules {
      * {@code OPTIONS_SOURCE_UNKNOWN}）。两个内置源：
      * <ul>
      * <li>{@code definition_fields}：父值 = 配置定义编码 → 该定义的字段；</li>
-     * <li>{@code definitions}：父值 = 层级（{@code GLOBAL/REGION/PROJECT}）→ 该层级的配置定义
+     * <li>{@code definitions}：父值 = 层级（{@code GLOBAL/COUNTRY/TAX_UNIT}）→ 该层级的配置定义
      * （供"选一个配置项"用，父值为空/未知时返回空列表，<b>不是</b>列出全部通配）。</li>
      * </ul>
      */

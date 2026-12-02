@@ -12,6 +12,8 @@ import com.example.configmgr.export.filter.ExportFilterSchemaResponse;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportLaunchService;
+import com.example.configmgr.export.filter.TaxUnitCatalog;
+import com.example.configmgr.export.filter.TaxUnitOption;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.TaskItem;
@@ -36,6 +38,32 @@ import static org.mockito.Mockito.when;
 class JobControllerTest {
 
     @Test
+    void returnsCompleteTaxUnitCatalogFromDedicatedEndpointWithoutMaskingFailures() {
+        ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
+        JobController controller = new JobController(mock(JobService.class), mock(ConfigStagingRowRepository.class),
+                mock(ExportLaunchService.class), mock(ExportFilterSchemaService.class), optionService,
+                mock(TaskItemRepository.class));
+        List<TaxUnitOption> units = new TaxUnitCatalog().enabledUnits();
+        when(optionService.taxUnits()).thenReturn(units);
+
+        ApiResponse<List<TaxUnitOption>> response = controller.taxUnits();
+
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getData()).hasSize(500);
+        assertThat(response.getData().getFirst().taxCalcCommunityCode()).isEqualTo("TU0001");
+        assertThat(response.getData().getLast().taxCalcCommunityCode()).isEqualTo("TU0500");
+        assertThat(controller.getClass().getDeclaredMethods()).anySatisfy(method -> {
+            if (method.getName().equals("taxUnits")) {
+                assertThat(method.getAnnotation(org.springframework.web.bind.annotation.GetMapping.class).value())
+                        .containsExactly("/export-filter-options/tax-units");
+            }
+        });
+        IllegalStateException failure = new IllegalStateException("catalog unreadable");
+        when(optionService.taxUnits()).thenThrow(failure);
+        assertThatThrownBy(controller::taxUnits).isSameAs(failure);
+    }
+
+    @Test
     void exportSchemaOmitsEmptyGroupsButRetainsTheirItems() {
         JobService jobService = mock(JobService.class);
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
@@ -57,22 +85,22 @@ class JobControllerTest {
 
     @Test
     void exportSchemaCarriesBusinessDefinitionName() throws Exception {
-        DefinitionCatalog catalog = () -> List.of(new SlotDefinition("CURRENCY", "货币字典", List.of(
-                new SlotDefinition.SlotField("code", "货币代码", true, List.of()))));
+        DefinitionCatalog catalog = () -> List.of(new SlotDefinition("MERP_HTAX_SS_040", "税制配置", List.of(
+                new SlotDefinition.SlotField("taxRegimeCode", "税制编码", true, List.of()))));
         ExportFilterSchemaService schemaService = new ExportFilterSchemaService(catalog);
         TaskItemRepository taskItems = mock(TaskItemRepository.class);
         JobController controller = new JobController(mock(JobService.class), mock(ConfigStagingRowRepository.class),
                 mock(ExportLaunchService.class), schemaService, mock(ExportFilterOptionService.class), taskItems);
         TaskItem selected = new TaskItem();
         selected.setTaskId(7L);
-        selected.setDefCode("CURRENCY");
+        selected.setDefCode("MERP_HTAX_SS_040");
         when(taskItems.findByTaskIdOrderBySortOrder(7L)).thenReturn(List.of(selected));
 
         ApiResponse<ExportFilterSchemaResponse> response = controller.exportFilterSchema(7L);
 
         String json = new ObjectMapper().writeValueAsString(response.getData());
         assertThat(new ObjectMapper().readTree(json).path("schema").get(0).path("defName").asText())
-                .isEqualTo("货币字典");
+                .isEqualTo("税制配置");
     }
 
     @Test

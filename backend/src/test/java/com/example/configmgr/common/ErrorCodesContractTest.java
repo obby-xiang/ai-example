@@ -133,6 +133,14 @@ class ErrorCodesContractTest {
     }
 
     @Test
+    void createEntryClarificationCodeIsMirroredInFrontendAndMessages() throws IOException {
+        Set<String> expected = Set.of(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED);
+        assertEquals(Set.of(), difference(expected, parseFrontendErrorCodes()), "前端镜像缺少创建澄清码");
+        assertEquals(Set.of(), difference(expected, parseMessageKeys("messages_zh.properties")), "中文文案缺少创建澄清码");
+        assertEquals(Set.of(), difference(expected, parseMessageKeys("messages_en.properties")), "英文文案缺少创建澄清码");
+    }
+
+    @Test
     void codeValuesAreUpperSnakeAndUnique() {
         Set<String> seen = new LinkedHashSet<>();
         for (String code : ErrorCodes.ALL) {

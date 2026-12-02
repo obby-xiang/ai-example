@@ -1,183 +1,189 @@
 <template>
   <div
-    ref="rootRef"
-    :data-testid="`gf-form-${scope}`"
-    class="min-w-0"
+      ref="rootRef"
+      :data-testid="`gf-form-${scope}`"
+      class="min-w-0"
   >
     <div :class="['min-w-0 max-h-[min(320px,45vh)] overflow-y-auto p-1', SCROLLBAR_CLASS]" data-testid="gf-fields">
       <div class="flex flex-col gap-[8px]">
-        <p v-if="fullTitle" class="m-0 break-words text-[12.6px] font-semibold leading-[1.55] text-[#1f2328] [overflow-wrap:anywhere]" data-testid="gf-full-title">{{ fullTitle }}</p>
+        <p v-if="fullTitle"
+           class="m-0 break-words text-[12.6px] font-semibold leading-[1.55] text-[#1f2328] [overflow-wrap:anywhere]"
+           data-testid="gf-full-title">{{ fullTitle }}</p>
         <div v-for="field in visibleFields" :key="field.key">
           <div
-            v-if="isSectionStart(field)"
-            class="mb-[4px] mt-[4px] flex flex-wrap items-baseline gap-x-[6px] first:mt-0"
-            data-testid="gf-section"
-            :data-section-key="field.sectionKey"
+              v-if="isSectionStart(field)"
+              class="mb-[4px] mt-[4px] flex flex-wrap items-baseline gap-x-[6px] first:mt-0"
+              data-testid="gf-section"
+              :data-section-key="field.sectionKey"
           >
             <span class="break-words text-[12.6px] font-semibold text-[#1f2328]">{{ field.sectionTitle }}</span>
-            <span v-if="field.sectionHint" class="break-words text-[11.4px] text-[#8b949e]">{{ field.sectionHint }}</span>
+            <span v-if="field.sectionHint"
+                  class="break-words text-[11.4px] text-[#8b949e]">{{ field.sectionHint }}</span>
           </div>
           <div v-if="!readonly && isAdvancedGroupStart(field)">
             <button
-              type="button"
-              data-testid="gf-advanced-toggle"
-              :aria-expanded="advancedOpen"
-              class="rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[9px] py-[3px] text-[12px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb]"
-              @click="toggleAdvanced"
-            >{{ advancedOpen ? t('ai.gf.advancedCollapse') : t('ai.gf.advancedExpand', { count: advancedCount }) }}</button>
+                type="button"
+                data-testid="gf-advanced-toggle"
+                :aria-expanded="advancedOpen"
+                class="rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[9px] py-[3px] text-[12px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb]"
+                @click="toggleAdvanced"
+            >{{ advancedOpen ? t('ai.gf.advancedCollapse') : t('ai.gf.advancedExpand', { count: advancedCount }) }}
+            </button>
           </div>
           <template v-if="isFieldOpen(field)">
             <label
-              v-if="field.type !== 'multi_select' && field.variant !== 'radio'"
-              :for="controlId(field)"
-              class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
-              :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
+                v-if="(field.type !== 'multi_select' || isTaxUnitField(field)) && field.variant !== 'radio'"
+                :for="controlId(field)"
+                class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
+                :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
             >
               {{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
             </label>
             <span :id="hintId(field)" class="sr-only">{{ hintOf(field) }}</span>
 
-            <span v-if="readonly && isSensitiveField(field) && field.type !== 'multi_select'" class="block text-[13px] leading-[normal] text-[#57606a]">{{ MASKED_VALUE }}</span>
+            <span v-if="readonly && isSensitiveField(field) && field.type !== 'multi_select'"
+                  class="block text-[13px] leading-[normal] text-[#57606a]">{{ MASKED_VALUE }}</span>
             <textarea
-              v-else-if="field.type === 'text' && field.variant === 'longText'"
-              :id="controlId(field)"
-              :data-testid="controlTestId(field)"
-              :data-long-text="field.key"
-              :class="[fieldClass(field), 'resize-none overflow-y-hidden']"
-              :value="textValue(field.key)"
-              :placeholder="field.placeholder"
-              :maxlength="MAX_LONGTEXT_VALUE_CHARS"
-              :disabled="isDisabled(field)"
-              :aria-invalid="fieldIssues(field).length > 0"
-              :aria-required="isRequired(field)"
-              :aria-describedby="describedBy(field)"
-              rows="4"
-              @input="onLongTextInput(field.key, $event)"
+                v-else-if="field.type === 'text' && field.variant === 'longText'"
+                :id="controlId(field)"
+                :data-testid="controlTestId(field)"
+                :data-long-text="field.key"
+                :class="[fieldClass(field), 'resize-none overflow-y-hidden']"
+                :value="textValue(field.key)"
+                :placeholder="field.placeholder"
+                :maxlength="MAX_LONGTEXT_VALUE_CHARS"
+                :disabled="isDisabled(field)"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-required="isRequired(field)"
+                :aria-describedby="describedBy(field)"
+                rows="4"
+                @input="onLongTextInput(field.key, $event)"
             ></textarea>
             <input
-              v-else-if="field.type === 'text'"
-              :id="controlId(field)"
-              :data-testid="controlTestId(field)"
-              :type="inputTypeOf(field)"
-              :class="fieldClass(field)"
-              :value="textValue(field.key)"
-              :placeholder="field.placeholder"
-              :maxlength="MAX_TEXT_VALUE_CHARS"
-              :disabled="isDisabled(field)"
-              :aria-invalid="fieldIssues(field).length > 0"
-              :aria-required="isRequired(field)"
-              :aria-describedby="describedBy(field)"
-              @input="setValue(field.key, ($event.target as HTMLInputElement).value)"
+                v-else-if="field.type === 'text'"
+                :id="controlId(field)"
+                :data-testid="controlTestId(field)"
+                :type="inputTypeOf(field)"
+                :class="fieldClass(field)"
+                :value="textValue(field.key)"
+                :placeholder="field.placeholder"
+                :maxlength="MAX_TEXT_VALUE_CHARS"
+                :disabled="isDisabled(field)"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-required="isRequired(field)"
+                :aria-describedby="describedBy(field)"
+                @input="setValue(field.key, ($event.target as HTMLInputElement).value)"
             />
             <input
-              v-else-if="field.type === 'number'"
-              :id="controlId(field)"
-              :data-testid="controlTestId(field)"
-              type="number"
-              :class="fieldClass(field)"
-              :value="numberValue(field.key)"
-              :placeholder="field.placeholder"
-              :min="numberBound(field.min)"
-              :max="numberBound(field.max)"
-              :step="field.step"
-              :disabled="isDisabled(field)"
-              :aria-invalid="fieldIssues(field).length > 0"
-              :aria-required="isRequired(field)"
-              :aria-describedby="describedBy(field)"
-              @input="onNumberInput(field.key, $event)"
+                v-else-if="field.type === 'number'"
+                :id="controlId(field)"
+                :data-testid="controlTestId(field)"
+                type="number"
+                :class="fieldClass(field)"
+                :value="numberValue(field.key)"
+                :placeholder="field.placeholder"
+                :min="numberBound(field.min)"
+                :max="numberBound(field.max)"
+                :step="field.step"
+                :disabled="isDisabled(field)"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-required="isRequired(field)"
+                :aria-describedby="describedBy(field)"
+                @input="onNumberInput(field.key, $event)"
             />
             <label v-else-if="field.type === 'boolean'" class="relative inline-flex h-[18px] w-[34px] align-middle">
               <input
-                :id="controlId(field)"
-                :data-testid="controlTestId(field)"
-                type="checkbox"
-                class="absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none rounded-[999px] [outline:none] focus-visible:ring-2 focus-visible:ring-[#2563eb] focus-visible:ring-offset-2 disabled:cursor-default"
-                :checked="model[field.key] === true"
-                :disabled="isDisabled(field)"
-                :aria-invalid="fieldIssues(field).length > 0"
-                :aria-describedby="describedBy(field)"
-                @change="setValue(field.key, ($event.target as HTMLInputElement).checked)"
+                  :id="controlId(field)"
+                  :data-testid="controlTestId(field)"
+                  type="checkbox"
+                  class="absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none rounded-[999px] [outline:none] focus-visible:ring-2 focus-visible:ring-[#2563eb] focus-visible:ring-offset-2 disabled:cursor-default"
+                  :checked="model[field.key] === true"
+                  :disabled="isDisabled(field)"
+                  :aria-invalid="fieldIssues(field).length > 0"
+                  :aria-describedby="describedBy(field)"
+                  @change="setValue(field.key, ($event.target as HTMLInputElement).checked)"
               />
               <span
-                class="pointer-events-none absolute inset-0 rounded-[999px] transition-colors duration-[150ms]"
-                :class="model[field.key] === true ? 'bg-[#2563eb]' : 'bg-[#e3e6ea]'"
-                aria-hidden="true"
+                  class="pointer-events-none absolute inset-0 rounded-[999px] transition-colors duration-[150ms]"
+                  :class="model[field.key] === true ? 'bg-[#2563eb]' : 'bg-[#e3e6ea]'"
+                  aria-hidden="true"
               ></span>
               <span
-                class="pointer-events-none absolute left-[2px] top-[2px] h-[14px] w-[14px] rounded-[50%] bg-white transition-transform duration-[150ms] motion-reduce:transition-none"
-                :class="model[field.key] === true ? 'translate-x-[16px]' : ''"
-                aria-hidden="true"
+                  class="pointer-events-none absolute left-[2px] top-[2px] h-[14px] w-[14px] rounded-[50%] bg-white transition-transform duration-[150ms] motion-reduce:transition-none"
+                  :class="model[field.key] === true ? 'translate-x-[16px]' : ''"
+                  aria-hidden="true"
               ></span>
             </label>
             <input
-              v-else-if="field.type === 'date'"
-              :id="controlId(field)"
-              :data-testid="controlTestId(field)"
-              type="date"
-              :class="fieldClass(field)"
-              :value="textValue(field.key)"
-              :min="dateBound(field.min)"
-              :max="dateBound(field.max)"
-              :disabled="isDisabled(field)"
-              :aria-invalid="fieldIssues(field).length > 0"
-              :aria-required="isRequired(field)"
-              :aria-describedby="describedBy(field)"
-              @input="setValue(field.key, ($event.target as HTMLInputElement).value)"
+                v-else-if="field.type === 'date'"
+                :id="controlId(field)"
+                :data-testid="controlTestId(field)"
+                type="date"
+                :class="fieldClass(field)"
+                :value="textValue(field.key)"
+                :min="dateBound(field.min)"
+                :max="dateBound(field.max)"
+                :disabled="isDisabled(field)"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-required="isRequired(field)"
+                :aria-describedby="describedBy(field)"
+                @input="setValue(field.key, ($event.target as HTMLInputElement).value)"
             />
             <fieldset
-              v-else-if="field.type === 'enum' && field.variant === 'radio'"
-              :id="controlId(field)"
-              class="m-0 min-w-0 border-0 p-0"
-              :aria-invalid="fieldIssues(field).length > 0"
-              :aria-describedby="describedBy(field)"
+                v-else-if="field.type === 'enum' && field.variant === 'radio'"
+                :id="controlId(field)"
+                class="m-0 min-w-0 border-0 p-0"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-describedby="describedBy(field)"
             >
               <legend
-                class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
-                :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
-              >{{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span></legend>
+                  class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
+                  :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
+              >{{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
+              </legend>
               <span class="flex flex-wrap gap-[6px]">
                 <label class="inline-flex min-h-[24px] items-center gap-[5px] text-[12.2px] text-[#57606a]">
                   <input
-                    type="radio"
-                    :name="controlId(field)"
-                    value=""
-                    class="m-0 accent-[#2563eb]"
-                    :checked="textValue(field.key) === ''"
-                    :disabled="isDisabled(field)"
-                    @change="setValue(field.key, '')"
+                      type="radio"
+                      :name="controlId(field)"
+                      value=""
+                      class="m-0 accent-[#2563eb]"
+                      :checked="textValue(field.key) === ''"
+                      :disabled="isDisabled(field)"
+                      @change="setValue(field.key, '')"
                   />
                   {{ t('ai.gf.selectPlaceholder', { label: field.label }) }}
                 </label>
                 <label
-                  v-for="option in optionsOf(field)"
-                  :key="option.value"
-                  class="inline-flex min-h-[24px] items-center gap-[5px] text-[12.2px] text-[#57606a]"
+                    v-for="option in optionsOf(field)"
+                    :key="option.value"
+                    class="inline-flex min-h-[24px] items-center gap-[5px] text-[12.2px] text-[#57606a]"
                 >
                   <input
-                    type="radio"
-                    :name="controlId(field)"
-                    :value="option.value"
-                    class="m-0 accent-[#2563eb]"
-                    :checked="textValue(field.key) === option.value"
-                    :disabled="isDisabled(field)"
-                    :aria-required="isRequired(field)"
-                    @change="setValue(field.key, option.value)"
+                      type="radio"
+                      :name="controlId(field)"
+                      :value="option.value"
+                      class="m-0 accent-[#2563eb]"
+                      :checked="textValue(field.key) === option.value"
+                      :disabled="isDisabled(field)"
+                      :aria-required="isRequired(field)"
+                      @change="setValue(field.key, option.value)"
                   />
                   {{ option.label ?? option.value }}
                 </label>
               </span>
             </fieldset>
             <select
-              v-else-if="field.type === 'enum'"
-              :id="controlId(field)"
-              :data-testid="controlTestId(field)"
-              :class="fieldClass(field)"
-              :value="textValue(field.key)"
-              :disabled="isDisabled(field)"
-              :aria-invalid="fieldIssues(field).length > 0"
-              :aria-required="isRequired(field)"
-              :aria-describedby="describedBy(field)"
-              @change="setValue(field.key, ($event.target as HTMLSelectElement).value)"
+                v-else-if="field.type === 'enum'"
+                :id="controlId(field)"
+                :data-testid="controlTestId(field)"
+                :class="fieldClass(field)"
+                :value="textValue(field.key)"
+                :disabled="isDisabled(field)"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-required="isRequired(field)"
+                :aria-describedby="describedBy(field)"
+                @change="setValue(field.key, ($event.target as HTMLSelectElement).value)"
             >
               <option value="">{{ t('ai.gf.selectPlaceholder', { label: field.label }) }}</option>
               <template v-if="optionStatusOf(field) === null">
@@ -186,32 +192,45 @@
                 </option>
               </template>
             </select>
+            <TaxUnitMultiSelect
+                v-else-if="field.type === 'multi_select' && isTaxUnitField(field)"
+                :id="controlId(field)"
+                :data-testid="controlTestId(field)"
+                :model-value="multiValues(field)"
+                :options="optionsOf(field)"
+                :disabled="isDisabled(field)"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-describedby="describedBy(field)"
+                @update:model-value="setValue(field.key, $event)"
+            />
             <fieldset
-              v-else-if="field.type === 'multi_select'"
-              :id="controlId(field)"
-              class="m-0 min-w-0 border-0 p-0"
-              tabindex="-1"
-              :aria-invalid="fieldIssues(field).length > 0"
-              :aria-describedby="describedBy(field)"
+                v-else-if="field.type === 'multi_select'"
+                :id="controlId(field)"
+                class="m-0 min-w-0 border-0 p-0"
+                tabindex="-1"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-describedby="describedBy(field)"
             >
               <legend
-                class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
-                :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
+                  class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
+                  :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
               >
                 {{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
               </legend>
-              <div v-if="showMultiTools(field)" class="mb-[6px] flex flex-wrap items-center gap-x-[10px] gap-y-[4px] text-[12px] text-[#57606a]">
-                <label :for="`${controlId(field)}-select-all`" class="inline-flex min-h-[24px] cursor-pointer items-center gap-[5px]">
+              <div v-if="showMultiTools(field)"
+                   class="mb-[6px] flex flex-wrap items-center gap-x-[10px] gap-y-[4px] text-[12px] text-[#57606a]">
+                <label :for="`${controlId(field)}-select-all`"
+                       class="inline-flex min-h-[24px] cursor-pointer items-center gap-[5px]">
                   <input
-                    :id="`${controlId(field)}-select-all`"
-                    :data-testid="`${controlTestId(field)}-select-all`"
-                    type="checkbox"
-                    class="m-0 accent-[#2563eb]"
-                    :checked="isMultiAllSelected(field)"
-                    :indeterminate="isMultiPartiallySelected(field)"
-                    :disabled="isDisabled(field)"
-                    :aria-describedby="describedBy(field)"
-                    @change="onMultiSelectAll(field)"
+                      :id="`${controlId(field)}-select-all`"
+                      :data-testid="`${controlTestId(field)}-select-all`"
+                      type="checkbox"
+                      class="m-0 accent-[#2563eb]"
+                      :checked="isMultiAllSelected(field)"
+                      :indeterminate="isMultiPartiallySelected(field)"
+                      :disabled="isDisabled(field)"
+                      :aria-describedby="describedBy(field)"
+                      @change="onMultiSelectAll(field)"
                   />
                   {{ t('ai.gf.multiSelect.selectAll') }}
                 </label>
@@ -219,14 +238,15 @@
                   {{ t('ai.gf.multiSelect.selectedCount', { selected: multiSelectedCount(field), total: optionsOf(field).length }) }}
                 </span>
               </div>
-              <span v-if="readonly && isSensitiveField(field)" class="block text-[13px] leading-[normal] text-[#57606a]">{{ MASKED_VALUE }}</span>
+              <span v-if="readonly && isSensitiveField(field)"
+                    class="block text-[13px] leading-[normal] text-[#57606a]">{{ MASKED_VALUE }}</span>
               <span v-else-if="optionStatusOf(field) === null" class="flex flex-wrap gap-[6px]">
                 <label
-                  v-for="option in optionsOf(field)"
-                  :key="option.value"
-                  :for="`${controlId(field)}-${option.value}`"
-                  class="inline-flex items-center gap-[5px] rounded-[999px] border border-solid px-[11px] py-[4px] text-[12.2px] transition-colors duration-[150ms]"
-                  :class="[
+                    v-for="option in optionsOf(field)"
+                    :key="option.value"
+                    :for="`${controlId(field)}-${option.value}`"
+                    class="inline-flex items-center gap-[5px] rounded-[999px] border border-solid px-[11px] py-[4px] text-[12.2px] transition-colors duration-[150ms]"
+                    :class="[
                     isMultiChecked(field, option.value)
                       ? 'border-[#cddcff] bg-[#eff4ff] text-[#2563eb]'
                       : 'border-[#e3e6ea] bg-white text-[#57606a]',
@@ -234,17 +254,17 @@
                   ]"
                 >
                   <input
-                    :id="`${controlId(field)}-${option.value}`"
-                    :data-testid="`${controlTestId(field)}-${option.value}`"
-                    data-multi-option
-                    type="checkbox"
-                    class="m-0 accent-[#2563eb]"
-                    :checked="isMultiChecked(field, option.value)"
-                    :disabled="isDisabled(field)"
-                    :aria-invalid="fieldIssues(field).length > 0"
-                    :aria-required="isRequired(field)"
-                    :aria-describedby="describedBy(field)"
-                    @change="onMultiToggle(field.key, option.value, ($event.target as HTMLInputElement).checked)"
+                      :id="`${controlId(field)}-${option.value}`"
+                      :data-testid="`${controlTestId(field)}-${option.value}`"
+                      data-multi-option
+                      type="checkbox"
+                      class="m-0 accent-[#2563eb]"
+                      :checked="isMultiChecked(field, option.value)"
+                      :disabled="isDisabled(field)"
+                      :aria-invalid="fieldIssues(field).length > 0"
+                      :aria-required="isRequired(field)"
+                      :aria-describedby="describedBy(field)"
+                      @change="onMultiToggle(field.key, option.value, ($event.target as HTMLInputElement).checked)"
                   />
                   {{ option.label ?? option.value }}
                 </label>
@@ -252,28 +272,29 @@
             </fieldset>
             <div v-else-if="field.type === 'attachment'" class="min-w-0">
               <input
-                :id="controlId(field)"
-                :data-testid="controlTestId(field)"
-                type="file"
-                :accept="ATTACHMENT_ACCEPT"
-                :class="['block w-full text-[12.2px] text-[#57606a] file:mr-[8px] file:rounded-[6px] file:border file:border-solid file:border-[#e3e6ea] file:bg-white file:px-[9px] file:py-[3px] file:text-[12px] file:text-[#57606a] disabled:cursor-default', fieldIssues(field).length > 0 ? 'rounded-[6px] border border-solid border-[#c0392b] p-[4px]' : '']"
-                :disabled="isDisabled(field) || businessWriteBlocked || !uploadContext || uploading[field.key] === true"
-                :aria-invalid="fieldIssues(field).length > 0"
-                :aria-required="isRequired(field)"
-                :aria-describedby="describedBy(field)"
-                @change="onAttachmentChange(field, $event)"
+                  :id="controlId(field)"
+                  :data-testid="controlTestId(field)"
+                  type="file"
+                  :accept="ATTACHMENT_ACCEPT"
+                  :class="['block w-full text-[12.2px] text-[#57606a] file:mr-[8px] file:rounded-[6px] file:border file:border-solid file:border-[#e3e6ea] file:bg-white file:px-[9px] file:py-[3px] file:text-[12px] file:text-[#57606a] disabled:cursor-default', fieldIssues(field).length > 0 ? 'rounded-[6px] border border-solid border-[#c0392b] p-[4px]' : '']"
+                  :disabled="isDisabled(field) || businessWriteBlocked || !uploadContext || uploading[field.key] === true"
+                  :aria-invalid="fieldIssues(field).length > 0"
+                  :aria-required="isRequired(field)"
+                  :aria-describedby="describedBy(field)"
+                  @change="onAttachmentChange(field, $event)"
               />
               <span v-if="uploading[field.key]" class="mt-[4px] block text-[11.8px] text-[#8b949e]">{{ t('ai.gf.attachment.uploading') }}</span>
-              <span v-else-if="attachmentOf(field)" class="mt-[5px] flex flex-wrap items-center gap-[8px] text-[11.8px] text-[#57606a]">
+              <span v-else-if="attachmentOf(field)"
+                    class="mt-[5px] flex flex-wrap items-center gap-[8px] text-[11.8px] text-[#57606a]">
                 <span class="break-all">{{ attachmentOf(field)?.fileName }}</span>
                 <span class="text-[#8b949e]">{{ formatBytes(attachmentOf(field)?.size) }}</span>
                 <button
-                  v-if="!readonly"
-                  type="button"
-                  :data-testid="`gf-attach-remove-${field.key}`"
-                  class="rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[7px] py-[2px] text-[11.8px] text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb]"
-                  :disabled="disabled"
-                  @click="removeAttachment(field.key)"
+                    v-if="!readonly"
+                    type="button"
+                    :data-testid="`gf-attach-remove-${field.key}`"
+                    class="rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[7px] py-[2px] text-[11.8px] text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb]"
+                    :disabled="disabled"
+                    @click="removeAttachment(field.key)"
                 >{{ t('ai.gf.attachment.remove') }}</button>
               </span>
               <span v-else-if="!readonly" class="mt-[4px] block text-[11.4px] text-[#8b949e]">
@@ -285,23 +306,24 @@
             </span>
 
             <div
-              v-if="optionStatusOf(field) !== null"
-              class="mt-[5px] flex flex-wrap items-center gap-[8px] text-[11.8px] leading-[1.5]"
-              :class="optionStatusOf(field) === 'failed' ? 'text-[#c0392b]' : 'text-[#57606a]'"
+                v-if="optionStatusOf(field) !== null"
+                class="mt-[5px] flex flex-wrap items-center gap-[8px] text-[11.8px] leading-[1.5]"
+                :class="optionStatusOf(field) === 'failed' ? 'text-[#c0392b]' : 'text-[#57606a]'"
             >
               <span
-                :id="optionStatusId(field)"
-                :role="optionStatusOf(field) === 'failed' ? 'alert' : undefined"
-                :data-testid="`${controlTestId(field)}-options-${optionStatusOf(field)}`"
+                  :id="optionStatusId(field)"
+                  :role="optionStatusOf(field) === 'failed' ? 'alert' : undefined"
+                  :data-testid="`${controlTestId(field)}-options-${optionStatusOf(field)}`"
               >{{ optionStatusText(field) }}</span>
               <button
-                v-if="optionStatusOf(field) === 'failed' && !readonly"
-                type="button"
-                :data-testid="`${controlTestId(field)}-options-retry`"
-                :class="['min-h-[24px] rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[8px] py-[2px] text-[11.8px] text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50', GF_FOCUS]"
-                :disabled="isDisabled(field) || isSourceLoading(field)"
-                @click="refreshSourceOptions(field)"
-              >{{ t('ai.gf.options.retry') }}</button>
+                  v-if="optionStatusOf(field) === 'failed' && !readonly"
+                  type="button"
+                  :data-testid="`${controlTestId(field)}-options-retry`"
+                  :class="['min-h-[24px] rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[8px] py-[2px] text-[11.8px] text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50', GF_FOCUS]"
+                  :disabled="isDisabled(field) || isSourceLoading(field)"
+                  @click="refreshSourceOptions(field)"
+              >{{ t('ai.gf.options.retry') }}
+              </button>
             </div>
             <span v-if="fieldIssues(field).length > 0" :id="errorId(field)" :class="[FMSG, 'mt-[5px]']">
               {{ fieldIssues(field).map((issue) => issueText(field, issue)).join('；') }}
@@ -309,13 +331,14 @@
           </template>
         </div>
         <div
-          v-if="readonly && readOnlyReason"
-          class="whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
-          :class="readOnlyReasonTone === 'neutral'
+            v-if="readonly && readOnlyReason"
+            class="whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
+            :class="readOnlyReasonTone === 'neutral'
             ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
             : 'border-[#f0d5d0] bg-[#fdf1ef] text-[#c0392b]'"
-          data-testid="gf-readonly-reason"
-        >{{ readOnlyReason }}</div>
+            data-testid="gf-readonly-reason"
+        >{{ readOnlyReason }}
+        </div>
         <span v-if="!readonly && cardError" :class="FMSG" data-testid="gf-error">{{ cardError }}</span>
       </div>
     </div>
@@ -323,32 +346,33 @@
     <span class="sr-only" role="alert" aria-live="polite" data-testid="gf-live-region">{{ liveSummary }}</span>
 
     <span
-      v-if="!readonly && cascadeNotice"
-      class="mt-[8px] block rounded-[6px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[8px] py-[5px] text-[11.8px] leading-[1.5] text-[#57606a]"
-      data-testid="gf-cascade-notice"
+        v-if="!readonly && cascadeNotice"
+        class="mt-[8px] block rounded-[6px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[8px] py-[5px] text-[11.8px] leading-[1.5] text-[#57606a]"
+        data-testid="gf-cascade-notice"
     >{{ cascadeNotice }}</span>
 
     <div v-if="!readonly" class="mt-[8px] flex flex-wrap items-center justify-end gap-2">
       <span v-if="!canRetry" class="mr-auto text-[11.8px] text-[#57606a]">{{ t('ai.gf.notRetryable') }}</span>
       <button
-        type="button"
-        data-testid="gf-cancel"
-        :class="GF_CANCEL"
-        :disabled="disabled || businessWriteBlocked"
-        @click="onCancel"
-      >{{ t('ai.gf.cancel') }}</button>
+          type="button"
+          data-testid="gf-cancel"
+          :class="GF_CANCEL"
+          :disabled="disabled || businessWriteBlocked"
+          @click="onCancel"
+      >{{ t('ai.gf.cancel') }}
+      </button>
       <button
-        v-if="canRetry"
-        type="button"
-        data-testid="gf-submit"
-        :class="GF_SUBMIT"
-        :disabled="disabled || businessWriteBlocked"
-        @click="onSubmit"
+          v-if="canRetry"
+          type="button"
+          data-testid="gf-submit"
+          :class="GF_SUBMIT"
+          :disabled="disabled || businessWriteBlocked"
+          @click="onSubmit"
       >
         <span
-          v-if="submitting"
-          class="mr-[6px] inline-block h-[11px] w-[11px] rounded-[50%] border-[1.5px] border-solid border-[rgba(255,255,255,.4)] border-t-white align-[-1px] animate-spin motion-reduce:animate-none"
-          aria-hidden="true"
+            v-if="submitting"
+            class="mr-[6px] inline-block h-[11px] w-[11px] rounded-[50%] border-[1.5px] border-solid border-[rgba(255,255,255,.4)] border-t-white align-[-1px] animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
         ></span>{{ submitting ? t('ai.gf.submitting') : t('ai.gf.submit') }}
       </button>
     </div>
@@ -361,8 +385,8 @@
  * 取值、校验、级联、草稿和附件提交沿用 form-schema 与 store 契约；
  * 控件使用原生元素，字段区是唯一纵向滚动区。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
+import {useI18n} from 'vue-i18n'
 import {
   EMPTY_FORM_FIELD_OPTIONS,
   MAX_LONGTEXT_VALUE_CHARS,
@@ -383,15 +407,16 @@ import {
   type FormSpec,
   type FormValueIssue
 } from '@/types/form-schema'
-import { SCROLLBAR_CLASS } from '@/utils/markdown'
-import { head } from 'lodash'
-import { MASKED_VALUE } from '@/utils/blocks'
-import { nextReadonlyFormScope } from '@/utils/form-scope'
-import { flushFormDraft } from '@/utils/form-draft'
-import { uploadFormAttachment, formOptionSource } from '@/api/ai'
-import { useAiStore } from '@/stores/ai'
-import { formFieldTypeText, textFormatText } from '@/utils/card-content'
-import { logCaughtError } from '@/utils/log-caught-error'
+import {SCROLLBAR_CLASS} from '@/utils/markdown'
+import {head} from 'lodash'
+import {MASKED_VALUE} from '@/utils/blocks'
+import {nextReadonlyFormScope} from '@/utils/form-scope'
+import {flushFormDraft} from '@/utils/form-draft'
+import {uploadFormAttachment, formOptionSource} from '@/api/ai'
+import {useAiStore} from '@/stores/ai'
+import {formFieldTypeText, textFormatText} from '@/utils/card-content'
+import {logCaughtError} from '@/utils/log-caught-error'
+import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 
 /** 七型取值并集（number 的"未填"用 undefined 表示；attachment 的值是 fileId 字符串）。 */
 type FormModelValue = string | number | boolean | undefined | string[]
@@ -468,7 +493,7 @@ const emit = defineEmits<{
   (event: 'draft', values: Record<string, unknown>): void
 }>()
 
-const { t, te } = useI18n()
+const {t, te} = useI18n()
 
 /**
  * 卡作用域（L-92）：同一页面里可以同时出现**上一轮已决的只读卡**与**本轮待填卡**，两卡 schema 同形，
@@ -518,7 +543,7 @@ function initialModel(): Record<string, FormModelValue> {
       }
     } else if (field.type === 'enum') {
       if (typeof value === 'string' && (field.optionsFrom?.sourceId !== undefined
-        || (field.options ?? []).some((option) => option.value === value))) {
+          || (field.options ?? []).some((option) => option.value === value))) {
         base[field.key] = value
       }
     } else if (field.type === 'number') {
@@ -583,26 +608,26 @@ function rehydrateReadonlyModel(): void {
 }
 
 watch(
-  () => [props.readonly, props.initialValues] as const,
-  rehydrateReadonlyModel,
-  { deep: true, immediate: true }
+    () => [props.readonly, props.initialValues] as const,
+    rehydrateReadonlyModel,
+    {deep: true, immediate: true}
 )
 
 watch(
-  () => model.value,
-  (values) => {
-    for (const field of props.schema.fields) {
-      if (field.type !== 'attachment') {
-        continue
+    () => model.value,
+    (values) => {
+      for (const field of props.schema.fields) {
+        if (field.type !== 'attachment') {
+          continue
+        }
+        const value = values[field.key]
+        if (typeof value === 'string' && value !== '' && !attachments.value[field.key]) {
+          attachments.value[field.key] = {fileId: value, fileName: t('ai.gf.attachment.unknownName'), size: 0}
+        }
       }
-      const value = values[field.key]
-      if (typeof value === 'string' && value !== '' && !attachments.value[field.key]) {
-        attachments.value[field.key] = { fileId: value, fileName: t('ai.gf.attachment.unknownName'), size: 0 }
-      }
-    }
-    void nextTick(resizeLongTextareas)
-  },
-  { immediate: true }
+      void nextTick(resizeLongTextareas)
+    },
+    {immediate: true}
 )
 
 const disabled = computed(() => props.readonly === true || props.submitting || props.disabled === true)
@@ -717,7 +742,7 @@ function hintOf(field: FormFieldSpec): string {
     parts.push(t('ai.gf.hint.required'))
   }
   if (field.format) {
-    parts.push(t('ai.gf.hint.format', { format: textFormatText(field.format) }))
+    parts.push(t('ai.gf.hint.format', {format: textFormatText(field.format)}))
   }
   if (field.type === 'attachment') {
     parts.push(t('ai.gf.attachment.hint'))
@@ -804,15 +829,15 @@ function setValue(key: string, value: FormModelValue): void {
   // 级联裁剪（I2）：父值一变，依赖它的子值里"按新选项已经不合法"的先清掉 —— 否则多选级联的
   // 复选框整组消失后模型仍带旧值，用户连取消勾选都做不到（提交必被判不在选项内）。
   const before = model.value
-  const changed = pruneCascadeValues(props.schema, { ...before, [key]: value }, key)
+  const changed = pruneCascadeValues(props.schema, {...before, [key]: value}, key)
   model.value = changed as Record<string, FormModelValue>
   // AR-07：清值必须**告知**（否则用户以为值还在）—— 一次改动聚成一句，覆盖本次被清掉的每个字段
   const cleared = clearedCascadeFields(props.schema, before, changed)
   cascadeNotice.value = cleared.length > 0
-    ? t('ai.gf.cascadeCleared', { fields: cleared.map((field) => field.label).join(t('ai.gf.hintSeparator')) })
-    : null
+      ? t('ai.gf.cascadeCleared', {fields: cleared.map((field) => field.label).join(t('ai.gf.hintSeparator'))})
+      : null
   touched.add(key)
-  const withDefaults = applyDefaultFrom(props.schema, changed, key, { touched })
+  const withDefaults = applyDefaultFrom(props.schema, changed, key, {touched})
   model.value = withDefaults as Record<string, FormModelValue>
   delete uploadErrors[key]
   delete attachmentRejections[key]
@@ -822,7 +847,7 @@ function setValue(key: string, value: FormModelValue): void {
       void refreshSourceOptions(field)
     }
   }
-  emit('draft', { ...model.value })
+  emit('draft', {...model.value})
 }
 
 /** number：原生 input[type=number] 的字符串值按"空 / 非法 = undefined"折算回数值模型。 */
@@ -876,6 +901,15 @@ function optionStatusText(field: FormFieldSpec): string {
   return ''
 }
 
+function isTaxUnitField(field: FormFieldSpec): boolean {
+  return field.optionsFrom?.sourceId === 'tax-units'
+}
+
+function multiValues(field: FormFieldSpec): string[] {
+  const value = model.value[field.key]
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
 function isMultiChecked(field: FormFieldSpec, value: string): boolean {
   if (props.readonly === true && isSensitiveField(field)) {
     return false
@@ -906,10 +940,10 @@ function isMultiPartiallySelected(field: FormFieldSpec): boolean {
 function showMultiTools(field: FormFieldSpec): boolean {
   const optionCount = optionsOf(field).length
   return optionCount > 6
-    && (field.maxItems === undefined || field.maxItems >= optionCount)
-    && optionStatusOf(field) === null
-    && props.readonly !== true
-    && !isDisabled(field)
+      && (field.maxItems === undefined || field.maxItems >= optionCount)
+      && optionStatusOf(field) === null
+      && props.readonly !== true
+      && !isDisabled(field)
 }
 
 function onMultiSelectAll(field: FormFieldSpec): void {
@@ -946,9 +980,9 @@ async function refreshSourceOptions(field: FormFieldSpec): Promise<void> {
   const requiresParent = from.dependsOn !== ''
   const parent = requiresParent ? model.value[from.dependsOn] : ''
   const isCurrent = (): boolean => sourceRequestSeq.get(field.key) === seq
-    && (!requiresParent || model.value[from.dependsOn] === parent)
+      && (!requiresParent || model.value[from.dependsOn] === parent)
   if (requiresParent && (typeof parent !== 'string' || parent === '')) {
-    externalOptions.value = { ...externalOptions.value, [field.key]: EMPTY_FORM_FIELD_OPTIONS }
+    externalOptions.value = {...externalOptions.value, [field.key]: EMPTY_FORM_FIELD_OPTIONS}
     sourceLoading[field.key] = false
     sourceFailed[field.key] = false
     return
@@ -958,19 +992,19 @@ async function refreshSourceOptions(field: FormFieldSpec): Promise<void> {
   const failureKey = `${field.key}:${parent}`
   try {
     const resolved = props.optionLoader
-      ? { options: await props.optionLoader(from.sourceId) }
-      : await formOptionSource(from.sourceId, parent as string)
+        ? {options: await props.optionLoader(from.sourceId)}
+        : await formOptionSource(from.sourceId, parent as string)
     if (!isCurrent()) {
       return
     }
-    externalOptions.value = { ...externalOptions.value, [field.key]: resolved.options }
+    externalOptions.value = {...externalOptions.value, [field.key]: resolved.options}
     sourceLoading[field.key] = false
   } catch (error) {
     if (!isCurrent()) {
       return
     }
     logCaughtError(error, `form-source:${failureKey}`)
-    externalOptions.value = { ...externalOptions.value, [field.key]: EMPTY_FORM_FIELD_OPTIONS }
+    externalOptions.value = {...externalOptions.value, [field.key]: EMPTY_FORM_FIELD_OPTIONS}
     sourceLoading[field.key] = false
     sourceFailed[field.key] = true
   }
@@ -1051,20 +1085,20 @@ function invalidateAllAttachments(): void {
 }
 
 watch(
-  () => [props.uploadContext?.sessionId, props.uploadContext?.signal] as const,
-  (current, previous) => {
-    if (current[0] !== previous[0] || current[1] !== previous[1]) {
-      invalidateAllAttachments()
+    () => [props.uploadContext?.sessionId, props.uploadContext?.signal] as const,
+    (current, previous) => {
+      if (current[0] !== previous[0] || current[1] !== previous[1]) {
+        invalidateAllAttachments()
+      }
     }
-  }
 )
 
 async function uploadAttachment(
-  field: FormFieldSpec,
-  file: File,
-  uploadContext: NonNullable<typeof props.uploadContext>,
-  isCurrent: () => boolean,
-  controller: AbortController
+    field: FormFieldSpec,
+    file: File,
+    uploadContext: NonNullable<typeof props.uploadContext>,
+    isCurrent: () => boolean,
+    controller: AbortController
 ): Promise<void> {
   const sessionId = await ensuredUploadSessionId()
   if (!isCurrent() || uploadContext.signal?.aborted || props.businessWriteBlocked === true) {
@@ -1082,7 +1116,7 @@ async function uploadAttachment(
   if (!isCurrent()) {
     return
   }
-  attachments.value = { ...attachments.value, [field.key]: uploaded }
+  attachments.value = {...attachments.value, [field.key]: uploaded}
   setValue(field.key, uploaded.fileId)
   localIssues.value = localIssues.value.filter((issue) => issue.key !== field.key)
 }
@@ -1113,14 +1147,14 @@ async function onAttachmentChange(field: FormFieldSpec, event: Event): Promise<v
   attachmentControllers.set(field.key, controller)
   const externalSignal = uploadContext.signal
   const isCurrent = (): boolean => !attachmentsDisposed
-    && attachmentOperationSeq.get(field.key) === seq
-    && attachmentControllers.get(field.key) === controller
+      && attachmentOperationSeq.get(field.key) === seq
+      && attachmentControllers.get(field.key) === controller
   const onExternalAbort = (): void => {
     if (isCurrent()) {
       invalidateAttachment(field.key)
     }
   }
-  externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
+  externalSignal?.addEventListener('abort', onExternalAbort, {once: true})
   uploading[field.key] = true
   try {
     await uploadAttachment(field, file, uploadContext, isCurrent, controller)
@@ -1144,7 +1178,7 @@ function removeAttachment(key: string): void {
   if (attachmentsDisposed) {
     return
   }
-  const next = { ...attachments.value }
+  const next = {...attachments.value}
   delete next[key]
   attachments.value = next
   setValue(key, '')
@@ -1177,10 +1211,10 @@ function fieldIssues(field: FormFieldSpec): FormValueIssue[] {
   }
   if (attachmentRejections[field.key]) {
     const code = attachmentRejections[field.key]
-    issues.push({ key: field.key, code, message: t(`ai.gf.errors.${code}`, { label: field.label }) })
+    issues.push({key: field.key, code, message: t(`ai.gf.errors.${code}`, {label: field.label})})
   }
   if (uploadErrors[field.key]) {
-    issues.push({ key: field.key, code: 'ATTACHMENT_UPLOAD_FAILED', message: uploadErrors[field.key] })
+    issues.push({key: field.key, code: 'ATTACHMENT_UPLOAD_FAILED', message: uploadErrors[field.key]})
   }
   return issues
 }
@@ -1219,8 +1253,8 @@ const canRetry = computed(() => (props.fieldErrors ?? []).every((issue) => isRet
 /** 卡级问题只触发完整通用文案，不展示后端或本地原始说明。 */
 const cardError = computed(() => {
   const hasCardIssue = localIssues.value.some((issue) => !props.schema.fields.some((field) => issue.key === field.key))
-    || (props.fieldErrors ?? []).some((issue) => !props.schema.fields.some((field) => issue.key === field.key))
-    || Boolean(props.error)
+      || (props.fieldErrors ?? []).some((issue) => !props.schema.fields.some((field) => issue.key === field.key))
+      || Boolean(props.error)
   return hasCardIssue ? t('ai.gf.cardError') : ''
 })
 
@@ -1275,6 +1309,6 @@ function onSubmit(): void {
   if (draftToolCallId) {
     flushFormDraft(draftToolCallId)
   }
-  emit('submit', visibleValues(props.schema, { ...model.value }))
+  emit('submit', visibleValues(props.schema, {...model.value}))
 }
 </script>

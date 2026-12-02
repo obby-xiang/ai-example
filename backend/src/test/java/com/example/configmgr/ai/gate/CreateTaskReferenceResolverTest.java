@@ -253,7 +253,7 @@ class CreateTaskReferenceResolverTest {
     void nonGlobalPrimaryKeyWithoutScopePreservesOriginalValue() {
         DefinitionService definitions = mock(DefinitionService.class);
         ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
-        when(definitions.findByCode("CURRENCY")).thenReturn(definition(ConfigLevel.REGION));
+        when(definitions.findByCode("CURRENCY")).thenReturn(definition(ConfigLevel.COUNTRY));
         String arguments = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
                 + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"cny\"}]}}";
 
@@ -265,25 +265,16 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
-    void nonGlobalPrimaryKeyUsesSingleProvidedScopeKey() {
+    void nonGlobalPrimaryKeyRejectsRemovedScopeKey() {
         DefinitionService definitions = mock(DefinitionService.class);
         ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
-        when(definitions.findByCode("CURRENCY")).thenReturn(definition(ConfigLevel.REGION));
-        when(rows.findRow("CURRENCY", "REGION", "R1", "cny")).thenReturn(Optional.empty());
-        when(rows.findRow("CURRENCY", "REGION", "R1", "CNY"))
-                .thenReturn(Optional.of(row(ConfigLevel.REGION, "R1", "CNY")));
 
         CreateTaskReferenceResolver.Resolution result = verifiedResolver(currency(), definitions, rows).resolve("""
                 {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"scopeKeys":["R1"],"fields":[{"fieldCode":"code","operator":"EQ","value":"cny"}]}}
                 """);
 
-        assertThat(result.status()).isEqualTo(Status.RESOLVED);
-        JsonNode condition = read(result.canonicalArguments()).path("conditions");
-        assertThat(condition.path("scopeKeys")).containsExactly(json("R1"));
-        assertThat(condition.path("fields").get(0).path("value").asText()).isEqualTo("CNY");
-        verify(rows).findRow("CURRENCY", "REGION", "R1", "cny");
-        verify(rows).findRow("CURRENCY", "REGION", "R1", "CNY");
-        verifyNoMoreInteractions(rows);
+        assertThat(result.status()).isEqualTo(Status.FAILED);
+        verifyNoInteractions(definitions, rows);
     }
 
     @Test
@@ -339,18 +330,16 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
-    void multipleNonGlobalScopesPreserveOriginalValueWithoutRowQueries() {
+    void multipleNonGlobalScopesAreRejectedWithoutRowQueries() {
         DefinitionService definitions = mock(DefinitionService.class);
         ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
-        when(definitions.findByCode("CURRENCY")).thenReturn(definition(ConfigLevel.REGION));
         String arguments = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
                 + "\"conditions\":{\"scopeKeys\":[\"R1\",\"R2\"],\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"cny\"}]}}";
 
         CreateTaskReferenceResolver.Resolution result = verifiedResolver(currency(), definitions, rows).resolve(arguments);
 
-        assertResolvedUnchanged(result, arguments);
-        verify(definitions).findByCode("CURRENCY");
-        verifyNoInteractions(rows);
+        assertThat(result.status()).isEqualTo(Status.FAILED);
+        verifyNoInteractions(definitions, rows);
     }
 
     @Test
@@ -427,7 +416,7 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
-    void preservesMultiConfigEmptyConditionsAndScopeKeys() {
+    void preservesMultiConfigEmptyConditionsAndRejectsScopeKeys() {
         CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD"),
                 new SlotDefinition("FX_RATE", "汇率", List.of())));
         String multi = "{\"type\":\"EXPORT\",\"defCodes\":[\"货币字典\",\"fx_rate\"],\"conditions\":{}}";
@@ -441,10 +430,8 @@ class CreateTaskReferenceResolverTest {
 
         String scoped = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"scopeKeys\":[\" REGION_A \"],\"fields\":[]}}";
         CreateTaskReferenceResolver.Resolution resolvedScoped = resolver.resolve(scoped);
-        assertThat(resolvedScoped.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolvedScoped.status()).isEqualTo(Status.FAILED);
         assertThat(resolvedScoped.canonicalArguments()).isEqualTo(scoped);
-        assertThat(read(resolvedScoped.canonicalArguments()).path("conditions").path("scopeKeys").get(0).asText())
-                .isEqualTo(" REGION_A ");
     }
 
     @Test
@@ -528,7 +515,7 @@ class CreateTaskReferenceResolverTest {
     @Test
     void createTaskRequiresDefCodesArrayInToolContract() throws NoSuchMethodException {
         var method = AiTools.class.getDeclaredMethod("createTask", String.class, String.class, String[].class,
-                AiTools.FieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
+                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
         ToolParam defCodes = method.getParameters()[2].getAnnotation(ToolParam.class);
         Tool tool = method.getAnnotation(Tool.class);
 

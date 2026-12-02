@@ -55,7 +55,7 @@ import java.util.Set;
  * {@code toolCallId}（最后一条）；</li>
  * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号非空、权威步骤 {@code SELECT_DEFS}；</li>
  * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填，用户明确给出的配置替换默认项；
- * 未明确时由 {@link ExportFilterSchemaService#defaultDefCodes()} 提供默认项。已知 CURRENCY 也必须显示，
+ * 未明确新默认规则时不预选配置项；已知候选也必须显示，
  * 不再经 {@code select_definitions} 自动代选；{@code unavailable=true} 是读取失败，不得生成新表；</li>
  * <li><b>目录可枚举</b>：目录非空、可读，且条数不超过平铺上限
  * （{@link GenerativeFormRules#MAX_OPTIONS}）。空目录/读取失败/超上限一律<b>不生成残缺表单</b> ——

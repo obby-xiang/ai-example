@@ -4,12 +4,12 @@ import com.example.configmgr.common.BlankText;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.LogThrottler;
-
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.service.ConfigRowIdentity;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -145,6 +145,7 @@ public class ConfigDataService {
     @Transactional
     public ConfigDataRow save(String defCode, String scopeType, String scopeKey,
                               String rowKey, Map<String, Object> data) throws Exception {
+        ConfigRowIdentity.requireWritable(definitionService.findByCode(defCode));
         String dataJson = objectMapper.writeValueAsString(data);
         Optional<ConfigDataRow> existing = dataRowRepository
                 .findRow(defCode, ObjectUtils.defaultIfNull(scopeType, "GLOBAL"), scopeKey, rowKey);
@@ -196,6 +197,7 @@ public class ConfigDataService {
     @Transactional
     public ConfigDataRow upsertPublished(String defCode, String scopeType, String scopeKey,
                                          String rowKey, String dataJson, ConfigDataRow existing) {
+        ConfigRowIdentity.requireWritable(definitionService.findByCode(defCode));
         ConfigDataRow row = ObjectUtils.getIfNull(existing, ConfigDataRow::new);
         row.setDefCode(defCode);
         row.setScopeType(scopeType);

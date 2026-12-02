@@ -48,6 +48,17 @@ class ToolSchemaRefIntegrityTest {
     private ToolRegistry toolRegistry;
 
     @Test
+    void createTaskSchemaExposesOnlySupportedFieldsConditionContract() throws Exception {
+        ToolCallback callback = this.toolRegistry.getCallback("create_task");
+        JsonNode document = MAPPER.readTree(callback.getToolDefinition().inputSchema());
+
+        assertThat(document.toString()).doesNotContain("scopeKeys");
+        assertThat(document.at("/properties/conditions/properties/fields").isObject()).isTrue();
+        assertThat(document.at("/properties/conditions/description").asText())
+                .contains("taxCalcCommunityCode").contains("IN").contains("多配置专属条件必须带 defCode");
+    }
+
+    @Test
     void everyRefResolvesAgainstDocumentRootForAllRegisteredTools() throws Exception {
         List<ToolCallback> callbacks = toolRegistry.allCallbacks();
         assertThat(callbacks)

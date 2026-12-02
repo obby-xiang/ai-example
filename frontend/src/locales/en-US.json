@@ -66,6 +66,10 @@
           "title": "No content was returned this turn",
           "guide": "Try again, or rephrase the question."
         },
+        "createEntryClarification": {
+          "title": "More creation details are needed",
+          "guide": "Add the configuration or filter details, then try again."
+        },
         "cancelled": {
           "title": "This turn was cancelled",
           "guide": "You can send it again."
@@ -120,6 +124,7 @@
           "filter": "The request was blocked by the safety policy.",
           "context": "This conversation is longer than the model can accept.",
           "emptyReply": "The model returned no content.",
+          "createEntryClarification": "The configuration or filters are still unclear. Please add more detail and try again.",
           "cancelled": "The turn ended after you stopped it.",
           "timeout": "No complete response arrived in time.",
           "budget": "This turn hit its time or budget limit.",
@@ -798,8 +803,8 @@
     "values": {
       "level": {
         "GLOBAL": "Global",
-        "REGION": "Region",
-        "PROJECT": "Project"
+        "COUNTRY": "Country",
+        "TAX_UNIT": "Tax unit"
       },
       "mode": {
         "ADD": "Add"
@@ -1351,6 +1356,8 @@
       "selectDefinition": "Select a definition",
       "scopePlaceholder": "Scope type (defaults from the definition level)",
       "global": "Global (GLOBAL)",
+      "country": "Country (COUNTRY)",
+      "taxUnit": "Tax unit (TAX_UNIT)",
       "region": "Region (REGION)",
       "project": "Project (PROJECT)",
       "search": "Search",
@@ -1361,6 +1368,8 @@
       "updatedAt": "Updated",
       "regionShort": "Region",
       "projectShort": "Project",
+      "countryShort": "Country code",
+      "taxUnitShort": "Tax unit code",
       "subtitle": "Browse published configuration data by definition, scope and field conditions, with paged results.",
       "hint": "Choose Search to apply the current conditions. Clear all conditions to browse without field filters.",
       "emptyPick": "Select a definition",
@@ -1378,6 +1387,8 @@
       "create": "New definition",
       "allLevels": "All levels",
       "global": "Global",
+      "country": "Country",
+      "tax_unit": "Tax unit",
       "region": "Region",
       "project": "Project",
       "searchPlaceholder": "Search code / name",
@@ -1388,6 +1399,7 @@
       "fields": "Fields (header)",
       "key": "Key",
       "dependencies": "Depends on",
+      "catalogKeyword": "Catalog keywords",
       "description": "Description",
       "actions": "Actions",
       "detail": "Details",
@@ -1412,6 +1424,8 @@
       "remove": "Delete",
       "dependenciesOf": "Dependencies",
       "globalShort": "Global (GLOBAL)",
+      "countryShort": "Country (COUNTRY)",
+      "tax_unitShort": "Tax unit (TAX_UNIT)",
       "regionShort": "Region (REGION)",
       "projectShort": "Project (PROJECT)",
       "subtitle": "Browse definitions and fields, filter by level or keyword, download templates and edit fields.",
@@ -1426,7 +1440,7 @@
       "fieldSection": "Field definitions (headers; drive rendering and validation)",
       "fieldCodePlaceholder": "e.g. rate_value",
       "addField": "Add field",
-      "backendRules": "Backend rules: a field code must start with a letter, be unique within the definition, and at least one key is required; REFERENCE must name both the referenced definition and field.",
+      "backendRules": "Backend rules: a field code must start with a letter and be unique within the definition; REFERENCE must name both the referenced definition and field.",
       "save": "Save definition",
       "types": {
         "STRING": "Text",
@@ -1769,7 +1783,6 @@
   "exportFilter": {
     "allDataHint": "All data is exported when no filter is entered.",
     "commonFilters": "Common filters",
-    "commonName": "Name",
     "allDataOption": "All data",
     "optionsLoading": "Loading options…",
     "optionsError": "Options could not be loaded. Your entries are preserved.",

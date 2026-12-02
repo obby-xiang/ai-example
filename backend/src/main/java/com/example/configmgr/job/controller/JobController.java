@@ -10,6 +10,7 @@ import com.example.configmgr.export.filter.ExportFilterSchemaResponse;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportLaunchService;
+import com.example.configmgr.export.filter.TaxUnitOption;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.service.JobCancellationRegistry;
@@ -83,6 +84,11 @@ public class JobController {
         return ApiResponse.ok(new ExportFilterSchemaResponse(schema, currentValues, 0L, fingerprint));
     }
 
+    @GetMapping("/export-filter-options/tax-units")
+    public ApiResponse<List<TaxUnitOption>> taxUnits() {
+        return ApiResponse.ok(this.exportFilterOptionService.taxUnits());
+    }
+
     @GetMapping("/export-filter-options")
     public ApiResponse<List<Map<String, String>>> exportFilterOptions(@RequestParam String provider) {
         return ApiResponse.ok(this.exportFilterOptionService.options(provider));
@@ -114,8 +120,8 @@ public class JobController {
 
     @GetMapping("/jobs/{jobId}/issues")
     public ApiResponse<Page<ValidationIssue>> getIssues(@PathVariable Long jobId,
-                                                          @RequestParam(defaultValue = "0") int page,
-                                                          @RequestParam(defaultValue = "50") int size) {
+                                                        @RequestParam(defaultValue = "0") int page,
+                                                        @RequestParam(defaultValue = "50") int size) {
         return ApiResponse.ok(jobService.findIssues(jobId, page, size));
     }
 

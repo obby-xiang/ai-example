@@ -1,7 +1,51 @@
 <template>
   <div class="flex flex-col gap-[12px]" data-testid="export-filter-fields">
     <fieldset
-        v-for="entry in schema"
+        v-if="commonTaxUnitField"
+        class="min-w-0 rounded-[8px] border border-solid border-[#e3e6ea] px-[12px] py-[10px]"
+        data-testid="filter-group-__common__"
+    >
+      <legend class="px-[4px] text-[13px] font-semibold text-[#1f2328]">{{ commonTaxUnitField.label }}</legend>
+      <label class="mb-[4px] block text-[12.5px] text-[#1f2328]" :for="inputId('__common__', commonTaxUnitField.key)">
+        {{ commonTaxUnitField.label }}
+      </label>
+      <span
+          v-if="optionState('__common__', commonTaxUnitField.key).loading"
+          class="mb-[4px] block text-[12px] text-[#57606a]"
+          role="status"
+          :data-testid="`options-loading-__common__-${commonTaxUnitField.key}`"
+      >{{ t('exportFilter.optionsLoading') }}</span>
+      <div
+          v-if="optionState('__common__', commonTaxUnitField.key).error"
+          class="mb-[4px] flex items-center gap-[8px] text-[12px] text-[#c0392b]"
+          role="alert"
+          :data-testid="`options-error-__common__-${commonTaxUnitField.key}`"
+      >
+        <span>{{ t('exportFilter.optionsError') }}</span>
+        <button
+            type="button"
+            class="min-h-[32px] rounded-[6px] border border-solid border-[#8b949e] bg-white px-[8px] text-[#1f2328]"
+            :data-testid="`options-retry-__common__-${commonTaxUnitField.key}`"
+            @click="loadOptions('__common__', commonTaxUnitField)"
+        >{{ t('exportFilter.retry') }}
+        </button>
+      </div>
+      <TaxUnitMultiSelect
+          :id="inputId('__common__', commonTaxUnitField.key)"
+          :data-testid="`filter-__common__-${commonTaxUnitField.key}`"
+          :model-value="commonTaxUnitValue()"
+          :options="optionsFor('__common__', commonTaxUnitField)"
+          @update:model-value="updateCommonTaxUnits"
+      />
+      <span
+          v-if="fieldError('__common__', commonTaxUnitField.key) !== ''"
+          class="mt-[4px] block text-[12px] text-[#c0392b]"
+          role="alert"
+          :data-testid="`field-error-__common__-${commonTaxUnitField.key}`"
+      >{{ fieldError('__common__', commonTaxUnitField.key) }}</span>
+    </fieldset>
+    <fieldset
+        v-for="entry in dedicatedSchema"
         :key="entry.defCode"
         class="min-w-0 rounded-[8px] border border-solid border-[#e3e6ea] px-[12px] py-[10px]"
         :data-testid="`filter-group-${entry.defCode}`"
@@ -113,8 +157,9 @@
 </template>
 
 <script setup lang="ts">
-import {onMounted, reactive, watch} from 'vue'
+import {computed, onMounted, reactive, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
+import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {exportFilterApi} from '@/api/export-filter'
 import type {
   ExportFilterField,
@@ -143,9 +188,18 @@ interface OptionState {
 
 const optionStates = reactive<Record<string, OptionState>>({})
 const fieldErrors = reactive<Record<string, string>>({})
+const commonTaxUnitField = computed(() => props.schema.flatMap((entry) => entry.fields)
+    .find((field) => isTaxUnitField(field)))
+const dedicatedSchema = computed(() => props.schema.map((entry) => ({
+  ...entry,
+  fields: entry.fields.filter((field) => !isTaxUnitField(field))
+})).filter((entry) => entry.fields.length > 0))
 
 onMounted(() => {
-  for (const entry of props.schema) {
+  if (commonTaxUnitField.value) {
+    void loadOptions('__common__', commonTaxUnitField.value)
+  }
+  for (const entry of dedicatedSchema.value) {
     for (const field of entry.fields) {
       if (field.optionProvider && field.options === undefined) {
         void loadOptions(entry.defCode, field)
@@ -163,12 +217,18 @@ watch(() => props.schema, (next, previous) => {
   }
   for (const entry of next) {
     for (const field of entry.fields) {
+      if (isTaxUnitField(field)) {
+        continue
+      }
       const stateKey = `${entry.defCode}:${field.key}`
       if (field.optionProvider && field.options === undefined
           && previousProviders.get(stateKey) !== field.optionProvider) {
         void loadOptions(entry.defCode, field)
       }
     }
+  }
+  if (commonTaxUnitField.value && !previous.some((entry) => entry.fields.some((field) => isTaxUnitField(field)))) {
+    void loadOptions('__common__', commonTaxUnitField.value)
   }
 }, {deep: true})
 
@@ -193,7 +253,8 @@ function hasUnavailableSingleValue(defCode: string, field: ExportFilterField): b
 }
 
 async function loadOptions(defCode: string, field: ExportFilterField): Promise<void> {
-  if (!field.optionProvider) {
+  const taxUnitField = isTaxUnitField(field)
+  if (!taxUnitField && !field.optionProvider) {
     return
   }
   const state = optionState(defCode, field.key)
@@ -202,7 +263,12 @@ async function loadOptions(defCode: string, field: ExportFilterField): Promise<v
   state.loading = true
   state.error = false
   try {
-    const options = await exportFilterApi.options(field.optionProvider)
+    const options = taxUnitField
+        ? (await exportFilterApi.taxUnits()).map((unit) => ({
+          value: unit.taxCalcCommunityCode,
+          label: `${unit.taxCalcCommunityCode} · ${unit.taxCalcCommunityName} · ${unit.taxCalcCommunityNameAlias} · ${unit.territoryCode}`
+        }))
+        : await exportFilterApi.options(field.optionProvider as string)
     if (state.requestSeq === requestSeq) {
       state.options = options
     }
@@ -215,6 +281,34 @@ async function loadOptions(defCode: string, field: ExportFilterField): Promise<v
       state.loading = false
     }
   }
+}
+
+function isTaxUnitField(field: ExportFilterField): boolean {
+  return field.key === 'taxCalcCommunityCode'
+}
+
+function commonTaxUnitValue(): string[] {
+  for (const item of props.modelValue) {
+    const value = item.conditions.taxCalcCommunityCode
+    if (Array.isArray(value)) {
+      return [...new Set(value)]
+    }
+  }
+  return []
+}
+
+function updateCommonTaxUnits(value: string[]): void {
+  const selected = [...new Set(value)]
+  const items = props.modelValue.map((item) => {
+    const conditions = {...item.conditions}
+    if (selected.length > 0) {
+      conditions.taxCalcCommunityCode = selected
+    } else {
+      delete conditions.taxCalcCommunityCode
+    }
+    return {defCode: item.defCode, conditions}
+  })
+  emit('update:modelValue', items)
 }
 
 function inputId(defCode: string, key: string): string {
@@ -254,6 +348,9 @@ function fieldError(defCode: string, key: string): string {
 function validate(): boolean {
   for (const entry of props.schema) {
     for (const field of entry.fields) {
+      if (isTaxUnitField(field)) {
+        continue
+      }
       const stateKey = `${entry.defCode}:${field.key}`
       delete fieldErrors[stateKey]
       const text = textValue(entry.defCode, field.key)
@@ -271,6 +368,17 @@ function validate(): boolean {
         const value = field.control === 'MULTI_SELECT' ? selected.join(', ') : text
         fieldErrors[stateKey] = t('exportFilter.invalidOption', {value})
       }
+    }
+  }
+  if (commonTaxUnitField.value) {
+    const field = commonTaxUnitField.value
+    const stateKey = `__common__:${field.key}`
+    delete fieldErrors[stateKey]
+    const selected = commonTaxUnitValue()
+    if (field.required && selected.length === 0) {
+      fieldErrors[stateKey] = t('exportFilter.required', {label: field.label})
+    } else if (selected.some((value) => !optionsFor('__common__', field).some((option) => option.value === value))) {
+      fieldErrors[stateKey] = t('exportFilter.invalidOption', {value: selected.join(', ')})
     }
   }
   return Object.keys(fieldErrors).length === 0

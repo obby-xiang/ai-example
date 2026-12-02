@@ -44,7 +44,7 @@ public class ConfigField {
     private int sortOrder = 0;
 
     @Column(name = "options_json", columnDefinition = "CLOB")
-    private String optionsJson; // JSON array [{value, label}] for ENUM
+    private String optionsJson; // JSON array [{value, label}] for ENUM values or STRING suggestions
 
     @Column(name = "ref_def_code", length = 64)
     private String refDefCode;

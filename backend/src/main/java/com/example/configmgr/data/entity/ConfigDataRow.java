@@ -28,7 +28,7 @@ public class ConfigDataRow {
     private String defCode;
 
     @Column(name = "scope_type", nullable = false, length = 16)
-    private String scopeType = "GLOBAL"; // GLOBAL/REGION/PROJECT
+    private String scopeType = "GLOBAL"; // GLOBAL/COUNTRY/TAX_UNIT
 
     @Column(name = "scope_key", length = 64)
     private String scopeKey;

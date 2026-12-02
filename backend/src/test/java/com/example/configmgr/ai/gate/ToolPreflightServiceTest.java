@@ -255,7 +255,7 @@ class ToolPreflightServiceTest {
 		assertThat(report.publishMode()).as("任务设置优先于上下文/模型文本").isEqualTo("MERGE");
 	}
 
-	/** EXPORT 的 {@code create_task} 缺失 conditions 或显式 {} 均为明确全量。 */
+	/** EXPORT 只有显式 conditions={} 才表示明确全量；IMPORT 不要求 conditions。 */
 	@Test
 	void createTaskPreflightAcceptsExplicitEmptyConditionsForExport() {
 		ToolPreflightService.PreflightReport explicitEmpty = this.service.inspect("create_task",
@@ -269,12 +269,18 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void createTaskPreflightAllowsMissingConditionsAsExplicitFull() {
-		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+	void createTaskPreflightRejectsMissingOrNullConditionsForExport() {
+		ToolPreflightService.PreflightReport missing = this.service.inspect("create_task",
 				"{\"type\":\"EXPORT\",\"title\":\"季度导出\"}", AiContext.empty());
+		ToolPreflightService.PreflightReport explicitNull = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"conditions\":null}", AiContext.empty());
 
-		assertThat(report.pass()).isTrue();
-		assertThat(report.conditionSummary()).contains("不筛选（全部数据）");
+		assertThat(missing.pass()).isFalse();
+		assertThat(failure(missing, ToolPreflightService.CheckCode.CREATE_CONDITIONS.label(false)))
+				.contains("筛选条件格式不正确").contains("{}");
+		assertThat(explicitNull.pass()).isFalse();
+		assertThat(failure(explicitNull, ToolPreflightService.CheckCode.CREATE_CONDITIONS.label(false)))
+				.contains("筛选条件格式不正确").contains("{}");
 	}
 
 	@Test
@@ -388,7 +394,7 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void createTaskNonEmptyConditionsRequireExactlyOneDefinition() {
+	void createTaskNonEmptyConditionsValidateOwnershipAcrossMultipleDefinitions() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("REGION")).thenReturn(new ConfigDefinition());
@@ -412,10 +418,14 @@ class ToolPreflightServiceTest {
 				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
 						+ "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
 				AiContext.empty());
+		ToolPreflightService.PreflightReport accepted = validated.inspect("create_task",
+				multiple + "\"conditions\":{\"fields\":[{\"defCode\":\"CURRENCY\",\"fieldCode\":\"code\","
+						+ "\"operator\":\"EQ\",\"value\":\"CNY\"}]}}", AiContext.empty());
 
+		assertThat(accepted.pass()).isTrue();
 		assertThat(rejected.pass()).isFalse();
 		assertThat(failure(rejected, ToolPreflightService.CheckCode.CREATE_CONDITIONS.label(false)))
-				.contains("一个");
+				.contains("请检查");
 		assertThat(explicitEmpty.pass()).isTrue();
 		assertThat(single.pass()).isTrue();
 	}
@@ -476,7 +486,7 @@ class ToolPreflightServiceTest {
 
 		assertThat(rejected.pass()).isFalse();
 		assertThat(failure(rejected, ToolPreflightService.CheckCode.CREATE_CONDITIONS.label(false)))
-				.contains("一个").doesNotContain("set_conditions");
+				.contains("请检查").doesNotContain("set_conditions");
 	}
 
 	@Test

@@ -24,12 +24,14 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.definition.service.ConfigScope;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportFilterOptionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -440,7 +442,8 @@ public class ToolPreflightService {
             field.put("label", definition.label());
             field.put("control", definition.control());
             field.put("required", definition.required());
-            if (definition.optionProvider() != null) {
+            if (definition.optionProvider() != null
+                    && !TaxUnitCatalog.COMMON_FIELD_CODE.equals(definition.key())) {
                 field.put("options", this.exportFilterOptionService.options(definition.optionProvider()));
             }
             fields.add(field);
@@ -717,7 +720,7 @@ public class ToolPreflightService {
     private PreflightReport.Check checkCreateConditions(ConditionsRequest requestedConditions, DefCodes requested,
                                                         List<String> defCodes, String type, boolean english) {
         JsonNode conditionsNode = requestedConditions.node();
-        if (!requestedConditions.present()) {
+        if (!requestedConditions.present() && !"EXPORT".equalsIgnoreCase(type)) {
             return null;
         }
         List<String> conditionIssues = new ArrayList<>(), conditionDetails = new ArrayList<>();
@@ -737,13 +740,13 @@ public class ToolPreflightService {
                     "The filter condition format is invalid; provide {} for no filters (all data)",
                     "筛选条件格式不正确；不筛选（全部数据）时请给出空条件 {}"));
         } else if (!conditionsNode.isEmpty()
-                && (!requested.present() || requested.invalid() || defCodes.size() != 1)) {
+                && (!requested.present() || requested.invalid() || defCodes.isEmpty())) {
             conditionsValid = false;
             appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
-                    "non-empty conditions require exactly one valid defCode",
-                    "非空 conditions 只允许一个合法的 defCode",
-                    "Provide exactly one configuration item with its declared export filter fields",
-                    "非空条件只允许一个配置项，并且只能使用该配置项声明的固定筛选字段"));
+                    "non-empty conditions require at least one valid defCode",
+                    "非空 conditions 至少需要一个合法的 defCode",
+                    "Provide selected configuration items and declare each condition owner",
+                    "非空条件需要已选配置项，并正确声明条件所属配置"));
         } else if (!conditionsNode.isEmpty() && this.definitionService == null) {
             conditionsValid = false;
             appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
@@ -782,7 +785,7 @@ public class ToolPreflightService {
             return false;
         }
         try {
-            this.exportFilterConditionValidator.normalizeCreateConditions(defCodes.getFirst(), conditionsNode);
+            this.exportFilterConditionValidator.normalizeCreateConditions(defCodes, conditionsNode);
             return true;
         } catch (IllegalArgumentException ex) {
             conditionIssues.add(english ? "invalid declared export filter conditions" : "固定导出筛选条件无效");
@@ -818,7 +821,7 @@ public class ToolPreflightService {
             if (!"EXPORT".equalsIgnoreCase(type)) {
                 return "";
             }
-            return english ? "No filters (all data)" : "不筛选（全部数据）";
+            return english ? "Filter conditions must be provided explicitly" : "需要明确提供筛选条件";
         }
         JsonNode node = requested.node();
         if (node != null && node.isEmpty()) {
@@ -1342,8 +1345,7 @@ public class ToolPreflightService {
     }
 
     private static String scopeTypeOf(ConfigDefinition definition) {
-        return definition.getLevel() == ConfigDefinition.ConfigLevel.GLOBAL ? "GLOBAL"
-                : definition.getLevel() == ConfigDefinition.ConfigLevel.REGION ? "REGION" : "PROJECT";
+        return ConfigScope.scopeType(definition);
     }
 
     private Impact uploadImpact(Long taskId, int defs, boolean english) {

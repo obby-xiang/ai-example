@@ -25,7 +25,7 @@ class ExportFilterOptionServiceTest {
 				Map.of("value", "CURRENCY", "label", "货币字典")));
 		IllegalStateException failure = new IllegalStateException("option store unavailable");
 		when(businessOptions.options("definition_fields", "DOC_TYPE")).thenThrow(failure);
-		ExportFilterOptionService service = new ExportFilterOptionService(catalog, businessOptions);
+		ExportFilterOptionService service = new ExportFilterOptionService(catalog, businessOptions, new TaxUnitCatalog());
 
 		assertThat(service.options("static:DOC_TYPE.category")).containsExactly(
 				Map.of("value", "PURCHASE", "label", "PURCHASE"),

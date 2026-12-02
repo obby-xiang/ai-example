@@ -19,10 +19,22 @@ public class ExportFilterOptionService {
 
     private final FormOptionSourceRegistry businessOptions;
 
+    private final TaxUnitCatalog taxUnitCatalog;
+
     public ExportFilterOptionService(@NonNull DefinitionCatalog catalog,
-                                     @NonNull FormOptionSourceRegistry businessOptions) {
+                                     @NonNull FormOptionSourceRegistry businessOptions,
+                                     @NonNull TaxUnitCatalog taxUnitCatalog) {
         this.catalog = catalog;
         this.businessOptions = businessOptions;
+        this.taxUnitCatalog = taxUnitCatalog;
+    }
+
+    public List<TaxUnitOption> taxUnits() {
+        return this.taxUnitCatalog.enabledUnits();
+    }
+
+    public void assertTaxUnitsAllowed(List<String> selected) {
+        this.taxUnitCatalog.assertEnabledCodes(selected);
     }
 
     public List<Map<String, String>> options(@NonNull String providerKey) {
@@ -36,7 +48,7 @@ public class ExportFilterOptionService {
     private Map<String, ExportFilterOptionProvider> providers() {
         Map<String, ExportFilterOptionProvider> registered = new LinkedHashMap<>();
         registerDefinitionProviders(registered, this.catalog.list(), this.businessOptions);
-        for (String level : List.of("GLOBAL", "REGION", "PROJECT")) {
+        for (String level : List.of("GLOBAL", "COUNTRY", "TAX_UNIT")) {
             registered.put("service:definitions:" + level,
                     () -> this.businessOptions.options("definitions", level));
         }

@@ -13,6 +13,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.ai.tool.ToolMeta;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -91,6 +92,24 @@ class EmptyReplyTerminalTest {
 	private static final class FailureSignalingStore extends InMemoryRunStore {
 
 		private final CountDownLatch failedWritten = new CountDownLatch(1);
+
+		private boolean pendingReadFails;
+
+		@Override
+		public List<PendingToolCall> pendings(String runId) {
+			if (this.pendingReadFails) {
+				throw new IllegalStateException("strict pending evidence read failed");
+			}
+			return super.pendings(runId);
+		}
+
+		@Override
+		public List<PendingToolCall> pendingsLenient(String runId) {
+			if (this.pendingReadFails) {
+				return List.of();
+			}
+			return super.pendingsLenient(runId);
+		}
 
 		@Override
 		public boolean saveTerminalUnlessCancelled(RunSnapshot snapshot) {
@@ -382,20 +401,169 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
-	void visibleReasoningBeforeEmptyLengthBlocksRetry() {
+	void visibleReasoningBeforeEmptyLengthRetriesOnceAndPreservesReasoning() {
 		when(this.chatModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(reasoning("可见思考"), terminal("length")));
+			.thenReturn(Flux.just(reasoning("第一段思考"), terminal("length")),
+					Flux.just(reasoning("第二段思考"), chunk("恢复正文"), terminal("stop")));
 
 		FrameWire wire = runTurn();
 
-		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
+		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.ofType(frames, "retry")).singleElement()
+			.satisfies(frame -> assertThat(frame.get("reason").toString()).contains("未产出正文")
+				.doesNotContain("未产出任何内容"));
+		assertThat(FrameContract.ofType(frames, "delta"))
+			.filteredOn(frame -> "reasoning".equals(frame.get("kind")))
+			.extracting(frame -> frame.get("text"))
+			.containsExactly("第一段思考", "第二段思考");
+		FrameContract.assertConformant(frames);
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(snapshot.getFinalText()).isEqualTo("恢复正文");
+		assertThat(snapshot.getMessageJson().toString()).contains("第一段思考", "第二段思考");
+	}
+
+	@Test
+	void completedReadOnlyToolsAllowOneRecoveryWithoutReexecutingTools() {
+		List<String> names = List.of("kb_search", "list_config_defs", "get_config_def");
+		names.forEach(name -> declareTool(name, ToolMeta.RiskLevel.READ));
+		AtomicLong started = new AtomicLong();
+		AtomicInteger calls = new AtomicInteger();
+		List<Prompt> prompts = new ArrayList<>();
+		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			prompts.add(invocation.getArgument(0));
+			if (calls.getAndIncrement() == 0) {
+				names.forEach(name -> seedExecutedTool(name));
+				started.set(names.size());
+				return Flux.just(reasoning("只读工具后的推理"), terminal("length"));
+			}
+			return Flux.just(chunk("根据只读结果恢复的回答"), terminal("stop"));
+		});
+
+		FrameWire wire = runTurn();
+
+		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.ofType(frames, "retry")).hasSize(1);
+		assertThat(FrameContract.ofType(frames, "delta"))
+			.filteredOn(frame -> "reasoning".equals(frame.get("kind")))
+			.extracting(frame -> frame.get("text")).containsExactly("只读工具后的推理");
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(this.store.get(RUN_ID).getFinalText()).isEqualTo("根据只读结果恢复的回答");
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
+		assertThat(prompts).hasSize(2);
+		List<Message> resumedHistory = prompts.get(1).getInstructions();
+		for (String name : names) {
+			String id = "call-" + name;
+			assertThat(resumedHistory).anyMatch(message -> message instanceof AssistantMessage assistant
+					&& assistant.getToolCalls().stream().anyMatch(call -> id.equals(call.id())));
+			ToolResponseMessage.ToolResponse response = resumedHistory.stream()
+					.filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
+					.flatMap(message -> message.getResponses().stream())
+					.filter(item -> id.equals(item.id())).findFirst().orElseThrow();
+			assertThat(response.responseData()).isEqualTo(this.store.pending(RUN_ID, id).getResultText());
+		}
+		assertThat(this.store.ledger(RUN_ID)).hasSize(names.size());
+		for (String name : names) {
+			assertThat(this.store.ledger(RUN_ID).stream().filter(entry -> name.equals(entry.get("name")))).hasSize(1);
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"missing", "mismatch"})
+	void readOnlyToolHistoryWithoutMatchingPairBlocksRecovery(String fault) {
+		declareTool("kb_search", ToolMeta.RiskLevel.READ);
+		AtomicLong started = new AtomicLong();
+		AtomicInteger calls = new AtomicInteger();
+		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			if (calls.getAndIncrement() == 0) {
+				seedExecutedTool("kb_search");
+				RunSnapshot snapshot = this.store.get(RUN_ID);
+				List<Message> corrupted = this.codec.deserializeAll(snapshot.getMessageJson()).stream()
+						.filter(message -> !(message instanceof ToolResponseMessage)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+				if ("mismatch".equals(fault)) {
+					corrupted.add(ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse(
+							"call-kb_search", "kb_search", "not-the-authoritative-result"))).build());
+				}
+				snapshot.setMessageJson(this.codec.serializeAll(corrupted));
+				this.store.save(snapshot);
+				started.set(1L);
+				return Flux.just(terminal("length"));
+			}
+			return Flux.just(chunk("不应忽略缺失或错误的工具历史"), terminal("stop"));
+		});
+
+		FrameWire wire = runTurn();
+
+		assertThat(FrameContract.ofType(clientView(wire), "retry")).isEmpty();
+		verify(this.chatModel).stream(any(Prompt.class));
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+	}
+
+	@Test
+	void readOnlyToolsSecondEmptyReplyFailsWithoutAThirdRequest() {
+		declareTool("kb_search", ToolMeta.RiskLevel.READ);
+		AtomicLong started = new AtomicLong();
+		AtomicInteger calls = new AtomicInteger();
+		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			if (calls.getAndIncrement() == 0) {
+				seedExecutedTool("kb_search");
+				started.set(1L);
+				return Flux.just(reasoning("只读推理"), terminal("length"));
+			}
+			return Flux.just(terminal("length"));
+		});
+
+		FrameWire wire = runTurn();
+
+		assertThat(FrameContract.ofType(clientView(wire), "retry")).hasSize(1);
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
+		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+	}
+
+	@Test
+	void writeToolAfterEmptyLengthBlocksRecovery() {
+		declareTool("replace_values", ToolMeta.RiskLevel.WRITE);
+		AtomicLong started = new AtomicLong();
+		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			seedExecutedTool("replace_values");
+			started.set(1L);
+			return Flux.just(reasoning("写工具后的推理"), terminal("length"));
+		});
+
+		FrameWire wire = runTurn();
+
+		assertThat(FrameContract.ofType(clientView(wire), "retry")).isEmpty();
+		verify(this.chatModel).stream(any(Prompt.class));
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+	}
+
+	@Test
+	void unknownToolRiskAfterEmptyLengthBlocksRecovery() {
+		AtomicLong started = new AtomicLong();
+		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			seedExecutedTool("unregistered_tool");
+			started.set(1L);
+			return Flux.just(reasoning("未知工具后的推理"), terminal("length"));
+		});
+
+		FrameWire wire = runTurn();
+
+		assertThat(FrameContract.ofType(clientView(wire), "retry")).isEmpty();
 		verify(this.chatModel).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
 	@Test
 	void toolCallBeforeEmptyLengthBlocksRetry() {
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(toolCallTerminal("length")));
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.just(reasoning("工具前思考"), toolCallTerminal("length")));
 
 		FrameWire wire = runTurn();
 
@@ -407,12 +575,33 @@ class EmptyReplyTerminalTest {
 	@Test
 	void sideEffectBeforeEmptyLengthBlocksRetry() {
 		when(this.beacon.startedCount(RUN_ID)).thenReturn(0L, 1L);
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.just(reasoning("副作用前思考"), terminal("length")));
 
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
 		verify(this.chatModel).stream(any(Prompt.class));
+	}
+
+	@Test
+	void strictPendingReadFailureBlocksEmptyReplyRecovery() {
+		this.store.pendingReadFails = true;
+		AtomicInteger calls = new AtomicInteger();
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			if (calls.getAndIncrement() == 0) {
+				return Flux.just(terminal("length"));
+			}
+			return Flux.just(chunk("读取证据失败时不得恢复"), terminal("stop"));
+		});
+
+		FrameWire wire = runTurn();
+
+		assertThat(FrameContract.ofType(clientView(wire), "retry")).isEmpty();
+		verify(this.chatModel).stream(any(Prompt.class));
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(snapshot.getError()).contains(ResilientChatService.EMPTY_REPLY_CODE);
 	}
 
 	@Test
@@ -458,7 +647,8 @@ class EmptyReplyTerminalTest {
 	@Test
 	void cancelDuringEmptyLengthRetryBackoffPreventsSecondUpstream() {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.just(reasoning("取消前思考"), terminal("length")));
 
 		FrameWire wire = runTurn();
 
@@ -775,25 +965,53 @@ class EmptyReplyTerminalTest {
 	}
 
 	/**
-	 * <b>只有思考、正文为空 ⇒ 不重试</b>（L-91 同族）：{@code emittedAny()=true} 时重试会把已发过的
-	 * 思考段再吐一遍，且 {@code retry} 帧会落在思考 delta 之后（帧序契约禁止）。
+	 * 只有思考、正文和工具均为空且无副作用时允许一次模型步恢复；首段思考只保留、不重发。
 	 */
 	@Test
-	void reasoningOnlyEmptyReplyIsNotRetried() {
+	void reasoningOnlyEmptyStopRetriesOnceWithoutReemittingTheFirstSegment() {
 		when(this.chatModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(reasoning("先想一下"), terminal("stop")));
+			.thenReturn(Flux.just(reasoning("先想一下"), terminal("stop")),
+					Flux.just(chunk("恢复后的正文"), terminal("stop")));
 
 		FrameWire wire = runTurn();
 
 		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.ofType(frames, "retry")).hasSize(1);
 		assertThat(FrameContract.ofType(frames, "delta"))
-				.anyMatch(frame -> "reasoning".equals(frame.get("kind")));
-		assertThat(FrameContract.types(frames)).as("已出思考 ⇒ 直接空回复失败，不重试")
-				.doesNotContain("retry")
-				.contains("error");
-		assertThat(FrameContract.oneOfType(frames, "error"))
-				.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE);
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+			.filteredOn(frame -> "reasoning".equals(frame.get("kind")))
+			.extracting(frame -> frame.get("text"))
+			.containsExactly("先想一下");
+		FrameContract.assertConformant(frames);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(snapshot.getFinalText()).isEqualTo("恢复后的正文");
+		assertThat(snapshot.getMessageJson().toString()).contains("先想一下");
+		assertThat(snapshot.getMessageJson().toString().split("先想一下", -1)).hasSize(2);
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
+	}
+
+	@Test
+	void twoReasoningOnlyRepliesFailAfterOneRetryWithoutLosingEitherSegment() {
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.just(reasoning("第一次推理"), terminal("stop")),
+					Flux.just(reasoning("第二次推理"), terminal("stop")));
+
+		FrameWire wire = runTurn();
+
+		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.ofType(frames, "retry")).hasSize(1);
+		assertThat(FrameContract.ofType(frames, "delta"))
+			.filteredOn(frame -> "reasoning".equals(frame.get("kind")))
+			.extracting(frame -> frame.get("text"))
+			.containsExactly("第一次推理", "第二次推理");
+		Map<String, Object> error = FrameContract.oneOfType(frames, "error");
+		assertThat(error).containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE);
+		assertThat((String) error.get("message")).isNotBlank().doesNotContain("finishReason", "runId");
+		FrameContract.assertConformant(frames);
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(snapshot.getMessageJson().toString()).contains("第一次推理", "第二次推理");
 	}
 
 	// ── ⑤ 终态判定函数（参数化，A13/A14） ──
@@ -821,6 +1039,42 @@ class EmptyReplyTerminalTest {
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────
+
+	private void declareTool(String name, ToolMeta.RiskLevel risk) {
+		ToolMeta meta = new ToolMeta();
+		meta.setName(name);
+		meta.setRiskLevel(risk);
+		meta.setChannel(ToolMeta.Channel.BACKEND);
+		when(this.toolRegistry.getMeta(name)).thenReturn(meta);
+	}
+
+	private void seedExecutedTool(String name) {
+		String id = "call-" + name;
+		long now = System.currentTimeMillis();
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(id);
+		pending.setName(name);
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setRequestedAtMs(now);
+		pending.setTranscriptSegmentRequired(false);
+		this.store.putPending(RUN_ID, pending);
+		this.store.claimExecution(RUN_ID, id, "test-instance");
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome("ok");
+		pending.setResultText("{\"ok\":true}");
+		pending.setExecutedAtMs(now);
+		pending.setResolvedAtMs(now);
+		this.store.isExecutionCompletedWithLedger(RUN_ID, pending, pending.getResultText(), 0L,
+				"test-instance", false);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));
+		history.add(AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall(id, "function", name, "{}"))).build());
+		history.add(ToolResponseMessage.builder().responses(List.of(
+				new ToolResponseMessage.ToolResponse(id, name, pending.getResultText()))).build());
+		snapshot.setMessageJson(this.codec.serializeAll(history));
+		this.store.save(snapshot);
+	}
 
 	private FrameWire runTurn() {
 		this.store.seedArchive(RUN_ID,

@@ -25,62 +25,64 @@ import java.util.List;
 @Component
 public class DefinitionSlotCatalog implements DefinitionCatalog {
 
-	private final DefinitionService definitionService;
+    private final DefinitionService definitionService;
 
-	private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper;
 
-	public DefinitionSlotCatalog(DefinitionService definitionService, ObjectMapper objectMapper) {
-		this.definitionService = definitionService;
-		this.objectMapper = objectMapper;
-	}
+    public DefinitionSlotCatalog(DefinitionService definitionService, ObjectMapper objectMapper) {
+        this.definitionService = definitionService;
+        this.objectMapper = objectMapper;
+    }
 
-	@Override
-	public List<SlotDefinition> list() {
-		List<ConfigDefinition> definitions = this.definitionService.findAll();
-		if (CollectionUtils.isEmpty(definitions)) {
-			return List.of();
-		}
-		List<SlotDefinition> out = new ArrayList<>(definitions.size());
-		for (ConfigDefinition definition : definitions) {
-			out.add(toSlot(definition));
-		}
-		return out.isEmpty() ? List.of() : out;
-	}
+    @Override
+    public List<SlotDefinition> list() {
+        List<ConfigDefinition> definitions = this.definitionService.findAll();
+        if (CollectionUtils.isEmpty(definitions)) {
+            return List.of();
+        }
+        List<SlotDefinition> out = new ArrayList<>(definitions.size());
+        for (ConfigDefinition definition : definitions) {
+            out.add(toSlot(definition));
+        }
+        return out.isEmpty() ? List.of() : out;
+    }
 
-	private SlotDefinition toSlot(ConfigDefinition definition) {
-		List<SlotDefinition.SlotField> fields = new ArrayList<>();
-		if (definition.getFields() != null) {
-			for (ConfigField field : definition.getFields()) {
-				fields.add(new SlotDefinition.SlotField(field.getCode(), field.getLabel(), field.isKey(),
-						optionValues(field.getOptionsJson())));
-			}
-		}
-		return new SlotDefinition(definition.getCode(), definition.getName(), fields);
-	}
+    private SlotDefinition toSlot(ConfigDefinition definition) {
+        List<SlotDefinition.SlotField> fields = new ArrayList<>();
+        if (definition.getFields() != null) {
+            for (ConfigField field : definition.getFields()) {
+                List<SlotDefinition.SlotOption> options = options(field.getOptionsJson());
+                fields.add(new SlotDefinition.SlotField(field.getCode(), field.getLabel(), field.isKey(),
+                        options.stream().map(SlotDefinition.SlotOption::value).toList(), options,
+                        field.getFieldType() == ConfigField.FieldType.STRING));
+            }
+        }
+        return new SlotDefinition(definition.getCode(), definition.getName(), fields);
+    }
 
-	private List<String> optionValues(String optionsJson) {
-		if (StringUtils.isBlank(optionsJson)) {
-			return List.of();
-		}
-		try {
-			JsonNode root = this.objectMapper.readTree(optionsJson);
-			if (!root.isArray()) {
-				return List.of();
-			}
-			List<String> values = new ArrayList<>();
-			for (JsonNode option : root) {
-				String value = option.path("value").asText(null);
-				if (StringUtils.isNotBlank(value)) {
-					values.add(value);
-				}
-			}
-			return values.isEmpty() ? List.of() : values;
-		}
-		catch (Exception ex) {
-			if (LogSampling.canAcquire("slot-options-parse")) {
-				log.warn("could not parse options_json; treating options as unenumerable", ex);
-			}
-			return List.of();
-		}
-	}
+    private List<SlotDefinition.SlotOption> options(String optionsJson) {
+        if (StringUtils.isBlank(optionsJson)) {
+            return List.of();
+        }
+        try {
+            JsonNode root = this.objectMapper.readTree(optionsJson);
+            if (!root.isArray()) {
+                return List.of();
+            }
+            List<SlotDefinition.SlotOption> options = new ArrayList<>();
+            for (JsonNode option : root) {
+                String value = option.path("value").asText(null);
+                if (StringUtils.isNotBlank(value)) {
+                    String label = StringUtils.defaultIfBlank(option.path("label").asText(null), value);
+                    options.add(new SlotDefinition.SlotOption(value, label));
+                }
+            }
+            return options.isEmpty() ? List.of() : options;
+        } catch (Exception ex) {
+            if (LogSampling.canAcquire("slot-options-parse")) {
+                log.warn("could not parse options_json; treating options as unenumerable", ex);
+            }
+            return List.of();
+        }
+    }
 }

@@ -46,4 +46,30 @@ class ExcelTemplateBuilderTest {
             assertThat(workbook.getSheet("文档").getDataValidations().size()).isEqualTo(1);
         }
     }
+
+    @Test
+    void openStringSuggestionsDoNotCreateDictionaryValidationAndAllowGst() throws Exception {
+        ConfigField field = new ConfigField();
+        field.setDefCode("MERP_HTAX_SS_050");
+        field.setCode("taxCategoryType");
+        field.setLabel("税种类型");
+        field.setFieldType(FieldType.STRING);
+        field.setRequired(true);
+        field.setOptionsJson("[{\"value\":\"VAT\",\"label\":\"增值税\"}]");
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode("MERP_HTAX_SS_050");
+        definition.setName("税种");
+        definition.setFields(List.of(field));
+
+        byte[] bytes = builder.build(definition);
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            assertThat(workbook.getSheet("税种").getDataValidations().size()).isZero();
+            assertThat((Object) workbook.getSheet("_dict").getRow(0)).isNull();
+            assertThat(workbook.getSheet("税种").getRow(0).getCell(0).getCellComment().getString().getString())
+                    .contains("类型: STRING");
+            workbook.getSheet("税种").createRow(1).createCell(0).setCellValue("GST");
+            assertThat(workbook.getSheet("税种").getRow(1).getCell(0).getStringCellValue()).isEqualTo("GST");
+        }
+    }
 }

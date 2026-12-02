@@ -20,7 +20,6 @@ export interface ExportFilterFormPlan {
 
 export interface ExportFilterFormLabels {
     commonTitle: string
-    commonLabel: string
 }
 
 export function createExportFilterFormPlan(
@@ -30,21 +29,21 @@ export function createExportFilterFormPlan(
 ): ExportFilterFormPlan {
     const selectedCodes = new Set(currentValues.map((item) => item.defCode))
     const selectedSchema = schema.filter((entry) => selectedCodes.has(entry.defCode))
-    const fields: FormFieldSpec[] = [{
-        key: 'common_name',
-        label: selectedSchema.flatMap((entry) => entry.fields).find((field) => field.key === 'name')?.label ?? labels.commonLabel,
-        type: 'text',
-        required: false,
+    const commonField = selectedSchema.flatMap((entry) => entry.fields)
+        .find((field) => field.key === 'taxCalcCommunityCode')
+    const fields: FormFieldSpec[] = commonField ? [{
+        ...toExportFormField(commonField, 'common_tax_unit'),
         sectionKey: '__common__',
         sectionTitle: labels.commonTitle
-    }]
-    const bindings: ExportFilterFieldBinding[] = [{formKey: 'common_name', defCode: null, conditionKey: 'name'}]
-    const commonTargets = selectedSchema.filter((entry) => entry.fields.some((field) => field.key === 'name'))
-        .map((entry) => entry.defCode)
+    }] : []
+    const bindings: ExportFilterFieldBinding[] = commonField
+        ? [{formKey: 'common_tax_unit', defCode: null, conditionKey: 'taxCalcCommunityCode'}]
+        : []
+    const commonTargets = commonField ? selectedSchema.map((entry) => entry.defCode) : []
     selectedSchema.forEach((entry, entryIndex) => {
         let sectionPending = true
         entry.fields.forEach((field) => {
-            if (field.key === 'name') {
+            if (field.key === 'taxCalcCommunityCode') {
                 return
             }
             const formKey = `def${entryIndex}_${field.key}`
@@ -94,9 +93,11 @@ function toExportFormField(field: ExportFilterField, formKey: string): FormField
         type: 'multi_select',
         defaultValue: [],
         ...(field.options === undefined ? {} : {options: field.options}),
-        ...(field.options === undefined && field.optionProvider
-            ? {optionsFrom: {dependsOn: '', sourceId: field.optionProvider}}
-            : {})
+        ...(field.key === 'taxCalcCommunityCode'
+            ? {optionsFrom: {dependsOn: '', sourceId: 'tax-units'}}
+            : field.options === undefined && field.optionProvider
+                ? {optionsFrom: {dependsOn: '', sourceId: field.optionProvider}}
+                : {})
     }
 }
 
@@ -137,8 +138,10 @@ export function exportFilterItems(
 }
 
 function writeCondition(item: ExportFilterItemInput, key: string, value: unknown): void {
-    if ((typeof value === 'string' && value.trim() !== '') || (Array.isArray(value) && value.length > 0)) {
-        item.conditions[key] = value as string | string[]
+    const normalized = Array.isArray(value) ? [...new Set(value)] : value
+    if ((typeof normalized === 'string' && normalized.trim() !== '')
+        || (Array.isArray(normalized) && normalized.length > 0)) {
+        item.conditions[key] = normalized as string | string[]
     } else {
         delete item.conditions[key]
     }

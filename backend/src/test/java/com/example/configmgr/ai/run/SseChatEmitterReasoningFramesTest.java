@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,8 +56,7 @@ class SseChatEmitterReasoningFramesTest {
 	@BeforeEach
 	void setUpEmitter() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
-		this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, new ObjectMapper(), Runnable::run, 256,
-				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
+		this.emitter = newEmitter(RUN_ID, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 	}
 
 	@AfterEach
@@ -187,6 +187,100 @@ class SseChatEmitterReasoningFramesTest {
 	}
 
 	@Test
+	void fragmentedReasoningIsCoalescedWithoutLosingTextOrToolOrdering() {
+		String chunk = "abcd";
+		String expected = chunk.repeat(400);
+		for (int index = 0; index < 400; index++) {
+			this.emitter.reasoningDelta(chunk);
+		}
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-coalesced");
+		pending.setName("create_task");
+		this.emitter.toolStart(pending);
+
+		List<Map<String, Object>> archived = archivedFrames();
+		List<Map<String, Object>> reasoning = archived.stream()
+				.filter(frame -> "delta".equals(frame.get("type")) && "reasoning".equals(frame.get("kind"))).toList();
+		assertThat(reasoning).hasSizeLessThan(100);
+		assertThat(reasoning.stream().map(frame -> frame.get("text").toString()).reduce("", String::concat))
+				.isEqualTo(expected);
+		assertThat(reasoning.getLast().get("seq")).isEqualTo(archived.get(archived.size() - 2).get("seq"));
+		List<com.example.configmgr.ai.history.TranscriptEntry.ToolCallView> calls = List.of(
+				new com.example.configmgr.ai.history.TranscriptEntry.ToolCallView(
+						"call-coalesced", "function", "create_task", "{}"));
+		assertThat(this.emitter.transcriptSegments("entry-coalesced", calls, "", expected)).isNotNull();
+	}
+
+	@Test
+	void bufferedReasoningFlushesBeforeBodyAndNormalDone() {
+		FrameWire wire = FrameWire.attachTo(this.emitter);
+		String expected = emitChunks(this.emitter, "x", 65);
+		this.emitter.textStart();
+		this.emitter.delta("正文");
+		this.emitter.textEnd(2);
+		this.emitter.done(Map.of(), "test-model", Map.of("cancelled", false));
+
+		List<Map<String, Object>> live = wire.frames();
+		List<Map<String, Object>> tail = live.subList(live.size() - 6, live.size());
+		assertThat(types(tail)).containsExactly("delta", "message_end", "message_start", "delta", "message_end", "done");
+		assertThat(tail.get(0)).containsEntry("kind", "reasoning").containsEntry("text", "x");
+		assertThat(tail.get(1)).containsEntry("kind", "reasoning").containsEntry("chars", (long) expected.length());
+		assertThat(tail.get(2)).containsEntry("kind", "text");
+		assertThat(tail.get(3)).containsEntry("text", "正文").doesNotContainKey("kind");
+		assertThat(tail.get(4)).containsEntry("kind", "text");
+		assertThat(tail.get(5)).containsEntry("cancelled", false);
+		assertThat(reasoningText(live)).isEqualTo(expected);
+	}
+
+	@Test
+	void bufferedReasoningFlushesBeforeHeartbeatErrorAndCancelledDone() {
+		FrameWire heartbeatWire = FrameWire.attachTo(this.emitter);
+		String heartbeatExpected = emitChunks(this.emitter, "h", 65);
+		this.emitter.heartbeat(Map.of("phase", "streaming"));
+		List<Map<String, Object>> heartbeat = heartbeatWire.frames();
+		assertThat(types(heartbeat.subList(heartbeat.size() - 2, heartbeat.size())))
+				.containsExactly("delta", "heartbeat");
+		assertThat(reasoningText(heartbeat)).isEqualTo(heartbeatExpected);
+
+		SseChatEmitter errorEmitter = newEmitter("run-reasoning-error", AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
+		FrameWire errorWire = FrameWire.attachTo(errorEmitter);
+		String errorExpected = emitChunks(errorEmitter, "e", 65);
+		errorEmitter.error("TEST_ERROR", "failed");
+		List<Map<String, Object>> error = errorWire.frames();
+		assertThat(types(error.subList(error.size() - 2, error.size()))).containsExactly("delta", "error");
+		assertThat(error.getLast()).containsEntry("code", "TEST_ERROR");
+		assertThat(reasoningText(error)).isEqualTo(errorExpected);
+
+		SseChatEmitter cancelEmitter = newEmitter("run-reasoning-cancel", AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
+		FrameWire cancelWire = FrameWire.attachTo(cancelEmitter);
+		String cancelExpected = emitChunks(cancelEmitter, "c", 65);
+		cancelEmitter.done(Map.of(), "test-model", Map.of("cancelled", true));
+		List<Map<String, Object>> cancelled = cancelWire.frames();
+		assertThat(types(cancelled.subList(cancelled.size() - 2, cancelled.size()))).containsExactly("delta", "done");
+		assertThat(cancelled.getLast()).containsEntry("cancelled", true);
+		assertThat(reasoningText(cancelled)).isEqualTo(cancelExpected);
+	}
+
+	@Test
+	void coalescingAndFrameSplittingPreserveUnicodeGraphemes() {
+		SseChatEmitter unicodeEmitter = newEmitter("run-reasoning-unicode", FrameSizeLimiter.MIN_FRAME_BYTES);
+		String chunk = "😀e\u0301";
+		String expected = emitChunks(unicodeEmitter, chunk, 1000);
+		unicodeEmitter.reasoningEnd();
+
+		List<Map<String, Object>> reasoning = this.frames.readFrom("run-reasoning-unicode", 0L, 0).stream()
+				.filter(frame -> "delta".equals(frame.get("type")) && "reasoning".equals(frame.get("kind"))).toList();
+		assertThat(reasoning).hasSizeLessThan(1000).hasSizeGreaterThan(72);
+		assertThat(reasoningText(reasoning)).isEqualTo(expected);
+		for (Map<String, Object> frame : reasoning) {
+			String text = frame.get("text").toString();
+			assertThat(Character.isLowSurrogate(text.charAt(0))).isFalse();
+			assertThat(Character.isHighSurrogate(text.charAt(text.length() - 1))).isFalse();
+			assertThat(text).doesNotStartWith("\u0301");
+		}
+	}
+
+	@Test
 	void emptyReasoningChunkEmitsNoFrame() {
 		// 上游每帧都带 reasoning_content=""（spring-ai 缺省占位）：不得每帧发一个空思考 delta
 		this.emitter.reasoningDelta("");
@@ -199,6 +293,24 @@ class SseChatEmitterReasoningFramesTest {
 
 	private static List<String> types(List<Map<String, Object>> frames) {
 		return frames.stream().map(frame -> String.valueOf(frame.get("type"))).toList();
+	}
+
+	private SseChatEmitter newEmitter(String runId, int maxFrameBytes) {
+		return new SseChatEmitter(runId, this.store, this.frames, new ObjectMapper(), Runnable::run, 256,
+				maxFrameBytes, SseWriteBudget.direct(), null, null, null);
+	}
+
+	private static String emitChunks(SseChatEmitter emitter, String chunk, int count) {
+		for (int index = 0; index < count; index++) {
+			emitter.reasoningDelta(chunk);
+		}
+		return chunk.repeat(count);
+	}
+
+	private static String reasoningText(List<Map<String, Object>> frames) {
+		return frames.stream()
+				.filter(frame -> "delta".equals(frame.get("type")) && "reasoning".equals(frame.get("kind")))
+				.map(frame -> frame.get("text").toString()).reduce("", String::concat);
 	}
 
 	/**

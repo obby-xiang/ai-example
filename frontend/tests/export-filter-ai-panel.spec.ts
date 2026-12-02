@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import AiPanel from '@/components/AiPanel/AiPanel.vue'
+import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
+import { ElSelect } from 'element-plus'
 import { useAiStore } from '@/stores/ai'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -18,6 +20,8 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
+const taxUnitApi = vi.hoisted(() => ({ list: vi.fn() }))
+vi.mock('@/api/export-filter', () => ({ exportFilterApi: { taxUnits: taxUnitApi.list } }))
 vi.mock('@/utils/markdown', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
   renderMermaidSvg: () => Promise.resolve(null),
@@ -36,13 +40,37 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
   api.health.mockResolvedValue({ available: true })
   api.history.mockResolvedValue({ messages: [] })
+  taxUnitApi.list.mockReset()
+  taxUnitApi.list.mockResolvedValue([{
+    taxCalcCommunityCode: 'TU0001',
+    taxCalcCommunityName: 'Synthetic Tax Unit 0001',
+    taxCalcCommunityNameAlias: '示例计税单元0001',
+    territoryCode: 'CN',
+    enableFlag: 'Y',
+    effectiveDate: '2026-01-01',
+    disableDate: ''
+  }, {
+    taxCalcCommunityCode: 'TU0002',
+    taxCalcCommunityName: 'Synthetic Tax Unit 0002',
+    taxCalcCommunityNameAlias: '示例计税单元0002',
+    territoryCode: 'HK',
+    enableFlag: 'Y',
+    effectiveDate: '2026-01-01',
+    disableDate: ''
+  }])
   installIdentityFixture()
 })
 
 enableAutoUnmount(afterEach)
 
-const initialItems = [{ defCode: 'CURRENCY', conditions: { code: 'CNY', name: '旧名称' } }]
-const finalItems = [{ defCode: 'CURRENCY', conditions: { code: 'EUR', name: '欧元' } }]
+const initialItems = [{
+  defCode: 'MERP_HTAX_SS_040',
+  conditions: { taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001'] }
+}]
+const finalItems = [{
+  defCode: 'MERP_HTAX_SS_040',
+  conditions: { taxRegimeCode: 'R2', taxCalcCommunityCode: ['TU0002'] }
+}]
 
 function args(items = initialItems): string {
   return JSON.stringify({
@@ -50,11 +78,11 @@ function args(items = initialItems): string {
     items,
     currentValues: items,
     schema: [{
-      defCode: 'CURRENCY',
-      defName: '货币字典',
+      defCode: 'MERP_HTAX_SS_040',
+      defName: '税制配置',
       fields: [
-        { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
-        { key: 'name', label: '名称', control: 'FUZZY_TEXT', required: false }
+        { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
+        { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
       ]
     }],
     revision: 4,
@@ -92,12 +120,12 @@ function field(wrapper: VueWrapper, key: string) {
 
 function expectSameForm(wrapper: VueWrapper, readonly: boolean): void {
   expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(1)
-  expect(wrapper.find('[data-section-key="CURRENCY"]').exists()).toBe(true)
-  expect(wrapper.text()).toContain('货币字典')
-  expect((field(wrapper, 'common_name').element as HTMLInputElement).value).toBe('欧元')
-  expect((field(wrapper, 'def0_code').element as HTMLInputElement).value).toBe('EUR')
-  expect((field(wrapper, 'common_name').element as HTMLInputElement).disabled).toBe(readonly)
-  expect((field(wrapper, 'def0_code').element as HTMLInputElement).disabled).toBe(readonly)
+  expect(wrapper.find('[data-section-key="MERP_HTAX_SS_040"]').exists()).toBe(true)
+  expect(wrapper.text()).toContain('税制配置')
+  expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+  expect(wrapper.findComponent(TaxUnitMultiSelect).props('disabled')).toBe(readonly)
+  expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+  expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).disabled).toBe(readonly)
   expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(!readonly)
   expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(!readonly)
   expect(wrapper.find('[data-testid="ro-rows-export-terminal"]').exists()).toBe(false)
@@ -115,8 +143,8 @@ describe('AI export filter terminal rendering', () => {
     const wrapper = mount(AiPanel)
     await wrapper.vm.$nextTick()
 
-    await field(wrapper, 'common_name').setValue('欧元')
-    await field(wrapper, 'def0_code').setValue('EUR')
+    wrapper.findComponent(TaxUnitMultiSelect).findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0002'])
+    await field(wrapper, 'def0_taxRegimeCode').setValue('R2')
     expectSameForm(wrapper, false)
 
     const part = store.messages[0]!.parts[0] as ToolPart

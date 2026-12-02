@@ -16,7 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 真实上下文里的 {@code /health/*}（多实例专项 · 启动底座）：验证四个探针**都被装配成 bean**、
- * 端点映射存在、seed 维度真的读到了播种终态（启动期 DataSeedRunner / GlmSeedRunner 已跑完），
+ * 端点映射存在、seed 维度真的读到了基座播种终态（启动期 DataSeedRunner 已跑完），
  * 并锁住两条跨分支裁决：
  * <ul>
  * <li>Redis DOWN 仍 200（降级不摘流），但 {@code checks.redis=DOWN}、{@code degraded} 点名、
@@ -62,8 +62,7 @@ class HealthEndpointWiringTest {
 				.andExpect(jsonPath("$.checks.redis.status").value("UP"))
 				.andExpect(jsonPath("$.checks.storage.status").value("UP"))
 				.andExpect(jsonPath("$.checks.seed.status").value("UP"))
-				.andExpect(jsonPath("$.checks.seed.detail.base").value("DONE"))
-				.andExpect(jsonPath("$.checks.seed.detail.glm").value("DONE"));
+				.andExpect(jsonPath("$.checks.seed.detail.base").value("DONE"));
 	}
 
 	@Test

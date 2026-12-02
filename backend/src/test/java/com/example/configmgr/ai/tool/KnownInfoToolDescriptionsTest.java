@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.annotation.Tool;
 
 import java.lang.reflect.Method;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -112,8 +113,23 @@ class KnownInfoToolDescriptionsTest {
     }
 
     @Test
+    void createTaskDescriptionSelectsSemanticFieldBeforeNormalizingValues() throws Exception {
+        String annotation = annotationDescription("createTask", String.class, String.class, String[].class,
+                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class,
+                org.springframework.ai.chat.model.ToolContext.class);
+        ToolDefinitionOverride yaml = new YamlToolDefinitionSource().load().find("create_task");
+
+        for (String description : List.of(annotation, yaml.description())) {
+            assertTrue(description.contains("先按用户语义选择字段，再规范化值"), description);
+            assertTrue(description.contains("有效性、类型、状态等描述不得放入编码或名称字段"), description);
+            assertTrue(description.contains("fieldCode=null 仅表示目标定义唯一主键"), description);
+            assertTrue(description.contains("已披露字段元数据"), description);
+        }
+    }
+
+    @Test
     void toolsVersionBumpedForKnownInfoDescriptions() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-        assertEquals("2026-11-30.1", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
+        assertEquals("2026-12-02.4", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
     }
 }

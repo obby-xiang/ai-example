@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ExportFilterFields from '@/components/export/ExportFilterFields.vue'
-import type { ExportFilterItemInput, ExportFilterOption, ExportFilterSchema } from '@/types/export-filter'
+import type { ExportFilterItemInput, ExportFilterOption, ExportFilterSchema, TaxUnitOption } from '@/types/export-filter'
+import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
+import { ElSelect } from 'element-plus'
 
-const optionApi = vi.hoisted(() => ({ list: vi.fn() }))
-vi.mock('@/api/export-filter', () => ({ exportFilterApi: { options: optionApi.list } }))
+const optionApi = vi.hoisted(() => ({ list: vi.fn(), taxUnits: vi.fn() }))
+vi.mock('@/api/export-filter', () => ({ exportFilterApi: { options: optionApi.list, taxUnits: optionApi.taxUnits } }))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -31,9 +33,39 @@ function values(): ExportFilterItemInput[] {
   return [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }]
 }
 
+const taxUnits: TaxUnitOption[] = [{
+  taxCalcCommunityCode: 'TU0001',
+  taxCalcCommunityName: 'Synthetic Tax Unit 0001',
+  taxCalcCommunityNameAlias: '示例计税单元0001',
+  territoryCode: 'CN',
+  enableFlag: 'Y',
+  effectiveDate: '2026-01-01',
+  disableDate: ''
+}, {
+  taxCalcCommunityCode: 'TU0002',
+  taxCalcCommunityName: 'Synthetic Tax Unit 0002',
+  taxCalcCommunityNameAlias: '示例计税单元0002',
+  territoryCode: 'HK',
+  enableFlag: 'Y',
+  effectiveDate: '2026-01-01',
+  disableDate: ''
+}]
+
+const commonTaxUnitSchema: ExportFilterSchema[] = [
+  {
+    defCode: 'MERP_HTAX_SS_040',
+    fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
+  },
+  {
+    defCode: 'MERP_HTAX_SS_050',
+    fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
+  }
+]
+
 describe('ExportFilterFields', () => {
   beforeEach(() => {
     optionApi.list.mockReset()
+    optionApi.taxUnits.mockReset()
   })
 
   it('keeps AI prefill editable and supports common fields', async () => {
@@ -98,6 +130,85 @@ describe('ExportFilterFields', () => {
       { defCode: 'DOC_TYPE', conditions: { category: 'INVOICE' } },
       { defCode: 'TAX_RATE', conditions: { taxType: ['VAT', 'NONE'] } }
     ])
+  })
+
+  it('loads one common tax unit catalog and shares deduplicated codes across configurations', async () => {
+    optionApi.taxUnits.mockResolvedValue(taxUnits)
+    const wrapper = mount(ExportFilterFields, {
+      props: {
+        schema: commonTaxUnitSchema,
+        modelValue: [
+          { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } },
+          { defCode: 'MERP_HTAX_SS_050', conditions: {} }
+        ]
+      }
+    })
+    await flushPromises()
+
+    expect(optionApi.taxUnits).toHaveBeenCalledTimes(1)
+    expect(optionApi.list).not.toHaveBeenCalled()
+    expect(wrapper.findAllComponents(TaxUnitMultiSelect)).toHaveLength(1)
+    expect(wrapper.find('[data-testid="filter-group-__common__"]').exists()).toBe(true)
+    const select = wrapper.findComponent(TaxUnitMultiSelect)
+    const filter = select.findComponent(ElSelect).props('filterMethod') as (query: string) => void
+    await filter('Synthetic Tax Unit 0002')
+    await filter('示例计税单元0001')
+    expect(optionApi.taxUnits).toHaveBeenCalledTimes(1)
+
+    select.findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0001', 'TU0002', 'TU0001'])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([
+      { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] } },
+      { defCode: 'MERP_HTAX_SS_050', conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] } }
+    ])
+  })
+
+  it('validates a common tax unit selection against the single loaded catalog', async () => {
+    optionApi.taxUnits.mockResolvedValue(taxUnits)
+    const wrapper = mount(ExportFilterFields, {
+      props: {
+        schema: commonTaxUnitSchema,
+        modelValue: [
+          { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } },
+          { defCode: 'MERP_HTAX_SS_050', conditions: { taxCalcCommunityCode: ['TU0001'] } }
+        ]
+      }
+    })
+    await flushPromises()
+
+    const valid = (wrapper.vm as unknown as { validate: () => boolean }).validate()
+    await wrapper.vm.$nextTick()
+
+    expect(valid).toBe(true)
+    expect(wrapper.find('[data-testid="field-error-__common__-taxCalcCommunityCode"]').exists()).toBe(false)
+  })
+
+  it('keeps tax unit loading failure retryable instead of showing an empty success', async () => {
+    const first = deferred<TaxUnitOption[]>()
+    const retry = deferred<TaxUnitOption[]>()
+    optionApi.taxUnits.mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise)
+    const wrapper = mount(ExportFilterFields, {
+      props: {
+        schema: commonTaxUnitSchema,
+        modelValue: [
+          { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } },
+          { defCode: 'MERP_HTAX_SS_050', conditions: {} }
+        ]
+      }
+    })
+    await wrapper.vm.$nextTick()
+    first.reject(new Error('offline'))
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="options-error-__common__-taxCalcCommunityCode"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="options-empty-__common__-taxCalcCommunityCode"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="options-retry-__common__-taxCalcCommunityCode"]').trigger('click')
+    retry.resolve(taxUnits)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="options-error-__common__-taxCalcCommunityCode"]').exists()).toBe(false)
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
+    expect(optionApi.taxUnits).toHaveBeenCalledTimes(2)
   })
 
   it('shows dynamic option loading error and retry without clearing selected values', async () => {

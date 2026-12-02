@@ -125,6 +125,25 @@ class CreateTaskExportFilterDraftTest {
     }
 
     @Test
+    void createTaskSplitsMultiConfigurationConditionsIntoExistingDraftItems() {
+        when(this.schemaService.schemaFor("HTAX_A")).thenReturn(List.of(
+                definition("codeA", ExportFilterControl.EXACT_TEXT)));
+        when(this.schemaService.schemaFor("HTAX_B")).thenReturn(List.of(
+                definition("codeB", ExportFilterControl.EXACT_TEXT)));
+
+        this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask("""
+                {"type":"EXPORT","defCodes":["HTAX_A","HTAX_B"],"conditions":{"fields":[
+                  {"defCode":"HTAX_A","fieldCode":"codeA","operator":"EQ","value":"A1"},
+                  {"defCode":"HTAX_B","fieldCode":"codeB","operator":"EQ","value":"B1"}
+                ]}}
+                """));
+
+        assertThat(writtenItems()).containsExactly(
+                new ExportJobInput.Item("HTAX_A", Map.of("codeA", "A1")),
+                new ExportJobInput.Item("HTAX_B", Map.of("codeB", "B1")));
+    }
+
+    @Test
     void createTaskRejectsPublicAndUndeclaredFieldsWithoutWritingADraft() {
         when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
                 definition("code", ExportFilterControl.EXACT_TEXT)));

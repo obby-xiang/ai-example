@@ -1,11 +1,11 @@
-version: 2026-11-30.1
+version: 2026-12-02.4
 lang: zh
 tools:
   - toolKey: list_config_defs
     title: 列出配置定义
     description: >-
       列出配置定义目录，用于按名称、编码或层级查找定义、确认编码；返回编码、名称、层级和字段数，
-      按 sortOrder、code 稳定排序。level 可收窄为 GLOBAL/REGION/PROJECT，省略表示全部层级；
+      按 sortOrder、code 稳定排序。level 可收窄为 GLOBAL/COUNTRY/TAX_UNIT，省略表示全部层级；
       最多返回前 50 个，超出时给出总数，不把截断清单当作全集。无匹配时返回“没有找到配置定义”。
       已确知编码且需要字段详情时改用 get_config_def；不要用本工具代替创建任务。
   - toolKey: get_config_def
@@ -37,9 +37,14 @@ tools:
     title: 创建任务
     description: >-
       用户明确要新建导出/导入任务时直接调用 create_task，不以 list_config_defs 或 get_config_def 作为创建前置。
-      需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 省略 conditions 或传 {} 均为明确全量，原始未决条件必须保留不得清空，禁止 fields=[]。
-      非空 conditions 只允许一个 defCode，字段必须属于该配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、
-      FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理，公共范围字段不得传入。字段未知时保留 fieldCode=null，由宿主解析或收集，不得猜测。
+      需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。
+      defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
+      先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时查已披露字段元数据或用既有澄清机制；
+      fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段的兜底，不得省略条件或清空 fields。
+      非空 conditions 按 defCodes 分组：单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带属于所选 defCodes 的 defCode，同配置同字段不得重复。
+      公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=[明确编码/完整英文名/完整中文别名]，可省略 defCode 共享到所有支持的已选配置；也接受 EQ+单个字符串并由宿主归一为 IN 数组，部分或歧义引用必须澄清，不擅自选择。
+      字段必须属于目标配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、
+      FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理；创建条件只接受 fields，不使用独立范围键。
       defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。
       标题不追问，缺省按类型生成；类型无法判断时才用 TASK_TYPE 表单。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。
       未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。
@@ -49,7 +54,7 @@ tools:
     description: >-
       启动配置导出作业（需要用户确认）。前置：EXPORT 任务已选配置项；CANCELLED 任务不得启动，
       已有成功 EXPORT 作业不得重复导出；任务 COMPLETED 本身不能替代 EXPORT 作业状态，
-      不得仅凭任务状态拒绝其他合法启动；无同类在途作业。下载或打开编辑器只在用户明确要求时进行（已完成状态本身不是授权）。
+      不得仅凭任务状态拒绝其他合法启动；无同类在途作业。受理不代表完成，以页面真实终态为准。下载或打开编辑器只在用户明确要求时进行（已完成状态本身不是授权）。
   - toolKey: start_precheck
     title: 启动预检查作业
     description: >-

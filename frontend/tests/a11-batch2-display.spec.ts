@@ -461,6 +461,20 @@ describe('批次2 · recoveryGap 的中性呈现', () => {
 })
 
 describe('批次2 · 错误卡两层文案', () => {
+  it('创建澄清失败在面板实际显示可行动说明，而不是空回复旧文案', async () => {
+    const reply = buildMessage([{ kind: 'text', seg: 0, text: '', streaming: false }])
+    reply.id = 'a-clarify'
+    reply.errorCard = buildErrorCard(
+      'CREATE_ENTRY_CLARIFICATION_REQUIRED',
+      '未能确定配置项或筛选条件，请补充后再试。'
+    )
+    const wrapper = await mountPanel([reply])
+    const card = wrapper.get('[data-testid="error-card-a-clarify"]')
+    expect(card.text()).toContain('未能确定配置项或筛选条件，请补充后再试。')
+    expect(card.text()).not.toContain('本轮没有返回内容')
+    expect(card.text()).not.toContain('模型没有返回任何内容')
+  })
+
   it('首屏是用户向摘要，机器码与后端原文收进诊断详情', async () => {
     const reply = buildMessage([{ kind: 'text', seg: 0, text: '半截', streaming: false }])
     reply.id = 'a-err'

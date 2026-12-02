@@ -42,7 +42,8 @@ public class DefinitionController {
                 : definitionService.findAll();
         if (StringUtils.isNotBlank(keyword)) {
             defs = defs.stream().filter(d ->
-                    d.getCode().contains(keyword) || d.getName().contains(keyword)).toList();
+                    d.getCode().contains(keyword) || d.getName().contains(keyword)
+                            || StringUtils.contains(d.getKeyword(), keyword)).toList();
         }
         return ApiResponse.ok(defs);
     }

@@ -114,7 +114,7 @@ const DEFS: ConfigDefinition[] = [
   {
     code: 'REGION',
     name: '地区',
-    level: 'REGION',
+    level: 'COUNTRY',
     description: '',
     sortOrder: 2,
     fields: [

@@ -8,6 +8,8 @@ import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.definition.service.ConfigRowIdentity;
+import com.example.configmgr.definition.service.ConfigScope;
 import com.example.configmgr.definition.service.DependencyResolver;
 import com.example.configmgr.excel.ExcelReader;
 import com.example.configmgr.file.FileStorageService;
@@ -126,6 +128,7 @@ public class ImportJobRunner {
     private void importItem(Job job, String defCode, Long itemId, int itemCount,
                             RunState state, ItemState item) throws Exception {
         ConfigDefinition def = definitionService.findByCode(defCode);
+        ConfigRowIdentity.requireWritable(def);
         List<ConfigField> keyFields = def.getFields().stream()
                 .filter(ConfigField::isKey).toList();
         stagingRowRepository.deleteByTaskIdAndDefCode(job.getTaskId(), defCode);
@@ -142,8 +145,7 @@ public class ImportJobRunner {
                 itemCount - state.startedItems);
         progressService.updateItem(itemId, 0, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-        String scopeType = def.getLevel() == ConfigDefinition.ConfigLevel.GLOBAL ? "GLOBAL"
-                : def.getLevel() == ConfigDefinition.ConfigLevel.REGION ? "REGION" : "PROJECT";
+        String scopeType = ConfigScope.scopeType(def);
         stageRows(job, def, defCode, scopeType, keyFields, rows, itemId, state, item);
         if (state.cancelled) {
             return;
@@ -176,9 +178,9 @@ public class ImportJobRunner {
 
     private ConfigStagingRow stagingRow(Job job, ConfigDefinition def, String defCode, String scopeType,
                                         List<ConfigField> keyFields, Map<String, Object> row) throws Exception {
+        ConfigRowIdentity.requireWritable(def);
         String rowKey = buildRowKey(row, keyFields);
-        String scopeKey = (String) row.get(def.getLevel() == ConfigDefinition.ConfigLevel.REGION
-                ? "regionCode" : "projectCode");
+        String scopeKey = ConfigScope.scopeKey(def, row);
         ConfigStagingRow sr = new ConfigStagingRow();
         sr.setTaskId(job.getTaskId());
         sr.setDefCode(defCode);
@@ -243,7 +245,9 @@ public class ImportJobRunner {
                 "status", status, "errors", errorCount);
     }
 
-    /** 作业级 issue 的 {@code def_code} 哨兵（{@code validation_issues.def_code} 为 NOT NULL；同 ExportJobRunner 口径）。 */
+    /**
+     * 作业级 issue 的 {@code def_code} 哨兵（{@code validation_issues.def_code} 为 NOT NULL；同 ExportJobRunner 口径）。
+     */
     private ValidationIssue jobLevelIssue(Long jobId, Long taskId) {
         ValidationIssue issue = new ValidationIssue();
         issue.setJobId(jobId);
@@ -293,7 +297,9 @@ public class ImportJobRunner {
         return sb.toString();
     }
 
-    /** 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。 */
+    /**
+     * 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。
+     */
     private void publishProgress(Job job, ConfigDefinition def, int processed, int total) {
         int pct = total > 0 ? (processed * 100 / total) : 0;
         taskSseService.publish(job.getTaskId(), "JOB_PROGRESS", Map.of(

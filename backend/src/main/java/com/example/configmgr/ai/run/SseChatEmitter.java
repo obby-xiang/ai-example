@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
@@ -683,13 +682,21 @@ public class SseChatEmitter {
     private final AtomicBoolean reasoningSegmentOpen = new AtomicBoolean(false);
 
     /**
-     * <b>L-91</b>：当前思考段已发出的字符数（{@code message_end(chars)} 的对账来源）。
+     * <b>L-91</b>：当前思考段已接收的字符数（含待合帧部分，{@code message_end(chars)} 的对账来源）。
      *
      * <p>
      * 与正文段同口径：{@code chars} = 本段 {@code delta} 文本长度之和 —— 前端按 delta 拼接渲染，
      * 二者不相等就意味着"前端看到的思考"与"帧契约声明的思考"分家。
      */
     private final AtomicLong reasoningChars = new AtomicLong(0);
+
+    private static final int REASONING_IMMEDIATE_CHUNKS = 64;
+
+    private static final int REASONING_COALESCED_CHARS = 512;
+
+    private final StringBuilder pendingReasoning = new StringBuilder();
+
+    private int reasoningChunks;
 
     /**
      * 轮终态标志（S1-1 修复批）：置位后不再向订阅者收新帧，已入队帧由各自 drain 排空后收尾。
@@ -2785,6 +2792,9 @@ public class SseChatEmitter {
      * 空串/空白片<b>不发帧</b> —— Spring AI 对"本片没有 reasoning"用空串占位
      * （见 {@code ReasoningContentUpstreamProbeTest}），照发会把每个正文分片
      * 都变成一个空思考 delta。
+     *
+     * <p>短段保持逐片即时发送；同一段超过 64 片后在累计达到 512 字符时合帧冲刷，避免小分片耗尽
+     * 事件日志窗口。任何后续帧（含工具、挂起和终帧）都会先冲刷缓冲，合帧不改变文本或顺序。
      */
     public void reasoningDelta(String text) {
         if (StringUtils.isEmpty(text)) {
@@ -2795,12 +2805,21 @@ public class SseChatEmitter {
             synchronized (this.emitLock) {
                 if (this.reasoningSegmentOpen.compareAndSet(false, true)) {
                     this.reasoningChars.set(0L);
+                    this.reasoningChunks = 0;
                     messageBoundary("start", "reasoning", null);
                 }
                 // chars 口径 = 原文长度（分片只改变帧数，不改变文本）：message_end.chars 因此等于
                 // 前端按到达顺序拼接的思考文本长度。
                 this.reasoningChars.addAndGet(text.length());
-                emitDeltaText("reasoning", text);
+                this.reasoningChunks++;
+                if (this.reasoningChunks <= REASONING_IMMEDIATE_CHUNKS) {
+                    emitDeltaText("reasoning", text);
+                } else {
+                    this.pendingReasoning.append(text);
+                    if (this.pendingReasoning.length() >= REASONING_COALESCED_CHARS) {
+                        flushPendingReasoning();
+                    }
+                }
             }
         } finally {
             flushWakeSyncIfUnlocked();
@@ -2876,6 +2895,15 @@ public class SseChatEmitter {
         emit(frame);
     }
 
+    private void flushPendingReasoning() {
+        if (this.pendingReasoning.isEmpty()) {
+            return;
+        }
+        String text = this.pendingReasoning.toString();
+        this.pendingReasoning.setLength(0);
+        emitDeltaText("reasoning", text);
+    }
+
     public boolean reasoningEnd() {
         return isReasoningEnded();
     }
@@ -2907,6 +2935,7 @@ public class SseChatEmitter {
                 if (!this.reasoningSegmentOpen.compareAndSet(true, false)) {
                     return false;
                 }
+                flushPendingReasoning();
                 messageBoundary("end", "reasoning", Map.of("chars", this.reasoningChars.getAndSet(0)));
                 return true;
             }
@@ -4590,6 +4619,7 @@ public class SseChatEmitter {
                         && (this.terminalFrameSeen.get() || this.terminating.get())) {
                     return false;
                 }
+                flushPendingReasoning();
                 outcome = archiveAndFanOut(frame, frameType);
             }
         } finally {

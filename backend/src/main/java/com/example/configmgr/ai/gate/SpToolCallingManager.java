@@ -45,7 +45,6 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
-import com.example.configmgr.ai.tool.CreateTaskIntent;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.ai.tool.SheetAudit;
 import com.example.configmgr.ai.tool.SheetSwitches;
@@ -454,13 +453,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.createTaskReferenceResolver = resolver;
     }
 
-    private CreateTaskEvidenceResolver createTaskEvidenceResolver;
-
-    @Autowired(required = false)
-    public void setCreateTaskEvidenceResolver(CreateTaskEvidenceResolver resolver) {
-        this.createTaskEvidenceResolver = resolver;
-    }
-
     public SpToolCallingManager(RunStore store, RunRegistry registry, ConfirmGate gate, ToolRegistry toolRegistry,
                                 MessageJsonCodec codec, ToolActivityBeacon beacon, CancellationRegistry cancellations,
                                 ToolResultLimiter limiter, List<FrontendToolGuard> frontendGuards) {
@@ -729,15 +721,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     public static final String TOOL_CONTEXT_CREATE_ENTRY_CORRECTION = "createEntryCorrection";
 
     /**
-     * correction 的结构化来源；缺失时按 references-unresolved 严格校验。
-     */
-    public static final String TOOL_CONTEXT_CREATE_ENTRY_CORRECTION_MODE = "createEntryCorrectionMode";
-
-    public static final String CREATE_ENTRY_CORRECTION_MISSING_ACTION = "missing-action";
-
-    public static final String CREATE_ENTRY_CORRECTION_REFERENCES_UNRESOLVED = "references-unresolved";
-
-    /**
      * 本轮正文、推理与人工等待 park 的<b>分段捕获器</b>（进程内、随 run 的请求对象走，不落全局表）。
      *
      * <p>每个工具跳只取走当前正文与推理段，并在该跳聚合消息持久化后同时清空。终态、取消与失败的
@@ -981,9 +964,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private CreateTaskReferenceResolver.Resolution resolveCreateTaskReferences(String runId, AiContext context,
                                                                                PendingToolCall pending, Prompt prompt) {
-        completeCreateTaskType(pending, prompt, context);
-        if (!TOOL_CREATE_TASK.equals(pending.getName())
-                || com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(pending.getArguments())) {
+        if (!TOOL_CREATE_TASK.equals(pending.getName())) {
             return null;
         }
         if (this.createTaskReferenceResolver == null) {
@@ -994,50 +975,12 @@ public class SpToolCallingManager implements ToolCallingManager {
             return resolution;
         }
         CreateTaskReferenceResolver.Resolution resolution = this.createTaskReferenceResolver.resolve(pending.getArguments());
-        if (shouldUseEvidence(resolution) && this.createTaskEvidenceResolver != null) {
-            resolution = resolveWithEvidence(pending.getArguments(), lastRealUserText(prompt), resolution);
-        }
         if (resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED) {
             pending.setArguments(resolution.canonicalArguments());
         } else if (resolution.status() == CreateTaskReferenceResolver.Status.FAILED) {
             blockCreateTaskReferences(runId, pending, resolution);
         }
         return resolution;
-    }
-
-    private void completeCreateTaskType(PendingToolCall pending, Prompt prompt, AiContext context) {
-        if (!TOOL_CREATE_TASK.equals(pending.getName())
-                || !com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(pending.getArguments())) {
-            return;
-        }
-        CreateTaskIntent intent = CreateTaskIntent.resolve(lastRealUserText(prompt), context);
-        if (intent.isCreationRequested() && intent.taskType() != null) {
-            pending.setArguments(CreateTaskIntent.withTaskType(pending.getArguments(), intent.taskType()));
-        }
-    }
-
-    private boolean shouldUseEvidence(CreateTaskReferenceResolver.Resolution resolution) {
-        return resolution.status() == CreateTaskReferenceResolver.Status.UNRESOLVED
-                || resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED
-                && this.createTaskEvidenceResolver != null
-                && this.createTaskEvidenceResolver.hasNoConditionEntries(resolution.canonicalArguments());
-    }
-
-    private CreateTaskReferenceResolver.Resolution resolveWithEvidence(String arguments, String userText,
-                                                                       CreateTaskReferenceResolver.Resolution fallback) {
-        if (StringUtils.isBlank(userText)) {
-            return fallback;
-        }
-        return this.createTaskEvidenceResolver.resolve(arguments, userText)
-                .map(this.createTaskReferenceResolver::resolve)
-                .filter(resolution -> resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED)
-                .orElse(fallback);
-    }
-
-    private static String lastRealUserText(Prompt prompt) {
-        return prompt.getInstructions().stream()
-                .filter(message -> message instanceof UserMessage && !SyntheticMessages.isSynthetic(message))
-                .reduce((first, second) -> second).map(Message::getText).orElse(null);
     }
 
     private static boolean isCreateTaskReferenceBlocked(PendingToolCall pending) {
@@ -1068,15 +1011,14 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * MISSING_ACTION 允许宿主后续收集空条件；REFERENCES_UNRESOLVED 仍要求完整非空条件。
+     * 引用未决纠正要求完整非空条件。
      */
     private void prepareCorrectedCreateTaskBatch(ToolBatchState state, List<PendingToolCall> pendings,
                                                  Map<String, CreateTaskReferenceResolver.Resolution> createTaskResolutions) {
         PendingToolCall candidate = pendings.getFirst();
         CreateTaskReferenceResolver.Resolution resolution = createTaskResolutions.get(candidate.getToolCallId());
         if (pendings.size() == 1 && isResolvedCreateTask(candidate, resolution)
-                && (!this.createTaskReferenceResolver.hasEmptyConditions(candidate.getArguments())
-                || isMissingActionCorrection(state.prompt))) {
+                && !this.createTaskReferenceResolver.hasEmptyConditions(candidate.getArguments())) {
             preparePending(state, candidate, 1, resolution);
             return;
         }
@@ -1105,12 +1047,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     private boolean isCreateEntryCorrection(Prompt prompt) {
         Map<String, Object> toolContext = toolContextOf(prompt);
         return toolContext != null && Boolean.TRUE.equals(toolContext.get(TOOL_CONTEXT_CREATE_ENTRY_CORRECTION));
-    }
-
-    private boolean isMissingActionCorrection(Prompt prompt) {
-        Map<String, Object> toolContext = toolContextOf(prompt);
-        return toolContext != null && CREATE_ENTRY_CORRECTION_MISSING_ACTION.equals(
-                toolContext.get(TOOL_CONTEXT_CREATE_ENTRY_CORRECTION_MODE));
     }
 
     private void preparePending(ToolBatchState state, PendingToolCall pending, int batchSize,
@@ -1299,13 +1235,12 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static boolean isCreatePrerequisiteReadTool(String name) {
-        return CreateTaskIntent.isPrerequisiteReadTool(name);
-    }
-
-    private boolean shouldSkipReadBeforeCreate(ToolBatchState state) {
-        return isCreateTaskAwaitingExecution(state.runId)
-                || CreateTaskIntent.fromContext(state.context).isCreationRequested()
-                || CreateTaskIntent.resolve(lastRealUserText(state.prompt), state.context).isCreationRequested();
+        return switch (StringUtils.defaultString(name)) {
+            case AiToolNames.LIST_CONFIG_DEFS, AiToolNames.GET_CONFIG_DEF, AiToolNames.LIST_TASKS,
+                 AiToolNames.GET_WORKSPACE_STATE, AiToolNames.UI_SNAPSHOT, "read_tool_result", "kb_search",
+                 "kb_read_doc", "kb_lookup_term" -> true;
+            default -> false;
+        };
     }
 
     private ToolResponseMessage.ToolResponse skipAsReadBeforeCreate(String runId, PendingToolCall pending) {
@@ -1360,7 +1295,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             addPreflightBlockedResponse(state, pending);
             return;
         }
-        if (isCreatePrerequisiteReadTool(pending.getName()) && shouldSkipReadBeforeCreate(state)) {
+        if (isCreatePrerequisiteReadTool(pending.getName()) && isCreateTaskAwaitingExecution(state.runId)) {
             emitToolStartOnce(state.runId, state.toolStarted, pending);
             state.responses.add(skipAsReadBeforeCreate(state.runId, pending));
             traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());

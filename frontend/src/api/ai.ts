@@ -5,48 +5,48 @@
  * http.ts 的 post/get，由拦截器原样放行。
  */
 
-import type { AxiosRequestConfig } from 'axios'
-import { ApiError, del, get, http, post } from './http'
-import { reattach, streamChat } from './sse'
-import { logCaughtError } from '@/utils/log-caught-error'
-import type { SseFrameHandlers, SseStreamOptions } from './sse'
-import { getActivePinia } from 'pinia'
-import { useWorkspaceStore } from '@/stores/workspace'
-import type { TenantUsersEntry } from '@/utils/ai-identity'
-import { normalizeSessionId } from '@/utils/ai-identity'
-import type { WorkspaceOwnerEvidence } from '@/utils/workspace-owner'
+import type {AxiosRequestConfig} from 'axios'
+import {ApiError, del, get, http, post} from './http'
+import {reattach, streamChat} from './sse'
+import {logCaughtError} from '@/utils/log-caught-error'
+import type {SseFrameHandlers, SseStreamOptions} from './sse'
+import {getActivePinia} from 'pinia'
+import {useWorkspaceStore} from '@/stores/workspace'
+import type {TenantUsersEntry} from '@/utils/ai-identity'
+import {normalizeSessionId} from '@/utils/ai-identity'
+import type {WorkspaceOwnerEvidence} from '@/utils/workspace-owner'
 import type {
-  AiCancelResult,
-  AiChatContext,
-  AiChatRequest,
-  AiHealth,
-  ContextSnapshot,
-  AiHistory,
-  SessionPurgeResponse,
-  AiRunCurrent,
-  ConfirmRequest,
-  ConfirmResult,
-  FrontendToolResultAck,
-  FrontendToolResultRequest,
-  StreamCloseInfo
+    AiCancelResult,
+    AiChatContext,
+    AiChatRequest,
+    AiHealth,
+    ContextSnapshot,
+    AiHistory,
+    SessionPurgeResponse,
+    AiRunCurrent,
+    ConfirmRequest,
+    ConfirmResult,
+    FrontendToolResultAck,
+    FrontendToolResultRequest,
+    StreamCloseInfo
 } from '@/types/ai'
 
 /** POST /api/ai/chat（SSE 一轮对话；409→SESSION_BUSY 携 runId，503→池饱和/无 key/无 Redis）。 */
 export function chat(
-  request: AiChatRequest,
-  handlers?: SseFrameHandlers,
-  options?: SseStreamOptions
+    request: AiChatRequest,
+    handlers?: SseFrameHandlers,
+    options?: SseStreamOptions
 ): Promise<StreamCloseInfo> {
-  return streamChat(request, handlers, options)
+    return streamChat(request, handlers, options)
 }
 
 /** GET /api/ai/events/{runId}（reattach：回放状态类帧 + 续收实时帧）。 */
 export function reattachRun(
-  runId: string,
-  handlers?: SseFrameHandlers,
-  options?: SseStreamOptions
+    runId: string,
+    handlers?: SseFrameHandlers,
+    options?: SseStreamOptions
 ): Promise<StreamCloseInfo> {
-  return reattach(runId, handlers, options)
+    return reattach(runId, handlers, options)
 }
 
 /**
@@ -56,11 +56,11 @@ export function reattachRun(
  * <p>`config` 用于显式身份头与挂起归属证据：身份头避免切身份后误发；归属证据决定能否附带当前工作区。
  */
 interface WorkspaceRequestConfig extends AxiosRequestConfig {
-  workspaceOwnerEvidence?: WorkspaceOwnerEvidence
+    workspaceOwnerEvidence?: WorkspaceOwnerEvidence
 }
 
 export function confirm(request: ConfirmRequest, config?: WorkspaceRequestConfig): Promise<ConfirmResult> {
-  return post<ConfirmResult>('/ai/confirm', withWorkspaceContext(request, config?.workspaceOwnerEvidence), config)
+    return post<ConfirmResult>('/ai/confirm', withWorkspaceContext(request, config?.workspaceOwnerEvidence), config)
 }
 
 /**
@@ -69,38 +69,38 @@ export function confirm(request: ConfirmRequest, config?: WorkspaceRequestConfig
  * <p>`config` 同 {@link confirm}：提交时身份显式随请求发出，避免切换到新身份后旧回灌被 409 丢弃。
  */
 export function frontendToolResult(
-  request: FrontendToolResultRequest,
-  config?: WorkspaceRequestConfig
+    request: FrontendToolResultRequest,
+    config?: WorkspaceRequestConfig
 ): Promise<FrontendToolResultAck> {
-  return post<FrontendToolResultAck>('/ai/frontend-tool-result',
-    withWorkspaceContext(request, config?.workspaceOwnerEvidence), config)
+    return post<FrontendToolResultAck>('/ai/frontend-tool-result',
+        withWorkspaceContext(request, config?.workspaceOwnerEvidence), config)
 }
 
 /**
  * 只有挂起归属可证明时才附带当前工作区；明确跨任务或证据缺失均不附带，由后端做最终校验。
  */
 function withWorkspaceContext<T extends object>(request: T, evidence?: WorkspaceOwnerEvidence): T {
-  if (evidence?.known !== true) {
-    return request
-  }
-  const context = currentWorkspaceContext()
-  if (!context || evidence.taskId !== null && evidence.taskId !== context.taskId) {
-    return request
-  }
-  return { ...request, context } as T
+    if (evidence?.known !== true) {
+        return request
+    }
+    const context = currentWorkspaceContext()
+    if (!context || evidence.taskId !== null && evidence.taskId !== context.taskId) {
+        return request
+    }
+    return {...request, context} as T
 }
 
 /** 当前工作区上下文（无活动 pinia / store 异常 ⇒ undefined，绝不阻断请求）。 */
 function currentWorkspaceContext(): AiChatContext | undefined {
-  try {
-    if (!getActivePinia()) {
-      return undefined
+    try {
+        if (!getActivePinia()) {
+            return undefined
+        }
+        return useWorkspaceStore().buildContext()
+    } catch (error) {
+        logCaughtError(error, 'api/ai.ts:102')
+        return undefined
     }
-    return useWorkspaceStore().buildContext()
-  } catch (error) {
-      logCaughtError(error, 'api/ai.ts:102')
-    return undefined
-  }
 }
 
 /**
@@ -113,36 +113,36 @@ function currentWorkspaceContext(): AiChatContext | undefined {
  * 十进制字符串反序列化为 long 是标准行为。数值 `sessionId` 字段不再回读。
  */
 export async function createSession(): Promise<string> {
-  const response = await http.post('/ai/session', undefined, {
-    responseType: 'text',
-    transformResponse: [(data: unknown) => data]
-  })
-  const sessionId = extractSessionId(response.data)
-  if (!sessionId) {
-    throw new Error('Session creation failed: response is missing a valid sessionId')
-  }
-  return sessionId
+    const response = await http.post('/ai/session', undefined, {
+        responseType: 'text',
+        transformResponse: [(data: unknown) => data]
+    })
+    const sessionId = extractSessionId(response.data)
+    if (!sessionId) {
+        throw new Error('Session creation failed: response is missing a valid sessionId')
+    }
+    return sessionId
 }
 
 /** 从原始响应文本（或已解析对象）里取十进制会话号；非法一律 ''。 */
 function extractSessionId(body: unknown): string {
-  if (typeof body === 'string') {
-    // 只认 `data` 对象里的字段（响应若回显请求体，裸扫全串可能命中第二处 `sessionId`）。
-    // 没有 `data` 包装时退回整串（裸对象契约）。从 `"data"` 起点往后找，避免被 data 内的嵌套对象截断。
-    const dataIndex = body.search(/"data"\s*:\s*\{/)
-    const scope = dataIndex >= 0 ? body.slice(dataIndex) : body
-    const authoritative = /"sessionIdText"\s*:\s*"([1-9]\d*)"/.exec(scope)
-    return authoritative ? authoritative[1] : ''
-  }
-  if (body && typeof body === 'object') {
-    const envelope = body as {
-      sessionIdText?: unknown
-      data?: { sessionIdText?: unknown }
+    if (typeof body === 'string') {
+        // 只认 `data` 对象里的字段（响应若回显请求体，裸扫全串可能命中第二处 `sessionId`）。
+        // 没有 `data` 包装时退回整串（裸对象契约）。从 `"data"` 起点往后找，避免被 data 内的嵌套对象截断。
+        const dataIndex = body.search(/"data"\s*:\s*\{/)
+        const scope = dataIndex >= 0 ? body.slice(dataIndex) : body
+        const authoritative = /"sessionIdText"\s*:\s*"([1-9]\d*)"/.exec(scope)
+        return authoritative ? authoritative[1] : ''
     }
-    return normalizeSessionId(envelope.sessionIdText)
-      || normalizeSessionId(envelope.data?.sessionIdText)
-  }
-  return ''
+    if (body && typeof body === 'object') {
+        const envelope = body as {
+            sessionIdText?: unknown
+            data?: { sessionIdText?: unknown }
+        }
+        return normalizeSessionId(envelope.sessionIdText)
+            || normalizeSessionId(envelope.data?.sessionIdText)
+    }
+    return ''
 }
 
 /**
@@ -153,12 +153,12 @@ function extractSessionId(body: unknown): string {
  * —— 字段兼容由 store 的 `normalizeTenantEntry` 收口。
  */
 export function tenantUsers(): Promise<TenantUsersEntry[]> {
-  return get<TenantUsersEntry[]>('/ai/tenants')
+    return get<TenantUsersEntry[]>('/ai/tenants')
 }
 
 /** POST /api/ai/cancel/{runId}（取消一轮；幂等，重复返回 alreadyCancelled=true）。 */
 export function cancel(runId: string, config?: AxiosRequestConfig): Promise<AiCancelResult> {
-  return post<AiCancelResult>(`/ai/cancel/${encodeURIComponent(runId)}`, undefined, config)
+    return post<AiCancelResult>(`/ai/cancel/${encodeURIComponent(runId)}`, undefined, config)
 }
 
 /**
@@ -169,41 +169,41 @@ export function cancel(runId: string, config?: AxiosRequestConfig): Promise<AiCa
  * 前收敛。幂等（重复刷新/重复取消不重复副作用）。
  */
 export function cancelClientRequest(
-  request: { sessionId: string; clientRequestId: string },
-  config?: AxiosRequestConfig
+    request: { sessionId: string; clientRequestId: string },
+    config?: AxiosRequestConfig
 ): Promise<{
-  cancelled: boolean
-  alreadyCancelled: boolean
-  clientRequestId?: string
-  sessionId?: string
-  runId?: string | null
-  pendingRun?: boolean
-  redisFlagWritten?: boolean
-  degraded?: boolean
-  note?: string
+    cancelled: boolean
+    alreadyCancelled: boolean
+    clientRequestId?: string
+    sessionId?: string
+    runId?: string | null
+    pendingRun?: boolean
+    redisFlagWritten?: boolean
+    degraded?: boolean
+    note?: string
 }> {
-  return post('/ai/cancel/client-request', request, config)
+    return post('/ai/cancel/client-request', request, config)
 }
 
 export interface AiHistoryPage extends AiHistory {
-  nextCursor?: string
-  revision?: number
+    nextCursor?: string
+    revision?: number
 }
 
 /** 无参数读取最近一页；latest 限定页大小，before 稳定向前翻页。 */
 export function history(
-  sessionId: string,
-  page: { latest?: number; before?: string } = {}
+    sessionId: string,
+    page: { latest?: number; before?: string } = {}
 ): Promise<AiHistoryPage> {
-  const query = new URLSearchParams()
-  if (typeof page.latest === 'number') {
-    query.set('latest', String(page.latest))
-  }
-  if (typeof page.before === 'string' && page.before !== '') {
-    query.set('before', page.before)
-  }
-  const suffix = query.toString() === '' ? '' : `?${query.toString()}`
-  return get<AiHistoryPage>(`/ai/history/${encodeURIComponent(sessionId)}${suffix}`)
+    const query = new URLSearchParams()
+    if (typeof page.latest === 'number') {
+        query.set('latest', String(page.latest))
+    }
+    if (typeof page.before === 'string' && page.before !== '') {
+        query.set('before', page.before)
+    }
+    const suffix = query.toString() === '' ? '' : `?${query.toString()}`
+    return get<AiHistoryPage>(`/ai/history/${encodeURIComponent(sessionId)}${suffix}`)
 }
 
 /**
@@ -214,36 +214,36 @@ export function history(
  * 成功后一次性消费）。
  */
 export async function uploadFormAttachment(
-  file: File,
-  context: { runId: string; toolCallId: string; sessionId?: string; signal?: AbortSignal }
+    file: File,
+    context: { runId: string; toolCallId: string; sessionId?: string; signal?: AbortSignal }
 ): Promise<{ fileId: string; fileName: string; size: number; contentType?: string }> {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('runId', context.runId)
-  form.append('toolCallId', context.toolCallId)
-  if (context.sessionId) {
-    form.append('sessionId', context.sessionId)
-  }
-  const body = await post<{ success?: boolean; data?: unknown } | Record<string, unknown>>(
-    '/ai/form/attachments',
-    form,
-    context.signal ? { signal: context.signal } : undefined
-  )
+    const form = new FormData()
+    form.append('file', file)
+    form.append('runId', context.runId)
+    form.append('toolCallId', context.toolCallId)
+    if (context.sessionId) {
+        form.append('sessionId', context.sessionId)
+    }
+    const body = await post<{ success?: boolean; data?: unknown } | Record<string, unknown>>(
+        '/ai/form/attachments',
+        form,
+        context.signal ? {signal: context.signal} : undefined
+    )
     const payload = unwrapApiData(body) as Partial<{
         fileId: string;
         fileName: string;
         size: number;
         contentType: string
     }>
-  if (!payload || typeof payload.fileId !== 'string') {
-    throw new Error('Attachment upload failed: response is missing fileId')
-  }
-  return {
-    fileId: payload.fileId,
-    fileName: typeof payload.fileName === 'string' ? payload.fileName : file.name,
-    size: typeof payload.size === 'number' ? payload.size : file.size,
-    ...(typeof payload.contentType === 'string' ? { contentType: payload.contentType } : {})
-  }
+    if (!payload || typeof payload.fileId !== 'string') {
+        throw new Error('Attachment upload failed: response is missing fileId')
+    }
+    return {
+        fileId: payload.fileId,
+        fileName: typeof payload.fileName === 'string' ? payload.fileName : file.name,
+        size: typeof payload.size === 'number' ? payload.size : file.size,
+        ...(typeof payload.contentType === 'string' ? {contentType: payload.contentType} : {})
+    }
 }
 
 /**
@@ -251,34 +251,34 @@ export async function uploadFormAttachment(
  *
  * `sourceId` 是**后端注册的闭集**（`GenerativeFormRules#OPTION_SOURCE_IDS`，当前两个内置源）：
  * - `definition_fields`：父值 = 配置定义编码 → 该定义的字段（先选定义，再选它的字段）；
- * - `definitions`：父值 = 层级（GLOBAL / REGION / PROJECT）→ 该层级的配置定义（「层级→定义」用法）。
+ * - `definitions`：父值 = 层级（GLOBAL / COUNTRY / TAX_UNIT）→ 该层级的配置定义（「层级→定义」用法）。
  *
  * 模型无法让前端去请求任意 URL；这里的路径参数只是把已通过 schema 闸门的 sourceId 交给后端复核
  * （未知 id 后端按闭集拒绝，前端不做自由请求）。父值缺失/不可解析时返回空列表（不猜测）。
  */
 export async function formOptionSource(
-  sourceId: string,
-  value: string
+    sourceId: string,
+    value: string
 ): Promise<{ options: Array<{ value: string; label?: string }> }> {
-  const body = await get<unknown>(
-    `/ai/form/option-sources/${encodeURIComponent(sourceId)}?value=${encodeURIComponent(value)}`
-  )
-  const payload = unwrapApiData(body) as { options?: unknown } | null
-  const options = Array.isArray(payload?.options) ? payload?.options : []
-  return {
-    options: (options ?? []).filter(
-      (item): item is { value: string; label?: string } =>
-        !!item && typeof item === 'object' && typeof (item as { value?: unknown }).value === 'string'
+    const body = await get<unknown>(
+        `/ai/form/option-sources/${encodeURIComponent(sourceId)}?value=${encodeURIComponent(value)}`
     )
-  }
+    const payload = unwrapApiData(body) as { options?: unknown } | null
+    const options = Array.isArray(payload?.options) ? payload?.options : []
+    return {
+        options: (options ?? []).filter(
+            (item): item is { value: string; label?: string } =>
+                !!item && typeof item === 'object' && typeof (item as { value?: unknown }).value === 'string'
+        )
+    }
 }
 
 /** 信封拆包：业务端点 `{success,data}` 取 `data`；AI 域的裸对象原样返回（与 http.ts 拦截器同口径）。 */
 function unwrapApiData(body: unknown): unknown {
-  if (body && typeof body === 'object' && typeof (body as { success?: unknown }).success === 'boolean') {
-    return (body as { data?: unknown }).data
-  }
-  return body
+    if (body && typeof body === 'object' && typeof (body as { success?: unknown }).success === 'boolean') {
+        return (body as { data?: unknown }).data
+    }
+    return body
 }
 
 /**
@@ -288,7 +288,7 @@ function unwrapApiData(body: unknown): unknown {
  * （调用方保持现状，**不得**把它当成"用了 0"）。七项拆分 / 压缩台账已不再消费。
  */
 export function getContext(sessionId: string): Promise<ContextSnapshot> {
-  return get<ContextSnapshot>(`/ai/context/${encodeURIComponent(sessionId)}`)
+    return get<ContextSnapshot>(`/ai/context/${encodeURIComponent(sessionId)}`)
 }
 
 /**
@@ -300,7 +300,7 @@ export function getContext(sessionId: string): Promise<ContextSnapshot> {
  * `config` 同 {@link cancel}：调用方可显式携带操作入口捕获的旧身份头。
  */
 export function deleteHistory(sessionId: string, config?: AxiosRequestConfig): Promise<SessionPurgeResponse> {
-  return del<SessionPurgeResponse>(`/ai/session/${encodeURIComponent(sessionId)}`, config)
+    return del<SessionPurgeResponse>(`/ai/session/${encodeURIComponent(sessionId)}`, config)
 }
 
 /**
@@ -310,18 +310,18 @@ export function deleteHistory(sessionId: string, config?: AxiosRequestConfig): P
  * 这是正常语义而非异常，故这里把 503 的体照样解析返回，只有网络异常才 reject。
  */
 export async function health(): Promise<AiHealth> {
-  try {
-    return await get<AiHealth>('/ai/health')
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 503) {
-      const body = error.bodyAs<AiHealth>()
-      if (body && typeof body.available === 'boolean') {
-        return body
-      }
+    try {
+        return await get<AiHealth>('/ai/health')
+    } catch (error) {
+        if (error instanceof ApiError && error.status === 503) {
+            const body = error.bodyAs<AiHealth>()
+            if (body && typeof body.available === 'boolean') {
+                return body
+            }
+        }
+        logCaughtError(error, 'ai:health')
+        throw error
     }
-    logCaughtError(error, 'ai:health')
-    throw error
-  }
 }
 
 /**
@@ -329,64 +329,64 @@ export async function health(): Promise<AiHealth> {
  * 空态（索引缺失/进程已死/快照已清）为 found=false 的同一个体。
  */
 export function runsCurrent(sessionId: string): Promise<AiRunCurrent> {
-  return get<AiRunCurrent>(`/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`)
+    return get<AiRunCurrent>(`/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`)
 }
 
 export function resumeRun(runId: string): Promise<{
-  resumed: boolean
-  historyComplete?: boolean
-  reason?: string
+    resumed: boolean
+    historyComplete?: boolean
+    reason?: string
 }> {
-  return post(`/ai/runs/${encodeURIComponent(runId)}/resume`, undefined)
+    return post(`/ai/runs/${encodeURIComponent(runId)}/resume`, undefined)
 }
 
 export const aiApi = {
-  createSession,
-  tenantUsers,
-  chat,
-  reattachRun,
-  confirm,
-  frontendToolResult,
-  cancel,
-  cancelClientRequest,
-  history,
-  getContext,
-  deleteHistory,
-  health,
-  runsCurrent,
-  resumeRun,
-  feedbackSubmit,
-  feedbackList
+    createSession,
+    tenantUsers,
+    chat,
+    reattachRun,
+    confirm,
+    frontendToolResult,
+    cancel,
+    cancelClientRequest,
+    history,
+    getContext,
+    deleteHistory,
+    health,
+    runsCurrent,
+    resumeRun,
+    feedbackSubmit,
+    feedbackList
 }
 
 /** R-163 T5：赞踩上报（rating ∈ 1/-1/0，0=取消；后端幂等 upsert）。 */
 export interface AiFeedbackRequest {
-  messageId: string
-  sessionId: string
-  rating: 1 | -1 | 0
-  reason?: string
-  /** R-163 收口修 F2：被评价消息正文前 200 字符快照（人工复盘可读摘要）。 */
-  excerpt?: string
+    messageId: string
+    sessionId: string
+    rating: 1 | -1 | 0
+    reason?: string
+    /** R-163 收口修 F2：被评价消息正文前 200 字符快照（人工复盘可读摘要）。 */
+    excerpt?: string
 }
 
 /** R-163 T5：反馈查看列表条目（设置页「AI 反馈」）。 */
 export interface AiFeedbackEntry {
-  messageId: string
-  sessionId: string
-  rating: 1 | -1
-  reason: string | null
-  /** F2：正文快照（旧数据/未携时为 null）。 */
-  excerpt?: string | null
-  createdAt: string
-  updatedAt: string
+    messageId: string
+    sessionId: string
+    rating: 1 | -1
+    reason: string | null
+    /** F2：正文快照（旧数据/未携时为 null）。 */
+    excerpt?: string | null
+    createdAt: string
+    updatedAt: string
 }
 
 /** POST /api/ai/feedback（幂等 upsert；message_id 唯一）。 */
 export function feedbackSubmit(request: AiFeedbackRequest): Promise<{ saved: boolean; cancelled: boolean }> {
-  return post<{ saved: boolean; cancelled: boolean }>('/ai/feedback', request)
+    return post<{ saved: boolean; cancelled: boolean }>('/ai/feedback', request)
 }
 
 /** GET /api/ai/feedback（设置页「AI 反馈」查看列表，固定上限 100 倒序——后端硬编码，前端不传参）。 */
 export function feedbackList(): Promise<AiFeedbackEntry[]> {
-  return get<AiFeedbackEntry[]>('/ai/feedback')
+    return get<AiFeedbackEntry[]>('/ai/feedback')
 }

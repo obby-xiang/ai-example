@@ -7,7 +7,6 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.CreateTaskReferenceResolver;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
-import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
@@ -21,17 +20,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -145,15 +140,15 @@ class CreateEntryCorrectionTest {
     }
 
     @Test
-    void unresolvedReferencesOrMissingCreateActionNeedOneCorrection() {
+    void onlyUnresolvedReferencesNeedCreateEntryCorrection() {
         PendingToolCall unresolved = unresolved();
 
         assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
                 List.of(unresolved), List.of(), false)).isTrue();
         assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
-                List.of(), List.of(), false)).isTrue();
+                List.of(), List.of(), false)).isFalse();
         assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
-                List.of(), List.of(Map.of("name", AiToolNames.LIST_TASKS, "executed", true)), false)).isTrue();
+                List.of(), List.of(Map.of("name", AiToolNames.LIST_TASKS, "executed", true)), false)).isFalse();
     }
 
     @Test
@@ -184,45 +179,31 @@ class CreateEntryCorrectionTest {
     }
 
     @Test
-    void secondPlainAnswerFinishesWithOnlyFirstTextAndSingleCorrection() {
+    void plainAnswerFinishesWithoutCreateActionCorrection() {
         chat("run-create-plain-twice", "Create an export task");
 
         verify(this.chatClient).prompt();
-        verify(this.chatModel, times(1)).stream(any(Prompt.class));
+        verify(this.chatModel, never()).stream(any(Prompt.class));
         RunSnapshot snapshot = this.store.get("run-create-plain-twice");
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
         assertThat(snapshot.getFinalText()).isEqualTo("首次原文");
         assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
-                .containsEntry("createEntryCorrectionUsed", true)
-                .doesNotContainKey("createTaskCorrectionUsed");
+                .doesNotContainKeys("createEntryCorrectionUsed", "createTaskCorrectionUsed");
         verify(this.emitter, times(1)).delta("首次原文");
         verify(this.emitter, never()).delta("第二次原文");
         assertThat(this.store.pendingsLenient("run-create-plain-twice")).isEmpty();
-
-        ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
-        verify(this.chatModel).stream(prompt.capture());
-        List<Message> history = prompt.getValue().getInstructions();
-        assertThat(history).anyMatch(message -> message instanceof UserMessage user
-                && "Create an export task".equals(user.getText()) && !SyntheticMessages.isSynthetic(user));
-        assertThat(history.getLast()).isInstanceOfSatisfying(UserMessage.class, correction -> {
-            assertThat(SyntheticMessages.kindOf(correction)).isEqualTo(SyntheticMessages.Kind.CORRECTION);
-            assertThat(correction.getText()).contains(AiToolNames.CREATE_TASK)
-                    .contains("createTaskSchema").contains("明确创建").contains("纯问答")
-                    .doesNotContain("submit_action_plan");
-        });
-        ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getValue().getOptions();
-        assertThat(options.getToolCallbacks()).singleElement().satisfies(callback ->
-                assertThat(callback.getToolDefinition().name()).isEqualTo(AiToolNames.CREATE_TASK));
     }
 
     @Test
-    void pureQuestionHasNoCreationCardOrDuplicateVisibleAnswer() {
+    void pureQuestionHasNoCreationCardOrSecondModelRequest() {
         chat("run-create-question", "How do I create a task?");
 
-        verify(this.chatModel, times(1)).stream(any(Prompt.class));
+        verify(this.chatModel, never()).stream(any(Prompt.class));
         RunSnapshot snapshot = this.store.get("run-create-question");
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
         assertThat(snapshot.getFinalText()).isEqualTo("首次原文");
+        assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
+                .doesNotContainKey("createEntryCorrectionUsed");
         assertThat(this.store.pendingsLenient("run-create-question")).isEmpty();
         verify(this.emitter, times(1)).delta("首次原文");
         verify(this.emitter, never()).delta("第二次原文");
@@ -309,7 +290,7 @@ class CreateEntryCorrectionTest {
         Boolean due;
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-            due = ReflectionTestUtils.invokeMethod(this.service, "createEntryCorrectionDue", runId,
+            due = ReflectionTestUtils.invokeMethod(this.service, "createEntryReferenceCorrectionDue", runId,
                     tasks("EXPORT"), true);
         }
 
@@ -327,7 +308,7 @@ class CreateEntryCorrectionTest {
         Boolean due;
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-            due = ReflectionTestUtils.invokeMethod(this.service, "createEntryCorrectionDue", runId,
+            due = ReflectionTestUtils.invokeMethod(this.service, "createEntryReferenceCorrectionDue", runId,
                     tasks("EXPORT"), true);
         }
 

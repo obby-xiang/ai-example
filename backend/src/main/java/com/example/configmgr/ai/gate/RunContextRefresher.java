@@ -328,9 +328,10 @@ public class RunContextRefresher {
         if (this.exportFilterConditionValidator == null) {
             throw new IllegalStateException("Export filter validation is unavailable");
         }
-        String defCode = defCodesOf(args).getFirst();
-        Map<String, Object> values = this.exportFilterConditionValidator.normalizeCreateConditions(defCode, conditions);
-        writeExportFilterDraft(runId, List.of(new ExportJobInput.Item(defCode, values)));
+        List<String> defCodes = defCodesOf(args);
+        List<ExportJobInput.Item> items = this.exportFilterConditionValidator
+                .normalizeCreateConditions(defCodes, conditions);
+        writeExportFilterDraft(runId, items);
     }
 
     private void writeExportFilterDraft(String runId, List<ExportJobInput.Item> items) {

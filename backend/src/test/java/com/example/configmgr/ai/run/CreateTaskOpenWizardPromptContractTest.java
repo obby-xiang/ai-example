@@ -40,7 +40,7 @@ class CreateTaskOpenWizardPromptContractTest {
     void toolDefinitionsShareTheDefaultAndParameterOnlyDescribesItsShape() throws NoSuchMethodException {
         ToolDefinitionOverride override = new YamlToolDefinitionSource().load().find(AiToolNames.CREATE_TASK);
         Method method = AiTools.class.getMethod("createTask", String.class, String.class, String[].class,
-                AiTools.FieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
+                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
         Tool tool = method.getAnnotation(Tool.class);
 
         for (String description : List.of(override.description(), tool.description())) {

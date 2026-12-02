@@ -5,11 +5,14 @@ import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDial
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import ConditionForm from '@/components/wizard/ConditionForm.vue'
-import type { ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse } from '@/types/export-filter'
+import type { ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse, TaxUnitOption } from '@/types/export-filter'
+import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
+import { ElOption, ElSelect } from 'element-plus'
 import { ApiError } from '@/api/http'
 
 const api = vi.hoisted(() => ({
   options: vi.fn(),
+  taxUnits: vi.fn(),
   launch: vi.fn(),
   schema: vi.fn()
 }))
@@ -27,7 +30,7 @@ const wizardApi = vi.hoisted(() => ({
   setCondition: vi.fn()
 }))
 vi.mock('@/api/export-filter', () => ({
-  exportFilterApi: { options: api.options, launch: api.launch, schema: api.schema }
+  exportFilterApi: { options: api.options, taxUnits: api.taxUnits, launch: api.launch, schema: api.schema }
 }))
 vi.mock('@/utils/log-caught-error', () => ({ logCaughtError: vi.fn() }))
 vi.mock('@/api/tasks', () => ({ tasksApi: wizardApi }))
@@ -44,7 +47,8 @@ vi.mock('vue-router', async (importOriginal) => {
     useRouter: () => ({ replace: vi.fn(), push: vi.fn() })
   }
 })
-vi.mock('element-plus', () => ({
+vi.mock('element-plus', async (importOriginal) => ({
+  ...(await importOriginal<object>()) as object,
   ElMessage: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }
 }))
 vi.mock('@/components/SpreadGrid.vue', async () => {
@@ -80,6 +84,7 @@ const schema: ExportFilterSchema[] = [{
 
 beforeEach(() => {
   api.options.mockReset()
+  api.taxUnits.mockReset()
   api.launch.mockReset()
   api.schema.mockReset()
   HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
@@ -114,7 +119,7 @@ describe('ExportFilterLaunchDialog', () => {
     expect(wrapper.find('fieldset[data-testid^="filter-group-"]').exists()).toBe(false)
   })
 
-  it('keeps the card and one common name filter when a selected configuration has no dedicated fields', async () => {
+  it('keeps the card without an obsolete common name filter when a configuration has no fields', async () => {
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {
         inline: true,
@@ -129,8 +134,8 @@ describe('ExportFilterLaunchDialog', () => {
     await wrapper.vm.$nextTick()
 
     expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
-    expect(wrapper.find('#gf-field-common_name').exists()).toBe(true)
-    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(1)
+    expect(wrapper.find('#gf-field-common_name').exists()).toBe(false)
+    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(0)
     expect(wrapper.find('[data-section-key="APPROVE_ROLE"]').exists()).toBe(false)
   })
 
@@ -185,10 +190,116 @@ describe('ExportFilterLaunchDialog', () => {
     })
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.find('#gf-field-common_name').attributes('type')).toBe('text')
+    expect(wrapper.find('#gf-field-common_name').exists()).toBe(false)
+    expect(wrapper.find('#gf-field-def0_name').attributes('type')).toBe('text')
     expect(wrapper.find('#gf-field-def0_code').attributes('type')).toBe('text')
     expect(wrapper.findAll('#gf-field-def0_category input[type="radio"]')).toHaveLength(2)
     expect(wrapper.findAll('#gf-field-def0_taxTypes input[type="checkbox"]')).toHaveLength(2)
+  })
+
+  it('loads the full tax unit catalog once and submits only unique codes from the inline card', async () => {
+    const units: TaxUnitOption[] = [{
+      taxCalcCommunityCode: 'TU0001',
+      taxCalcCommunityName: 'Synthetic Tax Unit 0001',
+      taxCalcCommunityNameAlias: '示例计税单元0001',
+      territoryCode: 'CN',
+      enableFlag: 'Y',
+      effectiveDate: '2026-01-01',
+      disableDate: ''
+    }, {
+      taxCalcCommunityCode: 'TU0002',
+      taxCalcCommunityName: 'Synthetic Tax Unit 0002',
+      taxCalcCommunityNameAlias: '示例计税单元0002',
+      territoryCode: 'HK',
+      enableFlag: 'Y',
+      effectiveDate: '2026-01-01',
+      disableDate: ''
+    }]
+    const catalog = deferred<TaxUnitOption[]>()
+    api.taxUnits.mockReturnValue(catalog.promise)
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        schema: [{
+          defCode: 'MERP_HTAX_SS_040',
+          defName: '税制配置',
+          fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
+        }],
+        currentValues: [{
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { taxCalcCommunityCode: ['TU0001'] }
+        }],
+        revision: 3,
+        fingerprint: 'fp-pending',
+        launchHandler
+      }
+    })
+    await wrapper.vm.$nextTick()
+    const select = wrapper.findComponent(TaxUnitMultiSelect)
+    expect(select.findAllComponents(ElOption).map((option) => option.props('value'))).toContain('TU0001')
+    expect(select.findAll('.el-select__tags-text').map((tag) => tag.text()).join(' ')).toContain('TU0001')
+    catalog.resolve(units)
+    await flushPromises()
+
+    expect(api.taxUnits).toHaveBeenCalledTimes(1)
+    expect(api.options).not.toHaveBeenCalled()
+    expect(select.exists()).toBe(true)
+    expect(select.props('options')).toEqual([{
+      value: 'TU0001', label: 'TU0001 · Synthetic Tax Unit 0001 · 示例计税单元0001 · CN'
+    }, {
+      value: 'TU0002', label: 'TU0002 · Synthetic Tax Unit 0002 · 示例计税单元0002 · HK'
+    }])
+    select.findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0001', 'TU0002', 'TU0001'])
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(api.taxUnits).toHaveBeenCalledTimes(1)
+    expect(launchHandler).toHaveBeenCalledWith({
+      taskId: 7,
+      items: [{
+        defCode: 'MERP_HTAX_SS_040',
+        conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] }
+      }],
+      revision: 3,
+      fingerprint: 'fp-pending'
+    })
+  })
+
+  it('keeps restored multi selections visible in the standalone dialog when the catalog fails', async () => {
+    api.taxUnits.mockRejectedValue(new Error('offline'))
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: false,
+        open: true,
+        taskId: 7,
+        schema: [{
+          defCode: 'MERP_HTAX_SS_050',
+          defName: '税种配置',
+          fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
+        }],
+        currentValues: [{
+          defCode: 'MERP_HTAX_SS_050',
+          conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] }
+        }],
+        revision: 3,
+        fingerprint: 'fp-pending'
+      }
+    })
+    await flushPromises()
+
+    const select = wrapper.findComponent(TaxUnitMultiSelect)
+    expect(select.props('modelValue')).toEqual(['TU0001', 'TU0002'])
+    expect(select.findAllComponents(ElOption).map((option) => option.props('value')))
+      .toEqual(expect.arrayContaining(['TU0001', 'TU0002']))
+    const selected = select.findAll('.el-select__tags-text').map((tag) => tag.text()).join(' ')
+    expect(selected).toContain('TU0001')
+    expect(selected).toContain('TU0002')
+    expect(api.taxUnits).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('submit')).toBeUndefined()
   })
 
   it('loads dynamic options and submits the complete AI export identity', async () => {

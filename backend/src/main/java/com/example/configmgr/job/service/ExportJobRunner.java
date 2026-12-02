@@ -10,6 +10,7 @@ import com.example.configmgr.data.service.QueryCondition;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
+import com.example.configmgr.export.filter.ExportFilterQueryMapper;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.file.FileStorageService;
@@ -76,6 +77,8 @@ public class ExportJobRunner {
      * （展示出口登记为观察项，本轮不实现）。
      */
     private static final String JOB_LEVEL_DEF_CODE = "-";
+
+    private static final String NO_MATCHING_ROWS_MESSAGE = "没有符合条件的数据";
 
     @Transactional
     public void run(Job job) {
@@ -219,10 +222,11 @@ public class ExportJobRunner {
             ConfigDefinition def = definitionService.findByCode(defCode);
             QueryCondition cond = configDataService.parseCondition(
                     objectMapper.writeValueAsString(sourceItem.conditions()));
+            QueryCondition executionCondition = ExportFilterQueryMapper.forDefinition(def, cond);
             StoredFile storedFile = fileStorage.allocate(".xlsx");
             item.storageKey = storedFile.key();
             fileStorage.deleteAfterRollback(item.storageKey);
-            List<Map<String, Object>> filtered = filterAndWrite(job, def, defCode, cond, storedFile,
+            List<Map<String, Object>> filtered = filterAndWrite(job, def, defCode, executionCondition, storedFile,
                     itemId, itemCount, estimatedRows, state, item);
             if (state.cancelled) {
                 return;
@@ -253,6 +257,9 @@ public class ExportJobRunner {
             if (state.cancelled) {
                 return filtered;
             }
+            if (filtered.isEmpty() && hasConditions(cond)) {
+                throw new NoMatchingExportRowsException();
+            }
             item.rowsSeen = item.defTotal;
             state.processedRows = state.finishedDefRows + item.rowsSeen;
             state.finishedDefRows += item.defTotal;
@@ -265,6 +272,11 @@ public class ExportJobRunner {
         } finally {
             heartbeatRegistry.release(job.getId());
         }
+    }
+
+    private static boolean hasConditions(QueryCondition condition) {
+        return condition != null && (condition.getFields() != null && !condition.getFields().isEmpty()
+                || condition.getScopeKeys() != null && !condition.getScopeKeys().isEmpty());
     }
 
     private List<Map<String, Object>> filterRows(Job job, ConfigDefinition def, QueryCondition cond,
@@ -338,7 +350,7 @@ public class ExportJobRunner {
             throw e;
         }
         log.error("Export item failed defCode={}", defCode, e);
-        saveIssue(job.getId(), defCode, issueMessage());
+        saveIssue(job.getId(), defCode, issueMessage(e));
         state.errorCount++;
         state.finishedDefRows += item.defTotal;
         state.processedRows = state.finishedDefRows;
@@ -347,6 +359,12 @@ public class ExportJobRunner {
         progressService.compensateItemFailure(itemId,
                 Math.max(item.defTotal, item.rowsSeen), item.defTotal);
         taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
+    }
+
+    private static final class NoMatchingExportRowsException extends RuntimeException {
+        private NoMatchingExportRowsException() {
+            super(NO_MATCHING_ROWS_MESSAGE);
+        }
     }
 
     private static final class RunState {
@@ -412,7 +430,20 @@ public class ExportJobRunner {
     }
 
     /**
-     * 对外只落通用失败说明；异常详情由对应日志保留。
+     * 零命中和公共计税单元不支持时给出明确原因；其他异常仍只落通用失败说明。
+     */
+    private static String issueMessage(Exception failure) {
+        if (failure instanceof NoMatchingExportRowsException) {
+            return NO_MATCHING_ROWS_MESSAGE;
+        }
+        if (failure instanceof ExportFilterQueryMapper.UnsupportedTaxUnitFilterException) {
+            return ExportFilterQueryMapper.UNSUPPORTED_MESSAGE;
+        }
+        return issueMessage();
+    }
+
+    /**
+     * 通用失败说明；异常详情由对应日志保留。
      */
     private static String issueMessage() {
         return "导出失败，请查看服务日志或稍后重试";

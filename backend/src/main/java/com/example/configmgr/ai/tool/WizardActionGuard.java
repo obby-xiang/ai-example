@@ -1,7 +1,11 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.task.service.TaskSteps;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +19,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * select_definitions 下发前的参数与配置定义复核。
+ * select_definitions 参数与配置定义复核，以及 EXPORT 离开选择步骤前的任务条目复核。
  */
 @Slf4j
 @Component
@@ -30,16 +34,20 @@ public class WizardActionGuard implements FrontendToolGuard {
 
     private final DefinitionService definitionService;
 
+    private final TaskService taskService;
+
+    private final TaskSlotResolver taskSlotResolver;
+
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Override
     public boolean supports(String toolName) {
-        return AiToolNames.SELECT_DEFINITIONS.equals(toolName);
+        return AiToolNames.SELECT_DEFINITIONS.equals(toolName) || AiToolNames.CONFIRM_STEP.equals(toolName);
     }
 
     @Override
     public Verdict inspectArguments(String toolName, String argumentsJson) {
-        if (!supports(toolName)) {
+        if (!supports(toolName) || !AiToolNames.SELECT_DEFINITIONS.equals(toolName)) {
             return Verdict.accept();
         }
         if (StringUtils.isBlank(argumentsJson)) {
@@ -48,7 +56,7 @@ public class WizardActionGuard implements FrontendToolGuard {
         JsonNode root = parse(argumentsJson);
         if (root == null) {
             return reject("入参必须是合法 JSON 对象。");
-    }
+        }
         List<String> reasons = validateSelect(root);
         if (reasons.isEmpty()) {
             return Verdict.accept();
@@ -61,9 +69,48 @@ public class WizardActionGuard implements FrontendToolGuard {
     }
 
     @Override
-    public Verdict inspectResult(String argumentsJson, String resultJson) {
+    public Verdict inspectArguments(String toolName, String argumentsJson, AiContext context) {
+        if (!AiToolNames.CONFIRM_STEP.equals(toolName)) {
+            return inspectArguments(toolName, argumentsJson);
+        }
+        return inspectConfirmStep(argumentsJson, context);
+    }
+
+    private Verdict inspectConfirmStep(String argumentsJson, AiContext context) {
+        if (context == null || context.getTaskId() == null || !TaskSteps.SELECT_DEFS.equals(context.getStep())) {
             return Verdict.accept();
         }
+        JsonNode root = parse(argumentsJson);
+        String target = root == null ? null : text(root.get("step"));
+        if (StringUtils.isBlank(target)) {
+            target = TaskSteps.EXPORT;
+        }
+        if (!TaskSteps.EXPORT.equals(target)) {
+            return Verdict.accept();
+        }
+        Task task;
+        try {
+            task = this.taskService.findById(context.getTaskId());
+        } catch (RuntimeException ex) {
+            log.warn("could not verify task definitions before confirm_step; step not advanced taskId={}",
+                    context.getTaskId(), ex);
+            return Verdict.reject(REJECTED_CODE, "暂时无法核对任务配置项，本次未推进步骤。",
+                    List.of("请先使用 get_workspace_state 核对任务状态，再继续。"));
+        }
+        TaskSlotResolver.PageSelection pageSelection = this.taskSlotResolver.pageSelection(context);
+        boolean selectedOnPage = pageSelection.isPresent() && !pageSelection.defCodes().isEmpty();
+        if (task.getType() == Task.TaskType.EXPORT && TaskSteps.SELECT_DEFS.equals(task.getCurrentStep())
+                && (task.getItems() == null || task.getItems().isEmpty()) && !selectedOnPage) {
+            return Verdict.reject(REJECTED_CODE, "尚未选择配置项，本次未推进步骤。",
+                    List.of("请先调用 select_definitions 选择至少一个配置项，成功后再单独调用 confirm_step。"));
+        }
+        return Verdict.accept();
+    }
+
+    @Override
+    public Verdict inspectResult(String argumentsJson, String resultJson) {
+        return Verdict.accept();
+    }
 
     private JsonNode parse(String argumentsJson) {
         try {

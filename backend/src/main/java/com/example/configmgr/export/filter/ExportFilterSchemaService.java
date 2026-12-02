@@ -16,21 +16,41 @@ import java.util.Map;
 @Service
 public class ExportFilterSchemaService {
 
-    public static final List<String> DEFAULT_EXPORT_DEF_CODES = List.of("CURRENCY");
+    public static final List<String> DEFAULT_EXPORT_DEF_CODES = List.of();
 
-    private static final Map<String, ExportFilterDefinition> FILTER_DEFINITIONS = Map.of(
-            "code", new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
-            "name", new ExportFilterDefinition("name", "名称", ExportFilterControl.FUZZY_TEXT, null, false),
-            "DOC_TYPE.category", new ExportFilterDefinition("category", "单据分类",
-                    ExportFilterControl.SINGLE_SELECT, "static:DOC_TYPE.category", false),
-            "TAX_RATE.taxType", new ExportFilterDefinition("taxType", "税种类型",
-                    ExportFilterControl.MULTI_SELECT, "static:TAX_RATE.taxType", false));
+    private static final ExportFilterDefinition COMMON_TAX_UNIT = new ExportFilterDefinition(
+            TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false);
+
+    private static final Map<String, ExportFilterDefinition> FILTER_DEFINITIONS = Map.ofEntries(
+            Map.entry("040.taxRegimeCode", new ExportFilterDefinition("taxRegimeCode", "税制编码",
+                    ExportFilterControl.EXACT_TEXT, null, false)),
+            Map.entry("040.taxRegimeName", new ExportFilterDefinition("taxRegimeName", "税制名称",
+                    ExportFilterControl.FUZZY_TEXT, null, false)),
+            Map.entry("040.taxSystemType", new ExportFilterDefinition("taxSystemType", "税务体系类型",
+                    ExportFilterControl.SINGLE_SELECT, "static:MERP_HTAX_SS_040.taxSystemType", false)),
+            Map.entry("040.enableFlag", new ExportFilterDefinition("enableFlag", "有效标识",
+                    ExportFilterControl.SINGLE_SELECT, "static:MERP_HTAX_SS_040.enableFlag", false)),
+            Map.entry("050.taxCategoryCode", new ExportFilterDefinition("taxCategoryCode", "税种编码",
+                    ExportFilterControl.EXACT_TEXT, null, false)),
+            Map.entry("050.taxCategoryName", new ExportFilterDefinition("taxCategoryName", "税种名称",
+                    ExportFilterControl.FUZZY_TEXT, null, false)),
+            Map.entry("050.taxCategoryType", new ExportFilterDefinition("taxCategoryType", "税种类型",
+                    ExportFilterControl.EXACT_TEXT, null, false)),
+            Map.entry("050.enableFlag", new ExportFilterDefinition("enableFlag", "有效标识",
+                    ExportFilterControl.SINGLE_SELECT, "static:MERP_HTAX_SS_050.enableFlag", false)),
+            Map.entry("090.taxRateCode", new ExportFilterDefinition("taxRateCode", "税码编码",
+                    ExportFilterControl.EXACT_TEXT, null, false)),
+            Map.entry("090.taxRateCodeName", new ExportFilterDefinition("taxRateCodeName", "税码名称",
+                    ExportFilterControl.FUZZY_TEXT, null, false)),
+            Map.entry("090.enableFlag", new ExportFilterDefinition("enableFlag", "有效标识",
+                    ExportFilterControl.SINGLE_SELECT, "static:MERP_HTAX_SS_090.enableFlag", false)));
 
     private static final Map<String, List<String>> CONFIGURATION_FILTER_KEYS = Map.of(
-            "CURRENCY", List.of("code", "name"),
-            "DOC_TYPE", List.of("code", "DOC_TYPE.category"),
-            "TAX_RATE", List.of("TAX_RATE.taxType"),
-            "APPROVE_ROLE", List.of());
+            "MERP_HTAX_SS_040", List.of("040.taxRegimeCode", "040.taxRegimeName", "040.taxSystemType",
+                    "040.enableFlag"),
+            "MERP_HTAX_SS_050", List.of("050.taxCategoryCode", "050.taxCategoryName", "050.taxCategoryType",
+                    "050.enableFlag"),
+            "MERP_HTAX_SS_090", List.of("090.taxRateCode", "090.taxRateCodeName", "090.enableFlag"));
 
     private final DefinitionCatalog catalog;
 
@@ -38,10 +58,20 @@ public class ExportFilterSchemaService {
         this.catalog = catalog;
     }
 
+    public List<ExportFilterDefinition> commonFilters() {
+        return List.of(COMMON_TAX_UNIT);
+    }
+
+    public String executionQueryKey(@NonNull String defCode, @NonNull String fieldCode) {
+        SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
+        List<String> rowFields = definition == null ? List.of()
+                : definition.fields().stream().map(SlotField::code).toList();
+        return ExportFilterQueryMapper.queryKey(rowFields, fieldCode);
+    }
+
     public List<ExportFilterDefinition> schemaFor(@NonNull String defCode) {
         SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
-        List<String> filterKeys = CONFIGURATION_FILTER_KEYS.get(defCode);
-        if (definition == null || CollectionUtils.isEmpty(filterKeys)) {
+        if (definition == null) {
             return List.of();
         }
         Map<String, SlotField> fields = new LinkedHashMap<>();
@@ -49,7 +79,7 @@ public class ExportFilterSchemaService {
             fields.put(field.code(), field);
         }
         List<ExportFilterDefinition> schema = new ArrayList<>();
-        for (String filterKey : filterKeys) {
+        for (String filterKey : CONFIGURATION_FILTER_KEYS.getOrDefault(defCode, List.of())) {
             ExportFilterDefinition declared = FILTER_DEFINITIONS.get(filterKey);
             SlotField field = fields.get(declared.key());
             if (field != null) {
@@ -58,6 +88,7 @@ public class ExportFilterSchemaService {
                         declared.optionProvider(), declared.required()));
             }
         }
+        schema.addAll(commonFilters());
         return List.copyOf(schema);
     }
 
@@ -80,5 +111,4 @@ public class ExportFilterSchemaService {
         }
         return null;
     }
-
 }

@@ -1,7 +1,6 @@
 package com.example.configmgr.definition.service;
 
 import com.example.configmgr.common.CodedIllegalArgumentException;
-
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.ResourceNotFoundException;
@@ -66,7 +65,7 @@ public class DefinitionService {
      * <p>原先唯一约束命中会抛 {@code DataIntegrityViolationException} → 落到全局处理器的 500 分支，
      * 报文里带原始 JDBC/SQL 片段（S5.b §6.2 实测）。现改为显式前置校验：
      * 409 + 机器可读码 + 友好文案（与 {@link #delete} 的 409 口径一致），不泄漏 SQL。
-     * 种子播种路径均先按业务 code 判重（{@code GlmSeedService} / {@code DataSeedRunner}），不受影响。
+     * 种子播种路径先按业务 code 判重（{@code DataSeedRunner}），不受影响。
      */
     @Transactional
     public ConfigDefinition save(ConfigDefinition definition) {
@@ -76,6 +75,7 @@ public class DefinitionService {
                     "Configuration definition code " + definition.getCode()
                             + " already exists (DEFINITION_CODE_DUPLICATE); use a different code or the update endpoint");
         }
+        validateDependencies(definition);
         validateFields(definition);
         // Set defCode on all fields
         if (definition.getFields() != null) {
@@ -185,9 +185,12 @@ public class DefinitionService {
         existing.setDescription(update.getDescription());
         existing.setLevel(update.getLevel());
         existing.setSortOrder(update.getSortOrder());
+        existing.setDeps(update.getDeps());
+        existing.setKeyword(update.getKeyword());
 
-        // 校验新字段结构（编码唯一、至少一个主键、REFERENCE 引用完整）
+        // 校验新字段结构（编码唯一、REFERENCE 引用完整）与目录依赖目标。
         update.setCode(code);
+        validateDependencies(update);
         validateFields(update);
 
         mergeFields(existing, update.getFields());
@@ -234,7 +237,7 @@ public class DefinitionService {
     }
 
     /**
-     * 字段结构校验：编码非空且唯一、至少一个主键、REFERENCE 字段必须声明引用目标。
+     * 字段结构校验：编码非空且唯一、REFERENCE 字段必须声明引用目标。
      */
     private void validateFields(ConfigDefinition definition) {
         List<ConfigField> fields = definition.getFields();
@@ -262,9 +265,13 @@ public class DefinitionService {
                         "REFERENCE field [" + f.getCode() + "] must specify both a referenced definition and field");
             }
         }
-        if (fields.stream().noneMatch(ConfigField::isKey)) {
-            throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_PRIMARY_KEY_REQUIRED,
-                    "At least one primary-key field is required");
+    }
+
+    private void validateDependencies(ConfigDefinition definition) {
+        if (StringUtils.isNotBlank(definition.getDeps())
+                && !definitionRepository.existsByCode(definition.getDeps())) {
+            throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_DEPENDENCY_NOT_FOUND,
+                    "Referenced configuration dependency does not exist: " + definition.getDeps());
         }
     }
 

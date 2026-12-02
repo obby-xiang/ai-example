@@ -22,7 +22,17 @@ class PromptRulePacksTest {
                 .contains("不先用列表摸底")
                 .contains("已知")
                 .contains("defCodes 必传；未提及时传 []，提及时传编码或名称")
-                .contains("字段未知时保留条件并传 fieldCode=null，由宿主在创建前解析或收集")
+                .contains("EXPORT 必须显式传 conditions")
+                .contains("用户没有提出数据限定时传 conditions={}")
+                .contains("不得把限定词拼入 defCodes")
+                .contains("先按用户语义选择字段，再规范化值")
+                .contains("有效性、类型、状态等描述不得放入编码或名称字段")
+                .contains("fieldCode=null 仅表示目标定义唯一主键")
+                .contains("字段未知时查已披露字段元数据或用既有澄清机制")
+                .contains("多配置专属条件必须带目标 defCode")
+                .contains("公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode")
+                .contains("公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组")
+                .contains("完整英文名或完整中文别名")
                 .doesNotContain("set_conditions")
                 .doesNotContain("QUERY_COND");
     }
@@ -44,17 +54,22 @@ class PromptRulePacksTest {
                 yamlSource.load().find(AiToolNames.CONFIRM_STEP));
         List<Tool> annotations = List.of(
                 AiTools.class.getMethod("createTask", String.class, String.class, String[].class,
-                        AiTools.FieldQueryCondition.class, Boolean.class, Boolean.class,
+                        AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class,
                         org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class),
                 AiTools.class.getMethod("confirmStep", String.class).getAnnotation(Tool.class));
 
         for (ToolDefinitionOverride override : overrides) {
             assertThat(override.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
+        assertThat(overrides.getFirst().description()).contains("多配置专属条件必须带属于所选 defCodes 的 defCode")
+                .contains("公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode")
+                .contains("也接受 EQ+单个字符串并由宿主归一为 IN 数组")
+                .contains("完整英文名/完整中文别名")
+                .doesNotContain("非空 conditions 只允许一个 defCode");
         for (Tool annotation : annotations) {
             assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
-        assertThat(yamlSource.version()).isEqualTo("2026-11-30.1");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-02.4");
     }
 
 }

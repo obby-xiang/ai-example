@@ -92,6 +92,18 @@ describe('批次2 · 错误卡派生码与两层文案', () => {
     expect(buildErrorCard('SESSION_BUSY_AFTER_PARTIAL', 'busy')).toBeNull()
   })
 
+  it('shows the actionable create-entry clarification instead of the generic empty-reply card', () => {
+    applyLocale('zh-CN')
+    const card = buildErrorCard(
+      'CREATE_ENTRY_CLARIFICATION_REQUIRED',
+      '未能确定配置项或筛选条件，请补充后再试。'
+    )
+    expect(card?.code).toBe('CREATE_ENTRY_CLARIFICATION_REQUIRED')
+    expect(card?.summary).toBe('未能确定配置项或筛选条件，请补充后再试。')
+    expect(card?.title).not.toContain('本轮没有返回内容')
+    expect(card?.summary).not.toContain('模型没有返回任何内容')
+  })
+
   it('localizes the user-facing summary but never translates the diagnostic detail', () => {
     applyLocale('en-US')
     const card = buildErrorCard('UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL', 'upstream stream ended')

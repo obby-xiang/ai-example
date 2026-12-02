@@ -146,6 +146,11 @@ public class PrecheckJobRunner {
         ConfigDefinition def = definitionService.findByCode(defCode);
         List<ConfigField> keyFields = def.getFields().stream()
                 .filter(ConfigField::isKey).toList();
+        if (keyFields.isEmpty()) {
+            failItem(job, defCode, itemId, state,
+                    "配置定义未声明主键字段，暂不支持数据写入；请先定义行身份策略");
+            return;
+        }
         Optional<TaskFile> fileOpt = taskFileRepository
                 .findByTaskIdAndDefCodeAndFileType(job.getTaskId(), defCode, "UPLOAD");
         String usedFileType = "UPLOAD";
@@ -155,10 +160,7 @@ public class PrecheckJobRunner {
             usedFileType = "EXPORT";
         }
         if (fileOpt.isEmpty()) {
-            saveRowIssue(job, defCode, null, null, null, "未找到上传文件，请先上传配置数据文件");
-            state.totalErrors++;
-            progressService.finishItem(itemId, "FAILED", 0, 0);
-            taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
+            failItem(job, defCode, itemId, state, "未找到上传文件，请先上传配置数据文件");
             return;
         }
         byte[] fileBytes = fileStorage.read(fileOpt.get().getStoragePath());
@@ -186,6 +188,13 @@ public class PrecheckJobRunner {
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
         taskService.updateItemStatus(job.getTaskId(), defCode,
                 item.rowErrors > 0 ? "FAILED" : "CHECKED");
+    }
+
+    private void failItem(Job job, String defCode, Long itemId, RunState state, String message) {
+        saveRowIssue(job, defCode, null, null, null, message);
+        state.totalErrors++;
+        progressService.finishItem(itemId, "FAILED", 0, 0);
+        taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
     }
 
     private void validateRows(Job job, ConfigDefinition def, String defCode, List<ConfigField> keyFields,

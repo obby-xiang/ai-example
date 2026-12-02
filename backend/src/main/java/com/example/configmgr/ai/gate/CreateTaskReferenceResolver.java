@@ -3,11 +3,14 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
+import com.example.configmgr.ai.slot.SlotDefinition.SlotOption;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigDefinition.ConfigLevel;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.TaxUnitCatalog;
+import com.example.configmgr.export.filter.TaxUnitOption;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -40,17 +43,26 @@ public class CreateTaskReferenceResolver {
 
     private final ConfigDataRowRepository dataRowRepository;
 
+    private final TaxUnitCatalog taxUnitCatalog;
+
     public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper) {
-        this(catalog, mapper, null, null);
+        this(catalog, mapper, null, null, new TaxUnitCatalog());
+    }
+
+    public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper,
+                                       DefinitionService definitionService, ConfigDataRowRepository dataRowRepository) {
+        this(catalog, mapper, definitionService, dataRowRepository, new TaxUnitCatalog());
     }
 
     @Autowired
     public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper,
-                                       DefinitionService definitionService, ConfigDataRowRepository dataRowRepository) {
+                                       DefinitionService definitionService, ConfigDataRowRepository dataRowRepository,
+                                       TaxUnitCatalog taxUnitCatalog) {
         this.catalog = catalog;
         this.mapper = mapper;
         this.definitionService = definitionService;
         this.dataRowRepository = dataRowRepository;
+        this.taxUnitCatalog = taxUnitCatalog;
     }
 
     public Resolution resolve(String argumentsJson) {
@@ -72,25 +84,40 @@ public class CreateTaskReferenceResolver {
                 return new Resolution(Status.UNRESOLVED, argumentsJson, unresolved, UNRESOLVED_CODE);
             }
             return new Resolution(Status.RESOLVED, this.mapper.writeValueAsString(root), List.of(), null);
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             log.warn("could not resolve structured create_task references; creation remains blocked", ex);
             return new Resolution(Status.FAILED, argumentsJson, List.of(), FAILED_CODE);
         }
     }
 
+    /**
+     * 引用未决纠正中的 EXPORT 必须显式给出条件对象，且不得用空对象或空 fields 清空条件。
+     */
     public boolean hasEmptyConditions(String argumentsJson) {
         try {
-            JsonNode conditions = this.mapper.readTree(argumentsJson).path("conditions");
-            return conditions.isObject() && conditions.isEmpty();
-        }
-        catch (Exception ex) {
+            JsonNode root = this.mapper.readTree(argumentsJson);
+            if (!"EXPORT".equalsIgnoreCase(root.path("type").asText())) {
+                return false;
+            }
+            JsonNode conditions = root.get("conditions");
+            if (conditions == null || conditions.isNull()) {
+                return true;
+            }
+            if (!conditions.isObject()) {
+                return false;
+            }
+            if (conditions.isEmpty()) {
+                return true;
+            }
+            JsonNode fields = conditions.get("fields");
+            return fields != null && fields.isArray() && fields.isEmpty();
+        } catch (Exception ex) {
             return false;
         }
     }
 
     private List<SlotDefinition> resolveDefinitions(ObjectNode root, List<SlotDefinition> catalogEntries,
-                                                     List<UnresolvedReference> unresolved) {
+                                                    List<UnresolvedReference> unresolved) {
         JsonNode references = root.get("defCodes");
         if (references == null || references.isNull()) {
             throw new IllegalArgumentException("defCodes is required and must be an array");
@@ -115,8 +142,7 @@ public class CreateTaskReferenceResolver {
                 SlotDefinition match = matches.getFirst();
                 array.set(index, this.mapper.getNodeFactory().textNode(match.code()));
                 resolved.add(match);
-            }
-            else {
+            } else {
                 unresolved.add(unresolved(Kind.DEFINITION, index, -1, reference, List.of(),
                         matchReason(reference, matches.size())));
             }
@@ -138,6 +164,9 @@ public class CreateTaskReferenceResolver {
         if (!conditions.isObject()) {
             throw new IllegalArgumentException("conditions must be an object");
         }
+        if (!conditions.isEmpty() && (conditions.size() != 1 || !conditions.has("fields"))) {
+            throw new IllegalArgumentException("create_task conditions support only fields");
+        }
         JsonNode fields = conditions.get("fields");
         if (fields == null || fields.isNull()) {
             return;
@@ -153,16 +182,55 @@ public class CreateTaskReferenceResolver {
             addFieldsWithoutUniqueDefinition(fieldArray, unresolved);
             return;
         }
-        if (definitions.size() > 1) {
-            throw new IllegalArgumentException("non-empty conditions require exactly one valid defCode");
-        }
-        SlotDefinition definition = definitions.getFirst();
         for (int index = 0; index < fieldArray.size(); index++) {
             if (!(fieldArray.get(index) instanceof ObjectNode field)) {
                 throw new IllegalArgumentException("conditions.fields entries must be objects");
             }
-            resolveField(field, definition, (ObjectNode) conditions, index, unresolved);
+            SlotDefinition owner = resolveOwner(field, definitions, index, unresolved);
+            if (owner == null && !isSharedTaxUnit(field, definitions)) {
+                continue;
+            }
+            if (isTaxUnitField(field)) {
+                resolveTaxUnitValues(field, index, unresolved);
+            } else {
+                resolveField(field, owner, (ObjectNode) conditions, index, unresolved);
+            }
         }
+    }
+
+    private SlotDefinition resolveOwner(ObjectNode field, List<SlotDefinition> definitions, int fieldIndex,
+                                        List<UnresolvedReference> unresolved) {
+        JsonNode ownerNode = field.get("defCode");
+        if (definitions.size() == 1 && ownerNode == null) {
+            return definitions.getFirst();
+        }
+        if (ownerNode == null && isTaxUnitField(field)) {
+            return null;
+        }
+        if (ownerNode == null) {
+            throw new IllegalArgumentException("multi-configuration dedicated conditions require defCode");
+        }
+        if (!ownerNode.isTextual() || StringUtils.isBlank(ownerNode.asText())) {
+            throw new IllegalArgumentException("condition defCode must be a non-blank string");
+        }
+        List<SlotDefinition> matches = definitions.stream()
+                .filter(definition -> isDefinitionMatch(ownerNode.asText(), definition)).toList();
+        if (matches.size() != 1) {
+            unresolved.add(unresolved(Kind.DEFINITION, fieldIndex, fieldIndex, ownerNode.asText(), List.of(),
+                    matchReason(ownerNode.asText(), matches.size())));
+            return null;
+        }
+        field.put("defCode", matches.getFirst().code());
+        return matches.getFirst();
+    }
+
+    private static boolean isTaxUnitField(ObjectNode field) {
+        return field.path("fieldCode").isTextual()
+                && TaxUnitCatalog.COMMON_FIELD_CODE.equals(field.path("fieldCode").asText());
+    }
+
+    private static boolean isSharedTaxUnit(ObjectNode field, List<SlotDefinition> definitions) {
+        return definitions.size() > 1 && isTaxUnitField(field) && !field.has("defCode");
     }
 
     private static void addFieldsWithoutUniqueDefinition(ArrayNode fields, List<UnresolvedReference> unresolved) {
@@ -179,6 +247,74 @@ public class CreateTaskReferenceResolver {
         }
     }
 
+    private void resolveTaxUnitValues(ObjectNode field, int fieldIndex, List<UnresolvedReference> unresolved) {
+        String operator = field.path("operator").asText();
+        JsonNode source = field.get("value");
+        ArrayNode values = taxUnitValues(operator, source);
+        String original = source == null ? "null" : source.toString();
+        boolean isArray = "IN".equals(operator);
+        List<String> resolved = new ArrayList<>();
+        for (JsonNode value : values) {
+            if (!value.isTextual()) {
+                throw new IllegalArgumentException("Tax unit references must be strings");
+            }
+            TaxUnitMatch match = taxUnitMatch(value.asText());
+            if (match.exact().size() == 1) {
+                resolved.add(match.exact().getFirst().taxCalcCommunityCode());
+                continue;
+            }
+            List<String> candidates = match.candidates().stream().limit(20)
+                    .map(TaxUnitOption::taxCalcCommunityCode).toList();
+            unresolved.add(new UnresolvedReference(Kind.TAX_UNIT_VALUE, 0, fieldIndex, original, candidates,
+                    match.reason(), isArray, resolved.stream().distinct().toList()));
+            return;
+        }
+        ArrayNode canonical = this.mapper.getNodeFactory().arrayNode();
+        resolved.stream().distinct().forEach(canonical::add);
+        field.put("operator", "IN");
+        field.set("value", canonical);
+    }
+
+    private ArrayNode taxUnitValues(String operator, JsonNode source) {
+        if ("EQ".equals(operator) && source != null && source.isTextual()) {
+            return this.mapper.getNodeFactory().arrayNode().add(source.asText());
+        }
+        if ("IN".equals(operator) && source instanceof ArrayNode values) {
+            return values;
+        }
+        throw new IllegalArgumentException("Tax unit references must use EQ text or an IN string array");
+    }
+
+    private TaxUnitMatch taxUnitMatch(String rawReference) {
+        String reference = StringUtils.trim(rawReference);
+        if (StringUtils.isBlank(reference)) {
+            return new TaxUnitMatch(List.of(), List.of(), Reason.BLANK);
+        }
+        List<TaxUnitOption> exact = this.taxUnitCatalog.enabledUnits().stream()
+                .filter(unit -> isExactTaxUnit(reference, unit)).toList();
+        if (exact.size() == 1) {
+            return new TaxUnitMatch(exact, exact, null);
+        }
+        if (!exact.isEmpty()) {
+            return new TaxUnitMatch(exact, exact, Reason.AMBIGUOUS);
+        }
+        String lower = reference.toLowerCase(Locale.ROOT);
+        List<TaxUnitOption> candidates = this.taxUnitCatalog.enabledUnits().stream()
+                .filter(unit -> unit.taxCalcCommunityCode().toLowerCase(Locale.ROOT).contains(lower)
+                        || unit.taxCalcCommunityName().toLowerCase(Locale.ROOT).contains(lower)
+                        || unit.taxCalcCommunityNameAlias().contains(reference)).toList();
+        Reason reason = candidates.size() > 1 ? Reason.AMBIGUOUS : Reason.NOT_FOUND;
+        return new TaxUnitMatch(List.of(), candidates, reason);
+    }
+
+    private static boolean isExactTaxUnit(String reference, TaxUnitOption unit) {
+        return reference.equals(unit.taxCalcCommunityCode()) || reference.equals(unit.taxCalcCommunityName())
+                || reference.equals(unit.taxCalcCommunityNameAlias());
+    }
+
+    private record TaxUnitMatch(List<TaxUnitOption> exact, List<TaxUnitOption> candidates, Reason reason) {
+    }
+
     private void resolveField(ObjectNode field, SlotDefinition definition, ObjectNode conditions, int fieldIndex,
                               List<UnresolvedReference> unresolved) {
         JsonNode referenceNode = field.get("fieldCode");
@@ -187,8 +323,7 @@ public class CreateTaskReferenceResolver {
             if (key.isPresent()) {
                 field.put("fieldCode", key.get().code());
                 resolveValue(field, definition, key.get(), conditions, fieldIndex, unresolved);
-            }
-            else {
+            } else {
                 unresolved.add(unresolvedField(fieldIndex, null, Reason.NO_UNIQUE_KEY));
             }
             return;
@@ -228,12 +363,11 @@ public class CreateTaskReferenceResolver {
             return;
         }
         ConfigLevel level = authoritative.getLevel();
-        String scopeKey = level == ConfigLevel.GLOBAL ? null : uniqueScopeKey(conditions);
-        if (level != ConfigLevel.GLOBAL && scopeKey == null) {
+        if (level != ConfigLevel.GLOBAL) {
             return;
         }
         String original = field.path("value").asText();
-        Optional<ConfigDataRow> exact = this.dataRowRepository.findRow(definition.code(), level.name(), scopeKey,
+        Optional<ConfigDataRow> exact = this.dataRowRepository.findRow(definition.code(), level.name(), null,
                 original);
         if (exact.isPresent()) {
             field.put("value", authoritativeRowKey(exact.get()));
@@ -245,7 +379,7 @@ public class CreateTaskReferenceResolver {
         candidates.remove(original);
         LinkedHashSet<String> matchedRowKeys = new LinkedHashSet<>();
         for (String candidate : candidates) {
-            Optional<ConfigDataRow> row = this.dataRowRepository.findRow(definition.code(), level.name(), scopeKey,
+            Optional<ConfigDataRow> row = this.dataRowRepository.findRow(definition.code(), level.name(), null,
                     candidate);
             if (row.isPresent()) {
                 matchedRowKeys.add(authoritativeRowKey(row.get()));
@@ -260,15 +394,6 @@ public class CreateTaskReferenceResolver {
         JsonNode value = field.get("value");
         return value != null && value.isTextual() && "EQ".equals(field.path("operator").asText())
                 && definition.keyFields().size() == 1 && this.definitionService != null && this.dataRowRepository != null;
-    }
-
-    private static String uniqueScopeKey(ObjectNode conditions) {
-        JsonNode scopeKeys = conditions.get("scopeKeys");
-        if (scopeKeys == null || !scopeKeys.isArray() || scopeKeys.size() != 1
-                || !scopeKeys.get(0).isTextual() || StringUtils.isBlank(scopeKeys.get(0).asText())) {
-            return null;
-        }
-        return scopeKeys.get(0).asText();
     }
 
     private static String authoritativeRowKey(ConfigDataRow row) {
@@ -301,9 +426,12 @@ public class CreateTaskReferenceResolver {
 
     private void resolveScalarEnum(ObjectNode field, String reference, SlotField definition, int fieldIndex,
                                    List<UnresolvedReference> unresolved) {
-        List<String> matches = optionMatches(reference, definition.optionValues());
+        List<String> matches = optionMatches(reference, definition.options());
         if (matches.size() == 1) {
             field.put("value", matches.getFirst());
+            return;
+        }
+        if (!isUnresolvedOption(definition, matches)) {
             return;
         }
         unresolved.add(unresolved(Kind.ENUM_VALUE, 0, fieldIndex, reference, definition.optionValues(),
@@ -320,12 +448,11 @@ public class CreateTaskReferenceResolver {
             if (!value.isTextual()) {
                 throw new IllegalArgumentException("IN enum values must be strings");
             }
-            List<String> matches = optionMatches(value.asText(), definition.optionValues());
+            List<String> matches = optionMatches(value.asText(), definition.options());
             if (matches.size() == 1) {
                 values.set(index, this.mapper.getNodeFactory().textNode(matches.getFirst()));
                 resolvedValues.add(matches.getFirst());
-            }
-            else if (reason == null) {
+            } else if (reason == null && isUnresolvedOption(definition, matches)) {
                 reason = matchReason(value.asText(), matches.size());
             }
         }
@@ -336,10 +463,22 @@ public class CreateTaskReferenceResolver {
                 definition.optionValues(), reason, true, resolvedValues.stream().distinct().toList()));
     }
 
-    private static List<String> optionMatches(String reference, List<String> options) {
-        List<String> exact = options.stream().filter(reference::equals).toList();
-        return exact.isEmpty() ? options.stream().filter(option -> StringUtils.equalsIgnoreCase(reference, option)).toList()
-                : exact;
+    private static boolean isUnresolvedOption(SlotField definition, List<String> matches) {
+        return matches.size() > 1 || !definition.openText();
+    }
+
+    private static List<String> optionMatches(String reference, List<SlotOption> options) {
+        List<String> exact = options.stream()
+                .filter(option -> StringUtils.equals(reference, option.value())
+                        || StringUtils.equals(reference, option.label()))
+                .map(SlotOption::value).distinct().toList();
+        if (!exact.isEmpty()) {
+            return exact;
+        }
+        return options.stream()
+                .filter(option -> StringUtils.equalsIgnoreCase(reference, option.value())
+                        || StringUtils.equalsIgnoreCase(reference, option.label()))
+                .map(SlotOption::value).distinct().toList();
     }
 
     private static Reason matchReason(String reference, int matchCount) {
@@ -367,7 +506,8 @@ public class CreateTaskReferenceResolver {
     public enum Kind {
         DEFINITION,
         FIELD,
-        ENUM_VALUE
+        ENUM_VALUE,
+        TAX_UNIT_VALUE
     }
 
     public record Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,

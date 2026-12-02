@@ -74,6 +74,7 @@ public final class ToolResultUserText {
             Map.entry("HOST_FORM_PARK_FAILED", "表单未能打开，本次未执行；请稍后重试。"),
             Map.entry(WizardActionGuard.REJECTED_CODE,
                     "参数不符合当前向导操作要求，本次未执行；请核对配置项和筛选条件后重试。"),
+            Map.entry("CREATE_TASK_REFERENCE_RESOLUTION_FAILED", "本次未创建任务，请稍后重试。"),
             Map.entry("SHEET_ARGUMENTS_REJECTED",
                     "表格参数不完整或超出允许范围，本次未执行；请调整后重试。"),
             Map.entry("UI_PRIMITIVE_ARGUMENTS_REJECTED",
@@ -82,7 +83,9 @@ public final class ToolResultUserText {
     private ToolResultUserText() {
     }
 
-    /** 命中用户摘要时复用原机器码作为本地化键；原文透传时没有摘要码。 */
+    /**
+     * 命中用户摘要时复用原机器码作为本地化键；原文透传时没有摘要码。
+     */
     public static String userTextCode(String code) {
         if (ErrorCodes.PRECHECK_FAILED.equals(code)) {
             return code;
@@ -90,7 +93,9 @@ public final class ToolResultUserText {
         return code != null && SUMMARIES.containsKey(code) ? code : null;
     }
 
-    /** 创建任务摘要码只认结构化任务号与打开向导参数；复用任务沿用创建成功摘要。 */
+    /**
+     * 创建任务摘要码只认结构化任务号与打开向导参数；复用任务沿用创建成功摘要。
+     */
     public static String userTextCode(String toolName, String code, Map<String, Object> structuredArgs) {
         if (TOOL_CREATE_TASK.equals(toolName) && StringUtils.isBlank(code) && positiveTaskId(structuredArgs) != null) {
             return isCreateOnly(structuredArgs) ? CREATE_TASK_CREATE_ONLY : CREATE_TASK_SUCCESS;

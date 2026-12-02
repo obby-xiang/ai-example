@@ -378,6 +378,7 @@ public final class ErrorCodes {
     public static final String DEFINITION_FIELD_CODE_DUPLICATE = "DEFINITION_FIELD_CODE_DUPLICATE";
     public static final String DEFINITION_FIELD_REFERENCE_INCOMPLETE = "DEFINITION_FIELD_REFERENCE_INCOMPLETE";
     public static final String DEFINITION_PRIMARY_KEY_REQUIRED = "DEFINITION_PRIMARY_KEY_REQUIRED";
+    public static final String DEFINITION_DEPENDENCY_NOT_FOUND = "DEFINITION_DEPENDENCY_NOT_FOUND";
     /**
      * 409/400：配置定义间循环依赖。
      */
@@ -446,6 +447,10 @@ public final class ErrorCodes {
      * SSE error 帧：空回复（去空白后为空，轮次终态 FAILED）。
      */
     public static final String EMPTY_REPLY = "EMPTY_REPLY";
+    /**
+     * 创建纠正第二跳仍未形成可确认的 create_task；需要用户补充配置或筛选信息。
+     */
+    public static final String CREATE_ENTRY_CLARIFICATION_REQUIRED = "CREATE_ENTRY_CLARIFICATION_REQUIRED";
     /**
      * 轮次终态：cancelled（{@code done{cancelled:true}}），不是 error 帧；永不重试。
      */

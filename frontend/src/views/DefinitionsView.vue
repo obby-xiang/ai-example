@@ -8,7 +8,7 @@
         </div>
       </div>
       <div>
-        <el-button :icon="Refresh" circle :title="t('views.definitions.refresh')" @click="loadDefs" />
+        <el-button :icon="Refresh" circle :title="t('views.definitions.refresh')" @click="loadDefs"/>
         <el-button type="primary" :icon="Plus" @click="openEditor(null)">{{ t('views.definitions.create') }}</el-button>
       </div>
     </div>
@@ -17,23 +17,23 @@
       <el-radio-group v-model="levelFilter" size="small" @change="loadDefs">
         <el-radio-button value="">{{ t('views.definitions.allLevels') }}</el-radio-button>
         <el-radio-button value="GLOBAL">{{ t('views.definitions.global') }}</el-radio-button>
-        <el-radio-button value="REGION">{{ t('views.definitions.region') }}</el-radio-button>
-        <el-radio-button value="PROJECT">{{ t('views.definitions.project') }}</el-radio-button>
+        <el-radio-button value="COUNTRY">{{ t('views.definitions.country') }}</el-radio-button>
+        <el-radio-button value="TAX_UNIT">{{ t('views.definitions.tax_unit') }}</el-radio-button>
       </el-radio-group>
       <el-input
-        v-model="keyword"
-        :placeholder="t('views.definitions.searchPlaceholder')"
-        clearable
-        class="w-[220px]"
-        @keyup.enter="loadDefs"
-        @clear="loadDefs"
+          v-model="keyword"
+          :placeholder="t('views.definitions.searchPlaceholder')"
+          clearable
+          class="w-[220px]"
+          @keyup.enter="loadDefs"
+          @clear="loadDefs"
       />
       <el-button type="primary" @click="loadDefs">{{ t('views.definitions.search') }}</el-button>
     </div>
 
     <el-table v-loading="loading" :data="defs" border>
-      <el-table-column prop="code" :label="t('views.definitions.code')" width="170" />
-      <el-table-column prop="name" :label="t('views.definitions.name')" min-width="160" />
+      <el-table-column prop="code" :label="t('views.definitions.code')" width="170"/>
+      <el-table-column prop="name" :label="t('views.definitions.name')" min-width="160"/>
       <el-table-column :label="t('views.definitions.level')" width="90">
         <template #default="{ row }: { row: ConfigDefinition }">
           <el-tag size="small" :type="levelType(row.level)">{{ levelLabel(row.level) }}</el-tag>
@@ -57,11 +57,16 @@
           <span v-else class="text-[#c0c4cc]">{{ t('views.definitions.none') }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="description" :label="t('views.definitions.description')" min-width="160" show-overflow-tooltip />
+      <el-table-column prop="keyword" :label="t('views.definitions.catalogKeyword')" min-width="150"
+                       show-overflow-tooltip/>
+      <el-table-column prop="description" :label="t('views.definitions.description')" min-width="160"
+                       show-overflow-tooltip/>
       <el-table-column :label="t('views.definitions.actions')" width="240" fixed="right">
         <template #default="{ row }: { row: ConfigDefinition }">
-          <el-button size="small" type="primary" link @click="openDetail(row)">{{ t('views.definitions.detail') }}</el-button>
-          <el-button size="small" type="primary" link @click="openEditor(row)">{{ t('views.definitions.editFields') }}</el-button>
+          <el-button size="small" type="primary" link @click="openDetail(row)">{{ t('views.definitions.detail') }}
+          </el-button>
+          <el-button size="small" type="primary" link @click="openEditor(row)">{{ t('views.definitions.editFields') }}
+          </el-button>
           <el-button size="small" link :loading="templateLoading === row.code" @click="downloadTemplate(row)">
             {{ t('views.definitions.downloadTemplate') }}
           </el-button>
@@ -69,7 +74,7 @@
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty :description="t('views.definitions.empty')" :image-size="60" />
+        <el-empty :description="t('views.definitions.empty')" :image-size="60"/>
       </template>
     </el-table>
 
@@ -79,25 +84,35 @@
         <el-descriptions :column="2" border size="small" class="mb-4">
           <el-descriptions-item :label="t('views.definitions.code')">{{ detail.code }}</el-descriptions-item>
           <el-descriptions-item :label="t('views.definitions.name')">{{ detail.name }}</el-descriptions-item>
-          <el-descriptions-item :label="t('views.definitions.level')">{{ levelLabel(detail.level) }}</el-descriptions-item>
-          <el-descriptions-item :label="t('views.definitions.fieldCount')">{{ detail.fields?.length ?? 0 }}</el-descriptions-item>
-          <el-descriptions-item :label="t('views.definitions.dependenciesOf')">{{ dependenciesOf(detail).join('、') || t('views.definitions.none') }}</el-descriptions-item>
-          <el-descriptions-item :label="t('views.definitions.keyFields')">{{ keyFieldsOf(detail).join('、') || '—' }}</el-descriptions-item>
-          <el-descriptions-item :label="t('views.definitions.description')" :span="2">{{ detail.description || '—' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('views.definitions.level')">{{ levelLabel(detail.level) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('views.definitions.fieldCount')">{{ detail.fields?.length ?? 0 }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('views.definitions.dependenciesOf')">{{ dependenciesOf(detail).join('、') ||
+            t('views.definitions.none') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('views.definitions.keyFields')">{{ keyFieldsOf(detail).join('、') || '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('views.definitions.catalogKeyword')" :span="2">{{ detail.keyword || '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('views.definitions.description')" :span="2">{{ detail.description || '—' }}
+          </el-descriptions-item>
         </el-descriptions>
 
         <div class="mb-2 text-[13px] text-[#303133]">{{ t('views.definitions.fieldList') }}</div>
         <el-table :data="detail.fields ?? []" size="small" border>
-          <el-table-column prop="sortOrder" :label="t('views.definitions.sortOrder')" min-width="48" />
-          <el-table-column prop="code" :label="t('views.definitions.fieldCode')" min-width="120" />
-          <el-table-column prop="label" :label="t('views.definitions.fieldLabel')" min-width="134" />
+          <el-table-column prop="sortOrder" :label="t('views.definitions.sortOrder')" min-width="48"/>
+          <el-table-column prop="code" :label="t('views.definitions.fieldCode')" min-width="120"/>
+          <el-table-column prop="label" :label="t('views.definitions.fieldLabel')" min-width="134"/>
           <el-table-column :label="t('views.definitions.type')" min-width="120">
             <template #default="{ row }: { row: ConfigField }">
               <el-tag size="small">{{ typeLabel(row.fieldType) }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column :label="t('views.definitions.required')" min-width="48">
-            <template #default="{ row }: { row: ConfigField }">{{ row.required ? t('views.definitions.yes') : t('views.definitions.no') }}</template>
+            <template #default="{ row }: { row: ConfigField }">{{ row.required ? t('views.definitions.yes') :
+              t('views.definitions.no') }}
+            </template>
           </el-table-column>
           <el-table-column :label="t('views.definitions.key')" min-width="58">
             <template #default="{ row }: { row: ConfigField }">
@@ -119,35 +134,46 @@
         </el-table>
 
         <div class="mt-4 flex gap-2">
-          <el-button size="small" @click="downloadTemplate(detail)">{{ t('views.definitions.downloadImportTemplate') }}</el-button>
+          <el-button size="small" @click="downloadTemplate(detail)">{{ t('views.definitions.downloadImportTemplate')
+            }}
+          </el-button>
           <el-button size="small" @click="openData(detail)">{{ t('views.definitions.viewData') }}</el-button>
-          <el-button size="small" type="primary" @click="openEditor(detail)">{{ t('views.definitions.editFields') }}</el-button>
+          <el-button size="small" type="primary" @click="openEditor(detail)">{{ t('views.definitions.editFields') }}
+          </el-button>
         </div>
       </template>
     </el-drawer>
 
     <!-- 定义 / 字段编辑 -->
-    <el-drawer v-model="editorVisible" size="82%" :title="editingCode ? t('views.definitions.editTitle', { code: editingCode }) : t('views.definitions.create')">
+    <el-drawer v-model="editorVisible" size="82%"
+               :title="editingCode ? t('views.definitions.editTitle', { code: editingCode }) : t('views.definitions.create')">
       <el-form label-width="auto" size="small">
         <div class="grid grid-cols-2 gap-x-6">
           <el-form-item :label="t('views.definitions.code')" required>
-            <el-input v-model="form.code" :disabled="editingCode !== null" :placeholder="t('views.definitions.codePlaceholder')" />
+            <el-input v-model="form.code" :disabled="editingCode !== null"
+                      :placeholder="t('views.definitions.codePlaceholder')"/>
           </el-form-item>
           <el-form-item :label="t('views.definitions.name')" required>
-            <el-input v-model="form.name" :placeholder="t('views.definitions.namePlaceholder')" />
+            <el-input v-model="form.name" :placeholder="t('views.definitions.namePlaceholder')"/>
           </el-form-item>
           <el-form-item :label="t('views.definitions.level')" required>
             <el-select v-model="form.level" class="w-full">
-              <el-option :label="t('views.definitions.globalShort')" value="GLOBAL" />
-              <el-option :label="t('views.definitions.regionShort')" value="REGION" />
-              <el-option :label="t('views.definitions.projectShort')" value="PROJECT" />
+              <el-option :label="t('views.definitions.globalShort')" value="GLOBAL"/>
+              <el-option :label="t('views.definitions.countryShort')" value="COUNTRY"/>
+              <el-option :label="t('views.definitions.tax_unitShort')" value="TAX_UNIT"/>
             </el-select>
           </el-form-item>
           <el-form-item :label="t('views.definitions.sortOrder')">
-            <el-input-number v-model="form.sortOrder" :min="0" />
+            <el-input-number v-model="form.sortOrder" :min="0"/>
+          </el-form-item>
+          <el-form-item :label="t('views.definitions.dependenciesOf')">
+            <el-input v-model="form.deps" :placeholder="t('views.definitions.code')"/>
+          </el-form-item>
+          <el-form-item :label="t('views.definitions.catalogKeyword')">
+            <el-input v-model="form.keyword"/>
           </el-form-item>
           <el-form-item :label="t('views.definitions.message')" class="col-span-2">
-            <el-input v-model="form.description" type="textarea" :rows="2" />
+            <el-input v-model="form.description" type="textarea" :rows="2"/>
           </el-form-item>
         </div>
       </el-form>
@@ -156,60 +182,65 @@
       <el-table :data="form.fields" size="small" border>
         <el-table-column :label="t('views.definitions.fieldCode')" width="150">
           <template #default="{ row }: { row: EditableField }">
-            <el-input v-model="row.code" size="small" :placeholder="t('views.definitions.fieldCodePlaceholder')" />
+            <el-input v-model="row.code" size="small" :placeholder="t('views.definitions.fieldCodePlaceholder')"/>
           </template>
         </el-table-column>
         <el-table-column :label="t('views.definitions.fieldLabel')" width="160">
           <template #default="{ row }: { row: EditableField }">
-            <el-input v-model="row.label" size="small" :placeholder="t('views.definitions.labelPlaceholder')" />
+            <el-input v-model="row.label" size="small" :placeholder="t('views.definitions.labelPlaceholder')"/>
           </template>
         </el-table-column>
         <el-table-column :label="t('views.definitions.type')" width="130">
           <template #default="{ row }: { row: EditableField }">
             <el-select v-model="row.fieldType" size="small">
-              <el-option v-for="type in FIELD_TYPES" :key="type.value" :label="type.label" :value="type.value" />
+              <el-option v-for="type in FIELD_TYPES" :key="type.value" :label="type.label" :value="type.value"/>
             </el-select>
           </template>
         </el-table-column>
         <el-table-column :label="t('views.definitions.required')" width="70">
           <template #default="{ row }: { row: EditableField }">
-            <el-switch v-model="row.required" size="small" />
+            <el-switch v-model="row.required" size="small"/>
           </template>
         </el-table-column>
         <el-table-column :label="t('views.definitions.key')" width="70">
           <template #default="{ row }: { row: EditableField }">
-            <el-switch v-model="row.key" size="small" />
+            <el-switch v-model="row.key" size="small"/>
           </template>
         </el-table-column>
         <el-table-column :label="t('views.definitions.optionsRef')" min-width="260">
           <template #default="{ row }: { row: EditableField }">
             <el-input
-              v-if="row.fieldType === 'ENUM'"
-              v-model="row.optionsText"
-              size="small"
-              :placeholder="t('views.definitions.optionsPlaceholder')"
+                v-if="row.fieldType === 'ENUM'"
+                v-model="row.optionsText"
+                size="small"
+                :placeholder="t('views.definitions.optionsPlaceholder')"
             />
             <div v-else-if="row.fieldType === 'REFERENCE'" class="flex gap-1">
-              <el-select v-model="row.refDefCode" size="small" :placeholder="t('views.definitions.refDefinition')" class="w-1/2">
+              <el-select v-model="row.refDefCode" size="small" :placeholder="t('views.definitions.refDefinition')"
+                         class="w-1/2">
                 <el-option
-                  v-for="candidate in refCandidates"
-                  :key="candidate.code"
-                  :label="`${candidate.name}（${candidate.code}）`"
-                  :value="candidate.code"
+                    v-for="candidate in refCandidates"
+                    :key="candidate.code"
+                    :label="`${candidate.name}（${candidate.code}）`"
+                    :value="candidate.code"
                 />
               </el-select>
-              <el-input v-model="row.refFieldCode" size="small" :placeholder="t('views.definitions.refFieldCode')" class="w-1/2" />
+              <el-input v-model="row.refFieldCode" size="small" :placeholder="t('views.definitions.refFieldCode')"
+                        class="w-1/2"/>
             </div>
             <span v-else class="text-[#c0c4cc]">—</span>
           </template>
         </el-table-column>
         <el-table-column :label="t('views.definitions.actions')" width="70">
           <template #default="{ $index }">
-            <el-button size="small" type="danger" link @click="form.fields.splice($index, 1)">{{ t('views.definitions.remove') }}</el-button>
+            <el-button size="small" type="danger" link @click="form.fields.splice($index, 1)">{{
+              t('views.definitions.remove') }}
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-button size="small" :icon="Plus" class="mt-2" @click="addField">{{ t('views.definitions.addField') }}</el-button>
+      <el-button size="small" :icon="Plus" class="mt-2" @click="addField">{{ t('views.definitions.addField') }}
+      </el-button>
       <div class="mt-1 text-xs text-[#909399]">
         {{ t('views.definitions.backendRules') }}
       </div>
@@ -223,7 +254,7 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
+import {useI18n} from 'vue-i18n'
 /**
  * 配置定义页（五页之④）：定义列表 / 详情（字段 + 层级 + 依赖）/ 字段编辑 / 模板下载。
  *
@@ -232,17 +263,23 @@ import { useI18n } from 'vue-i18n'
  * 字段编辑走 `PUT /api/definitions/{code}`（后端按 update 里的 fields 整体替换）
  * —— 因此字段的增删改与定义属性一次提交，无需逐字段接口。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { Plus, Refresh } from '@element-plus/icons-vue'
-import { definitionsApi } from '@/api/definitions'
-import { useWorkspaceStore } from '@/stores/workspace'
-import { userFacingErrorText } from '@/utils/ui-error'
-import { downloadBlob } from '@/utils/excel'
-import { parseFieldOptions, type ConfigDefinition, type ConfigField, type ConfigLevel, type FieldType } from '@/types/definition'
+import {computed, onMounted, reactive, ref} from 'vue'
+import {useRouter} from 'vue-router'
+import {ElMessage} from 'element-plus'
+import {Plus, Refresh} from '@element-plus/icons-vue'
+import {definitionsApi} from '@/api/definitions'
+import {useWorkspaceStore} from '@/stores/workspace'
+import {userFacingErrorText} from '@/utils/ui-error'
+import {downloadBlob} from '@/utils/excel'
+import {
+  parseFieldOptions,
+  type ConfigDefinition,
+  type ConfigField,
+  type ConfigLevel,
+  type FieldType
+} from '@/types/definition'
 
-const { t } = useI18n()
+const {t} = useI18n()
 
 interface EditableField {
   code: string
@@ -261,6 +298,8 @@ interface EditableDefinition {
   level: ConfigLevel
   description: string
   sortOrder: number
+  deps: string
+  keyword: string
   fields: EditableField[]
 }
 
@@ -289,18 +328,18 @@ const saving = ref(false)
 const form = reactive<EditableDefinition>(emptyForm())
 
 const detailTitle = computed(() => (
-  detail.value
-    ? t('views.definitions.detailTitle', { name: detail.value.name })
-    : t('views.definitions.detailTitlePlain')
+    detail.value
+        ? t('views.definitions.detailTitle', {name: detail.value.name})
+        : t('views.definitions.detailTitlePlain')
 ))
 const refCandidates = computed(() => defs.value.filter((item) => item.code !== editingCode.value))
 
 function emptyForm(): EditableDefinition {
-  return { code: '', name: '', level: 'GLOBAL', description: '', sortOrder: 0, fields: [] }
+  return {code: '', name: '', level: 'GLOBAL', description: '', sortOrder: 0, deps: '', keyword: '', fields: []}
 }
 
 function levelType(level: ConfigLevel): 'success' | 'warning' | 'primary' {
-  return level === 'GLOBAL' ? 'success' : level === 'REGION' ? 'warning' : 'primary'
+  return level === 'GLOBAL' ? 'success' : level === 'COUNTRY' ? 'warning' : 'primary'
 }
 
 function levelLabel(level: ConfigLevel): string {
@@ -317,6 +356,9 @@ function keyFieldsOf(def: ConfigDefinition): string[] {
 
 function dependenciesOf(def: ConfigDefinition): string[] {
   const codes = new Set<string>()
+  if (def.deps) {
+    codes.add(def.deps)
+  }
   for (const field of def.fields ?? []) {
     if (field.fieldType === 'REFERENCE' && field.refDefCode) {
       codes.add(field.refDefCode)
@@ -367,7 +409,7 @@ function openDetail(def: ConfigDefinition): void {
 }
 
 function openData(def: ConfigDefinition): void {
-  void router.push({ name: 'data-browser', query: { defCode: def.code } })
+  void router.push({name: 'data-browser', query: {defCode: def.code}})
 }
 
 async function downloadTemplate(def: ConfigDefinition): Promise<void> {
@@ -375,7 +417,7 @@ async function downloadTemplate(def: ConfigDefinition): Promise<void> {
   try {
     const blob = await definitionsApi.downloadTemplate(def.code)
     downloadBlob(blob, `${def.code}_${def.name}.xlsx`)
-    ElMessage.success(t('views.definitions.msg.templateDownloaded', { code: def.code }))
+    ElMessage.success(t('views.definitions.msg.templateDownloaded', {code: def.code}))
   } catch (error) {
     ElMessage.error(userFacingErrorText(error, t('views.definitions.msg.templateDownloadFailed')))
   } finally {
@@ -392,6 +434,8 @@ function openEditor(def: ConfigDefinition | null): void {
     form.level = def.level
     form.description = def.description ?? ''
     form.sortOrder = def.sortOrder
+    form.deps = def.deps ?? ''
+    form.keyword = def.keyword ?? ''
     form.fields = (def.fields ?? []).map((field) => ({
       code: field.code,
       label: field.label,
@@ -422,15 +466,15 @@ function addField(): void {
 /** `值=标签` 列表 → optionsJson（同时接受只有值的写法，标签默认等于值）。 */
 function buildOptionsJson(text: string): string | null {
   const items = text
-    .split(/[,，]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== '')
-    .map((item) => {
-      const [value, label] = item.split(/[=:：]/)
-      const safeValue = (value ?? '').trim()
-      return { value: safeValue, label: (label ?? safeValue).trim() || safeValue }
-    })
-    .filter((item) => item.value !== '')
+      .split(/[,，]/)
+      .map((item) => item.trim())
+      .filter((item) => item !== '')
+      .map((item) => {
+        const [value, label] = item.split(/[=:：]/)
+        const safeValue = (value ?? '').trim()
+        return {value: safeValue, label: (label ?? safeValue).trim() || safeValue}
+      })
+      .filter((item) => item.value !== '')
   return items.length > 0 ? JSON.stringify(items) : null
 }
 
@@ -450,18 +494,15 @@ function validateForm(): string | null {
       return t('views.definitions.validate.fieldKeyRequired')
     }
     if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(field.code.trim())) {
-      return t('views.definitions.validate.fieldCodeInvalid', { code: field.code })
+      return t('views.definitions.validate.fieldCodeInvalid', {code: field.code})
     }
     if (codes.has(field.code.trim())) {
-      return t('views.definitions.validate.fieldCodeDuplicate', { code: field.code })
+      return t('views.definitions.validate.fieldCodeDuplicate', {code: field.code})
     }
     codes.add(field.code.trim())
     if (field.fieldType === 'REFERENCE' && (!field.refDefCode || !field.refFieldCode.trim())) {
-      return t('views.definitions.validate.referenceRequired', { code: field.code })
+      return t('views.definitions.validate.referenceRequired', {code: field.code})
     }
-  }
-  if (form.fields.length > 0 && !form.fields.some((field) => field.key)) {
-    return t('views.definitions.validate.keyFieldRequired')
   }
   return null
 }
@@ -478,6 +519,8 @@ async function save(): Promise<void> {
     level: form.level,
     description: form.description.trim() || null,
     sortOrder: form.sortOrder,
+    deps: form.deps.trim() || null,
+    keyword: form.keyword.trim() || null,
     fields: form.fields.map((field, index): ConfigField => ({
       defCode: form.code.trim().toUpperCase(),
       code: field.code.trim(),
@@ -510,7 +553,7 @@ async function save(): Promise<void> {
 }
 
 onMounted(async () => {
-  workspace.enterPage({ pageId: 'definitions', page: 'definitions', taskType: null, step: null, taskId: null })
+  workspace.enterPage({pageId: 'definitions', page: 'definitions', taskType: null, step: null, taskId: null})
   await loadDefs()
 })
 </script>

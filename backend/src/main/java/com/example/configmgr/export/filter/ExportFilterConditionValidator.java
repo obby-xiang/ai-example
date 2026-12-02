@@ -1,6 +1,9 @@
 package com.example.configmgr.export.filter;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.NonNull;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -44,16 +47,88 @@ public class ExportFilterConditionValidator {
             addCreateValue(declared, seen, values, field);
         }
         Map<String, Object> normalized = new LinkedHashMap<>();
-        for (NormalizedField field : normalizeValues(schema, values)) {
+        for (NormalizedField field : normalizeValues(defCode, schema, values)) {
             normalized.put(field.key(), field.value());
         }
         return normalized;
     }
 
+    public List<ExportJobInput.Item> normalizeCreateConditions(@NonNull List<String> defCodes,
+                                                               @NonNull JsonNode conditions) {
+        if (!conditions.isObject()) {
+            throw new IllegalArgumentException("Export filter conditions must be an object");
+        }
+        if (new HashSet<>(defCodes).size() != defCodes.size()) {
+            throw new IllegalArgumentException("Export filter defCodes must not contain duplicates");
+        }
+        if (conditions.isEmpty()) {
+            return defCodes.stream().map(defCode -> new ExportJobInput.Item(defCode, Map.of())).toList();
+        }
+        ArrayNode fields = createFields(conditions);
+        Map<String, ArrayNode> grouped = new LinkedHashMap<>();
+        for (String defCode : defCodes) {
+            grouped.put(defCode, JsonNodeFactory.instance.arrayNode());
+        }
+        for (JsonNode field : fields) {
+            for (String target : targetsFor(defCodes, field)) {
+                ObjectNode copy = ((ObjectNode) field).deepCopy();
+                copy.remove("defCode");
+                grouped.get(target).add(copy);
+            }
+        }
+        List<ExportJobInput.Item> items = new ArrayList<>();
+        for (String defCode : defCodes) {
+            ArrayNode owned = grouped.get(defCode);
+            Map<String, Object> values = owned.isEmpty() ? Map.of()
+                    : normalizeCreateConditions(defCode, groupedConditions(owned));
+            items.add(new ExportJobInput.Item(defCode, values));
+        }
+        return List.copyOf(items);
+    }
+
+    private ArrayNode createFields(JsonNode conditions) {
+        if (!conditions.isObject()) {
+            throw new IllegalArgumentException("Export filter conditions must be an object");
+        }
+        JsonNode fields = conditions.get("fields");
+        if (conditions.size() != 1 || !(fields instanceof ArrayNode array) || array.isEmpty()) {
+            throw new IllegalArgumentException("Export filter fields must be a non-empty array without unknown keys");
+        }
+        return array;
+    }
+
+    private List<String> targetsFor(List<String> defCodes, JsonNode field) {
+        if (!(field instanceof ObjectNode object) || (object.size() != 3 && object.size() != 4)) {
+            throw new IllegalArgumentException("Export filter field entries have an invalid shape");
+        }
+        String key = text(object.get("fieldCode"));
+        boolean common = TaxUnitCatalog.COMMON_FIELD_CODE.equals(key);
+        String owner = object.has("defCode") ? text(object.get("defCode")) : null;
+        if (owner == null && (defCodes.size() == 1 || common)) {
+            if (defCodes.isEmpty()) {
+                throw new IllegalArgumentException("Export filter conditions require selected defCodes");
+            }
+            return common && defCodes.size() > 1 ? defCodes : List.of(defCodes.getFirst());
+        }
+        if (owner == null) {
+            throw new IllegalArgumentException("Multi-configuration dedicated conditions require defCode");
+        }
+        if (!defCodes.contains(owner)) {
+            throw new IllegalArgumentException("Export filter condition defCode must belong to selected defCodes");
+        }
+        return List.of(owner);
+    }
+
+    private ObjectNode groupedConditions(ArrayNode fields) {
+        ObjectNode conditions = JsonNodeFactory.instance.objectNode();
+        conditions.set("fields", fields);
+        return conditions;
+    }
+
     public ExportJobInput.Item normalizeLaunchItem(@NonNull ExportJobInput.Item item) {
         List<ExportFilterDefinition> schema = this.schemaService.schemaFor(item.defCode());
         List<Map<String, Object>> fields = new ArrayList<>();
-        for (NormalizedField field : normalizeValues(schema, item.conditions())) {
+        for (NormalizedField field : normalizeValues(item.defCode(), schema, item.conditions())) {
             fields.add(Map.of("fieldCode", field.key(), "operator", field.operator(), "value", field.value()));
         }
         Map<String, Object> conditions = fields.isEmpty() ? Map.of() : Map.of("fields", fields);
@@ -80,7 +155,8 @@ public class ExportFilterConditionValidator {
         values.put(key, createValue(definition.control(), field.get("value")));
     }
 
-    private List<NormalizedField> normalizeValues(List<ExportFilterDefinition> schema, Map<String, Object> values) {
+    private List<NormalizedField> normalizeValues(String defCode, List<ExportFilterDefinition> schema,
+                                                  Map<String, Object> values) {
         Set<String> knownFields = new HashSet<>();
         for (ExportFilterDefinition definition : schema) {
             knownFields.add(definition.key());
@@ -92,6 +168,10 @@ public class ExportFilterConditionValidator {
         }
         List<NormalizedField> normalized = new ArrayList<>();
         for (ExportFilterDefinition definition : schema) {
+            if (values.containsKey(definition.key())
+                    && TaxUnitCatalog.COMMON_FIELD_CODE.equals(definition.key())) {
+                this.schemaService.executionQueryKey(defCode, definition.key());
+            }
             NormalizedField field = values.containsKey(definition.key())
                     ? normalizeValue(definition, values.get(definition.key())) : null;
             if (field != null) {
@@ -134,6 +214,10 @@ public class ExportFilterConditionValidator {
         }
         if (selected.isEmpty()) {
             return null;
+        }
+        if (TaxUnitCatalog.COMMON_FIELD_CODE.equals(definition.key())) {
+            this.optionService.assertTaxUnitsAllowed(selected);
+            return new NormalizedField(definition.key(), "IN", selected.stream().distinct().toList());
         }
         assertOptionsAllowed(definition, selected);
         return new NormalizedField(definition.key(), "IN", List.copyOf(selected));

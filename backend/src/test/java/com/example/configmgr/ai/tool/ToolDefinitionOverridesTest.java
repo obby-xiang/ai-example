@@ -289,7 +289,7 @@ class ToolDefinitionOverridesTest {
                 "旧口径（推进只对下一轮生效）必须删除：" + override.description());
         assertTrue(override.description().contains("下一批按最新披露"), override.description());
         assertTrue(override.description().contains("失败即停"), override.description());
-        assertEquals("2026-11-30.1", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-02.4", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -328,7 +328,7 @@ class ToolDefinitionOverridesTest {
         assertTrue(confirmStep.description().contains("筛选启动确认卡"), confirmStep.description());
         assertTrue(confirmStep.description().contains("冻结输入"), confirmStep.description());
 
-        assertEquals("2026-11-30.1", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-02.4", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -345,14 +345,16 @@ class ToolDefinitionOverridesTest {
 
         for (String description : List.of(yaml, annotation)) {
             assertTrue(description.contains("需要任务类型"), description);
-            assertTrue(description.contains("省略 conditions 或传 {} 均为明确全量"), description);
-            assertTrue(description.contains("原始未决条件必须保留不得清空"), description);
-            assertTrue(description.contains("禁止 fields=[]"), description);
+            assertTrue(description.contains("EXPORT 必须显式传 conditions"), description);
+            assertTrue(description.contains("用户没有提出数据限定时传 conditions={}"), description);
+            assertTrue(description.contains("不得把限定词拼入 defCodes"), description);
+            assertTrue(description.contains("先按用户语义选择字段，再规范化值"), description);
+            assertTrue(description.contains("fieldCode=null 仅表示目标定义唯一主键"), description);
             assertTrue(description.contains("固定导出筛选 schema"), description);
             assertTrue(description.contains("创建不等于执行"), description);
         }
 
-        assertEquals("2026-11-30.1", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
+        assertEquals("2026-12-02.4", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
     }
 
     private static String createTaskDescriptionFromYaml() {
@@ -366,7 +368,7 @@ class ToolDefinitionOverridesTest {
         try {
             java.lang.reflect.Method method = com.example.configmgr.ai.tools.AiTools.class
                 .getMethod("createTask", String.class, String.class, String[].class,
-                        com.example.configmgr.ai.tools.AiTools.FieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
+                        com.example.configmgr.ai.tools.AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
             Tool tool = method.getAnnotation(Tool.class);
             assertNotNull(tool, "AiTools#createTask 必须带 @Tool");
             return tool.description();

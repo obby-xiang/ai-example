@@ -8,6 +8,8 @@ import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.data.service.ConfigDataService;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.definition.service.ConfigRowIdentity;
+import com.example.configmgr.definition.service.ConfigScope;
 import com.example.configmgr.definition.service.DependencyResolver;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
@@ -83,10 +85,14 @@ public class PublishJobRunner {
     private final JobTerminalWriter terminalWriter;
     private final JobHeartbeatRegistry heartbeatRegistry;
 
-    /** 作业级 issue 的 {@code def_code} 哨兵（{@code validation_issues.def_code} 为 NOT NULL；同 ExportJobRunner 口径）。 */
+    /**
+     * 作业级 issue 的 {@code def_code} 哨兵（{@code validation_issues.def_code} 为 NOT NULL；同 ExportJobRunner 口径）。
+     */
     private static final String JOB_LEVEL_DEF_CODE = "-";
 
-    /** 发布入口：作业状态在数据面事务外编排（RUNNING 独立事务 + 失败补记 + 终态）。 */
+    /**
+     * 发布入口：作业状态在数据面事务外编排（RUNNING 独立事务 + 失败补记 + 终态）。
+     */
     public void run(Job job) {
         // BZ-01 零数据不假成功：零条目时 doPublish 的循环一次都不跑，totalErrors 恒 0 ⇒ 旧实现报
         // COMPLETED 并把任务推进到 COMPLETED/PUBLISH（零暂存仍可发布的 FE-49 入口，
@@ -180,8 +186,8 @@ public class PublishJobRunner {
                              int estimatedRows, boolean replaceMode, RunState state) {
         try {
             ConfigDefinition def = definitionService.findByCode(defCode);
-            String scopeType = def.getLevel() == ConfigDefinition.ConfigLevel.GLOBAL ? "GLOBAL"
-                    : def.getLevel() == ConfigDefinition.ConfigLevel.REGION ? "REGION" : "PROJECT";
+            ConfigRowIdentity.requireWritable(def);
+            String scopeType = ConfigScope.scopeType(def);
             List<ConfigStagingRow> stagingRows = stagingRowRepository
                     .findByTaskIdAndDefCode(job.getTaskId(), defCode);
             int defTotal = stagingRows.size();
@@ -212,6 +218,7 @@ public class PublishJobRunner {
     private void processStagingRows(Job job, ConfigDefinition def, String defCode,
                                     List<ConfigStagingRow> stagingRows, Long itemId, RunState state)
             throws Exception {
+        ConfigRowIdentity.requireWritable(def);
         int processed = 0;
         for (ConfigStagingRow sr : stagingRows) {
             processStagingRow(job, defCode, sr, state);
@@ -263,7 +270,9 @@ public class PublishJobRunner {
         private int totalRows;
     }
 
-    /** 范围差集删除 + 并发保护冲突落 issue，返回冲突条数（软冲突，不阻断其余行）。 */
+    /**
+     * 范围差集删除 + 并发保护冲突落 issue，返回冲突条数（软冲突，不阻断其余行）。
+     */
     private int diffDelete(Job job, String defCode, String scopeType, List<ConfigStagingRow> stagingRows) {
         LocalDateTime importedAt = stagingRows.stream()
                 .map(ConfigStagingRow::getCreatedAt)
@@ -340,7 +349,7 @@ public class PublishJobRunner {
      * 导入模式三态（W-04，R-96 批 B）：REPLACE=整体替换 / MERGE=增量合并 /
      * UNPARSEABLE=settings_json 解析失败（脏数据显式化，不静默降级 REPLACE→MERGE）。
      */
-    private enum ImportMode { REPLACE, MERGE, UNPARSEABLE }
+    private enum ImportMode {REPLACE, MERGE, UNPARSEABLE}
 
     /**
      * 任务导入模式解析（三态）：
@@ -374,7 +383,9 @@ public class PublishJobRunner {
                 .orElse(ImportMode.MERGE);
     }
 
-    /** 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。 */
+    /**
+     * 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。
+     */
     private void publishProgress(Job job, ConfigDefinition def, int processed, int total) {
         int pct = total > 0 ? (processed * 100 / total) : 0;
         taskSseService.publish(job.getTaskId(), "JOB_PROGRESS", Map.of(
@@ -383,11 +394,15 @@ public class PublishJobRunner {
                 "processed", processed, "total", total, "pct", pct));
     }
 
-    /** 数据面执行结果：取消标记 + 错误数 + 行级进度（供事务外写终态）。 */
+    /**
+     * 数据面执行结果：取消标记 + 错误数 + 行级进度（供事务外写终态）。
+     */
     private record PublishOutcome(boolean isCancelled, int totalErrors, int processedRows, int totalRows) {
     }
 
-    /** 硬错误载体：携带出错配置项，供事务回滚后的失败补记定位。 */
+    /**
+     * 硬错误载体：携带出错配置项，供事务回滚后的失败补记定位。
+     */
     private static class PublishAbort extends RuntimeException {
         private final String defCode;
 

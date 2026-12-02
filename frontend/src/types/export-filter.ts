@@ -5,6 +5,16 @@ export interface ExportFilterOption {
     label?: string
 }
 
+export interface TaxUnitOption {
+    taxCalcCommunityCode: string
+    taxCalcCommunityName: string
+    taxCalcCommunityNameAlias: string
+    territoryCode: string
+    enableFlag: string
+    effectiveDate: string
+    disableDate: string
+}
+
 export interface ExportFilterField {
     key: string
     label: string

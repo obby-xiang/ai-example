@@ -165,7 +165,7 @@ public class AiTools {
      * </ul>
      */
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于按名称、编码或层级查找定义、确认编码；"
-            + "返回编码、名称、层级和字段数，按 sortOrder、code 稳定排序。level 可收窄为 GLOBAL/REGION/PROJECT，"
+            + "返回编码、名称、层级和字段数，按 sortOrder、code 稳定排序。level 可收窄为 GLOBAL/COUNTRY/TAX_UNIT，"
             + "省略表示全部层级；最多返回前 50 个，超出时给出总数，不把截断清单当作全集。"
             + "无匹配时返回“没有找到配置定义”。已确知编码且需要字段详情时改用 get_config_def；不要用本工具代替创建任务。",
             resultConverter = PlainTextToolResultConverter.class)
@@ -173,7 +173,7 @@ public class AiTools {
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     public String listConfigDefs(
-            @ToolParam(description = "层级过滤：GLOBAL/REGION/PROJECT，不传返回全部", required = false) String level) {
+            @ToolParam(description = "层级过滤：GLOBAL/COUNTRY/TAX_UNIT，不传返回全部", required = false) String level) {
         ConfigDefinition.ConfigLevel parsedLevel = null;
         if (StringUtils.isNotBlank(level)) {
             try {
@@ -181,7 +181,7 @@ public class AiTools {
             } catch (IllegalArgumentException e) {
                 // 参数非法不再以字符串回填（那会让 ok=true 与失败文案自相矛盾；同 createTask 手法）
                 throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                        "Invalid config definition level (supported: GLOBAL / REGION / PROJECT)");
+                        "Invalid config definition level (supported: GLOBAL / COUNTRY / TAX_UNIT)");
             }
         }
         List<ConfigDefinition> defs = parsedLevel != null
@@ -434,10 +434,11 @@ public class AiTools {
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
     @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出/导入任务时直接调用，不要先用目录查询或文字追问代替创建。"
-            + "需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 省略 conditions 或传 {} 均为明确全量，原始未决条件必须保留不得清空，禁止 fields=[]。"
-            + "非空 conditions 只允许一个 defCode，字段必须属于该配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理，公共范围字段不得传入。"
+            + "需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。"
+            + "defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时查已披露字段元数据或用既有澄清机制；fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段的兜底，不得省略条件或清空 fields。"
+            + "单配置条件 entry 保持 fieldCode/operator/value；多配置专属条件必须额外带属于 defCodes 的 defCode，同配置同字段不得重复；公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置，不支持时必须拒绝。"
+            + "字段必须属于目标配置的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理。公共 taxCalcCommunityCode 也接受 EQ+单个字符串，宿主确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名，部分或歧义引用必须澄清。"
             + "defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。"
-            + "紧凑修饰也可构成条件；字段无法唯一确定时保留 fieldCode=null，由宿主解析或收集，不得猜测。"
             + "标题不追问，缺省按类型生成；类型无法判断时才用 TASK_TYPE 表单。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。"
             + "未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。"
             + "完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，SUSPENDED 不得提前 DONE。",
@@ -449,7 +450,7 @@ public class AiTools {
             @ToolParam(description = "任务类型：EXPORT（导出配置）/ IMPORT（导入配置）") String type,
             @ToolParam(description = "任务标题，不传则按类型生成默认标题", required = false) String title,
             @ToolParam(description = "必传：配置定义编码或名称的结构化数组，例如 [\"CONFIG_CODE\"]；未提及时显式传 []，提及时保留引用并由宿主解析，仅作宿主槽位候选，不在创建时隐式落库", required = true) String[] defCodes,
-            @ToolParam(description = "导出任务可省略的条件对象；省略或传 {} 均为明确全量，原始未决条件必须保留不得清空，禁止 fields=[]。导入任务不传", required = false) FieldQueryCondition conditions,
+            @ToolParam(description = "EXPORT 必传的条件对象；无筛选传 {}，缺失或 null 不表示明确全量。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底；字段未知时查已披露元数据或用既有澄清。IMPORT 不传", required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "是否另建独立任务；省略或 false 表示可续接当前任务", required = false) Boolean independent,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
             ToolContext toolContext) {
@@ -519,7 +520,7 @@ public class AiTools {
                 .collect(Collectors.joining("、", "当前任务条目：", "。"));
     }
 
-    public String createTask(String type, String title, String[] defCodes, FieldQueryCondition conditions,
+    public String createTask(String type, String title, String[] defCodes, CreateTaskFieldQueryCondition conditions,
                              ToolContext toolContext) {
         return createTask(type, title, defCodes, conditions, null, null, toolContext);
     }
@@ -566,7 +567,7 @@ public class AiTools {
      */
     @Tool(name = AiToolNames.START_EXPORT, description = "启动配置导出作业（需要用户确认）。前置：EXPORT 任务已选配置项；"
             + "CANCELLED 任务不得启动，已有成功 EXPORT 作业不得重复导出；任务 COMPLETED 本身不能替代 EXPORT 作业状态，"
-            + "不得仅凭任务状态拒绝其他合法启动；无同类在途作业。下载或打开编辑器只在用户明确要求时进行（已完成状态本身不是授权）。",
+            + "不得仅凭任务状态拒绝其他合法启动；无同类在途作业。受理不代表完成，以页面真实终态为准。下载或打开编辑器只在用户明确要求时进行（已完成状态本身不是授权）。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope({"page:tasks", AiToolNames.SCOPE_EXPORT_EXECUTION})
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
@@ -759,10 +760,17 @@ public class AiTools {
     }
 
     /**
-     * 查询条件对象 —— 前端契约 {@code frontend/src/types/condition.ts#FieldQueryCondition} 的逐字段镜像。
+     * create_task 的导出创建条件；只暴露执行器支持的 fields 契约。
+     */
+    public record CreateTaskFieldQueryCondition(
+            @JsonProperty("fields") @ToolParam(description = "字段级过滤条件（多条之间 AND）。公共计税单元标准写法：{fieldCode=taxCalcCommunityCode,operator=IN,value=[编码/完整英文名/完整中文别名]}；也接受 EQ+单个字符串并归一为 IN。多配置专属 entry 必须带 defCode，公共 entry 可省略表示共享", required = false) List<FieldCondition> fields) {
+    }
+
+    /**
+     * 表格查询工具条件对象 —— 前端契约 {@code frontend/src/types/condition.ts#FieldQueryCondition} 的逐字段镜像。
      */
     public record FieldQueryCondition(
-            @JsonProperty("scopeKeys") @ToolParam(description = "范围过滤：地区/项目编码列表，例如 [\"REGION_CODE\"]（GLOBAL 级配置忽略）；省略表示全部范围", required = false) List<String> scopeKeys,
+            @JsonProperty("scopeKeys") @ToolParam(description = "范围过滤：国家地区/计税单元编码列表（GLOBAL 级配置忽略）；省略表示全部范围", required = false) List<String> scopeKeys,
             @JsonProperty("fields") @ToolParam(description = "字段级过滤条件（多条之间 AND），省略表示不按字段过滤", required = false) List<FieldCondition> fields) {
     }
 
@@ -770,7 +778,8 @@ public class AiTools {
      * 单字段条件。
      */
     public record FieldCondition(
-            @JsonProperty("fieldCode") @ToolParam(description = "字段编码，例如 code；其他工具保持字段编码语义，不接受标签或 null；仅 create_task 还可传精确字段标签，字段未知时传 null，由宿主解析或在创建前收集") String fieldCode,
+            @JsonProperty("defCode") @ToolParam(description = "仅 create_task 多配置条件使用：目标配置编码，必须属于 defCodes；专属条件必传，公共 taxCalcCommunityCode 可省略表示共享；其他工具忽略此字段", required = false) String defCode,
+            @JsonProperty("fieldCode") @ToolParam(description = "字段编码；仅 create_task 接受精确字段标签。先按用户语义选字段再规范化值，有效性、类型、状态不得放入编码或名称字段；字段未知时查已披露元数据或用既有澄清。fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底；其他工具不接受标签或 null") String fieldCode,
             @JsonProperty("operator") @ToolParam(description = "操作符（闭集，见 ConditionOperators）：" + ConditionOperators.JOINED_NAMES) String operator,
             @JsonProperty("value") @ToolParam(description = "条件值（文本/数字）；EMPTY/NOT_EMPTY 不传，IN 传字符串数组", required = false) Object value) {
     }
@@ -943,7 +952,7 @@ public class AiTools {
             @ToolParam(description = "父字段键（必须是本表单已声明的字段）") String dependsOn,
             @ToolParam(description = "父值 → 选项数组的静态映射", required = false) Map<String, List<FormOption>> map,
             @ToolParam(description = "后端注册的数据源 id：definition_fields（父值=配置定义编码→该定义的字段）"
-                    + "或 definitions（父值=层级 GLOBAL/REGION/PROJECT→该层级的配置定义，即「层级→定义」用法）",
+                    + "或 definitions（父值=层级 GLOBAL/COUNTRY/TAX_UNIT→该层级的配置定义，即「层级→定义」用法）",
                     required = false) String sourceId) {
     }
 

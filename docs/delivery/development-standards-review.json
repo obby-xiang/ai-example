@@ -11127,6 +11127,136 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "仅选择完整持久段，不修改流式文本。"},
         "verification-review": {"status": "checked", "reason": "当前路径先调用emitter被NeverWantedButInvoked RED，修复后persisted优先且两方法不调用；新entry缺段、工具不一致、自身段损坏及原长归档回归均通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:32efddd3c7c149bec19a668a7d84636d175c754c36966c26d45452309c5ccd3d",
+      "status": "reviewed",
+      "reason": "独立K3.1 Pro对HTAX全批最终暂存内容逐文件复核；各批Important/Minor均已返修并APPROVED。当前120个cached变更与staged.diff一致，忽略空白后的cached -w与staged-semantic.diff一致；IDEA Reformat覆盖后端45个、前端18个生产文件，后续仅清理PromptRulePacks/Resilient文本块行尾空白，未发现格式化造成语义回退。70个covered文件纳入本记录，50个测试文件排除且不改历史ledger。",
+      "reviewedAt": "2026-12-02T16:14:38+08:00",
+      "reviewer": "独立K3.1 Pro最终暂存复核",
+      "specChanges": [
+        {
+          "change": "删除CreateTaskIntent关键词意图路由和CreateTaskEvidenceResolver文本证据门，创建引用统一走声明式目录解析与一次correction。",
+          "reason": "用户原话关键词和文本扫描不能替代字段/定义元数据，过宽路由会误伤否定、疑问和合法编码。",
+          "impact": "合法编码与开放文本不再被启发式拦截；未知或歧义引用仍失败关闭，工具披露与执行回到统一上下文契约。"
+        },
+        {
+          "change": "EXPORT创建必须显式给conditions，无筛选用{}；普通空回复至多恢复一次，create原始+correction总计最多2次模型请求。",
+          "reason": "缺失条件不能冒充明确全量，创建纠正与通用恢复也不能组合成第三跳。",
+          "impact": "未决条件不会被清空；correction未形成合法HITL时真实失败，普通零正文/合资格READ恢复保留一次且取消、预算和副作用边界不变。"
+        },
+        {
+          "change": "建立HTAX 27个主表目录，采用GLOBAL/COUNTRY/TAX_UNIT层级并补deps/keyword元数据。",
+          "reason": "原REGION/PROJECT和GLM目录不能表达用户提供的HTAX结构与依赖。",
+          "impact": "定义、种子、作用域读写和前后端层级选项统一；V7仅additive增加目录元数据列，全新库或明确重建种子目录为部署前置。"
+        },
+        {
+          "change": "公共计税单元使用500条本地目录和多选控件，支持编码、英文名、中文别名精确解析及异步已选值fallback。",
+          "reason": "公共筛选不能依赖已删除的scopeKeys，目录加载前后也不能丢失已选chip。",
+          "impact": "只提交去重编码；本地过滤不重复请求，目录失败保值，开放文本建议与封闭ENUM分离。"
+        },
+        {
+          "change": "多配置专属conditions.fields entry增加defCode，公共taxCalcCommunityCode可省略defCode共享到支持的配置。",
+          "reason": "多配置条件必须明确归属，公共计税单元则需要确定性展开而不串值。",
+          "impact": "创建、预检、冻结和runner按目标配置分组；缺目标、跨配置或重复字段拒绝，公共不支持配置明确失败。"
+        },
+        {
+          "change": "非空筛选零命中不再生成0行成功文件，复用item/issue/job真实失败链并保留其他配置成功文件。",
+          "reason": "空成功文件会把无匹配数据伪装成可用导出结果。",
+          "impact": "零命中item FAILED、无EXPORT文件、job FAILED/errorCount增加且进度只累计一次；无筛选空配置仍保留仅表头0行成功行为。"
+        },
+        {
+          "change": "reasoning前64片即时、之后按512字符阈值有界合帧；空正文恢复保留首段reasoning并只复用证据完整的本尝试只读工具结果。",
+          "reason": "大量小片会耗尽6000帧归档窗口，重试又不得重复思考、正文或工具副作用。",
+          "impact": "6000窗口和transcript完整性门不放宽；retry留在同一思考段，READ恢复重读最新messageJson并校验toolCall/response ID和结果，异常或配对不符不恢复。"
+        },
+        {
+          "change": "新增CREATE_ENTRY_CLARIFICATION_REQUIRED及前后端、中英文错误卡镜像，仅用于无工具正常STOP/LENGTH/UNKNOWN的创建纠正未决。",
+          "reason": "第二跳仅输出承诺正文或reasoning-only时，需要可行动的创建信息补充说明而非伪成功或通用空回复。",
+          "impact": "run真实FAILED、finalText空、无任务/重复卡；CONTENT_FILTER、工具基础设施失败和IMPORT走原真实错误，合法correction HITL不受影响。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "宿主定义选择表单同步COUNTRY/TAX_UNIT层级术语，选择、提交和确认职责不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSource.java", "status": "checked", "reason": "目录选项数据源采用GLOBAL/COUNTRY/TAX_UNIT层级并保留定义字段选项，最终格式化无行为扩展。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java", "status": "checked", "reason": "表单规则只同步新层级枚举说明，数据源白名单与表单闭集校验保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskEvidenceResolver.java", "status": "checked", "reason": "删除基于用户文本扫描的创建证据补全器及调用面，避免关键词推断覆盖声明式引用解析。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java", "status": "checked", "reason": "统一多配置defCode、公共计税单元、封闭ENUM与开放文本建议解析；scopeKeys旁路和模糊自动选值拒绝，误置枚举启发式已移除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java", "status": "checked", "reason": "上下文刷新继续从最新任务与步骤快照重建，移除关键词意图依赖后不改变权威步骤来源。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "创建预检与correction改用结构化目录/一次纠正，不再调用文本证据门；工具结算、HITL和真实失败审计保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "创建预检要求EXPORT显式conditions并校验多配置entry归属、公共计税单元支持和字段schema，失败不创建任务。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java", "status": "checked", "reason": "规则包同步显式conditions、字段语义、公共计税单元和受理非完成口径；最终文本块仅清理行尾空白。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "实现一次零正文/READ恢复、最多2请求、创建澄清和历史续接；READ严格pending与最新tool配对对账，普通断流visible-reasoning守卫保留。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "reasoning高分片有界合帧在正文、工具、心跳和终帧前冲刷，chars/transcript保原文，6000窗口与字素分帧不改。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java", "status": "checked", "reason": "每字段一次解析optionsJson并派生value/label及STRING openText快照，非法JSON按无法枚举处理。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/SlotDefinition.java", "status": "checked", "reason": "additive SlotOption/options/openText保留旧四参数构造器与不可变快照，封闭ENUM和开放建议由元数据区分。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java", "status": "checked", "reason": "删除关键词创建/类型/旧任务路由集中器，防止意图关键词决定工具披露和执行。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java", "status": "checked", "reason": "工具meta继续作为风险、通道和披露权威，移除关键词意图路由后READ恢复仍从注册表取声明。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java", "status": "checked", "reason": "工具用户文案只呈现真实受理或失败事实，不再承担创建意图或证据推断。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/WizardActionGuard.java", "status": "checked", "reason": "选择定义与向导动作按当前任务、步骤和定义槽位校验，宿主表单提交不代替模型confirm_step。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "create_task schema只用fields DTO并保留表格工具scopeKeys；描述同步多配置、公共字段和启动受理非完成语义。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java", "status": "checked", "reason": "登记创建澄清、transcript、定义依赖和作业集变化等真实错误码，供后端出口与前端镜像对账。"},
+        {"path": "backend/src/main/java/com/example/configmgr/data/entity/ConfigDataRow.java", "status": "checked", "reason": "配置行身份承载defCode/scopeType/scopeKey/rowKey，HTAX层级数据与业务JSON保持同源。"},
+        {"path": "backend/src/main/java/com/example/configmgr/data/service/ConfigDataService.java", "status": "checked", "reason": "条件解析保持fields/scopeKeys闭集，发布行读写采用新的层级作用域身份。"},
+        {"path": "backend/src/main/java/com/example/configmgr/definition/controller/DefinitionController.java", "status": "checked", "reason": "定义创建/更新入口传递deps/keyword并由服务层校验，目录元数据不绕过依赖检查。"},
+        {"path": "backend/src/main/java/com/example/configmgr/definition/entity/ConfigDefinition.java", "status": "checked", "reason": "定义实体增加deps/keyword并采用GLOBAL/COUNTRY/TAX_UNIT，字段集合和JPA映射兼容。"},
+        {"path": "backend/src/main/java/com/example/configmgr/definition/entity/ConfigField.java", "status": "checked", "reason": "optionsJson注释明确同时承载ENUM值与STRING建议，字段类型仍决定闭集校验。"},
+        {"path": "backend/src/main/java/com/example/configmgr/definition/service/ConfigRowIdentity.java", "status": "checked", "reason": "集中可写定义主键和行身份检查，阻止无业务主键配置静默写入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/definition/service/ConfigScope.java", "status": "checked", "reason": "集中GLOBAL/COUNTRY/TAX_UNIT到scopeType/scopeKey映射，导入、预检查、发布共用同一规则。"},
+        {"path": "backend/src/main/java/com/example/configmgr/definition/service/DefinitionService.java", "status": "checked", "reason": "定义保存/更新校验依赖目标并按字段编码合并optionsJson、层级和引用，依赖缺失使用稳定错误码。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java", "status": "checked", "reason": "规范化单/多配置fields，校验operator、控件值、公共计税单元和重复条件并保留开放STRING原文。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterOptionService.java", "status": "checked", "reason": "静态选项从声明式目录派生，公共计税单元走专用500条目录而非500条塞进普通字段options。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterQueryMapper.java", "status": "checked", "reason": "执行前把公共taxCalcCommunityCode映射到目标主表taxUnitCode，不支持字段时明确拒绝。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java", "status": "checked", "reason": "只披露040/050/090支持的专属筛选和公共多选，050 taxCategoryType保持EXACT_TEXT开放输入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/TaxUnitCatalog.java", "status": "checked", "reason": "有界读取并索引500条启用计税单元，提供精确编码/名称/别名解析和启用值校验。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/TaxUnitOption.java", "status": "checked", "reason": "定义计税单元编码、英文名、别名、地区和有效期的不可变选项投影。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java", "status": "checked", "reason": "人工导出schema与currentValues保留业务defName和完整已选配置，与AI冻结输入口径一致。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java", "status": "checked", "reason": "执行公共条件映射并在成功计数/COMPLETED/writer前拒绝零命中，失败补偿一次且其他配置文件保留。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/ImportJobRunner.java", "status": "checked", "reason": "导入分片使用ConfigScope和ConfigRowIdentity生成权威行身份，不写无键数据。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/PrecheckJobRunner.java", "status": "checked", "reason": "预检查按统一作用域和主键身份核对暂存行，失败仍写真实issue而不放行。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/PublishJobRunner.java", "status": "checked", "reason": "发布合并使用统一scope/rowKey并守住业务主键，层级行不会串作用域覆盖。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/DataSeedRunner.java", "status": "checked", "reason": "基础种子切换为HTAX目录、业务行和计税单元，仅保存缺失单元；存量自动升级不被伪称支持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/GlmSeedRunner.java", "status": "checked", "reason": "删除旧GLM种子启动器，避免与HTAX目录形成第二套种子来源。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/GlmSeedService.java", "status": "checked", "reason": "删除旧GLM目录/业务种子服务及其REGION/PROJECT数据写入路径。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/HtaxBusinessData.java", "status": "checked", "reason": "声明030/040/050/060/090示例业务行，TC004 GST与开放taxCategoryType一致并保持引用目标。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/HtaxCatalog.java", "status": "checked", "reason": "声明27个HTAX主表、字段、层级、deps/keyword、封闭ENUM标签及050开放STRING建议。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/SeedStatus.java", "status": "checked", "reason": "种子状态收敛到BASE/HTAX单元的真实运行、跳过和失败结果，不再登记GLM伪进度。"},
+        {"path": "backend/src/main/resources/ai/tools.yaml", "status": "checked", "reason": "工具描述版本2026-12-02.4同步字段语义、显式conditions和受理非完成，运行时缓存按版本刷新。"},
+        {"path": "backend/src/main/resources/db/migration/V7__htax_definition_catalog.sql", "status": "checked", "reason": "H2 additive迁移仅增加config_definitions.deps/keyword列，不改历史migration。"},
+        {"path": "backend/src/main/resources/db/postgresql/V7__htax_definition_catalog.sql", "status": "checked", "reason": "PostgreSQL V7与H2同构增加目录元数据列，保持两类新库schema一致。"},
+        {"path": "backend/src/main/resources/messages_en.properties", "status": "checked", "reason": "补齐创建澄清及全量码表缺失英文messages，与后端ErrorCodes镜像一致。"},
+        {"path": "backend/src/main/resources/messages_zh.properties", "status": "checked", "reason": "补齐创建澄清及全量码表缺失中文messages，summary/detail分层不改。"},
+        {"path": "backend/src/main/resources/seed/htax-tax-units.csv", "status": "checked", "reason": "提供500条有表头、唯一编码和启用状态的本地计税单元目录，供有界解析与多选使用。"},
+        {"path": "docs/superpowers/specs/2026-12-01-htax-common-filter-tax-units.md", "status": "checked", "reason": "记录500条公共计税单元、创建/冻结/导出语义和验证边界，作为本批目录与筛选基线。"},
+        {"path": "docs/superpowers/specs/2026-12-01-htax-config-items-structure.md", "status": "checked", "reason": "记录27主表字段、层级、依赖和STRING/ENUM来源，050快码示例保持开放STRING而非闭集。"},
+        {"path": "frontend/src/api/ai.ts", "status": "checked", "reason": "AI API与运行记录类型同步当前错误/上下文契约，IDEA格式化未改变请求、重连或确认调用。"},
+        {"path": "frontend/src/api/export-filter.ts", "status": "checked", "reason": "导出筛选API增加完整计税单元目录读取，仍复用同一请求身份与错误传播。"},
+        {"path": "frontend/src/components/AiPanel/FormRenderer.vue", "status": "checked", "reason": "复用现有动态表单承载公共计税单元多选和optionLoader一次加载，其他字段/提交/取消语义保持。"},
+        {"path": "frontend/src/components/export/ExportFilterFields.vue", "status": "checked", "reason": "公共筛选使用专用TaxUnitMultiSelect，专属控件保留完整modelValue、加载失败和重试状态。"},
+        {"path": "frontend/src/components/export/ExportFilterForm.vue", "status": "checked", "reason": "薄适配FormRenderer与ExportJobInput，公共/专属值、revision和fingerprint仍随原提交链传递。"},
+        {"path": "frontend/src/components/export/TaxUnitMultiSelect.vue", "status": "checked", "reason": "仅从props派生已选fallback options，目录前后保chip、过滤不丢选中且只在用户更新时去重emit。"},
+        {"path": "frontend/src/components/wizard/DefSelector.vue", "status": "checked", "reason": "配置选择器同步新层级/依赖元数据并保持用户选择、禁用原因和确认步骤一致。"},
+        {"path": "frontend/src/locales/en-US.json", "status": "checked", "reason": "补充公共计税单元、HTAX层级和创建澄清英文错误卡文案，与中文键集合一致。"},
+        {"path": "frontend/src/locales/zh-CN.json", "status": "checked", "reason": "补充公共计税单元、HTAX层级和创建澄清中文错误卡文案，summary精确可行动。"},
+        {"path": "frontend/src/types/api.ts", "status": "checked", "reason": "前端ErrorCode镜像补齐全部后端码并包含CREATE_ENTRY_CLARIFICATION_REQUIRED，最终格式化不改码值。"},
+        {"path": "frontend/src/types/data.ts", "status": "checked", "reason": "配置数据行类型同步scopeType/scopeKey和新层级，展示不自行推断旧REGION/PROJECT。"},
+        {"path": "frontend/src/types/definition.ts", "status": "checked", "reason": "定义类型补deps/keyword、COUNTRY/TAX_UNIT及安全options解析，STRING建议不误用ENUM闭集。"},
+        {"path": "frontend/src/types/export-filter.ts", "status": "checked", "reason": "导出筛选类型增加计税单元option和defName等additive元数据，冻结items结构保持。"},
+        {"path": "frontend/src/utils/card-content.ts", "status": "checked", "reason": "卡片内容按字段定义显示ENUM label/开放文本而不把label当写值，最终仅格式化无新增状态源。"},
+        {"path": "frontend/src/utils/error-card.ts", "status": "checked", "reason": "创建澄清配置专属title/guide/summary并保留诊断detail，其他错误码和派生后缀规则不变。"},
+        {"path": "frontend/src/utils/export-filter-form.ts", "status": "checked", "reason": "薄转换按defCode分组专属条件、展开公共计税单元并保留空筛选明确语义，不删除未知条件。"},
+        {"path": "frontend/src/views/DataBrowserView.vue", "status": "checked", "reason": "数据浏览按新层级和字段定义显示枚举标签/原始开放值，业务行身份与作用域同步。"},
+        {"path": "frontend/src/views/DefinitionsView.vue", "status": "checked", "reason": "定义编辑支持HTAX层级、deps/keyword和ENUM/STRING options元数据，保存仍走后端校验。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有ToolRegistry、RunStore、DefinitionService、FormRenderer、Element Plus和ObjectMapper；未新增依赖或第二套目录、表单、执行/恢复框架。"},
+        "java-api-style": {"status": "checked", "reason": "新DTO/record显式JSON字段、集合防御复制和空集合返回；新增解析、READ证据和导出分支方法规模有界，最终IDEA格式化及cached -w复核未见语义变化。"},
+        "logging-exception-safety": {"status": "checked", "reason": "非法JSON、未知meta、严格pending/历史读取和工具执行失败均保留WARN/真实错误；不吞错为成功，用户面仅稳定业务码与安全文案，原始异常留在日志。"},
+        "toc-interaction": {"status": "checked", "reason": "创建澄清首屏可行动且中英文一致；公共chip异步保值、无重复请求，受理不冒充完成，合法HITL/只读历史与无筛选空配置交互保持。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "创建/导出仍走确认门、revision/fingerprint和冻结输入；恢复最多2请求，READ按本尝试pending/beacon/ledger及最新tool历史对账，不新增AI会话数据库访问或绕过取消/租约。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "reasoning 512仅为冲刷阈值，超限仍由FrameSizeLimiter按完整字素分帧；原文、顺序、chars和transcript保持，未切代理对/组合字符或放宽6000窗口完整性。"},
+        "verification-review": {"status": "checked", "reason": "各批独立review/re-review均APPROVED；最终cached与staged.diff、cached -w与staged-semantic.diff哈希一致，70/50划分和指定指纹吻合。最新后端compile与前端build成功、cached diff check通过；施工部分整类执行不冒充单点流程合规，两项既有export draft红测独立留债，真实DeepSeek/Redis/多实例仍可能后续发现问题，未宣称在线全PASS。"}
+      }
     }
   ]
 }

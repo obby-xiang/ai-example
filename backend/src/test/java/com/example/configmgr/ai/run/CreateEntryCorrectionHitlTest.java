@@ -8,7 +8,6 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
-import com.example.configmgr.ai.gate.CreateTaskEvidenceResolver;
 import com.example.configmgr.ai.gate.CreateTaskReferenceResolver;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.gate.RunContextRefresher;
@@ -20,6 +19,7 @@ import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.slot.SlotDefinition;
+import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -33,6 +33,7 @@ import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.ai.web.AiController;
 import com.example.configmgr.ai.web.ConfirmRequest;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
@@ -112,6 +113,10 @@ class CreateEntryCorrectionHitlTest {
 
     private static final String CORRECTED_CALL_ID = "call-corrected-entry";
 
+    private static final String DEF_040 = "MERP_HTAX_SS_040";
+
+    private static final String DEF_050 = "MERP_HTAX_SS_050";
+
     private static final String UNRESOLVED_ARGUMENTS = "{\"type\":\"EXPORT\",\"defCodes\":[\"cny货币字典\"],\"conditions\":{}}";
 
     private static final String ARGUMENTS = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],"
@@ -182,6 +187,44 @@ class CreateEntryCorrectionHitlTest {
 
     private ReasoningAwareOpenAiChatModel model;
 
+    private static DefinitionCatalog definitionCatalog() {
+        return () -> List.of(
+                new SlotDefinition("CURRENCY", "货币字典", List.of(
+                        new SlotDefinition.SlotField("code", "货币代码", true, List.of()))),
+                new SlotDefinition(DEF_040, "税制配置", List.of(
+                        new SlotDefinition.SlotField("taxRegimeCode", "税制编码", true, List.of()),
+                        new SlotDefinition.SlotField("taxUnitCode", "计税单元编码", false, List.of()),
+                        enumField("taxSystemType", "税务体系类型",
+                                new SlotDefinition.SlotOption("ITX", "间接税"),
+                                new SlotDefinition.SlotOption("WHT", "代扣税")),
+                        enumField("enableFlag", "有效标识",
+                                new SlotDefinition.SlotOption("Y", "有效"),
+                                new SlotDefinition.SlotOption("N", "无效")))),
+                new SlotDefinition(DEF_050, "税种配置", List.of(
+                        new SlotDefinition.SlotField("taxCategoryCode", "税种编码", true, List.of()),
+                        enumField("enableFlag", "有效标识",
+                                new SlotDefinition.SlotOption("Y", "有效"),
+                                new SlotDefinition.SlotOption("N", "无效")),
+                        openTextField("taxCategoryType", "税种类型",
+                                new SlotDefinition.SlotOption("VAT", "增值税"),
+                                new SlotDefinition.SlotOption("Reverse Charge", "抵销税"),
+                                new SlotDefinition.SlotOption("WHT Income Tax", "代扣所得税")))));
+    }
+
+    private static SlotDefinition.SlotField enumField(String code, String label,
+                                                       SlotDefinition.SlotOption... options) {
+        List<SlotDefinition.SlotOption> optionList = List.of(options);
+        return new SlotDefinition.SlotField(code, label, false,
+                optionList.stream().map(SlotDefinition.SlotOption::value).toList(), optionList);
+    }
+
+    private static SlotDefinition.SlotField openTextField(String code, String label,
+                                                           SlotDefinition.SlotOption... options) {
+        List<SlotDefinition.SlotOption> optionList = List.of(options);
+        return new SlotDefinition.SlotField(code, label, false,
+                optionList.stream().map(SlotDefinition.SlotOption::value).toList(), optionList, true);
+    }
+
     @BeforeEach
     void setUp() {
         this.properties.getPark().setEnabled(true);
@@ -213,21 +256,27 @@ class CreateEntryCorrectionHitlTest {
                 this.exportSchemaService, mock(ExportFilterOptionService.class)));
         when(this.exportSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
+        when(this.exportSchemaService.schemaFor(DEF_040)).thenReturn(List.of(
+                new ExportFilterDefinition("taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT,
+                        null, false),
+                new ExportFilterDefinition("taxSystemType", "税务体系类型", ExportFilterControl.EXACT_TEXT,
+                        null, false),
+                new ExportFilterDefinition("enableFlag", "有效标识", ExportFilterControl.EXACT_TEXT,
+                        null, false)));
+        when(this.exportSchemaService.schemaFor(DEF_050)).thenReturn(List.of(
+                new ExportFilterDefinition("enableFlag", "有效标识", ExportFilterControl.EXACT_TEXT,
+                        null, false),
+                new ExportFilterDefinition("taxCategoryType", "税种类型", ExportFilterControl.EXACT_TEXT,
+                        null, false)));
         this.preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         this.preflight.setExportFilterDraftStore(this.exportDraftStore);
         this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, toolRegistry,
                 this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of(),
                 preflight, null, null, null, this.properties);
         this.manager.setExportFilterDraftStore(this.exportDraftStore);
-        CreateTaskReferenceResolver referenceResolver = new CreateTaskReferenceResolver(() -> List.of(
-                new SlotDefinition("CURRENCY", "货币字典", List.of(
-                        new SlotDefinition.SlotField("code", "货币代码", true, List.of())))), this.mapper,
+        CreateTaskReferenceResolver referenceResolver = new CreateTaskReferenceResolver(definitionCatalog(), this.mapper,
                 this.definitionService, this.dataRows);
         manager.setCreateTaskReferenceResolver(referenceResolver);
-        manager.setCreateTaskEvidenceResolver(new CreateTaskEvidenceResolver(() -> List.of(
-                new SlotDefinition("CURRENCY", "货币字典", List.of(
-                        new SlotDefinition.SlotField("code", "货币代码", true, List.of())))),
-                this.mapper, this.definitionService, this.dataRows));
         ConfigDefinition currency = new ConfigDefinition();
         currency.setCode("CURRENCY");
         currency.setName("货币字典");
@@ -237,14 +286,19 @@ class CreateEntryCorrectionHitlTest {
         code.setLabel("货币代码");
         currency.setFields(List.of(code));
         when(this.definitionService.findByCode("CURRENCY")).thenReturn(currency);
+        ConfigDefinition regime = new ConfigDefinition();
+        regime.setCode(DEF_040);
+        regime.setName("税制配置");
+        regime.setLevel(ConfigDefinition.ConfigLevel.TAX_UNIT);
+        com.example.configmgr.definition.entity.ConfigField regimeCode =
+                new com.example.configmgr.definition.entity.ConfigField();
+        regimeCode.setCode("taxRegimeCode");
+        regimeCode.setLabel("税制编码");
+        regime.setFields(List.of(regimeCode));
+        when(this.definitionService.findByCode(DEF_040)).thenReturn(regime);
         ConfigDataRow cny = new ConfigDataRow();
         cny.setRowKey("CNY");
         when(this.dataRows.findRow("CURRENCY", "GLOBAL", null, "CNY")).thenReturn(Optional.of(cny));
-        when(this.dataRows.findRowsInScopePaged(org.mockito.ArgumentMatchers.eq("CURRENCY"),
-                org.mockito.ArgumentMatchers.eq("GLOBAL"), org.mockito.ArgumentMatchers.isNull(),
-                any(org.springframework.data.domain.Pageable.class)))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(cny),
-                        org.springframework.data.domain.Pageable.ofSize(51), 1));
         manager.setContextRefresher(new RunContextRefresher(this.taskService));
         ReflectionTestUtils.setField(manager, "transcript", this.transcript);
         this.model = new ReasoningAwareOpenAiChatModel(this.api,
@@ -261,9 +315,7 @@ class CreateEntryCorrectionHitlTest {
                 .thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
         ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
         ReflectionTestUtils.setField(this.service, "createTaskReferenceResolver", referenceResolver);
-        ReflectionTestUtils.setField(this.service, "definitionCatalog", (com.example.configmgr.ai.slot.DefinitionCatalog)
-                () -> List.of(new SlotDefinition("CURRENCY", "货币字典", List.of(
-                        new SlotDefinition.SlotField("code", "货币代码", true, List.of())))));
+        ReflectionTestUtils.setField(this.service, "definitionCatalog", definitionCatalog());
         ReflectionTestUtils.setField(this.service, "objectMapper", this.mapper);
         this.service.setTaskSlotResolver(new TaskSlotResolver());
         ThreadPoolTaskExecutor suspendExecutor = mock(ThreadPoolTaskExecutor.class);
@@ -316,10 +368,12 @@ class CreateEntryCorrectionHitlTest {
     @Test
     void unresolvedOriginalSentenceTriggersOneCorrectionAndCanonicalizesBeforeHitl() throws Exception {
         useRealChatClient();
-        useEmptyEvidence();
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"cny货币字典\"],\"conditions\":{}}";
-        String corrected = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"货币字典\"],"
-                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"货币代码\",\"operator\":\"EQ\",\"value\":\"cny\"}]}}";
+        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"税制配置\"],\"conditions\":{\"fields\":["
+                + "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                + "\"value\":[\"Synthetic Tax Unit 000\"]}]}}";
+        String corrected = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"税制配置\"],"
+                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                + "\"value\":[\"TU0001\"]}]}}";
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
                 .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, original)),
                         Flux.just(toolCallChunk(CORRECTED_CALL_ID, AiToolNames.CREATE_TASK, corrected)),
@@ -337,8 +391,9 @@ class CreateEntryCorrectionHitlTest {
         assertThat(snapshot.getMessageJson().toString()).contains(CreateTaskReferenceResolver.UNRESOLVED_CODE);
         PendingToolCall pending = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(pending.getArguments()).contains("\"defCodes\":[\"CURRENCY\"]")
-                .contains("\"fieldCode\":\"code\"").contains("\"value\":\"CNY\"");
+        assertThat(pending.getArguments()).contains("\"defCodes\":[\"MERP_HTAX_SS_040\"]")
+                .contains("\"fieldCode\":\"taxCalcCommunityCode\"").contains("\"value\":[\"TU0001\"]")
+                .doesNotContain("\"defCode\":\"MERP_HTAX_SS_040\"");
         assertThat(pending.getPreflight()).containsKey("reportHash");
         assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request")
                 .allMatch(type -> !type.contains("form"));
@@ -347,8 +402,10 @@ class CreateEntryCorrectionHitlTest {
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
                 .chatCompletionStream(upstream.capture(), any());
         ChatCompletionRequest correction = upstream.getAllValues().get(1);
-        assertThat(correction.messages().getLast().content()).contains("cny货币字典")
-                .contains("CURRENCY").contains("货币代码").contains("unresolved")
+        assertThat(correction.messages().getLast().content()).contains("Synthetic Tax Unit 000")
+                .contains("MERP_HTAX_SS_040").contains("TAX_UNIT_VALUE").contains("unresolved")
+                .contains("TU0001").contains("TU0002")
+                .contains("originalUserMessage").contains("Create an export task").contains("重新生成完整")
                 .contains("createTaskSchema").contains("defCodes")
                 .doesNotContain("submit_action_plan");
         assertThat(correction.toolChoice()).isNull();
@@ -376,6 +433,46 @@ class CreateEntryCorrectionHitlTest {
     }
 
     @Test
+    void enumCorrectionCarriesLabelsAndCanonicalizesBothConfigurationsInOneRetry() throws Exception {
+        useRealChatClient();
+        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_040\",\"MERP_HTAX_SS_050\"],"
+                + "\"conditions\":{\"fields\":[{\"defCode\":\"MERP_HTAX_SS_040\","
+                + "\"fieldCode\":\"taxSystemType\",\"operator\":\"EQ\",\"value\":\"未知税制\"}]}}";
+        String corrected = "{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_040\",\"MERP_HTAX_SS_050\"],"
+                + "\"conditions\":{\"fields\":["
+                + "{\"defCode\":\"MERP_HTAX_SS_040\",\"fieldCode\":\"taxSystemType\",\"operator\":\"EQ\",\"value\":\"间接税\"},"
+                + "{\"defCode\":\"MERP_HTAX_SS_040\",\"fieldCode\":\"enableFlag\",\"operator\":\"EQ\",\"value\":\"有效\"},"
+                + "{\"defCode\":\"MERP_HTAX_SS_050\",\"fieldCode\":\"enableFlag\",\"operator\":\"EQ\",\"value\":\"有效\"},"
+                + "{\"defCode\":\"MERP_HTAX_SS_050\",\"fieldCode\":\"taxCategoryType\",\"operator\":\"EQ\",\"value\":\"增值税\"}]}}";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, original)),
+                        Flux.just(toolCallChunk(CORRECTED_CALL_ID, AiToolNames.CREATE_TASK, corrected)));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
+                .containsEntry("createEntryCorrectionUsed", true);
+        assertThat(this.store.pending(RUN_ID, CORRECTED_CALL_ID).getArguments())
+                .contains("\"value\":\"ITX\"").contains("\"value\":\"VAT\"")
+                .contains("\"defCode\":\"MERP_HTAX_SS_040\"")
+                .contains("\"defCode\":\"MERP_HTAX_SS_050\"")
+                .doesNotContain("间接税", "增值税", "有效");
+        assertThat(this.store.pending(RUN_ID, CORRECTED_CALL_ID).getArguments())
+                .contains("\"fieldCode\":\"enableFlag\",\"operator\":\"EQ\",\"value\":\"Y\"");
+        verifyNoInteractions(this.taskService);
+        ArgumentCaptor<ChatCompletionRequest> upstream = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
+                .chatCompletionStream(upstream.capture(), any());
+        assertThat(upstream.getAllValues().get(1).messages().getLast().content())
+                .contains("originalUserMessage").contains("未知税制").contains("ENUM_VALUE")
+                .contains("\"options\"").contains("\"openText\":true").contains("\"value\":\"ITX\"")
+                .contains("\"label\":\"间接税\"").contains("\"label\":\"有效\"")
+                .contains("\"label\":\"增值税\"").contains("重新生成完整");
+    }
+
+    @Test
     void resolvedCreateTaskParksDirectlyWithoutCorrection() {
         useRealChatClient();
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
@@ -394,9 +491,148 @@ class CreateEntryCorrectionHitlTest {
     }
 
     @Test
+    void exportMissingConditionsDoesNotReachConfirmationOrRunAsFullExport() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"]}";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("请明确导出筛选条件，本次未创建任务。")));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
+        assertThat(snapshot.getFinalText()).isEqualTo("请明确导出筛选条件，本次未创建任务。");
+        assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
+                .doesNotContainKey("createEntryCorrectionUsed");
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
+        assertThat(pending.isExecuted()).isFalse();
+        assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request");
+        verifyNoInteractions(this.taskService);
+        verifyNoInteractions(this.jobService);
+        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
+                .chatCompletionStream(any(ChatCompletionRequest.class), any());
+    }
+
+    @Test
+    void exportExplicitEmptyConditionsParksForConfirmation() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)));
+
+        chat();
+
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments()).isEqualTo(arguments);
+        assertThat(pending.getPreflight()).containsKey("reportHash");
+        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        verifyNoInteractions(this.taskService);
+        org.mockito.Mockito.verify(this.api).chatCompletionStream(any(ChatCompletionRequest.class), any());
+    }
+
+    @Test
+    void reasoningOnlyCreateCorrectionFailsAfterTwoRequestsWithActionableMessage() throws Exception {
+        useRealChatClient();
+        com.example.configmgr.ai.conformance.FrameWire wire;
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            wire = com.example.configmgr.ai.conformance.FrameWire.attachTo(this.registry.of(RUN_ID));
+        }
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, UNRESOLVED_ARGUMENTS)),
+                        Flux.just(reasoningOnlyChunk("纠正后的推理")),
+                        Flux.just(textChunk("不应发起第三次请求")));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+        assertThat(snapshot.getError()).contains(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED)
+                .contains("未能确定配置项或筛选条件，请补充后再试。");
+        assertThat(snapshot.getMessageJson().toString()).contains("纠正后的推理");
+        assertThat(snapshot.getFinalText()).isEmpty();
+        verifyNoInteractions(this.taskService);
+        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
+                .chatCompletionStream(any(ChatCompletionRequest.class), any());
+        assertThat(wire.frames()).filteredOn(frame -> "retry".equals(frame.get("type"))).isEmpty();
+        assertThat(wire.frames()).filteredOn(frame -> "error".equals(frame.get("type"))).singleElement()
+                .satisfies(frame -> {
+                    assertThat(frame.get("code")).isEqualTo(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED);
+                    assertThat(frame.get("message")).isEqualTo("未能确定配置项或筛选条件，请补充后再试。");
+                    assertThat(String.valueOf(frame.get("message"))).doesNotContain("run-create-entry-hitl", "finishReason");
+                });
+        assertThat(wire.frames()).filteredOn(frame -> "delta".equals(frame.get("type"))
+                        && "reasoning".equals(frame.get("kind")))
+                .extracting(frame -> frame.get("text")).containsExactly("纠正后的推理");
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<List<TranscriptEntry>> appended = ArgumentCaptor.forClass((Class) List.class);
+        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).append(anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), appended.capture(),
+                org.mockito.ArgumentMatchers.anyLong());
+        assertThat(appended.getAllValues().stream().flatMap(List::stream))
+                .anyMatch(entry -> "纠正后的推理".equals(entry.reasoning()));
+    }
+
+    @Test
+    void nonCreateCreateCorrectionBodyBecomesTheSameClarificationFailure() throws Exception {
+        useRealChatClient();
+        com.example.configmgr.ai.conformance.FrameWire wire;
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            wire = com.example.configmgr.ai.conformance.FrameWire.attachTo(this.registry.of(RUN_ID));
+        }
+        String misleading = "我将为您创建导出任务，条件为计税单元编码00。";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, UNRESOLVED_ARGUMENTS)),
+                        Flux.just(textChunk(misleading)));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+        assertThat(snapshot.getError()).contains(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED)
+                .contains("未能确定配置项或筛选条件，请补充后再试。");
+        assertThat(snapshot.getFinalText()).isEmpty();
+        verifyNoInteractions(this.taskService);
+        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
+                .chatCompletionStream(any(ChatCompletionRequest.class), any());
+        assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request");
+        assertThat(wire.frames()).filteredOn(frame -> "error".equals(frame.get("type"))).singleElement()
+                .satisfies(frame -> {
+                    assertThat(frame.get("code")).isEqualTo(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED);
+                    assertThat(frame.get("message")).isEqualTo("未能确定配置项或筛选条件，请补充后再试。");
+                });
+        assertThat(wire.frames()).filteredOn(frame -> "delta".equals(frame.get("type"))
+                        && !"reasoning".equals(frame.get("kind")))
+                .noneMatch(frame -> misleading.equals(frame.get("text")));
+    }
+
+    @Test
+    void contentFilteredCorrectionKeepsSafetyFailureInsteadOfCreateClarification() throws Exception {
+        useRealChatClient();
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, UNRESOLVED_ARGUMENTS)),
+                        Flux.just(contentFilteredChunk()));
+
+        chat();
+
+        assertFailedWithoutFollowUp();
+        assertOriginalUnresolved();
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getError()).contains(ErrorCodes.CONTENT_FILTERED)
+                .doesNotContain(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED);
+        assertThat(snapshot.getMessageJson()).doesNotContain("未能确定配置项或筛选条件，请补充后再试。");
+    }
+
+    @Test
     void failedCorrectionStopsWithoutSecondCorrectionCompensationCardOrTask() {
         useRealChatClient();
-        useEmptyEvidence();
         String unresolved = "{\"type\":\"EXPORT\",\"defCodes\":[\"cny货币字典\"],\"conditions\":{}}";
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
                 .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, unresolved)),
@@ -426,7 +662,6 @@ class CreateEntryCorrectionHitlTest {
     @Test
     void correctedMissingTypeFailsClosedWithoutTypeFormOrNextHop() {
         useRealChatClient();
-        useEmptyEvidence();
         com.example.configmgr.ai.form.TaskTypeForm taskTypeForm = mock(com.example.configmgr.ai.form.TaskTypeForm.class);
         this.manager.setTaskTypeForm(taskTypeForm);
         unresolvedThenCorrected(AiToolNames.CREATE_TASK, "{\"defCodes\":[],\"conditions\":{}}");
@@ -445,7 +680,6 @@ class CreateEntryCorrectionHitlTest {
     void correctedOtherToolFailsClosedWithoutExecutionOrNextHop() {
         this.properties.getResilience().setTotalBudget(java.time.Duration.ofSeconds(2));
         useRealChatClient();
-        useEmptyEvidence();
         unresolvedThenCorrected(AiToolNames.LIST_TASKS, "{}");
 
         chat();
@@ -462,7 +696,6 @@ class CreateEntryCorrectionHitlTest {
     void correctedMultipleToolsFailClosedWithoutHitl() {
         this.properties.getResilience().setTotalBudget(java.time.Duration.ofSeconds(2));
         useRealChatClient();
-        useEmptyEvidence();
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
                 .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, UNRESOLVED_ARGUMENTS)),
                         Flux.just(toolCallChunk(List.of(
@@ -486,7 +719,6 @@ class CreateEntryCorrectionHitlTest {
     @Test
     void referencesUnresolvedCorrectionWithEmptyConditionsStillFailsClosed() throws Exception {
         useRealChatClient();
-        useEmptyEvidence();
         unresolvedThenCorrected(AiToolNames.CREATE_TASK,
                 "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[],\"conditions\":{}}");
 
@@ -497,6 +729,85 @@ class CreateEntryCorrectionHitlTest {
         PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
         assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
         assertThat(corrected.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+        assertTemporaryMarkerAbsent(this.store.get(RUN_ID));
+    }
+
+    @Test
+    void correctedMissingConditionsFailsClosedWithoutHitlOrThirdCall() throws Exception {
+        useRealChatClient();
+        unresolvedThenCorrected(AiToolNames.CREATE_TASK,
+                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"]}");
+
+        chat();
+
+        assertFailedWithoutFollowUp();
+        assertOriginalUnresolved();
+        PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
+        assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(corrected.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+        assertThat(corrected.isExecuted()).isFalse();
+        assertArchivedToolResult(CORRECTED_CALL_ID, CreateTaskReferenceResolver.FAILED_CODE,
+                "本次未创建任务，请稍后重试。");
+        assertTemporaryMarkerAbsent(this.store.get(RUN_ID));
+    }
+
+    @Test
+    void correctedAuthorityFailureDoesNotBlameUserInHistory() throws Exception {
+        useRealChatClient();
+        when(this.definitionService.findByCode("CURRENCY"))
+                .thenThrow(new IllegalStateException("authoritative data read failed"));
+        unresolvedThenCorrected(AiToolNames.CREATE_TASK, ARGUMENTS);
+
+        chat();
+
+        assertFailedWithoutFollowUp();
+        assertOriginalUnresolved();
+        PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
+        assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(corrected.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+        assertThat(corrected.isExecuted()).isFalse();
+        assertArchivedToolResult(CORRECTED_CALL_ID, CreateTaskReferenceResolver.FAILED_CODE,
+                "本次未创建任务，请稍后重试。");
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getError()).doesNotContain(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED);
+        assertThat(snapshot.getMessageJson()).doesNotContain("未能确定配置项或筛选条件，请补充后再试。");
+    }
+
+    @Test
+    void correctedImportFailureDoesNotAskForFilterConditionsInHistory() throws Exception {
+        useRealChatClient();
+        unresolvedThenCorrected(AiToolNames.CREATE_TASK, "{\"type\":\"IMPORT\",\"defCodes\":null}");
+
+        chat();
+
+        assertFailedWithoutFollowUp();
+        assertOriginalUnresolved();
+        PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
+        assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(corrected.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+        assertThat(corrected.isExecuted()).isFalse();
+        assertThat(corrected.getArguments()).doesNotContain("conditions");
+        assertArchivedToolResult(CORRECTED_CALL_ID, CreateTaskReferenceResolver.FAILED_CODE,
+                "本次未创建任务，请稍后重试。");
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getError()).doesNotContain(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED);
+        assertThat(snapshot.getMessageJson()).doesNotContain("未能确定配置项或筛选条件，请补充后再试。");
+    }
+
+    @Test
+    void correctedNullConditionsFailsClosedWithoutHitlOrThirdCall() throws Exception {
+        useRealChatClient();
+        unresolvedThenCorrected(AiToolNames.CREATE_TASK,
+                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],\"conditions\":null}");
+
+        chat();
+
+        assertFailedWithoutFollowUp();
+        assertOriginalUnresolved();
+        PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
+        assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(corrected.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+        assertThat(corrected.isExecuted()).isFalse();
         assertTemporaryMarkerAbsent(this.store.get(RUN_ID));
     }
 
@@ -522,7 +833,6 @@ class CreateEntryCorrectionHitlTest {
     void correctedResolvedPreflightFailureReturnsDirectWithoutNextHop() throws Exception {
         this.properties.getResilience().setTotalBudget(java.time.Duration.ofSeconds(2));
         useRealChatClient();
-        useEmptyEvidence();
         ToolPreflightService.PreflightReport failure = new ToolPreflightService.PreflightReport(false,
                 Map.of("type", "EXPORT"), List.of(new ToolPreflightService.PreflightReport.Check(
                         "forced preflight failure", false, "corrected preflight must stop")),
@@ -548,97 +858,46 @@ class CreateEntryCorrectionHitlTest {
     }
 
     @Test
-    void originalSentenceUsesDeterministicEvidenceWithoutCorrection() {
+    void userTextDoesNotManufactureReferencesOrConditions() {
         this.properties.getResilience().setTotalBudget(java.time.Duration.ofSeconds(2));
         useRealChatClient();
-        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
-                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, UNRESOLVED_ARGUMENTS)));
+        unresolvedThenCorrected(AiToolNames.CREATE_TASK, ARGUMENTS);
 
         chatWithMessage("cny货币字典");
 
         RunSnapshot snapshot = this.store.get(RUN_ID);
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
         assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
-                .doesNotContainKey("createEntryCorrectionUsed");
-        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
-        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(pending.getArguments()).contains("\"defCodes\":[\"CURRENCY\"]")
-                .contains("\"fieldCode\":\"code\"").contains("\"value\":\"CNY\"");
-        verifyNoInteractions(this.taskService);
-        org.mockito.Mockito.verify(this.api).chatCompletionStream(any(ChatCompletionRequest.class), any());
-    }
-
-    @Test
-    void correctedEmptyConditionsUsesDeterministicEvidenceWithoutThirdCall() {
-        useRealChatClient();
-        CreateTaskEvidenceResolver evidenceResolver = org.mockito.Mockito.spy(new CreateTaskEvidenceResolver(() -> List.of(
-                new SlotDefinition("CURRENCY", "货币字典", List.of(
-                        new SlotDefinition.SlotField("code", "货币代码", true, List.of())))),
-                this.mapper, this.definitionService, this.dataRows));
-        org.mockito.Mockito.doReturn(Optional.empty()).doCallRealMethod()
-                .when(evidenceResolver).resolve(anyString(), anyString());
-        this.manager.setCreateTaskEvidenceResolver(evidenceResolver);
-        unresolvedThenCorrected(AiToolNames.CREATE_TASK,
-                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}");
-
-        chatWithMessage("cny货币字典");
-
-        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+                .containsEntry("createEntryCorrectionUsed", true);
         assertOriginalUnresolved();
         PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
         assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(corrected.getArguments()).contains("\"defCodes\":[\"CURRENCY\"]")
-                .contains("\"fieldCode\":\"code\"").contains("\"value\":\"CNY\"");
+        assertThat(corrected.getArguments()).isEqualTo(ARGUMENTS);
         verifyNoInteractions(this.taskService);
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
     }
 
     @Test
-    void correctedExplicitEmptyConditionFieldsUseDeterministicEvidenceWithoutThirdCall() {
-        useRealChatClient();
-        CreateTaskEvidenceResolver evidenceResolver = org.mockito.Mockito.spy(new CreateTaskEvidenceResolver(() -> List.of(
-                new SlotDefinition("CURRENCY", "货币字典", List.of(
-                        new SlotDefinition.SlotField("code", "货币代码", true, List.of())))),
-                this.mapper, this.definitionService, this.dataRows));
-        org.mockito.Mockito.doReturn(Optional.empty()).doCallRealMethod()
-                .when(evidenceResolver).resolve(anyString(), anyString());
-        this.manager.setCreateTaskEvidenceResolver(evidenceResolver);
-        unresolvedThenCorrected(AiToolNames.CREATE_TASK,
-                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[]}}");
-
-        chatWithMessage("cny货币字典");
-
-        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-        assertOriginalUnresolved();
-        PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
-        assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(corrected.getArguments()).contains("\"defCodes\":[\"CURRENCY\"]")
-                .contains("\"fieldCode\":\"code\"").contains("\"value\":\"CNY\"");
-        verifyNoInteractions(this.taskService);
-        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
-                .chatCompletionStream(any(ChatCompletionRequest.class), any());
-    }
-
-    @Test
-    void correctedExplicitEmptyConditionFieldsStillEntersHitl() {
+    void correctedExplicitEmptyConditionFieldsFailClosedWithoutHitlOrThirdCall() throws Exception {
         useRealChatClient();
         unresolvedThenCorrected(AiToolNames.CREATE_TASK,
                 "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[]}}");
 
         chat();
 
-        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-        assertThat(this.store.pending(RUN_ID, CORRECTED_CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
-        verifyNoInteractions(this.taskService);
-        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
-                .chatCompletionStream(any(ChatCompletionRequest.class), any());
+        assertFailedWithoutFollowUp();
+        assertOriginalUnresolved();
+        PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
+        assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(corrected.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+        assertThat(corrected.isExecuted()).isFalse();
+        assertTemporaryMarkerAbsent(this.store.get(RUN_ID));
     }
 
     @Test
     void approvedCorrectionDoesNotMarkLaterNavigateToAsCorrectedBatch() throws Exception {
         useRealChatClient();
-        useEmptyEvidence();
         String navigationCall = "call-navigate-after-correction";
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
                 .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, UNRESOLVED_ARGUMENTS)),
@@ -671,7 +930,7 @@ class CreateEntryCorrectionHitlTest {
     @Test
     void importCreateTaskOmitsConditionsAndPassesPreflightIntoHitl() {
         useRealChatClient();
-        String arguments = "{\"type\":\"IMPORT\",\"title\":\"raw import title\"}";
+        String arguments = "{\"type\":\"IMPORT\",\"title\":\"raw import title\",\"defCodes\":[]}";
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
                 .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
                         Flux.just(textChunk("已创建导入任务")));
@@ -714,7 +973,6 @@ class CreateEntryCorrectionHitlTest {
     @Test
     void rejectedCreateTaskDoesNotCorrectAgainOrExecute() throws Exception {
         useRealChatClient();
-        useEmptyEvidence();
         unresolvedThenCorrected(AiToolNames.CREATE_TASK, ARGUMENTS);
         chat();
         assertOriginalUnresolved();
@@ -786,7 +1044,6 @@ class CreateEntryCorrectionHitlTest {
     @Test
     void cancelledCreateTaskDoesNotCorrectAgainOrExecute() throws Exception {
         useRealChatClient();
-        useEmptyEvidence();
         unresolvedThenCorrected(AiToolNames.CREATE_TASK, ARGUMENTS);
         chat();
         assertOriginalUnresolved();
@@ -815,7 +1072,6 @@ class CreateEntryCorrectionHitlTest {
     @Test
     void frontendCancelledToolKeepsFrontendCancellationInHistory() throws Exception {
         useRealChatClient();
-        useEmptyEvidence();
         unresolvedThenCorrected(AiToolNames.CREATE_TASK, ARGUMENTS);
         chat();
         PendingToolCall pending = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
@@ -839,80 +1095,6 @@ class CreateEntryCorrectionHitlTest {
                         .doesNotContainEntry(ResilientChatService.STOPPED_KEY, true));
         verifyNoInteractions(this.taskService);
         verifyNoInteractions(this.jobService);
-    }
-
-    @Test
-    void missingActionWithEmptyDefinitionsAndConditionsParksForConfirmation() {
-        useRealChatClient();
-        useEmptyEvidence();
-        plainStopThenCorrectedCreateTask(
-                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[],\"conditions\":{}}");
-
-        chat();
-
-        assertPlainStopCorrectionParked();
-        assertThat(this.store.pending(RUN_ID, CORRECTED_CALL_ID).getArguments())
-                .contains("\"defCodes\":[]").contains("\"conditions\":{}");
-    }
-
-    @Test
-    void missingActionWithKnownDefinitionsAndEmptyConditionsParksForConfirmation() {
-        useRealChatClient();
-        useEmptyEvidence();
-        plainStopThenCorrectedCreateTask(
-                "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}");
-
-        chat();
-
-        assertPlainStopCorrectionParked();
-        assertThat(this.store.pending(RUN_ID, CORRECTED_CALL_ID).getArguments())
-                .contains("\"defCodes\":[\"CURRENCY\"]").contains("\"conditions\":{}");
-    }
-
-    @Test
-    void rejectedPlainStopCorrectionDoesNotCorrectAgainOrExecute() throws Exception {
-        useRealChatClient();
-        plainStopThenCorrectedCreateTask();
-        chat();
-        assertPlainStopCorrectionParked();
-
-        ConfirmGate.Submission submission = submitDecision(RUN_ID, CORRECTED_CALL_ID, false);
-
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-        assertThat(this.store.pending(RUN_ID, CORRECTED_CALL_ID).getStatus()).isEqualTo(PendingToolCall.REJECTED);
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
-        verifyNoInteractions(this.taskService);
-        verifyNoInteractions(this.jobService);
-        assertThat(this.store.ledger(RUN_ID)).noneMatch(record -> AiToolNames.CREATE_TASK.equals(record.get("name"))
-                && Boolean.TRUE.equals(record.get("executed")));
-        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
-                .chatCompletionStream(any(ChatCompletionRequest.class), any());
-        assertTemporaryMarkerAbsent(this.store.get(RUN_ID));
-    }
-
-    @Test
-    void cancelledPlainStopCorrectionDoesNotCorrectAgainOrExecute() throws Exception {
-        useRealChatClient();
-        plainStopThenCorrectedCreateTask();
-        chat();
-        assertPlainStopCorrectionParked();
-
-        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
-                com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-            this.service.cancelParked(RUN_ID);
-        }
-
-        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-        assertThat(this.store.pending(RUN_ID, CORRECTED_CALL_ID).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
-        verifyNoInteractions(this.taskService);
-        verifyNoInteractions(this.jobService);
-        assertThat(this.store.ledger(RUN_ID)).noneMatch(record -> AiToolNames.CREATE_TASK.equals(record.get("name"))
-                && Boolean.TRUE.equals(record.get("executed")));
-        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
-                .chatCompletionStream(any(ChatCompletionRequest.class), any());
-        assertTemporaryMarkerAbsent(this.store.get(RUN_ID));
     }
 
     @Test
@@ -991,7 +1173,6 @@ class CreateEntryCorrectionHitlTest {
 
     private void assertSecondToolReasoningIsIsolated(String firstReasoning) {
         useRealChatClient();
-        useEmptyEvidence();
         String unresolved = "{\"type\":\"EXPORT\",\"defCodes\":[\"cny货币字典\"],\"conditions\":{}}";
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
                 .thenReturn(Flux.just(toolCallChunkWithReasoning(CALL_ID, AiToolNames.CREATE_TASK, unresolved,
@@ -1314,6 +1495,15 @@ class CreateEntryCorrectionHitlTest {
         assertThat(currentEntries).allSatisfy(entry -> assertThat(String.valueOf(entry.text())).doesNotContain("前驱正文"));
     }
 
+    private void assertArchivedToolResult(String toolCallId, String code, String userText) {
+        Map<String, Object> frame = FrameWire.normalize(this.store.events(RUN_ID)).stream()
+                .filter(item -> "tool_result".equals(item.get("type"))
+                        && toolCallId.equals(String.valueOf(item.get("toolCallId"))))
+                .findFirst().orElseThrow();
+        assertThat(frame).containsEntry("userTextCode", code);
+        assertThat(frame.get("result")).isEqualTo(userText);
+    }
+
     private void assertHistoryToolResult(List<Message> history, String toolCallId, String outcome, String code,
                                          String userText, String modelText) throws Exception {
         ToolResponseMessage.ToolResponse response = history.stream()
@@ -1331,44 +1521,6 @@ class CreateEntryCorrectionHitlTest {
         assertThat(ToolResultUserText.userTextCode(response.name(), envelope.code(), envelope.target())).isEqualTo(code);
         assertThat(ToolResultUserText.forUser(response.name(), envelope.code(), envelope.message(), envelope.target()))
                 .isEqualTo(userText);
-    }
-
-    private void plainStopThenCorrectedCreateTask() {
-        plainStopThenCorrectedCreateTask(ARGUMENTS);
-    }
-
-    private void plainStopThenCorrectedCreateTask(String arguments) {
-        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
-                .thenReturn(Flux.just(textChunk("首次纯文本")),
-                        Flux.just(toolCallChunk(CORRECTED_CALL_ID, AiToolNames.CREATE_TASK, arguments)));
-    }
-
-    private void assertPlainStopCorrectionParked() {
-        RunSnapshot snapshot = this.store.get(RUN_ID);
-        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-        assertThat(snapshot.getAssistantContent()).isEqualTo("首次纯文本");
-        assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
-                .containsEntry("createEntryCorrectionUsed", true);
-        assertThat(this.store.pendingsLenient(RUN_ID)).singleElement().satisfies(pending -> {
-            assertThat(pending.getToolCallId()).isEqualTo(CORRECTED_CALL_ID);
-            assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        });
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
-        verifyNoInteractions(this.taskService);
-        verifyNoInteractions(this.jobService);
-
-        ArgumentCaptor<ChatCompletionRequest> upstream = ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
-                .chatCompletionStream(upstream.capture(), any());
-        ChatCompletionRequest correction = upstream.getAllValues().get(1);
-        assertThat(correction.messages()).anyMatch(message -> message.role() == ChatCompletionMessage.Role.USER
-                && "Create an export task".equals(message.content()));
-        assertThat(correction.messages().getLast().content()).contains(AiToolNames.CREATE_TASK)
-                .contains("createTaskSchema").contains("明确创建").contains("纯问答")
-                .doesNotContain("references unresolved").doesNotContain("submit_action_plan");
-        assertThat(correction.tools()).singleElement().satisfies(tool ->
-                assertThat(tool.getFunction().getName()).isEqualTo(AiToolNames.CREATE_TASK));
-        assertThat(correction.toolChoice()).isNull();
     }
 
     private void unresolvedThenCorrected(String name, String arguments) {
@@ -1402,12 +1554,6 @@ class CreateEntryCorrectionHitlTest {
         verifyNoInteractions(this.taskService);
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
-    }
-
-    private void useEmptyEvidence() {
-        CreateTaskEvidenceResolver resolver = org.mockito.Mockito.mock(CreateTaskEvidenceResolver.class);
-        when(resolver.resolve(anyString(), anyString())).thenReturn(Optional.empty());
-        this.manager.setCreateTaskEvidenceResolver(resolver);
     }
 
     private void useRealChatClient() {
@@ -1498,6 +1644,24 @@ class CreateEntryCorrectionHitlTest {
                 0, delta, null);
         return new ChatCompletionChunk("cmpl-create-entry-done", List.of(choice), 1750000000L, "test-model", null,
                 null, "chat.completion.chunk", null);
+    }
+
+    private static ChatCompletionChunk reasoningOnlyChunk(String reasoning) {
+        ChatCompletionMessage delta = new ChatCompletionMessage("", ChatCompletionMessage.Role.ASSISTANT, null,
+                null, null, null, null, null, reasoning);
+        ChatCompletionChunk.ChunkChoice choice = new ChatCompletionChunk.ChunkChoice(ChatCompletionFinishReason.STOP,
+                0, delta, null);
+        return new ChatCompletionChunk("cmpl-create-entry-reasoning-only", List.of(choice), 1750000000L, "test-model",
+                null, null, "chat.completion.chunk", null);
+    }
+
+    private static ChatCompletionChunk contentFilteredChunk() {
+        ChatCompletionMessage delta = new ChatCompletionMessage("", ChatCompletionMessage.Role.ASSISTANT, null,
+                null, null, null, null, null, null);
+        ChatCompletionChunk.ChunkChoice choice = new ChatCompletionChunk.ChunkChoice(
+                ChatCompletionFinishReason.CONTENT_FILTER, 0, delta, null);
+        return new ChatCompletionChunk("cmpl-create-entry-content-filter", List.of(choice), 1750000000L, "test-model",
+                null, null, "chat.completion.chunk", null);
     }
 
     private static ChatCompletionChunk toolCallChunkWithReasoning(String callId, String name, String arguments,

@@ -1,5 +1,6 @@
 package com.example.configmgr.definition.entity;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.ConstraintMode;
@@ -48,6 +49,14 @@ public class ConfigDefinition {
     @Column(name = "sort_order")
     private int sortOrder = 0;
 
+    @JsonProperty("deps")
+    @Column(length = 64)
+    private String deps;
+
+    @JsonProperty("keyword")
+    @Column(length = 512)
+    private String keyword;
+
     // 单向一对多：config_fields.def_code = config_definitions.code。
     // 不能用 mappedBy（mappedBy 只能指向实体关联属性，指向标量字段会导致
     // Hibernate 6.6 集合加载时参数类型推断错误）；FK 由业务代码显式写入 def_code。
@@ -67,6 +76,6 @@ public class ConfigDefinition {
     private LocalDateTime updatedAt;
 
     public enum ConfigLevel {
-        GLOBAL, REGION, PROJECT
+        GLOBAL, COUNTRY, TAX_UNIT
     }
 }

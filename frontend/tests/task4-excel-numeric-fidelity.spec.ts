@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
-import { buildRowsXlsxBlob, normalizeCellValue, readRows } from '@/utils/excel'
+import { buildRowsXlsxBlob, normalizeCellValue, readRows, validateCell } from '@/utils/excel'
 import type { ConfigField } from '@/types/definition'
 
 function field(code: string, fieldType: ConfigField['fieldType'], extra: Partial<ConfigField> = {}): ConfigField {
@@ -101,5 +101,16 @@ describe('Task 4⑦：写出行保真（buildRowsXlsxBlob）', () => {
     })
     const { sheet } = await sheetXml(blob)
     expect(sheet).toContain('<v>100</v>')
+  })
+})
+
+
+describe('开放文本建议的编辑器校验', () => {
+  it('STRING 携带快码建议时仍接受未列举的 GST', () => {
+    const categoryType = field('taxCategoryType', 'STRING', {
+      optionsJson: '[{"value":"VAT","label":"增值税"}]'
+    })
+    expect(validateCell(categoryType, 'GST')).toBeNull()
+    expect(normalizeCellValue(categoryType, 'GST')).toBe('GST')
   })
 })

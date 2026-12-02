@@ -1,8 +1,10 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,7 +18,9 @@ class WizardActionGuardTest {
 
     private final DefinitionService definitions = mock(DefinitionService.class);
 
-    private final WizardActionGuard guard = new WizardActionGuard(this.definitions);
+    private final TaskService tasks = mock(TaskService.class);
+
+    private final WizardActionGuard guard = new WizardActionGuard(this.definitions, this.tasks, new TaskSlotResolver());
 
     {
         when(this.definitions.findByCode(anyString())).thenAnswer(invocation -> {
@@ -31,9 +35,10 @@ class WizardActionGuardTest {
     }
 
     @Test
-    void supportsOnlySelectDefinitions() {
+    void supportsSelectDefinitionsAndConfirmStep() {
         assertThat(this.guard.supports("unknown_tool")).isFalse();
         assertThat(this.guard.supports("select_definitions")).isTrue();
+        assertThat(this.guard.supports("confirm_step")).isTrue();
         assertThat(this.guard.supports("set_condition")).isFalse();
         assertThat(this.guard.supports("generative_form")).isFalse();
     }

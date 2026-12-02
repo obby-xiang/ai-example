@@ -50,11 +50,11 @@ class DefinitionOptionSourceTest {
 
 	@Test
 	void missingNameFallsBackToCodeAndBlankCodesAreSkipped() {
-		when(this.definitions.findByLevel(ConfigDefinition.ConfigLevel.REGION))
+		when(this.definitions.findByLevel(ConfigDefinition.ConfigLevel.COUNTRY))
 			.thenReturn(List.of(definition("TAX_RATE", null, 1), definition("  ", "空编码", 2),
 					definition(null, "无编码", 3)));
 
-		assertThat(this.source.options("REGION"))
+		assertThat(this.source.options("COUNTRY"))
 			.containsExactly(Map.of("value", "TAX_RATE", "label", "TAX_RATE"));
 	}
 
@@ -74,9 +74,9 @@ class DefinitionOptionSourceTest {
 		for (int i = 0; i < GenerativeFormRules.MAX_OPTIONS + 10; i++) {
 			many.add(definition(String.format("D%02d", i), "定义" + i, i));
 		}
-		when(this.definitions.findByLevel(ConfigDefinition.ConfigLevel.PROJECT)).thenReturn(many);
+		when(this.definitions.findByLevel(ConfigDefinition.ConfigLevel.TAX_UNIT)).thenReturn(many);
 
-		List<Map<String, String>> options = this.source.options("PROJECT");
+		List<Map<String, String>> options = this.source.options("TAX_UNIT");
 
 		assertThat(options).hasSize(GenerativeFormRules.MAX_OPTIONS);
 		assertThat(options.get(0)).containsEntry("value", "D00");

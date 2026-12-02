@@ -56,12 +56,18 @@ const emit = defineEmits<{
 const {t} = useI18n()
 
 const plan = computed(() => createExportFilterFormPlan(props.schema, props.modelValue, {
-  commonTitle: t('exportFilter.commonFilters'),
-  commonLabel: t('exportFilter.commonName')
+  commonTitle: t('exportFilter.commonFilters')
 }))
 const initialValues = computed(() => exportFilterInitialValues(plan.value))
 
-function loadOptions(provider: string) {
+async function loadOptions(provider: string) {
+  if (provider === 'tax-units') {
+    const units = await exportFilterApi.taxUnits()
+    return units.map((unit) => ({
+      value: unit.taxCalcCommunityCode,
+      label: `${unit.taxCalcCommunityCode} · ${unit.taxCalcCommunityName} · ${unit.taxCalcCommunityNameAlias} · ${unit.territoryCode}`
+    }))
+  }
   return exportFilterApi.options(provider)
 }
 

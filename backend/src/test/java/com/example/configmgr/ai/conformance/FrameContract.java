@@ -52,7 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code message_start(kind=reasoning)} → {@code delta{kind:reasoning}}×N →
  * {@code message_end(kind=reasoning)} 同构成立、chars 对账、与正文段不交叠</td>
  * <td>把 {@code SseChatEmitter#reasoningEnd} 从 {@code textStart/textEnd} 摘掉（段永不封口）</td></tr>
- * <tr><td>{@link #orderingContract}</td><td>确认门/前端工具的因果顺序；{@code retry} 只在首次产出之前</td>
+ * <tr><td>{@link #orderingContract}</td><td>确认门/前端工具的因果顺序；{@code retry} 只在首次正文产出之前</td>
  * <td>把 {@code confirm_decision} 提前到 {@code confirm_request} 之前，或去掉重试的"未产出内容"条件</td></tr>
  * <tr><td>{@link #terminalConsistencyContract}</td><td>终帧类型与运行终态同向（{@code done{cancelled:true}}
  * 只能收 CANCELLED 轮；{@code error} 不得收在已 DONE 的轮上）</td>
@@ -448,7 +448,7 @@ public final class FrameContract {
 	 * <li>前端通道：{@code frontend_tool_request} &lt; {@code frontend_tool_result}；</li>
 	 * <li>{@code suspended}（挂起态已外置的公告）出现在第一个 {@code tool_start} 之前 ——
 	 * 硬规范①"外置先于阻塞"在帧序上的投影；</li>
-	 * <li>{@code retry} 帧只允许出现在本轮第一次正文产出之前（重试三条件之一"未产出内容"）。</li>
+	 * <li>{@code retry} 帧只允许出现在本轮第一次正文产出之前；纯 reasoning 空回复的一次恢复可以保持在同一思考段内。</li>
 	 * </ol>
 	 */
 	public static List<String> orderingContract(List<Map<String, Object>> frames) {
@@ -496,14 +496,20 @@ public final class FrameContract {
 			out.add("suspended（第 " + suspended + " 帧）晚于首个 tool_start（第 " + firstToolStart
 					+ " 帧）—— 挂起态外置公告必须先于工具出场（硬规范①）");
 		}
-		Integer firstDelta = firstIndex(frames, "delta");
+		Integer firstBodyDelta = null;
+		for (int i = 0; i < frames.size(); i++) {
+			if ("delta".equals(type(frames.get(i))) && !"reasoning".equals(frames.get(i).get("kind"))) {
+				firstBodyDelta = i;
+				break;
+			}
+		}
 		for (int i = 0; i < frames.size(); i++) {
 			if (!"retry".equals(type(frames.get(i)))) {
 				continue;
 			}
-			if (firstDelta != null && i > firstDelta) {
-				out.add("retry（第 " + i + " 帧）晚于首个 delta（第 " + firstDelta
-						+ " 帧）—— 已产出内容不得重试（重试三条件）");
+			if (firstBodyDelta != null && i > firstBodyDelta) {
+				out.add("retry（第 " + i + " 帧）晚于首个正文 delta（第 " + firstBodyDelta
+						+ " 帧）—— 已产出正文不得重试");
 			}
 		}
 		return out;
