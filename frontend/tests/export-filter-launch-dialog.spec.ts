@@ -297,9 +297,35 @@ describe('ExportFilterLaunchDialog', () => {
       .toEqual(expect.arrayContaining(['TU0001', 'TU0002']))
     const selected = select.findAll('.el-select__tags-text').map((tag) => tag.text()).join(' ')
     expect(selected).toContain('TU0001')
-    expect(selected).toContain('TU0002')
+    expect(selected).toContain('+ 1')
     expect(api.taxUnits).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('submit')).toBeUndefined()
+  })
+
+  it('shows every export filter field without the advanced disclosure group', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 7,
+        schema: [{
+          defCode: 'CURRENCY',
+          defName: '货币字典',
+          fields: Array.from({ length: 8 }, (_, index) => ({
+            key: `field${index}`, label: `字段${index}`, control: 'EXACT_TEXT' as const, required: false
+          }))
+        }],
+        currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+        revision: 3,
+        fingerprint: 'fp-pending'
+      }
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('[data-testid="gf-advanced-toggle"]').exists()).toBe(false)
+    expect(wrapper.find('#gf-field-def0_field6').exists()).toBe(true)
+    expect(wrapper.find('#gf-field-def0_field7').exists()).toBe(true)
+    expect(wrapper.findAll('input[type="text"]')).toHaveLength(8)
   })
 
   it('loads dynamic options and submits the complete AI export identity', async () => {

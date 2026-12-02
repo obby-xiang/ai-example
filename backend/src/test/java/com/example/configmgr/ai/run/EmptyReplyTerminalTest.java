@@ -373,15 +373,45 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
-	void nonEmptyLengthAfterRetryStillEndsDoneAndTruncated() {
+	void settledFrontendSelectionBeforeEmptyLengthStillAllowsOneModelRecovery() {
+		PendingToolCall selected = new PendingToolCall();
+		selected.setToolCallId("call-select-definitions");
+		selected.setName("select_definitions");
+		selected.setKind(PendingToolCall.KIND_FRONTEND);
+		selected.setStatus(PendingToolCall.EXECUTED);
+		selected.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.OK.wire());
+		selected.setExecuted(true);
+		selected.setResultText("选择配置项 已提交");
+		selected.setRequestedAtMs(1L);
+		selected.setResolvedAtMs(1L);
+		selected.setExecutedAtMs(1L);
+		this.store.putPending(RUN_ID, selected);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")),
+				Flux.just(chunk("继续确认配置项"), terminal("stop")));
+
+		FrameWire wire = runTurn();
+
+		assertThat(FrameContract.ofType(clientView(wire), "retry")).hasSize(1);
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(snapshot.getFinalText()).isEqualTo("继续确认配置项");
+		assertThat(com.example.configmgr.ai.tool.AiContext.fromMap(snapshot.getContext()).getExtra())
+				.doesNotContainKey(ResilientChatService.CREATE_ENTRY_CORRECTION_MARKER);
+	}
+
+	@Test
+	void nonEmptyLengthAfterRetryFailsAsTruncated() {
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")),
 				Flux.just(chunk("重试后半截"), terminal("length")));
 
 		FrameWire wire = runTurn();
 
-		Map<String, Object> done = FrameContract.oneOfType(clientView(wire), "done");
-		assertThat(done).containsEntry("truncated", true);
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+		Map<String, Object> error = FrameContract.oneOfType(clientView(wire), "error");
+		assertThat(error).containsEntry("truncated", true);
+		assertThat(String.valueOf(error.get("message"))).contains("重试");
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
 	}
 
 	@Test
@@ -470,6 +500,40 @@ class EmptyReplyTerminalTest {
 		}
 	}
 
+	@Test
+	void visiblePrefixAndCompletedReadToolsRecoverOnceWithoutLosingContentOrReexecutingTools() {
+		declareTool("kb_search", ToolMeta.RiskLevel.READ);
+		AtomicLong started = new AtomicLong();
+		AtomicInteger calls = new AtomicInteger();
+		List<Prompt> prompts = new ArrayList<>();
+		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			prompts.add(invocation.getArgument(0));
+			if (calls.getAndIncrement() == 0) {
+				seedExecutedTool("kb_search");
+				started.set(1L);
+				return Flux.just(reasoning("前导思考"), chunk("我先确认系统中"), terminal("length"));
+			}
+			return Flux.just(chunk("恢复后的完整回答"), terminal("stop"));
+		});
+
+		FrameWire wire = runTurn();
+
+		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.ofType(frames, "retry")).hasSize(1);
+		assertThat(FrameContract.ofType(frames, "delta"))
+				.filteredOn(frame -> "reasoning".equals(frame.get("kind")))
+				.extracting(frame -> frame.get("text")).containsExactly("前导思考");
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(snapshot.getFinalText()).isEqualTo("我先确认系统中恢复后的完整回答");
+		assertThat(snapshot.getMessageJson().toString().split("我先确认系统中", -1)).hasSize(2);
+		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
+		assertThat(prompts).hasSize(2);
+		assertThat(prompts.get(1).getInstructions().toString())
+				.contains("call-kb_search", this.store.pending(RUN_ID, "call-kb_search").getResultText());
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = {"missing", "mismatch"})
 	void readOnlyToolHistoryWithoutMatchingPairBlocksRecovery(String fault) {
@@ -539,6 +603,26 @@ class EmptyReplyTerminalTest {
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.ofType(clientView(wire), "retry")).isEmpty();
+		verify(this.chatModel).stream(any(Prompt.class));
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+	}
+
+	@Test
+	void writeToolAndVisiblePrefixLengthFailsWithoutRecovery() {
+		declareTool("replace_values", ToolMeta.RiskLevel.WRITE);
+		AtomicLong started = new AtomicLong();
+		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			seedExecutedTool("replace_values");
+			started.set(1L);
+			return Flux.just(chunk("已处理部分内容"), terminal("length"));
+		});
+
+		FrameWire wire = runTurn();
+
+		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.ofType(frames, "retry")).isEmpty();
+		assertThat(FrameContract.oneOfType(frames, "error")).containsEntry("truncated", true);
 		verify(this.chatModel).stream(any(Prompt.class));
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
@@ -702,7 +786,7 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
-	void nonEmptyLengthStillEndsWithDoneAndTruncated() {
+	void nonEmptyLengthWithoutReadHistoryFailsAsTruncated() {
 		this.properties.getResilience().setMaxAttempts(3);
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.just(chunk("半截正文"), terminal("length")));
@@ -711,13 +795,13 @@ class EmptyReplyTerminalTest {
 
 		List<Map<String, Object>> frames = clientView(wire);
 		assertThat(FrameContract.types(frames))
-			.containsExactly("start", "message_start", "delta", "message_end", "done");
-		assertThat(FrameContract.oneOfType(frames, "done"))
+			.containsExactly("start", "message_start", "delta", "message_end", "error");
+		assertThat(FrameContract.oneOfType(frames, "error"))
 			.containsEntry("truncated", true)
 			.containsEntry("terminalSignal", "finishReason=length");
 		verify(this.chatModel).stream(any(Prompt.class));
 		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
 		assertThat(snapshot.getFinalText()).isEqualTo("半截正文");
 	}
 

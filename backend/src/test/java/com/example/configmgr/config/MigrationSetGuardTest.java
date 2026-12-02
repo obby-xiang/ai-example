@@ -42,7 +42,8 @@ class MigrationSetGuardTest {
 
 	static {
 		PINNED_H2_FINGERPRINTS.put("V1__schema.sql",
-				"0c58d4cd08e40d61005a72e6cc4edef9128bf316da8ec494f4e70273166917a1");
+				// cd05376f 修改模型能力缺省值后未同步本表；0c58... 属于其父提交。
+				"6b801d62bb3cf18651519036ee2d3efbe09eaf0fe4288cfcfc0b49c7e068e705");
 		PINNED_H2_FINGERPRINTS.put("V2__ai_model_request_extra_body.sql",
 				"0f471934069c4f900d971706846062f99e51e0ff8acd56a0ddfff2bc8b23aa18");
 	}

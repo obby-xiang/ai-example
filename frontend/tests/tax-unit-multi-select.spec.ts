@@ -44,11 +44,13 @@ describe('TaxUnitMultiSelect', () => {
       props: { id: 'tax-unit-filter', modelValue: [], options: [] }
     })
     const selectedText = () => wrapper.findAll('.el-select__tags-text').map((tag) => tag.text()).join(' ')
+    const select = wrapper.findComponent(ElSelect)
 
     await wrapper.setProps({ modelValue: ['TU0001', 'TU0002'] })
     await wrapper.vm.$nextTick()
     expect(selectedText()).toContain('TU0001')
-    expect(selectedText()).toContain('TU0002')
+    expect(selectedText()).toContain('+ 1')
+    expect(select.props('modelValue')).toEqual(['TU0001', 'TU0002'])
     expect(wrapper.findAllComponents(ElOption).map((option) => option.props('value')))
       .toEqual(expect.arrayContaining(['TU0001', 'TU0002']))
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
@@ -56,7 +58,9 @@ describe('TaxUnitMultiSelect', () => {
     await wrapper.setProps({ options })
     await wrapper.vm.$nextTick()
     expect(selectedText()).toContain('Synthetic Tax Unit 0001')
-    expect(selectedText()).toContain('示例计税单元0002')
+    expect(selectedText()).toContain('+ 1')
+    expect(wrapper.findAllComponents(ElOption).find((option) => option.props('value') === 'TU0002')?.props('label'))
+      .toContain('示例计税单元0002')
 
     await wrapper.setProps({ modelValue: ['TU0001'] })
     await wrapper.vm.$nextTick()
@@ -67,6 +71,39 @@ describe('TaxUnitMultiSelect', () => {
     await wrapper.vm.$nextTick()
     expect(selectedText()).toContain('TU0001')
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('keeps a fixed single-row control with collapsed tags and an accessible overflow tooltip', async () => {
+    const wrapper = mount(TaxUnitMultiSelect, {
+      props: { id: 'tax-unit-fixed', modelValue: ['TU0001', 'TU0002', 'TU0499'], options },
+      attrs: { 'aria-invalid': 'true', style: 'width: 144px' }
+    })
+    await wrapper.vm.$nextTick()
+    const select = wrapper.findComponent(ElSelect)
+    expect(select.props('collapseTags')).toBe(true)
+    expect(select.props('maxCollapseTags')).toBe(1)
+    expect(select.props('collapseTagsTooltip')).toBe(true)
+    expect(select.props('tagTooltip')).toMatchObject({ teleported: true })
+    expect(select.props('popperClass')).toBe('tax-unit-select__dropdown')
+    expect(select.props('teleported')).toBe(false)
+    expect(wrapper.classes()).toEqual(expect.arrayContaining(['tax-unit-select', 'rounded-[6px]', 'text-[13px]']))
+    expect(wrapper.classes()).not.toContain('overflow-hidden')
+    expect(wrapper.classes()).not.toContain('h-[32px]')
+    expect(wrapper.classes()).not.toContain('max-h-[32px]')
+    const control = wrapper.find('.el-select__wrapper')
+    expect(control.exists()).toBe(true)
+    expect(wrapper.find('.el-select__selection').exists()).toBe(true)
+    expect(wrapper.find('.el-select__collapse-item').exists()).toBe(true)
+    expect(wrapper.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.attributes('style')).toContain('width: 144px')
+
+    await wrapper.findComponent(ElSelect).trigger('click')
+    await flushPromises()
+    expect(wrapper.findAllComponents(ElOption)).toHaveLength(options.length)
+
+    await wrapper.setProps({ disabled: true, modelValue: ['TU0001', 'TU0002'] })
+    expect(select.props('disabled')).toBe(true)
+    expect(select.props('modelValue')).toEqual(['TU0001', 'TU0002'])
   })
 
   it('uses the local select in FormRenderer and loads the catalog only once', async () => {

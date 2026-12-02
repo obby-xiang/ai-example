@@ -27,7 +27,7 @@
                 :aria-expanded="advancedOpen"
                 class="rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[9px] py-[3px] text-[12px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb]"
                 @click="toggleAdvanced"
-            >{{ advancedOpen ? t('ai.gf.advancedCollapse') : t('ai.gf.advancedExpand', { count: advancedCount }) }}
+            >{{ advancedOpen ? t('ai.gf.advancedCollapse') : t('ai.gf.advancedExpand', {count: advancedCount}) }}
             </button>
           </div>
           <template v-if="isFieldOpen(field)">
@@ -152,7 +152,7 @@
                       :disabled="isDisabled(field)"
                       @change="setValue(field.key, '')"
                   />
-                  {{ t('ai.gf.selectPlaceholder', { label: field.label }) }}
+                  {{ t('ai.gf.selectPlaceholder', {label: field.label}) }}
                 </label>
                 <label
                     v-for="option in optionsOf(field)"
@@ -185,7 +185,7 @@
                 :aria-describedby="describedBy(field)"
                 @change="setValue(field.key, ($event.target as HTMLSelectElement).value)"
             >
-              <option value="">{{ t('ai.gf.selectPlaceholder', { label: field.label }) }}</option>
+              <option value="">{{ t('ai.gf.selectPlaceholder', {label: field.label}) }}</option>
               <template v-if="optionStatusOf(field) === null">
                 <option v-for="option in optionsOf(field)" :key="option.value" :value="option.value">
                   {{ option.label ?? option.value }}
@@ -235,7 +235,12 @@
                   {{ t('ai.gf.multiSelect.selectAll') }}
                 </label>
                 <span :data-testid="`${controlTestId(field)}-selected-count`">
-                  {{ t('ai.gf.multiSelect.selectedCount', { selected: multiSelectedCount(field), total: optionsOf(field).length }) }}
+                  {{
+                    t('ai.gf.multiSelect.selectedCount', {
+                      selected: multiSelectedCount(field),
+                      total: optionsOf(field).length
+                    })
+                  }}
                 </span>
               </div>
               <span v-if="readonly && isSensitiveField(field)"
@@ -283,7 +288,8 @@
                   :aria-describedby="describedBy(field)"
                   @change="onAttachmentChange(field, $event)"
               />
-              <span v-if="uploading[field.key]" class="mt-[4px] block text-[11.8px] text-[#8b949e]">{{ t('ai.gf.attachment.uploading') }}</span>
+              <span v-if="uploading[field.key]"
+                    class="mt-[4px] block text-[11.8px] text-[#8b949e]">{{ t('ai.gf.attachment.uploading') }}</span>
               <span v-else-if="attachmentOf(field)"
                     class="mt-[5px] flex flex-wrap items-center gap-[8px] text-[11.8px] text-[#57606a]">
                 <span class="break-all">{{ attachmentOf(field)?.fileName }}</span>
@@ -302,7 +308,7 @@
               </span>
             </div>
             <span v-else :class="FMSG">
-              {{ t('ai.gf.unsupportedType', { label: field.label, type: formFieldTypeText(field.type) }) }}
+              {{ t('ai.gf.unsupportedType', {label: field.label, type: formFieldTypeText(field.type)}) }}
             </span>
 
             <div
@@ -463,6 +469,8 @@ const props = withDefaults(defineProps<{
   showHeader?: boolean
   /** 兼容旧调用；卡片外壳始终由宿主承担。 */
   flat?: boolean
+  /** FILTER 的高级条件渐进披露；导出筛选卡要求全部字段直接展示。 */
+  advancedCollapsible?: boolean
   /** 长标题在字段主滚动区内完整显示。 */
   fullTitle?: string
   /** 只读结局原因与字段共用主滚动区。 */
@@ -477,6 +485,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   showHeader: false,
   disabled: false,
+  advancedCollapsible: true,
   businessWriteBlocked: false,
   initialValues: null,
   fullTitle: '',
@@ -678,7 +687,7 @@ function hasUserValue(field: FormFieldSpec): boolean {
  */
 const advancedKeys = computed<Set<string>>(() => {
   const keys = new Set<string>()
-  if (props.readonly === true || props.schema.scenario !== 'FILTER') {
+  if (props.readonly === true || props.advancedCollapsible === false || props.schema.scenario !== 'FILTER') {
     return keys
   }
   visibleFields.value.forEach((field, index) => {

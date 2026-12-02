@@ -69,7 +69,7 @@ class AiToolsListConfigDefsTruncationTest {
         assertThat(text).contains("DEF_50");
     }
 
-    /** 与产品同形的行：`- <code>（<name>）层级:<LEVEL> 字段数:<n>`（字段数取实际字段列表大小）。 */
+    /** 与产品同形的行：`- <code>（<name>）层级:<LEVEL> 说明:<description>`。 */
     private static List<ConfigDefinition> definitions(int count) {
         List<ConfigDefinition> defs = new ArrayList<>();
         for (int i = 1; i <= count; i++) {

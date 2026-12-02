@@ -97,6 +97,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -239,6 +240,8 @@ class CreateEntryCorrectionHitlTest {
         this.toolContext.getBeanFactory().registerSingleton("jobService", this.jobService);
         this.toolContext.getBeanFactory().registerSingleton("exportLaunchService", this.exportLaunchService);
         this.toolContext.getBeanFactory().registerSingleton("runStore", this.store);
+        this.toolContext.getBeanFactory().registerSingleton("objectMapper", this.mapper);
+        this.toolContext.registerBean(com.example.configmgr.ai.slot.DefinitionSlotCatalog.class);
         this.toolContext.registerBean(AiTools.class);
         this.toolContext.registerBean(ToolRegistry.class);
         this.toolContext.refresh();
@@ -628,6 +631,29 @@ class CreateEntryCorrectionHitlTest {
         assertThat(snapshot.getError()).contains(ErrorCodes.CONTENT_FILTERED)
                 .doesNotContain(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED);
         assertThat(snapshot.getMessageJson()).doesNotContain("未能确定配置项或筛选条件，请补充后再试。");
+    }
+
+    @Test
+    void settledReadToolsWithUnresolvedCreateStillCorrectExactlyOnce() throws Exception {
+        useRealChatClient();
+        String misleading = "现在创建导出任务：";
+        seedCompletedReadForCorrection("call-read-tasks", AiToolNames.LIST_TASKS);
+        seedCompletedReadForCorrection("call-read-defs", AiToolNames.LIST_CONFIG_DEFS);
+        seedCompletedReadForCorrection("call-read-workspace", AiToolNames.GET_WORKSPACE_STATE);
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, UNRESOLVED_ARGUMENTS)),
+                        Flux.just(textChunk(misleading)));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getError()).contains(ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED);
+        assertThat(snapshot.getFinalText()).isEmpty();
+        assertThat(snapshot.getMessageJson()).doesNotContain(misleading);
+        assertFailedWithoutFollowUp();
+        assertOriginalUnresolved();
+        assertThat(this.store.ledger(RUN_ID)).hasSize(3)
+                .allSatisfy(record -> assertThat(record.get("outcome")).isEqualTo(ToolOutcome.OK.wire()));
     }
 
     @Test
@@ -1241,29 +1267,32 @@ class CreateEntryCorrectionHitlTest {
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
             this.store.save(snapshot);
         }
+        ExportFilterDraftStore.Draft current = new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY"))), 1L);
+        String fingerprint = ToolPreflightService.exportFingerprint(42L, current.items());
+        when(this.exportDraftStore.read(SESSION_ID, RUN_ID)).thenReturn(current);
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId("call-start-export");
         pending.setName(AiToolNames.START_EXPORT);
         pending.setKind(PendingToolCall.KIND_CONFIRM);
         pending.setStatus(PendingToolCall.PENDING);
-        pending.setArguments("{\"taskId\":42,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}],"
-                + "\"revision\":99,\"fingerprint\":\"sha256:tampered\"}");
+        pending.setArguments(ToolPreflightService.confirmedExportArguments("{\"taskId\":42}", current)
+                .replace(fingerprint, "sha256:tampered"));
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
             this.store.putPending(RUN_ID, pending);
         }
-        ExportFilterDraftStore.Draft current = new ExportFilterDraftStore.Draft(List.of(
-                new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY"))), 1L);
-        when(this.exportDraftStore.read(SESSION_ID, RUN_ID)).thenReturn(current);
-        ExportJobInput submitted = new ExportJobInput(42L, current.items(), 1L, "sha256:client");
+        ExportJobInput submitted = new ExportJobInput(42L, current.items(), current.revision(), fingerprint);
 
-        ConfirmGate.Submission submission;
-        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
-                com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-            submission = this.gate.submitDecision(RUN_ID, "call-start-export", true, "approved", submitted);
-        }
+        assertThatExceptionOfType(RunContextRefresher.ExportFilterDraftWriteException.class)
+                .isThrownBy(() -> {
+                    try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                            com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+                        this.gate.submitDecision(RUN_ID, "call-start-export", true, "approved", submitted);
+                    }
+                })
+                .withCauseInstanceOf(IllegalArgumentException.class);
 
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
         assertThat(this.store.pending(RUN_ID, "call-start-export").getStatus()).isEqualTo(PendingToolCall.PENDING);
         org.mockito.Mockito.verify(this.exportDraftStore, org.mockito.Mockito.never())
                 .write(anyString(), anyString(), any());
@@ -1341,6 +1370,7 @@ class CreateEntryCorrectionHitlTest {
                 new ExportFilterDefinition("name", "货币名称", ExportFilterControl.FUZZY_TEXT, null, false)));
         AtomicLong draftRevision = new AtomicLong();
         AtomicReference<ExportFilterDraftStore.Draft> currentDraft = new AtomicReference<>();
+        AtomicReference<String> submittedFingerprint = new AtomicReference<>();
         when(this.exportDraftStore.write(anyString(), anyString(), any())).thenAnswer(invocation -> {
             ExportFilterDraftStore.Draft written = new ExportFilterDraftStore.Draft(
                     invocation.getArgument(2, List.class), draftRevision.incrementAndGet());
@@ -1389,10 +1419,11 @@ class CreateEntryCorrectionHitlTest {
                 }
             });
             wire.awaitType("confirm_request", 5000L);
+            submittedFingerprint.set(ToolPreflightService.exportFingerprint(42L, currentDraft.get().items()));
             try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
                 ExportJobInput edited = new ExportJobInput(42L, List.of(new ExportJobInput.Item("CURRENCY",
-                        Map.of("code", "USD"))), 1L, "sha256:client-value-is-not-authoritative");
+                        Map.of("code", "USD"))), 1L, submittedFingerprint.get());
                 assertThat(this.gate.submitDecision(RUN_ID, "call-start-export", true, "approved", edited).outcome())
                         .isEqualTo(ConfirmGate.Outcome.ACCEPTED);
             }
@@ -1408,7 +1439,8 @@ class CreateEntryCorrectionHitlTest {
             assertThat(launchedItem.conditions()).containsEntry("code", "USD");
         });
         assertThat(launched.getValue().revision()).isEqualTo(2L);
-        assertThat(launched.getValue().fingerprint()).isNotEqualTo("sha256:client-value-is-not-authoritative");
+        assertThat(launched.getValue().fingerprint()).isNotEqualTo(submittedFingerprint.get())
+                .isEqualTo(ToolPreflightService.exportFingerprint(42L, launched.getValue().items()));
         org.mockito.Mockito.verify(this.jobService, org.mockito.Mockito.never())
                 .createAndStart(42L, Job.JobType.EXPORT);
         org.mockito.Mockito.verify(this.taskService, org.mockito.Mockito.never())
@@ -1521,6 +1553,27 @@ class CreateEntryCorrectionHitlTest {
         assertThat(ToolResultUserText.userTextCode(response.name(), envelope.code(), envelope.target())).isEqualTo(code);
         assertThat(ToolResultUserText.forUser(response.name(), envelope.code(), envelope.message(), envelope.target()))
                 .isEqualTo(userText);
+    }
+
+    private void seedCompletedReadForCorrection(String toolCallId, String name) {
+        long now = System.currentTimeMillis();
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(toolCallId);
+        pending.setName(name);
+        pending.setKind(PendingToolCall.KIND_BACKEND);
+        pending.setStatus(PendingToolCall.EXECUTED);
+        pending.setOutcome(ToolOutcome.OK.wire());
+        pending.setExecuted(true);
+        pending.setArguments("{}");
+        pending.setResultText("{\"ok\":true}");
+        pending.setRequestedAtMs(now);
+        pending.setResolvedAtMs(now);
+        pending.setExecutedAtMs(now);
+        this.store.putPending(RUN_ID, pending);
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            this.store.appendLedger(RUN_ID, pending, pending.getResultText());
+        }
     }
 
     private void unresolvedThenCorrected(String name, String arguments) {

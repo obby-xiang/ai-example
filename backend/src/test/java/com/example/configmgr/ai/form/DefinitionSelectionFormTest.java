@@ -128,9 +128,11 @@ class DefinitionSelectionFormTest {
 		assertThat(field.path("key").asText()).isEqualTo(DefinitionSelectionForm.FIELD_KEY);
 		assertThat(field.path("type").asText()).isEqualTo("multi_select");
 		assertThat(field.path("required").asBoolean()).isTrue();
-		// 平铺多选：直接是配置项，没有任何层级/级联/预填
+		// 平铺多选：直接是配置项；未指定时默认全选，用户仍可调整
 		assertThat(field.has("optionsFrom")).isFalse();
-		assertThat(field.has("defaultValue")).isFalse();
+		assertThat(field.path("defaultValue")).hasSize(2);
+		assertThat(field.path("defaultValue").get(0).asText()).isEqualTo("CURRENCY");
+		assertThat(field.path("defaultValue").get(1).asText()).isEqualTo("FX_RATE");
 		assertThat(field.path("options")).hasSize(2);
 		assertThat(field.path("options").get(0).path("value").asText()).isEqualTo("CURRENCY");
 		assertThat(field.path("options").get(0).path("label").asText()).isEqualTo("币种");

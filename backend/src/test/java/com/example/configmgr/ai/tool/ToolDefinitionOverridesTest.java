@@ -289,7 +289,7 @@ class ToolDefinitionOverridesTest {
                 "旧口径（推进只对下一轮生效）必须删除：" + override.description());
         assertTrue(override.description().contains("下一批按最新披露"), override.description());
         assertTrue(override.description().contains("失败即停"), override.description());
-        assertEquals("2026-12-02.4", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-02.5", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -328,7 +328,7 @@ class ToolDefinitionOverridesTest {
         assertTrue(confirmStep.description().contains("筛选启动确认卡"), confirmStep.description());
         assertTrue(confirmStep.description().contains("冻结输入"), confirmStep.description());
 
-        assertEquals("2026-12-02.4", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-02.5", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -354,7 +354,7 @@ class ToolDefinitionOverridesTest {
             assertTrue(description.contains("创建不等于执行"), description);
         }
 
-        assertEquals("2026-12-02.4", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
+        assertEquals("2026-12-02.5", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
     }
 
     private static String createTaskDescriptionFromYaml() {
@@ -379,24 +379,28 @@ class ToolDefinitionOverridesTest {
     }
 
     /**
-     * 规则冲突统一（2026-10-29 返修）：{@code confirm_step} 的"失败即停"必须保留系统提示词
-     * 第 29 条的<b>零副作用一次纠正</b>例外 —— 否则工具描述与提示词给出相反约束（工具描述本身
-     * 也进模型上下文）。同参数/同目标仍禁止；YAML 覆盖与 {@code AiTools} 注解回落两面同批。
+     * 独立条件工具移除后，{@code confirm_step} 保留失败即停与启动确认卡边界，
+     * 不再携带旧 QUERY_COND/set_conditions 流程的零副作用纠正例外。
      */
     @Test
-    void shippedConfirmStepKeepsTheRule29ZeroSideEffectCorrectionException() {
+    void shippedConfirmStepUsesFailStopWithoutLegacyConditionCorrection() {
         ToolDefinitionOverride confirmStep = new YamlToolDefinitionSource().load().find("confirm_step");
         assertNotNull(confirmStep);
         String description = confirmStep.description();
-        assertTrue(description.contains("第 29 条"), description);
-        assertTrue(description.contains("零副作用"), description);
-        assertTrue(description.contains("一次不同的纠正动作"), description);
-        assertTrue(description.contains("同参数"), description);
-        assertTrue(description.contains("失败即停"), description);
+        assertTrue(description.contains("推进失败即停"), description);
+        assertTrue(description.contains("不要重试推进或跳步"), description);
+        assertTrue(description.contains("筛选启动确认卡"), description);
+        assertTrue(description.contains("冻结输入"), description);
 
         String annotation = confirmStepDescriptionFromAnnotation();
-        assertTrue(annotation.contains("第 29 条"), annotation);
-        assertTrue(annotation.contains("零副作用"), annotation);
+        for (String current : List.of(description, annotation)) {
+            assertTrue(!current.contains("第 29 条"), current);
+            assertTrue(!current.contains("零副作用"), current);
+            assertTrue(!current.contains("一次不同的纠正动作"), current);
+            assertTrue(!current.contains("set_conditions"), current);
+            assertTrue(!current.contains("QUERY_COND"), current);
+        }
+        assertTrue(annotation.contains("推进失败即停"), annotation);
     }
 
     /** {@code @Tool(description=...)} 的回落面（YAML 缺描述时模型看到的那一份）。 */

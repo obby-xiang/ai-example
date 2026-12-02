@@ -175,9 +175,9 @@ public class ResilientChatService {
      * 二者语义不同，不得互串 —— 取消/正常 stop 绝不打这个键。
      *
      * <p>
-     * 三个消费面：① 非空正文 LENGTH 的 {@code done.extra.truncated}；② 空正文 LENGTH 的
-     * {@code error.truncated}（{@code terminalSignal} 与首个锁存终态同帧）；③ 非空正文的最终
-     * assistant 消息 metadata（记忆窗口：{@code /history} 以 additive 键透出）。
+     * 两个消费面都是失败终帧：空正文 LENGTH 沿用空回复失败，非空正文 LENGTH 在只读恢复不可用或已用完时
+     * 也明确失败；二者均带 {@code error.truncated}，{@code terminalSignal} 与首个锁存终态同帧。
+     * LENGTH 不再进入 {@code DONE}。
      */
     public static final String TRUNCATED_KEY = "truncated";
 
@@ -1489,8 +1489,10 @@ public class ResilientChatService {
         state.emptyReplyRetried = true;
         state.correcting = false;
         state.createEntryCorrecting = false;
-        state.prefixText = "";
-        state.prefixSegment = "";
+        boolean preserveLengthPrefix = round.accumulator.isFinish() == UpstreamErrorClassifier.Finish.LENGTH
+                && round.accumulator.hasVisibleBody();
+        state.prefixText = preserveLengthPrefix ? round.accumulator.text() : "";
+        state.prefixSegment = preserveLengthPrefix ? round.accumulator.unpersistedText() : "";
         state.prefixReasoning = round.accumulator.reasoningText();
         state.prefixReasoningSegment = round.accumulator.unpersistedReasoning();
         return AttemptStep.CONTINUE;
@@ -1784,20 +1786,29 @@ public class ResilientChatService {
         return isMarkCorrectionUsed(runId, prefixText, CREATE_ENTRY_CORRECTION_MARKER, CREATE_ENTRY_CORRECTION_PREFIX_KEY);
     }
 
-    static boolean needsCreateEntryCorrection(boolean originalFirstTurn, AiContext context,
-                                              boolean createTaskDisclosed, List<PendingToolCall> pendings,
-                                              List<Map<String, Object>> ledger, boolean alreadyCorrected) {
+    boolean needsCreateEntryCorrection(boolean originalFirstTurn, AiContext context,
+                                       boolean createTaskDisclosed, List<PendingToolCall> pendings,
+                                       List<Map<String, Object>> ledger, boolean alreadyCorrected) {
         if (!originalFirstTurn || alreadyCorrected || context == null || context.getTaskId() != null
                 || !createTaskDisclosed) {
             return false;
         }
+        List<PendingToolCall> pendingRecords = ObjectUtils.defaultIfNull(pendings, List.of());
+        List<PendingToolCall> readPendings = new ArrayList<>();
+        List<Map<String, Object>> readLedgers = new ArrayList<>();
         boolean unresolvedCreateTask = false;
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
+        for (PendingToolCall pending : pendingRecords) {
             if (pending == null) {
+                return false;
+            }
+            if (!AiToolNames.CREATE_TASK.equals(pending.getName())) {
+                if (!isCompletedReadTool(pending)) {
+                    return false;
+                }
+                readPendings.add(pending);
                 continue;
             }
-            boolean unresolved = AiToolNames.CREATE_TASK.equals(pending.getName())
-                    && PendingToolCall.PRECHECK_FAILED.equals(pending.getStatus())
+            boolean unresolved = PendingToolCall.PRECHECK_FAILED.equals(pending.getStatus())
                     && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(pending.getCode());
             if (!unresolved || unresolvedCreateTask) {
                 return false;
@@ -1805,7 +1816,11 @@ public class ResilientChatService {
             unresolvedCreateTask = true;
         }
         for (Map<String, Object> record : ObjectUtils.defaultIfNull(ledger, List.<Map<String, Object>>of())) {
-            if (record == null || !AiToolNames.CREATE_TASK.equals(record.get("name"))) {
+            if (record == null) {
+                return false;
+            }
+            if (!AiToolNames.CREATE_TASK.equals(record.get("name"))) {
+                readLedgers.add(record);
                 continue;
             }
             boolean unresolved = CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(record.get("code"))
@@ -1814,7 +1829,35 @@ public class ResilientChatService {
                 return false;
             }
         }
-        return unresolvedCreateTask;
+        return unresolvedCreateTask && hasUniqueReadLedgerPairs(readPendings, readLedgers);
+    }
+
+    private boolean hasUniqueReadLedgerPairs(List<PendingToolCall> readPendings,
+                                             List<Map<String, Object>> readLedgers) {
+        if (readPendings.size() != readLedgers.size()) {
+            return false;
+        }
+        for (PendingToolCall pending : readPendings) {
+            long matches = readLedgers.stream().filter(record -> isMatchingReadLedger(record, pending)).count();
+            if (matches != 1L) {
+                return false;
+            }
+        }
+        for (Map<String, Object> record : readLedgers) {
+            long matches = readPendings.stream().filter(pending -> isMatchingReadLedger(record, pending)).count();
+            if (matches != 1L) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isMatchingReadLedger(Map<String, Object> record, PendingToolCall pending) {
+        return ToolOutcome.OK.wire().equals(record.get("outcome")) && record.get("toolCallId") instanceof String id
+                && id.equals(pending.getToolCallId())
+                && Objects.equals(record.get("name"), pending.getName())
+                && Objects.equals(record.get("resultText"), pending.getResultText())
+                && isCompletedReadTool(pending);
     }
 
     private List<ToolCallback> createEntryCorrectionTools(AiContext context) {
@@ -2407,8 +2450,11 @@ public class ResilientChatService {
      * 空 STOP 与空 LENGTH 都沿用同一冻结 runtime 和通用请求参数，不切换思考策略。
      * 原始请求后已做 create correction 时总请求数已到 2，不再叠加通用恢复。
      *
-     * @return {@code true} = 已终态收尾（调用方 return）；{@code false} = 空回复可再试一次
-     * （调用方继续尝试循环，本方法已发 {@code retry} 帧）
+     * <p><b>LENGTH 不得静默 DONE</b>：空 LENGTH 沿用上述恢复；有前导正文时只有完整 READ 历史才允许
+     * 同一一次恢复，并保留前导正文/工具/reasoning。其余 LENGTH 以 FAILED + truncated 收尾。
+     *
+     * @return {@code true} = 已终态收尾（调用方 return）；{@code false} = 空回复或可续接的只读 LENGTH
+     * 可再试一次（调用方继续尝试循环，本方法已发 {@code retry} 帧）
      */
     private boolean isFinish(String runId, String sessionId, Accumulator accumulator, int attempts,
                              StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn, long attemptStartedAtMs,
@@ -2423,10 +2469,20 @@ public class ResilientChatService {
         // 纠正轮的 accumulator 已用第一次正文/思考做前缀（seedPrefix），这里统一按累计正文收口：
         // message_end.chars、finalText、快照/记忆与前端 delta 拼接完全一致，不再只算第二段。
         String text = accumulator.text();
+        if (finish == UpstreamErrorClassifier.Finish.LENGTH && StringUtils.isNotBlank(text)) {
+            boolean retryable = isModelStepRetryable(runId, accumulator, attempts, turn.turnStartedAtMs(),
+                    attemptStartedAtMs, beaconBefore, emptyReplyRetried, true);
+            if (retryable) {
+                emitEmptyReplyRetry(runId, sessionId, attempts, out, turn, accumulator);
+                return false;
+            }
+            failLengthTruncated(runId, sessionId, accumulator, attempts, attemptStartedAtMs, beaconBefore, out, turn);
+            return true;
+        }
         if (!StringUtils.isNotBlank(text)) {
             boolean lengthTruncated = finish == UpstreamErrorClassifier.Finish.LENGTH;
-            boolean retryable = isEmptyReplyRetryable(runId, accumulator, attempts, turn.turnStartedAtMs(),
-                    attemptStartedAtMs, beaconBefore, emptyReplyRetried);
+            boolean retryable = isModelStepRetryable(runId, accumulator, attempts, turn.turnStartedAtMs(),
+                    attemptStartedAtMs, beaconBefore, emptyReplyRetried, false);
             if (retryable) {
                 emitEmptyReplyRetry(runId, sessionId, attempts, out, turn, accumulator);
                 return false;
@@ -2435,9 +2491,7 @@ public class ResilientChatService {
             emptyReply(runId, sessionId, accumulator, attempts, out, turn, lengthTruncated, createEntryCorrecting);
             return true;
         }
-        // 截断语义的唯一判据（实时帧与持久面同源）：只有 finish_reason=length 算截断。
-        // cancel/stop/content_filter/empty_reply 都不是"被长度上限截断"，不得打这个键。
-        boolean lengthTruncated = finish == UpstreamErrorClassifier.Finish.LENGTH;
+        // LENGTH 已在上方按可恢复/真实失败收口；到达成功临界区的响应不得再标 truncated。
         // ===== 成功终局临界区（W-30 · 复审 I-1）=====
         // "重读快照/取消事实 → 写快照 DONE → 发终帧"必须与取消收尾（cancelTerminal）
         // 共用同一把 per-run 监视器：否则取消可以落在"判定未取消"与"save(DONE)"之间的 Redis 往返里
@@ -2451,8 +2505,18 @@ public class ResilientChatService {
         // cjson 检查当前快照）兜住"取消态不得被 DONE 覆盖"；不把两者说成分布式事务。
         // （历史说明：数据库完整历史写入机在 2026-10-30 整条移除，临界区内不再有 DB 往返。）
         finishSuccessGuarded(runId, sessionId, accumulator, attempts, watchdog, out, turn, correctionPrefix,
-                lengthTruncated);
+                false);
         return true;
+    }
+
+    private void failLengthTruncated(String runId, String sessionId, Accumulator accumulator, int attempts,
+                                     long attemptStartedAtMs, long beaconBefore, SseChatEmitter out, TurnContext turn) {
+        emitDeferredReasoning(accumulator, out);
+        StreamViolationException violation = new StreamViolationException(ErrorCodes.UPSTREAM_STREAM_INCOMPLETE,
+                "upstream ended with finishReason=length; the requested action remains incomplete");
+        boolean sideEffect = this.beacon.startedCount(runId) > beaconBefore
+                || this.store.ledgerCountSince(runId, attemptStartedAtMs) > 0;
+        fail(runId, sessionId, violation, attempts, accumulator.emittedVisible(), sideEffect, accumulator, out, turn);
     }
 
     /**
@@ -3063,21 +3127,22 @@ public class ResilientChatService {
     }
 
     /**
-     * 空回复的<b>一次</b>重试是否可以发起（AR-05 / 批次2；判据逐条列出，便于对账七条件里的
-     * "零产出 / 零副作用"两条）。
+     * 空回复或只读 LENGTH 的<b>一次</b>模型步恢复判据。
      *
      * <ol>
-     * <li>本轮还<b>没有</b>因空回复重试过（一次为限，不无限重试）；</li>
+     * <li>本轮还<b>没有</b>因空回复/LENGTH 恢复过（一次为限，不无限重试）；</li>
      * <li>还有下一次尝试额度（{@code app.ai.resilience.max-attempts} 封顶 = 有界重试）；</li>
-     * <li><b>零正文</b>；本尝试没有工具，或全部工具均为已完成、结果完整的 BACKEND READ。
-     *     未知风险、写工具、HITL/pending、结果不明或 beacon/ledger 数量不一致都失败关闭。</li>
+     * <li>普通空回复必须零正文；有前导正文的 LENGTH 必须有完整 READ 配对历史供下一次请求续接。
+     *     本尝试无工具或全部工具均为已完成、结果完整的 BACKEND READ；未知风险、写工具、HITL/pending、
+     *     结果不明或 beacon/ledger 数量不一致都失败关闭。</li>
      * <li><b>零副作用</b>：READ 条目必须与 beacon/ledger 一一对账，不能借只读名义掩盖未知执行。</li>
      * <li>不是"已挂起的工具轮"（那种轮归 resume 收口，不能被当成空轮重试）；</li>
      * <li>本段预算还没耗尽（不发起注定撞 {@code TOTAL_BUDGET} 的重试）。</li>
      * </ol>
      */
-    private boolean isEmptyReplyRetryable(String runId, Accumulator accumulator, int attempts, long turnStartedAtMs,
-                                          long attemptStartedAtMs, long beaconBefore, boolean emptyReplyRetried) {
+    private boolean isModelStepRetryable(String runId, Accumulator accumulator, int attempts, long turnStartedAtMs,
+                                         long attemptStartedAtMs, long beaconBefore, boolean emptyReplyRetried,
+                                         boolean allowVisibleBody) {
         if (emptyReplyRetried) {
             return false;
         }
@@ -3085,10 +3150,13 @@ public class ResilientChatService {
         if (attempts >= Math.max(1, config.getMaxAttempts())) {
             return false;
         }
-        if (accumulator.hasVisibleBody()) {
+        if (accumulator.hasVisibleBody() && !allowVisibleBody) {
             return false;
         }
         if (!hasOnlyCompletedReadTools(runId, attemptStartedAtMs, beaconBefore, accumulator)) {
+            return false;
+        }
+        if (accumulator.hasVisibleBody() && accumulator.retryHistory() == null) {
             return false;
         }
         if (isPersistedParkedToolRound(runId)) {
@@ -3182,27 +3250,40 @@ public class ResilientChatService {
     }
 
     /**
-     * 空回复重试的帧与日志；retry 不关闭 reasoning 段，也不重执行已完成的只读工具。
+     * 空回复/只读 LENGTH 的恢复帧与日志；retry 不关闭 reasoning 段，也不重执行已完成的只读工具。
      */
     private void emitEmptyReplyRetry(String runId, String sessionId, int attempts, SseChatEmitter out,
                                      TurnContext turn, Accumulator accumulator) {
         Map<String, Object> retryFrame = new LinkedHashMap<>();
+        boolean truncatedContinuation = accumulator.isFinish() == UpstreamErrorClassifier.Finish.LENGTH
+                && accumulator.hasVisibleBody();
+        String code = truncatedContinuation ? ErrorCodes.UPSTREAM_STREAM_INCOMPLETE : EMPTY_REPLY_CODE;
         retryFrame.put("nextAttempt", attempts + 1);
-        retryFrame.put("code", EMPTY_REPLY_CODE);
-        retryFrame.put("reason", "模型本轮未产出正文，仅重跑模型步（不重执行工具、不追加用户消息）");
+        retryFrame.put("code", code);
+        retryFrame.put("reason", truncatedContinuation
+                ? "模型输出达到长度上限，仅重跑模型步（保留前导内容、不重执行工具、不追加用户消息）"
+                : "模型本轮未产出正文，仅重跑模型步（不重执行工具、不追加用户消息）");
         retryFrame.put("elapsedMs", Math.max(0L, System.currentTimeMillis() - turn.turnStartedAtMs()));
         retryFrame.put("usage", accumulator.usage(turn.promptEstimate()));
-        retryFrame.put("emptyReply", true);
+        retryFrame.put("emptyReply", !truncatedContinuation);
+        if (truncatedContinuation) {
+            retryFrame.put(TRUNCATED_KEY, true);
+        }
         emitDeferredReasoning(accumulator, out);
         out.retry(retryFrame);
         Map<String, Object> usage = accumulator.usage(turn.promptEstimate());
-        AiTrace.event("turn_empty_retry", "attempt", attempts, "nextAttempt", attempts + 1, "code", EMPTY_REPLY_CODE,
+        AiTrace.event("turn_empty_retry", "attempt", attempts, "nextAttempt", attempts + 1, "code", code,
                 "inputTokens", usage.getOrDefault("promptTokens", 0),
                 "outputTokens", usage.getOrDefault("completionTokens", 0),
                 "reasoningTokens", usage.getOrDefault(UsageDetails.REASONING_TOKENS, 0),
                 "elapsedMs", Math.max(0L, System.currentTimeMillis() - turn.turnStartedAtMs()));
-        log.warn("empty reply retried once as model-only step runId={} sessionId={} attempt={}/{}",
-                runId, sessionId, attempts, this.properties.getResilience().getMaxAttempts());
+        if (truncatedContinuation) {
+            log.warn("truncated output retried once as model-only step runId={} sessionId={} attempt={}/{}",
+                    runId, sessionId, attempts, this.properties.getResilience().getMaxAttempts());
+        } else {
+            log.warn("empty reply retried once as model-only step runId={} sessionId={} attempt={}/{}",
+                    runId, sessionId, attempts, this.properties.getResilience().getMaxAttempts());
+        }
     }
 
     /**
@@ -3995,7 +4076,13 @@ public class ResilientChatService {
         // （ag-ui 的 open-message-at-run-finished 判据：运行关闭前，它打开的一切都必须先关闭）。
         // 未开过段（纯工具轮 / 未产出正文）时 textEnd 是幂等空操作。
         // 本批：出口走 emitFailureTerminal —— 归档里已有终帧（另一驱动方已收尾）时连 textEnd 都不发。
-        isEmitFailureTerminal(runId, out, code, message, null, partialChars);
+        Map<String, Object> terminalExtra = null;
+        if (accumulator != null && accumulator.isFinish() == UpstreamErrorClassifier.Finish.LENGTH) {
+            terminalExtra = new LinkedHashMap<>();
+            terminalExtra.put(TRUNCATED_KEY, true);
+            terminalExtra.put("terminalSignal", accumulator.terminalSignal());
+        }
+        isEmitFailureTerminal(runId, out, code, message, terminalExtra, partialChars);
         emitTurnEnd(runId, sessionId, "failed", code, attempts, accumulator, turn, null);
         // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。直接交出手里的快照
         // （failRunUnlessCancelled 已把它改成 FAILED；复读在无身份线程上会因归属不符读不到）。

@@ -89,8 +89,6 @@ class ExportStartFormTest {
                 new SlotDefinition("DOC_TYPE", "单据类型", List.of()));
         this.selectionForm = new DefinitionSelectionForm(this.store, this.registry, mock(ConfirmGate.class),
                 new MessageJsonCodec(this.mapper), this.properties, catalog);
-        this.selectionForm.setExportFilterSchemaService(this.filterSchemaService);
-        when(this.filterSchemaService.defaultDefCodes()).thenReturn(List.of("CURRENCY"));
     }
 
     @Test
@@ -366,11 +364,11 @@ class ExportStartFormTest {
     }
 
     @Test
-    void unspecifiedDefinitionsPrefillCurrency() throws Exception {
+    void unspecifiedDefinitionsPrefillTheWholeCatalog() throws Exception {
         JsonNode selection = selectionArguments(List.of());
 
         assertThat(selection.path("form").path("fields").get(0).path("defaultValue"))
-                .isEqualTo(this.mapper.readTree("[\"CURRENCY\"]"));
+                .isEqualTo(this.mapper.readTree("[\"CURRENCY\",\"DOC_TYPE\"]"));
     }
 
     @Test

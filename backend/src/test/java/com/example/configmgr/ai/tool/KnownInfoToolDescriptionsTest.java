@@ -88,15 +88,16 @@ class KnownInfoToolDescriptionsTest {
         assertTrue(yaml.description().contains("list_config_defs"), yaml.description());
 
         String formAnnotation = annotationDescription("generativeForm", AiTools.FormSpec.class);
-        assertTrue(formAnnotation.contains("中文名称/别名"), formAnnotation);
         ToolDefinitionOverride form = new YamlToolDefinitionSource().load().find("generative_form");
         assertNotNull(form);
-        assertTrue(form.description().contains("中文名称/别名"), form.description());
+        for (String description : List.of(formAnnotation, form.description())) {
+            assertTrue(description.contains("配置项已明确时直接使用 select_definitions"), description);
+        }
     }
 
     /**
-     * F4（2026-10-31）：{@code confirm_step} 必须单独成批 —— 混批会被零副作用拒绝并指回
-     * "先单独调用 confirm_step"（host park 会先外置整批历史、吞掉同批调用）。
+     * F4（2026-10-31）：{@code confirm_step} 必须单独成批，注解与 YAML 都保留当前直接约束，
+     * 不依赖旧条件流程的混批拒绝文案。
      */
     @Test
     void confirmStepDescriptionRequiresItsOwnBatch() throws Exception {
@@ -106,9 +107,8 @@ class KnownInfoToolDescriptionsTest {
         assertTrue(yaml.hasDescription(), "confirm_step 必须保留 YAML 描述覆盖");
 
         for (String description : java.util.List.of(annotation, yaml.description())) {
-            assertTrue(description.contains("单独成批"), description);
-            assertTrue(description.contains("先单独调用 confirm_step"), description);
-            assertTrue(description.contains("吞掉同批"), description);
+            assertTrue(description.contains("本工具必须单独成批"), description);
+            assertTrue(description.contains("同一批里的其它调用不得与它混用"), description);
         }
     }
 
@@ -130,6 +130,6 @@ class KnownInfoToolDescriptionsTest {
     @Test
     void toolsVersionBumpedForKnownInfoDescriptions() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-        assertEquals("2026-12-02.4", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
+        assertEquals("2026-12-02.5", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
     }
 }

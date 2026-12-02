@@ -33,6 +33,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executors;
@@ -143,39 +144,84 @@ class CreateEntryCorrectionTest {
     void onlyUnresolvedReferencesNeedCreateEntryCorrection() {
         PendingToolCall unresolved = unresolved();
 
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
                 List.of(unresolved), List.of(), false)).isTrue();
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
                 List.of(), List.of(), false)).isFalse();
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
                 List.of(), List.of(Map.of("name", AiToolNames.LIST_TASKS, "executed", true)), false)).isFalse();
     }
 
     @Test
     void boundTaskOrAnyCreateTaskRecordSuppressesCorrection() {
         AiContext bound = AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE", Map.of());
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, bound, true, List.of(unresolved()),
+        assertThat(this.service.needsCreateEntryCorrection(true, bound, true, List.of(unresolved()),
                 List.of(), false)).isFalse();
 
         PendingToolCall rejected = pending(PendingToolCall.REJECTED);
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("EXPORT"), true, List.of(rejected),
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true, List.of(rejected),
                 List.of(), false)).isFalse();
         PendingToolCall cancelled = pending(PendingToolCall.CANCELLED);
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("IMPORT"), true, List.of(cancelled),
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("IMPORT"), true, List.of(cancelled),
                 List.of(), false)).isFalse();
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("IMPORT"), true, List.of(),
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("IMPORT"), true, List.of(),
                 List.of(Map.of("name", AiToolNames.CREATE_TASK)), false)).isFalse();
     }
 
     @Test
     void resumedUndisclosedOrAlreadyCorrectedTurnSuppressesCorrection() {
         PendingToolCall unresolved = unresolved();
-        assertThat(ResilientChatService.needsCreateEntryCorrection(false, tasks("EXPORT"), true,
+        assertThat(this.service.needsCreateEntryCorrection(false, tasks("EXPORT"), true,
                 List.of(unresolved), List.of(), false)).isFalse();
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("IMPORT"), false,
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("IMPORT"), false,
                 List.of(unresolved), List.of(), false)).isFalse();
-        assertThat(ResilientChatService.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
                 List.of(unresolved), List.of(), true)).isFalse();
+    }
+
+    @Test
+    void completedWriteToolStillSuppressesCreateEntryCorrection() {
+        PendingToolCall write = pending(PendingToolCall.EXECUTED);
+        write.setToolCallId("call-write");
+        write.setName("replace_values");
+        write.setKind(PendingToolCall.KIND_BACKEND);
+        write.setOutcome(ToolOutcome.OK.wire());
+        write.setExecuted(true);
+        write.setResultText("written");
+        write.setRequestedAtMs(1L);
+        write.setResolvedAtMs(2L);
+        write.setExecutedAtMs(2L);
+        com.example.configmgr.ai.tool.ToolMeta meta = new com.example.configmgr.ai.tool.ToolMeta();
+        meta.setName("replace_values");
+        meta.setRiskLevel(com.example.configmgr.ai.tool.ToolMeta.RiskLevel.WRITE);
+        meta.setChannel(com.example.configmgr.ai.tool.ToolMeta.Channel.BACKEND);
+        when(this.toolRegistry.getMeta("replace_values")).thenReturn(meta);
+
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+                List.of(unresolved(), write), List.of(), false)).isFalse();
+    }
+
+    @Test
+    void completedReadPendingsAndLedgersMustMatchUniquelyInBothDirections() {
+        PendingToolCall first = completedRead("call-read-1", AiToolNames.LIST_TASKS, "first-result");
+        PendingToolCall second = completedRead("call-read-2", AiToolNames.LIST_CONFIG_DEFS, "second-result");
+        declareReadTool(AiToolNames.LIST_TASKS);
+        declareReadTool(AiToolNames.LIST_CONFIG_DEFS);
+        Map<String, Object> firstLedger = readLedger(first);
+        Map<String, Object> secondLedger = readLedger(second);
+
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+                List.of(unresolved(), first, second), List.of(firstLedger, secondLedger), false)).isTrue();
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+                List.of(unresolved(), first), List.of(), false)).as("missing ledger").isFalse();
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+                List.of(unresolved(), first), List.of(firstLedger, firstLedger), false)).as("duplicate ledger").isFalse();
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+                List.of(unresolved(), first), List.of(firstLedger, secondLedger), false)).as("orphan ledger").isFalse();
+        Map<String, Object> mismatched = new LinkedHashMap<>(firstLedger);
+        mismatched.put("resultText", "different-result");
+        assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
+                List.of(unresolved(), first), List.of(mismatched), false)).as("result mismatch").isFalse();
     }
 
     @Test
@@ -210,14 +256,16 @@ class CreateEntryCorrectionTest {
     }
 
     @Test
-    void nonPlainStopDoesNotRequestCreateCorrection() {
+    void lengthWithoutReadHistoryFailsWithoutCreateCorrection() {
         when(this.streamSpec.chatResponse()).thenAnswer(invocation -> Flux.just(response("截断", "length")));
 
         chat("run-create-length", "Create an import task");
 
         verify(this.chatModel, never()).stream(any(Prompt.class));
-        assertThat(this.store.get("run-create-length").getStatus()).isEqualTo(RunSnapshot.DONE);
+        assertThat(this.store.get("run-create-length").getStatus()).isEqualTo(RunSnapshot.FAILED);
         assertThat(this.store.get("run-create-length").getFinalText()).isEqualTo("截断");
+        assertThat(AiContext.fromMap(this.store.get("run-create-length").getContext()).getExtra())
+                .doesNotContainKey(ResilientChatService.CREATE_ENTRY_CORRECTION_MARKER);
         assertThat(this.store.pendingsLenient("run-create-length")).isEmpty();
     }
 
@@ -367,6 +415,34 @@ class CreateEntryCorrectionTest {
         return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content(text).build(),
                 org.springframework.ai.chat.metadata.ChatGenerationMetadata.builder().finishReason(finishReason)
                         .build())));
+    }
+
+    private void declareReadTool(String name) {
+        com.example.configmgr.ai.tool.ToolMeta meta = new com.example.configmgr.ai.tool.ToolMeta();
+        meta.setName(name);
+        meta.setRiskLevel(com.example.configmgr.ai.tool.ToolMeta.RiskLevel.READ);
+        meta.setChannel(com.example.configmgr.ai.tool.ToolMeta.Channel.BACKEND);
+        when(this.toolRegistry.getMeta(name)).thenReturn(meta);
+    }
+
+    private static PendingToolCall completedRead(String id, String name, String result) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(id);
+        pending.setName(name);
+        pending.setKind(PendingToolCall.KIND_BACKEND);
+        pending.setStatus(PendingToolCall.EXECUTED);
+        pending.setOutcome(ToolOutcome.OK.wire());
+        pending.setExecuted(true);
+        pending.setResultText(result);
+        pending.setRequestedAtMs(1L);
+        pending.setResolvedAtMs(2L);
+        pending.setExecutedAtMs(2L);
+        return pending;
+    }
+
+    private static Map<String, Object> readLedger(PendingToolCall pending) {
+        return Map.of("toolCallId", pending.getToolCallId(), "name", pending.getName(),
+                "outcome", ToolOutcome.OK.wire(), "resultText", pending.getResultText());
     }
 
     private static AiContext tasks(String type) {

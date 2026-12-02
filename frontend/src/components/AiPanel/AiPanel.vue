@@ -68,7 +68,9 @@
       <span :class="alertIcon('primary')" aria-hidden="true">▦</span>
       <div class="flex-1 min-w-0">
         <b class="block text-[12.6px] [font-weight:650] text-[#1f2328]">{{ t('ai.panel.suspendPoolFull') }}</b>
-        <span class="text-[11.8px] text-[#57606a] break-words [overflow-wrap:anywhere]">{{ t('ai.panel.poolSaturatedDetail') }}</span>
+        <span class="text-[11.8px] text-[#57606a] break-words [overflow-wrap:anywhere]">{{
+            t('ai.panel.poolSaturatedDetail')
+          }}</span>
       </div>
     </div>
 
@@ -104,7 +106,9 @@
       <div class="flex-1 min-w-0">
         <b class="block text-[12.6px] [font-weight:650] text-[#1f2328]">{{ recoveryErrorLabel() }}</b>
         <span
-            class="block text-[11.8px] text-[#57606a] break-words [overflow-wrap:anywhere]">{{ recoveryErrorText() }}</span>
+            class="block text-[11.8px] text-[#57606a] break-words [overflow-wrap:anywhere]">{{
+            recoveryErrorText()
+          }}</span>
       </div>
       <button
           v-if="ai.manualRecovery?.reason !== 'transcript-degraded' && ai.manualRecovery?.reason !== 'archive-window'"
@@ -169,7 +173,8 @@
       <span :class="alertIcon('gray')" aria-hidden="true">i</span>
       <div class="flex-1 min-w-0">
         <b class="block text-[12.6px] [font-weight:650] text-[#1f2328] break-words [overflow-wrap:anywhere]">{{
-          t('ai.panel.uiEvent', { message: ai.lastUiEventResult?.message ?? '' }) }}</b>
+            t('ai.panel.uiEvent', {message: ai.lastUiEventResult?.message ?? ''})
+          }}</b>
       </div>
       <button
           type="button"
@@ -263,7 +268,8 @@
           </span>
               <div class="min-w-0">
                 <h2 class="text-[15px] font-semibold leading-[1.45] tracking-[-0.01em] text-[#1f2328]">{{
-                  t('ai.panel.greeting') }}</h2>
+                    t('ai.panel.greeting')
+                  }}</h2>
                 <p class="mt-[3px] text-[12.2px] leading-[1.6] text-[#57606a]">{{ t('ai.panel.welcomeTagline') }}</p>
               </div>
             </div>
@@ -284,8 +290,12 @@
                     class="grid h-[26px] w-[26px] flex-none place-items-center rounded-[7px] bg-[#eff4ff] text-[13px] font-semibold text-[#2563eb]"
                     aria-hidden="true">{{ chip.icon }}</span>
                 <span class="min-w-0 flex-1">
-              <span class="block text-[12.4px] font-medium leading-[1.45] text-[#1f2328]">{{ t(`ai.suggestions.${chip.title}`) }}</span>
-              <span class="mt-[1px] block text-[11px] leading-[1.45] text-[#8b949e]">{{ t(`ai.suggestions.${chip.hint}`) }}</span>
+              <span class="block text-[12.4px] font-medium leading-[1.45] text-[#1f2328]">{{
+                  t(`ai.suggestions.${chip.title}`)
+                }}</span>
+              <span class="mt-[1px] block text-[11px] leading-[1.45] text-[#8b949e]">{{
+                  t(`ai.suggestions.${chip.hint}`)
+                }}</span>
             </span>
                 <span
                     class="flex-none text-[16px] leading-none text-[#c7cdd6] transition-colors motion-reduce:transition-none group-hover:text-[#2563eb]"
@@ -552,7 +562,8 @@
 
                                 <div v-if="paramRows(part).length">
                                   <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{
-                                    t('ai.panel.args') }}
+                                      t('ai.panel.args')
+                                    }}
                                   </div>
                                   <div
                                       class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[2px]"
@@ -562,7 +573,9 @@
                                         :key="row.key"
                                         class="flex gap-[10px] border-0 border-b border-solid border-[#eef0f3] py-[6px] text-[12.6px] leading-[1.5] last:border-b-0"
                                     >
-                                      <span class="flex-[0_0_72px] break-words text-[12px] text-[#8b949e]">{{ row.label ?? row.key }}</span>
+                                      <span class="flex-[0_0_72px] break-words text-[12px] text-[#8b949e]">{{
+                                          row.label ?? row.key
+                                        }}</span>
                                       <span class="min-w-0 flex-1 break-words">{{ row.value }}</span>
                                     </div>
                                   </div>
@@ -570,7 +583,8 @@
                                 <div
                                     v-if="!isBlankText(toolResultText(part)) && !hasViewOutput(part) && !isOutputSupersededByDiagnostics(part)">
                                   <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{
-                                    t('ai.panel.output') }}
+                                      t('ai.panel.output')
+                                    }}
                                   </div>
                                   <div data-testid="tool-output-text"
                                        class="whitespace-pre-wrap break-words rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[8px] text-[12.1px] leading-[1.6] text-[#606266] [overflow-wrap:anywhere]">
@@ -585,7 +599,9 @@
                                 <div v-if="faceReasonText(part)"
                                      class="rounded-[9px] border border-solid border-[#f0d5d0] bg-[#fdf1ef] px-[10px] py-[7px] text-[12.4px] text-[#c0392b]"
                                      data-testid="tool-error" :data-diagnostic="diagnosticOf(part) ?? 'none'">
-                                  <span class="block whitespace-pre-wrap break-words">{{ t('ai.panel.reasonPrefix', { text: faceReasonText(part) }) }}</span>
+                                  <span class="block whitespace-pre-wrap break-words">{{
+                                      t('ai.panel.reasonPrefix', {text: faceReasonText(part)})
+                                    }}</span>
                                 </div>
                                 <ResultViewRenderer
                                     v-if="part.resultView"
@@ -607,8 +623,12 @@
                                         :key="row.defCode + '#' + row.rowKey"
                                         class="border-0 border-b border-solid border-[#eef0f3] px-[9px] py-[6px] text-[12.2px] text-[#1f2328] last:border-b-0"
                                     >
-                                      <span class="inline-block w-[34%] align-top font-mono text-[11.6px] break-words">{{ row.defCode }}</span>
-                                      <span class="inline-block w-[26%] align-top font-mono text-[11.6px] break-words">{{ row.rowKey }}</span>
+                                      <span class="inline-block w-[34%] align-top font-mono text-[11.6px] break-words">{{
+                                          row.defCode
+                                        }}</span>
+                                      <span class="inline-block w-[26%] align-top font-mono text-[11.6px] break-words">{{
+                                          row.rowKey
+                                        }}</span>
                                       <span class="inline-block w-[40%] align-top break-words">{{ row.message }}</span>
                                     </div>
                                   </div>
@@ -689,7 +709,9 @@
                                       data-testid="gate-syncing"
                                       aria-hidden="true"
                                   ></span>
-                                  {{ isGateSubmitting(part.toolCallId) ? t('ai.panel.submitting') : t('ai.panel.approve') }}
+                                  {{
+                                    isGateSubmitting(part.toolCallId) ? t('ai.panel.submitting') : t('ai.panel.approve')
+                                  }}
                                 </button>
                               </span>
                                     </div>
@@ -754,7 +776,12 @@
                                   >
                                     <div
                                         class="flex flex-wrap items-center gap-[8px] text-[12.2px] leading-[1.5] text-[#1f2328]">
-                                      <span class="flex-none font-semibold" data-testid="gf-queue-position">{{ t('ai.panel.gfQueue.position', { position: formQueuePosition(part.toolCallId), total: formQueueTotal() }) }}</span>
+                                      <span class="flex-none font-semibold" data-testid="gf-queue-position">{{
+                                          t('ai.panel.gfQueue.position', {
+                                            position: formQueuePosition(part.toolCallId),
+                                            total: formQueueTotal()
+                                          })
+                                        }}</span>
                                       <span class="min-w-0 flex-1 break-words text-[#57606a]"
                                             data-testid="gf-queue-hint">{{ t('ai.panel.gfQueue.hint') }}</span>
                                     </div>
@@ -821,7 +848,9 @@
                     role="note"
                 >
                   <span class="flex-[0_0_14px] text-center" aria-hidden="true">—</span>
-                  <span class="min-w-0 break-words [overflow-wrap:anywhere]">{{ degradeNotices[degradeNoticeKey(m.id)] }}</span>
+                  <span class="min-w-0 break-words [overflow-wrap:anywhere]">{{
+                      degradeNotices[degradeNoticeKey(m.id)]
+                    }}</span>
                 </div>
 
                 <!-- R-165 S4 → S5a 项 6：用户长消息「展开/收起」—— 真溢出（正文高 > 184px = 8 行）才出；
@@ -888,9 +917,12 @@
                 data-testid="loading-breath"
             >
               <span class="w-[7px] h-[7px] rounded-full bg-[#2563eb] animate-breathe"></span><span
-                class="text-[12.2px] text-[#57606a] tracking-[.5px] animate-breathe-text">{{ t('ai.panel.breathing') }}</span>
+                class="text-[12.2px] text-[#57606a] tracking-[.5px] animate-breathe-text">{{
+                t('ai.panel.breathing')
+              }}</span>
             </span>
-            <span v-else-if="canShowTimestamp(m)" class="text-[#8b949e]" data-testid="msg-timestamp">{{ formatProgressiveTs(m.timestamp) }}</span>
+            <span v-else-if="canShowTimestamp(m)" class="text-[#8b949e]"
+                  data-testid="msg-timestamp">{{ formatProgressiveTs(m.timestamp) }}</span>
           </span>
                 <div
                     v-if="isTerminalMessage(m)"
@@ -976,8 +1008,10 @@
                       <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3H10z"></path>
                       <path d="M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"></path>
                     </svg>
-                    <span :class="TIP_CLASS">{{ feedbackOf(m.id) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike') }}<span
-                        :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
+                    <span :class="TIP_CLASS">{{
+                        feedbackOf(m.id) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')
+                      }}<span
+                          :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
                   </button>
                   <button
                       v-if="m.role === 'user'"
@@ -1038,7 +1072,9 @@
                       class="mt-[2px] block break-words text-[11.6px] leading-[1.55] text-[#57606a]"
                       :data-testid="'error-card-summary-' + m.id"
                   >{{ m.errorCard.summary || t('ai.card.error.summary.generic') }}</span>
-                  <span v-if="errorCardGuide(m)" class="mt-[3px] block text-[11.4px] leading-[1.55] text-[#57606a]">{{ errorCardGuide(m) }}</span>
+                  <span v-if="errorCardGuide(m)" class="mt-[3px] block text-[11.4px] leading-[1.55] text-[#57606a]">{{
+                      errorCardGuide(m)
+                    }}</span>
                 </div>
                 <button
                     v-if="m.errorCard.action && isErrorCardActionVisible(m)"
@@ -1123,7 +1159,8 @@
               @click="stop"
           >
             <span class="block h-[9px] w-[9px] rounded-[2px] bg-white" aria-hidden="true"></span>
-            <span class="tip" :class="TIP_CLASS" aria-hidden="true">{{ ai.stopping ? t('ai.round.stopping') : t('ai.round.stop') }}<span
+            <span class="tip" :class="TIP_CLASS"
+                  aria-hidden="true">{{ ai.stopping ? t('ai.round.stopping') : t('ai.round.stop') }}<span
                 class="tip-arrow" :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
           </button>
           <button
@@ -1280,9 +1317,11 @@
             class="grid h-[30px] w-[30px] place-items-center rounded-full border border-solid border-[#f0d5d0] bg-[#fdf1ef] text-[15px] font-bold leading-none text-[#c0392b]"
             aria-hidden="true">!</span>
         <h2 id="new-chat-title" class="m-0 mt-[10px] text-[15.5px] leading-[1.45] [font-weight:650]">{{
-          t('ai.panel.newChatConfirm.title') }}</h2>
+            t('ai.panel.newChatConfirm.title')
+          }}</h2>
         <p id="new-chat-desc" class="m-0 mt-[6px] text-[12.8px] leading-[1.7] text-[#57606a]">{{
-          t('ai.panel.newChatConfirm.description') }}</p>
+            t('ai.panel.newChatConfirm.description')
+          }}</p>
         <p v-show="newChatNote !== null" id="new-chat-note"
            class="m-0 mt-[8px] rounded-[8px] border border-solid border-[#fde68a] bg-[#fffbeb] px-[9px] py-[7px] text-[12.2px] leading-[1.65] text-[#b45309]">
           {{ newChatNote }}</p>
@@ -1396,6 +1435,7 @@ import {
   argRows,
   cardStatusOf,
   cardTypeOf,
+  exportFilterPendingOf as exportFilterPending,
   formSpecOf,
   isBlankText,
   isFormAwaitingOutcome,
@@ -1454,7 +1494,6 @@ import {parseToolArgs} from '@/utils/frontend-tools'
 import type {SheetAppliedSummary} from '@/utils/sheet-tools'
 import type {FormSpec} from '@/types/form-schema'
 import type {ExportJobInput} from '@/types/export-filter'
-import type {SseExportFilterPending} from '@/types/sse'
 import type {ErrorCardVariant} from '@/utils/error-card'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {takeGraphemePrefix} from '@/utils/graphemes'
@@ -4157,6 +4196,9 @@ function cardTitle(part: ToolPart): string {
     if (isUploadHandoffTool(part)) {
       return t('ai.uploadHandoff.title')
     }
+    if (exportFilterPending(part) !== null) {
+      return t('exportFilter.launchTitle')
+    }
     return cardTypeOf(part) === 'form' ? formCardTitle(part) : toolLabel(part.name)
   })
 }
@@ -4174,7 +4216,7 @@ function cardStatusView(part: ToolPart): ReturnType<typeof cardStatusOf> {
       cardStatusCache,
       part,
       'cardStatus',
-      [part.name, part.kind2, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing],
+      [part.name, part.kind2, part.args, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing],
       () => cardStatusOf(part, {submitting, queued, syncing})
   )
 }
@@ -5116,24 +5158,6 @@ function keepCurrentCardExpanded(toolCallId: string): void {
         ai.setBlockExpanded(`${message.id}:${toolCallId}`, true)
       }
     }
-  }
-}
-
-function exportFilterPending(part: ToolPart): SseExportFilterPending | null {
-  if (part.name !== 'start_export' || !part.args) {
-    return null
-  }
-  try {
-    const value = JSON.parse(part.args) as Partial<SseExportFilterPending>
-    if (typeof value.taskId !== 'number' || !Number.isFinite(value.taskId)
-        || typeof value.revision !== 'number' || !Number.isFinite(value.revision)
-        || typeof value.fingerprint !== 'string'
-        || !Array.isArray(value.schema) || !Array.isArray(value.currentValues)) {
-      return null
-    }
-    return value as SseExportFilterPending
-  } catch {
-    return null
   }
 }
 

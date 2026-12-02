@@ -11,13 +11,14 @@
  * 本文件**不依赖 store**（纯函数层，循 utils/parts.ts 分层自述）；展开态三态判定在
  * {@link resolveBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（D4：会话内内存态）。
  */
-import { last } from 'lodash'
-import { GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus } from '@/types/ai'
-import { parseFormSchema, type FormSpec } from '@/types/form-schema'
-import { conditionSummaryText, conditionSummaryView, isConditionEmpty, type FieldQueryCondition } from '@/types/condition'
-import { translate } from '@/composables/useCopy'
-import { cardFieldLabel, localizedCardFieldValue, canShowCardField } from '@/utils/card-content'
-import { logCaughtError } from '@/utils/log-caught-error'
+import {last} from 'lodash'
+import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
+import type {SseExportFilterPending} from '@/types/sse'
+import {parseFormSchema, type FormSpec} from '@/types/form-schema'
+import {conditionSummaryText, conditionSummaryView, isConditionEmpty, type FieldQueryCondition} from '@/types/condition'
+import {translate} from '@/composables/useCopy'
+import {cardFieldLabel, localizedCardFieldValue, canShowCardField} from '@/utils/card-content'
+import {logCaughtError} from '@/utils/log-caught-error'
 
 
 export type ActivityPart = ToolPart | ReasoningPart
@@ -27,29 +28,29 @@ export type ActivityPart = ToolPart | ReasoningPart
  * 已决交互卡在原工具段上只读渲染，不派生回执块；历史已决卡默认折叠。
  */
 export interface Block {
-  /** 成员稳定 id（加消息命名空间前缀，F1）：`${messageId}:${toolCallId}` / `${messageId}:reasoning-${seg}`（D5） */
-  id: string
-  /** 所属消息 id（消息命名空间前缀的原文）——「回合是否仍在进行」判据用（已决终态回合未结束时保持展开）。 */
-  messageId: string
-  kind: 'text' | 'activity' | 'event'
-  /** 恒 1 个元素（R-154 #13+14：每段一卡；B3 事件段也独立成块） */
-  parts: MessagePart[]
-  /** requiresAction 段 true（强制展开）；已决 HITL 多态一律折叠（见 {@link readOnlyDefaultExpanded}）；其余 false */
-  defaultExpanded: boolean
+    /** 成员稳定 id（加消息命名空间前缀，F1）：`${messageId}:${toolCallId}` / `${messageId}:reasoning-${seg}`（D5） */
+    id: string
+    /** 所属消息 id（消息命名空间前缀的原文）——「回合是否仍在进行」判据用（已决终态回合未结束时保持展开）。 */
+    messageId: string
+    kind: 'text' | 'activity' | 'event'
+    /** 恒 1 个元素（R-154 #13+14：每段一卡；B3 事件段也独立成块） */
+    parts: MessagePart[]
+    /** requiresAction 段 true（强制展开）；已决 HITL 多态一律折叠（见 {@link readOnlyDefaultExpanded}）；其余 false */
+    defaultExpanded: boolean
 }
 
 function stablePartId(part: MessagePart, messageId: string): string {
-  const base = part.kind === 'tool'
-    ? part.toolCallId
-    : part.kind === 'event'
-      ? `event-${part.eventId}`
-      : `${part.kind}-${part.seg}`
-  // F1（红队 M-1）：seg 逐消息自 0 起（parts.ts nextSeg），跨消息同 seg 会撞 id ⇒ 全量加消息命名空间前缀
-  return `${messageId}:${base}`
+    const base = part.kind === 'tool'
+        ? part.toolCallId
+        : part.kind === 'event'
+            ? `event-${part.eventId}`
+            : `${part.kind}-${part.seg}`
+    // F1（红队 M-1）：seg 逐消息自 0 起（parts.ts nextSeg），跨消息同 seg 会撞 id ⇒ 全量加消息命名空间前缀
+    return `${messageId}:${base}`
 }
 
 function isActivityPart(part: MessagePart): part is ActivityPart {
-  return part.kind === 'tool' || part.kind === 'reasoning'
+    return part.kind === 'tool' || part.kind === 'reasoning'
 }
 
 /**
@@ -60,8 +61,8 @@ function isActivityPart(part: MessagePart): part is ActivityPart {
  * 当前轮操作后的显式展开由 AiPanel 的 keepCurrentCardExpanded 记录。
  */
 export function isDefaultExpanded(parts: ActivityPart[]): boolean {
-  return parts.some((part) => part.kind === 'tool'
-    && (part.requiresAction || (isReadOnlyCard(part) && readOnlyDefaultExpanded(part))))
+    return parts.some((part) => part.kind === 'tool'
+        && (part.requiresAction || (isReadOnlyCard(part) && readOnlyDefaultExpanded(part))))
 }
 
 /**
@@ -70,13 +71,13 @@ export function isDefaultExpanded(parts: ActivityPart[]): boolean {
  * 例外：requiresAction 卡强制展开优先级最高（用户手动收起不生效）。
  */
 export function resolveBlockExpanded(block: Block, manual: boolean | undefined): boolean {
-  if (block.parts.some((part) => part.kind === 'tool' && part.requiresAction)) {
-    return true
-  }
-  if (manual !== undefined) {
-    return manual
-  }
-  return block.defaultExpanded
+    if (block.parts.some((part) => part.kind === 'tool' && part.requiresAction)) {
+        return true
+    }
+    if (manual !== undefined) {
+        return manual
+    }
+    return block.defaultExpanded
 }
 
 /**
@@ -85,45 +86,57 @@ export function resolveBlockExpanded(block: Block, manual: boolean | undefined):
  * S6 批1：已决 HITL 段的派生 receipt 块删除（只读态由工具段自己的卡承担）。
  */
 export function groupParts(parts: MessagePart[], messageId: string): Block[] {
-  const blocks: Block[] = []
+    const blocks: Block[] = []
 
-  for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index]
-    if (part.kind === 'text') {
-      if (!part.text) {
-        // 空正文段不渲染（模板 v-if="part.text"），不成块
-        continue
-      }
-      let text = part.text
-      while (parts[index + 1]?.kind === 'text') {
-        const next = parts[index + 1]
-        if (next.kind === 'text') {
-          text += next.text
+    for (let index = 0; index < parts.length; index += 1) {
+        const part = parts[index]
+        if (part.kind === 'text') {
+            if (!part.text) {
+                // 空正文段不渲染（模板 v-if="part.text"），不成块
+                continue
+            }
+            let text = part.text
+            while (parts[index + 1]?.kind === 'text') {
+                const next = parts[index + 1]
+                if (next.kind === 'text') {
+                    text += next.text
+                }
+                index += 1
+            }
+            const merged = text === part.text ? part : {...part, text}
+            blocks.push({
+                id: stablePartId(part, messageId),
+                messageId,
+                kind: 'text',
+                parts: [merged],
+                defaultExpanded: true
+            })
+            continue
         }
-        index += 1
-      }
-      const merged = text === part.text ? part : { ...part, text }
-      blocks.push({ id: stablePartId(part, messageId), messageId, kind: 'text', parts: [merged], defaultExpanded: true })
-      continue
+        if (part.kind === 'event') {
+            // B3：压缩事件独立成块（全宽分隔行，不参与展开/工具查找/复制）
+            blocks.push({
+                id: stablePartId(part, messageId),
+                messageId,
+                kind: 'event',
+                parts: [part],
+                defaultExpanded: false
+            })
+            continue
+        }
+        if (!isActivityPart(part)) {
+            continue
+        }
+        // R-154：每段一卡 —— requiresAction 段不再需要"独立成组"特判（天然独立）
+        blocks.push({
+            id: stablePartId(part, messageId),
+            messageId,
+            kind: 'activity',
+            parts: [part],
+            defaultExpanded: isDefaultExpanded([part])
+        })
     }
-    if (part.kind === 'event') {
-      // B3：压缩事件独立成块（全宽分隔行，不参与展开/工具查找/复制）
-      blocks.push({ id: stablePartId(part, messageId), messageId, kind: 'event', parts: [part], defaultExpanded: false })
-      continue
-    }
-    if (!isActivityPart(part)) {
-      continue
-    }
-    // R-154：每段一卡 —— requiresAction 段不再需要"独立成组"特判（天然独立）
-    blocks.push({
-      id: stablePartId(part, messageId),
-      messageId,
-      kind: 'activity',
-      parts: [part],
-      defaultExpanded: isDefaultExpanded([part])
-    })
-  }
-  return blocks
+    return blocks
 }
 
 /* ============================ S6 批1：卡体行数与只读态判据 ============================
@@ -135,21 +148,21 @@ export function groupParts(parts: MessagePart[], messageId: string): Block[] {
 
 /** 单行字段（参数字段表 / GF 提交摘要）：key = 稳定字段键，label = 人话标签，value = 可读化后的值。 */
 export interface FieldRow {
-  key: string
-  label?: string
-  value: string
+    key: string
+    label?: string
+    value: string
 }
 
 /** 发布冲突明细行（N8 表格卡列：配置 / 行键 / 原因）。 */
 export interface ConflictRow {
-  defCode: string
-  rowKey: string
-  message: string
+    defCode: string
+    rowKey: string
+    message: string
 }
 
 /** 空文本判据：undefined / 空串 / 全空白一律为空（`'{}'` 之外的第二类空兜底）。 */
 export function isBlankText(text: string | undefined | null): boolean {
-  return text === undefined || text === null || text.trim() === ''
+    return text === undefined || text === null || text.trim() === ''
 }
 
 /** 敏感键名：口令、密钥、令牌及身份证件号在所有人读字段中统一掩码。 */
@@ -164,33 +177,33 @@ export const MASKED_VALUE = '••••••'
  * 文件路径（绝对路径 + 带扩展名）→ 文件名；对象 →（复杂值）（不把 JSON 泄进卡面）。
  */
 export function readableValue(value: unknown): string {
-  if (typeof value === 'boolean') {
-    return value ? translate('ai.value.yes') : translate('ai.value.no')
-  }
-  if (Array.isArray(value)) {
-    const separator = translate('ai.value.listSeparator')
-    return value.length > 0 ? value.map((item) => readableValue(item)).join(separator) : translate('ai.value.empty')
-  }
-  if (value === null || value === undefined || value === '') {
-    return translate('ai.value.empty')
-  }
-  if (typeof value === 'number') {
-    return String(value)
-  }
-  if (typeof value === 'string') {
-    return fileBasename(value)
-  }
-  // 对象 / 其它：只报"有值"，不把 JSON 泄进卡面
-  return translate('ai.value.complex')
+    if (typeof value === 'boolean') {
+        return value ? translate('ai.value.yes') : translate('ai.value.no')
+    }
+    if (Array.isArray(value)) {
+        const separator = translate('ai.value.listSeparator')
+        return value.length > 0 ? value.map((item) => readableValue(item)).join(separator) : translate('ai.value.empty')
+    }
+    if (value === null || value === undefined || value === '') {
+        return translate('ai.value.empty')
+    }
+    if (typeof value === 'number') {
+        return String(value)
+    }
+    if (typeof value === 'string') {
+        return fileBasename(value)
+    }
+    // 对象 / 其它：只报"有值"，不把 JSON 泄进卡面
+    return translate('ai.value.complex')
 }
 
 /** 绝对路径（含 Windows 盘符）且带扩展名 ⇒ 取文件名；其余字符串原样（v7.10 19-f「路径 → 文件名」）。 */
 function fileBasename(value: string): string {
-  if (!/^([A-Za-z]:)?[\\/].*\.[A-Za-z0-9]{1,8}$/.test(value)) {
-    return value
-  }
-  const parts = value.split(/[\\/]/)
-  return last(parts) ?? value
+    if (!/^([A-Za-z]:)?[\\/].*\.[A-Za-z0-9]{1,8}$/.test(value)) {
+        return value
+    }
+    const parts = value.split(/[\\/]/)
+    return last(parts) ?? value
 }
 
 /**
@@ -198,11 +211,11 @@ function fileBasename(value: string): string {
  * 用于把「条件参数」与普通对象参数分开：后者继续走通用可读化（（复杂值）），不冒充条件。
  */
 export function isConditionShape(value: unknown): boolean {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return false
-  }
-  const condition = value as FieldQueryCondition
-  return Array.isArray(condition.fields) || Array.isArray(condition.scopeKeys)
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        return false
+    }
+    const condition = value as FieldQueryCondition
+    return Array.isArray(condition.fields) || Array.isArray(condition.scopeKeys)
 }
 
 /**
@@ -210,7 +223,7 @@ export function isConditionShape(value: unknown): boolean {
  * 空对象 / 非条件对象 / 空 filters 一律 false。
  */
 export function hasConditionContent(value: unknown): boolean {
-  return isConditionShape(value) && !isConditionEmpty(value as FieldQueryCondition)
+    return isConditionShape(value) && !isConditionEmpty(value as FieldQueryCondition)
 }
 
 /**
@@ -219,28 +232,28 @@ export function hasConditionContent(value: unknown): boolean {
  * 显式设置为空条件时由通用规则显示“全部数据”），调用方不得编造额外提示。
  */
 export function conditionArgText(value: unknown): string | null {
-  if (!hasConditionContent(value)) {
-    return null
-  }
-  return conditionSummaryText(conditionSummaryView(value as FieldQueryCondition), translate)
+    if (!hasConditionContent(value)) {
+        return null
+    }
+    return conditionSummaryText(conditionSummaryView(value as FieldQueryCondition), translate)
 }
 
 /** 解析 args JSON：仅接受对象形态；空对象 / 非 JSON / 历史脏数据 ⇒ null（不渲 raw 文本）。 */
 function parseArgObject(args: string | null | undefined): Record<string, unknown> | null {
-  if (isBlankText(args)) {
-    return null
-  }
-  try {
-    const parsed = JSON.parse(args as string) as unknown
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return null
+    if (isBlankText(args)) {
+        return null
     }
-    const keys = Object.keys(parsed as Record<string, unknown>)
-    return keys.length === 0 ? null : (parsed as Record<string, unknown>)
-  } catch (error) {
-      logCaughtError(error, 'utils/blocks.ts:248')
-    return null
-  }
+    try {
+        const parsed = JSON.parse(args as string) as unknown
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return null
+        }
+        const keys = Object.keys(parsed as Record<string, unknown>)
+        return keys.length === 0 ? null : (parsed as Record<string, unknown>)
+    } catch (error) {
+        logCaughtError(error, 'utils/blocks.ts:248')
+        return null
+    }
 }
 
 /* ============================ 批次7B（P0-2）：ToolPart args / 派生值缓存 ============================
@@ -255,12 +268,12 @@ function parseArgObject(args: string | null | undefined): Record<string, unknown
 
 /** 段判据：只对真正的工具段走 WeakMap（普通对象参数不会被误当段）。 */
 function isToolPart(value: unknown): value is ToolPart {
-  return typeof value === 'object' && value !== null && (value as { kind?: unknown }).kind === 'tool'
+    return typeof value === 'object' && value !== null && (value as { kind?: unknown }).kind === 'tool'
 }
 
 interface ParsedArgsEntry {
-  raw: string | null | undefined
-  parsed: Record<string, unknown> | null
+    raw: string | null | undefined
+    parsed: Record<string, unknown> | null
 }
 
 /** 段 → 已解析 args（WeakMap；guard = args 原串一致）。 */
@@ -273,30 +286,30 @@ const rawArgsCache = new Map<string, Record<string, unknown> | null>()
 let rawArgsCacheChars = 0
 
 function rememberRawArgs(raw: string, parsed: Record<string, unknown> | null): void {
-  rawArgsCache.delete(raw)
-  rawArgsCache.set(raw, parsed)
-  rawArgsCacheChars += raw.length
-  while (rawArgsCache.size > RAW_ARGS_CACHE_MAX_ENTRIES || rawArgsCacheChars > RAW_ARGS_CACHE_MAX_CHARS) {
-    const oldest = rawArgsCache.keys().next()
-    if (oldest.done) {
-      break
+    rawArgsCache.delete(raw)
+    rawArgsCache.set(raw, parsed)
+    rawArgsCacheChars += raw.length
+    while (rawArgsCache.size > RAW_ARGS_CACHE_MAX_ENTRIES || rawArgsCacheChars > RAW_ARGS_CACHE_MAX_CHARS) {
+        const oldest = rawArgsCache.keys().next()
+        if (oldest.done) {
+            break
+        }
+        rawArgsCache.delete(oldest.value)
+        rawArgsCacheChars -= oldest.value.length
     }
-    rawArgsCache.delete(oldest.value)
-    rawArgsCacheChars -= oldest.value.length
-  }
 }
 
 function parsedArgsOfRaw(raw: string): Record<string, unknown> | null {
-  if (rawArgsCache.has(raw)) {
-    const cached = rawArgsCache.get(raw) ?? null
-    // LRU：命中移到队尾（Map 保持插入序，队首即最旧）。
-    rawArgsCache.delete(raw)
-    rawArgsCache.set(raw, cached)
-    return cached
-  }
-  const parsed = parseArgObject(raw)
-  rememberRawArgs(raw, parsed)
-  return parsed
+    if (rawArgsCache.has(raw)) {
+        const cached = rawArgsCache.get(raw) ?? null
+        // LRU：命中移到队尾（Map 保持插入序，队首即最旧）。
+        rawArgsCache.delete(raw)
+        rawArgsCache.set(raw, cached)
+        return cached
+    }
+    const parsed = parseArgObject(raw)
+    rememberRawArgs(raw, parsed)
+    return parsed
 }
 
 /**
@@ -308,60 +321,74 @@ function parsedArgsOfRaw(raw: string): Record<string, unknown> | null {
  * 调用方不得原地修改返回值（否则会污染同 args 的其它段）。
  */
 export function toolArgsOf(part: ToolPart): Record<string, unknown> | null {
-  const raw = part.args
-  const cached = toolArgsCache.get(part)
-  if (cached !== undefined && cached.raw === raw) {
-    return cached.parsed
-  }
-  const parsed = isBlankText(raw) ? null : parsedArgsOfRaw(raw as string)
-  toolArgsCache.set(part, { raw, parsed })
-  return parsed
+    const raw = part.args
+    const cached = toolArgsCache.get(part)
+    if (cached !== undefined && cached.raw === raw) {
+        return cached.parsed
+    }
+    const parsed = isBlankText(raw) ? null : parsedArgsOfRaw(raw as string)
+    toolArgsCache.set(part, {raw, parsed})
+    return parsed
+}
+
+export function exportFilterPendingOf(part: ToolPart): SseExportFilterPending | null {
+    if (part.name !== 'start_export') {
+        return null
+    }
+    const value = toolArgsOf(part)
+    if (value === null || typeof value.taskId !== 'number' || !Number.isFinite(value.taskId)
+        || typeof value.revision !== 'number' || !Number.isFinite(value.revision)
+        || typeof value.fingerprint !== 'string'
+        || !Array.isArray(value.schema) || !Array.isArray(value.currentValues)) {
+        return null
+    }
+    return value as unknown as SseExportFilterPending
 }
 
 /** 统一入口：ToolPart 走 WeakMap；原串走有界 LRU；空值直接 null。 */
 function parsedArgsOf(source: ToolPart | string | null | undefined): Record<string, unknown> | null {
-  if (isToolPart(source)) {
-    return toolArgsOf(source)
-  }
-  if (typeof source !== 'string' || isBlankText(source)) {
-    return null
-  }
-  return parsedArgsOfRaw(source)
+    if (isToolPart(source)) {
+        return toolArgsOf(source)
+    }
+    if (typeof source !== 'string' || isBlankText(source)) {
+        return null
+    }
+    return parsedArgsOfRaw(source)
 }
 
 interface ArgRowsEntry {
-  raw: string | null | undefined
-  plain: FieldRow[]
-  masked: FieldRow[] | null
+    raw: string | null | undefined
+    plain: FieldRow[]
+    masked: FieldRow[] | null
 }
 
 const argRowsCache = new WeakMap<ToolPart, ArgRowsEntry>()
 
 function buildArgRows(parsed: Record<string, unknown>, maskSensitive: boolean): FieldRow[] {
-  return Object.entries(parsed)
-    .filter(([key]) => canShowCardField(key))
-    .map(([key, value]) => ({
-      key,
-      label: cardFieldLabel(key),
-      value: maskSensitive && SENSITIVE_KEY_RE.test(key) ? MASKED_VALUE : argValueText(key, value)
-    }))
+    return Object.entries(parsed)
+        .filter(([key]) => canShowCardField(key))
+        .map(([key, value]) => ({
+            key,
+            label: cardFieldLabel(key),
+            value: maskSensitive && SENSITIVE_KEY_RE.test(key) ? MASKED_VALUE : argValueText(key, value)
+        }))
 }
 
 /** 参数值可读化：条件走结构化摘要，已知枚举按字段语义本地化，其余走通用安全规则。 */
 function argValueText(key: string, value: unknown): string {
-  if (key === 'conditions') {
-    const conditionText = conditionArgText(value)
-    if (conditionText !== null) {
-      return conditionText
+    if (key === 'conditions') {
+        const conditionText = conditionArgText(value)
+        if (conditionText !== null) {
+            return conditionText
+        }
+        if (isConditionShape(value) && isConditionEmpty(value as FieldQueryCondition)) {
+            return translate('conditions.none')
+        }
+        if (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) {
+            return translate('conditions.none')
+        }
     }
-    if (isConditionShape(value) && isConditionEmpty(value as FieldQueryCondition)) {
-      return translate('conditions.none')
-    }
-    if (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) {
-      return translate('conditions.none')
-    }
-  }
-  return localizedCardFieldValue(key, value) ?? readableValue(value)
+    return localizedCardFieldValue(key, value) ?? readableValue(value)
 }
 
 /**
@@ -371,42 +398,42 @@ function argValueText(key: string, value: unknown): string {
  * 批次7B：接受 `ToolPart`（推荐，走 WeakMap 缓存）或原来的 args 原串（兼容旧调用面）。
  */
 export function argRows(source: ToolPart | string | null | undefined, maskSensitive = false): FieldRow[] {
-  if (!isToolPart(source)) {
-    const parsed = parsedArgsOf(source)
-    return parsed === null ? [] : buildArgRows(parsed, maskSensitive)
-  }
-  const raw = source.args
-  const cached = argRowsCache.get(source)
-  if (cached !== undefined && cached.raw === raw) {
-    if (!maskSensitive) {
-      return cached.plain
+    if (!isToolPart(source)) {
+        const parsed = parsedArgsOf(source)
+        return parsed === null ? [] : buildArgRows(parsed, maskSensitive)
     }
-    cached.masked ??= buildArgRows(toolArgsOf(source) ?? {}, true)
-    return cached.masked
-  }
-  const parsed = toolArgsOf(source)
-  const plain = parsed === null ? [] : buildArgRows(parsed, false)
-  const entry: ArgRowsEntry = {
-    raw,
-    plain,
-    masked: maskSensitive ? (parsed === null ? [] : buildArgRows(parsed, true)) : null
-  }
-  argRowsCache.set(source, entry)
-  return maskSensitive ? (entry.masked as FieldRow[]) : plain
+    const raw = source.args
+    const cached = argRowsCache.get(source)
+    if (cached !== undefined && cached.raw === raw) {
+        if (!maskSensitive) {
+            return cached.plain
+        }
+        cached.masked ??= buildArgRows(toolArgsOf(source) ?? {}, true)
+        return cached.masked
+    }
+    const parsed = toolArgsOf(source)
+    const plain = parsed === null ? [] : buildArgRows(parsed, false)
+    const entry: ArgRowsEntry = {
+        raw,
+        plain,
+        masked: maskSensitive ? (parsed === null ? [] : buildArgRows(parsed, true)) : null
+    }
+    argRowsCache.set(source, entry)
+    return maskSensitive ? (entry.masked as FieldRow[]) : plain
 }
 
 /** GF 表单字段（宽松提取：只认 key / label 两个非空字符串 + options 的中文标签）。 */
 export interface FormFieldLite {
-  key: string
-  label: string
-  type?: string
-  format?: string
-  options?: Array<{ value: string; label?: string }>
+    key: string
+    label: string
+    type?: string
+    format?: string
+    options?: Array<{ value: string; label?: string }>
 }
 
 interface FormFieldsEntry {
-  raw: string | null | undefined
-  value: FormFieldLite[]
+    raw: string | null | undefined
+    value: FormFieldLite[]
 }
 
 const formFieldsCache = new WeakMap<ToolPart, FormFieldsEntry>()
@@ -419,108 +446,108 @@ const formFieldsCache = new WeakMap<ToolPart, FormFieldsEntry>()
  * 批次7B：接受 `ToolPart`（推荐）或 args 原串；按段缓存，同一帧不重复解析。
  */
 export function formFieldsOf(source: ToolPart | string | null | undefined): FormFieldLite[] {
-  if (!isToolPart(source)) {
-    const parsed = parsedArgsOf(source)
-    return parsed === null ? [] : buildFormFields(parsed)
-  }
-  const raw = source.args
-  const cached = formFieldsCache.get(source)
-  if (cached !== undefined && cached.raw === raw) {
-    return cached.value
-  }
-  const parsed = toolArgsOf(source)
-  const value = parsed === null ? [] : buildFormFields(parsed)
-  formFieldsCache.set(source, { raw, value })
-  return value
+    if (!isToolPart(source)) {
+        const parsed = parsedArgsOf(source)
+        return parsed === null ? [] : buildFormFields(parsed)
+    }
+    const raw = source.args
+    const cached = formFieldsCache.get(source)
+    if (cached !== undefined && cached.raw === raw) {
+        return cached.value
+    }
+    const parsed = toolArgsOf(source)
+    const value = parsed === null ? [] : buildFormFields(parsed)
+    formFieldsCache.set(source, {raw, value})
+    return value
 }
 
 function buildFormFields(parsed: Record<string, unknown>): FormFieldLite[] {
-  const raw = (parsed as { form?: { fields?: unknown } }).form?.fields
-  if (!Array.isArray(raw)) {
-    return []
-  }
-  const fields: FormFieldLite[] = []
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') {
-      continue
+    const raw = (parsed as { form?: { fields?: unknown } }).form?.fields
+    if (!Array.isArray(raw)) {
+        return []
     }
-    const key = (item as { key?: unknown }).key
-    const label = (item as { label?: unknown }).label
-    if (typeof key !== 'string' || key === '' || typeof label !== 'string' || label === '') {
-      continue
-    }
-    const field: FormFieldLite = { key, label }
-    const type = (item as { type?: unknown }).type
-    if (typeof type === 'string') {
-      field.type = type
-    }
-    const format = (item as { format?: unknown }).format
-    if (typeof format === 'string') {
-      field.format = format
-    }
-    const options = (item as { options?: unknown }).options
-    if (Array.isArray(options)) {
-      const parsedOptions: Array<{ value: string; label?: string }> = []
-      for (const option of options) {
-        if (option && typeof option === 'object' && typeof (option as { value?: unknown }).value === 'string') {
-          const value = (option as { value: string }).value
-          const optionLabel = (option as { label?: unknown }).label
-          parsedOptions.push(typeof optionLabel === 'string' ? { value, label: optionLabel } : { value })
+    const fields: FormFieldLite[] = []
+    for (const item of raw) {
+        if (!item || typeof item !== 'object') {
+            continue
         }
-      }
-      field.options = parsedOptions
+        const key = (item as { key?: unknown }).key
+        const label = (item as { label?: unknown }).label
+        if (typeof key !== 'string' || key === '' || typeof label !== 'string' || label === '') {
+            continue
+        }
+        const field: FormFieldLite = {key, label}
+        const type = (item as { type?: unknown }).type
+        if (typeof type === 'string') {
+            field.type = type
+        }
+        const format = (item as { format?: unknown }).format
+        if (typeof format === 'string') {
+            field.format = format
+        }
+        const options = (item as { options?: unknown }).options
+        if (Array.isArray(options)) {
+            const parsedOptions: Array<{ value: string; label?: string }> = []
+            for (const option of options) {
+                if (option && typeof option === 'object' && typeof (option as { value?: unknown }).value === 'string') {
+                    const value = (option as { value: string }).value
+                    const optionLabel = (option as { label?: unknown }).label
+                    parsedOptions.push(typeof optionLabel === 'string' ? {value, label: optionLabel} : {value})
+                }
+            }
+            field.options = parsedOptions
+        }
+        fields.push(field)
     }
-    fields.push(field)
-  }
-  return fields
+    return fields
 }
 
 interface SubmitRowsEntry {
-  raw: string | null | undefined
-  values: Record<string, unknown>
-  rows: FieldRow[]
+    raw: string | null | undefined
+    values: Record<string, unknown>
+    rows: FieldRow[]
 }
 
 /** 段 → 提交摘要（guard = args 原串 + submittedValues 对象身份；值对象由写点整体替换）。 */
 const submitRowsCache = new WeakMap<ToolPart, SubmitRowsEntry>()
 
 function submitValueText(field: FormFieldLite, value: unknown): string {
-  return SENSITIVE_KEY_RE.test(field.key) || field.format === 'idcard'
-    ? MASKED_VALUE
-    : optionLabel(field, value)
+    return SENSITIVE_KEY_RE.test(field.key) || field.format === 'idcard'
+        ? MASKED_VALUE
+        : optionLabel(field, value)
 }
 
 /** GF 摘要的唯一人读值出口；敏感键与 idcard 格式在卡头、title 和卡体前统一掩码。 */
 export function submitRows(part: ToolPart): FieldRow[] {
-  const values = part.submittedValues
-  if (!values || Object.keys(values).length === 0) {
-    return []
-  }
-  const cached = submitRowsCache.get(part)
-  if (cached !== undefined && cached.raw === part.args && cached.values === values) {
-    return cached.rows
-  }
-  const fields = formFieldsOf(part)
-  const byKey = new Map(fields.map((field) => [field.key, field]))
-  const rows: FieldRow[] = []
-  const seen = new Set<string>()
-  for (const field of fields) {
-    if (Object.prototype.hasOwnProperty.call(values, field.key)) {
-      rows.push({ key: field.label, value: submitValueText(field, values[field.key]) })
-      seen.add(field.key)
+    const values = part.submittedValues
+    if (!values || Object.keys(values).length === 0) {
+        return []
     }
-  }
-  for (const [key, value] of Object.entries(values)) {
-    if (!seen.has(key)) {
-      const field = byKey.get(key)
-      rows.push({
-        key: field?.label ?? key,
-        value: SENSITIVE_KEY_RE.test(key) || field?.format === 'idcard' ? MASKED_VALUE : readableValue(value)
-      })
+    const cached = submitRowsCache.get(part)
+    if (cached !== undefined && cached.raw === part.args && cached.values === values) {
+        return cached.rows
     }
-  }
-  submitRowsCache.set(part, { raw: part.args, values, rows })
-  return rows
+    const fields = formFieldsOf(part)
+    const byKey = new Map(fields.map((field) => [field.key, field]))
+    const rows: FieldRow[] = []
+    const seen = new Set<string>()
+    for (const field of fields) {
+        if (Object.prototype.hasOwnProperty.call(values, field.key)) {
+            rows.push({key: field.label, value: submitValueText(field, values[field.key])})
+            seen.add(field.key)
+        }
+    }
+    for (const [key, value] of Object.entries(values)) {
+        if (!seen.has(key)) {
+            const field = byKey.get(key)
+            rows.push({
+                key: field?.label ?? key,
+                value: SENSITIVE_KEY_RE.test(key) || field?.format === 'idcard' ? MASKED_VALUE : readableValue(value)
+            })
+        }
+    }
+    submitRowsCache.set(part, {raw: part.args, values, rows})
+    return rows
 }
 
 /**
@@ -528,39 +555,39 @@ export function submitRows(part: ToolPart): FieldRow[] {
  * 无匹配 label（值不在选项内 / 非枚举字段 / 缺 type）回落通用可读化。
  */
 function optionLabel(field: FormFieldLite, value: unknown): string {
-  if (field.type !== 'enum' && field.type !== 'multi_select') {
-    return readableValue(value)
-  }
-  const labels = new Map((field.options ?? []).map((option) => [option.value, option.label ?? option.value]))
-  const pick = (item: unknown): string =>
-    typeof item === 'string' && labels.has(item) ? (labels.get(item) as string) : readableValue(item)
-  if (Array.isArray(value)) {
-    const separator = translate('ai.value.listSeparator')
-    return value.length > 0 ? value.map(pick).join(separator) : translate('ai.value.empty')
-  }
-  return pick(value)
+    if (field.type !== 'enum' && field.type !== 'multi_select') {
+        return readableValue(value)
+    }
+    const labels = new Map((field.options ?? []).map((option) => [option.value, option.label ?? option.value]))
+    const pick = (item: unknown): string =>
+        typeof item === 'string' && labels.has(item) ? (labels.get(item) as string) : readableValue(item)
+    if (Array.isArray(value)) {
+        const separator = translate('ai.value.listSeparator')
+        return value.length > 0 ? value.map(pick).join(separator) : translate('ai.value.empty')
+    }
+    return pick(value)
 }
 
 /** 无决定、无提交值时，这些状态仍属于执行侧，不得冒充交互终态。 */
 const NON_DECISION_STATUSES: ReadonlySet<ToolRunStatus> = new Set(['pending', 'blocked', 'unknown', 'skipped'])
 
 export function isReadOnlyCard(part: ToolPart): boolean {
-  if (part.requiresAction) {
-    return false
-  }
-  if (part.kind2 === 'CONFIRM' && part.decision !== undefined) {
-    return true
-  }
-  if (part.name === GENERATIVE_FORM_TOOL) {
-    if (part.submittedValues !== undefined && part.submittedValues !== null) {
-      return true
+    if (part.requiresAction) {
+        return false
     }
-    if (part.status === 'running') {
-      return false
+    if (part.kind2 === 'CONFIRM' && part.decision !== undefined) {
+        return true
     }
-  }
-  return (part.kind2 === 'CONFIRM' || part.name === GENERATIVE_FORM_TOOL)
-    && !NON_DECISION_STATUSES.has(part.status)
+    if (part.name === GENERATIVE_FORM_TOOL) {
+        if (part.submittedValues !== undefined && part.submittedValues !== null) {
+            return true
+        }
+        if (part.status === 'running') {
+            return false
+        }
+    }
+    return (part.kind2 === 'CONFIRM' || part.name === GENERATIVE_FORM_TOOL)
+        && !NON_DECISION_STATUSES.has(part.status)
 }
 
 /**
@@ -576,69 +603,101 @@ export function isReadOnlyCard(part: ToolPart): boolean {
  * 没有本地提交值（他端提交 / 409 幂等）时无从回填，仍走原路径 —— 不伪造"同值"。
  */
 export function isFormAwaitingOutcome(part: ToolPart): boolean {
-  if (part.name !== GENERATIVE_FORM_TOOL || part.kind2 !== 'FRONTEND') {
-    return false
-  }
-  if (part.status !== 'pending' && part.status !== 'running') {
-    return false
-  }
-  return part.submittedValues !== undefined && part.submittedValues !== null
+    if (part.name !== GENERATIVE_FORM_TOOL || part.kind2 !== 'FRONTEND') {
+        return false
+    }
+    if (part.status !== 'pending' && part.status !== 'running') {
+        return false
+    }
+    return part.submittedValues !== undefined && part.submittedValues !== null
 }
 
 /**
  * 只读卡呈现用户决定：HITL 的 decision 与 GF 的提交值优先，后续执行 status 不改写它们。
  * 无这些证据的旧数据才按 status 回退；真实失败、拒绝、取消和失效仍分别保留。
  */
-export type ReadOnlyState = 'approved' | 'rejected' | 'expired' | 'failed' | 'submitted' | 'cancelled' | 'notApproved' | 'notExecuted'
+export type ReadOnlyState =
+    'approved'
+    | 'rejected'
+    | 'expired'
+    | 'failed'
+    | 'submitted'
+    | 'cancelled'
+    | 'notApproved'
+    | 'notExecuted'
 
 function formReadOnlyState(part: ToolPart): ReadOnlyState {
-  if (part.submittedValues !== undefined && part.submittedValues !== null) {
-    return 'submitted'
-  }
-  if (part.status === 'cancelled') {
-    return 'cancelled'
-  }
-  switch (part.status) {
-    case 'succeeded': return 'submitted'
-    case 'rejected': return 'rejected'
-    case 'expired': return 'expired'
-    case 'failed': return 'failed'
-    case 'blocked':
-    case 'skipped': return 'notExecuted'
-    default: return 'expired'
-  }
+    if (part.submittedValues !== undefined && part.submittedValues !== null) {
+        return 'submitted'
+    }
+    if (part.status === 'cancelled') {
+        return 'cancelled'
+    }
+    switch (part.status) {
+        case 'succeeded':
+            return 'submitted'
+        case 'rejected':
+            return 'rejected'
+        case 'expired':
+            return 'expired'
+        case 'failed':
+            return 'failed'
+        case 'blocked':
+        case 'skipped':
+            return 'notExecuted'
+        default:
+            return 'expired'
+    }
 }
 
 function decisionReadOnlyState(part: ToolPart): ReadOnlyState | null {
-  if (part.decision === 'approved') return 'approved'
-  if (part.decision === 'rejected') return 'rejected'
-  if (part.decision === 'cancel') return 'cancelled'
-  return null
+    if (part.decision === 'approved') return 'approved'
+    if (part.decision === 'rejected') return 'rejected'
+    if (part.decision === 'cancel') return 'cancelled'
+    return null
 }
 
 function statusReadOnlyState(part: ToolPart): ReadOnlyState {
-  switch (part.status) {
-    case 'succeeded':
-    case 'running': return 'approved'
-    case 'failed': return 'failed'
-    case 'blocked':
-    case 'skipped': return 'notApproved'
-    case 'rejected': return 'rejected'
-    case 'cancelled': return 'cancelled'
-    default: return 'expired'
-  }
+    switch (part.status) {
+        case 'succeeded':
+        case 'running':
+            return 'approved'
+        case 'failed':
+            return 'failed'
+        case 'blocked':
+        case 'skipped':
+            return 'notApproved'
+        case 'rejected':
+            return 'rejected'
+        case 'cancelled':
+            return 'cancelled'
+        default:
+            return 'expired'
+    }
 }
 
 export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
-  if (part.name === GENERATIVE_FORM_TOOL) {
-    return formReadOnlyState(part)
-  }
-  return decisionReadOnlyState(part) ?? statusReadOnlyState(part)
+    if (part.name === GENERATIVE_FORM_TOOL) {
+        return formReadOnlyState(part)
+    }
+    if (exportFilterPendingOf(part) !== null) {
+        if (part.status === 'pending' || part.status === 'running') {
+            const decision = decisionReadOnlyState(part)
+            if (decision === 'approved') {
+                return 'submitted'
+            }
+            if (decision !== null) {
+                return decision
+            }
+        }
+        return formReadOnlyState(part)
+    }
+    return decisionReadOnlyState(part) ?? statusReadOnlyState(part)
 }
 
 /** 历史已决卡默认折叠；当前轮操作由 AiPanel 记录显式展开。 */
 export function readOnlyDefaultExpanded(_part: ToolPart): boolean {
-  return false
+    return false
 }
 
 /* 卡片类型与状态的单一来源：交互决定走只读判据，普通工具直接走段状态。 */
@@ -648,32 +707,32 @@ export type CardType = 'tool' | 'hitl' | 'form'
 export type CardTone = 'primary' | 'success' | 'danger' | 'warning' | 'neutral'
 
 export interface CardStatusOptions {
-  submitting?: boolean
-  queued?: boolean
-  syncing?: boolean
+    submitting?: boolean
+    queued?: boolean
+    syncing?: boolean
 }
 
 export interface CardStatus {
-  /** 段状态 key，或已决只读态 key（approved / rejected / expired / failed / submitted / cancelled） */
-  key: ToolRunStatus | ReadOnlyState | 'submitting' | 'queued' | 'syncing'
-  /** 右标签文案（已决 HITL / GF 带既有 ✓ / ✗ / ! 字形前缀） */
-  label: string
-  /** 状态色族；只作用于右标签 */
-  tone: CardTone
+    /** 段状态 key，或已决只读态 key（approved / rejected / expired / failed / submitted / cancelled） */
+    key: ToolRunStatus | ReadOnlyState | 'submitting' | 'queued' | 'syncing'
+    /** 右标签文案（已决 HITL / GF 带既有 ✓ / ✗ / ! 字形前缀） */
+    label: string
+    /** 状态色族；只作用于右标签 */
+    tone: CardTone
 }
 
 /** 普通工具状态色族；交互卡的用户决定使用下方独立色族。 */
 const TOOL_STATUS_TONE: Record<ToolRunStatus, CardTone> = {
-  pending: 'primary',
-  running: 'primary',
-  succeeded: 'success',
-  failed: 'danger',
-  rejected: 'neutral',
-  blocked: 'neutral',
-  expired: 'neutral',
-  cancelled: 'neutral',
-  unknown: 'neutral',
-  skipped: 'neutral'
+    pending: 'primary',
+    running: 'primary',
+    succeeded: 'success',
+    failed: 'danger',
+    rejected: 'neutral',
+    blocked: 'neutral',
+    expired: 'neutral',
+    cancelled: 'neutral',
+    unknown: 'neutral',
+    skipped: 'neutral'
 }
 
 /**
@@ -683,22 +742,22 @@ const TOOL_STATUS_TONE: Record<ToolRunStatus, CardTone> = {
  * i18n L-69：这里存 **locale key**，取文案经 {@link translate}（调用点在渲染/computed 内 ⇒ 切语言即重算）。
  */
 const READ_ONLY_LABEL_KEY: Record<ReadOnlyState, string> = {
-  approved: 'ai.card.readonly.approved',
-  rejected: 'ai.card.readonly.rejected',
-  expired: 'ai.card.status.expired',
-  failed: 'ai.card.readonly.failed',
-  submitted: 'ai.card.readonly.submitted',
-  cancelled: 'ai.card.status.cancelled',
-  notApproved: 'ai.card.readonly.notApproved',
-  notExecuted: 'ai.card.readonly.notExecuted'
+    approved: 'ai.card.readonly.approved',
+    rejected: 'ai.card.readonly.rejected',
+    expired: 'ai.card.status.expired',
+    failed: 'ai.card.readonly.failed',
+    submitted: 'ai.card.readonly.submitted',
+    cancelled: 'ai.card.status.cancelled',
+    notApproved: 'ai.card.readonly.notApproved',
+    notExecuted: 'ai.card.readonly.notExecuted'
 }
 
 function readOnlyLabelKeyOf(part: ToolPart, state: ReadOnlyState): string {
-  if (cardTypeOf(part) === 'form') {
-    if (state === 'failed') return 'ai.card.readonly.formFailed'
-    if (state === 'rejected') return 'ai.card.status.submissionRejected'
-  }
-  return READ_ONLY_LABEL_KEY[state]
+    if (cardTypeOf(part) === 'form') {
+        if (state === 'failed') return 'ai.card.readonly.formFailed'
+        if (state === 'rejected') return 'ai.card.status.submissionRejected'
+    }
+    return READ_ONLY_LABEL_KEY[state]
 }
 
 /**
@@ -706,28 +765,29 @@ function readOnlyLabelKeyOf(part: ToolPart, state: ReadOnlyState): string {
  * 批4：未批准/已批准未执行都用中性色 —— 它们不是执行失败（不得染红），也不是成功（不得染绿）。
  */
 const READ_ONLY_TONE: Record<ReadOnlyState, CardTone> = {
-  approved: 'success',
-  rejected: 'danger',
-  expired: 'warning',
-  failed: 'danger',
-  submitted: 'success',
-  cancelled: 'danger',
-  notApproved: 'neutral',
-  notExecuted: 'warning'
+    approved: 'success',
+    rejected: 'danger',
+    expired: 'warning',
+    failed: 'danger',
+    submitted: 'success',
+    cancelled: 'danger',
+    notApproved: 'neutral',
+    notExecuted: 'warning'
 }
 
 /**
- * 卡片类型（唯一来源）：generative_form 按名优先 ⇒ form；kind2=CONFIRM ⇒ hitl；其余 ⇒ tool。
+ * 卡片类型（唯一来源）：generative_form 与带固定筛选 schema 的 start_export ⇒ form；
+ * 其他 kind2=CONFIRM ⇒ hitl；其余 ⇒ tool。
  * 已决 / 待决不改变类型（不存在「decided」第四类型），左图标因此整生命周期不变。
  */
 export function cardTypeOf(part: ToolPart): CardType {
-  if (part.name === GENERATIVE_FORM_TOOL) {
-    return 'form'
-  }
-  if (part.kind2 === 'CONFIRM') {
-    return 'hitl'
-  }
-  return 'tool'
+    if (part.name === GENERATIVE_FORM_TOOL || exportFilterPendingOf(part) !== null) {
+        return 'form'
+    }
+    if (part.kind2 === 'CONFIRM') {
+        return 'hitl'
+    }
+    return 'tool'
 }
 
 /**
@@ -738,7 +798,7 @@ export function cardTypeOf(part: ToolPart): CardType {
  * 「超出可展示范围」（zh「超出当前范围」= 工具/结果越出本轮可展示面，不是"不归本功能管"）。
  */
 function toolStatusLabelOf(status: Exclude<ToolRunStatus, 'pending'>): string {
-  return translate(`ai.card.status.${status}`)
+    return translate(`ai.card.status.${status}`)
 }
 
 /**
@@ -752,38 +812,38 @@ function toolStatusLabelOf(status: Exclude<ToolRunStatus, 'pending'>): string {
  *   ⇒ 既有九态文案 + 色族（blocked / unknown / skipped 无批准决策时不落只读状态机；pending 已在前一分支处理）。
  */
 export function cardStatusOf(part: ToolPart, options: CardStatusOptions = {}): CardStatus {
-  if (isReadOnlyCard(part)) {
-    const state = readOnlyStateOf(part)
-    return { key: state, label: translate(readOnlyLabelKeyOf(part, state)), tone: READ_ONLY_TONE[state] }
-  }
-  if (isFormAwaitingOutcome(part)) {
-    return { key: 'submitted', label: translate(READ_ONLY_LABEL_KEY.submitted), tone: READ_ONLY_TONE.submitted }
-  }
-  const type = cardTypeOf(part)
-  if (type !== 'tool' && (part.requiresAction || options.syncing || options.submitting || options.queued)) {
-    return { key: 'pending', label: translate('ai.card.status.actionRequired'), tone: 'warning' }
-  }
-  if (options.syncing) {
-    return { key: 'syncing', label: translate('ai.panel.submitting'), tone: 'primary' }
-  }
-  if (options.submitting) {
-    return { key: 'submitting', label: translate('ai.card.status.submitting'), tone: 'primary' }
-  }
-  if (options.queued) {
-    return { key: 'queued', label: translate('ai.card.status.queued'), tone: 'primary' }
-  }
-  if (part.status === 'pending') {
-    return {
-      key: 'pending',
-      label: type === 'tool' ? translate('ai.card.status.pending.tool') : translate('ai.card.status.actionRequired'),
-      tone: type === 'tool' ? 'primary' : 'warning'
+    if (isReadOnlyCard(part)) {
+        const state = readOnlyStateOf(part)
+        return {key: state, label: translate(readOnlyLabelKeyOf(part, state)), tone: READ_ONLY_TONE[state]}
     }
-  }
-  return {
-    key: part.status,
-    label: toolStatusLabelOf(part.status),
-    tone: TOOL_STATUS_TONE[part.status]
-  }
+    if (isFormAwaitingOutcome(part)) {
+        return {key: 'submitted', label: translate(READ_ONLY_LABEL_KEY.submitted), tone: READ_ONLY_TONE.submitted}
+    }
+    const type = cardTypeOf(part)
+    if (type !== 'tool' && (part.requiresAction || options.syncing || options.submitting || options.queued)) {
+        return {key: 'pending', label: translate('ai.card.status.actionRequired'), tone: 'warning'}
+    }
+    if (options.syncing) {
+        return {key: 'syncing', label: translate('ai.panel.submitting'), tone: 'primary'}
+    }
+    if (options.submitting) {
+        return {key: 'submitting', label: translate('ai.card.status.submitting'), tone: 'primary'}
+    }
+    if (options.queued) {
+        return {key: 'queued', label: translate('ai.card.status.queued'), tone: 'primary'}
+    }
+    if (part.status === 'pending') {
+        return {
+            key: 'pending',
+            label: type === 'tool' ? translate('ai.card.status.pending.tool') : translate('ai.card.status.actionRequired'),
+            tone: type === 'tool' ? 'primary' : 'warning'
+        }
+    }
+    return {
+        key: part.status,
+        label: toolStatusLabelOf(part.status),
+        tone: TOOL_STATUS_TONE[part.status]
+    }
 }
 
 /**
@@ -792,22 +852,22 @@ export function cardStatusOf(part: ToolPart, options: CardStatusOptions = {}): C
  * （卡面只留兜底文案，不臆造控件）。批次7B：按段缓存（guard = args 原串）。
  */
 interface FormSpecEntry {
-  raw: string | null | undefined
-  value: FormSpec | null
+    raw: string | null | undefined
+    value: FormSpec | null
 }
 
 const formSpecCache = new WeakMap<ToolPart, FormSpecEntry>()
 
 export function formSpecOf(part: ToolPart): FormSpec | null {
-  const raw = part.args
-  const cached = formSpecCache.get(part)
-  if (cached !== undefined && cached.raw === raw) {
-    return cached.value
-  }
-  const parsed = toolArgsOf(part)
-  const value = parsed === null ? null : parseFormSchema((parsed as { form?: unknown }).form)
-  formSpecCache.set(part, { raw, value })
-  return value
+    const raw = part.args
+    const cached = formSpecCache.get(part)
+    if (cached !== undefined && cached.raw === raw) {
+        return cached.value
+    }
+    const parsed = toolArgsOf(part)
+    const value = parsed === null ? null : parseFormSchema((parsed as { form?: unknown }).form)
+    formSpecCache.set(part, {raw, value})
+    return value
 }
 
 /**
@@ -819,19 +879,19 @@ export function formSpecOf(part: ToolPart): FormSpec | null {
  * 连带丢掉展开入口，视图就永远进不去（静默丢失比降级更糟；降级至少有 fallback 文案）。
  */
 export function hasToolBody(part: ToolPart): boolean {
-  if (part.requiresAction) {
-    return true
-  }
-  if (argRows(part).length > 0) {
-    return true
-  }
-  if (!isBlankText(part.result)) {
-    return true
-  }
-  if (part.resultView != null) {
-    return true
-  }
-  return !isBlankText(part.reason)
+    if (part.requiresAction) {
+        return true
+    }
+    if (argRows(part).length > 0) {
+        return true
+    }
+    if (!isBlankText(part.result)) {
+        return true
+    }
+    if (part.resultView != null) {
+        return true
+    }
+    return !isBlankText(part.reason)
 }
 
 /**
@@ -839,7 +899,7 @@ export function hasToolBody(part: ToolPart): boolean {
  * 已决 HITL 卡不走本判据 —— 只读态卡体**恒在**（门卡字段表 / GF 同一张表单），卡头恒可折叠。
  */
 export function hasBodyRows(part: ToolPart): boolean {
-  return hasToolBody(part)
+    return hasToolBody(part)
 }
 
 /**
@@ -853,24 +913,24 @@ export function hasBodyRows(part: ToolPart): boolean {
  * 告警计数为 0）」两条同时成立时才删；旧镜像 / 旧归档里的段永远没有视图，所以这一支是**兜底**而非死码。
  */
 export function parsePublishConflicts(reason: string | null | undefined): ConflictRow[] {
-  if (isBlankText(reason)) {
-    return []
-  }
-  const rows: ConflictRow[] = []
-  for (const line of (reason as string).split('\n')) {
-    const match = /^\s*\d+\.\s*(.+?)#(.+?)[：:](.+)$/.exec(line)
-    if (match) {
-      rows.push({ defCode: match[1].trim(), rowKey: match[2].trim(), message: match[3].trim() })
+    if (isBlankText(reason)) {
+        return []
     }
-  }
-  return rows
+    const rows: ConflictRow[] = []
+    for (const line of (reason as string).split('\n')) {
+        const match = /^\s*\d+\.\s*(.+?)#(.+?)[：:](.+)$/.exec(line)
+        if (match) {
+            rows.push({defCode: match[1].trim(), rowKey: match[2].trim(), message: match[3].trim()})
+        }
+    }
+    return rows
 }
 
 /** reason 首行（人话摘要）：明细回落表格后，卡面红底行只留这一句。 */
 export function reasonHeadline(reason: string | null | undefined): string {
-  if (isBlankText(reason)) {
-    return ''
-  }
-  const [head] = (reason as string).split('\n')
-  return (head ?? '').trim()
+    if (isBlankText(reason)) {
+        return ''
+    }
+    const [head] = (reason as string).split('\n')
+    return (head ?? '').trim()
 }

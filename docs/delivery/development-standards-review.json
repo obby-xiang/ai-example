@@ -11257,6 +11257,71 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "reasoning 512仅为冲刷阈值，超限仍由FrameSizeLimiter按完整字素分帧；原文、顺序、chars和transcript保持，未切代理对/组合字符或放宽6000窗口完整性。"},
         "verification-review": {"status": "checked", "reason": "各批独立review/re-review均APPROVED；最终cached与staged.diff、cached -w与staged-semantic.diff哈希一致，70/50划分和指定指纹吻合。最新后端compile与前端build成功、cached diff check通过；施工部分整类执行不冒充单点流程合规，两项既有export draft红测独立留债，真实DeepSeek/Redis/多实例仍可能后续发现问题，未宣称在线全PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:8b11dbfb5b00302388c5a1c33e6cd859908a692990c928c7e7f27de2802b0c44",
+      "status": "reviewed",
+      "reason": "HTAX后续元数据、READ/LENGTH安全恢复与UI收敛共10个纳管生产文件，16个测试文件按规范排除。独立复审逐项关闭READ双向唯一对账、浮层裁剪和真实终态优先级三个Important，final-review结论APPROVED；IDEA Reformat后的当前实现保持该结论。本记录只固化真实审查与现有验证边界，不把聚焦单点、编译或构建扩大为全场景通过。",
+      "reviewedAt": "2026-12-02T18:40:26+08:00",
+      "reviewer": "Kimi Code独立复审代理（final-review APPROVED）",
+      "specChanges": [
+        {
+          "change": "get_config_def向模型披露声明式ENUM value/label，带选项STRING标明开放建议而非闭集。",
+          "reason": "模型需要知道有效枚举标签，同时不能把开放文本建议误当成可枚举集合。",
+          "impact": "复用同一optionsJson解析器输出紧凑value(label)，REFERENCE不展开500条计税单元，普通无选项字段格式不变。"
+        },
+        {
+          "change": "已结算READ可与未决create进入一次correction，但pending与OK ledger必须双向唯一对账；非空LENGTH仅在完整安全READ历史等条件下恢复一次。",
+          "reason": "已完成只读证据不应抑制必要澄清，缺账、危险副作用或不完整截断也不能被恢复成成功。",
+          "impact": "缺、重、孤儿或不匹配证据及WRITE/未知风险继续阻断；第二LENGTH和无完整历史真实FAILED/truncated，前导正文、reasoning和工具历史不重复执行。"
+        },
+        {
+          "change": "list_config_defs每行只保留编码、名称、层级和完整说明。",
+          "reason": "字段数不是所需元数据，截断说明会丢失模型选择配置所需信息。",
+          "impact": "仍最多返回50个定义，不读取或展开计税单元目录，annotation与YAML工具描述同步。"
+        },
+        {
+          "change": "启动导出卡复用现有FormRenderer展示体系，提交在途显示已提交，真实终态优先于approved。",
+          "reason": "同一筛选表单不应出现另一套确认卡外观，批准前置事实也不能覆盖后续执行失败或取消。",
+          "impact": "标题、图标、字段和只读表单统一，仍走原decide/ConfirmGate；failed、cancelled、rejected等显示真实结果，不恢复已批准/已拒绝旧标签。"
+        },
+        {
+          "change": "计税单元多选固定32px单行，collapse-tags显示首chip与+N，+N tooltip独立teleport。",
+          "reason": "选择数量不能撑高表单，同时非teleport浮层不能被固定高度容器裁剪。",
+          "impact": "主dropdown保持teleported=false且根容器不裁剪，wrapper/selection维持单行；+N浮层脱离selection裁剪，本地过滤、去重和目录前后保值不变。"
+        },
+        {
+          "change": "仅导出筛选关闭高级折叠分组，所有支持字段直接展示。",
+          "reason": "导出筛选字段需要一次可见，其他生成式表单仍有长尾高级字段折叠需求。",
+          "impact": "advancedCollapsible默认true，ExportFilterForm唯一显式false，不影响其他FormRenderer消费者。"
+        },
+        {
+          "change": "AI定义选择未指定selectedCodes时默认全选完整目录，明确指定时仅默认指定编码。",
+          "reason": "未指定应表达完整已验证目录，指定选择则必须保留调用方范围。",
+          "impact": "options始终为完整目录，字段仍为required multi_select且可编辑；手工导出默认服务未改。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "未指定选择时defaultValue取完整已验证目录，指定时仅取目标；options、required和multi_select契约保持，手工默认服务未改。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "READ correction执行双侧数量及逐元素唯一对账；LENGTH保留合法一次恢复和真实截断失败，WRITE、未知风险与不完整历史不放行。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java", "status": "checked", "reason": "仅将既有optionsJson解析器公开供工具结果复用，空值、非法JSON和选项解析行为不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "list输出四项完整元数据，get_config_def复用声明选项并区分闭集与开放建议；无500条目录展开。"},
+        {"path": "backend/src/main/resources/ai/tools.yaml", "status": "checked", "reason": "工具版本2026-12-02.5与annotation同步枚举labels、开放建议和list完整说明，不增加模型或供应商特例。"},
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "启动导出复用同一内联筛选表单及原decide提交/取消链，未绕过确认、冻结输入或草案身份。"},
+        {"path": "frontend/src/components/AiPanel/FormRenderer.vue", "status": "checked", "reason": "新增可选advancedCollapsible且默认true，仅允许调用方关闭高级折叠，原通用表单能力保持。"},
+        {"path": "frontend/src/components/export/ExportFilterForm.vue", "status": "checked", "reason": "导出筛选唯一显式关闭高级折叠，其余schema、值、revision/fingerprint及提交适配不变。"},
+        {"path": "frontend/src/components/export/TaxUnitMultiSelect.vue", "status": "checked", "reason": "根容器不裁剪主dropdown，wrapper/selection固定单行；+N tooltip独立teleport避免selection裁剪，值逻辑未改。"},
+        {"path": "frontend/src/utils/blocks.ts", "status": "checked", "reason": "统一导出pending结构化解析与表单卡类型；approved仅在途映射已提交，failed/cancelled/rejected等真实终态优先。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有DefinitionSlotCatalog、ToolRegistry、FormRenderer、ExportFilterLaunchDialog和Element Plus select/tooltip能力，无新增依赖或第二套解析、表单、浮层框架。"},
+        "java-api-style": {"status": "checked", "reason": "Java改动沿用现有集合与ObjectUtils/Objects，READ对账和LENGTH分支有界，触及方法规模与复杂度未见新越界，最终IDEA Reformat未引入新协议面。"},
+        "logging-exception-safety": {"status": "checked", "reason": "缺账、WRITE、未知风险、第二LENGTH及执行失败均保持真实失败，不吞异常、不伪造完成；前端终态不再被旧approved覆盖。"},
+        "toc-interaction": {"status": "checked", "reason": "导出标题、图标和表单统一，待操作/已提交/失败/取消文案反映真实状态；计税单元单行与可见浮层兼顾，导出字段直接可见且其他表单不受误伤。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "恢复仍受一次额度、取消、严格pending/beacon/ledger和最新tool历史约束；READ correction双向唯一对账，确认链不变，未新增AI会话数据库或Redis访问。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "LENGTH恢复保留前导正文、未持久化正文段和reasoning原文，不新增Unicode切片、SSE编码或帧格式变化，原有界分帧与transcript完整性规则不动。"},
+        "verification-review": {"status": "checked", "reason": "独立review/re-review/final-review逐项复核并最终APPROVED；测试债务19项聚焦单点、最新后端test-compile和前端build已有成功证据。动态全场景尚未最终通过，真实模型/Redis/多实例及浏览器浮层不外推为全PASS。"}
+      }
     }
   ]
 }

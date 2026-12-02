@@ -118,7 +118,15 @@ function field(wrapper: VueWrapper, key: string) {
   return wrapper.get(`[data-testid$="-${key}"]`)
 }
 
-function expectSameForm(wrapper: VueWrapper, readonly: boolean): void {
+function expectSameForm(wrapper: VueWrapper, readonly: boolean, statusLabel: string): void {
+  expect(wrapper.get('[data-testid="card-title-export-terminal"]').text()).toBe('筛选并启动导出')
+  expect(wrapper.get(`[data-testid="${readonly ? 'ro-badge' : 'card-status'}-export-terminal"]`).text()).toBe(statusLabel)
+  const cardText = wrapper.get('[data-testid="card-title-export-terminal"]').element.closest('article')?.textContent ?? ''
+  expect(cardText).not.toContain('待确认')
+  expect(cardText).not.toContain('已批准')
+  expect(cardText).not.toContain('已拒绝')
+  expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
   expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(1)
   expect(wrapper.find('[data-section-key="MERP_HTAX_SS_040"]').exists()).toBe(true)
   expect(wrapper.text()).toContain('税制配置')
@@ -145,29 +153,60 @@ describe('AI export filter terminal rendering', () => {
 
     wrapper.findComponent(TaxUnitMultiSelect).findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0002'])
     await field(wrapper, 'def0_taxRegimeCode').setValue('R2')
-    expectSameForm(wrapper, false)
+    expectSameForm(wrapper, false, '待操作')
 
     const part = store.messages[0]!.parts[0] as ToolPart
     part.exportFilterDraft = finalItems
     part.args = args(finalItems)
     part.requiresAction = false
+    part.decision = 'approved'
+    part.requiresAction = false
+    part.status = 'pending'
+    await wrapper.vm.$nextTick()
+    expectSameForm(wrapper, true, '已提交')
+
     part.status = 'succeeded'
     await wrapper.vm.$nextTick()
-    expectSameForm(wrapper, true)
+    expectSameForm(wrapper, true, '已提交')
 
-    part.status = 'rejected'
+    part.status = 'failed'
     await wrapper.vm.$nextTick()
-    expectSameForm(wrapper, true)
+    expectSameForm(wrapper, true, '执行失败')
 
     part.status = 'cancelled'
     await wrapper.vm.$nextTick()
-    expectSameForm(wrapper, true)
+    expectSameForm(wrapper, true, '已取消')
+
+    part.status = 'rejected'
+    await wrapper.vm.$nextTick()
+    expectSameForm(wrapper, true, '提交未通过')
+
+    part.status = 'succeeded'
+    await wrapper.vm.$nextTick()
+    expectSameForm(wrapper, true, '已提交')
+
+    part.status = 'rejected'
+    part.decision = undefined
+    await wrapper.vm.$nextTick()
+    expectSameForm(wrapper, true, '提交未通过')
+
+    part.status = 'cancelled'
+    await wrapper.vm.$nextTick()
+    expectSameForm(wrapper, true, '已取消')
 
     store.messages = [message('rejected')]
     const historyPart = store.messages[0]!.parts[0] as ToolPart
     historyPart.args = args(finalItems)
     historyPart.requiresAction = false
     await flushPromises()
-    expectSameForm(wrapper, true)
+    expectSameForm(wrapper, true, '提交未通过')
+
+    store.messages = [message('failed')]
+    const restoredFailure = store.messages[0]!.parts[0] as ToolPart
+    restoredFailure.args = args(finalItems)
+    restoredFailure.requiresAction = false
+    restoredFailure.decision = 'approved'
+    await flushPromises()
+    expectSameForm(wrapper, true, '执行失败')
   })
 })

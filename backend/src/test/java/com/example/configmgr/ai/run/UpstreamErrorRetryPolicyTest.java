@@ -6,6 +6,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -33,6 +34,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.http.HttpHeaders;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 
@@ -50,6 +52,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -66,7 +71,8 @@ import static org.mockito.Mockito.when;
  * <li>状态类错误不盲目重试（{@code stream()} 只被调一次），可重试项按 {@code max-attempts} 有界；</li>
  * <li>429 的 {@code Retry-After} 超过剩余预算 ⇒ 不睡也不重试（预算约束优先）；</li>
  * <li>已产出/工具副作用 ⇒ 可重试类错误也不再重试（沿用三条件）；</li>
- * <li>{@code length} 有正文 ⇒ {@code done{truncated:true}} 且不重试；{@code content_filter} ⇒ 明确失败；</li>
+ * <li>{@code length} 有正文且无法只读续接 ⇒ {@code error{truncated:true}} 且不重试；
+ * {@code content_filter} ⇒ 明确失败；</li>
  * <li>最后的 finishReason 是 {@code tool_calls}、或只有 {@code [DONE]} 没有 finishReason ⇒ 不完整流。</li>
  * </ul>
  */
@@ -106,6 +112,8 @@ class UpstreamErrorRetryPolicyTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
+	private final ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+
 	private ScheduledExecutorService watchdogExecutor;
 
 	private ResilientChatService service;
@@ -134,7 +142,11 @@ class UpstreamErrorRetryPolicyTest {
 		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService,
 				this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
+		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), anyInt()))
+				.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
+		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
+		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
@@ -288,7 +300,7 @@ class UpstreamErrorRetryPolicyTest {
 	// ── finishReason：length / content_filter / tool_calls / 未知 ────────────
 
 	@Test
-	void lengthFinishReasonKeepsTheBodyAndMarksItTruncatedWithoutRetry() {
+	void lengthFinishReasonKeepsTheBodyAndFailsAsTruncatedWithoutReadHistory() {
 		this.properties.getResilience().setMaxAttempts(3);
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.just(chunk("半"), terminal("length")));
@@ -296,15 +308,15 @@ class UpstreamErrorRetryPolicyTest {
 		List<Map<String, Object>> frames = runTurn();
 
 		assertThat(FrameContract.types(frames)).containsExactly("start", "message_start", "delta", "message_end",
-				"done");
+				"error");
 		FrameContract.assertConformant(frames);
-		assertThat(FrameContract.oneOfType(frames, "done")).containsEntry("truncated", true)
+		assertThat(FrameContract.oneOfType(frames, "error")).containsEntry("truncated", true)
 			.containsEntry("terminalSignal", "finishReason=length");
 		assertThat(FrameContract.ofType(frames, "retry")).isEmpty();
 		verify(this.chatModel, times(1)).stream(any(Prompt.class));
 		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
-		assertThat(snapshot.getFinalText()).as("截断不是失败：已有正文照常落定").isEqualTo("半");
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(snapshot.getFinalText()).as("截断失败仍保留已有正文").isEqualTo("半");
 	}
 
 	@Test
@@ -445,10 +457,10 @@ class UpstreamErrorRetryPolicyTest {
 		List<Map<String, Object>> truncated = runTurn();
 
 		assertThat(FrameContract.types(truncated)).containsExactly("start", "message_start", "delta", "message_end",
-				"done");
-		assertThat(FrameContract.oneOfType(truncated, "done")).containsEntry("truncated", true)
+				"error");
+		assertThat(FrameContract.oneOfType(truncated, "error")).containsEntry("truncated", true)
 			.containsEntry("terminalSignal", "finishReason=stop");
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 
 		String runId = "run-upstream-policy-filter-after-stop";
 		String sessionId = "s-upstream-policy-filter-after-stop";
@@ -487,6 +499,7 @@ class UpstreamErrorRetryPolicyTest {
 			when(this.chatModel.stream(any(Prompt.class)))
 				.thenReturn(Flux.error(httpBody(401, sensitiveBody)));
 
+			seedRun("run-upstream-log-sensitive", "s-upstream-log-sensitive");
 			runTurn("run-upstream-log-sensitive", "s-upstream-log-sensitive");
 
 			String sensitiveLine = logLineFor(appender, "run-upstream-log-sensitive");
@@ -494,7 +507,7 @@ class UpstreamErrorRetryPolicyTest {
 			assertThat(sensitiveLine).as("命中凭据 ⇒ 整段隐去，原文不落日志")
 				.doesNotContain(secret)
 				.doesNotContain("Incorrect API key");
-			assertThat(sensitiveLine).as("隐去后保留字符数").contains("已隐去")
+			assertThat(sensitiveLine).as("隐去后保留字符数").contains("sensitive body redacted")
 				.contains(String.valueOf(sensitiveBody.length()));
 
 			// ② 普通长/多行 body：折成单行 + 限长，超出部分与尾部内容不进日志
@@ -506,12 +519,14 @@ class UpstreamErrorRetryPolicyTest {
 			when(this.chatModel.stream(any(Prompt.class)))
 				.thenReturn(Flux.error(httpBody(502, longBody.toString())));
 
+			seedRun("run-upstream-log-long", "s-upstream-log-long");
 			runTurn("run-upstream-log-long", "s-upstream-log-long");
 
 			String longLine = logLineFor(appender, "run-upstream-log-long");
 			assertThat(longLine).as("HTTP 状态保留").contains("HTTP 502").contains("row-0-");
 			assertThat(longLine).as("body 折成单行（换行可伪造日志行）").doesNotContain("\n").doesNotContain("\r");
-			assertThat(longLine).as("超出上限的部分被截断且带标记").contains("截断").doesNotContain("TAIL-MARKER");
+			assertThat(longLine).as("超出上限的部分被截断且带标记").contains("(truncated, original body")
+				.doesNotContain("TAIL-MARKER");
 			assertThat(longLine).as("整行有界（1024 正文 + 行首字段 + 截断标记）").hasSizeLessThan(1400);
 		}
 		finally {
@@ -546,6 +561,12 @@ class UpstreamErrorRetryPolicyTest {
 	/** 铺一个"运行中"的轮次快照（与 {@link #setUp()} 同形），供同一用例里的第二条轮使用。 */
 	private void seedRun(String runId, String sessionId) {
 		RunSnapshot snapshot = this.store.seedRun(runId, sessionId);
+		snapshot.setModelId("test-model");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		long now = System.currentTimeMillis();
+		snapshot.setCreatedAtMs(now);
+		snapshot.setTurnStartedAtMs(now - 1L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}

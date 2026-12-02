@@ -15,10 +15,13 @@ import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
+import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.service.ConditionOperators;
 import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportLaunchService;
@@ -26,6 +29,7 @@ import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -102,6 +106,8 @@ public class AiTools {
 
     private final RunStore runStore;
 
+    private final DefinitionSlotCatalog definitionSlotCatalog;
+
     private ExportLaunchService exportLaunchService;
 
     @Autowired(required = false)
@@ -111,11 +117,17 @@ public class AiTools {
 
     @Autowired
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService,
-                   RunStore runStore) {
+                   RunStore runStore, DefinitionSlotCatalog definitionSlotCatalog) {
         this.definitionService = definitionService;
         this.taskService = taskService;
         this.jobService = jobService;
         this.runStore = runStore;
+        this.definitionSlotCatalog = definitionSlotCatalog;
+    }
+
+    public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService, RunStore runStore) {
+        this(definitionService, taskService, jobService, runStore,
+                new DefinitionSlotCatalog(definitionService, new ObjectMapper()));
     }
 
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService) {
@@ -153,7 +165,7 @@ public class AiTools {
             + " 个；可用 level 过滤，或用 get_config_def 查看指定编码）";
 
     /**
-     * 列出配置定义（编码/名称/层级/字段数），可按层级筛选。
+     * 列出配置定义（编码/名称/层级/完整说明），可按层级筛选。
      *
      * <p><b>有界披露 + 总数 + 稳定顺序（本批收口）</b>：
      * <ul>
@@ -165,7 +177,7 @@ public class AiTools {
      * </ul>
      */
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于按名称、编码或层级查找定义、确认编码；"
-            + "返回编码、名称、层级和字段数，按 sortOrder、code 稳定排序。level 可收窄为 GLOBAL/COUNTRY/TAX_UNIT，"
+            + "返回编码、名称、层级和完整说明，按 sortOrder、code 稳定排序。level 可收窄为 GLOBAL/COUNTRY/TAX_UNIT，"
             + "省略表示全部层级；最多返回前 50 个，超出时给出总数，不把截断清单当作全集。"
             + "无匹配时返回“没有找到配置定义”。已确知编码且需要字段详情时改用 get_config_def；不要用本工具代替创建任务。",
             resultConverter = PlainTextToolResultConverter.class)
@@ -191,9 +203,9 @@ public class AiTools {
             return LIST_CONFIG_DEFS_EMPTY_TEXT;
         }
         String rows = defs.stream().limit(LIST_CONFIG_DEFS_MAX_ROWS).map(d ->
-                        String.format("%s%s（%s）层级:%s 字段数:%d",
+                        String.format("%s%s（%s）层级:%s 说明:%s",
                                 LIST_CONFIG_DEFS_ROW_PREFIX, d.getCode(), d.getName(), d.getLevel().name(),
-                                CollectionUtils.size(d.getFields())))
+                                StringUtils.defaultString(d.getDescription())))
                 .collect(Collectors.joining("\n"));
         if (defs.size() <= LIST_CONFIG_DEFS_MAX_ROWS) {
             return rows;
@@ -210,8 +222,8 @@ public class AiTools {
      * {@code target}（{@code ToolResultEnvelope#TARGET_KEYS} 已登记 {@code code}）—— 模型/前端拿到的是
      * "码 + 参数"，不是一句只能靠关键词猜的中文。异常人读文案固定英文，不以其承担前端本地化。
      */
-    @Tool(name = AiToolNames.GET_CONFIG_DEF, description = "按配置定义编码读取单个定义的字段详情（编码、标签、类型、必填、主键、引用），"
-            + "用于已确知编码后的精确查询。code 必填且大小写敏感；编码未知时先用 list_config_defs 查找，"
+    @Tool(name = AiToolNames.GET_CONFIG_DEF, description = "按配置定义编码读取单个定义的字段详情（编码、标签、类型、必填、主键、引用、枚举值及显示标签），"
+            + "STRING 的声明选项是带标签的开放建议而非闭集。用于已确知编码后的精确查询。code 必填且大小写敏感；编码未知时先用 list_config_defs 查找，"
             + "不要猜测或改用其他编码。找不到时返回结构化 not-found；本工具只读，不修改定义，也不代替创建任务。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
@@ -241,10 +253,23 @@ public class AiTools {
                         .append(f.isRequired() ? " [必填]" : "")
                         .append(f.isKey() ? " [主键]" : "")
                         .append(f.getRefDefCode() != null ? " 引用:" + f.getRefDefCode() : "")
+                        .append(configFieldOptions(f))
                         .append("\n");
             });
         }
         return sb.toString();
+    }
+
+    private String configFieldOptions(ConfigField field) {
+        List<SlotDefinition.SlotOption> options = this.definitionSlotCatalog.options(field.getOptionsJson());
+        if (options.isEmpty()) {
+            return "";
+        }
+        String values = options.stream()
+                .map(option -> option.value() + (option.value().equals(option.label()) ? "" : "(" + option.label() + ")"))
+                .collect(Collectors.joining(","));
+        return field.getFieldType() == ConfigField.FieldType.STRING
+                ? " 开放建议(非闭集):" + values : " 可选值:" + values;
     }
 
     // ==================== 只读：任务与作业 ====================

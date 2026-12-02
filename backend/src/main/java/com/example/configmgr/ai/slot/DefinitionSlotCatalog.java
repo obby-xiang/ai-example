@@ -60,7 +60,7 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
         return new SlotDefinition(definition.getCode(), definition.getName(), fields);
     }
 
-    private List<SlotDefinition.SlotOption> options(String optionsJson) {
+    public List<SlotDefinition.SlotOption> options(String optionsJson) {
         if (StringUtils.isBlank(optionsJson)) {
             return List.of();
         }

@@ -14,7 +14,6 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
-import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.task.entity.Task;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,7 +54,7 @@ import java.util.Set;
  * {@code toolCallId}（最后一条）；</li>
  * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号非空、权威步骤 {@code SELECT_DEFS}；</li>
  * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填，用户明确给出的配置替换默认项；
- * 未明确新默认规则时不预选配置项；已知候选也必须显示，
+ * 未明确时默认选中完整目录；已知候选也必须显示，
  * 不再经 {@code select_definitions} 自动代选；{@code unavailable=true} 是读取失败，不得生成新表；</li>
  * <li><b>目录可枚举</b>：目录非空、可读，且条数不超过平铺上限
  * （{@link GenerativeFormRules#MAX_OPTIONS}）。空目录/读取失败/超上限一律<b>不生成残缺表单</b> ——
@@ -160,13 +159,6 @@ public class DefinitionSelectionForm extends HostForm {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final DefinitionCatalog catalog;
-
-    private ExportFilterSchemaService exportFilterSchemaService;
-
-    @Autowired(required = false)
-    public void setExportFilterSchemaService(ExportFilterSchemaService schemaService) {
-        this.exportFilterSchemaService = schemaService;
-    }
 
     @Autowired
     public DefinitionSelectionForm(RunStore store, RunRegistry registry, ConfirmGate gate, MessageJsonCodec codec,
@@ -621,7 +613,7 @@ public class DefinitionSelectionForm extends HostForm {
      *
      * <p>判据<b>按任务状态驱动</b>：上下文带任务号、
      * 页面归属有本 run 导航回执或已同步页面事实、页/步骤是导出向导的 {@code SELECT_DEFS}、
-     * 本批未被处理、同一任务未挂过。槽位候选用于预填，未明确候选由默认配置服务补全。
+     * 本批未被处理、同一任务未挂过。明确槽位候选用于预填，未指定候选默认选中完整目录。
      *
      * @return {@code empty} = 不该由宿主发这张表单
      */
@@ -654,7 +646,7 @@ public class DefinitionSelectionForm extends HostForm {
     /**
      * 平铺多选的表单正文（<b>纯函数</b>）：选项就是 {@link DefinitionCatalog} 的配置项。
      *
-     * <p>{@code defaultValue} 只取当前上下文的明确候选或固定默认服务，不直接读取任务条目；
+     * <p>{@code defaultValue} 取当前上下文的明确候选；未指定时取完整目录，不读取任务条目或手工页面默认规则；
      * 不生成 {@code optionsFrom}（不需要 {@code dependsOn} 层级：选项平铺）。
      *
      * @return {@code empty} = 目录为空 / 不可枚举 / 超出平铺上限（<b>不得</b>下发空表或残表）
@@ -698,11 +690,8 @@ public class DefinitionSelectionForm extends HostForm {
         field.put("type", "multi_select");
         field.put("required", true);
         field.put("options", options);
-        List<String> defaults = CollectionUtils.isEmpty(selectedCodes) && this.exportFilterSchemaService != null
-                ? this.exportFilterSchemaService.defaultDefCodes() : selectedCodes;
-        if (CollectionUtils.isNotEmpty(defaults)) {
-            field.put("defaultValue", List.copyOf(defaults));
-        }
+        List<String> defaults = CollectionUtils.isEmpty(selectedCodes) ? List.copyOf(seen) : List.copyOf(selectedCodes);
+        field.put("defaultValue", defaults);
 
         Map<String, Object> form = new LinkedHashMap<>();
         form.put("scenario", "CLARIFY");
