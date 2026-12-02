@@ -2,6 +2,7 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProviderRuntime;
+import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -298,11 +299,17 @@ public final class ContextCompactor {
      * @param onSummaryStart    第一次真正调用摘要模型之前的回调（null = 不回调）
      */
     public Plan plan(Request request, Runnable onSummaryProgress, Runnable onSummaryStart) {
-        List<Message> original = ObjectUtils.defaultIfNull(request.messages(), List.of());
+        List<Message> allMessages = ObjectUtils.defaultIfNull(request.messages(), List.of());
+        List<Message> original = previousRunMessages(request);
         AiProperties.Context config = this.properties.getContext();
         ContextTrigger trigger = new ContextTrigger(config);
         int limit = limitTokens(request.providerId(), request.model());
-        int before = ContextEstimator.estimateMessages(original);
+        int before = ContextEstimator.estimateMessages(allMessages);
+        int previousTokens = ContextEstimator.estimateMessages(original);
+        if (original.isEmpty()) {
+            return noopPlan(request, ContextState.EMPTY, before,
+                    new ContextTrigger.Decision(ContextTrigger.Level.NONE, 0d, 0, 0, 0), REASON_NOTHING_TO_CLEAR);
+        }
         int maxOutput = Math.max(0, request.maxOutputTokens());
         int reserve = ContextTrigger.effectiveReserve(limit, config.getReserveTokens(), maxOutput);
         ContextState state;
@@ -324,7 +331,7 @@ public final class ContextCompactor {
                     REASON_LIMIT_UNKNOWN);
         }
         long now = System.currentTimeMillis();
-        DecisionContext decisionContext = decideTarget(request, state, before, limit, maxOutput, trigger, now);
+        DecisionContext decisionContext = decideTarget(request, state, previousTokens, before, limit, maxOutput, trigger, now);
         if (decisionContext.earlyExit() != null) {
             return decisionContext.earlyExit();
         }
@@ -374,36 +381,85 @@ public final class ContextCompactor {
             return noopPlan(request, state, before, decisionContext.decision(),
                     decisionContext.isPrefixDominated() ? REASON_PREFIX_DOMINATED : REASON_NOTHING_TO_CLEAR);
         }
-        int after = ContextEstimator.estimateMessages(action.current());
+        int after = ContextEstimator.estimateMessages(action.current()) + currentRunTokens(request);
         int saved = Math.max(0, before - after);
-        return new Plan(action.state(), action.action(), action.current(), before, after, saved, action.clear(),
+        return new Plan(action.state(), action.action(), withCurrentRunMessages(request, action.current()), before, after, saved, action.clear(),
                 action.turns(), action.summaryChars(), action.lostTokens(), action.reason(), now, summaryAttempted,
                 action.isSummarised(), false, decisionContext.isPrefixDominated(), decisionContext.decision());
     }
 
-    private DecisionContext decideTarget(Request request, ContextState state, int before, int limit, int maxOutput,
-                                         ContextTrigger trigger, long now) {
+    private static List<Message> previousRunMessages(Request request) {
+        if (request.runId() == null) {
+            return ObjectUtils.defaultIfNull(request.messages(), List.of());
+        }
+        return request.messages().stream()
+                .filter(message -> !request.runId().equals(message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
+                .toList();
+    }
+
+    private static List<Message> withCurrentRunMessages(Request request, List<Message> compactedPrevious) {
+        if (request.runId() == null) {
+            return compactedPrevious;
+        }
+        List<Message> current = currentRunMessages(request);
+        if (current.isEmpty()) {
+            return compactedPrevious;
+        }
+        if (compactedPrevious.size() != request.messages().size() - current.size()) {
+            List<Message> merged = new ArrayList<>(compactedPrevious.size() + current.size());
+            merged.addAll(compactedPrevious);
+            merged.addAll(current);
+            return merged;
+        }
+        List<Message> merged = new ArrayList<>(request.messages().size());
+        int previousIndex = 0;
+        for (Message message : request.messages()) {
+            if (request.runId().equals(message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY))) {
+                merged.add(message);
+            } else {
+                merged.add(compactedPrevious.get(previousIndex++));
+            }
+        }
+        return merged;
+    }
+
+    private static int currentRunTokens(Request request) {
+        if (request.runId() == null) {
+            return 0;
+        }
+        return currentRunMessages(request).stream().mapToInt(ContextEstimator::estimateMessage).sum();
+    }
+
+    private static List<Message> currentRunMessages(Request request) {
+        return request.messages().stream()
+                .filter(message -> request.runId().equals(message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
+                .toList();
+    }
+
+    private DecisionContext decideTarget(Request request, ContextState state, int previousTokens, int frameBefore,
+                                         int limit, int maxOutput, ContextTrigger trigger, long now) {
         ContextTrigger.Level lineage = ContextTrigger.Level.fromWire(state.level());
         // C13 / I3：滞回判"可压缩历史"，先扣掉本轮不可压缩的 system + tools（否则大前缀永久锁死 L2/L3）
         int fixedPrefix = Math.max(0, request.systemTokens()) + Math.max(0, request.toolsTokens());
         boolean unlocked = trigger.hysteresisUnlocked(state.usedTokens(), fixedPrefix, limit,
                 state.everCompacted(), maxOutput);
-        // C13：无真值时用整包估算判（system + tools + 历史 + 本轮输入）—— 轮首/压缩后基线没有
-        // 上游 truth，只算"新输入"会让 system 与工具 schema 在小窗口模型上完全不计入判据。
-        int wholeRequest = before + Math.max(0, request.systemTokens()) + Math.max(0, request.toolsTokens())
-                + Math.max(0, request.inputTokens()) + Math.max(0, request.toolResultsSinceMeasure());
+        // 阈值、升级与硬越窗只看可压缩的旧历史、固定前缀和续跑重建的旧工具结果；当前 run 只进入帧的 before/after。
+        int wholeRequest = previousTokens + fixedPrefix + Math.max(0, request.toolResultsSinceMeasure());
+        // 当前 run 已有消息时，usage 归属不可证明只能算旧 run，保守弃用；没有当前消息时 usage 只能属于旧 run。
+        int usedPrompt = currentRunMessages(request).isEmpty() ? request.usedTokens() : 0;
+        int lastCompletion = currentRunMessages(request).isEmpty() ? request.completionTokens() : 0;
         // B1 / I1：先算"原始判定"（阈值视为已武装），只用于判断是否允许升级或硬越窗逃逸。
         // 滞回只抑制同级重复：rawLevel 更高 ⇒ 照常升级；nextEst >= limit ⇒ 硬越窗必须逃逸。
-        ContextTrigger.Decision raw = trigger.decide(limit, request.usedTokens(), request.completionTokens(),
-                request.inputTokens(), request.toolResultsSinceMeasure(), wholeRequest, true, maxOutput);
+        ContextTrigger.Decision raw = trigger.decide(limit, usedPrompt, lastCompletion,
+                0, request.toolResultsSinceMeasure(), wholeRequest, true, maxOutput);
         boolean escape = ContextTrigger.upgradeAllowed(raw.level(), lineage)
                 || ContextTrigger.hardOverflow(raw.nextEst(), limit);
         boolean armed = unlocked || escape;
-        ContextTrigger.Decision decision = trigger.decide(limit, request.usedTokens(), request.completionTokens(),
-                request.inputTokens(), request.toolResultsSinceMeasure(), wholeRequest, armed, maxOutput);
+        ContextTrigger.Decision decision = trigger.decide(limit, usedPrompt, lastCompletion,
+                0, request.toolResultsSinceMeasure(), wholeRequest, armed, maxOutput);
         if (!decision.triggered()) {
-            if (!request.l1Due()) {
-                return new DecisionContext(null, noopPlan(request, state, before, decision,
+            if (!request.l1Due() || !currentRunMessages(request).isEmpty()) {
+                return new DecisionContext(null, noopPlan(request, state, frameBefore, decision,
                         armed ? REASON_UNDER_THRESHOLD : REASON_HYSTERESIS_LOCKED), false, null);
             }
             return new DecisionContext(decision, null, false, ContextTrigger.Level.L1);

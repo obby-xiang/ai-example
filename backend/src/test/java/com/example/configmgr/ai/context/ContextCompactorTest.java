@@ -85,6 +85,139 @@ class ContextCompactorTest {
 				4096, false, null, null);
 	}
 
+	@Test
+	void firstTurnWithoutPreviousHistoryDoesNotCompact() {
+		List<Message> messages = new ArrayList<>();
+		for (int index = 0; index < 6; index++) {
+			String toolCallId = "current-tool-" + index;
+			AssistantMessage assistant = AssistantMessage.builder().content("")
+					.toolCalls(List.of(new AssistantMessage.ToolCall(toolCallId, "function", "create_task", "{}")))
+					.build();
+			assistant.getMetadata().put(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID);
+			messages.add(assistant);
+			messages.add(ToolResponseMessage.builder()
+					.responses(List.of(new ToolResponseMessage.ToolResponse(toolCallId, "create_task", "任务已创建"))
+					).metadata(Map.of(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID)).build());
+		}
+
+		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 81000, List.of("{}")));
+
+		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.messages()).isSameAs(messages);
+		assertThat(this.store.ledgerCount()).isZero();
+	}
+
+	@Test
+	void currentRunTokensDoNotTriggerPreviousHistoryCompaction() {
+		List<Message> messages = new ArrayList<>(turns(6));
+		AssistantMessage currentAssistant = AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall("current-large", "function", "create_task", "{}")))
+				.build();
+		currentAssistant.getMetadata().put(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID);
+		ToolResponseMessage currentResponse = ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse("current-large", "create_task",
+						"大".repeat(200_000))))
+				.metadata(Map.of(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID)).build();
+		messages.add(currentAssistant);
+		messages.add(currentResponse);
+
+		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 0, List.of("{}")));
+
+		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_UNDER_THRESHOLD);
+		assertThat(outcome.messages()).isSameAs(messages);
+		assertThat(outcome.before()).isEqualTo(ContextEstimator.estimateMessages(messages));
+		assertThat(outcome.after()).isEqualTo(outcome.before());
+		assertThat(this.store.ledgerCount()).isZero();
+	}
+
+	@Test
+	void currentRunL1DueDoesNotForcePreviousHistoryCompaction() {
+		List<Message> messages = new ArrayList<>(turns(6));
+		AssistantMessage currentAssistant = AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall("current-due", "function", "create_task", "{}")))
+				.build();
+		currentAssistant.getMetadata().put(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID);
+		ToolResponseMessage currentResponse = ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse("current-due", "create_task",
+						"大".repeat(200_000))))
+				.metadata(Map.of(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID)).build();
+		messages.add(currentAssistant);
+		messages.add(currentResponse);
+		ContextCompactor.Request due = new ContextCompactor.Request(SESSION_ID, RUN_ID, "deepseek-flash", 1L,
+				messages, 0, 0, 0, 0, 3000, 4000, Set.of(), TestProviderRuntime.runtime(), Set.of(), 4096, true, null,
+				null);
+
+		ContextCompactor.Outcome outcome = run(this.compactor, due);
+
+		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_UNDER_THRESHOLD);
+		assertThat(outcome.messages()).isSameAs(messages);
+		assertThat(this.store.ledgerCount()).isZero();
+	}
+
+	@Test
+	void previousHistoryL1DueStillForcesClearing() {
+		ContextCompactor.Request due = new ContextCompactor.Request(SESSION_ID, RUN_ID, "deepseek-flash", 1L,
+				turns(6), 0, 0, 0, 0, 3000, 4000, Set.of(), TestProviderRuntime.runtime(), Set.of(), 4096, true, null,
+				null);
+
+		ContextCompactor.Outcome outcome = run(this.compactor, due);
+
+		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L1);
+		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_L1);
+		assertThat(outcome.clearedToolCallIds()).containsExactly("c-1");
+		assertThat(this.store.ledgerCount()).isEqualTo(1);
+	}
+
+	@Test
+	void currentRunUsageDoesNotTriggerPreviousHistoryCompaction() {
+		List<Message> messages = new ArrayList<>(turns(6));
+		AssistantMessage currentAssistant = AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall("current-usage", "function", "create_task", "{}")))
+				.build();
+		currentAssistant.getMetadata().put(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID);
+		ToolResponseMessage currentResponse = ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse("current-usage", "create_task", "任务已创建")))
+				.metadata(Map.of(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID)).build();
+		messages.add(currentAssistant);
+		messages.add(currentResponse);
+
+		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 120_000, List.of("{}")));
+
+		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_UNDER_THRESHOLD);
+		assertThat(outcome.messages()).isSameAs(messages);
+		assertThat(this.store.ledgerCount()).isZero();
+	}
+
+	@Test
+	void currentRunToolResultsAreNotClearedWhilePreviousHistoryCompacts() {
+		List<Message> messages = new ArrayList<>(turns(6));
+		messages.set(2, ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks", "旧".repeat(200_000))))
+				.build());
+		AssistantMessage currentAssistant = AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall("current-tool", "function", "create_task", "{}")))
+				.build();
+		currentAssistant.getMetadata().put(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID);
+		ToolResponseMessage currentResponse = ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse("current-tool", "create_task", "任务已创建"))
+				).metadata(Map.of(com.example.configmgr.ai.memory.RunMemoryMerge.RUN_ID_KEY, RUN_ID)).build();
+		messages.add(1, currentAssistant);
+		messages.add(2, currentResponse);
+
+		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 81000, List.of("{}")));
+
+		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.clearedToolCallIds()).containsExactly("c-1");
+		assertThat(outcome.messages().get(1)).isSameAs(currentAssistant);
+		assertThat(outcome.messages().get(2)).isSameAs(currentResponse);
+		assertThat(((ToolResponseMessage) outcome.messages().get(2)).getResponses().get(0).responseData())
+				.isEqualTo("任务已创建");
+	}
+
 	/** 越线 ⇒ L1 执行：台账 + 真值重置为估算基线（B5 起不再写 archive）。 */
 	@Test
 	void overThresholdClearsToolResultsArchivesAndRecords() {

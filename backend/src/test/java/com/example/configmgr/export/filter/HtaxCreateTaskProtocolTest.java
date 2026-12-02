@@ -46,7 +46,7 @@ class HtaxCreateTaskProtocolTest {
     void sharesCommonTaxUnitsAcrossSelectedConfigurationsAndKeepsDedicatedValuesSeparate() throws Exception {
         JsonNode conditions = read("""
                 {"fields":[
-                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["TU0001","TU0002"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0001","0002"]},
                   {"defCode":"MERP_HTAX_SS_040","fieldCode":"enableFlag","operator":"EQ","value":"Y"}
                 ]}
                 """);
@@ -55,9 +55,9 @@ class HtaxCreateTaskProtocolTest {
 
         assertThat(items).containsExactly(
                 new ExportJobInput.Item(DEF_040, Map.of(
-                        "taxCalcCommunityCode", List.of("TU0001", "TU0002"), "enableFlag", "Y")),
+                        "taxCalcCommunityCode", List.of("0001", "0002"), "enableFlag", "Y")),
                 new ExportJobInput.Item(DEF_050, Map.of(
-                        "taxCalcCommunityCode", List.of("TU0001", "TU0002"))));
+                        "taxCalcCommunityCode", List.of("0001", "0002"))));
     }
 
     @Test
@@ -75,7 +75,7 @@ class HtaxCreateTaskProtocolTest {
                 {"fields":[{"fieldCode":"enableFlag","operator":"EQ","value":"Y"}]}
                 """);
         JsonNode common = read("""
-                {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["TU0001"]}]}
+                {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0001"]}]}
                 """);
 
         assertThatThrownBy(() -> this.validator.normalizeCreateConditions(List.of(DEF_040, DEF_050), cross))

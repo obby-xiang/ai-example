@@ -160,14 +160,18 @@ class HtaxSeedCatalogTest {
         assertThat(definitions).filteredOn(definition -> "GLOBAL".equals(definition.getLevel().name())).hasSize(12);
         assertThat(definitions).filteredOn(definition -> "COUNTRY".equals(definition.getLevel().name())).hasSize(1);
         assertThat(definitions).filteredOn(definition -> "TAX_UNIT".equals(definition.getLevel().name())).hasSize(14);
-        assertThat(this.dataRowRepository.count()).isEqualTo(14);
-        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_030")).hasSize(2);
-        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_040")).hasSize(4);
-        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_050")).hasSize(4);
-        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_060")).hasSize(2);
-        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_090")).hasSize(2);
-        assertThat(definitions).filteredOn(definition -> !Set.of("MERP_HTAX_SS_030", "MERP_HTAX_SS_040",
-                "MERP_HTAX_SS_050", "MERP_HTAX_SS_060", "MERP_HTAX_SS_090").contains(definition.getCode())).allSatisfy(definition ->
+        assertThat(this.dataRowRepository.count()).isEqualTo(23);
+        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_020")).hasSize(1);
+        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_030")).hasSize(3);
+        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_040")).hasSize(5);
+        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_050")).hasSize(5);
+        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_060")).hasSize(3);
+        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_090")).hasSize(3);
+        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_130")).hasSize(1);
+        assertThat(this.dataRowRepository.findByDefCodeOrderByRowKey("MERP_HTAX_SS_140")).hasSize(2);
+        assertThat(definitions).filteredOn(definition -> !Set.of("MERP_HTAX_SS_020", "MERP_HTAX_SS_030",
+                "MERP_HTAX_SS_040", "MERP_HTAX_SS_050", "MERP_HTAX_SS_060", "MERP_HTAX_SS_090",
+                "MERP_HTAX_SS_130", "MERP_HTAX_SS_140").contains(definition.getCode())).allSatisfy(definition ->
                 assertThat(this.dataRowRepository.countByDefCode(definition.getCode())).isZero());
 
         for (ConfigDefinition definition : definitions) {
@@ -253,7 +257,9 @@ class HtaxSeedCatalogTest {
         for (ConfigDataRow candidate : this.dataRowRepository.findByDefCodeOrderByRowKey(field.getRefDefCode())) {
             Map<String, Object> target = data(candidate);
             boolean sameScope = candidate.getScopeType().equals("GLOBAL")
-                    || source.row().getScopeKey().equals(candidate.getScopeKey());
+                    || java.util.Objects.equals(source.row().getScopeKey(), candidate.getScopeKey())
+                    || source.row().getScopeType().equals("GLOBAL") && candidate.getScopeType().equals("COUNTRY")
+                    && candidate.getScopeKey().equals(source.data().get("territoryCode"));
             if (sameScope && String.valueOf(value).equals(String.valueOf(target.get(field.getRefFieldCode())))) {
                 found = true;
                 break;

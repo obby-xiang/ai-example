@@ -3828,6 +3828,7 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
       part.reason,
       part.resultView,
       part.preflight,
+      hasFailedExportExecution(part),
       part.submittedValues,
       part.decision,
       part.decidedAt,
@@ -4208,16 +4209,46 @@ function formBodyTitle(part: ToolPart): string {
   return title === cardTitle(part) || title === t('ai.gf.title') ? '' : title
 }
 
+const failedExportJobIds = computed(() => {
+  const ids = new Set<string>()
+  for (const message of ai.messages) {
+    for (const part of message.parts) {
+      if (part.kind !== 'tool' || part.name !== 'check_job_status'
+          || !/(?:^|\s)状态:FAILED(?:\s|$)/.test(part.result ?? '')) {
+        continue
+      }
+      const jobId = parseToolArgs(part.args).jobId
+      if ((typeof jobId === 'number' && Number.isFinite(jobId)) || (typeof jobId === 'string' && jobId !== '')) {
+        ids.add(String(jobId))
+      }
+    }
+  }
+  return ids
+})
+
+function hasFailedExportExecution(part: ToolPart): boolean {
+  if (exportFilterPending(part) === null) {
+    return false
+  }
+  const jobId = part.target?.jobId
+  if ((typeof jobId !== 'number' && typeof jobId !== 'string') || jobId === '') {
+    return false
+  }
+  return failedExportJobIds.value.has(String(jobId))
+}
+
 function cardStatusView(part: ToolPart): ReturnType<typeof cardStatusOf> {
   const submitting = liveForm.value?.toolCallId === part.toolCallId && liveForm.value.status === 'submitting'
   const queued = formQueuePosition(part.toolCallId) > 0
   const syncing = isGateSyncing(part.toolCallId)
+  const postFailed = hasFailedExportExecution(part)
+  const presentedPart = postFailed ? {...part, status: 'failed' as const} : part
   return cachedForLocale(
       cardStatusCache,
       part,
       'cardStatus',
-      [part.name, part.kind2, part.args, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing],
-      () => cardStatusOf(part, {submitting, queued, syncing})
+      [part.name, part.kind2, part.args, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing, postFailed],
+      () => cardStatusOf(presentedPart, {submitting, queued, syncing})
   )
 }
 

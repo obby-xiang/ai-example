@@ -25,7 +25,7 @@ class TaxUnitCatalogTest {
         for (int index = 0; index < units.size(); index++) {
             String sequence = String.format("%04d", index + 1);
             TaxUnitOption unit = units.get(index);
-            assertThat(unit.taxCalcCommunityCode()).isEqualTo("TU" + sequence);
+            assertThat(unit.taxCalcCommunityCode()).isEqualTo(sequence);
             assertThat(unit.taxCalcCommunityName()).isEqualTo("Synthetic Tax Unit " + sequence);
             assertThat(unit.taxCalcCommunityNameAlias()).isEqualTo("示例计税单元" + sequence);
             assertThat(unit.territoryCode()).isEqualTo(territories.get(index % territories.size()));

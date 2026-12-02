@@ -90,10 +90,10 @@ class TaxUnitExportExecutionTest {
 
     @Test
     void singleConfigurationMapsPublicTaxUnitToActualRowField() {
-        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"TU0001\"}");
-        row(DEF_040, "TAX_UNIT", "R2", "{\"taxRegimeCode\":\"R2\",\"taxUnitCode\":\"TU0002\"}");
+        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"0001\"}");
+        row(DEF_040, "TAX_UNIT", "R2", "{\"taxRegimeCode\":\"R2\",\"taxUnitCode\":\"0002\"}");
 
-        Job finished = runExport(List.of(new ExportJobInput.Item(DEF_040, commonCondition("TU0001"))));
+        Job finished = runExport(List.of(new ExportJobInput.Item(DEF_040, commonCondition("0001"))));
 
         assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
         assertThat(this.exported.get(DEF_040)).extracting(row -> row.get("taxRegimeCode")).containsExactly("R1");
@@ -102,11 +102,11 @@ class TaxUnitExportExecutionTest {
 
     @Test
     void multiSelectUsesInAgainstActualTaxUnitCodes() {
-        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"TU0001\"}");
-        row(DEF_040, "TAX_UNIT", "R2", "{\"taxRegimeCode\":\"R2\",\"taxUnitCode\":\"TU0002\"}");
-        row(DEF_040, "TAX_UNIT", "R3", "{\"taxRegimeCode\":\"R3\",\"taxUnitCode\":\"TU0003\"}");
+        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"0001\"}");
+        row(DEF_040, "TAX_UNIT", "R2", "{\"taxRegimeCode\":\"R2\",\"taxUnitCode\":\"0002\"}");
+        row(DEF_040, "TAX_UNIT", "R3", "{\"taxRegimeCode\":\"R3\",\"taxUnitCode\":\"0003\"}");
 
-        Job finished = runExport(List.of(new ExportJobInput.Item(DEF_040, commonCondition("TU0001", "TU0002"))));
+        Job finished = runExport(List.of(new ExportJobInput.Item(DEF_040, commonCondition("0001", "0002"))));
 
         assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
         assertThat(this.exported.get(DEF_040)).extracting(row -> row.get("taxRegimeCode")).containsExactly("R1", "R2");
@@ -115,14 +115,14 @@ class TaxUnitExportExecutionTest {
 
     @Test
     void multipleConfigurationsFilterTheirOwnRowsWithoutCrossConfigurationValues() {
-        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"TU0001\"}");
-        row(DEF_040, "TAX_UNIT", "R2", "{\"taxRegimeCode\":\"R2\",\"taxUnitCode\":\"TU0002\"}");
-        row(DEF_050, "TAX_UNIT", "C1", "{\"taxCategoryCode\":\"C1\",\"taxUnitCode\":\"TU0001\"}");
-        row(DEF_050, "TAX_UNIT", "C2", "{\"taxCategoryCode\":\"C2\",\"taxUnitCode\":\"TU0002\"}");
+        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"0001\"}");
+        row(DEF_040, "TAX_UNIT", "R2", "{\"taxRegimeCode\":\"R2\",\"taxUnitCode\":\"0002\"}");
+        row(DEF_050, "TAX_UNIT", "C1", "{\"taxCategoryCode\":\"C1\",\"taxUnitCode\":\"0001\"}");
+        row(DEF_050, "TAX_UNIT", "C2", "{\"taxCategoryCode\":\"C2\",\"taxUnitCode\":\"0002\"}");
 
         Job finished = runExport(List.of(
-                new ExportJobInput.Item(DEF_040, commonCondition("TU0001")),
-                new ExportJobInput.Item(DEF_050, commonCondition("TU0001"))));
+                new ExportJobInput.Item(DEF_040, commonCondition("0001")),
+                new ExportJobInput.Item(DEF_050, commonCondition("0001"))));
 
         assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
         assertThat(this.exported.get(DEF_040)).extracting(row -> row.get("taxRegimeCode")).containsExactly("R1");
@@ -133,9 +133,9 @@ class TaxUnitExportExecutionTest {
 
     @Test
     void filteredNoMatchFailsWithoutFileAndDoesNotEraseOtherConfigurationResults() {
-        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"TU0001\"}");
-        row(DEF_050, "TAX_UNIT", "C1", "{\"taxCategoryCode\":\"C1\",\"taxUnitCode\":\"TU0001\"}");
-        row(DEF_050, "TAX_UNIT", "C2", "{\"taxCategoryCode\":\"C2\",\"taxUnitCode\":\"TU0002\"}");
+        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"0001\"}");
+        row(DEF_050, "TAX_UNIT", "C1", "{\"taxCategoryCode\":\"C1\",\"taxUnitCode\":\"0001\"}");
+        row(DEF_050, "TAX_UNIT", "C2", "{\"taxCategoryCode\":\"C2\",\"taxUnitCode\":\"0002\"}");
         Map<String, Object> noMatch = Map.of("fields", List.of(Map.of(
                 "fieldCode", "taxRegimeCode", "operator", "EQ", "value", "有效")));
 
@@ -185,13 +185,13 @@ class TaxUnitExportExecutionTest {
     void unsupportedDefinitionIsRejectedBeforeFilteringOrProducingAnEmptySuccess() {
         row(DEF_115, "GLOBAL", "VS1", "{\"valueSetCode\":\"VS1\"}");
         ExportJobInput.Item unsupported = new ExportJobInput.Item(DEF_115,
-                Map.of("taxCalcCommunityCode", List.of("TU0001")));
+                Map.of("taxCalcCommunityCode", List.of("0001")));
 
         assertThatThrownBy(() -> this.conditionValidator.normalizeLaunchItem(unsupported))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("不支持公共计税单元筛选")
                 .hasMessageContaining("taxUnitCode");
-        Job finished = runExport(List.of(new ExportJobInput.Item(DEF_115, commonCondition("TU0001"))));
+        Job finished = runExport(List.of(new ExportJobInput.Item(DEF_115, commonCondition("0001"))));
 
         assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.FAILED);
         assertThat(this.exported).doesNotContainKey(DEF_115);
@@ -204,8 +204,8 @@ class TaxUnitExportExecutionTest {
 
     @Test
     void noPublicConditionKeepsFullExport() {
-        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"TU0001\"}");
-        row(DEF_040, "TAX_UNIT", "R2", "{\"taxRegimeCode\":\"R2\",\"taxUnitCode\":\"TU0002\"}");
+        row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"0001\"}");
+        row(DEF_040, "TAX_UNIT", "R2", "{\"taxRegimeCode\":\"R2\",\"taxUnitCode\":\"0002\"}");
 
         Job finished = runExport(List.of(new ExportJobInput.Item(DEF_040, Map.of())));
 

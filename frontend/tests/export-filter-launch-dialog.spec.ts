@@ -197,6 +197,53 @@ describe('ExportFilterLaunchDialog', () => {
     })
   })
 
+  it('hydrates late arriving owner fields at the same revision without changing submit values', async () => {
+    api.taxUnits.mockResolvedValue([])
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const restoredValues: ExportFilterItemInput[] = [
+      {
+        defCode: 'MERP_HTAX_SS_040',
+        conditions: { enableFlag: 'Y', taxCalcCommunityCode: ['TU0001'] }
+      },
+      {
+        defCode: 'MERP_HTAX_SS_050',
+        conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0002'] }
+      }
+    ]
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 9,
+        schema: htaxSchema.map((entry) => entry.defCode === 'MERP_HTAX_SS_050'
+          ? { ...entry, fields: entry.fields.slice(0, 2) }
+          : entry),
+        currentValues: restoredValues,
+        revision: 2,
+        fingerprint: 'fp-h-distinct',
+        launchHandler
+      }
+    })
+    await flushPromises()
+
+    await wrapper.setProps({ schema: htaxSchema })
+    await wrapper.vm.$nextTick()
+    expect((wrapper.get('#gf-field-def1_taxCategoryType').element as HTMLInputElement).value).toBe('VAT')
+    expect(wrapper.get('#gf-field-def1_enableFlag input[value="Y"]').element).toHaveProperty('checked', true)
+    expect(wrapper.findAllComponents(TaxUnitMultiSelect).map((select) => select.props('modelValue'))).toEqual([
+      ['TU0001'], ['TU0002']
+    ])
+
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+    expect(launchHandler).toHaveBeenCalledWith({
+      taskId: 9,
+      items: restoredValues,
+      revision: 2,
+      fingerprint: 'fp-h-distinct'
+    })
+  })
+
   it('restores owner-specific H tax values through a same revision refresh and unchanged submit', async () => {
     api.taxUnits.mockResolvedValue([])
     const launchHandler = vi.fn().mockResolvedValue(undefined)

@@ -16,7 +16,7 @@
     </h1>
     <ExportFilterForm
         v-if="inline"
-        :key="activeRevision"
+        :key="`${activeRevision}:${schemaGeneration}`"
         v-model="draft"
         :schema="activeSchema"
         :submitting="launching"
@@ -59,6 +59,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
+import {isEqual} from 'lodash'
 import {useI18n} from 'vue-i18n'
 import ExportFilterFields from './ExportFilterFields.vue'
 import ExportFilterForm from './ExportFilterForm.vue'
@@ -111,6 +112,7 @@ const draft = ref<ExportFilterItemInput[]>(props.currentValues.map((item) => ({
   conditions: {...item.conditions}
 })))
 const activeSchema = ref<ExportFilterSchema[]>(props.schema ?? [])
+const schemaGeneration = ref(0)
 const activeRevision = ref(props.revision)
 const activeFingerprint = ref(props.fingerprint)
 const launching = ref(false)
@@ -145,7 +147,15 @@ watch(() => props.taskId, () => {
 watch(
     () => [props.schema, props.currentValues, props.revision, props.fingerprint] as const,
     ([schema, currentValues, revision, fingerprint], [, , previousRevision]) => {
-      if (launchOwner !== null || revision === previousRevision) {
+      if (launchOwner !== null) {
+        return
+      }
+      if (revision === previousRevision) {
+        const nextSchema = schema ?? []
+        if (!isEqual(nextSchema, activeSchema.value)) {
+          activeSchema.value = nextSchema
+          schemaGeneration.value += 1
+        }
         return
       }
       schemaLoaded = schema !== undefined

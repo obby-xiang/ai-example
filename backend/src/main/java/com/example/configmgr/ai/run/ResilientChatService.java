@@ -1503,8 +1503,26 @@ public class ResilientChatService {
         boolean normalFinish = finish == UpstreamErrorClassifier.Finish.STOP
                 || finish == UpstreamErrorClassifier.Finish.LENGTH
                 || finish == UpstreamErrorClassifier.Finish.UNKNOWN;
-        return state.createEntryCorrecting && normalFinish && !round.accumulator.hasToolCalls()
-                && !hasAttemptToolEvidence(state.runId, round.startedAtMs);
+        return normalFinish && !round.accumulator.hasToolCalls()
+                && (state.createEntryCorrecting && !hasAttemptToolEvidence(state.runId, round.startedAtMs)
+                || hasFailedCreateTask(state.runId));
+    }
+
+    private boolean hasFailedCreateTask(String runId) {
+        try {
+            List<PendingToolCall> pendings = this.store.pendings(runId);
+            boolean created = pendings.stream().anyMatch(pending -> AiToolNames.CREATE_TASK.equals(pending.getName())
+                    && pending.isExecuted() && pending.effectiveOutcome() == ToolOutcome.OK
+                    && pending.getCreatedTaskId() != null);
+            return !created && pendings.stream().anyMatch(pending -> AiToolNames.CREATE_TASK.equals(pending.getName())
+                    && pending.effectiveOutcome() == ToolOutcome.FAILED && !pending.isExecuted()
+                    && pending.getCreatedTaskId() == null);
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("create-entry-correction-tool-evidence")) {
+                log.warn("create entry correction tool evidence unavailable runId={}", runId, ex);
+            }
+            return true;
+        }
     }
 
     private boolean hasAttemptToolEvidence(String runId, long attemptStartedAtMs) {

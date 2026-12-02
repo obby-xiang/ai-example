@@ -592,13 +592,8 @@ public class ToolPreflightService {
         }
 
         ConditionsRequest requestedConditions = conditionsOf(argumentsJson);
-        JsonNode conditionsNode = requestedConditions.node();
-        PreflightReport.Check conditionCheck = checkCreateConditions(requestedConditions, requested, defCodes, type, english);
-        if (conditionCheck != null) {
-            if (requestedConditions.present()) {
-                target.put("conditions", conditionsMap(conditionsNode));
-            }
-            checks.add(conditionCheck);
+        if (requestedConditions.present()) {
+            target.put("conditions", conditionsMap(requestedConditions.node()));
         }
 
         CreateImpact impact = renderCreateImpact(argumentsJson, type, title, defCodes, requestedConditions,
@@ -715,84 +710,6 @@ public class ToolPreflightService {
                     argsOf("defCodes", defCodes, "missing", defCodes), invalidDetail);
         }
         return null;
-    }
-
-    private PreflightReport.Check checkCreateConditions(ConditionsRequest requestedConditions, DefCodes requested,
-                                                        List<String> defCodes, String type, boolean english) {
-        JsonNode conditionsNode = requestedConditions.node();
-        if (!requestedConditions.present() && !"EXPORT".equalsIgnoreCase(type)) {
-            return null;
-        }
-        List<String> conditionIssues = new ArrayList<>(), conditionDetails = new ArrayList<>();
-        boolean conditionsValid = true;
-        if (!"EXPORT".equalsIgnoreCase(type)) {
-            conditionsValid = false;
-            appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
-                    "conditions apply to EXPORT tasks only (import tasks have no filter step)",
-                    "conditions 仅适用于导出（EXPORT）任务（导入没有筛选步骤）",
-                    "Filter conditions apply to export tasks only; import tasks do not use them",
-                    "筛选条件仅适用于导出任务，导入任务无需设置"));
-        } else if (conditionsNode == null || !conditionsNode.isObject()) {
-            conditionsValid = false;
-            appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
-                    "conditions must be an object; use {} for no filters (all data)",
-                    "conditions 必须是对象；不筛选（全部数据）时传 {}",
-                    "The filter condition format is invalid; provide {} for no filters (all data)",
-                    "筛选条件格式不正确；不筛选（全部数据）时请给出空条件 {}"));
-        } else if (!conditionsNode.isEmpty()
-                && (!requested.present() || requested.invalid() || defCodes.isEmpty())) {
-            conditionsValid = false;
-            appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
-                    "non-empty conditions require at least one valid defCode",
-                    "非空 conditions 至少需要一个合法的 defCode",
-                    "Provide selected configuration items and declare each condition owner",
-                    "非空条件需要已选配置项，并正确声明条件所属配置"));
-        } else if (!conditionsNode.isEmpty() && this.definitionService == null) {
-            conditionsValid = false;
-            appendConditionMessages(conditionIssues, conditionDetails, ConditionMessages.of(english,
-                    "Definition validation is unavailable; cannot create a task with conditions",
-                    "配置定义校验不可用，不能带 conditions 创建任务",
-                    "Configuration items cannot be verified right now; the task was not created", "暂时无法核对配置项，本次未创建"));
-        } else if (!conditionsNode.isEmpty()) {
-            conditionsValid = validateConditionDefinitions(defCodes, conditionsNode, conditionIssues, conditionDetails,
-                    english);
-        }
-        return PreflightReport.check(CheckCode.CREATE_CONDITIONS, conditionsValid,
-                argsOf("conditions", conditionsMap(conditionsNode), "reasons", conditionIssues),
-                conditionsValid ? "" : String.join("；", conditionDetails));
-    }
-
-    private record ConditionMessages(String issue, String detail) {
-        static ConditionMessages of(boolean english, String issueEnglish, String issueChinese,
-                                    String detailEnglish, String detailChinese) {
-            return new ConditionMessages(english ? issueEnglish : issueChinese,
-                    english ? detailEnglish : detailChinese);
-        }
-    }
-
-    private static void appendConditionMessages(List<String> conditionIssues, List<String> conditionDetails,
-                                                ConditionMessages messages) {
-        conditionIssues.add(messages.issue());
-        conditionDetails.add(messages.detail());
-    }
-
-    private boolean validateConditionDefinitions(List<String> defCodes, JsonNode conditionsNode,
-                                                 List<String> conditionIssues, List<String> conditionDetails,
-                                                 boolean english) {
-        if (this.exportFilterConditionValidator == null) {
-            conditionIssues.add(english ? "export filter validation is unavailable" : "导出筛选校验不可用");
-            conditionDetails.add(english ? "The task was not created" : "本次未创建");
-            return false;
-        }
-        try {
-            this.exportFilterConditionValidator.normalizeCreateConditions(defCodes, conditionsNode);
-            return true;
-        } catch (IllegalArgumentException ex) {
-            conditionIssues.add(english ? "invalid declared export filter conditions" : "固定导出筛选条件无效");
-            conditionDetails.add(english ? "Check fields, operators, values and unknown keys"
-                    : "请检查筛选字段、operator、值和多余键");
-            return false;
-        }
     }
 
     private record CreateImpact(String text, String fact, String conditionText, String conditionFact) {

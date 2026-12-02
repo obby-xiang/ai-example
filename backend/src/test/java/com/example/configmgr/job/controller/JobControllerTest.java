@@ -50,8 +50,8 @@ class JobControllerTest {
 
         assertThat(response.isSuccess()).isTrue();
         assertThat(response.getData()).hasSize(500);
-        assertThat(response.getData().getFirst().taxCalcCommunityCode()).isEqualTo("TU0001");
-        assertThat(response.getData().getLast().taxCalcCommunityCode()).isEqualTo("TU0500");
+        assertThat(response.getData().getFirst().taxCalcCommunityCode()).isEqualTo("0001");
+        assertThat(response.getData().getLast().taxCalcCommunityCode()).isEqualTo("0500");
         assertThat(controller.getClass().getDeclaredMethods()).anySatisfy(method -> {
             if (method.getName().equals("taxUnits")) {
                 assertThat(method.getAnnotation(org.springframework.web.bind.annotation.GetMapping.class).value())

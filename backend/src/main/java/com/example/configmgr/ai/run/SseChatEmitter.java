@@ -3568,6 +3568,13 @@ public class SseChatEmitter {
     public List<TranscriptEntry.SegmentView> transcriptSegments(String entryId, List<TranscriptEntry.ToolCallView> calls,
                                                                 String text, String reasoning, CorrectionEvidence correctionEvidence) {
         List<TranscriptEntry.ToolCallView> expectedCalls = ObjectUtils.defaultIfNull(calls, List.of());
+        if (expectedCalls.isEmpty()) {
+            List<TranscriptEntry.SegmentView> archived = archivedTranscriptSegments(entryId, expectedCalls, text, reasoning,
+                    correctionEvidence);
+            if (archived != null) {
+                return archived;
+            }
+        }
         synchronized (this.emitLock) {
             List<TranscriptEntry.SegmentView> local = transcriptSegments(this.transcriptTimeline, entryId,
                     expectedCalls, text, reasoning, correctionEvidence);

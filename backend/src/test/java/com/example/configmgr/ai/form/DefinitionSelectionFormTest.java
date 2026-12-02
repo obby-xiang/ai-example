@@ -105,6 +105,36 @@ class DefinitionSelectionFormTest {
 	// ── ① 新任务 + 未知配置：必出平铺多选 ──────────────────────────────────
 
 	@Test
+	void exportCreateWithOpenWizardFalseStillParksRequiredNavigation() {
+		Map<String, Object> createRecord = createTaskRecord(TASK_ID);
+		createRecord.put(PendingToolCall.CREATED_TASK_ID, TASK_ID);
+		when(this.store.ledger(RUN_ID)).thenReturn(List.of(createRecord));
+		PendingToolCall created = new PendingToolCall();
+		created.setToolCallId("call-create-export");
+		created.setName(RunContextRefresher.TOOL_CREATE_TASK);
+		created.setKind(PendingToolCall.KIND_CONFIRM);
+		created.setStatus(PendingToolCall.EXECUTED);
+		created.setOutcome(ToolOutcome.OK.wire());
+		created.setArguments("{\"type\":\"EXPORT\",\"openWizard\":false}");
+		created.setCreatedTaskId(TASK_ID);
+
+		boolean parked = this.form.parkNavigateIfDue(RUN_ID,
+				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
+				List.of(created), history());
+
+		assertThat(parked).isTrue();
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<PendingToolCall>> captor = ArgumentCaptor.forClass(List.class);
+		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), eq(this.codec),
+				org.mockito.ArgumentMatchers.isNull());
+		PendingToolCall navigation = captor.getValue().getFirst();
+		assertThat(navigation.getToolCallId()).isEqualTo("host-nav-" + TASK_ID);
+		assertThat(navigation.getName()).isEqualTo(RunContextRefresher.TOOL_NAVIGATE);
+		assertThat(navigation.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":42}");
+	}
+
+	@Test
 	void parksFlatMultiSelectFormAfterCreatingAndNavigatingToTheNewTask() {
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());

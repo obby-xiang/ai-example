@@ -80,7 +80,7 @@ public class TaxUnitCatalog {
         String sequence = String.format(Locale.ROOT, "%04d", index + 1);
         TaxUnitOption unit = new TaxUnitOption(columns[0], columns[1], columns[2], columns[3], columns[4], columns[5],
                 columns[6]);
-        boolean valid = unit.taxCalcCommunityCode().equals("TU" + sequence)
+        boolean valid = unit.taxCalcCommunityCode().equals(sequence)
                 && unit.taxCalcCommunityName().equals("Synthetic Tax Unit " + sequence)
                 && unit.taxCalcCommunityNameAlias().equals("示例计税单元" + sequence)
                 && unit.territoryCode().equals(TERRITORIES.get(index % TERRITORIES.size()))

@@ -59,6 +59,7 @@ class HtaxRealExcelExportTest {
     private static final String DEF_040 = "MERP_HTAX_SS_040";
     private static final String DEF_050 = "MERP_HTAX_SS_050";
     private static final String DEF_090 = "MERP_HTAX_SS_090";
+    private static final String DEF_140 = "MERP_HTAX_SS_140";
 
     @Autowired
     private TaskService taskService;
@@ -137,7 +138,7 @@ class HtaxRealExcelExportTest {
     void regimeCombinedCommonAndDedicatedConditionsWriteOnlyMatchingRowToExcel() throws Exception {
         Job job = runExport(List.of(DEF_040), """
                 {"fields":[
-                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["TU0001"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0001"]},
                   {"fieldCode":"taxSystemType","operator":"EQ","value":"ITX"},
                   {"fieldCode":"enableFlag","operator":"EQ","value":"Y"}
                 ]}
@@ -150,7 +151,7 @@ class HtaxRealExcelExportTest {
     void categoryMultipleTaxUnitsAndEnableFlagWriteThreeMatchingRowsToExcel() throws Exception {
         Job job = runExport(List.of(DEF_050), """
                 {"fields":[
-                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["TU0001","TU0002"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0001","0002"]},
                   {"fieldCode":"enableFlag","operator":"EQ","value":"Y"}
                 ]}
                 """);
@@ -161,7 +162,7 @@ class HtaxRealExcelExportTest {
     @Test
     void sharedTaxUnitConditionFiltersEachConfigurationWithoutCrossingValues() throws Exception {
         Job job = runExport(List.of(DEF_040, DEF_050), """
-                {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["TU0001"]}]}
+                {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0001"]}]}
                 """);
 
         assertThat(excelCodes(job, DEF_040)).containsExactly("TR001", "TR002");
@@ -193,18 +194,29 @@ class HtaxRealExcelExportTest {
     }
 
     @Test
-    void rateExportWithoutConditionsWritesBothSeededRowsToExcel() throws Exception {
+    void rateExportWithoutConditionsWritesSeededRowsToExcel() throws Exception {
         Job job = runExport(List.of(DEF_090), "{}");
 
-        assertThat(excelCodes(job, DEF_090)).containsExactly("TRC001", "TRC002");
+        assertThat(excelCodes(job, DEF_090)).containsExactly("TRC001", "TRC002", "TRC003");
     }
 
     @Test
     void multipleConfigurationsWithoutConditionsWriteAllTheirRowsToSeparateExcelFiles() throws Exception {
         Job job = runExport(List.of(DEF_040, DEF_050), "{}");
 
-        assertThat(excelCodes(job, DEF_040)).containsExactly("TR001", "TR002", "TR003", "TR004");
-        assertThat(excelCodes(job, DEF_050)).containsExactly("TC001", "TC002", "TC003", "TC004");
+        assertThat(excelCodes(job, DEF_040)).containsExactly("TR001", "TR002", "TR003", "TR004", "TR005");
+        assertThat(excelCodes(job, DEF_050)).containsExactly("TC001", "TC002", "TC003", "TC004", "TC005");
+    }
+
+    @Test
+    void taxRuleExportFor0021WritesSeededRowToExcel() throws Exception {
+        Job job = runExport(List.of(DEF_140), """
+                {"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]}
+                ]}
+                """);
+
+        assertThat(excelValues(job, DEF_140, 5)).containsExactly("TRULE0021");
     }
 
     private Job runExport(List<String> defCodes, String conditions) throws Exception {
@@ -237,13 +249,17 @@ class HtaxRealExcelExportTest {
     }
 
     private List<String> excelCodes(Job job, String defCode) throws Exception {
+        return excelValues(job, defCode, 0);
+    }
+
+    private List<String> excelValues(Job job, String defCode, int columnIndex) throws Exception {
         TaskFile file = this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(job.getTaskId(), defCode, "EXPORT")
                 .orElseThrow();
         byte[] content = this.fileStorage.read(file.getStoragePath());
         try (ByteArrayInputStream input = new ByteArrayInputStream(content); Workbook workbook = WorkbookFactory.create(input)) {
             Sheet sheet = workbook.getSheetAt(0);
             return java.util.stream.IntStream.rangeClosed(1, sheet.getLastRowNum())
-                    .mapToObj(index -> sheet.getRow(index).getCell(0).getStringCellValue()).toList();
+                    .mapToObj(index -> sheet.getRow(index).getCell(columnIndex).getStringCellValue()).toList();
         }
     }
 }

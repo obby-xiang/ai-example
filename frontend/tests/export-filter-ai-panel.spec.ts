@@ -214,4 +214,47 @@ describe('AI export filter terminal rendering', () => {
     await flushPromises()
     expectSameForm(wrapper, true, '执行失败')
   })
+
+  it('shows post execution failure over the pre approved submission without mutating tool facts', async () => {
+    const current = message('succeeded')
+    const start = current.parts[0] as ToolPart
+    start.args = args(finalItems)
+    start.decision = 'approved'
+    start.submittedValues = { taskId: 7, items: finalItems }
+    start.target = { taskId: '47', jobId: '41' }
+    const check: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'job-status-check',
+      name: 'check_job_status',
+      kind2: 'BACKEND',
+      status: 'succeeded',
+      args: '{"jobId":41}',
+      result: '作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+      outcome: 'ok',
+      requiresAction: false
+    }
+    const store = useAiStore()
+    store.messages = [current, {
+      id: 'message-job-status-check',
+      role: 'assistant',
+      content: '',
+      parts: [check],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('执行失败')
+    expect(start.status).toBe('succeeded')
+    expect(start.decision).toBe('approved')
+    expect(start.submittedValues).toEqual({ taskId: 7, items: finalItems })
+    expect(check.result).toBe('作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1')
+  })
 })

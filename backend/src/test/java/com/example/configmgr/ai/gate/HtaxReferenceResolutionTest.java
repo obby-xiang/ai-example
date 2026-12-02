@@ -25,7 +25,7 @@ class HtaxReferenceResolutionTest {
     @Test
     void createTaskRejectsRemovedScopeKeysInsteadOfResolvingThem() {
         CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
-                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"scopeKeys":["TU0001"],"fields":[]}}
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"scopeKeys":["0001"],"fields":[]}}
                 """);
 
         assertThat(resolution.status()).isEqualTo(Status.FAILED);
@@ -37,7 +37,7 @@ class HtaxReferenceResolutionTest {
         CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
                 {"type":"EXPORT","defCodes":["税制配置"],"conditions":{"fields":[
                   {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":[
-                    "TU0001","Synthetic Tax Unit 0002","示例计税单元0001","TU0002"
+                    "0001","Synthetic Tax Unit 0002","示例计税单元0001","0002"
                   ]}
                 ]}}
                 """);
@@ -46,11 +46,25 @@ class HtaxReferenceResolutionTest {
         JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
         assertThat(field.path("defCode").isMissingNode()).isTrue();
         assertThat(field.path("value")).containsExactly(
-                this.mapper.getNodeFactory().textNode("TU0001"), this.mapper.getNodeFactory().textNode("TU0002"));
+                this.mapper.getNodeFactory().textNode("0001"), this.mapper.getNodeFactory().textNode("0002"));
     }
 
     @Test
-    void normalizesCommonEqStringAndInArrayAndRejectsOtherShapes() throws Exception {
+    void resolvesFourDigit0021Exactly() throws Exception {
+        CreateTaskReferenceResolver.Resolution exact = this.resolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"EQ","value":"0021"}
+                ]}}
+                """);
+
+        assertThat(exact.status()).isEqualTo(Status.RESOLVED);
+        JsonNode field = read(exact.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(this.mapper.getNodeFactory().textNode("0021"));
+    }
+
+    @Test
+    void normalizesCommonEqStringAndInArrayAndDropsInvalidOptionalConditions() throws Exception {
         CreateTaskReferenceResolver.Resolution scalar = this.resolver.resolve("""
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
                   {"fieldCode":"taxCalcCommunityCode","operator":"EQ","value":"Synthetic Tax Unit 0001"}
@@ -60,22 +74,24 @@ class HtaxReferenceResolutionTest {
         assertThat(scalar.status()).isEqualTo(Status.RESOLVED);
         JsonNode field = read(scalar.canonicalArguments()).path("conditions").path("fields").get(0);
         assertThat(field.path("operator").asText()).isEqualTo("IN");
-        assertThat(field.path("value")).containsExactly(this.mapper.getNodeFactory().textNode("TU0001"));
+        assertThat(field.path("value")).containsExactly(this.mapper.getNodeFactory().textNode("0001"));
         assertThat(this.resolver.resolve("""
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
-                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["TU0001","示例计税单元0001","TU0002"]}
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0001","示例计税单元0001","0002"]}
                 ]}}
                 """).status()).isEqualTo(Status.RESOLVED);
-        assertThat(this.resolver.resolve("""
+        CreateTaskReferenceResolver.Resolution contains = this.resolver.resolve("""
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
-                  {"fieldCode":"taxCalcCommunityCode","operator":"CONTAINS","value":"TU0001"}
+                  {"fieldCode":"taxCalcCommunityCode","operator":"CONTAINS","value":"0001"}
                 ]}}
-                """).status()).isEqualTo(Status.FAILED);
-        assertThat(this.resolver.resolve("""
+                """);
+        assertInvalidOptionalCondition(contains, "CONTAINS");
+        CreateTaskReferenceResolver.Resolution numeric = this.resolver.resolve("""
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
                   {"fieldCode":"taxCalcCommunityCode","operator":"EQ","value":1}
                 ]}}
-                """).status()).isEqualTo(Status.FAILED);
+                """);
+        assertInvalidOptionalCondition(numeric, "\"value\":1");
     }
 
     @Test
@@ -201,6 +217,18 @@ class HtaxReferenceResolutionTest {
         assertThat(ambiguous.status()).isEqualTo(Status.UNRESOLVED);
         assertThat(ambiguous.unresolved()).singleElement()
                 .returns(Reason.AMBIGUOUS, CreateTaskReferenceResolver.UnresolvedReference::reason);
+    }
+
+    private void assertInvalidOptionalCondition(CreateTaskReferenceResolver.Resolution resolution, String candidate) throws Exception {
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(read(resolution.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(resolution.originalConditions()).contains(candidate);
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.fieldIndex()).isEqualTo(-1);
+            assertThat(discarded.kind()).isEqualTo("CONDITIONS");
+            assertThat(discarded.reason()).isEqualTo("INVALID_STRUCTURE");
+            assertThat(discarded.originalCondition()).contains(candidate);
+        });
     }
 
     private JsonNode readUnchecked(String json) {

@@ -1175,6 +1175,72 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
+    void correctedCreateWithFollowingHostAndReadToolsRecoversCompleteTimeline() {
+        PendingToolCall rejected = pending("rejected-create");
+        rejected.setTranscriptSegmentRequired(false);
+        rejected.setStatus(PendingToolCall.PRECHECK_FAILED);
+        rejected.setCode(CreateTaskReferenceResolver.UNRESOLVED_CODE);
+        rejected.setOutcome(ToolOutcome.FAILED.wire());
+        rejected.setResultText("internal rejection");
+        PendingToolCall corrected = pending("corrected-create");
+        PendingToolCall host = pending("host-navigate");
+        host.setName(AiToolNames.NAVIGATE_TO);
+        host.setTranscriptReasoningVisible(false);
+        PendingToolCall ordinary = pending("ordinary-list");
+        ordinary.setName(AiToolNames.LIST_CONFIG_DEFS);
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(rejected, corrected, host, ordinary));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(rejected, corrected, host, ordinary));
+        AssistantMessage first = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("rejected-create")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "同推理"))
+                .build();
+        AssistantMessage retry = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("corrected-create")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "同推理"))
+                .build();
+        AssistantMessage navigate = AssistantMessage.builder().content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("host-navigate", "function",
+                        AiToolNames.NAVIGATE_TO, "{}")))
+                .build();
+        AssistantMessage list = AssistantMessage.builder().content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("ordinary-list", "function",
+                        AiToolNames.LIST_CONFIG_DEFS, "{}")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "同推理"))
+                .build();
+        AssistantMessage finished = assistant("完成", "final");
+        SseChatEmitter initial = emitter();
+        initial.reasoningDelta("同推理");
+        initial.reasoningEnd();
+        initial.toolStart(corrected);
+        initial.toolStart(host);
+        SseChatEmitter out = emitter();
+        out.reasoningDelta("同推理");
+        out.reasoningEnd();
+        out.toolStart(ordinary);
+        emitText(out, "完成");
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), first, response("rejected-create"),
+                retry, response("corrected-create"), navigate, response("host-navigate", AiToolNames.NAVIGATE_TO),
+                list, response("ordinary-list", AiToolNames.LIST_CONFIG_DEFS), finished), "完成");
+        snapshot.setContext(AiContext.of("tasks", "EXPORT", null, null,
+                Map.of("createEntryCorrectionUsed", true)).toMap());
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isTrue();
+        assertThat(this.persisted).filteredOn(entry -> entry.entryId().endsWith("assistant:host-navigate"))
+                .singleElement().satisfies(entry -> assertThat(entry.segments())
+                        .filteredOn(segment -> "tool".equals(segment.kind()))
+                        .extracting(TranscriptEntry.SegmentView::toolCallId).containsExactly("host-navigate"));
+        assertThat(this.persisted).filteredOn(entry -> entry.entryId().endsWith("assistant:ordinary-list"))
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.reasoning()).isEqualTo("同推理");
+                    assertThat(entry.segments()).filteredOn(segment -> "tool".equals(segment.kind()))
+                            .extracting(TranscriptEntry.SegmentView::toolCallId).containsExactly("ordinary-list");
+                });
+    }
+
+    @Test
     void formSchemaRejectedPairNeedsNoSseSegmentAndRecoveryIsIdempotent() {
         Object first = recoverInternalRejection(AiToolNames.GENERATIVE_FORM, ErrorCodes.FORM_SCHEMA_REJECTED);
         assertThat(historyComplete(first)).isTrue();

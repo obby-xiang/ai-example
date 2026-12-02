@@ -9,6 +9,7 @@ import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigDefinition.ConfigLevel;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.example.configmgr.export.filter.TaxUnitOption;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -45,6 +46,8 @@ public class CreateTaskReferenceResolver {
 
     private final TaxUnitCatalog taxUnitCatalog;
 
+    private final ExportFilterConditionValidator exportFilterConditionValidator;
+
     public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper) {
         this(catalog, mapper, null, null, new TaxUnitCatalog());
     }
@@ -54,15 +57,22 @@ public class CreateTaskReferenceResolver {
         this(catalog, mapper, definitionService, dataRowRepository, new TaxUnitCatalog());
     }
 
-    @Autowired
     public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper,
                                        DefinitionService definitionService, ConfigDataRowRepository dataRowRepository,
                                        TaxUnitCatalog taxUnitCatalog) {
+        this(catalog, mapper, definitionService, dataRowRepository, taxUnitCatalog, null);
+    }
+
+    @Autowired
+    public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper,
+                                       DefinitionService definitionService, ConfigDataRowRepository dataRowRepository,
+                                       TaxUnitCatalog taxUnitCatalog, ExportFilterConditionValidator exportFilterConditionValidator) {
         this.catalog = catalog;
         this.mapper = mapper;
         this.definitionService = definitionService;
         this.dataRowRepository = dataRowRepository;
         this.taxUnitCatalog = taxUnitCatalog;
+        this.exportFilterConditionValidator = exportFilterConditionValidator;
     }
 
     public Resolution resolve(String argumentsJson) {
@@ -77,17 +87,83 @@ public class CreateTaskReferenceResolver {
             }
             List<UnresolvedReference> unresolved = new ArrayList<>();
             List<SlotDefinition> definitions = resolveDefinitions(root, catalogEntries, unresolved);
-            if (unresolved.isEmpty()) {
-                resolveFields(root, definitions, unresolved);
-            }
             if (!unresolved.isEmpty()) {
                 return new Resolution(Status.UNRESOLVED, argumentsJson, unresolved, UNRESOLVED_CODE);
             }
-            return new Resolution(Status.RESOLVED, this.mapper.writeValueAsString(root), List.of(), null);
+            ConditionPrefill prefill = resolveOptionalConditions(root, definitions);
+            return new Resolution(Status.RESOLVED, this.mapper.writeValueAsString(root), List.of(), null,
+                    prefill.originalConditions(), prefill.discarded());
         } catch (Exception ex) {
             log.warn("could not resolve structured create_task references; creation remains blocked", ex);
             return new Resolution(Status.FAILED, argumentsJson, List.of(), FAILED_CODE);
         }
+    }
+
+    private ConditionPrefill resolveOptionalConditions(ObjectNode root, List<SlotDefinition> definitions) {
+        JsonNode conditions = root.get("conditions");
+        String original = conditions == null ? null : conditions.toString();
+        List<UnresolvedReference> invalid = new ArrayList<>();
+        List<DiscardedCondition> discarded = new ArrayList<>();
+        try {
+            resolveFields(root, definitions, invalid);
+        } catch (IllegalArgumentException ex) {
+            clearConditions(root);
+            return new ConditionPrefill(original,
+                    List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE", original)));
+        }
+        if (!invalid.isEmpty()) {
+            discarded.addAll(discardInvalidFields(root, invalid));
+        }
+        if (this.exportFilterConditionValidator != null && !root.path("conditions").isEmpty()) {
+            try {
+                this.exportFilterConditionValidator.normalizeCreateConditions(defCodes(root), root.get("conditions"));
+            } catch (IllegalArgumentException ex) {
+                String candidate = root.get("conditions").toString();
+                clearConditions(root);
+                discarded.add(new DiscardedCondition(-1, "EXPORT_FILTER", "INVALID_PREFILL", candidate));
+            }
+        }
+        return new ConditionPrefill(discarded.isEmpty() ? null : original, discarded);
+    }
+
+    private List<DiscardedCondition> discardInvalidFields(ObjectNode root, List<UnresolvedReference> invalid) {
+        JsonNode fields = root.path("conditions").get("fields");
+        if (!(fields instanceof ArrayNode array)) {
+            clearConditions(root);
+            return List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE", fields.toString()));
+        }
+        List<DiscardedCondition> discarded = new ArrayList<>();
+        ArrayNode retained = this.mapper.getNodeFactory().arrayNode();
+        for (int index = 0; index < array.size(); index++) {
+            int current = index;
+            List<UnresolvedReference> issues = invalid.stream().filter(issue -> issue.fieldIndex() == current).toList();
+            if (issues.isEmpty()) {
+                retained.add(array.get(index));
+                continue;
+            }
+            UnresolvedReference issue = issues.getFirst();
+            discarded.add(new DiscardedCondition(index, issue.kind().name(), issue.reason().name(),
+                    array.get(index).toString()));
+        }
+        if (retained.isEmpty()) {
+            clearConditions(root);
+        } else {
+            ((ObjectNode) root.get("conditions")).set("fields", retained);
+        }
+        return discarded;
+    }
+
+    private void clearConditions(ObjectNode root) {
+        root.set("conditions", this.mapper.getNodeFactory().objectNode());
+    }
+
+    private static List<String> defCodes(ObjectNode root) {
+        List<String> codes = new ArrayList<>();
+        root.path("defCodes").forEach(code -> codes.add(code.asText()));
+        return codes;
+    }
+
+    private record ConditionPrefill(String originalConditions, List<DiscardedCondition> discarded) {
     }
 
     /**
@@ -511,10 +587,20 @@ public class CreateTaskReferenceResolver {
     }
 
     public record Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,
-                             String failureCode) {
+                             String failureCode, String originalConditions,
+                             List<DiscardedCondition> discardedConditions) {
+        public Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,
+                          String failureCode) {
+            this(status, canonicalArguments, unresolved, failureCode, null, List.of());
+        }
+
         public Resolution {
             unresolved = unresolved == null ? List.of() : List.copyOf(unresolved);
+            discardedConditions = discardedConditions == null ? List.of() : List.copyOf(discardedConditions);
         }
+    }
+
+    public record DiscardedCondition(int fieldIndex, String kind, String reason, String originalCondition) {
     }
 
     public enum Reason {

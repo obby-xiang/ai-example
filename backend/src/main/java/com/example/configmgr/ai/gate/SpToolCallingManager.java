@@ -977,10 +977,33 @@ public class SpToolCallingManager implements ToolCallingManager {
         CreateTaskReferenceResolver.Resolution resolution = this.createTaskReferenceResolver.resolve(pending.getArguments());
         if (resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED) {
             pending.setArguments(resolution.canonicalArguments());
+            pending.setConditionPrefillAudit(conditionPrefillAudit(runId, pending, resolution));
         } else if (resolution.status() == CreateTaskReferenceResolver.Status.FAILED) {
             blockCreateTaskReferences(runId, pending, resolution);
         }
         return resolution;
+    }
+
+    private static Map<String, Object> conditionPrefillAudit(String runId, PendingToolCall pending,
+                                                             CreateTaskReferenceResolver.Resolution resolution) {
+        if (resolution.discardedConditions().isEmpty()) {
+            return null;
+        }
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("originalConditions", resolution.originalConditions());
+        List<Map<String, Object>> discarded = new ArrayList<>();
+        for (CreateTaskReferenceResolver.DiscardedCondition item : resolution.discardedConditions()) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("fieldIndex", item.fieldIndex());
+            entry.put("kind", item.kind());
+            entry.put("reason", item.reason());
+            entry.put("originalCondition", item.originalCondition());
+            discarded.add(entry);
+            log.info("create_task optional condition prefill discarded runId={} toolCallId={} fieldIndex={} kind={} reason={}",
+                    runId, pending.getToolCallId(), item.fieldIndex(), item.kind(), item.reason());
+        }
+        audit.put("discarded", discarded);
+        return audit;
     }
 
     private static boolean isCreateTaskReferenceBlocked(PendingToolCall pending) {
@@ -1018,7 +1041,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         PendingToolCall candidate = pendings.getFirst();
         CreateTaskReferenceResolver.Resolution resolution = createTaskResolutions.get(candidate.getToolCallId());
         if (pendings.size() == 1 && isResolvedCreateTask(candidate, resolution)
-                && !this.createTaskReferenceResolver.hasEmptyConditions(candidate.getArguments())) {
+                && (!resolution.discardedConditions().isEmpty()
+                || !this.createTaskReferenceResolver.hasEmptyConditions(candidate.getArguments()))) {
             preparePending(state, candidate, 1, resolution);
             return;
         }
@@ -1234,6 +1258,46 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
+    private static PendingToolCall findReusableKnowledgeRead(PendingToolCall candidate, List<PendingToolCall> history) {
+        if (candidate == null || !isKnowledgeReadTool(candidate.getName())) {
+            return null;
+        }
+        for (PendingToolCall previous : ObjectUtils.defaultIfNull(history, List.<PendingToolCall>of())) {
+            if (previous != null && !candidate.getToolCallId().equals(previous.getToolCallId())
+                    && candidate.getName().equals(previous.getName())
+                    && StringUtils.equals(candidate.getArguments(), previous.getArguments())
+                    && previous.effectiveOutcome() == ToolOutcome.OK && previous.getResultText() != null) {
+                return previous;
+            }
+        }
+        return null;
+    }
+
+    private ToolResponseMessage.ToolResponse reuseKnowledgeReadResult(String runId, PendingToolCall pending,
+                                                                      PendingToolCall previous) {
+        long now = System.currentTimeMillis();
+        pending.setStatus(PendingToolCall.EXECUTED);
+        pending.setOutcome(ToolOutcome.OK.wire());
+        pending.setExecuted(false);
+        pending.setExecutedBy(null);
+        pending.setResolvedAtMs(now);
+        pending.setResultText(previous.getResultText());
+        this.store.putPending(runId, pending);
+        this.registry.of(runId).toolResult(pending, true, false, previous.getResultText());
+        log.info("identical knowledge read reused runId={} toolCallId={} previousToolCallId={}", runId,
+                pending.getToolCallId(), previous.getToolCallId());
+        return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
+                modelData(pending, previous.getResultText()));
+    }
+
+    private static boolean isKnowledgeReadTool(String name) {
+        return switch (StringUtils.defaultString(name)) {
+            case "kb_lookup_term", "kb_search", "kb_read_doc", AiToolNames.LIST_CONFIG_DEFS,
+                 AiToolNames.GET_CONFIG_DEF -> true;
+            default -> false;
+        };
+    }
+
     private static boolean isCreatePrerequisiteReadTool(String name) {
         return switch (StringUtils.defaultString(name)) {
             case AiToolNames.LIST_CONFIG_DEFS, AiToolNames.GET_CONFIG_DEF, AiToolNames.LIST_TASKS,
@@ -1324,6 +1388,12 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         if (state.stepsUsed >= state.maxToolSteps) {
             skipStepLimitedPending(state, pending);
+            return;
+        }
+        PendingToolCall reusedKnowledgeRead = findReusableKnowledgeRead(pending, this.store.pendings(state.runId));
+        if (reusedKnowledgeRead != null) {
+            emitToolStartOnce(state.runId, state.toolStarted, pending);
+            state.responses.add(reuseKnowledgeReadResult(state.runId, pending, reusedKnowledgeRead));
             return;
         }
         executeLivePending(state, pending, batchSize);

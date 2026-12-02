@@ -11366,6 +11366,76 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "仅调整完整正文/推理字符串与既有SegmentView的entry归属，不修改delta、chars、Unicode字素分帧、SSE编码或transcript窗口规则。"},
         "verification-review": {"status": "checked", "reason": "独立首轮REJECTED两项Important，定向返修后re-review APPROVED；单点RED/GREEN仅采信report.md与report-review-fixes.md明确列出的边界，不冒充本审查重跑。主控最新后端mvn -o -DskipTests test-compile为BUILD SUCCESS，前端npm run build成功且3293 modules transformed，git diff --check通过；真实A–P尚未重放，不写全场景PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:5777c4303f79a50d9c950320712467ac848192b91c3392564b80a6d71c2ea55b",
+      "status": "reviewed",
+      "reason": "K32创建链、上下文压缩、transcript、前端恢复及HTAX数据定向返修共15个纳管文件，15个测试文件按规范排除。独立多轮复审逐项关闭创建失败时间边界、压缩usage及l1Due、KB门控、多owner和transcript归属问题，当前完整diff最终APPROVED。本记录仅追加提交规范证据，不改旧记录，不把单点、编译或构建结果扩大为真实全场景通过。",
+      "reviewedAt": "2026-12-03T01:12:24+08:00",
+      "reviewer": "Kimi Code独立复审代理（final APPROVED）",
+      "specChanges": [
+        {
+          "change": "已知配置的条件仅作可选预填，字段、值或结构无效时丢弃并保留内部结构化审计，不再阻断create_task；未知配置仍可澄清，start_export继续严格校验。",
+          "reason": "筛选预填错误不应阻止用户创建并在卡中手填，同时静默丢弃必须可追踪且不能影响最终导出正确性。",
+          "impact": "定义引用未决仍进入correction；原始条件与逐项丢弃原因可审计，确认与创建使用规范化后的条件，最终启动拒绝非法字段和选项。"
+        },
+        {
+          "change": "首轮无旧历史不压缩，当前run消息及其usage不参与压缩触发或清理，l1Due也只在无当前run消息时强制旧历史L1。",
+          "reason": "当前大工具交换不能让旧历史被误清或改写，压缩必须只由可压缩旧历史及固定预算驱动。",
+          "impact": "阈值、升级、硬越窗和强制L1均按旧历史判定，L1/L2/L3保留当前run消息，完整before/after token仍含当前run。"
+        },
+        {
+          "change": "失败create后只有无工具文本不得按成功DONE，但真实corrected create成功后可正常DONE。",
+          "reason": "跨请求失败不能被漏判为成功，同时已纠正并真实创建的任务不能被旧失败误伤。",
+          "impact": "无成功创建时FAILED+未执行+无createdTaskId触发结构化澄清失败；存在executed+OK+createdTaskId时正常收尾，严格证据读取异常不静默成功，纯问答不受影响。"
+        },
+        {
+          "change": "EXPORT创建后的必需选择导航不再被openWizard=false关闭。",
+          "reason": "关闭自动打开向导不能跳过完成导出所必需的配置选择。",
+          "impact": "EXPORT仍挂起host导航并进入选择卡，IMPORT的只创建语义保持。"
+        },
+        {
+          "change": "同run同名同参数的成功KB只读结果有界复用，但仅在全部执行门控通过后生效。",
+          "reason": "去重不能绕过取消、halted、预算、预检或步数限制制造新的成功工具事实。",
+          "impact": "正常重复读取复用成功结果，不跨run、不缓存失败；halted、cancelled、budget/preflight拒绝及maxToolSteps下仍走原真实结算。"
+        },
+        {
+          "change": "计税单元目录统一为0001至0500四位字符串并补齐0021及140两行完整种子引用链。",
+          "reason": "精确编码需可直接筛选，企业名保持脱敏，0021导出需要完整主数据和引用目标。",
+          "impact": "0021精确EQ归一为IN且旧TU编码无兼容映射；140含TRULE0001/TRULE0021及020/030/040/050/060/090/130引用，既有专用筛选不变，旧库不自动迁移，后续使用新空库。"
+        },
+        {
+          "change": "同revision真实schema变化才更新并重建启动筛选表单，同jobId的post FAILED覆盖启动卡pre approved/submittedValues。",
+          "reason": "迟到字段必须恢复，但同形clone不能覆盖编辑；作业执行失败也不能被受理前置事实掩盖。",
+          "impact": "字段、owner值及在途提交保护保持，异值owner不串扰；启动卡仅展示克隆段为执行失败，不改run、工具段或job事实，pending/succeeded/cancelled不回归。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java", "status": "checked", "reason": "旧历史与当前run按runId分离，阈值、usage、升级和l1Due只由旧历史驱动；L1/L2/L3合并且after回补当前token，当前消息不清理。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "EXPORT无视openWizard=false仍挂起必需导航，IMPORT尊重原开关，既有选择提交与独立推进链不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java", "status": "checked", "reason": "定义严格解析、条件可选预填，非法结构和字段可清空或逐项丢弃并记录原始候选及原因；未决定义仍失败关闭。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "写入预填审计及安全摘要，KB复用移到全部执行门控之后，仍限同run同参数OK结果，失败不复用。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "创建预检仅保留类型与配置门槛，不再把预填条件当创建阻断；条件摘要和指纹使用规范化输入，启动严格校验未改。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java", "status": "checked", "reason": "additive conditionPrefillAudit保存原始条件和结构化丢弃项，随pending JSON持久化，不向前端公开内部审计面。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "全run识别失败create但真实成功创建优先，跨attempt不再漏判，严格读取异常不静默DONE，纯问答与合法澄清保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "无必需工具段的entry优先完整归档再回退本地时间线，避免续跑相同reasoning误认领，内容和完整性校验保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/TaxUnitCatalog.java", "status": "checked", "reason": "逐行校验改为0001至0500四位编码，500条、七列、唯一性、启用和日期约束及有界加载不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/HtaxBusinessData.java", "status": "checked", "reason": "业务编码改四位并补0021、140两条税则及完整020/130引用，既有040/050/090专用筛选数据保持，旧行不自动迁移。"},
+        {"path": "backend/src/main/resources/seed/htax-tax-units.csv", "status": "checked", "reason": "500行编码与逐行序号、英文虚构名、中文虚构别名、地区循环及启用日期一致，0021精确存在且无旧TU映射。"},
+        {"path": "docs/superpowers/specs/2026-12-01-htax-common-filter-tax-units.md", "status": "checked", "reason": "目录文档与500行四位编码、示例、生成规则和拒绝旧编码兼容映射口径一致，企业信息继续脱敏。"},
+        {"path": "docs/superpowers/specs/2026-12-01-htax-config-items-structure.md", "status": "checked", "reason": "030明确四位字符串与前导零，140既有字段和引用定义未改写，旧迁移未修改。"},
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "仅按同jobId check_job_status FAILED生成展示用失败状态，memo/cache依赖覆盖后达事实，原工具段及run/job不变。"},
+        {"path": "frontend/src/components/export/ExportFilterLaunchDialog.vue", "status": "checked", "reason": "同revision用isEqual识别真实schema变化并递增generation，同形clone不重建，异revision和在途提交保护及owner规则保持。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有CreateTaskReferenceResolver、ToolPreflightService、ContextTrigger/MemoryWindow、ConfirmGate、SseChatEmitter、lodash isEqual及export-filter owner binding，无新增依赖或并行框架。"},
+        "java-api-style": {"status": "checked", "reason": "新增Resolution/审计记录及pending JSON字段保持显式契约、集合不可变和空集合语义；压缩、创建和配对方法规模有界，IDEA Reformat后diff复核未见语义回退。"},
+        "logging-exception-safety": {"status": "checked", "reason": "无效预填保留原始审计和安全摘要；严格读取、未知usage、transcript不完整和真实执行失败不包装成功，旧失败不误伤真实corrected成功。"},
+        "toc-interaction": {"status": "checked", "reason": "用户可在卡中补填并明确选择，必需导航不跳过；schema迟到恢复且编辑/在途提交受保护，post失败与取消等状态真实，N未凭未证实根因修改。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "压缩按runId隔离且当前run不触发清理，KB在全部执行门控后复用；创建/启动校验、transcript完整性及严格存储读取边界保持，无新增AI会话数据库访问。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "transcript优先完整归档后核对本地片段，正文/reasoning/toolCall配对及完整性不放宽；压缩只按run与token边界处理消息，不新增Unicode切片或SSE帧变化。"},
+        "verification-review": {"status": "checked", "reason": "独立多轮审查最终APPROVED；report.md、report-review-fixes.md、final-fixes.md、frontend-report.md、data-report.md仅作各自单点和编译证据边界，不冒充本审查重跑。主控最新后端test-compile BUILD SUCCESS，前端build成功且3293 modules transformed；真实DeepSeek/浏览器尚未本批复测，N根因未证实未改，不写全场景PASS。"}
+      }
     }
   ]
 }

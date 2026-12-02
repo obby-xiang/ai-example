@@ -23,15 +23,15 @@ class TaxUnitConditionValidatorTest {
                 mock(FormOptionSourceRegistry.class), new TaxUnitCatalog());
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, optionService);
         ExportJobInput.Item input = new ExportJobInput.Item("MERP_HTAX_SS_040",
-                Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("TU0001", "TU0002", "TU0001")));
+                Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0001", "0002", "0001")));
 
         ExportJobInput.Item normalized = validator.normalizeLaunchItem(input);
 
         assertThat(normalized.conditions()).containsOnlyKeys("fields");
         assertThat(normalized.conditions().get("fields")).isEqualTo(List.of(Map.of(
-                "fieldCode", "taxCalcCommunityCode", "operator", "IN", "value", List.of("TU0001", "TU0002"))));
+                "fieldCode", "taxCalcCommunityCode", "operator", "IN", "value", List.of("0001", "0002"))));
         ExportJobInput.Item unknown = new ExportJobInput.Item("MERP_HTAX_SS_040",
-                Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("TU0001", "TU9999")));
+                Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0001", "TU0021")));
         assertThatThrownBy(() -> validator.normalizeLaunchItem(unknown))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Unknown or disabled tax unit code");

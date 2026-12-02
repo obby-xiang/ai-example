@@ -190,8 +190,8 @@ public class DefinitionSelectionForm extends HostForm {
      *     再失败不再重发（第二次失败交回模型/UI），旧 run 恢复（本批没有这条失败条目）同样不触发。</li>
      * </ol>
      *
-     * <p>{@code create_task(openWizard=false)} 表示只创建，禁止首发自动导航；以后用户明确打开或配置任务时，
-     * 既有导航回执与配置链仍可正常使用。
+     * <p>{@code create_task(openWizard=false)} 对 IMPORT 表示只创建，禁止首发自动导航；以后用户明确打开或配置任务时，
+     * 既有导航回执与配置链仍可正常使用。EXPORT 的选择向导弹卡是必需流程，不受该参数关闭影响。
      *
      * <p>两个触发点都要求 {@code createdTaskInRun} 与当前 {@code context.taskId} 绑定、任务类型
      * 可判定（首发优先取 {@code create_task} 入参 type，重试取上下文权威类型）；首发要求本批没有
@@ -239,9 +239,6 @@ public class DefinitionSelectionForm extends HostForm {
     private NavigationDecision resolveNavigation(AiContext context, List<PendingToolCall> settledBatch, long createdTaskId) {
         PendingToolCall created = settledCreateTask(settledBatch);
         if (created != null) {
-            if (!RunContextRefresher.openWizard(created.getArguments())) {
-                return null;
-            }
             Long createdInBatch = created.getCreatedTaskId();
             if (createdInBatch == null || createdTaskId != createdInBatch) {
                 return null;
@@ -252,7 +249,7 @@ public class DefinitionSelectionForm extends HostForm {
                 type = context.getTaskType();
             }
             String page = wizardPage(type);
-            if (page == null) {
+            if (page == null || !EXPORT_PAGE.equals(page) && !RunContextRefresher.openWizard(created.getArguments())) {
                 return null;
             }
             if (settledBatch.stream()
