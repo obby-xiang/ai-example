@@ -9,7 +9,7 @@ const labels = { commonTitle: '公共筛选' }
 const commonField = { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT' as const, required: false }
 
 describe('export filter FormRenderer adapter', () => {
-  it('expands one common tax unit filter into all selected configurations as unique codes', () => {
+  it('expands one common tax unit filter into all owning configurations as unique codes', () => {
     const schema: ExportFilterSchema[] = [
       {
         defCode: 'MERP_HTAX_SS_040',
@@ -28,7 +28,7 @@ describe('export filter FormRenderer adapter', () => {
     ]
     const plan = createExportFilterFormPlan(schema, [
       { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } },
-      { defCode: 'MERP_HTAX_SS_050', conditions: {} }
+      { defCode: 'MERP_HTAX_SS_050', conditions: { taxCalcCommunityCode: ['TU0001'] } }
     ], labels)
 
     const items = exportFilterItems(plan, {

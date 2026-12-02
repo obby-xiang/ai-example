@@ -280,10 +280,10 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     /**
-     * 导出配置不再自动代选：始终由 {@link #parkIfDue} 显示可编辑选择卡，避免已知配置绕过人工核对。
+     * 导出配置不自动代选；只有用户真实提交同 purpose 选择表单后，才用提交值接入既有选择/推进链。
      * 其他任务类型保留原通道判据。
      *
-     * @return 导出页始终为 {@code false}
+     * @return 已挂起用户提交值对应的选择工具时返回 {@code true}
      */
     public boolean parkSelectDefinitionsIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
                                               List<Message> history) {
@@ -292,7 +292,7 @@ public class DefinitionSelectionForm extends HostForm {
         }
         try {
             if (EXPORT_PAGE.equals(context.getPage())) {
-                return false;
+                return parkSubmittedDefinitionSelection(runId, context, settledBatch, history);
             }
             Long createdTaskId = createdTaskInRun(runId);
             if (createdTaskId == null || !createdTaskId.equals(context.getTaskId())) {
@@ -333,6 +333,60 @@ public class DefinitionSelectionForm extends HostForm {
             log.warn("host select_definitions was not sent (continue on existing path) runId={}", runId, ex);
             return false;
         }
+    }
+
+    private boolean parkSubmittedDefinitionSelection(String runId, AiContext context,
+                                                     List<PendingToolCall> settledBatch, List<Message> history) {
+        if (context.getTaskId() == null || !SELECT_DEFS_STEP.equals(context.getStep())
+                || isHandledInBatch(settledBatch, AiToolNames.SELECT_DEFINITIONS)) {
+            return false;
+        }
+        Optional<List<String>> submitted = submittedDefinitionCodes(settledBatch);
+        if (submitted.isEmpty()) {
+            return false;
+        }
+        String toolCallId = SELECT_TOOL_CALL_ID_PREFIX + context.getTaskId();
+        if (hasIssued(runId, toolCallId)) {
+            return false;
+        }
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        arguments.put("codes", submitted.get());
+        arguments.put("mode", "REPLACE");
+        Optional<String> json = toJson(arguments);
+        if (json.isEmpty()) {
+            return false;
+        }
+        log.info("user submitted definitions; host sends select_definitions runId={} taskId={} codes={}", runId,
+                context.getTaskId(), submitted.get());
+        return shouldPark(runId, history,
+                withToolTimeout(frontendTool(toolCallId, AiToolNames.SELECT_DEFINITIONS, json.get())));
+    }
+
+    private static Optional<List<String>> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
+        for (PendingToolCall pending : ObjectUtils.defaultIfNull(settledBatch, List.<PendingToolCall>of())) {
+            if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.resolved()
+                    || pending.effectiveOutcome() != ToolOutcome.OK) {
+                continue;
+            }
+            JsonNode arguments = parseJson(pending.getArguments());
+            if (arguments == null || !GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS.equals(
+                    arguments.path("form").path("purpose").asText())) {
+                continue;
+            }
+            JsonNode result = parseJson(pending.getResultText());
+            JsonNode values = result == null ? null : result.get(FIELD_KEY);
+            if (values == null || !values.isArray() || values.isEmpty()) {
+                return Optional.empty();
+            }
+            Set<String> codes = new LinkedHashSet<>();
+            for (JsonNode value : values) {
+                if (!value.isTextual() || StringUtils.isBlank(value.asText()) || !codes.add(value.asText())) {
+                    return Optional.empty();
+                }
+            }
+            return Optional.of(List.copyOf(codes));
+        }
+        return Optional.empty();
     }
 
     /**

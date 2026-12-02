@@ -4203,6 +4203,7 @@ public class ResilientChatService {
             return forceEmitter ? null : entries;
         }
         boolean correctionActive = isCorrectionMarked(snapshot, EXPORT_CORRECTION_MARKER)
+                || isCorrectionMarked(snapshot, CREATE_ENTRY_CORRECTION_MARKER)
                 || StringUtils.isNotEmpty(correctionPrefix(snapshot))
                 || StringUtils.isNotEmpty(CorrectionPrefixes.parkedFullText(snapshot));
         SseChatEmitter.CorrectionEvidence correctionEvidence = correctionActive
@@ -4304,9 +4305,16 @@ public class ResilientChatService {
                                              PersistedEntryLookup persistedEntries) {
         TranscriptEntry entry = entries.get(index);
         List<TranscriptEntry.ToolCallView> requiredCalls = requiredTranscriptCalls(entry);
+        int createEntryPair = persistedEntries.isCreateEntryCorrection() ? createEntryPairIndex(entries, index) : -1;
         if (requiredCalls.isEmpty()) {
-            entries.set(index, entry.withSegments(List.of()));
+            List<TranscriptEntry.SegmentView> contentSegments = createEntryPair < 0 ? null
+                    : out.transcriptSegments(entry.entryId(), List.of(), entry.text(), entry.reasoning());
+            entries.set(index, entry.withSegments(contentSegments == null ? List.of() : contentSegments));
             return true;
+        }
+        if (createEntryPair >= 0) {
+            entry = withoutClaimedInternalContent(entries.get(createEntryPair), entry);
+            entries.set(index, entry);
         }
         TranscriptEntry recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
         List<TranscriptEntry.SegmentView> segments;
@@ -4338,6 +4346,55 @@ public class ResilientChatService {
             }
         }
         return true;
+    }
+
+    private static int createEntryPairIndex(List<TranscriptEntry> entries, int index) {
+        TranscriptEntry entry = entries.get(index);
+        int direction = isUnresolvedCreate(entry) ? 1 : isCorrectedCreate(entry) ? -1 : 0;
+        if (direction == 0) {
+            return -1;
+        }
+        for (int i = index + direction; i >= 0 && i < entries.size(); i += direction) {
+            TranscriptEntry candidate = entries.get(i);
+            if ("tool".equals(candidate.kind())) {
+                continue;
+            }
+            boolean paired = direction > 0 ? isCorrectedCreate(candidate) : isUnresolvedCreate(candidate);
+            return paired ? i : -1;
+        }
+        return -1;
+    }
+
+    private static boolean isUnresolvedCreate(TranscriptEntry entry) {
+        if (!"assistant".equals(entry.kind()) || entry.toolCalls().size() != 1
+                || !AiToolNames.CREATE_TASK.equals(entry.toolCalls().getFirst().name())
+                || !requiredTranscriptCalls(entry).isEmpty()) {
+            return false;
+        }
+        Object state = entry.toolCallStates().get(entry.toolCalls().getFirst().id());
+        return state instanceof Map<?, ?> values
+                && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(values.get("code"));
+    }
+
+    private static boolean isCorrectedCreate(TranscriptEntry entry) {
+        return "assistant".equals(entry.kind()) && entry.toolCalls().size() == 1
+                && AiToolNames.CREATE_TASK.equals(entry.toolCalls().getFirst().name())
+                && requiredTranscriptCalls(entry).size() == 1;
+    }
+
+    private static TranscriptEntry withoutClaimedInternalContent(TranscriptEntry previous, TranscriptEntry entry) {
+        if (!isPersistedSegmentContentComplete(previous.segments(), previous.text(), previous.reasoning())) {
+            return entry;
+        }
+        String text = entry.text();
+        String reasoning = entry.reasoning();
+        if (StringUtils.isNotEmpty(text) && StringUtils.equals(text, previous.text())) {
+            text = "";
+        }
+        if (StringUtils.isNotEmpty(reasoning) && StringUtils.equals(reasoning, previous.reasoning())) {
+            reasoning = "";
+        }
+        return entry.withContent(text, reasoning);
     }
 
     private static TranscriptEntry persistedToolEntry(TranscriptEntry entry,
@@ -4742,6 +4799,10 @@ public class ResilientChatService {
 
         private PersistedEntryLookup(RunSnapshot snapshot) {
             this.snapshot = snapshot;
+        }
+
+        private boolean isCreateEntryCorrection() {
+            return isCorrectionMarked(this.snapshot, CREATE_ENTRY_CORRECTION_MARKER);
         }
 
         private TranscriptEntry find(TranscriptEntry entry) {

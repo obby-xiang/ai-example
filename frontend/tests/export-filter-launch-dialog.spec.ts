@@ -5,7 +5,7 @@ import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDial
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import ConditionForm from '@/components/wizard/ConditionForm.vue'
-import type { ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse, TaxUnitOption } from '@/types/export-filter'
+import type { ExportFilterItemInput, ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse, TaxUnitOption } from '@/types/export-filter'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import { ElOption, ElSelect } from 'element-plus'
 import { ApiError } from '@/api/http'
@@ -82,6 +82,45 @@ const schema: ExportFilterSchema[] = [{
   ]
 }]
 
+const htaxSchema: ExportFilterSchema[] = [{
+  defCode: 'MERP_HTAX_SS_040',
+  defName: '税制配置',
+  fields: [
+    { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
+    { key: 'taxRegimeName', label: '税制名称', control: 'FUZZY_TEXT', required: false },
+    {
+      key: 'taxSystemType', label: '税务体系类型', control: 'SINGLE_SELECT', required: false,
+      options: [{ value: 'ITX', label: 'ITX' }, { value: 'WHT', label: 'WHT' }]
+    },
+    {
+      key: 'enableFlag', label: '有效标识', control: 'SINGLE_SELECT', required: false,
+      options: [{ value: 'Y', label: 'Y' }, { value: 'N', label: 'N' }]
+    },
+    { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+  ]
+}, {
+  defCode: 'MERP_HTAX_SS_050',
+  defName: '税种配置',
+  fields: [
+    { key: 'taxCategoryCode', label: '税种编码', control: 'EXACT_TEXT', required: false },
+    { key: 'taxCategoryName', label: '税种名称', control: 'FUZZY_TEXT', required: false },
+    { key: 'taxCategoryType', label: '税种类型', control: 'EXACT_TEXT', required: false },
+    {
+      key: 'enableFlag', label: '有效标识', control: 'SINGLE_SELECT', required: false,
+      options: [{ value: 'Y', label: 'Y' }, { value: 'N', label: 'N' }]
+    },
+    { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+  ]
+}]
+
+const htaxValues: ExportFilterItemInput[] = [
+  { defCode: 'MERP_HTAX_SS_040', conditions: { enableFlag: 'Y' } },
+  {
+    defCode: 'MERP_HTAX_SS_050',
+    conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0001', 'TU0002'] }
+  }
+]
+
 beforeEach(() => {
   api.options.mockReset()
   api.taxUnits.mockReset()
@@ -96,6 +135,109 @@ beforeEach(() => {
 })
 
 describe('ExportFilterLaunchDialog', () => {
+  it('keepsDistinctOwnerTaxUnitsInOwnerFieldsAcrossRefreshAndUnchangedSubmit', async () => {
+    api.taxUnits.mockResolvedValue([])
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const distinctOwnerValues: ExportFilterItemInput[] = [
+      {
+        defCode: 'MERP_HTAX_SS_040',
+        conditions: { enableFlag: 'Y', taxCalcCommunityCode: ['TU0001'] }
+      },
+      {
+        defCode: 'MERP_HTAX_SS_050',
+        conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0002'] }
+      }
+    ]
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 9,
+        schema: htaxSchema,
+        currentValues: distinctOwnerValues,
+        revision: 2,
+        fingerprint: 'fp-h-distinct',
+        launchHandler
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(0)
+    expect(wrapper.find('#gf-field-def0_taxCalcCommunityCode').exists()).toBe(true)
+    expect(wrapper.find('#gf-field-def1_taxCalcCommunityCode').exists()).toBe(true)
+    expect(wrapper.findAllComponents(TaxUnitMultiSelect).map((select) => select.props('modelValue'))).toEqual([
+      ['TU0001'], ['TU0002']
+    ])
+
+    await wrapper.setProps({
+      schema: htaxSchema.map((entry) => ({ ...entry, fields: entry.fields.map((field) => ({ ...field })) })),
+      currentValues: distinctOwnerValues.map((item) => ({ ...item, conditions: { ...item.conditions } }))
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAllComponents(TaxUnitMultiSelect).map((select) => select.props('modelValue'))).toEqual([
+      ['TU0001'], ['TU0002']
+    ])
+
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+    expect(launchHandler).toHaveBeenCalledWith({
+      taskId: 9,
+      items: [
+        {
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { enableFlag: 'Y', taxCalcCommunityCode: ['TU0001'] }
+        },
+        {
+          defCode: 'MERP_HTAX_SS_050',
+          conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0002'] }
+        }
+      ],
+      revision: 2,
+      fingerprint: 'fp-h-distinct'
+    })
+  })
+
+  it('restores owner-specific H tax values through a same revision refresh and unchanged submit', async () => {
+    api.taxUnits.mockResolvedValue([])
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: 9,
+        schema: htaxSchema,
+        currentValues: htaxValues,
+        revision: 2,
+        fingerprint: 'fp-h',
+        launchHandler
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(1)
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001', 'TU0002'])
+    expect((wrapper.get('#gf-field-def1_taxCategoryType').element as HTMLInputElement).value).toBe('VAT')
+    expect(wrapper.get('#gf-field-def1_enableFlag input[value="Y"]').element).toHaveProperty('checked', true)
+
+    await wrapper.setProps({
+      schema: htaxSchema.map((entry) => ({ ...entry, fields: entry.fields.map((field) => ({ ...field })) })),
+      currentValues: htaxValues.map((item) => ({ ...item, conditions: { ...item.conditions } }))
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001', 'TU0002'])
+    expect((wrapper.get('#gf-field-def1_taxCategoryType').element as HTMLInputElement).value).toBe('VAT')
+    expect(wrapper.get('#gf-field-def1_enableFlag input[value="Y"]').element).toHaveProperty('checked', true)
+
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+    expect(launchHandler).toHaveBeenCalledWith({
+      taskId: 9,
+      items: htaxValues,
+      revision: 2,
+      fingerprint: 'fp-h'
+    })
+  })
+
   it('uses the flat FormRenderer and its actions for the AI inline card', async () => {
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {

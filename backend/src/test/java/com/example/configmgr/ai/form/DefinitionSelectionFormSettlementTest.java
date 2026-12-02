@@ -14,10 +14,12 @@ import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
 
@@ -79,8 +81,11 @@ class DefinitionSelectionFormSettlementTest {
 
 	private DefinitionSelectionForm form;
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.properties.getPark().setEnabled(true);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -91,6 +96,11 @@ class DefinitionSelectionFormSettlementTest {
 		this.form = new DefinitionSelectionForm(this.store, this.registry, this.gate, this.codec, this.properties,
 				this.catalog);
 		seedNewTaskRun();
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.identity.close();
 	}
 
 	// ── ①′ 挂起不得抹掉模型那一轮的正文/推理元数据 ─────────────────────────
@@ -180,6 +190,8 @@ class DefinitionSelectionFormSettlementTest {
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
 		assertThat(onlyPending().getStatus()).as("拒绝不改状态：用户修正后还能再提交").isEqualTo(
 				PendingToolCall.PENDING);
+		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(onlyPending()),
+				List.of(new UserMessage("next")))).isFalse();
 		verify(this.emitter, never()).frontendToolResult(any(PendingToolCall.class), anyBoolean(), anyString());
 	}
 
@@ -192,6 +204,8 @@ class DefinitionSelectionFormSettlementTest {
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
 		assertThat(onlyPending().getStatus()).isEqualTo(PendingToolCall.PENDING);
+		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(onlyPending()),
+				List.of(new UserMessage("next")))).isFalse();
 	}
 
 	// ── ⑤ 重复触发防护：同一任务已挂过（含已决）就不再问 ────────────────────
@@ -210,7 +224,75 @@ class DefinitionSelectionFormSettlementTest {
 		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(1);
 	}
 
+	@Test
+	void submittedSingleDefinitionFormPersistsSelectionThenAdvances() {
+		assertSubmittedSelectionPersistsThenAdvances(List.of("CURRENCY"), false);
+	}
+
+	@Test
+	void submittedMultipleDefinitionFormsPersistSelectionThenAdvance() {
+		assertSubmittedSelectionPersistsThenAdvances(List.of("CURRENCY", "ROLE_DICT"), true);
+	}
+
+	@Test
+	void cancelledDefinitionFormDoesNotPersistOrAdvance() {
+		assertThat(park()).isTrue();
+		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID), "", "unit-test", true);
+		PendingToolCall cancelled = onlyPending();
+
+		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(cancelled),
+				List.of(new UserMessage("next")))).isFalse();
+		assertThat(this.form.parkAdvanceIfDue(RUN_ID, wizardContext(Map.of()), List.of(cancelled),
+				List.of(new UserMessage("next")))).isFalse();
+	}
+
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
+
+	private void assertSubmittedSelectionPersistsThenAdvances(List<String> codes, boolean modelForm) {
+		String joined = String.join(",", codes.stream().map(code -> "\"" + code + "\"").toList());
+		PendingToolCall submitted;
+		if (modelForm) {
+			submitted = submittedModelForm("call-model-form", joined);
+		} else {
+			assertThat(park()).isTrue();
+			GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID),
+					"{\"defCodes\":[" + joined + "]}", "unit-test");
+			submitted = onlyPending();
+		}
+
+		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(submitted),
+				List.of(new UserMessage("next")))).isTrue();
+		PendingToolCall selected = pending(DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + TASK_ID);
+		assertThat(selected.getArguments()).isEqualTo("{\"codes\":[" + joined + "],\"mode\":\"REPLACE\"}");
+		GateCalls.submit(this.gate, RUN_ID, selected.getToolCallId(), "已选择配置项", "unit-test", false,
+				ToolOutcome.OK.wire());
+		selected = pending(DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + TASK_ID);
+		assertThat(selected.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+		Map<String, Object> extra = new LinkedHashMap<>();
+		extra.put(com.example.configmgr.ai.slot.TaskSlots.EXTRA_KEY,
+				new com.example.configmgr.ai.slot.TaskSlots("EXPORT", codes).toMap());
+
+		assertThat(this.form.parkAdvanceIfDue(RUN_ID, wizardContext(extra), List.of(selected),
+				List.of(new UserMessage("next")))).isTrue();
+		assertThat(pending("host-def-next-" + TASK_ID).getArguments()).isEqualTo("{\"step\":\"EXPORT\"}");
+	}
+
+	private static PendingToolCall submittedModelForm(String toolCallId, String joinedCodes) {
+		PendingToolCall submitted = new PendingToolCall();
+		submitted.setToolCallId(toolCallId);
+		submitted.setName(GenerativeFormRules.TOOL_NAME);
+		submitted.setKind(PendingToolCall.KIND_FRONTEND);
+		submitted.setStatus(PendingToolCall.FRONTEND_RESULT);
+		submitted.setOutcome(ToolOutcome.OK.wire());
+		submitted.setArguments("{\"form\":{\"purpose\":\"" + GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS + "\"}}");
+		submitted.setResultText("{\"defCodes\":[" + joinedCodes + "]}");
+		return submitted;
+	}
+
+	private PendingToolCall pending(String toolCallId) {
+		return this.store.pendingsLenient(RUN_ID).stream()
+				.filter(pending -> toolCallId.equals(pending.getToolCallId())).findFirst().orElseThrow();
+	}
 
 	private boolean park() {
 		return this.form.parkIfDue(RUN_ID, wizardContext(Map.of()), List.of(navigateTo(TASK_ID)),

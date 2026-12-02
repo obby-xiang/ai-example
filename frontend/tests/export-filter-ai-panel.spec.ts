@@ -157,6 +157,7 @@ describe('AI export filter terminal rendering', () => {
 
     const part = store.messages[0]!.parts[0] as ToolPart
     part.exportFilterDraft = finalItems
+    part.submittedValues = { taskId: 7, items: finalItems }
     part.args = args(finalItems)
     part.requiresAction = false
     part.decision = 'approved'
@@ -200,6 +201,10 @@ describe('AI export filter terminal rendering', () => {
     historyPart.requiresAction = false
     await flushPromises()
     expectSameForm(wrapper, true, '提交未通过')
+
+    historyPart.decision = 'rejected'
+    await wrapper.vm.$nextTick()
+    expectSameForm(wrapper, true, '已取消')
 
     store.messages = [message('failed')]
     const restoredFailure = store.messages[0]!.parts[0] as ToolPart

@@ -613,8 +613,8 @@ export function isFormAwaitingOutcome(part: ToolPart): boolean {
 }
 
 /**
- * 只读卡呈现用户决定：HITL 的 decision 与 GF 的提交值优先，后续执行 status 不改写它们。
- * 无这些证据的旧数据才按 status 回退；真实失败、拒绝、取消和失效仍分别保留。
+ * 只读卡呈现用户决定：普通 HITL 的 decision 优先；表单系先保留真实失败、拒绝、取消等终态，
+ * 提交值只用于在途或成功回填。无这些证据的旧数据才按 status 回退。
  */
 export type ReadOnlyState =
     'approved'
@@ -627,15 +627,9 @@ export type ReadOnlyState =
     | 'notExecuted'
 
 function formReadOnlyState(part: ToolPart): ReadOnlyState {
-    if (part.submittedValues !== undefined && part.submittedValues !== null) {
-        return 'submitted'
-    }
-    if (part.status === 'cancelled') {
-        return 'cancelled'
-    }
     switch (part.status) {
-        case 'succeeded':
-            return 'submitted'
+        case 'cancelled':
+            return 'cancelled'
         case 'rejected':
             return 'rejected'
         case 'expired':
@@ -645,9 +639,14 @@ function formReadOnlyState(part: ToolPart): ReadOnlyState {
         case 'blocked':
         case 'skipped':
             return 'notExecuted'
-        default:
-            return 'expired'
     }
+    if (part.submittedValues !== undefined && part.submittedValues !== null) {
+        return 'submitted'
+    }
+    if (part.status === 'succeeded') {
+        return 'submitted'
+    }
+    return 'expired'
 }
 
 function decisionReadOnlyState(part: ToolPart): ReadOnlyState | null {
@@ -681,6 +680,9 @@ export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
         return formReadOnlyState(part)
     }
     if (exportFilterPendingOf(part) !== null) {
+        if (part.status === 'rejected' && part.decision === 'rejected') {
+            return 'cancelled'
+        }
         if (part.status === 'pending' || part.status === 'running') {
             const decision = decisionReadOnlyState(part)
             if (decision === 'approved') {

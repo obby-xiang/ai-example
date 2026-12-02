@@ -11322,6 +11322,50 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "LENGTH恢复保留前导正文、未持久化正文段和reasoning原文，不新增Unicode切片、SSE编码或帧格式变化，原有界分帧与transcript完整性规则不动。"},
         "verification-review": {"status": "checked", "reason": "独立review/re-review/final-review逐项复核并最终APPROVED；测试债务19项聚焦单点、最新后端test-compile和前端build已有成功证据。动态全场景尚未最终通过，真实模型/Redis/多实例及浏览器浮层不外推为全PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:1f3d6bfa82abecc54c8aeab9091b2f3f82128648b5e4a451a5953be94667b739",
+      "status": "reviewed",
+      "reason": "HTAX完整DeepSeek验收五项返修共4个纳管生产文件，6个测试文件按规范排除。独立首轮审查因多owner异值广播和transcript归属越界两项Important给出REJECTED；定向返修后逐项核对当前调用链，re-review确认两项关闭且没有新的Critical/Important，结论APPROVED。施工代理已执行IDEA Reformat并复核diff，本记录不扩大单点、编译或构建证据边界。",
+      "reviewedAt": "2026-12-02T21:23:49+08:00",
+      "reviewer": "Kimi Code独立复审代理（re-review APPROVED）",
+      "specChanges": [
+        {
+          "change": "purpose=SELECT_DEFINITIONS的generative_form只有在用户真实提交后才以提交defCodes调用select_definitions(REPLACE)，成功结算后再独立confirm_step(EXPORT)。",
+          "reason": "模型表单回显不等于已写配置选择，自动代选会绕过用户核对；选择成功又是步骤推进的必要事实。",
+          "impact": "宿主和模型表单均不依赖原toolCallId，空、非法、取消和重复结算不推进；不读取TaskSlots自动代选，原选择校验、权威槽位及推进去重保持。"
+        },
+        {
+          "change": "公共计税单元仅在无既有owner、单owner或多owner规范化同值时使用公共控件和既有目标写回，多owner异值改用各defCode自己的字段。",
+          "reason": "公共视觉分组不能把第一个owner的值广播到条件不同的其他配置，刷新和原样提交必须保留归属。",
+          "impact": "H单owner的050计税单元、taxCategoryType和enableFlag可回显并原样提交；多owner异值分别编辑和提交，无前值新增公共筛选路径保持。"
+        },
+        {
+          "change": "表单系failed、cancelled、rejected、expired、blocked、skipped等真实终态优先于pre提交值，启动筛选卡明确用户取消显示已取消。",
+          "reason": "提交受理是前置事实，不能覆盖后续真实执行结局或把用户取消误写成提交未通过。",
+          "impact": "pending/running提交在途和succeeded仍显示已提交；失败、取消和拒绝按真实状态呈现，普通无decision拒绝及run/task/job事实不变。"
+        },
+        {
+          "change": "create-entry仅对相邻unresolved create/corrected create配对执行正文与推理认领去重，EXPORT correction沿用原归属路径。",
+          "reason": "Zero需要首个内部拒绝保留自己的内容、corrected create只保留工具段，但新逻辑不能抢走EXPORT correction前缀或普通工具同文内容。",
+          "impact": "配对要求唯一create_task、真实unresolved code和required transcript call形状；其他entry不清理，required tool段、内容完整性、未知内容和归档校验不放宽。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "真实SELECT_DEFINITIONS表单提交经resolved/OK、purpose及非空唯一编码校验后挂起REPLACE选择；成功后由原独立confirm_step链推进，取消和非法值无副作用。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "create-entry标记和相邻create配对限定新内容归属，EXPORT与公共工具保持原路径；缺证据不去重，required tool及完整性检查继续失败关闭。"},
+        {"path": "frontend/src/utils/blocks.ts", "status": "checked", "reason": "真实终态先于submittedValues，提交在途和成功不回归；启动卡rejected+明确用户decision映射取消，仅改展示状态。"},
+        {"path": "frontend/src/utils/export-filter-form.ts", "status": "checked", "reason": "按owner及去重值决定公共或独立计税单元字段，异值不广播；既有binding、unknown条件保留和无前值新增公共筛选语义不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有HostForm/ConfirmGate、select_definitions/confirm_step、SseChatEmitter SegmentView和export-filter-form owner binding，无新增依赖、存储或第二套表单/恢复机制。"},
+        "java-api-style": {"status": "checked", "reason": "Java新增解析和配对方法规模有界，集合与Optional语义明确，未绕过既有JSON字段或返回空集合约定；施工IDEA Reformat后diff复核未见形态修正改变语义。"},
+        "logging-exception-safety": {"status": "checked", "reason": "空、非法、取消和重复表单结算不伪装推进；transcript缺配对或内容段仍真实恢复失败，执行失败不被提交值掩盖，未吞错或伪造完成。"},
+        "toc-interaction": {"status": "checked", "reason": "选择卡仍需用户明确提交，启动卡状态真实且取消文案明确；公共/独立计税单元字段按owner值选择，刷新不丢050条件，其他表单和工具拒绝文案不受影响。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "选择与推进沿用既有挂起、去重、权威上下文及状态机；create-entry和EXPORT transcript隔离且完整性不放宽，无新增AI会话数据库/Redis访问或取消绕过。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "仅调整完整正文/推理字符串与既有SegmentView的entry归属，不修改delta、chars、Unicode字素分帧、SSE编码或transcript窗口规则。"},
+        "verification-review": {"status": "checked", "reason": "独立首轮REJECTED两项Important，定向返修后re-review APPROVED；单点RED/GREEN仅采信report.md与report-review-fixes.md明确列出的边界，不冒充本审查重跑。主控最新后端mvn -o -DskipTests test-compile为BUILD SUCCESS，前端npm run build成功且3293 modules transformed，git diff --check通过；真实A–P尚未重放，不写全场景PASS。"}
+      }
     }
   ]
 }

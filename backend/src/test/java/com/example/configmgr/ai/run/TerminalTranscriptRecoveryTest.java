@@ -5,6 +5,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
+import com.example.configmgr.ai.gate.CreateTaskReferenceResolver;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
@@ -16,6 +17,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -1024,6 +1026,152 @@ class TerminalTranscriptRecoveryTest {
         assertThat(this.removeCalls).isEqualTo(removes);
         assertThat(this.persisted).filteredOn(entry -> "assistant".equals(entry.kind()))
                 .singleElement().satisfies(entry -> assertThat(entry.text()).isEqualTo("前缀后缀"));
+    }
+
+    @Test
+    void correctedToolDoesNotStealReasoningAndTextFromInternalRejectedCall() {
+        PendingToolCall rejected = pending("rejected-create");
+        rejected.setTranscriptSegmentRequired(false);
+        rejected.setStatus(PendingToolCall.PRECHECK_FAILED);
+        rejected.setCode(CreateTaskReferenceResolver.UNRESOLVED_CODE);
+        rejected.setOutcome(ToolOutcome.FAILED.wire());
+        rejected.setResultText("internal rejection");
+        PendingToolCall corrected = pending("corrected-create");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(rejected, corrected));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(rejected, corrected));
+        AssistantMessage first = AssistantMessage.builder().content("创建前缀")
+                .toolCalls(List.of(toolCall("rejected-create")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "首轮推理"))
+                .build();
+        AssistantMessage retry = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("corrected-create")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "首轮推理"))
+                .build();
+        AssistantMessage finished = assistant("完成", "final");
+        SseChatEmitter out = emitter();
+        out.reasoningDelta("首轮推理");
+        out.reasoningEnd();
+        emitText(out, "创建前缀");
+        out.toolStart(corrected);
+        emitText(out, "完成");
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), first, response("rejected-create"),
+                retry, response("corrected-create"), finished), "创建前缀完成");
+        snapshot.setContext(AiContext.of("tasks", "EXPORT", null, null,
+                Map.of("createEntryCorrectionUsed", true)).toMap());
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isTrue();
+        assertThat(this.persisted).filteredOn(entry -> entry.entryId().endsWith("assistant:rejected-create"))
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.text()).isEqualTo("创建前缀");
+                    assertThat(entry.reasoning()).isEqualTo("首轮推理");
+                    assertThat(entry.segments()).extracting(TranscriptEntry.SegmentView::kind)
+                            .containsExactly("reasoning", "text");
+                });
+        assertThat(this.persisted).filteredOn(entry -> entry.entryId().endsWith("assistant:corrected-create"))
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.text()).isEmpty();
+                    assertThat(entry.reasoning()).isEmpty();
+                    assertThat(entry.segments()).extracting(TranscriptEntry.SegmentView::kind)
+                            .containsExactly("tool");
+                });
+    }
+
+    @Test
+    void exportCorrectionKeepsSegmentedPrefixOnCorrectedCreate() {
+        PendingToolCall rejected = pending("rejected-form");
+        rejected.setName(AiToolNames.GENERATIVE_FORM);
+        rejected.setTranscriptSegmentRequired(false);
+        rejected.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+        rejected.setOutcome(ToolOutcome.REJECTED.wire());
+        rejected.setResultText("internal rejection");
+        PendingToolCall corrected = pending("corrected-create");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(rejected, corrected));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(rejected, corrected));
+        AssistantMessage first = AssistantMessage.builder().content("前缀")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("rejected-form", "function",
+                        AiToolNames.GENERATIVE_FORM, "{}")))
+                .build();
+        AssistantMessage retry = AssistantMessage.builder().content("后缀")
+                .toolCalls(List.of(toolCall("corrected-create")))
+                .build();
+        SseChatEmitter out = emitter();
+        emitText(out, "前缀");
+        emitText(out, "后缀");
+        out.toolStart(corrected);
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), first, response("rejected-form"),
+                retry, response("corrected-create")), "前缀后缀");
+        snapshot.setContext(AiContext.of("export", "EXPORT", null, null,
+                Map.of(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "前缀")).toMap());
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isTrue();
+        assertThat(this.persisted).filteredOn(entry -> entry.entryId().endsWith("assistant:corrected-create"))
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.text()).isEqualTo("前缀后缀");
+                    assertThat(entry.segments()).filteredOn(segment -> "text".equals(segment.kind()))
+                            .extracting(TranscriptEntry.SegmentView::text).containsExactly("前缀", "后缀");
+                });
+        assertThat(this.persisted).filteredOn(entry -> entry.entryId().endsWith("assistant:rejected-form"))
+                .singleElement().satisfies(entry -> assertThat(entry.segments()).isEmpty());
+    }
+
+    @Test
+    void createEntryCorrectionDoesNotClearSameContentFromFollowingOrdinaryTool() {
+        PendingToolCall rejected = pending("rejected-create");
+        rejected.setTranscriptSegmentRequired(false);
+        rejected.setStatus(PendingToolCall.PRECHECK_FAILED);
+        rejected.setCode(CreateTaskReferenceResolver.UNRESOLVED_CODE);
+        rejected.setOutcome(ToolOutcome.FAILED.wire());
+        rejected.setResultText("internal rejection");
+        PendingToolCall corrected = pending("corrected-create");
+        PendingToolCall ordinary = pending("ordinary-list");
+        ordinary.setName(AiToolNames.LIST_CONFIG_DEFS);
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(rejected, corrected, ordinary));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(rejected, corrected, ordinary));
+        AssistantMessage first = AssistantMessage.builder().content("同文")
+                .toolCalls(List.of(toolCall("rejected-create")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "同推理"))
+                .build();
+        AssistantMessage retry = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("corrected-create")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "同推理"))
+                .build();
+        AssistantMessage list = AssistantMessage.builder().content("同文")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("ordinary-list", "function",
+                        AiToolNames.LIST_CONFIG_DEFS, "{}")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "同推理"))
+                .build();
+        SseChatEmitter out = emitter();
+        out.reasoningDelta("同推理");
+        out.reasoningEnd();
+        emitText(out, "同文");
+        out.toolStart(corrected);
+        out.reasoningDelta("同推理");
+        out.reasoningEnd();
+        emitText(out, "同文");
+        out.toolStart(ordinary);
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), first, response("rejected-create"),
+                retry, response("corrected-create"), list, response("ordinary-list", AiToolNames.LIST_CONFIG_DEFS)),
+                "同文同文");
+        snapshot.setContext(AiContext.of("tasks", "EXPORT", null, null,
+                Map.of("createEntryCorrectionUsed", true)).toMap());
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isTrue();
+        assertThat(this.persisted).filteredOn(entry -> entry.entryId().endsWith("assistant:ordinary-list"))
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.text()).isEqualTo("同文");
+                    assertThat(entry.reasoning()).isEqualTo("同推理");
+                    assertThat(entry.segments()).filteredOn(segment -> "tool".equals(segment.kind()))
+                            .extracting(TranscriptEntry.SegmentView::toolCallId).containsExactly("ordinary-list");
+                });
     }
 
     @Test

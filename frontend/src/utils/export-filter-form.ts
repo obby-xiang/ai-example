@@ -31,19 +31,35 @@ export function createExportFilterFormPlan(
     const selectedSchema = schema.filter((entry) => selectedCodes.has(entry.defCode))
     const commonField = selectedSchema.flatMap((entry) => entry.fields)
         .find((field) => field.key === 'taxCalcCommunityCode')
-    const fields: FormFieldSpec[] = commonField ? [{
+    const normalizedCommonValues = new Map<string, string>()
+    const commonOwners = selectedSchema.filter((entry) => {
+        const value = currentValues.find((item) => item.defCode === entry.defCode)
+            ?.conditions.taxCalcCommunityCode
+        normalizedCommonValues.set(entry.defCode,
+            JSON.stringify(Array.isArray(value) ? [...new Set(value)] : value ?? ''))
+        return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== ''
+    })
+    const firstCommonValue = commonOwners.length > 0
+        ? normalizedCommonValues.get(commonOwners[0]!.defCode)
+        : undefined
+    const hasDistinctCommonValues = commonOwners
+        .some((entry) => normalizedCommonValues.get(entry.defCode) !== firstCommonValue)
+    const useCommonField = commonField !== undefined && !hasDistinctCommonValues
+    const fields: FormFieldSpec[] = useCommonField ? [{
         ...toExportFormField(commonField, 'common_tax_unit'),
         sectionKey: '__common__',
         sectionTitle: labels.commonTitle
     }] : []
-    const bindings: ExportFilterFieldBinding[] = commonField
+    const bindings: ExportFilterFieldBinding[] = useCommonField
         ? [{formKey: 'common_tax_unit', defCode: null, conditionKey: 'taxCalcCommunityCode'}]
         : []
-    const commonTargets = commonField ? selectedSchema.map((entry) => entry.defCode) : []
+    const commonTargets = useCommonField
+        ? (commonOwners.length > 0 ? commonOwners : selectedSchema).map((entry) => entry.defCode)
+        : []
     selectedSchema.forEach((entry, entryIndex) => {
         let sectionPending = true
         entry.fields.forEach((field) => {
-            if (field.key === 'taxCalcCommunityCode') {
+            if (field.key === 'taxCalcCommunityCode' && useCommonField) {
                 return
             }
             const formKey = `def${entryIndex}_${field.key}`

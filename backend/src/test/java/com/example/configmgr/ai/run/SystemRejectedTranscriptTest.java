@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.history.TranscriptEntries;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
@@ -60,7 +61,7 @@ class SystemRejectedTranscriptTest {
 				List.of(new TranscriptEntry.ToolCallView("create-1", "function", AiToolNames.CREATE_TASK, "{}")));
 
 		ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, true,
-				new SseChatEmitter.CorrectionEvidence("前缀", ""), false);
+				new SseChatEmitter.CorrectionEvidence("前缀", ""), false, emptyPersistedEntries());
 
 		assertThat(entries.stream().filter(entry -> "assistant".equals(entry.kind())))
 				.extracting(TranscriptEntry::text).containsExactly("前缀", "后缀", "前缀后缀", "独立正文");
@@ -95,13 +96,15 @@ class SystemRejectedTranscriptTest {
 				assistant("工具正文", "", "create-entry", toolCall("create-1", AiToolNames.CREATE_TASK)),
 				toolResponse("create-1", AiToolNames.CREATE_TASK, "waiting"));
 		SseChatEmitter out = emitter();
+		emitText(out, "工具正文");
 		out.toolStart(create);
 		emitText(out, "真实正文");
 		out.reasoningDelta("真实推理");
 		out.reasoningEnd();
 		List<TranscriptEntry> entries = buildEntries(history, List.of(create));
 
-		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false);
+		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false,
+				emptyPersistedEntries());
 
 		assertThat(populated).isNotNull();
 		TranscriptEntry projected = entries.stream()
@@ -112,7 +115,7 @@ class SystemRejectedTranscriptTest {
 		List<TranscriptEntry> unresolved = buildEntries(
 				List.of(assistant("没有公开帧的普通正文", "", "ordinary-missing-entry")), List.of());
 		Object ordinaryPopulated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out,
-				unresolved, false, false);
+				unresolved, false, null, false, emptyPersistedEntries());
 		assertThat(ordinaryPopulated).isNull();
 	}
 
@@ -131,7 +134,8 @@ class SystemRejectedTranscriptTest {
 		emitText(out, "终");
 		List<TranscriptEntry> entries = buildEntries(history, List.of(create));
 
-		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false);
+		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false,
+				emptyPersistedEntries());
 
 		assertThat(populated).isNull();
 	}
@@ -153,7 +157,7 @@ class SystemRejectedTranscriptTest {
 		List<TranscriptEntry> entries = buildEntries(history, List.of(create));
 
 		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, true,
-				new SseChatEmitter.CorrectionEvidence("", ""), false);
+				new SseChatEmitter.CorrectionEvidence("", ""), false, emptyPersistedEntries());
 
 		assertThat(populated).isNull();
 	}
@@ -171,7 +175,8 @@ class SystemRejectedTranscriptTest {
 		out.toolStart(create);
 		List<TranscriptEntry> entries = buildEntries(history, List.of(create));
 
-		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false);
+		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false,
+				emptyPersistedEntries());
 
 		assertThat(populated).isNotNull();
 		assertThat(entries.stream().filter(entry -> "assistant".equals(entry.kind()) && entry.toolCalls().isEmpty()))
@@ -234,7 +239,8 @@ class SystemRejectedTranscriptTest {
 		List<TranscriptEntry> entries = buildEntries(history, pendings);
 		List<String> entryIds = entries.stream().map(TranscriptEntry::entryId).toList();
 
-		ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false);
+		ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false,
+				emptyPersistedEntries());
 
 		assertThat(entries.stream().filter(entry -> "assistant".equals(entry.kind())))
 				.extracting(TranscriptEntry::text).containsExactlyElementsOf(assistantCount == 0
@@ -286,6 +292,28 @@ class SystemRejectedTranscriptTest {
 				new MessageJsonCodec(new ObjectMapper()), store, mock(RunRegistry.class), mock(ToolRegistry.class),
 				mock(ContextBuilder.class), mock(AiSessionService.class), properties, mock(CancellationRegistry.class),
 				mock(ToolActivityBeacon.class), null);
+	}
+
+	private static Object emptyPersistedEntries() {
+		ResilientChatService service = service();
+		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+		when(transcript.readPage(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong(),
+				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.anyInt())).thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
+		ReflectionTestUtils.setField(service, "transcript", transcript);
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setSessionId("session-empty-persisted");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		try {
+			Class<?> type = Class.forName("com.example.configmgr.ai.run.ResilientChatService$PersistedEntryLookup");
+			java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor(ResilientChatService.class,
+					RunSnapshot.class);
+			constructor.setAccessible(true);
+			return constructor.newInstance(service, snapshot);
+		} catch (ReflectiveOperationException ex) {
+			throw new AssertionError(ex);
+		}
 	}
 
 	private static AssistantMessage assistant(String text, String reasoning, String entryId,
