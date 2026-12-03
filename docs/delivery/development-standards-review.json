@@ -11474,6 +11474,33 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "本批只解析结构化defCode/conditions和目录字符串，不修改SSE正文、reasoning、Unicode字素、token分帧或transcript处理。"},
         "verification-review": {"status": "checked", "reason": "独立C1审查最终APPROVED；c1-fix.md所列单点RED/GREEN仅作其证据边界，不冒充复审重跑，主控mvn test-compile为BUILD SUCCESS。真实DeepSeek本轮C1修复前FAIL、修复后尚未重测，因此不写真实场景PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:120e7f9d10ba15bcdd709581fa0f9ca363621718d3e2df0d2bf06877fcd09ca9",
+      "status": "reviewed",
+      "reason": "list_config_defs移除level入参及过滤共2个纳管生产文件，8个测试文件按规范排除。独立逐hunk确认方法、JSON Schema、注解与YAML同步，27项目录、返回层级、排序和50上限保持，其他工具及异常覆盖未误删，最终APPROVED。",
+      "reviewedAt": "2026-12-03T09:18:24+08:00",
+      "reviewer": "Kimi Code独立复审代理（level removal APPROVED）",
+      "specChanges": [
+        {
+          "change": "list_config_defs删除level过滤入参、层级解析和非法level分支，不保留静默兼容；每项仍返回层级，工具版本升为2026-12-03.1。",
+          "reason": "目录只读调用收敛为无参全集查询，移除不再需要的过滤协议，同时保留模型判断配置层级和识别截断的能力。",
+          "impact": "JSON Schema不再含level；DefinitionService.findAll的27项目录与sortOrder/code顺序不变，50条上限和总数提示不变，其他工具与结构化异常路径不受影响。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "无参listConfigDefs直接读取findAll，删除level解析、过滤和异常分支；行内层级、完整说明、空目录、排序来源及50条截断告知保持。"},
+        {"path": "backend/src/main/resources/ai/tools.yaml", "status": "checked", "reason": "版本2026-12-03.1，list描述与注解一致移除level过滤文案，其他工具YAML条目未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "直接复用DefinitionService.findAll及现有工具注册和YAML覆盖机制，无新增依赖、过滤实现或兼容分支。"},
+        "java-api-style": {"status": "checked", "reason": "方法收敛为无参，返回集合和空值处理沿用既有API，删除废弃解析与分支，未引入通配导入、静态状态或越界方法。"},
+        "logging-exception-safety": {"status": "not-affected", "reason": "仅删除已失效的level异常入口；get_config_def、workspace、job not-found和其他非法参数仍按原带码异常浮出，无吞错或伪成功。"},
+        "toc-interaction": {"status": "checked", "reason": "模型仍可见每项层级、完整说明及真实截断总数，无level旧提示误导；无匹配和已确知编码详情入口保持。"},
+        "protocol-redis-concurrency": {"status": "not-affected", "reason": "只调整只读工具签名与描述，不修改API/SSE、Redis、租户、并发、创建或执行状态。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "不涉及正文、reasoning、SSE帧、Unicode字素或流式解析；既有结果行拼接和文本预算不变。"},
+        "verification-review": {"status": "checked", "reason": "独立逐hunk审查APPROVED；report.md仅作无参、27项顺序、50上限和版本单点证据，不冒充复审重跑。主控后端test-compile为BUILD SUCCESS；真实DeepSeek未重测，不写真实场景或全量PASS。"}
+      }
     }
   ]
 }

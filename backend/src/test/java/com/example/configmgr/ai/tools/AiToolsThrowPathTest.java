@@ -108,17 +108,6 @@ class AiToolsThrowPathTest {
     }
 
     @Test
-    void listConfigDefsIllegalLevelThrowsWithCode() {
-        // M5：非法 level 不再由 enum valueOf 抛裸 IllegalArgumentException（码会退化成
-        // TOOL_EXECUTION_FAILED）；与 createTask 同手法包一层带码的 ConflictException。
-        assertThatThrownBy(() -> aiTools.listConfigDefs("NOT_A_LEVEL"))
-                .isInstanceOfSatisfying(ConflictException.class, ex -> {
-                    assertThat(ex.getCode()).isEqualTo("ILLEGAL_ARGUMENT");
-                    assertThat(ex.getMessage()).contains("配置定义层级不合法").contains("GLOBAL");
-                });
-    }
-
-    @Test
     void createTaskIllegalArgumentThrowsWithCode() {
         assertThatThrownBy(() -> aiTools.createTask("NOT_A_TYPE", null, null, null, new ToolContext(Map.of("runId", "s5a-throw-1"))))
                 .isInstanceOfSatisfying(ConflictException.class, ex -> {

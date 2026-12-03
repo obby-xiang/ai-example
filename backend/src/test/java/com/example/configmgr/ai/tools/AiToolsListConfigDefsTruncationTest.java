@@ -43,7 +43,7 @@ class AiToolsListConfigDefsTruncationTest {
     void truncatesToMaxRowsAndAppendsTotalCountNotice() {
         when(definitionService.findAll()).thenReturn(definitions(SPEC_MAX_ROWS + 1));
 
-        String text = aiTools.listConfigDefs(null);
+        String text = aiTools.listConfigDefs();
         List<String> lines = List.of(text.split("\n", -1));
 
         assertThat(AiTools.LIST_CONFIG_DEFS_MAX_ROWS).isEqualTo(SPEC_MAX_ROWS);
@@ -62,7 +62,7 @@ class AiToolsListConfigDefsTruncationTest {
     void doesNotAppendNoticeWhenRowCountEqualsMaxRows() {
         when(definitionService.findAll()).thenReturn(definitions(SPEC_MAX_ROWS));
 
-        String text = aiTools.listConfigDefs(null);
+        String text = aiTools.listConfigDefs();
 
         assertThat(List.of(text.split("\n", -1))).hasSize(SPEC_MAX_ROWS);
         assertThat(text).doesNotContain("仅显示前").doesNotContain(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX);

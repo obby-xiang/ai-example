@@ -1,12 +1,12 @@
-version: 2026-12-02.5
+version: 2026-12-03.1
 lang: zh
 tools:
   - toolKey: list_config_defs
     title: 列出配置定义
     description: >-
       列出配置定义目录，用于按名称、编码或层级查找定义、确认编码；返回编码、名称、层级和完整说明，
-      按 sortOrder、code 稳定排序。level 可收窄为 GLOBAL/COUNTRY/TAX_UNIT，省略表示全部层级；
-      最多返回前 50 个，超出时给出总数，不把截断清单当作全集。无匹配时返回“没有找到配置定义”。
+      按 sortOrder、code 稳定排序。最多返回前 50 个，超出时给出总数，不把截断清单当作全集。
+      无匹配时返回“没有找到配置定义”。
       已确知编码且需要字段详情时改用 get_config_def；不要用本工具代替创建任务。
   - toolKey: get_config_def
     title: 读取配置定义

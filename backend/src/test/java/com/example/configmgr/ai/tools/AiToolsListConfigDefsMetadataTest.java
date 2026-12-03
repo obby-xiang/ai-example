@@ -7,6 +7,7 @@ import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,6 +15,34 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class AiToolsListConfigDefsMetadataTest {
+
+    @Test
+    void noArgumentListsAll27DefinitionsInServiceOrder() {
+        List<ConfigDefinition> definitions = new ArrayList<>();
+        for (int index = 1; index <= 27; index++) {
+            ConfigDefinition definition = new ConfigDefinition();
+            definition.setCode(String.format("DEF_%02d", index));
+            definition.setName("定义 " + index);
+            definition.setLevel(ConfigDefinition.ConfigLevel.values()[(index - 1) % 3]);
+            definition.setDescription("说明 " + index);
+            definition.setSortOrder(index);
+            definitions.add(definition);
+        }
+        DefinitionService service = mock(DefinitionService.class);
+        when(service.findAll()).thenReturn(definitions);
+        AiTools tools = new AiTools(service, mock(TaskService.class), mock(JobService.class));
+
+        String result = tools.listConfigDefs();
+        String[] lines = result.split("\n");
+
+        assertThat(lines).hasSize(27);
+        for (int index = 1; index <= 27; index++) {
+            String code = String.format("DEF_%02d", index);
+            assertThat(lines[index - 1]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + code)
+                    .contains("层级:" + ConfigDefinition.ConfigLevel.values()[(index - 1) % 3].name());
+        }
+        assertThat(result).doesNotContain(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX);
+    }
 
     @Test
     void listContainsExactlyCodeNameLevelAndUntruncatedDescription() {
@@ -28,7 +57,7 @@ class AiToolsListConfigDefsMetadataTest {
         when(definitions.findAll()).thenReturn(List.of(definition));
         AiTools tools = new AiTools(definitions, mock(TaskService.class), mock(JobService.class));
 
-        String result = tools.listConfigDefs(null);
+        String result = tools.listConfigDefs();
 
         assertThat(result).isEqualTo("- TAX（税制配置）层级:TAX_UNIT 说明:" + description);
     }

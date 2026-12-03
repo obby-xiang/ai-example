@@ -23,7 +23,7 @@ class AiToolsControlFlowTest {
         when(definitionService.findAll()).thenReturn(List.of());
         when(taskService.findAll()).thenReturn(List.of());
 
-        assertThat(tools.listConfigDefs(null)).isEqualTo(AiTools.LIST_CONFIG_DEFS_EMPTY_TEXT);
+        assertThat(tools.listConfigDefs()).isEqualTo(AiTools.LIST_CONFIG_DEFS_EMPTY_TEXT);
         assertThat(tools.listTasks()).isEqualTo(AiTools.LIST_TASKS_EMPTY_TEXT);
         assertThat(tools.getWorkspaceState(null)).isEqualTo("当前未打开任何任务，请先创建或选择一个任务");
 

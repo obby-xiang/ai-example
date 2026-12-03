@@ -92,17 +92,23 @@ class AiToolsInvocationTest {
 
     @Test
     void listConfigDefsReturnsGlmCatalog() {
-        String all = aiTools.listConfigDefs(null);
-        for (String code : List.of("SYS_PARAM", "METRIC_DICT", "ALARM_THRESHOLD", "ROLE_DICT",
-                "REGION_NETWORK", "REGION_TARIFF", "PROJECT_MEMBER", "PROJECT_ENV")) {
-            assertThat(all).contains(code);
+        String all = aiTools.listConfigDefs();
+        List<String> expected = List.of("MERP_HTAX_SS_010", "MERP_HTAX_SS_020", "MERP_HTAX_SS_030",
+                "MERP_HTAX_SS_040", "MERP_HTAX_SS_050", "MERP_HTAX_SS_060", "MERP_HTAX_SS_070",
+                "MERP_HTAX_SS_080", "MERP_HTAX_SS_090", "MERP_HTAX_SS_100", "MERP_HTAX_SS_110",
+                "MERP_HTAX_SS_115", "MERP_HTAX_SS_120", "MERP_HTAX_SS_130", "MERP_HTAX_SS_140",
+                "MERP_HTAX_SS_150", "MERP_HTAX_SS_180", "MERP_HTAX_SS_190", "MERP_HTAX_SS_200",
+                "MERP_HTAX_SS_210", "MERP_HTAX_SS_220", "MERP_HTAX_SS_230", "MERP_HTAX_SS_240",
+                "MERP_HTAX_SS_250", "MERP_HTAX_SS_260", "MERP_HTAX_SS_160", "MERP_HTAX_SS_170");
+        String[] lines = all.split("\n");
+        assertThat(lines).hasSize(27);
+        for (int index = 0; index < expected.size(); index++) {
+            assertThat(lines[index]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + expected.get(index));
         }
+        assertThat(all).doesNotContain(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX);
 
-        assertThat(aiTools.listConfigDefs("GLOBAL")).contains(SYS_PARAM);
-        assertThat(aiTools.listConfigDefs("REGION")).contains("REGION_NETWORK").doesNotContain(SYS_PARAM);
-
-        String detail = aiTools.getConfigDef(SYS_PARAM);
-        assertThat(detail).contains("配置定义: " + SYS_PARAM).contains("paramKey");
+        String detail = aiTools.getConfigDef("MERP_HTAX_SS_140");
+        assertThat(detail).contains("配置定义: MERP_HTAX_SS_140").contains("taxRuleCode");
     }
 
     // ── 用例 2：工作区快照（无任务给提示，有任务给状态）──

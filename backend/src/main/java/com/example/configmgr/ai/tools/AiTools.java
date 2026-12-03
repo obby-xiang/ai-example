@@ -162,43 +162,25 @@ public class AiTools {
     public static final String LIST_CONFIG_DEFS_TOTAL_PREFIX = "（共 ";
 
     public static final String LIST_CONFIG_DEFS_TOTAL_SUFFIX = " 个，仅显示前 " + LIST_CONFIG_DEFS_MAX_ROWS
-            + " 个；可用 level 过滤，或用 get_config_def 查看指定编码）";
+            + " 个；可用 get_config_def 查看指定编码）";
 
     /**
-     * 列出配置定义（编码/名称/层级/完整说明），可按层级筛选。
+     * 列出配置定义（编码/名称/层级/完整说明）。
      *
-     * <p><b>有界披露 + 总数 + 稳定顺序（本批收口）</b>：
-     * <ul>
-     * <li>排序：{@code sortOrder, code}（与 {@code DefinitionService#findAll} 同一口径；
-     * 按层级筛选也走同一排序，不再依赖数据库返回顺序）；</li>
-     * <li>上限 {@link #LIST_CONFIG_DEFS_MAX_ROWS}，超出时追加"共 N 个，仅显示前 M 个"——
-     * 模型因此知道这不是全集，而不是把截断清单当完整目录；</li>
-     * <li>非法 {@code level} 仍以带码异常浮出（不返回 ok=true 的失败文案）。</li>
-     * </ul>
+     * <p><b>有界披露 + 总数 + 稳定顺序</b>：排序为 {@code sortOrder, code}，与
+     * {@code DefinitionService#findAll} 同一口径；上限 {@link #LIST_CONFIG_DEFS_MAX_ROWS}，
+     * 超出时追加"共 N 个，仅显示前 M 个"，不把截断清单当完整目录。
      */
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于按名称、编码或层级查找定义、确认编码；"
-            + "返回编码、名称、层级和完整说明，按 sortOrder、code 稳定排序。level 可收窄为 GLOBAL/COUNTRY/TAX_UNIT，"
-            + "省略表示全部层级；最多返回前 50 个，超出时给出总数，不把截断清单当作全集。"
+            + "返回编码、名称、层级和完整说明，按 sortOrder、code 稳定排序。"
+            + "最多返回前 50 个，超出时给出总数，不把截断清单当作全集。"
             + "无匹配时返回“没有找到配置定义”。已确知编码且需要字段详情时改用 get_config_def；不要用本工具代替创建任务。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
-    public String listConfigDefs(
-            @ToolParam(description = "层级过滤：GLOBAL/COUNTRY/TAX_UNIT，不传返回全部", required = false) String level) {
-        ConfigDefinition.ConfigLevel parsedLevel = null;
-        if (StringUtils.isNotBlank(level)) {
-            try {
-                parsedLevel = ConfigDefinition.ConfigLevel.valueOf(level.trim().toUpperCase());
-            } catch (IllegalArgumentException e) {
-                // 参数非法不再以字符串回填（那会让 ok=true 与失败文案自相矛盾；同 createTask 手法）
-                throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                        "Invalid config definition level (supported: GLOBAL / COUNTRY / TAX_UNIT)");
-            }
-        }
-        List<ConfigDefinition> defs = parsedLevel != null
-                ? definitionService.findByLevel(parsedLevel)
-                : definitionService.findAll();
+    public String listConfigDefs() {
+        List<ConfigDefinition> defs = definitionService.findAll();
         if (defs.isEmpty()) {
             return LIST_CONFIG_DEFS_EMPTY_TEXT;
         }

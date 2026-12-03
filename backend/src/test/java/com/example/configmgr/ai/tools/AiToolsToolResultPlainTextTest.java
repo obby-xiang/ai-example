@@ -145,7 +145,7 @@ class AiToolsToolResultPlainTextTest {
         AiTools tools = tools();
 
         Map<String, String> calls = new LinkedHashMap<>();
-        calls.put("list_config_defs", "{\"level\":\"GLOBAL\"}");
+        calls.put("list_config_defs", "{}");
         calls.put("get_config_def", "{\"code\":\"CURRENCY\"}");
         calls.put("list_tasks", "{}");
         calls.put("get_workspace_state", "{\"taskId\":1}");
