@@ -424,7 +424,7 @@ public class AiTools {
      * <p><b>为什么需要它</b>：S44d 的 V2/V3 实测里 AI 只能 {@code list_tasks} 选已有任务，
      * 空任务中心的"帮我新建一个导出任务并导出 CONFIG_CODE"走不通（当年登记为【待裁决】2）。
      * 补齐后的链路：{@code create_task} → {@code navigate_to(page, taskId)}
-     * → {@code select_definitions} → {@code confirm_step} → 筛选启动确认卡 → {@code start_export}。
+     * → {@code select_definitions} → 筛选启动确认卡 → {@code start_export}。
      *
      * <p><b>披露范围（{@code *}）</b>：任务中心、任意业务页面以及没有显式工作区上下文的场景都可创建任务；
      * 已有任务或已完成任务页面也可按用户要求另建一条，无需先导航回任务中心。
@@ -752,18 +752,19 @@ public class AiTools {
      * 且 FRONTEND 通道优先，DANGER 在这里也只会变成"标注了却不生效"的失真）。
      *
      * <p><b>草案口径（2026-10-30 条件草案与提交边界裁决）</b>：勾选只形成<b>前端草案</b>
-     * （AI 对话候选存 Redis 会话），不在调用时写业务条目；业务数据库由前端在下一步
-     * （{@code confirm_step}）或启动作业前 {@code persistStepData} 提交。
+     * （AI 对话候选存 Redis 会话），不在调用时写业务条目；导出选择成功后由宿主复用任务服务持久化并
+     * 直接生成筛选启动卡，导入仍由原步骤推进链提交。
      *
      * <p><b>下发前的硬校验</b>（{@code ai/tool/WizardActionGuard}）：未知顶层键、空 {@code codes}、
      * 小写/未知 {@code mode}（前端会把 {@code "add"} 静默当成 REPLACE）、不存在的配置定义编码
      * ⇒ <b>不挂起、不下发</b>，只回填逐条原因（fail-closed）。
      */
-    @Tool(name = AiToolNames.SELECT_DEFINITIONS, description = "在工作区勾选配置项（前端执行，勾选只形成前端草案，业务库由前端在下一步/启动作业前提交）。"
+    @Tool(name = AiToolNames.SELECT_DEFINITIONS, description = "在工作区勾选配置项（前端执行；导出选择成功后由宿主持久化，导入仍由原下一步链提交）。"
             + "前置：已打开对应导出/导入向导并绑定 taskId，且当前在「选择配置」步（导出 SELECT_DEFS / 导入 UPLOAD）—— 只在它被披露的步骤调用。"
             + "选择项优先用本工具，不要用开放式文字询问。用户已明确配置定义时直接调用，不用表单重复询问"
             + "（编码、中文名称/别名、或已用 list_config_defs / get_config_def 确认的映射都算已明确）。"
-            + "勾选后不要声称已写入业务库：确认与提交由下一步（confirm_step）完成。")
+            + "导出选择成功后直接生成筛选启动确认卡，不要再调用 confirm_step；导入仍按原步骤推进。"
+            + "勾选后不要声称已写入业务库：导出由宿主在选择成功后持久化，导入由原步骤推进链提交。")
     @ToolScope({AiToolNames.SCOPE_EXPORT_SELECT_DEFS, AiToolNames.SCOPE_IMPORT_UPLOAD})
     @ToolRisk(ToolMeta.RiskLevel.WRITE)
     @ToolCategory(ToolMeta.Category.U)
@@ -813,7 +814,8 @@ public class AiTools {
             + "默认不传 step，只前进一步；合法目标步骤仍须完成必经步骤。导出步骤为 SELECT_DEFS/EXPORT，导入步骤为 UPLOAD/PRECHECK/IMPORT/PUBLISH。"
             + "前置：当前步骤校验通过。只推进到目标步骤时，目标达成即可收尾；完整执行时下一批按最新披露继续，不要在同一批里连续推进。"
             + "推进失败即停，如实说明原因与当前步骤，不要重试推进或跳步。"
-            + "导出配置选择确认后进入 EXPORT，由筛选启动确认卡核对当前草案并冻结输入；本工具不代替启动确认。"
+            + "导出选择成功后由宿主直接进入 EXPORT 并生成筛选启动确认卡，不要再为此调用本工具；"
+            + "筛选启动确认卡核对当前草案并冻结输入，本工具不代替启动确认。"
             + "本工具必须单独成批，同一批里的其它调用不得与它混用。")
     @ToolScope({AiToolNames.SCOPE_TASK_EXPORT, AiToolNames.SCOPE_TASK_IMPORT})
     @ToolRisk(ToolMeta.RiskLevel.WRITE)

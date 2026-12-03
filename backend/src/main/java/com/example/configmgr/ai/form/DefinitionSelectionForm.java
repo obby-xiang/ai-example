@@ -128,11 +128,6 @@ public class DefinitionSelectionForm extends HostForm {
     static final String SELECT_DEFS_STEP = com.example.configmgr.task.service.TaskSteps.SELECT_DEFS;
 
     /**
-     * 导出启动步骤（宿主推进的显式目标，不交给前端按页面位置推断）。
-     */
-    static final String EXPORT_STEP = com.example.configmgr.task.service.TaskSteps.EXPORT;
-
-    /**
      * 导出向导页（{@link ContextBuilder#SELECTION_PAGE_IDS} 的成员）。
      */
     static final String EXPORT_PAGE = "export";
@@ -161,11 +156,18 @@ public class DefinitionSelectionForm extends HostForm {
 
     private final DefinitionCatalog catalog;
 
+    private ExportStartForm exportStartForm;
+
     @Autowired
     public DefinitionSelectionForm(RunStore store, RunRegistry registry, ConfirmGate gate, MessageJsonCodec codec,
                                    AiProperties properties, DefinitionCatalog catalog) {
         super(store, registry, gate, codec, properties);
         this.catalog = catalog;
+    }
+
+    @Autowired
+    public void setExportStartForm(ExportStartForm exportStartForm) {
+        this.exportStartForm = exportStartForm;
     }
 
     /**
@@ -617,18 +619,11 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     /**
-     * 配置选择成功后，由宿主经既有前端 {@code confirm_step} 通道推进到导出启动步骤。
-     * 本批已有推进调用、选择失败或页面已离开选择步骤时不重复下发。
-     *
-     * <p>目标步骤显式写 {@code step=EXPORT}，不依赖页面位置推断；启动前由当前草案生成筛选确认卡。
+     * 本批配置选择成功后，持久化最终选中集、在内部推进到 {@code EXPORT}，再挂起既有筛选启动卡。
+     * 不再要求模型或宿主另发一次 {@code confirm_step}；旧推进待决条目仍由原通道完成，避免重复推进。
      */
     public boolean parkAdvanceIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
                                     List<Message> history) {
-        return shouldParkAdvance(runId, context, settledBatch, history);
-    }
-
-    public boolean shouldParkAdvance(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                                     List<Message> history) {
         if (runId == null || context == null || history == null || !isParkEnabled()
                 || context.getTaskId() == null || !EXPORT_PAGE.equals(context.getPage())
                 || !SELECT_DEFS_STEP.equals(context.getStep())
@@ -637,14 +632,19 @@ public class DefinitionSelectionForm extends HostForm {
                 || !hasSuccessfulSelection(settledBatch)) {
             return false;
         }
-        String toolCallId = "host-def-next-" + context.getTaskId();
-        if (hasIssued(runId, toolCallId)) {
+        if (hasIssued(runId, "host-def-next-" + context.getTaskId())) {
             return false;
         }
-        PendingToolCall advance = withToolTimeout(frontendTool(toolCallId, AiToolNames.CONFIRM_STEP,
-                "{\"step\":\"" + EXPORT_STEP + "\"}"));
-        log.info("definitions selected; host sends confirm_step to advance to export launch runId={} taskId={}", runId, context.getTaskId());
-        return shouldPark(runId, history, advance);
+        if (this.exportStartForm == null) {
+            throw new IllegalStateException("ExportStartForm is required after a successful definition selection");
+        }
+        log.info("definitions selected; host persists the selection and parks export launch runId={} taskId={}", runId,
+                context.getTaskId());
+        ExportStartForm.ParkResult result = this.exportStartForm.parkAfterDefinitionSelection(runId, context, history);
+        if (result == ExportStartForm.ParkResult.PARK_FAILED) {
+            throw new IllegalStateException("Export launch confirmation could not be parked after definition selection");
+        }
+        return result == ExportStartForm.ParkResult.PARKED;
     }
 
     private static boolean hasSuccessfulSelection(List<PendingToolCall> settledBatch) {

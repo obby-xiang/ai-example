@@ -103,7 +103,8 @@ public class WizardActionGuard implements FrontendToolGuard {
         if (task.getType() == Task.TaskType.EXPORT && TaskSteps.SELECT_DEFS.equals(task.getCurrentStep())
                 && (task.getItems() == null || task.getItems().isEmpty()) && !selectedOnPage) {
             return Verdict.reject(REJECTED_CODE, "尚未选择配置项，本次未推进步骤。",
-                    List.of("请先调用 select_definitions 选择至少一个配置项，成功后再单独调用 confirm_step。"));
+                    List.of("请先调用 select_definitions 选择至少一个配置项；导出选择成功后会直接生成筛选启动确认卡，"
+                            + "不要再调用 confirm_step。"));
         }
         return Verdict.accept();
     }

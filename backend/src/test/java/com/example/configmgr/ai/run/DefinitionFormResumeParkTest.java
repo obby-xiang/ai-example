@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.form.DefinitionSelectionForm;
+import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.GenerativeFormGuard;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.gate.ConfirmGate;
@@ -13,6 +14,7 @@ import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.slot.TaskSlots;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolCategory;
 import com.example.configmgr.ai.tool.ToolChannel;
@@ -74,8 +76,8 @@ import static org.mockito.Mockito.when;
  * <li>旧任务的槽位/任务号不得污染新任务：旧槽位不压制新任务的表单，表单也不预填旧选择；</li>
  * <li>已完成的旧任务（普通浏览，本轮没有 {@code create_task}）⇒ 不弹；</li>
  * <li>表单回灌后的续跑：照常交棒（选择值进历史）；</li>
- * <li>选择成功后的连续节点（{@code select_definitions} 成功 → 宿主挂起确定性 {@code confirm_step}，
- * 且目标步骤显式写 {@code EXPORT}）⇒ 宿主代替模型推进、不驱动模型，也不再问第二次配置。</li>
+ * <li>选择成功后的连续节点（{@code select_definitions} 成功 → 宿主直接交给筛选启动卡）
+ * ⇒ 不驱动模型、不再发 {@code confirm_step}，也不再问第二次配置。</li>
  * </ol>
  */
 class DefinitionFormResumeParkTest {
@@ -94,12 +96,7 @@ class DefinitionFormResumeParkTest {
 
 	private static final String CALL_SELECT = "call-select";
 
-	private static final String CALL_STEP = "call-step";
-
 	private static final String CALL_FORM = DefinitionSelectionForm.toolCallId(NEW_TASK_ID);
-
-	/** 宿主在配置选择成功后代替模型下发的确定性推进条目（id 由任务号决定）。 */
-	private static final String CALL_ADVANCE = "host-def-next-" + NEW_TASK_ID;
 
 	private InMemoryRunStore store = new InMemoryRunStore();
 
@@ -142,8 +139,13 @@ class DefinitionFormResumeParkTest {
 
 	private ResumeService service;
 
+	private ExportStartForm exportStartForm;
+
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		// 本类要的是**生产装配**（park=true）：宿主表单只在 park 下生效（见 DefinitionSelectionForm 类注）
 		this.properties.getPark().setEnabled(true);
 		this.registryContext = new AnnotationConfigApplicationContext();
@@ -184,8 +186,13 @@ class DefinitionFormResumeParkTest {
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
 				this.beacon, List.of(new GenerativeFormGuard()));
-		this.service.setDefinitionSelectionForm(new DefinitionSelectionForm(this.store, this.registry, gate,
-				this.codec, this.properties, this.catalog));
+		this.exportStartForm = mock(ExportStartForm.class);
+		when(this.exportStartForm.parkAfterDefinitionSelection(anyString(), any(), any()))
+				.thenReturn(ExportStartForm.ParkResult.PARKED);
+		DefinitionSelectionForm selectionForm = new DefinitionSelectionForm(this.store, this.registry, gate,
+				this.codec, this.properties, this.catalog);
+		selectionForm.setExportStartForm(this.exportStartForm);
+		this.service.setDefinitionSelectionForm(selectionForm);
 		// 条件表在真实链路上是同一次交棒前的最后一个宿主动作；桩只回答"该不该挂起"，候选用例不在本类。
 	}
 
@@ -194,6 +201,7 @@ class DefinitionFormResumeParkTest {
 		if (this.registryContext != null) {
 			this.registryContext.close();
 		}
+		this.identity.close();
 	}
 
 	// ── ① 新任务 + 未知配置：宿主挂表，模型不被问 ────────────────────────────
@@ -387,11 +395,10 @@ class DefinitionFormResumeParkTest {
 		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(1);
 	}
 
-	// ── ⑥ 连续节点：select_definitions 成功 → 宿主挂起 confirm_step，不再问/不再驱动模型 ──
+	// ── ⑥ 连续节点：select_definitions 成功 → 宿主直接挂起筛选启动卡 ─────────────
 
 	@Test
-	void consecutiveStepsAfterSelectionNeverAskAgain() {
-		// 勾选成功的现场：任务条目已落（defCodes 已知），上下文停在新任务的 SELECT_DEFS
+	void selectionSuccessParksExportLaunchWithoutModelConfirmStep() {
 		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS",
 				Task.TaskStatus.ACTIVE, "CURRENCY"));
 		seedCreatedTask(NEW_TASK_ID);
@@ -399,47 +406,20 @@ class DefinitionFormResumeParkTest {
 				"{\"codes\":[\"CURRENCY\"]}", PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT,
 				ToolOutcome.OK.wire())), "帮我新建一个导出任务",
 				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
+		assertThat(this.store.get(RUN_ID).getTenantId()).isEqualTo(1L);
+		assertThat(RequestContextUtils.getTenantId()).isEqualTo(1L);
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
-		// ① 宿主代替模型把确定性 confirm_step 挂起：本拍不驱动模型（也就不会再来一次文字反问/重复配置表）
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(result.body()).containsEntry("reason", "DEFINITION_STEP_ADVANCE_PARKED");
+		assertThat(result.body()).containsEntry("reason", "EXPORT_START_CONFIRM_PARKED");
 		assertThat(result.body()).containsEntry("resumed", false);
 		assertThat(result.body()).containsEntry("taskId", NEW_TASK_ID);
-		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(),
-				any());
-
-		// ② 挂起面是既有前端通道上的确定性条目（不是第二张配置表，也不直接写业务库）
+		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+		verify(this.exportStartForm).parkAfterDefinitionSelection(eq(RUN_ID), any(AiContext.class), any());
 		assertThat(this.store.pendingsLenient(RUN_ID))
-			.as("勾选成功后不重复问配置").noneMatch(pending -> CALL_FORM.equals(pending.getToolCallId()));
-		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-		assertThat(snapshot.getInFlightToolCalls()).extracting(PendingToolCall::getToolCallId)
-			.containsExactly(CALL_ADVANCE);
-		PendingToolCall advance = this.store.pending(RUN_ID, CALL_ADVANCE);
-		assertThat(advance).as("同一任务只会下发一次确定性推进").isNotNull();
-		assertThat(advance.getName()).isEqualTo("confirm_step");
-		assertThat(advance.getKind()).isEqualTo(PendingToolCall.KIND_FRONTEND);
-		assertThat(advance.getStatus()).isEqualTo(PendingToolCall.PENDING);
-		assertThat(parse(advance.getArguments()).path("step").asText())
-			.as("推进目标是确定性的 EXPORT")
-			.isEqualTo("EXPORT");
-		verify(this.emitter).suspended(eq(List.of(advance)), anyString(), anyString(), anyString());
-		verify(this.emitter).frontendToolRequest(eq(advance), any());
-
-		// ③ 用户点过确认卡（回灌成功）后到 EXPORT：不再弹配置表，照常交棒
-		settle(CALL_ADVANCE);
-		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "EXPORT",
-				Task.TaskStatus.ACTIVE, "CURRENCY"));
-		repark(List.of(entry(CALL_STEP, "confirm_step", "{}", PendingToolCall.KIND_FRONTEND,
-				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire())));
-		this.service.resume(RUN_ID);
-
-		assertThat(this.store.pendingsLenient(RUN_ID))
-			.as("启动步骤同样不得被当成配置缺口再问一次").noneMatch(pending -> CALL_FORM.equals(pending.getToolCallId()));
-		AiContext second = contextOfDriveResumed();
-		assertThat(second.getStep()).isEqualTo("EXPORT");
+				.noneMatch(pending -> "confirm_step".equals(pending.getName()))
+				.noneMatch(pending -> CALL_FORM.equals(pending.getToolCallId()));
 	}
 
 	@Test
@@ -517,6 +497,9 @@ class DefinitionFormResumeParkTest {
 
 	private void seedSuspendedRun(List<PendingToolCall> inFlight, String userMessage, AiContext context) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("test-model");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(context.toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(
@@ -526,27 +509,6 @@ class DefinitionFormResumeParkTest {
 		for (PendingToolCall pending : inFlight) {
 			this.store.putPending(RUN_ID, pending);
 		}
-	}
-
-	private void repark(List<PendingToolCall> inFlight) {
-		RunSnapshot snapshot = this.store.get(RUN_ID);
-		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		snapshot.setInFlightToolCalls(new ArrayList<>(inFlight));
-		snapshot.setAssistantContent(null);
-		this.store.save(snapshot);
-		for (PendingToolCall pending : inFlight) {
-			this.store.putPending(RUN_ID, pending);
-		}
-	}
-
-	/** 模拟用户回灌一张挂起卡（续跑前置会拒绝仍 PENDING 的外部条目）。 */
-	private void settle(String toolCallId) {
-		PendingToolCall pending = this.store.pending(RUN_ID, toolCallId);
-		pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-		pending.setOutcome(ToolOutcome.OK.wire());
-		pending.setResultText("前端已执行：" + pending.getName());
-		pending.setResolvedAtMs(System.currentTimeMillis());
-		this.store.putPending(RUN_ID, pending);
 	}
 
 	private static PendingToolCall navigateEntry(long taskId) {

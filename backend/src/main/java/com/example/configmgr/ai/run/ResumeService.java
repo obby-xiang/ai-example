@@ -1638,7 +1638,7 @@ public class ResumeService {
         else if (this.definitionSelectionForm.parkSelectDefinitionsIfDue(state.runId, state.nextHopContext,
                 state.settledInBatch, state.history)) reason = "DEFINITION_SELECT_PARKED";
         else if (this.definitionSelectionForm.parkAdvanceIfDue(state.runId, state.nextHopContext, state.settledInBatch,
-                state.history)) reason = "DEFINITION_STEP_ADVANCE_PARKED";
+                state.history)) reason = "EXPORT_START_CONFIRM_PARKED";
         else if (this.definitionSelectionForm.parkIfDue(state.runId, state.nextHopContext, state.settledInBatch,
                 state.history)) reason = "DEFINITION_FORM_PARKED";
         if (reason == null) {

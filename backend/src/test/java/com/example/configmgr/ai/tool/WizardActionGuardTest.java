@@ -4,8 +4,12 @@ import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -41,6 +45,26 @@ class WizardActionGuardTest {
         assertThat(this.guard.supports("confirm_step")).isTrue();
         assertThat(this.guard.supports("set_condition")).isFalse();
         assertThat(this.guard.supports("generative_form")).isFalse();
+    }
+
+    @Test
+    void emptyExportSelectionRejectionDoesNotAskForAnotherConfirmStep() {
+        Task task = new Task();
+        task.setId(42L);
+        task.setType(Task.TaskType.EXPORT);
+        task.setStatus(Task.TaskStatus.ACTIVE);
+        task.setCurrentStep("SELECT_DEFS");
+        task.setItems(List.of());
+        when(this.tasks.findById(42L)).thenReturn(task);
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE",
+                Map.of("pageId", "export", "selectedDefs", List.of(), "selectionSynced", true));
+
+        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments("confirm_step", "{\"step\":\"EXPORT\"}",
+                context);
+
+        assertThat(verdict.accepted()).isFalse();
+        assertThat(String.join("\n", verdict.reasons())).contains("直接生成筛选启动确认卡")
+                .doesNotContain("成功后再单独调用 confirm_step");
     }
 
     @Test

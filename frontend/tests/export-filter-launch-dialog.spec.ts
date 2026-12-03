@@ -27,6 +27,7 @@ const wizardApi = vi.hoisted(() => ({
   createJob: vi.fn(),
   listDefinitions: vi.fn(),
   goToStep: vi.fn(),
+  selectDefs: vi.fn(),
   setCondition: vi.fn()
 }))
 vi.mock('@/api/export-filter', () => ({
@@ -840,6 +841,7 @@ describe('ExportWizardView fixed filter launch', () => {
     wizardApi.createJob.mockReset()
     wizardApi.listDefinitions.mockReset()
     wizardApi.goToStep.mockReset()
+    wizardApi.selectDefs.mockReset()
     wizardApi.setCondition.mockReset()
     wizardApi.getTask.mockResolvedValue({
       id: 7,
@@ -854,6 +856,7 @@ describe('ExportWizardView fixed filter launch', () => {
     wizardApi.getIssues.mockResolvedValue({ content: [] })
     wizardApi.listDefinitions.mockResolvedValue([])
     wizardApi.goToStep.mockResolvedValue({})
+    wizardApi.selectDefs.mockResolvedValue({})
   })
 
   it('does not call legacy condition endpoint and keeps shared ConditionForm available', async () => {
@@ -886,7 +889,25 @@ describe('ExportWizardView fixed filter launch', () => {
     expect(wizardApi.setCondition).not.toHaveBeenCalled()
   })
 
-  it('opens the filter dialog and keeps only job outcome after launch', async () => {
+  it('uses next to open one filter-driven launch without a start button', async () => {
+    const selectedTask = {
+      id: 7,
+      type: 'EXPORT',
+      title: '导出任务',
+      status: 'ACTIVE',
+      currentStep: 'SELECT_DEFS',
+      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
+    }
+    wizardApi.getTask.mockResolvedValue(selectedTask)
+    wizardApi.goToStep.mockResolvedValue({ ...selectedTask, currentStep: 'EXPORT' })
+    api.schema.mockResolvedValue({
+      schema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: 4,
+      fingerprint: 'fp-frozen'
+    })
+    const launched = deferred<unknown>()
+    api.launch.mockReturnValue(launched.promise)
     const pinia = createPinia()
     setActivePinia(pinia)
     const wrapper = mount(ExportWizardView, {
@@ -896,7 +917,6 @@ describe('ExportWizardView fixed filter launch', () => {
         stubs: {
           DefSelector: true,
           ConditionForm: true,
-          ExportFilterLaunchDialog: true,
           'el-alert': true,
           'el-empty': true,
           'el-card': true,
@@ -911,23 +931,102 @@ describe('ExportWizardView fixed filter launch', () => {
     })
     await flushPromises()
 
-    await wrapper.get('[data-testid="manual-export-start"]').trigger('click')
-    const dialog = wrapper.findComponent(ExportFilterLaunchDialog)
-    expect(dialog.exists()).toBe(true)
-    expect(dialog.props('open')).toBe(true)
-    expect(dialog.props('currentValues')).toEqual([])
+    wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+    await flushPromises()
+
+    expect(wizardApi.selectDefs).toHaveBeenCalledWith('7', ['CURRENCY'])
+    expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="manual-export-start"]').exists()).toBe(false)
+    expect(api.launch).not.toHaveBeenCalled()
     expect(wizardApi.createJob).not.toHaveBeenCalled()
 
-    dialog.vm.$emit('launched', { id: 19, taskId: 7, jobType: 'EXPORT', status: 'COMPLETED' })
-    dialog.vm.$emit('update:open', false)
+    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('USD')
+    const submit = wrapper.get('[data-testid="export-filter-submit"]')
+    await submit.trigger('click')
+    await submit.trigger('click')
+    expect(api.launch).toHaveBeenCalledTimes(1)
+    expect(api.launch).toHaveBeenCalledWith('7', {
+      taskId: '7',
+      items: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+      revision: 4,
+      fingerprint: 'fp-frozen'
+    })
+
+    launched.resolve({
+      id: 19,
+      taskId: 7,
+      jobType: 'EXPORT',
+      status: 'COMPLETED',
+      progress: 1,
+      total: 1,
+      errorCount: 0,
+      warningCount: 0,
+      items: []
+    })
     await flushPromises()
+    expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(false)
     expect(wrapper.find('[data-testid="job-progress"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="export-filter-fields"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="legacy-query-conditions"]').exists()).toBe(false)
+    expect(wizardApi.createJob).not.toHaveBeenCalled()
+  })
+
+  it('cancel after next closes the filter dialog without creating a job', async () => {
+    wizardApi.getTask.mockResolvedValue({
+      id: 7,
+      type: 'EXPORT',
+      title: '导出任务',
+      status: 'ACTIVE',
+      currentStep: 'SELECT_DEFS',
+      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
+    })
+    api.schema.mockResolvedValue({
+      schema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: 4,
+      fingerprint: 'fp-frozen'
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ExportWizardView, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia],
+        stubs: {
+          DefSelector: true,
+          ConditionForm: true,
+          'el-alert': true,
+          'el-empty': true,
+          'el-card': true,
+          'el-divider': true,
+          'el-checkbox': true,
+          'el-checkbox-group': true,
+          'el-tab-pane': true,
+          'el-tabs': true,
+          'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' }
+        }
+      }
+    })
+    await flushPromises()
+
+    wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+    await flushPromises()
+    expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(true)
+
+    await wrapper.get('[data-testid="export-filter-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(false)
+    expect(api.launch).not.toHaveBeenCalled()
     expect(wizardApi.createJob).not.toHaveBeenCalled()
   })
 
   it('closes the filter dialog when the task changes', async () => {
+    wizardApi.getTask.mockResolvedValue({
+      id: 7,
+      type: 'EXPORT',
+      title: '导出任务',
+      status: 'ACTIVE',
+      currentStep: 'SELECT_DEFS',
+      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
+    })
     const pinia = createPinia()
     setActivePinia(pinia)
     const wrapper = mount(ExportWizardView, {
@@ -951,7 +1050,8 @@ describe('ExportWizardView fixed filter launch', () => {
       }
     })
     await flushPromises()
-    await wrapper.get('[data-testid="manual-export-start"]').trigger('click')
+    wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+    await flushPromises()
     expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(true)
 
     routeHolder.route.query.taskId = '8'

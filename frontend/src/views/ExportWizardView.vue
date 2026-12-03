@@ -48,15 +48,6 @@
         </el-button>
       </el-alert>
       <div class="flex items-center mb-3">
-        <el-button
-            v-if="!isReadOnly"
-            type="primary"
-            :disabled="jobRunning"
-            data-testid="manual-export-start"
-            @click="onStartExportClick"
-        >
-          {{ exportJob ? t('views.export.reExport') : t('views.export.startExport') }}
-        </el-button>
         <template v-if="exportResults.length">
           <el-divider direction="vertical"/>
           <el-button v-if="!jobRunning" size="small" :loading="isDownloadingDef(activeTab)"
@@ -446,7 +437,7 @@ const jobErrorMessage = computed(() => {
  *
  * 比较按**集合**（顺序不敏感，裁决⑤）：同一集合仅顺序不同（表格行序 vs 任务 items 序）不算变化。
  * 本函数**不**调 `tasksApi.selectDefs`：逐个勾选都落库会把后端 `currentStep` 回退到该类型的首步
- * （导出 SELECT_DEFS / 导入 UPLOAD，遗留 L-1），落库仍只发生在切步/开始导出时的 `persistStepData`。
+ * （导出 SELECT_DEFS / 导入 UPLOAD，遗留 L-1），落库仍只发生在切步时的 `persistStepData`。
  */
 function syncSelectedDefsToWorkspace(source: WorkspaceActionSource = 'UI'): void {
   const codes = [...selectedDefs.value]
@@ -883,7 +874,7 @@ function resetTaskScopedState(): void {
   inFlightDownloads.clear()
   downloading.value = null
   // 任务级 loading 标志（N1）：在途操作的 finally 有"仅同代次复位"的守卫，换任务后不会自己清；
-  // 不复位就是新任务页面上的按钮永久转圈（下一步/保存编辑/开始导出，直到刷新页面）。
+  // 不复位就是新任务页面上的按钮永久转圈（下一步/保存编辑，直到刷新页面）。
   persisting.value = false
   savingFiles.value = false
 }
@@ -1086,9 +1077,14 @@ async function nextStep(): Promise<void> {
     ElMessage.warning(t('views.export.msg.pickAtLeastOne'))
     return
   }
+  const openFilter = stepIndex.value === 0
   const outcome = await goStep(stepIndex.value + 1)
   if (!outcome.ok) {
     ElMessage.warning(outcome.displayReason ?? outcome.reason ?? t('api.error.safeUnknown'))
+    return
+  }
+  if (openFilter) {
+    filterLaunchOpen.value = true
   }
 }
 
@@ -1146,11 +1142,6 @@ async function persistStepData(
 }
 
 // ── 第 2 步：筛选启动与导出作业 ────────────────────────────────────────────────
-
-/** 人工入口只打开统一弹窗；取值、校验、失败保稿与启动防重由弹窗单一 owner 承担。 */
-function onStartExportClick(): void {
-  filterLaunchOpen.value = true
-}
 
 async function onFilterLaunched(job: Job): Promise<void> {
   filterLaunchOpen.value = false

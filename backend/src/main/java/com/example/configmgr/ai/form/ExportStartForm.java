@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.job.entity.Job;
@@ -25,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Component
@@ -61,6 +63,11 @@ public class ExportStartForm extends HostForm {
     }
 
     public ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history) {
+        return parkIfDueAtExportResult(runId, context, history, false);
+    }
+
+    private ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history,
+                                               boolean definitionSelectionCompleted) {
         if (runId == null || context == null || history == null || !isParkEnabled()) {
             return ParkResult.NOT_DUE;
         }
@@ -78,12 +85,13 @@ public class ExportStartForm extends HostForm {
                 return ParkResult.NOT_DUE;
             }
             List<PendingToolCall> pendings = this.store.pendings(runId);
-            if (!hasContinuationIntent(pendings, taskId)) {
+            if (!definitionSelectionCompleted && !hasContinuationIntent(pendings, taskId)) {
                 return ParkResult.NOT_DUE;
             }
             String toolCallId = toolCallId(runId, taskId);
             if (hasStartExport(pendings, taskId, toolCallId) || hasIssued(runId, toolCallId)
-                    || !this.store.ledgerFor(runId, toolCallId).isEmpty() || hasJobConflict(taskId)) {
+                    || !ObjectUtils.defaultIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
+                    || hasJobConflict(taskId)) {
                 return ParkResult.NOT_DUE;
             }
             String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
@@ -117,6 +125,26 @@ public class ExportStartForm extends HostForm {
                     pending.getToolCallId(), ex);
             return ParkResult.PARK_FAILED;
         }
+    }
+
+    public ParkResult parkAfterDefinitionSelection(String runId, AiContext context, List<Message> history) {
+        if (runId == null || context == null || history == null || !isParkEnabled() || context.getTaskId() == null
+                || this.taskService == null) {
+            return ParkResult.NOT_DUE;
+        }
+        List<String> defCodes = TaskSlots.fromExtra(context.getExtra()).defCodes();
+        if (defCodes.isEmpty()) {
+            return ParkResult.NOT_DUE;
+        }
+        Long taskId = context.getTaskId();
+        this.taskService.selectDefs(taskId, defCodes);
+        Task export = this.taskService.goToStep(taskId, TaskSteps.EXPORT);
+        if (export == null) {
+            throw new IllegalStateException("Task step transition returned no task after definition selection");
+        }
+        AiContext exportContext = AiContext.of(context.getPage(), export.getType().name(), export.getCurrentStep(),
+                export.getId(), export.getStatus().name(), context.getExtra());
+        return parkIfDueAtExportResult(runId, exportContext, history, true);
     }
 
     private static boolean isExportReady(Task task) {

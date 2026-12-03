@@ -11777,6 +11777,48 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "本批改变JSON数值表示和读取适配，不修改SSE事件切分、增量UTF-8解码、字素/代理对截断或Markdown围栏解析；现有FrameSizeLimiter字节预算仍覆盖完整输出。"},
         "verification-review": {"status": "checked", "reason": "K3.1 Pro独立多轮复审最终APPROVED；主控后端mvn -o -DskipTests test-compile为BUILD SUCCESS，前端npm run build成功且3295 modules，git diff --check通过。实际执行过IDEA Reformat并审查/恢复不符合2空格风格的重排，12个后端历史整文件格式差异如实保留并列入最终复核。既有AiConfigSeederTest baseUrl失败和TaskStatusAbsorbGate日志漂移未修；真实HTTP/SSE/Redis未由主控起停复测，未运行全量测试，不写全量或真实场景PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:5716fccd4a5fb545983e13334fb32be5f037c611e65b7e5d89f63495b6706506",
+      "status": "reviewed",
+      "reason": "手工导出一步进入筛选及AI选择后直接生成筛选卡共7个纳管生产文件，8个测试文件按规范排除。独立审查代理逐hunk复核手工与AI调用链、旧pending/历史防重、IMPORT不变及批准前零作业，最终APPROVED（0 Critical/Important）；文案矛盾已清理，既有版本断言与边界补测仍按Minor披露。",
+      "reviewedAt": "2026-12-03T23:00:35+08:00",
+      "reviewer": "独立审查代理（one-step export APPROVED）",
+      "specChanges": [
+        {
+          "change": "手工在配置选择节点点下一步并保存后直接打开既有筛选对话框，只有提交才启动导出；EXPORT节点不再提供独立的开始导出/重新导出按钮。",
+          "reason": "收口为保存后直接进入筛选核对的一步入口，删除配置节点推进与EXPORT节点启动之间的重复人工动作。",
+          "impact": "保存或推进失败不打开弹窗，取消和任务切换不创建作业；筛选字段校验、revision/fingerprint冻结、提交防重及EXPORT结果/进度展示保持既有实现。"
+        },
+        {
+          "change": "AI的select_definitions真实成功后，宿主使用最终页面选中集内部持久化并推进EXPORT，再直接生成既有筛选确认卡，不再由宿主或模型另发confirm_step；安全校验与冻结输入不变。",
+          "reason": "选择成功后不再需要独立模型确认步骤，同时继续复用任务服务、ConfirmGate、作业冲突、preflight和冻结指纹链，避免为简化交互削弱安全边界。",
+          "impact": "当前批次成功选择才触发，失败、空值、取消和历史记录不出卡；旧host-def-next待决条目仍走原通道且防重，IMPORT及其他任务步骤不变；出卡和手工下一步均不创建作业，只有用户批准/提交才启动。"
+        },
+        {
+          "change": "select_definitions与confirm_step的注解和YAML描述同步新链，选择定义首句明确导出宿主持久化、导入原步骤提交，工具版本升为2026-12-03.4。",
+          "reason": "使模型可见协议与宿主真实行为一致，清除旧的前端下一步提交口径，并通过版本变化刷新提示词缓存。",
+          "impact": "注解回落与YAML覆盖均明确导出选择后直接出卡、不得补发confirm_step；相关版本断言同步到2026-12-03.4，其他工具协议不变。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "parkAdvanceIfDue只认当前settledBatch真实成功选择，保留旧host-def-next防重并交ExportStartForm出卡，不再构造confirm_step；挂起失败按真实异常处理。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java", "status": "checked", "reason": "新增选择后入口按最终TaskSlots执行selectDefs、goToStep(EXPORT)、preflight和KIND_CONFIRM挂起；ledgerFor空值安全归一，作业冲突、冻结输入和批准前不创建作业保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "选择成功挂起后的返回reason改为EXPORT_START_CONFIRM_PARKED，原续跑顺序、写门和其他宿主表单链未改。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/WizardActionGuard.java", "status": "checked", "reason": "仅更新EXPORT空选择拒绝指引为选择后直接出卡，不再指导另发confirm_step；既有参数白名单和任务核对不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "创建链注释及select_definitions/confirm_step注解同步宿主持久化、内部EXPORT和直接筛选卡，导入原链不变；未新增mapper或其他依赖。"},
+        {"path": "backend/src/main/resources/ai/tools.yaml", "status": "checked", "reason": "版本2026-12-03.4，选择定义首句与后续confirm_step禁令同注解一致，导出与导入持久化主体及步骤边界无歧义。"},
+        {"path": "frontend/src/views/ExportWizardView.vue", "status": "checked", "reason": "人工nextStep在既有goStep成功后打开筛选框，AI handler仍直走goStep；EXPORT开始按钮和废弃handler删除，保存代次、任务切换清理、结果与作业进度展示保留。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有TaskService、ExportStartForm、ToolPreflightService、ConfirmGate、ExportFilterLaunchDialog和goStep，无新增组件、依赖或并行筛选/启动框架。"},
+        "java-api-style": {"status": "checked", "reason": "新增Java分支保持显式大括号和有界方法职责，ledgerFor按空Map归一；JSON继续只用AppJson.MAPPER，未新增ObjectMapper Bean、注入、派生实例或static import。"},
+        "logging-exception-safety": {"status": "checked", "reason": "选择持久化、切步和挂起失败不包装成成功，PARK_FAILED显式阻断交棒；preflight/草案失败不出空卡，既有安全日志与用户错误边界未改。"},
+        "toc-interaction": {"status": "checked", "reason": "手工下一步保存后直接出筛选框、提交才启动，EXPORT无独立开始按钮；取消/切换不启动作业，AI不再多一次模型确认，既有结果、进度、下载和编辑入口保留。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "仅当前成功批次触发并使用最终页面选中集，旧pending和历史不重复出卡；作业冲突、preflight、revision/fingerprint冻结、ConfirmGate批准和执行认领不变，IMPORT不变，未把AI会话状态写入业务表。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "本批只改变向导动作、任务服务调用、确认卡生成和工具文案，不涉及Unicode、UTF-8、SSE分帧、流式正文或Markdown解析。"},
+        "verification-review": {"status": "checked", "reason": "独立静态逐hunk及调用链审查APPROVED；frontend-report.md/ai-report.md提供定向RED/GREEN证据，主控最新后端test-compile、前端build和git diff --check通过，本轮复审未冒充重跑。真实DeepSeek尚未复测，真实Redis/SSE/多实例和全量测试不写PASS；既有KnownInfo版本断言及未覆盖边界保留Minor。"}
+      }
     }
   ]
 }

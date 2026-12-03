@@ -95,6 +95,18 @@ class KnownInfoToolDescriptionsTest {
         }
     }
 
+    @Test
+    void exportDefinitionSelectionDoesNotAskForAnotherConfirmStep() throws Exception {
+        String annotation = annotationDescription("selectDefinitions", String[].class, String.class);
+        ToolDefinitionOverride yaml = new YamlToolDefinitionSource().load().find("select_definitions");
+        assertNotNull(yaml);
+
+        for (String description : List.of(annotation, yaml.description())) {
+            assertTrue(description.contains("导出选择成功后直接生成筛选启动确认卡"), description);
+            assertTrue(description.contains("不要再调用 confirm_step"), description);
+        }
+    }
+
     /**
      * F4（2026-10-31）：{@code confirm_step} 必须单独成批，注解与 YAML 都保留当前直接约束，
      * 不依赖旧条件流程的混批拒绝文案。
@@ -130,7 +142,7 @@ class KnownInfoToolDescriptionsTest {
     @Test
     void toolsVersionBumpedForKnownInfoDescriptions() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-        assertEquals("2026-12-03.1", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
+        assertEquals("2026-12-03.4", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
         assertTrue(!shipped.load().find("list_config_defs").description().contains("level 可收窄"));
     }
 }

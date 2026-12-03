@@ -55,8 +55,8 @@ import static org.mockito.Mockito.when;
  * <li>目录为空/读取失败/超出平铺上限 ⇒ <b>不生成空表单</b>（走既有失败恢复，模型侧照旧）；</li>
  * <li>表单正文仍由既有白名单闸门（{@link GenerativeFormGuard}）与既有回灌/取消路径承认 ——
  * 本批不新增表单框架，也不新增中断路径。</li>
- * <li>选择成功后的推进由宿主经既有 {@code confirm_step} 通道完成；选择失败或本批已有推进时
- * <b>不重复下发</b>（避免同一批里推进两次）。</li>
+ * <li>选择成功后由宿主持久化并直接生成筛选启动卡；选择失败或本批已有 {@code confirm_step} 时
+ * <b>不重复推进</b>（避免同一批里推进两次）。</li>
  * </ol>
  */
 class DefinitionSelectionFormTest {

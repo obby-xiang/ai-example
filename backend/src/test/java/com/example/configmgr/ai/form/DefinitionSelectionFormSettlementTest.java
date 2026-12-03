@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
+import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -17,6 +18,17 @@ import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
+import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskItem;
+import com.example.configmgr.task.repo.TaskFileRepository;
+import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
@@ -31,11 +43,13 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -80,6 +94,12 @@ class DefinitionSelectionFormSettlementTest {
 	private ConfirmGate gate;
 
 	private DefinitionSelectionForm form;
+
+	private TaskService taskService;
+
+	private JobService jobService;
+
+	private Task task;
 
 	private RequestContextUtils.SafeCloseable identity;
 
@@ -236,6 +256,7 @@ class DefinitionSelectionFormSettlementTest {
 
 	@Test
 	void cancelledDefinitionFormDoesNotPersistOrAdvance() {
+		installExportStartForm();
 		assertThat(park()).isTrue();
 		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID), "", "unit-test", true);
 		PendingToolCall cancelled = onlyPending();
@@ -244,6 +265,36 @@ class DefinitionSelectionFormSettlementTest {
 				List.of(new UserMessage("next")))).isFalse();
 		assertThat(this.form.parkAdvanceIfDue(RUN_ID, wizardContext(Map.of()), List.of(cancelled),
 				List.of(new UserMessage("next")))).isFalse();
+		verifyNoInteractions(this.taskService, this.jobService);
+		assertThat(this.store.pendingsLenient(RUN_ID)).noneMatch(pending ->
+				com.example.configmgr.ai.tool.AiToolNames.START_EXPORT.equals(pending.getName()));
+	}
+
+	@Test
+	void historicalSelectionDoesNotPersistOrParkAnotherCard() {
+		assertThat(park()).isTrue();
+		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID),
+				"{\"defCodes\":[\"CURRENCY\"]}", "unit-test");
+		PendingToolCall historicalSelection = new PendingToolCall();
+		historicalSelection.setToolCallId("call-historical-select");
+		historicalSelection.setKind(PendingToolCall.KIND_FRONTEND);
+		historicalSelection.setName(com.example.configmgr.ai.tool.AiToolNames.SELECT_DEFINITIONS);
+		historicalSelection.setArguments("{\"codes\":[\"CURRENCY\"],\"mode\":\"REPLACE\"}");
+		historicalSelection.setStatus(PendingToolCall.FRONTEND_RESULT);
+		historicalSelection.setOutcome(ToolOutcome.OK.wire());
+		this.store.putPending(RUN_ID, historicalSelection);
+		installExportStartForm();
+		Map<String, Object> extra = new LinkedHashMap<>();
+		extra.put(com.example.configmgr.ai.slot.TaskSlots.EXTRA_KEY,
+				new com.example.configmgr.ai.slot.TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
+
+		assertThat(this.form.parkAdvanceIfDue(RUN_ID, wizardContext(extra), List.of(),
+				List.of(new UserMessage("next")))).isFalse();
+		assertThat(this.form.parkIfDue(RUN_ID, wizardContext(extra), List.of(navigateTo(TASK_ID)),
+				List.of(new UserMessage("next")))).isFalse();
+		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(2)
+				.noneMatch(pending -> com.example.configmgr.ai.tool.AiToolNames.START_EXPORT.equals(pending.getName()));
+		verifyNoInteractions(this.taskService, this.jobService);
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
@@ -271,10 +322,70 @@ class DefinitionSelectionFormSettlementTest {
 		Map<String, Object> extra = new LinkedHashMap<>();
 		extra.put(com.example.configmgr.ai.slot.TaskSlots.EXTRA_KEY,
 				new com.example.configmgr.ai.slot.TaskSlots("EXPORT", codes).toMap());
+		installExportStartForm();
 
 		assertThat(this.form.parkAdvanceIfDue(RUN_ID, wizardContext(extra), List.of(selected),
 				List.of(new UserMessage("next")))).isTrue();
-		assertThat(pending("host-def-next-" + TASK_ID).getArguments()).isEqualTo("{\"step\":\"EXPORT\"}");
+		assertThat(this.store.pendingsLenient(RUN_ID))
+				.noneMatch(pending -> com.example.configmgr.ai.tool.AiToolNames.CONFIRM_STEP.equals(pending.getName()));
+		PendingToolCall launch = pending(ExportStartForm.toolCallId(RUN_ID, TASK_ID));
+		assertThat(launch.getName()).isEqualTo(com.example.configmgr.ai.tool.AiToolNames.START_EXPORT);
+		assertThat(launch.getKind()).isEqualTo(PendingToolCall.KIND_CONFIRM);
+		verify(this.taskService).selectDefs(TASK_ID, codes);
+		verify(this.taskService).goToStep(TASK_ID, "EXPORT");
+		assertThat(this.task.getCurrentStep()).isEqualTo("EXPORT");
+		assertThat(this.task.getItems()).extracting(TaskItem::getDefCode).containsExactlyElementsOf(codes);
+		verify(this.jobService, never()).createAndStartExport(any(), any());
+		try {
+			com.fasterxml.jackson.databind.JsonNode arguments = this.mapper.readTree(launch.getArguments());
+			assertThat(arguments.path("currentValues").findValuesAsText("defCode")).containsExactlyElementsOf(codes);
+			assertThat(arguments.path("revision").asLong()).isPositive();
+			assertThat(arguments.path("fingerprint").asText()).startsWith("sha256:");
+		} catch (Exception ex) {
+			throw new AssertionError(ex);
+		}
+	}
+
+	private void installExportStartForm() {
+		this.task = new Task();
+		this.task.setId(TASK_ID);
+		this.task.setType(Task.TaskType.EXPORT);
+		this.task.setStatus(Task.TaskStatus.ACTIVE);
+		this.task.setCurrentStep("SELECT_DEFS");
+		this.task.setItems(List.of());
+		this.taskService = mock(TaskService.class);
+		this.jobService = mock(JobService.class);
+		when(this.taskService.findById(TASK_ID)).thenReturn(this.task);
+		when(this.taskService.selectDefs(eq(TASK_ID), anyList())).thenAnswer(invocation -> {
+			List<String> codes = invocation.getArgument(1);
+			this.task.setItems(codes.stream().map(code -> {
+				TaskItem item = new TaskItem();
+				item.setTaskId(TASK_ID);
+				item.setDefCode(code);
+				return item;
+			}).toList());
+			this.task.setCurrentStep("SELECT_DEFS");
+			return this.task;
+		});
+		when(this.taskService.goToStep(TASK_ID, "EXPORT")).thenAnswer(invocation -> {
+			this.task.setCurrentStep("EXPORT");
+			return this.task;
+		});
+		when(this.jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(this.task));
+		ToolPreflightService preflight = new ToolPreflightService(this.jobService, mock(TaskFileRepository.class),
+				mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+		ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterSchemaService(schemaService);
+		preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemaService,
+				mock(ExportFilterOptionService.class)));
+		preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
+		preflight.setExportFilterDraftStore(draftStore);
+		when(schemaService.schemaFor(anyString())).thenReturn(List.of());
+		when(draftStore.write(eq("s-def-settle"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
+				new ExportFilterDraftStore.Draft(invocation.getArgument(2), 7L));
+		this.form.setExportStartForm(new ExportStartForm(this.store, this.registry, this.gate, this.codec,
+				this.properties, this.taskService, this.jobService, preflight));
 	}
 
 	private static PendingToolCall submittedModelForm(String toolCallId, String joinedCodes) {
