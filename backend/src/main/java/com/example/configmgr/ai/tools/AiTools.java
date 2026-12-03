@@ -173,7 +173,7 @@ public class AiTools {
      */
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于按名称、编码或层级查找定义、确认编码；"
             + "返回编码、名称、层级和完整说明，按 sortOrder、code 稳定排序。"
-            + "始终给出权威总数和本次返回数，回答数量必须使用该总数，不自行逐行估算；最多返回前 50 个，不把截断清单当作全集。"
+            + "始终给出权威总数、本次返回数和层级分布，回答数量与层级统计必须使用这些值，不自行估算；最多返回前 50 个，不把截断清单当作全集。"
             + "无匹配时返回“没有找到配置定义”。已确知编码且需要字段详情时改用 get_config_def；不要用本工具代替创建任务。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
@@ -191,9 +191,15 @@ public class AiTools {
                 .collect(Collectors.joining("\n"));
         if (defs.size() <= LIST_CONFIG_DEFS_MAX_ROWS) {
             return LIST_CONFIG_DEFS_TOTAL_PREFIX + defs.size() + " 个，本次返回 " + defs.size()
-                    + " 个，完整目录）\n" + rows;
+                    + " 个，完整目录；层级分布:GLOBAL=" + configLevelCount(defs, ConfigDefinition.ConfigLevel.GLOBAL)
+                    + ",COUNTRY=" + configLevelCount(defs, ConfigDefinition.ConfigLevel.COUNTRY)
+                    + ",TAX_UNIT=" + configLevelCount(defs, ConfigDefinition.ConfigLevel.TAX_UNIT) + "）\n" + rows;
         }
         return rows + "\n" + LIST_CONFIG_DEFS_TOTAL_PREFIX + defs.size() + LIST_CONFIG_DEFS_TOTAL_SUFFIX;
+    }
+
+    private static long configLevelCount(List<ConfigDefinition> defs, ConfigDefinition.ConfigLevel level) {
+        return defs.stream().filter(def -> def.getLevel() == level).count();
     }
 
     /**

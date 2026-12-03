@@ -11595,6 +11595,33 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "新增统计头不改变任务行标记；历史解析跳过非任务头，未截断时回退实际行数，截断后缀仍按原常量解析，无流式正文或Unicode逻辑变化。"},
         "verification-review": {"status": "checked", "reason": "独立审查APPROVED；3个目标单点具有RED到GREEN证据，历史卡行前缀和totalRowsOf已静态复核，IDEA Reformat ok。不冒充复审重跑，真实模型尚未复测，不写全场景PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:309ae800056f7f50026084798810d9f28008b9e3719b8090885561629a96953b",
+      "status": "reviewed",
+      "reason": "list_config_defs完整目录增加权威层级分布共2个纳管生产文件，1个测试文件按规范排除。独立审查确认GLOBAL/COUNTRY/TAX_UNIT均从同一权威目录按枚举计数，合计与目录一致，模型不再自行估算，列表任务及旧历史不受影响，最终APPROVED。",
+      "reviewedAt": "2026-12-03T15:59:55+08:00",
+      "reviewer": "Kimi Code独立复审代理（level totals APPROVED）",
+      "specChanges": [
+        {
+          "change": "list_config_defs完整目录头增加GLOBAL/COUNTRY/TAX_UNIT权威分布，模型数量和层级统计不得自行估算；工具版本升为2026-12-03.3。",
+          "reason": "DeepSeek曾把正确总数27对应的层级分布误写为13/1/13，必须直接提供与目录同源的12/1/14权威计数。",
+          "impact": "完整目录同时展示总数、本次返回数和三层级分布，层级合计与目录一致；50上限及截断后缀、list_tasks和旧历史展示不变。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "configLevelCount按枚举统计同一findAll目录，完整头拼接三层级真实计数，空目录、截断和其他工具逻辑未改。"},
+        {"path": "backend/src/main/resources/ai/tools.yaml", "status": "checked", "reason": "版本2026-12-03.3，list_config_defs描述与注解同步要求使用权威总数、本次返回数和层级分布，其他工具YAML未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用DefinitionService.findAll和ConfigDefinition.ConfigLevel枚举，不新增统计依赖、目录副本或计数来源。"},
+        "java-api-style": {"status": "checked", "reason": "新增私有计数方法为简单流过滤，既有行组装、集合边界及方法规模保持，IDEA Reformat未引入语义变化。"},
+        "logging-exception-safety": {"status": "not-affected", "reason": "仅增加真实统计文本，不修改日志、异常或执行结果，不吞错、不伪造成功。"},
+        "toc-interaction": {"status": "checked", "reason": "模型可直接读取权威总数与三层级分布，避免把27项目录误写成13/1/13；完整/截断提示及历史原文保持。"},
+        "protocol-redis-concurrency": {"status": "not-affected", "reason": "仅调整只读工具文本，不修改API、SSE、Redis、租户、并发、创建或任务状态。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "只在完整目录结果前增加统计头，不涉及Unicode、SSE、流式正文、token或transcript处理。"},
+        "verification-review": {"status": "checked", "reason": "独立静态审查APPROVED；两个单点GREEN覆盖27项9/9/9及单项0/0/1，未冒充复审重跑，IDEA Reformat ok。DeepSeek新分布尚未复测，不写真实场景PASS。"}
+      }
     }
   ]
 }

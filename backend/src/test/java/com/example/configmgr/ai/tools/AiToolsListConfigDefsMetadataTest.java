@@ -36,7 +36,8 @@ class AiToolsListConfigDefsMetadataTest {
         String[] lines = result.split("\n");
 
         assertThat(lines).hasSize(28);
-        assertThat(lines[0]).contains("共 27 个").contains("本次返回 27 个");
+        assertThat(lines[0]).contains("共 27 个").contains("本次返回 27 个")
+                .contains("GLOBAL=9").contains("COUNTRY=9").contains("TAX_UNIT=9");
         for (int index = 1; index <= 27; index++) {
             String code = String.format("DEF_%02d", index);
             assertThat(lines[index]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + code)
@@ -59,6 +60,6 @@ class AiToolsListConfigDefsMetadataTest {
 
         String result = tools.listConfigDefs();
 
-        assertThat(result).isEqualTo("（共 1 个，本次返回 1 个，完整目录）\n- TAX（税制配置）层级:TAX_UNIT 说明:" + description);
+        assertThat(result).isEqualTo("（共 1 个，本次返回 1 个，完整目录；层级分布:GLOBAL=0,COUNTRY=0,TAX_UNIT=1）\n- TAX（税制配置）层级:TAX_UNIT 说明:" + description);
     }
 }
