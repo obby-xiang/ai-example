@@ -50,6 +50,7 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -288,8 +289,7 @@ public class ResilientChatService {
     @Autowired(required = false)
     private CreateTaskReferenceResolver createTaskReferenceResolver;
 
-    @Autowired(required = false)
-    private ObjectMapper objectMapper;
+    private ObjectMapper objectMapper = AppJson.MAPPER;
 
     private final AiSessionService sessionService;
 

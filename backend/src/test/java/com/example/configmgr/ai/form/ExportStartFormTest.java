@@ -63,7 +63,7 @@ class ExportStartFormTest {
 
     private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final AiProperties properties = new AiProperties();
 
@@ -88,7 +88,7 @@ class ExportStartFormTest {
                 new SlotDefinition("CURRENCY", "货币字典", List.of()),
                 new SlotDefinition("DOC_TYPE", "单据类型", List.of()));
         this.selectionForm = new DefinitionSelectionForm(this.store, this.registry, mock(ConfirmGate.class),
-                new MessageJsonCodec(this.mapper), this.properties, catalog);
+                new MessageJsonCodec(), this.properties, catalog);
     }
 
     @Test
@@ -410,7 +410,7 @@ class ExportStartFormTest {
         TaskService taskService = mock(TaskService.class);
         when(taskService.findById(TASK_ID)).thenReturn(task);
         return new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
-                new MessageJsonCodec(this.mapper), this.properties, taskService, jobService, preflight);
+                new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
     }
 
     private void stubHostContinuation() {

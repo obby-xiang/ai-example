@@ -71,11 +71,11 @@ class RunStoreFirstSnapshotWriteTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	@Test
 	void createDropsCurrentRunCorrectionStateFromDirectlyReusedContext() {
@@ -203,7 +203,7 @@ class RunStoreFirstSnapshotWriteTest {
 	void setUpChatHarness() {
 		this.tenantScope = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		this.chatStore = new FailingCreateStore();
-		this.chatRegistry = TestRunRegistryFactory.create(this.chatStore, this.mapper, null);
+		this.chatRegistry = TestRunRegistryFactory.create(this.chatStore, null);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "first-snapshot-watchdog");
 			thread.setDaemon(true);

@@ -51,13 +51,13 @@ class SessionScopeKeyIdentityTest {
 
 	private static final String RUN_B = "run-shared-scope-b";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final IdentityKeyedSessionRedis redis = new IdentityKeyedSessionRedis();
 
-	private final RunStore store = new RunStore(this.redis.template(), this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.redis.template(), this.properties);
 
 	@Test
 	void sessionCurrentActiveAndRunsIndexesAreIsolatedAndClearingWithAnotherIdentityLeavesTheOwnerIntact() {

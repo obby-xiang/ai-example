@@ -273,7 +273,7 @@ class SystemRejectedTranscriptTest {
 	}
 
 	private static SseChatEmitter emitter(InMemoryFrameStore frames) {
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, mock(RunStore.class), frames, new ObjectMapper(),
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, mock(RunStore.class), frames,
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
@@ -289,7 +289,7 @@ class SystemRejectedTranscriptTest {
 	private static ResilientChatService service(RunStore store) {
 		AiProperties properties = new AiProperties();
 		return new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
-				new MessageJsonCodec(new ObjectMapper()), store, mock(RunRegistry.class), mock(ToolRegistry.class),
+				new MessageJsonCodec(), store, mock(RunRegistry.class), mock(ToolRegistry.class),
 				mock(ContextBuilder.class), mock(AiSessionService.class), properties, mock(CancellationRegistry.class),
 				mock(ToolActivityBeacon.class), null);
 	}

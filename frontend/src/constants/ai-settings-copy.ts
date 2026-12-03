@@ -112,7 +112,7 @@ export function useAiSettingsCopy(): Readonly<Record<AiSettingsCopyKey, string>>
   return copy as Readonly<Record<AiSettingsCopyKey, string>>
 }
 
-export function probeOkText(count: number, latencyMs: number): string {
+export function probeOkText(count: number, latencyMs: number | string): string {
   return translate(COPY_KEYS.probeOk, { count, latencyMs })
 }
 

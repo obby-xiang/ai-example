@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.data.service.ConditionOperators;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,7 +40,9 @@ import java.util.regex.PatternSyntaxException;
 @Component
 public class SheetWriteGuard implements FrontendToolGuard {
 
-    /** 本复核器认领的写工具（撤销只有 defCode，仍按同一闸门走一遍；名字见 {@link AiToolNames}）。 */
+    /**
+     * 本复核器认领的写工具（撤销只有 defCode，仍按同一闸门走一遍；名字见 {@link AiToolNames}）。
+     */
     public static final Set<String> SUPPORTED = Set.of(AiToolNames.REPLACE_VALUES, AiToolNames.UPDATE_ROWS,
             AiToolNames.NORMALIZE_COLUMN, AiToolNames.UNDO_LAST_SHEET_EDIT);
 
@@ -57,7 +60,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
 
     private static final Set<String> EXECUTABLE_RULES = Set.of("trim", "case", "width");
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = AppJson.MAPPER;
 
     @Override
     public boolean supports(String toolName) {
@@ -76,8 +79,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
         JsonNode root;
         try {
             root = mapper.readTree(StringUtils.defaultString(argumentsJson));
-        }
-        catch (Exception error) {
+        } catch (Exception error) {
             return reject("入参不是合法 JSON。");
         }
         if (root == null || !root.isObject()) {
@@ -108,8 +110,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
                 reasons.add("search 必填且不能为空。");
             }
             checkPreview(root.get("preview"), reasons);
-        }
-        else if ("update_rows".equals(toolName)) {
+        } else if ("update_rows".equals(toolName)) {
             checkSet(root.get("set"), reasons);
             boolean predicateScope = "predicate".equals(text(root.get("scope")))
                     || StringUtils.isBlank(text(root.get("scope")));
@@ -117,8 +118,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
                 reasons.add("scope=predicate（默认）时必须给 predicate（字段条件），不猜条件。");
             }
             checkPreview(root.get("preview"), reasons);
-        }
-        else if ("normalize_column".equals(toolName)) {
+        } else if ("normalize_column".equals(toolName)) {
             checkColumns(root.get("columnCodes"), reasons);
             checkRules(root, reasons);
             checkPreview(root.get("preview"), reasons);
@@ -157,8 +157,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
         JsonNode root;
         try {
             root = mapper.readTree(StringUtils.defaultString(resultJson));
-        }
-        catch (Exception error) {
+        } catch (Exception error) {
             return rejectResult(List.of("result 必须是合法 JSON 对象。"));
         }
         if (root == null || !root.isObject()) {
@@ -248,8 +247,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
             return arguments != null && arguments.isObject() && arguments.has("rules")
                     && !arguments.has("search") && !arguments.has("set")
                     && !arguments.path("commit").asBoolean(false);
-        }
-        catch (Exception error) {
+        } catch (Exception error) {
             return false;
         }
     }
@@ -343,11 +341,9 @@ public class SheetWriteGuard implements FrontendToolGuard {
             if (match.size() != 1) {
                 reasons.add("match 只能给一个匹配方式（数组形态只允许单元素）。");
             }
-        }
-        else if (StringUtils.isNotBlank(value) && !MATCH_MODES.contains(value)) {
+        } else if (StringUtils.isNotBlank(value) && !MATCH_MODES.contains(value)) {
             reasons.add("match 只支持 wholeCell/contains/prefix/wildcard/regex，实际为 " + value + "。");
-        }
-        else {
+        } else {
             wildcard = "wildcard".equals(value);
             regex = "regex".equals(value);
         }
@@ -358,12 +354,10 @@ public class SheetWriteGuard implements FrontendToolGuard {
             String search = text(root.get("search"));
             if (StringUtils.isEmpty(search)) {
                 reasons.add("match=regex 时 search（正则原文）必填。");
-            }
-            else {
+            } else {
                 try {
                     Pattern.compile(search);
-                }
-                catch (PatternSyntaxException error) {
+                } catch (PatternSyntaxException error) {
                     reasons.add("match=regex 的 search 不是合法正则：" + error.getDescription());
                 }
             }

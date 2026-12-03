@@ -50,14 +50,14 @@ class ClusterSlotTest {
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final LeaseService lease = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-cluster");
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties, this.lease);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.lease);
 
 	@BeforeEach
 	void clusterOn() {
@@ -185,7 +185,7 @@ class ClusterSlotTest {
 	 */
 	@Test
 	void frameStoreAndRunStoreAgreeOnKeyNames() {
-		RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.mapper, this.properties);
+		RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.properties);
 
 		assertThat(frames.streamKey(RUN_ID)).isEqualTo(this.store.xeventsKey(RUN_ID));
 		assertThat(frames.seqKey(RUN_ID)).isEqualTo(this.store.seqKey(RUN_ID));
@@ -228,7 +228,7 @@ class ClusterSlotTest {
 		this.store.appendLedger(RUN_ID, entry("call-1"), "已执行");
 		// 帧三族的写方是 RedisFrameStore（本替身不建模 Stream）：按它的键名铺"已写过"的痕迹，
 		// 用来证明删除方认的是同一个键（键名不同则删不掉，下面的断言会红）。
-		RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.mapper, this.properties);
+		RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.properties);
 		this.fake.strings.put(frames.streamKey(RUN_ID), "stream-placeholder");
 		this.fake.strings.put(frames.seqKey(RUN_ID), "7");
 		this.fake.strings.put(this.store.runStateKey(RUN_ID), "state-placeholder");

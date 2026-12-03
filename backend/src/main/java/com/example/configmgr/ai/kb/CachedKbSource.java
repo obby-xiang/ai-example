@@ -34,7 +34,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private final KbCache cache;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final AiProperties.Kb kb;
 
@@ -48,10 +48,9 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private volatile boolean reconcileAfterDirect;
 
-    public CachedKbSource(KbSource delegate, KbCache cache, ObjectMapper mapper, AiProperties.Kb kb) {
+    public CachedKbSource(KbSource delegate, KbCache cache, AiProperties.Kb kb) {
         this.delegate = delegate;
         this.cache = cache;
-        this.mapper = mapper;
         this.kb = kb;
         CustomizableThreadFactory threadFactory = new CustomizableThreadFactory("kb-cache-lease-");
         threadFactory.setDaemon(true);
@@ -414,7 +413,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             return Set.of();
         }
         try {
-            return KbManifest.parse(entry.get().json().getBytes(StandardCharsets.UTF_8), this.mapper)
+            return KbManifest.parse(entry.get().json().getBytes(StandardCharsets.UTF_8))
                     .docs().stream()
                     .map(KbDocMeta::id)
                     .collect(Collectors.toUnmodifiableSet());
@@ -430,7 +429,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         if (cached.isEmpty()) {
             return;
         }
-        KbManifest manifest = KbManifest.parse(cached.get().json().getBytes(StandardCharsets.UTF_8), this.mapper);
+        KbManifest manifest = KbManifest.parse(cached.get().json().getBytes(StandardCharsets.UTF_8));
         for (int from = 0; from < manifest.docs().size(); from += CACHE_BATCH_SIZE) {
             lease.requireValid(budget);
             int to = Math.min(manifest.docs().size(), from + CACHE_BATCH_SIZE);
@@ -451,7 +450,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             if (cached.isEmpty()) {
                 return;
             }
-            Set<String> current = KbManifest.parse(cached.get().json().getBytes(StandardCharsets.UTF_8), this.mapper)
+            Set<String> current = KbManifest.parse(cached.get().json().getBytes(StandardCharsets.UTF_8))
                     .docs().stream().map(KbDocMeta::id).collect(Collectors.toUnmodifiableSet());
             Set<String> indexed = new LinkedHashSet<>(this.cache.docIds());
             Set<String> toIndex = new LinkedHashSet<>(current);
@@ -511,7 +510,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         }
         KbManifest manifest;
         try {
-            manifest = KbManifest.parse(entry.json().getBytes(StandardCharsets.UTF_8), this.mapper);
+            manifest = KbManifest.parse(entry.json().getBytes(StandardCharsets.UTF_8));
         }
         catch (KbSourceException e) {
             throw new KbSourceException("Failed to parse cached manifest", e);
@@ -571,7 +570,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     public Set<String> cachedDocIds() {
         return this.cache.manifest().map(entry -> {
             try {
-                return KbManifest.parse(entry.json().getBytes(StandardCharsets.UTF_8), this.mapper)
+                return KbManifest.parse(entry.json().getBytes(StandardCharsets.UTF_8))
                         .docs().stream().map(KbDocMeta::id).collect(Collectors.toSet());
             }
             catch (Exception e) {

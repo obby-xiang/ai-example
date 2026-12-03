@@ -31,13 +31,13 @@ class RunStoreCreateIfAbsentTest {
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(9001L, 7L);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	@Test
 	void conditionalCreateNeverOverwritesAnExistingSnapshot() {

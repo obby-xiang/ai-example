@@ -76,7 +76,7 @@ class SseChatEmitterDrainHandoffTest {
 		HandoffExecutor executor = new HandoffExecutor(queue);
 		TerminalEmitter emitter = new TerminalEmitter();
 
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), new InMemoryFrameStore(), new ObjectMapper(), executor, 256,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), new InMemoryFrameStore(), executor, 256,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		out.attach(emitter);
 		replaceQueue(out, queue);
@@ -126,7 +126,7 @@ class SseChatEmitterDrainHandoffTest {
 			thread.start();
 		};
 
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), new InMemoryFrameStore(), new ObjectMapper(), executor, 256,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), new InMemoryFrameStore(), executor, 256,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		out.attach(emitter);
 		replaceQueue(out, queue);
@@ -303,7 +303,7 @@ class SseChatEmitterDrainHandoffTest {
 	 */
 	static final class TerminalEmitter extends SseEmitter {
 
-		private final ObjectMapper mapper = new ObjectMapper();
+		private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 		private final List<String> types = new CopyOnWriteArrayList<>();
 

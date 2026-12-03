@@ -102,7 +102,7 @@ class StartupResumeEndpointIdentityTest {
 				providerOf(this.runner), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
 				mock(SessionGate.class), mock(ConfirmGate.class), this.store, mock(RunRegistry.class),
 				mock(CancellationRegistry.class), mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
-				new ObjectMapper(), this.properties, mock(Environment.class), mock(JobWatchdog.class));
+				this.properties, mock(Environment.class), mock(JobWatchdog.class));
 		this.mvc = MockMvcBuilders.standaloneSetup(controller).build();
 	}
 

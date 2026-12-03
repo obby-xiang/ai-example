@@ -52,7 +52,7 @@ class RedisChatMemoryRepositoryClusterSafetyTest {
 	private final FakeMemoryRedis fake = new FakeMemoryRedis();
 
 	private final RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis,
-			new MessageJsonCodec(new ObjectMapper()), TTL);
+			new MessageJsonCodec(), TTL);
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
@@ -255,7 +255,7 @@ class RedisChatMemoryRepositoryClusterSafetyTest {
 
 	@Test
 	void bareLegacyKeyIsNotReadAsTheIdentityWindow() {
-		MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+		MessageJsonCodec codec = new MessageJsonCodec();
 		this.fake.lists.put(bareLegacyKey(),
 				new java.util.concurrent.CopyOnWriteArrayList<>(List.of(codec.serialize(new UserMessage("legacy")))));
 
@@ -266,7 +266,7 @@ class RedisChatMemoryRepositoryClusterSafetyTest {
 
 	@Test
 	void saveAllWritesIdentityKeyAndLeavesBareLegacyUntouched() {
-		MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+		MessageJsonCodec codec = new MessageJsonCodec();
 		this.fake.lists.put(bareLegacyKey(),
 				new java.util.concurrent.CopyOnWriteArrayList<>(List.of(codec.serialize(new UserMessage("legacy")))));
 

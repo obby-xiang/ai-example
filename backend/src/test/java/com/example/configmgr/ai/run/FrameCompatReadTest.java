@@ -37,13 +37,13 @@ class FrameCompatReadTest {
 
 	private static final String RUN_ID = "run-compat";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeFrameRedis redis = new FakeFrameRedis();
 
-	private final RedisFrameStore frames = new RedisFrameStore(this.redis.redis, MAPPER, this.properties, 6000);
+	private final RedisFrameStore frames = new RedisFrameStore(this.redis.redis, this.properties, 6000);
 
 	/** 帧键与进程内簿记都带记录身份；每个用例在固定租户/用户作用域内执行。 */
 	private RequestContextUtils.SafeCloseable identity;
@@ -128,7 +128,7 @@ class FrameCompatReadTest {
 	@Test
 	void rangeReadFailureFailsClosedAsDegraded() {
 		seedStream(1L, 2L, 3L, 4L, 5L);
-		RedisFrameStore reader = new RedisFrameStore(this.redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore reader = new RedisFrameStore(this.redis.redis, this.properties, 6000);
 		long failuresBefore = com.example.configmgr.ai.observe.RedisDegradation
 			.count(com.example.configmgr.ai.observe.RedisDegradation.A3_FRAME_RANGE_READ);
 		this.redis.failRangeRead = true;
@@ -150,7 +150,7 @@ class FrameCompatReadTest {
 	@Test
 	void tailProbeFailureMakesReplayMetaDegraded() {
 		seedStream(1L, 2L);
-		RedisFrameStore reader = new RedisFrameStore(this.redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore reader = new RedisFrameStore(this.redis.redis, this.properties, 6000);
 		this.redis.failTailRead = true;
 		try {
 			FrameStore.ReadResult meta = reader.replayMeta(RUN_ID, 0L);

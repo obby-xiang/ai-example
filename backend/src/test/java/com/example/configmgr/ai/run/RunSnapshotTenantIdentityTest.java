@@ -25,7 +25,7 @@ class RunSnapshotTenantIdentityTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	@Test
 	void createFixesTheTenantAndUserOfTheTurnFromTheContext() {
@@ -46,12 +46,12 @@ class RunSnapshotTenantIdentityTest {
 	@Test
 	void realStoreWritesTheIdentityIntoThePersistedSnapshotJson() {
 		FakeLeaseRedis fake = new FakeLeaseRedis();
-		ObjectMapper mapper = new ObjectMapper();
-		RunStore realStore = new RunStore(fake.redis, mapper, new AiProperties());
+		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		RunStore realStore = new RunStore(fake.redis, new AiProperties());
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
 			realStore.create("run-real-tenant", "s-real-tenant", AiContext.empty(),
-					List.of(new UserMessage("你好")), new MessageJsonCodec(mapper), 7L, "test-model",
+					List.of(new UserMessage("你好")), new MessageJsonCodec(), 7L, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "你好", 1000L);
 		}
 

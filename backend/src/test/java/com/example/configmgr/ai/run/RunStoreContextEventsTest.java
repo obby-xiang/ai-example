@@ -37,11 +37,11 @@ class RunStoreContextEventsTest {
 	@SuppressWarnings("unchecked")
 	private final ListOperations<String, String> listOps = mock(ListOperations.class);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
-	private final RedisContextStateStore store = new RedisContextStateStore(this.redis, this.mapper, this.properties);
+	private final RedisContextStateStore store = new RedisContextStateStore(this.redis, this.properties);
 
 	@Test
 	void contextEventAppendIsOneAtomicScriptWithBoundTtlAndEventIdDedupe() throws Exception {

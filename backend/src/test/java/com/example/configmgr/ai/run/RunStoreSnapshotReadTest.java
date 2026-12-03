@@ -33,7 +33,7 @@ class RunStoreSnapshotReadTest {
 
 	private static final String RUN_ID = "run-snapshot-read";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -46,7 +46,7 @@ class RunStoreSnapshotReadTest {
 		ValueOperations<String, String> values = mock(ValueOperations.class);
 		when(redis.opsForValue()).thenReturn(values);
 		when(values.get(anyString())).thenThrow(new RedisConnectionFailureException("boom"));
-		RunStore store = new RunStore(redis, this.mapper, this.properties);
+		RunStore store = new RunStore(redis, this.properties);
 
 		assertThatThrownBy(() -> store.get(RUN_ID))
 			.as("依赖不可用必须转成 AiStateUnavailableException（否则端点 500）")
@@ -59,7 +59,7 @@ class RunStoreSnapshotReadTest {
 	@Test
 	void redisDownThroughTheRealCallPathIsAlsoTyped() {
 		this.fake.goDown();
-		RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+		RunStore store = new RunStore(this.fake.redis, this.properties);
 
 		assertThatThrownBy(() -> store.get(RUN_ID))
 			.isInstanceOf(AiStateUnavailableException.class)
@@ -69,7 +69,7 @@ class RunStoreSnapshotReadTest {
 	/** ③ 值损坏是数据问题：仍是 IllegalStateException，<b>不得</b>被报成 503。 */
 	@Test
 	void corruptedJsonStaysIllegalStateAndIsNotUnavailable() {
-		RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+		RunStore store = new RunStore(this.fake.redis, this.properties);
 		this.fake.strings.put(store.runKey(RUN_ID), "{not-json");
 
 		assertThatThrownBy(() -> store.get(RUN_ID))
@@ -81,7 +81,7 @@ class RunStoreSnapshotReadTest {
 	/** ④ 键不存在仍是 null（分类修复不得把"没有"变成"不可用"）。 */
 	@Test
 	void missingSnapshotIsStillNull() {
-		RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+		RunStore store = new RunStore(this.fake.redis, this.properties);
 
 		assertThat(store.get(RUN_ID)).isNull();
 	}

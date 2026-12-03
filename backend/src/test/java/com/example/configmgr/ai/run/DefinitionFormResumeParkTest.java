@@ -103,9 +103,9 @@ class DefinitionFormResumeParkTest {
 
 	private InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final RunRegistry registry = mock(RunRegistry.class);
 
@@ -183,7 +183,7 @@ class DefinitionFormResumeParkTest {
 		this.service.setContextRefresher(new RunContextRefresher(this.taskService));
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-				this.beacon, List.of(new GenerativeFormGuard(new ObjectMapper())));
+				this.beacon, List.of(new GenerativeFormGuard()));
 		this.service.setDefinitionSelectionForm(new DefinitionSelectionForm(this.store, this.registry, gate,
 				this.codec, this.properties, this.catalog));
 		// 条件表在真实链路上是同一次交棒前的最后一个宿主动作；桩只回答"该不该挂起"，候选用例不在本类。

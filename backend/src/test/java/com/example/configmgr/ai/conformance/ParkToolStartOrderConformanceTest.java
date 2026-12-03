@@ -75,9 +75,9 @@ class ParkToolStartOrderConformanceTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -90,7 +90,7 @@ class ParkToolStartOrderConformanceTest {
 	private RequestContextUtils.SafeCloseable identity;
 
 	/** 真编解码（续跑要按快照 messageJson 重建历史；mock 会返回 null 让续跑链断掉）。 */
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	/** 续跑侧：模型驱动面替身（只关心"有没有被派发"与它拿到的历史）。 */
 	private final ResilientChatService chatService = mock(ResilientChatService.class);

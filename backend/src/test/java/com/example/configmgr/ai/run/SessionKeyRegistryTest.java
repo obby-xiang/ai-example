@@ -69,7 +69,7 @@ class SessionKeyRegistryTest {
 
 	@Test
 	void keyBuildersAgreeWithTheStorePublicKeyMethods() {
-		RunStore store = new RunStore(new FakeLeaseRedis().redis, new com.fasterxml.jackson.databind.ObjectMapper(),
+		RunStore store = new RunStore(new FakeLeaseRedis().redis,
 				this.properties);
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ))
 			.extracting(builder -> builder.apply("r1"))

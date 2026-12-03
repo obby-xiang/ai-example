@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ExcelTemplateBuilderTest {
 
-    private final ExcelTemplateBuilder builder = new ExcelTemplateBuilder(new ObjectMapper());
+    private final ExcelTemplateBuilder builder = new ExcelTemplateBuilder();
 
     @Test
     void enumDictionaryValidationAndFieldCommentsKeepTheirStructure() throws Exception {

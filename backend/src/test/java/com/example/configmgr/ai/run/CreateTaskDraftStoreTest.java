@@ -25,7 +25,7 @@ class CreateTaskDraftStoreTest {
 
     private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final RunStore runStore = mock(RunStore.class);
 
@@ -44,7 +44,7 @@ class CreateTaskDraftStoreTest {
                 RunStore.SnapshotOwner.State.MISSING, null));
         when(this.runStore.snapshotOwner("run-unreadable")).thenReturn(new RunStore.SnapshotOwner(
                 RunStore.SnapshotOwner.State.UNREADABLE, null));
-        this.store = new CreateTaskDraftStore(redisProvider, this.mapper, new AiProperties(), runStoreProvider);
+        this.store = new CreateTaskDraftStore(redisProvider, new AiProperties(), runStoreProvider);
     }
 
     @Test

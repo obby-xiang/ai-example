@@ -141,7 +141,7 @@ class SseChatEmitterReasoningFramesTest {
 				this.emitter.transcriptSegments("history-reasoning", List.of(), "", "先想一步");
 
 		assertThat(segments).hasSize(1);
-		Map<String, Object> view = new ObjectMapper().convertValue(segments.getFirst(), Map.class);
+		Map<String, Object> view = com.example.configmgr.config.AppJson.MAPPER.convertValue(segments.getFirst(), Map.class);
 		assertThat(view).containsEntry("startedAt", String.valueOf(archived.get(1).get("atMs")))
 				.containsEntry("endedAt", String.valueOf(archived.get(3).get("atMs")))
 				.containsEntry("lastFrameAt", String.valueOf(archived.get(2).get("atMs")));
@@ -296,7 +296,7 @@ class SseChatEmitterReasoningFramesTest {
 	}
 
 	private SseChatEmitter newEmitter(String runId, int maxFrameBytes) {
-		return new SseChatEmitter(runId, this.store, this.frames, new ObjectMapper(), Runnable::run, 256,
+		return new SseChatEmitter(runId, this.store, this.frames, Runnable::run, 256,
 				maxFrameBytes, SseWriteBudget.direct(), null, null, null);
 	}
 

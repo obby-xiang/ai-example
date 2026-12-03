@@ -56,15 +56,15 @@ class StartupResumeRealStoreDiscoveryTest {
 
 	private static final long USER_ID = 101L;
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	@Test
 	void startupScanFindsTheIdentityScopedRunAndResumesItUnderItsRecordIdentity() {
@@ -120,7 +120,7 @@ class StartupResumeRealStoreDiscoveryTest {
 			this.store.save(snapshot);
 			snapshot.setUpdatedAtMs(System.currentTimeMillis() - 600_000L);
 			try {
-				this.fake.strings.put(this.store.runKey(RUN_ID), this.mapper.writeValueAsString(snapshot));
+				this.fake.strings.put(this.store.runKey(RUN_ID), com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(snapshot));
 			}
 			catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
 				throw new IllegalStateException("快照序列化失败", ex);

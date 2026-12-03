@@ -36,7 +36,7 @@ class LeaseRenewRecordIdentityTest {
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(1L, 101L);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -47,9 +47,9 @@ class LeaseRenewRecordIdentityTest {
 	private final LeaseService leases = new LeaseService(this.fake.redis, this.properties, this.renewScheduler,
 			"inst-a");
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties, this.leases);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	@Test
 	void renewalKeepsTheLeaseWhenThePredicateRunsOnAnIdentityLessRenewThread() {

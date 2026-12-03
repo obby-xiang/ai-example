@@ -104,7 +104,7 @@ final class MemoryPurgeScenario {
 		}
 
 		private static RedisChatMemoryRepository repository(ProductionSupport support) {
-			return new RedisChatMemoryRepository(support.redis, new MessageJsonCodec(support.mapper), support.ttl());
+			return new RedisChatMemoryRepository(support.redis, new MessageJsonCodec(), support.ttl());
 		}
 
 		private static long keyspaceSize(ProductionSupport support) {

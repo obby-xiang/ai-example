@@ -37,7 +37,7 @@ class ContextBuilderSelectedDefsTest {
 
     private final TaskService taskService = mock(TaskService.class);
 
-    private final ContextBuilder builder = new ContextBuilder(this.taskService, new ObjectMapper());
+    private final ContextBuilder builder = new ContextBuilder(this.taskService);
 
     private void givenTaskItems(String... defCodes) {
         Task task = new Task();

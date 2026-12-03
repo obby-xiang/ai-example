@@ -104,9 +104,9 @@ class ParkSettlementAuditTest {
 	/** 往返模式：每次读条目都是新副本（与真实 Redis 反序列化同口径）。 */
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
@@ -126,7 +126,7 @@ class ParkSettlementAuditTest {
 	@SuppressWarnings("unchecked")
 	private final ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final FakeStartImportTool backendTool = new FakeStartImportTool();
 

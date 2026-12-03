@@ -31,7 +31,7 @@ class ConversationTranscriptStoreRemoveTest {
 	void setUp() {
 		this.factory = new LettuceConnectionFactory("127.0.0.1", 18779);
 		this.factory.afterPropertiesSet();
-		this.store = new ConversationTranscriptStore(new StringRedisTemplate(this.factory), new ObjectMapper(),
+		this.store = new ConversationTranscriptStore(new StringRedisTemplate(this.factory),
 				Duration.ofHours(1));
 		this.sessionId = "remove-" + UUID.randomUUID();
 		this.plain = TranscriptEntries.assistant("run-remove", 0L, 1L, "被接管正文", null, null);

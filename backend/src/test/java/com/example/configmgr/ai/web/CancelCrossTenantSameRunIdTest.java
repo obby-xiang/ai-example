@@ -58,17 +58,17 @@ class CancelCrossTenantSameRunIdTest {
 
 	private static final long USER_B = 202L;
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	private final CancellationRegistry cancellations = new CancellationRegistry(this.fake.redis, this.properties);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	@Test
 	void cancelWithoutOwnershipHasNoSideEffectEvenForAnExistingForeignRun() {
@@ -125,7 +125,7 @@ class CancelCrossTenantSameRunIdTest {
 		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), this.store, mock(RunRegistry.class), this.cancellations,
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.mapper, this.properties,
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
 	}
 

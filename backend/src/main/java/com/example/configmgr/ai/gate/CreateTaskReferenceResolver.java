@@ -39,7 +39,7 @@ public class CreateTaskReferenceResolver {
 
     private final DefinitionCatalog catalog;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final DefinitionService definitionService;
 
@@ -49,27 +49,26 @@ public class CreateTaskReferenceResolver {
 
     private final ExportFilterConditionValidator exportFilterConditionValidator;
 
-    public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper) {
-        this(catalog, mapper, null, null, new TaxUnitCatalog());
+    public CreateTaskReferenceResolver(DefinitionCatalog catalog) {
+        this(catalog, null, null, new TaxUnitCatalog());
     }
 
-    public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper,
+    public CreateTaskReferenceResolver(DefinitionCatalog catalog,
                                        DefinitionService definitionService, ConfigDataRowRepository dataRowRepository) {
-        this(catalog, mapper, definitionService, dataRowRepository, new TaxUnitCatalog());
+        this(catalog, definitionService, dataRowRepository, new TaxUnitCatalog());
     }
 
-    public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper,
+    public CreateTaskReferenceResolver(DefinitionCatalog catalog,
                                        DefinitionService definitionService, ConfigDataRowRepository dataRowRepository,
                                        TaxUnitCatalog taxUnitCatalog) {
-        this(catalog, mapper, definitionService, dataRowRepository, taxUnitCatalog, null);
+        this(catalog, definitionService, dataRowRepository, taxUnitCatalog, null);
     }
 
     @Autowired
-    public CreateTaskReferenceResolver(DefinitionCatalog catalog, ObjectMapper mapper,
-                                       DefinitionService definitionService, ConfigDataRowRepository dataRowRepository,
-                                       TaxUnitCatalog taxUnitCatalog, ExportFilterConditionValidator exportFilterConditionValidator) {
+    public CreateTaskReferenceResolver(DefinitionCatalog catalog, DefinitionService definitionService,
+                                       ConfigDataRowRepository dataRowRepository, TaxUnitCatalog taxUnitCatalog,
+                                       ExportFilterConditionValidator exportFilterConditionValidator) {
         this.catalog = catalog;
-        this.mapper = mapper;
         this.definitionService = definitionService;
         this.dataRowRepository = dataRowRepository;
         this.taxUnitCatalog = taxUnitCatalog;

@@ -283,12 +283,12 @@ final class PurgeScenarios {
 	private static Fixture fixture(ProductionSupport support) {
 		LeaseService leases = new LeaseService(support.redis, support.aiProperties, (task, interval) -> () -> { },
 				"purge-perf");
-		RunStore runStore = new RunStore(support.redis, support.mapper, support.aiProperties, leases);
+		RunStore runStore = new RunStore(support.redis, support.aiProperties, leases);
 		SessionPurgeGuard guard = new SessionPurgeGuard(support.redis);
-		SessionPurgePendingStore pending = new SessionPurgePendingStore(support.redis, support.mapper,
+		SessionPurgePendingStore pending = new SessionPurgePendingStore(support.redis,
 				support.aiProperties);
 		RedisChatMemoryRepository memory = new RedisChatMemoryRepository(support.redis,
-				new MessageJsonCodec(support.mapper), support.ttl(), guard);
+				new MessageJsonCodec(), support.ttl(), guard);
 		SessionPurgeDatabase database = mock(SessionPurgeDatabase.class);
 		when(database.snapshot(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Snapshot(0));
 		when(database.delete(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Deleted(0));

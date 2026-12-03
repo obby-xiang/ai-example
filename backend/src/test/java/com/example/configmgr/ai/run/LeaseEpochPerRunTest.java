@@ -47,7 +47,7 @@ class LeaseEpochPerRunTest {
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -57,9 +57,9 @@ class LeaseEpochPerRunTest {
 	private final LeaseService leasesB = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-b");
 
-	private final RunStore storeA = new RunStore(this.fake.redis, this.mapper, this.properties, this.leasesA);
+	private final RunStore storeA = new RunStore(this.fake.redis, this.properties, this.leasesA);
 
-	private final RunStore storeB = new RunStore(this.fake.redis, this.mapper, this.properties, this.leasesB);
+	private final RunStore storeB = new RunStore(this.fake.redis, this.properties, this.leasesB);
 
 	@BeforeEach
 	void clusterOn() {
@@ -293,7 +293,7 @@ class LeaseEpochPerRunTest {
 
 	/** 另起一个"进程/实例"：自己的 LeaseService 视图，共用同一份 Redis。 */
 	private RunStore newStore(String instanceId) {
-		return new RunStore(this.fake.redis, this.mapper, this.properties,
+		return new RunStore(this.fake.redis, this.properties,
 				new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(), instanceId));
 	}
 

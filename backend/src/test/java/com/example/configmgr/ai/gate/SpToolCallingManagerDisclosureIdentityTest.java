@@ -65,17 +65,17 @@ class SpToolCallingManagerDisclosureIdentityTest {
 	/** 请求边界那一份上下文：不是向导页，只有 {@code *} 级工具。 */
 	private static final AiContext BOUNDARY_CONTEXT = AiContext.of("definitions", null, null, null, null);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	private final RunRegistry registry = mock(RunRegistry.class);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private AnnotationConfigApplicationContext toolContext;
 

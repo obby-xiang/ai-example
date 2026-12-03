@@ -56,7 +56,7 @@ class KbServiceSchedulerTest {
         AiProperties properties = properties();
         properties.getKb().setRefreshInterval(Duration.ofSeconds(17));
         properties.getKb().getCache().setVersionPollInterval(Duration.ofMillis(23));
-        KbService service = new KbService(properties, KbTestSupport.mapper(), mock(CachedKbSource.class), scheduler);
+        KbService service = new KbService(properties, mock(CachedKbSource.class), scheduler);
 
         service.start();
         service.stop();
@@ -74,7 +74,7 @@ class KbServiceSchedulerTest {
     void initialRefreshExecutesWithoutResubmittingToSingleScheduler() throws Exception {
         SchedulerFixture fixture = new SchedulerFixture();
         KbSource source = notModifiedSource();
-        KbService service = new KbService(properties(), KbTestSupport.mapper(), source, fixture.scheduler);
+        KbService service = new KbService(properties(), source, fixture.scheduler);
         service.start();
 
         fixture.initial.get().run();
@@ -86,7 +86,7 @@ class KbServiceSchedulerTest {
     @Test
     void periodicRefreshExecutesWithoutResubmittingToSingleScheduler() throws Exception {
         SchedulerFixture fixture = new SchedulerFixture();
-        KbService service = new KbService(properties(), KbTestSupport.mapper(), notModifiedSource(), fixture.scheduler);
+        KbService service = new KbService(properties(), notModifiedSource(), fixture.scheduler);
         service.start();
 
         fixture.periodic.getFirst().run();
@@ -105,7 +105,7 @@ class KbServiceSchedulerTest {
         AiProperties properties = properties();
         properties.getKb().setRefreshInterval(Duration.ofSeconds(17));
         properties.getKb().getCache().setVersionPollInterval(Duration.ofMillis(23));
-        KbService service = new KbService(properties, KbTestSupport.mapper(), source, fixture.scheduler);
+        KbService service = new KbService(properties, source, fixture.scheduler);
         service.start();
 
         fixture.periodic.get(1).run();
@@ -125,7 +125,7 @@ class KbServiceSchedulerTest {
         scheduler.setPoolSize(1);
         scheduler.setThreadNamePrefix("kb-refresh-test-");
         scheduler.initialize();
-        LocalDirKbSource delegate = new LocalDirKbSource(corpus, KbTestSupport.mapper());
+        LocalDirKbSource delegate = new LocalDirKbSource(corpus);
         CountDownLatch firstFetch = new CountDownLatch(1);
         KbSource source = new KbSource() {
             @Override
@@ -144,7 +144,7 @@ class KbServiceSchedulerTest {
                 return delegate.fetchContent(meta);
             }
         };
-        KbService service = new KbService(properties, KbTestSupport.mapper(), source, scheduler);
+        KbService service = new KbService(properties, source, scheduler);
         try {
             service.start();
 
@@ -162,7 +162,7 @@ class KbServiceSchedulerTest {
     void managementRefreshKeepsBoundedSubmission() throws Exception {
         SchedulerFixture fixture = new SchedulerFixture();
         when(fixture.management.get(anyLong(), any(TimeUnit.class))).thenReturn(true);
-        KbService service = new KbService(properties(), KbTestSupport.mapper(), notModifiedSource(), fixture.scheduler);
+        KbService service = new KbService(properties(), notModifiedSource(), fixture.scheduler);
 
         assertThat(service.refreshNow()).isTrue();
 
@@ -176,7 +176,7 @@ class KbServiceSchedulerTest {
         SchedulerFixture fixture = new SchedulerFixture();
         when(fixture.management.get(anyLong(), any(TimeUnit.class))).thenThrow(new TimeoutException());
         when(fixture.management.cancel(false)).thenReturn(true);
-        KbService service = new KbService(properties(), KbTestSupport.mapper(), notModifiedSource(), fixture.scheduler);
+        KbService service = new KbService(properties(), notModifiedSource(), fixture.scheduler);
         KbLifecycleRobustnessTest.LogCapture logs = KbLifecycleRobustnessTest.LogCapture.attachTo(KbService.class);
         try {
             assertThat(service.refreshNow()).isFalse();
@@ -207,7 +207,7 @@ class KbServiceSchedulerTest {
             allowSourceExit.await(2L, TimeUnit.SECONDS);
             return KbSource.ManifestFetch.notModified(null);
         });
-        KbService service = new KbService(properties, KbTestSupport.mapper(), source, scheduler);
+        KbService service = new KbService(properties, source, scheduler);
         KbLifecycleRobustnessTest.LogCapture logs = KbLifecycleRobustnessTest.LogCapture.attachTo(KbService.class);
         try {
             assertThat(service.refreshNow()).isFalse();
@@ -248,7 +248,7 @@ class KbServiceSchedulerTest {
             events.add("source-closed");
             return null;
         }).when(source).close();
-        KbService service = new KbService(properties(), KbTestSupport.mapper(), source, scheduler);
+        KbService service = new KbService(properties(), source, scheduler);
         ExecutorService callers = Executors.newFixedThreadPool(2);
         try {
             Future<Boolean> management = callers.submit((Callable<Boolean>) service::refreshNow);
@@ -288,7 +288,7 @@ class KbServiceSchedulerTest {
             allowRefreshExit.await(2L, TimeUnit.SECONDS);
             return KbSource.ManifestFetch.notModified(null);
         });
-        KbService service = new KbService(properties, KbTestSupport.mapper(), source, scheduler);
+        KbService service = new KbService(properties, source, scheduler);
         ExecutorService callers = Executors.newSingleThreadExecutor();
         KbLifecycleRobustnessTest.LogCapture logs = KbLifecycleRobustnessTest.LogCapture.attachTo(KbService.class);
         try {
@@ -330,7 +330,7 @@ class KbServiceSchedulerTest {
         SchedulerFixture fixture = new SchedulerFixture();
         when(fixture.management.cancel(false)).thenReturn(true);
         CachedKbSource source = mock(CachedKbSource.class);
-        KbService service = new KbService(properties(), KbTestSupport.mapper(), source, fixture.scheduler);
+        KbService service = new KbService(properties(), source, fixture.scheduler);
         assertThat(service.refreshNow()).isFalse();
         Object monitor = org.springframework.test.util.ReflectionTestUtils.getField(service, "refreshMonitor");
         ExecutorService caller = Executors.newSingleThreadExecutor();
@@ -357,7 +357,7 @@ class KbServiceSchedulerTest {
             worker.set(Thread.currentThread());
             return KbSource.ManifestFetch.notModified(null);
         });
-        KbService service = new KbService(properties(), KbTestSupport.mapper(), source);
+        KbService service = new KbService(properties(), source);
         try {
             assertThat(service.refreshNow()).isFalse();
 
@@ -383,7 +383,7 @@ class KbServiceSchedulerTest {
             observed.set(RequestContextUtils.currentOrNull());
             return null;
         });
-        KbService service = new KbService(properties(), KbTestSupport.mapper(), source, scheduler);
+        KbService service = new KbService(properties(), source, scheduler);
         service.start();
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(7L, 71L)) {
@@ -424,7 +424,7 @@ class KbServiceSchedulerTest {
                 return "";
             }
         };
-        KbService service = new KbService(properties, KbTestSupport.mapper(), blockedSource, scheduler);
+        KbService service = new KbService(properties, blockedSource, scheduler);
         long started = System.nanoTime();
 
         boolean refreshed = service.refreshNow();

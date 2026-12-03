@@ -37,16 +37,17 @@ class SessionPurgePendingStoreIdentityValidityTest {
 
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final SessionPurgePendingStore store = new SessionPurgePendingStore(this.fake.redis, this.mapper,
+	private final SessionPurgePendingStore store = new SessionPurgePendingStore(this.fake.redis,
 			new AiProperties());
 
 	@Test
 	void anIllegalNegativeUserIdIsTreatedAsNoIdentityAndDoesNotBlockLaterLegitimateLedgers() throws Exception {
 		// 坏台账：userId=-5（TenantUser 拒绝，-1 才是系统账号）。直接写键面 —— 产品代码永远不会写出这种记录。
 		String badKey = SessionPurgePendingStore.PENDING_PREFIX + "1:-5:" + BAD_SESSION;
-		this.fake.strings.put(badKey, this.mapper.writeValueAsString(new SessionPurgePendingStore.Pending(BAD_SESSION,
+		this.fake.strings.put(badKey, com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(
+				new SessionPurgePendingStore.Pending(BAD_SESSION,
 				"purge-bad", "tester", 0, NOW_MS, NOW_MS, null, null, 1L, -5L, null, null, null, null)));
 		// 坏成员同样直接注入到期索引（坏数据是直接写键面的，索引也按同一形态铺）。
 		this.fake.zsets.computeIfAbsent(SessionPurgePendingStore.DUE_KEY, ignored -> new ConcurrentHashMap<>())

@@ -364,7 +364,7 @@ describe('utils/job-watch.ts · 触发源收敛与快照纪律（保留面）', 
 
     expect(pollCount()).toBeGreaterThanOrEqual(2)
     for (const [jobId] of api.getJob.mock.calls) {
-      expect(jobId).toBe(101) // 每次 getJob 都必须用 options.jobId（taskId=1 不得混入）
+      expect(jobId).toBe('101') // 每次 getJob 都必须用归一后的 options.jobId（taskId=1 不得混入）
     }
   })
 })

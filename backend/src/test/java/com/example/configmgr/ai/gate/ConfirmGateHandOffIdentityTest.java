@@ -57,7 +57,7 @@ class ConfirmGateHandOffIdentityTest {
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(9001L, 7L);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -141,7 +141,7 @@ class ConfirmGateHandOffIdentityTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 				RECORD_IDENTITY.userId())) {
 			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(),
-					new MessageJsonCodec(this.mapper), null, null,
+					new MessageJsonCodec(), null, null,
 					new RunSnapshot.FrozenParams(null, null, 4096, false));
 			RunSnapshot snapshot = this.store.get(RUN_ID);
 			snapshot.setStatus(RunSnapshot.SUSPENDED);

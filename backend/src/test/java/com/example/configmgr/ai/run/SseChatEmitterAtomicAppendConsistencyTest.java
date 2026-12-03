@@ -36,7 +36,7 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 
 	private static final String RUN_ID = "run-atomic-e2e";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -62,8 +62,8 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 	void deliveredWakeAndLastSeqAllCarryTheArchivedSeq() {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.seedLeaseLessSnapshot(RUN_ID);
-		RedisFrameStore frames = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
-		RedisFrameStore other = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 6000);
+		RedisFrameStore other = new RedisFrameStore(redis.redis, this.properties, 6000);
 		FrameStore.AppendResult competing = other.appendAndAllocateSeq(RUN_ID, frame("tool_result"), payloadFactory());
 		assertThat(competing.seq()).as("另一实例先归档（1 号）").isEqualTo(1L);
 
@@ -107,7 +107,7 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 		int maxFrameBytes = FrameSizeLimiter.MIN_FRAME_BYTES;
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.seedLeaseLessSnapshot(RUN_ID);
-		RedisFrameStore frames = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 6000);
 		FrameStore.AppendResult seeded = frames.appendAndGetSeq(RUN_ID, frame("delta", 999_999_999_999L),
 				payloadFactory());
 		assertThat(seeded.seq()).as("预置 12 位号").isEqualTo(999_999_999_999L);
@@ -145,7 +145,7 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 	}
 
 	private SseChatEmitter emitter(FrameStore frames, FrameWakeBus bus, int maxFrameBytes) {
-		return new SseChatEmitter(RUN_ID, new InMemoryRunStore(), frames, MAPPER, Runnable::run,
+		return new SseChatEmitter(RUN_ID, new InMemoryRunStore(), frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, maxFrameBytes, SseWriteBudget.direct(), bus, null,
 				null);
 	}

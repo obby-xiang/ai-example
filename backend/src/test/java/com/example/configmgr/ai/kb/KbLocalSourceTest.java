@@ -17,7 +17,7 @@ class KbLocalSourceTest {
     @Test
     void sampleManifestIsValidAndShaMatchesFiles() throws Exception {
         Path dir = KbTestSupport.samples();
-        KbSource.ManifestFetch fetch = new LocalDirKbSource(dir, KbTestSupport.mapper()).fetchManifest(null);
+        KbSource.ManifestFetch fetch = new LocalDirKbSource(dir).fetchManifest(null);
 
         assertThat(fetch.notModified()).isFalse();
         KbManifest manifest = fetch.manifest();
@@ -39,7 +39,7 @@ class KbLocalSourceTest {
                 {"version":"v1","docs":[{"id":"a","title":"A","sha":"deadbeef","updated_at":"2026-01-01","file":"a.md"}]}
                 """);
 
-        KbSource.ManifestFetch fetch = new LocalDirKbSource(root, KbTestSupport.mapper()).fetchManifest(null);
+        KbSource.ManifestFetch fetch = new LocalDirKbSource(root).fetchManifest(null);
 
         String actual = KbHashing.sha256Hex(new String(Files.readAllBytes(root.resolve("a.md")), StandardCharsets.UTF_8));
         assertThat(fetch.manifest().docs().get(0).sha()).isEqualTo(actual).isNotEqualTo("deadbeef");
@@ -48,7 +48,7 @@ class KbLocalSourceTest {
     @Test
     void missingManifestFailsWithActionableMessage() throws Exception {
         Path root = KbTestSupport.tempDir("kb-nomanifest-");
-        assertThatThrownBy(() -> new LocalDirKbSource(root, KbTestSupport.mapper()).fetchManifest(null))
+        assertThatThrownBy(() -> new LocalDirKbSource(root).fetchManifest(null))
                 .isInstanceOf(KbSourceException.class)
                 .hasMessageContaining("manifest.json");
     }
@@ -59,7 +59,7 @@ class KbLocalSourceTest {
         KbTestSupport.write(root, "manifest.json", """
                 {"version":"v1","docs":[{"id":"evil","title":"Evil","file":"../outside.md"}]}
                 """);
-        assertThatThrownBy(() -> new LocalDirKbSource(root, KbTestSupport.mapper()).fetchManifest(null))
+        assertThatThrownBy(() -> new LocalDirKbSource(root).fetchManifest(null))
                 .isInstanceOf(KbSourceException.class)
                 .hasMessageContaining("越界");
     }
@@ -70,7 +70,7 @@ class KbLocalSourceTest {
         KbTestSupport.write(root, "manifest.json", """
                 {"version":"v1","docs":[{"id":"gone","title":"Gone","file":"gone.md"}]}
                 """);
-        assertThatThrownBy(() -> new LocalDirKbSource(root, KbTestSupport.mapper()).fetchManifest(null))
+        assertThatThrownBy(() -> new LocalDirKbSource(root).fetchManifest(null))
                 .isInstanceOf(KbSourceException.class)
                 .hasMessageContaining("不存在");
     }

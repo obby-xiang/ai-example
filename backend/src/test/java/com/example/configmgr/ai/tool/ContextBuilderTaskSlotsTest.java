@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ContextBuilderTaskSlotsTest {
 
-    private final ContextBuilder builder = new ContextBuilder(null, new ObjectMapper());
+    private final ContextBuilder builder = new ContextBuilder(null);
 
     @Test
     void taskSlotsAreRenderedAsDataInsideWorkspaceState() {

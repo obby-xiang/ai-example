@@ -9,6 +9,7 @@
  * 对账与提示，不改 TTL、不续期、不缩短，也不新增任何持久化。
  */
 import type { AiRunCurrent } from '@/types/ai'
+import { toSafePositiveMs } from '@/utils/safe-time'
 
 /** 一轮运行态的权威寿命锚点。`remainingMs` 必须来自后端，缺失即不落（不猜）。 */
 export interface RunExpiryAnchor {
@@ -22,10 +23,6 @@ export interface RunExpiryAnchor {
   receivedAtMs: number
 }
 
-function isFinitePositive(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-}
-
 /**
  * 从 `runs/current` 载荷取锚点。
  *
@@ -36,13 +33,14 @@ export function runExpiryAnchorOf(current: AiRunCurrent, receivedAtMs: number): 
   if (!current.found || !current.runId) {
     return null
   }
-  if (!isFinitePositive(current.snapshotRemainingMs)) {
+  const remainingMs = toSafePositiveMs(current.snapshotRemainingMs)
+  if (remainingMs === null) {
     return null
   }
-  const expiresAt = isFinitePositive(current.snapshotExpiresAt) ? current.snapshotExpiresAt : null
+  const expiresAt = toSafePositiveMs(current.snapshotExpiresAt)
   return {
     runId: current.runId,
-    remainingMs: current.snapshotRemainingMs,
+    remainingMs,
     expiresAt,
     receivedAtMs
   }

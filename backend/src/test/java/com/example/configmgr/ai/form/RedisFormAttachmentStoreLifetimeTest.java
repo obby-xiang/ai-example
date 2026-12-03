@@ -37,11 +37,11 @@ class RedisFormAttachmentStoreLifetimeTest {
 
 	private static final String CALL_ID = "call-life";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	@Test
 	void findByFormReturnsOnlyThisFormsRegistrations() {
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(null), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(null));
 		FormAttachmentStore.Attachment mine = store.register(RUN_ID, CALL_ID, "sess", "a.pdf", 10L, "application/pdf",
 				"/data/a.pdf");
 		FormAttachmentStore.Attachment siblingCall = store.register(RUN_ID, "call-other", "sess", "b.pdf", 10L,
@@ -58,12 +58,12 @@ class RedisFormAttachmentStoreLifetimeTest {
 	@Test
 	void registrationTtlFollowsTheSessionTtlKnob() {
 		AiProperties properties = new AiProperties();
-		assertThat(new RedisFormAttachmentStore(providerOf(null), this.mapper, properties).ttl())
+		assertThat(new RedisFormAttachmentStore(providerOf(null), properties).ttl())
 			.as("默认与会话/待决条目同一把尺（24h），不再是写死的 2h")
 			.isEqualTo(Duration.ofHours(24));
 
 		properties.setSessionTtl(Duration.ofHours(6));
-		assertThat(new RedisFormAttachmentStore(providerOf(null), this.mapper, properties).ttl())
+		assertThat(new RedisFormAttachmentStore(providerOf(null), properties).ttl())
 			.as("旋钮改了，登记寿命跟着改（两处不再各写一份常量）")
 			.isEqualTo(Duration.ofHours(6));
 	}
@@ -80,7 +80,7 @@ class RedisFormAttachmentStoreLifetimeTest {
 						+ "\"sessionId\":\"sess-touch\",\"fileName\":\"a.pdf\",\"size\":9,"
 						+ "\"contentType\":\"application/pdf\",\"storagePath\":\"k-a\"}");
 		when(sets.members("ai:form:att:form:run-touch:call-touch")).thenReturn(Set.of("att_touch0001"));
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
 
 		store.touch("run-touch", "call-touch");
 

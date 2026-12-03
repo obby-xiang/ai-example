@@ -95,7 +95,7 @@ final class SessionRunScenario {
 		@Override
 		public void measure(ProductionSupport support, Manifest.Dataset dataset) {
 			String runId = dataset.sessionId + "-run";
-			RunStore store = new RunStore(support.redis, support.mapper, support.aiProperties,
+			RunStore store = new RunStore(support.redis, support.aiProperties,
 					ProductionScenarioSupport.lease(support, "snapshot-hot"));
 			support.stage(dataset, "snapshot_hot_save_128", () -> support.identity(() -> {
 				RunSnapshot snapshot = ProductionScenarioSupport.snapshot(support, dataset, runId, RunSnapshot.RUNNING);
@@ -134,7 +134,7 @@ final class SessionRunScenario {
 			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionCurrentKey(
 					support.cfg.tenantId, support.cfg.userId, dataset.sessionId));
 			support.own(dataset, "ai:session:lock:" + support.cfg.tenantId + ":" + support.cfg.userId + ":" + dataset.sessionId);
-			RunStore store = new RunStore(support.redis, support.mapper, support.aiProperties,
+			RunStore store = new RunStore(support.redis, support.aiProperties,
 					ProductionScenarioSupport.lease(support, "recovery-large"));
 			support.stage(dataset, "recovery_seed_130", () -> support.identity(() -> {
 				for (int i = 0; i < 130; i++) {
@@ -148,7 +148,7 @@ final class SessionRunScenario {
 
 		@Override
 		public void measure(ProductionSupport support, Manifest.Dataset dataset) {
-			RunStore store = new RunStore(support.redis, support.mapper, support.aiProperties,
+			RunStore store = new RunStore(support.redis, support.aiProperties,
 					ProductionScenarioSupport.lease(support, "recovery-large"));
 			long now = System.currentTimeMillis() + 3_600_000L;
 			support.require(dataset, "recovery_first_page_exact_64", support.identity(() -> store.recoveryDueRecords(now, 64)).size() == 64,

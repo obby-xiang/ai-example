@@ -38,7 +38,7 @@ class AiSessionServiceRegistrationUnavailableTest {
 		when(redis.opsForValue()).thenReturn(values);
 		when(values.setIfAbsent(anyString(), anyString(), any(Duration.class)))
 			.thenThrow(new IllegalStateException("Redis 不可用（用例）"));
-		AiSessionService sessions = new AiSessionService(redis, new ObjectMapper(), new AiProperties());
+		AiSessionService sessions = new AiSessionService(redis, new AiProperties());
 
 		AiSessionService.Registration result = sessions.register(SESSION, 1L, 101L);
 

@@ -98,10 +98,10 @@ class JobControllerTest {
 
         ApiResponse<ExportFilterSchemaResponse> response = controller.exportFilterSchema(7L);
 
-        String json = new ObjectMapper().writeValueAsString(response.getData());
-        assertThat(new ObjectMapper().readTree(json).path("schema").get(0).path("defName").asText())
+        String json = com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(response.getData());
+        assertThat(com.example.configmgr.config.AppJson.MAPPER.readTree(json).path("schema").get(0).path("defName").asText())
                 .isEqualTo("税制配置");
-        assertThat(new ObjectMapper().readTree(json).path("schema").get(0).path("level").asText())
+        assertThat(com.example.configmgr.config.AppJson.MAPPER.readTree(json).path("schema").get(0).path("level").asText())
                 .isEqualTo("TAX_UNIT");
     }
 

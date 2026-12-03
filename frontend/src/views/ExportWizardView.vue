@@ -175,6 +175,7 @@ import {
   unregisterFrontendToolExecutor,
   PAGE_HANDLER_OPEN_EXPORT_EDITOR
 } from '@/utils/frontend-tools'
+import {toTaskIdText} from '@/utils/task-id'
 import {formatUiReceipt} from '@/utils/ui-receipt'
 import type {SheetAdapter} from '@/utils/sheet-tools'
 import {useAiStore} from '@/stores/ai'
@@ -224,7 +225,7 @@ const router = useRouter()
 const workspace = useWorkspaceStore()
 const taskStore = useTaskStore()
 
-const taskId = ref<number | null>(readTaskId())
+const taskId = ref<string | null>(readTaskId())
 const task = ref<Task | null>(null)
 const defs = ref<ConfigDefinition[]>([])
 const defsLoading = ref(false)
@@ -456,9 +457,8 @@ function syncSelectedDefsToWorkspace(source: WorkspaceActionSource = 'UI'): void
   workspace.setSelectedDefs(codes, 'REPLACE', source)
 }
 
-function readTaskId(): number | null {
-  const raw = Number(route.query.taskId)
-  return Number.isFinite(raw) && raw > 0 ? raw : null
+function readTaskId(): string | null {
+  return toTaskIdText(route.query.taskId)
 }
 
 function defOf(code: string): ConfigDefinition | null {
@@ -629,7 +629,7 @@ interface TaskLoadOutcome {
   filesOk: boolean
 }
 
-let inFlightTaskLoad: { generation: number; taskId: number; promise: Promise<TaskLoadOutcome> } | null = null
+let inFlightTaskLoad: { generation: number; taskId: string; promise: Promise<TaskLoadOutcome> } | null = null
 
 function restoreExportTaskState(loaded: Task): void {
   task.value = loaded
@@ -744,7 +744,7 @@ async function resumeJobs(): Promise<void> {
 
 async function canAttachJob(job: Job, generation: number = taskGeneration): Promise<boolean> {
   const jobId = job.id
-  if (generation !== taskGeneration || taskId.value !== job.taskId || job.jobType !== 'EXPORT' || jobId === undefined) {
+  if (generation !== taskGeneration || taskId.value !== String(job.taskId) || job.jobType !== 'EXPORT' || jobId === undefined) {
     return false
   }
   jobsLoadError.value = null
@@ -758,7 +758,7 @@ async function canAttachJob(job: Job, generation: number = taskGeneration): Prom
     logCaughtError(error, 'export-wizard:request')
     // 问题清单拉取失败不阻断主流程（同导入页 refreshIssues 的兜底口径）
   }
-  if (generation !== taskGeneration || taskId.value !== job.taskId) {
+  if (generation !== taskGeneration || taskId.value !== String(job.taskId)) {
     return false
   }
   if (job.status === 'PENDING' || job.status === 'RUNNING') {
@@ -912,7 +912,7 @@ function stopJobWatchForTaskSwitch(): void {
  * `target === taskId.value` 直接放行，读到的就是刚被清空的 `exportResults=[]` ——
  * 报出"该任务现有导出结果：（无）"这种**带着任务号、更具误导性的假阴性**（探针实测）。
  */
-let inFlightBinding: { taskId: number; promise: Promise<TaskLoadOutcome> } | null = null
+let inFlightBinding: { taskId: string; promise: Promise<TaskLoadOutcome> } | null = null
 
 /**
  * 绑定目标任务并**等详情与导出结果加载完**（issue #1 的 watch 与 issue #2 的跨任务执行器共用这一条链路）。
@@ -922,7 +922,7 @@ let inFlightBinding: { taskId: number; promise: Promise<TaskLoadOutcome> } | nul
  * 同时把"在途"登记进 {@link inFlightBinding}，供**由他人发起**绑定的场景（watch 路径）
  * 在紧随的动作里等待（R1）。
  */
-async function applyTaskBinding(id: number, preloaded?: Task): Promise<TaskLoadOutcome> {
+async function applyTaskBinding(id: string, preloaded?: Task): Promise<TaskLoadOutcome> {
   // 交互专项：换任务 ⇒ 旧任务的表格预览一律失效（不允许拿旧计划改新任务的数据）
   useAiStore().onSheetPageLeft()
   resetTaskScopedState()
@@ -1044,7 +1044,7 @@ async function viewStep(index: number): Promise<void> {
  */
 async function syncStepToBackend(
     generation: number = taskGeneration,
-    forTask: number | null = taskId.value
+    forTask: string | null = taskId.value
 ): Promise<{ ok: boolean; reason?: string }> {
   if (forTask === null) {
     return {ok: true}
@@ -1103,7 +1103,7 @@ async function nextStep(): Promise<void> {
  */
 async function persistStepData(
     generation: number = taskGeneration,
-    forTask: number | null = taskId.value,
+    forTask: string | null = taskId.value,
     guard?: () => boolean
 ): Promise<{ ok: boolean; reason?: string; displayReason?: string }> {
   if (forTask === null) {
@@ -1158,10 +1158,11 @@ async function onFilterLaunched(job: Job): Promise<void> {
   await canAttachJob(job)
 }
 
-function beginWatchJob(jobId: number, generation: number = taskGeneration): void {
+function beginWatchJob(rawJobId: number | string, generation: number = taskGeneration): void {
   stopWatchJob?.()
   currentIssues.value = []
-  if (taskId.value === null || jobId <= 0 || generation !== taskGeneration) {
+  const jobId = toTaskIdText(rawJobId)
+  if (taskId.value === null || jobId === null || generation !== taskGeneration) {
     return
   }
   const forTask = taskId.value
@@ -1470,7 +1471,7 @@ function downloadErrorText(error: unknown, fallback: string): string {
 async function buildGridXlsx(
     grid: GridApi,
     code: string,
-    forTask: number | null,
+    forTask: string | null,
     fileName: string,
     rowCount: number,
     isSwitched: () => boolean
@@ -1575,7 +1576,7 @@ type DownloadOutcome =
 interface DownloadBinding {
   batch: number
   generation: number
-  task: number | null
+  task: string | null
 }
 
 function captureDownloadBinding(): DownloadBinding {
@@ -1975,8 +1976,7 @@ type ToolTaskGate = { ok: true; isSwitched: boolean } | { ok: false; message: st
  * 异 id 的在途绑定按既有竞态口径处理（本批不新增序号守卫，R5 已合并 issue #1 遗留排期）。
  */
 async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate> {
-  const parsed = typeof rawTaskId === 'number' ? rawTaskId : Number(rawTaskId)
-  const target = Number.isFinite(parsed) && Math.trunc(parsed) > 0 ? Math.trunc(parsed) : null
+  const target = toTaskIdText(rawTaskId)
   if (target === null || target === taskId.value) {
     const pending = inFlightBinding
     if (pending !== null && pending.taskId === target) {
@@ -2014,7 +2014,7 @@ async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate>
 }
 
 /** 文件列表读取失败（"已切换但结论不可用"）的统一文案。 */
-function filesLoadFailedMessage(taskId: number): string {
+function filesLoadFailedMessage(taskId: string): string {
   return `已切换到任务 #${taskId}，但它的导出文件列表读取失败（无法确认文件是否就绪）`
       + '。请稍后重试，或提示用户在任务中心打开该任务确认导出结果'
 }
@@ -2166,9 +2166,9 @@ function registerHandlers(): void {
   // 批次 5B：失败分支返回**结构化** `{ ok:false, reason }` —— store 侧据此把"没同步上"
   // 落成可见回执（字符串一律按成功解读，静默失败正是本批要收掉的面）。
   registerPageHandler('export.syncJob', async (payload) => {
-    const jobId = Number(payload.jobId)
-    const jobTaskId = Number(payload.taskId)
-    if (!Number.isInteger(jobId) || jobId <= 0) {
+    const jobId = toTaskIdText(payload.jobId)
+    const jobTaskId = toTaskIdText(payload.taskId)
+    if (jobId === null || jobTaskId === null) {
       return {ok: false, reason: '未同步：作业号无效'}
     }
     if (taskId.value === null || taskId.value !== jobTaskId) {
@@ -2185,7 +2185,7 @@ function registerHandlers(): void {
       const reason = userFacingErrorText(error, t('views.export.msg.jobsListLoadFailed'))
       return {ok: false, reason: `未同步：读取作业 #${jobId} 失败（${reason}）`}
     }
-    if (job.taskId !== jobTaskId || job.jobType !== 'EXPORT') {
+    if (String(job.taskId) !== jobTaskId || job.jobType !== 'EXPORT') {
       return {ok: false, reason: `未同步：作业 #${jobId} 不属于当前导出任务 #${jobTaskId}`}
     }
     if (!await canAttachJob(job, generation)) {
@@ -2510,7 +2510,7 @@ async function createAndBindTask(): Promise<void> {
       ElMessage.error(taskStore.actionError ?? t('views.export.msg.taskCreateFailed'))
       return
     }
-    await applyTaskBinding(created.id)
+    await applyTaskBinding(String(created.id))
     ElMessage.success(t('views.export.msg.taskCreated', {id: created.id}))
   } finally {
     creatingTask.value = false
@@ -2531,8 +2531,7 @@ async function createAndBindTask(): Promise<void> {
 watch(
     () => route.query.taskId,
     async (raw) => {
-      const parsed = Number(raw)
-      const id = Number.isFinite(parsed) && parsed > 0 ? parsed : null
+      const id = toTaskIdText(raw)
       if (id === null || id === taskId.value) {
         return
       }

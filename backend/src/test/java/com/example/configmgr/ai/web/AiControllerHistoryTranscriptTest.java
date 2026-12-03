@@ -72,7 +72,7 @@ class AiControllerHistoryTranscriptTest {
 		AiController controller = new AiController(this.availability, provider(), provider(), provider(),
 				this.chatMemory, this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
-				mock(ThreadPoolTaskExecutor.class), new ObjectMapper(), new AiProperties(), mock(Environment.class),
+				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(controller, "transcript", this.transcript);
 		ReflectionTestUtils.setField(controller, "contextStateStore", this.contextStateStore);
@@ -104,7 +104,7 @@ class AiControllerHistoryTranscriptTest {
 
 	@Test
 	void historyReasoningSegmentsExposeTheirRecordedFrameTimestamps() throws Exception {
-		TranscriptEntry.SegmentView reasoning = new ObjectMapper()
+		TranscriptEntry.SegmentView reasoning = com.example.configmgr.config.AppJson.MAPPER
 				.disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 				.readValue("{\"kind\":\"reasoning\",\"text\":\"历史思考\",\"seq\":2,"
 						+ "\"startedAt\":\"1000\",\"endedAt\":\"3000\",\"lastFrameAt\":\"2500\"}",

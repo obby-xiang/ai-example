@@ -11,11 +11,11 @@ export function taxUnits(): Promise<TaxUnitOption[]> {
     return get<TaxUnitOption[]>('/export-filter-options/tax-units')
 }
 
-export function schema(taskId: number): Promise<ExportFilterSchemaResponse> {
+export function schema(taskId: number | string): Promise<ExportFilterSchemaResponse> {
     return get<ExportFilterSchemaResponse>(`/tasks/${taskId}/export-filter-schema`)
 }
 
-export function launch(taskId: number, input: ExportJobInput): Promise<Job> {
+export function launch(taskId: number | string, input: ExportJobInput): Promise<Job> {
     const request: TaskJobCreateRequest = {jobType: 'EXPORT', input}
     return post<Job>(`/tasks/${taskId}/jobs`, request)
 }

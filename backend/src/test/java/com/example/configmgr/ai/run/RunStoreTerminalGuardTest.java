@@ -37,7 +37,7 @@ class RunStoreTerminalGuardTest {
 
 	private static final String ORDINARY = "guard-failed-ordinary";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
@@ -60,7 +60,7 @@ class RunStoreTerminalGuardTest {
 	private final LeaseService leases = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"guard-inst");
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties, this.leases);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
 
 	/**
 	 * <b>本批唯一实跑的聚焦用例</b>（RED → GREEN）：续跑的状态转换（FAILED → RUNNING）

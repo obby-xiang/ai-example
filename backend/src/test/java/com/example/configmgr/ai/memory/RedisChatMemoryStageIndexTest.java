@@ -29,7 +29,7 @@ class RedisChatMemoryStageIndexTest {
 	private final FakeMemoryRedis fake = new FakeMemoryRedis();
 
 	private final RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis,
-			new MessageJsonCodec(new ObjectMapper()), TTL);
+			new MessageJsonCodec(), TTL);
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 

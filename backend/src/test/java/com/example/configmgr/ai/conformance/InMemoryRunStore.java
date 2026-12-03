@@ -136,13 +136,13 @@ public class InMemoryRunStore extends RunStore {
 		return this.leaseFacility;
 	}
 
-	private static final ObjectMapper JSON = new ObjectMapper();
+	private static final ObjectMapper JSON = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 每 run 的临界区锁：多键写（pending + ledger/idem + decided）必须在同一把锁内完成。 */
 	private final Map<String, Object> runLocks = new ConcurrentHashMap<>();
 
 	public InMemoryRunStore() {
-		super(null, new ObjectMapper(), new AiProperties());
+		super(null, new AiProperties());
 	}
 
 	/**

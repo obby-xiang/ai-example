@@ -27,7 +27,7 @@ class RedisChatMemoryRepositoryDeleteTest {
 	private final FakeMemoryRedis fake = new FakeMemoryRedis();
 
 	private final RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis,
-			new MessageJsonCodec(new ObjectMapper()), Duration.ofHours(6));
+			new MessageJsonCodec(), Duration.ofHours(6));
 
 	@Test
 	void deleteClearsTaggedLegacyAndIndexAndKeepsTombstoneCounters() {

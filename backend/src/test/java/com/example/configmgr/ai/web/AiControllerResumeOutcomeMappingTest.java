@@ -109,7 +109,7 @@ class AiControllerResumeOutcomeMappingTest {
 				providerOf(this.resumeService), providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
 				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability, executor(),
-				new ObjectMapper(), this.properties, mock(Environment.class),
+				this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(built, "contextFieldGate", new ContextFieldGate());

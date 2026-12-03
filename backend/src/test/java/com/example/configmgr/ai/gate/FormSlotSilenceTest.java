@@ -81,11 +81,11 @@ class FormSlotSilenceTest {
 
 	private static final String CALL_ID = "call-form-slot";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 

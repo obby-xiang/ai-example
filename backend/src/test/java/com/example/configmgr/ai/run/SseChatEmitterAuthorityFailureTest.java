@@ -48,7 +48,7 @@ class SseChatEmitterAuthorityFailureTest {
 
 	private final FakeWakeBus bus = new FakeWakeBus(this.journal);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
@@ -97,7 +97,7 @@ class SseChatEmitterAuthorityFailureTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		org.mockito.Mockito.when(store.get(RUN_ID, 1L, 101L)).thenReturn(snapshot);
-		return new SseChatEmitter(RUN_ID, store, this.frames, this.mapper, Runnable::run,
+		return new SseChatEmitter(RUN_ID, store, this.frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				SseWriteBudget.direct(), this.bus, null, null);
 	}

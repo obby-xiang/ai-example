@@ -41,7 +41,7 @@ class SseFrameSequenceConformanceTest {
 	/** 测试工厂装配：写出器与用例共享同一份归档（RunStoreFrameStore），唤醒为空总线。 */
 	private SseChatEmitter emitter() {
 		return com.example.configmgr.ai.run.TestRunRegistryFactory
-			.create(this.store, new ObjectMapper(), null).of(RUN_ID);
+			.create(this.store, null).of(RUN_ID);
 	}
 
 	private final SseChatEmitter out = emitter();

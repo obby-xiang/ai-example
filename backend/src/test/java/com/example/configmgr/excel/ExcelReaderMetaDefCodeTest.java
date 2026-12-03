@@ -30,11 +30,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class ExcelReaderMetaDefCodeTest {
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
-    private final ExcelTemplateBuilder templateBuilder = new ExcelTemplateBuilder(objectMapper);
+    private final ExcelTemplateBuilder templateBuilder = new ExcelTemplateBuilder();
 
-    private final ExcelReader reader = new ExcelReader(objectMapper);
+    private final ExcelReader reader = new ExcelReader();
 
     private static ConfigDefinition definition(String code, String name, String fieldCode, String label) {
         ConfigDefinition def = new ConfigDefinition();

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -17,7 +18,7 @@ import java.util.TreeSet;
  */
 public final class ToolSchemaReconciler {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = AppJson.MAPPER;
 
     private ToolSchemaReconciler() {
     }
@@ -50,7 +51,9 @@ public final class ToolSchemaReconciler {
         }
     }
 
-    /** `property:type` 集合（排序后比较，与键序无关）。 */
+    /**
+     * `property:type` 集合（排序后比较，与键序无关）。
+     */
     private static Set<String> propertyTypes(JsonNode schema) {
         Set<String> out = new TreeSet<>();
         JsonNode properties = schema.path("properties");

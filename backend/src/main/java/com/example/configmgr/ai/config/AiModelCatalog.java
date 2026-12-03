@@ -46,7 +46,7 @@ public class AiModelCatalog {
 
     private final AiProperties properties;
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
     /**
      * 拉一次（或读缓存）。

@@ -56,12 +56,12 @@ interface CardForm {
   modelsPath: string
   key: string
 }
-const cardForms = reactive<Record<number, CardForm>>({})
-const probeResults = reactive<Record<number, AiProbeResult | null | undefined>>({})
+const cardForms = reactive<Record<string, CardForm>>({})
+const probeResults = reactive<Record<string, AiProbeResult | null | undefined>>({})
 const busy = reactive<Record<string, boolean>>({})
 const busyTokens = new Map<string, symbol>()
 
-const selectedProviderId = ref<number | null>(null)
+const selectedProviderId = ref<string | null>(null)
 const fetchedModels = ref<string[]>([])
 const fetchedCached = ref(false)
 
@@ -121,10 +121,10 @@ async function withBusy(key: string, action: () => Promise<void>): Promise<void>
  * 脏密钥静默清空、把改名打回原样；再点「保存」时请求体没有 `apiKey`（留空 = 不改），页面却
  * 仍提示"已保存"。
  */
-const cardBaselines = new Map<number, Omit<CardForm, 'key'>>()
+const cardBaselines = new Map<string, Omit<CardForm, 'key'>>()
 
 function fillForms(): void {
-  const alive = new Set<number>()
+  const alive = new Set<string>()
   for (const provider of providers.value) {
     alive.add(provider.id)
     const server: Omit<CardForm, 'key'> = {
@@ -150,8 +150,8 @@ function fillForms(): void {
   }
   // 已不存在的 provider：表单与基线一起清（否则会留下点不到、却在保存时被读到的幽灵卡）
   for (const key of Object.keys(cardForms)) {
-    if (!alive.has(Number(key))) {
-      delete cardForms[Number(key)]
+    if (!alive.has(key)) {
+      delete cardForms[key]
     }
   }
   for (const id of [...cardBaselines.keys()]) {
@@ -162,7 +162,7 @@ function fillForms(): void {
 }
 
 /** 默认模型选项的值：providerId + modelId 的二元组（同名模型不会串台）。 */
-function modelTargetKey(providerId: number, modelId: string): string {
+function modelTargetKey(providerId: string | number, modelId: string): string {
   return `${providerId}::${modelId}`
 }
 
@@ -173,7 +173,7 @@ const LEGACY_TARGET_PREFIX = 'legacy::'
 const INVALID_TARGET_PREFIX = 'invalid::'
 
 /** 绑定的目标当前是否真的可选（provider 已启用 + 模型已启用）。 */
-function isSelectableTarget(providerId: number, modelId: string): boolean {
+function isSelectableTarget(providerId: string | number, modelId: string): boolean {
   const provider = providers.value.find((item) => item.id === providerId)
   return provider?.enabled === true && provider.models.some((model) => model.enabled && model.modelId === modelId)
 }
@@ -185,7 +185,7 @@ function isSelectableTarget(providerId: number, modelId: string): boolean {
  * - 旧配置只有 modelId：唯一所有者 ⇒ 直接映射；两家同名/已不存在 ⇒ 显式的"未绑定"选项。
  * 两种情况都不替用户猜边，也不在只改温度时把默认模型静默清掉。
  */
-function defaultTargetKeyOf(providerId: number | null | undefined, modelId: string | null | undefined): string {
+function defaultTargetKeyOf(providerId: string | number | null | undefined, modelId: string | null | undefined): string {
   if (!modelId) {
     return ''
   }
@@ -217,15 +217,15 @@ const invalidDefaultTarget = computed(() => {
   }
   const rest = defaultsForm.target.slice(INVALID_TARGET_PREFIX.length)
   const separator = rest.indexOf('::')
-  const providerId = Number(rest.slice(0, separator))
+  const providerIdText = rest.slice(0, separator)
   const modelId = rest.slice(separator + 2)
-  const provider = providers.value.find((item) => item.id === providerId)
-  const providerName = provider?.displayName ?? `#${providerId}`
+  const provider = providers.value.find((item) => item.id === providerIdText)
+  const providerName = provider?.displayName ?? `#${providerIdText}`
   return { key: defaultsForm.target, modelId, providerName }
 })
 
 /** 下拉值 → 提交二元组（空 = 两项都清掉）。 */
-function splitDefaultTarget(target: string): { providerId: number | null; modelId: string | null } {
+function splitDefaultTarget(target: string): { providerId: string | null; modelId: string | null } {
   if (target === '') {
     return { providerId: null, modelId: null }
   }
@@ -239,9 +239,9 @@ function splitDefaultTarget(target: string): { providerId: number | null; modelI
   if (separator < 0) {
     return { providerId: null, modelId: raw }
   }
-  const providerId = Number(raw.slice(0, separator))
+  const providerIdText = raw.slice(0, separator)
   return {
-    providerId: Number.isFinite(providerId) ? providerId : null,
+    providerId: /^[1-9]\d*$/.test(providerIdText) ? providerIdText : null,
     modelId: raw.slice(separator + 2)
   }
 }
@@ -518,7 +518,7 @@ async function clearKey(provider: AiProviderView): Promise<void> {
  * <p>为什么不用 `cardForms[id]!`：服务端已成功之后，这一拍里他端可能刚把 provider 删掉
  * （`refreshProviders()` 会同步清 `cardForms`），非空断言会抛错并被外层 catch 当成"保存失败"提示用户。
  */
-function clearCardKey(providerId: number): void {
+function clearCardKey(providerId: string): void {
   const form = cardForms[providerId]
   if (form) {
     form.key = ''
@@ -675,7 +675,7 @@ async function pullModels(): Promise<void> {
 }
 
 /** 「拉取模型」的 busy 键（按 provider 分键，见 {@link pullModels}）。 */
-function pullBusyKey(providerId: number): string {
+function pullBusyKey(providerId: string): string {
   return `pull-${providerId}`
 }
 

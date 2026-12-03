@@ -18,7 +18,7 @@ class GraphemeBoundaryIntegrationTest {
     private static final String PREFIX = "a";
     private static final String SUFFIX = "Z";
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     @Test
     void cjkKeepsWholeGraphemesAndUtf16Offsets() {
@@ -75,7 +75,7 @@ class GraphemeBoundaryIntegrationTest {
 
         Map<String, Object> frame = skeleton(cluster + SUFFIX);
         int limit = skeletonBytes() + escaped(cluster) - 1;
-        assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", this.mapper, limit))
+        assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", limit))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("one grapheme")
                 .hasMessageContaining("originalChars=" + (cluster.length() + 1));
@@ -102,7 +102,7 @@ class GraphemeBoundaryIntegrationTest {
         Map<String, Object> frame = skeleton(original);
         int limit = skeletonBytes() + escaped(PREFIX + cluster) - 1;
 
-        List<String> chunks = FrameSizeLimiter.splitStringValue(frame, "text", this.mapper, limit);
+        List<String> chunks = FrameSizeLimiter.splitStringValue(frame, "text", limit);
 
         assertThat(chunks).containsExactly(PREFIX, cluster, SUFFIX);
         assertThat(chunks).allSatisfy(chunk -> {

@@ -79,8 +79,7 @@ class HtaxSeedCatalogTest {
     @Autowired
     private TaskRepository taskRepository;
 
-    @Autowired
-    private ObjectMapper mapper;
+    private ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     @Autowired
     private DefinitionSlotCatalog slotCatalog;

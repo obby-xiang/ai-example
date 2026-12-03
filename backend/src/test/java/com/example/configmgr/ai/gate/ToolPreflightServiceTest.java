@@ -497,7 +497,7 @@ class ToolPreflightServiceTest {
 		stubTask(task);
 		List<ExportJobInput.Item> cny = List.of(new ExportJobInput.Item("CURRENCY", Map.of("fields", List.of(
 				Map.of("fieldCode", "code", "operator", "EQ", "value", "CNY")))));
-		String arguments = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+		String arguments = com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(Map.of(
 				"taskId", 5L, "items", cny, "currentValues", cny, "revision", 1L,
 				"fingerprint", ToolPreflightService.exportFingerprint(5L, cny)));
 		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", 5L, "ACTIVE", Map.of());

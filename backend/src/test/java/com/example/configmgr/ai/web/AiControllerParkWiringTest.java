@@ -236,7 +236,7 @@ class AiControllerParkWiringTest {
 		return new AiController(availability, providerOf(null), providerOf((ResumeService) null),
 				providerOf((StartupResumeRunner) null), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
 				mock(SessionGate.class), this.confirmGate, this.runStore, this.runRegistry,
-				this.cancellations, redisAvailability, executor, new ObjectMapper(), this.properties,
+				this.cancellations, redisAvailability, executor, this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
 	}
 

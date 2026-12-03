@@ -44,7 +44,7 @@ final class KbCacheOutageScenario implements ProductionScenario {
         KbCache cache = new KbCache(new RedisKbCacheStore(support.redis));
         ScriptedSource source = new ScriptedSource(String.valueOf(dataset.attributes.get("outageId")),
                 String.valueOf(dataset.attributes.get("writeId")));
-        CachedKbSource cached = new CachedKbSource(source, cache, support.mapper, support.aiProperties.getKb());
+        CachedKbSource cached = new CachedKbSource(source, cache, support.aiProperties.getKb());
         long scanBefore = support.commandMetrics.keyspaceScanPages();
         try {
             stage(support, dataset, "kb_missing_sha_single_source_fetch", () -> {
@@ -120,8 +120,8 @@ final class KbCacheOutageScenario implements ProductionScenario {
                     support.require(dataset, "conditional_then_unconditional_manifest_calls", source.manifestCalls == 4,
                             "initial V1, direct V2, conditional 304 and unconditional V2 are the only manifest calls");
                     support.require(dataset, "cached_v2_visible_atomically", "v2".equals(KbManifest.parse(
-                            cache.manifest().orElseThrow().json().getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                            support.mapper).version()), "restored Redis exposes V2 rather than rolling back to V1");
+                            cache.manifest().orElseThrow().json().getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                            .version()), "restored Redis exposes V2 rather than rolling back to V1");
                 });
             }
             else {

@@ -383,7 +383,7 @@ public class RunStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final AiProperties properties;
 
@@ -1059,9 +1059,8 @@ public class RunStore {
     }
 
     @Autowired
-    public RunStore(StringRedisTemplate redis, ObjectMapper mapper, AiProperties properties, LeaseService leaseService) {
+    public RunStore(StringRedisTemplate redis, AiProperties properties, LeaseService leaseService) {
         this.redis = redis;
-        this.mapper = mapper;
         this.properties = properties;
         this.leaseService = leaseService;
         this.instanceId = leaseService == null ? InstanceId.get() : leaseService.instanceId();
@@ -1070,8 +1069,8 @@ public class RunStore {
     /**
      * 无租约设施的构造（单测/进程内替身）：语义与本批之前一致。
      */
-    public RunStore(StringRedisTemplate redis, ObjectMapper mapper, AiProperties properties) {
-        this(redis, mapper, properties, null);
+    public RunStore(StringRedisTemplate redis, AiProperties properties) {
+        this(redis, properties, null);
     }
 
     public String instanceId() {
@@ -1361,9 +1360,9 @@ public class RunStore {
     }
 
     public RunSnapshot createWithReasoningPolicy(String runId, String sessionId, AiContext context, List<Message> history,
-            MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
-            Map<String, Object> requestExtraBody, String clientRequestId, String requestText, long turnStartedAtMs,
-            String reasoningEffort, boolean reasoningReplayEnabled) {
+                                                 MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
+                                                 Map<String, Object> requestExtraBody, String clientRequestId, String requestText, long turnStartedAtMs,
+                                                 String reasoningEffort, boolean reasoningReplayEnabled) {
         validateInitialSnapshot(runId, modelId, requestText, turnStartedAtMs, frozen);
         TenantUser identity = RequestContextUtils.require();
         RunSnapshot snapshot = newInitialSnapshot(runId, sessionId, context, history, codec, providerId, modelId,
@@ -2498,7 +2497,9 @@ public class RunStore {
         }
     }
 
-    /** 有界读取会话 run 索引；超过上限或读取失败均由调用方失败关闭。 */
+    /**
+     * 有界读取会话 run 索引；超过上限或读取失败均由调用方失败关闭。
+     */
     public Set<String> sessionRunIds(String sessionId, int maxRuns) {
         if (StringUtils.isBlank(sessionId)) {
             return Set.of();

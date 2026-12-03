@@ -290,13 +290,13 @@ public class SessionPurgePendingStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final AiProperties properties;
 
-    public SessionPurgePendingStore(StringRedisTemplate redis, ObjectMapper mapper, AiProperties properties) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public SessionPurgePendingStore(StringRedisTemplate redis, AiProperties properties) {
         this.redis = redis;
-        this.mapper = mapper;
         this.properties = properties;
     }
 

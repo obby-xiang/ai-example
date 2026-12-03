@@ -35,13 +35,13 @@ class RunStoreActivityAnchorTest {
 
 	private final FakeFrameRedis fake = new FakeFrameRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
-	private final RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.mapper, this.properties);
+	private final RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.properties);
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	/** 活动锚点/Stream 键按身份拼：读写都必须处在显式身份作用域。 */
 	private RequestContextUtils.SafeCloseable identity;
@@ -125,7 +125,7 @@ class RunStoreActivityAnchorTest {
 	@Test
 	void malformedAnchorValueIsOverwrittenInsteadOfBlockingFutureWrites() {
 		FakeLeaseRedis redis = new FakeLeaseRedis();
-		RunStore other = new RunStore(redis.redis, this.mapper, this.properties);
+		RunStore other = new RunStore(redis.redis, this.properties);
 		redis.strings.put(other.activityKey(RUN_ID), "not-a-number");
 
 		other.touchBusinessActivity(RUN_ID, 5_000L);

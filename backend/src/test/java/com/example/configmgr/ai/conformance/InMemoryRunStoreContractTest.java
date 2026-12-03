@@ -134,7 +134,7 @@ class InMemoryRunStoreContractTest {
 		};
 
 		RunSnapshot snapshot = counting.createWithRequestExtraBody("run-create-once", "s-create-once",
-				AiContext.empty(), List.of(), new MessageJsonCodec(new ObjectMapper()), 7L, "test-model",
+				AiContext.empty(), List.of(), new MessageJsonCodec(), 7L, "test-model",
 				new RunSnapshot.FrozenParams(null, null, 1024, false), Map.of("k", "v"), "cid-1", "hi", 1_000L);
 
 		assertThat(saves).as("一次性构造后只 save 一次（updatedAt 只刷一次）").hasValue(1);

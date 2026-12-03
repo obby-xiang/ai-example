@@ -69,20 +69,28 @@ public class RedisTaskEventBus implements TaskEventBus {
     private static final String ORIGIN_FIELD = "origin";
     private static final String FRAME_FIELD = "frame";
 
-    /** 执行器拒绝日志的 WARN 间隔（首次必打，其余按此节流；计数另见 {@link #metrics()}）。 */
+    /**
+     * 执行器拒绝日志的 WARN 间隔（首次必打，其余按此节流；计数另见 {@link #metrics()}）。
+     */
     private static final long REJECTION_WARN_EVERY = 100L;
 
     private final StringRedisTemplate redis;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
     private final boolean redisMode;
 
-    /** 本实例标识（信封 origin）：同 JVM 起两个总线实例也能区分（单测双实例语料）。 */
+    /**
+     * 本实例标识（信封 origin）：同 JVM 起两个总线实例也能区分（单测双实例语料）。
+     */
     private final String instanceId;
 
-    /** 任务 → 本机订阅者（跨实例帧的落点；首订阅写、末退订删）。 */
+    /**
+     * 任务 → 本机订阅者（跨实例帧的落点；首订阅写、末退订删）。
+     */
     private final Map<Long, Consumer<String>> subscribers = new ConcurrentHashMap<>();
 
-    /** 任务 → 已注册到容器的监听器（退订时要按实例移除）。 */
+    /**
+     * 任务 → 已注册到容器的监听器（退订时要按实例移除）。
+     */
     private final Map<Long, MessageListener> listeners = new ConcurrentHashMap<>();
 
     private final AtomicLong publishedFrames = new AtomicLong();
@@ -90,9 +98,13 @@ public class RedisTaskEventBus implements TaskEventBus {
     private final AtomicLong receivedFrames = new AtomicLong();
     private final AtomicLong subscribeFailures = new AtomicLong();
     private final AtomicLong dispatchFailures = new AtomicLong();
-    /** 分发池拒绝（丢帧）累计；与 {@code dispatchFailures} 分开，便于区分"投递失败"与"池饱和"。 */
+    /**
+     * 分发池拒绝（丢帧）累计；与 {@code dispatchFailures} 分开，便于区分"投递失败"与"池饱和"。
+     */
     private final AtomicLong dispatchRejections = new AtomicLong();
-    /** 订阅池拒绝（已改为调用线程内联执行，不丢订阅）累计。 */
+    /**
+     * 订阅池拒绝（已改为调用线程内联执行，不丢订阅）累计。
+     */
     private final AtomicLong subscriptionRejections = new AtomicLong();
 
     private volatile RedisMessageListenerContainer container;
@@ -103,10 +115,14 @@ public class RedisTaskEventBus implements TaskEventBus {
      */
     private final RedisAvailability redisAvailability;
 
-    /** 本地已知 DOWN 窗口（来自 {@link RedisAvailability#isKnownUnavailable()} 或本类失败）。 */
+    /**
+     * 本地已知 DOWN 窗口（来自 {@link RedisAvailability#isKnownUnavailable()} 或本类失败）。
+     */
     private volatile long knownDownUntilMs;
 
-    /** 最近一次真探活的时刻（已知 DOWN 期间每 {@link RedisAvailability#NEGATIVE_TTL_MS} 才探一次）。 */
+    /**
+     * 最近一次真探活的时刻（已知 DOWN 期间每 {@link RedisAvailability#NEGATIVE_TTL_MS} 才探一次）。
+     */
     private volatile long lastAvailabilityProbeAtMs;
 
     /**
@@ -134,32 +150,39 @@ public class RedisTaskEventBus implements TaskEventBus {
      */
     private final Executor subscriptionExecutor;
 
-    /** 未注入 bean 时自有的有界池（容器首次启动时创建，{@link #stop()} 关闭）。 */
+    /**
+     * 未注入 bean 时自有的有界池（容器首次启动时创建，{@link #stop()} 关闭）。
+     */
     private ThreadPoolExecutor ownedDispatchExecutor;
 
-    /** 未注入 bean 时自有的有界订阅池（与派发池分开，{@link #stop()} 关闭）。 */
+    /**
+     * 未注入 bean 时自有的有界订阅池（与派发池分开，{@link #stop()} 关闭）。
+     */
     private ThreadPoolExecutor ownedSubscriptionExecutor;
 
-    /** 老的单测/手工装配（无可用性判定）。 */
-    public RedisTaskEventBus(StringRedisTemplate redis, ObjectMapper objectMapper, String storeMode) {
-        this(redis, objectMapper, storeMode, null, null, null);
+    /**
+     * 老的单测/手工装配（无可用性判定）。
+     */
+    public RedisTaskEventBus(StringRedisTemplate redis, String storeMode) {
+        this(redis, storeMode, null, null, null);
     }
 
-    /** 单测/手工装配（无 Spring 注入的执行器：启动时自建等价的有界守护池）。 */
-    public RedisTaskEventBus(StringRedisTemplate redis, ObjectMapper objectMapper,
+    /**
+     * 单测/手工装配（无 Spring 注入的执行器：启动时自建等价的有界守护池）。
+     */
+    public RedisTaskEventBus(StringRedisTemplate redis,
                              String storeMode, RedisAvailability redisAvailability) {
-        this(redis, objectMapper, storeMode, redisAvailability, null, null);
+        this(redis, storeMode, redisAvailability, null, null);
     }
 
     @Autowired
-    public RedisTaskEventBus(StringRedisTemplate redis, ObjectMapper objectMapper,
+    public RedisTaskEventBus(StringRedisTemplate redis,
                              @Value("${app.task.sse.cross-instance-store:redis}") String storeMode,
                              RedisAvailability redisAvailability,
                              @Qualifier(TaskEventDispatchConfig.DISPATCH_EXECUTOR_BEAN) Executor dispatchExecutor,
                              @Qualifier(TaskEventDispatchConfig.SUBSCRIPTION_EXECUTOR_BEAN)
                              Executor subscriptionExecutor) {
         this.redis = redis;
-        this.objectMapper = objectMapper;
         this.redisMode = !"memory".equalsIgnoreCase(storeMode);
         this.redisAvailability = redisAvailability;
         this.dispatchExecutor = dispatchExecutor;
@@ -298,17 +321,23 @@ public class RedisTaskEventBus implements TaskEventBus {
         }
     }
 
-    /** 当前本机登记的任务订阅数（诊断/断言用）。 */
+    /**
+     * 当前本机登记的任务订阅数（诊断/断言用）。
+     */
     int subscribedTasks() {
         return this.subscribers.size();
     }
 
-    /** 本实例标识（信封 origin；诊断/断言用）。 */
+    /**
+     * 本实例标识（信封 origin；诊断/断言用）。
+     */
     String origin() {
         return this.instanceId;
     }
 
-    /** 降级可观测面：发布/订阅失败、收帧/投递失败计数。 */
+    /**
+     * 降级可观测面：发布/订阅失败、收帧/投递失败计数。
+     */
     public Map<String, Object> metrics() {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("mode", this.redisMode ? "redis" : "memory");
@@ -323,7 +352,9 @@ public class RedisTaskEventBus implements TaskEventBus {
         return body;
     }
 
-    /** 应用关闭时停掉按需启动的订阅容器与自有的两个执行器（守护线程不拖住 JVM 退出）。 */
+    /**
+     * 应用关闭时停掉按需启动的订阅容器与自有的两个执行器（守护线程不拖住 JVM 退出）。
+     */
     @PreDestroy
     void stop() {
         RedisMessageListenerContainer current = this.container;
@@ -382,7 +413,9 @@ public class RedisTaskEventBus implements TaskEventBus {
         return true;
     }
 
-    /** 本类最近一次命令失败：本地也记一个 DOWN 窗口，后续帧不再逐帧等超时。 */
+    /**
+     * 本类最近一次命令失败：本地也记一个 DOWN 窗口，后续帧不再逐帧等超时。
+     */
     private void markKnownDown() {
         if (this.redisAvailability == null) {
             return;

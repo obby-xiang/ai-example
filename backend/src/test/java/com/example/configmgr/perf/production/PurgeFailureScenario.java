@@ -68,7 +68,7 @@ final class PurgeFailureScenario {
 		public void measure(ProductionSupport support, Manifest.Dataset dataset) throws Exception {
 			CasBarrier barrier = new CasBarrier(support.harness.connectionFactory());
 			RedisChatMemoryRepository repository = new RedisChatMemoryRepository(barrier.template(),
-					new MessageJsonCodec(support.mapper), support.ttl());
+					new MessageJsonCodec(), support.ttl());
 			String generationKey = support.identity(() -> repository.keyFor(dataset.sessionId) + ":gen");
 			long before = PurgeScenarioSupport.counter(support, generationKey);
 			support.stage(dataset, "memory_generation_race", () -> {
@@ -123,7 +123,7 @@ final class PurgeFailureScenario {
 			CasBarrier barrier = new CasBarrier(support.harness.connectionFactory(), 2);
 			SessionPurgeGuard guard = new SessionPurgeGuard(support.redis);
 			RedisChatMemoryRepository repository = new RedisChatMemoryRepository(barrier.template(),
-					new MessageJsonCodec(support.mapper), support.ttl(), guard);
+					new MessageJsonCodec(), support.ttl(), guard);
 			support.stage(dataset, "memory_writeback_crash_race", () -> {
 				ExecutorService pool = Executors.newSingleThreadExecutor();
 				try {
@@ -333,7 +333,7 @@ final class PurgeFailureScenario {
 		}
 
 		static RedisChatMemoryRepository repository(ProductionSupport support) {
-			return new RedisChatMemoryRepository(support.redis, new MessageJsonCodec(support.mapper), support.ttl());
+			return new RedisChatMemoryRepository(support.redis, new MessageJsonCodec(), support.ttl());
 		}
 
 		static void ownMemory(ProductionSupport support, Manifest.Dataset dataset, String sessionId) {
@@ -389,12 +389,12 @@ final class PurgeFailureScenario {
 		static PurgeFixture fixture(ProductionSupport support) {
 			LeaseService leases = new LeaseService(support.redis, support.aiProperties, (task, interval) -> () -> { },
 					"purge-failure-perf");
-			RunStore runStore = new RunStore(support.redis, support.mapper, support.aiProperties, leases);
+			RunStore runStore = new RunStore(support.redis, support.aiProperties, leases);
 			SessionPurgeGuard guard = new SessionPurgeGuard(support.redis);
-			SessionPurgePendingStore pending = new SessionPurgePendingStore(support.redis, support.mapper,
+			SessionPurgePendingStore pending = new SessionPurgePendingStore(support.redis,
 					support.aiProperties);
 			RedisChatMemoryRepository memory = new RedisChatMemoryRepository(support.redis,
-					new MessageJsonCodec(support.mapper), support.ttl(), guard);
+					new MessageJsonCodec(), support.ttl(), guard);
 			SessionPurgeDatabase database = mock(SessionPurgeDatabase.class);
 			when(database.snapshot(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Snapshot(0));
 			when(database.delete(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Deleted(0));

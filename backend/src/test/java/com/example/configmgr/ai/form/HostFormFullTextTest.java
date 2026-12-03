@@ -42,7 +42,7 @@ class HostFormFullTextTest {
 		when(emitter.transcriptFullText()).thenReturn("P+A", "P+A+B");
 		RunRegistry registry = mock(RunRegistry.class);
 		when(registry.of(RUN_ID)).thenReturn(emitter);
-		MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+		MessageJsonCodec codec = new MessageJsonCodec();
 		List<Message> history = List.of(
 				AssistantMessage.builder().content("A")
 					.toolCalls(List.of(new AssistantMessage.ToolCall("create-1", "function", AiToolNames.CREATE_TASK, "{}")))

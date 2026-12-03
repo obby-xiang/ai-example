@@ -27,13 +27,13 @@ class CachedKbSourceTest {
 
     private CachedKbSource cached(KbSource delegate) {
         AiProperties.Kb kb = new AiProperties().getKb();
-        return new CachedKbSource(delegate, this.cache, KbTestSupport.mapper(), kb);
+        return new CachedKbSource(delegate, this.cache, kb);
     }
 
     private KbService service(KbSource source) throws Exception {
         Path index = KbTestSupport.tempDir("kb-cache-idx-");
         AiProperties properties = KbTestSupport.props(KbTestSupport.samples(), index);
-        return new KbService(properties, KbTestSupport.mapper(), source);
+        return new KbService(properties, source);
     }
 
     @Test
@@ -58,7 +58,7 @@ class CachedKbSourceTest {
     @Test
     void localSourceGoesThroughCacheAndStaysEquivalent() throws Exception {
         KbService plain = KbTestSupport.samplesService();
-        CachedKbSource cachedLocal = cached(new LocalDirKbSource(KbTestSupport.samples(), KbTestSupport.mapper()));
+        CachedKbSource cachedLocal = cached(new LocalDirKbSource(KbTestSupport.samples()));
         KbService viaCache = service(cachedLocal);
 
         assertThat(viaCache.refreshNow()).isTrue();
@@ -203,14 +203,14 @@ class CachedKbSourceTest {
                 return super.publishManifest(entry, generation, leaseToken);
             }
         };
-        CachedKbSource warm = new CachedKbSource(local(current), interleavingCache, KbTestSupport.mapper(),
+        CachedKbSource warm = new CachedKbSource(local(current), interleavingCache,
                 new AiProperties().getKb());
         warm.fetchManifest(null, true);
 
         FakeKbSource stale = new FakeKbSource().put("doc-a", "文档A", "# 文档A\n## 定义\n旧刷新正文。\n");
         stale.etag = "etag-v2";
         stale.version = "v2";
-        CachedKbSource staleSource = new CachedKbSource(local(stale), interleavingCache, KbTestSupport.mapper(),
+        CachedKbSource staleSource = new CachedKbSource(local(stale), interleavingCache,
                 new AiProperties().getKb());
         Throwable[] staleError = new Throwable[1];
         Thread staleRefresh = new Thread(() -> {
@@ -225,7 +225,7 @@ class CachedKbSourceTest {
         assertThat(staleManifestWrite.await(5, TimeUnit.SECONDS)).isTrue();
 
         try {
-            CachedKbSource noOp = new CachedKbSource(local(current), interleavingCache, KbTestSupport.mapper(),
+            CachedKbSource noOp = new CachedKbSource(local(current), interleavingCache,
                     new AiProperties().getKb());
             noOp.fetchManifest(null, true);
             long noOpGeneration = interleavingCache.generation();
@@ -367,7 +367,7 @@ class CachedKbSourceTest {
             }
         };
         FakeKbSource fake = new FakeKbSource().put("doc-a", "文档A", "# 文档A\n## 定义\n降级内容。\n");
-        CachedKbSource source = new CachedKbSource(fake, new KbCache(broken), KbTestSupport.mapper(),
+        CachedKbSource source = new CachedKbSource(fake, new KbCache(broken),
                 new AiProperties().getKb());
 
         KbSource.ManifestFetch fetched = source.fetchManifest(null);

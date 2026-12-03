@@ -49,13 +49,13 @@ class AttachKeepaliveHeartbeatSeqOrderTest {
 
 	private static final String RUN_ID = "run-keepalive-heartbeat-seq";
 
-	private static final ObjectMapper PLAIN = new ObjectMapper();
+	private static final ObjectMapper PLAIN = com.example.configmgr.config.AppJson.MAPPER;
 
 	@Test
 	void heartbeatSequenceIsMonotonicInArrivalOrderAcrossBothProducers() throws Exception {
 		HeartbeatGate gate = new HeartbeatGate();
 		InMemoryRunStore store = new InMemoryRunStore();
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), new BlockingMapper(gate),
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store),
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, 1024 * 1024,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
 		List<String> delivered = new CopyOnWriteArrayList<>();
@@ -172,38 +172,6 @@ class AttachKeepaliveHeartbeatSeqOrderTest {
 				Thread.currentThread().interrupt();
 				throw new IllegalStateException("闸门等待被中断", ex);
 			}
-		}
-
-	}
-
-	/**
-	 * 可闸门的 mapper：{@link SseChatEmitter} 构造时会对 mapper 做 {@code copy()}，因此这里必须
-	 * 覆写 {@code copy()}（Jackson 的默认实现只复制 {@code ObjectMapper} 自身，会丢掉本类的闸门）。
-	 */
-	private static final class BlockingMapper extends ObjectMapper {
-
-		private final HeartbeatGate gate;
-
-		BlockingMapper(HeartbeatGate gate) {
-			this.gate = gate;
-		}
-
-		private BlockingMapper(BlockingMapper source) {
-			super(source);
-			this.gate = source.gate;
-		}
-
-		@Override
-		public ObjectMapper copy() {
-			return new BlockingMapper(this);
-		}
-
-		@Override
-		public byte[] writeValueAsBytes(Object value) throws com.fasterxml.jackson.core.JsonProcessingException {
-			if (value instanceof Map<?, ?> frame && RunStore.HEARTBEAT_TYPE.equals(String.valueOf(frame.get("type")))) {
-				this.gate.onHeartbeatSerialization(frame);
-			}
-			return super.writeValueAsBytes(value);
 		}
 
 	}

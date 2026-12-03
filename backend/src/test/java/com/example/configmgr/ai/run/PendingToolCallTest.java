@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PendingToolCallTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     @Test
     void legacyDraftDefCodeIsRejectedAndHasNoAccessors() {

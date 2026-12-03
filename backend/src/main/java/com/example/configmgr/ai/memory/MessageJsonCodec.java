@@ -38,10 +38,9 @@ public final class MessageJsonCodec {
 	/** 时间戳键名，置于 metadata 中。 */
 	public static final String FIELD_TIMESTAMP = "spikeTimestamp";
 
-	private final ObjectMapper mapper;
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	public MessageJsonCodec(ObjectMapper mapper) {
-		this.mapper = mapper;
+	public MessageJsonCodec() {
 	}
 
 	public List<String> serializeAll(List<Message> messages) {

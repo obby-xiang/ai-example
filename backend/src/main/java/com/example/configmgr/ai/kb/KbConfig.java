@@ -23,17 +23,16 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 public class KbConfig {
 
     @Bean
-    public KbSource kbSource(AiProperties properties, ObjectMapper objectMapper,
-            ObjectProvider<StringRedisTemplate> redisProvider) {
+    public KbSource kbSource(AiProperties properties,
+                             ObjectProvider<StringRedisTemplate> redisProvider) {
         AiProperties.Kb kb = properties.getKb();
         KbSource base;
         if ("http".equalsIgnoreCase(kb.getSource())) {
             AiProperties.Kb.Http http = kb.getHttp();
             base = new HttpKbSource(http.getBaseUrl(), http.getConnectTimeout(), http.getReadTimeout(),
-                    http.getAuthEnv(), objectMapper);
-        }
-        else {
-            base = new LocalDirKbSource(java.nio.file.Path.of(kb.getDir()), objectMapper);
+                    http.getAuthEnv());
+        } else {
+            base = new LocalDirKbSource(java.nio.file.Path.of(kb.getDir()));
         }
         if (!kb.getCache().isEnabled()) {
             return base;
@@ -46,6 +45,6 @@ public class KbConfig {
         }
         log.info("KB cache layer wired: source={} lock-ttl={} version-poll={}", base.kind(),
                 kb.getCache().getLockTtl(), kb.getCache().getVersionPollInterval());
-        return new CachedKbSource(base, new KbCache(new RedisKbCacheStore(redis)), objectMapper, kb);
+        return new CachedKbSource(base, new KbCache(new RedisKbCacheStore(redis)), kb);
     }
 }

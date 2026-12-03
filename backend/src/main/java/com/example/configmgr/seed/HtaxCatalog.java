@@ -1,5 +1,6 @@
 package com.example.configmgr.seed;
 
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,7 +11,7 @@ import java.util.Map;
 
 final class HtaxCatalog {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = AppJson.MAPPER;
 
     private HtaxCatalog() {
     }

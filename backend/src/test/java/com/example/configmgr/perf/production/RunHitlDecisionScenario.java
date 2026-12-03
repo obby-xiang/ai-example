@@ -196,7 +196,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 		support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX,
 				support.cfg.tenantId, support.cfg.userId, runId));
 		LeaseService newService = lease(support, "new-owner-" + runId);
-		RunStore newStore = new RunStore(support.redis, support.mapper, support.aiProperties, newService);
+		RunStore newStore = new RunStore(support.redis, support.aiProperties, newService);
 		support.stage(dataset, runId + "_old_epoch_fence", () -> support.identity(() -> {
 			long oldEpoch = old.acquisition.lease().epoch();
 			old.lease.release(old.acquisition.lease());
@@ -245,7 +245,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 
 	private static Fixture fixture(ProductionSupport support, Manifest.Dataset dataset, String runId) {
 		LeaseService lease = lease(support, "owner-" + runId);
-		RunStore store = new RunStore(support.redis, support.mapper, support.aiProperties, lease);
+		RunStore store = new RunStore(support.redis, support.aiProperties, lease);
 		CancellationRegistry cancellations = new CancellationRegistry(support.redis, support.aiProperties);
 		LeaseService.AcquireResult acquisition = support.identity(() -> lease.acquireFenced(store.runLeaseKey(runId),
 				store.fenceKey(runId), Duration.ofSeconds(60)));

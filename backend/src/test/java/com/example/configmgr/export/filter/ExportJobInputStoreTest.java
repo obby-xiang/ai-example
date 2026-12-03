@@ -22,8 +22,8 @@ class ExportJobInputStoreTest {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
         AppProperties properties = new AppProperties();
         properties.getJob().setMaxExecutionTime(Duration.ofMinutes(10));
-        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new ObjectMapper(), properties);
-        ExportJobInputStore otherInstance = new ExportJobInputStore(fake.redis, new ObjectMapper(), properties);
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, properties);
+        ExportJobInputStore otherInstance = new ExportJobInputStore(fake.redis, properties);
         ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(List.of(
                 item("CURRENCY", "CNY"),
                 item("DOC_TYPE", "PURCHASE")), 7L);
@@ -63,7 +63,7 @@ class ExportJobInputStoreTest {
     @Test
     void freezeIsIdempotentAndRejectsDifferentSnapshot() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new ObjectMapper(), new AppProperties());
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
         ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(
                 List.of(item("CURRENCY", "CNY")), 3L);
 
@@ -86,7 +86,7 @@ class ExportJobInputStoreTest {
     @Test
     void sameTaskAndItemsRemainIdempotentAcrossRevisions() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new ObjectMapper(), new AppProperties());
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
         ExportFilterDraftStore.Draft firstDraft = new ExportFilterDraftStore.Draft(
                 List.of(item("CURRENCY", "CNY")), 3L);
         ExportFilterDraftStore.Draft sameItemsWithAnotherRevision = new ExportFilterDraftStore.Draft(
@@ -103,7 +103,7 @@ class ExportJobInputStoreTest {
     @Test
     void deletesFrozenInputAtTerminalCleanup() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new ObjectMapper(), new AppProperties());
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
         ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(
                 List.of(item("CURRENCY", "CNY")), 1L);
         store.freeze(1L, 101L, 501L, 42L, confirmed);
@@ -120,8 +120,8 @@ class ExportJobInputStoreTest {
     @SuppressWarnings("unchecked")
     void deepFreezesNestedConditionsWithoutChangingReadSemantics() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new ObjectMapper(), new AppProperties());
-        ExportJobInputStore otherInstance = new ExportJobInputStore(fake.redis, new ObjectMapper(), new AppProperties());
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
+        ExportJobInputStore otherInstance = new ExportJobInputStore(fake.redis, new AppProperties());
         List<Object> values = new ArrayList<>(Arrays.asList("CNY", "USD", null));
         String[] aliases = {"RMB", null};
         Map<String, Object> field = new LinkedHashMap<>();

@@ -64,11 +64,11 @@ class AiControllerEventsParkCloseTest {
 
 	private static final String CALL_ID = "call-park-close-1";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -86,7 +86,7 @@ class AiControllerEventsParkCloseTest {
 		this.controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
 				this.confirmGate, this.store, this.registry, mock(CancellationRegistry.class),
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.mapper, this.properties,
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		// 替身的 seedRun 不读线程身份：显式钉上记录身份，与"HTTP 面必然带身份"同形

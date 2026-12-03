@@ -1,12 +1,12 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.sse.SseWriteBudget;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -84,8 +84,6 @@ public class RunRegistry {
 
     private final RunStore store;
 
-    private final ObjectMapper objectMapper;
-
     private final AiProperties properties;
 
     /**
@@ -144,10 +142,9 @@ public class RunRegistry {
      * 没有"装配期打开/关闭身份闸"的开关。
      */
     @Autowired
-    public RunRegistry(RunStore store, ObjectMapper objectMapper, AiProperties properties, FrameStore frames,
+    public RunRegistry(RunStore store, AiProperties properties, FrameStore frames,
                        FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter) {
         this.store = store;
-        this.objectMapper = objectMapper;
         this.properties = properties;
         this.frames = java.util.Objects.requireNonNull(frames, "Event log FrameStore must not be null");
         this.wakeBus = wakeBus;
@@ -201,7 +198,7 @@ public class RunRegistry {
      * 保活调度器由 {@link SseChatEmitter#sharedAttachKeepaliveScheduler()} 提供（进程级单守护线程）。
      */
     private SseChatEmitter newEmitter(String runId, int queueCapacity, int maxFrameBytes) {
-        SseChatEmitter emitter = new SseChatEmitter(runId, this.store, this.frames, this.objectMapper,
+        SseChatEmitter emitter = new SseChatEmitter(runId, this.store, this.frames,
                 this.deliveryExecutor, queueCapacity, maxFrameBytes, this.writeBudget, this.wakeBus,
                 this.wakeListener, this.resultLimiter);
         if (this.properties != null) {

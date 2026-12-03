@@ -11,7 +11,7 @@ export type ScopeType = 'GLOBAL' | 'COUNTRY' | 'TAX_UNIT'
 
 /** 已发布配置数据行。 */
 export interface ConfigDataRow {
-    id?: number
+    id?: number | string
     defCode: string
     scopeType: ScopeType | string
     scopeKey?: string | null
@@ -32,8 +32,8 @@ export type StagingOpType = 'UPSERT' | 'DELETE'
 
 /** 导入暂存行（发布前的工作副本）。 */
 export interface ConfigStagingRow {
-    id?: number
-    taskId: number
+    id?: number | string
+    taskId: number | string
     defCode: string
     opType: StagingOpType | string
     rowKey: string

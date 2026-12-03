@@ -27,7 +27,7 @@ class RunSnapshotModelIdentityTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private RequestContextUtils.SafeCloseable identity;
 

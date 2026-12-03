@@ -40,7 +40,7 @@ final class FrameWakeScenario {
 		@Override
 		public void measure(ProductionSupport support, Manifest.Dataset dataset) {
 			String runId = dataset.sessionId + "-run";
-			RedisFrameStore store = new RedisFrameStore(support.redis, support.mapper, support.aiProperties);
+			RedisFrameStore store = new RedisFrameStore(support.redis, support.aiProperties);
 			List<Long> seqs = new ArrayList<>();
 			boolean fault = support.faultEnabled("AI_FRAME_APPEND");
 			if (!fault) {
@@ -130,7 +130,7 @@ final class FrameWakeScenario {
 
 			LeaseService oldLease = FrameScenarioSupport.lease(support, "frame-old-owner");
 			LeaseService newLease = FrameScenarioSupport.lease(support, "frame-new-owner");
-			RunStore runStore = new RunStore(support.redis, support.mapper, support.aiProperties, oldLease);
+			RunStore runStore = new RunStore(support.redis, support.aiProperties, oldLease);
 			LeaseService.AcquireResult first = FrameScenarioSupport.acquire(support, runStore, oldLease, runId);
 			long oldEpoch = first.lease().epoch();
 			oldLease.release(first.lease());
@@ -207,7 +207,7 @@ final class FrameWakeScenario {
 				java.lang.reflect.Constructor<RedisFrameStore> constructor = RedisFrameStore.class.getDeclaredConstructor(
 						StringRedisTemplate.class, ObjectMapper.class, AiProperties.class, int.class);
 				constructor.setAccessible(true);
-				return constructor.newInstance(support.redis, support.mapper, support.aiProperties, window);
+				return constructor.newInstance(support.redis, support.aiProperties, window);
 			}
 			catch (Exception ex) {
 				throw new IllegalStateException("unable to create production frame store with a small window", ex);

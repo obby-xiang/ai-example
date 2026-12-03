@@ -53,7 +53,7 @@ class AiConfigControllerTest {
 
 	private static final String RAW_INTERNAL_DETAIL = "URISyntaxException 127.0.0.1 config-output-test-placeholder";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 

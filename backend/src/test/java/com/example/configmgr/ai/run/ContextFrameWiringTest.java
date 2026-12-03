@@ -62,11 +62,11 @@ class ContextFrameWiringTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -136,7 +136,7 @@ class ContextFrameWiringTest {
 	}
 
 	private SseChatEmitter emitter() {
-		return TestRunRegistryFactory.create(this.store, this.mapper, null).of(RUN_ID);
+		return TestRunRegistryFactory.create(this.store, null).of(RUN_ID);
 	}
 
 	private List<Map<String, Object>> framesOf(com.example.configmgr.ai.conformance.FrameWire wire) {
@@ -262,7 +262,7 @@ class ContextFrameWiringTest {
 		this.service.noteCompaction(RUN_ID, "L1");
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("继续")), first);
 
-		SseChatEmitter second = TestRunRegistryFactory.create(this.store, this.mapper, null).of(RUN_ID);
+		SseChatEmitter second = TestRunRegistryFactory.create(this.store, null).of(RUN_ID);
 		FrameWire secondWire = FrameWire.attachTo(second);
 		second.start(SESSION_ID);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("再问")), second);

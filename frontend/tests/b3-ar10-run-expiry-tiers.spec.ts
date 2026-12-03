@@ -55,4 +55,16 @@ describe('AR-10 · 运行态寿命（只读推导）', () => {
     const mod = await import('@/utils/run-expiry')
     expect('runExpiryLabel' in mod).toBe(false)
   })
+
+  it('字符串 Long 与旧 number 同口径：字符串剩余/到期、已到期、缺失', () => {
+    // 字符串剩余额 + 字符串到期时刻：归一为数字锚点
+    expect(runExpiryAnchorOf(current({ snapshotRemainingMs: '60000', snapshotExpiresAt: '1060000' }), 1_000))
+      .toEqual({ runId: 'run-1', remainingMs: 60_000, expiresAt: 1_060_000, receivedAtMs: 1_000 })
+    // 字符串 "0" = 已到期（不落锚点）
+    expect(runExpiryAnchorOf(current({ snapshotRemainingMs: '0' }), 1_000)).toBeNull()
+    // 旧 number 行为不变
+    expect(runExpiryAnchorOf(current({ snapshotRemainingMs: 60_000 }), 1_000)?.remainingMs).toBe(60_000)
+    // 缺失不猜
+    expect(runExpiryAnchorOf(current(), 1_000)).toBeNull()
+  })
 })

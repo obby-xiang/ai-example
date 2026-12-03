@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
@@ -40,116 +41,134 @@ import java.util.Map;
  */
 public final class TruncationContract {
 
-	/** 是否被截断。 */
-	public static final String TRUNCATED_FIELD = "truncated";
+    /**
+     * 是否被截断。
+     */
+    public static final String TRUNCATED_FIELD = "truncated";
 
-	/** head / tail / head_tail。 */
-	public static final String STRATEGY_FIELD = "strategy";
+    /**
+     * head / tail / head_tail。
+     */
+    public static final String STRATEGY_FIELD = "strategy";
 
-	/** 截断前字符数。 */
-	public static final String ORIGINAL_CHARS_FIELD = "originalChars";
+    /**
+     * 截断前字符数。
+     */
+    public static final String ORIGINAL_CHARS_FIELD = "originalChars";
 
-	/** 截断后返回的字符数。 */
-	public static final String RETURNED_CHARS_FIELD = "returnedChars";
+    /**
+     * 截断后返回的字符数。
+     */
+    public static final String RETURNED_CHARS_FIELD = "returnedChars";
 
-	/** 人读截断说明（<b>仅模型侧标记</b>；SSE 帧/HTTP 响应按 {@link #NOTICE_CODE_FIELD} 本地化）。 */
-	public static final String NOTICE_FIELD = "notice";
+    /**
+     * 人读截断说明（<b>仅模型侧标记</b>；SSE 帧/HTTP 响应按 {@link #NOTICE_CODE_FIELD} 本地化）。
+     */
+    public static final String NOTICE_FIELD = "notice";
 
-	/** 可选展示码：新客户端据此选择 locale 模板，不再直接展示 {@link #NOTICE_FIELD}。 */
-	public static final String NOTICE_CODE_FIELD = "noticeCode";
+    /**
+     * 可选展示码：新客户端据此选择 locale 模板，不再直接展示 {@link #NOTICE_FIELD}。
+     */
+    public static final String NOTICE_CODE_FIELD = "noticeCode";
 
-	/** 帧字节超限、已对可截字段做头部降采样。 */
-	public static final String NOTICE_CODE_FRAME_TRUNCATED = "frame_truncated";
+    /**
+     * 帧字节超限、已对可截字段做头部降采样。
+     */
+    public static final String NOTICE_CODE_FRAME_TRUNCATED = "frame_truncated";
 
-	/** 帧字节超限且无可压缩字段（或压缩后仍超限），未能进一步压缩。 */
-	public static final String NOTICE_CODE_FRAME_LIMIT_UNREACHED = "frame_limit_unreached";
+    /**
+     * 帧字节超限且无可压缩字段（或压缩后仍超限），未能进一步压缩。
+     */
+    public static final String NOTICE_CODE_FRAME_LIMIT_UNREACHED = "frame_limit_unreached";
 
-	/** 模型侧视图被裁，帧内 result 仍为全文。 */
-	public static final String NOTICE_CODE_MODEL_VIEW_TRUNCATED = "model_view_truncated";
+    /**
+     * 模型侧视图被裁，帧内 result 仍为全文。
+     */
+    public static final String NOTICE_CODE_MODEL_VIEW_TRUNCATED = "model_view_truncated";
 
-	/** 结构化标记里的头部分片（字符串，非对象本身 —— 保证标记整体是合法 JSON）。 */
-	public static final String PREVIEW_FIELD = "preview";
+    /**
+     * 结构化标记里的头部分片（字符串，非对象本身 —— 保证标记整体是合法 JSON）。
+     */
+    public static final String PREVIEW_FIELD = "preview";
 
-	public static final String STRATEGY_HEAD = "head";
+    public static final String STRATEGY_HEAD = "head";
 
-	public static final String STRATEGY_TAIL = "tail";
+    public static final String STRATEGY_TAIL = "tail";
 
-	public static final String STRATEGY_HEAD_TAIL = "head_tail";
+    public static final String STRATEGY_HEAD_TAIL = "head_tail";
 
-	private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = AppJson.MAPPER;
 
-	private TruncationContract() {
-	}
+    private TruncationContract() {
+    }
 
-	/**
-	 * 是否是结构化结果（JSON 对象/数组）。
-	 *
-	 * <p>
-	 * 判定口径故意宽松（只看首字符 + 能解析）：后端工具大量返回 JSON 字符串，
-	 * 而"看起来像 JSON 但解析不了"的文本按普通文本处理 —— 截断它不会让任何下游更坏。
-	 */
-	public static boolean looksStructured(String text) {
-		if (text == null) {
-			return false;
-		}
-		String trimmed = StringUtils.stripStart(text, null);
-		if (trimmed.isEmpty()) {
-			return false;
-		}
-		char first = trimmed.charAt(0);
-		if (first != '{' && first != '[') {
-			return false;
-		}
-		try {
-			JsonNode node = JSON.readTree(text);
-			return node != null && node.isContainerNode();
-		}
-		catch (Exception ex) {
-			return false;
-		}
-	}
+    /**
+     * 是否是结构化结果（JSON 对象/数组）。
+     *
+     * <p>
+     * 判定口径故意宽松（只看首字符 + 能解析）：后端工具大量返回 JSON 字符串，
+     * 而"看起来像 JSON 但解析不了"的文本按普通文本处理 —— 截断它不会让任何下游更坏。
+     */
+    public static boolean looksStructured(String text) {
+        if (text == null) {
+            return false;
+        }
+        String trimmed = StringUtils.stripStart(text, null);
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        char first = trimmed.charAt(0);
+        if (first != '{' && first != '[') {
+            return false;
+        }
+        try {
+            JsonNode node = JSON.readTree(text);
+            return node != null && node.isContainerNode();
+        } catch (Exception ex) {
+            return false;
+        }
+    }
 
-	/**
-	 * 结构化结果的整体标记（合法 JSON 字符串）。
-	 *
-	 * <p>
-	 * {@code returnedChars} 记的是<b>标记本身的长度</b>（模型/前端实际拿到的字符数），
-	 * 所以它与自身长度互相依赖 —— 这里做有限次不动点迭代（数字位数稳定即收敛），
-	 * 避免"字段说 M、实际长度 M±1"这种自相矛盾的标记。
-	 *
-	 * @param preview       头部分片（可为空串；分片本身按普通字符串转义，不破坏 JSON）
-	 * @param originalChars 原文长度
-	 * @param notice        人读说明
-	 */
-	public static String jsonMarker(String preview, int originalChars, String notice) {
-		String json = render(preview, originalChars, notice, 0);
-		for (int i = 0; i < 4; i++) {
-			int next = json.length();
-			String candidate = render(preview, originalChars, notice, next);
-			if (candidate.length() == next) {
-				return candidate;
-			}
-			json = candidate;
-		}
-		return json;
-	}
+    /**
+     * 结构化结果的整体标记（合法 JSON 字符串）。
+     *
+     * <p>
+     * {@code returnedChars} 记的是<b>标记本身的长度</b>（模型/前端实际拿到的字符数），
+     * 所以它与自身长度互相依赖 —— 这里做有限次不动点迭代（数字位数稳定即收敛），
+     * 避免"字段说 M、实际长度 M±1"这种自相矛盾的标记。
+     *
+     * @param preview       头部分片（可为空串；分片本身按普通字符串转义，不破坏 JSON）
+     * @param originalChars 原文长度
+     * @param notice        人读说明
+     */
+    public static String jsonMarker(String preview, int originalChars, String notice) {
+        String json = render(preview, originalChars, notice, 0);
+        for (int i = 0; i < 4; i++) {
+            int next = json.length();
+            String candidate = render(preview, originalChars, notice, next);
+            if (candidate.length() == next) {
+                return candidate;
+            }
+            json = candidate;
+        }
+        return json;
+    }
 
-	private static String render(String preview, int originalChars, String notice, int returnedChars) {
-		Map<String, Object> marker = new LinkedHashMap<>();
-		marker.put(TRUNCATED_FIELD, true);
-		marker.put(STRATEGY_FIELD, STRATEGY_HEAD);
-		marker.put(ORIGINAL_CHARS_FIELD, originalChars);
-		marker.put(RETURNED_CHARS_FIELD, returnedChars);
-		marker.put(NOTICE_FIELD, notice);
-		marker.put(PREVIEW_FIELD, StringUtils.defaultString(preview));
-		try {
-			return JSON.writeValueAsString(marker);
-		}
-		catch (Exception ex) {
-			// 只有 String/Integer/Boolean，序列化不可能失败；兜底给一份最小合法 JSON
-			return "{\"truncated\":true,\"strategy\":\"head\",\"originalChars\":" + originalChars
-					+ ",\"returnedChars\":" + returnedChars + ",\"notice\":\"结果已截断\",\"preview\":\"\"}";
-		}
-	}
+    private static String render(String preview, int originalChars, String notice, int returnedChars) {
+        Map<String, Object> marker = new LinkedHashMap<>();
+        marker.put(TRUNCATED_FIELD, true);
+        marker.put(STRATEGY_FIELD, STRATEGY_HEAD);
+        marker.put(ORIGINAL_CHARS_FIELD, originalChars);
+        marker.put(RETURNED_CHARS_FIELD, returnedChars);
+        marker.put(NOTICE_FIELD, notice);
+        marker.put(PREVIEW_FIELD, StringUtils.defaultString(preview));
+        try {
+            return JSON.writeValueAsString(marker);
+        } catch (Exception ex) {
+            // 只有 String/Integer/Boolean，序列化不可能失败；兜底给一份最小合法 JSON
+            return "{\"truncated\":true,\"strategy\":\"head\",\"originalChars\":" + originalChars
+                    + ",\"returnedChars\":" + returnedChars + ",\"notice\":\"结果已截断\",\"preview\":\"\"}";
+        }
+    }
 
 }

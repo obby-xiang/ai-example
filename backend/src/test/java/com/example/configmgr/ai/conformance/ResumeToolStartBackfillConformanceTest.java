@@ -89,9 +89,9 @@ class ResumeToolStartBackfillConformanceTest {
 		}
 	};
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final AiProperties properties = new AiProperties();
 
@@ -134,7 +134,7 @@ class ResumeToolStartBackfillConformanceTest {
 	private SseChatEmitter emitter;
 
 	private SseChatEmitter buildEmitter() {
-		return new SseChatEmitter(RUN_ID, this.store, this.frames, this.mapper,
+		return new SseChatEmitter(RUN_ID, this.store, this.frames,
 			Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 			AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 			com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null) {
@@ -188,7 +188,7 @@ class ResumeToolStartBackfillConformanceTest {
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		this.emitter = buildEmitter();
-		this.registry = TestRunRegistryFactory.create(this.store, this.mapper, null, this.emitter);
+		this.registry = TestRunRegistryFactory.create(this.store, null, this.emitter);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);

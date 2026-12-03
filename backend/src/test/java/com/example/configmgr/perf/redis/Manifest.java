@@ -179,9 +179,7 @@ public final class Manifest {
 	}
 
 	public static ObjectMapper mapper() {
-		ObjectMapper mapper = new ObjectMapper();
-		mapper.enable(SerializationFeature.INDENT_OUTPUT);
-		return mapper;
+		return com.example.configmgr.config.AppJson.MAPPER;
 	}
 
 }

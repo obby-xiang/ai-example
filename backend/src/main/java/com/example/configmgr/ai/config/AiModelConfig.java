@@ -6,7 +6,6 @@ import com.example.configmgr.ai.memory.PerRunChatMemory;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.RunUpsertChatMemoryRepository;
 import com.example.configmgr.ai.run.RunStore;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.api.BaseChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -66,8 +65,8 @@ public class AiModelConfig {
 
 	@Bean
 	@ConditionalOnMissingBean
-	public MessageJsonCodec messageJsonCodec(ObjectMapper objectMapper) {
-		return new MessageJsonCodec(objectMapper);
+	public MessageJsonCodec messageJsonCodec() {
+		return new MessageJsonCodec();
 	}
 
 	/**

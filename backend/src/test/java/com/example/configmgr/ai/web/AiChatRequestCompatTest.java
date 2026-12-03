@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 批③ 请求体的<b>双向兼容</b>契约（设计稿 §3.6）。
  *
  * <p>
- * 后端 {@code ObjectMapper} 是裸 {@code new ObjectMapper()}（{@code JacksonConfig}），
+ * 后端 {@code ObjectMapper} 是全项目唯一静态常量 {@code com.example.configmgr.config.AppJson.MAPPER}，
  * {@code FAIL_ON_UNKNOWN_PROPERTIES} 默认 true ⇒ <b>新前端 + 旧后端 = 400</b>。
  * 因此本类钉死三件事：
  * <ol>
@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class AiChatRequestCompatTest {
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	@Test
 	void legacyBodyWithoutModelFieldsStillDeserializes() throws Exception {

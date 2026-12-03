@@ -49,7 +49,7 @@ class AiControllerSheetMetaTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
-	private final ObjectMapper objectMapper = new ObjectMapper();
+	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller()).build();
 
@@ -120,7 +120,7 @@ class AiControllerSheetMetaTest {
 		AiController built = new AiController(availability, provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
 				this.runStore, mock(RunRegistry.class), mock(CancellationRegistry.class),
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.objectMapper,
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 		return built;
 	}

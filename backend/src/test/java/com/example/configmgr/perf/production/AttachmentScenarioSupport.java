@@ -93,22 +93,21 @@ final class AttachmentScenarioSupport {
 				org.springframework.beans.factory.ObjectProvider<StringRedisTemplate> redisProvider = mock(
 						org.springframework.beans.factory.ObjectProvider.class);
 				when(redisProvider.getIfAvailable()).thenReturn(support.redis);
-				this.store = new RedisFormAttachmentStore(redisProvider, support.mapper, support.aiProperties);
+				this.store = new RedisFormAttachmentStore(redisProvider, support.aiProperties);
 				LeaseService leases = new LeaseService(support.redis, support.aiProperties, (task, interval) -> () -> { },
 						"attachment-perf");
-				this.runStore = new RunStore(support.redis, support.mapper, support.aiProperties, leases);
-				this.controller = new GenerativeFormAttachmentController(this.fileStorage, this.store, this.runStore, null,
-						support.mapper);
+				this.runStore = new RunStore(support.redis, support.aiProperties, leases);
+				this.controller = new GenerativeFormAttachmentController(this.fileStorage, this.store, this.runStore, null);
 				org.springframework.beans.factory.ObjectProvider<FormAttachmentStore> storeProvider = mock(
 						org.springframework.beans.factory.ObjectProvider.class);
 				when(storeProvider.getIfAvailable()).thenReturn(this.store);
 				org.springframework.beans.factory.ObjectProvider<FileStorageService> fileProvider = mock(
 						org.springframework.beans.factory.ObjectProvider.class);
 				when(fileProvider.getIfAvailable()).thenReturn(this.fileStorage);
-				this.guard = new GenerativeFormGuard(support.mapper, storeProvider, fileProvider);
+				this.guard = new GenerativeFormGuard(storeProvider, fileProvider);
 				this.purgeGuard = new SessionPurgeGuard(support.redis);
-				this.pending = new SessionPurgePendingStore(support.redis, support.mapper, support.aiProperties);
-				this.memory = new RedisChatMemoryRepository(support.redis, new MessageJsonCodec(support.mapper),
+				this.pending = new SessionPurgePendingStore(support.redis, support.aiProperties);
+				this.memory = new RedisChatMemoryRepository(support.redis, new MessageJsonCodec(),
 						support.ttl(), this.purgeGuard);
 				SessionPurgeDatabase database = mock(SessionPurgeDatabase.class);
 				when(database.snapshot(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Snapshot(0));

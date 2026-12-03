@@ -16,8 +16,9 @@ import { logCaughtError } from '@/utils/log-caught-error'
 
 /** 当前页签的 AI 身份。 */
 export interface AiIdentity {
-  tenantId: number
-  userId: number
+  /** 后端 Long 输出十进制字符串；允许旧测试夹具的小 number，运行期统一归一到字符串。 */
+  tenantId: string | number
+  userId: string | number
 }
 
 /** 身份（页签级）：`{"tenantId":1,"userId":2}`。 */
@@ -37,21 +38,20 @@ export const USER_HEADER = 'X-User-Id'
 
 /** 目录里的一行（`GET /api/ai/tenants`；`tenantName` / `userName` 为后端字段，前端统一收窄成 displayName）。 */
 export interface TenantUsersEntry {
-  tenantId: number
+  tenantId: string | number
   tenantName?: string
-  users: Array<{ userId: number; displayName: string }>
+  users: Array<{ userId: string | number; displayName: string }>
 }
 
-/** 正整数 id（目录/会话号/身份字段的统一收窄）。 */
-export function normalizePositiveId(value: unknown): number | null {
+/** 正整数 id（目录/身份字段的统一收窄）：保持十进制字符串，不转 Number。 */
+export function normalizePositiveId(value: unknown): string | null {
   if (typeof value === 'number') {
-    return Number.isSafeInteger(value) && value > 0 ? value : null
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : null
   }
-  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
-    return null
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) {
+    return value
   }
-  const normalized = Number(value)
-  return Number.isSafeInteger(normalized) ? normalized : null
+  return null
 }
 
 /** 合法身份（缺字段/非正整数/负数一律不收）。 */
@@ -70,7 +70,7 @@ export function normalizeIdentity(raw: unknown): AiIdentity | null {
 
 /** 身份指纹：键与锁的唯一定位段。 */
 export function identityFingerprint(identity: AiIdentity): string {
-  return `${identity.tenantId}:${identity.userId}`
+  return `${String(identity.tenantId)}:${String(identity.userId)}`
 }
 
 /** 同一身份（缺省双方为 null 时也算相同：无身份）。 */
@@ -81,7 +81,7 @@ export function isSameIdentity(
   if (!left || !right) {
     return !left && !right
   }
-  return left.tenantId === right.tenantId && left.userId === right.userId
+  return String(left.tenantId) === String(right.tenantId) && String(left.userId) === String(right.userId)
 }
 
 /** 读页签身份（畸形/缺失 ⇒ null）。 */
@@ -121,7 +121,10 @@ export function currentAiIdentity(): AiIdentity | null {
  * `null` = 清除（回到"未选身份"；正常流程不会在会话中途发生）。
  */
 export function writeAiIdentity(identity: AiIdentity | null): void {
-  identityCache = identity
+  identityCache = identity === null ? null : {
+    tenantId: String(identity.tenantId),
+    userId: String(identity.userId)
+  }
   try {
     if (identity) {
       sessionStorage.setItem(AI_IDENTITY_KEY, JSON.stringify(identity))

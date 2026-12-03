@@ -44,9 +44,9 @@ class LeaseLossReadOnlyTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final LeaseService leaseA = new LeaseService(this.fake.redis, this.properties,
 			new FakeRenewScheduler(), "inst-a");
@@ -54,11 +54,11 @@ class LeaseLossReadOnlyTest {
 	private final LeaseService leaseB = new LeaseService(this.fake.redis, this.properties,
 			new FakeRenewScheduler(), "inst-b");
 
-	private final RunStore storeA = new RunStore(this.fake.redis, this.mapper, this.properties, this.leaseA);
+	private final RunStore storeA = new RunStore(this.fake.redis, this.properties, this.leaseA);
 
-	private final RunStore storeB = new RunStore(this.fake.redis, this.mapper, this.properties, this.leaseB);
+	private final RunStore storeB = new RunStore(this.fake.redis, this.properties, this.leaseB);
 
-	private final RunStore noFacility = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore noFacility = new RunStore(this.fake.redis, this.properties);
 
 	/** 事件日志替身：当前归档由 FrameStore 拥有（RunStore 不再持有 events），写门仍读真实 RunStore。 */
 	private final InMemoryFrameStore frames = new InMemoryFrameStore();
@@ -114,7 +114,7 @@ class LeaseLossReadOnlyTest {
 		assertThat(this.storeA.claimedBy(RUN_ID, "call-lost")).isNull();
 
 		// ③ 取号落档：终帧不落档、不占业务号
-		SseChatEmitter emitter = new SseChatEmitter(RUN_ID, this.storeA, this.frames, this.mapper, Runnable::run, 256,
+		SseChatEmitter emitter = new SseChatEmitter(RUN_ID, this.storeA, this.frames, Runnable::run, 256,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, com.example.configmgr.common.sse.SseWriteBudget.direct(),
 				null, null, null);
 		emitter.done(Map.of(), "test-model", Map.of());
@@ -266,8 +266,8 @@ class LeaseLossReadOnlyTest {
 		this.storeB.save(byB);
 		assertThat(this.storeA.fenceEpoch(RUN_ID)).isGreaterThan(a.epoch());
 		assertThat(this.storeA.runLeaseAuthority(RUN_ID)).isEqualTo(LeaseService.LeaseAuthority.HELD);
-		RedisFrameStore productionFrames = new RedisFrameStore(this.fake.redis, this.mapper, this.properties);
-		SseChatEmitter oldDriver = new RunRegistry(this.storeA, this.mapper, null, productionFrames, null, null, null)
+		RedisFrameStore productionFrames = new RedisFrameStore(this.fake.redis, this.properties);
+		SseChatEmitter oldDriver = new RunRegistry(this.storeA, null, productionFrames, null, null, null)
 			.of(RUN_ID);
 
 		oldDriver.delta("stale");

@@ -31,7 +31,7 @@ class RunStoreClaimFenceTest {
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -41,9 +41,9 @@ class RunStoreClaimFenceTest {
 	private final LeaseService leaseB = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-b");
 
-	private final RunStore storeA = new RunStore(this.fake.redis, this.mapper, this.properties, this.leaseA);
+	private final RunStore storeA = new RunStore(this.fake.redis, this.properties, this.leaseA);
 
-	private final RunStore storeB = new RunStore(this.fake.redis, this.mapper, this.properties, this.leaseB);
+	private final RunStore storeB = new RunStore(this.fake.redis, this.properties, this.leaseB);
 
 	private ListAppender<ILoggingEvent> appender;
 

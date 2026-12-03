@@ -296,7 +296,8 @@ async function loadData(): Promise<void> {
       return
     }
     rows.value = result.content ?? []
-    total.value = result.totalElements ?? 0
+    const totalElements = Number(result.totalElements)
+    total.value = Number.isSafeInteger(totalElements) && totalElements >= 0 ? totalElements : 0
   } catch (error) {
     if (seq !== loadSeq) {
       return

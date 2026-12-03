@@ -55,7 +55,7 @@ class AiControllerRunOwnershipTest {
 
 	private static final String RUN_ID = "run-ownership";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -70,7 +70,7 @@ class AiControllerRunOwnershipTest {
 		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), this.store, mock(RunRegistry.class), this.cancellations,
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.mapper, new AiProperties(),
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new AiProperties(),
 				mock(Environment.class), mock(JobWatchdog.class));
 		when(this.cancellations.cancel(anyString(), anyString()))
 			.thenReturn(new CancellationRegistry.CancelResult(true, false, RUN_ID));

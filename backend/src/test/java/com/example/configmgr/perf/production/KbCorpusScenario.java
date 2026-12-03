@@ -77,9 +77,9 @@ final class KbCorpusScenario implements ProductionScenario {
         support.aiProperties.getKb().setDir(corpus.toString());
         support.aiProperties.getKb().setIndexDir(root.resolve("index").toString());
         KbCache cache = new KbCache(new RedisKbCacheStore(support.redis));
-        LocalDirKbSource local = new LocalDirKbSource(corpus, support.mapper);
-        CachedKbSource cached = new CachedKbSource(local, cache, support.mapper, support.aiProperties.getKb());
-        KbService service = new KbService(support.aiProperties, support.mapper, cached);
+        LocalDirKbSource local = new LocalDirKbSource(corpus);
+        CachedKbSource cached = new CachedKbSource(local, cache, support.aiProperties.getKb());
+        KbService service = new KbService(support.aiProperties, cached);
         String retired = String.valueOf(dataset.attributes.get("retiredDoc"));
         long scanBefore = support.commandMetrics.keyspaceScanPages();
         try {
@@ -259,7 +259,7 @@ final class KbCorpusScenario implements ProductionScenario {
 
     private static KbManifest readManifest(ProductionSupport support, String json) {
         try {
-            return KbManifest.parse(json.getBytes(StandardCharsets.UTF_8), support.mapper);
+            return KbManifest.parse(json.getBytes(StandardCharsets.UTF_8));
         }
         catch (Exception ex) {
             throw new IllegalStateException("unable to read KB manifest evidence", ex);
@@ -268,7 +268,8 @@ final class KbCorpusScenario implements ProductionScenario {
 
     private static void writeManifest(ProductionSupport support, Path corpus, KbManifest manifest) {
         try {
-            Files.writeString(corpus.resolve("manifest.json"), support.mapper.writeValueAsString(manifest),
+            Files.writeString(corpus.resolve("manifest.json"),
+                    com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(manifest),
                     StandardCharsets.UTF_8);
         }
         catch (Exception ex) {

@@ -153,7 +153,7 @@ function isDocumentVisible(): boolean {
  * 的 publish watcher 同键不得双开 —— 第二次调用直接返回在册 dispose。
  */
 const publishWatchers = new Map<string, () => void>()
-const taskDeleteFlights = new Map<number, Promise<boolean>>()
+const taskDeleteFlights = new Map<string, Promise<boolean>>()
 
 interface PublishWatchHandlers {
   onConflict?: (summary: string, issues?: ValidationIssue[]) => void
@@ -186,7 +186,7 @@ function notifyJobWatch(message: string): void {
  * S6 批 2：卡面明细表已改由 `resultView`（结构化 issues → kind=table）承载，
  * 本串只服务**模型侧**与旧段回退；字符串形态**刻意不动**（「reason 是否只留一句」是独立的模型侧决策）。
  */
-function formatPublishConflictSummary(jobId: number, issues: ValidationIssue[]): string {
+function formatPublishConflictSummary(jobId: number | string, issues: ValidationIssue[]): string {
   const lines = issues.slice(0, 5).map((issue, index) =>
     `${index + 1}. ${issue.defCode}#${issue.rowKey ?? '-'}：${issue.message}`)
   const head = issues.length > 5
@@ -199,7 +199,7 @@ function formatPublishConflictSummary(jobId: number, issues: ValidationIssue[]):
  * 发布跟踪的 jobId 闸（F4，红队 M4）：`watchPublishOutcome` 的结局只在 jobId 匹配**当前跟踪**时
  * 生效。并发两条跟踪时后发起者占据闸位 —— 旧作业晚到的结局不得覆盖/清空新作业已落位的冲突态。
  */
-let watchingJobId: number | null = null
+let watchingJobId: string | null = null
 let publishWatchGeneration = 0
 let startedPublishWatchGeneration = 0
 
@@ -221,7 +221,7 @@ function isTransientTaskReadFailure(error: unknown): boolean {
 }
 
 function publishWatchCallbacks(
-  jobId: number,
+  jobId: number | string,
   clearWallClock: () => void,
   dispose: () => void,
   applyOutcome: (job: Job) => void
@@ -276,7 +276,7 @@ export const useTaskStore = defineStore('task', {
      * 权威任务类型缓存（`GET /tasks/{id}` 的落点，按 store 实例隔离）。
      * `restore_task` / `navigate_to` 以它为准 —— **不因读取失败回落 EXPORT**（那是"导入跳导出"的根因）。
      */
-    knownTaskTypes: {} as Record<number, TaskType>
+    knownTaskTypes: {} as Record<string, TaskType>
   }),
 
   getters: {
@@ -323,7 +323,8 @@ export const useTaskStore = defineStore('task', {
           return // 旧参数的结果：更新的那次请求才是列表的归属，丢弃
         }
         this.items = result.content ?? []
-        this.total = result.totalElements ?? 0
+        const totalElements = Number(result.totalElements)
+        this.total = Number.isSafeInteger(totalElements) && totalElements >= 0 ? totalElements : 0
         this.lastLoadedAt = Date.now()
         // 列表已是最新：隐藏期攒下的那次补刷不再需要（手动刷新 / 事件刷新都从这里收口）
         this.autoRefreshPending = false
@@ -457,7 +458,7 @@ export const useTaskStore = defineStore('task', {
         const task = await tasksApi.createTask(type, title)
         if (task?.id !== undefined && (task.type === 'EXPORT' || task.type === 'IMPORT')) {
           // 创建响应就是权威事实：钉进类型缓存，后续 restore_task / 导航不必再拉一次
-          this.knownTaskTypes[task.id] = task.type
+          this.knownTaskTypes[String(task.id)] = task.type
         }
         void this.refreshNow()
         return task
@@ -467,8 +468,8 @@ export const useTaskStore = defineStore('task', {
       }
     },
 
-    async removeTask(taskId: number): Promise<boolean> {
-      const existing = taskDeleteFlights.get(taskId)
+    async removeTask(taskId: number | string): Promise<boolean> {
+      const existing = taskDeleteFlights.get(String(taskId))
       if (existing) {
         return await existing
       }
@@ -483,18 +484,18 @@ export const useTaskStore = defineStore('task', {
           return false
         }
       })()
-      taskDeleteFlights.set(taskId, run)
+      taskDeleteFlights.set(String(taskId), run)
       try {
         return await run
       } finally {
-        if (taskDeleteFlights.get(taskId) === run) {
-          taskDeleteFlights.delete(taskId)
+        if (taskDeleteFlights.get(String(taskId)) === run) {
+          taskDeleteFlights.delete(String(taskId))
         }
       }
     },
 
     /** 取消作业：终态 409 按码给提示（不当普通错误）。 */
-    async cancelJob(jobId: number): Promise<{ handled: boolean; message: string }> {
+    async cancelJob(jobId: number | string): Promise<{ handled: boolean; message: string }> {
       try {
         await jobsApi.cancelJob(jobId)
         return { handled: true, message: translate('views.tasks.msg.cancelRequested', { jobId }) }
@@ -525,8 +526,8 @@ export const useTaskStore = defineStore('task', {
      * @returns dispose —— 调用方持有；组件卸载/轮次收尾调用。
      */
     watchPublishOutcome(
-      taskId: number,
-      jobId: number,
+      taskId: number | string,
+      jobId: number | string,
       handlers: PublishWatchHandlers = {}
     ): () => void {
       if (!jobId) {
@@ -569,7 +570,7 @@ export const useTaskStore = defineStore('task', {
           return
         }
         startedPublishWatchGeneration = generation
-        watchingJobId = jobId // F4：占据闸位 —— 只认最后发起的跟踪
+        watchingJobId = String(jobId) // F4：占据闸位 —— 只认最后发起的跟踪
         disposeWatched = watchJob({
           taskId,
           jobId,
@@ -616,11 +617,11 @@ export const useTaskStore = defineStore('task', {
      *   同形通道回灌模型 + 面板回执位）；② `notifyJobWatch` ElMessage 瞬时提示。提示只做一次。
      */
     async applyPublishOutcome(
-      jobId: number,
+      jobId: number | string,
       job: Job,
       handlers: PublishWatchHandlers = {}
     ): Promise<void> {
-      if (watchingJobId !== jobId) {
+      if (watchingJobId !== String(jobId)) {
         // F4：旧作业晚到终态 —— 闸位已被更新的跟踪占据，不覆盖/清空新冲突
         return
       }
@@ -652,7 +653,7 @@ export const useTaskStore = defineStore('task', {
      * 类型未知时按提交的 taskType 兜底，仍未知则先拉一次任务详情再定。
      * （R-94：原 `currentTask?.type` 读点随死字段删除 —— 该值恒 null 恒走兜底，功能等效死码。）
      */
-    async restoreWizard(taskId: number, taskType?: TaskType): Promise<RouteLocationRaw> {
+    async restoreWizard(taskId: number | string, taskType?: TaskType): Promise<RouteLocationRaw> {
       const type = taskType ?? (await this.ensureTaskType(taskId)) ?? 'EXPORT'
       if (type === 'IMPORT') {
         return { name: ROUTE_NAMES.importWizard, query: { taskId: String(taskId) } }
@@ -667,10 +668,10 @@ export const useTaskStore = defineStore('task', {
      * 权威缓存排在列表之前，是因为 `restore_task` 会先用 `ensureTaskType` 把类型钉住再分发事件
      * （导入任务不得因为列表未加载 / 分页不含该行而被送进导出向导）。
      */
-    resolveWizardRoute(taskId: number, taskType?: TaskType): WizardRouteTarget {
+    resolveWizardRoute(taskId: number | string, taskType?: TaskType): WizardRouteTarget {
       const cached = taskType
-        ?? this.knownTaskTypes[taskId]
-        ?? this.items.find((item) => item.task.id === taskId)?.task.type
+        ?? this.knownTaskTypes[String(taskId)]
+        ?? this.items.find((item) => String(item.task.id) === String(taskId))?.task.type
         ?? 'EXPORT'
       if (cached === 'IMPORT') {
         return { name: ROUTE_NAMES.importWizard, query: { taskId: String(taskId) } }
@@ -684,9 +685,9 @@ export const useTaskStore = defineStore('task', {
      * 供导航类动作做"不额外花一次 GET"的类型校正（`navigate_to(page, taskId)` 的页面以它为准）；
      * 需要"必须知道类型"的动作（`restore_task`）走 {@link ensureTaskType}。
      */
-    knownWizardType(taskId: number): TaskType | null {
-      return this.knownTaskTypes[taskId]
-        ?? this.items.find((item) => item.task.id === taskId)?.task.type
+    knownWizardType(taskId: number | string): TaskType | null {
+      return this.knownTaskTypes[String(taskId)]
+        ?? this.items.find((item) => String(item.task.id) === String(taskId))?.task.type
         ?? null
     },
 
@@ -702,10 +703,10 @@ export const useTaskStore = defineStore('task', {
      * 任务确定不存在（404 等确定性 4xx）立即收口，重试只会把"没有这条"拖成三次无谓请求。
      * 每次重试前重查缓存：退避期间别的调用点（列表加载 / 事件分发）可能已经把类型钉住。
      */
-    async ensureTaskType(taskId: number): Promise<TaskType | null> {
+    async ensureTaskType(taskId: number | string): Promise<TaskType | null> {
       const known = this.knownWizardType(taskId)
       if (known) {
-        this.knownTaskTypes[taskId] = known
+        this.knownTaskTypes[String(taskId)] = known
         return known
       }
       const backoffMs = [200, 400]
@@ -717,7 +718,7 @@ export const useTaskStore = defineStore('task', {
           // 缓存优先：退避窗口里已被别处钉住的类型（权威缓存 / 列表行）直接复用，不再发请求
           const pinned = this.knownWizardType(taskId)
           if (pinned) {
-            this.knownTaskTypes[taskId] = pinned
+            this.knownTaskTypes[String(taskId)] = pinned
             return pinned
           }
         }
@@ -726,7 +727,7 @@ export const useTaskStore = defineStore('task', {
           if (!task || (task.type !== 'EXPORT' && task.type !== 'IMPORT')) {
             return null
           }
-          this.knownTaskTypes[taskId] = task.type
+          this.knownTaskTypes[String(taskId)] = task.type
           return task.type
         } catch (error) {
             logCaughtError(error, 'stores/task.ts:667')
@@ -739,7 +740,7 @@ export const useTaskStore = defineStore('task', {
       return null
     },
 
-    async fetchTaskType(taskId: number): Promise<TaskType> {
+    async fetchTaskType(taskId: number | string): Promise<TaskType> {
       return (await this.ensureTaskType(taskId)) ?? 'EXPORT'
     },
 

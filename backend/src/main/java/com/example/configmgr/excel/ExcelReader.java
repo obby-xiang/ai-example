@@ -2,7 +2,6 @@ package com.example.configmgr.excel;
 
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -29,10 +28,15 @@ import java.util.Map;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
+
 public class ExcelReader {
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ExcelReader() {
+    }
+
 
     /**
      * Read rows from an Excel file. Returns list of data maps keyed by field code.

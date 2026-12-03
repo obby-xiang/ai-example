@@ -36,7 +36,7 @@ class RedisChatMemoryRepositorySaveAllEmptyTest {
 	void emptySaveAllClearsTaggedLegacyAndIndex() {
 		FakeMemoryRedis fake = new FakeMemoryRedis();
 		RedisChatMemoryRepository repository = new RedisChatMemoryRepository(fake.redis,
-				new MessageJsonCodec(new ObjectMapper()), TTL);
+				new MessageJsonCodec(), TTL);
 		fake.lists.put("chat:mem:{s-1}", new java.util.concurrent.CopyOnWriteArrayList<>(List.of("tagged")));
 		fake.lists.put("chat:mem:s-1", new java.util.concurrent.CopyOnWriteArrayList<>(List.of("legacy")));
 		fake.sets.computeIfAbsent(IDS_KEY, ignored -> java.util.concurrent.ConcurrentHashMap.newKeySet()).add("s-1");
@@ -55,7 +55,7 @@ class RedisChatMemoryRepositorySaveAllEmptyTest {
 	void nullSaveAllClearsBothShapes() {
 		FakeMemoryRedis fake = new FakeMemoryRedis();
 		RedisChatMemoryRepository repository = new RedisChatMemoryRepository(fake.redis,
-				new MessageJsonCodec(new ObjectMapper()), TTL);
+				new MessageJsonCodec(), TTL);
 		fake.lists.put("chat:mem:{s-1}", new java.util.concurrent.CopyOnWriteArrayList<>(List.of("tagged")));
 		fake.lists.put("chat:mem:s-1", new java.util.concurrent.CopyOnWriteArrayList<>(List.of("legacy")));
 
@@ -101,7 +101,7 @@ class RedisChatMemoryRepositorySaveAllEmptyTest {
 	void emptySaveAllOnRealRedisRemovesBothShapesAndIndex() {
 		Assumptions.assumeTrue(connect(),
 				"Redis 不可达（" + REDIS_HOST + ":" + REDIS_PORT + "）或 DB " + REDIS_DB + " 不可用，跳过真 Redis 实证");
-		MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+		MessageJsonCodec codec = new MessageJsonCodec();
 		RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.template, codec, TTL);
 		String taggedKey = "chat:mem:{" + this.conversationId + "}";
 		String legacyKey = "chat:mem:" + this.conversationId;
@@ -130,7 +130,7 @@ class RedisChatMemoryRepositorySaveAllEmptyTest {
 	void legacyReadFallbackAndNaturalMigrationOnRealRedis() {
 		Assumptions.assumeTrue(connect(),
 				"Redis 不可达（" + REDIS_HOST + ":" + REDIS_PORT + "）或 DB " + REDIS_DB + " 不可用，跳过真 Redis 实证");
-		MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+		MessageJsonCodec codec = new MessageJsonCodec();
 		RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.template, codec, TTL);
 		String taggedKey = "chat:mem:{" + this.conversationId + "}";
 		String legacyKey = "chat:mem:" + this.conversationId;

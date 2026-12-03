@@ -56,7 +56,7 @@ class AiModelCatalogTest {
 	private final AiProperties properties = new AiProperties();
 
 	private final AiModelCatalog catalog = new AiModelCatalog(this.probe, this.configService, this.redis,
-			this.properties, new ObjectMapper());
+			this.properties);
 
 	@BeforeEach
 	@SuppressWarnings("unchecked")

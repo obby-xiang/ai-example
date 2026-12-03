@@ -73,13 +73,13 @@ class EarlyCancelDuringCompactionSnapshotTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final FrameStore frames = RunStoreFrameStore.of(this.store);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null, this.frames);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null, this.frames);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -189,7 +189,7 @@ class EarlyCancelDuringCompactionSnapshotTest {
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 
 		// 另一条连接（同一份外置状态）：这就是 GET /api/ai/events/{runId} 的回放路径
-		SseChatEmitter reattached = new SseChatEmitter(RUN_ID, this.store, this.frames, this.mapper,
+		SseChatEmitter reattached = new SseChatEmitter(RUN_ID, this.store, this.frames,
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(),
 				new NoopWakeBus(), null, null);

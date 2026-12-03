@@ -73,7 +73,7 @@ class AiToolCallLogTraceTest {
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
@@ -101,7 +101,7 @@ class AiToolCallLogTraceTest {
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
 		this.store = new InMemoryRunStore();
-		this.registry = TestRunRegistryFactory.create(this.store, new ObjectMapper(), null);
+		this.registry = TestRunRegistryFactory.create(this.store, null);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
 		this.manager = new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry, this.codec,

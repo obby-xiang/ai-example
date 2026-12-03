@@ -71,7 +71,7 @@ import static org.mockito.Mockito.when;
 public final class FakeLeaseRedis {
 
 	/** 解析快照 JSON（复刻 Lua 侧 {@code cjson.decode}；只读 status / cancelled 两个字段）。 */
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 脚本分派标记（必须与 {@link LeaseService} 脚本正文里的注释一致）。 */
 	static final String ACQUIRE_MARK = "LEASE_ACQUIRE";

@@ -85,7 +85,7 @@ class RedisFormAttachmentStoreSessionIndexTest {
 	private RedisFormAttachmentStore store() {
 		ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(this.fake.redis);
-		return new RedisFormAttachmentStore(provider, new ObjectMapper());
+		return new RedisFormAttachmentStore(provider);
 	}
 
 }

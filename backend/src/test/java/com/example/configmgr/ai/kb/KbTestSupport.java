@@ -18,7 +18,7 @@ final class KbTestSupport {
     }
 
     static ObjectMapper mapper() {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
         mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         return mapper;
     }
@@ -52,8 +52,7 @@ final class KbTestSupport {
 
     static KbService service(Path kbDir, Path indexDir) throws Exception {
         AiProperties properties = props(kbDir, indexDir);
-        KbService service = new KbService(properties, mapper(),
-                new LocalDirKbSource(kbDir, mapper()));
+        KbService service = new KbService(properties, new LocalDirKbSource(kbDir));
         service.refreshNow();
         return service;
     }
@@ -61,7 +60,7 @@ final class KbTestSupport {
     /** 未刷新的服务（模拟"启动异步建索引尚未完成"）。 */
     static KbService notReadyService() throws IOException {
         Path dir = tempDir("kb-empty-");
-        return new KbService(props(dir, tempDir("kb-idx-")), mapper(), new LocalDirKbSource(dir, mapper()));
+        return new KbService(props(dir, tempDir("kb-idx-")), new LocalDirKbSource(dir));
     }
 
     static void write(Path root, String relative, String content) throws IOException {

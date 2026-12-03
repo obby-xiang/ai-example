@@ -52,7 +52,7 @@ class AiControllerSuspensionRenewalTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
-	private final ObjectMapper objectMapper = new ObjectMapper();
+	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 事件末号唯一来源（RunStore 不再持有事件面）。 */
 	private final com.example.configmgr.ai.run.FrameStore frameStore =
@@ -126,7 +126,7 @@ class AiControllerSuspensionRenewalTest {
 		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
 				this.runStore, mock(RunRegistry.class), mock(CancellationRegistry.class),
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.objectMapper,
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 		// @Autowired 字段注入：standalone 装配里手工补上（/confirm 的 reason 归一化要用）
 		org.springframework.test.util.ReflectionTestUtils.setField(controller, "inputSanitizer",

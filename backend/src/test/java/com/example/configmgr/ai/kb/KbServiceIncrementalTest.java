@@ -25,7 +25,7 @@ class KbServiceIncrementalTest {
         private final AtomicInteger fetches = new AtomicInteger();
 
         CountingSource(Path dir) {
-            super(dir, KbTestSupport.mapper());
+            super(dir);
         }
 
         @Override
@@ -40,7 +40,7 @@ class KbServiceIncrementalTest {
         Path dir = KbTestSupport.copySamples();
         CountingSource source = new CountingSource(dir);
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
-                KbTestSupport.mapper(), source);
+                source);
 
         assertThat(service.refreshNow()).isTrue();
         int firstBuildFetches = source.fetches.get();
@@ -59,7 +59,7 @@ class KbServiceIncrementalTest {
         Path dir = KbTestSupport.copySamples();
         CountingSource source = new CountingSource(dir);
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
-                KbTestSupport.mapper(), source);
+                source);
         service.refreshNow();
         int baseFetches = source.fetches.get();
         KbDoc changedBefore = service.document("currency-scope");
@@ -83,7 +83,7 @@ class KbServiceIncrementalTest {
     void removedDocumentLeavesTheIndex() throws Exception {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
-                KbTestSupport.mapper(), new CountingSource(dir));
+                new CountingSource(dir));
         service.refreshNow();
         assertThat(service.status().docCount()).isEqualTo(20);
 
@@ -110,7 +110,7 @@ class KbServiceIncrementalTest {
     void brokenManifestKeepsOldIndexAndReportsError() throws Exception {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
-                KbTestSupport.mapper(), new CountingSource(dir));
+                new CountingSource(dir));
         service.refreshNow();
         int docsBefore = service.status().docCount();
 
@@ -127,7 +127,7 @@ class KbServiceIncrementalTest {
     void concurrentSearchesNeverSeePartialIndexDuringReload() throws Exception {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
-                KbTestSupport.mapper(), new CountingSource(dir));
+                new CountingSource(dir));
         service.refreshNow();
 
         AtomicBoolean stop = new AtomicBoolean(false);

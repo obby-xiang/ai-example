@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RunStoreJobFactTest {
 
     private final FakeLeaseRedis fake = new FakeLeaseRedis();
-    private final RunStore store = new RunStore(this.fake.redis, new ObjectMapper(), new AiProperties());
+    private final RunStore store = new RunStore(this.fake.redis, new AiProperties());
 
     @Test
     void executionLedgerRoundTripPreservesCreatedJobIdAsAString() {

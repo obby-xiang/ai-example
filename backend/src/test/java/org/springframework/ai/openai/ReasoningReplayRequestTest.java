@@ -56,7 +56,7 @@ class ReasoningReplayRequestTest {
 
 	@Test
 	void memoryBackedReasoningIsReplayedIntoTheNextUpstreamRequest() {
-		MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+		MessageJsonCodec codec = new MessageJsonCodec();
 		// 模拟 Redis 里存下的历史：assistant 消息带 reasoningContent 元数据
 		List<Message> history = codec.deserializeAll(codec.serializeAll(List.of(
 				new UserMessage("1+1 为什么等于 2？"),
@@ -138,7 +138,7 @@ class ReasoningReplayRequestTest {
 		assertThat(sent.reasoningContent()).as("同供应方必须回放（否则带 tools 的上游会 400）").isEqualTo(REASONING);
 		assertThat(sent.content()).isEqualTo("答案正文");
 		// 协议层只带 reasoningContent：其余推理/未知元数据不在请求体里（不是"清洗"，是从不发送）
-		String requestJson = new ObjectMapper().writeValueAsString(captor.getValue());
+		String requestJson = com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(captor.getValue());
 		assertThat(requestJson).doesNotContain("encryptedContent").doesNotContain("signature")
 			.doesNotContain(ReasoningOrigin.KEY_PROVIDER_ID);
 		// 存储面原样保留（隔离只作用于模型输入）
@@ -171,7 +171,7 @@ class ReasoningReplayRequestTest {
 	 */
 	@Test
 	void crossProviderDropsOnlyTheInjectedReasoningButKeepsTheMessageShape() throws Exception {
-		MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+		MessageJsonCodec codec = new MessageJsonCodec();
 		AssistantMessage toolCall = AssistantMessage.builder()
 			.content("")
 			.properties(richMetadata(7L, "model-a"))
@@ -336,8 +336,8 @@ class ReasoningReplayRequestTest {
 		ChatCompletionRequest expected = parent.createRequest(prompt, stream);
 		ChatCompletionRequest actual = customized.createRequest(prompt, stream);
 
-		assertThat(new ObjectMapper().writeValueAsString(actual))
-			.isEqualTo(new ObjectMapper().writeValueAsString(expected));
+		assertThat(com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(actual))
+			.isEqualTo(com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(expected));
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

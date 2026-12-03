@@ -57,7 +57,7 @@ class SseChatEmitterParkCloseRaceTest {
 
 	private static final String RUN_ID = "run-park-close-race";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private static final int MAX_FRAME_BYTES = AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES;
 
@@ -80,7 +80,7 @@ class SseChatEmitterParkCloseRaceTest {
 	void parkRequestFrameArchivedBeforeCloseIsDeliveredEvenWhenCloseObservedAnEmptyQueue() throws Exception {
 		InMemoryRunStore store = new InMemoryRunStore();
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, frames, MAPPER, Runnable::run, 256,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, frames, Runnable::run, 256,
 				MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		RecordingEmitter emitter = new RecordingEmitter();
 		out.attach(emitter);
@@ -137,7 +137,7 @@ class SseChatEmitterParkCloseRaceTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		InMemoryFrameStore frames = new InMemoryFrameStore();
 		QueueingExecutor delivery = new QueueingExecutor();
-		SseChatEmitter out = new SseChatEmitter(runId, store, frames, MAPPER, delivery, 256,
+		SseChatEmitter out = new SseChatEmitter(runId, store, frames, delivery, 256,
 				MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		RecordingEmitter emitter = new RecordingEmitter();
 		out.attach(emitter);

@@ -122,7 +122,7 @@ class ContextFieldGateTest {
 
 		assertThat(result.context().extra()).containsEntry("uiRegionCount", 0);
 		assertThat(result.downgraded()).as("旁路键不算降级").isZero();
-		ContextBuilder builder = new ContextBuilder(null, null);
+		ContextBuilder builder = new ContextBuilder(null);
 		assertThat(builder.renderExtra(result.context().extra())).doesNotContain("uiRegionCount");
 		assertThat(builder.buildContextMessage(com.example.configmgr.ai.tool.AiContext.of(
 				result.context().page(), null, null, null, result.context().extra())))
@@ -144,7 +144,7 @@ class ContextFieldGateTest {
 	void unknownPageRendersAsUnknownLabelInTheWorkspaceSection() {
 		// 闸与渲染同口径：unknown 哨兵在提示词里必须是「未知页面（未识别）」，而不是 id 或原文。
 		// pageLabel 是包内可见的渲染细节 ⇒ 通过 buildContextMessage 的真产物断言（端到端口径）。
-		String message = new ContextBuilder(null, null)
+		String message = new ContextBuilder(null)
 			.buildContextMessage(com.example.configmgr.ai.tool.AiContext.of(ContextFieldGate.UNKNOWN_PAGE_ID, null,
 					null, null, java.util.Map.of()));
 

@@ -28,7 +28,7 @@ class KbI18nTest {
 
     @Test
     void atLeastThreeSamplesDeclareAliasesEn() throws Exception {
-        KbSource.ManifestFetch fetch = new LocalDirKbSource(KbTestSupport.samples(), KbTestSupport.mapper())
+        KbSource.ManifestFetch fetch = new LocalDirKbSource(KbTestSupport.samples())
                 .fetchManifest(null);
 
         long withEnglish = fetch.manifest().docs().stream()
@@ -53,7 +53,7 @@ class KbI18nTest {
 
     @Test
     void englishAliasesDoNotLeakIntoChineseAliasField() throws Exception {
-        KbDocMeta doc = new LocalDirKbSource(KbTestSupport.samples(), KbTestSupport.mapper())
+        KbDocMeta doc = new LocalDirKbSource(KbTestSupport.samples())
                 .fetchManifest(null).manifest().docs().stream()
                 .filter(item -> "region-tariff".equals(item.id())).findFirst().orElseThrow();
 

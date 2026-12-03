@@ -53,9 +53,9 @@ class AiSessionPurgeMemoryResidueTest {
 
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final AiProperties properties = new AiProperties();
 
@@ -71,10 +71,10 @@ class AiSessionPurgeMemoryResidueTest {
 
 	private final SessionPurgeGuard guard = new SessionPurgeGuard(this.fake.redis);
 
-	private final SessionPurgePendingStore pendingStore = new SessionPurgePendingStore(this.fake.redis, this.mapper,
+	private final SessionPurgePendingStore pendingStore = new SessionPurgePendingStore(this.fake.redis,
 			this.properties);
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	private RedisChatMemoryRepository memory;
 

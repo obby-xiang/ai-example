@@ -40,7 +40,7 @@ class GenerativeFormAttachmentConsumeCleanupTest {
 
     private final InMemoryStore store = new InMemoryStore();
 
-    private final GenerativeFormGuard guard = new GenerativeFormGuard(new ObjectMapper(), this.store,
+    private final GenerativeFormGuard guard = new GenerativeFormGuard(this.store,
             storageService());
 
     @AfterAll

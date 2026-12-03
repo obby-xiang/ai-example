@@ -255,7 +255,7 @@ class AiSessionPurgeServiceTest {
 	void purgeDeletesExportDraftAndConfirmedKeysWithoutTouchingAnotherRun() throws Exception {
 		seedFullSession(SESSION_A, "run-a", "call-a");
 		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
-				this.fixture.mapper, this.fixture.properties);
+				this.fixture.properties);
 		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
 		String draft = ExportFilterDraftStore.draftKey(SESSION_A, "run-a");
 		String confirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
@@ -277,7 +277,7 @@ class AiSessionPurgeServiceTest {
 	void exportDraftDeleteFailureKeepsRunDiscoverableForRetry() throws Exception {
 		seedFullSession(SESSION_A, "run-a", "call-a");
 		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
-				this.fixture.mapper, this.fixture.properties);
+				this.fixture.properties);
 		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
 		String draft = ExportFilterDraftStore.draftKey(SESSION_A, "run-a");
 		String confirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
@@ -1413,7 +1413,7 @@ class AiSessionPurgeServiceTest {
 
 		final PurgeFakeRedis fake = new PurgeFakeRedis();
 
-		final ObjectMapper mapper = new ObjectMapper();
+		final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 		final AiProperties properties = new AiProperties();
 
@@ -1463,14 +1463,14 @@ class AiSessionPurgeServiceTest {
 			app.getFile().setStoragePath(tempDir.resolve("files").toString());
 			this.files = new FileStorageService(app);
 			this.guard = new SessionPurgeGuard(this.fake.redis);
-			this.pendingStore = new SessionPurgePendingStore(this.fake.redis, this.mapper, this.properties);
-			this.store = new RunStore(this.fake.redis, this.mapper, this.properties);
-			this.memory = new RedisChatMemoryRepository(this.fake.redis, new MessageJsonCodec(this.mapper),
+			this.pendingStore = new SessionPurgePendingStore(this.fake.redis, this.properties);
+			this.store = new RunStore(this.fake.redis, this.properties);
+			this.memory = new RedisChatMemoryRepository(this.fake.redis, new MessageJsonCodec(),
 					Duration.ofHours(24), this.guard);
 			@SuppressWarnings("unchecked")
 			ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
 			when(provider.getIfAvailable()).thenReturn(this.fake.redis);
-			this.attachments = new RedisFormAttachmentStore(provider, this.mapper);
+			this.attachments = new RedisFormAttachmentStore(provider);
 			this.database = new SessionPurgeDatabase(this.jdbc, new DataSourceTransactionManager(source));
 
 			when(this.gate.currentRunId(anyString())).thenReturn(null);

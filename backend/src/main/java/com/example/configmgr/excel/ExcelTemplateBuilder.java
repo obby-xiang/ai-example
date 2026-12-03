@@ -32,10 +32,15 @@ import java.util.Objects;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
+
 public class ExcelTemplateBuilder {
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ExcelTemplateBuilder() {
+    }
+
 
     /**
      * Generate a template xlsx for a config definition.

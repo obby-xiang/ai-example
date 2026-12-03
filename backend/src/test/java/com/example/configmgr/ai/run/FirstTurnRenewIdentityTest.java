@@ -74,7 +74,7 @@ class FirstTurnRenewIdentityTest {
 
 	private static final TenantUser REQUEST_IDENTITY = new TenantUser(9001L, 7L);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -85,11 +85,11 @@ class FirstTurnRenewIdentityTest {
 	private final LeaseService leases = spy(new LeaseService(this.fake.redis, this.properties, this.renewScheduler,
 			"inst-a"));
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties, this.leases);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final ChatModel chatModel = mock(ChatModel.class);
 

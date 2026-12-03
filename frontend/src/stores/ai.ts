@@ -109,6 +109,7 @@ import {
   canWriteSubmittedValuesToMessage
 } from '@/utils/parts'
 import { ErrorCode, STRUCTURED_RESULT_MAX_CHARS, type SuspendPoolSaturated } from '@/types/api'
+import { toTaskIdText } from '@/utils/task-id'
 import {
   frameSeq,
   isTerminalFrame,
@@ -315,8 +316,8 @@ let sessionEpoch = 0
 
 interface AiPublishWatch {
   sessionId: string
-  taskId: number
-  jobId: number
+  taskId: string
+  jobId: string
   dispose: () => void
   settled: boolean
   receiptApplied: boolean
@@ -324,7 +325,7 @@ interface AiPublishWatch {
 
 const aiPublishWatchers = new Map<string, AiPublishWatch>()
 
-function aiPublishWatchKey(sessionId: string, taskId: number, jobId: number): string {
+function aiPublishWatchKey(sessionId: string, taskId: string, jobId: string): string {
   return `${sessionId}\0${taskId}\0${jobId}`
 }
 
@@ -498,7 +499,7 @@ function applyExistingCompactionEvent(
   insertCompactionEvent(anchored, {
     eventId: event.eventId,
     anchorToolCallId: event.anchorToolCallId,
-    atMs: typeof event.atMs === 'number' ? event.atMs : undefined
+    atMs: toEpochMs(event.atMs) ?? undefined
   })
 }
 
@@ -1487,7 +1488,7 @@ function normalizeTenantEntry(raw: unknown): TenantUsersEntry | null {
         : (typeof user.userName === 'string' && user.userName !== '' ? user.userName : String(userId))
       return { userId, displayName: label }
     })
-    .filter((user): user is { userId: number; displayName: string } => user !== null)
+    .filter((user): user is { userId: string; displayName: string } => user !== null)
   return users.length > 0
     ? {
         tenantId,
@@ -1678,8 +1679,8 @@ export interface OwnershipMessage {
    * Task 4：身份指纹（`tenantId` + `userId`）。带身份时**必填**且必须与接收方身份一致 ——
    * 不同租户/用户不得互相接管会话；无身份（未接目录）时缺省，保持旧单用户口径。
    */
-  tenantId?: number
-  userId?: number
+  tenantId?: string | number
+  userId?: string | number
   /**
    * F1（2026-10-31）：**返回意向**标记 —— 来自"慢重载回来的原页签"的 `claim`。
    *
@@ -1822,13 +1823,13 @@ function closeOwnershipChannel(): void {
  * 不同租户/用户之间既不认领也不让渡 —— 收到异身份消息一律忽略，避免跨身份接管。
  */
 function isOwnershipIdentityMatch(message: OwnershipMessage, identity: AiIdentity | null): boolean {
-  const hasMessageIdentity = typeof message.tenantId === 'number' && typeof message.userId === 'number'
+  const hasMessageIdentity = message.tenantId !== undefined && message.userId !== undefined
   if (identity === null) {
     return !hasMessageIdentity
   }
   return hasMessageIdentity
-    && message.tenantId === identity.tenantId
-    && message.userId === identity.userId
+    && String(message.tenantId) === String(identity.tenantId)
+    && String(message.userId) === String(identity.userId)
 }
 
 /**
@@ -3217,9 +3218,21 @@ function hasMessageTimestamp(message: ChatMessage): boolean {
   return message.timestamp !== undefined && message.timestamp !== null && message.timestamp !== ''
 }
 
+function toEpochMs(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const parsed = Number(value)
+    return Number.isSafeInteger(parsed) ? parsed : null
+  }
+  return null
+}
+
 function messageTimestampMs(message: ChatMessage): number | null {
-  if (typeof message.timestamp === 'number' && Number.isFinite(message.timestamp)) {
-    return message.timestamp
+  const numeric = toEpochMs(message.timestamp)
+  if (numeric !== null) {
+    return numeric
   }
   if (typeof message.timestamp === 'string') {
     const parsed = Date.parse(message.timestamp)
@@ -4311,12 +4324,13 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
   let previousSeq = -Infinity
   for (const segment of item.segments) {
     // 同一条 suspended 帧可携带多个工具段，因此 seq 允许相等，只拒绝倒序。
-    if (!segment || !Number.isSafeInteger(segment.seq) || segment.seq < previousSeq) {
+    const segmentSeq = toEpochMs(segment?.seq)
+    if (segmentSeq === null || segmentSeq < previousSeq) {
       return null
     }
-    previousSeq = segment.seq
+    previousSeq = segmentSeq
     const persistentIdentity = typeof item.entryId === 'string' && item.entryId !== ''
-      ? { entryId: item.entryId, seq: segment.seq }
+      ? { entryId: item.entryId, seq: segmentSeq }
       : {}
     if (segment.kind === 'tool') {
       const id = segment.toolCallId
@@ -6533,7 +6547,7 @@ export const useAiStore = defineStore('ai', {
         insertCompactionEvent(target, {
           eventId: event.eventId,
           anchorToolCallId: event.anchorToolCallId,
-          atMs: typeof event.atMs === 'number' ? event.atMs : undefined
+          atMs: toEpochMs(event.atMs) ?? undefined
         })
       }
     },
@@ -14301,7 +14315,7 @@ export const useAiStore = defineStore('ai', {
               insertCompactionEvent(target, {
                 eventId: frame.eventId,
                 anchorToolCallId: frame.anchorToolCallId,
-                atMs: typeof frame.atMs === 'number' ? frame.atMs : undefined
+                atMs: toEpochMs(frame.atMs) ?? undefined
               })
             }
             // B4：只有「已提交 + 有稳定事实 id」才允许播报"压缩完成"（紫色退场不是成功）。
@@ -14696,8 +14710,8 @@ export const useAiStore = defineStore('ai', {
         return
       }
       const args = parseToolArgs(part.args)
-      const taskId = args ? Number(args.taskId) : Number.NaN
-      if (!Number.isSafeInteger(taskId) || taskId <= 0) {
+      const taskId = args ? toTaskIdText(args.taskId) : null
+      if (taskId === null) {
         return
       }
       const sessionId = this.sessionId
@@ -14764,8 +14778,8 @@ export const useAiStore = defineStore('ai', {
       }
       const part = findToolPart(message, frame.toolCallId)
       const args = part ? parseToolArgs(part.args) : null
-      const taskId = args ? Number(args.taskId) : Number.NaN
-      if (!Number.isSafeInteger(taskId) || taskId <= 0) {
+      const taskId = args ? toTaskIdText(args.taskId) : null
+      if (taskId === null) {
         return
       }
       // AR-08：作业真的起来了（事件后）—— 任务中心那边按"在途 + 可见"决定是否拉一次列表。
@@ -14824,7 +14838,7 @@ export const useAiStore = defineStore('ai', {
      * @param issues 结构化校验问题（视图的行来源；缺省 = 只走 reason 旧口径）
      * @returns 是否落段；查无关联 / 会话已切换 / 段不存在 ⇒ false（调用方静默走原通道）
      */
-    attachPublishConflict(jobId: number, summary: string, issues?: ValidationIssue[]): boolean {
+    attachPublishConflict(jobId: number | string, summary: string, issues?: ValidationIssue[]): boolean {
       const link = findPublishTool(jobId)
       if (!link) {
         return false

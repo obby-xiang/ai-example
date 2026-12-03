@@ -47,7 +47,7 @@ class SessionPurgeRetryRunnerTest {
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
 	private final SessionPurgePendingStore store = new SessionPurgePendingStore(this.fake.redis,
-			new ObjectMapper(), new AiProperties());
+			new AiProperties());
 
 	@Test
 	void exhaustedPendingsAreRetiredAndDoNotStarveDueSessions() {

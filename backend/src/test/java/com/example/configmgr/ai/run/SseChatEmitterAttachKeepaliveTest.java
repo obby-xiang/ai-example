@@ -54,7 +54,7 @@ class SseChatEmitterAttachKeepaliveTest {
 
 	private final FakeWakeBus bus = new FakeWakeBus(this.journal);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final ScheduledThreadPoolExecutor scheduler = spy(
 			new ScheduledThreadPoolExecutor(1, runnable -> {
@@ -191,7 +191,7 @@ class SseChatEmitterAttachKeepaliveTest {
 		snapshot.setUserId(101L);
 		snapshot.setModelId("test-model");
 		store.save(snapshot);
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, this.frames, this.mapper,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, this.frames,
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), this.bus, null, null);
 		out.enableAttachKeepalive(this.scheduler, BEAT_MS);

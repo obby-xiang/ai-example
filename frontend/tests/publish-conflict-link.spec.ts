@@ -153,7 +153,7 @@ describe('R-155：注册表 + 冲突明细落工具段 reason', () => {
     })
     const store = useAiStore()
     const workspace = useWorkspaceStore()
-    workspace.taskId = 3
+    workspace.taskId = '3'
     store.messages = [{
       id: 'a-0', role: 'assistant', content: '', parts: [],
       reasoning: '', toolRuns: [], pendingCall: null, streaming: false, done: true

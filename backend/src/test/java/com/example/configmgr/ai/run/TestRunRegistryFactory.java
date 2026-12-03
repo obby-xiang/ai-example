@@ -21,24 +21,29 @@ public final class TestRunRegistryFactory {
 	}
 
 	/** 默认装配：同一份归档 + 空唤醒总线。 */
-	public static RunRegistry create(RunStore store, ObjectMapper mapper, AiProperties properties) {
+	public static RunRegistry create(RunStore store) {
+		return create(store, (AiProperties) null);
+	}
+
+	/** 默认装配：同一份归档 + 空唤醒总线。 */
+	public static RunRegistry create(RunStore store, AiProperties properties) {
 		FrameStore frames = RunStoreFrameStore.of(store);
 		NoopWakeBus wakeBus = new NoopWakeBus();
-		return new RunRegistry(store, mapper, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
+		return new RunRegistry(store, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
 	}
 
 	/** 允许用例自带 FrameStore（共享流水/钩子）时使用；唤醒仍为默认空总线。 */
-	public static RunRegistry create(RunStore store, ObjectMapper mapper, AiProperties properties, FrameStore frames) {
+	public static RunRegistry create(RunStore store, AiProperties properties, FrameStore frames) {
 		NoopWakeBus wakeBus = new NoopWakeBus();
-		return new RunRegistry(store, mapper, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
+		return new RunRegistry(store, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
 	}
 
 	/** 固定写出器替身：决策侧与续跑侧必须拿到同一个实例时使用。 */
-	public static RunRegistry create(RunStore store, ObjectMapper mapper, AiProperties properties,
+	public static RunRegistry create(RunStore store, AiProperties properties,
 			SseChatEmitter fixedEmitter) {
 		FrameStore frames = RunStoreFrameStore.of(store);
 		NoopWakeBus wakeBus = new NoopWakeBus();
-		return new RunRegistry(store, mapper, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null) {
+		return new RunRegistry(store, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null) {
 			@Override
 			public SseChatEmitter of(String runId) {
 				return fixedEmitter;
@@ -47,16 +52,16 @@ public final class TestRunRegistryFactory {
 	}
 
 	/** 唤醒专项：同步唤醒总线（{@link FakeWakeBus}）。 */
-	public static RunRegistry createWithSynchronousWake(RunStore store, ObjectMapper mapper, AiProperties properties) {
+	public static RunRegistry createWithSynchronousWake(RunStore store, AiProperties properties) {
 		FrameStore frames = RunStoreFrameStore.of(store);
 		FakeWakeBus wakeBus = new FakeWakeBus();
-		return new RunRegistry(store, mapper, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
+		return new RunRegistry(store, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
 	}
 
 	/** 唤醒专项：外部持有总线时使用（订阅/发布次数可断言）。 */
-	public static RunRegistry createWithWakeBus(RunStore store, ObjectMapper mapper, AiProperties properties,
+	public static RunRegistry createWithWakeBus(RunStore store, AiProperties properties,
 			FrameWakeBus wakeBus) {
 		FrameStore frames = RunStoreFrameStore.of(store);
-		return new RunRegistry(store, mapper, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
+		return new RunRegistry(store, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
 	}
 }

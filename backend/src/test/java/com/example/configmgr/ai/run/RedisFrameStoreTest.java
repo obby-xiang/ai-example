@@ -40,7 +40,7 @@ class RedisFrameStoreTest {
 
 	private static final String RUN_ID = "run-frames";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -568,7 +568,7 @@ class RedisFrameStoreTest {
 
 	private RedisFrameStore store(FakeFrameRedis redis, int window) {
 		redis.seedLeaseLessSnapshot(RUN_ID);
-		return new RedisFrameStore(redis.redis, MAPPER, this.properties, window);
+		return new RedisFrameStore(redis.redis, this.properties, window);
 	}
 
 	private long nextAndAppend(RedisFrameStore store, String type) {

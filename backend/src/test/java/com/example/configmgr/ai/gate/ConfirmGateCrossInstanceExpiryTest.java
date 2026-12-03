@@ -54,9 +54,9 @@ class ConfirmGateCrossInstanceExpiryTest {
 
 	private static final long USER_ID = 101L;
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	/**
 	 * 决策 guard 的进程内替身：复刻 {@code ai:decided} 的 {@code HSETNX} 语义
@@ -99,7 +99,7 @@ class ConfirmGateCrossInstanceExpiryTest {
 		}
 	};
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
 

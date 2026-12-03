@@ -68,7 +68,7 @@ class RunStoreSessionCurrentTest {
 	private Consumer<String> afterValueGet = key -> {
 	};
 
-	private final RunStore store = new RunStore(this.redis, new ObjectMapper(), this.properties);
+	private final RunStore store = new RunStore(this.redis, this.properties);
 
 	RunStoreSessionCurrentTest() {
 		when(this.redis.opsForValue()).thenReturn(this.valueOps);

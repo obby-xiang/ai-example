@@ -80,14 +80,14 @@ class CancelDuringRetryBackoffTest {
 
 	private static final String SESSION_ID = "s-cancel-retry-backoff";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 生产口径：每次 {@code get} 返回新反序列化的快照（默认替身返回同一对象，会掩盖 I-1 窗口）。 */
 	private final InMemoryRunStore store = new CopyStore(this.mapper);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -217,7 +217,7 @@ class CancelDuringRetryBackoffTest {
 	@Test
 	void cancelLandingInsideTheSuccessWindowStillYieldsExactlyOneDone() throws Exception {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry frameRegistry = new RunRegistry(this.store, this.mapper, null, frames, null, null, null);
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		CountDownLatch inDoneSave = new CountDownLatch(1);
 		CountDownLatch releaseDoneSave = new CountDownLatch(1);
@@ -266,7 +266,7 @@ class CancelDuringRetryBackoffTest {
 	@Test
 	void cancelFinalisedBeforeTheTurnStillWinsUnderTheSharedMonitor() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry frameRegistry = new RunRegistry(this.store, this.mapper, null, frames, null, null, null);
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
 
@@ -307,7 +307,7 @@ class CancelDuringRetryBackoffTest {
 	@Test
 	void anotherInstanceCancelBeforeTheDoneWriteIsHonouredAfterSave() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry frameRegistry = new RunRegistry(this.store, this.mapper, null, frames, null, null, null);
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
 		((CopyStore) this.store).cancelJustBeforeDoneSave = true;
@@ -337,7 +337,7 @@ class CancelDuringRetryBackoffTest {
 	@Test
 	void rereadFailureAfterDoneWithLocalCancelStillEmitsOneTerminal() throws Exception {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry frameRegistry = new RunRegistry(this.store, this.mapper, null, frames, null, null, null);
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		CountDownLatch inDoneSave = new CountDownLatch(1);
 		CountDownLatch releaseDoneSave = new CountDownLatch(1);
@@ -379,7 +379,7 @@ class CancelDuringRetryBackoffTest {
 	@Test
 	void casRefusedWithUnreadableSnapshotDoesNotEmitDoneWithoutCancel() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry frameRegistry = new RunRegistry(this.store, this.mapper, null, frames, null, null, null);
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
 		CopyStore raceStore = (CopyStore) this.store;
@@ -407,7 +407,7 @@ class CancelDuringRetryBackoffTest {
 	@Test
 	void rereadCancelledAfterSuccessDoesNotSynthesizeStoppedTextFromTheSuccessAccumulator() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry frameRegistry = new RunRegistry(this.store, this.mapper, null, frames, null, null, null);
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
 		List<List<Message>> memoryWrites = new CopyOnWriteArrayList<>();
@@ -446,7 +446,7 @@ class CancelDuringRetryBackoffTest {
 	@Test
 	void alreadyCancelledBeforeSuccessDoesNotSynthesizeSuccessText() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry frameRegistry = new RunRegistry(this.store, this.mapper, null, frames, null, null, null);
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
 		List<List<Message>> memoryWrites = new CopyOnWriteArrayList<>();

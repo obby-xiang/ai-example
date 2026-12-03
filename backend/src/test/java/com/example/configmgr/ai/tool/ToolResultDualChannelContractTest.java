@@ -33,11 +33,11 @@ class ToolResultDualChannelContractTest {
 
     private final AiProperties properties = new AiProperties();
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final InMemoryRunStore store = new InMemoryRunStore();
 
-    private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, this.properties);
+    private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.properties);
 
     private SseChatEmitter out;
 

@@ -123,7 +123,7 @@ class AiControllerSessionPurgedTest {
 				providerOf((ResumeService) null), providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
 				mock(ChatMemoryRepository.class), gate, mock(ConfirmGate.class), this.runStore,
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability,
-				mock(ThreadPoolTaskExecutor.class), new ObjectMapper(), this.properties, mock(Environment.class),
+				mock(ThreadPoolTaskExecutor.class), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(controller, "sessionPurgeGuard", guard);

@@ -56,16 +56,16 @@ class ContextAndSafetyKeyIdentityTest {
 
 	private static final String SESSION_ID = "sess-shared-context";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final IdentityKeyedRedis redis = new IdentityKeyedRedis();
 
-	private final RedisContextStateStore contextStore = new RedisContextStateStore(this.redis.template(), this.mapper,
+	private final RedisContextStateStore contextStore = new RedisContextStateStore(this.redis.template(),
 			this.properties);
 
-	private final RunStore runStore = new RunStore(this.redis.template(), this.mapper, this.properties);
+	private final RunStore runStore = new RunStore(this.redis.template(), this.properties);
 
 	@Test
 	void sameSessionIdAcrossIdentitiesKeepsContextLedgerEventsAndSafetyInvisibleToEachOther() {

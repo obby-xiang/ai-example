@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.ai.config.db.AiConfigAudit;
 import com.example.configmgr.ai.config.db.AiConfigAuditRepository;
 import com.example.configmgr.ai.config.db.AiProvider;
@@ -175,7 +174,7 @@ public class AiConfigWriter {
 
     private final AiConfigService configService;
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final AiConfigIdGenerator idGenerator;
 
@@ -184,10 +183,11 @@ public class AiConfigWriter {
      */
     private final AiConfigVersionPublisher versions;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AiConfigWriter(AiProviderRepository providerRepository, AiProviderModelRepository modelRepository,
                           AiSettingRepository settingRepository, AiConfigAuditRepository auditRepository, AiKeyCipher cipher,
                           AiEndpointGuard guard, PlatformTransactionManager transactionManager,
-                          AiConfigService configService, ObjectMapper objectMapper, AiProviderRegistry runtimeRegistry,
+                          AiConfigService configService, AiProviderRegistry runtimeRegistry,
                           AiConfigIdGenerator idGenerator) {
         this.providerRepository = providerRepository;
         this.modelRepository = modelRepository;
@@ -200,7 +200,6 @@ public class AiConfigWriter {
                 Objects.requireNonNull(transactionManager, "AiConfigWriter requires PlatformTransactionManager: "
                         + "data rows, the config version, and audit rows must share one commit point"));
         this.configService = configService;
-        this.objectMapper = objectMapper;
         this.idGenerator = idGenerator;
         this.versions = new AiConfigVersionPublisher(settingRepository, configService, runtimeRegistry);
     }
@@ -508,8 +507,7 @@ public class AiConfigWriter {
         }
         try {
             return this.objectMapper.writeValueAsString(requestExtraBody);
-        }
-        catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw invalidParam("requestExtraBody must be serializable as a JSON object");
         }
     }

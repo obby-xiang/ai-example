@@ -122,7 +122,7 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			String fenceBeforeSave = support.redis.opsForValue().get(fenceKey);
 			dataset.attributes.put("fenceBeforeSave", fenceBeforeSave);
 			dataset.attributes.put("fenceMissingBeforeSave", fenceBeforeSave == null);
-			RunStore fourthStore = new RunStore(support.redis, support.mapper, support.aiProperties, fourthService);
+			RunStore fourthStore = new RunStore(support.redis, support.aiProperties, fourthService);
 			LeaseService.LeaseAuthority authorityBeforeSave = support.identity(() -> fourthStore.runLeaseAuthority(runId));
 			long heldEpochBeforeSave = support.identity(() -> fourthStore.heldRunEpoch(runId));
 			dataset.attributes.put("fenceSaveAuthority", authorityBeforeSave.name());

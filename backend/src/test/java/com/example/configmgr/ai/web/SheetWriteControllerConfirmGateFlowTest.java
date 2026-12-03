@@ -55,7 +55,7 @@ class SheetWriteControllerConfirmGateFlowTest {
 
     private final ResumeService resumeService = mock(ResumeService.class);
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     @SuppressWarnings("unchecked")
     private final ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
@@ -227,7 +227,7 @@ class SheetWriteControllerConfirmGateFlowTest {
         AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
                 mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), gate,
                 this.store, this.registry, this.cancellations, mock(RedisAvailability.class),
-                mock(ThreadPoolTaskExecutor.class), this.mapper, new AiProperties(), mock(Environment.class),
+                mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
                 mock(com.example.configmgr.job.service.JobWatchdog.class));
         return MockMvcBuilders.standaloneSetup(controller).build();
     }

@@ -53,7 +53,7 @@ class ResultViewFrameTest {
 			frame.put("seq", value);
 			return new com.example.configmgr.ai.run.FrameStore.AppendResult(value, null);
 		});
-		this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, new ObjectMapper(), Runnable::run, 256,
+		this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run, 256,
 				1024 * 1024, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
 	}
 
@@ -99,7 +99,7 @@ class ResultViewFrameTest {
 
 	@Test
 	void nullViewIsIndistinguishableFromLegacyFrame() throws Exception {
-		ObjectMapper json = new ObjectMapper();
+		ObjectMapper json = com.example.configmgr.config.AppJson.MAPPER;
 		this.emitter.toolResult(executed("call-4"), true, false, "结果文本");
 		Map<String, Object> legacy = lastFrame();
 

@@ -69,11 +69,11 @@ class SystemPromptHitlConfirmTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -94,7 +94,7 @@ class SystemPromptHitlConfirmTest {
 	private final TaskService taskService = mock(TaskService.class);
 
 	/** 真实 ContextBuilder：系统提示的装配路径必须端到端成立（不是桩出来的）。 */
-	private final ContextBuilder contextBuilder = new ContextBuilder(this.taskService, this.mapper);
+	private final ContextBuilder contextBuilder = new ContextBuilder(this.taskService);
 
 	private final AiSessionService sessionService = mock(AiSessionService.class);
 

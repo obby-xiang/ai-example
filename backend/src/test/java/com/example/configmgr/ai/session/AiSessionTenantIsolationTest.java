@@ -28,7 +28,7 @@ class AiSessionTenantIsolationTest {
 
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
-	private final AiSessionService sessions = new AiSessionService(this.fake.redis, new ObjectMapper(),
+	private final AiSessionService sessions = new AiSessionService(this.fake.redis,
 			new AiProperties());
 
 	private final SessionGateLeaseTokenTest.FakeSessionRedis gateRedis =
@@ -117,7 +117,7 @@ class AiSessionTenantIsolationTest {
 			assertThat(this.guard.isArmed(SESSION)).as("B 不得被 A 的销毁墓碑挡住（同 sessionId）").isFalse();
 		}
 		// 未完成的 durable pending 同样是"按身份"的守卫面
-		SessionPurgePendingStore pendingStore = new SessionPurgePendingStore(this.fake.redis, new ObjectMapper(),
+		SessionPurgePendingStore pendingStore = new SessionPurgePendingStore(this.fake.redis,
 				new AiProperties());
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			pendingStore.register(RequestContextUtils.currentOrNull(), SESSION, "purge-b", "tester", 1_000L);

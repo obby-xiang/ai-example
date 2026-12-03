@@ -19,3 +19,5 @@
 AI 对话数据库边界是重点审查项：只有模型配置和用户赞同/反对反馈允许访问数据库；其他 AI 会话及运行数据（包括 pending/purge/guard、恢复、租约和少量元数据）一律不得读取、写入、更新、删除或复用任何数据库表。业务任务、作业和配置表不得被借作 AI 会话状态存储，提交前必须沿调用链审查直接与间接数据库交互，不得借数据库禁令制造永久 Redis 数据或失效后 fail-open。
 
 新增或升级依赖必须取得用户明确授权。优先复用项目已有 Apache Commons、Guava、Spring、Tailwind CSS 和 lodash，不另造重复框架或门禁。
+
+JSON 序列化只允许使用唯一静态常量 `AppJson.MAPPER`（REST/SSE/内部/测试共用）。禁止任何 `ObjectMapper` Bean（声明、`@Bean`、注入、`@MockBean`、容器获取）及 `new ObjectMapper()`/`copy()`/派生实例；禁止会让 Boot 自动创建 mapper 的自动配置。详细规则见 `docs/delivery/development-standards.md` §3.4。

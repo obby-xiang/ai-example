@@ -25,7 +25,7 @@ class AiControllerErrorBodyLocaleTest {
 
     /** 只测拒绝分支：其余依赖全 null，被拒绝的请求不会触碰它们。 */
     private final AiController controller = new AiController(null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null);
 
     private final Locale originalDefault = Locale.getDefault();
 

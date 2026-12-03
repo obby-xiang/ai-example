@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
 
 class DefinitionSelectionFormDefaultTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     @Test
     void defaultsToWholeCatalogOnlyWhenCreateTaskDidNotSpecifyDefinitions() throws Exception {
@@ -37,7 +37,7 @@ class DefinitionSelectionFormDefaultTest {
         RunStore store = mock(RunStore.class);
         when(store.pendingsLenient(anyString())).thenReturn(List.of());
         DefinitionSelectionForm form = new DefinitionSelectionForm(store, mock(RunRegistry.class), mock(ConfirmGate.class),
-                new MessageJsonCodec(this.mapper), new AiProperties(), catalog);
+                new MessageJsonCodec(), new AiProperties(), catalog);
 
         JsonNode unspecified = selectedField(form, List.of());
         assertThat(unspecified.path("options")).hasSize(27);

@@ -235,7 +235,7 @@ final class P1ScenarioSupport {
 	}
 
 	static RunStore runStore(ProductionSupport support, AiProperties properties, LeaseService leases) {
-		return new RunStore(support.redis, support.mapper, properties, leases);
+		return new RunStore(support.redis, properties, leases);
 	}
 
 	static ResumeService resumeService(ProductionSupport support, RunStore store, AiProperties properties) {
@@ -245,7 +245,7 @@ final class P1ScenarioSupport {
 	static ResumeService resumeService(ProductionSupport support, RunStore store, AiProperties properties,
 			StringRedisTemplate redis) {
 		CancellationRegistry cancellations = new CancellationRegistry(redis, properties);
-		return new ResumeService(store, null, new MessageJsonCodec(support.mapper), null, null, null,
+		return new ResumeService(store, null, new MessageJsonCodec(), null, null, null,
 				redis, properties, cancellations, null);
 	}
 

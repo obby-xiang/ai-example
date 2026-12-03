@@ -65,17 +65,16 @@ public final class KbSampleSeeder {
 
     private final Path targetDir;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final ClassLoader loader;
 
-    public KbSampleSeeder(Path targetDir, ObjectMapper mapper) {
-        this(targetDir, mapper, KbSampleSeeder.class.getClassLoader());
+    public KbSampleSeeder(Path targetDir) {
+        this(targetDir, KbSampleSeeder.class.getClassLoader());
     }
 
-    KbSampleSeeder(Path targetDir, ObjectMapper mapper, ClassLoader loader) {
+    KbSampleSeeder(Path targetDir, ClassLoader loader) {
         this.targetDir = targetDir.toAbsolutePath().normalize();
-        this.mapper = mapper;
         this.loader = loader;
     }
 
@@ -145,7 +144,7 @@ public final class KbSampleSeeder {
         try {
             String manifestText = MarkdownChunker.normalize(readText(MANIFEST));
             KbManifest manifest = KbManifest.parse(
-                    manifestText.getBytes(StandardCharsets.UTF_8), this.mapper);
+                    manifestText.getBytes(StandardCharsets.UTF_8));
             manifest.validate();
 
             staging = Files.createTempDirectory(parent, ".kb-samples-seed-");

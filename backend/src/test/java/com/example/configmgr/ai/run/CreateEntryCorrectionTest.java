@@ -96,7 +96,7 @@ class CreateEntryCorrectionTest {
             thread.setDaemon(true);
             return thread;
         });
-        MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+        MessageJsonCodec codec = new MessageJsonCodec();
         this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, codec, this.store,
                 mock(RunRegistry.class), this.toolRegistry, mock(ContextBuilder.class), this.sessionService,
                 this.properties, this.cancellations, mock(ToolActivityBeacon.class), this.watchdogExecutor);

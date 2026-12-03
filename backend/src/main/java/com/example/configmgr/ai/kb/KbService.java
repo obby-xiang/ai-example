@@ -122,7 +122,7 @@ public class KbService {
 
     private final AiProperties properties;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final KbSource source;
 
@@ -199,9 +199,8 @@ public class KbService {
     private record RefreshSubmission(Future<Boolean> task, AtomicBoolean started, AtomicBoolean cancelled) {
     }
 
-    public KbService(AiProperties properties, ObjectMapper mapper, KbSource source) {
+    public KbService(AiProperties properties, KbSource source) {
         this.properties = properties;
-        this.mapper = mapper;
         this.source = source;
         this.scheduler = new ThreadPoolTaskScheduler();
         this.scheduler.setPoolSize(1);
@@ -213,10 +212,9 @@ public class KbService {
     }
 
     @Autowired
-    public KbService(AiProperties properties, ObjectMapper mapper, KbSource source,
-            @Qualifier("kbRefreshScheduler") ThreadPoolTaskScheduler scheduler) {
+    public KbService(AiProperties properties, KbSource source,
+                     @Qualifier("kbRefreshScheduler") ThreadPoolTaskScheduler scheduler) {
         this.properties = properties;
-        this.mapper = mapper;
         this.source = source;
         this.scheduler = scheduler;
         this.ownsScheduler = false;
@@ -1329,17 +1327,6 @@ public class KbService {
             deleteRecursively(this.dir);
         }
     }
-
-
-
-
-
-
-
-
-
-
-
 
 
 }

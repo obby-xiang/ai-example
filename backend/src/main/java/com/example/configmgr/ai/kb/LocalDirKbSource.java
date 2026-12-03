@@ -24,11 +24,10 @@ public class LocalDirKbSource implements KbSource {
 
     private final Path dir;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-    public LocalDirKbSource(Path dir, ObjectMapper mapper) {
+    public LocalDirKbSource(Path dir) {
         this.dir = dir.toAbsolutePath().normalize();
-        this.mapper = mapper;
     }
 
     @Override
@@ -42,7 +41,7 @@ public class LocalDirKbSource implements KbSource {
      */
     @Override
     public void prepare() {
-        new KbSampleSeeder(this.dir, this.mapper).seedIfAbsent();
+        new KbSampleSeeder(this.dir).seedIfAbsent();
     }
 
     @Override
@@ -70,7 +69,7 @@ public class LocalDirKbSource implements KbSource {
         if (budget != null) {
             budget.check();
         }
-        KbManifest manifest = KbManifest.parse(raw, this.mapper);
+        KbManifest manifest = KbManifest.parse(raw);
         manifest.validate();
         List<KbDocMeta> resolved = new ArrayList<>(manifest.docs().size());
         java.util.Map<String, String> contents = new java.util.LinkedHashMap<>();

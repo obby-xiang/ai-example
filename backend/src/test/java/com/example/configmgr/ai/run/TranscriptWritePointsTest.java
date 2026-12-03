@@ -57,9 +57,9 @@ class TranscriptWritePointsTest {
 
 	private static final long USER = 101L;
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -397,7 +397,7 @@ class TranscriptWritePointsTest {
 	@Test
 	void pendingReasoningOnlyToolUsesCompleteLocalTimelineWhenArchiveIsTruncated() {
 		RunRegistry runRegistry = mock(RunRegistry.class);
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(), this.mapper,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(),
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
@@ -444,7 +444,7 @@ class TranscriptWritePointsTest {
 	@Test
 	void pendingToolTranscriptsKeepReasoningOwnershipAcrossModelHostModelEntries() throws Exception {
 		RunRegistry runRegistry = mock(RunRegistry.class);
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(), this.mapper,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(),
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,

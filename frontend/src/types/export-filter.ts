@@ -39,7 +39,7 @@ export interface ExportFilterItemInput {
 }
 
 export interface ExportJobInput {
-    taskId: number
+    taskId: number | string
     items: ExportFilterItemInput[]
     revision: number | string
     fingerprint: string

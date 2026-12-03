@@ -57,7 +57,7 @@ class SseChatEmitterFramesTest {
     @org.junit.jupiter.api.BeforeEach
     void setUp() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
-        this.emitter = newEmitter(new ObjectMapper());
+        this.emitter = newEmitter(com.example.configmgr.config.AppJson.MAPPER);
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -69,7 +69,7 @@ class SseChatEmitterFramesTest {
 
     /** 11 参装配：帧面独立（FrameStore），写出器身份取构造线程的显式身份。 */
     private SseChatEmitter newEmitter(ObjectMapper mapper) {
-        return new SseChatEmitter(RUN_ID, this.store, this.frames, mapper, Runnable::run,
+        return new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
                 com.example.configmgr.ai.config.AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
                 com.example.configmgr.ai.config.AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
                 com.example.configmgr.common.sse.SseWriteBudget.direct(), new NoopWakeBus(), null, null);
@@ -252,20 +252,15 @@ class SseChatEmitterFramesTest {
 
     @Test
     void toolResultFrameCarriesOutcomeFieldsEvenUnderNonNullMapper() throws Exception {
-        // 本用例注入一个 NON_NULL 的 ObjectMapper，验证帧装配器不依赖"全局 inclusion 恰好是 ALWAYS"：
-        // 若把本类构造函数里的 copy().setSerializationInclusion(ALWAYS) 去掉，code/target 为 null 时
-        // 整键会消失，前端无法区分"字段缺失"与"null"。
-        // 注意：当前生产唯一 primary mapper（JacksonConfig）保持 Jackson 默认 ALWAYS，故那行 copy 是
-        // 防御未来改动的 no-op —— 不是"生产装配就是 NON_NULL"。
-        ObjectMapper nonNull = new ObjectMapper()
-                .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
-        SseChatEmitter out = newEmitter(nonNull);
+        // 帧写出固定使用全项目唯一 AppJson.MAPPER（默认 inclusion=ALWAYS）：
+        // code/target 为 null 时字段仍存在，前端能区分"字段缺失"与"null"。
+        SseChatEmitter out = newEmitter(com.example.configmgr.config.AppJson.MAPPER);
         FrameWire wire = FrameWire.attachTo(out);
 
         out.toolResult(executed("call-x"), true, false, "查看中");
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> payload = new ObjectMapper().readValue(wire.payloads().get(0), Map.class);
+        Map<String, Object> payload = com.example.configmgr.config.AppJson.MAPPER.readValue(wire.payloads().get(0), Map.class);
         assertThat(payload).containsKeys("outcome", "code", "retryable", "target")
                 .containsEntry("outcome", "ok")
                 .containsEntry("retryable", false);

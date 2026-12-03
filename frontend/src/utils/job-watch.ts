@@ -46,6 +46,7 @@ import { isJobFinal, type Job } from '@/types/job'
 import type { JobDonePayload, JobProgressPayload, TaskEventFrame } from '@/types/sse'
 import { createPollingController } from '@/utils/polling'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { toTaskIdText } from '@/utils/task-id'
 
 /** 兜底轮询间隔（通道判死降级后的 3s 自愈节奏）。 */
 export const JOB_FALLBACK_POLL_MS = 3000
@@ -60,8 +61,8 @@ export const FRAME_IDLE_WATCHDOG_MS = 120_000
 export type JobChannelState = 'connecting' | 'realtime' | 'polling'
 
 export interface JobWatchOptions {
-  taskId: number
-  jobId: number
+  taskId: number | string
+  jobId: number | string
   /** SSE JOB_PROGRESS 帧（行级进度即时刷新） */
   onProgress?: (payload: JobProgressPayload) => void
   /** 每次取到的作业快照 */
@@ -84,6 +85,12 @@ export interface JobWatchOptions {
  * 开始跟踪一个作业，返回停止函数（页面卸载/切作业时必须调用）。
  */
 export function watchJob(options: JobWatchOptions): () => void {
+  const taskId = toTaskIdText(options.taskId)
+  const jobId = toTaskIdText(options.jobId)
+  if (taskId === null || jobId === null) {
+    return () => {}
+  }
+  const watchJobId: string = jobId
   const pollIntervalMs = options.pollIntervalMs ?? JOB_FALLBACK_POLL_MS
   const frameIdleWatchdogMs = options.frameIdleWatchdogMs ?? FRAME_IDLE_WATCHDOG_MS
   let disposed = false
@@ -157,7 +164,7 @@ export function watchJob(options: JobWatchOptions): () => void {
 
   try {
     source = tasksApi.openTaskEvents(
-      options.taskId,
+      taskId,
       (frame: TaskEventFrame) => {
         if (disposed) {
           return
@@ -173,14 +180,14 @@ export function watchJob(options: JobWatchOptions): () => void {
         }
         if (frame.type === 'JOB_PROGRESS') {
           const payload = frame.data as JobProgressPayload
-          if (payload.jobId === options.jobId) {
+          if (toTaskIdText(payload.jobId) === jobId) {
             options.onProgress?.(payload)
           }
           return
         }
         if (frame.type === 'JOB_DONE') {
           const payload = frame.data as JobDonePayload
-          if (payload.jobId === options.jobId) {
+          if (toTaskIdText(payload.jobId) === jobId) {
             // JOB_DONE 触发的即时刷新与兜底 tick 走同一条路（口径②：撞在途守卫则收尾补发恰好 1 次）
             poller.refreshNow()
           }
@@ -235,7 +242,7 @@ export function watchJob(options: JobWatchOptions): () => void {
     }
     inflight = (async () => {
       try {
-        const job = await jobsApi.getJob(options.jobId, { signal: snapshotAbort.signal })
+        const job = await jobsApi.getJob(watchJobId, { signal: snapshotAbort.signal })
         // 在途期间可能已被回收（同 kind 重跑/卸载/终态自制）：此时快照作废 ——
         // 写回会把**上一个作业**的状态盖到新作业的展示位上，甚至按旧终态弹提示。
         if (disposed) {

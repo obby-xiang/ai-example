@@ -70,7 +70,7 @@ import {userFacingErrorText} from '@/utils/ui-error'
 
 const props = withDefaults(defineProps<{
   open: boolean
-  taskId: number
+  taskId: number | string
   schema?: ExportFilterSchema[]
   currentValues?: ExportFilterItemInput[]
   revision?: number | string

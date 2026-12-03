@@ -26,7 +26,7 @@ class AiSessionCollisionProtectionTest {
 
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
-	private final AiSessionService sessions = new AiSessionService(this.fake.redis, new ObjectMapper(),
+	private final AiSessionService sessions = new AiSessionService(this.fake.redis,
 			new AiProperties());
 
 	@Test

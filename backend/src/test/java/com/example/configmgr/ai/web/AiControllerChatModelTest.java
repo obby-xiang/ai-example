@@ -120,11 +120,11 @@ class AiControllerChatModelTest {
 
 	@Test
 	void unknownJsonKeyIs400WithTheProductionObjectMapper() throws Exception {
-		// 口径钉死：生产装配的 ObjectMapper 是裸 new ObjectMapper()（JacksonConfig），
+		// 口径钉死：生产装配的 ObjectMapper 是全项目唯一静态常量 com.example.configmgr.config.AppJson.MAPPER，
 		// 未知键 ⇒ UnrecognizedPropertyException ⇒ 400。standalone 默认的 Spring mapper
 		// 关掉了该开关，故这里显式装上<b>生产同款</b> mapper —— 断言才对应真实部署行为。
 		MockMvc mockMvc = MockMvcBuilders.standaloneSetup(this.controller)
-			.setMessageConverters(new MappingJackson2HttpMessageConverter(new ObjectMapper()))
+			.setMessageConverters(new MappingJackson2HttpMessageConverter(com.example.configmgr.config.AppJson.MAPPER))
 			.build();
 
 		mockMvc.perform(post("/api/ai/chat").contentType("application/json")
@@ -157,7 +157,7 @@ class AiControllerChatModelTest {
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
 				mock(ChatMemoryRepository.class), mock(SessionGate.class), mock(ConfirmGate.class),
 				mock(RunStore.class), this.runRegistry, mock(CancellationRegistry.class), redisAvailability,
-				directExecutor(), new ObjectMapper(), this.properties, mock(Environment.class),
+				directExecutor(), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(built, "aiConfigService", this.configService);

@@ -40,7 +40,7 @@ class SseChatEmitterBusinessActivityTest {
 
 	private static final String RUN_ID = "run-business-anchor";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -58,7 +58,7 @@ class SseChatEmitterBusinessActivityTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		org.mockito.Mockito.when(this.store.get(RUN_ID, 1L, 101L)).thenReturn(snapshot);
-		this.out = new SseChatEmitter(RUN_ID, this.store, this.frames, MAPPER, Runnable::run,
+		this.out = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
 				com.example.configmgr.ai.config.AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				com.example.configmgr.ai.config.AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);

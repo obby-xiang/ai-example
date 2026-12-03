@@ -79,7 +79,7 @@ class KbSampleSeedingTest {
         Path dir = root.resolve("kb");
         FakeKbSource source = new FakeKbSource().put("a", "A", "# A\n正文\n");
         KbService service = new KbService(KbTestSupport.props(dir, root.resolve("idx")),
-                KbTestSupport.mapper(), source);
+                source);
         try {
             service.start();
             awaitReady(service);
@@ -119,8 +119,7 @@ class KbSampleSeedingTest {
                 .toList();
         assertThat(shaWarnings).as("播种后不应出现 sha 不一致告警").isEmpty();
 
-        KbManifest manifest = KbManifest.parse(Files.readAllBytes(dir.resolve("manifest.json")),
-                KbTestSupport.mapper());
+        KbManifest manifest = KbManifest.parse(Files.readAllBytes(dir.resolve("manifest.json")));
         assertThat(manifest.docs()).hasSize(20);
         for (KbDocMeta meta : manifest.docs()) {
             byte[] raw = Files.readAllBytes(dir.resolve(meta.effectiveFile()));
@@ -131,8 +130,8 @@ class KbSampleSeedingTest {
     }
 
     private static KbService service(Path kbDir, Path indexDir) {
-        return new KbService(KbTestSupport.props(kbDir, indexDir), KbTestSupport.mapper(),
-                new LocalDirKbSource(kbDir, KbTestSupport.mapper()));
+        return new KbService(KbTestSupport.props(kbDir, indexDir),
+                new LocalDirKbSource(kbDir));
     }
 
     private static void awaitReady(KbService service) throws InterruptedException {

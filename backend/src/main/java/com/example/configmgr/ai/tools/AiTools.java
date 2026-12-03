@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tools;
 
 import com.example.configmgr.common.BlankText;
+import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
@@ -29,7 +30,6 @@ import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -127,7 +127,7 @@ public class AiTools {
 
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService, RunStore runStore) {
         this(definitionService, taskService, jobService, runStore,
-                new DefinitionSlotCatalog(definitionService, new ObjectMapper()));
+                new DefinitionSlotCatalog(definitionService));
     }
 
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService) {

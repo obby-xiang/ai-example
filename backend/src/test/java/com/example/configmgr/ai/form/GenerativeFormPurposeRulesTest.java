@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class GenerativeFormPurposeRulesTest {
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private JsonNode args(String purpose) {
 		String purposeField = purpose == null ? "" : "\"purpose\":\"" + purpose + "\",";

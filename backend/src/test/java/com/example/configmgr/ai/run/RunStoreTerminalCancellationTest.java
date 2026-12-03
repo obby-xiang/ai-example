@@ -26,7 +26,7 @@ class RunStoreTerminalCancellationTest {
 	private static final int REDIS_PORT = Integer.parseInt(System.getProperty("test.redis.port", "6379"));
 	private static final int REDIS_DB = Integer.parseInt(System.getProperty("test.redis.db", "14"));
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 	private final AiProperties properties = new AiProperties();
 
 	private LettuceConnectionFactory factory;
@@ -43,9 +43,9 @@ class RunStoreTerminalCancellationTest {
 		this.factory = new LettuceConnectionFactory(configuration);
 		this.factory.afterPropertiesSet();
 		this.redis = new StringRedisTemplate(this.factory);
-		this.plainStore = new RunStore(this.redis, this.mapper, this.properties);
+		this.plainStore = new RunStore(this.redis, this.properties);
 		this.leases = new LeaseService(this.redis, this.properties, new FakeRenewScheduler(), "w30-cas-test");
-		this.fencedStore = new RunStore(this.redis, this.mapper, this.properties, this.leases);
+		this.fencedStore = new RunStore(this.redis, this.properties, this.leases);
 		for (String runId : List.of(PLAIN, FENCED, ORDINARY, FLAGGED, FENCED_OK, FENCED_FLAGGED)) {
 			this.fencedStore.deleteRun(runId);
 		}

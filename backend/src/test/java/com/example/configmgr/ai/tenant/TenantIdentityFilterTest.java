@@ -28,7 +28,7 @@ class TenantIdentityFilterTest {
 
 	private static final String USER_HEADER = "X-User-Id";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	@Test
 	void missingIdentityHeadersFailClosedBeforeTheChain() throws Exception {
@@ -37,7 +37,7 @@ class TenantIdentityFilterTest {
 		AtomicBoolean chainCalled = new AtomicBoolean(false);
 		FilterChain chain = (req, res) -> chainCalled.set(true);
 
-		new TenantIdentityFilter(this.mapper).doFilter(request, response, chain);
+		new TenantIdentityFilter().doFilter(request, response, chain);
 
 		assertThat(chainCalled).as("缺身份不得进入业务链（fail-closed）").isFalse();
 		assertThat(response.getStatus()).isEqualTo(400);
@@ -49,11 +49,11 @@ class TenantIdentityFilterTest {
 
 	@Test
 	void systemUserAndNonPositiveTenantAreRejectedOverHttp() throws Exception {
-		new TenantIdentityFilter(this.mapper)
+		new TenantIdentityFilter()
 			.doFilter(request("POST", "/api/ai/chat", "1", "-1"), new MockHttpServletResponse(), failIfCalled());
 
 		MockHttpServletResponse response = new MockHttpServletResponse();
-		new TenantIdentityFilter(this.mapper)
+		new TenantIdentityFilter()
 			.doFilter(request("POST", "/api/ai/chat", "0", "101"), response, failIfCalled());
 
 		assertThat(response.getStatus()).as("tenantId 必须是正数").isEqualTo(400);
@@ -65,7 +65,7 @@ class TenantIdentityFilterTest {
 		AtomicBoolean chainCalled = new AtomicBoolean(false);
 		FilterChain chain = (req, res) -> chainCalled.set(true);
 
-		new TenantIdentityFilter(this.mapper).doFilter(request("GET", "/api/ai/runs", "1", "201"), response, chain);
+		new TenantIdentityFilter().doFilter(request("GET", "/api/ai/runs", "1", "201"), response, chain);
 
 		assertThat(chainCalled).isFalse();
 		assertThat(response.getStatus()).isEqualTo(400);
@@ -84,7 +84,7 @@ class TenantIdentityFilterTest {
 			userSeenByChain.set(RequestContextUtils.getUserId());
 		};
 
-		new TenantIdentityFilter(this.mapper).doFilter(request, response, chain);
+		new TenantIdentityFilter().doFilter(request, response, chain);
 
 		assertThat(tenantSeenByChain.get()).isEqualTo(2L);
 		assertThat(userSeenByChain.get()).isEqualTo(202L);
@@ -102,7 +102,7 @@ class TenantIdentityFilterTest {
 			userSeenByChain.set(RequestContextUtils.getUserId());
 		};
 
-		new TenantIdentityFilter(this.mapper).doFilter(request, response, chain);
+		new TenantIdentityFilter().doFilter(request, response, chain);
 
 		assertThat(tenantSeenByChain.get()).isEqualTo(2L);
 		assertThat(userSeenByChain.get()).isEqualTo(202L);
@@ -116,7 +116,7 @@ class TenantIdentityFilterTest {
 		AtomicBoolean chainCalled = new AtomicBoolean(false);
 		FilterChain chain = (req, res) -> chainCalled.set(true);
 
-		new TenantIdentityFilter(this.mapper).doFilter(request, response, chain);
+		new TenantIdentityFilter().doFilter(request, response, chain);
 
 		assertThat(chainCalled).isFalse();
 		assertThat(response.getStatus()).isEqualTo(400);
@@ -132,7 +132,7 @@ class TenantIdentityFilterTest {
 		AtomicBoolean chainCalled = new AtomicBoolean(false);
 		FilterChain chain = (req, res) -> chainCalled.set(true);
 
-		new TenantIdentityFilter(this.mapper).doFilter(request, response, chain);
+		new TenantIdentityFilter().doFilter(request, response, chain);
 
 		assertThat(chainCalled).as("模型配置不纳入租户边界").isTrue();
 		assertThat(RequestContextUtils.currentOrNull()).isNull();
@@ -142,20 +142,20 @@ class TenantIdentityFilterTest {
 	void onlyConfigSubtreesAndExactNonDataPathsEscapeTheBoundary() throws Exception {
 		MockHttpServletResponse toolsSubpath = new MockHttpServletResponse();
 		AtomicBoolean toolsSubpathChain = new AtomicBoolean(false);
-		new TenantIdentityFilter(this.mapper).doFilter(new MockHttpServletRequest("GET", "/api/ai/tools/secret"),
+		new TenantIdentityFilter().doFilter(new MockHttpServletRequest("GET", "/api/ai/tools/secret"),
 				toolsSubpath, (req, res) -> toolsSubpathChain.set(true));
 
 		assertThat(toolsSubpathChain).as("排除项只认精确路径：新增 /api/ai/tools/... 不得静默逃逸").isFalse();
 		assertThat(toolsSubpath.getStatus()).isEqualTo(400);
 
 		MockHttpServletResponse root = new MockHttpServletResponse();
-		new TenantIdentityFilter(this.mapper).doFilter(new MockHttpServletRequest("GET", "/api/ai"), root,
+		new TenantIdentityFilter().doFilter(new MockHttpServletRequest("GET", "/api/ai"), root,
 				failIfCalled());
 
 		assertThat(root.getStatus()).as("/api/ai 本身也明确纳入边界（缺头 = 拒绝，不是静默跳过）").isEqualTo(400);
 
 		AtomicBoolean configSubtreeChain = new AtomicBoolean(false);
-		new TenantIdentityFilter(this.mapper).doFilter(new MockHttpServletRequest("GET", "/api/ai/providers/1/models"),
+		new TenantIdentityFilter().doFilter(new MockHttpServletRequest("GET", "/api/ai/providers/1/models"),
 				new MockHttpServletResponse(), (req, res) -> configSubtreeChain.set(true));
 
 		assertThat(configSubtreeChain).as("模型配置子树（providers/models/settings）仍不纳入").isTrue();
@@ -166,7 +166,7 @@ class TenantIdentityFilterTest {
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		AtomicBoolean chainCalled = new AtomicBoolean(false);
 
-		new TenantIdentityFilter(this.mapper).doFilter(new MockHttpServletRequest("GET", "/api/ai/startup-resume"),
+		new TenantIdentityFilter().doFilter(new MockHttpServletRequest("GET", "/api/ai/startup-resume"),
 				response, (req, res) -> chainCalled.set(true));
 
 		assertThat(chainCalled).as("GET startup-resume 也在身份边界内：缺头不得进入业务链").isFalse();
@@ -181,7 +181,7 @@ class TenantIdentityFilterTest {
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		AtomicBoolean chainCalled = new AtomicBoolean(false);
 
-		new TenantIdentityFilter(this.mapper).doFilter(
+		new TenantIdentityFilter().doFilter(
 				new MockHttpServletRequest("POST", "/api/ai/startup-resume/scan"), response,
 				(req, res) -> chainCalled.set(true));
 

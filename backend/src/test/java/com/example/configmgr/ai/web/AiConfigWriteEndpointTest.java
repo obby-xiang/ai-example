@@ -56,7 +56,7 @@ class AiConfigWriteEndpointTest {
 
 	private static final String PLAINTEXT_KEY = "write-probe-key-001122334455";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 

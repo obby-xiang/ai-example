@@ -478,7 +478,7 @@ class AiDefaultTargetBindingTest {
 		return new AiConfigWriter(this.fixture.providerRepository, this.fixture.modelRepository,
 				this.fixture.settingRepository, this.fixture.auditRepository,
 				new AiKeyCipher(AiConfigTestFixture.KEK_A), new AiEndpointGuard(this.fixture.properties),
-				transactionManager, service, new com.fasterxml.jackson.databind.ObjectMapper(),
+				transactionManager, service,
 				registry, AiConfigTestFixture.idGenerator());
 	}
 

@@ -36,6 +36,7 @@ import { listAiRegions } from '@/utils/ai-regions'
 import { translate } from '@/composables/useCopy'
 import { userFacingErrorText } from '@/utils/ui-error'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { toTaskIdText } from '@/utils/task-id'
 import {
   WORKSPACE_ACTION_LIMIT,
   WORKSPACE_CONTRACT_VERSION,
@@ -94,7 +95,7 @@ type WorkspacePageState = Pick<WorkspaceSnapshot,
 function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
   store.taskType = init.taskType ?? null
   store.step = init.step ?? null
-  store.taskId = init.taskId ?? null
+  store.taskId = init.taskId == null ? null : toTaskIdText(init.taskId)
   store.taskStatus = init.taskStatus ?? null
   store.selectedDefs = init.selectedDefs === undefined ? [] : [...init.selectedDefs]
   store.importMode = init.importMode ?? null
@@ -103,7 +104,7 @@ function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
 function patchWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
   if (init.taskType !== undefined) store.taskType = init.taskType
   if (init.step !== undefined) store.step = init.step
-  if (init.taskId !== undefined) store.taskId = init.taskId
+  if (init.taskId !== undefined) store.taskId = init.taskId == null ? null : toTaskIdText(init.taskId)
   if (init.taskStatus !== undefined) store.taskStatus = init.taskStatus
   if (init.selectedDefs !== undefined) store.selectedDefs = [...init.selectedDefs]
   if (init.importMode !== undefined) store.importMode = init.importMode
@@ -127,7 +128,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     /** 当前步骤 key（与 @ToolScope 标签一致） */
     step: null as string | null,
     /** 当前任务 id */
-    taskId: null as number | null,
+    taskId: null as string | null,
     /** 当前任务状态 */
     taskStatus: null as TaskStatus | null,
     /** 已选配置项编码 */
@@ -272,17 +273,18 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.taskStatus = status
     },
 
-    setTaskId(taskId: number | null, taskType?: TaskType | null, status?: TaskStatus | null): void {
-      if (this.taskId !== taskId) {
+    setTaskId(taskId: number | string | null, taskType?: TaskType | null, status?: TaskStatus | null): void {
+      const normalized = taskId === null ? null : toTaskIdText(taskId)
+      if (this.taskId !== normalized) {
         this.recentActions = []
       }
-      this.taskId = taskId
+      this.taskId = normalized
       this.taskType = taskType === undefined ? this.taskType : taskType
       this.taskStatus = status === undefined ? this.taskStatus : status
-      if (taskId === null) {
+      if (normalized === null) {
         this.touch('解除任务绑定', 'UI')
       } else {
-        this.touch(`绑定任务 #${taskId}`, 'UI')
+        this.touch(`绑定任务 #${normalized}`, 'UI')
       }
     },
 
@@ -424,7 +426,7 @@ const TASK_DETAIL_PROBES: Partial<Record<WorkspacePageId, string>> = {
  * 无任务（新建流程）/非向导页/探针未注册或未就绪 ⇒ false = 未同步：此时空的 `selectedDefs`
  * 只是"还不知道"，后端不得把它当用户清空（否则会误抹任务里已落库的勾选）。
  */
-function isTaskDetailApplied(pageId: WorkspacePageId, taskId: number | null): boolean {
+function isTaskDetailApplied(pageId: WorkspacePageId, taskId: string | null): boolean {
   if (taskId === null) {
     return false
   }
@@ -624,9 +626,9 @@ function fail(message: string, userTextCode?: string): UiEventResult {
  * 是既有红线（R-11 / download 分支同族），故冲突检出时（终态后）经本出口异步回灌。
  * 晚到结果只在发起任务仍是当前任务时写入工作区动作，避免切换后污染新任务上下文。
  */
-export function reportUiEventResult(event: string, message: string, taskId: number): void {
+export function reportUiEventResult(event: string, message: string, taskId: number | string): void {
   const workspace = useWorkspaceStore()
-  if (workspace.taskId === taskId) {
+  if (workspace.taskId === toTaskIdText(taskId)) {
     workspace.touch(message, 'AI')
   }
   emitWorkspaceEvent('ui_event_result', { event, handled: true, message })
@@ -672,10 +674,10 @@ async function isCurrentTaskReadOnly(workspace: ReturnType<typeof useWorkspaceSt
 }
 
 /** `undefined` 表示非任务作用域事件；`null` 是有效的空任务身份，二者不能合并。 */
-function taskIdentityOfUiEvent(event: UiEvent, currentTaskId: number | null): number | null | undefined {
+function taskIdentityOfUiEvent(event: UiEvent, currentTaskId: string | null): string | null | undefined {
   switch (event.type) {
     case 'run_job':
-      return event.taskId
+      return toTaskIdText(event.taskId)
     case 'goto_step':
     case 'select_defs':
     case 'set_import_mode':
@@ -731,9 +733,9 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
   /** 预算是否已作废（到点后不再写工作区；每个 await 之后各查一次）。 */
   const isAbandoned = (): boolean => lifetime?.abandoned === true
   /** 任务身份核对：await 之后工作区绑定的仍是发起时的那个任务，才允许写回。 */
-  const isTaskStill = (taskId: number): boolean => workspace.taskId === taskId
+  const isTaskStill = (taskId: number | string): boolean => workspace.taskId === String(taskId)
   /** 任务已切换的如实回执（不写工作区、不假称已完成）。 */
-  const switched = (taskId: number): UiEventResult => fail(
+  const switched = (taskId: number | string): UiEventResult => fail(
     `任务已切换（原任务 #${taskId}，当前任务 #${workspace.taskId ?? '（无）'}）：本次动作已提交给原任务，未写入当前工作区`
   )
   try {
@@ -830,7 +832,7 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
       case 'run_job': {
         // 收口修 F6（红队 minor-4）：目标任务是当前只读任务时拒绝（与页面 start 系 handler 同口径）；
         // 其余任务 id 不在当前只读壳语义内，按原路径放行（后端终态守卫另见 R-137 登记）。
-        if (event.taskId === workspace.taskId && (await isCurrentTaskReadOnly(workspace))) {
+        if (String(event.taskId) === workspace.taskId && (await isCurrentTaskReadOnly(workspace))) {
           return fail('任务已结束，仅供查看，未启动作业')
         }
         // R-09（fix round 1 / C-1）：旧 ui_event 分支与页面同口径 —— 发布模式只认服务端权威值。
@@ -842,7 +844,7 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
           }
           // Minor 2：当前任务的权威模式回写工作区（模型上下文的事实源）；直接赋字段，
           // 不调用 setImportMode()（那会记一条并不存在的“界面动作”）。
-          if (workspace.taskId === event.taskId && workspace.importMode !== resolution.mode) {
+          if (workspace.taskId === toTaskIdText(event.taskId) && workspace.importMode !== resolution.mode) {
             workspace.importMode = resolution.mode
           }
           const confirmed = await confirmPublishByMode(resolution.mode)

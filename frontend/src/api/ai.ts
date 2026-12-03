@@ -216,7 +216,7 @@ export function history(
 export async function uploadFormAttachment(
     file: File,
     context: { runId: string; toolCallId: string; sessionId?: string; signal?: AbortSignal }
-): Promise<{ fileId: string; fileName: string; size: number; contentType?: string }> {
+): Promise<{ fileId: string; fileName: string; size: number | string; contentType?: string }> {
     const form = new FormData()
     form.append('file', file)
     form.append('runId', context.runId)
@@ -232,7 +232,8 @@ export async function uploadFormAttachment(
     const payload = unwrapApiData(body) as Partial<{
         fileId: string;
         fileName: string;
-        size: number;
+        /** 后端 Long.toString：十进制字符串；也兼容旧 number。 */
+        size: number | string;
         contentType: string
     }>
     if (!payload || typeof payload.fileId !== 'string') {
@@ -241,7 +242,7 @@ export async function uploadFormAttachment(
     return {
         fileId: payload.fileId,
         fileName: typeof payload.fileName === 'string' ? payload.fileName : file.name,
-        size: typeof payload.size === 'number' ? payload.size : file.size,
+        size: typeof payload.size === 'number' || typeof payload.size === 'string' ? payload.size : file.size,
         ...(typeof payload.contentType === 'string' ? {contentType: payload.contentType} : {})
     }
 }

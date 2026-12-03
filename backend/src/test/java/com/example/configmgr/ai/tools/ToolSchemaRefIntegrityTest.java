@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 })
 class ToolSchemaRefIntegrityTest {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
     @Autowired
     private ToolRegistry toolRegistry;

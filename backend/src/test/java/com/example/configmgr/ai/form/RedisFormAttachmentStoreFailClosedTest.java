@@ -39,7 +39,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 
 	private static final String CALL_ID = "call-att";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	@Test
 	void registerWriteFailureFailsClosedInsteadOfFallingBackToTheProcessMap() {
@@ -49,7 +49,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 		when(redis.opsForValue()).thenReturn(values);
 		doThrow(new IllegalStateException("模拟 Redis 写失败"))
 			.when(values).set(anyString(), anyString(), any(Duration.class));
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
 
 		assertThatThrownBy(() -> store.register(RUN_ID, CALL_ID, "sess", "a.pdf", 10L, "application/pdf",
 				"/data/a.pdf"))
@@ -62,7 +62,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 
 	@Test
 	void registerFallsBackToTheProcessMapOnlyWhenTheTemplateIsAbsent() {
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(null), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(null));
 
 		FormAttachmentStore.Attachment attachment = store.register(RUN_ID, CALL_ID, "sess", "a.pdf", 10L,
 				"application/pdf", "/data/a.pdf");
@@ -77,7 +77,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 		ValueOperations<String, String> values = mock(ValueOperations.class);
 		when(redis.opsForValue()).thenReturn(values);
 		when(values.get(anyString())).thenThrow(new IllegalStateException("模拟 Redis 读失败"));
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
 
 		assertThatThrownBy(() -> store.find("att_missing"))
 			.as("读不出来 ≠ 不存在；多实例下必须让调用方知道无法校验")
@@ -98,7 +98,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 						+ "\"contentType\":\"application/pdf\",\"storagePath\":\"k-a\"}");
 		when(redis.delete(anyString())).thenThrow(new IllegalStateException("模拟 delete 失败"));
 		when(redis.hasKey(anyString())).thenThrow(new IllegalStateException("模拟 hasKey 失败"));
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
 		long consumeBefore = RedisDegradation.count(RedisDegradation.B3_ATTACHMENT_CONSUME);
 		long tombstoneBefore = RedisDegradation.count(RedisDegradation.B3_ATTACHMENT_TOMBSTONE);
 
@@ -119,7 +119,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 		when(redis.opsForValue()).thenReturn(values);
 		when(redis.opsForSet()).thenReturn(sets);
 		when(sets.add(anyString(), any(String[].class))).thenThrow(new IllegalStateException("模拟 SADD 失败"));
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
 
 		assertThatThrownBy(() -> store.register(RUN_ID, CALL_ID, "sess", "a.pdf", 10L, "application/pdf",
 				"/data/a.pdf"))
@@ -144,7 +144,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 						+ "\"contentType\":\"application/pdf\",\"storagePath\":\"k-a\"}");
 		doThrow(new IllegalStateException("模拟墓碑写失败")).when(values)
 			.set(startsWith("ai:form:att:used:"), anyString(), any(Duration.class));
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
 
 		assertThatThrownBy(() -> store.consume(fileId))
 			.isInstanceOf(AiStateUnavailableException.class)
@@ -160,7 +160,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 		ValueOperations<String, String> values = mock(ValueOperations.class);
 		when(redis.opsForValue()).thenReturn(values);
 		when(values.get("ai:form:att:att_read0001")).thenThrow(new IllegalStateException("模拟 Redis 读失败"));
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
 
 		assertThatThrownBy(() -> store.consume("att_read0001"))
 			.isInstanceOf(AiStateUnavailableException.class)
@@ -174,7 +174,7 @@ class RedisFormAttachmentStoreFailClosedTest {
 		ValueOperations<String, String> values = mock(ValueOperations.class);
 		when(redis.opsForValue()).thenReturn(values);
 		when(values.get("ai:form:att:att_bad00001")).thenReturn("not-json");
-		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis), this.mapper);
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
 
 		assertThat(store.consume("att_bad00001")).isFalse();
 	}

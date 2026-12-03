@@ -48,13 +48,13 @@ class SseChatEmitterRecordIdentityRequiredTest {
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(9001L, 7L);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	private final IdentityScopedFrameStore frames = new IdentityScopedFrameStore();
 
@@ -122,12 +122,12 @@ class SseChatEmitterRecordIdentityRequiredTest {
 	}
 
 	private SseChatEmitter emitter() {
-		return new SseChatEmitter(RUN_ID, this.store, this.frames, this.mapper, Runnable::run, 256,
+		return new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run, 256,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 	}
 
 	private void seedRun() {
-		MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+		MessageJsonCodec codec = new MessageJsonCodec();
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 				RECORD_IDENTITY.userId())) {
 			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), codec, 1L, "test-model",

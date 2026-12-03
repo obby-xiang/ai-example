@@ -104,7 +104,7 @@ class GenerativeFormGateTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(new ObjectMapper());
+	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
 	/** 前端通道的等待入口做成桩：本类关心的是"闸门放行与否"，不是挂起等待本身。 */
 	private final ConfirmGate gateForSuspension = mock(ConfirmGate.class);

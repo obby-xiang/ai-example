@@ -119,7 +119,7 @@ final class TranscriptPaginationScenario implements ProductionScenario {
 					org.springframework.data.redis.core.StringRedisTemplate.class,
 					com.fasterxml.jackson.databind.ObjectMapper.class, Duration.class, int.class, long.class);
 			constructor.setAccessible(true);
-			return constructor.newInstance(support.redis, support.mapper, Duration.ofHours(1), maxEntries, maxBytes);
+			return constructor.newInstance(support.redis, Duration.ofHours(1), maxEntries, maxBytes);
 		}
 		catch (ReflectiveOperationException ex) {
 			throw new IllegalStateException("cannot construct production transcript store with scaled bounds", ex);

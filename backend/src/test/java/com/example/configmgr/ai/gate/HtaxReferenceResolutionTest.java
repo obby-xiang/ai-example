@@ -19,8 +19,8 @@ class HtaxReferenceResolutionTest {
     private static final String DEF_040 = "MERP_HTAX_SS_040";
     private static final String DEF_050 = "MERP_HTAX_SS_050";
 
-    private final ObjectMapper mapper = new ObjectMapper();
-    private final CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(catalog(), this.mapper);
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(catalog());
 
     @Test
     void createTaskRejectsRemovedScopeKeysInsteadOfResolvingThem() {
@@ -98,7 +98,7 @@ class HtaxReferenceResolutionTest {
     void compositeDefinitionWithMultipleConfigurationCandidatesStaysUnresolved() {
         CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(() -> List.of(
                 new SlotDefinition("A", "税则配置", List.of()),
-                new SlotDefinition("B", "税则配置", List.of())), this.mapper);
+                new SlotDefinition("B", "税则配置", List.of())));
 
         CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
                 {"type":"EXPORT","defCodes":["0021税则配置"],"conditions":{}}
@@ -184,7 +184,7 @@ class HtaxReferenceResolutionTest {
 
     @Test
     void resolvesChineseEnumLabelsAcrossConfigurationsToAuthoritativeValues() throws Exception {
-        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(enumCatalog(), this.mapper);
+        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(enumCatalog());
 
         CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040","MERP_HTAX_SS_050"],"conditions":{"fields":[
@@ -214,7 +214,7 @@ class HtaxReferenceResolutionTest {
         CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(() -> List.of(
                 new SlotDefinition(DEF_040, "税制配置", List.of(
                         new SlotField("taxSystemType", "税务体系类型", false,
-                                List.of("shared", "SHARED", "VAT", "vat"), options)))), this.mapper);
+                                List.of("shared", "SHARED", "VAT", "vat"), options)))));
         String template = "{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_040\"],\"conditions\":"
                 + "{\"fields\":[{\"fieldCode\":\"taxSystemType\",\"operator\":\"EQ\",\"value\":\"%s\"}]}}";
 
@@ -235,7 +235,7 @@ class HtaxReferenceResolutionTest {
 
     @Test
     void openTextSuggestionsNormalizeKnownLabelsButPreserveUnlistedGstAndRejectAmbiguity() throws Exception {
-        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(enumCatalog(), this.mapper);
+        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(enumCatalog());
         String template = "{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_050\"],\"conditions\":"
                 + "{\"fields\":[{\"fieldCode\":\"taxCategoryType\",\"operator\":\"EQ\",\"value\":\"%s\"}]}}";
 
@@ -252,7 +252,7 @@ class HtaxReferenceResolutionTest {
         List<SlotOption> ambiguousOptions = List.of(new SlotOption("A", "重复"), new SlotOption("B", "重复"));
         CreateTaskReferenceResolver ambiguousResolver = new CreateTaskReferenceResolver(() -> List.of(
                 new SlotDefinition(DEF_050, "税种配置", List.of(new SlotField("taxCategoryType", "税种类型", false,
-                        List.of("A", "B"), ambiguousOptions, true)))), this.mapper);
+                        List.of("A", "B"), ambiguousOptions, true)))));
         CreateTaskReferenceResolver.Resolution ambiguous = ambiguousResolver.resolve(template.formatted("重复"));
         assertThat(ambiguous.status()).isEqualTo(Status.UNRESOLVED);
         assertThat(ambiguous.unresolved()).singleElement()

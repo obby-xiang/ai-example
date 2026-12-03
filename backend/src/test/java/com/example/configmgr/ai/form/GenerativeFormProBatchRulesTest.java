@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class GenerativeFormProBatchRulesTest {
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	// ── G-A 结构化错误协议 ──────────────────────────────────────────────────
 
@@ -57,7 +57,7 @@ class GenerativeFormProBatchRulesTest {
 
 	@Test
 	void guardVerdictCarriesStructuredIssuesAlongsideHumanReasons() {
-		GenerativeFormGuard guard = new GenerativeFormGuard(this.mapper);
+		GenerativeFormGuard guard = new GenerativeFormGuard();
 		String bad = "{\"form\":{\"scenario\":\"FILTER\",\"fields\":[{\"key\":\"a\",\"label\":\"A\","
 				+ "\"type\":\"number\",\"min\":10,\"max\":1}]}}";
 		GenerativeFormGuardInspector.VerdictView view = GenerativeFormGuardInspector.inspect(guard, bad);

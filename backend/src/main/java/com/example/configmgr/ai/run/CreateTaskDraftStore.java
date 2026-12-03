@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.NonNull;
@@ -56,27 +57,24 @@ public class CreateTaskDraftStore {
 			return 1
 			""", Long.class);
 
-	private static final ObjectMapper FALLBACK_MAPPER = new ObjectMapper();
-
 	private final ObjectProvider<StringRedisTemplate> redisProvider;
 
 	private final ObjectProvider<RunStore> runStoreProvider;
 
-	private final ObjectMapper mapper;
+	private final ObjectMapper mapper = AppJson.MAPPER;
 
 	@NonNull
 	private final Duration ttl;
 
-	public CreateTaskDraftStore(ObjectProvider<StringRedisTemplate> redisProvider, ObjectMapper mapper) {
-		this(redisProvider, mapper, new AiProperties(), null);
+	public CreateTaskDraftStore(ObjectProvider<StringRedisTemplate> redisProvider) {
+		this(redisProvider, new AiProperties(), null);
 	}
 
 	@Autowired
-	public CreateTaskDraftStore(ObjectProvider<StringRedisTemplate> redisProvider, ObjectMapper mapper,
+	public CreateTaskDraftStore(ObjectProvider<StringRedisTemplate> redisProvider,
 			AiProperties properties, ObjectProvider<RunStore> runStoreProvider) {
 		this.redisProvider = redisProvider;
 		this.runStoreProvider = runStoreProvider;
-		this.mapper = ObjectUtils.defaultIfNull(mapper, FALLBACK_MAPPER);
 		Duration configured = properties == null ? null : properties.getSessionTtl();
 		Duration effective = configured == null || configured.isZero() || configured.isNegative() ? DEFAULT_TTL : configured;
 		Duration maxTtl = Duration.ofDays(7);

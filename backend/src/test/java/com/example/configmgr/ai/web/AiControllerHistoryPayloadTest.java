@@ -262,7 +262,7 @@ class AiControllerHistoryPayloadTest {
 		com.example.configmgr.ai.conformance.InMemoryRunStore frameStore =
 				new com.example.configmgr.ai.conformance.InMemoryRunStore();
 		com.example.configmgr.ai.run.SseChatEmitter out = com.example.configmgr.ai.run.TestRunRegistryFactory
-				.create(frameStore, new ObjectMapper(), new AiProperties()).of("run-user-text-code");
+				.create(frameStore, new AiProperties()).of("run-user-text-code");
 		com.example.configmgr.ai.run.PendingToolCall pending = new com.example.configmgr.ai.run.PendingToolCall();
 		pending.setToolCallId("tc-user-text");
 		pending.setName("list_tasks");
@@ -311,7 +311,7 @@ class AiControllerHistoryPayloadTest {
 		com.example.configmgr.ai.conformance.InMemoryRunStore frameStore =
 				new com.example.configmgr.ai.conformance.InMemoryRunStore();
 		com.example.configmgr.ai.run.SseChatEmitter out = com.example.configmgr.ai.run.TestRunRegistryFactory
-				.create(frameStore, new ObjectMapper(), new AiProperties()).of("run-create-task-user-text");
+				.create(frameStore, new AiProperties()).of("run-create-task-user-text");
 
 		assertCreateTaskLiveFrame(frameStore, out, "created", 41L, "已创建导出任务 #999", true,
 				"CREATE_TASK_SUCCESS", "任务 #41 已创建，尚未启动作业；后续由你决定是否配置");
@@ -762,7 +762,7 @@ class AiControllerHistoryPayloadTest {
 		AiController built = new AiController(availability, provider(), provider(), provider(), this.chatMemory,
 				this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
-				mock(ThreadPoolTaskExecutor.class), new ObjectMapper(), displayProperties(), mock(Environment.class),
+				mock(ThreadPoolTaskExecutor.class), displayProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		when(this.transcript.readPage(org.mockito.ArgumentMatchers.anyString(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))

@@ -368,7 +368,7 @@ describe('E2 建议条（DOM 面）', () => {
     workspace.pageId = 'import'
     workspace.taskType = 'IMPORT'
     workspace.step = 'PUBLISH'
-    workspace.taskId = 7
+    workspace.taskId = '7'
     workspace.taskStatus = 'COMPLETED'
     const wrapper = await mountPanel()
     const suggestionIds = () => wrapper.findAll('[data-testid="followup-suggestion"]')

@@ -138,7 +138,7 @@ public class RedisContextStateStore implements ContextStateStore {
 			""", Long.class);
 
 	private final StringRedisTemplate redis;
-	private final ObjectMapper mapper;
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 	private final AiProperties properties;
 
 	private SessionActivityRenewal activityRenewal;

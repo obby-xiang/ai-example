@@ -298,7 +298,7 @@ public class ConversationTranscriptStore {
 
 	private final StringRedisTemplate redis;
 
-	private final ObjectMapper mapper;
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	@Autowired(required = false)
 	private SessionPurgeGuard purgeGuard;
@@ -316,14 +316,13 @@ public class ConversationTranscriptStore {
 
 	private final long maxBytes;
 
-	public ConversationTranscriptStore(StringRedisTemplate redis, ObjectMapper mapper, Duration ttl) {
-		this(redis, mapper, ttl, MAX_ENTRIES, MAX_BYTES);
+	public ConversationTranscriptStore(StringRedisTemplate redis, Duration ttl) {
+		this(redis, ttl, MAX_ENTRIES, MAX_BYTES);
 	}
 
-	ConversationTranscriptStore(StringRedisTemplate redis, ObjectMapper mapper, Duration ttl, int maxEntries,
+	ConversationTranscriptStore(StringRedisTemplate redis, Duration ttl, int maxEntries,
 			long maxBytes) {
 		this.redis = redis;
-		this.mapper = mapper;
 		this.ttl = AiProperties.effectiveSessionTtl(ttl);
 		this.maxEntries = Math.max(1, maxEntries);
 		this.maxBytes = Math.max(1L, maxBytes);

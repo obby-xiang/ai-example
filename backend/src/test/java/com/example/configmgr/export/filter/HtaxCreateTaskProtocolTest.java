@@ -21,7 +21,7 @@ class HtaxCreateTaskProtocolTest {
     private static final String DEF_050 = "MERP_HTAX_SS_050";
     private static final String DEF_115 = "MERP_HTAX_SS_115";
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
     private final ExportFilterConditionValidator validator = new ExportFilterConditionValidator(
             new ExportFilterSchemaService(catalog()), new ExportFilterOptionService(catalog(),
             mock(FormOptionSourceRegistry.class), new TaxUnitCatalog()));

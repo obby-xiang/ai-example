@@ -42,11 +42,11 @@ class RunStoreIdempotencyIndexTest {
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	@BeforeEach
 	void resetCounters() {
@@ -248,7 +248,7 @@ class RunStoreIdempotencyIndexTest {
 	 */
 	@Test
 	void aSecondInstanceCannotClaimOrReplayTheSameExecution() {
-		RunStore instanceB = new RunStore(this.fake.redis, this.mapper, this.properties);
+		RunStore instanceB = new RunStore(this.fake.redis, this.properties);
 		PendingToolCall executed = entry("c-1");
 
 		assertThat(this.store.claimExecution(RUN_ID, "c-1", "inst-a")).isTrue();

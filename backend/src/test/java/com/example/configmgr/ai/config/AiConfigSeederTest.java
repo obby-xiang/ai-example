@@ -89,8 +89,26 @@ class AiConfigSeederTest {
 	@Autowired
 	private MockMvc mockMvc;
 
+	private ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+
 	@Autowired
-	private ObjectMapper objectMapper;
+	private org.springframework.context.ApplicationContext applicationContext;
+
+	@Autowired
+	private org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter handlerAdapter;
+
+	@Test
+	void noObjectMapperBeanAndMvcConverterUsesStaticMapper() {
+		org.assertj.core.api.Assertions.assertThat(
+				this.applicationContext.getBeanNamesForType(ObjectMapper.class)).isEmpty();
+		org.springframework.http.converter.json.MappingJackson2HttpMessageConverter jackson =
+				this.handlerAdapter.getMessageConverters().stream()
+						.filter(org.springframework.http.converter.json.MappingJackson2HttpMessageConverter.class::isInstance)
+						.map(org.springframework.http.converter.json.MappingJackson2HttpMessageConverter.class::cast)
+						.findFirst().orElseThrow();
+		org.assertj.core.api.Assertions.assertThat(jackson.getObjectMapper())
+				.isSameAs(com.example.configmgr.config.AppJson.MAPPER);
+	}
 
 	// ── B7：启动即种 1 provider 1 model，且与今天的三键逐值等价 ─────────────────
 
@@ -145,7 +163,7 @@ class AiConfigSeederTest {
 			.andExpect(jsonPath("$.model").value("seed-model"))
 			.andExpect(jsonPath("$.baseUrl").value("http://seed-endpoint:18399"))
 			.andExpect(jsonPath("$.defaultModelId").value("seed-model"))
-			.andExpect(jsonPath("$.providerId").isNumber())
+			.andExpect(jsonPath("$.providerId").isString())
 			.andExpect(jsonPath("$.providers[0].code").value("deepseek"))
 			.andExpect(jsonPath("$.providers[0].status").value("OK"))
 			.andExpect(jsonPath("$.providers[0].keyConfigured").value(true))

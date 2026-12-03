@@ -73,7 +73,7 @@ class KnowledgeReadDeduplicationTest {
     private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
     private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
-            this.toolRegistry, new MessageJsonCodec(new ObjectMapper()), this.beacon, this.cancellations,
+            this.toolRegistry, new MessageJsonCodec(), this.beacon, this.cancellations,
             new ToolResultLimiter(this.properties), List.of()) {
         @Override
         String delegateSingle(Prompt prompt, PendingToolCall pending) {

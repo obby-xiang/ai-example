@@ -146,7 +146,7 @@ final class TaskEventScenario {
 			ThreadPoolExecutor dispatch = TaskEventScenarioSupport.executor("perf-task-dispatch", 1, 1);
 			ThreadPoolExecutor subscriptions = TaskEventScenarioSupport.executor("perf-task-subscription", 1, 4);
 			RedisTaskEventBus publisher = TaskEventScenarioSupport.bus(support, null);
-			RedisTaskEventBus receiver = new RedisTaskEventBus(support.redis, support.mapper, "redis", null,
+			RedisTaskEventBus receiver = new RedisTaskEventBus(support.redis, "redis", null,
 					dispatch, subscriptions);
 			CountDownLatch slowWriteStarted = new CountDownLatch(1);
 			CountDownLatch releaseSlowWrite = new CountDownLatch(1);
@@ -154,7 +154,7 @@ final class TaskEventScenario {
 				AppProperties properties = new AppProperties();
 				properties.getTask().getSse().setWriteTimeout(Duration.ofMillis(500L));
 				properties.getTask().getSse().setEmitterTimeout(Duration.ofSeconds(5L));
-				TaskSseService service = new TaskSseService(support.mapper, properties, receiver);
+				TaskSseService service = new TaskSseService(properties, receiver);
 				SseEmitter original = service.subscribe(taskId);
 				BlockingEmitter slow = new BlockingEmitter(slowWriteStarted, releaseSlowWrite);
 				TaskEventScenarioSupport.replaceEmitter(service, taskId, original, slow);
@@ -374,7 +374,7 @@ final class TaskEventScenario {
 		private static void unsubscribeStopsRetry(ProductionSupport support, Manifest.Dataset dataset, long taskId) {
 			RedisTaskEventBus bus = TaskEventScenarioSupport.bus(support, null);
 			TaskEventScenarioSupport.ManualScheduler scheduler = new TaskEventScenarioSupport.ManualScheduler();
-			TaskSseService service = new TaskSseService(support.mapper, new AppProperties(), bus, scheduler);
+			TaskSseService service = new TaskSseService(new AppProperties(), bus, scheduler);
 			try {
 				support.stage(dataset, "task_event_unsubscribe_cancels_pending_retry", () -> {
 					String channel = com.example.configmgr.task.service.TaskEventBus.CHANNEL_PREFIX + taskId;
@@ -462,7 +462,7 @@ final class TaskEventScenarioSupport {
 	}
 
 	static RedisTaskEventBus bus(ProductionSupport support, RedisAvailability availability) {
-		return new RedisTaskEventBus(support.redis, support.mapper, "redis", availability);
+		return new RedisTaskEventBus(support.redis, "redis", availability);
 	}
 
 	static TaskSseService serviceWithRetryClock(ProductionSupport support, RedisTaskEventBus bus,

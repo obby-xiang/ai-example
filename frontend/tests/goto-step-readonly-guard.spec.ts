@@ -37,7 +37,7 @@ import {
 import { executeFrontendTool } from '@/utils/frontend-tools'
 
 function setTask(workspace: ReturnType<typeof useWorkspaceStore>, status: string, type: 'EXPORT' | 'IMPORT'): void {
-  workspace.taskId = 1
+  workspace.taskId = '1'
   workspace.taskType = type
   workspace.taskStatus = status as never
 }

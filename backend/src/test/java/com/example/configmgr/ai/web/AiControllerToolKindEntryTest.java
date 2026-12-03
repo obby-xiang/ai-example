@@ -68,7 +68,7 @@ class AiControllerToolKindEntryTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
-	private final ObjectMapper objectMapper = new ObjectMapper();
+	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiController controller = controller();
 
@@ -378,7 +378,7 @@ class AiControllerToolKindEntryTest {
 		AiController built = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
 				this.runStore, mock(RunRegistry.class), mock(CancellationRegistry.class),
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.objectMapper,
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		// N5：/confirm 的 reason 归一化复用与 /chat 同一个 InputSanitizer（字段注入，standalone 需手填）

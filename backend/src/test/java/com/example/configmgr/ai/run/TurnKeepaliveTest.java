@@ -42,7 +42,7 @@ class TurnKeepaliveTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private SseChatEmitter out;
 
@@ -60,7 +60,7 @@ class TurnKeepaliveTest {
 		snapshot.setUserId(101L);
 		snapshot.setModelId("test-model");
 		this.store.save(snapshot);
-		this.out = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), this.mapper,
+		this.out = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store),
 				Runnable::run, com.example.configmgr.ai.config.AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				com.example.configmgr.ai.config.AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);

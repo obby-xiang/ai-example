@@ -232,7 +232,8 @@ export interface SseFrameBase {
    * 帧的单调序号（DC-14 T6，后端每帧递增，重启续跑后接着归档里的最大值继续）。
    * reattach 时回传 `?lastSeq=N` 即只补差量；旧帧可能没有该字段（按"照收"处理）。
    */
-  seq?: number
+  /** 后端 Long 输出十进制字符串；兼容旧 number 帧。 */
+  seq?: number | string
   /**
    * T4-3：帧的**服务端构造时刻**（epoch 毫秒；后端帧构造点 `SseChatEmitter#frame` 取值）。
    * **实时帧与归档 / 回放帧都带本字段**（同一份帧：`RunStore#appendEvent` 的补入只是兜底），
@@ -240,7 +241,7 @@ export interface SseFrameBase {
    * 与 `expiresAt` 同一服务端钟、同一帧内单点取值 ⇒ 二者之差精确等于 `timeoutSeconds * 1000`，
    * 即服务端给出的**剩余时长**（T4-3 后半）。
    */
-  atMs?: number
+  atMs?: number | string
   /**
    * A10 R-15：帧级截断标记（`text` / `result` 都可能被单帧字节预算降采样）。
    * 旧帧缺省 = 未截断；新帧同时带 `noticeCode` + 数字，展示层按 locale 拼装。
@@ -360,7 +361,7 @@ export interface SseToolResultFrame extends SseFrameBase {
 
 /** start_export 挂起 args 内的固定筛选 schema、当前值与草案身份。 */
 export interface SseExportFilterPending {
-  taskId: number
+  taskId: number | string
   schema: ExportFilterSchema[]
   currentValues: ExportFilterItemInput[]
   revision: number
@@ -418,8 +419,8 @@ export interface SseFrontendToolRequestFrame extends SseFrameBase {
    * 帧里不带本字段（去超时裁决 2026-10-20）；有值的即时执行类工具仍成对下发。
    */
   timeoutSeconds?: number
-  /** DC-14 T4 同口径：绝对到期时刻（epoch 毫秒）；与 `timeoutSeconds` 成对出现（无上限时缺省）。 */
-  expiresAt?: number
+  /** DC-14 T4 同口径：绝对到期时刻（epoch 毫秒；后端 Long 为十进制字符串，兼容旧 number）；与 `timeoutSeconds` 成对出现（无上限时缺省）。 */
+  expiresAt?: number | string
 }
 
 /** 前端工具结果回执。 */
@@ -587,7 +588,7 @@ export interface SseContextFrame extends SseFrameBase {
   cause?: string
   anchorToolCallId?: string | null
   runId?: string
-  atMs?: number
+  atMs?: number | string
 }
 
 /** 终帧：error。 */
@@ -648,7 +649,14 @@ export function toSseFrame(value: unknown): SseFrame | null {
  */
 export function frameSeq(frame: SseFrame): number | null {
   const candidate = frame as { seq?: unknown }
-  return typeof candidate.seq === 'number' && Number.isFinite(candidate.seq) ? candidate.seq : null
+  if (typeof candidate.seq === 'number') {
+    return Number.isSafeInteger(candidate.seq) ? candidate.seq : null
+  }
+  if (typeof candidate.seq === 'string' && /^\d+$/.test(candidate.seq)) {
+    const parsed = Number(candidate.seq)
+    return Number.isSafeInteger(parsed) ? parsed : null
+  }
+  return null
 }
 
 // ── 任务级事件通道（GET /api/tasks/{id}/events，形态与 AI 帧不同） ──────────────
@@ -664,13 +672,13 @@ export type TaskEventType = 'HEARTBEAT' | 'JOB_PROGRESS' | 'JOB_DONE'
 
 /** JOB_DONE 的 data（JobService#cancel 等发布点）。 */
 export interface JobDonePayload {
-  jobId: number
+  jobId: number | string
   status: string
 }
 
 /** JOB_PROGRESS 的 data（作业执行器 publishProgress）。 */
 export interface JobProgressPayload {
-  jobId: number
+  jobId: number | string
   jobType: string
   /** 完成一个配置项时带出的配置编码 */
   defCode: string

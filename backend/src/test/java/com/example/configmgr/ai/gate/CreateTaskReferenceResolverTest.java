@@ -31,7 +31,7 @@ import static org.mockito.Mockito.when;
 
 class CreateTaskReferenceResolverTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     @Test
     void resolvesNamesAndInfersSinglePrimaryKey() {
@@ -525,12 +525,12 @@ class CreateTaskReferenceResolverTest {
     }
 
     private CreateTaskReferenceResolver resolver(DefinitionCatalog catalog) {
-        return new CreateTaskReferenceResolver(catalog, this.mapper);
+        return new CreateTaskReferenceResolver(catalog);
     }
 
     private CreateTaskReferenceResolver verifiedResolver(SlotDefinition definition, DefinitionService definitions,
             ConfigDataRowRepository rows) {
-        return new CreateTaskReferenceResolver(() -> List.of(definition), this.mapper, definitions, rows);
+        return new CreateTaskReferenceResolver(() -> List.of(definition), definitions, rows);
     }
 
     private void assertResolvedUnchanged(CreateTaskReferenceResolver.Resolution result, String arguments) {

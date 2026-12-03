@@ -40,14 +40,14 @@ class RunStoreTouchTest {
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final LeaseService lease = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-a");
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties, this.lease);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.lease);
 
 	@BeforeEach
 	void seed() {
@@ -215,7 +215,7 @@ class RunStoreTouchTest {
 		this.fake.advanceTime(Duration.ofMinutes(30));
 
 		assertThat(this.store.get(RUN_ID)).as("挂起 30 分钟不被提前过期").isNotNull();
-		RunStore readerInstance = new RunStore(this.fake.redis, this.mapper, this.properties);
+		RunStore readerInstance = new RunStore(this.fake.redis, this.properties);
 		assertThat(readerInstance.touchActiveRun(RUN_ID)).as("另一实例的读侧续期（/runs/current 的调用点）")
 			.isTrue();
 

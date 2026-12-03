@@ -27,11 +27,11 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
 
     private final DefinitionService definitionService;
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
-    public DefinitionSlotCatalog(DefinitionService definitionService, ObjectMapper objectMapper) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public DefinitionSlotCatalog(DefinitionService definitionService) {
         this.definitionService = definitionService;
-        this.objectMapper = objectMapper;
     }
 
     @Override

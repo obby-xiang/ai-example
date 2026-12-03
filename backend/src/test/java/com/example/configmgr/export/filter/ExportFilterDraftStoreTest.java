@@ -32,8 +32,8 @@ class ExportFilterDraftStoreTest {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
         AiProperties properties = new AiProperties();
         properties.setSessionTtl(Duration.ofMinutes(5));
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
-        ExportFilterDraftStore otherInstance = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, properties);
+        ExportFilterDraftStore otherInstance = new ExportFilterDraftStore(fake.redis, properties);
         List<ExportJobInput.Item> firstItems = List.of(
                 item("CURRENCY", "CNY"),
                 item("DOC_TYPE", "PURCHASE"));
@@ -60,7 +60,7 @@ class ExportFilterDraftStoreTest {
     @Test
     void emptyItemsRemainAnArrayAcrossRevisions() throws Exception {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), new AiProperties());
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new AiProperties());
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             ExportFilterDraftStore.Draft first = store.write("session-1", "run-1", List.of());
@@ -71,7 +71,7 @@ class ExportFilterDraftStoreTest {
             assertThat(revised.items()).isEmpty();
             assertThat(store.read("session-1", "run-1")).isEqualTo(revised);
             String raw = fake.strings.values().iterator().next();
-            assertThat(new ObjectMapper().readTree(raw).path("items").isArray()).isTrue();
+            assertThat(com.example.configmgr.config.AppJson.MAPPER.readTree(raw).path("items").isArray()).isTrue();
         }
     }
 
@@ -80,8 +80,8 @@ class ExportFilterDraftStoreTest {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
         AiProperties properties = new AiProperties();
         properties.setSessionTtl(Duration.ofMinutes(5));
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
-        ExportFilterDraftStore otherInstance = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, properties);
+        ExportFilterDraftStore otherInstance = new ExportFilterDraftStore(fake.redis, properties);
         List<ExportJobInput.Item> confirmedItems = List.of(item("CURRENCY", "CNY"), item("DOC_TYPE", "PURCHASE"));
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
@@ -105,7 +105,7 @@ class ExportFilterDraftStoreTest {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
         AiProperties properties = new AiProperties();
         properties.setSessionTtl(Duration.ofMinutes(5));
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), properties);
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, properties);
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
@@ -123,7 +123,7 @@ class ExportFilterDraftStoreTest {
     @Test
     void deletesDraftAndConfirmationByTheirOwners() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), new AiProperties());
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new AiProperties());
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
@@ -144,7 +144,7 @@ class ExportFilterDraftStoreTest {
     @Test
     void failsClosedWhenDraftCannotBeRead() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new ObjectMapper(), new AiProperties());
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new AiProperties());
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
@@ -182,7 +182,7 @@ class ExportFilterDraftStoreTest {
 @SuppressWarnings("unchecked")
 final class ExportFilterRedisFake {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
     final Map<String, String> strings = new ConcurrentHashMap<>();
 

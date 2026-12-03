@@ -39,7 +39,7 @@ final class ContextCompactionLedgerScenario implements ProductionScenario {
 		String sessionId = String.valueOf(dataset.attributes.get("sessionId"));
 		String contextKey = support.identity(() -> TenantKeyScope.scoped("ai:ctx:", sessionId));
 		String eventsKey = support.identity(() -> TenantKeyScope.scoped("ai:ctx:events:", sessionId));
-		RedisContextStateStore store = new RedisContextStateStore(support.redis, support.mapper, support.aiProperties);
+		RedisContextStateStore store = new RedisContextStateStore(support.redis, support.aiProperties);
 		long scanBefore = support.commandMetrics.keyspaceScanPages();
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(support.cfg.tenantId,
 				support.cfg.userId)) {
@@ -217,7 +217,7 @@ final class LedgerIdemLargeProjectionScenario implements ProductionScenario {
 		ProductionDomainSupport.ownRun(support, dataset, runId);
 		dataset.attributes.put("runId", runId);
 		this.leases = ProductionDomainSupport.lease(support, "ledger-projection-owner");
-		this.store = new RunStore(support.redis, support.mapper, support.aiProperties, this.leases);
+		this.store = new RunStore(support.redis, support.aiProperties, this.leases);
 		LeaseService.AcquireResult acquisition = ProductionDomainSupport.acquire(support, store, leases, runId,
 				Duration.ofSeconds(60));
 		support.require(dataset, "ledger_projection_lease", acquisition.acquired(), "real fenced run lease acquired");
@@ -229,7 +229,7 @@ final class LedgerIdemLargeProjectionScenario implements ProductionScenario {
 	public void measure(ProductionSupport support, Manifest.Dataset dataset) {
 		String runId = String.valueOf(dataset.attributes.get("runId"));
 		this.leases = ProductionDomainSupport.lease(support, "ledger-projection-owner");
-		this.store = new RunStore(support.redis, support.mapper, support.aiProperties, this.leases);
+		this.store = new RunStore(support.redis, support.aiProperties, this.leases);
 		long scanBefore = support.commandMetrics.keyspaceScanPages();
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(support.cfg.tenantId,
 				support.cfg.userId)) {

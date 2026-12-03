@@ -182,7 +182,7 @@ final class MemoryConcurrentCasScenario implements ProductionScenario {
 	}
 
 	private static RedisChatMemoryRepository repository(ProductionSupport support) {
-		return new RedisChatMemoryRepository(support.redis, new MessageJsonCodec(support.mapper), support.ttl());
+		return new RedisChatMemoryRepository(support.redis, new MessageJsonCodec(), support.ttl());
 	}
 
 }

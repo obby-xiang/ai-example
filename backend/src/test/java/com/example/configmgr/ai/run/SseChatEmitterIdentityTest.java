@@ -58,13 +58,13 @@ class SseChatEmitterIdentityTest {
 	/** 池化线程上残留的"上一位调用者"身份（与记录无关）。 */
 	private static final TenantUser STALE_POOL_IDENTITY = new TenantUser(3111L, 42L);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	/** 身份分桶的 FrameStore（键由当前线程身份算出，与生产 {@code RedisFrameStore} 同口径）。 */
 	private final IdentityFrameStore frames = new IdentityFrameStore(this.fake, this.store);
@@ -79,7 +79,7 @@ class SseChatEmitterIdentityTest {
 			SseChatEmitter out;
 			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 					RECORD_IDENTITY.userId())) {
-				out = new SseChatEmitter(RUN_ID, this.store, this.frames, this.mapper,
+				out = new SseChatEmitter(RUN_ID, this.store, this.frames,
 						deliveryPool, 256, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 						SseWriteBudget.direct(), new NoopWakeBus(), null, null);
 			}
@@ -106,7 +106,7 @@ class SseChatEmitterIdentityTest {
 			CountDownLatch sent = new CountDownLatch(1);
 			ChannelRecordingBus bus = new ChannelRecordingBus();
 			SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, this.frames,
-					this.mapper, deliveryPool, 256, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
+					deliveryPool, 256, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 					SseWriteBudget.direct(), bus, null, null);
 			SseEmitter emitter = sseEmitter(observed, sent);
 			out.attach(emitter);
@@ -140,7 +140,7 @@ class SseChatEmitterIdentityTest {
 		CountDownLatch resolutionEntered = new CountDownLatch(1);
 		CountDownLatch releaseResolution = new CountDownLatch(1);
 		AtomicInteger reads = new AtomicInteger();
-		RunStore blockingStore = new RunStore(this.fake.redis, this.mapper, this.properties) {
+		RunStore blockingStore = new RunStore(this.fake.redis, this.properties) {
 			@Override
 			public RunSnapshot get(String runId, long tenantId, long userId) {
 				reads.incrementAndGet();
@@ -160,7 +160,7 @@ class SseChatEmitterIdentityTest {
 		SseChatEmitter out;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 				RECORD_IDENTITY.userId())) {
-			out = new SseChatEmitter(RUN_ID, blockingStore, this.frames, this.mapper,
+			out = new SseChatEmitter(RUN_ID, blockingStore, this.frames,
 					Runnable::run, 256, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 					SseWriteBudget.direct(), new NoopWakeBus(), null, null);
 		}
@@ -226,7 +226,7 @@ class SseChatEmitterIdentityTest {
 		SseChatEmitter out;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 				RECORD_IDENTITY.userId())) {
-			out = new SseChatEmitter(RUN_ID, this.store, this.frames, this.mapper, Runnable::run,
+			out = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
 					AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), bus, listener,
 					null);
@@ -266,7 +266,7 @@ class SseChatEmitterIdentityTest {
 		SseChatEmitter out;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 				RECORD_IDENTITY.userId())) {
-			out = new SseChatEmitter(RUN_ID, this.store, this.frames, this.mapper, Runnable::run,
+			out = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
 					AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), bus, null,
 					null);
@@ -322,7 +322,7 @@ class SseChatEmitterIdentityTest {
 	void identityReadFailureIsNotCachedAndDoesNotLeakToLegacyKeys() {
 		seedRun();
 		AtomicInteger reads = new AtomicInteger();
-		RunStore flaky = new RunStore(this.fake.redis, this.mapper, this.properties) {
+		RunStore flaky = new RunStore(this.fake.redis, this.properties) {
 			@Override
 			public RunSnapshot get(String runId, long tenantId, long userId) {
 				if (reads.incrementAndGet() == 1) {
@@ -335,7 +335,7 @@ class SseChatEmitterIdentityTest {
 		SseChatEmitter out;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 				RECORD_IDENTITY.userId())) {
-			out = new SseChatEmitter(RUN_ID, flaky, this.frames, this.mapper, Runnable::run,
+			out = new SseChatEmitter(RUN_ID, flaky, this.frames, Runnable::run,
 					AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), bus, null,
 					null);
@@ -515,8 +515,7 @@ class SseChatEmitterIdentityTest {
 	}
 
 	private void seedRun() {
-		com.example.configmgr.ai.memory.MessageJsonCodec codec = new com.example.configmgr.ai.memory.MessageJsonCodec(
-				this.mapper);
+		com.example.configmgr.ai.memory.MessageJsonCodec codec = new com.example.configmgr.ai.memory.MessageJsonCodec();
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 				RECORD_IDENTITY.userId())) {
 			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), codec, 1L, "test-model",

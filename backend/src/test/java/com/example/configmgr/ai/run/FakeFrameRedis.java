@@ -845,7 +845,7 @@ final class FakeFrameRedis {
 
 	private static Map<String, Object> readJsonObject(String json) {
 		try {
-			return new ObjectMapper().readValue(json, Map.class);
+			return com.example.configmgr.config.AppJson.MAPPER.readValue(json, Map.class);
 		}
 		catch (Exception ex) {
 			return null;

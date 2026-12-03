@@ -374,6 +374,28 @@ describe('F4 默认目标是 (providerId, modelId) 二元组', () => {
     )
   })
 
+  it('大 providerId 全程保持十进制字符串：回显到默认保存不经 Number', async () => {
+    const bigProviderId = '9007199254740993'
+    const primary = providersFixture()[0]
+    api.listProviders.mockResolvedValue([
+      { ...primary, id: bigProviderId, models: [{ ...primary.models[0], id: '9007199254740995' }] }
+    ])
+    api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: bigProviderId })
+    api.updateDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: bigProviderId })
+
+    const wrapper = await mountView()
+    const select = wrapper.find('[data-testid="default-model"]')
+
+    expect((select.element as HTMLSelectElement).value).toBe(`${bigProviderId}::deepseek-flash`)
+    await select.setValue(`${bigProviderId}::deepseek-flash`)
+    await wrapper.find('[data-testid="save-defaults"]').trigger('click')
+    await flushPromises()
+
+    expect(api.updateDefaults.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ providerId: bigProviderId, modelId: 'deepseek-flash' })
+    )
+  })
+
   it('旧配置只有 modelId：唯一所有者时仍能回显并保存为绑定后的二元组', async () => {
     api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: null })
     api.updateDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: 7 })

@@ -29,7 +29,7 @@ class RedisFrameStoreTerminalKeyTest {
             return List.of(1L, 0L, 0L, "APPENDED", "{\"type\":\"delta\",\"seq\":1}");
         });
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            RedisFrameStore store = new RedisFrameStore(redis, new ObjectMapper(), new AiProperties());
+            RedisFrameStore store = new RedisFrameStore(redis, new AiProperties());
             Map<String, Object> frame = new LinkedHashMap<>();
             frame.put("type", "delta");
 
@@ -49,7 +49,7 @@ class RedisFrameStoreTerminalKeyTest {
 
     private static byte[] payload(Map<String, Object> frame) {
         try {
-            return new ObjectMapper().writeValueAsBytes(frame);
+            return com.example.configmgr.config.AppJson.MAPPER.writeValueAsBytes(frame);
         }
         catch (Exception ex) {
             throw new IllegalStateException(ex);

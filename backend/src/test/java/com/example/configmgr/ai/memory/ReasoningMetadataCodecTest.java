@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ReasoningMetadataCodecTest {
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	@Test
 	void assistantReasoningContentSurvivesTheRedisRoundTrip() {

@@ -64,7 +64,7 @@ export interface AiChatContext {
   taskType?: 'EXPORT' | 'IMPORT' | null
     /** 当前步骤 key：SELECT_DEFS / EXPORT / UPLOAD / PRECHECK / IMPORT / PUBLISH */
   step?: string | null
-  taskId?: number | null
+  taskId?: string | null
   /**
    * 当前任务状态（`Task.TaskStatus` 全集）：只认 ACTIVE / COMPLETED / CANCELLED / FAILED；
    * 未知值后端降级为 null。前端只如实上报，不自行推断，也不据此单独决定工具披露或授权。
@@ -201,7 +201,7 @@ export interface AiHealth {
    * 而 `providerId`/`defaultModelId` 为 null —— 消费者**先判 `providerId == null`** 再决定
    * 要不要相信 `model`（否则会把"env 回读值"当成"配置库里的默认模型"）。
    */
-  providerId?: number | null
+  providerId?: string | null
   defaultModelId?: string | null
   /** 逐 provider 的 key 状态（永不含 key 本身）；合成行 synthetic=true / id=null。 */
   providers?: AiHealthProvider[]
@@ -237,7 +237,7 @@ export interface AiSheetHealth {
  * 全局 Jackson `default-property-inclusion=non_null` 可能省掉 `id` 键 ⇒ **认 `synthetic`**，不要认 `id`。
  */
 export interface AiHealthProvider {
-  id?: number | null
+  id?: string | null
   code: string
   name: string
   baseUrl?: string
@@ -278,11 +278,11 @@ export interface AiHistoryMessage extends MessageTruncationFields {
     kind: 'text' | 'reasoning' | 'tool'
     text?: string | null
     toolCallId?: string | null
-    seq: number
-    /** 本段真实 SSE 帧时刻；缺省 = 无时间证据，不显示耗时。 */
-    startedAt?: number
-    endedAt?: number
-    lastFrameAt?: number
+    seq: number | string
+    /** 本段真实 SSE 帧时刻（后端 Long 字符串或旧 number）；缺省 = 无时间证据，不显示耗时。 */
+    startedAt?: number | string
+    endedAt?: number | string
+    lastFrameAt?: number | string
   }>
   /** 失败终帧的机器码与诊断原文；空白正文的失败条目也据此保留并重建错误卡。 */
   errorCode?: string
@@ -650,11 +650,11 @@ export interface ReasoningPart extends MessagePartBase, MessageTruncationFields 
   text: string
   streaming: boolean
   /** 服务端帧时刻：本段第一个思考帧（`message_start{kind:'reasoning'}` 优先）。无 = 无起点。 */
-  startedAt?: number
+  startedAt?: number | string
   /** 服务端帧时刻：本段封口（`message_end{kind:'reasoning'}` / 换段 / 轮终态）。缺省 = 仍在流式。 */
-  endedAt?: number
+  endedAt?: number | string
   /** 服务端帧时刻：本段最后一帧。 */
-  lastFrameAt?: number
+  lastFrameAt?: number | string
   /**
    * 本地接收锚：收到该帧那一刻的 `Date.now()`（与 `lastFrameAt` 成对，吸收两端钟差）。
    * **只存在于运行时**：镜像写出时剔除（AR-12 不新增持久化字段），刷新读回时由镜像
@@ -747,10 +747,11 @@ export interface ToolPart extends MessagePartBase {
    * 派生的挂起卡就丢了原始等待口径。
    *
    * 即时前端工具优先按 `expiresAt` 的绝对剩余期限计算执行预算，缺失时保留 `timeoutSeconds`
-   * 兼容折算；镜像与快照重建照原样携带。确认门（`confirm_request`）不再携带这两字段。
+   * 兼容折算；镜像与快照重建照原样携带（后端 Long = 十进制字符串，兼容旧 number）。
+   * 确认门（`confirm_request`）不再携带这两字段。
    */
   timeoutSeconds?: number
-  expiresAt?: number
+  expiresAt?: number | string
   atMs?: number
   /**
    * H1 确认门预检摘要（可选契约增量；来自 confirm_request / suspended 帧，随段持久化）。
@@ -960,9 +961,9 @@ export interface ToolPartPatch {
   resultView?: ResultView
   /** 见 {@link ToolPart.outcome}（治理 P0-1 帧侧结局八态） */
   outcome?: ToolOutcome
-  /** 见 {@link ToolPart.timeoutSeconds}（前端工具的等待口径，随段持久化） */
+  /** 见 {@link ToolPart.timeoutSeconds}（前端工具的等待口径，随段持久化；Long 字符串兼容旧 number） */
   timeoutSeconds?: number
-  expiresAt?: number
+  expiresAt?: number | string
   atMs?: number
   /** 见 {@link ToolPart.preflight}（H1 确认门预检摘要，可选增量；历史恢复可只带展示摘要） */
   preflight?: ToolPreflight | ToolPreflightSummary | null
@@ -1260,8 +1261,8 @@ export interface AiRunCurrentEntry {
   req?: boolean
   /** 上述置位时刻（服务端钟；null/缺键 = 未发射或旧数据） */
   reqAtMs?: number | null
-  /** R-160 M3：挂起到期口径（服务端钟；保留作对账/回滚，前端不再据此折算任何倒计时） */
-  expiresAt?: number | null
+  /** R-160 M3：挂起到期口径（服务端钟，Long 为十进制字符串、兼容旧 number；保留作对账/回滚，前端不再据此折算任何倒计时） */
+  expiresAt?: number | string | null
   /**
    * R-160 M3：expiresAt 的构造时刻（帧内单点取值）。去超时裁决后本字段只作对账口径，
    * 前端不再据此折算倒计时。
@@ -1312,9 +1313,9 @@ export interface AiRunCurrent {
    * `PTTL` 的只读推导。只用于卡面可见化（剩余时间 / 已到期），**不改 TTL、不续期**。
    * `null`/缺键 = 未知（键刚过期、旧后端、读失败）⇒ 前端不显示时间，也不折算成 0。
    */
-  snapshotRemainingMs?: number | null
-  /** 上述剩余额对应的到期时刻（epoch 毫秒，服务端钟）；与 `snapshotRemainingMs` 同一次取值。 */
-  snapshotExpiresAt?: number | null
+  snapshotRemainingMs?: number | string | null
+  /** 上述剩余额对应的到期时刻（epoch 毫秒，服务端钟；Long 为十进制字符串、兼容旧 number）；与 `snapshotRemainingMs` 同一次取值。 */
+  snapshotExpiresAt?: number | string | null
 }
 
 /**
@@ -1344,7 +1345,8 @@ export interface ContextCompaction {
   level: string
   compactedTurns: number
   lostTokens: number
-  lastAtMs: number | null
+  /** 后端 Long.toString：十进制字符串。 */
+  lastAtMs: string | null
   reason: string | null
   circuit: string
   fuseFails: number
@@ -1360,7 +1362,8 @@ export interface ContextSnapshot {
   sessionId: string
   model: string | null
   turnNo: number
-  measuredAtMs: number | null
+  /** 后端 Long.toString：十进制字符串。 */
+  measuredAtMs: string | null
   limitTokens: number | null
   usedTokens: number
   percent: number | null
@@ -1397,7 +1400,7 @@ export interface AiChatParams {
  */
 export interface AiChatRequest {
   modelId?: string
-  providerId?: number
+  providerId?: number | string
   params?: AiChatParams
 }
 

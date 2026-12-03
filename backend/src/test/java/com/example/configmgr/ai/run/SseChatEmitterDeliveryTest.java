@@ -220,7 +220,7 @@ class SseChatEmitterDeliveryTest {
 		assertThat(slow.awaitFrames(3003, 20L)).as("回放批 + 混入的实时帧全量送达").isTrue();
 		List<Map<String, Object>> delivered = new ArrayList<>();
 		for (String payload : slow.payloads()) {
-			delivered.add(new ObjectMapper().readValue(payload, Map.class));
+			delivered.add(com.example.configmgr.config.AppJson.MAPPER.readValue(payload, Map.class));
 		}
 		List<Long> replaySeqs = new ArrayList<>();
 		List<String> liveTypes = new ArrayList<>();
@@ -525,7 +525,7 @@ class SseChatEmitterDeliveryTest {
 				.as("前置：进程级静态池已装配（修复前的两参路径会读到它）").isInstanceOf(ThreadPoolExecutor.class);
 
 		InMemoryRunStore store = new InMemoryRunStore();
-		SseChatEmitter out = TestRunRegistryFactory.create(store, new ObjectMapper(), null).of(RUN_ID);
+		SseChatEmitter out = TestRunRegistryFactory.create(store, null).of(RUN_ID);
 		TerminalSemanticsEmitter wire = new TerminalSemanticsEmitter(false);
 		out.attach(wire.emitter());
 
@@ -550,12 +550,12 @@ class SseChatEmitterDeliveryTest {
 
 		InMemoryRunStore store = new InMemoryRunStore();
 		// 注册表缺省必须落在配置缺省：无第二处字面量
-		assertThat(TestRunRegistryFactory.create(store, new ObjectMapper(), null).of("run-capacity-default").queueCapacity())
+		assertThat(TestRunRegistryFactory.create(store, null).of("run-capacity-default").queueCapacity())
 				.as("注册表（无配置路径）容量 = 配置缺省").isEqualTo(AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY);
 
 		AiProperties custom = new AiProperties();
 		custom.getSse().setDeliveryQueueCapacity(128);
-		assertThat(TestRunRegistryFactory.create(store, new ObjectMapper(), custom).of("run-capacity-custom").queueCapacity())
+		assertThat(TestRunRegistryFactory.create(store, custom).of("run-capacity-custom").queueCapacity())
 				.as("配置项为准（单一事实源）").isEqualTo(128);
 	}
 
@@ -812,7 +812,7 @@ class SseChatEmitterDeliveryTest {
 	/** 帧原文的 type 序列（断言到达顺序与帧型，不看写出器内部状态）。 */
 	@SuppressWarnings("unchecked")
 	private static List<String> typesOf(List<String> payloads) {
-		ObjectMapper mapper = new ObjectMapper();
+		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 		List<String> types = new ArrayList<>();
 		for (String payload : payloads) {
 			try {
@@ -900,7 +900,7 @@ class SseChatEmitterDeliveryTest {
 
 	/** 11 参装配：帧面独立（FrameStore），投递池显式传入。 */
 	private SseChatEmitter emitter(RunStore store, FrameStore frames, Executor executor, int queueCapacity) {
-		return new SseChatEmitter(RUN_ID, store, frames, new ObjectMapper(), executor, queueCapacity,
+		return new SseChatEmitter(RUN_ID, store, frames, executor, queueCapacity,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), new NoopWakeBus(), null, null);
 	}

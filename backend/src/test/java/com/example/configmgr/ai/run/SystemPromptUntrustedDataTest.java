@@ -73,11 +73,11 @@ class SystemPromptUntrustedDataTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -98,7 +98,7 @@ class SystemPromptUntrustedDataTest {
 	private final TaskService taskService = mock(TaskService.class);
 
 	/** 用<b>真实</b>的 ContextBuilder：标题进提示词的路径必须端到端成立（不是桩出来的）。 */
-	private final ContextBuilder contextBuilder = new ContextBuilder(this.taskService, this.mapper);
+	private final ContextBuilder contextBuilder = new ContextBuilder(this.taskService);
 
 	private final AiSessionService sessionService = mock(AiSessionService.class);
 

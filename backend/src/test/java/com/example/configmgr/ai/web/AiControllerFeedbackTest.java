@@ -222,7 +222,7 @@ class AiControllerFeedbackTest {
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), mock(RunStore.class), mock(RunRegistry.class),
 				mock(CancellationRegistry.class), mock(RedisAvailability.class),
-				mock(ThreadPoolTaskExecutor.class), new ObjectMapper(), new AiProperties(),
+				mock(ThreadPoolTaskExecutor.class), new AiProperties(),
 				mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(controller, "aiFeedbackRepository", this.feedbackRepository);
 		return controller;

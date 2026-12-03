@@ -49,9 +49,9 @@ class RunStoreSlidingTtlTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final RunStore store = new RunStore(this.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.redis, this.properties);
 
 	/** run 级键按身份拼：续期/写口都必须处在显式身份作用域。 */
 	private RequestContextUtils.SafeCloseable identity;
@@ -214,7 +214,7 @@ class RunStoreSlidingTtlTest {
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setCreatedAtMs(createdAtMs);
 		try {
-			this.strings.put(this.store.runKey(runId), this.mapper.writeValueAsString(snapshot));
+			this.strings.put(this.store.runKey(runId), com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(snapshot));
 		}
 		catch (Exception e) {
 			throw new IllegalStateException(e);

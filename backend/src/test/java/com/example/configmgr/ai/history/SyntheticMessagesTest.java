@@ -39,7 +39,7 @@ class SyntheticMessagesTest {
                         SyntheticMessages.Kind.STEP_LIMIT, "step-limit"),
                 SyntheticMessages.internalUser(SpToolCallingManager.TURN_BUDGET_WRAP_UP,
                         SyntheticMessages.Kind.TURN_BUDGET, "turn-budget"));
-        MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+        MessageJsonCodec codec = new MessageJsonCodec();
 
         List<Message> restored = codec.deserializeAll(codec.serializeAll(messages));
 

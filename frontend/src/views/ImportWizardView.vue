@@ -270,6 +270,7 @@ import { registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@
 import { useAiStore } from '@/stores/ai'
 import { noteAiPage, registerAiRegion, unregisterAiRegion } from '@/utils/ai-regions'
 import { buildTemplateWorkbookJson, downloadBlob, xlsxFileName, type ExcelRowIssue } from '@/utils/excel'
+import { toTaskIdText } from '@/utils/task-id'
 import type { SheetAdapter } from '@/utils/sheet-tools'
 import { watchJob, type JobChannelState } from '@/utils/job-watch'
 import { userFacingErrorText } from '@/utils/ui-error'
@@ -326,7 +327,7 @@ const taskStore = useTaskStore()
 /** AI 可视可操作专项：上传交接的成功联动（用户自己点了上传也要收口 AI 的等待）。 */
 const aiStore = useAiStore()
 
-const taskId = ref<number | null>(readTaskId())
+const taskId = ref<string | null>(readTaskId())
 const task = ref<Task | null>(null)
 const defs = ref<ConfigDefinition[]>([])
 const defsLoading = ref(false)
@@ -473,9 +474,8 @@ const isReadOnly = computed(
       publishJob.value?.status === 'COMPLETED')
 )
 
-function readTaskId(): number | null {
-  const raw = Number(route.query.taskId)
-  return Number.isFinite(raw) && raw > 0 ? raw : null
+function readTaskId(): string | null {
+  return toTaskIdText(route.query.taskId)
 }
 
 function defOf(code: string): ConfigDefinition | null {
@@ -991,7 +991,7 @@ async function attachJob(
  * 只读草案、各自携带编码请求即可（见 {@link downloadTemplates} / {@link uploadOne}），
  * 不得借这两个动作把选择集写进 task_items。
  */
-async function persistSelection(forTask: number | null = taskId.value): Promise<void> {
+async function persistSelection(forTask: string | null = taskId.value): Promise<void> {
   if (forTask === null || selectedDefs.value.length === 0) {
     return
   }
@@ -1493,7 +1493,7 @@ async function flushEditors(): Promise<FlushOutcome> {
  * @returns `ok:false` 时 `reason` 逐项点名没写回的配置项（可直接给用户看；调用方据此决定"确认放弃"）
  */
 async function flushDirtyDefs(
-  forTask: number,
+  forTask: string,
   codes: readonly string[],
   generation: number
 ): Promise<{ ok: boolean; reason?: string }> {
@@ -1585,7 +1585,7 @@ async function flushDirtyDefs(
  * @returns true = 已写回或用户确认放弃；false = 用户取消（调用方必须维持原状：勾选/导航/任务都不动）
  */
 async function canSettleDirtyOrConfirm(
-  forTask: number,
+  forTask: string,
   codes: readonly string[],
   title: string,
   confirmText: string,
@@ -1614,7 +1614,7 @@ async function canSettleDirtyOrConfirm(
  *
  * @returns false = 用户选择留在原任务（调用方必须中止改绑，连地址栏一起还原）
  */
-async function canSettleDirtyBeforeSwitch(from: number): Promise<boolean> {
+async function canSettleDirtyBeforeSwitch(from: string): Promise<boolean> {
   const codes = [...dirtyDefs]
   return await canSettleDirtyOrConfirm(
     from,
@@ -1767,7 +1767,7 @@ async function viewStep(index: number): Promise<void> {
  */
 async function syncStepToBackend(
   generation: number = taskGeneration,
-  forTask: number | null = taskId.value
+  forTask: string | null = taskId.value
 ): Promise<{ ok: boolean; reason?: string }> {
   if (forTask === null) {
     return { ok: true }
@@ -1819,7 +1819,7 @@ interface JobStartOutcome {
   /** 发起时的任务/代次已变：作业确实建在**原任务**上，但不得挂到当前任务的面板/跟踪面 */
   detached: boolean
   /** 发起时绑定的任务号（回执里点明作业归属，换任务后仍能说清） */
-  taskId: number | null
+  taskId: string | null
   /** 作业已建但本页挂接（问题清单/watcher）失败：仍然不是"未启动" */
   attachError?: string
   /** 固定安全中文模型回执 */
@@ -1932,7 +1932,7 @@ type PublishStartOutcome =
   | { kind: 'started'; job: Job; warning?: string }
   | { kind: 'cancelled' }
   /** 确认窗口期间任务被切换：A 的确认不得落到 B（**没有**建任何作业） */
-  | { kind: 'switched'; from: number; to: number | null }
+  | { kind: 'switched'; from: string; to: string | null }
   | { kind: 'failed'; reason: string; displayReason: string; notified?: boolean }
   | { kind: 'readonly' }
 
@@ -1947,7 +1947,7 @@ function syncResolvedPublishMode(mode: ImportMode): void {
 
 function publishStartWarning(
   started: Awaited<ReturnType<typeof startJob>> & { job: Job },
-  id: number
+  id: string
 ): string | undefined {
   if (!started.detached && started.attachError === undefined) {
     return undefined
@@ -2044,10 +2044,11 @@ async function onStartPublishClick(): Promise<void> {
 
 function beginWatchJob(
   kind: 'check' | 'import' | 'publish',
-  jobId: number,
+  rawJobId: number | string,
   generation: number = taskGeneration
 ): void {
-  if (taskId.value === null || generation !== taskGeneration) {
+  const jobId = toTaskIdText(rawJobId)
+  if (taskId.value === null || jobId === null || generation !== taskGeneration) {
     return
   }
   const forTask = taskId.value
@@ -2136,7 +2137,7 @@ function beginWatchJob(
  */
 async function refreshTaskSnapshot(
   generation: number = taskGeneration,
-  forTask: number | null = taskId.value
+  forTask: string | null = taskId.value
 ): Promise<void> {
   if (forTask === null) {
     return
@@ -2184,7 +2185,7 @@ function setChannel(kind: 'check' | 'import' | 'publish', state: JobChannelState
 
 async function refreshIssues(
   kind: 'check' | 'import' | 'publish',
-  jobId: number,
+  jobId: number | string,
   generation: number = taskGeneration
 ): Promise<void> {
   try {
@@ -2352,16 +2353,18 @@ function registerHandlers(): void {
   // 批次 5B：`start_publish` 也走本能力（发布作业落同一作业面板），失败分支返回结构化
   // `{ ok:false, reason }` —— store 侧据此落可见回执（字符串一律按成功解读）。
   registerPageHandler('import.syncJob', async (payload) => {
-    const jobId = Number(payload.jobId)
-    const jobTaskId = Number(payload.taskId)
-    if (!Number.isInteger(jobId) || jobId <= 0) {
+    const jobId = toTaskIdText(payload.jobId)
+    const jobTaskId = toTaskIdText(payload.taskId)
+    if (jobId === null || jobTaskId === null) {
       return { ok: false, reason: '未同步：作业号无效' }
     }
     if (taskId.value === null || taskId.value !== jobTaskId) {
       return { ok: false, reason: `未同步：该作业属于任务 #${jobTaskId}，当前导入向导绑定的是任务 #${taskId.value ?? '（无）'}` }
     }
     await resumeJobs()
-    const bound = [checkJob.value, importJob.value, publishJob.value].find((job) => job?.id === jobId)
+    const bound = [checkJob.value, importJob.value, publishJob.value].find(
+      (job) => job?.id !== undefined && String(job.id) === jobId
+    )
     if (!bound) {
       return { ok: false, reason: `已刷新导入作业列表（未在本任务的作业中找到 #${jobId}）` }
     }
@@ -2842,7 +2845,7 @@ onBeforeRouteLeave(async () => {
  *
  * @returns false = 用户在有未保存编辑时选择「留在原任务」（调用方不得改地址栏/继续建任务流程）
  */
-async function canBindTask(id: number): Promise<boolean> {
+async function canBindTask(id: string): Promise<boolean> {
   // 批次 1C：复位会清屏并换文件清单 ⇒ 先把 A 的未保存编辑写回 A（写不回才问用户是否放弃）。
   // 必须放在 resetTaskScopedState 之前：那之后 gridRefs 已被清、字节也无从取出。
   const from = taskId.value
@@ -2874,7 +2877,7 @@ async function createAndBindTask(): Promise<void> {
       return
     }
     // 未保存编辑结算被取消 ⇒ 不切任务、不改地址栏（新任务已建出，可在任务中心打开）
-    if (!(await canBindTask(created.id))) {
+    if (!(await canBindTask(String(created.id)))) {
       ElMessage.info(t('views.import.msg.taskCreated', { id: created.id }))
       return
     }
@@ -2966,8 +2969,7 @@ watch(selectedDefs, async (next, previous) => {
 watch(
   () => route.query.taskId,
   async (raw) => {
-    const parsed = Number(raw)
-    const id = Number.isFinite(parsed) && parsed > 0 ? parsed : null
+    const id = toTaskIdText(raw)
     if (id === null || id === taskId.value) {
       return
     }

@@ -94,52 +94,82 @@ import java.util.function.LongSupplier;
 @Service
 public class TaskSseService {
 
-    /** 第 1 次失败后的重试退避（同时是 publish 路径的轻量重试门距，避免每帧都打 Redis）。 */
+    /**
+     * 第 1 次失败后的重试退避（同时是 publish 路径的轻量重试门距，避免每帧都打 Redis）。
+     */
     private static final long REMOTE_SUBSCRIBE_RETRY_BASE_NANOS = TimeUnit.SECONDS.toNanos(10);
 
-    /** 单次退避上限（指数退避到此封顶）。 */
+    /**
+     * 单次退避上限（指数退避到此封顶）。
+     */
     private static final long REMOTE_SUBSCRIBE_RETRY_MAX_NANOS = TimeUnit.SECONDS.toNanos(60);
 
-    /** 单轮补偿的最多尝试次数（用尽即终态，不再自我续期）。 */
+    /**
+     * 单轮补偿的最多尝试次数（用尽即终态，不再自我续期）。
+     */
     private static final int REMOTE_SUBSCRIBE_MAX_ATTEMPTS = 5;
 
-    /** 单轮补偿的总时长兜底（调度被长时间延迟/时钟异常时生效；正常由次数上限先到）。 */
+    /**
+     * 单轮补偿的总时长兜底（调度被长时间延迟/时钟异常时生效；正常由次数上限先到）。
+     */
     private static final long REMOTE_SUBSCRIBE_RETRY_WINDOW_NANOS = TimeUnit.MINUTES.toNanos(5);
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
     private final Map<Long, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
 
-    /** 单帧写出的超时预算（包②；{@code app.task.sse.write-timeout}）。 */
+    /**
+     * 单帧写出的超时预算（包②；{@code app.task.sse.write-timeout}）。
+     */
     private final SseWriteBudget writeBudget;
 
-    /** 订阅者生命周期超时（必须非 0；{@code app.task.sse.emitter-timeout}）。 */
+    /**
+     * 订阅者生命周期超时（必须非 0；{@code app.task.sse.emitter-timeout}）。
+     */
     private final long emitterTimeoutMillis;
 
-    /** 跨实例传输（多实例 job 接管批）：本机直投之外的那条路。 */
+    /**
+     * 跨实例传输（多实例 job 接管批）：本机直投之外的那条路。
+     */
     private final TaskEventBus eventBus;
 
-    /** 已完成跨实例注册的任务（首订阅加入、末订阅移除）。 */
+    /**
+     * 已完成跨实例注册的任务（首订阅加入、末订阅移除）。
+     */
     private final Set<Long> remoteSubscribed = ConcurrentHashMap.newKeySet();
 
-    /** 每个任务的订阅状态机锁（首订阅/末退订与回调并发时只做一次注册/退订）。 */
+    /**
+     * 每个任务的订阅状态机锁（首订阅/末退订与回调并发时只做一次注册/退订）。
+     */
     private final ConcurrentMap<Long, SubscriptionLock> subscriptionLocks = new ConcurrentHashMap<>();
 
-    /** 任务 → 下次允许重试跨实例订阅的时刻（可注入的纳秒时钟，生产 = {@code System.nanoTime}）。 */
+    /**
+     * 任务 → 下次允许重试跨实例订阅的时刻（可注入的纳秒时钟，生产 = {@code System.nanoTime}）。
+     */
     private final ConcurrentMap<Long, Long> remoteRetryAtNanos = new ConcurrentHashMap<>();
 
-    /** 任务 → 本轮补偿已失败次数（成功/退订/新一轮订阅即清零；有界：封顶在最大次数）。 */
+    /**
+     * 任务 → 本轮补偿已失败次数（成功/退订/新一轮订阅即清零；有界：封顶在最大次数）。
+     */
     private final ConcurrentMap<Long, Integer> remoteRetryAttempts = new ConcurrentHashMap<>();
 
-    /** 任务 → 本轮补偿的截止时刻（首次失败时设定；到点即终态）。 */
+    /**
+     * 任务 → 本轮补偿的截止时刻（首次失败时设定；到点即终态）。
+     */
     private final ConcurrentMap<Long, Long> remoteRetryDeadlineNanos = new ConcurrentHashMap<>();
 
-    /** 本轮补偿已终结的任务（用尽次数/时长；成功或退订时清除）。 */
+    /**
+     * 本轮补偿已终结的任务（用尽次数/时长；成功或退订时清除）。
+     */
     private final Set<Long> remoteRetryExhausted = ConcurrentHashMap.newKeySet();
 
-    /** 已挂起延迟重试的任务（同一任务同时只挂一个，防重复排期；末订阅/成功即撤销）。 */
+    /**
+     * 已挂起延迟重试的任务（同一任务同时只挂一个，防重复排期；末订阅/成功即撤销）。
+     */
     private final Set<Long> retryPending = ConcurrentHashMap.newKeySet();
 
-    /** 任务 → 已排期的重试句柄（末订阅时可取消，不残留任务）。 */
+    /**
+     * 任务 → 已排期的重试句柄（末订阅时可取消，不残留任务）。
+     */
     private final ConcurrentMap<Long, ScheduledFuture<?>> retryFutures = new ConcurrentHashMap<>();
 
     /**
@@ -160,14 +190,18 @@ public class TaskSseService {
      */
     private final ScheduledExecutorService retryScheduler;
 
-    /** 单测/非 Spring 装配：无跨实例传输（本机扇出照常）。 */
-    public TaskSseService(ObjectMapper objectMapper, AppProperties appProperties) {
-        this(objectMapper, appProperties, TaskEventBus.inProcess(), System::nanoTime, null);
+    /**
+     * 单测/非 Spring 装配：无跨实例传输（本机扇出照常）。
+     */
+    public TaskSseService(AppProperties appProperties) {
+        this(appProperties, TaskEventBus.inProcess(), System::nanoTime, null);
     }
 
-    /** 单测/非 Spring 装配：无延迟重试调度器（由 publish 路径兜底重试）。 */
-    public TaskSseService(ObjectMapper objectMapper, AppProperties appProperties, TaskEventBus eventBus) {
-        this(objectMapper, appProperties, eventBus, System::nanoTime, null);
+    /**
+     * 单测/非 Spring 装配：无延迟重试调度器（由 publish 路径兜底重试）。
+     */
+    public TaskSseService(AppProperties appProperties, TaskEventBus eventBus) {
+        this(appProperties, eventBus, System::nanoTime, null);
     }
 
     /**
@@ -177,20 +211,21 @@ public class TaskSseService {
      * <p>这是本类唯一的 Spring 构造器；单测/非 Spring 装配走上面几个直接构造器（可传 {@code null}）。
      */
     @Autowired
-    public TaskSseService(ObjectMapper objectMapper, AppProperties appProperties, TaskEventBus eventBus,
+    public TaskSseService(AppProperties appProperties, TaskEventBus eventBus,
                           @Qualifier("taskEventScheduler") ScheduledExecutorService retryScheduler) {
-        this(objectMapper, appProperties, eventBus, System::nanoTime, retryScheduler);
+        this(appProperties, eventBus, System::nanoTime, retryScheduler);
     }
 
-    /** 包内可见：仅供单测注入退避时钟（不新增模块、不暴露配置）。 */
-    TaskSseService(ObjectMapper objectMapper, AppProperties appProperties, TaskEventBus eventBus,
+    /**
+     * 包内可见：仅供单测注入退避时钟（不新增模块、不暴露配置）。
+     */
+    TaskSseService(AppProperties appProperties, TaskEventBus eventBus,
                    LongSupplier retryNanoClock) {
-        this(objectMapper, appProperties, eventBus, retryNanoClock, null);
+        this(appProperties, eventBus, retryNanoClock, null);
     }
 
-    TaskSseService(ObjectMapper objectMapper, AppProperties appProperties, TaskEventBus eventBus,
+    TaskSseService(AppProperties appProperties, TaskEventBus eventBus,
                    LongSupplier retryNanoClock, ScheduledExecutorService retryScheduler) {
-        this.objectMapper = objectMapper;
         this.eventBus = eventBus;
         this.retryNanoClock = retryNanoClock;
         this.retryScheduler = retryScheduler;
@@ -330,7 +365,9 @@ public class TaskSseService {
         }
     }
 
-    /** 本机直投之外的跨实例发布；订阅曾降级时按退避重试注册（Redis 恢复后自动补上）。 */
+    /**
+     * 本机直投之外的跨实例发布；订阅曾降级时按退避重试注册（Redis 恢复后自动补上）。
+     */
     private void publishCrossInstance(Long taskId, String json) {
         if (emitters.containsKey(taskId) && !this.remoteSubscribed.contains(taskId)) {
             reconcileRemoteSubscription(taskId);
@@ -381,7 +418,9 @@ public class TaskSseService {
         }
     }
 
-    /** 调用方必须持有该任务的 {@link SubscriptionLock}。 */
+    /**
+     * 调用方必须持有该任务的 {@link SubscriptionLock}。
+     */
     private void reconcileLocked(Long taskId) {
         boolean want = this.emitters.containsKey(taskId);
         boolean have = this.remoteSubscribed.contains(taskId);
@@ -445,13 +484,17 @@ public class TaskSseService {
         scheduleRemoteRetry(taskId, backoff);
     }
 
-    /** 指数退避：10s → 20s → 40s → 60s 封顶。 */
+    /**
+     * 指数退避：10s → 20s → 40s → 60s 封顶。
+     */
     private static long backoffNanos(int attempts) {
         int shift = Math.min(Math.max(attempts - 1, 0), 3);
         return Math.min(REMOTE_SUBSCRIBE_RETRY_BASE_NANOS << shift, REMOTE_SUBSCRIBE_RETRY_MAX_NANOS);
     }
 
-    /** 本轮补偿记账清零（订阅成功 / 末订阅退订 / 新一轮订阅）。 */
+    /**
+     * 本轮补偿记账清零（订阅成功 / 末订阅退订 / 新一轮订阅）。
+     */
     private void resetRemoteRetryBudget(Long taskId) {
         this.remoteRetryAttempts.remove(taskId);
         this.remoteRetryDeadlineNanos.remove(taskId);
@@ -516,7 +559,9 @@ public class TaskSseService {
         }
     }
 
-    /** 撤销待触发的重试（订阅成功 / 末订阅断开 / 本轮补偿用尽）。 */
+    /**
+     * 撤销待触发的重试（订阅成功 / 末订阅断开 / 本轮补偿用尽）。
+     */
     private void cancelRemoteRetry(Long taskId) {
         this.retryPending.remove(taskId);
         ScheduledFuture<?> future = this.retryFutures.remove(taskId);
@@ -525,7 +570,9 @@ public class TaskSseService {
         }
     }
 
-    /** 任务级订阅锁（{@code holders} = 持有/等待该锁的线程数；只在 CHM {@code compute} 内改）。 */
+    /**
+     * 任务级订阅锁（{@code holders} = 持有/等待该锁的线程数；只在 CHM {@code compute} 内改）。
+     */
     private static final class SubscriptionLock {
         private int holders;
     }

@@ -78,7 +78,7 @@ beforeEach(() => {
   confirmApi.confirmPublishByMode.mockResolvedValue(true)
 
   const workspace = useWorkspaceStore()
-  workspace.taskId = 7
+  workspace.taskId = '7'
   workspace.taskType = 'IMPORT'
   workspace.step = 'PUBLISH'
   workspace.taskStatus = null
@@ -197,7 +197,7 @@ describe('R-09 run_job PUBLISH：REPLACE 复用同一份确认', () => {
 
   it('非当前绑定任务 ⇒ 按 taskId 读取服务端模式', async () => {
     const workspace = useWorkspaceStore()
-    workspace.taskId = 8
+    workspace.taskId = '8'
     api.getTask.mockResolvedValue({ id: 7, settingsJson: '{"importMode":"REPLACE"}' })
     confirmApi.confirmPublishByMode.mockResolvedValueOnce(true)
 

@@ -76,7 +76,7 @@ class SheetSampleTraceTest {
 
 	private final ConfirmGate gate = mock(ConfirmGate.class);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
@@ -108,7 +108,7 @@ class SheetSampleTraceTest {
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
 		this.store = new InMemoryRunStore();
-		RunRegistry registry = TestRunRegistryFactory.create(this.store, new ObjectMapper(), null);
+		RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 		this.audit = new SheetAudit(new SheetSwitches(this.properties), this.store);
 		this.manager = new SpToolCallingManager(this.store, registry, this.gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of(), null, null, null,

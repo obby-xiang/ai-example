@@ -52,7 +52,7 @@ class SseChatEmitterDeliveryInvariantTest {
 
 	private static final String RUN_ID = "run-delivery-invariant";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -122,8 +122,8 @@ class SseChatEmitterDeliveryInvariantTest {
 	@Test
 	void competingWritersDeliverOnlyArchivedSeqsInIncreasingOrder() throws Exception {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore driverFrames = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
-		RedisFrameStore confirmFrames = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore driverFrames = new RedisFrameStore(redis.redis, this.properties, 6000);
+		RedisFrameStore confirmFrames = new RedisFrameStore(redis.redis, this.properties, 6000);
 		SseChatEmitter driver = emitter(driverFrames, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 		SseChatEmitter confirm = emitter(confirmFrames, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 		FrameWire driverWire = FrameWire.attachTo(driver);
@@ -195,7 +195,7 @@ class SseChatEmitterDeliveryInvariantTest {
 	void reattachDeltaReturnsTheArchivedFramesAboveLastSeqEvenWithSkippedSeqs() throws Exception {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.seedLeaseLessSnapshot(RUN_ID);
-		RedisFrameStore frames = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 6000);
 		appendAt(frames, 1L, "第一帧");
 		appendAt(frames, 2L, "第二帧");
 		appendAt(frames, 5L, "跳号后的第五帧");
@@ -226,7 +226,7 @@ class SseChatEmitterDeliveryInvariantTest {
 	void replayBeforeTheSurvivingWindowReportsTheExplicitTruncationFlag() throws Exception {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.seedLeaseLessSnapshot(RUN_ID);
-		RedisFrameStore frames = new RedisFrameStore(redis.redis, MAPPER, this.properties, 4);
+		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 4);
 		for (int i = 1; i <= 8; i++) {
 			appendAt(frames, i, "第" + i + "帧");
 		}
@@ -264,8 +264,8 @@ class SseChatEmitterDeliveryInvariantTest {
 	@Test
 	void aHigherSeqIsNeverDeliveredBeforeAnArchivedLowerSeq() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore framesA = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
-		RedisFrameStore framesB = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore framesA = new RedisFrameStore(redis.redis, this.properties, 6000);
+		RedisFrameStore framesB = new RedisFrameStore(redis.redis, this.properties, 6000);
 		SseChatEmitter instanceA = emitter(framesA, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 		SseChatEmitter instanceB = emitter(framesB, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 		FrameWire wireB = FrameWire.attachTo(instanceB);
@@ -330,7 +330,7 @@ class SseChatEmitterDeliveryInvariantTest {
 	@Test
 	void aFailedAtomicAppendIsCountedOncePerFrameAndWarnedOncePerRun(CapturedOutput output) {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore frames = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 6000);
 		redis.failXadd = true;
 		long before = RedisDegradation.count(RedisDegradation.A7_FRAME_APPEND);
 
@@ -374,13 +374,13 @@ class SseChatEmitterDeliveryInvariantTest {
 	@Test
 	void catchUpUsesTheLiveCapacityGateAndEvictsInsteadOfFloodingTheQueue() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore framesA = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
-		RedisFrameStore framesB = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		RedisFrameStore framesA = new RedisFrameStore(redis.redis, this.properties, 6000);
+		RedisFrameStore framesB = new RedisFrameStore(redis.redis, this.properties, 6000);
 		SseChatEmitter instanceA = emitter(framesA, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 		int queueCapacity = 2;
 		// 投递执行器<b>只排队不执行</b>：让"队列里已有实时帧"成为确定状态（否则同步写出会立刻排空）。
 		List<Runnable> deferred = new CopyOnWriteArrayList<>();
-		SseChatEmitter instanceB = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), framesB, MAPPER,
+		SseChatEmitter instanceB = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), framesB,
 				deferred::add, queueCapacity, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				SseWriteBudget.direct(), null, null, null);
 		FrameWire wireB = FrameWire.attachTo(instanceB);
@@ -425,7 +425,7 @@ class SseChatEmitterDeliveryInvariantTest {
 		this.identity.close();
 		SseChatEmitter out;
 		try {
-			out = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), frames, MAPPER, Runnable::run,
+			out = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), frames, Runnable::run,
 					AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		}
@@ -536,7 +536,7 @@ class SseChatEmitterDeliveryInvariantTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private SseChatEmitter emitter(FrameStore frames, FrameWakeBus bus, int maxFrameBytes) {
-		return new SseChatEmitter(RUN_ID, new InMemoryRunStore(), frames, MAPPER, Runnable::run,
+		return new SseChatEmitter(RUN_ID, new InMemoryRunStore(), frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, maxFrameBytes, SseWriteBudget.direct(), bus, null,
 				null);
 	}

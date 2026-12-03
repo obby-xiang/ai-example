@@ -65,7 +65,7 @@ class SpToolCallingManagerBatchStopTest {
 
     private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
-    private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+    private final MessageJsonCodec codec = new MessageJsonCodec();
 
     private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 

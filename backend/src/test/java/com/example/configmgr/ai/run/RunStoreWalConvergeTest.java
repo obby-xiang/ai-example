@@ -40,17 +40,17 @@ class RunStoreWalConvergeTest {
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final LeaseService lease = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-a");
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties, this.lease);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.lease);
 
 	/** 无租约设施的 store（E3 分支：plain SET）。 */
-	private final RunStore plain = new RunStore(this.fake.redis, this.mapper, this.properties, null);
+	private final RunStore plain = new RunStore(this.fake.redis, this.properties, null);
 
 	private ListAppender<ILoggingEvent> appender;
 

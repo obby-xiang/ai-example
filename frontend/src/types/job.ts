@@ -21,8 +21,8 @@ export type JobItemStatus = string
  * 作业行 jobs 承载**行级** processed/total（字段名 progress/total），两者不混用。
  */
 export interface JobItem {
-  id?: number
-  jobId: number
+  id?: number | string
+  jobId: number | string
   defCode: string
   status: JobItemStatus
   processed: number
@@ -31,8 +31,8 @@ export interface JobItem {
 
 /** 作业本体：progress/total 为**行级**口径。 */
 export interface Job {
-  id?: number
-  taskId: number
+  id?: number | string
+  taskId: number | string
   jobType: JobType
   status: JobStatus
   /** 已处理行数（行级） */
@@ -54,8 +54,8 @@ export type Severity = 'ERROR' | 'WARNING' | 'INFO'
 
 /** 校验问题（预检查/导入/发布逐行问题）。 */
 export interface ValidationIssue {
-  id?: number
-  jobId: number
+  id?: number | string
+  jobId: number | string
   defCode: string
   rowKey?: string | null
   fieldCode?: string | null
@@ -66,7 +66,7 @@ export interface ValidationIssue {
 
 /** 取消作业的响应（DELETE /api/jobs/{jobId} 的 data）。 */
 export interface JobCancelResult {
-  jobId: number
+  jobId: number | string
   cancelKey: string
   redisWritten: boolean
   wokeInProcess: boolean

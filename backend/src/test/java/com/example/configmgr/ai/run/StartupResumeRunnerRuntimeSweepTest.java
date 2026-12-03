@@ -121,7 +121,7 @@ class StartupResumeRunnerRuntimeSweepTest {
 		}
 	};
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 

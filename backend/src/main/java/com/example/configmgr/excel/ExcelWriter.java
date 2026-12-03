@@ -28,7 +28,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ExcelWriter {
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
     /**
      * Write a list of data rows to an Excel file at storagePath.

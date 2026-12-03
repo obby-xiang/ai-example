@@ -329,7 +329,7 @@ class AiControllerChatGateTest {
 				providerOf((com.example.configmgr.ai.run.ResumeService) null),
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
 				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
-				this.runRegistry, mock(CancellationRegistry.class), redisAvailability, executor, new ObjectMapper(),
+				this.runRegistry, mock(CancellationRegistry.class), redisAvailability, executor,
 				props, mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 	}
 

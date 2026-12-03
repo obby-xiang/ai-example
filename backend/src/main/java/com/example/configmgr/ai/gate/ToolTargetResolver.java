@@ -3,6 +3,7 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
@@ -63,7 +64,7 @@ public class ToolTargetResolver {
 		return Map.copyOf(map);
 	}
 
-	private static final ObjectMapper JSON = new ObjectMapper();
+	private static final ObjectMapper JSON = AppJson.MAPPER;
 
 	private final TaskRepository taskRepository;
 

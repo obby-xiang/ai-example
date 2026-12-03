@@ -38,13 +38,13 @@ class RedisTaskEventBusTest {
 
     private static final long TASK_ID = 9L;
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
     @Test
     void publishUsesPerTaskChannelAndCarriesOrigin() throws Exception {
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "redis");
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "redis");
         String frame = "{\"type\":\"JOB_PROGRESS\",\"data\":{\"processed\":1}}";
 
         assertThat(bus.publish(TASK_ID, frame)).isTrue();
@@ -60,7 +60,7 @@ class RedisTaskEventBusTest {
 
     @Test
     void publishFailureIsExplicitlyDegraded() {
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "redis");
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "redis");
         doThrow(new IllegalStateException("Redis down"))
                 .when(this.redis).convertAndSend(anyString(), anyString());
 
@@ -72,7 +72,7 @@ class RedisTaskEventBusTest {
     @Test
     void subscribeWithoutConnectionFactoryReturnsFalseAndIsCounted() {
         when(this.redis.getConnectionFactory()).thenReturn((RedisConnectionFactory) null);
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "redis");
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "redis");
 
         assertThat(bus.subscribe(TASK_ID, frame -> { })).isFalse();
         assertThat(bus.subscribedTasks()).isZero();
@@ -81,7 +81,7 @@ class RedisTaskEventBusTest {
 
     @Test
     void receivedFrameFromAnotherInstanceIsDeliveredToLocalSubscriber() throws Exception {
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "memory");
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "memory");
         List<String> received = new CopyOnWriteArrayList<>();
         assertThat(bus.subscribe(TASK_ID, received::add)).isTrue();
 
@@ -93,7 +93,7 @@ class RedisTaskEventBusTest {
 
     @Test
     void ownEchoIsIgnoredAndMalformedPayloadDoesNotBreakSubscription() throws Exception {
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "memory");
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "memory");
         AtomicInteger deliveries = new AtomicInteger();
         bus.subscribe(TASK_ID, frame -> deliveries.incrementAndGet());
 
@@ -108,7 +108,7 @@ class RedisTaskEventBusTest {
 
     @Test
     void throwingSubscriberDoesNotKillTheListener() throws Exception {
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "memory");
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "memory");
         bus.subscribe(TASK_ID, frame -> {
             throw new IllegalStateException("browser gone");
         });
@@ -120,7 +120,7 @@ class RedisTaskEventBusTest {
 
     @Test
     void unsubscribeStopsDelivery() throws Exception {
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "memory");
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "memory");
         List<String> received = new CopyOnWriteArrayList<>();
         bus.subscribe(TASK_ID, received::add);
         bus.unsubscribe(TASK_ID);
@@ -133,7 +133,7 @@ class RedisTaskEventBusTest {
 
     @Test
     void memoryModeDoesNotTouchRedis() {
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "memory");
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "memory");
 
         assertThat(bus.subscribe(TASK_ID, frame -> { })).isTrue();
         assertThat(bus.publish(TASK_ID, "{}")).as("单实例降级：本机已直投，不发 Redis").isTrue();
@@ -146,7 +146,7 @@ class RedisTaskEventBusTest {
     @Test
     void knownDownSkipsPublishWithoutAnyRedisCommand() {
         RedisAvailability availability = knownDown();
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "redis", availability);
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "redis", availability);
 
         assertThat(bus.publish(TASK_ID, "{}")).isFalse();
         assertThat(bus.publish(TASK_ID, "{}")).isFalse();
@@ -160,7 +160,7 @@ class RedisTaskEventBusTest {
     @Test
     void knownDownDoesNotStartSubscriptionContainer() {
         RedisAvailability availability = knownDown();
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "redis", availability);
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "redis", availability);
 
         assertThat(bus.subscribe(TASK_ID, frame -> { })).isFalse();
 
@@ -173,7 +173,7 @@ class RedisTaskEventBusTest {
     void recoveredRedisPublishesNormallyAgain() {
         RedisAvailability availability = mock(RedisAvailability.class);
         when(availability.isKnownUnavailable()).thenReturn(false);
-        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "redis", availability);
+        RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "redis", availability);
 
         assertThat(bus.publish(TASK_ID, "{}")).isTrue();
 
@@ -190,7 +190,7 @@ class RedisTaskEventBusTest {
         logger.addAppender(appender);
         try {
             RedisAvailability availability = knownDown();
-            RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, MAPPER, "redis", availability);
+            RedisTaskEventBus bus = new RedisTaskEventBus(this.redis, "redis", availability);
             logger.setLevel(Level.DEBUG);
             assertThat(bus.publish(TASK_ID, "{}")).isFalse();
             assertThat(appender.list).hasSize(1).allMatch(event -> event.getLevel() == Level.DEBUG);

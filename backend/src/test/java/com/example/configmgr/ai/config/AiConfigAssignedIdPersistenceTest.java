@@ -45,7 +45,7 @@ class AiConfigAssignedIdPersistenceTest {
     @Autowired
     private StringRedisTemplate redis;
 
-    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     @AfterEach
     void deleteCounterKeys() {

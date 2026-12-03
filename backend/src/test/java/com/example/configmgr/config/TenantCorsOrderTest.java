@@ -26,13 +26,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TenantCorsOrderTest {
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	@Test
 	void corsFilterRunsBeforeIdentityFilterAndRejectionsCarryCorsHeaders() throws Exception {
 		WebConfig web = new WebConfig();
 		FilterRegistrationBean<CorsFilter> cors = web.corsFilter();
-		FilterRegistrationBean<TenantIdentityFilter> identity = web.tenantIdentityFilter(this.mapper);
+		FilterRegistrationBean<TenantIdentityFilter> identity = web.tenantIdentityFilter();
 
 		assertThat(cors.getOrder()).as("CORS 必须早于身份过滤器").isLessThan(identity.getOrder());
 

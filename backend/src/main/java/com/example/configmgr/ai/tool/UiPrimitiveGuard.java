@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
@@ -42,27 +43,39 @@ import java.util.regex.Pattern;
 @Component
 public class UiPrimitiveGuard implements FrontendToolGuard {
 
-    /** 本复核器认领的前缀（7 个原语全部以 ui_ 开头）。 */
+    /**
+     * 本复核器认领的前缀（7 个原语全部以 ui_ 开头）。
+     */
     public static final String PREFIX = "ui_";
 
-    /** 入参里**永不接受**的键（出现即整条拒绝）。 */
+    /**
+     * 入参里**永不接受**的键（出现即整条拒绝）。
+     */
     static final Set<String> FORBIDDEN_KEYS = Set.of(
             "selector", "xpath", "html", "css", "path", "filePath", "filename", "file", "dir", "directory");
 
-    /** 工具名 → 必填键（缺一即拒绝，不静默补默认）。 */
+    /**
+     * 工具名 → 必填键（缺一即拒绝，不静默补默认）。
+     */
     private static final Set<String> KINDS = Set.of("button", "input", "select", "toggle", "tab", "link", "all");
 
     private static final Set<String> BLOCKS = Set.of("start", "center", "end", "nearest");
 
     private static final Set<String> ACCEPT_EXTENSIONS = Set.of("xlsx", "zip");
 
-    /** ref：段字符集 `[A-Za-z0-9_-]+`，至少三段（`page.region.name`）。 */
+    /**
+     * ref：段字符集 `[A-Za-z0-9_-]+`，至少三段（`page.region.name`）。
+     */
     static final Pattern REF_PATTERN = Pattern.compile("^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+){2,}$");
 
-    /** epoch：`<6 位 base36 nonce>-<计数器>`（与前端 `currentAiEpoch()` 同款）。 */
+    /**
+     * epoch：`<6 位 base36 nonce>-<计数器>`（与前端 `currentAiEpoch()` 同款）。
+     */
     static final Pattern EPOCH_PATTERN = Pattern.compile("^[a-z0-9]{6}-\\d+$");
 
-    /** 盘符路径 / file 协议 / 脚本片段（回灌文本的禁用形态）。 */
+    /**
+     * 盘符路径 / file 协议 / 脚本片段（回灌文本的禁用形态）。
+     */
     private static final Pattern RESULT_FORBIDDEN = Pattern.compile(
             "([A-Za-z]:[\\\\/])|(file://)|(<script)|(<iframe)|(javascript:)", Pattern.CASE_INSENSITIVE);
 
@@ -74,7 +87,7 @@ public class UiPrimitiveGuard implements FrontendToolGuard {
 
     private static final int DELTA_MAX = 2000;
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = AppJson.MAPPER;
 
     @Override
     public boolean supports(String toolName) {
@@ -155,8 +168,7 @@ public class UiPrimitiveGuard implements FrontendToolGuard {
         if (kinds != null && !kinds.isNull()) {
             if (!kinds.isArray()) {
                 reasons.add("`kinds` 必须是字符串数组（button/input/select/toggle/tab/link/all）");
-            }
-            else {
+            } else {
                 for (JsonNode item : kinds) {
                     if (!item.isTextual() || !KINDS.contains(item.asText())) {
                         reasons.add("`kinds` 里的角色不合法：" + item);
@@ -172,8 +184,7 @@ public class UiPrimitiveGuard implements FrontendToolGuard {
         if (accept != null && !accept.isNull()) {
             if (!accept.isArray()) {
                 reasons.add("`accept` 必须是扩展名数组（只能收窄到 xlsx / zip）");
-            }
-            else {
+            } else {
                 for (JsonNode item : accept) {
                     String ext = item.isTextual() ? StringUtils.lowerCase(StringUtils.removeStart(item.asText(), ".")) : "";
                     if (!ACCEPT_EXTENSIONS.contains(ext)) {

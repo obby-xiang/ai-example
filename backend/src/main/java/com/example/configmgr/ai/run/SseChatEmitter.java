@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.history.TranscriptEntries;
@@ -17,12 +18,10 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.sse.SseWriteBudget;
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -800,7 +799,7 @@ public class SseChatEmitter {
      * "没给你全部"信号。只报帧侧预算时，模型侧裁到 20000 而帧侧 {@code truncated=false}，
      * 人机会各信一半。传 null 表示"本写出器不标注模型侧视图"（帧序/非 Spring 测试路径）。
      */
-    public SseChatEmitter(String runId, RunStore store, FrameStore frames, ObjectMapper objectMapper,
+    public SseChatEmitter(String runId, RunStore store, FrameStore frames,
                           Executor deliveryExecutor, int queueCapacity, int maxFrameBytes, SseWriteBudget writeBudget,
                           FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter) {
         this.runId = runId;
@@ -809,13 +808,8 @@ public class SseChatEmitter {
         this.wakeBus = wakeBus;
         this.wakeListener = wakeListener;
         this.resultLimiter = resultLimiter;
-        // 帧面契约要求"字段存在、可为 null"（如 tool_result 的 code/target）：此处用一份
-        // "显式写 null"的副本，**防御未来把 primary ObjectMapper 改成 NON_NULL** —— 那会让 null
-        // 整键消失，前端无法区分"字段缺失"与"null"；更糟的是同一帧的实时写出与归档回放会按
-        // 不同 inclusion 重新序列化，字段面分叉。
-        // 现状（P0-1）：JacksonConfig 的自定义 primary mapper 保持 Jackson 默认 ALWAYS，故本行
-        // 当前是 no-op；保留它是把这条契约钉在写出器自己身上，而不是依赖全局配置不变。
-        this.objectMapper = objectMapper.copy().setSerializationInclusion(JsonInclude.Include.ALWAYS);
+        // 全项目唯一实例：SSE 写出固定走 AppJson.MAPPER，不接收也不保存外部 mapper。
+        this.objectMapper = AppJson.MAPPER;
         this.deliveryExecutor = deliveryExecutor;
         this.queueCapacity = queueCapacity;
         // 复审 I2：运行期 fail-fast 必须<b>独立于 AiProperties 的启动校验</b>成立 ——
@@ -1824,8 +1818,8 @@ public class SseChatEmitter {
             return null;
         }
         ArchiveScan scan = scanArchive(terminalScanStart(floor), ARCHIVE_SCAN_BUDGET, frame -> {
-            Object seq = frame.get("seq");
-            if (!(seq instanceof Number number) || number.longValue() <= floor) {
+            Long parsedSeq = AppJson.longValue(frame.get("seq"));
+            if (parsedSeq == null || parsedSeq <= floor) {
                 return false;
             }
             String type = String.valueOf(frame.get("type"));
@@ -2169,9 +2163,9 @@ public class SseChatEmitter {
                 // F1：归档里已有终帧 ⇒ 本轮不会再有心跳（本地保活据此停机；调用方持 emitLock）。
                 this.terminalFrameSeen.set(true);
             }
-            Object seqValue = frame.get("seq");
-            if (seqValue instanceof Number number && number.longValue() > maxReadSeq) {
-                maxReadSeq = number.longValue();
+            Long seqValue = AppJson.longValue(frame.get("seq"));
+            if (seqValue != null && seqValue > maxReadSeq) {
+                maxReadSeq = seqValue;
             }
             if (RunStore.HEARTBEAT_TYPE.equals(type)) {
                 // 心跳从不入档（T7），这里只是对"绕过发射器直塞的心跳帧"的防御性跳过。
@@ -2214,9 +2208,9 @@ public class SseChatEmitter {
             }
             sub.replayPending.removeFirst();
             sub.queue.add(new QueuedFrame(payload, false));
-            Object seqValue = next.frame().get("seq");
-            if (seqValue instanceof Number number) {
-                sub.wakeFloor = Math.max(sub.wakeFloor, number.longValue());
+            Long seqValue = AppJson.longValue(next.frame().get("seq"));
+            if (seqValue != null) {
+                sub.wakeFloor = Math.max(sub.wakeFloor, seqValue);
             }
             bytes += payloadBytes;
             staged++;
@@ -2233,9 +2227,9 @@ public class SseChatEmitter {
             ReplayFrame next = sub.replayPending.removeFirst();
             try {
                 sub.queue.add(new QueuedFrame(replayPayload(next), false));
-                Object seqValue = next.frame().get("seq");
-                if (seqValue instanceof Number number) {
-                    sub.wakeFloor = Math.max(sub.wakeFloor, number.longValue());
+                Long seqValue = AppJson.longValue(next.frame().get("seq"));
+                if (seqValue != null) {
+                    sub.wakeFloor = Math.max(sub.wakeFloor, seqValue);
                 }
             } catch (Exception ex) {
                 logReplayFrameDropped("serialization", next.frame().get("type"), next.frame().get("seq"), ex);
@@ -2549,9 +2543,9 @@ public class SseChatEmitter {
         }
         long next = cursor;
         for (Map<String, Object> frame : page) {
-            Object seq = frame.get("seq");
-            if (seq instanceof Number number && number.longValue() > next) {
-                next = number.longValue();
+            Long seq = AppJson.longValue(frame.get("seq"));
+            if (seq != null && seq > next) {
+                next = seq;
             }
             if (match.test(frame)) {
                 return new ArchivePage(ArchiveScan.FOUND, next, page.size());
@@ -2707,7 +2701,7 @@ public class SseChatEmitter {
             if (sub.replayOrphanFloor != null && seq <= sub.replayOrphanFloor) {
                 continue;
             }
-            boolean hadSeq = frame.get("seq") instanceof Number;
+            boolean hadSeq = AppJson.longValue(frame.get("seq")) != null;
             frame.putIfAbsent("seq", seq);
             // 归档帧自带 seq ⇒ 直接交付归档原文（逐字节一致）；缺号的老帧补号后只能重序列化。
             sub.replayPending.addLast(new ReplayFrame(frame, hadSeq ? raw.json() : null));
@@ -2725,11 +2719,8 @@ public class SseChatEmitter {
         if (lastSeq == null) {
             return false;
         }
-        Object seqValue = frame.get("seq");
-        if (seqValue instanceof Number number) {
-            return number.longValue() <= lastSeq;
-        }
-        return false;
+        Long seqValue = AppJson.longValue(frame.get("seq"));
+        return seqValue != null && seqValue <= lastSeq;
     }
 
     public int subscriberCount() {
@@ -2872,7 +2863,7 @@ public class SseChatEmitter {
                 skeleton.put("text", text);   // 拆分器内部会用空值重算骨架开销
                 skeleton.put("runId", this.runId);
                 skeleton.put("seq", Long.MAX_VALUE);
-                for (String chunk : FrameSizeLimiter.splitStringValue(skeleton, "text", this.objectMapper,
+                for (String chunk : FrameSizeLimiter.splitStringValue(skeleton, "text",
                         this.maxFrameBytes)) {
                     emitDeltaFrame(kind, chunk);
                 }
@@ -3886,10 +3877,11 @@ public class SseChatEmitter {
             }
             List<TranscriptSegment> timeline = new ArrayList<>();
             for (Map<String, Object> frame : archived.frames()) {
-                if (frame == null || !(frame.get("seq") instanceof Number number) || number.longValue() <= 0L) {
+                Long seq = frame == null ? null : AppJson.longValue(frame.get("seq"));
+                if (seq == null || seq <= 0L) {
                     return null;
                 }
-                recordTranscriptFrame(timeline, frame, number.longValue());
+                recordTranscriptFrame(timeline, frame, seq);
             }
             synchronized (this.emitLock) {
                 if (generation == this.transcriptFrameGeneration) {
@@ -4186,7 +4178,7 @@ public class SseChatEmitter {
 
     private static void recordTranscriptFrame(List<TranscriptSegment> timeline, Map<String, Object> frame, long seq) {
         String type = String.valueOf(frame.get("type"));
-        Long atMs = frame.get("atMs") instanceof Number number ? number.longValue() : null;
+        Long atMs = AppJson.longValue(frame.get("atMs"));
         String kind = frame.get("kind") instanceof String value ? value : null;
         if (("message_start".equals(type) || "message_end".equals(type))
                 && ("text".equals(kind) || "reasoning".equals(kind))) {
@@ -4535,7 +4527,7 @@ public class SseChatEmitter {
 
     private ArchiveOutcome archiveBusinessFrame(Map<String, Object> frame, String frameType) {
         FrameStore.PayloadFactory payloadFactory = f ->
-                FrameSizeLimiter.apply(f, this.objectMapper, this.maxFrameBytes);
+                FrameSizeLimiter.apply(f, this.maxFrameBytes);
         FrameStore.AppendResult archived = this.frames.appendAndAllocateSeq(this.runId, frame,
                 payloadFactory, this.store.heldRunEpoch(this.runId));
         if (archived.outcome() == FrameStore.AppendOutcome.TERMINAL_CONFLICT
@@ -4976,14 +4968,14 @@ public class SseChatEmitter {
         }
         List<FrameStore.RawFrame> converted = new ArrayList<>(fallback.size());
         for (Map<String, Object> frame : fallback) {
-            Object seqValue = frame.get("seq");
-            if (!(seqValue instanceof Number number)) {
+            Long seqValue = AppJson.longValue(frame.get("seq"));
+            if (seqValue == null) {
                 continue;
             }
             try {
-                converted.add(new FrameStore.RawFrame(number.longValue(), this.objectMapper.writeValueAsString(frame)));
+                converted.add(new FrameStore.RawFrame(seqValue, this.objectMapper.writeValueAsString(frame)));
             } catch (Exception ex) {
-                log.error("padding frame serialization failed runId={} seq={}", this.runId, number.longValue(), ex);
+                log.error("padding frame serialization failed runId={} seq={}", this.runId, seqValue, ex);
             }
         }
         return converted;
@@ -5278,8 +5270,8 @@ public class SseChatEmitter {
         }
         List<WakeFrame> out = new ArrayList<>(typed.size());
         for (Map<String, Object> frame : typed) {
-            Object seqValue = frame.get("seq");
-            if (!(seqValue instanceof Number number)) {
+            Long seqValue = AppJson.longValue(frame.get("seq"));
+            if (seqValue == null) {
                 continue;
             }
             String type = String.valueOf(frame.get("type"));
@@ -5287,9 +5279,9 @@ public class SseChatEmitter {
                 continue;
             }
             try {
-                out.add(new WakeFrame(number.longValue(), type, this.objectMapper.writeValueAsString(frame)));
+                out.add(new WakeFrame(seqValue, type, this.objectMapper.writeValueAsString(frame)));
             } catch (Exception ex) {
-                log.error("wake padding serialization failed runId={} seq={}", this.runId, number.longValue(), ex);
+                log.error("wake padding serialization failed runId={} seq={}", this.runId, seqValue, ex);
             }
         }
         return new WakePage(out, typed.size());
@@ -5981,8 +5973,8 @@ public class SseChatEmitter {
     }
 
     private static long epochMs(Object atMs) {
-        return atMs instanceof Number number ? number.longValue()
-                : NumberUtils.toLong(String.valueOf(atMs), System.currentTimeMillis());
+        Long value = AppJson.longValue(atMs);
+        return value != null ? value : System.currentTimeMillis();
     }
 
     /**

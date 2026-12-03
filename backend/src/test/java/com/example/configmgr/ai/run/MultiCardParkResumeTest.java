@@ -55,21 +55,21 @@ class MultiCardParkResumeTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity =
 			com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 
-	private final SseChatEmitter emitter = TestRunRegistryFactory.create(this.store, this.mapper, this.properties)
+	private final SseChatEmitter emitter = TestRunRegistryFactory.create(this.store, this.properties)
 		.of(RUN_ID);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, this.properties,
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.properties,
 			this.emitter);
 
 	private final ResilientChatService chatService = spy(new ResilientChatService(mock(AiProviderRegistry.class),

@@ -15,10 +15,10 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 @Configuration
 public class ConversationTranscriptConfig {
 
-	@Bean
-	public ConversationTranscriptStore conversationTranscriptStore(StringRedisTemplate redisTemplate,
-			ObjectMapper objectMapper, AiProperties properties) {
-		return new ConversationTranscriptStore(redisTemplate, objectMapper, properties.getSessionTtl());
-	}
+    @Bean
+    public ConversationTranscriptStore conversationTranscriptStore(StringRedisTemplate redisTemplate,
+                                                                   AiProperties properties) {
+        return new ConversationTranscriptStore(redisTemplate, properties.getSessionTtl());
+    }
 
 }

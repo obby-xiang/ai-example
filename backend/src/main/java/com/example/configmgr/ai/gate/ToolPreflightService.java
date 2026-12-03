@@ -31,11 +31,12 @@ import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportFilterOptionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -230,10 +231,9 @@ public class ToolPreflightService {
 
     private static final String EXPORT_FILE_TYPE = "EXPORT";
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = AppJson.MAPPER;
 
-    private static final ObjectMapper CANONICAL_JSON = JSON.copy()
-            .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+    private static final ObjectWriter CANONICAL_JSON = AppJson.legacyCanonicalWriter();
 
     private final JobService jobService;
 

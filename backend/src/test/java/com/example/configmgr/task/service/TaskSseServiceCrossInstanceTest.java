@@ -40,14 +40,14 @@ class TaskSseServiceCrossInstanceTest {
 
     private static final long TASK_ID = 31L;
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
     // ── 1) 本机没有 emitter 也必须发到总线（作业在 A、连接在 B 是常态）──────────
 
     @Test
     void publishWithoutLocalEmitterStillPublishesToBus() {
         RecordingTaskEventBus bus = new RecordingTaskEventBus();
-        TaskSseService service = new TaskSseService(MAPPER, new AppProperties(), bus);
+        TaskSseService service = new TaskSseService(new AppProperties(), bus);
 
         service.publish(TASK_ID, "JOB_PROGRESS", Map.of("processed", 3, "total", 10));
 
@@ -60,7 +60,7 @@ class TaskSseServiceCrossInstanceTest {
     @Test
     void firstSubscribeRegistersLastUnsubscribeReleasesAndDuplicateSubscribeIsIdempotent() throws Exception {
         RecordingTaskEventBus bus = new RecordingTaskEventBus();
-        TaskSseService service = new TaskSseService(MAPPER, new AppProperties(), bus);
+        TaskSseService service = new TaskSseService(new AppProperties(), bus);
 
         SseEmitter first = service.subscribe(TASK_ID);
         assertThat(bus.subscribeCalls.get()).as("首订阅注册一次").isEqualTo(1);
@@ -89,7 +89,7 @@ class TaskSseServiceCrossInstanceTest {
         bus.subscribeResult = false;
         AtomicLong nanos = new AtomicLong();
         LongSupplier retryClock = nanos::get;
-        TaskSseService service = new TaskSseService(MAPPER, new AppProperties(), bus, retryClock);
+        TaskSseService service = new TaskSseService(new AppProperties(), bus, retryClock);
 
         service.subscribe(TASK_ID);
         assertThat(bus.subscribeCalls.get()).as("首订阅尝试一次（失败）").isEqualTo(1);
@@ -113,7 +113,7 @@ class TaskSseServiceCrossInstanceTest {
     @Test
     void remoteFrameFromAnotherInstanceIsDeliveredToLocalEmitters() throws Exception {
         RecordingTaskEventBus bus = new RecordingTaskEventBus();
-        TaskSseService service = new TaskSseService(MAPPER, new AppProperties(), bus);
+        TaskSseService service = new TaskSseService(new AppProperties(), bus);
         service.subscribe(TASK_ID); // 注册跨实例订阅
         RecordingEmitter browser = new RecordingEmitter();
         emittersOf(service).get(TASK_ID).add(browser);
@@ -131,7 +131,7 @@ class TaskSseServiceCrossInstanceTest {
         RecordingTaskEventBus bus = new RecordingTaskEventBus();
         bus.blockUnsubscribe = new CountDownLatch(1);
         bus.unsubscribeGate = new CountDownLatch(1);
-        TaskSseService service = new TaskSseService(MAPPER, new AppProperties(), bus);
+        TaskSseService service = new TaskSseService(new AppProperties(), bus);
 
         SseEmitter first = service.subscribe(TASK_ID);
         assertThat(bus.subscribeCalls.get()).isEqualTo(1);
@@ -167,7 +167,7 @@ class TaskSseServiceCrossInstanceTest {
         AtomicLong nanos = new AtomicLong();
         List<Runnable> ticks = new CopyOnWriteArrayList<>();
         ScheduledExecutorService scheduler = tickScheduler(ticks);
-        TaskSseService service = new TaskSseService(MAPPER, new AppProperties(), bus, nanos::get, scheduler);
+        TaskSseService service = new TaskSseService(new AppProperties(), bus, nanos::get, scheduler);
 
         service.subscribe(TASK_ID);
         assertThat(bus.subscribeCalls.get()).isEqualTo(1);
@@ -193,7 +193,7 @@ class TaskSseServiceCrossInstanceTest {
         AtomicLong nanos = new AtomicLong();
         List<Runnable> ticks = new CopyOnWriteArrayList<>();
         ScheduledExecutorService scheduler = tickScheduler(ticks);
-        TaskSseService service = new TaskSseService(MAPPER, new AppProperties(), bus, nanos::get, scheduler);
+        TaskSseService service = new TaskSseService(new AppProperties(), bus, nanos::get, scheduler);
 
         SseEmitter emitter = service.subscribe(TASK_ID);
         assertThat(ticks).hasSize(1);

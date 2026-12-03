@@ -66,13 +66,13 @@ class TranscriptEntriesTest {
 		assertThat(entries.get(0).kind()).isEqualTo("assistant");
 		assertThat(entries.get(0).text()).isEqualTo(summary.getText());
 		assertThat(entries.get(0).reasoning()).isNull();
-		assertThat(new ObjectMapper().writeValueAsString(entries.get(0)))
+		assertThat(com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(entries.get(0)))
 			.contains("\"origin\":\"COMPACTION_SUMMARY\"");
 	}
 
 	@Test
 	void terminalHostEntryHidesInheritedReasoningWithoutChangingProtocolMetadata() throws Exception {
-		ObjectMapper mapper = new ObjectMapper()
+		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER
 			.disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 		PendingToolCall host = mapper.readValue("{\"toolCallId\":\"host-nav\",\"name\":\"navigate_to\","
 				+ "\"transcriptReasoningVisible\":false}", PendingToolCall.class);
@@ -161,7 +161,7 @@ class TranscriptEntriesTest {
 				null, "model text", true, TruncationContract.STRATEGY_HEAD, 900, 100, "notice");
 		List<Message> history = List.of(ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks",
-					new ObjectMapper().writeValueAsString(envelope))))
+					com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(envelope))))
 			.build());
 
 		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(history, Map.of("c-1", pending), "run-a",
@@ -271,7 +271,7 @@ class TranscriptEntriesTest {
 
 	@Test
 	void transcriptSegmentRequiredRoundTripsAndDefaultsToTrue() throws Exception {
-		ObjectMapper mapper = new ObjectMapper();
+		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 		PendingToolCall pending = new PendingToolCall() {
 			public boolean isTranscriptSegmentRequired() {
 				return false;

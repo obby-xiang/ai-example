@@ -43,7 +43,7 @@ class DeltaFrameSplitLimitGuardTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	// ── ① 小上限矩阵：必须抛错，不回落字段截断/空串 ──
 
@@ -55,7 +55,7 @@ class DeltaFrameSplitLimitGuardTest {
 				.isGreaterThan(130);
 
 		for (int limit : new int[] { 60, 100, 110, 128, 130 }) {
-			assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", this.mapper, limit))
+			assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", limit))
 					.as("limit=%s 必须失败而不是截断", limit)
 					.isInstanceOf(IllegalStateException.class)
 					.hasMessageContaining("type=delta")
@@ -65,7 +65,7 @@ class DeltaFrameSplitLimitGuardTest {
 					.hasMessageContaining("max-frame-bytes");
 		}
 		// 空正文也不能借"它本来就是空的"绕过上限校验：骨架放不下就是配置错误。
-		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(skeletonWithText(""), "text", this.mapper, 60))
+		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(skeletonWithText(""), "text", 60))
 				.isInstanceOf(IllegalStateException.class)
 				.hasMessageContaining("originalChars=0");
 	}
@@ -74,16 +74,16 @@ class DeltaFrameSplitLimitGuardTest {
 	void splitRejectsBudgetSmallerThanOneCodePointInsteadOfEmptyOrOversize() {
 		Map<String, Object> frame = skeletonWithText("😀");
 		int skeletonBytes = skeletonBytes();
-		int emojiBytes = FrameSizeLimiter.escapedLength("😀", this.mapper);
+		int emojiBytes = FrameSizeLimiter.escapedLength("😀");
 		assertThat(emojiBytes).as("一个 emoji = 2 个 code unit，JSON 转义后按字节计").isGreaterThan(2);
-		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", this.mapper,
+		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text",
 				skeletonBytes + emojiBytes - 1))
 				.isInstanceOf(IllegalStateException.class)
 				.hasMessageContaining("firstCodePointBytes=" + emojiBytes)
 				.hasMessageContaining("originalChars=2");
 
 		// 恰好放得下一个码点 ⇒ 单片、原文、不丢成空串。
-		assertThat(FrameSizeLimiter.splitStringValue(frame, "text", this.mapper, skeletonBytes + emojiBytes))
+		assertThat(FrameSizeLimiter.splitStringValue(frame, "text", skeletonBytes + emojiBytes))
 				.as("一个码点恰好放得下时不得抛错、不得切半")
 				.containsExactly("😀");
 	}
@@ -93,21 +93,19 @@ class DeltaFrameSplitLimitGuardTest {
 	@Test
 	void splitRejectsNonStringFieldAndInvalidArguments() {
 		Map<String, Object> frame = skeletonWithText("正文");
-		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(null, "text", this.mapper, LIMIT))
+		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(null, "text", LIMIT))
 				.isInstanceOf(NullPointerException.class);
-		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, null, this.mapper, LIMIT))
-				.isInstanceOf(NullPointerException.class);
-		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", null, LIMIT))
+		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, null, LIMIT))
 				.isInstanceOf(NullPointerException.class);
 
 		Map<String, Object> nonString = skeletonWithText("x");
 		nonString.put("text", 42);
-		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(nonString, "text", this.mapper, LIMIT))
+		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(nonString, "text", LIMIT))
 				.isInstanceOf(IllegalArgumentException.class)
 				.hasMessageContaining("field=text")
 				.hasMessageContaining("Integer");
 
-		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", this.mapper, 0))
+		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", 0))
 				.as("<=0 = 不限制只存在于 apply 的兼容路径，拆分器不允许无上限")
 				.isInstanceOf(IllegalArgumentException.class)
 				.hasMessageContaining("maxBytes 必须 > 0");
@@ -118,14 +116,14 @@ class DeltaFrameSplitLimitGuardTest {
 	@Test
 	void emitterRejectsMaxFrameBytesBelowRuntimeFloor() {
 		for (int limit : new int[] { 1, 60, 100, 110, 128, 130, MIN_ALLOWED - 1 }) {
-			assertThatThrownBy(() -> new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), this.mapper, Runnable::run, 256, limit, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null))
+			assertThatThrownBy(() -> new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), Runnable::run, 256, limit, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null))
 					.as("maxFrameBytes=%s 必须在装配期失败", limit)
 					.isInstanceOf(IllegalStateException.class)
 					.hasMessageContaining("max-frame-bytes")
 					.hasMessageContaining("1024")
 					.hasMessageContaining(String.valueOf(limit));
 		}
-		assertThat(new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), this.mapper, Runnable::run, 256, MIN_ALLOWED, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null).maxFrameBytes())
+		assertThat(new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), Runnable::run, 256, MIN_ALLOWED, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null).maxFrameBytes())
 				.as("下限本身必须可用")
 				.isEqualTo(MIN_ALLOWED);
 	}
@@ -134,7 +132,7 @@ class DeltaFrameSplitLimitGuardTest {
 
 	@Test
 	void minimumAllowedLimitStillSplitsWithoutTruncation() {
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), this.mapper, Runnable::run, 256, MIN_ALLOWED, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), Runnable::run, 256, MIN_ALLOWED, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
 		FrameWire wire = FrameWire.attachTo(out);
 		String original = "字😀".repeat(500);   // 每组 3 + 12 = 15 字节 ⇒ 7500 字节 > 1024
 
@@ -163,7 +161,7 @@ class DeltaFrameSplitLimitGuardTest {
 		int budget = LIMIT - skeletonBytes();
 		assertThat(budget).isPositive();
 
-		List<String> chunks = FrameSizeLimiter.splitStringValue(frame, "text", this.mapper, LIMIT);
+		List<String> chunks = FrameSizeLimiter.splitStringValue(frame, "text", LIMIT);
 
 		int expected = (original.length() + budget - 1) / budget;
 		assertThat(chunks).as("ASCII 每片恰好占满预算（除最后一片）").hasSize(expected);
@@ -182,15 +180,15 @@ class DeltaFrameSplitLimitGuardTest {
 		int skeletonBytes = skeletonBytes();
 
 		// 预算落在高代理项之后：40 个 'a' + 半个 emoji 的字节数（若按 code unit 切会切半）
-		int emojiBytes = FrameSizeLimiter.escapedLength("😀", this.mapper);
-		List<String> afterHighSurrogate = FrameSizeLimiter.splitStringValue(frame, "text", this.mapper,
+		int emojiBytes = FrameSizeLimiter.escapedLength("😀");
+		List<String> afterHighSurrogate = FrameSizeLimiter.splitStringValue(frame, "text",
 				skeletonBytes + 40 + emojiBytes / 2);
 		assertThat(afterHighSurrogate.get(0)).as("回退一个 code unit，不切半个 emoji").isEqualTo("a".repeat(40));
 		assertThat(afterHighSurrogate.get(1)).startsWith("😀");
 		assertThat(String.join("", afterHighSurrogate)).isEqualTo(original);
 
 		// 预算恰好在完整 emoji 之后：40 个 'a' + 完整 emoji 恰好放得下
-		List<String> withEmoji = FrameSizeLimiter.splitStringValue(frame, "text", this.mapper,
+		List<String> withEmoji = FrameSizeLimiter.splitStringValue(frame, "text",
 				skeletonBytes + 40 + emojiBytes);
 		assertThat(withEmoji.get(0)).isEqualTo("a".repeat(40) + "😀");
 		assertThat(withEmoji).allSatisfy(chunk -> assertThat(Character.isHighSurrogate(chunk.charAt(chunk.length() - 1)))

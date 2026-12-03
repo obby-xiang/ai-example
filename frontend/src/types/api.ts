@@ -18,7 +18,8 @@ export interface ApiResponse<T> {
 /** Spring Data `Page<T>` 的 JSON 形态（Jackson 直出 PageImpl 的字段）。 */
 export interface PageResult<T> {
     content: T[]
-    totalElements: number
+    /** 后端 Long 输出十进制字符串；也兼容旧 number。 */
+    totalElements: number | string
     totalPages: number
     /** 当前页号（0 基） */
     number: number
@@ -317,7 +318,7 @@ export interface AiUnavailableBody {
  * 前端必须等作业终态后查 issues，禁止按同步错误处理。
  */
 export interface PublishConflictAsync {
-    jobId: number
+    jobId: number | string
     jobStatus: 'FAILED'
     /** 冲突判定依据：issues 里 severity=ERROR 的条目（文案含版本冲突说明） */
     issueKeys: string[]

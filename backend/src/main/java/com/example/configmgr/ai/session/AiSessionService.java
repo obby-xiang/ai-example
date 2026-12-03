@@ -69,16 +69,16 @@ public class AiSessionService {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final AiProperties properties;
 
     @Autowired(required = false)
     private SessionActivityRenewal activityRenewal;
 
-    public AiSessionService(StringRedisTemplate redis, ObjectMapper objectMapper, AiProperties properties) {
+    @Autowired
+    public AiSessionService(StringRedisTemplate redis, AiProperties properties) {
         this.redis = redis;
-        this.objectMapper = objectMapper;
         this.properties = properties;
     }
 

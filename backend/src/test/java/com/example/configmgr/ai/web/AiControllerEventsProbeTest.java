@@ -83,7 +83,7 @@ class AiControllerEventsProbeTest {
 
 	private static final long USER_ID = 101L;
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -104,7 +104,7 @@ class AiControllerEventsProbeTest {
 		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), this.store, this.registry, this.cancellations,
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.mapper, new AiProperties(),
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new AiProperties(),
 				mock(Environment.class), mock(JobWatchdog.class));
 		ReflectionTestUtils.setField(controller, "frameStore", this.frameStore);
 		when(this.registry.of(anyString())).thenReturn(this.emitter);

@@ -207,7 +207,7 @@ class AiControllerSuspendedTouchTest {
 		AiController built = new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
 				mock(ChatMemoryRepository.class), mock(SessionGate.class), this.confirmGate, this.runStore,
 				this.runRegistry, mock(CancellationRegistry.class), mock(RedisAvailability.class),
-				mock(ThreadPoolTaskExecutor.class), new ObjectMapper(), new AiProperties(), mock(Environment.class),
+				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		// N5：/confirm 的 reason 归一化复用与 /chat 同一个 InputSanitizer（字段注入，standalone 需手填）
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());

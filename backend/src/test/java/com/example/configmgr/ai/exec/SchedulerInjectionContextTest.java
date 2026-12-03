@@ -65,11 +65,6 @@ class SchedulerInjectionContextTest {
         }
 
         @Bean
-        ObjectMapper objectMapper() {
-            return new ObjectMapper();
-        }
-
-        @Bean
         KbSource kbSource() {
             return mock(KbSource.class);
         }

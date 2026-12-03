@@ -52,8 +52,8 @@ class AiModelsEndpointTest {
 		when(this.configService.availableModels()).thenReturn(List.of(
 				new AiConfigService.AvailableModel(7L, "deepseek", "DeepSeek", "deepseek-flash", "Flash", true,
 						false, false, 128000, 8192, true)));
-		ObjectMapper mapper = new ObjectMapper();
-		mapper.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS);
+		com.fasterxml.jackson.databind.ObjectWriter mapper =
+				com.example.configmgr.config.AppJson.MAPPER.writer().without(SerializationFeature.FAIL_ON_EMPTY_BEANS);
 
 		String json = mapper.writeValueAsString(controller().models().getData().get(0));
 

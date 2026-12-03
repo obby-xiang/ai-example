@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.web;
 
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
@@ -200,7 +201,7 @@ public class AiController {
 
     private final ThreadPoolTaskExecutor aiRunExecutor;
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final AiProperties properties;
 
@@ -321,12 +322,13 @@ public class AiController {
     @Autowired(required = false)
     private ErrorBodyFactory errorBodyFactory;
 
+    @Autowired
     public AiController(AiAvailability availability, ObjectProvider<ResilientChatService> chatService,
                         ObjectProvider<ResumeService> resumeService, ObjectProvider<StartupResumeRunner> startupResumeRunner,
                         ChatMemory chatMemory, ChatMemoryRepository chatMemoryRepository, SessionGate sessionGate,
                         ConfirmGate confirmGate, RunStore runStore, RunRegistry runRegistry, CancellationRegistry cancellations,
                         RedisAvailability redisAvailability,
-                        @Qualifier("aiRunExecutor") ThreadPoolTaskExecutor aiRunExecutor, ObjectMapper objectMapper,
+                        @Qualifier("aiRunExecutor") ThreadPoolTaskExecutor aiRunExecutor,
                         AiProperties properties, Environment environment, JobWatchdog jobWatchdog) {
         this.availability = availability;
         this.chatService = chatService;
@@ -341,7 +343,6 @@ public class AiController {
         this.cancellations = cancellations;
         this.redisAvailability = redisAvailability;
         this.aiRunExecutor = aiRunExecutor;
-        this.objectMapper = objectMapper;
         this.properties = properties;
         this.environment = environment;
         this.jobWatchdog = jobWatchdog;
@@ -732,7 +733,7 @@ public class AiController {
             List<Message> failureHistory = service == null ? null
                     : service.failureHistory(snapshot, snapshot.getAssistantContent(), "", code, failureMessage);
             if (failureHistory != null) {
-                snapshot.setMessageJson(new MessageJsonCodec(this.objectMapper).serializeAll(failureHistory));
+                snapshot.setMessageJson(new MessageJsonCodec().serializeAll(failureHistory));
             }
             snapshot.setStatus(RunSnapshot.FAILED);
             snapshot.setInFlightToolCalls(new ArrayList<>());
@@ -1617,8 +1618,8 @@ public class AiController {
             if (CollectionUtils.isEmpty(head)) {
                 return 0L;
             }
-            Object atMs = head.getFirst().get("atMs");
-            return atMs instanceof Number number ? number.longValue() : 0L;
+            Long atMs = com.example.configmgr.config.AppJson.longValue(head.getFirst().get("atMs"));
+            return atMs == null ? 0L : atMs;
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("archive-head-read")) {
                 log.warn("reading first archived frame failed runId={} (reporting elapsedMs=0)", runId, ex);
@@ -2102,8 +2103,9 @@ public class AiController {
             List<Map<String, Object>> frames = read.frames();
             if (CollectionUtils.isNotEmpty(frames)) {
                 Map<String, Object> first = frames.getFirst();
-                if (first.get("seq") instanceof Number number) {
-                    firstSeq = number.longValue();
+                Long seq = AppJson.longValue(first.get("seq"));
+                if (seq != null) {
+                    firstSeq = seq;
                 }
             }
             // <b>权威位 = 后端读归档时是否真跳过了不可回放的区间</b>（Task 2 / I-3）。
@@ -3221,7 +3223,7 @@ public class AiController {
                 || !PendingToolCall.PENDING.equals(pending.getStatus())) {
             return false;
         }
-        return FrontendToolGuard.isStructuredResult(pending.getName(), this.objectMapper, result);
+        return FrontendToolGuard.isStructuredResult(pending.getName(), result);
     }
 
     /**

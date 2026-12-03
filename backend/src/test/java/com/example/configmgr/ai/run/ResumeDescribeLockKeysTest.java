@@ -35,7 +35,7 @@ class ResumeDescribeLockKeysTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final ResumeService service = new ResumeService(this.store, null, this.codec, null, null, null, null,
 			this.properties, null, new ToolResultLimiter(this.properties));

@@ -100,7 +100,7 @@ class ToolIdempotencyTest {
 
 	private void wire(InMemoryRunStore runStore) {
 		this.store = runStore;
-		this.registry = TestRunRegistryFactory.create(runStore, new ObjectMapper(), null);
+		this.registry = TestRunRegistryFactory.create(runStore, null);
 		ConfirmGate gate = new ConfirmGate(runStore, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
 		this.manager = new SpToolCallingManager(runStore, this.registry, gate, this.toolRegistry, this.codec,

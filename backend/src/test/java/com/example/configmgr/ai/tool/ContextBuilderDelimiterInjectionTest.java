@@ -39,7 +39,7 @@ class ContextBuilderDelimiterInjectionTest {
 
     private final TaskService taskService = mock(TaskService.class);
 
-    private final ContextBuilder builder = new ContextBuilder(this.taskService, new ObjectMapper());
+    private final ContextBuilder builder = new ContextBuilder(this.taskService);
 
     private void givenTaskItems(String... defCodes) {
         givenTask("用例任务", "SELECT_DEFS", defCodes);

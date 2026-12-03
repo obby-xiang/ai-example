@@ -12,6 +12,7 @@
  * 本文件**不依赖 store**（纯函数：入参 message 就地改写、返回 void），便于仓内 vitest 直测。
  */
 import { uniq } from 'lodash'
+import { toTaskIdText } from '@/utils/task-id'
 import {
   GENERATIVE_FORM_TOOL,
   type ChatMessage,
@@ -52,16 +53,17 @@ export function nextSeg(parts: MessagePart[]): number {
  * 新起段与续写已在流的段都走 {@link noteReasoningFrame}，调用方不必再各自补一次。`atMs` 对
  * **正文段**只有"封口被中断的上一段"这一个用途，绝不写进正文段（文本段无计时语义）。
  */
-export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning', atMs?: number): TextPart | ReasoningPart {
+export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning', atMs?: number | string): TextPart | ReasoningPart {
+  const at = toEpochMs(atMs)
   const last = message.parts[message.parts.length - 1]
   if (last && last.kind === kind && last.streaming) {
     if (last.kind === 'reasoning') {
-      noteReasoningFrame(last, atMs)
+      noteReasoningFrame(last, at ?? undefined)
     }
     return last
   }
   if (last && (last.kind === 'text' || last.kind === 'reasoning') && last.streaming) {
-    sealStreamPart(last, atMs)
+    sealStreamPart(last, at ?? undefined)
   }
   const seg = nextSeg(message.parts)
   if (kind === 'reasoning') {
@@ -69,7 +71,7 @@ export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning',
     // 则由首个思考 delta 补上）。没有 atMs 就不造起点 —— 面板据此不显示耗时。
     const part: ReasoningPart = { kind: 'reasoning', seg, text: '', streaming: true }
     message.parts.push(part)
-    noteReasoningFrame(part, atMs)
+    noteReasoningFrame(part, at ?? undefined)
     return part
   }
   const part: TextPart = { kind: 'text', seg, text: '', streaming: true }
@@ -83,14 +85,14 @@ export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning',
  * 批次6A / AR-12：`endedAt` 只认服务端 `atMs`（封口帧自己的时刻），脚本内没有帧时刻时退回
  * 该段最后一次帧的 `lastFrameAt`（仍是服务端钟）—— 两条都不成立就留空，绝不按本地 now 编一个。
  */
-function sealStreamPart(part: TextPart | ReasoningPart, atMs?: number): void {
+function sealStreamPart(part: TextPart | ReasoningPart, atMs?: number | string): void {
   if (!part.streaming) {
     return
   }
   part.streaming = false
   if (part.kind === 'reasoning' && part.endedAt === undefined) {
-    const endedAt = atMs ?? part.lastFrameAt
-    if (endedAt !== undefined) {
+    const endedAt = toEpochMs(atMs) ?? toEpochMs(part.lastFrameAt)
+    if (endedAt !== null) {
       part.endedAt = endedAt
     }
   }
@@ -104,16 +106,18 @@ function sealStreamPart(part: TextPart | ReasoningPart, atMs?: number): void {
  * 本地锚由镜像 `savedAt` 重播（镜像不持久化本字段），离线/关闭页签的那段也计入真实已用时长。
  * 旧帧没有 `atMs` 时什么都不写（保持"无起点不显示"）。
  */
-function noteReasoningFrame(part: ReasoningPart, atMs?: number, receivedAtMs?: number): void {
-  if (atMs === undefined) {
+function noteReasoningFrame(part: ReasoningPart, atMs?: number | string, receivedAtMs?: number): void {
+  const at = toEpochMs(atMs)
+  if (at === null) {
     return
   }
   if (part.startedAt === undefined) {
-    part.startedAt = atMs
+    part.startedAt = at
   }
+  const lastFrameAt = toEpochMs(part.lastFrameAt)
   // 单调：重连全量回放会从更早的帧重放，不能把已观测到的 lastFrameAt 往回拨（否则秒表倒退）。
-  if (part.lastFrameAt === undefined || atMs >= part.lastFrameAt) {
-    part.lastFrameAt = atMs
+  if (lastFrameAt === null || at >= lastFrameAt) {
+    part.lastFrameAt = at
     part.lastFrameLocalAt = receivedAtMs ?? Date.now()
   }
 }
@@ -142,17 +146,28 @@ function lastReasoningPart(message: ChatMessage): ReasoningPart | null {
  *   不拿本地 now 猜（宁可偏低，不虚报）；
  * - 历史已完成轮没有这些键 ⇒ 返回 null，**不按当前时刻回算**、不给旧数据补造耗时。
  */
+function toEpochMs(value: number | string | undefined): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const parsed = Number(value)
+    return Number.isSafeInteger(parsed) ? parsed : null
+  }
+  return null
+}
+
 export function reasoningElapsedMs(part: ReasoningPart, nowMs: number): number | null {
-  const startedAt = part.startedAt
-  if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) {
+  const startedAt = toEpochMs(part.startedAt)
+  if (startedAt === null) {
     return null
   }
-  if (typeof part.endedAt === 'number' && Number.isFinite(part.endedAt)) {
-    return Math.max(0, part.endedAt - startedAt)
+  const endedAt = toEpochMs(part.endedAt)
+  if (endedAt !== null) {
+    return Math.max(0, endedAt - startedAt)
   }
-  const confirmed = typeof part.lastFrameAt === 'number' && Number.isFinite(part.lastFrameAt)
-    ? Math.max(0, part.lastFrameAt - startedAt)
-    : 0
+  const lastFrameAt = toEpochMs(part.lastFrameAt)
+  const confirmed = lastFrameAt !== null ? Math.max(0, lastFrameAt - startedAt) : 0
   if (part.streaming) {
     if (typeof part.lastFrameLocalAt === 'number' && Number.isFinite(part.lastFrameLocalAt)) {
       return confirmed + Math.max(0, nowMs - part.lastFrameLocalAt)
@@ -290,8 +305,8 @@ export function numericArgOf(args: Record<string, unknown> | null, key: string):
 export function jobIdOfToolResult(
   _result: unknown,
   structured?: Record<string, unknown> | null
-): number | null {
-  return numericArgOf(structured ?? null, 'jobId')
+): string | null {
+  return toTaskIdText(structured?.jobId)
 }
 
 /**
@@ -865,8 +880,9 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         const part = lastReasoningPart(message)
         if (part) {
           noteReasoningFrame(part, frame.atMs)
-          if (frame.atMs !== undefined) {
-            part.endedAt = frame.atMs
+          const endedAt = toEpochMs(frame.atMs)
+          if (endedAt !== null) {
+            part.endedAt = endedAt
           } else if (part.endedAt === undefined && part.lastFrameAt !== undefined) {
             part.endedAt = part.lastFrameAt
           }
@@ -1013,7 +1029,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         kind2: 'CONFIRM',
         status: 'pending',
         args: frame.args,
-        atMs: frame.atMs,
+        atMs: toEpochMs(frame.atMs) ?? undefined,
         // H1 预检摘要（可选增量）：仅帧带该字段时落段 —— 旧帧不产生 undefined 键，
         // 已落段的预检摘要也不会被后续无该字段的帧抹掉。
         ...(frame.preflight ? { preflight: frame.preflight } : {}),
@@ -1075,7 +1091,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         args: frame.args,
         timeoutSeconds: frame.timeoutSeconds,
         expiresAt: frame.expiresAt,
-        atMs: frame.atMs,
+        atMs: toEpochMs(frame.atMs) ?? undefined,
         // 待前端执行（含等用户填写的生成式表单）= 等前端动作
         requiresAction: true
       })

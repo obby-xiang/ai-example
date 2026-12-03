@@ -82,11 +82,11 @@ class HumanWaitParkTest {
 
 	private static final String[] RUNS = { "run-park-1", "run-park-2", "run-park-3" };
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 

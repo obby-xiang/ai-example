@@ -52,12 +52,12 @@ class AiControllerEventsStateUnavailableTest {
 		ValueOperations<String, String> values = mock(ValueOperations.class);
 		when(redis.opsForValue()).thenReturn(values);
 		when(values.get(anyString())).thenThrow(new RedisConnectionFailureException("boom"));
-		RunStore store = new RunStore(redis, new ObjectMapper(), new AiProperties());
+		RunStore store = new RunStore(redis, new AiProperties());
 
 		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), store, mock(RunRegistry.class), mock(CancellationRegistry.class),
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new ObjectMapper(),
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		GlobalExceptionHandler handler = new GlobalExceptionHandler(new ErrorBodyFactory(provider()));

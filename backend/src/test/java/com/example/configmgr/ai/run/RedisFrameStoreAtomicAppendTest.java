@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RedisFrameStoreAtomicAppendTest {
 	private static final String RUN_ID = "run-atomic";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -316,7 +316,7 @@ class RedisFrameStoreAtomicAppendTest {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		// MAXLEN ~ 近似裁剪：保留"窗口 + 冗余"条 —— 这正是"跳号 + 裁剪"同时出现的现场。
 		redis.retainExtra = 2;
-		RedisFrameStore store = new RedisFrameStore(redis.redis, MAPPER, this.properties, 2);
+		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2);
 		long[] seqs = { 1L, 2L, 3L, 1_000_000_000_000L, 1_000_000_000_001L, 1_000_000_000_002L };
 		for (long seq : seqs) {
 			appendAt(store, seq, "帧" + seq);
@@ -413,7 +413,7 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void realTrimIsRecordedAsAWatermarkAndDrivesTheTruncationGap() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore store = new RedisFrameStore(redis.redis, MAPPER, this.properties, 2);
+		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2);
 		for (int i = 1; i <= 5; i++) {
 			// 用生产写路径（原子落档）：只有这条路径会在 XADD 前后观察幸存首条。
 			FrameStore.AppendResult archived = store.appendAndAllocateSeq(RUN_ID, frame("delta", "第" + i + "帧"),
@@ -534,7 +534,7 @@ class RedisFrameStoreAtomicAppendTest {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		// 窗口 4 条、但 MAXLEN ~ 允许多留 10 条：写 6 条时"物理上一条都没裁"。
 		redis.retainExtra = 10;
-		RedisFrameStore store = new RedisFrameStore(redis.redis, MAPPER, this.properties, 4);
+		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 4);
 		for (int i = 1; i <= 6; i++) {
 			appendAt(store, i, "第" + i + "帧");
 		}
@@ -551,7 +551,7 @@ class RedisFrameStoreAtomicAppendTest {
 
 		// 控制组：窗口足够大时不得误报。
 		FakeFrameRedis large = new FakeFrameRedis();
-		RedisFrameStore roomy = new RedisFrameStore(large.redis, MAPPER, this.properties, 64);
+		RedisFrameStore roomy = new RedisFrameStore(large.redis, this.properties, 64);
 		for (int i = 1; i <= 6; i++) {
 			appendAt(roomy, i, "第" + i + "帧");
 		}
@@ -568,7 +568,7 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void aSurvivingHeadWithoutSeqFieldNeverProducesAWatermark() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore store = new RedisFrameStore(redis.redis, MAPPER, this.properties, 2);
+		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2);
 		// 铺一条只有 frame 字段、没有 seq 的异常记录（升级期坏数据形态）作为幸存首条。
 		java.nio.charset.Charset utf8 = java.nio.charset.StandardCharsets.UTF_8;
 		redis.connection.execute("XADD", store.streamKey(RUN_ID).getBytes(utf8), "1-0".getBytes(utf8),
@@ -595,7 +595,7 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void anUnparseableFrameNeverFakesATruncation() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore store = new RedisFrameStore(redis.redis, MAPPER, this.properties, 4);
+		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 4);
 		appendAt(store, 1L, "一");
 		// 坏损记录（frame 不是 JSON）：占一个条目、解析不出帧。
 		java.nio.charset.Charset utf8 = java.nio.charset.StandardCharsets.UTF_8;
@@ -627,7 +627,7 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void fullReplayGapCoversTheLowerWatermarkAsWellAsTheWindowOverflow() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore store = new RedisFrameStore(redis.redis, MAPPER, this.properties, 2);
+		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2);
 		// 造水位 2：窗口 2、精确裁剪，写 1..3 ⇒ 首条被推到 2（水位=2），1 号物理消失。
 		for (int i = 1; i <= 3; i++) {
 			appendAt(store, i, "第" + i + "帧");
@@ -655,7 +655,7 @@ class RedisFrameStoreAtomicAppendTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 	private RedisFrameStore store(FakeFrameRedis redis) {
 		redis.seedLeaseLessSnapshot(RUN_ID);
-		return new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		return new RedisFrameStore(redis.redis, this.properties, 6000);
 	}
 
 	/**

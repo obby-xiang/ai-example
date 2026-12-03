@@ -76,7 +76,7 @@ class AiControllerOwnershipWithoutContextTest {
 				providerOf((StartupResumeRunner) null), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
 				mock(SessionGate.class), mock(ConfirmGate.class), this.store, mock(RunRegistry.class),
 				this.cancellations, mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
-				new ObjectMapper(), new AiProperties(), mock(Environment.class), mock(JobWatchdog.class));
+				new AiProperties(), mock(Environment.class), mock(JobWatchdog.class));
 		this.mvc = MockMvcBuilders.standaloneSetup(controller).build();
 	}
 

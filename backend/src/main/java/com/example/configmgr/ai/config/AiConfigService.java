@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
 import com.example.configmgr.ai.config.db.AiProviderModelRepository;
@@ -12,7 +11,9 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.example.configmgr.config.AppJson;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -116,8 +117,8 @@ public class AiConfigService {
     public static final String BOUND_PROVIDER_MISSING_REASON =
             "AI 默认供应商不存在：请在「设置 → AI」重新选择默认模型";
 
-    private static final ObjectMapper REQUEST_EXTRA_BODY_MAPPER = new ObjectMapper()
-            .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    private static final ObjectReader REQUEST_EXTRA_BODY_READER = AppJson.MAPPER.reader()
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private static final TypeReference<LinkedHashMap<String, Object>> REQUEST_EXTRA_BODY_TYPE = new TypeReference<>() {
     };
@@ -558,13 +559,12 @@ public class AiConfigService {
             return Map.of();
         }
         try {
-            com.fasterxml.jackson.databind.JsonNode root = REQUEST_EXTRA_BODY_MAPPER.readTree(raw);
+            com.fasterxml.jackson.databind.JsonNode root = REQUEST_EXTRA_BODY_READER.readTree(raw);
             if (root == null || !root.isObject()) {
                 throw new IllegalArgumentException("Configured requestExtraBody must be a JSON object");
             }
-            return REQUEST_EXTRA_BODY_MAPPER.convertValue(root, REQUEST_EXTRA_BODY_TYPE);
-        }
-        catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            return AppJson.MAPPER.convertValue(root, REQUEST_EXTRA_BODY_TYPE);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw new IllegalArgumentException("Configured requestExtraBody must be a JSON object", ex);
         }
     }
@@ -844,7 +844,9 @@ public class AiConfigService {
                 .orElse(false);
     }
 
-    /** reasoning_content 回放能力：只有当前 provider + model 显式声明时才为 true。 */
+    /**
+     * reasoning_content 回放能力：只有当前 provider + model 显式声明时才为 true。
+     */
     public boolean supportsReasoning(Long providerId, String modelId) {
         if (!StringUtils.hasText(modelId)) {
             return false;

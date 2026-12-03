@@ -43,12 +43,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class GenerativeFormContractTest {
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 服务依赖传 null：本类只读方法签名（生成 Schema），不调用任何工具方法体。 */
 	private final AiTools aiTools = new AiTools(null, null, null);
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(this.mapper);
+	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
 	@Test
 	void toolNameConstantMatchesTheRegisteredTool() {

@@ -82,15 +82,15 @@ class ParkedFrontendExpiryIdentityTest {
 
 	private static final String RESIDUAL_CALL_ID = "call-nav-residual";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
@@ -100,7 +100,7 @@ class ParkedFrontendExpiryIdentityTest {
 
 	private final ResumeService resumeService = mock(ResumeService.class);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	/**
 	 * 到期裁决线程（<b>在没有任何身份时创建</b>）。

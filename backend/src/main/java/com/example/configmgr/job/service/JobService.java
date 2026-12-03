@@ -137,7 +137,7 @@ public class JobService {
     private final JobItemRepository jobItemRepository;
     private final TaskFileRepository taskFileRepository;
     private final FileStorageService fileStorageService;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
     private final PlatformTransactionManager transactionManager;
 
     /**

@@ -122,7 +122,7 @@ class AiControllerContextEndpointTest {
 			.andReturn()
 			.getResponse()
 			.getContentAsString();
-		com.fasterxml.jackson.databind.JsonNode body = new ObjectMapper().readTree(json);
+		com.fasterxml.jackson.databind.JsonNode body = com.example.configmgr.config.AppJson.MAPPER.readTree(json);
 		int sum = 0;
 		for (com.fasterxml.jackson.databind.JsonNode item : body.get("breakdown")) {
 			if (!"free".equals(item.get("key").asText())) {
@@ -209,7 +209,7 @@ class AiControllerContextEndpointTest {
 		AiController controller = new AiController(this.availability, provider(), provider(), provider(),
 				this.chatMemory, this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
-				mock(ThreadPoolTaskExecutor.class), new ObjectMapper(), this.properties, mock(Environment.class),
+				mock(ThreadPoolTaskExecutor.class), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		if (withContext) {
 			ReflectionTestUtils.setField(controller, "contextBreakdownService", breakdown);

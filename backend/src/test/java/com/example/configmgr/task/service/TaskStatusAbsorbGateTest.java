@@ -14,7 +14,6 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,7 +58,6 @@ class TaskStatusAbsorbGateTest {
     @Mock private ValidationIssueRepository issueRepository;
     @Mock private ConfigStagingRowRepository stagingRowRepository;
     @Mock private FileStorageService fileStorage;
-    @Mock private ObjectMapper objectMapper;
 
     @InjectMocks
     private TaskService taskService;

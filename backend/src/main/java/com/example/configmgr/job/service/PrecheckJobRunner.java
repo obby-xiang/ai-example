@@ -67,7 +67,7 @@ public class PrecheckJobRunner {
     private final FileStorageService fileStorage;
     private final TaskSseService taskSseService;
     private final AppProperties appProperties;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
     private final JobProgressService progressService;

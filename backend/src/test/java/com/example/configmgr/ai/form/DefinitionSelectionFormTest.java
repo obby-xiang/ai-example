@@ -73,9 +73,9 @@ class DefinitionSelectionFormTest {
 
 	private final ConfirmGate gate = mock(ConfirmGate.class);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final AiProperties properties = new AiProperties();
 
@@ -87,7 +87,7 @@ class DefinitionSelectionFormTest {
 
 	private DefinitionSelectionForm form;
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(new ObjectMapper());
+	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
 	@BeforeEach
 	void setUp() {

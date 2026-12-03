@@ -152,7 +152,7 @@ class RedisClusterScanSupportTest {
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis,
-					new MessageJsonCodec(new ObjectMapper()), Duration.ofHours(1));
+					new MessageJsonCodec(), Duration.ofHours(1));
 
 			assertThat(repository.findConversationIds()).containsExactly("z", "{a}b");
 		}
@@ -170,7 +170,7 @@ class RedisClusterScanSupportTest {
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis,
-					new MessageJsonCodec(new ObjectMapper()), Duration.ofHours(1));
+					new MessageJsonCodec(), Duration.ofHours(1));
 
 			assertThatThrownBy(repository::findConversationIds).isInstanceOf(AiStateUnavailableException.class);
 		}

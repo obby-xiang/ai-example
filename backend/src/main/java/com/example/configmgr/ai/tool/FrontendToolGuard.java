@@ -186,14 +186,13 @@ public interface FrontendToolGuard {
 	 * 代码片段、日志），只看首字符会把普通文本误伤成结构化结果。<b>必须解析成功</b>才算。
 	 *
 	 * @param toolName   挂起条目的工具名原文（可空：拿不到条目时只看形状）
-	 * @param mapper     JSON 解析器（调用方注入，便于与端点共用同一份配置）
 	 * @param resultJson 前端回灌的 {@code result} 原文（可空 = 不是结构化）
 	 */
-	static boolean isStructuredResult(String toolName, ObjectMapper mapper, String resultJson) {
+	static boolean isStructuredResult(String toolName, String resultJson) {
 		if (toolName != null && SheetWriteGuard.SUPPORTED.contains(toolName)) {
 			return true;
 		}
-		if (mapper == null || resultJson == null) {
+		if (resultJson == null) {
 			return false;
 		}
 		String stripped = StringUtils.stripStart(resultJson, null);
@@ -205,7 +204,7 @@ public interface FrontendToolGuard {
 			return false;
 		}
 		try {
-			JsonNode root = mapper.readTree(resultJson);
+			JsonNode root = com.example.configmgr.config.AppJson.MAPPER.readTree(resultJson);
 			return root != null && (root.isObject() || root.isArray());
 		}
 		catch (Exception notJson) {
@@ -214,8 +213,8 @@ public interface FrontendToolGuard {
 		}
 	}
 
-	static boolean structuredResult(String toolName, ObjectMapper mapper, String resultJson) {
-		return isStructuredResult(toolName, mapper, resultJson);
+	static boolean structuredResult(String toolName, String resultJson) {
+		return isStructuredResult(toolName, resultJson);
 	}
 
 	/**

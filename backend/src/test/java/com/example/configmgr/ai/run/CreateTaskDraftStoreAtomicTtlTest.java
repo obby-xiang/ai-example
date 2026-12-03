@@ -35,7 +35,7 @@ class CreateTaskDraftStoreAtomicTtlTest {
 
     private static final Duration TTL = Duration.ofMinutes(30);
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
@@ -60,7 +60,7 @@ class CreateTaskDraftStoreAtomicTtlTest {
         when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenReturn(1L);
         AiProperties properties = new AiProperties();
         properties.setSessionTtl(TTL);
-        this.store = new CreateTaskDraftStore(redisProvider, this.mapper, properties, runStoreProvider);
+        this.store = new CreateTaskDraftStore(redisProvider, properties, runStoreProvider);
     }
 
     @Test

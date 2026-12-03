@@ -81,9 +81,9 @@ public class WebConfig implements WebMvcConfigurer {
      * （见 {@code TenantIdentityFilter#shouldNotFilter}）。排在安全响应头之后。
      */
     @Bean
-    public FilterRegistrationBean<TenantIdentityFilter> tenantIdentityFilter(ObjectMapper objectMapper) {
+    public FilterRegistrationBean<TenantIdentityFilter> tenantIdentityFilter() {
         FilterRegistrationBean<TenantIdentityFilter> registration =
-                new FilterRegistrationBean<>(new TenantIdentityFilter(objectMapper));
+                new FilterRegistrationBean<>(new TenantIdentityFilter());
         registration.addUrlPatterns("/api/*");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
         registration.setName("tenantIdentityFilter");

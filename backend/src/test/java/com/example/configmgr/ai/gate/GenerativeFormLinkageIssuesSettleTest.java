@@ -83,11 +83,11 @@ class GenerativeFormLinkageIssuesSettleTest {
 			+ "{\"key\":\"d\",\"label\":\"D\",\"type\":\"text\",\"visibleWhen\":{\"key\":\"c\",\"op\":\"notEmpty\"}},"
 			+ "{\"key\":\"e\",\"label\":\"E\",\"type\":\"text\",\"visibleWhen\":\"a === 1 || alert(1)\"}]}}";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
@@ -97,7 +97,7 @@ class GenerativeFormLinkageIssuesSettleTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(this.mapper);
+	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
 	@BeforeEach
 	@SuppressWarnings("unchecked")

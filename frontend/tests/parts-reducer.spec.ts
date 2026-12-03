@@ -1049,6 +1049,7 @@ describe('批次6A 返修：reasoningElapsedMs 的接收锚换算', () => {
   it('无起点 ⇒ null；endedAt 后静止 = 服务端两端差值（不受本地钟影响）', () => {
     expect(reasoningElapsedMs(part({}), 999_999)).toBeNull()
     expect(reasoningElapsedMs(part({ startedAt: 1_000, lastFrameAt: 4_000, endedAt: 6_000 }), 999_999)).toBe(5_000)
+    expect(reasoningElapsedMs(part({ startedAt: '1000', lastFrameAt: '4000', endedAt: '6000' }), 999_999)).toBe(5_000)
   })
 
   it('进行中 = 已确认 + 收帧锚后的本地间隔；刷新/离线那段也计入（钟差被锚吸收）', () => {

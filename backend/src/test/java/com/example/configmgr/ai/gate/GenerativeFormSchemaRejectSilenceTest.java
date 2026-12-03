@@ -95,11 +95,11 @@ class GenerativeFormSchemaRejectSilenceTest {
 	private static final Set<String> CARD_FRAME_TYPES = Set.of("suspended", "tool_start", "frontend_tool_request",
 			"frontend_tool_result", "confirm_request");
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
@@ -110,7 +110,7 @@ class GenerativeFormSchemaRejectSilenceTest {
 	private final AiProperties properties = new AiProperties();
 
 	/** 生产形态的复核器（真实白名单规则），不是桩：被钉住的正是"真 schema 被拒后的帧面"。 */
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(this.mapper);
+	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
 	@BeforeEach
 	@SuppressWarnings("unchecked")

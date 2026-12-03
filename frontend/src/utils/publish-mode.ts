@@ -61,7 +61,7 @@ export function parsePublishMode(settingsJson: string | null | undefined): Publi
 }
 
 /** 读取任务详情并从服务端权威值解析发布模式；读取失败同样 fail-closed。 */
-export async function resolvePublishMode(taskId: number): Promise<PublishModeResolution> {
+export async function resolvePublishMode(taskId: number | string): Promise<PublishModeResolution> {
   let task: Awaited<ReturnType<typeof tasksApi.getTask>>
   try {
     task = await tasksApi.getTask(taskId)

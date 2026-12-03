@@ -55,7 +55,7 @@ class TaskSseServiceTest {
 
     private static final long TASK_ID = 7L;
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
     // ── 非 0 生命周期超时 ────────────────────────────────────────────────────
 
@@ -63,7 +63,7 @@ class TaskSseServiceTest {
     void subscribeUsesNonZeroEmitterTimeout() {
         AppProperties properties = new AppProperties();
         long configured = properties.getTask().getSse().getEmitterTimeout().toMillis();
-        TaskSseService service = new TaskSseService(MAPPER, properties);
+        TaskSseService service = new TaskSseService(properties);
 
         SseEmitter emitter = service.subscribe(TASK_ID);
 
@@ -77,7 +77,7 @@ class TaskSseServiceTest {
 
     @Test
     void aStuckEmitterDoesNotBlockOtherPublishesForTheSameTask() throws Exception {
-        TaskSseService service = new TaskSseService(MAPPER, propertiesWithWriteTimeout(400L));
+        TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(400L));
         BlockingEmitter stuck = new BlockingEmitter();
         RecordingEmitter healthy = new RecordingEmitter();
         List<SseEmitter> list = subscribersOf(service, TASK_ID);
@@ -111,7 +111,7 @@ class TaskSseServiceTest {
 
     @Test
     void writeTimeoutRemovesTheStuckEmitterAndPrunesTheEmptyEntry() throws Exception {
-        TaskSseService service = new TaskSseService(MAPPER, propertiesWithWriteTimeout(300L));
+        TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(300L));
         BlockingEmitter stuck = new BlockingEmitter();
         subscribersOf(service, TASK_ID).add(stuck);
 
@@ -140,7 +140,7 @@ class TaskSseServiceTest {
      */
     @Test
     void aFailedFirstFrameRemovesTheEmitterFromThePushTable() throws Exception {
-        TaskSseService service = new TaskSseService(MAPPER, propertiesWithWriteTimeout(2_000L));
+        TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(2_000L));
 
         SseEmitter subscribed = service.subscribe(TASK_ID);
         FailingEmitter unreachable = new FailingEmitter();
@@ -159,7 +159,7 @@ class TaskSseServiceTest {
 
     @Test
     void taskFrameFormatIsUnchanged() throws Exception {
-        TaskSseService service = new TaskSseService(MAPPER, propertiesWithWriteTimeout(2_000L));
+        TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(2_000L));
         RecordingEmitter healthy = new RecordingEmitter();
         subscribersOf(service, TASK_ID).add(healthy);
 
@@ -186,7 +186,7 @@ class TaskSseServiceTest {
         appender.start();
         logger.addAppender(appender);
         try {
-            TaskSseService service = new TaskSseService(MAPPER, propertiesWithWriteTimeout(2_000L));
+            TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(2_000L));
             FailingEmitter unreachable = new FailingEmitter();
             subscribersOf(service, TASK_ID).add(unreachable);
             logger.setLevel(Level.DEBUG);

@@ -61,6 +61,7 @@
  */
 
 import { HTTP_TIMEOUT_MS } from '@/utils/time-constants'
+import { toSafeEpochMs } from '@/utils/safe-time'
 import {
   SHEET_TOOL_NAMES,
   SHEET_WRITE_TOOLS,
@@ -90,6 +91,7 @@ import { useTaskStore } from '@/stores/task'
 import { currentAiEpoch, listAiRegions } from '@/utils/ai-regions'
 import { formatUiReceipt, sanitizeUiCode } from '@/utils/ui-receipt'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { toTaskIdText } from '@/utils/task-id'
 import type { ConfigField } from '@/types/definition'
 import type { TaskType } from '@/types/task'
 import type { WorkspaceSnapshot } from '@/types/workspace'
@@ -122,8 +124,8 @@ export interface FrontendToolCall {
    * 仅在未提供合法 expiresAt 时作为兼容路径使用。
    */
   budgetMs?: number
-  /** 帧内服务端绝对到期时刻（epoch 毫秒）；有效时优先于 budgetMs，且不在隐藏页恢复后重新计时。 */
-  expiresAt?: number
+  /** 帧内服务端绝对到期时刻（epoch 毫秒；Long 为十进制字符串，兼容旧 number）；有效时优先于 budgetMs，且不在隐藏页恢复后重新计时。 */
+  expiresAt?: number | string
 }
 
 /**
@@ -376,7 +378,7 @@ const MIN_FRONTEND_TOOL_TIMEOUT_BUDGET_MS = 5_000
  */
 export function deriveFrontendToolBudgetMs(
   timeoutSeconds?: number | null,
-  expiresAt?: number | null,
+  expiresAt?: number | string | null,
   nowMs: number = Date.now()
 ): number {
   const absoluteMs = absoluteFrontendToolBudgetMs(expiresAt, nowMs)
@@ -427,11 +429,12 @@ export function deriveFrontendToolBudgetMs(
  */
 const TIMER_MAX_DELAY_MS = 2_147_483_647
 
-function absoluteFrontendToolBudgetMs(expiresAt: number | null | undefined, nowMs: number): number | null {
-  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= 0 || !Number.isFinite(nowMs)) {
+function absoluteFrontendToolBudgetMs(expiresAt: number | string | null | undefined, nowMs: number): number | null {
+  const expiresAtMs = toSafeEpochMs(expiresAt)
+  if (expiresAtMs === null || expiresAtMs <= 0 || !Number.isFinite(nowMs)) {
     return null
   }
-  const remainingMs = expiresAt - nowMs
+  const remainingMs = expiresAtMs - nowMs
   if (!Number.isFinite(remainingMs)) {
     return null
   }
@@ -439,7 +442,7 @@ function absoluteFrontendToolBudgetMs(expiresAt: number | null | undefined, nowM
 }
 
 /** 绝对期限优先；没有合法 expiresAt 时才归一相对 budgetMs，且保留默认预算兼容行为。 */
-function normalizeBudgetMs(value: number | undefined, expiresAt: number | undefined, nowMs: number): number {
+function normalizeBudgetMs(value: number | undefined, expiresAt: number | string | undefined, nowMs: number): number {
   const absoluteMs = absoluteFrontendToolBudgetMs(expiresAt, nowMs)
   if (absoluteMs !== null) {
     return absoluteMs
@@ -672,7 +675,7 @@ function timeoutOutcome(
     return makeExecution({ outcome: 'unknown', availability: 'degraded', code: 'UI_BUDGET_EXHAUSTED', result })
   }
   // 其他工具继续走确定性 timeout；到期前未启动与启动后耗尽预算必须如实区分。
-  const expiredBeforeStart = budgetMs === 0 && typeof call.expiresAt === 'number' && Number.isFinite(call.expiresAt)
+  const expiredBeforeStart = budgetMs === 0 && toSafeEpochMs(call.expiresAt) !== null
   const result = formatUiReceipt({
     tool: `${label}（${call.name}）`,
     conclusion: expiredBeforeStart
@@ -1045,7 +1048,7 @@ export interface TaskBindWaitResult {
  */
 export async function waitForTaskBound(
   page: WorkspacePageId,
-  expectedTaskId: number,
+  expectedTaskId: number | string,
   timeoutMs = PAGE_READY_TIMEOUT_MS
 ): Promise<TaskBindWaitResult> {
   const probes = PAGE_READY_PROBES[page]
@@ -1055,7 +1058,7 @@ export async function waitForTaskBound(
       return {
         pageReady: workspace.pageId === page
           && (probes.length === 0 || probes.some((name) => getPageHandler(name) !== null)),
-        taskBound: workspace.taskId === expectedTaskId,
+        taskBound: workspace.taskId === String(expectedTaskId),
         detailReady: isTaskDetailReady(page)
       }
     },
@@ -1079,7 +1082,7 @@ function delay(ms: number): Promise<void> {
  * —— 前者被说成"页面未就绪/未跳转"就是谎报。两维都只读现场，不加等待时长。
  */
 async function waitForTaskOpened(
-  expectedTaskId: number,
+  expectedTaskId: number | string,
   timeoutMs = PAGE_READY_TIMEOUT_MS
 ): Promise<{ opened: boolean; detailReady: boolean }> {
   return await pollUntilReady(
@@ -1088,7 +1091,7 @@ async function waitForTaskOpened(
       const page = workspace.pageId
       const wizardReady = (page === 'export' || page === 'import')
         && PAGE_READY_PROBES[page].some((name) => getPageHandler(name) !== null)
-      const opened = wizardReady && workspace.taskId === expectedTaskId
+      const opened = wizardReady && workspace.taskId === String(expectedTaskId)
       return { opened, detailReady: opened && isTaskDetailReady(page) }
     },
     (state) => state.opened && state.detailReady,
@@ -1109,14 +1112,14 @@ function wizardPageOf(taskType: TaskType): { page: WorkspacePageId; label: strin
  * 返回 `null` 的三种现场（任务不存在 / 读取失败 / 类型不可识别）都必须给模型一条可行动的回执，
  * 而不是按旧口径兜底成 EXPORT —— 那会把导入任务送进导出向导，且模型看到的是"成功"。
  */
-async function resolveAuthoritativeTaskType(taskId: number): Promise<TaskType | null> {
+async function resolveAuthoritativeTaskType(taskId: number | string): Promise<TaskType | null> {
   return await useTaskStore().ensureTaskType(taskId)
 }
 
 /**
  * 任务类型未知时的统一回执（fail-closed：不导航、不猜页）。
  */
-function taskTypeUnknown(taskId: number): FrontendToolExecution {
+function taskTypeUnknown(taskId: number | string): FrontendToolExecution {
   return makeExecution({
     outcome: 'failed',
     availability: 'degraded',
@@ -1137,7 +1140,7 @@ function taskTypeUnknown(taskId: number): FrontendToolExecution {
  *
  * @param label 向导中文名（`导出` / `导入`）；未带任务类型时页名不可知，传 `null` 走通用主语
  */
-function taskDetailNotReady(label: string | null, taskId: number): FrontendToolExecution {
+function taskDetailNotReady(label: string | null, taskId: number | string): FrontendToolExecution {
   return makeExecution({
     outcome: 'failed',
     availability: 'degraded',
@@ -1161,7 +1164,7 @@ function restoreTaskWaitResult(
   message: string,
   wait: Awaited<ReturnType<typeof waitForTaskBound>>,
   label: string,
-  taskId: number
+  taskId: number | string
 ): FrontendToolExecution {
   if (wait.pageReady && wait.taskBound && wait.detailReady) {
     return makeExecution({
@@ -1195,7 +1198,7 @@ function restoreTaskWaitResult(
 }
 
 async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLifetime): Promise<FrontendToolExecution> {
-  const taskId = toNumber(args.taskId)
+  const taskId = toTaskIdText(args.taskId)
   if (taskId === null) {
     return makeExecution({
       outcome: 'failed',
@@ -1411,14 +1414,14 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
  * 带 taskId 且目标是向导页 ⇒ 恢复该任务的向导（`restore_task`，会绑定任务）；
  * 否则只是切页（`open_page`，不碰任务绑定）。
  */
-function resolveNavigateIntent(args: Record<string, unknown>): { page: WorkspacePageId; taskId: number | null } | null {
+function resolveNavigateIntent(args: Record<string, unknown>): { page: WorkspacePageId; taskId: string | null } | null {
   const page = typeof args.page === 'string' ? args.page.toLowerCase() : ''
   if (!isWorkspacePageId(page)) {
     return null
   }
   const rawTaskId = args.taskId
   const hasTaskId = rawTaskId !== undefined && rawTaskId !== null && rawTaskId !== ''
-  const taskId = toNumber(rawTaskId)
+  const taskId = toTaskIdText(rawTaskId)
   if (hasTaskId && taskId === null) {
     return null
   }
@@ -1558,20 +1561,6 @@ function normalizeActionArgs(action: WorkspaceAction, args: Record<string, unkno
     default:
       return args
   }
-}
-
-function toNumber(value: unknown): number | null {
-  if (value === undefined || value === null || value === '') {
-    return null
-  }
-  if (typeof value === 'number') {
-    return Number.isSafeInteger(value) && value > 0 ? value : null
-  }
-  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
-    return null
-  }
-  const parsed = Number(value)
-  return Number.isSafeInteger(parsed) ? parsed : null
 }
 
 const EMPTY_STRING_LIST: readonly string[] = Object.freeze([])
@@ -1816,7 +1805,7 @@ function normalizeExecutorReturn(value: string | FrontendToolExecution): Fronten
 type UiEventNavigationWait =
   | { kind: 'none' }
   | { kind: 'ready' }
-  | { kind: 'opened-detail-pending'; taskId: number; label: string | null }
+  | { kind: 'opened-detail-pending'; taskId: number | string; label: string | null }
   | { kind: 'not-ready' }
 
 /**
@@ -1995,10 +1984,6 @@ function isUiEventType(name: string): name is UiEvent['type'] {
 
 /** 宽松 args → 判别联合 ui_event（必填字段缺失/类型不符时返回 null，不猜）。 */
 function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEvent | null {
-  const num = (value: unknown): number | null => {
-    const parsed = typeof value === 'number' ? value : Number(value)
-    return Number.isFinite(parsed) ? parsed : null
-  }
   switch (name) {
     case 'open_page': {
       const page = args.page
@@ -2007,7 +1992,7 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
         : null
     }
     case 'restore_task': {
-      const taskId = num(args.taskId)
+      const taskId = toTaskIdText(args.taskId)
       if (taskId === null) {
         return null
       }
@@ -2033,7 +2018,7 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
       return mode === 'MERGE' || mode === 'REPLACE' ? { type: 'set_import_mode', mode } : null
     }
     case 'run_job': {
-      const taskId = num(args.taskId)
+      const taskId = toTaskIdText(args.taskId)
       const jobType = args.jobType
       const types = ['EXPORT', 'PRECHECK', 'IMPORT', 'PUBLISH']
       return taskId !== null && typeof jobType === 'string' && types.includes(jobType)
@@ -2041,7 +2026,7 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
         : null
     }
     case 'cancel_job': {
-      const jobId = num(args.jobId)
+      const jobId = toTaskIdText(args.jobId)
       return jobId === null ? null : { type: 'cancel_job', jobId }
     }
     case 'download': {

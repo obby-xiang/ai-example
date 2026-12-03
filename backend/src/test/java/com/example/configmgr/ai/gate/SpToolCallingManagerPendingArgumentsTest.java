@@ -55,7 +55,7 @@ import static org.mockito.Mockito.when;
 
 class SpToolCallingManagerPendingArgumentsTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private SpToolCallingManager manager;
 
@@ -426,7 +426,7 @@ class SpToolCallingManagerPendingArgumentsTest {
 
     private void installResolver(DefinitionCatalog catalog) {
         ReflectionTestUtils.setField(this.manager, "createTaskReferenceResolver",
-                new CreateTaskReferenceResolver(catalog, this.mapper));
+                new CreateTaskReferenceResolver(catalog));
     }
 
     private ToolExecutionResult execute(String arguments) {

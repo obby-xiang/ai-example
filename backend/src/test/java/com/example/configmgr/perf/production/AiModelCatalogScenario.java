@@ -54,7 +54,7 @@ final class AiModelCatalogScenario implements ProductionScenario {
                     return AiConnectionProbe.ProbeResult.ok(200, 1L, List.of("model-v" + call));
                 });
         AiModelCatalog catalog = new AiModelCatalog(probe, configService, support.redis,
-                support.aiProperties, support.mapper);
+                support.aiProperties);
         Duration originalTtl = support.aiProperties.getConfig().getModelsCacheTtl();
         long scanBefore = support.commandMetrics.keyspaceScanPages();
         try {

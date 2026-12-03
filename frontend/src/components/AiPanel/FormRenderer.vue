@@ -449,7 +449,7 @@ interface UploadContext {
 interface AttachmentMeta {
   fileId: string
   fileName: string
-  size: number
+  size: number | string
 }
 
 const props = withDefaults(defineProps<{
@@ -1195,17 +1195,18 @@ function removeAttachment(key: string): void {
   delete attachmentRejections[key]
 }
 
-function formatBytes(size: number | undefined): string {
-  if (!size || size <= 0) {
+function formatBytes(size: number | string | undefined): string {
+  const bytes = typeof size === 'string' ? Number(size) : size
+  if (!bytes || bytes <= 0) {
     return ''
   }
-  if (size < 1024) {
-    return `${size} B`
+  if (bytes < 1024) {
+    return `${bytes} B`
   }
-  if (size < 1024 * 1024) {
-    return `${(size / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`
   }
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 // ── 错误（G-A / G-G） ──────────────────────────────────────────────────────

@@ -161,7 +161,7 @@ describe('C7-01 全局停用：不可用时发不出去，且原因如实上屏'
 describe('C7-02 只读任务：五条写事件 + 跳步骤一律拒执、零 API', () => {
   it('CANCELLED 任务 ⇒ select_defs / set_import_mode / run_job / cancel_job 全部 fail 且零副作用', async () => {
     const workspace = useWorkspaceStore()
-    workspace.taskId = 7
+    workspace.taskId = '7'
     workspace.taskType = 'EXPORT'
     workspace.taskStatus = 'CANCELLED'
 

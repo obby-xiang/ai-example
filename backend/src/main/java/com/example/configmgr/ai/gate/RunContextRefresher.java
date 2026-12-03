@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
@@ -86,7 +87,7 @@ public class RunContextRefresher {
      */
     public static final String EXTRA_UI_REGION_COUNT = "uiRegionCount";
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = AppJson.MAPPER;
 
     /**
      * 结构化 create_task 参数里的候选配置项（宿主槽位/表单放行判定用，不落任务条目）。

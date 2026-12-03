@@ -62,7 +62,7 @@ class AiControllerEventsPreparingTest {
 
 	private static final String SESSION_ID = "s-preparing";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 默认没有快照：正是"已 start、快照未建"这段。 */
 	private final RunStore store = mock(RunStore.class);
@@ -82,7 +82,7 @@ class AiControllerEventsPreparingTest {
 		this.controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), this.store, this.registry, this.cancellations,
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.mapper, this.properties,
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
 		ReflectionTestUtils.setField(this.controller, "frameStore", this.frameStore);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);

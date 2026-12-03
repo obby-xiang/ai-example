@@ -72,9 +72,9 @@ class ResumeContextCompactionTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final RunRegistry registry = mock(RunRegistry.class);
 
@@ -113,7 +113,7 @@ class ResumeContextCompactionTest {
 	@BeforeEach
 	void setUpEmitter() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
-		this.emitter = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), this.mapper,
+		this.emitter = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store),
 				Runnable::run, 256, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
 		this.wire = FrameWire.attachTo(this.emitter);

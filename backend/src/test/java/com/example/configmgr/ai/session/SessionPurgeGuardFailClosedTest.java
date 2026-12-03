@@ -47,7 +47,7 @@ class SessionPurgeGuardFailClosedTest {
 		when(this.redis.opsForValue()).thenReturn(values);
 		SessionPurgeGuard guard = new SessionPurgeGuard(this.redis);
 		RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.redis,
-				new MessageJsonCodec(new ObjectMapper()), Duration.ofHours(24), guard);
+				new MessageJsonCodec(), Duration.ofHours(24), guard);
 
 		assertThatThrownBy(() -> repository.saveAll("s-1", List.of(new UserMessage("收盘写回"))))
 			.as("守卫状态不可知时不得写回记忆")

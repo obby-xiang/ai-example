@@ -73,7 +73,7 @@ class SpToolCallingManagerJobFactTest {
     }
 
     private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry,
-            mock(ConfirmGate.class), this.toolRegistry, new MessageJsonCodec(new ObjectMapper()),
+            mock(ConfirmGate.class), this.toolRegistry, new MessageJsonCodec(),
             mock(ToolActivityBeacon.class), this.cancellations, new ToolResultLimiter(this.properties),
             List.of(), null, null, null, null, this.properties) {
         @Override

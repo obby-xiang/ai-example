@@ -1,10 +1,11 @@
 package com.example.configmgr.export.filter;
 
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.ObjectWriter;
 import lombok.NonNull;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -31,17 +32,16 @@ public class ExportJobInputStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = AppJson.MAPPER;
 
-    private final ObjectMapper canonicalMapper;
+    private final ObjectWriter canonicalWriter;
 
     private final Duration ttl;
 
-    public ExportJobInputStore(@NonNull StringRedisTemplate redis, @NonNull ObjectMapper mapper,
-                               @NonNull AppProperties properties) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public ExportJobInputStore(@NonNull StringRedisTemplate redis, @NonNull AppProperties properties) {
         this.redis = redis;
-        this.mapper = mapper;
-        this.canonicalMapper = mapper.copy().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+        this.canonicalWriter = AppJson.legacyCanonicalWriter();
         this.ttl = JobHeartbeatRegistry.runnerActiveTtlFor(properties.getJob().getMaxExecutionTime());
     }
 
@@ -114,7 +114,7 @@ public class ExportJobInputStore {
 
     private String fingerprint(long taskId, ExportFilterDraftStore.Draft confirmed) {
         try {
-            String source = taskId + "\n" + this.canonicalMapper.writeValueAsString(confirmed.items());
+            String source = taskId + "\n" + this.canonicalWriter.writeValueAsString(confirmed.items());
             return "sha256:" + DigestUtils.sha256Hex(source);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to fingerprint export job input", ex);

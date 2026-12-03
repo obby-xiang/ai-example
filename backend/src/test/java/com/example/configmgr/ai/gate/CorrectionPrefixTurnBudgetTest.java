@@ -77,7 +77,7 @@ class CorrectionPrefixTurnBudgetTest {
     private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
     private final SseChatEmitter emitter = mock(SseChatEmitter.class);
     private final ContextStateStore contextStore = mock(ContextStateStore.class);
-    private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+    private final MessageJsonCodec codec = new MessageJsonCodec();
     private final AiProperties properties = new AiProperties();
     private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
     private final AtomicInteger limit = new AtomicInteger();

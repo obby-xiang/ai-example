@@ -42,7 +42,7 @@ class RedisChatMemoryKeyNamespaceTest {
 
 	private final FakeMemoryRedis fake = new FakeMemoryRedis();
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(new ObjectMapper());
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis, this.codec,
 			Duration.ofHours(6));

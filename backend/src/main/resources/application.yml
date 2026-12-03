@@ -9,6 +9,14 @@ spring:
   application:
     name: config-mgr
 
+  autoconfigure:
+    # 唯一 ObjectMapper 由 AppJson 静态持有；排除 Boot 的 Jackson 自动配置，
+    # 项目内不允许出现任何 ObjectMapper Bean（详见开发规范）。
+    exclude:
+      - org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration
+      # Spring Data Web 会自建带默认 ObjectMapper 的投影转换器，与唯一实例禁令冲突。
+      - org.springframework.boot.autoconfigure.data.web.SpringDataWebAutoConfiguration
+
   threads:
     virtual:
       # DC-12：禁用虚拟线程（N3 裁决，第二棒执行）。全局翻转 ⇒ 业务 @Async（作业执行）
@@ -68,6 +76,8 @@ spring:
     # 关掉 baseline-on-migrate，避免"库里有别人的对象"时被静默 baseline（迁移未真正执行却记成成功）。
     baseline-on-migrate: false
 
+  # 说明：JacksonAutoConfiguration 已排除，以下 spring.jackson.* 不参与任何 ObjectMapper 的构建；
+  # 实际格式/时区/inclusion 以 AppJson.MAPPER 的静态配置为准（这里仅保留历史键，避免误读）。
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: GMT+8

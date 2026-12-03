@@ -32,7 +32,7 @@ class RedisFrameStoreSeqRepairTest {
 
 	private static final String RUN_ID = "run-seq-repair";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -185,7 +185,7 @@ class RedisFrameStoreSeqRepairTest {
 	void idlePerRunStateIsSweptAfterTheArchiveTtl() {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_700_000_000_000L);
-		RedisFrameStore store = new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000, now::get);
+		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 6000, now::get);
 
 		store.nextSeq("run-a");
 		store.nextSeq("run-b");
@@ -341,7 +341,7 @@ class RedisFrameStoreSeqRepairTest {
 
 	private RedisFrameStore store(FakeFrameRedis redis) {
 		redis.seedLeaseLessSnapshot(RUN_ID);
-		return new RedisFrameStore(redis.redis, MAPPER, this.properties, 6000);
+		return new RedisFrameStore(redis.redis, this.properties, 6000);
 	}
 
 	private long nextAndAppend(RedisFrameStore store, String type) {

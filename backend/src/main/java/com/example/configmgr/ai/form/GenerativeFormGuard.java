@@ -63,7 +63,7 @@ import java.util.Set;
 @Component
 public class GenerativeFormGuard implements FrontendToolGuard {
 
-	private final ObjectMapper objectMapper;
+	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/**
 	 * 附件登记簿（可为 null：只做 schema/值校验的单元路径）。null 时跳过"存在/归属/一次性"，
@@ -77,25 +77,23 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 	 */
 	private final FileStorageService fileStorage;
 
-	public GenerativeFormGuard(ObjectMapper objectMapper) {
-		this(objectMapper, (FormAttachmentStore) null);
+	public GenerativeFormGuard() {
+		this((FormAttachmentStore) null);
 	}
 
 	@org.springframework.beans.factory.annotation.Autowired
-	public GenerativeFormGuard(ObjectMapper objectMapper,
-			ObjectProvider<FormAttachmentStore> attachmentsProvider,
+	public GenerativeFormGuard(ObjectProvider<FormAttachmentStore> attachmentsProvider,
 			ObjectProvider<FileStorageService> fileStorageProvider) {
-		this(objectMapper, attachmentsProvider == null ? null : attachmentsProvider.getIfAvailable(),
+		this(attachmentsProvider == null ? null : attachmentsProvider.getIfAvailable(),
 				fileStorageProvider == null ? null : fileStorageProvider.getIfAvailable());
 	}
 
-	GenerativeFormGuard(ObjectMapper objectMapper, FormAttachmentStore attachments) {
-		this(objectMapper, attachments, null);
+	GenerativeFormGuard(FormAttachmentStore attachments) {
+		this(attachments, null);
 	}
 
-	GenerativeFormGuard(ObjectMapper objectMapper, FormAttachmentStore attachments,
+	GenerativeFormGuard(FormAttachmentStore attachments,
 			FileStorageService fileStorage) {
-		this.objectMapper = objectMapper;
 		this.attachments = attachments;
 		this.fileStorage = fileStorage;
 	}

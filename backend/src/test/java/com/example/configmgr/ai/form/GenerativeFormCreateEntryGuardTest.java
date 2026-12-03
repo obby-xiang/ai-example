@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class GenerativeFormCreateEntryGuardTest {
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(new ObjectMapper());
+	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
 	@Test
 	void exportEntryRejectsGeneralClarifyWithDefCodes() {

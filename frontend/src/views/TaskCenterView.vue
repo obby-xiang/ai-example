@@ -190,7 +190,7 @@ const createDialogVisible = ref(false)
 const creating = ref(false)
 const createForm = reactive<{ type: TaskType; title: string }>({ type: 'EXPORT', title: '' })
 
-const cancellingId = ref<number | null>(null)
+const cancellingId = ref<string | null>(null)
 
 /**
  * AR-08「数据截至时刻」：只显示 `HH:mm:ss`（列表最近一次**成功**加载的时刻）。
@@ -359,7 +359,7 @@ async function cancelTask(row: TaskSummary): Promise<void> {
   if (!confirmed) {
     return
   }
-  cancellingId.value = row.task.id ?? null
+  cancellingId.value = row.task.id === undefined ? null : String(row.task.id)
   try {
     const outcome = await taskStore.cancelJob(jobId)
     if (outcome.handled) {

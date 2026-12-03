@@ -74,7 +74,7 @@ class ThreeArgAssemblyConformanceTest {
 	@Test
 	void threeArgAssemblyUsesTheSharedAsyncPoolAndTheConfiguredQueueCapacity() throws Exception {
 		AiProperties defaults = new AiProperties();
-		RunRegistry registry = TestRunRegistryFactory.create(new InMemoryRunStore(), new ObjectMapper(), defaults);
+		RunRegistry registry = TestRunRegistryFactory.create(new InMemoryRunStore(), defaults);
 
 		SseChatEmitter out = registry.of(RUN_ID);
 		assertThat((Executor) fieldOf(out, "deliveryExecutor"))
@@ -94,7 +94,7 @@ class ThreeArgAssemblyConformanceTest {
 		AiProperties custom = new AiProperties();
 		custom.getSse().setDeliveryPoolSize(3);
 		custom.getSse().setDeliveryQueueCapacity(128);
-		RunRegistry registry = TestRunRegistryFactory.create(new InMemoryRunStore(), new ObjectMapper(), custom);
+		RunRegistry registry = TestRunRegistryFactory.create(new InMemoryRunStore(), custom);
 
 		SseChatEmitter out = registry.of(RUN_ID);
 		assertThat(((ThreadPoolExecutor) fieldOf(out, "deliveryExecutor")).getCorePoolSize())
@@ -113,7 +113,7 @@ class ThreeArgAssemblyConformanceTest {
 		assertThat(SseChatEmitter.sharedDeliveryExecutorOrDirect())
 				.as("前置：进程级静态池已装配").isInstanceOf(ThreadPoolExecutor.class);
 
-		SseChatEmitter out = TestRunRegistryFactory.create(new InMemoryRunStore(), new ObjectMapper(), null).of(RUN_ID);
+		SseChatEmitter out = TestRunRegistryFactory.create(new InMemoryRunStore(), null).of(RUN_ID);
 		assertThat((Executor) fieldOf(out, "deliveryExecutor"))
 				.as("两参装配固定同步直执，不受静态池已装配影响").isNotInstanceOf(ThreadPoolExecutor.class);
 		assertThat(queueCapacityOf(out)).as("两参装配回落配置缺省容量")
@@ -124,7 +124,7 @@ class ThreeArgAssemblyConformanceTest {
 
 	@Test
 	void staticPoolIsNotConfiguredByTheTwoArgPathAndEvictedTotalIsOnlyMonotonic() throws Exception {
-		TestRunRegistryFactory.create(new InMemoryRunStore(), new ObjectMapper(), null).of("run-two-arg-static");
+		TestRunRegistryFactory.create(new InMemoryRunStore(), null).of("run-two-arg-static");
 		assertThat(SseChatEmitter.sharedDeliveryExecutorOrDirect())
 				.as("两参装配绝不装配进程静态池（否则同 JVM 内后续用例被悄悄变异步）")
 				.isNotInstanceOf(ThreadPoolExecutor.class);
@@ -133,7 +133,7 @@ class ThreeArgAssemblyConformanceTest {
 		// 不断言绝对值 —— 绝对值随执行顺序漂移是它的既定语义，不是本用例的判据。
 		long before = ((Number) SseChatEmitter.deliveryPoolMetrics().get("evicted")).longValue();
 		AiProperties defaults = new AiProperties();
-		RunRegistry registry = TestRunRegistryFactory.create(new InMemoryRunStore(), new ObjectMapper(), defaults);
+		RunRegistry registry = TestRunRegistryFactory.create(new InMemoryRunStore(), defaults);
 		SseChatEmitter out = registry.of("run-evicted-monotonic");
 		FrameWire wire = FrameWire.attachTo(out);
 		out.messageBoundary("start", "text", null);
@@ -150,7 +150,7 @@ class ThreeArgAssemblyConformanceTest {
 	void threeArgAssemblyKeepsSingleSubscriberFifoAndContiguousSeq() throws Exception {
 		AiProperties props = new AiProperties();
 		props.getSse().setDeliveryPoolSize(4);
-		SseChatEmitter out = TestRunRegistryFactory.create(new InMemoryRunStore(), new ObjectMapper(), props).of(RUN_ID);
+		SseChatEmitter out = TestRunRegistryFactory.create(new InMemoryRunStore(), props).of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 
 		int frames = 200;

@@ -56,7 +56,7 @@ class TaskSlotResolverTest {
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of());
 
         AiContext enriched = this.withTasks.enrich(context, null, List.of());
-        boolean accepted = new GenerativeFormGuard(new com.fasterxml.jackson.databind.ObjectMapper())
+        boolean accepted = new GenerativeFormGuard()
                 .inspectArguments(GenerativeFormRules.TOOL_NAME,
                         "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"scenario\":\"CLARIFY\",\"fields\":["
                                 + "{\"key\":\"defs\",\"label\":\"配置项\",\"type\":\"text\"}]}}", enriched)

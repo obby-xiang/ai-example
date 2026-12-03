@@ -411,7 +411,7 @@ class ConfirmGateLeaseTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		snapshot.setModelId("test-model");
 		com.example.configmgr.ai.memory.MessageJsonCodec codec =
-				new com.example.configmgr.ai.memory.MessageJsonCodec(new com.fasterxml.jackson.databind.ObjectMapper());
+				new com.example.configmgr.ai.memory.MessageJsonCodec();
 		snapshot.setMessageJson(codec.serializeAll(List.of(new org.springframework.ai.chat.messages.SystemMessage("system"),
 				new org.springframework.ai.chat.messages.UserMessage("request"))));
 		this.store.save(snapshot);

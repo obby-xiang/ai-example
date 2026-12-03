@@ -2,6 +2,7 @@ package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.slot.TaskSlots;
+import com.example.configmgr.config.AppJson;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -207,7 +208,7 @@ public class ContextBuilder {
 
     private final TaskService taskService;
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = AppJson.MAPPER;
 
     /**
      * Builds a compact snapshot of the current workspace state to inject into the system message.

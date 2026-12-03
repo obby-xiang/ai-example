@@ -35,7 +35,7 @@ class KbSampleSeederConcurrencyTest {
 	@Test
 	void twoSeedersProduceOneCompleteCopy() throws Exception {
 		Path target = this.tempDir.resolve("kb");
-		KbManifest manifest = KbManifest.parse(readClasspathManifest(), new ObjectMapper());
+		KbManifest manifest = KbManifest.parse(readClasspathManifest());
 		manifest.validate();
 
 		List<Boolean> results = runConcurrently(target, 2);
@@ -78,7 +78,7 @@ class KbSampleSeederConcurrencyTest {
 	}
 
 	private List<Boolean> runConcurrently(Path target, int instances) throws Exception {
-		ObjectMapper mapper = new ObjectMapper();
+		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 		ExecutorService pool = Executors.newFixedThreadPool(instances);
 		CyclicBarrier barrier = new CyclicBarrier(instances);
 		try {
@@ -86,7 +86,7 @@ class KbSampleSeederConcurrencyTest {
 			for (int i = 0; i < instances; i++) {
 				Callable<Boolean> task = () -> {
 					barrier.await(30, TimeUnit.SECONDS);
-					return new KbSampleSeeder(target, mapper).seedIfAbsent();
+					return new KbSampleSeeder(target).seedIfAbsent();
 				};
 				futures.add(pool.submit(task));
 			}

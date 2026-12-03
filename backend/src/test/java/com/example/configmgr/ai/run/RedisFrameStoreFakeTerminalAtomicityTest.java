@@ -16,11 +16,11 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
 
     private static final String RUN_ID = "fake-terminal-atomicity";
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
     private final FakeFrameRedis redis = new FakeFrameRedis();
 
-    private final RedisFrameStore store = new RedisFrameStore(this.redis.redis, MAPPER, new AiProperties());
+    private final RedisFrameStore store = new RedisFrameStore(this.redis.redis, new AiProperties());
 
     private RequestContextUtils.SafeCloseable identity;
 
@@ -122,6 +122,19 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
     private void seedSnapshot(String status, long epoch) {
         this.redis.rawValues.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID),
                 "{\"status\":\"" + status + "\",\"runEpoch\":\"" + epoch + "\"}");
+    }
+
+    @Test
+    void allocateAndAppendSupportsStringifiedSeqPayload() {
+        seedSnapshot(RunSnapshot.RUNNING, 0L);
+
+        FrameStore.AppendResult result = this.store.appendAndAllocateSeq(RUN_ID, frame("delta", 5L, "string-seq"),
+                payloadFactory());
+
+        assertThat(result.seq()).isPositive();
+        String archived = new String(result.payload(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(archived).contains("\"seq\":\"" + result.seq() + "\"");
+        assertThat(this.redis.streamIds(this.store.streamKey(RUN_ID))).containsExactly(result.seq() + "-0");
     }
 
     private static Map<String, Object> frame(String type, long seq, String text) {

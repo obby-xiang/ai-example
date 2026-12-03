@@ -13,18 +13,18 @@ export interface PublishToolLink {
   sessionId: string
 }
 
-const links = new Map<number, PublishToolLink>()
+const links = new Map<string, PublishToolLink>()
 
-export function linkPublishTool(jobId: number, link: PublishToolLink): void {
-  links.set(jobId, link)
+export function linkPublishTool(jobId: number | string, link: PublishToolLink): void {
+  links.set(String(jobId), link)
 }
 
-export function findPublishTool(jobId: number): PublishToolLink | undefined {
-  return links.get(jobId)
+export function findPublishTool(jobId: number | string): PublishToolLink | undefined {
+  return links.get(String(jobId))
 }
 
-export function unlinkPublishTool(jobId: number): void {
-  links.delete(jobId)
+export function unlinkPublishTool(jobId: number | string): void {
+  links.delete(String(jobId))
 }
 
 export function clearPublishToolLinks(): void {

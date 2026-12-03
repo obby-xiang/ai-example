@@ -75,8 +75,8 @@ export interface ConditionItem {
 
 /** 任务条目（一个任务选中的配置项）。 */
 export interface TaskItem {
-  id?: number
-  taskId: number
+  id?: number | string
+  taskId: number | string
   defCode: string
   sortOrder: number
   status: TaskItemStatus | string
@@ -84,7 +84,7 @@ export interface TaskItem {
 
 /** 任务本体。 */
 export interface Task {
-  id?: number
+  id?: number | string
   type: TaskType
   title: string
   /** 当前步骤 key，如 SELECT_DEFS / UPLOAD / DONE */
@@ -101,8 +101,8 @@ export interface Task {
 
 /** 任务文件（上传件 / 导出结果 / 模板）。 */
 export interface TaskFile {
-  id?: number
-  taskId: number
+  id?: number | string
+  taskId: number | string
   defCode: string
   /** TEMPLATE / UPLOAD / EXPORT */
   fileType: 'TEMPLATE' | 'UPLOAD' | 'EXPORT' | string

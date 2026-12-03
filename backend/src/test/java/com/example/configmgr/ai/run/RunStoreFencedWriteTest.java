@@ -52,7 +52,7 @@ class RunStoreFencedWriteTest {
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -62,9 +62,9 @@ class RunStoreFencedWriteTest {
 	private final LeaseService leaseB = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-b");
 
-	private final RunStore storeA = new RunStore(this.fake.redis, this.mapper, this.properties, this.leaseA);
+	private final RunStore storeA = new RunStore(this.fake.redis, this.properties, this.leaseA);
 
-	private final RunStore storeB = new RunStore(this.fake.redis, this.mapper, this.properties, this.leaseB);
+	private final RunStore storeB = new RunStore(this.fake.redis, this.properties, this.leaseB);
 
 	private ListAppender<ILoggingEvent> appender;
 
@@ -219,7 +219,7 @@ class RunStoreFencedWriteTest {
 		// 取消侧已落库（终态出口不在本实例走过 ⇒ 本实例仍持租，走 fence 写分支）
 		RunSnapshot cancelled = load();
 		cancelled.setStatus(RunSnapshot.CANCELLED);
-		this.fake.strings.put(RUN_KEY, this.mapper.writeValueAsString(cancelled));
+		this.fake.strings.put(RUN_KEY, com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(cancelled));
 
 		AtomicInteger fenceReads = new AtomicInteger();
 		ValueOperations<String, String> fenceUnreadable = mock(ValueOperations.class);

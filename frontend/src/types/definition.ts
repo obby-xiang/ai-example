@@ -27,7 +27,7 @@ export interface ConfigFieldOption {
  * Jackson 去掉 `is` 前缀后属性名即为 `key`（写类型前已核对实体与 S4.2 约定）。
  */
 export interface ConfigField {
-    id?: number
+    id?: number | string
     /** 所属配置编码（后端字段 defCode，@JoinColumn def_code） */
     defCode: string
     /** 字段编码 */
@@ -51,7 +51,7 @@ export interface ConfigField {
 
 /** 配置定义（含字段列表，fields 为 EAGER 且按 sortOrder 升序）。 */
 export interface ConfigDefinition {
-    id?: number
+    id?: number | string
     code: string
     name: string
     level: ConfigLevel
@@ -60,7 +60,7 @@ export interface ConfigDefinition {
     deps?: string | null
     keyword?: string | null
     fields: ConfigField[]
-    /** LocalDateTime → 'yyyy-MM-dd HH:mm:ss'（JacksonConfig 固定格式） */
+    /** LocalDateTime → ISO-8601（AppJson.MAPPER/JavaTimeModule 实际输出，形如 `2026-10-07T01:12:20.597158`） */
     createdAt?: string
     updatedAt?: string
 }

@@ -55,7 +55,7 @@ class SseFrameSizeLimitTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 投递身份作用域：写出器按"记录身份优先、请求身份兜底"解析，缺身份则帧不归档不投递。 */
 	private RequestContextUtils.SafeCloseable identity;
@@ -66,7 +66,7 @@ class SseFrameSizeLimitTest {
 	void bindIdentityAndEmitter() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.out = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store),
-				this.mapper, Runnable::run, 256, LIMIT, SseWriteBudget.direct(), null, null, null);
+				Runnable::run, 256, LIMIT, SseWriteBudget.direct(), null, null, null);
 	}
 
 	@AfterEach
@@ -149,7 +149,7 @@ class SseFrameSizeLimitTest {
 		frame.put("type", "tool_result");
 		frame.put("payload", "z".repeat(9_000));
 
-		byte[] bytes = FrameSizeLimiter.apply(frame, this.mapper, LIMIT);
+		byte[] bytes = FrameSizeLimiter.apply(frame, LIMIT);
 
 		assertThat(bytes).isNotNull();
 		assertThat(bytes.length).as("不可截字段占主导时无法压到上限内").isGreaterThan(LIMIT);
@@ -167,7 +167,7 @@ class SseFrameSizeLimitTest {
 	void frameTruncationOverridesModelViewNoticeCode() {
 		ToolResultLimiter limiter = new ToolResultLimiter(new AiProperties());
 		SseChatEmitter emitter = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store),
-				this.mapper, Runnable::run, 256, LIMIT, SseWriteBudget.direct(), null, null, limiter);
+				Runnable::run, 256, LIMIT, SseWriteBudget.direct(), null, null, limiter);
 		String full = "p".repeat(25_000);
 
 		emitter.toolResult(pending("call-both"), true, false, full);
@@ -189,7 +189,7 @@ class SseFrameSizeLimitTest {
 	void modelViewTruncationCarriesItsOwnNoticeCode() {
 		ToolResultLimiter limiter = new ToolResultLimiter(new AiProperties());
 		SseChatEmitter emitter = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store),
-				this.mapper, Runnable::run, 256, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
+				Runnable::run, 256, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				SseWriteBudget.direct(), null, null, limiter);
 		String full = "m".repeat(25_000);
 

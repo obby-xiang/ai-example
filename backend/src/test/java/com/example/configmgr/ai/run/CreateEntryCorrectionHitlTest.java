@@ -132,11 +132,11 @@ class CreateEntryCorrectionHitlTest {
         }
     };
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-    private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+    private final MessageJsonCodec codec = new MessageJsonCodec();
 
-    private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+    private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
     private final AiProperties properties = new AiProperties();
 
@@ -244,7 +244,6 @@ class CreateEntryCorrectionHitlTest {
         this.toolContext.getBeanFactory().registerSingleton("jobService", this.jobService);
         this.toolContext.getBeanFactory().registerSingleton("exportLaunchService", this.exportLaunchService);
         this.toolContext.getBeanFactory().registerSingleton("runStore", this.store);
-        this.toolContext.getBeanFactory().registerSingleton("objectMapper", this.mapper);
         this.toolContext.registerBean(com.example.configmgr.ai.slot.DefinitionSlotCatalog.class);
         this.toolContext.registerBean(AiTools.class);
         this.toolContext.registerBean(ToolRegistry.class);
@@ -285,7 +284,7 @@ class CreateEntryCorrectionHitlTest {
                 this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of(),
                 preflight, null, null, null, this.properties);
         this.manager.setExportFilterDraftStore(this.exportDraftStore);
-        CreateTaskReferenceResolver referenceResolver = new CreateTaskReferenceResolver(definitionCatalog(), this.mapper,
+        CreateTaskReferenceResolver referenceResolver = new CreateTaskReferenceResolver(definitionCatalog(),
                 this.definitionService, this.dataRows, new com.example.configmgr.export.filter.TaxUnitCatalog(),
                 new ExportFilterConditionValidator(this.exportSchemaService, mock(ExportFilterOptionService.class)));
         manager.setCreateTaskReferenceResolver(referenceResolver);
@@ -328,7 +327,6 @@ class CreateEntryCorrectionHitlTest {
         ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
         ReflectionTestUtils.setField(this.service, "createTaskReferenceResolver", referenceResolver);
         ReflectionTestUtils.setField(this.service, "definitionCatalog", definitionCatalog());
-        ReflectionTestUtils.setField(this.service, "objectMapper", this.mapper);
         this.service.setTaskSlotResolver(new TaskSlotResolver());
         ThreadPoolTaskExecutor suspendExecutor = mock(ThreadPoolTaskExecutor.class);
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -1588,7 +1586,7 @@ class CreateEntryCorrectionHitlTest {
                 .thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, false, null,
                         ConfirmGate.ResumeTrigger.notApplicable()));
         AiController controller = new AiController(mock(AiAvailability.class), null, null, null, null, null, null,
-                controllerGate, controllerStore, this.registry, this.cancellations, null, null, this.mapper,
+                controllerGate, controllerStore, this.registry, this.cancellations, null, null,
                 this.properties, null, null);
         ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
         MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller).build();

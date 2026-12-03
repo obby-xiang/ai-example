@@ -12,7 +12,8 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 /** 输出只写 PERF_OUTPUT_DIR；不写密码、不写环境原值。 */
 public final class OutputWriter {
 
-	private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+	private static final com.fasterxml.jackson.databind.ObjectWriter MAPPER =
+			com.example.configmgr.config.AppJson.MAPPER.writerWithDefaultPrettyPrinter();
 
 	private final Path directory;
 

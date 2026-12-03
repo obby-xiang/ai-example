@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OutputCaptureExtension.class)
 class RedisFrameStoreTerminalAtomicityIT {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
     private LettuceConnectionFactory connectionFactory;
 
@@ -49,7 +49,7 @@ class RedisFrameStoreTerminalAtomicityIT {
         this.connectionFactory.start();
         this.redis = new StringRedisTemplate(this.connectionFactory);
         this.redis.afterPropertiesSet();
-        this.store = new RedisFrameStore(this.redis, MAPPER, new AiProperties());
+        this.store = new RedisFrameStore(this.redis, new AiProperties());
     }
 
     @AfterEach
@@ -72,7 +72,7 @@ class RedisFrameStoreTerminalAtomicityIT {
 
     @Test
     void competingTerminalWritersHaveOneLogicalWinnerAndNoLaterFrames() throws Exception {
-        RedisFrameStore other = new RedisFrameStore(this.redis, MAPPER, new AiProperties());
+        RedisFrameStore other = new RedisFrameStore(this.redis, new AiProperties());
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -119,7 +119,7 @@ class RedisFrameStoreTerminalAtomicityIT {
 
     @Test
     void ordinaryFramesKeepAtomicSequenceAndReplay() {
-        RedisFrameStore other = new RedisFrameStore(this.redis, MAPPER, new AiProperties());
+        RedisFrameStore other = new RedisFrameStore(this.redis, new AiProperties());
 
         FrameStore.AppendResult first = this.store.appendAndAllocateSeq(this.runId, ordinary("delta", 100L),
                 payloadFactory());
@@ -222,7 +222,7 @@ class RedisFrameStoreTerminalAtomicityIT {
     void sameGenerationRunningCompetingTerminalStillHasOnlyOneWinner() throws Exception {
         seedRunState(RunSnapshot.RUNNING, 1L);
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, this.runId), "1");
-        RedisFrameStore other = new RedisFrameStore(this.redis, MAPPER, new AiProperties());
+        RedisFrameStore other = new RedisFrameStore(this.redis, new AiProperties());
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
         try {

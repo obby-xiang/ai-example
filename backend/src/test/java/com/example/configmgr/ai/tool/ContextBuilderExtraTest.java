@@ -24,7 +24,7 @@ import static org.mockito.Mockito.mock;
  */
 class ContextBuilderExtraTest {
 
-    private final ContextBuilder builder = new ContextBuilder(mock(TaskService.class), new ObjectMapper());
+    private final ContextBuilder builder = new ContextBuilder(mock(TaskService.class));
 
     @Test
     void onlyWhitelistedKeysAreInjected() {

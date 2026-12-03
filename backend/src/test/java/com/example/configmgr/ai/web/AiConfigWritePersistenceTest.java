@@ -67,7 +67,7 @@ class AiConfigWritePersistenceTest {
 	@Autowired
 	private AiProviderRegistry registry;
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** JUnit 5 每个方法一个新实例 ⇒ 跨方法共享的状态必须是 static。 */
 	private static Long providerId;
@@ -180,12 +180,12 @@ class AiConfigWritePersistenceTest {
 						+ "\"allowUserParams\":false}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.modelId").value("m-1"))
-			.andExpect(jsonPath("$.data.providerId").value(providerId));
+			.andExpect(jsonPath("$.data.providerId").value(providerId.toString()));
 
 		this.mockMvc.perform(get("/api/ai/settings/defaults"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.modelId").value("m-1"))
-			.andExpect(jsonPath("$.data.providerId").value(providerId))
+			.andExpect(jsonPath("$.data.providerId").value(providerId.toString()))
 			.andExpect(jsonPath("$.data.temperature").value(0.3))
 			.andExpect(jsonPath("$.data.topP").value(0.9))
 			.andExpect(jsonPath("$.data.maxTokens").value(1024))

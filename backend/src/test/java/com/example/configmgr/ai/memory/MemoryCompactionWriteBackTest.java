@@ -86,9 +86,9 @@ class MemoryCompactionWriteBackTest {
 
 	private final FakeMemoryRedis fake = new FakeMemoryRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final java.util.concurrent.atomic.AtomicInteger windowReplacements = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -127,7 +127,7 @@ class MemoryCompactionWriteBackTest {
 		}
 	};
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final InMemoryContextStateStore contextStore = new InMemoryContextStateStore();
 

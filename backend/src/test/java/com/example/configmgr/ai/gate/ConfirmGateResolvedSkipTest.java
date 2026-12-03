@@ -73,14 +73,14 @@ class ConfirmGateResolvedSkipTest {
 
 	private final InMemoryRunStore store = spy(new InMemoryRunStore());
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	/** 真实注册表 + 真实写出器（{@code properties == null} ⇒ 同步直执，帧序确定）。 */
-	private final SseChatEmitter out = TestRunRegistryFactory.create(this.store, this.mapper, null).of(RUN_ID);
+	private final SseChatEmitter out = TestRunRegistryFactory.create(this.store, null).of(RUN_ID);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null, this.out);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null, this.out);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 

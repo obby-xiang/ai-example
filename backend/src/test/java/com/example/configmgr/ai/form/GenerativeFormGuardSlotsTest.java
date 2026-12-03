@@ -15,9 +15,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class GenerativeFormGuardSlotsTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-    private final GenerativeFormGuard guard = new GenerativeFormGuard(this.mapper);
+    private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
     @Test
     void selectDefinitionsFormIsRejectedWhenDefCodesKnown() {

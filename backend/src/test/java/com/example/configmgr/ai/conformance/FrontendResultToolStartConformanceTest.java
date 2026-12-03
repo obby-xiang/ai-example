@@ -81,9 +81,9 @@ class FrontendResultToolStartConformanceTest {
 	// 与生产存储同语义：pending 读出的是副本；否则 submit 的就地改写会先污染存储态，决策口误判 DUPLICATE。
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final AiProperties properties = new AiProperties();
 
@@ -168,7 +168,7 @@ class FrontendResultToolStartConformanceTest {
 		snapshot.setModelId("test-model");
 		snapshot.setContext(AiContext.of("tasks", null, null, null, null).toMap());
 		this.store.save(snapshot);
-		this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, this.mapper,
+		this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames,
 			Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 			AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 			com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null) {
@@ -192,7 +192,7 @@ class FrontendResultToolStartConformanceTest {
 		}
 	};
 
-		this.registry = new RunRegistry(this.store, this.mapper, null, this.frames, null, null,
+		this.registry = new RunRegistry(this.store, null, this.frames, null, null,
 			null) {
 		@Override
 		public SseChatEmitter of(String runId) {

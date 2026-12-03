@@ -40,7 +40,7 @@ class SseChatEmitterLockIoTest {
 
 	private static final String RUN_ID = "run-lock-io";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
@@ -122,7 +122,7 @@ class SseChatEmitterLockIoTest {
 	}
 
 	private SseChatEmitter emitter() {
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, this.frames, MAPPER, Runnable::run,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				SseWriteBudget.direct(), this.bus, this.listener, null);
 		this.bus.emitter.set(out);

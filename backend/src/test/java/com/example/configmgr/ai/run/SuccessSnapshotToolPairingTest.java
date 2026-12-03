@@ -33,9 +33,9 @@ class SuccessSnapshotToolPairingTest {
 
 	private static final String SESSION_ID = "session-success-tool-pairing";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	@Test
 	void successSnapshotPreservesToolPairsReasoningAndEntryIdentity() throws Exception {

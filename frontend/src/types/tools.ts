@@ -490,13 +490,13 @@ export type WorkspacePageId = 'tasks' | 'export' | 'import' | 'definitions' | 'd
 /** 一键恢复向导的目标（任务中心 → 向导）。 */
 export type UiEvent =
   | { type: 'open_page'; page: WorkspacePageId }
-  | { type: 'restore_task'; taskId: number; taskType?: TaskType }
+  | { type: 'restore_task'; taskId: number | string; taskType?: TaskType }
   | { type: 'goto_step'; step: string }
   | { type: 'select_defs'; task: 'export' | 'import'; defCodes: readonly string[] }
   | { type: 'set_import_mode'; mode: 'MERGE' | 'REPLACE' }
-  | { type: 'run_job'; jobType: JobType; taskId: number }
-  | { type: 'cancel_job'; jobId: number }
-  | { type: 'export_started'; taskId: number }
+  | { type: 'run_job'; jobType: JobType; taskId: number | string }
+  | { type: 'cancel_job'; jobId: number | string }
+  | { type: 'export_started'; taskId: number | string }
   | { type: 'import_batch'; batchId: number }
   | { type: 'import_action'; action: 'check' | 'import' | 'publish'; batchId?: number }
   | { type: 'download'; url: string; filename?: string }

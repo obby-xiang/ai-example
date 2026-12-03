@@ -57,7 +57,9 @@ final class TestmapRecorder {
             "$MockitoMock$", "$ByteBuddy$", "$$EnhancerBySpringCGLIB$$", "$EnhancerBySpringCGLIB$",
             "$Proxy", "$jdkProxy$", "$HibernateProxy$", "$FastClassBySpringCGLIB$");
     private static final Path OUT_DIR = Paths.get("target", "testmap");
-    private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    private static final ObjectMapper JSON = com.example.configmgr.config.AppJson.MAPPER;
+    private static final com.fasterxml.jackson.databind.ObjectWriter JSON_PRETTY =
+            JSON.writerWithDefaultPrettyPrinter();
 
     /** 测试类 FQN → 触达的生产类 FQN（跨线程并发写）。 */
     private static final Map<String, Set<String>> DEPS = new ConcurrentHashMap<>();
@@ -734,7 +736,7 @@ final class TestmapRecorder {
         root.put("meta", meta);
         root.put("tests", merged);
         root.put("index", index);
-        JSON.writeValue(OUT_DIR.resolve("map.json").toFile(), root);
+        JSON_PRETTY.writeValue(OUT_DIR.resolve("map.json").toFile(), root);
 
         // 原始快照（含 hit 标记，排障用；不参与选择）
         Map<String, Object> raw = new LinkedHashMap<>();
@@ -747,7 +749,7 @@ final class TestmapRecorder {
             rawTests.put(e.getKey(), one);
         }
         raw.put("tests", rawTests);
-        JSON.writeValue(OUT_DIR.resolve("raw").resolve(headSha() + "-" + ProcessHandle.current().pid() + ".json").toFile(), raw);
+        JSON_PRETTY.writeValue(OUT_DIR.resolve("raw").resolve(headSha() + "-" + ProcessHandle.current().pid() + ".json").toFile(), raw);
 
         System.out.printf("[testmap] 录制完成：测试类 %d、生产类 %d、依赖对 %d、键覆盖 %.2f%%%s%n",
                 merged.size(), prod.size(), pairs, ratio * 100,

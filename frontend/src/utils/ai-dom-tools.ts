@@ -266,7 +266,7 @@ function shouldReduceMotion(): boolean {
 interface UiContext {
   pageId: string | null
   step: string | null
-  taskId: number | null
+  taskId: number | string | null
 }
 
 /** 当前工作区上下文（无活动 pinia 时退化为"未知页面"，仅测试/工具脚本会走到）。 */

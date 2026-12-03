@@ -85,7 +85,7 @@ class ToolPreflightGateTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, new ObjectMapper(), null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
 

@@ -37,7 +37,7 @@ class RunRegistryTerminalRecycleTest {
 
 	private static final TenantUser TENANT = new TenantUser(TENANT_ID, USER_ID);
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -76,7 +76,7 @@ class RunRegistryTerminalRecycleTest {
 	@Test
 	void terminalCompletionReleasesTheRegistryEntryAndTheWakeSubscription() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry registry = new RunRegistry(this.store, MAPPER, null, frames, this.bus, this.listener, null);
+		RunRegistry registry = new RunRegistry(this.store, null, frames, this.bus, this.listener, null);
 		SseChatEmitter out = registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 
@@ -109,7 +109,7 @@ class RunRegistryTerminalRecycleTest {
 	@Test
 	void subscriberDetachWithoutTerminalKeepsTheEmitterForReattach() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		RunRegistry registry = new RunRegistry(this.store, MAPPER, null, frames, this.bus, this.listener, null);
+		RunRegistry registry = new RunRegistry(this.store, null, frames, this.bus, this.listener, null);
 		SseChatEmitter out = registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 
@@ -130,8 +130,8 @@ class RunRegistryTerminalRecycleTest {
 	@Test
 	void closingARunReleasesItsFrameStorePerRunBookkeeping() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		RedisFrameStore frames = new RedisFrameStore(redis.redis, MAPPER, new AiProperties(), 6000);
-		RunRegistry registry = new RunRegistry(this.store, MAPPER, null, frames, null, null, null);
+		RedisFrameStore frames = new RedisFrameStore(redis.redis, new AiProperties(), 6000);
+		RunRegistry registry = new RunRegistry(this.store, null, frames, null, null, null);
 
 		SseChatEmitter out = registry.of(RUN_ID);
 		out.start("s-1");
@@ -156,7 +156,7 @@ class RunRegistryTerminalRecycleTest {
 	@Test
 	void hookInstalledAfterTerminalCompletionRecyclesImmediately() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
-		SseChatEmitter late = new SseChatEmitter(RUN_ID, this.store, frames, MAPPER, Runnable::run,
+		SseChatEmitter late = new SseChatEmitter(RUN_ID, this.store, frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				com.example.configmgr.common.sse.SseWriteBudget.direct(), this.bus, this.listener, this.limiter);

@@ -40,7 +40,7 @@ class SseChatEmitterFrameStoreTest {
 
 	private final FakeWakeBus bus = new FakeWakeBus(this.journal);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 投递身份作用域：写出器按身份解析后才能归档/取号。 */
 	private RequestContextUtils.SafeCloseable identity;
@@ -364,13 +364,13 @@ class SseChatEmitterFrameStoreTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private SseChatEmitter emitter(RunStore store, FrameStore frames) {
-		return new SseChatEmitter(RUN_ID, store, frames, this.mapper, Runnable::run,
+		return new SseChatEmitter(RUN_ID, store, frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				SseWriteBudget.direct(), this.bus, null, null);
 	}
 
 	private SseChatEmitter emitter(RunStore store) {
-		return new SseChatEmitter(RUN_ID, store, this.frames, this.mapper, Runnable::run,
+		return new SseChatEmitter(RUN_ID, store, this.frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				SseWriteBudget.direct(), this.bus, null, null);
 	}

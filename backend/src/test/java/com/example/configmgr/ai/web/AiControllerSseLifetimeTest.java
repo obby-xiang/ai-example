@@ -122,7 +122,7 @@ class AiControllerSseLifetimeTest {
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
 				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), this.runStore, this.runRegistry,
 				mock(CancellationRegistry.class), redisAvailability, mock(ThreadPoolTaskExecutor.class),
-				new ObjectMapper(), props, mock(Environment.class),
+				props, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		// 批① 入口闸门是字段注入（构造器签名不变）：本类要过 chat() 的闸门，故灌入两个组件。
 		org.springframework.test.util.ReflectionTestUtils.setField(controller, "inputSanitizer",

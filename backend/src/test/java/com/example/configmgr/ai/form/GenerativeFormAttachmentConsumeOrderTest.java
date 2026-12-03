@@ -61,7 +61,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 
 	private final InMemoryStore store = new InMemoryStore();
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(new ObjectMapper(), this.store,
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(this.store,
 			storageService());
 
 	@AfterAll
@@ -115,7 +115,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 		// 生产实现（Redis 登记簿的进程内路径）+ 只对 consume 注入故障：findByForm 是真实语义，
 		// 不是"默认空表"的替身，避免收口回收被空表悄悄跳过而假绿。
 		FailingConsumeStore production = new FailingConsumeStore();
-		GenerativeFormGuard productionGuard = new GenerativeFormGuard(new ObjectMapper(), production,
+		GenerativeFormGuard productionGuard = new GenerativeFormGuard(production,
 				storageService());
 		FormAttachmentStore.Attachment first = production.register("run-1", "call-1", "sess-1", "evidence.pdf",
 				sizeOf(evidence), "application/pdf", evidence.getFileName().toString());
@@ -174,7 +174,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 	@Test
 	void formWaitingPastItsRegistrationTtlIsStillSubmittableBecauseRenewalTouchesIt() throws Exception {
 		ExpiringStore expiring = new ExpiringStore();
-		GenerativeFormGuard expiringGuard = new GenerativeFormGuard(new ObjectMapper(), expiring);
+		GenerativeFormGuard expiringGuard = new GenerativeFormGuard(expiring);
 		com.example.configmgr.ai.conformance.InMemoryRunStore runStore =
 				new com.example.configmgr.ai.conformance.InMemoryRunStore();
 		runStore.seedRun("run-touch", "sess-touch");
@@ -186,7 +186,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 		pending.setArguments(ONE_ATTACHMENT);
 		runStore.putPending("run-touch", pending);
 		com.example.configmgr.ai.run.RunRegistry registry = com.example.configmgr.ai.run.TestRunRegistryFactory.create(runStore,
-				new ObjectMapper(), null);
+				null);
 		com.example.configmgr.ai.run.CancellationRegistry cancellations = org.mockito.Mockito
 			.mock(com.example.configmgr.ai.run.CancellationRegistry.class);
 		org.mockito.Mockito.when(cancellations.cancelState("run-touch")).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -219,7 +219,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 
 		// 对照：同样 25 小时但没有续期 ⇒ 登记已过期，提交被拒（ATTACHMENT_NOT_FOUND）
 		ExpiringStore idle = new ExpiringStore();
-		GenerativeFormGuard idleGuard = new GenerativeFormGuard(new ObjectMapper(), idle);
+		GenerativeFormGuard idleGuard = new GenerativeFormGuard(idle);
 		FormAttachmentStore.Attachment stale = idle.register("run-idle", "call-idle", "sess-idle", "idle.pdf", 9L,
 				"application/pdf", null);
 		idle.advance(java.time.Duration.ofHours(25));
@@ -232,7 +232,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 	@Test
 	void parkedFormStaysSubmittableAfterAReadSideRenewal() throws Exception {
 		ExpiringStore expiring = new ExpiringStore();
-		GenerativeFormGuard expiringGuard = new GenerativeFormGuard(new ObjectMapper(), expiring);
+		GenerativeFormGuard expiringGuard = new GenerativeFormGuard(expiring);
 		AiProperties parked = new AiProperties();
 		parked.getPark().setEnabled(true);
 		com.example.configmgr.ai.conformance.InMemoryRunStore runStore =
@@ -246,7 +246,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 		pending.setArguments(ONE_ATTACHMENT);
 		runStore.putPending("run-park", pending);
 		com.example.configmgr.ai.run.RunRegistry registry = com.example.configmgr.ai.run.TestRunRegistryFactory.create(runStore,
-				new ObjectMapper(), null);
+				null);
 		com.example.configmgr.ai.run.CancellationRegistry cancellations = org.mockito.Mockito
 			.mock(com.example.configmgr.ai.run.CancellationRegistry.class);
 		org.mockito.Mockito.when(cancellations.cancelState("run-park")).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -415,7 +415,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 	@Test
 	void consumptionSkipsABlankStoragePath() {
 		RecordingStorage recording = new RecordingStorage();
-		GenerativeFormGuard recordingGuard = new GenerativeFormGuard(new ObjectMapper(), this.store, recording);
+		GenerativeFormGuard recordingGuard = new GenerativeFormGuard(this.store, recording);
 		FormAttachmentStore.Attachment legacy = this.store.register("run-1", "call-1", "sess-1", "legacy.pdf", 3L,
 				"application/pdf", "");
 		String submitted = values("evidence", legacy.fileId());
@@ -448,7 +448,7 @@ class GenerativeFormAttachmentConsumeOrderTest {
 		private volatile String failConsumeFor;
 
 		FailingConsumeStore() {
-			super(providerOfNull(), new ObjectMapper());
+			super(providerOfNull());
 		}
 
 		@Override

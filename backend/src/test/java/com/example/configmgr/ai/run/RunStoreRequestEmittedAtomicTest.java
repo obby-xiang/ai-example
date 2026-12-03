@@ -35,9 +35,9 @@ class RunStoreRequestEmittedAtomicTest {
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, new AiProperties());
+	private final RunStore store = new RunStore(this.fake.redis, new AiProperties());
 
 	@BeforeEach
 	void seedWaitingEntry() {
@@ -136,7 +136,7 @@ class RunStoreRequestEmittedAtomicTest {
 			pending.setResultText("本轮对话已被用户取消，该工具未执行。");
 		}
 		try {
-			this.fake.table(this.store.pendingKey(RUN_ID)).put(CALL_ID, this.mapper.writeValueAsString(pending));
+			this.fake.table(this.store.pendingKey(RUN_ID)).put(CALL_ID, com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(pending));
 		}
 		catch (Exception ex) {
 			throw new IllegalStateException(ex);

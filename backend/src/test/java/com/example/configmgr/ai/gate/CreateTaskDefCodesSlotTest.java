@@ -43,13 +43,13 @@ class CreateTaskDefCodesSlotTest {
 			+ "\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":["
 			+ "{\"key\":\"defs\",\"label\":\"配置项\",\"type\":\"text\"}]}}";
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final TaskService taskService = mock(TaskService.class);
 
 	private final RunContextRefresher refresher = new RunContextRefresher(this.taskService);
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(this.mapper);
+	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
 	@Test
 	void defCodesFromCreateTaskBecomeSlotFactsAndOnlyThenBlockTheSelectionForm() {

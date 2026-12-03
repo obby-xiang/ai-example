@@ -227,7 +227,7 @@ class ConversationTranscriptStoreTest {
 			this.expiries.put(invocation.getArgument(0), invocation.getArgument(1));
 			return true;
 		});
-		this.store = new ConversationTranscriptStore(this.redis, new ObjectMapper(), TTL);
+		this.store = new ConversationTranscriptStore(this.redis, TTL);
 	}
 
 	@Test
@@ -341,7 +341,7 @@ class ConversationTranscriptStoreTest {
 	/** 字节上限按 payload 的 UTF-8 字节裁剪（不依赖 MEMORY USAGE），保留最新、丢掉最旧。 */
 	@Test
 	void byteCapTrimsOldestPayloadsWithoutMemoryUsage() throws Exception {
-		ConversationTranscriptStore small = new ConversationTranscriptStore(this.redis, new ObjectMapper(), TTL, 100,
+		ConversationTranscriptStore small = new ConversationTranscriptStore(this.redis, TTL, 100,
 				400L);
 		List<TranscriptEntry> entries = new ArrayList<>();
 		for (int i = 0; i < 10; i++) {
@@ -358,7 +358,7 @@ class ConversationTranscriptStoreTest {
 			.startsWith("m" + (10 - read.size()) + ":");
 		long bytes = 0L;
 		for (TranscriptEntry entry : read) {
-			bytes += new ObjectMapper().writeValueAsString(entry).getBytes(StandardCharsets.UTF_8).length;
+			bytes += com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(entry).getBytes(StandardCharsets.UTF_8).length;
 		}
 		assertThat(bytes).as("裁剪后不得超过字节上限").isLessThanOrEqualTo(400L);
 	}
@@ -366,7 +366,7 @@ class ConversationTranscriptStoreTest {
 	/** TTL 无效 ⇒ 拒写并如实返回 false（不能把"没写"报成成功）。 */
 	@Test
 	void appendReturnsFalseWhenSessionTtlIsInvalid() {
-		ConversationTranscriptStore noTtl = new ConversationTranscriptStore(this.redis, new ObjectMapper(), TTL);
+		ConversationTranscriptStore noTtl = new ConversationTranscriptStore(this.redis, TTL);
 		// 构造器会拒绝非正 TTL；这里在合法实例上把运行期 TTL 置零，验证 append 的 fail-closed。
 		org.springframework.test.util.ReflectionTestUtils.setField(noTtl, "ttl", Duration.ZERO);
 

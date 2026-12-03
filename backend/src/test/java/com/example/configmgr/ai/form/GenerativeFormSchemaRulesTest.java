@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class GenerativeFormSchemaRulesTest {
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 正例：白名单六型各一个字段，可选属性也各用一遍。 */
 	private static final String VALID_FORM = """

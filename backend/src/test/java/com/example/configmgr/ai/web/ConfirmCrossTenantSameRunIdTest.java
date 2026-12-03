@@ -80,7 +80,7 @@ class ConfirmCrossTenantSameRunIdTest {
 
 	private static final long USER_B = 202L;
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -89,11 +89,11 @@ class ConfirmCrossTenantSameRunIdTest {
 	private final LeaseService leases = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-a");
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties, this.leases);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
 
 	private final CancellationRegistry cancellations = new CancellationRegistry(this.fake.redis, this.properties);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final RunRegistry registry = mock(RunRegistry.class);
 
@@ -229,7 +229,7 @@ class ConfirmCrossTenantSameRunIdTest {
 		AiController built = new AiController(mock(AiAvailability.class), provider(null), provider(null), provider(null),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate, this.store,
 				this.registry, this.cancellations, mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
-				this.mapper, this.properties, mock(Environment.class), mock(JobWatchdog.class));
+				this.properties, mock(Environment.class), mock(JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
 		return built;
 	}

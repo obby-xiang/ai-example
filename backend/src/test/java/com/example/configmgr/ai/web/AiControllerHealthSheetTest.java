@@ -108,7 +108,7 @@ class AiControllerHealthSheetTest {
 		AiController built = new AiController(availability, provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), gate,
 				mock(RunStore.class), mock(RunRegistry.class), mock(CancellationRegistry.class),
-				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new ObjectMapper(),
+				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), jobWatchdog);
 		ReflectionTestUtils.setField(built, "sheetSwitches", switches);
 		ReflectionTestUtils.setField(built, "sheetAudit", audit);

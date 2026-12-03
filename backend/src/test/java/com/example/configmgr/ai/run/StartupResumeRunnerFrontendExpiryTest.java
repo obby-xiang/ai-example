@@ -58,13 +58,13 @@ class StartupResumeRunnerFrontendExpiryTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.mapper, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 

@@ -13,6 +13,7 @@ import com.example.configmgr.definition.service.ConfigRowIdentity;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -48,7 +49,7 @@ public class ConfigDataService {
 
     private final ConfigDataRowRepository dataRowRepository;
     private final DefinitionService definitionService;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = AppJson.MAPPER;
 
     public List<ConfigDataRow> findAll(String defCode, String scopeType, String scopeKey) {
         return dataRowRepository.findRowsInScope(defCode,

@@ -28,7 +28,7 @@ class SessionPurgePendingStoreTest {
 
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
-	private final SessionPurgePendingStore store = new SessionPurgePendingStore(this.fake.redis, new ObjectMapper(),
+	private final SessionPurgePendingStore store = new SessionPurgePendingStore(this.fake.redis,
 			new AiProperties());
 
 	/** 执行租约/守卫这些"当前身份"接口要求显式身份作用域（与生产调用方一致）。 */

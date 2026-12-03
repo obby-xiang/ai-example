@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
-
+import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -67,7 +67,9 @@ public class AiConnectionProbe {
 
     public static final String CODE_MODELS_INVALID = ErrorCodes.MODELS_INVALID;
 
-    /** 与设计稿 §3.5 的文案一致：后端 message 只是中文兜底，前端按 code 查文案。 */
+    /**
+     * 与设计稿 §3.5 的文案一致：后端 message 只是中文兜底，前端按 code 查文案。
+     */
     public static final String MESSAGE_MODELS_UNSUPPORTED = "该端点未实现 /models，可手填模型 ID";
 
     public static final String MESSAGE_AUTH_FAILED = "鉴权失败，请检查 key";
@@ -76,14 +78,16 @@ public class AiConnectionProbe {
 
     public static final String MESSAGE_MODELS_INVALID = "上游 /models 返回的不是模型数组";
 
-    /** 解析前的响应体字节上限（N-1）：1 MiB ≈ 数万个模型 id，远超任何真实 /models。 */
+    /**
+     * 解析前的响应体字节上限（N-1）：1 MiB ≈ 数万个模型 id，远超任何真实 /models。
+     */
     public static final int MAX_BODY_BYTES = 1024 * 1024;
 
     private final AiProperties properties;
 
     private final AiEndpointGuard guard;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = AppJson.MAPPER;
 
     /**
      * 复用一个 JDK HttpClient：每次 {@code /test} 新建一个会让"点十次测试连接"留下十个 selector 线程
@@ -96,7 +100,9 @@ public class AiConnectionProbe {
      */
     private volatile HttpClient client;
 
-    /** 当前缓存实例所用的连接超时（与 {@link #client} 同一把锁下更新）。 */
+    /**
+     * 当前缓存实例所用的连接超时（与 {@link #client} 同一把锁下更新）。
+     */
     private volatile Duration clientTimeout;
 
     public AiConnectionProbe(AiProperties properties) {
@@ -104,7 +110,9 @@ public class AiConnectionProbe {
         this.guard = new AiEndpointGuard(properties);
     }
 
-    /** 取（必要时重建）HttpClient：连接超时 = <b>本次调用读到的</b> {@code probe-timeout}。 */
+    /**
+     * 取（必要时重建）HttpClient：连接超时 = <b>本次调用读到的</b> {@code probe-timeout}。
+     */
     HttpClient client(Duration timeout) {
         HttpClient existing = this.client;
         if (existing != null && Objects.equals(timeout, this.clientTimeout)) {
@@ -115,9 +123,9 @@ public class AiConnectionProbe {
                 return this.client;
             }
             HttpClient rebuilt = HttpClient.newBuilder()
-                .connectTimeout(timeout)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+                    .connectTimeout(timeout)
+                    .followRedirects(HttpClient.Redirect.NEVER)
+                    .build();
             this.client = rebuilt;
             this.clientTimeout = timeout;
             return rebuilt;
@@ -127,15 +135,14 @@ public class AiConnectionProbe {
     /**
      * 拉一次 {@code GET {baseUrl}{modelsPath}}。
      *
-     * @param apiKey 明文 key；空 ⇒ 不发 Authorization（让上游自己回 401，交给 AUTH_FAILED 档）
+     * @param apiKey  明文 key；空 ⇒ 不发 Authorization（让上游自己回 401，交给 AUTH_FAILED 档）
      * @param trusted 种子行（{@code source=ENV_SEED}）为 true ⇒ 跳过私网判定
      */
     public ProbeResult fetchModels(String baseUrl, String modelsPath, String apiKey, boolean trusted) {
         String base;
         try {
             base = this.guard.checkForOutbound(baseUrl, trusted);
-        }
-        catch (AiEndpointGuard.GuardException ex) {
+        } catch (AiEndpointGuard.GuardException ex) {
             String message = AiEndpointGuard.CODE_BLOCKED_PRIVATE_ENDPOINT.equals(ex.getCode())
                     ? "模型服务地址不符合安全要求，请检查配置" : "模型服务地址不合法，请检查配置";
             return new ProbeResult(false, null, 0L, ex.getCode(), message, 0, List.of());
@@ -144,8 +151,7 @@ public class AiConnectionProbe {
         URI uri;
         try {
             uri = URI.create(base + path);
-        }
-        catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException ex) {
             return new ProbeResult(false, null, 0L, AiEndpointGuard.CODE_INVALID_BASE_URL,
                     "模型服务地址不合法，请检查配置", 0, List.of());
         }
@@ -157,9 +163,9 @@ public class AiConnectionProbe {
         long startedAt = System.nanoTime();
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
-                .timeout(timeout)
-                .header("Accept", "application/json")
-                .GET();
+                    .timeout(timeout)
+                    .header("Accept", "application/json")
+                    .GET();
             if (StringUtils.isNotBlank(apiKey)) {
                 builder.header("Authorization", "Bearer " + apiKey);
             }
@@ -174,21 +180,17 @@ public class AiConnectionProbe {
             long latencyMs = (System.nanoTime() - startedAt) / 1_000_000L;
             String body = boundedBody(response.body());
             return interpret(response.statusCode(), body, latencyMs);
-        }
-        catch (TimeoutException ex) {
+        } catch (TimeoutException ex) {
             return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
-        }
-        catch (InterruptedException ex) {
+        } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
-        }
-        catch (ExecutionException ex) {
+        } catch (ExecutionException ex) {
             return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
-        }
-        catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
             // URI/客户端装配期的 IllegalArgument 等：仍然只回稳定 code（绝不把上游异常文本漏给前端）
             return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
@@ -238,7 +240,9 @@ public class AiConnectionProbe {
         return path.startsWith("/") ? path : "/" + path;
     }
 
-    /** 状态码 + 体 → 结果（把"上游事实"翻译成稳定 code）。 */
+    /**
+     * 状态码 + 体 → 结果（把"上游事实"翻译成稳定 code）。
+     */
     ProbeResult interpret(int status, String body, long latencyMs) {
         if (status == 401 || status == 403) {
             return new ProbeResult(false, status, latencyMs, CODE_AUTH_FAILED, MESSAGE_AUTH_FAILED, 0, List.of());
@@ -278,8 +282,7 @@ public class AiConnectionProbe {
                 }
             }
             return Optional.of(ids);
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             return Optional.empty();
         }
     }
@@ -287,17 +290,18 @@ public class AiConnectionProbe {
     /**
      * 一次探活的结果。
      *
-     * @param ok 是否拿到合法的模型列表
-     * @param status 上游 HTTP 状态（网络层失败为 null）
-     * @param latencyMs 端到端耗时
-     * @param code 稳定错误码（ok=true 时为 null）
+     * @param ok         是否拿到合法的模型列表
+     * @param status     上游 HTTP 状态（网络层失败为 null）
+     * @param latencyMs  端到端耗时
+     * @param code       稳定错误码（ok=true 时为 null）
      * @param modelCount 模型数量（ok=false 时为 0）
-     * @param models 模型 id 列表（ok=false 时为空）
+     * @param models     模型 id 列表（ok=false 时为空）
      */
     public record ProbeResult(@JsonProperty("ok") boolean ok, @JsonProperty("status") Integer status,
-            @JsonProperty("latencyMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long latencyMs,
-            @JsonProperty("code") String code, @JsonProperty("message") String message,
-            @JsonProperty("modelCount") int modelCount, @JsonProperty("models") @NonNull List<String> models) {
+                              @JsonProperty("latencyMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long latencyMs,
+                              @JsonProperty("code") String code, @JsonProperty("message") String message,
+                              @JsonProperty("modelCount") int modelCount,
+                              @JsonProperty("models") @NonNull List<String> models) {
 
         public ProbeResult {
             models = models == null ? List.of() : List.copyOf(models);

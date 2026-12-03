@@ -36,9 +36,9 @@ class RunStoreFenceAheadWriteGateTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final LeaseService leaseA = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-a");
@@ -46,9 +46,9 @@ class RunStoreFenceAheadWriteGateTest {
 	private final LeaseService leaseB = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-b");
 
-	private final RunStore storeA = new RunStore(this.fake.redis, this.mapper, this.properties, this.leaseA);
+	private final RunStore storeA = new RunStore(this.fake.redis, this.properties, this.leaseA);
 
-	private final RunStore storeB = new RunStore(this.fake.redis, this.mapper, this.properties, this.leaseB);
+	private final RunStore storeB = new RunStore(this.fake.redis, this.properties, this.leaseB);
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable tenantScope;
 
@@ -130,7 +130,7 @@ class RunStoreFenceAheadWriteGateTest {
 	@Test
 	void storeWithoutLeaseFacilityKeepsThePlainWritePath() {
 		// E3 红线：无租约设施（单测/降级装配）不读 fence、不拒写。
-		RunStore noFacility = new RunStore(this.fake.redis, this.mapper, this.properties);
+		RunStore noFacility = new RunStore(this.fake.redis, this.properties);
 		noFacility.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("hi")), this.codec,
 				7L, "model-x", new RunSnapshot.FrozenParams(null, null, null, false), "client-test", "请求文本",
 				1_000L);

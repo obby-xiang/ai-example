@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunSnapshotEpochCompatTest {
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	@Test
 	void oldJsonWithoutRunEpochDeserializesAsZero() throws Exception {
@@ -40,7 +40,7 @@ class RunSnapshotEpochCompatTest {
 
 		assertThat(back.getRunEpoch()).isEqualTo(7L);
 		Map<String, Object> map = back.asMap();
-		assertThat(map).as("取证视图新增 runEpoch（additive）").containsEntry("runEpoch", 7L);
+		assertThat(map).as("取证视图新增 runEpoch（additive，字符串）").containsEntry("runEpoch", "7");
 	}
 
 }

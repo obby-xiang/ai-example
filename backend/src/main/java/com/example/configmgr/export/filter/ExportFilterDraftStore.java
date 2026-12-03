@@ -53,14 +53,13 @@ public class ExportFilterDraftStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final Duration ttl;
 
-    public ExportFilterDraftStore(@NonNull StringRedisTemplate redis, @NonNull ObjectMapper mapper,
-                                  @NonNull AiProperties properties) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public ExportFilterDraftStore(@NonNull StringRedisTemplate redis, @NonNull AiProperties properties) {
         this.redis = redis;
-        this.mapper = mapper;
         this.ttl = properties.getEffectiveSessionTtl();
     }
 

@@ -42,7 +42,7 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 		support.ownHashField(dataset, draftKey, "101");
 		support.ownHashField(dataset, draftKey, "102");
 		LeaseService leases = ProductionDomainSupport.lease(support, "draft-owner");
-		RunStore runs = new RunStore(support.redis, support.mapper, support.aiProperties, leases);
+		RunStore runs = new RunStore(support.redis, support.aiProperties, leases);
 		support.require(dataset, "draft_run_lease", ProductionDomainSupport.acquire(support, runs, leases, runId,
 				Duration.ofSeconds(60)).acquired(), "real draft run lease acquired");
 		support.identity(() -> runs.save(ProductionDomainSupport.snapshot(support, dataset, runId, "RUNNING")));
@@ -64,8 +64,8 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 			boolean valid = true;
 			try {
 			LeaseService leases = ProductionDomainSupport.lease(support, "draft-owner");
-			RunStore runs = new RunStore(support.redis, support.mapper, support.aiProperties, leases);
-			CreateTaskDraftStore drafts = new CreateTaskDraftStore(provider(support.redis), support.mapper,
+			RunStore runs = new RunStore(support.redis, support.aiProperties, leases);
+			CreateTaskDraftStore drafts = new CreateTaskDraftStore(provider(support.redis),
 					support.aiProperties, provider(runs));
 			valid &= support.stage(dataset, "draft_seed_real_snapshot", () -> {
 				drafts.save(runId, 101L, List.of("BASE"));
@@ -78,7 +78,7 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 			valid &= support.stage(dataset, "draft_concurrent_complementary_merge", () -> {
 				StringRedisTemplate barrierRedis = new StringRedisTemplate(new EvalBarrierFactory(support.faults));
 				barrierRedis.afterPropertiesSet();
-				CreateTaskDraftStore concurrent = new CreateTaskDraftStore(provider(barrierRedis), support.mapper,
+				CreateTaskDraftStore concurrent = new CreateTaskDraftStore(provider(barrierRedis),
 						support.aiProperties, provider(runs));
 				List<Throwable> failures = new ArrayList<>();
 				Thread first = new Thread(() -> save(concurrent, runId, 101L, "A", failures));

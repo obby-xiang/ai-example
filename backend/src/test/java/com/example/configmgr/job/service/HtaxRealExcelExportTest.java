@@ -75,8 +75,7 @@ class HtaxRealExcelExportTest {
     private ExportFilterConditionValidator conditionValidator;
     @Autowired
     private FileStorageService fileStorage;
-    @Autowired
-    private ObjectMapper mapper;
+    private ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
     @Autowired
     private JdbcTemplate jdbcTemplate;
     @MockitoBean
@@ -114,7 +113,7 @@ class HtaxRealExcelExportTest {
                 storage.containsKey(invocation.getArgument(0)));
         when(redis.delete(anyString())).thenAnswer(invocation ->
                 storage.remove(invocation.getArgument(0)) != null);
-        ExportJobInputStore delegate = new ExportJobInputStore(redis, this.mapper, new AppProperties());
+        ExportJobInputStore delegate = new ExportJobInputStore(redis, new AppProperties());
         doAnswer(invocation -> {
             ExportJobInput frozen = delegate.freeze(invocation.getArgument(0), invocation.getArgument(1),
                     invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4));

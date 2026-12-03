@@ -21,8 +21,7 @@ class GenerativeFormAttachmentGateTest {
 
 	private final InMemoryStore store = new InMemoryStore();
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard(new com.fasterxml.jackson.databind.ObjectMapper(),
-			this.store);
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(this.store);
 
 	@Test
 	void acceptsAnOwnedAttachmentAndConsumesItOnlyAfterTheDecision() {
@@ -83,7 +82,7 @@ class GenerativeFormAttachmentGateTest {
 		InMemoryStore unavailable = new InMemoryStore();
 		unavailable.failReads = true;
 		GenerativeFormGuard failingGuard = new GenerativeFormGuard(
-				new com.fasterxml.jackson.databind.ObjectMapper(), unavailable);
+				unavailable);
 		FormAttachmentStore.Attachment attachment = new FormAttachmentStore.Attachment("att_blocked0001", "run-1",
 				"call-1", "sess-1", "evidence.pdf", 1024, "application/pdf", "/tmp/evidence.pdf");
 		unavailable.items.put(attachment.fileId(), attachment);
@@ -107,7 +106,7 @@ class GenerativeFormAttachmentGateTest {
 		InMemoryStore unavailable = new InMemoryStore();
 		unavailable.failConsume = true;
 		GenerativeFormGuard failingGuard = new GenerativeFormGuard(
-				new com.fasterxml.jackson.databind.ObjectMapper(), unavailable);
+				unavailable);
 		FormAttachmentStore.Attachment attachment = unavailable.register("run-1", "call-1", "sess-1",
 				"evidence.pdf", 1024, "application/pdf", "/tmp/evidence.pdf");
 		String submitted = "{\"evidence\":\"" + attachment.fileId() + "\"}";

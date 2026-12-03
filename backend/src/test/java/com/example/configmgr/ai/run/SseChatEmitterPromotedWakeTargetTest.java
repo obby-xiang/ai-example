@@ -41,7 +41,7 @@ class SseChatEmitterPromotedWakeTargetTest {
 
 	private static final TenantUser IDENTITY = new TenantUser(1L, 101L);
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final GenerationWakeBus bus = new GenerationWakeBus();
 
@@ -110,7 +110,7 @@ class SseChatEmitterPromotedWakeTargetTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private SseChatEmitter emitter() {
-		return new SseChatEmitter(RUN_ID, new InMemoryRunStore(), new InMemoryFrameStore(), MAPPER, Runnable::run,
+		return new SseChatEmitter(RUN_ID, new InMemoryRunStore(), new InMemoryFrameStore(), Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), this.bus, this.listener,
 				null);

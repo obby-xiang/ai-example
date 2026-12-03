@@ -118,7 +118,7 @@ class AiAvailabilityDynamicTest {
 				providerOf((ResumeService) null), providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
 				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), runStore, this.runRegistry,
 				mock(CancellationRegistry.class), redisAvailability, mock(ThreadPoolTaskExecutor.class),
-				new ObjectMapper(), properties, mock(Environment.class),
+				properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		// 合流面：防护批① 的两道闸门是字段注入（构造器签名不动），此处按同一口径灌入实件 ——
 		// 不灌会 NPE，而灌成 mock 会让"限流器真的判了一次"这件事失去意义。

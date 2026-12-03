@@ -118,7 +118,7 @@ class AiControllerHealthSessionLockTest {
 		return new AiController(this.availability, provider(), provider(), provider(), mock(ChatMemory.class),
 				mock(ChatMemoryRepository.class), gate, mock(ConfirmGate.class), mock(RunStore.class),
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
-				mock(ThreadPoolTaskExecutor.class), new ObjectMapper(), new AiProperties(), mock(Environment.class),
+				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(JobWatchdog.class));
 	}
 

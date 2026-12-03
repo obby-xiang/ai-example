@@ -14,7 +14,7 @@ export function listTasks(params: TaskListQuery = {}): Promise<PageResult<TaskSu
 }
 
 /** 任务详情（含 items）。 */
-export function getTask(id: number): Promise<Task> {
+export function getTask(id: number | string): Promise<Task> {
   return get<Task>(`/tasks/${id}`)
 }
 
@@ -24,27 +24,27 @@ export function createTask(type: 'EXPORT' | 'IMPORT', title?: string): Promise<T
 }
 
 /** 删除任务（级联清理作业/条目/问题/暂存/文件，S4.3b⑦）。 */
-export function deleteTask(id: number): Promise<void> {
+export function deleteTask(id: number | string): Promise<void> {
   return del<void>(`/tasks/${id}`)
 }
 
 /** 选择配置项（清空重选语义）。 */
-export function selectDefs(id: number, defCodes: string[]): Promise<Task> {
+export function selectDefs(id: number | string, defCodes: string[]): Promise<Task> {
   return post<Task>(`/tasks/${id}/select-defs`, { defCodes })
 }
 
 /** 跳转步骤（currentStep 白名单由后端与工具标签共同约束）。 */
-export function goToStep(id: number, step: string): Promise<Task> {
+export function goToStep(id: number | string, step: string): Promise<Task> {
   return put<Task>(`/tasks/${id}/step`, { step })
 }
 
 /** 设置导入模式（MERGE/REPLACE，非法值后端 400）。 */
-export function setImportMode(id: number, mode: 'MERGE' | 'REPLACE'): Promise<Task> {
+export function setImportMode(id: number | string, mode: 'MERGE' | 'REPLACE'): Promise<Task> {
   return put<Task>(`/tasks/${id}/import-mode`, { mode })
 }
 
 /** 任务文件列表。 */
-export function getFiles(id: number): Promise<TaskFile[]> {
+export function getFiles(id: number | string): Promise<TaskFile[]> {
   return get<TaskFile[]>(`/tasks/${id}/files`)
 }
 
@@ -55,7 +55,7 @@ export function getFiles(id: number): Promise<TaskFile[]> {
  * 匹配，因此上传不需要先 `POST /select-defs`（选择集的提交点是"下一步"，不是上传）。
  * 不传时后端退回"任务已选条目"匹配（旧调用面零变化）。
  */
-export function uploadFile(id: number, file: File, defCodes: readonly string[] = []): Promise<{
+export function uploadFile(id: number | string, file: File, defCodes: readonly string[] = []): Promise<{
   defCode?: string
   fileName?: string
   matchedFiles: Array<{ defCode: string; fileName: string }>
@@ -71,29 +71,29 @@ export function uploadFile(id: number, file: File, defCodes: readonly string[] =
 }
 
 /** 下载单个配置的文件（xlsx 字节流；EXPORT 优先，回退 UPLOAD）。 */
-export function downloadFile(id: number, defCode: string): Promise<Blob> {
+export function downloadFile(id: number | string, defCode: string): Promise<Blob> {
   return getBlob(`/tasks/${id}/files/${encodeURIComponent(defCode)}`)
 }
 
 /** 直接写回文件字节（在线编辑保存）。 */
-export function saveFile(id: number, defCode: string, data: ArrayBuffer): Promise<void> {
+export function saveFile(id: number | string, defCode: string, data: ArrayBuffer): Promise<void> {
   return put<void>(`/tasks/${id}/files/${encodeURIComponent(defCode)}`, data, {
     headers: { 'Content-Type': 'application/octet-stream' }
   })
 }
 
 /** 下载全部导出/上传文件（zip）。 */
-export function downloadAllFiles(id: number): Promise<Blob> {
+export function downloadAllFiles(id: number | string): Promise<Blob> {
   return getBlob(`/tasks/${id}/files/download-all`)
 }
 
 /** 下载勾选的文件（单个 xlsx 或 zip）。 */
-export function downloadSelected(id: number, codes: string[]): Promise<Blob> {
+export function downloadSelected(id: number | string, codes: string[]): Promise<Blob> {
   return getBlob(`/tasks/${id}/files/download`, { params: { codes } })
 }
 
 /** 下载导入模板（单个 xlsx 或 zip）。 */
-export function downloadTemplates(id: number, codes?: string[]): Promise<Blob> {
+export function downloadTemplates(id: number | string, codes?: string[]): Promise<Blob> {
   return getBlob(`/tasks/${id}/files/templates`, codes && codes.length > 0 ? { params: { codes } } : undefined)
 }
 
@@ -125,14 +125,14 @@ interface SharedTaskEvents {
   subscribers: Set<TaskEventSubscriber>
 }
 
-const taskEventStreams = new Map<number, SharedTaskEvents>()
+const taskEventStreams = new Map<number | string, SharedTaskEvents>()
 
 /**
  * 任务级事件流（GET /api/tasks/{id}/events）：每文档、每 taskId 一条连接，多 job 订阅分发。
  * 最后一个订阅关闭时才关闭底层 EventSource；各订阅保留独立 onopen/onerror/dispose 语义。
  */
 export function openTaskEvents(
-  taskId: number,
+  taskId: number | string,
   onFrame: (frame: TaskEventFrame) => void,
   options: TaskEventsOptions = {}
 ): TaskEventSubscription {

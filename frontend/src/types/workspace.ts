@@ -89,7 +89,7 @@ export interface WorkspaceSnapshot {
   /** 当前步骤 key */
   step: TaskStep | null
   /** 当前任务 id */
-  taskId: number | null
+  taskId: number | string | null
   /** 当前任务状态（**每轮顶层上报**的上下文/域层事实；披露不单独按 COMPLETED 收窄） */
   taskStatus: TaskStatus | null
   /** 任务已选配置项编码 */

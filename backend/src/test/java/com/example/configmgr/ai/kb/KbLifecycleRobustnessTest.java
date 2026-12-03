@@ -58,7 +58,7 @@ class KbLifecycleRobustnessTest {
                 "{\"version\":\"v1\",\"generated_at\":\"2026-10-25\",\"docs\":[]}", StandardCharsets.UTF_8);
 
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
-                KbTestSupport.mapper(), new LocalDirKbSource(dir, KbTestSupport.mapper()));
+                new LocalDirKbSource(dir));
 
         assertThat(service.refreshNow()).isFalse();
         assertThat(service.ready()).isFalse();
@@ -72,7 +72,7 @@ class KbLifecycleRobustnessTest {
     void emptyManifestKeepsTheOldIndexInsteadOfWipingIt() throws Exception {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
-                KbTestSupport.mapper(), new LocalDirKbSource(dir, KbTestSupport.mapper()));
+                new LocalDirKbSource(dir));
         assertThat(service.refreshNow()).isTrue();
         int docsBefore = service.status().docCount();
 
@@ -93,8 +93,8 @@ class KbLifecycleRobustnessTest {
         Path dir = KbTestSupport.copySamples();
         AiProperties properties = KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-"));
         properties.getKb().getCache().setVersionPollInterval(Duration.ofMillis(20));
-        FlakyCachedSource source = new FlakyCachedSource(dir, KbTestSupport.mapper(), properties.getKb());
-        KbService service = new KbService(properties, KbTestSupport.mapper(), source);
+        FlakyCachedSource source = new FlakyCachedSource(dir, properties.getKb());
+        KbService service = new KbService(properties, source);
         try {
             service.start();
             awaitAtLeast(() -> source.attempts(), 1, 5000);
@@ -131,8 +131,8 @@ class KbLifecycleRobustnessTest {
         Path dir = KbTestSupport.copySamples();
         AiProperties properties = KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-"));
         properties.getKb().getCache().setVersionPollInterval(Duration.ofMillis(20));
-        FlakyCachedSource source = new FlakyCachedSource(dir, KbTestSupport.mapper(), properties.getKb());
-        KbService service = new KbService(properties, KbTestSupport.mapper(), source);
+        FlakyCachedSource source = new FlakyCachedSource(dir, properties.getKb());
+        KbService service = new KbService(properties, source);
         LogCapture logs = LogCapture.attachTo(KbService.class);
         try {
             service.start();
@@ -162,8 +162,8 @@ class KbLifecycleRobustnessTest {
         Path dir = KbTestSupport.copySamples();
         AiProperties properties = KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-"));
         properties.getKb().getCache().setVersionPollInterval(Duration.ofMillis(20));
-        FlakyCachedSource source = new FlakyCachedSource(dir, KbTestSupport.mapper(), properties.getKb());
-        KbService service = new KbService(properties, KbTestSupport.mapper(), source);
+        FlakyCachedSource source = new FlakyCachedSource(dir, properties.getKb());
+        KbService service = new KbService(properties, source);
         try {
             service.start();
             awaitAtLeast(() -> source.attempts(), VERSION_RETRY_BUDGET + 1, 5000);
@@ -228,12 +228,12 @@ class KbLifecycleRobustnessTest {
 
         private volatile long version = 1L;
 
-        FlakyCachedSource(Path dir, ObjectMapper mapper, AiProperties.Kb kb) {
-            this(new LocalDirKbSource(dir, mapper), mapper, kb);
+        FlakyCachedSource(Path dir, AiProperties.Kb kb) {
+            this(new LocalDirKbSource(dir), kb);
         }
 
-        private FlakyCachedSource(LocalDirKbSource delegate, ObjectMapper mapper, AiProperties.Kb kb) {
-            super(delegate, new KbCache(new InMemoryKbCacheStore()), mapper, kb);
+        private FlakyCachedSource(LocalDirKbSource delegate, AiProperties.Kb kb) {
+            super(delegate, new KbCache(new InMemoryKbCacheStore()), kb);
             this.delegate = delegate;
         }
 

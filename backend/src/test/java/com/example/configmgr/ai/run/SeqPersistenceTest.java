@@ -86,7 +86,7 @@ class SeqPersistenceTest {
 	void newInstanceContinuesSeqAfterPartialArchiveFailures() {
 		FlakyArchiveStore store = new FlakyArchiveStore(Set.of(2L, 3L));
 
-		SseChatEmitter first = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), new ObjectMapper(), Runnable::run, 256,
+		SseChatEmitter first = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), Runnable::run, 256,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		first.start("s-1");
 		first.suspended(List.of(pending("c-1")), "k1", "k2", "i1");
@@ -97,7 +97,7 @@ class SeqPersistenceTest {
 		assertThat(store.lastIssuedSeq(RUN_ID)).as("发放即登记：ai:seq 已推进到 3").isEqualTo(3L);
 
 		// 进程重启：续跑的新写出器（同一外置状态）
-		SseChatEmitter resumed = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), new ObjectMapper(), Runnable::run, 256,
+		SseChatEmitter resumed = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), Runnable::run, 256,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		CapturingEmitter wire = new CapturingEmitter();
 		resumed.attach(wire.emitter);
@@ -115,7 +115,7 @@ class SeqPersistenceTest {
 	@Test
 	void deltaFramesAreArchivedWhileHeartbeatStaysOut() {
 		InMemoryRunStore store = new InMemoryRunStore();
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), new ObjectMapper(), Runnable::run, 256,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), Runnable::run, 256,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 
 		out.start("s-1");
@@ -139,7 +139,7 @@ class SeqPersistenceTest {
 	@Test
 	void replayIncludesDeltaWithSeqPersistenceIntact() {
 		InMemoryRunStore store = new InMemoryRunStore();
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), new ObjectMapper(), Runnable::run, 256,
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), Runnable::run, 256,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		out.start("s-1");
 		out.delta("正文");
@@ -163,7 +163,7 @@ class SeqPersistenceTest {
 
 		private final List<String> payloads = new CopyOnWriteArrayList<>();
 
-		private final ObjectMapper mapper = new ObjectMapper();
+		private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 		CapturingEmitter() {
 			try {

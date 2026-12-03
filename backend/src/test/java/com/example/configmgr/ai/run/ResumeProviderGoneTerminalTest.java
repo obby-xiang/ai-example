@@ -71,13 +71,13 @@ class ResumeProviderGoneTerminalTest {
 
 	private final AuthoritySwitchingStore store = new AuthoritySwitchingStore();
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final InMemoryFrameStore frameStore = new InMemoryFrameStore();
 
-	private final RunRegistry registry = new RunRegistry(this.store, this.mapper, null, this.frameStore, null, null, null);
+	private final RunRegistry registry = new RunRegistry(this.store, null, this.frameStore, null, null, null);
 
 	private final ResilientChatService chatService = mock(ResilientChatService.class);
 

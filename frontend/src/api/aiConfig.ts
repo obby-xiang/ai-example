@@ -12,7 +12,8 @@ import { del, get, post, put } from './http'
 
 /** `GET /api/ai/providers` 的一行（响应体永不含 key 的明文/密文/指纹）。 */
 export interface AiProviderView {
-  id: number
+  /** 后端 @JsonFormat(STRING)：十进制字符串。 */
+  id: string
   code: string
   displayName: string
   protocol: string
@@ -31,7 +32,8 @@ export interface AiProviderView {
 }
 
 export interface AiModelRow {
-  id: number
+  /** 后端 @JsonFormat(STRING)：十进制字符串。 */
+  id: string
   modelId: string
   displayName: string
   supportsToolCalling: boolean
@@ -48,7 +50,8 @@ export interface AiModelRow {
 export interface AiProbeResult {
   ok: boolean
   status: number | null
-  latencyMs: number
+  /** 后端 @JsonFormat(STRING)：毫秒数字符串。 */
+  latencyMs: string
   code: string | null
   message: string | null
   modelCount: number
@@ -66,13 +69,14 @@ export interface AiFetchModelsResult {
 /** `GET/PUT /api/ai/settings/defaults`（null = 未设置；PUT 是整体替换）。 */
 export interface AiDefaults {
   modelId: string | null
-  /** 与 modelId 成对的默认目标 provider（旧配置可能为 null/缺省） */
-  providerId: number | null
+  /** 与 modelId 成对的默认目标 provider（旧配置可能为 null/缺省；后端字符串） */
+  providerId: string | null
   temperature: number | null
   topP: number | null
   maxTokens: number | null
   allowUserParams: boolean | null
-  version: number
+  /** 后端 @JsonFormat(STRING)。 */
+  version: string
 }
 
 export interface AiProviderWriteBody {
@@ -106,7 +110,7 @@ export interface AiModelWriteBody {
 export interface AiDefaultsWriteBody {
   modelId?: string | null
   /** 默认目标所属 provider（与 modelId 成对提交；同名模型靠它区分） */
-  providerId?: number | null
+  providerId?: number | string | null
   temperature?: number | null
   topP?: number | null
   maxTokens?: number | null
@@ -126,42 +130,42 @@ export function createProvider(body: AiProviderWriteBody): Promise<AiProviderVie
 }
 
 /** PUT /api/ai/providers/{id} */
-export function updateProvider(id: number, body: AiProviderWriteBody): Promise<AiProviderView> {
+export function updateProvider(id: number | string, body: AiProviderWriteBody): Promise<AiProviderView> {
   return put<AiProviderView>(`${base}/providers/${id}`, body)
 }
 
 /** DELETE /api/ai/providers/{id}（默认软删；hard=true 仅在无模型引用时可用） */
-export function deleteProvider(id: number, hard = false): Promise<AiProviderView> {
+export function deleteProvider(id: number | string, hard = false): Promise<AiProviderView> {
   return del<AiProviderView>(`${base}/providers/${id}${hard ? '?hard=true' : ''}`)
 }
 
 /** POST /api/ai/providers/{id}/test */
-export function testProvider(id: number): Promise<AiProbeResult> {
+export function testProvider(id: number | string): Promise<AiProbeResult> {
   return post<AiProbeResult>(`${base}/providers/${id}/test`)
 }
 
 /** POST /api/ai/providers/{id}/models/fetch?refresh= */
-export function fetchModels(id: number, refresh = true): Promise<AiFetchModelsResult> {
+export function fetchModels(id: number | string, refresh = true): Promise<AiFetchModelsResult> {
   return post<AiFetchModelsResult>(`${base}/providers/${id}/models/fetch?refresh=${refresh ? 'true' : 'false'}`)
 }
 
 /** GET /api/ai/providers/{id}/models */
-export function listModels(id: number): Promise<AiModelRow[]> {
+export function listModels(id: number | string): Promise<AiModelRow[]> {
   return get<AiModelRow[]>(`${base}/providers/${id}/models`)
 }
 
 /** POST /api/ai/providers/{id}/models */
-export function addModel(id: number, body: AiModelWriteBody): Promise<AiModelRow> {
+export function addModel(id: number | string, body: AiModelWriteBody): Promise<AiModelRow> {
   return post<AiModelRow>(`${base}/providers/${id}/models`, body)
 }
 
 /** PUT /api/ai/providers/{id}/models/{modelId} */
-export function updateModel(id: number, modelId: string, body: AiModelWriteBody): Promise<AiModelRow> {
+export function updateModel(id: number | string, modelId: string, body: AiModelWriteBody): Promise<AiModelRow> {
   return put<AiModelRow>(`${base}/providers/${id}/models/${encodeURIComponent(modelId)}`, body)
 }
 
 /** DELETE /api/ai/providers/{id}/models/{modelId} */
-export function deleteModel(id: number, modelId: string): Promise<AiModelRow> {
+export function deleteModel(id: number | string, modelId: string): Promise<AiModelRow> {
   return del<AiModelRow>(`${base}/providers/${id}/models/${encodeURIComponent(modelId)}`)
 }
 
@@ -172,8 +176,8 @@ export function deleteModel(id: number, modelId: string): Promise<AiModelRow> {
  * 重做时按后端契约重新加回（本类型留作契约参照，不在运行期使用）。
  */
 export interface AiModelView {
-  /** 库内 id；null = env 合成行（尚未落库） */
-  providerId: number | null
+  /** 库内 id；null = env 合成行（尚未落库）；后端 Long 输出十进制字符串 */
+  providerId: string | null
   providerCode: string
   providerName: string
   modelId: string

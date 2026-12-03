@@ -45,7 +45,7 @@ class SseChatEmitterResponsePathTest {
             return new FrameStore.AppendResult(next, payload);
         });
         this.identityScope = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
-        this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, new ObjectMapper(), Runnable::run,
+        this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
                 16, 64 * 1024, null, null, null, null);
     }
 

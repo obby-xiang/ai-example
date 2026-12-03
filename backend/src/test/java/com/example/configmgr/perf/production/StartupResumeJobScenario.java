@@ -469,7 +469,7 @@ final class StartupDependencyFailureMatrixScenario implements ProductionScenario
 				RunStore.RECOVERY_DUE_INDEX, 75L, false);
 		LeaseService slowLeases = new LeaseService(slowRedis, properties, (task, interval) -> () -> { },
 				dataset.sessionId + "-slow-owner");
-		RunStore slowStore = new RunStore(slowRedis, support.mapper, properties, slowLeases);
+		RunStore slowStore = new RunStore(slowRedis, properties, slowLeases);
 		for (String runId : dataset.runIds) {
 			StartupResumeCandidateStormScenario.makeDue(support, runId, slowStore);
 		}

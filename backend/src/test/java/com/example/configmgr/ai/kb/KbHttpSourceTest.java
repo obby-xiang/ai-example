@@ -33,8 +33,8 @@ class KbHttpSourceTest {
 
     private KbService service(TestServer srv, Duration readTimeout, String token, Path indexDir) {
         HttpKbSource source = new HttpKbSource(srv.baseUrl(), Duration.ofSeconds(2), readTimeout,
-                "KB_HTTP_AUTH", () -> token, KbTestSupport.mapper());
-        return new KbService(KbTestSupport.props(this.server.root(), indexDir), KbTestSupport.mapper(), source);
+                "KB_HTTP_AUTH", () -> token);
+        return new KbService(KbTestSupport.props(this.server.root(), indexDir), source);
     }
 
     @Test

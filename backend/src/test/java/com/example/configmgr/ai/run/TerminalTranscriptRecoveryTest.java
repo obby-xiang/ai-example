@@ -116,7 +116,7 @@ class TerminalTranscriptRecoveryTest {
         RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文");
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
         ResumeService resumeService = new ResumeService(this.store, this.registry,
-                new MessageJsonCodec(new ObjectMapper()), this.chatService, null, null, null, new AiProperties(),
+                new MessageJsonCodec(), this.chatService, null, null, null, new AiProperties(),
                 mock(CancellationRegistry.class), null);
 
         ResumeService.ResumeResult result;
@@ -1614,7 +1614,7 @@ class TerminalTranscriptRecoveryTest {
         RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文");
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
         ResumeService resumeService = new ResumeService(this.store, this.registry,
-                new MessageJsonCodec(new ObjectMapper()), this.chatService, null, null, null, new AiProperties(),
+                new MessageJsonCodec(), this.chatService, null, null, null, new AiProperties(),
                 mock(CancellationRegistry.class), null);
         SessionPurgeGuard purgeGuard = mock(SessionPurgeGuard.class);
         when(purgeGuard.isArmed("s-transcript-recovery")).thenReturn(true);
@@ -1842,7 +1842,7 @@ class TerminalTranscriptRecoveryTest {
         snapshot.setStatus(RunSnapshot.DONE);
         snapshot.setRequestText("问");
         snapshot.setFinalText(finalText);
-        snapshot.setMessageJson(new MessageJsonCodec(new ObjectMapper()).serializeAll(history));
+        snapshot.setMessageJson(new MessageJsonCodec().serializeAll(history));
         snapshot.setCreatedAtMs(2L);
         snapshot.setTurnStartedAtMs(1L);
         return snapshot;
@@ -1853,7 +1853,7 @@ class TerminalTranscriptRecoveryTest {
     }
 
     private SseChatEmitter emitter(FrameStore frameStore) {
-        SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, frameStore, new ObjectMapper(), Runnable::run,
+        SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, frameStore, Runnable::run,
                 AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
                 com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
                 new com.example.configmgr.ai.tool.ToolResultLimiter(new AiProperties()));
@@ -1866,7 +1866,7 @@ class TerminalTranscriptRecoveryTest {
     private ResilientChatService service(RunStore runStore, RunRegistry runRegistry) {
         AiProperties properties = new AiProperties();
         ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
-                new MessageJsonCodec(new ObjectMapper()), runStore, runRegistry, mock(ToolRegistry.class),
+                new MessageJsonCodec(), runStore, runRegistry, mock(ToolRegistry.class),
                 mock(ContextBuilder.class), mock(AiSessionService.class), properties, mock(CancellationRegistry.class),
                 mock(ToolActivityBeacon.class), null);
         ReflectionTestUtils.setField(service, "transcript", this.transcript);

@@ -49,6 +49,17 @@ describe('deriveFrontendToolBudgetMs（服务端上限 → 前端预算）', () 
       expect(deriveFrontendToolBudgetMs(seconds)).toBeLessThanOrEqual(seconds * 1000)
     }
   })
+
+  it('expiresAt 兼容字符串 Long：字符串绝对期限、已到期、旧 number、缺失', () => {
+    const now = 1_000_000
+    // 字符串绝对期限：剩余 180s，扣除回灌余量 60s = 120s（旧 number 同值）
+    expect(deriveFrontendToolBudgetMs(undefined, '1180000', now)).toBe(120_000)
+    expect(deriveFrontendToolBudgetMs(undefined, 1_180_000, now)).toBe(120_000)
+    // 已到期：无执行余量
+    expect(deriveFrontendToolBudgetMs(undefined, '900000', now)).toBe(0)
+    // 缺失：回落到默认预算
+    expect(deriveFrontendToolBudgetMs(undefined, undefined, now)).toBe(FRONTEND_TOOL_TIMEOUT_BUDGET_MS)
+  })
 })
 
 describe('executeFrontendTool 统一超时预算（包⑤）', () => {

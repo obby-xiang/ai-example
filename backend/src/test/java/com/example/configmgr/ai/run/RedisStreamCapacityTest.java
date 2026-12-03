@@ -44,7 +44,7 @@ class RedisStreamCapacityTest {
 
 	private static final String RUN_ID = "run-capacity";
 
-	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
 
 	/** 与 {@link RedisFrameStore#ENTRY_OVERHEAD_BYTES} 同口径（断言里的算式显式写出来）。 */
 	private static final long OVERHEAD = 256L;
@@ -183,7 +183,7 @@ class RedisStreamCapacityTest {
 		long payload = payloadBytes(1500L, text);
 		this.properties.getStream().setByteBudget(1000L * (payload + OVERHEAD));
 		redis.seedLeaseLessSnapshot(RUN_ID);
-		RedisFrameStore store = new RedisFrameStore(redis.redis, MAPPER, this.properties, 2000);
+		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2000);
 		int window = store.windowForPayload(payload);
 		for (int i = 1; i <= 1500; i++) {
 			nextAndAppend(store, text);
@@ -203,7 +203,7 @@ class RedisStreamCapacityTest {
 	private RedisFrameStore store(int countWindow) {
 		this.fake = new FakeFrameRedis();
 		this.fake.seedLeaseLessSnapshot(RUN_ID);
-		return new RedisFrameStore(this.fake.redis, MAPPER, this.properties, countWindow);
+		return new RedisFrameStore(this.fake.redis, this.properties, countWindow);
 	}
 
 	private long nextAndAppend(RedisFrameStore store, String text) {

@@ -118,9 +118,9 @@ class ParkSettlementOwnershipTest {
 	/** 两个实例共享的一份"Redis"（往返模式：每次读条目都是新副本）。 */
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
-	private final MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
@@ -179,7 +179,7 @@ class ParkSettlementOwnershipTest {
 				ResumeService.Outcome.NOT_FOUND, Map.of("runId", RUN_ID)));
 		this.audit = new SheetAudit(new SheetSwitches(this.properties), this.store);
 		// 实例 A：一套 registry/gate/manager（首轮驱动方）
-		RunRegistry registryA = TestRunRegistryFactory.create(this.store, this.mapper, null);
+		RunRegistry registryA = TestRunRegistryFactory.create(this.store, null);
 		this.gateA = new ConfirmGate(this.store, registryA, this.properties, this.cancellations, this.beacon,
 				List.of(), this.resumeProvider, Runnable::run);
 		this.gateA.setSheetAudit(this.audit);
@@ -189,7 +189,7 @@ class ParkSettlementOwnershipTest {
 		this.managerA.setSheetAudit(this.audit);
 		this.managerA.setSettlementObservationStore(this.observations);
 		// 实例 B：共享同一份 store，但<b>没有</b> A 的进程内闸门 —— 与真实跨实例同形
-		RunRegistry registryB = TestRunRegistryFactory.create(this.store, this.mapper, null);
+		RunRegistry registryB = TestRunRegistryFactory.create(this.store, null);
 		this.gateB = new ConfirmGate(this.store, registryB, this.properties, this.cancellations, this.beacon, List.of(),
 				this.resumeProvider, Runnable::run);
 		this.gateB.setSheetAudit(this.audit);

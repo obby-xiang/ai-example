@@ -33,9 +33,9 @@ public record KbManifest(
     }
 
     /** 解析 manifest 原文；任何结构问题（坏 JSON / docs 为空 / id 重复）都视为源不可用。 */
-    public static KbManifest parse(byte[] json, ObjectMapper mapper) throws KbSourceException {
+    public static KbManifest parse(byte[] json) throws KbSourceException {
         try {
-            KbManifest manifest = mapper.readValue(json, KbManifest.class);
+            KbManifest manifest = com.example.configmgr.config.AppJson.MAPPER.readValue(json, KbManifest.class);
             if (manifest == null) {
                 throw new KbSourceException("manifest.json parsed as null; expected an object");
             }

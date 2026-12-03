@@ -39,27 +39,25 @@ public class HttpKbSource implements KbSource {
 
     private final String authEnv;
 
-    private final ObjectMapper mapper;
+    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
     private final HttpClient client;
 
     /** 鉴权头取值（生产 = 环境变量；用例可注入固定值验证"头会带、错误不泄漏"）。 */
     private final java.util.function.Supplier<String> authSupplier;
 
-    public HttpKbSource(String baseUrl, Duration connectTimeout, Duration readTimeout, String authEnv,
-            ObjectMapper mapper) {
+    public HttpKbSource(String baseUrl, Duration connectTimeout, Duration readTimeout, String authEnv) {
         this(baseUrl, connectTimeout, readTimeout, authEnv,
-                () -> readEnv(authEnv), mapper);
+                () -> readEnv(authEnv));
     }
 
     HttpKbSource(String baseUrl, Duration connectTimeout, Duration readTimeout, String authEnv,
-            java.util.function.Supplier<String> authSupplier, ObjectMapper mapper) {
+            java.util.function.Supplier<String> authSupplier) {
         this.baseUrl = normalizeBase(baseUrl);
         this.connectTimeout = connectTimeout;
         this.readTimeout = readTimeout;
         this.authEnv = authEnv;
         this.authSupplier = authSupplier;
-        this.mapper = mapper;
         this.client = HttpClient.newBuilder()
                 .connectTimeout(connectTimeout)
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -108,7 +106,7 @@ public class HttpKbSource implements KbSource {
             return KbSource.ManifestFetch.notModified(etag);
         }
         requireSuccess(response, "manifest.json");
-        KbManifest manifest = KbManifest.parse(response.body(), this.mapper);
+        KbManifest manifest = KbManifest.parse(response.body());
         manifest.validate();
         String etag = response.headers().firstValue("ETag")
                 .orElseGet(() -> KbHashing.sha256Hex(response.body()));

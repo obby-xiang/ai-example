@@ -46,13 +46,13 @@ class ScheduledResumeIdentityTest {
 
 	private static final long USER_ID = 7L;
 
-	private final ObjectMapper mapper = new ObjectMapper();
+	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.mapper, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	@Test
 	void runtimeSweepRestoresRunIdentityFromTheRecordBeforeResume() throws Exception {
@@ -81,7 +81,7 @@ class ScheduledResumeIdentityTest {
 	 * （{@code save()} 会刷新它，故直接写键面 —— 这也是真实场景里"进程死了、时间戳停在那一刻"的形态）。
 	 */
 	private void seedAgedSuspendedRun() throws Exception {
-		MessageJsonCodec codec = new MessageJsonCodec(this.mapper);
+		MessageJsonCodec codec = new MessageJsonCodec();
 		long agedAt = System.currentTimeMillis() - 600_000L;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
 			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), codec, null, "test-model",
@@ -91,7 +91,7 @@ class ScheduledResumeIdentityTest {
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
 			snapshot.setUpdatedAtMs(agedAt);
 			snapshot.setCreatedAtMs(agedAt);
-			this.fake.strings.put(this.store.runKey(RUN_ID), this.mapper.writeValueAsString(snapshot));
+			this.fake.strings.put(this.store.runKey(RUN_ID), com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(snapshot));
 			// 恢复候选从 due 索引取（due = updatedAt + zombie-age）。本用例为绕开 save() 的时间戳刷新
 			// 直接写键面，因此把 create() 登记的"未来 due"下压到超龄时刻，复刻"进程已死、索引仍指向它"的现场。
 			String member = com.example.configmgr.ai.tenant.RunKeyScope.indexMember(TENANT_ID, USER_ID, RUN_ID);
@@ -108,7 +108,7 @@ class ScheduledResumeIdentityTest {
 	/** 真实 {@code ResumeService}（{@code listRuns} 走真实 store；续跑入口由用例 spy 观测）。 */
 	private ResumeService realResumeService() {
 		CancellationRegistry cancellations = new CancellationRegistry(this.fake.redis, this.properties);
-		return new ResumeService(this.store, null, new MessageJsonCodec(this.mapper), null, null, null,
+		return new ResumeService(this.store, null, new MessageJsonCodec(), null, null, null,
 				this.fake.redis, this.properties, cancellations, null);
 	}
 
