@@ -1,4 +1,4 @@
-version: 2026-12-03.4
+version: 2026-12-04.1
 lang: zh
 tools:
   - toolKey: list_config_defs
@@ -45,6 +45,7 @@ tools:
       fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段的兜底，不得省略条件或清空 fields。
       非空 conditions 按 defCodes 分组：单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带属于所选 defCodes 的 defCode，同配置同字段不得重复。
       公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=[明确编码/完整英文名/完整中文别名]，可省略 defCode 共享到所有支持的已选配置；也接受 EQ+单个字符串并由宿主归一为 IN 数组，部分或歧义引用必须澄清，不擅自选择。
+      公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。
       字段必须属于目标配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、
       FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理；创建条件只接受 fields，不使用独立范围键。
       defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。

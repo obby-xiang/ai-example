@@ -289,7 +289,7 @@ class ToolDefinitionOverridesTest {
                 "旧口径（推进只对下一轮生效）必须删除：" + override.description());
         assertTrue(override.description().contains("下一批按最新披露"), override.description());
         assertTrue(override.description().contains("失败即停"), override.description());
-        assertEquals("2026-12-03.4", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-04.1", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -328,7 +328,7 @@ class ToolDefinitionOverridesTest {
         assertTrue(confirmStep.description().contains("筛选启动确认卡"), confirmStep.description());
         assertTrue(confirmStep.description().contains("冻结输入"), confirmStep.description());
 
-        assertEquals("2026-12-03.4", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-04.1", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -351,10 +351,13 @@ class ToolDefinitionOverridesTest {
             assertTrue(description.contains("先按用户语义选择字段，再规范化值"), description);
             assertTrue(description.contains("fieldCode=null 仅表示目标定义唯一主键"), description);
             assertTrue(description.contains("固定导出筛选 schema"), description);
+            assertTrue(description.contains("公共计税单元编码是四位数字字符串（含前导零）"), description);
+            assertTrue(description.contains("配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode"), description);
+            assertTrue(description.contains("不得放入配置专属编码字段"), description);
             assertTrue(description.contains("创建不等于执行"), description);
         }
 
-        assertEquals("2026-12-03.4", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
+        assertEquals("2026-12-04.1", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
     }
 
     private static String createTaskDescriptionFromYaml() {

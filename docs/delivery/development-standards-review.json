@@ -11845,6 +11845,33 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "实时帧和恢复条目仍由既有store解析、去重及重建，本批只消费派生后的pendingConfirms，不修改SSE、Unicode、增量解码或流式切分。"},
         "verification-review": {"status": "checked", "reason": "独立只读逐hunk审查APPROVED；step-sync-report.md记录新增单点由SELECT_DEFS未同步的RED到实时/恢复均同步的GREEN，并覆盖跨任务与失败选择，主控npm run build成功。本轮未重跑测试或构建，真实DeepSeek修复后尚未复测，不写真实端到端PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d7dd55483dc8156ab789f3fe418f90efa6c0d56247fd2f37e9c8c57eb9981ad3",
+      "status": "reviewed",
+      "reason": "create_task公共计税单元字段语义澄清共2个纳管生产文件，3个测试文件按规范排除。独立逐hunk审查确认注解/YAML口径一致，未硬编码具体值或供应商，未修改执行逻辑和状态机，版本及五处断言同步到2026-12-04.1，最终APPROVED（0 Critical/Important/Minor）。",
+      "reviewedAt": "2026-12-04T00:12:16+08:00",
+      "reviewer": "独立审查代理（field semantics APPROVED）",
+      "specChanges": [
+        {
+          "change": "create_task注解与YAML明确四位数字字符串（含前导零）是公共计税单元编码；该编码出现在配置名称前且未明确指定其他业务字段时必须使用taxCalcCommunityCode，不得写入配置专属编码字段；工具版本升为2026-12-04.1。",
+          "reason": "模型此前可能把配置名称前的公共计税单元编码误放进配置专属字段，需要在模型可见契约中明确字段语义，同时保持宿主解析和任务状态机不变。",
+          "impact": "注解回落与YAML覆盖采用同一通用规则，不包含具体计税单元值、配置名、供应商或场景特判；相关描述断言覆盖三项语义，五处版本断言同步，字段归一化、确认门和执行行为不变。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "create_task注解新增四位数字字符串含前导零、配置名称前且未指定其他业务字段时必须taxCalcCommunityCode及禁止写入专属编码的通用说明，方法执行体未改。"},
+        {"path": "backend/src/main/resources/ai/tools.yaml", "status": "checked", "reason": "create_task覆盖描述逐字同步注解的三项字段语义，版本由2026-12-03.4升为2026-12-04.1，其他工具条目和状态机配置未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "只扩展现有create_task注解和YAML描述，并复用现有单点测试锁定两份文案，不新增依赖、解析器、字段映射或工具框架。"},
+        "java-api-style": {"status": "checked", "reason": "生产增量仅为既有注解描述的字符串拼接，不改变方法规模、集合、空值或JSON结构；未新增ObjectMapper Bean、派生实例、static import或Lombok语义。"},
+        "logging-exception-safety": {"status": "not-affected", "reason": "本批不修改日志、异常捕获、对外错误或重试路径，字段澄清不会把既有非法值、解析失败或执行异常包装成成功。"},
+        "toc-interaction": {"status": "checked", "reason": "模型可见规则明确公共计税单元的正确字段和前导零保留，避免错误专属字段造成导出筛选偏义；未新增终端用户确认、技术文案或页面交互。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "只调整工具描述协议及版本，未修改create_task执行、字段归一化、状态机、API/SSE、Redis、数据库、确认门或作业并发；无具体值或供应商分支。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "新增中文规则为完整注解/YAML文本，不涉及UTF-8、Unicode截断、SSE事件、流式正文或增量解析。"},
+        "verification-review": {"status": "checked", "reason": "独立只读逐hunk审查APPROVED；field-semantics-report.md记录指定单方法先因旧YAML缺少四位数字字符串规则而RED、补齐后GREEN，同一Maven命令完成主源码375个及测试源码773个文件编译并成功，IDEA Reformat无额外diff。本轮未重跑测试或编译，真实DeepSeek修复后尚未复测，不写真实模型或页面导出PASS。"}
+      }
     }
   ]
 }
