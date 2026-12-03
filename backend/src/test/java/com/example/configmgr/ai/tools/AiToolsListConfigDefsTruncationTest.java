@@ -64,8 +64,9 @@ class AiToolsListConfigDefsTruncationTest {
 
         String text = aiTools.listConfigDefs();
 
-        assertThat(List.of(text.split("\n", -1))).hasSize(SPEC_MAX_ROWS);
-        assertThat(text).doesNotContain("仅显示前").doesNotContain(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX);
+        assertThat(List.of(text.split("\n", -1))).hasSize(SPEC_MAX_ROWS + 1);
+        assertThat(text).doesNotContain("仅显示前");
+        assertThat(text).contains("共 50 个").contains("本次返回 50 个");
         assertThat(text).contains("DEF_50");
     }
 

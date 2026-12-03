@@ -169,11 +169,11 @@ public class AiTools {
      *
      * <p><b>有界披露 + 总数 + 稳定顺序</b>：排序为 {@code sortOrder, code}，与
      * {@code DefinitionService#findAll} 同一口径；上限 {@link #LIST_CONFIG_DEFS_MAX_ROWS}，
-     * 超出时追加"共 N 个，仅显示前 M 个"，不把截断清单当完整目录。
+     * 始终先返回总数与本次返回数；超出时追加"共 N 个，仅显示前 M 个"，不把截断清单当完整目录。
      */
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于按名称、编码或层级查找定义、确认编码；"
             + "返回编码、名称、层级和完整说明，按 sortOrder、code 稳定排序。"
-            + "最多返回前 50 个，超出时给出总数，不把截断清单当作全集。"
+            + "始终给出权威总数和本次返回数，回答数量必须使用该总数，不自行逐行估算；最多返回前 50 个，不把截断清单当作全集。"
             + "无匹配时返回“没有找到配置定义”。已确知编码且需要字段详情时改用 get_config_def；不要用本工具代替创建任务。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
@@ -190,7 +190,8 @@ public class AiTools {
                                 StringUtils.defaultString(d.getDescription())))
                 .collect(Collectors.joining("\n"));
         if (defs.size() <= LIST_CONFIG_DEFS_MAX_ROWS) {
-            return rows;
+            return LIST_CONFIG_DEFS_TOTAL_PREFIX + defs.size() + " 个，本次返回 " + defs.size()
+                    + " 个，完整目录）\n" + rows;
         }
         return rows + "\n" + LIST_CONFIG_DEFS_TOTAL_PREFIX + defs.size() + LIST_CONFIG_DEFS_TOTAL_SUFFIX;
     }
@@ -303,10 +304,10 @@ public class AiTools {
     public static final String LIST_TASKS_TOTAL_SUFFIX = " 条，仅显示前 " + LIST_TASKS_MAX_ROWS + " 条）";
 
     // 上限的**调用前**告知：模型据此知道本工具不是"全量返回"，避免把截断后的列表当成任务的完整集合
-    // （消除谎报族；数字规格清点 B-1.4）。描述里的"前 50 条"与"超出时给出总条数"是
-    // 下方 limit(LIST_TASKS_MAX_ROWS) 与截断告知的现态口径 —— 三者必须同改（改值即改描述）。
+    // （消除谎报族；数字规格清点 B-1.4）。描述与 limit/总数头/截断告知必须同改。
     @Tool(name = AiToolNames.LIST_TASKS, description = "列出最近的任务，用于查找已有任务、核对任务类型、当前步骤和状态；"
-            + "返回任务 ID、标题、类型、步骤和状态，最多返回前 50 条，超出时给出总条数，不把截断清单当作全集。"
+            + "返回任务 ID、标题、类型、步骤和状态；始终给出权威总数和本次返回数，数量按总数回答，不自行逐行估算；"
+            + "最多返回前 50 条，不把截断清单当作全集。"
             + "没有任务时返回空结果提示。已知任务上下文且需要工作区快照时改用 get_workspace_state；"
             + "查询作业进度改用 check_job_status。本工具只读，不创建任务、不启动作业。",
             resultConverter = PlainTextToolResultConverter.class)
@@ -325,7 +326,8 @@ public class AiTools {
                                 LIST_TASKS_STATUS_TOKEN, t.getStatus()))
                 .collect(Collectors.joining("\n"));
         if (tasks.size() <= LIST_TASKS_MAX_ROWS) {
-            return rows;
+            return LIST_TASKS_TOTAL_PREFIX + tasks.size() + " 条，本次返回 " + tasks.size()
+                    + " 条，完整列表）\n" + rows;
         }
         return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + tasks.size() + LIST_TASKS_TOTAL_SUFFIX;
     }

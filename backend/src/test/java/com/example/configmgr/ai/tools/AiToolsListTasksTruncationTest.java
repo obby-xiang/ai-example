@@ -57,8 +57,9 @@ class AiToolsListTasksTruncationTest {
 
         String text = aiTools.listTasks();
 
-        assertThat(List.of(text.split("\n", -1))).hasSize(SPEC_MAX_ROWS);
-        assertThat(text).doesNotContain("仅显示前").doesNotContain("（共 ");
+        assertThat(List.of(text.split("\n", -1))).hasSize(SPEC_MAX_ROWS + 1);
+        assertThat(text).doesNotContain("仅显示前");
+        assertThat(text).contains("共 50 条").contains("本次返回 50 条");
         assertThat(text).contains("任务 50");
     }
 

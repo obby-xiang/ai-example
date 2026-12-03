@@ -35,13 +35,13 @@ class AiToolsListConfigDefsMetadataTest {
         String result = tools.listConfigDefs();
         String[] lines = result.split("\n");
 
-        assertThat(lines).hasSize(27);
+        assertThat(lines).hasSize(28);
+        assertThat(lines[0]).contains("共 27 个").contains("本次返回 27 个");
         for (int index = 1; index <= 27; index++) {
             String code = String.format("DEF_%02d", index);
-            assertThat(lines[index - 1]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + code)
+            assertThat(lines[index]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + code)
                     .contains("层级:" + ConfigDefinition.ConfigLevel.values()[(index - 1) % 3].name());
         }
-        assertThat(result).doesNotContain(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX);
     }
 
     @Test
@@ -59,6 +59,6 @@ class AiToolsListConfigDefsMetadataTest {
 
         String result = tools.listConfigDefs();
 
-        assertThat(result).isEqualTo("- TAX（税制配置）层级:TAX_UNIT 说明:" + description);
+        assertThat(result).isEqualTo("（共 1 个，本次返回 1 个，完整目录）\n- TAX（税制配置）层级:TAX_UNIT 说明:" + description);
     }
 }

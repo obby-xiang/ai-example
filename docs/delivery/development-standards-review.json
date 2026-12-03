@@ -11568,6 +11568,33 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅调整结构化筛选schema、owner和查询映射，不涉及Unicode、SSE、正文流、token或transcript处理。"},
         "verification-review": {"status": "checked", "reason": "独立多轮审查最终APPROVED；all27-submit-report.md提供真实400复现，不支持项、混合创建、多配置支持项及前端非TAX_UNIT/旧owner有单点RED/GREEN证据，后端编译、前端build和IDEA Reformat通过。修复后真实DeepSeek尚未复测，不写全场景PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:af4dcdea93e3e996b0ae03424ae089c323a39ae92be7f6be60e58fb3b5b39323",
+      "status": "reviewed",
+      "reason": "list_config_defs与list_tasks增加权威总数和本次返回数共2个纳管生产文件，3个测试文件按规范排除。独立审查确认完整与截断语义明确、历史卡解析兼容、注解/YAML同步且版本2026-12-03.2，最终APPROVED。",
+      "reviewedAt": "2026-12-03T15:47:36+08:00",
+      "reviewer": "Kimi Code独立复审代理（list totals APPROVED）",
+      "specChanges": [
+        {
+          "change": "list_config_defs和list_tasks在任何非空结果前返回权威总数、本次返回数及完整目录/列表标记，模型数量回答不得自行逐行估算；工具版本升为2026-12-03.2。",
+          "reason": "只有结果行会让模型自行数行，完整与截断数量含义不清；应直接消费服务层权威总数和本次实际返回数。",
+          "impact": "50条以内显示完整标记，51条及以上仍只返回前50并保留原截断后缀；空态文案不变，历史ListTasksResultViewProvider行解析和totalRowsOf兼容。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "两个只读列表使用服务层size生成总数与本次返回数，非空加完整标记，超50仍走原截断后缀，其他工具生产逻辑未改。"},
+        {"path": "backend/src/main/resources/ai/tools.yaml", "status": "checked", "reason": "版本2026-12-03.2，list_config_defs/list_tasks描述与注解同步要求权威总数和禁止自行数行，其他工具条目未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用现有TaskService/DefinitionService集合、结果行常量及历史ResultViewProvider，不新增统计依赖或第二套总数来源。"},
+        "java-api-style": {"status": "checked", "reason": "仅在既有结果组装分支添加统计文本，集合边界、50上限及方法规模保持，IDEA Reformat未引入额外语义变化。"},
+        "logging-exception-safety": {"status": "not-affected", "reason": "只增加真实统计文案，不修改异常处理、日志或执行结果，不吞错、不伪造成功。"},
+        "toc-interaction": {"status": "checked", "reason": "模型可直接使用权威总数和本次返回数，完整与截断均有明确事实；历史卡仍按任务行前缀解析并保留原截断告知。"},
+        "protocol-redis-concurrency": {"status": "not-affected", "reason": "仅调整只读工具文本，不修改API、SSE、Redis、租户、并发、创建或任务状态。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "新增统计头不改变任务行标记；历史解析跳过非任务头，未截断时回退实际行数，截断后缀仍按原常量解析，无流式正文或Unicode逻辑变化。"},
+        "verification-review": {"status": "checked", "reason": "独立审查APPROVED；3个目标单点具有RED到GREEN证据，历史卡行前缀和totalRowsOf已静态复核，IDEA Reformat ok。不冒充复审重跑，真实模型尚未复测，不写全场景PASS。"}
+      }
     }
   ]
 }

@@ -1,11 +1,12 @@
-version: 2026-12-03.1
+version: 2026-12-03.2
 lang: zh
 tools:
   - toolKey: list_config_defs
     title: 列出配置定义
     description: >-
       列出配置定义目录，用于按名称、编码或层级查找定义、确认编码；返回编码、名称、层级和完整说明，
-      按 sortOrder、code 稳定排序。最多返回前 50 个，超出时给出总数，不把截断清单当作全集。
+      按 sortOrder、code 稳定排序。始终给出权威总数和本次返回数，回答数量必须使用总数，不自行逐行估算；
+      最多返回前 50 个，不把截断清单当作全集。
       无匹配时返回“没有找到配置定义”。
       已确知编码且需要字段详情时改用 get_config_def；不要用本工具代替创建任务。
   - toolKey: get_config_def
@@ -19,8 +20,8 @@ tools:
     title: 列出任务
     description: >-
       列出最近的任务，用于查找已有任务、核对任务类型、当前步骤和状态；返回任务 ID、标题、类型、步骤和状态，
-      最多返回前 50 条，超出时给出总条数，不把截断清单当作全集。没有任务时返回空结果提示。
-      已知任务上下文且需要工作区快照时改用 get_workspace_state；查询作业进度改用 check_job_status。
+      始终给出权威总数和本次返回数，数量按总数回答，不自行逐行估算；最多返回前 50 条，不把截断清单当作全集。
+      没有任务时返回空结果提示。已知任务上下文且需要工作区快照时改用 get_workspace_state；查询作业进度改用 check_job_status。
       本工具只读，不创建任务、不启动作业。
   - toolKey: get_workspace_state
     title: 读取工作区状态
