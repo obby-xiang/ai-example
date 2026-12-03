@@ -11819,6 +11819,32 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "本批只改变向导动作、任务服务调用、确认卡生成和工具文案，不涉及Unicode、UTF-8、SSE分帧、流式正文或Markdown解析。"},
         "verification-review": {"status": "checked", "reason": "独立静态逐hunk及调用链审查APPROVED；frontend-report.md/ai-report.md提供定向RED/GREEN证据，主控最新后端test-compile、前端build和git diff --check通过，本轮复审未冒充重跑。真实DeepSeek尚未复测，真实Redis/SSE/多实例和全量测试不写PASS；既有KnownInfo版本断言及未覆盖边界保留Minor。"}
       }
+    },
+    {
+      "fingerprint": "sha256:82ee7b2732f9f5fb905737ea7c10346a8c3d0b2c9c4dc05ca16aa8afcd8cd158",
+      "status": "reviewed",
+      "reason": "AiPanel以真实待决start_export卡同步EXPORT工作区步骤共1个纳管生产文件，1个测试文件按规范排除。独立审查确认不会提前调用后端步骤、串任务或因失败选择误推进，实时/历史/恢复及手工next边界一致，最终APPROVED（0 Critical/Important/Minor）。",
+      "reviewedAt": "2026-12-03T23:45:53+08:00",
+      "reviewer": "独立审查代理（step sync APPROVED）",
+      "specChanges": [
+        {
+          "change": "AiPanel发现结构完整且真实待决的start_export卡时，仅在卡片taskId匹配当前任务且taskType=EXPORT的条件下同步workspace.step=EXPORT；不调用后端步骤API、不恢复confirm_step，实时、历史和恢复快照使用同一判据。",
+          "reason": "后端已在选择成功后推进EXPORT并生成筛选卡，前端workspace.step若仍停SELECT_DEFS会导致提交时缺少对应ToolCallback；应以后端已产生的待决卡为证据修正前端上下文，而非在选择handler中提前猜测。",
+          "impact": "实时confirm_request与rebuildPendingCard恢复均可生成正确的buildContext步骤；失败选择、已决终态、不同任务和非EXPORT任务不同步，直接Pinia写入不伪造UI动作，确认门、冻结输入和作业启动链不变。"
+        }
+      ],
+      "files": [
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "新增pendingExportTaskId computed复用pendingConfirms与exportFilterPendingOf，按EXPORT类型和归一taskId匹配真实待决卡；watch仅在匹配证据出现时写workspace.step=EXPORT，immediate覆盖挂载/历史恢复，不调用步骤或作业API。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用Vue computed/watch、AI store现有pendingConfirms、workspace store及既有exportFilterPendingOf解析器，无新增依赖、组件或重复卡片解析逻辑。"},
+        "java-api-style": {"status": "checked", "reason": "前端新增分支均显式使用大括号并保持类型收窄，taskId比较前归一为文本；不涉及Java方法、集合返回、JSON mapper或static import变更。"},
+        "logging-exception-safety": {"status": "not-affected", "reason": "只同步已有真实待决卡对应的本地步骤状态，不新增日志、异常捕获、错误响应或重试，也不吞没提交/执行失败。"},
+        "toc-interaction": {"status": "checked", "reason": "筛选卡提交可获得正确EXPORT上下文，无需增加用户确认或技术提示；手工next与卡片展示不变，本地同步不伪造recentActions或额外用户动作。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "pendingConfirms只含requiresAction且pending的CONFIRM段，已批准/拒绝/取消和失败选择均排除；任务与类型匹配防止串写，computed避免重复同步，不调用后端步骤API、不恢复confirm_step，也不改Redis、数据库、确认门或作业启动。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "实时帧和恢复条目仍由既有store解析、去重及重建，本批只消费派生后的pendingConfirms，不修改SSE、Unicode、增量解码或流式切分。"},
+        "verification-review": {"status": "checked", "reason": "独立只读逐hunk审查APPROVED；step-sync-report.md记录新增单点由SELECT_DEFS未同步的RED到实时/恢复均同步的GREEN，并覆盖跨任务与失败选择，主控npm run build成功。本轮未重跑测试或构建，真实DeepSeek修复后尚未复测，不写真实端到端PASS。"}
+      }
     }
   ]
 }

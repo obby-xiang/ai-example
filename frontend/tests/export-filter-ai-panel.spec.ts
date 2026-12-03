@@ -5,6 +5,7 @@ import AiPanel from '@/components/AiPanel/AiPanel.vue'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import { ElSelect } from 'element-plus'
 import { useAiStore } from '@/stores/ai'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 
@@ -141,6 +142,71 @@ function expectSameForm(wrapper: VueWrapper, readonly: boolean, statusLabel: str
 }
 
 describe('AI export filter terminal rendering', () => {
+  it('syncs EXPORT only from a matching pending start_export card, including snapshot recovery', async () => {
+    const store = useAiStore()
+    const workspace = useWorkspaceStore()
+    workspace.enterPage({
+      pageId: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 7, taskStatus: 'ACTIVE'
+    })
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    const wrapper = mount(AiPanel)
+
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-terminal',
+      name: 'start_export',
+      args: args(),
+      runId: 'run-export',
+      seq: 1
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(true)
+    expect(workspace.step).toBe('EXPORT')
+    expect(workspace.buildContext().step).toBe('EXPORT')
+
+    store.messages = []
+    workspace.step = 'SELECT_DEFS'
+    await flushPromises()
+    store.rebuildPendingCard({
+      toolCallId: 'export-restored',
+      entryStatus: 'PENDING',
+      kind: 'CONFIRM',
+      name: 'start_export',
+      arguments: args(),
+      req: true,
+      batchIndex: 0
+    } as never, 'run-export')
+    await flushPromises()
+    expect(store.pendingConfirms).toHaveLength(1)
+    expect(workspace.step).toBe('EXPORT')
+
+    workspace.enterPage({
+      pageId: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 99, taskStatus: 'ACTIVE'
+    })
+    await flushPromises()
+    expect(workspace.step).toBe('SELECT_DEFS')
+
+    const failedSelection = message('failed')
+    failedSelection.parts = [{
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'select-failed',
+      name: 'select_definitions',
+      kind2: 'FRONTEND',
+      status: 'failed',
+      args: '{"taskId":7}',
+      requiresAction: false
+    }]
+    store.messages = [failedSelection]
+    workspace.enterPage({
+      pageId: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 7, taskStatus: 'ACTIVE'
+    })
+    await flushPromises()
+    expect(workspace.step).toBe('SELECT_DEFS')
+  })
+
   it('keeps pending success rejected cancelled and history forms identical with final values', async () => {
     const current = message()
     const store = useAiStore()

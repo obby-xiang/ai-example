@@ -1413,6 +1413,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {head} from 'lodash'
 import {ArrowRight} from '@element-plus/icons-vue'
 import {useAiStore} from '@/stores/ai'
+import {useWorkspaceStore} from '@/stores/workspace'
 import {useI18n} from 'vue-i18n'
 import {formatProgressiveTs} from '@/utils/format'
 import {cardFieldLabel, localizedCardFieldValue, canShowCardField} from '@/utils/card-content'
@@ -1501,9 +1502,27 @@ import {takeGraphemePrefix} from '@/utils/graphemes'
 
 const {t, locale} = useI18n()
 const ai = useAiStore()
+const workspace = useWorkspaceStore()
 const formAttachmentAbort = ref(new AbortController())
 const sheetPreviewSnapshots = ref<Record<string, SheetWritePlan>>({})
 const uploadHandoffSnapshots = ref<Record<string, ActiveUploadHandoff>>({})
+
+const pendingExportTaskId = computed(() => {
+  if (workspace.taskType !== 'EXPORT' || workspace.taskId === null) {
+    return null
+  }
+  const evidence = ai.pendingConfirms.some((part) => {
+    const pending = exportFilterPending(part)
+    return pending !== null && String(pending.taskId) === workspace.taskId
+  })
+  return evidence ? workspace.taskId : null
+})
+
+watch(pendingExportTaskId, (taskId) => {
+  if (taskId !== null) {
+    workspace.step = 'EXPORT'
+  }
+}, {immediate: true})
 
 watch(() => ai.sessionId, () => {
   sheetPreviewSnapshots.value = {}
