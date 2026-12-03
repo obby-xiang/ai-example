@@ -50,7 +50,7 @@ describe('export filter FormRenderer adapter', () => {
     ])
   })
 
-  it('treats blank text and empty multi-select as unused while preserving unknown values for server rejection', () => {
+  it('treats blank controls as unused and omits values outside the fixed schema', () => {
     const schema: ExportFilterSchema[] = [{
       defCode: 'MERP_HTAX_SS_040',
       fields: [
@@ -71,6 +71,6 @@ describe('export filter FormRenderer adapter', () => {
       def0_taxTypes: []
     })
 
-    expect(items).toEqual([{ defCode: 'MERP_HTAX_SS_040', conditions: { tenantId: '7' } }])
+    expect(items).toEqual([{ defCode: 'MERP_HTAX_SS_040', conditions: {} }])
   })
 })

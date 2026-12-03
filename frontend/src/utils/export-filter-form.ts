@@ -133,7 +133,7 @@ export function exportFilterItems(
 ): ExportFilterItemInput[] {
     const items = plan.selectedItems.map((item) => ({
         defCode: item.defCode,
-        conditions: {...item.conditions}
+        conditions: {}
     }))
     for (const binding of plan.bindings) {
         if (binding.defCode === null) {

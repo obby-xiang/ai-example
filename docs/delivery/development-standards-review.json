@@ -11501,6 +11501,32 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "不涉及正文、reasoning、SSE帧、Unicode字素或流式解析；既有结果行拼接和文本预算不变。"},
         "verification-review": {"status": "checked", "reason": "独立逐hunk审查APPROVED；report.md仅作无参、27项顺序、50上限和版本单点证据，不冒充复审重跑。主控后端test-compile为BUILD SUCCESS；真实DeepSeek未重测，不写真实场景或全量PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:66203167fb6df3c1d385de57cc47b1671b39b986ba5bf9c11af00405bc2b048d",
+      "status": "reviewed",
+      "reason": "导出筛选提交仅修改1个纳管生产文件，1个测试文件按规范排除。独立审查确认从固定schema/bindings重建可剔除未知及错误owner残留，同时合法字段、公共/专属owner、空值清理和启动校验保持，最终APPROVED。",
+      "reviewedAt": "2026-12-03T10:08:04+08:00",
+      "reviewer": "Kimi Code独立复审代理（filter submit APPROVED）",
+      "specChanges": [
+        {
+          "change": "exportFilterItems从空conditions按固定schema生成的bindings重建提交，不再原样携带不可见未知字段或错误owner残留。",
+          "reason": "原样复制会把schema外字段提交到后端并触发Unknown export filter field/ILLEGAL_STATE，筛选卡中的合法用户值不应与历史残留混用。",
+          "impact": "合法字段经原bindings回填，公共条件仍按commonTargets广播、专属条件按defCode写回，空值和数组去重语义不变，后端启动严格校验保持。"
+        }
+      ],
+      "files": [
+        {"path": "frontend/src/utils/export-filter-form.ts", "status": "checked", "reason": "提交items仅保留defCode并从空conditions按bindings写入；当前schema合法字段、公共/专属owner和空值删除语义不回归，未知残留不再提交。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用现有form plan、bindings、commonTargets和writeCondition，无新增依赖、条件模型或第二套筛选映射。"},
+        "java-api-style": {"status": "checked", "reason": "前端无Java方法门槛；仅替换conditions初始化，既有控制流、类型、数组复制和去重方式保持，无额外抽象。"},
+        "logging-exception-safety": {"status": "checked", "reason": "schema外残留不再导致后端未知字段失败；合法提交和真实启动失败仍按原错误链呈现，不吞错、不伪造成功。"},
+        "toc-interaction": {"status": "checked", "reason": "当前可见合法字段和用户编辑值继续提交，公共及异值owner不串扰，不可见未知字段不再污染用户操作结果。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "提交仍走原ExportJobInput、revision/fingerprint及启动校验，不新增API、存储、并发或AI会话数据库访问。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅调整前端条件对象重建，不涉及Unicode、SSE、流式文本、token或transcript。"},
+        "verification-review": {"status": "checked", "reason": "独立审查APPROVED；未知字段单点有RED到GREEN证据，公共广播合法单点为GREEN，npm run build成功。以上不冒充本审查重跑，其他设备真实页面未复测，不写全场景PASS。"}
+      }
     }
   ]
 }
