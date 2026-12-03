@@ -169,8 +169,9 @@ public class ExportFilterConditionValidator {
         List<NormalizedField> normalized = new ArrayList<>();
         for (ExportFilterDefinition definition : schema) {
             if (values.containsKey(definition.key())
-                    && TaxUnitCatalog.COMMON_FIELD_CODE.equals(definition.key())) {
-                this.schemaService.executionQueryKey(defCode, definition.key());
+                    && TaxUnitCatalog.COMMON_FIELD_CODE.equals(definition.key())
+                    && this.schemaService.executionQueryKey(defCode, definition.key()) == null) {
+                continue;
             }
             NormalizedField field = values.containsKey(definition.key())
                     ? normalizeValue(definition, values.get(definition.key())) : null;

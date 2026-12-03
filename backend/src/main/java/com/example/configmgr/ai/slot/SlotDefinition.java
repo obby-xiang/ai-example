@@ -16,7 +16,12 @@ import java.util.Optional;
  * @param fields 字段快照（含 {@code isKey} 与枚举可选值）
  */
 public record SlotDefinition(@JsonProperty("code") String code, @JsonProperty("name") String name,
+                             @JsonProperty("level") String level,
                              @JsonProperty("fields") List<SlotField> fields) {
+
+    public SlotDefinition(String code, String name, List<SlotField> fields) {
+        this(code, name, null, fields);
+    }
 
     public SlotDefinition {
         fields = fields == null ? List.of() : List.copyOf(fields);

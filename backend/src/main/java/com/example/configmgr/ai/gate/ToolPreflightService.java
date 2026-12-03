@@ -428,6 +428,7 @@ public class ToolPreflightService {
             entry.put("defCode", item.getDefCode());
             entry.put("defName", StringUtils.defaultIfBlank(
                     this.exportFilterSchemaService.displayNameFor(item.getDefCode()), item.getDefCode()));
+            entry.put("level", this.exportFilterSchemaService.levelFor(item.getDefCode()));
             entry.put("fields", exportFields(definitions));
             schema.add(entry);
         }

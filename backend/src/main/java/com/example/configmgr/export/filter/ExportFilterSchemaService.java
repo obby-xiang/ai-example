@@ -97,6 +97,11 @@ public class ExportFilterSchemaService {
         return definition == null ? defCode : StringUtils.defaultIfBlank(definition.name(), defCode);
     }
 
+    public String levelFor(@NonNull String defCode) {
+        SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
+        return definition == null ? null : definition.level();
+    }
+
     public List<String> defaultDefCodes() {
         return DEFAULT_EXPORT_DEF_CODES;
     }

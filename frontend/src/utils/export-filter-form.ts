@@ -29,10 +29,11 @@ export function createExportFilterFormPlan(
 ): ExportFilterFormPlan {
     const selectedCodes = new Set(currentValues.map((item) => item.defCode))
     const selectedSchema = schema.filter((entry) => selectedCodes.has(entry.defCode))
-    const commonField = selectedSchema.flatMap((entry) => entry.fields)
+    const taxUnitSchema = selectedSchema.filter((entry) => entry.level === 'TAX_UNIT')
+    const commonField = taxUnitSchema.flatMap((entry) => entry.fields)
         .find((field) => field.key === 'taxCalcCommunityCode')
     const normalizedCommonValues = new Map<string, string>()
-    const commonOwners = selectedSchema.filter((entry) => {
+    const commonOwners = taxUnitSchema.filter((entry) => {
         const value = currentValues.find((item) => item.defCode === entry.defCode)
             ?.conditions.taxCalcCommunityCode
         normalizedCommonValues.set(entry.defCode,
@@ -54,12 +55,19 @@ export function createExportFilterFormPlan(
         ? [{formKey: 'common_tax_unit', defCode: null, conditionKey: 'taxCalcCommunityCode'}]
         : []
     const commonTargets = useCommonField
-        ? (commonOwners.length > 0 ? commonOwners : selectedSchema).map((entry) => entry.defCode)
+        ? (commonOwners.length > 0 ? commonOwners : taxUnitSchema).map((entry) => entry.defCode)
         : []
     selectedSchema.forEach((entry, entryIndex) => {
         let sectionPending = true
         entry.fields.forEach((field) => {
-            if (field.key === 'taxCalcCommunityCode' && useCommonField) {
+            const currentCommonValue = currentValues.find((item) => item.defCode === entry.defCode)
+                ?.conditions.taxCalcCommunityCode
+            const hasLegacyCommonValue = entry.level === undefined
+                && (Array.isArray(currentCommonValue) ? currentCommonValue.length > 0 : currentCommonValue !== undefined)
+            if (field.key === 'taxCalcCommunityCode'
+                && ((entry.level === 'TAX_UNIT' && useCommonField)
+                    || (entry.level !== undefined && entry.level !== 'TAX_UNIT')
+                    || (entry.level === undefined && !hasLegacyCommonValue))) {
                 return
             }
             const formKey = `def${entryIndex}_${field.key}`

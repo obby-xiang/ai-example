@@ -182,24 +182,19 @@ class TaxUnitExportExecutionTest {
     }
 
     @Test
-    void unsupportedDefinitionIsRejectedBeforeFilteringOrProducingAnEmptySuccess() {
+    void unsupportedDefinitionIgnoresPublicConditionAndExportsAllRows() {
         row(DEF_115, "GLOBAL", "VS1", "{\"valueSetCode\":\"VS1\"}");
         ExportJobInput.Item unsupported = new ExportJobInput.Item(DEF_115,
                 Map.of("taxCalcCommunityCode", List.of("0001")));
 
-        assertThatThrownBy(() -> this.conditionValidator.normalizeLaunchItem(unsupported))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("不支持公共计税单元筛选")
-                .hasMessageContaining("taxUnitCode");
+        assertThat(this.conditionValidator.normalizeLaunchItem(unsupported).conditions()).isEmpty();
         Job finished = runExport(List.of(new ExportJobInput.Item(DEF_115, commonCondition("0001"))));
 
-        assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.FAILED);
-        assertThat(this.exported).doesNotContainKey(DEF_115);
-        assertThat(this.issueRepository.findByJobIdAndDefCode(finished.getId(), DEF_115))
-                .singleElement().satisfies(issue -> assertThat(issue.getMessage())
-                        .contains("不支持公共计税单元筛选").contains("taxUnitCode"));
+        assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
+        assertThat(this.exported.get(DEF_115)).hasSize(1);
+        assertThat(this.issueRepository.findByJobIdAndDefCode(finished.getId(), DEF_115)).isEmpty();
         assertThat(this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(
-                finished.getTaskId(), DEF_115, "EXPORT")).isEmpty();
+                finished.getTaskId(), DEF_115, "EXPORT")).isPresent();
     }
 
     @Test

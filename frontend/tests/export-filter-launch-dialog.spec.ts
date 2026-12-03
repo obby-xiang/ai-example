@@ -85,6 +85,7 @@ const schema: ExportFilterSchema[] = [{
 const htaxSchema: ExportFilterSchema[] = [{
   defCode: 'MERP_HTAX_SS_040',
   defName: '税制配置',
+  level: 'TAX_UNIT',
   fields: [
     { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
     { key: 'taxRegimeName', label: '税制名称', control: 'FUZZY_TEXT', required: false },
@@ -101,6 +102,7 @@ const htaxSchema: ExportFilterSchema[] = [{
 }, {
   defCode: 'MERP_HTAX_SS_050',
   defName: '税种配置',
+  level: 'TAX_UNIT',
   fields: [
     { key: 'taxCategoryCode', label: '税种编码', control: 'EXACT_TEXT', required: false },
     { key: 'taxCategoryName', label: '税种名称', control: 'FUZZY_TEXT', required: false },

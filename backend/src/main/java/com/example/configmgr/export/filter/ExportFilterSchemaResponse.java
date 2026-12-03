@@ -18,6 +18,7 @@ public record ExportFilterSchemaResponse(@JsonProperty("schema") @NonNull List<S
 
     public record Schema(@JsonProperty("defCode") @NonNull String defCode,
                          @JsonProperty("defName") @NonNull String defName,
+                         @JsonProperty("level") String level,
                          @JsonProperty("fields") @NonNull List<ExportFilterDefinition> fields) {
 
         public Schema {

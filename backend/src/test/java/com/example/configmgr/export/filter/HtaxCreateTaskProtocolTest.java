@@ -61,7 +61,7 @@ class HtaxCreateTaskProtocolTest {
     }
 
     @Test
-    void rejectsCrossConfigurationDuplicatesOwnerlessDedicatedFieldsAndUnsupportedCommonTargets() throws Exception {
+    void rejectsInvalidDedicatedConditionsAndSkipsUnsupportedCommonTargets() throws Exception {
         JsonNode cross = read("""
                 {"fields":[{"defCode":"MERP_HTAX_SS_090","fieldCode":"enableFlag","operator":"EQ","value":"Y"}]}
                 """);
@@ -84,8 +84,9 @@ class HtaxCreateTaskProtocolTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Duplicate export filter field");
         assertThatThrownBy(() -> this.validator.normalizeCreateConditions(List.of(DEF_040, DEF_050), ownerless))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("require defCode");
-        assertThatThrownBy(() -> this.validator.normalizeCreateConditions(List.of(DEF_040, DEF_115), common))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("不支持公共计税单元筛选");
+        assertThat(this.validator.normalizeCreateConditions(List.of(DEF_040, DEF_115), common)).containsExactly(
+                new ExportJobInput.Item(DEF_040, Map.of("taxCalcCommunityCode", List.of("0001"))),
+                new ExportJobInput.Item(DEF_115, Map.of()));
     }
 
     @Test

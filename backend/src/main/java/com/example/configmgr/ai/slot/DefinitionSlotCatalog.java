@@ -57,7 +57,8 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
                         field.getFieldType() == ConfigField.FieldType.STRING));
             }
         }
-        return new SlotDefinition(definition.getCode(), definition.getName(), fields);
+        return new SlotDefinition(definition.getCode(), definition.getName(),
+                definition.getLevel() == null ? null : definition.getLevel().name(), fields);
     }
 
     public List<SlotDefinition.SlotOption> options(String optionsJson) {

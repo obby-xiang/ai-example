@@ -85,8 +85,8 @@ class JobControllerTest {
 
     @Test
     void exportSchemaCarriesBusinessDefinitionName() throws Exception {
-        DefinitionCatalog catalog = () -> List.of(new SlotDefinition("MERP_HTAX_SS_040", "税制配置", List.of(
-                new SlotDefinition.SlotField("taxRegimeCode", "税制编码", true, List.of()))));
+        DefinitionCatalog catalog = () -> List.of(new SlotDefinition("MERP_HTAX_SS_040", "税制配置", "TAX_UNIT",
+                List.of(new SlotDefinition.SlotField("taxRegimeCode", "税制编码", true, List.of()))));
         ExportFilterSchemaService schemaService = new ExportFilterSchemaService(catalog);
         TaskItemRepository taskItems = mock(TaskItemRepository.class);
         JobController controller = new JobController(mock(JobService.class), mock(ConfigStagingRowRepository.class),
@@ -101,6 +101,8 @@ class JobControllerTest {
         String json = new ObjectMapper().writeValueAsString(response.getData());
         assertThat(new ObjectMapper().readTree(json).path("schema").get(0).path("defName").asText())
                 .isEqualTo("税制配置");
+        assertThat(new ObjectMapper().readTree(json).path("schema").get(0).path("level").asText())
+                .isEqualTo("TAX_UNIT");
     }
 
     @Test

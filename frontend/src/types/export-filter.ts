@@ -27,6 +27,7 @@ export interface ExportFilterField {
 export interface ExportFilterSchema {
     defCode: string
     defName?: string
+    level?: 'GLOBAL' | 'COUNTRY' | 'TAX_UNIT'
     fields: ExportFilterField[]
 }
 

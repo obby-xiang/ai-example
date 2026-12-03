@@ -430,14 +430,11 @@ public class ExportJobRunner {
     }
 
     /**
-     * 零命中和公共计税单元不支持时给出明确原因；其他异常仍只落通用失败说明。
+     * 零命中给出明确原因；其他异常仍只落通用失败说明。
      */
     private static String issueMessage(Exception failure) {
         if (failure instanceof NoMatchingExportRowsException) {
             return NO_MATCHING_ROWS_MESSAGE;
-        }
-        if (failure instanceof ExportFilterQueryMapper.UnsupportedTaxUnitFilterException) {
-            return ExportFilterQueryMapper.UNSUPPORTED_MESSAGE;
         }
         return issueMessage();
     }

@@ -12,7 +12,6 @@ import java.util.List;
 public final class ExportFilterQueryMapper {
 
     public static final String TAX_UNIT_ROW_FIELD = "taxUnitCode";
-    public static final String UNSUPPORTED_MESSAGE = "配置主表未定义 taxUnitCode 字段，不支持公共计税单元筛选；请移除该条件";
 
     private ExportFilterQueryMapper() {
     }
@@ -21,10 +20,7 @@ public final class ExportFilterQueryMapper {
         if (!TaxUnitCatalog.COMMON_FIELD_CODE.equals(fieldCode)) {
             return fieldCode;
         }
-        if (rowFields.contains(TAX_UNIT_ROW_FIELD)) {
-            return TAX_UNIT_ROW_FIELD;
-        }
-        throw new UnsupportedTaxUnitFilterException();
+        return rowFields.contains(TAX_UNIT_ROW_FIELD) ? TAX_UNIT_ROW_FIELD : null;
     }
 
     public static QueryCondition forDefinition(ConfigDefinition definition, QueryCondition source) {
@@ -35,8 +31,12 @@ public final class ExportFilterQueryMapper {
                 .map(ConfigField::getCode).toList();
         List<QueryCondition.FieldCondition> fields = new ArrayList<>(source.getFields().size());
         for (QueryCondition.FieldCondition field : source.getFields()) {
+            String mappedFieldCode = queryKey(rowFields, field.getFieldCode());
+            if (mappedFieldCode == null) {
+                continue;
+            }
             QueryCondition.FieldCondition mapped = new QueryCondition.FieldCondition();
-            mapped.setFieldCode(queryKey(rowFields, field.getFieldCode()));
+            mapped.setFieldCode(mappedFieldCode);
             mapped.setOperator(field.getOperator());
             mapped.setValue(field.getValue());
             fields.add(mapped);
@@ -45,11 +45,5 @@ public final class ExportFilterQueryMapper {
         mapped.setScopeKeys(source.getScopeKeys());
         mapped.setFields(fields);
         return mapped;
-    }
-
-    public static final class UnsupportedTaxUnitFilterException extends IllegalArgumentException {
-        public UnsupportedTaxUnitFilterException() {
-            super(UNSUPPORTED_MESSAGE);
-        }
     }
 }

@@ -11527,6 +11527,47 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "仅调整前端条件对象重建，不涉及Unicode、SSE、流式文本、token或transcript。"},
         "verification-review": {"status": "checked", "reason": "独立审查APPROVED；未知字段单点有RED到GREEN证据，公共广播合法单点为GREEN，npm run build成功。以上不冒充本审查重跑，其他设备真实页面未复测，不写全场景PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:61c1150cea618d9289340f46d1c2aeac7b2fcc42a016dc5f9058c13e0994a03b",
+      "status": "reviewed",
+      "reason": "全选27配置公共计税单元提交400的定向修复共11个纳管文件，5个测试文件按规范排除。独立多轮审查核对真实level传播、前后端不支持项跳过及旧快照owner回退，最终APPROVED；不将单点、编译或构建扩大为真实全场景通过。",
+      "reviewedAt": "2026-12-03T11:09:46+08:00",
+      "reviewer": "Kimi Code独立复审代理（common tax-unit targets APPROVED）",
+      "specChanges": [
+        {
+          "change": "导出schema携带真实配置level，前端只给显式TAX_UNIT生成公共计税单元条件，显式GLOBAL/COUNTRY不传，无level旧快照仅保留已有owner值而不广播。",
+          "reason": "公共视觉分组不能向非TAX_UNIT配置发送条件，也不能因旧schema缺level而删除已有合法筛选。",
+          "impact": "AI pending原始args和JobController整页DTO均带level；单owner、同值及异值owner按原规则提交，无level无既有值不显示，有值时通过owner binding原样保留。"
+        },
+        {
+          "change": "后端对主表无taxUnitCode的配置忽略公共taxCalcCommunityCode，不报错，支持配置仍正常映射过滤。",
+          "reason": "全选混合配置时公共条件应只作用于支持的配置，不应因不支持项导致整批400或作业失败。",
+          "impact": "queryKey不支持时返回null，validator和forDefinition跳过，null不进入QueryCondition；其他非法字段规则不变，Unsupported专用异常及ExportJobRunner专用失败文案删除。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "AI启动卡exportSchema补充真实level，与schema/currentValues一起进入pending args，未改变确认和启动条件。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java", "status": "checked", "reason": "ConfigDefinition.level转为SlotDefinition字符串快照，字段和options解析不变，未知level显式保留为null。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/SlotDefinition.java", "status": "checked", "reason": "additive level字段保留原三参构造器，字段集合不可变语义不变，供目录与schema统一使用。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java", "status": "checked", "reason": "仅当公共字段存在且executionQueryKey为null时跳过，支持项仍规范化并校验值，未知字段和其他非法条件规则保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterQueryMapper.java", "status": "checked", "reason": "无taxUnitCode时queryKey返回null，forDefinition跳过且不创建null字段条件；支持项映射taxUnitCode，专用Unsupported异常删除。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaResponse.java", "status": "checked", "reason": "整页schema DTO additive增加可空level，defCode/defName/fields/currentValues与revision/fingerprint契约保持。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java", "status": "checked", "reason": "levelFor与现有目录definitionFor同源，executionQueryKey和schemaFor共用真实字段快照，不新增业务映射。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java", "status": "checked", "reason": "整页Schema构造传入真实level，空组与currentValues行为不变，启动仍由ExportLaunchService处理。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java", "status": "checked", "reason": "删除不再可达的Unsupported专用issue文案，零命中和其他异常文案不变，执行条件由forDefinition安全跳过不支持项。"},
+        {"path": "frontend/src/types/export-filter.ts", "status": "checked", "reason": "ExportFilterSchema增加可选level联合类型，兼容旧AI快照和API响应，不改变现有字段及提交类型。"},
+        {"path": "frontend/src/utils/export-filter-form.ts", "status": "checked", "reason": "公共目标和字段仅显式TAX_UNIT生效，显式其他层级跳过；无level已有值生成owner-bound字段且不广播，提交从固定bindings重建。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有ConfigDefinition/SlotDefinition目录、schema服务、QueryCondition映射和前端bindings，无新增依赖或第二套level/owner来源。"},
+        "java-api-style": {"status": "checked", "reason": "additive record字段保留构造兼容与集合不可变，空/未知level语义明确，映射和校验方法规模有界，IDEA Reformat未改变语义。"},
+        "logging-exception-safety": {"status": "checked", "reason": "不支持项按裁决忽略而非400/FAILED，其他非法字段和真实导出异常保持原错误链；专用过时文案删除不掩盖其他失败。"},
+        "toc-interaction": {"status": "checked", "reason": "非TAX_UNIT不出现无意义公共条件，旧快照已有值可见并保留，公共单/同值/异值owner及编辑不串扰，全选卡可正常提交。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "level为additive schema元数据，AI pending与整页API一致；QueryCondition不产生null字段，确认、冻结、启动和存储边界不变。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "仅调整结构化筛选schema、owner和查询映射，不涉及Unicode、SSE、正文流、token或transcript处理。"},
+        "verification-review": {"status": "checked", "reason": "独立多轮审查最终APPROVED；all27-submit-report.md提供真实400复现，不支持项、混合创建、多配置支持项及前端非TAX_UNIT/旧owner有单点RED/GREEN证据，后端编译、前端build和IDEA Reformat通过。修复后真实DeepSeek尚未复测，不写全场景PASS。"}
+      }
     }
   ]
 }

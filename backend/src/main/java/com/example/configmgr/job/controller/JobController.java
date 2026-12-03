@@ -76,7 +76,8 @@ public class JobController {
             List<ExportFilterDefinition> fields = this.exportFilterSchemaService.schemaFor(item.getDefCode());
             if (!fields.isEmpty()) {
                 schema.add(new ExportFilterSchemaResponse.Schema(item.getDefCode(),
-                        this.exportFilterSchemaService.displayNameFor(item.getDefCode()), fields));
+                        this.exportFilterSchemaService.displayNameFor(item.getDefCode()),
+                        this.exportFilterSchemaService.levelFor(item.getDefCode()), fields));
             }
             currentValues.add(new ExportJobInput.Item(item.getDefCode(), Map.of()));
         }

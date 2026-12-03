@@ -14,6 +14,7 @@ describe('export filter FormRenderer adapter', () => {
       {
         defCode: 'MERP_HTAX_SS_040',
         defName: '税制配置',
+        level: 'TAX_UNIT',
         fields: [
           { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
           commonField
@@ -22,9 +23,10 @@ describe('export filter FormRenderer adapter', () => {
       {
         defCode: 'MERP_HTAX_SS_050',
         defName: '税种配置',
+        level: 'TAX_UNIT',
         fields: [{ key: 'taxCategoryType', label: '税种类型', control: 'EXACT_TEXT', required: false }, commonField]
       },
-      { defCode: 'UNSELECTED', fields: [commonField] }
+      { defCode: 'UNSELECTED', level: 'TAX_UNIT', fields: [commonField] }
     ]
     const plan = createExportFilterFormPlan(schema, [
       { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } },
@@ -53,6 +55,7 @@ describe('export filter FormRenderer adapter', () => {
   it('treats blank controls as unused and omits values outside the fixed schema', () => {
     const schema: ExportFilterSchema[] = [{
       defCode: 'MERP_HTAX_SS_040',
+      level: 'TAX_UNIT',
       fields: [
         { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
         {
@@ -72,5 +75,33 @@ describe('export filter FormRenderer adapter', () => {
     })
 
     expect(items).toEqual([{ defCode: 'MERP_HTAX_SS_040', conditions: {} }])
+  })
+
+  it('does not send common tax units to configurations outside the tax unit level', () => {
+    const plan = createExportFilterFormPlan([
+      { defCode: 'MERP_HTAX_SS_010', level: 'GLOBAL', fields: [commonField] },
+      { defCode: 'MERP_HTAX_SS_040', level: 'TAX_UNIT', fields: [commonField] }
+    ], [
+      { defCode: 'MERP_HTAX_SS_010', conditions: {} },
+      { defCode: 'MERP_HTAX_SS_040', conditions: {} }
+    ], labels)
+
+    expect(exportFilterItems(plan, { common_tax_unit: ['0001', '0002'] })).toEqual([
+      { defCode: 'MERP_HTAX_SS_010', conditions: {} },
+      { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['0001', '0002'] } }
+    ])
+  })
+
+  it('preserves an existing common value as owner-bound data when a legacy schema has no level', () => {
+    const plan = createExportFilterFormPlan([
+      { defCode: 'MERP_HTAX_SS_040', fields: [commonField] }
+    ], [
+      { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['0001'] } }
+    ], labels)
+
+    expect(plan.commonTargets).toEqual([])
+    expect(exportFilterItems(plan, { def0_taxCalcCommunityCode: ['0001'] })).toEqual([
+      { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['0001'] } }
+    ])
   })
 })
