@@ -89,7 +89,8 @@ describe('R-155：注册表 + 冲突明细落工具段 reason', () => {
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-1', name: 'start_publish', kind: 'BACKEND',
-      ok: true, executed: true, result: '发布作业已启动（作业 #42），正在将数据写入正式库…',
+      executed: true, outcome: 'ok',
+      result: '发布作业已启动（作业 #42），正在将数据写入正式库…',
       target: { taskId: '3', jobId: '42' }, messageId: 'tool-tc-1', runId: 'run-1', seq: 2
     })
 
@@ -98,17 +99,31 @@ describe('R-155：注册表 + 冲突明细落工具段 reason', () => {
     expect(watchPublishOutcome).toHaveBeenCalledWith(3, 42, expect.objectContaining({ onConflict: expect.any(Function) }))
   })
 
+  it('结局只认 outcome：outcome=failed ⇒ 不登记、不武装', () => {
+    const store = useAiStore()
+    store.messages = [buildMessage('tc-bad')]
+    store.handleFrame({
+      type: 'tool_result', toolCallId: 'tc-bad', name: 'start_publish', kind: 'BACKEND',
+      executed: true, outcome: 'failed',
+      result: '发布作业已启动（作业 #43）', target: { taskId: '3', jobId: '43' },
+      messageId: 'tool-tc-bad', runId: 'run-1', seq: 1
+    })
+
+    expect(findPublishTool(43)).toBeUndefined()
+    expect(watchPublishOutcome).not.toHaveBeenCalled()
+  })
+
   it('取号负例：非 start_publish / 无 jobId 文案 ⇒ 不登记不武装', () => {
     const store = useAiStore()
     store.messages = [buildMessage('tc-9')]
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-9', name: 'start_export', kind: 'BACKEND',
-      ok: true, executed: true, result: '导出作业已启动（作业 #7）',
+      executed: true, result: '导出作业已启动（作业 #7）',
       messageId: 'tool-tc-9', runId: 'run-1', seq: 1
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-9', name: 'start_publish', kind: 'BACKEND',
-      ok: true, executed: true, result: '执行完成',
+      executed: true, result: '执行完成',
       messageId: 'tool-tc-9', runId: 'run-1', seq: 2
     })
 
@@ -164,7 +179,7 @@ describe('R-155：注册表 + 冲突明细落工具段 reason', () => {
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-1', name: 'start_publish', kind: 'BACKEND',
-      ok: true, executed: true, result: '发布作业已启动（作业 #42）',
+      executed: true, result: '发布作业已启动（作业 #42）',
       target: { taskId: '3', jobId: '42' }, messageId: 'tool-tc-1', runId: 'run-1', seq: 2
     })
 

@@ -41,7 +41,7 @@ class FrameContractFalsificationTest {
 		frames.add(fixture("tool_start", 5, "toolCallId", "c-1", "name", "start_export"));
 		frames.add(fixture("confirm_request", 6, "toolCallId", "c-1", "name", "start_export"));
 		frames.add(fixture("confirm_decision", 7, "toolCallId", "c-1", "decision", "approve"));
-		frames.add(fixture("tool_result", 8, "toolCallId", "c-1", "ok", true, "executed", true));
+		frames.add(fixture("tool_result", 8, "toolCallId", "c-1", "executed", true));
 		frames.add(fixture("delta", 9, "messageId", "assistant-r-1", "text", "，已启动"));
 		frames.add(fixture("message_end", 10, "messageId", "assistant-r-1", "kind", "text", "chars", 6));
 		frames.add(fixture("done", 11, "runId", "r-1", "cancelled", false));

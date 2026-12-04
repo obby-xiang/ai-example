@@ -142,7 +142,7 @@ class SpToolCallingManagerScopeGuardTest {
         assertThat(saved.getOutcome()).isEqualTo(ToolOutcome.BLOCKED.wire());
         assertThat(saved.isExecuted()).isFalse();
         // ④ 前端帧如实告知"未执行"（帧 result 仍是原文全文；信封印在模型侧）
-        verify(this.emitter).toolResult(any(PendingToolCall.class), eq(false), eq(false), eq(envelope.message()));
+        verify(this.emitter).toolResult(any(PendingToolCall.class), eq(false), eq(envelope.message()));
     }
 
     @Test
@@ -202,7 +202,7 @@ class SpToolCallingManagerScopeGuardTest {
         assertThat(message).doesNotContain("第 250 行");
         // ② 给前端的那一份（帧）是全文，未被裁剪
         ArgumentCaptor<String> frameText = ArgumentCaptor.forClass(String.class);
-        verify(this.emitter).toolResult(any(PendingToolCall.class), eq(true), eq(true), frameText.capture());
+        verify(this.emitter).toolResult(any(PendingToolCall.class), eq(true), frameText.capture());
         assertThat(frameText.getValue()).isEqualTo(big);
         assertThat(frameText.getValue()).doesNotContain(ToolResultLimiter.TRUNCATION_MARKER);
     }

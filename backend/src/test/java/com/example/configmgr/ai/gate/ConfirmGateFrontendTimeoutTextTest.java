@@ -112,7 +112,7 @@ class ConfirmGateFrontendTimeoutTextTest {
                 .as("确认门专属措辞不得串进前端工具分支：本分支的结局是「未知」，说「工具未执行」自相矛盾")
                 .doesNotContain("工具未执行");
         verify(this.emitter).frontendToolRequest(entry, injectedSeconds);
-        verify(this.emitter).frontendToolResult(resolved, false, resolved.getResultText());
+        verify(this.emitter).frontendToolResult(resolved, resolved.getResultText());
     }
 
     /**

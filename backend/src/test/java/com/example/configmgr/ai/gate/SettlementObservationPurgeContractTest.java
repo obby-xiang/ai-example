@@ -2,12 +2,15 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * <b>结算观测位的销毁契约</b>（复审 C-1；<b>Task 3 可直接复用本类</b>）。
@@ -46,6 +49,29 @@ class SettlementObservationPurgeContractTest {
 		assertThat(fake.hasKey(store.observedKey(RUN_ID))).as("Redis 键已删（不是等 TTL）").isFalse();
 		assertThat(fake.hasKey(store.observedKey(OTHER_RUN))).as("只删本 run，不误伤别的轮").isTrue();
 		assertThat(store.claim(RUN_ID, CALL_ID).claimed()).as("销毁后重新可抢").isTrue();
+	}
+
+	/** STO-02：观测位 TTL 与其余会话数据同取 clamp 后的 {@code getEffectiveSessionTtl()}。 */
+	@Test
+	void observationTtlUsesTheClampedEffectiveSessionTtl() {
+		FakeObservationRedis fake = new FakeObservationRedis();
+		AiProperties properties = new AiProperties();
+		properties.setSessionTtl(Duration.ofHours(48));
+		SettlementObservationStore store = new SettlementObservationStore(fake.template, properties);
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			store.claim(RUN_ID, CALL_ID);
+
+			assertThat(fake.ttlMillis).containsEntry(store.observedKey(RUN_ID), Duration.ofHours(24).toMillis());
+		}
+	}
+
+	/** STO-06：无身份上下文直接失败，不存在 legacy 无身份键形。 */
+	@Test
+	void observedKeyFailsClosedWithoutIdentityInsteadOfUsingALegacyKey() {
+		SettlementObservationStore store = new SettlementObservationStore();
+
+		assertThatThrownBy(() -> store.observedKey(RUN_ID)).isInstanceOf(IllegalStateException.class);
 	}
 
 	/** 无 Redis（轻装配/单测）时，清的就是进程内那唯一一份面。 */

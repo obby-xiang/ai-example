@@ -199,7 +199,7 @@ describe('R-03（P0）：工具执行中途刷新 —— 卡与说明文字续�
         type: 'tool_start', runId: 'run-3', seq: 5, toolCallId: 'c3', name: 'start_export', kind: 'CONFIRM'
       }))
       handlers.onFrame(frame({
-        type: 'tool_result', runId: 'run-3', seq: 6, toolCallId: 'c3', name: 'start_export', ok: true, result: '作业 9'
+        type: 'tool_result', runId: 'run-3', seq: 6, toolCallId: 'c3', name: 'start_export', result: '作业 9'
       }))
       handlers.onFrame(frame({ type: 'done', runId: 'run-3', seq: 7, cancelled: false }))
       return new Promise(() => {})

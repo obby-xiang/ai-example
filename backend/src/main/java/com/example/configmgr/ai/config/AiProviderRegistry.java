@@ -321,27 +321,17 @@ public class AiProviderRegistry {
      * 因此这里先按当前默认装配 options，再用冻结值<b>逐项覆写（含清空）</b>：
      * 冻结 null ⇒ set 成 null，冻结值 ⇒ 照抄（不再做范围校验 —— 它已经是首轮生效过的值）。
      *
-     * <p>{@code requestExtraBodyPresent=true} 时先清空当前 global/target 扩展，再只应用冻结值；
+     * <p>{@code requestExtraBodyPresent} 是当前协议的<b>必需值</b>：为 false 直接拒绝（不退回
+     * "继承当前全局/目标扩展"的旧行为）。present=true 时先清空基底扩展，再只应用冻结值；
      * 取得或复用 {@link OpenAiApi} 不经过当前 options 构建，因此当前目标扩展坏 JSON 不会阻断有效快照续跑。
-     * 旧快照缺少 presence（false）才走修改前 legacy 行为，不与新建快照的 null/空冻结混同。
      *
      * <p>与 {@code forRequest} 同一条纪律：<b>不读写运行态 options 缓存</b>（一次性运行态，复用 HTTP 客户端），
      * 因此续跑轮的模型/参数不会污染默认路径，也不会让缓存条目数随轮次增长。
      *
      * @param frozen 冻结的生效参数；null = 三值全空（等价于全 null 冻结，而不是"不冻结"）
-     * @param requestExtraBody 冻结的目标扩展；presence=true 时 null/空 Map 同样是有效冻结值
-     * @param requestExtraBodyPresent 是否存在冻结扩展字段；旧快照/旧信封缺字段为 false
+     * @param requestExtraBody 冻结的目标扩展；present=true 时 null/空 Map 同样是有效冻结值
+     * @param requestExtraBodyPresent 是否存在冻结扩展字段（当前协议恒为 true；false 即非法失败）
      */
-    public ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
-            Overrides frozen) {
-        return forFrozenRequest(resolved, modelId, frozen, null, false);
-    }
-
-    public ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
-            Overrides frozen, Map<String, Object> requestExtraBody) {
-        return forFrozenRequest(resolved, modelId, frozen, requestExtraBody, requestExtraBody != null);
-    }
-
     public ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
             Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent) {
         return forFrozenRequest(resolved, modelId, frozen, requestExtraBody, requestExtraBodyPresent, null, null, false);
@@ -364,13 +354,15 @@ public class AiProviderRegistry {
     private ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
             Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent,
             String reasoningEffort, Boolean reasoningReplayEnabled, boolean reasoningEffortPresent) {
+        if (!requestExtraBodyPresent) {
+            throw new IllegalStateException("Frozen request-extension presence is required for resume (run resume must not "
+                    + "inherit the current global/target extension); modelId=" + modelId);
+        }
         ensureConfigVersion();
         OpenAiApi api = apiForFrozenRequest(resolved);
         String effectiveModel = StringUtils.isNotBlank(modelId) ? modelId.trim() : resolved.modelId();
         OpenAiChatOptions options = buildOptions(effectiveModel, Overrides.NONE);
-        if (requestExtraBodyPresent) {
-            options.setExtraBody(null);
-        }
+        options.setExtraBody(null);
         mergeRequestExtraBody(options, requestExtraBody);
         options.setTemperature(frozen == null ? null : frozen.temperature());
         options.setTopP(frozen == null ? null : frozen.topP());

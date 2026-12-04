@@ -358,7 +358,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		// ③ 帧仍是全文：模型侧收缩不得让"前端看到的"跟着变短
 		org.mockito.ArgumentCaptor<String> frameText = org.mockito.ArgumentCaptor.forClass(String.class);
 		org.mockito.Mockito.verify(this.emitter, org.mockito.Mockito.atLeast(1))
-			.toolResult(any(PendingToolCall.class), org.mockito.ArgumentMatchers.anyBoolean(),
+			.toolResult(any(PendingToolCall.class),
 					org.mockito.ArgumentMatchers.anyBoolean(), frameText.capture());
 		assertThat(frameText.getAllValues()).as("至少一份帧是 20000 字全文").anyMatch(text -> text.length() == 20_000);
 		assertPairing(result.conversationHistory());

@@ -558,7 +558,7 @@ export function insertCompactionEvent(message: ChatMessage, event: CompactionEve
  * `frameStatusToPendingStatus`（stores/ai.ts）的穷举口径对齐，也覆盖 `ConfirmGate#cancel`
  * "发帧不受 PENDING 守卫"的竞态（条目已被他端落定时会带出已决状态）。
  *
- * 返回 null = 帧未给可翻译终态（status 缺失/未知），由调用方按 ok 兜底。
+ * 返回 null = 帧未给可翻译终态（status 缺失/未知），由调用方按真实失败（failed）兜底。
  *
  * 导出仅为批3③b D9 防漂移一致性锁（表驱动单测直译两表，见 frontend-tool-result-terminal.spec.ts）；
  * 生产调用点仍只有 applyFrameToParts 一处。
@@ -1098,7 +1098,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       break
     case 'frontend_tool_result': {
       // F1（收口修）：帧的 `status` 是后端对该次调用的**终态裁决**（实发值见 frontendResultStatus
-      // 的注释），必须优先于 ok 三元 —— ok 只表示"回灌已收到"，把它当成功/失败判据会让
+      // 的注释）。旧 `ok` 布尔只表示"回灌已收到"，前端不消费；把它当成功/失败判据会让
       // 取消/超时/入参被拒四类终态全落成"执行失败"（红队 MAJOR-1）。
       // 本地已终态的段（含乐观 cancelled 与批3③a 的 unknown）first-wins：不得被回执帧改写成
       // 另一种终态，也不得把前端自己判定的失败/结局未知改写成成功。
@@ -1112,8 +1112,8 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         || existing?.status === 'expired' || existing?.status === 'cancelled'
         || existing?.status === 'unknown' || existing?.status === 'skipped'
       // 治理 P0-1 I1（收口修）：回执帧补齐 outcome 四字段后，结局以 outcome 为准（复用单表）——
-      // 后端回帧 status 仍是 FRONTEND_RESULT，若让旧表先行，ok=false 会被盖成成功。
-      // 契约增量：status='SKIPPED' 与 outcome='skipped' 同义；旧 ok 三元回退已退场。
+      // 后端回帧 status 仍是 FRONTEND_RESULT，若让旧表先行，失败结局会被盖成成功。
+      // 契约增量：status='SKIPPED' 与 outcome='skipped' 同义；结局只认 outcome / status。
       const frameStatus: ToolRunStatus = frame.outcome === 'skipped' || frame.status === 'SKIPPED'
         ? 'skipped'
         : outcomeStatus(frame.outcome)

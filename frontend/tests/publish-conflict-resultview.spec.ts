@@ -119,7 +119,7 @@ describe('S6 批2 · tool_result.resultView 落段', () => {
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-l', name: 'list_tasks', kind: 'BACKEND',
-      ok: true, executed: true, result: '- #1 [EXPORT] 任务', resultView: view,
+      executed: true, result: '- #1 [EXPORT] 任务', resultView: view,
       messageId: 'tool-tc-l', runId: 'run-1', seq: 2
     })
     const part = findPart(store.messages, 'tc-l')
@@ -138,7 +138,7 @@ describe('S6 批2 · tool_result.resultView 落段', () => {
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-n', name: 'list_tasks', kind: 'BACKEND',
-      ok: true, executed: true, result: '文本', messageId: 'tool-tc-n', runId: 'run-1', seq: 2
+      executed: true, result: '文本', messageId: 'tool-tc-n', runId: 'run-1', seq: 2
     })
     expect('resultView' in findPart(store.messages, 'tc-n')).toBe(false)
   })

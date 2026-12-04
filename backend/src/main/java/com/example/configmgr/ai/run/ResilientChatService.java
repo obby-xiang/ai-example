@@ -3904,7 +3904,7 @@ public class ResilientChatService {
      *
      * <p>
      * 帧型按条目种类分叉（与实时路径同一张表）：CONFIRM → {@code confirm_decision(cancel)}；
-     * FRONTEND → {@code frontend_tool_result(ok=false, status=CANCELLED)}。已终态条目不补帧
+     * FRONTEND → {@code frontend_tool_result(outcome=cancelled, status=CANCELLED)}。已终态条目不补帧
      * （first-wins：不得把"已执行"改写成"已取消"）。调用时机 = {@code cancelPendings} 之后
      * （帧里的 status 取自条目终态）。
      *
@@ -3935,7 +3935,7 @@ public class ResilientChatService {
                 out.confirmDecision(settled, "cancel", "RUN_CANCELLED", 0L);
                 emitted++;
             } else if (PendingToolCall.KIND_FRONTEND.equals(settled.getKind())) {
-                out.frontendToolResult(settled, false, "本轮对话已被用户取消，该工具未执行。");
+                out.frontendToolResult(settled, "本轮对话已被用户取消，该工具未执行。");
                 emitted++;
             }
         }

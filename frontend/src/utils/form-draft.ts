@@ -28,7 +28,8 @@ export const FORM_DRAFT_PREFIX = AI_FORM_DRAFT_PREFIX
  * 草稿镜像键（按 toolCallId 隔离；同会话多张表单互不覆盖）。
  *
  * <p>Task 4：键随**当前身份**加 `tenantId:userId` 指纹（`cm.ai.form.draft.<t>:<u>.<toolCallId>`），
- * 不同身份既看不到也清不掉彼此的草稿；尚无身份时保持旧键形（未接租户目录的部署/单测）。
+ * 不同身份既看不到也清不掉彼此的草稿；身份缺失时明确失败（不生成无身份裸键），
+ * 不再回退无身份的裸键形。
  */
 export function formDraftKey(toolCallId: string): string {
   return formDraftStorageKey(toolCallId)
@@ -224,9 +225,10 @@ export function loadFormDraft(toolCallId: string): Record<string, unknown> | nul
     return null
   }
   // 读回前先写实待写值：刷新恢复读到的必须是用户**最后**的输入，而不是 250ms 前的样子
+  const key = formDraftKey(toolCallId)
   flushFormDraft(toolCallId)
   try {
-    const raw = target.getItem(formDraftKey(toolCallId))
+    const raw = target.getItem(key)
     if (!raw) {
       return null
     }
@@ -236,7 +238,7 @@ export function loadFormDraft(toolCallId: string): Record<string, unknown> | nul
     }
     return { ...(parsed as Record<string, unknown>) }
   } catch (error) {
-    logCaughtError(error, `form-draft:${formDraftKey(toolCallId)}`)
+    logCaughtError(error, `form-draft:${key}`)
     return null
   }
 }
@@ -278,13 +280,14 @@ export function clearFormDraft(toolCallId: string): void {
     return
   }
   discardPendingFor(toolCallId)
-  lastWriteAt.delete(formDraftKey(toolCallId))
+  const key = formDraftKey(toolCallId)
+  lastWriteAt.delete(key)
   const target = storage()
   if (!target) {
     return
   }
   try {
-    target.removeItem(formDraftKey(toolCallId))
+    target.removeItem(key)
   } catch (error) {
       logCaughtError(error, 'utils/form-draft.ts:296')
     // 同上：清理失败不影响主流程
@@ -304,6 +307,13 @@ export function clearFormDraft(toolCallId: string): void {
  */
 export function pruneFormDrafts(present: Iterable<string>): number {
   const prefix = formDraftPrefix()
+  if (prefix === null) {
+    // 身份缺失 = 没有"当前身份"的草稿前缀：不扫描、不清理任何键，并取消无主的待写值。
+    for (const key of [...pendingWrites.keys()]) {
+      discardPendingKey(key)
+    }
+    return 0
+  }
   const keep = new Set(present)
   // 待写值同样按「在场白名单」收口（F-1）：保留项先写实（不让一次换会话/停止丢掉最后几个字），
   // 其余一律取消 —— 否则合并窗口到点会在清理之后凭空写回一个孤儿键。

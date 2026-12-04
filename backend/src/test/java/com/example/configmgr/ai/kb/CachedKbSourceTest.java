@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 追加 3 矩阵：冷启动从缓存重建、单飞、版本号传播、stale-if-error、
- * local 过缓存等价性、缓存键无 TTL。
+ * local 过缓存等价性、缓存键 30 分钟 TTL。
  */
 class CachedKbSourceTest {
 
@@ -71,9 +71,10 @@ class CachedKbSourceTest {
         assertThat(this.cache.manifest()).isPresent();
         assertThat(this.cache.doc("region-tariff")).isPresent();
         assertThat(cachedLocal.cachedDocIds()).hasSize(20);
-        // TTL 策略：文档与清单键无 TTL
-        assertThat(this.cache.ttl(KbCache.docKey("region-tariff"))).isEqualTo(Duration.ofMillis(-1));
-        assertThat(this.cache.ttl(KbCache.MANIFEST_KEY)).isEqualTo(Duration.ofMillis(-1));
+        // TTL 策略：文档、索引与清单键统一 30 分钟（刷新周期 10 分钟的 3 倍）
+        assertThat(this.cache.ttl(KbCache.docKey("region-tariff"))).isEqualTo(Duration.ofMinutes(30));
+        assertThat(this.cache.ttl(KbCache.DOC_IDS_KEY)).isEqualTo(Duration.ofMinutes(30));
+        assertThat(this.cache.ttl(KbCache.MANIFEST_KEY)).isEqualTo(Duration.ofMinutes(30));
     }
 
     @Test
@@ -276,11 +277,6 @@ class CachedKbSourceTest {
                 throw new KbCacheException("redis down");
             }
 
-            @Override
-            public void hashPutAll(String key, Map<String, String> values) {
-                throw new KbCacheException("redis down");
-            }
-
 			@Override
 			public boolean hashDeleteFieldIfValueAtMost(String key, String field, long generation) {
 				throw new KbCacheException("redis down");
@@ -288,15 +284,6 @@ class CachedKbSourceTest {
 
 			@Override
 			public boolean deleteDocIfGenerationAtMost(String key, String field, long generation) {
-				throw new KbCacheException("redis down");
-			}
-			@Override
-			public void hashPutFields(String key, Map<String, String> values) {
-				throw new KbCacheException("redis down");
-			}
-
-			@Override
-			public boolean hashPutFieldIfPresent(String key, String field, String value) {
 				throw new KbCacheException("redis down");
 			}
 

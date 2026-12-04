@@ -17,7 +17,8 @@ class AiConnectionProbeTimeoutTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final AiConnectionProbe probe = new AiConnectionProbe(this.properties);
+	private final AiConnectionProbe probe = new AiConnectionProbe(this.properties,
+			new AiEndpointGuard(this.properties));
 
 	@Test
 	void connectTimeoutFollowsTheCurrentConfigurationValue() {

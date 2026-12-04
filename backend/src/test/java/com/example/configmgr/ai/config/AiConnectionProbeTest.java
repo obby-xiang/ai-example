@@ -125,7 +125,7 @@ class AiConnectionProbeTest {
 		AiProperties properties = new AiProperties();
 		properties.getConfig().setAllowPrivateEndpoints(allowPrivate);
 		properties.getConfig().setProbeTimeout(timeout);
-		return new AiConnectionProbe(properties);
+		return new AiConnectionProbe(properties, new AiEndpointGuard(properties));
 	}
 
 	@Test

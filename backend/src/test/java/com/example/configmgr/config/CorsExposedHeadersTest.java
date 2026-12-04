@@ -2,11 +2,16 @@ package com.example.configmgr.config;
 
 import com.example.configmgr.ai.web.AiController;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.cors.CorsConfiguration;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * <b>C-1（返修第 2 轮）</b>：reattach 的归档截断响应头必须对跨源前端<b>可读</b>。
@@ -21,13 +26,85 @@ class CorsExposedHeadersTest {
 
 	@Test
 	void archiveTrimHeadersAreExposedToCrossOriginFrontends() {
-		CorsConfiguration config = WebConfig.corsConfiguration();
+		CorsConfiguration config = WebConfig.corsConfiguration(WebConfig.DEFAULT_ALLOWED_ORIGINS);
 
 		List<String> exposed = config.getExposedHeaders();
 		assertThat(exposed).as("必须显式暴露三个归档截断头（否则前端读不到）")
 			.contains(AiController.HEADER_ARCHIVE_TRIMMED, AiController.HEADER_ARCHIVE_FROM,
 					AiController.HEADER_ARCHIVE_TO);
 		assertThat(config.getAllowCredentials()).as("fetch 带凭据（身份头），暴露头与之同时生效").isTrue();
+	}
+
+	@Test
+	void defaultOriginsStayLocalAndBareWildcardIsRejectedWithCredentials() {
+		CorsConfiguration config = WebConfig.corsConfiguration(WebConfig.DEFAULT_ALLOWED_ORIGINS);
+
+		assertThat(config.getAllowedOriginPatterns())
+			.as("默认只放行本机开发前端；部署必须用 app.web.cors.allowed-origins 显式覆盖")
+			.containsExactly("http://localhost:*", "http://127.0.0.1:*");
+		assertThat(config.getAllowCredentials()).isTrue();
+		assertThatThrownBy(() -> WebConfig.corsConfiguration("*"))
+			.as("credentials 开启时不允许裸 * 通配源")
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("credentials");
+	}
+
+	@Test
+	void blankConfiguredOriginsAreDroppedWithoutOpeningCrossOrigin() {
+		CorsConfiguration config = WebConfig.corsConfiguration(" , https://console.example.com ,");
+
+		assertThat(config.getAllowedOriginPatterns()).containsExactly("https://console.example.com");
+	}
+
+	@Test
+	void preflightStillAdvertisesMethodsAndCredentialsForConfiguredOrigins() throws Exception {
+		WebConfig web = new WebConfig();
+		MockHttpServletRequest request = new MockHttpServletRequest("OPTIONS", "/api/ai/chat");
+		request.addHeader("Origin", "http://localhost:5173");
+		request.addHeader("Access-Control-Request-Method", "POST");
+		request.addHeader("Access-Control-Request-Headers", "content-type,x-tenant-id");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+
+		web.corsFilter().getFilter().doFilter(request, response, (req, res) -> {
+		});
+
+		assertThat(response.getStatus()).isEqualTo(200);
+		assertThat(response.getHeader("Access-Control-Allow-Origin")).isEqualTo("http://localhost:5173");
+		assertThat(response.getHeader("Access-Control-Allow-Methods")).contains("POST", "OPTIONS");
+		assertThat(response.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
+		assertThat(response.getHeader("Access-Control-Max-Age")).isEqualTo("3600");
+	}
+
+	@Test
+	void defaultOriginPropertyFallsBackToLocalhostOnly() {
+		new ApplicationContextRunner()
+			.withUserConfiguration(WebConfig.class)
+			.run(context -> {
+				WebConfig web = context.getBean(WebConfig.class);
+				assertThat(web.corsConfiguration((String) ReflectionTestUtils.getField(web, "allowedOrigins"))
+					.getAllowedOriginPatterns())
+					.as("未配置时默认只放行本机开发前端")
+					.containsExactly("http://localhost:*", "http://127.0.0.1:*");
+			});
+	}
+
+	@Test
+	void configuredOriginsBindFromPropertyIntoTheCorsFilter() {
+		new ApplicationContextRunner()
+			.withUserConfiguration(WebConfig.class)
+			.withPropertyValues(
+					"app.web.cors.allowed-origins=https://console.example.com,https://ops.example.com")
+			.run(context -> {
+				WebConfig web = context.getBean(WebConfig.class);
+				assertThat(ReflectionTestUtils.getField(web, "allowedOrigins"))
+					.as("Spring 必须把活动配置注入到 CORS 允许源")
+					.isEqualTo("https://console.example.com,https://ops.example.com");
+				assertThat(web.corsConfiguration((String) ReflectionTestUtils.getField(web, "allowedOrigins"))
+					.getAllowedOriginPatterns())
+					.as("逗号分隔配置解析为两个有界 origin")
+					.containsExactly("https://console.example.com", "https://ops.example.com");
+				assertThat(web.corsFilter().getFilter()).isNotNull();
+			});
 	}
 
 }

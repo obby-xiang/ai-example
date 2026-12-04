@@ -178,7 +178,7 @@ class DefinitionSelectionFormSettlementTest {
 		assertThat(settled.getResultText()).isEqualTo(values);
 		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
 		// 既有结局帧（前端据此收口表单卡），值与用户勾选逐字一致
-		verify(this.emitter).frontendToolResult(any(PendingToolCall.class), eq(true), eq(values));
+		verify(this.emitter).frontendToolResult(any(PendingToolCall.class), eq(values));
 	}
 
 	// ── ③ 取消：走既有 cancelled=true 明确终态 ──────────────────────────────
@@ -194,7 +194,7 @@ class DefinitionSelectionFormSettlementTest {
 		PendingToolCall settled = onlyPending();
 		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
 		assertThat(settled.getCode()).isEqualTo(ToolOutcome.CODE_FRONTEND_CANCELLED);
-		verify(this.emitter).frontendToolResult(any(PendingToolCall.class), eq(false), anyString());
+		verify(this.emitter).frontendToolResult(any(PendingToolCall.class), anyString());
 	}
 
 	// ── ④ 非法/空回灌：既有复核拒绝，挂起不被消费 ──────────────────────────
@@ -212,7 +212,7 @@ class DefinitionSelectionFormSettlementTest {
 				PendingToolCall.PENDING);
 		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(onlyPending()),
 				List.of(new UserMessage("next")))).isFalse();
-		verify(this.emitter, never()).frontendToolResult(any(PendingToolCall.class), anyBoolean(), anyString());
+		verify(this.emitter, never()).frontendToolResult(any(PendingToolCall.class), anyString());
 	}
 
 	@Test

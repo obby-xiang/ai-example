@@ -60,7 +60,7 @@ class SseFrameSequenceConformanceTest {
 		this.out.toolStart(pending("c-1"));
 		this.out.confirmRequest(pending("c-1"));
 		this.out.confirmDecision(pending("c-1"), "approve", "用户批准", 1234L);
-		this.out.toolResult(pending("c-1"), true, false, "导出作业已启动");
+		this.out.toolResult(pending("c-1"), false, "导出作业已启动");
 		this.out.delta("已启动");
 		this.out.textEnd(5);
 		this.out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
@@ -228,7 +228,7 @@ class SseFrameSequenceConformanceTest {
 		old.suspended(List.of(pending("c-1")), this.store.runKey(RUN_ID), this.store.pendingKey(RUN_ID),
 				this.store.instanceId());
 		old.toolStart(pending("c-1"));
-		old.toolResult(pending("c-1"), true, false, "导出作业已启动");
+		old.toolResult(pending("c-1"), false, "导出作业已启动");
 		old.heartbeat(Map.of("phase", "suspend", "waitedSeconds", 2));
 		old.heartbeat(Map.of("phase", "suspend", "waitedSeconds", 4));
 		old.heartbeat(Map.of("phase", "suspend", "waitedSeconds", 6));
@@ -305,7 +305,7 @@ class SseFrameSequenceConformanceTest {
 		emitter.attach(wire.emitter());
 
 		// HTTP 线程先出帧（取号 1）并卡在写出上；运行线程在此刻发心跳 —— 它必须等锁
-		Thread httpThread = new Thread(() -> emitter.toolResult(pending("c-1"), true, false, "结果"), "http-confirm");
+		Thread httpThread = new Thread(() -> emitter.toolResult(pending("c-1"), false, "结果"), "http-confirm");
 		Thread runThread = new Thread(
 				() -> emitter.heartbeat(Map.of("suspendKind", "confirm", "waitedSeconds", 2)), "run-heartbeat");
 		httpThread.start();
@@ -354,8 +354,7 @@ class SseFrameSequenceConformanceTest {
 		pending.setName("start_export");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setArguments("{\"taskId\":7}");
-		// tool_result 帧的 ok=true 必须与 outcome=ok 一致（SseChatEmitter 的 M4 一致性断言），
-		// 故语料条目按"已执行"构造；本类断言的是帧序/续号，与条目态无关。
+		// 语料条目按"已执行"构造；本类断言的是帧序/续号，与条目态无关。
 		pending.setStatus(PendingToolCall.EXECUTED);
 		return pending;
 	}

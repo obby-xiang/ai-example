@@ -55,8 +55,8 @@
 # 租户/用户身份（租户任务 5）：AI 对话数据面（/api/ai 下除 health/tools/tenants
 #   与 providers/models/settings 子树）的**每个**请求都由本脚本统一附加 X-Tenant-Id / X-User-Id
 #   （默认身份 tenant=1 / user=101；业务数据与模型配置不加）。会话号一律由后端发
-#   （POST /api/ai/session，取权威字段 sessionIdText 十进制字符串），脚本不再本地造号：
-#   号超出 2^53 时 JSON number 会被静默改值（当前是 13 位毫秒时间戳，字符串取法同样成立）。
+#   （POST /api/ai/session，取字符串字段 data.sessionId），脚本不再本地造号：
+#   线上号由后端统一序列化为十进制字符串，普通 JSON 解析即可（不会被读成丢精度的 number）。
 #   `startup-resume` 的读取与 `POST /scan` 也在数据面内（只处理当前身份的轮次）：它们**必须**带头，
 #   TENANT-AI-1 用"裸请求必须 400 / 带头 2xx"钉住这条边界。
 #   末尾 TENANT-AI-1..4 是租户验收（身份边界 / 发号契约 / 会话归属 / 对话隔离），计入主 PASS/FAIL。
@@ -252,22 +252,22 @@ function Expect-Fail($method, $path, $body, $what) {
 }
 
 # ---------- 会话号：只由后端发（POST /api/ai/session） ----------
-# 返回 `sessionId`(long，仅兼容) + `sessionIdText`(十进制字符串，**权威值**)。脚本不再本地造号
+# 响应 `data.sessionId` 是十进制字符串（后端统一把 long 序列化为字符串）。脚本不再本地造号
 # （旧实现 `aie2e-<tag>-<guid>`）：多实例/同毫秒唯一性与会话归属（tenantId/userId）只有后端能保证；
 # 本地号还会让"销毁后按归属恢复 / 复制页签取新号"失去语义。
-# 取号必须用 `sessionIdText`：号值是十进制字符串，而 `ConvertFrom-Json` 的 JSON number 会丢精度
-# （超出 2^53 时**静默**换成另一个号、不报错）—— 故这里从原始响应文本正则取，绝不把 data.sessionId 当权威值。
-function Get-SessionIdText([string]$json) {
+# 正常 JSON 解析即可：线上号是字符串，`ConvertFrom-Json` 不会把它变成丢精度的 number。
+function Get-SessionId([string]$json) {
     if (-not $json) { return $null }
-    $m = [regex]::Match($json, '"sessionIdText"\s*:\s*"([0-9]+)"')
-    if (-not $m.Success) { return $null }
-    return $m.Groups[1].Value
+    try { $body = ConvertFrom-Json -InputObject $json } catch { return $null }
+    $sid = $body.data.sessionId
+    if ($sid -isnot [string]) { return $null }
+    return $sid
 }
 
 # 会话号判据：十进制正整数且不超过 long 上限（`[long]::TryParse` 溢出即 false）。
 # **不按位数**：当前发号器 = 13 位毫秒时间戳；将来若换回 19 位雪花号，也只是"更大的正整数"。
 # ">=16 位 / 必须超出 2^53"这类断言会误拒当前 13 位号，故一律不写。
-function Test-SessionIdText([string]$sid) {
+function Test-SessionId([string]$sid) {
     if ($sid -notmatch '^[0-9]+$') { return $false }
     $value = [long]0
     if (-not [long]::TryParse($sid, [ref]$value)) { return $false }
@@ -277,10 +277,10 @@ function Test-SessionIdText([string]$sid) {
 function Ai-NewSid($tag, $identity = $null) {
     $r = Invoke-Api 'POST' '/api/ai/session' $null $identity
     if (-not $r.ok) { throw "POST /api/ai/session（$tag）=> HTTP $($r.status) $($r.text)" }
-    $sid = Get-SessionIdText $r.text
-    if (-not $sid) { throw "POST /api/ai/session（$tag）响应缺权威字段 sessionIdText：$($r.text)" }
+    $sid = Get-SessionId $r.text
+    if (-not $sid) { throw "POST /api/ai/session（$tag）响应缺字符串 data.sessionId：$($r.text)" }
     # 判据同上：十进制正整数且不溢出 long（不按位数；当前 13 位毫秒时间戳必须放行）
-    if (-not (Test-SessionIdText $sid)) { throw "sessionIdText（$tag）= $sid 不是十进制正整数或超出 long 范围" }
+    if (-not (Test-SessionId $sid)) { throw "sessionId（$tag）= $sid 不是十进制正整数或超出 long 范围" }
     return $sid
 }
 
@@ -1437,7 +1437,7 @@ try {
     if (-not (@($turn.frames | Where-Object { $_.type -eq 'delta' }).Count -ge 1)) { throw '未收到 delta 正文帧' }
     if (-not $hitTool) { throw '未调用 list_config_defs 工具（重试后仍未命中）' }
     $tr = @($turn.frames | Where-Object { $_.type -eq 'tool_result' -and $_.name -eq 'list_config_defs' })
-    if ($tr.Count -lt 1 -or -not $tr[0].ok) { throw '工具结果帧异常' }
+    if ($tr.Count -lt 1 -or $tr[0].outcome -ne 'ok') { throw "工具结果帧异常（outcome=$($tr[0].outcome)）" }
     if (-not (@($turn.frames | Where-Object { $_.type -eq 'done' }).Count -ge 1)) { throw '未收到 done 帧' }
 
     # 第二个上下文：导入向导发布步（用于披露对照）
@@ -2029,9 +2029,9 @@ try {
     $entry = Gf-PendingEntry $script:gf1Run $script:gf1Call
     if ($entry.status -ne 'FRONTEND_RESULT') { throw "pending 条目状态 $($entry.status)，期望 FRONTEND_RESULT" }
     if ($entry.resultText -ne $script:gf1Posted) { throw 'pending resultText 与回灌 JSON 不一致（回灌值未原样入上下文）' }
-    # A5 结局帧：ok=true 恰 1 条 + done 恰 1 条 + 无 error
+    # A5 结局帧：outcome=ok 恰 1 条 + done 恰 1 条 + 无 error
     $ftr = @($turn.frames | Where-Object { $_.type -eq 'frontend_tool_result' -and $_.toolCallId -eq $script:gf1Call })
-    if ($ftr.Count -ne 1 -or $ftr[0].ok -ne $true) { throw "frontend_tool_result 异常（$($ftr.Count) 条 / ok=$($ftr[0].ok)）" }
+    if ($ftr.Count -ne 1 -or $ftr[0].outcome -ne 'ok') { throw "frontend_tool_result 异常（$($ftr.Count) 条 / outcome=$($ftr[0].outcome)）" }
     if (@($turn.frames | Where-Object { $_.type -eq 'done' }).Count -ne 1) { throw 'done 帧不恰为 1 条' }
     if (@($turn.frames | Where-Object { $_.type -eq 'error' }).Count -gt 0) { throw '出现 error 帧' }
     # A6 值回显（裁决 #1）：**权威通道改为会话记忆的最终助手文本**（服务端持久化，确定性）。
@@ -2161,7 +2161,7 @@ try {
     if ($entry.status -ne 'FRONTEND_RESULT') { throw "pending 条目状态 $($entry.status)，期望 FRONTEND_RESULT" }
     if ($entry.resultText -ne $script:gf2Posted) { throw 'pending resultText 与回灌 JSON 不一致' }
     $ftr = @($turn.frames | Where-Object { $_.type -eq 'frontend_tool_result' -and $_.toolCallId -eq $script:gf2Call })
-    if ($ftr.Count -ne 1 -or $ftr[0].ok -ne $true) { throw "frontend_tool_result 异常（$($ftr.Count) 条 / ok=$($ftr[0].ok)）" }
+    if ($ftr.Count -ne 1 -or $ftr[0].outcome -ne 'ok') { throw "frontend_tool_result 异常（$($ftr.Count) 条 / outcome=$($ftr[0].outcome)）" }
     if (@($turn.frames | Where-Object { $_.type -eq 'done' }).Count -ne 1) { throw 'done 帧不恰为 1 条' }
     if (@($turn.frames | Where-Object { $_.type -eq 'error' }).Count -gt 0) { throw '出现 error 帧' }
     # A6 值回显（裁决 #1）：证据通道仍是会话记忆的助手文本（服务端持久化），但**作用域限定到 CLARIFY
@@ -2243,9 +2243,9 @@ try {
     if ($post.json.status -ne 'FRONTEND_CANCELLED' -or $post.json.cancelled -ne $true -or $post.json.executed -ne $false) {
         throw "取消响应异常: $($post.text)"
     }
-    # A2 结局帧：ok=false + FRONTEND_CANCELLED + result 固定文本前缀
+    # A2 结局帧：outcome=cancelled + FRONTEND_CANCELLED + result 固定文本前缀
     $ftr = @($turn.frames | Where-Object { $_.type -eq 'frontend_tool_result' -and $_.toolCallId -eq $script:gf3Call })
-    if ($ftr.Count -ne 1 -or $ftr[0].ok -ne $false) { throw "frontend_tool_result 异常（$($ftr.Count) 条 / ok=$($ftr[0].ok)）" }
+    if ($ftr.Count -ne 1 -or $ftr[0].outcome -ne 'cancelled') { throw "frontend_tool_result 异常（$($ftr.Count) 条 / outcome=$($ftr[0].outcome)）" }
     if ($ftr[0].status -ne 'FRONTEND_CANCELLED') { throw "结局帧 status=$($ftr[0].status)" }
     if ([string]$ftr[0].result -notlike 'FRONTEND_CANCELLED：*') { throw '结局帧 result 缺 FRONTEND_CANCELLED：前缀' }
     # A3 done 到达且无 error
@@ -2355,14 +2355,14 @@ try {
     # delta 回显仅 live 流、存在竞态，见 A5 弱旁证）
     $entryG4 = Gf-PendingEntry $script:gf4Run $script:gf4Call
     if ($entryG4.resultText -ne '{"keyword":"E2EGFC","scope":"XN"}') { throw 'pending resultText 与改值重发 JSON 不一致（回灌值未原样入上下文）' }
-    # A5 续跑：恰 1 条 ok=true 结局帧 + done 到达
+    # A5 续跑：恰 1 条 outcome=ok 结局帧 + done 到达
     $cont = New-Object System.Collections.ArrayList
     Read-Sse "/api/ai/events/$($script:gf4Run)?lastSeq=$lastSeqGf4" $null @('done', 'error') $cont $null
     # 红队高-3 修复：续跑读到的结局帧/done 帧 seq 回写 gf4LastSeq（记到 done 帧 seq），
     # 使 GF5-A4 用最终 lastSeq 重挂时重放为空，不把 GF4 已见帧误判为新帧
     foreach ($cf in $cont) { if ($cf.seq -and [int]$cf.seq -gt $script:gf4LastSeq) { $script:gf4LastSeq = [int]$cf.seq } }
     $ftr4 = @($cont | Where-Object { $_.type -eq 'frontend_tool_result' })
-    if ($ftr4.Count -ne 1 -or $ftr4[0].ok -ne $true) { throw "续跑结局帧异常（$($ftr4.Count) 条，期望恰 1 条 ok=true）" }
+    if ($ftr4.Count -ne 1 -or $ftr4[0].outcome -ne 'ok') { throw "续跑结局帧异常（$($ftr4.Count) 条，outcome=$($ftr4[0].outcome)，期望恰 1 条 outcome=ok）" }
     if (@($cont | Where-Object { $_.type -eq 'done' }).Count -lt 1) { throw '续跑未到达 done' }
     if (@($cont | Where-Object { $_.type -eq 'error' }).Count -gt 0) { throw '续跑出现 error 帧' }
     # A5b 值回显（裁决 #1）：权威通道 = 会话记忆的最终助手文本（服务端持久化）。delta 通道降级为纯 INFO。
@@ -3907,7 +3907,7 @@ Add-AiCase 'H-06' 'P1' '预检失败不进闸门：无 confirm_request、结构�
         @{ page = 'export'; taskId = $t; taskType = 'EXPORT'; step = 'EXPORT' } $script:aiDeny 4
     $cr = @($turn.frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'start_export' })
     if ($cr.Count -gt 0) { throw '预检失败的调用仍进了确认门（产生了可点批准的空闸门）' }
-    $tr = @($turn.frames | Where-Object { $_.type -eq 'tool_result' -and $_.name -eq 'start_export' -and $_.ok -eq $false })
+    $tr = @($turn.frames | Where-Object { $_.type -eq 'tool_result' -and $_.name -eq 'start_export' -and $_.outcome -eq 'failed' })
     if ($tr.Count -lt 1) { throw '没有 start_export 的失败工具结果帧（用户看不到失败原因）' }
     $code = [string]$tr[$tr.Count - 1].code
     if ([string]::IsNullOrWhiteSpace($code)) { throw '失败工具结果缺机器可读 code' }
@@ -5590,8 +5590,8 @@ Add-AiCase 'W-01' 'P1' 'ui_snapshot 全链：披露 → 挂起 → 回灌 → �
     $entry = Gf-PendingEntry $req.runId $req.toolCallId
     if ($entry.kind -ne 'FRONTEND') { throw "pending.kind=$($entry.kind)，期望 FRONTEND" }
     $conv = Ai-UiConverge $req '[import.upload.choose] button "选择文件" state=enabled（共 1 个元素，本次回 1 个）' $null
-    if ($conv.frame.outcome -ne 'ok' -or $conv.frame.ok -ne $true) {
-        throw "结局帧 outcome=$($conv.frame.outcome)/ok=$($conv.frame.ok)，期望 ok/true"
+    if ($conv.frame.outcome -ne 'ok') {
+        throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok"
     }
     return $null
 }
@@ -5691,8 +5691,8 @@ Add-AiCase 'W-08' 'P1' '拒执机器码落档：UI_REF_NOT_SNAPSHOTTED 经 norma
     if (-not $req) { throw '未收到 frontend_tool_request' }
     $conv = Ai-UiConverge $req '未执行：ref 不在本 epoch 快照里' @{ outcome = 'rejected'; code = 'UI_REF_NOT_SNAPSHOTTED' }
     if ($conv.frame.code -ne 'UI_REF_NOT_SNAPSHOTTED') { throw "结局帧 code=$($conv.frame.code)，期望原样落档" }
-    if ($conv.frame.outcome -ne 'rejected' -or $conv.frame.ok -ne $false) {
-        throw "结局帧 outcome=$($conv.frame.outcome)/ok=$($conv.frame.ok)，期望 rejected/false"
+    if ($conv.frame.outcome -ne 'rejected') {
+        throw "结局帧 outcome=$($conv.frame.outcome)，期望 rejected"
     }
     if ($conv.frame.executed -ne $false) { throw "结局帧 executed=$($conv.frame.executed)，期望 false（拒执零副作用）" }
     $entry = @(GetJson "/api/ai/pending/$($req.runId)" | Where-Object { $_.toolCallId -eq $req.toolCallId })[0]
@@ -5848,8 +5848,8 @@ Add-AiCase 'W-16' 'P1' '交接卡放弃：cancelled=true ⇒ FRONTEND_CANCELLED 
     $after = Ai-Events $req.runId 0 @('done', 'error')
     $res = @($after | Where-Object { $_.toolCallId -eq $req.toolCallId -and ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') })
     if ($res.Count -ne 1) { throw "结局帧 $($res.Count) 个（期望恰 1）" }
-    if ($res[0].status -ne 'FRONTEND_CANCELLED' -or $res[0].ok -ne $false) {
-        throw "结局帧 status=$($res[0].status)/ok=$($res[0].ok)，期望 FRONTEND_CANCELLED/false"
+    if ($res[0].status -ne 'FRONTEND_CANCELLED' -or $res[0].outcome -ne 'cancelled') {
+        throw "结局帧 status=$($res[0].status)/outcome=$($res[0].outcome)，期望 FRONTEND_CANCELLED/cancelled"
     }
     if ([string]$res[0].result -notlike 'FRONTEND_CANCELLED*') { throw '结局帧 result 缺 FRONTEND_CANCELLED：前缀（前端卡片读不到放弃文案）' }
     Ai-Done $after | Out-Null
@@ -5867,8 +5867,8 @@ Add-AiCase 'W-17' 'P1' '写动词被页面拒执：outcome=blocked 如实透出�
     if (-not $req) { throw '未收到 frontend_tool_request' }
     $conv = Ai-UiConverge $req '该元素不允许「select」动词（data-ai-verbs 收紧了允许集）' @{ outcome = 'blocked' }
     if ($conv.frame.outcome -ne 'blocked') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 blocked" }
-    if ($conv.frame.ok -ne $false -or $conv.frame.executed -ne $false) {
-        throw "结局帧 ok=$($conv.frame.ok)/executed=$($conv.frame.executed)，期望 false/false（拒执零副作用）"
+    if ($conv.frame.executed -ne $false) {
+        throw "结局帧 executed=$($conv.frame.executed)，期望 false（拒执零副作用）"
     }
     if (-not [string]::IsNullOrWhiteSpace([string]$conv.frame.code)) {
         throw "结局帧 code=$($conv.frame.code)（页面没给码时不得臆造）"
@@ -6512,7 +6512,7 @@ if ($manifestWhy.Count -gt 0) {
 # ============================================================
 # 租户/用户验收（TENANT-AI-1..4 · Task 5 脚本面）
 #   产品口径：AI 对话数据面**必须**带 X-Tenant-Id/X-User-Id（缺头/非正数/系统账号/目录外组合
-#   一律 400）；会话号只由后端发（sessionIdText 为权威字符串）；同一 sessionId 在不同身份下
+#   一律 400）；会话号只由后端发（data.sessionId 为十进制字符串）；同一 sessionId 在不同身份下
 #   互不可见、互不能销毁；只带 runId 的读面同样按快照归属判定。
 #   判据一律取真实 HTTP 行为（状态码/字段/键形/计数），不用"脚本自己造号/自己补身份"替代。
 #   计入主 PASS/FAIL 与退出码（与 TC/GF 同门禁属性）；不进入 AIE2E 域计数（manifest 不变）。
@@ -6556,7 +6556,7 @@ try {
     if ($zeroTenant.status -ne 400) { throw "tenant=0 => HTTP $($zeroTenant.status)，期望 400（不做 tenant=0 兜底）" }
     $legal = Invoke-AiRaw 'POST' '/api/ai/session' @{ 'X-Tenant-Id' = '1'; 'X-User-Id' = '101' }
     if ($legal.status -ne 200) { throw "合法身份 1/101 => HTTP $($legal.status) $($legal.text)" }
-    $legalSid = Get-SessionIdText $legal.text
+    $legalSid = Get-SessionId $legal.text
     if ($legalSid) { Invoke-Api 'DELETE' "/api/ai/session/$legalSid" $null $script:identA | Out-Null }
     # 模型配置面不在身份边界内（不因缺头 400）：证明"业务/配置请求不附加身份头"这条分界是真的
     $cfg = Invoke-AiRaw 'GET' '/api/ai/providers' $null
@@ -6581,33 +6581,28 @@ try {
     Ok 'TENANT-AI-1 身份边界：缺头/半头/目录外/系统账号/tenant=0 均 400，合法身份 200，模型配置面不强制身份头，startup-resume(+scan) 在边界内（裸请求 400 / 经脚本带头 2xx）'
 } catch { No 'TENANT-AI-1 身份边界' $_.Exception.Message }
 
-# ---- TENANT-AI-2：后端发号契约（sessionIdText 权威，long 仅兼容） ----
+# ---- TENANT-AI-2：后端发号契约（唯一字符串字段 data.sessionId） ----
 try {
     $issueA = Invoke-Api 'POST' '/api/ai/session' $null $script:identA
     $issueB = Invoke-Api 'POST' '/api/ai/session' $null $script:identB
     if (-not $issueA.ok -or -not $issueB.ok) {
         throw "POST /api/ai/session => A=$($issueA.status) B=$($issueB.status)（期望均 200）"
     }
-    $textA = Get-SessionIdText $issueA.text
-    $textB = Get-SessionIdText $issueB.text
-    if (-not $textA -or -not $textB) { throw "发号响应缺 sessionIdText（A=$($issueA.text) B=$($issueB.text)）" }
-    if (-not (Test-SessionIdText $textA) -or -not (Test-SessionIdText $textB)) {
-        throw "sessionIdText 不是十进制正整数或超出 long 范围（A=$textA B=$textB）"
+    $sidA = Get-SessionId $issueA.text
+    $sidB = Get-SessionId $issueB.text
+    if (-not $sidA -or -not $sidB) { throw "发号响应缺字符串 data.sessionId（A=$($issueA.text) B=$($issueB.text)）" }
+    if (-not (Test-SessionId $sidA) -or -not (Test-SessionId $sidB)) {
+        throw "sessionId 不是十进制正整数或超出 long 范围（A=$sidA B=$sidB）"
     }
-    if ($textA -eq $textB) { throw "两个身份取到同一个号 $textA（发号未区分实例/身份）" }
-    # 数值字段 sessionId 仅为存量兼容，不是权威值：存在且可安全表示（long 内）时才要求与文本同值；
-    # 缺该字段不算错，超 long 的数值字段无法精确回读，同样只认文本。
-    $numMatch = [regex]::Match($issueA.text, '"sessionId"\s*:\s*(-?[0-9]+)')
-    if ($numMatch.Success) {
-        $numText = $numMatch.Groups[1].Value
-        $numValue = [long]0
-        if ([long]::TryParse($numText, [ref]$numValue) -and $numText -ne $textA) {
-            throw "sessionId 与 sessionIdText 不是同一个值（$numText vs $textA）"
-        }
+    if ($sidA -eq $sidB) { throw "两个身份取到同一个号 $sidA（发号未区分实例/身份）" }
+    # 只有这一个字段：响应里不得再出现第二个会话号字段（旧双字段契约已删除）。
+    $dataKeys = @(($issueA.text | ConvertFrom-Json).data.PSObject.Properties.Name)
+    if ($dataKeys.Count -ne 1 -or $dataKeys[0] -ne 'sessionId') {
+        throw "发号响应 data 应只含 sessionId，实际：$($dataKeys -join ',')"
     }
-    Invoke-Api 'DELETE' "/api/ai/session/$textA" $null $script:identA | Out-Null
-    Invoke-Api 'DELETE' "/api/ai/session/$textB" $null $script:identB | Out-Null
-    Ok "TENANT-AI-2 后端发号：sessionIdText 十进制正整数（long 范围内，本次 $($textA.Length) 位）、两身份互异、数值 sessionId 存在且可安全表示时同值"
+    Invoke-Api 'DELETE' "/api/ai/session/$sidA" $null $script:identA | Out-Null
+    Invoke-Api 'DELETE' "/api/ai/session/$sidB" $null $script:identB | Out-Null
+    Ok "TENANT-AI-2 后端发号：唯一 data.sessionId 十进制字符串（long 范围内，本次 $($sidA.Length) 位）、两身份互异"
 } catch { No 'TENANT-AI-2 后端发号契约' $_.Exception.Message }
 
 # ---- TENANT-AI-3：会话归属（跨租户/同租户他人不得销毁我的会话） ----

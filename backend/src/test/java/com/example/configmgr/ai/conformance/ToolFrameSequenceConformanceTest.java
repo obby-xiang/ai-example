@@ -178,7 +178,7 @@ class ToolFrameSequenceConformanceTest {
 		assertThat(FrameContract.oneOfType(frames, "confirm_decision")).containsEntry("decision", "approve")
 				.containsEntry("approved", true)
 				.containsEntry("status", PendingToolCall.APPROVED);
-		assertThat(FrameContract.oneOfType(frames, "tool_result")).containsEntry("ok", true)
+		assertThat(FrameContract.oneOfType(frames, "tool_result"))
 				.containsEntry("outcome", ToolOutcome.OK.wire())
 				.containsEntry("code", null)
 				.containsEntry("retryable", false)
@@ -228,7 +228,7 @@ class ToolFrameSequenceConformanceTest {
 			assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
 			assertThat(envelope.code()).isNull();
 			assertThat(envelope.message()).contains("导入作业已启动（作业 #4242）");
-			assertThat(FrameContract.oneOfType(clientView(wire), "tool_result")).containsEntry("ok", true)
+			assertThat(FrameContract.oneOfType(clientView(wire), "tool_result"))
 					.containsEntry("outcome", ToolOutcome.OK.wire());
 			assertThat(this.store.pending(RUN_ID, CALL_ID).getOutcome()).isEqualTo(ToolOutcome.OK.wire());
 		}
@@ -320,7 +320,7 @@ class ToolFrameSequenceConformanceTest {
 		assertThat(FrameContract.types(frames)).containsExactly("start", "suspended", "tool_start", "tool_result",
 				"done");
 		FrameContract.assertConformant(frames);
-		assertThat(FrameContract.oneOfType(frames, "tool_result")).containsEntry("ok", false)
+		assertThat(FrameContract.oneOfType(frames, "tool_result"))
 				.containsEntry("outcome", ToolOutcome.BLOCKED.wire())
 				.containsEntry("code", SpToolCallingManager.SCOPE_VIOLATION_CODE)
 				.containsEntry("retryable", false)
@@ -364,7 +364,6 @@ class ToolFrameSequenceConformanceTest {
 		FrameContract.assertConformant(frames);
 
 		assertThat(FrameContract.oneOfType(frames, "frontend_tool_result")).containsEntry("executed", false)
-				.containsEntry("ok", true)
 				.containsEntry("status", PendingToolCall.FRONTEND_RESULT)
 				.containsEntry("messageId", "tool-" + CALL_ID);
 		assertThat(FrameContract.oneOfType(frames, "frontend_tool_request"))
@@ -468,8 +467,7 @@ class ToolFrameSequenceConformanceTest {
 			.filter(frame -> "call-j".equals(frame.get("toolCallId")))
 			.findFirst()
 			.orElseThrow();
-		assertThat(skipped).containsEntry("ok", false)
-				.containsEntry("outcome", ToolOutcome.SKIPPED.wire())
+		assertThat(skipped).containsEntry("outcome", ToolOutcome.SKIPPED.wire())
 				.containsEntry("status", PendingToolCall.SKIPPED)
 				.containsEntry("code", ToolOutcome.CODE_UPSTREAM_FAILED)
 				.containsEntry("retryable", false)
@@ -604,8 +602,7 @@ class ToolFrameSequenceConformanceTest {
 				"confirm_decision", "tool_result", "done");
 		FrameContract.assertConformant(frames);
 		Map<String, Object> frame = FrameContract.oneOfType(frames, "tool_result");
-		assertThat(frame).containsEntry("ok", false)
-				.containsEntry("outcome", ToolOutcome.FAILED.wire())
+		assertThat(frame).containsEntry("outcome", ToolOutcome.FAILED.wire())
 				.containsEntry("code", "TASK_FINALIZED")
 				.containsEntry("retryable", false);
 		ToolResultEnvelope envelope = modelEnvelope(result);

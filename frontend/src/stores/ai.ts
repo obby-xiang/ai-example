@@ -1201,17 +1201,20 @@ function canBeginTombstoneRecancel(runId: string): boolean {
 const STOP_RUN_PREFIX = 'ai-stopped-run:'
 const STOP_RUN_TTL_MS = 24 * 60 * 60 * 1000
 
-function stoppedRunKey(sessionId: string, runId: string, identity: AiIdentity | null): string {
-  const fingerprint = identity === null ? '' : identityFingerprint(identity)
-  return `${STOP_RUN_PREFIX}${[fingerprint, sessionId, runId].map((part) => encodeURIComponent(part)).join(':')}`
+function stoppedRunKey(sessionId: string, runId: string, identity: AiIdentity | null): string | null {
+  if (identity === null) {
+    return null
+  }
+  return `${STOP_RUN_PREFIX}${[identityFingerprint(identity), sessionId, runId].map((part) => encodeURIComponent(part)).join(':')}`
 }
 
 function rememberStoppedRun(sessionId: string, runId: string, identity: AiIdentity | null): void {
-  if (sessionId === '') {
+  const key = sessionId === '' ? null : stoppedRunKey(sessionId, runId, identity)
+  if (key === null) {
     return
   }
   try {
-    localStorage.setItem(stoppedRunKey(sessionId, runId, identity), JSON.stringify({ at: Date.now() }))
+    localStorage.setItem(key, JSON.stringify({ at: Date.now() }))
   } catch (error) {
       logCaughtError(error, 'stores/ai.ts:796')
     // 当前页签的镜像仍是停止事实的兜底持久面。
@@ -1219,10 +1222,10 @@ function rememberStoppedRun(sessionId: string, runId: string, identity: AiIdenti
 }
 
 function hasStoppedRun(sessionId: string, runId: string, identity: AiIdentity | null): boolean {
-  if (sessionId === '') {
+  const key = sessionId === '' ? null : stoppedRunKey(sessionId, runId, identity)
+  if (key === null) {
     return false
   }
-  const key = stoppedRunKey(sessionId, runId, identity)
   try {
     const raw = localStorage.getItem(key)
     if (raw === null) {
@@ -1241,8 +1244,11 @@ function hasStoppedRun(sessionId: string, runId: string, identity: AiIdentity | 
 }
 
 function clearStoppedRuns(sessionId: string, identity: AiIdentity | null): void {
-  const fingerprint = identity === null ? '' : identityFingerprint(identity)
-  const prefix = `${STOP_RUN_PREFIX}${encodeURIComponent(fingerprint)}:${encodeURIComponent(sessionId)}:`
+  if (identity === null) {
+    // 无身份 = 没有该会话的墓碑键形可清；不迁移、不猜别人的键。
+    return
+  }
+  const prefix = `${STOP_RUN_PREFIX}${encodeURIComponent(identityFingerprint(identity))}:${encodeURIComponent(sessionId)}:`
   try {
     const keys: string[] = []
     for (let index = 0; index < localStorage.length; index += 1) {
@@ -1709,9 +1715,15 @@ function releasePreviousSessionLock(
 }
 
 function persistTakenOverSession(sessionId: string, previous: string, identity: AiIdentity | null): void {
+  if (identity === null) {
+    // 无身份 = 没有键形：保持未初始化，不写裸键、也不迁移旧键。
+    return
+  }
+  const sessionKey = sessionIdStorageKey(identity)
+  const mirrorKey = mirrorStorageKey(previous, identity)
   try {
-    sessionStorage.setItem(sessionIdStorageKey(identity), sessionId)
-    sessionStorage.removeItem(mirrorStorageKey(previous, identity))
+    sessionStorage.setItem(sessionKey, sessionId)
+    sessionStorage.removeItem(mirrorKey)
   } catch (error) {
     logCaughtError(error, 'ai:take-over:persist')
   }
@@ -1893,6 +1905,10 @@ async function probeSessionLock(
   if (!locks) {
     return 'unsupported'
   }
+  if (identity === null) {
+    // 无身份 = 没有可探活的锁名：不猜、不代入别人的锁，按"无法确认"处理。
+    return 'unsupported'
+  }
   const name = sessionLockName(sessionId, identity)
   if (heldLock?.name === name) {
     // 同一文档重复探活：锁已在手（自持锁的 ifAvailable 请求会被判"不可用"）
@@ -1958,7 +1974,13 @@ function releaseOwnLock(
   }
   // Task 3：锁名按操作入口捕获的身份算 —— 全局身份漂移时不能拿"新身份名下"的锁名去比，
   // 否则会误判成"不是我持有的那把"，跳过释放、让旧锁一直占到文档销毁。
-  if (heldLock !== null && heldLock.name !== sessionLockName(sessionId, identity)) {
+  if (identity === null) {
+    // 无身份时算不出"这把锁"：宁可只清归属账本，也不误放别人的锁。
+    ownedSessionId = null
+    return
+  }
+  const name = sessionLockName(sessionId, identity)
+  if (heldLock !== null && heldLock.name !== name) {
     ownedSessionId = null
     return
   }
@@ -2203,8 +2225,8 @@ function clearDuplicatedTabStorage(identity: AiIdentity | null): void {
     clearMirrorRefs()
   }
   // Task 4 返修 C1：清空的是"从原页签继承来的现场"，**不包括**本页签当前选择的身份。
-  // 身份的内存缓存是权威，这里必须立即回写 storage —— 否则该页签此后所有 AI 请求漏身份头、
-  // 镜像/草稿/锁键形退化为无身份口径（且跨页签认领消息发出时也不带指纹）。
+  // 身份的内存缓存是权威，这里必须立即回写 storage —— 否则该页签此后所有 AI 请求漏身份头，
+  // 镜像/草稿/锁也因没有身份键形而无法建立（不再有无身份裸键兜底）。
   if (identity !== null) {
     writeAiIdentity(identity)
   }
@@ -2224,9 +2246,13 @@ function initSessionId(): string {
   const identity = currentAiIdentity()
   if (!identity) {
     // 未选身份就没有"本页签会话"可恢复；等目录落定后由 `ensureSession()` 向后端发号。
+    sweepExpiredBrowserArtifacts('', null)
     return ''
   }
-  return storedSessionPointer(identity)
+  const sessionId = storedSessionPointer(identity)
+  // STO-05：store 首次建立（面板挂载前的启动点）做一次有界过期清理。
+  sweepExpiredBrowserArtifacts(sessionId, identity)
+  return sessionId
 }
 
 /** 该身份当前保存的会话指针（切换身份时保留；空 = 没有可恢复会话）。 */
@@ -2261,8 +2287,14 @@ function persistExpanded(expanded: boolean): void {
 }
 
 function readMirror(sessionId: string): AiSessionMirror | null {
+  const identity = currentAiIdentity()
+  if (identity === null) {
+    // 无身份 = 没有镜像键：保持未初始化（不读裸键、不迁移旧键）。
+    return null
+  }
+  const key = mirrorStorageKey(sessionId, identity)
   try {
-    const raw = sessionStorage.getItem(mirrorStorageKey(sessionId))
+    const raw = sessionStorage.getItem(key)
     if (!raw) {
       return null
     }
@@ -2613,9 +2645,11 @@ function frontendToolJournalKey(
   sessionId: string,
   runId: string,
   toolCallId: string
-): string {
-  const fingerprint = identity === null ? '' : identityFingerprint(identity)
-  return `${FRONTEND_TOOL_JOURNAL_PREFIX}${[fingerprint, sessionId, runId, toolCallId]
+): string | null {
+  if (identity === null) {
+    return null
+  }
+  return `${FRONTEND_TOOL_JOURNAL_PREFIX}${[identityFingerprint(identity), sessionId, runId, toolCallId]
     .map((part) => encodeURIComponent(part)).join(':')}`
 }
 
@@ -2629,6 +2663,10 @@ function readFrontendToolJournal(
     return null
   }
   const key = frontendToolJournalKey(identity, sessionId, runId, toolCallId)
+  if (key === null) {
+    // 无身份 = 没有这一轮的日志键：保持未初始化（不读裸键、不迁移旧键）。
+    return null
+  }
   try {
     const raw = localStorage.getItem(key)
     if (raw === null) {
@@ -2660,11 +2698,13 @@ function canWriteFrontendToolJournal(entry: FrontendToolJournalEntry, identity: 
   if (entry.sessionId === '') {
     return false
   }
+  const key = frontendToolJournalKey(identity, entry.sessionId, entry.runId, entry.toolCallId)
+  if (key === null) {
+    // 无身份 = 没有可写的日志键：不落盘，也不伪造"已登记执行事实"。
+    return false
+  }
   try {
-    localStorage.setItem(
-      frontendToolJournalKey(identity, entry.sessionId, entry.runId, entry.toolCallId),
-      JSON.stringify(entry)
-    )
+    localStorage.setItem(key, JSON.stringify(entry))
     return true
   } catch (error) {
       logCaughtError(error, 'stores/ai.ts:2032')
@@ -2674,7 +2714,11 @@ function canWriteFrontendToolJournal(entry: FrontendToolJournalEntry, identity: 
 }
 
 function clearFrontendToolJournals(sessionId: string, identity: AiIdentity | null): void {
-  const prefix = `${FRONTEND_TOOL_JOURNAL_PREFIX}${encodeURIComponent(identity === null ? '' : identityFingerprint(identity))}:${encodeURIComponent(sessionId)}:`
+  if (identity === null) {
+    // 无身份 = 没有该会话的日志键形可清；不迁移、不猜别人的键。
+    return
+  }
+  const prefix = `${FRONTEND_TOOL_JOURNAL_PREFIX}${encodeURIComponent(identityFingerprint(identity))}:${encodeURIComponent(sessionId)}:`
   try {
     const keys: string[] = []
     for (let index = 0; index < localStorage.length; index += 1) {
@@ -2688,6 +2732,116 @@ function clearFrontendToolJournals(sessionId: string, identity: AiIdentity | nul
       logCaughtError(error, 'stores/ai.ts:2049')
     // 会话 id 不复用；清理失败不会污染新会话。
   }
+}
+
+/**
+ * STO-05：启动期对**业务自有** localStorage 前缀做一次有界过期清理。
+ *
+ * <p>扫描面只有停止墓碑（{@link STOP_RUN_PREFIX}）与前端工具日志
+ * （{@link FRONTEND_TOOL_JOURNAL_PREFIX}）两个前缀；Web Locks 名称、镜像/草稿/身份等
+ * 其他前缀一概不碰。只删**已过期且不属于当前会话**的键：当前身份 + 当前会话指针下的
+ * 键即使过期也保留（本轮仍在用，读取路径自己会判过期）。键上限与删除上限都固定，
+ * 不做无界循环；解析失败/无时间戳的记录不当作过期数据删除。
+ *
+ * @returns 实际删除的键数（测试与诊断用）
+ */
+export function sweepExpiredBrowserArtifacts(
+  sessionId: string,
+  identity: AiIdentity | null
+): number {
+  const fingerprint = identity === null ? null : identityFingerprint(identity)
+  const now = Date.now()
+  const doomed: string[] = []
+  try {
+    const available = Math.min(localStorage.length, BROWSER_ARTIFACT_SWEEP_MAX_KEYS)
+    for (let index = 0; index < available && doomed.length < BROWSER_ARTIFACT_SWEEP_MAX_DELETIONS; index += 1) {
+      const key = localStorage.key(index)
+      if (key === null) {
+        continue
+      }
+      if (isExpiredNonCurrentArtifact(key, fingerprint, sessionId, now)) {
+        doomed.push(key)
+      }
+    }
+  } catch (error) {
+    logCaughtError(error, 'stores/ai.ts:storage-sweep')
+    // 扫描失败：不猜未扫描到的键，只清理已确认命中的项。
+  }
+  let removed = 0
+  for (const key of doomed) {
+    try {
+      localStorage.removeItem(key)
+      removed += 1
+    } catch (error) {
+      // 隐私模式/配额：逐个隔离失败，只累计实际删除成功的键；失败如实记录、可观测。
+      logCaughtError(error, 'stores/ai.ts:storage-sweep-remove')
+    }
+  }
+  return removed
+}
+
+/** 启动清理的单次键上限（有界；不随存储增长无限扩张）。 */
+const BROWSER_ARTIFACT_SWEEP_MAX_KEYS = 200
+/** 启动清理的单次删除上限（有界；剩余过期键留给后续启动继续收）。 */
+const BROWSER_ARTIFACT_SWEEP_MAX_DELETIONS = 64
+
+/** 该键是否属于"当前身份 + 当前会话"（属当前会话的数据即使过期也不由启动清理删除）。 */
+function isCurrentArtifact(parts: string[], fingerprint: string | null, sessionId: string): boolean {
+  return fingerprint !== null && parts[0] === fingerprint && parts[1] === sessionId
+}
+
+/** 解析 `前缀 + 冒号分隔的 encodeURIComponent 段`；编码非法 ⇒ null（不猜键形）。 */
+function decodedStorageKeyParts(key: string, prefix: string): string[] | null {
+  try {
+    return key.slice(prefix.length).split(':').map((part) => decodeURIComponent(part))
+  } catch (error) {
+    logCaughtError(error, 'stores/ai.ts:storage-key-parts')
+    return null
+  }
+}
+
+/** 读取记录时间戳并判断是否已过期；无记录/非法 JSON/无数字时间戳一律 false（不误删）。 */
+function isExpiredLocalRecord(
+  raw: string | null,
+  field: 'at' | 'updatedAt',
+  ttlMs: number,
+  now: number
+): boolean {
+  if (raw === null) {
+    return false
+  }
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const stamp = parsed[field]
+    return typeof stamp === 'number' && Number.isFinite(stamp) && now - stamp > ttlMs
+  } catch (error) {
+    logCaughtError(error, 'stores/ai.ts:local-record-expiry')
+    return false
+  }
+}
+
+/** 该键是否为"已过期且非当前会话"的墓碑/日志键。 */
+function isExpiredNonCurrentArtifact(
+  key: string,
+  fingerprint: string | null,
+  sessionId: string,
+  now: number
+): boolean {
+  if (key.startsWith(STOP_RUN_PREFIX)) {
+    const parts = decodedStorageKeyParts(key, STOP_RUN_PREFIX)
+    if (parts === null || parts.length !== 3 || isCurrentArtifact(parts, fingerprint, sessionId)) {
+      return false
+    }
+    return isExpiredLocalRecord(localStorage.getItem(key), 'at', STOP_RUN_TTL_MS, now)
+  }
+  if (key.startsWith(FRONTEND_TOOL_JOURNAL_PREFIX)) {
+    const parts = decodedStorageKeyParts(key, FRONTEND_TOOL_JOURNAL_PREFIX)
+    if (parts === null || parts.length !== 4 || isCurrentArtifact(parts, fingerprint, sessionId)) {
+      return false
+    }
+    return isExpiredLocalRecord(localStorage.getItem(key), 'updatedAt', FRONTEND_TOOL_JOURNAL_TTL_MS, now)
+  }
+  return false
 }
 
 interface RecoveryEntries {
@@ -3174,8 +3328,14 @@ function writeMirror(
     // 增强，不是正确性依赖，绝不能把异常抛进 `$subscribe`。此类失败不冒充配额提示。
     return 'error'
   }
+  const identity = currentAiIdentity()
+  if (identity === null) {
+    // 无身份 = 没有可写的镜像键：不落盘，也不把失败包装成成功。
+    return 'error'
+  }
+  const mirrorKey = mirrorStorageKey(sessionId, identity)
   try {
-    sessionStorage.setItem(mirrorStorageKey(sessionId), payload)
+    sessionStorage.setItem(mirrorKey, payload)
     memo.sessionId = sessionId
     memo.messageCount = messages.length
     memo.messages = messageJsons
@@ -4672,17 +4832,21 @@ function cleanupSessionLocalArtifacts(
   payload: SessionPurgeResponse | null,
   identity: AiIdentity | null = currentAiIdentity()
 ): void {
-  const expectedMirror = mirrorStorageKey(sessionId, identity)
   const cleanup = payload?.clientCleanup
-  const mirrorKey = cleanup?.mirrorKey === expectedMirror ? cleanup.mirrorKey : expectedMirror
-  try {
-    sessionStorage.removeItem(mirrorKey)
-  } catch (error) {
-      logCaughtError(error, 'stores/ai.ts:3555')
-    // 隐私模式/存储被禁用：清不掉不影响主流程（新会话已换 id）
+  // 无身份 = 没有镜像键可清：草稿清理由下方按 toolCallId 的固定入口处理。
+  if (identity !== null) {
+    const expectedMirror = mirrorStorageKey(sessionId, identity)
+    const mirrorKey = cleanup?.mirrorKey === expectedMirror ? cleanup.mirrorKey : expectedMirror
+    try {
+      sessionStorage.removeItem(mirrorKey)
+    } catch (error) {
+        logCaughtError(error, 'stores/ai.ts:3555')
+      // 隐私模式/存储被禁用：清不掉不影响主流程（新会话已换 id）
+    }
   }
   // 草稿键按**当前身份**拼；身份在销毁回包前已切换 ⇒ 一个都不清（那是新身份的草稿）。
-  if (!isSameIdentity(identity, currentAiIdentity())) {
+  // 无身份 = 没有草稿键形可清（不猜别人的键）。
+  if (identity === null || !isSameIdentity(identity, currentAiIdentity())) {
     return
   }
   const draftIds = Array.isArray(cleanup?.draftToolCallIds) ? cleanup.draftToolCallIds : []
@@ -4755,7 +4919,7 @@ export const useAiStore = defineStore('ai', {
   state: () => ({
     /** 页签级会话 id（记忆窗口 CONVERSATION_ID；Task 4 起由后端发号，'' = 尚未发号） */
     sessionId: initSessionId(),
-    /** 当前页签选中的租户/用户（null = 尚未接入目录，退回旧单用户口径）。 */
+    /** 当前页签选中的租户/用户（null = 尚未接入目录：不建会话键、不发 AI 请求）。 */
     identity: currentAiIdentity() as AiIdentity | null,
     /** 当前会话归属的身份（换身份/换会话时更新；镜像写入据此拒绝跨身份落盘）。 */
     sessionIdentity: currentAiIdentity() as AiIdentity | null,
@@ -13210,7 +13374,7 @@ export const useAiStore = defineStore('ai', {
       const task = (async (): Promise<string> => {
         let issued = ''
         try {
-          // 会话号唯一来源 = `createSession()` 的 `sessionIdText` 字符串。
+          // 会话号唯一来源 = `createSession()` 返回的十进制字符串。
           issued = normalizeSessionId(await issue())
         } catch (firstError) {
           if (token !== sessionGateToken || entryEpoch !== sessionEpoch || !isSameIdentity(this.identity, identity)) {
@@ -13346,12 +13510,12 @@ export const useAiStore = defineStore('ai', {
       try {
         // 旧镜像按**旧身份**键删。`keepMirror` 只剩"启动补入"那条恢复入口用（指针还在、
         // 会话可恢复 ⇒ 镜像必须留着给 `loadHistory` 读）；用户身份切换/新建对话/接管一律删。
-        if (!options.keepMirror && oldSessionId !== '') {
+        if (!options.keepMirror && oldSessionId !== '' && oldIdentity !== null) {
           sessionStorage.removeItem(mirrorStorageKey(oldSessionId, oldIdentity))
         }
         // 会话指针：普通换会话（新建对话/410/复制页签）与用户身份切换都要抹掉，避免刷新复活旧会话；
         // 只有启动补入（keepSessionPointer：目录首次落身份）保留指针，按它恢复原会话。
-        if (!options.keepSessionPointer) {
+        if (!options.keepSessionPointer && scopeIdentity !== null) {
           sessionStorage.removeItem(sessionIdStorageKey(scopeIdentity))
         }
       } catch (error) {
@@ -14139,7 +14303,7 @@ export const useAiStore = defineStore('ai', {
           break
         }
         case 'tool_result': {
-          // 补丁③ / DC-14 T1 的终态裁决口径（BLOCKED > REJECTED > ok 三元）落在段上，见
+          // 补丁③ / DC-14 T1 的终态裁决口径（BLOCKED > REJECTED > outcome 八态）落在段上，见
           // utils/parts.ts 的 applyFrameToParts —— 本 case 不再有任何投影直写
           applyFrameToPartsAndClearPlaceholder(message, frame)
           // R-155：start_publish 工具结果取号 jobId → 登记并武装发布冲突跟踪
@@ -14682,9 +14846,12 @@ export const useAiStore = defineStore('ai', {
       }
     },
 
-    /** start_publish 实时结局帧只按结构化 target.jobId 武装发布冲突跟踪。 */
+    /**
+     * start_publish 实时结局帧只按结构化 target.jobId 武装发布冲突跟踪。
+     * 结局判定只认 `outcome === 'ok'` —— 旧 `ok` 布尔不再参与（缺 outcome 视为未成功）。
+     */
     armPublishConflictWatch(message: ChatMessage, frame: Extract<SseFrame, { type: 'tool_result' }>): void {
-      if (frame.name !== 'start_publish' || !frame.ok) {
+      if (frame.name !== 'start_publish' || frame.outcome !== 'ok') {
         return
       }
       const part = findToolPart(message, frame.toolCallId)
@@ -14769,7 +14936,7 @@ export const useAiStore = defineStore('ai', {
      */
     armStartJobSync(message: ChatMessage, frame: Extract<SseFrame, { type: 'tool_result' }>): void {
       const handlerName = START_JOB_SYNC[frame.name]
-      if (!handlerName || !frame.ok) {
+      if (!handlerName || frame.outcome !== 'ok') {
         return
       }
       const jobId = jobIdOfToolResult(frame.result, frame.target ?? null)

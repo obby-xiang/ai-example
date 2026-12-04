@@ -62,7 +62,7 @@ class GenerativeFormAttachmentEndpointTest {
 
 		MockMultipartFile file = new MockMultipartFile("file", "evidence.pdf", "application/pdf",
 				"pdf-bytes".getBytes());
-		ApiResponse<Map<String, Object>> response = this.controller.upload(file, "run-1", "call-1", "sess-1");
+		ApiResponse<Map<String, Object>> response = this.controller.upload(file, "run-1", "call-1", null);
 
 		Map<String, Object> data = response.getData();
 		assertThat((String) data.get("fileId")).startsWith("att_");
@@ -110,7 +110,7 @@ class GenerativeFormAttachmentEndpointTest {
 		MockMultipartFile file = new MockMultipartFile("file", "evidence.pdf", "application/pdf",
 				"pdf-bytes".getBytes());
 
-		assertThatThrownBy(() -> failingController.upload(file, "run-1", "call-1", "sess-1"))
+		assertThatThrownBy(() -> failingController.upload(file, "run-1", "call-1", null))
 			.isInstanceOf(AiStateUnavailableException.class);
 		verify(this.storage).delete("orphan-evidence.pdf");
 	}
@@ -221,6 +221,27 @@ class GenerativeFormAttachmentEndpointTest {
 				.jsonPath("$.data.options[0].value").value("currency_code"));
 	}
 
+	/** 接口没有 sessionId 参数：多传也不会改变归属，归属仍只来自轮次快照。 */
+	@Test
+	void aStraySessionIdRequestParameterDoesNotChangeOwnership() throws Exception {
+		waitingForm("run-1", "call-1");
+		when(this.storage.store(any(), eq("evidence.pdf")))
+			.thenReturn(new StoredFile("route-evidence.pdf", java.nio.file.Path.of("/data/evidence.pdf")));
+		org.springframework.test.web.servlet.MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc
+			.standaloneSetup(this.controller)
+			.build();
+
+		MockMultipartFile file = new MockMultipartFile("file", "evidence.pdf", "application/pdf",
+				"pdf-bytes".getBytes());
+		mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+				.multipart("/api/ai/form/attachments").file(file)
+				.param("runId", "run-1").param("toolCallId", "call-1").param("sessionId", "attacker-session"))
+			.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+
+		assertThat(this.attachments.findBySessionId("attacker-session")).isEmpty();
+		assertThat(this.attachments.findBySessionId("sess-ep")).hasSize(1);
+	}
+
 	private void waitingForm(String runId, String toolCallId) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
@@ -256,6 +277,11 @@ class GenerativeFormAttachmentEndpointTest {
 		@Override
 		public Attachment find(String fileId) {
 			return this.items.get(fileId);
+		}
+
+		@Override
+		public List<Attachment> findBySessionId(String sessionId) {
+			return this.items.values().stream().filter(item -> sessionId.equals(item.sessionId())).toList();
 		}
 
 		@Override

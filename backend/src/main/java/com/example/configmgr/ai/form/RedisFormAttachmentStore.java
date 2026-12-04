@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
@@ -63,13 +64,13 @@ import java.util.concurrent.ConcurrentHashMap;
 public class RedisFormAttachmentStore implements FormAttachmentStore {
 
     /**
-     * 登记有效期的兜底值：与 {@link AiProperties#getSessionTtl()} 的默认值（24h）一致。
+     * 登记有效期的兜底值：与 {@link AiProperties#getEffectiveSessionTtl()} 的默认值（24h）一致。
      *
      * <p>为什么必须与会话/待决条目<b>同一把尺</b>：{@code generative_form} 无等待上限，待决条目的 TTL
      * 是 {@code app.ai.session-ttl}（挂起期随心跳续期）。旧实现把登记写死 2h —— 等超过 2h 的表单
      * 必然拿到 {@code ATTACHMENT_NOT_FOUND}，且失效文件没人回收（孤儿）。
-     * 现在登记/墓碑/两个索引同取一个旋钮；残留边界见类注释与
-     * {@code docs/research/修复-AI表单附件与决策竞态-2026-10-29.md}。
+     * 现在登记/墓碑/两个索引/touch 同取 {@link AiProperties#getEffectiveSessionTtl()}（含 24h clamp）；
+     * 残留边界见类注释与 {@code docs/research/修复-AI表单附件与决策竞态-2026-10-29.md}。
      */
     static final Duration DEFAULT_TTL = Duration.ofHours(24);
 
@@ -126,7 +127,7 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
     private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     /**
-     * 登记/墓碑/索引的有效期（与 {@code app.ai.session-ttl} 同源）。
+     * 登记/墓碑/索引的有效期（取 {@link AiProperties#getEffectiveSessionTtl()}：与会话同源且已 clamp）。
      */
     private final Duration ttl;
 
@@ -147,8 +148,8 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
     @Autowired
     public RedisFormAttachmentStore(ObjectProvider<StringRedisTemplate> redisProvider, AiProperties properties) {
         this.redisProvider = redisProvider;
-        Duration configured = properties == null ? null : properties.getSessionTtl();
-        this.ttl = configured == null || configured.isZero() || configured.isNegative() ? DEFAULT_TTL : configured;
+        // STO-02：登记/墓碑/索引/touch 统一取 clamp 后的会话 TTL，不另造第二把尺。
+        this.ttl = properties == null ? DEFAULT_TTL : properties.getEffectiveSessionTtl();
     }
 
     /**
@@ -326,17 +327,18 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
      * 一次挂起心跳在 N 件附件上要发 {@code 3N+2} 条命令。现在固定三次往返：
      * <ol>
      * <li>{@code SMEMBERS} 取表单索引（一次）；</li>
-     * <li>一条 pipeline 批量 {@code GET} 登记（一次；不再逐件 {@code GET}，也<b>不用</b> 跨键
-     * {@code MGET} —— 登记键不同槽，{@code MGET} 在 Cluster 下是 {@code CROSSSLOT}）；</li>
+     * <li>一条 pipeline 批量 {@code GET} 登记（一次；逐键 {@code GET} 与结果逐项对应，见
+     * {@link #pipelineGet(StringRedisTemplate, List)}）；</li>
      * <li>一条 pipeline 续期「在册登记 + <b>去重后</b>的会话索引（distinct sessionId）+ 表单索引」（一次）。</li>
      * </ol>
      *
-     * <p><b>逐件隔离不变</b>：pipeline 里每条命令独立下发，单件失败（键类型错/已删）不影响其余件；
-     * 连接类失败只告警（{@link RedisDegradation#B3_ATTACHMENT_READ} 计数），不让确认门心跳因一个键
-     * 失败而中断 —— 下一次心跳还会再试。陈旧成员（登记已过期/被消费）不再被"续"出一个空登记。
+     * <p><b>失败不冒充已处理</b>：批量 {@code GET}/{@code PEXPIRE} 抛异常或没有真正执行（替身/包装层
+     * 返回空或形状不符）时，{@link #touch} 退回 {@link #touchPerItem} 的<b>有界逐件兜底</b>；
+     * 逐件仍失败的键计入 {@link RedisDegradation#B3_ATTACHMENT_READ} 并留一条限频 WARN，下一拍再试。
+     * 不会把"批量面失败"写成"已处理"。
      *
-     * <p><b>替身/包装层兜底</b>：批量读或 pipeline 没有被真正执行（单测替身返回空/形状不符）时，
-     * 退回原来的逐件 {@code EXPIRE + GET + EXPIRE} 路径 —— 语义完全一致，只多 RTT。
+     * <p><b>逐件隔离不变</b>：pipeline 里每条命令独立下发，单件失败（键类型错/已删）不影响其余件；
+     * 陈旧成员（登记已过期/被消费）不再被"续"出一个空登记。
      */
     @Override
     public void touch(String runId, String toolCallId) {
@@ -357,7 +359,9 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
             }
             ids = setOps.members(indexKey);
         } catch (Exception ex) {
+            // 枚举面读失败时仍尽力续表单索引本身：索引先过期会让整张表单的附件一起从回收面消失。
             RedisDegradation.record(RedisDegradation.B3_ATTACHMENT_READ, ex);
+            expireIndexQuietly(redis, indexKey, runId, toolCallId);
             return;
         }
         if (CollectionUtils.isEmpty(ids)) {
@@ -371,8 +375,8 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
     /**
      * 批量续期（正常生产路径）：一次 pipeline 读 + 一次 pipeline 写，共三次往返（含 SMEMBERS）。
      *
-     * @return {@code false} = 批量面没有被真的执行（替身/包装层），调用方退回逐件路径；
-     * {@code true} = 已处理（含"批量读失败只告警"的降级）
+     * @return {@code false} = 批量面没有完成（连接/命令异常，或替身/包装层未真正执行），调用方退回
+     *         {@link #touchPerItem} 的有界逐件兜底；{@code true} = 批量面已执行且结果完整
      */
     private boolean isBatchTouchSuccessful(StringRedisTemplate redis, TenantUser identity, String indexKey, Set<String> ids,
                                            String runId, String toolCallId) {
@@ -385,11 +389,11 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
         try {
             raw = pipelineGet(redis, registrationKeys);
         } catch (Exception ex) {
-            // 读失败 ≠ 不存在：只告警（续期是养活性维护，下一拍再试），不把附件当成已过期。
-            // 表单索引本身仍尽力续一次 —— 索引先过期会让整张表单的附件一起从回收面消失。
+            // 读失败 ≠ 不存在，也不能冒充"已处理"：退回逐件兜底，由逐件路径逐件留痕。
             RedisDegradation.record(RedisDegradation.B3_ATTACHMENT_READ, ex);
-            expireIndexQuietly(redis, indexKey, runId, toolCallId);
-            return true;
+            log.warn("attachment renewal batch read failed (falling back to per-item renewal) runId={} toolCallId={} keys={}",
+                    runId, toolCallId, registrationKeys.size(), ex);
+            return false;
         }
         if (raw.isEmpty()) {
             return false;
@@ -419,9 +423,10 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
     /**
      * 一次 pipeline 批量读登记（{@code GET} × N，<b>一次往返</b>）。
      *
-     * <p>为什么不是 {@code MGET}：登记键<b>不带 hash tag</b>（每件一个槽），而 {@code MGET} 是多键命令
-     * —— Cluster 下会整条回 {@code CROSSSLOT}，一件都读不到。pipeline 里的<b>单键</b> {@code GET}
-     * 各自路由到自己的槽，合法且同样只需一次往返。
+     * <p>为什么用逐键 {@code GET} 而不是 {@code MGET}：登记键<b>不带 hash tag</b>（每件一个槽）。
+     * Lettuce 6.6 的集群 {@code MGET} 会按槽在客户端分区后分别下发、再按原 key 顺序聚合，
+     * <b>不是</b> {@code CROSSSLOT}；选逐键 {@code GET} 是为了结果与键严格一一对应、单件失败可定位，
+     * 且 pipeline 的单键命令本来就按各自 key 路由，不依赖多键命令的客户端拆分语义。
      *
      * @return 与 {@code keys} 同序的结果（缺失成员为 {@code null}）；{@code Optional.empty()} = 管道未被执行
      * （替身/包装层），调用方退回逐件路径
@@ -458,10 +463,11 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
     /**
      * 一条 pipeline 续期全部键（{@code PEXPIRE}，<b>TTL 与登记同源</b>）。
      *
-     * <p>为什么不是 Lua：这些键<b>跨槽</b>（登记/索引不带 hash tag）—— 多键脚本会被 Cluster 以
-     * {@code CROSSSLOT} 整条拒绝；pipeline 里每条命令独立路由，合法且天然逐件隔离。
+     * <p>为什么不是多键 Lua：这些键<b>跨槽</b>（登记/索引不带 hash tag）—— 多键脚本的 KEYS 必须同槽，
+     * 否则由服务端整条拒绝；pipeline 里每条单键命令独立路由，合法且天然逐件隔离。
      *
-     * @return {@code false} = 流水线没有真的执行（替身返回空表），调用方退回逐件路径
+     * @return {@code false} = pipeline 抛异常或没有真正执行（替身返回空表/条目数不符），调用方退回
+     *         {@link #touchPerItem} 的逐件兜底；{@code true} = 每条 {@code PEXPIRE} 都有对应结果
      */
     private boolean isPipelineExpirySuccessful(StringRedisTemplate redis, List<String> keys, String runId, String toolCallId) {
         StringRedisSerializer serializer = new StringRedisSerializer();
@@ -475,23 +481,25 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
                 return null;
             });
         } catch (Exception ex) {
-            // 命令已逐条下发：单条失败不阻断其余（逐件隔离保留），这里只留痕；下一拍会再试
+            // 命令可能已部分生效，但本次批量面没有完整结果：如实退回逐件兜底（幂等重发）。
             RedisDegradation.record(RedisDegradation.B3_ATTACHMENT_READ, ex);
-            log.warn("attachment renewal pipeline failed (retry next tick) runId={} toolCallId={} keys={}", runId, toolCallId,
-                    keys.size(), ex);
-            return true;
+            log.warn("attachment renewal pipeline failed (falling back to per-item renewal) runId={} toolCallId={} keys={}",
+                    runId, toolCallId, keys.size(), ex);
+            return false;
         }
-        return CollectionUtils.isNotEmpty(results);
+        return CollectionUtils.isNotEmpty(results) && results.size() == keys.size();
     }
 
     /**
-     * 逐件续期（替身/包装层兜底 + 历史语义）：单件失败隔离，不影响其余件。
+     * 逐件续期（批量面失败/未执行时的有界兜底）：单件失败隔离，不影响其余件。
      *
-     * <p>每件三步：续登记、读登记（拿 sessionId）、续会话索引。失败留待下一拍重试，
-     * 不让确认门心跳因一个键失败而中断 —— 与批量路径的降级口径一致。
+     * <p>每件三步：续登记、读登记（拿 sessionId）、续会话索引。失败键计入
+     * {@link RedisDegradation#B3_ATTACHMENT_READ} 并以一条限频 WARN 汇总；留待下一拍重试，
+     * 不让确认门心跳因一个键失败而中断。这里<b>不</b>把逐件失败包装成"已续期"。
      */
     private void touchPerItem(StringRedisTemplate redis, TenantUser identity, String indexKey, Set<String> ids,
                               String runId, String toolCallId) {
+        int failed = 0;
         for (String fileId : ids) {
             try {
                 redis.expire(registrationKey(identity, fileId), this.ttl);
@@ -500,20 +508,27 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
                     redis.expire(sessionIndexKey(identity, attachment.sessionId()), this.ttl);
                 }
             } catch (Exception ex) {
-                // 单件失败不影响其他附件。
+                failed++;
+                RedisDegradation.record(RedisDegradation.B3_ATTACHMENT_READ, ex);
             }
         }
         expireIndexQuietly(redis, indexKey, runId, toolCallId);
+        if (failed > 0 && LogSampling.canAcquire("attachment-touch-per-item")) {
+            log.warn("attachment renewal per-item fallback left {}/{} registrations unrenewed (retry next tick) runId={} toolCallId={}",
+                    failed, ids.size(), runId, toolCallId);
+        }
     }
 
     /**
      * 表单索引单独续期（降级路径用：索引是"删文件"的枚举面，不能因为别的键读失败就跟着过期）。
+     *
+     * <p>失败计入 {@link RedisDegradation#B3_ATTACHMENT_READ}（可观测），不冒充续期成功。
      */
     private void expireIndexQuietly(StringRedisTemplate redis, String indexKey, String runId, String toolCallId) {
         try {
             redis.expire(indexKey, this.ttl);
         } catch (Exception ex) {
-            // 索引续期失败留待下一拍重试。
+            RedisDegradation.record(RedisDegradation.B3_ATTACHMENT_READ, ex);
         }
     }
 

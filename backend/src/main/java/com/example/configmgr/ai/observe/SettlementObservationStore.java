@@ -38,9 +38,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * value = {@code <atMs>|<instanceId>|<randomOwnerToken>}）。身份段来自 {@code TenantKeyScope#scoped}（与
  * {@code ai:beat:} / {@code ai:activity:} 同族）；<b>裸前缀、不带
  * {@code {run:<runId>}} tag</b> —— 只进单键命令/单键脚本（{@code EVAL} 只有一把 KEYS，
- * Cluster 下天然同槽）。无身份上下文时退回<b>旧键形</b> {@code ai:observed:<runId>}（独立
- * legacy 命名空间）；<b>跨租户同 runId 不共享观测位</b>（身份段进键，进程内退化表也按整键分槽）；</li>
- * <li><b>TTL</b>：{@code app.ai.session-ttl}。<b>抢位与置 TTL 在同一把单键脚本里</b>
+ * Cluster 下天然同槽）。<b>无身份上下文时不拼键</b>：{@link TenantKeyScope#scoped} 直接抛
+ * {@link IllegalStateException}（fail-closed），不存在无身份键形或 legacy 命名空间；
+ * <b>跨租户同 runId 不共享观测位</b>（身份段进键，进程内退化表也按整键分槽）；</li>
+ * <li><b>TTL</b>：{@code app.ai.session-ttl}，取 {@link AiProperties#getEffectiveSessionTtl()}
+ * （含 24h clamp）。<b>抢位与置 TTL 在同一把单键脚本里</b>
  * （见 {@link #OBSERVE_SCRIPT}）：不存在"键写进去了但没有 TTL"的中间态；脚本之外每拍还做一次
  * 自愈 {@code EXPIRE}，把旧版本/半途失败留下的无 TTL 墓碑补回来（{@link #claim}）；</li>
  * <li><b>purge</b>：<b>会话销毁必须删</b>（绑定要求：删除全部 AI 归属数据，不能只等 TTL）。
@@ -113,9 +115,14 @@ public class SettlementObservationStore {
 		this((StringRedisTemplate) null, new AiProperties());
 	}
 
-	/** 键名（销毁面/诊断/取证按它取键；与 {@link #claim} 写入的是同一个键）。 */
+	/**
+	 * 键名（销毁面/诊断/取证按它取键；与 {@link #claim} 写入的是同一个键）。
+	 *
+	 * @throws IllegalStateException 当前线程没有租户/用户身份上下文（fail-closed：身份段不可省，
+	 *         也不存在无身份的 legacy 键形）
+	 */
 	public String observedKey(String runId) {
-		// 身份段来自当前上下文：跨租户同 runId 落在不同键上（无上下文 = legacy 旧键形）。
+		// 身份段来自当前上下文：跨租户同 runId 落在不同键上；无上下文直接失败，不生成第二套键形。
 		return TenantKeyScope.scoped(KEY_PREFIX, runId);
 	}
 
@@ -203,7 +210,7 @@ public class SettlementObservationStore {
 
 	private void ensureTtl(String key) {
 		try {
-			this.redis.expire(key, this.properties.getSessionTtl());
+			this.redis.expire(key, this.properties.getEffectiveSessionTtl());
 		}
 		catch (RuntimeException ex) {
 			// 自愈失败只降级：脚本本身已（原子地）置过 TTL，这里只是兜底修复旧墓碑
@@ -214,8 +221,8 @@ public class SettlementObservationStore {
 	}
 
 	private long ttlSeconds() {
-		Duration ttl = this.properties.getSessionTtl();
-		long seconds = ttl == null ? 0L : ttl.toSeconds();
+		Duration ttl = this.properties.getEffectiveSessionTtl();
+		long seconds = ttl.toSeconds();
 		return seconds > 0L ? seconds : 1L;
 	}
 

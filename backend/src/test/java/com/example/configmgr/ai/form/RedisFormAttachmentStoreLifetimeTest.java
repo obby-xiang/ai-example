@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -66,6 +67,39 @@ class RedisFormAttachmentStoreLifetimeTest {
 		assertThat(new RedisFormAttachmentStore(providerOf(null), properties).ttl())
 			.as("旋钮改了，登记寿命跟着改（两处不再各写一份常量）")
 			.isEqualTo(Duration.ofHours(6));
+
+		properties.setSessionTtl(Duration.ofHours(48));
+		assertThat(new RedisFormAttachmentStore(providerOf(null), properties).ttl())
+			.as("超过 24h 的配置必须走 getEffectiveSessionTtl() 的 clamp，附件不得比会话活得更久")
+			.isEqualTo(Duration.ofHours(24));
+	}
+
+	/**
+	 * LEG-07：批量 GET/PEXPIRE 抛异常时必须退回<b>有界逐件兜底</b>，不得把"批量面失败"当成已处理。
+	 */
+	@Test
+	void touchFallsBackToPerItemWhenTheBatchPipelineFails() {
+		StringRedisTemplate redis = mock(StringRedisTemplate.class);
+		ValueOperations<String, String> values = mock(ValueOperations.class);
+		SetOperations<String, String> sets = mock(SetOperations.class);
+		when(redis.opsForValue()).thenReturn(values);
+		when(redis.opsForSet()).thenReturn(sets);
+		when(sets.members("ai:form:att:form:1:101:run-touch:call-touch")).thenReturn(Set.of("att_touch0001"));
+		when(values.get("ai:form:att:1:101:att_touch0001")).thenReturn(
+				"{\"fileId\":\"att_touch0001\",\"runId\":\"run-touch\",\"toolCallId\":\"call-touch\","
+						+ "\"sessionId\":\"sess-touch\",\"fileName\":\"a.pdf\",\"size\":9,"
+						+ "\"contentType\":\"application/pdf\",\"storagePath\":\"k-a\"}");
+		when(redis.executePipelined(org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.RedisCallback<?>>any()))
+			.thenThrow(new IllegalStateException("模拟 pipeline 失败"));
+		RedisFormAttachmentStore store = new RedisFormAttachmentStore(providerOf(redis));
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			store.touch("run-touch", "call-touch");
+		}
+
+		verify(redis).expire("ai:form:att:1:101:att_touch0001", store.ttl());
+		verify(redis).expire("ai:form:att:sess:1:101:sess-touch", store.ttl());
+		verify(redis).expire("ai:form:att:form:1:101:run-touch:call-touch", store.ttl());
 	}
 
 	@Test

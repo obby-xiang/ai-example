@@ -252,7 +252,7 @@ describe('G-B 草稿镜像事件', () => {
 })
 
 describe('G-E attachment 控件', () => {
-  // Task 4：附件上传口要先拿到后端发号的会话（组件经 store 的 `ensureSession()` 取号）
+  // 页签身份夹具：保持与页面一致的身份/会话存储；上传本身只带 runId + toolCallId（归属由后端快照校验）
   beforeEach(() => {
     sessionStorage.clear()
     setActivePinia(createPinia())
@@ -265,7 +265,7 @@ describe('G-E attachment 控件', () => {
       fileName: 'evidence.pdf',
       size: 2048
     })
-    const wrapper = mountForm(ATTACH, { uploadContext: { runId: 'r1', toolCallId: 'c1', sessionId: 's1' } })
+    const wrapper = mountForm(ATTACH, { uploadContext: { runId: 'r1', toolCallId: 'c1' } })
     const input = wrapper.find('#gf-field-evidence')
     expect(input.attributes('type')).toBe('file')
 

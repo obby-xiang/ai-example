@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  * 置 true 时 {@code result} 被忽略，待决条目落 {@code FRONTEND_CANCELLED}（明确终态，
  * 挂起立刻收敛而不是悬到超时）。可为 null（缺省按 false，老客户端零改动）。
  * @param outcome 前端自报的本次执行结局（P0-1：{@code ok|failed|rejected|blocked|timeout|cancelled|unknown}），
- * 可空 —— 缺省时后端按现行口径兜底为成功。仅用于推导结局帧的 {@code ok} 与持久化信封，
+ * 可空 —— 缺省时后端按现行口径兜底为成功。仅用于推导结局帧的 {@code outcome} 与持久化信封，
  * 不改 {@code result} 原文（模型读的仍是原文）。
  * @param sheetMeta 表格工具的采样元数据（AI 表格工具治理批；可空 = 非表格工具/旧前端）。
  * 只允许 {@code SheetAudit.ALLOWED_FIELDS} 白名单键（dataClass / sampleRows / sampleChars /

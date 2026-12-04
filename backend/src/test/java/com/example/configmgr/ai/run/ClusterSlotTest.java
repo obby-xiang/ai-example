@@ -192,17 +192,25 @@ class ClusterSlotTest {
 	}
 
 	/**
-	 * 租约键反解两种键形（迁移期：旧实例写的裸键 + 新实例写的 tagged 键）。
+	 * 租约键反解只认带身份的当前键形（不带身份 tag 的键一律 {@code null}，不猜 runId）。
 	 *
 	 * <p>{@code ConfirmGate#runIdOf} 靠它做"续跑权还归我吗"的存活判据；反解错 = 判据转假 =
-	 * 每拍释放租约（续跑权静默丢失），所以两种形态都要钉住。
+	 * 每拍释放租约（续跑权静默丢失），所以当前键形必须钉住，无身份键必须拒绝。
 	 */
 	@Test
-	void leaseKeyReverseParseAcceptsTaggedAndLegacyShapes() {
-		assertThat(RunStore.runIdFromLeaseKey(this.store.runLeaseKey(RUN_ID))).as("新键形（带 tag）")
+	void leaseKeyReverseParseAcceptsOnlyTheIdentityTaggedShape() {
+		String leaseKey;
+		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+			leaseKey = this.store.runLeaseKey(RUN_ID);
+		}
+		assertThat(leaseKey).as("键形带含身份的 hash tag").contains("{1:101:run:" + RUN_ID + "}");
+		assertThat(RunStore.runIdFromLeaseKey(leaseKey)).as("带身份的当前键形")
 			.isEqualTo(RUN_ID);
-		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + RUN_ID)).as("迁移期旧裸键形")
-			.isEqualTo(RUN_ID);
+		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + RUN_ID)).as("无身份裸键不得被猜成 runId")
+			.isNull();
+		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + "{run:" + RUN_ID + "}"))
+			.as("不含身份段的 tag 同样不得被猜成 runId").isNull();
 		assertThat(RunStore.runIdFromLeaseKey("ai:lock:task:7")).as("不是租约键 ⇒ null（判据退化，不误判）").isNull();
 	}
 

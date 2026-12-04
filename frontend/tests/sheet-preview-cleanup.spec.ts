@@ -25,7 +25,7 @@ import { useAiStore } from '@/stores/ai'
 import { registerPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { applyFrameToParts } from '@/utils/parts'
 import { planReplace, type SheetContext } from '@/utils/sheet-tools'
-import { sessionIdStorageKey } from '@/utils/ai-identity'
+import { resetAiIdentityCache, sessionIdStorageKey, writeAiIdentity } from '@/utils/ai-identity'
 import { field, makeFakeSheet, type FakeSheet } from './sheet-fixtures'
 
 const api = vi.hoisted(() => ({
@@ -114,6 +114,9 @@ async function openPreview(
 
 beforeEach(() => {
   sessionStorage.clear()
+  // 会话指针键恒带身份指纹：无身份裸键已删除，本文件按真实身份现场起 store。
+  resetAiIdentityCache()
+  writeAiIdentity({ tenantId: 7, userId: 71 })
   setActivePinia(createPinia())
   const workspace = useWorkspaceStore()
   workspace.enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })

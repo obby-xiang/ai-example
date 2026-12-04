@@ -32,7 +32,10 @@ import java.util.Map;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -91,7 +94,7 @@ class StartupResumeEndpointIdentityTest {
 	void setUp() {
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.store.instanceId()).thenReturn("test-instance");
-		when(this.resumeService.listRuns()).thenReturn(List.of(
+		when(this.resumeService.listRunsForRecoveryAfter(anyInt(), anyLong(), any())).thenReturn(List.of(
 				candidate(OWN_RUN, OWN_TENANT, OWN_USER),
 				candidate(FOREIGN_RUN, FOREIGN_TENANT, FOREIGN_USER)));
 		when(this.resumeService.resume(anyString(), anyBoolean())).thenReturn(new ResumeService.ResumeResult(
@@ -137,6 +140,45 @@ class StartupResumeEndpointIdentityTest {
 				.andExpect(jsonPath("$.data.resumed[0].runId").value(OWN_RUN))
 				.andExpect(jsonPath("$.data.candidates").value(1))
 				.andExpect(content().string(not(containsString(FOREIGN_RUN))));
+		}
+	}
+
+	/**
+	 * {@code GET /api/ai/runs} 分页契约：响应必须带权威 {@code offset/limit/nextOffset/complete}，
+	 * 不能只回数组让调用方按条目数猜（I-2）。
+	 */
+	@Test
+	void runListEndpointReturnsAuthoritativePaginationMetadata() throws Exception {
+		when(this.resumeService.listRuns(0L, 64)).thenReturn(new ResumeService.RunPage(
+				List.of(candidate(OWN_RUN, OWN_TENANT, OWN_USER)), 0L, 64, 64L, false));
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(OWN_TENANT, OWN_USER)) {
+			this.mvc.perform(get("/api/ai/runs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items", hasSize(1)))
+				.andExpect(jsonPath("$.data.items[0].runId").value(OWN_RUN))
+				.andExpect(jsonPath("$.data.offset").value("0"))
+				.andExpect(jsonPath("$.data.limit").value(64))
+				.andExpect(jsonPath("$.data.nextOffset").value("64"))
+				.andExpect(jsonPath("$.data.complete").value(false));
+		}
+	}
+
+	/**
+	 * 末页：{@code complete=true}，续页位置不再是有效入口；条目数（0）与旧偏移无关。
+	 */
+	@Test
+	void runListEndpointReportsTheLastPageAsComplete() throws Exception {
+		when(this.resumeService.listRuns(64L, 64)).thenReturn(new ResumeService.RunPage(
+				List.of(), 64L, 64, 64L, true));
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(OWN_TENANT, OWN_USER)) {
+			this.mvc.perform(get("/api/ai/runs").param("offset", "64"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items", hasSize(0)))
+				.andExpect(jsonPath("$.data.offset").value("64"))
+				.andExpect(jsonPath("$.data.nextOffset").value("64"))
+				.andExpect(jsonPath("$.data.complete").value(true));
 		}
 	}
 

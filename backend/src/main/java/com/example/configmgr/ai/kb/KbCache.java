@@ -21,7 +21,8 @@ import java.util.Set;
  * <li>{@code kb:cache:docs}（HASH：field = 文档 id，value = 写入代次）—— <b>全局文档 id 索引</b>：
  *     "本缓存家族应当有哪些正文键"的事实源，下线回收按它与当前 manifest 的差集重试；</li>
  * <li>{@code kb:cache:manifest}（HASH：{@code etag/version/json}）—— 清单原文与内容寻址版本同键原子发布；</li>
- * <li>{@code kb:cache:manifest:generation}（INCR）—— 写入/回收 fencing 代次，不提前暴露半份清单；</li>
+ * <li>{@code kb:cache:manifest:generation}（INCR）—— 写入/回收 fencing 代次，不提前暴露半份清单
+ *     （取号与 30 分钟续期在同一 Lua 内完成，不留无过期时间的半成品键）；</li>
  * <li>{@code kb:cache:{kb:cache:manifest}:refresh:lock}（{@code SET NX PX} + token 续租）—— 与清单同槽的刷新权。</li>
  * </ul>
  *

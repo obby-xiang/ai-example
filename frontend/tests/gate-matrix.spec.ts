@@ -228,7 +228,7 @@ describe('C7-04 关闸回执：SHEET_DISABLED 独立成「失败」，不并进�
     } as SseFrame)
     applyFrameToParts(message, {
       type: 'tool_result', toolCallId: 'tc-sheet', name: 'update_rows', kind: 'FRONTEND',
-      ok: false, executed: false, status: 'SHEET_DISABLED', outcome: 'failed', code: 'SHEET_DISABLED',
+      executed: false, status: 'SHEET_DISABLED', outcome: 'failed', code: 'SHEET_DISABLED',
       result: disabledText
     } as SseFrame)
     return message

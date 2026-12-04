@@ -48,7 +48,7 @@ import static org.mockito.Mockito.when;
  * <h2>被钉住的缺陷（浏览器实测）</h2>
  * 模型给的 {@code generative_form} 顶层 {@code purpose}/{@code scenario}/{@code title} 不合法时，
  * 后端<b>确实</b>没挂起、没下发 {@code frontend_tool_request}，但执行循环仍为它补了
- * {@code tool_start} + {@code frontend_tool_result(ok=false)} —— 用户屏幕上先落一张"已拒绝"的表单卡，
+ * {@code tool_start} + {@code frontend_tool_result(outcome=failed)} —— 用户屏幕上先落一张"已拒绝"的表单卡，
  * 模型纠正后重出一张合法表单，再落第二张卡。用户看到的是"一张坏的 + 一张好的"，而实际只有一次收集意图。
  *
  * <h2>本批口径</h2>

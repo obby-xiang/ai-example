@@ -5,8 +5,8 @@
  * <ol>
  * <li>AI 对话域请求统一带 `X-Tenant-Id` / `X-User-Id`；模型配置/目录（排除表）不带；</li>
  * <li>目录路径与后端一致（`/api/ai/tenants`），没有多余 404 回落；</li>
- * <li>`POST /api/ai/session` 的 19 位 long（> 2^53）按**原始文本**取号，不经过 `JSON.parse`
- *   —— 先 parse 会静默把低位抹成 0，前端拿到的"号"就与后端不一致。</li>
+ * <li>`POST /api/ai/session` 的 19 位 long（> 2^53）是**JSON 字符串**：后端统一序列化，
+ *   前端普通解析即可，不需要原始文本正则，也不把号读成 number。</li>
  * </ol>
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +17,7 @@ import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
 
 /** 超出 JS 安全整数的真实量级（时间戳 ms × 10^6）；JSON number 在该量级已丢精度。 */
 const LONG_SESSION_ID = '1731234567890123456'
-const LONG_SESSION_TEXT = `{"success":true,"data":{"sessionId":1731234567890123500,"sessionIdText":"${LONG_SESSION_ID}"}}`
+const LONG_SESSION_BODY = { success: true, data: { sessionId: LONG_SESSION_ID } }
 
 let captured: InternalAxiosRequestConfig[] = []
 
@@ -38,7 +38,7 @@ beforeEach(() => {
     captured.push(internal)
     const url = config.url ?? ''
     if (url === '/ai/session') {
-      return respond(internal, LONG_SESSION_TEXT)
+      return respond(internal, LONG_SESSION_BODY)
     }
     if (url.startsWith('/ai/history/')) {
       return respond(internal, { sessionId: '1001', count: 0, messages: [] })
@@ -117,7 +117,7 @@ describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
     expect(excluded.get?.('X-User-Id') ?? null).toBeNull()
   })
 
-  it('19 位 long 长号取权威 sessionIdText（不经过 JSON.parse）', async () => {
+  it('19 位 long 长号按字符串原样取回（不经过 Number）', async () => {
     writeAiIdentity({ tenantId: 7, userId: 71 })
     const sessionId = await aiApi.createSession()
 

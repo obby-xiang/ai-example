@@ -59,14 +59,14 @@ class ResultViewFrameTest {
 
 	@Test
 	void toolResultWithoutViewKeepsTheBaselineKeySet() {
-		this.emitter.toolResult(executed("call-1"), true, false, "全部 15 个定义");
+		this.emitter.toolResult(executed("call-1"), false, "全部 15 个定义");
 		Map<String, Object> frame = lastFrame();
 
 		assertThat(frame).containsEntry("type", "tool_result")
 				.as("§6.2：帧名不动").doesNotContainKey("resultView");
 		assertThat(frame).containsEntry("result", "全部 15 个定义");
 		assertThat(frame.keySet()).containsExactlyInAnyOrder("type", "seq", "atMs", "runId", "toolCallId", "name",
-				"kind", "ok", "executed", "executedBy", "reused", "status", "outcome", "code", "retryable",
+				"kind", "executed", "executedBy", "reused", "status", "outcome", "code", "retryable",
 				"target", "messageId", "result", "userTextCode");
 		assertThat(frame.get("userTextCode")).as("无摘要码时 userTextCode 仍挂键，值为 null").isNull();
 	}
@@ -78,10 +78,10 @@ class ResultViewFrameTest {
 				List.of(ResultViewTest.row("CFG_A", "-", "冲突")), "i18n:resultview.test.fallback",
 				"validation_issue");
 
-		this.emitter.toolResult(executed("call-2"), true, false, "发布作业已启动（作业 #9）", view);
+		this.emitter.toolResult(executed("call-2"), false, "发布作业已启动（作业 #9）", view);
 
 		Map<String, Object> withView = lastFrame();
-		this.emitter.toolResult(executed("call-3"), true, false, "发布作业已启动（作业 #9）");
+		this.emitter.toolResult(executed("call-3"), false, "发布作业已启动（作业 #9）");
 		Map<String, Object> withoutView = lastFrame();
 
 		assertThat(withView).containsEntry("type", "tool_result")
@@ -100,11 +100,11 @@ class ResultViewFrameTest {
 	@Test
 	void nullViewIsIndistinguishableFromLegacyFrame() throws Exception {
 		ObjectMapper json = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
-		this.emitter.toolResult(executed("call-4"), true, false, "结果文本");
+		this.emitter.toolResult(executed("call-4"), false, "结果文本");
 		Map<String, Object> legacy = lastFrame();
 
 		// 同一份帧重放一遍（视图 = null 等价于"不传"），字节级一致
-		this.emitter.toolResult(executed("call-4"), true, false, "结果文本");
+		this.emitter.toolResult(executed("call-4"), false, "结果文本");
 		Map<String, Object> replay = lastFrame();
 		// seq / atMs 是本轮帧的单调序号与构造时刻（必然不同），比对其余字段的字节级一致
 		Map<String, Object> normalizedLegacy = new java.util.LinkedHashMap<>(legacy);

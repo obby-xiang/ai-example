@@ -670,10 +670,15 @@ test.describe('@stub O 并发与同 tick 竞态', () => {
       expect(outcome.lastText).toContain('下一条消息 o02')
     }
     // 「不出现两轮同时跑」的后端判据：该会话的所有轮次都已终态，没有 RUNNING/SUSPENDED 孤儿
+    // 分页契约（I-2）：items 只承载本页，续页必须用服务端 nextOffset/complete，不能按 items 长度猜。
     const runs = await (await request.get(`${API}/api/ai/runs`, aiRequestOptions('/api/ai/runs'))).json() as {
-      data?: Array<{ runId?: string; sessionId?: string; status?: string }>
+      data?: {
+        items?: Array<{ runId?: string; sessionId?: string; status?: string }>
+        nextOffset?: string
+        complete?: boolean
+      }
     }
-    const mine = (runs.data ?? []).filter((run) => run.sessionId === sessionId)
+    const mine = (runs.data?.items ?? []).filter((run) => run.sessionId === sessionId)
     expect(mine.length).toBeGreaterThan(0)
     for (const run of mine) {
       expect(['DONE', 'CANCELLED', 'FAILED', 'REJECTED']).toContain(String(run.status))

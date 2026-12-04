@@ -13,6 +13,7 @@ import {
   loadFormDraft,
   saveFormDraft
 } from '@/utils/form-draft'
+import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
 import type { ChatMessage } from '@/types/ai'
 import type { FormSpec } from '@/types/form-schema'
 
@@ -67,6 +68,9 @@ beforeEach(() => {
   setActivePinia(createPinia())
   sessionStorage.clear()
   localStorage.clear()
+  // 草稿键恒带身份指纹：无身份的裸键已删除，本文件按真实身份现场铺草稿。
+  resetAiIdentityCache()
+  writeAiIdentity({ tenantId: 7, userId: 71 })
   api.frontendToolResult.mockReset().mockResolvedValue({ accepted: true })
 })
 

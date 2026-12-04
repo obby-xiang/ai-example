@@ -20,17 +20,15 @@ import java.util.concurrent.ThreadLocalRandom;
  *
  * <p>
  * {@code POST /api/ai/session} 返回
- * {@code {"success":true,"data":{"sessionId":<long>,"sessionIdText":"<十进制字符串>"}}}，
+ * {@code {"success":true,"data":{"sessionId":"<十进制字符串>"}}}，
  * 同时以当前请求身份（{@code X-Tenant-Id}/{@code X-User-Id} 建立的上下文）登记会话归属。
  * 切换租户/用户后由前端调用本接口取新号；旧号留在原身份下，不删除、不复用。
  *
- * <h2>两个字段的分工（I1）</h2>
+ * <h2>号值形态</h2>
  * 号值可能超过 JS {@code Number.MAX_SAFE_INTEGER}；JSON number 在多数语言里会被
- * 解析成另一个数（double 在该量级间隔 256），且**不报错**。因此：
- * <ul>
- * <li>{@code sessionIdText}：<b>权威值</b>，十进制字符串，消费方（前端/脚本/E2E）必须用它；</li>
- * <li>{@code sessionId}：同值的 long 数字，<b>只为存量兼容</b>；禁止把它当 JSON number 直读。</li>
- * </ul>
+ * 解析成另一个数（double 在该量级间隔 256），且**不报错**。统一 mapper 已把 long/Long
+ * 序列化为十进制字符串，因此线上 {@code sessionId} 本身就是逐位保留的字符串，
+ * 消费方按字符串处理即可。
  *
  * <h2>发号与撞号（有界重取）</h2>
  * 号由 {@link IdGenerator} 取（当前实现 {@code TimestampIdGenerator} 返回毫秒时间戳）。
@@ -145,11 +143,13 @@ public class AiSessionController {
 		return ThreadLocalRandom.current().nextLong(1L, RENUMBER_JITTER_MAX_MILLIS + 1L);
 	}
 
+	/**
+	 * 发号成功响应：{@code sessionId} 存 long，由统一 mapper 序列化为十进制字符串
+	 * （超出 JS 安全整数也逐位保留）。
+	 */
 	private static ResponseEntity<ApiResponse<Map<String, Object>>> ok(long sessionId) {
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("sessionId", sessionId);
-		// 权威值：十进制字符串。JSON number 超过 2^53 后不可直读（见类注）。
-		data.put("sessionIdText", Long.toString(sessionId));
 		return ResponseEntity.ok(ApiResponse.ok(data));
 	}
 

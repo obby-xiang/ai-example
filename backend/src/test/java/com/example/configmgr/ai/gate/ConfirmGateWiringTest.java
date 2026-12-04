@@ -136,7 +136,7 @@ class ConfirmGateWiringTest {
         verify(this.gate).awaitDecision(eq(RUN_ID), any(PendingToolCall.class));
         // ③ 拒绝 → 未认领执行，也不再把拒绝文本或 toolResult 交给官方模型循环
         verify(this.store, never()).claimExecution(anyString(), anyString(), anyString());
-        verify(this.emitter, never()).toolResult(any(PendingToolCall.class), org.mockito.ArgumentMatchers.anyBoolean(),
+        verify(this.emitter, never()).toolResult(any(PendingToolCall.class),
                 org.mockito.ArgumentMatchers.anyBoolean(), anyString());
     }
 

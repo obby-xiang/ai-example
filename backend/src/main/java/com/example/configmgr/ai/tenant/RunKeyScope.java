@@ -22,8 +22,8 @@ import org.apache.commons.lang3.StringUtils;
  * </ul>
  *
  * <h2>解析口径</h2>
- * {@link #parseScopedKey(String, String)} 只认<b>带身份</b>的 tag：无 tag 的旧裸键、以及
- * legacy tag {@code {run:<runId>}} 都返回 {@code null}（"无归属"）—— 判据退化比猜一个身份安全。
+ * {@link #parseScopedKey(String, String)} 只认<b>带身份</b>的 tag：无 tag 的键、以及 tag 内不含
+ * {@code <tenantId>:<userId>} 身份段的键都返回 {@code null}（"无归属"）—— 判据退化比猜一个身份安全。
  * 需要按记录恢复身份的路径一律先取复合索引成员（{@link #parseIndexMember(String)}）再 {@code useContext}。
  */
 public final class RunKeyScope {
@@ -104,7 +104,7 @@ public final class RunKeyScope {
 	/**
 	 * 解析全局索引成员。
 	 *
-	 * @return 复合成员；不是 {@code tenantId/userId/runId} 形态（含无归属的老成员）返回 {@code null}
+	 * @return 复合成员；不是 {@code tenantId/userId/runId} 形态（无归属成员）返回 {@code null}
 	 *         —— 调用方必须把它当"无归属"，不得猜成任何真实身份
 	 */
 	public static IndexRef parseIndexMember(String member) {
@@ -136,8 +136,8 @@ public final class RunKeyScope {
 	/**
 	 * 从带 tag 的 run 级键反解身份与 runId。
 	 *
-	 * <p>只认新键形 {@code <prefix>{<tenantId>:<userId>:run:<runId>}}；旧裸键
-	 * （{@code ai:lease:run:<runId>}）与 legacy tag 没有身份，返回 {@code null}。
+	 * <p>只认当前键形 {@code <prefix>{<tenantId>:<userId>:run:<runId>}}；不带该身份 tag 的键
+	 * 没有可恢复的身份，返回 {@code null}。
 	 */
 	public static RunRef parseScopedKey(String prefix, String key) {
 		if (!StringUtils.startsWith(key, prefix)) {

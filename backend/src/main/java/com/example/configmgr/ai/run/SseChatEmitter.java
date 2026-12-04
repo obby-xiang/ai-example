@@ -4,7 +4,6 @@ import com.example.configmgr.common.jackson.JsonValues;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 
-import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.history.TranscriptEntries;
@@ -2930,12 +2929,10 @@ public class SseChatEmitter {
     }
 
     /**
-     * 工具结局帧（P0-1 统一信封的帧面）：既有 {@code ok/result/status} 原样保留，
-     * 新增 {@code outcome/code/retryable/target} 四字段。
+     * 工具结局帧（P0-1 统一信封的帧面）：{@code outcome/result/status/code/retryable/target} 同帧下发。
      *
      * <p>
-     * {@code ok} 按契约由 {@code outcome == ok} 推导（不信任调用方传值，避免"帧说成功、结局说失败"）；
-     * {@code outcome}/{@code code} 取自待决条目的持久化信封（旧数据按 status 推导）；
+     * {@code outcome} 是结局的<b>唯一事实源</b>，{@code outcome}/{@code code} 取自待决条目的持久化信封；
      * {@code target} 从工具参数 JSON 提取任务等目标，并合入待决条目持久化的 {@code createdTaskId}/
      * {@code createdJobId}；旧条目没有结构化任务号/作业号时保持缺失，不从结果文本反解。
      * {@code result} 仍是<b>全文</b>（人读通道，不受模型侧裁剪影响）。
@@ -2943,50 +2940,43 @@ public class SseChatEmitter {
      * <p>
      * <b>resultView（S6 批 2）</b>：{@code tool_result} 的 <b>additive 可选键</b>（帧类型集仍是 16，
      * 见设计稿 §6）。它是<b>给 UI 的那一份</b>结构化投影，与 {@code result} 同源、不进模型载荷；
-     * 不传（= null）时帧的键集合与基线逐字一致 —— 旧客户端/旧归档零影响。
+     * 不传（= null）时帧的键集合与基线逐字一致。
      */
-    public void toolResult(PendingToolCall pending, boolean ok, boolean reused, String result) {
-        isToolResultArchivedInternal(pending, ok, reused, result, null, null);
+    public void toolResult(PendingToolCall pending, boolean reused, String result) {
+        isToolResultArchivedInternal(pending, reused, result, null, null);
     }
 
     /**
-     * 带视图投影的工具结局帧（见 {@link #toolResult(PendingToolCall, boolean, boolean, String)}）。
+     * 带视图投影的工具结局帧（见 {@link #toolResult(PendingToolCall, boolean, String)}）。
      *
      * <p>
      * {@code resultView} 为<b>不可截字段</b>（{@code FrameSizeLimiter} 只截 {@code text}/{@code result}），
      * 其规模闸必须由构造方在造视图时完成（设计稿 §6.3-3）—— 这里只管挂键，不做二次裁剪。
      */
-    public void toolResult(PendingToolCall pending, boolean ok, boolean reused, String result,
+    public void toolResult(PendingToolCall pending, boolean reused, String result,
                            ResultView resultView) {
-        isToolResultArchivedInternal(pending, ok, reused, result, resultView, null);
+        isToolResultArchivedInternal(pending, reused, result, resultView, null);
     }
 
     /**
      * 带<b>结构化用户文案参数</b>的工具结局帧（additive；帧类型不变）。
      *
      * <p>{@code userTextArgs} 供前端 {@code t(code, args)} 插值（如 create_task 单轮上限的
-     * {@code taskId}）；缺省 null = 帧键集合与旧版逐字一致。
+     * {@code taskId}）；缺省 null = 帧键集合与基线逐字一致。
      */
-    public void toolResult(PendingToolCall pending, boolean ok, boolean reused, String result,
+    public void toolResult(PendingToolCall pending, boolean reused, String result,
                            ResultView resultView, java.util.Map<String, Object> userTextArgs) {
-        isToolResultArchivedInternal(pending, ok, reused, result, resultView, userTextArgs);
+        isToolResultArchivedInternal(pending, reused, result, resultView, userTextArgs);
     }
 
-    public boolean isToolResultArchivedInternal(PendingToolCall pending, boolean ok, boolean reused, String result,
+    public boolean isToolResultArchivedInternal(PendingToolCall pending, boolean reused, String result,
                                                 ResultView resultView, java.util.Map<String, Object> userTextArgs) {
         ToolOutcome outcome = pending.effectiveOutcome();
-        // M4：ok 保留在签名里（不改调用面），但契约上它只能是 outcome 的派生值。
-        // 传错即 fail-fast —— 否则"帧 ok 与信封 outcome 互相矛盾"会被前端按任一字段误读。
-        if (ok != outcome.ok()) {
-            throw new CodedIllegalArgumentException(ErrorCodes.TOOL_RESULT_OUTCOME_MISMATCH, "tool_result frame ok is inconsistent with the derived outcome: ok=" + ok
-                    + ", outcome=" + outcome.wire() + " (toolCallId=" + pending.getToolCallId() + ")");
-        }
         String code = pending.effectiveCode();
         Map<String, Object> frame = frame("tool_result");
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
         frame.put("kind", pending.getKind());
-        frame.put("ok", outcome.ok());
         frame.put("executed", pending.isExecuted());
         frame.put("executedBy", pending.getExecutedBy());
         frame.put("reused", reused);
@@ -3086,15 +3076,16 @@ public class SseChatEmitter {
         emit(frame);
     }
 
-    public void frontendToolResult(PendingToolCall pending, boolean ok, String result) {
-        // P0-1：与 tool_result 同契约 —— 结局四字段同一推导（见 toolResult），前端不必再从
-        // "ok=false 但 result 文本像是成功"里猜；卡面与帧共用 outcome 这个单一事实源。
+    /**
+     * 前端工具结局帧：与 {@link #toolResult(PendingToolCall, boolean, String)} 同契约，
+     * {@code outcome} 是结局的唯一事实源。
+     */
+    public void frontendToolResult(PendingToolCall pending, String result) {
         ToolOutcome outcome = pending.effectiveOutcome();
         String code = pending.effectiveCode();
         Map<String, Object> frame = frame("frontend_tool_result");
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
-        frame.put("ok", ok);
         frame.put("executed", false);
         frame.put("status", pending.getStatus());
         frame.put("outcome", outcome.wire());

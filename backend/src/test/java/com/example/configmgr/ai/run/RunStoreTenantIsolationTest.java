@@ -73,7 +73,8 @@ class RunStoreTenantIsolationTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			assertThat(this.store.runKey(RUN_ID)).isEqualTo("ai:run:{2:202:run:" + RUN_ID + "}");
 			assertThat(this.store.get(RUN_ID)).as("另一个租户的同名 runId 不得读到别人的快照").isNull();
-			assertThat(this.store.allRunIds()).as("列表只看当前归属").isEmpty();
+			assertThat(this.store.runListPage(TENANT_B, USER_B, 0L, 64).runIds())
+				.as("列表只看当前归属").isEmpty();
 
 			RunSnapshot created = create(SESSION_B);
 			assertThat(created.getTenantId()).isEqualTo(TENANT_B);
@@ -91,7 +92,7 @@ class RunStoreTenantIsolationTest {
 			assertThat(kept.getTenantId()).isEqualTo(TENANT_A);
 			assertThat(kept.getUserId()).isEqualTo(USER_A);
 			assertThat(kept.getSessionId()).isEqualTo(SESSION_A);
-			assertThat(this.store.allRunIds()).containsExactly(RUN_ID);
+			assertThat(this.store.runListPage(TENANT_A, USER_A, 0L, 64).runIds()).containsExactly(RUN_ID);
 		}
 
 		assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RUN_LIST_INDEX_PREFIX + "1:101",
@@ -119,7 +120,7 @@ class RunStoreTenantIsolationTest {
 
 	/**
 	 * 取号计数器与解析：{@code ai:lease:epoch:} 由租约键的 tag 推导 ⇒ 身份自动进键且与租约同槽；
-	 * 反解口径只认带身份的键形（旧裸键/旧 tag 没有身份 ⇒ {@code null}，不得猜）。
+	 * 反解口径只认带身份的键形（无身份 tag 的键 ⇒ {@code null}，不得猜）。
 	 */
 	@Test
 	void leaseEpochCounterAndLeaseParsingCarryTheSameIdentity() {
@@ -141,13 +142,13 @@ class RunStoreTenantIsolationTest {
 			assertThat(RunStore.runIdFromLeaseKey(leaseKey)).isEqualTo(RUN_ID);
 		}
 
-		// 旧裸键：runId 仍可反解（ConfirmGate 的唯一取用口），但<b>没有身份</b>可恢复
-		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + RUN_ID)).isEqualTo(RUN_ID);
+		// 无身份键：既不能反解出 runId，也不能恢复出身份（判据退化比猜一个身份安全）
+		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + RUN_ID)).isNull();
 		assertThat(RunStore.runRefFromLeaseKey(RunStore.LEASE_RUN_PREFIX + RUN_ID))
 			.as("无归属键不得被猜成任何身份")
 			.isNull();
 		assertThat(RunStore.runRefFromLeaseKey("ai:lease:run:{run:" + RUN_ID + "}"))
-			.as("legacy tag 同样没有身份")
+			.as("不含身份段的 tag 同样没有身份")
 			.isNull();
 	}
 
@@ -166,9 +167,10 @@ class RunStoreTenantIsolationTest {
 		// 恢复面按"到期"取候选：把两条恢复索引的分数拨到过去，模拟已到期。
 		this.fake.zsetsByKey.get(RunStore.RECOVERY_DUE_INDEX).replaceAll((member, score) -> 0.0);
 
-		var records = this.store.allRunRecords();
-		assertThat(records).as("两个身份的同名轮次都要能被恢复面看见").hasSize(2);
-		for (var record : records) {
+		var candidates = this.store.recoveryDueRecords(System.currentTimeMillis(), 64);
+		assertThat(candidates).as("两个身份的同名轮次都要能被恢复面看见").hasSize(2);
+		for (var candidate : candidates) {
+			var record = candidate.ref();
 			try (com.example.configmgr.ai.tenant.RunIdentityScope.Scope ignored =
 					com.example.configmgr.ai.tenant.RunIdentityScope.open(record.tenantId(), record.userId())) {
 				RunSnapshot snapshot = this.store.get(record.runId());

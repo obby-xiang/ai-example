@@ -1,0 +1,16 @@
+# 本地开发 profile（显式激活才生效）：`--spring.profiles.active=local`。
+#
+# 安全基线：H2 控制台在 application.yml 默认关闭。只有本 profile 显式打开，且
+# web-allow-others=false —— 只允许本机访问，不得在共享/部署环境激活本 profile。
+# 部署环境（postgresql / h2tcp / cluster）保持控制台关闭。
+spring:
+  config:
+    activate:
+      on-profile: local
+
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+      settings:
+        web-allow-others: false

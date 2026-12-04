@@ -3,11 +3,12 @@ package com.example.configmgr.ai.kb;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 追加 3 矩阵：键族、TTL 策略（文档/清单无 TTL、锁 30s）、版本号、比对删除锁。
+ * 追加 3 矩阵：键族、TTL 策略（文档/索引/清单/代次 30 分钟、锁 30s）、版本号、比对删除锁。
  */
 class KbCacheTest {
 
@@ -25,15 +26,19 @@ class KbCacheTest {
     }
 
     @Test
-    void docAndManifestKeysHaveNoTtlWhileLockHas30s() {
+    void docIndexManifestAndGenerationHaveThirtyMinuteTtlWhileLockHas30s() {
         this.cache.putDoc("a", new KbCache.DocEntry("# A\\n正文", "etag-a", "sha-a", "2026-10-01"));
         long generation = this.cache.nextGeneration();
+        this.cache.putDocIds(List.of("a"), generation);
         assertThat(this.cache.tryLock("token-m", Duration.ofSeconds(30))).isTrue();
         assertThat(this.cache.publishManifest(new KbCache.ManifestEntry("etag-m", "1", "{\"docs\":[]}"),
                 generation, "token-m")).isTrue();
 
-        assertThat(this.cache.ttl(KbCache.docKey("a"))).isEqualTo(Duration.ofMillis(-1));
-        assertThat(this.cache.ttl(KbCache.MANIFEST_KEY)).isEqualTo(Duration.ofMillis(-1));
+        // 30 分钟 = 默认 10 分钟刷新周期的 3 倍（允许两次短暂失败后由下一次恢复刷新续期）。
+        assertThat(this.cache.ttl(KbCache.docKey("a"))).isEqualTo(Duration.ofMinutes(30));
+        assertThat(this.cache.ttl(KbCache.DOC_IDS_KEY)).isEqualTo(Duration.ofMinutes(30));
+        assertThat(this.cache.ttl(KbCache.MANIFEST_KEY)).isEqualTo(Duration.ofMinutes(30));
+        assertThat(this.cache.ttl(KbCache.GENERATION_KEY)).isEqualTo(Duration.ofMinutes(30));
         assertThat(this.cache.ttl(KbCache.LOCK_KEY)).isEqualTo(Duration.ofSeconds(30));
     }
 

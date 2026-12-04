@@ -196,7 +196,7 @@ class SessionBusyFrameIsolationConformanceTest {
 		assertThat(running.types()).as("被拒的请求不得往正在运行的帧流里写任何帧（含第二个 start）")
 				.containsExactly("start");
 		assertThat(this.store.archivedTypes(runningRunId)).containsExactly("start");
-		assertThat(this.store.allRunIds()).containsExactly(runningRunId);
+		assertThat(this.store.runListPage(1L, 101L, 0, 64).runIds()).containsExactly(runningRunId);
 		assertThat(this.sessionGate.currentRunId(SESSION_ID)).isEqualTo(runningRunId);
 
 		// 放行第一轮：帧流照旧走到终帧，seq 连续（被拒的请求没有偷走任何序号）
@@ -206,7 +206,7 @@ class SessionBusyFrameIsolationConformanceTest {
 		assertThat(FrameContract.types(frames)).containsExactly("start", "message_start", "delta", "message_end",
 				"done");
 		FrameContract.assertConformant(frames);
-		assertThat(this.store.allRunIds()).as("被拒的请求不产生轮次").containsExactly(runningRunId);
+		assertThat(this.store.runListPage(1L, 101L, 0, 64).runIds()).as("被拒的请求不产生轮次").containsExactly(runningRunId);
 	}
 
 	// ── ⑧ 拒绝之后会话仍可用、且两轮帧流互不串线 ─────────────────────────────
@@ -233,7 +233,7 @@ class SessionBusyFrameIsolationConformanceTest {
 		FrameContract.assertConformant(secondWire.frames());
 		assertThat(secondWire.types()).containsExactly("start", "message_start", "delta", "message_end", "done");
 		assertThat(firstWire.types()).containsExactly("start", "message_start", "delta", "message_end", "done");
-		assertThat(this.store.allRunIds()).hasSize(2).contains(firstRunId);
+		assertThat(this.store.runListPage(1L, 101L, 0, 64).runIds()).hasSize(2).contains(firstRunId);
 	}
 
 	// ── ⑤ 重挂端点的参数管线（?lastSeq 只走到回放，不在帧线上可观测） ───────

@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -174,8 +173,8 @@ class SseChatEmitterFramesTest {
 
     @Test
     void toolResultFramesCarryMessageId() {
-        this.emitter.toolResult(executed("call-7"), true, false, "全部 15 个定义");
-        this.emitter.frontendToolResult(frontendResult("call-8"), true, "已打开编辑器");
+        this.emitter.toolResult(executed("call-7"), false, "全部 15 个定义");
+        this.emitter.frontendToolResult(frontendResult("call-8"), "已打开编辑器");
 
         List<Map<String, Object>> archived = archivedFrames();
         assertThat(archived.get(0)).containsEntry("messageId", "tool-call-7")
@@ -201,10 +200,10 @@ class SseChatEmitterFramesTest {
         wrongEntry.setOutcome(ToolOutcome.BLOCKED.wire());
         wrongEntry.setCode(ToolOutcome.CODE_TOOL_KIND_MISMATCH);
 
-        this.emitter.toolResult(skipped, false, false,
+        this.emitter.toolResult(skipped, false,
                 "未执行：本轮工具调用步数已达上限（app.ai.resilience.max-tool-steps = 25）。"
                         + "请用已经获得的信息给出结论。");
-        this.emitter.toolResult(wrongEntry, false, false,
+        this.emitter.toolResult(wrongEntry, false,
                 "TOOL_KIND_MISMATCH：该调用是前端通道工具（kind=FRONTEND）；"
                         + "前端结果只能经 /api/ai/frontend-tool-result 回灌。");
 
@@ -238,7 +237,7 @@ class SseChatEmitterFramesTest {
                 Map.of("code", "UNKNOWN_CHECK", "pass", false))));
         String modelText = "PRECHECK_FAILED: HAS_ITEMS / HAS_UPLOAD / start_import / confirm gate";
 
-        this.emitter.toolResult(pending, false, false, modelText);
+        this.emitter.toolResult(pending, false, modelText);
 
         Map<String, Object> frame = archivedFrames().getFirst();
         assertThat(String.valueOf(frame.get("result"))).startsWith("本次操作未执行，请先完成以下准备：")
@@ -257,12 +256,13 @@ class SseChatEmitterFramesTest {
         SseChatEmitter out = newEmitter(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER);
         FrameWire wire = FrameWire.attachTo(out);
 
-        out.toolResult(executed("call-x"), true, false, "查看中");
+        out.toolResult(executed("call-x"), false, "查看中");
 
         @SuppressWarnings("unchecked")
         Map<String, Object> payload = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(wire.payloads().get(0), Map.class);
         assertThat(payload).containsKeys("outcome", "retryable", "target")
                 .doesNotContainKey("code")
+                .doesNotContainKey("ok")
                 .containsEntry("outcome", "ok")
                 .containsEntry("retryable", false);
         assertThat(payload.get("target")).isEqualTo(Map.of("taskId", "7"));
@@ -270,36 +270,27 @@ class SseChatEmitterFramesTest {
 
     @Test
     void frontendToolResultCarriesSameOutcomeFieldsAsToolResult() {
-        // I1：回灌帧与 tool_result 同契约 —— 四字段同一推导，前端不会遇到"帧 ok=false 而卡面 succeeded"。
+        // I1：回灌帧与 tool_result 同契约 —— outcome 是唯一结局来源，帧面不再携带 ok 布尔。
         PendingToolCall ok = frontendResult("call-8");
         PendingToolCall cancelled = pending("call-9");
         cancelled.setStatus(PendingToolCall.FRONTEND_CANCELLED);
         cancelled.setOutcome("cancelled");
         cancelled.setCode("FRONTEND_CANCELLED");
 
-        this.emitter.frontendToolResult(ok, true, "{\"page\":\"export\"}");
-        this.emitter.frontendToolResult(cancelled, false, "用户取消");
+        this.emitter.frontendToolResult(ok, "{\"page\":\"export\"}");
+        this.emitter.frontendToolResult(cancelled, "用户取消");
 
         List<Map<String, Object>> archived = archivedFrames();
-        assertThat(archived.get(0)).containsEntry("outcome", "ok")
+        assertThat(archived.get(0)).doesNotContainKey("ok")
+                .containsEntry("outcome", "ok")
                 .containsEntry("code", null)
                 .containsEntry("retryable", false)
                 .containsEntry("target", Map.of("taskId", "7"));
-        assertThat(archived.get(1)).containsEntry("outcome", "cancelled")
+        assertThat(archived.get(1)).doesNotContainKey("ok")
+                .containsEntry("outcome", "cancelled")
                 .containsEntry("code", "FRONTEND_CANCELLED")
                 .containsEntry("retryable", false)
                 .containsEntry("target", Map.of("taskId", "7"));
-    }
-
-    @Test
-    void toolResultRejectsOkThatContradictsOutcome() {
-        // M4：ok 保留在签名里，但只能等于 outcome.ok() —— 传错即 fail-fast，不产出自相矛盾的帧。
-        assertThatThrownBy(() -> this.emitter.toolResult(executed("call-bad"), false, false, "成功"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("inconsistent with the derived outcome");
-
-        // fail-fast 发生在组帧之前：归档里一帧都不该有
-        assertThat(archivedFrames()).isEmpty();
     }
 
     @Test
@@ -455,7 +446,7 @@ class SseChatEmitterFramesTest {
             throw new AssertionError(ex);
         }
 
-        this.emitter.toolResult(pending, true, false, "导入作业已启动（作业 #999）");
+        this.emitter.toolResult(pending, false, "导入作业已启动（作业 #999）");
 
         Map<String, Object> frame = archivedFrames().get(0);
         assertThat(frame.get("target")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)

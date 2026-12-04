@@ -436,6 +436,15 @@ public class LeaseService {
 	private static final int MAX_DRIVING_TASKS = 1024;
 
 	/**
+	 * {@link #ended} 的固定容量上限（经审查的固定值）。
+	 *
+	 * <p>墓碑只为本进程参与过且丢租的 run 记账，量级远小于会话/轮次总数；4096 足以覆盖
+	 * 单实例 2C4G 规格下的长尾，同时给出确定的内存上界。满额后<b>不淘汰、不按时间清理</b>，
+	 * 而是置实例级 fail-closed 标志（见 {@link #endedOverflow}）。
+	 */
+	private static final int MAX_ENDED_TOMBSTONES = 4096;
+
+	/**
 	 * 已结束的租约状态（{@code key + "\0" + owner} → {@link LeaseAuthority#LOST} /
 	 * {@link LeaseAuthority#UNAVAILABLE}）。
 	 *
@@ -449,9 +458,13 @@ public class LeaseService {
 	 * <h2>生命周期边界（如实登记）</h2>
 	 * <ul>
 	 * <li>run 墓碑清除通道只有两条：成功 acquire / 成功 release（见上）；进程退出由 {@code shutdown()} 清空；</li>
-	 * <li><b>没有</b> TTL 到期或容量淘汰：任何"自动放行"都会把 LOST 重新变成可写（plain SET），
-	 * 正是 fencing 要消灭的形态；有界性由"每个 (run, owner) 至多一条 + 只对本进程丢过的租约记账"
-	 * 保证 —— 量级 = 本进程参与过且丢租的轮次数，不是会话/轮次总数；</li>
+	 * <li><b>没有</b> TTL 到期或 LRU 淘汰：任何"自动放行"都会把 LOST 重新变成可写（plain SET），
+	 * 正是 fencing 要消灭的形态；</li>
+	 * <li><b>固定容量</b>（{@link #MAX_ENDED_TOMBSTONES}）：满额后新墓碑被<b>拒绝登记</b>并置
+	 * 实例级 fail-closed 标志 {@link #endedOverflow}。此后所有既无墓碑也无持有视图的键
+	 * {@link #authority} 一律返回 {@link LeaseAuthority#UNAVAILABLE}（只读），
+	 * 直到进程退出 —— 不会把任何 LOST 重新变成可写；结构化 ERROR 日志与
+	 * {@link #isEndedTombstoneOverflowed()} / {@link #endedTombstones()} 提供可观测面；</li>
 	 * <li>{@link com.example.configmgr.ai.run.RunStore#deleteRun} <b>不</b>清墓碑：它只释放"仍持有"
 	 * 的租约（{@code releaseIfHeld}）；丢租的 run 已无视图可放。删键之后仍可能有陈旧写者
 	 * （旧驱动线程）尝试 plain 写，清墓碑等于给它重新开门。当前生产代码没有会话销毁路径调用
@@ -459,6 +472,22 @@ public class LeaseService {
 	 * </ul>
 	 */
 	private final Map<String, LeaseAuthority> ended = new ConcurrentHashMap<>();
+
+	/**
+	 * {@link #ended} 的插入锁。
+	 *
+	 * <p>只在冷路径（登记/拒绝墓碑）使用，保证容量是硬上界。
+	 */
+	private final Object endedLock = new Object();
+
+	/**
+	 * 墓碑容量耗尽的实例级 fail-closed 标志（只置不清，进程退出才随 {@code shutdown()} 重置）。
+	 *
+	 * <p>为什么必须实例级：被拒绝登记的键没有自己的墓碑，若只丢掉那一条，{@link #authority}
+	 * 会把它读成"从未持租 ⇒ 可写"——正是 fencing 要消灭的形态。标志置上后，无墓碑/无视图的键
+	 * 一律只读；已持有（HELD）与既有 LOST/UNAVAILABLE 墓碑不受影响，fence 语义不削弱。
+	 */
+	private volatile boolean endedOverflow;
 
 	/**
 	 * 租约设施的最近观测健康度（{@link #authority} 的"从未持租"分支用）。
@@ -940,7 +969,33 @@ public class LeaseService {
 		if (this.held.containsKey(viewKey)) {
 			return LeaseAuthority.HELD;
 		}
+		if (this.endedOverflow) {
+			// 墓碑容量已耗尽：无法证明这个键"从未持租"，实例级 fail-closed，绝不放行 plain 写。
+			return LeaseAuthority.UNAVAILABLE;
+		}
 		return isFacilityHealthy() ? LeaseAuthority.NEVER_HELD : LeaseAuthority.UNAVAILABLE;
+	}
+
+	/**
+	 * 当前墓碑条数。
+	 *
+	 * <p>只读观测面：不触发任何 Redis 命令。
+	 *
+	 * @return 已登记的已结束租约墓碑数量
+	 */
+	public int endedTombstones() {
+		return this.ended.size();
+	}
+
+	/**
+	 * 墓碑容量是否已耗尽、实例是否处于 fail-closed。
+	 *
+	 * <p>只读观测面，语义见 {@link #endedOverflow}。
+	 *
+	 * @return {@code true} = 容量已耗尽，无墓碑/无视图的键一律只读
+	 */
+	public boolean isEndedTombstoneOverflowed() {
+		return this.endedOverflow;
 	}
 
 	/**
@@ -1042,13 +1097,34 @@ public class LeaseService {
 		return false;
 	}
 
-	/** 记一次"这一任已结束"的墓碑；LOST 是终局，不会被随后的 UNAVAILABLE 覆盖。 */
+	/**
+	 * 记一次"这一任已结束"的墓碑；LOST 是终局，不会被随后的 UNAVAILABLE 覆盖。
+	 *
+	 * <p>容量满额时<b>拒绝登记</b>并置实例级 fail-closed（{@link #endedOverflow}）：
+	 * 不淘汰既有墓碑、不按时间清理，因此任何 LOST 都不会被"自动放行"成可写。
+	 */
 	private void markEnded(String viewKey, LeaseAuthority state) {
 		if (viewKey == null || state == null) {
 			return;
 		}
-		this.ended.merge(viewKey, state, (existing, incoming) -> existing == LeaseAuthority.LOST
-				? LeaseAuthority.LOST : incoming);
+		synchronized (this.endedLock) {
+			LeaseAuthority existing = this.ended.get(viewKey);
+			if (existing != null) {
+				this.ended.put(viewKey, existing == LeaseAuthority.LOST ? LeaseAuthority.LOST : state);
+				return;
+			}
+			if (this.ended.size() >= MAX_ENDED_TOMBSTONES) {
+				if (!this.endedOverflow) {
+					this.endedOverflow = true;
+					log.error("lease ended tombstone capacity exhausted (max={}, current={}); instance fail-closed: "
+							+ "authority() returns UNAVAILABLE for keys without tombstone or held view "
+							+ "(no TTL/LRU eviction, LOST never becomes writable)", MAX_ENDED_TOMBSTONES,
+							this.ended.size());
+				}
+				return;
+			}
+			this.ended.put(viewKey, state);
+		}
 	}
 
 	// ── 续租调度 ────────────────────────────────────────────────────────────
@@ -1355,6 +1431,7 @@ public class LeaseService {
 		// 进程正在退出：墓碑随进程一起消失。不做 TTL 到期/容量淘汰式的"自动放行"——
 		// 那会把 LOST 重新变成可写（见 ended 字段注）。
 		this.ended.clear();
+		this.endedOverflow = false;
 		if (this.ownExecutor != null) {
 			this.ownExecutor.shutdownNow();
 		}

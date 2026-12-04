@@ -58,10 +58,12 @@ spring:
 
   h2:
     console:
-      enabled: true
+      # 安全基线：默认关闭。只有显式激活 local 开发 profile 才打开，且 web-allow-others=false
+      # （见 application-local.yml）；postgresql/h2tcp 等部署/多实例 profile 也显式关闭。
+      enabled: false
       path: /h2-console
       settings:
-        web-allow-others: true
+        web-allow-others: false
 
   jpa:
     hibernate:
@@ -347,7 +349,9 @@ app:
       match-high-ratio: 0.7
       match-medium-ratio: 0.4
       # Redis 缓存层（追加 3，手写 cache-aside）：会话无关的全局知识域，索引一律从缓存重建；
-      # local 源同样过缓存（读盘→写缓存→建索引），保证多实例同一份字节。键不设 TTL。
+      # local 源同样过缓存（读盘→写缓存→建索引），保证多实例同一份字节。
+      # 文档 / 文档 id 索引 / 清单 / 取号代次统一 30 分钟 TTL（默认 10 分钟刷新周期的 3 倍，
+      # 允许两次短暂失败后由下一次恢复刷新续期），成功写入与 304 活动时续期；刷新锁单独 30s。
       # Redis 不可用时自动降级直连知识源（WARN），单实例功能不受影响。
       cache:
         enabled: true
@@ -490,6 +494,14 @@ app:
     storage-path: ./data/files
     # 显式多实例开关（默认 false）：没有多实例 profile 的部署用本键开启同样的绝对路径校验。
     multi-instance: false
+  # ── 浏览器跨源边界（SEC-03）────────────────────────────────────────────────
+  # 逗号分隔的 Spring origin pattern（可含 http://host:* 形态的端口通配，但不允许裸 *）。
+  # 默认只放行本机开发前端（localhost / 127.0.0.1）；部署 profile 必须显式配置真实前端源
+  # （postgresql profile 从 APP_WEB_CORS_ALLOWED_ORIGINS 读取，漏配即启动失败）。
+  # CORS 同时开启 credentials，配置面不允许 "*"：启动期校验直接拒绝，避免凭据对任意源生效。
+  web:
+    cors:
+      allowed-origins: "http://localhost:*,http://127.0.0.1:*"
   # ── 就绪探测的有界执行（多实例专项 · 启动底座）────────────────────────────────
   # 三个键都是"让 /health/ready 按期给结论"的护栏（非功能开关）：
   #   probe-timeout：一次判定的**共享**总时限（所有维度合计，不是每维度各一份）。缺省 2s ——

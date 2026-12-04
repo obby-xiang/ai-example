@@ -126,7 +126,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 不该把挂起消费掉，否则用户再没机会改对；</li>
  * <li><b>取消终态</b>：前端带 {@code cancelled=true} 回灌（用户关闭/放弃表单）⇒
  * {@link PendingToolCall#FRONTEND_CANCELLED}（明确终态，不是"未决悬置"），结局帧
- * {@code frontend_tool_result(ok=false)} 与"前端超时"同形；恢复准入随后终止当前 run，不再驱动模型。</li>
+ * {@code frontend_tool_result(outcome=cancelled)}；恢复准入随后终止当前 run，不再驱动模型。</li>
  * </ul>
  * 两道闸门都<b>按工具名自认领</b>（{@code supports}），本类对具体工具名零知识。
  *
@@ -1324,7 +1324,7 @@ public class ConfirmGate {
         if (confirm) {
             out.confirmDecision(fresh, "cancel", fresh.getReason(), 0L);
         } else {
-            out.frontendToolResult(fresh, false, fresh.getResultText());
+            out.frontendToolResult(fresh, fresh.getResultText());
         }
         log.info("park wait cancelled runId={} toolCallId={} kind={} waitedS={}", runId, pending.getToolCallId(),
                 confirm ? "confirm" : "frontend-tool", (System.currentTimeMillis() - startedAt) / 1000);
@@ -1446,7 +1446,7 @@ public class ConfirmGate {
 
     private ExpiryEmission emitFrontendTimeoutFrame(String runId, PendingToolCall timedOut) {
         try {
-            this.registry.of(runId).frontendToolResult(timedOut, false, timedOut.getResultText());
+            this.registry.of(runId).frontendToolResult(timedOut, timedOut.getResultText());
             return ExpiryEmission.EMITTED;
         } catch (RuntimeException ex) {
             log.error("frontend timeout result frame emission was not confirmed runId={} toolCallId={} (decision is already TIMEOUT; the frame will not be re-sent and resume compensation continues)",
@@ -2280,7 +2280,7 @@ public class ConfirmGate {
     }
 
     private boolean emitFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
-                                         RunStore.DecisionClaim claim, boolean ok, String resultText) {
+                                         RunStore.DecisionClaim claim, String resultText) {
         synchronized (submitLockFor(runId)) {
             if (claim == null) {
                 this.store.putPending(runId, pending);
@@ -2301,7 +2301,7 @@ public class ConfirmGate {
                 // 补发是帧册修复面：失败只 WARN，绝不改变决策语义（落库与唤醒都必须照常完成）
                 log.warn("decision side failed to re-send tool_start (decision unaffected) runId={} toolCallId={}", runId, toolCallId, ex);
             }
-            out.frontendToolResult(pending, ok, resultText);
+            out.frontendToolResult(pending, resultText);
             return signal(runId, toolCallId);
         }
     }
@@ -2358,7 +2358,6 @@ public class ConfirmGate {
         pending.setOutcome(declared.wire());
         // 批 A：前端机器码随条目落库（入口已归一；未带 = null）。
         pending.setCode(code);
-        boolean ok = declared.ok();
         pending.setReason("source=" + (StringUtils.defaultIfBlank(source, "http-post")));
         // G-E：复核器可在放行时补一段**元数据**（附件只暴露 fileName/fileId/size，内容永不进上下文）
         String resultText = StringUtils.defaultString(result);
@@ -2371,7 +2370,7 @@ public class ConfirmGate {
         if (claim != null && !claim.won()) {
             return convergeOnDecided(runId, toolCallId, claim.recorded());
         }
-        boolean woke = emitFrontendDecision(runId, toolCallId, pending, claim, ok, resultText);
+        boolean woke = emitFrontendDecision(runId, toolCallId, pending, claim, resultText);
         // ===== park 结算：决策写胜者也是候选发点（在提交锁之外）=====
         // ① 不判 woke（那是实例内事实，见 settleParkedToolCall 的方法注）：park 开启时本行与源实例
         //    批循环可能先后都到，由 ai:observed 的首写者仲裁；非 park 时结算权始终在等待线程手上。
@@ -2520,7 +2519,7 @@ public class ConfirmGate {
             if (claim == null) {
                 this.store.putPending(runId, pending);
             }
-            this.registry.of(runId).frontendToolResult(pending, false, text);
+            this.registry.of(runId).frontendToolResult(pending, text);
             woke = signal(runId, pending.getToolCallId());
         }
         // 与回灌同一口径：锁外发、按 ai:observed 仲裁、次序在结局帧与唤醒之后、续跑派发之前

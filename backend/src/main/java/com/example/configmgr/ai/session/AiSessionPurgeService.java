@@ -10,6 +10,7 @@ import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -1453,11 +1454,15 @@ public class AiSessionPurgeService {
     }
 
     /**
-     * 草稿与请求映射删除。会话锚点不在本阶段处理：只有最终 complete=true 才由
+     * 草稿、请求映射与会话活动续期游标删除。会话锚点不在本阶段处理：只有最终 complete=true 才由
      * {@link #deleteSessionAnchor} 删除，半删除时 purging 标记及其剩余 TTL 必须保留。
      *
      * <p>{@code sessionCurrent}/{@code sessionRuns}/{@code sessionActive} 三把发现键不在这里删，
-     * 只在 {@link #deleteDiscoveryKeys} 里、本次删除主体无错误且无 defer 时才删。
+     * 只在 {@link #deleteDiscoveryKeys} 里、本次删除主体无错误且无 defer 时才删。续期游标只是
+     * 分片进度（会话 HASH 的 {@code runsCursor}/{@code runsNext}/{@code runsPending}/{@code activePage}/
+     * {@code attachCursor}/{@code stagingCursor} 与 {@code formCursor:<runId>}/{@code formNext:<runId>}/
+     * {@code formPending:<runId>}），不是枚举入口，
+     * 主体删除一开始就按类型幂等删除。
      */
     private SessionView deleteSessionRecordKeys(PurgeExecution execution, List<String> errors,
                                                 List<String> warnings) {
@@ -1466,6 +1471,9 @@ public class AiSessionPurgeService {
                 "ctdraft");
         deleteKeyIfType(execution, ClientRequestRegistry.sessionKey(sessionId), DataType.HASH, errors, warnings,
                 "clientreq");
+        deleteKeyIfType(execution,
+                TenantKeyScope.scoped(SessionActivityRenewal.SHARD_CURSOR_PREFIX, sessionId), DataType.HASH,
+                errors, warnings, "activityShardCursor");
         return new SessionView(false, false);
     }
 

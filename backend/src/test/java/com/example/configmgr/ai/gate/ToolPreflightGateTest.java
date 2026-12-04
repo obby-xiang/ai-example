@@ -163,8 +163,7 @@ class ToolPreflightGateTest {
 		FrameContract.assertConformant(frames);
 
 		Map<String, Object> frame = FrameContract.oneOfType(frames, "tool_result");
-		assertThat(frame).containsEntry("ok", false)
-			.containsEntry("outcome", ToolOutcome.FAILED.wire())
+		assertThat(frame).containsEntry("outcome", ToolOutcome.FAILED.wire())
 			.containsEntry("code", ToolOutcome.CODE_PRECHECK_FAILED)
 			.containsEntry("retryable", true)
 			.containsEntry("status", PendingToolCall.PRECHECK_FAILED)
@@ -276,8 +275,7 @@ class ToolPreflightGateTest {
 		List<Map<String, Object>> frames = wire.frames();
 		assertThat(FrameContract.types(frames)).doesNotContain("confirm_request");
 		Map<String, Object> frame = FrameContract.oneOfType(frames, "tool_result");
-		assertThat(frame).containsEntry("ok", false)
-			.containsEntry("outcome", ToolOutcome.BLOCKED.wire())
+		assertThat(frame).containsEntry("outcome", ToolOutcome.BLOCKED.wire())
 			.containsEntry("code", SpToolCallingManager.SCOPE_VIOLATION_CODE)
 			.containsEntry("status", PendingToolCall.BLOCKED)
 			.containsEntry("executed", false);
@@ -321,8 +319,7 @@ class ToolPreflightGateTest {
 		assertThat(FrameContract.types(frames)).containsExactly("start", "tool_start", "tool_result", "done");
 		FrameContract.assertConformant(frames);
 		Map<String, Object> frame = FrameContract.oneOfType(frames, "tool_result");
-		assertThat(frame).containsEntry("ok", false)
-			.containsEntry("outcome", ToolOutcome.FAILED.wire())
+		assertThat(frame).containsEntry("outcome", ToolOutcome.FAILED.wire())
 			.containsEntry("code", ToolOutcome.CODE_PRECHECK_UNAVAILABLE)
 			.containsEntry("retryable", true)
 			.containsEntry("status", PendingToolCall.PRECHECK_FAILED)

@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 用例内存版 {@link KbCacheStore}：保留 TTL 语义（无 TTL = -1，缺失 = -2），
- * 让"缓存键不设 TTL""锁 30s"这类断言不依赖真 Redis。
+ * 让"缓存键 30 分钟 TTL、锁 30s"这类断言不依赖真 Redis。
  */
 final class InMemoryKbCacheStore implements KbCacheStore {
 
@@ -27,11 +27,6 @@ final class InMemoryKbCacheStore implements KbCacheStore {
     public Map<String, String> hashGetAll(String key) {
         Map<String, String> hash = this.hashes.get(key);
         return hash == null ? Map.of() : new LinkedHashMap<>(hash);
-    }
-
-    @Override
-    public void hashPutAll(String key, Map<String, String> values) {
-        this.hashes.put(key, new LinkedHashMap<>(values));
     }
 
     /**
@@ -66,7 +61,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
             }
         }
         this.hashes.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>()).putAll(values);
-        this.expiresAt.put(key, this.clock.get() + 1_800_000L);
+        this.expiresAt.put(key, this.clock.get() + CACHE_TTL_MS);
         return true;
     }
 
@@ -93,7 +88,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
             }
         }
         this.hashes.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>()).putAll(values);
-        this.expiresAt.put(key, this.clock.get() + 1_800_000L);
+        this.expiresAt.put(key, this.clock.get() + CACHE_TTL_MS);
         return true;
     }
 
@@ -126,7 +121,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
                 hash.put(field, newValue);
             }
         });
-        this.expiresAt.put(key, this.clock.get() + 1_800_000L);
+        this.expiresAt.put(key, this.clock.get() + CACHE_TTL_MS);
     }
 
     /**
@@ -154,12 +149,13 @@ final class InMemoryKbCacheStore implements KbCacheStore {
             }
         }
         hash.put(field, Long.toString(generation));
-        this.expiresAt.put(key, this.clock.get() + 1_800_000L);
+        this.expiresAt.put(key, this.clock.get() + CACHE_TTL_MS);
         return true;
     }
 
     @Override
-    public boolean hashDeleteFieldIfValueAtMost(String key, String field, long generation) {        Map<String, String> hash = this.hashes.get(key);
+    public boolean hashDeleteFieldIfValueAtMost(String key, String field, long generation) {
+        Map<String, String> hash = this.hashes.get(key);
         if (hash == null) {
             return true;
         }
@@ -216,6 +212,8 @@ final class InMemoryKbCacheStore implements KbCacheStore {
         expireIfNeeded(key);
         long next = parse(this.values.get(key)) + 1;
         this.values.put(key, String.valueOf(next));
+        // 与生产 INCR_AND_EXPIRE 同语义：取号同时续 30 分钟 TTL。
+        this.expiresAt.put(key, this.clock.get() + CACHE_TTL_MS);
         return next;
     }
 
@@ -253,26 +251,6 @@ final class InMemoryKbCacheStore implements KbCacheStore {
             return false;
         }
         this.expiresAt.put(key, this.clock.get() + Math.max(1L, ttl.toMillis()));
-        return true;
-    }
-
-    @Override
-    public void hashPutFields(String key, Map<String, String> values) {
-        if (values == null || values.isEmpty()) {
-            return;
-        }
-        this.hashes.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>()).putAll(values);
-        this.expiresAt.put(key, this.clock.get() + CACHE_TTL_MS);
-    }
-
-    @Override
-    public boolean hashPutFieldIfPresent(String key, String field, String value) {
-        Map<String, String> hash = this.hashes.get(key);
-        if (hash == null) {
-            return false;
-        }
-        hash.put(field, value);
-        this.expiresAt.put(key, this.clock.get() + CACHE_TTL_MS);
         return true;
     }
 

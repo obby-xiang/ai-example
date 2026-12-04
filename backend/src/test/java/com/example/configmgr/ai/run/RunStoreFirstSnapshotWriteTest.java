@@ -153,7 +153,8 @@ class RunStoreFirstSnapshotWriteTest {
 				new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "问题", 1000L))
 			.isInstanceOf(AiStateUnavailableException.class);
 
-		assertThat(this.store.allRunIds()).as("没有持久面的轮不得登记进 ai:runs 索引").doesNotContain(RUN_ID);
+		assertThat(this.store.runListPage(1L, 101L, 0, 64).runIds())
+			.as("没有持久面的轮不得登记进 ai:runs 索引").doesNotContain(RUN_ID);
 	}
 
 	// ── 相邻对照：首轮在"快照建不起来"时不得继续发成功终帧 ──────────────────

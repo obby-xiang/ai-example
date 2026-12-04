@@ -101,10 +101,11 @@ import java.util.function.LongSupplier;
  * 一律按<b>完整持有记录</b>（sessionId + runId + token + 记录里的身份，且只有唯一命中）定位 holder，
  * 并落在<b>持有者自己的</b>锁键上释放 —— 既不永久残留，也不跨身份误放（见 {@link #release}）；</li>
  * <li><b>过期清扫</b>：进程内记录没有 Redis TTL，任何一条"取门后没走到释放"、且 watchdog 已停
- * （丢锁自停 / 取门降级从未启动）的路径都会把会话永久钉在 409。取门即将 409 时先清掉
- * "过期、watchdog 已停、且已不再持锁"的残留，<b>仍活跃的持有不会被清</b>
- * （见 {@link #sweepExpiredHolders(long)}）。仍被 watchdog 续期的僵尸轮由判死路径
- * （{@code AiController} 的 isDeadRound → {@link #releaseDeadHeld}）收口，不在本清扫的判定面。</li>
+ * （丢锁自停 / 取门降级从未启动）的路径都会把会话永久钉在 409。每次 {@link #acquire} 入口先做一次
+ * 有界清扫，同会话冲突即将 409 时再做一次；只清"过期、watchdog 已停、且已不再持锁"的残留，
+ * <b>仍活跃的持有不会被清</b>（见 {@link #sweepExpiredHolders(long)}）。仍被 watchdog 续期的
+ * 僵尸轮由判死路径（{@code AiController} 的 isDeadRound → {@link #releaseDeadHeld}）收口，
+ * 不在本清扫的判定面。</li>
  * </ul>
  */
 @Slf4j
@@ -200,6 +201,18 @@ public class SessionGate {
 
 	/** 看门狗调度器的有限停机等待上限（秒；超时后强制 {@code shutdownNow}）。 */
 	private static final long WATCHDOG_SHUTDOWN_WAIT_SECONDS = 2L;
+
+	/**
+	 * 单次过期清扫最多检查的 holder 数（有界清理：取门路径不会因残留过多而线性变慢）。
+	 */
+	private static final int MAX_SWEEP_INSPECTIONS = 64;
+
+	/**
+	 * 单次过期清扫最多移除的 holder 数。
+	 *
+	 * <p>其余残留留待后续取门再清。
+	 */
+	private static final int MAX_SWEEP_REMOVALS = 16;
 
 	private final StringRedisTemplate redis;
 
@@ -336,7 +349,11 @@ public class SessionGate {
 	public Busy acquire(String sessionId, String runId, String token) {
 		String gateKey = gateKey(sessionId);
 		Holder candidate = new Holder(sessionId, gateKey, RequestContextUtils.require(), runId, token);
-		candidate.acquiredAtMs = nowMs();
+		// 有界清扫：只清"过期、watchdog 已停、且已不持锁"的本地残留；活跃持有与其他实例的 Redis 锁
+		// 均不受影响（只读校验，不改 TTL、不删别人的键）。无新增线程/调度。
+		long now = nowMs();
+		sweepExpiredHolders(now);
+		candidate.acquiredAtMs = now;
 		Holder previous = this.inProcess.putIfAbsent(gateKey, candidate);
 		if (previous != null && !previous.runId.equals(runId)) {
 			// 防永久 409 的兜底：这一拍就要拒绝，先把"已过期且不再持锁"的残留清掉再试一次。
@@ -644,8 +661,9 @@ public class SessionGate {
 	/**
 	 * 过期清扫（防永久 409 的兜底）：剔除"过期且不再持锁"的进程内记录，返回剔除条数。
 	 *
-	 * <p><b>只在取门即将 409 时调用</b>（以及单测直调）：泄漏的 holder 最多把会话多钉一个 TTL，
-	 * 不会永久。判据缺一不可：
+	 * <p><b>每次 {@link #acquire} 入口先调用一次，同会话冲突即将 409 时再调用一次</b>
+	 * （单测可直调）；单次最多检查 {@value #MAX_SWEEP_INSPECTIONS} 条、移除
+	 * {@value #MAX_SWEEP_REMOVALS} 条。泄漏的 holder 最多把会话多钉一个 TTL，不会永久。判据缺一不可：
 	 * <ul>
 	 * <li><b>过期</b>：自 {@code lastConfirmedAtMs}（取门成功/续期成功刷新）起超过一个锁 TTL；
 	 *     降级持有没有可确认的锁，改用 2×TTL 的保守窗口（单轮机器预算 300s 远小于它，
@@ -658,7 +676,12 @@ public class SessionGate {
 	 */
 	int sweepExpiredHolders(long nowMs) {
 		int removed = 0;
+		int inspected = 0;
 		for (Holder holder : this.inProcess.values()) {
+			if (inspected >= MAX_SWEEP_INSPECTIONS || removed >= MAX_SWEEP_REMOVALS) {
+				break;
+			}
+			inspected++;
 			if (!isExpired(holder, nowMs) || isWatchdogRunning(holder) || isStillHoldsLock(holder)) {
 				continue;
 			}
@@ -788,12 +811,14 @@ public class SessionGate {
 				if (!isRenewLockAt(gateKey, sessionId, expectedValue, holder)) {
 					// RT-34：续期返回 0 是"锁已失效/换主"的确定结论 —— 必须与异常同口径记降级，
 					// 否则只在日志里说一句就没了，调用方看到的仍是"一切正常"。
+					// 先停 watchdog 再置 degraded：degraded 一旦可观测，"watchdog 已停"就必然成立，
+					// 过期清扫的判据（过期 + watchdog 已停 + 已不持锁）因此不会被观察窗口误伤。
+					cancelWatchdog(holder);
 					holder.degraded = true;
 					this.lockLost.incrementAndGet();
 					log.warn("Session lock expired or taken over: stop renewing and mark degraded sessionId={} runId={} key={} "
 							+ "(in-process gate still held; cross-instance exclusion lost, later 409s report degraded)", sessionId,
 							runId, gateKey);
-					cancelWatchdog(holder);
 				}
 			}
 			catch (Exception ex) {

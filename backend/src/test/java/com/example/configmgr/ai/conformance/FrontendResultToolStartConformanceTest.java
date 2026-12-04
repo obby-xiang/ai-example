@@ -183,12 +183,12 @@ class FrontendResultToolStartConformanceTest {
 		}
 
 		@Override
-		public void frontendToolResult(PendingToolCall pending, boolean ok, String result) {
+		public void frontendToolResult(PendingToolCall pending, String result) {
 			if (FrontendResultToolStartConformanceTest.this.resultCrashes
 				.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
 				throw new IllegalStateException("模拟决策方死在补发 start 之后、结局帧之前");
 			}
-			super.frontendToolResult(pending, ok, result);
+			super.frontendToolResult(pending, result);
 		}
 	};
 

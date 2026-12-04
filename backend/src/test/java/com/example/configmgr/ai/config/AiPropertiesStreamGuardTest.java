@@ -19,8 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <ul>
  * <li>{@code byte-budget < 0}：负预算没有"关掉治理"的解释空间（关掉用 {@code 0}），
  * 只会让"预算/每条上界"变成负数、窗口静默落到下限 —— 配置面说"按字节"，运行面永远不按字节；</li>
- * <li>{@code index-prune-interval < 0}：负间隔让"距上次清理 ≥ 间隔"恒真 ⇒ 每次 {@code create}
- * 都全表扫索引（{@code SMEMBERS} + 逐成员 {@code EXISTS}），热路径变成 O(索引大小)。</li>
+ * <li>{@code index-prune-interval < 0}：负间隔让"距上次清理 ≥ 间隔"恒真 ⇒ 每次恢复扫描
+ * 都做一次索引对账轮转，后台扫描退化成持续的全索引遍历。</li>
  * </ul>
  *
  * <p>读的是<b>绑定后</b>的值；方法包级可见，测试直调。
@@ -54,7 +54,7 @@ class AiPropertiesStreamGuardTest {
 		props.getStream().setIndexPruneInterval(Duration.ofSeconds(-1));
 
 		assertThatThrownBy(props::verifyStream)
-			.as("负间隔 ⇒ 每次 create 都全表扫索引")
+			.as("负间隔 ⇒ 每次恢复扫描都做索引对账轮转")
 			.isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("app.ai.stream.index-prune-interval");
 	}

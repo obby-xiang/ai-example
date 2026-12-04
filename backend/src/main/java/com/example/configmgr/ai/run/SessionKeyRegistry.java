@@ -202,6 +202,9 @@ public final class SessionKeyRegistry {
 		all.add(new Entry(CreateTaskDraftStore.KEY_PREFIX,
 				CreateTaskDraftStore.KEY_PREFIX + "{<tenantId>:<userId>:session:<sessionId>}", Scope.SESSION,
 				List.of(Renewal.WRITE), "create_task 候选草案 HASH（字段 = taskId；会话销毁按同一键删除）"));
+		all.add(new Entry(SessionActivityRenewal.SHARD_CURSOR_PREFIX,
+				SessionActivityRenewal.SHARD_CURSOR_PREFIX + "<sessionId>", Scope.SESSION, List.of(Renewal.WRITE),
+				"会话活动续期游标 HASH（run/附件/暂存/表单各一页游标；SessionActivityRenewal 单键脚本推进并续期，会话销毁删除）"));
 		return Collections.unmodifiableList(all);
 	}
 
@@ -217,7 +220,9 @@ public final class SessionKeyRegistry {
 		return RunKeyScope.scoped(prefix, 1L, 1L, "<runId>");
 	}
 
-	/** 全部登记（run 级 16 条 + session 级 5 条）。 */
+	/**
+	 * 全部登记（run 级 16 条 + session 级 6 条）。
+	 */
 	public static List<Entry> entries() {
 		return ENTRIES;
 	}

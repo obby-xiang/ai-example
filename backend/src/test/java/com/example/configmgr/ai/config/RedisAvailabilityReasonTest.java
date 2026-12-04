@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.config;
 
+import com.example.configmgr.common.ErrorCodes;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.RedisCallback;
@@ -20,6 +21,11 @@ import static org.mockito.Mockito.mock;
  * 503 体走 {@code describeForResponse()}，只留 available/probes/failures 等安全事实。
  */
 class RedisAvailabilityReasonTest {
+
+	@Test
+	void codeUsesTheSharedErrorCodeConstant() {
+		assertThat(RedisAvailability.code()).isEqualTo(ErrorCodes.AI_REDIS_UNAVAILABLE);
+	}
 
 	@SuppressWarnings("unchecked")
 	@Test

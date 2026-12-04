@@ -389,6 +389,7 @@ grep -F "<R>" app.log | grep 'event=sse_detach'
 | 端点 | 何时用 | 与日志的对应 |
 |---|---|---|
 | `GET /api/ai/runs/{runId}` | 要看挂起详情、台账（工具执行真值）、待决条目、键名 | `tool_call_end.outcome/code` 与台账同源；`keys` 段给出可直接 `redis-cli` 的键名 |
+| `GET /api/ai/runs?offset=&limit=` | 列出当前身份的轮次（有界分页，默认 64/上限 256） | 响应 `data.items`；续页只用 `data.nextOffset`、`data.complete=true` 停止，**不得**按 `items` 条数推算 |
 | `GET /api/ai/events/{runId}?lastSeq=0` | 要逐帧回放（正文、工具入参/出参全文） | 日志刻意**不**记正文 —— 需要内容时只能从这里取 |
 | `GET /api/ai/runs/current?sessionId=` | 挂起轮重建 | 与 `approval_suspend` 的 `toolCallId` 对得上 |
 | `GET /api/ai/pending/{runId}` | 当前卡住的是哪张卡 | 对应 `approval_suspend` |

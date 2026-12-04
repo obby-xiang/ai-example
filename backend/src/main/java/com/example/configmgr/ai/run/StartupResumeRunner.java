@@ -84,7 +84,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * {@code ledgerCounts}（旧数据回落整份台账，正常只读小型元数据投影）、{@code messageCount}、
  * 心跳键与逐条 {@code pending} 载荷，
  * 但 {@code pending/取消/状态/活动锚点} 这些安全判据一个不少；API 详情仍走
- * {@link ResumeService#listRuns()}；</li>
+ * {@link ResumeService#listRuns(long, int)}；</li>
  * <li><b>单飞</b>：启动/运行期/手工共用一套（{@link #tryStartScan}）—— 进程内门 +
  * 跨实例租约（{@code ai:lock:resume-scan}，续租 TTL 与抢锁 TTL 同取 {@code scan-lease-ttl}，
  * owner 每次扫描唯一，收尾先停续租再归还）。系统面全局一把，手工扫描按调用身份分；
@@ -1436,7 +1436,8 @@ public class StartupResumeRunner {
      * 快照键本身由身份拼出，在无身份线程上先读只能读到 {@code null}（那条链会静默退化成空作用域）。
      *
      * <p>候选只来自 {@code ai:recovery:due} 的复合成员，记录身份随成员一起交下来；无归属成员在发现面
-     * （{@code allRunRecords()}）就被丢弃，不会进入本方法。因此本方法只处理带身份的记录。
+     * （{@code ResumeService.listRunsForRecovery()} 的成员解析）就被丢弃，不会进入本方法。
+     * 因此本方法只处理带身份的记录。
      *
      * <p>作用域只包住这一次续跑调用，扫描循环（下一轮可能是另一个租户）不继承身份。
      */

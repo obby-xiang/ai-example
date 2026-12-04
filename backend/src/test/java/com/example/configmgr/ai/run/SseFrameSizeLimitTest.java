@@ -81,7 +81,7 @@ class SseFrameSizeLimitTest {
 	@Test
 	void oversizeToolResultIsTruncatedAtFieldLevelAndStillReplayable() throws Exception {
 		String huge = "x".repeat(20_000);
-		this.out.toolResult(pending("call-1"), true, false, huge);
+		this.out.toolResult(pending("call-1"), false, huge);
 
 		List<Map<String, Object>> archived = this.store.events(RUN_ID);
 		assertThat(archived).as("归档里必须有这一帧（坏 JSON 会被静默忽略 = seq 洞）").hasSize(1);
@@ -130,7 +130,7 @@ class SseFrameSizeLimitTest {
 
 	@Test
 	void truncatedFrameCarriesTruncatedAndReason() {
-		this.out.toolResult(pending("call-1"), true, false, "y".repeat(9_000));
+		this.out.toolResult(pending("call-1"), false, "y".repeat(9_000));
 
 		Map<String, Object> frame = this.store.events(RUN_ID).get(0);
 		assertThat(frame).containsEntry(FrameSizeLimiter.TRUNCATED_FIELD, true)
@@ -170,7 +170,7 @@ class SseFrameSizeLimitTest {
 				Runnable::run, 256, LIMIT, SseWriteBudget.direct(), null, null, limiter);
 		String full = "p".repeat(25_000);
 
-		emitter.toolResult(pending("call-both"), true, false, full);
+		emitter.toolResult(pending("call-both"), false, full);
 
 		Map<String, Object> frame = this.store.events(RUN_ID).get(0);
 		assertThat(frame).containsEntry(FrameSizeLimiter.TRUNCATED_FIELD, true)
@@ -193,7 +193,7 @@ class SseFrameSizeLimitTest {
 				SseWriteBudget.direct(), null, null, limiter);
 		String full = "m".repeat(25_000);
 
-		emitter.toolResult(pending("call-model-view"), true, false, full);
+		emitter.toolResult(pending("call-model-view"), false, full);
 
 		Map<String, Object> frame = this.store.events(RUN_ID).get(0);
 		assertThat(frame).containsEntry(FrameSizeLimiter.TRUNCATED_FIELD, true)
@@ -221,7 +221,7 @@ class SseFrameSizeLimitTest {
 		appender.start();
 		logger.addAppender(appender);
 		try {
-			this.out.toolResult(pending("call-1"), true, false, "y".repeat(9_000));
+			this.out.toolResult(pending("call-1"), false, "y".repeat(9_000));
 
 			assertThat(appender.list).anySatisfy(event -> assertThat(event.getFormattedMessage())
 					.contains("original=")
@@ -239,7 +239,7 @@ class SseFrameSizeLimitTest {
 		FrameWire wire = FrameWire.attachTo(this.out);
 		String text = "你好，世界";
 		this.out.delta(text);
-		this.out.toolResult(pending("call-1"), true, false, "{\"ok\":true}");
+		this.out.toolResult(pending("call-1"), false, "{\"ok\":true}");
 
 		Map<String, Object> archived = this.store.events(RUN_ID).stream()
 				.filter(frame -> "tool_result".equals(frame.get("type")))
@@ -292,9 +292,9 @@ class SseFrameSizeLimitTest {
 
 	@Test
 	void oversizedFramesStillConsumeContiguousSeqs() {
-		this.out.toolResult(pending("call-1"), true, false, "a".repeat(20_000));
-		this.out.toolResult(pending("call-2"), true, false, "b".repeat(30_000));
-		this.out.toolResult(pending("call-3"), true, false, "ok");
+		this.out.toolResult(pending("call-1"), false, "a".repeat(20_000));
+		this.out.toolResult(pending("call-2"), false, "b".repeat(30_000));
+		this.out.toolResult(pending("call-3"), false, "ok");
 
 		assertThat(this.store.archivedSeqs(RUN_ID)).as("超限帧照旧占号（回放 seq 无洞）")
 				.containsExactly(1L, 2L, 3L);
@@ -305,7 +305,7 @@ class SseFrameSizeLimitTest {
 
 	@Test
 	void truncatedFrameCarriesTheUnifiedFieldSet() {
-		this.out.toolResult(pending("call-1"), true, false, "y".repeat(9_000));
+		this.out.toolResult(pending("call-1"), false, "y".repeat(9_000));
 
 		Map<String, Object> frame = this.store.events(RUN_ID).get(0);
 		assertThat(frame).containsEntry(TruncationContract.TRUNCATED_FIELD, true)
@@ -332,7 +332,7 @@ class SseFrameSizeLimitTest {
 		String json = sb.toString();
 		assertThat(json.length()).isGreaterThan(LIMIT);
 
-		this.out.toolResult(pending("call-1"), true, false, json);
+		this.out.toolResult(pending("call-1"), false, json);
 
 		Map<String, Object> frame = this.store.events(RUN_ID).get(0);
 		assertThat(this.mapper.writeValueAsBytes(frame).length).isLessThanOrEqualTo(LIMIT);

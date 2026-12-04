@@ -19,12 +19,6 @@ public interface KbCacheStore {
         return hashGetAll(key).get(field);
     }
 
-    void hashPutAll(String key, Map<String, String> values);
-
-    void hashPutFields(String key, Map<String, String> values);
-
-    boolean hashPutFieldIfPresent(String key, String field, String value);
-
     long hashDeleteFields(String key, Collection<String> fields);
 
     String get(String key);

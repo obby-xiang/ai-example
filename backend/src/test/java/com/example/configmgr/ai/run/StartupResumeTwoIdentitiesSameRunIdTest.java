@@ -40,7 +40,7 @@ import static org.mockito.Mockito.when;
  *
  * <h2>本组口径</h2>
  * <ul>
- * <li>候选来自真实 {@code ai:runs} 复合成员（真实 {@link ResumeService#listRuns()}），
+ * <li>候选来自真实 {@code ai:runs} 复合成员（真实 {@link ResumeService#listRunsForRecoveryAfter(int, long, String)}），
  * 两条记录身份不同、runId 相同；</li>
  * <li>每一条续跑都发生在<b>该条记录</b>的身份里：续跑时线程身份 = 记录身份；
  * 线程身份读口 {@code store.get(runId)} 读到的 sessionId 必须是这一条自己的；</li>

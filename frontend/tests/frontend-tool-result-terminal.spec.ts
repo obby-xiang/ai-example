@@ -1,7 +1,7 @@
 /**
  * 对话时序包 批2 收口修 F1：`frontend_tool_result` 帧的终态裁决。
  *
- * 红队 MAJOR-1：该帧的段写入口 `applyFrameToParts` 原先只读 `frame.ok`（不读 `frame.status`），
+ * 红队 MAJOR-1：该帧的段写入口 `applyFrameToParts` 原先只读布尔成功位（不读 `frame.status`），
  * 于是后端实发的四类"非失败"终态（FRONTEND_CANCELLED / CANCELLED / TIMEOUT /
  * REJECTED_ARGUMENTS）全部落成 `failed`，工具卡恒显红「执行失败」。
  *
@@ -13,7 +13,7 @@
  *   ③ 渲染投影级：deriveProjections 后 toolRuns.status 正确、requiresAction 收口 ⇒ pendingCall=null。
  *
  * 后端实发枚举对账见 evidence-b2fix/backend-status-enum.txt（SseChatEmitter:613-619 取
- * PendingToolCall#getStatus() 入帧；实发值：FRONTEND_RESULT(ok=true) / FRONTEND_CANCELLED /
+ * PendingToolCall#getStatus() 入帧；实发值：FRONTEND_RESULT / FRONTEND_CANCELLED /
  * CANCELLED / TIMEOUT / REJECTED_ARGUMENTS）。
  *
  * 风格照抄 parts-residue-cleanup.spec.ts：只驱动真实 store / 纯函数，不挂载面板。
@@ -112,15 +112,14 @@ function messageWithToolPart(
 
 /** 一条 frontend_tool_result 帧（status 可缺失 —— 后端旧口径/未知值的等价现场）。 */
 function resultFrame(
-  overrides: Partial<{ toolCallId: string; name: string; ok: boolean; status: string; result: string }> = {}
+  overrides: Partial<{ toolCallId: string; name: string; status: string; result: string }> = {}
 ): Parameters<typeof applyFrameToParts>[1] {
-  const { toolCallId = 'r1', name = 'probe.tool', ok = false, status, result = '回灌结果' } = overrides
+  const { toolCallId = 'r1', name = 'probe.tool', status, result = '回灌结果' } = overrides
   return {
     type: 'frontend_tool_result',
     toolCallId,
     name,
-    ok,
-    executed: ok,
+    executed: false,
     ...(status === undefined ? {} : { status }),
     result
   } as Parameters<typeof applyFrameToParts>[1]
@@ -168,55 +167,55 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
 }
 
 describe('F1 ① reducer 级：后端实发 status 全集 → 段终态', () => {
-  it('FRONTEND_RESULT + ok=true → succeeded（确认后的实发成功值）', () => {
+  it('FRONTEND_RESULT → succeeded（确认后的实发成功值）', () => {
     const message = messageWithToolPart('r1', 'running')
-    applyFrameToParts(message, resultFrame({ ok: true, status: 'FRONTEND_RESULT' }))
+    applyFrameToParts(message, resultFrame({ status: 'FRONTEND_RESULT' }))
     expect(soleToolPart(message)).toMatchObject({ status: 'succeeded', requiresAction: false })
   })
 
-  it('CANCELLED + ok=false → cancelled（整轮取消 ConfirmGate.cancel 实发值）', () => {
+  it('CANCELLED → cancelled（整轮取消 ConfirmGate.cancel 实发值）', () => {
     const message = messageWithToolPart('r1', 'running')
     applyFrameToParts(message, resultFrame({ status: 'CANCELLED' }))
     expect(soleToolPart(message).status).toBe('cancelled')
   })
 
-  it('FRONTEND_CANCELLED + ok=false → cancelled（用户放弃表单 ConfirmGate.dismiss 实发值）', () => {
+  it('FRONTEND_CANCELLED → cancelled（用户放弃表单 ConfirmGate.dismiss 实发值）', () => {
     const message = messageWithToolPart('r1', 'running')
     applyFrameToParts(message, resultFrame({ status: 'FRONTEND_CANCELLED' }))
     expect(soleToolPart(message).status).toBe('cancelled')
   })
 
-  it('TIMEOUT + ok=false → expired（前端回执超时 ConfirmGate.expire 实发值）', () => {
+  it('TIMEOUT → expired（前端回执超时 ConfirmGate.expire 实发值）', () => {
     const message = messageWithToolPart('r1', 'running')
     applyFrameToParts(message, resultFrame({ status: 'TIMEOUT' }))
     expect(soleToolPart(message).status).toBe('expired')
   })
 
-  it('REJECTED_ARGUMENTS + ok=false → rejected（入参被闸门拒 SpToolCallingManager 实发值）', () => {
+  it('REJECTED_ARGUMENTS → rejected（入参被闸门拒 SpToolCallingManager 实发值）', () => {
     const message = messageWithToolPart('r1', 'running')
     applyFrameToParts(message, resultFrame({ status: 'REJECTED_ARGUMENTS' }))
     expect(soleToolPart(message).status).toBe('rejected')
   })
 
-  it('status 缺失 + ok=false → failed（旧口径兜底）', () => {
+  it('status 缺失 → failed（无成功证据的真实降级）', () => {
     const message = messageWithToolPart('r1', 'running')
-    applyFrameToParts(message, resultFrame({ ok: false }))
+    applyFrameToParts(message, resultFrame())
     expect(soleToolPart(message).status).toBe('failed')
   })
 
-  it('status 未知值 + ok=false/true 均 → failed（ok 三元回退已退场，只认 status/outcome）', () => {
+  it('status 未知值 → failed（只认 status/outcome）', () => {
     const failed = messageWithToolPart('r1', 'running')
-    applyFrameToParts(failed, resultFrame({ ok: false, status: 'SOMETHING_NEW' }))
+    applyFrameToParts(failed, resultFrame({ status: 'SOMETHING_NEW' }))
     expect(soleToolPart(failed).status).toBe('failed')
 
     const succeeded = messageWithToolPart('r2', 'running')
-    applyFrameToParts(succeeded, resultFrame({ toolCallId: 'r2', ok: true, status: 'SOMETHING_NEW' }))
+    applyFrameToParts(succeeded, resultFrame({ toolCallId: 'r2', status: 'SOMETHING_NEW' }))
     expect(soleToolPart(succeeded).status).toBe('failed')
   })
 
-  it('localTerminal 保护：本地已 cancelled 段不被"缺省 status + ok=false"帧改成 failed', () => {
+  it('localTerminal 保护：本地已 cancelled 段不被"缺省 status"帧改成 failed', () => {
     const message = messageWithToolPart('r1', 'cancelled')
-    applyFrameToParts(message, resultFrame({ ok: false }))
+    applyFrameToParts(message, resultFrame())
     expect(soleToolPart(message)).toMatchObject({ status: 'cancelled', requiresAction: false })
   })
 
@@ -254,7 +253,6 @@ describe('F1 ② store 链路级：handleFrame 收 frontend_tool_result 终帧',
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: false,
       executed: false,
       status: 'FRONTEND_CANCELLED',
       result: '用户取消了该前端操作',
@@ -280,7 +278,6 @@ describe('F1 ② store 链路级：handleFrame 收 frontend_tool_result 终帧',
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: true,
       executed: true,
       status: 'FRONTEND_RESULT',
       messageId: 'tool-g1',
@@ -315,7 +312,6 @@ describe('F1 ② store 链路级：handleFrame 收 frontend_tool_result 终帧',
       type: 'frontend_tool_result',
       toolCallId: 'n1',
       name: 'ui_request_upload',
-      ok: false,
       executed: false,
       status: 'TIMEOUT',
       result: '未在 120 秒内收到前端回执',
@@ -342,7 +338,6 @@ describe('F2：帧路径段终态的单写点（applyFrameToParts）与终态收
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: false,
       executed: false,
       status: 'FRONTEND_CANCELLED',
       result: '用户取消了该前端操作',
@@ -364,7 +359,6 @@ describe('F2：帧路径段终态的单写点（applyFrameToParts）与终态收
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: false,
       executed: false,
       status: 'FRONTEND_CANCELLED',
       result: '用户取消了该前端操作',
@@ -400,7 +394,7 @@ describe('批3③a T1：本地 unknown 段的 first-wins 存活（生死线）',
       result: '本次调用结局未知 —— 既未确认成功，也未确认失败',
       requiresAction: false
     })
-    applyFrameToParts(message, resultFrame({ ok: true, status: 'FRONTEND_RESULT' }))
+    applyFrameToParts(message, resultFrame({ status: 'FRONTEND_RESULT' }))
     expect(soleToolPart(message)).toMatchObject({ status: 'unknown', requiresAction: false })
   })
 
@@ -413,7 +407,7 @@ describe('批3③a T1：本地 unknown 段的 first-wins 存活（生死线）',
       status: 'unknown',
       requiresAction: false
     })
-    applyFrameToParts(message, resultFrame({ ok: false, status: 'TIMEOUT' }))
+    applyFrameToParts(message, resultFrame({ status: 'TIMEOUT' }))
     expect(soleToolPart(message)).toMatchObject({ status: 'unknown', requiresAction: false })
   })
 })
@@ -548,7 +542,7 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
     const assistant = armGenerativeForm(store, 'g1')
     store.handleFrame({
       type: 'frontend_tool_result', toolCallId: 'g1', name: 'generative_form',
-      ok: false, executed: false, status: 'FRONTEND_CANCELLED', result: '用户取消了该前端操作', seq: 3
+      executed: false, status: 'FRONTEND_CANCELLED', result: '用户取消了该前端操作', seq: 3
     })
     expect(soleToolPart(assistant)).toMatchObject({ status: 'cancelled', requiresAction: false })
     expect(store.activeForm).toBeNull()
@@ -636,7 +630,7 @@ describe('批3③b D9：两表 / 两枚举防漂移一致性锁', () => {
     // 段侧 localTerminal（parts.ts）行为枚举：已终态段 first-wins 不被 FRONTEND_RESULT 翻写
     const partSide = CANDIDATES.filter((status) => {
       const message = messageWithToolPart('r1', status)
-      applyFrameToParts(message, resultFrame({ ok: true, status: 'FRONTEND_RESULT' }))
+      applyFrameToParts(message, resultFrame({ status: 'FRONTEND_RESULT' }))
       return soleToolPart(message).status === status
     })
     // store 侧 isFrameDecidedPendingStatus（ai.ts）行为枚举：经公开的 hasDecidedPendingResidue
@@ -666,7 +660,7 @@ describe('批3③b D9：两表 / 两枚举防漂移一致性锁', () => {
     ]
     for (const [frameStatus, expected] of SHARED) {
       const message = messageWithToolPart('r1', 'running')
-      applyFrameToParts(message, resultFrame({ ok: expected === 'succeeded', status: frameStatus }))
+      applyFrameToParts(message, resultFrame({ status: frameStatus }))
       expect(soleToolPart(message).status).toBe(expected)
       expect(frontendResultStatus(frameStatus)).toBe(expected)
       expect(frameStatusToPendingStatus(frameStatus)).toBe(expected)

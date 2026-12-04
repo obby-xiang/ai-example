@@ -351,7 +351,7 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
       }))
       handlers.onFrame(frame({
         type: 'tool_result', runId: 'run-a2b', seq: 14, toolCallId: 'c6', name: 'start_export',
-        kind: 'CONFIRM', ok: true, executed: true, status: 'EXECUTED', result: '作业 42'
+        kind: 'CONFIRM', executed: true, status: 'EXECUTED', result: '作业 42'
       }))
       handlers.onFrame(frame({ type: 'delta', runId: 'run-a2b', seq: 15, text: '已发布。' }))
       handlers.onFrame(frame({ type: 'done', runId: 'run-a2b', seq: 16, cancelled: false }))
@@ -1158,7 +1158,7 @@ describe('R-07 三件套：镜像里 APPROVED 卡 + 快照 RUNNING + 结局帧',
       handlers.onFrame(frame({ type: 'delta', runId: 'run-sp2', seq: 4, text: '已批准，正在跑。' }))
       handlers.onFrame(frame({
         type: 'tool_result', runId: 'run-sp2', seq: 5, toolCallId: 'c7', name: 'start_export',
-        kind: 'CONFIRM', ok: true, executed: true, status: 'EXECUTED', result: '作业 42'
+        kind: 'CONFIRM', executed: true, status: 'EXECUTED', result: '作业 42'
       }))
       handlers.onFrame(frame({ type: 'delta', runId: 'run-sp2', seq: 6, text: '跑完了。' }))
       handlers.onFrame(frame({ type: 'done', runId: 'run-sp2', seq: 7, cancelled: false }))

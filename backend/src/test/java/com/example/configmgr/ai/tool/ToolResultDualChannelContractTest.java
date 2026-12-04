@@ -64,7 +64,7 @@ class ToolResultDualChannelContractTest {
     void modelSideTruncationIsReportedOnTheFrameToo() throws Exception {
         String big = "x".repeat(30_000);
 
-        this.out.toolResult(pending("c-1"), true, false, big);
+        this.out.toolResult(pending("c-1"), false, big);
 
         Map<String, Object> frame = this.store.events(RUN_ID).get(0);
         assertThat(frame).containsEntry(TruncationContract.TRUNCATED_FIELD, true)
@@ -87,7 +87,7 @@ class ToolResultDualChannelContractTest {
     void bothChannelsAgreeWhenUnderBudget() throws Exception {
         String small = "15 个配置定义";
 
-        this.out.toolResult(pending("c-1"), true, false, small);
+        this.out.toolResult(pending("c-1"), false, small);
 
         Map<String, Object> frame = this.store.events(RUN_ID).get(0);
         assertThat(frame).doesNotContainKey(TruncationContract.TRUNCATED_FIELD)
@@ -113,7 +113,7 @@ class ToolResultDualChannelContractTest {
         sb.append("]}");
         String json = sb.toString();
 
-        this.out.toolResult(pending("c-1"), true, false, json);
+        this.out.toolResult(pending("c-1"), false, json);
 
         Map<String, Object> frame = this.store.events(RUN_ID).get(0);
         assertThat(frame).containsEntry(TruncationContract.TRUNCATED_FIELD, true);

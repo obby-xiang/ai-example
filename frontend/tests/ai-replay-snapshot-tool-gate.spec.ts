@@ -85,7 +85,6 @@ function resultFrame(toolCallId: string, name: string, runId: string, seq = 3) {
     type: 'frontend_tool_result' as const,
     toolCallId,
     name,
-    ok: true,
     executed: true,
     status: 'FRONTEND_RESULT',
     result: '已推进',

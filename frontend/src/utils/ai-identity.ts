@@ -7,9 +7,9 @@ import { logCaughtError } from '@/utils/log-caught-error'
  * <li>身份作用于 AI 对话域与任务业务请求：会话、运行态、浏览器镜像、表单草稿、页签所有权与所有
  *   AI/任务请求头（{@code X-Tenant-Id} / {@code X-User-Id}）。业务数据本身与模型配置不纳入。</li>
  * <li>身份存 {@code sessionStorage}（页签级，与其它页签状态同生命周期），键 {@link AI_IDENTITY_KEY}。</li>
- * <li>一旦选定身份，浏览器存储键一律带 {@code tenantId:userId} 指纹，不同身份**不共享**
- *   镜像、草稿、会话 id 与页签锁；无身份（尚未接入目录）时退回旧的单用户键形，避免
- *   "未接租户"的部署出现空身份请求。</li>
+ * <li>浏览器存储键一律带 {@code tenantId:userId} 指纹，不同身份**不共享**镜像、草稿、
+ *   会话 id 与页签锁；身份缺失（尚未接入目录）时**不生成键**：会话/镜像/锁/草稿键构建
+ *   明确失败，草稿前缀返回 null（不扫描）—— 不存在无身份的裸键形，也不迁移旧键。</li>
  * <li>会话 id 只由后端发号；本模块只负责把 id 落到**当前身份**的键下，不做任何生成。</li>
  * </ul>
  */
@@ -23,13 +23,13 @@ export interface AiIdentity {
 
 /** 身份（页签级）：`{"tenantId":1,"userId":2}`。 */
 export const AI_IDENTITY_KEY = 'ai-identity'
-/** 会话 id 的**基础**键；带身份时追加 `:<tenantId>:<userId>`。 */
+/** 会话 id 的**基础**键；恒追加 `:<tenantId>:<userId>`。 */
 export const AI_SESSION_ID_KEY = 'ai-session-id'
-/** 会话镜像键前缀；带身份时形如 `ai-mirror:<tenantId>:<userId>:<sessionId>`。 */
+/** 会话镜像键前缀；键形 `ai-mirror:<tenantId>:<userId>:<sessionId>`。 */
 export const AI_MIRROR_PREFIX = 'ai-mirror:'
-/** 页签会话锁名前缀；带身份时形如 `ai-session:<tenantId>:<userId>:<sessionId>`。 */
+/** 页签会话锁名前缀；键形 `ai-session-<tenantId>:<userId>:<sessionId>`。 */
 export const AI_SESSION_LOCK_PREFIX = 'ai-session-'
-/** 表单草稿键前缀；带身份时形如 `cm.ai.form.draft.<tenantId>:<userId>.<toolCallId>`。 */
+/** 表单草稿键前缀；键形 `cm.ai.form.draft.<tenantId>:<userId>.<toolCallId>`。 */
 export const AI_FORM_DRAFT_PREFIX = 'cm.ai.form.draft.'
 
 /** 请求头名（后端 HTTP Filter 读取）。 */
@@ -153,52 +153,71 @@ export function identityHeaders(identity: AiIdentity | null = currentAiIdentity(
   }
 }
 
-/** 会话 id 存储键：带身份即在基础键后追加指纹。 */
-export function sessionIdStorageKey(identity: AiIdentity | null = currentAiIdentity()): string {
-  return identity ? `${AI_SESSION_ID_KEY}:${identityFingerprint(identity)}` : AI_SESSION_ID_KEY
+/**
+ * 键形构建的身份前提：身份缺失 = **明确失败**（不生成裸键、不迁移旧键）。
+ *
+ * <p>调用方必须在有会话/有身份的分支里取键；无身份路径应保持未初始化，不得靠本函数
+ * 兜出一个看似可用的键。
+ */
+function requireIdentity(identity: AiIdentity | null): AiIdentity {
+  if (identity === null) {
+    throw new Error('AI identity is required to address browser storage keys')
+  }
+  return identity
 }
 
-/** 会话镜像键：带身份即带指纹（不同身份不得复用镜像）。 */
+/** 会话 id 存储键；身份缺失 ⇒ 明确失败（不存在无身份的裸键）。 */
+export function sessionIdStorageKey(identity: AiIdentity | null = currentAiIdentity()): string {
+  return `${AI_SESSION_ID_KEY}:${identityFingerprint(requireIdentity(identity))}`
+}
+
+/** 会话镜像键；身份缺失 ⇒ 明确失败（不同身份不得复用镜像，也没有无身份键形）。 */
 export function mirrorStorageKey(
   sessionId: string,
   identity: AiIdentity | null = currentAiIdentity()
 ): string {
-  return identity
-    ? `${AI_MIRROR_PREFIX}${identityFingerprint(identity)}:${sessionId}`
-    : `${AI_MIRROR_PREFIX}${sessionId}`
+  return `${AI_MIRROR_PREFIX}${identityFingerprint(requireIdentity(identity))}:${sessionId}`
 }
 
-/** 表单草稿前缀：带身份即带指纹（不同身份不得复用草稿）。 */
-export function formDraftPrefix(identity: AiIdentity | null = currentAiIdentity()): string {
-  return identity
-    ? `${AI_FORM_DRAFT_PREFIX}${identityFingerprint(identity)}.`
-    : AI_FORM_DRAFT_PREFIX
+/**
+ * 表单草稿前缀；身份缺失 ⇒ null（草稿保持未初始化、不落盘）。
+ *
+ * <p>草稿是体验增强而非业务状态：无身份时静默不持久化，不抛错打断填写。
+ */
+export function formDraftPrefix(identity: AiIdentity | null = currentAiIdentity()): string | null {
+  if (identity === null) {
+    return null
+  }
+  return `${AI_FORM_DRAFT_PREFIX}${identityFingerprint(identity)}.`
 }
 
-/** 表单草稿键（toolCallId 在身份段之后，孤儿清理按前缀扫描即可）。 */
+/**
+ * 表单草稿键（toolCallId 在身份段之后，孤儿清理按前缀扫描即可）。
+ *
+ * <p>写入/读取草稿必然发生在有会话（因而有身份）的表单里；身份缺失 = 明确失败，
+ * 不生成无身份裸键。仅孤儿清理用 {@link formDraftPrefix} 的 nullable 语义表达"无身份不扫描"。
+ */
 export function formDraftStorageKey(
   toolCallId: string,
   identity: AiIdentity | null = currentAiIdentity()
 ): string {
-  return `${formDraftPrefix(identity)}${toolCallId}`
+  return `${AI_FORM_DRAFT_PREFIX}${identityFingerprint(requireIdentity(identity))}.${toolCallId}`
 }
 
-/** 页签会话锁名：带身份即带指纹（不同身份不得互相探活/接管）。 */
+/** 页签会话锁名；身份缺失 ⇒ 明确失败（不同身份不得互相探活/接管，也没有无身份锁名）。 */
 export function sessionLockName(
   sessionId: string,
   identity: AiIdentity | null = currentAiIdentity()
 ): string {
-  return identity
-    ? `${AI_SESSION_LOCK_PREFIX}${identityFingerprint(identity)}:${sessionId}`
-    : `${AI_SESSION_LOCK_PREFIX}${sessionId}`
+  return `${AI_SESSION_LOCK_PREFIX}${identityFingerprint(requireIdentity(identity))}:${sessionId}`
 }
 
 /**
  * 会话号收窄：唯一合法形态 = 十进制正整数字符串
  * （镜像键、锁名、路径参数都按字符串拼；空/非法一律 ''，调用方不得发送）。
  *
- * <p>数值形态不再接受：会话号来自 `sessionIdText`，JSON number 在消费端可能已被舍入，
- * 不能作为会话身份。
+ * <p>数值形态不再接受：线上 `sessionId` 由后端统一序列化为十进制字符串，JSON number 在消费端
+ * 可能已被舍入，不能作为会话身份。
  */
 export function normalizeSessionId(raw: unknown): string {
   return typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? raw : ''

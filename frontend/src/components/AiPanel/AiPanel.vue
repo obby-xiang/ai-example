@@ -752,7 +752,7 @@
                                       :field-errors="liveForm.fieldErrors"
                                       :initial-values="liveForm.values"
                                       :full-title="formBodyTitle(part)"
-                                      :upload-context="{ runId: liveForm.runId, toolCallId: liveForm.toolCallId, sessionId: ai.sessionId, signal: formAttachmentAbort.signal }"
+                                      :upload-context="{ runId: liveForm.runId, toolCallId: liveForm.toolCallId, signal: formAttachmentAbort.signal }"
                                       :show-header="false"
                                       flat
                                       @submit="onFormSubmit"

@@ -62,13 +62,6 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 		requestExtraBody = copyOf(requestExtraBody);
 	}
 
-	public ToolExecutionEnvelope(String runId, String sessionId, long tenantId, long userId, Long providerId,
-			String modelId, Map<String, Object> context, RunSnapshot.FrozenParams frozen, int round, int toolSteps,
-			long budgetArmedAtMs, int budgetSkippedBatches, long createdAtMs, String createdBy, long seqFloor) {
-		this(runId, sessionId, tenantId, userId, providerId, modelId, context, frozen, round, toolSteps,
-				budgetArmedAtMs, budgetSkippedBatches, createdAtMs, createdBy, seqFloor, null, false);
-	}
-
 	/**
 	 * 从轮次快照冻结一份执行信封（<b>生产构造口</b>；调用点 = 请求边界）。
 	 *
@@ -93,6 +86,9 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 	 * <p>承载形态兼容两种：本类实例（生产写入方的形态）或同名键的 Map（跨进程/序列化转手的形态）。
 	 * 任何缺字段/类型不可解析 ⇒ 返回 {@code null}（调用方按"不可恢复"失败关闭），
 	 * <b>绝不抛异常</b> —— 一个坏信封不能把整轮工具执行打断。
+	 *
+	 * <p>{@code requestExtraBodyPresent} 是当前协议的<b>必需字段</b>：Map 形态缺该键（或不是布尔）
+	 * 即判为坏信封，不猜测"继承当前扩展"。
 	 */
 	public static ToolExecutionEnvelope fromToolContext(Map<String, Object> toolContext) {
 		if (toolContext == null) {
@@ -114,6 +110,11 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 		if (StringUtils.isBlank(runId) || StringUtils.isBlank(createdBy)) {
 			return null;
 		}
+		Object presence = map.get("requestExtraBodyPresent");
+		if (!(presence instanceof Boolean requestExtraBodyPresent)) {
+			// 必需字段缺失/类型不符 ⇒ 坏信封（不冒充 present=false 去继承当前扩展）。
+			return null;
+		}
 		String sessionId = text(map.get("sessionId"));
 		long tenantId = longOrZero(map.get("tenantId"));
 		long userId = longOrZero(map.get("userId"));
@@ -128,15 +129,16 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 		long createdAtMs = longOrZero(map.get("createdAtMs"));
 		long seqFloor = longOrZero(map.get("seqFloor"));
 		Map<String, Object> requestExtraBody = copyOf(asMap(map.get("requestExtraBody")));
-		boolean requestExtraBodyPresent = Boolean.TRUE.equals(map.get("requestExtraBodyPresent"));
 		return new ToolExecutionEnvelope(runId, sessionId, tenantId, userId, providerId, modelId, context, frozen,
 				round, toolSteps, budgetArmedAtMs, budgetSkippedBatches, createdAtMs, createdBy,
 				Math.max(0L, seqFloor), requestExtraBody, requestExtraBodyPresent);
 	}
 
 	/**
-	 * 恢复成一份轮次快照（只含运行事实：身份/上下文/冻结参数与可选请求扩展/轮次/步数/预算/创建者/创建时刻）。
-	 * 旧信封缺少 requestExtraBodyPresent 时按 legacy 处理，不冒充新建冻结。
+	 * 恢复成一份轮次快照（只含运行事实：身份/上下文/冻结参数与请求扩展/轮次/步数/预算/创建者/创建时刻）。
+	 *
+	 * <p>{@code requestExtraBodyPresent=false} 不是可恢复状态（当前协议在创建快照时恒冻结 presence）：
+	 * 直接拒绝，绝不恢复成一份"未冻结扩展 ⇒ 续跑继承当前配置"的快照。
 	 *
 	 * <p>{@code createdAtMs}（以及 identity）原值带回 —— 恢复不是"新建一轮"，不能拿当前钟冒充；
 	 * {@code updatedAtMs} 才是本次落库时刻。
@@ -146,6 +148,10 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 	 * 不可能伪造审批。状态写 {@code RUNNING}（调用点正在驱动这一轮），取消标志不置。
 	 */
 	public RunSnapshot toSnapshot() {
+		if (!this.requestExtraBodyPresent) {
+			throw new IllegalStateException("Execution envelope lacks frozen request-extension presence runId="
+					+ this.runId + " (required field; refusing to inherit the current extension on resume)");
+		}
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(this.runId);
 		snapshot.setSessionId(this.sessionId);
@@ -160,16 +166,14 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 		snapshot.setBudgetSkippedBatches(this.budgetSkippedBatches);
 		snapshot.setCreatedBy(this.createdBy);
 		snapshot.setStatus(RunSnapshot.RUNNING);
-		// 创建时刻是本轮事实：原值带回（旧信封没有该字段时无从得知，才落到当前钟）。
+		// 创建时刻是本轮事实：原值带回（缺省 = 0 时只能落到当前钟，用于诊断）。
 		long now = System.currentTimeMillis();
 		snapshot.setCreatedAtMs(this.createdAtMs > 0L ? this.createdAtMs : now);
 		snapshot.setUpdatedAtMs(now);
 		if (this.frozen != null) {
 			snapshot.freezeParams(this.frozen);
 		}
-		if (this.requestExtraBodyPresent) {
-			snapshot.freezeRequestExtraBody(this.requestExtraBody);
-		}
+		snapshot.freezeRequestExtraBody(this.requestExtraBody);
 		return snapshot;
 	}
 

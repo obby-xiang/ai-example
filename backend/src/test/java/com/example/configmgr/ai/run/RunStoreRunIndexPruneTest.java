@@ -143,19 +143,42 @@ class RunStoreRunIndexPruneTest {
 		assertThat(dueMembers()).isEmpty();
 	}
 
-	// ── run 列表索引的读口：只读本身份、不探快照 ─────────────────────────────
+	// ── run 列表索引的读口：有界分页、只读本身份 ───────────────────────────────
 
 	@Test
-	void allRunIdsReadsOnlyTheCallersIdentityRunListWithoutTouchingSnapshots() {
+	void runListPageReadsOnlyTheCallersIdentityWithoutDeserializingSnapshots() throws Exception {
 		seedRunList(TENANT_A, USER_A, LIVE);
 		seedRunList(TENANT_A, USER_A, STALE);
 		seedRunList(TENANT_B, USER_B, "run-foreign");
+		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.RUNNING);
+		seedSnapshot(TENANT_A, USER_A, STALE, RunSnapshot.DONE);
+		seedSnapshot(TENANT_B, USER_B, "run-foreign", RunSnapshot.RUNNING);
 		this.fake.getCounts.clear();
 
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.store.allRunIds()).containsExactly(LIVE, STALE);
-		}
+		RunStore.RunListPage page = this.store.runListPage(TENANT_A, USER_A, 0L, 64);
+
+		assertThat(page.runIds()).containsExactly(LIVE, STALE);
+		assertThat(page.offset()).isZero();
+		assertThat(page.limit()).isEqualTo(64);
+		assertThat(page.nextOffset()).as("无摘除时推进量 = 本页读取条数").isEqualTo(2L);
+		assertThat(page.complete()).isTrue();
 		assertThat(this.fake.getCounts).as("读发现面不得逐个反序列化快照").isEmpty();
+	}
+
+	@Test
+	void runListPageDropsDeadMembersButKeepsMembersWithLiveSnapshots() throws Exception {
+		seedRunList(TENANT_A, USER_A, LIVE);
+		seedRunList(TENANT_A, USER_A, STALE);
+		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.DONE);
+
+		RunStore.RunListPage page = this.store.runListPage(TENANT_A, USER_A, 0L, 64);
+
+		assertThat(page.runIds()).as("死成员不进列表页").containsExactly(LIVE);
+		assertThat(page.nextOffset()).as("摘除后后续成员前移，推进量扣掉摘除数").isEqualTo(1L);
+		assertThat(page.complete()).isTrue();
+		assertThat(runList(TENANT_A, USER_A))
+			.as("快照仍存在的终态成员是历史发现面，不得删除；快照已不存在的死成员摘除")
+			.containsExactly(LIVE);
 	}
 
 	// ── 失败可观测（不抛、不猜） ──────────────────────────────────────────────

@@ -90,7 +90,7 @@ final class AttachmentLifecycleScenario implements ProductionScenario {
 				boolean rejected = false;
 				try {
 					fixture.controller.upload(new MockMultipartFile("file", "empty.txt", "text/plain", new byte[0]),
-							fixture.runId, fixture.toolCallId, fixture.sessionId);
+							fixture.runId, fixture.toolCallId, null);
 				}
 				catch (Exception ex) {
 					rejected = true;

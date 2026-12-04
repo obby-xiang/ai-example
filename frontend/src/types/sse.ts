@@ -25,9 +25,8 @@ export type ToolKind = 'CONFIRM' | 'FRONTEND' | 'BACKEND'
  * 工具结局维度（治理 P0-1 统一结果信封的 `outcome` 取值域；
  * 依据 `docs/research/调研-AI工具执行治理与互斥-2026-10-19.md` §6.4 P0-1）。
  *
- * 与 `ok` 的关系：`ok` 是旧协议的布尔二元、语义只覆盖"执行是否成功"；`outcome` 是八态
- * 真实结局，`ok:true` 并不蕴含 `outcome:'ok'`（业务失败但被异常处理器吞成文本时，后端按本字段
- * 如实报 `failed`）。**旧帧没有本字段 ⇒ 前端必须回落到 `ok` 三元**，不得臆造默认值。
+ * 当前协议的唯一结局来源。业务失败被异常处理器吞成文本时，后端按 `outcome` 如实报 `failed`，
+ * 前端不得从其他布尔字段反推成功；帧缺 `outcome` 时按真实降级处理（业务失败/未知）。
  *
  * `skipped`（契约增量，与后端已锁定）：上游确定性失败导致本工具**未执行**；信封 `code`
  * 通常为 `UPSTREAM_FAILED`。它是一等状态 —— 不是 `failed`，也不是"空"。
@@ -315,7 +314,6 @@ export interface SseToolResultFrame extends SseFrameBase {
   toolCallId: string
   name: string
   kind: ToolKind
-  ok: boolean
   executed: boolean
   executedBy?: string | null
   reused?: boolean
@@ -325,9 +323,8 @@ export interface SseToolResultFrame extends SseFrameBase {
   messageId?: string
   result?: string | null
   /**
-   * 治理 P0-1（统一结果信封）：结局八态。**可选** —— 旧后端帧没有该字段，此时前端按
-   * `ok` 三元回落（{@link ToolOutcome}）。带该字段时它**优先于 `ok`**：业务失败但被
-   * 异常处理器吞成文本的场景下 `ok` 仍为 true，只有 `outcome` 如实报 `failed`。
+   * 治理 P0-1（统一结果信封）：结局八态，后端当前恒发本字段。业务失败被异常处理器吞成文本时，
+   * 只有 `outcome` 如实报 `failed`；缺字段（损坏/非当前协议帧）按真实降级处理。
    */
   outcome?: ToolOutcome
   /** 治理 P0-1：错误码（可选，null = 无码）；一期只落段/展示二期，卡面不展示 */
@@ -428,7 +425,6 @@ export interface SseFrontendToolResultFrame extends SseFrameBase {
   type: 'frontend_tool_result'
   toolCallId: string
   name: string
-  ok: boolean
   executed: boolean
   /** 待决条目的最终状态（BLOCKED = 被防线③拦下） */
   status?: PendingStatus | string
@@ -436,9 +432,8 @@ export interface SseFrontendToolResultFrame extends SseFrameBase {
   messageId?: string
   result?: string | null
   /**
-   * 治理 P0-1（统一结果信封，I1 收口）：结局八态，契约同 `tool_result` 帧。**可选** ——
-   * 旧后端帧没有该字段（此时前端走原 `status` 旧表 + ok 三元）；带该字段时**优先于**
-   * `status`/`ok`（`status='FRONTEND_RESULT'` 不再把 `ok=false` 盖成成功）。
+   * 治理 P0-1（统一结果信封，I1 收口）：结局八态，契约同 `tool_result` 帧。后端当前恒发
+   * 本字段并优先于 `status` 词表；缺字段时按 `status` 词表/失败降级。
    */
   outcome?: ToolOutcome
   /** 治理 P0-1：错误码（可选，null = 无码）；一期不参与卡面判定 */

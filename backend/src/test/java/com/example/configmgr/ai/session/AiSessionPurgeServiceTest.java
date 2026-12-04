@@ -14,6 +14,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
@@ -142,8 +143,8 @@ class AiSessionPurgeServiceTest {
 			.doesNotContainKey(this.fixture.store.sessionCurrentKey(SESSION_A));
 		assertThat(this.fixture.fake.zsets.getOrDefault(runListIndexKey(), java.util.Map.of()))
 			.as("身份 run 索引里不得再有 run-a").doesNotContainKey("run-a");
-		assertThat(this.fixture.store.allRunIds()).as("重启扫描的发现面只剩 B（A 不会复活）")
-			.containsExactly("run-b");
+		assertThat(this.fixture.store.runListPage(TENANT_A, USER_A, 0L, 64).runIds())
+			.as("重启扫描的发现面只剩 B（A 不会复活）").containsExactly("run-b");
 		assertThat(this.fixture.store.get("run-a")).isNull();
 		assertThat(this.fixture.store.sessionCurrentRunId(SESSION_A)).isNull();
 		assertThat(countFeedback(SESSION_A)).isZero();
@@ -315,6 +316,20 @@ class AiSessionPurgeServiceTest {
 	}
 
 	@Test
+	void purgeDeletesTheSessionActivityShardCursorKey() {
+		String draftKey = CreateTaskDraftStore.sessionKey(SESSION_A);
+		this.fixture.fake.hashes.put(draftKey, new LinkedHashMap<>(Map.of("42", "{}")));
+		String cursorKey = TenantKeyScope.scoped(SessionActivityRenewal.SHARD_CURSOR_PREFIX, SESSION_A);
+		this.fixture.fake.hashes.put(cursorKey, new LinkedHashMap<>(Map.of("pass", "7", "runsScan", "42")));
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).as("errors=" + result.errors() + " warnings=" + result.warnings()).isTrue();
+		assertThat(this.fixture.fake.hashes).as("活动续期游标不靠 TTL 自然过期").doesNotContainKey(cursorKey);
+		assertThat(this.fixture.fake.deleted).contains(cursorKey);
+	}
+
+	@Test
 	void createTaskDraftDeleteFailureIsReportedThenRetriedToCompletion() {
 		String draftKey = CreateTaskDraftStore.sessionKey(SESSION_A);
 		this.fixture.fake.hashes.put(draftKey, new LinkedHashMap<>(Map.of("42", "{}")));
@@ -424,7 +439,8 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.cancellations.cancelState("run-a"))
 			.as("重启续跑扫描看到的是 CANCELLED（不会复活执行）")
 			.isEqualTo(CancellationRegistry.CancelState.CANCELLED);
-		assertThat(this.fixture.store.allRunIds()).as("活跃 run 仍可被发现，但带着取消标志").contains("run-a");
+		assertThat(this.fixture.store.runListPage(TENANT_A, USER_A, 0L, 64).runIds())
+			.as("活跃 run 仍可被发现，但带着取消标志").contains("run-a");
 		this.fixture.memory.saveAll(SESSION_A, List.of(new UserMessage("终局迟到写回")));
 		assertThat(this.fixture.fake.lists).as("活跃 run 延后期间，终局记忆写仍被 guard 拒绝")
 			.doesNotContainKey(this.fixture.memory.keyFor(SESSION_A));

@@ -50,7 +50,7 @@ import java.util.Set;
  *
  * <h2>上传预算（2026-10-29 修复批）</h2>
  * 件数上限 = 表单 schema 里的 attachment 字段数（每个字段只装一个 fileId），总量上限 =
- * {@link #MAX_TOTAL_ATTACHMENT_BYTES}；归属的 sessionId 只认轮次快照（不采信请求参数）。
+ * {@link #MAX_TOTAL_ATTACHMENT_BYTES}；归属的 sessionId 只认轮次快照。
  */
 @Slf4j
 @RestController
@@ -105,10 +105,9 @@ public class GenerativeFormAttachmentController {
     /**
      * 上传一件附件（返回 fileId / fileName / size / contentType；不含存储路径）。
      *
-     * <p><b>{@code sessionId} 请求参数不再采信</b>（2026-10-29 修复批）：它进的是"会话 → 附件"索引，
-     * 信客户端就等于允许任何调用方把文件挂到<b>别的会话</b>名下（那个会话销毁时会被连带删除）。
-     * 归属的权威值只有一个：本轮次快照的 {@code sessionId}（待决条目就挂在这一轮上）。
-     * 参数保留只为兼容旧前端（值被忽略）。
+     * <p>归属的权威值只有一个：本轮次快照的 {@code sessionId}（待决条目就挂在这一轮上，见
+     * {@link #authoritativeSessionId(String)}）。接口不接受调用方自报的会话，否则任何调用方都能把
+     * 文件挂到<b>别的会话</b>名下（那个会话销毁时会被连带删除）。
      *
      * <p><b>{@code fieldKey}</b>（可选）：本次上传要填的 attachment 字段。带了就必须是<b>这张表单</b>
      * schema 里的 attachment 字段 —— 否则前端拿到的 fileId 永远填不进任何字段（也不会被提交消费，
@@ -118,7 +117,6 @@ public class GenerativeFormAttachmentController {
     public ApiResponse<Map<String, Object>> upload(@RequestParam("file") MultipartFile file,
                                                    @RequestParam("runId") String runId,
                                                    @RequestParam("toolCallId") String toolCallId,
-                                                   @RequestParam(value = "sessionId", required = false) String clientSessionId,
                                                    @RequestParam(value = "fieldKey", required = false) String fieldKey) throws Exception {
         UploadValidation validation = validateUpload(file, runId, toolCallId, fieldKey);
         FormAttachmentStore.Attachment stored = storeUpload(file, validation, runId, toolCallId);
@@ -250,14 +248,6 @@ public class GenerativeFormAttachmentController {
     }
 
     /**
-     * 兼容重载：旧调用方不带目标字段（限额仍按表单总附件位）。
-     */
-    public ApiResponse<Map<String, Object>> upload(MultipartFile file, String runId, String toolCallId,
-                                                   String clientSessionId) throws Exception {
-        return upload(file, runId, toolCallId, clientSessionId, null);
-    }
-
-    /**
      * 解析选项数据源（只认注册表里的 id）。
      */
     @GetMapping("/option-sources/{sourceId}")
@@ -278,7 +268,7 @@ public class GenerativeFormAttachmentController {
      * 归属的权威会话：本轮次快照的 {@code sessionId}（待决条目属于这一轮）。
      *
      * <p>读不到（快照缺失/读取失败）就<b>拒绝上传</b>（fail-closed）：没有 sessionId 的登记不进会话索引，
-     * 会话销毁时看不见它 ⇒ 文件成孤儿。同理绝不回落到请求参数 —— 那等于把"文件归属谁"交给调用方。
+     * 会话销毁时看不见它 ⇒ 文件成孤儿。同理绝不由调用方指定归属 —— 那等于把"文件归属谁"交给请求方。
      */
     private String authoritativeSessionId(String runId) {
         RunSnapshot snapshot;

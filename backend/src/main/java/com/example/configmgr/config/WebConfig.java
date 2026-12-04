@@ -2,7 +2,8 @@ package com.example.configmgr.config;
 
 import com.example.configmgr.ai.tenant.TenantIdentityFilter;
 import com.example.configmgr.ai.web.AiController;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,10 +13,25 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
+
+    /**
+     * 默认允许源：仅本机开发前端。
+     *
+     * <p>部署 profile 必须用 {@code app.web.cors.allowed-origins} 显式给出真实源。
+     */
+    static final String DEFAULT_ALLOWED_ORIGINS = "http://localhost:*,http://127.0.0.1:*";
+
+    /**
+     * 逗号分隔的 origin pattern。用 String + Commons {@code StringUtils.split} 显式解析，
+     * 不依赖 {@code @Value} 对集合类型的隐式转换（裸容器不会按逗号拆分）。
+     */
+    @Value("${app.web.cors.allowed-origins:http://localhost:*,http://127.0.0.1:*}")
+    private String allowedOrigins = DEFAULT_ALLOWED_ORIGINS;
 
     /**
      * CORS（I5）：必须<b>显式注册且排在身份过滤器之前</b>。
@@ -28,7 +44,7 @@ public class WebConfig implements WebMvcConfigurer {
      */
     @Bean
     public FilterRegistrationBean<CorsFilter> corsFilter() {
-        CorsConfiguration config = corsConfiguration();
+        CorsConfiguration config = corsConfiguration(this.allowedOrigins);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", config);
@@ -43,14 +59,19 @@ public class WebConfig implements WebMvcConfigurer {
     /**
      * CORS 配置本体（包内可见：用例要断言"自定义响应头可被前端读到"）。
      *
+     * <p><b>允许源（SEC-03）</b>：来自 {@code app.web.cors.allowed-origins}（逗号分隔的 Spring
+     * origin pattern），默认只放行本机开发前端；部署 profile 必须显式配置真实前端源。
+     * 因为 {@code allowCredentials(true)}，任何位置出现裸 {@code *} 都直接拒绝启动，
+     * 不允许"credentials + 通配源"的组合。空白项被丢弃，空列表等价于不开放跨源。
+     *
      * <p><b>exposedHeaders（C-1）</b>：浏览器只把 {@code Access-Control-Expose-Headers} 里列出的
      * 自定义响应头交给 JS。reattach 用 {@code archive-trimmed/archive-from/archive-to} 告知
      * "归档缺口"，不加这一项时后端发了、跨源前端 {@code headers.get(...)} 恒为 null
      * （静默降级成"永远没有裁剪"）。前端走 fetch 消费 SSE，因此这里是契约的一部分。
      */
-    static CorsConfiguration corsConfiguration() {
+    static CorsConfiguration corsConfiguration(String configuredOrigins) {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("http://localhost:*", "http://127.0.0.1:*"));
+        config.setAllowedOriginPatterns(validatedOrigins(configuredOrigins));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         config.setAllowedHeaders(List.of("*"));
         config.setExposedHeaders(List.of(AiController.HEADER_ARCHIVE_TRIMMED, AiController.HEADER_ARCHIVE_FROM,
@@ -58,6 +79,23 @@ public class WebConfig implements WebMvcConfigurer {
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
         return config;
+    }
+
+    private static List<String> validatedOrigins(String configuredOrigins) {
+        List<String> origins = new ArrayList<>();
+        String[] parts = StringUtils.split(StringUtils.defaultString(configuredOrigins), ',');
+        if (parts != null) {
+            for (String origin : parts) {
+                if (StringUtils.isNotBlank(origin)) {
+                    origins.add(origin.strip());
+                }
+            }
+        }
+        if (origins.contains("*")) {
+            throw new IllegalStateException(
+                    "app.web.cors.allowed-origins must not contain '*' while credentials are enabled");
+        }
+        return List.copyOf(origins);
     }
 
     /**

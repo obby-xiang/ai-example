@@ -16,9 +16,9 @@
  *   **当前身份**的轮次，所以和前端 `utils/ai-identity.ts`、后端 `TenantIdentityFilter.EXCLUDED_EXACT`
  *   一样把它们留在边界内（漏带头 = 400，扫别人的轮在边界上就不成立）。业务数据（`/api/tasks` 等）
  *   与模型配置**不加**身份头。</li>
- * <li>{@link newAiSession}：先 `POST /api/ai/session` 取号，**只认 `sessionIdText`**（原始响应
- *   文本正则），禁止读 JSON `sessionId` number（`long` 可能超过 2^53，double 会静默变值）。
- *   号值由后端 `IdGenerator` 发放（当前实现 = 毫秒时间戳），**不按位数**判定合法性；撞号（同毫秒）
+ * <li>{@link newAiSession}：先 `POST /api/ai/session` 取号，读取 `data.sessionId`（后端统一序列化的
+ *   十进制字符串；号是 `long`，可能超过 2^53，不能当 JSON number 读）。号值由后端
+ *   `IdGenerator` 发放（当前实现 = 毫秒时间戳），**不按位数**判定合法性；撞号（同毫秒）
  *   由后端回 503 `SESSION_ID_UNAVAILABLE`，这里做有界重试。</li>
  * <li>页面身份 = `sessionStorage['ai-identity']`；直连身份必须与它一致（{@link expectSameIdentity}），
  *   否则取证会跨身份（读别人的历史 / 把镜像写到别的身份下）。</li>
@@ -131,32 +131,23 @@ export function aiRequestOptions<T extends object>(
 const LONG_MAX = 9223372036854775807n
 
 /**
- * 后端发号：`POST /api/ai/session` → **只认 `sessionIdText`**。
+ * 后端发号：`POST /api/ai/session` → `data.sessionId` 是十进制字符串。
  *
- * <p>为什么不 `res.json()` 取号：号是 `long`，可能超过 `2^53`，JSON number 在 JS 里会被静默解析成
- * 另一个数且不报错；`sessionIdText` 是后端 `Long.toString` 的**权威十进制字符串**。
+ * <p>号是 `long`，后端统一序列化为字符串，所以 `JSON.parse` 后按字符串取值即可；不做 Number 往返，
+ * 也不读原始文本里的数字字段。
  *
  * <p><b>不按位数判定</b>：发号实现是 `TimestampIdGenerator`（`System.currentTimeMillis()`，当前 13 位），
  * 位数字随实现变化（毫秒时间戳 / 雪花 / 序列号），拿固定位数当"精度丢失"判据必然漂移。
- * 这里只校验三件事：十进制正整数（无前导零、非 0）、不超过 `long` 上界、与同一响应里的
- * `sessionId` number 自洽（仅在该 number 可安全表示时逐字比对）。
+ * 这里只校验两件事：十进制正整数（无前导零、非 0）、不超过 `long` 上界。
  */
-export function parseSessionIdText(text: string): string {
-  const matched = /"sessionIdText"\s*:\s*"([1-9]\d*)"/.exec(text)
-  if (matched === null) {
-    throw new Error(`POST /api/ai/session 未返回 sessionIdText（禁止读 JSON number）：${text.slice(0, 400)}`)
+export function parseSessionId(body: unknown): string {
+  const data = (body as { data?: { sessionId?: unknown } } | null)?.data
+  const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : ''
+  if (!/^[1-9]\d*$/.test(sessionId)) {
+    throw new Error(`POST /api/ai/session 未返回十进制字符串 sessionId：${JSON.stringify(body).slice(0, 400)}`)
   }
-  const sessionId = matched[1]
   if (BigInt(sessionId) > LONG_MAX) {
-    throw new Error(`sessionIdText 超出 long 上界（不是本端点发的号）：${sessionId}`)
-  }
-  // 与响应自洽：number 能安全表示时必须与文本逐字相等；超过 2^53 的 number 已失真，不回读比对。
-  const numberText = /"sessionId"\s*:\s*(-?\d+)/.exec(text)?.[1]
-  if (numberText !== undefined) {
-    const asNumber = Number(numberText)
-    if (Number.isSafeInteger(asNumber) && String(asNumber) !== sessionId) {
-      throw new Error(`sessionIdText 与响应 sessionId 不一致：${sessionId} vs ${numberText}`)
-    }
+    throw new Error(`sessionId 超出 long 上界（不是本端点发的号）：${sessionId}`)
   }
   return sessionId
 }
@@ -172,7 +163,7 @@ export async function newAiSession(base: string, identity: AiIdentity = AI_IDENT
     const res = await fetch(url, { method: 'POST', headers: aiIdentityHeaders(identity) })
     const text = await res.text()
     if (res.ok) {
-      return parseSessionIdText(text)
+      return parseSessionId(JSON.parse(text))
     }
     // 撞号：毫秒时间戳发号，同一毫秒（含跨实例）可能撞上已有会话 —— 后端保旧会话并回 503。
     // 其它失败（400/500/身份头缺失）立即上抛，不重试。

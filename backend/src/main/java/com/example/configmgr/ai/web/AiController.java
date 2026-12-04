@@ -2053,13 +2053,29 @@ public class AiController {
         return ApiResponse.ok(runner.scan(true));
     }
 
+    /**
+     * 当前身份的一页轮次列表（<b>有界分页 + 权威续页游标</b>）。
+     *
+     * <p>响应恒为 {@code {items, offset, limit, nextOffset, complete}}：
+     * {@code items} 是本页投影（保持数组语义），{@code offset/limit} 是本次实际生效的起点与页大小，
+     * {@code nextOffset} 是服务端权威续页位置，{@code complete} 表示已到索引末尾。
+     * 续页必须原样使用 {@code nextOffset}，<b>不得</b>按 {@code items.size()} 推算 ——
+     * 死成员对账失败时死成员会留在索引里但不产生列表项，条目数会小于推进量。
+     *
+     * <p>{@code limit} 缺省/非正取服务端默认页，超过硬上限按上限截断。列表索引还会顺手对账本页的
+     * 死成员（快照已不存在），权威快照仍存在的终态轮次保留在列表里。
+     */
     @GetMapping("/runs")
-    public ApiResponse<List<Map<String, Object>>> runs() {
+    public ApiResponse<ResumeService.RunPage> runs(
+            @RequestParam(value = "offset", required = false, defaultValue = "0") long offset,
+            @RequestParam(value = "limit", required = false, defaultValue = "64") int limit) {
         ResumeService service = this.resumeService.getIfAvailable();
         if (service == null) {
-            return ApiResponse.ok(List.of());
+            long start = Math.max(0L, offset);
+            return ApiResponse.ok(new ResumeService.RunPage(List.of(), start,
+                    RunStore.effectiveRunListPageSize(limit), start, true));
         }
-        return ApiResponse.ok(service.listRuns());
+        return ApiResponse.ok(service.listRuns(offset, limit));
     }
 
     @GetMapping("/runs/{runId}")

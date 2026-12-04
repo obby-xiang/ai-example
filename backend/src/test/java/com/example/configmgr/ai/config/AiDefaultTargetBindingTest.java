@@ -479,7 +479,8 @@ class AiDefaultTargetBindingTest {
 				this.fixture.settingRepository, this.fixture.auditRepository,
 				new AiKeyCipher(AiConfigTestFixture.KEK_A), new AiEndpointGuard(this.fixture.properties),
 				transactionManager, service,
-				registry, AiConfigTestFixture.idGenerator());
+				new AiConfigVersionPublisher(this.fixture.settingRepository, service, registry),
+				AiConfigTestFixture.idGenerator());
 	}
 
 	private String chat(ProviderRuntime runtime) {

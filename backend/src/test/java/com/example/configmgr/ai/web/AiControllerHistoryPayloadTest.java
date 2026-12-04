@@ -271,7 +271,7 @@ class AiControllerHistoryPayloadTest {
 		pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.SKIPPED.wire());
 		pending.setCode(code);
 
-		out.toolResult(pending, false, false, "内部排障原文");
+		out.toolResult(pending, false, "内部排障原文");
 
 		Map<String, Object> frame = frameStore.events("run-user-text-code").get(0);
 		org.assertj.core.api.Assertions.assertThat(frame)
@@ -282,7 +282,7 @@ class AiControllerHistoryPayloadTest {
 				.contains("这一步没有执行").doesNotContain("内部排障原文");
 
 		pending.setKind(com.example.configmgr.ai.run.PendingToolCall.KIND_FRONTEND);
-		out.frontendToolResult(pending, false, "内部排障原文");
+		out.frontendToolResult(pending, "内部排障原文");
 		Map<String, Object> frontendFrame = frameStore.events("run-user-text-code").get(1);
 		org.assertj.core.api.Assertions.assertThat(frontendFrame)
 				.containsEntry("type", "frontend_tool_result")
@@ -352,7 +352,7 @@ class AiControllerHistoryPayloadTest {
 		pending.setArguments("{\"type\":\"EXPORT\",\"openWizard\":" + openWizard + "}");
 		pending.setCreatedTaskId(taskId);
 
-		out.toolResult(pending, true, false, modelText);
+		out.toolResult(pending, false, modelText);
 
 		Map<String, Object> frame = frameStore.events("run-create-task-user-text").getLast();
 		org.assertj.core.api.Assertions.assertThat(frame).containsEntry("userTextCode", expectedCode);

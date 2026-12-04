@@ -114,7 +114,7 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 
 		SseChatEmitter out = emitter(frames, maxFrameBytes);
 		FrameWire wire = FrameWire.attachTo(out);
-		out.toolResult(executed("call-cap"), true, false, "x".repeat(4000));
+		out.toolResult(executed("call-cap"), false, "x".repeat(4000));
 
 		List<String> payloads = wire.payloads();
 		// 订阅者游标 0 ⇒ 先补齐归档里的预置帧（12 位号），再投本帧：末条才是本帧。

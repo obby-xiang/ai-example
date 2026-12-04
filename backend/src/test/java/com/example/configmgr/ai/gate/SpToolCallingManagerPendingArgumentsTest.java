@@ -301,7 +301,7 @@ class SpToolCallingManagerPendingArgumentsTest {
         assertThat(result.conversationHistory().toString()).contains(CreateTaskReferenceResolver.UNRESOLVED_CODE);
         verify(this.emitter, never()).toolStart(any(PendingToolCall.class));
         verify(this.emitter, never()).toolResult(any(PendingToolCall.class),
-                org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean(), anyString());
+                org.mockito.ArgumentMatchers.anyBoolean(), anyString());
     }
 
     @Test

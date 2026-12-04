@@ -59,7 +59,7 @@ class AiSessionControllerRenumberJitterTest {
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 		assertThat(response.getBody()).isNotNull();
-		assertThat(response.getBody().getData()).containsEntry("sessionIdText", "1700000000125");
+		assertThat(response.getBody().getData()).containsEntry("sessionId", 1_700_000_000_125L);
 		assertThat(controller.drawn()).as("每次重取都重新抽一次（不是固定步长）").containsExactly(1L, 3L);
 		assertThat(controller.drawn())
 			.allSatisfy(millis -> assertThat(millis).isBetween(1L, (long) AiSessionController.RENUMBER_JITTER_MAX_MILLIS));

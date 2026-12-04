@@ -34,7 +34,7 @@ import static org.mockito.Mockito.when;
  * <li>{@code app.ai.resilience.inter-event-timeout = 90s} —— 上游两次事件之间可以静默这么久。</li>
  * </ul>
  * 判死阈值比它们短、或把心跳当业务活动，都会把活轮判成僵尸并接管（同一轮执行两遍）。
- * 本用例走真实的 {@link ResumeService#listRuns()} 口径，锁四种现场：
+ * 本用例走真实的 {@link ResumeService#listRuns(long, int)} 口径，锁四种现场：
  * 慢工具、慢吐字、只有心跳的卡死、真僵尸。
  */
 class ResumeServiceZombieThresholdTest {
@@ -164,9 +164,9 @@ class ResumeServiceZombieThresholdTest {
 	}
 
 	private Map<String, Object> onlyItem() {
-		List<Map<String, Object>> runs = this.service.listRuns();
+		List<Map<String, Object>> runs = this.service.listRuns(0L, RunStore.RUN_LIST_PAGE_SIZE).items();
 		assertThat(runs).hasSize(1);
-		return runs.get(0);
+		return runs.getFirst();
 	}
 
 }

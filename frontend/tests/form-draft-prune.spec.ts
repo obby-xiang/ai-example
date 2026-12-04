@@ -3,10 +3,13 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { FORM_DRAFT_PREFIX, formDraftKey, pruneFormDrafts } from '@/utils/form-draft'
-import { AI_IDENTITY_KEY } from '@/utils/ai-identity'
+import { AI_IDENTITY_KEY, resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
 
 beforeEach(() => {
   sessionStorage.clear()
+  // 草稿键恒带身份指纹；无身份裸键已删除，本文件按真实身份现场铺草稿。
+  resetAiIdentityCache()
+  writeAiIdentity({ tenantId: 7, userId: 71 })
 })
 
 describe('pruneFormDrafts', () => {
@@ -24,14 +27,18 @@ describe('pruneFormDrafts', () => {
     expect(sessionStorage.getItem('cm.ai.form.draftx')).toBe('not-a-draft')
   })
 
-  it('空白名单 ⇒ 清光本页签草稿，但绝不调用 clear()', () => {
+  it('空白名单 ⇒ 清光当前身份的草稿，但绝不调用 clear()，也不碰无身份旧键', () => {
     sessionStorage.setItem(formDraftKey('a'), '{}')
+    sessionStorage.setItem(formDraftKey('b'), '{}')
+    // 无身份指纹的旧键不在当前身份的扫描面：不迁移、不清理。
     sessionStorage.setItem(FORM_DRAFT_PREFIX + 'b', '{}')
     // 非草稿键（身份是页签级状态，绝不能被孤儿清理带走）当哨兵
     sessionStorage.setItem(AI_IDENTITY_KEY, '{"tenantId":7,"userId":71}')
 
     expect(pruneFormDrafts([])).toBe(2)
-    expect(sessionStorage.length).toBe(1)
+    expect(sessionStorage.getItem(formDraftKey('a'))).toBeNull()
+    expect(sessionStorage.getItem(formDraftKey('b'))).toBeNull()
+    expect(sessionStorage.getItem(FORM_DRAFT_PREFIX + 'b')).toBe('{}')
     expect(sessionStorage.getItem(AI_IDENTITY_KEY)).toBe('{"tenantId":7,"userId":71}')
   })
 })

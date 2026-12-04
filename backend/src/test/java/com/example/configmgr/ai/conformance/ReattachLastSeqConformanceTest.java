@@ -344,7 +344,7 @@ class ReattachLastSeqConformanceTest {
 		this.out.suspended(List.of(pending("c-1")), this.store.runKey(RUN_ID), this.store.pendingKey(RUN_ID),
 				this.store.instanceId());
 		this.out.toolStart(pending("c-1"));
-		this.out.toolResult(pending("c-1"), true, false, "导出作业已启动（作业 #4242）");
+		this.out.toolResult(pending("c-1"), false, "导出作业已启动（作业 #4242）");
 		this.out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
 	}
 
@@ -366,8 +366,7 @@ class ReattachLastSeqConformanceTest {
 		pending.setName("start_export");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setArguments("{\"taskId\":7}");
-		// tool_result 帧的 ok=true 必须与 outcome=ok 一致（SseChatEmitter 的 M4 一致性断言），
-		// 故语料条目按"已执行"构造；本类断言的是帧序/续号，与条目态无关。
+		// 语料条目按"已执行"构造；本类断言的是帧序/续号，与条目态无关。
 		pending.setStatus(PendingToolCall.EXECUTED);
 		return pending;
 	}

@@ -227,7 +227,7 @@ final class AttachmentScenarioSupport {
 			MockMultipartFile file = new MockMultipartFile("file", name, "text/plain", content);
 			this.support.identity(() -> {
 				try {
-					this.controller.upload(file, runId, toolCallId, this.sessionId);
+					this.controller.upload(file, runId, toolCallId, null);
 				}
 				catch (Exception ex) {
 					throw new IllegalStateException(ex);

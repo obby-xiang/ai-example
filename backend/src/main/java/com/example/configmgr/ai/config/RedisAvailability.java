@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.observe.RedisDegradation;
+import com.example.configmgr.common.ErrorCodes;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.RedisCallback;
@@ -191,7 +192,7 @@ public class RedisAvailability {
 
 	/** 503 响应体的 code。 */
 	public static String code() {
-		return "AI_REDIS_UNAVAILABLE";
+		return ErrorCodes.AI_REDIS_UNAVAILABLE;
 	}
 
 	/**

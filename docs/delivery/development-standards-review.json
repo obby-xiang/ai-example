@@ -12851,6 +12851,402 @@
           "reason": "AGENTS.md 单段替换已逐 hunk 复核并经 K3.1 Pro 短会话独立审查 APPROVED；独立审查须独立于施工者、同一审查者可连续复核短返修的边界已写明；纯文档无编译/测试/运行，编译与测试为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1e2a88a0446304e8aff6e17ad2ad40bd1fcf21e63043defe1020093ab6639163",
+      "status": "reviewed",
+      "reason": "对最终暂存区逐文件、逐 hunk 复核，并与 p1-final-review-6.md 的独立 APPROVED 结论及注释 Minor 修复后同一审查者的复核 APPROVED 核对。git 暂存 173 个路径（含 1 个 rename），standards 禁用 rename detection 展开为 174 条：covered 57、排除测试/测试文档/测试脚本 117。本批覆盖 P1 协议、存储与安全：sessionId 单字符串字段、附件归属只认轮次快照、SSE outcome-only、run 列表有界分页与 nextOffset 契约、RunStore/ResumeService 去 legacy 索引与回退、SessionActivityRenewal 分片游标与每拍 8 run、Lease 4096 墓碑 fail-closed、SessionGate 有界清扫、工具名单一注册表启动校验、KB 原子 TTL 30 分钟、附件与观测 TTL 统一、H2 默认关闭与 CORS 允许源、前端身份键 fail-closed。IDEA Reformat Code 已对 38 个纳管生产 Java 执行；IDE 默认样式对 27 个文件产生约 1.17 万行整文件 tab 转 4 空格、Javadoc 展开、Allman 转 K&R、import 空行和文本块尾随空格等无关重排，按最小改动整体回退并逐 hunk 记录于 p1-commit-prep.md，回退后逐字节一致，格式化净变化为 0。主控已执行后端 mvn -o -q -s maven-settings.xml -DskipTests test-compile 成功、前端 npm run build 成功；格式化未改变生产代码，故未重复编译。真实 Redis/Redis Cluster、多实例、真实 24h TTL/purge、HTTP/SSE/E2E、浏览器与压测均为 NOT_RUN，未据此主张运行通过。",
+      "reviewedAt": "2026-12-04T23:57:27+08:00",
+      "reviewer": "P1 最终独立审查 p1-final-review-6 APPROVED（注释 Minor 复核后同一审查者 APPROVED）+ DeepSeek 提交准备代理逐文件逐 hunk 核对",
+      "specChanges": [
+        {
+          "change": "POST /api/ai/session 的 data 收敛为唯一字段 sessionId，值为后端统一序列化的十进制字符串；删除 sessionIdText 双字段，前端、脚本、E2E 与文档同步只读 data.sessionId。",
+          "reason": "long 走 JSON number 在 JS 端超过 2^53 会静默丢精度，双字段并存还会让消费方各自选口径。",
+          "impact": "接口响应、前端类型/解析、验证脚本与文档统一为单字符串字段；不接受 number 形态或旧 sessionIdText。"
+        },
+        {
+          "change": "表单附件上传删除调用方自报的 clientSessionId 参数与兼容重载，附件归属只认轮次快照的 sessionId；前端上传上下文与 FormRenderer 不再携带 sessionId。",
+          "reason": "采信客户端会话号会把文件挂到别的会话名下，并在该会话销毁时被连带删除。",
+          "impact": "上传接口只按当前 run 快照归属；旧参数不再被接受或忽略，调用方必须移除该入参。"
+        },
+        {
+          "change": "SSE tool_result 与 frontend_tool_result 不再输出冗余 ok 字段，outcome 成为唯一结局来源；删除 TOOL_RESULT_OUTCOME_MISMATCH 错误码与中英文文案，前端类型、reducer、验证脚本只按 outcome 判定。",
+          "reason": "ok 只覆盖二元成功且可能与八态 outcome 矛盾，双字段会让业务失败被误判为成功。",
+          "impact": "后端帧、前端消费、E2E 断言统一 outcome；缺字段按真实失败/未知降级，不得从其他布尔反推成功。"
+        },
+        {
+          "change": "GET /api/ai/runs 改为有界分页：默认 64、上限 256，响应返回 items、offset、limit、nextOffset、complete；续页必须使用服务端 nextOffset，不得按 items.size() 推算。",
+          "reason": "无界列表与按条目数续页在死成员对账失败时会漏页或重复，长会话会拖垮读路径。",
+          "impact": "REST 合同、ResumeService、RunStore、前端与验证脚本按权威游标续页；complete=true 表示索引结束。"
+        },
+        {
+          "change": "RunStore/ResumeService 删除裸键、legacy tag、0/0 记录等旧索引回退；恢复索引改为有界对账轮转，死成员在分页读取时按快照缺失摘除。",
+          "reason": "项目未上线，不再保留旧数据兼容；无界全表扫描与隐式回退会把历史残留变成运行路径。",
+          "impact": "缺少当前协议字段的记录按坏数据/fail-closed 处理；索引不一致由有界对账收敛，不恢复旧键读取。"
+        },
+        {
+          "change": "SessionActivityRenewal 改为按会话分片游标续期：每拍最多处理 8 个 run、每个 run 每拍最多一次 HSCAN，pending 固定 512 成员/64 KiB，表单未完成即停拍并保留 offset，页完成才推进。",
+          "reason": "旧实现先截断再轮转无法覆盖超预算成员，且 1441 run 在 24h TTL 内无法闭合。",
+          "impact": "游标 HASH 纳入会话键登记、TTL 与 purge；失败不推进游标；纯字节 oversized 走专门 WARN。"
+        },
+        {
+          "change": "LeaseService ended 墓碑固定容量 4096，满额后拒绝登记并置实例级 fail-closed，authority 在无墓碑/持有视图时返回 UNAVAILABLE；不做 TTL/LRU 淘汰。",
+          "reason": "LOST 墓碑一旦被自动清理就会让旧持有者重新可写，fencing 失效；内存必须有确定上界。",
+          "impact": "超容量实例进入只读 fail-closed，已有 LOST/UNAVAILABLE 与 HELD 视图不受影响。"
+        },
+        {
+          "change": "SessionGate 在 acquire 入口与同会话冲突时执行有界过期 holder 清扫，只清过期、watchdog 已停且不再持锁的残留。",
+          "reason": "残留会把会话永久钉在 409，但无界清扫会让取门路径随残留数线性变慢。",
+          "impact": "活跃持有不被清；清扫次数有固定上限，僵尸轮仍由判死路径收口。"
+        },
+        {
+          "change": "工具名收敛为 AiToolNames 单一注册表（生产 36 项），AiTools/KbTools 使用常量；ToolRegistry 在生产装配启动时校验注册表与实际回调集合完全一致，缺失或多余即启动失败。",
+          "reason": "表里有而注册没有会拦住不存在的工具，注册有而表里没有会让守卫/披露漏项。",
+          "impact": "生产启动 fail-fast；轻装配测试缺少两个生产工具 bean 时跳过全集校验。"
+        },
+        {
+          "change": "KB Redis 缓存取号与 TTL 在同一 Lua 脚本内完成，文档/文档 id 索引/清单/代次统一 30 分钟 TTL 并随成功写入或 304 活动续期；KbCacheStore 接口清理不再需要的方法。",
+          "reason": "无 TTL 的 KB 键会永久残留，INCR 与 PEXPIRE 分开会在进程中断时留下无过期键。",
+          "impact": "缓存键生命周期与刷新周期对齐；Redis 不可用时仍按既有降级路径处理。"
+        },
+        {
+          "change": "Redis 表单附件登记/墓碑/索引/touch 与 SettlementObservationStore 统一取 clamp 后的有效会话 TTL（默认 24h）；观测与附件键在无身份上下文时不再拼 legacy 裸键，直接 fail-closed。",
+          "reason": "多处各造 TTL 会漂移；无身份裸键会跨租户共享或在销毁时无法清理。",
+          "impact": "附件与观测生命周期与会话一致；无身份请求明确失败，不生成无身份键形。"
+        },
+        {
+          "change": "安全基线：H2 Console 默认关闭，仅显式 local profile 且 web-allow-others=false 时开启（新增 application-local.yml）；postgresql 部署 profile 显式关闭。",
+          "reason": "默认开启 H2 控制台会把数据库管理面暴露到共享/部署环境。",
+          "impact": "默认配置不再暴露 H2；本机联调需显式激活 local，部署 profile 保持关闭。"
+        },
+        {
+          "change": "CORS 改为 app.web.cors.allowed-origins 允许源列表（逗号分隔 origin pattern，默认仅 localhost/127.0.0.1），同时开启 credentials 并禁止裸 *；postgresql profile 从 APP_WEB_CORS_ALLOWED_ORIGINS 读取，漏配即启动失败。",
+          "reason": "凭据模式下通配源会把登录态暴露给任意站点；静默回落本机源会掩盖部署漏配。",
+          "impact": "启动期校验拒绝通配；部署必须显式提供真实前端源，否则 fail-fast。"
+        },
+        {
+          "change": "前端浏览器存储与表单草稿要求身份指纹：无身份时不生成会话/镜像/锁/草稿键、不扫描不迁移旧键；stopped-run 墓碑与存储清理同样 fail-closed；会话号按字符串处理。",
+          "reason": "无身份裸键会跨身份共享或无法按身份清理，旧键迁移会复活已删除数据。",
+          "impact": "身份缺失时相关读写明确失败或跳过，不再回退单用户键形；草稿清理与存储清扫只作用于当前身份。"
+        }
+      ],
+      "files": [
+        {
+          "path": "README.md",
+          "status": "checked",
+          "reason": "H2 Console 默认关闭说明与端口表更新：仅显式 local profile 且不允许远端时可用，不再暗示默认可访问。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java",
+          "status": "checked",
+          "reason": "删除非空表的 extra-only 增量回填分支；非空且非 seed-force 直接跳过，完整重灌只刷新 ENV_SEED 行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "改为注入共享 AiConfigVersionPublisher，不再在构造器内新建发布器。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "改为注入 AiEndpointGuard，不再在构造器内自建守卫，统一端点安全校验实例。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "恢复索引机会式对账的配置注释与校验文案改为有界轮转口径，不再描述 ai:runs 全表 SMEMBERS/EXISTS 扫描。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "冻结请求扩展 presence 改为当前协议必需值，false 直接拒绝；删除会退回继承当前 global/target 扩展的旧重载与分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/RedisAvailability.java",
+          "status": "checked",
+          "reason": "不可用码改用 ErrorCodes.AI_REDIS_UNAVAILABLE 常量，避免字符串重复。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormAttachmentController.java",
+          "status": "checked",
+          "reason": "删除 clientSessionId 请求参数与四参兼容重载，附件归属只按轮次快照 sessionId 解析。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/RedisFormAttachmentStore.java",
+          "status": "checked",
+          "reason": "登记、墓碑、两个索引与 touch 统一取有效会话 TTL（含 24h clamp），touch 失败按有界 WARN 记录，不另造过期时间。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "前端工具决定回填改为 outcome-only：删除 ok 参数与 ok=false 注释，取消/超时统一由 outcome 表达。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "工具结果调用适配 outcome-only；工具名改用 AiToolNames 常量；取消、未知结局对账与缺 outcome 的统一降级按 P1 契约收口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "requestExtraBodyPresent 改为当前协议必需字段；Map 形态缺失或非布尔即判坏信封，不再冒充 false 继承当前扩展。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java",
+          "status": "checked",
+          "reason": "缺 outcome 或不可识别时统一映射 UNKNOWN，不推断成功；只接受可判定结局进入对账。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java",
+          "status": "checked",
+          "reason": "KB 缓存契约注释同步原子取号与 30 分钟统一 TTL 口径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCacheStore.java",
+          "status": "checked",
+          "reason": "接口删除不再需要的缓存方法，调用方改为当前原子 TTL 实现。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "三个 KB 工具名改用 AiToolNames 常量，Javadoc 按多行块调整，工具行为与分页不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/RedisKbCacheStore.java",
+          "status": "checked",
+          "reason": "INCR 与 PEXPIRE 合并到同一 Lua 脚本；文档、文档 id 索引、清单、代次统一 30 分钟 TTL，所有续期以 ARGV 传入同一 TTL。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "无身份上下文时不再拼 legacy 裸键，直接 fail-closed；抢位与置 TTL 在同一单键脚本内，TTL 取有效会话 TTL。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "ended 墓碑固定容量 4096，满额拒绝登记并置实例级 fail-closed，authority 无墓碑/持有视图时返回 UNAVAILABLE；不做 TTL/LRU 淘汰。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "取消路径的前端工具回填文案改为 outcome=cancelled，不再引用 ok=false。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "恢复扫描与当前身份 run 列表改为有界分页调用；删除 0/0 记录读回退与 legacy 桶注释，透出 store 的 offset/limit/nextOffset/complete。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "requestExtraBodyPresent 改为当前协议必需字段语义：新建快照恒 true，false 表示无冻结事实必须非法失败，不再退回继承当前扩展。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "新增有界 runListPage（默认 64、上限 256）并返回权威 offset/limit/nextOffset/complete；分页读取时对账摘除死成员；删除裸键/legacy tag 反解与旧读取回退。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "会话活动续期改为分片游标：每拍最多 8 个 run、每个 run 每拍最多一次 HSCAN，pending 固定 512 成员/64 KiB，表单未完成停拍保留 offset，页完成才推进；oversized 按字节 WARN。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "登记会话活动续期游标 HASH 键（session 范围、WRITE 续期、会话销毁删除），session 级登记从 5 条增至 6 条。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "tool_result 与 frontend_tool_result 不再写 ok，删除 ok 参数重载与自相矛盾 fail-fast；outcome 成为唯一结局来源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "恢复扫描注释与调用改为 listRuns(long,int) 有界分页口径，记录成员解析只处理带身份记录。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "会话销毁新增删除活动续期游标 HASH 键；仅分片进度、不参与枚举，主体删除开始时按类型幂等删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "会话号发号与 ensure 注释改为当前协议口径：存在则续期、不存在则登记，幂等且不再描述旧格式迁移。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java",
+          "status": "checked",
+          "reason": "acquire 入口与同会话冲突时执行有界过期 holder 清扫，只清过期、watchdog 已停且不再持锁的残留；活跃持有不清。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "run 键作用域按身份拼接并 fail-closed，移除无身份裸键/legacy 命名空间说明与回退。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "工具名收敛为单一注册表，生产全集 36 项（AiTools 33 + KbTools 3），KB 工具名以常量暴露供工具类与守卫共用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "新增启动期工具名一致性校验：AiToolNames.ALL 必须与实际注册回调集合完全一致，缺失或多余即启动失败；轻装配缺少生产工具 bean 时跳过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "read_tool_result 等工具名改用 AiToolNames 常量，避免字符串与注册表漂移。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "当前身份 run 列表改为返回 RunPage（items/offset/limit/nextOffset/complete），limit 缺省或越界按 64/256 处理；取消回填按 outcome 口径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionController.java",
+          "status": "checked",
+          "reason": "POST /api/ai/session 的 data 只保留 sessionId 十进制字符串字段，删除 sessionIdText 双字段与旧格式说明。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/FrontendToolResultRequest.java",
+          "status": "checked",
+          "reason": "前端工具结果请求删除 ok 字段，结局只按 outcome 语义处理。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "删除已随 outcome-only 清理的 TOOL_RESULT_OUTCOME_MISMATCH 错误码。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java",
+          "status": "checked",
+          "reason": "CORS 改为 app.web.cors.allowed-origins 允许源列表（默认仅本机开发源），credentials 下禁止裸通配，启动期校验拒绝通配源。"
+        },
+        {
+          "path": "backend/src/main/resources/application-local.yml",
+          "status": "checked",
+          "reason": "新增 local profile：仅显式激活时开启 H2 Console，web-allow-others=false，只允许本机访问。"
+        },
+        {
+          "path": "backend/src/main/resources/application-postgresql.yml",
+          "status": "checked",
+          "reason": "部署 profile 显式关闭 H2 Console，并从 APP_WEB_CORS_ALLOWED_ORIGINS 读取 CORS 允许源；漏配即启动失败，无本机源回落。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "H2 Console 默认关闭且 web-allow-others=false；KB 缓存统一 30 分钟 TTL；新增 CORS 默认仅本机开发源的安全基线。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "删除 TOOL_RESULT_OUTCOME_MISMATCH 的英文文案。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "删除 TOOL_RESULT_OUTCOME_MISMATCH 的中文文案。"
+        },
+        {
+          "path": "docs/AI对话日志链路追踪手册.md",
+          "status": "checked",
+          "reason": "补充 GET /api/ai/runs 有界分页与 nextOffset/complete 续页说明。"
+        },
+        {
+          "path": "docs/delivery/06-新项目复用与落地指南.md",
+          "status": "checked",
+          "reason": "会话号改为单字符串字段口径；KB 缓存从无 TTL 改为统一 30 分钟 TTL 与原子取号说明。"
+        },
+        {
+          "path": "docs/任务看板.md",
+          "status": "checked",
+          "reason": "Long 精度待办备注更新：会话号已统一为后端字符串字段 sessionId（LEG-01，无双字段）。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "createSession 恢复普通 JSON 解析并读取 data.sessionId 字符串，删除 sessionIdText 正则提取；上传接口删除 sessionId 入参与表单字段。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "上传上下文去掉 sessionId 字段，适配附件接口不再接收调用方会话号。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "UploadContext 删除 sessionId，移除会话就绪闸与失效导入；watch 只看 signal。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "发布冲突与作业同步只按 outcome 判成功；stopped-run 墓碑键要求身份指纹，无身份不写裸键；浏览器存储清扫按当前身份执行。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "删除 tool_result/frontend_tool_result 的 ok 字段，outcome 成为唯一结局来源；缺字段按真实失败/未知降级，不再从 ok 反推。"
+        },
+        {
+          "path": "frontend/src/utils/ai-identity.ts",
+          "status": "checked",
+          "reason": "会话、镜像、页签锁、草稿键恒带 tenantId:userId 指纹；身份缺失时键构建明确失败，不生成裸键也不迁移旧键。"
+        },
+        {
+          "path": "frontend/src/utils/form-draft.ts",
+          "status": "checked",
+          "reason": "草稿键要求身份；身份缺失时前缀返回 null，不扫描、不清理、不写无身份裸键，并取消无主待写值。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "结局翻译只依据 outcome/status；删除 ok 三元兜底，缺终态按真实失败处理。"
+        },
+        {
+          "path": "scripts/README.md",
+          "status": "checked",
+          "reason": "验证脚本会话号口径从 sessionIdText 改为字符串字段 data.sessionId，租户验收表同步。"
+        },
+        {
+          "path": "scripts/ci/cluster3-probe.mjs",
+          "status": "checked",
+          "reason": "发号断言改为 JSON 解析 data.sessionId 且必须为字符串；删除数值-文本同值校验，新增 number/null/undefined 反例自检。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；CORS 解析复用 Commons StringUtils，其余沿用既有 Spring/Redis/前端库；未复制 2.x 源码或引入第二套工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "复核了构造器注入替代内部 new、单一工具名注册表、有界分页 record、fail-closed 常量与多行 Javadoc；未新增超长方法或可变静态集合。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新路径按 fail-closed 与有界 WARN 处理：Lease 满额、SessionGate 清扫、tick/touch 失败均不伪装成功；未吞没异常或降低可观测性。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端只改协议/存储/结局判定，未改 ToC 文案、卡片渲染或 i18n；存储与草稿清理按身份作用域收口。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批核心域：sessionId/附件归属/SSE outcome/run 分页/legacy 索引移除/续期游标/Lease 墓碑/SessionGate/KB TTL 均逐项核对；Redis 键、TTL、fence、取消与恢复语义按当前协议收口。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8、代理对、字素簇、帧边界或流式解析算法；仅调整 SSE 结局字段与消费判据，帧序与正文拼接未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "57 个纳管文件逐文件逐 hunk 复核；独立审查 APPROVED（含注释 Minor 复核后同一审查者 APPROVED）；主控后端 test-compile 与前端 npm run build 成功；真实 Redis/Cluster、多实例、TTL/purge、E2E、浏览器与压测均为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

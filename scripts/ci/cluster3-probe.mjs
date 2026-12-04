@@ -681,7 +681,6 @@ function assertParkedPayloads(frames, { toolCallId, label = 'park 载荷' }) {
 function assertConfirmedToolPayloads(frames, { toolCallId, expectedName = null, label = '结论载荷' }) {
   const result = findOf(frames, 'tool_result', toolCallId)
   check(result, `${label}：缺少 tool_result（toolCallId=${toolCallId}）`)
-  checkEq(result.ok, true, `${label}：tool_result.ok`)
   checkEq(result.outcome, 'ok', `${label}：tool_result.outcome`)
   if (expectedName) checkEq(result.name, expectedName, `${label}：tool_result.name`)
   checkNonEmptyString(result.result, `${label}：tool_result.result 不得为空`)
@@ -744,7 +743,7 @@ function assertDeltaContiguous(frames, fromSeq, label) {
  *
  * <p>差量从 `lastSeq+1` 起，因此 `start`/`suspended`/`confirm_request` 这些"前缀帧"**不应出现**
  * （出现说明回放口径错、重发了客户端已有的帧）；必须恰好一帧 `done` 且是末帧，
- * 恰好一条 `confirm_decision(approve)`、一条 `tool_result(ok, 非空 result)`、至少一帧正文 `delta`。
+ * 恰好一条 `confirm_decision(approve)`、一条 `tool_result(outcome=ok, 非空 result)`、至少一帧正文 `delta`。
  *
  * @param allowToolStart 早杀路径允许差量里出现 `tool_start`（原实例抢在窗口后落档，或续跑补发）；
  *                       非 kill 编排（park 屏障之后）不允许 —— 它一定在 `lastSeq` 之前。
@@ -1985,12 +1984,13 @@ const SESSION_ID_MAX_ATTEMPTS = 3
 /** 后端发号值域上限（Java `Long.MAX_VALUE`）：判据是十进制正整数且不溢出 long，与位数无关。 */
 const SESSION_ID_LONG_MAX = 9223372036854775807n
 
-/** 会话号的文本判据：十进制正整数、不超过 `Long.MAX_VALUE`（不按位数、不要求雪花号）。 */
-function assertSessionIdText(raw, label) {
-  check(/^\d+$/.test(raw), `sessionIdText（${label}）不是十进制字符串：${JSON.stringify(raw)}`)
+/** 会话号的判据：字符串形态的十进制正整数、不超过 `Long.MAX_VALUE`（不按位数、不要求雪花号）。 */
+function assertSessionId(raw, label) {
+  check(typeof raw === 'string', `sessionId（${label}）不是字符串：${JSON.stringify(raw)}`)
+  check(/^\d+$/.test(raw), `sessionId（${label}）不是十进制字符串：${JSON.stringify(raw)}`)
   const value = BigInt(raw)
-  check(value > 0n, `sessionIdText（${label}）不是正整数：${raw}`)
-  check(value <= SESSION_ID_LONG_MAX, `sessionIdText（${label}）超出 long 上限：${raw}`)
+  check(value > 0n, `sessionId（${label}）不是正整数：${raw}`)
+  check(value <= SESSION_ID_LONG_MAX, `sessionId（${label}）超出 long 上限：${raw}`)
   return raw
 }
 
@@ -2000,29 +2000,12 @@ function isSessionIdCollision(record, body) {
 }
 
 /**
- * 数值字段 `sessionId` 只为存量兼容，**不是**权威值（权威值是 `sessionIdText`）：
- * 存在且可安全表示（`Number.isSafeInteger`）时才要求与文本同值；缺失或超安全整数都不算错，
- * 后者 JSON number 本就静默变值，只能以文本为准。
- */
-function assertSessionIdEcho(body, sessionIdText, label) {
-  check(
-    body && body.success === true && body.data,
-    `POST /api/ai/session（${label}）响应体缺 success/data：${JSON.stringify(body)}`
-  )
-  const numeric = body.data.sessionId
-  if (numeric === undefined || numeric === null) return '文本为权威（响应无数值字段）'
-  if (!Number.isSafeInteger(numeric)) return '文本为权威（数值字段超安全整数）'
-  checkEq(String(numeric), sessionIdText, `sessionId 数值字段与 sessionIdText 不一致（${label}）`)
-  return sessionIdText
-}
-
-/**
- * 会话号只由后端发（`POST /api/ai/session`）：返回值取 **sessionIdText**（十进制字符串，权威值）。
+ * 会话号只由后端发（`POST /api/ai/session`）：返回值取 `data.sessionId`（十进制字符串）。
  *
  * <p>当前契约：`IdGenerator.nextId()` = `System.currentTimeMillis()`，即 13 位毫秒时间戳，
  * 只保证**十进制正整数且不超过 `Long.MAX_VALUE`**，不保证位数、也不再要求超出
  * `Number.MAX_SAFE_INTEGER`（雪花号已下线；将来换回 19 位雪花号也只是更大的合法正整数）。
- * 号值仍从**原始响应文本**用正则取（不经 `JSON.parse` 的数值字段）；数值字段存在且可安全表示时再断言两者同值。
+ * 线上 `sessionId` 已由后端统一序列化为字符串，正常 `JSON.parse` 取字段即可；响应只有这一个字段。
  *
  * <p>本地 `uniqueId` 不用于会话号：那会绕过"后端发号 + 归属登记"这两件产品保证。
  *
@@ -2036,10 +2019,11 @@ async function newSession(key, tag, { identity = null } = {}) {
     const { record, body } = await postJson(key, '/api/ai/session', {}, { identity })
     last = record
     if (record.status === 200) {
-      const matched = /"sessionIdText"\s*:\s*"(\d+)"/.exec(record.text)
-      check(matched, `POST /api/ai/session（${label}）响应缺权威字段 sessionIdText：${record.text.slice(0, 300)}`)
-      const sessionId = assertSessionIdText(matched[1], label)
-      assertSessionIdEcho(body, sessionId, label)
+      check(
+        body && body.success === true && body.data,
+        `POST /api/ai/session（${label}）响应体缺 success/data：${JSON.stringify(body)}`
+      )
+      const sessionId = assertSessionId(body.data.sessionId, label)
       if (attempt > 1) caseLog(`会话号第 ${attempt} 次取号成功（前 ${attempt - 1} 次同毫秒撞号）：${sessionId}`)
       return sessionId
     }
@@ -2509,7 +2493,6 @@ function assertFrontendLedger(frames, { toolCallId, expectedName = null, expecte
 
   const { name } = assertFrontendParkedPayloads(frames, { toolCallId, label })
   const result = findOf(business, 'frontend_tool_result', toolCallId)
-  checkEq(result.ok, true, `${label}：frontend_tool_result.ok`)
   checkEq(result.outcome, 'ok', `${label}：frontend_tool_result.outcome`)
   checkEq(result.executed, false, `${label}：frontend_tool_result.executed 必须为 false（后端未执行）`)
   checkEq(result.status, 'FRONTEND_RESULT', `${label}：frontend_tool_result.status`)
@@ -3213,7 +3196,7 @@ async function caseSuspendCrossInstance() {
   )
 
   // ④ 决策后的重挂（产品自述标准时序）：B 差量 + C 全量都必须收到终帧。
-  //    B 差量：seq 连续 + **帧型/载荷**（复审 I1(b)(c)：只验 seq 时 tool_result.ok=false 仍能过）。
+  //    B 差量：seq 连续 + **帧型/载荷**（复审 I1(b)(c)：只验 seq 时 outcome 错误仍能过）。
   const streamB = await reattachOn('b', run.runId, run.lastSeq, { timeoutMs: RUN.killTakeoverTimeoutMs })
   let terminalB = null
   let bDeltaSeqs = null
@@ -6126,7 +6109,6 @@ function ledgerFixture() {
       toolCallId: SELF_TOOL_CALL_ID,
       name: SELF_TOOL_NAME,
       kind: 'CONFIRM',
-      ok: true,
       outcome: 'ok',
       code: null,
       executed: true,
@@ -6284,8 +6266,8 @@ function selfTestBadPayloadRejected() {
 
   const mutate = (predicate, patch) => ledger.map((frame) => (predicate(frame) ? { ...frame, ...patch(frame) } : frame))
   selfExpectThrow(
-    () => assertFrameLedger(mutate((f) => f.type === 'tool_result', () => ({ ok: false, outcome: 'failed' })), { toolCallId: SELF_TOOL_CALL_ID }),
-    '自检：tool_result.ok/outcome 错误必须红'
+    () => assertFrameLedger(mutate((f) => f.type === 'tool_result', () => ({ outcome: 'failed' })), { toolCallId: SELF_TOOL_CALL_ID }),
+    '自检：tool_result.outcome 错误必须红'
   )
   selfExpectThrow(
     () => assertFrameLedger(mutate((f) => f.type === 'tool_result', () => ({ result: '' })), { toolCallId: SELF_TOOL_CALL_ID }),
@@ -6356,7 +6338,7 @@ function selfTestFrameLedger() {
 
 /** B 侧差量的连续性（复审 I2）：中间缺一帧必须红。 */
 /**
- * 决策后**差量连接**的帧型/载荷（复审 I1(b)(c)）：只验 seq 时 `tool_result.ok=false`、
+ * 决策后**差量连接**的帧型/载荷（复审 I1(b)(c)）：只验 seq 时错误 `tool_result.outcome`、
  * 空 `delta.text`、未知帧型、多一帧 `done` 都能过。
  */
 function selfTestDeltaConnectionFrames() {
@@ -6367,7 +6349,6 @@ function selfTestDeltaConnectionFrames() {
       seq: 6,
       toolCallId: SELF_TOOL_CALL_ID,
       name: SELF_TOOL_NAME,
-      ok: true,
       outcome: 'ok',
       result: '导出作业已启动（作业 #1）'
     },
@@ -6401,8 +6382,8 @@ function selfTestDeltaConnectionFrames() {
     '自检：差量缺 tool_result 必须红'
   )
   selfExpectThrow(
-    () => assertDeltaFrames(mutate((f) => f.type === 'tool_result', { ok: false, outcome: 'failed' }), { toolCallId: SELF_TOOL_CALL_ID }),
-    '自检：差量 tool_result.ok/outcome 错误必须红'
+    () => assertDeltaFrames(mutate((f) => f.type === 'tool_result', { outcome: 'failed' }), { toolCallId: SELF_TOOL_CALL_ID }),
+    '自检：差量 tool_result.outcome 错误必须红'
   )
   selfExpectThrow(
     () => assertDeltaFrames(mutate((f) => f.type === 'tool_result', { result: '' }), { toolCallId: SELF_TOOL_CALL_ID }),
@@ -7205,48 +7186,23 @@ function probeFunctionSource(name) {
 }
 
 /**
- * 会话号契约自证（`newSession`）：发号已从雪花号改为 `System.currentTimeMillis()`，
- * 判据只剩"十进制正整数且 ≤ Long.MAX_VALUE + 数值存在且可安全表示时同值 + 撞号 503 有界重试"，
- * 不再按位数放行/拦截。
+ * 会话号契约自证（`newSession`）：发号判据是"字符串形态的十进制正整数且 ≤ Long.MAX_VALUE
+ * + 撞号 503 有界重试"，不按位数；响应只有 `data.sessionId` 一个字段。
  * 反例都走 `selfExpectThrow`，防止把判据写成"恒真"。
  */
 function selfTestSessionIdContract() {
   // 正例：13 位毫秒时间戳（当前形态）/ 安全整数边界 / long 上限 / 19 位雪花号
   // （雪花号只作"未来发号器换回时字符串保真"的场景，不是当前位数契约）——都不按位数判。
   for (const accepted of ['1793328873442', '9007199254740991', '9223372036854775807', '1731234567890123456']) {
-    checkEq(assertSessionIdText(accepted, 'self'), accepted, `会话号正例 ${accepted}`)
+    checkEq(assertSessionId(accepted, 'self'), accepted, `会话号正例 ${accepted}`)
   }
   for (const rejected of ['', '0', '-1793328873442', '1.5', '12a', ' 1793328873442', 'abc', '9223372036854775808', '99999999999999999999']) {
-    selfExpectThrow(() => assertSessionIdText(rejected, 'self'), `自检：会话号 ${JSON.stringify(rejected)} 必须红`)
+    selfExpectThrow(() => assertSessionId(rejected, 'self'), `自检：会话号 ${JSON.stringify(rejected)} 必须红`)
   }
-
-  checkEq(
-    assertSessionIdEcho({ success: true, data: { sessionId: 1793328873442 } }, '1793328873442', 'self'),
-    '1793328873442',
-    '数值与文本同值'
-  )
-  selfExpectThrow(
-    () => assertSessionIdEcho({ success: true, data: { sessionId: 1793328873443 } }, '1793328873442', 'self'),
-    '自检：数值与文本不一致必须红'
-  )
-  // 数值字段只是兼容回读，不强制存在：缺失/null 都只以文本为准，不得判红。
-  checkIncludes(
-    assertSessionIdEcho({ success: true, data: {} }, '1793328873442', 'self'),
-    '文本为权威',
-    '缺数值字段时以文本为准'
-  )
-  checkIncludes(
-    assertSessionIdEcho({ success: true, data: { sessionId: null } }, '1793328873442', 'self'),
-    '文本为权威',
-    '数值字段为 null 时以文本为准'
-  )
-  selfExpectThrow(() => assertSessionIdEcho(null, '1793328873442', 'self'), '自检：响应体缺 data 必须红')
-  // 超安全整数时数值字段本就不可信：不算错，只以文本为准（两字段并存的原因）。
-  checkIncludes(
-    assertSessionIdEcho({ success: true, data: { sessionId: 1731234567890123500 } }, '1731234567890123456', 'self'),
-    '文本为权威',
-    '超安全整数时以文本为准'
-  )
+  // 非字符串一律拒绝：线上字段必须是字符串，不能把 JSON number / null 当会话号。
+  for (const rejected of [1793328873442, 1731234567890123500, null, undefined]) {
+    selfExpectThrow(() => assertSessionId(rejected, 'self'), `自检：非字符串会话号 ${String(rejected)} 必须红`)
+  }
 
   // 只认"503 + SESSION_ID_UNAVAILABLE"这一种可重试，其它错误不得被重试吞掉。
   checkEq(SESSION_ID_MAX_ATTEMPTS, 3, '撞号重试上限')
@@ -7256,22 +7212,21 @@ function selfTestSessionIdContract() {
   check(!isSessionIdCollision({ status: 503 }, null), '无响应体不得判撞号')
   check(!isSessionIdCollision({ status: 200 }, { code: SESSION_ID_UNAVAILABLE }), '200 不得判撞号')
 
-  // 源码契约：重试循环与两条判据都必须在 newSession 里，且不得再按位数（雪花号 ≥16）判。
+  // 源码契约：重试循环与判据都必须在 newSession 里，且不得再按位数（雪花号 ≥16）判。
   const src = probeFunctionSource('newSession')
   for (const needle of [
     'attempt <= SESSION_ID_MAX_ATTEMPTS',
     'isSessionIdCollision(record, body)',
-    'assertSessionIdText(',
-    'assertSessionIdEcho('
+    'assertSessionId('
   ]) {
     checkIncludes(src, needle, `newSession 缺判据 ${needle}`)
   }
   check(!/length\s*[<>]=?\s*16/.test(src), 'newSession 不得再按位数判会话号')
   // 判据函数自身也必须按 long 上限判，而不是位数。
-  const textSrc = probeFunctionSource('assertSessionIdText')
-  checkIncludes(textSrc, 'SESSION_ID_LONG_MAX', 'assertSessionIdText 缺 long 上限判据')
-  check(!/length\s*[<>]=?\s*16/.test(textSrc), 'assertSessionIdText 不得按位数判会话号')
-  return '9 反例 + 4 正例 + 5 条撞号判定 + 源码契约'
+  const textSrc = probeFunctionSource('assertSessionId')
+  checkIncludes(textSrc, 'SESSION_ID_LONG_MAX', 'assertSessionId 缺 long 上限判据')
+  check(!/length\s*[<>]=?\s*16/.test(textSrc), 'assertSessionId 不得按位数判会话号')
+  return '9 反例 + 4 正例 + 4 条非字符串反例 + 5 条撞号判定 + 源码契约'
 }
 
 /**
@@ -7442,7 +7397,6 @@ function frontendLedgerFixture() {
       seq: 5,
       toolCallId: 'tc-fe',
       name: 'navigate_to',
-      ok: true,
       executed: false,
       status: 'FRONTEND_RESULT',
       outcome: 'ok',
@@ -7458,7 +7412,7 @@ function frontendLedgerFixture() {
 /**
  * 前端通道帧集断言的自证（正例 + 8 个反例）：证明这套断言**会红**，不是橡皮图章。
  * 反例覆盖：混入确认卡 / 缺 tool_start / kind 写错 / 结局帧被写成 tool_result /
- * ok=false / 请求帧缺 callback / seq 断号 / 出现 error 帧。
+ * outcome 非 ok / 请求帧缺 callback / seq 断号 / 出现 error 帧。
  */
 function selfTestFrontendFrameContract() {
   const ledger = frontendLedgerFixture()
@@ -7514,11 +7468,11 @@ function selfTestFrontendFrameContract() {
     () =>
       assertFrontendLedger(
         rebuild((copy) => {
-          copy[4].ok = false
+          copy[4].outcome = 'failed'
         }),
         { toolCallId: 'tc-fe' }
       ),
-    '自检：frontend_tool_result.ok=false 必须红'
+    '自检：frontend_tool_result.outcome 非 ok 必须红'
   )
   selfExpectThrow(
     () => assertFrontendParkedPayloads(parked.map((frame) => (frame.type === 'frontend_tool_request' ? { ...frame, callback: undefined } : frame)), { toolCallId: 'tc-fe' }),
@@ -7545,7 +7499,7 @@ async function selfCheckMain() {
   console.log('cluster3-probe --self-check（不启动 Java/Docker、不连接任何端口）\n')
   selfCheck(`用例注册覆盖用户清单（${REQUIRED_CASE_IDS.length} 条）`, selfTestCaseRegistry)
   selfCheck('结果状态只有 PASS/FAIL（无 SKIP）', () => RESULT_STATUSES.join(',') === 'PASS,FAIL' ? 'PASS/FAIL' : (() => { throw new Error(RESULT_STATUSES.join(',')) })())
-  selfCheck('会话号契约（十进制正整数 / 文本=数值 / 503 撞号有界重试）', selfTestSessionIdContract)
+  selfCheck('会话号契约（单一字符串字段 / 十进制正整数 / 503 撞号有界重试）', selfTestSessionIdContract)
   selfCheck('端口段 231xx 且禁用端口不出现', selfTestPortHygiene)
   selfCheck('静态 import 全部为 node: 内置模块', selfTestStaticImports)
   selfCheck('seq 断言（递增/乱序/重复）', selfTestSeqAndAssertions)

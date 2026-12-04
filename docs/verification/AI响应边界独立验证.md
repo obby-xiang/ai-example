@@ -31,7 +31,7 @@
 - `EVAL_STUB_ONLY=true`
 - `REASONING_DISPLAY_ENABLED=true`、`REASONING_PERSIST_CONTENT=true`：外部模式的执行者声明；受管模式显式设置既有 Spring 配置，最终仍以实际 SSE/history 判定
 - `EXECUTOR_IDENTITY`：实际执行模型/人员上下文
-- `TENANT_ID`、`USER_ID`：显式身份；会话号只取 `POST /api/ai/session` 的 `sessionIdText`
+- `TENANT_ID`、`USER_ID`：显式身份；会话号只取 `POST /api/ai/session` 的字符串字段 `data.sessionId`
 - `OUT_DIR`：绝对路径，创建前后均校验 realpath 必须位于仓外
 - `START_SERVICES=true|false`：必须显式选择
 

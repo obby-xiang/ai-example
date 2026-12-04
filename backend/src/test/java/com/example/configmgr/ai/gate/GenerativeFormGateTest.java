@@ -205,7 +205,7 @@ class GenerativeFormGateTest {
 			// "已拒绝"的表单卡，模型改对后再落一张可用卡）。用户可见面零帧，模型回执不受影响。
 			verify(GenerativeFormGateTest.this.emitter, never()).toolStart(any(PendingToolCall.class));
 			verify(GenerativeFormGateTest.this.emitter, never()).frontendToolResult(any(PendingToolCall.class),
-					anyBoolean(), anyString());
+					anyString());
 		}
 	}
 
@@ -226,7 +226,7 @@ class GenerativeFormGateTest {
 			assertThat(pending.getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
 			assertThat(pending.getResultText()).isEqualTo(values);
 			verify(GenerativeFormGateTest.this.store).putPending(RUN_ID, pending);
-			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, true, values);
+			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, values);
 		}
 
 		@Test
@@ -239,11 +239,11 @@ class GenerativeFormGateTest {
 			ConfirmGate.Submission submission = GateCalls.submit(GenerativeFormGateTest.this.gate, RUN_ID, CALL_ID, values, "frontend-download", false, "failed");
 
 			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-			// 回灌自报 failed ⇒ 结局帧 ok=false；result 原文不变（模型读的仍是原文）
+			// 回灌自报 failed ⇒ 结局帧 outcome=failed；result 原文不变（模型读的仍是原文）
 			assertThat(pending.getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
 			assertThat(pending.getOutcome()).isEqualTo(ToolOutcome.FAILED.wire());
 			assertThat(pending.getResultText()).isEqualTo(values);
-			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, false, values);
+			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, values);
 		}
 
 		@Test
@@ -256,7 +256,7 @@ class GenerativeFormGateTest {
 
 			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 			assertThat(pending.getOutcome()).isEqualTo(ToolOutcome.OK.wire());
-			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, true, values);
+			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, values);
 		}
 
 		@Test
@@ -275,7 +275,7 @@ class GenerativeFormGateTest {
 			assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
 			verify(GenerativeFormGateTest.this.store, never()).putPending(eq(RUN_ID), any(PendingToolCall.class));
 			verify(GenerativeFormGateTest.this.emitter, never()).frontendToolResult(any(PendingToolCall.class),
-					anyBoolean(), anyString());
+					anyString());
 		}
 
 		@Test
@@ -290,8 +290,8 @@ class GenerativeFormGateTest {
 			assertThat(pending.getResultText()).startsWith("FRONTEND_CANCELLED").contains("未获得任何数据");
 			assertThat(pending.isExecuted()).isFalse();
 			verify(GenerativeFormGateTest.this.store).putPending(RUN_ID, pending);
-			// 结局帧与"前端超时"同形（ok=false），前端不必为新终态再解析一种帧
-			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, false, pending.getResultText());
+			// 结局帧与"前端超时"同形（outcome=failed），前端不必为新终态再解析一种帧
+			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, pending.getResultText());
 		}
 
 		@Test

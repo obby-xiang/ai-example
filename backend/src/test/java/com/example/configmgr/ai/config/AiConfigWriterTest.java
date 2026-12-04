@@ -57,7 +57,8 @@ class AiConfigWriterTest {
 		return new AiConfigWriter(this.fixture.providerRepository, this.fixture.modelRepository,
 				this.fixture.settingRepository, this.fixture.auditRepository, new AiKeyCipher(kek),
 				new AiEndpointGuard(this.fixture.properties), this.transactionManager, service,
-				null, AiConfigTestFixture.idGenerator());
+				new AiConfigVersionPublisher(this.fixture.settingRepository, service, null),
+				AiConfigTestFixture.idGenerator());
 	}
 
 	private AiConfigWriter writer(String kek, boolean allowPrivate) {
@@ -65,11 +66,13 @@ class AiConfigWriterTest {
 		when(this.transactionManager.getTransaction(any()))
 			.thenReturn(new SimpleTransactionStatus());
 		this.fixture.properties.getConfig().setAllowPrivateEndpoints(allowPrivate);
+		AiConfigService service = this.fixture.service(kek);
 		return new AiConfigWriter(this.fixture.providerRepository, this.fixture.modelRepository,
 				this.fixture.settingRepository, this.fixture.auditRepository, new AiKeyCipher(kek),
 				new AiEndpointGuard(this.fixture.properties),
-				this.transactionManager, this.fixture.service(kek),
-				null, AiConfigTestFixture.idGenerator());
+				this.transactionManager, service,
+				new AiConfigVersionPublisher(this.fixture.settingRepository, service, null),
+				AiConfigTestFixture.idGenerator());
 	}
 
 	private static AiConfigWriter.ProviderCommand provider(String code, String baseUrl, String apiKey) {

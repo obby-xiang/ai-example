@@ -123,7 +123,7 @@ node scripts/perf/ai-api/core-coverage.mjs
 
 独立资源写入：
 
-- `POST /api/ai/session`：串行（`serial=true`）发起 N 次创建并记录每次延迟。`TimestampIdGenerator` 是毫秒发号器，同一毫秒并发取号会合法撞号；并发的 N 次请求会人为制造 503 `SESSION_ID_UNAVAILABLE`，因此这里改为串行测量。脚本不重试、不掩盖 503，真实非 2xx 仍使该条目失败。`sessionIdText` 只在断言成功后登记到 `createdSessions`。
+- `POST /api/ai/session`：串行（`serial=true`）发起 N 次创建并记录每次延迟。`TimestampIdGenerator` 是毫秒发号器，同一毫秒并发取号会合法撞号；并发的 N 次请求会人为制造 503 `SESSION_ID_UNAVAILABLE`，因此这里改为串行测量。脚本不重试、不掩盖 503，真实非 2xx 仍使该条目失败。`data.sessionId` 只在断言成功后登记到 `createdSessions`。
 - `DELETE /api/ai/session/{sessionId}`：只对“成功创建”的会话 ID 发删除，不按原计划索引的空位发请求。`configured=requested=成功创建数`，`skipped=N-成功创建数`；零目标时为 `SKIPPED`（不是 PASS/FAIL）。DELETE 本身仍按全局 API 池并发执行。每个目标仍必须 `complete=true`、`deferred=[]`、`errors=[]`；成功后从 `createdSessions` 摘除，失败则保留给 finally 重试。部分目标可以正常测量，但 POST 创建失败仍会使整体负载失败。
 - `POST /api/ai/cancel/client-request`：每次使用独立 session 和独立 `clientRequestId`，断言 tombstone 形态 `cancelled=true`、`pendingRun=true`；session 进入 finally 会话 purge。
 - `POST /api/ai/feedback`：每次使用独立 `messageId`，**只有断言 `saved=true` 后才登记**到待清理集合；finally 先按 `rating=0` 删除并断言 `saved=false` 且 `cancelled=true`，再由所属会话完整 purge 兜底，不遗留反馈行。

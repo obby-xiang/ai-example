@@ -112,6 +112,41 @@ class ProfileConfigContractTest {
 		}
 	}
 
+	@Test
+	void defaultConfigDisablesH2ConsoleAndKeepsCorsLocal() throws Exception {
+		PropertySource<?> defaults = load("application.yml");
+
+		assertThat(defaults.getProperty("spring.h2.console.enabled"))
+				.as("H2 控制台必须默认关闭（安全基线）")
+				.isEqualTo(false);
+		assertThat(defaults.getProperty("spring.h2.console.settings.web-allow-others"))
+				.as("默认也不允许远端访问控制台")
+				.isEqualTo(false);
+		assertThat(String.valueOf(defaults.getProperty("app.web.cors.allowed-origins")))
+				.as("CORS 默认只放行本机开发前端，且是有界列表而非 *")
+				.isEqualTo("http://localhost:*,http://127.0.0.1:*");
+	}
+
+	@Test
+	void localProfileIsTheOnlyConsoleOpeningAndStaysLocalOnly() throws Exception {
+		PropertySource<?> local = load("application-local.yml");
+
+		assertThat(local.getProperty("spring.config.activate.on-profile")).isEqualTo("local");
+		assertThat(local.getProperty("spring.h2.console.enabled")).isEqualTo(true);
+		assertThat(local.getProperty("spring.h2.console.settings.web-allow-others"))
+				.as("本地开发 profile 也只能从本机访问控制台")
+				.isEqualTo(false);
+	}
+
+	@Test
+	void postgresqlProfileTakesCorsOriginsFromEnvironmentWithoutDefault() throws Exception {
+		PropertySource<?> pg = load("application-postgresql.yml");
+
+		assertThat(String.valueOf(pg.getProperty("app.web.cors.allowed-origins")))
+				.as("部署 profile 必须显式注入真实前端源；漏配即 fail-fast，不静默回落本机源")
+				.isEqualTo("${APP_WEB_CORS_ALLOWED_ORIGINS}");
+	}
+
 	private static PropertySource<?> load(String resource) throws Exception {
 		List<PropertySource<?>> sources = new YamlPropertySourceLoader()
 				.load(resource, new ClassPathResource(resource));

@@ -217,7 +217,7 @@ public final class FrameContract {
 	 * 且结局帧不得在 start 之前。
 	 *
 	 * <p>
-	 * 三种合法结局：后端执行（{@code tool_result}）、确认门拒绝/超时（{@code tool_result, ok=false}）、
+	 * 三种合法结局：后端执行（{@code tool_result}）、确认门拒绝/超时（{@code tool_result, outcome!=ok}）、
 	 * 前端通道（{@code frontend_tool_result}）。
 	 *
 	 * <p>

@@ -4,6 +4,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -312,7 +313,7 @@ public class ResumeService {
      * 进程内续跑互斥（同进程并发续跑的唯一闸；租约管的是跨实例）。
      *
      * <p>键 = <b>身份 + runId</b>（{@link LocalRunKey}）：runId 不是跨身份唯一定性，A 在续跑 X 时
-     * B 的同名轮次必须能照常续跑（否则 B 会被永久报成 {@code IN_PROGRESS}）。无身份 = legacy 桶，
+     * B 的同名轮次必须能照常续跑（否则 B 会被永久报成 {@code IN_PROGRESS}）。缺身份直接失败，
      * 不伪造默认身份。键在入口定一次、全程沿用（交棒任务与 finally 都用那把键摘除）。
      */
     private final Map<String, Boolean> resuming = new ConcurrentHashMap<>();
@@ -487,11 +488,49 @@ public class ResumeService {
     }
 
     /**
-     * 列表只枚举当前身份的窄 ZSET；恢复则另走到期索引的有界页。成员自带记录身份，
-     * 每条投影都在对应 {@link RunIdentityScope} 内构造，不扫描租户或其它身份的数据。
+     * 当前身份的轮次列表页（<b>有界分页</b>：单页默认 {@code RunStore.RUN_LIST_PAGE_SIZE}，
+     * 最多 {@code RunStore.RUN_LIST_PAGE_MAX}），逐条投影也只处理这一页。
+     *
+     * <p>返回值携带 store 侧生成的 {@code offset/limit/nextOffset/complete}：调用方必须原样使用
+     * {@code nextOffset} 续页（不能按 {@code items.size()} 推算——死成员对账失败时死成员会留在索引里
+     * 但不产生列表项，条目数会小于推进量）。恢复扫描另走到期索引的有界页。
+     * 成员自带记录身份，每条投影都在对应 {@link RunIdentityScope} 内构造，不扫描租户或其它身份的数据。
+     *
+     * @param offset 从 0 开始的页偏移
+     * @param limit  单页条数（非正取默认值，超过硬上限按上限截断）
      */
-    public List<Map<String, Object>> listRuns() {
-        return discoverRuns(false, 0);
+    public RunPage listRuns(long offset, int limit) {
+        TenantUser current = RequestContextUtils.require();
+        RunStore.RunListPage page = this.store.runListPage(current.tenantId(), current.userId(), offset, limit);
+        List<Map<String, Object>> items = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (RunStore.RunListEntry entry : page.entries()) {
+            appendDiscovered(items, seen, entry.runId(), current.tenantId(), current.userId(), false, 0L);
+        }
+        return new RunPage(items, page.offset(), page.limit(), page.nextOffset(), page.complete());
+    }
+
+    /**
+     * 当前身份的一页轮次列表（REST 契约：{@code items} + 权威分页游标）。
+     *
+     * <p>{@code offset/nextOffset} 是项目统一的十进制字符串 JSON（{@code long} 全局序列化规则）；
+     * {@code limit} 与 {@code complete} 分别是数字与布尔。调用方只能依据 {@code nextOffset/complete}
+     * 续页，不得按 {@code items.size()} 猜测（对账失败时条目数可能小于推进量）。
+     *
+     * @param items      本页轮次投影（可能因死成员无快照而少于 store 侧读取区间）
+     * @param offset     本次读取的生效起点
+     * @param limit      本次读取的生效页大小
+     * @param nextOffset 下一页起点（{@code complete=false} 时有效）
+     * @param complete   索引已到末尾
+     */
+    public record RunPage(@JsonProperty("items") List<Map<String, Object>> items,
+            @JsonProperty("offset") long offset, @JsonProperty("limit") int limit,
+            @JsonProperty("nextOffset") long nextOffset, @JsonProperty("complete") boolean complete) {
+
+        public RunPage {
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+
     }
 
     /**
@@ -503,7 +542,7 @@ public class ResumeService {
 
     public List<Map<String, Object>> listRunsForRecovery(int limit) {
         this.store.reconcileRecoveryIndexThrottled();
-        return discoverRuns(true, limit);
+        return discoverRecoveryRuns(limit);
     }
 
     /**
@@ -521,22 +560,13 @@ public class ResumeService {
         return out;
     }
 
-    private List<Map<String, Object>> discoverRuns(boolean recovery, int recoveryLimit) {
+    private List<Map<String, Object>> discoverRecoveryRuns(int recoveryLimit) {
         List<Map<String, Object>> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
-        TenantUser current = RequestContextUtils.currentOrNull();
-        if (recovery) {
-            for (RunStore.RecoveryCandidate candidate : this.store.recoveryDueRecords(System.currentTimeMillis(),
-                    recoveryLimit)) {
-                RunKeyScope.IndexRef ref = candidate.ref();
-                appendDiscovered(out, seen, ref.runId(), ref.tenantId(), ref.userId(), true, candidate.dueAtMs());
-            }
-            return out;
-        }
-        if (current != null) {
-            for (String runId : this.store.allRunIds()) {
-                appendDiscovered(out, seen, runId, current.tenantId(), current.userId(), false, 0L);
-            }
+        for (RunStore.RecoveryCandidate candidate : this.store.recoveryDueRecords(System.currentTimeMillis(),
+                recoveryLimit)) {
+            RunKeyScope.IndexRef ref = candidate.ref();
+            appendDiscovered(out, seen, ref.runId(), ref.tenantId(), ref.userId(), true, candidate.dueAtMs());
         }
         return out;
     }
@@ -564,8 +594,7 @@ public class ResumeService {
      * 单条列表项（在<b>该条记录身份</b>的作用域内构造；API 详情投影）。
      */
     private Map<String, Object> listRun(String runId, long tenantId, long userId) {
-        RunSnapshot snapshot = tenantId > 0L && userId != 0L ? this.store.get(runId, tenantId, userId)
-                : this.store.get(runId);
+        RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
         if (snapshot == null) {
             return null;
         }
@@ -636,8 +665,7 @@ public class ResumeService {
      * {@code activeAtMs}（业务活动锚点）与 {@code zombieRunning}（超龄 RUNNING）都在。
      */
     private Map<String, Object> recoveryRun(String runId, long tenantId, long userId, long expectedDueAtMs) {
-        RunSnapshot snapshot = tenantId > 0L && userId != 0L ? this.store.get(runId, tenantId, userId)
-                : this.store.get(runId);
+        RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
         if (snapshot == null) {
             return null;
         }
@@ -791,7 +819,7 @@ public class ResumeService {
     }
 
     /**
-     * 快照上下文里的 taskId（null = 页面轮/旧数据）。
+     * 快照上下文里的 taskId（null = 页面轮/无 taskId）。
      */
     private static Long contextTaskId(RunSnapshot snapshot) {
         Object value = snapshot.getContext().get("taskId");
@@ -896,13 +924,13 @@ public class ResumeService {
                                           Locale replyLocale) {
         // ===== 身份作用域：抢租 / 还租 / 续租判据都必须落在<b>记录身份</b>下 =====
         // 租约键（{@code ai:lease:run:{<t>:<u>:run:<id>}}）由身份拼出：抢租发生在读快照之前，
-        // 若用调用线程身份（定时线程 = 无身份）拼键，抢到的是一把 legacy 租约 —— 真实那一轮既没被围栏，
+        // 若用调用线程身份（定时线程 = 无身份）拼键会直接失败 —— 真实那一轮既没被围栏，
         // 又会被另一实例当成"无人持有"再次接管（双驱动）。因此身份必须在<b>进入本方法时</b>就定下来：
         // 调用方（启动扫描 = 索引成员身份 / 确认门 = 交棒时的记录身份 / HTTP = 请求身份）负责给出。
         TenantUser identity = RequestContextUtils.currentOrNull();
         // 进程内互斥的本地键（身份 + runId）：同 runId 不同身份是两轮，不得互相判成 IN_PROGRESS。
-        // 键在<b>入口</b>定一次并一路沿用 —— 中途的 RunIdentityScope 会按记录身份覆盖线程身份
-        // （旧记录 0/0 时甚至是清空），若在 finally 里现取，摘除键会与登记键不同（互斥位永久占住）。
+        // 键在<b>入口</b>定一次并一路沿用 —— 中途的 RunIdentityScope 会按记录身份覆盖线程身份，
+        // 若在 finally 里现取，摘除键会与登记键不同（互斥位永久占住）。
         String resumeKey = LocalRunKey.of(identity, runId);
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             // ===== 接管前初检（M-1）=====
@@ -928,7 +956,7 @@ public class ResumeService {
                     return new ResumeResult(Outcome.STATE_UNKNOWN, Map.of("runId", runId, "resumed", false,
                             "reason", "LEASE_UNAVAILABLE", "code", ErrorCodes.AI_REDIS_UNAVAILABLE));
                 }
-                // UNAVAILABLE 与 leaseService == null 必须分开：显式无设施才走 legacy；已配置设施不可确认时
+                // UNAVAILABLE 与 leaseService == null 必须分开：显式无租约设施才走无围栏路径；已配置设施不可确认时
                 // 后续 authorityResumeResult 在工具重建/驱动前返回 STATE_UNKNOWN/LEASE_UNAVAILABLE。
                 // 所有权口径：<b>谁创建谁释放</b>。只有真正建出这一任的调用方才允许交调度器/还租；
                 // 命中现值（同主重入）时 created=false —— 用"抢占前 epoch"推断是错的：并发同主双抢时
@@ -964,7 +992,7 @@ public class ResumeService {
                 // 驱动任务收尾（finally 里摘除 resuming）后下一拍即停续租并还租，
                 // 于是"驱动线程异常退出、快照停在 RUNNING"不会留下永远续租的僵尸租约。
                 // 判据在续租线程上执行：身份随租约携带（不是"那一拍线程碰巧是谁"）；
-                // 互斥键也用<b>本拍登记的那一把</b>（续租线程没有身份，现取会落到 legacy 桶）。
+                // 互斥键也用<b>本拍登记的那一把</b>（续租线程没有身份，现取会拼键失败）。
                 leases.markDriving(lease,
                         () -> this.resuming.containsKey(resumeKey) && isSnapshotNotTerminal(runId, identity),
                         identity);
@@ -2327,7 +2355,7 @@ public class ResumeService {
      * <h2>三条规则</h2>
      * <ol>
      * <li>历史里已有 SYSTEM ⇒ <b>首条是唯一权威 SYSTEM</b>，完整保留其核心指令；其余 SYSTEM 不再挂回；</li>
-     * <li>权威 SYSTEM 不在最前（例如旧数据把它夹在中间）⇒ 移到最前，其余非 SYSTEM 历史顺序不变；</li>
+     * <li>权威 SYSTEM 不在最前（例如被夹在历史中间）⇒ 移到最前，其余非 SYSTEM 历史顺序不变；</li>
      * <li>历史里完全没有 ⇒ 用 {@link ResilientChatService#systemPromptText(AiContext, boolean)} 按快照模型能力重建
      *     （与首轮同一个构造点）；重建异常或空文本直接抛出 {@link AiStateUnavailableException}，
      *     不得返回无权威 SYSTEM 的历史或继续模型调用。</li>
@@ -2672,7 +2700,7 @@ public class ResumeService {
      * <h2>为什么先刷新</h2>
      * {@code resolveChatTarget} 读的是<b>配置快照</b>，而快照只在版本变化时重载。跨实例场景里"另一个
      * 实例刚把 provider 写进共享库"与"本实例的快照还没看到"完全可能同时成立（run 40182796512 的
-     * B/C 就是快照永久停在空列表）。此时按旧快照判 {@code PROVIDER_GONE} 是<b>把缓存陈旧当成端点消失</b>。
+     * B/C 就是快照永久停在空列表）。此时按陈旧快照判 {@code PROVIDER_GONE} 是<b>把缓存陈旧当成端点消失</b>。
      *
      * <h2>为什么"刷新失败"不能算否</h2>
      * {@link AiConfigService#load()} 会吞掉读库异常（{@code /health}、{@code /chat} 不该因此 500），
@@ -2967,7 +2995,7 @@ public class ResumeService {
      * （缺失才回退快照原文的顶层 {@code status}），口径不变：不存在/终态 ⇒ false；读失败 ⇒ true。
      *
      * <p><b>身份</b>：本判据在<b>续租线程</b>上执行（那里没有请求身份），因此必须把<b>记录身份</b>
-     * 显式带进来；用线程身份读只会命中 legacy 键 ⇒ 恒 {@code null} ⇒ 首拍即"驱动者已不在" ⇒
+     * 显式带进来；用线程身份读会因缺身份拼不出键 ⇒ 恒 {@code null} ⇒ 首拍即"驱动者已不在" ⇒
      * 主动还租、fence 不再推进（双驱动窗口）。
      */
     private boolean isSnapshotNotTerminal(String runId, TenantUser identity) {
@@ -2997,7 +3025,7 @@ public class ResumeService {
 
     /**
      * 入口 kind 校验批（续跑假批准）：{@code APPROVED + FRONTEND} = 前端条目被写成了"已批准"
-     * （旧代码不校验入口时留下的数据）。结算由 {@link SpToolCallingManager#resolvePending} 落成
+     * （错入口写入的假批准：APPROVED + FRONTEND）。结算由 {@link SpToolCallingManager#resolvePending} 落成
      * blocked；本谓词只用于在续跑日志里点名这一现场。
      */
     private static boolean isKindMisapproved(PendingToolCall pending) {
@@ -3024,7 +3052,7 @@ public class ResumeService {
      * assistant 的 metadata 原文（{@code reasoningContent} 之外还可能有 {@code encrypted_content} /
      * {@code signature} / {@code thinking} 等厂商私有键）。这里<b>不解析、不筛选、不截断</b>：
      * 未知键必须一起过桥，否则"续跑"只在支持某一种推理字段的 provider 上成立。
-     * {@code null} = 挂起时没有 metadata（旧快照/旧调用方）⇒ 不写 metadata 键。
+     * {@code null} = 挂起时上游没有 metadata ⇒ 不写 metadata 键。
      *
      * <p>包级可见 + static：本方法不依赖任何字段，直接断言"metadata 与 tool_calls 全保真"比走完
      * 整条 resume 链更精确（整条链另有 {@code ResumeReasoningMetadataTest} 覆盖）。

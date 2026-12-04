@@ -135,7 +135,7 @@ class AiProviderRegistryParamsTest {
 		this.fixture.settings.put("default.maxTokens", "8192");
 
 		ProviderRuntime runtime = registry.forFrozenRequest(resolved, "deepseek-flash",
-				new AiProviderRegistry.Overrides(0.1d, 0.3d, 256));
+				new AiProviderRegistry.Overrides(0.1d, 0.3d, 256), Map.of(), true);
 
 		assertThat(runtime.options().getTemperature()).isEqualTo(0.1d);
 		assertThat(runtime.options().getTopP()).isEqualTo(0.3d);
@@ -159,7 +159,7 @@ class AiProviderRegistryParamsTest {
 			.provider();
 
 		ProviderRuntime runtime = registry.forFrozenRequest(resolved, "deepseek-flash",
-				new AiProviderRegistry.Overrides(null, null, null));
+				new AiProviderRegistry.Overrides(null, null, null), Map.of(), true);
 
 		assertThat(runtime.options().getTemperature()).as("冻结 null ⇒ 就是没有该项").isNull();
 		assertThat(runtime.options().getTopP()).isNull();
@@ -186,7 +186,7 @@ class AiProviderRegistryParamsTest {
 
 		ProviderRuntime cached = registry.current();
 		ProviderRuntime frozen = registry.forFrozenRequest(resolved, "deepseek-flash",
-				new AiProviderRegistry.Overrides(0.1d, null, null));
+				new AiProviderRegistry.Overrides(0.1d, null, null), Map.of(), true);
 
 		assertThat(cached.chatModel()).isInstanceOf(ReasoningAwareOpenAiChatModel.class);
 		assertThat(((ReasoningAwareOpenAiChatModel) cached.chatModel()).currentProviderId())
@@ -210,7 +210,7 @@ class AiProviderRegistryParamsTest {
 		ProviderRuntime cached = registry.current();
 		ProviderRuntime requested = registry.forRequest(resolved, "deepseek-pro", AiProviderRegistry.Overrides.NONE);
 		ProviderRuntime frozen = registry.forFrozenRequest(resolved, "deepseek-flash",
-				AiProviderRegistry.Overrides.NONE);
+				AiProviderRegistry.Overrides.NONE, Map.of(), true);
 
 		assertThat(((ReasoningAwareOpenAiChatModel) cached.chatModel()).isReasoningReplayEnabled()).isTrue();
 		assertThat(((ReasoningAwareOpenAiChatModel) requested.chatModel()).isReasoningReplayEnabled()).isFalse();
@@ -230,7 +230,7 @@ class AiProviderRegistryParamsTest {
 			.provider();
 
 		ProviderRuntime resumed = registry.forFrozenRequest(resolved, "deepseek-pro",
-				new AiProviderRegistry.Overrides(0.1d, null, null));
+				new AiProviderRegistry.Overrides(0.1d, null, null), Map.of(), true);
 
 		assertThat(resumed.modelId()).isEqualTo("deepseek-pro");
 		assertThat(registry.current().modelId()).as("默认路径不被续跑轮的模型污染").isEqualTo("deepseek-flash");

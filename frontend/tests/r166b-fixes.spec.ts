@@ -142,7 +142,6 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: true,
       executed: true,
       status: 'FRONTEND_RESULT',
       result: '已提交',
@@ -185,7 +184,6 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: true,
       executed: true,
       status: 'FRONTEND_RESULT',
       result: '已提交',
@@ -203,13 +201,12 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
  */
 describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
   function resultFrame(
-    overrides: Partial<{ name: string; ok: boolean; status: string; result: string }> = {}
+    overrides: Partial<{ name: string; status: string; result: string }> = {}
   ): Parameters<ReturnType<typeof useAiStore>['handleFrame']>[0] {
     return {
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: true,
       executed: true,
       status: 'FRONTEND_RESULT',
       result: '{"region":"HB"}',
@@ -253,7 +250,6 @@ describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
       type: 'frontend_tool_result',
       toolCallId: 'n1',
       name: 'navigate_to',
-      ok: true,
       executed: false,
       status: 'FRONTEND_RESULT',
       result: '{"page":"tasks"}',
@@ -266,7 +262,7 @@ describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
   it('GF 非成功终态（拒绝/取消）⇒ 即使 result 是合法 JSON 也不写', () => {
     const store = useAiStore()
     const assistant = armGenerativeForm(store, 'g1')
-    store.handleFrame(resultFrame({ status: 'REJECTED', ok: false }))
+    store.handleFrame(resultFrame({ status: 'REJECTED' }))
     expect(toolPartsOf(assistant)[0]!.status).toBe('rejected')
     expect(toolPartsOf(assistant)[0]!.submittedValues).toBeUndefined()
   })
@@ -370,7 +366,6 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: true,
       executed: false,
       status: 'FRONTEND_RESULT',
       result: '{"region":"HB"}',
@@ -394,7 +389,6 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
       type: 'frontend_tool_result',
       toolCallId: 'g1',
       name: 'generative_form',
-      ok: true,
       executed: false,
       status: 'FRONTEND_RESULT',
       result: '{"region":"HB"}',
@@ -408,11 +402,11 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
   })
 
   it('坏 JSON / 非 GF / 非成功终态：多宿主一个都不写', () => {
-    const scenarios: Array<{ name: string; status: string; ok: boolean; result: string }> = [
-      { name: 'generative_form', status: 'FRONTEND_RESULT', ok: true, result: 'not-json{' },
-      { name: 'generative_form', status: 'FRONTEND_RESULT', ok: true, result: '["HB"]' },
-      { name: 'generative_form', status: 'REJECTED', ok: false, result: '{"region":"HB"}' },
-      { name: 'navigate_to', status: 'FRONTEND_RESULT', ok: true, result: '{"region":"HB"}' }
+    const scenarios: Array<{ name: string; status: string; result: string }> = [
+      { name: 'generative_form', status: 'FRONTEND_RESULT', result: 'not-json{' },
+      { name: 'generative_form', status: 'FRONTEND_RESULT', result: '["HB"]' },
+      { name: 'generative_form', status: 'REJECTED', result: '{"region":"HB"}' },
+      { name: 'navigate_to', status: 'FRONTEND_RESULT', result: '{"region":"HB"}' }
     ]
     for (const scenario of scenarios) {
       setActivePinia(createPinia())
@@ -426,7 +420,6 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
         type: 'frontend_tool_result',
         toolCallId: 'g1',
         name: scenario.name,
-        ok: scenario.ok,
         executed: false,
         status: scenario.status,
         result: scenario.result,

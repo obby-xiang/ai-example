@@ -194,7 +194,6 @@ describe('AR-07 单活动表单 + 同批排队', () => {
       type: 'frontend_tool_result',
       toolCallId: 'g2',
       name: 'generative_form',
-      ok: false,
       executed: false,
       status: 'TIMEOUT',
       runId: 'run-1',

@@ -259,11 +259,6 @@ public final class ErrorCodes {
      * 工具结果信封解析失败。
      */
     public static final String TOOL_ENVELOPE_PARSE_FAILED = "TOOL_ENVELOPE_PARSE_FAILED";
-    /**
-     * 工具结果帧的 ok/outcome 自相矛盾（编程/契约错误）。
-     */
-    public static final String TOOL_RESULT_OUTCOME_MISMATCH = "TOOL_RESULT_OUTCOME_MISMATCH";
-
     // ---------------------------------------------------------------- 数据面
 
     /**

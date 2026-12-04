@@ -419,7 +419,6 @@ import {MASKED_VALUE} from '@/utils/blocks'
 import {nextReadonlyFormScope} from '@/utils/form-scope'
 import {flushFormDraft} from '@/utils/form-draft'
 import {uploadFormAttachment, formOptionSource} from '@/api/ai'
-import {useAiStore} from '@/stores/ai'
 import {formFieldTypeText, textFormatText} from '@/utils/card-content'
 import {logCaughtError} from '@/utils/log-caught-error'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
@@ -442,7 +441,6 @@ type AttachmentRejection = 'ATTACHMENT_TOO_LARGE' | 'ATTACHMENT_TYPE_UNSUPPORTED
 interface UploadContext {
   runId: string
   toolCallId: string
-  sessionId?: string
   signal?: AbortSignal
 }
 
@@ -1059,19 +1057,6 @@ function rejectAttachment(file: File): AttachmentRejection | null {
   return (ATTACHMENT_EXTENSIONS as readonly string[]).includes(ext) ? null : 'ATTACHMENT_TYPE_UNSUPPORTED'
 }
 
-/**
- * 会话就绪闸（Task 4）：上传前确保后端已发号，并返回**最新**会话号（可能刚发出/刚恢复）。
- * 无活动 pinia / store 异常时按"未就绪"处理（宁可不传，也不带空号/无身份头发请求）。
- */
-async function ensuredUploadSessionId(): Promise<string> {
-  try {
-    return await useAiStore().ensureSession()
-  } catch (error) {
-    logCaughtError(error, 'form-attachment:session')
-    return ''
-  }
-}
-
 function nextAttachmentOperation(key: string): number {
   const seq = (attachmentOperationSeq.get(key) ?? 0) + 1
   attachmentOperationSeq.set(key, seq)
@@ -1094,9 +1079,9 @@ function invalidateAllAttachments(): void {
 }
 
 watch(
-    () => [props.uploadContext?.sessionId, props.uploadContext?.signal] as const,
+    () => props.uploadContext?.signal,
     (current, previous) => {
-      if (current[0] !== previous[0] || current[1] !== previous[1]) {
+      if (current !== previous) {
         invalidateAllAttachments()
       }
     }
@@ -1109,17 +1094,12 @@ async function uploadAttachment(
     isCurrent: () => boolean,
     controller: AbortController
 ): Promise<void> {
-  const sessionId = await ensuredUploadSessionId()
   if (!isCurrent() || uploadContext.signal?.aborted || props.businessWriteBlocked === true) {
     return
   }
-  if (sessionId === '') {
-    uploadErrors[field.key] = t('ai.gf.attachment.failed')
-    return
-  }
   const uploaded = await uploadFormAttachment(file, {
-    ...uploadContext,
-    sessionId,
+    runId: uploadContext.runId,
+    toolCallId: uploadContext.toolCallId,
     signal: controller.signal
   })
   if (!isCurrent()) {

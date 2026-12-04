@@ -95,7 +95,6 @@ function resultFrame(toolCallId: string, name = 'probe.tool', runId = 'run-repla
     type: 'frontend_tool_result' as const,
     toolCallId,
     name,
-    ok: true,
     executed: true,
     status: 'FRONTEND_RESULT',
     result: '已选择 A',

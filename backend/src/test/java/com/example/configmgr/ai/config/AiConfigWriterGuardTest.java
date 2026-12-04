@@ -49,10 +49,12 @@ class AiConfigWriterGuardTest {
 		when(this.redis.opsForValue()).thenReturn(this.redisOps);
 		when(this.transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 		this.fixture.properties.getConfig().setAllowPrivateEndpoints(false);
+		AiConfigService service = this.fixture.service();
 		return new AiConfigWriter(this.fixture.providerRepository, this.fixture.modelRepository,
 				this.fixture.settingRepository, this.fixture.auditRepository, new AiKeyCipher(AiConfigTestFixture.KEK_A),
 				new AiEndpointGuard(this.fixture.properties), this.transactionManager,
-				this.fixture.service(), null, AiConfigTestFixture.idGenerator());
+				service, new AiConfigVersionPublisher(this.fixture.settingRepository, service, null),
+				AiConfigTestFixture.idGenerator());
 	}
 
 	@Test

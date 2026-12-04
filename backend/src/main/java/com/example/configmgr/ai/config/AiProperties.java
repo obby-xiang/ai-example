@@ -427,8 +427,8 @@ public class AiProperties {
 	 * <ul>
 	 * <li>{@code byte-budget < 0}：{@code 0} 才是"关闭字节治理"；负值只会让"预算 ÷ 每条上界"
 	 * 变成负数、窗口静默落到下限 —— 配置面写"按字节"，运行面永远不按字节；</li>
-	 * <li>{@code index-prune-interval < 0}：{@code 距上次清理 ≥ 间隔} 恒真 ⇒ 每次 {@code create}
-	 * 都全表扫 {@code ai:runs}（{@code SMEMBERS} + 逐成员 {@code EXISTS}），热路径退化成 O(索引大小)。</li>
+	 * <li>{@code index-prune-interval < 0}：{@code 距上次清理 ≥ 间隔} 恒真 ⇒ 每次恢复扫描都做一次
+	 * 索引对账轮转，后台扫描退化成持续的全索引遍历。</li>
 	 * </ul>
 	 * 故启动即失败并点名键与当前值。
 	 */
@@ -445,7 +445,7 @@ public class AiProperties {
 		Duration interval = stream.getIndexPruneInterval();
 		if (interval == null || interval.isNegative()) {
 			throw new IllegalStateException("app.ai.stream.index-prune-interval must not be negative (current = " + interval
-					+ "); a negative interval scans ai:runs on every create, while 0 disables opportunistic cleanup");
+					+ "); a negative interval reconciles the recovery index on every scan, while 0 disables opportunistic cleanup");
 		}
 	}
 
@@ -1395,12 +1395,12 @@ public class AiProperties {
 		private long byteBudget = 64L * 1024 * 1024;
 
 		/**
-		 * {@code ai:runs} 索引<b>机会式惰性清理</b>的最小间隔（默认 10m；{@code 0} = 关闭）。
+		 * 恢复索引（{@code ai:recovery:due}）<b>机会式有界对账</b>的最小间隔（默认 10m；{@code 0} = 关闭）。
 		 *
-		 * <p>索引是 SET，无法按成员过期；整键 {@code EXPIRE} 会在长挂起期把<b>活跃</b>轮的发现面
-		 * 一起删掉（挂起等人没有上限），故只做"快照键已不存在"的成员剔除。
-		 * 清理一次 = 一次 {@code SMEMBERS} + 逐成员 {@code EXISTS}（O(索引大小)），因此必须节流：
-		 * 否则每次 {@code /chat} 的 {@code create} 都要扫全表。启动扫描（{@code allRunIds}）不受本键约束。
+		 * <p>索引是 ZSET；整键 TTL 跟随真实写入续期，无法按成员单独过期，所以成员级清理由对账负责：
+		 * 每拍最多 64 项、按偏移轮转，只剔除"快照已不存在"的死成员。对账必须节流，否则每次恢复扫描
+		 * 都做一次全索引轮转。列表索引（{@code ai:runs}）另由 {@code RunStore#runListPage} 的
+		 * 有界分页对账处理，不受本键约束。
 		 */
 		private Duration indexPruneInterval = Duration.ofMinutes(10);
 
@@ -1694,7 +1694,8 @@ public class AiProperties {
 		 * Redis 缓存层（追加 3；手写 cache-aside，不用 Spring Cache）。
 		 *
 		 * <p>缓存是<b>全局知识域</b>（会话无关）：本地源读盘后也写入缓存，索引一律从缓存重建，
-		 * 保证多实例看到同一份字节；缓存键不设 TTL（刷新权属显式刷新，版本号兜底）。
+		 * 保证多实例看到同一份字节。文档 / 文档 id 索引 / 清单 / 取号代次统一 30 分钟 TTL
+		 * （默认 10 分钟刷新周期的 3 倍，成功写入与 304 活动续期）；刷新锁单独 30s。
 		 */
 		@Getter
 	@Setter

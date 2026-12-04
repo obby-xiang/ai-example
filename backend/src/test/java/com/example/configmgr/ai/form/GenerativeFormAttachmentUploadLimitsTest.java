@@ -84,12 +84,12 @@ class GenerativeFormAttachmentUploadLimitsTest {
 		when(this.storage.store(any(InputStream.class), anyString()))
 			.thenReturn(new StoredFile("stored-evidence.pdf", Path.of("/data/evidence.pdf")));
 
-		// 客户端自报的是别人的会话：不得进入登记（会话销毁会按登记删文件）
-		var response = this.controller.upload(pdf("evidence.pdf"), RUN_ID, CALL_ID, "sess-of-someone-else");
+		// 归属只来自轮次快照：登记簿里的会话必须是快照值，接口没有任何客户端自报会话的入口
+		var response = this.controller.upload(pdf("evidence.pdf"), RUN_ID, CALL_ID, null);
 
 		String fileId = (String) response.getData().get("fileId");
 		assertThat(this.attachments.find(fileId).sessionId()).isEqualTo("sess-authoritative");
-		assertThat(this.attachments.findBySessionId("sess-of-someone-else")).isEmpty();
+		assertThat(this.attachments.findBySessionId("sess-authoritative")).hasSize(1);
 	}
 
 	@Test
@@ -142,17 +142,17 @@ class GenerativeFormAttachmentUploadLimitsTest {
 		waitingForm(MIXED_FIELDS);
 
 		// 目标是 text 字段：即便它有 key，也不是附件位
-		assertThatThrownBy(() -> this.controller.upload(pdf("evidence.pdf"), RUN_ID, CALL_ID, null, "note"))
+		assertThatThrownBy(() -> this.controller.upload(pdf("evidence.pdf"), RUN_ID, CALL_ID, "note"))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("不是本表单的附件字段");
-		assertThatThrownBy(() -> this.controller.upload(pdf("evidence.pdf"), RUN_ID, CALL_ID, null, "nope"))
+		assertThatThrownBy(() -> this.controller.upload(pdf("evidence.pdf"), RUN_ID, CALL_ID, "nope"))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("不是本表单的附件字段");
 
 		// 正例：指向真实的 attachment 字段照常放行
 		when(this.storage.store(any(InputStream.class), anyString()))
 			.thenReturn(new StoredFile("stored-keyed.pdf", Path.of("/data/keyed.pdf")));
-		var response = this.controller.upload(pdf("evidence.pdf"), RUN_ID, CALL_ID, null, "evidence");
+		var response = this.controller.upload(pdf("evidence.pdf"), RUN_ID, CALL_ID, "evidence");
 		assertThat(response.getData().get("fileId")).isNotNull();
 	}
 
@@ -209,7 +209,7 @@ class GenerativeFormAttachmentUploadLimitsTest {
 		String keptId = (String) kept.getData().get("fileId");
 
 		// 非法目标字段是一次"错请求"：它不得先顶掉旧件再报错（否则用户上传一次错字段就丢了文件）
-		assertThatThrownBy(() -> this.controller.upload(pdf("bad.pdf"), RUN_ID, CALL_ID, null, "not-a-field"))
+		assertThatThrownBy(() -> this.controller.upload(pdf("bad.pdf"), RUN_ID, CALL_ID, "not-a-field"))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("不是本表单的附件字段");
 
@@ -277,10 +277,10 @@ class GenerativeFormAttachmentUploadLimitsTest {
 			.isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class)
 			.hasMessageContaining("会话归属");
 
-		// 读取失败同样 fail-closed（不采信请求参数、不静默无索引成功）
+		// 读取失败同样 fail-closed（不静默无索引成功）
 		when(this.runStore.get(RUN_ID)).thenThrow(
 				new com.example.configmgr.common.AiStateUnavailableException("Redis 不可用"));
-		assertThatThrownBy(() -> this.controller.upload(pdf("a.pdf"), RUN_ID, CALL_ID, "sess-of-someone-else"))
+		assertThatThrownBy(() -> this.controller.upload(pdf("a.pdf"), RUN_ID, CALL_ID, null))
 			.isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class);
 
 		// fail-closed 发生在落盘之前：不得留下无主的物理文件

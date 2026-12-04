@@ -30,7 +30,7 @@ import static org.mockito.Mockito.when;
  *
  * <h2>被钉住的缺陷</h2>
  * {@code ai:runs} 的成员在租户改造后是复合成员 {@code tenantId/userId/runId}，而
- * {@code ResumeService.listRuns()} 原先走 {@code allRunIds()}：<b>无身份上下文时跳过所有复合成员</b>
+ * {@code ResumeService.listRuns()} 原先的发现面：<b>无身份上下文时跳过所有复合成员</b>
  * （只认 pre-deploy 的裸成员）。扫描线程没有请求身份 ⇒ 本改造之后创建的轮次<b>一条都发现不了</b>，
  * 于是"重启后挂起轮自动续跑"、"崩溃后僵尸接管"对真实轮次整体失效，且完全静默。
  *

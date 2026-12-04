@@ -113,26 +113,25 @@ async function identityFingerprint() {
 const SESSION_ID_LONG_MAX = 9223372036854775807n
 
 /**
- * 会话号只由后端发（`POST /api/ai/session`）；取 **sessionIdText**（十进制字符串，权威值）。
- * 禁止读 `sessionId` 数字字段：超 `Number.MAX_SAFE_INTEGER` 时 `JSON.parse` 会静默改值；
- * 也禁止本地造号（会绕过"多实例/同毫秒唯一 + 归属登记"）。
+ * 会话号只由后端发（`POST /api/ai/session`）；读取 `data.sessionId`（十进制字符串）。
+ * 线上字段已由后端统一序列化为字符串，正常 JSON 解析即可；也禁止本地造号
+ * （会绕过"多实例/同毫秒唯一 + 归属登记"）。
  * 判据不按位数：当前发号器 = 13 位毫秒时间戳，将来换回 19 位雪花号同样是合法值。
  */
 async function newAiSession() {
   const res = await fetch(`${API}/api/ai/session`, { method: 'POST', headers: { Accept: 'application/json', ...await aiHeaders() } })
   const text = await res.text()
   if (!res.ok) throw new Error(`POST /api/ai/session → HTTP ${res.status}：${text.slice(0, 300)}`)
-  const matched = /"sessionIdText"\s*:\s*"(\d+)"/.exec(text)
-  if (!matched) throw new Error(`POST /api/ai/session 响应缺权威字段 sessionIdText：${text.slice(0, 300)}`)
-  return assertSessionIdText(matched[1], 'POST /api/ai/session')
+  const body = JSON.parse(text)
+  return assertSessionId(body?.data?.sessionId, 'POST /api/ai/session')
 }
 
-/** 十进制正整数且不超过 `Long.MAX_VALUE`（不按位数判；非数字/0/负数/超 long 一律拒）。 */
-function assertSessionIdText(raw, label) {
-  if (!/^\d+$/.test(raw)) throw new Error(`sessionIdText（${label}）不是十进制正整数：${JSON.stringify(raw)}`)
+/** 字符串形态的十进制正整数且不超过 `Long.MAX_VALUE`（不按位数判；非字符串/0/负数/超 long 一律拒）。 */
+function assertSessionId(raw, label) {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) throw new Error(`sessionId（${label}）不是十进制字符串：${JSON.stringify(raw)}`)
   const value = BigInt(raw)
-  if (value <= 0n) throw new Error(`sessionIdText（${label}）不是正整数：${raw}`)
-  if (value > SESSION_ID_LONG_MAX) throw new Error(`sessionIdText（${label}）超出 long 上限：${raw}`)
+  if (value <= 0n) throw new Error(`sessionId（${label}）不是正整数：${raw}`)
+  if (value > SESSION_ID_LONG_MAX) throw new Error(`sessionId（${label}）超出 long 上限：${raw}`)
   return raw
 }
 

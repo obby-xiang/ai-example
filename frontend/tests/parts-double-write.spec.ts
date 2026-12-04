@@ -107,7 +107,6 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
       toolCallId: 'c1',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: true,
       status: 'EXECUTED',
       outcome: 'ok',

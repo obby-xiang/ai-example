@@ -1825,8 +1825,9 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
         }))
     units.set('GET /api/ai/runs', httpUnit('/api/ai/runs', {}, (response) => {
         ok(response)
-        const data = dataArray(response)
-        assert(data.some((run) => run.runId === runId), 'run list lacks the shared terminal run')
+        const data = dataObject(response)
+        assert(Array.isArray(data.items) && data.items.some((run) => run.runId === runId),
+            'run list lacks the shared terminal run')
     }))
     units.set('GET /api/ai/runs/{runId}', httpUnit(`/api/ai/runs/${runId}`, {}, (response) => {
         ok(response)
@@ -1963,10 +1964,10 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
         try {
             ok(response)
             const data = dataObject(response)
-            assert(typeof data.sessionIdText === 'string' && data.sessionIdText.length > 0, 'sessionIdText missing')
-            loadSessionIds.push(data.sessionIdText)
-            createdSessions.add(data.sessionIdText)
-            loadCreatedSessions.add(data.sessionIdText)
+            assert(typeof data.sessionId === 'string' && data.sessionId.length > 0, 'sessionId missing')
+            loadSessionIds.push(data.sessionId)
+            createdSessions.add(data.sessionId)
+            loadCreatedSessions.add(data.sessionId)
         } catch (error) {
             throw attachHttpStatus(error, response.status)
         }
@@ -2359,9 +2360,9 @@ async function main() {
     })
     await call('GET /api/ai/runs', '/api/ai/runs', {}, async (response) => {
         ok(response)
-        const data = dataArray(response)
-        assert(data.some((run) => run.runId === mainRun), 'run list lacks current run')
-        return `runs=${data.length}`
+        const data = dataObject(response)
+        assert(Array.isArray(data.items) && data.items.some((run) => run.runId === mainRun), 'run list lacks current run')
+        return `runs=${data.items.length}`
     })
     await call('GET /api/ai/history/{sessionId}', `/api/ai/history/${mainSession}?latest=20`, {}, async (response) => {
         ok(response)
@@ -2534,10 +2535,10 @@ async function main() {
     }, async (response) => {
         ok(response)
         const data = dataObject(response)
-        assert(typeof data.sessionIdText === 'string' && data.sessionIdText.length > 0, 'sessionIdText missing')
-        return `session created ${data.sessionIdText}`
+        assert(typeof data.sessionId === 'string' && data.sessionId.length > 0, 'sessionId missing')
+        return `session created ${data.sessionId}`
     })
-    const lifecycleSession = dataObject(lifecycle).sessionIdText
+    const lifecycleSession = dataObject(lifecycle).sessionId
     createdSessions.add(lifecycleSession)
     await call('DELETE /api/ai/session/{sessionId}', `/api/ai/session/${lifecycleSession}`, {method: 'DELETE'}, async (response) => {
         ok(response)

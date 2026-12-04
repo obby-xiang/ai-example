@@ -390,7 +390,7 @@ public class AiTools {
                 job.getProgress(), job.getTotal(), job.getErrorCount());
     }
 
-    @Tool(name = "read_tool_result", description = "按 toolCallId 分页读取本轮被截断的非 KB 工具结果。"
+    @Tool(name = AiToolNames.READ_TOOL_RESULT, description = "按 toolCallId 分页读取本轮被截断的非 KB 工具结果。"
             + "offset 从 0 开始，maxChars 默认 4000、范围 2..8000；返回 originalChars/returnedChars/nextOffset/content，"
             + "nextOffset 非空时用它续读。只能读取当前 run、当前身份下的既有台账；KB 结果继续使用 kb_read_doc 原生分页。",
             resultConverter = PlainTextToolResultConverter.class)

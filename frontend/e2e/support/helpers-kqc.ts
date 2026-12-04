@@ -562,7 +562,7 @@ export function fingerprint(caseId: string): string {
 }
 
 /**
- * 新会话号：**后端发号**（`POST /api/ai/session` + `sessionIdText`）。
+ * 新会话号：**后端发号**（`POST /api/ai/session`，读 `data.sessionId` 字符串）。
  *
  * <p>Task 4 起前端/脚本/E2E 都不再造号：本地串既证明不了归属，也会在聊天入口被记为"未登记会话"。
  * `caseId` 只保留在调用点做可读性（号值与用例无关）。

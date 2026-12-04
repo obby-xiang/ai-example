@@ -149,7 +149,7 @@ class SpToolCallingManagerBatchStopTest {
         assertThat(skippedEntry.getCode()).isEqualTo(ToolOutcome.CODE_UPSTREAM_FAILED);
         assertThat(skippedEntry.isExecuted()).isFalse();
         // 帧照发（ok=false / outcome=skipped / code=UPSTREAM_FAILED）
-        verify(this.emitter).toolResult(samePending("c-2"), eq(false), eq(false), eq(skipped.message()));
+        verify(this.emitter).toolResult(samePending("c-2"), eq(false), eq(skipped.message()));
     }
 
     // ── 停走矩阵：R/H/U/F 继续 ─────────────────────────────────────────────
@@ -265,7 +265,7 @@ class SpToolCallingManagerBatchStopTest {
         assertThat(this.store.pending(RUN_ID, "c-2").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
         assertThat(this.store.pending(RUN_ID, "c-3").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
         // 两个跳过项各发一帧
-        verify(this.emitter, times(2)).toolResult(any(PendingToolCall.class), eq(false), eq(false), contains("本调用已跳过"));
+        verify(this.emitter, times(2)).toolResult(any(PendingToolCall.class), eq(false), contains("本调用已跳过"));
     }
 
     // ── 执行后失败：对账措辞 ────────────────────────────────────────────────

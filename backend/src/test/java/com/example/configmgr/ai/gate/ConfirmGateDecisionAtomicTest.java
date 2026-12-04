@@ -166,7 +166,7 @@ class ConfirmGateDecisionAtomicTest {
 		assertThat(List.of(first.get().outcome(), second.get().outcome()))
 			.as("回灌与决策同一套 guard 口径（submitFrontendResult 同构接入）")
 			.containsExactlyInAnyOrder(ConfirmGate.Outcome.ACCEPTED, ConfirmGate.Outcome.DUPLICATE);
-		verify(this.emitter, times(1)).frontendToolResult(any(PendingToolCall.class), eq(true), anyString());
+		verify(this.emitter, times(1)).frontendToolResult(any(PendingToolCall.class), anyString());
 		assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus())
 			.isEqualTo(PendingToolCall.FRONTEND_RESULT);
 	}

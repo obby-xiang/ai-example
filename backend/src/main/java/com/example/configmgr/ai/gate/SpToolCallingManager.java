@@ -561,7 +561,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             // 与执行点同一顺序红线：这次重算跑在官方上游线程（boundedElastic）上 —— 那里没有请求身份，
             // 池化线程上还可能残留别人的身份。先按本轮可信执行信封的<b>记录身份</b>开作用域再读快照：
-            // 否则无身份线程只读 legacy 键、拿不到快照 ⇒ 回落冻结集合（navigate_to 之后新披露的工具在
+            // 否则无身份的官方线程拼键直接失败、拿不到快照 ⇒ 回落冻结集合（navigate_to 之后新披露的工具在
             // 下一跳永不出现）；残留身份则会读到别人的同名 runId 快照，把披露面换成别人的上下文。
             RunSnapshot snapshot;
             try (RunIdentityScope.Scope ignored = recordIdentityScope(
@@ -889,8 +889,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(toolContextOf(prompt));
         // ===== 记录身份必须先于首次读 =====
         // 官方工具线程（Reactor 上游线程）没有请求身份，而快照/待决/帧的键都由<b>记录身份</b>拼出。
-        // 旧顺序（先 store.get 再开作用域）在这种线程上只会命中 legacy 键：已存在的身份快照被当成
-        // "缺失"，恢复的写后复核同样读 legacy 键 ⇒ 判成"未落库" ⇒ 前端工具被当成不可恢复而拒绝。
+        // 旧顺序（先 store.get 再开作用域）在这种线程上拼键失败：已存在的身份快照被当成
+        // "缺失"，恢复的写后复核同样读不到 ⇒ 判成"未落库" ⇒ 前端工具被当成不可恢复而拒绝。
         // 快照存在时也必须在记录身份下读 —— 池化线程上残留的他人身份会让首次读命中<b>别人的</b>
         // 同名轮次（串轮）。
         RunSnapshot snapshot;
@@ -905,7 +905,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
         }
         // 官方工具线程（Reactor 上游线程）没有请求身份：按记录（快照 → 信封）恢复。
-        // 两者都没有身份（旧快照/旧信封）⇒ 空作用域，不伪造默认租户；下游按 fail-closed 处理。
+        // 两者都拿不到身份 ⇒ 空作用域，不伪造默认租户；下游按 fail-closed 处理。
         long tenantId = snapshot != null ? snapshot.getTenantId() : envelope == null ? 0L : envelope.tenantId();
         long userId = snapshot != null ? snapshot.getUserId() : envelope == null ? 0L : envelope.userId();
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
@@ -1298,7 +1298,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResolvedAtMs(now);
         pending.setResultText(previous.getResultText());
         this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, true, false, previous.getResultText());
+        this.registry.of(runId).toolResult(pending, false, previous.getResultText());
         log.info("identical knowledge read reused runId={} toolCallId={} previousToolCallId={}", runId,
                 pending.getToolCallId(), previous.getToolCallId());
         return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
@@ -1307,8 +1307,8 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private static boolean isKnowledgeReadTool(String name) {
         return switch (StringUtils.defaultString(name)) {
-            case "kb_lookup_term", "kb_search", "kb_read_doc", AiToolNames.LIST_CONFIG_DEFS,
-                 AiToolNames.GET_CONFIG_DEF -> true;
+            case AiToolNames.KB_LOOKUP_TERM, AiToolNames.KB_SEARCH, AiToolNames.KB_READ_DOC,
+                 AiToolNames.LIST_CONFIG_DEFS, AiToolNames.GET_CONFIG_DEF -> true;
             default -> false;
         };
     }
@@ -1316,8 +1316,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     private static boolean isCreatePrerequisiteReadTool(String name) {
         return switch (StringUtils.defaultString(name)) {
             case AiToolNames.LIST_CONFIG_DEFS, AiToolNames.GET_CONFIG_DEF, AiToolNames.LIST_TASKS,
-                 AiToolNames.GET_WORKSPACE_STATE, AiToolNames.UI_SNAPSHOT, "read_tool_result", "kb_search",
-                 "kb_read_doc", "kb_lookup_term" -> true;
+                 AiToolNames.GET_WORKSPACE_STATE, AiToolNames.UI_SNAPSHOT, AiToolNames.READ_TOOL_RESULT,
+                 AiToolNames.KB_SEARCH, AiToolNames.KB_READ_DOC, AiToolNames.KB_LOOKUP_TERM -> true;
             default -> false;
         };
     }
@@ -1333,7 +1333,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResolvedAtMs(System.currentTimeMillis());
         pending.setResultText(message);
         this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, false, false, message);
+        this.registry.of(runId).toolResult(pending, false, message);
         return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, message));
     }
@@ -1435,7 +1435,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         String text = frameText(pending.getResultText());
         if (pending.isTranscriptSegmentRequired()) {
             emitToolStartOnce(state.runId, state.toolStarted, pending);
-            state.out.frontendToolResult(pending, false, text);
+            state.out.frontendToolResult(pending, text);
         }
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, text, state.modelBudget)));
@@ -1451,7 +1451,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return;
         }
         emitToolStartOnce(state.runId, state.toolStarted, pending);
-        state.out.toolResult(pending, false, false, text);
+        state.out.toolResult(pending, false, text);
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, text, state.modelBudget)));
         traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());
@@ -1726,7 +1726,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResolvedAtMs(System.currentTimeMillis());
         pending.setResultText(message);
         this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, false, false, message);
+        this.registry.of(runId).toolResult(pending, false, message);
         log.warn("batch policy skipped call runId={} tool={} toolCallId={} upstream={} upstreamCode={}", runId, pending.getName(),
                 pending.getToolCallId(), upstream.getName(), upstream.effectiveCode());
         return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
@@ -1753,7 +1753,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResolvedAtMs(System.currentTimeMillis());
         pending.setResultText(message);
         this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, false, false, message);
+        this.registry.of(runId).toolResult(pending, false, message);
         return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, message));
     }
@@ -1778,7 +1778,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 与 userTextCode 同一帧；没有 taskId（idUnknown/同批未结算）时不发该键。
         java.util.Map<String, Object> userTextArgs = prior.taskId() == null ? null
                 : java.util.Map.of("taskId", String.valueOf(prior.taskId()));
-        return this.registry.of(runId).isToolResultArchivedInternal(pending, false, false, message, null, userTextArgs);
+        return this.registry.of(runId).isToolResultArchivedInternal(pending, false, message, null, userTextArgs);
     }
 
     /**
@@ -1897,7 +1897,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResolvedAtMs(System.currentTimeMillis());
         pending.setResultText(message);
         this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, false, false, message);
+        this.registry.of(runId).toolResult(pending, false, message);
         return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, message));
     }
@@ -2613,7 +2613,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 工具执行耗时 = 总耗时 − 审批等待（AI 日志最小补齐批）。
      *
      * <p>只有"等人"的两类（{@code CONFIRM}/{@code FRONTEND}）才扣等待：扣的是
-     * {@code reqAtMs（请求帧送达）→ resolvedAtMs（决策落地）} 这一段。缺任一端（旧数据 / 未送达的卡）
+     * {@code reqAtMs（请求帧送达）→ resolvedAtMs（决策落地）} 这一段。缺任一端（未落库 / 未送达的卡）
      * 就不扣 —— 宁可少扣也不要凭猜造一个数出来。
      */
     private static long execMsOf(PendingToolCall source, long totalToolMs) {
@@ -2817,7 +2817,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResolvedAtMs(System.currentTimeMillis());
         pending.setResultText(text);
         this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, false, false, text);
+        this.registry.of(runId).toolResult(pending, false, text);
         log.warn("guard 3 blocked out-of-scope tool call runId={} tool={} context={} (not executed, not claimed, not recorded in ledger)",
                 runId, pending.getName(), describeContext(context));
         return text;
@@ -2862,7 +2862,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResolvedAtMs(System.currentTimeMillis());
         pending.setResultText(text);
         this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, false, false, text);
+        this.registry.of(runId).toolResult(pending, false, text);
         if (this.sheetAudit != null) {
             // 应恒 0；非 0 = 有旧缓存调用或在途残留（方案 §4.4 的告警口径）
             this.sheetAudit.disabledReject();
@@ -2936,7 +2936,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <b>不产生任何副作用</b>（不挂起、不下发前端、不认领、不记台账），只把结构化错误结果
      * 回填模型并收敛成终态（不留在 {@code PENDING}，否则续跑会把它当成"等人/等前端"）。
      *
-     * <p>帧面分两种：一般入参拒绝给一条 {@code frontend_tool_result}（ok=false，与
+     * <p>帧面分两种：一般入参拒绝给一条 {@code frontend_tool_result}（outcome=failed，与
      * "前端超时"同帧型，让用户看见"这次没执行、为什么"）；模型可自行纠正的<b>系统拒绝</b>
      * （{@link #isSystemRejectedWithoutUserFrames(PendingToolCall)}）一条都不发，
      * 避免内部恢复落一张"已拒绝"的空卡。
@@ -2954,7 +2954,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId, pending.getToolCallId(), pending.effectiveCode());
             return text;
         }
-        this.registry.of(runId).frontendToolResult(pending, false, text);
+        this.registry.of(runId).frontendToolResult(pending, text);
         return text;
     }
 
@@ -3009,7 +3009,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         throwIfUserDecision(resolved);
         String text = ObjectUtils.defaultIfNull(resolved.getResultText(), "该操作未执行。");
-        this.registry.of(runId).toolResult(resolved, false, false, text);
+        this.registry.of(runId).toolResult(resolved, false, text);
         return text;
     }
 
@@ -3384,7 +3384,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setExecuted(true);
         pending.setExecutedBy(claimedBy);
         pending.setResultText(text);
-        this.registry.of(runId).toolResult(pending, false, true, frameText(text));
+        this.registry.of(runId).toolResult(pending, true, frameText(text));
         return text;
     }
 
@@ -3475,9 +3475,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                                    ToolExecution execution, boolean settleObservation) {
         ResultView resultView = resultViewOf(fresh, execution.text(), execution.ok());
         if (resultView == null) {
-            this.registry.of(runId).toolResult(fresh, execution.ok(), false, frameText(execution.text()));
+            this.registry.of(runId).toolResult(fresh, false, frameText(execution.text()));
         } else {
-            this.registry.of(runId).toolResult(fresh, execution.ok(), false, frameText(execution.text()), resultView);
+            this.registry.of(runId).toolResult(fresh, false, frameText(execution.text()), resultView);
         }
         if (settleObservation) {
             ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh,
@@ -3541,7 +3541,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     return view;
                 }
             } catch (RuntimeException ex) {
-                log.warn("resultView build failed (no view this time; card falls back to legacy shape) tool={} toolCallId={}",
+                log.warn("resultView build failed (no view this time; card falls back to the default shape) tool={} toolCallId={}",
                         pending.getName(), pending.getToolCallId(), ex);
             }
         }
@@ -3686,7 +3686,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         fresh.setResolvedAtMs(System.currentTimeMillis());
         fresh.setStatus(PendingToolCall.TIMEOUT);
         this.store.completeExecution(runId, fresh, claimedEpoch, claimedBy);
-        this.registry.of(runId).toolResult(fresh, false, false, frameText(text));
+        this.registry.of(runId).toolResult(fresh, false, frameText(text));
         if (settleObservation) {
             ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh, text,
                     this.sheetAudit);
@@ -3739,7 +3739,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 台账读口：{@code idemFor}（O(1) 索引）优先，未命中回落 {@code ledgerFor}（全表扫描 / 旧数据）。
+     * 台账读口：{@code idemFor}（O(1) 索引）优先，未命中回落 {@code ledgerFor}（全表扫描 / 索引不完整）。
      *
      * <p>为什么两跳都要：真实实现的 {@code idemFor} 内部已经回落过一次，这里的第二跳只保护
      * <b>轻装配面</b>（只桩了旧读口的单元底座），语义上"台账才是判据"也因此只有一个出口。
@@ -3779,8 +3779,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setCreatedJobId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_JOB_ID)));
         pending.setResultText(reusedText);
         this.store.putPending(runId, pending);
-        // 帧的 ok 必须是 outcome 的派生值（旧实现恒传 true，会把台账里的失败/未知结局写成成功帧）
-        this.registry.of(runId).toolResult(pending, replayed.ok(), true, frameText(reusedText));
+        // 重放不重新执行：帧的结局由条目持久化的 outcome 决定，调用方不再传布尔结局。
+        this.registry.of(runId).toolResult(pending, true, frameText(reusedText));
         log.info("tool call hit the ledger; replaying the recorded result (no lock, no claim, no execution) runId={} tool={} toolCallId={} outcome={}",
                 runId, pending.getName(), pending.getToolCallId(), replayed.wire());
         return reusedText;
@@ -3791,7 +3791,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 正常返回 —— <b>不 appendLedger、不占认领、不抛异常、不动 suspended</b>，同批后续调用照常
      * （{@code haltsBatch} 只认 REJECTED 与不可重试 FAILED）。认领失败入口不回写调用方旧副本，避免覆盖并发认领或执行结果。
      *
-     * <p><b>帧面不保证</b>（RT-21 裁决）：这里只<b>请求</b>一条 {@code ok=false} 的结局帧，是否真的
+     * <p><b>帧面不保证</b>（RT-21 裁决）：这里只<b>请求</b>一条 {@code outcome} 非 ok 的结局帧，是否真的
      * 落档/扇出由 {@link com.example.configmgr.ai.run.SseChatEmitter} 的写门判定。写回权已转移的
      * 旧驱动（{@code fence > 本进程 epoch}）会被写门丢弃该帧：它没有续跑权，不得再写共享事件/帧，
      * <b>不给这份旧驱动任何帧豁免</b>。但"没有共享帧"不等于"结果可以被吞"：{@code blocked} 文本与
@@ -3813,7 +3813,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (writePending) {
             this.store.putPending(runId, pending);
         }
-        this.registry.of(runId).toolResult(pending, false, false, frameText(text));
+        this.registry.of(runId).toolResult(pending, false, frameText(text));
         log.warn("tool call blocked (not executed, no claim, no ledger row) runId={} tool={} toolCallId={} code={}", runId,
                 pending.getName(), pending.getToolCallId(), code);
         return text;
@@ -4030,10 +4030,10 @@ public class SpToolCallingManager implements ToolCallingManager {
             return settleBlocked(runId, pending, ToolOutcome.CODE_TOOL_KIND_MISMATCH, KIND_UNKNOWN_TEXT);
         }
         // 入口 kind 校验（续跑假批准）：APPROVED + FRONTEND 是"人根本没点过、前端也没执行过"的
-        // 假批准（旧代码/错入口留下的数据）。它<b>绝不能</b>进 executeOnce —— 那会把前端工具的
+        // 假批准（错入口写入的数据）。它<b>绝不能</b>进 executeOnce —— 那会把前端工具的
         // 后端哨兵桩跑一遍并写成功台账。这里显式结算成 blocked（不认领、不写台账、executed=false）。
         if (PendingToolCall.APPROVED.equals(status) && PendingToolCall.KIND_FRONTEND.equals(pending.getKind())) {
-            log.warn("resume found APPROVED+FRONTEND (legacy false approval / wrong-endpoint decision): explicitly blocked, backend stub not executed, no ledger row runId={} toolCallId={} name={}", runId, pending.getToolCallId(), pending.getName());
+            log.warn("resume found APPROVED+FRONTEND (invalid false approval / wrong-endpoint decision): explicitly blocked, backend stub not executed, no ledger row runId={} toolCallId={} name={}", runId, pending.getToolCallId(), pending.getName());
             ensureToolStartBeforeSettlement(runId, pending);
             return settleBlocked(runId, pending, ToolOutcome.CODE_TOOL_KIND_MISMATCH, KIND_MISMATCH_TEXT);
         }
@@ -4720,8 +4720,8 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 本方法可能跑在<b>没有请求身份</b>的官方上游线程上（也可能跑在残留了他人身份的池化线程上），
      * 而快照/序号键由记录身份拼出。因此这里先按信封身份开作用域，再把并发读、落库、写后复核、
      * 抬号统统放在它里面；并发读与写后复核另用<b>显式身份读口</b>（{@link #readRecordSnapshot}），
-     * 使"有没有活快照"的判据不依赖当前线程恰巧是谁。旧实现用线程身份读：无身份线程只命中 legacy
-     * 键 ⇒ 活快照被当成缺失 ⇒ 信封快照<b>覆盖</b>活快照（{@code messageJson} 丢失、
+     * 使"有没有活快照"的判据不依赖当前线程恰巧是谁。若改用线程身份读：无身份的官方线程拼键失败
+     * ⇒ 活快照被当成缺失 ⇒ 信封快照<b>覆盖</b>活快照（{@code messageJson} 丢失、
      * {@code round}/{@code toolSteps} 回拨），写后复核又读不回来 ⇒ 整轮按不可恢复失败关闭。
      *
      * @return 可用于本轮执行的快照；{@code null} = 信封缺失/不可信/恢复失败
@@ -4735,8 +4735,18 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId, envelope.runId(), envelope.createdBy(), this.store.instanceId());
             return null;
         }
+        if (!envelope.requestExtraBodyPresent()) {
+            log.warn("execution envelope lacks frozen request-extension presence (required field): not recovering, failing closed runId={}",
+                    runId);
+            return null;
+        }
+        if (!RunIdentityScope.usable(envelope.tenantId(), envelope.userId())) {
+            log.warn("execution envelope has no usable record identity (tenantId={} userId={}): not recovering, failing closed runId={}",
+                    envelope.tenantId(), envelope.userId(), runId);
+            return null;
+        }
         RunSnapshot restored = envelope.toSnapshot();
-        // 0/0 旧信封 ⇒ 显式无身份作用域：只认 legacy 键，不伪造默认租户，也不沿用调用者身份。
+        // 记录身份作用域：只按信封里的本轮身份读/写，不沿用调用线程身份。
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(restored.getTenantId(), restored.getUserId())) {
             restored = recoverSnapshotRecord(restored);
             if (restored == null) {
@@ -4797,21 +4807,20 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <b>按记录身份</b>读轮次快照（身份是入参，不是"当前线程碰巧是谁"）。
      *
      * <p>为什么不能用 {@code store.get(runId)}：那个读口的键由<b>当前线程</b>身份拼出 —— 官方上游线程
-     * 没有身份时只会命中 legacy 键，于是已存在的身份快照被当成"缺失"（随后恢复写覆盖活快照），
+     * 没有身份时拼键直接失败，于是已存在的身份快照被当成"缺失"（随后恢复写覆盖活快照），
      * 写后复核也读不回来（把恢复判成"未落库"）。
      *
-     * <p>记录身份 0/0（本字段引入前的旧信封）⇒ 显式无身份作用域下读 legacy 键：不伪造默认租户，
-     * 也不沿用池化线程上可能残留的身份。
+     * <p>记录身份不可用 ⇒ 直接按"读不到"失败关闭（{@code null}），不尝试任何无身份读取。
      */
     private RunSnapshot readRecordSnapshot(RunSnapshot record) {
         long tenantId = record.getTenantId();
         long userId = record.getUserId();
-        if (RunIdentityScope.usable(tenantId, userId)) {
-            return this.store.get(record.getRunId(), tenantId, userId);
+        if (!RunIdentityScope.usable(tenantId, userId)) {
+            log.warn("record snapshot read rejected: unusable record identity (tenantId={} userId={}) runId={}",
+                    tenantId, userId, record.getRunId());
+            return null;
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
-            return this.store.get(record.getRunId());
-        }
+        return this.store.get(record.getRunId(), tenantId, userId);
     }
 
     /**
@@ -4909,7 +4918,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <p>只对"确认门条目 + 预检支持的工具 + 卡上确实带过 reportHash"生效：
      * 重跑一次只读预检，指纹一致才允许执行；不一致 ⇒ {@code blocked}/{@code PRECHECK_STALE}，
      * 要求用户重新确认（旧报告不是执行授权）。重跑预检自身失败 ⇒ 同样不执行（{@code PRECHECK_UNAVAILABLE}）。
-     * 旧数据（没有预检报告）没有可比对的指纹，保持既有行为。
+     * 没有预检报告（指纹缺席）时没有可比对的指纹，保持既有行为。
      *
      * @return 阻断文本；{@code null} = 可继续执行
      */

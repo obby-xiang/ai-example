@@ -72,7 +72,7 @@ $env:AI_API_KEY = "***"
 java -jar target/config-mgr.jar
 ```
 
-Linux / macOS 把 `<MAVEN_HOME>/mvn.cmd` 换成 `<MAVEN_HOME>/mvn`，其余同上。启动后可访问 `http://localhost:8081/h2-console` 查看库（连接串见 `application.yml` 的 `spring.datasource.url`）。
+Linux / macOS 把 `<MAVEN_HOME>/mvn.cmd` 换成 `<MAVEN_HOME>/mvn`，其余同上。H2 Console **默认关闭**；仅本机联调需要时，显式追加 `--spring.profiles.active=local` 启动（该 profile 仍设 `web-allow-others=false`，只允许本机访问），再访问 `http://localhost:8081/h2-console` 查看库（连接串见 `application.yml` 的 `spring.datasource.url`）。
 
 ### 启动前端
 
@@ -130,7 +130,7 @@ yarn dev
 | 前端 dev server | 5200（可用 `VITE_DEV_PORT` 覆盖） | `frontend/vite.config.ts` 的 `DEFAULT_DEV_PORT` |
 | E2E 后端 | 18330 | `scripts/verify-e2e.ps1` 的 `-Base` 默认值 |
 | 上游桩（E2E/CI） | 18399 | `scripts/ci/stub-upstream.mjs` 的 `--port` 默认值 |
-| H2 Console | `http://localhost:8081/h2-console` | `spring.h2.console.path` |
+| H2 Console（默认关闭；仅 `--spring.profiles.active=local` 且不允许远端） | `http://localhost:8081/h2-console` | `spring.h2.console.path` |
 
 ---
 

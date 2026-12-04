@@ -145,7 +145,6 @@ class ToolIdempotencyTest {
 
 		Map<String, Object> frame = FrameContract.oneOfType(wire.frames(), "tool_result");
 		assertThat(frame).containsEntry("outcome", ToolOutcome.UNKNOWN.wire())
-			.containsEntry("ok", false)
 			.containsEntry("reused", true);
 		assertThat(this.tool.invocations.get()).isZero();
 		assertThat(this.store.pending(RUN_ID, CALL_ID).effectiveOutcome())
@@ -185,8 +184,7 @@ class ToolIdempotencyTest {
 
 		assertThat(this.tool.invocations.get()).isZero();
 		Map<String, Object> frame = FrameContract.oneOfType(wire.frames(), "tool_result");
-		assertThat(frame).containsEntry("ok", false)
-			.containsEntry("outcome", ToolOutcome.BLOCKED.wire())
+		assertThat(frame).containsEntry("outcome", ToolOutcome.BLOCKED.wire())
 			.containsEntry("code", ToolOutcome.CODE_ALREADY_CLAIMED)
 			.containsEntry("reused", true);
 		assertThat(String.valueOf(frame.get("result")))

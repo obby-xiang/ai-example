@@ -236,11 +236,19 @@ public class RunSnapshot {
 	@JsonProperty("paramsLocked")
 	private Boolean paramsLocked;
 
-	/** 首轮生效的目标请求扩展；旧快照无此字段时不追加扩展。 */
+	/**
+	 * 首轮生效的目标请求扩展；presence 由 {@link #requestExtraBodyPresent} 单独冻结。
+	 */
 	@JsonProperty("requestExtraBody")
 	@JsonInclude(JsonInclude.Include.NON_EMPTY)
 	private Map<String, Object> requestExtraBody;
 
+	/**
+	 * 请求扩展是否已在首轮冻结（<b>当前协议的必需字段</b>）。
+	 *
+	 * <p>新建快照恒为 true（null/空 Map 也是"冻结了空扩展"）。续跑/恢复侧只接受 true：
+	 * false 表示这条记录没有冻结事实，必须非法失败，<b>不得</b>退回"继承当前扩展"。
+	 */
 	@JsonProperty("requestExtraBodyPresent")
 	private boolean requestExtraBodyPresent;
 
@@ -358,7 +366,9 @@ public class RunSnapshot {
 				: Collections.unmodifiableMap(new LinkedHashMap<>(this.requestExtraBody));
 	}
 
-	/** Jackson 恢复入口：presence 只由同名 additive 字段决定，旧数据缺字段保持 false。 */
+	/**
+	 * Jackson 恢复入口：只承载扩展值本身；presence 由同名必需字段单独恢复。
+	 */
 	public void setRequestExtraBody(Map<String, Object> requestExtraBody) {
 		this.requestExtraBody = requestExtraBody == null || requestExtraBody.isEmpty() ? Map.of()
 				: Collections.unmodifiableMap(new LinkedHashMap<>(requestExtraBody));

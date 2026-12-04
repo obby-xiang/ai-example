@@ -25,6 +25,7 @@ class ToolExecutionEnvelopeIdentityTest {
 		snapshot.setUserId(-1L);
 		snapshot.setCreatedBy("instance-a");
 		snapshot.setCreatedAtMs(1234L);
+		snapshot.freezeRequestExtraBody(Map.of());
 
 		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 7L);
 
@@ -41,6 +42,7 @@ class ToolExecutionEnvelopeIdentityTest {
 		carried.put("userId", envelope.userId());
 		carried.put("createdBy", envelope.createdBy());
 		carried.put("createdAtMs", envelope.createdAtMs());
+		carried.put("requestExtraBodyPresent", true);
 		Map<String, Object> toolContext = Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried);
 
 		ToolExecutionEnvelope fromMap = ToolExecutionEnvelope.fromToolContext(toolContext);
@@ -50,6 +52,22 @@ class ToolExecutionEnvelopeIdentityTest {
 		assertThat(fromMap.userId()).isEqualTo(-1L);
 		assertThat(fromMap.toSnapshot().getTenantId()).isEqualTo(9001L);
 		assertThat(fromMap.toSnapshot().getUserId()).isEqualTo(-1L);
+	}
+
+	/**
+	 * {@code requestExtraBodyPresent} 是当前协议的必需字段：Map 形态缺它即坏信封，
+	 * 不得冒充 present=false 去继承当前扩展。
+	 */
+	@Test
+	void mapWithoutRequestExtensionPresenceIsRejected() {
+		Map<String, Object> carried = new LinkedHashMap<>();
+		carried.put("runId", "run-envelope-no-presence");
+		carried.put("tenantId", 9001L);
+		carried.put("userId", -1L);
+		carried.put("createdBy", "instance-a");
+
+		assertThat(ToolExecutionEnvelope.fromToolContext(
+				Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried))).isNull();
 	}
 
 }

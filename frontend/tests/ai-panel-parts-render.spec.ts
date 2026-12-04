@@ -937,7 +937,7 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
       } as never)
       options.onFrame({
         type: 'frontend_tool_result', toolCallId: 'r1', name: 'probe.tool',
-        ok: true, executed: true, status: 'FRONTEND_RESULT', result: 'ok', runId: 'run-x', seq: 13
+        executed: true, status: 'FRONTEND_RESULT', result: 'ok', runId: 'run-x', seq: 13
       } as never)
       return new Promise(() => {})
     })

@@ -39,18 +39,11 @@ import java.util.Map;
  * 可判定的 {@code timeout + UI_BUDGET_EXHAUSTED}，{@code unknown} 只留给下载类白名单），
  * 本类不对前端通道做任何猜测或改写。
  *
- * <h2>口径差异（N-4）：旧台账「没有 outcome 键」在两条路径上结论不同</h2>
- * <ul>
- * <li><b>本类 ⇒ UNKNOWN</b>：对账面对的是"结局未知"的条目，而旧记录<b>根本没有结局字段</b>，
- * 无法证明它成功还是失败。对账器只接受"台账里有明确且非 unknown 的结论"这一种收敛证据，
- * 缺失/无法识别一律不收敛 —— 把"没写结局"猜成成功，正是本专项要消灭的那类静默假设；</li>
- * <li><b>{@code SpToolCallingManager#replayLedger} ⇒ OK</b>：重放面对的是"同一个 toolCallId 已执行完
- * 并留下台账"，旧记录缺 {@code outcome} 只说明它是本批之前写的 —— 那时台账只在成功/失败路径都
- * 落盘、且帧面按 {@code ok} 三元展示，按成功复用是<b>历史兼容</b>（否则所有旧台账重放都会变成
- * 未知，续跑会把已完成的工具判成对账中）。</li>
- * </ul>
- * 两者的共同底线：<b>只要台账里写着 {@code unknown}，一律保持 UNKNOWN</b>（那是明确的"未判定"，
- * 不是"没有字段"）。
+ * <h2>缺 outcome 的统一口径</h2>
+ * 对账与台账重放（{@code SpToolCallingManager#replayLedger}）使用同一口径：台账里的
+ * {@code outcome} 缺失或无法识别时一律映射为 {@code UNKNOWN}，不推断成功。对账器只接受
+ * "台账里有明确且非 unknown 的结论"这一种收敛证据；把"没写结局"猜成成功，正是本专项要
+ * 消灭的那类静默假设。
  */
 @Slf4j
 @Component

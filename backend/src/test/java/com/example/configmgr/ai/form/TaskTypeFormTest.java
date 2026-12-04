@@ -174,7 +174,7 @@ class TaskTypeFormTest {
 
 		assertThat(parkedAgain).as("同一轮那张类型表单已经问过（含已决）⇒ 不得再弹").isFalse();
 		assertThat(this.store.pendingsLenient(RUN_ID)).as("只留一张卡").hasSize(1);
-		verify(this.emitter, never()).frontendToolResult(any(PendingToolCall.class), eq(false), anyString());
+		verify(this.emitter, never()).frontendToolResult(any(PendingToolCall.class), anyString());
 	}
 
 	// ── ⑤ 宿主表单与模型自发表单同一份闸门（含"类型已知即拒绝"）──────────────

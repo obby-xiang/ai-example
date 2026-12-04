@@ -71,7 +71,7 @@ function feedJobResult(
     type: 'tool_start', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', args: '{"taskId":7}', runId: 'run-job', seq
   })
   store.handleFrame({
-    type: 'tool_result', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', executed: true, ok: true,
+    type: 'tool_result', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', executed: true,
     outcome: 'ok', result, target: { taskId: '7', ...structured }, runId: 'run-job', seq: seq + 1
   })
 }

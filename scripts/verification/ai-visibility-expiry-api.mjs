@@ -297,7 +297,7 @@ class ApiClient {
 
   async createSession() {
     const data = await this.expect('session.create', '/api/ai/session', {method: 'POST'})
-    const sessionId = data?.sessionIdText
+    const sessionId = data?.sessionId
     if (typeof sessionId !== 'string' || !/^[1-9]\d*$/.test(sessionId)) throw new VerificationFailure('SESSION_ID_INVALID')
     return sessionId
   }

@@ -6,8 +6,8 @@
  * - 历史 `toolCallStates` 可选 `outcome` / `code`；
  * - 回灌 POST /api/ai/frontend-tool-result 请求体可选 `outcome`。
  *
- * 核心口径：**outcome 优先、缺省回落既有 ok 三元 / status 旧表**；旧帧行为一字不动。
- * 验收锚：业务失败（create_task 类型非法，后端发 outcome=failed 且 ok 仍为 true）卡面必须
+ * 核心口径：**结局只认 outcome**；缺省时按 status 词表/失败真实降级。
+ * 验收锚：业务失败（create_task 类型非法，后端发 outcome=failed）卡面必须
  * 显示「执行失败」——本文件第①例即帧级锁（status 派生失败，不依赖面板渲染）。
  *
  * 风格照抄 parts-reducer.spec.ts / frontend-tool-result-terminal.spec.ts：
@@ -100,8 +100,8 @@ function toolPart(message: ChatMessage, toolCallId: string): ToolPart {
   return part as ToolPart
 }
 
-describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被 ok=true 掩盖）', () => {
-  it('outcome=failed + ok=true（异常处理器吞文本的新协议形态）⇒ 段状态 failed', () => {
+describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被布尔成功位掩盖）', () => {
+  it('outcome=failed（异常处理器吞文本的新协议形态）⇒ 段状态 failed', () => {
     const message = makeMessage()
     applyFrameToParts(message, { type: 'tool_start', toolCallId: 'c1', name: 'create_task', kind: 'BACKEND', args: '{}' })
     applyFrameToParts(message, {
@@ -109,7 +109,6 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被 
       toolCallId: 'c1',
       name: 'create_task',
       kind: 'BACKEND',
-      ok: true,
       executed: true,
       status: 'EXECUTED',
       result: '任务类型非法：CREATE',
@@ -132,7 +131,7 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被 
     expect(cardStatusOf(toolPart(message, 'c1')).label).toBe('执行失败')
   })
 
-  it('outcome=ok ⇒ succeeded（ok 同向时为常规成功路）', () => {
+  it('outcome=ok ⇒ succeeded（常规成功路）', () => {
     const message = makeMessage()
     applyFrameToParts(message, { type: 'tool_start', toolCallId: 'c2', name: 'probe_tool', kind: 'BACKEND', args: '{}' })
     applyFrameToParts(message, {
@@ -140,7 +139,6 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被 
       toolCallId: 'c2',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: true,
       result: 'ok',
       outcome: 'ok',
@@ -172,7 +170,6 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被 
       toolCallId: 'b1',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: false,
       status: 'BLOCKED',
       outcome: 'ok'
@@ -189,7 +186,6 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被 
       toolCallId: 'b2',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: false,
       outcome: 'blocked'
     })
@@ -200,8 +196,8 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被 
   })
 })
 
-describe('治理 P0-1 ③：旧帧（无 outcome）走 ok 三元回落（回归锁）', () => {
-  it('ok=true ⇒ succeeded、ok=false ⇒ failed，且段上不产生 outcome 键', () => {
+describe('治理 P0-1 ③：缺 outcome 即按失败降级（回归锁）', () => {
+  it('缺 outcome 时 status=EXECUTED 仍按 failed（无成功证据，不产生 outcome 键）', () => {
     const okFrame = makeMessage()
     applyFrameToParts(okFrame, { type: 'tool_start', toolCallId: 'l1', name: 'probe_tool', kind: 'BACKEND', args: '{}' })
     applyFrameToParts(okFrame, {
@@ -209,13 +205,13 @@ describe('治理 P0-1 ③：旧帧（无 outcome）走 ok 三元回落（回归�
       toolCallId: 'l1',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: true,
       status: 'EXECUTED',
       result: 'ok'
     })
+    // 没有 outcome 就没有成功证据：status=EXECUTED 也不足以判成功，按真实失败降级。
     const okPart = toolPart(okFrame, 'l1')
-    expect(okPart.status).toBe('succeeded')
+    expect(okPart.status).toBe('failed')
     expect('outcome' in okPart).toBe(false)
 
     const failFrame = makeMessage()
@@ -225,7 +221,6 @@ describe('治理 P0-1 ③：旧帧（无 outcome）走 ok 三元回落（回归�
       toolCallId: 'l2',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: false,
       executed: false,
       status: 'FAILED'
     })
@@ -317,7 +312,7 @@ describe('治理 P0-1 ⑤：回灌 POST 请求体携带前端执行器 outcome',
 })
 
 describe('治理 P0-1 I1：frontend_tool_result 帧带 outcome 时 outcome 优先', () => {
-  it('ok=false + outcome=failed + status=FRONTEND_RESULT ⇒ 段状态 failed（旧表不再盖成 succeeded）', () => {
+  it('outcome=failed + status=FRONTEND_RESULT ⇒ 段状态 failed（旧表不再盖成 succeeded）', () => {
     const message = makeMessage()
     applyFrameToParts(message, {
       type: 'frontend_tool_request',
@@ -330,7 +325,6 @@ describe('治理 P0-1 I1：frontend_tool_result 帧带 outcome 时 outcome 优�
       type: 'frontend_tool_result',
       toolCallId: 'f1',
       name: 'probe.tool',
-      ok: false,
       executed: false,
       status: 'FRONTEND_RESULT',
       result: '页面动作失败',
@@ -348,13 +342,12 @@ describe('治理 P0-1 I1：frontend_tool_result 帧带 outcome 时 outcome 优�
     expect(message.toolRuns[0]).toMatchObject({ status: 'failed' })
   })
 
-  it('旧形态（无 outcome）走原逻辑：status=FRONTEND_RESULT ⇒ succeeded、status 缺失回落 ok 三元', () => {
+  it('缺 outcome 时只按 status 词表：status=FRONTEND_RESULT ⇒ succeeded、status 缺失 ⇒ failed', () => {
     const legacy = makeMessage()
     applyFrameToParts(legacy, {
       type: 'frontend_tool_result',
       toolCallId: 'f2',
       name: 'probe.tool',
-      ok: true,
       executed: true,
       status: 'FRONTEND_RESULT',
       result: 'ok'
@@ -366,7 +359,6 @@ describe('治理 P0-1 I1：frontend_tool_result 帧带 outcome 时 outcome 优�
       type: 'frontend_tool_result',
       toolCallId: 'f3',
       name: 'probe.tool',
-      ok: false,
       executed: false
     })
     expect(toolPart(fallback, 'f3')).toMatchObject({ status: 'failed' })
@@ -415,7 +407,6 @@ describe('契约增量：SKIPPED 一等状态（上游确定性失败 ⇒ 本工
       toolCallId: 's1',
       name: 'start_import',
       kind: 'BACKEND',
-      ok: false,
       executed: false,
       status: 'SKIPPED',
       outcome: 'skipped',
@@ -453,7 +444,6 @@ describe('契约增量：SKIPPED 一等状态（上游确定性失败 ⇒ 本工
       toolCallId: 's2',
       name: 'start_import',
       kind: 'BACKEND',
-      ok: false,
       executed: false,
       status: 'SKIPPED',
       outcome: 'skipped',
@@ -537,7 +527,6 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
       toolCallId: 'k1',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: false,
       executed: false,
       status: 'BLOCKED',
       outcome: 'blocked',
@@ -554,7 +543,6 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
       toolCallId: 'k2',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: false,
       executed: false,
       status: 'BLOCKED',
       outcome: 'blocked',
@@ -571,7 +559,6 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
       toolCallId: 'k3',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: false,
       executed: false,
       status: 'BLOCKED',
       outcome: 'blocked'
@@ -590,7 +577,6 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
       toolCallId: 'k4',
       name: 'start_import',
       kind: 'CONFIRM',
-      ok: false,
       executed: false,
       status: 'BLOCKED',
       outcome: 'blocked',
@@ -608,7 +594,6 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
       toolCallId: 'k5',
       name: 'start_import',
       kind: 'CONFIRM',
-      ok: false,
       executed: false,
       status: 'BLOCKED',
       outcome: 'blocked',
@@ -633,7 +618,6 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
       toolCallId: 'k6',
       name: 'probe.tool',
       kind: 'FRONTEND',
-      ok: false,
       executed: false,
       status: 'BLOCKED',
       outcome: 'blocked',

@@ -72,7 +72,8 @@ class RunStoreSessionRunIndexTest {
 		assertThat(this.store.sessionRunIds(SESSION)).containsExactly(RUN);
 		assertThat(this.fake.setsByKey.getOrDefault(key, Set.of())).containsExactly(RUN);
 		assertThat(this.fake.expiry(key)).as("轻量索引与会话/快照同寿").isEqualTo(this.properties.getSessionTtl());
-		assertThat(this.store.allRunIds()).as("身份 run 列表同时登记").containsExactly(RUN);
+		assertThat(this.store.runListPage(TENANT_A, USER_A, 0L, 64).runIds())
+			.as("身份 run 列表同时登记").containsExactly(RUN);
 
 		this.store.deleteRun(RUN);
 

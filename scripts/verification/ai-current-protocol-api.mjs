@@ -199,11 +199,9 @@ async function run(id, times, action) {
 function sessionIdOf(response) {
     assert(response.status === 200, `创建会话 HTTP ${response.status} code=${businessCodeOf(response.body)}`)
     const body = response.body
-    if (body && typeof body === 'object') {
-        return body.sessionIdText ?? body.data?.sessionIdText ?? null
-    }
-    const match = /"sessionIdText"\s*:\s*"([1-9]\d*)"/.exec(response.text) ?? /^\s*([1-9]\d*)\s*$/.exec(response.text)
-    return match?.[1] ?? null
+    const data = body && typeof body === 'object' ? body.data : null
+    const sessionId = data && typeof data === 'object' ? data.sessionId : null
+    return typeof sessionId === 'string' ? sessionId : null
 }
 
 function healthResult(response) {
@@ -271,7 +269,7 @@ await run('API-SESSION-HISTORY-PURGE', 3, async (requests, detail) => {
     detail.create = httpResult(created)
     const sessionId = sessionIdOf(created)
     detail.create.sessionId = sessionId
-    assert(typeof sessionId === 'string' && /^[1-9]\d*$/.test(sessionId), '缺少字符串 sessionIdText')
+    assert(typeof sessionId === 'string' && /^[1-9]\d*$/.test(sessionId), '缺少字符串 sessionId')
     const history = await request(`/api/ai/history/${sessionId}?latest=1`, {}, requests)
     detail.history = historyResult(history, 1)
     assert(history.status === 200, `history HTTP ${history.status} code=${businessCodeOf(history.body)}`)

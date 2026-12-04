@@ -24,7 +24,7 @@ import static org.mockito.Mockito.verify;
  *
  * <p>
  * 口径：CONFIRM 条目发 {@code confirm_decision(decision=cancel, status=CANCELLED)}；FRONTEND
- * 条目发 {@code frontend_tool_result(ok=false, status=CANCELLED)}（前端两表都把 CANCELLED 译成
+ * 条目发 {@code frontend_tool_result(outcome=cancelled, status=CANCELLED)}（前端两表都把 CANCELLED 译成
  * 段终态 cancelled）。已终态条目不补帧（first-wins，避免把已执行的卡改写成取消）。
  */
 class CancelDecisionFramesTest {
@@ -48,7 +48,7 @@ class CancelDecisionFramesTest {
 		assertThat(decisions.getValue().getStatus()).isEqualTo(PendingToolCall.CANCELLED);
 
 		ArgumentCaptor<PendingToolCall> frontendResults = ArgumentCaptor.forClass(PendingToolCall.class);
-		verify(this.out).frontendToolResult(frontendResults.capture(), eq(false), anyString());
+		verify(this.out).frontendToolResult(frontendResults.capture(), anyString());
 		assertThat(frontendResults.getValue().getToolCallId()).isEqualTo("c-frontend");
 		assertThat(frontendResults.getValue().getStatus()).isEqualTo(PendingToolCall.CANCELLED);
 
@@ -66,7 +66,7 @@ class CancelDecisionFramesTest {
 		ResilientChatService.emitCancelOutcomes(RUN_ID, this.store, this.out);
 
 		verify(this.out, never()).confirmDecision(org.mockito.ArgumentMatchers.any(), anyString(), anyString(), anyLong());
-		verify(this.out, never()).frontendToolResult(org.mockito.ArgumentMatchers.any(), eq(false), anyString());
+		verify(this.out, never()).frontendToolResult(org.mockito.ArgumentMatchers.any(), anyString());
 		assertThat(this.store.pendings(RUN_ID).get(0).getStatus()).isEqualTo(PendingToolCall.EXECUTED);
 	}
 

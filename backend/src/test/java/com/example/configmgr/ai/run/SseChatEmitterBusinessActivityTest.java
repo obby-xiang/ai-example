@@ -79,9 +79,9 @@ class SseChatEmitterBusinessActivityTest {
 				Arguments.of("delta", (Consumer<SseChatEmitter>) emitter -> emitter.delta("正文")),
 				Arguments.of("tool_start", (Consumer<SseChatEmitter>) emitter -> emitter.toolStart(executed)),
 				Arguments.of("tool_result",
-						(Consumer<SseChatEmitter>) emitter -> emitter.toolResult(executed, true, false, "已执行")),
+						(Consumer<SseChatEmitter>) emitter -> emitter.toolResult(executed, false, "已执行")),
 				Arguments.of("frontend_tool_result",
-						(Consumer<SseChatEmitter>) emitter -> emitter.frontendToolResult(frontend, true, "填好了")),
+						(Consumer<SseChatEmitter>) emitter -> emitter.frontendToolResult(frontend, "填好了")),
 				Arguments.of("done",
 						(Consumer<SseChatEmitter>) emitter -> emitter.done(Map.of(), "model-x", Map.of("cancelled", false))),
 				Arguments.of("error", (Consumer<SseChatEmitter>) emitter -> emitter.error("AI_X", "失败")));

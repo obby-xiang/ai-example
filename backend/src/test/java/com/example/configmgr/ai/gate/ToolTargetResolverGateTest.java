@@ -131,8 +131,7 @@ class ToolTargetResolverGateTest {
 		FrameContract.assertConformant(frames);
 
 		Map<String, Object> blocked = FrameContract.ofType(frames, "tool_result").get(0);
-		assertThat(blocked).containsEntry("ok", false)
-			.containsEntry("outcome", ToolOutcome.BLOCKED.wire())
+		assertThat(blocked).containsEntry("outcome", ToolOutcome.BLOCKED.wire())
 			.containsEntry("code", ToolOutcome.CODE_TARGET_INVALID)
 			.containsEntry("retryable", false)
 			.containsEntry("status", PendingToolCall.BLOCKED)

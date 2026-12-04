@@ -187,7 +187,7 @@ public class AiConfigWriter {
     public AiConfigWriter(AiProviderRepository providerRepository, AiProviderModelRepository modelRepository,
                           AiSettingRepository settingRepository, AiConfigAuditRepository auditRepository, AiKeyCipher cipher,
                           AiEndpointGuard guard, PlatformTransactionManager transactionManager,
-                          AiConfigService configService, AiProviderRegistry runtimeRegistry,
+                          AiConfigService configService, AiConfigVersionPublisher versions,
                           AiConfigIdGenerator idGenerator) {
         this.providerRepository = providerRepository;
         this.modelRepository = modelRepository;
@@ -201,7 +201,7 @@ public class AiConfigWriter {
                         + "data rows, the config version, and audit rows must share one commit point"));
         this.configService = configService;
         this.idGenerator = idGenerator;
-        this.versions = new AiConfigVersionPublisher(settingRepository, configService, runtimeRegistry);
+        this.versions = versions;
     }
 
     // ── 请求命令（controller 的 @RequestBody 直接反序列化成这三条 record） ──────────

@@ -271,7 +271,7 @@ class Evidence {
 function responseSummary(label, body) {
   const data = body?.data ?? body
   const summary = {code: businessCode(body)}
-  if (label === 'session.create') summary.sessionIdText = data?.sessionIdText ?? null
+  if (label === 'session.create') summary.sessionId = data?.sessionId ?? null
   if (label === 'ai.cancel') {
     summary.cancelled = data?.cancelled ?? null
     summary.alreadyCancelled = data?.alreadyCancelled ?? null
@@ -2159,8 +2159,8 @@ function assertMultiPark(context) {
 
 async function runCase(context) {
   const created = await context.api.request('session.create', '/api/ai/session', {method: 'POST', json: true, expected: [200]})
-  const sessionId = created.body?.sessionIdText ?? created.body?.data?.sessionIdText
-  if (typeof sessionId !== 'string' || !/^[1-9]\d*$/.test(sessionId)) throw new VerificationFailure('session.create returned no string sessionIdText')
+  const sessionId = created.body?.data?.sessionId
+  if (typeof sessionId !== 'string' || !/^[1-9]\d*$/.test(sessionId)) throw new VerificationFailure('session.create returned no string sessionId')
   context.sessionId = sessionId
   if (context.config.caseName === 'confirm-step-timeline') {
     context.cleanupBusinessBaseline = await taskBaseline(context.api)

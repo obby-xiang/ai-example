@@ -36,7 +36,8 @@ import static org.mockito.Mockito.when;
  * 批次8B / Task 12 Step 3：<b>运行期低频死轮扫描</b>。
  *
  * <p>
- * 扫描不是第二套判据：候选清单仍取 {@link ResumeService#listRuns()}（启动扫描同一份"发现态"），
+ * 扫描不是第二套判据：候选清单仍取 {@link ResumeService#listRunsForRecoveryAfter(int, long, String)}
+ * （启动扫描同一份"发现态"），
  * "有没有人管"仍取 {@link RunLiveness#isDead}（会话门放行 / 重挂自愈同一份活度判据），
  * 判死窗口仍取 {@code app.ai.resume.zombie-age}（180s，<b>不放宽</b>）。
  *

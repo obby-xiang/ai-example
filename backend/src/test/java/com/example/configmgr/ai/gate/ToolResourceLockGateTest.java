@@ -191,8 +191,7 @@ class ToolResourceLockGateTest {
 
 		// ② 第二条 blocked / RESOURCE_LOCKED / executed=false（帧面 + 条目面）
 		Map<String, Object> blockedFrame = FrameContract.oneOfType(wireB.frames(), "tool_result");
-		assertThat(blockedFrame).containsEntry("ok", false)
-			.containsEntry("outcome", ToolOutcome.BLOCKED.wire())
+		assertThat(blockedFrame).containsEntry("outcome", ToolOutcome.BLOCKED.wire())
 			.containsEntry("code", ToolOutcome.CODE_RESOURCE_LOCKED)
 			.containsEntry("executed", false)
 			.containsEntry("retryable", true)
@@ -465,7 +464,6 @@ class ToolResourceLockGateTest {
 		finish(RUN_A);
 
 		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result"))
-			.containsEntry("ok", false)
 			.containsEntry("outcome", ToolOutcome.BLOCKED.wire())
 			.containsEntry("code", ToolOutcome.CODE_RESOURCE_LOCKED)
 			.containsEntry("executed", false);

@@ -1,14 +1,14 @@
 /**
- * F-C2：`POST /api/ai/session` 的**权威值**是 `sessionIdText`（十进制字符串），
- * `sessionId`（JSON number）只是兼容回读 —— 量级 1.7e18 早已超出 `Number.MAX_SAFE_INTEGER`，
- * 数字在 JSON 文本里读成 JS number 就会丢低位（double 在该量级间隔 256）。
+ * `POST /api/ai/session` 的契约：响应只有一个 `data.sessionId`，值是十进制字符串。
+ *
+ * <p>19 位 long（> 2^53）早已超出 `Number.MAX_SAFE_INTEGER`；后端统一把 long 序列化为字符串，
+ * 所以前端按普通 JSON 解析即可 —— 不读原始响应文本，也不做 Number/String 手工转换。
  *
  * <p>锁三件事：
  * <ol>
- * <li>`createSession()` 优先取 `sessionIdText`：同一响应里的 `sessionId` number 已丢精度，
- *   也不能拿它当权威值；</li>
- * <li>旧后端（只有数字字段）按**原始文本**回读，行为与改造前一致（兼容，不经过 `JSON.parse`）；</li>
- * <li>store 的 `ensureSession()` 原样落权威文本（不做 Number 往返）。</li>
+ * <li>`createSession()` 取 `data.sessionId` 字符串并原样返回；</li>
+ * <li>字段缺失或不是十进制正整数字符串（number、空串、前导零）⇒ 显式失败，不伪造会话号；</li>
+ * <li>store 的 `ensureSession()` 原样落字符串（不做 Number 往返）。</li>
  * </ol>
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -22,7 +22,7 @@ import { resetAiIdentityCache } from '@/utils/ai-identity'
 /** 19 位真实量级（时间戳 ms × 10^6）；`Number(...)` 会把它变成 1731234567890123520。 */
 const AUTHORITATIVE = '1731234567890123456'
 
-let sessionBody = ''
+let sessionBody: unknown
 let captured: InternalAxiosRequestConfig[] = []
 
 function respond(config: InternalAxiosRequestConfig, data: unknown): AxiosResponse {
@@ -34,7 +34,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   resetAiIdentityCache()
   captured = []
-  sessionBody = `{"success":true,"data":{"sessionId":${AUTHORITATIVE},"sessionIdText":"${AUTHORITATIVE}"}}`
+  sessionBody = { success: true, data: { sessionId: AUTHORITATIVE } }
   http.defaults.adapter = async (config: AxiosRequestConfig): Promise<AxiosResponse> => {
     const internal = config as InternalAxiosRequestConfig
     captured.push(internal)
@@ -53,28 +53,26 @@ afterEach(() => {
   resetAiIdentityCache()
 })
 
-describe('F-C2 · 会话号权威字段 sessionIdText', () => {
-  it('优先取 sessionIdText：同响应里的 JSON number 已丢精度也不采用', async () => {
-    // 模拟真实后端：数字字段与文本字段同值，但数字在 JSON → JS number 时已丢低位。
-    sessionBody = `{"success":true,"data":{"sessionId":${Number(AUTHORITATIVE)},"sessionIdText":"${AUTHORITATIVE}"}}`
-    expect(String(JSON.parse(sessionBody).data.sessionId)).not.toBe(AUTHORITATIVE)
-
+describe('POST /api/ai/session · 单字段字符串会话号', () => {
+  it('按普通 JSON 解析并原样返回字符串会话号', async () => {
     await expect(aiApi.createSession()).resolves.toBe(AUTHORITATIVE)
+    // 证明这不是"解析成 number 再转回来"的结果：double 表示会丢低位。
+    expect(String(Number(AUTHORITATIVE))).not.toBe(AUTHORITATIVE)
   })
 
-  it('旧后端只有数字字段：按原始文本回读（兼容，不经过 JSON.parse）', async () => {
-    sessionBody = `{"success":true,"data":{"sessionId":${AUTHORITATIVE}}}`
-
-    await expect(aiApi.createSession()).resolves.toBe(AUTHORITATIVE)
-  })
-
-  it('两个字段都缺失/非法 ⇒ 显式失败（不伪造会话号）', async () => {
-    sessionBody = '{"success":true,"data":{}}'
+  it('数字形态的 sessionId 一律拒绝（不经过 Number 往返）', async () => {
+    sessionBody = { success: true, data: { sessionId: Number(AUTHORITATIVE) } }
 
     await expect(aiApi.createSession()).rejects.toThrow(/sessionId/)
   })
 
-  it('store 原样落权威文本：ensureSession 不做 Number 往返', async () => {
+  it('字段缺失 ⇒ 显式失败（不伪造会话号）', async () => {
+    sessionBody = { success: true, data: {} }
+
+    await expect(aiApi.createSession()).rejects.toThrow(/sessionId/)
+  })
+
+  it('store 原样落字符串：ensureSession 不做 Number 往返', async () => {
     const store = useAiStore()
     await store.loadTenantDirectory()
 

@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.kb.KbService;
+import com.example.configmgr.ai.kb.KbTools;
+import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
@@ -65,8 +67,6 @@ public class ToolRegistry implements SmartInitializingSingleton {
     @Autowired(required = false)
     private KbService kbService;
 
-    private static final Set<String> KB_TOOLS = Set.of("kb_search", "kb_read_doc", "kb_lookup_term");
-
     // name -> (meta, callback)
     private final Map<String, ToolMeta> metaMap = new LinkedHashMap<>();
     private final Map<String, ToolCallback> callbackMap = new LinkedHashMap<>();
@@ -102,6 +102,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         }
         applyOverrides();
         assertDisclosureConsistency();
+        assertNameRegistryConsistency();
         log.info("ToolRegistry: registered {} tools (definitions={})", callbackMap.size(), snapshotVersion);
     }
 
@@ -202,6 +203,47 @@ public class ToolRegistry implements SmartInitializingSingleton {
                     + "; startup aborted because disclosure and execution would reach opposite conclusions");
         }
         assertRiskChannelInvariant();
+    }
+
+    /**
+     * <b>工具名注册表不变量（启动期 fail-fast）</b>：{@link AiToolNames#ALL} 必须与<b>实际注册的回调集合</b>
+     * 完全一致 —— 不允许表里有、注册没有（守卫会拦住一个永远不存在的工具），也不允许注册有、表里没有
+     * （守卫/预检/披露按名字查表时把它当成未知或漏掉 KB 开关）。
+     *
+     * <p>只在 {@code AiTools} 与 {@code KbTools} 两个生产工具 bean 都在容器里时校验：
+     * 轻装配用例（只注册少量受控替身工具）没有这两个 bean，此时"全集"不成立，校验跳过；
+     * 生产装配两者都是无条件 {@code @Component}，因此启动必然执行校验。
+     *
+     * <p>为什么必须启动失败：副本漂移的运行时表现只是"某些调用静默不生效"或"KB 开关漏过滤"，
+     * 启动期点名到具体工具名才能被及时发现。
+     */
+    private void assertNameRegistryConsistency() {
+        if (!hasBeanType(AiTools.class) || !hasBeanType(KbTools.class)) {
+            return;
+        }
+        Set<String> declared = new HashSet<>(AiToolNames.ALL);
+        List<String> missing = declared.stream()
+                .filter(name -> !callbackMap.containsKey(name))
+                .sorted()
+                .toList();
+        List<String> undeclared = callbackMap.keySet().stream()
+                .filter(name -> !declared.contains(name))
+                .sorted()
+                .toList();
+        if (CollectionUtils.isEmpty(missing) && CollectionUtils.isEmpty(undeclared)) {
+            return;
+        }
+        throw new IllegalStateException("Tool name registry is out of sync with registered tools "
+                + "(AiToolNames.ALL must list every @Tool exactly once): missing=" + missing
+                + " undeclared=" + undeclared
+                + "; startup aborted because guards, disclosure and KB filtering would drift from the actual tools");
+    }
+
+    /**
+     * 容器里是否声明了该类型的 bean（不触发 eager 初始化）。
+     */
+    private boolean hasBeanType(Class<?> type) {
+        return ArrayUtils.isNotEmpty(this.applicationContext.getBeanNamesForType(type, false, false));
     }
 
     /**
@@ -452,7 +494,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     private boolean isKbAllowed(String name) {
-        return !KB_TOOLS.contains(name) || this.kbService == null || this.kbService.enabled();
+        return !AiToolNames.KB_TOOLS.contains(name) || this.kbService == null || this.kbService.enabled();
     }
 
     public ToolCallback getCallback(String name) {

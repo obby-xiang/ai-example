@@ -113,7 +113,8 @@ function feedJobFrames(
     type: 'tool_start', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', args, runId: 'run-1', seq
   })
   store.handleFrame({
-    type: 'tool_result', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', executed: true, ok, result,
+    type: 'tool_result', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', executed: true,
+    outcome: ok ? 'ok' : 'failed', result,
     target: jobId === null ? { taskId: '7' } : { taskId: '7', jobId }, runId: 'run-1', seq: seq + 1
   })
 }
@@ -180,7 +181,7 @@ describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20
       type: 'tool_start', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: 3
     })
     store.handleFrame({
-      type: 'tool_result', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', executed: true, ok: true, result: '作业 #12', runId: 'run-1', seq: 4
+      type: 'tool_result', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', executed: true, result: '作业 #12', runId: 'run-1', seq: 4
     })
     await flushPromises()
 

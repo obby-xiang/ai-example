@@ -65,7 +65,8 @@ class StartupResumeLegacyNoIdentityTest {
 	void setUp() {
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.store.instanceId()).thenReturn("test-instance");
-		when(this.resumeService.listRuns())
+		when(this.resumeService.listRunsForRecoveryAfter(org.mockito.ArgumentMatchers.anyInt(),
+				org.mockito.ArgumentMatchers.anyLong(), any()))
 			.thenReturn(List.of(agedSuspendedRun(LEGACY_RUN, 0L, 0L), agedSuspendedRun(OWNED_RUN, TENANT_ID, USER_ID)));
 		when(this.resumeService.resume(any(), anyBoolean()))
 			.thenReturn(new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of()));

@@ -118,7 +118,7 @@ class ToolOutcomeExitTest {
 		assertThat(envelope.target()).isEqualTo(Map.of("page", "tasks"));
 
 		ArgumentCaptor<PendingToolCall> framePending = ArgumentCaptor.forClass(PendingToolCall.class);
-		verify(this.emitter).toolResult(framePending.capture(), eq(false), eq(false), eq(""));
+		verify(this.emitter).toolResult(framePending.capture(), eq(false), eq(""));
 		assertThat(framePending.getValue().getOutcome()).isEqualTo(ToolOutcome.FAILED.wire());
 		assertThat(framePending.getValue().getCode()).isEqualTo(ToolOutcome.CODE_TOOL_RESULT_MISSING);
 	}
@@ -145,7 +145,7 @@ class ToolOutcomeExitTest {
 		assertThat(envelope.message()).contains("已被用户取消");
 
 		ArgumentCaptor<PendingToolCall> framePending = ArgumentCaptor.forClass(PendingToolCall.class);
-		verify(this.emitter).toolResult(framePending.capture(), eq(false), eq(false), eq(envelope.message()));
+		verify(this.emitter).toolResult(framePending.capture(), eq(false), eq(envelope.message()));
 		assertThat(framePending.getValue().getStatus()).isEqualTo(PendingToolCall.CANCELLED);
 	}
 

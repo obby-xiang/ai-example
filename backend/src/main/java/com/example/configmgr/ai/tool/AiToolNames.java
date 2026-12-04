@@ -24,8 +24,9 @@ import java.util.Optional;
  * 但 {@code ToolRegistry#applyOverrides} 会拒绝指向未注册工具的 toolKey —— 两侧因此仍收敛到本表。
  *
  * <h2>范围</h2>
- * 本表登记 {@code AiTools} 的业务/向导/表单工具（AI 协议面）。表格与 UI 原语的工具名
- * 由各自的开关表（{@code SheetSwitches}）与守卫持有，本批不迁（见批次报告"剩余副本"）。
+ * 本表登记<b>全部</b>后端 {@code @Tool} 名：{@code AiTools} 的业务/向导/表单/表格/UI 工具与
+ * {@code KbTools} 的知识库三工具。{@link #ALL} 的顺序与声明顺序一致，{@code ToolRegistry} 在启动时
+ * 校验它和实际注册的回调集合完全一致 —— 增删工具必须同时改这里，否则启动失败。
  */
 public final class AiToolNames {
 
@@ -38,6 +39,11 @@ public final class AiToolNames {
 	public static final String GET_WORKSPACE_STATE = "get_workspace_state";
 
 	public static final String CHECK_JOB_STATUS = "check_job_status";
+
+	/**
+	 * 读取本轮被截断的工具结果（非 KB；KB 走 {@code kb_read_doc} 原生分页）。
+	 */
+	public static final String READ_TOOL_RESULT = "read_tool_result";
 
 	public static final String CREATE_TASK = "create_task";
 
@@ -97,15 +103,34 @@ public final class AiToolNames {
 
 	public static final String UI_REQUEST_UPLOAD = "ui_request_upload";
 
+	// ── 知识库三工具（KbTools）：KB 开关注只过滤这三个 ──
+
+	public static final String KB_SEARCH = "kb_search";
+
+	public static final String KB_READ_DOC = "kb_read_doc";
+
+	public static final String KB_LOOKUP_TERM = "kb_lookup_term";
+
+	/**
+	 * 知识库三工具（顺序 = {@code KbTools} 的声明顺序）。
+	 *
+	 * <p>KB 开关（{@code ToolRegistry#isKbAllowed}、结果回读守卫）只按这份表过滤/拒读；
+	 * 其它工具（含 {@code read_tool_result}）不受 KB 开关影响。
+	 */
+	public static final List<String> KB_TOOLS = List.of(KB_SEARCH, KB_READ_DOC, KB_LOOKUP_TERM);
+
     /**
-     * 全部业务工具名（顺序 = {@code AiTools} 的声明顺序，便于对照）。
+     * 全部 AI 工具名（顺序 = {@code AiTools} 声明顺序 + {@code KbTools} 声明顺序）。
+     *
+     * <p>{@code ToolRegistry} 启动时校验本表与已注册回调集合完全一致；增删工具必须同步本表。
      */
 	public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_CONFIG_DEF, LIST_TASKS, GET_WORKSPACE_STATE,
-			CHECK_JOB_STATUS, CREATE_TASK, START_EXPORT, START_PRECHECK, START_IMPORT, START_PUBLISH,
+			CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK, START_EXPORT, START_PRECHECK, START_IMPORT, START_PUBLISH,
             OPEN_EXPORT_FILE_EDITOR, DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, SELECT_DEFINITIONS,
 			CONFIRM_STEP, GENERATIVE_FORM, READ_SHEET_SUMMARY, AGGREGATE_SHEET, INSPECT_COLUMNS, REVIEW_CELLS,
 			FIND_ROWS, NORMALIZE_COLUMN, REPLACE_VALUES, UPDATE_ROWS, UNDO_LAST_SHEET_EDIT, UI_SNAPSHOT, UI_CLICK,
-			UI_FILL, UI_SELECT, UI_SCROLL, UI_HIGHLIGHT, UI_REQUEST_UPLOAD);
+			UI_FILL, UI_SELECT, UI_SCROLL, UI_HIGHLIGHT, UI_REQUEST_UPLOAD,
+			KB_SEARCH, KB_READ_DOC, KB_LOOKUP_TERM);
 
 	/**
 	 * 披露标签里的<b>页面/任务类型前缀</b>（{@code task:<type>}）。
@@ -189,12 +214,5 @@ public final class AiToolNames {
 	}
 
 	private AiToolNames() {
-	}
-
-    /**
-     * 是否登记在册（null/空白 = false）。
-     */
-	public static boolean isKnown(String toolName) {
-		return StringUtils.isNotBlank(toolName) && ALL.contains(toolName);
 	}
 }

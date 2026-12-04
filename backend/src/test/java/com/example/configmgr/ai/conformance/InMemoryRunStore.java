@@ -11,7 +11,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.messages.Message;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -682,10 +681,9 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	/**
-	 * 全局索引的进程内替身：只返回<b>带身份</b>的记录（与真实现"无归属成员不返回"同口径；
-	 * 0/0 旧轮由 {@code listRuns} 的 legacy 分支按旧键形发现）。
+	 * 测试替身的发现面辅助：全部<b>带身份</b>的快照成员（真实现没有对应的无界读口，
+	 * 生产侧只允许 {@link #runListPage} 的有界分页）。
 	 */
-	@Override
 	public List<com.example.configmgr.ai.tenant.RunKeyScope.IndexRef> allRunRecords() {
 		List<com.example.configmgr.ai.tenant.RunKeyScope.IndexRef> out = new ArrayList<>();
 		for (RunSnapshot snapshot : this.runs.values()) {
@@ -736,29 +734,34 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	/**
-	 * 索引发现面的进程内替身：与真实现同口径按<b>当前身份</b>过滤 —— 有身份只看自己的成员；
-	 * 无身份（系统扫描线程）只看 legacy（{@code 0/0}）成员。
+	 * 列表索引的进程内替身：与真实现同口径按<b>给定身份</b>过滤，按 {@code updatedAtMs} 升序
+	 * （同分按 runId 字典序）分页。
 	 *
-	 * <p>不这样过滤的话，带身份的轮次会同时从 {@code ResumeService.listRuns()} 的复合成员与
-	 * legacy 分支被列出两次 —— 真实现里 legacy 分支读的是旧键形，对带身份的轮次恒为 {@code null}。
+	 * <p>替身没有 Redis 键，因此没有"死成员"可对账；页语义（offset/limit/nextOffset/complete）与真实现一致。
 	 */
 	@Override
-	public List<String> allRunIds() {
-		com.example.configmgr.ai.tenant.TenantUser current =
-				com.example.configmgr.ai.tenant.RequestContextUtils.currentOrNull();
-		List<String> ids = new ArrayList<>();
+	public RunListPage runListPage(long tenantId, long userId, long offset, int limit) {
+		com.example.configmgr.ai.tenant.TenantUser owner =
+				new com.example.configmgr.ai.tenant.TenantUser(tenantId, userId);
+		List<RunSnapshot> visible = new ArrayList<>();
 		for (RunSnapshot snapshot : this.runs.values()) {
-			boolean usable = com.example.configmgr.ai.tenant.RunIdentityScope.usable(snapshot.getTenantId(),
-					snapshot.getUserId());
-			boolean visible = current == null ? !usable
-					: usable && current.tenantId() == snapshot.getTenantId()
-							&& current.userId() == snapshot.getUserId();
-			if (visible) {
-				ids.add(snapshot.getRunId());
+			if (com.example.configmgr.ai.tenant.RunIdentityScope.usable(snapshot.getTenantId(),
+					snapshot.getUserId())
+					&& snapshot.getTenantId() == owner.tenantId() && snapshot.getUserId() == owner.userId()) {
+				visible.add(snapshot);
 			}
 		}
-		Collections.sort(ids);
-		return ids;
+		visible.sort(java.util.Comparator.comparingLong(RunSnapshot::getUpdatedAtMs)
+				.thenComparing(RunSnapshot::getRunId));
+		long start = Math.max(0L, offset);
+		int pageSize = RunStore.effectiveRunListPageSize(limit);
+		List<RunListEntry> entries = new ArrayList<>();
+		for (int i = (int) Math.min(start, visible.size()); i < visible.size() && entries.size() < pageSize; i++) {
+			RunSnapshot snapshot = visible.get(i);
+			entries.add(new RunListEntry(snapshot.getRunId(), snapshot.getUpdatedAtMs()));
+		}
+		long next = start + entries.size();
+		return new RunListPage(entries, start, pageSize, next, entries.size() < pageSize);
 	}
 
 	/**

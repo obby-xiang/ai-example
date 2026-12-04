@@ -141,19 +141,20 @@ function Add-AiIdentityHeaders($req) {
     return $req
 }
 
-# 会话号只由后端发（POST /api/ai/session）；权威值是 data.sessionIdText（十进制字符串）。
-# 不得本地造号：多实例/同毫秒唯一性与会话归属只有后端能保证；也不得读 JSON number
-# （超 2^53 时 double 会静默改值）—— 故从原始响应文本正则取字符串。
-function Get-SessionIdText([string]$json) {
+# 会话号只由后端发（POST /api/ai/session）；读取字符串字段 data.sessionId（十进制字符串）。
+# 不得本地造号：多实例/同毫秒唯一性与会话归属只有后端能保证。线上字段已是字符串，
+# 正常 JSON 解析即可（不会被读成丢精度的 number）。
+function Get-SessionId([string]$json) {
     if (-not $json) { return $null }
-    $m = [regex]::Match($json, '"sessionIdText"\s*:\s*"([0-9]+)"')
-    if ($m.Success) { return $m.Groups[1].Value }
-    return $null
+    try { $body = ConvertFrom-Json -InputObject $json } catch { return $null }
+    $sid = $body.data.sessionId
+    if ($sid -isnot [string]) { return $null }
+    return $sid
 }
 
 # 会话号判据：十进制正整数且不超过 long 上限（`[long]::TryParse` 溢出即 false）。
 # **不按位数**：当前发号器 = 13 位毫秒时间戳；"未超出 2^53 / 不足 16 位"这类断言会误拒它。
-function Test-SessionIdText([string]$sid) {
+function Test-SessionId([string]$sid) {
     if ($sid -notmatch '^[0-9]+$') { return $false }
     $value = [long]0
     if (-not [long]::TryParse($sid, [ref]$value)) { return $false }
@@ -167,9 +168,9 @@ function New-AiSession($base, $tag) {
     if ($null -eq $resp) { throw "POST /api/ai/session（$tag）未取得响应（$base 不可达？）" }
     $text = $resp.Content.ReadAsStringAsync().Result
     if (-not $resp.IsSuccessStatusCode) { throw "POST /api/ai/session（$tag）=> HTTP $([int]$resp.StatusCode) $text" }
-    $sid = Get-SessionIdText $text
-    if (-not $sid) { throw "POST /api/ai/session（$tag）响应缺权威字段 sessionIdText：$text" }
-    if (-not (Test-SessionIdText $sid)) { throw "sessionIdText（$tag）= $sid 不是十进制正整数或超出 long 范围" }
+    $sid = Get-SessionId $text
+    if (-not $sid) { throw "POST /api/ai/session（$tag）响应缺字符串 data.sessionId：$text" }
+    if (-not (Test-SessionId $sid)) { throw "sessionId（$tag）= $sid 不是十进制正整数或超出 long 范围" }
     return $sid
 }
 

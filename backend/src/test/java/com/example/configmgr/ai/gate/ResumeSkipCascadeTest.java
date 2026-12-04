@@ -131,9 +131,9 @@ class ResumeSkipCascadeTest {
         assertThat(this.store.pending(RUN_ID, "c-2").getOutcome()).isEqualTo(ToolOutcome.SKIPPED.wire());
         assertThat(this.store.pending(RUN_ID, "c-3").isExecuted()).isFalse();
         // 上游失败 1 帧 + 跳过项各 1 帧（跳过帧的 result 带"本调用已跳过"）
-        verify(this.emitter, times(3)).toolResult(any(PendingToolCall.class), eq(false), eq(false),
+        verify(this.emitter, times(3)).toolResult(any(PendingToolCall.class), eq(false),
                 anyString());
-        verify(this.emitter, times(2)).toolResult(any(PendingToolCall.class), eq(false), eq(false),
+        verify(this.emitter, times(2)).toolResult(any(PendingToolCall.class), eq(false),
                 contains("本调用已跳过"));
 
         // 重放历史与首轮同形：3 个 toolCallId 各一条 ToolResponse，第二条起 outcome=skipped
@@ -185,9 +185,9 @@ class ResumeSkipCascadeTest {
         // 上游失败 ⇒ 后续两个未执行项级联为 SKIPPED
         assertThat(this.store.pending(RUN_ID, "c-2").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
         assertThat(this.store.pending(RUN_ID, "c-3").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
-        verify(this.emitter, times(3)).toolResult(any(PendingToolCall.class), eq(false), eq(false),
+        verify(this.emitter, times(3)).toolResult(any(PendingToolCall.class), eq(false),
                 anyString());
-        verify(this.emitter, times(2)).toolResult(any(PendingToolCall.class), eq(false), eq(false),
+        verify(this.emitter, times(2)).toolResult(any(PendingToolCall.class), eq(false),
                 contains("本调用已跳过"));
     }
 
@@ -218,7 +218,7 @@ class ResumeSkipCascadeTest {
         verify(this.emitter, never()).toolResult(
                 org.mockito.ArgumentMatchers.argThat(pending -> pending != null
                         && ("c-2".equals(pending.getToolCallId()) || "c-3".equals(pending.getToolCallId()))),
-                anyBoolean(), anyBoolean(), anyString());
+                anyBoolean(), anyString());
         // 跳过状态不被重放覆盖（resolvedAtMs 原值保留 = 没有二次结算）
         assertThat(this.store.pending(RUN_ID, "c-2").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
         assertThat(this.store.pending(RUN_ID, "c-2").getResolvedAtMs()).isEqualTo(skippedResolvedAt);

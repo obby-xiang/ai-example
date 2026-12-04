@@ -106,9 +106,9 @@ public class AiConnectionProbe {
      */
     private volatile Duration clientTimeout;
 
-    public AiConnectionProbe(AiProperties properties) {
+    public AiConnectionProbe(AiProperties properties, AiEndpointGuard guard) {
         this.properties = properties;
-        this.guard = new AiEndpointGuard(properties);
+        this.guard = guard;
     }
 
     /**

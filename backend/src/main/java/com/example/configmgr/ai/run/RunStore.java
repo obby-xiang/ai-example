@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -69,8 +70,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * 会话活着，卡的后台数据就活着。原 T3-8 的
  * "创建时刻 + session-ttl 绝对封顶"已退役。
  * <p><b>hash tag（B23L1 批① Cluster 硬阻断；租户任务2 起 tag 含身份）</b>：run 级键的"一轮 13 键"<b>全部</b>带
- * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}，
- * 无身份上下文的过渡期路径退回旧形 {@code {run:<runId>}}），见 {@link #runTag(String)} ——
+ * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}），
+ * 见 {@link #runTag(String)} —— 身份不可用时拼键直接失败，不存在无身份 run 键；
  * 既是 {@code FENCED_SET} / {@code IDEM_PUSH} 两条多键脚本的同槽前提，也让 {@link #deleteRun}
  * 的 13 键 {@code DEL} 回到"一条命令、原子生效"。{@code ai:cancel:} 与认领共用同一 tag，
  * 供取消检查与 claim 原子推进；{@code ai:beat:} 只进单键命令、不加 tag。下文的键形为可读性省去 tag。</p>
@@ -82,12 +83,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * fence 写 / 取消优先守卫），{@code deleteRun} 一并删除、心跳与读侧续期面一并续期。
  * <b>存在的意义</b>：判活（{@code activeRunIds} / {@code snapshotNotTerminal}）只需要一个状态串，
  * 不必把整份快照（含整窗 {@code messageJson}）反序列化成对象图。取消优先守卫也先读它，
- * <b>缺失时回退 cjson 解析现存快照</b>（本键引入前的旧数据），因此不是正确性依赖面；</li>
+ * <b>缺失时回退 cjson 解析现存快照</b>（写失败/被淘汰），因此不是正确性依赖面；</li>
  * <li>{@code ai:recovery:due} ZSET —— 全局恢复候选，成员为 {@code tenantId/userId/runId}，
  * score 为下一次恢复检查时刻；按身份另有同形窄 due 索引供手工扫描使用。列表使用按身份
- * {@code ai:runs:<tenant>:<user>} ZSET，不再读取全局 SET 或预做逐成员 EXISTS。
- * 快照写后物化这些索引，终态只移出恢复面；创建路径不清理索引，恢复扫描间以最多 64 个
- * 轻量状态键做低频有界对账。全局与身份索引只分别执行单键命令，不做跨槽多键操作；</li>
+ * {@code ai:runs:<tenant>:<user>} ZSET，读取走有界分页，不再整键 {@code ZRANGE 0 -1}。
+ * 快照写后物化这些索引，终态只移出恢复面；创建路径不清理索引，恢复扫描与列表分页各自以
+ * 最多 64 个成员做低频有界对账（快照与轻量状态键都不存在的死成员才摘除，键级 TTL 只是兜底）。
+ * 全局与身份索引只分别执行单键命令，不做跨槽多键操作；</li>
  * <li>{@code ai:pending:<runId>} HASH（field=toolCallId）—— {@link PendingToolCall}
  * （确认门/前端工具的输入落点，重启后仍可读）；</li>
  * <li>{@code ai:claim:<runId>} HASH（field=toolCallId，value=<b>{@code <epoch>|<instanceId>}</b>）——
@@ -100,8 +102,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * 决策覆盖回 PENDING，见 M-2）；读侧 {@link #pending}/{@link #pendings} 读出后合并该位；</li>
  * <li>{@code ai:decided:<runId>} HASH（field=toolCallId，value={@code <status>|<atMs>|<instanceId>}）——
  * <b>决策 guard / WAL</b>：新决策与完整 pending 由 {@code DECIDE_PENDING} 同槽原子写入；
- * 旧版遗留的半状态仍可由读侧和同值条件修补收敛；</li>
- * <li>{@code ai:lease:run:<runId>} STRING（value={@code <epoch>|<instanceId>}，TTL 30s；带 {@code {run:<runId>}} tag）——
+ * 另一实例已落 guard、本实例条目仍为 PENDING 的半状态由同值条件修补收敛（WAL 补齐）；</li>
+ * <li>{@code ai:lease:run:<runId>} STRING（value={@code <epoch>|<instanceId>}，TTL 30s；带含身份的 run tag）——
  * <b>续跑权租约</b>（B23L1 批②a；{@link LeaseService}）：持租者才是本轮的续跑主人，
  * 续租失败即被别的实例接管；</li>
  * <li>{@code ai:fence:run:<runId>} STRING —— <b>fence</b>：已落库的最大 epoch。
@@ -113,7 +115,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>{@code ai:idem:<runId>} HASH（B23L1 批③a）—— 工具执行的<b>幂等索引</b>：
  * field={@code <runId>:<toolCallId>}，value={@code <listIndex>|<outcome>|<code>|<executedBy>|<atMs>}，
  * 与台账记录在<b>同一条 Lua</b> 里写入（{@code RPUSH} + {@code HSETNX}）；读口 {@link #idemFor}
- * 命中即 {@code LINDEX} 取回原记录（O(1)），未命中回落 {@link #ledgerFor} 扫描（旧数据兼容）。
+ * 命中即 {@code LINDEX} 取回原记录（O(1)），未命中回落 {@link #ledgerFor} 扫描（索引不完整对账）。
  * 同一个 HASH 里还以保留字段 {@code ~meta:<listIndex>} 存<b>元数据投影</b>
  * （{@code name/atMs/toolCallId}，不含 {@code resultText}），供 {@link #ledgerCounts}/{@link #ledgerCountSince}
  * 免读正文；它与索引同槽、同 TTL、同一次 {@code DEL}，不改变索引 field/value 任何一位；</li>
@@ -159,11 +161,37 @@ public class RunStore {
     public static final String RECOVERY_DUE_IDENTITY_PREFIX = "ai:recovery:due:";
 
     /**
-     * 请求面列表的按身份窄索引；只进单键 ZSET 命令，不与全局索引做多键操作。
+     * 请求面列表的按身份窄索引（ZSET，score = 快照 {@code updatedAtMs}）；只进单键 ZSET 命令，
+     * 不与全局索引做多键操作。读取走 {@link #runListPage(long, long, long, int)} 的有界分页。
+     *
+     * <p><b>成员生命周期</b>：写快照即登记（含终态，列表是历史发现面）；{@code deleteRun} 摘除；
+     * 列表分页读到"快照与轻量状态键都不存在"的死成员时按 score CAS 摘除，恢复扫描的死成员对账
+     * 也会顺手摘除。整键 TTL 跟随每次真实写入续期，只作兜底 —— 键级 TTL 无法表达成员级生命周期，
+     * 成员级清理由上述有界对账负责。
      */
     public static final String RUN_LIST_INDEX_PREFIX = "ai:runs:";
 
     private static final int RECOVERY_RECONCILE_BATCH = 64;
+
+    /**
+     * 列表单页默认条数（也是缺省上限的基准）：列表读取与逐条投影必须同时有界。
+     */
+    public static final int RUN_LIST_PAGE_SIZE = 64;
+
+    /**
+     * 列表单页硬上限（调用方传入更大值也按此截断）。
+     */
+    public static final int RUN_LIST_PAGE_MAX = 256;
+
+    /**
+     * 列表翻页实际生效的页大小（非正取默认值，超过硬上限截断）。
+     *
+     * <p>翻页响应回显的 {@code limit} 与 {@link #runListPage} 实际读取区间必须同源；
+     * 控制器在服务不可用时构造空页也调用本方法，不得另写一份 clamp。
+     */
+    public static int effectiveRunListPageSize(int limit) {
+        return limit <= 0 ? RUN_LIST_PAGE_SIZE : Math.min(limit, RUN_LIST_PAGE_MAX);
+    }
 
     /**
      * 真实 run 写入登记 member，并在同一单键脚本内设置有界 TTL。
@@ -207,7 +235,7 @@ public class RunStore {
      * <p>与快照/待决/台账等 run 级键<b>同 hash tag</b>：因此能进同一条状态写 Lua（同槽，不
      * {@code CROSSSLOT}），也能随 {@link #deleteRun} 的原子 {@code DEL} 族一起消失。
      * 值与快照 {@code status} 同步维护（{@code CANCELLED} 亦覆盖 {@code cancelled=true} 形态）；
-     * <b>缺失是合法状态</b>（本键引入前的旧快照、或状态键被淘汰）—— 读侧/守卫回退解析快照。
+     * <b>缺失是合法状态</b>（状态键写失败、或键被淘汰）—— 读侧/守卫回退解析快照。
      */
     public static final String RUN_STATE_PREFIX = "ai:runstate:";
 
@@ -286,7 +314,7 @@ public class RunStore {
      *
      * <p>值 = 小型 JSON {@code {"name":...,"atMs":...,"toolCallId":...}}，<b>不含 resultText</b>。
      * field 的下标与台账位置一一对应，因此投影完整时可按下标顺序还原台账的计数口径；
-     * 旧数据/投影不完整时读侧回落到台账全表扫描（见 {@link #ledgerCounts}）。
+     * 投影不完整（写入失败 / 键被淘汰 / 值坏）时读侧回落到台账全表扫描（见 {@link #ledgerCounts}）。
      */
     public static final String IDEM_META_FIELD_PREFIX = "~meta:";
 
@@ -350,14 +378,14 @@ public class RunStore {
      * 会话 → <b>活跃</b>轮的有序索引（{@code ZSET}，score = 最近一次活跃写入的毫秒，成员 = runId）。
      *
      * <p>为什么要它（N1）：终态后 {@link #clearSessionCurrent(String, String)} 要回指"同会话仍活跃的最新
-     * 一轮"。旧口径先 {@code SMEMBERS ai:session:runs:<sessionId>} 再逐个 {@link #get(String)} 反序列化
-     * <b>整份快照</b> —— 每轮终态都要付 O(N) 次大 JSON 解析。本索引按更新时间倒序，正常情况下只需对
-     * 队首做一次快照确认；索引成员是否真的仍活跃<b>仍以快照复读为准</b>（stale 成员摘掉后看下一名）。
+     * 一轮"。没有本索引时只能 {@code SMEMBERS ai:session:runs:<sessionId>} 再逐个 {@link #get(String)}
+     * 反序列化<b>整份快照</b> —— 每轮终态都要付 O(N) 次大 JSON 解析。本索引按更新时间倒序，正常情况下
+     * 只需对队首做一次快照确认；索引成员是否真的仍活跃<b>仍以快照复读为准</b>（stale 成员摘掉后看下一名）。
      *
      * <p>生命周期：{@link #markSessionCurrent(String, String)}（RUNNING/SUSPENDED 的每次快照写与确认门
      * 心跳）写分数；终态 {@link #clearSessionCurrent(String, String)} / 回收 {@link #deleteRun(String)}
-     * 摘成员；TTL 与会话同寿。<b>老会话没有本索引</b> ⇒ 一次性回退旧口径（SMEMBERS + 快照），
-     * 命中后回填本索引。
+     * 摘成员；TTL 与会话同寿。<b>索引不可用或为空</b>（写失败 / 键被淘汰）⇒ 一次性回退
+     * {@code SMEMBERS + 快照} 口径，命中后回填本索引。
      */
     public static final String SESSION_ACTIVE_PREFIX = "ai:session:active:";
 
@@ -418,10 +446,10 @@ public class RunStore {
     private static final int FENCE_AHEAD_WARNED_CAP = 512;
 
     /**
-     * 上次<b>机会式</b>{@code ai:runs} 索引清理的时刻（毫秒；Redis 容量专项 A）。
+     * 上次<b>机会式</b>恢复索引对账的时刻（毫秒；Redis 容量专项 A）。
      *
-     * <p>0 = 本进程还没清过 ⇒ 重启后的第一次 {@code create} 会清一拍（顺手把崩溃前留下的残留剔掉）。
-     * 用 CAS 抢占"这一拍由我清"，多实例并发创建时不会每个实例都扫一遍全表。
+     * <p>0 = 本进程还没对过账 ⇒ 第一次恢复扫描会做一拍（顺手把崩溃前留下的残留剔掉）。
+     * 用 CAS 抢占"这一拍由我清"，多实例并发扫描时不会每个实例都扫一遍；创建路径不做清理。
      */
     private final AtomicLong indexPrunedAtMs = new AtomicLong();
 
@@ -438,7 +466,7 @@ public class RunStore {
      *
      * <h2>口径</h2>
      * <ul>
-     * <li>只对<b>有记录身份</b>的轮次记账（无归属 legacy 快照本来就不进恢复发现面）；</li>
+     * <li>只对<b>有记录身份</b>的轮次记账（没有记录身份的轮次拼不出索引键，也不进恢复发现面）；</li>
      * <li>同一 run 的补写尝试至少间隔 {@value #RUN_INDEX_REPAIR_INTERVAL_MS}ms；</li>
      * <li><b>有界</b>：终态写与 {@link #deleteRun} 会移除自己的条目；超过
      *     {@value #RUN_INDEX_REPAIR_CAP} 条时整体清空（宁可多补几次，也不让纯加速表无界增长）；</li>
@@ -490,8 +518,8 @@ public class RunStore {
      * （重跑/续跑的 RUNNING、池饱和回落的 SUSPENDED 同样不得把 {@code CANCELLED} 翻案）。
      *
      * <p><b>轻量状态键优先</b>（性能专项）：先读 {@code KEYS[2]}（{@code ai:runstate:<runId>}）——
-     * 它只装一个状态串，比 cjson 解析整份快照便宜得多。只有<b>状态键缺失</b>（本键引入前的旧快照 /
-     * 已被淘汰）才回退解析快照原文，判定口径与旧实现逐字一致；两者都不可读时按"可用性优先"照常写。
+     * 它只装一个状态串，比 cjson 解析整份快照便宜得多。只有<b>状态键缺失</b>（写失败 / 已被淘汰）
+     * 才回退解析快照原文，判定口径与快照一致；两者都不可读时按"可用性优先"照常写。
      * 写入时快照与状态键在同一脚本步里落库（同 TTL），状态键因此不会与快照分叉。
      *
      * @param KEYS[1] 快照键
@@ -761,7 +789,7 @@ public class RunStore {
      * <p><b>元数据投影</b>（C65）：同一条脚本再 {@code HSET} 一个保留字段
      * {@code ~meta:<index>}（{@code name/atMs/toolCallId}，无 {@code resultText}）—— 计数类读取只需
      * 这一份小投影，不必把整份台账（含大正文）拉过网络再逐条解析。投影与索引同键同寿，<b>不写索引
-     * 的 field/value</b>，因此"台账有、索引没有"的旧数据回落口径不受影响。
+     * 的 field/value</b>，因此"台账有、索引没有"的索引不完整回落口径不受影响。
      *
      * @param KEYS[1] 台账 LIST 键 {@code ai:ledger:<runId>}
      * @param KEYS[2] 幂等索引 HASH 键 {@code ai:idem:<runId>}
@@ -1128,7 +1156,7 @@ public class RunStore {
     }
 
     /**
-     * 显式身份的 run 级键（系统恢复/迁移：身份来自记录，不来自线程）。
+     * 显式身份的 run 级键（系统恢复/续跑/取消收尾：身份来自记录，不来自线程）。
      */
     public static String runScopedKey(String prefix, long tenantId, long userId, String runId) {
         return RunKeyScope.scoped(prefix, tenantId, userId, runId);
@@ -1221,8 +1249,8 @@ public class RunStore {
      *
      * <p>租约只进<b>单键</b>脚本（ACQUIRE/RENEW/VERIFY/RELEASE），本不需要同槽；带 tag 是因为它属于
      * {@link #deleteRun} 的"一轮 13 键"—— 同 tag 才能把轮次回收收成<b>一条</b>原子的 {@code DEL}。
-     * 键形里含 runId 之外的字符，反解必须走 {@link #runIdFromLeaseKey(String)}（认新键形，
-     * 迁移期也认旧裸形态），不要在别处 {@code substring} 猜。
+     * 键形里含 runId 之外的字符，反解必须走 {@link #runIdFromLeaseKey(String)}（只认带身份的当前键形），
+     * 不要在别处 {@code substring} 猜。
      */
     public String runLeaseKey(String runId) {
         return runScopedKey(LEASE_RUN_PREFIX, runId);
@@ -1253,44 +1281,24 @@ public class RunStore {
     /**
      * 从续跑租约键反解 runId（{@code ConfirmGate#runIdOf} 的唯一取用口）。
      *
-     * <p>认两种形态：
-     * <ul>
-     * <li>新键形 {@code ai:lease:run:{[<tenantId>:<userId>:]run:<runId>}} —— 取 tag 内层
-     * （{@link RunKeyScope#parseScopedKey}，顺带承认 legacy tagged 形态 {@code {run:<runId>}}）；</li>
-     * <li>旧裸键形 {@code ai:lease:run:<runId>} —— 原样返回前缀之后的部分。
-     * <b>这是纯防御分支，当前进程内不可达</b>（评审 Minor 8）：租约对象不跨进程传递，新进程只会
-     * 拿自己 {@code runLeaseKey()} 拼出来的 tagged 键。留着它是为了"键形再过一次渡"时不至于
-     * 把未识别的键误判成 runId（判据退化比误释放安全）。误解析风险也可忽略：runId 是 UUID，
-     * 不会自带 {@code {run:}} 形状。</li>
-     * </ul>
+     * <p>只认带身份的当前键形 {@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}
+     * （{@link RunKeyScope#parseScopedKey}）：不带身份 tag 的键一律返回 {@code null}
+     * —— 判据退化比猜一个 runId 安全（不会把未识别的键误判成别人的轮次）。
      *
      * <p><b>身份口径</b>：本方法只回答 runId（调用方已经在自己的身份作用域里）。需要"键属于哪个身份"
-     * 的路径走 {@link #runRefFromLeaseKey(String)} —— 无身份 tag 的旧键在那里返回 {@code null}，
-     * 不会猜成任何真实身份。
+     * 的路径走 {@link #runRefFromLeaseKey(String)} —— 无身份 tag 的键在那里同样返回 {@code null}。
      *
      * @return runId；键不匹配/为空返回 {@code null}（调用方按"没有可靠判据"处理）
      */
     public static String runIdFromLeaseKey(String key) {
-        if (key == null || !key.startsWith(LEASE_RUN_PREFIX)) {
-            return null;
-        }
-        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(LEASE_RUN_PREFIX, key);
-        if (ref != null) {
-            return ref.runId();
-        }
-        String tail = key.substring(LEASE_RUN_PREFIX.length());
-        int open = tail.indexOf("{run:");
-        if (open >= 0 && tail.endsWith("}")) {
-            String inner = tail.substring(open + "{run:".length(), tail.length() - 1);
-            return inner.isEmpty() ? null : inner;
-        }
-        return tail.isEmpty() ? null : tail;
+        RunKeyScope.RunRef ref = runRefFromLeaseKey(key);
+        return ref == null ? null : ref.runId();
     }
 
     /**
      * 从续跑租约键反解<b>身份 + runId</b>（系统恢复/跨实例接管按记录恢复身份的唯一入口）。
      *
-     * @return 复合归属；旧裸键或 legacy tag（无身份）返回 {@code null} —— 无归属键不得被猜成任何身份
+     * @return 复合归属；不带身份 tag 的键返回 {@code null} —— 无归属键不得被猜成任何身份
      */
     public static RunKeyScope.RunRef runRefFromLeaseKey(String key) {
         return key == null ? null : RunKeyScope.parseScopedKey(LEASE_RUN_PREFIX, key);
@@ -1331,9 +1339,9 @@ public class RunStore {
      *     失败只 WARN，不升级成请求失败（下一次创建/恢复会再补）。</li>
      * </ul>
      *
-     * <p>旧 {@code create} 签名也用于<b>新建</b>快照：冻结 null 扩展并写 presence=true，不表示 legacy。
-     * 只有反序列化旧数据缺少 presence 字段时才为 false；新首跑路径统一经
-     * {@link #createWithRequestExtraBody} 显式冻结（null/空 Map 同样 present=true）。</p>
+     * <p>{@code create} 与 {@link #createWithRequestExtraBody} 都用于<b>新建</b>快照：冻结请求扩展
+     * 并写 presence=true（null/空 Map 同样 present=true）。{@code requestExtraBodyPresent} 是当前协议的
+     * 必需字段，读取侧缺它即按非法数据处理（不得退回"继承当前扩展"）。</p>
      *
      * @param providerId      库内 provider id；{@code null} = env 合成行（种子尚未落库/无 DB 行）
      * @param modelId         本轮使用的模型名（请求体 {@code model} 的原值）
@@ -1457,7 +1465,7 @@ public class RunStore {
      * 都走一次状态 CAS：Lua 在<b>同一个原子步</b>里先读轻量状态键 {@code ai:runstate:<runId>}
      * （与快照<b>同 hash tag ⇒ 同槽</b>），读到 {@code CANCELLED} ⇒ <b>拒写并直接返回</b>（不覆盖取消终态，
      * 也不执行后面的会话索引 / 租约副作用）；<b>状态键缺失</b>时才回退 {@code cjson} 解析<b>当前</b>快照
-     * （判 {@code status=CANCELLED} 或 {@code cancelled=true}，旧快照口径不变），两者都不可读则按
+     * （判 {@code status=CANCELLED} 或 {@code cancelled=true}，快照口径不变），两者都不可读则按
      * "可用性优先"照常写。持租分支用 {@link #FENCED_TERMINAL_SET_SCRIPT}
      * （原来的 fence 比较逐字保留，且在同一脚本内），无租约分支用
      * {@link #TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT}；两条脚本都在<b>同一步里把快照与状态键一起写入</b>
@@ -1494,8 +1502,8 @@ public class RunStore {
      * 由调用方改读并发那一份（不得用信封快照覆盖）。
      *
      * <h2>与 {@link #save} 同一套守卫</h2>
-     * 身份键由<b>记录身份</b>拼（{@link #openSnapshotWriteScope}：错身份直接拒写，0/0 记录只进 legacy
-     * 命名空间）；续跑权只读（LOST/UNAVAILABLE）、持租时 fence 陈旧、快照已存在 ⇒ 都不写。
+     * 身份键由<b>记录身份</b>拼（{@link #openSnapshotWriteScope}：错身份直接拒写，无记录身份同样拒写
+     * —— 没有无身份命名空间）；续跑权只读（LOST/UNAVAILABLE）、持租时 fence 陈旧、快照已存在 ⇒ 都不写。
      * 创建成功后与 {@link #save} 走同一段联动（session→current、会话→run 索引原子补登记），
      * 并<b>在本方法内</b> best-effort 补写全局 {@code ai:runs} 恢复索引（发现面的自愈入口）。
      *
@@ -1783,7 +1791,7 @@ public class RunStore {
      * {@code ai:runs} 的<b>节流自愈</b>：同一 run 至多每 {@value #RUN_INDEX_REPAIR_INTERVAL_MS}ms
      * 尝试补写一次（{@link #addRunIndexBestEffort} 自身已 best-effort，失败不抛）。
      *
-     * <p>只对有记录身份的轮次记账（无归属 legacy 快照不进恢复发现面，也不该在表里留条目）。
+     * <p>只对<b>有记录身份</b>的轮次记账（没有记录身份的轮次拼不出索引成员，也不进恢复发现面）。
      * 表有界：终态/删除会移除条目，超过 {@value #RUN_INDEX_REPAIR_CAP} 条时整体清空。
      */
     private void repairRunIndexThrottled(RunSnapshot snapshot, String runId) {
@@ -1812,7 +1820,7 @@ public class RunStore {
     /**
      * 清理节流自愈的进程内状态（终态写 / 删除轮次必须调用）。
      *
-     * <p>身份不可用（{@code 0/0} legacy）时无事可做：这类轮次从未进入节流表。
+     * <p>身份不可用（{@code 0/0}）时无事可做：这类轮次从未进入节流表。
      */
     private void forgetRunIndexRepair(long tenantId, long userId, String runId) {
         if (runId == null || !TenantKeyScope.hasIdentity(tenantId, userId)) {
@@ -2090,7 +2098,7 @@ public class RunStore {
     /**
      * 取消优先终态的无租约写（E3 plain 分支）：同一原子步内"当前快照已是取消态 ⇒ 拒写"，否则写快照
      * 并把轻量状态键一并刷新（同 TTL）。不持租的路径原先没有任何原状态检查（也是 W-30 现场 wipe 掉
-     * CANCELLED 的那一条）；守卫先读状态键、缺失才解析快照，因此旧数据（没有状态键）仍按原判据收敛。
+     * CANCELLED 的那一条）；守卫先读状态键、缺失才解析快照，因此状态键缺失时仍按快照判据收敛。
      *
      * <p>批次2 起也服务 FAILED（失败出口三条共用 {@link #saveTerminalUnlessCancelled}）。
      *
@@ -2102,7 +2110,7 @@ public class RunStore {
                 List.of(runKey(runId), runStateKey(runId)), json, String.valueOf(ttl.toMillis()), state);
         if (result == null) {
             // 生产脚本恒回 0/1；null 只可能来自"脚本没被执行"（替身未建模 / 包装层无返回值）。
-            // 不把"没判"折成"取消"（那会让一次成功轮的终态写凭空消失），按旧口径普通写。
+            // 不把"没判"折成"取消"（那会让一次成功轮的终态写凭空消失），按普通写落库。
             this.redis.opsForValue().set(runKey(runId), json, ttl);
             writeRunStateBestEffort(runId, state);
             return true;
@@ -2156,8 +2164,8 @@ public class RunStore {
      * 进程死在两步之间会留下<b>无 TTL 的活跃索引</b>（永久候选 + 永不消失的键）。脚本只碰这一个
      * 会话级键（不带 hash tag ⇒ 同槽），Cluster 下不引入 {@code CROSSSLOT}。
      *
-     * <p>索引只是"终态后回指"的候选排序面：写失败/设施不支持时只降级为旧口径（SMEMBERS + 快照），
-     * 不影响任何正确性。
+     * <p>索引只是"终态后回指"的候选排序面：写失败/设施不支持时降级为 {@code SMEMBERS + 快照}
+     * 的完整候选读取，不影响任何正确性。
      */
     private void markActiveRun(String sessionId, String runId, long atMs) {
         if (StringUtils.isBlank(sessionId) || runId == null) {
@@ -2205,7 +2213,7 @@ public class RunStore {
     /**
      * 活跃索引的倒序候选（纯 runId，不反序列化快照）。
      *
-     * @return {@code null} = 索引不可用或为空（老会话 / 设施不支持 ⇒ 调用方回退旧口径）
+     * @return {@code null} = 索引不可用或为空（设施不支持 / 键被淘汰 ⇒ 调用方回退完整候选读取）
      */
     private Set<ZSetOperations.TypedTuple<String>> activeRunOrder(String sessionId) {
         try {
@@ -2218,7 +2226,7 @@ public class RunStore {
             return CollectionUtils.isEmpty(ordered) ? null : ordered;
         } catch (Exception ex) {
             if (LogSampling.canAcquire("active-run-index-read")) {
-                log.warn("active run index read failed sessionId={} (falling back to legacy semantics)", sessionId, ex);
+                log.warn("active run index read failed sessionId={} (falling back to the session run index)", sessionId, ex);
             }
             return null;
         }
@@ -2228,13 +2236,13 @@ public class RunStore {
      * 本会话所有非终态 runId（记忆窗口/压缩的裁剪 pin）。
      *
      * <h2>轻量读取 + 批量（性能/可靠性专项）</h2>
-     * 旧口径对每个候选 {@code get(runId)}：整份快照（含整窗 {@code messageJson}）反序列化成对象图，
+     * 只读整份快照的路径对每个候选 {@code get(runId)}：整窗 {@code messageJson} 反序列化成对象图，
      * 只为回答"是不是终态"。现改为：
      * <ol>
      * <li><b>一次 Cluster 安全 pipeline</b> 读候选的轻量状态键 {@code ai:runstate:<runId>}
      *     （不同 runId 落在不同槽也没关系：Lettuce 集群管道按槽分派，脚本/命令都不跨键，
      *     <b>不引入 {@code CROSSSLOT}</b>）；</li>
-     * <li>状态键缺失（本键引入前的旧快照 / 被淘汰）的候选，<b>再一段 pipeline</b> 取快照原文，
+     * <li>状态键缺失（写失败 / 被淘汰）的候选，<b>再一段 pipeline</b> 取快照原文，
      *     只流式读顶层 {@code status}，<b>不</b>物化消息；</li>
      * <li>终态 / 快照已不存在的候选从活跃 ZSET 摘掉（单键 {@code ZREM}，幂等）；</li>
      * <li>读不出来（批量面不可用 / 解析失败）一律<b>保守按活跃</b>：这个方法的错误方向是
@@ -2255,7 +2263,7 @@ public class RunStore {
                 }
             }
         } else {
-            // 活跃轮候选只是裁剪 pin 的加速面：这里读失败不影响正确性，保持"空候选"的旧降级口径
+            // 活跃轮候选只是裁剪 pin 的加速面：这里读失败不影响正确性，保持"空候选"的保守降级
             // （会话销毁面用同一方法时是 fail-closed，见 sessionRunIds）。
             try {
                 candidates.addAll(sessionRunIds(sessionId));
@@ -2271,7 +2279,7 @@ public class RunStore {
         List<String> ids = new ArrayList<>(candidates);
         Map<String, RunLite> statuses = readRunLites(ids);
         if (statuses == null) {
-            // 批量面不可用 ⇒ 全部走逐条降级（readRunLite），语义与旧口径一致（读不出来按活跃）。
+            // 批量面不可用 ⇒ 全部走逐条降级（readRunLite），判据一致（读不出来按活跃）。
             statuses = Map.of();
         }
         Set<String> active = new java.util.LinkedHashSet<>();
@@ -2579,7 +2587,7 @@ public class RunStore {
     /**
      * 按<b>记录身份</b>续期会话→run 索引（恢复/续租线程等无请求上下文的路径用）。
      *
-     * @param tenantId 记录身份租户（{@code 0} = 无身份 legacy 命名空间）
+     * @param tenantId 记录身份租户（必须可用：{@code 0} 拼键即失败）
      * @param userId   记录身份用户
      */
     public void renewSessionRunsIndex(String sessionId, String runId, long tenantId, long userId) {
@@ -2600,11 +2608,11 @@ public class RunStore {
      * 当前轮终态后回指同会话仍活跃的最新一轮；没有才删除，且只处理仍指向自己的索引。
      *
      * <p><b>N1</b>：先查活跃有序索引（按最近一次活跃倒序），确认队首那一份快照仍活跃即可回指；
-     * 索引不可用/为空（老会话）才一次性回退旧的 {@code SMEMBERS + 逐个快照} 口径，并把命中的
-     * 活跃轮回填进新索引（"旧会话可一次性回退"）。语义不变：仍是"同会话仍活跃的最新 run"
+     * 索引不可用/为空（写失败 / 键被淘汰）才一次性回退 {@code SMEMBERS + 逐个快照} 口径，并把命中的
+     * 活跃轮回填进索引。语义不变：仍是"同会话仍活跃的最新 run"
      * （{@code updatedAtMs} 最大；同毫秒平手时 SUSPENDED 优先）。
      *
-     * <p><b>MI1</b>：fast-path 与老会话回退的<b>最终写</b>统一走单键 Lua compare-and-write ——
+     * <p><b>MI1</b>：fast-path 与完整候选回退的<b>最终写</b>统一走单键 Lua compare-and-write ——
      * 只有 current 仍等于本 runId 才删除（无 fallback）或 SET fallback；若已被同会话新轮换成别的
      * runId 则不写（前面那次 {@code GET} 只用于跳过昂贵的回退计算，不作为写入判据）。
      * 脚本只碰 current 单键（活跃 ZSET 不进同一 Lua：跨槽），SET 的 TTL 仍是
@@ -2703,9 +2711,9 @@ public class RunStore {
     /**
      * 在活跃索引的倒序候选里找"最新且仍活跃"的一轮（N1）。
      *
-     * <p>按分数分组：同毫秒平手时 SUSPENDED 优先（与旧口径的比较器逐字同形）；只有当前分组确实没有
+     * <p>按分数分组：同毫秒平手时 SUSPENDED 优先（比较器口径固定）；只有当前分组确实没有
      * 活跃轮时才看下一组 —— 快照反序列化只发生在真正被检查到的候选上。快照读失败向上抛，由
-     * {@link #clearSessionCurrent} 保留原索引（与旧口径"读不出来不猜"一致）。
+     * {@link #clearSessionCurrent} 保留原索引（读不出来不猜）。
      */
     private RunSnapshot newestActive(String sessionId, Set<ZSetOperations.TypedTuple<String>> ordered,
                                      String excludeRunId) {
@@ -2814,14 +2822,14 @@ public class RunStore {
      * <b>显式身份读口</b>（恢复型入口的唯一正确读法）：键由<b>给定身份</b>拼，不读线程上下文。
      *
      * <p>为什么需要它：{@link #get(String)} 的键名由<b>当前线程身份</b>决定，而恢复型入口（定时链、
-     * 启动扫描、取消收尾重试）在无身份线程上只会命中 legacy 命名空间 —— 对任何带身份的轮次恒返回
-     * {@code null}。"先 store.get 再 useContext"因此在那些线程上是死循环的鸡生蛋：读记录要先有身份，
+     * 启动扫描、取消收尾重试）在无身份线程上拼键直接失败 —— 对任何轮次都读不到。
+     * "先 store.get 再 useContext"因此在那些线程上是死循环的鸡生蛋：读记录要先有身份，
      * 身份又要从记录里来。显式身份读口把身份变成<b>入参</b>（来自索引成员 / 交棒时的记录身份 /
      * 信封），读与身份不再互相依赖。
      *
      * <p>归属复核与 {@link #get(String)} 同口径（记录身份必须等于给定身份，否则按不存在处理）；
      * 但给定身份<b>不可用</b>时直接拒绝（{@link IllegalArgumentException}）—— 显式读口没有"无身份"
-     * 这种合法形态，缺身份必须 fail-closed，而不是悄悄退回 legacy 键。
+     * 这种合法形态，缺身份必须 fail-closed，不存在可退的命名空间。
      */
     public RunSnapshot get(String runId, long tenantId, long userId) {
         if (!RunIdentityScope.usable(tenantId, userId)) {
@@ -2860,7 +2868,7 @@ public class RunStore {
             throw new IllegalStateException("Failed to read run snapshot " + runId, ex);
         }
         // 归属复核（纵深防御）：键面已经按身份分开，这里再核一次记录里的身份，
-        // 拒绝"键对了但记录不是我的"与"无归属旧快照进入新身份读路径"。
+        // 拒绝"键对了但记录不是我的"与"无归属快照进入身份读路径"。
         if (expected != null && !expected.equals(recordIdentityOf(snapshot))) {
             log.warn("snapshot owner mismatch runId={} (recorded identity differs from expected): treating "
                     + "as absent; unowned/foreign snapshots must not enter the new-identity read path", runId);
@@ -2870,7 +2878,7 @@ public class RunStore {
     }
 
     /**
-     * 记录里的身份；字段缺失/为 0（本字段引入前的旧快照）返回 {@code null}。
+     * 记录里的身份；身份不可用（字段缺失 / 0 / 负值）返回 {@code null}。
      */
     private static TenantUser recordIdentityOf(RunSnapshot snapshot) {
         if (snapshot == null || !RunIdentityScope.usable(snapshot.getTenantId(), snapshot.getUserId())) {
@@ -2880,13 +2888,13 @@ public class RunStore {
     }
 
     /**
-     * <b>轻量状态读取</b>：{@code ai:runstate:<runId>} 优先；缺失（旧快照/被淘汰）才读快照原文并
+     * <b>轻量状态读取</b>：{@code ai:runstate:<runId>} 优先；缺失（写失败/被淘汰）才读快照原文并
      * 流式取顶层 {@code status}（不物化 {@link RunSnapshot}）。
      *
-     * <p>为什么需要它：判活（续租存活判据、活跃轮候选）只关心一个状态串。旧口径
+     * <p>为什么需要它：判活（续租存活判据、活跃轮候选）只关心一个状态串。直接
      * {@link #get(String)} 会把整窗 {@code messageJson} 反序列化成对象图 —— 在续租线程上每 10s
      * 一拍、在每次记忆合并里对每个候选付一次。状态键与快照在<b>同一条写 Lua</b> 里落库，因此
-     * 两者不会分叉；状态键缺失时回退快照，旧数据与新写路径因此同判据。
+     * 两者不会分叉；状态键缺失时回退快照，两条路径因此同判据。
      *
      * @return 状态串；两者都不在（轮次已删除/已过期）或读不出来返回 {@code null}
      * （<b>null 是"不可知/不存在"，调用方不得当成"未取消"或"非终态"的证明</b>）
@@ -2925,7 +2933,7 @@ public class RunStore {
      *
      * <ul>
      * <li>状态键命中 ⇒ 按状态串判终态；</li>
-     * <li>状态键缺失 ⇒ 快照原文的顶层 {@code status}（旧快照没有状态键）；</li>
+     * <li>状态键缺失 ⇒ 快照原文的顶层 {@code status}（状态键是 best-effort 加速面）；</li>
      * <li>快照<b>不存在</b>（轮次已被销毁）⇒ {@code false}（按终态处理，别再为空轮续租）；</li>
      * <li>读失败/解析失败 ⇒ {@code true}（保守：一次 Redis 抖动不得让续租自己放弃租约 ——
      *     误判为假会提前放掉一个正在跑的轮的续跑权）。</li>
@@ -2942,7 +2950,7 @@ public class RunStore {
             return true;
         }
         if (this.redis == null) {
-            // 进程内替身（InMemoryRunStore）：没有状态键面，退回被覆写的快照读口（同旧判据）。
+            // 进程内替身（InMemoryRunStore）：没有状态键面，退回被覆写的快照读口（判据一致）。
             try {
                 RunSnapshot snapshot = get(runId, identity.tenantId(), identity.userId());
                 return snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus());
@@ -2962,7 +2970,7 @@ public class RunStore {
                 return false;
             }
             String status = topLevelStatus(raw);
-            // status 缺失 = 结构异常（旧快照缺省字段是 RUNNING）：按"仍活跃"保守处理。
+            // status 缺失 = 结构异常（缺省字段按 RUNNING 处理）：按"仍活跃"保守处理。
             return status == null || !RunSnapshot.isTerminal(status);
         } catch (RuntimeException ex) {
             return true;
@@ -3027,9 +3035,9 @@ public class RunStore {
      * <li>{@link SnapshotOwner.State#ATTRIBUTED}：读到字符串型顶层 {@code sessionId}；</li>
      * <li>{@link SnapshotOwner.State#MISSING}：<b>键已消失</b>（索引里的死成员）—— 这是"没有快照"，
      *     与"有快照但读不出归属"必须区分：销毁侧对点名（会话门/当前轮索引）的死成员保留
-     *     {@code UNKNOWN}/active 旧语义，对其余死成员跳过；</li>
+     *     {@code UNKNOWN}/active 语义，对其余死成员跳过；</li>
      * <li>{@link SnapshotOwner.State#ABSENT}：键在、JSON 合法，但<b>没有可用的 sessionId</b>
-     *     （旧快照没有该字段，或显式 {@code null}）—— 只能"无法归属"，<b>不得</b>因此把它当死成员
+     *     （字段缺失，或显式 {@code null}）—— 只能"无法归属"，<b>不得</b>因此把它当死成员
      *     删掉 13 键（那可能是他会话、甚至本会话的老轮次），也不得断言"属于别的会话"；</li>
      * <li>{@link SnapshotOwner.State#UNREADABLE}：Redis 读失败、JSON 坏值、或 {@code sessionId}
      *     存在但不是字符串/不是 null（数字/对象/数组…）—— <b>不得</b>当作"另一个会话"
@@ -3067,8 +3075,8 @@ public class RunStore {
      * 顶层 {@code sessionId} 的归属判定（流式；只认顶层字段名，因此 {@code context} 里的同名键不会被误读）。
      *
      * <p>四态映射：字符串 ⇒ {@code ATTRIBUTED}；字段缺失或 {@code null} ⇒ {@code ABSENT}；
-     * 非字符串非 null（数字/对象/数组/布尔）⇒ {@code UNREADABLE}（结构不符 RunSnapshot，
-     * 旧实现会被 Jackson 强转成字符串后再被当"他会话"静默跳过）；顶层不是 JSON 对象 ⇒ {@code UNREADABLE}。
+     * 非字符串非 null（数字/对象/数组/布尔）⇒ {@code UNREADABLE}（结构不符 RunSnapshot：
+     * 不得把这类值强转成字符串后再静默当"他会话"跳过）；顶层不是 JSON 对象 ⇒ {@code UNREADABLE}。
      */
     private SnapshotOwner topLevelOwner(String rawJson) throws java.io.IOException {
         try (JsonParser parser = this.mapper.getFactory().createParser(rawJson)) {
@@ -3112,7 +3120,7 @@ public class RunStore {
              */
             ATTRIBUTED,
             /**
-             * 键在、JSON 合法但没有可用 sessionId（旧快照/显式 null）：无法归属。
+             * 键在、JSON 合法但没有可用 sessionId（字段缺失/显式 null）：无法归属。
              */
             ABSENT,
             /**
@@ -3174,7 +3182,7 @@ public class RunStore {
      * {@code DEL} 打在不存在的键上、{@code SREM} 摘不存在的成员，<b>既不抛错也不打日志</b> ——
      * 销毁报告成功而数据仍在。本重载把身份做成入参（来自记录/索引成员），并对不匹配<b>响亮失败</b>：
      * <ul>
-     * <li>身份不可用（{@code 0/0}）⇒ {@link IllegalArgumentException}（缺身份 fail-closed，不退回 legacy 删）；</li>
+     * <li>身份不可用（{@code 0/0}）⇒ {@link IllegalArgumentException}（缺身份 fail-closed，不得静默 no-op 或按其它身份删除）；</li>
      * <li>记录存在但归属 ≠ 给定身份 ⇒ {@link IllegalStateException}（不得静默 no-op）；</li>
      * <li>记录已不在（重复销毁/已过期）⇒ 按给定身份删自己命名空间的残留键（幂等）。</li>
      * </ul>
@@ -3356,7 +3364,7 @@ public class RunStore {
 
     /**
      * 抢本轮的续跑权租约（<b>三态</b>，I4）：无租约设施时也按 {@code UNAVAILABLE} 报；
-     * 调用方必须先区分显式 legacy 无设施装配与已配置设施故障，后者失败关闭。
+     * 调用方必须先区分显式无租约设施装配与已配置设施故障，后者失败关闭。
      */
     public LeaseService.AcquireResult acquireRunLease(String runId) {
         // 走访问器而不是字段：子类/替身可以覆写 leaseService()（如 InMemoryRunStore）
@@ -3525,31 +3533,141 @@ public class RunStore {
     }
 
     /**
-     * 请求面列表只读当前身份的窄 ZSET，不再先做全局 SMEMBERS 和逐成员 EXISTS。
+     * 请求面列表的<b>有界分页</b>（按 score 升序，{@code updatedAtMs} 小者在前）。
+     *
+     * <h2>为什么必须有界</h2>
+     * 旧读口对 {@code ai:runs:<t>:<u>} 做整键 {@code ZRANGE 0 -1}，随后逐条读整份快照、待决与台账
+     * 投影 —— 单次列表请求的代价随用户全部轮次线性放大。现在单页最多
+     * {@value #RUN_LIST_PAGE_MAX} 条（默认 {@value #RUN_LIST_PAGE_SIZE}），
+     * 调用方必须原样使用返回的 {@link RunListPage#nextOffset()} 续页（不得按条目数推算）。
+     *
+     * <h2>死成员对账（不依赖恢复索引）</h2>
+     * 本页成员逐个核对"快照键与轻量状态键是否都还在"：两者都不在 = 索引里的死成员（轮次已被
+     * 回收/过期），按读取时的 score 做 <b>CAS 摘除</b>（{@code ZSCORE == expected} 才 {@code ZREM}），
+     * 多实例并发/重复执行下幂等，也不会误删被并发刷新过的成员。权威快照仍存在的成员（含终态）
+     * <b>不删</b>：列表是历史发现面，终态轮次也要能查到。对账失败不会改变本页读取区间：
+     * {@code nextOffset} 仍按已读取的索引区间推进（失败的死成员只是留在索引里等下次对账），
+     * 因此调用方不会原地重读。键级 TTL 只作兜底。
+     *
+     * <p>租户/用户隔离：只读写 {@code ai:runs:<tenantId>:<userId>} 与本身份下的 run 键，
+     * 不扫描其它身份，也不信任线程上下文（身份是入参）。
+     *
+     * @param offset 从 0 开始的页偏移
+     * @param limit  单页条数（非正取默认值，超过硬上限按上限截断）
+     * @return 本页成员、生效的 {@code offset/limit} 与权威续页游标
      */
-    public List<String> allRunIds() {
-        TenantUser current = RequestContextUtils.currentOrNull();
-        if (current == null) {
-            return List.of();
+    public RunListPage runListPage(long tenantId, long userId, long offset, int limit) {
+        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
+            throw new IllegalArgumentException("Run list reads require a valid identity (tenantId>0 and userId>0, or system -1): "
+                    + tenantId + "/" + userId);
         }
-        Set<String> ids = this.redis.opsForZSet().range(runListIndexKey(current.tenantId(), current.userId()), 0, -1);
-        if (CollectionUtils.isEmpty(ids)) {
-            return List.of();
+        int pageSize = effectiveRunListPageSize(limit);
+        long start = Math.max(0L, offset);
+        // offset 已接近 long 上界时 start + pageSize - 1 不可表示：返回空末页（不进 Redis）。
+        if (start > Long.MAX_VALUE - (pageSize - 1L)) {
+            return new RunListPage(List.of(), start, pageSize, start, true);
         }
-        List<String> out = new ArrayList<>(ids);
-        out.sort(String::compareTo);
-        return out;
-    }
-
-    public record RecoveryCandidate(RunKeyScope.IndexRef ref, long dueAtMs) {
+        if (this.redis == null) {
+            return new RunListPage(List.of(), start, pageSize, start, true);
+        }
+        Set<ZSetOperations.TypedTuple<String>> tuples;
+        try {
+            tuples = this.redis.opsForZSet().rangeWithScores(runListIndexKey(tenantId, userId), start, start + pageSize - 1L);
+        } catch (RuntimeException ex) {
+            // 读失败不是"没有轮次"：如实上抛（调用方/全局处理器给可重试错误），不得折成空列表。
+            throw new AiStateUnavailableException("Failed to read run list index tenantId=" + tenantId
+                    + " userId=" + userId + " offset=" + start, ex);
+        }
+        if (CollectionUtils.isEmpty(tuples)) {
+            return new RunListPage(List.of(), start, pageSize, start, true);
+        }
+        List<RunListEntry> entries = new ArrayList<>(tuples.size());
+        int removed = 0;
+        for (ZSetOperations.TypedTuple<String> tuple : tuples) {
+            String runId = tuple == null ? null : tuple.getValue();
+            Double score = tuple == null ? null : tuple.getScore();
+            if (StringUtils.isBlank(runId) || score == null) {
+                continue;
+            }
+            if (isRunListMemberRemoved(tenantId, userId, runId, score.longValue())) {
+                // 死成员不进本页：它的快照已不存在，逐条投影只会得到空条目。
+                removed++;
+                continue;
+            }
+            entries.add(new RunListEntry(runId, score.longValue()));
+        }
+        // 摘除后后续成员前移，下一页偏移要扣掉摘除数（否则会跳过等量成员）。
+        long next = start + tuples.size() - removed;
+        return new RunListPage(entries, start, pageSize, next, tuples.size() < pageSize);
     }
 
     /**
-     * 兼容旧调用面，但系统恢复只允许取一页到期候选。
+     * 当前线程身份的列表页（无身份 ⇒ 失败，不生成无身份读取）。
      */
-    public List<RunKeyScope.IndexRef> allRunRecords() {
-        return recoveryDueRecords(System.currentTimeMillis(), RECOVERY_RECONCILE_BATCH).stream()
-                .map(RecoveryCandidate::ref).toList();
+    public RunListPage runListPage(long offset, int limit) {
+        TenantUser current = RequestContextUtils.require();
+        return runListPage(current.tenantId(), current.userId(), offset, limit);
+    }
+
+    /**
+     * 列表索引成员对账：快照与轻量状态键都不存在 ⇒ 条件摘除（score CAS）。
+     *
+     * @return true = 本次确实摘除了一个死成员（用于校正下一页偏移）
+     */
+    private boolean isRunListMemberRemoved(long tenantId, long userId, String runId, long expectedScore) {
+        try {
+            boolean snapshotGone = !Boolean.TRUE.equals(this.redis.hasKey(
+                    runScopedKey(RUN_PREFIX, tenantId, userId, runId)));
+            boolean stateGone = !Boolean.TRUE.equals(this.redis.hasKey(
+                    runScopedKey(RUN_STATE_PREFIX, tenantId, userId, runId)));
+            if (!snapshotGone || !stateGone) {
+                return false;
+            }
+            Long removed = this.redis.execute(RECOVERY_REMOVE_SCRIPT,
+                    List.of(runListIndexKey(tenantId, userId)), String.valueOf(expectedScore), runId);
+            return removed != null && removed > 0L;
+        } catch (RuntimeException ex) {
+            log.warn("run list dead-member reconcile failed tenantId={} userId={} runId={} (retry on a later page)",
+                    tenantId, userId, runId, ex);
+            return false;
+        }
+    }
+
+    /**
+     * 列表索引成员（runId 与读取时的 {@code updatedAtMs}）。
+     */
+    public record RunListEntry(String runId, long updatedAtMs) {
+    }
+
+    /**
+     * 列表索引的一页（store 侧权威分页区间）。
+     *
+     * <p>{@code offset/limit} 是本次读取实际生效的起点与页大小（{@code limit} 已经过默认值与硬上限归一），
+     * {@code nextOffset} 是下一页起点（已扣除本页成功摘除的死成员），{@code complete=true} 表示索引已到末尾。
+     * 调用方必须原样使用 {@code nextOffset} 续页，不得按 {@code entries.size()} 推算。
+     *
+     * @param entries    本页成员（按 score 升序）
+     * @param offset     本次读取的生效起点
+     * @param limit      本次读取的生效页大小
+     * @param nextOffset 下一页起点（{@code complete=false} 时有效；{@code complete=true} 时无意义）
+     * @param complete   索引已到末尾
+     */
+    public record RunListPage(List<RunListEntry> entries, long offset, int limit, long nextOffset, boolean complete) {
+
+        public RunListPage {
+            entries = entries == null ? List.of() : List.copyOf(entries);
+        }
+
+        /**
+         * 本页 runId（保持读顺序）。
+         */
+        public List<String> runIds() {
+            return this.entries.stream().map(RunListEntry::runId).toList();
+        }
+
+    }
+
+    public record RecoveryCandidate(RunKeyScope.IndexRef ref, long dueAtMs) {
     }
 
     /**
@@ -3707,7 +3825,7 @@ public class RunStore {
             if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
                 if (isRecoveryCandidateRemoved(ref.runId(), ref.tenantId(), ref.userId(), expectedScore)) {
                     if (snapshot == null) {
-                        this.redis.opsForZSet().remove(runListIndexKey(ref.tenantId(), ref.userId()), ref.runId());
+                        removeDeadRunListMember(ref.tenantId(), ref.userId(), ref.runId());
                     }
                     removed++;
                 }
@@ -3717,7 +3835,30 @@ public class RunStore {
     }
 
     /**
-     * 对账只由恢复扫描触发；创建路径不执行任何全量或逐成员清理。
+     * 摘除列表索引里的死成员：先读成员当前 score 再按 score CAS（{@code ZSCORE == expected} 才
+     * {@code ZREM}），并发重写/多实例重复对账都不会误删被刷新过的成员。
+     */
+    private void removeDeadRunListMember(long tenantId, long userId, String runId) {
+        String key = runListIndexKey(tenantId, userId);
+        try {
+            Double score = this.redis.opsForZSet().score(key, runId);
+            if (score == null) {
+                return;
+            }
+            this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(key), String.valueOf(score.longValue()), runId);
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("run-list-dead-member")) {
+                log.warn("run list dead-member removal failed tenantId={} userId={} runId={} (left to TTL/later page)",
+                        tenantId, userId, runId, ex);
+            }
+        }
+    }
+
+    /**
+     * 恢复扫描触发的一拍有界对账（创建路径与列表读取路径都不做全量或逐成员清理）。
+     *
+     * <p>这是恢复索引的清理入口；列表索引自身还有独立的入口（{@link #runListPage} 的分页死成员对账），
+     * 两者都不是唯一清理入口，键级 TTL 仍作为兜底。
      */
     public void reconcileRecoveryIndexThrottled() {
         Duration interval = this.properties == null || this.properties.getStream() == null ? null
@@ -4085,7 +4226,7 @@ public class RunStore {
                     pending.setResolvedAtMs(atMs);
                 }
             } catch (RuntimeException ex) {
-                // 坏值/旧形态：结论成立，时刻缺席
+                // 坏值：结论成立，时刻缺席
             }
         }
     }
@@ -4103,7 +4244,7 @@ public class RunStore {
     }
 
     /**
-     * 单个条目的 req 位（{@code ai:req:} 的 field；null = 未发射/旧数据）。
+     * 单个条目的 req 位（{@code ai:req:} 的 field；null = 未置位/未发射）。
      */
     private Object requestMarker(String runId, String toolCallId) {
         try {
@@ -4136,7 +4277,7 @@ public class RunStore {
      * 把独立 HASH 里的 req 位合到读出的条目上（B23L1 批②a / 方案第 5 条）。
      *
      * <p>只<b>授予</b>不<b>清除</b>：HASH 里没有该 field 时保持条目 JSON 自带的 {@code req}
-     * （旧数据/本批之前的写入形态），有则以 HASH 为准（首写者的时刻）。
+     * （该位随条目一起落库的形态），有则以 HASH 为准（首写者的时刻）。
      */
     private static void applyRequestMarker(PendingToolCall pending, Object marker) {
         if (pending == null || marker == null) {
@@ -4311,7 +4452,7 @@ public class RunStore {
     }
 
     /**
-     * 认领者实例标识（null=未认领）。值里的 {@code <epoch>|} 前缀在此剥掉（旧裸值原样返回）。
+     * 认领者实例标识（null=未认领）。值里的 {@code <epoch>|} 前缀在此剥掉。
      */
     public String claimedBy(String runId, String toolCallId) {
         Object value = this.redis.opsForHash().get(claimKey(runId), toolCallId);
@@ -4320,7 +4461,7 @@ public class RunStore {
 
     /**
      * 剥 {@code <epoch>|} 前缀：前缀 = 全数字 + 第一个 {@code |}（实例标识不可能长这样）。
-     * 旧数据（裸 instanceId）原样返回 —— 既有断言 {@code claimedBy(...) == instanceId()} 因此零改动。
+     * 不带该前缀的值原样返回（坏值不得被伪造成某个认领者，也不假装认领编号）。
      */
     public static String stripEpochPrefix(String raw) {
         int sep = raw.indexOf('|');
@@ -4349,8 +4490,9 @@ public class RunStore {
      * 这种不可撤销的重复副作用。脚本之后的那次 {@code EXPIRE} 只重复续期台账键
      * （批②滑动 TTL 的可观测面，幂等、不参与"记录与索引"的原子性）。
      *
-     * <h2>旧数据兼容</h2>
-     * 本批之前写入的台账没有索引；{@link #idemFor} 未命中索引时回落 {@link #ledgerFor} 的全表扫描，
+     * <h2>索引不完整对账</h2>
+     * 索引是"台账 + 索引同一条 Lua"的产物；脚本失败/键被淘汰时会出现"台账有、索引没有"。
+     * {@link #idemFor} 未命中索引时回落 {@link #ledgerFor} 的全表扫描，
      * 因此索引<b>缺失</b>只影响快慢，不影响"是否已执行"的判定。
      *
      * <h2>台账不可裁剪</h2>
@@ -4500,8 +4642,7 @@ public class RunStore {
      * <p>三条路径：
      * <ol>
      * <li>索引命中 → {@code LINDEX} 取回原记录（一次 {@code HGET} + 一次 {@code LINDEX}，与台账长度无关）；</li>
-     * <li>索引未命中（本批之前写入的旧数据 / 索引被淘汰）→ {@link #ledgerFor} 扫描（旧行为，
-     * 结果与索引路径同形）；</li>
+     * <li>索引未命中（索引写入失败 / 键被淘汰）→ {@link #ledgerFor} 扫描（结果与索引路径同形）；</li>
      * <li>索引命中但取不回（下标越界/记录被删/JSON 坏）→ 同样回落扫描：索引只是加速面，
      * <b>台账才是判据</b>，索引坏掉不能把"已执行"报成"没执行"（那会导致重复副作用）；</li>
      * <li>索引命中但<b>指向别人的记录</b>（下标错位/索引被污染）→ 仍回落扫描（B23L1 批③b 复审 M-1）：
@@ -4579,7 +4720,7 @@ public class RunStore {
         ToolResultSource source = readToolResultSource(runId, toolCallId);
         String name = source.name();
         String text = source.text();
-        if (Set.of("kb_search", "kb_read_doc", "kb_lookup_term").contains(name)) {
+        if (AiToolNames.KB_TOOLS.contains(name)) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
                     "KB results must use kb_read_doc native offset/next_offset pagination instead of generic result read-back");
         }
@@ -4852,9 +4993,9 @@ public class RunStore {
      * {@link #IDEM_META_FIELD_PREFIX 元数据投影}（{@code name/atMs/toolCallId}）与台账长度，
      * <b>不把整份 {@code ai:ledger}（含 resultText 正文）拉过网络、也不重复解析</b>。
      *
-     * <p><b>回落</b>：旧数据（本投影上线前写入）或投影不完整（下标不连续 / 条数与 {@code LLEN} 对不上 /
-     * 值解析失败）时，按旧口径扫描 {@link #ledger(String)}。回落判据是"投影必须逐下标覆盖整份台账"，
-     * 因此<b>旧条目与新条目混排也不会少计</b>；项目未上线，不做数据迁移。
+     * <p><b>回落</b>：投影不完整（下标不连续 / 条数与 {@code LLEN} 对不上 / 值解析失败）时，
+     * 按台账全表扫描 {@link #ledger(String)}。回落判据是"投影必须逐下标覆盖整份台账"，
+     * 因此条目与投影混排也不会少计；这是索引不完整对账，不做任何数据迁移。
      *
      * <p><b>故障分级</b>：连接/超时等数据访问资源故障<b>直接抛出</b>，不回落 —— 回落只会把同一次故障
      * 再等一遍（见 {@link #ledgerMetadata}）。
@@ -4882,7 +5023,7 @@ public class RunStore {
      * {@code ToolActivityBeacon} 覆盖。
      *
      * <p>与 {@link #ledgerCounts(String)} 同一投影/回落口径：正常路径只读小型元数据投影，
-     * 不传输 {@code resultText}；旧数据或不完整投影回落台账全表扫描，连接/超时等资源故障直接抛出。
+     * 不传输 {@code resultText}；投影不完整时回落台账全表扫描，连接/超时等资源故障直接抛出。
      */
     public int ledgerCountSince(String runId, long sinceMs) {
         LedgerMetadataRead metadata = ledgerMetadata(runId);
@@ -4903,7 +5044,7 @@ public class RunStore {
     /**
      * 读取台账的<b>小型元数据投影</b>（{@code ai:idem} 里的 {@code ~meta:<index>} 字段）。
      *
-     * <p><b>故障分级（C65 返修）</b>：只有<b>数据形态异常</b>（旧数据没有投影 / 投影混排 / 值坏 /
+     * <p><b>故障分级（C65 返修）</b>：只有<b>数据形态异常</b>（投影缺失 / 投影混排 / 值坏 /
      * 下标错位 / 键类型不对）才以 {@code available=false} 让调用方回落台账扫描；<b>数据访问资源故障</b>
      * （连接不可用、命令超时，可能被 {@code RedisSystemException} 等包装）<b>直接抛出</b>。
      * 理由：回落 {@code LRANGE 0 -1} 并不能修复"Redis 读不到"，只会把同一次连接/超时故障
@@ -4911,11 +5052,11 @@ public class RunStore {
      * 把请求线程或启动扫描线程的等待时长翻倍。
      *
      * <p><b>投影不完整的留痕</b>：每个回落点只打一条 {@code DEBUG}（含原因），
-     * <b>不新增按 runId 的指标</b> —— "这批记录本来就旧/被外部改坏"是一次性事实，
+     * <b>不新增按 runId 的指标</b> —— "这批记录被外部改坏 / 索引写失败"是一次性事实，
      * 按 run 记账会变成无界表。
      *
      * @return 显式投影结果；{@code available=false} 才由调用方回落台账扫描。{@code byIndex} 始终非空，
-     * 空 Map 只表示真实空投影（旧数据没有投影 / 投影混排 / 值坏 / 下标错位时不可用）。
+     * 空 Map 只表示真实空投影（投影缺失 / 投影混排 / 值坏 / 下标错位时不可用）。
      * @throws RuntimeException 连接/超时等数据访问资源故障（原样上抛，不回落）
      */
     private ProjectionRead readProjectionByIndex(String runId, Map<Object, Object> entries) {
@@ -4991,7 +5132,7 @@ public class RunStore {
             return incompleteProjection(runId, "Failed to read projection HASH", ex);
         }
         if (MapUtils.isEmpty(entries)) {
-            return incompleteProjection(runId, "Projection fields are absent (legacy data)");
+            return incompleteProjection(runId, "Projection fields are absent (index incomplete)");
         }
         ProjectionRead projection = readProjectionByIndex(runId, entries);
         if (!projection.available()) {
@@ -5065,7 +5206,7 @@ public class RunStore {
      * <p>
      * <b>R1：{@code APPROVED} 且未认领未执行也要收敛</b>。批准（{@code ConfirmGate}）只写决策、
      * 不执行；执行由续跑的认领（{@link #tryClaimExecution}）负责。两步之间用户按停止时，条目
-     * 既不是 {@code PENDING}（旧口径不碰），也不该继续挂着一个"随时可被执行"的批准 ——
+     * 既不是 {@code PENDING}（取消扫描的常规判据不碰），也不该继续挂着一个"随时可被执行"的批准 ——
      * 那正是"取消后仍执行不可逆工具"的一半来源。判据见 {@link #cancellableBeforeExecution}。
      *
      * @return 被改写的条目数
@@ -5661,7 +5802,8 @@ public class RunStore {
     }
 
     /**
-     * 仅修补旧版遗留的同值 guard 半状态；正常新决策不走此口。
+     * 修补"另一实例已落决策 guard、本实例条目仍为 PENDING"的 WAL 半状态；
+     * 正常新决策走 {@link #tryApplyDecision}，不走此口。
      */
     public DecisionClaim tryRepairDecision(String runId, PendingToolCall pending, String expectedGuard) {
         if (StringUtils.isBlank(expectedGuard)) {

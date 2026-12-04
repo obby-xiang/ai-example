@@ -110,7 +110,6 @@ describe('①③④⑤ applyFrameToParts：段写入（纯函数层）', () => {
       toolCallId: 'c1',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: true,
       status: 'EXECUTED',
       outcome: 'ok',
@@ -146,7 +145,6 @@ describe('①③④⑤ applyFrameToParts：段写入（纯函数层）', () => {
       toolCallId: 'c1',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: false,
       status: 'BLOCKED'
     })
@@ -175,7 +173,6 @@ describe('①③④⑤ applyFrameToParts：段写入（纯函数层）', () => {
       toolCallId: 'c2',
       name: 'danger_tool',
       kind: 'CONFIRM',
-      ok: false,
       executed: false,
       status: 'REJECTED'
     })
@@ -560,7 +557,6 @@ describe('R-154 ⑨⑩：截断标记落段 + message_start 时间戳（纯函�
       toolCallId: 'c1',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: true,
       outcome: 'ok',
       result: '前 64KB…',
@@ -589,7 +585,6 @@ describe('R-154 ⑨⑩：截断标记落段 + message_start 时间戳（纯函�
       toolCallId: 'c2',
       name: 'probe_tool',
       kind: 'BACKEND',
-      ok: true,
       executed: true,
       result: '全文'
     })
@@ -606,7 +601,6 @@ describe('R-154 ⑨⑩：截断标记落段 + message_start 时间戳（纯函�
       toolCallId: 'localized',
       name: 'list_tasks',
       kind: 'BACKEND',
-      ok: true,
       executed: true,
       result: '中文结果',
       userTextCode: 'TOOL_STEP_LIMIT'
@@ -616,7 +610,7 @@ describe('R-154 ⑨⑩：截断标记落段 + message_start 时间戳（纯函�
     const legacy = makeMessage()
     applyFrameToParts(legacy, {
       type: 'tool_result', toolCallId: 'legacy', name: 'list_tasks', kind: 'BACKEND',
-      ok: true, executed: true, result: '旧结果'
+      executed: true, result: '旧结果'
     })
     expect(toolPart(legacy, 'legacy').userTextCode).toBeUndefined()
   })
@@ -635,7 +629,6 @@ describe('R-154 ⑨⑩：截断标记落段 + message_start 时间戳（纯函�
       toolCallId: 'f1',
       name: 'generative_form',
       status: 'FRONTEND_RESULT',
-      ok: true,
       executed: false,
       result: '大表单结果',
       truncated: true,
@@ -667,7 +660,6 @@ describe('R-154 ⑨⑩：截断标记落段 + message_start 时间戳（纯函�
       toolCallId: 'f2',
       name: 'generative_form',
       status: 'FRONTEND_RESULT',
-      ok: true,
       executed: false,
       result: '普通结果'
     })
@@ -928,7 +920,6 @@ describe('2A 挂账修复：①超时口径（decision/status 优先 + first-win
       toolCallId: 'f1',
       name: 'danger_tool',
       kind: 'CONFIRM',
-      ok: false,
       executed: true,
       status: 'APPROVED',
       outcome: 'failed',
@@ -949,7 +940,7 @@ describe('2A 挂账修复：①超时口径（decision/status 优先 + first-win
       type: 'confirm_decision', toolCallId: 'f2', name: 'danger_tool', decision: 'approve', status: 'APPROVED'
     })
     applyFrameToParts(message, {
-      type: 'tool_result', toolCallId: 'f2', name: 'danger_tool', kind: 'CONFIRM', ok: false, executed: true,
+      type: 'tool_result', toolCallId: 'f2', name: 'danger_tool', kind: 'CONFIRM', executed: true,
       status: 'APPROVED', outcome: 'failed', code: 'TOOL_EXECUTION_FAILED', result: '工具执行失败：boom'
     })
     const part = toolPart(message, 'f2')
@@ -970,7 +961,7 @@ describe('2A 挂账修复：①超时口径（decision/status 优先 + first-win
       status: 'APPROVED', seq: 2
     })
     store.handleFrame({
-      type: 'tool_result', toolCallId: 's1', name: 'danger_tool', kind: 'CONFIRM', ok: false, executed: true,
+      type: 'tool_result', toolCallId: 's1', name: 'danger_tool', kind: 'CONFIRM', executed: true,
       status: 'APPROVED', outcome: 'failed', code: 'TOOL_EXECUTION_FAILED', result: '工具执行失败：boom', seq: 3
     })
 

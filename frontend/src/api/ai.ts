@@ -1,12 +1,12 @@
 /**
  * AI 域 client（端点对齐 backend AiController，见 S4.4 规格 §3）。
  *
- * 注意：AI 端点的响应体是**裸对象**（不套 ApiResponse），因此这里一律用
- * http.ts 的 post/get，由拦截器原样放行。
+ * 响应形态两种并存：多数 AI 端点是**裸对象**，发号与表单附件等业务端点是 `{success,data}`
+ * 信封。这里一律用 http.ts 的 post/get 原样放行，需要时用 `unwrapApiData` 拆包。
  */
 
 import type {AxiosRequestConfig} from 'axios'
-import {ApiError, del, get, http, post} from './http'
+import {ApiError, del, get, post} from './http'
 import {reattach, streamChat} from './sse'
 import {logCaughtError} from '@/utils/log-caught-error'
 import type {SseFrameHandlers, SseStreamOptions} from './sse'
@@ -108,41 +108,17 @@ function currentWorkspaceContext(): AiChatContext | undefined {
  *
  * <p>前端不再自己造 sessionId：切换身份、复制页签、410 恢复、刷新后无会话时统一走这里。
  *
- * <p><b>唯一值 = `sessionIdText`</b>（十进制字符串，与后端 `AiSessionController` 契约同名）：
- * 会话号是 long，JSON number 在消费端不可安全往返，故一律按字符串存储/发送；后端 Jackson 把
- * 十进制字符串反序列化为 long 是标准行为。数值 `sessionId` 字段不再回读。
+ * <p>响应是普通 JSON：`data.sessionId` 已由后端统一序列化为十进制字符串（long 不会退化成
+ * 精度丢失的 number），这里只做形态收窄。
  */
 export async function createSession(): Promise<string> {
-    const response = await http.post('/ai/session', undefined, {
-        responseType: 'text',
-        transformResponse: [(data: unknown) => data]
-    })
-    const sessionId = extractSessionId(response.data)
+    const body = await post<unknown>('/ai/session')
+    const data = unwrapApiData(body) as { sessionId?: unknown } | null
+    const sessionId = normalizeSessionId(data?.sessionId)
     if (!sessionId) {
         throw new Error('Session creation failed: response is missing a valid sessionId')
     }
     return sessionId
-}
-
-/** 从原始响应文本（或已解析对象）里取十进制会话号；非法一律 ''。 */
-function extractSessionId(body: unknown): string {
-    if (typeof body === 'string') {
-        // 只认 `data` 对象里的字段（响应若回显请求体，裸扫全串可能命中第二处 `sessionId`）。
-        // 没有 `data` 包装时退回整串（裸对象契约）。从 `"data"` 起点往后找，避免被 data 内的嵌套对象截断。
-        const dataIndex = body.search(/"data"\s*:\s*\{/)
-        const scope = dataIndex >= 0 ? body.slice(dataIndex) : body
-        const authoritative = /"sessionIdText"\s*:\s*"([1-9]\d*)"/.exec(scope)
-        return authoritative ? authoritative[1] : ''
-    }
-    if (body && typeof body === 'object') {
-        const envelope = body as {
-            sessionIdText?: unknown
-            data?: { sessionIdText?: unknown }
-        }
-        return normalizeSessionId(envelope.sessionIdText)
-            || normalizeSessionId(envelope.data?.sessionIdText)
-    }
-    return ''
 }
 
 /**
@@ -215,15 +191,12 @@ export function history(
  */
 export async function uploadFormAttachment(
     file: File,
-    context: { runId: string; toolCallId: string; sessionId?: string; signal?: AbortSignal }
+    context: { runId: string; toolCallId: string; signal?: AbortSignal }
 ): Promise<{ fileId: string; fileName: string; size: number | string; contentType?: string }> {
     const form = new FormData()
     form.append('file', file)
     form.append('runId', context.runId)
     form.append('toolCallId', context.toolCallId)
-    if (context.sessionId) {
-        form.append('sessionId', context.sessionId)
-    }
     const body = await post<{ success?: boolean; data?: unknown } | Record<string, unknown>>(
         '/ai/form/attachments',
         form,

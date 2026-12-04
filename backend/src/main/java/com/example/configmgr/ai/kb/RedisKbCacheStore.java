@@ -61,10 +61,10 @@ public class RedisKbCacheStore implements KbCacheStore {
                 return 0
               end
             end
-            for i = 4, #ARGV, 2 do
+            for i = 4, #ARGV - 1, 2 do
               redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
             end
-            redis.call('PEXPIRE', KEYS[1], 1800000)
+            redis.call('PEXPIRE', KEYS[1], ARGV[#ARGV])
             return 1
             """, Long.class);
 
@@ -77,23 +77,23 @@ public class RedisKbCacheStore implements KbCacheStore {
                 return 0
               end
             end
-            for i = 3, #ARGV, 2 do
+            for i = 3, #ARGV - 1, 2 do
               redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
             end
-            redis.call('PEXPIRE', KEYS[1], 1800000)
+            redis.call('PEXPIRE', KEYS[1], ARGV[#ARGV])
             return 1
             """, Long.class);
 
     private static final RedisScript<Long> PUT_INDEX_FIELDS_IF_GENERATION_AT_MOST = new DefaultRedisScript<>("""
             -- KB_CACHE_PUT_INDEX_FIELDS_IF_GENERATION_AT_MOST
-            for i = 1, #ARGV, 2 do
+            for i = 1, #ARGV - 1, 2 do
               local current = redis.call('HGET', KEYS[1], ARGV[i])
               local generation = tonumber(current)
               if (not current) or (generation and generation <= tonumber(ARGV[i + 1])) then
                 redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
               end
             end
-            redis.call('PEXPIRE', KEYS[1], 1800000)
+            redis.call('PEXPIRE', KEYS[1], ARGV[#ARGV])
             return 1
             """, Long.class);
 
@@ -108,7 +108,7 @@ public class RedisKbCacheStore implements KbCacheStore {
               return 0
             end
             redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
-            redis.call('PEXPIRE', KEYS[1], 1800000)
+            redis.call('PEXPIRE', KEYS[1], ARGV[#ARGV])
             return 1
             """, Long.class);
 
@@ -139,18 +139,25 @@ public class RedisKbCacheStore implements KbCacheStore {
             return 1
             """, Long.class);
 
-    private static final RedisScript<Long> PUT_FIELD_IF_PRESENT = new DefaultRedisScript<>("""
-            -- KB_CACHE_PUT_FIELD_IF_PRESENT
-            if redis.call('EXISTS', KEYS[1]) == 0 then
-              return 0
-            end
-            redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
-            redis.call('PEXPIRE', KEYS[1], 1800000)
-            return 1
+    /**
+     * 取号与 TTL 在同一脚本内完成：INCR 后立即 PEXPIRE，进程中断不会留下无过期时间的键。
+     */
+    private static final RedisScript<Long> INCR_AND_EXPIRE = new DefaultRedisScript<>("""
+            -- KB_CACHE_INCR_AND_EXPIRE
+            local value = redis.call('INCR', KEYS[1])
+            redis.call('PEXPIRE', KEYS[1], ARGV[1])
+            return value
             """, Long.class);
 
     /** 30 分钟 = 默认 10 分钟刷新周期的 3 倍，允许两次短暂失败后由下一次恢复刷新续期。 */
     private static final Duration CACHE_TTL = Duration.ofMinutes(30);
+
+    /**
+     * Lua 不写死 TTL：所有续期都以本值经 ARGV 传入，配置与脚本只有一份事实源。
+     */
+    private static String ttlMillis() {
+        return String.valueOf(CACHE_TTL.toMillis());
+    }
 
     private final StringRedisTemplate redis;
 
@@ -179,49 +186,16 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public void hashPutAll(String key, Map<String, String> values) {
-        try {
-            this.redis.opsForHash().putAll(key, values);
-            this.redis.expire(key, CACHE_TTL);
-        }
-        catch (RuntimeException e) {
-            throw failure("Failed to write cache HASH", key, e);
-        }
-    }
-
-    @Override
-    public void hashPutFields(String key, Map<String, String> values) {
-        try {
-            // 单条 HSET：只合并给定字段，不读改写（无丢失更新），并续 7 天 TTL
-            this.redis.opsForHash().putAll(key, values);
-            this.redis.expire(key, CACHE_TTL);
-        }
-        catch (RuntimeException e) {
-            throw failure("Failed to merge cache HASH fields", key, e);
-        }
-    }
-
-    @Override
-    public boolean hashPutFieldIfPresent(String key, String field, String value) {
-        try {
-            Long updated = this.redis.execute(PUT_FIELD_IF_PRESENT, List.of(key), field, value);
-            return updated != null && updated > 0;
-        }
-        catch (RuntimeException e) {
-            throw failure("Failed to update cache generation when present", key, e);
-        }
-    }
-
-    @Override
     public boolean hashPutAllIfGenerationAtMost(String key, String generationField, long generation,
             Map<String, String> values) {
-        List<String> args = new java.util.ArrayList<>(2 + values.size() * 2);
+        List<String> args = new java.util.ArrayList<>(3 + values.size() * 2);
         args.add(generationField);
         args.add(String.valueOf(generation));
         values.forEach((field, value) -> {
             args.add(field);
             args.add(value);
         });
+        args.add(ttlMillis());
         try {
             Long written = this.redis.execute(PUT_HASH_IF_GENERATION_AT_MOST, List.of(key), args.toArray());
             return written != null && written > 0;
@@ -234,7 +208,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     @Override
     public boolean hashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
             String generationField, long generation, Map<String, String> values) {
-        List<String> args = new java.util.ArrayList<>(3 + values.size() * 2);
+        List<String> args = new java.util.ArrayList<>(4 + values.size() * 2);
         args.add(token);
         args.add(generationField);
         args.add(String.valueOf(generation));
@@ -242,6 +216,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             args.add(field);
             args.add(value);
         });
+        args.add(ttlMillis());
         try {
             Long written = this.redis.execute(PUT_HASH_IF_LEASE_AND_GENERATION_AT_MOST,
                     List.of(key, lockKey), args.toArray());
@@ -257,11 +232,12 @@ public class RedisKbCacheStore implements KbCacheStore {
         if (MapUtils.isEmpty(values)) {
             return;
         }
-        List<String> args = new java.util.ArrayList<>(values.size() * 2);
+        List<String> args = new java.util.ArrayList<>(1 + values.size() * 2);
         values.forEach((field, value) -> {
             args.add(field);
             args.add(value);
         });
+        args.add(ttlMillis());
         try {
             this.redis.execute(PUT_INDEX_FIELDS_IF_GENERATION_AT_MOST, List.of(key), args.toArray());
         }
@@ -274,7 +250,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     public boolean hashPutFieldIfPresentAndValueAtMost(String key, String field, long generation) {
         try {
             Long updated = this.redis.execute(PUT_FIELD_IF_PRESENT_AND_GENERATION_AT_MOST, List.of(key), field,
-                    String.valueOf(generation));
+                    String.valueOf(generation), ttlMillis());
             return updated != null && updated > 0;
         }
         catch (RuntimeException e) {
@@ -321,8 +297,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     @Override
     public long incr(String key) {
         try {
-            Long value = this.redis.opsForValue().increment(key);
-            this.redis.expire(key, CACHE_TTL);
+            Long value = this.redis.execute(INCR_AND_EXPIRE, List.of(key), ttlMillis());
             return ObjectUtils.defaultIfNull(value, 0L);
         }
         catch (RuntimeException e) {
