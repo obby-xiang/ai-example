@@ -10,10 +10,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 唯一 ObjectMapper 装配契约：Lombok 服务不得把 ObjectMapper 暴露成构造器参数。
  *
- * <p>字段直接初始化 {@link AppJson#MAPPER}；一旦有人把初始化删掉，Lombok 会把它重新纳入
+ * <p>字段直接初始化 {@link com.example.configmgr.ai.config.AiJsonUtils#OBJECT_MAPPER}；一旦有人把初始化删掉，Lombok 会把它重新纳入
  * {@code @RequiredArgsConstructor}，Spring/Mockito 又可从外部塞入第二个实例。
  */
-class AppJsonMapperConstructorContractTest {
+class AiJsonMapperConstructorContractTest {
 
     @Test
     void lombokServicesDoNotRequireObjectMapperInConstructor() {

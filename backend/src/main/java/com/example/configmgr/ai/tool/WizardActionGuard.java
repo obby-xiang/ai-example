@@ -1,7 +1,8 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.common.ResourceNotFoundException;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.task.entity.Task;
@@ -39,7 +40,7 @@ public class WizardActionGuard implements FrontendToolGuard {
 
     private final TaskSlotResolver taskSlotResolver;
 
-    private final ObjectMapper mapper = AppJson.MAPPER;
+    private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
     @Override
     public boolean supports(String toolName) {

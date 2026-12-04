@@ -88,7 +88,7 @@ class AiControllerChatGateTest {
 	 * 内容类型会抛 No converter（实测 500）"—— 这条只能靠 MockMvc 才验得到；顺带证明新增的
 	 * {@code HttpServletRequest} 形参不影响映射解析。两条拒绝都在<b>开流之前</b>返回，故不触发异步。
 	 */
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(this.controller).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
 
 	@Test
 	void chatAccepts1999And2000Characters() {

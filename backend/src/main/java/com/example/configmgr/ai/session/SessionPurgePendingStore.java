@@ -290,7 +290,7 @@ public class SessionPurgePendingStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties;
 

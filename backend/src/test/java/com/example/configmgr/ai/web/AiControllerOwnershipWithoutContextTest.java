@@ -77,7 +77,7 @@ class AiControllerOwnershipWithoutContextTest {
 				mock(SessionGate.class), mock(ConfirmGate.class), this.store, mock(RunRegistry.class),
 				this.cancellations, mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), mock(JobWatchdog.class));
-		this.mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		this.mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 	}
 
 	@Test

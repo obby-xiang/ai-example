@@ -58,7 +58,7 @@ class SseChatEmitterIdentityTest {
 	/** 池化线程上残留的"上一位调用者"身份（与记录无关）。 */
 	private static final TenantUser STALE_POOL_IDENTITY = new TenantUser(3111L, 42L);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

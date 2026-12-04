@@ -1,7 +1,8 @@
 package com.example.configmgr.ai.form;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
@@ -152,7 +153,7 @@ public class DefinitionSelectionForm extends HostForm {
      */
     public static final String SELECT_TOOL_CALL_ID_PREFIX = "host-def-select-";
 
-    private static final ObjectMapper JSON = AppJson.MAPPER;
+    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
     private final DefinitionCatalog catalog;
 

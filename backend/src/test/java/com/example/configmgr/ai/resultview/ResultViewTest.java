@@ -21,7 +21,7 @@ class ResultViewTest {
 
 	private static final String FALLBACK = "i18n:resultview.test.fallback";
 
-	private static final ObjectMapper JSON = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper JSON = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	// ── 骨架：§3.2 必填字段与 data.inline 单份 ───────────────────────────────
 

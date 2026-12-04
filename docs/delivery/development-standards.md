@@ -85,8 +85,9 @@
 - 项目唯一的 `ObjectMapper` 是 `com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER` 静态常量。REST 自动响应、SSE、Redis/内部 JSON 及测试必须共用该实例；`AiJsonUtils` 是普通工具类，不是 Spring Bean。
 - 禁止声明、`@Bean`/`@Primary` 暴露、`@Autowired`/`@Inject`/构造器注入、`@MockBean`/`@MockitoBean` 注入、从 `ApplicationContext` 获取或以任何形式声明/使用 `ObjectMapper` Bean；测试配置同样禁止。必须排除 Spring Boot `JacksonAutoConfiguration` 以及会自建默认 `ObjectMapper` 的自动配置（如 `SpringDataWebAutoConfiguration`）；MVC/SSE 显式绑定 `AiJsonUtils.OBJECT_MAPPER`，其他类不得要求该 Bean。
 - 除 `AiJsonUtils.createMapper()` 中的唯一创建外，禁止 `new ObjectMapper()`、`ObjectMapper.copy()`、`JsonMapper.builder()` 或任何其他方式创建/派生 `ObjectMapper` 实例。`ObjectMapperCustomizers.createCustomizer()` 只用于配置这个实例，不得用于创建第二个实例。
-- `long` / `Long` 的 JSON 表示由 `AiJsonUtils.OBJECT_MAPPER` 全局统一为十进制字符串，静态初始化只实现一次；显式 `@JsonFormat(shape = JsonFormat.Shape.STRING)` 仍兼容。反序列化必须保留字符串到 `long` / `Long` 的恢复能力。内部读取经 JSON 往返的 Long 时，必须使用统一的读取入口，不得散落 number 与字符串的特判。
+- `long` / `Long` 的 JSON 表示由 `AiJsonUtils.OBJECT_MAPPER` 全局统一为十进制字符串，静态初始化只实现一次；显式 `@JsonFormat(shape = JsonFormat.Shape.STRING)` 仍兼容。反序列化必须保留字符串到 `long` / `Long` 的恢复能力。内部读取经 JSON 往返的 Long 时，统一使用 `JsonValues.longValue` 入口，不得散落转换特判。
 - 项目未上线，不保留仅为旧 number、旧协议或旧兼容逻辑准备的第二套 JSON 实现、兼容分支或 canonical writer；发现后应直接删除。
+- canonical 指纹等需要稳定键序的场景，只能使用 `AiJsonUtils.OBJECT_MAPPER.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)`，不得为此创建第二个 mapper。
 - 对可能存在跨语言精度丢失或格式歧义的其他数值、日期时间、枚举、二进制及自定义值类型，也必须显式评估并固定 JSON 格式和转换器，不得只处理 `long` 而忽略同类风险；新增或修改转换器时须同时覆盖序列化和反序列化方向及 `null`、非法值和边界值语义。
 
 ### 3.5 可空值、包装类型与 Boolean

@@ -44,7 +44,7 @@ class AiToolsDisclosureEndpointTest {
     private MockMvc mockMvc;
     @Autowired
     private ToolRegistry toolRegistry;
-    private ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     @Autowired
     private JobRepository jobRepository;
     @Autowired

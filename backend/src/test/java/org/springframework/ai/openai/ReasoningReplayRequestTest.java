@@ -138,7 +138,7 @@ class ReasoningReplayRequestTest {
 		assertThat(sent.reasoningContent()).as("同供应方必须回放（否则带 tools 的上游会 400）").isEqualTo(REASONING);
 		assertThat(sent.content()).isEqualTo("答案正文");
 		// 协议层只带 reasoningContent：其余推理/未知元数据不在请求体里（不是"清洗"，是从不发送）
-		String requestJson = com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(captor.getValue());
+		String requestJson = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(captor.getValue());
 		assertThat(requestJson).doesNotContain("encryptedContent").doesNotContain("signature")
 			.doesNotContain(ReasoningOrigin.KEY_PROVIDER_ID);
 		// 存储面原样保留（隔离只作用于模型输入）
@@ -336,8 +336,8 @@ class ReasoningReplayRequestTest {
 		ChatCompletionRequest expected = parent.createRequest(prompt, stream);
 		ChatCompletionRequest actual = customized.createRequest(prompt, stream);
 
-		assertThat(com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(actual))
-			.isEqualTo(com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(expected));
+		assertThat(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(actual))
+			.isEqualTo(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(expected));
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

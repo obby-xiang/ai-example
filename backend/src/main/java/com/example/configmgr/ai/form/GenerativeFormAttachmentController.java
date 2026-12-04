@@ -1,12 +1,13 @@
 package com.example.configmgr.ai.form;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.CodedIllegalArgumentException;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
@@ -90,7 +91,7 @@ public class GenerativeFormAttachmentController {
 
     private final FormOptionSourceRegistry optionSources;
 
-    private final ObjectMapper objectMapper = AppJson.MAPPER;
+    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     @org.springframework.beans.factory.annotation.Autowired
     public GenerativeFormAttachmentController(FileStorageService fileStorage, FormAttachmentStore attachments,

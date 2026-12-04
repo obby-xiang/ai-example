@@ -54,7 +54,7 @@ class ConfirmGateCrossInstanceExpiryTest {
 
 	private static final long USER_ID = 101L;
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

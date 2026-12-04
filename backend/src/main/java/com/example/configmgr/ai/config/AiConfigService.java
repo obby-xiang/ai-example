@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.config;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
@@ -13,7 +15,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
-import com.example.configmgr.config.AppJson;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -117,7 +118,7 @@ public class AiConfigService {
     public static final String BOUND_PROVIDER_MISSING_REASON =
             "AI 默认供应商不存在：请在「设置 → AI」重新选择默认模型";
 
-    private static final ObjectReader REQUEST_EXTRA_BODY_READER = AppJson.MAPPER.reader()
+    private static final ObjectReader REQUEST_EXTRA_BODY_READER = AiJsonUtils.OBJECT_MAPPER.reader()
             .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private static final TypeReference<LinkedHashMap<String, Object>> REQUEST_EXTRA_BODY_TYPE = new TypeReference<>() {
@@ -563,7 +564,7 @@ public class AiConfigService {
             if (root == null || !root.isObject()) {
                 throw new IllegalArgumentException("Configured requestExtraBody must be a JSON object");
             }
-            return AppJson.MAPPER.convertValue(root, REQUEST_EXTRA_BODY_TYPE);
+            return AiJsonUtils.OBJECT_MAPPER.convertValue(root, REQUEST_EXTRA_BODY_TYPE);
         } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw new IllegalArgumentException("Configured requestExtraBody must be a JSON object", ex);
         }

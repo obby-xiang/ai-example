@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
 
 class DefinitionSelectionFormDefaultTest {
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @Test
     void defaultsToWholeCatalogOnlyWhenCreateTaskDidNotSpecifyDefinitions() throws Exception {

@@ -81,11 +81,11 @@ class RunParamsFreezeTest {
 
 	private static final String SESSION_ID = "s-l26";
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

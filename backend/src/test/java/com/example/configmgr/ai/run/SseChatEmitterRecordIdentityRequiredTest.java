@@ -48,7 +48,7 @@ class SseChatEmitterRecordIdentityRequiredTest {
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(9001L, 7L);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

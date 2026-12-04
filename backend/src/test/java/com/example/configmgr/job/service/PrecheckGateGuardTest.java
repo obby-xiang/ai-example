@@ -71,7 +71,7 @@ class PrecheckGateGuardTest {
     private ExcelWriter excelWriter;
     @Autowired
     private FileStorageService fileStorage;
-    private ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     // ── 反例：无 PRECHECK 记录（从严口径）──
 

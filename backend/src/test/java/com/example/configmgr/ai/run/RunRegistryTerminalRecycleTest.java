@@ -37,7 +37,7 @@ class RunRegistryTerminalRecycleTest {
 
 	private static final TenantUser TENANT = new TenantUser(TENANT_ID, USER_ID);
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

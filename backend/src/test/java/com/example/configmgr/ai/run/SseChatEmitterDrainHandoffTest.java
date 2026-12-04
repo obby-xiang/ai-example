@@ -303,7 +303,7 @@ class SseChatEmitterDrainHandoffTest {
 	 */
 	static final class TerminalEmitter extends SseEmitter {
 
-		private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 		private final List<String> types = new CopyOnWriteArrayList<>();
 

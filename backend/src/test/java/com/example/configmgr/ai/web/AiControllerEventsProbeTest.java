@@ -83,7 +83,7 @@ class AiControllerEventsProbeTest {
 
 	private static final long USER_ID = 101L;
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -109,7 +109,7 @@ class AiControllerEventsProbeTest {
 		ReflectionTestUtils.setField(controller, "frameStore", this.frameStore);
 		when(this.registry.of(anyString())).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
-		this.mvc = MockMvcBuilders.standaloneSetup(controller)
+		this.mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller)
 			.setControllerAdvice(new GlobalExceptionHandler(new ErrorBodyFactory(provider())))
 			.build();
 		this.identityScope = RequestContextUtils.useContext(TENANT_ID, USER_ID);

@@ -82,7 +82,7 @@ class ParkedFrontendExpiryIdentityTest {
 
 	private static final String RESIDUAL_CALL_ID = "call-nav-residual";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

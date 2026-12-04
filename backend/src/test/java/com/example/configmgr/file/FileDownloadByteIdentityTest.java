@@ -118,7 +118,7 @@ class FileDownloadByteIdentityTest {
         String json = this.mockMvc.perform(get("/api/tasks/{taskId}/files", taskId))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        com.fasterxml.jackson.databind.JsonNode file = com.example.configmgr.config.AppJson.MAPPER
+        com.fasterxml.jackson.databind.JsonNode file = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
                 .readTree(json).path("data").path(0);
         assertThat(file.path("storagePath").isMissingNode()).isTrue();
         assertThat(file.path("originalPath").isMissingNode()).isTrue();

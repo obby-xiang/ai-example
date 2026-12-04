@@ -39,7 +39,7 @@ public class HttpKbSource implements KbSource {
 
     private final String authEnv;
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final HttpClient client;
 

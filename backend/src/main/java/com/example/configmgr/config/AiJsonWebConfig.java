@@ -1,5 +1,6 @@
 package com.example.configmgr.config;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,36 +12,26 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 
 import java.util.List;
 
-/**
- * 明确把 Spring MVC 的 Jackson 消息转换器指向 {@link AppJson#MAPPER}。
- *
- * <p>{@link AppJson} 不是 Spring Bean，也不通过 {@code @Bean} 重新暴露
- * {@code ObjectMapper}。Spring Boot 的 Jackson 自动配置已排除，避免容器再创建第二个实例；
- * 这里只在 MVC 转换器上显式绑定静态常量。
- */
+/** 把 Spring MVC 的 Jackson 消息转换器显式绑定到唯一实例 {@link AiJsonUtils#OBJECT_MAPPER}。 */
 @Configuration
-public class AppJsonWebConfig implements WebMvcConfigurer {
+public class AiJsonWebConfig implements WebMvcConfigurer {
 
     @Override
     public void extendMessageConverters(List<HttpMessageConverter<?>> converters) {
         boolean found = false;
         for (HttpMessageConverter<?> converter : converters) {
             if (converter instanceof MappingJackson2HttpMessageConverter jackson) {
-                jackson.setObjectMapper(AppJson.MAPPER);
+                jackson.setObjectMapper(AiJsonUtils.OBJECT_MAPPER);
                 found = true;
             }
         }
         if (!found) {
-            converters.add(new MappingJackson2HttpMessageConverter(AppJson.MAPPER));
+            converters.add(new MappingJackson2HttpMessageConverter(AiJsonUtils.OBJECT_MAPPER));
         }
     }
 
-    /**
-     * 部分自动配置（如 Spring Data Web 的投影转换器）会在 MVC 扩展点之后再创建 Jackson
-     * 转换器。这里在适配器/异常解析器初始化完成后统一绑定静态实例，避免遗留默认 mapper。
-     */
     @Bean
-    static BeanPostProcessor appJsonConverterBinder() {
+    static BeanPostProcessor aiJsonConverterBinder() {
         return new BeanPostProcessor() {
             @Override
             public Object postProcessAfterInitialization(Object bean, String beanName) {
@@ -57,7 +48,7 @@ public class AppJsonWebConfig implements WebMvcConfigurer {
     private static void bind(List<HttpMessageConverter<?>> converters) {
         for (HttpMessageConverter<?> converter : converters) {
             if (converter instanceof MappingJackson2HttpMessageConverter jackson) {
-                jackson.setObjectMapper(AppJson.MAPPER);
+                jackson.setObjectMapper(AiJsonUtils.OBJECT_MAPPER);
             }
         }
     }

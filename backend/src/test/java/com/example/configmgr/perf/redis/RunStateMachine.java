@@ -25,7 +25,7 @@ public final class RunStateMachine {
 		APPLIED, IDEMPOTENT, CONFLICT_DECIDED, CONFLICT_CLAIMED, CONFLICT_STATUS, MISSING
 	}
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private RunStateMachine() {
 	}

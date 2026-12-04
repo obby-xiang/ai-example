@@ -55,7 +55,7 @@ class TaskSseServiceTest {
 
     private static final long TASK_ID = 7L;
 
-    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+    private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     // ── 非 0 生命周期超时 ────────────────────────────────────────────────────
 

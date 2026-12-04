@@ -81,7 +81,7 @@ class FrontendResultToolStartConformanceTest {
 	// 与生产存储同语义：pending 读出的是副本；否则 submit 的就地改写会先污染存储态，决策口误判 DUPLICATE。
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

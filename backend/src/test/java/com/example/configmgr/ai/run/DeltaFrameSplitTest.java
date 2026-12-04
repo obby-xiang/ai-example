@@ -53,7 +53,7 @@ class DeltaFrameSplitTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private SseChatEmitter emitter(InMemoryRunStore target) {
 		return new SseChatEmitter(RUN_ID, target, RunStoreFrameStore.of(target), Runnable::run, 256,

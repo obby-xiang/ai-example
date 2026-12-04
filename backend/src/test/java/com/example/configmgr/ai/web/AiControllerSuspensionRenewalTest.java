@@ -52,13 +52,13 @@ class AiControllerSuspensionRenewalTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
-	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 事件末号唯一来源（RunStore 不再持有事件面）。 */
 	private final com.example.configmgr.ai.run.FrameStore frameStore =
 			mock(com.example.configmgr.ai.run.FrameStore.class);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller()).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
 	@Test
 	void runsCurrentRenewsTheSuspendedResourcesAlongWithThePendingEntry() throws Exception {

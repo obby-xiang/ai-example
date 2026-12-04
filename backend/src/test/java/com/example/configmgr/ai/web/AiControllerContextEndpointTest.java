@@ -25,7 +25,6 @@ import org.springframework.core.env.Environment;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
 
@@ -70,7 +69,7 @@ class AiControllerContextEndpointTest {
 	private final ContextBreakdownService breakdownService = new ContextBreakdownService(this.compactor,
 			this.contextStore);
 
-	private final MockMvc mockMvc = MockMvcBuilders
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc
 		.standaloneSetup(controller(true))
 		.build();
 
@@ -122,7 +121,7 @@ class AiControllerContextEndpointTest {
 			.andReturn()
 			.getResponse()
 			.getContentAsString();
-		com.fasterxml.jackson.databind.JsonNode body = com.example.configmgr.config.AppJson.MAPPER.readTree(json);
+		com.fasterxml.jackson.databind.JsonNode body = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(json);
 		int sum = 0;
 		for (com.fasterxml.jackson.databind.JsonNode item : body.get("breakdown")) {
 			if (!"free".equals(item.get("key").asText())) {
@@ -140,7 +139,7 @@ class AiControllerContextEndpointTest {
 		// 上限未知：模型行没有可判定的 max_context（resolver 返回 null），压缩器与端点都按降级态处理。
 		ContextLimitResolver unknownLimit = new ContextLimitResolver((providerId, modelId) -> null);
 		ContextCompactor noLimit = new ContextCompactor(this.properties, unknownLimit, this.contextStore, null);
-		MockMvc mvc = MockMvcBuilders
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc
 			.standaloneSetup(controller(true, new ContextBreakdownService(noLimit, this.contextStore), noLimit))
 			.build();
 
@@ -165,7 +164,7 @@ class AiControllerContextEndpointTest {
 	@Test
 	void unassembledBreakdownServiceReturns503() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller(false)).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(false)).build();
 
 		mvc.perform(get("/api/ai/context/s-1"))
 			.andExpect(status().isServiceUnavailable())

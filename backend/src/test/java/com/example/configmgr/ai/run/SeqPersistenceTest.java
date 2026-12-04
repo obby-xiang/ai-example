@@ -163,7 +163,7 @@ class SeqPersistenceTest {
 
 		private final List<String> payloads = new CopyOnWriteArrayList<>();
 
-		private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 		CapturingEmitter() {
 			try {

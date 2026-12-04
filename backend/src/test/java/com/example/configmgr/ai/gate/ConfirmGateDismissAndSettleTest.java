@@ -59,7 +59,7 @@ class ConfirmGateDismissAndSettleTest {
 	/** 注册表/写出器的本地键按身份拼出：字段初始化前必须先建立本轮身份作用域。 */
 	private final RequestContextUtils.SafeCloseable identityScope = RequestContextUtils.useContext(TENANT_ID, USER_ID);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final RecordingGuard guard = new RecordingGuard();
 

@@ -11965,6 +11965,442 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "本批新增纯文本中文规则，未修改UTF-8/Unicode、SSE分帧、流式正文或Markdown解析代码。"},
         "verification-review": {"status": "checked", "reason": "独立审查代理只读文本审查APPROVED；本批无产品代码变化，未运行测试或编译，仅由staged规范门禁核对追加记录、fingerprint及AGENTS.md覆盖范围，不写运行时PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:f4da831efcab4b9a5c52d4aedd009827fbb2b07925799d40d180a812bb909d7c",
+      "status": "reviewed",
+      "reason": "本记录随 rebase 到 origin/main 76b9a1df 后更新：5cd1403b 与 76b9a1df 已由远端合入，9 个冻结 JSON 基线文件（AiJsonUtils、ObjectMapperCustomizers 及 7 个转换器/序列化器）不再属于本批 diff，其既有远端记录与内容保持未改；远端新增两条 ledger 记录保留，当前 reviews=224。对最终暂存区 73 个纳管文件（生产 Java、AiJsonWebConfig、application.yml、AGENTS.md 与 standards §3.4）逐文件、逐 hunk 复核，并与 step1-final-review.md 的独立 APPROVED 结论核对：0 Critical、0 Important、3 Minor（注释文字、测试断言强度、冗余 import）按用户约束不处理。rebase 后暂存（不含本记录）为 358 个文件、+793/−774；门禁 covered 73、排除测试 287（standards 禁用 rename detection，两个 rename 各按删除+新增展开，故与 git 的 72/286 计数各差 1）。IDEA Reformat Code 已对 68 个生产 Java 文件执行，IDE 默认代码样式对 42 个文件产生约 2700 行整文件 tab 转 4 空格、Allman 转 K&R、Javadoc 展开与文本块尾随空格等泛化重排，按不做泛化重排的硬约束全部回退，逐 hunk 记录于 step1-commit-prep.md，回退后文件与审查基线逐字节一致，格式化净变化为 0。主控已用 IDEA 自带 Maven 执行 mvn -o -q -s maven-settings.xml -DskipTests test-compile 成功，本次未改变生产代码故未重复编译。真实 Redis、服务启动、浏览器与测试运行均为 NOT_RUN，未据此主张运行通过。",
+      "reviewedAt": "2026-12-04T17:34:15+08:00",
+      "reviewer": "最终独立审查 APPROVED 复核 + DeepSeek 提交准备代理提交前逐文件逐 hunk 核对",
+      "specChanges": [
+        {
+          "change": "唯一 JSON 入口由 com.example.configmgr.config.AppJson.MAPPER 迁移为 com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER，并由 ObjectMapperCustomizers.createCustomizer().configure 统一配置。",
+          "reason": "用户指定唯一静态 mapper 与不可变 Jackson 基线；旧入口确认废弃，直接删除而不保留兼容分支。",
+          "impact": "REST/SSE/Redis/内部/测试共用同一实例；AppJson 删除，全部调用点改为新入口。"
+        },
+        {
+          "change": "全局 JSON 行为固定为 NON_NULL、忽略未知字段、String trim 且空白转 null、Long/long/BigInteger 十进制字符串、日期 yyyy-MM-dd HH:mm:ss。",
+          "reason": "ObjectMapperCustomizers 为用户提供的不可变基线，JSON 规格以其为准，不再保留旧严格未知字段或 number 语义。",
+          "impact": "未知字段不再返回 400；null 字段省略；字符串反序列化去除首尾空格；Long 输出为字符串。"
+        },
+        {
+          "change": "canonical 指纹 writer 由 AppJson.legacyCanonicalWriter()（Long 写 number）改为 AiJsonUtils.OBJECT_MAPPER.writer().with(ORDER_MAP_ENTRIES_BY_KEYS)。",
+          "reason": "项目未上线，用户明确不保留旧 canonical 兼容，只按当前规格实现。",
+          "impact": "ToolPreflightService 与 ExportJobInputStore 的指纹输入改为当前 Long 字符串格式；LegacyExportInputCompatibilityTest 删除。"
+        },
+        {
+          "change": "AppJson.longValue 迁移为 com.example.configmgr.common.jackson.JsonValues.longValue，读取语义保持同时兼容 number 与十进制字符串。",
+          "reason": "旧入口删除后仍需唯一的 Long 读取工具，避免各处自行解析。",
+          "impact": "RunMemoryMerge、FrameStore、RedisFrameStore、SseChatEmitter、AiController 的 seq/atMs 读取改用新入口。"
+        },
+        {
+          "change": "Jackson 辅助基线位于 com.example.configmgr.common.jackson 包（ObjectMapperCustomizers、BigDecimal 去尾随零与 String trim 的转换器/序列化器、ToStringKeySerializer），已由远端 5cd1403b/76b9a1df 提供并合入。",
+          "reason": "用户提供的最终实现基线已随远端历史合入，本批不再新增或修改这些文件，只统一引用。",
+          "impact": "继续作为唯一 mapper 的配置来源；本批 diff 不含这些文件，其历史记录与内容保持不变。"
+        },
+        {
+          "change": "AGENTS.md 与 docs/delivery/development-standards.md §3.4 的 JSON 规范文字改为 AiJsonUtils.OBJECT_MAPPER、JsonValues.longValue 与当前 canonical 写法，并补充 Jackson 基线不可变条款。",
+          "reason": "规范必须与实际唯一实例和当前 canonical 实现一致。",
+          "impact": "后续提交按新入口审查，不再引用 AppJson 或 legacyCanonicalWriter。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "新增未上线项目不保留旧兼容的约束，并把唯一 JSON 常量由 AppJson.MAPPER 更新为 AiJsonUtils.OBJECT_MAPPER，追加 Jackson 基线不可变条款。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "REQUEST_EXTRA_BODY_READER 与 convertValue 由 AppJson.MAPPER 改为 AiJsonUtils.OBJECT_MAPPER，并删除旧 import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，AI 配置写入语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，并删除旧 import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，模型目录读写逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER；Redis 键、CAS 脚本、TTL 与上下文状态协议未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "静态 JSON 常量改引 AiJsonUtils.OBJECT_MAPPER，并删除 AppJson import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormAttachmentController.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，附件接口路径与响应结构未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，表单校验与槽位规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "静态 JSON 常量改引 AiJsonUtils.OBJECT_MAPPER，并删除 AppJson import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/RedisFormAttachmentStore.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，Redis 附件存储键与过期语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/TaskTypeForm.java",
+          "status": "checked",
+          "reason": "readTree 调用改为 AiJsonUtils.OBJECT_MAPPER.readTree，任务类型表单解析逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，引用解析规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "静态 JSON 常量改引 AiJsonUtils.OBJECT_MAPPER，并删除 AppJson import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "JSON 改为唯一实例；CANONICAL_JSON 由 legacyCanonicalWriter 改为 OBJECT_MAPPER.writer().with(ORDER_MAP_ENTRIES_BY_KEYS)，指纹键排序保持稳定。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "静态 JSON 常量改引 AiJsonUtils.OBJECT_MAPPER，工具目标解析与失败开放分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，会话记录写入与清理逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，知识库缓存协议与锁续期逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/HttpKbSource.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，HTTP 鉴权头与超时处理未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbManifest.java",
+          "status": "checked",
+          "reason": "manifest 反序列化改用 AiJsonUtils.OBJECT_MAPPER.readValue，校验规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSampleSeeder.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，样例播种锁与原子移动逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，知识库服务编排未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/LocalDirKbSource.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，本地目录读取与预算检查未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MessageJsonCodec.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，消息编解码结构未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "AppJson.longValue 改为 JsonValues.longValue，metadata atMs 读取语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java",
+          "status": "checked",
+          "reason": "静态 JSON 常量改引 AiJsonUtils.OBJECT_MAPPER，并删除 AppJson import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，草案存储键与 TTL 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameSizeLimiter.java",
+          "status": "checked",
+          "reason": "MAPPER 字段改引 AiJsonUtils.OBJECT_MAPPER，字节预算、降采样与字素边界算法未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameStore.java",
+          "status": "checked",
+          "reason": "seq 读取由 AppJson.longValue 改为 JsonValues.longValue，帧存储接口未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "mapper 与 seq 读取分别改引 AiJsonUtils.OBJECT_MAPPER 与 JsonValues.longValue，Redis 帧序号原子性逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，对话驱动与恢复流程未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java",
+          "status": "checked",
+          "reason": "仅删除不再使用的 AppJson import，无运行时逻辑变更。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，运行快照与租约协议未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "构造器固定保存 AiJsonUtils.OBJECT_MAPPER，多处 seq/atMs 读取改为 JsonValues.longValue；SSE 帧写出与字素切分逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，会话服务业务逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，清理守卫状态判断未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，pending 清理存储语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，槽位目录规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，租户身份提取与过滤顺序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，上下文组装内容未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "readTree 调用改引 AiJsonUtils.OBJECT_MAPPER，前端工具结果校验逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/SheetWriteGuard.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，表格写入确认规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "静态 JSON 常量改引 AiJsonUtils.OBJECT_MAPPER，工具结果包装与截断标记未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java",
+          "status": "checked",
+          "reason": "MAPPER 字段改引 AiJsonUtils.OBJECT_MAPPER，schema 归一化规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaReconciler.java",
+          "status": "checked",
+          "reason": "MAPPER 字段改引 AiJsonUtils.OBJECT_MAPPER，schema 调和规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/TruncationContract.java",
+          "status": "checked",
+          "reason": "静态 JSON 常量改引 AiJsonUtils.OBJECT_MAPPER，截断契约字段名与标记未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/UiPrimitiveGuard.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，UI 原语校验规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/WizardActionGuard.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，向导动作守卫逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "仅删除未使用的 AppJson import，工具定义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java",
+          "status": "checked",
+          "reason": "Javadoc 将后端 mapper 名更新为 AiJsonUtils.OBJECT_MAPPER，请求 record 字段与协议未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER；atMs/seq 两处读取改为 JsonValues.longValue，控制器端点与鉴权逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/jackson/JsonValues.java",
+          "status": "checked",
+          "reason": "新增 Long 读取工具，方法体与删除的 AppJson.longValue 同义，兼容 number 与十进制字符串。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AiJsonWebConfig.java",
+          "status": "checked",
+          "reason": "由 AppJsonWebConfig 更名承接，MVC 转换器与 BeanPostProcessor 均绑定 AiJsonUtils.OBJECT_MAPPER，不创建 ObjectMapper Bean。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AppJson.java",
+          "status": "checked",
+          "reason": "删除旧唯一 JSON 入口；longValue 迁至 JsonValues，mapper 构建迁至 AiJsonUtils 与不可变基线，legacyCanonicalWriter 随旧 canonical 一并删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AppJsonWebConfig.java",
+          "status": "checked",
+          "reason": "删除旧 MVC JSON 配置，转换器绑定功能由 AiJsonWebConfig 承接。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConfigDataService.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，配置数据服务逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelReader.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，Excel 读取逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelTemplateBuilder.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，模板构建逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelWriter.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，Excel 写出逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "mapper 字段改引 AiJsonUtils.OBJECT_MAPPER，导出过滤草稿存储语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java",
+          "status": "checked",
+          "reason": "mapper 改唯一实例；canonicalWriter 改为 OBJECT_MAPPER.writer().with(ORDER_MAP_ENTRIES_BY_KEYS)，导出输入指纹键排序保持稳定。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，导出作业执行逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ImportJobRunner.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，导入作业执行逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，作业服务状态机未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PrecheckJobRunner.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，预检作业逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PublishJobRunner.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，发布作业逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/HtaxBusinessData.java",
+          "status": "checked",
+          "reason": "静态 MAPPER 常量改引 AiJsonUtils.OBJECT_MAPPER，种子数据内容未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/HtaxCatalog.java",
+          "status": "checked",
+          "reason": "静态 MAPPER 常量改引 AiJsonUtils.OBJECT_MAPPER，种子目录结构未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，任务事件发布与订阅逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，任务服务业务逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java",
+          "status": "checked",
+          "reason": "objectMapper 字段改引 AiJsonUtils.OBJECT_MAPPER，任务 SSE 推送逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "注释中的 AppJson 更新为 AiJsonUtils；仍保留排除 JacksonAutoConfiguration 与 SpringDataWebAutoConfiguration 的既有配置，未改运行时键值。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "§3.4 将唯一 mapper 与 Long 读取入口更新为 AiJsonUtils.OBJECT_MAPPER 与 JsonValues.longValue，并把 canonical 写法改为唯一 mapper 加 ORDER_MAP_ENTRIES_BY_KEYS。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增依赖；新增文件只使用已有 Jackson、Spring MVC/Boot 扩展点、Apache Commons StringUtils 与 Lombok，未引入重复框架或自写工具替代既有库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐文件核对 import 清理、静态常量命名、record/DTO 显式 JSON 字段名、Long 转字符串与不可变工具类；JsonValues 为 final 且构造器私有，本批改动的类未新增超长方法或可变静态集合。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "diff 未改变日志级别、异常捕获/吞没、错误码或对外错误映射；SseChatEmitter、FrameSizeLimiter 等仅替换 mapper 与取值入口，原有异常与日志路径保持。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端 Java JSON 接线、application.yml 注释与交付规范文档，无 frontend/src 的 ToC、文案、卡片或 i18n 改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis 状态、帧、附件与清理类只替换 mapper 和 seq 读取入口，未改键名、TTL、游标、租约、取消或 SSE 帧序；两处 canonical 指纹保持 ORDER_MAP_ENTRIES_BY_KEYS 的稳定键序。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "SseChatEmitter 与 FrameSizeLimiter 未改字素簇切分、UTF-8 编码、帧边界或降级算法，仅换 JSON 实例；ResilientChatService 文本块内容在本批暂存 diff 中未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "对最终暂存区 73 个纳管文件逐文件、逐 hunk 复核；独立审查为 APPROVED（0 Critical、0 Important、3 Minor，Minor 未处理）；主控 Maven test-compile 成功；远端已合入 5cd1403b/76b9a1df 与两条 ledger 记录，冻结基线文件不在本批 diff 且历史记录未改；真实 Redis Cluster、服务启动、浏览器与测试运行均未复测，按 NOT_RUN 记录。"
+        }
+      }
     }
   ]
 }

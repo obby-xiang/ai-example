@@ -58,7 +58,7 @@ class SseChatEmitterWriteBudgetTest {
 
 	private static final String RUN_ID = "run-write-budget";
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 投递池（每用例自定义线程数；见各用例注释）。 */
 	private final ThreadPoolExecutor deliveryPool = new ThreadPoolExecutor(1, 1, 60L, TimeUnit.SECONDS,

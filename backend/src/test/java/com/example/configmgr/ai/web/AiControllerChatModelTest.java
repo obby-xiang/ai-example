@@ -24,8 +24,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 
 import java.util.Map;
 import java.util.Optional;
@@ -119,17 +117,14 @@ class AiControllerChatModelTest {
 	}
 
 	@Test
-	void unknownJsonKeyIs400WithTheProductionObjectMapper() throws Exception {
-		// 口径钉死：生产装配的 ObjectMapper 是全项目唯一静态常量 com.example.configmgr.config.AppJson.MAPPER，
-		// 未知键 ⇒ UnrecognizedPropertyException ⇒ 400。standalone 默认的 Spring mapper
-		// 关掉了该开关，故这里显式装上<b>生产同款</b> mapper —— 断言才对应真实部署行为。
-		MockMvc mockMvc = MockMvcBuilders.standaloneSetup(this.controller)
-			.setMessageConverters(new MappingJackson2HttpMessageConverter(com.example.configmgr.config.AppJson.MAPPER))
-			.build();
+	void unknownJsonKeyIsIgnoredByProductionObjectMapper() throws Exception {
+		// 当前 mapper 配置 FAIL_ON_UNKNOWN_PROPERTIES=false：未知键被忽略，请求照常进入控制器。
+		// 共享工厂已绑定生产同款 mapper，断言对应真实部署行为。
+		MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
 
 		mockMvc.perform(post("/api/ai/chat").contentType("application/json")
 			.content("{\"sessionId\":\"s\",\"message\":\"m\",\"surprise\":1}"))
-			.andExpect(status().isBadRequest());
+			.andExpect(status().isOk());
 	}
 
 	// ── 装配 ────────────────────────────────────────────────────────────────

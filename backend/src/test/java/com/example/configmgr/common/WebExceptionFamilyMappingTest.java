@@ -69,7 +69,7 @@ class WebExceptionFamilyMappingTest {
     void setUp() {
         AcceptHeaderLocaleResolver localeResolver = new AcceptHeaderLocaleResolver();
         localeResolver.setDefaultLocale(Locale.SIMPLIFIED_CHINESE);
-        this.mockMvc = MockMvcBuilders.standaloneSetup(new ProbeController())
+        this.mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(new ProbeController())
                 .setControllerAdvice(this.handler)
                 .setLocaleResolver(localeResolver)
                 .build();

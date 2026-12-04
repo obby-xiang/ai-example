@@ -58,7 +58,7 @@ class ExportJobRunnerIssuesTest {
     private ValidationIssueRepository issueRepository;
     @Autowired
     private ExportJobInputStore inputStore;
-    private ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     /** 该作业下的 issue（走 issues 端点的服务层同一条读路径）。 */
     private List<ValidationIssue> issuesOf(Long jobId) {

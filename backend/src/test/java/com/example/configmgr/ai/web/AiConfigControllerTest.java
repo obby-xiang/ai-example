@@ -53,7 +53,7 @@ class AiConfigControllerTest {
 
 	private static final String RAW_INTERNAL_DETAIL = "URISyntaxException 127.0.0.1 config-output-test-placeholder";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 
@@ -66,7 +66,7 @@ class AiConfigControllerTest {
 	private final AiConfigController controller = new AiConfigController(this.configService, this.writer, this.probe,
 			this.catalog);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(this.controller).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
 
 	{
 		java.lang.reflect.Field factoryField = org.springframework.util.ReflectionUtils.findField(AiConfigController.class,

@@ -33,7 +33,7 @@ final class ProductionSupport implements AutoCloseable {
 
 	final FaultInjectingConnectionFactory faults;
 
-	final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	final AiProperties aiProperties = new AiProperties();
 

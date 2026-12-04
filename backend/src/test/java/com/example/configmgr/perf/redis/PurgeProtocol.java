@@ -18,7 +18,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  */
 public final class PurgeProtocol {
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final HarnessConfig cfg;
 

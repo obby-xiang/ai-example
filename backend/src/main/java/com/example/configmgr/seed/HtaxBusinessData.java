@@ -1,6 +1,7 @@
 package com.example.configmgr.seed;
 
-import com.example.configmgr.config.AppJson;
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,7 +13,7 @@ import java.util.Map;
 
 final class HtaxBusinessData {
 
-    private static final ObjectMapper MAPPER = AppJson.MAPPER;
+    private static final ObjectMapper MAPPER = AiJsonUtils.OBJECT_MAPPER;
 
     private HtaxBusinessData() {
     }

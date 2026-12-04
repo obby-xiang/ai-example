@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RedisFrameStoreAtomicAppendTest {
 	private static final String RUN_ID = "run-atomic";
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

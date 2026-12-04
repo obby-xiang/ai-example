@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tools;
 
 import com.example.configmgr.common.BlankText;
-import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;

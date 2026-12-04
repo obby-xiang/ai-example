@@ -24,7 +24,7 @@ public class LocalDirKbSource implements KbSource {
 
     private final Path dir;
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     public LocalDirKbSource(Path dir) {
         this.dir = dir.toAbsolutePath().normalize();

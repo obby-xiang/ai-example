@@ -43,9 +43,9 @@ class FrontendToolResultCodeTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
-	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller()).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
 	@Test
 	void illegalCodesAreDroppedWithHttp200() throws Exception {

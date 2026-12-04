@@ -1,5 +1,7 @@
 package com.example.configmgr.task.service;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ConflictException;
@@ -17,7 +19,6 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -70,7 +71,7 @@ public class TaskService {
     private final ValidationIssueRepository issueRepository;
     private final ConfigStagingRowRepository stagingRowRepository;
     private final FileStorageService fileStorage;
-    private final ObjectMapper objectMapper = AppJson.MAPPER;
+    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
     private final PlatformTransactionManager transactionManager;
 
     public List<Task> findAll() {

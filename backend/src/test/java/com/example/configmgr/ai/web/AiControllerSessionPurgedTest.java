@@ -68,7 +68,7 @@ class AiControllerSessionPurgedTest {
 		when(guard.isArmed("s-1")).thenReturn(true);
 		AiController controller = controller(guard);
 
-		MockMvcBuilders.standaloneSetup(controller).build()
+		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
 			.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"sessionId\":\"s-1\",\"message\":\"你好\"}"))
 			.andExpect(status().isGone())
@@ -87,7 +87,7 @@ class AiControllerSessionPurgedTest {
 		when(guard.isArmed("s-1")).thenThrow(new AiStateUnavailableException("守卫不可读", null));
 		AiController controller = controller(guard);
 
-		MockMvcBuilders.standaloneSetup(controller).build()
+		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
 			.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"sessionId\":\"s-1\",\"message\":\"你好\"}"))
 			.andExpect(status().isServiceUnavailable())
@@ -102,7 +102,7 @@ class AiControllerSessionPurgedTest {
 		when(guard.isArmed("s-1")).thenReturn(false);
 		AiController controller = controller(guard);
 
-		MockMvcBuilders.standaloneSetup(controller).build()
+		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
 			.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"sessionId\":\"s-1\",\"message\":\"你好\"}"))
 			.andExpect(status().isOk())

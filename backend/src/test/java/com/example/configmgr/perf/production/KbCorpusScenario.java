@@ -269,7 +269,7 @@ final class KbCorpusScenario implements ProductionScenario {
     private static void writeManifest(ProductionSupport support, Path corpus, KbManifest manifest) {
         try {
             Files.writeString(corpus.resolve("manifest.json"),
-                    com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(manifest),
+                    com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(manifest),
                     StandardCharsets.UTF_8);
         }
         catch (Exception ex) {

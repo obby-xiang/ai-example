@@ -61,7 +61,7 @@ class AiControllerEventsStateUnavailableTest {
 				new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		GlobalExceptionHandler handler = new GlobalExceptionHandler(new ErrorBodyFactory(provider()));
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(handler).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).setControllerAdvice(handler).build();
 
 		mvc.perform(get("/api/ai/events/" + RUN_ID))
 			.andExpect(status().isServiceUnavailable())

@@ -81,7 +81,7 @@ class FormSlotSilenceTest {
 
 	private static final String CALL_ID = "call-form-slot";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

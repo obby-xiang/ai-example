@@ -48,7 +48,7 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
@@ -267,7 +267,7 @@ class AiSessionPurgeRunIndexResidueTest {
 		snapshot.setTenantId(ALICE.tenantId());
 		snapshot.setUserId(ALICE.userId());
 		try {
-			this.fake.strings.put(this.store.runKey(runId), com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(snapshot));
+			this.fake.strings.put(this.store.runKey(runId), com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
 		}
 		catch (Exception ex) {
 			throw new IllegalStateException(ex);

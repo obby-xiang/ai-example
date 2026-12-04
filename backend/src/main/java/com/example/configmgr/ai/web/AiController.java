@@ -1,7 +1,10 @@
 package com.example.configmgr.ai.web;
 
+import com.example.configmgr.common.jackson.JsonValues;
+
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
@@ -201,7 +204,7 @@ public class AiController {
 
     private final ThreadPoolTaskExecutor aiRunExecutor;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties;
 
@@ -1618,7 +1621,7 @@ public class AiController {
             if (CollectionUtils.isEmpty(head)) {
                 return 0L;
             }
-            Long atMs = com.example.configmgr.config.AppJson.longValue(head.getFirst().get("atMs"));
+            Long atMs = com.example.configmgr.common.jackson.JsonValues.longValue(head.getFirst().get("atMs"));
             return atMs == null ? 0L : atMs;
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("archive-head-read")) {
@@ -2103,7 +2106,7 @@ public class AiController {
             List<Map<String, Object>> frames = read.frames();
             if (CollectionUtils.isNotEmpty(frames)) {
                 Map<String, Object> first = frames.getFirst();
-                Long seq = AppJson.longValue(first.get("seq"));
+                Long seq = JsonValues.longValue(first.get("seq"));
                 if (seq != null) {
                     firstSeq = seq;
                 }

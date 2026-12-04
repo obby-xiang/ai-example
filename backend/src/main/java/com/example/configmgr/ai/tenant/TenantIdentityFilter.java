@@ -80,7 +80,7 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
 	private static final List<String> CONFIG_SUBTREES = List.of("/api/ai/providers", "/api/ai/models",
 			"/api/ai/settings");
 
-	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	@Override
 	protected boolean shouldNotFilter(HttpServletRequest request) {

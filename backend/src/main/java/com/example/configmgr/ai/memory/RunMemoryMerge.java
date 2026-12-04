@@ -112,7 +112,7 @@ public final class RunMemoryMerge {
     private static long latestDigestAt(List<Message> digests) {
         long latest = 0L;
         for (Message digest : digests) {
-            Long value = com.example.configmgr.config.AppJson.longValue(digest.getMetadata().get("atMs"));
+            Long value = com.example.configmgr.common.jackson.JsonValues.longValue(digest.getMetadata().get("atMs"));
             if (value != null) {
                 latest = Math.max(latest, value);
             }

@@ -1,7 +1,8 @@
 package com.example.configmgr.ai.config;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -87,7 +88,7 @@ public class AiConnectionProbe {
 
     private final AiEndpointGuard guard;
 
-    private final ObjectMapper objectMapper = AppJson.MAPPER;
+    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     /**
      * 复用一个 JDK HttpClient：每次 {@code /test} 新建一个会让"点十次测试连接"留下十个 selector 线程

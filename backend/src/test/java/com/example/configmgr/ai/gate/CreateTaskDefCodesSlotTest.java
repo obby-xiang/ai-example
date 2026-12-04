@@ -43,7 +43,7 @@ class CreateTaskDefCodesSlotTest {
 			+ "\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":["
 			+ "{\"key\":\"defs\",\"label\":\"配置项\",\"type\":\"text\"}]}}";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final TaskService taskService = mock(TaskService.class);
 

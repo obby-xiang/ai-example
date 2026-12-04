@@ -133,7 +133,7 @@ class GenerativeFormDisclosureTest {
     /** 与 TC15 同一取证面：只读端点 {@code GET /api/ai/tools} 必须与披露集同源。 */
     @Test
     void readOnlyEndpointShowsTheSameDisclosure() throws Exception {
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new AiToolsController(this.toolRegistry)).build();
+        MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(new AiToolsController(this.toolRegistry)).build();
         mockMvc.perform(get("/api/ai/tools").param("page", "tasks"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.context").value("page:tasks"))

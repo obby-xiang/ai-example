@@ -66,16 +66,17 @@ class TranscriptEntriesTest {
 		assertThat(entries.get(0).kind()).isEqualTo("assistant");
 		assertThat(entries.get(0).text()).isEqualTo(summary.getText());
 		assertThat(entries.get(0).reasoning()).isNull();
-		assertThat(com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(entries.get(0)))
+		assertThat(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(entries.get(0)))
 			.contains("\"origin\":\"COMPACTION_SUMMARY\"");
 	}
 
 	@Test
 	void terminalHostEntryHidesInheritedReasoningWithoutChangingProtocolMetadata() throws Exception {
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER
-			.disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-		PendingToolCall host = mapper.readValue("{\"toolCallId\":\"host-nav\",\"name\":\"navigate_to\","
-				+ "\"transcriptReasoningVisible\":false}", PendingToolCall.class);
+		PendingToolCall host = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+			.readerFor(PendingToolCall.class)
+			.without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+			.readValue("{\"toolCallId\":\"host-nav\",\"name\":\"navigate_to\","
+					+ "\"transcriptReasoningVisible\":false}");
 		Map<String, Object> states = TranscriptEntries.statesFrom(List.of(host),
 				Map.of("host-nav", PendingToolCall.PENDING));
 		AssistantMessage assistant = AssistantMessage.builder().content("")
@@ -161,7 +162,7 @@ class TranscriptEntriesTest {
 				null, "model text", true, TruncationContract.STRATEGY_HEAD, 900, 100, "notice");
 		List<Message> history = List.of(ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks",
-					com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(envelope))))
+					com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(envelope))))
 			.build());
 
 		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(history, Map.of("c-1", pending), "run-a",
@@ -271,7 +272,7 @@ class TranscriptEntriesTest {
 
 	@Test
 	void transcriptSegmentRequiredRoundTripsAndDefaultsToTrue() throws Exception {
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 		PendingToolCall pending = new PendingToolCall() {
 			public boolean isTranscriptSegmentRequired() {
 				return false;

@@ -80,7 +80,7 @@ class CancelDuringRetryBackoffTest {
 
 	private static final String SESSION_ID = "s-cancel-retry-backoff";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 生产口径：每次 {@code get} 返回新反序列化的快照（默认替身返回同一对象，会掩盖 I-1 窗口）。 */
 	private final InMemoryRunStore store = new CopyStore(this.mapper);

@@ -69,7 +69,7 @@ class FrontendGuardPreSuspendTest {
 
 	private static final String REJECT_CODE = "FORM_SCHEMA_REJECTED";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

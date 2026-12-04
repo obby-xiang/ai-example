@@ -44,7 +44,7 @@ class RedisStreamCapacityTest {
 
 	private static final String RUN_ID = "run-capacity";
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 与 {@link RedisFrameStore#ENTRY_OVERHEAD_BYTES} 同口径（断言里的算式显式写出来）。 */
 	private static final long OVERHEAD = 256L;

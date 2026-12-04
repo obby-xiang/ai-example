@@ -118,7 +118,7 @@ class ParkSettlementOwnershipTest {
 	/** 两个实例共享的一份"Redis"（往返模式：每次读条目都是新副本）。 */
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

@@ -48,7 +48,7 @@ class SseChatEmitterAuthorityFailureTest {
 
 	private final FakeWakeBus bus = new FakeWakeBus(this.journal);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 

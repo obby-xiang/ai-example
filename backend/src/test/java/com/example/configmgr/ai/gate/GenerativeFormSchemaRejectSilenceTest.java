@@ -95,7 +95,7 @@ class GenerativeFormSchemaRejectSilenceTest {
 	private static final Set<String> CARD_FRAME_TYPES = Set.of("suspended", "tool_start", "frontend_tool_request",
 			"frontend_tool_result", "confirm_request");
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

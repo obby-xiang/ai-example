@@ -55,7 +55,7 @@ class SheetWriteControllerConfirmGateFlowTest {
 
     private final ResumeService resumeService = mock(ResumeService.class);
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @SuppressWarnings("unchecked")
     private final ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
@@ -229,7 +229,7 @@ class SheetWriteControllerConfirmGateFlowTest {
                 this.store, this.registry, this.cancellations, mock(RedisAvailability.class),
                 mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
                 mock(com.example.configmgr.job.service.JobWatchdog.class));
-        return MockMvcBuilders.standaloneSetup(controller).build();
+        return com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
     }
 
     private String body(String result, boolean cancelled, String outcome) throws Exception {

@@ -12,7 +12,6 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -77,7 +76,7 @@ class AiControllerHistoryTranscriptTest {
 		ReflectionTestUtils.setField(controller, "transcript", this.transcript);
 		ReflectionTestUtils.setField(controller, "contextStateStore", this.contextStateStore);
 		ReflectionTestUtils.setField(controller, "resultViewProviders", this.resultViewProviders);
-		return MockMvcBuilders.standaloneSetup(controller).build();
+		return com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 	}
 
 	private void stubPage(List<TranscriptEntry> entries, long total, String nextCursor, boolean hasMore) {
@@ -104,11 +103,11 @@ class AiControllerHistoryTranscriptTest {
 
 	@Test
 	void historyReasoningSegmentsExposeTheirRecordedFrameTimestamps() throws Exception {
-		TranscriptEntry.SegmentView reasoning = com.example.configmgr.config.AppJson.MAPPER
-				.disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+		TranscriptEntry.SegmentView reasoning = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+				.readerFor(TranscriptEntry.SegmentView.class)
+				.without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 				.readValue("{\"kind\":\"reasoning\",\"text\":\"历史思考\",\"seq\":2,"
-						+ "\"startedAt\":\"1000\",\"endedAt\":\"3000\",\"lastFrameAt\":\"2500\"}",
-						TranscriptEntry.SegmentView.class);
+						+ "\"startedAt\":\"1000\",\"endedAt\":\"3000\",\"lastFrameAt\":\"2500\"}");
 		TranscriptEntry assistant = TranscriptEntries.assistant("run-a", 1L, 20L, "正文", null, null)
 				.withSegments(List.of(reasoning));
 		stubPage(List.of(assistant), 1L, null, false);

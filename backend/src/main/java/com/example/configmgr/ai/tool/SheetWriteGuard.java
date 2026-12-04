@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.config.AppJson;
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.data.service.ConditionOperators;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -60,7 +61,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
 
     private static final Set<String> EXECUTABLE_RULES = Set.of("trim", "case", "width");
 
-    private final ObjectMapper mapper = AppJson.MAPPER;
+    private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
     @Override
     public boolean supports(String toolName) {

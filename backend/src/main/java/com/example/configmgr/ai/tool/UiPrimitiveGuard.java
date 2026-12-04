@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.config.AppJson;
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
@@ -87,7 +88,7 @@ public class UiPrimitiveGuard implements FrontendToolGuard {
 
     private static final int DELTA_MAX = 2000;
 
-    private final ObjectMapper mapper = AppJson.MAPPER;
+    private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
     @Override
     public boolean supports(String toolName) {

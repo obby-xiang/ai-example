@@ -68,11 +68,11 @@ class AiControllerToolKindEntryTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
-	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiController controller = controller();
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 	// ── 四格矩阵：两格正常 ────────────────────────────────────────────────
 
@@ -278,7 +278,7 @@ class AiControllerToolKindEntryTest {
 		try {
 			AiController localized = controller();
 			ReflectionTestUtils.setField(localized, "errorBodyFactory", factory());
-			MockMvc localizedMvc = MockMvcBuilders.standaloneSetup(localized).build();
+			MockMvc localizedMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(localized).build();
 			when(this.runStore.pendingLenient(RUN, CALL))
 				.thenReturn(pending(PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING));
 			when(this.runStore.instanceId()).thenReturn("inst-a");

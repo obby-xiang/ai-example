@@ -2,7 +2,6 @@ package com.example.configmgr.health;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
 
@@ -37,7 +36,7 @@ class HealthEndpointTest {
 	void liveStays200WhileDraining() throws Exception {
 		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))));
 		service.markDraining();
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(new HealthController(service)).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(new HealthController(service)).build();
 
 		mvc.perform(get("/health/live"))
 				.andExpect(status().isOk())
@@ -99,7 +98,7 @@ class HealthEndpointTest {
 	void readyIs503OnceDraining() throws Exception {
 		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))));
 		service.markDraining();
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(new HealthController(service)).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(new HealthController(service)).build();
 
 		mvc.perform(get("/health/ready"))
 				.andExpect(status().isServiceUnavailable())
@@ -108,7 +107,7 @@ class HealthEndpointTest {
 	}
 
 	private static MockMvc mvc(ReadinessProbe... probes) {
-		return MockMvcBuilders
+		return com.example.configmgr.testutil.AiJsonMockMvc
 				.standaloneSetup(new HealthController(new ReadinessService(List.of(probes))))
 				.build();
 	}

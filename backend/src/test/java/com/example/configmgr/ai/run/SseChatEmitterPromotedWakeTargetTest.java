@@ -41,7 +41,7 @@ class SseChatEmitterPromotedWakeTargetTest {
 
 	private static final TenantUser IDENTITY = new TenantUser(1L, 101L);
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final GenerationWakeBus bus = new GenerationWakeBus();
 

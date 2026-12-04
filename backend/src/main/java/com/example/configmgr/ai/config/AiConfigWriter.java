@@ -174,7 +174,7 @@ public class AiConfigWriter {
 
     private final AiConfigService configService;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiConfigIdGenerator idGenerator;
 

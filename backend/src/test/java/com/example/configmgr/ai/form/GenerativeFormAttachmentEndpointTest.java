@@ -179,7 +179,7 @@ class GenerativeFormAttachmentEndpointTest {
 		com.example.configmgr.common.GlobalExceptionHandler advice = new com.example.configmgr.common.GlobalExceptionHandler(
 				new com.example.configmgr.common.ErrorBodyFactory(beans.getBeanProvider(
 						org.springframework.context.MessageSource.class)));
-		org.springframework.test.web.servlet.MockMvc mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+		org.springframework.test.web.servlet.MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc
 			.standaloneSetup(failingController)
 			.setControllerAdvice(advice)
 			.build();
@@ -201,7 +201,7 @@ class GenerativeFormAttachmentEndpointTest {
 		waitingForm("run-1", "call-1");
 		when(this.storage.store(any(), eq("evidence.pdf")))
 			.thenReturn(new StoredFile("route-evidence.pdf", java.nio.file.Path.of("/data/evidence.pdf")));
-		org.springframework.test.web.servlet.MockMvc mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+		org.springframework.test.web.servlet.MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc
 			.standaloneSetup(this.controller)
 			.build();
 

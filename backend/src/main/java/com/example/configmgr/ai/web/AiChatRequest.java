@@ -21,7 +21,7 @@ import java.util.Map;
  * </ul>
  *
  * <p>
- * <b>兼容方向是单向的</b>：后端使用 {@code AppJson.MAPPER}（保留 Jackson 默认的
+ * <b>兼容方向是单向的</b>：后端使用 {@code AiJsonUtils.OBJECT_MAPPER}（保留 Jackson 默认的
  * {@code FAIL_ON_UNKNOWN_PROPERTIES=true}），<b>新前端 + 旧后端 = 400</b>，所以两个字段必须
  * 可选且部署顺序是"后端先上"。旧前端（不带这两个键）在新后端上照旧工作：两个字段为 null，
  * 解析口径退化成批③ 之前的同一条链（行为等价由 {@code AiChatTargetResolutionTest} 锁）。

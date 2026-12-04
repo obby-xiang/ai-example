@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -18,9 +17,7 @@ final class KbTestSupport {
     }
 
     static ObjectMapper mapper() {
-        ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
-        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-        return mapper;
+        return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     }
 
     /** 样例知识仓（{@code docs/kb-samples}）：surefire 工作目录是 backend 模块。 */

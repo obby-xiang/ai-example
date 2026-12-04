@@ -50,7 +50,7 @@ class AiSessionPurgeControllerTest {
 
 	private final AiSessionPurgeController controller = new AiSessionPurgeController(this.service, this.redisAvailability);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(this.controller).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
 
 	@Test
 	void completePurgeReturns200WithPerSurfaceDetailAndClientCleanup() throws Exception {

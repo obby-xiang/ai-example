@@ -81,7 +81,7 @@ class ResumeCrossTenantSameRunIdTest {
 
 	private static final long USER_B = 202L;
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

@@ -40,7 +40,7 @@ class SseChatEmitterLockIoTest {
 
 	private static final String RUN_ID = "run-lock-io";
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

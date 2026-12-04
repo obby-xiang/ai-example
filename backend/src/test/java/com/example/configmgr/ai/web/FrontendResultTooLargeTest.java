@@ -61,9 +61,9 @@ class FrontendResultTooLargeTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
-	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller()).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
 	/** 上限的唯一来源：{@code app.ai.result-budget.callback.max-chars}（本批不新增第二把尺子）。 */
 	private final int limit = new AiProperties().getResultBudget().getCallback().getMaxChars();
@@ -308,7 +308,7 @@ class FrontendResultTooLargeTest {
 		try {
 			AiController localized = controller();
 			org.springframework.test.util.ReflectionTestUtils.setField(localized, "errorBodyFactory", factory());
-			MockMvc localizedMvc = MockMvcBuilders.standaloneSetup(localized).build();
+			MockMvc localizedMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(localized).build();
 			PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
 					PendingToolCall.PENDING);
 			when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);

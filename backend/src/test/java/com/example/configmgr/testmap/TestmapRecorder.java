@@ -57,7 +57,7 @@ final class TestmapRecorder {
             "$MockitoMock$", "$ByteBuddy$", "$$EnhancerBySpringCGLIB$$", "$EnhancerBySpringCGLIB$",
             "$Proxy", "$jdkProxy$", "$HibernateProxy$", "$FastClassBySpringCGLIB$");
     private static final Path OUT_DIR = Paths.get("target", "testmap");
-    private static final ObjectMapper JSON = com.example.configmgr.config.AppJson.MAPPER;
+    private static final ObjectMapper JSON = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private static final com.fasterxml.jackson.databind.ObjectWriter JSON_PRETTY =
             JSON.writerWithDefaultPrettyPrinter();
 

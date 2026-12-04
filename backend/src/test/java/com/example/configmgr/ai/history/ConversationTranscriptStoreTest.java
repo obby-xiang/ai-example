@@ -358,7 +358,7 @@ class ConversationTranscriptStoreTest {
 			.startsWith("m" + (10 - read.size()) + ":");
 		long bytes = 0L;
 		for (TranscriptEntry entry : read) {
-			bytes += com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(entry).getBytes(StandardCharsets.UTF_8).length;
+			bytes += com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(entry).getBytes(StandardCharsets.UTF_8).length;
 		}
 		assertThat(bytes).as("裁剪后不得超过字节上限").isLessThanOrEqualTo(400L);
 	}

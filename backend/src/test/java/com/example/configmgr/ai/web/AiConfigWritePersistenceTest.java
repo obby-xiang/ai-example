@@ -67,7 +67,7 @@ class AiConfigWritePersistenceTest {
 	@Autowired
 	private AiProviderRegistry registry;
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** JUnit 5 每个方法一个新实例 ⇒ 跨方法共享的状态必须是 static。 */
 	private static Long providerId;

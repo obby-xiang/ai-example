@@ -97,7 +97,7 @@ public interface FrameStore {
      */
     default AppendResult appendAndGetSeq(String runId, Map<String, Object> frame) {
         append(runId, frame);
-        Long seq = com.example.configmgr.config.AppJson.longValue(frame.get("seq"));
+        Long seq = com.example.configmgr.common.jackson.JsonValues.longValue(frame.get("seq"));
         return new AppendResult(seq == null ? 0L : seq, null);
     }
 

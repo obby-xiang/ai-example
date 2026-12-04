@@ -179,7 +179,7 @@ public final class Manifest {
 	}
 
 	public static ObjectMapper mapper() {
-		return com.example.configmgr.config.AppJson.MAPPER;
+		return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 	}
 
 }

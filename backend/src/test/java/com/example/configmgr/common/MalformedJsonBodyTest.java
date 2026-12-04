@@ -48,7 +48,7 @@ class MalformedJsonBodyTest {
         AcceptHeaderLocaleResolver localeResolver = new AcceptHeaderLocaleResolver();
         // 与 WebI18nConfig 同口径：无 Accept-Language 头 = zh（不随机器 JVM 默认 locale 漂移）
         localeResolver.setDefaultLocale(java.util.Locale.SIMPLIFIED_CHINESE);
-        this.mockMvc = MockMvcBuilders.standaloneSetup(new EchoController())
+        this.mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(new EchoController())
                 .setControllerAdvice(handler)
                 .setLocaleResolver(localeResolver)
                 .build();

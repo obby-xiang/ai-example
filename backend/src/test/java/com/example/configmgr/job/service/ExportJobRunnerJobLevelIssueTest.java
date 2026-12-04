@@ -63,7 +63,7 @@ class ExportJobRunnerJobLevelIssueTest {
 
     private final AppProperties appProperties = new AppProperties();
 
-    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final JobCancellationRegistry cancellationRegistry = mock(JobCancellationRegistry.class);
 

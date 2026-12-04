@@ -38,7 +38,7 @@ class RedisTaskEventBusTest {
 
     private static final long TASK_ID = 9L;
 
-    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+    private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 

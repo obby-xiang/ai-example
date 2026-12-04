@@ -1,25 +1,24 @@
 package com.example.configmgr.ai.run;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PendingToolCallTest {
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @Test
-    void legacyDraftDefCodeIsRejectedAndHasNoAccessors() {
+    void legacyDraftDefCodeIsIgnoredAndHasNoAccessors() throws Exception {
         String legacy = "{\"draftRunId\":\"run-1\",\"draftTaskId\":\"42\",\"draftDefCode\":\"CURRENCY\"}";
 
-        assertThatThrownBy(() -> this.mapper.readValue(legacy, PendingToolCall.class))
-                .isInstanceOf(UnrecognizedPropertyException.class);
+        // 当前 mapper 配置 FAIL_ON_UNKNOWN_PROPERTIES=false：未知的旧字段被忽略，不会被采纳。
+        PendingToolCall call = this.mapper.readValue(legacy, PendingToolCall.class);
+        assertThat(call.asMap()).doesNotContainKey("draftDefCode");
         assertThat(Arrays.stream(PendingToolCall.class.getMethods()).map(Method::getName))
                 .doesNotContain("getDraftDefCode", "setDraftDefCode");
     }

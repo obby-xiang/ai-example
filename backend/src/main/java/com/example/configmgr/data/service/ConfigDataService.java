@@ -1,5 +1,7 @@
 package com.example.configmgr.data.service;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.common.BlankText;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
@@ -13,7 +15,6 @@ import com.example.configmgr.definition.service.ConfigRowIdentity;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -49,7 +50,7 @@ public class ConfigDataService {
 
     private final ConfigDataRowRepository dataRowRepository;
     private final DefinitionService definitionService;
-    private final ObjectMapper objectMapper = AppJson.MAPPER;
+    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     public List<ConfigDataRow> findAll(String defCode, String scopeType, String scopeKey) {
         return dataRowRepository.findRowsInScope(defCode,

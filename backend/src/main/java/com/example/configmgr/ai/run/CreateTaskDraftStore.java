@@ -1,9 +1,10 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
-import com.example.configmgr.config.AppJson;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.NonNull;
@@ -61,7 +62,7 @@ public class CreateTaskDraftStore {
 
 	private final ObjectProvider<RunStore> runStoreProvider;
 
-	private final ObjectMapper mapper = AppJson.MAPPER;
+	private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
 	@NonNull
 	private final Duration ttl;

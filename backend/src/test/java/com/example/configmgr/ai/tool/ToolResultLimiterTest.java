@@ -30,7 +30,7 @@ class ToolResultLimiterTest {
 
     private static final String TOOL = "list_config_defs";
 
-    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+    private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties = new AiProperties();
 
@@ -224,7 +224,7 @@ class ToolResultLimiterTest {
         ToolResultLimiter.Truncation structured = this.limiter.forModel(TOOL, json);
         assertThat(structured.truncated()).isTrue();
         assertThat(structured.text().length()).as("结构化结果同样 ≤ 额度").isLessThanOrEqualTo(40);
-        assertThat(com.example.configmgr.config.AppJson.MAPPER.readTree(structured.text())).as("绝不能为了额度产出坏 JSON").isNotNull();
+        assertThat(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(structured.text())).as("绝不能为了额度产出坏 JSON").isNotNull();
     }
 
     /**

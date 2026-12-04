@@ -114,7 +114,7 @@ public class TaskSseService {
      */
     private static final long REMOTE_SUBSCRIBE_RETRY_WINDOW_NANOS = TimeUnit.MINUTES.toNanos(5);
 
-    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final Map<Long, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
 
     /**

@@ -55,7 +55,7 @@ import static org.mockito.Mockito.when;
 
 class SpToolCallingManagerPendingArgumentsTest {
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private SpToolCallingManager manager;
 

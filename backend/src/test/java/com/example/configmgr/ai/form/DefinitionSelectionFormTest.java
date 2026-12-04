@@ -73,7 +73,7 @@ class DefinitionSelectionFormTest {
 
 	private final ConfirmGate gate = mock(ConfirmGate.class);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

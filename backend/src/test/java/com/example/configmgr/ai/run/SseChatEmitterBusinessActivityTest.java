@@ -40,7 +40,7 @@ class SseChatEmitterBusinessActivityTest {
 
 	private static final String RUN_ID = "run-business-anchor";
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final RunStore store = mock(RunStore.class);
 

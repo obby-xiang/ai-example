@@ -31,7 +31,7 @@ import java.util.Map;
 
 public class ExcelReader {
 
-    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @org.springframework.beans.factory.annotation.Autowired
     public ExcelReader() {

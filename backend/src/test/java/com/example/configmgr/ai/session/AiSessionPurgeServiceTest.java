@@ -1413,7 +1413,7 @@ class AiSessionPurgeServiceTest {
 
 		final PurgeFakeRedis fake = new PurgeFakeRedis();
 
-		final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 		final AiProperties properties = new AiProperties();
 

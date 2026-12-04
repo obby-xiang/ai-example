@@ -40,7 +40,7 @@ class TaskSseServiceCrossInstanceTest {
 
     private static final long TASK_ID = 31L;
 
-    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+    private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     // ── 1) 本机没有 emitter 也必须发到总线（作业在 A、连接在 B 是常态）──────────
 

@@ -40,7 +40,7 @@ class ConfirmGateExportRejectionTest {
     private static final long TASK_ID = 7L;
 
     private final RequestContextUtils.SafeCloseable identity = RequestContextUtils.useContext(1L, 101L);
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final InMemoryRunStore store = new InMemoryRunStore(true);
     private final RunRegistry registry = mock(RunRegistry.class);
     private final SseChatEmitter emitter = mock(SseChatEmitter.class);

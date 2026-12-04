@@ -58,7 +58,7 @@ class AiControllerFeedbackTest {
 
 	private final AiFeedbackRepository feedbackRepository = mock(AiFeedbackRepository.class);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller()).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
 	@Test
 	void firstUpsertCreatesAndSecondUpsertUpdatesSameMessage() throws Exception {

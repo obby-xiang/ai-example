@@ -62,7 +62,7 @@ class ReasoningContentUpstreamProbeTest {
 
 	@Test
 	void chunkJsonKeepsReasoningContent() throws Exception {
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 		ChatCompletionChunk chunk = mapper.readValue(CHUNK_JSON, ChatCompletionChunk.class);
 

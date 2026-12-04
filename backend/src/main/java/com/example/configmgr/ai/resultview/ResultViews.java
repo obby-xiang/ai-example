@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.resultview;
 
-import com.example.configmgr.config.AppJson;
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
 
@@ -81,7 +82,7 @@ public final class ResultViews {
     private static final Pattern FORBIDDEN_MARKUP = Pattern.compile(
             "(?i)<\\s*/?\\s*(script|iframe|object|embed|svg|style|link|meta|base)\\b[^>]*>?|javascript\\s*:|\\bon[a-z]+\\s*=");
 
-    private static final ObjectMapper JSON = AppJson.MAPPER;
+    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
     private ResultViews() {
     }

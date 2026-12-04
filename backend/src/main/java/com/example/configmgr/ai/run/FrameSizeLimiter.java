@@ -55,7 +55,7 @@ import java.util.concurrent.atomic.AtomicLong;
 @Slf4j
 public final class FrameSizeLimiter {
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 可截断的字段（帧里承载"模型正文"与"工具结果全文"的两个值）。 */
 	static final List<String> TRUNCATABLE_FIELDS = List.of("text", "result");

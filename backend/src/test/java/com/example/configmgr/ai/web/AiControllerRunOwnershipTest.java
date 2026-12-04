@@ -55,7 +55,7 @@ class AiControllerRunOwnershipTest {
 
 	private static final String RUN_ID = "run-ownership";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -76,7 +76,7 @@ class AiControllerRunOwnershipTest {
 			.thenReturn(new CancellationRegistry.CancelResult(true, false, RUN_ID));
 		when(this.cancellations.status(anyString())).thenReturn(java.util.Map.of());
 		when(this.store.instanceId()).thenReturn("test-instance");
-		this.mvc = MockMvcBuilders.standaloneSetup(controller)
+		this.mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller)
 			.setControllerAdvice(new GlobalExceptionHandler(new ErrorBodyFactory(provider())))
 			.build();
 		this.tenantScope = RequestContextUtils.useContext(1L, 101L);

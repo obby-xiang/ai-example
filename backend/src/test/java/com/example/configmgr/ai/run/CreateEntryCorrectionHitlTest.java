@@ -132,7 +132,7 @@ class CreateEntryCorrectionHitlTest {
         }
     };
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final MessageJsonCodec codec = new MessageJsonCodec();
 
@@ -1589,7 +1589,7 @@ class CreateEntryCorrectionHitlTest {
                 controllerGate, controllerStore, this.registry, this.cancellations, null, null,
                 this.properties, null, null);
         ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
         ConfirmRequest request = new ConfirmRequest(RUN_ID, "call-start-export", true, "approved", null, edited);
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/ai/confirm")

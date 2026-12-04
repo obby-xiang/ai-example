@@ -61,7 +61,7 @@ class AiControllerConfirmStateUnavailableTest {
 		// N5：/confirm 的 reason 归一化复用与 /chat 同一个 InputSanitizer（字段注入，standalone 需手填）
 		ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
 		GlobalExceptionHandler handler = new GlobalExceptionHandler(new ErrorBodyFactory(provider()));
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(handler).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).setControllerAdvice(handler).build();
 
 		mvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"runId\":\"" + RUN_ID + "\",\"toolCallId\":\"" + TOOL_CALL_ID

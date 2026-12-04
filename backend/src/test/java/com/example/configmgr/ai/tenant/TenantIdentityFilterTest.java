@@ -28,7 +28,7 @@ class TenantIdentityFilterTest {
 
 	private static final String USER_HEADER = "X-User-Id";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	@Test
 	void missingIdentityHeadersFailClosedBeforeTheChain() throws Exception {

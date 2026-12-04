@@ -99,7 +99,7 @@ class ResultViewFrameTest {
 
 	@Test
 	void nullViewIsIndistinguishableFromLegacyFrame() throws Exception {
-		ObjectMapper json = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper json = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 		this.emitter.toolResult(executed("call-4"), true, false, "结果文本");
 		Map<String, Object> legacy = lastFrame();
 

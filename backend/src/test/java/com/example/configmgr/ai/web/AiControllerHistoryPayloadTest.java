@@ -89,7 +89,7 @@ class AiControllerHistoryPayloadTest {
 
 	private final AiAvailability availability = mock(AiAvailability.class);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(this.availability)).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(this.availability)).build();
 
 	@Test
 	void assistantToolCallStatesAreExposedPerToolCallId() throws Exception {
@@ -492,7 +492,7 @@ class AiControllerHistoryPayloadTest {
 		AiController controller = controller(this.availability);
 		ReflectionTestUtils.setField(controller, "resultViewProviders",
 				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage ok = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "list_tasks",
@@ -534,7 +534,7 @@ class AiControllerHistoryPayloadTest {
 		AiController controller = controller(this.availability);
 		ReflectionTestUtils.setField(controller, "resultViewProviders",
 				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		String historicalText = "- #7 [IMPORT] 当时的标题 步骤:PRECHECK 状态:ACTIVE\n"
 				+ "- #8 [EXPORT] 另一条 步骤:SELECT_DEFS 状态:ACTIVE";
@@ -568,7 +568,7 @@ class AiControllerHistoryPayloadTest {
 		AiController controller = controller(this.availability);
 		ReflectionTestUtils.setField(controller, "resultViewProviders",
 				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage ok = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "list_tasks",
@@ -591,7 +591,7 @@ class AiControllerHistoryPayloadTest {
 		AiController controller = controller(this.availability);
 		ReflectionTestUtils.setField(controller, "resultViewProviders",
 				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage failed = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "list_tasks",

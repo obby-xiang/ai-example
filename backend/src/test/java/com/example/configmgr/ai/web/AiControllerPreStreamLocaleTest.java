@@ -93,7 +93,7 @@ class AiControllerPreStreamLocaleTest {
 
 	private final AiController controller = controller(this.executor);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(this.controller)
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller)
 		.setLocaleResolver(new WebI18nConfig().localeResolver())
 		.build();
 
@@ -261,7 +261,7 @@ class AiControllerPreStreamLocaleTest {
 		ThreadPoolTaskExecutor rejecting = mock(ThreadPoolTaskExecutor.class);
 		doThrow(new RejectedExecutionException("full")).when(rejecting).execute(any(Runnable.class));
 		AiController saturated = controller(rejecting);
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(saturated)
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(saturated)
 			.setLocaleResolver(new WebI18nConfig().localeResolver())
 			.build();
 		allowChat(saturated);
@@ -278,7 +278,7 @@ class AiControllerPreStreamLocaleTest {
 		ThreadPoolTaskExecutor rejecting = mock(ThreadPoolTaskExecutor.class);
 		doThrow(new RejectedExecutionException("full")).when(rejecting).execute(any(Runnable.class));
 		AiController saturated = controller(rejecting);
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(saturated)
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(saturated)
 			.setLocaleResolver(new WebI18nConfig().localeResolver())
 			.build();
 		allowChat(saturated);

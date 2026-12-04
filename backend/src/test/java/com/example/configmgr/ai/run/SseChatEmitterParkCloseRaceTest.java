@@ -57,7 +57,7 @@ class SseChatEmitterParkCloseRaceTest {
 
 	private static final String RUN_ID = "run-park-close-race";
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private static final int MAX_FRAME_BYTES = AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES;
 

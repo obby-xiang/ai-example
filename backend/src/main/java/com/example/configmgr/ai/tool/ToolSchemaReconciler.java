@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.config.AppJson;
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -18,7 +19,7 @@ import java.util.TreeSet;
  */
 public final class ToolSchemaReconciler {
 
-    private static final ObjectMapper MAPPER = AppJson.MAPPER;
+    private static final ObjectMapper MAPPER = AiJsonUtils.OBJECT_MAPPER;
 
     private ToolSchemaReconciler() {
     }

@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.form;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
@@ -8,7 +10,6 @@ import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tool.AiContext;
-import com.example.configmgr.config.AppJson;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
@@ -130,7 +131,7 @@ public class TaskTypeForm extends HostForm {
             return true;
         }
         try {
-            com.fasterxml.jackson.databind.JsonNode node = AppJson.MAPPER.readTree(argumentsJson);
+            com.fasterxml.jackson.databind.JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             com.fasterxml.jackson.databind.JsonNode type = node == null ? null : node.get("type");
             String text = type == null || type.isNull() ? "" : type.asText("").trim();
             return !("EXPORT".equalsIgnoreCase(text) || "IMPORT".equalsIgnoreCase(text));

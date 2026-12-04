@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  */
 class GenerativeFormRobustnessTest {
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 静态映射级联：province 的可取值只在 country 选过之后才存在。 */
 	private static final String CASCADE = """

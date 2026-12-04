@@ -18,7 +18,7 @@ class GraphemeBoundaryIntegrationTest {
     private static final String PREFIX = "a";
     private static final String SUFFIX = "Z";
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @Test
     void cjkKeepsWholeGraphemesAndUtf16Offsets() {

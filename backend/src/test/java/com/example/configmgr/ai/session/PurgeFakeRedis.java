@@ -139,7 +139,7 @@ final class PurgeFakeRedis {
 
 	private final ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
 
-	private final ObjectMapper json = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper json = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** pipeline 内命令的回包（{@code executePipelined} 每次调用前清空）。 */
 	private final List<Object> pipelineResults = new ArrayList<>();

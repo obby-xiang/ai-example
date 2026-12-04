@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ToolResultEnvelopeDelimiterInjectionTest {
 
-	private static final ObjectMapper JSON = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper JSON = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

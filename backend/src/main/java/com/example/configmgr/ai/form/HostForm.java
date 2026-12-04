@@ -1,7 +1,8 @@
 package com.example.configmgr.ai.form;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.history.SyntheticMessages;
@@ -54,7 +55,7 @@ import java.util.Optional;
 @Slf4j
 abstract class HostForm {
 
-    private static final ObjectMapper JSON = AppJson.MAPPER;
+    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
     protected final RunStore store;
 

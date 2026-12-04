@@ -49,7 +49,7 @@ class AttachKeepaliveHeartbeatSeqOrderTest {
 
 	private static final String RUN_ID = "run-keepalive-heartbeat-seq";
 
-	private static final ObjectMapper PLAIN = com.example.configmgr.config.AppJson.MAPPER;
+	private static final ObjectMapper PLAIN = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	@Test
 	void heartbeatSequenceIsMonotonicInArrivalOrderAcrossBothProducers() throws Exception {

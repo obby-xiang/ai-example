@@ -92,7 +92,7 @@ class ExportWrapUpCorrectionTest {
 		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
 				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
 		InMemoryRunStore store = new InMemoryRunStore();
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 		MessageJsonCodec codec = new MessageJsonCodec();
 		RunSnapshot snapshot = store.seedRun("run-correction-history", "s-correction-history");
 		AssistantMessage toolCall = AssistantMessage.builder().content("").toolCalls(List.of(
@@ -139,7 +139,7 @@ class ExportWrapUpCorrectionTest {
 	@Test
 	void exportProgressionSeesCreateTaskWithoutLedger() {
 		InMemoryRunStore store = new InMemoryRunStore();
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 		MessageJsonCodec codec = new MessageJsonCodec();
 		store.seedRun("run-progress-pending", "s-progress-pending");
 		PendingToolCall set = new PendingToolCall();
@@ -230,7 +230,7 @@ class ExportWrapUpCorrectionTest {
 		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
 				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
 		InMemoryRunStore store = new InMemoryRunStore();
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 		MessageJsonCodec codec = new MessageJsonCodec();
 		RunSnapshot snapshot = store.seedRun("run-correction-latest", "s-correction-latest");
 		snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE", Map.of()).toMap());

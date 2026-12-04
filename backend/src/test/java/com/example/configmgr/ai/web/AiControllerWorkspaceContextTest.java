@@ -62,11 +62,11 @@ class AiControllerWorkspaceContextTest {
 
 	private final RunContextRefresher contextRefresher = mock(RunContextRefresher.class);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiController controller = controller();
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(this.controller).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
 
 	@Test
 	void confirmPersistsSanitizedWorkspaceContextBeforeDecision() throws Exception {

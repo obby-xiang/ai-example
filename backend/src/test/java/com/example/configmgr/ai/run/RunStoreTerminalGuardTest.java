@@ -37,7 +37,7 @@ class RunStoreTerminalGuardTest {
 
 	private static final String ORDINARY = "guard-failed-ordinary";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 

@@ -46,7 +46,7 @@ class ScheduledResumeIdentityTest {
 
 	private static final long USER_ID = 7L;
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -91,7 +91,7 @@ class ScheduledResumeIdentityTest {
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
 			snapshot.setUpdatedAtMs(agedAt);
 			snapshot.setCreatedAtMs(agedAt);
-			this.fake.strings.put(this.store.runKey(RUN_ID), com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(snapshot));
+			this.fake.strings.put(this.store.runKey(RUN_ID), com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
 			// 恢复候选从 due 索引取（due = updatedAt + zombie-age）。本用例为绕开 save() 的时间戳刷新
 			// 直接写键面，因此把 create() 登记的"未来 due"下压到超龄时刻，复刻"进程已死、索引仍指向它"的现场。
 			String member = com.example.configmgr.ai.tenant.RunKeyScope.indexMember(TENANT_ID, USER_ID, RUN_ID);

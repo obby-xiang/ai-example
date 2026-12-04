@@ -58,7 +58,7 @@ public class ImportJobRunner {
     private final FileStorageService fileStorage;
     private final TaskSseService taskSseService;
     private final AppProperties appProperties;
-    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
     private final JobProgressService progressService;

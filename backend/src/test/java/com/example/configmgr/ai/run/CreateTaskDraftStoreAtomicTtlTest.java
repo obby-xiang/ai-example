@@ -35,7 +35,7 @@ class CreateTaskDraftStoreAtomicTtlTest {
 
     private static final Duration TTL = Duration.ofMinutes(30);
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 

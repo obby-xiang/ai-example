@@ -1,7 +1,8 @@
 package com.example.configmgr.export.filter;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.tenant.TenantKeyScope;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,7 +33,7 @@ public class ExportJobInputStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper = AppJson.MAPPER;
+    private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
     private final ObjectWriter canonicalWriter;
 
@@ -41,7 +42,8 @@ public class ExportJobInputStore {
     @org.springframework.beans.factory.annotation.Autowired
     public ExportJobInputStore(@NonNull StringRedisTemplate redis, @NonNull AppProperties properties) {
         this.redis = redis;
-        this.canonicalWriter = AppJson.legacyCanonicalWriter();
+        this.canonicalWriter = AiJsonUtils.OBJECT_MAPPER.writer()
+                .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
         this.ttl = JobHeartbeatRegistry.runnerActiveTtlFor(properties.getJob().getMaxExecutionTime());
     }
 

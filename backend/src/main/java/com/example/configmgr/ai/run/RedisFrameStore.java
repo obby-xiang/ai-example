@@ -558,7 +558,7 @@ public class RedisFrameStore implements FrameStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties;
 
@@ -2003,7 +2003,7 @@ public class RedisFrameStore implements FrameStore {
     }
 
     private static long seqOf(Map<String, Object> frame) {
-        Long seq = com.example.configmgr.config.AppJson.longValue(frame.get("seq"));
+        Long seq = com.example.configmgr.common.jackson.JsonValues.longValue(frame.get("seq"));
         return seq == null ? 0L : seq;
     }
 

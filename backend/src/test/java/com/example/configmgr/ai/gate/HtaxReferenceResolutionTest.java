@@ -19,7 +19,7 @@ class HtaxReferenceResolutionTest {
     private static final String DEF_040 = "MERP_HTAX_SS_040";
     private static final String DEF_050 = "MERP_HTAX_SS_050";
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(catalog());
 
     @Test

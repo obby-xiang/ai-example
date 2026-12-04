@@ -43,7 +43,7 @@ class DeltaFrameSplitLimitGuardTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	// ── ① 小上限矩阵：必须抛错，不回落字段截断/空串 ──
 

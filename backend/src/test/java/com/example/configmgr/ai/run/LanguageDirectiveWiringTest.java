@@ -77,7 +77,7 @@ class LanguageDirectiveWiringTest {
 
 	private final InMemoryRunStore store = spy(new InMemoryRunStore());
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

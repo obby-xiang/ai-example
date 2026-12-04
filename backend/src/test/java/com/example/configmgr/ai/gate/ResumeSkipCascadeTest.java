@@ -58,7 +58,7 @@ class ResumeSkipCascadeTest {
 
     private final InMemoryRunStore store = new InMemoryRunStore();
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final MessageJsonCodec codec = new MessageJsonCodec();
 

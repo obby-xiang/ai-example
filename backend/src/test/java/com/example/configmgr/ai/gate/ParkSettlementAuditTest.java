@@ -104,7 +104,7 @@ class ParkSettlementAuditTest {
 	/** 往返模式：每次读条目都是新副本（与真实 Redis 反序列化同口径）。 */
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

@@ -65,7 +65,7 @@ class SpToolCallingManagerDisclosureIdentityTest {
 	/** 请求边界那一份上下文：不是向导页，只有 {@code *} 级工具。 */
 	private static final AiContext BOUNDARY_CONTEXT = AiContext.of("definitions", null, null, null, null);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

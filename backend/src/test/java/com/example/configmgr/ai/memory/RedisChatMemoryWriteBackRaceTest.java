@@ -35,7 +35,7 @@ class RedisChatMemoryWriteBackRaceTest {
 
 	private final FakeMemoryRedis fake = new FakeMemoryRedis();
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

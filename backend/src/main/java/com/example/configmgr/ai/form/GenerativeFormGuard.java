@@ -63,7 +63,7 @@ import java.util.Set;
 @Component
 public class GenerativeFormGuard implements FrontendToolGuard {
 
-	private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/**
 	 * 附件登记簿（可为 null：只做 schema/值校验的单元路径）。null 时跳过"存在/归属/一次性"，

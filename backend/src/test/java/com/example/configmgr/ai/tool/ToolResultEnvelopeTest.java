@@ -89,7 +89,7 @@ class ToolResultEnvelopeTest {
 
 		// JSON 本身完好（不是把整串 JSON 按字符截断）；外壳不属于信封，先剥掉再解析
 		@SuppressWarnings("unchecked")
-		Map<String, Object> parsed = com.example.configmgr.config.AppJson.MAPPER
+		Map<String, Object> parsed = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
 			.readValue(ToolResultEnvelope.unwrapModelJson(json), Map.class);
 		assertThat(parsed).containsEntry("outcome", "ok");
 		assertThat((Map<String, Object>) parsed.get("target")).containsEntry("taskId", 7);
@@ -114,7 +114,7 @@ class ToolResultEnvelopeTest {
 		assertThat(ToolResultEnvelope.unwrapModelJson(modelJson)).isEqualTo(envelope.toJson());
 
 		@SuppressWarnings("unchecked")
-		Map<String, Object> parsed = com.example.configmgr.config.AppJson.MAPPER.readValue(ToolResultEnvelope.unwrapModelJson(modelJson),
+		Map<String, Object> parsed = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(ToolResultEnvelope.unwrapModelJson(modelJson),
 				Map.class);
 		assertThat(String.valueOf(parsed.get("message"))).isEqualTo(injection);
 
@@ -131,7 +131,7 @@ class ToolResultEnvelopeTest {
 		String modelJson = ToolResultEnvelope.ok("- 第 1 行\n- 第 2 行\n- 第 3 行", "{}").toModelJson(limiter);
 
 		@SuppressWarnings("unchecked")
-		Map<String, Object> parsed = com.example.configmgr.config.AppJson.MAPPER
+		Map<String, Object> parsed = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
 			.readValue(ToolResultEnvelope.unwrapModelJson(modelJson), Map.class);
 		assertThat(String.valueOf(parsed.get("message"))).contains(ToolResultLimiter.TRUNCATION_MARKER);
 	}

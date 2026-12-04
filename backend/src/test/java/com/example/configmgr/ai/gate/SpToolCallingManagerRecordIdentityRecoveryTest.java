@@ -82,7 +82,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 
 	private static final String USER_TEXT = "跳到编辑器";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 

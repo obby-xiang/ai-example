@@ -30,7 +30,7 @@ class RunStoreSaveSuspendedTest {
 
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class, RETURNS_DEEP_STUBS);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final RunStore store = new RunStore(this.redis, new AiProperties());
 

@@ -47,7 +47,7 @@ class AiControllerRunsCurrentTest {
 	private final com.example.configmgr.ai.run.FrameStore frameStore =
 			mock(com.example.configmgr.ai.run.FrameStore.class);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller()).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
 	@Test
 	void missingSessionIdIsBadRequest() throws Exception {
@@ -297,7 +297,7 @@ class AiControllerRunsCurrentTest {
 		com.example.configmgr.ai.run.FrameStore frameStore = mock(com.example.configmgr.ai.run.FrameStore.class);
 		when(frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(77L));
 		org.springframework.test.util.ReflectionTestUtils.setField(controller, "frameStore", frameStore);
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of());
 		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(42L));
@@ -314,7 +314,7 @@ class AiControllerRunsCurrentTest {
 		com.example.configmgr.ai.run.FrameStore frameStore = mock(com.example.configmgr.ai.run.FrameStore.class);
 		when(frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.empty());
 		org.springframework.test.util.ReflectionTestUtils.setField(controller, "frameStore", frameStore);
-		MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of());
 
 		mvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))

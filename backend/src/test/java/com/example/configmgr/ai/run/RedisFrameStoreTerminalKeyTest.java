@@ -49,7 +49,7 @@ class RedisFrameStoreTerminalKeyTest {
 
     private static byte[] payload(Map<String, Object> frame) {
         try {
-            return com.example.configmgr.config.AppJson.MAPPER.writeValueAsBytes(frame);
+            return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
         }
         catch (Exception ex) {
             throw new IllegalStateException(ex);

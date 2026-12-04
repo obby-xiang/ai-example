@@ -75,7 +75,7 @@ public class RedisTaskEventBus implements TaskEventBus {
     private static final long REJECTION_WARN_EVERY = 100L;
 
     private final StringRedisTemplate redis;
-    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final boolean redisMode;
 
     /**

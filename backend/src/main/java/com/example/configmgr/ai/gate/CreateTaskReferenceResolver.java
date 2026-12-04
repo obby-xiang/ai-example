@@ -39,7 +39,7 @@ public class CreateTaskReferenceResolver {
 
     private final DefinitionCatalog catalog;
 
-    private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final DefinitionService definitionService;
 

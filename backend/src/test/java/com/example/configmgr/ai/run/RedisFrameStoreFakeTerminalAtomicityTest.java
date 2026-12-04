@@ -16,7 +16,7 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
 
     private static final String RUN_ID = "fake-terminal-atomicity";
 
-    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+    private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final FakeFrameRedis redis = new FakeFrameRedis();
 

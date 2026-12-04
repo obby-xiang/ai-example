@@ -1,7 +1,10 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.common.jackson.JsonValues;
+
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.common.CodedIllegalArgumentException;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.history.TranscriptEntries;
@@ -808,8 +811,8 @@ public class SseChatEmitter {
         this.wakeBus = wakeBus;
         this.wakeListener = wakeListener;
         this.resultLimiter = resultLimiter;
-        // 全项目唯一实例：SSE 写出固定走 AppJson.MAPPER，不接收也不保存外部 mapper。
-        this.objectMapper = AppJson.MAPPER;
+        // 全项目唯一实例：SSE 写出固定走 AiJsonUtils.OBJECT_MAPPER，不接收也不保存外部 mapper。
+        this.objectMapper = AiJsonUtils.OBJECT_MAPPER;
         this.deliveryExecutor = deliveryExecutor;
         this.queueCapacity = queueCapacity;
         // 复审 I2：运行期 fail-fast 必须<b>独立于 AiProperties 的启动校验</b>成立 ——
@@ -1818,7 +1821,7 @@ public class SseChatEmitter {
             return null;
         }
         ArchiveScan scan = scanArchive(terminalScanStart(floor), ARCHIVE_SCAN_BUDGET, frame -> {
-            Long parsedSeq = AppJson.longValue(frame.get("seq"));
+            Long parsedSeq = JsonValues.longValue(frame.get("seq"));
             if (parsedSeq == null || parsedSeq <= floor) {
                 return false;
             }
@@ -2163,7 +2166,7 @@ public class SseChatEmitter {
                 // F1：归档里已有终帧 ⇒ 本轮不会再有心跳（本地保活据此停机；调用方持 emitLock）。
                 this.terminalFrameSeen.set(true);
             }
-            Long seqValue = AppJson.longValue(frame.get("seq"));
+            Long seqValue = JsonValues.longValue(frame.get("seq"));
             if (seqValue != null && seqValue > maxReadSeq) {
                 maxReadSeq = seqValue;
             }
@@ -2208,7 +2211,7 @@ public class SseChatEmitter {
             }
             sub.replayPending.removeFirst();
             sub.queue.add(new QueuedFrame(payload, false));
-            Long seqValue = AppJson.longValue(next.frame().get("seq"));
+            Long seqValue = JsonValues.longValue(next.frame().get("seq"));
             if (seqValue != null) {
                 sub.wakeFloor = Math.max(sub.wakeFloor, seqValue);
             }
@@ -2227,7 +2230,7 @@ public class SseChatEmitter {
             ReplayFrame next = sub.replayPending.removeFirst();
             try {
                 sub.queue.add(new QueuedFrame(replayPayload(next), false));
-                Long seqValue = AppJson.longValue(next.frame().get("seq"));
+                Long seqValue = JsonValues.longValue(next.frame().get("seq"));
                 if (seqValue != null) {
                     sub.wakeFloor = Math.max(sub.wakeFloor, seqValue);
                 }
@@ -2543,7 +2546,7 @@ public class SseChatEmitter {
         }
         long next = cursor;
         for (Map<String, Object> frame : page) {
-            Long seq = AppJson.longValue(frame.get("seq"));
+            Long seq = JsonValues.longValue(frame.get("seq"));
             if (seq != null && seq > next) {
                 next = seq;
             }
@@ -2701,7 +2704,7 @@ public class SseChatEmitter {
             if (sub.replayOrphanFloor != null && seq <= sub.replayOrphanFloor) {
                 continue;
             }
-            boolean hadSeq = AppJson.longValue(frame.get("seq")) != null;
+            boolean hadSeq = JsonValues.longValue(frame.get("seq")) != null;
             frame.putIfAbsent("seq", seq);
             // 归档帧自带 seq ⇒ 直接交付归档原文（逐字节一致）；缺号的老帧补号后只能重序列化。
             sub.replayPending.addLast(new ReplayFrame(frame, hadSeq ? raw.json() : null));
@@ -2719,7 +2722,7 @@ public class SseChatEmitter {
         if (lastSeq == null) {
             return false;
         }
-        Long seqValue = AppJson.longValue(frame.get("seq"));
+        Long seqValue = JsonValues.longValue(frame.get("seq"));
         return seqValue != null && seqValue <= lastSeq;
     }
 
@@ -3877,7 +3880,7 @@ public class SseChatEmitter {
             }
             List<TranscriptSegment> timeline = new ArrayList<>();
             for (Map<String, Object> frame : archived.frames()) {
-                Long seq = frame == null ? null : AppJson.longValue(frame.get("seq"));
+                Long seq = frame == null ? null : JsonValues.longValue(frame.get("seq"));
                 if (seq == null || seq <= 0L) {
                     return null;
                 }
@@ -4178,7 +4181,7 @@ public class SseChatEmitter {
 
     private static void recordTranscriptFrame(List<TranscriptSegment> timeline, Map<String, Object> frame, long seq) {
         String type = String.valueOf(frame.get("type"));
-        Long atMs = AppJson.longValue(frame.get("atMs"));
+        Long atMs = JsonValues.longValue(frame.get("atMs"));
         String kind = frame.get("kind") instanceof String value ? value : null;
         if (("message_start".equals(type) || "message_end".equals(type))
                 && ("text".equals(kind) || "reasoning".equals(kind))) {
@@ -4968,7 +4971,7 @@ public class SseChatEmitter {
         }
         List<FrameStore.RawFrame> converted = new ArrayList<>(fallback.size());
         for (Map<String, Object> frame : fallback) {
-            Long seqValue = AppJson.longValue(frame.get("seq"));
+            Long seqValue = JsonValues.longValue(frame.get("seq"));
             if (seqValue == null) {
                 continue;
             }
@@ -5270,7 +5273,7 @@ public class SseChatEmitter {
         }
         List<WakeFrame> out = new ArrayList<>(typed.size());
         for (Map<String, Object> frame : typed) {
-            Long seqValue = AppJson.longValue(frame.get("seq"));
+            Long seqValue = JsonValues.longValue(frame.get("seq"));
             if (seqValue == null) {
                 continue;
             }
@@ -5973,7 +5976,7 @@ public class SseChatEmitter {
     }
 
     private static long epochMs(Object atMs) {
-        Long value = AppJson.longValue(atMs);
+        Long value = JsonValues.longValue(atMs);
         return value != null ? value : System.currentTimeMillis();
     }
 

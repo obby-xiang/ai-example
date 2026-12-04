@@ -71,7 +71,7 @@ class ExportFilterDraftStoreTest {
             assertThat(revised.items()).isEmpty();
             assertThat(store.read("session-1", "run-1")).isEqualTo(revised);
             String raw = fake.strings.values().iterator().next();
-            assertThat(com.example.configmgr.config.AppJson.MAPPER.readTree(raw).path("items").isArray()).isTrue();
+            assertThat(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(raw).path("items").isArray()).isTrue();
         }
     }
 
@@ -182,7 +182,7 @@ class ExportFilterDraftStoreTest {
 @SuppressWarnings("unchecked")
 final class ExportFilterRedisFake {
 
-    private static final ObjectMapper MAPPER = com.example.configmgr.config.AppJson.MAPPER;
+    private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     final Map<String, String> strings = new ConcurrentHashMap<>();
 

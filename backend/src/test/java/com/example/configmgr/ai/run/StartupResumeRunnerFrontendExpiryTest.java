@@ -58,7 +58,7 @@ class StartupResumeRunnerFrontendExpiryTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

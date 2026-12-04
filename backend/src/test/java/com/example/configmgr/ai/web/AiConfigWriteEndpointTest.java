@@ -56,7 +56,7 @@ class AiConfigWriteEndpointTest {
 
 	private static final String PLAINTEXT_KEY = "write-probe-key-001122334455";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 
@@ -66,7 +66,7 @@ class AiConfigWriteEndpointTest {
 
 	private final AiModelCatalog catalog = mock(AiModelCatalog.class);
 
-	private final MockMvc mockMvc = MockMvcBuilders
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc
 		.standaloneSetup(new AiConfigController(this.configService, this.writer, this.probe, this.catalog))
 		.build();
 

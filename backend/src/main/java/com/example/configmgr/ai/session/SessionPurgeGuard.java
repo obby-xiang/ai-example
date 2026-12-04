@@ -1,7 +1,8 @@
 package com.example.configmgr.ai.session;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -121,7 +122,7 @@ public class SessionPurgeGuard {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper objectMapper = AppJson.MAPPER;
+    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     @org.springframework.beans.factory.annotation.Autowired
     public SessionPurgeGuard(StringRedisTemplate redis) {

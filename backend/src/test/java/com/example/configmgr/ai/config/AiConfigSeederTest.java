@@ -89,7 +89,7 @@ class AiConfigSeederTest {
 	@Autowired
 	private MockMvc mockMvc;
 
-	private ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+	private ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	@Autowired
 	private org.springframework.context.ApplicationContext applicationContext;
@@ -107,7 +107,7 @@ class AiConfigSeederTest {
 						.map(org.springframework.http.converter.json.MappingJackson2HttpMessageConverter.class::cast)
 						.findFirst().orElseThrow();
 		org.assertj.core.api.Assertions.assertThat(jackson.getObjectMapper())
-				.isSameAs(com.example.configmgr.config.AppJson.MAPPER);
+				.isSameAs(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER);
 	}
 
 	// ── B7：启动即种 1 provider 1 model，且与今天的三键逐值等价 ─────────────────

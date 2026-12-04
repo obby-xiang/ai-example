@@ -40,7 +40,7 @@ class SseChatEmitterFrameStoreTest {
 
 	private final FakeWakeBus bus = new FakeWakeBus(this.journal);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 投递身份作用域：写出器按身份解析后才能归档/取号。 */
 	private RequestContextUtils.SafeCloseable identity;

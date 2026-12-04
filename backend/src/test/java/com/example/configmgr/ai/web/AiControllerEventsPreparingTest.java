@@ -62,7 +62,7 @@ class AiControllerEventsPreparingTest {
 
 	private static final String SESSION_ID = "s-preparing";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 默认没有快照：正是"已 start、快照未建"这段。 */
 	private final RunStore store = mock(RunStore.class);

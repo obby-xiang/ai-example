@@ -46,7 +46,7 @@ class RunSnapshotTenantIdentityTest {
 	@Test
 	void realStoreWritesTheIdentityIntoThePersistedSnapshotJson() {
 		FakeLeaseRedis fake = new FakeLeaseRedis();
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 		RunStore realStore = new RunStore(fake.redis, new AiProperties());
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {

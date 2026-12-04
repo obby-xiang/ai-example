@@ -56,7 +56,7 @@ class StartupResumeRealStoreDiscoveryTest {
 
 	private static final long USER_ID = 101L;
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
 
@@ -120,7 +120,7 @@ class StartupResumeRealStoreDiscoveryTest {
 			this.store.save(snapshot);
 			snapshot.setUpdatedAtMs(System.currentTimeMillis() - 600_000L);
 			try {
-				this.fake.strings.put(this.store.runKey(RUN_ID), com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(snapshot));
+				this.fake.strings.put(this.store.runKey(RUN_ID), com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
 			}
 			catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
 				throw new IllegalStateException("快照序列化失败", ex);

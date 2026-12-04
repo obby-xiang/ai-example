@@ -38,7 +38,7 @@ class AiControllerHealthSseDeliveryTest {
 
 	private final AiAvailability availability = mock(AiAvailability.class);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller()).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
 	@Test
 	void healthExposesQueueCapacityAndHeartbeatUnderSseDelivery() throws Exception {
@@ -103,7 +103,7 @@ class AiControllerHealthSseDeliveryTest {
 	void healthExposesLeaseOkFromTheLeaseFacility() throws Exception {
 		com.example.configmgr.ai.run.LeaseService leases = mock(com.example.configmgr.ai.run.LeaseService.class);
 		when(leases.leaseOk()).thenReturn(true);
-		MockMvc withLease = MockMvcBuilders.standaloneSetup(controller(leases)).build();
+		MockMvc withLease = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(leases)).build();
 
 		withLease.perform(get("/api/ai/health"))
 			.andExpect(status().isOk())

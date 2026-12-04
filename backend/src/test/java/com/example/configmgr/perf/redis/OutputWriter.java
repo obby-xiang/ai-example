@@ -13,7 +13,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 public final class OutputWriter {
 
 	private static final com.fasterxml.jackson.databind.ObjectWriter MAPPER =
-			com.example.configmgr.config.AppJson.MAPPER.writerWithDefaultPrettyPrinter();
+			com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writerWithDefaultPrettyPrinter();
 
 	private final Path directory;
 

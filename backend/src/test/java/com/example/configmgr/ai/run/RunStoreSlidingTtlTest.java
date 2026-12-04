@@ -49,7 +49,7 @@ class RunStoreSlidingTtlTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final RunStore store = new RunStore(this.redis, this.properties);
 
@@ -214,7 +214,7 @@ class RunStoreSlidingTtlTest {
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setCreatedAtMs(createdAtMs);
 		try {
-			this.strings.put(this.store.runKey(runId), com.example.configmgr.config.AppJson.MAPPER.writeValueAsString(snapshot));
+			this.strings.put(this.store.runKey(runId), com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
 		}
 		catch (Exception e) {
 			throw new IllegalStateException(e);

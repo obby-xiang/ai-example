@@ -204,7 +204,7 @@ public interface FrontendToolGuard {
 			return false;
 		}
 		try {
-			JsonNode root = com.example.configmgr.config.AppJson.MAPPER.readTree(resultJson);
+			JsonNode root = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(resultJson);
 			return root != null && (root.isObject() || root.isArray());
 		}
 		catch (Exception notJson) {

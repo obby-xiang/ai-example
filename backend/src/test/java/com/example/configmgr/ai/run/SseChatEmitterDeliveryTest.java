@@ -220,7 +220,7 @@ class SseChatEmitterDeliveryTest {
 		assertThat(slow.awaitFrames(3003, 20L)).as("回放批 + 混入的实时帧全量送达").isTrue();
 		List<Map<String, Object>> delivered = new ArrayList<>();
 		for (String payload : slow.payloads()) {
-			delivered.add(com.example.configmgr.config.AppJson.MAPPER.readValue(payload, Map.class));
+			delivered.add(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(payload, Map.class));
 		}
 		List<Long> replaySeqs = new ArrayList<>();
 		List<String> liveTypes = new ArrayList<>();
@@ -812,7 +812,7 @@ class SseChatEmitterDeliveryTest {
 	/** 帧原文的 type 序列（断言到达顺序与帧型，不看写出器内部状态）。 */
 	@SuppressWarnings("unchecked")
 	private static List<String> typesOf(List<String> payloads) {
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 		List<String> types = new ArrayList<>();
 		for (String payload : payloads) {
 			try {

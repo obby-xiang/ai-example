@@ -30,7 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 归档首帧 seq 的读取口径：{@code AppJson} 的 Long 契约是十进制字符串，
+ * 归档首帧 seq 的读取口径：{@code AiJsonUtils.OBJECT_MAPPER} 的 Long 契约是十进制字符串，
  * {@code archiveFirstSeq} 不能只认 {@code Number}。
  */
 class AiControllerArchiveSeqTest {
@@ -55,7 +55,7 @@ class AiControllerArchiveSeqTest {
                 mock(com.example.configmgr.job.service.JobWatchdog.class));
         ReflectionTestUtils.setField(controller, "frameStore", frameStore);
 
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
         mvc.perform(get("/api/ai/runs/r-1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.archiveFirstSeq").value(42));

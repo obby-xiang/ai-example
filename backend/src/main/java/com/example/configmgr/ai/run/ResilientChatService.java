@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
@@ -50,7 +52,6 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.common.AiStateUnavailableException;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -289,7 +290,7 @@ public class ResilientChatService {
     @Autowired(required = false)
     private CreateTaskReferenceResolver createTaskReferenceResolver;
 
-    private ObjectMapper objectMapper = AppJson.MAPPER;
+    private ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     private final AiSessionService sessionService;
 

@@ -78,7 +78,7 @@ class AiControllerSuspendedTouchTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller()).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
 	private RequestContextUtils.SafeCloseable identityScope;
 

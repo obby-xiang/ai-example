@@ -60,7 +60,7 @@ class AiControllerHealthSessionLockTest {
 	/** 健康且从未降级：{@code sessionLockDegraded} 必须是 false（防"恒 true"式过度修复）。 */
 	@Test
 	void healthyGateReportsNotDegraded() throws Exception {
-		MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(new SessionGate(mock(StringRedisTemplate.class),
+		MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(new SessionGate(mock(StringRedisTemplate.class),
 				new AiProperties()))).build();
 
 		mockMvc.perform(get("/api/ai/health"))
@@ -89,7 +89,7 @@ class AiControllerHealthSessionLockTest {
 		assertThat(gate.heldSessions()).as("降级仍然占住了进程内门").isEqualTo(1);
 		assertThat(gate.lockLost()).as("取门降级不经过续期，故累计丢锁仍为 0").isZero();
 
-		MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(gate)).build();
+		MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(gate)).build();
 
 		mockMvc.perform(get("/api/ai/health"))
 			.andExpect(status().isOk())
@@ -104,7 +104,7 @@ class AiControllerHealthSessionLockTest {
 		SessionGate gate = mock(SessionGate.class);
 		when(gate.lockLost()).thenReturn(2L);
 
-		MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller(gate)).build();
+		MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(gate)).build();
 
 		mockMvc.perform(get("/api/ai/health"))
 			.andExpect(status().isOk())

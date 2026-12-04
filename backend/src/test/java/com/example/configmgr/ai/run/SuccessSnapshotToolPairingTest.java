@@ -33,7 +33,7 @@ class SuccessSnapshotToolPairingTest {
 
 	private static final String SESSION_ID = "session-success-tool-pairing";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 

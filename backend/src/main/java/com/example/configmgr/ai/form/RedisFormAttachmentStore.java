@@ -123,7 +123,7 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
 
     private final ObjectProvider<StringRedisTemplate> redisProvider;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.config.AppJson.MAPPER;
+    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     /**
      * 登记/墓碑/索引的有效期（与 {@code app.ai.session-ttl} 同源）。

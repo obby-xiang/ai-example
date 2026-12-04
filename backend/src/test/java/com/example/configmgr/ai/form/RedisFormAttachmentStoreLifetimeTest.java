@@ -37,7 +37,7 @@ class RedisFormAttachmentStoreLifetimeTest {
 
 	private static final String CALL_ID = "call-life";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	@Test
 	void findByFormReturnsOnlyThisFormsRegistrations() {

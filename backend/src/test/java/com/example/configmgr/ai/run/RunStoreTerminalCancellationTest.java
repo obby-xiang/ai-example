@@ -26,7 +26,7 @@ class RunStoreTerminalCancellationTest {
 	private static final int REDIS_PORT = Integer.parseInt(System.getProperty("test.redis.port", "6379"));
 	private static final int REDIS_DB = Integer.parseInt(System.getProperty("test.redis.db", "14"));
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 	private final AiProperties properties = new AiProperties();
 
 	private LettuceConnectionFactory factory;

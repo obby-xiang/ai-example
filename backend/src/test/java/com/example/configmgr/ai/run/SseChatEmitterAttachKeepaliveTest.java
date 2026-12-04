@@ -54,7 +54,7 @@ class SseChatEmitterAttachKeepaliveTest {
 
 	private final FakeWakeBus bus = new FakeWakeBus(this.journal);
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final ScheduledThreadPoolExecutor scheduler = spy(
 			new ScheduledThreadPoolExecutor(1, runnable -> {

@@ -82,7 +82,7 @@ class HumanWaitParkTest {
 
 	private static final String[] RUNS = { "run-park-1", "run-park-2", "run-park-3" };
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 

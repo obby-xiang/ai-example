@@ -83,7 +83,7 @@ class GenerativeFormLinkageIssuesSettleTest {
 			+ "{\"key\":\"d\",\"label\":\"D\",\"type\":\"text\",\"visibleWhen\":{\"key\":\"c\",\"op\":\"notEmpty\"}},"
 			+ "{\"key\":\"e\",\"label\":\"E\",\"type\":\"text\",\"visibleWhen\":\"a === 1 || alert(1)\"}]}}";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

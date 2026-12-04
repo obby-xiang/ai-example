@@ -57,7 +57,7 @@ class SseChatEmitterFramesTest {
     @org.junit.jupiter.api.BeforeEach
     void setUp() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
-        this.emitter = newEmitter(com.example.configmgr.config.AppJson.MAPPER);
+        this.emitter = newEmitter(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER);
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -252,19 +252,19 @@ class SseChatEmitterFramesTest {
 
     @Test
     void toolResultFrameCarriesOutcomeFieldsEvenUnderNonNullMapper() throws Exception {
-        // 帧写出固定使用全项目唯一 AppJson.MAPPER（默认 inclusion=ALWAYS）：
-        // code/target 为 null 时字段仍存在，前端能区分"字段缺失"与"null"。
-        SseChatEmitter out = newEmitter(com.example.configmgr.config.AppJson.MAPPER);
+        // 帧写出固定使用全项目唯一 AiJsonUtils.OBJECT_MAPPER（当前 inclusion=NON_NULL）：
+        // null 的 code 字段被省略，非 null 的 outcome/retryable/target 照常输出，前端按可选字段处理。
+        SseChatEmitter out = newEmitter(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER);
         FrameWire wire = FrameWire.attachTo(out);
 
         out.toolResult(executed("call-x"), true, false, "查看中");
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> payload = com.example.configmgr.config.AppJson.MAPPER.readValue(wire.payloads().get(0), Map.class);
-        assertThat(payload).containsKeys("outcome", "code", "retryable", "target")
+        Map<String, Object> payload = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(wire.payloads().get(0), Map.class);
+        assertThat(payload).containsKeys("outcome", "retryable", "target")
+                .doesNotContainKey("code")
                 .containsEntry("outcome", "ok")
                 .containsEntry("retryable", false);
-        assertThat(payload.get("code")).isNull();
         assertThat(payload.get("target")).isEqualTo(Map.of("taskId", "7"));
     }
 

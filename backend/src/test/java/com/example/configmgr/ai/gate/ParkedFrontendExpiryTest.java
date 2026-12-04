@@ -78,7 +78,7 @@ class ParkedFrontendExpiryTest {
 
 	private static final String CALL_ID = "call-nav-1";
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 

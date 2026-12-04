@@ -78,7 +78,7 @@ class KbSampleSeederConcurrencyTest {
 	}
 
 	private List<Boolean> runConcurrently(Path target, int instances) throws Exception {
-		ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+		ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 		ExecutorService pool = Executors.newFixedThreadPool(instances);
 		CyclicBarrier barrier = new CyclicBarrier(instances);
 		try {

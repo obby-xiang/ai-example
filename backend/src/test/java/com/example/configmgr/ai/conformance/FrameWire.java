@@ -30,7 +30,7 @@ import static org.mockito.Mockito.mock;
  */
 public final class FrameWire {
 
-	private final ObjectMapper mapper = com.example.configmgr.config.AppJson.MAPPER;
+	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final List<String> payloads = new CopyOnWriteArrayList<>();
 

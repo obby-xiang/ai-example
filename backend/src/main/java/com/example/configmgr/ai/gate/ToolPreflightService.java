@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.gate;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
@@ -31,7 +33,6 @@ import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportFilterOptionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
-import com.example.configmgr.config.AppJson;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -231,9 +232,10 @@ public class ToolPreflightService {
 
     private static final String EXPORT_FILE_TYPE = "EXPORT";
 
-    private static final ObjectMapper JSON = AppJson.MAPPER;
+    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
-    private static final ObjectWriter CANONICAL_JSON = AppJson.legacyCanonicalWriter();
+    private static final ObjectWriter CANONICAL_JSON = AiJsonUtils.OBJECT_MAPPER.writer()
+            .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
     private final JobService jobService;
 
