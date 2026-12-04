@@ -12401,6 +12401,147 @@
           "reason": "对最终暂存区 73 个纳管文件逐文件、逐 hunk 复核；独立审查为 APPROVED（0 Critical、0 Important、3 Minor，Minor 未处理）；主控 Maven test-compile 成功；远端已合入 5cd1403b/76b9a1df 与两条 ledger 记录，冻结基线文件不在本批 diff 且历史记录未改；真实 Redis Cluster、服务启动、浏览器与测试运行均未复测，按 NOT_RUN 记录。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:cae08af693e27ed3e31804ac3b8d1f25b72aa78c8c298424aacecf1869d68267",
+      "status": "reviewed",
+      "reason": "对最终暂存区 13 个纳管生产文件（11 个修改 + 2 个新增）逐文件、逐 hunk 复核，并与 p0-final-review-2.md 的独立 APPROVED（0 Critical、0 Important、0 Minor）核对：SSE 写/投递/attach 资源改为 Spring 管理 Bean，SessionGate、ReadinessProbeRunner、Job 心跳与看门狗、Task 调度器、Redis 事件总线统一为构造期建池加有界优雅关闭；未改 Redis 键、seq、帧序或前端协议。暂存（不含本记录）30 个文件、+1888/−1074；门禁 covered 13、排除测试 17。预存在的 ThreeArgAssemblyConformanceTest seq 强转冲突未处理，不属本批且未降低断言。IDEA Reformat Code 已对 13 个生产 Java 文件执行，IDE 默认样式对 10 个文件产生约 2,000 行整文件 tab 转 4 空格、单行 Javadoc 展开、Allman 转 K&R、import 空行折叠等无关重排，按最小改动整体回退并逐 hunk 记录于 p0-commit-prep.md，回退后文件逐字节一致，格式化净变化为 0。主控已执行 mvn -o -q -s maven-settings.xml -DskipTests test-compile 成功；格式化未改变生产代码，故未重复编译。真实 Redis/Redis Cluster、服务启动、浏览器与测试运行均为 NOT_RUN，未据此主张运行通过。",
+      "reviewedAt": "2026-12-04T20:54:52+08:00",
+      "reviewer": "最终独立审查 p0-final-review-2 APPROVED 复核 + DeepSeek 提交准备代理逐文件逐 hunk 核对",
+      "specChanges": [
+        {
+          "change": "AI SSE 投递池与 attach 保活调度器由 SseChatEmitter 的进程级静态资源改为 Spring 单例 Bean AiSseDeliveryResource，池与调度器只在构造器创建并由 final 字段持有。",
+          "reason": "§6.4 要求线程池在构造器或 Bean 声明中创建，禁止静态池与普通方法内建池；静态资源没有明确的 Spring 生命周期归属。",
+          "impact": "RunRegistry 注入该 Bean 取得投递执行器与 attach 调度器；SseChatEmitter 删除静态池、configureSharedDeliveryPool、owner 计数与共享释放入口。"
+        },
+        {
+          "change": "SSE 共享写池与写超时调度器由 SseWriteBudget 静态懒建改为 Spring 单例 Bean SseWriteResource，SseWriteBudget 改为 on(executor, timeoutScheduler, timeoutMillis) 注入。",
+          "reason": "写池需要由容器负责关闭，且 AI 与任务通道必须共享同一有界写资源；静态懒建无法保证唯一归属与停机释放。",
+          "impact": "AI 通道经 RunRegistry、任务通道经 TaskSseService 注入同一个 SseWriteResource；非 Spring 路径固定 SseWriteBudget.direct()，不再引用静态池。"
+        },
+        {
+          "change": "自管线程池统一为有界优雅停止：shutdown → 有限等待（写池/投递池/看门狗 2s，调度器 1s）→ 超时或中断才 shutdownNow，并恢复中断位、聚合释放异常。",
+          "reason": "原 shutdownNow 会立即打断在飞写出/扫描；停机需要给在飞任务收尾窗口，同时保留有界兜底。",
+          "impact": "AiSseDeliveryResource、SseWriteResource、SessionGate、ReadinessProbeRunner、JobHeartbeatRegistry、JobWatchdog、TaskSseSchedulerConfig、RedisTaskEventBus 均按此语义关闭；Spring 注入的池不被使用方重复关闭。"
+        },
+        {
+          "change": "SessionGate 关闭时逐 holder 独立取消看门狗，调度器释放放入 finally；首个异常为主异常，后续 addSuppressed，全部释放后才抛出。",
+          "reason": "单个 holder 取消失败不得阻断其余 holder 与调度器释放，且异常因果必须可追踪。",
+          "impact": "SessionGateShutdownTest 覆盖 holder 抛异常时其他 holder 仍被取消、调度器终止且首异常原样抛出。"
+        },
+        {
+          "change": "JobHeartbeatRegistry 的 ticker 改为构造期 final 池加 tickerTask 句柄：ensureTicker 在 synchronized 内复查 activeRunners 为空直接返回，末 runner 退出只取消任务不关闭池。",
+          "reason": "消除 add→end→ensureTicker 交错留下无 runner 的永久周期任务，并让池可被后续 runner 重新调度。",
+          "impact": "首/末 runner 排期与取消在同一锁内闭环；容器销毁时才有界关闭池，在飞 tick 不被立即打断。"
+        },
+        {
+          "change": "线程工厂统一为 Spring CustomizableThreadFactory 守护线程（ai-sse-delivery-N、ai-sse-attach-keepalive-N、sse-write-N、sse-write-timeout-N、task-sse-event-N、job-heartbeat-ticker、job-watchdog、readiness-probe-N），attach 与心跳线程显式 RunIdentityScope.denied()。",
+          "reason": "线程命名需可观测，共享调度线程不得继承触发者的租户/用户身份。",
+          "impact": "线程名与既有前缀断言一致；AI attach 与全局 ticker 每拍清除继承身份。"
+        },
+        {
+          "change": "AiController 的 sseDelivery 健康指标改为从 RunRegistry.deliveryPoolMetrics() 合并，并为测试替身补 poolSize/active/queueDepth/evicted 四键缺省。",
+          "reason": "指标归属随投递资源迁移到 RunRegistry，同时保持观测面键集稳定。",
+          "impact": "生产响应仍含 poolSize/active/queueDepth/evicted/writeTimeoutMs/writeTimeouts/writePoolMaxThreads/writeSaturations/wakeDispatchSaturations，并补 queueCapacity/heartbeatIntervalMs。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/AiSseDeliveryResource.java",
+          "status": "checked",
+          "reason": "新增 Spring 单例：构造器创建有界投递池（core=max=delivery-pool-size、queue=size×64、AbortPolicy、allowCoreThreadTimeOut）与 attach 单线程调度器（daemon、60s 回收、removeOnCancel、deny 身份）；close 逐项 shutdown→2s/1s→shutdownNow 并聚合异常。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java",
+          "status": "checked",
+          "reason": "删除 @PostConstruct/@PreDestroy 共享 owner 计数与 configureSharedDeliveryPool 调用；唯一 Spring 构造器注入 SseWriteResource 与 AiSseDeliveryResource，写预算由 writeResource.budget 取得；保留六参/七参非 Spring 直执路径，deliveryPoolMetrics 移入本类。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "删除 static SharedResources、投递/attach 静态池、configureSharedDeliveryPool、sharedDeliveryExecutorOrDirect、owner 计数与 shutdownSharedResources；保留 EVICTED_TOTAL 并暴露 evictedTotal()，attach 调度器改引 AiSseDeliveryResource。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java",
+          "status": "checked",
+          "reason": "看门狗改为构造期 ScheduledThreadPoolExecutor 加 CustomizableThreadFactory；close 逐 holder 独立取消，调度器 shutdown 置于 finally，2s 有界等待后 shutdownNow 并恢复 interrupt，异常以首个为主并 addSuppressed。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "health 的 sseDelivery 段改为合并 runRegistry.deliveryPoolMetrics()，并对测试替身补 poolSize/active/queueDepth/evicted 四键缺省，再补 queueCapacity/heartbeatIntervalMs。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/sse/SseWriteBudget.java",
+          "status": "checked",
+          "reason": "删除静态 sharedElasticWriterPool/sharedWriterPool/sharedWriterPoolMaxThreads/shutdownSharedWriterPool 与懒建 timeoutScheduler；构造改为 on(executor, timeoutScheduler, timeoutMillis)，直执为 (null,null,0)；保留 15s 缺省、SATURATED/FAILED/TIMED_OUT、settled CAS 与中断恢复。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/sse/SseWriteResource.java",
+          "status": "checked",
+          "reason": "新增 Spring 单例共享写资源：构造器创建 core=0/max=64/SynchronousQueue/AbortPolicy 写池与单线程超时调度器（daemon、removeOnCancel、停机不执行已排期任务），budget 复用同一执行器/调度器；close 逐项有界关闭。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessProbeRunner.java",
+          "status": "checked",
+          "reason": "探针线程工厂改为 CustomizableThreadFactory（daemon、readiness-probe- 前缀），删除自定义 DaemonThreadFactory；close 由 shutdownNow 改为 shutdown→2s→shutdownNow 并恢复中断。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobHeartbeatRegistry.java",
+          "status": "checked",
+          "reason": "ticker 由懒建 volatile 改为构造期 final ScheduledThreadPoolExecutor（daemon、60s 回收、removeOnCancel），周期任务用 tickerTask 句柄；ensureTicker 在 synchronized 内复查 activeRunners 为空直接返回并校验未 shutdown，stopTickerIfIdle 仅取消任务，销毁时才有界关闭池。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobWatchdog.java",
+          "status": "checked",
+          "reason": "调度器改为构造期 final 池（daemon、60s 回收、removeOnCancel），扫描用 scanTask 句柄；销毁先 cancel(false) 再 shutdown→2s→shutdownNow，异常有界 WARN，finally 清理判重集合。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/config/TaskSseSchedulerConfig.java",
+          "status": "checked",
+          "reason": "新增 TaskEventSchedulerLifecycle 组合 owner（构造器创建原生调度器与 TTL 包装，close 有界优雅停止）；taskEventScheduler Bean 加 destroyMethod 空串避免与 owner 重复关闭，线程改 CustomizableThreadFactory daemon。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java",
+          "status": "checked",
+          "reason": "自有 dispatch/subscription 池改构造器创建并 final 持有（注入时为 null）；stop 在 finally 逐池 shutdownOwned（shutdown→2s→shutdownNow、二次等待、中断恢复、异常隔离），注入池不关闭，访问器不再懒建池。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java",
+          "status": "checked",
+          "reason": "Spring 构造器新增 SseWriteResource 并以其 budget(task.sse.write-timeout) 建立写预算；新增非 Spring 三参/完整装配构造器固定 SseWriteBudget.direct()，不再引用静态共享写池。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用 Spring CustomizableThreadFactory、TtlExecutors、既有 LogThrottler 与 Jackson 基线，未自造线程池或调度框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "池与调度器字段均为 final 且只在构造器创建，非 Spring 路径显式直执；AiController 指标 Map 保持完整键集；删除静态池后无静态可变执行器。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "关闭路径使用有界 WARN、异常对象作为最后参数、首异常加 suppressed 聚合、中断后恢复 interrupt；未吞没错误、未把失败包装成成功，也未新增降级分支。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端线程资源、关闭语义与健康指标键，无 frontend/src 的 ToC、文案、卡片或 i18n 改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 写出/投递与 Redis 事件总线只改池归属、线程工厂和关闭顺序；帧序、seq 读取、Redis 键/TTL、取消与幂等、唤醒派发语义未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8 编解码、代理对/字素簇切分、SSE 帧边界或降级逻辑；SseChatEmitter 仅改资源引用与饱和提示常量。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "13 个纳管文件逐文件逐 hunk 复核；独立审查 APPROVED（0 Critical、0 Important、0 Minor）；主控 Maven test-compile 成功；IDEA 全文件样式重排已回退且生产净变化为 0；真实 Redis、服务、浏览器与测试为 NOT_RUN；预存在 seq 强转冲突未处理。"
+        }
+      }
     }
   ]
 }

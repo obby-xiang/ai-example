@@ -21,7 +21,9 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -68,6 +70,10 @@ class SseChatEmitterWriteBudgetTest {
 	private final ExecutorService writerPool = new ThreadPoolExecutor(0, 8, 60L, TimeUnit.SECONDS,
 			new SynchronousQueue<>(), daemon("budget-writer"));
 
+	/** 写超时定时器（显式注入每个预算；与生产共享资源同形：单守护线程）。 */
+	private final ScheduledExecutorService writeTimeoutScheduler =
+			Executors.newSingleThreadScheduledExecutor(daemon("budget-write-timeout"));
+
 	/** 投递身份作用域：写出器按"记录身份优先、请求身份兜底"解析，缺身份则帧不归档不投递。 */
 	private RequestContextUtils.SafeCloseable identity;
 
@@ -75,6 +81,7 @@ class SseChatEmitterWriteBudgetTest {
 	void tearDown() {
 		this.deliveryPool.shutdownNow();
 		this.writerPool.shutdownNow();
+		this.writeTimeoutScheduler.shutdownNow();
 		if (this.identity != null) {
 			this.identity.close();
 		}
@@ -211,7 +218,7 @@ class SseChatEmitterWriteBudgetTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		// 投递走本用例线程（Runnable::run）：下一帧的 drain 入口就在本线程，中断位由它消费。
 		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), Runnable::run, 256,
-				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.on(this.writerPool, 30_000L),
+				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.on(this.writerPool, this.writeTimeoutScheduler, 30_000L),
 				null, null, null);
 		MonitorFaithfulEmitter wire = new MonitorFaithfulEmitter(false, false);
 		out.attach(wire.emitter());
@@ -297,7 +304,7 @@ class SseChatEmitterWriteBudgetTest {
 			warmUpWriter(singleWriter);
 			SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), this.deliveryPool,
 					AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-					SseWriteBudget.on(singleWriter, 300L), null, null, null);
+					SseWriteBudget.on(singleWriter, this.writeTimeoutScheduler, 300L), null, null, null);
 			MonitorFaithfulEmitter slow = new MonitorFaithfulEmitter(true, false);
 			// ① 只挂慢订阅者：没有竞争者 ⇒ 唯一的写线程必然被它的首帧写出占住（顺序可判定）
 			out.attach(slow.emitter());
@@ -352,7 +359,7 @@ class SseChatEmitterWriteBudgetTest {
 			warmUpWriter(singleWriter);
 			SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), this.deliveryPool,
 					AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
-					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.on(singleWriter, 300L),
+					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.on(singleWriter, this.writeTimeoutScheduler, 300L),
 					null, null, null);
 			MonitorFaithfulEmitter slow = new MonitorFaithfulEmitter(true, false);
 			MonitorFaithfulEmitter healthy = new MonitorFaithfulEmitter(false, false);
@@ -429,7 +436,7 @@ class SseChatEmitterWriteBudgetTest {
 
 			SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), this.deliveryPool,
 					AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
-					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.on(queuedWriter, 300L),
+					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.on(queuedWriter, this.writeTimeoutScheduler, 300L),
 					null, null, null);
 			MonitorFaithfulEmitter sub = new MonitorFaithfulEmitter(false, false);
 			out.attach(sub.emitter());
@@ -518,7 +525,7 @@ class SseChatEmitterWriteBudgetTest {
 	private SseChatEmitter budgeted(InMemoryRunStore store, int queueCapacity, long writeTimeoutMillis) {
 		return new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), this.deliveryPool, queueCapacity,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-				SseWriteBudget.on(this.writerPool, writeTimeoutMillis), null, null, null);
+				SseWriteBudget.on(this.writerPool, this.writeTimeoutScheduler, writeTimeoutMillis), null, null, null);
 	}
 
 	/**

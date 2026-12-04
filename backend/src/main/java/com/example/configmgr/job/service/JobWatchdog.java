@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -24,8 +25,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -70,7 +72,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <h2>调度</h2>
  * 仓内无 {@code @EnableScheduling}/{@code @Scheduled}（侦察实测 0 命中），故自建单线程
- * <b>daemon</b> 调度器；<b>不复用</b> {@code AsyncConfig} 作业池（避免观察者与被观察者
+ * <b>daemon</b> 调度器（构造期创建、{@code @PostConstruct} 只挂周期任务、{@code @PreDestroy}
+ * 优雅关闭）；<b>不复用</b> {@code AsyncConfig} 作业池（避免观察者与被观察者
  * 互相饿死，侦察报告 §5-R1）。扫描只取 PENDING/RUNNING（{@link JobRepository#findByStatusIn}
  * 派生查询，不 {@code findAll()} 全表，风险 R4）。
  */
@@ -88,6 +91,12 @@ public class JobWatchdog {
      * 作业级 issue 的 def_code 哨兵（与 ExportJobRunner#JOB_LEVEL_DEF_CODE 同口径）。
      */
     private static final String JOB_LEVEL_DEF_CODE = "-";
+
+    /** 调度器空闲线程回收时间；扫描任务在排队时仍会有工人（队列非空 ⇒ 补建），不会丢拍。 */
+    private static final long WATCHDOG_KEEP_ALIVE_SECONDS = 60L;
+
+    /** 销毁时等待在飞扫描收尾的上界，超时后强制关闭。 */
+    private static final long WATCHDOG_SHUTDOWN_WAIT_MILLIS = 2_000L;
 
     private final JobRepository jobRepository;
     private final JobHeartbeatRegistry heartbeatRegistry;
@@ -130,7 +139,11 @@ public class JobWatchdog {
      */
     private volatile Instant lastScanAt;
 
-    private volatile ScheduledExecutorService scheduler;
+    /** 看门狗调度线程池（构造期创建、随 Bean 销毁关闭；周期扫描任务由 {@link #scanTask} 表示）。 */
+    private final ScheduledExecutorService scheduler;
+
+    /** 周期扫描任务句柄；{@code null} = 尚未调度或在停止后。 */
+    private volatile ScheduledFuture<?> scanTask;
 
     @Autowired
     public JobWatchdog(JobRepository jobRepository, JobHeartbeatRegistry heartbeatRegistry,
@@ -150,18 +163,20 @@ public class JobWatchdog {
         this.issueRepository = issueRepository;
         this.appProperties = appProperties;
         this.clock = clock;
+        CustomizableThreadFactory watchdogThreads = new CustomizableThreadFactory("job-watchdog");
+        watchdogThreads.setDaemon(true);
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, watchdogThreads);
+        executor.setKeepAliveTime(WATCHDOG_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS);
+        executor.allowCoreThreadTimeOut(true);
+        executor.setRemoveOnCancelPolicy(true);
+        this.scheduler = executor;
     }
 
     @PostConstruct
     void start() {
         long scanPeriodMs = scanPeriod().toMillis();
-        ScheduledExecutorService svc = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "job-watchdog");
-            thread.setDaemon(true);
-            return thread;
-        });
-        this.scheduler = svc;
-        svc.scheduleWithFixedDelay(this::scanSafely, scanPeriodMs, scanPeriodMs, TimeUnit.MILLISECONDS);
+        this.scanTask = this.scheduler.scheduleWithFixedDelay(
+                this::scanSafely, scanPeriodMs, scanPeriodMs, TimeUnit.MILLISECONDS);
         log.info("Job watchdog started scanPeriod={} heartbeatInterval={} deadMultiplier={} maxExecutionTime={}"
                         + " beatTtl={} runnerActiveStore={}",
                 scanPeriod(), heartbeatInterval(), deadMultiplier(), maxExecutionTime(),
@@ -170,13 +185,37 @@ public class JobWatchdog {
 
     @PreDestroy
     void stop() {
-        ScheduledExecutorService svc = this.scheduler;
-        if (svc != null) {
-            svc.shutdownNow();
+        ScheduledFuture<?> task = this.scanTask;
+        this.scanTask = null;
+        if (task != null) {
+            try {
+                task.cancel(false);
+            } catch (RuntimeException ex) {
+                log.warn("Job watchdog scan task cancellation failed; scheduler shutdown continues", ex);
+            }
         }
-        // 停机后不再有扫描消费者：判重/防刷屏记忆整体失去意义（作业 id 不复用，重启也不会重扫已判作业）。
-        this.judgedJobIds.clear();
-        this.failClosedLogged.clear();
+        try {
+            shutdownScheduler();
+        } catch (RuntimeException ex) {
+            log.warn("Job watchdog scheduler shutdown failed", ex);
+        } finally {
+            // 停机后不再有扫描消费者：判重/防刷屏记忆整体失去意义（作业 id 不复用，重启也不会重扫已判作业）。
+            this.judgedJobIds.clear();
+            this.failClosedLogged.clear();
+        }
+    }
+
+    /** 优雅关闭调度器：先 shutdown，有限等待，超时强制关闭；中断标记恢复。 */
+    private void shutdownScheduler() {
+        this.scheduler.shutdown();
+        try {
+            if (!this.scheduler.awaitTermination(WATCHDOG_SHUTDOWN_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                this.scheduler.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            this.scheduler.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

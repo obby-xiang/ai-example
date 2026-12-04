@@ -32,6 +32,15 @@ public final class TestRunRegistryFactory {
 		return new RunRegistry(store, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null);
 	}
 
+	/** 显式注入 AI 投递资源（异步投递/attach 保活）的装配。 */
+	public static RunRegistry create(RunStore store, AiProperties properties,
+			AiSseDeliveryResource sseDeliveryResource) {
+		FrameStore frames = RunStoreFrameStore.of(store);
+		NoopWakeBus wakeBus = new NoopWakeBus();
+		return new RunRegistry(store, properties, frames, wakeBus, new FrameWakeListener(wakeBus), null,
+				sseDeliveryResource);
+	}
+
 	/** 允许用例自带 FrameStore（共享流水/钩子）时使用；唤醒仍为默认空总线。 */
 	public static RunRegistry create(RunStore store, AiProperties properties, FrameStore frames) {
 		NoopWakeBus wakeBus = new NoopWakeBus();

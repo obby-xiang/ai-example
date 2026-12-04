@@ -3,6 +3,7 @@ package com.example.configmgr.health;
 import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -12,11 +13,9 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 就绪探针的**有界执行器**：所有维度共享一个总时限，超时维度记 DOWN，调用方按期返回。
@@ -44,7 +43,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 因此 {@code threads} 应 ≥ 探针维度数，队列只是吸收抖动。
  *
  * <h2>生命周期</h2>
- * 由 Spring 以 {@code destroyMethod=close} 管理；关闭后 {@link #probe(List)} 不再提交，
+ * 由 Spring 以 {@code destroyMethod=close} 管理；关闭先 {@code shutdown()} 并在固定上限内等待，
+ * 超时或中断才 {@code shutdownNow()}；关闭后 {@link #probe(List)} 不再提交，
  * 全部维度记 DOWN（端点仍能响应，只是不再宣布就绪）。
  */
 @Slf4j
@@ -58,6 +58,9 @@ public final class ReadinessProbeRunner implements AutoCloseable {
     public static final int DEFAULT_THREADS = 4;
 
     public static final int DEFAULT_QUEUE_CAPACITY = 8;
+
+    /** 关闭时等待在飞探测收尾的固定上限（秒；超时或中断才强制 shutdownNow）。 */
+    private static final long SHUTDOWN_WAIT_SECONDS = 2L;
 
     private final Duration timeout;
 
@@ -85,8 +88,10 @@ public final class ReadinessProbeRunner implements AutoCloseable {
         this.timeout = timeout;
         this.threads = threads;
         this.queueCapacity = queueCapacity;
+        CustomizableThreadFactory probeThreads = new CustomizableThreadFactory("readiness-probe-");
+        probeThreads.setDaemon(true);
         this.executor = new ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(queueCapacity), new DaemonThreadFactory(), new ThreadPoolExecutor.AbortPolicy());
+                new ArrayBlockingQueue<>(queueCapacity), probeThreads, new ThreadPoolExecutor.AbortPolicy());
         // 空闲线程可回收：就绪探测是低频动作，不必常驻 N 条线程（剩余容量仍受 threads 上界约束）
         this.executor.allowCoreThreadTimeOut(true);
     }
@@ -212,7 +217,15 @@ public final class ReadinessProbeRunner implements AutoCloseable {
 
     @Override
     public void close() {
-        this.executor.shutdownNow();
+        this.executor.shutdown();
+        try {
+            if (!this.executor.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                this.executor.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            this.executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
         if (log.isDebugEnabled()) {
             log.debug("Readiness probe runner closed threads={} queue={}", this.threads, this.queueCapacity);
         }
@@ -225,22 +238,6 @@ public final class ReadinessProbeRunner implements AutoCloseable {
      * @param result 结果（超时/饱和/异常都收敛成 DOWN）
      */
     public record Outcome(ReadinessProbe probe, ProbeResult result) {
-    }
-
-    /**
-     * daemon 线程：探针卡住时不得阻止 JVM 退出。
-     */
-    private static final class DaemonThreadFactory implements ThreadFactory {
-
-        private final AtomicInteger counter = new AtomicInteger();
-
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, "readiness-probe-" + this.counter.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        }
-
     }
 
 }

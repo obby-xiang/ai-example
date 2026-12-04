@@ -2,6 +2,7 @@ package com.example.configmgr.task.service;
 
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.common.sse.SseWriteBudget;
+import com.example.configmgr.common.sse.SseWriteResource;
 import com.example.configmgr.config.AppProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -42,7 +43,8 @@ import java.util.function.LongSupplier;
  * <ol>
  * <li><b>锁内只快照</b>：{@code synchronized(list)} 内只 copy 一份 emitter 快照（外加一个
  * "空表即丢弃条目"的原子收尾），任何网络写都不在锁内 —— 单条慢连接不再让同任务的所有推送排队；</li>
- * <li><b>锁外带预算写出</b>：逐 emitter 经 {@link SseWriteBudget}（弹性写出池 + 15s 预算）写出，
+ * <li><b>锁外带预算写出</b>：逐 emitter 经 {@link SseWriteBudget}（共享 {@link SseWriteResource}
+ * 写池 + 15s 预算）写出，
  * 调用线程（作业线程 / 取消接口的 HTTP 线程）最多被占用一个预算就会脱身；超时/失败即摘除该
  * emitter（不再投递）并记日志；</li>
  * <li><b>非 0 生命周期超时</b>：{@code SseEmitter(0L)} → {@code app.task.sse.emitter-timeout}
@@ -206,14 +208,25 @@ public class TaskSseService {
 
     /**
      * Spring 生产装配：任务事件专用调度器 {@code taskEventScheduler}
-     * （{@code TaskSseSchedulerConfig}：2 条守护线程、独立于 AI 看门狗的时间线）。
+     * （{@code TaskSseSchedulerConfig}：2 条守护线程、独立于 AI 看门狗的时间线）与共享 SSE 写资源
+     * （{@link SseWriteResource}，与 AI 通道同一份）。
      *
-     * <p>这是本类唯一的 Spring 构造器；单测/非 Spring 装配走上面几个直接构造器（可传 {@code null}）。
+     * <p>这是本类唯一的 Spring 构造器；单测/非 Spring 装配走上面几个直接构造器（写预算固定直执）。
      */
     @Autowired
     public TaskSseService(AppProperties appProperties, TaskEventBus eventBus,
-                          @Qualifier("taskEventScheduler") ScheduledExecutorService retryScheduler) {
-        this(appProperties, eventBus, System::nanoTime, retryScheduler);
+                          @Qualifier("taskEventScheduler") ScheduledExecutorService retryScheduler,
+                          SseWriteResource writeResource) {
+        this(appProperties, eventBus, System::nanoTime, retryScheduler,
+                writeResource.budget(appProperties.getTask().getSse().getWriteTimeout().toMillis()));
+    }
+
+    /**
+     * 非 Spring 装配：只注入任务事件调度器，写预算固定直执（不引用共享写资源）。
+     */
+    public TaskSseService(AppProperties appProperties, TaskEventBus eventBus,
+                          ScheduledExecutorService retryScheduler) {
+        this(appProperties, eventBus, System::nanoTime, retryScheduler, SseWriteBudget.direct());
     }
 
     /**
@@ -226,12 +239,20 @@ public class TaskSseService {
 
     TaskSseService(AppProperties appProperties, TaskEventBus eventBus,
                    LongSupplier retryNanoClock, ScheduledExecutorService retryScheduler) {
+        this(appProperties, eventBus, retryNanoClock, retryScheduler, SseWriteBudget.direct());
+    }
+
+    /**
+     * 完整装配：显式给出写预算（单测可注入共享/自有执行器，生产由 {@link SseWriteResource} 提供）。
+     */
+    TaskSseService(AppProperties appProperties, TaskEventBus eventBus,
+                   LongSupplier retryNanoClock, ScheduledExecutorService retryScheduler,
+                   SseWriteBudget writeBudget) {
         this.eventBus = eventBus;
         this.retryNanoClock = retryNanoClock;
         this.retryScheduler = retryScheduler;
         AppProperties.Task.Sse sse = appProperties.getTask().getSse();
-        this.writeBudget = SseWriteBudget.on(SseWriteBudget.sharedElasticWriterPool(),
-                sse.getWriteTimeout().toMillis());
+        this.writeBudget = writeBudget;
         this.emitterTimeoutMillis = sse.getEmitterTimeout().toMillis();
     }
 

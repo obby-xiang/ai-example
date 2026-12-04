@@ -6,14 +6,14 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.sse.SseWriteBudget;
-import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
+import com.example.configmgr.common.sse.SseWriteResource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -38,8 +38,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link RedisFrameStore}。
  *
  * <p>
- * T3-1：持有 AiProperties 的构造（Spring 装配路径）会用 {@code app.ai.sse.*} 配置并启用
- * 进程级共享有界投递池；显式传 {@code null} properties 的非 Spring/单测路径保持同步直执，帧序用例的确定性不受影响。
+ * T3-1：持有 AiProperties 的 Spring 装配路径会注入 Spring 管理的 {@link AiSseDeliveryResource}
+ * （{@code app.ai.sse.*} 配置的有界投递池）；不注入该资源的非 Spring/单测路径保持同步直执，
+ * 帧序用例的确定性不受影响。
  */
 @Slf4j
 @Component
@@ -89,9 +90,9 @@ public class RunRegistry {
      * 本注册表创建写出器时使用的投递执行器。
      *
      * <p>
-     * <b>口径（S2-1 修复批）</b>：Spring 生产装配（{@code properties != null}）用进程级共享
-     * 有界投递池（异步，快慢订阅者隔离）；显式传 {@code null} 的非 Spring/单测路径<b>固定同步直执</b>，
-     * 不读进程静态池 —— 静态池一旦被 {@code @SpringBootTest} 装配，该路径就会由"同步直执"
+     * <b>口径（S2-1 修复批）</b>：Spring 装配注入 {@link AiSseDeliveryResource}，用其有界投递池
+     * （异步，快慢订阅者隔离）；未注入资源的非 Spring/单测路径<b>固定同步直执</b>，
+     * 不读任何进程级池 —— 进程级池一旦被 {@code @SpringBootTest} 装配，该路径就会由"同步直执"
      * 悄悄变异步投递，同一 JVM 内出现测试顺序相关竞态（帧序用例要求"发完即到"）。
      */
     private final Executor deliveryExecutor;
@@ -100,11 +101,16 @@ public class RunRegistry {
      * 写出<b>超时预算</b>（包②：SSE 写侧超时预算）。
      *
      * <p>
-     * 口径与投递执行器一致（S2-1）：Spring 生产装配用<b>进程级弹性写出池</b> +
-     * {@code app.ai.sse.write-timeout}；显式传 {@code null} 的非 Spring/单测路径固定 {@link SseWriteBudget#direct()}
-     * —— 不读进程静态池，避免"同一 JVM 内测试顺序相关"（理由同 {@link #deliveryExecutor}）。
+     * 口径与投递执行器一致（S2-1）：Spring 生产装配注入共享 {@link SseWriteResource}，
+     * 用其写池/调度器 + {@code app.ai.sse.write-timeout}；显式不传资源的非 Spring/单测路径固定
+     * {@link SseWriteBudget#direct()} —— 不引用任何进程级池，避免"同一 JVM 内测试顺序相关"。
      */
     private final SseWriteBudget writeBudget;
+
+    /**
+     * Spring 管理的 AI SSE 投递池 / attach 保活资源；{@code null} = 非 Spring 装配（同步直执、无保活）。
+     */
+    private final AiSseDeliveryResource sseDeliveryResource;
 
     /**
      * G5：模型侧裁剪器（null = 不标注模型侧视图）。
@@ -127,22 +133,20 @@ public class RunRegistry {
     private final FrameWakeListener wakeListener;
 
     /**
-     * 本实例是否登记了进程级共享资源 owner（I5：只有登记过的实例才在停机时释放）。
-     */
-    private volatile boolean ownsSharedSseResources;
-
-    /**
      * 生产装配（G5 起多注入模型侧裁剪器）：{@code tool_result} 帧据此挂上"模型视图是否被截断"。
      *
      * <p>{@code resultLimiter} 允许为 null（局部上下文/测试）：为 null 时写出器不标注模型侧视图，
-     * 帧面其余语义不变。
+     * 帧面其余语义不变。{@code writeResource} 是 Spring 管理的共享 SSE 写资源（与任务通道同一 Bean），
+     * 写预算从它取得；{@code sseDeliveryResource} 是 Spring 管理的 AI 投递池/attach 保活资源。
+     * 非 Spring 装配不传这两个资源：写预算直执、投递同步直执、不启用 attach 保活。
      *
      * <p><b>这条 {@code @Autowired} 构造 = Spring 里唯一的装配入口</b>；当前协议下写侧身份始终必需，
      * 没有"装配期打开/关闭身份闸"的开关。
      */
     @Autowired
     public RunRegistry(RunStore store, AiProperties properties, FrameStore frames,
-                       FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter) {
+                       FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter,
+                       SseWriteResource writeResource, AiSseDeliveryResource sseDeliveryResource) {
         this.store = store;
         this.properties = properties;
         this.frames = java.util.Objects.requireNonNull(frames, "Event log FrameStore must not be null");
@@ -152,18 +156,29 @@ public class RunRegistry {
         // 这里按同一份 AiProperties 现造一个，判定与 Spring 注入的 bean 完全一致。
         this.resultLimiter = resultLimiter != null || properties == null ? resultLimiter
                 : new ToolResultLimiter(properties);
-        if (properties != null) {
-            // 超时面治理批① 第 3 项：把绑定后的写侧预算一并登记，供 /api/ai/health 如实回报
-            SseChatEmitter.configureSharedDeliveryPool(properties.getSse().getDeliveryPoolSize(),
-                    properties.getSse().getDeliveryPoolSize() * 64,
-                    properties.getSse().getWriteTimeout().toMillis());
-        }
-        // 池必须先装配再取用（configureSharedDeliveryPool 幂等，首装配者胜）
-        this.deliveryExecutor = properties != null ? SseChatEmitter.sharedDeliveryExecutorOrDirect() : Runnable::run;
-        this.writeBudget = properties != null
-                ? SseWriteBudget.on(SseWriteBudget.sharedElasticWriterPool(),
-                properties.getSse().getWriteTimeout().toMillis())
-                : SseWriteBudget.direct();
+        this.sseDeliveryResource = sseDeliveryResource;
+        this.deliveryExecutor = sseDeliveryResource != null ? sseDeliveryResource.deliveryExecutor() : Runnable::run;
+        long writeTimeoutMillis = properties != null
+                ? properties.getSse().getWriteTimeout().toMillis()
+                : SseWriteBudget.DEFAULT_TIMEOUT_MILLIS;
+        this.writeBudget = writeResource != null ? writeResource.budget(writeTimeoutMillis) : SseWriteBudget.direct();
+    }
+
+    /**
+     * 非 Spring/单测装配：不注入共享写资源，写预算固定 {@link SseWriteBudget#direct()}；投递同步直执。
+     */
+    public RunRegistry(RunStore store, AiProperties properties, FrameStore frames,
+                       FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter) {
+        this(store, properties, frames, wakeBus, wakeListener, resultLimiter, (AiSseDeliveryResource) null);
+    }
+
+    /**
+     * 显式注入 AI 投递资源的非 Spring 装配（单测/局部装配）；写预算仍为直执。
+     */
+    public RunRegistry(RunStore store, AiProperties properties, FrameStore frames,
+                       FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter,
+                       AiSseDeliveryResource sseDeliveryResource) {
+        this(store, properties, frames, wakeBus, wakeListener, resultLimiter, null, sseDeliveryResource);
     }
 
     /**
@@ -192,16 +207,16 @@ public class RunRegistry {
     /**
      * 建一个写出器，并装配装配期的可选能力。
      *
-     * <p><b>F1</b>：只有生产装配（{@code properties != null}）才启用"非驱动方 attach 连接"的本地保活；
-     * 非 Spring/单测路径显式传 {@code null} properties，行为与修复前逐字一致（不起定时器）。
-     * 保活调度器由 {@link SseChatEmitter#sharedAttachKeepaliveScheduler()} 提供（进程级单守护线程）。
+     * <p><b>F1</b>：只有注入该资源的装配（Spring 生产路径）才启用"非驱动方 attach 连接"的本地保活；
+     * 非 Spring/单测路径不传资源，行为与修复前逐字一致（不起定时器）。保活调度器由
+     * {@link AiSseDeliveryResource#attachKeepaliveScheduler()} 提供（单守护线程）。
      */
     private SseChatEmitter newEmitter(String runId, int queueCapacity, int maxFrameBytes) {
         SseChatEmitter emitter = new SseChatEmitter(runId, this.store, this.frames,
                 this.deliveryExecutor, queueCapacity, maxFrameBytes, this.writeBudget, this.wakeBus,
                 this.wakeListener, this.resultLimiter);
-        if (this.properties != null) {
-            emitter.enableAttachKeepalive(SseChatEmitter.sharedAttachKeepaliveScheduler());
+        if (this.sseDeliveryResource != null) {
+            emitter.enableAttachKeepalive(this.sseDeliveryResource.attachKeepaliveScheduler());
         }
         // 本轮身份始终必需：没有身份就不落档/不投递/不发布，由写出器按故障恢复处理。
         return emitter;
@@ -213,6 +228,28 @@ public class RunRegistry {
     public SseChatEmitter find(String runId) {
         EmitterEntry entry = this.emitters.get(LocalRunKey.of(runId));
         return entry == null ? null : entry.emitter();
+    }
+
+    /**
+     * 投递池指标（供 {@code GET /api/ai/health}）：poolSize / active / queueDepth / evicted / 写侧预算。
+     *
+     * <p>池状态来自 Spring 管理的 {@link AiSseDeliveryResource}；非 Spring 装配（无该资源）报 0，
+     * 但仍返回完整键集，调用方无需判空。
+     */
+    public Map<String, Object> deliveryPoolMetrics() {
+        AiSseDeliveryResource resource = this.sseDeliveryResource;
+        Map<String, Object> metrics = new LinkedHashMap<>();
+        metrics.put("poolSize", resource == null ? 0 : resource.getPoolSize());
+        metrics.put("active", resource == null ? 0 : resource.getActiveCount());
+        metrics.put("queueDepth", resource == null ? 0 : resource.getQueueDepth());
+        metrics.put("evicted", SseChatEmitter.evictedTotal());
+        metrics.put("writeTimeoutMs", resource == null
+                ? SseWriteBudget.DEFAULT_TIMEOUT_MILLIS : resource.getWriteTimeoutMillis());
+        metrics.put("writeTimeouts", SseWriteBudget.writeTimeouts());
+        metrics.put("writePoolMaxThreads", SseWriteBudget.DEFAULT_MAX_WRITER_THREADS);
+        metrics.put("writeSaturations", SseWriteBudget.saturations());
+        metrics.put("wakeDispatchSaturations", RedisFrameWakeBus.dispatchSaturations());
+        return metrics;
     }
 
     /**
@@ -377,39 +414,6 @@ public class RunRegistry {
                         + "state unaffected; expiry cleanup catches up)", runId, ex);
             }
         }
-    }
-
-    /**
-     * <b>装配完成后登记共享资源 owner</b>（I5）。
-     *
-     * <p>放在 {@code @PostConstruct} 而不是构造器：直接 {@code new RunRegistry(...)} 的窄路径（单测/
-     * 局部装配）不会登记，也就不会在"没有 Spring 生命周期回调"的情况下泄漏 owner 计数；
-     * 构造失败（Spring 不会回调 {@code @PostConstruct}）同样不会留下计数。
-     */
-    @PostConstruct
-    void registerSharedSseResources() {
-        if (this.properties == null) {
-            return;
-        }
-        SseChatEmitter.registerSharedResourceOwner();
-        this.ownsSharedSseResources = true;
-    }
-
-    /**
-     * <b>应用停机</b>：释放本装配登记的进程级共享资源 owner（I5）。
-     *
-     * <p>静态池是进程级资源：多 Spring Context 并存时，先关闭的上下文只释放自己那一个 owner，
-     * <b>最后一个</b> owner 离开才真正 shutdown 投递池/attach 调度器/共享写出池（见
-     * {@link SseChatEmitter#releaseSharedResourceOwner()}）。运行期语义不受影响。
-     */
-    @PreDestroy
-    void shutdownSharedSseResources() {
-        if (!this.ownsSharedSseResources) {
-            return;
-        }
-        this.ownsSharedSseResources = false;
-        SseChatEmitter.releaseSharedResourceOwner();
-        log.info("SSE shared resource owners released (pools stop when the last owner closes)");
     }
 
     /**

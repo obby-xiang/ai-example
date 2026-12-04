@@ -3074,7 +3074,7 @@ public class AiController {
      * {@code /health} 的 SSE 投递观测面（T3-5 定值回灌补齐，2026-10-09）。
      *
      * <p>
-     * 在 {@link SseChatEmitter#deliveryPoolMetrics()} 的 poolSize/active/queueDepth/evicted 之上
+     * 在 {@link RunRegistry#deliveryPoolMetrics()} 的 poolSize/active/queueDepth/evicted 之上
      * 补两个 T3-5 定值对象（补口依据：`docs/evidence/M2-T3-5-压测证据-DS-V4-Flash.md`
      * §S2.4 与 §【待裁决】6a —— 此前投递队列容量 256 与心跳 2s/5s 在
      * {@code /health} 均不可观测）：
@@ -3089,7 +3089,16 @@ public class AiController {
      * </ul>
      */
     private Map<String, Object> sseDeliverySnapshot() {
-        Map<String, Object> snapshot = new LinkedHashMap<>(SseChatEmitter.deliveryPoolMetrics());
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        Map<String, Object> poolMetrics = this.runRegistry.deliveryPoolMetrics();
+        if (poolMetrics != null) {
+            snapshot.putAll(poolMetrics);
+        }
+        // 测试替身（Mockito 对 Map 返回空 Map）也必须保持观测面四键存在。
+        snapshot.putIfAbsent("poolSize", 0);
+        snapshot.putIfAbsent("active", 0);
+        snapshot.putIfAbsent("queueDepth", 0);
+        snapshot.putIfAbsent("evicted", SseChatEmitter.evictedTotal());
         snapshot.put("queueCapacity", this.properties.getSse().getDeliveryQueueCapacity());
         snapshot.put("heartbeatIntervalMs", Map.of(
                 "suspend", ConfirmGate.HEARTBEAT_SECONDS * 1000L,

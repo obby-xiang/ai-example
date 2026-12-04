@@ -16,6 +16,7 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
@@ -68,6 +69,11 @@ public class RedisTaskEventBus implements TaskEventBus {
 
     private static final String ORIGIN_FIELD = "origin";
     private static final String FRAME_FIELD = "frame";
+
+    /**
+     * 自有派发池的优雅停机等待上限（秒；超时后强制 {@code shutdownNow}）。
+     */
+    private static final long OWNED_SHUTDOWN_WAIT_SECONDS = 2L;
 
     /**
      * 执行器拒绝日志的 WARN 间隔（首次必打，其余按此节流；计数另见 {@link #metrics()}）。
@@ -132,8 +138,8 @@ public class RedisTaskEventBus implements TaskEventBus {
      * 而分发体里是一次带 15s 预算的 SSE 写出 —— 慢连接一多就是无界线程创建。这里注入
      * {@code taskEventDispatchExecutor}（{@code TaskEventDispatchConfig}）。
      *
-     * <p>手工装配（单测/非 Spring）传 {@code null}：此时容器启动前会自建一个<b>同样有界</b>的
-     * 守护池（{@link #ownedDispatchExecutor}），不让任何路径落回无界缺省。
+     * <p>手工装配（单测/非 Spring）传 {@code null}：构造器会创建一个<b>同样有界</b>的守护池
+     * （{@link #ownedDispatchExecutor}），不让任何路径落回无界缺省。
      */
     private final Executor dispatchExecutor;
 
@@ -145,20 +151,20 @@ public class RedisTaskEventBus implements TaskEventBus {
      * 15s 的慢写出后面，重连风暴下越重连越订阅不上。这里注入
      * {@code taskEventSubscriptionExecutor}（{@code TaskEventDispatchConfig}）。
      *
-     * <p>手工装配传 {@code null}：容器启动前自建等价的有界守护池
+     * <p>手工装配传 {@code null}：构造器创建等价的有界守护池
      * （{@link #ownedSubscriptionExecutor}），不落回无界缺省、也不与派发池共用。
      */
     private final Executor subscriptionExecutor;
 
     /**
-     * 未注入 bean 时自有的有界池（容器首次启动时创建，{@link #stop()} 关闭）。
+     * 未注入 bean 时自有的有界派发池（构造器创建，{@link #stop()} 关闭；注入时为 null）。
      */
-    private ThreadPoolExecutor ownedDispatchExecutor;
+    private final ThreadPoolExecutor ownedDispatchExecutor;
 
     /**
-     * 未注入 bean 时自有的有界订阅池（与派发池分开，{@link #stop()} 关闭）。
+     * 未注入 bean 时自有的有界订阅池（构造器创建，与派发池分开，{@link #stop()} 关闭；注入时为 null）。
      */
-    private ThreadPoolExecutor ownedSubscriptionExecutor;
+    private final ThreadPoolExecutor ownedSubscriptionExecutor;
 
     /**
      * 老的单测/手工装配（无可用性判定）。
@@ -187,6 +193,26 @@ public class RedisTaskEventBus implements TaskEventBus {
         this.redisAvailability = redisAvailability;
         this.dispatchExecutor = dispatchExecutor;
         this.subscriptionExecutor = subscriptionExecutor;
+        if (dispatchExecutor == null) {
+            CustomizableThreadFactory dispatchThreads =
+                    new CustomizableThreadFactory("task-event-dispatch-own");
+            dispatchThreads.setDaemon(true);
+            this.ownedDispatchExecutor = new ThreadPoolExecutor(2, 2, 60L, TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<>(256), dispatchThreads, new ThreadPoolExecutor.AbortPolicy());
+        }
+        else {
+            this.ownedDispatchExecutor = null;
+        }
+        if (subscriptionExecutor == null) {
+            CustomizableThreadFactory subscriptionThreads =
+                    new CustomizableThreadFactory("task-event-subscribe-own");
+            subscriptionThreads.setDaemon(true);
+            this.ownedSubscriptionExecutor = new ThreadPoolExecutor(1, 2, 60L, TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<>(64), subscriptionThreads, new ThreadPoolExecutor.AbortPolicy());
+        }
+        else {
+            this.ownedSubscriptionExecutor = null;
+        }
         this.instanceId = "taskbus-" + hostName() + "-pid" + ProcessHandle.current().pid()
                 + "-" + UUID.randomUUID().toString().substring(0, 6);
     }
@@ -353,32 +379,62 @@ public class RedisTaskEventBus implements TaskEventBus {
     }
 
     /**
-     * 应用关闭时停掉按需启动的订阅容器与自有的两个执行器（守护线程不拖住 JVM 退出）。
+     * 应用关闭时停掉按需启动的订阅容器与自有的两个执行器；Spring 注入的池由容器负责关闭。
      */
     @PreDestroy
     void stop() {
         RedisMessageListenerContainer current = this.container;
         this.container = null;
-        if (current != null) {
-            try {
+        try {
+            if (current != null) {
                 current.destroy();
-            } catch (Exception e) {
-                log.warn("Task SSE cross-instance container shutdown failed", e);
             }
         }
-        ThreadPoolExecutor ownedDispatch;
-        ThreadPoolExecutor ownedSubscription;
-        synchronized (this) {
-            ownedDispatch = this.ownedDispatchExecutor;
-            this.ownedDispatchExecutor = null;
-            ownedSubscription = this.ownedSubscriptionExecutor;
-            this.ownedSubscriptionExecutor = null;
+        catch (Exception e) {
+            log.warn("Task SSE cross-instance container shutdown failed", e);
         }
-        if (ownedDispatch != null) {
-            ownedDispatch.shutdownNow();
+        finally {
+            try {
+                shutdownOwned(this.ownedDispatchExecutor, "dispatch");
+            }
+            finally {
+                shutdownOwned(this.ownedSubscriptionExecutor, "subscription");
+            }
         }
-        if (ownedSubscription != null) {
-            ownedSubscription.shutdownNow();
+    }
+
+    /**
+     * 关闭自有有界池：先优雅停止，有限等待后强制关闭，中断标记恢复。
+     *
+     * <p>逐池独立捕获释放失败（有界 WARN，异常对象最后参数），一个池失败不阻断另一个；
+     * Spring 注入的池不经过这里。
+     */
+    private void shutdownOwned(ThreadPoolExecutor executor, String role) {
+        if (executor == null) {
+            return;
+        }
+        boolean interrupted = false;
+        try {
+            executor.shutdown();
+            if (!executor.awaitTermination(OWNED_SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+                if (!executor.awaitTermination(OWNED_SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                    log.warn("Task SSE owned {} executor did not terminate after bounded wait", role);
+                }
+            }
+        }
+        catch (InterruptedException e) {
+            interrupted = true;
+            executor.shutdownNow();
+            log.warn("Task SSE owned {} executor shutdown interrupted, forced shutdownNow", role, e);
+        }
+        catch (RuntimeException e) {
+            log.warn("Task SSE owned {} executor shutdown failed", role, e);
+        }
+        finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -463,56 +519,25 @@ public class RedisTaskEventBus implements TaskEventBus {
     }
 
     /**
-     * 分发执行器：优先用 Spring 注入的有界池；手工装配时自建等价的守护池。
+     * 分发执行器：只选择 Spring 注入池或构造器自有的有界池（两者必有其一）。
      *
      * <p>套一层"拒绝即丢帧"的壳：队列满时不能把拒绝异常抛回 Redis 订阅线程（那会打断同连接上
      * 其它任务的投递）。丢帧计数 + 首次/每 100 次 WARN，不静默。
      */
     private Executor dispatchExecutor() {
-        Executor injected = this.dispatchExecutor;
-        if (injected != null) {
-            return new DropFrameExecutor(injected, this.dispatchRejections, this.dispatchFailures);
-        }
-        synchronized (this) {
-            if (this.ownedDispatchExecutor == null) {
-                this.ownedDispatchExecutor = new ThreadPoolExecutor(2, 2, 60L, TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(256),
-                        runnable -> {
-                            Thread thread = new Thread(runnable, "task-event-dispatch-own");
-                            thread.setDaemon(true);
-                            return thread;
-                        },
-                        new ThreadPoolExecutor.AbortPolicy());
-            }
-            return new DropFrameExecutor(this.ownedDispatchExecutor, this.dispatchRejections,
-                    this.dispatchFailures);
-        }
+        Executor target = this.dispatchExecutor != null ? this.dispatchExecutor : this.ownedDispatchExecutor;
+        return new DropFrameExecutor(target, this.dispatchRejections, this.dispatchFailures);
     }
 
     /**
-     * 订阅/退订执行器：与分发池分开，注入的 bean 或自建守护池都保持有界。
+     * 订阅/退订执行器：只选择注入池或构造器自有的有界池，两者都与分发池分开。
      *
      * <p>拒绝时改为<b>调用线程内联执行</b>并计数/告警，不静默丢弃 subscribe/unsubscribe ——
      * 订阅任务被丢会让容器内部的等待悬挂，重连后也补不回来。
      */
     private Executor subscriptionExecutor() {
-        Executor injected = this.subscriptionExecutor;
-        if (injected != null) {
-            return new InlineOnRejectExecutor(injected, this.subscriptionRejections);
-        }
-        synchronized (this) {
-            if (this.ownedSubscriptionExecutor == null) {
-                this.ownedSubscriptionExecutor = new ThreadPoolExecutor(1, 2, 60L, TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(64),
-                        runnable -> {
-                            Thread thread = new Thread(runnable, "task-event-subscribe-own");
-                            thread.setDaemon(true);
-                            return thread;
-                        },
-                        new ThreadPoolExecutor.AbortPolicy());
-            }
-            return new InlineOnRejectExecutor(this.ownedSubscriptionExecutor, this.subscriptionRejections);
-        }
+        Executor target = this.subscriptionExecutor != null ? this.subscriptionExecutor : this.ownedSubscriptionExecutor;
+        return new InlineOnRejectExecutor(target, this.subscriptionRejections);
     }
 
     /**

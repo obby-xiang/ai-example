@@ -9,11 +9,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -60,10 +60,11 @@ class SseWriteBudgetTest {
             thread.setDaemon(true);
             return thread;
         });
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         try {
             CountDownLatch started = new CountDownLatch(1);
             CountDownLatch release = new CountDownLatch(1);
-            SseWriteBudget budget = SseWriteBudget.on(writer, 200L);
+            SseWriteBudget budget = SseWriteBudget.on(writer, scheduler, 200L);
             long before = SseWriteBudget.writeTimeouts();
 
             long startedAt = System.nanoTime();
@@ -80,6 +81,7 @@ class SseWriteBudgetTest {
         }
         finally {
             writer.shutdownNow();
+            scheduler.shutdownNow();
         }
     }
 
@@ -90,7 +92,8 @@ class SseWriteBudgetTest {
             thread.setDaemon(true);
             return thread;
         });
-        SseWriteBudget budget = SseWriteBudget.on(writer, 1_000L);
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        SseWriteBudget budget = SseWriteBudget.on(writer, scheduler, 1_000L);
         try {
             AtomicReference<String> thread = new AtomicReference<>();
             SseWriteBudget.Result result = budget.write(() -> thread.set(Thread.currentThread().getName()));
@@ -101,6 +104,7 @@ class SseWriteBudgetTest {
         }
         finally {
             writer.shutdownNow();
+            scheduler.shutdownNow();
         }
     }
 
@@ -111,7 +115,8 @@ class SseWriteBudgetTest {
             thread.setDaemon(true);
             return thread;
         });
-        SseWriteBudget budget = SseWriteBudget.on(writer, 1_000L);
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        SseWriteBudget budget = SseWriteBudget.on(writer, scheduler, 1_000L);
         try {
             IOException disconnected = new IOException("客户端断开");
             SseWriteBudget.Result result = budget.write(() -> {
@@ -123,6 +128,7 @@ class SseWriteBudgetTest {
         }
         finally {
             writer.shutdownNow();
+            scheduler.shutdownNow();
         }
     }
 
@@ -167,36 +173,7 @@ class SseWriteBudgetTest {
                 .isGreaterThan(SseWriteBudget.DEFAULT_TIMEOUT_MILLIS);
     }
 
-    @Test
-    void sharedElasticWriterPoolIsIdempotentAndDaemon() {
-        ExecutorService first = SseWriteBudget.sharedElasticWriterPool();
-        ExecutorService second = SseWriteBudget.sharedElasticWriterPool();
-
-        assertThat(second).as("进程级写出池幂等装配").isSameAs(first);
-    }
-
-    // ── 硬上限与饱和（资源修复批） ──────────────────────────────────────────
-
-    /**
-     * <b>写出池必须有硬上限</b>（资源修复批）：旧池是 {@code maximumPoolSize = Integer.MAX_VALUE}
-     * + {@code SynchronousQueue} 的"弹性"形，字节码头注释把上界推导成"线程峰值 ≈ 并发订阅者数"。
-     * 但"订阅者数"本身没有硬界（多实例 + 多连接 + 客户端不读也不断开），而每条卡住的写要占一个
-     * 线程直到客户端断开 / 容器 120s 写超时 / 15s 预算三者先到 —— 于是"弹性"= 线程数可被外部拉高。
-     * 这里把上界钉成常量：{@code DEFAULT_MAX_WRITER_THREADS}。
-     */
-    @Test
-    void sharedWriterPoolHasAHardThreadCap() {
-        ExecutorService pool = SseWriteBudget.sharedElasticWriterPool();
-
-        assertThat(SseWriteBudget.sharedWriterPoolMaxThreads())
-                .as("写线程硬上限 = 单一事实源")
-                .isEqualTo(SseWriteBudget.DEFAULT_MAX_WRITER_THREADS)
-                .isPositive()
-                .isLessThan(Integer.MAX_VALUE);
-        assertThat(((java.util.concurrent.ThreadPoolExecutor) pool).getMaximumPoolSize())
-                .as("共享写出池的最大线程数必须是硬界，而不是 Integer.MAX_VALUE")
-                .isEqualTo(SseWriteBudget.DEFAULT_MAX_WRITER_THREADS);
-    }
+    // ── 饱和（资源修复批） ──────────────────────────────────────────────────
 
     /**
      * <b>饱和 = 摘除"触发本次写出的订阅者"，不是继续开线程</b>。
@@ -220,6 +197,7 @@ class SseWriteBudgetTest {
                     thread.setDaemon(true);
                     return thread;
                 }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         try {
             // 占满两条写出线程（SynchronousQueue 无法排队 ⇒ 池已饱和）
             for (int i = 0; i < 2; i++) {
@@ -236,7 +214,7 @@ class SseWriteBudgetTest {
             assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
 
             long saturationsBefore = SseWriteBudget.saturations();
-            SseWriteBudget.Result result = SseWriteBudget.on(bounded, 5_000L).write(() -> {
+            SseWriteBudget.Result result = SseWriteBudget.on(bounded, scheduler, 5_000L).write(() -> {
             });
 
             assertThat(result.outcome()).as("池饱和 ⇒ 独立的 SATURATED 结果（不是 FAILED/超时）")
@@ -249,6 +227,7 @@ class SseWriteBudgetTest {
         finally {
             release.countDown();
             bounded.shutdownNow();
+            scheduler.shutdownNow();
         }
     }
 
@@ -351,17 +330,5 @@ class SseWriteBudgetTest {
     @EnableConfigurationProperties(AiProperties.class)
     static class AiPropertiesOnlyConfig {
 
-    }
-
-    /** 取预算内部的写出执行器（白盒：本类无对外可观测面，且它正是"是否走池"的判据）。 */
-    private static Object executorOf(SseWriteBudget budget) {
-        try {
-            Field field = SseWriteBudget.class.getDeclaredField("executor");
-            field.setAccessible(true);
-            return field.get(budget);
-        }
-        catch (ReflectiveOperationException ex) {
-            throw new IllegalStateException("读不出 SseWriteBudget#executor", ex);
-        }
     }
 }

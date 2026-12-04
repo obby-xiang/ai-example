@@ -16,6 +16,7 @@ import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
@@ -29,8 +30,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -187,6 +189,10 @@ public class JobHeartbeatRegistry {
             """, Long.class);
     private static final String REVOKED_VALUE_PREFIX = "REVOKED|";
     private static final int HEARTBEAT_PIPELINE_BATCH = 32;
+    /** ticker 空闲线程回收时间；周期任务在排队时仍会有工人（队列非空 ⇒ 补建），不会丢拍。 */
+    private static final long TICKER_KEEP_ALIVE_SECONDS = 60L;
+    /** 销毁时等待在飞 tick 收尾的上界，超时后强制关闭。 */
+    private static final long TICKER_SHUTDOWN_WAIT_MILLIS = 2_000L;
 
     private static final String LOCAL_HOST = hostName();
     private static final String INSTANCE_ID = "runner-" + LOCAL_HOST + "-pid"
@@ -237,8 +243,11 @@ public class JobHeartbeatRegistry {
     private final AtomicLong generationWriteFailures = new AtomicLong();
     private final ConcurrentMap<Long, AuthorityCache> authorityCache = new ConcurrentHashMap<>();
 
-    /** 进程级共享心跳续期器（懒启动；只在 redis 模式且本实例有在跑 runner 时存在）。 */
-    private volatile ScheduledExecutorService ticker;
+    /** 进程级共享心跳续期线程池（构造期创建、随 Bean 销毁关闭；周期任务由 {@link #tickerTask} 表示）。 */
+    private final ScheduledExecutorService ticker;
+
+    /** ticker 的周期任务句柄：{@code null} 或已取消/完成 = ticker 未运行；池本身保持可重用。 */
+    private volatile ScheduledFuture<?> tickerTask;
 
     @Autowired
     public JobHeartbeatRegistry(StringRedisTemplate redis,
@@ -252,6 +261,13 @@ public class JobHeartbeatRegistry {
         this.beatTtl = beatTtlFor(appProperties);
         this.jobRepository = jobRepository;
         this.cancellationRegistry = cancellationRegistry;
+        CustomizableThreadFactory tickerThreads = new CustomizableThreadFactory("job-heartbeat-ticker");
+        tickerThreads.setDaemon(true);
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, tickerThreads);
+        scheduler.setKeepAliveTime(TICKER_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS);
+        scheduler.allowCoreThreadTimeOut(true);
+        scheduler.setRemoveOnCancelPolicy(true);
+        this.ticker = scheduler;
     }
 
     /**
@@ -483,33 +499,34 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    /** ticker 是否在跑（诊断/断言用）。 */
+    /** ticker 周期任务是否在跑（诊断/断言用）。 */
     boolean isTickerRunning() {
-        return this.ticker != null;
+        ScheduledFuture<?> task = this.tickerTask;
+        return task != null && !task.isDone() && !task.isCancelled();
     }
 
+    /** 首个 runner 登记时挂上周期任务；已有在跑任务则不重复调度。 */
     private void ensureTicker() {
-        if (!redisMode || this.ticker != null) {
+        if (!redisMode) {
             return;
         }
         synchronized (this) {
-            if (this.ticker != null) {
+            // 与 stopTickerIfIdle 同一把锁的闭环：登记与排期之间若末个 runner 已退出，
+            // 这里必须看到空集合直接返回，否则会留下没有 runner 的永久周期任务。
+            if (this.activeRunners.isEmpty()) {
+                return;
+            }
+            if (this.ticker.isShutdown()) {
+                log.warn("Shared heartbeat ticker not scheduled (registry already destroyed)");
+                return;
+            }
+            ScheduledFuture<?> task = this.tickerTask;
+            if (task != null && !task.isDone() && !task.isCancelled()) {
                 return;
             }
             long periodMs = Math.max(1_000L, this.beatTtl.toMillis() / 3);
-            ScheduledExecutorService svc = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread thread = new Thread(() -> {
-                    // 全局 ticker 不承载任何调用者身份：线程创建时先清掉从创建者继承来的 TTL 绑定，
-                    // 否则这条守护线程会把"最近启动 runner 的调用者"身份一直带在身上。
-                    try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
-                        r.run();
-                    }
-                }, "job-heartbeat-ticker");
-                thread.setDaemon(true);
-                return thread;
-            });
-            svc.scheduleWithFixedDelay(this::tickSafely, periodMs, periodMs, TimeUnit.MILLISECONDS);
-            this.ticker = svc;
+            this.tickerTask = this.ticker.scheduleWithFixedDelay(
+                    this::tickSafely, periodMs, periodMs, TimeUnit.MILLISECONDS);
             if (log.isDebugEnabled()) {
                 log.debug("Shared heartbeat ticker started periodMs={} beatTtl={}", periodMs, this.beatTtl);
             }
@@ -517,8 +534,8 @@ public class JobHeartbeatRegistry {
     }
 
     private void tickSafely() {
-        // 心跳 ticker 是全局的，没有"单作业记录身份"：每拍显式 denied，清掉继承/上一拍残留的身份，
-        // 避免这条进程级线程长期持有最近启动者的租户/用户身份。
+        // ticker 是进程级的，没有"单作业记录身份"：工人线程由首个提交者创建、可能继承其 InheritableThreadLocal，
+        // 因此每一拍都显式 denied，清掉继承/上一拍残留的身份。
         try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
             tickOnce();
         } catch (Throwable t) {
@@ -527,30 +544,47 @@ public class JobHeartbeatRegistry {
         }
     }
 
+    /**
+     * 末个 runner 退出：只取消周期任务，池保持可用，下一次登记直接重新调度。
+     * 与 {@link #ensureTicker()} 使用同一把锁：排期决策必须在锁内看到非空集合，取消决策在锁内看到空集合，
+     * 二者不会互相穿插出「空集合 + 周期任务」的终态。
+     */
     private void stopTickerIfIdle() {
-        ScheduledExecutorService svc;
         synchronized (this) {
             if (!this.activeRunners.isEmpty()) {
                 return;
             }
-            svc = this.ticker;
-            this.ticker = null;
-        }
-        if (svc != null) {
-            svc.shutdownNow();
+            cancelTickerTask();
         }
     }
 
-    /** 应用关闭：停掉 ticker（守护线程，不拖住退出）。 */
+    /** 取消周期任务（幂等；调用方持有本实例锁）。在飞的 tick 允许跑完，不打断。 */
+    private void cancelTickerTask() {
+        ScheduledFuture<?> task = this.tickerTask;
+        this.tickerTask = null;
+        if (task != null) {
+            try {
+                task.cancel(false);
+            } catch (RuntimeException ex) {
+                log.warn("Shared heartbeat ticker task cancellation failed; pool shutdown continues", ex);
+            }
+        }
+    }
+
+    /** 应用关闭：取消周期任务并优雅关闭池（有界等待，超时强制关闭）。 */
     @PreDestroy
     void stopTicker() {
-        ScheduledExecutorService svc;
         synchronized (this) {
-            svc = this.ticker;
-            this.ticker = null;
+            cancelTickerTask();
         }
-        if (svc != null) {
-            svc.shutdownNow();
+        this.ticker.shutdown();
+        try {
+            if (!this.ticker.awaitTermination(TICKER_SHUTDOWN_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                this.ticker.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            this.ticker.shutdownNow();
+            Thread.currentThread().interrupt();
         }
     }
 

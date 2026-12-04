@@ -508,34 +508,34 @@ class SseChatEmitterDeliveryTest {
 		}
 	}
 
-	// ── S2-1：两参构造（单测/非 Spring）固定同步直执，不读进程静态池 ──────────
+	// ── S2-1：两参构造（单测/非 Spring）固定同步直执，不读任何共享资源 ──────────
 
 	/**
-	 * S3-3（修复批第 2 轮）用例加固：原构造在"静态池未装配"的隔离运行时里<b>修复前代码也能过</b>
-	 * （两参路径即使去读静态池，读到的也是 null ⇒ 回落同步直执），对缺陷不敏感。加固办法是
-	 * 用例内先按生产 Spring 路径装配进程级静态池，再构造两参注册表 —— 修复前代码此时会拿到
-	 * 静态池（异步投递 + 写线程 ≠ 调用线程），两条断言必红。
+	 * S3-3（修复批第 2 轮）用例加固：仅断言"两参路径是同步直执"对缺陷不敏感 —— 修复前代码若去读
+	 * 进程静态池，在未装配时同样回落同步直执。加固办法是用例内显式创建一个共享投递资源
+	 * （异步池确实存在），再构造两参注册表：修复前代码会读到它（异步投递 + 写线程 ≠ 调用线程），
+	 * 两条断言必红。现在共享资源只在构造器/Bean 中创建，不存在可被隐式读取的进程静态池。
 	 */
 	@Test
 	void twoArgRegistryAlwaysDeliversInlineAndNeverReadsTheSharedPool() throws Exception {
 		AiProperties defaults = new AiProperties();
-		SseChatEmitter.configureSharedDeliveryPool(defaults.getSse().getDeliveryPoolSize(),
-				defaults.getSse().getDeliveryPoolSize() * 64);
-		assertThat(SseChatEmitter.sharedDeliveryExecutorOrDirect())
-				.as("前置：进程级静态池已装配（修复前的两参路径会读到它）").isInstanceOf(ThreadPoolExecutor.class);
+		try (AiSseDeliveryResource resource = new AiSseDeliveryResource(defaults)) {
+			assertThat(resource.deliveryExecutor())
+					.as("前置：显式共享投递池存在（修复前的两参路径会读到静态池）").isInstanceOf(ThreadPoolExecutor.class);
 
-		InMemoryRunStore store = new InMemoryRunStore();
-		SseChatEmitter out = TestRunRegistryFactory.create(store, null).of(RUN_ID);
-		TerminalSemanticsEmitter wire = new TerminalSemanticsEmitter(false);
-		out.attach(wire.emitter());
+			InMemoryRunStore store = new InMemoryRunStore();
+			SseChatEmitter out = TestRunRegistryFactory.create(store, null).of(RUN_ID);
+			TerminalSemanticsEmitter wire = new TerminalSemanticsEmitter(false);
+			out.attach(wire.emitter());
 
-		String callingThread = Thread.currentThread().getName();
-		out.delta("直执");
-		assertThat(wire.awaitFrames(1, 5L)).isTrue();
-		assertThat(wire.sendThreads()).as("S2-1：两参构造的写出发生在调用线程（同步直执）")
-				.containsExactly(callingThread);
-		assertThat((Executor) fieldOf(out, "deliveryExecutor")).as("S2-1：两参构造不读进程静态池")
-				.isNotInstanceOf(ThreadPoolExecutor.class);
+			String callingThread = Thread.currentThread().getName();
+			out.delta("直执");
+			assertThat(wire.awaitFrames(1, 5L)).isTrue();
+			assertThat(wire.sendThreads()).as("S2-1：两参构造的写出发生在调用线程（同步直执）")
+					.containsExactly(callingThread);
+			assertThat((Executor) fieldOf(out, "deliveryExecutor")).as("S2-1：两参构造不读共享资源")
+					.isNotInstanceOf(ThreadPoolExecutor.class);
+		}
 	}
 
 	// ── S3-1 不变量锚定：实时队列容量 < 归档窗口，且只有一处缺省 ──────────────

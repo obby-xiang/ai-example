@@ -1,12 +1,14 @@
 package com.example.configmgr.task.config;
 
 import com.alibaba.ttl.threadpool.TtlExecutors;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 任务通道 SSE 的<b>专用</b>有界事件调度器（线程治理·T-01/T-03）。
@@ -25,8 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 不多开线程就足以覆盖"每个任务一次重试"的量级；</li>
  * <li>{@code setRemoveOnCancelPolicy(true)}：末订阅会 {@code cancel} 尚未到期的重试任务，
  * 不开这条策略它们会在延迟队列里滞留到原定 10s 到期（队列里堆"已取消的空任务"）；</li>
- * <li>停机：{@code shutdownNow}（守护线程 + 一次性重试任务，中断不产生业务终态，
- * 与 AI 运行池"停机不得中断在飞轮次"的口径分属不同资源）；</li>
+ * <li>停机：由 {@link TaskEventSchedulerLifecycle} 组合持有原生调度器，先 {@code shutdown()}，
+ * 固定有限等待，超时或中断才 {@code shutdownNow()}；不继承池、不重复关闭容器池；</li>
  * <li>身份（<b>勿误读</b>）：{@link TtlExecutors} 包装只为与其它调度器保持同一纪律 ——
  * 在<b>提交时刻</b>捕获、执行时回放提交侧的 {@code TransmittableThreadLocal} 快照；
  * 它<b>不是</b>重试回调的身份来源：{@code TaskSseService#runRemoteRetry} 在重试体里显式开
@@ -44,26 +46,70 @@ public class TaskSseSchedulerConfig {
 	/** 任务通道事件线程数（有界；重试是每任务一次的一次性动作）。 */
 	private static final int EVENT_SCHEDULER_THREADS = 2;
 
-	/** 事件线程编号（{@code task-sse-event-N}）。 */
-	private static final AtomicInteger EVENT_THREAD_NO = new AtomicInteger();
+	/** 关闭时等待在飞重试收尾的固定上限（秒；超时或中断才强制 shutdownNow）。 */
+	private static final long SHUTDOWN_WAIT_SECONDS = 2L;
+
+	/**
+	 * 调度器的唯一生命周期 owner：由 Spring 销毁并关闭原生池。
+	 */
+	@Bean(name = "taskEventSchedulerLifecycle", destroyMethod = "close")
+	public TaskEventSchedulerLifecycle taskEventSchedulerLifecycle() {
+		return new TaskEventSchedulerLifecycle(EVENT_SCHEDULER_THREADS);
+	}
 
 	/**
 	 * 任务通道专用调度器：供 {@code TaskSseService} 的延迟重试使用。
 	 *
 	 * <p>与 {@code aiStreamWatchdog} 相互独立，避免跨模块共用 2 条判定线程（见类注）。
+	 * 本 Bean 禁用推断销毁（{@code destroyMethod = ""}），原生池只由
+	 * {@link TaskEventSchedulerLifecycle#close()} 释放，避免重复关闭。
 	 */
-	@Bean(name = "taskEventScheduler", destroyMethod = "shutdownNow")
-	public ScheduledExecutorService taskEventScheduler() {
-		ScheduledThreadPoolExecutor raw = new ScheduledThreadPoolExecutor(EVENT_SCHEDULER_THREADS, runnable -> {
-			Thread thread = new Thread(runnable, "task-sse-event-" + EVENT_THREAD_NO.incrementAndGet());
-			thread.setDaemon(true);
-			return thread;
-		});
-		// 已取消的延迟任务立即出队（末订阅会 cancel 未到期的重试）。
-		raw.setRemoveOnCancelPolicy(true);
-		// 停机后不再执行已排期的重试（避免对已关闭的 Redis/上下文发请求）。
-		raw.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-		return TtlExecutors.getTtlScheduledExecutorService(raw);
+	@Bean(name = "taskEventScheduler", destroyMethod = "")
+	public ScheduledExecutorService taskEventScheduler(
+			@Qualifier("taskEventSchedulerLifecycle") TaskEventSchedulerLifecycle lifecycle) {
+		return lifecycle.scheduler();
+	}
+
+	/**
+	 * 组合式生命周期 owner：持有原生调度器与 TTL 包装，由 Spring 在销毁时关闭一次。
+	 *
+	 * <p>不继承任何线程池；调度器只在构造器创建。关闭时先 {@code shutdown()}（停机策略会取消
+	 * 已排期的延迟/周期任务），固定有限等待，超时或中断才 {@code shutdownNow()} 并恢复 interrupt。
+	 */
+	public static final class TaskEventSchedulerLifecycle implements AutoCloseable {
+
+		private final ScheduledThreadPoolExecutor scheduler;
+
+		private final ScheduledExecutorService ttlScheduler;
+
+		TaskEventSchedulerLifecycle(int threads) {
+			CustomizableThreadFactory eventThreads = new CustomizableThreadFactory("task-sse-event-");
+			eventThreads.setDaemon(true);
+			this.scheduler = new ScheduledThreadPoolExecutor(threads, eventThreads);
+			// 已取消的延迟任务立即出队（末订阅会 cancel 未到期的重试）。
+			this.scheduler.setRemoveOnCancelPolicy(true);
+			// 停机后不再执行已排期的重试（避免对已关闭的 Redis/上下文发请求）。
+			this.scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+			this.ttlScheduler = TtlExecutors.getTtlScheduledExecutorService(this.scheduler);
+		}
+
+		ScheduledExecutorService scheduler() {
+			return this.ttlScheduler;
+		}
+
+		@Override
+		public void close() {
+			this.scheduler.shutdown();
+			try {
+				if (!this.scheduler.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
+					this.scheduler.shutdownNow();
+				}
+			}
+			catch (InterruptedException e) {
+				this.scheduler.shutdownNow();
+				Thread.currentThread().interrupt();
+			}
+		}
 	}
 
 }

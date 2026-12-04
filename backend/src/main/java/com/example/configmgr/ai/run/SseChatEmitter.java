@@ -38,14 +38,10 @@ import java.util.OptionalLong;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -206,7 +202,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * ⇒ A 处于请求前压缩（L2 摘要单次最长 60s）、慢工具或上游静默时，B 的 attach 连接一帧都收不到，
  * 前端 40s 首帧 / 45s 帧间看门狗于是把正常轮次判死。<b>本实例不是该 run 驱动方</b>（{@link #beginDrive()}
  * 从未在本写出器上调用）时，本类为该写出器起<b>一个</b>本地保活节拍（共享单线程调度器，见
- * {@link #sharedAttachKeepaliveScheduler()}），发无业务 {@code seq} 的 {@code heartbeat}：
+ * {@link AiSseDeliveryResource#attachKeepaliveScheduler()}），发无业务 {@code seq} 的 {@code heartbeat}：
  * 不入档、不取业务号、不写 {@code ai:beat}/{@code ai:activity}、不发唤醒 —— 归档、序号、有序交付
  * 与真实驱动路径全部不变。终帧投出（含回放/唤醒补到的终帧）、{@link #complete()}、最后一个订阅者
  * 离开、或本实例转为驱动方都会停机；节拍体还会自检条件并自我取消（不漏停，也不"每 attach 一个定时器"）。
@@ -220,7 +216,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 于是 <b>M ≥ 池容量</b> 条"不读也不断开"的连接即可让全进程 SSE 停投，且在 120s 兜底到来前不自愈。
  * 本包补齐写侧预算：
  * <ul>
- * <li><b>写出移出投递池</b>：{@link #beginBudgetedWrite} 把单帧 {@code send} 提到弹性写出池
+ * <li><b>写出移出投递池</b>：{@link #beginBudgetedWrite} 把单帧 {@code send} 提到共享写资源
  * （{@link SseWriteBudget#writeAsync}），<b>投递线程立即交还</b>，不等 {@code future.get}；
  * 本线程最多只做"提交 + 交还"，完成/超时（{@code app.ai.sse.write-timeout}，缺省 15s，
  * 取值论证见 {@link SseWriteBudget#DEFAULT_TIMEOUT_MILLIS}）由回调继续下一帧或摘除
@@ -249,57 +245,16 @@ public class SseChatEmitter {
     private static final int TRANSCRIPT_LOG_SEGMENT_LIMIT = 20;
 
     /**
-     * 进程级共享资源的实例所有者；池本体只在所有者构造器中创建并随所有者关闭。
-     */
-    private static volatile SharedResources sharedResources;
-
-    private static final class SharedResources {
-
-        private final ThreadPoolExecutor deliveryPool;
-
-        private final ScheduledExecutorService attachKeepaliveScheduler;
-
-        SharedResources(int poolSize, int poolQueueCapacity, ScheduledExecutorService existingAttachScheduler) {
-            if (poolSize > 0) {
-                this.deliveryPool = new ThreadPoolExecutor(poolSize, poolSize, 60L, TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(poolQueueCapacity), Executors.defaultThreadFactory(),
-                        new ThreadPoolExecutor.AbortPolicy());
-                this.deliveryPool.allowCoreThreadTimeOut(true);
-            } else {
-                this.deliveryPool = null;
-            }
-            if (existingAttachScheduler != null) {
-                this.attachKeepaliveScheduler = existingAttachScheduler;
-            } else {
-                ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1,
-                        runnable -> Executors.defaultThreadFactory().newThread(() -> {
-                            // 共享调度线程不得继承首个触发者的身份信息。
-                            try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
-                                runnable.run();
-                            }
-                        }));
-                scheduler.setKeepAliveTime(60L, TimeUnit.SECONDS);
-                scheduler.allowCoreThreadTimeOut(true);
-                scheduler.setRemoveOnCancelPolicy(true);
-                scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-                this.attachKeepaliveScheduler = scheduler;
-            }
-        }
-
-    }
-
-    /**
-     * 写侧单帧预算的<b>实际值</b>（毫秒，装配时由 {@code app.ai.sse.write-timeout} 注入）。
-     *
-     * <p>超时面治理批① 第 3 项：{@code /api/ai/health} 的 {@code writeTimeoutMs} 必须读配置面的真实值，
-     * 不能恒报编译期缺省 15000（否则改配置后可观测面说谎）。未装配 ⇒ 缺省值。
-     */
-    private static volatile long sharedWriteTimeoutMs = SseWriteBudget.DEFAULT_TIMEOUT_MILLIS;
-
-    /**
      * 投递池指标：累计摘除的订阅者数（溢出 / 写出失败 / 池拒绝共用，供 /api/ai/health）。
      */
     private static final AtomicLong EVICTED_TOTAL = new AtomicLong();
+
+    /**
+     * 累计摘除的订阅者数（进程级；供 {@code GET /api/ai/health}）。
+     */
+    public static long evictedTotal() {
+        return EVICTED_TOTAL.get();
+    }
 
     // ── 背压与回放分页的显式有界参数（P1-06 / P1-07） ─────────────────────────
 
@@ -465,7 +420,7 @@ public class SseChatEmitter {
      * 包②：单帧写出的<b>超时预算</b>（{@link SseWriteBudget}）。
      *
      * <p>
-     * 生产装配（{@link RunRegistry}）给的是"弹性写出池 + {@code app.ai.sse.write-timeout}"；
+     * 生产装配（{@link RunRegistry}）给的是"共享写资源 + {@code app.ai.sse.write-timeout}"；
      * 未显式给出时回落 {@link SseWriteBudget#direct()}（调用线程内写出、无预算），
      * 与修复前的行为逐字等价 —— 既有单测的确定性不受影响。
      */
@@ -556,11 +511,6 @@ public class SseChatEmitter {
      * 本地保活必须<b>明显早于</b>两条看门狗，又不必比驱动侧更密 —— 取同一个 5s。
      */
     public static final long DEFAULT_ATTACH_KEEPALIVE_INTERVAL_MILLIS = 5_000L;
-
-    /**
-     * F1：进程级<b>共享</b>保活调度器由 {@link #sharedResources} 的实例所有者持有。
-     * 每个写出器最多一个定时任务；网络写出和归档读取走既有有界投递池。
-     */
 
     /**
      * 装配进来的保活调度器（{@code null} = 不启用本地保活：单测/非 Spring 路径）。
@@ -851,169 +801,6 @@ public class SseChatEmitter {
     }
 
     /**
-     * 装配进程级共享投递池（{@link RunRegistry} 用 {@code AiProperties} 调一次；幂等）。
-     *
-     * <p>
-     * 池形参：{@code corePoolSize = maxPoolSize = 池容量（工作线程数，R3 语义）}，
-     * 有界任务队列 + AbortPolicy —— 提交被拒时由 {@link #submitDrain} 摘除
-     * 触发本次提交的订阅者。
-     */
-    public static synchronized void configureSharedDeliveryPool(int poolSize, int poolQueueCapacity) {
-        configureSharedDeliveryPool(poolSize, poolQueueCapacity, SseWriteBudget.DEFAULT_TIMEOUT_MILLIS);
-    }
-
-    /**
-     * 装配进程级共享投递池，并登记<b>写侧超时预算的实际值</b>（超时面治理批① 第 3 项）。
-     *
-     * <p>此前 {@link #deliveryPoolMetrics()} 里 {@code writeTimeoutMs} 恒为编译期缺省 15000 ——
-     * {@code /api/ai/health} 于是对"运维把 {@code app.ai.sse.write-timeout} 改成 8s"这件事
-     * 一律说 15000（配置面与可观测面两套话）。现在由装配方（{@link RunRegistry}）把绑定后的
-     * 实际值传进来，指标恒等于配置面。
-     *
-     * @param writeTimeoutMs 单帧写出预算（毫秒；非正 ⇒ 回落
-     *                       {@link SseWriteBudget#DEFAULT_TIMEOUT_MILLIS}，与启动期 fail-fast 守卫同口径）
-     */
-    public static synchronized void configureSharedDeliveryPool(int poolSize, int poolQueueCapacity,
-                                                                long writeTimeoutMs) {
-        sharedWriteTimeoutMs = writeTimeoutMs > 0 ? writeTimeoutMs : SseWriteBudget.DEFAULT_TIMEOUT_MILLIS;
-        SharedResources current = sharedResources;
-        if (current == null || current.deliveryPool == null) {
-            sharedResources = new SharedResources(poolSize, poolQueueCapacity,
-                    current == null ? null : current.attachKeepaliveScheduler);
-        }
-    }
-
-    /**
-     * 共享投递池（未装配时回落同步直执，测试与非 Spring 场景的默认）。
-     */
-    public static Executor sharedDeliveryExecutorOrDirect() {
-        SharedResources current = sharedResources;
-        ThreadPoolExecutor pool = current == null ? null : current.deliveryPool;
-        return pool != null ? pool : Runnable::run;
-    }
-
-    /**
-     * 共享资源的<b>装配 owner 计数</b>（I5）：实例资源所有者只在<b>最后一个</b> Spring Context 关闭时
-     * 才 shutdown 其持有的池。多上下文/嵌入式场景下，一个上下文关闭不得打断兄弟上下文的投递。
-     */
-    private static final AtomicInteger SHARED_RESOURCE_OWNERS = new AtomicInteger();
-
-    /**
-     * 注册一个 owner（{@link RunRegistry} 构造时调用；幂等按次数配对 {@link #releaseSharedResourceOwner()}）。
-     */
-    public static synchronized void registerSharedResourceOwner() {
-        SHARED_RESOURCE_OWNERS.incrementAndGet();
-    }
-
-    /**
-     * 释放一个 owner；<b>只有最后一个 owner</b>离开时才真正关闭共享池（含共享写出池）。
-     * 这样多 Context 并存时先关闭的上下文不会让兄弟上下文停投。
-     */
-    public static synchronized void releaseSharedResourceOwner() {
-        if (SHARED_RESOURCE_OWNERS.decrementAndGet() > 0) {
-            return;
-        }
-        SHARED_RESOURCE_OWNERS.set(0);
-        try {
-            shutdownSharedResources();
-        } finally {
-            try {
-                SseWriteBudget.shutdownSharedWriterPool();
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("sse-writer-pool-close")) log.warn("shared writer pool close failed", ex);
-            }
-        }
-    }
-
-    /**
-     * <b>优雅停机</b>：关闭进程级共享投递池与 attach 保活调度器（幂等，可由
-     * {@link #releaseSharedResourceOwner()} 在最后一个 owner 离开时调用；关闭后仍可被下一次装配重新创建）。
-     *
-     * <p>资源所有者是实例，两个池均由它持有并在这里关闭，避免多 Spring Context / 嵌入式部署下
-     * 旧上下文遗留线程与内存引用。先 {@code shutdown()} 让在途写出收尾，有界等待后再
-     * {@code shutdownNow()}。
-     *
-     * <p>不改变正常投递语义：关闭只发生在应用停机；运行期的装配/取用路径逐字不变。
-     */
-    public static synchronized void shutdownSharedResources() {
-        SharedResources current = sharedResources;
-        sharedResources = null;
-        if (current != null) {
-            try {
-                shutdownGracefully(current.deliveryPool, 2_000L);
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("sse-delivery-close")) log.warn("shared delivery pool close failed", ex);
-            }
-            try {
-                shutdownGracefully(current.attachKeepaliveScheduler, 1_000L);
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("sse-attach-scheduler-close"))
-                    log.warn("attach keepalive scheduler close failed", ex);
-            }
-        }
-    }
-
-    /**
-     * 有界优雅关闭（{@code null} = no-op）：先 shutdown，等不到再 shutdownNow。
-     */
-    private static void shutdownGracefully(ExecutorService executor, long waitMillis) {
-        if (executor == null) {
-            return;
-        }
-        executor.shutdown();
-        try {
-            if (!executor.awaitTermination(waitMillis, TimeUnit.MILLISECONDS)) {
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            executor.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    /**
-     * 投递池指标（供 {@code GET /api/ai/health}）：poolSize / active / queueDepth / evicted / 写超时预算。
-     */
-    public static Map<String, Object> deliveryPoolMetrics() {
-        SharedResources current = sharedResources;
-        ThreadPoolExecutor pool = current == null ? null : current.deliveryPool;
-        Map<String, Object> metrics = new LinkedHashMap<>();
-        metrics.put("poolSize", pool == null ? 0 : pool.getCorePoolSize());
-        metrics.put("active", pool == null ? 0 : pool.getActiveCount());
-        metrics.put("queueDepth", pool == null ? 0 : pool.getQueue().size());
-        metrics.put("evicted", EVICTED_TOTAL.get());
-        // 包②（纯增量键）：写侧超时预算与其命中次数 —— 写超时是"慢客户端"的直接观测面。
-        // 超时面治理批① 第 3 项：报装配进来的实际值（= app.ai.sse.write-timeout），不是编译期缺省。
-        metrics.put("writeTimeoutMs", sharedWriteTimeoutMs);
-        metrics.put("writeTimeouts", SseWriteBudget.writeTimeouts());
-        // 资源修复批（纯增量键）：写出池的硬上限与饱和次数 —— "慢连接把写线程占满"的直接观测面。
-        metrics.put("writePoolMaxThreads", SseWriteBudget.sharedWriterPoolMaxThreads());
-        metrics.put("writeSaturations", SseWriteBudget.saturations());
-        // P2-06（纯增量键）：唤醒派发执行器饱和次数（饱和时改为调用线程内联，不丢订阅通知）。
-        metrics.put("wakeDispatchSaturations", RedisFrameWakeBus.dispatchSaturations());
-        return metrics;
-    }
-
-    /**
-     * F1：进程级<b>共享</b>保活调度器（资源所有者懒建、幂等；单线程，随所有者关闭）。
-     *
-     * <p>它只服务"本实例不是该 run 驱动方"的 attach 连接：每写出器最多一个定时任务，
-     * 且只在有订阅者且未终态期间存在（见 {@link #syncAttachKeepalive()} / {@link #stopAttachKeepalive()}）。
-     */
-    public static ScheduledExecutorService sharedAttachKeepaliveScheduler() {
-        SharedResources current = sharedResources;
-        if (current != null) {
-            return current.attachKeepaliveScheduler;
-        }
-        synchronized (SseChatEmitter.class) {
-            if (sharedResources == null) {
-                sharedResources = new SharedResources(0, 0, null);
-            }
-            return sharedResources.attachKeepaliveScheduler;
-        }
-    }
-
-    /**
      * F1：装配"非驱动方 attach 连接"的本地保活（{@link RunRegistry} 的生产装配调用一次；幂等）。
      *
      * <p>不传调度器（单测/非 Spring 装配）⇒ 本地保活不启用，行为与修复前逐字一致。
@@ -1095,8 +882,8 @@ public class SseChatEmitter {
      * {@code TurnKeepalive} 发真实心跳，不再叠加本地保活；</li>
      * <li><b>终态/退订即停</b>：终帧投出（{@link #terminalFrameSeen}）、{@link #complete()}、
      * 最后一个订阅者离开、或本实例转为驱动方，都取消唯一那个定时任务；</li>
-     * <li><b>不泄漏</b>：进程级共享调度器单线程；每写出器最多<b>一个</b> {@link ScheduledFuture}，
-     * 不是"每 attach 一个"。节拍体还会自检条件并自我取消（兜住漏停的路径）。</li>
+     * <li><b>不泄漏</b>：共享调度器（Spring 管理的单线程）由所有写出器复用；每写出器最多<b>一个</b>
+     * {@link ScheduledFuture}，不是"每 attach 一个"。节拍体还会自检条件并自我取消（兜住漏停的路径）。</li>
      * </ul>
      */
     private void syncAttachKeepalive() {
@@ -5673,7 +5460,7 @@ public class SseChatEmitter {
                     }
                     case SATURATED -> {
                         releaseWriteSlotIfNeverStarted(sub, started);
-                        evict(sub, "write pool saturated (concurrent writes at hard limit " + SseWriteBudget.sharedWriterPoolMaxThreads() + ")");
+                        evict(sub, "write pool saturated (concurrent writes at hard limit " + SseWriteBudget.DEFAULT_MAX_WRITER_THREADS + ")");
                         finishDrain(sub);
                     }
                     // 异步写路径不产出 INTERRUPTED（没有阻塞 get）；真实线程中断由
@@ -5730,7 +5517,7 @@ public class SseChatEmitter {
      * 正常路径（无中断）不产生任何副作用。
      *
      * <p>若中断发生在<b>某次写正在飞</b>期间，本方法不会在写线程里被调用、也不把中断归因于那次写：
-     * 该次写由 15s 单帧预算（{@link SseWriteBudget#writeAsync} 的超时回调）与停机时关闭写池收敛。
+     * 该次写由 15s 单帧预算（{@link SseWriteBudget#writeAsync} 的超时回调）与停机时关闭共享写资源收敛。
      */
     private boolean isConsumeInterruptAndEvict(Subscription sub) {
         if (!Thread.interrupted()) {

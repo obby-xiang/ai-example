@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.example.configmgr.common.sse.SseWriteResource;
 import com.example.configmgr.config.AppProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -77,52 +78,56 @@ class TaskSseServiceTest {
 
     @Test
     void aStuckEmitterDoesNotBlockOtherPublishesForTheSameTask() throws Exception {
-        TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(400L));
-        BlockingEmitter stuck = new BlockingEmitter();
-        RecordingEmitter healthy = new RecordingEmitter();
-        List<SseEmitter> list = subscribersOf(service, TASK_ID);
-        list.add(stuck);
-        list.add(healthy);
+        try (SseWriteResource writeResource = new SseWriteResource()) {
+            TaskSseService service = budgetedService(propertiesWithWriteTimeout(400L), writeResource);
+            BlockingEmitter stuck = new BlockingEmitter();
+            RecordingEmitter healthy = new RecordingEmitter();
+            List<SseEmitter> list = subscribersOf(service, TASK_ID);
+            list.add(stuck);
+            list.add(healthy);
 
-        Thread first = new Thread(() -> service.publish(TASK_ID, "JOB_PROGRESS", Map.of("pct", 1)));
-        first.setDaemon(true);
-        first.start();
-        assertThat(stuck.awaitFirstSend(5L)).as("第一条 publish 已卡在慢 emitter 的写出里").isTrue();
+            Thread first = new Thread(() -> service.publish(TASK_ID, "JOB_PROGRESS", Map.of("pct", 1)));
+            first.setDaemon(true);
+            first.start();
+            assertThat(stuck.awaitFirstSend(5L)).as("第一条 publish 已卡在慢 emitter 的写出里").isTrue();
 
-        // 第二条 publish：修复前它排在 synchronized(list) 上等第一条的写结束（慢连接 = 永不结束）；
-        // 修复后锁内只快照，它在自己的写预算内返回。
-        Thread second = new Thread(() -> service.publish(TASK_ID, "JOB_PROGRESS", Map.of("pct", 2)));
-        second.setDaemon(true);
-        long before = System.nanoTime();
-        second.start();
-        second.join(5_000L);
-        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
+            // 第二条 publish：修复前它排在 synchronized(list) 上等第一条的写结束（慢连接 = 永不结束）；
+            // 修复后锁内只快照，它在自己的写预算内返回。
+            Thread second = new Thread(() -> service.publish(TASK_ID, "JOB_PROGRESS", Map.of("pct", 2)));
+            second.setDaemon(true);
+            long before = System.nanoTime();
+            second.start();
+            second.join(5_000L);
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
 
-        assertThat(second.isAlive()).as("同任务的第二条 publish 不得被慢连接挡在锁上（修复前必挂）").isFalse();
-        assertThat(elapsedMillis).as("第二条 publish 的耗时落在自己的写预算量级内").isLessThan(4_000L);
-        assertThat(healthy.payloads()).as("健康订阅者照常收到帧").isNotEmpty();
+            assertThat(second.isAlive()).as("同任务的第二条 publish 不得被慢连接挡在锁上（修复前必挂）").isFalse();
+            assertThat(elapsedMillis).as("第二条 publish 的耗时落在自己的写预算量级内").isLessThan(4_000L);
+            assertThat(healthy.payloads()).as("健康订阅者照常收到帧").isNotEmpty();
 
-        first.join(5_000L);
-        stuck.release();
-        assertThat(awaitListSize(list, 1, 3L)).as("卡住的 emitter 已被摘除（前端 EventSource 重连）").isTrue();
+            first.join(5_000L);
+            stuck.release();
+            assertThat(awaitListSize(list, 1, 3L)).as("卡住的 emitter 已被摘除（前端 EventSource 重连）").isTrue();
+        }
     }
 
     // ── 写超时：摘除 + 空表条目清理 ──────────────────────────────────────────
 
     @Test
     void writeTimeoutRemovesTheStuckEmitterAndPrunesTheEmptyEntry() throws Exception {
-        TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(300L));
-        BlockingEmitter stuck = new BlockingEmitter();
-        subscribersOf(service, TASK_ID).add(stuck);
+        try (SseWriteResource writeResource = new SseWriteResource()) {
+            TaskSseService service = budgetedService(propertiesWithWriteTimeout(300L), writeResource);
+            BlockingEmitter stuck = new BlockingEmitter();
+            subscribersOf(service, TASK_ID).add(stuck);
 
-        long before = System.nanoTime();
-        service.publish(TASK_ID, "JOB_PROGRESS", Map.of("pct", 1));
-        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
+            long before = System.nanoTime();
+            service.publish(TASK_ID, "JOB_PROGRESS", Map.of("pct", 1));
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
 
-        assertThat(elapsedMillis).as("调用线程按写预算脱身（不随阻塞写无限期挂住）").isLessThan(3_000L);
-        assertThat(emittersOf(service)).as("写超时摘除最后一个订阅者后，空表条目一并清理（原实现只删元素）")
-                .doesNotContainKey(TASK_ID);
-        stuck.release();
+            assertThat(elapsedMillis).as("调用线程按写预算脱身（不随阻塞写无限期挂住）").isLessThan(3_000L);
+            assertThat(emittersOf(service)).as("写超时摘除最后一个订阅者后，空表条目一并清理（原实现只删元素）")
+                    .doesNotContainKey(TASK_ID);
+            stuck.release();
+        }
     }
 
     // ── 首帧失败：sendEvent 消费返回值并摘除（2026-10-10 复核 S3-2 收口） ───────
@@ -213,6 +218,12 @@ class TaskSseServiceTest {
         AppProperties properties = new AppProperties();
         properties.getTask().getSse().setWriteTimeout(Duration.ofMillis(writeTimeoutMillis));
         return properties;
+    }
+
+    /** 写预算走真实共享写资源（单测显式注入；生产由 Spring 注入同一 Bean）。 */
+    private static TaskSseService budgetedService(AppProperties properties, SseWriteResource writeResource) {
+        return new TaskSseService(properties, TaskEventBus.inProcess(), System::nanoTime, null,
+                writeResource.budget(properties.getTask().getSse().getWriteTimeout().toMillis()));
     }
 
     /**

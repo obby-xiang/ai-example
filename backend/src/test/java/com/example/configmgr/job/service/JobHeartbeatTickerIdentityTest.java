@@ -30,7 +30,8 @@ import static org.mockito.Mockito.when;
  *
  * <p>
  * 本单点锁：ticker 真正跑一拍时，回调线程上 {@link RequestContextUtils#currentOrNull()} 必须是
- * {@code null}（tick 必须显式 denied 清理继承/残留身份）。
+ * {@code null}（tick 必须显式 denied 清理继承/残留身份），且这一拍跑在 {@code job-heartbeat-ticker}
+ * 前缀的受管线程上（Spring {@code CustomizableThreadFactory} 会在前缀后追加序号）。
  */
 class JobHeartbeatTickerIdentityTest {
 
@@ -72,7 +73,8 @@ class JobHeartbeatTickerIdentityTest {
 			}
 
 			assertThat(ticked.await(10, TimeUnit.SECONDS)).as("ticker 必须在 10s 内跑出一拍").isTrue();
-			assertThat(tickerThreadName.get()).as("这一拍必须跑在心跳 ticker 线程上").isEqualTo("job-heartbeat-ticker");
+			assertThat(tickerThreadName.get()).as("这一拍必须跑在心跳 ticker 线程上")
+				.startsWith("job-heartbeat-ticker");
 			assertThat(identityOnTickerThread.get())
 				.as("全局心跳 ticker 没有单作业身份：不得继承/残留启动 runner 的调用者身份")
 				.isNull();

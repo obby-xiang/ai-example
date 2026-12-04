@@ -12,15 +12,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -197,6 +198,9 @@ public class SessionGate {
 			return 0
 			""", Long.class);
 
+	/** 看门狗调度器的有限停机等待上限（秒；超时后强制 {@code shutdownNow}）。 */
+	private static final long WATCHDOG_SHUTDOWN_WAIT_SECONDS = 2L;
+
 	private final StringRedisTemplate redis;
 
 	private final AiProperties.Session.Lock lockProperties;
@@ -230,11 +234,9 @@ public class SessionGate {
 		this.redis = redis;
 		this.lockProperties = properties.getSession().getLock();
 		this.clock = clock;
-		this.watchdog = Executors.newSingleThreadScheduledExecutor(runnable -> {
-			Thread thread = new Thread(runnable, "ai-session-lock-watchdog");
-			thread.setDaemon(true);
-			return thread;
-		});
+		CustomizableThreadFactory watchdogThreads = new CustomizableThreadFactory("ai-session-lock-watchdog");
+		watchdogThreads.setDaemon(true);
+		this.watchdog = new ScheduledThreadPoolExecutor(1, watchdogThreads);
 	}
 
 	/**
@@ -244,13 +246,60 @@ public class SessionGate {
 	 * 还挂着周期任务。守护线程不阻止 JVM 退出，但多 Spring Context / 嵌入式部署下旧上下文的任务会
 	 * 继续对 Redis 续期（引用旧锁键/旧 holder）——停机后它没有任何归属者可取消。这里只停调度，
 	 * <b>不主动释放 Redis 锁</b>：锁按 TTL 自然到期，进程死亡/停机都不改变跨实例互斥语义。
+	 *
+	 * <p>每个 holder 的取消失败独立记录 WARN，不阻断其他 holder；调度器关闭放在保证执行的
+	 * {@code finally} 中，先 {@code shutdown()} 并在固定上限内等待，超时或中断才 {@code shutdownNow()}。
+	 * 聚合异常以首个为主、后续 {@code addSuppressed}，全部释放完成后才抛出。
 	 */
 	@PreDestroy
 	void shutdown() {
-		for (Holder holder : List.copyOf(this.inProcess.values())) {
-			cancelWatchdog(holder);
+		RuntimeException failure = null;
+		try {
+			for (Holder holder : List.copyOf(this.inProcess.values())) {
+				try {
+					cancelWatchdog(holder);
+				}
+				catch (RuntimeException e) {
+					log.warn("Session gate watchdog cancel failed sessionId={} runId={}", holder.sessionId,
+							holder.runId, e);
+					failure = accumulate(failure, e);
+				}
+			}
 		}
-		this.watchdog.shutdownNow();
+		finally {
+			try {
+				shutdownWatchdog();
+			}
+			catch (RuntimeException e) {
+				log.warn("Session gate watchdog scheduler shutdown failed", e);
+				failure = accumulate(failure, e);
+			}
+		}
+		if (failure != null) {
+			throw failure;
+		}
+	}
+
+	private static RuntimeException accumulate(RuntimeException primary, RuntimeException next) {
+		if (primary == null) {
+			return next;
+		}
+		primary.addSuppressed(next);
+		return primary;
+	}
+
+	/** 优雅停止看门狗调度器：固定有限等待，超时或中断时强制关闭并恢复 interrupt。 */
+	private void shutdownWatchdog() {
+		this.watchdog.shutdown();
+		try {
+			if (!this.watchdog.awaitTermination(WATCHDOG_SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
+				this.watchdog.shutdownNow();
+			}
+		}
+		catch (InterruptedException e) {
+			this.watchdog.shutdownNow();
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	/**
