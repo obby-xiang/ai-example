@@ -13,7 +13,9 @@ import org.apache.commons.lang3.StringUtils;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class StringUpperCaseConverter extends StdConverter<Object, String> {
 
-    /** 字符串大写转换器实例 */
+    /**
+     * 字符串大写转换器实例
+     */
     public static final StringUpperCaseConverter INSTANCE = new StringUpperCaseConverter();
 
     @Override

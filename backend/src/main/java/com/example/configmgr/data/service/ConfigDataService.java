@@ -78,7 +78,7 @@ public class ConfigDataService {
     }
 
     /**
-     * 带查询条件的分页列表（S4.4b 遗留 3：列表端点补 {@code conditions} 入参）。
+     * 带查询条件的分页列表。
      *
      * <p>口径与导出作业（{@link com.example.configmgr.job.service.ExportJobRunner}）<b>同源</b>：
      * 都走 {@link ConditionEvaluator} 逐行求值，故"翻页看到的行"与"导出的行"不会打架。

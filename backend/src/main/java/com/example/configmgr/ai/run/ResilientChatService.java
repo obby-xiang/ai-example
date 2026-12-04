@@ -266,8 +266,8 @@ public class ResilientChatService {
      * 记忆存储层（边界修复后的写入通道）。
      *
      * <p>生产由 {@code AiModelConfig} 的 {@code ChatMemoryRepository} bean 注入；直接 {@code new} 本类的
-     * 单测可走 12 参兼容构造器（为 {@code null}，回落 {@link ChatMemory} 的旧写入口）。注入的是
-     * {@link RunUpsertChatMemoryRepository} 时，写回一律走
+     * 单测可走 12 参构造器（{@code chatMemoryRepository} 为 {@code null} 时回落 {@link ChatMemory} 写入）。
+     * 注入的是 {@link RunUpsertChatMemoryRepository} 时，写回一律走
      * {@link RunUpsertChatMemoryRepository#upsertRun}（按 run 块 upsert + 会话级 CAS）——
      * 同一会话里并存的另一条 run（挂起轮续跑 + 新开一轮）的块因此不会被整窗覆盖删掉。</p>
      */
@@ -1998,7 +1998,9 @@ public class ResilientChatService {
         return false;
     }
 
-    /** 读本轮待决条目并判定收尾纠正（读失败 = 不纠正：宁可少问一次，也不在不确定状态多驱动一拍）。 */
+    /**
+     * 读本轮待决条目并判定收尾纠正（读失败 = 不纠正：宁可少问一次，也不在不确定状态多驱动一拍）。
+     */
     /**
      * run 级"已纠正"标记（随快照 context 持久化：跨实例/跨续跑都只纠正一次）。
      */

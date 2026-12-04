@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * {@code cluster} profile 的<b>启动前闸门</b>（B23L1 批① Cluster 硬阻断 / 评审 Minor 4）。
+ * {@code cluster} profile 的<b>启动前闸门</b>。
  *
  * <h2>为什么需要它</h2>
  * {@code application-cluster.yml} 把种子节点写成无默认值的 {@code ${AI_REDIS_CLUSTER_NODES}}，
@@ -22,7 +22,7 @@ import java.util.List;
  *
  * <p>所以这里做一次显式校验：cluster profile 下节点清单必须非空、且不含占位符残文；
  * 否则<b>启动直接失败</b>并点名 {@code AI_REDIS_CLUSTER_NODES}。默认（standalone）profile 下本类
- * 不装配，行为与改造前完全一致。
+ * 不装配。
  *
  * <h2>边界</h2>
  * 只读属性、不建连接、不改任何 Redis 配置；判定失败抛 {@link IllegalStateException}
@@ -32,13 +32,19 @@ import java.util.List;
 @Profile("cluster")
 public class RedisClusterTopologyGuard {
 
-	/** 种子节点属性名（与 {@code application-cluster.yml} 同键）。 */
+	/**
+	 * 种子节点属性名（与 {@code application-cluster.yml} 同键）。
+	 */
 	public static final String NODES_PROPERTY = "spring.data.redis.cluster.nodes";
 
-	/** 本 profile 期望的 env 变量（报错文案里点名它，运维才知道该配什么）。 */
+	/**
+	 * 本 profile 期望的 env 变量（报错文案里点名它，运维才知道该配什么）。
+	 */
 	public static final String NODES_ENV = "AI_REDIS_CLUSTER_NODES";
 
-	/** {@code host:port} 形状（host 非空白、port 为纯数字；不做 DNS/端口范围校验 —— 那是建连的事）。 */
+	/**
+	 * {@code host:port} 形状（host 非空白、port 为纯数字；不做 DNS/端口范围校验 —— 那是建连的事）。
+	 */
 	static final java.util.regex.Pattern HOST_PORT = java.util.regex.Pattern.compile("^\\S+:\\d+$");
 
 	public RedisClusterTopologyGuard(Environment environment) {
@@ -54,7 +60,7 @@ public class RedisClusterTopologyGuard {
 				throw new IllegalStateException("cluster profile has an unresolved Redis seed node (current = " + node
 						+ "); configure environment variable " + NODES_ENV + " as a comma-separated host:port list");
 			}
-			// host:port 形状校验（评审 Minor 5）：漏端口的条目（如 "10.0.0.11"）也是"配置错"，
+			// host:port 形状校验：漏端口的条目（如 "10.0.0.11"）也是"配置错"，
 			// 但如果不在这里挡，它要到建连时才炸，报错是一句 "Unable to connect"，运维看不出是漏写端口。
 			if (!HOST_PORT.matcher(node.trim()).matches()) {
 				throw new IllegalStateException("Invalid Redis seed node for cluster profile: '" + node

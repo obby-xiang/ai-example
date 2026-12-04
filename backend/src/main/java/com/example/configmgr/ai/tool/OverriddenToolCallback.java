@@ -45,7 +45,9 @@ public final class OverriddenToolCallback implements ToolCallback {
         return delegate.call(toolInput, toolContext);
     }
 
-    /** 原回调（测试断言"执行路径未被替换"用）。 */
+    /**
+     * 原回调（测试断言"执行路径未被替换"用）。
+     */
     public ToolCallback delegate() {
         return delegate;
     }

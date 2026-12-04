@@ -42,10 +42,14 @@ export type PendingStatus =
   | 'FRONTEND_RESULT'
   /** T2a-D#2（C2）：前端工具取消终态（用户放弃/渲染器不可用），结局帧 status 实发值 */
   | 'FRONTEND_CANCELLED'
-  /** 整轮取消（ConfirmGate#cancel 落地）实发值；T2a 返修（S1）起映射到 cancelled 终态 */
+  /**
+   * 整轮取消（`ConfirmGate#cancel` 落地）的实发值；映射到 `cancelled` 终态。
+   */
   | 'CANCELLED'
   | 'EXECUTED'
-  /** 入参被 schema 安全闸拒绝（SpToolCallingManager#rejectFrontendArguments）实发值，T2a 返修（S1）补入 */
+  /**
+   * 入参被 schema 安全闸拒绝（`SpToolCallingManager#rejectFrontendArguments`）的实发值。
+   */
   | 'REJECTED_ARGUMENTS'
   /** DC-14 T1：防线③（执行兜底）拦截 —— 越 scope 的工具调用未执行 */
   | 'BLOCKED'
@@ -203,7 +207,7 @@ export const SseFrameTypes = [
 export type SseFrameType = (typeof SseFrameTypes)[number]
 
 /**
- * 超时阶段（批次3 / AR-06）：三种收尾失败必须能被调用方区分，不能一律说成"断流"。
+ * 超时阶段：三种收尾失败必须能被调用方区分，不能一律说成"断流"。
  *
  * - `connect`：`fetch` 到响应头之间超时（请求可能根本没到后端）；
  * - `first-frame`：响应已建立，但一个 SSE 帧都没收到；
@@ -376,7 +380,7 @@ export interface SseConfirmRequestFrame extends SseFrameBase {
   /** H1 确认门预检摘要（可选增量；缺省 = 旧帧，门卡不渲染预检区） */
   preflight?: ToolPreflight | null
   /**
-   * 批4-D（用户 2026-10-23 裁决）：本次确认**不可撤销**（后端 `ToolMeta.Category.P`，
+   * 本次确认**不可撤销**（后端 `ToolMeta.Category.P`，
    * 当前唯一 = `start_publish`）—— 前端据此在门卡上叠加复选框（勾选才放行「批准」）。
    *
    * 可选增量：缺省/`false` = 普通确认卡按真实参数与预检展示必要业务字段和后果，
@@ -413,7 +417,7 @@ export interface SseFrontendToolRequestFrame extends SseFrameBase {
   args?: string
   /**
    * 前端工具回执等待上限（秒）。**可选**：`generative_form` 等人工填写场景后端不设上限，
-   * 帧里不带本字段（去超时裁决 2026-10-20）；有值的即时执行类工具仍成对下发。
+   * 帧里不带本字段；有值的即时执行类工具仍成对下发。
    */
   timeoutSeconds?: number
   /** DC-14 T4 同口径：绝对到期时刻（epoch 毫秒；后端 Long 为十进制字符串，兼容旧 number）；与 `timeoutSeconds` 成对出现（无上限时缺省）。 */
@@ -475,16 +479,16 @@ export interface SseHeartbeatFrame extends SseFrameBase {
   /** 已等待秒数（服务端钟；仅对账口径） */
   waitedSeconds?: number
   /**
-   * 批次3：阶段心跳。`streaming` 是既有的流式保活；`compacting` 是**请求前同步压缩**的
+   * 阶段心跳。`streaming` 是流式保活；`compacting` 是**请求前同步压缩**的
    * 独立保活（首轮 `start` 之后、压缩完成之前）；`preparing` 用于"已 start、快照未建"的
-   * 重挂窗口。缺键 = 旧后端，按普通保活处理（不进入任何阶段）。
+   * 重挂窗口。缺键 = 服务端未标注阶段，按普通保活处理（不进入任何阶段）。
    */
   phase?: 'streaming' | 'compacting' | 'preparing' | string
   /**
-   * 批次3：本阶段**真实已用毫秒数**（服务端钟，单点取值）。
+   * 本阶段**真实已用毫秒数**（服务端钟，单点取值）。
    *
-   * 前端只用它显示"已用 N 秒"，**不据此折算百分比**；缺键 = 服务端未提供（旧后端 /
-   * 仅保活的心跳），前端不得编造数字。
+   * 前端只用它显示"已用 N 秒"，**不据此折算百分比**；缺键 = 服务端未提供
+   * （仅保活的心跳），前端不得编造数字。
    */
   elapsedMs?: number
   [key: string]: unknown
@@ -593,7 +597,7 @@ export interface SseErrorFrame extends SseFrameBase {
   code: string
   message: string
   /**
-   * 批次2 / AR-05（additive）：`true` = 这条 error 的语义是<b>终态暂不可确认</b>（中性视图），
+   * `true` = 这条 error 的语义是<b>终态暂不可确认</b>（中性视图），
    * 不是普通失败。`code` 仍可是 `AI_REDIS_UNAVAILABLE` —— 前端**只能**认本显式键
    * （或 `turn_end=unconfirmed`），不得拿故障码推断"可能成功"。
    */

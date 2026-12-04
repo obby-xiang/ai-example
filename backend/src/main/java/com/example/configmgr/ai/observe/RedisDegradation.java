@@ -25,43 +25,69 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class RedisDegradation {
 
-	/** A1：{@code ai:fence:run:<runId>} 读取失败（认领侧 fail-closed）。 */
+	/**
+	 * A1：{@code ai:fence:run:<runId>} 读取失败（认领侧 fail-closed）。
+	 */
 	public static final String A1_FENCE_READ = "a1.fence.read";
 
-	/** A3：事件日志 Stream 的 {@code XRANGE} 读取失败。 */
+	/**
+	 * A3：事件日志 Stream 的 {@code XRANGE} 读取失败。
+	 */
 	public static final String A3_FRAME_RANGE_READ = "a3.frameRange.read";
 
-	/** A4：事件日志 Stream 的末号探测（{@code XREVRANGE}）失败。 */
+	/**
+	 * A4：事件日志 Stream 的末号探测（{@code XREVRANGE}）失败。
+	 */
 	public static final String A4_FRAME_TAIL_READ = "a4.frameTail.read";
 
-	/** A5：取消标志读取失败（调用方据此判"未知"，不再折成"未取消"）。 */
+	/**
+	 * A5：取消标志读取失败（调用方据此判"未知"，不再折成"未取消"）。
+	 */
 	public static final String A5_CANCEL_READ = "a5.cancel.read";
 
-	/** A5：取消状态回答为 UNKNOWN（含 5s 退避期未访问 Redis 的拍）。 */
+	/**
+	 * A5：取消状态回答为 UNKNOWN（含 5s 退避期未访问 Redis 的拍）。
+	 */
 	public static final String A5_CANCEL_UNKNOWN = "a5.cancelUnknown";
 
-	/** A6：决策 guard（{@code ai:decided:<runId>}）读取失败（读侧 fail-closed）。 */
+	/**
+	 * A6：决策 guard（{@code ai:decided:<runId>}）读取失败（读侧 fail-closed）。
+	 */
 	public static final String A6_DECISION_GUARD_READ = "a6.decisionGuard.read";
 
-	/** A6：待决条目本体（{@code ai:pending:<runId>}）读取失败（非抛读口降级为空/原始视图）。 */
+	/**
+	 * A6：待决条目本体（{@code ai:pending:<runId>}）读取失败（非抛读口降级为空/原始视图）。
+	 */
 	public static final String A6_PENDING_READ = "a6.pending.read";
 
-	/** L-139：挂起期续期的某个键 {@code EXPIRE} 失败（逐键 try，其余键照常续期）。 */
+	/**
+	 * L-139：挂起期续期的某个键 {@code EXPIRE} 失败（逐键 try，其余键照常续期）。
+	 */
 	public static final String L139_RENEW_KEY = "l139.renewKey";
 
-	/** L-139：连接类失败后提前收手，本面剩余键<b>未尝试</b>续期（不再逐个等超时）。 */
+	/**
+	 * L-139：连接类失败后提前收手，本面剩余键<b>未尝试</b>续期（不再逐个等超时）。
+	 */
 	public static final String L139_RENEW_NOT_ATTEMPTED = "l139.renewNotAttempted";
 
-	/** B3：附件登记写 Redis 失败（登记侧 fail-closed，不再回落进程内 Map）。 */
+	/**
+	 * B3：附件登记写 Redis 失败（登记侧 fail-closed，不再回落进程内 Map）。
+	 */
 	public static final String B3_ATTACHMENT_REGISTER = "b3.attachmentRegister";
 
-	/** B3：附件读取失败（find / 元数据）。 */
+	/**
+	 * B3：附件读取失败（find / 元数据）。
+	 */
 	public static final String B3_ATTACHMENT_READ = "b3.attachmentRead";
 
-	/** B3：附件消费失败（consume）。 */
+	/**
+	 * B3：附件消费失败（consume）。
+	 */
 	public static final String B3_ATTACHMENT_CONSUME = "b3.attachmentConsume";
 
-	/** B3：附件墓碑读取失败（wasConsumed）。 */
+	/**
+	 * B3：附件墓碑读取失败（wasConsumed）。
+	 */
 	public static final String B3_ATTACHMENT_TOMBSTONE = "b3.attachmentTombstone";
 
 	/**
@@ -74,10 +100,14 @@ public final class RedisDegradation {
 	 */
 	public static final String C1_STREAM_BYTE_CAP = "c1.streamByteCap";
 
-	/** C1：预算连下限窗口（{@code RedisFrameStore#MIN_WINDOW}）都撑不住 —— 保守界不可兑现，显式可见。 */
+	/**
+	 * C1：预算连下限窗口（{@code RedisFrameStore#MIN_WINDOW}）都撑不住 —— 保守界不可兑现，显式可见。
+	 */
 	public static final String C1_STREAM_BYTE_FLOOR = "c1.streamByteFloor";
 
-	/** C1：回放的 {@code afterSeq} 早于幸存窗口（本次回放跳过了一段），不得伪装成"没有新帧"。 */
+	/**
+	 * C1：回放的 {@code afterSeq} 早于幸存窗口（本次回放跳过了一段），不得伪装成"没有新帧"。
+	 */
 	public static final String C1_STREAM_REPLAY_GAP = "c1.streamReplayGap";
 
 	/**
@@ -89,12 +119,14 @@ public final class RedisDegradation {
 	 */
 	public static final String A7_FRAME_APPEND = "a7.frameAppend";
 
-	/** C1：{@code ai:runs} 索引惰性清理失败（快照键探测/成员剔除），本轮跳过、下一拍重试。 */
+	/**
+	 * C1：{@code ai:runs} 索引惰性清理失败（快照键探测/成员剔除），本轮跳过、下一拍重试。
+	 */
 	public static final String C1_RUN_INDEX_PRUNE = "c1.runIndexPrune";
 
 	/**
 	 * W1：会话记忆<b>写回</b>失败（按轮合并写 {@code RunUpsertChatMemoryRepository#upsertRun}、
-	 * 兼容面的 {@code saveAll} 或旧 {@code ChatMemory} 通道）。
+	 * {@code saveAll} 或 {@code ChatMemory} 通道）。
 	 *
 	 * <p>此前只有 WARN：刷新后可能丢掉本轮历史，属于必须可观测的降级。一次失败的写只计一次
 	 * （不重试、不改变写协议）；WARN 原文保留（带 stage 与 sessionId）。
@@ -128,23 +160,31 @@ public final class RedisDegradation {
 	private RedisDegradation() {
 	}
 
-	/** 记一次降级（无异常对象；用于"已知失败但只关心次数"的路径）。 */
+	/**
+	 * 记一次降级（无异常对象；用于"已知失败但只关心次数"的路径）。
+	 */
 	public static void record(String event) {
 		counter(event).increment();
 	}
 
-	/** 记一次降级并带异常（异常只用于触发计数；不保存异常对象，避免持有栈/连接）。 */
+	/**
+	 * 记一次降级并带异常（异常只用于触发计数；不保存异常对象，避免持有栈/连接）。
+	 */
 	public static void record(String event, Throwable ex) {
 		record(event);
 	}
 
-	/** 某事件的累计次数（未知事件名返回 0）。 */
+	/**
+	 * 某事件的累计次数（未知事件名返回 0）。
+	 */
 	public static long count(String event) {
 		Counter counter = COUNTERS.get(event);
 		return counter == null ? 0L : counter.count.get();
 	}
 
-	/** 快照：按登记顺序给出每个事件（固定键集 ⇒ "从未降级"与"没接线"可区分）。 */
+	/**
+	 * 快照：按登记顺序给出每个事件（固定键集 ⇒ "从未降级"与"没接线"可区分）。
+	 */
 	public static Map<String, Object> snapshot() {
 		Map<String, Object> out = new LinkedHashMap<>();
 		for (String event : KNOWN) {

@@ -21,7 +21,9 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "app.health.readiness")
 public class ReadinessProperties {
 
-	/** draining 窗口上界：与 {@code timeout-per-shutdown-phase} 相加即停机总时长，必须有上界。 */
+	/**
+	 * draining 窗口上界：与 {@code timeout-per-shutdown-phase} 相加即停机总时长，必须有上界。
+	 */
 	static final Duration MAX_DRAIN_WINDOW = Duration.ofSeconds(60);
 
 	/**

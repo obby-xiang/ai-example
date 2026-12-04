@@ -39,7 +39,9 @@ import java.util.List;
  */
 public interface FrontendToolGuard {
 
-	/** 是否由本实现复核该工具（按模型给出的工具名原文判定）。 */
+	/**
+	 * 是否由本实现复核该工具（按模型给出的工具名原文判定）。
+	 */
 	boolean supports(String toolName);
 
 	default boolean isSupported(String toolName) {

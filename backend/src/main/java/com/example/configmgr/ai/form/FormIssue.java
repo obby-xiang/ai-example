@@ -31,12 +31,16 @@ public record FormIssue(@JsonProperty("key") String key, @JsonProperty("code") S
 		message = StringUtils.defaultString(message);
 	}
 
-	/** 表单级（无字段归属）问题。 */
+	/**
+	 * 表单级（无字段归属）问题。
+	 */
 	public static FormIssue form(String code, String message) {
 		return new FormIssue("", code, message);
 	}
 
-	/** 字段级问题。 */
+	/**
+	 * 字段级问题。
+	 */
 	public static FormIssue field(String key, String code, String message) {
 		return new FormIssue(key, code, message);
 	}

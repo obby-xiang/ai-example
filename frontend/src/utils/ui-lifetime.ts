@@ -28,7 +28,7 @@ export function uiAbandonedReply(action: string): { ok: false; reason: string } 
 }
 
 /**
- * "步骤未推进"的作废回执（复审 M7）：导入侧 `flushEditors` 可能已经把若干配置写回服务端文件，
+ * "步骤未推进"的作废回执：导入侧 `flushEditors` 可能已经把若干配置写回服务端文件，
  * 这部分**事实**必须随回执带出（模型据此知道"文件已更新、只是步骤没动"）。
  *
  * @param savedDefs 作废前已写回服务端文件的配置编码（导入向导离开第 1 步时的 flush 结果）

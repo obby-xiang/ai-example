@@ -343,10 +343,10 @@ public class PrecheckJobRunner {
     }
 
     /**
-     * 把指纹摘要写进作业的 {@code result_json}（T3-4 激活死列；{@code setResultJson} 此前全仓零调用）。
+     * 把指纹摘要写进作业的 {@code result_json}。
      *
-     * <p>I-2：只在父作业仍在途时做<b>定向</b>条件 UPDATE（只写 result_json）。
-     * 旧实现 {@code findById + setResultJson + save} 在长事务里会随整行 UPDATE 把读出时刻的
+     * <p>只在父作业仍在途时做<b>定向</b>条件 UPDATE（只写 result_json）。
+     * 若用 {@code findById + setResultJson + save} 整行回写，在长事务里会随 UPDATE 把读出时刻的
      * status（RUNNING）写回，覆盖期间已提交的 CANCELLED；定向条件写不碰 status，
      * 且取消先提交时影响 0 行（摘要不再写入已取消作业）。
      *

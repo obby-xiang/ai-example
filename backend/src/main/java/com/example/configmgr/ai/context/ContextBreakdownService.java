@@ -81,7 +81,9 @@ public final class ContextBreakdownService {
 		return body;
 	}
 
-	/** 百分比（一位小数；整数百分比不补 {@code .0} 的展示由前端决定）。 */
+		/**
+	 * 百分比（一位小数；整数百分比不补 {@code .0} 的展示由前端决定）。
+	 */
 	public static double percent(int used, int limit) {
 		if (limit <= 0) {
 			return 0d;

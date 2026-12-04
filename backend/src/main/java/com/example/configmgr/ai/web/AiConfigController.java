@@ -78,7 +78,9 @@ public class AiConfigController {
 
     // ── provider 读 ──────────────────────────────────────────────────────────
 
-    /** provider 列表 + 每个 provider 的模型 allowlist（只读）。 */
+    /**
+     * provider 列表 + 每个 provider 的模型 allowlist（只读）。
+     */
     @GetMapping("/providers")
     public ApiResponse<List<ProviderView>> providers() {
         List<ProviderView> out = new ArrayList<>();
@@ -140,7 +142,9 @@ public class AiConfigController {
 
     // ── 测试连接 / 拉取模型 ──────────────────────────────────────────────────
 
-    /** 保存后验证一次：{@code GET {base}{modelsPath}}（超时 + 四档稳定 code）。 */
+    /**
+     * 保存后验证一次：{@code GET {base}{modelsPath}}（超时 + 四档稳定 code）。
+     */
     @PostMapping("/providers/{id}/test")
     public ResponseEntity<ApiResponse<ProbeView>> testProvider(@PathVariable Long id) {
         return guarded(() -> {
@@ -148,7 +152,7 @@ public class AiConfigController {
                 .orElseThrow(() -> new AiConfigException(AiConfigWriter.CODE_PROVIDER_NOT_FOUND,
                         "Provider not found: " + id));
             AiConfigService.KeyResolution key = this.configService.resolveKey(provider);
-            // M-1（复审）：key 声明了但本进程解不开（KEK 缺失/变更/密文损坏）⇒ 探活没有意义，
+            // key 声明了但本进程解不开（KEK 缺失/变更/密文损坏）⇒ 探活没有意义，
             // 直接把稳定码报出去。否则会拿 null key 去打上游，回来一个 AUTH_FAILED ——
             // 用户去改 key 也修不好（真正要修的是 KEK），排障方向被带偏。
             if (key.status() == AiConfigService.KeyStatus.UNREADABLE) {
@@ -164,7 +168,9 @@ public class AiConfigController {
         });
     }
 
-    /** 拉取远端模型 id（不落库；Redis 缓存 10min）。{@code refresh=false} 时允许直接读缓存。 */
+    /**
+     * 拉取远端模型 id（不落库；Redis 缓存 10min）。{@code refresh=false} 时允许直接读缓存。
+     */
     @PostMapping("/providers/{id}/models/fetch")
     public ResponseEntity<ApiResponse<FetchModelsView>> fetchModels(@PathVariable Long id,
             @RequestParam(name = "refresh", defaultValue = "true") boolean refresh) {
@@ -224,7 +230,9 @@ public class AiConfigController {
                     "Provider not found: " + id));
     }
 
-    /** 把业务异常统一落成"信封 + 稳定 code + 对应 HTTP 状态"。 */
+    /**
+     * 把业务异常统一落成"信封 + 稳定 code + 对应 HTTP 状态"。
+     */
     private <T> ResponseEntity<ApiResponse<T>> guarded(Supplier<T> action) {
         try {
             return ResponseEntity.ok(ApiResponse.ok(action.get()));

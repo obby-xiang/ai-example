@@ -18,7 +18,9 @@ public record KbDoc(KbDocMeta meta, String content, List<KbSection> sections, Li
         chunks = List.copyOf(ObjectUtils.defaultIfNull(chunks, List.of()));
     }
 
-    /** 只换元数据（标题/别名/摘要），正文与切块原样复用。 */
+    /**
+     * 只换元数据（标题/别名/摘要），正文与切块原样复用。
+     */
     public KbDoc withMeta(KbDocMeta newMeta) {
         return new KbDoc(newMeta, content, sections, chunks);
     }

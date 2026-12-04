@@ -13,7 +13,9 @@ import java.math.BigDecimal;
  */
 public class BigDecimalStripTrailingZerosSerializer extends StdDelegatingSerializer {
 
-    /** 数字去除尾随零序列化器实例 */
+    /**
+     * 数字去除尾随零序列化器实例
+     */
     public static final BigDecimalStripTrailingZerosSerializer INSTANCE = new BigDecimalStripTrailingZerosSerializer();
 
     private BigDecimalStripTrailingZerosSerializer() {

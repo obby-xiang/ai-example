@@ -41,7 +41,9 @@ import java.util.Set;
  */
 public final class ToolResultShrink {
 
-	/** 收窄事件原因（trace/日志同一字符串）。 */
+		/**
+	 * 收窄事件原因（trace/日志同一字符串）。
+	 */
 	public static final String REASON_REMAINING_WINDOW = "turn_remaining_window_shrink";
 
 	/**

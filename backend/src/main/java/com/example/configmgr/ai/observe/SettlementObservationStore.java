@@ -65,7 +65,9 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class SettlementObservationStore {
 
-	/** 键前缀（裸前缀；单键命令/单键脚本专用）。 */
+	/**
+	 * 键前缀（裸前缀；单键命令/单键脚本专用）。
+	 */
 	public static final String KEY_PREFIX = "ai:observed:";
 
 	/**
@@ -96,7 +98,9 @@ public class SettlementObservationStore {
 
 	private final AiProperties properties;
 
-	/** 进程内退化面（无 Redis / 单测）：键名 →（toolCallId → owner token）。 */
+	/**
+	 * 进程内退化面（无 Redis / 单测）：键名 →（toolCallId → owner token）。
+	 */
 	private final Map<String, Map<String, String>> observed = new ConcurrentHashMap<>();
 
 	@Autowired
@@ -104,13 +108,17 @@ public class SettlementObservationStore {
 		this((StringRedisTemplate) (redisProvider == null ? null : redisProvider.getIfAvailable()), properties);
 	}
 
-	/** 显式装配（测试/轻装配）：{@code redis == null} 时退化为进程内表。 */
+	/**
+	 * 显式装配（测试/轻装配）：{@code redis == null} 时退化为进程内表。
+	 */
 	public SettlementObservationStore(StringRedisTemplate redis, AiProperties properties) {
 		this.redis = redis;
 		this.properties = ObjectUtils.getIfNull(properties, AiProperties::new);
 	}
 
-	/** 纯进程内装配（单测默认）。 */
+	/**
+	 * 纯进程内装配（单测默认）。
+	 */
 	public SettlementObservationStore() {
 		this((StringRedisTemplate) null, new AiProperties());
 	}
@@ -126,7 +134,9 @@ public class SettlementObservationStore {
 		return TenantKeyScope.scoped(KEY_PREFIX, runId);
 	}
 
-	/** 抢"本次结算的观测位"，并返回后续失败释放所需的所有权 token。 */
+	/**
+	 * 抢"本次结算的观测位"，并返回后续失败释放所需的所有权 token。
+	 */
 	public ClaimHandle claim(String runId, String toolCallId) {
 		if (StringUtils.isBlank(runId) || StringUtils.isBlank(toolCallId)) {
 			return new ClaimHandle(true, runId, toolCallId, null);
@@ -155,7 +165,9 @@ public class SettlementObservationStore {
 		}
 	}
 
-	/** 仅释放仍属于本次 handle 的占位；旧 owner 不得删除新 owner 的字段。 */
+	/**
+	 * 仅释放仍属于本次 handle 的占位；旧 owner 不得删除新 owner 的字段。
+	 */
 	public void release(ClaimHandle handle) {
 		if (handle == null || StringUtils.isBlank(handle.token())) {
 			return;

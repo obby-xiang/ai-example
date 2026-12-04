@@ -39,22 +39,34 @@ import org.apache.commons.lang3.ObjectUtils;
  */
 public final class ContextTrigger {
 
-	/** 压缩级别。 */
+	/**
+	 * 压缩级别。
+	 */
 	public enum Level {
 
-		/** 不触发。 */
+		/**
+		 * 不触发。
+		 */
 		NONE,
 
-		/** L1：工具结果清除（最轻、ROI 最高，原文在台账）。 */
+		/**
+		 * L1：工具结果清除（最轻、ROI 最高，原文在台账）。
+		 */
 		L1,
 
-		/** L2：按 Turn 滑窗 + 递归摘要（批③）。 */
+		/**
+		 * L2：按 Turn 滑窗 + 递归摘要。
+		 */
 		L2,
 
-		/** L3：硬截断兜底（批③）。 */
+		/**
+		 * L3：硬截断兜底。
+		 */
 		L3;
 
-		/** 级别名（帧与台账的线上值：{@code none}/{@code L1}/{@code L2}/{@code L3}）。 */
+		/**
+		 * 级别名（帧与台账的线上值：{@code none}/{@code L1}/{@code L2}/{@code L3}）。
+		 */
 		public String wire() {
 			return this == NONE ? "none" : name();
 		}
@@ -71,7 +83,9 @@ public final class ContextTrigger {
 			return NONE;
 		}
 
-		/** 本次最多升一级：{@code this} 与 {@code next} 之间只前进一格。 */
+		/**
+		 * 本次最多升一级：{@code this} 与 {@code next} 之间只前进一格。
+		 */
 		public Level advanceTo(Level next) {
 			if (next == null || next.ordinal() <= ordinal()) {
 				return this;
@@ -95,7 +109,9 @@ public final class ContextTrigger {
 			return this.level != Level.NONE;
 		}
 
-		/** 含 {@code limit <= 0} 的降级态（调用方据此不发百分比、不做比例判定）。 */
+		/**
+		 * 含 {@code limit <= 0} 的降级态（调用方据此不发百分比、不做比例判定）。
+		 */
 		public boolean degraded() {
 			return this.limitTokens <= 0;
 		}

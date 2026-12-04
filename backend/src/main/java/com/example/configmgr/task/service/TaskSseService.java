@@ -39,7 +39,7 @@ import java.util.function.LongSupplier;
  * monitor)} 等同一把锁；该线程上方还压着 {@code TransactionInterceptor} = 事务与 DB 连接一并占住）。
  *
  * <p>
- * 现形态：
+ * 当前形态：
  * <ol>
  * <li><b>锁内只快照</b>：{@code synchronized(list)} 内只 copy 一份 emitter 快照（外加一个
  * "空表即丢弃条目"的原子收尾），任何网络写都不在锁内 —— 单条慢连接不再让同任务的所有推送排队；</li>
@@ -48,7 +48,7 @@ import java.util.function.LongSupplier;
  * 调用线程（作业线程 / 取消接口的 HTTP 线程）最多被占用一个预算就会脱身；超时/失败即摘除该
  * emitter（不再投递）并记日志；</li>
  * <li><b>非 0 生命周期超时</b>：{@code SseEmitter(0L)} → {@code app.task.sse.emitter-timeout}
- * （缺省 5m，任务通道自己的流寿命口径；AI 通道自 P1 收口起不设传输层死线 —— 确认门/表单等人
+ * （缺省 5m，任务通道自己的流寿命口径；AI 通道不设传输层死线 —— 确认门/表单等人
  * 没有上限；<b>启动期校验必须为正</b>，见
  * {@link AppProperties}）。0 的语义是"该 emitter 没有生命周期超时"，<b>不等于"没有任何释放手段"</b>
  * —— 上面那条 120s 容器写超时仍在，只是它随连接配置漂移、且通常比生命周期超时<b>更早</b>到；
@@ -72,10 +72,10 @@ import java.util.function.LongSupplier;
  * 订阅生命周期：<b>首订阅注册</b>（{@link TaskEventBus#subscribe}）、<b>末订阅退订</b>
  * （{@link TaskEventBus#unsubscribe}）；订阅失败时本机投递照常（明确降级）。
  *
- * <h2>跨实例订阅的补偿重试：<b>有界</b>，用尽/退订即停（线程修复-后端）</h2>
- * 旧实现是"失败就 10s 后再排，失败再排下一次"：没有次数/总时长上限，只要本机还有 emitter
+ * <h2>跨实例订阅的补偿重试：<b>有界</b>，用尽/退订即停</h2>
+ * 若"失败就 10s 后再排，失败再排下一次"：没有次数/总时长上限，只要本机还有 emitter
  * 就一直续期，且全部压在 AI 侧的 {@code aiStreamWatchdog}（只有 2 条线程）上 —— Redis 长时间
- * 不可用时，N 个打开的任务页 = N 条永续链，直接拖慢 AI 流式看门狗。现形态：
+ * 不可用时，N 个打开的任务页 = N 条永续链，直接拖慢 AI 流式看门狗。当前形态：
  * <ul>
  * <li><b>专用调度器</b>：改用 {@code taskEventScheduler}（{@code TaskSseSchedulerConfig}：
  *     2 条守护线程、独立于 AI 看门狗的时间线），不再与 AI 看门狗抢线程；</li>
@@ -307,18 +307,18 @@ public class TaskSseService {
      * 订阅时补发首帧（HEARTBEAT）：{@link #subscribe} 在挂表之后立即调一次。
      *
      * <p>
-     * <b>消费 {@link #isFrameSent} 的返回值</b>（2026-10-10 复核 S3-2 收口）：该方法的契约是
-     * "false = 该 emitter 已不可用，应从推送表摘除"，{@link #publish} 照着做，而本方法原来把返回值
-     * 丢掉了 —— 首帧写超时/失败不摘除时，该 emitter 会滞留推送表，其后每次 {@code publish} 都要
-     * 陪跑它一份写预算等待，最长活到下一次重试摘除或 emitter 生命周期超时。现按同一口径摘除
+     * <b>消费 {@link #isFrameSent} 的返回值</b>：该方法的契约是
+     * "false = 该 emitter 已不可用，应从推送表摘除"，{@link #publish} 照着做；若本方法丢掉返回值，
+     * 首帧写超时/失败不摘除时，该 emitter 会滞留推送表，其后每次 {@code publish} 都要
+     * 陪跑它一份写预算等待，最长活到下一次重试摘除或 emitter 生命周期超时。这里按同一口径摘除
      * （{@link #remove}，与 {@code onError}/{@code onTimeout} 同一出口，幂等）。
      *
      * <p>
      * <b>可达性诚实声明</b>：真实 {@code SseEmitter} 在容器
      * {@code initialize(handler)} 之前，{@code send} 只把帧放进 Spring 的 {@code earlySendAttempts}
      * 缓冲（字节码实测 {@code ResponseBodyEmitter#sendInternal}：{@code handler == null} 时只入集合），
-     * 故生产路径上首帧 HEARTBEAT 通常在本方法内就是 {@code SENT}、不摘除；本处收口的是
-     * "契约要求摘除、调用方却丢弃结论"这一口径缺口（写出真的失败/超时，或该 emitter 已被并发收尾时，
+     * 故生产路径上首帧 HEARTBEAT 通常在本方法内就是 {@code SENT}、不摘除；本处保证的是
+     * "契约要求摘除、调用方不丢弃结论"（写出真的失败/超时，或该 emitter 已被并发收尾时，
      * 按契约摘除并交由其自身生命周期收尾）。
      *
      * <p>
@@ -403,12 +403,12 @@ public class TaskSseService {
      * 注册失败时记 {@code remoteRetryAtNanos} 退避，并在任务事件专用调度器
      * {@code taskEventScheduler} 上挂一次延迟重试（{@link #scheduleRemoteRetry}；publish 路径仍可提前成功）。
      *
-     * <h2>锁的回收（复审必修项 2 的竞态修正）</h2>
-     * 旧实现在 {@code synchronized(lock)} <b>内部</b>就 {@code subscriptionLocks.remove(taskId, lock)}：
+     * <h2>锁的回收</h2>
+     * 若在 {@code synchronized(lock)} <b>内部</b>就 {@code subscriptionLocks.remove(taskId, lock)}：
      * 锁从 map 上摘掉后，另一线程会立刻 {@code computeIfAbsent} 出一个<b>新锁</b>并与仍持旧锁的
      * 临界区并发进入 —— 退订/订阅可能交错，"刚注册的订阅"被在途退订吞掉。
      *
-     * <p>现在改为<b>引用计数 + 临界区外回收</b>：进入前在 CHM {@code compute} 里把 {@code holders+1}
+     * <p>实现为<b>引用计数 + 临界区外回收</b>：进入前在 CHM {@code compute} 里把 {@code holders+1}
      * （与回收判定同一原子步），临界区结束、<b>退出 synchronized 之后</b>才 {@code holders-1}，
      * 只有 {@code holders == 0} 时摘锁。于是：
      * <ul>
@@ -478,8 +478,7 @@ public class TaskSseService {
      *
      * <p>上界 = 次数（{@link #REMOTE_SUBSCRIBE_MAX_ATTEMPTS}）与总时长
      * （{@link #REMOTE_SUBSCRIBE_RETRY_WINDOW_NANOS}）<b>任一先到</b>；按 10/20/40/60s 的退避链
-     * 次数先到，时长是调度异常时的兜底。用尽后不再排期
-     * （旧实现每 10s 无限自我续期，只要本机还有 emitter 就一直续）；{@code remoteRetryAtNanos}
+     * 次数先到，时长是调度异常时的兜底。用尽后不再排期；{@code remoteRetryAtNanos}
      * 仍按 60s 封顶前推，使 publish 路径最多每 60s 探测一次 —— 帧停了（任务收尾、
      * 页面关闭）就彻底不再尝试，Redis 恢复后仍能自动补上。
      */

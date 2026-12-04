@@ -119,7 +119,7 @@ const FIELD_TYPES: readonly FormFieldType[] = [
   'attachment'
 ]
 
-/** 原型键黑名单（红队问题 3）：三者都能通过键名正则，赋到 `{}` 上会污染原型或无法取值；后端已同步拒绝（GenerativeFormRules.FORBIDDEN_FIELD_KEYS）。 */
+/** 原型键黑名单：三者都能通过键名正则，赋到 `{}` 上会污染原型或无法取值；后端已同步拒绝（GenerativeFormRules.FORBIDDEN_FIELD_KEYS）。 */
 const FORBIDDEN_FIELD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /** 结构化取值问题（G-A）：key 归属字段、code 机器可读、message 人读兜底（渲染层优先按 code 查 i18n）。 */
@@ -441,7 +441,7 @@ function hasUnreachableRequiredOptions(field: FormFieldSpec, fields: readonly Fo
  * （boolean 无"空"态，落 false —— 后端 boolean 必填语义即"必须有一个布尔值"。）
  */
 export function buildInitialValues(spec: FormSpec): Record<string, unknown> {
-  // Object.create(null) 双保险（红队问题 3）：即使未来黑名单漏放，畸形键也改写不了原型
+  // Object.create(null) 双保险：即使未来黑名单漏放，畸形键也改写不了原型
   const model = Object.create(null) as Record<string, unknown>
   for (const field of spec.fields) {
     model[field.key] = initialValueOf(field)

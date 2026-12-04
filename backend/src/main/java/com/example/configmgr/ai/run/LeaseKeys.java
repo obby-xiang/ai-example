@@ -33,19 +33,27 @@ import java.util.Locale;
  */
 public final class LeaseKeys {
 
-	/** 资源锁键的公共前缀。 */
+		/**
+	 * 资源锁键的公共前缀。
+	 */
 	public static final String LOCK_PREFIX = "ai:lock:";
 
-	/** 任务级锁前缀（{@code ai:lock:task:<taskId>}）。 */
+		/**
+	 * 任务级锁前缀（{@code ai:lock:task:<taskId>}）。
+	 */
 	public static final String TASK_PREFIX = LOCK_PREFIX + "task:";
 
-	/** 作业级锁前缀（{@code ai:lock:job:<taskId>:<JOBTYPE>}）。 */
+		/**
+	 * 作业级锁前缀（{@code ai:lock:job:<taskId>:<JOBTYPE>}）。
+	 */
 	public static final String JOB_PREFIX = LOCK_PREFIX + "job:";
 
 	private LeaseKeys() {
 	}
 
-	/** 任务级锁键：{@code ai:lock:task:<taskId>}。 */
+		/**
+	 * 任务级锁键：{@code ai:lock:task:<taskId>}。
+	 */
 	public static String task(long taskId) {
 		if (taskId <= 0L) {
 			throw new CodedIllegalArgumentException(ErrorCodes.LEASE_KEY_INVALID, "taskId must be > 0 (actual=" + taskId + "): zero or negative values would create "
@@ -54,7 +62,9 @@ public final class LeaseKeys {
 		return TASK_PREFIX + taskId;
 	}
 
-	/** 作业级锁键：{@code ai:lock:job:<taskId>:<JOBTYPE>}（JOBTYPE 大写归一，见 {@link #normalizeJobType}）。 */
+		/**
+	 * 作业级锁键：{@code ai:lock:job:<taskId>:<JOBTYPE>}（JOBTYPE 大写归一，见 {@link #normalizeJobType}）。
+	 */
 	public static String job(long taskId, String jobType) {
 		task(taskId);
 		return JOB_PREFIX + taskId + ":" + normalizeJobType(jobType);

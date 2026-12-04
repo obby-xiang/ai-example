@@ -26,10 +26,14 @@ import java.util.Map;
 @Slf4j
 public final class UsageDetails {
 
-	/** 缓存命中 token 数（键名与 T8 约定一致）。 */
+		/**
+	 * 缓存命中 token 数（键名与 T8 约定一致）。
+	 */
 	public static final String CACHED_TOKENS = "cachedTokens";
 
-	/** 推理 token 数。 */
+		/**
+	 * 推理 token 数。
+	 */
 	public static final String REASONING_TOKENS = "reasoningTokens";
 
 	private UsageDetails() {

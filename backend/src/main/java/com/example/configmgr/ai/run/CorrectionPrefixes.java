@@ -59,7 +59,9 @@ public final class CorrectionPrefixes {
         }
     }
 
-    /** 新 run 不继承上一 run 的纠正事实和待合并文本；历史消息与 legacy 兼容键保持原样。 */
+    /**
+     * 新 run 不继承上一 run 的纠正事实和待合并文本；消息历史与其余 context 字段保持不变。
+     */
     public static AiContext withoutRunInternalState(AiContext context) {
         AiContext current = ObjectUtils.getIfNull(context, AiContext::empty);
         Map<String, Object> extra = current.getExtra() == null ? new LinkedHashMap<>()
@@ -107,7 +109,9 @@ public final class CorrectionPrefixes {
         }
     }
 
-    /** 模型输入专用：当前 run 的 correctionPrefix 恰好一份；快照、原 history 与 UI 前缀均不改写。 */
+    /**
+     * 模型输入专用：当前 run 的 correctionPrefix 恰好一份；快照、原 history 与 UI 前缀均不改写。
+     */
     public static List<Message> historyWithSingleCorrectionPrefix(List<Message> history, String prefix) {
         try {
             if (history == null || history.isEmpty() || StringUtils.isEmpty(prefix)) {

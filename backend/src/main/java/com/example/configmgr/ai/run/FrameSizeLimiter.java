@@ -56,21 +56,31 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class FrameSizeLimiter {
 
 
-	/** 可截断的字段（帧里承载"模型正文"与"工具结果全文"的两个值）。 */
+		/**
+	 * 可截断的字段（帧里承载"模型正文"与"工具结果全文"的两个值）。
+	 */
 	static final List<String> TRUNCATABLE_FIELDS = List.of("text", "result");
 
-	/** 复测后仍超时的迭代收缩上限（防病态输入下的死循环）。 */
+		/**
+	 * 复测后仍超时的迭代收缩上限（防病态输入下的死循环）。
+	 */
 	private static final int MAX_ITERATIONS = 8;
 
-	/** 预算里的安全余量：键名/冒号/逗号等 JSON 结构字节（非值部分）。 */
+		/**
+	 * 预算里的安全余量：键名/冒号/逗号等 JSON 结构字节（非值部分）。
+	 */
 	private static final int STRUCTURE_MARGIN_BYTES = 64;
 
-	/** 降采样成功是"可恢复的截断异常"，需要 WARN 留痕；逐帧路径下按每分钟一条节流，避免刷屏。 */
+		/**
+	 * 降采样成功是"可恢复的截断异常"，需要 WARN 留痕；逐帧路径下按每分钟一条节流，避免刷屏。
+	 */
 	private static final long DOWNSAMPLE_WARN_INTERVAL_MS = 60_000L;
 
 	private static final AtomicLong DOWNSAMPLE_WARN_AT_MS = new AtomicLong();
 
-	/** 截断字段名（统一契约的单一事实源在 {@link TruncationContract}）。 */
+		/**
+	 * 截断字段名（统一契约的单一事实源在 {@link TruncationContract}）。
+	 */
 	public static final String TRUNCATED_FIELD = TruncationContract.TRUNCATED_FIELD;
 
 	/**
@@ -266,7 +276,9 @@ public final class FrameSizeLimiter {
 		throw tooSmall(frame, field, maxBytes, skeletonBytes, originalChars, null, "Still oversized after five shrinking passes");
 	}
 
-	/** 统一的"配置/输入无法安全分片"失败：带 type/key/limit/originalChars 等可定位信息。 */
+		/**
+	 * 统一的"配置/输入无法安全分片"失败：带 type/key/limit/originalChars 等可定位信息。
+	 */
 	private static IllegalStateException tooSmall(Map<String, Object> frame, String field,
 			int maxBytes, int skeletonBytes, int originalChars, Integer firstCodePointBytes, String reason) {
 		StringBuilder message = new StringBuilder("Frame limit is too small; streamed content refuses truncation/empty fallback: reason=")
@@ -311,7 +323,9 @@ public final class FrameSizeLimiter {
 		return new int[] { original, returned };
 	}
 
-	/** 其余字段（去掉可截字段 + 统一截断字段）的 JSON 开销。 */
+		/**
+	 * 其余字段（去掉可截字段 + 统一截断字段）的 JSON 开销。
+	 */
 	private static int overhead(Map<String, Object> frame, List<String> fields) {
 		Map<String, Object> probe = new LinkedHashMap<>(frame);
 		for (String field : fields) {
@@ -326,7 +340,9 @@ public final class FrameSizeLimiter {
 		return ArrayUtils.getLength(bytes);
 	}
 
-	/** 按各字段原始字节大小为权重分配预算，并把每个字段降采样到自己的预算内（末字段拿余量）。 */
+		/**
+	 * 按各字段原始字节大小为权重分配预算，并把每个字段降采样到自己的预算内（末字段拿余量）。
+	 */
 	private static void distribute(Map<String, Object> frame, List<String> fields, int budget) {
 		if (fields.isEmpty()) {
 			return;
@@ -395,7 +411,9 @@ public final class FrameSizeLimiter {
 		return TruncationContract.jsonMarker(preview, value.length(), notice);
 	}
 
-	/** 值在 JSON 里的转义后字节数（不含两侧引号）：`"` → `\"`、非 ASCII → 多字节等都被算准。 */
+		/**
+	 * 值在 JSON 里的转义后字节数（不含两侧引号）：`"` → `\"`、非 ASCII → 多字节等都被算准。
+	 */
 	static int escapedLength(String value) {
 		if (StringUtils.isEmpty(value)) {
 			return 0;

@@ -257,7 +257,9 @@ public class ConversationTranscriptStore {
 			return 1
 			""", Long.class);
 
-	/** 一页规范条目和读取版本在同一脚本内物化；latest/before 都是真实游标分页。 */
+	/**
+	 * 一页规范条目和读取版本在同一脚本内物化；latest/before 都是真实游标分页。
+	 */
 	private static final RedisScript<List> READ_PAGE_SCRIPT = new DefaultRedisScript<>("""
 			-- TRANSCRIPT_READ_PAGE
 			local ttl = tonumber(ARGV[1])
@@ -334,7 +336,9 @@ public class ConversationTranscriptStore {
 
 	}
 
-	/** runEpoch 来自写者已读取的快照；旧 epoch 的迟到写不得覆盖新主人的规范条目。 */
+	/**
+	 * runEpoch 来自写者已读取的快照；旧 epoch 的迟到写不得覆盖新主人的规范条目。
+	 */
 	public boolean append(String sessionId, long tenantId, long userId, List<TranscriptEntry> entries, long runEpoch) {
 		if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
 			if (log.isDebugEnabled()) {

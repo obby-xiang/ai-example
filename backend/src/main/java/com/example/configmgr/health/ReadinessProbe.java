@@ -26,7 +26,9 @@ package com.example.configmgr.health;
  */
 public interface ReadinessProbe {
 
-	/** 维度名（响应体 {@code checks.<name>} 的键，同时是断言锚点，禁止改名）。 */
+	/**
+	 * 维度名（响应体 {@code checks.<name>} 的键，同时是断言锚点，禁止改名）。
+	 */
 	String name();
 
 	ProbeResult check();
@@ -54,7 +56,9 @@ public interface ReadinessProbe {
 		return null;
 	}
 
-	/** AI 能力面的名字（{@link #capability()} 的返回值之一）。 */
+	/**
+	 * AI 能力面的名字（{@link #capability()} 的返回值之一）。
+	 */
 	String CAPABILITY_AI = "ai";
 
 }

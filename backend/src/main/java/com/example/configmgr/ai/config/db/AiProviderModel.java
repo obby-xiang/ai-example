@@ -47,28 +47,38 @@ public class AiProviderModel implements Persistable<Long> {
     @Transient
     private boolean newEntity = true;
 
-    /** 逻辑外键（不加 FK 约束：provider 删除走软删，避免级联阻塞）。 */
+    /**
+     * 逻辑外键（不加 FK 约束：provider 删除走软删，避免级联阻塞）。
+     */
     @Column(name = "provider_id", nullable = false)
     @JsonProperty("providerId")
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long providerId;
 
-    /** 请求体里的 {@code model} 原值。 */
+    /**
+     * 请求体里的 {@code model} 原值。
+     */
     @Column(name = "model_id", nullable = false, length = 128)
     @JsonProperty("modelId")
     private String modelId;
 
-    /** 卡片/选择器展示名；缺省 = {@link #modelId}。 */
+    /**
+     * 卡片/选择器展示名；缺省 = {@link #modelId}。
+     */
     @Column(name = "display_name", length = 128)
     @JsonProperty("displayName")
     private String displayName;
 
-    /** 上下文窗口（prompt_tokens 上限，上下文统计专项的分母）。 */
+    /**
+     * 上下文窗口（prompt_tokens 上限，上下文统计专项的分母）。
+     */
     @Column(name = "max_context")
     @JsonProperty("maxContext")
     private Integer maxContext;
 
-    /** 请求 {@code max_tokens} 的上界。 */
+    /**
+     * 请求 {@code max_tokens} 的上界。
+     */
     @Column(name = "max_output")
     @JsonProperty("maxOutput")
     private Integer maxOutput;
@@ -81,7 +91,9 @@ public class AiProviderModel implements Persistable<Long> {
     @JsonProperty("supportsReasoning")
     private Boolean supportsReasoning = Boolean.FALSE;
 
-    /** 目标级 OpenAI 兼容请求扩展（JSON 对象；null = 不追加扩展）。 */
+    /**
+     * 目标级 OpenAI 兼容请求扩展（JSON 对象；null = 不追加扩展）。
+     */
     @ToString.Exclude
     @Column(name = "request_extra_body", columnDefinition = "TEXT")
     @JsonProperty("requestExtraBody")
@@ -91,7 +103,9 @@ public class AiProviderModel implements Persistable<Long> {
     @JsonProperty("enabled")
     private boolean enabled = true;
 
-    /** 无 modelId 时的落点。 */
+    /**
+     * 无 modelId 时的落点。
+     */
     @Column(name = "is_default", nullable = false)
     @JsonProperty("default")
     private boolean isDefault;

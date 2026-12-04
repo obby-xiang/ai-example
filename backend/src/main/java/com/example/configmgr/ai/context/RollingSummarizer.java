@@ -54,43 +54,69 @@ import java.util.regex.Pattern;
  */
 public final class RollingSummarizer {
 
-	/** 摘要消息的固定前缀（前端/E2E 以它识别压缩摘要；本批不改变这个前缀）。 */
+		/**
+	 * 摘要消息的固定前缀（前端/E2E 以它识别压缩摘要）。
+	 */
 	public static final String SUMMARY_PREFIX = "[上下文压缩摘要]";
 
-	/** 摘要正文的定界开标签。 */
+		/**
+	 * 摘要正文的定界开标签。
+	 */
 	public static final String SUMMARY_OPEN = "<conversation_summary>";
 
-	/** 摘要正文的定界闭标签。 */
+		/**
+	 * 摘要正文的定界闭标签。
+	 */
 	public static final String SUMMARY_CLOSE = "</conversation_summary>";
 
-	/** transcript 定界开标签。 */
+		/**
+	 * transcript 定界开标签。
+	 */
 	public static final String TRANSCRIPT_OPEN = "<transcript>";
 
-	/** transcript 定界闭标签（框架只在 user 消息末尾闭合一次）。 */
+		/**
+	 * transcript 定界闭标签（框架只在 user 消息末尾闭合一次）。
+	 */
 	public static final String TRANSCRIPT_CLOSE = "</transcript>";
 
-	/** 递归合并的定界开标签。 */
+		/**
+	 * 递归合并的定界开标签。
+	 */
 	public static final String PARTIALS_OPEN = "<partial_summaries>";
 
-	/** 递归合并的定界闭标签。 */
+		/**
+	 * 递归合并的定界闭标签。
+	 */
 	public static final String PARTIALS_CLOSE = "</partial_summaries>";
 
-	/** 摘要事件原因（帧/台账/日志同一字符串）。 */
+		/**
+	 * 摘要事件原因（帧/台账/日志同一字符串）。
+	 */
 	public static final String REASON_SUMMARY = "l2_turn_window_summary";
 
-	/** 摘要失败（异常/超时/产物不可用）；调用方据此计数熔断，且历史逐字不变。 */
+		/**
+	 * 摘要失败（异常/超时/产物不可用）；调用方据此计数熔断，且历史逐字不变。
+	 */
 	public static final String REASON_SUMMARY_FAILED = "summary_failed";
 
-	/** 没有可摘要的旧轮（全在 keep 窗口 / 受保护）。 */
+		/**
+	 * 没有可摘要的旧轮（全在 keep 窗口 / 受保护）。
+	 */
 	public static final String REASON_NOTHING_TO_SUMMARIZE = "nothing_to_summarize";
 
-	/** 分块正文标记（摘要请求体 = 规则 + 本标记 + 定界 transcript）。 */
+		/**
+	 * 分块正文标记（摘要请求体 = 规则 + 本标记 + 定界 transcript）。
+	 */
 	public static final String BODY_MARKER = "=== TRANSCRIPT ===";
 
-	/** 递归合并正文标记（请求体 = 规则 + 本标记 + 定界分段摘要）。 */
+		/**
+	 * 递归合并正文标记（请求体 = 规则 + 本标记 + 定界分段摘要）。
+	 */
 	public static final String MERGE_MARKER = "=== PARTIAL SUMMARIES ===";
 
-	/** 定界/声明本身占用的 token 预算预留（分块正文按 {@code chunk - reserve} 收口）。 */
+		/**
+	 * 定界/声明本身占用的 token 预算预留（分块正文按 {@code chunk - reserve} 收口）。
+	 */
 	private static final int PROMPT_RESERVE_TOKENS = 96;
 
 	private static final Pattern TRANSCRIPT_TAGS = PromptDelimiters.anyTag("transcript");
@@ -113,16 +139,24 @@ public final class RollingSummarizer {
 			"5) PENDING APPROVALS (toolCallId + tool name + argument digest)",
 			"6) COMPLETED - DO NOT REDO");
 
-	/** 摘要消息 metadata 键：折叠掉的 Turn 数。 */
+		/**
+	 * 摘要消息 metadata 键：折叠掉的 Turn 数。
+	 */
 	public static final String META_TURNS = "compactedFrom";
 
-	/** 摘要消息 metadata 键：丢掉的 token 估算。 */
+		/**
+	 * 摘要消息 metadata 键：丢掉的 token 估算。
+	 */
 	public static final String META_LOST = "lostTokens";
 
-	/** 摘要消息 metadata 键：压缩时刻（服务端钟）。 */
+		/**
+	 * 摘要消息 metadata 键：压缩时刻（服务端钟）。
+	 */
 	public static final String META_AT = "atMs";
 
-	/** 摘要消息 metadata 键：摘要正文由多少段（分块/合并产物）保留拼接而成（1 = 一次摘要完成）。 */
+		/**
+	 * 摘要消息 metadata 键：摘要正文由多少段（分块/合并产物）保留拼接而成（1 = 一次摘要完成）。
+	 */
 	public static final String META_SEGMENTS = "summarySegments";
 
 	/**
@@ -301,7 +335,9 @@ public final class RollingSummarizer {
 		return new Plan(messages, 0, 0, 0, requests, null, reason);
 	}
 
-	/** 贪心分块：每块的估算不超过预算；单条超预算的消息自成一块（不切正文）。 */
+		/**
+	 * 贪心分块：每块的估算不超过预算；单条超预算的消息自成一块（不切正文）。
+	 */
 	private static List<List<String>> group(List<String> items, int chunkTokens) {
 		List<List<String>> groups = new ArrayList<>();
 		List<String> current = new ArrayList<>();
@@ -413,7 +449,9 @@ public final class RollingSummarizer {
 		return safe;
 	}
 
-	/** 一条消息的可读投影（摘要模型的输入形态；工具结果必须可见，资源 ID 常在里面）。 */
+		/**
+	 * 一条消息的可读投影（摘要模型的输入形态；工具结果必须可见，资源 ID 常在里面）。
+	 */
 	private static String render(Message message) {
 		if (message == null) {
 			return "";

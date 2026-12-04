@@ -364,7 +364,7 @@ const staging = ref<StagingGroup[]>([])
 const stagingLoading = ref(false)
 const stagingOpen = ref<string[]>([])
 const importMode = ref<ImportMode>('MERGE')
-/** R-09 fix round 2：发布确认/读取模式期间的 pending 闸（防双击弹两个确认框）。 */
+/** 发布确认/读取模式期间的 pending 闸（防双击弹两个确认框）。 */
 const publishPending = ref(false)
 
 const gridRefs: Record<string, GridApi> = {}
@@ -386,9 +386,9 @@ const editorState = new Map<string, EditorState>()
 /**
  * 第 1 步编辑区的**未保存改动**标记（按配置项编码）。
  *
- * <p>为什么必须记：表格里的字节与「服务端文件」是两回事 —— 整页 `loadEditors(true)`（旧实现里
- * 勾选/上传都会这么干）、取消勾选（标签页卸载）、换任务复位、离开页面都会用服务端字节
- * （或空模板）覆盖表格，用户刚改的行就此消失（2026-10-26 审查 P1-1）。有了这份标记，
+ * <p>为什么必须记：表格里的字节与「服务端文件」是两回事 —— 整页 `loadEditors(true)`（勾选/上传都会这么做）、
+ * 取消勾选（标签页卸载）、换任务复位、离开页面都会用服务端字节
+ * （或空模板）覆盖表格，用户刚改的行就此消失。有了这份标记，
  * 重载/复位/卸载前才能"先判脏再决定写回还是确认"。
  *
  * <p>置位 = `@data-changed`（真 `SpreadGrid` 在程序化载入/上色期间（`restoring`）不触发该事件，
@@ -420,7 +420,7 @@ const filesOk = ref(false)
 /** 文件清单的在途请求（单飞：清单只拉一次，载入/写回/重试共用同一笔）。 */
 let filesInFlight: Promise<boolean> | null = null
 /**
- * 作业跟踪 dispose 柄表（check / import / publish 三个 kind 可并存，R-148 B2 直调形态）。
+ * 作业跟踪 dispose 柄表（check / import / publish 三个 kind 可并存）。
  *
  * 为什么不是裸数组：同 kind 重跑（例如再次「预检查」）时旧 watcher 必须被回收 ——
  * 否则它继续按旧 jobId 打后端，且在途快照会把**上一个作业**的状态写回新作业位
@@ -456,7 +456,7 @@ const stepStatuses = computed<('' | 'error' | 'wait')[]>(() => [
 ])
 
 /**
- * 只读态判定（施工卡 §2.2-A）：终案「COMPLETED / CANCELLED 即结束」**不能照字面实现** ——
+ * 只读态判定：终案「COMPLETED / CANCELLED 即结束」**不能照字面实现** ——
  * 后端 `JobTerminalWriter` 对**任何**作业终态都调 `TaskService.applyJobOutcome`，`PrecheckJobRunner`
  * 预检查 0 错误即把作业置 COMPLETED ⇒ 任务当场变 COMPLETED。照字面实现会在预检查通过瞬间进入只读、
  * 页脚「下一步 / 启动导入 / 确认发布」全消失，**导入主流程死锁**。
@@ -547,13 +547,13 @@ function cellValue(row: ConfigStagingRow, fieldCode: string): string {
   return value === null || value === undefined ? '' : String(value)
 }
 
-// ── 选中集 → 工作区（issue #3：本页唯一写入口） ────────────────────────────────
+// ── 选中集 → 工作区（本页唯一写入口） ────────────────────────────────────────────
 
 /**
  * 把页面选中集收敛进 workspace（AI 上下文 `extra.selectedDefs` 的唯一来源）。
  *
  * 与导出向导同因同修：手动勾选（`DefSelector` 的 v-model）与 AI 的 `select_definitions`
- * 页面 handler 此前都只改本页 `selectedDefs` ref，`workspace.selectedDefs` 要等到
+ * 页面 handler 都只改本页 `selectedDefs` ref 时，`workspace.selectedDefs` 要等到
  * `persistSelection()`（推进步骤等动作）才更新 ⇒ AI 侧 `buildContext()` 读到旧值。
  * 相等短路 ⇒ 恢复任务（`loadTask` 同步块内先赋 ref、紧接着 `enterPage({selectedDefs})`）
  * 不会二次 touch；比较按集合（顺序不敏感，裁决⑤）。
@@ -607,7 +607,7 @@ async function canLoadDefinitions(): Promise<boolean> {
     try {
       defs.value = await definitionsApi.listDefinitions()
       defsLoaded.value = true
-      // 定义晚到：此前因"没定义"没能载入的编辑区自动补载（不必等用户重开标签 / 刷新整页）
+      // 定义晚到：因"没定义"没能载入的编辑区自动补载（不必等用户重开标签 / 刷新整页）
       void recoverEditorsAfterDefinitions()
       return true
     } catch (error) {
@@ -824,7 +824,7 @@ async function canLoadUploadedFiles(): Promise<boolean> {
       }
     }
     filesOk.value = true
-    // 清单晚到（首次失败后补读成功 / 迟到的首次清单）：此前按"无文件"构造的模板不是服务端内容，
+    // 清单晚到（首次失败后补读成功 / 迟到的首次清单）：按"无文件"构造的模板不是服务端内容，
     // 必须作废，等调用方按文件重载（`flushEditors` 会 `await loadEditors(true)`）。
     for (const [code, state] of [...editorState]) {
       if (state.generation === generation && state.source === 'template' && uploadedFiles[code] !== undefined) {
@@ -868,7 +868,7 @@ async function canEnsureFileList(): Promise<boolean> {
 /**
  * 换任务（A→B）时的页面态复位。
  *
- * 与 `ExportWizardView#resetTaskScopedState` 同因同修：下列状态此前是**跨任务**的进程级状态。
+ * 与 `ExportWizardView#resetTaskScopedState` 同因同修：下列状态是**跨任务**的进程级状态。
  * 同一路由记录下换成任务 B、而 B 有同名配置项时：
  * 1. `editorState` 仍说"已载入" ⇒ 不重新载入，编辑区里还是 **A 的字节**；
  * 2. `uploadedFiles` 仍是 A 的文件名 ⇒ 载入分支选错（去下载 B 根本没有的文件）；
@@ -996,7 +996,7 @@ async function persistSelection(forTask: string | null = taskId.value): Promise<
     return
   }
   await tasksApi.selectDefs(forTask, [...selectedDefs.value])
-  // issue #3：与 watch / AI handler 共用同一收敛点（勾选早已同步时此处短路）
+  // 与 watch / AI handler 共用同一收敛点（勾选早已同步时此处短路）
   syncSelectedDefsToWorkspace()
 }
 
@@ -1030,7 +1030,7 @@ async function downloadTemplates(): Promise<void> {
 }
 
 /**
- * 未保存编辑的**确认放弃**对话框（批次 1C 的唯一确认入口）。
+ * 未保存编辑的**确认放弃**对话框（唯一的确认入口）。
  *
  * <p>只问一件事："这些编辑写不回服务端，你还要继续吗？"——调用方按返回值决定是否维持原状
  * （勾选/导航/任务都不动，脏标记保留）。文案全部走 locales（`views.import.msg.*`），
@@ -1060,7 +1060,7 @@ async function canConfirmDiscardEdits(title: string, message: string, confirmTex
 }
 
 /**
- * 上传前的脏区确认（批次 1C）。
+ * 上传前的脏区确认。
  *
  * <p>为什么是"确认"而不是"写回"：上传的文件就是该配置项要落盘的新内容，把编辑区里的旧编辑写回
  * 只会把刚上传的文件盖回旧数据；所以这里只能让用户明确知道"匹配到的编辑区会被刷新"。
@@ -1126,7 +1126,7 @@ async function uploadOne(file: File): Promise<string> {
     ElMessage.warning(t('views.import.msg.pickDefs'))
     return '未上传：请先勾选配置项'
   }
-  // 批次 1C：上传会替换匹配项的编辑区内容 ⇒ 有未保存编辑时先明确确认（确认框期间可能换任务，
+  // 上传会替换匹配项的编辑区内容 ⇒ 有未保存编辑时先明确确认（确认框期间可能换任务，
   // 故代次/任务号在确认之后才捕获）
   if (!(await canConfirmDirtyBeforeUpload())) {
     return t('views.import.msg.uploadCancelledUnsaved')
@@ -1148,7 +1148,7 @@ async function uploadOne(file: File): Promise<string> {
     ElMessage.success(t('views.import.msg.uploadedMatched', { count: matched.length }))
     // 用服务端刚存下的文件刷新编辑区（保证"所见即服务端所有"）
     await nextTick()
-    // 批次 1C：**只**重载本次被替换的配置项 —— 整页 `loadEditors(true)` 会把其它配置项
+    // **只**重载本次被替换的配置项 —— 整页 `loadEditors(true)` 会把其它配置项
     // 未保存的编辑一并换成服务端旧文件（这正是不该被上传偷偷带走的数据）
     await loadEditors(true, matched.map((item) => item.defCode))
     const summary = `已上传并匹配 ${matched.length} 个文件`
@@ -1185,7 +1185,7 @@ async function handleUpload(uploadFile: UploadFile): Promise<void> {
  *
  * @param force `true` = 已载入的也重载（只有**内容确实被替换**时才该这么用：上传新文件）。
  *   默认 `false` 只补未载入的 —— 勾选配置项时若整页强制重载，会把其它配置项未保存的编辑
- *   换成服务端旧文件（2026-10-26 审查 P1-1）。
+ *   换成服务端旧文件。
  * @param only 只处理这些配置项（`[]` = 一个都不处理）；省略 = 全部 `editorDefs`。
  */
 let editorLoadInFlight: Promise<void> | null = null
@@ -1335,7 +1335,7 @@ async function ensureEditorLoaded(code: string): Promise<{ ok: boolean; error: s
 }
 
 function onGridChanged(defCode: string | undefined, origin: 'user' | 'ai' = 'user'): void {
-  // 批次 1C：编辑区与「服务端文件」是两回事 —— 记下脏区，重载/换任务/离页前才知道要结算
+  // 编辑区与「服务端文件」是两回事 —— 记下脏区，重载/换任务/离页前才知道要结算
   if (defCode) {
     dirtyDefs.add(defCode)
   }
@@ -1361,7 +1361,7 @@ function activeEditorCode(): string {
  *
  * 本地动态校验有问题的配置项**跳过**写回并提示，避免把明显不合法的数据送进检查。
  *
- * 返回**实际写入的配置项**（R3-02）：`confirm_step` 从第 1 步推进时会把整表写回服务端文件，
+ * 返回**实际写入的配置项**：`confirm_step` 从第 1 步推进时会把整表写回服务端文件，
  * 回执必须按这份结果如实说明，不能一边写盘一边说"未保存、仅在浏览器内存"。
  */
 interface FlushOutcome {
@@ -1397,7 +1397,7 @@ async function flushEditors(): Promise<FlushOutcome> {
         ElMessage.error(reason)
         return { ok: false, savedDefs: [], reason }
       }
-      // 清单刚补到：编辑区必须按文件重来（此前若按"无文件"构造过模板，那内容不是服务端文件）
+      // 清单刚补到：编辑区必须按文件重来（若按"无文件"构造过模板，那内容不是服务端文件）
       await loadEditors(true)
       if (generation !== taskGeneration || forTask !== taskId.value) {
         return { ok: false, savedDefs: [], reason: '任务已切换，本次写回中止（未把上一个任务的内容写到新任务上）' }
@@ -1484,7 +1484,7 @@ async function flushEditors(): Promise<FlushOutcome> {
 }
 
 /**
- * 把**脏**编辑区写回服务端文件（"重载/换任务前先结算"的唯一实现，批次 1C）。
+ * 把**脏**编辑区写回服务端文件（"重载/换任务前先结算"的唯一实现）。
  *
  * <p>与 {@link flushEditors} 共用同一套写回闸（清单未知不写、内容来源不明不写、本地校验失败不写），
  * 但**只碰脏区**，也不弹「草稿已保存」的成功提示 —— 它是切换/重载前替用户兜底，不是一次显式保存。
@@ -1575,7 +1575,7 @@ async function flushDirtyDefs(
 }
 
 /**
- * 脏区结算（批次 1C 的**统一实现**）：先写回，写不回才让用户明确确认放弃。
+ * 脏区结算（**统一实现**）：先写回，写不回才让用户明确确认放弃。
  *
  * <p>为什么先写回：三条路径（换任务 / 取消勾选 / 离开页面）都会让未保存的编辑失去载体
  * （复位清屏、标签页卸载、组件销毁），写回是无损的那条路；只有写回真的失败（清单读不到 /
@@ -1676,11 +1676,11 @@ async function ensureStepLoaded(index: number): Promise<void> {
  * 步骤导航（返回"是否真的推进了"）。
  *
  * <p>
- * <b>F2（DC-14）：本方法必须把结局回给调用方</b>。第 1 步的 flushEditors 失败时会**提前返回**
- * （不推进步骤），而 AI 侧 handler 此前无条件回"已推进到…" —— 于是模型收到成功语义、
- * 用户看到的却是没动的界面（S4.4d/f 实测的"报已推进但步骤未推进"）。
+ * <b>本方法必须把结局回给调用方</b>。第 1 步的 flushEditors 失败时会**提前返回**
+ * （不推进步骤）；若 AI 侧 handler 无条件回"已推进到…"，模型收到成功语义、
+ * 用户看到的却是没动的界面（"报已推进但步骤未推进"）。
  */
-/** goStep 推进结局（批3③b D15 对齐导出侧 StepAdvanceOutcome，原 boolean 形态升级）。 */
+/** goStep 推进结局（与导出侧 StepAdvanceOutcome 同形）。 */
 interface StepAdvanceOutcome {
   /** 是否真的推进了步骤 */
   ok: boolean
@@ -1688,7 +1688,7 @@ interface StepAdvanceOutcome {
   reason?: string
   /** syncStepToBackend 失败 ⇒ 不阻断，调用方须把该中文警告带进模型回灌 */
   syncWarning?: string
-  /** 离开第 1 步时**实际写回服务端文件**的配置项（R3-02：回执必须按事实说明） */
+  /** 离开第 1 步时**实际写回服务端文件**的配置项（回执必须按事实说明） */
   savedDefs?: string[]
 }
 
@@ -1729,9 +1729,9 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
   }
   stepIndex.value = next
   workspace.setStep(STEP_KEYS[next] ?? null)
-  // 批3③a D9（D7 同款语义最小接入）/ 批3③b D15（对齐导出侧）：服务端步骤同步失败**不阻断**
-  // 推进，但警告必须可见（单点 warning 在本函数弹）且**带进 AI 回灌** —— 原实现只弹
-  // ElMessage、回灌文本仍是干净成功文案（与导出侧不对称，M6 承接项）。
+  // 服务端步骤同步失败**不阻断**推进，但警告必须可见（单点 warning 在本函数弹）
+  // 且**带进 AI 回灌** —— 只弹 ElMessage 会让回灌文本仍是干净成功文案，
+  // 与导出侧不对称。
   const synced = await syncStepToBackend(generation, taskId.value)
   let syncWarning: string | undefined
   if (!synced.ok) {
@@ -1745,7 +1745,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
 }
 
 /**
- * 只读态点节点查看（施工卡 §S3b）：只切本地步骤 + 补齐该步数据，**零服务端写入**。
+ * 只读态点节点查看：只切本地步骤 + 补齐该步数据，**零服务端写入**。
  *
  * 与 `goStep` 的分工（终案"点节点 = 查看，不是编辑"）：
  * 不调 `flushEditors`（不写文件）、不调 `workspace.setStep`（不把浏览动作写进 AI 渐进披露集）、
@@ -1784,7 +1784,7 @@ async function syncStepToBackend(
     return { ok: true }
   } catch (error) {
     logCaughtError(error, 'import-wizard:request')
-    // 批3③b D11（R-143①）：单点提示 —— 本函数**不自弹**（原 ElMessage.error 删除），由调用方
+    // 单点提示 —— 本函数**不自弹**，由调用方
     // goStep 只弹一条 warning（与导出侧同改；全仓仅两个调用方，不留静默路径）。
     // 结构化失败结局照常返回，由 goStep 带进回灌。
     const reason = userFacingErrorText(error, t('api.error.safeUnknown'))
@@ -1958,7 +1958,7 @@ function publishStartWarning(
 }
 
 async function startPublish(): Promise<PublishStartOutcome> {
-  // 施工卡 §S3e：只读态不得 createJob
+  // 只读态不得 createJob
   if (isReadOnly.value) {
     return { kind: 'readonly' }
   }
@@ -2006,7 +2006,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
       }
     }
     syncResolvedPublishMode(resolution.mode)
-    // R-09：REPLACE 会删除范围内旧行 ⇒ 复用复选框确认；MERGE 增量更新，免确认。
+    // REPLACE 会删除范围内旧行 ⇒ 复用复选框确认；MERGE 增量更新，免确认。
     const confirmed = await confirmPublishByMode(resolution.mode)
     if (generation !== taskGeneration || forTask !== taskId.value) {
       return { kind: 'switched', from: id, to: taskId.value }
@@ -2221,7 +2221,7 @@ async function buildPublishConflict(job: Job): Promise<void> {
 }
 
 async function cancelJob(job: Job | null): Promise<void> {
-  // R-136 收口修 F1（复核 MAJOR-1，红队修正版）：只读态守卫。任务 CANCELLED 后 IMPORT/PUBLISH
+  // 只读态守卫。任务 CANCELLED 后 IMPORT/PUBLISH
   // 等异类型作业可同时在途（后端在途互斥按作业类型），只读壳内「取消作业」仍可发出 DELETE —— 拦在此。
   if (isReadOnly.value) {
     ElMessage.info(t('views.import.msg.taskEndedNoCancel'))
@@ -2331,7 +2331,7 @@ const HANDLER_NAMES = [
   'sheet.current',
   // AI 可视可操作专项：上传交接把用户手势选到的 File 交回页面既有上传链
   'import.receiveFile',
-  // 批 D · D3（问题 6）：AI 触发 start_precheck / start_import 后把作业绑进本页跟踪面
+  // AI 触发 start_precheck / start_import 后把作业绑进本页跟踪面
   'import.syncJob',
   // 任务详情就绪探针（只读）：契约层导航/幂等判据据此等"选中集/模式/步骤已恢复"
   'import.taskDetailReady'
@@ -2339,7 +2339,7 @@ const HANDLER_NAMES = [
 
 /** AI 可视可操作专项：上传区（区域围栏的 root；`data-ai-ref` 挂在其中的三个按钮上）。 */
 const aiUploadRowRef = ref<HTMLElement | null>(null)
-/** visop 批 B：配置项选择区 / 导入模式区 / 编辑区标签页（三个新增区域的 root）。 */
+/** 配置项选择区 / 导入模式区 / 编辑区标签页（三个区域的 root）。 */
 const aiSelectDefsRef = ref<HTMLElement | null>(null)
 const aiModeRowRef = ref<HTMLElement | null>(null)
 const aiGridRef = ref<HTMLElement | null>(null)
@@ -2347,10 +2347,10 @@ const aiGridRef = ref<HTMLElement | null>(null)
 function registerHandlers(): void {
   // 任务详情就绪探针（只读，返回布尔）：契约层在导航/幂等早退处等它变 true 才放行后续动作。
   registerPageHandler('import.taskDetailReady', () => taskDetailReady.value)
-  // 批 D · D3（问题 6）：AI 触发 start_precheck / start_import 后把作业绑进本页的跟踪面。
+  // AI 触发 start_precheck / start_import 后把作业绑进本页的跟踪面。
   // 与既有 resumeJobs() 同一条恢复链（刷新/回页也走它）：三种作业各归各位（check/import/publish）；
   // taskId 对不上就不动本页（别的任务的作业显示在这里 = 说 A 实际给 B）。
-  // 批次 5B：`start_publish` 也走本能力（发布作业落同一作业面板），失败分支返回结构化
+  // `start_publish` 也走本能力（发布作业落同一作业面板），失败分支返回结构化
   // `{ ok:false, reason }` —— store 侧据此落可见回执（字符串一律按成功解读）。
   registerPageHandler('import.syncJob', async (payload) => {
     const jobId = toTaskIdText(payload.jobId)
@@ -2437,7 +2437,7 @@ function registerHandlers(): void {
 
   // 补丁②：AI 工作区动作 confirm_step 的页面实现（推进到下一步；与用户点「下一步」同路径）
   registerPageHandler('import.nextStep', async (payload, lifetime) => {
-    // 施工卡 §S3e：只读态拦在 goStep 之前 —— 已结束任务不得借 AI 通道推进步骤（零写）
+    // 只读态拦在 goStep 之前 —— 已结束任务不得借 AI 通道推进步骤（零写）
     if (isReadOnly.value) {
       return { ok: false, reason: '任务已结束，仅供查看，不能推进步骤' }
     }
@@ -2459,13 +2459,13 @@ function registerHandlers(): void {
     if (index === fromIndex) {
       return { ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。` }
     }
-    // F2（DC-14）：回灌文本必须与真实结局一致 —— 未推进就如实说"未推进 + 为什么"，
+    // 回灌文本必须与真实结局一致 —— 未推进就如实说"未推进 + 为什么"，
     // 否则模型会基于假的成功语义继续往下走（例如直接 start_import，而用户还停在第一步）。
     // guard：写回服务端文件是 await；期间预算到点/停止 ⇒ goStep 停在原步、不写工作区
     const advanced = await goStep(index, uiAbandonGuard(lifetime))
     if (!advanced.ok) {
-      // 复审 Minor-4：作废不是"数据问题" —— 不追加"修正数据/保存草稿"这类错误指引。
-      // 复审 M7：`flushEditors` 可能已把若干配置写回服务端文件 —— 这部分事实必须带出。
+      // 作废不是"数据问题" —— 不追加"修正数据/保存草稿"这类错误指引。
+      // `flushEditors` 可能已把若干配置写回服务端文件 —— 这部分事实必须带出。
       if (isUiAbandoned(lifetime)) {
         return uiStepAbandonedReply(advanced.reason, advanced.savedDefs ?? [])
       }
@@ -2488,7 +2488,7 @@ function registerHandlers(): void {
     if (index < fromIndex) {
       return `已回退到导入向导步骤「${stepLabel(STEP_KEYS[index])}」，本次未从第 1 步离开，未触发整表写回。`
     }
-    // R3-02：离开第 1 步会 saveFile（整表写回服务端文件）—— 回执必须按实际写入结果说明，
+    // 离开第 1 步会 saveFile（整表写回服务端文件）—— 回执必须按实际写入结果说明，
     // 不能让模型/用户以为改动还停留在浏览器内存里。
     const saved = advanced.savedDefs ?? []
     const writeNote = fromIndex === 0
@@ -2501,7 +2501,7 @@ function registerHandlers(): void {
   })
 
   registerPageHandler('import.selectDefs', async (payload, lifetime) => {
-    // 施工卡 §S3e：只读态不改变所选配置项（含收敛工作区与重载编辑区一并短路）
+    // 只读态不改变所选配置项（含收敛工作区与重载编辑区一并短路）
     if (isReadOnly.value) {
       return { ok: false, reason: '任务已结束，仅供查看，未变更所选配置项' }
     }
@@ -2517,12 +2517,12 @@ function registerHandlers(): void {
       return { ok: false, reason: problem }
     }
     selectedDefs.value = payload.mode === 'ADD' ? uniq([...selectedDefs.value, ...codes]) : codes
-    // issue #3：AI handler 分支同样要显式收敛（来源记 'AI'；watch 随后比较已相等 ⇒ 短路）
+    // AI handler 分支同样要显式收敛（来源记 'AI'；watch 随后比较已相等 ⇒ 短路）
     syncSelectedDefsToWorkspace('AI')
     // B：下面的写回（标签页 / 编辑区载入 / 回执）要等 watch 与落定 Promise —— 期间可能换任务，
     // 换过之后旧任务的选中集不得再驱动新任务的编辑区（代次判据与 uploadOne 同源）。
     const generation = taskGeneration
-    // 批次 1C：取消勾选含脏项时 watch 会先回滚再结算（写回或确认放弃）。这里等它落定再回灌 ——
+    // 取消勾选含脏项时 watch 会先回滚再结算（写回或确认放弃）。这里等它落定再回灌 ——
     // 否则用户刚点了"不丢弃"，回执却已经说"已选择配置项：B"（说 A 实际给 B）。
     await nextTick()
     if (selectionSettle !== null) {
@@ -2549,8 +2549,8 @@ function registerHandlers(): void {
   })
 
   registerPageHandler('import.upload', () => {
-    // 收口修 F5（红队 minor-3）：只读态如实回灌 —— 上传入口在只读页已隐藏（v-if="!isReadOnly"），
-    // 若仍引导用户去点「上传 xlsx / zip」就是指向一个不存在的按钮（违反 DC-14 回灌与真实结局一致）。
+    // 只读态如实回灌 —— 上传入口在只读页已隐藏（v-if="!isReadOnly"），
+    // 若仍引导用户去点「上传 xlsx / zip」就是指向一个不存在的按钮（回灌必须与真实结局一致）。
     if (isReadOnly.value) {
       return '任务已结束，仅供查看；上传入口在只读页面不可用，本次未执行上传。'
     }
@@ -2571,7 +2571,7 @@ function registerHandlers(): void {
   })
 
   registerPageHandler('import.startPrecheck', async () => {
-    // 施工卡 §S3e：只读态不得 createJob（不许在已结束任务上建新作业）
+    // 只读态不得 createJob（不许在已结束任务上建新作业）
     if (isReadOnly.value) {
       return { ok: false, reason: '任务已结束，仅供查看，未启动预检查作业' }
     }
@@ -2588,7 +2588,7 @@ function registerHandlers(): void {
   })
 
   registerPageHandler('import.startImport', async () => {
-    // 施工卡 §S3e：只读态不得 createJob
+    // 只读态不得 createJob
     if (isReadOnly.value) {
       return { ok: false, reason: '任务已结束，仅供查看，未启动导入作业' }
     }
@@ -2604,7 +2604,7 @@ function registerHandlers(): void {
   })
 
   registerPageHandler('import.startPublish', async () => {
-    // R-09：与页面按钮、旧 run_job 分支同一套确认语义（REPLACE 复选框 / MERGE 免确认）。
+    // 与页面按钮、旧 run_job 分支同一套确认语义（REPLACE 复选框 / MERGE 免确认）。
     // 失败/取消统一返回结构化 `{ok:false}`：工具结局落 failed，避免“卡面成功、正文未启动”。
     const outcome = await startPublish()
     if (outcome.kind === 'readonly') {
@@ -2687,7 +2687,7 @@ onMounted(async () => {
   registerAiModeRegion()
   await Promise.all([canLoadDefinitions(), loadTask()])
   await loadEditors()
-  // 编辑区标签页是 `v-if` 渲染的：挂载期可能还不存在，出现后再补注册（批 B / import.grid）
+  // 编辑区标签页是 `v-if` 渲染的：挂载期可能还不存在，出现后再补注册（import.grid）
   await nextTick()
   registerAiGridRegion()
 })
@@ -2717,7 +2717,7 @@ function registerAiUploadRegion(): void {
 }
 
 /**
- * visop 批 B / O-2：配置项选择区（勾选框 = `mutate-local`，搜索与层级筛选同档）。
+ * 配置项选择区（勾选框 = `mutate-local`，搜索与层级筛选同档）。
  *
  * 勾选只改本页/工作区的选中集，落库发生在推进步骤（`persistStepData`）⇒ 不是后果性动作。
  */
@@ -2737,7 +2737,7 @@ function registerAiSelectDefsRegion(): void {
 }
 
 /**
- * visop 批 B / O-2：导入模式单选（MERGE / REPLACE）。
+ * 导入模式单选（MERGE / REPLACE）。
  *
  * **与 42 件 §3.4.3 的登记不同**：那里记的是 `mutate-local`，但本页 `onImportModeChange`
  * 直接 `PUT /tasks/{id}/import-mode`（`ImportWizardView.vue:1075`）—— 是服务端写。
@@ -2759,7 +2759,7 @@ function registerAiModeRegion(): void {
   })
 }
 
-/** visop 批 B / O-2：编辑区表格标签页（切 tab = 只改视口，`read`）。 */
+/** 编辑区表格标签页（切 tab = 只改视口，`read`）。 */
 function registerAiGridRegion(): void {
   const root = aiGridRef.value
   if (!root) {
@@ -2803,7 +2803,7 @@ onBeforeUnmount(() => {
   unregisterAiRegion('import.grid')
 })
 
-// ── 批次 1C：离页保护（导航守卫） ──────────────────────────────────────────────
+// ── 离页保护（导航守卫） ──────────────────────────────────────────────────────
 
 /**
  * 离开本页前结算脏区（`onBeforeRouteLeave`：vue-router 既有机制，无新依赖）。
@@ -2846,7 +2846,7 @@ onBeforeRouteLeave(async () => {
  * @returns false = 用户在有未保存编辑时选择「留在原任务」（调用方不得改地址栏/继续建任务流程）
  */
 async function canBindTask(id: string): Promise<boolean> {
-  // 批次 1C：复位会清屏并换文件清单 ⇒ 先把 A 的未保存编辑写回 A（写不回才问用户是否放弃）。
+  // 复位会清屏并换文件清单 ⇒ 先把 A 的未保存编辑写回 A（写不回才问用户是否放弃）。
   // 必须放在 resetTaskScopedState 之前：那之后 gridRefs 已被清、字节也无从取出。
   const from = taskId.value
   if (from !== null && from !== id && !(await canSettleDirtyBeforeSwitch(from))) {
@@ -2869,7 +2869,7 @@ async function createAndBindTask(): Promise<void> {
   try {
     const created = await taskStore.createTask('IMPORT', t('views.tasks.autoName', {
       type: t('views.tasks.importType'),
-      // 2026-10-30 结构化批：自动名的时间戳跟随当前 locale（原写死 zh-CN，en 界面出中文格式）
+      // 自动名的时间戳跟随当前 locale（写死 zh-CN 会让 en 界面出中文格式）
       time: new Date().toLocaleString(locale.value)
     }))
     if (!created || created.id === undefined) {
@@ -2888,11 +2888,11 @@ async function createAndBindTask(): Promise<void> {
   }
 }
 
-// 勾选变化：先收敛进工作区（issue #3，同步调用放在首行，避免被编辑器加载耗时挤后），再补齐编辑区。
+// 勾选变化：先收敛进工作区（同步调用放在首行，避免被编辑器加载耗时挤后），再补齐编辑区。
 //
-// 批次 1C 两条纪律：
-// ① **不再整页强制重载** —— 勾选 B 时把 A 的编辑区也用服务端旧文件重画一遍，就是把 A 未保存的
-//    编辑静默丢掉（审查 P1-1）。`loadEditors()` 按 `isEditorReady` 短路，只补新出现的配置项。
+// 勾选变化两条纪律：
+// ① **不整页强制重载** —— 勾选 B 时把 A 的编辑区也用服务端旧文件重画一遍，就是把 A 未保存的
+//    编辑静默丢掉。`loadEditors()` 按 `isEditorReady` 短路，只补新出现的配置项。
 // ② **取消勾选含脏项 ⇒ 先写回再卸载** —— 标签页卸载后表格引擎销毁，连 `toXlsxBlob()` 都取不到；
 //    所以先同步回滚勾选（DOM 尚未更新 ⇒ 编辑区仍挂载），结算完再决定应用新勾选还是保持原状。
 //
@@ -2959,7 +2959,7 @@ watch(selectedDefs, async (next, previous) => {
 })
 
 /**
- * 契约联动（issue #1）：AI 侧 `navigate_to(page="import", taskId=N)` 经 `restore_task`
+ * 契约联动：AI 侧 `navigate_to(page="import", taskId=N)` 经 `restore_task`
  * **只改路由 query**；同一路由记录下本组件不会重建（onMounted 不再执行），任务绑定必须
  * 由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null，
  * 紧随的 `select_definitions` / `set_import_mode` 会被 needsTask 判成"当前没有进行中的任务"。

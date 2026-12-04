@@ -30,7 +30,9 @@ import java.util.Objects;
 @Component
 public class YamlToolDefinitionSource implements ToolDefinitionSource {
 
-    /** 默认路径（与设计稿一致）。 */
+    /**
+     * 默认路径（与设计稿一致）。
+     */
     public static final String DEFAULT_LOCATION = "ai/tools.yaml";
 
     private final Resource resource;
@@ -111,7 +113,9 @@ public class YamlToolDefinitionSource implements ToolDefinitionSource {
         return StringUtils.trim(Objects.toString(value, null));
     }
 
-    /** 解析结果里的 toolKey 列表（诊断/测试用）。 */
+    /**
+     * 解析结果里的 toolKey 列表（诊断/测试用）。
+     */
     public List<String> toolKeys() {
         return new ArrayList<>(snapshot.byToolKey().keySet());
     }

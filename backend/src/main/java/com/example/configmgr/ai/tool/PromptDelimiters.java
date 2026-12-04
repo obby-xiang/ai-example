@@ -32,13 +32,19 @@ import java.util.regex.Pattern;
  */
 public final class PromptDelimiters {
 
-	/** 标签名内外的空白面：{@code \s} 只覆盖 ASCII，NBSP / {@code U+2007} / {@code U+3000} 等在 {@code \p{Z}}。 */
+	/**
+	 * 标签名内外的空白面：{@code \s} 只覆盖 ASCII，NBSP / {@code U+2007} / {@code U+3000} 等在 {@code \p{Z}}。
+	 */
 	private static final String GAP = "[\\s\\p{Z}]*";
 
-	/** 全角左尖括号（模型侧不是标签）。 */
+	/**
+	 * 全角左尖括号（模型侧不是标签）。
+	 */
 	public static final char FULLWIDTH_LT = '＜';
 
-	/** 全角右尖括号。 */
+	/**
+	 * 全角右尖括号。
+	 */
 	public static final char FULLWIDTH_GT = '＞';
 
 	private PromptDelimiters() {
@@ -102,7 +108,9 @@ public final class PromptDelimiters {
 		return out.append(text, last, text.length()).toString();
 	}
 
-	/** 固定字面量替换（{@code KbText} 的 knowledge 口径：正反标签都替换成同一个全角形态）。 */
+	/**
+	 * 固定字面量替换（{@code KbText} 的 knowledge 口径：正反标签都替换成同一个全角形态）。
+	 */
 	public static String neutralizeTag(String text, Pattern tags, String replacement) {
 		if (StringUtils.isEmpty(text)) {
 			return "";

@@ -51,7 +51,9 @@ import java.text.Normalizer;
 @Component
 public class InputSanitizer {
 
-	/** 收敛循环上限：剥字符 + NFKC 的实际收敛轮数是 1–2，3 只作防死循环的上界。 */
+	/**
+	 * 收敛循环上限：剥字符 + NFKC 的实际收敛轮数是 1–2，3 只作防死循环的上界。
+	 */
 	private static final int MAX_PASSES = 3;
 
 	/**
@@ -62,7 +64,9 @@ public class InputSanitizer {
 	 */
 	public record Result(String text, int originalLength, int removedFormat, int removedControl, boolean rewritten) {
 
-		/** 内容是否被改动。 */
+		/**
+		 * 内容是否被改动。
+		 */
 		@JsonIgnore
 		public boolean isChanged() {
 			return this.rewritten;
@@ -73,7 +77,9 @@ public class InputSanitizer {
 			return isChanged();
 		}
 
-		/** 归一前后的字符数差（负数 = 变短）。 */
+		/**
+		 * 归一前后的字符数差（负数 = 变短）。
+		 */
 		public int lengthDelta() {
 			return this.text.length() - this.originalLength;
 		}

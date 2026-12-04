@@ -80,10 +80,14 @@ public class CancellationRegistry {
 
 	private volatile boolean degraded;
 
-	/** 降级期的轮询节流（见 {@link #redisValue(String)}）。 */
+		/**
+		 * 降级期的轮询节流（见 {@link #redisValue(String)}）。
+		 */
 	private final AtomicLong lastDegradedPollAtMs = new AtomicLong();
 
-	/** 降级期两次 Redis 轮询之间的最少间隔（避免"每拍都撞一次超时"）。 */
+		/**
+		 * 降级期两次 Redis 轮询之间的最少间隔（避免"每拍都撞一次超时"）。
+		 */
 	private static final long DEGRADED_POLL_BACKOFF_MS = 5000L;
 
 	/**
@@ -101,10 +105,14 @@ public class CancellationRegistry {
 
 	private final Object degradedCancelLock = new Object();
 
-	/** 降级取消事实的存活期（毫秒）：只覆盖"取消早于 register / register 稍后到达"的窄窗。 */
+		/**
+		 * 降级取消事实的存活期（毫秒）：只覆盖"取消早于 register / register 稍后到达"的窄窗。
+		 */
 	private static final long DEGRADED_CANCEL_TTL_MS = 120_000L;
 
-	/** 降级取消事实的条数上限（有界；只服务窄窗，不随轮次总量增长）。 */
+		/**
+		 * 降级取消事实的条数上限（有界；只服务窄窗，不随轮次总量增长）。
+		 */
 	private static final int DEGRADED_CANCEL_CAP = 4096;
 
 	public CancellationRegistry(StringRedisTemplate redis, AiProperties properties) {
@@ -147,7 +155,9 @@ public class CancellationRegistry {
 		}
 	}
 
-	/** 最近一次取消标志读取失败的原因（退避期返回 UNKNOWN 时用于保留 cause）。 */
+		/**
+		 * 最近一次取消标志读取失败的原因（退避期返回 UNKNOWN 时用于保留 cause）。
+		 */
 	private volatile Throwable lastReadFailure;
 
 	/**
@@ -210,7 +220,9 @@ public class CancellationRegistry {
 		return new CancelResult(redisWritten, woke, runId);
 	}
 
-	/** 轮终态：清进程内状态（Redis 标志留着，见类注释）。 */
+		/**
+		 * 轮终态：清进程内状态（Redis 标志留着，见类注释）。
+		 */
 	public void unregister(String runId) {
 		String slot = keyFor(runId);
 		this.flags.remove(slot);
@@ -284,7 +296,9 @@ public class CancellationRegistry {
 		return this.localSignals.get();
 	}
 
-	/** 当前正在登记（可能仍在跑）的轮数。 */
+		/**
+		 * 当前正在登记（可能仍在跑）的轮数。
+		 */
 	public int registeredRuns() {
 		return this.flags.size();
 	}
@@ -337,13 +351,17 @@ public class CancellationRegistry {
 		}
 	}
 
-	/** 取走一条降级取消事实（{@code register} 补置位用）：过期的不算。 */
+		/**
+		 * 取走一条降级取消事实（{@code register} 补置位用）：过期的不算。
+		 */
 	private boolean isConsumeDegradedCancel(String slot) {
 		Long expiresAt = this.degradedCancels.remove(slot);
 		return expiresAt != null && expiresAt > System.currentTimeMillis();
 	}
 
-	/** 该 slot 是否仍有一条未过期的降级取消事实（过期项顺手清掉）。 */
+		/**
+		 * 该 slot 是否仍有一条未过期的降级取消事实（过期项顺手清掉）。
+		 */
 	private boolean isDegradedCancelActive(String slot) {
 		Long expiresAt = this.degradedCancels.get(slot);
 		if (expiresAt == null) {
@@ -356,7 +374,9 @@ public class CancellationRegistry {
 		return false;
 	}
 
-	/** 清掉已过期的降级取消事实（只在新写入/登记/查询时触发，不做后台线程）。 */
+		/**
+		 * 清掉已过期的降级取消事实（只在新写入/登记/查询时触发，不做后台线程）。
+		 */
 	private void purgeExpiredDegradedCancels(long nowMs) {
 		this.degradedCancels.entrySet().removeIf(entry -> entry.getValue() <= nowMs);
 	}
@@ -409,7 +429,9 @@ public class CancellationRegistry {
 		}
 	}
 
-	/** 取消标志的一次读取：{@code failed=true} = 读失败（未知），与"读成功且值为 null"区分。 */
+		/**
+		 * 取消标志的一次读取：{@code failed=true} = 读失败（未知），与"读成功且值为 null"区分。
+		 */
 	private record RedisRead(Object value, boolean failed, Throwable cause) {
 
 		private static RedisRead value(Object value) {
@@ -463,16 +485,24 @@ public class CancellationRegistry {
 	public record CancelResult(boolean redisWritten, boolean wokeInProcess, String runId) {
 	}
 
-	/** 取消判定的三态（A5）：{@code UNKNOWN} = Redis 读失败且本地没有确定的取消事实。 */
+		/**
+		 * 取消判定的三态（A5）：{@code UNKNOWN} = Redis 读失败且本地没有确定的取消事实。
+		 */
 	public enum CancelState {
 
-		/** 确定已取消（本地加速态或 Redis 命中）。 */
+				/**
+		 * 确定已取消（本地加速态或 Redis 命中）。
+		 */
 		CANCELLED,
 
-		/** 确定未取消（Redis 读成功且无该键）。 */
+				/**
+		 * 确定未取消（Redis 读成功且无该键）。
+		 */
 		NOT_CANCELLED,
 
-		/** 未知（Redis 读失败 / 降级退避期）：调用方不得按"未取消"继续做不可逆动作。 */
+				/**
+		 * 未知（Redis 读失败 / 降级退避期）：调用方不得按"未取消"继续做不可逆动作。
+		 */
 		UNKNOWN
 
 	}

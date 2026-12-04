@@ -68,7 +68,9 @@ public class Task {
     @Column(name = "ai_create_run", length = 255)
     private String aiCreateRun;
 
-    /** 同 {@link #aiCreateRun}：{@code settings_json.aiCreateKey} 的镜像列（无 runId 时的键级幂等）。 */
+    /**
+     * 同 {@link #aiCreateRun}：{@code settings_json.aiCreateKey} 的镜像列（无 runId 时的键级幂等）。
+     */
     @JsonIgnore
     @Column(name = "ai_create_key", length = 64)
     private String aiCreateKey;

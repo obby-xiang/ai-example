@@ -87,7 +87,9 @@ public class AiExecutorConfig {
 	 */
 	private static final int TRIGGER_AWAIT_TERMINATION_SECONDS = 10;
 
-	/** 空闲线程存活时间（秒）：核心线程超时回收的判据（与 JDK 缺省一致，显式写出便于核对）。 */
+	/**
+	 * 空闲线程存活时间（秒）：核心线程超时回收的判据（与 JDK 缺省一致，显式写出便于核对）。
+	 */
 	private static final int IDLE_KEEP_ALIVE_SECONDS = 60;
 
 	@Bean(name = "aiRunExecutor", destroyMethod = "shutdown")

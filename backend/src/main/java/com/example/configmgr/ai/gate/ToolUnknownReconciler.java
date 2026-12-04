@@ -141,7 +141,9 @@ public class ToolUnknownReconciler {
 	public record Reconciliation(boolean ledgerHit, ToolOutcome outcome, String code, String text,
 			String executedBy) {
 
-		/** 是否收敛为确定结局（只有这一种情况允许覆盖条目的 outcome）。 */
+		/**
+		 * 是否收敛为确定结局（只有这一种情况允许覆盖条目的 outcome）。
+		 */
 		@JsonIgnore
 		public boolean isAdopted() {
 			return this.ledgerHit && this.outcome != null && this.outcome != ToolOutcome.UNKNOWN;

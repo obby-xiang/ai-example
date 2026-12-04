@@ -17,7 +17,7 @@
  * {@link UiToolOutcome}（无 `ok` 字段），由 `frontend-tools` 的默认执行器过工厂 ——
  * 这样既守住"单点工厂"，也避免 utils 之间形成 import 环。
  *
- * <h2>批 C 感知补强（2026-10-23）</h2>
+ * <h2>感知能力</h2>
  * <ul>
  * <li><b>只读文本段</b>（D2-① / O-5 选 A）：`text=true` 时在控件行之后追加区域内可见文案 +
  *   表头 + 校验错误；整段硬顶 600 字符 / 12 行，并计入 2000 总闸（控件行优先）。
@@ -335,7 +335,7 @@ type UiRole = 'button' | 'input' | 'select' | 'toggle' | 'tab' | 'link'
  * 默认角色集（`ui_snapshot` 不带 `kinds` 时生效）。
  *
  * 挂账 L-66 裁决（测试扩充 V6）：把 `tab` 纳入默认 —— 编辑区标签页（`import.grid`）对 AI 可见是
- * 预期能力，此前要模型显式 `kinds:['all']` 才看得见，属能力缺口。`link` 不进默认：
+ * 预期能力；要模型显式 `kinds:['all']` 才看得见属能力缺口。`link` 不进默认：
  * 链接的点击语义与业务动作无关，扩进来只会挤占 2000 字符预算。
  */
 const ROLE_FILTER_DEFAULT: readonly UiRole[] = ['button', 'input', 'select', 'toggle', 'tab']

@@ -27,19 +27,18 @@ import type { AiChatRequest, AuthoritativeTerminalFacts, StreamCloseInfo } from 
 /**
  * 帧间静默上限：超过即判断流（后端挂起期有 heartbeat，正常不会触发）。
  *
- * 45s（超时面治理批② 第 4 项；决策看板 `:16`）：原 90s **落在代理死区里** ——
- * nginx / ALB 一类反向代理的默认空闲超时是 60s，它们会先于前端把连接静默掐掉，
- * 于是前端看到的永远是「连接中断」而不是「静默超时」，判定链与提示文案都对不上号。
- * 45s < 60s（代理）< 90s（后端 `app.ai.resilience.inter-event-timeout`，**本批不动**）：
+ * 取 45s：nginx / ALB 一类反向代理的默认空闲超时是 60s，若帧间判据更长，代理会先静默掐掉连接，
+ * 前端看到的就永远是「连接中断」而不是「静默超时」，判定链与提示文案对不上号。
+ * 45s < 60s（代理）< 90s（后端 `app.ai.resilience.inter-event-timeout`）：
  * 这是**刻意的错层** —— 前端先失败、先复位 loading、先出提示，后端那层继续按机器口径判。
  */
 export const DEFAULT_IDLE_TIMEOUT_MS = 45_000
 
 /**
- * 断流后自动重挂的最大次数（超时面治理批② 第 5 项；决策看板 `:16` = 4 次 / 1·2·4·8s + jitter）。
+ * 断流后自动重挂的最大次数（4 次 / 1·2·4·8s + jitter）。
  *
- * 原 2 次（1s/2s）在一次代理重建 + 后端跨实例续跑（数秒级）的现实里偏少：
- * 两次退避合计 3s，常常在"续跑还没就绪"时就把重挂额度用完。
+ * 2 次（1s/2s）在"代理重建 + 后端跨实例续跑（数秒级）"的现实里偏少：两次退避合计 3s，
+ * 常常在"续跑还没就绪"时就把重挂额度用完。
  */
 export const DEFAULT_MAX_RECONNECTS = 4
 
@@ -62,26 +61,26 @@ export function reconnectDelayMs(attempt: number, random: () => number = Math.ra
 }
 
 /**
- * reattach **建连**（`onopen` 之前）的看门狗上限（R-03 / 前端篇 B-03）。
+ * reattach **建连**（`onopen` 之前）的看门狗上限。
  *
  * 为什么不能复用 `DEFAULT_IDLE_TIMEOUT_MS`：帧间静默是"连上了但没数据"，建连超时是"根本没连上"
  * —— 后者判死的证据更强（reattach 是 GET + SseEmitter，响应头应立即 commit，且后端有心跳），
- * 预算理应显著更短。取值论证（对齐既有常量）：
- * - 落在审计建议的 10~15s（`blocking-audit/frontend.md` §S1-2 修法方向）**上界**，把"活但慢的
- *   连接被误判为死"的假阳性压到最低（一次 TCP/TLS 握手 + 代理首包 + 服务端排队都要放得下）；
+ * 预算理应显著更短。取值依据：
+ * - 取 15s：一次 TCP/TLS 握手 + 代理首包 + 服务端排队都要放得下，把"活但慢的连接被误判为死"
+ *   的假阳性压到最低；
  * - 建连预算按**每条连接**计（15s），不与重挂次数相乘后对比帧间静默：重挂 4 次时整段
  *   reattach 的最坏耗时 = 5×15 + (1+2+4+8) = 90s（抖动再乘 ≤1.25）—— 这是"断流后的恢复窗口"，
  *   与 `DEFAULT_IDLE_TIMEOUT_MS`（45s，单条流的无进展判据）是**两个维度**，不构成矛盾；
- * - 远小于 `api/http.ts` 的 axios 单请求上限（60s）与后端前端工具挂起上限（120s；确认门去超时后
- *   已无该键）⇒ 前端先失败、先复位 `loading`、先出提示，不再沉默到后端超时才收尾。
+ * - 远小于 `api/http.ts` 的 axios 单请求上限（60s）与后端前端工具挂起上限（120s）⇒
+ *   前端先失败、先复位 `loading`、先出提示，不再沉默到后端超时才收尾。
  */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 15_000
 
 /**
- * `POST /api/ai/chat` 的**首帧**阶段上限（批次3 / AR-06）。
+ * `POST /api/ai/chat` 的**首帧**阶段上限。
  *
  * 与建连超时分开计：建连是"响应头都还没回来"，首帧是"连上了但一个帧都没来"。
- * 批次3 起后端把 `start` 前移到同步压缩之前，`start` 是首帧且应立刻到达，故这条预算
+ * 后端把 `start` 前移到同步压缩之前，`start` 是首帧且应立刻到达，故这条预算
  * 可以显著短于帧间 45s（取 40s：覆盖服务端首包 30s 预算 + 传输余量）；
  * 压缩期的保活由服务端**独立定时器**发 `heartbeat{phase:'compacting'}`，
  * 只要心跳到达就算"已有首帧"，后续一律回到 45s 帧间看门狗 —— **45s 本身不放宽**。
@@ -89,7 +88,7 @@ export const DEFAULT_CONNECT_TIMEOUT_MS = 15_000
 export const DEFAULT_FIRST_FRAME_TIMEOUT_MS = 40_000
 
 /**
- * 超时阶段（批次3）：三种失败必须能被调用方区分，不能一律说成"断流"。
+ * 超时阶段：三种失败必须能被调用方区分，不能一律说成"断流"。
  *
  * - `connect`：`fetch` 到响应头之间超时（请求可能根本没到后端）；
  * - `first-frame`：响应已建立，但一个 SSE 帧都没收到；
@@ -97,7 +96,9 @@ export const DEFAULT_FIRST_FRAME_TIMEOUT_MS = 40_000
  */
 export type SseTimeoutStage = 'connect' | 'first-frame' | 'idle'
 
-/** 批次3：阶段超时的前端机器码（只用于 store 分派文案，不进用户可见串）。 */
+/**
+ * 阶段超时的前端机器码（只用于 store 分派文案，不进用户可见串）。
+ */
 export const SSE_TIMEOUT_CODES = {
   connect: 'CHAT_CONNECT_TIMEOUT',
   firstFrame: 'CHAT_FIRST_FRAME_TIMEOUT'
@@ -123,7 +124,9 @@ export const SSE_PATHS = {
   eventsProbe: (runId: string): string => `/api/ai/events/${encodeURIComponent(runId)}?probe=1`
 } as const
 
-/** 批次3：重挂探测得到的"准备中"事实（后端 202 + `preparing=true`）。 */
+/**
+ * 重挂探测得到的"准备中"事实（后端 202 + `preparing=true`）。
+ */
 export interface PreparingProbe {
   runId: string
   /** 服务端钟的真实已用毫秒（只用于内部恢复计时与对账，不是进度百分比或独立阶段展示）。 */
@@ -132,7 +135,9 @@ export interface PreparingProbe {
   retryAfterMs: number | null
 }
 
-/** 批次3：重挂探测结果（只读状态，不消费响应体里的流）。 */
+/**
+ * 重挂探测结果（只读状态，不消费响应体里的流）。
+ */
 export interface ReattachProbe extends AuthoritativeTerminalFacts {
   /** HTTP 状态；0 = 请求未到达 */
   status: number
@@ -211,7 +216,7 @@ export interface SseFrameHandlers {
   /** 连接层面或处理器回调的错误（HTTP 非 2xx、网络异常、回调异常） */
   onError?: (error: ApiError) => void
   /**
-   * 批次3：重挂命中了"已 start、快照未建"（HTTP 202 + `preparing=true`）。
+   * 重挂命中了"已 start、快照未建"（HTTP 202 + `preparing=true`）。
    * 不是错误；准备中事实仅供内部恢复对账，由有界自动恢复接管，耗尽后进入统一恢复条。
    */
   onPreparing?: (probe: PreparingProbe) => void
@@ -253,7 +258,7 @@ interface StreamState {
   /**
    * 本连接收到挂起类请求帧，或调用方已由快照/剩余待决卡确认本轮仍 park。
    *
-   * B1（2026-10-20，挂起即断）：服务端在这类帧之后**主动完成订阅**（流派 B），
+   * 挂起即断：服务端在这类帧之后**主动完成订阅**（流派 B），
    * 因此"连接关闭"在这里是**正常收尾**而不是断流 —— 既不自动重连（否则挂起期
    * 又挂一条连接、还白占 2s 心跳），也不交给调用方按断流提示。重连只由用户决策后的
    * 显式路径触发（`stores/ai.ts` 决策成功后带 lastSeq 重连）。
@@ -413,7 +418,7 @@ interface ConsumeResult {
   terminal: boolean
   reason?: string
   aborted: boolean
-  /** 批次3：本次中止是否由阶段超时触发（connect 在 fetch 阶段抛出，不走这里）。 */
+  /** 本次中止是否由阶段超时触发（connect 在 fetch 阶段抛出，不走这里）。 */
   timeoutStage?: SseTimeoutStage
 }
 
@@ -423,10 +428,10 @@ function consumeFrame(
   handlers: SseFrameHandlers
 ): void {
   /**
-   * S-12 终帧闸门（2026-10-22 修复）：终态（`done` / `error`）之后到达的帧**一条都不落地** ——
+   * 终帧闸门：终态（`done` / `error`）之后到达的帧**一条都不落地** ——
    * 不更新 lastSeq / lastFrame，不投递 `onFrame`，更不触发 `onTerminal`。
    *
-   * <p>修掉的缺陷：旧实现的终帧判定在**整块消费完**之后（`for (const payload of parser.push(text))`
+   * <p>为什么必须在逐帧投递前判定：若等整块消费完再判终态（`for (const payload of parser.push(text))`
    * 循环之后才 `break`），同一 TCP 块里跟在 `done` 后面的迟到帧仍会逐帧投递给 `onFrame`，
    * 调用方据此写 parts / 新建工具卡 / 改卡状态（违反蓝本 §2.1 S-12「帧不入 parts、不改卡状态、
    * 不进镜像」）。
@@ -624,8 +629,8 @@ async function readStream(
 
   try {
     for (;;) {
-      // 批G · S6：**每块前先看中止标志**。abort 只断网络，不会撤回 `reader.read()` 已经返回
-      // 的那一整块帧 —— 旧实现会把它全部消费掉（实证 D8：停止后 60ms 内还能新建/改写工具卡）。
+      // **每块前先看中止标志**。abort 只断网络，不会撤回 `reader.read()` 已经返回
+      // 的那一整块帧 —— 不先判中止就会把它全部消费掉（停止后仍能新建/改写工具卡）。
       if (controller.signal.aborted) {
         return abortedResult('连接被中止')
       }
@@ -694,7 +699,7 @@ async function readStream(
 }
 
 /**
- * 批次3 / AR-06：重挂前的**准备中探测**（一次 GET，不建立长期消费）。
+ * 重挂前的**准备中探测**（一次 GET，不建立长期消费）。
  *
  * <p>为什么不能直接用 EventSource：`GET /api/ai/events/{runId}` 在"已 start、快照未建"窗口
  * 返回 **202 + JSON**（`{preparing:true, elapsedMs, retryAfterMs, ...}`），而 EventSource 只能
@@ -853,12 +858,12 @@ function openLiveStream(
         return
       }
       /**
-       * 返修 C3：**不能对 202 / 非事件流响应伪造 `onOpen`**。
+       * **不能对 202 / 非事件流响应伪造 `onOpen`**。
        *
        * <p>后端在"已 start、快照未建"窗口对 `GET /api/ai/events/{runId}` 回
-       * **202 + application/json `{preparing:true,...}`**；旧 EventSource 会把它当 `onerror`，
-       * 于是 `connectionEstablished === false` ⇒ 走 `?probe=1` 探测 ⇒ `onPreparing`。
-       * fetch 版必须保持同一条判定链：这里只报"连接失败"，不置 onOpen/不等同已连接；
+       * **202 + application/json `{preparing:true,...}`**；这种响应不是事件流，不能当作已连接。
+       * 判定链保持：`connectionEstablished === false` ⇒ 走 `?probe=1` 探测 ⇒ `onPreparing`。
+       * fetch 版必须保持同一条链：这里只报"连接失败"，不置 onOpen/不等同已连接；
        * 探测与"准备中"的对外回调仍由 `reattach` 的 `?probe=1` 路径负责（契约不变）。
        */
       const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
@@ -977,13 +982,13 @@ export async function streamChat(
     } catch (error) {
       /**
        * 调用方主动中止（= 用户停止）不是传输失败：`fetch` 被 abort 时抛 AbortError，
-       * 旧实现会把它包成 NETWORK_ERROR 抛给 store —— 停止后反而挂出"本轮出错"的错误卡。
+       * 若包成 NETWORK_ERROR 抛给 store，停止后反而挂出"本轮出错"的错误卡。
        * 这里按正常收尾返回 `cancelled`，由调用方按"已停止"口径收口。
        */
       if (options.signal?.aborted) {
         return finish(state, handlers, false, '调用方已取消连接', undefined, true)
       }
-      // 批次3：建连阶段超时与"网络没发出去"必须可区分（两者文案与后续动作不同）。
+      // 建连阶段超时与"网络没发出去"必须可区分（两者文案与后续动作不同）。
       if (connectTimedOut && !options.signal?.aborted) {
         const apiError = new ApiError('Connection timeout', 0, SSE_TIMEOUT_CODES.connect, null)
         notifyError(handlers, apiError)
@@ -1045,7 +1050,7 @@ export async function streamChat(
         : finish(state, handlers, false, reattached.reason ?? reason, stage ?? undefined, callerCancelled)
     }
     if (state.awaitsInput) {
-      // B1（2026-10-20 挂起即断）：卡面请求帧已送达 ⇒ 服务端主动收流，这是**正常收尾**。
+      // 挂起即断：卡面请求帧已送达 ⇒ 服务端主动收流，这是**正常收尾**。
       // 不自动重连（挂起期不占连接）；重连由决策成功后的显式路径带 lastSeq 触发。
       return finish(state, handlers, false, '挂起等待（服务端已主动收流，决策后带 lastSeq 重连）')
     }

@@ -105,24 +105,32 @@ public class RedisFrameWakeBus implements FrameWakeBus {
 	 */
 	private static final AtomicLong WAKE_DISPATCH_SATURATIONS = new AtomicLong();
 
-	/** 应用停机标志：置位后不再发布/订阅（容器与执行器已 destroy）。 */
+		/**
+		 * 应用停机标志：置位后不再发布/订阅（容器与执行器已 destroy）。
+		 */
 	private volatile boolean closed;
 
-	/** 唤醒派发线程数下限/上限与队列容量（显式有界；正常唤醒是毫秒级读档 + 入队）。 */
+		/**
+		 * 唤醒派发线程数下限/上限与队列容量（显式有界；正常唤醒是毫秒级读档 + 入队）。
+		 */
 	private static final int DISPATCH_CORE_THREADS = 2;
 
 	private static final int DISPATCH_MAX_THREADS = 8;
 
 	private static final int DISPATCH_QUEUE_CAPACITY = 1024;
 
-	/** 订阅操作执行器：core/max/queue（订阅任务极短，1–2 条线程足够；队列有界以免重连风暴堆积）。 */
+		/**
+		 * 订阅操作执行器：core/max/queue（订阅任务极短，1–2 条线程足够；队列有界以免重连风暴堆积）。
+		 */
 	private static final int SUBSCRIBE_CORE_THREADS = 1;
 
 	private static final int SUBSCRIBE_MAX_THREADS = 2;
 
 	private static final int SUBSCRIBE_QUEUE_CAPACITY = 64;
 
-	/** 唤醒派发饱和（内联执行）累计次数（诊断/健康指标）。 */
+		/**
+		 * 唤醒派发饱和（内联执行）累计次数（诊断/健康指标）。
+		 */
 	static long dispatchSaturations() {
 		return WAKE_DISPATCH_SATURATIONS.get();
 	}
@@ -350,7 +358,9 @@ public class RedisFrameWakeBus implements FrameWakeBus {
 		}
 	}
 
-	/** 唤醒派发饱和（内联执行）的累计次数（诊断/断言用）。 */
+		/**
+		 * 唤醒派发饱和（内联执行）的累计次数（诊断/断言用）。
+		 */
 	long dispatchDrops() {
 		return dispatchSaturations();
 	}
@@ -404,7 +414,9 @@ public class RedisFrameWakeBus implements FrameWakeBus {
 		this.publishStates.clear();
 	}
 
-	/** 有界停机：先 {@code shutdown()}（不中断在飞任务），2s 内未收尾才 {@code shutdownNow()}。 */
+		/**
+		 * 有界停机：先 {@code shutdown()}（不中断在飞任务），2s 内未收尾才 {@code shutdownNow()}。
+		 */
 	private static void shutdownBounded(ThreadPoolExecutor executor) {
 		if (executor == null) {
 			return;

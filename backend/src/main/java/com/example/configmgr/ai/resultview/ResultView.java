@@ -23,7 +23,9 @@ import java.util.Map;
  */
 public final class ResultView {
 
-	/** 契约版本（major-only 版本策略，§4-规则 7）。 */
+	/**
+	 * 契约版本（major-only 版本策略，§4-规则 7）。
+	 */
 	public static final String VERSION = "1.0";
 
 	private final String id;
@@ -89,7 +91,9 @@ public final class ResultView {
 		return this.status;
 	}
 
-	/** 实际随视图下发的行数（构造期规模闸之后的口径）。 */
+	/**
+	 * 实际随视图下发的行数（构造期规模闸之后的口径）。
+	 */
 	public int rowCount() {
 		return this.rowCount;
 	}

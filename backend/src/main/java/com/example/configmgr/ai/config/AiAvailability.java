@@ -32,7 +32,9 @@ public class AiAvailability {
 		return this.configService.availability().available();
 	}
 
-	/** 503 响应体的 code 字段（前端据此展示"AI 未启用"）；可用时为 {@code AI_AVAILABLE}。 */
+	/**
+	 * 503 响应体的 code 字段（前端据此展示"AI 未启用"）；可用时为 {@code AI_AVAILABLE}。
+	 */
 	public String code() {
 		return this.configService.availability().code();
 	}

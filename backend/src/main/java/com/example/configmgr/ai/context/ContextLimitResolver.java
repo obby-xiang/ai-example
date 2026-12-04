@@ -58,10 +58,14 @@ public final class ContextLimitResolver {
 	 */
 	public enum Source {
 
-		/** 模型行明确声明了 {@code max_context}。 */
+				/**
+		 * 模型行明确声明了 {@code max_context}。
+		 */
 		SCHEMA("schema"),
 
-		/** 无 provider 身份 / 模型行缺失或未声明 {@code max_context} ⇒ 未知（不做比例判定）。 */
+				/**
+		 * 无 provider 身份 / 模型行缺失或未声明 {@code max_context} ⇒ 未知（不做比例判定）。
+		 */
 		UNKNOWN("unknown");
 
 		private final String wire;

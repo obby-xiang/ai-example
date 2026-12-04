@@ -76,7 +76,9 @@ public class RedisAvailability {
 		this.redis = redis;
 	}
 
-	/** 同一批并发调用共享一次 PING；不设置正向结果缓存。 */
+	/**
+	 * 同一批并发调用共享一次 PING；不设置正向结果缓存。
+	 */
 	public boolean isAvailable() {
 		long now = System.currentTimeMillis();
 		long ttl = this.available ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS;
@@ -163,7 +165,9 @@ public class RedisAvailability {
 		return !this.available;
 	}
 
-	/** 探活态（仅供 {@code GET /api/ai/health} 与证据）：含安全分类 {@code lastError} 与统一降级计数。 */
+	/**
+	 * 探活态（仅供 {@code GET /api/ai/health} 与证据）：含安全分类 {@code lastError} 与统一降级计数。
+	 */
 	public Map<String, Object> describe() {
 		Map<String, Object> out = describeForResponse();
 		out.put("lastError", this.lastError);
@@ -190,7 +194,9 @@ public class RedisAvailability {
 		return out;
 	}
 
-	/** 503 响应体的 code。 */
+	/**
+	 * 503 响应体的 code。
+	 */
 	public static String code() {
 		return ErrorCodes.AI_REDIS_UNAVAILABLE;
 	}

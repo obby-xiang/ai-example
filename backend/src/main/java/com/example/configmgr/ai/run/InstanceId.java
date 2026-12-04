@@ -20,7 +20,9 @@ public final class InstanceId {
 	private InstanceId() {
 	}
 
-	/** 本进程的实例标识（同进程内恒定）。 */
+		/**
+	 * 本进程的实例标识（同进程内恒定）。
+	 */
 	public static String get() {
 		return VALUE;
 	}

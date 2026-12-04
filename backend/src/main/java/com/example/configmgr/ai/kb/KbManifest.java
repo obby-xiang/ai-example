@@ -31,7 +31,9 @@ public record KbManifest(
         return new KbManifest("", "", List.of());
     }
 
-    /** 解析 manifest 原文；任何结构问题（坏 JSON / docs 为空 / id 重复）都视为源不可用。 */
+    /**
+     * 解析 manifest 原文；任何结构问题（坏 JSON / docs 为空 / id 重复）都视为源不可用。
+     */
     public static KbManifest parse(byte[] json) throws KbSourceException {
         try {
             KbManifest manifest = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(json, KbManifest.class);
@@ -45,7 +47,9 @@ public record KbManifest(
         }
     }
 
-    /** 校验 manifest 自身的一致性（docs 非空、id 非空且唯一、标题非空）；返回可行动的失败原因。 */
+    /**
+     * 校验 manifest 自身的一致性（docs 非空、id 非空且唯一、标题非空）；返回可行动的失败原因。
+     */
     public void validate() throws KbSourceException {
         if (docs.isEmpty()) {
             // 空清单不是"空知识库"：一次发布/同步故障就会把线上检索面清空，

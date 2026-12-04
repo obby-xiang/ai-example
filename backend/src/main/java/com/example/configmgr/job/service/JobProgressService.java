@@ -51,11 +51,15 @@ import java.util.List;
 @Service
 public class JobProgressService {
 
-    /** 可写入终态/进度的在途状态；条件 UPDATE 的 {@code IN} 白名单。 */
+    /**
+     * 可写入终态/进度的在途状态；条件 UPDATE 的 {@code IN} 白名单。
+     */
     private static final List<Job.JobStatus> IN_FLIGHT =
             List.of(Job.JobStatus.PENDING, Job.JobStatus.RUNNING);
 
-    /** 子项仍未收终态（允许继续写进度/终态）；已 COMPLETED/FAILED/CANCELLED 的条目一律拒绝迟到写。 */
+    /**
+     * 子项仍未收终态（允许继续写进度/终态）；已 COMPLETED/FAILED/CANCELLED 的条目一律拒绝迟到写。
+     */
     private static final List<String> ITEM_OPEN = List.of("PENDING", "RUNNING");
 
     /**
@@ -83,7 +87,7 @@ public class JobProgressService {
     /**
      * 作业开工：状态 RUNNING + startedAt（独立事务，快照立刻可见）。
      *
-     * <p>心跳（R-96 批 B）：三个写方法入口各续期一次 {@link JobHeartbeatRegistry} 心跳
+     * <p>心跳：三个写方法入口各续期一次 {@link JobHeartbeatRegistry} 心跳
      * （<b>REQUIRES_NEW 事务外</b>，纯内存无 I/O），覆盖全部四个 Runner 的分片边界节拍，
      * 供 {@link JobWatchdog} 按「心跳 ×3 判死」收敛失联作业。
      */
@@ -110,16 +114,16 @@ public class JobProgressService {
     /**
      * 作业终态：状态 + 计数 + 行级进度（独立事务）。
      *
-     * <p>终态守卫（R-96 批 B 收口修，红队 M2/m2）：仅当作业当前仍为 PENDING/RUNNING 才写入
-     * （与 {@link #markRunning} 的守卫同姿态）。本批引入的看门狗是第二个并发 finish 调用方，
+     * <p>终态守卫：仅当作业当前仍为 PENDING/RUNNING 才写入
+     * （与 {@link #markRunning} 的守卫同姿态）。看门狗是第二个并发 finish 调用方，
      * 判死 FAILED 与作业自然完成 COMPLETED 之间存在 TOCTOU 窗口 —— 守卫保证先到者胜、
      * 后到者不覆盖（被判死的慢作业也不再自我覆盖回 CANCELLED）；
      * 终态作业再被 finish 调用 = 静默忽略（debug 留痕）。
      *
-     * <p>写入成功后清理 {@link JobHeartbeatRegistry} 条目（红队 m1）：自然完成的作业同样清，
+     * <p>写入成功后清理 {@link JobHeartbeatRegistry} 条目：自然完成的作业同样清，
      * 登记簿不随历史作业无界增长。
      *
-     * <p>被守卫拦下的调用同样清理（终审微补丁 F1b，红队 m1 残余）：入口的无条件 beat 会把
+     * <p>被守卫拦下的调用同样清理：入口的无条件 beat 会把
      * 已终态作业的条目重新塞回登记簿，该路径若不清则条目永无人清理（终态作业不再有
      * 后续分片边界 beat，其唯一清理点是本方法）—— 作业已是终态，清理语义与写入成功路径一致。
      *
@@ -136,7 +140,7 @@ public class JobProgressService {
      */
     public boolean finish(Long jobId, Job.JobStatus jobStatus, int errorCount, int warningCount,
                        int processed, int total) {
-        // 死锁不变量（R1-13/I-3）：本方法必须走内部的 REQUIRES_NEW 事务并先提交 job 行，
+        // 死锁不变量：本方法必须走内部的 REQUIRES_NEW 事务并先提交 job 行，
         // 让 job 行锁在 JobTerminalWriter 写 task 前释放。改成 REQUIRED 会形成
         // “持 job 锁 → 等 task 锁”，与 TaskService.delete 的 task → job 顺序成环。
         heartbeatRegistry.beat(jobId);
@@ -197,7 +201,7 @@ public class JobProgressService {
     /**
      * 配置项开工：<b>父作业仍在途才</b>新建 job_item（RUNNING），返回其 id；否则返回 {@code null}。
      *
-     * <h2>为什么插入点必须持父作业行锁（评审 I-1）</h2>
+     * <h2>为什么插入点必须持父作业行锁</h2>
      * 条目收敛只发生在"写作业终态"的那一刻（{@code finish} 的 FAILED、{@code JobService#cancel} 的
      * CANCELLED）。若 {@code startItem} 无条件插入，<b>收敛之后</b>的迟到开工会在终态作业下插一条
      * 永久 RUNNING 的条目：它的 {@code finishItem}/{@code updateItem} 都因父作业已终态恒为 0 行，
@@ -275,7 +279,9 @@ public class JobProgressService {
         return wrote;
     }
 
-    /** 允许的父作业状态：在途 + 与条目目标一致的那个终态（取消补偿/失败补记同态幂等）。 */
+    /**
+     * 允许的父作业状态：在途 + 与条目目标一致的那个终态（取消补偿/失败补记同态幂等）。
+     */
     private static List<Job.JobStatus> allowedJobStatuses(String itemStatus) {
         List<Job.JobStatus> allowed = new ArrayList<>(IN_FLIGHT);
         Job.JobStatus matchingTerminal = matchingTerminal(itemStatus);

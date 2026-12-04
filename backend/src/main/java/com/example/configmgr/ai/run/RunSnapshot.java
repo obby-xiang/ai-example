@@ -58,7 +58,9 @@ public class RunSnapshot {
 
 	public static final String FAILED = "FAILED";
 
-	/** 被用户取消（终态：不再续跑，终帧为 {@code done{cancelled:true}}）。 */
+		/**
+	 * 被用户取消（终态：不再续跑，终帧为 {@code done{cancelled:true}}）。
+	 */
 	public static final String CANCELLED = "CANCELLED";
 
 	/**
@@ -114,17 +116,23 @@ public class RunSnapshot {
 	@ToString.Include
 	private long userId;
 
-	/** 轮次状态，取值见本类常量。 */
+		/**
+	 * 轮次状态，取值见本类常量。
+	 */
 	@JsonProperty("status")
 	@ToString.Include
 	private String status = RUNNING;
 
-	/** 已完成的工具轮数（挂起即 +1，用于"轮数上限"类判定与取证）。 */
+		/**
+	 * 已完成的工具轮数（挂起即 +1，用于"轮数上限"类判定与取证）。
+	 */
 	@JsonProperty("round")
 	@ToString.Include
 	private int round;
 
-	/** 本轮的尝试次数（韧性棒：&gt;1 说明发生过断流重试）。 */
+		/**
+	 * 本轮的尝试次数（韧性棒：&gt;1 说明发生过断流重试）。
+	 */
 	@JsonProperty("attempts")
 	@ToString.Include
 	private int attempts;
@@ -141,12 +149,16 @@ public class RunSnapshot {
 	@ToString.Include
 	private int toolSteps;
 
-	/** 是否由用户取消（终态判据之一，与 {@link #CANCELLED} 同步设置）。 */
+		/**
+	 * 是否由用户取消（终态判据之一，与 {@link #CANCELLED} 同步设置）。
+	 */
 	@JsonProperty("cancelled")
 	@ToString.Include
 	private boolean cancelled;
 
-	/** 完整请求历史（每条一个 {@code MessageJsonCodec} JSON 字符串）。 */
+		/**
+	 * 完整请求历史（每条一个 {@code MessageJsonCodec} JSON 字符串）。
+	 */
 	@JsonProperty("messageJson")
 	@JsonInclude(JsonInclude.Include.NON_EMPTY)
 	private List<String> messageJson = new ArrayList<>();
@@ -154,11 +166,15 @@ public class RunSnapshot {
 	@JsonProperty("messageJsonPresent")
 	private boolean messageJsonPresent;
 
-	/** 挂起中那一轮的 assistant 正文（通常为空串：工具轮的 assistant 正文就是空的）。 */
+		/**
+	 * 挂起中那一轮的 assistant 正文（通常为空串：工具轮的 assistant 正文就是空的）。
+	 */
 	@JsonProperty("assistantContent")
 	private String assistantContent;
 
-	/** 挂起中那一轮的工具调用（顺序即模型给出的顺序）。 */
+		/**
+	 * 挂起中那一轮的工具调用（顺序即模型给出的顺序）。
+	 */
 	@JsonProperty("inFlightToolCalls")
 	@JsonInclude(JsonInclude.Include.NON_EMPTY)
 	private List<PendingToolCall> inFlightToolCalls = new ArrayList<>();
@@ -166,7 +182,9 @@ public class RunSnapshot {
 	@JsonProperty("inFlightToolCallsPresent")
 	private boolean inFlightToolCallsPresent;
 
-	/** 披露上下文快照（{@code AiContext.toMap()}）。 */
+		/**
+	 * 披露上下文快照（{@code AiContext.toMap()}）。
+	 */
 	@JsonProperty("context")
 	@JsonInclude(JsonInclude.Include.NON_EMPTY)
 	private Map<String, Object> context = new LinkedHashMap<>();
@@ -180,7 +198,9 @@ public class RunSnapshot {
 	@JsonProperty("error")
 	private String error;
 
-	/** 本实例标识：证明某次执行发生在"重启后的新进程"里。 */
+		/**
+	 * 本实例标识：证明某次执行发生在"重启后的新进程"里。
+	 */
 	@JsonProperty("createdBy")
 	private String createdBy;
 
@@ -192,7 +212,9 @@ public class RunSnapshot {
 	@JsonFormat(shape = JsonFormat.Shape.STRING)
 	private long updatedAtMs;
 
-	/** 续跑过的实例标识（按时间顺序）。 */
+		/**
+	 * 续跑过的实例标识（按时间顺序）。
+	 */
 	@JsonProperty("resumedBy")
 	@JsonInclude(JsonInclude.Include.NON_EMPTY)
 	private List<String> resumedBy = new ArrayList<>();
@@ -210,19 +232,27 @@ public class RunSnapshot {
 	@JsonFormat(shape = JsonFormat.Shape.STRING)
 	private Long providerId;
 
-	/** 本轮使用的模型名（请求体 {@code model} 的原值）。 */
+		/**
+	 * 本轮使用的模型名（请求体 {@code model} 的原值）。
+	 */
 	@JsonProperty("modelId")
 	private String modelId;
 
-	/** 冻结的生效 temperature（null 也是冻结值：当时没有配置/请求未覆盖）。 */
+		/**
+	 * 冻结的生效 temperature（null 也是冻结值：当时没有配置/请求未覆盖）。
+	 */
 	@JsonProperty("temperature")
 	private Double temperature;
 
-	/** 冻结的生效 top_p。 */
+		/**
+	 * 冻结的生效 top_p。
+	 */
 	@JsonProperty("topP")
 	private Double topP;
 
-	/** 冻结的生效 max_tokens。 */
+		/**
+	 * 冻结的生效 max_tokens。
+	 */
 	@JsonProperty("maxTokens")
 	private Integer maxTokens;
 
@@ -232,7 +262,9 @@ public class RunSnapshot {
 	@JsonProperty("reasoningReplayEnabled")
 	private boolean reasoningReplayEnabled;
 
-	/** 冻结的"参数被策略锁住"标记（续跑轮的 {@code done.paramsLocked} 不许改口）。 */
+		/**
+	 * 冻结的"参数被策略锁住"标记（续跑轮的 {@code done.paramsLocked} 不许改口）。
+	 */
 	@JsonProperty("paramsLocked")
 	private Boolean paramsLocked;
 
@@ -350,7 +382,9 @@ public class RunSnapshot {
 		this.reasoningReplayEnabled = initialReasoningReplayEnabled;
 	}
 
-	/** 新建快照显式冻结：null/空 Map 也必须 present=true。 */
+		/**
+	 * 新建快照显式冻结：null/空 Map 也必须 present=true。
+	 */
 	public void freezeRequestExtraBody(Map<String, Object> requestExtraBody) {
 		setRequestExtraBody(requestExtraBody);
 		this.requestExtraBodyPresent = true;
@@ -476,7 +510,9 @@ public class RunSnapshot {
 				: Collections.unmodifiableMap(new LinkedHashMap<>(assistantMetadata));
 	}
 
-	/** 取证视图（不含 messageJson 正文）。 */
+		/**
+	 * 取证视图（不含 messageJson 正文）。
+	 */
 	public Map<String, Object> asMap() {
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("runId", this.runId);

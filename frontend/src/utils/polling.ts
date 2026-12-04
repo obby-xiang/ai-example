@@ -1,13 +1,13 @@
 import { logCaughtError } from '@/utils/log-caught-error'
 /**
- * 轮询治理 · 手动刷新批（S2，M2 + F1）：**单节奏**可见性纪律定时器封装。
+ * 轮询治理：**单节奏**可见性纪律定时器封装。
  *
- * 瘦身（本批口径）：任务中心的条件自刷（hasActiveJob 4s / 30s 双速）随 M1 整体摘除后，
- * 控制器的**双速语义全部失去消费者** ⇒ 删除 `shouldRun` 谓词 / `desiredIntervalMs` 变节奏 /
- * `resync`（F2 冷进入升级）/ `isPaused`（hidden 停表状态无读取方）；`CATCHUP_JITTER_MS` 改为
- * 内部常量、不再导出（**不可删**：仍是回可见错峰补刷的唯一取值来源，见 `:33` 定义 / `:178` 使用点）。
+ * 只提供单节奏语义：`intervalMs` + `run`，每次到点即跑；不承担变节奏、冷进入升级或
+ * 停用态谓词等双速能力（已无消费方）。可见性纪律与补刷作废见下方条目；
+ * `CATCHUP_JITTER_MS` 为内部常量（**不可删**）——回可见错峰补刷的唯一取值来源，
+ * 窗口上界 250ms。
  *
- * 保留（现存两个消费方依赖）：
+ * 行为（现存消费方依赖）：
  * - **单节奏**：`intervalMs` + `run`，每次到点即跑；
  * - **可见性纪律**：内部挂 `document` 的 `visibilitychange`——
  *   `hidden` → **停表**（清 interval；**不取消在途 run 的 promise**，在途请求照常落地）；
@@ -30,7 +30,7 @@ import { logCaughtError } from '@/utils/log-caught-error'
  * 现存消费方：作业跟踪兜底轮询（`utils/job-watch.ts`）。
  */
 
-/** 回可见补刷的错峰窗口上界（0~250ms 均匀取值，**作用于补刷本身**；内部常量，不再导出）。 */
+/** 回可见补刷的错峰窗口上界（0~250ms 均匀取值，**作用于补刷本身**；内部常量，不对外导出）。 */
 const CATCHUP_JITTER_MS = 250
 
 export interface PollingControllerOptions {
@@ -108,7 +108,7 @@ export function createPollingController(options: PollingControllerOptions): Poll
   /**
    * 跑一次 `run`：在途时改记 dirty flag，否则发起并在落地时收尾补发。
    *
-   * 双闸（F1）：
+   * 双闸：
    * - `!started`（stop() 之后）→ 直接丢弃：控制器已收摊，refreshNow 不得再 invoke；
    * - `paused`（hidden 停表期）→ **只置 dirty 不发请求**：事件驱动刷新不丢（回 visible 时
    *   由错峰补刷恰好落地 1 次），但 hidden 期间对后端 0 请求。

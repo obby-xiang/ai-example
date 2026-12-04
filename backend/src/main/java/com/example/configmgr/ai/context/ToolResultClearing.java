@@ -45,7 +45,9 @@ public final class ToolResultClearing {
 	 */
 	public static final String PLACEHOLDER_TEXT = "[较早的工具结果已清理]";
 
-	/** 占位符前缀（= 中性正文；幂等判据：已清除的一条不再重复清除/重复计费）。 */
+		/**
+	 * 占位符前缀（= 中性正文；幂等判据：已清除的一条不再重复清除/重复计费）。
+	 */
 	public static final String PLACEHOLDER_PREFIX = PLACEHOLDER_TEXT;
 
 	/**
@@ -181,7 +183,9 @@ public final class ToolResultClearing {
 	private record ClearingPlan(List<Cleared> cleared, Map<Integer, Map<Integer, String>> replacements, int savedTokens) {
 	}
 
-	/** 该消息是否属于受保护的 run（metadata.runId 命中；无归属的迁移期消息不保护）。 */
+		/**
+	 * 该消息是否属于受保护的 run（metadata.runId 命中；无归属的迁移期消息不保护）。
+	 */
 	private static boolean isInProtectedRun(Message message, Set<String> protectedRuns) {
 		if (message == null || message.getMetadata() == null) {
 			return false;
@@ -190,7 +194,9 @@ public final class ToolResultClearing {
 		return runId != null && protectedRuns.contains(String.valueOf(runId));
 	}
 
-	/** 是否已是占位符（幂等判据：只认当前唯一占位符）。 */
+		/**
+	 * 是否已是占位符（幂等判据：只认当前唯一占位符）。
+	 */
 	public static boolean isAlreadyCleared(String data) {
 		return data != null && data.startsWith(PLACEHOLDER_PREFIX);
 	}

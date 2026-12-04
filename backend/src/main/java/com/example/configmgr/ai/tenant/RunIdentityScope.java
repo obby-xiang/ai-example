@@ -34,7 +34,9 @@ public final class RunIdentityScope {
 	private RunIdentityScope() {
 	}
 
-	/** 可关闭的作用域（{@code close()} 不抛受检异常，可直接用于 try-with-resources）。 */
+	/**
+	 * 可关闭的作用域（{@code close()} 不抛受检异常，可直接用于 try-with-resources）。
+	 */
 	@FunctionalInterface
 	public interface Scope extends AutoCloseable {
 
@@ -60,7 +62,9 @@ public final class RunIdentityScope {
 		return scope::close;
 	}
 
-	/** 按已解析的身份建立作用域；{@code null} = 该记录没有身份（清空线程身份）。 */
+	/**
+	 * 按已解析的身份建立作用域；{@code null} = 该记录没有身份（清空线程身份）。
+	 */
 	public static Scope open(TenantUser identity) {
 		if (identity == null) {
 			return denied();

@@ -29,7 +29,7 @@ declare module './sse' {
     /** 工具结果的用户文案稳定代码；缺省表示沿用 result 原文。 */
     userTextCode?: string | null
     /**
-     * 用户文案的**结构化插值**（与 `userTextCode` 配套，2026-10-30 结构化批）。
+     * 用户文案的**结构化插值**（与 `userTextCode` 配套）。
      *
      * <p>为什么需要：`userTextCode` 只说"用哪条词条"，词条里的 `{id}` 一类插值过去只能从
      * **中文回执文本里正则反解**（如「本轮已创建任务 #12」）。有了本键，界面按 `code + args`
@@ -197,7 +197,7 @@ export interface AiHealth {
    * 模型配置专项批①（additive）：当前默认目标的 provider 身份。
    *
    * <p>
-   * 批① 复审登记 N3 的口径：快照里没有可用 provider 时，`model`/`baseUrl` 会回落 env 回读，
+   * 快照里没有可用 provider 时，`model`/`baseUrl` 会回落 env 回读，
    * 而 `providerId`/`defaultModelId` 为 null —— 消费者**先判 `providerId == null`** 再决定
    * 要不要相信 `model`（否则会把"env 回读值"当成"配置库里的默认模型"）。
    */
@@ -374,14 +374,14 @@ export interface AiHistoryMessage extends MessageTruncationFields {
    */
   truncated?: boolean
   /**
-   * 批次2 / AR-01 第 5 条：该条是<b>合成/系统提示</b>（上下文压缩摘要、工具步数/预算收尾），
+   * 该条是<b>合成/系统提示</b>（上下文压缩摘要、工具步数/预算收尾），
    * 不是用户原话、也不是模型答复。后端 `toHistoryItem` 按与写侧同源的判据加本键。
    * B5：带本键的条目一律<b>不进展示历史</b>（含旧后端缺 `syntheticKind` 的情形），
    * 不再转成消息或灰条；真实压缩节点只由 B3 已提交事件恢复。
    */
   synthetic?: boolean
   /**
-   * 批次6A 返修 / AR-12：历史 assistant 条目**已有**的思考正文（记忆 metadata 的
+   * 历史 assistant 条目**已有**的思考正文（记忆 metadata 的
    * `reasoningContent`，由历史通道按需透出）。
    *
    * <p>只读展示：前端把它映射成一条 `streaming=false` 的思考段（**不带任何计时字段**），
@@ -495,10 +495,10 @@ export interface ChatMessage {
   /** 助手在实时/history/镜像间复用的逻辑身份；当前为 assistant-{runId}。 */
   messageId?: string
   /**
-   * 批次2：这条消息所属的 **run**（后端 `start` / `message_start` 帧的 `runId`）。
+   * 这条消息所属的 **run**（后端 `start` / `message_start` 帧的 `runId`）。
    *
    * <p>用途 = 断流重挂与恢复链路定位后端 run 的归属证据（不拿 `activeRunId` 猜：
-   * 刷新后它可能为空或指向更晚的一轮）。缺键 = 归属不可证明（旧镜像 / 历史通道），
+   * 刷新后它可能为空或指向更晚的一轮）。缺键 = 归属不可证明，
    * 不得回退到别的轮。
    */
   runId?: string
@@ -507,7 +507,7 @@ export interface ChatMessage {
    * 消息的**段序列**：带顺序信息的判别联合 —— 文本段 / 思考段 / 工具段按真实时序交错，
    * 弥补 content + toolRuns + pendingCall 三字段并列、字段间无顺序信息的缺口。
    *
-   * 本批口径（**权威翻转后**，对话时序包 批2）：`parts` 是**唯一真值**（面板按它渲染，
+   * 口径：`parts` 是**唯一真值**（面板按它渲染，
    * 帧只写它）；下方 `content` / `reasoning` / `toolRuns` / `pendingCall` 四个字段是同一份
    * 数据的**派生投影**（`utils/parts.ts` 的 `deriveProjections` 是唯一写口，delta / reasoning
    * 高频路径由 store 与段文本锁步 `+=`），保留它们只为存量读点（getter / 镜像 / 外部读）零改动。
@@ -638,7 +638,7 @@ export interface TextPart extends MessagePartBase, MessageTruncationFields {
 /**
  * 思考段（`delta{kind:'reasoning'}` 的累积分段；L-91 起后端真实产出）。
  *
- * 批次6A / AR-12：服务端时刻三段（`startedAt` / `endedAt` / `lastFrameAt`）全部取帧的 `atMs`；
+ * 服务端时刻三段（`startedAt` / `endedAt` / `lastFrameAt`）全部取帧的 `atMs`；
  * 实时与历史 segments 都只读真实帧时间，在途刷新随段入镜像，不写回后端记忆。
  * 实时的本地推进用 `lastFrameLocalAt`（收帧那一刻的本地钟）做**接收锚**换算 —— 不拿本地 now
  * 直接减服务端 atMs（两端钟差会整段偏移）；刷新读回时该本地锚由镜像 `savedAt` 重播，
@@ -680,14 +680,14 @@ export interface ToolPart extends MessagePartBase {
   /** 用户文案稳定代码；卡体优先按当前语言翻译，缺 code 或缺词条时回退 result。 */
   userTextCode?: string | null
   /**
-   * 用户文案的结构化插值（与 `userTextCode` 配套；2026-10-30 结构化批）。
+   * 用户文案的结构化插值（与 `userTextCode` 配套）。
    *
-   * <p>界面按 `t(code, userTextArgs)` 渲染。缺省 = 后端尚未发该键 / 旧帧 / 旧镜像
+   * <p>界面按 `t(code, userTextArgs)` 渲染。缺省 = 后端尚未发该键
    * （此时按"无插值"渲染，**不得**回头从中文回执里正则反解）。
    */
   userTextArgs?: Record<string, unknown> | null
   /**
-   * 工具结果帧的结构化目标（`tool_result.target`，2026-10-30 结构化批）。
+   * 工具结果帧的结构化目标（`tool_result.target`）。
    *
    * <p>为什么落段：帧级 `target` 是 `userTextArgs` 之外的**第二个**结构化插值来源
    * （后端 `start_*` 的 target 恒带 `taskId`）。不落段的话"回落到 target"就是死分支 ——
@@ -763,7 +763,7 @@ export interface ToolPart extends MessagePartBase {
    */
   preflight?: ToolPreflight | ToolPreflightSummary | null
   /**
-   * 批4-D（用户 2026-10-23 裁决）：该确认**不可撤销**（后端 `ToolMeta.Category.P`，当前唯一 =
+   * 该确认**不可撤销**（后端 `ToolMeta.Category.P`，当前唯一 =
    * `start_publish`）。true ⇒ 门卡在字段区与按钮行之间叠加复选框，未勾选只禁用「批准」。
    *
    * 缺省 = 普通确认卡按真实参数与预检展示必要业务字段和后果，不叠加复选框。
@@ -777,7 +777,7 @@ export interface ToolPart extends MessagePartBase {
 export type SheetPreviewLevel = 'count' | 'sample-diff' | 'full-diff'
 
 /**
- * 计数档的分布（AI 表格工具治理方案 2026-10-22 §6.4）。
+ * 计数档的分布。
  *
  * <p>
  * `rows` 与 `cells` 必须都显示：一 row 多列命中时二者不等，只报格数会低估影响面。
@@ -821,7 +821,7 @@ export interface SheetWritePlan {
   level: 'small' | 'large'
   preview: SheetPreviewLevel
   /**
-   * 预览身份（用户 2026-10-25「同文件后写可覆盖」口径）：
+   * 预览身份（「同文件后写可覆盖」口径）：
    * `toolCallId + sheetInstanceId + loadGeneration + scope`。
    *
    * <p>上传新文件 / 重跑导出 / 程序化重载（`loadGeneration++`）/ 换任务 / 换选区后，
@@ -868,7 +868,7 @@ export interface SheetWritePlan {
    * `full` = 已物化逐格明细（sample-diff / full-diff）。
    *
    * <p>
-   * 为什么必须有这个字段：count 档此前也走"先物化全量再判 10 万上限"，300 万格会先建
+   * 为什么必须有这个字段：若 count 档也走"先物化全量再判 10 万上限"，300 万格会先建
    * 300 万个对象再拒绝。快路径只数不建，但"没有明细"这件事必须显式化 —— 否则
    * {@code changes.length === 0} 会被误读成"没有命中"，而"应用"会静默改 0 格。
    */
@@ -938,7 +938,7 @@ export interface ToolPartPatch {
   /** 用户文案的结构化插值（见 {@link ToolPart.userTextArgs}） */
   userTextArgs?: Record<string, unknown> | null
   /**
-   * 工具结果帧的结构化目标（`tool_result.target`，2026-10-30 结构化批）。
+   * 工具结果帧的结构化目标（`tool_result.target`）。
    *
    * <p>为什么落段：帧级 `target` 是 `userTextArgs` 之外的**第二个**结构化插值来源
    * （后端 `start_*` 的 target 恒带 `taskId`）。不落段的话"回落到 target"就是死分支 ——
@@ -993,7 +993,7 @@ export interface PendingToolCall {
 }
 
 /**
- * 批次6B（N8）：确认门提交时后端明确表示"条目已不存在/已过期"的码。
+ * 确认门提交时后端明确表示"条目已不存在/已过期"的码。
  *
  * <p>只有这两个码能把卡**落只读终态**：它们证明后端已无该条目（换会话销毁、24h TTL 到期、
  * bfcache 旧卡等），重试同一张卡永远不会成功。其它 4xx/5xx 仍按"提交失败、可重试"回退，
@@ -1024,14 +1024,15 @@ export interface GateSubmission {
  * 版本（`v`）：当前为 {@link MIRROR_VERSION}。读取侧只认**当前协议**（版本匹配且每条消息带
  * `parts`）；旧版本 / 损坏镜像直接丢弃并交由服务端 history 重建（不在前端做历史迁移）。
  *
- * 批2（权威翻转）起：`parts` 是唯一真值，`content` / `reasoning` / `toolRuns` / `pendingCall`
- * 是同一次写入前由段派生出的投影 —— 镜像里**仍双存**两份，为的是回滚（旧版前端读镜像）与
+ * `parts` 是唯一真值，`content` / `reasoning` / `toolRuns` / `pendingCall`
+ * 是同一次写入前由段派生出的投影 —— 镜像里**仍双存**两份，为的是
  * 外部读（调试/对账脚本直接看 JSON）不需要自行派生。
  *
- * 批2（本轮整改，schema **additive**）：message 级可选键 `errorCard` / `code` / `unconfirmed` /
- * `transcriptDegraded` / `recoveryGap` / `recoveryGapReason` / `interrupted` / `interruptedReason` / `runId` / `messageId` / `timestamp` —— 刷新后失败现场、历史降级、中性态、
- * 断流事实、run 归属、实时助手身份与已记录时间仍在，不会被归一成完整答案或用户气泡，也不会因缺归属而恢复到错的轮次。
- * （`synthetic` 自 B5 起不再入镜像；旧镜像读取侧按同一口径过滤。）
+ * 结构与 message 级可选键（`errorCard` / `code` / `unconfirmed` / `transcriptDegraded` /
+ * `recoveryGap` / `recoveryGapReason` / `interrupted` / `interruptedReason` / `runId` / `messageId` /
+ * `timestamp`）—— 刷新后失败现场、历史降级、中性态、断流事实、run 归属、实时助手身份与已记录时间仍在，
+ * 不会被归一成完整答案或用户气泡，也不会因缺归属而恢复到错的轮次。
+ * （`synthetic` 不入镜像；读取侧按同一口径过滤。）
  *
  * <p><b>为什么不升 `v`</b>：新增键全是**可选**（缺省 = 没有现场），读写两侧组合自洽
  * （新前端把缺键读成"无现场"），段判别结构未变。将来若出现**必填**新键或段结构变化，再升 `v`。
@@ -1067,17 +1068,17 @@ export interface AiSessionMirror {
   /**
    * 当前在途/刚停止轮次的客户端请求 id（停止闭环 additive）。与 {@link stoppedRunId} 互补：
    * runId 尚未取得（start 之前）或 start 帧丢失时，刷新后仍可用它精确取消后端这一轮。
-   * 终态/换轮/换会话后由 store 清理；缺省 = 旧镜像/旧客户端。
+   * 终态/换轮/换会话后由 store 清理；缺省 = 未知。
    */
   clientRequestId?: string | null
   /**
    * 该 {@link clientRequestId} 是否已被本端停止。刷新恢复只在它为真时补取消并拒绝自动重挂；
-   * 正常运行的轮次为缺省（false），行为与改造前一致。
+   * 正常运行的轮次为缺省（false）。
    */
   clientRequestStopped?: boolean
-  /** 最后一次已知的上下文占用摘要（additive 可选键；缺省 = 旧镜像/未知）。 */
+  /** 最后一次已知的上下文占用摘要（additive 可选键；缺省 = 未知）。 */
   contextUsage?: ContextUsage | null
-  /** 当前会话尚未发送的输入草稿（additive 可选键；缺省 = 旧镜像/空草稿）。 */
+  /** 当前会话尚未发送的输入草稿（additive 可选键；缺省 = 空草稿）。 */
   composerDraft?: string
   /** 当前活动写预览，按 toolCallId 索引；至多一张且受镜像字符预算约束（additive 可选键）。 */
   previewPlans?: Record<string, SheetWritePlan>
@@ -1121,7 +1122,7 @@ export interface ActiveGenerativeForm {
 }
 
 /**
- * 视图层加载失败的**机器可读**现场（批次2，Task 3 Step 1-3）。
+ * 视图层加载失败的**机器可读**现场。
  *
  * <p>store 只落这个结构，不落任何用户可见文案 —— 面板按 `scope` 选重试动作、按 `code` 选 locale
  * 词条。`status` 是 HTTP 状态（`0` = 请求未到达后端），只作日志/分档，不进用户文案。
@@ -1142,7 +1143,7 @@ export interface AiLoadErrorView {
 export type AiRecoveryGapReason = 'history-unavailable' | 'snapshot-unavailable' | 'archive-window'
 
 /**
- * 「不可完整恢复」的显式表示（批次2）。
+ * 「不可完整恢复」的显式表示。
  *
  * <p>它不是轮失败，也不是"答案完整"：只是一个**中性事实**——此刻无法保证屏上内容的完整性。
  * `fromSeq`/`toSeq` 只在能给出缺口区间时（归档窗口裁剪）有值，其余为 null（不臆造区间）。
@@ -1158,7 +1159,7 @@ export interface AiRecoveryGap {
 }
 
 /**
- * 409 `SESSION_BUSY` 回执里可指回的**进行中轮**（批次2）。
+ * 409 `SESSION_BUSY` 回执里可指回的**进行中轮**。
  *
  * <p>只作"手动回到进行中的回答"的入参：面板给一个动作钮，store 收到点击后做**一次**历史对账 +
  * 静默续收（不是轮询）。`runId` **不得**进入任何用户可见文本。
@@ -1190,13 +1191,13 @@ export interface StreamCloseInfo extends AuthoritativeTerminalFacts {
   /** 断流原因文案 */
   reason?: string
   /**
-   * B1（2026-10-20 挂起即断）：本次收尾是**挂起**导致的服务端主动收流（正常收尾），
+   * 挂起即断：本次收尾是**挂起**导致的服务端主动收流（正常收尾），
    * 不是断流。判据 = 本连接已收到 `confirm_request` / `frontend_tool_request` 之后连接关闭。
    * 调用方据此不置 `streamInterrupted`、不报「结果可能不完整」；卡仍待用户决策。
    */
   suspended?: boolean
   /**
-   * 批次3：这次非终态收尾由哪一段超时造成（缺省 = 不是超时，例如用户停止 / 服务端收流）。
+   * 这次非终态收尾由哪一段超时造成（缺省 = 不是超时，例如用户停止 / 服务端收流）。
    * 建连超时走 `ApiError.code`（`CHAT_CONNECT_TIMEOUT`），不落本字段。
    */
   timeoutStage?: SseTimeoutStage
@@ -1247,16 +1248,15 @@ export interface AiRunCurrentEntry {
   name: string
   /** 入参 JSON 字符串（原样，展示/解析由前端做） */
   arguments?: string | null
-  /** 在快照 inFlightToolCalls 中的协议序号；缺省 = 旧快照无可用批次顺序。 */
+  /** 在快照 inFlightToolCalls 中的协议序号；缺省 = 没有可用的批次顺序。 */
   batchIndex?: number
   /**
-   * L0（2026-10-21）：该条目的请求帧（`confirm_request` / `frontend_tool_request`）**真的发过**。
+   * 该条目的请求帧（`confirm_request` / `frontend_tool_request`）**真的发过**。
    *
    * 一批多调用挂起时请求帧是逐条发的，`pendingEntries` 却是整批一起落库的 —— `req === false`
    * 的条目（同批尚未轮到）刷新恢复时不建卡，等实时帧到达，否则会画出一张"后端还没走到、
    * 请求帧还没发出"的卡并被提前点击。
-   * M-2b（2026-10-22）：**缺键 = 升级前遗留的孤儿轮**（无法判定），按可建处理（无感恢复）；
-   * 已决条目恒 false。
+   * **缺键 = 无法判定的遗留轮**（按可建处理，无感恢复）；已决条目恒 false。
    */
   req?: boolean
   /** 上述置位时刻（服务端钟；null/缺键 = 未发射或旧数据） */
@@ -1274,8 +1274,8 @@ export interface AiRunCurrentEntry {
    */
   preflight?: ToolPreflight | null
   /**
-   * 批4-D（用户 2026-10-23 裁决）：条目不可撤销（`Category.P`）。刷新恢复据此重建门卡上的
-   * 复选框 —— 缺键 = 旧后端/普通确认卡（不加复选框，与既有形态一字不差）。
+   * 条目不可撤销（`Category.P`）。刷新恢复据此重建门卡上的
+   * 复选框 —— 缺键 = 普通确认卡（不加复选框）。
    */
   irreversible?: boolean
 }
@@ -1297,7 +1297,7 @@ export interface AiRunCurrent {
   /** 归档流最大帧序号：增量续收（lastSeq）的锚点 */
   archiveMaxSeq: number
   /**
-   * 批次3 / AR-06：`true` = 本轮**已 start（runId 已知）但快照尚未建立**（首轮压缩窗口）。
+   * `true` = 本轮**已 start（runId 已知）但快照尚未建立**（首轮压缩窗口）。
    *
    * 语义不是"轮不存在"，也不是"失败"：自动探活与恢复过程保持静默，**不得**封口镜像里的在途轮；
    * 自动预算耗尽后才落 `currentError`，由统一恢复条提供重试入口。
@@ -1309,17 +1309,17 @@ export interface AiRunCurrent {
   /** 已准备毫秒数（服务端钟；存在时优先于 `preparingSinceMs` 用于内部恢复计时与对账）。 */
   preparingElapsedMs?: number | null
   /**
-   * AR-10（批次3 补齐）：本轮运行态键的**权威**剩余毫秒 —— 后端对 `ai:run:<runId>` 做
+   * 本轮运行态键的**权威**剩余毫秒 —— 后端对 `ai:run:<runId>` 做
    * `PTTL` 的只读推导。只用于卡面可见化（剩余时间 / 已到期），**不改 TTL、不续期**。
-   * `null`/缺键 = 未知（键刚过期、旧后端、读失败）⇒ 前端不显示时间，也不折算成 0。
+   * `null`/缺键 = 未知（键刚过期、服务端未提供、读失败）⇒ 前端不显示时间，也不折算成 0。
    */
   snapshotRemainingMs?: number | string | null
-  /** 上述剩余额对应的到期时刻（epoch 毫秒，服务端钟；Long 为十进制字符串、兼容旧 number）；与 `snapshotRemainingMs` 同一次取值。 */
+  /** 上述剩余额对应的到期时刻（epoch 毫秒，服务端钟；Long 为十进制字符串）；与 `snapshotRemainingMs` 同一次取值。 */
   snapshotExpiresAt?: number | string | null
 }
 
 /**
- * 批次3：快照未建时的"准备中"现场。自动探活与恢复过程静默，不单独展示手动恢复 UI；
+ * 快照未建时的"准备中"现场。自动探活与恢复过程静默，不单独展示手动恢复 UI；
  * 自动预算耗尽后由 `currentError` 驱动统一恢复条及唯一重试入口。
  *
  * `runId` **绝不出现在用户可见文本**：只用于内部恢复与动作入参。
@@ -1373,12 +1373,10 @@ export interface ContextSnapshot {
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
- * 批③（模型配置 · 对话面板 + 契约）：**尾部追加**
+ * 尾部追加的对话面板契约。
  *
- * 为什么用「同名 interface 合并」而不是回到文件中部改 `AiChatRequest` / `AiHealth`：
- * 本文件与表格专项共享（对方在同一文件的工具类型段追加 Sheet*）。把本批的新增全部落在文件末尾，
- * 两批合并就不存在行号/lint 竞争 —— TypeScript 的 declaration merging 让同名的 interface
- * 在同一个模块里自然合并，类型面与"就地加两个可选字段"完全等价。
+ * 与表格专项共享同一文件；新增可选字段用同名 interface 合并落在文件末尾，
+ * 类型面与"就地加可选字段"等价，且不改动文件中部已有声明。
  * ──────────────────────────────────────────────────────────────────────────── */
 
 /** 一轮对话的三项参数覆盖（键名与后端 `AiChatRequest.Params` 的 record 组件名逐字一致）。 */

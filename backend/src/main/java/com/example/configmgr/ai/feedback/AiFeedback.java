@@ -42,12 +42,16 @@ public class AiFeedback {
     @ToString.Include
     private Long id;
 
-    /** 归属租户（显式身份；写入时固化，非空）。 */
+    /**
+     * 归属租户（显式身份；写入时固化，非空）。
+     */
     @Column(name = "tenant_id", nullable = false)
     @ToString.Include
     private Long tenantId;
 
-    /** 归属用户（显式身份；写入时固化，非空）。 */
+    /**
+     * 归属用户（显式身份；写入时固化，非空）。
+     */
     @Column(name = "user_id", nullable = false)
     @ToString.Include
     private Long userId;
@@ -60,7 +64,9 @@ public class AiFeedback {
     @ToString.Include
     private String sessionId;
 
-    /** 1=赞 / -1=踩（0=取消不落库）。 */
+    /**
+     * 1=赞 / -1=踩（0=取消不落库）。
+     */
     @Column(name = "rating", nullable = false)
     @ToString.Include
     private Integer rating;
@@ -68,11 +74,15 @@ public class AiFeedback {
     @Column(name = "reason", length = 1024)
     private String reason;
 
-    /** R-163 收口修 F2：被评价消息正文前 200 字符快照（人工复盘的可读摘要；缺省 null）。 */
+    /**
+     * 被评价消息正文前 200 字符快照（人工复盘的可读摘要；缺省 null）。
+     */
     @Column(name = "message_excerpt", length = 400)
     private String messageExcerpt;
 
-    /** 写入时的当前用户（{@code userId} 的字符串形）。 */
+    /**
+     * 写入时的当前用户（{@code userId} 的字符串形）。
+     */
     @Column(name = "created_by", length = 64)
     private String createdBy;
 

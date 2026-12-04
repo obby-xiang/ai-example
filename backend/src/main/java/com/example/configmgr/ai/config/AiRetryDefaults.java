@@ -43,22 +43,34 @@ import java.util.function.DoubleSupplier;
  */
 public final class AiRetryDefaults {
 
-	/** 一次模型调用最多 3 次（首轮 + 2 次重试）：再多的重试不如把剩余时间留给上层重试（整轮重来）。 */
+	/**
+	 * 一次模型调用最多 3 次（首轮 + 2 次重试）：再多的重试不如把剩余时间留给上层重试（整轮重来）。
+	 */
 	public static final int MAX_ATTEMPTS = 3;
 
-	/** 首次重试的退避基线（毫秒）。 */
+	/**
+	 * 首次重试的退避基线（毫秒）。
+	 */
 	public static final long INITIAL_BACKOFF_MS = 500L;
 
-	/** 单次退避上限（毫秒）。 */
+	/**
+	 * 单次退避上限（毫秒）。
+	 */
 	public static final long MAX_BACKOFF_MS = 5_000L;
 
-	/** 退避倍数。 */
+	/**
+	 * 退避倍数。
+	 */
 	public static final double MULTIPLIER = 2d;
 
-	/** 抖动幅度（相对基线）：`±25%`。 */
+	/**
+	 * 抖动幅度（相对基线）：`±25%`。
+	 */
 	public static final double JITTER_RATIO = 0.25d;
 
-	/** {@value #MAX_ATTEMPTS} 次尝试的最坏退避总和（毫秒）= 500×1.25 + 1000×1.25。 */
+	/**
+	 * {@value #MAX_ATTEMPTS} 次尝试的最坏退避总和（毫秒）= 500×1.25 + 1000×1.25。
+	 */
 	public static final long MAX_TOTAL_BACKOFF_MS = Math.round(
 			INITIAL_BACKOFF_MS * (1 + JITTER_RATIO) + Math.min(INITIAL_BACKOFF_MS * MULTIPLIER, MAX_BACKOFF_MS)
 					* (1 + JITTER_RATIO));
@@ -75,7 +87,9 @@ public final class AiRetryDefaults {
 		return retryTemplate(() -> ThreadLocalRandom.current().nextDouble());
 	}
 
-	/** 可注入抖动源的重载（单测给固定样本：0 = −25%，0.5 = 基线，1 = +25%）。 */
+	/**
+	 * 可注入抖动源的重载（单测给固定样本：0 = −25%，0.5 = 基线，1 = +25%）。
+	 */
 	public static RetryTemplate retryTemplate(DoubleSupplier jitterSample) {
 		RetryTemplate template = new RetryTemplate();
 		template.setRetryPolicy(new SimpleRetryPolicy(MAX_ATTEMPTS, transientFailures(), true, false));
@@ -107,7 +121,9 @@ public final class AiRetryDefaults {
 		return map;
 	}
 
-	/** 第 {@code retryNo} 次重试（1 = 第一次重试）的退避基线（毫秒）。 */
+	/**
+	 * 第 {@code retryNo} 次重试（1 = 第一次重试）的退避基线（毫秒）。
+	 */
 	static long baseMs(int retryNo) {
 		int n = Math.max(1, retryNo);
 		double raw = INITIAL_BACKOFF_MS * Math.pow(MULTIPLIER, n - 1);
@@ -128,12 +144,16 @@ public final class AiRetryDefaults {
 		return sum;
 	}
 
-	/** 生产取值下的最坏退避总和（毫秒）。 */
+	/**
+	 * 生产取值下的最坏退避总和（毫秒）。
+	 */
 	public static long totalBackoffUpperBoundMs() {
 		return totalBackoffUpperBoundMs(MAX_ATTEMPTS);
 	}
 
-	/** 指数 + 抖动的退避实现（Spring Retry 2.x 无可注入抖动的现成策略）。 */
+	/**
+	 * 指数 + 抖动的退避实现（Spring Retry 2.x 无可注入抖动的现成策略）。
+	 */
 	static final class JitteredExponentialBackOff implements BackOffPolicy {
 
 		private final DoubleSupplier jitterSample;

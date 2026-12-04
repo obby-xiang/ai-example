@@ -134,7 +134,9 @@ final class ToolCallEndTrace {
 		recordAudit(sessionId, settled, audit);
 	}
 
-	/** 表格审计面：{@code /health.sheet} 计数 + 台账（未装配/无表格元数据时什么都不做）。 */
+	/**
+	 * 表格审计面：{@code /health.sheet} 计数 + 台账（未装配/无表格元数据时什么都不做）。
+	 */
 	private static void recordAudit(String sessionId, PendingToolCall settled, SheetAudit audit) {
 		if (audit == null || settled == null) {
 			return;

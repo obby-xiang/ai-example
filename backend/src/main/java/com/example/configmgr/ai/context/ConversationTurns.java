@@ -30,7 +30,9 @@ public final class ConversationTurns {
 	private ConversationTurns() {
 	}
 
-	/** 一个 Turn 段（{@code [startIndex, endIndex)}，end 独占）。 */
+		/**
+	 * 一个 Turn 段（{@code [startIndex, endIndex)}，end 独占）。
+	 */
 	public record Segment(int startIndex, int endIndex) {
 
 		public int size() {
@@ -39,7 +41,9 @@ public final class ConversationTurns {
 
 	}
 
-	/** 按"一条 {@code UserMessage} 起、到下一条 {@code UserMessage} 止"切分。 */
+		/**
+	 * 按"一条 {@code UserMessage} 起、到下一条 {@code UserMessage} 止"切分。
+	 */
 	public static List<Segment> split(List<Message> messages) {
 		if (CollectionUtils.isEmpty(messages)) {
 			return List.of();
@@ -111,7 +115,9 @@ public final class ConversationTurns {
 		return false;
 	}
 
-	/** 段内是否含受保护的 toolCallId（assistant 的 tool_calls 与 tool 响应两侧都算）。 */
+		/**
+	 * 段内是否含受保护的 toolCallId（assistant 的 tool_calls 与 tool 响应两侧都算）。
+	 */
 	private static boolean containsProtected(List<Message> messages, Segment segment, Set<String> protectedIds) {
 		for (int i = segment.startIndex(); i < segment.endIndex(); i++) {
 			Message message = messages.get(i);

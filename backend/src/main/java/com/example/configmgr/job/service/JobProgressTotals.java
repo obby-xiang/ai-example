@@ -21,7 +21,7 @@ package com.example.configmgr.job.service;
  * <p>
  * 两条性质：{@code total >= processed}（分子恒不超分母，百分比不会溢出 100）与
  * {@code total >= 已发现行数}（分母不小于真实工作量）。已知边界：某配置项真实行数为 0 时，
- * 它收尾瞬间分母回落到"已发现行数"，可能出现一次 100%→下一项开工后的回落 —— 见证据文档【待裁决】。
+ * 它收尾瞬间分母回落到"已发现行数"，可能出现一次 100%→下一项开工后的回落 —— 这是已知边界。
  */
 public final class JobProgressTotals {
 

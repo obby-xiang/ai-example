@@ -15,6 +15,8 @@ public interface AiFeedbackRepository extends JpaRepository<AiFeedback, Long> {
 
     AiFeedback findByMessageIdAndTenantIdAndUserId(String messageId, long tenantId, long userId);
 
-    /** 设置页「AI 反馈」查看列表：当前身份的条目，按更新时间倒序（上限 100）。 */
+    /**
+     * 设置页「AI 反馈」查看列表：当前身份的条目，按更新时间倒序（上限 100）。
+     */
     List<AiFeedback> findTop100ByTenantIdAndUserIdOrderByUpdatedAtDesc(long tenantId, long userId);
 }

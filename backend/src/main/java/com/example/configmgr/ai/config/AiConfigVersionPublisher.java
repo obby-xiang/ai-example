@@ -22,7 +22,9 @@ public class AiConfigVersionPublisher {
 
     private final AiConfigService configService;
 
-    /** 可为 null（未装配运行态缓存）⇒ 跳过淘汰。 */
+    /**
+     * 可为 null（未装配运行态缓存）⇒ 跳过淘汰。
+     */
     private final AiProviderRegistry runtimeRegistry;
 
     public AiConfigVersionPublisher(AiSettingRepository settingRepository, AiConfigService configService,
@@ -32,7 +34,9 @@ public class AiConfigVersionPublisher {
         this.runtimeRegistry = runtimeRegistry;
     }
 
-    /** 在当前事务内锁定主键版本行；供需要先判定 no-op 的写路径使用。 */
+    /**
+     * 在当前事务内锁定主键版本行；供需要先判定 no-op 的写路径使用。
+     */
     public void lockInTransaction() {
         this.settingRepository.findBySettingKeyForUpdate(AiSetting.CONFIG_VERSION);
     }
@@ -59,7 +63,9 @@ public class AiConfigVersionPublisher {
         return next;
     }
 
-    /** 提交之后刷新本实例并淘汰运行态缓存；其它实例按 DB 版本复核。 */
+    /**
+     * 提交之后刷新本实例并淘汰运行态缓存；其它实例按 DB 版本复核。
+     */
     public void publishAfterCommit() {
         this.configService.reload();
         // 热生效：默认参数烙在已缓存的运行态 options 上，不淘汰 ⇒ 下一轮仍用旧值。

@@ -34,10 +34,14 @@ import java.util.concurrent.ThreadPoolExecutor;
 @Configuration
 public class TaskEventDispatchConfig {
 
-    /** 分发执行器 bean 名（{@code RedisTaskEventBus} 按名注入）。 */
+    /**
+     * 分发执行器 bean 名（{@code RedisTaskEventBus} 按名注入）。
+     */
     public static final String DISPATCH_EXECUTOR_BEAN = "taskEventDispatchExecutor";
 
-    /** 订阅/退订执行器 bean 名（{@code RedisTaskEventBus} 按名注入）。 */
+    /**
+     * 订阅/退订执行器 bean 名（{@code RedisTaskEventBus} 按名注入）。
+     */
     public static final String SUBSCRIPTION_EXECUTOR_BEAN = "taskEventSubscriptionExecutor";
 
     @Bean(name = DISPATCH_EXECUTOR_BEAN, destroyMethod = "shutdown")

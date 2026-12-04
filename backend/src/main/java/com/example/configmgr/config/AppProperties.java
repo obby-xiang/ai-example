@@ -18,9 +18,7 @@ import java.time.temporal.ChronoUnit;
  *
  * <p>
  * {@code app.ai.*} 不在本类：AI Runtime 的运行参数由 {@code com.example.configmgr.ai.config.AiProperties}
- * 单一绑定（S4.2-P1 遗留 N4 的"双绑定"已消除 —— 原来的 {@code AppProperties.Ai}
- * 带 max-iterations/session-ttl-minutes/hitl-timeout-minutes/thinking-disabled 四个键，
- * 与规格 §4 的键表重复或已失效，本棒一并删除）。
+ * 单一绑定，避免同一组键在多处定义。
  */
 @Slf4j
 @Getter
@@ -34,7 +32,7 @@ public class AppProperties {
     private Task task = new Task();
 
     /**
-     * 启动期校验 {@code app.task.sse.emitter-timeout} 必须为正（2026-10-10 独立复核 S4-⑨ 收口）。
+     * 启动期校验 {@code app.task.sse.emitter-timeout} 必须为正。
      *
      * <p>
      * 读的是<b>绑定后</b>的值：{@code ConfigurationPropertiesBindingPostProcessor} 在
@@ -60,7 +58,7 @@ public class AppProperties {
     }
 
     /**
-     * 启动期校验 {@code app.task.sse.write-timeout} 必须为正（2026-10-10 复核 S3-1 收口：守卫对称化）。
+     * 启动期校验 {@code app.task.sse.write-timeout} 必须为正。
      *
      * <p>
      * 与 {@link #verifyTaskSseEmitterTimeout()} 同姿态、同失败面：{@code SseWriteBudget.on} 对
@@ -71,7 +69,7 @@ public class AppProperties {
      *
      * <p>
      * 读的同样是<b>绑定后</b>的值，且与 AI 通道（{@link com.example.configmgr.ai.config.AiProperties}
-     * 上的 write-timeout 守卫）同款校验、对称覆盖，两条 SSE 通道一道收口。这里也<b>fail-fast</b>
+     * 上的 write-timeout 守卫）同款校验、对称覆盖。这里也<b>fail-fast</b>
      * （不是只告警）：0/负值没有"性能降级"这种解释空间，它只会让配置面与运行面说两套话。
      */
     @PostConstruct
@@ -86,7 +84,7 @@ public class AppProperties {
     }
 
     /**
-     * 启动期校验作业看门狗四键（R-96 批 B，Q3/Q4 裁决）：{@code app.job.heartbeat-interval} /
+     * 启动期校验作业看门狗四键：{@code app.job.heartbeat-interval} /
      * {@code app.job.watchdog.scan-period} / {@code app.job.watchdog.dead-multiplier} /
      * {@code app.job.max-execution-time} 必须<b>均为正</b>，且满足上限关系
      * {@code heartbeat-interval × dead-multiplier < max-execution-time}
@@ -125,7 +123,7 @@ public class AppProperties {
         try {
             deadWindow = heartbeatInterval.multipliedBy(deadMultiplier);
         } catch (ArithmeticException ex) {
-            // 溢出守卫（收口修，红队 m6）：极大家 × dead-multiplier 溢出时统一 fail-fast 面
+            // 溢出守卫：极大家 × dead-multiplier 溢出时统一 fail-fast 面
             // （IllegalStateException 含当前值回显），不让裸 ArithmeticException 逃出启动校验
             LogThrottler.warn(log, "AppProperties.watchdogOverflow", "Job watchdog Duration multiplication overflowed", ex);
             throw new IllegalStateException("app.job watchdog configuration overflows Duration: heartbeat-interval("
@@ -150,9 +148,9 @@ public class AppProperties {
          * 作业心跳间隔（{@code app.job.heartbeat-interval}，缺省 30s）：作业执行器在
          * {@link com.example.configmgr.job.service.JobProgressService} 的每个分片边界续期一次。
          * 取值依据 = 业界依据 §12「心跳 30–60s」下沿（K8s 缺省 periodSeconds 10s × failureThreshold 3
-         * ≈ 30s 同量级；裁决 Q4 取 30s，判死窗 90s）。
+         * ≈ 30s 同量级；判死窗 90s）。
          *
-         * <p>{@code @DurationUnit(SECONDS)}（收口修，红队 m3）：裸数字按<b>秒</b>解释
+         * <p>{@code @DurationUnit(SECONDS)}：裸数字按<b>秒</b>解释
          * （{@code heartbeat-interval: 30} = 30s），不带后缀的运维覆盖不会退化成毫秒级误杀；
          * 带后缀写法（{@code 30s} / {@code 500ms}）行为不变。
          */
@@ -167,9 +165,9 @@ public class AppProperties {
         /**
          * 作业绝对上限（{@code app.job.max-execution-time}，缺省 30m）：到点即判超时 FAILED。
          * 取值依据 = Hangfire {@code InvisibilityTimeout} 官方缺省 30min、业界依据 §12 推荐 30–60min
-         * 下沿（裁决 Q3）；{@code demo-batch-delay-ms} 装饰节拍不计入（生产口径）。
+         * 下沿；{@code demo-batch-delay-ms} 装饰节拍不计入（生产口径）。
          *
-         * <p>{@code @DurationUnit(SECONDS)}（收口修，红队 m3）：裸数字按<b>秒</b>解释。
+         * <p>{@code @DurationUnit(SECONDS)}：裸数字按<b>秒</b>解释。
          */
         @DurationUnit(ChronoUnit.SECONDS)
         private Duration maxExecutionTime = Duration.ofMinutes(30);
@@ -183,7 +181,7 @@ public class AppProperties {
              * 「1 分钟扫表」对本项目极小表规模偏保守；E2E {@code Wait-Job} 窗口 120s =
              * 90s + 10s + 20s 余量由此派生）。
              *
-             * <p>{@code @DurationUnit(SECONDS)}（收口修，红队 m3）：裸数字按<b>秒</b>解释。
+             * <p>{@code @DurationUnit(SECONDS)}：裸数字按<b>秒</b>解释。
              */
             @DurationUnit(ChronoUnit.SECONDS)
             private Duration scanPeriod = Duration.ofSeconds(10);
@@ -191,7 +189,7 @@ public class AppProperties {
             /**
              * 判死倍数（{@code app.job.watchdog.dead-multiplier}，缺省 3）：失联超过
              * {@code heartbeat-interval × dead-multiplier} 判死。取值依据 = K8s
-             * {@code failureThreshold} 缺省 3 / TIBCO「约 3.5×心跳」（业界依据 §12；裁决 Q4）。
+             * {@code failureThreshold} 缺省 3 / TIBCO「约 3.5×心跳」（业界依据 §12）。
              */
             private int deadMultiplier = 3;
         }
@@ -249,7 +247,7 @@ public class AppProperties {
             private Duration writeTimeout = Duration.ofMillis(SseWriteBudget.DEFAULT_TIMEOUT_MILLIS);
 
             /**
-             * 订阅者（{@code SseEmitter}）的<b>生命周期</b>超时，必须 &gt; 0（原为 {@code 0L} = 永不过期；
+             * 订阅者（{@code SseEmitter}）的<b>生命周期</b>超时，必须 &gt; 0（{@code 0L} = 永不过期；
              * 启动期由 {@link AppProperties#verifyTaskSseEmitterTimeout()} 强制）。
              *
              * <p>
@@ -258,7 +256,7 @@ public class AppProperties {
              * 卡住的写通常更早被容器的 120s 写超时（{@code server.tomcat.connection-timeout} 派生）以
              * {@code SocketTimeoutException} 收场；{@code 0L} 的语义因此是"少这一层、释放时刻随连接配置
              * 漂移"，而<b>不是</b>"连接永无释放手段"。取值 5 分钟是任务通道自己的流寿命口径
-             * （AI 通道自 P1 收口起<b>不设</b>传输层死线：{@code new SseEmitter(-1L)}，因为确认门/表单
+             * （AI 通道<b>不设</b>传输层死线：{@code new SseEmitter(-1L)}，因为确认门/表单
              * 等人没有上限；它的机器预算由 {@code StreamWatchdog} 判，与传输层无关 —— 两条通道
              * 不再对齐同一个 emitter 生命周期）。
              *

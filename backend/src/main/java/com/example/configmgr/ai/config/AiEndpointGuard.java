@@ -44,22 +44,32 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class AiEndpointGuard {
 
-    /** URL 不合法（scheme/host/凭据/长度/端口）。 */
+    /**
+     * URL 不合法（scheme/host/凭据/长度/端口）。
+     */
     public static final String CODE_INVALID_BASE_URL = ErrorCodes.INVALID_BASE_URL;
 
-    /** 目标落在私网/回环/元数据地址且开关未开。 */
+    /**
+     * 目标落在私网/回环/元数据地址且开关未开。
+     */
     public static final String CODE_BLOCKED_PRIVATE_ENDPOINT = ErrorCodes.BLOCKED_PRIVATE_ENDPOINT;
 
-    /** 与 {@code ai_provider.base_url} 的列宽一致（512）。 */
+    /**
+     * 与 {@code ai_provider.base_url} 的列宽一致（512）。
+     */
     private static final int MAX_URL_LENGTH = 512;
 
-    /** 云元数据主机名（IP 形态由 link-local 判定覆盖；这里兜住"名字解析到元数据"的写法）。 */
+    /**
+     * 云元数据主机名（IP 形态由 link-local 判定覆盖；这里兜住"名字解析到元数据"的写法）。
+     */
     private static final String[] METADATA_HOSTS = { "metadata.google.internal", "metadata", "instance-data",
             "metadata.azure.com" };
 
     private final AiProperties properties;
 
-    /** 写路径（新建/更新 provider 的 baseUrl）：<b>全闸</b>，私网判定总是生效（除非开关打开）。 */
+    /**
+     * 写路径（新建/更新 provider 的 baseUrl）：<b>全闸</b>，私网判定总是生效（除非开关打开）。
+     */
     public String checkForWrite(String baseUrl) {
         return check(baseUrl, false);
     }
@@ -165,7 +175,9 @@ public class AiEndpointGuard {
         }
     }
 
-    /** 私网/回环/保留地址判定（IPv4 + IPv6）。 */
+    /**
+     * 私网/回环/保留地址判定（IPv4 + IPv6）。
+     */
     static boolean isPrivate(InetAddress address) {
         if (address.isLoopbackAddress() || address.isAnyLocalAddress() || address.isLinkLocalAddress()
                 || address.isSiteLocalAddress() || address.isMulticastAddress()) {
@@ -198,7 +210,9 @@ public class AiEndpointGuard {
                 "baseUrl points to a private, loopback, reserved or metadata endpoint");
     }
 
-    /** 闸的拒绝面：只带稳定 code（控制器按它映射 HTTP 状态与前端文案）。 */
+    /**
+     * 闸的拒绝面：只带稳定 code（控制器按它映射 HTTP 状态与前端文案）。
+     */
     public static class GuardException extends RuntimeException {
 
         private final String code;

@@ -58,13 +58,19 @@ import java.util.Set;
  */
 public final class MemoryWindow {
 
-	/** 未越预算（含"预算与条数上限都关闭"）。 */
+		/**
+		 * 未越预算（含"预算与条数上限都关闭"）。
+		 */
 	public static final String REASON_UNDER_BUDGET = "under_budget";
 
-	/** 越预算/越条数，但没有可动的东西（首段即最后一轮 / 全是受保护项）。 */
+		/**
+		 * 越预算/越条数，但没有可动的东西（首段即最后一轮 / 全是受保护项）。
+		 */
 	public static final String REASON_NOTHING_TO_TRIM = "nothing_to_trim";
 
-	/** 按 turn 整轮淘汰了最旧的若干轮。 */
+		/**
+		 * 按 turn 整轮淘汰了最旧的若干轮。
+		 */
 	public static final String REASON_TURN_TRIM = "turn_trim";
 
 	/**
@@ -80,7 +86,9 @@ public final class MemoryWindow {
 	 */
 	public record Budget(int tokenBudget, int minMessages, int maxMessages, int keepToolResults) {
 
-		/** 从配置装配（唯一取数点：{@code app.ai.memory.*} + {@code app.ai.context.keep-tool-pairs}）。 */
+				/**
+		 * 从配置装配（唯一取数点：{@code app.ai.memory.*} + {@code app.ai.context.keep-tool-pairs}）。
+		 */
 		public static Budget from(AiProperties properties) {
 			AiProperties.Memory memory = properties.getMemory();
 			AiProperties.Context context = properties.getContext();
@@ -110,7 +118,9 @@ public final class MemoryWindow {
 			return this.droppedTurns > 0;
 		}
 
-		/** 对外载荷（续跑响应体 / 事件同一份键）。 */
+				/**
+		 * 对外载荷（续跑响应体 / 事件同一份键）。
+		 */
 		public Map<String, Object> summary() {
 			Map<String, Object> body = new LinkedHashMap<>();
 			body.put("before", this.beforeCount);

@@ -51,10 +51,14 @@ public class ToolActivityBeacon {
 
 	private final Map<String, Activity> active = new ConcurrentHashMap<>();
 
-	/** 本地键 → 该轮累计开始的工具执行次数（含正在执行与被中断的）。 */
+		/**
+	 * 本地键 → 该轮累计开始的工具执行次数（含正在执行与被中断的）。
+	 */
 	private final ConcurrentMap<String, AtomicLong> started = new ConcurrentHashMap<>();
 
-	/** 本地键 → 最后一次活动时刻（进入/退出/脉冲），退出后仍保留，供静默锚点使用。 */
+		/**
+	 * 本地键 → 最后一次活动时刻（进入/退出/脉冲），退出后仍保留，供静默锚点使用。
+	 */
 	private final ConcurrentMap<String, AtomicLong> lastActivityAtMs = new ConcurrentHashMap<>();
 
 	/**
@@ -67,7 +71,9 @@ public class ToolActivityBeacon {
 	 */
 	private final ConcurrentMap<String, AtomicLong> gateWaitFinishedMs = new ConcurrentHashMap<>();
 
-	/** 本地键 → 当前挂起等待的起点（毫秒；0 = 当前不在等待）。 */
+		/**
+	 * 本地键 → 当前挂起等待的起点（毫秒；0 = 当前不在等待）。
+	 */
 	private final ConcurrentMap<String, AtomicLong> gateWaitSinceMs = new ConcurrentHashMap<>();
 
 	/**
@@ -101,7 +107,9 @@ public class ToolActivityBeacon {
 	 */
 	private final ConcurrentMap<String, AtomicLong> budgetSkippedBatches = new ConcurrentHashMap<>();
 
-	/** 工具开始执行：置活跃 + 记锚点 + 计数。 */
+		/**
+	 * 工具开始执行：置活跃 + 记锚点 + 计数。
+	 */
 	public void enter(String runId, String toolName, String kind) {
 		String key = key(runId);
 		Activity activity = new Activity(toolName, kind);
@@ -110,7 +118,9 @@ public class ToolActivityBeacon {
 		this.lastActivityAtMs.computeIfAbsent(key, ignored -> new AtomicLong()).set(System.currentTimeMillis());
 	}
 
-	/** 工具执行期间的心跳（分片/等待节拍）：刷新活动锚点，防"长工具被当静默"。 */
+		/**
+	 * 工具执行期间的心跳（分片/等待节拍）：刷新活动锚点，防"长工具被当静默"。
+	 */
 	public void pulse(String runId) {
 		AtomicLong anchor = this.lastActivityAtMs.get(key(runId));
 		if (anchor != null) {
@@ -132,7 +142,9 @@ public class ToolActivityBeacon {
 			.set(System.currentTimeMillis());
 	}
 
-	/** 工具执行结束：移出活跃表，保留退出时刻与结局（供重试判定与取证）。 */
+		/**
+	 * 工具执行结束：移出活跃表，保留退出时刻与结局（供重试判定与取证）。
+	 */
 	public void exit(String runId, String outcome) {
 		String key = key(runId);
 		Activity activity = this.active.remove(key);
@@ -204,7 +216,9 @@ public class ToolActivityBeacon {
 		return finished + ongoing;
 	}
 
-	/** 该轮当前是否有工具正在执行（静默判定的抑制条件，硬规范①）。 */
+		/**
+	 * 该轮当前是否有工具正在执行（静默判定的抑制条件，硬规范①）。
+	 */
 	public boolean isActive(String runId) {
 		return this.active.containsKey(key(runId));
 	}
@@ -238,30 +252,40 @@ public class ToolActivityBeacon {
 		return start.get();
 	}
 
-	/** 该轮是否已经"开始过"工具执行（正在执行也算）——重试副作用判定的进程内一侧。 */
+		/**
+	 * 该轮是否已经"开始过"工具执行（正在执行也算）——重试副作用判定的进程内一侧。
+	 */
 	public boolean hasActivity(String runId) {
 		return startedCount(runId) > 0;
 	}
 
-	/** 该轮累计开始的工具执行次数（尝试前后取差即"本次尝试有没有副作用"）。 */
+		/**
+	 * 该轮累计开始的工具执行次数（尝试前后取差即"本次尝试有没有副作用"）。
+	 */
 	public long startedCount(String runId) {
 		AtomicLong count = this.started.get(key(runId));
 		return count == null ? 0L : count.get();
 	}
 
-	/** 最后一次活动时刻（进入/退出）；从未活动过返回 0。 */
+		/**
+	 * 最后一次活动时刻（进入/退出）；从未活动过返回 0。
+	 */
 	public long lastActivityAtMs(String runId) {
 		AtomicLong anchor = this.lastActivityAtMs.get(key(runId));
 		return anchor == null ? 0L : anchor.get();
 	}
 
-	/** 武装本轮（轮内上下文预算达收尾线）：此后工具调用只结算"未执行"，不再产生新副作用。 */
+		/**
+	 * 武装本轮（轮内上下文预算达收尾线）：此后工具调用只结算"未执行"，不再产生新副作用。
+	 */
 	public void armBudget(String runId) {
 		this.budgetArmedAtMs.computeIfAbsent(key(runId), ignored -> new AtomicLong())
 			.set(System.currentTimeMillis());
 	}
 
-	/** 本轮是否已武装（收尾中）。 */
+		/**
+	 * 本轮是否已武装（收尾中）。
+	 */
 	public boolean isBudgetArmed(String runId) {
 		AtomicLong armedAt = this.budgetArmedAtMs.get(key(runId));
 		return armedAt != null && armedAt.get() > 0L;
@@ -296,13 +320,17 @@ public class ToolActivityBeacon {
 			.updateAndGet(current -> Math.max(current, skipped));
 	}
 
-	/** armed 之后已被拦下的工具批次数（未武装返回 0）。 */
+		/**
+	 * armed 之后已被拦下的工具批次数（未武装返回 0）。
+	 */
 	public int budgetSkippedBatches(String runId) {
 		AtomicLong count = this.budgetSkippedBatches.get(key(runId));
 		return count == null ? 0 : count.intValue();
 	}
 
-	/** 记一批"武装后仍请求工具"（返回累计批次数）。 */
+		/**
+	 * 记一批"武装后仍请求工具"（返回累计批次数）。
+	 */
 	public int markBudgetSkippedBatch(String runId) {
 		long count = this.budgetSkippedBatches.computeIfAbsent(key(runId), ignored -> new AtomicLong())
 			.incrementAndGet();
@@ -326,7 +354,9 @@ public class ToolActivityBeacon {
 		this.lastActivityAtMs.remove(key(runId));
 	}
 
-	/** 轮终态清理（进程内状态随轮结束释放；只清<b>本身份</b>的条目）。 */
+		/**
+	 * 轮终态清理（进程内状态随轮结束释放；只清<b>本身份</b>的条目）。
+	 */
 	public void clear(String runId) {
 		String key = key(runId);
 		this.active.remove(key);
@@ -352,7 +382,9 @@ public class ToolActivityBeacon {
 		return out;
 	}
 
-	/** 本地键（身份 + runId）：所有表共用同一把，见类注。 */
+		/**
+	 * 本地键（身份 + runId）：所有表共用同一把，见类注。
+	 */
 	private static String key(String runId) {
 		return LocalRunKey.of(runId);
 	}

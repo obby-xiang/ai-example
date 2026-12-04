@@ -48,19 +48,29 @@ import java.util.regex.Pattern;
 @Component
 public class AiKeyCipher {
 
-    /** KEK 的环境变量名（base64 的 32 字节）。 */
+    /**
+     * KEK 的环境变量名（base64 的 32 字节）。
+     */
     public static final String KEK_ENV = "AI_SECRET_KEK";
 
-    /** KEK 版本标识的环境变量名（P1 单 kid；轮换挂账）。 */
+    /**
+     * KEK 版本标识的环境变量名（P1 单 kid；轮换挂账）。
+     */
     public static final String KEK_KID_ENV = "AI_SECRET_KEK_KID";
 
-    /** 缺省 kid（KEK 轮换前唯一支持的版本标识）。 */
+    /**
+     * 缺省 kid（KEK 轮换前唯一支持的版本标识）。
+     */
     public static final String DEFAULT_KID = "k1";
 
-    /** 信封格式版本前缀。 */
+    /**
+     * 信封格式版本前缀。
+     */
     public static final String ENVELOPE_VERSION = "v1";
 
-    /** KEK 缺失/不可用时的稳定错误码（保存 key 的 400 码，批② 消费）。 */
+    /**
+     * KEK 缺失/不可用时的稳定错误码（保存 key 的 400 码）。
+     */
     public static final String CODE_KEK_MISSING = ErrorCodes.AI_SECRET_KEK_MISSING;
 
     /**
@@ -73,7 +83,9 @@ public class AiKeyCipher {
      */
     public static final String CODE_KEY_EMPTY = ErrorCodes.KEY_EMPTY;
 
-    /** 密文解不开（KEK 换了/错了、kid 不认识、AAD 不匹配）的稳定错误码。 */
+    /**
+     * 密文解不开（KEK 换了/错了、kid 不认识、AAD 不匹配）的稳定错误码。
+     */
     public static final String CODE_KEY_UNREADABLE = ErrorCodes.KEY_UNREADABLE;
 
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
@@ -88,7 +100,9 @@ public class AiKeyCipher {
 
     private static final int FINGERPRINT_HEX_CHARS = 16;
 
-    /** kid 的字符集与长度约束：只允许进信封点分段而不破坏分段完整性的字符（复审 N2 半条）。 */
+    /**
+     * kid 的字符集与长度约束：只允许进信封点分段而不破坏分段完整性的字符。
+     */
     private static final Pattern KID_PATTERN = Pattern
         .compile("[A-Za-z0-9_-]{1,16}");
 
@@ -103,7 +117,9 @@ public class AiKeyCipher {
         this(environment.getProperty(KEK_ENV, ""), environment.getProperty(KEK_KID_ENV, DEFAULT_KID));
     }
 
-    /** 单测/工具入口：直接给 base64 KEK（空串 = 未配置）。 */
+    /**
+     * 单测/工具入口：直接给 base64 KEK（空串 = 未配置）。
+     */
     public AiKeyCipher(String kekBase64) {
         this(kekBase64, DEFAULT_KID);
     }
@@ -131,12 +147,16 @@ public class AiKeyCipher {
         return isKidValid(trimmed) ? trimmed : DEFAULT_KID;
     }
 
-    /** kid 是否满足信封分段完整性约束（{@code [A-Za-z0-9_-]{1,16}}）。 */
+    /**
+     * kid 是否满足信封分段完整性约束（{@code [A-Za-z0-9_-]{1,16}}）。
+     */
     public static boolean isKidValid(String kid) {
         return kid != null && KID_PATTERN.matcher(kid).matches();
     }
 
-    /** KEK 是否可用（能解出 32 字节）。<b>不</b>暴露 KEK 本身。 */
+    /**
+     * KEK 是否可用（能解出 32 字节）。<b>不</b>暴露 KEK 本身。
+     */
     public boolean isConfigured() {
         return resolveKek().length == KEK_BYTES;
     }
@@ -228,7 +248,9 @@ public class AiKeyCipher {
         }
     }
 
-    /** key 末 4 位（唯一允许出库/出口的 key 片段；短于 4 位原样返回）。 */
+    /**
+     * key 末 4 位（唯一允许出库/出口的 key 片段；短于 4 位原样返回）。
+     */
     public static String last4(String key) {
         if (!StringUtils.isNotBlank(key)) {
             return null;
@@ -264,7 +286,9 @@ public class AiKeyCipher {
         return (String.valueOf(providerCode) + "|" + String.valueOf(keyRef)).getBytes(StandardCharsets.UTF_8);
     }
 
-    /** 加密面唯一异常类型：只带稳定 code + 不含任何密钥材料的消息。 */
+    /**
+     * 加密面唯一异常类型：只带稳定 code + 不含任何密钥材料的消息。
+     */
     public static class KeyCipherException extends RuntimeException {
 
         private final String code;

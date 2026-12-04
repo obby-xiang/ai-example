@@ -14,21 +14,27 @@ import java.util.List;
  */
 public record KbSection(int level, String title, String path, int startOffset, int bodyOffset, int endOffset) {
 
-    /** 章节正文（不含标题行）。 */
+    /**
+     * 章节正文（不含标题行）。
+     */
     public String body(String content) {
         int from = Math.min(Math.max(bodyOffset, 0), content.length());
         int to = Math.min(Math.max(endOffset, from), content.length());
         return content.substring(from, to);
     }
 
-    /** 章节全文（含标题行）。 */
+    /**
+     * 章节全文（含标题行）。
+     */
     public String fullText(String content) {
         int from = Math.min(Math.max(startOffset, 0), content.length());
         int to = Math.min(Math.max(endOffset, from), content.length());
         return content.substring(from, to);
     }
 
-    /** 目录行（二级缩进 0、三级起缩进）。 */
+    /**
+     * 目录行（二级缩进 0、三级起缩进）。
+     */
     public String tocLine() {
         String indent = "  ".repeat(Math.max(0, level - 2));
         return indent + "- [§" + path + "] offset=" + bodyOffset;

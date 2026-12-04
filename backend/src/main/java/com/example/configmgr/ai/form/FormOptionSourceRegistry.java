@@ -32,12 +32,16 @@ public class FormOptionSourceRegistry {
 		}
 	}
 
-	/** 已注册的数据源 id（顺序稳定，供排障/用例断言）。 */
+	/**
+	 * 已注册的数据源 id（顺序稳定，供排障/用例断言）。
+	 */
 	public List<String> ids() {
 		return List.copyOf(this.sources.keySet());
 	}
 
-	/** 按 id 解析选项；未注册返回空列表（调用方按"未知数据源"处理，绝不回落到任何外部来源）。 */
+	/**
+	 * 按 id 解析选项；未注册返回空列表（调用方按"未知数据源"处理，绝不回落到任何外部来源）。
+	 */
 	public List<Map<String, String>> options(String sourceId, String parentValue) {
 		FormOptionSource source = this.sources.get(sourceId);
 		return source == null ? List.of() : source.options(parentValue);

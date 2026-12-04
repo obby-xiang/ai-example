@@ -1,7 +1,7 @@
 # PostgreSQL 生产 profile（多实例共享库形态）。
 #
 # 用法：`--spring.profiles.active=postgresql`（可与 cluster 叠加：postgresql,cluster）。
-# **不带该 profile 时行为与改造前完全一致**（H2 文件库、db/migration 的 H2 迁移集）。
+# **不带该 profile 时走默认配置**（H2 文件库、db/migration 的 H2 迁移集）。
 #
 # 为什么单独成 profile（而不是改默认 datasource）：
 #   · 方言与迁移集不同（PG 需要 db/postgresql 的方言副本，见该目录 V1 头注）；
@@ -29,7 +29,7 @@ spring:
       validation-timeout: 2000
       # 会话级**锁等待**上限 60s，与 H2 的 LOCK_TIMEOUT=60000 同一上界（种子单飞的等待方要能等
       # 完整一轮播种，但不能无限等：PG 缺省 lock_timeout=0 会一直挂着）。
-      # 只限"等锁"，不限语句执行时长（不设 statement_timeout：本仓没有把慢查询升级成失败的裁决，
+      # 只限"等锁"，不限语句执行时长（不设 statement_timeout：不把慢查询升级成失败，
       # 那会把导出/导入这类长作业误杀）。
       # 用 connection-init-sql 而不是在 Java 里 SET：H2 没有 lock_timeout 语法，PG 专属设置必须
       # 留在 PG profile 的配置面（不在 Java 中给 H2 强加 PG 语法）。

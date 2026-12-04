@@ -44,13 +44,19 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class AiSseDeliveryResource implements DisposableBean, AutoCloseable {
 
-    /** 空闲线程存活时间（秒）。 */
+    /**
+     * 空闲线程存活时间（秒）。
+     */
     private static final long IDLE_KEEP_ALIVE_SECONDS = 60L;
 
-    /** 投递池停机等待上限（毫秒）。 */
+    /**
+     * 投递池停机等待上限（毫秒）。
+     */
     private static final long DELIVERY_AWAIT_MILLIS = 2_000L;
 
-    /** attach 保活调度器停机等待上限（毫秒）。 */
+    /**
+     * attach 保活调度器停机等待上限（毫秒）。
+     */
     private static final long ATTACH_AWAIT_MILLIS = 1_000L;
 
     private final ThreadPoolExecutor deliveryPool;

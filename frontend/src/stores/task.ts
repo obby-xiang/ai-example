@@ -14,7 +14,7 @@
  * 翻页/筛选的 last-wins（并发形态）：`load()` 不再用 `loading` 早退 —— 参数在发包前快照并领序号，
  * 旧响应晚到一律丢弃，新请求照常发出（见 `loadSeq` / `inFlightLoads`）。
  *
- * 事件后刷新（AR-08，批次 5B）：在"手动刷新"之上只**加**一条受限通道 —— ①AI 工具事件后
+ * 事件后刷新：在"手动刷新"之上只**加**一条受限通道 —— ①AI 工具事件后
  * ②存在非终态作业（`PENDING`/`RUNNING`）③页面可见，三者同时成立才刷一次（{@link notifyJobEvent}）。
  * **不引入**常驻轮询 / 后台标签刷新 / 跨页签广播刷新：没有事件就没有请求，且"数据截至时刻"
  * 让"没刷新"与"没有变化"可区分。
@@ -81,7 +81,7 @@ let refreshPending = false
  * 列表拉取的**最新序号**（last-wins 的唯一判据）。
  *
  * <p>为什么不能再用 `loading` 挡请求：翻页/改筛选本身会把 `page`/`filter*` 立刻写进 state，
- * 而"在途请求属于旧参数"这件事只有**响应回来时**才看得出来。旧实现用 `loading` 早退，
+ * 而"在途请求属于旧参数"这件事只有**响应回来时**才看得出来。若用 `loading` 早退，
  * 第二次翻页连请求都发不出去（页面停在新页码、数据还是旧页）—— 丢的不是旧响应，是**新请求**。
  * 现在每个请求带序号，只有最新一次允许写回 `items`/`total`；旧响应晚到一律丢弃。
  */
@@ -167,7 +167,7 @@ interface PublishWatchHandlers {
 /**
  * 作业跟踪的提示出口。
  *
- * 仓内既有的用户提示机制是 ElMessage（views 层各页均在用）；stores 层此前只有列表加载失败用的
+ * 仓内既有的用户提示机制是 ElMessage（views 层各页均在用）；stores 层只有列表加载失败用的
  * `error` 字段（绑在任务中心的 Alert 渲染位上，文案口径不符），故沿用 ElMessage 而不新建渲染位。
  * 每个出口都只调一次 —— 提示次数必须与跟踪期间的快照次数解耦。
  */
@@ -196,7 +196,7 @@ function formatPublishConflictSummary(jobId: number | string, issues: Validation
 }
 
 /**
- * 发布跟踪的 jobId 闸（F4，红队 M4）：`watchPublishOutcome` 的结局只在 jobId 匹配**当前跟踪**时
+ * 发布跟踪的 jobId 闸：`watchPublishOutcome` 的结局只在 jobId 匹配**当前跟踪**时
  * 生效。并发两条跟踪时后发起者占据闸位 —— 旧作业晚到的结局不得覆盖/清空新作业已落位的冲突态。
  */
 let watchingJobId: string | null = null

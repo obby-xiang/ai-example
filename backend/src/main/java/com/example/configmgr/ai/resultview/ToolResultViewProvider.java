@@ -24,7 +24,9 @@ package com.example.configmgr.ai.resultview;
  */
 public interface ToolResultViewProvider {
 
-	/** 是否由本实现为该工具出视图。 */
+	/**
+	 * 是否由本实现为该工具出视图。
+	 */
 	boolean supports(String toolName);
 
 	/**

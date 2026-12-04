@@ -122,7 +122,9 @@ public class SessionGate {
 		return TenantKeyScope.scoped(LOCK_PREFIX, sessionId);
 	}
 
-	/** 锁键（显式身份；诊断/用例用）。 */
+	/**
+	 * 锁键（显式身份；诊断/用例用）。
+	 */
 	static String gateKey(String sessionId, long tenantId, long userId) {
 		return TenantKeyScope.scoped(LOCK_PREFIX, tenantId, userId, sessionId);
 	}
@@ -199,7 +201,9 @@ public class SessionGate {
 			return 0
 			""", Long.class);
 
-	/** 看门狗调度器的有限停机等待上限（秒；超时后强制 {@code shutdownNow}）。 */
+	/**
+	 * 看门狗调度器的有限停机等待上限（秒；超时后强制 {@code shutdownNow}）。
+	 */
 	private static final long WATCHDOG_SHUTDOWN_WAIT_SECONDS = 2L;
 
 	/**
@@ -220,7 +224,9 @@ public class SessionGate {
 
 	private final Map<String, Holder> inProcess = new ConcurrentHashMap<>();
 
-	/** 看门狗线程（平台线程，DC-12 禁虚拟线程；仅做续期，无业务阻塞）。 */
+	/**
+	 * 看门狗线程（平台线程：仅做续期，无业务阻塞；虚拟线程不适用）。
+	 */
 	private final ScheduledExecutorService watchdog;
 
 	private final AtomicLong renewals = new AtomicLong();
@@ -234,7 +240,9 @@ public class SessionGate {
 	 */
 	private final AtomicLong lockLost = new AtomicLong();
 
-	/** 时钟（过期清扫判据用；单测注入可控时钟，生产 = 系统时钟）。 */
+	/**
+	 * 时钟（过期清扫判据用；单测注入可控时钟，生产 = 系统时钟）。
+	 */
 	private final LongSupplier clock;
 
 	@Autowired
@@ -242,7 +250,9 @@ public class SessionGate {
 		this(redis, properties, System::currentTimeMillis);
 	}
 
-	/** 单测装配：可控时钟（过期清扫需要确定性地跨过一个 TTL）。 */
+	/**
+	 * 单测装配：可控时钟（过期清扫需要确定性地跨过一个 TTL）。
+	 */
 	SessionGate(StringRedisTemplate redis, AiProperties properties, LongSupplier clock) {
 		this.redis = redis;
 		this.lockProperties = properties.getSession().getLock();
@@ -301,7 +311,9 @@ public class SessionGate {
 		return primary;
 	}
 
-	/** 优雅停止看门狗调度器：固定有限等待，超时或中断时强制关闭并恢复 interrupt。 */
+	/**
+	 * 优雅停止看门狗调度器：固定有限等待，超时或中断时强制关闭并恢复 interrupt。
+	 */
 	private void shutdownWatchdog() {
 		this.watchdog.shutdown();
 		try {
@@ -419,7 +431,9 @@ public class SessionGate {
 		return runLockScript(gateKey, ACQUIRE_SCRIPT, "acquire/takeover", encode(runId, token), ttlMs(), runId);
 	}
 
-	/** 轮终态主动释放（token = runId：首轮/旧调用点）。 */
+	/**
+	 * 轮终态主动释放（token = runId）。
+	 */
 	public void release(String sessionId, String runId) {
 		release(sessionId, runId, runId);
 	}
@@ -513,7 +527,9 @@ public class SessionGate {
 		return found;
 	}
 
-	/** holder 的锁键必须与它记录的身份一致。 */
+	/**
+	 * holder 的锁键必须与它记录的身份一致。
+	 */
 	private static String gateKeyOf(Holder holder) {
 		return TenantKeyScope.scoped(LOCK_PREFIX, holder.identity.tenantId(), holder.identity.userId(),
 				holder.sessionId);
@@ -557,7 +573,9 @@ public class SessionGate {
 		}
 	}
 
-	/** 进行中轮的 runId（null = 空闲）。锁值是 {@code runId|token}，取 {@code |} 前段。 */
+	/**
+	 * 进行中轮的 runId（null = 空闲）。锁值是 {@code runId|token}，取 {@code |} 前段。
+	 */
 	public String currentRunId(String sessionId) {
 		Holder holder = this.inProcess.get(gateKey(sessionId));
 		if (holder != null) {
@@ -584,7 +602,9 @@ public class SessionGate {
 		return this.renewals.get();
 	}
 
-	/** 取门、续期或释放不可确认的累计次数：共享锁故障的观测面。 */
+	/**
+	 * 取门、续期或释放不可确认的累计次数：共享锁故障的观测面。
+	 */
 	public long lockLost() {
 		return this.lockLost.get();
 	}
@@ -621,7 +641,9 @@ public class SessionGate {
 		return null;
 	}
 
-	/** 持有者身份与给定身份是否同一。 */
+	/**
+	 * 持有者身份与给定身份是否同一。
+	 */
 	private static boolean isSameIdentity(Holder holder, TenantUser identity) {
 		return holder.identity.equals(identity);
 	}
@@ -696,13 +718,17 @@ public class SessionGate {
 		return removed;
 	}
 
-	/** 续期任务是否仍在跑（= 这次持有仍在主动保活）。 */
+	/**
+	 * 续期任务是否仍在跑（= 这次持有仍在主动保活）。
+	 */
 	private static boolean isWatchdogRunning(Holder holder) {
 		ScheduledFuture<?> future = holder.watchdog;
 		return future != null && !future.isCancelled() && !future.isDone();
 	}
 
-	/** 过期判据：最后一次确认活着的时刻 + 宽限（降级记录用更长的保守窗口）。 */
+	/**
+	 * 过期判据：最后一次确认活着的时刻 + 宽限（降级记录用更长的保守窗口）。
+	 */
 	private boolean isExpired(Holder holder, long nowMs) {
 		long last = holder.lastConfirmedAtMs > 0L ? holder.lastConfirmedAtMs : holder.acquiredAtMs;
 		if (last <= 0L) {
@@ -716,7 +742,9 @@ public class SessionGate {
 		return Math.max(1L, this.lockProperties.getTtl().toMillis());
 	}
 
-	/** 记录是否仍真的持有那把锁（读不到 ⇒ true：证明不了是残留，保留）。 */
+	/**
+	 * 记录是否仍真的持有那把锁（读不到 ⇒ true：证明不了是残留，保留）。
+	 */
 	private boolean isStillHoldsLock(Holder holder) {
 		if (holder.lockValue == null) {
 			return false;
@@ -879,7 +907,9 @@ public class SessionGate {
 	 */
 	public record Busy(String runId, boolean degraded, boolean unknown) {
 
-		/** 兼容构造：持有者已知（例如进程内门被另一轮占着）。 */
+		/**
+		 * 持有者已知时的构造（例如进程内门被另一轮占着）。
+		 */
 		public Busy(String runId, boolean degraded) {
 			this(runId, degraded, false);
 		}
@@ -890,15 +920,21 @@ public class SessionGate {
 
 		private final String sessionId;
 
-		/** 这次持有落在哪把锁上（含身份段；释放/续期只认它）。 */
+		/**
+		 * 这次持有落在哪把锁上（含身份段；释放/续期只认它）。
+		 */
 		private final String gateKey;
 
-		/** 持有身份（不可为空）；watchdog 用它恢复上下文。 */
+		/**
+		 * 持有身份（不可为空）；watchdog 用它恢复上下文。
+		 */
 		private final TenantUser identity;
 
 		private final String runId;
 
-		/** 本次持有的 token（可被同轮接管改写；本地释放匹配用）。 */
+		/**
+		 * 本次持有的 token（可被同轮接管改写；本地释放匹配用）。
+		 */
 		private volatile String token;
 
 		/**
@@ -913,7 +949,9 @@ public class SessionGate {
 
 		private volatile ScheduledFuture<?> watchdog;
 
-		/** 这条记录的建立时刻（过期清扫在从未确认过锁时以它为起点）。 */
+		/**
+		 * 这条记录的建立时刻（过期清扫在从未确认过锁时以它为起点）。
+		 */
 		private volatile long acquiredAtMs;
 
 		/**
@@ -930,7 +968,9 @@ public class SessionGate {
 			this.token = token;
 		}
 
-		/** 看门狗线程的身份作用域。 */
+		/**
+		 * 看门狗线程的身份作用域。
+		 */
 		private RequestContextUtils.SafeCloseable useIdentity() {
 			return RequestContextUtils.useContext(this.identity.tenantId(), this.identity.userId());
 		}

@@ -24,7 +24,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
-/** Redis cache-aside 知识源：共享不可变语料版本，单机与 Cluster 使用同一套单键/同槽协议。 */
+/**
+ * Redis cache-aside 知识源：共享不可变语料版本，单机与 Cluster 使用同一套单键/同槽协议。
+ */
 @Slf4j
 public class CachedKbSource implements KbSource, AutoCloseable {
 

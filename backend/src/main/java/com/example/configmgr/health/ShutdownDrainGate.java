@@ -39,13 +39,15 @@ import java.time.Duration;
  * （{@link ReadinessProperties#getDrainWindow()} 校验 ≤ 60s），与
  * {@code timeout-per-shutdown-phase} 相加即停机总时长。
  *
- * <p>{@code drain-window=0}（单实例/无 LB 形态的缺省）⇒ 本类只置位不等待，行为与改造前一致。
+ * <p>{@code drain-window=0}（单实例/无 LB 形态的缺省）⇒ 本类只置位不等待。
  */
 @Slf4j
 @Component
 class ShutdownDrainGate {
 
-	/** 等待切片：让 Ctrl-C/编排器信号能及时打断，不用一个长 sleep 卡死。 */
+	/**
+	 * 等待切片：让 Ctrl-C/编排器信号能及时打断，不用一个长 sleep 卡死。
+	 */
 	private static final long SLICE_MS = 100L;
 
 	private final ReadinessService readiness;

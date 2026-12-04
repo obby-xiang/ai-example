@@ -30,7 +30,9 @@ import java.util.regex.Pattern;
  */
 public final class ExcerptGuard {
 
-	/** 私钥块最多匹配的正文长度（防一条假头吞掉整篇）。 */
+	/**
+	 * 私钥块最多匹配的正文长度（防一条假头吞掉整篇）。
+	 */
 	private static final int PRIVATE_KEY_BODY_MAX = 8192;
 
 	private static final String P_SK = "s" + "k-";

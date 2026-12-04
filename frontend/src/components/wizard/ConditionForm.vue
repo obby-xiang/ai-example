@@ -50,7 +50,7 @@
       </el-select>
 
       <template v-if="typeOf(row.field) === 'ENUM'">
-        <!-- 枚举/引用面的三种取值形态必须分开（2026-10-30 消歧）：
+        <!-- 枚举/引用面的三种取值形态必须分开：
              ① `CONTAINS/LIKE/STARTS_WITH` = 文本输入（按标签/编码含匹配）；
              ② `IN` = 多选（命中任一即可）；③ 其余（EQ/NE）= 单选。 -->
         <el-input
@@ -353,7 +353,7 @@ function setMultiValues(row: DraftRow, values: unknown): void {
 }
 
 /**
- * 算子切换的**取值归一**（2026-10-30 复审 I-A）。
+ * 算子切换的**取值归一**。
  *
  * <p>为什么必须归一：`IN` 的取值是"逗号串"承载的多值（`multiValuesOf` 约定）。从 `IN` 切到
  * `EQ`/`NE`/文本类算子时若原样保留，提交的就是 `EQ "CNY,USD"` —— 后端按**字符串**比较，

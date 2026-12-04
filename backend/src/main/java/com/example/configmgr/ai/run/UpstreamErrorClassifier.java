@@ -69,30 +69,46 @@ public final class UpstreamErrorClassifier {
 	public record Outcome(String code, boolean retryable, Long retryAfterMillis, Integer httpStatus) {
 	}
 
-	/** finishReason 的四种语义（{@code null} = 本轮没收到任何 finishReason）。 */
+		/**
+	 * finishReason 的四种语义（{@code null} = 本轮没收到任何 finishReason）。
+	 */
 	public enum Finish {
 
-		/** 正常收尾（含 {@code stop} 与无法识别但上游已声明终态的值）。 */
+				/**
+		 * 正常收尾（含 {@code stop} 与无法识别但上游已声明终态的值）。
+		 */
 		STOP,
 
-		/** 达到输出上限：已有正文保留，但必须标记 truncated。 */
+				/**
+		 * 达到输出上限：已有正文保留，但必须标记 truncated。
+		 */
 		LENGTH,
 
-		/** 被安全策略拦截：明确失败。 */
+				/**
+		 * 被安全策略拦截：明确失败。
+		 */
 		CONTENT_FILTER,
 
-		/** 模型要调工具：若这是<b>最后</b>一个 finishReason，说明流没走完。 */
+				/**
+		 * 模型要调工具：若这是<b>最后</b>一个 finishReason，说明流没走完。
+		 */
 		TOOL_CALLS,
 
-		/** 上游声明了终态，但值不在已知集合内：仍按完成处理（不重试、不截断）。 */
+				/**
+		 * 上游声明了终态，但值不在已知集合内：仍按完成处理（不重试、不截断）。
+		 */
 		UNKNOWN;
 
-		/** 是否可作为"本轮完整结束"的终帧。 */
+				/**
+		 * 是否可作为"本轮完整结束"的终帧。
+		 */
 		public boolean terminal() {
 			return this != TOOL_CALLS;
 		}
 
-		/** 是否应给已有正文打 truncated 标记。 */
+				/**
+		 * 是否应给已有正文打 truncated 标记。
+		 */
 		public boolean truncated() {
 			return this == LENGTH;
 		}
@@ -137,7 +153,9 @@ public final class UpstreamErrorClassifier {
 		return new Outcome(ErrorCodes.UPSTREAM_STREAM_ERROR, false, null, null);
 	}
 
-	/** finishReason 归一：大小写/连字符不敏感；空白 = 本轮没收到终帧。 */
+		/**
+	 * finishReason 归一：大小写/连字符不敏感；空白 = 本轮没收到终帧。
+	 */
 	public static Finish finishOf(String raw) {
 		if (StringUtils.isBlank(raw)) {
 			return null;
@@ -171,7 +189,9 @@ public final class UpstreamErrorClassifier {
 		return new Outcome(ErrorCodes.UPSTREAM_STREAM_ERROR, false, null, status);
 	}
 
-	/** 异常链里的 HTTP 状态（响应式 {@code WebClient} 与阻塞式 {@code RestClient} 同口径）。 */
+		/**
+	 * 异常链里的 HTTP 状态（响应式 {@code WebClient} 与阻塞式 {@code RestClient} 同口径）。
+	 */
 	static Integer httpStatus(Throwable error) {
 		for (Throwable cause = error; cause != null; cause = next(cause)) {
 			if (cause instanceof WebClientResponseException web) {
@@ -184,7 +204,9 @@ public final class UpstreamErrorClassifier {
 		return null;
 	}
 
-	/** {@code Retry-After} 只对 429 有意义（本轮范围），值交给退避层做预算裁剪。 */
+		/**
+	 * {@code Retry-After} 只对 429 有意义（本轮范围），值交给退避层做预算裁剪。
+	 */
 	static Long retryAfterMillis(Throwable error, int status) {
 		if (status != 429) {
 			return null;
@@ -306,7 +328,9 @@ public final class UpstreamErrorClassifier {
 		return false;
 	}
 
-	/** {@code io.netty.handler.timeout.TimeoutException} 的类名（本模块不依赖 netty）。 */
+		/**
+	 * {@code io.netty.handler.timeout.TimeoutException} 的类名（本模块不依赖 netty）。
+	 */
 	private static final String NETTY_TIMEOUT_TYPE = "io.netty.handler.timeout.TimeoutException";
 
 	private static boolean isWebClientRequestException(Throwable error) {
@@ -346,7 +370,9 @@ public final class UpstreamErrorClassifier {
 		return null;
 	}
 
-	/** 防自环：异常链理论上不应成环，但自定义异常可能把 cause 指向自己。 */
+		/**
+	 * 防自环：异常链理论上不应成环，但自定义异常可能把 cause 指向自己。
+	 */
 	private static Throwable next(Throwable cause) {
 		Throwable parent = cause.getCause();
 		return parent == cause ? null : parent;

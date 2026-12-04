@@ -18,7 +18,9 @@ import org.apache.commons.lang3.ObjectUtils;
  */
 public interface KbSource {
 
-    /** 源类型（诊断面展示：{@code local} / {@code http}）。 */
+    /**
+     * 源类型（诊断面展示：{@code local} / {@code http}）。
+     */
     String kind();
 
     /**
@@ -54,7 +56,9 @@ public interface KbSource {
         return fetched;
     }
 
-    /** 拉取单篇正文（UTF-8 文本）。 */
+    /**
+     * 拉取单篇正文（UTF-8 文本）。
+     */
     String fetchContent(KbDocMeta meta) throws KbSourceException;
 
     default String fetchContent(KbDocMeta meta, RefreshBudget budget) throws KbSourceException {

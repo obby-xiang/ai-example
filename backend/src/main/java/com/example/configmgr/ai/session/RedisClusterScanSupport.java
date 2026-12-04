@@ -155,7 +155,9 @@ public final class RedisClusterScanSupport {
 		}
 	}
 
-	/** 单次扫描的三重硬预算；所有维度都必须为正，不提供无界形态。 */
+	/**
+	 * 单次扫描的三重硬预算；所有维度都必须为正，不提供无界形态。
+	 */
 	public record ScanBudget(int maxKeys, int maxCursorAdvances, long maxWorkNanos) {
 
 		public ScanBudget {

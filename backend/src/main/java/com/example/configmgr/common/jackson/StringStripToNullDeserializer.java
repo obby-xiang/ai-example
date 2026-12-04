@@ -11,7 +11,9 @@ import com.fasterxml.jackson.databind.type.TypeFactory;
  */
 public class StringStripToNullDeserializer extends StdDelegatingDeserializer<String> {
 
-    /** 字符串去除首尾空格反序列化器实例 */
+    /**
+     * 字符串去除首尾空格反序列化器实例
+     */
     public static final StringStripToNullDeserializer INSTANCE = new StringStripToNullDeserializer();
 
     private StringStripToNullDeserializer() {

@@ -7,18 +7,17 @@ import { head } from 'lodash'
  *         backend/.../data/controller/DataController.java#list / #count（两处 conditions 入参）
  *         backend/.../job/service/ExportJobRunner.java（读取冻结导出输入）
  *
- * 形态（**与 types/task.ts 的 QueryCondition 不同**，后者是 a 棒按需求文档先写的
- * groups/conditions 草案；后端实际解析的是本文件的 `scopeKeys` + `fields[]`）：
+ * 形态（**与 types/task.ts 的 QueryCondition 不同**：后者是 groups/conditions 草案；后端实际解析的是本文件的 `scopeKeys` + `fields[]`）：
  * ```json
  * { "scopeKeys": ["XN"], "fields": [{ "fieldCode": "monthlyFee", "operator": "GT", "value": "100" }] }
  * ```
  *
- * S4.4c 变更（补丁棒移交项⑤⑦）：
- * - ⑤ 操作符白名单补 `LIKE`（后端 `ConditionEvaluator.matchesOp` 有该 case，与 CONTAINS 等价）；
- * - ⑦ 列表端点 `GET /api/data/{defCode}` 已补 `conditions` 入参（S4.4 后端 P2），
- *   数据浏览页改走后端口径分页，**客户端镜像求值器已删除**（不再有第二套语义）。
+ * 条件口径：
+ * - 操作符白名单含 `LIKE`（后端 `ConditionEvaluator.matchesOp` 有该 case，与 CONTAINS 等价）；
+ * - 列表端点 `GET /api/data/{defCode}` 收 `conditions` 入参，数据浏览页走后端口径分页；
+ *   客户端只有一套求值语义，不再有镜像求值器。
  *
- * 批次1A（2026-10-26）：压平不再"空即丢弃、静默变全量"。`buildConditionOutcome` 把
+ * 压平不再"空即丢弃、静默变全量"。`buildConditionOutcome` 把
  * **显式清空**（`cleared`，语义不变：无条件 = 全部数据）与 **非法空输入**（`invalid`：
  * 值算子的空串/纯空白、IN 的空取值）分成两种结局；落库 / 起作业的调用方必须据结局阻断，
  * 需要抛错口径时用 `assertConditionBuildable`。
@@ -80,7 +79,7 @@ export interface FieldQueryCondition {
 /**
  * 操作符选项（**i18n code** + 需要值的形态）。
  *
- * <p>2026-10-30 结构化批：UI 只用 `labelCode`（`t(labelCode)`，词条在 `conditions.op.*`）；
+ * <p>UI 只用 `labelCode`（`t(labelCode)`，词条在 `conditions.op.*`）；
  * `label` 保留为**送模型/诊断**的中文名（C5 红线：送模型的串不随 UI 语言变），界面不得再直接用它。
  */
 export interface OperatorOption {
@@ -533,11 +532,11 @@ export function parseConditionJson(json: string | null | undefined): FieldQueryC
 }
 
 /**
- * 条件 → **中文摘要**（送模型 / 诊断 / 旧口径回退用）。
+ * 条件 → **中文摘要**（送模型 / 诊断用）。
  *
- * <p>2026-10-30 结构化批：**界面不得再直接渲染本函数的返回值**（切 en 会出中文）。
+ * <p>**界面不得再直接渲染本函数的返回值**（切 en 会出中文）。
  * 界面走 {@link conditionSummaryView} + {@link conditionSummaryText}（i18n code + args），
- * 本函数只保留给"给模型看的那一句"（C5 红线：送模型的串不随 UI 语言变）。
+ * 本函数只保留给"给模型看的那一句"（送模型的串不随 UI 语言变）。
  */
 export function conditionSummary(condition: FieldQueryCondition | null | undefined): string {
   const view = conditionSummaryView(condition)

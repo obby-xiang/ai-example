@@ -14,7 +14,9 @@ package com.example.configmgr.ai.tenant;
  */
 public record TenantUser(long tenantId, long userId) {
 
-	/** 系统账号的用户 id（仅系统任务；HTTP 禁用）。 */
+	/**
+	 * 系统账号的用户 id（仅系统任务；HTTP 禁用）。
+	 */
 	public static final long SYSTEM_USER_ID = -1L;
 
 	public TenantUser {

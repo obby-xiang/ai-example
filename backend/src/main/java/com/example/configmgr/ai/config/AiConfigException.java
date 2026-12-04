@@ -23,7 +23,9 @@ public class AiConfigException extends RuntimeException {
         return this.code;
     }
 
-    /** code → HTTP 状态（未知 code 按 400：宁可客户端少重试，也不落 500）。 */
+    /**
+     * code → HTTP 状态（未知 code 按 400：宁可客户端少重试，也不落 500）。
+     */
     public HttpStatus getStatus() {
         return switch (this.code) {
             case AiConfigWriter.CODE_PROVIDER_NOT_FOUND, AiConfigWriter.CODE_MODEL_NOT_FOUND -> HttpStatus.NOT_FOUND;

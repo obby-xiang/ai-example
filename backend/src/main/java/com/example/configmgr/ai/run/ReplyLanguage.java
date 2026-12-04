@@ -27,21 +27,29 @@ import java.util.Locale;
  */
 public record ReplyLanguage(String tag) {
 
-    /** 支持的语言标签（与 {@code WebI18nConfig} 的 supported locales 一致）。 */
+    /**
+     * 支持的语言标签（与 {@code WebI18nConfig} 的 supported locales 一致）。
+     */
     public static final String ZH_CN = "zh-CN";
 
     public static final String EN_US = "en-US";
 
-    /** 无 locale 信号时的 UI locale，也是最终语言回退值。 */
+    /**
+     * 无 locale 信号时的 UI locale，也是最终语言回退值。
+     */
     public static final ReplyLanguage DEFAULT = new ReplyLanguage(ZH_CN);
 
-    /** 语言归一：只有 {@code en} 走英文，其余（含 null / 其它语言）一律中文。 */
+    /**
+     * 语言归一：只有 {@code en} 走英文，其余（含 null / 其它语言）一律中文。
+     */
     public static ReplyLanguage of(Locale locale) {
         return locale != null && "en".equalsIgnoreCase(locale.getLanguage())
                 ? new ReplyLanguage(EN_US) : DEFAULT;
     }
 
-    /** 当前 UI locale（线程级 {@code LocaleContextHolder}，由控制器在提交任务前放到工作线程）。 */
+    /**
+     * 当前 UI locale（线程级 {@code LocaleContextHolder}，由控制器在提交任务前放到工作线程）。
+     */
     public static ReplyLanguage current() {
         return of(ErrorBodyFactory.requestLocale());
     }
@@ -50,7 +58,9 @@ public record ReplyLanguage(String tag) {
         return EN_US.equals(this.tag);
     }
 
-    /** 系统消息中的「回答语言（本轮）」段（位于工作区数据段之前）。 */
+    /**
+     * 系统消息中的「回答语言（本轮）」段（位于工作区数据段之前）。
+     */
     public String directive() {
         return """
                 ### 回答语言（本轮）

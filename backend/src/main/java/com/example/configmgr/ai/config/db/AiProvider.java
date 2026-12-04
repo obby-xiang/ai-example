@@ -40,19 +40,29 @@ import java.time.LocalDateTime;
 @Table(name = "ai_provider")
 public class AiProvider implements Persistable<Long> {
 
-    /** key 存放位置：密文在库。 */
+    /**
+     * key 存放位置：密文在库。
+     */
     public static final String KEY_REF_DB = "DB";
 
-    /** key 存放位置：运行时从进程环境读（env 种子行永远是这个值；env key 不落库）。 */
+    /**
+     * key 存放位置：运行时从进程环境读（env 种子行永远是这个值；env key 不落库）。
+     */
     public static final String KEY_REF_ENV = "ENV";
 
-    /** key 存放位置：没有可用 key（新建但还没填 key 的行）。 */
+    /**
+     * key 存放位置：没有可用 key（新建但还没填 key 的行）。
+     */
     public static final String KEY_REF_NONE = "NONE";
 
-    /** 来源标签：由 env 种子写入。 */
+    /**
+     * 来源标签：由 env 种子写入。
+     */
     public static final String SOURCE_ENV_SEED = "ENV_SEED";
 
-    /** 来源标签：UI 写入。 */
+    /**
+     * 来源标签：UI 写入。
+     */
     public static final String SOURCE_DB = "DB";
 
     @Id
@@ -65,7 +75,9 @@ public class AiProvider implements Persistable<Long> {
     @Transient
     private boolean newEntity = true;
 
-    /** 稳定机读名（{@code deepseek} / {@code custom-<n>}）；唯一约束的落点。 */
+    /**
+     * 稳定机读名（{@code deepseek} / {@code custom-<n>}）；唯一约束的落点。
+     */
     @Column(name = "code", nullable = false, length = 64)
     @JsonProperty("code")
     private String code;
@@ -103,7 +115,9 @@ public class AiProvider implements Persistable<Long> {
     @JsonProperty("modelsPath")
     private String modelsPath = "/models";
 
-    /** 信封串 {@code v1.<kid>.<iv>.<ct+tag>}；env 种子行恒为 null。 */
+    /**
+     * 信封串 {@code v1.<kid>.<iv>.<ct+tag>}；env 种子行恒为 null。
+     */
     @ToString.Exclude
     @JsonIgnore
     @Column(name = "key_cipher", length = 2048)
@@ -151,7 +165,9 @@ public class AiProvider implements Persistable<Long> {
     @JsonProperty("updatedAt")
     private LocalDateTime updatedAt;
 
-    /** 是否"有 key 可用"的<b>声明面</b>（真正可解析与否要运行时解一遍，见 AiConfigService）。 */
+    /**
+     * 是否"有 key 可用"的<b>声明面</b>（真正可解析与否要运行时解一遍，见 AiConfigService）。
+     */
     @JsonIgnore
     public boolean isKeyDeclared() {
         return !KEY_REF_NONE.equals(this.keyRef) && this.keyRef != null;

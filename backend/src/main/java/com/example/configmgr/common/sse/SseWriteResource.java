@@ -40,13 +40,19 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class SseWriteResource implements DisposableBean, AutoCloseable {
 
-    /** 写出线程空闲存活时间（秒）。 */
+    /**
+     * 写出线程空闲存活时间（秒）。
+     */
     private static final long WRITER_KEEP_ALIVE_SECONDS = 60L;
 
-    /** 写池停机等待上限（毫秒）。 */
+    /**
+     * 写池停机等待上限（毫秒）。
+     */
     private static final long WRITER_AWAIT_MILLIS = 2_000L;
 
-    /** 超时调度器停机等待上限（毫秒）。 */
+    /**
+     * 超时调度器停机等待上限（毫秒）。
+     */
     private static final long SCHEDULER_AWAIT_MILLIS = 1_000L;
 
     private final ThreadPoolExecutor writerPool;

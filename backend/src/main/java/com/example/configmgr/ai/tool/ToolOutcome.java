@@ -46,22 +46,34 @@ public enum ToolOutcome {
 	 */
 	SKIPPED("skipped");
 
-	/** 工具抛异常且异常不携带机器可读码时的兜底码。 */
+	/**
+	 * 工具抛异常且异常不携带机器可读码时的兜底码。
+	 */
 	public static final String CODE_TOOL_EXECUTION_FAILED = ErrorCodes.TOOL_EXECUTION_FAILED;
 
-	/** 官方执行器没有回填该 toolCallId 的结果（{@code orElse(null)} 出口）。 */
+	/**
+	 * 官方执行器没有回填该 toolCallId 的结果（{@code orElse(null)} 出口）。
+	 */
 	public static final String CODE_TOOL_RESULT_MISSING = ErrorCodes.TOOL_RESULT_MISSING;
 
-	/** 业务对象不存在（{@code ResourceNotFoundException} 的默认码）。 */
+	/**
+	 * 业务对象不存在（{@code ResourceNotFoundException} 的默认码）。
+	 */
 	public static final String CODE_RESOURCE_NOT_FOUND = ErrorCodes.RESOURCE_NOT_FOUND;
 
-	/** 参数非法（工具入参的类型/取值不合法）。 */
+	/**
+	 * 参数非法（工具入参的类型/取值不合法）。
+	 */
 	public static final String CODE_ILLEGAL_ARGUMENT = ErrorCodes.ILLEGAL_ARGUMENT;
 
-	/** 他实例已认领该调用，本实例不再执行（避免重复副作用）。 */
+	/**
+	 * 他实例已认领该调用，本实例不再执行（避免重复副作用）。
+	 */
 	public static final String CODE_ALREADY_CLAIMED = ErrorCodes.TOOL_ALREADY_CLAIMED;
 
-	/** 越 scope（防线③）。 */
+	/**
+	 * 越 scope（防线③）。
+	 */
 	public static final String CODE_SCOPE_NOT_DISCLOSED = ErrorCodes.SCOPE_NOT_DISCLOSED;
 
 	/**
@@ -82,7 +94,9 @@ public enum ToolOutcome {
 	 */
 	public static final String CODE_TOOL_TIMEOUT = ErrorCodes.TOOL_TIMEOUT;
 
-	/** 工具调用步数到顶（{@code app.ai.resilience.max-tool-steps}）：未执行，结局 {@link #SKIPPED}。 */
+	/**
+	 * 工具调用步数到顶（{@code app.ai.resilience.max-tool-steps}）：未执行，结局 {@link #SKIPPED}。
+	 */
 	public static final String CODE_TOOL_STEP_LIMIT = ErrorCodes.TOOL_STEP_LIMIT;
 
 	/**
@@ -93,12 +107,16 @@ public enum ToolOutcome {
 
 	public static final String CODE_RUN_CANCELLED = ErrorCodes.RUN_CANCELLED;
 
-	/** 人工拒绝当前工具调用；与主动停止整轮的 RUN_CANCELLED 分开。 */
+	/**
+	 * 人工拒绝当前工具调用；与主动停止整轮的 RUN_CANCELLED 分开。
+	 */
 	public static final String CODE_REJECTED = "REJECTED";
 
 	public static final String CODE_FRONTEND_CANCELLED = ErrorCodes.FRONTEND_CANCELLED;
 
-	/** 未执行（批策略跳过）：上游工具 deterministic 失败后本调用没有执行。 */
+	/**
+	 * 未执行（批策略跳过）：上游工具 deterministic 失败后本调用没有执行。
+	 */
 	public static final String CODE_UPSTREAM_FAILED = ErrorCodes.UPSTREAM_FAILED;
 
 	/**
@@ -146,7 +164,9 @@ public enum ToolOutcome {
 	 */
 	public static final String CODE_CREATE_TASK_TURN_LIMIT = ErrorCodes.CREATE_TASK_TURN_LIMIT;
 
-	/** 同一轮创建幂等键冲突（宿主拒绝二次创建）。 */
+	/**
+	 * 同一轮创建幂等键冲突（宿主拒绝二次创建）。
+	 */
 	public static final String CODE_CREATE_TASK_CONFLICT = ErrorCodes.CREATE_TASK_CONFLICT;
 
 	/**
@@ -159,7 +179,9 @@ public enum ToolOutcome {
 	 */
 	public static final String CODE_TOOL_KIND_MISMATCH = ErrorCodes.TOOL_KIND_MISMATCH;
 
-	/** "改数据后可重试"的失败码（预检查未通过/过期/预检不通过/预检暂不可用；其余失败码一律不可重试）。 */
+	/**
+	 * "改数据后可重试"的失败码（预检查未通过/过期/预检不通过/预检暂不可用；其余失败码一律不可重试）。
+	 */
 	private static final Set<String> RETRYABLE_FAILURE_CODES = Set.of(ErrorCodes.PRECHECK_NOT_PASSED, ErrorCodes.PRECHECK_STALE,
 			CODE_PRECHECK_FAILED, CODE_PRECHECK_UNAVAILABLE);
 
@@ -169,12 +191,16 @@ public enum ToolOutcome {
 		this.wire = wire;
 	}
 
-	/** 线上/JSON 字面量。 */
+	/**
+	 * 线上/JSON 字面量。
+	 */
 	public String wire() {
 		return this.wire;
 	}
 
-	/** 契约里的 {@code ok} 判据：只有 {@link #OK} 为真。 */
+	/**
+	 * 契约里的 {@code ok} 判据：只有 {@link #OK} 为真。
+	 */
 	public boolean ok() {
 		return this == OK;
 	}
@@ -199,7 +225,9 @@ public enum ToolOutcome {
 		return RETRYABLE_FAILURE_CODES.contains(code);
 	}
 
-	/** 字面量 → 结局；未知字面量按 {@link #UNKNOWN}（未知不等于失败）。 */
+	/**
+	 * 字面量 → 结局；未知字面量按 {@link #UNKNOWN}（未知不等于失败）。
+	 */
 	public static ToolOutcome fromWire(String value) {
 		if (StringUtils.isBlank(value)) {
 			return null;

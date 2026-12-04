@@ -44,7 +44,9 @@ import java.util.Optional;
 @Component
 public class ToolTargetResolver {
 
-	/** 四个作业发起工具（唯一注册定义在 {@link AiToolNames.ConfirmTool}；此处是既有调用点的别名）。 */
+	/**
+	 * 四个作业发起工具（唯一注册定义在 {@link AiToolNames.ConfirmTool}）。
+	 */
 	public static final String TOOL_EXPORT = AiToolNames.START_EXPORT;
 
 	public static final String TOOL_PRECHECK = AiToolNames.START_PRECHECK;
@@ -53,7 +55,9 @@ public class ToolTargetResolver {
 
 	public static final String TOOL_PUBLISH = AiToolNames.START_PUBLISH;
 
-	/** 工具名 → 该工具发起的作业类型（同时是"是否校验"的判据：不在表里即不校验）。 */
+	/**
+	 * 工具名 → 该工具发起的作业类型（同时是"是否校验"的判据：不在表里即不校验）。
+	 */
 	private static final Map<String, Job.JobType> JOB_TOOLS = jobTools();
 
 	private static Map<String, Job.JobType> jobTools() {
@@ -71,7 +75,9 @@ public class ToolTargetResolver {
 		this.taskRepository = taskRepository;
 	}
 
-	/** 该工具是否走目标资源校验（只有四个作业发起工具）。 */
+	/**
+	 * 该工具是否走目标资源校验（只有四个作业发起工具）。
+	 */
 	public static boolean isSupported(String toolName) {
 		return jobTypeOf(toolName) != null;
 	}
@@ -80,12 +86,16 @@ public class ToolTargetResolver {
 		return isSupported(toolName);
 	}
 
-	/** 工具发起的作业类型；非作业发起工具返回 null。 */
+	/**
+	 * 工具发起的作业类型；非作业发起工具返回 null。
+	 */
 	public static Job.JobType jobTypeOf(String toolName) {
 		return toolName == null ? null : JOB_TOOLS.get(toolName);
 	}
 
-	/** 该作业类型要求任务本身是哪一类（导出任务发 EXPORT，其余都发在导入任务上）。 */
+	/**
+	 * 该作业类型要求任务本身是哪一类（导出任务发 EXPORT，其余都发在导入任务上）。
+	 */
 	public static Task.TaskType expectedTaskType(Job.JobType jobType) {
 		for (AiToolNames.ConfirmTool tool : AiToolNames.ConfirmTool.values()) {
 			if (tool.jobType() == jobType) {

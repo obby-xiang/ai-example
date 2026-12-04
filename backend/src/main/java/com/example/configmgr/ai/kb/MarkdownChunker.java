@@ -27,12 +27,16 @@ public final class MarkdownChunker {
     private MarkdownChunker() {
     }
 
-    /** 与 manifest sha 共用去 BOM、统一 LF 的文本口径。 */
+    /**
+     * 与 manifest sha 共用去 BOM、统一 LF 的文本口径。
+     */
     public static String normalize(String raw) {
         return KbHashing.normalizeText(raw);
     }
 
-    /** 解析章节（仅 2–6 级；1 级视为文档标题，不单独成节）。 */
+    /**
+     * 解析章节（仅 2–6 级；1 级视为文档标题，不单独成节）。
+     */
     public static List<KbSection> sections(String content, String docTitle) {
         List<Heading> headings = scanHeadings(content);
         List<KbSection> out = new ArrayList<>();
@@ -54,7 +58,9 @@ public final class MarkdownChunker {
         return out.isEmpty() ? List.of() : out;
     }
 
-    /** 切块。 */
+    /**
+     * 切块。
+     */
     public static List<KbChunk> chunk(String docId, String docTitle, String content,
             int minChars, int maxChars) {
         return assembleChunks(new BlockScan().scan(content), docId, docTitle, maxChars);

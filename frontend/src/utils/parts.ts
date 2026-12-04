@@ -1,11 +1,10 @@
 /**
- * 消息段（`parts`）纯函数层 —— 对话时序包 批2「权威翻转」的唯一写口。
+ * 消息段（`parts`）纯函数层：消息段的唯一写口。
  *
- * 翻转后口径（施工卡-刷新版 §4.2/§6.1）：
+ * 结构约定：
  * - `ChatMessage.parts` 是**唯一真值**（带顺序信息的判别联合：text / reasoning / tool）；
- * - `content` / `reasoning` / `toolRuns` / `pendingCall` 四个旧字段是**派生投影**，
- *   只允许由 {@link deriveProjections} 写入（delta / reasoning 高频路径按 §6.1 性能注
- *   在 store 侧与段文本**锁步** `+=`，不触发全量重算）；
+ * - `content` / `reasoning` / `toolRuns` / `pendingCall` 四个字段是**派生投影**，
+ *   只允许由 {@link deriveProjections} 写入（delta / reasoning 高频路径在 store 侧与段文本**锁步** `+=`，不触发全量重算）；
  * - 帧 → 段的写入只经 {@link applyFrameToParts}，帧级守卫（轮次归属 / seq 幂等）留在
  *   `stores/ai.ts` 的 `handleFrame`。
  *
@@ -45,12 +44,11 @@ export function nextSeg(parts: MessagePart[]): number {
  * 口径：只有**末尾**且**同类型且未封口**的段才续写 —— 中间夹了工具段/思考段即视为新段
  * （这正是 parts 相对 content 单字段要多记的顺序信息）。
  *
- * o-R1（红队 批1）：另起新段前，把被中断的**末尾流式段**（交错的另一类：text ↔ reasoning）
- * 先封口 —— 与 {@link sealTrailingStreamPart} 对称。翻转前 `streaming` 标志无人消费（渲染读
- * 旧投影）故漏封不可见；本批起思考链由 parts 渲染、段级状态参与后续状态机（子包③），
+ * 另起新段前，把被中断的**末尾流式段**（交错的另一类：text ↔ reasoning）
+ * 先封口 —— 与 {@link sealTrailingStreamPart} 对称。段级状态参与后续状态机，
  * 不封口会出现"两段同时 streaming"的假态。
  *
- * 批次6A：思考段的接收锚（`startedAt` / `lastFrameAt` / `lastFrameLocalAt`）**只在这里**落 ——
+ * 思考段的接收锚（`startedAt` / `lastFrameAt` / `lastFrameLocalAt`）**只在这里**落 ——
  * 新起段与续写已在流的段都走 {@link noteReasoningFrame}，调用方不必再各自补一次。`atMs` 对
  * **正文段**只有"封口被中断的上一段"这一个用途，绝不写进正文段（文本段无计时语义）。
  */
@@ -68,7 +66,7 @@ export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning',
   }
   const seg = nextSeg(message.parts)
   if (kind === 'reasoning') {
-    // 批次6A：起点取**本帧**的服务端 atMs（`message_start{kind:'reasoning'}` 优先；旧帧缺省
+    // 起点取**本帧**的服务端 atMs（`message_start{kind:'reasoning'}` 优先；缺 atMs
     // 则由首个思考 delta 补上）。没有 atMs 就不造起点 —— 面板据此不显示耗时。
     const part: ReasoningPart = { kind: 'reasoning', seg, text: '', streaming: true }
     message.parts.push(part)
@@ -83,7 +81,7 @@ export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning',
 /**
  * 段封口的**唯一**收尾：置 `streaming=false`，并给思考段补 `endedAt`。
  *
- * 批次6A / AR-12：`endedAt` 只认服务端 `atMs`（封口帧自己的时刻），脚本内没有帧时刻时退回
+ * `endedAt` 只认服务端 `atMs`（封口帧自己的时刻），脚本内没有帧时刻时退回
  * 该段最后一次帧的 `lastFrameAt`（仍是服务端钟）—— 两条都不成立就留空，绝不按本地 now 编一个。
  */
 function sealStreamPart(part: TextPart | ReasoningPart, atMs?: number | string): void {
@@ -100,7 +98,7 @@ function sealStreamPart(part: TextPart | ReasoningPart, atMs?: number | string):
 }
 
 /**
- * 思考帧的**接收锚**（批次6A 返修）：服务端 `atMs` + 本地收帧时刻成对落段。
+ * 思考帧的**接收锚**：服务端 `atMs` + 本地收帧时刻成对落段。
  *
  * 计时不用 `Date.now() - 服务端 atMs`（两端钟差会整段偏移），而是
  * `(lastFrameAt - startedAt) + (now - lastFrameLocalAt)` —— 钟差被这一对锚吸收。刷新读回时
@@ -137,15 +135,15 @@ function lastReasoningPart(message: ChatMessage): ReasoningPart | null {
 /**
  * 思考段已用时长（毫秒；`null` = 无起点 ⇒ 面板不显示计时）。
  *
- * 批次6A / AR-12（返修）：实时 / 续跑 / 重连 / **刷新在途**都走本函数。换算只用**帧接收锚**：
+ * 实时 / 续跑 / 重连 / **刷新在途**都走本函数。换算只用**帧接收锚**：
  * 收帧那一刻同时记下服务端 `lastFrameAt` 与本地 `lastFrameLocalAt`，时长 =
  * `(lastFrameAt - startedAt) + (now - lastFrameLocalAt)` —— 等价于 `now - (startedAt + 钟差)`，
  * 刷新/离线的那段也计入，且**不做** `Date.now() - 服务端 atMs` 的裸减法（两端钟差被接收锚吸收）。
  *
  * - `endedAt` 后静止：两端都是服务端钟，直接相减（不受本地钟影响）；
- * - 没有接收锚的旧段（本字段落地前的镜像）：只报服务端已确认的 `lastFrameAt - startedAt`，
+ * - 没有接收锚的段：只报服务端已确认的 `lastFrameAt - startedAt`，
  *   不拿本地 now 猜（宁可偏低，不虚报）；
- * - 历史已完成轮没有这些键 ⇒ 返回 null，**不按当前时刻回算**、不给旧数据补造耗时。
+ * - 已完成轮没有这些键 ⇒ 返回 null，**不按当前时刻回算**、不给数据补造耗时。
  */
 export function reasoningElapsedMs(part: ReasoningPart, nowMs: number): number | null {
   const startedAt = toSafeEpochMs(part.startedAt)
@@ -184,16 +182,14 @@ export function sealTrailingStreamPart(message: ChatMessage): void {
 }
 
 /**
- * 批次6A（N8/N9）：工具段**诊断分层**的分类（`null` = 卡面照常展示，不分层）。
+ * 工具段**诊断分层**的分类（`null` = 卡面照常展示，不分层）。
  *
- * 背景（review-04 N8/N9）：卡面曾经把**给模型/排障看**的原文直接当给人看的话 —— 内部码
- * （`TOOL_BUDGET_EXHAUSTED` / `RESOURCE_LOCKED` / `KIND_MISMATCH`）、`app.ai.*` 配置键、
- * 回灌端点路径、陈旧确认卡的 `runId/toolCallId`。批次6B 已让 store 把陈旧卡落只读终态、
- * 批次6C 已让后端把 `result` 换成用户摘要；本分类是**前端展示层的安全网**（旧镜像 / 旧帧 /
- * 旧归档没有这些修正）：
- * - `staleGate`：无决策的 CONFIRM 段已 expired/cancelled，且文本里还残留机器标识（N8）；
- * - `skipped`：skipped 段的文本仍是模型向/机器向（N9：预算、步数上限、配置键）；
- * - `internal`：blocked（**未执行**）段里残留内部码/路径（N9 的错入口、资源锁同族）。
+ * 卡面只展示**给用户看**的结果；内部码（`TOOL_BUDGET_EXHAUSTED` / `RESOURCE_LOCKED` /
+ * `KIND_MISMATCH`）、`app.ai.*` 配置键、回灌端点路径、陈旧确认卡的 `runId/toolCallId`
+ * 属技术诊断。段里仍可能带这些标识，本分类是**前端展示层的安全网**：
+ * - `staleGate`：无决策的 CONFIRM 段已 expired/cancelled，且文本里还残留机器标识；
+ * - `skipped`：skipped 段的文本仍是模型向/机器向（预算、步数上限、配置键）；
+ * - `internal`：blocked（**未执行**）段里残留内部码/路径（错入口、资源锁同族）。
  *
  * 业务失败说明照常展示；只有明确的机器标记、异常类名或内部标识才归入技术诊断。
  */
@@ -263,8 +259,8 @@ export function findToolPart(message: ChatMessage, toolCallId: string): ToolPart
 /**
  * 工具段的**用户文案结构化插值**（`userTextCode` 的配套 args）。
  *
- * <p>2026-10-30 结构化批：卡面文案一律 `t(code, args)`，**不许**再从中文回执里正则反解参数
- * （旧实现从「本轮已创建任务 #12」抠 id）。字段来源优先级：
+ * <p>卡面文案一律 `t(code, args)`，**不许**再从中文回执里正则反解参数
+ * （例如从「本轮已创建任务 #12」抠 id）。字段来源优先级：
  * <ol>
  * <li>段上的 `userTextArgs`（帧/历史透传；后端尚未发 ⇒ 缺省）；</li>
  * <li>帧级 `target`（`tool_result.target` 的结构化目标，部分工具会带 `taskId`/`jobId`）。</li>
@@ -852,8 +848,8 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       if (message.timestamp === undefined && frame.atMs !== undefined) {
         message.timestamp = frame.atMs
       }
-      // 批次6A：思考段边界帧就是**段的起点**（首个思考 delta 之前可能有一段静默，起点不能
-      // 从 delta 才起算）。只认服务端 atMs；旧帧没有本键则不造起点。
+      // 思考段边界帧就是**段的起点**（首个思考 delta 之前可能有一段静默，起点不能
+      // 从 delta 才起算）。只认服务端 atMs；帧没有本键则不造起点。
       if (frame.kind === 'reasoning') {
         openStreamPart(message, 'reasoning', frame.atMs)
       }
@@ -863,7 +859,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       // 段边界：只封口末尾流式段 + 记身份，不改段结构（R2-2）
       message.messageId = frame.messageId
       sealTrailingStreamPart(message)
-      // 批次6A：思考段封口帧的 atMs 是 `endedAt` 的权威来源（秒表就此停住）。
+      // 思考段封口帧的 atMs 是 `endedAt` 的权威来源（秒表就此停住）。
       // 上面的 sealStreamPart 已用 lastFrameAt 兜底过一次 —— 本帧带 atMs 时以帧为准覆盖
       // （帧才是"段到此结束"的服务端钟；否则封口时长会停在上一个 delta 的时刻）。
       if (frame.kind === 'reasoning') {
@@ -900,7 +896,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       break
     }
     case 'tool_start': {
-      // 帧序防御（真模型 G-01）：park 开启时后端把「本批请求帧」提前公布，`tool_start` 可能
+      // 帧序防御：park 开启时后端把「本批请求帧」提前公布，`tool_start` 可能
       // 晚于 `frontend_tool_request` 到达。已建立的等动作卡（pending + requiresAction）不得被
       // 复位成只读 running —— 一旦 requiresAction 归零，deriveProjections 不再产出 pendingCall，
       // 生成式表单的提交入口（gf-submit）就永远消失。契约顺序（tool_start → request）不变；
@@ -925,7 +921,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       // 不改变其口径。真实后端序列：批次停走时该调用从未执行、**不发 tool_start**，只能凭
       // tool_result 建段。
       //
-      // F1 收口 I-3（裁决）：skipped 卡面**只走「输出」** —— 人读文案统一落 `result`，**不写 reason**。
+      // skipped 卡面**只走「输出」** —— 人读文案统一落 `result`，**不写 reason**。
       // 后端把同一句措辞同时放进帧 result 与台账 reason，两键齐落会让「输出」块与红色「原因」行
       // 同屏重复同一句话。reason 缺失 ⇒ AiPanel 原因行（`!isBlankText(part.reason)`）自然不渲染，
       // 卡面视觉结构/样式/emoji 零改动。
@@ -966,10 +962,10 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         ? 'blocked'
         : rejected ? 'rejected' : (fromOutcome ?? 'failed')
       // 治理 P0-1 M2：阻断文案按 `code` 区分 —— 互斥抢占（TOOL_ALREADY_CLAIMED）不是"未披露"。
-      // B23L1 批③b 增两支（只增不改）：资源锁冲突（RESOURCE_LOCKED）与目标资源不成立（TARGET_INVALID）——
+      // 资源锁冲突（RESOURCE_LOCKED）与目标资源不成立（TARGET_INVALID）——
       // 两者都是"本次未执行"，但原因完全不同（一个等对方收尾、一个参数就是错的）。
-      // 返修（6C 建议，不扩散）：错入口（TOOL_KIND_MISMATCH）不是"越出披露范围"，而是走错通道 ——
-      // 后端桩不执行前端工具，正确出口是当前页面。文案走 locale（与 6C 用户摘要同义）。
+      // 错入口（TOOL_KIND_MISMATCH）不是"越出披露范围"，而是走错通道 ——
+      // 后端桩不执行前端工具，正确出口是当前页面。文案走 locale（与用户摘要同义）。
       const reason = blocked
         ? (frame.code === 'TOOL_ALREADY_CLAIMED'
             ? '该操作已由另一实例执行，本次未重复执行'
@@ -1023,7 +1019,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         // H1 预检摘要（可选增量）：仅帧带该字段时落段 —— 旧帧不产生 undefined 键，
         // 已落段的预检摘要也不会被后续无该字段的帧抹掉。
         ...(frame.preflight ? { preflight: frame.preflight } : {}),
-        // 批4-D（用户 2026-10-23 裁决）：不可撤销位落段（只在 true 时产生键 —— 普通后果
+        // 不可撤销位落段（只在 true 时产生键 —— 普通后果
         // 确认卡的段形状与既有实现逐字节一致）。
         ...(frame.irreversible === true ? { irreversible: true } : {}),
         // 待确认 = 等人工动作（该段此刻正在等用户）
@@ -1089,7 +1085,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
     case 'frontend_tool_result': {
       // F1（收口修）：帧的 `status` 是后端对该次调用的**终态裁决**（实发值见 frontendResultStatus
       // 的注释）。旧 `ok` 布尔只表示"回灌已收到"，前端不消费；把它当成功/失败判据会让
-      // 取消/超时/入参被拒四类终态全落成"执行失败"（红队 MAJOR-1）。
+      // 取消/超时/入参被拒四类终态全落成"执行失败"。
       // 本地已终态的段（含乐观 cancelled 与批3③a 的 unknown）first-wins：不得被回执帧改写成
       // 另一种终态，也不得把前端自己判定的失败/结局未知改写成成功。
       // 批3③a D5(甲)：'unknown' 纳入 localTerminal —— 回灌 payload 不带 status/ok

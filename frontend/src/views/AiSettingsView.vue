@@ -12,7 +12,7 @@ import { useCopy } from '@/composables/useCopy'
  * <li>密钥输入 `type=password` + `autocomplete="new-password"`，<b>不做</b>显示明文；输入框留空 =
  * 不修改（提交体里<b>根本不带</b> `apiKey` 键）；</li>
  * <li>删除 / 停用 / 清除密钥都要二次确认；</li>
- * <li>env 兜底提示（批① 复审登记 M5）：`/health.providers` 里有合成行（`synthetic=true`，
+ * <li>env 兜底提示：`/health.providers` 里有合成行（`synthetic=true`，
  * `id=null`）时，明示"当前配置来自环境变量兜底、还没落库"—— 否则用户看到"库是空的"却仍能用 AI，
  * 完全不知道自己在改哪一层。</li>
  * </ul>
@@ -116,8 +116,8 @@ async function withBusy(key: string, action: () => Promise<void>): Promise<void>
 /**
  * 每张卡上一次**服务端**值（脏判据的基线）。key 不在基线里：服务端从不下发明文。
  *
- * <p>M-20（2026-10-29）：没有基线就无法区分"用户改过还没保存"和"服务端刚变" —— 旧实现直接
- * 无条件重建表单，于是任何一次 `load()`（他卡保存/启停/拉模型/删模型…）都会把别的卡片的
+ * <p>没有基线就无法区分"用户改过还没保存"和"服务端刚变" —— 无条件重建表单时，
+ * 任何一次 `load()`（他卡保存/启停/拉模型/删模型…）都会把别的卡片的
  * 脏密钥静默清空、把改名打回原样；再点「保存」时请求体没有 `apiKey`（留空 = 不改），页面却
  * 仍提示"已保存"。
  */
@@ -257,11 +257,11 @@ type DefaultsSnapshot = {
 let defaultsBaseline: DefaultsSnapshot | null = null
 
 /**
- * I2（R1 返修）：默认参数区同样"脏值优先"。
+ * 默认参数区同样"脏值优先"。
  *
- * <p>旧实现每次 `load()` 都把五个输入无条件重置成服务端值 —— 用户在默认参数区改到一半、
- * 去别的卡片点了个操作，改过的温度/上限就被静默打回，随后保存出去的是**服务端旧值**
- * （与 M-20 的卡片表单同一个缺陷面，只是这里没有密钥那么刺眼）。
+ * <p>为什么 `load()` 不能无条件重置五个输入：用户改到一半、去别的卡片点了个操作，
+ * 改过的温度/上限会被静默打回，随后保存出去的是**服务端旧值**
+ * （与卡片表单的密钥输入同一个缺陷面）。
  */
 function fillDefaults(): void {
   const current = defaults.value
@@ -373,7 +373,7 @@ async function load(): Promise<void> {
 }
 
 /**
- * 进页即声明工作区上下文（批次5A：此前本页**完全没有** enterPage）。
+ * 进页即声明工作区上下文。
  *
  * <p>为什么必须声明：从导出/导入向导点进设置页时，工作区仍停在上一页 ——
  * `taskType + step` 让后端按 `task:*` 披露工具（模型以为用户还在向导里），旧 `taskId` /
@@ -473,10 +473,10 @@ async function saveProvider(provider: AiProviderView): Promise<void> {
   await withBusy(`save-${provider.id}`, async () => {
     try {
       await aiConfigApi.updateProvider(provider.id, providerBody(provider))
-      // I1（R1 返修）：密钥已随本次保存提交 ⇒ 立刻清空输入框（**在刷新之前**）：
+      // 密钥已随本次保存提交 ⇒ 立刻清空输入框（**在刷新之前**）：
       // ① 明文不常驻表单；② 否则下一次重载会把这段"已保存的脏值"继续当成脏值保留，
       // 再点保存就会把同一把密钥重复提交，而"清除密钥"之后也会被它悄悄回滚。
-      // N2（R2）：安全判空 —— PUT 已经成功了，卡片这一刻可能已被并发删除（列表与表单一起重建/消失）；
+      // 安全判空 —— PUT 已经成功了，卡片这一刻可能已被并发删除（列表与表单一起重建/消失）；
       // 用非空断言会在**成功之后**抛 TypeError，被 catch 说成"保存失败"（把成功误报成失败）。
       clearCardKey(provider.id)
       ElMessage.success(T.saved)
@@ -499,9 +499,9 @@ async function clearKey(provider: AiProviderView): Promise<void> {
   await withBusy(`clear-${provider.id}`, async () => {
     try {
       await aiConfigApi.updateProvider(provider.id, { clearKey: true })
-      // I1（R1 返修）：同 saveProvider —— 清除成功后输入框立刻清空，否则脏值保留会让下一次保存
+      // 同 saveProvider —— 清除成功后输入框立刻清空，否则脏值保留会让下一次保存
       // 把这把密钥再写回去（"清除"被静默回滚），明文也一直留在表单里。
-      // N2（R2）：同 saveProvider —— 卡片已被并发删除时安全跳过，不把成功误报成失败。
+      // 同 saveProvider 的安全判空 —— 卡片已被并发删除时跳过，不把成功误报成失败。
       clearCardKey(provider.id)
       ElMessage.success(T.saved)
       await refreshProviders().catch((error) => logCaughtError(error, 'ai-settings:providers'))
@@ -548,7 +548,7 @@ async function toggleEnabled(provider: AiProviderView): Promise<void> {
 
 /**
  * 删除端点：**先试硬删**（{@code hard=true}），被"仍有模型引用"挡住（409 {@code PROVIDER_IN_USE}）
- * 时回落软删（{@code enabled=false}）并明说走了哪一步（复审 M-2）。
+ * 时回落软删（{@code enabled=false}）并明说走了哪一步。
  *
  * <p>
  * 为什么不是"一律软删"：用户的删除意图是"这个端点不该再出现"；只留一行 disabled 的孤儿配置
@@ -640,7 +640,7 @@ async function createProvider(): Promise<void> {
  * 拉取模型清单（按 **provider 归属**）。
  *
  * <p>为什么必须钉住归属：`/models` 是慢请求（外网端点），用户点完「拉取」再切到另一个
- * provider 是常态。旧实现把响应无条件写进全局 `fetchedModels` —— A 的模型清单会挂在 B 的
+ * provider 是常态。若把响应无条件写进全局 `fetchedModels` —— A 的模型清单会挂在 B 的
  * 卡片下，用户接着点「添加」就把 A 的模型名加到了 B 上（"provider 切换串模型"）。
  * 现在请求前记住目标 provider，响应回来时该 provider 仍是当前选中的才落地；busy 也按
  * provider 分键（A 在飞不挡 B 的按钮，A 回来也不会替 B 解除 loading）。

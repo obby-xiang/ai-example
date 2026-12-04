@@ -16,17 +16,15 @@
  *   AiPanel 渲染 `FormRenderer`，**不走本文件通用执行器**；
  * - 表格写工具（`replace_values` / `update_rows` / `normalize_column(commit=true)`）同族：
  *   store 特判进预览卡（等用户“应用/取消”），**不走**本文件的 60s 预算 —— 那预算包不住“等人”。
- * - **AI 可视可操作专项（2026-10-21）**：`FRONTEND_TOOLS` 10 → 17 条，后端 `@Tool` 26 → 33
- *   （前端通道 15 → 22）。新增的 7 个通用原语（`ui_snapshot` / `ui_click` / `ui_fill` /
- *   `ui_select` / `ui_scroll` / `ui_highlight` / `ui_request_upload`）走**路由 1 + 默认执行器**，
+ * - **AI 可视可操作原语**：`ui_snapshot` / `ui_click` / `ui_fill` / `ui_select` / `ui_scroll` /
+ *   `ui_highlight` / `ui_request_upload` 走**路由 1 + 默认执行器**，
  *   执行体在 `utils/ai-dom-tools.ts`；其中 `ui_request_upload` 是「等人」工具，由 `stores/ai.ts`
  *   特判进交接卡（与 GF 同族），**同样不走** 60s 预算。
  *   `ui_*` 的 scope 为 `ui:on`（批 A：按区域存在性披露；缺失即披露，显式 0 才不披露）：
  *   真正的围栏仍在**区域**（`registerAiRegion`）与**元素**（`data-ai-*`）两层。
- * - **AI 表格操作专项 · 批B（读侧补齐，2026-10-22）**：`FRONTEND_TOOLS` 17 → 18，后端 `@Tool` 33 → 34
- *   （前端通道 22 → 23）。新增读工具 `find_rows`（全列检索：命中行号 + 单元格地址 + ≤20 行采样），
- *   与其余读工具同 scope、走**路由 1 + 默认执行器**；`aggregate_sheet` 增加分组排序（Top-N）。
- * - **批次 5B（Task 8）**：`restore_task` 前置特判（{@link runRestoreTask}：按**服务端**任务类型
+ * - **表格读工具**：`find_rows` 全列检索（命中行号 + 单元格地址 + ≤20 行采样），
+ *   与其余读工具同 scope、走**路由 1 + 默认执行器**；`aggregate_sheet` 支持分组排序（Top-N）。
+ * - **`restore_task` 前置特判**（{@link runRestoreTask}：按**服务端**任务类型
  *   恢复向导，导入任务不跳导出）；`navigate_to` 的执行体抽成 {@link runNavigateTo}
  *   （带 taskId 时同样以服务端类型为准 —— `ensureTaskType` 缓存优先、未命中拉一次 GET，
  *   查不到就**不导航**；导航成功前等"页面挂载 + 任务绑定 + 任务详情已应用"三者齐备，
@@ -323,15 +321,14 @@ export function parseToolArgs(raw: string | undefined | null): Readonly<Record<s
  * （折算见 {@link deriveFrontendToolBudgetMs}）。
  *
  * **为什么要有**：后端对前端工具挂起的等待上限是 `app.ai.hitl.frontend-tool-timeout`
- * （默认 **120s**，裁决③拆键后**只供前端工具**，见 backend
- * `AiProperties$Hitl#frontendToolTimeout`；确认门已去超时、无对应键），前端此前**没有任何自有预算**：
+ * （默认 **120s**，**只供前端工具**，见 backend
+ * `AiProperties$Hitl#frontendToolTimeout`；确认门已去超时、无对应键），前端**没有自有预算**：
  * 执行器一旦迟迟不返回（宿主浏览器的下载链路把页面拖住、或 `ensureTaskBoundForTool`
  * 串行 HTTP 叠加吃满 axios 60s 上限），回灌 POST 就发不出去，后端在 120s 判前端超时，
  * 模型与用户拿到的是"本次调用未获得数据"这种既非成功也非失败的空结局。
- * 实测（issue#6，Kimi Code 自带浏览器）：回灌 POST 两轮 **>120s 未发出**（结局帧 120,004 /
- * 120,007 ms），同一链路在自动化 Chromium 上仅 25~41 ms。
+ * 实测：回灌 POST 可能 **>120s 未发出**，而同一链路在自动化浏览器上仅数十毫秒。
  *
- * **为什么是"服务端上限 − 60s"**（S2-2，取代旧的"−30s 余量"论证）：
+ * **为什么是"服务端上限 − 60s"**：
  * - **硬约束来自回灌 POST 自身**：预算到期后必须先发 `POST /api/ai/frontend-tool-result`
  *   （走 `api/http.ts` 的 axios 实例，**单请求上限 60s** —— `http.ts:85` `timeout: 60000`），
  *   后端再受理与判定。故"回灌必在服务端判超时前到达"的数学保证是
@@ -355,8 +352,8 @@ export const FRONTEND_TOOL_TIMEOUT_BUDGET_MS = 60_000
  * 回灌 POST 的最坏耗时（毫秒）= 预算必须让出的余量。
  *
  * 取值 = `utils/time-constants.ts` 的 {@link HTTP_TIMEOUT_MS}（axios 单请求上限 60s）——
- * 回灌 POST 自己最多能花这么久，不是"经验留白"。<b>代码同源</b>（超时面治理批① 第 4 项）：
- * 此前这里是字面量 `60_000`，只在注释里与 `api/http.ts` 对齐；改 axios 上限而忘了改这里，
+ * 回灌 POST 自己最多能花这么久，不是"经验留白"。<b>代码同源</b>：
+ * 若写成字面量 `60_000`，改 axios 上限而忘了改这里，
  * 折算式 `预算 + 余量 ≤ 服务端上限` 会静默失真。expiresAt 路径按绝对剩余期限减去本余量；
  * timeoutSeconds 兼容路径公式见 {@link deriveFrontendToolBudgetMs}。
  */
@@ -830,8 +827,8 @@ async function dispatchFrontendToolInner(
   if (descriptor) {
     return await runRegisteredTool(descriptor, call, lifetime)
   }
-  // 批次 5B（Task 8）：`restore_task` = **按服务端任务类型**恢复向导（入参只需 taskId）。
-  // 旧实现经别名落到 `navigate_to`：缺 `page` 直接判"参数不完整"（模型手里的 `restore_task`
+  // `restore_task` = **按服务端任务类型**恢复向导（入参只需 taskId）。
+  // 若经别名落到 `navigate_to`：缺 `page` 直接判"参数不完整"（模型手里的 `restore_task`
   // 因此根本不可达），而带上 page 又是拿列表缓存猜类型（缺失即 EXPORT 兜底）⇒ 导入任务可能被
   // 送进导出向导。两条都不再成立：类型先查权威来源，页面就绪再回灌。
   if (call.name === 'restore_task') {
@@ -1107,7 +1104,7 @@ function wizardPageOf(taskType: TaskType): { page: WorkspacePageId; label: strin
 }
 
 /**
- * **权威任务类型**解析（批次 5B）：查不到就**不导航**。
+ * **权威任务类型**解析：查不到就**不导航**。
  *
  * 返回 `null` 的三种现场（任务不存在 / 读取失败 / 类型不可识别）都必须给模型一条可行动的回执，
  * 而不是按旧口径兜底成 EXPORT —— 那会把导入任务送进导出向导，且模型看到的是"成功"。
@@ -1155,7 +1152,7 @@ function taskDetailNotReady(label: string | null, taskId: number | string): Fron
 }
 
 /**
- * `restore_task`：按**服务端**任务类型恢复向导，等目标页就绪再回灌（批次 5B）。
+ * `restore_task`：按**服务端**任务类型恢复向导，等目标页就绪再回灌。
  *
  * 与 `navigate_to(page, taskId)` 的分工：本动作**不需要** page 入参（类型是事实，不是参数），
  * 模型只给任务号即可；`navigate_to` 给了 page 也仍以服务端类型为准（见 {@link runNavigateTo}）。
@@ -1238,7 +1235,7 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
 }
 
 /**
- * `navigate_to` 的执行体（批次 5B 抽出）。
+ * `navigate_to` 的执行体。
  *
  * 导航是**唯一**同时需要"先查权威任务类型、后等页面就绪"的动作，故单独成体，避免与
  * 选配置 / 设条件 / 推进步骤那三条本页动作混在一个分支里。
@@ -1367,7 +1364,7 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
  * 这些动作经「前端工具帧」或「契约层」触发；导出筛选值只在统一启动弹窗中编辑。
  *
  * `navigate_to` 只保留展示名与页面白名单（回灌文案、`toolDisplayName` 用）：
- * 它的执行体是 {@link runNavigateTo}（批次 5B 抽出 —— 要先查权威任务类型再等页面就绪，
+ * 它的执行体是 {@link runNavigateTo}（要先查权威任务类型再等页面就绪，
  * 与"本页动作"不是同一条链）。
  */
 export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
@@ -1506,7 +1503,7 @@ async function runWorkspaceAction(
   args: Record<string, unknown>,
   lifetime: UiEventLifetime
 ): Promise<FrontendToolExecution> {
-  // 导航是唯一需要"先查权威任务类型、后等页面就绪"的动作：单独成体（批次 5B）。
+  // 导航是唯一需要"先查权威任务类型、后等页面就绪"的动作：单独成体。
     // 其余两条（选配置 / 推进步骤）留在本函数里按"本页动作"处理。
   if (action.name === 'navigate_to') {
     return await runNavigateTo(args, lifetime)
@@ -1673,7 +1670,7 @@ async function runSheetTool(
           : await normalizeSuggestAsync(ctx, args, lifetime)
         break
       case 'undo_last_sheet_edit':
-        // 工具安全边界批（2026-10-25 裁决）：撤销会覆盖当前表格数据 ⇒ 必须经用户在预览卡上确认。
+        // 撤销会覆盖当前表格数据 ⇒ 必须经用户在预览卡上确认。
         // 帧路径已由 needsSheetPreview 特判到 openWritePreview；走到这里说明有人绕过了确认面
         // （旧客户端 / 直接调用执行器）—— fail-closed，一格都不写。
         outcome = {
@@ -1809,11 +1806,10 @@ type UiEventNavigationWait =
   | { kind: 'not-ready' }
 
 /**
- * 导航类 ui_event 的目标页与完成判据（批次 5B：导航后等目标页就绪再回灌）。
+ * 导航类 ui_event 的目标页与完成判据（导航后等目标页就绪再回灌）。
  *
  * 直接经路由 3 驱动的 ui_event（`export_started` / `import_batch` / `import_action` / `open_page`）
- * 此前一律"push 即回执"：同一轮里紧随的动作会打在"页面还没挂载"的窗口上（与 F3 同一根因，
- * 只是走的是另一条路由）。`restore_task` 的目标页由任务类型决定 —— 有 `taskType` 就按它对页面，
+ * 若"push 即回执"，同一轮里紧随的动作会打在"页面还没挂载"的窗口上。`restore_task` 的目标页由任务类型决定 —— 有 `taskType` 就按它对页面，
  * 没有就等"某个向导页就绪且任务已绑定"（不猜）。
  *
  * `restore_task` 的成功判据与 `navigate_to` / `runRestoreTask` **同源**：页面 + 绑定 + **详情**
@@ -1882,7 +1878,7 @@ async function runUiEventAction(
         userTextCode: outcome.userTextCode
       })
     }
-    // 批次 5B：导航类事件等目标页就绪再回灌（等待上界与 navigate_to 同源）
+    // 导航类事件等目标页就绪再回灌（等待上界与 navigate_to 同源）
     const wait = await waitForUiEventNavigation(event)
     // 页已打开、任务已绑定，只差详情：共用 `taskDetailNotReady`（failed + degraded，不改路由、
     // 不说"没导航"），与 `navigate_to` / `restore_task` 三条导航路径同一口径。

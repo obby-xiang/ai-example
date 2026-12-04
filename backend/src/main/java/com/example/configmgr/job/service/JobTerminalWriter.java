@@ -68,7 +68,7 @@ public class JobTerminalWriter {
     }
 
     /**
-     * R-153 B1：带成功步骤联动的终态写入。仅当终态<b>实际落写</b>（finish 先到者胜返回 true）
+     * 带成功步骤联动的终态写入。仅当终态<b>实际落写</b>（finish 先到者胜返回 true）
      * 且 jobStatus 为 COMPLETED 时，才在同一个 REQUIRES_NEW 事务内联动
      * {@code goToStep(successStep)} —— 原先 ExportJobRunner/PublishJobRunner 在执行器事务内
      * 无条件直写任务 COMPLETED 的路径（取消竞态翻写点，CI MAJOR-2 根因）由此收编：
@@ -91,7 +91,7 @@ public class JobTerminalWriter {
     }
 
     /**
-     * R1-13 / begin 失败收敛：在 {@code afterCommit} 回调里立即执行终态写入，不再注册新的
+     * begin 失败收敛：在 {@code afterCommit} 回调里立即执行终态写入，不再注册新的
      * transaction synchronization（已提交的事务不会再回调它）。内部仍走 REQUIRES_NEW + 条件
      * finish，取消/先到终态的作业不会被复写。
      */
@@ -107,7 +107,7 @@ public class JobTerminalWriter {
             // R-152：仅当 finish 实际落写终态（作业仍 PENDING/RUNNING）才联动任务态并推 JOB_DONE。
             // 迟到终态写被先到者胜守卫拦下时（作业已 CANCELLED/其它终态），不得 applyJobOutcome——
             // 否则任务行会被执行器迟到的 COMPLETED 翻回、破坏取消语义，终态守卫随之放行（CI MAJOR-2 根因）。
-            // R-153 B1：goToStep 的终态守卫（goToStep 版）对「任务 COMPLETED + 最终作业成功」恒抛
+            // goToStep 的终态守卫（goToStep 版）对「任务 COMPLETED + 最终作业成功」恒抛
             // TASK_FINALIZED——finish 落写后（独立事务，作业终态先行可见）该形态恒成立（IMPORT→PUBLISH
             // 链上任务在 IMPORT 完成时即已 COMPLETED），故完成步骤走专用收口 writeCompletionStep
             // （不走外部跳步守卫、CANCELLED 仍拒）；任务态写统一走 applyJobOutcome（受 B2 吸收态闸保护）。
@@ -149,7 +149,7 @@ public class JobTerminalWriter {
     }
 
     private void syncTaskOutcome(Job job, Job.JobStatus jobStatus, String successStep) {
-        // R1-13/I-3：job 终态已独立提交，此刻没有 job 行锁；锁 task 后再写任务态。
+        // job 终态已独立提交，此刻没有 job 行锁；锁 task 后再写任务态。
         // 任务已被删除时不再写（避免对已删 task 做联动），避免与删除的 task 锁互相等待。
         if (taskService.tryLockForUpdate(job.getTaskId()).isEmpty()) {
             log.info("Job terminal state written but task gone, task state sync skipped jobId={} taskId={}",

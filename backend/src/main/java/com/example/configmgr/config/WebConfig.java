@@ -99,7 +99,7 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     /**
-     * 安全响应头（防护批③ B2-9）：{@code /api/*} 上发 CSP <b>Report-Only</b> + nosniff + no-referrer。
+     * 安全响应头：{@code /api/*} 上发 CSP <b>Report-Only</b> + nosniff + no-referrer。
      * 页面本体由 Vite 承载、本过滤器覆盖不到 —— 实际生效面与"不做强制模式"的理由见
      * {@link SecurityHeadersFilter} 类注。
      */

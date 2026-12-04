@@ -26,16 +26,28 @@ import java.util.function.Consumer;
  */
 public interface TaskEventBus {
 
-    /** 频道前缀：{@code task:events:<taskId>}。 */
+    /**
+     * 频道前缀：{@code task:events:<taskId>}。
+     */
     String CHANNEL_PREFIX = "task:events:";
 
-    /** 发布一条已序列化的任务帧。@return true = 已交给传输；false = 降级（本机投递不受影响）。 */
+    /**
+     * 发布一条已序列化的任务帧。
+     *
+     * @return true = 已交给传输；false = 降级（本机投递不受影响）。
+     */
     boolean publish(Long taskId, String frameJson);
 
-    /** 订阅某个任务（同一任务重复订阅由实现替换旧监听器）。@return false = 降级。 */
+    /**
+     * 订阅某个任务（同一任务重复订阅由实现替换旧监听器）。
+     *
+     * @return false = 降级。
+     */
     boolean subscribe(Long taskId, Consumer<String> onFrame);
 
-    /** 取消该任务的订阅（最后一个本地订阅者断开时调用；幂等）。 */
+    /**
+     * 取消该任务的订阅（最后一个本地订阅者断开时调用；幂等）。
+     */
     void unsubscribe(Long taskId);
 
     /**

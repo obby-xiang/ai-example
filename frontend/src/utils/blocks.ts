@@ -45,7 +45,7 @@ function stablePartId(part: MessagePart, messageId: string): string {
         : part.kind === 'event'
             ? `event-${part.eventId}`
             : `${part.kind}-${part.seg}`
-    // F1（红队 M-1）：seg 逐消息自 0 起（parts.ts nextSeg），跨消息同 seg 会撞 id ⇒ 全量加消息命名空间前缀
+    // seg 逐消息自 0 起（parts.ts nextSeg），跨消息同 seg 会撞 id ⇒ 全量加消息命名空间前缀
     return `${messageId}:${base}`
 }
 
@@ -256,14 +256,14 @@ function parseArgObject(args: string | null | undefined): Record<string, unknown
     }
 }
 
-/* ============================ 批次7B（P0-2）：ToolPart args / 派生值缓存 ============================
+/* ============================ ToolPart args / 派生值缓存 ============================
  * 渲染面同一帧会数次向同一个段要「参数行 / 表单定义 / 卡体判据 / 提交摘要 / 一行摘要」。
- * 旧实现每处都 `JSON.parse(part.args)`（blocks.ts 与 tool-summaries.ts 各一份），长会话里
- * 同一段在一帧内被重复解析。这里把**解析结果与派生值**按**段对象**存 WeakMap：
+ * 每处都 `JSON.parse(part.args)`（blocks.ts 与 tool-summaries.ts 各一份）会在长会话里重复解析
+ * 同一段。这里把**解析结果与派生值**按**段对象**存 WeakMap：
  * - 段被替换/回收 ⇒ 条目随之释放，不引入会话级 Map 的泄漏面；
  * - 命中前核对 `part.args` 原串（历史存量写点会原地改 args），args 变了即失效；
  * - `toolArgsOf` 是 blocks.ts / tool-summaries.ts 的唯一解析口，跨模块共用同一份缓存。
- * 直接传 args 原串的旧调用面（AiPanel 模板）仍走**有界 LRU**，同一帧同样只解析一次。
+ * 直接传 args 原串的调用面（AiPanel 模板）仍走**有界 LRU**，同一帧同样只解析一次。
  * ================================================================================================ */
 
 /** 段判据：只对真正的工具段走 WeakMap（普通对象参数不会被误当段）。 */
@@ -313,7 +313,7 @@ function parsedArgsOfRaw(raw: string): Record<string, unknown> | null {
 }
 
 /**
- * 段 → 已解析 args（批次7B 的统一解析口；blocks.ts 的字段表/表单定义/卡体判据与
+ * 段 → 已解析 args（统一解析口；blocks.ts 的字段表/表单定义/卡体判据与
  * tool-summaries.ts 的一行摘要共用）。空串 / 非法 JSON / 空对象 / 数组一律 null。
  *
  * 复核结论（跨段共享）：同一条 args 原串会命中同一个有界 LRU 条目，因此**不同段可能拿到
@@ -395,7 +395,7 @@ function argValueText(key: string, value: unknown): string {
  * 工具参数行（普通工具卡折叠区字段表 / 门卡字段表共用）。
  * `maskSensitive` = 门卡口径：键名命中敏感词的值显示定长圆点（v7.10 门卡全键）。
  *
- * 批次7B：接受 `ToolPart`（推荐，走 WeakMap 缓存）或原来的 args 原串（兼容旧调用面）。
+ * 接受 `ToolPart`（推荐，走 WeakMap 缓存）或 args 原串。
  */
 export function argRows(source: ToolPart | string | null | undefined, maskSensitive = false): FieldRow[] {
     if (!isToolPart(source)) {
@@ -443,7 +443,7 @@ const formFieldsCache = new WeakMap<ToolPart, FormFieldsEntry>()
  * 保持 schema 序；类型与 options 取到就用（枚举中文标签），取不到不阻断 —— **不重复 schema 强度校验**
  * （那属 FormRenderer / 后端闸门的职责，回执摘要不能因脏字段整列失效）。
  *
- * 批次7B：接受 `ToolPart`（推荐）或 args 原串；按段缓存，同一帧不重复解析。
+ * 接受 `ToolPart`（推荐）或 args 原串；按段缓存，同一帧不重复解析。
  */
 export function formFieldsOf(source: ToolPart | string | null | undefined): FormFieldLite[] {
     if (!isToolPart(source)) {
@@ -591,10 +591,10 @@ export function isReadOnlyCard(part: ToolPart): boolean {
 }
 
 /**
- * GF **提交后在途**（2026-10-29 ToC 呈现减负批）：用户已点提交、结果已送达后端，结局帧还没到。
+ * GF **提交后在途**：用户已点提交、结果已送达后端，结局帧还没到。
  *
  * <p>为什么单列一条判据：提交成功那一刻 store 会写回 `submittedValues`（`writeSubmittedValues`），
- * 而段状态在结局帧之前仍是 `pending` / `running` —— 旧实现让这张卡掉出只读态（`liveForm` 也不再
+ * 而段状态在结局帧之前仍是 `pending` / `running` —— 若按普通未决卡处理，这张卡会掉出只读态（`liveForm` 也不再
  * 提供表单），卡体瞬间空白或换成普通工具卡，等结局帧到达再变回只读表单，用户看到"闪一下 schema"。
  * 本判据把「已提交、未结局」这一段固定成**同一张只读表单**（{@link AiPanel} 的 isReadOnlyLike 分支），
  * 卡头状态也统一按「✓ 已提交」显示，直到结局帧把段推入终态。
@@ -851,7 +851,7 @@ export function cardStatusOf(part: ToolPart, options: CardStatusOptions = {}): C
 /**
  * GF 表单定义（`args.form` 的防御性解析）—— 已决只读态要复用**同一张表单**（K1），
  * 七型控件（GF 优化批新增 attachment）与字段序都取自这里；解析失败返回 null
- * （卡面只留兜底文案，不臆造控件）。批次7B：按段缓存（guard = args 原串）。
+ * （卡面只留兜底文案，不臆造控件）。按段缓存（guard = args 原串）。
  */
 interface FormSpecEntry {
     raw: string | null | undefined
@@ -910,9 +910,9 @@ export function hasBodyRows(part: ToolPart): boolean {
  *   ② rows = 编号明细行 `N. defCode#rowKey：message` → 表格数据（配置 / 行键 / 原因）。
  * 非冲突失败（普通错误文案）⇒ rows 为空，reason 原样渲染。
  *
- * **删除闸（设计稿 §5.4 / §7.1-⑤，本批不达）**：本函数 + {@link ConflictRow} + AiPanel 的旧反解表分支
- * 只有在「`start_publish` 的冲突结果 100% 带 `resultView`」且「跨一个发布版本无回退（有视图但渲不出表格的
- * 告警计数为 0）」两条同时成立时才删；旧镜像 / 旧归档里的段永远没有视图，所以这一支是**兜底**而非死码。
+ * **兜底而非死码**：本函数 + {@link ConflictRow} + AiPanel 的反解表分支服务于没有 `resultView`
+ * 的段；只有「`start_publish` 的冲突结果 100% 带 `resultView`」且「跨一个发布版本无回退（有视图但
+ * 渲不出表格的告警计数为 0）」两条同时成立时才可删除。
  */
 export function parsePublishConflicts(reason: string | null | undefined): ConflictRow[] {
     if (isBlankText(reason)) {

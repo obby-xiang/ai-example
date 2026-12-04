@@ -29,7 +29,9 @@ public record MemoryTurn(String runId, long turnStartedAtMs) {
 		}
 	}
 
-	/** 若 runId/起点可用则构造，否则返回 {@code null}（调用方按失败处理，不伪造 run）。 */
+	/**
+	 * 若 runId/起点可用则构造，否则返回 {@code null}（调用方按失败处理，不伪造 run）。
+	 */
 	public static MemoryTurn of(String runId, long turnStartedAtMs) {
 		return StringUtils.isBlank(runId) || turnStartedAtMs <= 0L
 				? null : new MemoryTurn(runId, turnStartedAtMs);

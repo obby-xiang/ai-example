@@ -60,7 +60,9 @@ import java.util.function.Consumer;
 @Slf4j
 public class StreamWatchdog implements AutoCloseable {
 
-	/** 判定节拍（毫秒）：静默/段预算判定的分辨率，也是取消轮询的周期（两者共用同一常量）。 */
+		/**
+	 * 判定节拍（毫秒）：静默/段预算判定的分辨率，也是取消轮询的周期（两者共用同一常量）。
+	 */
 	public static final long TICK_MILLIS = 1000L;
 
 	private final String runId;
@@ -107,7 +109,9 @@ public class StreamWatchdog implements AutoCloseable {
 	 */
 	private final ScheduledExecutorService cancelPollScheduler;
 
-	/** 取消轮询的周期任务（仅独立调度器时存在；{@link #close()} 一并取消）。 */
+		/**
+	 * 取消轮询的周期任务（仅独立调度器时存在；{@link #close()} 一并取消）。
+	 */
 	private final ScheduledFuture<?> cancelPollFuture;
 
 	/**
@@ -173,12 +177,16 @@ public class StreamWatchdog implements AutoCloseable {
 						TimeUnit.MILLISECONDS);
 	}
 
-	/** 绑定本次尝试的订阅，便于判定成立时立刻断开上游。 */
+		/**
+	 * 绑定本次尝试的订阅，便于判定成立时立刻断开上游。
+	 */
 	public void bind(Disposable disposable) {
 		this.subscription.set(disposable);
 	}
 
-	/** 每收到一个上游事件调一次（事件边界）。 */
+		/**
+	 * 每收到一个上游事件调一次（事件边界）。
+	 */
 	public void onUpstreamEvent() {
 		this.upstreamEvents.incrementAndGet();
 		this.lastUpstreamAtMs.set(System.currentTimeMillis());
@@ -192,12 +200,16 @@ public class StreamWatchdog implements AutoCloseable {
 		return this.ticks.get();
 	}
 
-	/** 判定成立时的 code（未成立返回 null）。 */
+		/**
+	 * 判定成立时的 code（未成立返回 null）。
+	 */
 	public String firedCode() {
 		return this.firedCode.get();
 	}
 
-	/** 供日志/证据：本次尝试的静默锚点。 */
+		/**
+	 * 供日志/证据：本次尝试的静默锚点。
+	 */
 	public long lastUpstreamAtMs() {
 		return this.lastUpstreamAtMs.get();
 	}

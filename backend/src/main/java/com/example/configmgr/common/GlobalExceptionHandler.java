@@ -42,7 +42,7 @@ import java.util.Map;
  * 全局异常出口。
  *
  * <p>
- * 两个契约（本批新增，见 {@code ErrorCodes} / {@code ErrorBodyFactory}）：
+ * 两个契约（见 {@code ErrorCodes} / {@code ErrorBodyFactory}）：
  * <ol>
  * <li><b>错误响应必带 {@code code}</b>：带码异常用自己的码；无码的
  * {@code IllegalArgumentException/IllegalStateException} 按类型给稳定缺省码
@@ -91,7 +91,9 @@ public class GlobalExceptionHandler {
                 "AI 服务暂不可用，请稍后重试。", null, request);
     }
 
-    /** 选项源已在读取边界记录安全日志；这里只映射稳定的 503 响应，不透出技术异常。 */
+    /**
+     * 选项源已在读取边界记录安全日志；这里只映射稳定的 503 响应，不透出技术异常。
+     */
     @ExceptionHandler(FormOptionSourceUnavailableException.class)
     public ResponseEntity<?> handleFormOptionSourceUnavailable(FormOptionSourceUnavailableException e,
                                                                HttpServletRequest request) {
@@ -118,7 +120,7 @@ public class GlobalExceptionHandler {
      * <b>L-96</b>：请求体读不出来（畸形 JSON / 类型不匹配 / 空体）⇒ <b>400</b>。
      *
      * <p>
-     * 此前无专门 handler，被 {@link #handleGeneral} 兜成 {@code 500 INTERNAL_ERROR} —— 客户端把
+     * 没有专门 handler 时，它会被 {@link #handleGeneral} 兜成 {@code 500 INTERNAL_ERROR} —— 客户端把
      * "请求体写错了"读成"服务端炸了"（重试 / 告警 / 上报全指错方向）。口径与其它 400 一致：
      * 业务信封 {@code code+message}（{@code Accept} 含 {@code application/problem+json} 时切
      * RFC 9457）；码复用既有 {@link ErrorCodes#BAD_REQUEST}（不新增码 ⇒ 前端镜像与 messages 键集不动）；
@@ -148,7 +150,7 @@ public class GlobalExceptionHandler {
      *
      * <p>
      * 码值口径：<b>不新增码</b> —— 新增码要三方对账（{@code ErrorCodes} + {@code messages_zh/en} +
-     * 前端 {@code types/api.ts} 镜像），本批纯后端。故 4xx 复用 {@link ErrorCodes#BAD_REQUEST}，
+     * 前端 {@code types/api.ts} 镜像）。故 4xx 复用 {@link ErrorCodes#BAD_REQUEST}，
      * 404 复用 {@link ErrorCodes#RESOURCE_NOT_FOUND}；<b>状态码本身</b>才是客户端分流依据。
      */
     private static final Map<Class<? extends Throwable>, WebFamily> WEB_FAMILIES = webFamilies();
@@ -218,7 +220,7 @@ public class GlobalExceptionHandler {
      * <b>L-111</b>：Spring MVC 内建异常族按族收口（400 / 404 / 405 / 406 / 413 / 415）。
      *
      * <p>
-     * 此前这些异常没有专门 handler，全部落 {@link #handleGeneral} 变成 {@code 500 INTERNAL_ERROR}
+     * 这些异常没有专门 handler 时会全部落 {@link #handleGeneral} 变成 {@code 500 INTERNAL_ERROR}
      * —— 与 L-96 同族（"状态码被吃掉"）：客户端把"参数发错了 / 方法用错了"读成"服务端炸了"。
      *
      * <p>
@@ -326,7 +328,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * R1-13/I-4：子表 FK 冲突（典型：任务/作业被并发删除后插入子行）从 500 收敛为 409 业务冲突。
+     * 子表 FK 冲突（典型：任务/作业被并发删除后插入子行）从 500 收敛为 409 业务冲突。
      *
      * <p>只识别外键约束违反（H2 SQLState 23506 / MySQL 1452）；唯一键、非空等其它完整性异常
      * 仍按 500 处理，避免把“代码写错”误报成“资源被删”。

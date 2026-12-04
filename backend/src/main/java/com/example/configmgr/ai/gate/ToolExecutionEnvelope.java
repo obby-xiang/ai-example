@@ -54,7 +54,9 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 		@JsonProperty("requestExtraBody") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> requestExtraBody,
 		@JsonProperty("requestExtraBodyPresent") boolean requestExtraBodyPresent) {
 
-	/** {@code toolContext} 里的键名（写入方与读取方共用这一个常量）。 */
+	/**
+	 * {@code toolContext} 里的键名（写入方与读取方共用这一个常量）。
+	 */
 	public static final String TOOL_CONTEXT_KEY = "executionEnvelope";
 
 	public ToolExecutionEnvelope {
@@ -177,7 +179,9 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 		return snapshot;
 	}
 
-	/** 冻结的披露上下文（副本，外部修改不改本对象）。 */
+	/**
+	 * 冻结的披露上下文（副本，外部修改不改本对象）。
+	 */
 	@Override
 	public Map<String, Object> context() {
 		return copyOf(this.context);
@@ -193,7 +197,9 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 				+ ", createdBy=" + this.createdBy + ", seqFloor=" + this.seqFloor + "]";
 	}
 
-	/** 该信封是否可用于恢复指定轮次：runId 对得上，且由本实例创建。 */
+	/**
+	 * 该信封是否可用于恢复指定轮次：runId 对得上，且由本实例创建。
+	 */
 	@JsonIgnore
 	public boolean isRestorableBy(String expectedRunId, String instanceId) {
 		if (this.runId == null || this.createdBy == null) {

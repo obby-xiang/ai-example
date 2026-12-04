@@ -40,25 +40,37 @@ import java.util.Map;
 @Component
 public class ContextFieldGate {
 
-	/** 未知 page 的归一 id（故意不在 {@code PAGE_LABELS} 里 ⇒ 下游渲染为「未知页面」）。 */
+	/**
+	 * 未知 page 的归一 id（故意不在 {@code PAGE_LABELS} 里 ⇒ 下游渲染为「未知页面」）。
+	 */
 	public static final String UNKNOWN_PAGE_ID = "unknown";
 
-	/** {@code step} 的字符上限。 */
+	/**
+	 * {@code step} 的字符上限。
+	 */
 	public static final int STEP_MAX_CHARS = 64;
 
-	/** {@code page} 的字符上限（合法 id 都是短标识符）。 */
+	/**
+	 * {@code page} 的字符上限（合法 id 都是短标识符）。
+	 */
 	public static final int PAGE_MAX_CHARS = 32;
 
 	private static final List<String> TASK_TYPES = List.of("EXPORT", "IMPORT");
 
-	/** 任务状态闭集（与 {@code Task.TaskStatus} 同构）；未知值降级为 null（状态未知，不单独按 COMPLETED 收窄披露）。 */
+	/**
+	 * 任务状态闭集（与 {@code Task.TaskStatus} 同构）；未知值降级为 null（状态未知，不单独按 COMPLETED 收窄披露）。
+	 */
 	private static final List<String> TASK_STATUSES = List.of("ACTIVE", "COMPLETED", "CANCELLED", "FAILED");
 
-	/** 闸后结果：{@code downgraded} > 0 表示有字段被降级（日志/计数用，不含原文）。 */
+	/**
+	 * 闸后结果：{@code downgraded} > 0 表示有字段被降级（日志/计数用，不含原文）。
+	 */
 	public record Result(AiChatRequest.Context context, int downgraded, List<String> reasons) {
 	}
 
-	/** 闸门（{@code raw == null} 原样返回 null —— "没有上下文"是合法状态）。 */
+	/**
+	 * 闸门（{@code raw == null} 原样返回 null —— "没有上下文"是合法状态）。
+	 */
 	public Result sanitize(AiChatRequest.Context raw) {
 		if (raw == null) {
 			return new Result(null, 0, List.of());
@@ -182,7 +194,9 @@ public class ContextFieldGate {
 		return kept;
 	}
 
-	/** 标签键的值形态闸：只认有限数值（Number / 数字字符串），其余一律 null（= 视为缺失）。 */
+	/**
+	 * 标签键的值形态闸：只认有限数值（Number / 数字字符串），其余一律 null（= 视为缺失）。
+	 */
 	private static Object tagValue(Object raw) {
 		if (raw instanceof Number number) {
 			return Double.isFinite(number.doubleValue()) ? number : null;

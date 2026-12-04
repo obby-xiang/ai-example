@@ -44,10 +44,14 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 public final class TurnKeepalive implements AutoCloseable {
 
-	/** 请求前压缩阶段（{@code phase=compacting}）：快照可能尚未建立，重挂侧返回"准备中"。 */
+		/**
+		 * 请求前压缩阶段（{@code phase=compacting}）：快照可能尚未建立，重挂侧返回"准备中"。
+		 */
 	public static final String PHASE_COMPACTING = "compacting";
 
-	/** 模型生成阶段（{@code phase=streaming}）：含首包等待、包间静默与慢工具执行。 */
+		/**
+		 * 模型生成阶段（{@code phase=streaming}）：含首包等待、包间静默与慢工具执行。
+		 */
 	public static final String PHASE_STREAMING = "streaming";
 
 	private final String runId;
@@ -70,13 +74,19 @@ public final class TurnKeepalive implements AutoCloseable {
 
 	private long generation;
 
-	/** 本尝试序号（0 = 还没进尝试循环，例如压缩阶段）。 */
+		/**
+		 * 本尝试序号（0 = 还没进尝试循环，例如压缩阶段）。
+		 */
 	private volatile int attempt;
 
-	/** 建立时的本轮身份（节拍跑在调度线程上，建立它的驱动线程才有身份）。 */
+		/**
+		 * 建立时的本轮身份（节拍跑在调度线程上，建立它的驱动线程才有身份）。
+		 */
 	private final TenantUser identity = RequestContextUtils.currentOrNull();
 
-	/** 一次"阶段"：名字 + 起点（{@code elapsedMs} 的零点）。 */
+		/**
+		 * 一次"阶段"：名字 + 起点（{@code elapsedMs} 的零点）。
+		 */
 	private record Stage(String phase, long startedAtMs) {
 	}
 
@@ -142,12 +152,16 @@ public final class TurnKeepalive implements AutoCloseable {
 		}
 	}
 
-	/** 本尝试序号（进每次尝试时上报；重试写新号，阶段不重置）。 */
+		/**
+		 * 本尝试序号（进每次尝试时上报；重试写新号，阶段不重置）。
+		 */
 	public void attempt(int attempt) {
 		this.attempt = Math.max(0, attempt);
 	}
 
-	/** 停表：此后本定时器不再出帧（可 {@link #rearm()} 重新武装）。 */
+		/**
+		 * 停表：此后本定时器不再出帧（可 {@link #rearm()} 重新武装）。
+		 */
 	public void stop() {
 		synchronized (this.lifecycleLock) {
 			this.acceptingEmits = false;
@@ -159,7 +173,9 @@ public final class TurnKeepalive implements AutoCloseable {
 		}
 	}
 
-	/** 重新武装（只服务"同一轮继续"的分支：空的模型步再试一次）。已 close 的实例不再武装。 */
+		/**
+		 * 重新武装（只服务"同一轮继续"的分支：空的模型步再试一次）。已 close 的实例不再武装。
+		 */
 	public void rearm() {
 		schedule();
 	}
@@ -172,7 +188,9 @@ public final class TurnKeepalive implements AutoCloseable {
 		}
 	}
 
-	/** 阶段开始帧（同步、由调用线程在进入同步压缩之前发）。 */
+		/**
+		 * 阶段开始帧（同步、由调用线程在进入同步压缩之前发）。
+		 */
 	private void announce() {
 		long expectedGeneration;
 		Stage current;

@@ -122,7 +122,7 @@ export const ErrorCode = {
     TOOL_RESULT_OUTCOME_MISMATCH: 'TOOL_RESULT_OUTCOME_MISMATCH',
     FORM_RESULT_REJECTED: 'FORM_RESULT_REJECTED',
     /**
-     * 结构化前端回灌体超限（本地预检 + 后端兜底，用户 2026-10-25）。
+     * 结构化前端回灌体超限（本地预检 + 后端兜底）。
      *
      * <p>与 `FORM_RESULT_REJECTED` 分开：后者是"值不符 schema"（改值可重试），本码只表达
      * "体积超过 max-chars"（缩短可重试）。前端在发送前用同一上限预检，正常情况下不会发出。
@@ -246,7 +246,7 @@ export const ErrorCode = {
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode]
 
 /**
- * 结构化前端回灌体的字符上限（用户 2026-10-25「同一 max-chars 预检」）。
+ * 结构化前端回灌体的字符上限（与后端同一 max-chars 预检）。
  *
  * <p>与后端同一把尺：`GenerativeFormRules.MAX_RESULT_CHARS`（8000）与
  * `app.result-budget.callback.max-chars`（默认 8000）。前端只做「不发出注定被拒的请求」，
@@ -258,7 +258,7 @@ export const STRUCTURED_RESULT_MAX_CHARS = 8000
  * 409 SESSION_BUSY 的响应体形态。
  *
  * 契约（ADR-5）：**持有者可知时**必须携进行中轮的 `runId`，前端经既有 events 客户端重挂。
- * **批次2 口径**：该字段只作面板「回到进行中的回答」**手动入口**的入参 —— 用户点击后由
+ * 该字段只作面板「回到进行中的回答」**手动入口**的入参 —— 用户点击后由
  * store 做**一次**历史对账 + 静默续收（`reattachBusyRun`），**不自动重挂、不轮询**。
  * **持有者不可知**时（会话锁诊断读失败 / 锁已消失、无法给出 runId）后端**不编造**该字段：
  * `runId` 缺省、`unknown` 为 true，其余不变（仍是 409 + `SESSION_BUSY` + `degraded`）。
@@ -296,7 +296,7 @@ export interface SuspendPoolSaturated {
  * 503 AI_UNAVAILABLE / AI_KEY_MISSING / AI_KEY_UNREADABLE / AI_REDIS_UNAVAILABLE /
  * NO_MODEL_CONFIGURED 的响应体形态。
  *
- * <p>批次2：`AI_REDIS_UNAVAILABLE` **不是一个"可能成功"的信号**。终态暂不可确认时后端用
+ * <p>`AI_REDIS_UNAVAILABLE` **不是一个"可能成功"的信号**。终态暂不可确认时后端用
  * `error` 帧的 additive `unconfirmed=true`（+ `turn_end=unconfirmed`）表达，码仍是本值；
  * store 只认显式 `unconfirmed` 标记，绝不拿本码推断中性视图。
  */

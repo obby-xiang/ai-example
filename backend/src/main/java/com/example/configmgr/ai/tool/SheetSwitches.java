@@ -40,24 +40,36 @@ import java.util.Set;
 @Component
 public final class SheetSwitches {
 
-	/** 采样行数硬顶（与前端 {@code SHEET_TOOL_MAX_SAMPLE_ROWS} 同值，R3 物理边界）。 */
+	/**
+	 * 采样行数硬顶（与前端 {@code SHEET_TOOL_MAX_SAMPLE_ROWS} 同值，R3 物理边界）。
+	 */
 	public static final int HARD_MAX_SAMPLE_ROWS = 20;
 
-	/** 投影列数硬顶（与前端 {@code SHEET_TOOL_MAX_COLUMNS} 同值）。 */
+	/**
+	 * 投影列数硬顶（与前端 {@code SHEET_TOOL_MAX_COLUMNS} 同值）。
+	 */
 	public static final int HARD_MAX_PROJECTION_COLUMNS = 5;
 
-	/** 纯读工具（5 个；随读闸）。工具名唯一注册定义在 {@link AiToolNames}。 */
+	/**
+	 * 纯读工具（5 个；随读闸）。工具名唯一注册定义在 {@link AiToolNames}。
+	 */
 	public static final Set<String> READ_TOOLS = Set.of(AiToolNames.READ_SHEET_SUMMARY, AiToolNames.AGGREGATE_SHEET,
 			AiToolNames.INSPECT_COLUMNS, AiToolNames.REVIEW_CELLS, AiToolNames.FIND_ROWS);
 
-	/** 纯写工具（3 个；随写闸。撤销随写闸：没有写就没有可撤）。 */
+	/**
+	 * 纯写工具（3 个；随写闸。撤销随写闸：没有写就没有可撤）。
+	 */
 	public static final Set<String> WRITE_TOOLS = Set.of(AiToolNames.REPLACE_VALUES, AiToolNames.UPDATE_ROWS,
 			AiToolNames.UNDO_LAST_SHEET_EDIT);
 
-	/** 双档工具（1 个；`read AND write` 才披露）。 */
+	/**
+	 * 双档工具（1 个；`read AND write` 才披露）。
+	 */
 	public static final Set<String> DUAL_TOOLS = Set.of(AiToolNames.NORMALIZE_COLUMN);
 
-	/** 全部受治理的表格工具（9 个；S-02 的矩阵基数）。 */
+	/**
+	 * 全部受治理的表格工具（9 个；S-02 的矩阵基数）。
+	 */
 	public static final Set<String> SHEET_TOOLS = union();
 
 	private final AiProperties.Sheet sheet;
@@ -73,7 +85,9 @@ public final class SheetSwitches {
 		this.sheet = ObjectUtils.getIfNull(sheet, AiProperties.Sheet::new);
 	}
 
-	/** 缺省装配（读开 / 写关 / 20 / 5）—— 仅供单元测试与"未注入"的轻装配面。 */
+	/**
+	 * 缺省装配（读开 / 写关 / 20 / 5）—— 仅供单元测试与"未注入"的轻装配面。
+	 */
 	public static SheetSwitches defaults() {
 		return new SheetSwitches(new AiProperties.Sheet());
 	}
@@ -95,17 +109,23 @@ public final class SheetSwitches {
 		return this.sheet.isWriteEnabled();
 	}
 
-	/** 有效采样行数上界 = {@code min(配置值, 20)}。 */
+	/**
+	 * 有效采样行数上界 = {@code min(配置值, 20)}。
+	 */
 	public int effectiveSampleMaxRows() {
 		return Math.min(Math.max(1, this.sheet.getSampleMaxRows()), HARD_MAX_SAMPLE_ROWS);
 	}
 
-	/** 有效投影列数上界 = {@code min(配置值, 5)}。 */
+	/**
+	 * 有效投影列数上界 = {@code min(配置值, 5)}。
+	 */
 	public int effectiveProjectionMaxColumns() {
 		return Math.min(Math.max(1, this.sheet.getProjectionMaxColumns()), HARD_MAX_PROJECTION_COLUMNS);
 	}
 
-	/** 该工具此刻是否可以进披露面（唯一判定入口）。 */
+	/**
+	 * 该工具此刻是否可以进披露面（唯一判定入口）。
+	 */
 	public boolean isAllowed(String toolName) {
 		if (StringUtils.isBlank(toolName)) {
 			return true;
@@ -162,7 +182,9 @@ public final class SheetSwitches {
 		return null;
 	}
 
-	/** {@code /health.sheet} 的配置面（键名与设计稿 §2.5 逐字一致）。 */
+	/**
+	 * {@code /health.sheet} 的配置面（键名与设计稿 §2.5 逐字一致）。
+	 */
 	public Map<String, Object> health() {
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("readEnabled", isReadEnabled());
@@ -173,17 +195,23 @@ public final class SheetSwitches {
 		return out;
 	}
 
-	/** 读侧闸关掉时的人话（回执与模型提示共用一份措辞）。 */
+	/**
+	 * 读侧闸关掉时的人话（回执与模型提示共用一份措辞）。
+	 */
 	public static String readDisabledText() {
 		return "表格读取功能已被管理员关闭，本次未读任何数据。";
 	}
 
-	/** 写侧闸关掉时的人话（与既有写侧失败文案同句式「…，本次未做任何修改。」）。 */
+	/**
+	 * 写侧闸关掉时的人话（与既有写侧失败文案同句式「…，本次未做任何修改。」）。
+	 */
 	public static String writeDisabledText() {
 		return "表格写入功能已被管理员关闭，本次未做任何修改。";
 	}
 
-	/** 双闸工具在"写闸关"时的措辞（它两档同名，故按写侧口径说明）。 */
+	/**
+	 * 双闸工具在"写闸关"时的措辞（它两档同名，故按写侧口径说明）。
+	 */
 	public static String dualDisabledText() {
 		return writeDisabledText();
 	}

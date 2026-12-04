@@ -30,13 +30,19 @@ import java.util.Map;
  */
 public final class ContextEstimator {
 
-	/** 中文/日文/韩文字符折算 token 的除数（字符每 token）。 */
+		/**
+	 * 中文/日文/韩文字符折算 token 的除数（字符每 token）。
+	 */
 	public static final double CJK_CHARS_PER_TOKEN = 1.7;
 
-	/** 其余字符折算 token 的除数（字符每 token）。 */
+		/**
+	 * 其余字符折算 token 的除数（字符每 token）。
+	 */
 	public static final double OTHER_CHARS_PER_TOKEN = 4.0;
 
-	/** 压缩摘要消息的 metadata 标记（与 {@code ContextBreakdown} 的 {@code summary} 类目同源）。 */
+		/**
+	 * 压缩摘要消息的 metadata 标记（与 {@code ContextBreakdown} 的 {@code summary} 类目同源）。
+	 */
 	public static final String COMPACTED_KEY = "compacted";
 
 	/**
@@ -50,7 +56,9 @@ public final class ContextEstimator {
 	private ContextEstimator() {
 	}
 
-	/** 单段文本的 token 估算（null/空串 = 0）。 */
+		/**
+	 * 单段文本的 token 估算（null/空串 = 0）。
+	 */
 	public static int estimate(String text) {
 		if (StringUtils.isEmpty(text)) {
 			return 0;
@@ -103,7 +111,9 @@ public final class ContextEstimator {
 		return tokens;
 	}
 
-	/** 一串消息的估算（跳过 {@code SYSTEM}：它在装配点单列，避免与 system 类目重复计）。 */
+		/**
+	 * 一串消息的估算（跳过 {@code SYSTEM}：它在装配点单列，避免与 system 类目重复计）。
+	 */
 	public static int estimateMessages(List<Message> messages) {
 		if (CollectionUtils.isEmpty(messages)) {
 			return 0;

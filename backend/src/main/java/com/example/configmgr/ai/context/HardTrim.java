@@ -25,13 +25,19 @@ import java.util.Set;
  */
 public final class HardTrim {
 
-	/** 硬截断事件原因（帧/台账/日志同一字符串）。 */
+		/**
+		 * 硬截断事件原因（帧/台账/日志同一字符串）。
+		 */
 	public static final String REASON_HARD_TRIM = "l3_hard_trim";
 
-	/** 无可丢弃的 Turn（pin 集已覆盖全部）。 */
+		/**
+		 * 无可丢弃的 Turn（pin 集已覆盖全部）。
+		 */
 	public static final String REASON_NOTHING_TO_TRIM = "nothing_to_trim";
 
-	/** 截断方案（{@code changed=false} ⇒ 消息同引用）。 */
+		/**
+		 * 截断方案（{@code changed=false} ⇒ 消息同引用）。
+		 */
 	public record Plan(List<Message> messages, int droppedTurns, int lostTokens, String reason) {
 
 		public boolean changed() {

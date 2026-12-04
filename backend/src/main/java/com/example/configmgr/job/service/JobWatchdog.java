@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 作业看门狗（R-96 批 B 新建，Q1/Q4/Q6 裁决；多实例 job 接管批：共享心跳 + 单飞判死）：
+ * 作业看门狗（多实例：共享心跳 + 单飞判死）：
  * 运行期收敛"失联作业"与"超长作业"。
  *
  * <h2>两条判据（任一命中即判，互不依赖）</h2>
@@ -67,7 +67,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * （FAILED，看门狗线程无事务 ⇒ 走直接 apply 分支）→ {@link JobCancellationRegistry#cancel}
  * （DB 取消版本已落，Redis 镜像仅加速 ⇒ 作业线程在<b>下一个分片边界</b>自行止步）→
  * {@link JobHeartbeatRegistry#revokeRunner}（写 runner-active/beat 撤销 fence，删除闸门立即释放，
- * 不再白等 30m/65m TTL）。<b>不自动重排队</b>（Q6 裁决，对齐
+ * 不再白等 30m/65m TTL）。<b>不自动重排队</b>（对齐
  * {@link StaleJobRecoveryRunner} 已定案口径：重跑由用户显式发起）。
  *
  * <h2>调度</h2>
@@ -92,10 +92,14 @@ public class JobWatchdog {
      */
     private static final String JOB_LEVEL_DEF_CODE = "-";
 
-    /** 调度器空闲线程回收时间；扫描任务在排队时仍会有工人（队列非空 ⇒ 补建），不会丢拍。 */
+    /**
+     * 调度器空闲线程回收时间；扫描任务在排队时仍会有工人（队列非空 ⇒ 补建），不会丢拍。
+     */
     private static final long WATCHDOG_KEEP_ALIVE_SECONDS = 60L;
 
-    /** 销毁时等待在飞扫描收尾的上界，超时后强制关闭。 */
+    /**
+     * 销毁时等待在飞扫描收尾的上界，超时后强制关闭。
+     */
     private static final long WATCHDOG_SHUTDOWN_WAIT_MILLIS = 2_000L;
 
     private final JobRepository jobRepository;
@@ -113,11 +117,11 @@ public class JobWatchdog {
     private final AtomicLong issueSuppressedTotal = new AtomicLong();
 
     /**
-     * 已判死/判超时的 jobId 集合（R-96 批 B 收口修，红队 m7）：判重键 —— 同一作业不二次判死。
+     * 已判死/判超时的 jobId 集合：判重键 —— 同一作业不二次判死。
      * 终态写入（{@link JobTerminalWriter}）失败被吞时，下一扫描也不得重复写 issue /
-     * 重复累加计数；配合判死动作固定为 FAILED 终态（Q6 不自动重排队），已判作业无再判语义。
+     * 重复累加计数；配合判死动作固定为 FAILED 终态（不自动重排队），已判作业无再判语义。
      *
-     * <p><b>回收（M-2）</b>：每拍按 DB 在途快照做精确差集（{@link #retainTracked}）。扫描是这两个
+     * <p><b>回收</b>：每拍按 DB 在途快照做精确差集（{@link #retainTracked}）。扫描是这两个
      * 集合唯一的消费路径，作业一旦离开 PENDING/RUNNING 就再也不会被扫描；jobId 为 IDENTITY 自增、
      * 不复用 ⇒ "不在快照里"即可证明"永不回场"。不是按时间/容量的清空，判重语义不减弱。
      */
@@ -139,10 +143,14 @@ public class JobWatchdog {
      */
     private volatile Instant lastScanAt;
 
-    /** 看门狗调度线程池（构造期创建、随 Bean 销毁关闭；周期扫描任务由 {@link #scanTask} 表示）。 */
+    /**
+     * 看门狗调度线程池（构造期创建、随 Bean 销毁关闭；周期扫描任务由 {@link #scanTask} 表示）。
+     */
     private final ScheduledExecutorService scheduler;
 
-    /** 周期扫描任务句柄；{@code null} = 尚未调度或在停止后。 */
+    /**
+     * 周期扫描任务句柄；{@code null} = 尚未调度或在停止后。
+     */
     private volatile ScheduledFuture<?> scanTask;
 
     @Autowired
@@ -205,7 +213,9 @@ public class JobWatchdog {
         }
     }
 
-    /** 优雅关闭调度器：先 shutdown，有限等待，超时强制关闭；中断标记恢复。 */
+    /**
+     * 优雅关闭调度器：先 shutdown，有限等待，超时强制关闭；中断标记恢复。
+     */
     private void shutdownScheduler() {
         this.scheduler.shutdown();
         try {
@@ -245,7 +255,7 @@ public class JobWatchdog {
             scan();
         } catch (Throwable t) {
             // 看门狗绝不能让扫描异常逃出调度线程（否则后续周期静默停摆）；
-            // Throwable 而非 Exception：Error（StackOverflowError / OOM 等）同样兜住并留根因，不吞（红队 m4）
+            // Throwable 而非 Exception：Error（StackOverflowError / OOM 等）同样兜住并留根因，不吞
             log.error("Job watchdog scan failed", t);
         }
     }
@@ -332,11 +342,11 @@ public class JobWatchdog {
      * </ul>
      *
      * <p>另外两道 fail-closed 闸：本实例 runner 仍登记（不杀活线程）、本实例 held（长临界段豁免）。
-     * 跨实例的 held 已不再豁免（复审 C1）：存活由进程级 ticker 续期，持有者一死键就过期。
+     * 跨实例的 held 不豁免：存活由进程级 ticker 续期，持有者一死键就过期。
      */
     private boolean isHeartbeatDead(Job job, long deadAfterMs) {
         Long jobId = job.getId();
-        // held（慢临界段豁免，红队 M1）：长临界段期间心跳停摆是预期的，不判死；
+        // held（慢临界段豁免）：长临界段期间心跳停摆是预期的，不判死；
         // 30min 绝对上限判据在 scan() 中独立生效，不受豁免影响
         if (this.heartbeatRegistry.isHeld(jobId)) {
             return false;

@@ -15,15 +15,21 @@ import java.util.List;
 import java.util.Optional;
 
 public interface JobRepository extends JpaRepository<Job, Long> {
-    /** createdAt 相同（同一批创建）时按 id 兜底，保证"最新作业"取用稳定。 */
+    /**
+     * createdAt 相同（同一批创建）时按 id 兜底，保证"最新作业"取用稳定。
+     */
     List<Job> findByTaskIdOrderByCreatedAtDescIdDesc(Long taskId);
 
     Optional<Job> findTopByTaskIdAndJobTypeOrderByCreatedAtDesc(Long taskId, Job.JobType jobType);
 
-    /** 最近一次该类作业（同刻创建时按 id 兜底）；预检查阻断守卫据此判定（M1 收尾守卫①）。 */
+    /**
+     * 最近一次该类作业（同刻创建时按 id 兜底）；预检查阻断守卫据此判定（M1 收尾守卫①）。
+     */
     Optional<Job> findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(Long taskId, Job.JobType jobType);
 
-    /** 该任务该类型尚未到终态的作业（互斥守卫判定用，M1 收尾守卫②）。 */
+    /**
+     * 该任务该类型尚未到终态的作业（互斥守卫判定用，M1 收尾守卫②）。
+     */
     Optional<Job> findFirstByTaskIdAndJobTypeAndStatusInOrderByIdDesc(Long taskId, Job.JobType jobType,
                                                                      Collection<Job.JobStatus> statuses);
 
@@ -45,7 +51,9 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                                                @Param("statuses") Collection<Job.JobStatus> statuses,
                                                Pageable pageable);
 
-    /** {@link #findInFlightRefsAfter} 的标量投影（恢复只需要这些列；进度等列不读，避免旧快照回写）。 */
+    /**
+     * {@link #findInFlightRefsAfter} 的标量投影（恢复只需要这些列；进度等列不读，避免旧快照回写）。
+     */
     interface InFlightJobRef {
         Long getId();
 
@@ -54,10 +62,14 @@ public interface JobRepository extends JpaRepository<Job, Long> {
         Job.JobType getJobType();
     }
 
-    /** 在途作业（看门狗扫描面，R-96 批 B）：只取指定状态，不 findAll() 全表。 */
+    /**
+     * 在途作业（看门狗扫描面）：只取指定状态，不 findAll() 全表。
+     */
     List<Job> findByStatusIn(Collection<Job.JobStatus> statuses);
 
-    /** 取消/终态权威快照：避免为 runner 边界检查水合 EAGER items 与 resultJson。 */
+    /**
+     * 取消/终态权威快照：避免为 runner 边界检查水合 EAGER items 与 resultJson。
+     */
     @Query("SELECT j.status AS status, j.cancelVersion AS cancelVersion FROM Job j WHERE j.id = :jobId")
     Optional<CancelState> findCancelStateById(@Param("jobId") Long jobId);
 
@@ -71,7 +83,9 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     @Query("DELETE FROM Job j WHERE j.taskId = :taskId")
     void deleteByTaskId(@Param("taskId") Long taskId);
 
-    /** 父作业行锁（I-3 子项插入路径）：与取消/终态条件 UPDATE 串行，避免检查后又被取消插进终态。 */
+    /**
+     * 父作业行锁（I-3 子项插入路径）：与取消/终态条件 UPDATE 串行，避免检查后又被取消插进终态。
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT j FROM Job j WHERE j.id = :jobId")
     Optional<Job> findByIdForUpdate(@Param("jobId") Long jobId);
@@ -79,9 +93,9 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     /**
      * 指纹摘要定向条件写（I-2）：只写 resultJson，且仅当父作业仍在途。
      *
-     * <p>预检查的 {@code run} 是长事务；旧实现 {@code findById + setResultJson + save} 会把
-     * 读出时刻的 status（RUNNING）随整行 UPDATE 写回，覆盖期间已提交的 CANCELLED。
-     * 定向 UPDATE 不碰 status，且 {@code WHERE status IN (...)} 在语句执行时重判。
+     * <p>预检查的 {@code run} 是长事务；若用 {@code findById + setResultJson + save} 整行回写，
+     * 会把读出时刻的 status（RUNNING）随 UPDATE 写回，覆盖期间已提交的 CANCELLED。
+     * 本方法定向 UPDATE 不碰 status，且 {@code WHERE status IN (...)} 在语句执行时重判。
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE Job j SET j.resultJson = :resultJson "
@@ -115,7 +129,9 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                              @Param("startedAt") LocalDateTime startedAt,
                              @Param("total") int total);
 
-    /** 终态同时推进持久取消版本，旧 runner 的共享写与本地加速都可被该版本围栏。 */
+    /**
+     * 终态同时推进持久取消版本，旧 runner 的共享写与本地加速都可被该版本围栏。
+     */
     @Modifying(clearAutomatically = true)
     @Query("UPDATE Job j SET j.status = :status, j.errorCount = :errorCount, "
             + "j.warningCount = :warningCount, j.progress = :processed, j.total = :total, "
@@ -130,7 +146,9 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                          @Param("finishedAt") LocalDateTime finishedAt,
                          @Param("inFlight") Collection<Job.JobStatus> inFlight);
 
-    /** 启动恢复只迁移状态、完成时刻与取消版本，不回写扫描时刻的旧进度。 */
+    /**
+     * 启动恢复只迁移状态、完成时刻与取消版本，不回写扫描时刻的旧进度。
+     */
     @Modifying(clearAutomatically = true)
     @Query("UPDATE Job j SET j.status = :status, j.finishedAt = :finishedAt, "
             + "j.cancelVersion = j.cancelVersion + 1 "
@@ -140,7 +158,9 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                                     @Param("finishedAt") LocalDateTime finishedAt,
                                     @Param("inFlight") Collection<Job.JobStatus> inFlight);
 
-    /** 取消状态与权威版本在同一条件 UPDATE 中提交。 */
+    /**
+     * 取消状态与权威版本在同一条件 UPDATE 中提交。
+     */
     @Modifying(clearAutomatically = true)
     @Query("UPDATE Job j SET j.status = :status, j.cancelVersion = j.cancelVersion + 1 "
             + "WHERE j.id = :jobId AND j.status IN :inFlight")

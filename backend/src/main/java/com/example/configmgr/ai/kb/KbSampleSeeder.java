@@ -55,12 +55,16 @@ import java.util.stream.Stream;
 @Slf4j
 public final class KbSampleSeeder {
 
-    /** classpath 下的样例根（构建期由 maven-resources-plugin 从 docs/kb-samples 拷入）。 */
+    /**
+     * classpath 下的样例根（构建期由 maven-resources-plugin 从 docs/kb-samples 拷入）。
+     */
     static final String CLASSPATH_ROOT = "kb-samples";
 
     private static final String MANIFEST = "manifest.json";
 
-    /** 跨实例播种锁（放在知识目录的父目录，与 staging 同级；不参与语料扫描）。 */
+    /**
+     * 跨实例播种锁（放在知识目录的父目录，与 staging 同级；不参与语料扫描）。
+     */
     private static final String LOCK_FILE = ".kb-samples-seed.lock";
 
     private final Path targetDir;
@@ -128,7 +132,9 @@ public final class KbSampleSeeder {
         }
     }
 
-    /** 非阻塞抢文件锁；同 JVM 已有线程持锁时按"别人在播"处理（而不是抛给调用方）。 */
+    /**
+     * 非阻塞抢文件锁；同 JVM 已有线程持锁时按"别人在播"处理（而不是抛给调用方）。
+     */
     private static FileLock tryLock(FileChannel channel) throws IOException {
         try {
             return channel.tryLock();

@@ -28,7 +28,9 @@ import java.lang.reflect.Type;
  */
 public class PlainTextToolResultConverter implements ToolCallResultConverter {
 
-	/** 非文本返回型的官方编码器（结构化对象仍然走 JSON）。 */
+	/**
+	 * 非文本返回型的官方编码器（结构化对象仍然走 JSON）。
+	 */
 	private static final DefaultToolCallResultConverter JSON = new DefaultToolCallResultConverter();
 
 	@Override

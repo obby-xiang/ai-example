@@ -15,7 +15,7 @@ import java.util.Optional;
 public interface TaskRepository extends JpaRepository<Task, Long> {
 
     /**
-     * 任务行锁（R1-13）：删除任务与建作业都以本行作为互斥点，统一 task → job 的加锁顺序。
+     * 任务行锁：删除任务与建作业都以本行作为互斥点，统一 task → job 的加锁顺序。
      *
      * <p>只锁任务行，不锁作业行。前置条件（缺一不可）：
      * <ul>
@@ -39,10 +39,14 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
      */
     Optional<Task> findFirstByAiCreateRunOrderByIdAsc(String aiCreateRun);
 
-    /** 同 {@link #findFirstByAiCreateRunOrderByIdAsc}：无 runId 时的键级幂等。 */
+    /**
+     * 同 {@link #findFirstByAiCreateRunOrderByIdAsc}：无 runId 时的键级幂等。
+     */
     Optional<Task> findFirstByAiCreateKeyOrderByIdAsc(String aiCreateKey);
 
-    /** createdAt 相同（同秒批量创建）时按 id 兜底，保证跨页顺序稳定（Q16①）。 */
+    /**
+     * createdAt 相同（同秒批量创建）时按 id 兜底，保证跨页顺序稳定（Q16①）。
+     */
     @Query("SELECT t FROM Task t ORDER BY t.createdAt DESC, t.id DESC")
     List<Task> findAllOrdered();
 

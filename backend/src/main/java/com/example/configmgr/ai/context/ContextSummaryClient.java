@@ -73,13 +73,19 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class ContextSummaryClient implements RollingSummarizer.Summarizer {
 
-	/** 摘要产物的定界开标签（与历史和提示词同一常量）。 */
+		/**
+	 * 摘要产物的定界开标签（与历史和提示词同一常量）。
+	 */
 	public static final String SUMMARY_OPEN = RollingSummarizer.SUMMARY_OPEN;
 
-	/** 摘要产物的定界闭标签（与历史和提示词同一常量）。 */
+		/**
+	 * 摘要产物的定界闭标签（与历史和提示词同一常量）。
+	 */
 	public static final String SUMMARY_CLOSE = RollingSummarizer.SUMMARY_CLOSE;
 
-	/** 一次模型补全（可替换：单测注入假实现，生产走本轮 runtime）。 */
+		/**
+	 * 一次模型补全（可替换：单测注入假实现，生产走本轮 runtime）。
+	 */
 	@FunctionalInterface
 	public interface ModelCall {
 
@@ -93,13 +99,19 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
 
 	private static final Logger log = LoggerFactory.getLogger(ContextSummaryClient.class);
 
-	/** 有界平台线程池（不是虚拟线程：见类注。守护线程 + 空闲回收）。 */
+		/**
+	 * 有界平台线程池（不是虚拟线程：见类注。守护线程 + 空闲回收）。
+	 */
 	private static final int POOL_THREADS = 4;
 
-	/** 待执行摘要的排队上限；队满即拒绝（宁可判"摘要不可用"，也不无限排队等一个挂住的请求）。 */
+		/**
+	 * 待执行摘要的排队上限；队满即拒绝（宁可判"摘要不可用"，也不无限排队等一个挂住的请求）。
+	 */
 	private static final int QUEUE_CAPACITY = 8;
 
-	/** 停机先停止接收新任务并等待在飞摘要收尾，超过此固定预算才取消。 */
+		/**
+	 * 停机先停止接收新任务并等待在飞摘要收尾，超过此固定预算才取消。
+	 */
 	private static final long SHUTDOWN_WAIT_SECONDS = 2L;
 
 	private static final AtomicInteger THREAD_NO = new AtomicInteger();
@@ -267,7 +279,9 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
 				queued.size(), active, this.executor.isTerminated());
 	}
 
-	/** 本客户端实际使用的执行池（诊断/用例断言"不是虚拟线程 + 有界"）。 */
+		/**
+	 * 本客户端实际使用的执行池（诊断/用例断言"不是虚拟线程 + 有界"）。
+	 */
 	ExecutorService executor() {
 		return this.executor;
 	}

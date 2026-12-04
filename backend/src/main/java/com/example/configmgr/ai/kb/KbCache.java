@@ -44,15 +44,21 @@ public class KbCache {
 
     public static final String DOC_PREFIX = "kb:cache:doc:";
 
-    /** 全局文档 id 索引（HASH 当 SET 用：field = 文档 id，value = 写入代次；30 分钟 TTL，成功写入及 304 活动时续期）。 */
+    /**
+     * 全局文档 id 索引（HASH 当 SET 用：field = 文档 id，value = 写入代次；30 分钟 TTL，成功写入及 304 活动时续期）。
+     */
     public static final String DOC_IDS_KEY = "kb:cache:docs";
 
     public static final String MANIFEST_KEY = "kb:cache:manifest";
 
-    /** 写入/回收的 fencing 代次；与读侧刷新通知版本分离，避免提前暴露半份清单。 */
+    /**
+     * 写入/回收的 fencing 代次；与读侧刷新通知版本分离，避免提前暴露半份清单。
+     */
     public static final String GENERATION_KEY = "kb:cache:manifest:generation";
 
-    /** hash tag 与无 tag 的 MANIFEST_KEY 同槽，允许 Cluster 执行 lease+manifest 双键 Lua。 */
+    /**
+     * hash tag 与无 tag 的 MANIFEST_KEY 同槽，允许 Cluster 执行 lease+manifest 双键 Lua。
+     */
     public static final String LOCK_KEY = "kb:cache:{kb:cache:manifest}:refresh:lock";
 
     static final String F_CONTENT = "content";
@@ -95,11 +101,15 @@ public class KbCache {
         this.store.touch(GENERATION_KEY);
     }
 
-    /** 单篇缓存条目。 */
+    /**
+     * 单篇缓存条目。
+     */
     public record DocEntry(String content, String etag, String sha, String updatedAt) {
     }
 
-    /** 清单缓存条目（{@code json} = manifest 原文，供各实例零回源重建）。 */
+    /**
+     * 清单缓存条目（{@code json} = manifest 原文，供各实例零回源重建）。
+     */
     public record ManifestEntry(String etag, String version, String json) {
     }
 
@@ -127,7 +137,9 @@ public class KbCache {
         this.store.hashPutAllIfGenerationAtMost(docKey(docId), F_GENERATION, fencedGeneration, hash);
     }
 
-    /** 内容未变但清单仍引用该文档时，只提升 fencing 代次；false = 正文已回收或属于更高代次。 */
+    /**
+     * 内容未变但清单仍引用该文档时，只提升 fencing 代次；false = 正文已回收或属于更高代次。
+     */
     public boolean isDocGenerationMarked(String docId, long generation) {
         return this.store.hashPutFieldIfPresentAndValueAtMost(docKey(docId), F_GENERATION,
                 Math.max(0L, generation));
@@ -142,7 +154,9 @@ public class KbCache {
         this.store.delete(docKey(docId));
     }
 
-    /** 旧刷新不能删除更高代次重新写入的正文；false = 本键由新刷新所有，保留索引待其对账。 */
+    /**
+     * 旧刷新不能删除更高代次重新写入的正文；false = 本键由新刷新所有，保留索引待其对账。
+     */
     public boolean isDocDeleted(String docId, long generation) {
         return this.store.deleteDocIfGenerationAtMost(docKey(docId), F_GENERATION, Math.max(0L, generation));
     }
@@ -204,7 +218,9 @@ public class KbCache {
         putDocIds(List.of(docId), generation);
     }
 
-    /** 从全局索引摘除文档 id（正文键回收成功后调用；失败由调用方留待下一轮重试）。 */
+    /**
+     * 从全局索引摘除文档 id（正文键回收成功后调用；失败由调用方留待下一轮重试）。
+     */
     public void removeDocId(String docId) {
         if (StringUtils.isBlank(docId)) {
             return;
@@ -212,7 +228,9 @@ public class KbCache {
         this.store.hashDeleteFields(DOC_IDS_KEY, List.of(docId));
     }
 
-    /** 与正文同一道代次闸：旧回收不能摘掉新刷新刚重建的回收线索。 */
+    /**
+     * 与正文同一道代次闸：旧回收不能摘掉新刷新刚重建的回收线索。
+     */
     public boolean isDocIdRemoved(String docId, long generation) {
         if (StringUtils.isBlank(docId)) {
             return true;
@@ -228,7 +246,9 @@ public class KbCache {
         return Optional.of(new ManifestEntry(hash.get(F_ETAG), hash.get(F_VERSION), hash.get(F_JSON)));
     }
 
-    /** manifest JSON 与通知 version 在同一个 HASH、同一条 Lua 中发布，lease token 失效时拒绝。 */
+    /**
+     * manifest JSON 与通知 version 在同一个 HASH、同一条 Lua 中发布，lease token 失效时拒绝。
+     */
     public boolean isManifestPublished(ManifestEntry entry, long generation, String leaseToken) {
         long fencedGeneration = Math.max(0L, generation);
         Map<String, String> hash = new LinkedHashMap<>();
@@ -258,12 +278,16 @@ public class KbCache {
         }
     }
 
-    /** 在读取本轮回收差集之前取号；迟到的旧刷新因此只能回收自己这一代。 */
+    /**
+     * 在读取本轮回收差集之前取号；迟到的旧刷新因此只能回收自己这一代。
+     */
     public long nextGeneration() {
         return this.store.incr(GENERATION_KEY);
     }
 
-    /** 抢刷新权（{@code SET NX PX}）。 */
+    /**
+     * 抢刷新权（{@code SET NX PX}）。
+     */
     public boolean lock(String token, Duration ttl) {
         return this.store.setIfAbsent(LOCK_KEY, token, ttl);
     }
@@ -276,7 +300,9 @@ public class KbCache {
         return this.store.compareAndExpire(LOCK_KEY, token, ttl);
     }
 
-    /** 放刷新权（Lua 比对 token 才删；不会删掉别人的锁）。 */
+    /**
+     * 放刷新权（Lua 比对 token 才删；不会删掉别人的锁）。
+     */
     public boolean isUnlocked(String token) {
         return this.store.compareAndDelete(LOCK_KEY, token);
     }
@@ -313,7 +339,9 @@ public class KbCache {
         return isUnlocked(token);
     }
 
-    /** 诊断：键的 TTL（{@code -1} 无 TTL；{@code null} = 存储未实现）。 */
+    /**
+     * 诊断：键的 TTL（{@code -1} 无 TTL；{@code null} = 存储未实现）。
+     */
     public Duration ttl(String key) {
         return this.store.ttl(key);
     }

@@ -149,7 +149,9 @@ public class RedisKbCacheStore implements KbCacheStore {
             return value
             """, Long.class);
 
-    /** 30 分钟 = 默认 10 分钟刷新周期的 3 倍，允许两次短暂失败后由下一次恢复刷新续期。 */
+    /**
+     * 30 分钟 = 默认 10 分钟刷新周期的 3 倍，允许两次短暂失败后由下一次恢复刷新续期。
+     */
     private static final Duration CACHE_TTL = Duration.ofMinutes(30);
 
     /**

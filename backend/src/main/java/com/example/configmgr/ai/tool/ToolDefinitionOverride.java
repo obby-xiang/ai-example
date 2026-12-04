@@ -37,7 +37,9 @@ public record ToolDefinitionOverride(
         return StringUtils.isNotBlank(inputSchema);
     }
 
-    /** 是否已发布（未写 status 视为已发布：YAML 阶段没有草稿工作流）。 */
+    /**
+     * 是否已发布（未写 status 视为已发布：YAML 阶段没有草稿工作流）。
+     */
     @JsonProperty("published")
     public boolean isPublished() {
         return StringUtils.isBlank(status) || "published".equalsIgnoreCase(status);
@@ -48,12 +50,16 @@ public record ToolDefinitionOverride(
         return isPublished();
     }
 
-    /** 模型侧 name：缺省等于 toolKey（新工具不必写两遍）。 */
+    /**
+     * 模型侧 name：缺省等于 toolKey（新工具不必写两遍）。
+     */
     public String effectiveModelName() {
         return StringUtils.defaultIfBlank(modelName, toolKey);
     }
 
-    /** UI 用 i18n key：缺省按约定推导 `tool.<toolKey>.title`。 */
+    /**
+     * UI 用 i18n key：缺省按约定推导 `tool.<toolKey>.title`。
+     */
     public String effectiveTitleKey() {
         return StringUtils.defaultIfBlank(titleKey, "tool." + toolKey + ".title");
     }

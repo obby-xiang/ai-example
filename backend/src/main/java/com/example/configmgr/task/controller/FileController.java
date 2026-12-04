@@ -341,7 +341,9 @@ public class FileController {
                 .body(zip);
     }
 
-    /** 每个请求编码挑一个文件（EXPORT 优先、回退 UPLOAD；保持请求顺序、编码去重）。 */
+    /**
+     * 每个请求编码挑一个文件（EXPORT 优先、回退 UPLOAD；保持请求顺序、编码去重）。
+     */
     private static List<TaskFile> selectOnePerCode(List<TaskFile> taskFiles, List<String> codes) {
         List<TaskFile> selected = new ArrayList<>();
         for (String code : codes) {
@@ -412,7 +414,7 @@ public class FileController {
     }
 
     /**
-     * R1-13/I-4：写盘前锁任务行（而不是只 exists 一次）。
+     * 写盘前锁任务行（而不是只 exists 一次）。
      *
      * <p>只 exists 仍有 C1 同类窗口：INSERT 已发出未提交 → 删除提交看不到 → INSERT 后提交成孤儿；
      * H2 FK 不挡这个窗口。与 TaskService.delete 共用 task 行锁后，先写则删除等待并级联，

@@ -13,7 +13,9 @@ import java.io.IOException;
  */
 public class ToStringKeySerializer extends StdSerializer<Object> {
 
-    /** 转字符串键序列化器实例 */
+    /**
+     * 转字符串键序列化器实例
+     */
     public static final ToStringKeySerializer INSTANCE = new ToStringKeySerializer();
 
     private ToStringKeySerializer() {

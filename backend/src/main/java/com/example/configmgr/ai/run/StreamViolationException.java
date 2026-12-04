@@ -21,22 +21,34 @@ import lombok.Getter;
 @Getter
 public class StreamViolationException extends RuntimeException {
 
-	/** 取消（用户/前端主动取消，终态为 {@code done{cancelled:true}}，永不重试）。 */
+		/**
+	 * 取消（用户/前端主动取消，终态为 {@code done{cancelled:true}}，永不重试）。
+	 */
 	public static final String CANCELLED = ErrorCodes.AI_RUN_CANCELLED;
 
-	/** 首包静默超时（{@code app.ai.resilience.first-byte-timeout}）。 */
+		/**
+	 * 首包静默超时（{@code app.ai.resilience.first-byte-timeout}）。
+	 */
 	public static final String FIRST_BYTE_TIMEOUT = ErrorCodes.UPSTREAM_FIRST_BYTE_TIMEOUT;
 
-	/** 事件间静默超时（{@code app.ai.resilience.inter-event-timeout}）。 */
+		/**
+	 * 事件间静默超时（{@code app.ai.resilience.inter-event-timeout}）。
+	 */
 	public static final String SILENT_TIMEOUT = ErrorCodes.UPSTREAM_SILENT_TIMEOUT;
 
-	/** 单轮总预算耗尽（{@code app.ai.resilience.total-budget}）。 */
+		/**
+	 * 单轮总预算耗尽（{@code app.ai.resilience.total-budget}）。
+	 */
 	public static final String TOTAL_BUDGET = ErrorCodes.TOTAL_BUDGET_EXCEEDED;
 
-	/** 缺终帧：流"正常"结束却从未出现带 finishReason 的终帧（TCP 静默 FIN 的典型形态）。 */
+		/**
+	 * 缺终帧：流"正常"结束却从未出现带 finishReason 的终帧（TCP 静默 FIN 的典型形态）。
+	 */
 	public static final String INCOMPLETE = ErrorCodes.UPSTREAM_STREAM_INCOMPLETE;
 
-	/** 连接被中断（premature close / reset / EOF）。 */
+		/**
+	 * 连接被中断（premature close / reset / EOF）。
+	 */
 	public static final String CONNECTION_BROKEN = ErrorCodes.UPSTREAM_CONNECTION_BROKEN;
 
 	/**
@@ -45,7 +57,9 @@ public class StreamViolationException extends RuntimeException {
 	 */
 	public static final String STATE_UNAVAILABLE = ErrorCodes.AI_REDIS_UNAVAILABLE;
 
-	/** 其它上游流错误。 */
+		/**
+	 * 其它上游流错误。
+	 */
 	public static final String STREAM_ERROR = ErrorCodes.UPSTREAM_STREAM_ERROR;
 
 	/**
@@ -58,7 +72,9 @@ public class StreamViolationException extends RuntimeException {
 
 	private final String code;
 
-	/** CANCELLED 是否来自主动停止整轮；HITL 拒绝/放弃当前动作显式为 false。 */
+		/**
+	 * CANCELLED 是否来自主动停止整轮；HITL 拒绝/放弃当前动作显式为 false。
+	 */
 	private final boolean userStopped;
 
 	public StreamViolationException(String code, String message) {

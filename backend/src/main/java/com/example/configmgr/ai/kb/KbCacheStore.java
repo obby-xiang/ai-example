@@ -49,7 +49,9 @@ public interface KbCacheStore {
 
     boolean hashDeleteFieldIfValueAtMost(String key, String field, long generation);
 
-    /** 诊断用：{@code -1} = 无 TTL，{@code -2} = 不存在，{@code null} = 未提供。 */
+    /**
+     * 诊断用：{@code -1} = 无 TTL，{@code -2} = 不存在，{@code null} = 未提供。
+     */
     default Duration ttl(String key) {
         return null;
     }

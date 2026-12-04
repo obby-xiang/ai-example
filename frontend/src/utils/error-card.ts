@@ -19,7 +19,7 @@
  *   已有**专属 Alert**（alert-busy-conflict / alert-pool-saturated / alert-degraded），
  *   不重复出卡（见 `DEDICATED_ALERT_CODES`）。
  *
- * 批次2（AR-05 / AR-09 / AR-13）两层文案：
+ * 两层文案：
  * - **码面不坍缩**：派生后缀（`_AFTER_PARTIAL` / `_AFTER_TOOL_SIDE_EFFECT`）不再被静默削掉；
  *   完整码留在 {@link ErrorCard#code}，基础码另记 {@link ErrorCard#baseCode}，后缀语义记
  *   {@link ErrorCard#derived}，标题与摘要按后缀各说各的现场（三态不再共用一句）。
@@ -40,7 +40,7 @@ export interface ErrorCard {
     variant: ErrorCardVariant
     /** 卡头标题 */
     title: string
-    /** 用户向短句（批次2 新增；本地化，首屏正文，不承载后端原文/机器码） */
+    /** 用户向短句（本地化，首屏正文，不承载后端原文/机器码） */
     summary: string
     /**
      * 诊断详情（= 现实错误文案，逐字透传，不编造额度/时刻等本仓拿不到的量）。
@@ -75,7 +75,7 @@ const FILTER_RE = /content[_-]?filter|safety|policy|安全策略|内容过滤|�
 const CONTEXT_RE = /context[_-]?length|context[_-]?window|max[_-]?tokens|too[_-]?long|上下文(长度)?(超限|超出)|超长|token\s*超/i
 
 /**
- * R-09 派生后缀（基础码 + 现场）。批次2 起**不再削回**：后缀携带自己的标题标签与用户向短句，
+ * 派生后缀（基础码 + 现场）：后缀携带自己的标题标签与用户向短句，
  * 完整码逐字保留在 {@link ErrorCard#code}，基础码另存 {@link ErrorCard#baseCode}。
  */
 const DERIVED_SUFFIXES: ReadonlyArray<{ suffix: string; kind: Exclude<ErrorCardDerived, null> }> = [
@@ -134,7 +134,7 @@ const CODE_CARD_TEXT: Record<string, { title: string; guide: string }> = {
 }
 
 /**
- * 用户向摘要（批次2）：一码一句的**本地化短句**，不承载后端原文。
+ * 用户向摘要：一码一句的**本地化短句**，不承载后端原文。
  * 查表顺序 = 完整码 → 基础码 → 变体兜底；派生后缀在基础摘要后再追加一句现场说明。
  */
 const CODE_SUMMARY_KEY: Record<string, string> = {
@@ -165,11 +165,12 @@ const CODE_VARIANT: Record<string, ErrorCardVariant> = {
     CONTENT_FILTERED: 'filter'
 }
 
-/** 三变体文案（demo v7.7 裁决区 08 逐字；`detail` 由调用方喂现实文案）。
+/**
+ * 三变体文案（`detail` 由调用方喂现实文案）。
  *
- * i18n L-69：只存 locale key（`ai.card.error.*`），建卡时经 {@link translate} 取当前语言文本 ——
+ * 只存 locale key（`ai.card.error.*`），建卡时经 {@link translate} 取当前语言文本 ——
  * `detail` 本就是"错误发生那一刻的后端原文"，标题/引导/按钮同属**建卡定格**的文本，不随后续
- * 切语言回翻（卡片是要留档的一轮现场）。批次2 的 `summary` 同属建卡定格。
+ * 切语言回翻（卡片是要留档的一轮现场）。`summary` 同属建卡定格。
  */
 const VARIANT_TEXT_KEY: Record<Exclude<ErrorCardVariant, 'generic'>, {
     title: string;

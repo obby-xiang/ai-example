@@ -5,7 +5,9 @@ import com.google.common.util.concurrent.RateLimiter;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-/** Bounds repeated diagnostic messages without changing the calling control flow. */
+/**
+ * Bounds repeated diagnostic messages without changing the calling control flow.
+ */
 public final class LogSampling {
 
 	private static final double PERMITS_PER_SECOND = 1.0d / 60.0d;

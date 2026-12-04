@@ -310,7 +310,7 @@ async function initEngine(): Promise<void> {
       return
     }
     if (!host.value) {
-      // 宿主已卸载（与 onBeforeUnmount 的竞态，红队 RR1 场景）：实例无从创建，必须显式结算，
+      // 宿主已卸载（与 onBeforeUnmount 的竞态）：实例无从创建，必须显式结算，
       // 否则 `await readyPromise` 的调用方永久悬挂 —— 整条回灌链（loadTask → 工具执行器）不 settle
       failReady(t('sheet.engineUnmounted'))
       return
@@ -375,7 +375,7 @@ function applyReadOnly(): void {
   }
 }
 
-// R-136 收口修 F2（红队 MAJOR-3）：只读态**场内翻转**（导出完成 ⟹ isReadOnly false→true）时
+// 只读态**场内翻转**（导出完成 ⟹ isReadOnly false→true）时
 // 已加载的工作表须即时重保护，否则第 3 步结果表格在只读壳内仍可键盘编辑（内存态，零落库）。
 watch(() => props.readOnly, applyReadOnly)
 
@@ -554,7 +554,7 @@ function selectionOf(
 const sheetAdapters = new WeakMap<SpreadWorksheet, SheetAdapter>()
 
 /**
- * 程序化载入代数（交互专项 2026-10-25）：每次 `fromJSON` / 程序化落数据递增。
+ * 程序化载入代数：每次 `fromJSON` / 程序化落数据递增。
  *
  * <p>为什么需要它：预览计划的行值是按"载入完成那一刻"的表格算的；`fromJSON` 可能复用
  * 同一工作表对象之外的路径（重跑导出、上传新文件、换任务重载），仅靠实例身份抓不到
@@ -671,7 +671,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
           logCaughtError(error, 'components/SpreadGrid.vue:645')
         return { applied, error }
       }
-      // 边界只算一次（复审 I-B/M2）：getRowCount/getColumnCount 与 live() 一样可能在
+      // 边界只算一次：getRowCount/getColumnCount 与 live() 一样可能在
       // "在册但失活"的引擎上抛错 —— 一并纳入 try，绝不违反"writeCells 不 throw"的契约。
       let rows: number
       let cols: number

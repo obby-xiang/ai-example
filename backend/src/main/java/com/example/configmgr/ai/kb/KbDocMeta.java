@@ -50,22 +50,30 @@ public record KbDocMeta(
         summary = StringUtils.defaultString(summary);
     }
 
-    /** 文档在源侧的相对路径（缺省 {@code <id>.md}）。 */
+    /**
+     * 文档在源侧的相对路径（缺省 {@code <id>.md}）。
+     */
     public String effectiveFile() {
         return StringUtils.isBlank(file) ? id + ".md" : file;
     }
 
-    /** 换一份内容 sha（只换元数据，不动正文/切块）。 */
+    /**
+     * 换一份内容 sha（只换元数据，不动正文/切块）。
+     */
     public KbDocMeta withSha(String newSha) {
         return new KbDocMeta(id, title, summary, tags, aliases, newSha, updatedAt, file, terms, aliasesEn);
     }
 
-    /** 换一份摘要（提示词目录用）。 */
+    /**
+     * 换一份摘要（提示词目录用）。
+     */
     public KbDocMeta withSummary(String newSummary) {
         return new KbDocMeta(id, title, newSummary, tags, aliases, sha, updatedAt, file, terms, aliasesEn);
     }
 
-    /** 摘要的展示文本：优先 summary，其次标题（目录里不出现空摘要行）。 */
+    /**
+     * 摘要的展示文本：优先 summary，其次标题（目录里不出现空摘要行）。
+     */
     public String displaySummary() {
         return StringUtils.isBlank(summary) ? title : summary;
     }

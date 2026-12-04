@@ -32,15 +32,15 @@ import java.util.regex.Pattern;
  * 文件存储：<b>数据库只存相对存储键</b>，实际路径每次由当前实例的 {@code app.file.storage-path} 解析。
  *
  * <h2>为什么键与路径必须拆开</h2>
- * 旧实现把 {@code target.toAbsolutePath()} 直接写进 {@code task_files.storage_path}。于是
+ * 如果把 {@code target.toAbsolutePath()} 直接写进 {@code task_files.storage_path}，会带来三类问题：
  * <ul>
  * <li>多实例（共享盘/同一挂载点）下 A 实例写本机绝对路径、B 实例按同一行读 → 读到的是
  * B 机器上不存在的路径；</li>
  * <li>即使单实例，只要重启时 JVM 工作目录变了（换 shell 目录、换服务单元、容器内 CWD 不同），
- * 库里所有历史 {@code storage_path} 立刻失效；</li>
+ * 库里已有的 {@code storage_path} 立刻失效；</li>
  * <li>库里存本机绝对路径本身也是信息泄露面（错误消息会带出目录结构）。</li>
  * </ul>
- * 现口径：{@link #store}/{@link #allocate} 返回 {@link StoredFile}（{@code key} 是 UUID + 扩展名，
+ * 口径：{@link #store}/{@link #allocate} 返回 {@link StoredFile}（{@code key} 是 UUID + 扩展名，
  * 相对基目录），调用方把 {@code key} 落库、把 {@code path} 交给写盘 API（如
  * {@code ExcelWriter#write}）；读取/摘要/删除一律经 {@link #resolve(String)} 还原成本实例路径。
  *
@@ -217,7 +217,7 @@ public class FileStorageService {
      * <li>必须在同一事务内调用（提交/回滚才有意义）；无同步可挂时立即删除 —— 此时没有回滚可言；</li>
      * <li>回调在<b>提交线程</b>上执行，异常不外抛（见 {@link #deleteInCallback}）：删旧件失败只留
      * WARN，不能连累同批其它同步器（{@code JobTerminalWriter} 的终态落写就在同一批里）；</li>
-     * <li><b>不重试</b>：没有扫描器（本批不做保留期/孤儿清理），失败件等下次覆盖或任务删除时再清。</li>
+     * <li><b>不重试</b>：不设保留期/孤儿清理扫描器，失败件等下次覆盖或任务删除时再清。</li>
      * </ul>
      */
     public void deleteAfterCommit(String key) {

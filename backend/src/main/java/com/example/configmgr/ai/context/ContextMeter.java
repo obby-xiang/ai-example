@@ -52,10 +52,14 @@ import java.util.Map;
  */
 public final class ContextMeter {
 
-	/** 真值来源标记：上游给了 usage。 */
+		/**
+	 * 真值来源标记：上游给了 usage。
+	 */
 	public static final String SOURCE_STREAM = "stream";
 
-	/** 真值来源标记：回退到估算器（前端据此显示 {@code ≈}）。 */
+		/**
+	 * 真值来源标记：回退到估算器（前端据此显示 {@code ≈}）。
+	 */
 	public static final String SOURCE_ESTIMATE = "estimate";
 
 	private int promptTokens;
@@ -74,7 +78,9 @@ public final class ContextMeter {
 
 	private String model;
 
-	/** 最后一个非空帧的 {@code prompt_tokens}（不论 R4 是否采纳；B1 诊断/合法下降用）。 */
+		/**
+	 * 最后一个非空帧的 {@code prompt_tokens}（不论 R4 是否采纳；B1 诊断/合法下降用）。
+	 */
 	private int lastPromptTokens;
 
 	private boolean lastMeasured;
@@ -154,7 +160,9 @@ public final class ContextMeter {
 		return this.lastMeasured ? this.lastPromptTokens : 0;
 	}
 
-	/** 是否至少见过一个非空 usage 帧（含被 R4 判脏的帧）。 */
+		/**
+	 * 是否至少见过一个非空 usage 帧（含被 R4 判脏的帧）。
+	 */
 	public boolean lastMeasured() {
 		return isLastMeasured();
 	}
@@ -181,17 +189,23 @@ public final class ContextMeter {
 		return this.measured ? this.completionTokens : 0;
 	}
 
-	/** 采集到的非空 usage 帧数（诊断面：{@code done.usage.frames}）。 */
+		/**
+	 * 采集到的非空 usage 帧数（诊断面：{@code done.usage.frames}）。
+	 */
 	public int frames() {
 		return this.frames;
 	}
 
-	/** 被判脏的帧数（{@code prompt} 回退）。 */
+		/**
+	 * 被判脏的帧数（{@code prompt} 回退）。
+	 */
 	public int dirty() {
 		return this.dirty;
 	}
 
-	/** 上游给出的模型名（取<b>首个非空 metadata</b> 的 model：流式聚合的后续帧常不带它，末帧取会丢）。 */
+		/**
+	 * 上游给出的模型名（取<b>首个非空 metadata</b> 的 model：流式聚合的后续帧常不带它，末帧取会丢）。
+	 */
 	public String model() {
 		return this.model;
 	}

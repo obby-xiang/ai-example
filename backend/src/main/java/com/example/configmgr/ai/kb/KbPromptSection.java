@@ -30,7 +30,9 @@ public class KbPromptSection {
 
     private final KbService kbService;
 
-    /** 渲染精简后缀；未启用时不占系统消息，目录不再进入提示词。 */
+    /**
+     * 渲染精简后缀；未启用时不占系统消息，目录不再进入提示词。
+     */
     public String render() {
         if (!this.kbService.enabled()) {
             return "";

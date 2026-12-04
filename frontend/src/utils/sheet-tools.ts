@@ -38,7 +38,7 @@ export const SHEET_WRITE_LARGE_ROW_THRESHOLD = 200
 export const SHEET_WRITE_HARD_MAX_CELLS = 100_000
 export const SHEET_FINGERPRINT_COLUMNS = 2
 /**
- * 撤销深度（AI 表格工具治理批，2026-10-22 裁决）：1 → 3。
+ * 撤销深度：3。
  *
  * <p>
  * 3 覆盖"改错 → 再改 → 退回"这条最常见的三步；5 会让"最旧那层早已语义失真"（用户记不住）。
@@ -62,7 +62,7 @@ export interface SheetCellUpdate {
 }
 
 /**
- * 一次 `writeCells` 的落笔回报（**不 throw**，复审 I-1）。
+ * 一次 `writeCells` 的落笔回报（**不 throw**）。
  *
  * <p>为什么必须回报而不是"要么全成要么抛"：适配器内部是**逐列 / 逐 run 的 `setArray`**，
  * 一个 chunk 中途失败时可能已经落了一部分。调用方（`applySheetPlan`）若按"整块已写/整块未写"
@@ -107,7 +107,7 @@ export interface SheetAdapter {
   /**
    * 批量写单元格。
    *
-   * <p><b>契约（2026-10-29 复审 I-1）</b>：**不 throw**。返回真实落笔的 `applied` 集合与
+   * <p><b>契约</b>：**不 throw**。返回真实落笔的 `applied` 集合与
    * 可选 `error`；中途失败时 `applied` = 失败前已落的部分（可为空）。"越界 / 不可写"的更新
    * 直接不出现在 `applied` 里 —— 调用方据此算真实格数、撤销补丁与上色，不再按 chunk 猜。
    */
@@ -151,7 +151,7 @@ export interface SheetAdapter {
    *
    * <p>为什么单列：`SheetContext.version` / `sheetMeta.sheetVer` 曾直接取
    * `workspace.dataVersion`，那是**工作区全局**计数 —— 记一条无关动作也会自增，
-   * 读工具回报的"版本"与"表格是否被改过"因此对不上（2026-10-29 修复）。
+   * 读工具回报的"版本"与"表格是否被改过"因此对不上。
    * 适配器不实现时由 {@link sheetContentVersionOf} 按 `loadGeneration` 派生表内计数。
    */
   contentVersion?(): number
@@ -1166,10 +1166,10 @@ function changesToUpdates(changes: readonly SheetChange[]): SheetCellUpdate[] {
 }
 
 /**
- * 把更新按**行**切块（`SHEET_WRITE_CHUNK_ROWS` 名字即行数；复审 I-1 顺手闭合）。
+ * 把更新按**行**切块（`SHEET_WRITE_CHUNK_ROWS` 名字即行数）。
  *
- * <p>旧实现按"更新条数"切：多列更新时一块可能切在某一行的中间 ⇒ 半批失败会留"半行已改"，
- * 且与常量名/注释（"500 行"）不符。按行切保证一块内是完整的若干行。
+ * <p>为什么按行切：多列更新时若按"更新条数"切，一块可能切在某一行的中间 ⇒ 半批失败会留"半行已改"。
+ * 按行切保证一块内是完整的若干行。
  */
 function chunkUpdates(updates: SheetCellUpdate[], rowsPerChunk = SHEET_WRITE_CHUNK_ROWS): SheetCellUpdate[][] {
   if (updates.length === 0) return []
@@ -1199,7 +1199,7 @@ function chunkUpdates(updates: SheetCellUpdate[], rowsPerChunk = SHEET_WRITE_CHU
  *
  * <p>
  * 两条路径的上界 = `min(硬顶, app.ai.sheet.projection-max-columns)`。
- * **选区分支不设列上限**（2026-10-22 裁决：用户亲手框选 = 逐次授权；方案 §8 K-11 / §10 O-9）——
+ * **选区分支不设列上限**（用户亲手框选 = 逐次授权）——
  * 行数（≤20）与字符数（≤2000）两道硬闸对选区同样生效。
  */
 function projectedColumns(ctx: SheetContext, args: SheetArgs, resolved: ResolvedScope): number[] {
@@ -1947,7 +1947,7 @@ function nextPlanId(toolCallId: string): string {
   return `${toolCallId || 'plan'}-${planSequence}`
 }
 
-// ── 预览身份（用户 2026-10-25「同文件后写可覆盖」口径） ──────────────────────
+// ── 预览身份（「同文件后写可覆盖」口径） ──────────────────────────────────────
 //
 // previewId 只回答一件事：**这张卡还是不是当前这张表、这份内容的卡**。
 // 不逐格比对（那是另一套 CAS），也不引入 summaryHash —— 身份由四个已有事实拼成：
@@ -2013,7 +2013,7 @@ const derivedContentVersions = new WeakMap<SheetAdapter, { loadGeneration: numbe
  * <li>适配器给了 `contentVersion()` ⇒ 以它为准（真表格：载入 / AI 写入 / 用户手改都 +1）；</li>
  * <li>没给（纯数据面适配器 / 单测桩）⇒ 按**该适配器**的 `loadGeneration` 派生：同表重载 +1，
  * 其余一概不动。**不读 `workspace.dataVersion`** —— 全局工作区计数与"这张表是否被改过"
- * 无关，拿它当 `sheetVer` 会把无关 touch 误判成表被修改（2026-10-29 修复）。</li>
+ * 无关，拿它当 `sheetVer` 会把无关 touch 误判成表被修改。</li>
  * </ol>
  *
  * <p>本函数只回答"表内版本是多少"，**不是**预览硬闸：硬闸见 `isPreviewIdentityMismatch`
@@ -2225,7 +2225,7 @@ export function planPreviewText(plan: SheetWritePlan | null): string {
  * <p>R3-02：不得再声称“仅在浏览器内存” —— 导入向导离开第 1 步会整表写回服务端文件，
  * 回执须把这条写回路径和“此刻尚未保存到服务端”同时说清。
  *
- * @param override 实际落笔数（复审 I-1）：适配器可能过滤掉越界/不可写更新 ⇒ 回执不得用
+ * @param override 实际落笔数：适配器可能过滤掉越界/不可写更新 ⇒ 回执不得用
  *   `plan.cellsCount` 冒充"真的改了这么多"。缺省 = 计划全量（历史调用点不变）。
  */
 export function planAppliedText(
@@ -3217,8 +3217,8 @@ export type ApplySheetPlanOutcome =
  * 卡面在计数档下会先请求重算（`replanSheet`）；sample 到这里也先物化 full 计划，
  * 沿用同一身份/指纹闸与最终计划状态，绝不把未物化格报成适配器忽略。
  *
- * <p><b>中途异常（2026-10-29）</b>：分块写入可能只落了前面几块就抛错（引擎错 / 表被重建）。
- * 旧实现让异常直接冒泡 ⇒ 卡面无回执、已写部分没有撤销登记。现在：已写部分**登记撤销**、
+ * <p><b>中途异常</b>：分块写入可能只落了前面几块就抛错（引擎错 / 表被重建）。
+ * 若让异常直接冒泡 ⇒ 卡面无回执、已写部分没有撤销登记。故：已写部分**登记撤销**、
  * 回执如实 `failed` 并报**实际写入格数**，计划置 `failed`（重放不再写一格）。
  * 这是"部分成功"的诚实形态，不是整批成功。
  */
@@ -3260,7 +3260,7 @@ function* applySheetPlanProgram(ctx: SheetContext, plan: SheetWritePlan): SheetP
       }
     }
   }
-  // 分块写入：适配器**如实回报**实际落笔（`applied` / `error`，复审 I-1）；不再按块猜
+  // 分块写入：适配器**如实回报**实际落笔（`applied` / `error`）；不按块猜
   const chunks = chunkUpdates(changesToUpdates(plan.changes))
   const appliedUpdates: SheetCellUpdate[] = []
   let failure: { error: unknown } | null = null
@@ -3275,7 +3275,7 @@ function* applySheetPlanProgram(ctx: SheetContext, plan: SheetWritePlan): SheetP
   const written = selectAppliedChanges(plan.changes, appliedUpdates)
   const appliedCells = written.length
   const writtenRows = new Set(written.map((change) => change.row)).size
-  // 复审 I-A：计划有格但**一格都没落**（适配器静默过滤）≠ 成功 —— 与计数档同口径，
+  // 计划有格但**一格都没落**（适配器静默过滤）≠ 成功 —— 与计数档同口径，
   // 否则卡面 tag 成功、正文写"改动 0 格"，且计划被消费（同一张卡无法重试）。
   const nothingApplied = failure === null && plan.changes.length > 0 && appliedCells === 0
   const incomplete = failure === null && appliedCells !== plan.changes.length
@@ -3494,7 +3494,7 @@ function undoReverseChanges(entry: SheetUndoEntry): SheetChange[] {
  * <li><b>不承诺 Ctrl+Z</b>：本栈与用户撤销栈完全独立（共用就回答不了"哪一笔记的是 AI"）。</li>
  * </ol>
  *
- * <p><b>工具安全边界批（2026-10-25 裁决）</b>：本函数是"低层执行"，<b>不是</b>可被模型直接触发的入口 ——
+ * <p><b>工具安全边界</b>：本函数是"低层执行"，<b>不是</b>可被模型直接触发的入口 ——
  * 撤销会覆盖当前表格数据，必须经用户在预览卡上确认（{@link planUndo} → {@link applyUndoPlan}）。
  * 前端工具执行器（{@code frontend-tools.ts}）因此不再直接调用本函数。
  */
@@ -3530,7 +3530,7 @@ export function undoLastSheetEditAsync(
 /**
  * 反向补丁落笔 + 弹栈 + 清已应用色（撤销的唯一写入点；调用方须已判定无冲突）。
  *
- * <p><b>部分回写（复审 I-C）</b>：适配器可能静默少写（越界/列映射收缩）或中途失败。
+ * <p><b>部分回写</b>：适配器可能静默少写（越界/列映射收缩）或中途失败。
  * 这时**不得**弹栈、也不得声称"回到修改前值"：把**尚未回写**的格保留在栈顶
  * （`changes` / `appliedValues` / `cellsCount` / `rowsCount` 一并收缩到剩余格），
  * 使重试只针对剩余格、且不被冲突闸误拦（剩余格的现值仍等于其 `appliedValues`）。
@@ -3856,7 +3856,7 @@ export async function replanSheetAsync(
 export function needsSheetPreview(name: string, args: SheetArgs): boolean {
   if (name === 'replace_values' || name === 'update_rows') return true
   if (name === 'normalize_column') return args.commit === true
-  // 撤销会覆盖当前表格数据，不能当成"无后果的即时动作"（用户 2026-10-25 裁决）
+  // 撤销会覆盖当前表格数据，不能当成"无后果的即时动作"
   if (name === 'undo_last_sheet_edit') return true
   return false
 }

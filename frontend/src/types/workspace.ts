@@ -55,7 +55,7 @@ export type PageHandler = (
 ) => unknown | Promise<unknown>
 
 /**
- * 页面级上下文（批次5A 的「声明即全集」口径）：这些字段是「当前任务 / 当前页」的事实，
+ * 页面级上下文（「声明即全集」口径）：这些字段是「当前任务 / 当前页」的事实，
  * 进入某页时**整体声明** —— 没声明的一律回中性值，跨页残留会让下一轮上下文报错页。
  *
  * @see WorkspaceContract.enterPage
@@ -72,7 +72,7 @@ export interface WorkspaceSnapshot {
    * **实现上与 `pageId` 同值**（路由页 id 的镜像，见 `stores/workspace.ts#enterPage` 的回退）；
    * 合法值域 = tasks / export / import / definitions / data。
    *
-   * <p><b>设置类页面（AI 设置 / AI 反馈）不上报 `settings`</b>（批次5A 显式记录）：后端 page 是
+   * <p><b>设置类页面（AI 设置 / AI 反馈）不上报 `settings`</b>：后端 page 是
    * **闭集** —— `ContextFieldGate#page` 只放行 `ContextBuilder.PAGE_LABELS` 里的五个 id，未知值会被
    * 降级成 `unknown`（每轮一条降级日志、提示词渲染成「未知页面」）。故这两页按「不在工作区内」处理：
    * 复位到默认页 `tasks` + 任务态中性，**不虚增页面 id**（要真加 `settings`，须后端白名单、

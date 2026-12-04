@@ -144,12 +144,16 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 
 	public static final String KEY_PREFIX = "chat:mem:";
 
-	/** staging 键前缀；与 final 键共享 {@code {<escapedId>}} hash tag。 */
+	/**
+	 * staging 键前缀；与 final 键共享 {@code {<escapedId>}} hash tag。
+	 */
 	static final String STAGING_PREFIX = KEY_PREFIX + "staging:";
 
 	private static final String STAGING_INDEX_PREFIX = KEY_PREFIX + "staging:idx:";
 
-	/** staging 脚本标记（测试替身据此分派；不要改动与脚本正文不一致）。 */
+	/**
+	 * staging 脚本标记（测试替身据此分派；不要改动与脚本正文不一致）。
+	 */
 	static final String STAGE_WRITE_MARK = "STAGE_WRITE";
 
 	private static final RedisScript<Long> STAGE_WRITE = new DefaultRedisScript<>("""
@@ -184,7 +188,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 			return deleted
 			""", Long.class);
 
-	/** 合并 CAS 脚本标记（测试替身据此分派；不要改动与脚本正文不一致）。 */
+	/**
+	 * 合并 CAS 脚本标记（测试替身据此分派；不要改动与脚本正文不一致）。
+	 */
 	static final String MERGE_CAS_MARK = "MERGE_CAS";
 
 	private static final RedisScript<Long> MERGE_CAS = new DefaultRedisScript<>(
@@ -204,7 +210,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 					+ "redis.call('INCR', KEYS[3])\n" + "return 1\n",
 			Long.class);
 
-	/** 合并 CAS 版本键后缀（同 hash tag ⇒ 同槽）。 */
+	/**
+	 * 合并 CAS 版本键后缀（同 hash tag ⇒ 同槽）。
+	 */
 	static final String VERSION_SUFFIX = ":ver";
 
 	/**
@@ -215,10 +223,14 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 	 */
 	static final String GENERATION_SUFFIX = ":gen";
 
-	/** {@code MERGE_CAS} 的返回值：代次已变（写回期间被清空）⇒ 放弃本次写回、不重试。 */
+	/**
+	 * {@code MERGE_CAS} 的返回值：代次已变（写回期间被清空）⇒ 放弃本次写回、不重试。
+	 */
 	private static final long CAS_SUPERSEDED = -2L;
 
-	/** 清空脚本标记（测试替身据此分派；不要改动与脚本正文不一致）。 */
+	/**
+	 * 清空脚本标记（测试替身据此分派；不要改动与脚本正文不一致）。
+	 */
 	static final String CLEAR_MARK = "MEMORY_CLEAR";
 
 	/**
@@ -240,10 +252,14 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 					+ "  redis.call('PEXPIRE', KEYS[3], ttl)\n" + "end\n" + "return 1\n",
 			Long.class);
 
-	/** 合并写的最多重试次数（每次重试都重读窗口再合并）。 */
+	/**
+	 * 合并写的最多重试次数（每次重试都重读窗口再合并）。
+	 */
 	static final int MERGE_ATTEMPTS = 5;
 
-	/** {@link #findConversationIds()} 的 SCAN 批量（每次往返探测的键数；诊断面不需要更激进）。 */
+	/**
+	 * {@link #findConversationIds()} 的 SCAN 批量（每次往返探测的键数；诊断面不需要更激进）。
+	 */
 	static final int SCAN_COUNT = 256;
 
 	private static final RedisClusterScanSupport.ScanBudget CONVERSATION_SCAN_BUDGET = RedisClusterScanSupport.ScanBudget
@@ -438,7 +454,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 		return unescapeId(inner.substring(1, inner.length() - 1));
 	}
 
-	/** {@link #escapedId(String)} 的逆操作（顺序相反：先还原花括号，最后还原 {@code %}）。 */
+	/**
+	 * {@link #escapedId(String)} 的逆操作（顺序相反：先还原花括号，最后还原 {@code %}）。
+	 */
 	private static String unescapeId(String escaped) {
 		return escaped.replace("%7D", "}").replace("%7B", "{").replace("%25", "%");
 	}
@@ -453,7 +471,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 		return Boolean.TRUE.equals(this.redis.hasKey(key(conversationId)));
 	}
 
-	/** 读会话历史的当前数据键（不回写、不迁移）。 */
+	/**
+	 * 读会话历史的当前数据键（不回写、不迁移）。
+	 */
 	@Override
 	public List<Message> findByConversationId(String conversationId) {
 		String finalKey = key(conversationId);
@@ -649,7 +669,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 			String stagingKey) {
 	}
 
-	/** 合并结果已落盘：只剩销毁复检（全局索引已退役，不再有索引收尾）。 */
+	/**
+	 * 合并结果已落盘：只剩销毁复检（全局索引已退役，不再有索引收尾）。
+	 */
 	private void afterMergeLanded(String conversationId, String finalKey) {
 		if (isPurgeArmedAfterWrite(conversationId, finalKey)) {
 			discardWrittenMemory(conversationId, finalKey);
@@ -671,7 +693,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 		}
 	}
 
-	/** 合并 CAS 的版本键：与数据键同 hash tag（Cluster 同槽，脚本不跨槽）。 */
+	/**
+	 * 合并 CAS 的版本键：与数据键同 hash tag（Cluster 同槽，脚本不跨槽）。
+	 */
 	private String versionKey(String dataKey) {
 		return dataKey + VERSION_SUFFIX;
 	}
@@ -760,7 +784,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 		}
 	}
 
-	/** 清空代次键（tombstone）：与数据键同 hash tag（Cluster 同槽）。 */
+	/**
+	 * 清空代次键（tombstone）：与数据键同 hash tag（Cluster 同槽）。
+	 */
 	private String generationKey(String dataKey) {
 		return dataKey + GENERATION_SUFFIX;
 	}
@@ -784,7 +810,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 		expireQuietly(generationKey(dataKey), ttl);
 	}
 
-	/** 续 TTL 失败只 WARN：数据本身没变，下一次成功写入会再续。 */
+	/**
+	 * 续 TTL 失败只 WARN：数据本身没变，下一次成功写入会再续。
+	 */
 	private void expireQuietly(String counterKey, Duration ttl) {
 		try {
 			this.redis.expire(counterKey, ttl);
@@ -851,7 +879,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 		return leftResponses.equals(rightResponses);
 	}
 
-	/** 当前窗口原文（与 {@link #findByConversationId} 同口径）。 */
+	/**
+	 * 当前窗口原文（与 {@link #findByConversationId} 同口径）。
+	 */
 	private List<String> rawWindow(String finalKey) {
 		List<String> raw = this.redis.opsForList().range(finalKey, 0, -1);
 		return ObjectUtils.defaultIfNull(raw, List.of());

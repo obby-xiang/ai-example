@@ -64,10 +64,14 @@ import java.util.regex.Pattern;
 @Component
 public class ClientRequestRegistry {
 
-	/** 会话级 HASH 键前缀（后接身份段 + sessionId）。 */
+		/**
+	 * 会话级 HASH 键前缀（后接身份段 + sessionId）。
+	 */
 	public static final String KEY_PREFIX = "ai:creq:";
 
-	/** {@code clientRequestId} 上限（UUID 远小于此；防御超长 field）。 */
+		/**
+	 * {@code clientRequestId} 上限（UUID 远小于此；防御超长 field）。
+	 */
 	public static final int MAX_ID_LENGTH = 128;
 
 	/**
@@ -299,12 +303,16 @@ public class ClientRequestRegistry {
 		this.properties = properties;
 	}
 
-	/** 会话级键（当前身份；无身份上下文时落 legacy 键形，与其它会话级键同口径）。 */
+		/**
+	 * 会话级键（当前身份；无身份上下文时落 legacy 键形，与其它会话级键同口径）。
+	 */
 	public static String sessionKey(String sessionId) {
 		return TenantKeyScope.scoped(KEY_PREFIX, sessionId);
 	}
 
-	/** {@code clientRequestId} 形状校验（additive 字段；非法值在入口 400，不进 Redis）。 */
+		/**
+	 * {@code clientRequestId} 形状校验（additive 字段；非法值在入口 400，不进 Redis）。
+	 */
 	public static boolean isValid(String clientRequestId) {
 		return clientRequestId != null && clientRequestId.length() <= MAX_ID_LENGTH
 				&& ID_PATTERN.matcher(clientRequestId).matches();
@@ -391,7 +399,9 @@ public class ClientRequestRegistry {
 		return removed != null && removed > 0L;
 	}
 
-	/** 本会话内该 clientRequestId 是否已被取消（服务在压缩/建快照前复查用）。 */
+		/**
+	 * 本会话内该 clientRequestId 是否已被取消（服务在压缩/建快照前复查用）。
+	 */
 	public boolean isCancelled(String sessionId, String clientRequestId) {
 		if (!isValid(clientRequestId)) {
 			return false;
@@ -404,7 +414,9 @@ public class ClientRequestRegistry {
 		return CANCELLED.equals(text) || text.startsWith(CANCELLED_RUN_PREFIX);
 	}
 
-	/** 当前绑定值（诊断/取证用；不续期）。 */
+		/**
+	 * 当前绑定值（诊断/取证用；不续期）。
+	 */
 	public String binding(String sessionId, String clientRequestId) {
 		if (!isValid(clientRequestId)) {
 			return null;
@@ -465,7 +477,9 @@ public class ClientRequestRegistry {
 				? sessionTtl : Duration.ofHours(24);
 	}
 
-	/** claim 的结果：只有 {@code CLAIMED} 可以继续；{@code CANCELLED} 走取消收敛；其余拒绝/重挂。 */
+		/**
+	 * claim 的结果：只有 {@code CLAIMED} 可以继续；{@code CANCELLED} 走取消收敛；其余拒绝/重挂。
+	 */
 	public record Claim(ClaimState state, String runId) {
 	}
 

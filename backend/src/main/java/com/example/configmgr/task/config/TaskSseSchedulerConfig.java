@@ -43,10 +43,14 @@ import java.util.concurrent.TimeUnit;
 @Configuration
 public class TaskSseSchedulerConfig {
 
-	/** 任务通道事件线程数（有界；重试是每任务一次的一次性动作）。 */
+	/**
+	 * 任务通道事件线程数（有界；重试是每任务一次的一次性动作）。
+	 */
 	private static final int EVENT_SCHEDULER_THREADS = 2;
 
-	/** 关闭时等待在飞重试收尾的固定上限（秒；超时或中断才强制 shutdownNow）。 */
+	/**
+	 * 关闭时等待在飞重试收尾的固定上限（秒；超时或中断才强制 shutdownNow）。
+	 */
 	private static final long SHUTDOWN_WAIT_SECONDS = 2L;
 
 	/**

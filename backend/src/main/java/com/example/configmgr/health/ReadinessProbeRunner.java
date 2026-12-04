@@ -59,7 +59,9 @@ public final class ReadinessProbeRunner implements AutoCloseable {
 
     public static final int DEFAULT_QUEUE_CAPACITY = 8;
 
-    /** 关闭时等待在飞探测收尾的固定上限（秒；超时或中断才强制 shutdownNow）。 */
+    /**
+     * 关闭时等待在飞探测收尾的固定上限（秒；超时或中断才强制 shutdownNow）。
+     */
     private static final long SHUTDOWN_WAIT_SECONDS = 2L;
 
     private final Duration timeout;

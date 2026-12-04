@@ -6,7 +6,7 @@
  * `tool.<name>.<variant>`；本文件只保留**选哪个变体**的判定（参数有无决定变体）。
  * zh 值逐字等于迁移前模板（`tool-summary-parity.spec.ts` 快照钉死）。
  *
- * 批次7B：args 解析不再自带一份 `JSON.parse` —— 与 `utils/blocks.ts` 共用 `toolArgsOf`
+ * args 解析不再自带一份 `JSON.parse` —— 与 `utils/blocks.ts` 共用 `toolArgsOf`
  * 的 WeakMap 缓存（同一段同一帧只解析一次）。
  *
  * 全集来源（逐个核名，非凭猜）：
@@ -80,7 +80,7 @@ function taskTypeLabel(args: ToolArgs): string {
 }
 
 function summaryArgsOf(part: ToolPart): ToolArgs {
-  // 批次7B：与 blocks.ts 共用同一份 args 缓存（同一帧只解析一次）。
+  // 与 blocks.ts 共用同一份 args 缓存（同一帧只解析一次）。
   return toolArgsOf(part) ?? {}
 }
 

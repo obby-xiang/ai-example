@@ -14,7 +14,9 @@ import java.math.BigDecimal;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class BigDecimalStripTrailingZerosConverter extends StdConverter<Object, BigDecimal> {
 
-    /** 数字去除尾随零转换器实例 */
+    /**
+     * 数字去除尾随零转换器实例
+     */
     public static final BigDecimalStripTrailingZerosConverter INSTANCE = new BigDecimalStripTrailingZerosConverter();
 
     @Override

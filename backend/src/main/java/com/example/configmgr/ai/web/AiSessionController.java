@@ -53,10 +53,14 @@ import java.util.concurrent.ThreadLocalRandom;
 @RequestMapping("/api/ai")
 public class AiSessionController {
 
-	/** 发号撞号/暂不可用的机器可读码（503，可重试）。 */
+	/**
+	 * 发号撞号/暂不可用的机器可读码（503，可重试）。
+	 */
 	public static final String SESSION_ID_UNAVAILABLE = "SESSION_ID_UNAVAILABLE";
 
-	/** 同身份撞号时最多取几次号（含首次）：有界重取，连续撞号即回 503。 */
+	/**
+	 * 同身份撞号时最多取几次号（含首次）：有界重取，连续撞号即回 503。
+	 */
 	public static final int SESSION_ID_ATTEMPTS = 3;
 
 	/**

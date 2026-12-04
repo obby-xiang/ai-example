@@ -12,7 +12,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 用户展示历史的一条规范条目；entryId 与 toolCallId 在更新中保持稳定。 */
+/**
+ * 用户展示历史的一条规范条目；entryId 与 toolCallId 在更新中保持稳定。
+ */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProperty("kind") String kind,
 			@JsonProperty("runId") String runId,
@@ -112,7 +114,9 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
 		}
 	}
 
-	/** 按成功归档帧顺序记录的可展示段；seq 是该段首帧的归档序号，时间只取真实帧 atMs。 */
+	/**
+	 * 按成功归档帧顺序记录的可展示段；seq 是该段首帧的归档序号，时间只取真实帧 atMs。
+	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	public record SegmentView(@JsonProperty("kind") String kind, @JsonProperty("text") String text,
 			@JsonProperty("toolCallId") String toolCallId,

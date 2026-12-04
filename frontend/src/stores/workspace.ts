@@ -177,7 +177,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     /**
      * 进入某页（路由守卫/页面 onMounted 调用）。
      *
-     * <p><b>声明即全集</b>（批次5A）：带页面身份（`pageId`/`page`）的调用，是把本页的页面级上下文
+     * <p><b>声明即全集</b>：带页面身份（`pageId`/`page`）的调用，是把本页的页面级上下文
      * **整体声明**一遍 —— `taskType` / `step` / `taskId` / `taskStatus` / `selectedDefs` /
          * `importMode` 里**没声明的一律回中性值**。理由：这些字段是「当前任务 /
      * 当前页」的事实，跨页残留会让下一轮上下文报错页 ——
@@ -372,13 +372,13 @@ export const useWorkspaceStore = defineStore('workspace', {
         extra: {
           pageId: this.pageId,
           selectedDefs: [...this.selectedDefs],
-          // 返修：空勾选只有在「任务详情已应用」时才是权威空（用户清空）；未水合窗口按未同步处理，
+          // 空勾选只有在「任务详情已应用」时才是权威空（用户清空）；未水合窗口按未同步处理，
           // 后端据此决定 [] 是否回落任务条目/历史（见 TaskSlotResolver/ContextBuilder 同一常量）。
           selectionSynced: isTaskDetailApplied(this.pageId, this.taskId),
           importMode: this.importMode,
           dataVersion: this.dataVersion,
           contractVersion: this.contractVersion,
-          // 批 A（A-11/A-12）：披露标签源 —— 只给后端的工具披露判定用，**刻意不进提示词**
+          // 披露标签源 —— 只给后端的工具披露判定用，**刻意不进提示词**
           // （ContextBuilder.ALLOWED_EXTRA_KEYS 不含本键，见那里的刻意例外登记）。
           uiRegionCount: listAiRegions().length,
           // 契约联动：把"用户刚刚手点了什么"一并交给模型（只带最近若干条）
@@ -601,11 +601,11 @@ async function runDraftHandler(
 /**
  * `ui_event download` 的下载请求上限（毫秒）：<b>代码同源</b> = `utils/time-constants.ts` 的
  * {@link HTTP_TIMEOUT_MS}（axios 单请求上限）。两者都是"拉字节"类请求、延迟分布同类，
- * 故不各写一个字面量（超时面治理批① 第 4 项：此前是 `60_000` 字面量 + 注释对齐）。
+ * 故不各写一个字面量。
  *
- * 为什么必须有（R-11）：本分支此前是**无 signal、无上限**的裸 `fetch`，上游不响应时
- * 这一步会永久挂住 —— 它在 `dispatchUiEvent` 的 await 链上，于是"回灌给模型的结果"
- * 也一起被拖住（与本批 W-01 同族：等待没有上界、结局没人消费）。
+ * 为什么必须有上限：下载分支没有上界时，上游不响应会让这一步永久挂住 —— 它在
+ * `dispatchUiEvent` 的 await 链上，于是"回灌给模型的结果"也一起被拖住
+ * （等待没有上界、结局没人消费）。
  */
 const DOWNLOAD_FETCH_TIMEOUT_MS = HTTP_TIMEOUT_MS
 
@@ -644,7 +644,7 @@ export function reportUiEventResult(event: string, message: string, taskId: numb
 export type { UiEventLifetime } from '@/types/workspace'
 
 /**
- * 只读态公共判据（收口修 F6，红队 minor-4）：与两向导 `isReadOnly` 同口径的契约层版，
+ * 只读态公共判据：与两向导 `isReadOnly` 同口径的契约层版，
  * 供 ui_event 写事件共用（守卫逻辑只此一份，各分支只传文案）。
  *
  * CANCELLED 必为只读；COMPLETED 须按类型核「最终作业」——导入侧预检查 0 错误即置 COMPLETED、
@@ -663,7 +663,7 @@ async function isCurrentTaskReadOnly(workspace: ReturnType<typeof useWorkspaceSt
   // （JobService/TaskService 的 assertTaskNotFinalized）判「**存在任一** COMPLETED 最终作业」。
   // 发散方向仅「后端拒而前端放行」，且该状态在终态机下不可达（最终作业成功后任务即 COMPLETED、
   // 守卫拒新建；失败/取消均经 applyJobOutcome 联动改任务态），实际影响仅限遗留脏数据窗口。
-  // 统一 finder 口径留待后续清理批（红队 R-1 / 复核 F-1 登记），本注释不改判定逻辑。
+  // 统一 finder 口径留待后续清理（本注释不改判定逻辑）。
   const finalJobType = workspace.taskType === 'IMPORT' ? 'PUBLISH' : 'EXPORT'
   const jobs = await jobsApi.listJobs(workspace.taskId).catch((error) => {
     logCaughtError(error, 'workspace:jobs:list')
@@ -786,7 +786,7 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
         if (taskId === null) {
           return fail('当前没有进行中的任务，无法选择配置项')
         }
-        // 收口修 F6（红队 minor-4）：只读态守卫，与页面 handler 同口径
+        // 只读态守卫，与页面 handler 同口径
         if (await isCurrentTaskReadOnly(workspace)) {
           return fail('任务已结束，仅供查看，未变更所选配置项')
         }
@@ -812,7 +812,7 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
         if (taskId === null) {
           return fail('当前没有进行中的任务，无法设置导入模式')
         }
-        // 收口修 F6（红队 minor-4）：只读态守卫，与页面 handler 同口径
+        // 只读态守卫，与页面 handler 同口径
         if (await isCurrentTaskReadOnly(workspace)) {
           return fail('任务已结束，仅供查看，未变更导入模式')
         }
@@ -830,7 +830,7 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
         return ok(`导入模式已设为 ${event.mode === 'MERGE' ? '增量合并' : '整体替换'}`)
       }
       case 'run_job': {
-        // 收口修 F6（红队 minor-4）：目标任务是当前只读任务时拒绝（与页面 start 系 handler 同口径）；
+        // 目标任务是当前只读任务时拒绝（与页面 start 系 handler 同口径）；
         // 其余任务 id 不在当前只读壳语义内，按原路径放行（后端终态守卫另见 R-137 登记）。
         if (String(event.taskId) === workspace.taskId && (await isCurrentTaskReadOnly(workspace))) {
           return fail('任务已结束，仅供查看，未启动作业')
@@ -877,7 +877,7 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
         return ok(`作业已启动：${event.jobType}（作业 #${job.id}）`)
       }
       case 'cancel_job': {
-        // 收口修 F6（红队 minor-4）：只读态守卫 —— 与 F1 页面侧「取消作业」守卫同根同口径
+        // 只读态守卫 —— 与页面侧「取消作业」守卫同根同口径
         // （异类型并发态下任务 CANCELLED 仍可能有在途作业，只读壳内不得再发取消）。
         if (await isCurrentTaskReadOnly(workspace)) {
           return fail('任务已结束，仅供查看，未取消作业')

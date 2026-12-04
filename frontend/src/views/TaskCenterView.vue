@@ -404,7 +404,7 @@ async function removeTask(row: TaskSummary): Promise<void> {
  */
 function defaultTaskTitle(type: TaskType): string {
   // 任务名是**数据**（落库、进列表、随历史回读）：模板词与时间戳都按**当前 locale** 生成
-  // （2026-10-30 结构化批：原时间戳写死 zh-CN，en 界面会生成中文格式的任务名）。
+  // （时间戳写死 zh-CN 会让 en 界面生成中文格式的任务名）。
   return t('views.tasks.autoName', {
     type: t(type === 'EXPORT' ? 'views.tasks.exportType' : 'views.tasks.importType'),
     time: new Date().toLocaleString(locale.value)
@@ -438,7 +438,7 @@ onMounted(() => {
   taskStore.watchCenter()
   disposeJobEvents = onWorkspaceEvent('ui_event_result', (payload) => {
     const result = payload as { event?: unknown; handled?: unknown } | null
-    // 被拒 / 失败的动作没有改变列表事实（批次5A：失败不记"已同步"）⇒ 不构成"事件后"
+    // 被拒 / 失败的动作没有改变列表事实（失败不记"已同步"）⇒ 不构成"事件后"
     if (result?.handled === false) {
       return
     }

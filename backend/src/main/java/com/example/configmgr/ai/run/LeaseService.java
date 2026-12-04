@@ -117,10 +117,14 @@ public class LeaseService {
 	 */
 	public static final String EPOCH_PREFIX = "ai:lease:epoch:";
 
-	/** 脚本分派标记（测试替身按它分派；见 {@code FakeLeaseRedis}）。 */
+		/**
+	 * 脚本分派标记（测试替身按它分派；见 {@code FakeLeaseRedis}）。
+	 */
 	static final String ACQUIRE_MARK = "LEASE_ACQUIRE";
 
-	/** 无 tag 资源锁的抢租标记：取号在脚本外（全局计数器），与带 fence 的三键脚本区分。 */
+		/**
+	 * 无 tag 资源锁的抢租标记：取号在脚本外（全局计数器），与带 fence 的三键脚本区分。
+	 */
 	static final String ACQUIRE_UNTAGGED_MARK = "LEASE_ACQUIRE_UNTAGGED";
 
 	static final String RENEW_MARK = "LEASE_RENEW";
@@ -206,7 +210,9 @@ public class LeaseService {
 			return ARGV[1] .. '|1'
 			""", String.class);
 
-	/** 续：现值 = {@code <epoch>|<owner>} 才 PEXPIRE（比对与续期同一个原子步）。 */
+		/**
+	 * 续：现值 = {@code <epoch>|<owner>} 才 PEXPIRE（比对与续期同一个原子步）。
+	 */
 	private static final RedisScript<Long> RENEW_SCRIPT = new DefaultRedisScript<>("""
 			-- LEASE_RENEW
 			local current = redis.call('GET', KEYS[1])
@@ -217,7 +223,9 @@ public class LeaseService {
 			return 1
 			""", Long.class);
 
-	/** 校验：现值仍是 {@code <epoch>|<owner>} 才 1（一次往返；只读，不改 TTL/不改值）。 */
+		/**
+	 * 校验：现值仍是 {@code <epoch>|<owner>} 才 1（一次往返；只读，不改 TTL/不改值）。
+	 */
 	private static final RedisScript<Long> VERIFY_SCRIPT = new DefaultRedisScript<>("""
 			-- LEASE_VERIFY
 			local current = redis.call('GET', KEYS[1])
@@ -227,7 +235,9 @@ public class LeaseService {
 			return 0
 			""", Long.class);
 
-	/** 放：现值 = {@code <epoch>|<owner>} 才 DEL（错 epoch 不删别人的租约）。 */
+		/**
+	 * 放：现值 = {@code <epoch>|<owner>} 才 DEL（错 epoch 不删别人的租约）。
+	 */
 	private static final RedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>("""
 			-- LEASE_RELEASE
 			local current = redis.call('GET', KEYS[1])
@@ -279,12 +289,16 @@ public class LeaseService {
 			}
 		}
 
-		/** 兼容构造（不关心创建者身份的场景：{@code created=false}，即"没有释放权"）。 */
+				/**
+		 * 持有值已知但不需要创建者身份时：{@code created=false}，即"没有释放权"。
+		 */
 		public AcquireResult(AcquireOutcome outcome, Lease lease) {
 			this(outcome, lease, false);
 		}
 
-		/** 是否拿到（含可重入）。 */
+				/**
+		 * 是否拿到（含可重入）。
+		 */
 		@JsonIgnore
 		public boolean isAcquired() {
 			return this.outcome == AcquireOutcome.ACQUIRED;
@@ -292,7 +306,9 @@ public class LeaseService {
 
 	}
 
-	/** 归属校验三态：{@code HELD} 仍持有；{@code LOST} 已被接管/过期；{@code UNAVAILABLE} 设施不可用。 */
+		/**
+	 * 归属校验三态：{@code HELD} 仍持有；{@code LOST} 已被接管/过期；{@code UNAVAILABLE} 设施不可用。
+	 */
 	public enum Hold {
 
 		HELD, LOST, UNAVAILABLE
@@ -334,7 +350,9 @@ public class LeaseService {
 
 		HELD, LOST, UNAVAILABLE, NEVER_HELD;
 
-		/** 是否必须停止推进（丢租或无法确认）。 */
+				/**
+		 * 是否必须停止推进（丢租或无法确认）。
+		 */
 		@JsonIgnore
 		public boolean isReadOnly() {
 			return this == LOST || this == UNAVAILABLE;
@@ -342,7 +360,9 @@ public class LeaseService {
 
 	}
 
-	/** 恒真存活判据（{@link #markDriving(Lease)} 的默认口径：调用方自己负责在合适的时候 release）。 */
+		/**
+	 * 恒真存活判据（{@link #markDriving(Lease)} 的默认口径：调用方自己负责在合适的时候 release）。
+	 */
 	private static final BooleanSupplier ALWAYS_ALIVE = () -> true;
 
 	/**
@@ -362,7 +382,9 @@ public class LeaseService {
 	 */
 	public record Lease(String key, long epoch, String owner, @JsonIgnore boolean created) {
 
-		/** 兼容既有直接构造和普通 token 调用。 */
+				/**
+		 * 直接构造和普通 token 调用共用的入口。
+		 */
 		public Lease(String key, long epoch, String owner) {
 			this(key, epoch, owner, true);
 		}
@@ -371,7 +393,9 @@ public class LeaseService {
 			return this.created == created ? this : new Lease(this.key, this.epoch, this.owner, created);
 		}
 
-		/** Redis 里的值形态（续/放/比对都用它）。 */
+				/**
+		 * Redis 里的值形态（续/放/比对都用它）。
+		 */
 		public String token() {
 			return this.epoch + "|" + this.owner;
 		}
@@ -415,10 +439,14 @@ public class LeaseService {
 
 	private final String instanceId;
 
-	/** 进程内所有权视图（{@code key + "\0" + owner} → 已到手的租约）。 */
+		/**
+	 * 进程内所有权视图（{@code key + "\0" + owner} → 已到手的租约）。
+	 */
 	private final Map<String, Lease> held = new ConcurrentHashMap<>();
 
-	/** 正在续租的租约句柄（{@code key + "\0" + owner} → 关闭器）。 */
+		/**
+	 * 正在续租的租约句柄（{@code key + "\0" + owner} → 关闭器）。
+	 */
 	private final Map<String, AutoCloseable> driving = new ConcurrentHashMap<>();
 
 	private final Object drivingLock = new Object();
@@ -491,7 +519,9 @@ public class LeaseService {
 	 */
 	private volatile boolean facilityHealthy = true;
 
-	/** 上次 {@code PING} 自证的时刻（毫秒；{@link #isFacilityHealthy()} 的节流锚点）。 */
+		/**
+	 * 上次 {@code PING} 自证的时刻（毫秒；{@link #isFacilityHealthy()} 的节流锚点）。
+	 */
 	private final java.util.concurrent.atomic.AtomicLong lastHealthProbeMs = new java.util.concurrent.atomic.AtomicLong();
 
 	/**
@@ -503,7 +533,9 @@ public class LeaseService {
 	 */
 	private volatile boolean lastProbeOk;
 
-	/** 设施健康自证的最小间隔（毫秒）：避免断连时每帧/每笔写都等一次 PING 超时。 */
+		/**
+	 * 设施健康自证的最小间隔（毫秒）：避免断连时每帧/每笔写都等一次 PING 超时。
+	 */
 	private static final long HEALTH_PROBE_INTERVAL_MS = 1000L;
 
 	@Autowired
@@ -527,7 +559,9 @@ public class LeaseService {
 		this.ownExecutor = scheduler instanceof DefaultRenewScheduler defaultScheduler ? defaultScheduler.executor : null;
 	}
 
-	/** 本实例标识（与 {@link RunStore#instanceId()} 同源）。 */
+		/**
+	 * 本实例标识（与 {@link RunStore#instanceId()} 同源）。
+	 */
 	public String instanceId() {
 		return this.instanceId;
 	}
@@ -546,7 +580,9 @@ public class LeaseService {
 		return Optional.ofNullable(acquire(key, ttl).lease());
 	}
 
-	/** 带 owner 的 {@link #tryAcquire(String, Duration)}（L1 资源互斥：同一实例内的不同持有者互斥）。 */
+		/**
+	 * 带 owner 的 {@link #tryAcquire(String, Duration)}（L1 资源互斥：同一实例内的不同持有者互斥）。
+	 */
 	public Optional<Lease> tryAcquire(String key, Duration ttl, String owner) {
 		return Optional.ofNullable(acquire(key, ttl, owner).lease());
 	}
@@ -578,7 +614,9 @@ public class LeaseService {
 		return acquire(key, null, ttl, owner);
 	}
 
-	/** 带 fence 的 {@link #acquireFenced(String, String, Duration, String)}（owner 缺省 = 本实例标识）。 */
+		/**
+	 * 带 fence 的 {@link #acquireFenced(String, String, Duration, String)}（owner 缺省 = 本实例标识）。
+	 */
 	public AcquireResult acquireFenced(String key, String fenceKey, Duration ttl) {
 		return acquireFenced(key, fenceKey, ttl, this.instanceId);
 	}
@@ -597,12 +635,16 @@ public class LeaseService {
 		return acquire(key, fenceKey, ttl, owner);
 	}
 
-	/** 带 fence 的薄包装（owner 缺省 = 本实例标识；语义同 {@link #acquireFenced}）。 */
+		/**
+	 * 带 fence 的薄包装（owner 缺省 = 本实例标识；语义同 {@link #acquireFenced}）。
+	 */
 	public Optional<Lease> tryAcquireFenced(String key, String fenceKey, Duration ttl) {
 		return tryAcquireFenced(key, fenceKey, ttl, this.instanceId);
 	}
 
-	/** 带 fence 的薄包装（语义同 {@link #acquireFenced}，只问"拿到没有"）。 */
+		/**
+	 * 带 fence 的薄包装（语义同 {@link #acquireFenced}，只问"拿到没有"）。
+	 */
 	public Optional<Lease> tryAcquireFenced(String key, String fenceKey, Duration ttl, String owner) {
 		return Optional.ofNullable(acquireFenced(key, fenceKey, ttl, owner).lease());
 	}
@@ -673,7 +715,9 @@ public class LeaseService {
 		}
 	}
 
-	/** 无 tag 的资源锁：脚本外取号 + 单键 GET/SET（其 epoch 不参与 fencing，乱序无害）。 */
+		/**
+	 * 无 tag 的资源锁：脚本外取号 + 单键 GET/SET（其 epoch 不参与 fencing，乱序无害）。
+	 */
 	private AcquireResult acquireWithoutFence(String key, String holder, String viewKey, Duration effective) {
 		String current = this.redis.opsForValue().get(key);
 		this.facilityHealthy = true;
@@ -733,7 +777,9 @@ public class LeaseService {
 		return verifyHeld(key, epoch, this.instanceId);
 	}
 
-	/** 带 owner 的归属校验（与 {@link #acquire(String, Duration, String)} 同一 owner 口径）。 */
+		/**
+	 * 带 owner 的归属校验（与 {@link #acquire(String, Duration, String)} 同一 owner 口径）。
+	 */
 	public Hold verifyHeld(String key, long epoch, String owner) {
 		if (key == null || epoch <= 0L) {
 			return Hold.LOST;
@@ -825,7 +871,9 @@ public class LeaseService {
 		}
 	}
 
-	/** 释放：句柄必须有创建权，且现值仍是自己那一任才删（错 epoch / 错 owner 不删别人的租约）。 */
+		/**
+	 * 释放：句柄必须有创建权，且现值仍是自己那一任才删（错 epoch / 错 owner 不删别人的租约）。
+	 */
 	public boolean isReleased(Lease lease) {
 		if (lease == null || !lease.created()) {
 			return false;
@@ -878,12 +926,16 @@ public class LeaseService {
 		return isReleased(lease);
 	}
 
-	/** 释放"本进程持有的"租约（未持有返回 false，不触 Redis）。 */
+		/**
+	 * 释放"本进程持有的"租约（未持有返回 false，不触 Redis）。
+	 */
 	public boolean isReleasedIfHeld(String key) {
 		return isReleasedIfHeld(key, this.instanceId);
 	}
 
-	/** 带 owner 的 {@link #isReleasedIfHeld(String)}（只放这个 owner 那一任）。 */
+		/**
+	 * 带 owner 的 {@link #isReleasedIfHeld(String)}（只放这个 owner 那一任）。
+	 */
 	public boolean isReleasedIfHeld(String key, String owner) {
 		Lease lease = key == null ? null : this.held.get(viewKey(key, owner(owner)));
 		return lease != null && isReleased(lease);
@@ -897,30 +949,40 @@ public class LeaseService {
 		return isReleasedIfHeld(key, owner);
 	}
 
-	/** 进程内所有权视图（0 = 未持有）。fencing 写与 {@code ai:claim:} 值都读它。 */
+		/**
+	 * 进程内所有权视图（0 = 未持有）。fencing 写与 {@code ai:claim:} 值都读它。
+	 */
 	public long heldEpoch(String key) {
 		return heldEpoch(key, this.instanceId);
 	}
 
-	/** 带 owner 的进程内所有权视图（同一键上不同 owner 各自独立）。 */
+		/**
+	 * 带 owner 的进程内所有权视图（同一键上不同 owner 各自独立）。
+	 */
 	public long heldEpoch(String key, String owner) {
 		Lease lease = key == null ? null : this.held.get(viewKey(key, owner(owner)));
 		return lease == null ? 0L : lease.epoch();
 	}
 
-	/** 进程内持有的租约（未持有返回 empty）。 */
+		/**
+	 * 进程内持有的租约（未持有返回 empty）。
+	 */
 	public Optional<Lease> heldLease(String key) {
 		return heldLease(key, this.instanceId);
 	}
 
-	/** 带 owner 的 {@link #heldLease(String)}。 */
+		/**
+	 * 带 owner 的 {@link #heldLease(String)}。
+	 */
 	public Optional<Lease> heldLease(String key, String owner) {
 		return Optional.ofNullable(key == null ? null : this.held.get(viewKey(key, owner(owner))));
 	}
 
 	// ── 写权限的权威判定（续租 fencing 收口批） ─────────────────────────────
 
-	/** 本实例在 {@code key} 上的写权限（owner 缺省 = 本实例标识）。 */
+		/**
+	 * 本实例在 {@code key} 上的写权限（owner 缺省 = 本实例标识）。
+	 */
 	public LeaseAuthority authority(String key) {
 		return authority(key, this.instanceId);
 	}
@@ -1242,7 +1304,9 @@ public class LeaseService {
 		}
 	}
 
-	/** 停掉 {@code (key, owner)} 这一任的续租任务。 */
+		/**
+	 * 停掉 {@code (key, owner)} 这一任的续租任务。
+	 */
 	public void stopDriving(String key, String owner) {
 		if (key == null) {
 			return;
@@ -1425,15 +1489,21 @@ public class LeaseService {
 
 	// ── 内部 ────────────────────────────────────────────────────────────────
 
-	/** 视图键的分隔符：owner 由调用方给出（任务/作业级锁），必须与键名不可能混淆。 */
+		/**
+	 * 视图键的分隔符：owner 由调用方给出（任务/作业级锁），必须与键名不可能混淆。
+	 */
 	private static final String VIEW_SEPARATOR = "\0";
 
-	/** 视图/续租表的记账键：{@code key + "\0" + owner}。 */
+		/**
+	 * 视图/续租表的记账键：{@code key + "\0" + owner}。
+	 */
 	static String viewKey(String key, String owner) {
 		return key + VIEW_SEPARATOR + owner;
 	}
 
-	/** owner 归一：缺省（null/空白）= 本实例标识（批②的旧行为）。 */
+		/**
+	 * owner 归一：缺省（null/空白）= 本实例标识。
+	 */
 	private String owner(String owner) {
 		return StringUtils.defaultIfBlank(owner, this.instanceId);
 	}
@@ -1475,7 +1545,9 @@ public class LeaseService {
 		return key.substring(open, close + 1);
 	}
 
-	/** 租约 TTL：非法值回退配置或 30 秒默认值，所有租约最长 7 天。 */
+		/**
+	 * 租约 TTL：非法值回退配置或 30 秒默认值，所有租约最长 7 天。
+	 */
 	@NonNull
 	private Duration effectiveLeaseTtl(Duration requested) {
 		Duration configured = requested == null || requested.isZero() || requested.isNegative()
@@ -1486,7 +1558,9 @@ public class LeaseService {
 		return effective.compareTo(maxTtl) > 0 ? maxTtl : effective;
 	}
 
-	/** 计数器 TTL = min(session-ttl, 7 天)，至少 1ms；真实取号时续期。 */
+		/**
+	 * 计数器 TTL = min(session-ttl, 7 天)，至少 1ms；真实取号时续期。
+	 */
 	private long epochTtlMillis() {
 		Duration sessionTtl = this.properties.getSessionTtl();
 		// 下限 1ms：{@code session-ttl} 被配成 0/负时，{@code PEXPIRE 0} 会当场删掉计数器 ——
@@ -1507,7 +1581,9 @@ public class LeaseService {
 		return epoch;
 	}
 
-	/** {@code <epoch>|<owner>} → 租约；格式不合法返回 null（调用方按占用处理）。 */
+		/**
+	 * {@code <epoch>|<owner>} → 租约；格式不合法返回 null（调用方按占用处理）。
+	 */
 	private static Lease parse(String key, String raw) {
 		if (raw == null) {
 			return null;
@@ -1525,7 +1601,9 @@ public class LeaseService {
 		}
 	}
 
-	/** 抢租脚本返回值的"是否由我创建"段（{@code |1} = 创建；缺段/旧形态一律 false）。 */
+		/**
+	 * 抢租脚本返回值的"是否由我创建"段（{@code |1} = 创建；缺段/旧形态一律 false）。
+	 */
 	private static boolean isCreatedFlag(String raw) {
 		if (raw == null) {
 			return false;

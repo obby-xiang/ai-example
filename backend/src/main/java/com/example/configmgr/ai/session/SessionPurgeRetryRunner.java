@@ -90,13 +90,19 @@ public class SessionPurgeRetryRunner {
 
 	static final int MAX_ATTEMPTS = SessionPurgePendingStore.MAX_AUTO_ATTEMPTS;
 
-	/** 耗尽且不再自动执行的台账：排到 24h 之后，不再按 5 分钟退避回到到期队头。 */
+	/**
+	 * 耗尽且不再自动执行的台账：排到 24h 之后，不再按 5 分钟退避回到到期队头。
+	 */
 	static final long EXHAUSTED_RETIRE_BASE_MS = Duration.ofHours(24).toMillis();
 
-	/** 长未来抖动的步长（15 分钟）。 */
+	/**
+	 * 长未来抖动的步长（15 分钟）。
+	 */
 	static final long EXHAUSTED_RETIRE_JITTER_STEP_MS = Duration.ofMinutes(15).toMillis();
 
-	/** 抖动步数：按台账键确定性地散开 0..23 步（最多约 5h45m），避免同一时刻集体回队头。 */
+	/**
+	 * 抖动步数：按台账键确定性地散开 0..23 步（最多约 5h45m），避免同一时刻集体回队头。
+	 */
 	static final int EXHAUSTED_RETIRE_JITTER_STEPS = 24;
 
 	/**
@@ -157,7 +163,9 @@ public class SessionPurgeRetryRunner {
 		this.scheduler = scheduler;
 	}
 
-	/** 一轮有界清理的结果（测试/观测；不改变业务语义）。 */
+	/**
+	 * 一轮有界清理的结果（测试/观测；不改变业务语义）。
+	 */
 	public record RetryReport(boolean lockAcquired, int candidates, int attempted, int completed, int failed,
 			int skipped) {
 	}
@@ -206,7 +214,9 @@ public class SessionPurgeRetryRunner {
 		return runOnce(System.currentTimeMillis());
 	}
 
-	/** 可注入时钟的一轮清理（测试确定性；生产走 {@link #runOnce()}）。 */
+	/**
+	 * 可注入时钟的一轮清理（测试确定性；生产走 {@link #runOnce()}）。
+	 */
 	public RetryReport runOnce(long nowMs) {
 		AtomicBoolean roundLive = new AtomicBoolean(true);
 		AtomicLong progressDeadlineMs = new AtomicLong(System.currentTimeMillis() + CANDIDATE_STALL_TIMEOUT_MS);

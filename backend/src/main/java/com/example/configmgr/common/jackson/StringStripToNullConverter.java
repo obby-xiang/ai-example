@@ -13,7 +13,9 @@ import org.apache.commons.lang3.StringUtils;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class StringStripToNullConverter extends StdConverter<Object, String> {
 
-    /** 字符串去除首尾空格转换器实例 */
+    /**
+     * 字符串去除首尾空格转换器实例
+     */
     public static final StringStripToNullConverter INSTANCE = new StringStripToNullConverter();
 
     @Override

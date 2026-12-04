@@ -142,7 +142,7 @@ public class JobService {
     /**
      * 建作业并异步执行（REST {@code POST /api/tasks/{id}/jobs} 与 AI 工具的同一入口）。
      *
-     * <h2>两道入口守卫（M1 收尾棒，S5.a/S5.b 待裁决 #1/#2 的裁决落地）</h2>
+     * <h2>两道入口守卫</h2>
      * <ol>
      * <li><b>同类互斥 → 409 {@code JOB_ALREADY_RUNNING}</b>（{@link #assertNoJobInFlight}）：
      *     同任务 + 同类型已有 PENDING/RUNNING 作业时拒绝新建 —— 否则两个导出并发写同一
@@ -167,7 +167,7 @@ public class JobService {
     }
 
     private Job createAndStart(Long taskId, Job.JobType jobType, LongConsumer beforeStart) {
-        // R1-13：与 TaskService.delete 共用任务行锁，锁顺序固定 task → job。
+        // 与 TaskService.delete 共用任务行锁，锁顺序固定 task → job。
         // 删除先提交时这里拿不到任务行 → 404；建作业先提交时删除看到 PENDING → 409。
         taskService.lockForUpdate(taskId);
         assertTaskNotFinalized(taskId, jobType);
@@ -364,13 +364,13 @@ public class JobService {
      * 预检查阻断守卫（409 {@code PRECHECK_NOT_PASSED}）：{@code IMPORT}/{@code PUBLISH} 前必须有一次
      * <b>COMPLETED 且 errorCount==0</b> 的 PRECHECK。
      *
-     * <p><b>从严口径</b>（指挥官裁决：先按从严实现，"无 PRECHECK 记录时从严/从宽"见证据文档【待裁决】）：
+     * <p><b>从严口径</b>：
      * 该任务没有 PRECHECK 记录、最近一次 PRECHECK 未结束（PENDING/RUNNING）、被取消，
      * 或已结束但有错误 → 一律拒绝。即"预检查通过"是导入/发布的前置条件，而不是提示。
      *
      * <p>EXPORT/PRECHECK 不受本守卫约束（导出读已发布数据、预检查本身即该守卫的前置动作）。
      *
-     * <p><b>T3-4 起补第二道判据（仅 IMPORT）</b>：状态是"最近一次通过"也不再充分 ——
+     * <p><b>第二道判据（仅 IMPORT）</b>：状态是"最近一次通过"也不再充分 ——
      * 上传件在预检查通过后被替换时，旧的一次通过<b>不应</b>再放行。故 IMPORT 追加
      * {@link #importFingerprintConflict} 的文件指纹比对（409 {@code PRECHECK_STALE}）；
      * PUBLISH 读 staging 不读文件，维持原状态守卫。
@@ -422,7 +422,7 @@ public class JobService {
      * {@code {defCode: {fileType: {sha256, size}}}} 摘要里，逐配置项取 {@code UPLOAD} 指纹，
      * 与当前 UPLOAD 件现场流式重算的指纹比对。
      *
-     * <p><b>从严口径（A4）</b>：摘要缺失、{@code resultJson} 为 null/非 JSON/结构不符、
+     * <p><b>从严口径</b>：摘要缺失、{@code resultJson} 为 null/非 JSON/结构不符、
      * 目标 fileType 指纹缺失、UPLOAD 件不在或不可读、指纹不一致 —— <b>一律</b>
      * 409 {@code PRECHECK_STALE}（视同"未预检查"）。理由：无指纹的历史 PRECHECK 无法证明
      * "校验的就是当前这份文件"，宽放等于让预检查形同虚设。
@@ -430,7 +430,7 @@ public class JobService {
      * <p>为什么按 fileType 取值：预检查读盘有 UPLOAD→EXPORT 回落，导入只读 UPLOAD ——
      * 若比对时跨类型取值，会出现"记的是 EXPORT、比的是 UPLOAD"的恒 409。
      *
-     * <p><b>遗留（登记为观察项）</b>：guard→落库→afterCommit 之间的 TOCTOU 窗口不闭合
+     * <p><b>遗留</b>：guard→落库→afterCommit 之间的 TOCTOU 窗口不闭合
      * （校验与真实导入之间文件仍可被替换）。
      */
     private ConflictException importFingerprintConflict(Long taskId, Job precheck) {
@@ -517,7 +517,7 @@ public class JobService {
      * （不是 fire-and-forget）；旁路失败只记日志/降级，不回滚已提交的取消，
      * 响应字段（{@code redisWritten}/{@code wokeInProcess}）语义不变。
      *
-     * <p><b>任务不存在语义（R1-13 Minor）</b>：先读 job 再锁 task；若任务已被并发删除（或历史孤儿 job），
+     * <p><b>任务不存在语义</b>：先读 job 再锁 task；若任务已被并发删除（或历史孤儿 job），
      * 抛 {@link ResourceNotFoundException}（404），不返回 {@code JOB_ALREADY_FINAL}——前者是“对象没了”，
      * 后者是“作业已是终态”，不可混淆。
      *

@@ -54,19 +54,29 @@ import java.util.List;
 @Component
 public class ToolResourceLocks {
 
-	/** 抢锁结论（见类注"三态与降级"）。 */
+	/**
+	 * 抢锁结论（见类注"三态与降级"）。
+	 */
 	public enum LockOutcome {
 
-		/** 拿到（含同 owner 重入）。 */
+		/**
+		 * 拿到（含同 owner 重入）。
+		 */
 		ACQUIRED,
 
-		/** 被别人持有：调用方按 blocked/RESOURCE_LOCKED 结算，不执行。 */
+		/**
+		 * 被别人持有：调用方按 blocked/RESOURCE_LOCKED 结算，不执行。
+		 */
 		HELD_ELSEWHERE,
 
-		/** 设施不可用：调用方必须失败关闭，留 WARN。 */
+		/**
+		 * 设施不可用：调用方必须失败关闭，留 WARN。
+		 */
 		UNAVAILABLE,
 
-		/** 未启用 / 无可锁目标：整段跳过。 */
+		/**
+		 * 未启用 / 无可锁目标：整段跳过。
+		 */
 		DISABLED
 
 	}
@@ -81,12 +91,16 @@ public class ToolResourceLocks {
 	public record LockHandle(LockOutcome outcome, List<Lease> created, ToolResourceLocks facility)
 			implements AutoCloseable {
 
-		/** 无需释放的空句柄。 */
+		/**
+		 * 无需释放的空句柄。
+		 */
 		public static LockHandle none(LockOutcome outcome) {
 			return new LockHandle(outcome, List.of(), null);
 		}
 
-		/** 是否被别人持有（调用方据此走 blocked）。 */
+		/**
+		 * 是否被别人持有（调用方据此走 blocked）。
+		 */
 		@JsonIgnore
 		public boolean isHeldElsewhere() {
 			return this.outcome == LockOutcome.HELD_ELSEWHERE;
@@ -111,12 +125,16 @@ public class ToolResourceLocks {
 		this.properties = properties;
 	}
 
-	/** 是否启用资源互斥（{@code app.ai.lock.enabled}）。 */
+	/**
+	 * 是否启用资源互斥（{@code app.ai.lock.enabled}）。
+	 */
 	public boolean isEnabled() {
 		return this.properties.getLock().isEnabled();
 	}
 
-	/** 该工具是否走资源互斥（四个作业发起工具：它们以 taskId 定位一个可锁的业务对象）。 */
+	/**
+	 * 该工具是否走资源互斥（四个作业发起工具：它们以 taskId 定位一个可锁的业务对象）。
+	 */
 	public static boolean isSupported(String toolName) {
 		return ToolTargetResolver.jobTypeOf(toolName) != null;
 	}
@@ -198,7 +216,9 @@ public class ToolResourceLocks {
 		}
 	}
 
-	/** 归还本句柄创建的锁（反向：先作业级、后任务级；只放自己创建的那一任）。 */
+	/**
+	 * 归还本句柄创建的锁（反向：先作业级、后任务级；只放自己创建的那一任）。
+	 */
 	void release(List<Lease> created) {
 		if (CollectionUtils.isEmpty(created) || this.leaseService == null) {
 			return;
@@ -218,7 +238,9 @@ public class ToolResourceLocks {
 		}
 	}
 
-	/** 抢一把；设施异常一律折算成 {@code UNAVAILABLE}（调用方失败关闭）。 */
+	/**
+	 * 抢一把；设施异常一律折算成 {@code UNAVAILABLE}（调用方失败关闭）。
+	 */
 	private AcquireResult acquireQuietly(String key, Duration ttl, String owner) {
 		try {
 			return this.leaseService.acquire(key, ttl, owner);

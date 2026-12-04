@@ -92,7 +92,7 @@ export function readAiIdentity(): AiIdentity | null {
 }
 
 /**
- * 运行时身份**单一事实源**（Task 4 返修 C1/I7）。
+ * 运行时身份**单一事实源**。
  *
  * <p>为什么不能每次都从 sessionStorage 现读：复制页签判定会对本页签 `sessionStorage.clear()`
  * （继承现场一律不带），若身份只存在存储里，清空后整个页签会静默退化成"无身份"——请求漏头、

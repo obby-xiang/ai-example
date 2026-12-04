@@ -25,16 +25,24 @@ import java.util.random.RandomGenerator;
  */
 final class RetryBackoff {
 
-	/** 第一次重试的基线（毫秒）；之后 ×2。 */
+		/**
+		 * 第一次重试的基线（毫秒）；之后 ×2。
+		 */
 	static final long BASE_MS = 500L;
 
-	/** 单次退避的上限（毫秒）：再多等不如把预算留给下一次尝试。 */
+		/**
+		 * 单次退避的上限（毫秒）：再多等不如把预算留给下一次尝试。
+		 */
 	static final long MAX_MS = 5_000L;
 
-	/** 抖动幅度（相对基线的比例）：`[1−0.25, 1+0.25]`。 */
+		/**
+		 * 抖动幅度（相对基线的比例）：`[1−0.25, 1+0.25]`。
+		 */
 	static final double JITTER_RATIO = 0.25d;
 
-	/** 留给下一次尝试本身的最小余量（毫秒）：退避不得把预算吃到"刚睡醒就超预算"。 */
+		/**
+		 * 留给下一次尝试本身的最小余量（毫秒）：退避不得把预算吃到"刚睡醒就超预算"。
+		 */
 	static final long BUDGET_MARGIN_MS = 1_000L;
 
 	private RetryBackoff() {
@@ -67,7 +75,9 @@ final class RetryBackoff {
 		return delayMs(retryNo, remainingBudgetMs, random.nextDouble());
 	}
 
-	/** 抖动源的确定性重载（单测直接给 `[0,1)` 的样本，绕开随机数）。 */
+		/**
+		 * 抖动源的确定性重载（单测直接给 `[0,1)` 的样本，绕开随机数）。
+		 */
 	static long delayMs(int retryNo, long remainingBudgetMs, double sample) {
 		return delayMsWithRetryAfter(retryNo, remainingBudgetMs, null, sample);
 	}
@@ -92,12 +102,16 @@ final class RetryBackoff {
 		return Math.max(0L, Math.min(target, usable));
 	}
 
-	/** 带 {@code Retry-After}、使用默认抖动源的便捷入口。 */
+		/**
+		 * 带 {@code Retry-After}、使用默认抖动源的便捷入口。
+		 */
 	static long delayMsWithRetryAfter(int retryNo, long remainingBudgetMs, Long retryAfterMillis) {
 		return delayMsWithRetryAfter(retryNo, remainingBudgetMs, retryAfterMillis, new Random().nextDouble());
 	}
 
-	/** 便捷入口：给"默认抖动源"的调用点。 */
+		/**
+		 * 便捷入口：给"默认抖动源"的调用点。
+		 */
 	static long delayMs(int retryNo, long remainingBudgetMs) {
 		return delayMs(retryNo, remainingBudgetMs, new Random().nextDouble());
 	}

@@ -54,23 +54,33 @@ import java.util.Set;
 @Component
 public class FrameWakeListener {
 
-	/** 唤醒接收方：一个 run 在本实例的一个"已推送上界"持有者。 */
+		/**
+		 * 唤醒接收方：一个 run 在本实例的一个"已推送上界"持有者。
+		 */
 	public interface WakeTarget {
 
-		/** 有新帧（上界 seq）。实现方按自己的已推上界取差量，已空则 no-op。 */
+				/**
+		 * 有新帧（上界 seq）。实现方按自己的已推上界取差量，已空则 no-op。
+		 */
 		void onWake(String runId, long upperBoundSeq);
 
 	}
 
 	private final FrameWakeBus bus;
 
-	/** 分桶键（身份段 + runId）→ 桶（目标集 + 订阅状态；guarded by {@code this}）。 */
+		/**
+		 * 分桶键（身份段 + runId）→ 桶（目标集 + 订阅状态；guarded by {@code this}）。
+		 */
 	private final Map<String, Bucket> buckets = new HashMap<>();
 
-	/** 目标 → 登记句柄（一个目标只属于一轮；退订按它精确回到同一桶/同一频道）。 */
+		/**
+		 * 目标 → 登记句柄（一个目标只属于一轮；退订按它精确回到同一桶/同一频道）。
+		 */
 	private final Map<WakeTarget, Registration> registrations = new HashMap<>();
 
-	/** 订阅代次发号器（guarded by {@code this}）：每次建桶 = 一代，仅用于日志与诊断。 */
+		/**
+		 * 订阅代次发号器（guarded by {@code this}）：每次建桶 = 一代，仅用于日志与诊断。
+		 */
 	private long generationSeq;
 
 	public FrameWakeListener(FrameWakeBus bus) {
@@ -99,7 +109,9 @@ public class FrameWakeListener {
 		 */
 		SUBSCRIBING,
 
-		/** 订阅已建立：后来者直接加入。 */
+				/**
+		 * 订阅已建立：后来者直接加入。
+		 */
 		SUBSCRIBED
 
 	}
@@ -116,7 +128,9 @@ public class FrameWakeListener {
 
 		private final String runId;
 
-		/** 本次订阅的代次（本实例内单调递增，仅用于日志/诊断）。 */
+				/**
+		 * 本次订阅的代次（本实例内单调递增，仅用于日志/诊断）。
+		 */
 		private final long generation;
 
 		/**
@@ -127,7 +141,9 @@ public class FrameWakeListener {
 		 */
 		private FrameWakeBus.Subscription subscription;
 
-		/** 桶内目标（guarded by 外层监听器的锁）。 */
+				/**
+		 * 桶内目标（guarded by 外层监听器的锁）。
+		 */
 		private final Set<WakeTarget> targets = new LinkedHashSet<>();
 
 		/**
@@ -142,7 +158,9 @@ public class FrameWakeListener {
 		 */
 		private final Set<WakeTarget> confirmed = new LinkedHashSet<>();
 
-		/** 订阅状态（guarded by 外层监听器的锁）。 */
+				/**
+		 * 订阅状态（guarded by 外层监听器的锁）。
+		 */
 		private State state;
 
 		private boolean wakeDispatching;
@@ -283,7 +301,9 @@ public class FrameWakeListener {
 		log.warn("frame wake subscription setup failed runId={} identity={} (bucket rolled back; next attach retries)", runId, identity);
 	}
 
-	/** 摘掉整桶及其全部登记句柄（含"未确认"的客人）；guarded by {@code this}。 */
+		/**
+		 * 摘掉整桶及其全部登记句柄（含"未确认"的客人）；guarded by {@code this}。
+		 */
 	private void dropBucket(String key, Bucket bucket) {
 		for (WakeTarget target : bucket.targets) {
 			this.registrations.remove(target);
@@ -293,7 +313,9 @@ public class FrameWakeListener {
 		this.buckets.remove(key, bucket);
 	}
 
-	/** 当前登记句柄数（诊断/断言用：被提升的客人关闭后必须归零，否则写出器被 map 引用）。 */
+		/**
+		 * 当前登记句柄数（诊断/断言用：被提升的客人关闭后必须归零，否则写出器被 map 引用）。
+		 */
 	synchronized int registrationCount() {
 		return this.registrations.size();
 	}
@@ -361,7 +383,9 @@ public class FrameWakeListener {
 		}
 	}
 
-	/** 当前<b>订阅已建立</b>的（身份, run）桶数（诊断/断言用）。 */
+		/**
+		 * 当前<b>订阅已建立</b>的（身份, run）桶数（诊断/断言用）。
+		 */
 	public synchronized int subscribedRuns() {
 		int subscribed = 0;
 		for (Bucket bucket : this.buckets.values()) {
@@ -372,7 +396,9 @@ public class FrameWakeListener {
 		return subscribed;
 	}
 
-	/** 指定身份桶的目标数（诊断/断言用）。 */
+		/**
+	 * 指定身份桶的目标数（诊断/断言用）。
+	 */
 	public synchronized int targetCount(TenantUser identity, String runId) {
 		if (identity == null) {
 			return 0;
@@ -381,7 +407,9 @@ public class FrameWakeListener {
 		return bucket == null ? 0 : bucket.targets.size();
 	}
 
-	/** 每桶单飞；读档期间到达的上界合流成下一轮最大值，不叠加并发差量读。 */
+		/**
+		 * 每桶单飞；读档期间到达的上界合流成下一轮最大值，不叠加并发差量读。
+		 */
 	void dispatch(String key, String runId, long upperBoundSeq) {
 		Bucket bucket;
 		synchronized (this) {

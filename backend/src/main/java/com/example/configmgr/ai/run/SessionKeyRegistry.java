@@ -80,10 +80,14 @@ import java.util.function.Function;
  */
 public final class SessionKeyRegistry {
 
-	/** 续期面。 */
+		/**
+	 * 续期面。
+	 */
 	public enum Renewal {
 
-		/** 挂起数据自有 TTL 面（5 类）；只由明确用户读侧的兼容路径使用。 */
+				/**
+		 * 挂起数据自有 TTL 面（5 类）；只由明确用户读侧的兼容路径使用。
+		 */
 		HEARTBEAT,
 
 		/**
@@ -93,12 +97,16 @@ public final class SessionKeyRegistry {
 	 */
 		READ,
 
-		/** 随写续期（只登记，不进上面两面）。 */
+				/**
+		 * 随写续期（只登记，不进上面两面）。
+		 */
 		WRITE
 
 	}
 
-	/** 作用域：run 级（键名带 runId）或 session 级（键名带 sessionId）。 */
+		/**
+	 * 作用域：run 级（键名带 runId）或 session 级（键名带 sessionId）。
+	 */
 	public enum Scope {
 
 		RUN,
@@ -124,7 +132,9 @@ public final class SessionKeyRegistry {
 
 	}
 
-	/** run 级键的键名装配器（与 {@link RunStore} / {@link CancellationRegistry} 的公开键方法一一对应）。 */
+		/**
+	 * run 级键的键名装配器（与 {@link RunStore} / {@link CancellationRegistry} 的公开键方法一一对应）。
+	 */
 	private record RunKey(String prefix, Function<String, String> builder, List<Renewal> renewals, String note) {
 
 	}
@@ -133,7 +143,9 @@ public final class SessionKeyRegistry {
 
 	private static final List<Entry> ENTRIES = buildEntries();
 
-	/** run 级登记条数（16：5 心跳 + 5 读侧追加〔含取号计数器〕+ 6 随写）。 */
+		/**
+	 * run 级登记条数（16：5 心跳 + 5 读侧追加〔含取号计数器〕+ 6 随写）。
+	 */
 	public static final int RUN_KEY_COUNT = RUN_KEYS.size();
 
 	private SessionKeyRegistry() {
@@ -243,7 +255,9 @@ public final class SessionKeyRegistry {
 		return List.copyOf(keys);
 	}
 
-	/** 某续期面的键前缀清单（断言用：心跳面必须恰好 5 条）。 */
+		/**
+	 * 某续期面的键前缀清单（断言用：心跳面必须恰好 5 条）。
+	 */
 	public static List<String> renewalPrefixes(Renewal renewal) {
 		List<String> prefixes = new ArrayList<>();
 		for (Entry entry : ENTRIES) {

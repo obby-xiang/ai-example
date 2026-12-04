@@ -8,7 +8,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
- * R1-13 多实例：启动时清理“同一主机旧进程”遗留的 runner-active 键。
+ * 启动时清理“同一主机旧进程”遗留的 runner-active 键（多实例）。
  *
  * <p>Redis 键带派生 TTL（{@code max-execution-time × 2 + 5m}，见
  * {@link JobHeartbeatRegistry#runnerActiveTtlFor(java.time.Duration)}），进程被杀后键不会随进程消失。若旧进程与当前进程同主机且 PID 已死，
@@ -27,7 +27,9 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class RunnerActiveKeyCleanupRunner implements ApplicationRunner {
 
-    /** 单次启动最多检视的本机索引条目数；超出部分留给 TTL 与后续启动收敛。 */
+    /**
+     * 单次启动最多检视的本机索引条目数；超出部分留给 TTL 与后续启动收敛。
+     */
     private static final int MAX_INDEX_ENTRIES = 512;
 
     private final JobHeartbeatRegistry heartbeatRegistry;

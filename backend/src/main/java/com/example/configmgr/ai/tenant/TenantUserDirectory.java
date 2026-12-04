@@ -20,12 +20,16 @@ import java.util.List;
  */
 public final class TenantUserDirectory {
 
-	/** 用户选项（前端身份切换用）。 */
+	/**
+	 * 用户选项（前端身份切换用）。
+	 */
 	public record UserView(@JsonProperty("userId") @JsonFormat(shape = JsonFormat.Shape.STRING) long userId,
 			@JsonProperty("userName") String userName) {
 	}
 
-	/** 租户选项（含该租户下的用户）。 */
+	/**
+	 * 租户选项（含该租户下的用户）。
+	 */
 	public record TenantView(@JsonProperty("tenantId") @JsonFormat(shape = JsonFormat.Shape.STRING) long tenantId,
 			@JsonProperty("tenantName") String tenantName,
 			@JsonProperty("users") @JsonInclude(JsonInclude.Include.NON_EMPTY) List<UserView> users) {
@@ -43,12 +47,16 @@ public final class TenantUserDirectory {
 	private TenantUserDirectory() {
 	}
 
-	/** 全部预置租户（只读；供选项接口）。 */
+	/**
+	 * 全部预置租户（只读；供选项接口）。
+	 */
 	public static List<TenantView> tenants() {
 		return TENANTS;
 	}
 
-	/** 该 (tenantId, userId) 组合是否已登记。 */
+	/**
+	 * 该 (tenantId, userId) 组合是否已登记。
+	 */
 	public static boolean isRegistered(long tenantId, long userId) {
 		for (TenantView tenant : TENANTS) {
 			if (tenant.tenantId() != tenantId) {

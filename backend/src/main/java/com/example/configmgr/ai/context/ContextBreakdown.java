@@ -31,31 +31,49 @@ import java.util.Map;
  */
 public final class ContextBreakdown {
 
-	/** 人设 + 工作区快照（组装点 1 的 SystemMessage）。 */
+		/**
+	 * 人设 + 工作区快照（组装点 1 的 SystemMessage）。
+	 */
 	public static final String SYSTEM = "system";
 
-	/** 本轮披露的工具 schema。 */
+		/**
+	 * 本轮披露的工具 schema。
+	 */
 	public static final String TOOLS = "tools";
 
-	/** 历史 user/assistant 正文（不含 tool 消息、不含压缩摘要）。 */
+		/**
+	 * 历史 user/assistant 正文（不含 tool 消息、不含压缩摘要）。
+	 */
 	public static final String HISTORY = "history";
 
-	/** {@code role:tool} 的 responseData（含已清理占位符）。 */
+		/**
+	 * {@code role:tool} 的 responseData（含已清理占位符）。
+	 */
 	public static final String TOOL_RESULTS = "toolResults";
 
-	/** 压缩摘要消息（metadata {@code compacted=true}）。 */
+		/**
+	 * 压缩摘要消息（metadata {@code compacted=true}）。
+	 */
 	public static final String SUMMARY = "summary";
 
-	/** 本轮用户输入（最后一条 UserMessage）。 */
+		/**
+	 * 本轮用户输入（最后一条 UserMessage）。
+	 */
 	public static final String INPUT = "input";
 
-	/** {@code limit − used}（派生，可为负）。 */
+		/**
+	 * {@code limit − used}（派生，可为负）。
+	 */
 	public static final String FREE = "free";
 
-	/** 参与"Σ == used"守恒的六项（<b>顺序即界面展示顺序</b>，不得按对象键序渲染）。 */
+		/**
+	 * 参与"Σ == used"守恒的六项（<b>顺序即界面展示顺序</b>，不得按对象键序渲染）。
+	 */
 	public static final List<String> USED_KEYS = List.of(HISTORY, TOOL_RESULTS, SUMMARY, SYSTEM, TOOLS, INPUT);
 
-	/** 全部七项（六项 + {@code free}）。 */
+		/**
+	 * 全部七项（六项 + {@code free}）。
+	 */
 	public static final List<String> ALL_KEYS = List.of(HISTORY, TOOL_RESULTS, SUMMARY, SYSTEM, TOOLS, INPUT, FREE);
 
 	private ContextBreakdown() {
@@ -163,7 +181,9 @@ public final class ContextBreakdown {
 		return out;
 	}
 
-	/** 是否压缩摘要消息（metadata {@code compacted=true}）。 */
+		/**
+	 * 是否压缩摘要消息（metadata {@code compacted=true}）。
+	 */
 	public static boolean isCompacted(Message message) {
 		if (message == null || message.getMetadata() == null) {
 			return false;
@@ -191,7 +211,9 @@ public final class ContextBreakdown {
 		return out;
 	}
 
-	/** 分项的总和（守恒断言与诊断用）。 */
+		/**
+	 * 分项的总和（守恒断言与诊断用）。
+	 */
 	public static int total(Map<String, Integer> values) {
 		int sum = 0;
 		for (String key : USED_KEYS) {

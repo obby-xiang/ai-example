@@ -67,7 +67,9 @@ public record FrontendToolResultRequest(@JsonProperty("runId") String runId,
 		this(runId, toolCallId, result, source, cancelled, outcome, sheetMeta, code, context, sheetMeta != null);
 	}
 
-	/** 兼容构造器：不带工作区上下文的旧调用点（含既有单测）无需改动。 */
+	/**
+	 * 不携带工作区上下文的构造器。
+	 */
 	public FrontendToolResultRequest(String runId, String toolCallId, String result, String source,
 			Boolean cancelled, String outcome, Map<String, Object> sheetMeta, String code) {
 		this(runId, toolCallId, result, source, cancelled, outcome, sheetMeta, code, null);
@@ -81,7 +83,9 @@ public record FrontendToolResultRequest(@JsonProperty("runId") String runId,
 				+ ", sheetMetaPresent=" + this.sheetMetaPresent + "]";
 	}
 
-	/** 机器码白名单形态（批 A / A-14）：{@code UI_*} 闭集形态，长度 2..40。 */
+	/**
+	 * 机器码白名单形态：{@code UI_*} 闭集，长度 2..40。
+	 */
 	private static final Pattern UI_CODE = Pattern.compile("^UI_[A-Z_]{2,40}$");
 
 	/**
@@ -89,7 +93,7 @@ public record FrontendToolResultRequest(@JsonProperty("runId") String runId,
 	 *
 	 * <p>
 	 * 为什么容错而不是拒绝：{@code code} 是诊断字段，回灌的成功判定不能被它拖垮；
-	 * 非法值丢弃后回落到既有的状态推导，与旧客户端（不带该字段）同形。
+	 * 非法值丢弃后回落到既有的状态推导。
 	 */
 	public static String normalizeCode(String raw) {
 		if (raw == null) {

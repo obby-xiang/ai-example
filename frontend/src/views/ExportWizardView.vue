@@ -240,12 +240,12 @@ const filterLaunchOpen = ref(false)
 const savingFiles = ref(false)
 
 /**
- * 下载槽（2026-10-30 结构化批）。
+ * 下载槽。
  *
- * <p>为什么拆：旧实现用**一个 string** 同时承载"用户勾选打包 / 全部打包 / AI 批量打包"三个哨兵
+ * <p>为什么拆：若用**一个 string** 同时承载"用户勾选打包 / 全部打包 / AI 批量打包"三个哨兵
  * （`'checked'` / `'all'` / `'ai-batch'`）与"某个配置编码"——一个 defCode 恰好叫 `all` 或 `checked`
  * 就与哨兵撞车：按钮 loading 串台、文案张冠李戴、甚至在途防重判错。
- * 现在 `kind` 与 `defCode` 是两个维度，永不可能互相冒充（`def` 档才带编码）。
+ * `kind` 与 `defCode` 分开后，两者永不可能互相冒充（`def` 档才带编码）。
  */
 type DownloadSlot =
     | { kind: 'def'; defCode: string }
@@ -302,8 +302,8 @@ const resultsBatch = ref(1)
 /**
  * 清单读取失败（fail-closed 判据 + 可见重试入口）。
  *
- * 读取失败此前只落一条 toast（甚至静默吞成空列表）⇒ 页面拿"空结果"当"确实没有文件"，
- * 接着的保存/建作业会按错误前提写服务端。现在失败即置原因：写入口一律拒绝（禁写），
+ * 读取失败只落一条 toast（甚至静默吞成空列表）会让页面拿"空结果"当"确实没有文件"，
+ * 接着的保存/建作业会按错误前提写服务端。故失败即置原因：写入口一律拒绝（禁写），
  * 模板给出「重试读取」按钮，读成功才清除。
  */
 const filesLoadError = ref<string | null>(null)
@@ -321,13 +321,13 @@ const loadedGrids = new Set<string>()
 /**
  * 任务代次（A→B 改绑 = 新一代）：在途的保存/建作业/载入结局一旦发现代次变了就作废。
  *
- * 导出页此前完全没有代次：`saveEdits` 在 `await toXlsxBlob()` 之后实时读 `taskId.value` 发 PUT，
+ * 导出页需要代次：`saveEdits` 在 `await toXlsxBlob()` 之后实时读 `taskId.value` 发 PUT，
  * 统一筛选启动在 `persistStepData()` 的多个 await 之后实时读 `taskId.value` 冻结输入并建作业 ——
  * 换任务发生在这些窗口里时，A 的选中集/筛选输入/表格字节会落到 B（"A 写进 B"的同族）。
  */
 let taskGeneration = 0
 /**
- * 在途下载的配置编码（批 A 补：同码并发防重）。
+ * 在途下载的配置编码（同码并发防重）。
  *
  * `downloading` 是**单值**（页面态，只能表示"当前哪一个在下载"），挡不住"同一次工具调用
  * 被重复投递 / 用户连点"这类**同码**并发 —— 后者在即发即回后必须挡住：同一文件被触发两次
@@ -335,7 +335,7 @@ let taskGeneration = 0
  */
 const inFlightDownloads = new Set<string>()
 /**
- * AI 批量打包的下载槽（R-156 `download_export_files` ≥2 码）。
+ * AI 批量打包的下载槽（`download_export_files` ≥2 码）。
  *
  * 与用户侧两个打包槽（`{kind:'checked'}` / `{kind:'all'}`）同域：`kind` 已经区分了"AI 发起的一笔
  * 多文件打包"与"哪一批用户勾选"，`downloadingLabel` 各给文案；与配置编码（`{kind:'def'}`）
@@ -396,9 +396,9 @@ const stepStatuses = computed<('' | 'error' | 'wait')[]>(() => [
 ])
 
 /**
- * 只读态判定（施工卡 §2.2-A）：终案「COMPLETED / CANCELLED 即结束」**不能照字面实现** ——
+ * 只读态判定：终案「COMPLETED / CANCELLED 即结束」**不能照字面实现** ——
  * 后端 `JobTerminalWriter` 对**任何**作业终态都调 `TaskService.applyJobOutcome`，
- * 导入侧预检查 0 错误即把任务置 COMPLETED（同仓 `docs/evidence/S44d` 实测）。导出侧只有 EXPORT
+ * 导入侧预检查 0 错误即把任务置 COMPLETED。导出侧只有 EXPORT
  * 一种作业，故照字面实现与本口径同值，但仍统一取「该类型的**最终作业**已成功」为收口判据：
  * 导出流程走完 = 最新 EXPORT 作业 COMPLETED。
  *
@@ -421,14 +421,14 @@ const jobErrorMessage = computed(() => {
   return first ? first.message : t('views.export.jobFailed', {count: exportJob.value.errorCount})
 })
 
-// ── 选中集 → 工作区（issue #3：本页唯一写入口） ────────────────────────────────
+// ── 选中集 → 工作区（本页唯一写入口） ────────────────────────────────────────────
 
 /**
  * 把页面选中集收敛进 workspace（AI 上下文 `extra.selectedDefs` 的唯一来源）。
  *
  * 为什么需要：手动勾选（`DefSelector` 的 v-model）与 AI 的 `select_definitions` 页面 handler
- * 此前都只改本页 `selectedDefs` ref，`workspace.selectedDefs` 仍停在 `enterPage` 时的值 ⇒
- * `buildContext().extra.selectedDefs` 永远滞后，模型看不到"用户刚勾了什么"（issue #3 根因）。
+ * 都只改本页 `selectedDefs` ref 时，`workspace.selectedDefs` 仍停在 `enterPage` 时的值 ⇒
+ * `buildContext().extra.selectedDefs` 永远滞后，模型看不到"用户刚勾了什么"。
  *
  * **相等短路**（幂等收敛）：程序性恢复时 `loadTask` 在同一同步块内先赋 ref、紧接着
  * `enterPage({selectedDefs})`，watch 回调（flush: 'pre'）必然在其之后执行 ⇒ 此时工作区已等于
@@ -525,7 +525,7 @@ function setGridRef(code: string, el: unknown): void {
  * 等待定义列表就绪的上限（毫秒）。
  *
  * <p>页面挂载时 `canLoadDefinitions()` 与 `loadTask()` 并行：任务先回来就会触发结果表格载入，
- * 而此刻定义还在路上。旧实现直接按"0 字段"失败，且定义到达后无人重试（整页一直空白）。
+ * 而此刻定义还在路上。直接按"0 字段"失败会让整页一直空白，且定义到达后无人重试。
  * 这里让载入**等一个上界**：等到就用真实字段载入；到点仍未到 ⇒ 保持 fail-closed（不按 0 字段载入）。
  * 取值与页面就绪等待同量级（10s），只影响"启动瞬间"这一窗，不改变任何判定口径。
  */
@@ -545,7 +545,7 @@ async function canLoadDefinitions(): Promise<boolean> {
     try {
       defs.value = await definitionsApi.listDefinitions()
       defsLoaded.value = true
-      // 定义晚到：此前因"0 字段"没能载入的表格自动恢复（不必等用户手动重开标签/刷新整页）
+      // 定义晚到：因"0 字段"没能载入的表格自动恢复（不必等用户手动重开标签/刷新整页）
       void recoverGridsAfterDefinitions()
       return true
     } catch (error) {
@@ -612,7 +612,7 @@ async function recoverGridsAfterDefinitions(): Promise<void> {
   await ensureGridLoaded(code)
 }
 
-/** 任务详情与导出结果的加载结局（issue #2：跨任务执行器据此区分失败类型，给出不同文案）。 */
+/** 任务详情与导出结果的加载结局（跨任务执行器据此区分失败类型，给出不同文案）。 */
 interface TaskLoadOutcome {
   /** 任务详情已加载（false ⇒ 任务不存在 / 请求失败） */
   taskOk: boolean
@@ -769,7 +769,7 @@ async function canAttachJob(job: Job, generation: number = taskGeneration): Prom
  * 恢复：任务里已存在的 EXPORT 文件即导出结果（刷新不丢）。
  *
  * @returns true = 文件列表已成功读取（列表为空也算成功）；false = 未绑定任务或读取失败。
- *   issue #2：调用方必须分清"目标任务确实没有导出文件"与"文件列表根本没读到"——
+ *   调用方必须分清"目标任务确实没有导出文件"与"文件列表根本没读到"——
  *   后者若被当成空列表，就会给出假阴性（"暂无导出结果文件"）；沿用它任务的旧列表，则更糟。
  */
 async function canLoadExistingResults(): Promise<boolean> {
@@ -834,13 +834,13 @@ async function retryLoadLists(): Promise<void> {
 }
 
 /**
- * 换任务时的页面态清理（issue #2）：上一个任务的导出结果/勾选/激活标签/表格缓存/在途下载集合一律不带到目标任务上。
+ * 换任务时的页面态清理：上一个任务的导出结果/勾选/激活标签/表格缓存/在途下载集合一律不带到目标任务上。
  *
  * `loadedGrids` 必须清：`ensureGridLoaded` 拿它当"已加载"判据，跨任务遇到同名 defCode
  * （如两个任务都有 CURRENCY）时会直接跳过加载，编辑器里就还是**上一个任务**的字节
- * —— 与 issue 同源的"说 A 实际给 B"。
+ * —— "说 A 实际给 B"。
  *
- * R2（红队 S2）：清之前先看 `gridDirty` —— 未保存的在线编辑会随本次切换**丢弃**，
+ * 清之前先看 `gridDirty` —— 未保存的在线编辑会随本次切换**丢弃**，
  * 必须显式提醒（READ 风险级的 open/download 不该静默吃掉用户数据）；只提醒、不阻断
  * （README 语义：READ 工具不加阻断门）。提醒后把 `gridDirty` 归零：内容确实已被丢弃，
  * 留着它只会在组件卸载时再报一次"有未保存编辑"的假警报。
@@ -868,7 +868,7 @@ function resetTaskScopedState(): void {
   // 旧 promise 仍会自行收尾（finally 里有 `gridLoads.get(code) === run` 身份守卫），不会误删新条目。
   gridLoads.clear()
   // 在途集合也是任务级状态：跨任务改绑后残留的是**旧任务**的编码，AI 侧 preflight 读到它会把
-  // 「旧任务在途的同码下载」当成新任务的在途，回灌 ack 分支②的"无需重试"（issue #2 的同源失真），
+  // 「旧任务在途的同码下载」当成新任务的在途，回灌 ack 分支②的"无需重试"（同源失真），
   // 用户侧 downloadOne 也会被误拦。复位安全：在途 promise 的 finally 走 `releaseDownloadSlot`
   // （只在"槽还是自己那一格"时复位）、`Set.delete` 幂等，中途清空不会误改新任务的状态。
   inFlightDownloads.clear()
@@ -880,7 +880,7 @@ function resetTaskScopedState(): void {
 }
 
 /**
- * R3（红队 S3）：改绑时停掉**上一个任务**的作业跟踪并清空作业面板。
+ * 改绑时停掉**上一个任务**的作业跟踪并清空作业面板。
  *
  * 为什么必须做：`stopWatchJob` 原先只在组件卸载或新作业启动时调用，旧 watcher 会跨改绑继续
  * 轮询旧作业，其 `onFinal → refreshResults` 还会按**新** taskId 重载并 `loadedGrids.clear()`
@@ -895,7 +895,7 @@ function stopJobWatchForTaskSwitch(): void {
 }
 
 /**
- * 在途任务绑定记录（R1，红队 S2）。
+ * 在途任务绑定记录。
  *
  * 为什么需要：绑定的"完成"由两方各自判据。`navigate_to` 侧等的是 `waitForTaskBound`
  * （只认 `workspace.taskId`），它在**同步绑定的那一刻**就放行；而本页的 `loadTask` /
@@ -906,12 +906,12 @@ function stopJobWatchForTaskSwitch(): void {
 let inFlightBinding: { taskId: string; promise: Promise<TaskLoadOutcome> } | null = null
 
 /**
- * 绑定目标任务并**等详情与导出结果加载完**（issue #1 的 watch 与 issue #2 的跨任务执行器共用这一条链路）。
+ * 绑定目标任务并**等详情与导出结果加载完**（watch 与跨任务执行器共用这一条链路）。
  *
  * 顺序与 `onMounted` 一致：先同步改绑（workspace + 路由 query），再拉详情与文件列表。
  * 返回加载结局供调用方判定（执行器在读 `exportResults` 之前必须拿到这个结论）；
  * 同时把"在途"登记进 {@link inFlightBinding}，供**由他人发起**绑定的场景（watch 路径）
- * 在紧随的动作里等待（R1）。
+ * 在紧随的动作里等待。
  */
 async function applyTaskBinding(id: string, preloaded?: Task): Promise<TaskLoadOutcome> {
   // 交互专项：换任务 ⇒ 旧任务的表格预览一律失效（不允许拿旧计划改新任务的数据）
@@ -945,10 +945,10 @@ async function ensureStepLoaded(index: number): Promise<void> {
 }
 
 /**
- * 步骤推进的结构化结局（批3③a D7）：goStep **永不 reject**（失败也 resolve，模板 `:14`
+ * 步骤推进的结构化结局：goStep **永不 reject**（失败也 resolve，模板 `:14`
  * 直接绑定 `@prev`，reject 会变未处理拒绝）。
  * - persistStepData 失败 ⇒ **阻断推进**（配置选择未落库，不能把未确认的选择当成权威事实）；
- * - syncStepToBackend 失败 ⇒ **不阻断**，但回灌/界面附带警告（网络抖动不得卡死向导，R-d）。
+ * - syncStepToBackend 失败 ⇒ **不阻断**，但回灌/界面附带警告（网络抖动不得卡死向导）。
  */
 interface StepAdvanceOutcome {
   /** 界面步骤是否真的推进了 */
@@ -1008,7 +1008,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
 }
 
 /**
- * 只读态点节点查看（施工卡 §S3b）：只切本地步骤 + 补齐该步数据，**零服务端写入**。
+ * 只读态点节点查看：只切本地步骤 + 补齐该步数据，**零服务端写入**。
  *
  * 与 `goStep` 的分工（终案"点节点 = 查看，不是编辑"）：不调 `persistStepData`（不落库配置选择）、
  * 不调 `workspace.setStep`（不把浏览动作写进 AI 渐进披露集）、不调 `syncStepToBackend`（不发 `PUT /step`）
@@ -1052,7 +1052,7 @@ async function syncStepToBackend(
     return {ok: true}
   } catch (error) {
     logCaughtError(error, 'export-wizard:request')
-    // 批3③b D11（R-143①）：单点提示 —— 本函数**不自弹**（原 ElMessage.error 删除），由调用方
+    // 单点提示 —— 本函数**不自弹**，由调用方
     // goStep 只弹一条 warning（全仓仅两个调用方：Export/Import 向导的 goStep，不留静默路径）。
     // 结构化失败结局照常返回，由 goStep 带进回灌/界面。
     const reason = userFacingErrorText(error, t('api.error.safeUnknown'))
@@ -1252,7 +1252,7 @@ async function refreshResults(): Promise<void> {
 }
 
 async function cancelJob(): Promise<void> {
-  // R-136 收口修 F1（红队 MAJOR-1 修正版）：纵深防御 —— 红队已证导出侧不可达
+  // 纵深防御 —— 导出侧不可达
   // （EXPORT 单作业类型，任务 CANCELLED ⟹ 该作业同事务 CANCELLED，无「在途残留」窗口），
   // 本守卫与同形未守卫代码对称收口，非「修复可达漏洞」。
   if (isReadOnly.value) {
@@ -1360,7 +1360,7 @@ async function loadGrid(code: string): Promise<{ ok: boolean; error: string }> {
     if (generation !== taskGeneration) {
       return {ok: false, error: '任务已切换，本次结果未载入'}
     }
-    // 内容真的进了表格才置位（C2：此前在下载前就置位 ⇒ 在途保存会写空工作簿）
+    // 内容真的进了表格才置位（在下载前就置位会让在途保存写空工作簿）
     loadedGrids.add(code)
     if (missingHeaders.length > 0) {
       ElMessage.warning(t('views.export.msg.missingHeaders', {code, headers: missingHeaders.join(', ')}))
@@ -1453,7 +1453,7 @@ function downloadErrorText(error: unknown, fallback: string): string {
 /**
  * 取某配置项的下载用 xlsx：**先确保表格已载入**，载入不了才回落服务端字节。
  *
- * 修复面：此前只要表格组件在，就直接 `toXlsxBlob()` —— 未载入的标签返回的是**空工作簿**，
+ * 修复面：只要表格组件在就直接 `toXlsxBlob()` 时，未载入的标签返回的是**空工作簿**，
  * 于是"下载"静默产出空文件（用户以为拿到了导出结果）。现在：
  * 1. 表格已载入 ⇒ 用表格当前内容（在线编辑不丢）；
  * 2. 表格未载入/载入失败 ⇒ 回落 `GET /tasks/{id}/files/{code}` 的服务端字节；
@@ -1651,13 +1651,13 @@ async function downloadOne(code: string): Promise<DownloadOutcome> {
 }
 
 /**
- * AI 侧「即发即回」（批 A = W-01 + W-02）：发起下载后**不等**浏览器下载链路的结局。
+ * AI 侧「即发即回」：发起下载后**不等**浏览器下载链路的结局。
  *
  * 为什么可以不等：AI 不消费这个结局（`download_export_files` 的回灌只需"已发起"这一事实），
- * 而 `await` 它的代价是回灌被链路拖住 —— issue#6 实测：宿主浏览器弹出保存框时回灌 POST
- * 130 秒仍未发出，后端按超时收尾并回"本次调用未获得数据"（假失败，文件其实已落盘）。
+ * 而 `await` 它的代价是回灌被链路拖住 —— 宿主浏览器弹出保存框时回灌 POST
+ * 可能 130 秒仍未发出，后端按超时收尾并回"本次调用未获得数据"（假失败，文件其实已落盘）。
  *
- * 迟到的结局只落在**用户侧**：toast + `downloading` 复位 + 在途集合清理。本批**不新增
+ * 迟到的结局只落在**用户侧**：toast + `downloading` 复位 + 在途集合清理。**不新增
  * "迟到结局二次回灌"通道**（`ConfirmGate#submitFrontendResult` 对已决条目一律 409 幂等丢弃），
  * 故下面的 `.catch` 只把真实原因 toast 给用户，绝不再产出一份回执。
  */
@@ -1684,12 +1684,12 @@ function startDownloadInBackground(code: string): void {
 }
 
 /**
- * AI 侧批量打包（R-156，`download_export_files` 的 ≥2 码分支）：逐码取当前表格字节 →
+ * AI 侧批量打包（`download_export_files` 的 ≥2 码分支）：逐码取当前表格字节 →
  * `zipBlobs` 合成**一个** zip → `downloadBlob` **单次**浏览器下载。
  *
  * 与 {@link startDownloadInBackground} 同一条「即发即回」口径：本函数不 `await`（调用方
  * 立即回灌 ack），落盘成败只落在用户侧（toast + 在途集合清理）—— 即 N 个文件也只产生
- * 一次下载，绕过浏览器对"自动连续下载"的拦截（issue #9 的根因）。打包链路与用户侧
+ * 一次下载，绕过浏览器对"自动连续下载"的拦截。打包链路与用户侧
  * 「全部打包 zip」完全同源（`buildXlsx` 取在线编辑后的表格 + `zipBlobs`），未保存的编辑不丢。
  */
 function startBatchDownloadInBackground(codes: readonly string[]): void {
@@ -1815,7 +1815,7 @@ async function downloadAll(): Promise<void> {
  * A 的表格字节不得写到 B。
  *
  * **结局口径**：只有"每一个结果文件都成功写回"才算成功并清掉脏标记。校验不过、未载入、
- * 写回失败、任务切换一律算**失败**（如实回报 + 脏标记保留）—— 此前校验失败只是 `continue`，
+ * 写回失败、任务切换一律算**失败**（如实回报 + 脏标记保留）—— 校验失败只是 `continue` 时，
  * 最后照样 `gridDirty = false` + 成功 toast，等于把"没保存"说成"已保存"。
  */
 interface SaveOutcome {
@@ -1936,7 +1936,7 @@ const HANDLER_NAMES = [
   'export.nextStep',
   PAGE_HANDLER_OPEN_EXPORT_EDITOR,
   'sheet.current',
-  // 批 D · D3（问题 6）：AI 触发 start_export 后把作业绑进本页跟踪面
+  // AI 触发 start_export 后把作业绑进本页跟踪面
   'export.syncJob',
   // 任务详情就绪探针（只读）：契约层导航/幂等判据据此等"选中集/步骤已恢复"
   'export.taskDetailReady'
@@ -1949,22 +1949,22 @@ const aiExportSelectDefsRef = ref<HTMLElement | null>(null)
 type ToolTaskGate = { ok: true; isSwitched: boolean } | { ok: false; message: string }
 
 /**
- * issue #2：AI 传进来的 `taskId` 可能**不是**当前页面绑定的任务（"帮我打开任务 1 的导出文件编辑器"）。
+ * AI 传进来的 `taskId` 可能**不是**当前页面绑定的任务（"帮我打开任务 1 的导出文件编辑器"）。
  *
  * 执行器若直接读 `exportResults`，读到的永远是**当前任务**的页面状态，于是同一句调用有两种坏结局
  * （均已在真实浏览器探针里复现）：
- * - 目标任务有文件、当前任务没有 ⇒ 假阴性："暂无导出结果文件，请先完成导出"（issue 原文）；
+ * - 目标任务有文件、当前任务没有 ⇒ 假阴性："暂无导出结果文件，请先完成导出"；
  * - 当前任务恰好有**同名配置**的导出文件 ⇒ 张冠李戴：打开了另一个任务的同名文件却回灌成功。
  *
- * 因此：不一致时先完成绑定与导出结果加载（复用 issue #1 的绑定链路 {@link applyTaskBinding}），
+ * 因此：不一致时先完成绑定与导出结果加载（复用绑定链路 {@link applyTaskBinding}），
  * 再做 `exportResults` 检查。三类失败互不相同：
  * 1. 未提供有效 taskId ⇒ 沿用当前绑定（与改动前一致，不误伤只传 defCode 的调用）；
  * 2. 任务不存在/加载不了 ⇒ **不改绑、不改路由**，向导停在原任务，AI 应改用 list_tasks 核对；
  * 3. 已切换但文件列表读取失败 ⇒ 已改绑，但结论不可用，AI 应稍后重试或让用户在界面上确认。
  *
- * R1（红队 S2）：`target === taskId.value` **不代表加载已完成** —— 同一 id 的绑定可能是
+ * `target === taskId.value` **不代表加载已完成** —— 同一 id 的绑定可能是
  * 由 watch（`navigate_to`）刚发起的、仍在途；此处先 `await` 那次在途绑定再放行。
- * 异 id 的在途绑定按既有竞态口径处理（本批不新增序号守卫，R5 已合并 issue #1 遗留排期）。
+ * 异 id 的在途绑定按既有竞态口径处理（不新增序号守卫）。
  */
 async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate> {
   const target = toTaskIdText(rawTaskId)
@@ -2045,11 +2045,11 @@ function downloadingLabel(slot: DownloadSlot): string {
  * 可以如实回灌 `failed`（卡片显示原因）；而浏览器侧下载链路的结局是"可能已发生但不可知"，
  * 不在这段里等（见执行器与 {@link startDownloadInBackground}）。
  *
- * 无效码**整体失败**（R-156 会审 DS-6）：只要有一个码不在当前可导出清单里就整批不下，
+ * 无效码**整体失败**：只要有一个码不在当前可导出清单里就整批不下，
  * 回执点名无效码并给出可用码清单 —— 只下"能下的那几个"会让模型以为整批都已完成，
  * 而用户拿到的文件不全（静默丢弃）。
  *
- * 切页（非只读态 `goStep(1)`）同步失败的面（W-06/W-07）属批次 C，本批不改。
+ * 切页（非只读态 `goStep(1)`）的同步失败不由本函数处理。
  */
 function downloadCodesProblem(defCodes: readonly string[]): string | null {
   const available = exportResults.value.map((item) => item.defCode)
@@ -2095,7 +2095,7 @@ async function preflightDownload(
   if (defCodes.length === 0) {
     return {ok: false, message: '缺少 defCodes（本工具必填非空）：请传入至少一个配置定义编码'}
   }
-  // issue #2：与 open 执行器同因同修 —— 否则会拿**当前任务**（或当前任务里同名配置）的文件去下载
+  // 与 open 执行器同因同修 —— 否则会拿**当前任务**（或当前任务里同名配置）的文件去下载
   const gate = await ensureTaskBoundForTool(args.taskId)
   if (!gate.ok) {
     return {ok: false, message: `${gate.message}。${defCodes.join('、')} 的导出文件未下载`}
@@ -2151,11 +2151,11 @@ function registerHandlers(): void {
   // 任务详情就绪探针（只读，返回布尔）：契约层在导航/幂等早退处等它变 true 才放行后续动作。
   // 与 `PAGE_READY_PROBES` 在同一处注册 —— 页面挂载即存在，不会出现"页面就绪但探针缺席"。
   registerPageHandler('export.taskDetailReady', () => taskDetailReady.value)
-  // 批 D · D3（问题 6）：AI 触发 start_export 后把作业绑进本页的跟踪面。
+  // AI 触发 start_export 后把作业绑进本页的跟踪面。
   // 与既有 resumeJobs() 同一条恢复链（刷新/回页时也走它）——不重复一套绑定逻辑；
   // taskId 对不上就不动本页（别的任务的作业显示在这里 = 说 A 实际给 B）。
-  // 批次 5B：失败分支返回**结构化** `{ ok:false, reason }` —— store 侧据此把"没同步上"
-  // 落成可见回执（字符串一律按成功解读，静默失败正是本批要收掉的面）。
+  // 失败分支返回**结构化** `{ ok:false, reason }` —— store 侧据此把"没同步上"
+  // 落成可见回执（字符串一律按成功解读，避免静默失败）。
   registerPageHandler('export.syncJob', async (payload) => {
     const jobId = toTaskIdText(payload.jobId)
     const jobTaskId = toTaskIdText(payload.taskId)
@@ -2190,7 +2190,7 @@ function registerHandlers(): void {
 
   // 补丁②：AI 工作区动作 confirm_step 的页面实现（推进到下一步；与用户点「下一步」同路径）
   registerPageHandler('export.nextStep', async (payload, lifetime) => {
-    // 施工卡 §S3e：只读态拦在 goStep 之前 —— 已结束任务不得借 AI 通道推进步骤（零写）
+    // 只读态拦在 goStep 之前 —— 已结束任务不得借 AI 通道推进步骤（零写）
     if (isReadOnly.value) {
       return {ok: false, reason: '任务已结束，仅供查看，不能推进步骤'}
     }
@@ -2206,12 +2206,12 @@ function registerHandlers(): void {
     if (index === stepIndex.value) {
       return {ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。`}
     }
-    // W-06 撒谎点本体收口（批3③a D7）：取 goStep 真实结局再回灌 —— persist 失败阻断推进
+    // 取 goStep 真实结局再回灌 —— persist 失败阻断推进
     // 时必须如实说"未推进"，否则模型会带着假的成功语义继续往下走。
     // guard：落库 await 之后若已作废（超时/停止），goStep 停在原步、不写工作区。
     const advanced = await goStep(index, uiAbandonGuard(lifetime))
     if (!advanced.ok) {
-      // 复审 Minor-4：作废（预算到点/停止）不是"数据/网络问题" —— 不得追加重试/改数据的指引；
+      // 作废（预算到点/停止）不是"数据/网络问题" —— 不得追加重试/改数据的指引；
       // 但也不得丢掉 goStep/persist 已经给出的真实原因（"已提交、未写工作区"）。
       if (isUiAbandoned(lifetime)) {
         return uiStepAbandonedReply(advanced.reason)
@@ -2230,8 +2230,8 @@ function registerHandlers(): void {
     return `已推进到导出向导步骤「${stepLabel(STEP_KEYS[index])}」`
   })
   registerPageHandler('export.selectDefs', (payload, lifetime) => {
-    // 施工卡 §S3e（收口修 F4，复核 minor-2）：只读态不改变所选配置项 —— 与导入侧
-    // import.selectDefs 守卫对称（本批 10 处守卫的最后一块拼图）
+    // 只读态不改变所选配置项 —— 与导入侧 `import.selectDefs` 守卫对称；
+    // 只读态下选中集与工作区均不再写入。
     if (isReadOnly.value) {
       return {ok: false, reason: '任务已结束，仅供查看，未变更所选配置项'}
     }
@@ -2247,7 +2247,7 @@ function registerHandlers(): void {
       return {ok: false, reason: problem}
     }
     selectedDefs.value = payload.mode === 'ADD' ? uniq([...selectedDefs.value, ...codes]) : codes
-    // issue #3：AI 走的是 handler 分支（`runPageHandler` 无 store 副作用），必须显式收敛；
+    // AI 走的是 handler 分支（`runPageHandler` 无 store 副作用），必须显式收敛；
     // 用 'AI' 保住来源（watch 随后比较已相等 ⇒ 短路，不会多记一条"界面"假动作）。
     syncSelectedDefsToWorkspace('AI')
     return `已选择配置项：${selectedDefs.value.join('、') || '（空）'}`
@@ -2308,16 +2308,16 @@ function registerHandlers(): void {
       return uiAbandonedReply('打开在线编辑器')
     }
     if (!defCode) {
-      // R7：参数错误必须结构化失败 —— 字符串会被 `interpretHandlerOutcome` 当成功（假成功）。
+      // 参数错误必须结构化失败 —— 字符串会被 `interpretHandlerOutcome` 当成功（假成功）。
       // 其它刻意信息型回执（如只读态的「任务已结束，仅供查看…」）保持字符串不动。
       return {ok: false, reason: '缺少 defCode，无法打开在线编辑器（未执行）'}
     }
-    // issue #2：payload.taskId 可能不是当前绑定的任务，先把目标任务绑定好再读 exportResults
+    // payload.taskId 可能不是当前绑定的任务，先把目标任务绑定好再读 exportResults
     const gate = await ensureTaskBoundForTool(payload.taskId)
     if (!gate.ok) {
       throw new Error(`${gate.message}。${defCode} 的在线编辑器未打开`)
     }
-    // 复审 Minor-2：绑定可能是 await 的（在途绑定 / 换任务）—— 恢复后先复查作废，
+    // 绑定可能是 await 的（在途绑定 / 换任务）—— 恢复后先复查作废，
     // 不得在"已回灌超时/已停止"之后再去切标签页（activeTab 是页面态写）。
     if (isUiAbandoned(lifetime)) {
       return uiAbandonedReply('打开在线编辑器')
@@ -2325,12 +2325,12 @@ function registerHandlers(): void {
     if (!exportResults.value.some((item) => item.defCode === defCode)) {
       throw new Error(`${noResultMessage(defCode)}。请在任务 #${taskId.value} 上完成 ${defCode} 的导出后重试，或核对传入的 taskId 与 defCode；本次未打开在线编辑器`)
     }
-    // 施工卡 §S3e：切页同 `preflightDownload` —— 只读态走零写的 `viewStep`，非只读态取 goStep 结局
+    // 切页同 `preflightDownload` —— 只读态走零写的 `viewStep`，非只读态取 goStep 结局
     if (stepIndex.value !== 1) {
       if (isReadOnly.value) {
         await viewStep(1)
       } else {
-        // 批3③a D7：W-06 残余入口收口 —— persist 失败阻断推进时结构化如实上报（A3 解读支），
+        // persist 失败阻断推进时结构化如实上报，
         // 不得谎报"已打开在线编辑器"。
         const advanced = await goStep(1, uiAbandonGuard(lifetime))
         if (!advanced.ok) {
@@ -2343,13 +2343,13 @@ function registerHandlers(): void {
     }
     activeTab.value = defCode
     await nextTick()
-    // S2-1：回灌前校验真实结局 —— 引擎加载失败时 `ensureGridLoaded` 如实返回失败，
-    // 不能再无条件回灌"已打开在线编辑器"（B-07 让 `waitForReady` 必结算后，这条吞错路径
-    // 由不可达变为可达）。`loadedGrids` 命中即"此前已加载成功"的等价判据：引擎一旦失败过，
+    // 回灌前校验真实结局 —— 引擎加载失败时 `ensureGridLoaded` 如实返回失败，
+    // 不能再无条件回灌"已打开在线编辑器"（`waitForReady` 必结算后，这条吞错路径
+    // 由不可达变为可达）。`loadedGrids` 命中即"已加载成功"的等价判据：引擎一旦失败过，
     // 再要成功必须重挂组件，而重挂会重建本页状态、`loadedGrids` 随之清空。
     const loaded = await ensureGridLoaded(defCode)
     if (!loaded.ok) {
-      // 批3③a D2 点名：这是**确定性失败**（引擎加载失败，可判定未完成）——结构化 {ok:false}
+      // 这是**确定性失败**（引擎加载失败，可判定未完成）——结构化 {ok:false}
       // 原样上报（文案逐字保留），不得再经字符串兼容支被包装层折成"已成功"。
       return {
         ok: false,
@@ -2361,16 +2361,16 @@ function registerHandlers(): void {
     return `已打开任务 #${taskId.value} 的 ${defCode} 在线编辑器（导出结果表格）`
   })
 
-  // 前端工具 download_export_files：副作用在浏览器，必须由页面执行器完成（R-156 单工具按数量分流）
+  // 前端工具 download_export_files：副作用在浏览器，必须由页面执行器完成（单工具按数量分流）
   //
-  // 即发即回（批 A = W-01 + W-02，方案 A）：AI 侧只等**前置校验**（{@link preflightDownload}：
+  // 即发即回：AI 侧只等**前置校验**（{@link preflightDownload}：
   // 参数 / 任务绑定 / 结果存在性 / 切页）—— 校验失败 ⇒ 抛错（回灌确定性失败、卡片 failed）；
-  // 校验通过 ⇒ **发起下载后立即返回**，不再 `await` 浏览器下载链路。旧写法
-  // `await downloadOne(defCode)` 的代价：宿主浏览器拖住链路时回灌迟到 ⇒ 后端按超时收尾并回
-  // "本次调用未获得数据"（假失败，而文件其实已落盘，issue#6 实测 120,004ms）。
+  // 校验通过 ⇒ **发起下载后立即返回**，不 `await` 浏览器下载链路。若写成
+  // `await downloadOne(defCode)`：宿主浏览器拖住链路时回灌迟到 ⇒ 后端按超时收尾并回
+  // "本次调用未获得数据"（假失败，而文件其实已落盘）。
   //
-  // 数量分流（issue #9 的根因：逐个调用单文件工具 = N 次独立浏览器下载，会被浏览器的连续
-  // 下载拦截挡掉）：**1 个码**走既有单文件 xlsx 路径（与换名前同一条路径、同文案）；**≥2 个码**
+  // 数量分流：逐个调用单文件工具 = N 次独立浏览器下载，会被浏览器的连续
+  // 下载拦截挡掉。**1 个码**走既有单文件 xlsx 路径（同文案）；**≥2 个码**
   // 逐码 `buildXlsx` → `zipBlobs` → **单次 zip 下载**（复用用户侧「全部打包 zip」链路，
   // 字节同样取自在线编辑后的表格，未保存的编辑不丢）。
   //
@@ -2447,7 +2447,7 @@ function registerHandlers(): void {
 
 onMounted(async () => {
   workspace.enterPage({pageId: 'export', page: 'export', taskType: 'EXPORT', step: STEP_KEYS[0], taskId: taskId.value})
-  // visop 批 B：声明 AI 当前页（换页才推进 epoch），再注册两个新区域
+  // 声明 AI 当前页（换页才推进 epoch），再注册两个新区域
   noteAiPage('export')
   registerHandlers()
   await Promise.all([canLoadDefinitions(), loadTask()])
@@ -2494,7 +2494,7 @@ async function createAndBindTask(): Promise<void> {
   try {
     const created = await taskStore.createTask('EXPORT', t('views.tasks.autoName', {
       type: t('views.tasks.exportType'),
-      // 2026-10-30 结构化批：自动名的时间戳**跟随当前 locale**（原写死 zh-CN ⇒ en 界面出的仍是中文格式）
+      // 自动名的时间戳**跟随当前 locale**（写死 zh-CN 会让 en 界面出中文格式）
       time: new Date().toLocaleString(locale.value)
     }))
     if (!created || created.id === undefined) {
@@ -2509,12 +2509,12 @@ async function createAndBindTask(): Promise<void> {
 }
 
 /**
- * 契约联动（issue #1）：AI 侧 `navigate_to(page="export", taskId=N)` 经 `restore_task`
+ * 契约联动：AI 侧 `navigate_to(page="export", taskId=N)` 经 `restore_task`
  * **只改路由 query**；同一路由记录下本组件不会重建（onMounted 不再执行），于是任务绑定
  * 必须由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null，
  * 紧随的 `select_definitions` 会被 needsTask 判成"当前没有进行中的任务"（实测复现）。
  *
- * 绑定走 {@link applyTaskBinding}（与 issue #2 的跨任务执行器同一条链路）：先同步绑 workspace
+ * 绑定走 {@link applyTaskBinding}（与跨任务执行器同一条链路）：先同步绑 workspace
  * （与 onMounted 同序），再拉详情与导出结果；AI 侧的"绑定完成"判据因此立刻成立，
  * 不必等 `/tasks/{id}` 回来（详情慢或失败时，向导自身的空/错误态照旧展示）。
  * query 变为无 taskId 时不动绑定（导航回同一向导不该把已打开的任务清掉）。
@@ -2530,7 +2530,7 @@ watch(
     }
 )
 
-// 选中集变化收敛进工作区（issue #3）
+// 选中集变化收敛进工作区
 watch(selectedDefs, () => {
   syncSelectedDefsToWorkspace()
 })

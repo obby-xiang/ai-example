@@ -295,7 +295,7 @@ export function clearFormDraft(toolCallId: string): void {
 }
 
 /**
- * 批次6B（N10）：按前缀清**孤儿**草稿 —— 只保留 `present` 里的 `toolCallId`。
+ * 按前缀清**孤儿**草稿 —— 只保留 `present` 里的 `toolCallId`。
  *
  * <p>为什么需要：`clientCleanup.draftToolCallIds` 只枚举服务端还认识的条目，已决卡 / 换会话后
  * 不再被引用的草稿键会长期留在 sessionStorage（无人可见，但不该留）。这里以

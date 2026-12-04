@@ -3,7 +3,9 @@ package com.example.configmgr.ai.context;
 import java.util.List;
 import java.util.Map;
 
-/** 当前上下文记账协议；生产实现为 {@link RedisContextStateStore}。 */
+/**
+ * 当前上下文记账协议；生产实现为 {@link RedisContextStateStore}。
+ */
 public interface ContextStateStore {
 
 	ContextState read(String sessionId);

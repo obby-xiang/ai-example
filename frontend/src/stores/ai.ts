@@ -145,7 +145,7 @@ export const SESSION_ID_KEY = AI_SESSION_ID_KEY
 export const MIRROR_PREFIX = AI_MIRROR_PREFIX
 
 /**
- * AR-07：同批后续表单的排队态 —— 只保存"重建这张卡所需"的三件。
+ * 同批后续表单的排队态 —— 只保存"重建这张卡所需"的三件。
  *
  * <p>为什么不在排队时就建 `ActiveGenerativeForm`：活动表单的 `status` 蕴含"用户此刻能填/能交"，
  * 排队中的那张还没有这个语义；草稿仍按 toolCallId 留在 sessionStorage（{@link loadFormDraft}），
@@ -303,7 +303,7 @@ function noteHistoryDoneEvidence(
 }
 
 /**
- * Task 4：会话发号引导门（模块级）。
+ * 会话发号引导门（模块级）。
  *
  * <p>同一身份并发进入（面板恢复 + 首条发送 + 复制页签判定）只发**一次** `POST /api/ai/session`；
  * 切换身份/换会话时递增 `sessionGateToken`，在途旧号的回包据此丢弃（不得写进新身份）。
@@ -362,7 +362,7 @@ let directoryGateEpoch = -1
  */
 let previewSheetCtx: SheetContext | null = null
 /**
- * 预览决策单飞令牌（交互专项 2026-10-25）：同一张卡的应用/取消/撤销只消费一次。
+ * 预览决策单飞令牌：同一张卡的应用/取消/撤销只消费一次。
  *
  * <p>为什么需要它：`confirmWritePreview` 里有 `await resolveSheetContext()`，双击会在第一次
  * 尚未落笔时进来第二次 —— 两次都读到同一个 `activePreview`，就会把同一批写入执行两遍、
@@ -622,10 +622,10 @@ let authoritativeTerminalSealedRunId: string | null = null
 let roundEpoch = 0
 
 /**
- * 真轮**开流**的单调计数（F3，2026-10-31）：只在收到 `start` 帧时 +1。
+ * 真轮**开流**的单调计数：只在收到 `start` 帧时 +1。
  *
  * <p>为什么不复用 `roundEpoch`：`send()` 在**开流之前**就递增纪元，一条撞 409 SESSION_BUSY 的
- * 发送（后端拒绝、本轮从未开始）也会让它变化 —— 拿纪元判"取数窗口内起过真轮"正是 R04 修掉的误判。
+ * 发送（后端拒绝、本轮从未开始）也会让它变化 —— 拿纪元判"取数窗口内起过真轮"会误判。
  * `start` 帧是后端对"这一轮真的开始了"的正面证据，且只增不减：即使这一轮在窗口内**已收尾**
  * （loading/suspended/currentAbort 全部复位），计数也已前进，历史不得再整替。
  */
@@ -759,9 +759,9 @@ function disarmAllGateSync(): void {
 /** 会话镜像是否已启动（防止重复 $subscribe）。 */
 let mirrorStarted = false
 let mirrorTimer: ReturnType<typeof setTimeout> | null = null
-/** 批次7B：trailing 写盘的 idle 句柄（有 requestIdleCallback 时用它，避免占渲染帧）。 */
+/** trailing 写盘的 idle 句柄（有 requestIdleCallback 时用它，避免占渲染帧）。 */
 let mirrorIdleHandle: number | null = null
-/** 批G · G4：最后一次真实落盘时刻（throttle 的 leading 判据）与节流窗口。 */
+/** G4：最后一次真实落盘时刻（throttle 的 leading 判据）与节流窗口。 */
 let mirrorLastWriteAt = 0
 const MIRROR_THROTTLE_MS = 300
 
@@ -783,7 +783,7 @@ function cancelMirrorSchedule(): void {
   }
 }
 
-/** 批次7B：把一次（已经节流过的）落盘放到浏览器空闲期；没有 idle API 时同步执行。 */
+/** 把一次（已经节流过的）落盘放到浏览器空闲期；没有 idle API 时同步执行。 */
 function writeMirrorWhenIdle(run: () => void): void {
   const requestIdle = (window as unknown as {
     requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number
@@ -799,7 +799,7 @@ function writeMirrorWhenIdle(run: () => void): void {
 }
 
 /**
- * 批次2（F6）：**开流前**瞬时失败的有界重试。
+ * **开流前**瞬时失败的有界重试。
  *
  * <p>判据极窄 —— 只有"一个帧都没收到"（`sawAnyFrame === false`）、本轮仍属当前连接、且失败是
  * 瞬时类型（网络不可达 / 502/503/504 的传输层失败）时才重试；`SESSION_BUSY` / `SESSION_PURGED`
@@ -816,7 +816,7 @@ export const PRE_STREAM_RETRY_MAX = 1
 export const PRE_STREAM_RETRY_DELAY_MS = 400
 
 /**
- * 共用**有界自动恢复**的预算（2026-10-29 ToC 收口批）：每类事件最多自动尝试次数、两次尝试的间隔。
+ * 共用**有界自动恢复**的预算：每类事件最多自动尝试次数、两次尝试的间隔。
  *
  * <p>四类事件（准备中 / 首帧超时 / 历史读取失败 / 410 已换会话）共用同一套预算与调度：
  * 只对**可证明零副作用**的恢复动作发起（读快照、读历史、把既有轮接回来），绝不重发用户消息、
@@ -1002,7 +1002,7 @@ function canWaitAutoRecoveryDelay(kind: AutoRecoveryKind): Promise<boolean> {
 export const STOP_SETTLE_MAX_WAIT_MS = 2_000
 
 /**
- * M-19（2026-10-29）：**start 帧之前就停止**时，"停止意向"的有效期（毫秒）。
+ * **start 帧之前就停止**时，"停止意向"的有效期（毫秒）。
  *
  * <p>这段时间里后端可能刚建好这一轮（runId 只能从 start 帧或下一条消息的 409 响应体里拿到）。
  * 超时即作废 —— 绝不拿一个很久以前的停止意向去取消后来的新轮。
@@ -1271,7 +1271,7 @@ function clearStoppedRuns(sessionId: string, identity: AiIdentity | null): void 
 let stopSettleGate: Promise<void> | null = null
 
 /**
- * Task 3：**正在进行的那一次**停止的归属令牌（与 `stopSettleGate` 成对）。
+ * **正在进行的那一次**停止的归属令牌（与 `stopSettleGate` 成对）。
  *
  * <p>`stop()` 的 `finally` 只能清自己那一次：第一次停止的 cancel 在途时若已换会话（新建对话 /
  * 切身份会把 `stopping` 本地复位）并又发起了一次停止，迟到的 `finally` 不得把第二次的
@@ -1374,7 +1374,7 @@ function toLoadErrorView(scope: AiLoadErrorScope, error: unknown): AiLoadErrorVi
   return { scope, code: FRONTEND_ERROR_CODES.UNKNOWN_ERROR, status: 0, at: Date.now() }
 }
 
-/** 批次3：阶段心跳里的真实已用毫秒（只认 `elapsedMs`；缺省 = null）。 */
+/** 阶段心跳里的真实已用毫秒（只认 `elapsedMs`；缺省 = null）。 */
 function heartbeatElapsedMs(frame: { elapsedMs?: unknown }): number | null {
   if (typeof frame.elapsedMs === 'number' && Number.isFinite(frame.elapsedMs)) {
     return Math.max(0, frame.elapsedMs)
@@ -1382,7 +1382,7 @@ function heartbeatElapsedMs(frame: { elapsedMs?: unknown }): number | null {
   return null
 }
 
-/** 批次2：409 回执 → 可手动指回的进行中轮（runId 不可用时返回 null）。 */
+/** 409 回执 → 可手动指回的进行中轮（runId 不可用时返回 null）。 */
 function readBusyRunRef(error: ApiError): AiBusyRunRef | null {
   const body = error.bodyAs<{ runId?: unknown; unknown?: unknown }>()
   if (!body || body.unknown === true || typeof body.runId !== 'string' || body.runId.trim() === '') {
@@ -1392,7 +1392,7 @@ function readBusyRunRef(error: ApiError): AiBusyRunRef | null {
 }
 
 /**
- * 批次2（AR-05）：中性「状态未确认」终帧的判据。
+ * 中性「状态未确认」终帧的判据。
  *
  * <p>只认**显式标记**（协议增量，均为 additive 键）：`code=TURN_UNCONFIRMED` / `turnEnd=unconfirmed`
  * / `unconfirmed=true`。**不**拿 `AI_REDIS_UNAVAILABLE` 猜 —— 那是真实故障码，猜错会把普通失败
@@ -1592,7 +1592,7 @@ function gateReceiptOfStatus(status: unknown): {
       return { status: 'expired' }
     case 'CANCELLED':
     case 'FRONTEND_CANCELLED':
-      // 批G · S13：取消是用户决策（与 confirm_decision(decision=cancel) 帧同口径）⇒「✗ 已取消」
+      // S13：取消是用户决策（与 confirm_decision(decision=cancel) 帧同口径）⇒「✗ 已取消」
       return { decision: 'cancel', status: 'cancelled' }
     case 'BLOCKED':
       return { status: 'blocked' }
@@ -1622,9 +1622,9 @@ function gateReceiptOfStatus(status: unknown): {
  *    {@link OWNERSHIP_RELEASE_GRACE_MS} 宽限后**再探一次锁**才接手；原页签在这段期间重新广播
  *    `claim`（刷新回来拿到同一把锁）⇒ 副本撤销接手。
  *
- * <h3>为什么 `released` 不是"立刻交接"（收口）</h3>
- * 旧实现 `pagehide` 一到就 `released` + 释放锁：刷新 / 慢重载时空白副本会立刻接手，原页签的新文档
- * 回来反被判成复制品并清屏。现在 `pagehide` 只广播意向、**不**同步释放锁（锁的真实归属由浏览器在
+ * <h3>为什么 `released` 不是"立刻交接"</h3>
+ * `pagehide` 一到就 `released` + 释放锁会让刷新 / 慢重载时空白副本立刻接手，原页签的新文档
+ * 回来反被判成复制品并清屏。故 `pagehide` 只广播意向、**不**同步释放锁（锁的真实归属由浏览器在
  * 文档销毁时裁决），并给副本一段**有界宽限**：
  * <ul>
  * <li>宽限是**顺序辅助**，不是"某毫秒能证明所有浏览器/任意慢重载"——锁始终是唯一裁决；</li>
@@ -1682,13 +1682,13 @@ export interface OwnershipMessage {
   sessionId: string
   pageId: string
   /**
-   * Task 4：身份指纹（`tenantId` + `userId`）。带身份时**必填**且必须与接收方身份一致 ——
+   * 身份指纹（`tenantId` + `userId`）。带身份时**必填**且必须与接收方身份一致 ——
    * 不同租户/用户不得互相接管会话；无身份（未接目录）时缺省，保持旧单用户口径。
    */
   tenantId?: string | number
   userId?: string | number
   /**
-   * F1（2026-10-31）：**返回意向**标记 —— 来自"慢重载回来的原页签"的 `claim`。
+   * **返回意向**标记 —— 来自"慢重载回来的原页签"的 `claim`。
    *
    * <p>它在探活时被判为 duplicate（会话已被空白副本接手），但又确实带着有效的
    * `pagehide` 返回意向 ⇒ 当前持有者应当**静默让回**（否则 1500ms 宽限一过，原页签回来就
@@ -1750,7 +1750,7 @@ let tabStore: TabOwnershipSink | null = null
 interface TabOwnershipSink {
   revalidateTabOwnership(): Promise<void>
 
-  /** 该 store 当前**会话**归属的身份（Task 3：生命周期广播按它发，不现读全局身份）。 */
+  /** 该 store 当前**会话**归属的身份（生命周期广播按它发，不现读全局身份）。 */
   sessionIdentity: AiIdentity | null
 }
 
@@ -1847,7 +1847,7 @@ function isOwnershipIdentityMatch(message: OwnershipMessage, identity: AiIdentit
 /**
  * 广播一条所有权消息。
  *
- * <p>Task 3：身份**由调用方在所有权动作入口捕获**后传入 —— 广播描述的是"这个**会话**归谁"，
+ * <p>身份**由调用方在所有权动作入口捕获**后传入 —— 广播描述的是"这个**会话**归谁"，
  * 不是"广播这一刻界面选中的是谁"。若在回调里现读 `currentAiIdentity()`，探活/退避期间发生的
  * 身份切换会把旧会话的 claim 贴上**新**身份指纹（接管方据此拒绝接手，旧会话变成谁都接不了的孤儿）。
  */
@@ -1894,7 +1894,7 @@ function lockManager(): LockManager | null {
  * 前者只说明"无法确认"，后者是"另一文档确持锁"的正面证据。判定下游连着不可恢复的整份清空
  * （{@link clearDuplicatedTabStorage}），把"问不到"当"确认复制"会误删现场。
  *
- * <p>Task 3：锁名按**传入的身份**算（缺省 = 当前身份）。会话属于哪个身份就探哪把锁 ——
+ * <p>锁名按**传入的身份**算（缺省 = 当前身份）。会话属于哪个身份就探哪把锁 ——
  * 探活期间身份被切走/全局身份漂移时，不能改探（或认领）新身份名下的同名会话锁。
  */
 async function probeSessionLock(
@@ -1972,7 +1972,7 @@ function releaseOwnLock(
   if (ownedSessionId !== sessionId) {
     return
   }
-  // Task 3：锁名按操作入口捕获的身份算 —— 全局身份漂移时不能拿"新身份名下"的锁名去比，
+  // 锁名按操作入口捕获的身份算 —— 全局身份漂移时不能拿"新身份名下"的锁名去比，
   // 否则会误判成"不是我持有的那把"，跳过释放、让旧锁一直占到文档销毁。
   if (identity === null) {
     // 无身份时算不出"这把锁"：宁可只清归属账本，也不误放别人的锁。
@@ -2053,10 +2053,10 @@ function canTakeReturnIntent(sessionId: string): boolean {
 }
 
 /**
- * 复制来源会话（N09/M07）：被判为复制页签时记下"从哪个会话复制来的"，作为让渡**接手资格**。
+ * 复制来源会话：被判为复制页签时记下"从哪个会话复制来的"，作为让渡**接手资格**。
  *
- * <p>为什么不能只看角色：复制页签判完就向后端取自己的号并认领锁 ⇒ 角色立刻是 'owner'
- * （Task 4 口径），而 `onOwnershipMessage` 旧实现只认 'duplicate' 的页签接手 `released`
+ * <p>为什么不能只看角色：复制页签判完就向后端取自己的号并认领锁 ⇒ 角色立刻是 'owner'，
+ * 而 `onOwnershipMessage` 只认 'duplicate' 的页签接手 `released`
  * —— "原页签关闭 ⇒ 空白副本接手原会话"整条路径因此**永远不可达**（关掉原页签后另一个页签
  * 只剩一个空会话）。资格只对**这一段记录**生效（别的会话的 `released` 一律不接手，防劫持），
  * 并在用户主动新建对话 / 切换身份时作废（那时页签已有自己的会话意图，再换会话就是串会话）。
@@ -2167,7 +2167,7 @@ function bindOwnershipLifecycle(): void {
       return
     }
     const sid = ownedSessionId
-    // Task 3：让渡/返回意向的身份 = **该会话**的身份（捕获于认领时），不是现读的全局身份。
+    // 让渡/返回意向的身份 = **该会话**的身份（捕获于认领时），不是现读的全局身份。
     const identity = tabStore?.sessionIdentity ?? currentAiIdentity()
     postOwnership('released', sid, identity)
     rememberReturnIntent(sid, identity)
@@ -2224,7 +2224,7 @@ function clearDuplicatedTabStorage(identity: AiIdentity | null): void {
       logCaughtError(error, 'stores/ai.ts:1695')
     clearMirrorRefs()
   }
-  // Task 4 返修 C1：清空的是"从原页签继承来的现场"，**不包括**本页签当前选择的身份。
+  // 清空的是"从原页签继承来的现场"，**不包括**本页签当前选择的身份。
   // 身份的内存缓存是权威，这里必须立即回写 storage —— 否则该页签此后所有 AI 请求漏身份头，
   // 镜像/草稿/锁也因没有身份键形而无法建立（不再有无身份裸键兜底）。
   if (identity !== null) {
@@ -2235,7 +2235,7 @@ function clearDuplicatedTabStorage(identity: AiIdentity | null): void {
 /**
  * 取页签会话 id（只读，不生成）。
  *
- * <p>Task 4：**选定身份后**只读该身份的会话键，缺失即返回 ''（等 `ensureSession()` 向后端发号）。
+ * <p>**选定身份后**只读该身份的会话键，缺失即返回 ''（等 `ensureSession()` 向后端发号）。
  * 前端不存在任何"本地造会话号"的分支 —— 无身份时也返回 ''；「空 id 不发请求」是引导门的第一条。
  *
  * RC-4：**不再**用导航类型判"新页签 / 复制页签"（真机复制页签 = `back_forward`，判据作废）——
@@ -2509,10 +2509,10 @@ const DERIVE_FRAME_TYPES: ReadonlySet<string> = new Set([
  *
  * 这三个工具成功后作业在后端已经跑起来了，但向导页的作业面板没有任何人告诉它"该跟哪个作业"
  * —— 用户切过去看到的是一张空面板。映射到页面自己注册的能力（页面侧 = 既有 `resumeJobs()`），
- * 与 R-155 的发布冲突跟踪同体例：AI 侧只给"任务号 + 作业号"，不 import 任何视图。
+ * 与发布冲突跟踪同体例：AI 侧只给"任务号 + 作业号"，不 import 任何视图。
  *
- * 批次 5B 补 `start_publish`：发布作业同样落在导入向导的作业面板（`import.syncJob` 按 jobType
- * 分派 check / import / publish 三位），此前只跟冲突明细、不进页面跟踪面 —— 页面看不到"正在发布"。
+ * `start_publish`：发布作业同样落在导入向导的作业面板（`import.syncJob` 按 jobType
+ * 分派 check / import / publish 三位），发布作业也要进页面跟踪面，否则页面看不到"正在发布"。
  */
 const START_JOB_SYNC: Readonly<Record<string, string>> = {
   start_export: 'export.syncJob',
@@ -2522,7 +2522,7 @@ const START_JOB_SYNC: Readonly<Record<string, string>> = {
 }
 
 /**
- * 页面同步 handler 的**失败**结局（批次 5B：失败回执必须可见，不得静默）。
+ * 页面同步 handler 的**失败**结局（失败回执必须可见，不得静默）。
  *
  * 页面 handler 的约定形态：成功回说明字符串 / 不返回值；失败回结构化
  * `{ ok: false, reason }`。这里只认结构化失败 —— 字符串一律视为成功（与
@@ -2544,7 +2544,7 @@ function startJobSyncFailure(outcome: unknown): { reason: string | null } | null
 }
 
 /**
- * 同一助手消息内 `frontend_tool_request` 的**串行队列**（Task 8 / 批次 5B）。
+ * 同一助手消息内 `frontend_tool_request` 的**串行队列**。
  *
  * 键 = 助手消息 id（一轮一条助手消息），值 = 该消息已排队动作的**队尾** promise。
  */
@@ -2555,7 +2555,7 @@ const frontendToolChains = new Map<string, Promise<void>>()
  *
  * <h2>为什么必须串行</h2>
  * 一帧 `frontend_tool_request` 只有一条工具，但同一轮里模型可以连续下发多条
- * （`navigate_to` 后紧跟 `select_definitions`）。此前每条都 `void runFrontendTool(...)`
+ * （`navigate_to` 后紧跟 `select_definitions`）。若每条都 `void runFrontendTool(...)`
  * 并发开跑：后一条会在前一条改变界面**之前**读现场（目标页还没挂载 / 任务还没绑定），
  * 于是模型拿到"页面不支持该动作"这种**假失败**，并据此放弃一条本来可行的工作区操作。
  *
@@ -2587,7 +2587,7 @@ function enqueueFrontendTool(
     })
     .catch(() => undefined)
     .finally(() => {
-      // #2（2026-10-31）：入队占位（执行中 toolCallId 去重）必须在**结算**时释放 ——
+      // 入队占位（执行中 toolCallId 去重）必须在**结算**时释放 ——
       // 包括"轮到它时已被 stillCurrent 判掉"的分支（否则占位永久泄漏，后续同名调用全被挡）。
       onSettled?.()
     })
@@ -2884,8 +2884,8 @@ function snapshotExecutionFact(entry: AiRunCurrentEntry | undefined): SnapshotEx
     || (typeof raw.claimedEpoch === 'number' && raw.claimedEpoch > 0)) {
     return 'claimed'
   }
-  // PENDING 且没有任何认领痕迹 = 仍在等首次执行。旧后端不透出 executed 时也必须保持这条路径，
-  // 不能把“字段缺失”误读成“此前可能执行过”。
+  // PENDING 且没有任何认领痕迹 = 仍在等首次执行。`executed` 字段缺失时也必须保持这条路径，
+  // 不能把“字段缺失”误读成“可能执行过”。
   return 'not-executed'
 }
 
@@ -2961,14 +2961,14 @@ function isStepAlreadyReached(
   return currentIndex >= 0 && targetIndex >= 0 && currentIndex >= targetIndex
 }
 
-/* ============================ 批次7B（P1⑤）：镜像增量 / 有界 / idle 落盘 ============================
- * 旧实现每次节流窗口都把**整个会话**重新 deep `JSON.stringify`（O(会话)），长会话在流式每帧
+/* ============================ 镜像增量 / 有界 / idle 落盘 ============================
+ * 为什么不做全量序列化：每次节流窗口把**整个会话**重新 deep `JSON.stringify`（O(会话)），长会话在流式每帧
  * 稳定做一次全量序列化；配额/隐私模式失败又被 catch 静默吞掉（用户不知道刷新恢复已失效）。
  *
- * 本批口径：
+ * 口径：
  * - **增量**：按消息对象 WeakMap 缓存已序列化 JSON（guard = 消息字段/段字段浅比较），
  *   未变化的历史消息不再重复 stringify；只有变化的那条重算；
- * - **浅比较前提（复核结论）**：`toolRuns` / `pendingCall` / `errorCard` / 段内 `resultView` /
+ * - **浅比较前提**：`toolRuns` / `pendingCall` / `errorCard` / 段内 `resultView` /
  *   `preflight` / `submittedValues` 在当前全部写点都是**整体替换**（含 `Object.assign` 只写
  *   截断标量字段），故按引用比较即可；若将来出现原地改嵌套字段，必须先扩展这里的比较，
  *   否则会漏更新；
@@ -2979,7 +2979,7 @@ function isStepAlreadyReached(
  * - **不重复写**：现场（消息 + lastRunId + inFlight + runSeq + composerDraft）与上次落盘一致时**整次 no-op**，
  *   `savedAt` 不前进（与既有"无改动不回写"的幂等断言同口径）；
  * - **配额失败一次性可见**：写失败落一次通知（同一故障段不刷屏，成功写盘后再次失败可重新提示）。
- * 消息字段映射（含 errorCard/code/runId/思考 timing 剔除本地锚）与旧镜像逐字一致，读侧零改动。
+ * 消息字段映射（含 errorCard/code/runId/思考 timing 剔除本地锚）与镜像读侧形状一致，读侧零改动。
  * 序列化失败（脏段 / 循环引用）与写盘失败分开口径：前者只吞异常不外溢，不冒充配额提示。
  * ================================================================================================ */
 
@@ -3094,7 +3094,7 @@ function mirrorMessageOf(message: ChatMessage): MirroredMessage {
     pendingCall: message.pendingCall,
     ...(message.stopped ? { stopped: true } : {}),
     ...(message.truncated ? { truncated: true } : {}),
-    // 批次2（镜像 additive 键）：失败现场与中性态活过刷新 —— 否则"失败"会被归一成一条完整回答。
+    // 失败现场与中性态活过刷新 —— 否则"失败"会被归一成一条完整回答。
     ...(message.errorCard ? { errorCard: message.errorCard } : {}),
     ...(message.code ? { code: message.code } : {}),
     ...(message.unconfirmed ? { unconfirmed: true } : {}),
@@ -3104,7 +3104,7 @@ function mirrorMessageOf(message: ChatMessage): MirroredMessage {
     // 断流及具体原因随镜像恢复，供最终提示按原类型重建。
     ...(message.interrupted ? { interrupted: true } : {}),
     ...(message.interruptedReason ? { interruptedReason: message.interruptedReason } : {}),
-    // 批次2：run 归属必须活过刷新 —— 断流重挂/恢复链路按它定位后端 run（不得猜 activeRunId）
+    // run 归属必须活过刷新 —— 断流重挂/恢复链路按它定位后端 run（不得猜 activeRunId）
     ...(message.runId ? { runId: message.runId } : {}),
     ...(message.messageId ? { messageId: message.messageId } : {}),
     ...(message.timestamp !== undefined ? { timestamp: message.timestamp } : {})
@@ -3318,7 +3318,7 @@ function writeMirror(
     payload = `${envelope.slice(0, -1)},"messages":[${messageJsons.join(',')}]}`
   } catch (error) {
       logCaughtError(error, 'stores/ai.ts:2494')
-    // 序列化异常（脏段 / 循环引用等）：旧实现整体在 try 内、异常不外溢 —— 镜像是刷新体验
+    // 序列化异常（脏段 / 循环引用等）：异常不得外溢 —— 镜像是刷新体验
     // 增强，不是正确性依赖，绝不能把异常抛进 `$subscribe`。此类失败不冒充配额提示。
     return 'error'
   }
@@ -3356,7 +3356,7 @@ function writeMirror(
   }
 }
 
-/** 批G：一条消息的全部正文（段是唯一真值；`content` 只是同一份数据的派生投影）。 */
+/** 一条消息的全部正文（段是唯一真值；`content` 只是同一份数据的派生投影）。 */
 function messageText(message: ChatMessage): string {
   return message.parts
     .filter((part): part is Extract<ChatMessage['parts'][number], { kind: 'text' }> => part.kind === 'text')
@@ -3525,7 +3525,7 @@ function clearRecoveryGapSource(message: ChatMessage, reason: AiRecoveryGapReaso
   return true
 }
 
-/** 批G：跨镜像/历史搬运消息时的浅拷贝（段与投影各复制一层，避免两处共写同一对象）。 */
+/** 跨镜像/历史搬运消息时的浅拷贝（段与投影各复制一层，避免两处共写同一对象）。 */
 function cloneMessage(message: ChatMessage): ChatMessage {
   const cloned = {
     ...message,
@@ -3539,7 +3539,7 @@ function cloneMessage(message: ChatMessage): ChatMessage {
 }
 
 /**
- * 批次6A 返修：镜像写出时剔除思考段的**本地接收锚**（AR-12：不为计时新增持久化字段）。
+ * 镜像写出时剔除思考段的**本地接收锚**（AR-12：不为计时新增持久化字段）。
  * 锚只在运行时有效；刷新读回时由 `seedReasoningLocalAnchors` 用镜像 `savedAt` 重播。
  */
 function stripReasoningLocalAnchors(parts: MessagePart[]): MessagePart[] {
@@ -3554,7 +3554,7 @@ function stripReasoningLocalAnchors(parts: MessagePart[]): MessagePart[] {
 }
 
 /**
- * 批次6A 返修：镜像读回时为思考段重播本地接收锚 = 镜像写入时刻（`savedAt`，本地钟）。
+ * 镜像读回时为思考段重播本地接收锚 = 镜像写入时刻（`savedAt`，本地钟）。
  *
  * <p>为什么用 `savedAt`：它是"最后一帧已包含在这份镜像里"的本地收帧时刻（镜像写盘由帧事件
  * 节流触发），与段的 `lastFrameAt`（服务端钟）成对，正好构成接收锚 —— 刷新/离线的那段
@@ -3574,7 +3574,7 @@ function seedReasoningLocalAnchors(messages: ChatMessage[], savedAtMs: unknown):
 }
 
 /**
- * 批G · R5/R2（真机回归）：**提问判重的同口径归一化**。
+ * R5/R2：**提问判重的同口径归一化**。
  *
  * <p>
  * 历史侧的用户消息是后端 `InputSanitizer` 的产物 —— NFKC 折叠（全角标点/兼容字符 → 规范形态）
@@ -4298,7 +4298,9 @@ function hasProgressMessage(message: ChatMessage): boolean {
   })
 }
 
-/** 新数据按 part 身份判断覆盖；legacy 仅用正文前缀判断版本新旧，不据此创建 part。 */
+/**
+ * 有 part 身份时按 part 判断覆盖；镜像没有 part 身份时仅用正文前缀判断版本新旧，且不据此创建 part。
+ */
 function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage): boolean {
   if (target.done !== true || target.streaming) {
     return false
@@ -4380,7 +4382,7 @@ function assistantMessageByToolCallId(
   return null
 }
 
-/** 批G：轮次快照状态是否已终态（`/runs/current` 的 `snapshotStatus` 口径）。 */
+/** 轮次快照状态是否已终态（`/runs/current` 的 `snapshotStatus` 口径）。 */
 function isTerminalRunStatus(status: string | null | undefined): boolean {
   const normalized = (status ?? '').toUpperCase()
   return normalized === 'DONE' || normalized === 'FAILED' || normalized === 'CANCELLED' || normalized === 'REJECTED'
@@ -4533,12 +4535,12 @@ export function frameStatusToPendingStatus(status: unknown): PendingToolCall['st
     case 'FRONTEND_CANCELLED':
       return 'cancelled'
     case 'CANCELLED':
-      // T2a 返修（S1）：run-cancel 路径实发值 —— ConfirmGate.cancel 把仍 PENDING 的条目标为
+      // run-cancel 路径实发值 —— ConfirmGate.cancel 把仍 PENDING 的条目标为
       // CANCELLED（reason=RUN_CANCELLED），SseChatEmitter#frontendToolResult 取 getStatus() 入帧。
       // 与 form-cancel 的 FRONTEND_CANCELLED 同收 cancelled 终态，两条取消路径不再分叉
       return 'cancelled'
     case 'REJECTED_ARGUMENTS':
-      // T2a 返修（S1）：入参被 schema 安全闸拒绝的实发值
+      // 入参被 schema 安全闸拒绝的实发值
       // （SpToolCallingManager#rejectFrontendArguments，未挂起/未执行），语义同 REJECTED
       return 'rejected'
     case 'TIMEOUT':
@@ -4583,12 +4585,12 @@ export function frameStatusToPendingStatus(status: unknown): PendingToolCall['st
  * （parts.ts 不依赖 store 的纯函数层约束）——漂移由 frontend-tool-result-terminal.spec.ts
  * 的 D9 表驱动一致性锁兜底，不得为"消除重复"抽公共表。
  *
- * 批3③a D6(A)：集合纳入 `unknown` 和 `failed`（两者均为终态）—— 否则 unknown 段不被视为
+ * 集合纳入 `unknown` 和 `failed`（两者均为终态）—— 否则 unknown 段不被视为
  * 已决，重投帧可再次挂起（挂起卡复活）。
  * **保护面如实申报（不得写成"全覆盖"）**：两条帧路守卫（frontend_tool_request / suspended）
  * 均带 GENERATIVE_FORM_TOOL 前缀，故本扩充实际保护 = ①快照恢复路（restoreSuspendedSnapshot
  * 全条目）+ ②GF 帧路；**通用 FRONTEND 工具的重投帧现状不经本守卫**（handleFrame 直跑
- * runFrontendTool）—— 既有缺口归 ③b（R-141③），本批不闭合。
+ * runFrontendTool）—— 该缺口不属于本守卫的保护面。
  */
 function isFrameDecidedPendingStatus(status: PendingToolCall['status'] | ToolRunStatus): boolean {
   return status === 'succeeded' || status === 'rejected' || status === 'blocked'
@@ -4597,12 +4599,12 @@ function isFrameDecidedPendingStatus(status: PendingToolCall['status'] | ToolRun
 }
 
 /**
- * M-2b（2026-10-22 用户直裁「无感恢复」）：快照条目是否可重建为挂起卡。
+ * 快照条目是否可重建为挂起卡。
  *
  * - `PENDING` + `kind === 'CONFIRM'`，或确实需要用户操作的 FRONTEND 条目；
- * - `req !== false`：`true` = 请求帧已发；**缺键 = 升级前遗留的孤儿轮**（无法判定）——
+ * - `req !== false`：`true` = 请求帧已发；**缺键 = 无法判定的遗留轮**——
  *   按可建处理，否则刷新后整轮从界面消失、输入框永久禁用。显式 `false`（同批请求帧
- *   还没轮到）保持 L0 不建卡，等实时帧到达（活轮行为不变）。
+ *   还没轮到）不建卡，等实时帧到达（活轮行为不变）。
  * 自动前端工具不走挂起卡恢复：它们的后续请求帧仍由续收路径处理，不伪造等待确认。
  */
 function isRestorablePendingEntry(entry: AiRunCurrentEntry): boolean {
@@ -4731,7 +4733,7 @@ const NOTICE_SEVERITY: Readonly<Record<string, NoticeSeverity>> = {
   'ai.notice.noPendingDecision': 'warning',
   'ai.notice.toolTerminal': 'warning',
   'ai.notice.toolAlreadySubmitted': 'warning',
-  // 批次7B：镜像写盘失败（配额已满 / 隐私模式）是刷新恢复的降级事实，按 warning 提示一次。
+  // 镜像写盘失败（配额已满 / 隐私模式）是刷新恢复的降级事实，按 warning 提示一次。
   [MIRROR_STORAGE_NOTICE]: 'warning'
 }
 
@@ -4913,7 +4915,7 @@ export const useAiStore = defineStore('ai', {
     /** 目录加载失败（面板提示）。 */
     directoryError: null as string | null,
     /**
-     * 发号失败（返修 round3）：只在**确实失败**时置位，横幅据此显示；发号中只是
+     * 发号失败：只在**确实失败**时置位，横幅据此显示；发号中只是
      * `sessionReady=false`，不再闪红条。成功后立即清除。
      */
     sessionIssueFailed: false,
@@ -4936,7 +4938,7 @@ export const useAiStore = defineStore('ai', {
     /** 当前轮 runId（来自 start 帧） */
     activeRunId: null as string | null,
     /**
-     * 批次3 补齐 / AR-10：本轮运行态（Redis 24h 滑动保留期）的**只读**寿命锚点。
+     * 本轮运行态（Redis 24h 滑动保留期）的**只读**寿命锚点。
      *
      * <p>只在 `GET /api/ai/runs/current` 明确给出 `snapshotRemainingMs` 时落值（服务端
      * `PTTL(ai:run:<runId>)` 的权威推导）。前端不拿 24h 常量另算一套：卡面只按
@@ -4962,7 +4964,7 @@ export const useAiStore = defineStore('ai', {
      */
     noticeSeverity: 'info' as NoticeSeverity,
     /**
-     * 批G · S2：停止请求在途（按钮「停止中」disabled；`stop()` 幂等）。
+     * S2：停止请求在途（按钮「停止中」disabled；`stop()` 幂等）。
      * 只由 `stop()` 置位/复位，其它地方不得改写。
      */
     stopping: false,
@@ -5000,9 +5002,9 @@ export const useAiStore = defineStore('ai', {
     /**
      * 本轮是否已被用户停止。
      * 只由 `stop()` 置位；复位点仅限「**新连接**建立处」—— `send()` / `reattachActive()` /
-     * `resumeSnapshotStream()`（新连接 ≠ 被停止的那条连接，红队 MINOR-1 收口）—— 与 `resetSession()`。
+     * `resumeSnapshotStream()`（新连接 ≠ 被停止的那条连接）—— 与 `resetSession()`。
      * 自动恢复出口（`restoreInFlightRound` / `notePreparingState` / 两个接管入口的入口守卫）
-     * **不得**对被停止的轮复位它（问题3）：那是"把已停的轮接回来"，不是新连接。
+     * **不得**对被停止的轮复位它：那是"把已停的轮接回来"，不是新连接。
      * 用途**仅限**抑制"主动停止轮"的断流提示 —— abort 会让 `onClose(terminal=false)` 到达，
      * 那是停止的正常收尾而非断流。新增调用方直接改写它会稀释该语义，请勿在其它地方置位。
      */
@@ -5029,16 +5031,15 @@ export const useAiStore = defineStore('ai', {
      * GF-B（DC-15）：当前待填写的生成式表单（generative_form 特判挂起，等用户填写）。
      * 不进镜像：刷新后由 pendingCall 的 expired 降级与后端超时收敛。
      *
-     * <p><b>AR-07：同一时刻只有一个活动表单</b>。同批到达的第二张及以后进 {@link queuedForms}，
+     * <p><b>同一时刻只有一个活动表单</b>。同批到达的第二张及以后进 {@link queuedForms}，
      * 第一张结算（提交 / 取消 / 失败）后按到达序补上 —— 不覆盖、不丢弃、不留死卡。
      */
     activeForm: null as ActiveGenerativeForm | null,
     /**
-     * AR-07：同批后续表单的排队态（**到达序**；只留在内存，草稿在 sessionStorage 按 toolCallId 存）。
+     * 同批后续表单的排队态（**到达序**；只留在内存，草稿在 sessionStorage 按 toolCallId 存）。
      *
-     * <p>为什么排队而不是拒绝第二张：实时路径此前是单槽覆盖 ⇒ 第二张连同用户可能看到的信息
-     * 一起消失；而恢复路径（快照串行重建）本来就是对的 —— 排队等于**让实时路径向已正确的
-     * 恢复路径看齐**（两条路径同构）。不提供"批量一次提交"：仍逐张确认（HITL 语义）。
+     * <p>为什么排队而不是拒绝第二张：实时路径若是单槽覆盖 ⇒ 第二张连同用户可能看到的信息
+     * 一起消失；排队等于**让实时路径与恢复路径同构**。不提供"批量一次提交"：仍逐张确认（HITL 语义）。
      */
     queuedForms: [] as QueuedGenerativeForm[],
     /**
@@ -5060,7 +5061,7 @@ export const useAiStore = defineStore('ai', {
      */
     sheetApplied: null as SheetAppliedSummary | null,
     /**
-     * M-2b（2026-10-22 用户直裁「无感恢复」）：快照恢复时**尚未呈现**的同批待决条目。
+     * 快照恢复时**尚未呈现**的同批待决条目。
      *
      * 串行呈现与实时路径一致（一次只出一张卡）：刷新恢复只建第一张，其余按快照顺序排在这里，
      * 当前卡决完后由 {@link revealNextRestoredPendingCard} 就地补下一张。只活在内存、不落镜像，
@@ -5095,7 +5096,7 @@ export const useAiStore = defineStore('ai', {
      */
     gateSubmissions: {} as Record<string, GateSubmission>,
     /**
-     * 批4-D（用户 2026-10-23 裁决）：**不可撤销确认卡的勾选态**（`toolCallId → true`）。
+     * **不可撤销确认卡的勾选态**（`toolCallId → true`）。
      *
      * 只对 `part.irreversible === true` 的门卡有意义（普通后果确认卡不读本表）。键缺省 = 未勾选；
      * **变更即复位**：新的 `confirm_request` 帧 / 结局帧（`confirm_decision`）/ 提交成功 /
@@ -5111,7 +5112,7 @@ export const useAiStore = defineStore('ai', {
      */
     contextUsage: null as ContextUsage | null,
     /**
-     * 批次3 / AR-06：快照未建的"准备中"现场（可重试，不是错误、不是"轮不存在"）。
+     * 快照未建的"准备中"现场（可重试，不是错误、不是"轮不存在"）。
      * `null` = 当前没有该阶段。
      */
     preparingRun: null as AiPreparingRun | null,
@@ -5123,12 +5124,12 @@ export const useAiStore = defineStore('ai', {
     /** 自动恢复耗尽或永久缺口确定后，发布给面板唯一错误条的视图。 */
     manualRecovery: null as AiManualRecoveryView | null,
     /**
-     * 批次2：恢复/续收进行中（面板据此显示中性的"正在恢复"而不是普通生成中，
+     * 恢复/续收进行中（面板据此显示中性的"正在恢复"而不是普通生成中，
      * 也用于 `runPhase` 四态判定）。只由 loadHistory 与"回到进行中的回答"置位。
      */
     restoringRecovery: false,
     /**
-     * 批次2（ADR-5）：409 `SESSION_BUSY` 回执里可手动指回的进行中轮。
+     * 409 `SESSION_BUSY` 回执里可手动指回的进行中轮。
      *
      * <p>**只作动作入参**：面板给"回到进行中的回答"入口，`runId` 绝不进用户可见文本；
      * store 不自动重挂、不轮询。持有者不可知（`unknown=true`）时为 null。
@@ -5163,12 +5164,12 @@ export const useAiStore = defineStore('ai', {
      */
     clientRequestStopped: false,
     /**
-     * M-19（2026-10-29，R1 返修）：**start 帧之前就停止**的会话停止意向（`stop()` 在 runId 未知时置位）。
+     * **start 帧之前就停止**的会话停止意向（`stop()` 在 runId 未知时置位）。
      *
-     * <p>为什么需要：runId 只由 start 帧给出。旧实现在 runId 为空时只做本地收敛、**从不发 cancel**
+     * <p>为什么需要：runId 只由 start 帧给出。若 runId 为空时只做本地收敛、**不发 cancel**
      * —— 后端那一轮继续跑（工具副作用、记忆写入），用户却以为已停。
      *
-     * <p>R1 关键点（C2）：`stop()` 此时**不得 abort 初始 /chat 传输** —— 否则 start 帧永远到不了，
+     * <p>`stop()` 此时**不得 abort 初始 /chat 传输** —— 否则 start 帧永远到不了，
      * "拿到 runId 再补 cancel"就成了不可达的假绿。传输留着，start 到达即按 runId 精确补 cancel，
      * 随后再关掉本地连接。`transport` 就是这条要等的连接（同时用作"意向失效"的判据）。
      *
@@ -5209,7 +5210,7 @@ export const useAiStore = defineStore('ai', {
      */
     streamDrives: {} as Record<string, RunStreamDrive>,
     /**
-     * 2026-10-29 ToC 收口批：共用**有界自动恢复**的已用次数（按类别）。
+     * 共用**有界自动恢复**的已用次数（按类别）。
      *
      * <p>不落镜像、不进持久面：它只描述"这一次现场里自动恢复试了几次"。换会话 / 停止 /
      * 新发送 / 用户手动重试都清零或作废（见 {@link resetAutoRecovery}）。
@@ -5222,7 +5223,7 @@ export const useAiStore = defineStore('ai', {
       return previewApplyingToolCallId.value
     },
     /**
-     * Task 4：会话就绪（后端已发号）。`false` 时**任何** AI 请求都不得发出 ——
+     * 会话就绪（后端已发号）。`false` 时**任何** AI 请求都不得发出 ——
      * 这是"不发空 id"的引导门只读标志（真正的闸在 `ensureSession()`）。
      */
     sessionReady(state): boolean {
@@ -5275,12 +5276,12 @@ export const useAiStore = defineStore('ai', {
     /**
      * 降级原因文案（不可用时）。
      *
-     * <p>R4（2026-10-29）：**只读服务端的 `health.message`**（可读的原因），固定兜底由面板的
+     * <p>**只读服务端的 `health.message`**（可读的原因），固定兜底由面板的
      * `degradeReason` 给（`ai.panel.degradeUnknown`）。`healthError` 是**诊断字段**（探针失败的
      * 异常原文，可能含 `AI_API_KEY` / provider / KEK 等机制词），不进任何用户文案 —— 它的出口只有
      * DEV 日志与"探测失败"的固定提示。
      *
-     * <p>R5：用 `||` 而不是 `??` —— 后端 `message: ''`（空串）时 `??` 会把它当有效值返回，降级条
+     * <p>用 `||` 而不是 `??` —— 后端 `message: ''`（空串）时 `??` 会把它当有效值返回，降级条
      * 就成了一条空白栏；空串/undefined 都回落到面板的固定兜底。
      */
     unavailableReason(state): string | null {
@@ -5311,7 +5312,7 @@ export const useAiStore = defineStore('ai', {
       return !state.loading && !this.businessWriteBlocked
     },
     /**
-     * 批次2：本轮的**视图阶段**（四态，单一判据）。
+     * 本轮的**视图阶段**（四态，单一判据）。
      *
      * <p>为什么不让面板自己拼 `loading`/`suspended`：B1「挂起即断」之后 park 是
      * `loading=false && suspended=true`，与"空闲"只差一个布尔 —— 拼错就会把"等人决策"说成
@@ -5382,7 +5383,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批次3：消费 `heartbeat{phase:'preparing'}` / 快照准备中信号。
+     * 消费 `heartbeat{phase:'preparing'}` / 快照准备中信号。
      * 只存内部 runId 与真实起点；面板**不显示 runId**，也不把它当成错误。
      */
     notePreparingHeartbeat(runId: string, elapsedMs: number | null): void {
@@ -5399,7 +5400,7 @@ export const useAiStore = defineStore('ai', {
       }
     },
 
-    /** 批次3：清掉"准备中"现场（快照建成 / 新轮 / 终态 / 换会话）。 */
+    /** 清掉"准备中"现场（快照建成 / 新轮 / 终态 / 换会话）。 */
     clearPreparingRun(): void {
       this.preparingRun = null
     },
@@ -5424,7 +5425,7 @@ export const useAiStore = defineStore('ai', {
           if (this.preparingRun === null) {
             return true
           }
-          // 2026-10-29 返修（复审 I-1）：自动恢复的 attempt 与手动包装层同款 —— 恢复在途期间
+          // 自动恢复的 attempt 与手动包装层同款 —— 恢复在途期间
           // `restoringRecovery` 必须为真，否则呈现层（`turnStillOpen`）会把"恢复期"当成
           // "本轮未终态"，末条已决只读卡照旧先展开、快照回来再折。
           const operation = beginRecoveryOperation(this)
@@ -5466,7 +5467,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 共用**有界自动恢复**（2026-10-29 ToC 收口批）。
+     * 共用**有界自动恢复**。
      *
      * <p>调用方必须保证 `attempt` 是**零副作用**的：读快照 / 读历史 / 把既有轮接回来 /
      * 给新会话做一次对账 —— 绝不重发用户消息、不重放工具、不重复任何写。
@@ -5609,13 +5610,13 @@ export const useAiStore = defineStore('ai', {
      * 启动会话镜像：messages / composerDraft 任何变化（含流式 token）**节流**写入 sessionStorage。
      *
      * <p>
-     * 批G · G4：原先是**防抖**（每个 token 都 clearTimeout 重排 300ms）—— 只要帧间间隔 < 300ms，
+     * G4：原先是**防抖**（每个 token 都 clearTimeout 重排 300ms）—— 只要帧间间隔 < 300ms，
      * 镜像就永远写不下去（实证 A2：刷新前镜像正文为空、DOM 已 154 字）。节流 = leading 立即写
      * + 窗口内合并为一次 trailing；另在 pagehide / visibilitychange(hidden) 立即 flush，
      * 保证"关页/切后台"那一刻的正文不丢。
      *
      * <p>
-     * 批次7B（P1⑤）：trailing 落到浏览器 idle 再写（长会话不再占渲染帧）；同一现场重复触发时
+     * trailing 落到浏览器 idle 再写（长会话不再占渲染帧）；同一现场重复触发时
      * 由 {@link writeMirror} 去重（no-op），不产生重复写。增量序列化 / 有界裁剪 / 配额提示见该函数。
      */
     startMirror(): void {
@@ -5634,7 +5635,7 @@ export const useAiStore = defineStore('ai', {
         if (mirrorTimer !== null || mirrorIdleHandle !== null) {
           return // 窗口内已有一次待写：合并（trailing 覆盖最新快照）
         }
-        // 批次7B：窗口用尽后**等到浏览器空闲**再写盘（长会话序列化不再占渲染帧）。
+        // 窗口用尽后**等到浏览器空闲**再写盘（长会话序列化不再占渲染帧）。
         mirrorTimer = setTimeout(() => {
           mirrorTimer = null
           writeMirrorWhenIdle(() => this.writeMirrorNow())
@@ -5681,7 +5682,7 @@ export const useAiStore = defineStore('ai', {
       if (preserveMirror && !this.composerDraftDirty) {
         return
       }
-      // Task 4：没有后端发号的会话、或会话归属身份已与当前身份不一致（切换在途）⇒ 不落盘，
+      // 没有后端发号的会话、或会话归属身份已与当前身份不一致（切换在途）⇒ 不落盘，
       // 否则旧身份的在途帧会写进新身份的镜像键（跨身份污染）。
       if (this.sessionId === '' || !isSameIdentity(this.identity, this.sessionIdentity)) {
         return
@@ -5691,7 +5692,7 @@ export const useAiStore = defineStore('ai', {
       const outcome = writeMirror(this, this.sessionId,
         preserved === null ? this.messages : mirrorMessagesForWrite(preserved),
         preserved === null ? this.activeRunId : preserved.lastRunId ?? null, {
-        // 批G · R4（真机回归）：**挂起态也是在途** —— B1「挂起即断」把挂起轮写成
+        // R4：**挂起态也是在途** —— B1「挂起即断」把挂起轮写成
         // `loading=false && suspended=true`（收流了，但这一轮还在等人决策）。只看 loading 会把
         // "还在等决策的一轮"标成不在途，刷新后 `mergeMirrorInFlightRound` 首行直接返回，
         // 只存在于镜像里的同段正文与已执行卡全丢（真机：5 张卡只剩一张重建的确认卡）。
@@ -5724,7 +5725,7 @@ export const useAiStore = defineStore('ai', {
         this.composerDraftMirrorRead = true
         this.composerDraftDirty = false
       }
-      // 批次7B：去重命中（现场未变）不推进节流锚 —— 下一次真实变化应尽快落盘。
+      // 去重命中（现场未变）不推进节流锚 —— 下一次真实变化应尽快落盘。
       if (outcome !== 'unchanged') {
         mirrorLastWriteAt = Date.now()
       }
@@ -5827,7 +5828,7 @@ export const useAiStore = defineStore('ai', {
      *    后端为空（重启/TTL 过期）则保留镜像，但把挂起的工具调用降级为 expired
      *    （旧会话已无法回灌续跑，用户发新消息即自动按新会话重建）。
      *
-     * 红队 MAJOR-1 收口（会话身份守卫）：本 action 跨越 await 取历史，期间用户可能新建对话 ——
+     * 会话身份守卫：本 action 跨越 await 取历史，期间用户可能新建对话 ——
      * `resetSession()` 会换 `sessionId` 并清空 messages/轮次状态。故发起时先记下会话身份，
      * 完成路径每次落盘（写 `messages`、触发 `restoreSuspendedSnapshot`）前对账：身份已变即整体
      * 丢弃，不让旧会话的历史/挂起卡写进新会话（写后写竞态）。守卫口径同本文件 isCurrentRound 同族。
@@ -5884,7 +5885,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批次2：历史对账入口（活动恢复操作登记与必达释放）。
+     * 历史对账入口（活动恢复操作登记与必达释放）。
      *
      * <p>每次调用登记独立 token，finally 只释放本次操作；活动集合为空时才复位
      * `restoringRecovery`，嵌套或 A→B 的旧调用不会误清另一调用的在途标记。
@@ -5967,17 +5968,17 @@ export const useAiStore = defineStore('ai', {
         && this.historyError === historyProjectionAtEntry.error
         && (this.recoveryGap === null
           || this.recoveryGap.reason === historyProjectionAtEntry.recoveryGap?.reason))
-      // M-17（2026-10-29）：取历史期间用户可能已发出新一轮。历史回来时会整体替换 `messages`
+      // 取历史期间用户可能已发出新一轮。历史回来时会整体替换 `messages`
       // —— 在途轮的宿主与半截正文被顶掉，后续帧只能新建第二条助手气泡（同一轮两条气泡）。
-      // 判据见下方"真轮是否占场"（R04 起不再用轮次纪元，理由在那里）。
-      // I4（R1 返修）：入口时本端已有在途轮（用户在本轮里点"重新载入"就是这条路）⇒ 镜像
+      // 判据见下方"真轮是否占场"（不用轮次纪元判，理由在那里）。
+      // 入口时本端已有在途轮（用户在本轮里点"重新载入"就是这条路）⇒ 镜像
       // 是**滞后现场**，不得先拿它把屏上本轮换掉；历史回来也只能"对账不替换"。判据放在这里而不是
       // 只靠 await 后比对：镜像物化发生在 await **之前**，只比对轮次身份拦不住它。
-      // N3（R2）：`stopped` 之后保留的旧传输（C2 为等 start 特意不 abort）不算"在途轮"—— 这一轮
+      // N3（R2）：`stopped` 之后保留的旧传输（为等 start 特意不 abort）不算"在途轮"—— 这一轮
       // 已被放弃，历史重载必须能照常落盘，否则停止后再也刷不出历史。
       const inFlightAtEntry = this.loading || (currentAbort !== null && !this.stopped)
-      // F3（2026-10-31）：真轮的**单调证据**在入口捕获 —— 只认 `start` 帧（开流成功）。
-      // 409 的未起轮永远没有 start 帧，故不会回退 R04 的误判修复；而"开轮并在窗口内收尾"的轮
+      // 真轮的**单调证据**在入口捕获 —— 只认 `start` 帧（开流成功）。
+      // 409 的未起轮永远没有 start 帧，不会被误判成"真轮占过场"；而"开轮并在窗口内收尾"的轮
       // 三个现场判据（loading/suspended/currentAbort）都已复位，只有它还能证明"真轮占过场"。
       const roundStartAtEntry = roundStartSeq
       this.startMirror()
@@ -5993,7 +5994,7 @@ export const useAiStore = defineStore('ai', {
       if (mirror?.contextUsage !== undefined) {
         this.contextUsage = mirror.contextUsage
       }
-      // 批G · G4：镜像里的在途标记与帧序号在**归一之前**取出 —— 归一会把消息一律标成 done
+      // G4：镜像里的在途标记与帧序号在**归一之前**取出 —— 归一会把消息一律标成 done
       const mirrorInFlight = !inFlightAtEntry && mirror?.inFlight === true
       const mirrorRunSeq = mirror?.runSeq ?? {}
       /**
@@ -6029,7 +6030,7 @@ export const useAiStore = defineStore('ai', {
                             streaming: false
                         } : part))
         })))
-        // 批次6A 返修：思考段计时用**帧接收锚**（服务器 lastFrameAt ↔ 本地收帧时刻）。
+        // 思考段计时用**帧接收锚**（服务器 lastFrameAt ↔ 本地收帧时刻）。
         // 镜像不持久化该本地锚（AR-12），读回时用镜像写入时刻 `savedAt` 重播 —— 仍是本地钟，
         // 与 lastFrameAt 成对，刷新/离线的那段计入真实已用时长。
         seedReasoningLocalAnchors(this.messages, mirror.savedAt)
@@ -6047,7 +6048,7 @@ export const useAiStore = defineStore('ai', {
           this.pendingClientRequestId = mirror.clientRequestId
           this.clientRequestStopped = mirror.clientRequestStopped === true
         }
-        // 批G · G4：帧序号随镜像回来（增量续收的锚点）；刷新后本轮之前没有更新的序号，直接接管
+        // G4：帧序号随镜像回来（增量续收的锚点）；刷新后本轮之前没有更新的序号，直接接管
         this.runSeq = { ...mirrorRunSeq }
         if (mirrorInFlight) {
           // 写镜像时该轮还在途：末条助手消息保持"流式未收尾"，供静默续收就地续写
@@ -6116,18 +6117,12 @@ export const useAiStore = defineStore('ai', {
       // 只提交历史分页/投影，不替换实时 messages。保留屏上的在途现场（镜像 + 实时帧），`historyLoaded` 仍落定
       // （对账已结束，镜像写入恢复正常），后续帧继续写原来的宿主。历史这一路**成功**了，故历史错误与
       // "历史不可用"缺口一并作废（否则重试成功后错误条还挂着）。
-      // R04（2026-10-31）：判据从"轮次纪元变没变"改成"现场里有没有一条真轮" —— `send()` 在
-      // **开流之前**就递增纪元，一条撞 409 SESSION_BUSY 的发送（后端拒绝、本轮从未开始）同样让纪元
-      // 变化；拿纪元当判据会把刷新恢复要接回的那条在途轮整份否决（历史不落盘、停止入口不见）。
-      // 真轮占场的结构性证据只有三样：`loading`（在跑）、`suspended`（卡在等人）、`currentAbort`
-      // （连接句柄未收）；`stopped` 之后的残留句柄不算（C2 特意保留的 pre-start 传输是"被放弃的
-      // 那一轮"的收尾，N-1/R3 口径）。
       // 真轮占场的结构性证据：`loading`（在跑）、`suspended`（卡在等人）、`currentAbort`
       // （连接句柄未收）——三者都是**瞬时**现场，覆盖不了"窗口内开流并收尾"的那一轮
-      // （`loading` 已复位、句柄已收）。故再并入入口→出口的 **start 帧单调序号**（F3）：
+      // （`loading` 已复位、句柄已收）。故再并入入口→出口的 **start 帧单调序号**：
       // 只要窗口内真的开过流，这份历史就是过期现场，不得整替掉刚完成的问答/错误卡。
-      // `stopped` 之后的残留句柄不算（C2 特意保留的 pre-start 传输是"被放弃的那一轮"的收尾，
-      // N-1/R3 口径）；409 未起轮的发送不产生 start 帧，故仍不会误判（R04 口径不变）。
+      // `stopped` 之后的残留句柄不算（特意保留的 pre-start 传输是"被放弃的那一轮"的收尾）；
+      // 409 未起轮的发送不产生 start 帧，故仍不会误判。
       const newRoundOccupies = (): boolean => this.loading || this.suspended
         || (currentAbort !== null && !this.stopped)
         || roundStartSeq !== roundStartAtEntry
@@ -6312,7 +6307,7 @@ export const useAiStore = defineStore('ai', {
      * 一页历史条目（旧→新）→ 展示消息：工具响应对账 + 幻影卡过滤 + R-150 同轮 ASSISTANT 合并。
      *
      * <p>分页（R-154 #16）：有 run 的助手复用 `assistant-{runId}`；`idBase` 只服务缺 run 的
-     * legacy 展示 ID，不参与跨来源身份推断。工具身份只认后端稳定 `toolCallId`，
+     * 展示 ID，不参与跨来源身份推断。工具身份只认后端稳定 `toolCallId`，
      * 缺失 id 的调用不进入可见工具段，也绝不合成 `history-N-*` 身份。
      */
     buildHistoryMessages(
@@ -6343,7 +6338,7 @@ export const useAiStore = defineStore('ai', {
         }
       }
       const responseIndex = new Map<string, NonNullable<AiHistoryMessage['toolResponses']>[number]>()
-      // 系统拒绝的幻影卡（2026-10-30 浏览器实测批）：后端对 FORM_SLOTS_ALREADY_KNOWN /
+      // 系统拒绝的幻影卡：后端对 FORM_SLOTS_ALREADY_KNOWN /
       // FORM_SCHEMA_REJECTED 都不发用户可见的工具帧（连结局帧也不发），但条目/历史照旧（审计与
       // 模型回执要留）。历史面按同一口径隐藏该 toolCallId 的段与响应，否则"实时看不到、刷新后又
       // 冒出来一张已拒绝卡"——同一件事两个答案。
@@ -6371,7 +6366,7 @@ export const useAiStore = defineStore('ai', {
             if (silentSystemRejectIds.has(id) || !windowCallIds.has(id)) {
               continue
             }
-            // 防御性 tie-break（C2，红队 O-1）：后端 Spring AI 的 toolCallId 唯一、实际不产重复 id；
+            // 防御性 tie-break：后端 Spring AI 的 toolCallId 唯一、实际不产重复 id；
             // 万一载荷出现重复 id，后出现覆盖先出现仅作**确定性兜底**，不宣称符合后端实际产出序
             responseIndex.set(id, response)
           }
@@ -6421,7 +6416,7 @@ export const useAiStore = defineStore('ai', {
         // 全部调用都被隐藏（幻影卡 / 缺稳定 id）⇒ 不补空 text 段：那会留下一个空气泡。
         const allCallsHidden = (item.toolCalls ?? []).length > 0 && calls.length === 0
         const hasTextPart = !blankText || (calls.length === 0 && !allCallsHidden)
-        // 聚合 reasoningContent 先形成无计时的 legacy 模板；规范 segments 自带真实帧时间时由
+        // 聚合 reasoningContent 先形成无计时的模板；规范 segments 自带真实帧时间时由
         // orderedHistoryParts 透出，只有 segments 缺 reasoning 才用这个模板补回唯一思考段。
         // 通道缺 reasoningContent 则不出思考卡，也不新写持久化。
         const reasoningText = typeof item.reasoningContent === 'string' ? item.reasoningContent : ''
@@ -6484,9 +6479,8 @@ export const useAiStore = defineStore('ai', {
               ...historyTruncationFields(matched),
               requiresAction: false
             }
-            // R-160 M2/M1：回读决策元数据三字段（写口 R-158 #10 已成，历史路此前丢失 ⇒
-            // 刷新回执卡不渲染）。decision 按当前词表白名单（approved/rejected/cancel）；
-            // decidedAt 仅认数值；submittedValues 为后端 resultText 原文（限 FRONTEND），
+            // 回读决策元数据三字段（历史路不读会让刷新回执卡不渲染）。decision 按当前词表白名单
+            // （approved/rejected/cancel）；decidedAt 仅认数值；submittedValues 为后端 resultText 原文（限 FRONTEND），
             // JSON.parse 失败兜底 null。
             if (state) {
               if (state.decision === 'approved' || state.decision === 'rejected'
@@ -6585,7 +6579,7 @@ export const useAiStore = defineStore('ai', {
           } : {}),
           ...(transcriptDegraded ? { transcriptDegraded: true } : {}),
           ...(item.unconfirmed === true || item.outcome === 'UNCONFIRMED' ? { unconfirmed: true } : {}),
-          // 批次2：服务端条目带 runId 时落消息，保留恢复链路的 run 归属（40 条记忆窗口通常无此键）
+          // 服务端条目带 runId 时落消息，保留恢复链路的 run 归属（40 条记忆窗口通常无此键）
           ...(runId !== null ? { runId } : {}),
           // 只有明确的 stopped 元数据代表用户主动停止整轮；CANCELLED 也可能是 HITL 拒绝或放弃当前动作。
           ...(item.stopped === true ? { stopped: true } : {}),
@@ -6772,7 +6766,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批次2：快照重建的**兜底出口** —— 未预期异常同样落 `currentError` 并保留现场。
+     * 快照重建的**兜底出口** —— 未预期异常同样落 `currentError` 并保留现场。
      *
      * <p>`restoreSuspendedSnapshot` 只把 `runs/current` 的失败当错误处理；重建路径里若还有
      * 未预期异常（例如载荷形态异常），不接住就会以 rejected promise 结束且没有可见错误。
@@ -6847,7 +6841,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批G · G3 / 刷新回归：把镜像里**仍在途**的那一轮对账进历史。
+     * G3 / 刷新回归：把镜像里**仍在途**的那一轮对账进历史。
      *
      * <p>runId/messageId 定位唯一 UI 助手，part seq/toolCallId 对账内容。历史已有本轮助手时
      * 只更新这一条，未匹配的镜像版本不得克隆；历史没有本轮助手时才保留最新的一份镜像 tail。
@@ -6941,7 +6935,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批次2：历史整体替换后，把**镜像侧**的结局标记补回同一轮的助手消息上。
+     * 历史整体替换后，把**镜像侧**的结局标记补回同一轮的助手消息上。
      *
      * <p>为什么需要：`/history` 只带正文/工具/stopped/truncated，**不带** errorCard/code/
      * unconfirmed/recoveryGap。一次失败轮在历史里就是一段 assistant 文本 —— 不加这一步，刷新
@@ -6971,11 +6965,11 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * T2b-D#3（红队 A1/A3/B3）：刷新后的挂起卡走"快照重建 + 增量续收"，禁止全量回放重建
+     * 刷新后的挂起卡走"快照重建 + 增量续收"，禁止全量回放重建
      * （防双重渲染/孤儿过滤失效/死卡复活）。数据源为后端 runs/current 的 pendingEntries 快照，
      * 由本 action 在 loadHistory 完成后触发；历史/镜像既有的渲染形态一律兜底，不复制历史工具卡。
      *
-     * 红队 R-130/R-132（会话身份 / 轮次身份）：本函数内部自带 await（runs/current），
+     * 会话身份 / 轮次身份：本函数内部自带 await（runs/current），
      * 故**入口自持身份**——取数用入口捕获的 sid（不用写回时的 this.sessionId），
      * await 返回后、**任何写回之前必须二次对账**：会话已换（sid 不等）或同会话已起新轮
      * （`currentAbort` 句柄已被新连接替换）时，旧快照一律不得写回。否则：旧会话的挂起卡 /
@@ -6984,11 +6978,11 @@ export const useAiStore = defineStore('ai', {
      *
      * **规则：本函数内任何新增 await 之后、写回之前都必须重新对账**（对账口径见下方守卫）。
      *
-     * **M-2b（2026-10-22 用户直裁「无感恢复」）：孤儿轮也重建，且串行呈现。** 判据 ——
+     * **孤儿轮也重建，且串行呈现。** 判据 ——
      * `entryStatus === 'PENDING'`、真实需要用户操作的 CONFIRM/FRONTEND 条目、`req !== false`。
      * `BACKEND` 与自动前端工具直接续跑、从不弹卡；`req === true` = 请求帧已发；
-     * **缺键 = 升级前遗留的孤儿轮**（是否发过帧已不可知）—— 按可建处理，否则整轮从界面消失、
-     * 输入框永久禁用。显式 `req === false`（同批里请求帧还没轮到）维持 L0 口径：不建卡，
+     * **缺键 = 无法判定的遗留轮**（是否发过帧已不可知）—— 按可建处理，否则整轮从界面消失、
+     * 输入框永久禁用。显式 `req === false`（同批里请求帧还没轮到）不建卡，
      * 等实时帧到达（活轮行为不变）。
      *
      * 串行呈现与实时路径一致：本函数**只重建第一张**，同批其余待决条目排进
@@ -7224,7 +7218,7 @@ export const useAiStore = defineStore('ai', {
         return
       }
       if (!current.awaitingExternal) {
-        // 批G · G2：**在途轮静默续收**。covers RUNNING（纯文本/工具执行中）与 SUSPENDED 但条目
+        // G2：**在途轮静默续收**。covers RUNNING（纯文本/工具执行中）与 SUSPENDED 但条目
         // 全决的中间态。用户看不到任何"重挂"概念：不弹横幅、不写占位文案、不出现 runId。
         // 不 await：续收是长连接，loadHistory 不能被它拖住（loading 已在分支内同步置位）。
         void this.restoreInFlightRound(current)
@@ -7554,13 +7548,12 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批G · R2（真机回归）：在途轮的宿主**只认本轮** —— 绝不回落到已收尾的上一轮。
+     * 在途轮的宿主**只认本轮** —— 绝不回落到已收尾的上一轮。
      *
      * <p>
-     * 原实现先找"未收尾的助手消息"，找不到就回落到「最后一条助手消息」，清其段后
-     * `lastSeq=0` 全量重放：只要本轮在本地没有宿主（镜像被启动期空写清掉、第 2 轮刚开还没有
-     * 助手消息、私有模式写不了 sessionStorage…），上一轮那条回答就被本轮帧覆盖 ——
-     * 真机现场正是 `[user1, assistant(第2轮内容), user2]`：第 1 轮回答被吞，且回答排在提问之前。
+     * 若回落到「最后一条助手消息」：本轮在本地没有宿主（镜像被启动期空写清掉、第 2 轮刚开还没有
+     * 助手消息、私有模式写不了 sessionStorage…）时，上一轮那条回答就被本轮帧覆盖 ——
+     * 现场会变成 `[user1, assistant(第2轮内容), user2]`：第 1 轮回答被吞，且回答排在提问之前。
      *
      * <p>
      * 判据（结构性的"答案位"）：**最后一条用户消息之后**的助手消息才是本轮的宿主 —— 本轮的回答
@@ -7603,7 +7596,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批G：把镜像留下的"未收尾"助手消息就地封口（后端已无在途轮时）。
+     * 把镜像留下的"未收尾"助手消息就地封口（后端已无在途轮时）。
      *
      * <p>
      * 不封口的代价：刷新后光标一直"在流"、且镜像被下一次写入继续标成 inFlight，
@@ -7637,7 +7630,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 2026-10-29 ToC 收口批：重挂 / 续收连接**耗尽**后就地封口本轮宿主。
+     * 重挂 / 续收连接**耗尽**后就地封口本轮宿主。
      *
      * <p>为什么必须封口：`onClose({terminal:false})` 只把 `loading` 复位、不改消息 ——
      * `done=false + streaming=true` 会一直留在屏上（光标永远在闪、"这一轮还在跑"），
@@ -7646,8 +7639,9 @@ export const useAiStore = defineStore('ai', {
      * <p>只封**消息**（streaming/done/段），不置 `recoveryGap`、不出错误卡、不碰待决段：
      * 卡片仍归用户动作或既有终帧收口。
      *
-     * <p>2026-10-29 复审返修（M-4）：兜底查找**只认同一个 run 的宿主**（`runId` 与
-     * {@link activeStreamRunId} / {@link activeRunId} / 显式传入的 `runId` 相等）。旧实现回落到
+     * <p>
+     * 兜底查找**只认同一个 run 的宿主**（`runId` 与
+     * {@link activeStreamRunId} / {@link activeRunId} / 显式传入的 `runId` 相等）。若回落到
      * "最后一条未收尾助手消息"，在没有宿主 id 的续收（`resumeSnapshotStream` 的无卡挂流）里
      * 会封到**与本轮无关**的另一条半截回答上。
      */
@@ -7808,7 +7802,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批次2 / Task 3：登记**后端明确告知**的归档裁剪缺口（`archive-window` ⇒ 不可完整恢复）。
+     * 登记**后端明确告知**的归档裁剪缺口（`archive-window` ⇒ 不可完整恢复）。
      *
      * <p>唯一事实源是 reattach 的**响应头**（`api/sse.ts#archiveTrimSignalOfHeaders`，经
      * `SseFrameHandlers.onArchiveTrim` 交付）：生产允许多实例跳号，前端**不再**用
@@ -8547,7 +8541,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批次2（ADR-5）：用户手动"回到进行中的回答"（409 带回 runId 时）。
+     * 用户手动"回到进行中的回答"（409 带回 runId 时）。
      *
      * <p>**一次性**动作：先做一次历史对账（把那一轮的用户消息与已有正文取回来），
      * `loadHistory → restoreSuspendedSnapshot` 会按既有 G2 路径**静默续收**在途轮。
@@ -8608,7 +8602,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * M-2b（2026-10-22）：把一条快照待决条目重建为挂起卡（刷新恢复与「串行补下一张」共用）。
+     * 把一条快照待决条目重建为挂起卡（刷新恢复与「串行补下一张」共用）。
      *
      * 宿主消息：优先镜像/历史里已持该工具**段**的消息；否则最后一条助手消息；都没有才
      * append 一条空助手消息作宿主 —— 唯一允许的新消息形态（历史/镜像皆无宿主），
@@ -8624,7 +8618,7 @@ export const useAiStore = defineStore('ai', {
       if (!host) {
         host = this.appendAssistantMessage('')
       }
-      // 批次2：快照重建的宿主由该 run 的待决条目决定归属（恢复链路的 run 归属，不得留空/留旧）。
+      // 快照重建的宿主由该 run 的待决条目决定归属（恢复链路的 run 归属，不得留空/留旧）。
       // 待决条目证明本轮仍有后续续跑；只恢复这个宿主的活动事实，不把历史助手一律标成流式。
       host.runId = runId
       host.messageId = assistantMessageId(runId)
@@ -8740,7 +8734,7 @@ export const useAiStore = defineStore('ai', {
         }
       }
       if (entry.name === GENERATIVE_FORM_TOOL) {
-        // AR-07：恢复路径与实时路径走**同一个闸门** —— 空位激活、占位排队（"实时与恢复同构"）。
+        // 恢复路径与实时路径走**同一个闸门** —— 空位激活、占位排队（"实时与恢复同构"）。
         // 不武装任何本地时限：表单一直可填，收口只认后端结局帧 / 用户取消。
         // 同一 toolCallId 保留现有填写态；串行补下一张时（旧表已决/已取消）换成本卡的表单。
         const spec = parseFormSchema(parseToolArgs(entry.arguments)?.form)
@@ -8789,7 +8783,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * M-2b（2026-10-22 用户直裁「无感恢复」）：串行呈现 —— 当前卡决完后把快照里下一张补上。
+     * 串行呈现 —— 当前卡决完后把快照里下一张补上。
      *
      * 只消费 `restoreSuspendedSnapshot` 留下的同批队列：**同步、不发请求、不加提示、不新建连接**
      * （决策路径已按既有口径重连）。活轮里尚未发帧（`req=false`）的条目不在队列中，仍由实时帧
@@ -8893,7 +8887,7 @@ export const useAiStore = defineStore('ai', {
       this.runSeq = recordRunSeq(this.runSeq, runId, lastSeq)
       this.loading = true
       this.streamInterrupted = false
-      // 红队 MINOR-1 收口：新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该
+      // 新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该
       // 作用于被中止的那一轮，不能跨连接生效（否则本连接断流时 onClose 会误判"用户主动停止"
       // 而不报"结果可能不完整"）。复位点与 send() / resetSession() 对齐。
       this.stopped = false
@@ -8946,7 +8940,7 @@ export const useAiStore = defineStore('ai', {
                 this.streamInterrupted = false
               }
             },
-            // Task 3：归档缺口只认**后端响应头**的明确标记（正常跳号/心跳一律不推断）。
+            // 归档缺口只认**后端响应头**的明确标记（正常跳号/心跳一律不推断）。
             onArchiveTrim: (signal) => {
               if (!isCurrentRound()) {
                 return
@@ -8964,7 +8958,7 @@ export const useAiStore = defineStore('ai', {
               if (info.suspended) {
                 return
               }
-              // 批次3："准备中"不是断流 —— 准备中的自动恢复由 notePreparingState 排。
+              // "准备中"不是断流 —— 准备中的自动恢复由 notePreparingState 排。
               if (this.preparingRun) {
                 return
               }
@@ -8975,8 +8969,8 @@ export const useAiStore = defineStore('ai', {
               if (!this.stopped) {
                 this.streamInterrupted = true
                 this.lastRoundOutcome = 'interrupted'
-                // 2026-10-29 收口：续收耗尽同样要封口（断流 ≠ 仍在生成）。
-                // 复审返修（M-4）：把本连接的 runId 一并给出 —— 无宿主 id 的"无卡挂流"
+                // 续收耗尽同样要封口（断流 ≠ 仍在生成）。
+                // 把本连接的 runId 一并给出 —— 无宿主 id 的"无卡挂流"
                 // 只能封本 run 的宿主，不得回落到别的未收尾助手消息。
                 this.sealInterruptedHost(hostMessageId, runId)
               }
@@ -9011,10 +9005,10 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * B1（2026-10-20 裁决 9）：**决策 / 回灌之后带 lastSeq 重连收流**。
+     * **决策 / 回灌之后带 lastSeq 重连收流**。
      *
      * <p>
-     * 挂起即断（裁决 1）之后，人等人的那段时间没有连接 —— 决策送达后本轮的后续帧
+     * 挂起即断之后，人等人的那段时间没有连接 —— 决策送达后本轮的后续帧
      * （`confirm_decision` / `delta` / `tool_start` / `done` …）只会进归档。这里以
      * `runSeq[runId]`（前端已知的最大帧序号）为锚点重连，服务端只补 `seq > lastSeq`
      * 的差量（裁决 3/4：delta 也入档），于是"决策 → 续跑"既不重复渲染也不缺口。
@@ -9106,9 +9100,9 @@ export const useAiStore = defineStore('ai', {
       clearPendingToolPartSeqs()
       // B1 收口修（C-1）：新消息 = 真正换轮 —— 上一轮在途的前端工具结局自此一律丢弃
       roundEpoch += 1
-      // M-2b：上一轮快照恢复留下的串行队列随换轮作废（不得把旧卡补进新轮）
+      // 上一轮快照恢复留下的串行队列随换轮作废（不得把旧卡补进新轮）
       this.restoredPendingQueue = []
-      // AR-07：同批排队的表单同理 —— 换轮即整队作废（连同各自草稿）
+      // 同批排队的表单同理 —— 换轮即整队作废（连同各自草稿）
       this.clearQueuedForms()
       const userMessage = this.recordUserMessage(content)
       const userMessageId = userMessage.id
@@ -9118,7 +9112,7 @@ export const useAiStore = defineStore('ai', {
       clearNotice(this)
       this.clearManualRecovery()
       this.streamInterrupted = false
-      // 批次3：新轮不继承上一轮的压缩/准备中阶段（首帧到达前也不残留旧提示）
+      // 新轮不继承上一轮的压缩/准备中阶段（首帧到达前也不残留旧提示）
       this.clearCompactingMessages()
       this.clearPreparingRun()
       this.lastRoundOutcome = 'ok' // R-163 T4：新轮复位「继续」入口判据
@@ -9128,11 +9122,11 @@ export const useAiStore = defineStore('ai', {
       // 批 E · E2：新轮触发即收起上一轮的建议条（点 chip / 点建议 / 手打发都是这个入口）
       this.followupReady = false
       this.poolSaturated = null
-      // 批次2：新一轮即作废上一轮的"回到进行中的回答"入口（它指的那一轮可能已经结束）
+      // 新一轮即作废上一轮的"回到进行中的回答"入口（它指的那一轮可能已经结束）
       this.busyRun = null
       // M08-R2：新轮 = 上一轮已放弃 ⇒ 释放它的驱动所有权（预算记录不再有消费者）
       this.forgetRunStreamDrive()
-      // 2026-10-29 收口：新发送 = 新的轮次现场 —— 上一轮排着的自动恢复一律作废
+      // 新发送 = 新的轮次现场 —— 上一轮排着的自动恢复一律作废
       // （否则刷新后的首帧超时恢复可能把旧轮接回来盖到新轮上）。
       cancelAutoRecovery()
       clearTerminalHistoryState(sessionId)
@@ -9158,12 +9152,12 @@ export const useAiStore = defineStore('ai', {
       let sealedTerminalOutcome: AiSendOutcome | null = null
       /** 410 是否由本处完成了本地换号；最终结果只允许回到这个目标会话。 */
       let purgedRecovered = false
-      /** 批次2（F6）：本轮是否已收到**任何**帧 —— 有产出后一律不重试（非零副作用）。 */
+      /** 本轮是否已收到**任何**帧 —— 有产出后一律不重试（非零副作用）。 */
       let sawAnyFrame = false
-      /** B1：本轮收尾是否为"挂起导致的服务端收流"（正常收尾）—— finally 据此保留 suspended。 */
+      /** 本轮收尾是否为"挂起导致的服务端收流"（正常收尾）—— finally 据此保留 suspended。 */
       let suspendedClose = false
       /**
-       * 2026-10-29 收口：首帧超时（**一帧都没有**）已排上自动恢复 ⇒ finally 让位。
+       * 首帧超时（**一帧都没有**）已排上自动恢复 ⇒ finally 让位。
        *
        * <p>为什么让位：恢复会把本轮宿主接回续收（同一条助手消息继续写）。若这里照旧复位
        * `loading` 并封口宿主，刚接上的续收就被判成"已结束"，帧只能写进新气泡。
@@ -9176,7 +9170,7 @@ export const useAiStore = defineStore('ai', {
           if (this.stopped || !isCurrentRound()) {
             return true
           }
-          // 2026-10-29 返修（复审 I-1）：同 `notePreparingState` —— 恢复在途期间置位恢复期标志，
+          // 同 `notePreparingState` —— 恢复在途期间置位恢复期标志，
           // 否则这条自动恢复路径的呈现层判据（`turnStillOpen`）仍会把恢复当成"本轮未终态"。
           const operation = beginRecoveryOperation(this)
           try {
@@ -9196,7 +9190,7 @@ export const useAiStore = defineStore('ai', {
           return false
         },
         () => {
-          // 复审返修（M-2）：耗尽必须有**结构保证**的收尾 —— 不依赖 `restoreSnapshotGuarded`
+          // 耗尽必须有**结构保证**的收尾 —— 不依赖 `restoreSnapshotGuarded`
           // 内部恰好走了 `sealLeftoverInFlight`/`sealRecovery`：解禁输入（loading=false）+
           // 封口本轮宿主（不留"工作中无连接"），首帧超时提示保留为手动出口。
           if (!isCurrentRound()) {
@@ -9216,7 +9210,7 @@ export const useAiStore = defineStore('ai', {
       const handlers: SseFrameHandlers = {
         onFrame: (frame) => {
           /**
-           * 问题2/3（返修）：切身份 / 换会话后保留的旧传输只做一件事 —— 等被停轮自己的
+           * 切身份 / 换会话后保留的旧传输只做一件事 —— 等被停轮自己的
            * start，然后按**旧身份**补 cancel；其它帧（含 start 之后）一律不写新现场。
            */
           if (isConsumedStopTransport(controller)) {
@@ -9250,12 +9244,12 @@ export const useAiStore = defineStore('ai', {
           // 身份判定清 —— 旧传输的收尾同样要清，否则残留意向会活到 TTL）。
           this.dropStopIntentFor(controller)
           if (!isCurrentRound()) {
-            return // R6：旧轮断流提示不得覆盖新轮状态
+            return // 旧轮断流提示不得覆盖新轮状态
           }
-          // 苞 B 项 3：用户主动停止的轮次不报断流 —— abort → terminal=false 是停止的**正常**收尾，
+          // 用户主动停止的轮次不报断流 —— abort → terminal=false 是停止的**正常**收尾，
           // 不是断流。`stopped` 只在 stop() 置位，在每次新连接建立处（send/reattachActive/
           // resumeSnapshotStream）与 resetSession 复位 ⇒ 只影响被停止的那一轮。
-          // B1（2026-10-20 裁决 8）：挂起即断 —— 服务端在卡面请求帧之后主动收流，同样不是断流。
+          // 挂起即断 —— 服务端在卡面请求帧之后主动收流，同样不是断流。
           if (info.suspended) {
             // 正常收尾：卡还等着人决策（suspended 保持为真，由决策/终帧路径自己收口），
             // 不置 streamInterrupted、不出「结果可能不完整」（决策后由 confirm/回填路径重连补帧）。
@@ -9293,7 +9287,7 @@ export const useAiStore = defineStore('ai', {
       // 动作只注入这一轮，构造完即清空，避免下一轮重复携带。
       const context = workspace.buildContext()
       workspace.clearRecentActions()
-      // 批 F · F1（用户裁决 2026-10-22）：参数 popover 也退场，`stores/ai-model.ts` 随之删除 ——
+      // 参数 popover 已退场，`stores/ai-model.ts` 随之删除 ——
       // 请求体**既不带 modelId 也不带 params**（模型与采样参数一律用后端配置；后端能力保留）。
       /** 收尾判定：身份已失效优先，其次用户停止 / 断流，最后才是调用方的正常/异常兜底。 */
       const settleOutcome = (fallback: AiSendOutcome): AiSendOutcome => {
@@ -9324,7 +9318,7 @@ export const useAiStore = defineStore('ai', {
       let delegatedToDuplicate = false
       try {
         /**
-         * 批次2（F6）：**开流前**瞬时失败的有界重试。
+         * **开流前**瞬时失败的有界重试。
          *
          * <p>零副作用的判据是结构性的：一个帧都没收到（`sawAnyFrame === false`）⇒ 后端没有产出
          * 任何可观察的东西，重发同一条请求不会重复正文/工具副作用；重试**复用**同一条用户气泡与
@@ -9400,13 +9394,13 @@ export const useAiStore = defineStore('ai', {
           logCaughtError(error, 'stores/ai.ts:7307')
         const busyConflict = error instanceof ApiError && error.code === ErrorCode.SESSION_BUSY
         const sessionPurged = error instanceof ApiError && error.code === ErrorCode.SESSION_PURGED
-        // 批次2（ADR-5）：409 回执里的 runId 只作**手动**"回到进行中的回答"入口。
+        // 409 回执里的 runId 只作**手动**"回到进行中的回答"入口。
         // 不自动重挂、不轮询；持有者不可知（unknown=true / 无 runId）时不登记，绝不编造地址。
         // O02：还必须是**权威活动运行** —— 本端刚停止的那一轮、已收到终态的轮都不是
         // "上一轮仍在进行中"（那是停止尚未传播的残影 / 已结束的轮），此时只留"没发出去"的提示。
         if (busyConflict && error instanceof ApiError) {
           const busy = readBusyRunRef(error)
-          // M-19（I5，R1 返修）：**不拿 409 猜归属去取消**。会话级 409 的 runId 无法证明是本端被停
+          // **不拿 409 猜归属去取消**。会话级 409 的 runId 无法证明是本端被停
           // 的那一轮（可能是另一页签刚起的新轮），猜着取消会误杀别人的轮。归属只认"同一宿主的
           // start 帧"（见 `canCancelRunIfStopIntended`）—— C2 保留 /chat 传输正是为了让这条路径可达。
           // 因此这里照旧：能证明是本端已停的轮（stoppedRunId）或已终态的轮才不算"仍在进行中"。
@@ -9420,12 +9414,12 @@ export const useAiStore = defineStore('ai', {
             this.adoptFreshSession()
             // 新 id 的锁归本页签（新发号必然空闲）—— 与 resetSession 同口径，别让本页签
             // 换完 id 却不持锁（否则页签生命周期的重认领/让渡对它全部失灵）。
-            // Task 4：取号必须等后端发号（恢复面只到"给新会话做一次对账"）；取不到就不认领。
-            // Task 3：认领由 `ensureSession()` 统一完成（只探一次、只 claim 一次；无锁环境保持 unsupported）。
+            // 取号必须等后端发号（恢复面只到"给新会话做一次对账"）；取不到就不认领。
+            // 认领由 `ensureSession()` 统一完成（只探一次、只 claim 一次；无锁环境保持 unsupported）。
             await this.ensureSession()
             setNotice(this, 'ai.notice.sessionPurged')
             purgedRecovered = true
-            // 2026-10-29 收口（共用有界自动恢复）：410 是**开新轮前**的销毁守卫拦下的，
+            // 410 是**开新轮前**的销毁守卫拦下的，
             // 那一次请求零副作用 ⇒ 可以自动恢复。但恢复面**只到**"给新会话做一次对账"：
             // 绝不把用户那句话再发一遍（那是第二次真实副作用，且与面板的失败回稿叠成重复文本）。
             this.canStartAutoRecovery('purged', async () => {
@@ -9440,16 +9434,16 @@ export const useAiStore = defineStore('ai', {
             })
           }
         } else if (isCurrentRound()) {
-          this.handleChatError(error, assistant.id) // R6：旧轮的异常提示不写进新轮
+          this.handleChatError(error, assistant.id) // 旧轮的异常提示不写进新轮
         } else if (busyConflict) {
-          // R-04 真机回归（2026-10-23）：409 与刷新恢复竞态时，本轮身份已在恢复路径上被换掉
-          // ⇒ 旧守卫会把这次失败**整段吞掉**（既无提示、也不回收乐观气泡，幻影双份留在屏上并写进镜像）。
+          // 409 与刷新恢复竞态时，本轮身份已在恢复路径上被换掉
+          // ⇒ 只按旧守卫处理会把这次失败**整段吞掉**（既无提示、也不回收乐观气泡，幻影双份留在屏上并写进镜像）。
           // 失败的是"这次发送"本身而不是别的轮，故照常给一句"没发出去"。
           setNotice(this, 'ai.notice.sendFailed')
         }
-        // 批G · G6：409 SESSION_BUSY 的**乐观气泡回收** —— 先把"以为发出去了"的用户气泡与
-        // 空气泡撤掉，草稿只留在输入框一处（旧行为会同时留下"已发送"气泡 + 回填的草稿，
-        // 形成幻影双份并随镜像持久化，实证 E）。按 id 只撤本次发送造出的两条，与轮次身份无关。
+        // 409 SESSION_BUSY 的**乐观气泡回收** —— 先把"以为发出去了"的用户气泡与
+        // 空气泡撤掉，草稿只留在输入框一处（否则会同时留下"已发送"气泡 + 回填的草稿，
+        // 形成幻影双份并随镜像持久化）。按 id 只撤本次发送造出的两条，与轮次身份无关。
         if (busyConflict) {
           this.messages = this.messages.filter(
             (message) => message.id !== assistant.id && message.id !== userMessageId
@@ -9463,10 +9457,10 @@ export const useAiStore = defineStore('ai', {
         // 归 reattach 所有，这里不得复位或封口（否则刚接上的帧会写进一条已 done 的气泡）。
         if (!delegatedToDuplicate) {
           if (isCurrentRound() && !firstFrameRecovery) {
-            // R1（issue#5）：只有"仍是本轮"时才复位轮次级状态 —— 否则旧轮的收尾会把新轮抹平
+            // 只有"仍是本轮"时才复位轮次级状态 —— 否则旧轮的收尾会把新轮抹平
             // （界面谎报空闲 + 新轮丢失本地取消句柄）
             this.loading = false
-            // B1（2026-10-20 裁决 8）：挂起收流不再无条件清 suspended —— 卡还在等人，
+            // 挂起收流不再无条件清 suspended —— 卡还在等人，
             // 清掉会让停止按钮消失、输入区解禁（"这一轮其实没结束"被谎报成空闲）。
             if (!suspendedClose) {
               this.suspended = false
@@ -9480,9 +9474,9 @@ export const useAiStore = defineStore('ai', {
             this.activeStreamParked = false
           }
           const target = this.messages.find((message) => message.id === assistant.id)
-          // B1：挂起收流时本轮尚未结束（决策后还要续跑），不封口消息 —— 与流派 A 的观感一致：
+          // 挂起收流时本轮尚未结束（决策后还要续跑），不封口消息 —— 与流派 A 的观感一致：
           // 气泡仍是流式态，终帧（done/error）一到由 handleFrame 的既有路径封口。
-          // 2026-10-29 收口：首帧超时且已排上自动恢复时不封口 —— 恢复会把这条宿主接回续收，
+          // 首帧超时且已排上自动恢复时不封口 —— 恢复会把这条宿主接回续收，
           // 这里先封就等于把刚接上的那一轮判成结束（后续帧只能落到新气泡）。
           if (target && !target.done && !suspendedClose && !firstFrameRecovery) {
             target.streaming = false
@@ -9529,14 +9523,14 @@ export const useAiStore = defineStore('ai', {
           ? buildErrorCard(error.code, error.message)
           : buildErrorCard('', error instanceof Error ? error.message : translate('ai.notice.chatRequestFailed'))
         const target = this.messages.find((item) => item.id === assistantId)
-        // 批次2：机器码随消息落镜像（即使该码不出卡，刷新后也还能区分失败类型）
+        // 机器码随消息落镜像（即使该码不出卡，刷新后也还能区分失败类型）
         if (target) {
           target.code = error instanceof ApiError ? error.code : null
         }
         if (target && card !== null) {
           target.errorCard = card
           cardAttached = true
-          // AR-13：关键错误已由错误卡承载，通知条不再重复同一件事。
+          // 关键错误已由错误卡承载，通知条不再重复同一件事。
           clearNotice(this)
         }
       }
@@ -9549,13 +9543,13 @@ export const useAiStore = defineStore('ai', {
         return
       }
       switch (error.code) {
-        // 批次3：建连超时（POST 已发出但响应头未回）与首帧超时是两件事，必须分开告知。
+        // 建连超时（POST 已发出但响应头未回）与首帧超时是两件事，必须分开告知。
         case SSE_TIMEOUT_CODES.connect: {
           setNotice(this, 'ai.notice.connectTimeout')
           break
         }
         case ErrorCode.SESSION_BUSY: {
-          // 批G · G5/G6：不再暴露 runId / "重挂"等实现概念 —— 用户看到的只有"这条没发出去"。
+          // G5/G6：不再暴露 runId / "重挂"等实现概念 —— 用户看到的只有"这条没发出去"。
           // 乐观气泡的回收在 send() 的 catch 里做（这里只管文案与现场标记）。
           setNotice(this, 'ai.notice.sendFailed')
           break
@@ -9720,9 +9714,9 @@ export const useAiStore = defineStore('ai', {
       }
       // B1 收口修（C-1）：接管 = 换轮次身份 —— 在途的旧轮前端工具结局丢弃
       roundEpoch += 1
-      // M-2b：接管走实时帧重建，快照串行队列作废（防旧队列在重连后复读旧卡）
+      // 接管走实时帧重建，快照串行队列作废（防旧队列在重连后复读旧卡）
       this.restoredPendingQueue = []
-      // AR-07：接管 = 换轮次身份 —— 同批表单队列一并作废（重建由实时帧/快照重新给出）
+      // 接管 = 换轮次身份 —— 同批表单队列一并作废（重建由实时帧/快照重新给出）
       this.clearQueuedForms()
       const previous = currentAbort
       const lastSeq = options.lastSeq ?? this.runSeq[targetRunId]
@@ -9736,7 +9730,7 @@ export const useAiStore = defineStore('ai', {
             && (item.runId === undefined || item.runId === targetRunId)
         )
       const assistant = host ?? this.appendAssistantMessage('')
-      // 批次2：重挂的宿主就是这一 run 的消息 —— 归属必须钉住（后续重挂/恢复按 message.runId 定位）
+      // 重挂的宿主就是这一 run 的消息 —— 归属必须钉住（后续重挂/恢复按 message.runId 定位）
       assistant.runId = targetRunId
       assistant.messageId = assistantMessageId(targetRunId)
       // 接管 = 重新建立活连接：上一段断流事实作废（与 `stopped=false` 同处）
@@ -9744,18 +9738,18 @@ export const useAiStore = defineStore('ai', {
       delete assistant.interruptedReason
       this.loading = true
       this.streamInterrupted = false
-      // 红队 MINOR-1 收口：新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该
+      // 新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该
       // 作用于被中止的那一轮，不能跨连接生效
       this.stopped = false
       clearNotice(this)
       const controller = new AbortController()
       currentAbort = controller
       this.activeStreamRunId = targetRunId
-      // M08：接管连接默认不是挂起等待语义（续跑帧会经它送达）；调用方已由 probe/快照**证明**
+      // 接管连接默认不是挂起等待语义（续跑帧会经它送达）；调用方已由 probe/快照**证明**
       // 本轮仍 park（快照 SUSPENDED + 屏上确有待决卡）时才按 park 建连：服务端的收流属正常收尾，
       // 不误报断流，也不做无意义重连。
       this.activeStreamParked = options.awaitingInput === true
-      // ④ 仅设 activeStreamParked 不够：`suspended` 才是"这一轮在等人"的对外语义（面板的等待
+      // 仅设 activeStreamParked 不够：`suspended` 才是"这一轮在等人"的对外语义（面板的等待
       // 提示、输入区、后续决策 POST 的 `parkedAtDecision` 都读它）。probe 已证明 park 时同步恢复；
       // 结局帧 / 决策帧 / 停止 / 终态会由既有路径收口，这里不新增任何计时或重试。
       if (options.awaitingInput === true) {
@@ -9773,20 +9767,20 @@ export const useAiStore = defineStore('ai', {
        */
       const streamEpoch = roundEpoch
       const isCurrentRound = (): boolean => currentAbort === controller && roundEpoch === streamEpoch
-      /** 批次3：探测确认 runId 不存在 ⇒ 已封口，onClose 不得再报"断流"。 */
+      /** 探测确认 runId 不存在 ⇒ 已封口，onClose 不得再报"断流"。 */
       let unavailableNotified = false
       /** M08-R2：本次生命周期的收尾事实（判"是否消耗预算"只认它）。 */
       const closeTrace: { info: { terminal: boolean; suspended?: boolean } | null } = { info: null }
       /**
        * B1：本次收尾是否为"挂起导致的服务端收流"（正常收尾）—— finally 据此**保留**挂起态。
        *
-       * <p>旧实现无条件 `suspended = false`：刷新期间重放到 `suspended` / `confirm_request` 帧后
+       * <p>为什么不能无条件 `suspended = false`：刷新期间重放到 `suspended` / `confirm_request` 帧后
        * 服务端 park 收流，屏上卡还在等人、`suspended` 却被清掉 ⇒ 用户批准时 `parkedAtDecision`
        * 也已是 false，`reconnectSuspendedRun` 静默早退 ⇒ 决策后的续跑帧（如 `navigate_to` 请求帧
        * 与终帧）永远到不了。
        */
       let suspendedClose = false
-      // R5②（issue#5）：连点/重复接管先中止既有连接（与 resumeSnapshotStream#防双连接同款）。
+      // 连点/重复接管先中止既有连接（与 resumeSnapshotStream#防双连接同款）。
       // **先换身份再中止**：旧连接的收尾据此判定"非本轮"，不会把断流/取消提示写脏新连接现场。
       // 挂着 pre-start 停止意向的旧连接保留（等被停轮 start 后补 cancel）。
       releaseSupersededTransport(previous)
@@ -9798,8 +9792,8 @@ export const useAiStore = defineStore('ai', {
               if (!isCurrentRound()) {
                 return
               }
-              // 批次3：202 准备中 —— 可恢复，不是断流；不暴露 runId。
-              // 2026-10-29 收口：同一条落点排有界自动恢复 —— 这条连接若在准备中收掉，
+              // 202 准备中 —— 可恢复，不是断流；不暴露 runId。
+              // 同一条落点排有界自动恢复 —— 这条连接若在准备中收掉，
               // 没有恢复链的话宿主会永远停在"在流"，而面板并没有可点的重试按钮。
               this.notePreparingState(probe.runId, probe.elapsedMs)
             },
@@ -9822,7 +9816,7 @@ export const useAiStore = defineStore('ai', {
                 this.streamInterrupted = false
               }
             },
-            // Task 3：归档缺口只认**后端响应头**的明确标记（正常跳号/心跳一律不推断）。
+            // 归档缺口只认**后端响应头**的明确标记（正常跳号/心跳一律不推断）。
             onArchiveTrim: (signal) => {
               if (!isCurrentRound()) {
                 return
@@ -9840,11 +9834,11 @@ export const useAiStore = defineStore('ai', {
                 suspendedClose = true
                 return
               }
-              // 批次3：准备中是可恢复阶段，不按断流提示（准备中的自动恢复由 notePreparingState 排）
+              // 准备中是可恢复阶段，不按断流提示（准备中的自动恢复由 notePreparingState 排）
               if (this.preparingRun) {
                 return
               }
-              // 批次3：探测已确认 runId 不存在 ⇒ 封口已完成，不再叠一条"断流"。
+              // 探测已确认 runId 不存在 ⇒ 封口已完成，不再叠一条"断流"。
               if (unavailableNotified) {
                 return
               }
@@ -9855,7 +9849,7 @@ export const useAiStore = defineStore('ai', {
               if (!this.stopped) {
                 this.streamInterrupted = true
                 this.lastRoundOutcome = 'interrupted'
-                // 2026-10-29 收口：断流 ≠ 仍在生成 —— 旧实现只提示不封口，宿主会一直
+                // 断流 ≠ 仍在生成 —— 只提示不封口会让宿主一直
                 // `done=false + streaming=true`（光标永远在闪、界面说"还在跑"）。
                 // 表单/确认卡与待决段照旧保留（那仍是用户的动作面）。
                 this.sealInterruptedHost(assistant.id)
@@ -9873,7 +9867,7 @@ export const useAiStore = defineStore('ai', {
         }
         if (isCurrentRound()) {
           // R1 同型（issue#5）：被后一次接管/新轮取代的旧连接，其收尾不得复位新轮状态
-          // 批次3：准备中仍在等快照 ⇒ 保持"有在途轮"（输入区禁用），直到重试/终态。
+          // 准备中仍在等快照 ⇒ 保持"有在途轮"（输入区禁用），直到重试/终态。
           this.loading = this.preparingRun !== null
           // B1（裁决 8）：park 收流是正常收尾 —— 卡还在等人，挂起态由帧/投影决定，
           // 这里不得清（清掉后决策 POST 的 `parkedAtDecision` / `reconnectSuspendedRun` 全失据）。
@@ -10055,7 +10049,7 @@ export const useAiStore = defineStore('ai', {
      * 拉权威状态校正门卡（口径③的唯一校正口）。
      *
      * 数据源 = `GET /api/ai/runs/current`，落**真实裁决回执**（APPROVED→已批准 / EXECUTED→
-     * 已批准（执行成功） / REJECTED→已拒绝 / TIMEOUT→已超时 / CANCELLED→已取消（批G · S13：
+     * 已批准（执行成功） / REJECTED→已拒绝 / TIMEOUT→已超时 / CANCELLED→已取消（S13：
      * 用户停止是一次决策，与 confirm_decision(decision=cancel) 帧同口径） /
      * BLOCKED→越界，不进审批只读卡 —— 2A 批裁决 §9 K2 的门卡四态由此增为五态）。
      *
@@ -10063,7 +10057,7 @@ export const useAiStore = defineStore('ai', {
      * 但也不无限等待：走 {@link retryOrGiveUpGateSync} 有界重试，用尽即解锁（FE-17）。
      */
     async syncGateFromAuthority(toolCallId: string): Promise<void> {
-      // Task 4 返修 I1：409 校正计时器可能落在身份切换/发号失败窗口 —— 空号一律早退，
+      // 409 校正计时器可能落在身份切换/发号失败窗口 —— 空号一律早退，
       // 绝不给 `/runs/current?sessionId=` 发空 id 请求。
       const sid = await this.ensureSession()
       if (sid === '') {
@@ -10123,7 +10117,7 @@ export const useAiStore = defineStore('ai', {
     /**
      * 本轮是否还有**别人**在等人（人围栏判据的唯一实现）。
      *
-     * <p>FE-22：此前只数 `pendingConfirms`（CONFIRM 段）。一轮里同时有确认门 + 前端卡
+     * <p>为什么不能只数 `pendingConfirms`（CONFIRM 段）：一轮里同时有确认门 + 前端卡
      * （生成式表单 / 上传交接 / 表格预览）时，决掉确认门就把 `suspended` 置 false ——
      * ① 输入区在还有卡等人时被解锁；② 后续那张非 CONFIRM 卡提交后
      * `reconnectSuspendedRun` 因 `suspended=false` 早退、`revealNextRestoredPendingCard`
@@ -10155,7 +10149,7 @@ export const useAiStore = defineStore('ai', {
       if (this.restoredPendingQueue.some((entry) => !this.hasDecidedPendingResidue(entry.toolCallId))) {
         return true
       }
-      // ③ AR-07：同批排队、还没轮到的表单（"人在等"的第三类载体 —— 与段、恢复队列同判据）
+      // ③ 同批排队、还没轮到的表单（"人在等"的第三类载体 —— 与段、恢复队列同判据）
       return this.queuedForms.some((entry) => !this.hasDecidedPendingResidue(entry.toolCallId))
     },
 
@@ -10403,7 +10397,7 @@ export const useAiStore = defineStore('ai', {
       const roundAtDecision = captureRound(this.sessionId, runId)
       const identityAtDecision = this.sessionIdentity
       /**
-       * Task 3：HITL 的**成功/失败出口共用**现场判据 —— 轮次（会话 + 纪元 + run）与会话身份
+       * HITL 的**成功/失败出口共用**现场判据 —— 轮次（会话 + 纪元 + run）与会话身份
        * 都必须原样。换身份 = 换会话：旧身份那张卡的 POST 回包一律作废（不重连、不补卡、
        * 不改挂起态、不写通知），否则旧轮的失败会盖住新身份的通知槽。
        */
@@ -10421,20 +10415,20 @@ export const useAiStore = defineStore('ai', {
         if (!isStillLive()) {
           return
         }
-        // 批4-D：决策送达 ⇒ 勾选态复位（该卡已收尾，不留"已同意"的残影）
+        // 决策送达 ⇒ 勾选态复位（该卡已收尾，不留"已同意"的残影）
         this.clearGateAck(toolCallId)
-        // B1（2026-10-20 裁决 9）：决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
+        // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
         // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
-        // 而重连的触发判据正是"这轮仍在挂起语义里"。M-d：帧先到时 `suspended` 已被清掉，
+        // 而重连的触发判据正是"这轮仍在挂起语义里"。帧先到时 `suspended` 已被清掉，
         // 由 `parkedAtDecision` + 轮次身份补回这条连接（终态/已停/已有连接一律不连）。
         this.reconnectSuspendedRun(runId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
-        // M-2b：快照恢复的多卡批次串行呈现 —— 先补下一张，再按"是否还有待决卡"决定挂起收口
+        // 快照恢复的多卡批次串行呈现 —— 先补下一张，再按"是否还有待决卡"决定挂起收口
         this.advanceRestoredDecision(runId, toolCallId)
         // 多卡并存：本轮还有别的确认门待决时保持挂起态（只清自己这张）
         this.clearSuspendedIfNoOtherConfirms(toolCallId)
       } catch (error) {
           logCaughtError(error, 'stores/ai.ts:8294')
-        // Task 3：换身份/换轮之后的旧卡回包 —— 整段作废（不写通知、不改新身份的挂起/门状态）。
+        // 换身份/换轮之后的旧卡回包 —— 整段作废（不写通知、不改新身份的挂起/门状态）。
         if (!isStillLive()) {
           return
         }
@@ -10447,7 +10441,7 @@ export const useAiStore = defineStore('ai', {
           this.armGateSync(toolCallId)
           return
         }
-        // 批次6B（N8）：后端明确"条目已不存在/已过期" ⇒ 这不是可重试失败。
+        // 后端明确"条目已不存在/已过期" ⇒ 这不是可重试失败。
         // 旧口径把段改回 pending + 原样打印 message（含 runId/toolCallId，且再点还是同一句）。
         // 现在落只读终态（expired），通知只给人话 key，不携带任何内部 ID。
         const staleKey = error instanceof ApiError ? staleGateNoticeKey(error.code) : null
@@ -10536,7 +10530,7 @@ export const useAiStore = defineStore('ai', {
        */
       accepted?: boolean
     }> {
-      // GF-B 修复（红队问题 1）：表单回灌优先用表单创建时捕获的 runId，
+      // 表单回灌优先用表单创建时捕获的 runId，
       // 缺省才回退当前轮的 activeRunId（避免旧表单错配到新 run）
       const targetRunId = runId ?? this.activeRunId
       if (!targetRunId) {
@@ -10560,7 +10554,7 @@ export const useAiStore = defineStore('ai', {
         || (this.activeStreamRunId === targetRunId && this.activeStreamParked)
         || (recoveryEntry !== undefined && isAwaitingClientEntry(recoveryEntry))
       const terminalSeqAtDecision = roundTerminalSeq
-      // Task 3：回灌的**成功/失败出口共用**现场判据 —— 轮次（会话 + 纪元 + run）与会话身份。
+      // 回灌的**成功/失败出口共用**现场判据 —— 轮次（会话 + 纪元 + run）与会话身份。
       // 换身份 = 换会话：旧身份那次回灌的回包一律作废（不重连、不补卡、不写通知）。
       const roundAtSubmit = captureRound(this.sessionId, targetRunId)
       const identityAtSubmit = this.sessionIdentity
@@ -10598,16 +10592,16 @@ export const useAiStore = defineStore('ai', {
           // 但把"受理"这一事实交给调用方（表单据此保持已提交，不回退可编辑）。
           return { ok: false, accepted: true }
         }
-        // B1（2026-10-20 裁决 9）：回灌送达 ⇒ 带 lastSeq 重连收流（GF 提交/取消与即时前端工具共用）。
+        // 回灌送达 ⇒ 带 lastSeq 重连收流（GF 提交/取消与即时前端工具共用）。
         // 不 await：重连要活到本轮终帧，await 会把"表单已提交"的本地收尾拖到整轮结束之后。
-        // M-d：帧先到时 `suspended` 已被清掉，由 `parkedAtDecision` + 轮次身份补回这条连接；
+        // 帧先到时 `suspended` 已被清掉，由 `parkedAtDecision` + 轮次身份补回这条连接；
         // inline 执行（流还开着）与终态/已停一律不连。
         this.reconnectSuspendedRun(targetRunId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
-        // M-2b：GF / 上传 / 表格预览（放弃）等同族决策 — 快照批次里下一张接着出现
+        // GF / 上传 / 表格预览（放弃）等同族决策 — 快照批次里下一张接着出现
         this.advanceRestoredDecision(targetRunId, toolCallId)
         return { ok: true }
       } catch (error) {
-        // Task 3：换身份/换轮之后的旧回灌包 —— 整段作废（不写通知、不改新身份的卡/挂起态）。
+        // 换身份/换轮之后的旧回灌包 —— 整段作废（不写通知、不改新身份的卡/挂起态）。
         if (!isStillLive()) {
           return { ok: false }
         }
@@ -10617,11 +10611,11 @@ export const useAiStore = defineStore('ai', {
           const bodyStatus = error.bodyAs<{ status?: unknown }>()?.status
           const mapped = frameStatusToPendingStatus(bodyStatus)
           if (mapped) {
-            // T2a 返修（S2）：与 frontend_tool_result 帧同口径 —— 终态保留只限 generative_form，
+            // 与 frontend_tool_result 帧同口径 —— 终态保留只限 generative_form，
             // 通用 FRONTEND 工具就地收掉挂起投影
             this.applyFrontendToolTerminal(toolCallId, mapped)
           }
-          // M-b（fix2）：409 = 这张卡**已有裁决**，本页签不会再收到它的结局帧。此前的落点只收敛
+          // 409 = 这张卡**已有裁决**，本页签不会再收到它的结局帧。若只收敛
           // 这张卡：恢复队列里的下一张永不出现、`suspended` 也不按真实待决重算 ⇒ 输入区锁死且
           // 屏上无可点卡（只能刷新）。与成功路径同口径补出下一张，再只按**真实待决**（段 + 队列）
           // 决定挂起收口；**不重连**（本轮仍在挂起时由那张卡的决策续流，人等人期间没有连接）。
@@ -10678,7 +10672,7 @@ export const useAiStore = defineStore('ai', {
           }
           return { ok: false, message: fallback }
         }
-        // Task 3：非后端错误（内部异常 / 网络桩）一律落本地化兜底 —— 原文不上屏、也不回给表单。
+        // 非后端错误（内部异常 / 网络桩）一律落本地化兜底 —— 原文不上屏、也不回给表单。
         const fallback = translate('ai.notice.toolSubmitFailed')
         if (this.activeForm?.toolCallId !== toolCallId || this.activeForm.status !== 'submitting') {
           setNotice(this, 'ai.notice.toolSubmitFailed')
@@ -10688,7 +10682,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * T2a-D#3（B3 防御守卫）/ T2a 返修（S3）：该 toolCallId 是否已有**已决**的工具段
+     * 该 toolCallId 是否已有**已决**的工具段
      * （终态判定看全部消息，含本次帧即将写入的那条）。调用方必须在写入新挂起语义**之前**用它判定
      * —— 已决 toolCallId 不得产生任何新挂起段（含 requiresAction 段 / suspended / activeForm）。
      *
@@ -10734,7 +10728,7 @@ export const useAiStore = defineStore('ai', {
       message: ChatMessage,
       frame: Extract<SseFrame, { type: 'frontend_tool_request' }>
     ): void {
-      // T2a-D#3（B3 防御守卫）/ T2a 返修（S3）："已决 toolCallId 不挂起"的守卫由**调用方**在
+      // "已决 toolCallId 不挂起"的守卫由**调用方**在
       // 写段（requiresAction=true）**之前**前置执行（`hasDecidedPendingResidue`，见
       // frontend_tool_request case）—— 放在这里会太晚：段已落 requiresAction，
       // reattach 回放会先渲染一张瞬时"表单状态已丢失"卡，再等后续结局帧收敛。
@@ -10743,7 +10737,7 @@ export const useAiStore = defineStore('ai', {
       const spec = parseFormSchema(args?.form)
       const runId = frame.runId ?? this.activeRunId
       if (!spec || !runId) {
-        // AR-07：原因写清**可执行的下一步** —— 模型据此重出一张可渲染、可填完的表
+        // 原因写清**可执行的下一步** —— 模型据此重出一张可渲染、可填完的表
         const result = '表单 schema 不可渲染（形状不符白名单，或必填选择题在某个父值下没有任何可选项），'
           + '已带 cancelled:true 回灌收敛（GFa §8.3）。请重新生成一张可填写的表单：'
           + '必填的选择题必须给出可选项（选项级联要覆盖父值的每个取值）。'
@@ -10756,7 +10750,7 @@ export const useAiStore = defineStore('ai', {
           requiresAction: false
         })
         deriveProjections(message)
-        // C1（R1 返修）：**必须先提交、后收口** —— `submitFrontendToolResult` 成功路径的续流判据是
+        // **必须先提交、后收口** —— `submitFrontendToolResult` 成功路径的续流判据是
         // `parkedAtDecision = this.suspended`（提交那一刻的现场）。先清 suspended 会让它变 false，
         // `reconnectSuspendedRun` 直接早退 ⇒ 决策后的后续帧与下一张卡永远到不了（M-18 原本就是这么
         // 变成"挂起收口但这一轮也死了"的）。成功 ⇒ 既有的"决策后带 lastSeq 重连"照常接管；
@@ -10772,14 +10766,14 @@ export const useAiStore = defineStore('ai', {
       this.presentGenerativeForm(frame.toolCallId, runId, spec)
     },
 
-    /** AR-07：此刻是否有一张**活**的活动表单（在填 / 在提交）—— "单活动表单"判据的唯一实现。 */
+    /** 此刻是否有一张**活**的活动表单（在填 / 在提交）—— "单活动表单"判据的唯一实现。 */
     hasLiveForm(): boolean {
       const form = this.activeForm
       return form !== null && (form.status === 'filling' || form.status === 'submitting')
     },
 
     /**
-     * AR-07：把一张已解析的表单交给"单活动表单"闸门 —— **空位激活，占位排队**（到达序）。
+     * 把一张已解析的表单交给"单活动表单"闸门 —— **空位激活，占位排队**（到达序）。
      *
      * <p>实时帧（{@link openGenerativeForm}）与刷新恢复（{@link rebuildPendingCard}）共用本入口，
      * 这是"实时与恢复同构"的落点：两条路径对"第二张怎么办"给出同一个答案。
@@ -10794,7 +10788,7 @@ export const useAiStore = defineStore('ai', {
         this.queuedForms = [...this.queuedForms, { toolCallId, runId, form }]
         return
       }
-      // 去超时裁决（2026-10-20）：GF 不武装本地时限计时器 —— 表单一直可填，收口只认后端结局帧
+      // GF 不武装本地时限计时器 —— 表单一直可填，收口只认后端结局帧
       // / 用户主动取消。
       this.activeForm = {
         toolCallId,
@@ -10809,7 +10803,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * AR-07：活动表单结算后按到达序补下一张（没有活动表单才补；已决条目跳过）。
+     * 活动表单结算后按到达序补下一张（没有活动表单才补；已决条目跳过）。
      *
      * <p>为什么"已决就丢"：他端提交 / 后端超时 / 结局帧先到的那些表单已经不需要人填，补出来
      * 就是一张点不动的死卡 —— 出队清草稿才是正确的收口（取消出口不需要它）。
@@ -10834,7 +10828,7 @@ export const useAiStore = defineStore('ai', {
       }
     },
 
-    /** AR-07：队列里的一张已在他处结算（结局帧 / 他端提交）⇒ 出队清草稿，不留死卡。 */
+    /** 队列里的一张已在他处结算（结局帧 / 他端提交）⇒ 出队清草稿，不留死卡。 */
     discardQueuedForm(toolCallId: string): void {
       const hit = this.queuedForms.find((entry) => entry.toolCallId === toolCallId)
       if (!hit) {
@@ -10844,7 +10838,7 @@ export const useAiStore = defineStore('ai', {
       clearFormDraft(toolCallId)
     },
 
-    /** AR-07：整队收口（换轮 / 停止 / 换会话 / 快照权威覆盖）—— 队列与各自的草稿一起清。 */
+    /** 整队收口（换轮 / 停止 / 换会话 / 快照权威覆盖）—— 队列与各自的草稿一起清。 */
     clearQueuedForms(): void {
       for (const entry of this.queuedForms) {
         clearFormDraft(entry.toolCallId)
@@ -10853,7 +10847,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * AR-07：一张表单被结局帧结算 —— 只收这一张（连同草稿），再把队列里的下一张补上。
+     * 一张表单被结局帧结算 —— 只收这一张（连同草稿），再把队列里的下一张补上。
      *
      * <p>与 {@link dropActiveForm} 的分界：那是"整轮 / 整会话到此为止"（队列一起清），
      * 这里是"这一张决了，还有人在等"（队列留着接续）。结局帧打给**排队中**的那张时
@@ -10891,10 +10885,10 @@ export const useAiStore = defineStore('ai', {
     /**
      * 收起当前表单：先清草稿镜像再置空（结局帧 / done / error / 换会话的统一出口）。
      *
-     * <p>2026-10-29 收口：**停止生成不再走这里** —— 停止是"这一轮到此为止"，不是"用户放弃了
+     * <p>**停止生成不再走这里** —— 停止是"这一轮到此为止"，不是"用户放弃了
      * 这张表"，未提交草稿要留给同一 toolCallId 的恢复重建（见 {@link suspendActiveFormDrafts}）。
      *
-     * <p>AR-07：同批排队的那几张也一起收（连同各自草稿）—— 这是"整轮/整会话到此为止"的出口，
+     * <p>同批排队的那几张也一起收（连同各自草稿）—— 这是"整轮/整会话到此为止"的出口，
      * 队列不能带着旧卡活到下一轮。只收**一张**的路径见 {@link settleActiveForm}。
      */
     dropActiveForm(): void {
@@ -10907,7 +10901,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 2026-10-29 收口：**停止生成**时只收起表单卡，**保留未提交草稿**。
+     * **停止生成**时只收起表单卡，**保留未提交草稿**。
      *
      * <p>为什么与 {@link dropActiveForm} 分开：停止是"这一轮到此为止"，不是"用户放弃了这张表"。
      * 用户已经填进去的值仍在这台机器上（`cm.ai.form.draft.<toolCallId>`，既有 sessionStorage 键，
@@ -10933,7 +10927,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 批次6B（N10）：清**孤儿**草稿键 —— 前缀扫描 + 在场白名单，绝不整份 clear。
+     * 清**孤儿**草稿键 —— 前缀扫描 + 在场白名单，绝不整份 clear。
      *
      * <p>"在场" = 活动表单 / 排队表单 / 仍 `requiresAction` 的工具段（确认门、前端卡、待填表单）。
      * 终态卡与上一会话留下的 `cm.ai.form.draft.<toolCallId>` 都不在场 ⇒ 删除。换会话时
@@ -10991,7 +10985,7 @@ export const useAiStore = defineStore('ai', {
       }
       this.restoredPendingQueue = []
       this.lastUiEventResult = null
-      // 2026-10-29 收口：界面播报按轮收口（模块侧与 state 侧同清，否则下一轮 `syncUiRuntimeState`
+      // 界面播报按轮收口（模块侧与 state 侧同清，否则下一轮 `syncUiRuntimeState`
       // 又能把上一轮的播报读回来）
       clearUiAnnouncement()
       this.uiAnnouncement = null
@@ -11023,8 +11017,8 @@ export const useAiStore = defineStore('ai', {
           requiresAction: false
         }, false)
         deriveProjections(message)
-        // M-18（2026-10-29）：建卡失败 ⇒ 段已是 failed + requiresAction=false（无可点卡）。
-        // C1（R1 返修）：**先提交后收口** —— 成功路径靠 `parkedAtDecision = this.suspended` 走既有
+        // 建卡失败 ⇒ 段已是 failed + requiresAction=false（无可点卡）。
+        // **先提交后收口** —— 成功路径靠 `parkedAtDecision = this.suspended` 走既有
         // 「决策后带 lastSeq 重连」；先清 suspended 会把续流判据打成 false（后续帧永远到不了）。
         // 只有回灌失败（决策没送达）才收口这张卡的挂起语义。
         const outcome = await this.submitFrontendToolResult(
@@ -11038,7 +11032,7 @@ export const useAiStore = defineStore('ai', {
       // 用户再也点不到「应用」，而它的 toolCallId 会悬到超时 —— 宁可拒不建卡，如实让模型先收口。
       if (frame.name === 'undo_last_sheet_edit' && this.activePreview
         && this.activePreview.toolCallId !== toolCallId) {
-        // i18n（本批范围）：这条回执同时进用户结果与模型回灌，按当前界面语言取文案（既有
+        // i18n：这条回执同时进用户结果与模型回灌，按当前界面语言取文案（既有
         // `sheet.readOnlyWriteBlocked` 同模式）；不把新增中文继续堆进残留基线。
         await fail(translate('sheet.undoPreviewBusy', { tool: this.activePreview.tool }))
         return
@@ -11155,7 +11149,7 @@ export const useAiStore = defineStore('ai', {
           requiresAction: false
         }, false)
         deriveProjections(message)
-        // C1（R1 返修）：先提交后收口（同 openWritePreview.fail）—— 成功靠既有 reconnectSuspendedRun
+        // 先提交后收口（同 openWritePreview.fail）—— 成功靠既有 reconnectSuspendedRun
         // 续流，失败才收口这张卡的挂起语义。
         const outcome = await this.submitFrontendToolResult(
           toolCallId, result, 'frontend-executor', false, runId ?? undefined, 'failed'
@@ -11184,7 +11178,7 @@ export const useAiStore = defineStore('ai', {
           requiresAction: false
         }, false)
         deriveProjections(message)
-        // C1（R1 返修）：同 fail() —— 这条也不建卡（rejected 段 requiresAction=false）；先提交后收口。
+        // 同 fail() —— 这条也不建卡（rejected 段 requiresAction=false）；先提交后收口。
         const outcome = await this.submitFrontendToolResult(
           toolCallId, text, 'frontend-executor', false, runId ?? undefined,
           'rejected', undefined, 'UI_REF_NOT_SNAPSHOTTED'
@@ -11235,10 +11229,10 @@ export const useAiStore = defineStore('ai', {
      * 首个 `await` 之后再叫会被拒（`NotAllowedError`）。区域存活判定是同步读写，故可放在它之前。
      *
      * <p>
-     * **L-85**：可操作性判据**与卡面同源** = `uploadHandoffAvailability()`（不是建卡那一刻的
+     * **可操作性判据与卡面同源** = `uploadHandoffAvailability()`（不是建卡那一刻的
      * `handoff.status`）。`missing`（区域已不在当前页 / 只读页）⇒ 不打开文件对话框，
-     * 直接以 `failed` + 人话原因收口。旧实现在 `region === null` 时跳过 `receiveFile` 却仍以
-     * `succeeded` 回灌「已交给导入向导」= 谎报上传成功。
+     * 直接以 `failed` + 人话原因收口。若在 `region === null` 时跳过 `receiveFile` 却仍以
+     * `succeeded` 回灌「已交给导入向导」，就是谎报上传成功。
      */
     async chooseUploadFile(): Promise<void> {
       if (this.businessWriteBlocked) {
@@ -11894,7 +11888,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 程序化载入收口（交互专项 2026-10-25）：上传新文件 / 重跑导出 / 换任务重载后，
+     * 程序化载入收口：上传新文件 / 重跑导出 / 换任务重载后，
      * 该配置项的旧预览必须立即失效。
      *
      * <p>页面在载入成功后调用；真正的硬闸仍是 `previewId`（loadGeneration + instanceId）——
@@ -12030,7 +12024,7 @@ export const useAiStore = defineStore('ai', {
         form.error = problems.join('；')
         return
       }
-      // 结构化回灌体的发送前预检（用户 2026-10-25）：与后端同一 max-chars（8000）。
+      // 结构化回灌体的发送前预检：与后端同一 max-chars（8000）。
       // 超限 = 零请求；挂起保持 PENDING、status 仍 filling、完整输入不清空，用户改小后可重试。
       const resultText = JSON.stringify(values)
       if (resultText.length > STRUCTURED_RESULT_MAX_CHARS) {
@@ -12045,7 +12039,7 @@ export const useAiStore = defineStore('ai', {
       form.fieldErrors = []
       const outcome = await this.submitFrontendToolResult(form.toolCallId, resultText, 'http-post', false, form.runId, 'ok')
       /**
-       * 问题1（返修）：等待回包期间本轮被停止 ⇒ `isStillSameRound` 会让结果表现为 `ok=false`。
+       * 等待回包期间本轮被停止 ⇒ `isStillSameRound` 会让结果表现为 `ok=false`。
        * 停止轮**不得**因此回退到可编辑（`filling`）、不得新增错误提示，也不得抹掉
        * `holdSubmittedFormPart` 已经固定的「已提交/结果待确认」。
        *
@@ -12070,31 +12064,31 @@ export const useAiStore = defineStore('ai', {
         return
       }
       if (outcome.ok || outcome.duplicate || outcome.accepted === true) {
-        // G-B：提交成功 ⇒ 草稿镜像即清（草稿只是"未提交"的浏览器临时态）
+        // 提交成功 ⇒ 草稿镜像即清（草稿只是"未提交"的浏览器临时态）
         clearFormDraft(form.toolCallId)
         form.values = {}
-        // RC-2：值写回**先于** activeForm 身份守卫 —— 结局帧先到（activeForm 已 null）也要落值；
-        // 守卫只留给"回填 form.status/error"这类必须择主的本地态（防瞬时覆写，红队问题 6）。
-        // 2A② 边缘②：409 DUPLICATE = 该 toolCallId 已是终态（他端先提交）—— 本地这份值不是
+        // 值写回**先于** activeForm 身份守卫 —— 结局帧先到（activeForm 已 null）也要落值；
+        // 守卫只留给"回填 form.status/error"这类必须择主的本地态（防瞬时覆写）。
+        // 409 DUPLICATE = 该 toolCallId 已是终态（他端先提交）—— 本地这份值不是
         // 权威提交值，不写回（既不覆盖先到帧值，也不写入空段冒充「同值」）。正常 ok 路径照旧。
         if (!outcome.duplicate) {
           this.writeSubmittedValues(form.toolCallId, values)
         }
         if (this.activeForm?.toolCallId === form.toolCallId) {
           form.status = 'submitted'
-          // AR-07：这一张已结算（提交成功 / 409 已在他处提交）⇒ 同批里还有人等就按到达序补下一张。
+          // 这一张已结算（提交成功 / 409 已在他处提交）⇒ 同批里还有人等就按到达序补下一张。
           // 结算记录本身留在 `activeForm` 上（既有口径：结局帧到达才 drop），补卡只是换掉它。
           this.promoteNextForm()
         }
         return
       }
       if (this.activeForm?.toolCallId !== form.toolCallId) {
-        // 结局帧/新表单已收敛：失败提示不写回过期表单（红队问题 6，防瞬时覆写）
+        // 结局帧/新表单已收敛：失败提示不写回过期表单（防瞬时覆写）
         return
       }
       if (outcome.rejected) {
         // 400 FORM_RESULT_REJECTED：挂起仍在等待 —— 回填写态，同一 toolCallId 可改值重发或取消。
-        // G-A：结构化错误按 key 落到字段；无法归属的部分才留在卡级错误条。
+        // 结构化错误按 key 落到字段；无法归属的部分才留在卡级错误条。
         const issues = outcome.issues ?? []
         const keyed = issues.filter((issue) => issue.key !== '')
         const unkeyed = issues.filter((issue) => issue.key === '')
@@ -12113,16 +12107,16 @@ export const useAiStore = defineStore('ai', {
         return
       }
       form.status = 'filling'
-      // 红队问题 4：泛化文案并入后端具体原因，表单卡内可见真实失败点
+      // 泛化文案并入后端具体原因，表单卡内可见真实失败点
       form.error = outcome.message
         ? translate('ai.notice.formSubmitFailed', { message: outcome.message })
         : translate('ai.notice.formSubmitFailedPlain')
     },
 
     /**
-     * GF-B：显式取消 —— 带 cancelled:true 回灌，挂起立刻收敛。
+     * 显式取消 —— 带 cancelled:true 回灌，挂起立刻收敛。
      *
-     * <p>AR-07：取消出口对**每一张**都成立 —— 不带参数 = 取消当前活动表单（卡面自己的「取消」）；
+     * <p>取消出口对**每一张**都成立 —— 不带参数 = 取消当前活动表单（卡面自己的「取消」）；
      * 带 toolCallId = 取消**队列里**的那一张（它还没轮到呈现，仍要能从外面收口，不留死卡）。
      * 取消是用户已经做完的决定，故本地结算后立即按到达序补下一张，不干等结局帧。
      */
@@ -12159,7 +12153,7 @@ export const useAiStore = defineStore('ai', {
           })
           this.writeFormPartReason(form.toolCallId, form.error)
         }
-        // AR-07：结算完成 ⇒ 收掉这一张（同批下一张由此接上）；结局帧后到时与它无关（段已终态）
+        // 结算完成 ⇒ 收掉这一张（同批下一张由此接上）；结局帧后到时与它无关（段已终态）
         this.activeForm = null
       }
       if (!outcome.ok && !outcome.duplicate && this.activeForm === null && this.activeRunId === form.runId) {
@@ -12169,7 +12163,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * AR-07：取消**队列里**的一张表单 —— 不动正在填的那张。
+     * 取消**队列里**的一张表单 —— 不动正在填的那张。
      *
      * <p>与活动卡同一套收尾口径：出队清草稿 → 乐观终态 → 记决策时刻 → `cancelled:true` 回灌；
      * 回灌失败的原因落段（卡面可见），不吞。
@@ -12199,16 +12193,16 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 表单取消回灌失败的原因落段（批4④ A4' / D3/D11）。
+     * 表单取消回灌失败的原因落段。
      *
      * <p>段持久（activeForm 的清空不影响可见性），卡内 reason 位渲染；不经 applyPendingTerminal
-     * （防污染 confirm 路径 reason 语义）。D-C2 钉死形状：requiresAction 显式 false（必填字段，
-     * 误置 true 会把刚收口的终态段重挂回 requiresAction，破 ③b D8 闸）；
+     * （防污染 confirm 路径 reason 语义）。形状固定：requiresAction 显式 false（必填字段，
+     * 误置 true 会把刚收口的终态段重挂回 requiresAction）；
      * createIfMissing=false：段不存在时静默丢写（不新建段）+ DEV 警告（须含 toolCallId）。
      */
     writeFormPartReason(toolCallId: string, reason: string): void {
-      // 收口修 F5（红队 m-3）：reason 单落点 = **末条**持该 toolCallId 的宿主消息 —— 与
-      // formHostMessageId（AiPanel.vue 倒序扫末条，D2 保留面）同口径。误取首条时，双卡/重投
+      // reason 单落点 = **末条**持该 toolCallId 的宿主消息 —— 与
+      // formHostMessageId（AiPanel.vue 倒序扫末条）同口径。误取首条时，双卡/重投
       // 场景下用户在末条宿主卡上取消，reason 会落到首条消息卡上，与操作位错位。
       let host: ChatMessage | undefined
       for (let i = this.messages.length - 1; i >= 0; i--) {
@@ -12227,7 +12221,7 @@ export const useAiStore = defineStore('ai', {
           requiresAction: false,
           reason
         }, false)
-        // 收口修 F4（红队 m-2）：段 reason 落段后同步派生投影 —— 否则 toolRuns[].reason
+        // 段 reason 落段后同步派生投影 —— 否则 toolRuns[].reason
         // （parts.ts:199 投影含 reason）滞留旧值，违背「parts 唯一真值、投影由 deriveProjections 派生」契约。
         deriveProjections(host)
       } else if (import.meta.env.DEV) {
@@ -12239,7 +12233,7 @@ export const useAiStore = defineStore('ai', {
      * 停止/取消动作的**当前轮 runId 证明链**（问题2）。
      *
      * <p>为什么不能直接用 `activeRunId`：`send()` 在开流前就把新轮宿主就位，但 `activeRunId`
-     * 要等 `start` 帧才更新 —— 第二轮 start 之前它仍指向**上一轮**。旧实现据此取消，既停了
+     * 要等 `start` 帧才更新 —— 第二轮 start 之前它仍指向**上一轮**。若据此取消，既停了
      * 一条已经结束的旧轮，又 abort 掉新轮唯一的 /chat 传输（新轮在服务端继续跑）。
      *
      * <p>可证明的判据（按优先级）：
@@ -12326,10 +12320,10 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * M-19（2026-10-29，R1）：记下"本会话停止意向"（`stop()` 时后端还没给出 runId）。
+     * 记下"本会话停止意向"（`stop()` 时后端还没给出 runId）。
      *
      * <p>记录宿主消息 id 是为了**归属可证明**：只有同一宿主的 start 帧才可能是被停的那一轮。
-     * `transport` 是被保留下来等 start 的那条 /chat 连接（C2：不能 abort 它）。
+     * `transport` 是被保留下来等 start 的那条 /chat 连接（不能 abort 它）。
      */
     noteStopIntent(transport: AbortController | null): void {
       const at = Date.now()
@@ -12348,11 +12342,11 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * M-19（2026-10-29，R1）：拿到 runId（start 帧）后补一次真实 cancel。
+     * 拿到 runId（start 帧）后补一次真实 cancel。
      *
      * <p>归属判据只有一条可用且可证明：**同一传输 + 同一宿主消息的 start 帧**。不同宿主
      * （另一轮 / 新轮）的 start **不清除**旧意向 —— 被停轮的 start 可能稍后才从它自己的
-     * 传输到达，届时仍要补 cancel。会话级 409 里的 runId 依旧不参与猜测（I5）。
+     * 传输到达，届时仍要补 cancel。会话级 409 里的 runId 依旧不参与猜测。
      *
      * @param runId 刚拿到的 runId
      * @param hostMessageId 该 start 帧所属的助手宿主
@@ -12728,36 +12722,36 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 停止本轮（批G · S1/S2/S3/S4 收敛口径）。
+     * 停止本轮。
      *
      * <p>
-     * 旧实现只清"挂起标志"、不碰任何段，且立刻 abort 本地流 —— 于是：挂起态停止后
-     * {@code pendingToolCall} 恒非 null ⇒ **输入框永久禁用**（实证 D1）；执行中的工具卡永远
-     * 「调用中…」（D4）；停止后的正文既不进记忆、刷新后还被历史整替抹掉（D3）。
+     * 停止必须**本地就地收敛**（不依赖后端帧，后端不可达也成立）。只清"挂起标志"、不碰任何段
+     * 会让：挂起态停止后 {@code pendingToolCall} 恒非 null ⇒ **输入框永久禁用**；执行中的工具卡
+     * 永远「调用中…」；停止后的正文既不进记忆、刷新后还被历史整替抹掉。
      *
      * <p>
-     * 新口径 = **本地就地收敛**（不依赖后端帧，后端不可达也成立）：
+     * 口径：
      * <ol>
      * <li>**未提交**的 pending/running 工具段 → {@code cancelled}、{@code requiresAction=false}，
      *     清 activeForm / activePreview / 挂起队列 / suspended ⟹ 输入框立刻解禁、卡变只读；
-     *     **未提交表单草稿保留**（2026-10-29：停止不是"放弃这张表"，见
+     *     **未提交表单草稿保留**（停止不是"放弃这张表"，见
      *     {@link suspendActiveFormDrafts}）；**已提交、结果在途**的段（确认门已点过 / 表单
      *     POST 已发出）不伪记取消，保留「已提交/结果待确认」语义；</li>
-     * <li>本轮助手消息打 {@code stopped} 标记（S3「已停止」，与「继续」入口互斥）——
+     * <li>本轮助手消息打 {@code stopped} 标记（「已停止」，与「继续」入口互斥）——
      *     **零产出轮同样要打**（停止是消息级事实，不是"没有可续内容"的失败轮）；</li>
-     * <li>立即写镜像（S4：done + stopped + 半截正文 + run 级停止墓碑，刷新后仍可见且不自动接回）；</li>
-     * <li>幂等（S2）：{@code stopping} 在途时重复点击直接返回；{@code alreadyCancelled} 照读。</li>
+     * <li>立即写镜像（done + stopped + 半截正文 + run 级停止墓碑，刷新后仍可见且不自动接回）；</li>
+     * <li>幂等：{@code stopping} 在途时重复点击直接返回；{@code alreadyCancelled} 照读。</li>
      * </ol>
      *
      * <p><b>停止目标只认可证明的当前轮 runId</b>（见 {@link stoppableRunId}）：第二轮 start
-     * 之前 `activeRunId` 还是上一轮，旧实现会取消旧轮并 abort 新轮的唯一传输；现在 runId 未知
+     * 之前 `activeRunId` 还是上一轮，据此取消会取消旧轮并 abort 新轮的唯一传输；runId 未知
      * 时只记 {@link stopIntent}，等这一轮 start 到达后精确补 cancel。
      */
     async stop(): Promise<void> {
       if (this.stopping) {
-        return // S2：停止在途，重复点击不重复 POST
+        return // 停止在途，重复点击不重复 POST
       }
-      // 问题2：只停**当前轮可证明**的 runId。start 之前（第二轮）拿到的 null 才是正确答复 ——
+      // 只停**当前轮可证明**的 runId。start 之前（第二轮）拿到的 null 才是正确答复 ——
       // 绝不能回落到 activeRunId（那是上一轮），也不能 abort 掉新轮等 start 的传输。
       const runId = this.stoppableRunId()
       // 幂等判据：有在途连接 / 挂起等待 / 准备中 / 有一轮尚未被停过的 runId。已停过的轮不重复 POST。
@@ -12770,7 +12764,7 @@ export const useAiStore = defineStore('ai', {
       this.stopping = true
       // O02：停止的落地闸门 —— 同 tick 的发送/忙态判断先等它（见 waitForStopSettlement）。
       // 本地收敛在本函数里**同步**完成，闸门只等 cancel 送达后端。
-      // Task 3：闸门与进行态都带**本次停止**的归属令牌，`finally` 只清自己那一次。
+      // 闸门与进行态都带**本次停止**的归属令牌，`finally` 只清自己那一次。
       const stopToken = {}
       activeStopToken = stopToken
             let releaseStopGate: () => void = () => {
@@ -12793,9 +12787,9 @@ export const useAiStore = defineStore('ai', {
           this.busyRun = null
         }
       } else {
-        // M-19（2026-10-29，R1）：start 帧还没到 ⇒ runId 未知，现在没有 cancel 的对象。
+        // start 帧还没到 ⇒ runId 未知，现在没有 cancel 的对象。
         // 记下"本会话停止意向"，并**保留这条 /chat 传输**（不 abort，见下方 abort 分支）：
-        // start 一到即按 runId 精确补一次真实 cancel（C2：abort 掉就等于把唯一的到达路径掐了）。
+        // start 一到即按 runId 精确补一次真实 cancel（abort 掉就等于把唯一的到达路径掐了）。
         // 归属按**传输 + 宿主**判定（见 canCancelRunIfStopIntended）：不同宿主（另一轮 / 新轮）的
         // start 不取消、也不清除这份意向；被停轮自己的 start 稍后仍会从这条传输到达并补 cancel。
         this.noteStopIntent(currentAbort)
@@ -12810,7 +12804,7 @@ export const useAiStore = defineStore('ai', {
       this.clientRequestStopped = this.pendingClientRequestId !== null
       // M08-R2：停止 = 放弃这一轮 ⇒ 释放驱动所有权与预算（停止是终态动作，不是"连接结束"）
       this.forgetRunStreamDrive(runId ?? undefined)
-      // 2026-10-29 收口：停止 = 现场作废 ⇒ 所有自动恢复排期与预算一并作废
+      // 停止 = 现场作废 ⇒ 所有自动恢复排期与预算一并作废
       // （否则首帧超时/准备中的恢复链会在停止之后把这一轮接回来）
       cancelAutoRecovery()
       clearTerminalHistoryState(this.sessionId, runId ?? undefined)
@@ -12822,7 +12816,7 @@ export const useAiStore = defineStore('ai', {
       clearFrontendToolChains()
       clearRecoveryEntries(runId ?? undefined)
       clearPendingToolPartSeqs(runId ?? undefined)
-      // M-2b：停止后不得再把快照队列里的旧卡补出来
+      // 停止后不得再把快照队列里的旧卡补出来
       this.restoredPendingQueue = []
       // AI 可视可操作专项：停止后**后续界面动词立即拒绝**（已执行的不回滚）；
       // 交接卡随本轮收起（后端取消会让挂起走取消收尾）。
@@ -12834,7 +12828,7 @@ export const useAiStore = defineStore('ai', {
       this.stopped = true
       this.lastRoundOutcome = 'cancelled'
       this.followupReady = false
-      // C2（R1 返修）：只有"知道 runId"或"本来就没有可等的连接"时才 abort。
+      // 只有"知道 runId"或"本来就没有可等的连接"时才 abort。
       // runId 未知且 /chat 还开着 = 正处在 pre-start 窗口：**必须留着这条传输**，否则 start 帧
       // 永远到不了，"拿到 runId 再补 cancel"就成了不可达的假绿。本地展示（停止态/输入解禁）已在
       // 上面同步完成，不依赖这次 abort。
@@ -12868,7 +12862,7 @@ export const useAiStore = defineStore('ai', {
       if (submittingForm !== null && submittingForm.status === 'submitting') {
         this.holdSubmittedFormPart(submittingForm.toolCallId, submittingForm.values)
       }
-      // 2026-10-29 收口：停止只收起表单卡，**保留未提交草稿**（只有明确放弃才清 —— 见
+      // 停止只收起表单卡，**保留未提交草稿**（只有明确放弃才清 —— 见
       // `suspendActiveFormDrafts`）。停掉一轮不该顺手删用户手填的内容。
       this.suspendActiveFormDrafts()
       // 停止 = 本轮被放弃：预览与高亮一起撤（B12 收口矩阵的「停止本轮」格）。
@@ -12884,7 +12878,7 @@ export const useAiStore = defineStore('ai', {
       // S3/S4：消息尾标记 + 立即落镜像（含 done、stopped、半截正文与 run 级停止墓碑）
       this.markStoppedMessage()
       this.writeMirrorNow()
-      // Task 3：cancel 回包可能很慢（后端不可达时到 HTTP 上限）—— 期间可能已换身份/换会话/起新轮。
+      // cancel 回包可能很慢（后端不可达时到 HTTP 上限）—— 期间可能已换身份/换会话/起新轮。
       // 轮次与身份现场在这里捕获，回包写 `lastRoundOutcome` 前必须仍原样。
       const roundAtCancel = captureRound(this.sessionId, runId)
       const identityAtCancel = this.sessionIdentity
@@ -12893,13 +12887,13 @@ export const useAiStore = defineStore('ai', {
         && isSameIdentity(identityAtCancel, this.sessionIdentity)
       try {
         if (runId) {
-          // Task 3：身份头显式随请求发出（拦截器在微任务里跑，不能让它现读"那时"的身份）。
+          // 身份头显式随请求发出（拦截器在微任务里跑，不能让它现读"那时"的身份）。
           const response = (await aiApi.cancel(runId, {
             headers: identityHeaders(identityAtCancel)
           })) as { alreadyCancelled?: boolean } | undefined
           // S2：读 alreadyCancelled —— 服务端幂等已生效（另一页签/重复点击已取消过）。
           // 本地收口在上方早就完成，这里只对齐轮次结局，不追加任何提示（同一件事不说两遍）。
-          // Task 3：迟到回包不得改写**新身份/新轮**的结局（旧轮的取消是旧轮的事实）。
+          // 迟到回包不得改写**新身份/新轮**的结局（旧轮的取消是旧轮的事实）。
           if (response?.alreadyCancelled === true && isStillOwnStop()) {
             this.lastRoundOutcome = 'cancelled'
           }
@@ -12911,7 +12905,7 @@ export const useAiStore = defineStore('ai', {
         // 后端不可达不影响本地停止（上面已收敛）；不写技术文案，用户看到的仍是「已停止」
       } finally {
         // O02：停止落地 —— 等在**本次**闸门上的发送可以开始判断"能不能发 / 是不是忙态"了。
-        // Task 3：只清属于自己那次停止的闸门与进行态（迟到的一次不得抹掉后一次停止的现场）。
+        // 只清属于自己那次停止的闸门与进行态（迟到的一次不得抹掉后一次停止的现场）。
         releaseStopGate()
         if (stopSettleGate === stopGate) {
           stopSettleGate = null
@@ -12928,7 +12922,7 @@ export const useAiStore = defineStore('ai', {
      * `requiresAction` 三条入口都收），并重算投影 —— `pendingToolCall` 立刻变 null。
      *
      * <p>
-     * 批G · S13（真机回归）：停止是**一次决策**，不是"没人管" —— 段上同时落 `decision='cancel'`，
+     * S13：停止是**一次决策**，不是"没人管" —— 段上同时落 `decision='cancel'`，
      * 否则只读态按"无决策元数据"回退 status 落到「已超时」（用户主动停掉的一轮被读成系统超时）。
      *
      * <p>问题5：**已提交、结果在途**的段不在此列 —— 确认门已点过（`gateSubmissions` 有记录，
@@ -12978,13 +12972,13 @@ export const useAiStore = defineStore('ai', {
      * 同时清掉错误卡：一条被用户停掉的回答不是"出错"。
      *
      * <p>
-     * 批G · S14（真机回归）：标记要落在**本轮宿主**（`activeRoundHostId`）上 —— 其它助手消息
+     * 标记要落在**本轮宿主**（`activeRoundHostId`）上 —— 其它助手消息
      * 可能是快照重建出来的其它轮宿主，标错了消息就等于没标。宿主缺失时只退到"本轮在途宿主"
      * （最后一条用户消息之后未收尾的那条）或带本 runId 的宿主；**绝不**回落到任意一条已完成回答。
      * 停止是消息级事实：一旦打上不再由后续帧推导覆盖（迟到帧只补段状态，不改这个标记）。
      *
-     * <p>问题1：旧实现只在"有正文或工具段"时写 `stopped`，零产出轮因此没有停止事实 ——
-     * 面板把 `lastRoundOutcome='cancelled'` 当恢复候选，停止后仍冒出「继续」。现在
+     * <p>为什么零产出轮也要落 `stopped`：只在"有正文或工具段"时写会让零产出轮没有停止事实 ——
+     * 面板把 `lastRoundOutcome='cancelled'` 当恢复候选，停止后仍冒出「继续」。故
      * 零产出轮同样落 `stopped`（恢复入口的统一排除依据；不新增任何 UI）。
      */
     markStoppedMessage(): void {
@@ -13014,10 +13008,10 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * R-163 T3/T5：赞踩上报（本地态在面板）。携正文快照 excerpt（F2）。
+     * 赞踩上报（本地态在面板）。携正文快照 excerpt。
      *
-     * <p>L-80（反馈失败静默）：返回值 = **是否真的记上了** —— 旧实现 `catch {}` 吞错，面板的选中态
-     * 停在"已赞"，用户以为服务端收到了。现在失败如实返回 `false`，由面板回退本地态并给一条提示
+     * <p>返回值 = **是否真的记上了** —— 若 `catch {}` 吞错，面板的选中态
+     * 停在"已赞"，用户以为服务端收到了。失败如实返回 `false`，由面板回退本地态并给一条提示
      * （文案走 i18n，面板持有 `t`）。不在这里写 notice：store 的 notice 是**单槽**且与轮次结局
      * 同面，反馈失败不该覆盖对话主链的通知；且提示需要本地化文案，store 没有 `t`。
      */
@@ -13041,13 +13035,13 @@ export const useAiStore = defineStore('ai', {
       }
     },
 
-    // ── Task 4：身份目录 / 会话发号引导门 / 身份切换 ──────────────────────────
+    // ── 身份目录 / 会话发号引导门 / 身份切换 ──────────────────────────
 
     /**
      * 拉取预置租户/用户目录（`GET /api/ai/tenants`，与后端 `TenantDirectoryController` 同一路径），
      * 并按"目录第一项"落默认身份。
      *
-     * <p>口径（Task 4 返修 C2）：
+     * <p>口径：
      * <ul>
      * <li>已存身份仍在目录里 ⇒ 沿用（刷新/重开页签的恢复路径），随后 `ensureSession()` 取该身份的
      *   会话（有存量就用存量，没有才向后端发号）；</li>
@@ -13132,7 +13126,7 @@ export const useAiStore = defineStore('ai', {
 
     /** 目录失败后的显式重试（面板横幅按钮）；成功则恢复身份与发号。 */
     async retryLoadTenantDirectory(): Promise<void> {
-      // 返修：单飞句柄尚未清空时直接 `loadTenantDirectory()` 会复用刚结束的 promise（表现为
+      // 单飞句柄尚未清空时直接 `loadTenantDirectory()` 会复用刚结束的 promise（表现为
       // "点重试没反应"）。先等掉在途的那次，再**重新发起**一次目录加载（不是 no-op）。
       const inFlight = directoryGate
       if (inFlight !== null) {
@@ -13148,7 +13142,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 身份不可用/会话未就绪时的**统一重试入口**（面板横幅按钮，返修 I-2/round3）：
+     * 身份不可用/会话未就绪时的**统一重试入口**（面板横幅按钮）：
      * 仅目录不可用时才重载目录；目录已就绪（只是发号失败）直接重新发号，避免多打一次 `/ai/tenants`。
      */
     async retryIdentitySession(): Promise<string> {
@@ -13206,13 +13200,13 @@ export const useAiStore = defineStore('ai', {
      *   旧会话那份已不可达的浏览器镜像随切换清掉，见下）；
      * ② 落身份之后才取号 —— 会话号必须属于新身份；
      * ③ 恢复分支：新身份已有会话指针 ⇒ 先按所有权判定，拿得到就恢复原会话（镜像/历史）；
-     *   指针不存在（首次进入）或该会话已被另一页签持有 ⇒ 由后端发新号（返修 I8/C1）。
+     *   指针不存在（首次进入）或该会话已被另一页签持有 ⇒ 由后端发新号。
      *
-     * <p>F-5：**身份真的变化**时在这里收掉旧身份的工作区上下文（任务绑定 / 向导作用域 /
+     * <p>**身份真的变化**时在这里收掉旧身份的工作区上下文（任务绑定 / 向导作用域 /
      * 勾选集 / 查询条件 / 导入模式 / 最近动作）。本方法是所有落身份路径的唯一入口 ——
      * 用户显式切换（`switchIdentity` → `forceNewSession`）与目录兜底换身份
      * （存档身份已不在目录，`loadTenantDirectoryOnce` 缺省分支）都经过这里，复位点只留一处。
-     * 旧身份在入口捕获；`prev === null`（本页签第一次落身份）不复位：此前没有"上个身份"，
+     * 旧身份在入口捕获；`prev === null`（本页签第一次落身份）不复位：没有"上个身份"，
      * 工作区不是身份上下文。同一身份重复进入也不复位。
      *
      * <p><b>裁决（隔离优先）</b>：复位是**单向作废**，不把旧任务 / 旧页面的工作区重新绑定给
@@ -13237,7 +13231,7 @@ export const useAiStore = defineStore('ai', {
         // 新会话 ≠ 旧会话）⇒ `adoptFreshSession()` 按旧身份键删掉那份失效镜像、并按旧身份前缀
         // 清孤儿表单草稿（释放 sessionStorage 配额）。此时身份仍是旧的，键形才对。
         // **后端历史原样保留**（不调任何 purge 端点）。
-        // N09/M07：用户主动切身份 = 换会话意图 ⇒ 复制来源的接手资格作废（防跨身份/串会话接手）。
+        // 用户主动切身份 = 换会话意图 ⇒ 复制来源的接手资格作废（防跨身份/串会话接手）。
         await forceIdentitySession(
           identity,
           () => this.adoptFreshSession(),
@@ -13260,13 +13254,13 @@ export const useAiStore = defineStore('ai', {
       this.sessionIdentity = identity
       if (pointer !== '') {
         const verdict = await probeSessionLock(pointer, identity)
-        // 返修 I-1：探活是异步的（最多 3×150ms），期间用户可能已经又切了身份/换了会话。
+        // 探活是异步的（最多 3×150ms），期间用户可能已经又切了身份/换了会话。
         // 三道再校验缺一不可：令牌（清场/发号已换代）、身份（仍是本次目标）、会话号仍空
         // （别把 A 的号写到 B 已发号的会话上）。任一不符即**整体放弃**本次恢复。
         if (entryToken !== sessionGateToken
           || !isSameIdentity(this.identity, identity)
           || this.sessionId !== '') {
-          // 返修 round3（Task 3 更新）：本次探活若真的拿到了锁（verdict !== 'occupied'），必须
+          // 本次探活若真的拿到了锁（verdict !== 'occupied'），必须
           // **还回去** —— 它已经把账本改成这把锁；带着"放弃"返回会把会话锁句柄覆盖掉/泄漏，
           // 之后本页签再也认领不到自己的会话锁。这里用文档级 releaseSessionLock()（释放的正是
           // 本次刚探到的那把），不依赖任何身份重算锁名。
@@ -13281,7 +13275,7 @@ export const useAiStore = defineStore('ai', {
             clearNotice(this)
           }
           // 号确定之后才认领（探活/认领口只在锁真的到手时记 owner；发号失败/被抢占时不得留下
-          // "owner 但无会话"的假状态）。返修 round3：启动期（角色仍 unknown）先补一次所有权判定，
+          // "owner 但无会话"的假状态）。启动期（角色仍 unknown）先补一次所有权判定，
           // 完成 BroadcastChannel / pagehide-pageshow 的绑定，否则本页签不会响应别人的 released。
           if (this.tabOwnership === 'unknown') {
             const pending = this.ensureTabOwnership()
@@ -13329,7 +13323,7 @@ export const useAiStore = defineStore('ai', {
         }
         return this.sessionId
       }
-      // 返修 I6：目录仍在加载时等它落定（面板不再为目录请求阻塞所有权判定/历史恢复）。
+      // 目录仍在加载时等它落定（面板不再为目录请求阻塞所有权判定/历史恢复）。
       // 只在"无身份"时等；`enterIdentity` 内部调用本方法时身份已落定，不会自等。
       if (this.identity === null && this.directoryStatus === 'loading' && directoryGate !== null) {
         await directoryGate
@@ -13392,7 +13386,7 @@ export const useAiStore = defineStore('ai', {
             logCaughtError(error, 'stores/ai.ts:11155')
           // 隐私模式/配额：本页签内存态照常使用（刷新后重新发号）
         }
-        // 返修 I2 + Task 3：发号成功 = 本页签自己的**新会话** ⇒ 在这里**统一**补齐所有权
+        // 发号成功 = 本页签自己的**新会话** ⇒ 在这里**统一**补齐所有权
         // （只探一次、只 claim 一次；enterIdentity / 发号重试等入口不再各自补探）：
         // 启动期（角色仍 unknown）先补一次判定（绑定生命周期 / 识别复制页签，判定内部会认领）；
         // 其余情形（复制页签/切换/新建对话的发号重试成功）直接认领新号 —— 不能停在
@@ -13455,13 +13449,13 @@ export const useAiStore = defineStore('ai', {
       clearRecoveryEntries()
       // 历史占位账属于旧会话的段：换会话即清，跨会话不得撞 toolCallId。
       historyPlaceholderStatusIds.clear()
-      // M-2b：旧会话的快照串行队列不得落进新会话
+      // 旧会话的快照串行队列不得落进新会话
       this.restoredPendingQueue = []
       /**
        * R5①（issue#5）：在跑的轮次先中止 —— 否则 loading 不复位（输入区一直禁用到流结束），
        * 且后续帧会写进**已清空**的 messages（按 assistantId 找不到宿主 ⇒ 孤儿消息/孤儿帧）。
        *
-       * <p>问题2（返修）：例外 = 这条传输上挂着**start 之前停止**的意向。它是唯一能等到被停轮
+       * <p>例外 = 这条传输上挂着**start 之前停止**的意向。它是唯一能等到被停轮
        * runId 的通道 —— 此时不 abort，改成"只取消"：旧轮 start 到达后按**旧身份**补 cancel，
        * 且不把旧 run 的 stoppedRunId/镜像/繁忙态写进新身份会话。切换本身仍同步完成，不等待它。
        */
@@ -13483,10 +13477,10 @@ export const useAiStore = defineStore('ai', {
       activeRoundHostId = null
       this.loading = false
       /**
-       * 换 id 的口径（Task 4 返修 C2）：**不生成**，置 ''，等 `ensureSession()` 向后端发号。
+       * 换 id 的口径：**不生成**，置 ''，等 `ensureSession()` 向后端发号。
        * 前端没有任何"本地造会话号"的分支 —— 身份模式与无身份模式都一视同仁。
-       * 修复（苞 A 必修）：此前只写 sessionStorage、从不写 this.sessionId ⇒ `send` 仍带旧 id 请求、
-       * "新建对话"实际继承旧会话的服务端记忆（实测缺陷，见施工报告「必修前置缺陷」）。
+       * 这里必须同时清 `this.sessionId`：只写 sessionStorage 会让 `send` 仍带旧 id 请求，
+       * "新建对话"实际继承旧会话的服务端记忆。
        */
       const nextId = ''
       const scopeIdentity = this.identity
@@ -13527,7 +13521,7 @@ export const useAiStore = defineStore('ai', {
       this.stopping = false
       this.poolSaturated = null
       this.suspended = false
-      // 批次2：恢复失败现场 / 恢复缺口 / 409 手动入口都属于旧会话 —— 一律不带走
+      // 恢复失败现场 / 恢复缺口 / 409 手动入口都属于旧会话 —— 一律不带走
       this.manualRecovery = null
       this.historyError = null
       this.currentError = null
@@ -13544,12 +13538,12 @@ export const useAiStore = defineStore('ai', {
       this.stopIntent = null
       // M08-R2：驱动所有权/预算同样是旧会话现场
       this.forgetRunStreamDrive()
-      // 2026-10-29 收口：自动恢复的排期与预算同属旧会话现场（不得把旧会话的轮接进新会话）
+      // 自动恢复的排期与预算同属旧会话现场（不得把旧会话的轮接进新会话）
       cancelAutoRecovery()
       clearTerminalHistoryState(oldSessionId)
       this.autoRecoveryUsed = {}
       clearRecoveryOperations(this)
-      // 批次6B（N7）：ui_event 回执 / 上一轮结局都是**上一会话的现场** ——
+      // ui_event 回执 / 上一轮结局都是**上一会话的现场** ——
       // 不清会让新会话第一条无害通知被旧轮 error 染红（通知级别本身已随写入落 `noticeSeverity`）。
       this.lastUiEventResult = null
       this.lastRoundOutcome = 'ok'
@@ -13557,7 +13551,7 @@ export const useAiStore = defineStore('ai', {
       // B12：预览属于旧会话 —— 计划与预览色一起丢弃（"新建对话"不是换个盒子继续改这张表）
       this.dropSheetPreview('session')
       // AI 可视可操作：高亮 / 播报 / 上传交接随会话收口
-      // （resetUiSurfaces 此前无调用点 = 死代码，本批接到会话与页面两个出口）
+      // （resetUiSurfaces 的调用出口是会话切换与页面重置两处）
       this.resetUiSurfaces()
       // R-166（口径③）：提交在途态随会话清空（防跨会话串味）
       this.clearGateSubmissions()
@@ -13585,9 +13579,9 @@ export const useAiStore = defineStore('ai', {
       // B4：压缩过程态是消息级内存态，跨会话不带走
       this.clearCompactingMessages()
       this.clearPreparingRun()
-      // 批次6B（N10）：换会话 = 旧草稿全部失去引用 ⇒ 按 draft 前缀清孤儿键
+      // 换会话 = 旧草稿全部失去引用 ⇒ 按 draft 前缀清孤儿键
       // （活动/排队表单已在上面的 dropActiveForm 收口；禁止整份 sessionStorage.clear()）。
-      // Task 3：身份切换也走这里（`enterIdentity(forceNewSession)` 不再传 keepMirror）——
+      // 身份切换也走这里（`enterIdentity(forceNewSession)` 不再传 keepMirror）——
       // 旧身份前缀下的孤儿表单草稿随实际切换清掉，不在浏览器里留不可达的残值。
       if (!options.keepMirror) {
         this.pruneOrphanFormDrafts()
@@ -13609,7 +13603,7 @@ export const useAiStore = defineStore('ai', {
      * - **复制页签**（锁被原页签持有）⇒ 对本页签整份 `sessionStorage` 清**一次**（继承的会话镜像、
      *   未提交表单草稿、业务页签键都不带走；`localStorage` 不动），随后 `adoptFreshSession()` 起
      *   新会话 + 轮换 pageId：**不接管**原会话、**不删**原会话的后端记忆；复制提示保持静默；
-     *   同时记下**复制来源会话**（N09/M07 的接手资格），让渡监听随之装上（原页签关闭后由
+     *   同时记下**复制来源会话**（接手资格），让渡监听随之装上（原页签关闭后由
      *   `onOwnershipMessage` 按资格 + 锁决定是否接手）；
      * - **慢重载回来的原页签**（带着 `pagehide` 写下的返回意向、锁却已被副本接手）⇒ 角色降级为
      *   'duplicate'：**不清会话、不清屏、不轮换 pageId、不认领锁**；同时把**返回意向随 `claim`
@@ -13627,8 +13621,8 @@ export const useAiStore = defineStore('ai', {
       if (ownershipProbe?.sessionId === this.sessionId && ownershipProbe.epoch === sessionEpoch) {
         return ownershipProbe.task
       }
-      // Task 4：没有后端发号的会话时没有可判/可认领的锁（空 id 不参与所有权判定）。
-      // 发号成功后 `ensureSession()` 会再调一次本方法补判（返修 I2）。
+      // 没有后端发号的会话时没有可判/可认领的锁（空 id 不参与所有权判定）。
+      // 发号成功后 `ensureSession()` 会再调一次本方法补判。
       if (this.sessionId === '') {
         return null
       }
@@ -13645,7 +13639,7 @@ export const useAiStore = defineStore('ai', {
       }
       const sid = this.sessionId
       const epochAtEntry = sessionEpoch
-      // Task 3：判定/认领/广播都按**入口捕获**的会话身份（探活是异步的，期间身份可能被切走）。
+      // 判定/认领/广播都按**入口捕获**的会话身份（探活是异步的，期间身份可能被切走）。
       const identityAtEntry = this.sessionIdentity
       // 返回意向一次性消费：无论这次判成 owner 还是 duplicate，都不能留到下一次刷新
       const returning = canTakeReturnIntent(sid)
@@ -13727,7 +13721,7 @@ export const useAiStore = defineStore('ai', {
     /**
      * RC-4 ②：为本页签会话认领所有权锁（新会话 id 必然空闲），拿到后广播 `claim`。
      *
-     * <p>Task 3：探活与广播都按**该会话**的身份（`sessionIdentity`）—— 探活是异步的，期间身份
+     * <p>探活与广播都按**该会话**的身份（`sessionIdentity`）—— 探活是异步的，期间身份
      * 可能已被切走；此刻若现读全局身份，会去探/认领**新身份**名下的同名会话锁，并把旧会话的
      * claim 贴上错误指纹（真正的主人再也接不回来）。
      */
@@ -13738,7 +13732,7 @@ export const useAiStore = defineStore('ai', {
       const identity = this.sessionIdentity
       const verdict = await probeSessionLock(sessionId, identity)
       if (verdict === 'unsupported') {
-        // Task 3：无 Web Locks ⇒ 只能按"无锁能力"记，绝不冒充 owner（否则页签关闭后
+        // 无 Web Locks ⇒ 只能按"无锁能力"记，绝不冒充 owner（否则页签关闭后
         // 别的页签会以为原页签仍持锁）。
         if (this.sessionId === sessionId) {
           this.tabOwnership = 'unsupported'
@@ -13765,11 +13759,11 @@ export const useAiStore = defineStore('ai', {
      *
      * 只有"**有接手资格**、且自己这边**还没产生任何内容**"的页签接手 —— 已经在自己会话里说过话的
      * 页签不换会话（换掉会让用户眼前内容跳变）。资格有两条：① 角色仍是 `duplicate`（待接手的
-     * 空白副本）；② 角色已是 `owner`，但本页签是**从这条会话复制来的**（N09/M07 记下的复制来源，
+     * 空白副本）；② 角色已是 `owner`，但本页签是**从这条会话复制来的**（记下的复制来源，
      * 用户主动新建 / 切身份即作废）。其余消息（自己的回声 / 别人的会话 id）一律忽略。
      */
     onOwnershipMessage(message: OwnershipMessage): void {
-      // Task 4：不同身份（租户/用户）的页签不互相认领/让渡 —— 接管必须同 tenant + user。
+      // 不同身份（租户/用户）的页签不互相认领/让渡 —— 接管必须同 tenant + user。
       if (!isOwnershipIdentityMatch(message, this.identity)) {
         return
       }
@@ -13799,16 +13793,16 @@ export const useAiStore = defineStore('ai', {
       if (message.sessionId === this.sessionId) {
         return
       }
-      // N09/M07：接手资格有两条并列来源 —— ① 仍在"待接手"的 duplicate（旧口径）；
+      // 接手资格有两条并列来源 —— ① 仍在"待接手"的 duplicate；
       // ② 角色已是 owner，但本页签是**从这条会话复制来的空白页签**（复制来源已记录）。
-      // 旧实现只看 ①，而复制页签取号后角色立刻变 owner ⇒ ② 这条路径永远不可达。
+      // 只看 ① 不够：复制页签取号后角色立刻变 owner ⇒ ② 这条路径永远不可达。
       const handoff = this.tabOwnership === 'duplicate'
         || isHandoffOriginMatch(message.sessionId, sessionIdentity)
       if (!handoff) {
         return
       }
       if (this.messages.length > 0 || this.loading || this.activeRunId !== null) {
-        // F7：已经在这页签产生内容 ⇒ 永不接手，且**资格作废**（此后即便屏被清空也不得再回头接手）
+        // 已经在这页签产生内容 ⇒ 永不接手，且**资格作废**（此后即便屏被清空也不得再回头接手）
         if (isHandoffOriginMatch(message.sessionId, sessionIdentity)) {
           clearHandoffOrigin()
         }
@@ -13908,12 +13902,12 @@ export const useAiStore = defineStore('ai', {
       if (verdict !== 'granted') {
         return
       }
-      // Task 4：探活是异步的，期间身份可能已切走 —— 不同身份不得接手（锁已探到也要还回去）。
+      // 探活是异步的，期间身份可能已切走 —— 不同身份不得接手（锁已探到也要还回去）。
       if (!isSameIdentity(identityAtEntry, this.sessionIdentity)) {
         releaseOwnLock(sessionId, identityAtEntry)
         return
       }
-      // F2（2026-10-31）：探活是异步的 —— 期间用户可能**主动新建对话 / 换会话**（adoptFreshSession
+      // 探活是异步的 —— 期间用户可能**主动新建对话 / 换会话**（adoptFreshSession
       // 已清场换号），也可能资格已被作废。会话身份变了、或"待接手角色 / 接手资格"都不再成立
       // ⇒ 整体放弃并把锁还回去（否则探活回来会把刚新建的会话直接覆盖掉）。
       if (this.sessionId !== previous
@@ -13944,13 +13938,13 @@ export const useAiStore = defineStore('ai', {
       ownedSessionId = sessionId
       // 资格用掉 ⇒ 标记"这条会话是本页签接管来的"（F1：原页签带返回意向回来时据此静默让回）。
       markHandoffTakenOver(sessionId, identityAtEntry)
-      // Task 3：claim 的身份 = 接手入口捕获的身份（探活期间切走的身份不参与这条会话的广播）。
+      // claim 的身份 = 接手入口捕获的身份（探活期间切走的身份不参与这条会话的广播）。
       postOwnership('claim', sessionId, identityAtEntry)
-      // 批次6B（N7）：接手的是**另一个会话**，上一身份的 ui_event 回执 / 轮结局不带走。
+      // 接手的是**另一个会话**，上一身份的 ui_event 回执 / 轮结局不带走。
       this.lastUiEventResult = null
       this.lastRoundOutcome = 'ok'
       await this.loadHistory()
-      // 批次6B（N10）：历史载入后再清孤儿草稿 —— 此时"在场"（仍待动作的表单卡）才是最终集合。
+      // 历史载入后再清孤儿草稿 —— 此时"在场"（仍待动作的表单卡）才是最终集合。
       this.pruneOrphanFormDrafts()
     },
 
@@ -13976,7 +13970,7 @@ export const useAiStore = defineStore('ai', {
       }
       const task = (async (): Promise<void> => {
         authoritativeTerminalSealedRunId = null
-        // N09/M07：用户主动新建对话 = 本页签自己的会话意图 ⇒ 复制来源的接手资格作废
+        // 用户主动新建对话 = 本页签自己的会话意图 ⇒ 复制来源的接手资格作废
         // （此后原会话让渡也不接手，防"新建完之后又被换回原会话"的串会话）。
         clearHandoffOrigin()
         this.adoptFreshSession()
@@ -14050,10 +14044,10 @@ export const useAiStore = defineStore('ai', {
     /** SSE 帧 → store；`recovery` 只描述传输来源，不参与帧号推断。 */
     handleFrame(frame: SseFrame, assistantId?: string, recovery = false): void {
       /**
-       * P-11 终态闸门（2026-10-22 修复）：用户停止（或本轮已终态收尾）之后到达的**非终态帧**
+       * 终态闸门：用户停止（或本轮已终态收尾）之后到达的**非终态帧**
        * 一律丢弃 —— 与 `api/sse.ts` 读循环的终帧闸门同口径。
        *
-       * <p>修掉的缺陷：`stop()` 已把本轮助手消息 `done=true` 封口并就地收敛（工具段 → cancelled），
+       * <p>为什么必须拦：`stop()` 已把本轮助手消息 `done=true` 封口并就地收敛（工具段 → cancelled），
        * 但宿主的唯一解析口 `currentAssistantMessage()` 是"找最后一条 `!done` 的助手消息，
        * 找不到就 **append 一条新的**" —— 于是停止后迟到的 `delta` 会写进一条**全新的空气泡**
        * （实测 messages 2 → 3 条），迟到的 `tool_start` 会新建工具卡，并继续写镜像。
@@ -14063,7 +14057,7 @@ export const useAiStore = defineStore('ai', {
        * `stopped` 在每个新连接建立处（send / reattachActive / resumeSnapshotStream /
        * restoreInFlightRound / resetSession）复位 ⇒ 本闸门只作用于被停止的那一轮，不跨轮生效。
        *
-       * <p>问题5：停止后仍要放行**既有段的真实结局帧**（{@link isSubmittedStopOutcomeFrame}：
+       * <p>停止后仍要放行**既有段的真实结局帧**（{@link isSubmittedStopOutcomeFrame}：
        * 已点过的确认门 / 已发出的表单提交；普通 BACKEND 段凭既有段身份），只允许收敛对应段；
        * delta / 新工具 / 新请求帧继续丢弃，不恢复整轮、不新增正文或工具。
        */
@@ -14195,13 +14189,13 @@ export const useAiStore = defineStore('ai', {
         return
       }
 
-      // 批3③b D6(B)（R-141①，店级守卫）：跨宿主"已决"终帧守卫 —— 重挂/续收回放时，若帧的
+      // 跨宿主"已决"终帧守卫 —— 重挂/续收回放时，若帧的
       // toolCallId 已在**其他消息**上持有已决段（hasDecidedToolPart，统一 8 态），且当前
       // 宿主消息没有它的段，则整帧跳过：不得在新宿主重建同 id 段（旧卡 unknown/failed/cancelled
-      // 仍在 ⇒ 第二张状态矛盾卡）。当前宿主已持段的正常收敛不受影响（含 T1 生死线的 first-wins）。
-      // 挂起语义帧（request/suspended/confirm_request）的拦截由 D8 各 case 守卫承担；本守卫只覆盖
+      // 仍在 ⇒ 第二张状态矛盾卡）。当前宿主已持段的正常收敛不受影响（first-wins）。
+      // 挂起语义帧（request/suspended/confirm_request）的拦截由各 case 守卫承担；本守卫只覆盖
       // 工具终态/起始帧。契约前提：后端不重发已终态 toolCallId、toolCallId 跨轮不复用（UUID）。
-      // #1（2026-10-31）：判据只认**段** —— 刷新回放时段是被有意清空的（"已决"事实暂存在旁路），
+      // 判据只认**段** —— 刷新回放时段是被有意清空的（"已决"事实暂存在旁路），
       // 该终帧正是重建这条段的那一帧，不得跳过（否则卡片整条消失）。
       if ((frame.type === 'tool_start' || frame.type === 'tool_result'
         || frame.type === 'frontend_tool_result' || frame.type === 'confirm_decision')
@@ -14211,7 +14205,7 @@ export const useAiStore = defineStore('ai', {
         return
       }
 
-      // 批次3：业务帧一到就说明快照已建、本轮已过"准备中"阶段（心跳不在此列）。
+      // 业务帧一到就说明快照已建、本轮已过"准备中"阶段（心跳不在此列）。
       if (frame.type !== 'heartbeat' && this.preparingRun) {
         this.clearPreparingRun()
       }
@@ -14232,7 +14226,7 @@ export const useAiStore = defineStore('ai', {
           if (message.timestamp === undefined && frame.atMs !== undefined) {
             message.timestamp = frame.atMs
           }
-          // 批次2：把 run 归属钉在宿主消息上 —— 断流重挂/恢复只认它（刷新后 activeRunId 可能为空/换轮）
+          // 把 run 归属钉在宿主消息上 —— 断流重挂/恢复只认它（刷新后 activeRunId 可能为空/换轮）
           if (typeof frame.runId === 'string' && frame.runId !== '') {
             message.runId = frame.runId
             message.messageId = assistantMessageId(frame.runId)
@@ -14240,14 +14234,14 @@ export const useAiStore = defineStore('ai', {
             // 旧轮用户消息、带别的 runId 的用户消息一律不动。
             stampRoundUserRunId(this.messages, message, frame.runId)
           }
-          // 批次3：start 仍是首帧（压缩已前移到它之后）—— 新轮的阶段态从零开始；
+          // start 仍是首帧（压缩已前移到它之后）—— 新轮的阶段态从零开始；
           // 普通轮的 streaming 心跳不改任何过程态；只有真实 L2 的 compacting 心跳才给宿主落紫色「压缩中…」。
           this.clearCompactingMessages()
           this.clearPreparingRun()
           // 续收/重连拿到 start ⇒ 上一段断流事实作废（成功续跑不再算断流）
           delete message.interrupted
           delete message.interruptedReason
-          // 批次3 / AR-06：runId 一到就落一次镜像。否则刷新落在节流窗口（300ms）内时，
+          // runId 一到就落一次镜像。否则刷新落在节流窗口（300ms）内时，
           // 本地没有 runId 可探测，压缩窗口会被误判成空态。
           // 只在本轮历史已就绪时写：loadHistory/回放期间的空态无权覆盖更完整的现场。
           if (this.historyLoaded) {
@@ -14342,27 +14336,26 @@ export const useAiStore = defineStore('ai', {
             this.openGenerativeForm(message, frame)
             break
           }
-          // AI 表格操作专项（2026-10-21）：「前端工具没有 HITL」的旧口径已订正 ——
           // 写表格工具与 generative_form 同族，等的是**人**：先建预览卡（计数/采样/全量三档），
           // 用户点“应用/取消”后才回灌；因此不进 runFrontendTool，也不受 60s 前端工具预算约束。
           if (needsSheetPreview(frame.name, parseToolArgs(frame.args))) {
             void this.openWritePreview(message, frame)
             break
           }
-          // AI 可视可操作专项：上传交接是「等人手势」的工具（与 GF 同族，绝不能让 60s 预算兜底：
+          // 上传交接是「等人手势」的工具（与 GF 同族，绝不能让 60s 预算兜底：
           // showOpenFilePicker 只认用户手势的同步调用栈）。建卡后**不回灌**，等用户选文件/放弃。
           if (UI_HANDOFF_TOOLS.has(frame.name)) {
             void this.openUploadHandoff(message, frame)
             break
           }
           // 其余即时执行类前端工具：立即在浏览器执行并回灌结果
-          // 批次 5B（Task 8）：**同一助手消息内串行** —— 每条排到该消息队尾，前一条的回灌
+          // **同一助手消息内串行** —— 每条排到该消息队尾，前一条的回灌
           // 发出后才启动下一条（并发会让紧随导航的动作打在"页面还没挂载 / 任务还没绑定"的窗口上）
           // B2：**入队即捕获轮次现场** —— 排队期间被停止/换会话后，这条不执行任何动作
           const round = captureRound(this.sessionId, frame.runId ?? this.activeRunId ?? null, recovery)
-          // #2（2026-10-31 阻断）：执行中 toolCallId 去重 —— 占位在**入队**就取（同一批复放
+          // 执行中 toolCallId 去重 —— 占位在**入队**就取（同一批复放
           // 可能在首条开跑前就把两条同 id 请求都送达），释放交给队列结算（含"轮到它时已被
-          // stillCurrent 判掉"的分支）。不占位 ⇒ P03 的回灌窗口里会真的再跑一遍。
+          // stillCurrent 判掉"的分支）。不占位 ⇒ 回灌窗口里会真的再跑一遍。
           if (frontendToolsInFlight.has(frame.toolCallId)) {
             break
           }
@@ -14400,7 +14393,7 @@ export const useAiStore = defineStore('ai', {
               setNotice(this, 'ai.notice.formSubmittedElsewhere')
             }
           }
-          // AR-07：只结算**这一张**（活动表单一结局帧就收掉并按到达序补下一张；打给排队中的
+          // 只结算**这一张**（活动表单一结局帧就收掉并按到达序补下一张；打给排队中的
           // 那张则出队清草稿）—— 这里不能用 `dropActiveForm`，它会把整队一起清掉。
           this.settleActiveForm(frame.toolCallId)
           if (seqRunId) {
@@ -14476,7 +14469,7 @@ export const useAiStore = defineStore('ai', {
         case 'heartbeat': {
           // 挂起期/流式期心跳只作保活（keep-alive 由 SSE 层消费）；去超时裁决后前端不再据此
           // 折算门卡倒计时。
-          // 批次3：阶段心跳另带 `phase` —— 这是压缩期/准备期唯一的前端进度来源（帧间 45s
+          // 阶段心跳另带 `phase` —— 这是压缩期/准备期唯一的前端进度来源（帧间 45s
           // 由心跳自然续命，**不放宽**该上限）。只消费真实已用毫秒，不伪造百分比。
           if (frame.phase === 'compacting') {
             // B4：真实 L2 压缩心跳 ⇒ 只给**当前宿主**消息落紫色过程态与真实起点。
@@ -14516,7 +14509,7 @@ export const useAiStore = defineStore('ai', {
           roundTerminalSeq += 1
           // 停止闭环：终态后本轮 clientRequestId 关联结束（刷新不再按旧 id 取消）。
           this.clearClientRequestRound()
-          // 批次3：轮末清掉阶段态（完成提示不跨轮残留；runId 不随阶段态外溢）
+          // 轮末清掉阶段态（完成提示不跨轮残留；runId 不随阶段态外溢）
           this.clearCompactingMessages()
           this.clearPreparingRun()
           message.streaming = false
@@ -14559,7 +14552,7 @@ export const useAiStore = defineStore('ai', {
           this.suspended = false
           const hasOtherFailure = transcriptDegraded && hasOtherFailurePresentation(message)
           if (frame.cancelled) {
-            // 批G · S1/S3：取消轮把仍 pending/running 的**未提交**段一并收敛（后端不会再发
+            // S1/S3：取消轮把仍 pending/running 的**未提交**段一并收敛（后端不会再发
             // tool_result），并在消息尾打「已停止」标记（与「继续」入口互斥）。
             // 问题1：零产出轮同样要打停止事实 —— 否则面板会把这次取消读成可重试的失败轮。
             this.cancelRoundParts(message.runId)
@@ -14592,7 +14585,7 @@ export const useAiStore = defineStore('ai', {
           roundTerminalSeq += 1
           // 停止闭环：终态后本轮 clientRequestId 关联结束（刷新不再按旧 id 取消）。
           this.clearClientRequestRound()
-          // 批次3：终态清掉阶段态；批次2 的 unconfirmed / 错误卡语义不受影响（本处不碰）
+          // 终态清掉阶段态；unconfirmed / 错误卡语义不受影响（本处不碰）
           this.clearCompactingMessages()
           this.clearPreparingRun()
           /**
@@ -14661,10 +14654,10 @@ export const useAiStore = defineStore('ai', {
             this.clearGateSubmissions()
             break
           }
-          // AR-13：关键错误归错误卡（不再进通知条）。卡挂在**本轮这条助手消息**上 ⇒ 面板在
+          // 关键错误归错误卡（不再进通知条）。卡挂在**本轮这条助手消息**上 ⇒ 面板在
           // 它发生的位置内联渲染（绝不做顶部固定）。判据 = 码优先、文案兜底（utils/error-card.ts）。
           // 只有专属 Alert 码（buildErrorCard 返回 null）才回落到 error 级通知。
-          // 批次2：机器码入消息（随镜像持久化）—— 刷新后仍能区分"哪种失败"。
+          // 机器码入消息（随镜像持久化）—— 刷新后仍能区分"哪种失败"。
           if (isUnconfirmedTerminal(frame)) {
             message.errorCard = null
             this.followupReady = false
@@ -14756,18 +14749,18 @@ export const useAiStore = defineStore('ai', {
      * generative_form 落终态**：通用 FRONTEND 工具（navigate_to / download_export_files 等）
      * 默认只收 requiresAction（结局由结果帧承载），因为它的挂起卡本来就该收掉（留着会与工具卡
      * 叠成一张冗余"已执行"卡）。判定依据取段自身的既有字段（kind2 + name），不依赖帧字段。
-     * `status === null` = 未给可翻译终态（旧后端口径）：只收 requiresAction。
+     * `status === null` = 未给可翻译终态：只收 requiresAction。
      *
-     * <p>#3（2026-10-31）：通用 FRONTEND 的 pending/running 与**本地单次结论**（failed/unknown）
+     * <p>通用 FRONTEND 的 pending/running 与**本地单次结论**（failed/unknown）
      * 允许被 mapped 纠正 —— 409 DUPLICATE / 续收快照给的是后端权威终态，本地那次失败可能只是
      * "重复执行的副产物"（刷新回放把已成功的工具又跑了一遍）。已定终态（succeeded/cancelled/
      * rejected/blocked/skipped/expired）仍不动。
      *
-     * 调用点（F2 收口修后**只剩非帧路径**）：
+     * 调用点（**只剩非帧路径**）：
      * - 409 DUPLICATE 响应体的条目 status（{@link submitFrontendToolResult}）；
      * - 续收快照里非 PENDING 条目对本地残留的就地收敛（{@link restoreSuspendedSnapshot}）。
-     * `frontend_tool_result` 帧路径**不再调用本 action** —— 该帧型的段写点是唯一的
-     * `applyFrameToParts`（F1 起它同时承载 status 与 requiresAction；原先这里被二次调用，
+     * `frontend_tool_result` 帧路径**不调用本 action** —— 该帧型的段写点是唯一的
+     * `applyFrameToParts`（它同时承载 status 与 requiresAction；在此二次调用
      * 在帧序下恒为空写，构成双写口径分裂面）。
      *
      * GF 分支服务上述两条没有结果帧的收敛路径：pending/cancelled 与本地 failed/unknown
@@ -14907,7 +14900,7 @@ export const useAiStore = defineStore('ai', {
      * （{@link START_JOB_SYNC}：`export.syncJob` / `import.syncJob`）。
      * 页面 handler 负责"绑定 + 进跟踪"（既有 `resumeJobs()`），AI 侧不 import 任何视图。
      *
-     * 批次 5B 两处变化：
+     * 两处行为：
      * 1. **AR-08 事件驱动刷新**：只要作业号取到了就通知任务中心（`taskStore.notifyJobEvent`）——
      *    用户在任务中心时向导页并没有挂载（没有页面 handler），但列表同样需要这一次事实更新。
      *    三条件（在途 / 可见 / 观察窗）由 task store 判，这里只负责"事件发生了"。
@@ -15029,7 +15022,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * F6 残留（2026-11-01）：`confirm_step` 的目标步骤是否**已经到达**（⇒ 不再重复推进）。
+     * `confirm_step` 的目标步骤是否**已经到达**（⇒ 不再重复推进）。
      *
      * <p>判据只看**可观测的工作区步骤**（`workspace.step`）与任务类型里的步骤顺序：
      * 已到目标（或已越过目标 / 已是终态 DONE）⇒ 已达；仍在前序步骤 ⇒ 未达（照常执行）。
@@ -15058,7 +15051,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * #4（2026-10-31）：段仍无结论（pending / running）时**中性收敛**为 `unknown`（结局未知）。
+     * 段仍无结论（pending / running）时**中性收敛**为 `unknown`（结局未知）。
      *
      * <p>只用于"这一轮的结局再也不会有人写"的出口（换轮 / 409 已决但后端没给可翻译状态）：
      * 不写 failed（不能把已成功误判成失败）、不写 cancelled（不是用户决策）、不新建段。
@@ -15166,7 +15159,7 @@ export const useAiStore = defineStore('ai', {
       if (!isStillSameRound(round, this.sessionId, this.activeRunId ?? null)) {
         return
       }
-      // #2（2026-10-31 阻断）：同一 toolCallId 的执行去重。P03 起回灌受理前段仍是 running，
+      // 同一 toolCallId 的执行去重。回灌受理前段仍是 running，
       // 重复投递 / 重连重放的请求帧不再被段状态挡住 —— 无占位就会再跑一遍（二次浏览器副作用，
       // `confirm_step` 会真的二次推进）。占位范围 = 执行 → 回灌受理结束；`finally` 释放。
       if (frontendToolsInFlight.has(frame.toolCallId)) {
@@ -15296,7 +15289,7 @@ export const useAiStore = defineStore('ai', {
         requiresAction: false
       }, false)
       deriveProjections(message)
-      // F6 残留（2026-11-01）：`confirm_step` 幂等 —— 目标步骤**已经到达**（刷新回放 / 重复投递 /
+      // `confirm_step` 幂等 —— 目标步骤**已经到达**（刷新回放 / 重复投递 /
       // 回灌 409 后的重放）就不再 goStep / persistStepData：那会真的把向导再推进一次（导入向导
       // 离开第 1 步还会整表写回服务端文件）。仍停在原步骤时才真正执行。
       const isStepAlreadyReached = this.confirmStepAlreadyReached(frame)

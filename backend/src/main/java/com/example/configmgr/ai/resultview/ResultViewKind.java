@@ -29,7 +29,9 @@ public enum ResultViewKind {
 		return this.wire;
 	}
 
-	/** 未知值返回空 —— 调用方降级为 {@code fallback}，<b>不抛错</b>（§4-规则 1）。 */
+	/**
+	 * 未知值返回空 —— 调用方降级为 {@code fallback}，<b>不抛错</b>（§4-规则 1）。
+	 */
 	public static Optional<ResultViewKind> fromWire(String wire) {
 		if (wire == null) {
 			return Optional.empty();

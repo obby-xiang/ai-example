@@ -39,13 +39,17 @@ class RedisReadinessProbe implements ReadinessProbe {
 		return NAME;
 	}
 
-	/** 降级维度：DOWN 只影响 AI capability 与观测面，不影响 ready（见类注）。 */
+	/**
+	 * 降级维度：DOWN 只影响 AI capability 与观测面，不影响 ready（见类注）。
+	 */
 	@Override
 	public boolean required() {
 		return false;
 	}
 
-	/** 本维度承载 AI 传输面：DOWN 时只有 {@code capabilities.ai.degraded} 会点亮。 */
+	/**
+	 * 本维度承载 AI 传输面：DOWN 时只有 {@code capabilities.ai.degraded} 会点亮。
+	 */
 	@Override
 	public String capability() {
 		return CAPABILITY_AI;

@@ -49,7 +49,9 @@ public class AiConfigAudit implements Persistable<Long> {
     @Transient
     private boolean newEntity = true;
 
-    /** 单用户本地应用暂无登录体系，预留操作者位（同 {@code AiFeedback#createdBy} 先例）。 */
+    /**
+     * 单用户本地应用暂无登录体系，预留操作者位。
+     */
     @ToString.Exclude
     @Column(name = "actor", length = 64)
     @JsonProperty("actor")

@@ -29,14 +29,20 @@ import java.util.List;
  */
 public interface FormAttachmentStore {
 
-	/** 登记一次上传（返回的 {@code fileId} 即表单值）。 */
+	/**
+	 * 登记一次上传（返回的 {@code fileId} 即表单值）。
+	 */
 	Attachment register(String runId, String toolCallId, String sessionId, String fileName, long size,
 			String contentType, String storagePath);
 
-	/** 按 id 查登记信息（不存在 / 已过期返回 null）。 */
+	/**
+	 * 按 id 查登记信息（不存在 / 已过期返回 null）。
+	 */
 	Attachment find(String fileId);
 
-	/** 一次性消费：成功（从"可用"翻为"已消费"）返回 true；不存在或已消费返回 false。 */
+	/**
+	 * 一次性消费：成功（从"可用"翻为"已消费"）返回 true；不存在或已消费返回 false。
+	 */
 	boolean consume(String fileId);
 
 	/**

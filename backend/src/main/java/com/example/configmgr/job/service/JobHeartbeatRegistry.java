@@ -40,8 +40,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 作业心跳 + runner 活跃登记簿（R-96 批 B 新建，Q1 裁决；R1-13/C1 扩多实例；
- * 多实例 job 接管批：共享心跳 + 判死单飞；复审 C1/I1-I3 修）。
+ * 作业心跳 + runner 活跃登记簿（支持多实例：共享心跳 + 判死单飞）。
  *
  * <h2>共享存活语义（唯一口径，两个实例看到同一件事）</h2>
  * <ul>
@@ -56,8 +55,7 @@ import java.util.regex.Pattern;
  *     锚点在 ⇒ {@link SharedBeatState#STALE}（runner 有 ticker、心跳已断，判死候选）；
  *     锚点也不在 ⇒ {@link SharedBeatState#ABSENT}（从未有过运行痕迹，保守不判，交给绝对上限）。</li>
  * <li><b>held 不延长共享 TTL</b>：{@link #hold} 只是本实例的判死豁免；共享存活仍由 ticker 决定。
- *     旧实现把 held 写成 65m 长租约 ⇒ 持有者死掉要等 65m 才收敛，本批改为"hold 有上界"：
- *     持有者一死，键在 ≤ 判死窗内过期，对端立刻按 STALE 接管。</li>
+ *     hold 有上界：持有者一死，键在 ≤ 判死窗内过期，对端立刻按 STALE 接管。</li>
  * <li>本实例 runner 仍登记（{@link #isRunnerActive}）时看门狗不判死 —— 这是<b>明确写出的
  *     fail-closed 例外</b>（不杀活线程），不是"本实例恒活"：对端只按上面的共享语义判。</li>
  * </ul>
@@ -97,17 +95,29 @@ import java.util.regex.Pattern;
 @Component
 public class JobHeartbeatRegistry {
 
-    /** Redis 共享 runner 活跃键（R1-13 / 多实例）：长 TTL 锚点 + 删除闸门。 */
+    /**
+     * Redis 共享 runner 活跃键（多实例）：长 TTL 锚点 + 删除闸门。
+     */
     public static final String RUNNER_ACTIVE_PREFIX = "job:runner-active:";
-    /** 每主机 runner 精确索引：field=jobId，value=该代 runner 的完整值。 */
+    /**
+     * 每主机 runner 精确索引：field=jobId，value=该代 runner 的完整值。
+     */
     private static final String RUNNER_HOST_INDEX_PREFIX = "job:runner-active-host:";
-    /** Redis 共享心跳键（多实例 job 接管）：短 TTL，只按"键是否存在"判活。 */
+    /**
+     * Redis 共享心跳键（多实例 job 接管）：短 TTL，只按"键是否存在"判活。
+     */
     public static final String BEAT_PREFIX = "job:beat:";
-    /** Redis 判死单飞键（SET NX PX）：同一作业只允许一个实例判死。 */
+    /**
+     * Redis 判死单飞键（SET NX PX）：同一作业只允许一个实例判死。
+     */
     public static final String DEAD_JUDGE_PREFIX = "job:deadjudge:";
-    /** TTL 余量：在 max-execution-time 的 2 倍之上再留 5m，覆盖判死/收尾延迟。 */
+    /**
+     * TTL 余量：在 max-execution-time 的 2 倍之上再留 5m，覆盖判死/收尾延迟。
+     */
     public static final Duration RUNNER_ACTIVE_TTL_MARGIN = Duration.ofMinutes(5);
-    /** 共享心跳缺省 TTL = 缺省判死窗（30s × 3）。 */
+    /**
+     * 共享心跳缺省 TTL = 缺省判死窗（30s × 3）。
+     */
     public static final Duration DEFAULT_BEAT_TTL = Duration.ofSeconds(90);
     /**
      * runner 实例标识形状：{@code runner-<host>-pid<pid>-<uniq>}（启动清理按它解析主机与 pid）。
@@ -189,9 +199,13 @@ public class JobHeartbeatRegistry {
             """, Long.class);
     private static final String REVOKED_VALUE_PREFIX = "REVOKED|";
     private static final int HEARTBEAT_PIPELINE_BATCH = 32;
-    /** ticker 空闲线程回收时间；周期任务在排队时仍会有工人（队列非空 ⇒ 补建），不会丢拍。 */
+    /**
+     * ticker 空闲线程回收时间；周期任务在排队时仍会有工人（队列非空 ⇒ 补建），不会丢拍。
+     */
     private static final long TICKER_KEEP_ALIVE_SECONDS = 60L;
-    /** 销毁时等待在飞 tick 收尾的上界，超时后强制关闭。 */
+    /**
+     * 销毁时等待在飞 tick 收尾的上界，超时后强制关闭。
+     */
     private static final long TICKER_SHUTDOWN_WAIT_MILLIS = 2_000L;
 
     private static final String LOCAL_HOST = hostName();
@@ -201,14 +215,14 @@ public class JobHeartbeatRegistry {
     private final ConcurrentMap<Long, Long> lastBeatAtMs = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, String> runnerGenerations = new ConcurrentHashMap<>();
 
-    /** 处于「心跳判死豁免」中的作业（R-96 批 B 收口修，红队 M1）：hold 期间<b>本实例</b>看门狗的
+    /** 处于「心跳判死豁免」中的作业：hold 期间<b>本实例</b>看门狗的
      *  心跳失联判据对该作业恒为 false；30min 绝对上限判据不受影响。
-     *  <b>不写入共享态、不延长共享 TTL</b>（复审 C1：跨实例豁免必须有上界；进程死亡后
+     *  <b>不写入共享态、不延长共享 TTL</b>（跨实例豁免必须有上界；进程死亡后
      *  共享心跳在 ≤ 判死窗内过期，对端按 STALE 接管）。 */
     private final Set<Long> heldJobIds = ConcurrentHashMap.newKeySet();
 
     /**
-     * runner 生命周期（R1-13 / C1）：在作业创建事务内、commit 前登记，事务回滚时注销；
+     * runner 生命周期：在作业创建事务内、commit 前登记，事务回滚时注销；
      * runner 真正退出时由 {@code AsyncJobExecutor} 的 finally 注销。与心跳分开：看门狗判死会清心跳，但 runner 线程可能仍活着（本类不结束 runner），
      * 删除闸门只认本集合，避免“心跳过期/看门狗清心跳后被当成可删”。
      *
@@ -224,7 +238,9 @@ public class JobHeartbeatRegistry {
      */
     private final Set<Long> revokedJobIds = ConcurrentHashMap.newKeySet();
 
-    /** memory 模式的判死单飞（作业 → 租约到期时刻）；redis 模式走 {@code SET NX PX}。 */
+    /**
+     * memory 模式的判死单飞（作业 → 租约到期时刻）；redis 模式走 {@code SET NX PX}。
+     */
     private final ConcurrentMap<Long, Long> localJudgements = new ConcurrentHashMap<>();
 
     private static final long AUTHORITY_CACHE_MILLIS = 250L;
@@ -243,10 +259,14 @@ public class JobHeartbeatRegistry {
     private final AtomicLong generationWriteFailures = new AtomicLong();
     private final ConcurrentMap<Long, AuthorityCache> authorityCache = new ConcurrentHashMap<>();
 
-    /** 进程级共享心跳续期线程池（构造期创建、随 Bean 销毁关闭；周期任务由 {@link #tickerTask} 表示）。 */
+    /**
+     * 进程级共享心跳续期线程池（构造期创建、随 Bean 销毁关闭；周期任务由 {@link #tickerTask} 表示）。
+     */
     private final ScheduledExecutorService ticker;
 
-    /** ticker 的周期任务句柄：{@code null} 或已取消/完成 = ticker 未运行；池本身保持可重用。 */
+    /**
+     * ticker 的周期任务句柄：{@code null} 或已取消/完成 = ticker 未运行；池本身保持可重用。
+     */
     private volatile ScheduledFuture<?> tickerTask;
 
     @Autowired
@@ -291,7 +311,7 @@ public class JobHeartbeatRegistry {
      *
      * <p>判活口径是"键是否存在"（Redis TTL 权威），不再读值里的时间戳：
      * TTL 就是失联检测上界；ticker 以 TTL/3 续期，可容忍两次续期抖动。
-     * 旧实现取 2× 并把"过期"与"从未有心跳"混为一谈（还依赖跨实例时间戳比较），已废弃。
+     * "过期"与"从未有心跳"由 {@link SharedBeatState} 区分，不做跨实例时间戳比较。
      */
     public static Duration beatTtlFor(AppProperties appProperties) {
         Duration interval = appProperties.getJob().getHeartbeatInterval();
@@ -310,17 +330,23 @@ public class JobHeartbeatRegistry {
         return runnerActiveTtl;
     }
 
-    /** 共享心跳 TTL（短 TTL；诊断/断言用）。 */
+    /**
+     * 共享心跳 TTL（短 TTL；诊断/断言用）。
+     */
     public Duration beatTtl() {
         return beatTtl;
     }
 
-    /** 判死单飞租约（{@code SET NX PX} 的 PX）。持有者崩溃后别的实例可在租约到期后接管。 */
+    /**
+     * 判死单飞租约（{@code SET NX PX} 的 PX）。持有者崩溃后别的实例可在租约到期后接管。
+     */
     public Duration deadJudgeLease() {
         return beatTtl;
     }
 
-    /** 分片边界续期：DB 仍在途才允许本代 token 写共享加速态。 */
+    /**
+     * 分片边界续期：DB 仍在途才允许本代 token 写共享加速态。
+     */
     public void beat(Long jobId) {
         if (revokedJobIds.contains(jobId) || !isDatabaseInFlight(jobId)) {
             if (log.isDebugEnabled()) {
@@ -333,19 +359,25 @@ public class JobHeartbeatRegistry {
         writeSharedBeat(jobId);
     }
 
-    /** 最近一次本地心跳的纪元毫秒；从未续期过 = {@code null}。 */
+    /**
+     * 最近一次本地心跳的纪元毫秒；从未续期过 = {@code null}。
+     */
     public Long lastBeatAtMs(Long jobId) {
         return this.lastBeatAtMs.get(jobId);
     }
 
-    /** 终态清理同时失效心跳与取消的短 TTL 权威缓存。 */
+    /**
+     * 终态清理同时失效心跳与取消的短 TTL 权威缓存。
+     */
     public void clear(Long jobId) {
         this.lastBeatAtMs.remove(jobId);
         this.localJudgements.remove(jobId);
         invalidateAuthority(jobId);
     }
 
-    /** 启动必须 fresh 核 DB；UNKNOWN 与明确终态分别归因，不能冒充 Redis 写失败。 */
+    /**
+     * 启动必须 fresh 核 DB；UNKNOWN 与明确终态分别归因，不能冒充 Redis 写失败。
+     */
     public boolean beginRunner(Long jobId) {
         this.revokedJobIds.remove(jobId);
         AuthorityState authority = readAuthority(jobId, true);
@@ -385,7 +417,9 @@ public class JobHeartbeatRegistry {
         return true;
     }
 
-    /** 迟到 end 只能清自己的 generation，不能删除撤销 tombstone 或继任者状态。 */
+    /**
+     * 迟到 end 只能清自己的 generation，不能删除撤销 tombstone 或继任者状态。
+     */
     public void endRunner(Long jobId) {
         this.activeRunners.remove(jobId);
         this.revokedJobIds.remove(jobId);
@@ -396,7 +430,9 @@ public class JobHeartbeatRegistry {
         stopTickerIfIdle();
     }
 
-    /** 判死撤销写入共享 tombstone；本代之后即使仍存活也不能重建 beat/anchor。 */
+    /**
+     * 判死撤销写入共享 tombstone；本代之后即使仍存活也不能重建 beat/anchor。
+     */
     public void revokeRunner(Long jobId) {
         if (!this.activeRunners.remove(jobId) && !this.revokedJobIds.contains(jobId)) {
             if (log.isDebugEnabled()) {
@@ -417,13 +453,17 @@ public class JobHeartbeatRegistry {
         stopTickerIfIdle();
     }
 
-    /** 用户取消保留 active 锚点直到 runner 退出，但立即围栏后续共享心跳。 */
+    /**
+     * 用户取消保留 active 锚点直到 runner 退出，但立即围栏后续共享心跳。
+     */
     public void fenceCancelledRunner(Long jobId) {
         invalidateAuthority(jobId);
         writeRevocation(jobId, false);
     }
 
-    /** 当前是否有登记中的 runner（不含“从未启动/已退出”的作业；本地口径）。 */
+    /**
+     * 当前是否有登记中的 runner（不含“从未启动/已退出”的作业；本地口径）。
+     */
     public boolean isRunnerActive(Long jobId) {
         return this.activeRunners.contains(jobId);
     }
@@ -432,7 +472,9 @@ public class JobHeartbeatRegistry {
         return this.redisMode;
     }
 
-    /** 活跃锚点与撤销 tombstone 都占用同一键；只有非 tombstone 值才代表 runner 仍活。 */
+    /**
+     * 活跃锚点与撤销 tombstone 都占用同一键；只有非 tombstone 值才代表 runner 仍活。
+     */
     public boolean isRunnerAlive(Long jobId) {
         if (this.revokedJobIds.contains(jobId)) {
             return false;
@@ -499,13 +541,17 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    /** ticker 周期任务是否在跑（诊断/断言用）。 */
+    /**
+     * ticker 周期任务是否在跑（诊断/断言用）。
+     */
     boolean isTickerRunning() {
         ScheduledFuture<?> task = this.tickerTask;
         return task != null && !task.isDone() && !task.isCancelled();
     }
 
-    /** 首个 runner 登记时挂上周期任务；已有在跑任务则不重复调度。 */
+    /**
+     * 首个 runner 登记时挂上周期任务；已有在跑任务则不重复调度。
+     */
     private void ensureTicker() {
         if (!redisMode) {
             return;
@@ -558,7 +604,9 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    /** 取消周期任务（幂等；调用方持有本实例锁）。在飞的 tick 允许跑完，不打断。 */
+    /**
+     * 取消周期任务（幂等；调用方持有本实例锁）。在飞的 tick 允许跑完，不打断。
+     */
     private void cancelTickerTask() {
         ScheduledFuture<?> task = this.tickerTask;
         this.tickerTask = null;
@@ -571,7 +619,9 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    /** 应用关闭：取消周期任务并优雅关闭池（有界等待，超时强制关闭）。 */
+    /**
+     * 应用关闭：取消周期任务并优雅关闭池（有界等待，超时强制关闭）。
+     */
     @PreDestroy
     void stopTicker() {
         synchronized (this) {
@@ -670,16 +720,15 @@ public class JobHeartbeatRegistry {
     // ── hold（本实例慢临界段豁免）─────────────────────────────────────────────
 
     /**
-     * 慢临界段心跳判死豁免（R-96 批 B 收口修，红队 M1/C2）：hold 期间<b>本实例</b>
+     * 慢临界段心跳判死豁免：hold 期间<b>本实例</b>
      * {@link JobWatchdog} 的心跳失联判据对该作业恒为 {@code false}（单配置项大 sheet 的
      * Excel 写 / 发布长事务等无界区段，作业线程无法续期心跳，期间心跳停摆 ≠ 失联）。
      * 30min 绝对上限判据不受影响，PENDING 语义不变。消费点必须用 try/finally 与
      * {@link #release} 成对包裹长临界段。
      *
-     * <p><b>跨实例不再靠 held 豁免</b>（复审 C1）：hold 只续一次共享心跳（短 TTL），
+     * <p><b>跨实例存活不靠 held 豁免</b>：hold 只续一次共享心跳（短 TTL），
      * 长临界段期间的存活由进程级 ticker 负责 —— ticker 与业务线程无关，临界段再长也会续期；
-     * 进程一死，共享键在 ≤ 判死窗内过期，对端按 STALE 接管。旧实现把 held 写成 65m 长租约，
-     * 持有者死后对端要等 65m，已被本口径取代。
+     * 进程一死，共享键在 ≤ 判死窗内过期，对端按 STALE 接管。held 因此不需要长租约。
      */
     public void hold(Long jobId) {
         if (!isDatabaseInFlight(jobId)) {
@@ -690,7 +739,9 @@ public class JobHeartbeatRegistry {
         writeSharedBeat(jobId);
     }
 
-    /** 解除心跳判死豁免（<b>幂等</b>）：未 hold 的作业调用无副作用。 */
+    /**
+     * 解除心跳判死豁免（<b>幂等</b>）：未 hold 的作业调用无副作用。
+     */
     public void release(Long jobId) {
         this.heldJobIds.remove(jobId);
         if (isDatabaseInFlight(jobId)) {
@@ -698,14 +749,18 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    /** 当前是否处于心跳判死豁免中（本实例看门狗判据消费）。 */
+    /**
+     * 当前是否处于心跳判死豁免中（本实例看门狗判据消费）。
+     */
     public boolean isHeld(Long jobId) {
         return this.heldJobIds.contains(jobId);
     }
 
     // ── 启动清理（每主机精确索引，不扫描全键空间）─────────────────────────────
 
-    /** HSCAN 的单次 COUNT 提示；总检视条目数由调用方限制。 */
+    /**
+     * HSCAN 的单次 COUNT 提示；总检视条目数由调用方限制。
+     */
     private static final int CLEANUP_SCAN_COUNT = 256;
 
     /**
@@ -748,7 +803,9 @@ public class JobHeartbeatRegistry {
         return cleaned;
     }
 
-    /** 单键清理保留原语义：只处理同主机且 PID 已死的登记，并按当前值条件删除。 */
+    /**
+     * 单键清理保留原语义：只处理同主机且 PID 已死的登记，并按当前值条件删除。
+     */
     public boolean cleanupDeadLocalRunner(Long jobId) {
         return cleanupDeadLocalRunner(jobId, null);
     }
@@ -1096,7 +1153,9 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    /** memory 模式：本地心跳（同一进程同一时钟，不存在跨实例漂移）。 */
+    /**
+     * memory 模式：本地心跳（同一进程同一时钟，不存在跨实例漂移）。
+     */
     private SharedBeat localBeat(Long jobId, long nowMs, long deadWindowMs) {
         Long beatAt = this.lastBeatAtMs.get(jobId);
         if (beatAt == null) {
@@ -1166,29 +1225,49 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    /** 判死单飞键的获取结果（三态：跳过 / 拿到 / 不可用）。 */
+    /**
+     * 判死单飞键的获取结果（三态：跳过 / 拿到 / 不可用）。
+     */
     public enum JudgeLease {
-        /** 本实例拿到判死权。 */
+        /**
+         * 本实例拿到判死权。
+         */
         ACQUIRED,
-        /** 别的实例持有租约：本轮必须跳过（防重复 issue / 重复终态）。 */
+        /**
+         * 别的实例持有租约：本轮必须跳过（防重复 issue / 重复终态）。
+         */
         HELD,
-        /** 共享态写不进去：心跳判死 fail-closed；超时判据只收敛终态、不写 issue。 */
+        /**
+         * 共享态写不进去：心跳判死 fail-closed；超时判据只收敛终态、不写 issue。
+         */
         UNAVAILABLE
     }
 
-    /** 共享存活状态（判死输入；redis 模式只看键是否存在，不比较时间戳）。 */
+    /**
+     * 共享存活状态（判死输入；redis 模式只看键是否存在，不比较时间戳）。
+     */
     public enum SharedBeatState {
-        /** 共享心跳键存在（Redis TTL 内）：runner 活着。 */
+        /**
+         * 共享心跳键存在（Redis TTL 内）：runner 活着。
+         */
         ALIVE,
-        /** 心跳键已不在、但 runner-active 锚点还在（或 memory 模式本地心跳过期）：判死候选。 */
+        /**
+         * 心跳键已不在、但 runner-active 锚点还在（或 memory 模式本地心跳过期）：判死候选。
+         */
         STALE,
-        /** 既无心跳键也无锚点（从未有过运行痕迹）：保守不判，交给绝对上限。 */
+        /**
+         * 既无心跳键也无锚点（从未有过运行痕迹）：保守不判，交给绝对上限。
+         */
         ABSENT,
-        /** 共享状态不可读：fail-closed，不得判死。 */
+        /**
+         * 共享状态不可读：fail-closed，不得判死。
+         */
         UNAVAILABLE
     }
 
-    /** 一次共享存活判定的快照（{@code instanceId} 只作诊断，不参与判定）。 */
+    /**
+     * 一次共享存活判定的快照（{@code instanceId} 只作诊断，不参与判定）。
+     */
     public record SharedBeat(SharedBeatState state, String instanceId) {
 
         static SharedBeat absent() {
@@ -1200,7 +1279,9 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    /** Redis 不可用/共享状态不可读；TaskService.delete 将其映射为 409 fail-closed。 */
+    /**
+     * Redis 不可用/共享状态不可读；TaskService.delete 将其映射为 409 fail-closed。
+     */
     public static class RunnerActiveStateUnavailableException extends RuntimeException {
         private final Long jobId;
 

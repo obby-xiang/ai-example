@@ -105,8 +105,8 @@ export const SHEET_WRITE_TOOLS: ReadonlySet<string> = new Set<SheetToolName>([
 ])
 
 /**
- * 需要“人围栏”预览的写工具（`normalize_column` 仅 commit=true 档；撤销**也**预览 ——
- * 它会覆盖当前表格数据，不能当"无后果的即时动作"，用户 2026-10-25 裁决）。
+ * 需要“人围栏”预览的写工具（`normalize_column` 仅 commit=true 档；撤销**也**预览）：
+ * 它会覆盖当前表格数据，不能当"无后果的即时动作"。
  */
 export const SHEET_PREVIEW_TOOLS: ReadonlySet<string> = new Set<string>([
   'replace_values',

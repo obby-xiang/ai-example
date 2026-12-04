@@ -15,13 +15,12 @@ import java.util.Map;
  * <p>
  * 落 Redis HASH {@code ai:ctx:<sessionId>}，TTL = {@code app.ai.session-ttl} 且每次写/读 touch
  * （与会话同滑动）。字段名与设计稿逐键对应：{@code used/completion/turnNo/model/est/atMs/level/
- * turns/lost/reason/circuit/fails}，另加批① 需要的三个分项锚点
+ * turns/lost/reason/circuit/fails}，另加三个分项锚点
  * {@code systemTokens/toolsTokens/inputTokens}（端点重建分项时不必重新装配 system/tools ——
  * 那两个类目来自装配点，历史里没有）。
  *
  * <p>
- * {@code circuit}/{@code fails}/{@code openUntilMs} 由批③ 的 {@code CompactionFuse} 维护；
- * 批① 阶段它们恒为 {@code closed}/0/0（字段先在契约里，端点因此能给出形状固定的 {@code compaction} 对象）。
+ * {@code circuit}/{@code fails}/{@code openUntilMs} 由 {@link CompactionFuse} 维护。
  *
  * @param usedTokens       展示用真值（{@code usage.promptTokens}；压缩后先置估算并 {@code est=true}）
  * @param completionTokens 上次成功请求的输出 token（{@code nextEst} 的一项）
@@ -54,7 +53,9 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
 		@JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
 		@JsonProperty("version") @JsonFormat(shape = JsonFormat.Shape.STRING) long version) {
 
-	/** 空态（会话从未记账）。 */
+		/**
+	 * 空态（会话从未记账）。
+	 */
 	public static final ContextState EMPTY = new ContextState(0, 0, 0, false, 0L, null, "none", 0, 0, null, "closed", 0,
 			0, 0, 0, 0L, null, 0L);
 
@@ -63,12 +64,16 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
 		return this.atMs > 0L;
 	}
 
-	/** 已压缩过（滞回判据的输入）。 */
+		/**
+	 * 已压缩过（滞回判据的输入）。
+	 */
 	public boolean hasEverCompacted() {
 		return ContextTrigger.Level.fromWire(this.level) != ContextTrigger.Level.NONE;
 	}
 
-	/** 记一轮的计量真值（轮末记账）。 */
+		/**
+	 * 记一轮的计量真值（轮末记账）。
+	 */
 	public ContextState withUsage(int used, int completion, int turnNo, boolean estimated, long atMs, String model,
 			int system, int tools, int input) {
 		return withUsage(used, completion, turnNo, estimated, atMs, model, this.providerId, system, tools, input);
@@ -88,14 +93,18 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
 				providerId == null || providerId <= 0L ? null : providerId, this.version);
 	}
 
-	/** 记一次压缩（级别/折叠轮数/丢失量/原因）。 */
+		/**
+	 * 记一次压缩（级别/折叠轮数/丢失量/原因）。
+	 */
 	public ContextState withCompaction(ContextTrigger.Level level, int turns, int lost, String reason, long atMs) {
 		return new ContextState(this.usedTokens, this.completionTokens, this.turnNo, this.est, atMs, this.model,
 				level.wire(), Math.max(0, turns), Math.max(0, lost), reason, this.circuit, this.fuseFails,
 				this.systemTokens, this.toolsTokens, this.inputTokens, this.openUntilMs, this.providerId, this.version);
 	}
 
-	/** 记熔断态（{@code circuit} / 连续失败数 / 冷却截止时刻）。 */
+		/**
+	 * 记熔断态（{@code circuit} / 连续失败数 / 冷却截止时刻）。
+	 */
 	public ContextState withFuse(String circuit, int fails, long openUntilMs) {
 		return new ContextState(this.usedTokens, this.completionTokens, this.turnNo, this.est, this.atMs, this.model,
 				this.level, this.compactedTurns, this.lostTokens, this.reason, circuit, Math.max(0, fails),
@@ -110,7 +119,9 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
 				Math.max(0L, newVersion));
 	}
 
-	/** Redis HASH 字段（值一律字符串：HASH 里不做类型推断，读侧按需解析）。 */
+		/**
+	 * Redis HASH 字段（值一律字符串：HASH 里不做类型推断，读侧按需解析）。
+	 */
 	public Map<String, String> toFields() {
 		Map<String, String> fields = new LinkedHashMap<>();
 		fields.put("used", String.valueOf(this.usedTokens));
@@ -139,7 +150,9 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
 		return fields;
 	}
 
-	/** 读侧的宽松解析（缺字段/脏值一律按缺省；计量面不因一份脏 HASH 抛错）。 */
+		/**
+	 * 读侧的宽松解析（缺字段/脏值一律按缺省；计量面不因一份脏 HASH 抛错）。
+	 */
 	public static ContextState fromFields(Map<String, String> raw) {
 		if (MapUtils.isEmpty(raw)) {
 			return EMPTY;
@@ -178,7 +191,9 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
 		}
 	}
 
-	/** 可空的长整型字段（缺字段/脏值 ⇒ {@code null}，不把 0 冒充成 provider id）。 */
+		/**
+	 * 可空的长整型字段（缺字段/脏值 ⇒ {@code null}，不把 0 冒充成 provider id）。
+	 */
 	private static Long longOrNull(Map<String, String> raw, String key) {
 		String value = raw.get(key);
 		if (StringUtils.isBlank(value)) {

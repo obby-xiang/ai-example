@@ -99,7 +99,7 @@ public class TaskService {
     }
 
     /**
-     * R1-13：事务内锁任务行（{@code SELECT ... FOR UPDATE}）。
+     * 事务内锁任务行（{@code SELECT ... FOR UPDATE}）。
      *
      * <p>删除与建作业共用此锁，调用方必须已处于事务中。锁只覆盖任务行，作业状态写入走各自的
      * 短事务/条件 UPDATE，不反向往等待任务行，故不形成 job → task 的反向锁环。
@@ -451,12 +451,12 @@ public class TaskService {
 
     @Transactional
     public Task selectDefs(Long taskId, List<String> defCodes) {
-        // R1-13 / P1-5：入口先取 task 行锁，与 delete 统一 task → child 的加锁顺序。
+        // 入口先取 task 行锁，与 delete 统一 task → child 的加锁顺序。
         // 若先读后写，delete 持 task 锁等 task_items、本方法持 task_items 行锁等 task 行，
         // H2 会判死锁并回滚一方（500）。lockForUpdate 返回的就是锁后读到的任务行。
         Task task = lockForUpdate(taskId);
 
-        // 槽位/选择批：终态守卫（与 goToStep 同口径，2026-10-28）—— CANCELLED 恒拒；
+        // 槽位/选择批：终态守卫（与 goToStep 同口径）—— CANCELLED 恒拒；
         // COMPLETED 按类型核最终作业（EXPORT→EXPORT 成功、IMPORT→PUBLISH 成功）。
         // 选择变更会回落权威步骤，终态任务上做这件事等于把已结束的任务重新拉回向导。
         // 只拦"选择变更"，不改在途作业语义（FAILED/ACTIVE 照旧）。
@@ -487,8 +487,8 @@ public class TaskService {
         // IMPORT=UPLOAD。导入序列里没有 SELECT_DEFS；写成它会让 AI 上下文按
         // task:IMPORT/SELECT_DEFS 刷新，该步不披露 select_definitions 与表格工具。
         task.setCurrentStep(TaskSteps.first(task.getType()));
-        // 必须先 flush 再 refresh：refresh 会以库里的状态覆盖内存，未 flush 的改动会被丢弃
-        // （旧实现即因此从未真正写回步骤）；flush 后 refresh 仍按原意重读 EAGER 的 items 快照。
+        // 必须先 flush 再 refresh：refresh 会以库里的状态覆盖内存，未 flush 的改动会被丢弃；
+        // flush 后 refresh 仍按原意重读 EAGER 的 items 快照。
         task = taskRepository.saveAndFlush(task);
         // EAGER 集合在方法入口 findById 时已快照；一级缓存里还是旧对象，
         // 用 refresh 强制从数据库重读，保证返回的 items 包含刚保存的条目。
@@ -530,13 +530,12 @@ public class TaskService {
     }
 
     /**
-     * R-153 B1：作业完成链的步骤收口（仅供 {@code JobTerminalWriter} 落写成功分支调用）。
+     * 作业完成链的步骤收口（仅供 {@code JobTerminalWriter} 落写成功分支调用）。
      *
      * <p>与 {@link #goToStep} 的差别 = <b>不走终态守卫</b>：完成链里本作业刚刚落成 COMPLETED，
      * 「任务 COMPLETED + 最终作业成功」的守卫形态在此恒成立（先 finish 后联动，作业终态已先行
      * 可见——IMPORT→PUBLISH 链上任务在 IMPORT 完成时即已 COMPLETED），外部跳步守卫会把主路径
-     * 误杀；完成步骤是本作业自身的收口写，属守卫的非目标面。CANCELLED 吸收态仍拒（B2 双入口之外的
-     * 第三写面同口径）；step 为内部常量（EXPORT/PUBLISH），不经外部输入。
+     * 误杀；完成步骤是本作业自身的收口写，属守卫的非目标面。CANCELLED 吸收态仍拒（与双入口同口径）；step 为内部常量（EXPORT/PUBLISH），不经外部输入。
      */
     @Transactional
     public void writeCompletionStep(Long taskId, String step) {
@@ -614,7 +613,7 @@ public class TaskService {
     /**
      * 只更新任务状态（不改步骤），供作业完成/失败时流转。
      *
-     * <p>R-153 B2：CANCELLED 为<b>吸收态</b>——COMPLETED/FAILED 不得覆写（含执行器迟到写、
+     * <p>CANCELLED 为<b>吸收态</b>——COMPLETED/FAILED 不得覆写（含执行器迟到写、
      * 僵尸恢复联动等任何路径），拒绝写入并留日志；FAILED↔COMPLETED 既有流转保留
      * （{@code JobService.assertTaskNotFinalized} 的「COMPLETED 但无成功终作业」放行分支依赖它）。
      */
@@ -656,7 +655,7 @@ public class TaskService {
             if (task.getStatus() == target) {
                 return;
             }
-            // R-153 B2：CANCELLED 吸收态单调闸（双入口之二）——COMPLETED/FAILED 不得覆写已取消任务
+            // CANCELLED 吸收态单调闸（双入口之二）——COMPLETED/FAILED 不得覆写已取消任务
             //（覆盖 StaleJobRecoveryRunner:68 等残余无守卫联动写点）；CANCELLED→CANCELLED 已被上方幂等短路放行。
             if (task.getStatus() == Task.TaskStatus.CANCELLED
                     && (target == Task.TaskStatus.COMPLETED || target == Task.TaskStatus.FAILED)) {
@@ -681,17 +680,17 @@ public class TaskService {
     }
 
     /**
-     * ⑦ 任务删除级联清理（FR-4.4，S4.3a 遗留裁决 ⑥）。
+     * 任务删除级联清理（FR-4.4）。
      *
      * <p>级联范围 = 作业（jobs）+ 作业条目（job_items）+ 校验问题（validation_issues）
-     * + 暂存行（config_staging_rows，基座缺陷：残留）+ 任务条目/文件（task_files：上传件与导出结果）
+     * + 暂存行（config_staging_rows）+ 任务条目/文件（task_files：上传件与导出结果）
      * + 任务本体。物理文件（上传件/导出结果）在事务提交后再删盘，
      * 避免事务回滚后库里还有行、盘上文件已丢。
      *
      * <p>删除动作的操作流水（无主体操作流水，ADR-11b）：删除前落一条结构化流水行
      * （动作/对象/前值摘要/来源/时间），流水记录不含主体维度；落库的 AuditLog 表属 DC-10 的 P2。
      *
-     * <p><b>runner 存活守卫（R1-13 / C1）</b>：存在 PENDING/RUNNING 作业时拒绝删除（409
+     * <p><b>runner 存活守卫</b>：存在 PENDING/RUNNING 作业时拒绝删除（409
      * {@code JOB_ALREADY_RUNNING}）；作业已 CANCELLED/FAILED/COMPLETED 但 runner 尚未退出时同样拒绝，
      * 文案为“作业正在收尾，请稍后重试”。runner 生命周期由 {@link JobHeartbeatRegistry} 的
      * {@code beginRunner/endRunner} 跟踪：作业创建事务内登记（回滚注销），{@code AsyncJobExecutor}
@@ -706,7 +705,7 @@ public class TaskService {
      * 而以 runner 登记为准，避免把“卡死”误当成“可删”。V6 子表 FK 仍保留为二阶防线（迟到 INSERT 被拒），
      * 但不再承担主保证；物理文件（写盘成功、落行失败）仍可能残留。
      *
-     * <p><b>建作业互斥（R1-13 / Important 1）</b>：本方法以任务行锁作为删除与
+     * <p><b>建作业互斥</b>：本方法以任务行锁作为删除与
      * {@link com.example.configmgr.job.service.JobService#createAndStart} 的共同互斥点，
      * 锁顺序固定 task → job；先建作业则删除看到 PENDING 返回 409，先删任务则建作业 404。
      */
@@ -757,8 +756,8 @@ public class TaskService {
         List<Long> jobIds = jobs.stream().map(Job::getId).toList();
         long stagingRows = stagingRowRepository.findByTaskId(taskId).size();
 
-        // FR-4.4「删除动作入操作流水」本期落地形态：结构化流水行（动作/对象/前值摘要/来源/时间，
-        // 无主体维度，ADR-11b）；落库的 AuditLog 表属 DC-10 的 P2，见证据文档【待裁决】。
+        // FR-4.4「删除动作入操作流水」本期形态：结构化日志行（动作/对象/前值摘要/来源/时间，
+        // 无主体维度）。AuditLog 表尚未落库，当前只写日志。
         log.info("audit action=DELETE_TASK object=task#{} before=type={} status={} jobs={} stagingRows={} files={} source=ui/api at={}",
                 taskId, task.getType(), task.getStatus(), jobIds.size(), stagingRows, files.size(), LocalDateTime.now());
 

@@ -48,7 +48,9 @@ public class SecurityEvents {
 		this.payloadTruncated.incrementAndGet();
 	}
 
-	/** 快照（顺序固定，便于 {@code /health} 阅读与用例断言）。 */
+		/**
+		 * 快照（顺序固定，便于 {@code /health} 阅读与用例断言）。
+		 */
 	public Map<String, Object> metrics() {
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("scope", "process");

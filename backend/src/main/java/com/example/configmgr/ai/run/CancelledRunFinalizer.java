@@ -60,10 +60,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class CancelledRunFinalizer {
 
-	/** 取消收尾交棒的既有触发原因（日志/取证用；不参与判定）。 */
+		/**
+		 * 取消收尾交棒的既有触发原因（日志/取证用；不参与判定）。
+		 */
 	public static final String CAUSE_PERSIST_DENIED = "CANCEL_PERSIST_DENIED";
 
-	/** park 退出时写权限已不可确认（{@code ConfirmGate} 的交棒原因）。 */
+		/**
+		 * park 退出时写权限已不可确认（{@code ConfirmGate} 的交棒原因）。
+		 */
 	public static final String CAUSE_PARK_EXIT = "PARK_CANCEL_UNWRITABLE";
 
 	/**
@@ -73,7 +77,9 @@ public class CancelledRunFinalizer {
 	 */
 	public static final String CAUSE_REQUEST = "REQUEST_CANCEL";
 
-	/** 延迟重试只负责排期；到点任务必须转投既有 aiResumeTrigger。 */
+		/**
+		 * 延迟重试只负责排期；到点任务必须转投既有 aiResumeTrigger。
+		 */
 	interface Scheduler {
 
 		AutoCloseable schedule(Runnable task, Duration delay);
@@ -103,10 +109,14 @@ public class CancelledRunFinalizer {
 
 	private final AiProperties properties;
 
-	/** 在飞的交棒（同一 run 只允许一次；重试任务通过同一集合自我续命）。 */
+		/**
+		 * 在飞的交棒（同一 run 只允许一次；重试任务通过同一集合自我续命）。
+		 */
 	private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
 
-	/** 已尝试次数（用尽即停，不无限重排）。 */
+		/**
+		 * 已尝试次数（用尽即停，不无限重排）。
+		 */
 	private final Map<String, AtomicInteger> attempts = new ConcurrentHashMap<>();
 
 	/**
@@ -120,7 +130,9 @@ public class CancelledRunFinalizer {
 
 	private final Object cleanupLock = new Object();
 
-	/** 应用停机标志：置位后不再派发/重排（重试链随上下文关闭一起收敛）。 */
+		/**
+		 * 应用停机标志：置位后不再派发/重排（重试链随上下文关闭一起收敛）。
+		 */
 	private volatile boolean closed;
 
 	public CancelledRunFinalizer(ObjectProvider<ResumeService> resumeServiceProvider,
@@ -402,7 +414,9 @@ public class CancelledRunFinalizer {
 		}
 	}
 
-	/** handOff/submit 登记 runId → local key 索引（只登记仍持有交棒位的 key）。 */
+		/**
+		 * handOff/submit 登记 runId → local key 索引（只登记仍持有交棒位的 key）。
+		 */
 	private void registerKey(String runId, String key) {
 		synchronized (this.cleanupLock) {
 			if (this.inFlight.contains(key)) {
@@ -411,7 +425,9 @@ public class CancelledRunFinalizer {
 		}
 	}
 
-	/** 释放一个交棒位，并同步从 runId 索引移除（缺项/空集合一并收敛）。 */
+		/**
+		 * 释放一个交棒位，并同步从 runId 索引移除（缺项/空集合一并收敛）。
+		 */
 	private void finish(String runId, String key) {
 		synchronized (this.cleanupLock) {
 			finishLocked(runId, key);
@@ -482,7 +498,9 @@ public class CancelledRunFinalizer {
 		return DispatchRetryBackoff.delay(attempt, base, cap);
 	}
 
-	/** 租约在别处时的重试间隔 = 租约 TTL + 余量（与 {@code ConfirmGate#scheduleLeaseRetry} 同口径）。 */
+		/**
+		 * 租约在别处时的重试间隔 = 租约 TTL + 余量（与 {@code ConfirmGate#scheduleLeaseRetry} 同口径）。
+		 */
 	private Duration leaseRetryDelay() {
 		return this.properties.getLease().getRetryDelay();
 	}

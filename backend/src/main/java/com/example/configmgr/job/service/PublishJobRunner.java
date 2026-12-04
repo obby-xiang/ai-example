@@ -50,7 +50,7 @@ import java.util.Optional;
  * <li>事务边界：整个发布（upsert + 差集删除 + 暂存/任务状态推进）在<b>单个事务</b>内完成 —— 见 {@link #run}。</li>
  * </ol>
  *
- * <h2>事务边界与作业状态落库（S4.3 §1 事务行 / C6 整批回滚 / 修正⑤）</h2>
+ * <h2>事务边界与作业状态落库（S4.3 §1 事务行 / 整批回滚）</h2>
  * <p>
  * 发布数据面在 {@link TransactionTemplate} 内执行：任何硬错误（异常）→ 整批回滚，已发布数据零变化。
  * 但作业自身的状态（RUNNING、行级进度、终态、issue、job_item/task_item）必须<b>在数据面事务之外</b>写 ——
@@ -93,7 +93,7 @@ public class PublishJobRunner {
      * 发布入口：作业状态在数据面事务外编排（RUNNING 独立事务 + 失败补记 + 终态）。
      */
     public void run(Job job) {
-        // BZ-01 零数据不假成功：零条目时 doPublish 的循环一次都不跑，totalErrors 恒 0 ⇒ 旧实现报
+        // BZ-01 零数据不假成功：零条目时 doPublish 的循环一次都不跑，totalErrors 恒 0 ⇒ 会误报
         // COMPLETED 并把任务推进到 COMPLETED/PUBLISH（零暂存仍可发布的 FE-49 入口，
         // 之后任何新作业都被 TASK_FINALIZED 拒绝）。这里显式收敛 FAILED + 作业级 issue。
         if (taskItemRepository.findByTaskIdOrderBySortOrder(job.getTaskId()).isEmpty()) {
@@ -107,7 +107,7 @@ public class PublishJobRunner {
         progressService.markRunning(job.getId(), 0);
 
         PublishOutcome outcome = null;
-        // 慢临界段，红队 M1/C2：整个发布数据面事务（REPLACE 差集删除 + upsert，单事务无分片心跳）
+        // 慢临界段：整个发布数据面事务（REPLACE 差集删除 + upsert，单事务无分片心跳）
         // 可能远超 90s 判死窗 —— hold 豁免心跳判死，finally 释放（幂等）；30min 绝对上限不受影响
         heartbeatRegistry.hold(job.getId());
         try {
@@ -126,7 +126,7 @@ public class PublishJobRunner {
                 () -> new PublishOutcome(false, 0, 0, 0));
         Job.JobStatus status = finalOutcome.isCancelled() ? Job.JobStatus.CANCELLED
                 : (finalOutcome.totalErrors() > 0 ? Job.JobStatus.FAILED : Job.JobStatus.COMPLETED);
-        // R-153 B1：任务 COMPLETED/步骤联动收编进 terminalWriter 落写成功分支（孪生翻写点同 Export）。
+        // 任务 COMPLETED/步骤联动收编进 terminalWriter 落写成功分支（孪生翻写点同 Export）。
         terminalWriter.complete(job, status, finalOutcome.totalErrors(), 0,
                 finalOutcome.processedRows(), finalOutcome.totalRows(),
                 Map.of("jobId", job.getId(), "jobType", "PUBLISH",
@@ -345,7 +345,7 @@ public class PublishJobRunner {
     }
 
     /**
-     * 导入模式三态（W-04，R-96 批 B）：REPLACE=整体替换 / MERGE=增量合并 /
+     * 导入模式三态：REPLACE=整体替换 / MERGE=增量合并 /
      * UNPARSEABLE=settings_json 解析失败（脏数据显式化，不静默降级 REPLACE→MERGE）。
      */
     private enum ImportMode {REPLACE, MERGE, UNPARSEABLE}

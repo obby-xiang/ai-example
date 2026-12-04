@@ -8,7 +8,9 @@ import com.example.configmgr.common.ErrorCodes;
  */
 public class ResourceNotFoundException extends RuntimeException {
 
-    /** 未指定具体码时的默认码（前后端与工具信封共用）。 */
+    /**
+     * 未指定具体码时的默认码（前后端与工具信封共用）。
+     */
     public static final String DEFAULT_CODE = ErrorCodes.RESOURCE_NOT_FOUND;
 
     private final String code;

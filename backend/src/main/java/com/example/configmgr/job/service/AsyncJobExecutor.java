@@ -38,7 +38,7 @@ public class AsyncJobExecutor {
         } catch (Exception e) {
             log.error("Job execution failed unexpectedly jobId={}", job.getId(), e);
         } finally {
-            // R1-13/C1：runner 已退出（正常/异常/取消都走这里）才放开删除闸门。
+            // runner 已退出（正常/异常/取消都走这里）才放开删除闸门。
             heartbeatRegistry.endRunner(job.getId());
             heartbeatRegistry.clear(job.getId());
             cancellationRegistry.unregister(job.getId());

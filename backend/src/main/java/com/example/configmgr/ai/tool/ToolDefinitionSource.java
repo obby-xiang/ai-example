@@ -9,9 +9,13 @@ package com.example.configmgr.ai.tool;
  */
 public interface ToolDefinitionSource {
 
-    /** 当前快照；实现必须容忍"来源不存在"（返回空快照 ⇒ 全部回落注解）。 */
+    /**
+     * 当前快照；实现必须容忍"来源不存在"（返回空快照 ⇒ 全部回落注解）。
+     */
     ToolSnapshot load();
 
-    /** 快照版本标识（日志 / 诊断 / 缓存键）。 */
+    /**
+     * 快照版本标识（日志 / 诊断 / 缓存键）。
+     */
     String version();
 }

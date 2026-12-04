@@ -28,7 +28,9 @@ public final class SystemMessages {
 	private SystemMessages() {
 	}
 
-	/** 历史开头的连续 SYSTEM 条数（0 = 没有系统段）。 */
+		/**
+		 * 历史开头的连续 SYSTEM 条数（0 = 没有系统段）。
+		 */
 	public static int leadingCount(List<Message> messages) {
 		if (messages == null) {
 			return 0;
@@ -40,18 +42,24 @@ public final class SystemMessages {
 		return count;
 	}
 
-	/** 历史开头的系统段（不可变视图；没有则空表）。 */
+		/**
+		 * 历史开头的系统段（不可变视图；没有则空表）。
+		 */
 	public static List<Message> leading(List<Message> messages) {
 		return messages == null ? List.of() : messages.subList(0, leadingCount(messages));
 	}
 
-	/** 系统段之后的可裁剪历史（没有系统段时返回入参本身 —— 保持"未改动即同引用"）。 */
+		/**
+		 * 系统段之后的可裁剪历史（没有系统段时返回入参本身 —— 保持"未改动即同引用"）。
+		 */
 	public static List<Message> body(List<Message> messages) {
 		int count = leadingCount(messages);
 		return count == 0 ? messages : messages.subList(count, messages.size());
 	}
 
-	/** 把系统段复位到 body 之前；系统段为空时返回 body 本身（同引用）。 */
+		/**
+		 * 把系统段复位到 body 之前；系统段为空时返回 body 本身（同引用）。
+		 */
 	public static List<Message> reattach(List<Message> system, List<Message> body) {
 		if (CollectionUtils.isEmpty(system)) {
 			return body;

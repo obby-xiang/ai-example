@@ -81,14 +81,18 @@ public class JobCancellationRegistry {
         return CANCEL_PREFIX + jobId;
     }
 
-    /** 作业开始：登记进程内标志与监听者容器。 */
+    /**
+     * 作业开始：登记进程内标志与监听者容器。
+     */
     public void register(Long jobId) {
         invalidate(jobId);
         this.flags.putIfAbsent(jobId, new AtomicBoolean(false));
         this.listeners.putIfAbsent(jobId, ConcurrentHashMap.newKeySet());
     }
 
-    /** 作业终态：清进程内状态（Redis 标志留着，见类注释）。 */
+    /**
+     * 作业终态：清进程内状态（Redis 标志留着，见类注释）。
+     */
     public void unregister(Long jobId) {
         invalidate(jobId);
         this.flags.remove(jobId);
@@ -98,7 +102,9 @@ public class JobCancellationRegistry {
         }
     }
 
-    /** Redis 命中直接返回；DB 未取消结果只缓存 250ms，终态写会主动失效。 */
+    /**
+     * Redis 命中直接返回；DB 未取消结果只缓存 250ms，终态写会主动失效。
+     */
     public boolean isCancelled(Long jobId) {
         AtomicBoolean flag = this.flags.get(jobId);
         if (flag != null && flag.get()) {
@@ -130,13 +136,17 @@ public class JobCancellationRegistry {
         return false;
     }
 
-    /** 全局单调序号防止旧 DB 读在终态失效后重新放回负缓存，且不遗留 per-job 版本项。 */
+    /**
+     * 全局单调序号防止旧 DB 读在终态失效后重新放回负缓存，且不遗留 per-job 版本项。
+     */
     public void invalidate(Long jobId) {
         this.cacheVersion.incrementAndGet();
         this.negativeCacheUntilMs.remove(jobId);
     }
 
-    /** DB 已提交取消/终态后，再把其持久版本镜像到 Redis 并唤醒本进程。 */
+    /**
+     * DB 已提交取消/终态后，再把其持久版本镜像到 Redis 并唤醒本进程。
+     */
     public CancelResult cancel(Long jobId, String requestedBy) {
         invalidate(jobId);
         Long version = authoritativeCancelVersion(jobId);
@@ -184,7 +194,9 @@ public class JobCancellationRegistry {
         };
     }
 
-    /** 当前正在登记（可能仍在跑）的作业数。 */
+    /**
+     * 当前正在登记（可能仍在跑）的作业数。
+     */
     public int registeredJobs() {
         return this.flags.size();
     }

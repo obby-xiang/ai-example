@@ -8,7 +8,9 @@ package com.example.configmgr.common.id;
  */
 public interface IdGenerator {
 
-	/** 取一个新号。 */
+	/**
+	 * 取一个新号。
+	 */
 	long nextId();
 
 }

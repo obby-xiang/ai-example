@@ -10,9 +10,9 @@ import java.util.Set;
  * 机器可读错误码的**唯一来源**。
  *
  * <p>
- * 为什么要单一源：此前码字面量散在六处载体（{@code ToolOutcome}、{@code ConflictException} 调用点、
+ * 为什么要单一源：码字面量若散在多处载体（{@code ToolOutcome}、{@code ConflictException} 调用点、
  * AI 端点裸 {@code Map.of(...)}、SSE {@code error} 帧、可用性探针、以及各服务的
- * {@code IllegalArgumentException/IllegalStateException}），无人管集合 ⇒ 已实际漂移（前端镜像
+ * {@code IllegalArgumentException/IllegalStateException}），没有统一集合 ⇒ 极易漂移（前端镜像
  * 13 条里 3 条后端从未发过、后端 8 条冲突码前端一条没有）。前端 {@code types/api.ts#ErrorCode}、
  * {@code messages_zh/en.properties} 的 {@code error.<CODE>} 键集都以此表为准。
  *

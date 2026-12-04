@@ -87,7 +87,9 @@ public class AiProviderRegistry {
 
     private final OpenAiChatProperties chatProperties;
 
-    /** RuntimeKey → 实例（批① 只保留"当前默认目标"这一个 key，旧 key 在重建时淘汰）。 */
+    /**
+     * RuntimeKey → 实例（只保留"当前默认目标"这一个 key，旧 key 在重建时淘汰）。
+     */
     private final Map<String, ProviderRuntime> runtimes = new ConcurrentHashMap<>();
 
     /**
@@ -152,7 +154,9 @@ public class AiProviderRegistry {
         return Optional.of(runtimeFor(resolved.get()));
     }
 
-    /** 按解析结果取（或重建）实例。 */
+    /**
+     * 按解析结果取（或重建）实例。
+     */
     public ProviderRuntime runtimeFor(AiConfigService.ResolvedProvider resolved) {
         long version = ensureConfigVersion();
         String key = resolved.runtimeKey();
@@ -210,7 +214,9 @@ public class AiProviderRegistry {
         }
     }
 
-    /** 已持 {@link #buildLock} 的版本闸（调用方保证互斥）。 */
+    /**
+     * 已持 {@link #buildLock} 的版本闸（调用方保证互斥）。
+     */
     private long ensureConfigVersionLocked() {
         long version = this.configService.current().version();
         evictIfVersionChangedLocked(version);
@@ -239,7 +245,9 @@ public class AiProviderRegistry {
 
     // ── 请求级解析与逐请求 options（批③） ────────────────────────────────────
 
-    /** 请求级覆盖（{@code AiChatRequest.Params} 在 config 层的样子；三值全空 = 没有覆盖）。 */
+    /**
+     * 请求级覆盖（{@code AiChatRequest.Params} 在 config 层的样子；三值全空 = 没有覆盖）。
+     */
     public record Overrides(Double temperature, Double topP, Integer maxTokens) {
 
         public static final Overrides NONE = new Overrides(null, null, null);
@@ -249,7 +257,9 @@ public class AiProviderRegistry {
         }
     }
 
-    /** 无模型名走默认目标；只有模型名时无唯一归属并返回空。 */
+    /**
+     * 无模型名走默认目标；只有模型名时无唯一归属并返回空。
+     */
     public Optional<AiConfigService.ChatTarget> target(String requestedModelId) {
         return this.configService.resolveChatTarget(requestedModelId);
     }
@@ -265,12 +275,16 @@ public class AiProviderRegistry {
         return this.configService.resolveChatTarget(providerId, requestedModelId);
     }
 
-    /** 普通用户参数开关（{@code ai_setting['allow.userParams']}；缺省 = 允许）。 */
+    /**
+     * 普通用户参数开关（{@code ai_setting['allow.userParams']}；缺省 = 允许）。
+     */
     public boolean allowUserParams() {
         return this.configService.allowUserParams();
     }
 
-    /** 模型能力位（{@code supports_tool_calling}；无行可查时 true —— 与批③ 之前的行为等价）。 */
+    /**
+     * 模型能力位（{@code supports_tool_calling}；无行可查时按支持处理，避免误拦）。
+     */
     public boolean supportsToolCalling(Long providerId, String modelId) {
         return this.configService.supportsToolCalling(providerId, modelId);
     }
@@ -363,7 +377,9 @@ public class AiProviderRegistry {
     }
 
 
-    /** 缓存条目数（取证/热生效用例：换 base-url 后仍是 1 条；条目身份变了才说明真的重建）。 */
+    /**
+     * 缓存条目数（取证/热生效用例：换 base-url 后仍是 1 条；条目身份变了才说明真的重建）。
+     */
     public int runtimeCount() {
         return this.runtimes.size();
     }
@@ -402,7 +418,9 @@ public class AiProviderRegistry {
 
     // ── 内部 ────────────────────────────────────────────────────────────────
 
-    /** 只取得 HTTP 客户端，不构建当前 options，也不解析当前目标扩展。 */
+    /**
+     * 只取得 HTTP 客户端，不构建当前 options，也不解析当前目标扩展。
+     */
     private OpenAiApi apiForFrozenRequest(AiConfigService.ResolvedProvider resolved) {
         String key = resolved.runtimeKey();
         synchronized (this.buildLock) {

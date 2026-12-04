@@ -39,7 +39,9 @@ import java.util.Objects;
 @Component
 public class SessionPurgeDatabase {
 
-	/** 赞踩反馈表（既有表）。 */
+	/**
+	 * 赞踩反馈表。
+	 */
 	static final String FEEDBACK_TABLE = "ai_feedback";
 
 	private final JdbcTemplate jdbc;
@@ -64,11 +66,15 @@ public class SessionPurgeDatabase {
 	public record Snapshot(int feedbackRows) {
 	}
 
-	/** 实际删除结果（行数 = DB 真实影响行，不是枚举时的估算）。 */
+	/**
+	 * 实际删除结果（行数 = DB 真实影响行，不是枚举时的估算）。
+	 */
 	public record Deleted(int feedbackRows) {
 	}
 
-	/** 枚举该会话在<b>该身份</b>下的反馈行数（读失败抛出，调用方不得继续删 Redis）。 */
+	/**
+	 * 枚举该会话在<b>该身份</b>下的反馈行数（读失败抛出，调用方不得继续删 Redis）。
+	 */
 	public Snapshot snapshot(String sessionId, long tenantId, long userId) {
 		return new Snapshot(count(FEEDBACK_TABLE, sessionId, tenantId, userId));
 	}

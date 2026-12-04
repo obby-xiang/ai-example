@@ -16,7 +16,7 @@
  * - 流式策略（§三.2 + m1）：hljs 高亮 memo（已完成围栏不重解析高亮 = 块级 memo 的落点）；
  *   未闭合围栏（流式尾块）渲染为纯文本规避闪烁，闭合后二次渲染才高亮/进 mermaid；
  *   长文 >10k 字符**按条**降级（关高亮与 mermaid，结构照渲；不粘滞、不影响下一条）。
- * - **流式块级「净化后 HTML」前缀缓存（2026-10-24 性能专项）**：markdown-it 顶层 token 流定出
+ * - **流式块级「净化后 HTML」前缀缓存**：markdown-it 顶层 token 流定出
  *   「最后一个顶层块之前」的冻结前缀，前缀产物（sanitize 之后）按源文本前缀与 token 结构复用 ⇒
  *   每帧只重新净化新增块（DOMPurify 是瓶颈，md.parse ≈ 1.2ms/4k）；前缀 / 新增块各自独立过同一套白名单；
  *   `data-fence-key` 按前缀围栏数续号保证全局唯一；原生 HTML 跨块 / 引用式链接定义 / 结构变化退回全文渲染；
@@ -28,15 +28,15 @@
  *      的准入 + 静默满窗后的 flush 回调），把逐 token 重排压到 ≤14 次/秒 —— 块的**首次**渲染恒立即
  *      落地（不延后首帧），窗口外的增量也恒立即落地；窗口内沿用上一帧结果（调用方据 flush 回调重入）；
  *   ③ **块级稳定 key**：每个围栏按「**块序号（本次渲染的出现序）+ 语言**」生成
- *      `data-fence-key="f{n}-{lang}"`（fence 规则内自增，见 `nextFenceKey`；批次 7C 起 key 先进账本，
- *      净化后按渲染器 token 回填 —— 见下方「批次 7C ①」），流式未闭合阶段与闭合之后序号/语言均不变
+ *      `data-fence-key="f{n}-{lang}"`（fence 规则内自增，见 `nextFenceKey`；key 先进账本，
+ *      净化后按渲染器 token 回填 —— 见下方「围栏槽位身份」），流式未闭合阶段与闭合之后序号/语言均不变
  *      ⇒ 渲染产物带稳定身份，mermaid 卡按该 key 绑定槽位（不再靠位置下标），
  *      「代码块 → mermaid 卡」的替换不会打到别的块上。
  * - mermaid（§三.7）：securityLevel:'strict' + htmlLabels:false + suppressErrorRendering:true +
  *   maxTextSize / maxEdges 硬上限，渲染产物 SVG 过 DOMPurify SVG profile；
  *   失败（render error / 3s 等待预算用尽——只停止等待、不中断同步渲染 / 超上限）保留源码块。
  *
- * - **批次 7C（2026-10-26）三处收口**：
+ * - **围栏槽位身份的三处收口**：
  *   ① **围栏槽位身份只由渲染器生成**（FE-42）：`data-fence-key` **不进白名单** —— 模型原生 HTML
  *      写的 key 一律在净化期被剥；渲染器在 fence 规则里按出现序记 key 账本，并给 pre 打一枚
  *      随机 `data-fence-token`（净化期唯一放行的内部标记），净化后按 token 认领、回填
@@ -52,7 +52,7 @@
 import MarkdownIt from 'markdown-it'
 import type { MarkdownIt as MarkdownItInstance } from 'markdown-it'
 import DOMPurify from 'dompurify'
-// 高亮瘦身（2026-10-24 性能专项）：全量入口 ~1.0MB（gzip ~310KB）里绝大部分是语言定义，
+// 高亮瘦身：全量入口 ~1.0MB（gzip ~310KB）里绝大部分是语言定义，
 // 改 core + 常用语言白名单（15 种，~78KB / gzip ~25KB）；未注册语言走既有 escapeHtml 兜底（行为兼容）。
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
@@ -134,14 +134,14 @@ const ALLOWED_ATTR = [
   'class', 'href', 'src', 'alt', 'type',
   // svg 图标几何属性（复制图标：rect 的 x/y/width/height/rx、path 的 d、polyline 的 points、svg 的 viewBox）
   'viewBox', 'd', 'points', 'x', 'y', 'width', 'height', 'rx',
-  // 批次 7C（FE-42）：`data-fence-key` **不是白名单属性** —— 模型原生 HTML 写了也在净化期被剥，
+  // `data-fence-key` **不是白名单属性** —— 模型原生 HTML 写了也在净化期被剥，
   // 围栏身份只能由渲染器在净化后回填。净化期唯一放行的是内部认领标记 `data-fence-token`
   // （随机 nonce，回填即从产物删除；模型伪造的 token 值不匹配、同样被删）。
   'data-fence-token'
 ]
 
 /**
- * URI 白名单（防护批② B2-8；用户裁决 2026-10-21 第 3 条）：
+ * URI 白名单：
  * **http/https 保留**，`#锚点`/相对路径保留，`data:image/*`（非 svg）保留；**其余协议一律剥离**
  * （含 `javascript:` / `vbscript:` / `file:` / 非图片 `data:`）。
  *
@@ -292,10 +292,10 @@ const MD_BLOCKQUOTE_CLASS =
 const MD_CODE_INLINE_CLASS =
   `md-code ${MONO_STACK} text-[12.4px] bg-[#f6f7f9] border border-solid border-[#eef0f3] rounded-[4px] px-[4px] py-[1px] whitespace-normal break-words [overflow-wrap:anywhere]`
 /** 围栏 pre（原 `.ai-chat .md-body pre` + `pre code` 两条）——`md-pre` 为 hook 放行标记。
- *  S6 批1（长内容审计清零项「degraded 期代码块限高失效」）：限高类**落在这里**（而不是只挂在
+ *  限高类**落在这里**（而不是只挂在
  *  AiPanel 的 `[&_figure.code>pre]` 变体上）—— 降级分支不包 `figure.code`（`wrapFenceFigures` 只在
- *  非降级路径跑），此前降级期代码块高度不设上限。
- *  2A 批（裁决 §14.4 代码族）：限高改**双约束** `min(280px,35vh)` —— 正常窗口取 280px 上限，
+ *  非降级路径跑），限高必须在这一层兜住。
+ *  限高为**双约束** `min(280px,35vh)` —— 正常窗口取 280px 上限，
  *  矮窗口按视口比例收紧。 */
 const MD_FENCE_PRE_CLASS =
   `md-pre m-0 py-[10px] px-[11px] max-h-[min(280px,35vh)] overflow-auto bg-[#f8f8f8] text-[#333] ${MONO_STACK} text-[12.3px] leading-[1.62] ` +
@@ -322,7 +322,7 @@ function joinClass(token: { attrJoin: (name: string, value: string) => void }, c
   }
 }
 
-/* ---------- 批次 7C（FE-42）：围栏槽位身份的「渲染器账本 + 净化后回填」 ----------
+/* ---------- 围栏槽位身份的「渲染器账本 + 净化后回填」 ----------
  *
  * 围栏身份（`f{序号}-{语言}`）只能由渲染器的 fence 规则按**出现序**生成：
  * ① 每次单块渲染前生成一枚随机 nonce，fence 规则把 key 记进账本、并给 `<pre>` 打
@@ -377,7 +377,7 @@ function applyTypographyRules(instance: MarkdownItInstance): void {
   wrap('td_open', MD_TD_CLASS)
   wrap('code_inline', MD_CODE_INLINE_CLASS)
   // fence：默认规则把语言 class 挂在 <code> 上、<pre> 是裸标签 ⇒ 这里给 <pre> 补上排版类，
-  // 并记下稳定身份（批次 7C：key 进账本，pre 只带内部 token；净化后由 backfillFenceKeys 回填）。
+  // 并记下稳定身份（key 进账本，pre 只带内部 token；净化后由 backfillFenceKeys 回填）。
   const fence = rules.fence
   rules.fence = (tokens, idx, options, env, self) => {
     const out = fence ? fence(tokens, idx, options, env, self) : ''
@@ -485,7 +485,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
 })
 
-/** 外链标记图标（自绘 svg，禁 emoji —— 用户裁决 2026-10-21 第 10 条）。 */
+/** 外链标记图标（自绘 svg，禁 emoji）。 */
 function createExternalLinkIcon(): Element {
   const doc = typeof document !== 'undefined' ? document : (globalThis as { document?: Document }).document
   const ns = 'http://www.w3.org/2000/svg'
@@ -524,7 +524,7 @@ export function sanitizeSvg(html: string): string {
 /** 渲染结果：净化后 HTML + 待渲染 mermaid 源码块（闭合围栏才出现）。 */
 export interface MarkdownRender {
   html: string
-  /** 闭合 mermaid 围栏（未闭合尾围栏与降级期不登记）；`key` = 稳定身份（批次 7C 回填）。 */
+  /** 闭合 mermaid 围栏（未闭合尾围栏与降级期不登记）；`key` = 稳定身份（回填）。 */
   mermaid: Array<{ index: number; key: string; source: string }>
   /** 本条是否命中 >10k 按条降级（关高亮与 mermaid，结构照渲）。 */
   degraded: boolean
@@ -571,7 +571,7 @@ export function resetStreamDebounce(): void {
   streamRenders.clear()
 }
 
-/** 批次 7C：mermaid 登记改在「净化 + key 回填」之后跑 —— 只认带 `data-fence-key` 的 pre
+/** mermaid 登记改在「净化 + key 回填」之后跑 —— 只认带 `data-fence-key` 的 pre
  *  （模型原生 HTML 的 `language-mermaid` 预块没有 key，不会进清单、也抢不走槽位）。 */
 const mermaidIndexRe = /<pre\b([^>]*)><code class="language-mermaid">([\s\S]*?)<\/code><\/pre>/g
 
@@ -664,7 +664,7 @@ function wrapFenceFigures(html: string): string {
   return html.replace(
     fenceFigureRe,
     (_m, preAttrs: string, lang: string, code: string) =>
-      // 批次 7C：key 由净化后回填（只落在 pre 槽位上）；figure 不再携带任何槽位属性
+      // key 由净化后回填（只落在 pre 槽位上）；figure 不再携带任何槽位属性
       `<figure class="${FIGURE_CODE_CLASS}"><figcaption class="${FIGCAPTION_CLASS}"><span class="${FIG_LANG_CLASS}">${escapeHtml(lang)}</span>` +
       `<span class="${FIG_HLIB_CLASS}">highlight.js</span>` +
       `<button type="button" class="${COPY_ICON_BTN_CLASS}" aria-label="${translate('markdown.copyCode')}">${COPY_ICON_SVGS}` +
@@ -723,7 +723,7 @@ function nextFenceKey(info: string | undefined): string {
 }
 
 /**
- * 批次 7C（FE-42）：净化后回填围栏槽位身份。
+ * 净化后回填围栏槽位身份。
  *
  * <p>只认「带本帧 nonce 的 `data-fence-token`」的标签 —— 那是 fence 规则给渲染器围栏打的内部标记。
  * 模型原生 HTML 要么被白名单剥掉 `data-fence-key`，要么 token 值不匹配 ⇒ 既拿不到 key，
@@ -747,7 +747,7 @@ function backfillFenceKeys(html: string, keys: string[], nonce: string): string 
   })
 }
 
-/* ---------- 批次 7C：>10000 字符降级提示「按条只出一次」 ----------
+/* ---------- >10000 字符降级提示「按条只出一次」 ----------
  *
  * `renderMarkdown` 的 `degradeNotice` 只在**某条消息的首个降级帧**给文案；后续帧为 null。
  * 记账键 = `blockKey` 去掉段号（`messageId:seg` → `messageId`），所以同一条消息的多个正文段
@@ -797,8 +797,8 @@ function claimDegradeNotice(blockKey?: string): string | null {
  * 表格包成双区 wrapper（表头不滚 / 表体 320px 内滚）。两处都在**净化前**改写，
  * 产物一律经白名单（新增 svg 图标与表格区标记类已登记在 ALLOWED_TAGS / RENDER_MARKER_CLASSES）。
  *
- * 问题1 偏差修正批 aj14d：`blockKey` 给定时，流式块走 75ms 防抖准入（见 `STREAM_DEBOUNCE_MS`）。
- * 性能专项（2026-10-24）：流式块另走「净化后 HTML 前缀缓存」（见下方 {@link renderNow}）。
+ * `blockKey` 给定时，流式块走 75ms 防抖准入（见 `STREAM_DEBOUNCE_MS`）。
+ * 流式块另走「净化后 HTML 前缀缓存」（见下方 {@link renderNow}）。
  */
 export function renderMarkdown(text: string, streaming: boolean, blockKey?: string): MarkdownRender {
   if (streaming && blockKey !== undefined) {
@@ -825,7 +825,7 @@ export function renderMarkdown(text: string, streaming: boolean, blockKey?: stri
   return render
 }
 
-/* ---------- 性能专项（2026-10-24）：流式块级「净化后 HTML」前缀缓存 ----------
+/* ---------- 流式块级「净化后 HTML」前缀缓存 ----------
  *
  * 瓶颈不在解析（md.parse ≈ 1.2ms/4k）而在 DOMPurify，且流式每帧都从字符 0 全量重净化 ⇒ O(n²)。
  * 做法（Streamdown / LobeChat 同构）：用 markdown-it 顶层 token 流定出「已定型前缀」，
@@ -905,7 +905,7 @@ function prefixStructure(tokens: ParsedSource['tokens'], boundaryToken: number):
  * 探测稳定前缀（0 = 无可用前缀；-1 = 本帧必须整篇渲染）。
  *
  * <p>判据来自 markdown-it 顶层 token 流（不换解析器）：冻结边界 = **最后一个顶层块的起始行**。
- * 该行之后的内容仍可能增长（流式尾块），此前的块已定型 ⇒ 只对它们复用净化产物。
+ * 该行之后的内容仍可能增长（流式尾块），之前的块已定型 ⇒ 只对它们复用净化产物。
  *
  * <p>两类必须退回全文的情形：
  * <ul>
@@ -1215,7 +1215,7 @@ function renderNow(text: string, streaming: boolean, blockKey?: string): Markdow
     tailSource = nl >= 0 ? tailRaw.slice(nl + 1) : ''
   }
   const useDegraded = text.length > DEGRADE_AT_CHARS
-  // 批次 7C：提示按「条」记账 —— 本条消息的首个降级帧给文案，后续帧为 null；短消息恒 null
+  // 提示按「条」记账 —— 本条消息的首个降级帧给文案，后续帧为 null；短消息恒 null
   const degradeNotice = useDegraded ? claimDegradeNotice(blockKey) : null
   const instance = useDegraded ? mdDegraded : md
   const cacheKey = streaming && blockKey !== undefined ? blockKey : null
@@ -1428,7 +1428,7 @@ function whenIdle(): Promise<void> {
  * 渲染单个 mermaid 图源（同源码的进行中调用共享结果；render error / 等待超时 ⇒ 返回 null，
  * 调用方保留源码块——§三.7 失败兜底）。返回净化后 SVG 字符串。
  *
- * <p>批次 7C 两条硬口径：
+ * <p>两条硬口径：
  * <ul>
  *   <li>**进入 idle 才开工**：组件侧 IntersectionObserver 只管「可见」，这里再等一次
  *       `requestIdleCallback`（1s 超时兜底）⇒ 「可见且 idle」双门控，不在首屏/流式高负载时抢主线程。</li>

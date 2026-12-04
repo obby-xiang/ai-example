@@ -66,12 +66,16 @@ public final class TenantKeyScope {
 		return tenantId + ":" + userId + ":";
 	}
 
-	/** 当前线程身份的键：{@code prefix + 身份段 + suffix}。 */
+	/**
+	 * 当前线程身份的键：{@code prefix + 身份段 + suffix}。
+	 */
 	public static String scoped(String prefix, String suffix) {
 		return prefix + currentSegment() + suffix;
 	}
 
-	/** 显式身份的键：{@code prefix + <tenantId>:<userId>: + suffix}。 */
+	/**
+	 * 显式身份的键：{@code prefix + <tenantId>:<userId>: + suffix}。
+	 */
 	public static String scoped(String prefix, long tenantId, long userId, String suffix) {
 		return prefix + segmentOf(tenantId, userId) + suffix;
 	}

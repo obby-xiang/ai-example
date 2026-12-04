@@ -22,7 +22,9 @@ public record StoredFile(String key, Path path) {
         }
     }
 
-    /** 写盘 API（{@code ExcelWriter#write} 等）要的字符串路径。 */
+    /**
+     * 写盘 API（{@code ExcelWriter#write} 等）要的字符串路径。
+     */
     public String pathString() {
         return this.path.toString();
     }

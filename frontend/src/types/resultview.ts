@@ -1,5 +1,5 @@
 /**
- * resultView 数据契约（设计稿 2026-10-22 §3）的前端类型。
+ * resultView 数据契约（设计稿 §3）的前端类型。
  *
  * 契约口径 = **白名单 + 数据引用 + 版本降级**：
  * - 四个封闭枚举（`kind` / `columns[].type` / `chart.type` / `actions[].action.type`），未知值一律降级；

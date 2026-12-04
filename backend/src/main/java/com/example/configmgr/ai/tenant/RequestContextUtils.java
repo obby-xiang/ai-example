@@ -27,7 +27,9 @@ import com.alibaba.ttl.TransmittableThreadLocal;
  */
 public final class RequestContextUtils {
 
-	/** 系统账号的 userId（仅系统任务；HTTP 边界拒绝）。 */
+	/**
+	 * 系统账号的 userId（仅系统任务；HTTP 边界拒绝）。
+	 */
 	public static final long SYSTEM_USER_ID = TenantUser.SYSTEM_USER_ID;
 
 	private static final TransmittableThreadLocal<TenantUser> HOLDER = new TransmittableThreadLocal<>();
@@ -35,7 +37,9 @@ public final class RequestContextUtils {
 	private RequestContextUtils() {
 	}
 
-	/** 当前身份；缺失即失败（不回落默认身份）。 */
+	/**
+	 * 当前身份；缺失即失败（不回落默认身份）。
+	 */
 	public static TenantUser require() {
 		TenantUser identity = HOLDER.get();
 		if (identity == null) {
@@ -44,7 +48,9 @@ public final class RequestContextUtils {
 		return identity;
 	}
 
-	/** 当前身份；缺失返回 {@code null}（只供"可选登记"类调用方，业务判定必须用 {@link #require()}）。 */
+	/**
+	 * 当前身份；缺失返回 {@code null}（只供"可选登记"类调用方，业务判定必须用 {@link #require()}）。
+	 */
 	public static TenantUser currentOrNull() {
 		return HOLDER.get();
 	}

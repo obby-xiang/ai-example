@@ -40,10 +40,14 @@ public record ReasoningOrigin(
         @JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
         @JsonProperty("modelId") String modelId) {
 
-    /** metadata 键：产出该消息的供应方主键（中性、无密钥）。 */
+    /**
+     * metadata 键：产出该消息的供应方主键（中性、无密钥）。
+     */
     public static final String KEY_PROVIDER_ID = "aiOriginProviderId";
 
-    /** metadata 键：产出该消息的模型名；回放时必须与当前生效模型一致。 */
+    /**
+     * metadata 键：产出该消息的模型名；回放时必须与当前生效模型一致。
+     */
     public static final String KEY_MODEL_ID = "aiOriginModelId";
 
     /**
@@ -63,7 +67,9 @@ public record ReasoningOrigin(
                 && currentModelId.equals(origin.modelId());
     }
 
-    /** 从 metadata 读来源；两个键都不存在 = 来源未知（返回 {@code null}，调用方不得回放）。 */
+    /**
+     * 从 metadata 读来源；两个键都不存在 = 来源未知（返回 {@code null}，调用方不得回放）。
+     */
     public static ReasoningOrigin fromMetadata(Map<String, Object> metadata) {
         if (metadata == null) {
             return null;

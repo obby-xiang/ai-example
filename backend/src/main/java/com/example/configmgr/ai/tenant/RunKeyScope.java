@@ -28,7 +28,9 @@ import org.apache.commons.lang3.StringUtils;
  */
 public final class RunKeyScope {
 
-	/** 全局索引成员的分隔符（设计稿：{@code tenantId/userId/recordId}）。 */
+	/**
+	 * 全局索引成员的分隔符（设计稿：{@code tenantId/userId/recordId}）。
+	 */
 	public static final String INDEX_SEPARATOR = "/";
 
 	private static final String RUN_MARK = "run:";
@@ -36,12 +38,16 @@ public final class RunKeyScope {
 	private RunKeyScope() {
 	}
 
-	/** 当前线程身份的 run tag（无上下文 = 失败，不生成无身份 tag）。 */
+	/**
+	 * 当前线程身份的 run tag（无上下文 = 失败，不生成无身份 tag）。
+	 */
 	public static String tag(String runId) {
 		return tagContent(TenantKeyScope.currentSegment(), runId);
 	}
 
-	/** 显式身份的 run tag。 */
+	/**
+	 * 显式身份的 run tag。
+	 */
 	public static String tag(long tenantId, long userId, String runId) {
 		return tagContent(TenantKeyScope.segmentOf(tenantId, userId), runId);
 	}
@@ -63,12 +69,16 @@ public final class RunKeyScope {
 		return "{" + identitySegment + RUN_MARK + runId + "}";
 	}
 
-	/** 当前线程身份的 run 级键。 */
+	/**
+	 * 当前线程身份的 run 级键。
+	 */
 	public static String scoped(String prefix, String runId) {
 		return prefix + tag(runId);
 	}
 
-	/** 显式身份的 run 级键。 */
+	/**
+	 * 显式身份的 run 级键。
+	 */
 	public static String scoped(String prefix, long tenantId, long userId, String runId) {
 		return prefix + tag(tenantId, userId, runId);
 	}
@@ -77,7 +87,9 @@ public final class RunKeyScope {
 		return prefix + tag(identity, runId);
 	}
 
-	/** 全局索引成员：{@code tenantId/userId/runId}（无身份 = 失败）。 */
+	/**
+	 * 全局索引成员：{@code tenantId/userId/runId}（无身份 = 失败）。
+	 */
 	public static String indexMember(String runId) {
 		return indexMember(TenantKeyScope.currentSegment(), runId);
 	}
@@ -177,7 +189,9 @@ public final class RunKeyScope {
 		}
 	}
 
-	/** 解析出的 run 级键归属。 */
+	/**
+	 * 解析出的 run 级键归属。
+	 */
 	public record RunRef(long tenantId, long userId, String runId) {
 
 		public TenantUser identity() {
@@ -186,7 +200,9 @@ public final class RunKeyScope {
 
 	}
 
-	/** 解析出的全局索引成员归属。 */
+	/**
+	 * 解析出的全局索引成员归属。
+	 */
 	public record IndexRef(long tenantId, long userId, String runId) {
 
 		public TenantUser identity() {

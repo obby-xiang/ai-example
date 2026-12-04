@@ -13,7 +13,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  */
 public final class AiJsonUtils {
 
-    /** AI 域唯一的 ObjectMapper 实例。 */
+    /**
+     * AI 域唯一的 ObjectMapper 实例。
+     */
     public static final ObjectMapper OBJECT_MAPPER = createMapper();
 
     private AiJsonUtils() {

@@ -42,7 +42,9 @@ public class HttpKbSource implements KbSource {
 
     private final HttpClient client;
 
-    /** 鉴权头取值（生产 = 环境变量；用例可注入固定值验证"头会带、错误不泄漏"）。 */
+    /**
+     * 鉴权头取值（生产 = 环境变量；用例可注入固定值验证"头会带、错误不泄漏"）。
+     */
     private final java.util.function.Supplier<String> authSupplier;
 
     public HttpKbSource(String baseUrl, Duration connectTimeout, Duration readTimeout, String authEnv) {
@@ -223,12 +225,16 @@ public class HttpKbSource implements KbSource {
         return value;
     }
 
-    /** 连接超时（诊断面用；不涉及鉴权）。 */
+    /**
+     * 连接超时（诊断面用；不涉及鉴权）。
+     */
     public Duration connectTimeout() {
         return this.connectTimeout;
     }
 
-    /** 读超时（诊断面用；不涉及鉴权）。 */
+    /**
+     * 读超时（诊断面用；不涉及鉴权）。
+     */
     public Duration readTimeout() {
         return this.readTimeout;
     }

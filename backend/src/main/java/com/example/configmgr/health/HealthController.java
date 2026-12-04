@@ -50,7 +50,9 @@ public class HealthController {
 		this.readinessService = readinessService;
 	}
 
-	/** 存活：恒 200（draining 也 200），不带任何外部依赖探测。 */
+	/**
+	 * 存活：恒 200（draining 也 200），不带任何外部依赖探测。
+	 */
 	@GetMapping("/live")
 	public ResponseEntity<Map<String, Object>> live() {
 		Map<String, Object> body = new LinkedHashMap<>();
@@ -60,7 +62,9 @@ public class HealthController {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
 	}
 
-	/** 就绪：200 = 可接流量；503 = 摘流（依赖不可用或正在关闭）。 */
+	/**
+	 * 就绪：200 = 可接流量；503 = 摘流（依赖不可用或正在关闭）。
+	 */
 	@GetMapping("/ready")
 	public ResponseEntity<Map<String, Object>> ready() {
 		ReadinessService.Snapshot snapshot = this.readinessService.check();

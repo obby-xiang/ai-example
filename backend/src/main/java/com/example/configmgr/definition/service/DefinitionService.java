@@ -152,8 +152,8 @@ public class DefinitionService {
         stagingRowRepository.deleteByDefCode(code);
         definitionRepository.delete(existing); // fields 随 cascade=ALL + orphanRemoval 删除
 
-        // FR-1.4「变更记录流水」本期落地形态：结构化流水行（动作/对象/前值摘要/来源/时间，无主体维度，
-        // ADR-11b）。落库的 AuditLog 表属 DC-10 的 P2，与 FR-4.4 同口径，见证据文档【待裁决】。
+        // FR-1.4「变更记录流水」本期形态：结构化日志行（动作/对象/前值摘要/来源/时间，无主体维度）。
+        // AuditLog 表尚未落库，当前只写日志。
         log.info("audit action=DELETE_DEFINITION object=def#{} before={} source=ui/api at={}",
                 code, before, LocalDateTime.now());
 

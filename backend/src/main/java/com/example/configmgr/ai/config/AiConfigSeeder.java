@@ -56,7 +56,9 @@ public class AiConfigSeeder implements ApplicationRunner {
 
     private final TransactionTemplate transactionTemplate;
 
-    /** 版本发布（写路径与种子共用的唯一实现）：种子写了数据就必须让别的实例看得见。 */
+    /**
+     * 版本发布（写路径与种子共用的唯一实现）：种子写了数据就必须让别的实例看得见。
+     */
     private final AiConfigVersionPublisher versions;
 
     private final AiConfigIdGenerator idGenerator;

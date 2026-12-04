@@ -76,7 +76,7 @@ export async function confirmIrreversible(options: IrreversibleConfirmOptions): 
 }
 
 /**
- * R-09（用户 2026-10-24 裁决）：发布是不可撤销动作，但**只有 REPLACE 会删除范围内旧行**。
+ * 发布是不可撤销动作，但**只有 REPLACE 会删除范围内旧行**。
  *
  * <p>
  * 复用页面侧同一套复选框确认（{@link confirmIrreversible}），三个入口共用本函数，避免

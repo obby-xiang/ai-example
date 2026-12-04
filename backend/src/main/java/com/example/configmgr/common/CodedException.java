@@ -11,6 +11,8 @@ package com.example.configmgr.common;
  */
 public interface CodedException {
 
-    /** {@link ErrorCodes} 里的码。 */
+    /**
+     * {@link ErrorCodes} 里的码。
+     */
     String getCode();
 }

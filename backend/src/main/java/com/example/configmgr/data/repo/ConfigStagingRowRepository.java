@@ -21,7 +21,9 @@ public interface ConfigStagingRowRepository extends JpaRepository<ConfigStagingR
     @Query("DELETE FROM ConfigStagingRow r WHERE r.taskId = :taskId")
     void deleteByTaskId(@Param("taskId") Long taskId);
 
-    /** 定义级清理：该配置的全部暂存行（删除定义时的级联范围）。 */
+    /**
+     * 定义级清理：该配置的全部暂存行（删除定义时的级联范围）。
+     */
     long countByDefCode(String defCode);
 
     @Modifying

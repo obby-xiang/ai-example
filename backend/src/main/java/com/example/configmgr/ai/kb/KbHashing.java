@@ -4,7 +4,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
-/** sha256 小工具（manifest 的 {@code sha} 与增量判据共用一把尺）。 */
+/**
+ * sha256 小工具（manifest 的 {@code sha} 与增量判据共用一把尺）。
+ */
 public final class KbHashing {
 
     private KbHashing() {
@@ -24,7 +26,9 @@ public final class KbHashing {
         return sha256Hex(text.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** manifest 正文 sha 的唯一口径：去首个 BOM，CRLF/CR 统一为 LF，再按 UTF-8 计算。 */
+    /**
+     * manifest 正文 sha 的唯一口径：去首个 BOM，CRLF/CR 统一为 LF，再按 UTF-8 计算。
+     */
     public static String sha256Text(String raw) {
         return sha256Hex(normalizeText(raw));
     }

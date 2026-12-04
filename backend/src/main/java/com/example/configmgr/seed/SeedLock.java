@@ -39,7 +39,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class SeedLock {
 
-	/** 种子单飞的锁名（{@code app_lock.lock_name}）。 */
+	/**
+	 * 种子单飞的锁名（{@code app_lock.lock_name}）。
+	 */
 	public static final String SEED_LOCK = "seed";
 
 	private static final String HOLDER = holder();
@@ -69,7 +71,9 @@ public class SeedLock {
 		log.info("Seed single-flight lock acquired lockName={} holder={}", lockName, HOLDER);
 	}
 
-	/** 持有者标识（pid@host）：只进 app_lock.holder 与日志，用于回答"这轮种子是哪台播的"。 */
+	/**
+	 * 持有者标识（pid@host）：只进 app_lock.holder 与日志，用于回答"这轮种子是哪台播的"。
+	 */
 	private static String holder() {
 		try {
 			String name = ManagementFactory.getRuntimeMXBean().getName();

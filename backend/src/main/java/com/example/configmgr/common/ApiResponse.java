@@ -10,9 +10,13 @@ import lombok.Setter;
 public class ApiResponse<T> {
     private boolean success;
     private String message;
-    /** 机器可读错误码（仅错误时出现，如 JOB_ALREADY_FINAL），便于前端与验证按码判定 */
+    /**
+     * 机器可读错误码（仅错误时出现，如 JOB_ALREADY_FINAL），便于前端与验证按码判定
+     */
     private String code;
-    /** 文案参数（仅错误且需要参数化时出现；NON_NULL ⇒ 存量响应不新增键） */
+    /**
+     * 文案参数（仅错误且需要参数化时出现；NON_NULL ⇒ 存量响应不新增键）
+     */
     private java.util.Map<String, Object> args;
     private T data;
 

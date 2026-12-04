@@ -24,7 +24,9 @@ public record ToolSnapshot(@JsonProperty("byToolKey") Map<String, ToolDefinition
         return new ToolSnapshot(Map.of(), "none", null);
     }
 
-    /** 按模型侧 name 查找覆盖项（YAML 的 toolKey 与 @Tool(name) 同名时即按名命中）。 */
+    /**
+     * 按模型侧 name 查找覆盖项（YAML 的 toolKey 与 @Tool(name) 同名时即按名命中）。
+     */
     public ToolDefinitionOverride find(String modelName) {
         if (modelName == null) {
             return null;

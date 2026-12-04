@@ -185,8 +185,8 @@ const total = ref(0)
 const page = ref(0)
 // 默认页大小 20。依据 = 业界依据 §8「分页大小主流默认」：GitHub 默认 30/上限 100、Stripe 默认 10/上限 100，
 // 内网小数据量场景推荐"默认 20，可选 20/50/100"；与后端 DataController 的缺省页大小同值
-// （该端点原缺省 50，2026-10-10 数字规格清点裁决⑥ 把前后端统一为 20）。
-// 本值不是新值（前端一直是 20）；改本值须连带改后端 DataController 的 defaultValue 与上方 :page-sizes 选项表。
+// （前后端统一为 20）。
+// 改本值须连带改后端 DataController 的 defaultValue 与上方 :page-sizes 选项表。
 const size = ref(20)
 const loading = ref(false)
 
@@ -242,7 +242,7 @@ function applyDefSelection(code: string): void {
   scopeKey.value = ''
   draftModel.value = emptyDraftModel()
   page.value = 0
-  // 批次5A：页面级上下文「声明即全集」。数据页只拥有「正在浏览哪个定义」（selectedDefs），
+  // 页面级上下文「声明即全集」。数据页只拥有「正在浏览哪个定义」（selectedDefs），
   // 任务态（taskId / taskStatus / step / 查询条件 / 导入模式）显式声明为中性值 ——
   // 从向导点进数据页时，残留的任务上下文会让后端按 task:* 披露工具、还会让只读守卫误拒写事件。
   workspace.enterPage({
@@ -361,7 +361,7 @@ function onSizeChange(next: number): void {
 }
 
 onMounted(async () => {
-  // 批次5A：进页即复位页面级上下文（未声明的一律回中性值）。定义选中集由 refreshDefinitions →
+  // 进页即复位页面级上下文（未声明的一律回中性值）。定义选中集由 refreshDefinitions →
   // applyDefSelection 随后声明（数据页拥有「正在浏览哪个定义」这一项），此处不预置。
   workspace.enterPage({
     pageId: 'data',

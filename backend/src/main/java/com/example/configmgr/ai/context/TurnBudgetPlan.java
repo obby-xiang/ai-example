@@ -41,39 +41,61 @@ import com.example.configmgr.common.ErrorCodes;
  */
 public final class TurnBudgetPlan {
 
-	/** 判定动作（线上/日志取 {@link #name()}）。 */
+		/**
+	 * 判定动作（线上/日志取 {@link #name()}）。
+	 */
 	public enum Action {
 
-		/** 未达阈值：原样发下一跳。 */
+				/**
+		 * 未达阈值：原样发下一跳。
+		 */
 		PROCEED,
 
-		/** 达 L1 线：只清旧工具结果（本地动作，无模型调用）。 */
+				/**
+		 * 达 L1 线：只清旧工具结果（本地动作，无模型调用）。
+		 */
 		CLEAR_TOOL_RESULTS,
 
-		/** 达收尾线：追加收尾指令 + 武装本轮（此后工具不再执行）。 */
+				/**
+		 * 达收尾线：追加收尾指令 + 武装本轮（此后工具不再执行）。
+		 */
 		WRAP_UP,
 
-		/** 估算已达硬上限：先落定已执行记录，再以 {@code CONTEXT_OVERFLOW} 收尾，不发这一发请求。 */
+				/**
+		 * 估算已达硬上限：先落定已执行记录，再以 {@code CONTEXT_OVERFLOW} 收尾，不发这一发请求。
+		 */
 		OVERFLOW
 
 	}
 
-	/** 跳过原因：上限未知（降级态，不做比例判定）。 */
+		/**
+	 * 跳过原因：上限未知（降级态，不做比例判定）。
+	 */
 	public static final String REASON_LIMIT_UNKNOWN = "turn_limit_unknown";
 
-	/** 未达 L1。 */
+		/**
+	 * 未达 L1。
+	 */
 	public static final String REASON_UNDER_THRESHOLD = "turn_under_threshold";
 
-	/** 达 L1：只清旧工具结果。 */
+		/**
+	 * 达 L1：只清旧工具结果。
+	 */
 	public static final String REASON_L1 = "turn_l1_tool_result_clearing";
 
-	/** 达收尾线：让模型收尾并停止新副作用。 */
+		/**
+	 * 达收尾线：让模型收尾并停止新副作用。
+	 */
 	public static final String REASON_WRAP_UP = "turn_wrap_up";
 
-	/** 估算越过硬上限。 */
+		/**
+	 * 估算越过硬上限。
+	 */
 	public static final String REASON_OVERFLOW = "turn_overflow";
 
-	/** 收尾指令被连续无视（armed 后仍反复请求工具），按硬停处理。 */
+		/**
+	 * 收尾指令被连续无视（armed 后仍反复请求工具），按硬停处理。
+	 */
 	public static final String REASON_WRAP_UP_IGNORED = "turn_wrap_up_ignored";
 
 	/**
@@ -173,7 +195,9 @@ public final class TurnBudgetPlan {
 	private TurnBudgetPlan() {
 	}
 
-	/** 判定（纯函数；{@code request == null} 按"上限未知"降级）。 */
+		/**
+	 * 判定（纯函数；{@code request == null} 按"上限未知"降级）。
+	 */
 	public static Decision plan(Request request) {
 		if (request == null) {
 			return new Decision(Action.PROCEED, 0d, 0, 0, 0, true, REASON_LIMIT_UNKNOWN);

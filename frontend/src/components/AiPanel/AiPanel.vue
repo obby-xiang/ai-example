@@ -144,7 +144,7 @@
       <!-- S6 批1（长内容审计 #7）：通知文本包一层 span —— 原为匿名 flex 项，不可 min-w-0 缩也不可折行，
            后端 5xx 长文案会顶开通知槽（或被他处 overflow-hidden 硬裁）。 -->
       <span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{{ noticeText }}</span>
-      <!-- 批次2（N5）：409 SESSION_BUSY 的恢复入口 —— 通知文案不暴露 runId/重挂术语，
+      <!-- 409 SESSION_BUSY 的恢复入口 —— 通知文案不暴露 runId/重挂术语，
            动作把用户带回**仍在进行**的那一轮（store 适配器，见 recoveryBridge 注释）。 -->
       <button
           v-if="canReturnToActiveRun()"
@@ -218,10 +218,10 @@
 
     <!-- 消息流（蓝本 AiPanel.vue:21-89）；R-154 #5：外层 relative 壳承载「回到底部」浮钮 -->
     <div class="flex-1 relative min-h-0 flex flex-col">
-      <!-- R-161：role="log" 补滚动容器（无障碍，无视觉影响）；R-163B G2：overflow-x-hidden 止血横滚条。
-           R-165 S5a 项 8：滚动条细化 —— 6px 圆角半透明（demo 14a 口径），任意变体类写在模板类串上
+      <!-- role="log" 补滚动容器（无障碍，无视觉影响）；overflow-x-hidden 止血横滚条。
+           滚动条细化 —— 6px 圆角半透明，任意变体类写在模板类串上
            （禁改 tailwind.config.js、禁手写 CSS）。
-           2026-10-29 返修：`[overflow-anchor:none]` **只在跟随态**挂 —— 跟随态我们自己按 measured size
+           `[overflow-anchor:none]` **只在跟随态**挂 —— 跟随态我们自己按 measured size
            补偿，原生锚定再补一次就是双份；用户上翻后我们不做任何补偿，位置只能交给浏览器锚定
            （否则 mermaid / 图片 / 字体在视口上方落地时，阅读位置会跳）。
            平滑回底（`scroll-smooth`）也挂在这条 `:class` 上（见 backToBottom 注释）—— 本绑定每次重渲
@@ -355,7 +355,7 @@
                 <!-- 消息体：块分派（批4④ A5' → R-154 单卡化）——groupParts 把段序列分派为 text/activity 块；
                      R-154 #13+14 起 activity 恒为单段卡（组壳已拆），展开态读 store 三态
                      （expandedBlocks ?? defaultExpanded，D4/D6/D-C6）；key 用块稳定 id
-                     （成员 toolCallId / kind-seg，加消息命名空间前缀，收口修 F1/红队 M-1），禁用数组下标（§7 R4-3 / D5）。 -->
+                     （成员 toolCallId / kind-seg，加消息命名空间前缀），禁用数组下标。 -->
                 <template v-for="(block, bi) in blocksOf(m)" :key="block.id">
                   <!-- R-163 T1 正文块：markdown-it → DOMPurify 白名单 → v-html 唯一链路。 -->
                   <!-- R-163B G4 → R-165 S5b：v-html 内交互（代码块复制 / mermaid 卡四钮：复制源码 · tab 切换 ·
@@ -738,9 +738,9 @@
                                   <!-- GF-B：生成式表单挂起 —— 渲染 FormRenderer 等用户填写（同 toolCallId 可重发/取消） -->
                                   <!-- T2a-D#3（D10 不扩判据）：同 toolCallId 至多一个 FormRenderer —— 只渲染在宿主
                                        消息（最后一条持该挂起调用的消息）上；非宿主消息不再出独立 tag 列（D-C7 已删） -->
-                                  <!-- 2026-10-20 卡面一致性裁决（demo 场景四）：嵌入态**单框** —— FormRenderer 走
+                                  <!-- 卡面一致性：嵌入态**单框** —— FormRenderer 走
                                        flat（自绘描边/底色/外边距整块退役，只剩字段与操作行），外框由统一卡容器承担；
-                                       时限脚注随去超时裁决退役（表单一直可填）。 -->
+                                       无时限脚注（表单一直可填）。 -->
                                   <FormRenderer
                                       v-if="liveForm && liveForm.toolCallId === part.toolCallId && m.id === formHostMessageId"
                                       :key="liveForm.toolCallId"
@@ -763,7 +763,7 @@
                                        —— 此时活动表单已置 submitted（`liveForm` 不再提供表单），卡由上方
                                        `isReadOnlyLike` 的只读体分支承接（`ro-form-*` + 段上的 `submittedValues`），
                                        这里不再重复渲一份：不闪普通工具卡 / 不闪 schema，结局帧到达后形态不变。
-                                       AR-07（批次4 集成返修）：排队中的表单一律有说明 + 取消出口 ——
+                                       排队中的表单一律有说明 + 取消出口 ——
                                        它还没轮到呈现，不能靠"卡体空白"让用户以为坏了；也不能逼用户先处理
                                        前面那张才能收口这一张（取消出口恒在）。运行态到期时本块与卡头下方的
                                        「本轮运行态已失效」提示并存：到期只说明后端保留期，不改变"这张仍可
@@ -839,7 +839,7 @@
                   </template>
                 </template>
 
-                <!-- 批次 7C：>10k 字符的本条消息只出**一条**中性降级提示（消息 id 维度，不是段维度；
+                <!-- >10k 字符的本条消息只出**一条**中性降级提示（消息 id 维度，不是段维度；
                      `renderMarkdown` 只在该消息首个降级帧返回文案，后续帧/重渲不重复）。 -->
                 <div
                     v-if="degradeNotices[degradeNoticeKey(m.id)]"
@@ -959,7 +959,7 @@
                   <!-- 失败/断流的最后一条助手消息统一给「继续」：无论有无正文/思考，都走正常发送并显示一条
                        「继续」用户消息；停止/取消、unconfirmed、非末轮不出。配额错误卡已带「继续」时，
                        元信息行不再重复（见 isErrorCardContinueVisible）。
-                       普通 regenerate 本批不做 ⇒ **入口不渲染**（无禁用 / unsupported 死 UI）。 -->
+                       普通 regenerate 不做 ⇒ **入口不渲染**（无禁用 / unsupported 死 UI）。 -->
                   <button
                       v-if="canShowContinue(m)"
                       type="button"
@@ -1136,7 +1136,7 @@
             @blur.capture="onComposerBlur"
         />
         <div class="relative flex items-center gap-[6px] px-[9px] pb-[7px] pt-0">
-          <!-- 批 F · F1（用户裁决 2026-10-22）：参数 popover 整段退场（批 E · E1 只移了模型选择器）。
+          <!-- 参数 popover 整段退场（只保留模型选择器）。
                底栏左端不再有任何选择/调参面，默认模型与参数一律由后端配置决定
                （请求既不携带 modelId，也不携带 params）；后端 allow.userParams 门控与能力保留。
                发送/停止钮与 ContextPill 的位置不动。 -->
@@ -1177,7 +1177,7 @@
           </button>
         </div>
       </div>
-      <!-- M5（复审）：播报节流 —— 计数文本自身**不带** aria-live（否则每敲一个字都播报一次），
+      <!-- 播报节流 —— 计数文本自身**不带** aria-live（否则每敲一个字都播报一次），
            改由这个屏读专用 live region 只在**档位切换**时说话：其文本在一个档位内是常量，
            DOM 文本因此只在"余量不足/到顶/超限"的跃迁上变化。 -->
       <span class="sr-only" data-testid="composer-count-live" aria-live="polite">{{ composerTierAnnouncement }}</span>
@@ -1356,7 +1356,7 @@
  * - 工具卡四态（调用中/成功/失败/待执行·待确认按通道）并展示参数与结果 —— 蓝本是"已执行工具 X"单标签；
  * - 生成式表单挂起卡（GF-B）：generative_form 帧渲染 FormRenderer 等用户填写，取消/超时带
  *   cancelled:true 回灌 —— 蓝本无此前端工具通道；
- * - HITL 卡片：确认/拒绝双路径（无原因输入、无倒计时 —— 2026-10-20 去超时裁决与 H1 口径）；
+ * - HITL 卡片：确认/拒绝双路径（无原因输入、无倒计时）；
  * - 409/503 降级提示与恢复最终失败提示（自动重试、对账与续收过程静默）；
  * - 头部「新建对话」文字按钮 + 空态页签语义小字（苞 A 项 1）：确认后清空当前会话并换新 sessionId
  *   （旧会话由 `DELETE /api/ai/session/{sessionId}` 完整销毁）—— 蓝本无"重开"入口；
@@ -1376,7 +1376,7 @@
  * 骨架屏（el-skeleton）/ 操作行 tip 气泡** 一并零 EP 承载，同口径纯 Tailwind；
  * 门卡的 el-input/el-button 与空态的 el-button/el-icon 同步退场（原生 textarea/button/span）。
  * R-165 S3a 收口：**输入区 composer**（el-textarea + el-button 全退）改原生结构——
- * 问题4 composer v2（2026-10-19）起 rows=1 + `field-sizing:content`（1 行 40px 起 / 4 行 101px 封顶）、
+ * composer：rows=1 + `field-sizing:content`（1 行 40px 起 / 4 行 101px 封顶）、
  * 白底 focus-within shell + 28×28 圆形钮（停止 #1f2328 白方块 / 发送 #2563eb 白图标）；
  * 同批按指挥官裁决收三项：R6 消息行撤 `mb-3.5`（间距回归元信息行单值 18px）、
  * R7 fab 回 `bottom-3`、R11 error 级通知改 v7 `.enotice` 红族（普通通知保持灰底虚线）。
@@ -1395,12 +1395,11 @@
  * ⑤ 长表格双区（表头不滚 + 表体内滚 + 横滚联动）；⑥ 长消息折叠 184px
  * + 遮罩绝对值写法；⑦ 复制全图标化 + 绿勾 2s 反馈（代码块 / mermaid 源码 / 消息复制）；
  * ⑧ 6px 圆角半透明滚动条（任意变体类）；⑨ focus-visible 聚焦环；⑩ GF 取消钮聚拢右对齐。
- * R-165 S5b（demo v7.7 裁决区 12 + 07 双态重做）：mermaid 卡改「卡头分段 tab 预览 | 源码」双态
- * （底部「查看源码」钮退役）+ 卡头右端图标钮组（缩放读数 / 复位 / 全屏）；预览态固定可用高度
- * + overflow-hidden，首次/复位完整适配居中，滚轮缩放 + transform 拖拽平移，放大后局部裁切；
- * 源码态限高内滚 mono 盒 + 复制源码图标钮（绿勾反馈沿用 S5a 统一机制）；全屏查看器重做
- * （scrim + 白容器 · 指针锚定缩放 · transform 平移 · 6 钮工具条 · Esc/点 scrim 关闭 · role=dialog）。
- * 结构类名换 `mmdc` 前缀（旧 `.mmd*` CSS 规则零引用但本批禁删禁改，S5c 统一拆）。
+ * mermaid 卡：卡头分段 tab「预览 | 源码」双态 + 卡头右端图标钮组（缩放读数 / 复位 / 全屏）。
+ * 预览态固定可用高度 + overflow-hidden，首次/复位完整适配居中，滚轮缩放 + transform 拖拽平移，
+ * 放大后局部裁切；源码态限高内滚 mono 盒 + 复制源码图标钮（绿勾反馈与其它复制钮同一机制）；
+ * 全屏查看器：scrim + 白容器 · 指针锚定缩放 · transform 平移 · 6 钮工具条 · Esc/点 scrim 关闭 · role=dialog。
+ * 结构类名使用 `mmdc` 前缀（`.mmd*` CSS 规则当前零引用）。
  *
  * AI 卡片治理现行口径：普通工具、HITL 与主面板 GF 共用 BusinessCardHeader；
  * 卡头只显示当前单一状态，所有正式卡片均可手动折叠，未触碰时按状态矩阵取默认展开。
@@ -1575,7 +1574,7 @@ function resetFormAttachmentAbort(): void {
 }
 
 /**
- * 批次6A：消息流（`role="log"`）的 `aria-busy` —— 加载与流式两种"还在变"的状态。
+ * 消息流（`role="log"`）的 `aria-busy` —— 加载与流式两种"还在变"的状态。
  *
  * - 历史加载期（骨架屏）：整段内容尚未对账完；
  * - 任一轮在流式（含刷新在途/续跑）：内容仍在增长。
@@ -1678,8 +1677,7 @@ watch(
 )
 
 /**
- * 批次2 的恢复与轮次动作**唯一适配层**（批次3 起 store 由本批维护；适配层保留，
- * 继续隔离字段/动作名的变化，避免模板直接拼状态）。
+ * 面板的恢复与轮次动作**唯一适配层**：继续隔离字段/动作名的变化，避免模板直接拼状态。
  *
  * <p>面板只经下面这组函数读状态 / 调动作；store 侧字段或 action 名变化时**只改这里**。
  * 已对齐 store 的实际契约（类型化直读，不再按候选名嗅探）：`manualRecovery`、
@@ -1693,7 +1691,7 @@ watch(
  * <li>继续：失败/断流的最后一条助手消息，无论有无正文/思考，都走正常
  *     `send('继续')`，立即显示用户消息并新建普通轮次；停止/取消、unconfirmed、非末轮不出。
  *     配额错误卡带「继续」时，元信息行不重复该入口。
- *     普通 regenerate = **本批不做、入口整体隐藏**（无禁用 / unsupported 死 UI，也不本地截断重发）。</li>
+ *     普通 regenerate = **不做、入口整体隐藏**（无禁用 / unsupported 死 UI，也不本地截断重发）。</li>
  * </ul>
  */
 
@@ -2033,7 +2031,7 @@ function errorCardActionLabel(message: ChatMessage): string {
 }
 
 /**
- * 错误卡动作是否可见（批次2 / AR-17）：quota 卡的「继续」按 {@link isErrorCardContinueVisible}；
+ * 错误卡动作是否可见：quota 卡的「继续」按 {@link isErrorCardContinueVisible}；
  * 其它变体的动作维持既有入口。不满足条件的动作**直接隐藏**，不做禁用 / unsupported 死 UI。
  */
 function isErrorCardActionVisible(message: ChatMessage): boolean {
@@ -2235,10 +2233,10 @@ function isMsgCopied(id: string): boolean {
 }
 
 /**
- * M-15（2026-10-29）：**探针失败**不等于"服务不可用"。
+ * **探针失败**不等于"服务不可用"。
  *
- * <p>`available` 来自健康探针：一次网络抖动 / 代理 502 / 体形态不符就会把它打成 false，而旧实现
- * 直接拿它当发送闸 —— 发送钮、Enter 与空态 chips 一起被禁用。现在把两者分开：
+ * <p>`available` 来自健康探针：一次网络抖动 / 代理 502 / 体形态不符就会把它打成 false，
+ * 不能直接拿它当发送闸 —— 那会让发送钮、Enter 与空态 chips 一起被禁用。两者必须分开：
  * <ul>
  * <li>探针**成功且明确说不可用**（`health !== null && available === false`）⇒ 仍按降级限制；</li>
  * <li>探针**失败 / 尚未探测**（`health === null`）⇒ 不拦发送、也不在首屏挂状态提示；
@@ -2248,13 +2246,13 @@ function isMsgCopied(id: string): boolean {
  */
 const healthBlocksSend = computed(() => ai.health !== null && ai.available === false)
 /**
- * Task 4 返修 C2/M1：身份未就绪时**发送禁用**（不是静默失败）。
+ * 身份未就绪时**发送禁用**（不是静默失败）。
  * - 目录不可用（端点缺失/失败/空目录）⇒ 明确不可用态，面板给横幅 + 重试；
  * - 发号未完成（`sessionReady === false`）⇒ 同样关发送闸，避免"点了没反应"。
  */
 const identityBlocked = computed(() => ai.directoryStatus !== 'ready' || !ai.sessionReady)
 /**
- * 身份横幅（返修 I-2 / round3）：目录不可用 **或** 发号**确实失败**（`sessionIssueFailed`）。
+ * 身份横幅：目录不可用 **或** 发号**确实失败**（`sessionIssueFailed`）。
  * "正在发号"不是失败 —— 只用 `sessionReady=false` 判会导致每次切身份/首启都闪一次红条。
  */
 const identityRetryVisible = computed(
@@ -2651,7 +2649,7 @@ watch(
 /**
  * R-163 T1：正文 Markdown 渲染（markdown-it → DOMPurify → v-html 唯一链路的组件侧）。
  *
- * 批次 7A：缓存拆成**两张互不挤占的表**：
+ * 缓存拆成**两张互不挤占的表**：
  * - 流式块：按块稳定 key 只保留「最后一帧」（`text + flush tick` 相同才命中），每帧不会挤掉历史；
  * - 历史块：组件级 LRU，键含**内容指纹**（长度 + FNV-1a hash），命中时再比对原文，避免
  *   「同长不同文」误命中；容量同时受块数与字节预算约束，命中即刷新队尾。
@@ -2683,7 +2681,7 @@ interface MdStreamEntry {
 }
 
 /**
- * 批次 7C：>10k 降级提示的消息级展示态。
+ * >10k 降级提示的消息级展示态。
  *
  * `renderMarkdown` 的 `degradeNotice` 只在该消息首个降级帧返回一次；组件把它记在**消息 id**
  * 维度（不是段维度），模板只在消息尾部渲染一条中性提示。命中缓存时从缓存条目取回同一条文案，
@@ -2784,7 +2782,9 @@ watch(
     }
 )
 
-/** 可观测性（批次 7A）：命中/未命中不直接暴露 UI，供回归测试与后续 profile 打点。 */
+/**
+ * 可观测性：命中/未命中不直接暴露 UI，供回归测试与后续 profile 打点。
+ */
 let markdownHtmlCalls = 0
 let historyMdHits = 0
 let historyMdMisses = 0
@@ -3503,7 +3503,7 @@ watch(mmdViewerOpen, (open) => {
  * 预览态内联缩放/平移 + 源码态 200px 内滚 + 卡头图标钮组（复位/全屏）。
  * 卡片下外边距 `mb-3.5`（S5a 项 1 统一卡片节奏）。
  *
- * 性能专项（2026-10-24）：水合改为 **IntersectionObserver 门控** —— 只有进入消息容器视口
+ * 水合用 **IntersectionObserver 门控** —— 只有进入消息容器视口
  * （rootMargin 200px）的源码块才真正渲染 SVG，完成后即 unobserve；长会话的历史消息不再在
  * 打开面板的瞬间排队渲染。无 IO 实现的环境（jsdom / 老浏览器）退化为立即渲染（行为兼容）。
  */
@@ -3783,14 +3783,14 @@ function toggleBlock(block: Block): void {
 }
 
 /**
- * 批次 7A → 2026-10-29 返修（导出过程整屏闪）：消息 / 块渲染边界。
+ * 消息 / 块渲染边界。
  *
- * `v-memo` 的依赖必须**只覆盖本消息模板真实读取的值**。旧实现把 `ai.loading` / `ai.runPhase` /
+ * `v-memo` 的依赖必须**只覆盖本消息模板真实读取的值**。若把 `ai.loading` / `ai.runPhase` /
  * `ai.activeRunId` / 末条消息 id 这些**全局**现场并进了每一条消息行：任何一次收流开始/结束、
  * 挂起、恢复或换轮都会让**整列**消息行一起失效（长会话 = 全量重渲正文 + 卡片派生重算），
  * 在单轮密集出帧的场景表现为整屏闪一下。
  *
- * 现行口径：全局现场只以**本消息的判定结果**入场（`activityStateOf` / `isBlockExpanded`
+ * 全局现场只以**本消息的判定结果**入场（`activityStateOf` / `isBlockExpanded`
  * 等）—— 结果没变 ⇒ 本行不失效（历史消息一格不动）；结果变了 ⇒ 本行照常
  * 更新（末条消息的呼吸点、挂起等待、卡展开态、继续入口都在）。
  * 输入框 `inputText` 是组件本地态，不在这些依赖里 —— 打字只重渲 composer，不重渲消息列表。
@@ -4515,7 +4515,7 @@ function reasonText(part: ToolPart): string {
   return conflictRows(part).length > 0 ? reasonHeadline(reason) : reason
 }
 
-// ── 批次6A（N8 / N9）：给人看的话 / 给模型与排障看的话，分层展示 ─────────────
+// ── 给人看的话 / 给模型与排障看的话，分层展示 ─────────────
 
 /** 诊断分层的**人话**词条（与 `utils/parts.ts#partDiagnosticOf` 的三分类一一对应）。 */
 const DIAGNOSTIC_HUMAN_KEY: Record<PartDiagnostic, string> = {
@@ -4728,7 +4728,7 @@ const SKELETON_BARS = ['w-[72%]', 'w-[92%]', 'w-[58%]', 'w-[85%]'].map((w) => `$
  * 此口；调度侧的重复触发（DOM 补丁后复测 + RO）在这一层按「是否已在底部」去重。
  */
 function pinBottomTo(wrap: HTMLElement, target: number): void {
-  // 批次 7A：同一帧里的多个钉底信号可能都走到这里。已在底部时直接返回，
+  // 同一帧里的多个钉底信号可能都走到这里。已在底部时直接返回，
   // 不再重复写 scrollTop / 开静默期 —— 否则每帧多出一次「写-读」布局回合。
   if (bottomDist(wrap) <= 1) {
     followBottom.value = true
@@ -4810,7 +4810,7 @@ async function loadEarlierHistory(): Promise<void> {
  */
 
 /**
- * 2026-10-30 用户直裁：编辑 = **只把该条正文回填到输入框并聚焦**。
+ * 编辑 = **只把该条正文回填到输入框并聚焦**。
  *
  * <p>不发送、不重跑、不删除/截断原消息、不设编辑/重跑锚点：之后用户自己点发送，
  * 就是一条普通新消息（`send` 不再有改写/截断分支，见 send）。
@@ -4861,7 +4861,7 @@ function isFailedLastAssistant(message: ChatMessage): boolean {
  * 继续：失败/断流的最后一条助手消息，无论有无正文/思考都可出（正常发送一条用户可见的
  * 「继续」，不删历史）；停止/取消、unconfirmed、非末轮不出。
  * 配额错误卡或统一恢复错误条已带动作时，元信息行不重复该入口。
- * 普通 regenerate：本批不做；恢复期间继续入口保留但禁用，不发起新轮。
+ * 普通 regenerate：不做；恢复期间继续入口保留但禁用，不发起新轮。
  */
 function canShowContinue(message: ChatMessage): boolean {
   return !recoveryErrorVisible.value && isFailedLastAssistant(message) && !isErrorCardContinueVisible(message)
@@ -4884,9 +4884,9 @@ const ICON_BTN_ON_BLUE = 'is-on text-[#2563eb] bg-[#eff4ff]'
 const ICON_BTN_ON_RED = 'is-on text-[#c0392b] bg-[#fdf1ef]'
 
 /**
- * R-163 T3：赞踩本地态（选中互斥、可取消）+ 上报（ rating=0=取消，幂等 upsert 在后端）。
+ * 赞踩本地态（选中互斥、可取消）+ 上报（ rating=0=取消，幂等 upsert 在后端）。
  *
- * L-80（反馈失败静默）：上报失败 ⇒ **回退选中态** + 一条人话提示。旧实现乐观置位后
+ * 上报失败 ⇒ **回退选中态** + 一条人话提示。若乐观置位后
  * `void` 掉结果，失败时按钮停在"已赞"而服务端什么都没记 —— 用户以为记上了。
  * 回退目标取**点击前**的本地态（可能是"没选"或反向选中），不是简单置 0。
  */
@@ -4961,15 +4961,15 @@ async function send(): Promise<void> {
     return
   }
   if (!ai.canSend) {
-    // 批G · G6（用户直裁 2026-10-22）：在途轮里发送**不响应且零提示** —— 草稿保留在输入框，
+    // 在途轮里发送**不响应且零提示** —— 草稿保留在输入框，
     // 不弹 notice。同源规格见下方 onComposerKeydown 的「流式中 preventDefault 后静默返回」。
     return
   }
-  // Task 4 返修 C2：身份目录不可用 / 尚未发号 ⇒ 发送闸关闭（按钮已 disabled，这里兜住回车路径）。
+  // 身份目录不可用 / 尚未发号 ⇒ 发送闸关闭（按钮已 disabled，这里兜住回车路径）。
   if (identityBlocked.value) {
     return
   }
-  // R-157 #4 → R-161：发送即统一 pinBottom 强制钉底（上滑暂停不挡住主动发送）。
+  // 发送即统一 pinBottom 强制钉底（上滑暂停不挡住主动发送）。
   pinBottom()
   const generation = ++sendGeneration
   inputText.value = ''
@@ -5094,7 +5094,7 @@ async function copyMessage(message: ChatMessage): Promise<void> {
 }
 
 /**
- * 新建对话（苞 A 项 1 + 2026-10-25 会话销毁口径）：确认后清屏 + 换新 sessionId +
+ * 新建对话（会话销毁口径）：确认后清屏 + 换新 sessionId +
  * 完整销毁旧会话（服务端 purge；前端按响应 clientCleanup 精确清镜像/草稿）。
  */
 const newChatDialogRef = ref<HTMLDialogElement | null>(null)
@@ -5146,7 +5146,7 @@ function isGateSyncing(toolCallId: string): boolean {
   return ai.gateSubmissionOf(toolCallId)?.syncing === true
 }
 
-// ── 批4-D（用户 2026-10-23 裁决）：不可撤销确认卡的复选框 ──────────────────────
+// ── 不可撤销确认卡的复选框 ──────────────────────────────────────────────────────
 
 /** 该卡是否已勾选（普通确认卡无复选框，恒 false —— 也不参与任何禁用判据）。 */
 function isGateAcked(toolCallId: string): boolean {
@@ -5245,7 +5245,7 @@ function onFormCancel(): void {
 }
 
 /**
- * AR-07（批次4 集成返修）：该 toolCallId 在队列里的**位次**（1 起；0 = 不在队列）。
+ * 该 toolCallId 在队列里的**位次**（1 起；0 = 不在队列）。
  *
  * 卡面只显示"第几张 / 共几张"（到达序），不自己维护第二份顺序 —— 顺序的唯一真值在
  * store 的 `queuedForms`（实时帧与刷新恢复共用同一队列）。
@@ -5286,11 +5286,10 @@ function onFormDraft(values: Record<string, unknown>): void {
 
 // 批2（权威翻转）：滚动指纹基本为 **parts 口径**（§6.3 清单）—— messages.length + 末消息段数 +
 // 末段的 kind/文本长度/段状态。内容增量都体现在"末段文本长度"上，工具帧的状态变化体现在"末段 status"。
-// 收口修 F8（红队 O-2，注释级订正）：末项**仍读旧投影** `last.pendingCall.status` —— 挂起段的
-// requiresAction 翻转/收敛只改派生投影、未必改末段自身 status，故保留投影读点兜底触发跟随；
-// 原注释「无需读旧投影（content/toolRuns）即可触发跟随」与实现不符，按实现残留如实对齐。
+// 末项**仍读旧投影** `last.pendingCall.status` —— 挂起段的
+// requiresAction 翻转/收敛只改派生投影、未必改末段自身 status，故保留投影读点兜底触发跟随。
 //
-// 2026-10-29 返修（导出过程整屏闪）：本指纹**不再直接滚**，只做两件事 —— 标脏用户长消息的 measure，
+// 本指纹**不再直接滚**，只做两件事 —— 标脏用户长消息的 measure，
 // 以及把"内容增量"作为尺寸变化的证据交给统一调度。状态位（tailStatus / pendingCall.status）留在
 // 指纹里只为"再测一次"，量出来尺寸没变就不滚。
 watch(
@@ -5329,7 +5328,7 @@ watch(
 )
 
 /**
- * 2026-10-29 返修（导出过程整屏闪）：stick-to-bottom 的唯一入口。
+ * stick-to-bottom 的唯一入口。
  *
  * <h2>业界口径</h2>
  * 主流实现（`use-stick-to-bottom` 一类库 / Slack·ChatGPT 的做法）= **尺寸驱动的跟随**：
@@ -5343,7 +5342,7 @@ watch(
  *     跟随态我们自己补偿，两边同时生效就是各补一次；上翻后我们不再补偿，
  *     此时锚定是唯一的"保位置"手段，必须交回浏览器。</li>
  * </ol>
- * 旧实现把钉底直接挂在滚动指纹上（含尾部状态），且 watch 与 RO 各钉一次 ⇒ 一次内容变化最多写
+ * 若把钉底直接挂在滚动指纹上（含尾部状态），且 watch 与 RO 各钉一次 ⇒ 一次内容变化最多写
  * 两次 scrollTop，叠加原生锚定就是"整屏闪 / 来回跳"。
  */
 /** 内容层最近一次测得的 scrollHeight；`null` = 还没测到（jsdom 无布局时恒 0）。 */
@@ -5407,11 +5406,11 @@ function stickToBottomIfSized(): void {
 }
 
 /**
- * 批次 7A：消息视口观察器 / 横滚捕获监听随 `ai.expanded` 迁移。
+ * 消息视口观察器 / 横滚捕获监听随 `ai.expanded` 迁移。
  *
- * 面板用 `v-if/v-else` 切换收起条与完整面板，但组件实例不卸载 —— 旧实现只在 onMounted 绑定、
+ * 面板用 `v-if/v-else` 切换收起条与完整面板，但组件实例不卸载 —— 只在 onMounted 绑定、
  * onBeforeUnmount 解绑，收起后观察器仍持有已脱离的 DOM，展开后 RO / 横滚联动 / mermaid 水合都
- * 指向旧树。现在收起即解绑并清空 `mermaidPending`，展开后按新 DOM 重新绑定，不等组件卸载。
+ * 指向旧树。收起即解绑并清空 `mermaidPending`，展开后按新 DOM 重新绑定，不等组件卸载。
  */
 let msgResizeObserver: ResizeObserver | null = null
 let msgScrollBound: HTMLElement | null = null
@@ -5539,7 +5538,7 @@ watch(() => ai.expanded, async (expanded) => {
 })
 
 /**
- * R-161（RC-1/2 修复）→ 批 D · D2② → 2026-10-29 返修：RO 只**上报**尺寸变化。
+ * RO 只**上报**尺寸变化。
  *
  * 「只增高度、不进滚动指纹」的内容插入（确认门 / 生成式表单 / 工具卡 / 折叠展开）由
  * ResizeObserver 兜底：观测**内容层**（{@link msgContentRef}）—— 滚动容器
@@ -5580,7 +5579,7 @@ function onContentResized(entries: ResizeObserverEntry[] = []): void {
   scheduleStickToBottom()
 }
 
-/** 身份不可用/会话未就绪时的统一重试（横幅按钮）：先重试目录，再发号（返修 I-2）。 */
+/** 身份不可用/会话未就绪时的统一重试（横幅按钮）：先重试目录，再发号。 */
 function retryIdentity(): void {
   void ai.retryIdentitySession()
 }
@@ -5621,7 +5620,7 @@ onBeforeUnmount(() => {
     clearTimeout(timer)
   }
   fadeTimers.clear()
-  // 批次 7A：统一从绑定点解绑（RO / 横滚捕获 / mermaid IO / pending），与收起路径同一函数。
+  // 统一从绑定点解绑（RO / 横滚捕获 / mermaid IO / pending），与收起路径同一函数。
   detachMessageViewObservers()
   for (const timer of copyFlashTimers.values()) {
     window.clearTimeout(timer)
@@ -5641,13 +5640,13 @@ onBeforeUnmount(() => {
   }
   // 问题1 偏差修正批 aj14d ②：注销流式防抖 flush 回调（面板卸载后不再重入渲染）
   setStreamFlushHandler(null)
-  // 批次 7A：组件销毁时释放两张 Markdown 缓存（收起/展开不销毁，缓存保留以复用）。
+  // 组件销毁时释放两张 Markdown 缓存（收起/展开不销毁，缓存保留以复用）。
   clearHistoryMdCache()
   clearStreamMdCache()
   ai.stopWorkspaceSync()
 })
 
-/** 批次 7A 可观测面：只读调试视图（回归测试 / 后续 profile 用，不参与 UI 渲染）。 */
+/** 可观测面：只读调试视图（回归测试 / 后续 profile 用，不参与 UI 渲染）。 */
 defineExpose({
   __batch7aDebug: {
     get mermaidPendingSize() {

@@ -24,13 +24,19 @@ import org.apache.commons.lang3.ObjectUtils;
  */
 public final class CompactionFuse {
 
-	/** 熔断态：闭合（正常）。 */
+		/**
+	 * 熔断态：闭合（正常）。
+	 */
 	public static final String CLOSED = "closed";
 
-	/** 熔断态：打开（跳过 L2/L3，只留 L1）。 */
+		/**
+	 * 熔断态：打开（跳过 L2/L3，只留 L1）。
+	 */
 	public static final String OPEN = "open";
 
-	/** 熔断态：半开（冷却到点，放一次摘要尝试）。 */
+		/**
+	 * 熔断态：半开（冷却到点，放一次摘要尝试）。
+	 */
 	public static final String HALF_OPEN = "half_open";
 
 	private final AiProperties.Context config;
@@ -39,7 +45,9 @@ public final class CompactionFuse {
 		this.config = ObjectUtils.getIfNull(config, AiProperties.Context::new);
 	}
 
-	/** 本次是否允许摘要（L2/L3）。{@code open} 且未到冷却点 ⇒ false。 */
+		/**
+	 * 本次是否允许摘要（L2/L3）。{@code open} 且未到冷却点 ⇒ false。
+	 */
 	public boolean allowsSummary(ContextState state, long nowMs) {
 		return canSummarize(state, nowMs);
 	}
@@ -55,19 +63,25 @@ public final class CompactionFuse {
 		return true;
 	}
 
-	/** 摘要成功：清零并闭合。 */
+		/**
+	 * 摘要成功：清零并闭合。
+	 */
 	public ContextState onSuccess(ContextState state, long nowMs) {
 		ContextState base = ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
 		return base.withFuse(CLOSED, 0, 0L);
 	}
 
-	/** 冷却到点：标记半开（只放一次摘要尝试）。 */
+		/**
+	 * 冷却到点：标记半开（只放一次摘要尝试）。
+	 */
 	public ContextState halfOpen(ContextState state, long nowMs) {
 		ContextState base = ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
 		return base.withFuse(HALF_OPEN, base.fuseFails(), base.openUntilMs());
 	}
 
-	/** 摘要失败：计数 +1，达阈值即打开并给出冷却窗。 */
+		/**
+	 * 摘要失败：计数 +1，达阈值即打开并给出冷却窗。
+	 */
 	public ContextState onFailure(ContextState state, long nowMs) {
 		ContextState base = ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
 		int fails = base.fuseFails() + 1;

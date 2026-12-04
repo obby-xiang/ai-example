@@ -27,7 +27,9 @@ import java.time.LocalDateTime;
 @Table(name = "ai_setting")
 public class AiSetting {
 
-    /** 快照版本号键（唯一权威来源）。 */
+    /**
+     * 快照版本号键（唯一权威来源）。
+     */
     public static final String CONFIG_VERSION = "config.version";
 
     public static final String DEFAULT_MODEL_ID = "default.modelId";

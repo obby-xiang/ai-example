@@ -12,7 +12,9 @@ public final class GraphemeText {
     private GraphemeText() {
     }
 
-    /** 返回 {@code offset} 处或其之前的字素边界；越界下标按首尾夹取。 */
+    /**
+     * 返回 {@code offset} 处或其之前的字素边界；越界下标按首尾夹取。
+     */
     public static int precedingBoundary(String text, int offset) {
         Objects.requireNonNull(text, "text");
         int clamped = clamp(text, offset);
@@ -24,7 +26,9 @@ public final class GraphemeText {
         return iterator.preceding(clamped);
     }
 
-    /** 返回严格位于 {@code offset} 之后的字素边界；末尾仍返回文本长度。 */
+    /**
+     * 返回严格位于 {@code offset} 之后的字素边界；末尾仍返回文本长度。
+     */
     public static int followingBoundary(String text, int offset) {
         Objects.requireNonNull(text, "text");
         int clamped = clamp(text, offset);
