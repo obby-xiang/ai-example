@@ -21,3 +21,5 @@ AI 对话数据库边界是重点审查项：只有模型配置和用户赞同/�
 新增或升级依赖必须取得用户明确授权。优先复用项目已有 Apache Commons、Guava、Spring、Tailwind CSS 和 lodash，不另造重复框架或门禁。
 
 JSON 序列化只允许使用唯一静态常量 `AiJsonUtils.OBJECT_MAPPER`（REST/SSE/内部/测试共用）。禁止任何 `ObjectMapper` Bean（声明、`@Bean`、注入、`@MockBean`、容器获取）及唯一创建点之外的 `new ObjectMapper()`/`copy()`/派生实例；禁止会让 Boot 自动创建 mapper 的自动配置。详细规则见 `docs/delivery/development-standards.md` §3.4。
+
+K3.1 Pro 子智能体不得长期复用同一实例承接连续多批任务或无限延长的对话；新阶段、独立批次和上下文较长时应优先新建子智能体，避免上下文膨胀和不必要的 token 消耗。DeepSeek 子智能体不受此限制，可以复用。

@@ -11939,6 +11939,32 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "转换发生在完整JSON标量值层面，不修改UTF-8字节解码、Unicode截断、SSE分帧、流式正文或增量解析。"},
         "verification-review": {"status": "checked", "reason": "施工者实际执行5个单点：Long/BigInteger先RED后GREEN，BigDecimal与字符串GREEN，JavaTime先因ISO输出失败后修正配置并GREEN，UpperCase GREEN；最终直接new ObjectMapper版本5个单点再次全部GREEN，IDEA Reformat ok，单点Maven执行覆盖对应主代码及测试编译。独立审查代理未复跑，现存Surefire只保留最后单点；未做真实服务、全量测试或全局AppJson整改，不写这些范围PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d77598f303502c878694a85b0ecb7654ae971bc4f68cad0d4f93c899b0a18565",
+      "status": "reviewed",
+      "reason": "AGENTS.md新增K3.1 Pro子智能体轮换约定共1个纳管非测试文档。独立审查代理确认新阶段、独立批次和长上下文仅要求优先新建，不过度限制正常短任务复用，DeepSeek可复用，文本无矛盾，最终APPROVED；本批无产品代码变化，未运行测试。",
+      "reviewedAt": "2026-12-04T12:19:54+08:00",
+      "reviewer": "独立审查代理（subagent rotation APPROVED）",
+      "specChanges": [
+        {
+          "change": "K3.1 Pro子智能体不得长期复用同一实例承接连续多批任务或无限延长对话；新阶段、独立批次和上下文较长时优先新建，DeepSeek子智能体不受此限制并可复用。",
+          "reason": "避免上下文膨胀和不必要的token消耗，同时以优先新建而非一律新建保留正常短任务复用空间。",
+          "impact": "仅调整子智能体调度约定，不改变产品代码、运行时协议或测试行为；普通短任务未被禁止复用K3.1 Pro实例。"
+        }
+      ],
+      "files": [
+        {"path": "AGENTS.md", "status": "checked", "reason": "新增K3.1 Pro长期连续多批及无限对话的复用限制，新阶段、独立批次和长上下文优先新建以避免上下文膨胀和token浪费；DeepSeek明确可复用，正常短任务复用未被禁止。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "not-affected", "reason": "本批仅追加AGENTS.md子智能体轮换约定，不新增或升级依赖，也不引入可复用框架或工具。"},
+        "java-api-style": {"status": "not-affected", "reason": "唯一covered文件为AGENTS.md中文规则文本，不涉及Java API、方法、集合、注解或ObjectMapper使用。"},
+        "logging-exception-safety": {"status": "not-affected", "reason": "本批不修改日志、异常捕获、重试或错误处理；仅约束子智能体实例复用，不掩盖运行错误。"},
+        "toc-interaction": {"status": "checked", "reason": "新阶段、独立批次和长上下文优先新建K3.1 Pro子智能体，正常短任务仍可复用；DeepSeek可复用，不涉及终端用户界面或额外确认。"},
+        "protocol-redis-concurrency": {"status": "not-affected", "reason": "本批仅修改AGENTS.md代理使用约定，不涉及API/SSE/Redis、数据库、协议字段或并发状态。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "本批新增纯文本中文规则，未修改UTF-8/Unicode、SSE分帧、流式正文或Markdown解析代码。"},
+        "verification-review": {"status": "checked", "reason": "独立审查代理只读文本审查APPROVED；本批无产品代码变化，未运行测试或编译，仅由staged规范门禁核对追加记录、fingerprint及AGENTS.md覆盖范围，不写运行时PASS。"}
+      }
     }
   ]
 }
