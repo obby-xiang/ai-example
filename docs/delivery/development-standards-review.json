@@ -12628,6 +12628,51 @@
           "reason": "仅两份纯文档变更，已逐 hunk 复核并与独立 APPROVED 结论核对；纯文档无编译/测试/运行，编译与测试为 NOT_RUN，未启动服务或使用浏览器。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:738cc1d25a7e87cfb4e1624aa2afdc067398cbb6c2aee26c5641104c908ccce8",
+      "status": "reviewed",
+      "reason": "对暂存区唯一文档 docs/research/分析-SpringAI2.1可移植设计-2026-12-04.md 逐段复核，并与 K3.1 Pro 多轮独立复核最终 APPROVED 结论核对：该文档是 Spring AI 2.1 源码可移植性研究，固定 Spring Boot 3.5.14 与 Spring AI 1.1.7，明确不升级版本、不新增依赖、不复制库源码、不修改产品代码；按“建议融入 / 需真实证据后评估 / 明确不做 / 当前已更强保留”分类给出 1.1.7 最小设计和证据缺口。纯研究文档，不改变现行规格、依赖、产品行为或配置，specChanges 为空。真实模型、真实上游 SSE、Redis/Cluster、编译、测试、服务启动、浏览器、动态等价与性能容量验证均为 NOT_RUN；文档明确未施工，未把建议写成已修复。",
+      "reviewedAt": "2026-12-04T22:04:44+08:00",
+      "reviewer": "K3.1 Pro 多轮独立复核最终 APPROVED + DeepSeek 提交准备代理逐段核对",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/分析-SpringAI2.1可移植设计-2026-12-04.md",
+          "status": "checked",
+          "reason": "Spring AI 2.1（tag v2.1.0）源码可移植性研究：固定 Boot 3.5.14 / Spring AI 1.1.7；给出压缩摘要 pin 与 USER 切口、length 下禁止工具交付、退避单点化等建议的 1.1.7 最小设计，同时列明 Session API、MessagePart、ToolCallDecisions、actuator、StructuredOutput、升级等明确不做项及 CAS/HITL/RunStore 保留结论；全文标注 NOT_RUN 与未施工边界。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "文档明确固定 Spring Boot 3.5.14 与 Spring AI 1.1.7，不升级、不新增依赖、不复制 2.1 库源码；建议均为项目自有代码内的最小改动，符合公共能力优先与依赖授权边界。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档涉及 BackoffMath 提取、ResponseBoundOpenAiApi.finish 的 finishReason 判定、ContextMeter 保留 nativeUsage 等 Java 设计建议，均标注为未施工的最小改动；本次未修改任何 Java 代码或编码规范。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次只新增研究文档，未改日志级别、异常捕获、对外错误映射或 AiTrace 规则；文档对 usage/observability 的讨论不构成规范变化。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次只新增后端 AI 运行时研究文档，不涉及前端 ToC、卡片、文案、动态字段或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "文档分析 SSE 流式 barrier、工具调用交付边界、CAS/generation/fence、HITL/RunStore、Redis 会话与 24h TTL 边界，并结论保留现状、不做批量原子暂停与 session 存储；未改协议、状态机或 Redis 键。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档覆盖流式分片、tool-call 聚合、reasoning/正文拼接与 finish 时序；未提出改变 UTF-8、代理对、字素簇或帧完整性规则的实施方案，相关提前 barrier 项明确需真实证据且默认不做。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "纯静态研究文档，经 K3.1 Pro 多轮独立复核最终 APPROVED；真实模型、真实上游 SSE、Redis/Cluster、编译、测试、启动、浏览器、动态等价与性能验证均为 NOT_RUN，未将建议写成已验证或已修复。"
+        }
+      }
     }
   ]
 }
