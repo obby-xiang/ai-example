@@ -12739,6 +12739,57 @@
           "reason": "两份纯文档各新增 1 行，已逐 hunk 复核并经 K3.1 Pro 独立审查 APPROVED；纯文档无编译/测试/运行，编译与测试为 NOT_RUN，未启动服务或使用浏览器。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:76f85484ba86c104a22f9ebbf234979c948e6d2c58428862c41d3ff8af1de94c",
+      "status": "reviewed",
+      "reason": "对暂存区唯一文档 AGENTS.md 逐 hunk 复核，并与 K3.1 Pro 独立审查 APPROVED 结论核对：新增提交规范第 10 条，要求 Git 提交信息必须使用中文、清楚概括本次实际变更，不得只写英文类型前缀、模板话术或空泛描述。仅 AGENTS.md 新增 1 行，无代码、配置、依赖、协议或产品行为变化。纯文档无编译、无测试、无运行，编译与测试为 NOT_RUN；未启动服务、未使用浏览器。",
+      "reviewedAt": "2026-12-04T22:49:27+08:00",
+      "reviewer": "K3.1 Pro 独立审查 APPROVED + DeepSeek 提交准备代理逐 hunk 核对",
+      "specChanges": [
+        {
+          "change": "新增提交规范：Git 提交信息必须使用中文，清楚概括本次实际变更；不得只写英文类型前缀、模板话术或空泛描述。",
+          "reason": "提交历史需要直接反映真实变更，英文前缀、模板和空泛描述会让审查与回溯失去可读性和可追踪性。",
+          "impact": "后续所有提交的提交信息按中文、具体、可核对的口径编写；不影响代码、构建或运行时行为。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "待提交事项新增第 10 条：Git 提交信息必须中文并概括实际变更，禁止仅英文类型前缀、模板话术或空泛描述；与既有 pre-commit 和审查记录要求并列。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅新增提交信息语言与内容规范，不涉及依赖选择、授权或公共能力复用顺序。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次仅修改 AGENTS.md 的 Git 提交规范，不改 Java 代码形态、命名、集合访问、注释或 JSON 规则。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次不涉及日志级别、异常处理、对外错误映射或敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次不涉及前端 ToC、卡片、文案、动态字段或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本次不涉及 API、SSE、Redis、并发、取消、恢复或状态机语义。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次不涉及 UTF-8、代理对、字素簇、流式帧完整性或解析降级。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "AGENTS.md 单行新增已逐 hunk 复核并经 K3.1 Pro 独立审查 APPROVED；纯文档无编译/测试/运行，编译与测试为 NOT_RUN，未启动服务或使用浏览器。"
+        }
+      }
     }
   ]
 }
