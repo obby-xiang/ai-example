@@ -64,15 +64,15 @@ class AiControllerSuspensionRenewalTest {
 	void runsCurrentRenewsTheSuspendedResourcesAlongWithThePendingEntry() throws Exception {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId("r-1");
-		snapshot.setSessionId("s-1");
+		snapshot.setSessionId("1001");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		when(this.runStore.sessionCurrentRunId("s-1")).thenReturn("r-1");
+		when(this.runStore.sessionCurrentRunId("1001")).thenReturn("r-1");
 		when(this.runStore.get("r-1")).thenReturn(snapshot);
 		when(this.runStore.runKeyTtlRemainingMs("r-1")).thenReturn(1_000L);
 		when(this.runStore.pendingsLenient("r-1")).thenReturn(List.of());
 		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(0L));
 
-		this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1")).andExpect(status().isOk());
+		this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001")).andExpect(status().isOk());
 
 		verify(this.runStore).touchActiveRun(snapshot);
 		// 与 touchActiveRun 同一位置：刷新是 park 期最强的"还有人看这张卡"信号，附件登记必须同拍续期

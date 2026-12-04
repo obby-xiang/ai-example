@@ -44,7 +44,7 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 		LeaseService leases = ProductionDomainSupport.lease(support, "draft-owner");
 		RunStore runs = new RunStore(support.redis, support.aiProperties, leases);
 		support.require(dataset, "draft_run_lease", ProductionDomainSupport.acquire(support, runs, leases, runId,
-				Duration.ofSeconds(60)).acquired(), "real draft run lease acquired");
+				Duration.ofSeconds(60)).isAcquired(), "real draft run lease acquired");
 		support.identity(() -> runs.save(ProductionDomainSupport.snapshot(support, dataset, runId, "RUNNING")));
 		dataset.attributes.put("productionFixesAppliedAwaitingVerification", java.util.List.of(
 				java.util.Map.of("id", "concurrent_draft_merge_preserves_complementary_fields",

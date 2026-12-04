@@ -3,7 +3,6 @@ package com.example.configmgr.ai.tool;
 import com.example.configmgr.ai.config.AiJsonUtils;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -88,7 +87,6 @@ public class UiPrimitiveGuard implements FrontendToolGuard {
 
     private static final int DELTA_MAX = 2000;
 
-    private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
     @Override
     public boolean supports(String toolName) {
@@ -105,7 +103,7 @@ public class UiPrimitiveGuard implements FrontendToolGuard {
         JsonNode root;
         try {
             String text = StringUtils.defaultIfBlank(argumentsJson, "{}");
-            root = this.mapper.readTree(text);
+            root = AiJsonUtils.OBJECT_MAPPER.readTree(text);
         } catch (Exception ex) {
             return Verdict.reject("UI_PRIMITIVE_ARGUMENTS_REJECTED", "入参不是合法 JSON，未下发到前端",
                     List.of("入参原文无法解析为 JSON 对象（工具未挂起、界面未被操作）"));

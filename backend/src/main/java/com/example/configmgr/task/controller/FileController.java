@@ -66,10 +66,11 @@ public class FileController {
     /**
      * 上传单个 xlsx / zip 批量文件。
      *
-     * <p>文件名 → 配置编码的匹配用<b>请求携带的 {@code defCodes}</b>（页面草案选择集）：
+     * <p>文件名 → 配置编码的匹配<b>只</b>用请求携带的 {@code defCodes}（页面草案选择集）：
      * 配置项选择只有"下一步"才提交 task_items，上传是独立的用户动作，落库对象是
      * {@code task_files} + 文件存储 —— 不得为了匹配文件名先把选择集写进任务。
-     * 未携带时退回任务已选条目（旧调用面零变化）。
+     * {@code defCodes} 为必填契约：缺失、空白或空集合一律 400，且校验发生在任务锁与任何
+     * 文件/数据库写入之前；不再回退任务既有的 task_items。
      */
     @PostMapping("/upload")
     @Transactional
@@ -77,9 +78,9 @@ public class FileController {
                                                     @RequestParam("file") MultipartFile file,
                                                     @RequestParam(value = "defCodes", required = false) List<String> defCodes)
             throws Exception {
+        List<String> matchCodes = requireMatchDefCodes(defCodes);
         lockTask(taskId);
         String originalName = StringUtils.defaultString(file.getOriginalFilename(), "upload.xlsx");
-        List<String> matchCodes = resolveMatchDefCodes(taskId, defCodes);
 
         if (originalName.toLowerCase().endsWith(".zip")) {
             return uploadZip(taskId, file, matchCodes);
@@ -423,30 +424,29 @@ public class FileController {
     }
 
     /**
-     * 本次上传可匹配的配置编码。
+     * 本次上传可匹配的配置编码（唯一来源 = 请求携带的页面草案选择集）。
      *
-     * <p>请求携带 {@code defCodes}（页面草案选择集）时以它为准，并逐个校验为<b>已存在的配置定义</b>；
-     * 未知编码整单拒绝（400），既不进入文件名匹配，也不产生任何文件写入。未携带时退回任务已选
-     * 条目 —— 与改动前行为一致，旧客户端/既有调用面零变化。
+     * <p>{@code defCodes} 为必填契约：缺失或空集合直接 400，不锁任务、不读文件、不写任何业务数据。
+     * 逐个编码去空白后校验为<b>已存在的配置定义</b>；空白项或未知编码整单拒绝（400），同样不进入
+     * 文件名匹配。这里不再回退任务既有的 task_items。
      */
-    private List<String> resolveMatchDefCodes(Long taskId, List<String> requested) {
+    private List<String> requireMatchDefCodes(List<String> requested) {
         if (CollectionUtils.isEmpty(requested)) {
-            return taskItemRepository.findByTaskIdOrderBySortOrder(taskId).stream()
-                    .map(TaskItem::getDefCode)
-                    .toList();
+            throw new CodedIllegalArgumentException(ErrorCodes.BAD_REQUEST,
+                    "defCodes is required: send the currently selected configuration codes with the upload");
         }
         List<String> codes = new ArrayList<>();
         for (String raw : requested) {
-            String code = StringUtils.trimToEmpty(raw);
-            if (code.isEmpty() || codes.contains(code)) {
+            String code = StringUtils.trimToNull(raw);
+            if (code == null) {
+                throw new CodedIllegalArgumentException(ErrorCodes.BAD_REQUEST,
+                        "defCodes must not contain blank configuration codes");
+            }
+            if (codes.contains(code)) {
                 continue;
             }
             assertDefinitionExists(code);
             codes.add(code);
-        }
-        // 只给了空串：按"未携带"处理（不拿空编码去匹配文件名）
-        if (codes.isEmpty()) {
-            return resolveMatchDefCodes(taskId, null);
         }
         return codes;
     }

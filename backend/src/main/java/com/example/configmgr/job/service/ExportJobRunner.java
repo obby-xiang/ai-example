@@ -24,7 +24,7 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -59,7 +59,6 @@ public class ExportJobRunner {
     private final FileStorageService fileStorage;
     private final TaskSseService taskSseService;
     private final AppProperties appProperties;
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final JobCancellationRegistry cancellationRegistry;
     private final JobProgressService progressService;
     private final JobTerminalWriter terminalWriter;
@@ -221,7 +220,7 @@ public class ExportJobRunner {
         try {
             ConfigDefinition def = definitionService.findByCode(defCode);
             QueryCondition cond = configDataService.parseCondition(
-                    objectMapper.writeValueAsString(sourceItem.conditions()));
+                    AiJsonUtils.OBJECT_MAPPER.writeValueAsString(sourceItem.conditions()));
             QueryCondition executionCondition = ExportFilterQueryMapper.forDefinition(def, cond);
             StoredFile storedFile = fileStorage.allocate(".xlsx");
             item.storageKey = storedFile.key();
@@ -284,7 +283,7 @@ public class ExportJobRunner {
                                                  ItemState item, List<Map<String, Object>> filtered) throws Exception {
         for (ConfigDataRow r : allRows) {
             item.rowsSeen++;
-            Map<String, Object> data = objectMapper.readValue(r.getDataJson(), new TypeReference<>() {
+            Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
             });
             if (!ConditionEvaluator.matches(data, cond)) {
                 continue;

@@ -3,7 +3,7 @@ package com.example.configmgr.task.service;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.task.config.TaskEventDispatchConfig;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
@@ -81,7 +81,6 @@ public class RedisTaskEventBus implements TaskEventBus {
     private static final long REJECTION_WARN_EVERY = 100L;
 
     private final StringRedisTemplate redis;
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final boolean redisMode;
 
     /**
@@ -236,7 +235,7 @@ public class RedisTaskEventBus implements TaskEventBus {
             return false;
         }
         try {
-            String envelope = this.objectMapper.writeValueAsString(
+            String envelope = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(
                     Map.of(ORIGIN_FIELD, this.instanceId, FRAME_FIELD, frameJson));
             this.redis.convertAndSend(CHANNEL_PREFIX + taskId, envelope);
             this.publishedFrames.incrementAndGet();
@@ -318,7 +317,7 @@ public class RedisTaskEventBus implements TaskEventBus {
         }
         final String frame;
         try {
-            JsonNode node = this.objectMapper.readTree(body);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(body);
             String origin = node.path(ORIGIN_FIELD).asText("");
             if (this.instanceId.equals(origin)) {
                 return; // 自己发的回声：本地已经直投过

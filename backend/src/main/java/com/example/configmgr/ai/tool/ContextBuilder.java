@@ -6,7 +6,6 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -209,7 +208,6 @@ public class ContextBuilder {
 
     private final TaskService taskService;
 
-    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     /**
      * Builds a compact snapshot of the current workspace state to inject into the system message.
@@ -468,7 +466,7 @@ public class ContextBuilder {
             return text;
         }
         try {
-            return this.objectMapper.writeValueAsString(value);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("workspace-extra-serialize")) {
                 log.warn("could not serialize extra value; falling back to text", ex);

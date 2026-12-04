@@ -13,7 +13,7 @@ import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.example.configmgr.export.filter.TaxUnitOption;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
@@ -39,7 +39,6 @@ public class CreateTaskReferenceResolver {
 
     private final DefinitionCatalog catalog;
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final DefinitionService definitionService;
 
@@ -77,7 +76,7 @@ public class CreateTaskReferenceResolver {
 
     public Resolution resolve(String argumentsJson) {
         try {
-            JsonNode parsed = this.mapper.readTree(argumentsJson);
+            JsonNode parsed = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             if (!(parsed instanceof ObjectNode root)) {
                 throw new IllegalArgumentException("create_task arguments must be a JSON object");
             }
@@ -93,7 +92,7 @@ public class CreateTaskReferenceResolver {
             }
             ConditionPrefill prefill = resolveOptionalConditions(root, definitions.definitions(), definitions.audits(),
                     originalConditions);
-            return new Resolution(Status.RESOLVED, this.mapper.writeValueAsString(root), List.of(), null,
+            return new Resolution(Status.RESOLVED, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(root), List.of(), null,
                     prefill.originalConditions(), prefill.discarded(), prefill.audits());
         } catch (Exception ex) {
             log.warn("could not resolve structured create_task references; creation remains blocked", ex);
@@ -134,7 +133,7 @@ public class CreateTaskReferenceResolver {
             return List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE", fields.toString()));
         }
         List<DiscardedCondition> discarded = new ArrayList<>();
-        ArrayNode retained = this.mapper.getNodeFactory().arrayNode();
+        ArrayNode retained = AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode();
         for (int index = 0; index < array.size(); index++) {
             int current = index;
             List<UnresolvedReference> issues = invalid.stream().filter(issue -> issue.fieldIndex() == current).toList();
@@ -155,7 +154,7 @@ public class CreateTaskReferenceResolver {
     }
 
     private void clearConditions(ObjectNode root) {
-        root.set("conditions", this.mapper.getNodeFactory().objectNode());
+        root.set("conditions", AiJsonUtils.OBJECT_MAPPER.getNodeFactory().objectNode());
     }
 
     private static List<String> defCodes(ObjectNode root) {
@@ -173,7 +172,7 @@ public class CreateTaskReferenceResolver {
      */
     public boolean hasEmptyConditions(String argumentsJson) {
         try {
-            JsonNode root = this.mapper.readTree(argumentsJson);
+            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             if (!"EXPORT".equalsIgnoreCase(root.path("type").asText())) {
                 return false;
             }
@@ -227,7 +226,7 @@ public class CreateTaskReferenceResolver {
             }
             if (matches.size() == 1) {
                 SlotDefinition match = matches.getFirst();
-                array.set(index, this.mapper.getNodeFactory().textNode(match.code()));
+                array.set(index, AiJsonUtils.OBJECT_MAPPER.getNodeFactory().textNode(match.code()));
                 resolved.add(match);
             } else {
                 List<String> candidates = matches.stream().map(SlotDefinition::code).distinct().limit(20).toList();
@@ -277,7 +276,7 @@ public class CreateTaskReferenceResolver {
         }
         ResolutionAudit selected = candidates.getFirst();
         try {
-            root.set("conditions", this.mapper.readTree(selected.condition()));
+            root.set("conditions", AiJsonUtils.OBJECT_MAPPER.readTree(selected.condition()));
             audits.replaceAll(audit -> audit == selected ? selected.withApplied(true) : audit);
         } catch (Exception ex) {
             throw new IllegalStateException("Could not apply directory-driven condition prefill", ex);
@@ -289,7 +288,7 @@ public class CreateTaskReferenceResolver {
     }
 
     private String inferredTaxUnitCondition(TaxUnitOption unit) {
-        ObjectNode conditions = this.mapper.createObjectNode();
+        ObjectNode conditions = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
         ArrayNode fields = conditions.putArray("fields");
         ObjectNode field = fields.addObject();
         field.put("fieldCode", TaxUnitCatalog.COMMON_FIELD_CODE);
@@ -440,7 +439,7 @@ public class CreateTaskReferenceResolver {
                     match.reason(), isArray, resolved.stream().distinct().toList()));
             return;
         }
-        ArrayNode canonical = this.mapper.getNodeFactory().arrayNode();
+        ArrayNode canonical = AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode();
         resolved.stream().distinct().forEach(canonical::add);
         field.put("operator", "IN");
         field.set("value", canonical);
@@ -448,7 +447,7 @@ public class CreateTaskReferenceResolver {
 
     private ArrayNode taxUnitValues(String operator, JsonNode source) {
         if ("EQ".equals(operator) && source != null && source.isTextual()) {
-            return this.mapper.getNodeFactory().arrayNode().add(source.asText());
+            return AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode().add(source.asText());
         }
         if ("IN".equals(operator) && source instanceof ArrayNode values) {
             return values;
@@ -480,7 +479,7 @@ public class CreateTaskReferenceResolver {
 
     public List<TaxUnitOption> taxUnitCandidates(String argumentsJson) {
         try {
-            JsonNode references = this.mapper.readTree(argumentsJson).path("defCodes");
+            JsonNode references = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson).path("defCodes");
             if (!(references instanceof ArrayNode array)) {
                 return List.of();
             }
@@ -651,7 +650,7 @@ public class CreateTaskReferenceResolver {
             }
             List<String> matches = optionMatches(value.asText(), definition.options());
             if (matches.size() == 1) {
-                values.set(index, this.mapper.getNodeFactory().textNode(matches.getFirst()));
+                values.set(index, AiJsonUtils.OBJECT_MAPPER.getNodeFactory().textNode(matches.getFirst()));
                 resolvedValues.add(matches.getFirst());
             } else if (reason == null && isUnresolvedOption(definition, matches)) {
                 reason = matchReason(value.asText(), matches.size());

@@ -78,13 +78,6 @@ spring:
     # 关掉 baseline-on-migrate，避免"库里有别人的对象"时被静默 baseline（迁移未真正执行却记成成功）。
     baseline-on-migrate: false
 
-  # 说明：JacksonAutoConfiguration 已排除，以下 spring.jackson.* 不参与任何 ObjectMapper 的构建；
-  # 实际格式/时区/inclusion 以 AiJsonUtils.OBJECT_MAPPER 的静态配置为准（这里仅保留历史键，避免误读）。
-  jackson:
-    date-format: yyyy-MM-dd HH:mm:ss
-    time-zone: GMT+8
-    default-property-inclusion: non_null
-
   # Redis：AI 会话记忆外置（S4.2 M2）。Memurai 兼容，只用到普通数据结构（LIST/SET/EXPIRE）。
   # R4 裁决：连接/命令超时收紧到 2s —— Redis 不可用时 AI 端点由 RedisAvailability 前置探活
   #   直接 503 AI_REDIS_UNAVAILABLE（≤2s），不再让 5 次串行 Redis 操作各等 3s（实测 15.1s）。

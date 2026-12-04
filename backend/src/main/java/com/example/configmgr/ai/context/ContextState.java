@@ -58,15 +58,6 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
 	public static final ContextState EMPTY = new ContextState(0, 0, 0, false, 0L, null, "none", 0, 0, null, "closed", 0,
 			0, 0, 0, 0L, null, 0L);
 
-	/** 是否已有真值/估算可展示（否则端点回"未测"而不是"用了 0"）。 */
-	public boolean measured() {
-		return isMeasured();
-	}
-
-	public boolean everCompacted() {
-		return hasEverCompacted();
-	}
-
 	@JsonIgnore
 	public boolean isMeasured() {
 		return this.atMs > 0L;

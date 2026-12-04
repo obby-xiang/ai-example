@@ -6,7 +6,6 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -122,7 +121,6 @@ public class SessionPurgeGuard {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     @org.springframework.beans.factory.annotation.Autowired
     public SessionPurgeGuard(StringRedisTemplate redis) {
@@ -164,7 +162,7 @@ public class SessionPurgeGuard {
         String anchorKey = AiSessionService.keyFor(sessionId, identity);
         ObjectNode anchor = readAnchor(anchorKey, sessionId);
         if (anchor == null) {
-            anchor = this.objectMapper.createObjectNode();
+            anchor = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
             anchor.put("sessionId", sessionId);
             anchor.put("tenantId", identity.tenantId());
             anchor.put("userId", identity.userId());
@@ -186,7 +184,7 @@ public class SessionPurgeGuard {
             if (raw == null) {
                 return null;
             }
-            JsonNode parsed = this.objectMapper.readTree(raw);
+            JsonNode parsed = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
             if (!(parsed instanceof ObjectNode anchor)) {
                 throw new IllegalArgumentException("Session anchor is not a JSON object");
             }
@@ -208,7 +206,7 @@ public class SessionPurgeGuard {
 
     private void writeAnchor(String key, ObjectNode anchor, Duration ttl) {
         try {
-            this.redis.opsForValue().set(key, this.objectMapper.writeValueAsString(anchor), ttl);
+            this.redis.opsForValue().set(key, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(anchor), ttl);
         } catch (Exception ex) {
             throw new com.example.configmgr.common.AiStateUnavailableException("Cannot write session anchor", ex);
         }

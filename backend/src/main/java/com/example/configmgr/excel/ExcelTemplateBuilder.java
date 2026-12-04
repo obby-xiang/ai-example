@@ -2,7 +2,7 @@ package com.example.configmgr.excel;
 
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -35,7 +35,6 @@ import java.util.Objects;
 
 public class ExcelTemplateBuilder {
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @org.springframework.beans.factory.annotation.Autowired
     public ExcelTemplateBuilder() {
@@ -95,7 +94,7 @@ public class ExcelTemplateBuilder {
         for (ConfigField f : fields) {
             if (f.getFieldType() == ConfigField.FieldType.ENUM && f.getOptionsJson() != null) {
                 @SuppressWarnings("unchecked")
-                List<Map<String, String>> opts = objectMapper.readValue(f.getOptionsJson(), List.class);
+                List<Map<String, String>> opts = AiJsonUtils.OBJECT_MAPPER.readValue(f.getOptionsJson(), List.class);
                 XSSFRow labelRow = dict.getRow(0);
                 if (labelRow == null) {
                     labelRow = dict.createRow(0);
@@ -128,7 +127,7 @@ public class ExcelTemplateBuilder {
             ConfigField f = fields.get(c);
             if (f.getFieldType() == ConfigField.FieldType.ENUM && f.getOptionsJson() != null) {
                 @SuppressWarnings("unchecked")
-                List<Map<String, String>> opts = objectMapper.readValue(f.getOptionsJson(), List.class);
+                List<Map<String, String>> opts = AiJsonUtils.OBJECT_MAPPER.readValue(f.getOptionsJson(), List.class);
                 int optCount = opts.size();
                 String dictSheetName = "_dict";
                 String formula = "'" + dictSheetName + "'!$" + CellReference.convertNumToColString(dictCol)

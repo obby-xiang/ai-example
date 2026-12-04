@@ -71,7 +71,7 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			List<LeaseService.AcquireResult> acquired = new ArrayList<>();
 			for (Future<LeaseService.AcquireResult> future : futures) {
 				LeaseService.AcquireResult result = future.get();
-				if (result.acquired()) {
+				if (result.isAcquired()) {
 					acquired.add(result);
 				}
 			}
@@ -87,7 +87,7 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			long firstEpoch = first.lease().epoch();
 			LeaseService.AcquireResult reentry = winner.acquireFenced(leaseKey, fenceKey, ttl,
 					first.lease().owner());
-			support.require(dataset, "reentry_created_false", reentry.acquired() && !reentry.created(),
+			support.require(dataset, "reentry_created_false", reentry.isAcquired() && !reentry.created(),
 					"created=" + reentry.created());
 			support.require(dataset, "reentry_cannot_release", !winner.release(reentry.lease())
 					&& support.redis.hasKey(leaseKey), "reentrant owner has no release right");
@@ -95,9 +95,9 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			support.require(dataset, "creator_release", winner.release(first.lease()), "creator releases its own lease");
 			LeaseService secondService = service(support, "second-owner");
 			LeaseService.AcquireResult second = secondService.acquireFenced(leaseKey, fenceKey, ttl, "second-owner");
-			support.require(dataset, "takeover_epoch_monotonic", second.acquired() && second.lease().epoch() > firstEpoch,
+			support.require(dataset, "takeover_epoch_monotonic", second.isAcquired() && second.lease().epoch() > firstEpoch,
 					"first=" + firstEpoch + " second=" + second.lease().epoch());
-			support.require(dataset, "old_owner_cannot_renew", !winner.renew(first.lease(), ttl),
+			support.require(dataset, "old_owner_cannot_renew", !winner.isRenewed(first.lease(), ttl),
 					"stale owner renew must fail");
 			support.require(dataset, "old_owner_cannot_release", !winner.release(first.lease())
 					&& support.redis.hasKey(leaseKey), "stale owner release must preserve the new lease");
@@ -106,12 +106,12 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			support.redis.delete(epochKey);
 			LeaseService thirdService = service(support, "third-owner");
 			support.require(dataset, "missing_counter_does_not_steal_live_lease",
-					!thirdService.acquireFenced(leaseKey, fenceKey, ttl, "third-owner").acquired(),
+					!thirdService.acquireFenced(leaseKey, fenceKey, ttl, "third-owner").isAcquired(),
 					"counter missing must not bypass a live lease");
 			secondService.release(second.lease());
 			LeaseService.AcquireResult third = thirdService.acquireFenced(leaseKey, fenceKey, ttl, "third-owner");
 			support.require(dataset, "missing_counter_epoch_monotonic",
-					third.acquired() && third.lease().epoch() > beforeMissingCounter,
+					third.isAcquired() && third.lease().epoch() > beforeMissingCounter,
 					"before=" + beforeMissingCounter + " third=" + third.lease().epoch());
 
 			long beforeMissingFence = third.lease().epoch();
@@ -137,7 +137,7 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			dataset.attributes.put("fenceAfterSave", fenceAfterSave);
 			dataset.attributes.put("fenceSaveRunEpoch", fourthSnapshot.getRunEpoch());
 			support.require(dataset, "missing_fence_rebuilt_monotonic",
-					fourth.acquired() && fourth.lease().epoch() > beforeMissingFence && fenceBeforeSave == null
+					fourth.isAcquired() && fourth.lease().epoch() > beforeMissingFence && fenceBeforeSave == null
 							&& fourthSnapshot.getRunEpoch() == fourth.lease().epoch() && fenceAfterSave != null
 							&& Long.parseLong(fenceAfterSave) > beforeMissingFence,
 					"before=" + beforeMissingFence + " fourth=" + fourth.lease().epoch());
@@ -149,9 +149,9 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			Thread.sleep(80L);
 			LeaseService finalService = service(support, "final-owner");
 			LeaseService.AcquireResult finalLease = finalService.acquireFenced(leaseKey, fenceKey, ttl, "final-owner");
-			support.require(dataset, "expired_lease_takeover", finalLease.acquired()
+			support.require(dataset, "expired_lease_takeover", finalLease.isAcquired()
 					&& finalLease.lease().epoch() > shortLease.lease().epoch(), "expired owner was replaced");
-			support.require(dataset, "expired_owner_fenced", !shortService.renew(shortLease.lease(), ttl)
+			support.require(dataset, "expired_owner_fenced", !shortService.isRenewed(shortLease.lease(), ttl)
 					&& !shortService.release(shortLease.lease()), "expired owner can neither renew nor release");
 			finalService.release(finalLease.lease());
 			dataset.attributes.put("finalFence", support.redis.opsForValue().get(fenceKey));

@@ -139,11 +139,11 @@ class LeaseServiceDistinctOwnerTest {
 		LeaseService.Lease held = this.service.acquire(KEY, this.ttl, OWNER_A).lease();
 		this.fake.expiries.put(KEY, Duration.ofSeconds(1));
 
-		assertThat(this.service.renew(new LeaseService.Lease(KEY, held.epoch(), OWNER_B), this.ttl))
+		assertThat(this.service.isRenewed(new LeaseService.Lease(KEY, held.epoch(), OWNER_B), this.ttl))
 			.as("错 owner 不续（现值是 A 那一任）").isFalse();
 		assertThat(this.fake.expiry(KEY)).isEqualTo(Duration.ofSeconds(1));
 
-		assertThat(this.service.renew(held, this.ttl)).isTrue();
+		assertThat(this.service.isRenewed(held, this.ttl)).isTrue();
 		assertThat(this.fake.expiry(KEY)).isEqualTo(this.ttl);
 	}
 

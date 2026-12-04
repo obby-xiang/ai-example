@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.kb;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
@@ -39,7 +39,6 @@ public class HttpKbSource implements KbSource {
 
     private final String authEnv;
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final HttpClient client;
 

@@ -2,7 +2,7 @@ package com.example.configmgr.excel;
 
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Cell;
@@ -28,7 +28,6 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ExcelWriter {
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     /**
      * Write a list of data rows to an Excel file at storagePath.

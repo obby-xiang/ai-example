@@ -74,10 +74,19 @@ public class AiProvider implements Persistable<Long> {
     @JsonProperty("displayName")
     private String displayName;
 
-    /** 预留列：本期只实现 {@code OPENAI_COMPAT}。 */
+    /**
+     * 唯一支持的协议：内部固定契约，不从写入面接收。
+     */
+    public static final String PROTOCOL_OPENAI_COMPAT = "OPENAI_COMPAT";
+
+    /**
+     * 协议：当前只实现 {@link #PROTOCOL_OPENAI_COMPAT}，由创建路径固定写入，更新路径不可修改。
+     *
+     * <p>只读回显给配置页展示，不作为用户可选项。
+     */
     @Column(name = "protocol", nullable = false, length = 32)
     @JsonProperty("protocol")
-    private String protocol = "OPENAI_COMPAT";
+    private String protocol = PROTOCOL_OPENAI_COMPAT;
 
     @ToString.Exclude
     @Column(name = "base_url", nullable = false, length = 512)

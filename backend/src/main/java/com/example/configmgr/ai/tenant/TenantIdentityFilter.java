@@ -2,7 +2,7 @@ package com.example.configmgr.ai.tenant;
 
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.ErrorCodes;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -80,7 +80,6 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
 	private static final List<String> CONFIG_SUBTREES = List.of("/api/ai/providers", "/api/ai/models",
 			"/api/ai/settings");
 
-	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	@Override
 	protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -158,7 +157,7 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
 		response.setStatus(HttpStatus.BAD_REQUEST.value());
 		response.setCharacterEncoding("UTF-8");
 		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-		response.getWriter().write(this.objectMapper.writeValueAsString(ApiResponse.error(code, message)));
+		response.getWriter().write(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(ApiResponse.error(code, message)));
 	}
 
 }

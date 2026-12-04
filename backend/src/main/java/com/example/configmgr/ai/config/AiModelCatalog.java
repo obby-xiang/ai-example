@@ -3,7 +3,7 @@ package com.example.configmgr.ai.config;
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,7 +46,6 @@ public class AiModelCatalog {
 
     private final AiProperties properties;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     /**
      * 拉一次（或读缓存）。
@@ -97,7 +96,7 @@ public class AiModelCatalog {
                 this.redis.delete(key);
                 return Optional.empty();
             }
-            return Optional.of(this.objectMapper.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {
+            return Optional.of(AiJsonUtils.OBJECT_MAPPER.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {
             }));
         } catch (Exception ex) {
             if (LogSampling.canAcquire("model-catalog-cache-read")) {
@@ -123,16 +122,11 @@ public class AiModelCatalog {
     }
 
     private String toJson(List<String> models) throws Exception {
-        return this.objectMapper.writeValueAsString(new ArrayList<>(models));
+        return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(new ArrayList<>(models));
     }
 
     /**
      * 一次拉取的结果。
-     *
-     * <p>
-     * N-2（复审）：删掉了 {@code failed(code, status, message)} 静态工厂 —— 它<b>没有调用点</b>，
-     * 且收了 {@code status} 却不使用（把"上游状态码"这个信息悄悄丢掉）。保留的
-     * {@link #ok(List, boolean)} 在 {@code /test} 的测试桩里有真实调用方。
      *
      * @param cached true = 本次来自缓存（没有打上游）
      * @param code   稳定错误码（ok=true 时为 null）
@@ -143,10 +137,6 @@ public class AiModelCatalog {
 
         public CatalogResult {
             models = models == null ? List.of() : List.copyOf(models);
-        }
-
-        public static CatalogResult ok(List<String> models, boolean cached) {
-            return new CatalogResult(true, models, cached, null, null);
         }
     }
 

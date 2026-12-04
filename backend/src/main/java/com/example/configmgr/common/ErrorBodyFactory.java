@@ -22,7 +22,7 @@ import java.util.Map;
  * 底层异常消息只能由调用方按类型和安全白名单显式传入，工厂不做任意异常原文透出。
  *
  * <p>
- * {@code args} / {@code traceId} 为 {@code NON_NULL} 字段：不新增响应键，公开形状不变。
+ * {@code args} 为 {@code NON_NULL} 字段：不新增响应键，公开形状不变。
  */
 @Component
 public class ErrorBodyFactory {
@@ -51,7 +51,7 @@ public class ErrorBodyFactory {
     public ApiResponse<Object> envelope(String code, String fallbackMessage, Map<String, Object> args, Locale locale,
                                         boolean localizeByCode) {
         ApiResponse<Object> body = ApiResponse.error(code,
-                message(code, fallbackMessage, args, locale, localizeByCode));
+                message(code, fallbackMessage, locale, localizeByCode));
         if (MapUtils.isNotEmpty(args)) {
             body.setArgs(args);
         }
@@ -71,18 +71,16 @@ public class ErrorBodyFactory {
     /**
      * 本地化 message；中文保留调用方安全动态文案，非中文缺键时回落同一安全文案。
      *
-     * <p>{@code args} 保留在签名里兼容既有调用点：码级文案不含 {@code MessageFormat} 占位符，
-     * 格式化参数不会改变输出；结构化参数仍由 {@link #envelope}/{@link #problem} 原样回填。
+     * <p>结构化参数由 {@link #envelope}/{@link #problem} 原样回填，不参与文案本地化。
      */
-    public String message(String code, String fallbackMessage, Map<String, Object> args, Locale locale) {
-        return message(code, fallbackMessage, args, locale, true);
+    public String message(String code, String fallbackMessage, Locale locale) {
+        return message(code, fallbackMessage, locale, true);
     }
 
     /**
      * 同上；{@code localizeByCode=false} 用于按 HTTP 状态等独立语义选择的本地化文案。
      */
-    public String message(String code, String fallbackMessage, Map<String, Object> args, Locale locale,
-                          boolean localizeByCode) {
+    public String message(String code, String fallbackMessage, Locale locale, boolean localizeByCode) {
         if (isChinese(locale) || !localizeByCode) {
             return StringUtils.defaultString(fallbackMessage);
         }
@@ -104,17 +102,17 @@ public class ErrorBodyFactory {
      * 响应体仍是信封（开了会把 404/405 整体换形，直接打红 E2E 的形态断言）。
      */
     public ProblemDetail problem(String code, HttpStatus status, String fallbackMessage,
-                                 Map<String, Object> args, String instance, String traceId, Locale locale) {
-        return problem(code, status, fallbackMessage, args, instance, traceId, locale, true);
+                                 Map<String, Object> args, String instance, Locale locale) {
+        return problem(code, status, fallbackMessage, args, instance, locale, true);
     }
 
     /**
      * 同上；{@code localizeByCode=false} 时保留调用方已本地化的独立文案。
      */
     public ProblemDetail problem(String code, HttpStatus status, String fallbackMessage,
-                                 Map<String, Object> args, String instance, String traceId, Locale locale, boolean localizeByCode) {
+                                 Map<String, Object> args, String instance, Locale locale, boolean localizeByCode) {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(status,
-                message(code, fallbackMessage, args, locale, localizeByCode));
+                message(code, fallbackMessage, locale, localizeByCode));
         detail.setType(URI.create("urn:cfg:error:" + code));
         // 码级文案没有 .title 键：标题固定用稳定码，不再做必然落空的查找。
         detail.setTitle(code);
@@ -124,9 +122,6 @@ public class ErrorBodyFactory {
         detail.setProperty("code", code);
         if (MapUtils.isNotEmpty(args)) {
             detail.setProperty("args", new LinkedHashMap<>(args));
-        }
-        if (traceId != null) {
-            detail.setProperty("traceId", traceId);
         }
         return detail;
     }

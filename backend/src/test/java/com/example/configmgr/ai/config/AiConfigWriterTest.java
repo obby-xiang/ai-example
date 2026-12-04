@@ -76,7 +76,7 @@ class AiConfigWriterTest {
 	}
 
 	private static AiConfigWriter.ProviderCommand provider(String code, String baseUrl, String apiKey) {
-		return new AiConfigWriter.ProviderCommand(code, "端点 " + code, null, baseUrl, null, null, apiKey, null,
+		return new AiConfigWriter.ProviderCommand(code, "端点 " + code, baseUrl, null, null, apiKey, null,
 				null, null);
 	}
 
@@ -172,7 +172,7 @@ class AiConfigWriterTest {
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
 
 		AiProviderModel model = writer.addModel(created.getId(), new AiConfigWriter.ModelCommand(
-				"plain-model", null, null, null, null, null, null, null, null, null));
+				"plain-model", null, null, null, null, null, null, null, null));
 
 		assertThat(model.isSupportsToolCalling()).isFalse();
 		assertThat(model.getSupportsReasoning()).isFalse();
@@ -232,7 +232,7 @@ class AiConfigWriterTest {
 		// 留空 = 不改 key：同 origin 的编辑（显示名/路径/开关）一律保留密文。
 		// （换 origin 的情形由 providerProbeCannotSendRetainedKeyToChangedHost 单独锁：那里要求重录 key。）
 		AiProvider updated = writer.updateProvider(created.getId(),
-				new AiConfigWriter.ProviderCommand(null, "新名字", null, "https://api.deepseek.com/v1", null, null,
+				new AiConfigWriter.ProviderCommand(null, "新名字", "https://api.deepseek.com/v1", null, null,
 						null, null, Boolean.FALSE, null));
 
 		assertThat(updated.getDisplayName()).isEqualTo("新名字");
@@ -249,7 +249,7 @@ class AiConfigWriterTest {
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com",
 				"probe-key-1234abcd"));
 		AiProvider updated = writer.updateProvider(created.getId(),
-				new AiConfigWriter.ProviderCommand(null, null, null, null, null, null, "   ", null, null, null));
+				new AiConfigWriter.ProviderCommand(null, null, null, null, null, "   ", null, null, null));
 		assertThat(updated.getKeyCipher()).isEqualTo(created.getKeyCipher());
 	}
 
@@ -271,7 +271,7 @@ class AiConfigWriterTest {
 		String cipher = created.getKeyCipher();
 
 		assertThatThrownBy(() -> writer.updateProvider(created.getId(),
-				new AiConfigWriter.ProviderCommand(null, "改名", null, "https://attacker.example.net", null, null,
+				new AiConfigWriter.ProviderCommand(null, "改名", "https://attacker.example.net", null, null,
 						null, null, null, null)))
 			.as("改 host 又保留旧 key = 把旧 key 交给新主机")
 			.isInstanceOf(AiConfigException.class)
@@ -295,7 +295,7 @@ class AiConfigWriterTest {
 				"probe-key-1234abcd"));
 
 		AiProvider updated = writer.updateProvider(created.getId(),
-				new AiConfigWriter.ProviderCommand(null, "新名字", null, "https://api.deepseek.com/openai", null,
+				new AiConfigWriter.ProviderCommand(null, "新名字", "https://api.deepseek.com/openai", null,
 						null, null, null, null, null));
 
 		assertThat(updated.getBaseUrl()).isEqualTo("https://api.deepseek.com/openai");
@@ -311,7 +311,7 @@ class AiConfigWriterTest {
 				"probe-key-1234abcd"));
 
 		AiProvider updated = writer.updateProvider(created.getId(),
-				new AiConfigWriter.ProviderCommand(null, null, null, "https://gw.example.com", null, null,
+				new AiConfigWriter.ProviderCommand(null, null, "https://gw.example.com", null, null,
 						"rotated-key-5678efgh", null, null, null));
 
 		assertThat(updated.getBaseUrl()).isEqualTo("https://gw.example.com");
@@ -331,7 +331,7 @@ class AiConfigWriterTest {
 				"probe-key-1234abcd"));
 
 		assertThatThrownBy(() -> writer.updateProvider(created.getId(),
-				new AiConfigWriter.ProviderCommand(null, null, null, "http://127.0.0.1:9999", null, null, null,
+				new AiConfigWriter.ProviderCommand(null, null, "http://127.0.0.1:9999", null, null, null,
 						null, null, null)))
 			.as("私网闸先于主机边界生效（两条判据不互相掩盖）")
 			.isInstanceOf(AiConfigException.class)
@@ -346,7 +346,7 @@ class AiConfigWriterTest {
 				"probe-key-1234abcd"));
 
 		AiProvider updated = writer.updateProvider(created.getId(),
-				new AiConfigWriter.ProviderCommand(null, null, null, null, null, null, null, Boolean.TRUE, null, null));
+				new AiConfigWriter.ProviderCommand(null, null, null, null, null, null, Boolean.TRUE, null, null));
 
 		assertThat(updated.getKeyCipher()).isNull();
 		assertThat(updated.getKeyLast4()).isNull();
@@ -383,7 +383,7 @@ class AiConfigWriterTest {
 	void hardDeleteIsRefusedWhileModelsReferenceTheProvider() {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
-		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null, null,
+		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null,
 				null, null, null));
 
 		assertThatThrownBy(() -> writer.deleteProvider(created.getId(), true))
@@ -414,19 +414,19 @@ class AiConfigWriterTest {
 
 		// max_output > max_context
 		assertThatThrownBy(() -> writer.addModel(id, new AiConfigWriter.ModelCommand("m-1", null, 1000, 2000, null,
-				null, null, null, null, null)))
+				null, null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 		// 非正窗口
 		assertThatThrownBy(() -> writer.addModel(id,
-				new AiConfigWriter.ModelCommand("m-1", null, 0, null, null, null, null, null, null, null)))
+				new AiConfigWriter.ModelCommand("m-1", null, 0, null, null, null, null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 		// 空白 model_id
 		assertThatThrownBy(() -> writer.addModel(id,
-				new AiConfigWriter.ModelCommand("m 1", null, null, null, null, null, null, null, null, null)))
+				new AiConfigWriter.ModelCommand("m 1", null, null, null, null, null, null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_MODEL);
@@ -437,9 +437,9 @@ class AiConfigWriterTest {
 	void duplicateModelIsRejected() {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
-		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null, null,
+		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null,
 				null, null, null));
-		assertThatThrownBy(() -> writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null,
+		assertThatThrownBy(() -> writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null,
 				null, null, null, null, null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
@@ -447,17 +447,28 @@ class AiConfigWriterTest {
 	}
 
 	@Test
+	void commandRecordsDoNotExposeRemovedCapabilityOrProtocolFields() {
+		assertThat(java.util.Arrays.stream(AiConfigWriter.ProviderCommand.class.getRecordComponents())
+				.map(java.lang.reflect.RecordComponent::getName))
+				.as("protocol 是内部固定契约，不再从写入面接收")
+				.doesNotContain("protocol");
+		assertThat(java.util.Arrays.stream(AiConfigWriter.ModelCommand.class.getRecordComponents())
+				.map(java.lang.reflect.RecordComponent::getName))
+				.as("视觉能力从未生效，已从写入面完整移除")
+				.doesNotContain("supportsVision");
+	}
+
+	@Test
 	void modelUpdateTogglesCapabilityBitsAndDeleteRemovesTheRow() {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
-		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null, null,
+		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null,
 				null, null, null));
 
 		AiProviderModel updated = writer.updateModel(created.getId(), "m-1",
-				new AiConfigWriter.ModelCommand(null, "显示名", null, null, Boolean.FALSE, Boolean.TRUE, null, null,
-						null, null));
+				new AiConfigWriter.ModelCommand(null, "显示名", null, null, Boolean.FALSE, null, null, null,
+						null));
 		assertThat(updated.isSupportsToolCalling()).isFalse();
-		assertThat(updated.getSupportsVision()).isTrue();
 		assertThat(updated.getDisplayName()).isEqualTo("显示名");
 		assertThat(updated.getMaxContext()).isEqualTo(8000);
 
@@ -474,7 +485,7 @@ class AiConfigWriterTest {
 	void defaultsAreRangeCheckedOnWriteAndStoredAsSettings() {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
-		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null, null,
+		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null,
 				null, null, null));
 
 		assertThatThrownBy(() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand(null, 2.5d, null, null,
@@ -507,7 +518,7 @@ class AiConfigWriterTest {
 	void maxTokensAboveTheModelCeilingIsRejected() {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
-		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null, null,
+		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null,
 				null, null, null));
 
 		assertThatThrownBy(
@@ -566,7 +577,7 @@ class AiConfigWriterTest {
 	void auditsAreRecordedForEveryMutation() {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
-		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null, null,
+		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null,
 				null, null, null));
 		writer.updateDefaults(new AiConfigWriter.DefaultsCommand(null, 0.1d, null, null, null, null));
 		writer.deleteProvider(created.getId(), false);
@@ -611,7 +622,7 @@ class AiConfigWriterTest {
 		// 与本用例要锁的"source 翻转"无关，故这里保持同主机。
 		AiProvider updated = writer(AiConfigTestFixture.KEK_A)
 			.updateProvider(seeded.getId(),
-					new AiConfigWriter.ProviderCommand(null, null, null, "http://env-endpoint:1234/v1", null,
+					new AiConfigWriter.ProviderCommand(null, null, "http://env-endpoint:1234/v1", null,
 							null, null, null, null, null));
 		assertThat(updated.getSource()).as("用户一改即脱离种子").isEqualTo(AiProvider.SOURCE_DB);
 

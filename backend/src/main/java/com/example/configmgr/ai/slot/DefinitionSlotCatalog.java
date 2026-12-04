@@ -5,7 +5,7 @@ import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -27,7 +27,6 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
 
     private final DefinitionService definitionService;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @org.springframework.beans.factory.annotation.Autowired
     public DefinitionSlotCatalog(DefinitionService definitionService) {
@@ -66,7 +65,7 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
             return List.of();
         }
         try {
-            JsonNode root = this.objectMapper.readTree(optionsJson);
+            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(optionsJson);
             if (!root.isArray()) {
                 return List.of();
             }

@@ -18,7 +18,6 @@ import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -88,7 +87,6 @@ public class RunContextRefresher {
      */
     public static final String EXTRA_UI_REGION_COUNT = "uiRegionCount";
 
-    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
     /**
      * 结构化 create_task 参数里的候选配置项（宿主槽位/表单放行判定用，不落任务条目）。
@@ -544,7 +542,7 @@ public class RunContextRefresher {
             return null;
         }
         try {
-            return JSON.readTree(argumentsJson);
+            return AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
         } catch (Exception ex) {
             return null;
         }

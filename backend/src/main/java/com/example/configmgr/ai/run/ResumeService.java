@@ -2856,7 +2856,7 @@ public class ResumeService {
      * <b>只对"确定不可用"生效</b>：调用点只有本类的身份预检（精确绑定解析为空）。租约不可读 /
      * 状态未知 / 另一驱动方在跑，都<b>不</b>走这里 —— 那些是"此刻不知道"，不是"确定没了"：
      * 写终态与出终帧都会被 {@link RunStore#save} / {@code SseChatEmitter#emit} 的只读判据拦下
-     * （见 {@code LeaseService.LeaseAuthority#readOnly()}），这里先显式跳过，避免"连接被收了但既无
+     * （见 {@code LeaseService.LeaseAuthority#isReadOnly()}），这里先显式跳过，避免"连接被收了但既无
      * 终帧也无终态"的半死形态。
      */
     private void convergeProviderGone(String runId, RunSnapshot snapshot) {

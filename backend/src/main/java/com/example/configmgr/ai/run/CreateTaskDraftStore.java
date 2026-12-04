@@ -6,7 +6,6 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -62,7 +61,6 @@ public class CreateTaskDraftStore {
 
 	private final ObjectProvider<RunStore> runStoreProvider;
 
-	private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
 	@NonNull
 	private final Duration ttl;
@@ -237,7 +235,7 @@ public class CreateTaskDraftStore {
 	private Draft parse(String raw, long taskId) {
 		Draft draft;
 		try {
-			draft = this.mapper.readValue(raw, Draft.class);
+			draft = AiJsonUtils.OBJECT_MAPPER.readValue(raw, Draft.class);
         } catch (Exception ex) {
 			throw new IllegalStateException("Cannot parse session task draft content taskId=" + taskId, ex);
 		}
@@ -249,7 +247,7 @@ public class CreateTaskDraftStore {
 
 	private String write(Object value) {
 		try {
-			return this.mapper.writeValueAsString(value);
+			return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
         } catch (Exception ex) {
 			throw new IllegalStateException("Failed to serialize session task draft", ex);
 		}

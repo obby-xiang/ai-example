@@ -92,11 +92,6 @@ public class ToolResourceLocks {
 			return this.outcome == LockOutcome.HELD_ELSEWHERE;
 		}
 
-		@JsonIgnore
-		public boolean heldElsewhere() {
-			return isHeldElsewhere();
-		}
-
 		@Override
 		public void close() {
 			if (this.facility != null) {
@@ -121,17 +116,9 @@ public class ToolResourceLocks {
 		return this.properties.getLock().isEnabled();
 	}
 
-	public boolean enabled() {
-		return isEnabled();
-	}
-
 	/** 该工具是否走资源互斥（四个作业发起工具：它们以 taskId 定位一个可锁的业务对象）。 */
 	public static boolean isSupported(String toolName) {
 		return ToolTargetResolver.jobTypeOf(toolName) != null;
-	}
-
-	public static boolean supports(String toolName) {
-		return isSupported(toolName);
 	}
 
 	/**

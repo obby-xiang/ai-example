@@ -26,8 +26,4 @@ public record TenantUser(long tenantId, long userId) {
 		}
 	}
 
-	public boolean isSystemUser() {
-		return this.userId == SYSTEM_USER_ID;
-	}
-
 }

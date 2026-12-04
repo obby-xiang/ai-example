@@ -6,11 +6,9 @@ import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
-import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -88,7 +86,6 @@ public class AiConnectionProbe {
 
     private final AiEndpointGuard guard;
 
-    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     /**
      * 复用一个 JDK HttpClient：每次 {@code /test} 新建一个会让"点十次测试连接"留下十个 selector 线程
@@ -203,18 +200,6 @@ public class AiConnectionProbe {
     }
 
     /**
-     * 日志用的 URI 形态：只留 {@code scheme://host[:port]path}，丢掉 userinfo / query / fragment ——
-     * baseUrl 由管理员填写，可能夹带 {@code user:pass@} 或 access_token 查询串，日志不得成为第二份凭证副本。
-     */
-    private static String redacted(URI uri) {
-        if (uri == null || uri.getScheme() == null || uri.getHost() == null) {
-            return "-";
-        }
-        String authority = uri.getPort() > 0 ? uri.getHost() + ":" + uri.getPort() : uri.getHost();
-        return uri.getScheme() + "://" + authority + ObjectUtils.defaultIfNull(uri.getPath(), "");
-    }
-
-    /**
      * 响应体截断（N-1）：最多解析 {@value #MAX_BODY_BYTES} 字节。
      *
      * <p>
@@ -270,7 +255,7 @@ public class AiConnectionProbe {
             return Optional.empty();
         }
         try {
-            JsonNode root = this.objectMapper.readTree(body);
+            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(body);
             JsonNode array = root.isArray() ? root : root.path("data");
             if (!array.isArray()) {
                 return Optional.empty();
@@ -306,14 +291,6 @@ public class AiConnectionProbe {
 
         public ProbeResult {
             models = models == null ? List.of() : List.copyOf(models);
-        }
-
-        public static ProbeResult ok(int status, long latencyMs, List<String> models) {
-            return new ProbeResult(true, status, latencyMs, null, null, models == null ? 0 : models.size(), models);
-        }
-
-        public static ProbeResult failed(String code, Integer status, long latencyMs, String message) {
-            return new ProbeResult(false, status, latencyMs, code, message, 0, List.of());
         }
     }
 }

@@ -37,7 +37,6 @@ export interface AiModelRow {
   modelId: string
   displayName: string
   supportsToolCalling: boolean
-  supportsVision: boolean
   supportsReasoning: boolean
   maxContext: number | null
   maxOutput: number | null
@@ -82,7 +81,6 @@ export interface AiDefaults {
 export interface AiProviderWriteBody {
   code?: string
   displayName?: string
-  protocol?: string
   baseUrl?: string
   completionsPath?: string
   modelsPath?: string
@@ -100,7 +98,6 @@ export interface AiModelWriteBody {
   maxContext?: number | null
   maxOutput?: number | null
   supportsToolCalling?: boolean
-  supportsVision?: boolean
   supportsReasoning?: boolean
   enabled?: boolean
   isDefault?: boolean
@@ -167,27 +164,6 @@ export function updateModel(id: number | string, modelId: string, body: AiModelW
 /** DELETE /api/ai/providers/{id}/models/{modelId} */
 export function deleteModel(id: number | string, modelId: string): Promise<AiModelRow> {
   return del<AiModelRow>(`${base}/providers/${id}/models/${encodeURIComponent(modelId)}`)
-}
-
-/** `GET /api/ai/models` 的一行（批③ 面板的选模型数据源）。
- *
- * 批 E · E1（2026-10-22 用户裁决）：对话面板的模型选择 UI 已退场，`/api/ai/models` 在
- * 前端暂无消费者 —— 后端端点保留（「后续再做模型选择」），前端接口封装随选择器一并删除，
- * 重做时按后端契约重新加回（本类型留作契约参照，不在运行期使用）。
- */
-export interface AiModelView {
-  /** 库内 id；null = env 合成行（尚未落库）；后端 Long 输出十进制字符串 */
-  providerId: string | null
-  providerCode: string
-  providerName: string
-  modelId: string
-  displayName: string
-  supportsToolCalling: boolean
-  supportsVision: boolean
-  supportsReasoning: boolean
-  maxContext: number | null
-  maxOutput: number | null
-  isDefault: boolean
 }
 
 /** GET /api/ai/settings/defaults */

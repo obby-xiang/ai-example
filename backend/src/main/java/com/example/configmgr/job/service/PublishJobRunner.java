@@ -21,7 +21,7 @@ import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -76,7 +76,6 @@ public class PublishJobRunner {
     private final ValidationIssueRepository issueRepository;
     private final TaskSseService taskSseService;
     private final AppProperties appProperties;
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
     private final ConfigDataService configDataService;
@@ -239,7 +238,7 @@ public class PublishJobRunner {
     }
 
     private void processStagingRow(Job job, String defCode, ConfigStagingRow sr, RunState state) throws Exception {
-        objectMapper.readValue(sr.getDataJson(), new TypeReference<Map<String, Object>>() {
+        AiJsonUtils.OBJECT_MAPPER.readValue(sr.getDataJson(), new TypeReference<Map<String, Object>>() {
         });
         Optional<ConfigDataRow> existing = dataRowRepository
                 .findRow(defCode, sr.getScopeType(), sr.getScopeKey(), sr.getRowKey());
@@ -373,7 +372,7 @@ public class PublishJobRunner {
                     }
                     try {
                         return "REPLACE".equalsIgnoreCase(
-                                objectMapper.readTree(settings).path("importMode").asText("MERGE"))
+                                AiJsonUtils.OBJECT_MAPPER.readTree(settings).path("importMode").asText("MERGE"))
                                 ? ImportMode.REPLACE
                                 : ImportMode.MERGE;
                     } catch (Exception e) {

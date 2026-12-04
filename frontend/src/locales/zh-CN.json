@@ -290,7 +290,6 @@
         "manualMaxContextPlaceholder": "例如：128000",
         "manualMaxOutputPlaceholder": "例如：4096",
         "toolCalling": "工具调用",
-        "vision": "视觉",
         "reasoning": "推理",
         "enabled": "启用",
         "isDefault": "默认",

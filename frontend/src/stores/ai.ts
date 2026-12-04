@@ -27,7 +27,6 @@ import {
   isSameIdentity,
   mirrorStorageKey,
   normalizeIdentity,
-  normalizePositiveId,
   normalizeSessionId,
   sessionIdStorageKey,
   sessionLockName,
@@ -110,6 +109,7 @@ import {
 } from '@/utils/parts'
 import { ErrorCode, STRUCTURED_RESULT_MAX_CHARS, type SuspendPoolSaturated } from '@/types/api'
 import { toTaskIdText } from '@/utils/task-id'
+import { toSafeEpochMs } from '@/utils/safe-time'
 import {
   frameSeq,
   isTerminalFrame,
@@ -499,7 +499,7 @@ function applyExistingCompactionEvent(
   insertCompactionEvent(anchored, {
     eventId: event.eventId,
     anchorToolCallId: event.anchorToolCallId,
-    atMs: toEpochMs(event.atMs) ?? undefined
+    atMs: toSafeEpochMs(event.atMs) ?? undefined
   })
 }
 
@@ -1475,7 +1475,7 @@ function normalizeTenantEntry(raw: unknown): TenantUsersEntry | null {
     return null
   }
   const candidate = raw as { tenantId?: unknown; tenantName?: unknown; users?: unknown }
-  const tenantId = normalizePositiveId(candidate.tenantId)
+  const tenantId = toTaskIdText(candidate.tenantId)
   if (tenantId === null || !Array.isArray(candidate.users)) {
     return null
   }
@@ -1485,7 +1485,7 @@ function normalizeTenantEntry(raw: unknown): TenantUsersEntry | null {
         return null
       }
       const user = item as { userId?: unknown; displayName?: unknown; userName?: unknown }
-      const userId = normalizePositiveId(user.userId)
+      const userId = toTaskIdText(user.userId)
       if (userId === null) {
         return null
       }
@@ -2306,10 +2306,9 @@ function readMirror(sessionId: string): AiSessionMirror | null {
 }
 
 /**
- * 当前镜像协议的形状闸（C 端精简：v1 迁移已退场）。
+ * 镜像形状闸：只接受当前协议（`v === MIRROR_VERSION` 且每条消息都有 `parts` 段序列）。
  *
- * 只接受**当前协议**（`v === MIRROR_VERSION` 且每条消息都有 `parts` 段序列）；旧版本或损坏
- * （缺 `parts` / 非对象）的镜像一律丢弃 —— 可由服务端 `history` 重建，不在前端做历史迁移。
+ * <p>版本不符或缺少 `parts` 的镜像一律丢弃，可由服务端 `history` 重建。
  */
 function isCurrentMirror(mirror: AiSessionMirror): boolean {
   return mirror.v === MIRROR_VERSION
@@ -2439,20 +2438,15 @@ function isSheetPreviewToolPart(part: MessagePart): boolean {
 }
 
 /**
- * 对话时序包 批2 前置（GLM o1）：镜像读取侧的 requiresAction 残留收口。
+ * 镜像读取侧的 requiresAction 残留收口。
  *
- * 存量 v2 镜像里已持久化的 requiresAction=true 不会被迁移幂等修正，刷新即复活挂起语义 ——
- * 故在读取侧（loadHistory 镜像分支）收口，且必须发生在 writeMirror 回写**之前**：
- * 仅对 done 的消息，把仍挂 requiresAction 的工具段降级（requiresAction=false；段 status
- * 仍 pending 的一并降为 expired，与 loadHistory 空历史的 expired 降级惯例一致）。
- * sheet preview 由权威 pending 快照与页签 plan 镜像另行恢复，不在镜像读取侧一刀切。
- * 幂等（二次执行无变化）；返回是否有改动（供调用方决定是否需要回写镜像）。
+ * <p>只处理 done 的消息：把仍挂 requiresAction 的工具段降级（requiresAction=false；段 status
+ * 仍 pending 的一并降为 expired，与空历史的 expired 降级惯例一致）。sheet preview 由权威
+ * pending 快照与页签 plan 镜像另行恢复，不在此一刀切。必须在 writeMirror 回写之前执行，
+ * 幂等；返回是否有改动（供调用方决定是否需要回写镜像）。
  *
- * 批3③b D3（R-139①）死码清除：**入参契约 = 调用方须已归一 `done`**（loadHistory 镜像分支在
- * 调用本函数之前已强制 `{ ...message, streaming:false, done:true }`，writeMirror 落镜像的 7
- * 字段本就不含 done）——原"进行中轮（done!==true）不触碰"守卫因此**永不触发**，删除。
- * ⚠️ 反向风险（保留警示）：若未来直调镜像**原始**数据（done 为 undefined），`undefined !== true`
- *  ⇒ 全段跳过（守卫方向反了：本该收口却整段罢工）——届时须在调用点先归一，不得恢复本守卫。
+ * <p>入参契约 = 调用方须已归一 `done`（writeMirror 不落 done 字段）。直接传镜像原始数据
+ * （done 为 undefined）会整段跳过，调用点必须先归一。
  */
 function canSanitizeMirrorResidues(messages: ChatMessage[]): boolean {
   let changed = false
@@ -3378,19 +3372,8 @@ function hasMessageTimestamp(message: ChatMessage): boolean {
   return message.timestamp !== undefined && message.timestamp !== null && message.timestamp !== ''
 }
 
-function toEpochMs(value: unknown): number | null {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null
-  }
-  if (typeof value === 'string' && /^\d+$/.test(value)) {
-    const parsed = Number(value)
-    return Number.isSafeInteger(parsed) ? parsed : null
-  }
-  return null
-}
-
 function messageTimestampMs(message: ChatMessage): number | null {
-  const numeric = toEpochMs(message.timestamp)
+  const numeric = toSafeEpochMs(message.timestamp as number | string | null | undefined)
   if (numeric !== null) {
     return numeric
   }
@@ -4484,7 +4467,7 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
   let previousSeq = -Infinity
   for (const segment of item.segments) {
     // 同一条 suspended 帧可携带多个工具段，因此 seq 允许相等，只拒绝倒序。
-    const segmentSeq = toEpochMs(segment?.seq)
+    const segmentSeq = toSafeEpochMs(segment?.seq)
     if (segmentSeq === null || segmentSeq < previousSeq) {
       return null
     }
@@ -6711,7 +6694,7 @@ export const useAiStore = defineStore('ai', {
         insertCompactionEvent(target, {
           eventId: event.eventId,
           anchorToolCallId: event.anchorToolCallId,
-          atMs: toEpochMs(event.atMs) ?? undefined
+          atMs: toSafeEpochMs(event.atMs) ?? undefined
         })
       }
     },
@@ -10682,8 +10665,8 @@ export const useAiStore = defineStore('ai', {
             rejected: detail,
             issues,
             retryable: body?.retryable !== false,
-            // 兼容现行后端：FORM_RESULT_REJECTED 内层 issue code = RESULT_TOO_LARGE 时
-            // 与 FRONTEND_RESULT_TOO_LARGE 同语义（体积超限 ⇒ 缩短可重试）
+            // FORM_RESULT_REJECTED 内层 issue code = RESULT_TOO_LARGE 时与
+            // FRONTEND_RESULT_TOO_LARGE 同语义（体积超限 ⇒ 缩短可重试）
             ...(issues.some((issue) => issue.code === 'RESULT_TOO_LARGE') ? { tooLarge: true } : {})
           }
         }
@@ -14479,7 +14462,7 @@ export const useAiStore = defineStore('ai', {
               insertCompactionEvent(target, {
                 eventId: frame.eventId,
                 anchorToolCallId: frame.anchorToolCallId,
-                atMs: toEpochMs(frame.atMs) ?? undefined
+                atMs: toSafeEpochMs(frame.atMs) ?? undefined
               })
             }
             // B4：只有「已提交 + 有稳定事实 id」才允许播报"压缩完成"（紫色退场不是成功）。

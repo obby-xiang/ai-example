@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.kb;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -24,7 +24,6 @@ public class LocalDirKbSource implements KbSource {
 
     private final Path dir;
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     public LocalDirKbSource(Path dir) {
         this.dir = dir.toAbsolutePath().normalize();

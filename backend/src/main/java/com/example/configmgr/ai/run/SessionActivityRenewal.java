@@ -6,6 +6,7 @@ import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
@@ -300,7 +301,7 @@ public class SessionActivityRenewal {
     }
 
     public Result renewActivity(long tenantId, long userId, String sessionId, String runId, String dataKey) {
-        if (!TenantKeyScope.hasIdentity(tenantId, userId) || StringUtils.isBlank(sessionId)
+        if (!TenantKeyScope.hasIdentity(tenantId, userId) || !AiSessionService.isValidSessionId(sessionId)
                 || StringUtils.isBlank(dataKey)) {
             return Result.FAILED;
         }

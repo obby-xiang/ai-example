@@ -123,7 +123,8 @@ class ReasoningOriginStampTest {
 					"http://localhost", "/chat/completions", requested, "key", "fp", true);
 			return Optional.of(new AiConfigService.ChatTarget(resolved, requested, true));
 		});
-		when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(),
+				org.mockito.ArgumentMatchers.anyBoolean(), any(), any()))
 			.thenReturn(this.runtime);
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {

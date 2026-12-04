@@ -20,7 +20,6 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.sse.SseWriteBudget;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -344,8 +343,6 @@ public class SseChatEmitter {
      * B23L1 批①：唤醒订阅面（null = 不订阅；重挂仍可由事件日志回放补帧）。
      */
     private final FrameWakeListener wakeListener;
-
-    private final ObjectMapper objectMapper;
 
     /**
      * T3-1：本写出器的投递执行器。生产 = 共享有界投递池；轻装配（测试）= 同步直执。
@@ -761,7 +758,6 @@ public class SseChatEmitter {
         this.wakeListener = wakeListener;
         this.resultLimiter = resultLimiter;
         // 全项目唯一实例：SSE 写出固定走 AiJsonUtils.OBJECT_MAPPER，不接收也不保存外部 mapper。
-        this.objectMapper = AiJsonUtils.OBJECT_MAPPER;
         this.deliveryExecutor = deliveryExecutor;
         this.queueCapacity = queueCapacity;
         // 复审 I2：运行期 fail-fast 必须<b>独立于 AiProperties 的启动校验</b>成立 ——
@@ -976,7 +972,7 @@ public class SseChatEmitter {
                 frame.put("heartbeatSeq", this.heartbeatSeq.incrementAndGet());
                 final byte[] payload;
                 try {
-                    payload = this.objectMapper.writeValueAsBytes(frame);
+                    payload = AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
                 } catch (Exception ex) {
                     if (LogSampling.canAcquire("sse-chat-exception-catch"))
                         log.warn("attach keepalive frame serialization failed runId={}", this.runId, ex);
@@ -1749,7 +1745,7 @@ public class SseChatEmitter {
                 error.put("archiveTo", plan.trimmedToSeq());
             }
             try {
-                sub.queue.add(new QueuedFrame(this.objectMapper.writeValueAsString(error), false));
+                sub.queue.add(new QueuedFrame(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(error), false));
             } catch (Exception ex) {
                 log.error("degraded replay error frame serialization failed runId={}", this.runId, ex);
             }
@@ -2058,7 +2054,7 @@ public class SseChatEmitter {
         if (replayFrame.rawJson() != null) {
             return replayFrame.rawJson();
         }
-        return this.objectMapper.writeValueAsString(replayFrame.frame());
+        return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(replayFrame.frame());
     }
 
     /**
@@ -2473,7 +2469,7 @@ public class SseChatEmitter {
             Map<String, Object> frame;
             try {
                 @SuppressWarnings("unchecked")
-                Map<String, Object> parsed = this.objectMapper.readValue(raw.json(), Map.class);
+                Map<String, Object> parsed = AiJsonUtils.OBJECT_MAPPER.readValue(raw.json(), Map.class);
                 frame = parsed;
             } catch (Exception ex) {
                 logReplayFrameDropped("parse", null, seq, ex);
@@ -3285,7 +3281,7 @@ public class SseChatEmitter {
                     frame.putAll(extra);
                 }
                 try {
-                    payload = this.objectMapper.writeValueAsString(frame);
+                    payload = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame);
                 } catch (Exception ex) {
                     log.error("resume degraded outcome frame serialization failed runId={} (frame skipped)", this.runId, ex);
                     return 0;
@@ -4299,7 +4295,7 @@ public class SseChatEmitter {
         frame.put("heartbeatSeq", this.heartbeatSeq.incrementAndGet());
         boolean touch = isHeartbeatActivityDue();
         try {
-            return new ArchiveOutcome(this.objectMapper.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false);
+            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false);
         } catch (Exception ex) {
             log.error("SSE frame serialization failed runId={} type={}", this.runId, frame.get("type"), ex);
             return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false);
@@ -4610,7 +4606,7 @@ public class SseChatEmitter {
                     frame.putAll(extra);
                 }
                 try {
-                    payload = this.objectMapper.writeValueAsString(frame);
+                    payload = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame);
                 } catch (Exception ex) {
                     log.error("offline reattach outcome frame serialization failed runId={}", this.runId, ex);
                     return;
@@ -4754,7 +4750,7 @@ public class SseChatEmitter {
                 continue;
             }
             try {
-                converted.add(new FrameStore.RawFrame(seqValue, this.objectMapper.writeValueAsString(frame)));
+                converted.add(new FrameStore.RawFrame(seqValue, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame)));
             } catch (Exception ex) {
                 log.error("padding frame serialization failed runId={} seq={}", this.runId, seqValue, ex);
             }
@@ -5060,7 +5056,7 @@ public class SseChatEmitter {
                 continue;
             }
             try {
-                out.add(new WakeFrame(seqValue, type, this.objectMapper.writeValueAsString(frame)));
+                out.add(new WakeFrame(seqValue, type, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame)));
             } catch (Exception ex) {
                 log.error("wake padding serialization failed runId={} seq={}", this.runId, seqValue, ex);
             }
@@ -5071,7 +5067,7 @@ public class SseChatEmitter {
     @SuppressWarnings("unchecked")
     private Map<String, Object> parseRawFrame(FrameStore.RawFrame raw) {
         try {
-            return this.objectMapper.readValue(raw.json(), Map.class);
+            return AiJsonUtils.OBJECT_MAPPER.readValue(raw.json(), Map.class);
         } catch (Exception ex) {
             log.error("wake padding parse failed runId={} seq={}", this.runId, raw.seq(), ex);
             return null;

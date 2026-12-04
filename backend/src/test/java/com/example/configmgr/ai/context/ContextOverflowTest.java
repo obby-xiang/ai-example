@@ -15,19 +15,19 @@ class ContextOverflowTest {
 
 	@Test
 	void recognisesUpstreamContextOverflowWording() {
-		assertThat(ContextOverflow.matches("400 Bad Request：context_length_exceeded")).isTrue();
-		assertThat(ContextOverflow.matches("This model's maximum context length is 128000 tokens")).isTrue();
-		assertThat(ContextOverflow.matches("prompt is too long: 130000 tokens > 128000 maximum")).isTrue();
-		assertThat(ContextOverflow.matches("输入过长：超过模型上下文长度")).isTrue();
-		assertThat(ContextOverflow.matches(null, "reduce the length of the messages")).isTrue();
+		assertThat(ContextOverflow.isMatched("400 Bad Request：context_length_exceeded")).isTrue();
+		assertThat(ContextOverflow.isMatched("This model's maximum context length is 128000 tokens")).isTrue();
+		assertThat(ContextOverflow.isMatched("prompt is too long: 130000 tokens > 128000 maximum")).isTrue();
+		assertThat(ContextOverflow.isMatched("输入过长：超过模型上下文长度")).isTrue();
+		assertThat(ContextOverflow.isMatched(null, "reduce the length of the messages")).isTrue();
 	}
 
 	@Test
 	void doesNotMistakeOtherFailuresForOverflow() {
-		assertThat(ContextOverflow.matches("Connection reset by peer")).isFalse();
-		assertThat(ContextOverflow.matches("500 Internal Server Error：upstream overloaded")).isFalse();
-		assertThat(ContextOverflow.matches((String) null)).isFalse();
-		assertThat(ContextOverflow.matches("工具执行超时")).isFalse();
+		assertThat(ContextOverflow.isMatched("Connection reset by peer")).isFalse();
+		assertThat(ContextOverflow.isMatched("500 Internal Server Error：upstream overloaded")).isFalse();
+		assertThat(ContextOverflow.isMatched((String) null)).isFalse();
+		assertThat(ContextOverflow.isMatched("工具执行超时")).isFalse();
 	}
 
 }

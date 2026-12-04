@@ -56,7 +56,7 @@ class SessionActivityRenewalTest {
 
     private static final long USER = 101L;
 
-    private static final String SESSION = "sess-a";
+    private static final String SESSION = "1001";
 
     private static final String DATA_KEY = "data-key";
 
@@ -72,6 +72,22 @@ class SessionActivityRenewalTest {
         if (this.identity != null) {
             this.identity.close();
         }
+    }
+
+    @Test
+    void invalidSessionIdIsRejectedBeforeAnyRedisInteraction() {
+        RenewalFake fake = new RenewalFake();
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, "{}", "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.FAILED);
+
+        assertThat(fake.throttleWrites).as("非法号不得写续期节流键").isZero();
+        assertThat(fake.renewed).as("非法号不得续期任何数据键").isEmpty();
+        assertThat(fake.cursorState).as("非法号不得读写游标").isEmpty();
+        assertThat(fake.entriesCalled).as("非法号不得读取游标状态").isFalse();
+        assertThat(fake.multiGetCalls).isZero();
+        assertThat(fake.hscanCalls).isZero();
     }
 
     /**
@@ -630,6 +646,8 @@ class SessionActivityRenewalTest {
 
         private int hscanCalls;
 
+        private int throttleWrites;
+
         private final Map<String, ValueScanCursor<byte[]>> setPageCache = new LinkedHashMap<>();
 
         @SuppressWarnings("unchecked")
@@ -641,7 +659,10 @@ class SessionActivityRenewalTest {
             when(this.template.opsForValue()).thenReturn(values);
             when(this.template.opsForHash()).thenReturn(hashes);
             when(this.template.opsForZSet()).thenReturn(zsets);
-            when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+            when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenAnswer(invocation -> {
+                this.throttleWrites++;
+                return true;
+            });
             when(values.get(anyString())).thenAnswer(invocation -> this.currentRunId);
             when(hashes.entries(anyString())).thenAnswer(invocation -> {
                 this.entriesCalled = true;

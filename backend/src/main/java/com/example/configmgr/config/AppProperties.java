@@ -7,7 +7,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.convert.DurationUnit;
 import org.springframework.stereotype.Component;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
@@ -22,7 +23,8 @@ import java.time.temporal.ChronoUnit;
  * 与规格 §4 的键表重复或已失效，本棒一并删除）。
  */
 @Slf4j
-@Data
+@Getter
+@Setter
 @Component
 @ConfigurationProperties(prefix = "app")
 public class AppProperties {
@@ -138,7 +140,8 @@ public class AppProperties {
         }
     }
 
-    @Data
+    @Getter
+    @Setter
     public static class Job {
         private int demoBatchDelayMs = 300;
         private int batchSize = 100;
@@ -171,7 +174,8 @@ public class AppProperties {
         @DurationUnit(ChronoUnit.SECONDS)
         private Duration maxExecutionTime = Duration.ofMinutes(30);
 
-        @Data
+        @Getter
+        @Setter
         public static class Watchdog {
             /**
              * 扫描周期（{@code app.job.watchdog.scan-period}，缺省 10s）：看门狗每周期扫一遍
@@ -193,7 +197,8 @@ public class AppProperties {
         }
     }
 
-    @Data
+    @Getter
+    @Setter
     public static class FileStorage {
         private String storagePath = "./data/files";
 
@@ -214,7 +219,8 @@ public class AppProperties {
     /**
      * 任务域配置（{@code app.task.*}）。
      */
-    @Data
+    @Getter
+    @Setter
     public static class Task {
 
         private Sse sse = new Sse();
@@ -227,7 +233,8 @@ public class AppProperties {
          * 阻塞式 servlet 写，预算口径必须一致（判据与实测见
          * {@link com.example.configmgr.common.sse.SseWriteBudget}）。
          */
-        @Data
+        @Getter
+        @Setter
         public static class Sse {
 
             /**

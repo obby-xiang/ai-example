@@ -403,7 +403,7 @@ class ContextCompactorTest {
 		assertThat(state.systemTokens()).isEqualTo(3100);
 		assertThat(state.toolsTokens()).isEqualTo(5200);
 		assertThat(state.inputTokens()).isEqualTo(90);
-		assertThat(state.measured()).isTrue();
+		assertThat(state.isMeasured()).isTrue();
 	}
 
 	/** 记账写失败只 WARN，不抛（观测面不能把一轮已成功的对话变成失败）。 */
@@ -419,7 +419,7 @@ class ContextCompactorTest {
 
 		service.recordTurn(SESSION_ID, 1L, "m", 1, 0, 1, false, 0, 0, 0);
 		// 不抛即通过；读回落空态
-		assertThat(service.readState(SESSION_ID).measured()).isFalse();
+		assertThat(service.readState(SESSION_ID).isMeasured()).isFalse();
 	}
 
 	/** 分项锚点写入后，端点装配能给出七项（compaction 形状固定）。 */

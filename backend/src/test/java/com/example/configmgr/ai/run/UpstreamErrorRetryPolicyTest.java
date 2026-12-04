@@ -130,8 +130,6 @@ class UpstreamErrorRetryPolicyTest {
 						new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null, "test-provider",
 								"http://localhost", "/chat/completions", "test-model", "", "fp", false),
 						"test-model", false)));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean()))
-			.thenReturn(this.runtime);
 		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
 			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -479,7 +477,7 @@ class UpstreamErrorRetryPolicyTest {
 
 	/**
 	 * <b>【N2 日志正文收敛】</b>上游错误 body 只经 {@code describeForLog} 一个点进日志：
-	 * 命中凭据（{@code ExcerptGuard.sensitive}）时整段隐去、只留字符数；普通长/多行 body
+	 * 命中凭据（{@code ExcerptGuard.isSensitive}）时整段隐去、只留字符数；普通长/多行 body
 	 * 折成单行并限长（约 1024 字符）—— 正文既不能泄露，也不能靠换行伪造日志行。
 	 *
 	 * <p>kill：把 {@code describeForLog} 的 body 分支改回 {@code getResponseBodyAsString()}

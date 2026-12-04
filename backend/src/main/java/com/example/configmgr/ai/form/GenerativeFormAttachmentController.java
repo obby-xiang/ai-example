@@ -12,7 +12,6 @@ import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -91,7 +90,6 @@ public class GenerativeFormAttachmentController {
 
     private final FormOptionSourceRegistry optionSources;
 
-    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     @org.springframework.beans.factory.annotation.Autowired
     public GenerativeFormAttachmentController(FileStorageService fileStorage, FormAttachmentStore attachments,
@@ -313,7 +311,7 @@ public class GenerativeFormAttachmentController {
             return keys;
         }
         try {
-            JsonNode root = this.objectMapper.readTree(arguments);
+            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(arguments);
             JsonNode form = root == null ? null : root.get("form");
             if (form == null || !form.isObject()) {
                 return keys;

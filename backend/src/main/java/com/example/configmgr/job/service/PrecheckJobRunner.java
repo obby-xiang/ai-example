@@ -21,7 +21,7 @@ import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -67,7 +67,6 @@ public class PrecheckJobRunner {
     private final FileStorageService fileStorage;
     private final TaskSseService taskSseService;
     private final AppProperties appProperties;
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
     private final JobProgressService progressService;
@@ -356,7 +355,7 @@ public class PrecheckJobRunner {
     void writeFingerprintSummary(Long jobId, Map<String, Map<String, Map<String, Object>>> summary) {
         final String json;
         try {
-            json = objectMapper.writeValueAsString(summary);
+            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(summary);
         } catch (Exception e) {
             // 摘要写失败不升级为作业失败：从严口径下"摘要缺失"在 IMPORT 侧就是 409 PRECHECK_STALE
             log.warn("Failed to serialize precheck fingerprint summary jobId={}", jobId, e);
@@ -432,7 +431,7 @@ public class PrecheckJobRunner {
         Set<String> values = new HashSet<>();
         try {
             for (ConfigDataRow r : dataRowRepository.findByDefCodeOrderByRowKey(refDefCode)) {
-                Map<String, Object> data = objectMapper.readValue(r.getDataJson(), new TypeReference<>() {
+                Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
                 });
                 Object v = data.get(refFieldCode);
                 if (StringUtils.isNotBlank(ObjectUtils.toString(v, (String) null))) {
@@ -440,7 +439,7 @@ public class PrecheckJobRunner {
                 }
             }
             for (ConfigStagingRow s : stagingRowRepository.findByTaskIdAndDefCode(taskId, refDefCode)) {
-                Map<String, Object> data = objectMapper.readValue(s.getDataJson(), new TypeReference<>() {
+                Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(s.getDataJson(), new TypeReference<>() {
                 });
                 Object v = data.get(refFieldCode);
                 if (StringUtils.isNotBlank(ObjectUtils.toString(v, (String) null))) {

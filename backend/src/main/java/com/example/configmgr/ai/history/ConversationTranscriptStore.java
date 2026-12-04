@@ -8,7 +8,7 @@ import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -298,7 +298,6 @@ public class ConversationTranscriptStore {
 
 	private final StringRedisTemplate redis;
 
-	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	@Autowired(required = false)
 	private SessionPurgeGuard purgeGuard;
@@ -509,7 +508,7 @@ public class ConversationTranscriptStore {
 
 	private String json(TranscriptEntry entry) {
 		try {
-			return this.mapper.writeValueAsString(entry);
+			return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(entry);
 		}
 		catch (Exception ex) {
 			throw new IllegalStateException("Failed to serialize transcript entry", ex);
@@ -518,7 +517,7 @@ public class ConversationTranscriptStore {
 
 	private TranscriptEntry parse(String payload, String sessionId) {
 		try {
-			return this.mapper.readValue(payload, TranscriptEntry.class);
+			return AiJsonUtils.OBJECT_MAPPER.readValue(payload, TranscriptEntry.class);
 		}
 		catch (Exception ex) {
 			if (LogSampling.canAcquire("transcript-entry-parse")) {

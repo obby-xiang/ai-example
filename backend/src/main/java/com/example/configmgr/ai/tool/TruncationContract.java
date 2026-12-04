@@ -3,7 +3,6 @@ package com.example.configmgr.ai.tool;
 import com.example.configmgr.ai.config.AiJsonUtils;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.LinkedHashMap;
@@ -98,7 +97,6 @@ public final class TruncationContract {
 
     public static final String STRATEGY_HEAD_TAIL = "head_tail";
 
-    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
     private TruncationContract() {
     }
@@ -123,7 +121,7 @@ public final class TruncationContract {
             return false;
         }
         try {
-            JsonNode node = JSON.readTree(text);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(text);
             return node != null && node.isContainerNode();
         } catch (Exception ex) {
             return false;
@@ -164,7 +162,7 @@ public final class TruncationContract {
         marker.put(NOTICE_FIELD, notice);
         marker.put(PREVIEW_FIELD, StringUtils.defaultString(preview));
         try {
-            return JSON.writeValueAsString(marker);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(marker);
         } catch (Exception ex) {
             // 只有 String/Integer/Boolean，序列化不可能失败；兜底给一份最小合法 JSON
             return "{\"truncated\":true,\"strategy\":\"head\",\"originalChars\":" + originalChars

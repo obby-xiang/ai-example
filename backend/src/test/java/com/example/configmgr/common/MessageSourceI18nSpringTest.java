@@ -134,7 +134,7 @@ class MessageSourceI18nSpringTest {
 
     @Test
     void missingKeyFallsBackToCallerText() {
-        assertThat(this.bodyFactory.message("R1_13_NO_SUCH_CODE", "调用方原文", null, Locale.US))
+        assertThat(this.bodyFactory.message("R1_13_NO_SUCH_CODE", "调用方原文", Locale.US))
                 .as("en 缺 key 时回落原文，绝不回显裸 key")
                 .isEqualTo("调用方原文");
     }

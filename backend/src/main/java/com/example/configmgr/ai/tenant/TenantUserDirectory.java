@@ -48,11 +48,6 @@ public final class TenantUserDirectory {
 		return TENANTS;
 	}
 
-	/** 兼容旧调用：该 (tenantId, userId) 组合是否已登记。 */
-	public static boolean exists(long tenantId, long userId) {
-		return isRegistered(tenantId, userId);
-	}
-
 	/** 该 (tenantId, userId) 组合是否已登记。 */
 	public static boolean isRegistered(long tenantId, long userId) {
 		for (TenantView tenant : TENANTS) {

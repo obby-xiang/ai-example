@@ -748,36 +748,6 @@ function sampleRow(fields: readonly ConfigField[]): Record<string, unknown> {
   return sample
 }
 
-/** 模板 xlsx Blob（单个配置项，下载用；自产 OOXML，不经 ExcelIO）。 */
-export async function buildTemplateBlob(
-  fields: readonly ConfigField[],
-  options: { sheetName?: string; defCode?: string } = {}
-): Promise<Blob> {
-  return await buildRowsXlsxBlob(fields, [], {
-    defCode: options.defCode ?? '',
-    sheetName: options.sheetName ?? null
-  })
-}
-
-/** 工作簿 JSON → 行对象（用于上传前本地预检 / 在线编辑后回读）。 */
-export async function readWorkbookJsonRows(
-  json: string,
-  fields: readonly ConfigField[]
-): Promise<{ rows: Array<Record<string, string>>; missingHeaders: string[] }> {
-  const gs = await loadSpreadCore()
-  const { workbook, dispose } = await createHiddenWorkbook(gs)
-  try {
-    workbook.fromJSON(json)
-    const sheet = findDataSheet(workbook)
-    if (!sheet) {
-      return { rows: [], missingHeaders: fields.map((field) => field.label) }
-    }
-    return readRows(sheet, fields)
-  } finally {
-    dispose()
-  }
-}
-
 /** 取数据工作表（跳过 `_` 前缀的隐藏表，与后端 findDataSheet 同规则）。 */
 export function findDataSheet(workbook: GC.Spread.Sheets.Workbook): SpreadWorksheet | null {
   const count = workbook.getSheetCount()

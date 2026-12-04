@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.lang3.StringUtils;
 
@@ -39,7 +38,6 @@ import java.util.Map;
  */
 public final class ToolSchemaNormalizer {
 
-    private static final ObjectMapper MAPPER = AiJsonUtils.OBJECT_MAPPER;
     private static final String DEFS_KEY = "$defs";
 
     private ToolSchemaNormalizer() {
@@ -58,7 +56,7 @@ public final class ToolSchemaNormalizer {
         }
         JsonNode parsed;
         try {
-            parsed = MAPPER.readTree(inputSchema);
+            parsed = AiJsonUtils.OBJECT_MAPPER.readTree(inputSchema);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Tool " + toolName + " inputSchema is not valid JSON", e);
         }
@@ -191,7 +189,7 @@ public final class ToolSchemaNormalizer {
 
     private static String write(String toolName, ObjectNode document) {
         try {
-            return MAPPER.writeValueAsString(document);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(document);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Tool " + toolName + " inputSchema could not be serialized", e);
         }

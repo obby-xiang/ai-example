@@ -27,10 +27,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -333,18 +331,6 @@ public class AiProviderRegistry {
      * @param requestExtraBodyPresent 是否存在冻结扩展字段（当前协议恒为 true；false 即非法失败）
      */
     public ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
-            Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent) {
-        return forFrozenRequest(resolved, modelId, frozen, requestExtraBody, requestExtraBodyPresent, null, null, false);
-    }
-
-    public ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
-            Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent,
-            String reasoningEffort) {
-        return forFrozenRequest(resolved, modelId, frozen, requestExtraBody, requestExtraBodyPresent, reasoningEffort,
-                null, true);
-    }
-
-    public ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
             Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent,
             String reasoningEffort, Boolean reasoningReplayEnabled) {
         return forFrozenRequest(resolved, modelId, frozen, requestExtraBody, requestExtraBodyPresent, reasoningEffort,
@@ -380,10 +366,6 @@ public class AiProviderRegistry {
     /** 缓存条目数（取证/热生效用例：换 base-url 后仍是 1 条；条目身份变了才说明真的重建）。 */
     public int runtimeCount() {
         return this.runtimes.size();
-    }
-
-    public Set<String> runtimeKeys() {
-        return this.runtimes.isEmpty() ? Set.of() : new LinkedHashSet<>(this.runtimes.keySet());
     }
 
     /**
@@ -500,10 +482,6 @@ public class AiProviderRegistry {
      * 非正的 maxTokens 一律 WARN + <b>忽略该项</b>（沿用 {@code spring.ai.openai.*} 的缺省），
      * 其余项照常生效。
      */
-    OpenAiChatOptions buildOptions(String modelId) {
-        return buildOptions(modelId, Overrides.NONE);
-    }
-
     /**
      * 逐请求 options：全局默认（{@code ai_setting}）之上叠<b>本轮请求的覆盖</b>。
      *

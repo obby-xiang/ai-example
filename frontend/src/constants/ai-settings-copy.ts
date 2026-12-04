@@ -72,7 +72,6 @@ const COPY_KEYS = {
   manualMaxContextPlaceholder: 'ai.settings.copy.manualMaxContextPlaceholder',
   manualMaxOutputPlaceholder: 'ai.settings.copy.manualMaxOutputPlaceholder',
   toolCalling: 'ai.settings.copy.toolCalling',
-  vision: 'ai.settings.copy.vision',
   reasoning: 'ai.settings.copy.reasoning',
   enabled: 'ai.settings.copy.enabled',
   isDefault: 'ai.settings.copy.isDefault',

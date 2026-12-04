@@ -18,10 +18,10 @@ class TenantUserDirectoryTest {
 
 	@Test
 	void validatesTheTenantUserCombinationNotJustTheTwoNumbers() {
-		assertThat(TenantUserDirectory.exists(1L, 101L)).as("tenant1/user101 预置").isTrue();
-		assertThat(TenantUserDirectory.exists(2L, 202L)).as("tenant2/user202 预置").isTrue();
+		assertThat(TenantUserDirectory.isRegistered(1L, 101L)).as("tenant1/user101 预置").isTrue();
+		assertThat(TenantUserDirectory.isRegistered(2L, 202L)).as("tenant2/user202 预置").isTrue();
 
-		assertThat(TenantUserDirectory.exists(1L, 201L))
+		assertThat(TenantUserDirectory.isRegistered(1L, 201L))
 			.as("tenant1 存在、user201 存在，但组合不成立 ⇒ 必须拒绝（防跨租户拼装）")
 			.isFalse();
 		assertThatThrownBy(() -> TenantUserDirectory.require(1L, 201L)).isInstanceOf(IllegalArgumentException.class);

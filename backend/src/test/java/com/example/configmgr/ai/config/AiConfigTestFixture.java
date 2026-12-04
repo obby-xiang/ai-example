@@ -419,7 +419,6 @@ final class AiConfigTestFixture {
 		copy.setMaxContext(source.getMaxContext());
 		copy.setMaxOutput(source.getMaxOutput());
 		copy.setSupportsToolCalling(source.isSupportsToolCalling());
-		copy.setSupportsVision(source.getSupportsVision());
 		copy.setSupportsReasoning(source.getSupportsReasoning());
 		copy.setRequestExtraBody(source.getRequestExtraBody());
 		copy.setEnabled(source.isEnabled());

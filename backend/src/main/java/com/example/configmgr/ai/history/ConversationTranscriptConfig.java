@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.history;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;

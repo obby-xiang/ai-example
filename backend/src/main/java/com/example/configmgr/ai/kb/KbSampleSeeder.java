@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.kb;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
@@ -65,7 +65,6 @@ public final class KbSampleSeeder {
 
     private final Path targetDir;
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final ClassLoader loader;
 

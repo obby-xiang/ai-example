@@ -319,11 +319,6 @@ export function rememberAiRef(ref: string, el: HTMLElement, regionId: string): v
   refIndex.set(ref, { el, regionId })
 }
 
-/** 风险强弱（仅用于 DEV 提示"元素级低于区域级"）。 */
-export function riskRank(risk: AiRisk): number {
-  return RISK_ORDER[risk]
-}
-
 // ── 标注治理（批 B / D7-②：DEV 告警不改变生产语义） ─────────────────────────
 
 /** 审计问题码（闭集：新增码 = 新增一条标注纪律）。 */

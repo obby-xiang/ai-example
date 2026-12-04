@@ -136,7 +136,7 @@ class AiConfigControllerTest {
 			.containsExactlyInAnyOrder("id", "code", "displayName", "protocol", "baseUrl", "completionsPath",
 					"modelsPath", "keyConfigured", "keyLast4", "keyRef", "keyStatus", "source", "enabled", "models");
 		assertThat(fieldNames(providerNode.path("models").get(0))).as("models[] 键集精确相等")
-			.containsExactlyInAnyOrder("id", "modelId", "displayName", "supportsToolCalling", "supportsVision",
+			.containsExactlyInAnyOrder("id", "modelId", "displayName", "supportsToolCalling",
 					"supportsReasoning", "maxContext", "maxOutput", "enabled", "isDefault", "sortOrder");
 	}
 

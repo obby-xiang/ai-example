@@ -69,7 +69,6 @@ const providersFixture = () => [
         modelId: 'deepseek-flash',
         displayName: 'deepseek-flash',
         supportsToolCalling: true,
-        supportsVision: false,
         supportsReasoning: false,
         maxContext: 128000,
         maxOutput: 4096,

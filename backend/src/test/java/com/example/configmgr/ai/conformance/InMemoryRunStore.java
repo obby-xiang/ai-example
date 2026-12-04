@@ -317,7 +317,7 @@ public class InMemoryRunStore extends RunStore {
 		snapshot.setUpdatedAtMs(System.currentTimeMillis());
 		// 续租 fencing 收口批：与真实 RunStore 同口径 —— LOST/UNAVAILABLE ⇒ 只读，不得覆盖新主人的终态。
 		com.example.configmgr.ai.run.LeaseService.LeaseAuthority authority = runLeaseAuthority(snapshot.getRunId());
-		if (authority.readOnly()) {
+		if (authority.isReadOnly()) {
 			return;
 		}
 		// B23L1 批②a：与真实 RunStore 同语义 —— 持租走 fence 写（陈旧 epoch 拒写、fence 推进），
@@ -440,7 +440,7 @@ public class InMemoryRunStore extends RunStore {
 		if (!incomingCancelled && this.cancelledMarks.contains(snapshot.getRunId())) {
 			return false;
 		}
-		if (runLeaseAuthority(snapshot.getRunId()).readOnly()) {
+		if (runLeaseAuthority(snapshot.getRunId()).isReadOnly()) {
 			return false;
 		}
 		long epoch = heldRunEpoch(snapshot.getRunId());
@@ -463,7 +463,7 @@ public class InMemoryRunStore extends RunStore {
 	public boolean createIfAbsent(RunSnapshot snapshot) {
 		snapshot.setUpdatedAtMs(System.currentTimeMillis());
 		// 与 save 同一写权限口径：丢租/设施不可确认 ⇒ 不写（这一笔不是创建，也不该有副作用）。
-		if (runLeaseAuthority(snapshot.getRunId()).readOnly()) {
+		if (runLeaseAuthority(snapshot.getRunId()).isReadOnly()) {
 			return false;
 		}
 		if (this.runs.putIfAbsent(snapshot.getRunId(), snapshot) != null) {
@@ -1008,7 +1008,7 @@ public class InMemoryRunStore extends RunStore {
 	public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy) {
 		// 续租 fencing 收口批：丢租/设施不可确认 ⇒ 不得执行新工具（与真实 RunStore 同口径）。
 		com.example.configmgr.ai.run.LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
-		if (authority.readOnly()) {
+		if (authority.isReadOnly()) {
 			return new ClaimResult(ClaimOutcome.STALE_FENCE, heldRunEpoch(runId), 0L);
 		}
 		// B23L1 批②a/③a：值与真实实现同形（<epoch>|<instanceId>），claimedBy 剥前缀；
@@ -1045,7 +1045,7 @@ public class InMemoryRunStore extends RunStore {
 
 	@Override
 	public void appendLedger(String runId, PendingToolCall pending, String resultText) {
-		if (runLeaseAuthority(runId).readOnly()) {
+		if (runLeaseAuthority(runId).isReadOnly()) {
 			return;
 		}
 		String idemField = idemField(runId, pending.getToolCallId());
@@ -1227,7 +1227,7 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	public void recordIssuedSeq(String runId, long seq) {
-		if (runLeaseAuthority(runId).readOnly()) {
+		if (runLeaseAuthority(runId).isReadOnly()) {
 			return;
 		}
 		this.issuedSeqs.merge(runId, seq, Math::max);
@@ -1238,7 +1238,7 @@ public class InMemoryRunStore extends RunStore {
 		if (runId == null || floor <= 0L) {
 			return;
 		}
-		if (runLeaseAuthority(runId).readOnly()) {
+		if (runLeaseAuthority(runId).isReadOnly()) {
 			return;
 		}
 		this.issuedSeqs.merge(runId, floor, Math::max);

@@ -5,7 +5,7 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -55,7 +55,7 @@ import java.util.function.LongSupplier;
  * 键缺失/过期/降级后恢复时按"已落档末号"自修复抬回（{@code repairRollback}），
  * 保证 24h 后键过期不会让号从 1 重来；</li>
  * <li>{@code ai:xack:<runId>} HASH —— <b>每 run 固定的出帧幂等表</b>（field={@code token}，value={@code seq}，
- * 整表短 TTL {@link #ACK_TTL_SECONDS}，同 tag 同槽；旧动态 token 键仅按原短 TTL 退出，不 SCAN）。它让"XADD 成功但回包丢失"的重试能按
+ * 整表短 TTL {@link #ACK_TTL_SECONDS}，同 tag 同槽；本类只读写这一固定 HASH，不读、不扫、不迁移旧键形）。它让"XADD 成功但回包丢失"的重试能按
  * <b>精确 ID + 本次帧体</b>认出"这一帧已经落档"，而不是靠查表尾猜（表尾已是别人的帧）；</li>
  * <li>{@code ai:xtrim:<runId>} STRING —— <b>真实裁剪低水位</b>（值 = 最近一次 MAXLEN 裁剪后
  * 幸存首条的业务 {@code seq}，<b>只升不降</b>，随会话 TTL；见 {@link #XTRIM_PREFIX}）。
@@ -558,7 +558,6 @@ public class RedisFrameStore implements FrameStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties;
 
@@ -1139,7 +1138,7 @@ public class RedisFrameStore implements FrameStore {
             return payload;
         }
         try {
-            return this.mapper.writeValueAsBytes(frame);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
         } catch (Exception ex) {
             log.warn("event log serialization failed runId={} type={} "
                     + "(frame not archived; invisible cross-instance)", runId, type, ex);
@@ -1770,7 +1769,7 @@ public class RedisFrameStore implements FrameStore {
             return null;
         }
         try {
-            Map<String, Object> frame = this.mapper.readValue(raw, new TypeReference<Map<String, Object>>() {
+            Map<String, Object> frame = AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<Map<String, Object>>() {
             });
             if (seq != null) {
                 frame.putIfAbsent("seq", Long.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(seq)));

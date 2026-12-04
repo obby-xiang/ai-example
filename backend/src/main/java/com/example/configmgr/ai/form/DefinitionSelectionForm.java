@@ -18,7 +18,6 @@ import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.task.entity.Task;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -153,7 +152,6 @@ public class DefinitionSelectionForm extends HostForm {
      */
     public static final String SELECT_TOOL_CALL_ID_PREFIX = "host-def-select-";
 
-    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
     private final DefinitionCatalog catalog;
 
@@ -411,7 +409,7 @@ public class DefinitionSelectionForm extends HostForm {
      */
     private static Optional<String> toJson(Map<String, Object> arguments) {
         try {
-            return Optional.of(JSON.writeValueAsString(arguments));
+            return Optional.of(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments));
         } catch (Exception ex) {
             log.warn("could not serialize host frontend tool arguments; not sent this time", ex);
             return Optional.empty();

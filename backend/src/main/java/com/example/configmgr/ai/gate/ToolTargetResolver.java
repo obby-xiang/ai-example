@@ -10,7 +10,6 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -65,7 +64,6 @@ public class ToolTargetResolver {
 		return Map.copyOf(map);
 	}
 
-	private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
 	private final TaskRepository taskRepository;
 
@@ -216,7 +214,7 @@ public class ToolTargetResolver {
 			return null;
 		}
 		try {
-			return JSON.readTree(argumentsJson);
+			return AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
 		}
 		catch (Exception ex) {
 			return null;

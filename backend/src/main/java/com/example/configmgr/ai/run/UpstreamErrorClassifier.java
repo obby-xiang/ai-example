@@ -112,12 +112,12 @@ public final class UpstreamErrorClassifier {
 		Integer status = httpStatus(error);
 		if (status != null) {
 			// 越窗是 400 的一个产品语义子类：必须排在"其它 4xx 一律不重试"之前
-			if (status == 400 && ContextOverflow.matches(responseBody(error))) {
+			if (status == 400 && ContextOverflow.isMatched(responseBody(error))) {
 				return new Outcome(ErrorCodes.CONTEXT_OVERFLOW, false, null, status);
 			}
 			return byStatus(status, retryAfterMillis(error, status));
 		}
-		if (ContextOverflow.matches(error.getMessage(), causeMessage(error))) {
+		if (ContextOverflow.isMatched(error.getMessage(), causeMessage(error))) {
 			return new Outcome(ErrorCodes.CONTEXT_OVERFLOW, false, null, null);
 		}
 		if (isNetworkFailure(error)) {

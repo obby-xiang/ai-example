@@ -2263,7 +2263,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <li><b>usage 基线同轮首</b>：写完 {@code level} 立刻把基线置为"清除后规模估算"
      * （{@code withUsage(after, …, est=true)}，同 {@code ContextCompactor} 的成功路径）。这不是伪造真值：
      * 它是有 {@code est=true} 标记的临时估算，轮末 {@code recordTurn} 仍用上游真值整份覆盖。
-     * <b>必须写</b>：{@code level} 是 {@code everCompacted()} 的唯一来源，若留着清除前的大的 used，
+     * <b>必须写</b>：{@code level} 是 {@code hasEverCompacted()} 的唯一来源，若留着清除前的大的 used，
      * 下一轮的轮首压缩会被滞回锁（可压缩历史 / (窗口 − 有效预留) ≥ 60%）整轮挡掉 ——
      * 连只有轮首能做的 L2/L3 也停摆。</li>
      * </ul>

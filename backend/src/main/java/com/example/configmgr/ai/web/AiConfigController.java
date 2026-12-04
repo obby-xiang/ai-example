@@ -102,7 +102,7 @@ public class AiConfigController {
         List<AvailableModelView> out = new ArrayList<>();
         for (AiConfigService.AvailableModel row : this.configService.availableModels()) {
             out.add(new AvailableModelView(row.providerId(), row.providerCode(), row.providerName(), row.modelId(),
-                    row.displayName(), row.supportsToolCalling(), row.supportsVision(), row.supportsReasoning(),
+                    row.displayName(), row.supportsToolCalling(), row.supportsReasoning(),
                     row.maxContext(), row.maxOutput(), row.isDefault()));
         }
         return ApiResponse.ok(out.isEmpty() ? List.of() : out);
@@ -268,7 +268,7 @@ public class AiConfigController {
         if (this.errorBodyFactory == null) {
             return fallback;
         }
-        return this.errorBodyFactory.message(code, fallback, null, ErrorBodyFactory.requestLocale());
+        return this.errorBodyFactory.message(code, fallback, ErrorBodyFactory.requestLocale());
     }
 
     private ProviderView toView(AiProvider provider, List<AiProviderModel> models) {
@@ -283,8 +283,8 @@ public class AiConfigController {
     private static ModelView toModelView(AiProviderModel model) {
         return new ModelView(model.getId(), model.getModelId(),
                 ObjectUtils.getIfNull(model.getDisplayName(), model::getModelId),
-                model.isSupportsToolCalling(), Boolean.TRUE.equals(model.getSupportsVision()),
-                Boolean.TRUE.equals(model.getSupportsReasoning()), model.getMaxContext(), model.getMaxOutput(),
+                model.isSupportsToolCalling(), Boolean.TRUE.equals(model.getSupportsReasoning()),
+                model.getMaxContext(), model.getMaxOutput(),
                 model.isEnabled(), model.isDefault(), model.getSortOrder());
     }
 

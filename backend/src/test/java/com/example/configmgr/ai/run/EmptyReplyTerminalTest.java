@@ -176,8 +176,6 @@ class EmptyReplyTerminalTest {
 						new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null, "test-provider",
 								"http://localhost", "/chat/completions", "test-model", "", "fp", false),
 						"test-model", false)));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean()))
-			.thenReturn(this.runtime);
 		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
 			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -317,10 +315,6 @@ class EmptyReplyTerminalTest {
 		when(this.chatModel.getDefaultOptions()).thenReturn(initialOptions);
 		ProviderRuntime initialRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
 				"/chat/completions", "test|runtime", initialOptions, null, this.chatModel, mock(ChatClient.class));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean()))
-			.thenReturn(initialRuntime);
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
-			.thenReturn(initialRuntime);
 		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
 			.thenReturn(initialRuntime);
 		RunSnapshot seeded = this.store.get(RUN_ID);

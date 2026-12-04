@@ -14,7 +14,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record ModelView(@JsonProperty("id") @JsonFormat(shape = JsonFormat.Shape.STRING) Long id,
         @JsonProperty("modelId") String modelId, @JsonProperty("displayName") String displayName,
         @JsonProperty("supportsToolCalling") boolean supportsToolCalling,
-        @JsonProperty("supportsVision") boolean supportsVision,
         @JsonProperty("supportsReasoning") boolean supportsReasoning,
         @JsonProperty("maxContext") Integer maxContext, @JsonProperty("maxOutput") Integer maxOutput,
         @JsonProperty("enabled") boolean enabled, @JsonProperty("isDefault") boolean isDefault,

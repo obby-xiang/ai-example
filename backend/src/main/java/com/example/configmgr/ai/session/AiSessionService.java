@@ -5,7 +5,9 @@ import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * 会话生命周期（S4.2 §2 {@code session/AiSessionService}，§3 时序第 1 步）。
@@ -47,7 +50,8 @@ import java.util.Map;
  *
  * <h2>为什么"校验"其实是"创建或续期"</h2>
  * 会话号由后端发号（{@code POST /api/ai/session}，毫秒时间戳），但对话入口仍接受调用方带来的
- * {@code sessionId}：校验语义是"存在则续期、不存在则登记"（首聊即登记，重复请求幂等）。
+ * {@code sessionId}（必须是正十进制 {@code long} 字符串，见 {@link #requireValidSessionId(String)}）：
+ * 校验语义是"存在则续期、不存在则登记"（首聊即登记，重复请求幂等）。
  * 登记结局有两种口径：{@link #register} 回三态（{@link Registration}，发号入口用），
  * {@link #ensure} 回布尔（{@code true = 已存在}，对话路径用；登记失败按"首次登记"处理，
  * 只影响日志取证）。
@@ -67,9 +71,42 @@ public class AiSessionService {
 
     static final Duration DEFAULT_SESSION_DATA_TTL = Duration.ofHours(24);
 
+    /**
+     * 会话号的唯一合法形态：正十进制 {@code long} 字符串（无空白、无符号、无前后导零）。
+     */
+    private static final Pattern POSITIVE_LONG_TEXT = Pattern.compile("[1-9][0-9]*");
+
+    /**
+     * 校验会话号形态；非法时由 {@link #requireValidSessionId(String)} 统一抛 400。
+     *
+     * <p>该判据同时挡住空白、花括号、非数字、0/负数、越界等键形注入输入；合法号由后端
+     * 发号入口生成，不受影响。
+     */
+    public static boolean isValidSessionId(String sessionId) {
+        if (sessionId == null || !POSITIVE_LONG_TEXT.matcher(sessionId).matches()) {
+            return false;
+        }
+        try {
+            Long.parseLong(sessionId);
+            return true;
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * 会话号校验的唯一入口：非法号必须以 400 失败，且调用方须在任何 Redis 写入之前调用。
+     */
+    public static String requireValidSessionId(String sessionId) {
+        if (!isValidSessionId(sessionId)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.BAD_REQUEST,
+                    "sessionId must be a positive decimal long string");
+        }
+        return sessionId;
+    }
+
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties;
 
@@ -166,6 +203,7 @@ public class AiSessionService {
     }
 
     private Registration registerInternal(String sessionId, TenantUser identity) {
+        requireValidSessionId(sessionId);
         String key = keyFor(sessionId, identity);
         Duration ttl = sessionDataTtl(this.properties);
         try {
@@ -210,10 +248,11 @@ public class AiSessionService {
         // 归属随会话记录落 Redis：取证面；隔离本身由键形（身份段）保证。
         value.put("tenantId", identity.tenantId());
         value.put("userId", identity.userId());
-        return this.objectMapper.writeValueAsString(value);
+        return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
     }
 
     public boolean exists(String sessionId) {
+        requireValidSessionId(sessionId);
         try {
             TenantUser identity = RequestContextUtils.require();
             refreshUserActivity(sessionId, identity);
@@ -224,6 +263,9 @@ public class AiSessionService {
     }
 
     private void refreshUserActivity(String sessionId, TenantUser identity) {
+        if (!isValidSessionId(sessionId)) {
+            return;
+        }
         if (isRetainedPurge(sessionId, identity)) {
             return;
         }
@@ -249,7 +291,7 @@ public class AiSessionService {
             }
         }
         String sessionId = userReadSessionId(uri);
-        if (sessionId == null) {
+        if (!isValidSessionId(sessionId)) {
             return;
         }
         try {

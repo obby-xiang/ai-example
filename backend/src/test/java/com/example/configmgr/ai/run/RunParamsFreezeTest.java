@@ -136,7 +136,8 @@ class RunParamsFreezeTest {
 					"http://localhost", "/chat/completions", requested, "key", "fp", true);
 			return Optional.of(new AiConfigService.ChatTarget(resolved, requested, true));
 		});
-		when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(),
+				org.mockito.ArgumentMatchers.anyBoolean(), any(), any()))
 			.thenReturn(this.runtime);
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(this.runtime);
 		// I3：带 providerId 的精确绑定（续跑不再按模型名猜第一家）
@@ -428,7 +429,8 @@ class RunParamsFreezeTest {
 	private AiProviderRegistry.Overrides capturedFrozenOverrides(String modelId) {
 		ArgumentCaptor<AiProviderRegistry.Overrides> overrides = ArgumentCaptor
 			.forClass(AiProviderRegistry.Overrides.class);
-		verify(this.providerRegistry).forFrozenRequest(any(), eq(modelId), overrides.capture(), any(), anyBoolean());
+		verify(this.providerRegistry).forFrozenRequest(any(), eq(modelId), overrides.capture(), any(), anyBoolean(),
+				any(), any());
 		return overrides.getValue();
 	}
 

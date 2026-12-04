@@ -86,7 +86,7 @@ class RequestContextUtilsTest {
 	void systemUserIsTheOnlyNonPositiveUserAllowed() {
 		try (SafeCloseable ignored = RequestContextUtils.useContext(1L, RequestContextUtils.SYSTEM_USER_ID)) {
 			assertThat(RequestContextUtils.getUserId()).isEqualTo(-1L);
-			assertThat(RequestContextUtils.isSystemUser()).isTrue();
+			assertThat(RequestContextUtils.require().userId()).isEqualTo(TenantUser.SYSTEM_USER_ID);
 		}
 		assertThatThrownBy(() -> RequestContextUtils.useContext(1L, 0L))
 			.as("userId=0 不是系统账号")

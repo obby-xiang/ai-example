@@ -61,7 +61,7 @@ class AiAvailabilityDynamicTest {
 		this.fixture.withoutEnvKey();
 		AiController controller = controller();
 
-		ResponseEntity<?> response = chat(controller, new AiChatRequest("s-empty", "你好", null));
+		ResponseEntity<?> response = chat(controller, new AiChatRequest("1001", "你好", null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 		assertThat(asMap(response).get("code")).isEqualTo("AI_UNAVAILABLE");
@@ -79,7 +79,7 @@ class AiAvailabilityDynamicTest {
 		provider.setKeyRef(AiProvider.KEY_REF_NONE);
 		this.fixture.addModel(provider.getId(), "custom-model", true);
 		AiController controller = controller();
-		ResponseEntity<?> before = chat(controller, new AiChatRequest("s-flip", "你好", null));
+		ResponseEntity<?> before = chat(controller, new AiChatRequest("1002", "你好", null));
 		assertThat(before.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 		assertThat(asMap(before).get("code")).isEqualTo(AiConfigService.CODE_KEY_MISSING);
 
@@ -88,9 +88,9 @@ class AiAvailabilityDynamicTest {
 		this.fixture.bumpVersion();
 
 		assertThat(this.availability.isAvailable()).as("同一个 availability 实例，不重建").isTrue();
-		assertThat(chat(controller, new AiChatRequest("s-flip", "你好", null)).getStatusCode())
+		assertThat(chat(controller, new AiChatRequest("1002", "你好", null)).getStatusCode())
 			.as("下一次请求就 200（开流），无需重启").isEqualTo(HttpStatus.OK);
-		assertThat(chat(controller, new AiChatRequest("s-flip-2", "你好", null)).getBody())
+		assertThat(chat(controller, new AiChatRequest("1003", "你好", null)).getBody())
 			.isInstanceOf(SseEmitter.class);
 	}
 

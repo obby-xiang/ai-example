@@ -119,13 +119,13 @@ class LeaseServiceTest {
 		LeaseService.Lease lease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
 		this.fake.expiries.put(KEY, Duration.ofSeconds(1));
 
-		assertThat(this.service.renew(new LeaseService.Lease(KEY, lease.epoch() + 1, "inst-a"), this.ttl))
+		assertThat(this.service.isRenewed(new LeaseService.Lease(KEY, lease.epoch() + 1, "inst-a"), this.ttl))
 				.as("错 epoch ⇒ 不续").isFalse();
-		assertThat(this.service.renew(new LeaseService.Lease(KEY, lease.epoch(), "inst-b"), this.ttl))
+		assertThat(this.service.isRenewed(new LeaseService.Lease(KEY, lease.epoch(), "inst-b"), this.ttl))
 				.as("错 owner ⇒ 不续").isFalse();
 		assertThat(this.fake.expiry(KEY)).as("失败的续租不得改 TTL").isEqualTo(Duration.ofSeconds(1));
 
-		assertThat(this.service.renew(lease, this.ttl)).as("对得上 ⇒ 续").isTrue();
+		assertThat(this.service.isRenewed(lease, this.ttl)).as("对得上 ⇒ 续").isTrue();
 		assertThat(this.fake.expiry(KEY)).isEqualTo(Duration.ofSeconds(30));
 	}
 
@@ -147,7 +147,7 @@ class LeaseServiceTest {
 	@Test
 	void allWritePathsGoThroughOneScriptCallEach() {
 		LeaseService.Lease lease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
-		this.service.renew(lease, this.ttl);
+		this.service.isRenewed(lease, this.ttl);
 		this.service.release(lease);
 
 		verify(this.fake.redis, times(3)).execute(any(RedisScript.class), anyList(), any(Object[].class));
@@ -164,7 +164,7 @@ class LeaseServiceTest {
 
 		assertThatCode(() -> {
 			assertThat(this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl)).as("降级 = 调用方走进程内互斥").isEmpty();
-			assertThat(this.service.renew(new LeaseService.Lease(KEY, 1L, "inst-a"), this.ttl)).isFalse();
+			assertThat(this.service.isRenewed(new LeaseService.Lease(KEY, 1L, "inst-a"), this.ttl)).isFalse();
 			assertThat(this.service.release(new LeaseService.Lease(KEY, 1L, "inst-a"))).isFalse();
 		}).doesNotThrowAnyException();
 

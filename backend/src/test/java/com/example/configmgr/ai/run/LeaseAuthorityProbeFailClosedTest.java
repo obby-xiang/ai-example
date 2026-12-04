@@ -73,7 +73,7 @@ class LeaseAuthorityProbeFailClosedTest {
 		try {
 			assertThat(probeEntered.await(5, TimeUnit.SECONDS)).as("探针已开始").isTrue();
 
-			assertThat(this.lease.authority(KEY).readOnly())
+			assertThat(this.lease.authority(KEY).isReadOnly())
 				.as("设施已知不可用且探针尚无结论 ⇒ 不得复用初始的“健康”结论进入可写")
 				.isTrue();
 		}
@@ -101,7 +101,7 @@ class LeaseAuthorityProbeFailClosedTest {
 		// 即便 1s 节流窗口已经过去，重探也只会失败：本用例不会因为机器慢而变成"假绿"。
 		pingFailing();
 
-		assertThat(this.lease.authority(KEY).readOnly())
+		assertThat(this.lease.authority(KEY).isReadOnly())
 			.as("刚观测到设施失败 ⇒ 不得复用上一拍的“健康”结论进入可写")
 			.isTrue();
 	}

@@ -65,7 +65,6 @@ function providerFixture(id: number, code: string, displayName: string) {
         modelId: `${code}-flash`,
         displayName: `${code}-flash`,
         supportsToolCalling: true,
-        supportsVision: false,
         supportsReasoning: false,
         maxContext: 128000,
         maxOutput: 4096,

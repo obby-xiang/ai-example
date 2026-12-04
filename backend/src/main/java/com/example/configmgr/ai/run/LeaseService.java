@@ -290,11 +290,6 @@ public class LeaseService {
 			return this.outcome == AcquireOutcome.ACQUIRED;
 		}
 
-		@JsonIgnore
-		public boolean acquired() {
-			return isAcquired();
-		}
-
 	}
 
 	/** 归属校验三态：{@code HELD} 仍持有；{@code LOST} 已被接管/过期；{@code UNAVAILABLE} 设施不可用。 */
@@ -343,11 +338,6 @@ public class LeaseService {
 		@JsonIgnore
 		public boolean isReadOnly() {
 			return this == LOST || this == UNAVAILABLE;
-		}
-
-		@JsonIgnore
-		public boolean readOnly() {
-			return isReadOnly();
 		}
 
 	}
@@ -789,10 +779,6 @@ public class LeaseService {
 	 */
 	public boolean isRenewed(Lease lease, Duration ttl) {
 		return renewState(lease, ttl) == RenewOutcome.RENEWED;
-	}
-
-	public boolean renew(Lease lease, Duration ttl) {
-		return isRenewed(lease, ttl);
 	}
 
 	/**

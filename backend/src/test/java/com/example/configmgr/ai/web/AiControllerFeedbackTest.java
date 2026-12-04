@@ -66,7 +66,7 @@ class AiControllerFeedbackTest {
 
 		asUserA(() -> {
 			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
-					.content("{\"messageId\":\"m-1\",\"sessionId\":\"s-1\",\"rating\":1}"))
+					.content("{\"messageId\":\"m-1\",\"sessionId\":\"1001\",\"rating\":1}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.saved").value(true))
 				.andExpect(jsonPath("$.data.cancelled").value(false));
@@ -86,7 +86,7 @@ class AiControllerFeedbackTest {
 			.thenReturn(existing);
 		asUserA(() -> {
 			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
-					.content("{\"messageId\":\"m-1\",\"sessionId\":\"s-1\",\"rating\":-1,\"reason\":\"答非所问\",\"excerpt\":\"被评价消息正文快照\"}"))
+					.content("{\"messageId\":\"m-1\",\"sessionId\":\"1001\",\"rating\":-1,\"reason\":\"答非所问\",\"excerpt\":\"被评价消息正文快照\"}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.saved").value(false));
 		});
@@ -107,7 +107,7 @@ class AiControllerFeedbackTest {
 
 		asUserA(() -> {
 			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
-					.content("{\"messageId\":\"m-9\",\"sessionId\":\"s-1\",\"rating\":1,\"excerpt\":\"回复里带出 " + key
+					.content("{\"messageId\":\"m-9\",\"sessionId\":\"1001\",\"rating\":1,\"excerpt\":\"回复里带出 " + key
 							+ " 这一段\"}"))
 				.andExpect(status().isOk());
 		});
@@ -126,7 +126,7 @@ class AiControllerFeedbackTest {
 
 		asUserA(() -> {
 			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
-					.content("{\"messageId\":\"m-2\",\"sessionId\":\"s-1\",\"rating\":0}"))
+					.content("{\"messageId\":\"m-2\",\"sessionId\":\"1001\",\"rating\":0}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.saved").value(false))
 				.andExpect(jsonPath("$.data.cancelled").value(true));
@@ -138,7 +138,7 @@ class AiControllerFeedbackTest {
 		when(this.feedbackRepository.findByMessageIdAndTenantIdAndUserId("m-3", TENANT_A, USER_A)).thenReturn(null);
 		asUserA(() -> {
 			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
-					.content("{\"messageId\":\"m-3\",\"sessionId\":\"s-1\",\"rating\":0}"))
+					.content("{\"messageId\":\"m-3\",\"sessionId\":\"1001\",\"rating\":0}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.cancelled").value(false));
 		});
@@ -149,12 +149,12 @@ class AiControllerFeedbackTest {
 	void invalidPayloadRejectedWith400() throws Exception {
 		asUserA(() -> {
 			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
-					.content("{\"messageId\":\"m-1\",\"sessionId\":\"s-1\",\"rating\":5}"))
+					.content("{\"messageId\":\"m-1\",\"sessionId\":\"1001\",\"rating\":5}"))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
-					.content("{\"sessionId\":\"s-1\",\"rating\":1}"))
+					.content("{\"sessionId\":\"1001\",\"rating\":1}"))
 				.andExpect(status().isBadRequest());
 		});
 	}
@@ -190,7 +190,7 @@ class AiControllerFeedbackTest {
 	@Test
 	void feedbackWithoutIdentityFailsClosed() throws Exception {
 		this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"messageId\":\"m-1\",\"sessionId\":\"s-1\",\"rating\":1}"))
+				.content("{\"messageId\":\"m-1\",\"sessionId\":\"1001\",\"rating\":1}"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("TENANT_IDENTITY_REQUIRED"));
 		this.mockMvc.perform(get("/api/ai/feedback"))

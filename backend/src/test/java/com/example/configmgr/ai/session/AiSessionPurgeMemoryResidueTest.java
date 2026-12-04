@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -44,9 +45,9 @@ import static org.mockito.Mockito.when;
  */
 class AiSessionPurgeMemoryResidueTest {
 
-	private static final String SESSION_A = "sess-a";
+	private static final String SESSION_A = "1001";
 
-	private static final String SESSION_B = "sess-b";
+	private static final String SESSION_B = "1002";
 
 	/** 本类统一身份 1:101 的键段（{@code tenantId:userId:}）。 */
 	private static final String STAGING_SEGMENT = "1:101:";
@@ -161,44 +162,23 @@ class AiSessionPurgeMemoryResidueTest {
 	}
 
 	/**
-	 * <b>I1（review）：staging 扫描的 pattern 必须转义 glob 元字符</b>。
-	 *
-	 * <p>{@code escapedId} 只转义 {@code %/{/}}，不管 glob；真 Redis 里 {@code [} 开字符类、
-	 * {@code \} 转义下一字符 ⇒ 不转义时连<b>自己的</b> staging 键都匹配不到（漏删 + 误报 complete）。
-	 * 本用例用 {@code sid="a[b"}：修复前 staging 键留在 Redis 里且 complete=true。
+	 * 严格 sessionId 边界：glob 元字符/反斜杠不再作为合法会话号，必须在任何删除之前拒绝。
 	 */
 	@Test
-	void stagingScanEscapesGlobMetacharactersInSessionIds() {
-		String braced = "a[b";
-		seedStaging(braced, "inflight-bracket");
-		seedStaging("axb", "other-session");
-
-		AiSessionPurgeService.PurgeResult result = this.service.purge(braced, "test");
-
-		assertThat(this.fake.lists).as("含 [ 的 sessionId 也必须删掉自己的 staging 键")
-			.doesNotContainKey(stagingKey(braced, "inflight-bracket"));
-		assertThat(this.fake.lists).as("字符类语义不得误伤邻会话").containsKey(stagingKey("axb", "other-session"));
-		assertThat(result.complete()).as("自己的 staging 没漏才不会报 complete").isTrue();
-	}
-
-	/**
-	 * <b>I1（review）第二支：{@code \} 同样是 glob 元字符</b>。
-	 *
-	 * <p>未转义时 Redis 把 {@code \b} 读成"字面 b"，于是 {@code sid="a\b"} 的 pattern 只能匹配
-	 * {@code {ab}…}，<b>自己的键反而漏掉</b>。修复后 {@code \\} 被转义成字面反斜杠。
-	 */
-	@Test
-	void stagingScanEscapesBackslashInSessionIds() {
+	void invalidSessionIdWithGlobMetacharactersIsRejectedBeforeDeletion() {
+		String bracket = "a[b";
 		String backslash = "a\\b";
+		seedStaging(bracket, "inflight-bracket");
 		seedStaging(backslash, "inflight-backslash");
-		seedStaging("ab", "neighbour");
 
-		AiSessionPurgeService.PurgeResult result = this.service.purge(backslash, "test");
+		assertThatThrownBy(() -> this.service.purge(bracket, "test"))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> this.service.purge(backslash, "test"))
+			.isInstanceOf(IllegalArgumentException.class);
 
-		assertThat(this.fake.lists).as("含 \\ 的 sessionId 也必须删掉自己的 staging 键")
-			.doesNotContainKey(stagingKey(backslash, "inflight-backslash"));
-		assertThat(this.fake.lists).as("转义后不得命中 {ab} 的 staging").containsKey(stagingKey("ab", "neighbour"));
-		assertThat(result.complete()).isTrue();
+		assertThat(this.fake.lists).as("非法号不得删除任何 staging 键")
+			.containsKey(stagingKey(bracket, "inflight-bracket"))
+			.containsKey(stagingKey(backslash, "inflight-backslash"));
 	}
 
 	/**

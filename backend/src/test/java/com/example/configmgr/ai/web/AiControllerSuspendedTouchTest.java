@@ -62,7 +62,7 @@ class AiControllerSuspendedTouchTest {
 
 	private static final String RUN_ID = "r-touch";
 
-	private static final String SESSION_ID = "s-touch";
+	private static final String SESSION_ID = "1001";
 
 	private static final String TOOL_CALL_ID = "c-touch";
 

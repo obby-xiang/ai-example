@@ -13,6 +13,7 @@
  */
 import { uniq } from 'lodash'
 import { toTaskIdText } from '@/utils/task-id'
+import { toSafeEpochMs } from '@/utils/safe-time'
 import {
   GENERATIVE_FORM_TOOL,
   type ChatMessage,
@@ -54,7 +55,7 @@ export function nextSeg(parts: MessagePart[]): number {
  * **正文段**只有"封口被中断的上一段"这一个用途，绝不写进正文段（文本段无计时语义）。
  */
 export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning', atMs?: number | string): TextPart | ReasoningPart {
-  const at = toEpochMs(atMs)
+  const at = toSafeEpochMs(atMs)
   const last = message.parts[message.parts.length - 1]
   if (last && last.kind === kind && last.streaming) {
     if (last.kind === 'reasoning') {
@@ -91,7 +92,7 @@ function sealStreamPart(part: TextPart | ReasoningPart, atMs?: number | string):
   }
   part.streaming = false
   if (part.kind === 'reasoning' && part.endedAt === undefined) {
-    const endedAt = toEpochMs(atMs) ?? toEpochMs(part.lastFrameAt)
+    const endedAt = toSafeEpochMs(atMs) ?? toSafeEpochMs(part.lastFrameAt)
     if (endedAt !== null) {
       part.endedAt = endedAt
     }
@@ -107,14 +108,14 @@ function sealStreamPart(part: TextPart | ReasoningPart, atMs?: number | string):
  * 旧帧没有 `atMs` 时什么都不写（保持"无起点不显示"）。
  */
 function noteReasoningFrame(part: ReasoningPart, atMs?: number | string, receivedAtMs?: number): void {
-  const at = toEpochMs(atMs)
+  const at = toSafeEpochMs(atMs)
   if (at === null) {
     return
   }
   if (part.startedAt === undefined) {
     part.startedAt = at
   }
-  const lastFrameAt = toEpochMs(part.lastFrameAt)
+  const lastFrameAt = toSafeEpochMs(part.lastFrameAt)
   // 单调：重连全量回放会从更早的帧重放，不能把已观测到的 lastFrameAt 往回拨（否则秒表倒退）。
   if (lastFrameAt === null || at >= lastFrameAt) {
     part.lastFrameAt = at
@@ -146,27 +147,16 @@ function lastReasoningPart(message: ChatMessage): ReasoningPart | null {
  *   不拿本地 now 猜（宁可偏低，不虚报）；
  * - 历史已完成轮没有这些键 ⇒ 返回 null，**不按当前时刻回算**、不给旧数据补造耗时。
  */
-function toEpochMs(value: number | string | undefined): number | null {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null
-  }
-  if (typeof value === 'string' && /^\d+$/.test(value)) {
-    const parsed = Number(value)
-    return Number.isSafeInteger(parsed) ? parsed : null
-  }
-  return null
-}
-
 export function reasoningElapsedMs(part: ReasoningPart, nowMs: number): number | null {
-  const startedAt = toEpochMs(part.startedAt)
+  const startedAt = toSafeEpochMs(part.startedAt)
   if (startedAt === null) {
     return null
   }
-  const endedAt = toEpochMs(part.endedAt)
+  const endedAt = toSafeEpochMs(part.endedAt)
   if (endedAt !== null) {
     return Math.max(0, endedAt - startedAt)
   }
-  const lastFrameAt = toEpochMs(part.lastFrameAt)
+  const lastFrameAt = toSafeEpochMs(part.lastFrameAt)
   const confirmed = lastFrameAt !== null ? Math.max(0, lastFrameAt - startedAt) : 0
   if (part.streaming) {
     if (typeof part.lastFrameLocalAt === 'number' && Number.isFinite(part.lastFrameLocalAt)) {
@@ -880,7 +870,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         const part = lastReasoningPart(message)
         if (part) {
           noteReasoningFrame(part, frame.atMs)
-          const endedAt = toEpochMs(frame.atMs)
+          const endedAt = toSafeEpochMs(frame.atMs)
           if (endedAt !== null) {
             part.endedAt = endedAt
           } else if (part.endedAt === undefined && part.lastFrameAt !== undefined) {
@@ -1029,7 +1019,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         kind2: 'CONFIRM',
         status: 'pending',
         args: frame.args,
-        atMs: toEpochMs(frame.atMs) ?? undefined,
+        atMs: toSafeEpochMs(frame.atMs) ?? undefined,
         // H1 预检摘要（可选增量）：仅帧带该字段时落段 —— 旧帧不产生 undefined 键，
         // 已落段的预检摘要也不会被后续无该字段的帧抹掉。
         ...(frame.preflight ? { preflight: frame.preflight } : {}),
@@ -1091,7 +1081,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         args: frame.args,
         timeoutSeconds: frame.timeoutSeconds,
         expiresAt: frame.expiresAt,
-        atMs: toEpochMs(frame.atMs) ?? undefined,
+        atMs: toSafeEpochMs(frame.atMs) ?? undefined,
         // 待前端执行（含等用户填写的生成式表单）= 等前端动作
         requiresAction: true
       })

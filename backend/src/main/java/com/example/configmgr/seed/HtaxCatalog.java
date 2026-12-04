@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -12,7 +11,6 @@ import java.util.Map;
 
 final class HtaxCatalog {
 
-    private static final ObjectMapper MAPPER = AiJsonUtils.OBJECT_MAPPER;
 
     private HtaxCatalog() {
     }
@@ -515,7 +513,7 @@ final class HtaxCatalog {
 
     private static ConfigField withOptions(ConfigField field, List<Map<String, String>> options) {
         try {
-            field.setOptionsJson(MAPPER.writeValueAsString(options));
+            field.setOptionsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(options));
         } catch (Exception ex) {
             throw new IllegalStateException("Could not serialize HTAX field options", ex);
         }

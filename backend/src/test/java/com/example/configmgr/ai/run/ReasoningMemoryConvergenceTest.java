@@ -121,7 +121,7 @@ class ReasoningMemoryConvergenceTest {
 						"test-model", "k", "fp", false),
 				"test-model", true);
 		when(this.providerRegistry.target(any(), anyString())).thenReturn(java.util.Optional.of(target));
-		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(), anyBoolean()))
+		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(), anyBoolean(), any(), any()))
 			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "l98-reasoning-watchdog");

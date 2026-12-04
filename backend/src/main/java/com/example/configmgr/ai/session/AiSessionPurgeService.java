@@ -373,6 +373,7 @@ public class AiSessionPurgeService {
      * @return 幂等结果；{@code complete=false} 表示有延后/部分失败，可重试
      */
     public PurgeResult purge(String sessionId, String requestedBy) {
+        AiSessionService.requireValidSessionId(sessionId);
         return purge(sessionId, requestedBy, RequestContextUtils.require());
     }
 
@@ -390,9 +391,7 @@ public class AiSessionPurgeService {
     }
 
     private PurgeResult purge(String sessionId, String requestedBy, TenantUser identity) {
-        if (StringUtils.isBlank(sessionId)) {
-            throw new IllegalArgumentException("sessionId must not be blank");
-        }
+        AiSessionService.requireValidSessionId(sessionId);
         if (identity == null) {
             throw new IllegalArgumentException("Session purge requires an identity sessionId=" + sessionId);
         }

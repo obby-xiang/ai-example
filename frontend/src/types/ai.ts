@@ -234,7 +234,7 @@ export interface AiSheetHealth {
  * `/health.providers[]` 的一行（M5：设置页据此判断"env 兜底还没落库"）。
  *
  * 合成行 = 表为空但 env 有 key 时临时合成的种子行：`id=null`、`source=ENV_SEED`、`synthetic=true`。
- * 全局 Jackson `default-property-inclusion=non_null` 可能省掉 `id` 键 ⇒ **认 `synthetic`**，不要认 `id`。
+ * `AiJsonUtils.OBJECT_MAPPER` 按 `NON_NULL` 省略空 `id` 键 ⇒ **认 `synthetic`**，不要认 `id`。
  */
 export interface AiHealthProvider {
   id?: string | null

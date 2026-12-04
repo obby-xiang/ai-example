@@ -8,7 +8,7 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -124,7 +124,6 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
 
     private final ObjectProvider<StringRedisTemplate> redisProvider;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     /**
      * 登记/墓碑/索引的有效期（取 {@link AiProperties#getEffectiveSessionTtl()}：与会话同源且已 clamp）。
@@ -173,7 +172,7 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
             return attachment;
         }
         try {
-            redis.opsForValue().set(registration, this.objectMapper.writeValueAsString(attachment), this.ttl);
+            redis.opsForValue().set(registration, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(attachment), this.ttl);
         } catch (Exception ex) {
             // B3：多实例下登记失败必须 fail-closed —— 回落进程内 Map 会让"上传在 A、回灌在 B"时
             // B 看不到登记（判定失真），且日志会把数据面丢失伪装成性能降级。
@@ -217,7 +216,7 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
         }
         try {
             String json = redis.opsForValue().get(registration);
-            return json == null ? null : this.objectMapper.readValue(json, Attachment.class);
+            return json == null ? null : AiJsonUtils.OBJECT_MAPPER.readValue(json, Attachment.class);
         } catch (Exception ex) {
             // 读不出来 ≠ 不存在：多实例下必须让调用方知道无法校验，而不是回落本地 Map 误判。
             RedisDegradation.record(RedisDegradation.B3_ATTACHMENT_READ, ex);
@@ -788,7 +787,7 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
             return null;
         }
         try {
-            return this.objectMapper.readValue(json, Attachment.class);
+            return AiJsonUtils.OBJECT_MAPPER.readValue(json, Attachment.class);
         } catch (JsonProcessingException ex) {
             log.warn("attachment registration payload is unparseable (treated as unregistered) fileId={}", fileId, ex);
             return null;

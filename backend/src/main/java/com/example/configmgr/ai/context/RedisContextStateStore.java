@@ -8,7 +8,7 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
@@ -138,7 +138,6 @@ public class RedisContextStateStore implements ContextStateStore {
 			""", Long.class);
 
 	private final StringRedisTemplate redis;
-	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 	private final AiProperties properties;
 
 	private SessionActivityRenewal activityRenewal;
@@ -270,7 +269,7 @@ public class RedisContextStateStore implements ContextStateStore {
 
 	private String pendingJson(PendingCompaction pending) {
 		try {
-			return this.mapper.writeValueAsString(pending);
+			return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending);
 		}
 		catch (Exception ex) {
 			throw new IllegalStateException("Failed to serialize pending compaction", ex);
@@ -279,7 +278,7 @@ public class RedisContextStateStore implements ContextStateStore {
 
 	private PendingCompaction readPending(String raw) {
 		try {
-			return this.mapper.readValue(raw, PendingCompaction.class);
+			return AiJsonUtils.OBJECT_MAPPER.readValue(raw, PendingCompaction.class);
 		}
 		catch (Exception ex) {
 			throw new IllegalStateException("Failed to read pending compaction", ex);
@@ -303,7 +302,7 @@ public class RedisContextStateStore implements ContextStateStore {
 	@Override
 	public void appendLedger(String sessionId, Map<String, Object> event) {
 		try {
-			this.redis.execute(APPEND_LEDGER, List.of(contextLedgerKey(sessionId)), this.mapper.writeValueAsString(event),
+			this.redis.execute(APPEND_LEDGER, List.of(contextLedgerKey(sessionId)), AiJsonUtils.OBJECT_MAPPER.writeValueAsString(event),
 					String.valueOf(CONTEXT_LEDGER_MAX), String.valueOf(ttlMillis()));
 		}
 		catch (Exception ex) {
@@ -319,7 +318,7 @@ public class RedisContextStateStore implements ContextStateStore {
 	@Override
 	public void appendEvent(String sessionId, Map<String, Object> event) {
 		try {
-			this.redis.execute(APPEND_EVENT, List.of(contextEventsKey(sessionId)), this.mapper.writeValueAsString(event),
+			this.redis.execute(APPEND_EVENT, List.of(contextEventsKey(sessionId)), AiJsonUtils.OBJECT_MAPPER.writeValueAsString(event),
 					String.valueOf(CONTEXT_EVENTS_MAX), String.valueOf(ttlMillis()));
 		}
 		catch (Exception ex) {
@@ -338,7 +337,7 @@ public class RedisContextStateStore implements ContextStateStore {
 			List<String> raw = this.redis.opsForList().range(key, 0, limit - 1L);
 			if (raw != null) {
 				for (String item : raw) {
-					out.add(this.mapper.readValue(item, new TypeReference<Map<String, Object>>() { }));
+					out.add(AiJsonUtils.OBJECT_MAPPER.readValue(item, new TypeReference<Map<String, Object>>() { }));
 				}
 			}
 			if (touch && !out.isEmpty() && this.activityRenewal != null) {

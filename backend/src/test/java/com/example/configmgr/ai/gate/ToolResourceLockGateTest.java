@@ -518,7 +518,7 @@ class ToolResourceLockGateTest {
 		assertThat(winner.created()).as("赢家拿到两把锁（任务级 + 作业级）").hasSize(2);
 		assertThat(loser.outcome()).as("跨实例同任务 ⇒ 后到者被拒（不等待、不轮询）")
 			.isEqualTo(ToolResourceLocks.LockOutcome.HELD_ELSEWHERE);
-		assertThat(loser.heldElsewhere()).isTrue();
+		assertThat(loser.isHeldElsewhere()).isTrue();
 		assertThat(loser.created()).as("被拒的那次没有释放权").isEmpty();
 		// 键值 = <epoch>|<owner>：owner 带实例前缀 ⇒ 同实例的不同调用也是不同 owner
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).endsWith("|inst-a:run-a:call-1");

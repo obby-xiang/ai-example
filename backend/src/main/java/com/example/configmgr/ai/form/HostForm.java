@@ -14,7 +14,6 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -55,7 +54,6 @@ import java.util.Optional;
 @Slf4j
 abstract class HostForm {
 
-    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
     protected final RunStore store;
 
@@ -93,7 +91,7 @@ abstract class HostForm {
         arguments.put("form", form);
         String json;
         try {
-            json = JSON.writeValueAsString(arguments);
+            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
         } catch (Exception ex) {
             log.warn("host form serialization failed; not sent this time", ex);
             return Optional.empty();
@@ -386,7 +384,7 @@ abstract class HostForm {
             return null;
         }
         try {
-            return JSON.readTree(json);
+            return AiJsonUtils.OBJECT_MAPPER.readTree(json);
         } catch (Exception ex) {
             return null;
         }

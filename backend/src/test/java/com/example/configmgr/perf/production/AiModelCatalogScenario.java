@@ -51,7 +51,8 @@ final class AiModelCatalogScenario implements ProductionScenario {
         Mockito.when(probe.fetchModels(Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.anyBoolean()))
                 .thenAnswer(invocation -> {
                     int call = upstreamCalls.incrementAndGet();
-                    return AiConnectionProbe.ProbeResult.ok(200, 1L, List.of("model-v" + call));
+                    return new AiConnectionProbe.ProbeResult(true, 200, 1L, null, null, 1,
+                            List.of("model-v" + call));
                 });
         AiModelCatalog catalog = new AiModelCatalog(probe, configService, support.redis,
                 support.aiProperties);

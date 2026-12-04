@@ -15,7 +15,6 @@ import com.example.configmgr.definition.service.ConfigRowIdentity;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
@@ -50,7 +49,6 @@ public class ConfigDataService {
 
     private final ConfigDataRowRepository dataRowRepository;
     private final DefinitionService definitionService;
-    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     public List<ConfigDataRow> findAll(String defCode, String scopeType, String scopeKey) {
         return dataRowRepository.findRowsInScope(defCode,
@@ -110,9 +108,9 @@ public class ConfigDataService {
         }
         QueryCondition cond;
         try {
-            JsonNode conditionNode = objectMapper.readTree(conditions);
+            JsonNode conditionNode = AiJsonUtils.OBJECT_MAPPER.readTree(conditions);
             ConditionEvaluator.validateShape(conditionNode);
-            cond = objectMapper.treeToValue(conditionNode, QueryCondition.class);
+            cond = AiJsonUtils.OBJECT_MAPPER.treeToValue(conditionNode, QueryCondition.class);
         } catch (CodedIllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
@@ -132,7 +130,7 @@ public class ConfigDataService {
                 .filter(r -> {
                     Map<String, Object> data;
                     try {
-                        data = objectMapper.readValue(r.getDataJson(), new TypeReference<>() {
+                        data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
                         });
                     } catch (Exception e) {
                         LogThrottler.warn(log, "ConfigDataService.invalidRow", "Stored row JSON is invalid; excluding row", e);
@@ -148,7 +146,7 @@ public class ConfigDataService {
     public ConfigDataRow save(String defCode, String scopeType, String scopeKey,
                               String rowKey, Map<String, Object> data) throws Exception {
         ConfigRowIdentity.requireWritable(definitionService.findByCode(defCode));
-        String dataJson = objectMapper.writeValueAsString(data);
+        String dataJson = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(data);
         Optional<ConfigDataRow> existing = dataRowRepository
                 .findRow(defCode, ObjectUtils.defaultIfNull(scopeType, "GLOBAL"), scopeKey, rowKey);
 
@@ -174,7 +172,7 @@ public class ConfigDataService {
     }
 
     public Map<String, Object> parseRow(ConfigDataRow row) throws Exception {
-        return objectMapper.readValue(row.getDataJson(), new TypeReference<>() {
+        return AiJsonUtils.OBJECT_MAPPER.readValue(row.getDataJson(), new TypeReference<>() {
         });
     }
 

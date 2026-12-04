@@ -60,7 +60,7 @@ export interface ConfigDefinition {
     deps?: string | null
     keyword?: string | null
     fields: ConfigField[]
-    /** LocalDateTime → ISO-8601（AppJson.MAPPER/JavaTimeModule 实际输出，形如 `2026-10-07T01:12:20.597158`） */
+    /** LocalDateTime → `yyyy-MM-dd HH:mm:ss`（AiJsonUtils.OBJECT_MAPPER 的固定秒级格式） */
     createdAt?: string
     updatedAt?: string
 }

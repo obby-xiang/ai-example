@@ -56,11 +56,11 @@ class AiControllerHistoryDeleteTest {
 	@Test
 	void existingSessionIsPurgedAndResponseKeepsCurrentFields() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("s-1"), anyString())).thenReturn(result(true, true, List.of()));
+		when(this.service.purge(eq("1001"), anyString())).thenReturn(result(true, true, List.of()));
 
-		purgeWithIdentity(delete("/api/ai/session/s-1"))
+		purgeWithIdentity(delete("/api/ai/session/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.sessionId").value("s-1"))
+			.andExpect(jsonPath("$.sessionId").value("1001"))
 			.andExpect(jsonPath("$.complete").value(true))
 			.andExpect(jsonPath("$.found").value(true))
 			.andExpect(jsonPath("$.memory.existed").value(true))
@@ -68,19 +68,19 @@ class AiControllerHistoryDeleteTest {
 			.andExpect(jsonPath("$.memory.deleted").value(true))
 			.andExpect(jsonPath("$.database.feedbackRows").value(1))
 			.andExpect(jsonPath("$.database.feedbackDeleted").value(1))
-			.andExpect(jsonPath("$.clientCleanup.mirrorKey").value("ai-mirror:1:101:s-1"))
+			.andExpect(jsonPath("$.clientCleanup.mirrorKey").value("ai-mirror:1:101:1001"))
 			.andExpect(jsonPath("$.identity.tenantId").value(1))
 			.andExpect(jsonPath("$.identity.userId").value(101));
 
-		verify(this.service).purge(eq("s-1"), anyString());
+		verify(this.service).purge(eq("1001"), anyString());
 	}
 
 	@Test
 	void missingSessionIsIdempotentOkNotNotFound() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("s-1"), anyString())).thenReturn(result(true, false, List.of()));
+		when(this.service.purge(eq("1001"), anyString())).thenReturn(result(true, false, List.of()));
 
-		purgeWithIdentity(delete("/api/ai/session/s-1"))
+		purgeWithIdentity(delete("/api/ai/session/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.complete").value(true))
 			.andExpect(jsonPath("$.found").value(false))
@@ -90,10 +90,10 @@ class AiControllerHistoryDeleteTest {
 	@Test
 	void activeRunIsReportedAsDeferredAndNotRejected() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("s-1"), anyString())).thenReturn(result(false, true,
+		when(this.service.purge(eq("1001"), anyString())).thenReturn(result(false, true,
 				List.of(new DeferredView("r-1", "RUNNING", "RUN_ACTIVE"))));
 
-		purgeWithIdentity(delete("/api/ai/session/s-1"))
+		purgeWithIdentity(delete("/api/ai/session/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.complete").value(false))
 			.andExpect(jsonPath("$.deferred[0].runId").value("r-1"))
@@ -104,7 +104,7 @@ class AiControllerHistoryDeleteTest {
 	void redisUnavailableFailsFastWithoutCallingTheService() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(false);
 
-		this.mockMvc.perform(delete("/api/ai/session/s-1"))
+		this.mockMvc.perform(delete("/api/ai/session/1001"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
 
@@ -131,13 +131,13 @@ class AiControllerHistoryDeleteTest {
 	}
 
 	private static PurgeResult result(boolean complete, boolean found, List<DeferredView> deferred) {
-		return new PurgeResult("s-1", "purge-1", complete, found, null,
+		return new PurgeResult("1001", "purge-1", complete, found, null,
 				new SessionPurgeDatabase.Snapshot(1), new SessionPurgeDatabase.Deleted(1),
 				new MemoryView(found, found ? 1 : 0, true),
 				new TranscriptView(found, found ? 1 : 0, true),
 				List.of(new RunView("r-0", "DONE", false, true, false)), deferred,
 				new ContextView(true, true, true, 3), new AttachmentView(0, 0, 0, List.of()),
-				new SessionView(true, true), new ClientCleanup("ai-mirror:1:101:s-1", "cm.ai.form.draft.1:101.",
+				new SessionView(true, true), new ClientCleanup("ai-mirror:1:101:1001", "cm.ai.form.draft.1:101.",
 						List.of()),
 				List.of(), List.of());
 	}

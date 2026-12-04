@@ -9,7 +9,6 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSteps;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -40,7 +39,6 @@ public class WizardActionGuard implements FrontendToolGuard {
 
     private final TaskSlotResolver taskSlotResolver;
 
-    private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
     @Override
     public boolean supports(String toolName) {
@@ -117,7 +115,7 @@ public class WizardActionGuard implements FrontendToolGuard {
 
     private JsonNode parse(String argumentsJson) {
         try {
-            JsonNode root = this.mapper.readTree(StringUtils.defaultString(argumentsJson));
+            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(StringUtils.defaultString(argumentsJson));
             return root != null && root.isObject() ? root : null;
         } catch (Exception error) {
             return null;

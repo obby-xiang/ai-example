@@ -31,11 +31,6 @@ public final class ContextOverflow {
 	private ContextOverflow() {
 	}
 
-	/** 是否像"上下文越窗"（任一文本命中即算）。 */
-	public static boolean matches(String... texts) {
-		return isMatched(texts);
-	}
-
 	public static boolean isMatched(String... texts) {
 		if (texts == null) {
 			return false;

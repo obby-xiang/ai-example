@@ -582,7 +582,7 @@ class MemoryCompactionWriteBackTest {
 						"test-model", true)));
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(realRuntime);
 		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(),
-				anyBoolean())).thenReturn(realRuntime);
+				anyBoolean(), any(), any())).thenReturn(realRuntime);
 	}
 
 	private void stubFluentChain() {

@@ -57,7 +57,7 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
  * <ul>
  * <li>{@code chat:mem:<tenantId>:<userId>:{<escapedId>}} — Redis LIST，每个元素是一条 JSON 消息
  * （身份段进键：两个租户/用户用同一个 sessionId 是合法且必然的，键面分开后读/写/删都不必先查归属；
- * 无身份上下文只用于内部异步路径，键形为 {@code chat:mem:{<escapedId>}}）
+ * 键必须带身份段，无身份不建键）
  * （格式见 {@link MessageJsonCodec}）。花括号内是 Redis hash tag；id 中的 {@code %}/{@code {}/
  * {@code }} 先转义（{@code %}→{@code %25}、{@code {}→{@code %7B}、{@code }}→{@code %7D}），
  * 保证任意非空 id 的 tag 非空且无碰撞。</li>
@@ -117,9 +117,9 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
  * （生产主链路不调用它）；失败时返回本次已扫描到的结果并 WARN，不伪装成"空库"。</li>
  * </ul>
  *
- * <h2>无身份命名空间</h2>
- * <p>HTTP 入口与系统恢复都带身份；仅内部无请求上下文的异步路径使用无身份键形
- * {@code chat:mem:{<escapedId>}}。本类<b>不读取、不清理</b>裸 {@code chat:mem:<id>} 旧键。</p>
+ * <h2>身份键形与旧键</h2>
+ * <p>HTTP 入口与系统恢复都带身份，所有键都必须含 {@code <tenantId>:<userId>} 身份段；无身份上下文
+ * 拼键直接失败。本类<b>不读取、不扫描、不迁移</b>任何无身份旧键。</p>
  *
  * <h2>已知未覆盖</h2>
  * <ul>
@@ -289,11 +289,6 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 		this.activeRunLookup = activeRunLookup;
 	}
 
-	/** 运行期覆盖默认 TTL（V-c2 短 TTL 实验使用）。 */
-	public void setTtl(Duration ttl) {
-		this.ttl = AiProperties.effectiveSessionTtl(ttl);
-	}
-
 	public Duration getTtl() {
 		return this.ttl;
 	}
@@ -301,14 +296,15 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 	/**
 	 * 暴露内部数据键名，供实验脚本核对键结构。
 	 *
-	 * <p>注意键形含 hash tag：{@code chat:mem:{<escapedId>}}（不是 {@code KEY_PREFIX + id}）。
+	 * <p>注意键形含身份段与 hash tag：{@code chat:mem:<tenantId>:<userId>:{<escapedId>}}
+	 * （不是 {@code KEY_PREFIX + id}）。
 	 */
 	public String keyFor(String conversationId) {
 		return key(conversationId);
 	}
 
 	/**
-	 * 数据键：{@code chat:mem:<tenantId>:<userId>:{<escapedId>}}（无身份上下文 = 内部异步键形）。
+	 * 数据键：{@code chat:mem:<tenantId>:<userId>:{<escapedId>}}（无身份上下文拼键失败）。
 	 *
 	 * <p>身份段进键：两个租户/用户用同一个 conversationId（sessionId）是合法且必然的，
 	 * 键面分开之后读、写、删都不需要先查归属。tag 仍是 {@code {<escapedId>}} —— staging 与 final
@@ -319,10 +315,10 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 	}
 
 	/**
-	 * staging 键：{@code chat:mem:staging:{<escapedId>}:<uuid>}。
+	 * staging 键：{@code chat:mem:staging:<tenantId>:<userId>:{<escapedId>}:<uuid>}。
 	 *
 	 * <p>hash tag 必须放在 staging 前缀之后、uuid 之前 —— 这样它与 final 键
-	 * {@code chat:mem:{<escapedId>}} 的 tag 逐字相同，{@code RENAME} 在 Cluster 下同槽。
+	 * {@code chat:mem:<tenantId>:<userId>:{<escapedId>}} 的 tag 逐字相同，{@code RENAME} 在 Cluster 下同槽。
 	 */
 	static String stagingKey(String conversationId, String token) {
 		return stagingKeyPrefix(conversationId) + token;
@@ -397,7 +393,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 	 * <p><b>不再读全局索引</b>（{@code chat:mem:__ids__} 已退役：无生产读者、写入是热路径负担）。
 	 * 改为按<b>当前身份</b>的数据键命名空间调用统一的 {@link RedisClusterScanSupport} 有界原语：
 	 * <ul>
-	 * <li>pattern = 数据键前缀（{@code chat:mem:<tenantId>:<userId>:}，无身份上下文为 {@code chat:mem:}）
+	 * <li>pattern = 数据键前缀 {@code chat:mem:<tenantId>:<userId>:}
 	 *     加一个通配的 hash tag（以左花括号开头）；</li>
 	 * <li>只接受以右花括号结尾的键 —— 数据键的 tag 就是这个 id；{@code :ver} / {@code :gen} /
 	 *     {@code staging:} 三类键因此不会混进来；</li>

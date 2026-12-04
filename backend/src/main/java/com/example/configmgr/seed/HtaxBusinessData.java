@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -13,7 +12,6 @@ import java.util.Map;
 
 final class HtaxBusinessData {
 
-    private static final ObjectMapper MAPPER = AiJsonUtils.OBJECT_MAPPER;
 
     private HtaxBusinessData() {
     }
@@ -182,7 +180,7 @@ final class HtaxBusinessData {
         row.setScopeKey(scopeKey);
         row.setRowKey(rowKey);
         try {
-            row.setDataJson(MAPPER.writeValueAsString(values));
+            row.setDataJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(values));
             return row;
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Cannot serialize HTAX example data", exception);

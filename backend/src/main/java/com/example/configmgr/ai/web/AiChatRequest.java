@@ -30,7 +30,9 @@ import java.util.Map;
  * 三参构造器是<b>刻意保留</b>的：既有的 24 处 {@code new AiChatRequest(...)}（控制器归一化换新
  * record + 23 处测试）不必因为本批新增字段而改动。
  *
- * @param sessionId       页签会话 id（记忆窗口的 CONVERSATION_ID）
+ * @param sessionId       页签会话 id（记忆窗口的 CONVERSATION_ID）：必须是正十进制 {@code long}
+ *                        字符串，由 {@code AiSessionService#requireValidSessionId} 在入口校验；
+ *                        空白、花括号、非数字、0/负数或越界一律 400
  * @param message         用户本轮输入
  * @param context         工作区上下文（可空）：决定本轮披露给模型的工具子集
  * @param modelId         本轮模型名（null/空白 = 用默认解析链）

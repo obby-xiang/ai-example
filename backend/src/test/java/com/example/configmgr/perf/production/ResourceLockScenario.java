@@ -67,12 +67,12 @@ final class ResourceLockTwoPhaseReleaseScenario implements ProductionScenario {
 				support.require(dataset, "reentrant_close_preserves_creator", support.redis.hasKey(taskKey)
 						&& support.redis.hasKey(jobKey), "the creator's two Redis leases remain present");
 				ToolResourceLocks.LockHandle contender = locksB.acquire(taskId, "EXPORT", "owner-b");
-				support.require(dataset, "other_owner_is_blocked", contender.heldElsewhere(),
+				support.require(dataset, "other_owner_is_blocked", contender.isHeldElsewhere(),
 						"another owner cannot enter the same task/job critical section");
 				contender.close();
 				LeaseService.AcquireResult publish = leasesB.acquire(LeaseKeys.job(taskId, "PUBLISH"),
 						properties.getLease().getResourceTtl(), "publish-owner");
-				support.require(dataset, "different_job_types_parallel_at_job_lease_level", publish.acquired()
+				support.require(dataset, "different_job_types_parallel_at_job_lease_level", publish.isAcquired()
 						&& support.redis.hasKey(jobKey) && support.redis.hasKey(LeaseKeys.job(taskId, "PUBLISH")),
 						"EXPORT and PUBLISH job-level leases coexist; the separate task-level lock is unchanged");
 				leasesB.release(publish.lease());
@@ -83,10 +83,10 @@ final class ResourceLockTwoPhaseReleaseScenario implements ProductionScenario {
 
 			LeaseService.AcquireResult jobOnly = jobHolder.acquire(jobKey, properties.getLease().getResourceTtl(),
 					"job-holder");
-			support.require(dataset, "second_phase_fixture_held", jobOnly.acquired() && jobOnly.created(),
+			support.require(dataset, "second_phase_fixture_held", jobOnly.isAcquired() && jobOnly.created(),
 					"only the job-level lease is held before the two-phase attempt");
 			ToolResourceLocks.LockHandle blocked = locksA.acquire(taskId, "EXPORT", "owner-a-blocked");
-			support.require(dataset, "second_phase_rejection_rolls_back_first", blocked.heldElsewhere()
+			support.require(dataset, "second_phase_rejection_rolls_back_first", blocked.isHeldElsewhere()
 					&& !support.redis.hasKey(taskKey) && support.redis.hasKey(jobKey),
 					"the newly created task lease is returned while the other owner's job lease remains");
 			blocked.close();
@@ -134,7 +134,7 @@ final class ResourceLockTwoPhaseReleaseScenario implements ProductionScenario {
 				long capturedEpoch = held.lease().epoch();
 				long globalAfter = support.redis.opsForValue().increment(LeaseService.EPOCH_KEY);
 				support.require(dataset, "resource_renew_ignores_later_global_epoch", globalAfter > capturedEpoch
-						&& leasesA.renew(held.lease(), Duration.ofSeconds(1L)),
+						&& leasesA.isRenewed(held.lease(), Duration.ofSeconds(1L)),
 						"resource renewal compares only the captured epoch|owner token");
 				support.require(dataset, "resource_release_ignores_later_global_epoch", leasesA.release(held.lease()),
 						"the same captured token still releases after ai:lease:epoch advances");
@@ -254,7 +254,7 @@ final class ScanLeaseLongAndStalledScenario implements ProductionScenario {
 		try {
 			LeaseService.AcquireResult abandoned = crashed.acquire(SCAN_KEY, properties.getResume().getScanLeaseTtl(),
 					"crashed-owner");
-			support.require(dataset, "stalled_owner_fixture_acquired", abandoned.acquired() && abandoned.created(),
+			support.require(dataset, "stalled_owner_fixture_acquired", abandoned.isAcquired() && abandoned.created(),
 					"an owner with no renewal task holds the short lease");
 			RunStore store = P1ScenarioSupport.runStore(support, properties, takeoverLeases);
 			StartupResumeRunner takeover = new StartupResumeRunner(P1ScenarioSupport.resumeService(support, store, properties),

@@ -76,9 +76,4 @@ public final class ExcerptGuard {
 		return false;
 	}
 
-	/** 兼容旧调用：摘录里是否出现高置信凭据。 */
-	public static boolean sensitive(String text) {
-		return isSensitive(text);
-	}
-
 }

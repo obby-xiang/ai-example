@@ -77,7 +77,7 @@ class AiConfigAssignedIdPersistenceTest {
     @Test
     void writerAssignsIdsAndKeepsModelAssociationAuditOrderAndJsonStrings() throws Exception {
         AiProvider provider = this.writer.createProvider(new AiConfigWriter.ProviderCommand(
-                "custom-1", "Custom", null, "https://api.deepseek.com", null, null, null, null, null, null));
+                "custom-1", "Custom", "https://api.deepseek.com", null, null, null, null, null, null));
         AiProviderModel first = this.writer.addModel(provider.getId(), modelCommand("m-1", true));
         AiProviderModel second = this.writer.addModel(provider.getId(), modelCommand("m-2", false));
 
@@ -98,7 +98,7 @@ class AiConfigAssignedIdPersistenceTest {
     }
 
     private static AiConfigWriter.ModelCommand modelCommand(String modelId, boolean isDefault) {
-        return new AiConfigWriter.ModelCommand(modelId, modelId, 8000, 2048, true, null, null, true,
+        return new AiConfigWriter.ModelCommand(modelId, modelId, 8000, 2048, true, null, true,
                 isDefault, 0);
     }
 

@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;

@@ -18,6 +18,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -47,7 +48,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <ul>
  * <li>给了 {@code defCodes} ⇒ 只在这些编码里匹配（最长前缀，既有语义不变），且<b>不写 task_items</b>；</li>
  * <li>{@code defCodes} 里有不存在的配置编码 ⇒ 400 {@code BAD_REQUEST}，零业务写入；</li>
- * <li>没给 {@code defCodes}（旧调用面）⇒ 仍按任务已有的 task_items 匹配（兼容零变化）。</li>
+ * <li>没给 {@code defCodes} 或空集合/空白编码 ⇒ 400 {@code BAD_REQUEST}，零业务写入，
+ * <b>不再</b>回退任务已有的 task_items。</li>
  * </ul>
  *
  * <p>ZIP 批量、多文件匹配、文件名不匹配时报错等既有行为都在本用例里钉住。
@@ -100,7 +102,7 @@ class FileUploadDefCodesContractTest {
 
         MockMultipartFile file = new MockMultipartFile("file", code + "_2026.xlsx", XLSX, "x".getBytes());
 
-        this.mockMvc.perform(multipart("/api/tasks/{taskId}/files/upload", taskId)
+        this.mockMvc.perform(uploadRequest(taskId)
                         .file(file)
                         .param("defCodes", code))
                 .andExpect(status().isOk())
@@ -132,7 +134,7 @@ class FileUploadDefCodesContractTest {
                 "NOT_AN_EXCEL.txt");
         MockMultipartFile file = new MockMultipartFile("file", "batch.zip", "application/zip", zip);
 
-        this.mockMvc.perform(multipart("/api/tasks/{taskId}/files/upload", taskId)
+        this.mockMvc.perform(uploadRequest(taskId)
                         .file(file)
                         .param("defCodes", "DEFCODES_BASE", "DEFCODES_BASE_LONG", "DEFCODES_OTHER"))
                 .andExpect(status().isOk())
@@ -153,7 +155,7 @@ class FileUploadDefCodesContractTest {
 
         MockMultipartFile file = new MockMultipartFile("file", "DEFCODES_UNKNOWN.xlsx", XLSX, "x".getBytes());
 
-        this.mockMvc.perform(multipart("/api/tasks/{taskId}/files/upload", taskId)
+        this.mockMvc.perform(uploadRequest(taskId)
                         .file(file)
                         .param("defCodes", "DEFCODES_UNKNOWN"))
                 .andExpect(status().isBadRequest())
@@ -171,7 +173,7 @@ class FileUploadDefCodesContractTest {
 
         MockMultipartFile file = new MockMultipartFile("file", "SOMETHING_ELSE.xlsx", XLSX, "x".getBytes());
 
-        this.mockMvc.perform(multipart("/api/tasks/{taskId}/files/upload", taskId)
+        this.mockMvc.perform(uploadRequest(taskId)
                         .file(file)
                         .param("defCodes", "DEFCODES_ONLY_ALLOWED"))
                 .andExpect(status().isBadRequest())
@@ -182,10 +184,10 @@ class FileUploadDefCodesContractTest {
     }
 
     @Test
-    void legacyCallWithoutDefCodesStillMatchesTaskItems() throws Exception {
-        String code = "DEFCODES_LEGACY";
+    void missingOrBlankDefCodesIsRejectedBeforeAnyBusinessWrite() throws Exception {
+        String code = "DEFCODES_REQUIRED";
         define(code);
-        long taskId = importTask("旧调用面");
+        long taskId = importTask("必填 defCodes");
         TaskItem item = new TaskItem();
         item.setTaskId(taskId);
         item.setDefCode(code);
@@ -193,12 +195,35 @@ class FileUploadDefCodesContractTest {
 
         MockMultipartFile file = new MockMultipartFile("file", code + ".xlsx", XLSX, "x".getBytes());
 
-        this.mockMvc.perform(multipart("/api/tasks/{taskId}/files/upload", taskId).file(file))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.defCode").value(code));
+        this.mockMvc.perform(uploadRequest(taskId).file(file))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(jsonPath("$.message").value(containsString("defCodes is required")));
+
+        this.mockMvc.perform(uploadRequest(taskId)
+                        .file(file)
+                        .param("defCodes", "  "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(jsonPath("$.message").value(containsString("blank")));
+
+        assertThat(taskFileRepository.findByTaskId(taskId)).as("缺省 defCodes 不得落任何文件行").isEmpty();
+        assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(taskId))
+                .as("缺省 defCodes 不得回退或改写任务选择集")
+                .hasSize(1)
+                .allSatisfy(saved -> assertThat(saved.getDefCode()).isEqualTo(code));
+        assertEmptyStorage();
     }
 
     // ---------- helpers ----------
+
+    private MockMultipartHttpServletRequestBuilder uploadRequest(long taskId) {
+        MockMultipartHttpServletRequestBuilder builder =
+                multipart("/api/tasks/{taskId}/files/upload", taskId);
+        builder.header("X-Tenant-Id", "1");
+        builder.header("X-User-Id", "101");
+        return builder;
+    }
 
     private long importTask(String title) {
         return taskService.create(Task.TaskType.IMPORT, "DEFCODES-" + title).getId();

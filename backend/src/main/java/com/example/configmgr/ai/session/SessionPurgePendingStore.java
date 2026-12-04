@@ -7,7 +7,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -290,7 +290,6 @@ public class SessionPurgePendingStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties;
 
@@ -608,7 +607,7 @@ public class SessionPurgePendingStore {
 
     private Pending parse(String sessionId, String raw) {
         try {
-            return this.mapper.readValue(raw, Pending.class);
+            return AiJsonUtils.OBJECT_MAPPER.readValue(raw, Pending.class);
         } catch (Exception ex) {
             throw new IllegalStateException("Corrupt session purge pending JSON sessionId=" + sessionId, ex);
         }
@@ -1108,7 +1107,7 @@ public class SessionPurgePendingStore {
 
     private String json(Pending pending) {
         try {
-            return this.mapper.writeValueAsString(pending);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize session purge pending sessionId=" + pending.sessionId(), ex);
         }

@@ -73,7 +73,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerPreStreamLocaleTest {
 
-	private static final String SESSION = "s-prelocale";
+	private static final String SESSION = "1001";
 
 	private final AiAvailability availability = mock(AiAvailability.class);
 

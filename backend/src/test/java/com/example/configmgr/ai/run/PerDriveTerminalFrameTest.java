@@ -122,7 +122,7 @@ class PerDriveTerminalFrameTest {
 						"test-model", "k", "fp", false),
 				"test-model", true);
 		when(this.providerRegistry.target(any(), anyString())).thenReturn(Optional.of(target));
-		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(), anyBoolean()))
+		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(), anyBoolean(), any(), any()))
 			.thenReturn(runtime);
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);

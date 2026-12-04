@@ -77,10 +77,6 @@ public class AiProviderModel implements Persistable<Long> {
     @JsonProperty("supportsToolCalling")
     private boolean supportsToolCalling;
 
-    @Column(name = "supports_vision")
-    @JsonProperty("supportsVision")
-    private Boolean supportsVision = Boolean.FALSE;
-
     @Column(name = "supports_reasoning")
     @JsonProperty("supportsReasoning")
     private Boolean supportsReasoning = Boolean.FALSE;

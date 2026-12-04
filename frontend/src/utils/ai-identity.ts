@@ -1,4 +1,6 @@
+import { isObjectLike } from 'lodash'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { toTaskIdText } from '@/utils/task-id'
 /**
  * AI 对话域与任务业务请求的**租户/用户身份**（Task 4）。
  *
@@ -43,25 +45,16 @@ export interface TenantUsersEntry {
   users: Array<{ userId: string | number; displayName: string }>
 }
 
-/** 正整数 id（目录/身份字段的统一收窄）：保持十进制字符串，不转 Number。 */
-export function normalizePositiveId(value: unknown): string | null {
-  if (typeof value === 'number') {
-    return Number.isSafeInteger(value) && value > 0 ? String(value) : null
-  }
-  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) {
-    return value
-  }
-  return null
-}
-
-/** 合法身份（缺字段/非正整数/负数一律不收）。 */
+/**
+ * 合法身份（缺字段/非正整数/负数一律不收）；id 走 {@link toTaskIdText} 的统一收窄。
+ */
 export function normalizeIdentity(raw: unknown): AiIdentity | null {
-  if (!raw || typeof raw !== 'object') {
+  if (!isObjectLike(raw)) {
     return null
   }
   const candidate = raw as { tenantId?: unknown; userId?: unknown }
-  const tenantId = normalizePositiveId(candidate.tenantId)
-  const userId = normalizePositiveId(candidate.userId)
+  const tenantId = toTaskIdText(candidate.tenantId)
+  const userId = toTaskIdText(candidate.userId)
   if (tenantId === null || userId === null) {
     return null
   }

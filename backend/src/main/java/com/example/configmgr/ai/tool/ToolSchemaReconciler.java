@@ -3,7 +3,6 @@ package com.example.configmgr.ai.tool;
 import com.example.configmgr.ai.config.AiJsonUtils;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -19,7 +18,6 @@ import java.util.TreeSet;
  */
 public final class ToolSchemaReconciler {
 
-    private static final ObjectMapper MAPPER = AiJsonUtils.OBJECT_MAPPER;
 
     private ToolSchemaReconciler() {
     }
@@ -46,7 +44,7 @@ public final class ToolSchemaReconciler {
 
     private static JsonNode read(String toolKey, String json, String origin) {
         try {
-            return MAPPER.readTree(json);
+            return AiJsonUtils.OBJECT_MAPPER.readTree(json);
         } catch (Exception e) {
             throw new IllegalStateException("Tool " + toolKey + " " + origin + " schema is not valid JSON", e);
         }

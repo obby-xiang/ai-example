@@ -30,8 +30,6 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
-import org.springframework.context.i18n.LocaleContext;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.sql.SQLException;
@@ -50,7 +48,7 @@ import java.util.Map;
  * {@code IllegalArgumentException/IllegalStateException} 按类型给稳定缺省码
  * （{@code ILLEGAL_ARGUMENT} / {@code ILLEGAL_STATE}），不再出现"只有中文 message、前端只能猜"的形态。</li>
  * <li><b>形状与语义不变</b>：只有请求 {@code Accept} 含 {@code application/problem+json} 时才回
- * RFC 9457；其余一律业务信封。字段形状不变（{@code args}/{@code traceId} 是 NON_NULL），
+ * RFC 9457；其余一律业务信封。字段形状不变（仅 {@code args} 是 NON_NULL），
  * 中文安全动态业务文案保留任务号、定义编码、字段编码等标识，独立 HTTP 状态文案不被错误码覆盖。</li>
  * </ol>
  */
@@ -261,7 +259,7 @@ public class GlobalExceptionHandler {
             HttpStatus resolved = HttpStatus.resolve(statusException.getStatusCode().value());
             status = ObjectUtils.defaultIfNull(resolved, HttpStatus.INTERNAL_SERVER_ERROR);
             code = codeOfStatus(status);
-            message = statusMessage(status, requestLocale());
+            message = statusMessage(status, ErrorBodyFactory.requestLocale());
             localizeByCode = false;
         }
         HttpHeaders headers = headersOf(e);
@@ -374,15 +372,14 @@ public class GlobalExceptionHandler {
                     request == null ? null : request.getRequestURI(), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
-        // A10 R-13：用户 message 固定短句；异常原文只进日志（traceId 由 respond 回填到响应体）。
+        // A10 R-13：用户 message 固定短句；异常原文只进日志。
         log.error("Unhandled exception", e);
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCodes.INTERNAL_ERROR,
                 "服务器内部错误，请稍后重试。", null, request);
     }
 
     /**
-     * 统一出口：内容协商（problem+json vs 信封）+ locale（请求线程锁定，**不在池线程读**）+
-     * traceId（沿用 servlet 容器已分配的请求 id，无则不塞键）。
+     * 统一出口：内容协商（problem+json vs 信封）+ locale（请求线程锁定，**不在池线程读**）。
      */
     private ResponseEntity<?> respond(HttpStatus status, String code, String message,
                                       Map<String, Object> args, HttpServletRequest request) {
@@ -402,35 +399,17 @@ public class GlobalExceptionHandler {
      */
     private ResponseEntity<?> respond(HttpStatus status, String code, String message,
                                       Map<String, Object> args, HttpServletRequest request, HttpHeaders headers, boolean localizeByCode) {
-        Locale locale = requestLocale();
-        String traceId = request == null ? null : traceIdOf(request);
+        Locale locale = ErrorBodyFactory.requestLocale();
         if (isProblemJsonWanted(request)) {
             ProblemDetail problem = bodyFactory.problem(code, status, message, args,
-                    request == null ? null : request.getRequestURI(), traceId, locale, localizeByCode);
+                    request == null ? null : request.getRequestURI(), locale, localizeByCode);
             return ResponseEntity.status(status)
                     .headers(headers)
                     .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                     .body(problem);
         }
         ApiResponse<Object> body = bodyFactory.envelope(code, message, args, locale, localizeByCode);
-        if (traceId != null) {
-            body.setTraceId(traceId);
-        }
         return ResponseEntity.status(status).headers(headers).body(body);
-    }
-
-    /**
-     * 请求线程上的 locale。**没有 LocaleContext 时回落 zh-CN，不读 JVM 默认 locale**。
-     *
-     * <p>{@code LocaleContextHolder.getLocale()} 在无上下文时返回 {@code Locale.getDefault()}
-     * （CI 的 Ubuntu 是 en-US），会让"无 {@code Accept-Language} 头 = 默认 zh"的 S6 口径随机器漂移。
-     * 正常请求由 {@code WebI18nConfig} 的 {@code AcceptHeaderLocaleResolver} 写入上下文（默认即 zh），
-     * 故这里只兜底"没有协商结果"的情形。
-     */
-    private static Locale requestLocale() {
-        LocaleContext context = LocaleContextHolder.getLocaleContext();
-        Locale locale = context == null ? null : context.getLocale();
-        return ObjectUtils.defaultIfNull(locale, Locale.SIMPLIFIED_CHINESE);
     }
 
     /**
@@ -443,11 +422,6 @@ public class GlobalExceptionHandler {
         String accept = request.getHeader("Accept");
         return accept != null && accept.toLowerCase(Locale.ROOT)
                 .contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-    }
-
-    private static String traceIdOf(HttpServletRequest request) {
-        Object trace = request.getAttribute("traceId");
-        return trace instanceof String value && StringUtils.isNotBlank(value) ? value : null;
     }
 
     /**

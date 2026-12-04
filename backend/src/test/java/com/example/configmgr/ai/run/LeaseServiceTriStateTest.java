@@ -71,7 +71,7 @@ class LeaseServiceTriStateTest {
 
 		assertThat(unavailable.outcome()).as("设施不可用 ⇒ UNAVAILABLE（语义：消费者必须失败关闭）")
 			.isEqualTo(LeaseService.AcquireOutcome.UNAVAILABLE);
-		assertThat(unavailable.acquired()).isFalse();
+		assertThat(unavailable.isAcquired()).isFalse();
 		assertThat(this.service.leaseOk()).as("降级可观测").isFalse();
 	}
 

@@ -18,7 +18,7 @@ import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import com.example.configmgr.task.service.TaskSteps;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -137,7 +137,6 @@ public class JobService {
     private final JobItemRepository jobItemRepository;
     private final TaskFileRepository taskFileRepository;
     private final FileStorageService fileStorageService;
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final PlatformTransactionManager transactionManager;
 
     /**
@@ -477,7 +476,7 @@ public class JobService {
             return MissingNode.getInstance();
         }
         try {
-            JsonNode node = this.objectMapper.readTree(resultJson);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(resultJson);
             return node != null && node.isObject() ? node
                     : MissingNode.getInstance();
         } catch (Exception e) {

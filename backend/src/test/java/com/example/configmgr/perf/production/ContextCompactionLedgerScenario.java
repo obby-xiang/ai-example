@@ -220,7 +220,7 @@ final class LedgerIdemLargeProjectionScenario implements ProductionScenario {
 		this.store = new RunStore(support.redis, support.aiProperties, this.leases);
 		LeaseService.AcquireResult acquisition = ProductionDomainSupport.acquire(support, store, leases, runId,
 				Duration.ofSeconds(60));
-		support.require(dataset, "ledger_projection_lease", acquisition.acquired(), "real fenced run lease acquired");
+		support.require(dataset, "ledger_projection_lease", acquisition.isAcquired(), "real fenced run lease acquired");
 		support.identity(() -> store.save(ProductionDomainSupport.snapshot(support, dataset, runId, "RUNNING")));
 		return dataset;
 	}

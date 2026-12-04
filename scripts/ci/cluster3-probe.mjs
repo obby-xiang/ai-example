@@ -2672,8 +2672,9 @@ function saveHealthSnapshot(name, entries) {
 /**
  * `/api/ai/health` 的"种子身份"视图：providers 里**库里的行**（`synthetic !== true`）。
  *
- * 为什么认 `synthetic` 而不是"id 键是否存在"：全局 Jackson `default-property-inclusion=non_null`
- * 会省略 `id`（`AiConfigService#describeProviders` 的类注即写明合成行判据是 `synthetic`）。
+ * 为什么认 `synthetic` 而不是"id 键是否存在"：`AiJsonUtils.OBJECT_MAPPER` 按 `NON_NULL` 序列化
+ * （由 `ObjectMapperCustomizers` 配置），会省略 `id`（`AiConfigService#describeProviders` 的类注即写明
+ * 合成行判据是 `synthetic`）。
  *
  * 返回 `{ providerId, ids, codes, synthetic, malformed }`：`ids` 为空 = 该实例只看到 env 合成行
  * （= 配置快照里根本没有库行，正是本轮 B/C 的形态）。
@@ -6804,7 +6805,7 @@ function selfTestColdProviderIdentity() {
   const ok = assertColdProviderIdentity({ a: seededProviderIdentity(healthy), b: seededProviderIdentity(healthy), c: seededProviderIdentity(healthy) })
   checkEq(ok.providerId, 1, '自检：三实例同库行应通过')
 
-  // 实测形态：B/C 的 providers 只有 env 合成行（id 被 non_null 省略，synthetic=true）
+  // 实测形态：B/C 的 providers 只有 env 合成行（id 被 NON_NULL 序列化省略，synthetic=true）
   const syntheticOnly = { providers: [{ code: 'deepseek', synthetic: true }] }
   selfExpectThrow(
     () => assertColdProviderIdentity({ a: seededProviderIdentity(healthy), b: seededProviderIdentity(syntheticOnly) }),

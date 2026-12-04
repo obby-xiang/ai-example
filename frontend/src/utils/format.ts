@@ -9,12 +9,10 @@ import { formatJobProgress } from '@/types/job'
 import { translate } from '@/composables/useCopy'
 
 /**
- * 后端时间字符串的**实际**形态：ISO-8601 带纳秒（如 `2026-10-07T01:12:20.597158`）。
+ * 后端时间字符串的固定形态：`yyyy-MM-dd HH:mm:ss`（秒级，无小数秒）。
  *
- * 核对：docs/evidence/W3-附件-分页与过滤-请求响应原文.json（真实响应原文）。
- * 注意 AppJson.MAPPER 的 `yyyy-MM-dd HH:mm:ss` 只作用于 java.util.Date；
- * LocalDateTime 由 JavaTimeModule 输出 ISO-8601 带纳秒（HTTP 消息转换已在用该 mapper）——
- * dayjs 两种都能解析，故展示层不受影响。
+ * <p>`AiJsonUtils.OBJECT_MAPPER` 对 `LocalDateTime` 固定输出该格式，`java.util.Date` 也走同一
+ * `simpleDateFormat`；dayjs 直接解析即可，展示层不再二次换算。
  */
 export const BACKEND_DATETIME_FORMAT = 'YYYY-MM-DD HH:mm:ss'
 

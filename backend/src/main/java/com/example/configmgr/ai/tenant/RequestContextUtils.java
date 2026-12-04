@@ -57,12 +57,6 @@ public final class RequestContextUtils {
 		return require().userId();
 	}
 
-	/** 当前是否为系统账号；没有上下文时为 {@code false}（不假称系统身份）。 */
-	public static boolean isSystemUser() {
-		TenantUser identity = HOLDER.get();
-		return identity != null && identity.isSystemUser();
-	}
-
 	/**
 	 * 建立身份作用域（必须在同一线程关闭）。
 	 *

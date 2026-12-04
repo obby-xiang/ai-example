@@ -77,7 +77,7 @@ class AiControllerContextEndpointTest {
 	@Test
 	void contextPayloadCarriesBreakdownAndCompaction() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.chatMemory.get("s-1")).thenReturn(List.of(
+		when(this.chatMemory.get("1001")).thenReturn(List.of(
 				new UserMessage("导出配置"),
 				AssistantMessage.builder().content("")
 					.toolCalls(List.of(new AssistantMessage.ToolCall("c-1", "function", "list_tasks", "{}")))
@@ -88,12 +88,12 @@ class AiControllerContextEndpointTest {
 				new UserMessage("继续")));
 		// turnNo 现由服务端按记账次数累加（不再由调用方传入）：记 7 次 ⇒ turnNo=7。
 		for (int turn = 1; turn <= 7; turn++) {
-			this.compactor.recordTurn("s-1", 1L, "deepseek-flash", 84213, 900, turn, false, 3120, 5120, 93);
+			this.compactor.recordTurn("1001", 1L, "deepseek-flash", 84213, 900, turn, false, 3120, 5120, 93);
 		}
 
-		this.mockMvc.perform(get("/api/ai/context/s-1"))
+		this.mockMvc.perform(get("/api/ai/context/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.sessionId").value("s-1"))
+			.andExpect(jsonPath("$.sessionId").value("1001"))
 			.andExpect(jsonPath("$.model").value("deepseek-flash"))
 			.andExpect(jsonPath("$.turnNo").value(7))
 			.andExpect(jsonPath("$.limitTokens").value(128000))
@@ -113,10 +113,10 @@ class AiControllerContextEndpointTest {
 	@Test
 	void breakdownPartsSumToUsedTokens() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.chatMemory.get("s-1")).thenReturn(List.of(new UserMessage("问题".repeat(100))));
-		this.compactor.recordTurn("s-1", 1L, "deepseek-flash", 5000, 100, 1, false, 1000, 2000, 50);
+		when(this.chatMemory.get("1001")).thenReturn(List.of(new UserMessage("问题".repeat(100))));
+		this.compactor.recordTurn("1001", 1L, "deepseek-flash", 5000, 100, 1, false, 1000, 2000, 50);
 
-		String json = this.mockMvc.perform(get("/api/ai/context/s-1"))
+		String json = this.mockMvc.perform(get("/api/ai/context/1001"))
 			.andExpect(status().isOk())
 			.andReturn()
 			.getResponse()
@@ -135,7 +135,7 @@ class AiControllerContextEndpointTest {
 	@Test
 	void unknownLimitReportsNullTokens() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.chatMemory.get("s-1")).thenReturn(List.of(new UserMessage("问题")));
+		when(this.chatMemory.get("1001")).thenReturn(List.of(new UserMessage("问题")));
 		// 上限未知：模型行没有可判定的 max_context（resolver 返回 null），压缩器与端点都按降级态处理。
 		ContextLimitResolver unknownLimit = new ContextLimitResolver((providerId, modelId) -> null);
 		ContextCompactor noLimit = new ContextCompactor(this.properties, unknownLimit, this.contextStore, null);
@@ -143,7 +143,7 @@ class AiControllerContextEndpointTest {
 			.standaloneSetup(controller(true, new ContextBreakdownService(noLimit, this.contextStore), noLimit))
 			.build();
 
-		mvc.perform(get("/api/ai/context/s-1"))
+		mvc.perform(get("/api/ai/context/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.limitTokens").doesNotExist())
 			.andExpect(jsonPath("$.percent").doesNotExist())
@@ -155,7 +155,7 @@ class AiControllerContextEndpointTest {
 	void redisUnavailableReturns503() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(false);
 
-		this.mockMvc.perform(get("/api/ai/context/s-1"))
+		this.mockMvc.perform(get("/api/ai/context/1001"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value(RedisAvailability.code()));
 	}
@@ -166,7 +166,7 @@ class AiControllerContextEndpointTest {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(false)).build();
 
-		mvc.perform(get("/api/ai/context/s-1"))
+		mvc.perform(get("/api/ai/context/1001"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("AI_CONTEXT_UNAVAILABLE"));
 	}
@@ -175,9 +175,9 @@ class AiControllerContextEndpointTest {
 	@Test
 	void unmeasuredSessionReportsNone() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.chatMemory.get("s-1")).thenReturn(List.of());
+		when(this.chatMemory.get("1001")).thenReturn(List.of());
 
-		this.mockMvc.perform(get("/api/ai/context/s-1"))
+		this.mockMvc.perform(get("/api/ai/context/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.source").value("none"))
 			.andExpect(jsonPath("$.usedTokens").value(0))
@@ -188,13 +188,13 @@ class AiControllerContextEndpointTest {
 	@Test
 	void ledgerIsOnlyReturnedOnDemand() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.chatMemory.get("s-1")).thenReturn(List.of());
-		this.contextStore.appendLedger("s-1", java.util.Map.of("level", "L1", "before", 90000, "after", 60000));
+		when(this.chatMemory.get("1001")).thenReturn(List.of());
+		this.contextStore.appendLedger("1001", java.util.Map.of("level", "L1", "before", 90000, "after", 60000));
 
-		this.mockMvc.perform(get("/api/ai/context/s-1"))
+		this.mockMvc.perform(get("/api/ai/context/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.ledger").doesNotExist());
-		this.mockMvc.perform(get("/api/ai/context/s-1").param("ledger", "1"))
+		this.mockMvc.perform(get("/api/ai/context/1001").param("ledger", "1"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.ledger[0].level").value("L1"));
 	}

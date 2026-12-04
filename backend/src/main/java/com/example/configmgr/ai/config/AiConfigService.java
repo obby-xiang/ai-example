@@ -639,10 +639,6 @@ public class AiConfigService {
                 provider.getCompletionsPath(), modelId, key.apiKey(), key.fingerprint(), provider.getId() == null));
     }
 
-    private boolean isUsable(AiProvider provider) {
-        return provider != null && provider.isEnabled() && resolveKey(provider).status() == KeyStatus.OK;
-    }
-
     /**
      * 指定 provider 的运行目标（批③ 的"按请求选 provider"会复用；批① 供 /health 逐条状态用）。
      */
@@ -677,7 +673,6 @@ public class AiConfigService {
             @JsonProperty("providerCode") String providerCode, @JsonProperty("providerName") String providerName,
             @JsonProperty("modelId") String modelId, @JsonProperty("displayName") String displayName,
             @JsonProperty("supportsToolCalling") boolean supportsToolCalling,
-            @JsonProperty("supportsVision") boolean supportsVision,
             @JsonProperty("supportsReasoning") boolean supportsReasoning,
             @JsonProperty("maxContext") Integer maxContext, @JsonProperty("maxOutput") Integer maxOutput,
             @JsonProperty("isDefault") boolean isDefault) {
@@ -903,8 +898,7 @@ public class AiConfigService {
             for (AiProviderModel row : rows) {
                 out.add(new AvailableModel(provider.getId(), provider.getCode(), provider.getDisplayName(),
                         row.getModelId(), ObjectUtils.getIfNull(row.getDisplayName(), row::getModelId),
-                        row.isSupportsToolCalling(), Boolean.TRUE.equals(row.getSupportsVision()),
-                        Boolean.TRUE.equals(row.getSupportsReasoning()),
+                        row.isSupportsToolCalling(), Boolean.TRUE.equals(row.getSupportsReasoning()),
                         row.getMaxContext(), row.getMaxOutput(), row.isDefault()));
             }
         }
@@ -920,10 +914,6 @@ public class AiConfigService {
      * {@code ai_model.is_default} → 首个 enabled。env 模型只用于 env 合成行（{@code id=null}），
      * 库内 provider 在没有任何可用模型时返回 {@code null}（不借 env / 别家的模型名）。
      */
-    public String resolveModelId(ConfigSnapshot snap, AiProvider provider) {
-        return ownModelId(snap, provider, text(snap.settings().get(AiSetting.DEFAULT_MODEL_ID)));
-    }
-
     private String ownModelId(ConfigSnapshot snap, AiProvider provider, String preferredModelId) {
         if (StringUtils.hasText(preferredModelId)) {
             String wanted = preferredModelId.trim();
@@ -1121,10 +1111,6 @@ public class AiConfigService {
                 : new Availability(false, CODE_NO_MODEL_CONFIGURED, NO_MODEL_REASON);
     }
 
-    public boolean hasUsableProvider() {
-        return availability().available();
-    }
-
     // ── env（今天 spring.ai.openai.* 的同一套回落规则） ────────────────────────
 
     /**
@@ -1236,8 +1222,9 @@ public class AiConfigService {
      * 尚未写入配置库"——否则用户会看到"库是空的"却仍然能用 AI，无从判断自己在改哪一层。
      *
      * <p>
-     * {@code id} 可能因全局 Jackson {@code default-property-inclusion=non_null} 被省略，
-     * 故<b>不要</b>用"{@code id} 键是否存在"判断合成行：认 {@code synthetic}（布尔，恒出现）。
+     * {@code id} 可能因 {@code AiJsonUtils.OBJECT_MAPPER} 的 {@code NON_NULL} 序列化被省略
+     * （由 {@code ObjectMapperCustomizers} 配置），故<b>不要</b>用"{@code id} 键是否存在"判断合成行：
+     * 认 {@code synthetic}（布尔，恒出现）。
      */
     public List<Map<String, Object>> describeProviders() {
         List<Map<String, Object>> out = new ArrayList<>();

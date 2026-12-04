@@ -1,9 +1,11 @@
 package com.example.configmgr.common;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
-@Data
+@Getter
+@Setter
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ApiResponse<T> {
     private boolean success;
@@ -12,8 +14,6 @@ public class ApiResponse<T> {
     private String code;
     /** 文案参数（仅错误且需要参数化时出现；NON_NULL ⇒ 存量响应不新增键） */
     private java.util.Map<String, Object> args;
-    /** 请求追踪号（问题排查用；NON_NULL ⇒ 存量响应不新增键） */
-    private String traceId;
     private T data;
 
     public static <T> ApiResponse<T> ok(T data) {

@@ -63,7 +63,7 @@ import static org.mockito.Mockito.when;
  */
 class SessionBusyFrameIsolationConformanceTest {
 
-	private static final String SESSION_ID = "s-busy-isolation";
+	private static final String SESSION_ID = "1001";
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

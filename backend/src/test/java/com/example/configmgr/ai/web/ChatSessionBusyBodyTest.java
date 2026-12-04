@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
  */
 class ChatSessionBusyBodyTest {
 
-	private static final String SESSION = "s-busy-body";
+	private static final String SESSION = "1001";
 
 	private final AiProperties properties = new AiProperties();
 

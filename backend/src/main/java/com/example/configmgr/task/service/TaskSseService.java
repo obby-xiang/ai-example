@@ -4,7 +4,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.example.configmgr.common.sse.SseWriteResource;
 import com.example.configmgr.config.AppProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -116,7 +116,6 @@ public class TaskSseService {
      */
     private static final long REMOTE_SUBSCRIBE_RETRY_WINDOW_NANOS = TimeUnit.MINUTES.toNanos(5);
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final Map<Long, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
 
     /**
@@ -293,7 +292,7 @@ public class TaskSseService {
     public void publish(Long taskId, String type, Object data) {
         final String json;
         try {
-            json = objectMapper.writeValueAsString(Map.of("type", type, "data", data));
+            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(Map.of("type", type, "data", data));
         } catch (Exception e) {
             log.warn("SSE frame serialization failed, frame not sent taskId={} type={}",
                     taskId, type, e);
@@ -332,7 +331,7 @@ public class TaskSseService {
      */
     void sendEvent(Long taskId, SseEmitter emitter, String type, Object data) {
         try {
-            String json = objectMapper.writeValueAsString(Map.of("type", type, "data", data));
+            String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(Map.of("type", type, "data", data));
             if (!isFrameSent(emitter, json, "initial HEARTBEAT frame taskId=" + taskId)) {
                 remove(taskId, emitter);
             }

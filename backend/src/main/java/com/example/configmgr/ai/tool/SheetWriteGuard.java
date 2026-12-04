@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 
 import com.example.configmgr.data.service.ConditionOperators;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -61,7 +60,6 @@ public class SheetWriteGuard implements FrontendToolGuard {
 
     private static final Set<String> EXECUTABLE_RULES = Set.of("trim", "case", "width");
 
-    private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
     @Override
     public boolean supports(String toolName) {
@@ -79,7 +77,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
         }
         JsonNode root;
         try {
-            root = mapper.readTree(StringUtils.defaultString(argumentsJson));
+            root = AiJsonUtils.OBJECT_MAPPER.readTree(StringUtils.defaultString(argumentsJson));
         } catch (Exception error) {
             return reject("入参不是合法 JSON。");
         }
@@ -157,7 +155,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
         }
         JsonNode root;
         try {
-            root = mapper.readTree(StringUtils.defaultString(resultJson));
+            root = AiJsonUtils.OBJECT_MAPPER.readTree(StringUtils.defaultString(resultJson));
         } catch (Exception error) {
             return rejectResult(List.of("result 必须是合法 JSON 对象。"));
         }
@@ -244,7 +242,7 @@ public class SheetWriteGuard implements FrontendToolGuard {
 
     private boolean isNormalizeSuggestion(String argumentsJson) {
         try {
-            JsonNode arguments = mapper.readTree(StringUtils.defaultString(argumentsJson));
+            JsonNode arguments = AiJsonUtils.OBJECT_MAPPER.readTree(StringUtils.defaultString(argumentsJson));
             return arguments != null && arguments.isObject() && arguments.has("rules")
                     && !arguments.has("search") && !arguments.has("set")
                     && !arguments.path("commit").asBoolean(false);

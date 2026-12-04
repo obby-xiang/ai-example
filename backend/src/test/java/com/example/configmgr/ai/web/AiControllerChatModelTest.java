@@ -54,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerChatModelTest {
 
-	private static final String SESSION = "s-model";
+	private static final String SESSION = "1001";
 
 	private final AiProperties properties = new AiProperties();
 
@@ -123,7 +123,7 @@ class AiControllerChatModelTest {
 		MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
 
 		mockMvc.perform(post("/api/ai/chat").contentType("application/json")
-			.content("{\"sessionId\":\"s\",\"message\":\"m\",\"surprise\":1}"))
+			.content("{\"sessionId\":\"1001\",\"message\":\"m\",\"surprise\":1}"))
 			.andExpect(status().isOk());
 	}
 

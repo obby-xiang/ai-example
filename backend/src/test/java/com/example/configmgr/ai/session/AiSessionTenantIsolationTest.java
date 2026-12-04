@@ -24,7 +24,7 @@ class AiSessionTenantIsolationTest {
 
 	private static final long USER_B = 201L;
 
-	private static final String SESSION = "dup-session";
+	private static final String SESSION = "1001";
 
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 

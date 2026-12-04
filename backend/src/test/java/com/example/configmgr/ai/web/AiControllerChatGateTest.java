@@ -66,7 +66,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerChatGateTest {
 
-	private static final String SESSION = "s-gate";
+	private static final String SESSION = "1001";
 
 	private final AiProperties properties = new AiProperties();
 
@@ -95,7 +95,7 @@ class AiControllerChatGateTest {
 		assertThat(this.controller.chat(new AiChatRequest(SESSION, "中".repeat(1999), null)).getStatusCode())
 				.as("1999 字符：上限之内")
 				.isEqualTo(HttpStatus.OK);
-		assertThat(this.controller.chat(new AiChatRequest(SESSION + "-2", "中".repeat(2000), null))
+		assertThat(this.controller.chat(new AiChatRequest("1002", "中".repeat(2000), null))
 				.getStatusCode()).as("2000 字符：边界值放行（含 2000 个多字节字符 = 6000 字节 ⇒ 按字符数而非字节数）")
 				.isEqualTo(HttpStatus.OK);
 	}
@@ -284,7 +284,7 @@ class AiControllerChatGateTest {
 
 		LocaleContextHolder.setLocale(Locale.US);
 		try {
-			this.controller.chat(new AiChatRequest(SESSION + "-locale", "hello", null));
+			this.controller.chat(new AiChatRequest("1002", "hello", null));
 			verify(this.service, timeout(2000)).chat(anyString(), any(AiChatRequest.class),
 					any(SseChatEmitter.class));
 		}
@@ -302,7 +302,7 @@ class AiControllerChatGateTest {
 	void overlongMessageIsRejectedOverHttpWithJsonBody() throws Exception {
 		this.mockMvc
 				.perform(post("/api/ai/chat").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-						.content("{\"sessionId\":\"s-mvc\",\"message\":\"" + "中".repeat(2001) + "\"}"))
+						.content("{\"sessionId\":\"1001\",\"message\":\"" + "中".repeat(2001) + "\"}"))
 				.andExpect(status().isBadRequest())
 				.andExpect(content().contentTypeCompatibleWith(org.springframework.http.MediaType.APPLICATION_JSON))
 				.andExpect(jsonPath("$.code").value("MESSAGE_TOO_LONG"))

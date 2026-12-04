@@ -1,5 +1,7 @@
 package com.example.configmgr.common;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -111,16 +114,33 @@ class GlobalExceptionHandlerTest {
         assertInstanceOf(IllegalArgumentException.class, error);
     }
 
+    /**
+     * 现行契约：普通信封不再有 traceId 字段；即使请求手工带上该属性也不得回填。
+     *
+     * <p>保留原有的 args 断言，并把"字段不存在"固定在序列化结果上，防止未来重新加回 traceId 而测试仍绿。
+     */
     @Test
-    void traceIdAndArgsAreAbsentUnlessProvided() {
-        ResponseEntity<?> response = handler.handleIllegalArg(new IllegalArgumentException("普通错误"), null);
+    void envelopeOmitsTraceIdEvenWhenRequestCarriesIt() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/x");
+        request.addHeader("Accept", MediaType.APPLICATION_JSON_VALUE);
+        request.setAttribute("traceId", "trace-1");
+
+        ResponseEntity<?> response = handler.handleIllegalArg(new IllegalArgumentException("普通错误"), request);
         ApiResponse<?> body = assertInstanceOf(ApiResponse.class, response.getBody());
-        assertNull(body.getTraceId(), "没有 traceId 时不得塞空键（NON_NULL 口径）");
         assertNull(body.getArgs(), "没有参数时不得塞空键");
+        assertEquals(400, response.getStatusCode().value());
+
+        JsonNode json = AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(body));
+        assertFalse(json.has("traceId"), "请求手工带 traceId 属性时，普通信封也不得出现该字段");
+        assertEquals("请求参数不合法", json.path("message").asText());
+        assertFalse(json.has("args"), "没有参数时序列化结果不得出现 args 键");
     }
 
+    /**
+     * problem+json 同样不得出现 traceId：即使请求手工带该属性，properties 与序列化结果都不得包含。
+     */
     @Test
-    void problemJsonNegotiationOnlyWhenAccepted() {
+    void problemJsonNegotiationOnlyWhenAccepted() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/definitions");
         request.addHeader("Accept", MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         request.setAttribute("traceId", "trace-1");
@@ -133,7 +153,10 @@ class GlobalExceptionHandlerTest {
         assertEquals("urn:cfg:error:TASK_FINALIZED", problem.getType().toString());
         assertEquals("任务 #7 已终态", problem.getDetail());
         assertEquals(ErrorCodes.TASK_FINALIZED, problem.getProperties().get("code"));
-        assertEquals("trace-1", problem.getProperties().get("traceId"));
+        assertFalse(problem.getProperties().containsKey("traceId"), "problem properties 不得出现 traceId");
+
+        JsonNode json = AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(problem));
+        assertFalse(json.has("traceId"), "problem+json 序列化结果不得出现 traceId");
     }
 
     @Test

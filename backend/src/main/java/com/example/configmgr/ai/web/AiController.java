@@ -21,6 +21,7 @@ import com.example.configmgr.ai.resultview.ToolResultViewProvider;
 import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.ai.run.LeaseService;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.ContextFieldGate;
@@ -64,7 +65,6 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -204,7 +204,6 @@ public class AiController {
 
     private final ThreadPoolTaskExecutor aiRunExecutor;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties;
 
@@ -355,6 +354,13 @@ public class AiController {
 
     @PostMapping(value = "/chat", produces = {MediaType.TEXT_EVENT_STREAM_VALUE, MediaType.APPLICATION_JSON_VALUE})
     public ResponseEntity<?> chat(@RequestBody(required = false) AiChatRequest request) {
+        // Strict sessionId boundary first: invalid input must 400 before availability/config/DB/Redis reads.
+        if (request == null || !AiSessionService.isValidSessionId(request.sessionId())) {
+            deny(HttpStatus.BAD_REQUEST, ErrorCodes.BAD_REQUEST, request == null ? null : request.sessionId(), null,
+                    "reason", "invalid_session_id");
+            return json(HttpStatus.BAD_REQUEST,
+                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
+        }
         ResilientChatService service = this.chatService.getIfAvailable();
         if (!this.availability.isAvailable() || service == null) {
             // AI 日志最小补齐批：这条 return 在 AiTrace.bind 之前 ⇒ 此前日志里一行不留（最大盲区）
@@ -395,11 +401,13 @@ public class AiController {
      * 必填校验 → clientRequestId 形状 → Redis 探活 → 重复请求预读，顺序与原入口一致。
      */
     private ChatPreRead preReadChat(AiChatRequest request) {
-        if (request == null || !StringUtils.isNotBlank(request.sessionId()) || !StringUtils.isNotBlank(request.message())) {
+        if (request == null || !AiSessionService.isValidSessionId(request.sessionId())
+                || !StringUtils.isNotBlank(request.message())) {
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.BAD_REQUEST, request == null ? null : request.sessionId(), null,
-                    "reason", "missing_session_or_message");
+                    "reason", "invalid_session_id_or_missing_message");
             return new ChatPreRead(json(HttpStatus.BAD_REQUEST,
-                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 与 message 均为必填")), null);
+                    errorBody(ErrorCodes.BAD_REQUEST,
+                            "sessionId 必须是正十进制 Long 字符串，message 均必填")), null);
         }
         String clientRequestId = StringUtils.isNotBlank(request.clientRequestId()) ? request.clientRequestId() : null;
         if (clientRequestId != null && !ClientRequestRegistry.isValid(clientRequestId)) {
@@ -905,7 +913,7 @@ public class AiController {
         }
         JsonNode arguments;
         try {
-            arguments = this.objectMapper.readTree(entry.getArguments());
+            arguments = AiJsonUtils.OBJECT_MAPPER.readTree(entry.getArguments());
         } catch (Exception ex) {
             throw new IllegalStateException("pending tool arguments are not valid JSON", ex);
         }
@@ -1774,10 +1782,11 @@ public class AiController {
      */
     @PostMapping("/cancel/client-request")
     public ResponseEntity<?> cancelClientRequest(@RequestBody(required = false) ClientRequestCancelRequest request) {
-        if (request == null || !StringUtils.isNotBlank(request.sessionId())
+        if (request == null || !AiSessionService.isValidSessionId(request.sessionId())
                 || !StringUtils.isNotBlank(request.clientRequestId())) {
             return json(HttpStatus.BAD_REQUEST,
-                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 与 clientRequestId 均为必填"));
+                    errorBody(ErrorCodes.BAD_REQUEST,
+                            "sessionId 必须是正十进制 Long 字符串，clientRequestId 必填"));
         }
         if (!ClientRequestRegistry.isValid(request.clientRequestId())) {
             return json(HttpStatus.BAD_REQUEST,
@@ -2175,8 +2184,9 @@ public class AiController {
      */
     @GetMapping("/runs/current")
     public ResponseEntity<?> runsCurrent(@RequestParam(required = false) String sessionId) {
-        if (!StringUtils.isNotBlank(sessionId)) {
-            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "sessionId 为必填"));
+        if (!AiSessionService.isValidSessionId(sessionId)) {
+            return json(HttpStatus.BAD_REQUEST,
+                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
         }
         String runId = this.runStore.sessionCurrentRunId(sessionId);
         RunSnapshot snapshot = runId == null ? null : this.runStore.get(runId);
@@ -2358,7 +2368,7 @@ public class AiController {
 
     private String localize(String code, String fallbackMessage) {
         return this.errorBodyFactory == null ? fallbackMessage
-                : this.errorBodyFactory.message(code, fallbackMessage, null, ErrorBodyFactory.requestLocale());
+                : this.errorBodyFactory.message(code, fallbackMessage, ErrorBodyFactory.requestLocale());
     }
 
     /**
@@ -2443,6 +2453,10 @@ public class AiController {
     public ResponseEntity<?> history(@PathVariable String sessionId,
                                      @RequestParam(name = "latest", required = false) Integer latest,
                                      @RequestParam(name = "before", required = false) Long before) {
+        if (!AiSessionService.isValidSessionId(sessionId)) {
+            return json(HttpStatus.BAD_REQUEST,
+                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
+        }
         if (this.transcript == null) {
             log.warn("history transcript store not wired sessionId={}", sessionId);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -2683,7 +2697,7 @@ public class AiController {
         // 读取时按它们还原 userTextCode / 截断五字段 —— 与 chat:mem 的信封路径同形。
         if (StringUtils.isNotBlank(entry.code())) {
             Map<String, Object> target = item.get("target") instanceof Map<?, ?>
-                    ? this.objectMapper.convertValue(item.get("target"), Map.class) : Map.of();
+                    ? AiJsonUtils.OBJECT_MAPPER.convertValue(item.get("target"), Map.class) : Map.of();
             item.put("responseData", ToolResultUserText.forUser(entry.name(), entry.code(),
                     item.get("responseData") == null ? null : String.valueOf(item.get("responseData")), target));
             item.put("userTextCode", ToolResultUserText.userTextCode(entry.name(), entry.code(), target));
@@ -2753,13 +2767,13 @@ public class AiController {
             return EnvelopeDisplayFacts.EMPTY;
         }
         try {
-            JsonNode node = this.objectMapper.readTree(json);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
             if (node == null || !node.isObject() || !isToolResultEnvelope(node)) {
                 return EnvelopeDisplayFacts.EMPTY;
             }
             JsonNode code = node.get("code");
             Map<String, Object> target = node.path("target").isObject()
-                    ? this.objectMapper.convertValue(node.get("target"), Map.class) : Map.of();
+                    ? AiJsonUtils.OBJECT_MAPPER.convertValue(node.get("target"), Map.class) : Map.of();
             return new EnvelopeDisplayFacts(code == null || code.isNull() ? null : code.asText(), target);
         } catch (Exception ex) {
             // 展示增强不得让 /history 500：解析失败按"无码"处理，原文照旧
@@ -2795,7 +2809,7 @@ public class AiController {
             if (!StringUtils.startsWith(StringUtils.trim(json), "{")) {
                 return Map.of();
             }
-            JsonNode node = this.objectMapper.readTree(json);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
             if (node == null || !node.isObject() || !isToolResultEnvelope(node)
                     || !node.path(TruncationContract.TRUNCATED_FIELD).asBoolean(false)) {
                 return Map.of();
@@ -2876,7 +2890,7 @@ public class AiController {
             return true;
         }
         try {
-            JsonNode node = this.objectMapper.readTree(json);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
             return node == null || !node.isObject() || node.path("ok").asBoolean(true);
         } catch (Exception ex) {
             return true;
@@ -2902,7 +2916,7 @@ public class AiController {
             return responseData;
         }
         try {
-            JsonNode node = this.objectMapper.readTree(responseData);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(responseData);
             // 三键同现才当信封（outcome + retryable + message）：避免把"恰好也有 outcome/message
             // 字段的普通工具 JSON 结果"误判成信封而吞掉原数据。
             if (node != null && node.isObject() && isToolResultEnvelope(node)) {
@@ -2946,8 +2960,9 @@ public class AiController {
     @GetMapping("/context/{sessionId}")
     public ResponseEntity<Map<String, Object>> context(@PathVariable String sessionId,
                                                        @RequestParam(name = "ledger", required = false) Boolean ledger) {
-        if (!StringUtils.isNotBlank(sessionId)) {
-            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必填"));
+        if (!AiSessionService.isValidSessionId(sessionId)) {
+            return json(HttpStatus.BAD_REQUEST,
+                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
         }
         if (!this.redisAvailability.isAvailable()) {
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -3383,6 +3398,10 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST, "messageId/sessionId 必填，rating ∈ 1/-1/0"));
         }
+        if (!AiSessionService.isValidSessionId(input.sessionId())) {
+            return json(HttpStatus.BAD_REQUEST,
+                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
+        }
         if (input.messageId().length() > FEEDBACK_ID_MAX_CHARS
                 || input.sessionId().length() > FEEDBACK_ID_MAX_CHARS) {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
@@ -3431,7 +3450,7 @@ public class AiController {
             entry.setReason(StringUtils.left(input.reason(), 1024));
         }
         if (input.excerpt() != null) {
-            String safeExcerpt = ExcerptGuard.sensitive(input.excerpt()) ? "[已隐去]" : input.excerpt();
+            String safeExcerpt = ExcerptGuard.isSensitive(input.excerpt()) ? "[已隐去]" : input.excerpt();
             entry.setMessageExcerpt(StringUtils.left(safeExcerpt, 200));
         }
         this.aiFeedbackRepository.save(entry);

@@ -53,7 +53,6 @@ import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -289,8 +288,6 @@ public class ResilientChatService {
 
     @Autowired(required = false)
     private CreateTaskReferenceResolver createTaskReferenceResolver;
-
-    private ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
 
     private final AiSessionService sessionService;
 
@@ -1895,7 +1892,7 @@ public class ResilientChatService {
             throw new AiStateUnavailableException("Create-entry correction tool is unavailable " + runId);
         }
         if (unresolved.size() != 1 || this.createTaskReferenceResolver == null
-                || this.definitionCatalog == null || this.objectMapper == null) {
+                || this.definitionCatalog == null) {
             throw new AiStateUnavailableException("Create-entry correction facts are unavailable " + runId);
         }
         PendingToolCall original = unresolved.getFirst();
@@ -1905,15 +1902,15 @@ public class ResilientChatService {
             throw new AiStateUnavailableException("Create-entry correction requires unresolved references " + runId);
         }
         try {
-            ObjectNode input = this.objectMapper.createObjectNode();
+            ObjectNode input = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
             input.put("originalArguments", original.getArguments());
             input.put("originalUserMessage", originalUserMessage);
-            input.set("definitions", this.objectMapper.valueToTree(this.definitionCatalog.list()));
-            input.set("taxUnitCandidates", this.objectMapper.valueToTree(
+            input.set("definitions", AiJsonUtils.OBJECT_MAPPER.valueToTree(this.definitionCatalog.list()));
+            input.set("taxUnitCandidates", AiJsonUtils.OBJECT_MAPPER.valueToTree(
                     this.createTaskReferenceResolver.taxUnitCandidates(original.getArguments())));
-            input.set("unresolved", this.objectMapper.valueToTree(resolution.unresolved()));
+            input.set("unresolved", AiJsonUtils.OBJECT_MAPPER.valueToTree(resolution.unresolved()));
             input.put("createTaskDescription", tools.getFirst().getToolDefinition().description());
-            input.set("createTaskSchema", this.objectMapper.readTree(tools.getFirst().getToolDefinition().inputSchema()));
+            input.set("createTaskSchema", AiJsonUtils.OBJECT_MAPPER.readTree(tools.getFirst().getToolDefinition().inputSchema()));
             return SyntheticMessages.EXPORT_CORRECTION_PREFIX
                     + "上一次 create_task 因下列引用未唯一解析而失败。请依据原始用户消息、原始对话、目录、未决项和 Schema，"
                     + "仅通过现有 create_task 重新生成完整参数，而不是只修 defCodes；保留所有目标与条件，不得发明取值；"
@@ -1924,7 +1921,7 @@ public class ResilientChatService {
                     + "原始未决条件必须保留，禁止 conditions.fields=[]，不得用 conditions={} 或空 fields 清空原条件；"
                     + "只有原始用户明确不筛选时 conditions={} 才合法，但本补全仍不得把原条件清空；"
                     + "否则必须返回完整筛选条件。不得调用其他工具或直接创建任务。若仍无法确定，如实说明，不要重复已展示正文。\n"
-                    + this.objectMapper.writeValueAsString(input);
+                    + AiJsonUtils.OBJECT_MAPPER.writeValueAsString(input);
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Cannot build create-entry correction " + runId, ex);
         }
@@ -6618,7 +6615,7 @@ public class ResilientChatService {
         if (StringUtils.isEmpty(body)) {
             return "";
         }
-        if (ExcerptGuard.sensitive(body)) {
+        if (ExcerptGuard.isSensitive(body)) {
             return "[sensitive body redacted, original length " + body.length() + " chars]";
         }
         String singleLine = body.replaceAll("\\R", " ");

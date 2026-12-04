@@ -2,7 +2,6 @@ package com.example.configmgr.ai.resultview;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.lang3.StringUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -82,7 +81,6 @@ public final class ResultViews {
     private static final Pattern FORBIDDEN_MARKUP = Pattern.compile(
             "(?i)<\\s*/?\\s*(script|iframe|object|embed|svg|style|link|meta|base)\\b[^>]*>?|javascript\\s*:|\\bon[a-z]+\\s*=");
 
-    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
 
     private ResultViews() {
     }
@@ -207,7 +205,7 @@ public final class ResultViews {
                 inlineData(rows.subList(0, shown)), columns, null, null, null, a11y("table", title),
                 fallback(fallback), meta(source, truncated), shown);
         try {
-            return JSON.writeValueAsString(candidate.toMap()).getBytes(StandardCharsets.UTF_8).length;
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(candidate.toMap()).getBytes(StandardCharsets.UTF_8).length;
         } catch (Exception ex) {
             return Integer.MAX_VALUE;
         }

@@ -290,7 +290,6 @@
         "manualMaxContextPlaceholder": "e.g. 128000",
         "manualMaxOutputPlaceholder": "e.g. 4096",
         "toolCalling": "Tool calling",
-        "vision": "Vision",
         "reasoning": "Reasoning",
         "enabled": "Enabled",
         "isDefault": "Default",

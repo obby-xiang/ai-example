@@ -247,7 +247,7 @@ public class SessionPurgeRetryRunner {
 		}
 		String owner = this.leases.instanceId() + ":purge:" + this.runSeq.incrementAndGet();
 		LeaseService.AcquireResult lock = this.leases.acquire(LOCK_KEY, Duration.ofSeconds(LOCK_TTL_SECONDS), owner);
-		if (lock == null || !lock.acquired()) {
+		if (lock == null || !lock.isAcquired()) {
 			return new RoundLease(false, null);
 		}
 		LeaseService.Lease lease = lock.lease();

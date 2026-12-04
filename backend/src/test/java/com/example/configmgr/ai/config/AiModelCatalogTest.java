@@ -83,7 +83,8 @@ class AiModelCatalogTest {
 	@Test
 	void successProbesUpstreamAndCachesTheList() {
 		when(this.probe.fetchModels(eq("https://api.deepseek.com"), eq("/models"), eq("probe-key"), eq(false)))
-			.thenReturn(AiConnectionProbe.ProbeResult.ok(200, 9L, List.of("m-1", "m-2")));
+			.thenReturn(new AiConnectionProbe.ProbeResult(true, 200, 9L, null, null, 2,
+					List.of("m-1", "m-2")));
 
 		AiModelCatalog.CatalogResult result = this.catalog.fetch(PROVIDER_ID, true);
 
@@ -110,7 +111,7 @@ class AiModelCatalogTest {
 	void refreshTrueIgnoresTheCache() {
 		this.redisStore.put(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID, "[\"cached-1\"]");
 		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))
-			.thenReturn(AiConnectionProbe.ProbeResult.ok(200, 3L, List.of("fresh-1")));
+			.thenReturn(new AiConnectionProbe.ProbeResult(true, 200, 3L, null, null, 1, List.of("fresh-1")));
 
 		AiModelCatalog.CatalogResult result = this.catalog.fetch(PROVIDER_ID, true);
 
@@ -150,8 +151,8 @@ class AiModelCatalogTest {
 	@Test
 	void probeFailureIsPropagatedAndNotCached() {
 		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))
-			.thenReturn(AiConnectionProbe.ProbeResult.failed(AiConnectionProbe.CODE_AUTH_FAILED, 401, 5L,
-					AiConnectionProbe.MESSAGE_AUTH_FAILED));
+			.thenReturn(new AiConnectionProbe.ProbeResult(false, 401, 5L, AiConnectionProbe.CODE_AUTH_FAILED,
+					AiConnectionProbe.MESSAGE_AUTH_FAILED, 0, List.of()));
 
 		AiModelCatalog.CatalogResult result = this.catalog.fetch(PROVIDER_ID, true);
 
@@ -175,7 +176,7 @@ class AiModelCatalogTest {
 	void invalidTtlNeverFallsBackToPermanentKey() {
 		this.properties.getConfig().setModelsCacheTtl(null);
 		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))
-			.thenReturn(AiConnectionProbe.ProbeResult.ok(200, 3L, List.of("fresh-1")));
+			.thenReturn(new AiConnectionProbe.ProbeResult(true, 200, 3L, null, null, 1, List.of("fresh-1")));
 
 		assertThatThrownBy(() -> this.catalog.fetch(PROVIDER_ID, true))
 			.isInstanceOf(IllegalStateException.class)
@@ -189,7 +190,7 @@ class AiModelCatalogTest {
 		this.redisStore.put(key, "[\"legacy\"]");
 		when(this.redis.getExpire(key)).thenReturn(-1L);
 		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))
-			.thenReturn(AiConnectionProbe.ProbeResult.ok(200, 3L, List.of("fresh-1")));
+			.thenReturn(new AiConnectionProbe.ProbeResult(true, 200, 3L, null, null, 1, List.of("fresh-1")));
 
 		AiModelCatalog.CatalogResult result = this.catalog.fetch(PROVIDER_ID, false);
 

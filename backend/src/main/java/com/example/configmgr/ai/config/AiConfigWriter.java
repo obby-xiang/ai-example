@@ -11,7 +11,7 @@ import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -174,7 +174,6 @@ public class AiConfigWriter {
 
     private final AiConfigService configService;
 
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiConfigIdGenerator idGenerator;
 
@@ -217,7 +216,7 @@ public class AiConfigWriter {
      * @param clearKey true = 清空 key（优先于 apiKey）
      */
     public record ProviderCommand(@JsonProperty("code") String code, @JsonProperty("displayName") String displayName,
-                                  @JsonProperty("protocol") String protocol, @JsonProperty("baseUrl") String baseUrl,
+                                  @JsonProperty("baseUrl") String baseUrl,
                                   @JsonProperty("completionsPath") String completionsPath,
                                   @JsonProperty("modelsPath") String modelsPath,
                                   @JsonProperty(value = "apiKey", access = JsonProperty.Access.WRITE_ONLY) String apiKey,
@@ -227,7 +226,7 @@ public class AiConfigWriter {
 
         @Override
         public String toString() {
-            return "ProviderCommand[code=" + this.code + ", displayName=" + this.displayName + ", protocol=" + this.protocol
+            return "ProviderCommand[code=" + this.code + ", displayName=" + this.displayName
                     + ", clearKey=" + this.clearKey + ", enabled=" + this.enabled + ", sortOrder=" + this.sortOrder + "]";
         }
     }
@@ -244,7 +243,6 @@ public class AiConfigWriter {
                                @JsonProperty("maxContext") Integer maxContext,
                                @JsonProperty("maxOutput") Integer maxOutput,
                                @JsonProperty("supportsToolCalling") Boolean supportsToolCalling,
-                               @JsonProperty("supportsVision") Boolean supportsVision,
                                @JsonProperty("supportsReasoning") Boolean supportsReasoning,
                                @JsonProperty("enabled") Boolean enabled,
                                @JsonProperty("isDefault") Boolean isDefault,
@@ -252,9 +250,9 @@ public class AiConfigWriter {
                                @JsonProperty("requestExtraBody") Map<String, Object> requestExtraBody) {
 
         public ModelCommand(String modelId, String displayName, Integer maxContext, Integer maxOutput,
-                            Boolean supportsToolCalling, Boolean supportsVision, Boolean supportsReasoning,
+                            Boolean supportsToolCalling, Boolean supportsReasoning,
                             Boolean enabled, Boolean isDefault, Integer sortOrder) {
-            this(modelId, displayName, maxContext, maxOutput, supportsToolCalling, supportsVision, supportsReasoning,
+            this(modelId, displayName, maxContext, maxOutput, supportsToolCalling, supportsReasoning,
                     enabled, isDefault, sortOrder, null);
         }
     }
@@ -285,7 +283,6 @@ public class AiConfigWriter {
         String code = requireCode(command.code());
         String baseUrl = checkBaseUrl(command.baseUrl());
         String displayName = requireText(command.displayName(), "displayName", 128);
-        String protocol = requireProtocol(command.protocol());
         String completionsPath = requirePath(command.completionsPath(), "/chat/completions", "completionsPath");
         String modelsPath = requirePath(command.modelsPath(), "/models", "modelsPath");
         String apiKey = trimToNull(command.apiKey());
@@ -299,7 +296,7 @@ public class AiConfigWriter {
             provider.setId(this.idGenerator.nextProviderId());
             provider.setCode(code);
             provider.setDisplayName(displayName);
-            provider.setProtocol(protocol);
+            provider.setProtocol(AiProvider.PROTOCOL_OPENAI_COMPAT);
             provider.setBaseUrl(baseUrl);
             provider.setCompletionsPath(completionsPath);
             provider.setModelsPath(modelsPath);
@@ -339,8 +336,6 @@ public class AiConfigWriter {
                 ? existing.getBaseUrl() : checkBaseUrl(requestedBaseUrl);
         String displayName = StringUtils.isNotBlank(command.displayName())
                 ? requireText(command.displayName(), "displayName", 128) : existing.getDisplayName();
-        String protocol = StringUtils.isNotBlank(command.protocol()) ? requireProtocol(command.protocol())
-                : existing.getProtocol();
         String completionsPath = StringUtils.isNotBlank(command.completionsPath())
                 ? requirePath(command.completionsPath(), "/chat/completions", "completionsPath")
                 : existing.getCompletionsPath();
@@ -353,7 +348,7 @@ public class AiConfigWriter {
                     "Changing the origin requires re-entering or clearing the key; the existing key is sent only to its original host (old "
                             + originOf(existing.getBaseUrl()) + " to " + originOf(baseUrl) + ")");
         }
-        return new ProviderUpdate(existing, baseUrl, displayName, protocol, completionsPath, modelsPath, key,
+        return new ProviderUpdate(existing, baseUrl, displayName, completionsPath, modelsPath, key,
                 command.enabled(), command.sortOrder());
     }
 
@@ -372,7 +367,6 @@ public class AiConfigWriter {
         AiProvider existing = update.provider();
         KeyMaterial key = update.key();
         existing.setDisplayName(update.displayName());
-        existing.setProtocol(update.protocol());
         existing.setBaseUrl(update.baseUrl());
         existing.setCompletionsPath(update.completionsPath());
         existing.setModelsPath(update.modelsPath());
@@ -399,13 +393,13 @@ public class AiConfigWriter {
         return existing;
     }
 
-    private record ProviderUpdate(AiProvider provider, String baseUrl, String displayName, String protocol,
+    private record ProviderUpdate(AiProvider provider, String baseUrl, String displayName,
                                   String completionsPath, String modelsPath, KeyMaterial key, Boolean enabled,
                                   Integer sortOrder) {
 
         @Override
         public String toString() {
-            return "ProviderUpdate[displayName=" + this.displayName + ", protocol=" + this.protocol
+            return "ProviderUpdate[displayName=" + this.displayName
                     + ", enabled=" + this.enabled + ", sortOrder=" + this.sortOrder + "]";
         }
     }
@@ -460,7 +454,6 @@ public class AiConfigWriter {
             model.setMaxContext(command.maxContext() == null ? null : maxContext);
             model.setMaxOutput(command.maxOutput() == null ? null : maxOutput);
             model.setSupportsToolCalling(Boolean.TRUE.equals(command.supportsToolCalling()));
-            model.setSupportsVision(Boolean.TRUE.equals(command.supportsVision()));
             model.setSupportsReasoning(Boolean.TRUE.equals(command.supportsReasoning()));
             model.setRequestExtraBody(requestExtraBodyJson(command.requestExtraBody()));
             model.setEnabled(BooleanUtils.isNotFalse(command.enabled()));
@@ -506,7 +499,7 @@ public class AiConfigWriter {
             return null;
         }
         try {
-            return this.objectMapper.writeValueAsString(requestExtraBody);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(requestExtraBody);
         } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw invalidParam("requestExtraBody must be serializable as a JSON object");
         }
@@ -525,9 +518,6 @@ public class AiConfigWriter {
         }
         if (command.supportsToolCalling() != null) {
             existing.setSupportsToolCalling(command.supportsToolCalling());
-        }
-        if (command.supportsVision() != null) {
-            existing.setSupportsVision(command.supportsVision());
         }
         if (command.supportsReasoning() != null) {
             existing.setSupportsReasoning(command.supportsReasoning());
@@ -713,7 +703,7 @@ public class AiConfigWriter {
 
     private String toJson(Map<String, Object> diff) {
         try {
-            return this.objectMapper.writeValueAsString(diff);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(diff);
         } catch (Exception ex) {
             // 审计不能因为序列化失败而阻断写路径；但也不能静默：落一个可辨认的空壳
             log.warn("audit diff serialization failed (action already applied)", ex);
@@ -774,17 +764,6 @@ public class AiConfigWriter {
         String trimmed = value.trim();
         if (trimmed.length() > maxLength) {
             throw invalidParam(field + " exceeds the maximum length of " + maxLength + " characters");
-        }
-        return trimmed;
-    }
-
-    private static String requireProtocol(String protocol) {
-        if (!StringUtils.isNotBlank(protocol)) {
-            return "OPENAI_COMPAT";
-        }
-        String trimmed = protocol.trim();
-        if (!"OPENAI_COMPAT".equals(trimmed)) {
-            throw invalidParam("protocol supports only OPENAI_COMPAT (current = " + trimmed + ")");
         }
         return trimmed;
     }

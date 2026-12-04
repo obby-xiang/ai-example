@@ -54,7 +54,7 @@ import static org.mockito.Mockito.when;
  */
 class ChatSessionBusyUnknownHolderTest {
 
-	private static final String SESSION = "s-busy-unknown-holder";
+	private static final String SESSION = "1001";
 
 	private final AiProperties properties = new AiProperties();
 

@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -34,7 +34,6 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private final KbCache cache;
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties.Kb kb;
 
@@ -368,7 +367,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         KbManifest effectiveManifest = new KbManifest(sourceManifest.version(), "", canonicalDocs);
         String json;
         try {
-            json = this.mapper.writeValueAsString(effectiveManifest);
+            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(effectiveManifest);
         }
         catch (Exception e) {
             throw new KbSourceException("Failed to serialize knowledge manifest", e);

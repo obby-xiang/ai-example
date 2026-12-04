@@ -220,8 +220,8 @@ class AiConfigWriteEndpointTest {
 		when(this.configService.resolveKey(any())).thenReturn(keyMissing());
 		when(this.configService.keyStatus(any())).thenReturn("MISSING");
 		when(this.probe.fetchModels(eq("https://api.deepseek.com"), eq("/models"), any(), anyBoolean()))
-			.thenReturn(AiConnectionProbe.ProbeResult.failed(AiConnectionProbe.CODE_AUTH_FAILED, 401, 12L,
-					"鉴权失败，请检查 key"));
+			.thenReturn(new AiConnectionProbe.ProbeResult(false, 401, 12L, AiConnectionProbe.CODE_AUTH_FAILED,
+					"鉴权失败，请检查 key", 0, List.of()));
 
 		this.mockMvc.perform(post("/api/ai/providers/7/test"))
 			.andExpect(status().isOk())
@@ -274,7 +274,7 @@ class AiConfigWriteEndpointTest {
 			.thenReturn(keyOk(PLAINTEXT_KEY, "fp-0011223344"));
 		when(this.configService.keyStatus(any())).thenReturn("OK");
 		when(this.probe.fetchModels(any(), any(), any(), eq(true)))
-			.thenReturn(AiConnectionProbe.ProbeResult.ok(200, 3L, List.of("m-1")));
+			.thenReturn(new AiConnectionProbe.ProbeResult(true, 200, 3L, null, null, 1, List.of("m-1")));
 
 		this.mockMvc.perform(post("/api/ai/providers/7/test"))
 			.andExpect(status().isOk())
@@ -285,7 +285,8 @@ class AiConfigWriteEndpointTest {
 
 	@Test
 	void modelsFetchReturnsTheListAndTheCacheFlag() throws Exception {
-		when(this.catalog.fetch(7L, true)).thenReturn(AiModelCatalog.CatalogResult.ok(List.of("m-1", "m-2"), false));
+		when(this.catalog.fetch(7L, true)).thenReturn(
+				new AiModelCatalog.CatalogResult(true, List.of("m-1", "m-2"), false, null, null));
 		this.mockMvc.perform(post("/api/ai/providers/7/models/fetch"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.models[0]").value("m-1"))
@@ -409,7 +410,7 @@ class AiConfigWriteEndpointTest {
 	/** M7 第二层：{@code models[]} 每行的键集同样精确相等。 */
 	private static void assertExactModelKeySet(JsonNode model) {
 		assertThat(fieldNames(model)).containsExactlyInAnyOrder("id", "modelId", "displayName",
-				"supportsToolCalling", "supportsVision", "supportsReasoning", "maxContext", "maxOutput", "enabled",
+				"supportsToolCalling", "supportsReasoning", "maxContext", "maxOutput", "enabled",
 				"isDefault", "sortOrder");
 	}
 
@@ -462,7 +463,6 @@ class AiConfigWriteEndpointTest {
 		model.setMaxContext(128000);
 		model.setMaxOutput(4096);
 		model.setSupportsToolCalling(true);
-		model.setSupportsVision(Boolean.FALSE);
 		model.setSupportsReasoning(Boolean.FALSE);
 		model.setEnabled(true);
 		model.setDefault(true);

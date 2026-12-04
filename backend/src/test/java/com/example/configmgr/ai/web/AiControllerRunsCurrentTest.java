@@ -62,9 +62,9 @@ class AiControllerRunsCurrentTest {
 
 	@Test
 	void missingIndexReturnsExplicitEmptyState() throws Exception {
-		when(this.runStore.sessionCurrentRunId("s-1")).thenReturn(null);
+		when(this.runStore.sessionCurrentRunId("1001")).thenReturn(null);
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.found").value(false))
 			.andExpect(jsonPath("$.data.runId").doesNotExist())
@@ -78,23 +78,23 @@ class AiControllerRunsCurrentTest {
 	@Test
 	void staleIndexWithMissingSnapshotReturnsEmptyState() throws Exception {
 		// 索引残留边界：索引在但快照已消失，同样落明确空态
-		when(this.runStore.sessionCurrentRunId("s-1")).thenReturn("r-1");
+		when(this.runStore.sessionCurrentRunId("1001")).thenReturn("r-1");
 		when(this.runStore.get("r-1")).thenReturn(null);
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.found").value(false));
 	}
 
 	@Test
 	void suspendedWithPendingFrontendEntryIsAwaitingExternal() throws Exception {
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
 				PendingToolCall.KIND_FRONTEND)));
 		this.runStore.get("r-1").setContext(com.example.configmgr.ai.tool.AiContext.of(
 				"export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of()).toMap());
 		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(42L));
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.found").value(true))
 			.andExpect(jsonPath("$.data.runId").value("r-1"))
@@ -114,10 +114,10 @@ class AiControllerRunsCurrentTest {
 	@Test
 	void timedOutEntryIsReportedAsTimeout() throws Exception {
 		// 分支一：已超时 —— 等待循环把条目置 TIMEOUT， awaitingExternal 必须翻成 false
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.TIMEOUT,
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.TIMEOUT,
 				PendingToolCall.KIND_CONFIRM)));
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].entryStatus").value(PendingToolCall.TIMEOUT))
 			.andExpect(jsonPath("$.data.unresolvedExternal").isEmpty())
@@ -128,10 +128,10 @@ class AiControllerRunsCurrentTest {
 	void decidedEntryDisambiguatesSuspendedSnapshot() throws Exception {
 		// 分支二 + 红队 D1：快照仍 SUSPENDED 但条目已被他端提交（FRONTEND_RESULT）——
 		// 中间态不得误判为"仍在等待外部输入"
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.FRONTEND_RESULT,
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.FRONTEND_RESULT,
 				PendingToolCall.KIND_FRONTEND)));
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].entryStatus").value(PendingToolCall.FRONTEND_RESULT))
 			.andExpect(jsonPath("$.data.awaitingExternal").value(false));
@@ -140,10 +140,10 @@ class AiControllerRunsCurrentTest {
 	@Test
 	void backendPendingEntryDoesNotCountAsUnresolvedExternal() throws Exception {
 		// unresolvedExternal 口径（对齐 ResumeService）：BACKEND 条目即便 PENDING 也不计入
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
 				PendingToolCall.KIND_BACKEND)));
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].entryStatus").value(PendingToolCall.PENDING))
 			.andExpect(jsonPath("$.data.unresolvedExternal").isEmpty())
@@ -158,9 +158,9 @@ class AiControllerRunsCurrentTest {
 		publish.setIrreversible(true);
 		PendingToolCall export = pending("c-2", PendingToolCall.PENDING, PendingToolCall.KIND_CONFIRM);
 		export.setName("start_import");
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(publish, export));
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(publish, export));
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].name").value("start_publish"))
 			.andExpect(jsonPath("$.data.pendingEntries[0].irreversible").value(true))
@@ -176,9 +176,9 @@ class AiControllerRunsCurrentTest {
 		call.setPreflight(Map.of("target", Map.of("taskId", 7L, "title", "订单配置导入"), "checks",
 				List.of(Map.of("name", "任务存在", "pass", true, "detail", "")),
 				"impact", "将发布 1 个配置定义 · 影响 12,480 行数据", "reportHash", "3a9f2b1c"));
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(call));
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(call));
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].preflight.reportHash").value("3a9f2b1c"))
 			.andExpect(jsonPath("$.data.pendingEntries[0].preflight.impact")
@@ -190,10 +190,10 @@ class AiControllerRunsCurrentTest {
 
 	@Test
 	void pendingEntryWithoutPreflightReportsAnEmptyObjectInsteadOfInventingFacts() throws Exception {
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
 				PendingToolCall.KIND_FRONTEND)));
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			// 形状固定：没有预检时给空对象（不省略键、也不编造 reportHash/impact/checks）
 			.andExpect(jsonPath("$.data.pendingEntries[0].preflight").isMap())
@@ -204,11 +204,11 @@ class AiControllerRunsCurrentTest {
 	void pendingEntryCarriesRequestEmittedFlagForRefreshRestore() throws Exception {
 		// L0（2026-10-21 裁决 A）：刷新恢复只为"请求帧已发"的条目建卡 —— 该位必须随本端点透出。
 		PendingToolCall call = pending("c-1", PendingToolCall.PENDING, PendingToolCall.KIND_CONFIRM);
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(call));
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(call));
 
 		// 未发射（旧实例 / 还没轮到的卡）：req=false、reqAtMs=null（**键仍在、值为 null** ——
 		// N-1：`doesNotExist()` 对显式 null 与缺键都通过，区分不开，故用 nullValue() 断言"键在而值空"）
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].req").value(false))
 			.andExpect(jsonPath("$.data.pendingEntries[0].reqAtMs").value(nullValue()))
@@ -217,7 +217,7 @@ class AiControllerRunsCurrentTest {
 		// 发射后：req=true + 置位时刻
 		call.setReq(Boolean.TRUE);
 		call.setReqAtMs(1_790_000_000_000L);
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].req").value(true))
 			.andExpect(jsonPath("$.data.pendingEntries[0].reqAtMs").value(1_790_000_000_000L));
@@ -227,12 +227,12 @@ class AiControllerRunsCurrentTest {
 	void pendingEntriesCarryTheRealThreeValuedKind() throws Exception {
 		// L0（2026-10-21 裁决 B）：kind 是**三值原文** —— 未执行的后端条目同样是 PENDING，
 		// 前端按 kind 过滤（旧前端把它整批画成前端挂起卡），本端点不得做二值折叠。
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED,
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED,
 				List.of(pending("c-confirm", PendingToolCall.PENDING, PendingToolCall.KIND_CONFIRM),
 						pending("c-front", PendingToolCall.PENDING, PendingToolCall.KIND_FRONTEND),
 						pending("c-back", PendingToolCall.PENDING, PendingToolCall.KIND_BACKEND)));
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].kind").value(PendingToolCall.KIND_CONFIRM))
 			.andExpect(jsonPath("$.data.pendingEntries[1].kind").value(PendingToolCall.KIND_FRONTEND))
@@ -262,11 +262,11 @@ class AiControllerRunsCurrentTest {
 	 */
 	@Test
 	void snapshotTtlRemainingIsExposedWithoutTouchingTheTtl() throws Exception {
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
 				PendingToolCall.KIND_CONFIRM)));
 		when(this.runStore.runKeyTtlRemainingMs("r-1")).thenReturn(3_600_000L);
 
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.found").value(true))
 			.andExpect(jsonPath("$.data.snapshotRemainingMs").value(3_600_000))
@@ -274,14 +274,14 @@ class AiControllerRunsCurrentTest {
 
 		// 未知寿命：两键都在、值为 null —— 前端据此"不显示时间"，绝不折算成 0（0 = 引导用户以为已到期）
 		when(this.runStore.runKeyTtlRemainingMs("r-1")).thenReturn(null);
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.snapshotRemainingMs").value(nullValue()))
 			.andExpect(jsonPath("$.data.snapshotExpiresAt").value(nullValue()));
 
 		// 空态分支同样键在值 null（保持形状稳定，前端无需分支判键是否存在）
-		when(this.runStore.sessionCurrentRunId("s-2")).thenReturn(null);
-		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "s-2"))
+		when(this.runStore.sessionCurrentRunId("1002")).thenReturn(null);
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1002"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.snapshotRemainingMs").value(nullValue()))
 			.andExpect(jsonPath("$.data.snapshotExpiresAt").value(nullValue()));
@@ -299,10 +299,10 @@ class AiControllerRunsCurrentTest {
 		org.springframework.test.util.ReflectionTestUtils.setField(controller, "frameStore", frameStore);
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of());
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of());
 		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(42L));
 
-		mvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.archiveMaxSeq").value(77));
 	}
@@ -315,9 +315,9 @@ class AiControllerRunsCurrentTest {
 		when(frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.empty());
 		org.springframework.test.util.ReflectionTestUtils.setField(controller, "frameStore", frameStore);
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
-		seedIndex("s-1", "r-1", RunSnapshot.SUSPENDED, List.of());
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of());
 
-		mvc.perform(get("/api/ai/runs/current").param("sessionId", "s-1"))
+		mvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"))
 			.andExpect(jsonPath("$.degraded").value(true));

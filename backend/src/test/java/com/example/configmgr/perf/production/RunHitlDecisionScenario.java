@@ -203,9 +203,9 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 			LeaseService.AcquireResult newer = newService.acquireFenced(newStore.runLeaseKey(runId),
 					newStore.fenceKey(runId), Duration.ofSeconds(30));
 			support.require(dataset, runId + "_new_epoch_acquired",
-					newer.acquired() && newer.lease().epoch() > oldEpoch, "new owner advances the epoch");
+					newer.isAcquired() && newer.lease().epoch() > oldEpoch, "new owner advances the epoch");
 			support.require(dataset, runId + "_old_owner_marked_lost",
-					!old.lease.renew(old.acquisition.lease(), Duration.ofSeconds(30)),
+					!old.lease.isRenewed(old.acquisition.lease(), Duration.ofSeconds(30)),
 					"the old owner observes LOST before the stale claim");
 			RunStore.ClaimResult stale = old.store.tryClaimExecution(runId, "call-" + runId,
 					old.lease.instanceId());
@@ -249,7 +249,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 		CancellationRegistry cancellations = new CancellationRegistry(support.redis, support.aiProperties);
 		LeaseService.AcquireResult acquisition = support.identity(() -> lease.acquireFenced(store.runLeaseKey(runId),
 				store.fenceKey(runId), Duration.ofSeconds(60)));
-		if (!acquisition.acquired()) {
+		if (!acquisition.isAcquired()) {
 			throw new IllegalStateException("unable to acquire production run lease " + runId);
 		}
 		return new Fixture(runId, lease, store, cancellations, acquisition);

@@ -66,11 +66,11 @@ public final class ContextBreakdownService {
 		body.put("limitSource", resolved.source().wire());
 		body.put("usedTokens", used);
 		// 未测过（会话刚开始/记账失败）时不发百分比：0% 会被读成"很空"，而事实是"不知道"
-		body.put("percent", state.measured() && limit > 0 ? percent(used, limit) : null);
+		body.put("percent", state.isMeasured() && limit > 0 ? percent(used, limit) : null);
 		// A8：下一发压力的粗估（账单 + 上一发输出；工具增量不在状态里）。只进 tooltip，不改颜色档位。
-		body.put("pressurePercent", state.measured() && limit > 0
+		body.put("pressurePercent", state.isMeasured() && limit > 0
 				? percent(Math.max(0, used) + Math.max(0, state.completionTokens()), limit) : null);
-		body.put("source", !state.measured() ? "none"
+		body.put("source", !state.isMeasured() ? "none"
 				: (state.est() ? ContextMeter.SOURCE_ESTIMATE : ContextMeter.SOURCE_STREAM));
 		body.put("estimated", state.est());
 		body.put("breakdown", ContextBreakdown.parts(categories, used, limit));

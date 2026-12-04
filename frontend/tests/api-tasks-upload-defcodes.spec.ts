@@ -44,14 +44,4 @@ describe('tasksApi.uploadFile · defCodes 随请求携带', () => {
     // 修复前（RED）：FormData 里只有 file ⇒ 后端只能退回"按已写入的 TaskItem 匹配"
     expect(form.getAll('defCodes')).toEqual(['CURRENCY', 'COUNTRY'])
   })
-
-  it('未给 defCodes（旧调用面）⇒ 不发空字段，请求形态与改动前一致', async () => {
-    const file = new File(['x'], 'CURRENCY.xlsx')
-
-    await uploadFile(5, file)
-
-    const form = formOf(httpUpload.mock.calls[0] ?? [])
-    expect(form.get('file')).toBe(file)
-    expect(form.getAll('defCodes')).toEqual([])
-  })
 })

@@ -40,7 +40,7 @@ import static org.mockito.Mockito.when;
  */
 class AiSessionPurgeRunIndexResidueTest {
 
-	private static final String SESSION_A = "sess-idx-a";
+	private static final String SESSION_A = "1001";
 
 	private static final TenantUser ALICE = new TenantUser(1L, 101L);
 

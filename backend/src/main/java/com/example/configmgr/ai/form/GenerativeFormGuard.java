@@ -7,7 +7,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.file.FileStorageService;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
@@ -63,7 +63,6 @@ import java.util.Set;
 @Component
 public class GenerativeFormGuard implements FrontendToolGuard {
 
-	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/**
 	 * 附件登记簿（可为 null：只做 schema/值校验的单元路径）。null 时跳过"存在/归属/一次性"，
@@ -508,7 +507,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 			return null;
 		}
 		try {
-			return this.objectMapper.readTree(json);
+			return AiJsonUtils.OBJECT_MAPPER.readTree(json);
         } catch (Exception ex) {
 			return null;
 		}

@@ -55,11 +55,11 @@ class AiSessionPurgeControllerTest {
 	@Test
 	void completePurgeReturns200WithPerSurfaceDetailAndClientCleanup() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("s-1"), anyString())).thenReturn(result(true, List.of()));
+		when(this.service.purge(eq("1001"), anyString())).thenReturn(result(true, List.of()));
 
-		purgeWithIdentity(delete("/api/ai/session/s-1"))
+		purgeWithIdentity(delete("/api/ai/session/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.sessionId").value("s-1"))
+			.andExpect(jsonPath("$.sessionId").value("1001"))
 			.andExpect(jsonPath("$.complete").value(true))
 			.andExpect(jsonPath("$.found").value(true))
 			.andExpect(jsonPath("$.aborted").value(false))
@@ -73,7 +73,7 @@ class AiSessionPurgeControllerTest {
 			.andExpect(jsonPath("$.database.feedbackDeleted").value(1))
 			.andExpect(jsonPath("$.runs[0].runId").value("r-1"))
 			.andExpect(jsonPath("$.runs[0].deleted").value(true))
-			.andExpect(jsonPath("$.clientCleanup.mirrorKey").value("ai-mirror:s-1"))
+			.andExpect(jsonPath("$.clientCleanup.mirrorKey").value("ai-mirror:1001"))
 			.andExpect(jsonPath("$.clientCleanup.draftToolCallIds[0]").value("call-1"))
 			.andExpect(jsonPath("$.identity.tenantId").value(1))
 			.andExpect(jsonPath("$.identity.userId").value(101));
@@ -83,7 +83,7 @@ class AiSessionPurgeControllerTest {
 	void legacyHistoryDeletePathIsGoneAndNeverCallsTheService() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 
-		purgeWithIdentity(delete("/api/ai/history/s-1"))
+		purgeWithIdentity(delete("/api/ai/history/1001"))
 			// 旧别名入口已下线：只剩 DELETE /session/{sid} 一条销毁路径
 			.andExpect(status().isNotFound());
 
@@ -93,10 +93,10 @@ class AiSessionPurgeControllerTest {
 	@Test
 	void deferredActiveRunIs200ButCompleteIsFalseAndTheReasonIsReported() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("s-1"), anyString()))
+		when(this.service.purge(eq("1001"), anyString()))
 			.thenReturn(result(false, List.of(new DeferredView("r-2", "RUNNING", "RUN_ACTIVE"))));
 
-		purgeWithIdentity(delete("/api/ai/session/s-1"))
+		purgeWithIdentity(delete("/api/ai/session/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.complete").value(false))
 			.andExpect(jsonPath("$.deferred[0].runId").value("r-2"))
@@ -111,10 +111,10 @@ class AiSessionPurgeControllerTest {
 	@Test
 	void purgeResponseEchoesTheCurrentIdentity() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("s-1"), anyString())).thenReturn(result(true, List.of()));
+		when(this.service.purge(eq("1001"), anyString())).thenReturn(result(true, List.of()));
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			this.mockMvc.perform(delete("/api/ai/session/s-1"))
+			this.mockMvc.perform(delete("/api/ai/session/1001"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.identity.tenantId").value(1))
 				.andExpect(jsonPath("$.identity.userId").value(101));
@@ -125,7 +125,7 @@ class AiSessionPurgeControllerTest {
 	void redisUnavailableFailsFastWithoutCallingTheService() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(false);
 
-		this.mockMvc.perform(delete("/api/ai/session/s-1"))
+		this.mockMvc.perform(delete("/api/ai/session/1001"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
 
@@ -144,11 +144,21 @@ class AiSessionPurgeControllerTest {
 	}
 
 	@Test
+	void invalidSessionIdIsBadRequestBeforeServiceAndRedis() {
+		ResponseEntity<Map<String, Object>> response = this.controller.purge("{}");
+
+		assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+		assertEquals("BAD_REQUEST", response.getBody().get("code"));
+		verify(this.service, never()).purge(any(), any());
+		verify(this.redisAvailability, never()).isAvailable();
+	}
+
+	@Test
 	void serviceIllegalArgumentIsBadRequest() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("s-1"), anyString())).thenThrow(new IllegalArgumentException("sessionId 非法"));
+		when(this.service.purge(eq("1001"), anyString())).thenThrow(new IllegalArgumentException("sessionId 非法"));
 
-		purgeWithIdentity(delete("/api/ai/session/s-1"))
+		purgeWithIdentity(delete("/api/ai/session/1001"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 	}
@@ -161,7 +171,7 @@ class AiSessionPurgeControllerTest {
 	void purgeWithoutIdentityFailsClosed() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 
-		this.mockMvc.perform(delete("/api/ai/session/s-1"))
+		this.mockMvc.perform(delete("/api/ai/session/1001"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("TENANT_IDENTITY_REQUIRED"));
 
@@ -177,14 +187,14 @@ class AiSessionPurgeControllerTest {
 	}
 
 	private static PurgeResult result(boolean complete, List<DeferredView> deferred) {
-		return new PurgeResult("s-1", "purge-1", complete, true, null,
+		return new PurgeResult("1001", "purge-1", complete, true, null,
 				new SessionPurgeDatabase.Snapshot(1), new SessionPurgeDatabase.Deleted(1),
 				new MemoryView(true, 2, true),
 				new TranscriptView(true, 7L, true),
 				List.of(new RunView("r-1", "DONE", false, true, false)), deferred,
 				new ContextView(true, true, true, 5), new AttachmentView(1, 1, 1, List.of()),
 				new SessionView(true, true),
-				new ClientCleanup("ai-mirror:s-1", "cm.ai.form.draft.", List.of("call-1")),
+				new ClientCleanup("ai-mirror:1001", "cm.ai.form.draft.", List.of("call-1")),
 				List.of(), List.of());
 	}
 

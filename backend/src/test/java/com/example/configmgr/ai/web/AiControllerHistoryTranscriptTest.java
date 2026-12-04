@@ -88,10 +88,10 @@ class AiControllerHistoryTranscriptTest {
 	void readsTranscriptPageNotWorkingMemory() throws Exception {
 		stubPage(List.of(TranscriptEntries.user("run-a", 1L, 10L, "原话"),
 				TranscriptEntries.assistant("run-a", 1L, 20L, "原文回答", null, null)), 2L, null, false);
-		when(this.chatMemory.get("s-1")).thenReturn(List.of(
+		when(this.chatMemory.get("1001")).thenReturn(List.of(
 				new org.springframework.ai.chat.messages.UserMessage("被压缩后的摘要")));
 
-		mockMvc().perform(get("/api/ai/history/s-1"))
+		mockMvc().perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.messages[0].type").value("USER"))
 			.andExpect(jsonPath("$.data.messages[0].text").value("原话"))
@@ -112,7 +112,7 @@ class AiControllerHistoryTranscriptTest {
 				.withSegments(List.of(reasoning));
 		stubPage(List.of(assistant), 1L, null, false);
 
-		mockMvc().perform(get("/api/ai/history/s-1"))
+		mockMvc().perform(get("/api/ai/history/1001"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.messages[0].segments[0].startedAt").value(1000))
 				.andExpect(jsonPath("$.data.messages[0].segments[0].endedAt").value(3000))
@@ -128,7 +128,7 @@ class AiControllerHistoryTranscriptTest {
 				TranscriptEntries.tool("run-a", 1L, 30L, "c-1", "list_tasks", "BACKEND", "EXECUTED", "工具原文")),
 				3L, null, false);
 
-		mockMvc().perform(get("/api/ai/history/s-1"))
+		mockMvc().perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.messages[1].type").value("ASSISTANT"))
 			.andExpect(jsonPath("$.data.messages[1].toolCalls[0].id").value("c-1"))
@@ -149,7 +149,7 @@ class AiControllerHistoryTranscriptTest {
 				null, null, null, null, null, null);
 		stubPage(List.of(truncatedTool), 1L, null, false);
 
-		mockMvc().perform(get("/api/ai/history/s-1"))
+		mockMvc().perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
 				.value(com.example.configmgr.common.ErrorCodes.TOOL_STEP_LIMIT))
@@ -181,7 +181,7 @@ class AiControllerHistoryTranscriptTest {
 			}
 		});
 
-		mockMvc().perform(get("/api/ai/history/s-1").param("before", "19").param("latest", "1"))
+		mockMvc().perform(get("/api/ai/history/1001").param("before", "19").param("latest", "1"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.total").value(20))
 			.andExpect(jsonPath("$.data.count").value(1))
@@ -197,10 +197,10 @@ class AiControllerHistoryTranscriptTest {
 	void emptyTranscriptReturnsEmptyHistoryWithoutMemoryFallback() throws Exception {
 		when(this.transcript.readPage(anyString(), any(), any()))
 			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-		when(this.chatMemory.get("s-1")).thenReturn(List.of(
+		when(this.chatMemory.get("1001")).thenReturn(List.of(
 				new org.springframework.ai.chat.messages.UserMessage("旧会话")));
 
-		mockMvc().perform(get("/api/ai/history/s-1"))
+		mockMvc().perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.count").value(0))
 			.andExpect(jsonPath("$.data.total").value(0))
@@ -210,11 +210,11 @@ class AiControllerHistoryTranscriptTest {
 	@Test
 	void historyReturnsCompactionEventsInOrder() throws Exception {
 		stubPage(List.of(TranscriptEntries.user("run-a", 1L, 10L, "q")), 1L, null, false);
-		when(this.contextStateStore.events("s-1")).thenReturn(List.of(
+		when(this.contextStateStore.events("1001")).thenReturn(List.of(
 				Map.of("eventId", "r:c2", "runId", "r", "atMs", 200L, "anchorToolCallId", "c-2"),
 				Map.of("eventId", "r:c1", "runId", "r", "atMs", 100L, "anchorToolCallId", "c-1")));
 
-		mockMvc().perform(get("/api/ai/history/s-1"))
+		mockMvc().perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.events[0].eventId").value("r:c1"))
 			.andExpect(jsonPath("$.data.events[0].anchorToolCallId").value("c-1"))
@@ -226,7 +226,7 @@ class AiControllerHistoryTranscriptTest {
 		when(this.transcript.readPage(anyString(), any(), any()))
 			.thenThrow(new IllegalStateException("Redis 不可用"));
 
-		mockMvc().perform(get("/api/ai/history/s-1"))
+		mockMvc().perform(get("/api/ai/history/1001"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").exists());
 	}

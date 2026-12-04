@@ -31,7 +31,6 @@ import {
   type TenantUsersEntry,
   identityFingerprint,
   mirrorStorageKey,
-  normalizePositiveId,
   normalizeSessionId,
   readAiIdentity,
   resetAiIdentityCache,
@@ -39,6 +38,7 @@ import {
   sessionLockName,
   writeAiIdentity
 } from '@/utils/ai-identity'
+import { toTaskIdText } from '@/utils/task-id'
 
 /** 缺省身份：与身份套件（`ai-tenant-identity-*`）同一组预置租户/用户，便于对照。 */
 export const FIXTURE_TENANT_ID = 7
@@ -173,8 +173,8 @@ function patchApi(options: IdentityFixtureOptions): void {
  */
 export function installIdentityFixture(options: IdentityFixtureOptions = {}): InstalledIdentityFixture {
   const identity: AiIdentity = {
-    tenantId: normalizePositiveId(options.tenantId) ?? FIXTURE_TENANT_ID,
-    userId: normalizePositiveId(options.userId) ?? FIXTURE_USER_ID
+    tenantId: toTaskIdText(options.tenantId) ?? FIXTURE_TENANT_ID,
+    userId: toTaskIdText(options.userId) ?? FIXTURE_USER_ID
   }
   const noSession = options.sessionId === '' || options.sessionId === 0
   const explicit = noSession ? '' : toSessionId(options.sessionId)

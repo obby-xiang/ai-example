@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.memory;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -16,7 +18,6 @@ import org.springframework.ai.chat.messages.UserMessage;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -30,15 +31,16 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * 但 {@code reasoningContent} 等模型侧信息存在其中，一并保真以避免信息丢失）。
  *
  * <p>
- * 时间戳存于 metadata 的 {@value #FIELD_TIMESTAMP} 键，同时在 JSON 顶层冗余输出一份便于
- * 人工阅读 LRANGE 原文。反序列化只读 metadata，因此序列化结果对同一消息是幂等的。
+ * 时间戳存于 metadata 的 {@value #FIELD_TIMESTAMP} 键（ISO-8601），不另存顶层副本；反序列化只读
+ * metadata，因此序列化结果对同一消息是幂等的。
  */
 public final class MessageJsonCodec {
 
-	/** 时间戳键名，置于 metadata 中。 */
-	public static final String FIELD_TIMESTAMP = "spikeTimestamp";
+	/**
+	 * 时间戳键名，置于 metadata 中。
+	 */
+	public static final String FIELD_TIMESTAMP = "timestamp";
 
-	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	public MessageJsonCodec() {
 	}
@@ -69,7 +71,6 @@ public final class MessageJsonCodec {
 		metadata.put(FIELD_TIMESTAMP, timestamp);
 
 		ObjectNode node = toNode(message, metadata);
-		node.put("timestamp", timestamp);
 		return write(node, message);
 	}
 
@@ -88,15 +89,14 @@ public final class MessageJsonCodec {
 		}
 		metadata.remove(FIELD_TIMESTAMP);
 		ObjectNode node = toNode(message, metadata);
-		node.remove("timestamp");
 		return write(node, message);
 	}
 
 	private ObjectNode toNode(Message message, Map<String, Object> metadata) {
-		ObjectNode node = mapper.createObjectNode();
+		ObjectNode node = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
 		node.put("type", message.getMessageType().name());
 		node.put("content", message.getText());
-		node.set("metadata", mapper.valueToTree(metadata));
+		node.set("metadata", AiJsonUtils.OBJECT_MAPPER.valueToTree(metadata));
 
 		if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
 			ArrayNode toolCalls = node.putArray("toolCalls");
@@ -123,7 +123,7 @@ public final class MessageJsonCodec {
 
 	private String write(ObjectNode node, Message message) {
 		try {
-			return mapper.writeValueAsString(node);
+			return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(node);
 		}
 		catch (JsonProcessingException ex) {
 			throw new IllegalStateException("Cannot serialize message of type " + message.getMessageType(), ex);
@@ -133,7 +133,7 @@ public final class MessageJsonCodec {
 	public Message deserialize(String json) {
 		JsonNode node;
 		try {
-			node = mapper.readTree(json);
+			node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
 		}
 		catch (JsonProcessingException ex) {
 			throw new IllegalStateException("Cannot parse stored chat message: " + json, ex);
@@ -142,7 +142,7 @@ public final class MessageJsonCodec {
 		MessageType type = MessageType.valueOf(node.path("type").asText());
 		String content = node.path("content").asText("");
 		Map<String, Object> metadata = node.hasNonNull("metadata")
-				? mapper.convertValue(node.get("metadata"), new TypeReference<Map<String, Object>>() {
+				? AiJsonUtils.OBJECT_MAPPER.convertValue(node.get("metadata"), new TypeReference<Map<String, Object>>() {
 				}) : Map.of();
 
 		return switch (type) {

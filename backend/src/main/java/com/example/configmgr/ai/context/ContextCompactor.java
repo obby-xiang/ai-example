@@ -442,7 +442,7 @@ public final class ContextCompactor {
         // C13 / I3：滞回判"可压缩历史"，先扣掉本轮不可压缩的 system + tools（否则大前缀永久锁死 L2/L3）
         int fixedPrefix = Math.max(0, request.systemTokens()) + Math.max(0, request.toolsTokens());
         boolean unlocked = trigger.hysteresisUnlocked(state.usedTokens(), fixedPrefix, limit,
-                state.everCompacted(), maxOutput);
+                state.hasEverCompacted(), maxOutput);
         // 阈值、升级与硬越窗只看可压缩的旧历史、固定前缀和续跑重建的旧工具结果；当前 run 只进入帧的 before/after。
         int wholeRequest = previousTokens + fixedPrefix + Math.max(0, request.toolResultsSinceMeasure());
         // 当前 run 已有消息时，usage 归属不可证明只能算旧 run，保守弃用；没有当前消息时 usage 只能属于旧 run。

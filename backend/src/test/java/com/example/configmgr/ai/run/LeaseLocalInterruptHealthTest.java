@@ -108,7 +108,7 @@ class LeaseLocalInterruptHealthTest {
 		assertThat(Thread.currentThread().isInterrupted())
 			.as("真实形态：InterruptedException 抛出时中断位已被清掉（故识别口径只能看因果链）")
 			.isFalse();
-		assertThat(this.lease.authority(LEASE_A).readOnly())
+		assertThat(this.lease.authority(LEASE_A).isReadOnly())
 			.as("被中断的这一轮：是否持租不可知 ⇒ 本轮只读（不得继续本次写）")
 			.isTrue();
 
@@ -129,7 +129,7 @@ class LeaseLocalInterruptHealthTest {
 		this.fake.goDown();
 		assertThat(this.lease.acquireFenced(LEASE_A, FENCE_A, TTL).outcome())
 			.isEqualTo(LeaseService.AcquireOutcome.UNAVAILABLE);
-		assertThat(this.lease.authority(LEASE_B).readOnly())
+		assertThat(this.lease.authority(LEASE_B).isReadOnly())
 			.as("真宕机 ⇒ 同实例别的轮次也必须只读").isTrue();
 	}
 
@@ -150,7 +150,7 @@ class LeaseLocalInterruptHealthTest {
 		};
 		assertThat(this.lease.acquireFenced(LEASE_A, FENCE_A, TTL).outcome())
 			.isEqualTo(LeaseService.AcquireOutcome.UNAVAILABLE);
-		assertThat(this.lease.authority(LEASE_B).readOnly())
+		assertThat(this.lease.authority(LEASE_B).isReadOnly())
 			.as("文案一样但因果链不同（无 InterruptedException）⇒ 设施级失败，仍然只读").isTrue();
 	}
 
@@ -176,7 +176,7 @@ class LeaseLocalInterruptHealthTest {
 
 		Thread.currentThread().interrupt();
 		LeaseService.LeaseAuthority whileInterrupted = this.lease.authority(LEASE_B);
-		assertThat(whileInterrupted.readOnly())
+		assertThat(whileInterrupted.isReadOnly())
 			.as("中断线程上问不出结论 ⇒ 本次判定只读（fail-closed）").isTrue();
 
 		// ③ 中断结束后必须立刻能重探，而不是复用节流窗口里的"坏"。

@@ -27,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -65,15 +66,15 @@ class AiControllerSessionPurgedTest {
 	@Test
 	void purgedSessionGets410AndDoesNotAcquireOrCreateRun() throws Exception {
 		SessionPurgeGuard guard = mock(SessionPurgeGuard.class);
-		when(guard.isArmed("s-1")).thenReturn(true);
+		when(guard.isArmed("1001")).thenReturn(true);
 		AiController controller = controller(guard);
 
 		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
 			.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"sessionId\":\"s-1\",\"message\":\"你好\"}"))
+				.content("{\"sessionId\":\"1001\",\"message\":\"你好\"}"))
 			.andExpect(status().isGone())
 			.andExpect(jsonPath("$.code").value("SESSION_PURGED"))
-			.andExpect(jsonPath("$.sessionId").value("s-1"));
+			.andExpect(jsonPath("$.sessionId").value("1001"));
 
 		verify(this.sessionGate, never()).acquire(anyString(), anyString());
 		verify(this.runStore, never()).create(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
@@ -84,12 +85,12 @@ class AiControllerSessionPurgedTest {
 	@Test
 	void guardReadFailureIs503FailClosed() throws Exception {
 		SessionPurgeGuard guard = mock(SessionPurgeGuard.class);
-		when(guard.isArmed("s-1")).thenThrow(new AiStateUnavailableException("守卫不可读", null));
+		when(guard.isArmed("1001")).thenThrow(new AiStateUnavailableException("守卫不可读", null));
 		AiController controller = controller(guard);
 
 		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
 			.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"sessionId\":\"s-1\",\"message\":\"你好\"}"))
+				.content("{\"sessionId\":\"1001\",\"message\":\"你好\"}"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
 
@@ -99,17 +100,35 @@ class AiControllerSessionPurgedTest {
 	@Test
 	void notPurgedSessionIsNotBlockedByTheGuard() throws Exception {
 		SessionPurgeGuard guard = mock(SessionPurgeGuard.class);
-		when(guard.isArmed("s-1")).thenReturn(false);
+		when(guard.isArmed("1001")).thenReturn(false);
 		AiController controller = controller(guard);
 
 		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
 			.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"sessionId\":\"s-1\",\"message\":\"你好\"}"))
+				.content("{\"sessionId\":\"1001\",\"message\":\"你好\"}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.code").doesNotExist());
 
 		// 证明力：守卫放行后确实进入了会话门（不是从别处提前返回 200）
-		verify(this.sessionGate).acquire(eq("s-1"), anyString());
+		verify(this.sessionGate).acquire(eq("1001"), anyString());
+	}
+
+	@Test
+	void invalidSessionIdIsRejectedBeforeAnyRedisSideEffect() throws Exception {
+		SessionPurgeGuard guard = mock(SessionPurgeGuard.class);
+		AiController controller = controller(guard);
+
+		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
+			.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"sessionId\":\"{}\",\"message\":\"你好\"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+			.andExpect(jsonPath("$.message").value(containsString("正十进制")));
+
+		verify(this.redisAvailability, never()).isAvailable();
+		verify(this.sessionGate, never()).acquire(anyString(), anyString());
+		verify(this.service, never()).chat(any(), any(), any());
+		verify(guard, never()).isArmed(anyString());
 	}
 
 	private AiController controller(SessionPurgeGuard guard) {

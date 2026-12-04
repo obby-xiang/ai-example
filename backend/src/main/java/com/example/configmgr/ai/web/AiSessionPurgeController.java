@@ -3,6 +3,7 @@ package com.example.configmgr.ai.web;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.run.InstanceId;
 import com.example.configmgr.ai.session.AiSessionPurgeService;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -10,7 +11,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -70,9 +70,9 @@ public class AiSessionPurgeController {
 	 */
 	@DeleteMapping("/session/{sessionId}")
 	public ResponseEntity<Map<String, Object>> purge(@PathVariable String sessionId) {
-		if (!StringUtils.hasText(sessionId)) {
+		if (!AiSessionService.isValidSessionId(sessionId)) {
 			return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-				.body(errorBody("BAD_REQUEST", "sessionId 必填"));
+				.body(errorBody("BAD_REQUEST", "sessionId 必须是正十进制 Long 字符串"));
 		}
 		if (!this.redisAvailability.isAvailable()) {
 			return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());

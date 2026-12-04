@@ -17,7 +17,7 @@ package com.example.configmgr.ai.tenant;
  * <h2>为什么 tenantId/userId 是定长十进制</h2>
  * 两个 id 都是 {@code long}，不含冒号 ⇒ 任意两个不同身份拼出的段必不相同；
  * 同一个 sessionId 因此在不同租户/用户下落在不同键上（跨租户相同 sessionId 天然隔离）。
- * 反过来也说明<b>身份段不能从键名反解</b>：sessionId 自身允许含冒号，
+ * 反过来也说明<b>身份段不能从键名反解</b>：sessionId 由服务边界限定为正十进制 {@code long} 字符串，
  * 需要身份时一律读记录里的 {@code tenantId/userId} 字段（见 {@code SessionPurgePendingStore}）。
  *
  * <h2>没有身份 = 失败，而不是另一个命名空间</h2>

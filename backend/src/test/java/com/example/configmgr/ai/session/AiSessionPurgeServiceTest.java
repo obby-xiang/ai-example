@@ -47,6 +47,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -56,15 +57,15 @@ import static org.mockito.Mockito.when;
 /**
  * 会话销毁的编排/存储语义（真 RunStore + 真 Redis 记忆仓储 + 真附件登记簿 + H2 + 进程内 Redis 替身）。
  *
- * <p>覆盖用户裁决的验收面：A/B 只删 A、abc/abcd 前缀安全、业务数据全在、重复删除幂等、
+ * <p>覆盖用户裁决的验收面：A/B 只删 A、合法号前缀相邻安全、业务数据全在、重复删除幂等、
  * 枚举失败不半删、Redis 部分失败如实且可重试、附件只按登记路径删、feedback/chat 删除、
  * 活跃 run 先取消且 13 键延后、销毁后记忆不被写回、本地镜像/草稿给出客户端清理指令。
  */
 class AiSessionPurgeServiceTest {
 
-	private static final String SESSION_A = "sess-a";
+	private static final String SESSION_A = "1001";
 
-	private static final String SESSION_B = "sess-b";
+	private static final String SESSION_B = "1002";
 
 	private static final long TENANT_A = 1L;
 
@@ -174,79 +175,92 @@ class AiSessionPurgeServiceTest {
 	}
 
 	@Test
-	void prefixCollisionsDoNotDeleteNeighbourSessions() throws Exception {
-		// abc / abcd / abc:1 三类碰撞：所有删除都按精确键（transcript/ctx/memory），不做前缀匹配
-		seedContextAndMemory("abc", null);
-		seedContextAndMemory("abcd", null);
-		seedContextAndMemory("abc:1", null);
-		seedContextAndMemory("a*b", null);
-		seedContextAndMemory("axb", null);
+	void invalidSessionIdIsRejectedBeforeAnyRedisInteraction() {
+		assertThatThrownBy(() -> this.fixture.service.purge("{}", "test"))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> this.fixture.service.purge("0", "test"))
+			.isInstanceOf(IllegalArgumentException.class);
 
-		this.fixture.service.purge("abc", "test");
-		this.fixture.service.purge("a*b", "test");
-
-		assertThat(this.fixture.fake.hashes).doesNotContainKey(this.fixture.store.contextKey("abc"));
-		assertThat(this.fixture.fake.lists).doesNotContainKey(this.fixture.store.contextLedgerKey("abc"));
-		assertThat(this.fixture.fake.lists)
-			.doesNotContainKey(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, "abc"));
-		assertThat(this.fixture.fake.hashes).doesNotContainKey(ConversationTranscriptStore.dataKey("abc"));
-		assertThat(this.fixture.fake.lists).doesNotContainKey(this.fixture.memory.keyFor("abc"));
-
-		assertThat(this.fixture.fake.hashes).as("abcd 的上下文必须保留")
-			.containsKey(this.fixture.store.contextKey("abcd"));
-		assertThat(this.fixture.fake.lists).as("abcd 的台账必须保留")
-			.containsKey(this.fixture.store.contextLedgerKey("abcd"));
-		assertThat(this.fixture.fake.lists).as("abcd 的安全台账必须保留")
-			.containsKey(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, "abcd"));
-		assertThat(this.fixture.fake.hashes).as("abcd 的 transcript 必须保留")
-			.containsKey(ConversationTranscriptStore.dataKey("abcd"));
-		assertThat(this.fixture.fake.lists).as("abcd 的记忆必须保留")
-			.containsKey(this.fixture.memory.keyFor("abcd"));
-
-		assertThat(this.fixture.fake.hashes).as("abc:1 的上下文必须保留")
-			.containsKey(this.fixture.store.contextKey("abc:1"));
-		assertThat(this.fixture.fake.hashes).as("abc 的销毁不得误删 abc:1 的 transcript")
-			.containsKey(ConversationTranscriptStore.dataKey("abc:1"));
-		assertThat(this.fixture.fake.lists).as("abc:1 的记忆必须保留")
-			.containsKey(this.fixture.memory.keyFor("abc:1"));
-
-		// glob 元字符：a*b 的 sessionId 不得被当成通配符
-		assertThat(this.fixture.fake.hashes).as("a*b 自己的上下文已删")
-			.doesNotContainKey(this.fixture.store.contextKey("a*b"));
-		assertThat(this.fixture.fake.hashes).as("a*b 自己的 transcript 已删")
-			.doesNotContainKey(ConversationTranscriptStore.dataKey("a*b"));
-		assertThat(this.fixture.fake.hashes).as("axb 的上下文不得被 a*b 的通配误删")
-			.containsKey(this.fixture.store.contextKey("axb"));
-		assertThat(this.fixture.fake.hashes).as("axb 的 transcript 不得被 a*b 的通配误删")
-			.containsKey(ConversationTranscriptStore.dataKey("axb"));
+		assertThat(this.fixture.fake.deleted).as("非法号不得删除任何键").isEmpty();
+		assertThat(this.fixture.fake.strings).isEmpty();
+		assertThat(this.fixture.fake.hashes).isEmpty();
+		assertThat(this.fixture.fake.lists).isEmpty();
 	}
 
 	@Test
-	void sessionKeysWithEmbeddedCurrentPrefixAreNotDeletedAcrossSessions() {
-		// s1 的 current 索引里放着另一会话（id=current:s1）的会话记录 JSON：销毁 s1 时必须跳过它。
-		String foreignCurrentKey = this.fixture.store.sessionCurrentKey("s1");
-		this.fixture.fake.strings.put(foreignCurrentKey,
-				"{\"sessionId\":\"current:s1\",\"lastActivity\":\"2026-10-25T00:00:00Z\",\"rounds\":1}");
-		// "current:s1" 自己的会话记录（身份段在键里，与上面的 current 索引不同键）。
-		String ownRecordKey = AiSessionService.keyFor("current:s1");
-		this.fixture.fake.strings.put(ownRecordKey, "{\"sessionId\":\"current:s1\",\"rounds\":1}");
+	void prefixCollisionsDoNotDeleteNeighbourSessions() throws Exception {
+		// 1001 / 10011 / 10012 前缀碰撞：所有删除都按精确键（transcript/ctx/memory），不做前缀匹配
+		seedContextAndMemory("1001", null);
+		seedContextAndMemory("10011", null);
+		seedContextAndMemory("10012", null);
+		seedContextAndMemory("1002", null);
+		seedContextAndMemory("10021", null);
 
-		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge("s1", "test");
+		this.fixture.service.purge("1001", "test");
+		this.fixture.service.purge("1002", "test");
+
+		assertThat(this.fixture.fake.hashes).doesNotContainKey(this.fixture.store.contextKey("1001"));
+		assertThat(this.fixture.fake.lists).doesNotContainKey(this.fixture.store.contextLedgerKey("1001"));
+		assertThat(this.fixture.fake.lists)
+			.doesNotContainKey(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, "1001"));
+		assertThat(this.fixture.fake.hashes).doesNotContainKey(ConversationTranscriptStore.dataKey("1001"));
+		assertThat(this.fixture.fake.lists).doesNotContainKey(this.fixture.memory.keyFor("1001"));
+
+		assertThat(this.fixture.fake.hashes).as("abcd 的上下文必须保留")
+			.containsKey(this.fixture.store.contextKey("10011"));
+		assertThat(this.fixture.fake.lists).as("abcd 的台账必须保留")
+			.containsKey(this.fixture.store.contextLedgerKey("10011"));
+		assertThat(this.fixture.fake.lists).as("abcd 的安全台账必须保留")
+			.containsKey(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, "10011"));
+		assertThat(this.fixture.fake.hashes).as("abcd 的 transcript 必须保留")
+			.containsKey(ConversationTranscriptStore.dataKey("10011"));
+		assertThat(this.fixture.fake.lists).as("abcd 的记忆必须保留")
+			.containsKey(this.fixture.memory.keyFor("10011"));
+
+		assertThat(this.fixture.fake.hashes).as("abc:1 的上下文必须保留")
+			.containsKey(this.fixture.store.contextKey("10012"));
+		assertThat(this.fixture.fake.hashes).as("abc 的销毁不得误删 abc:1 的 transcript")
+			.containsKey(ConversationTranscriptStore.dataKey("10012"));
+		assertThat(this.fixture.fake.lists).as("abc:1 的记忆必须保留")
+			.containsKey(this.fixture.memory.keyFor("10012"));
+
+		// 数值前缀相邻：1002 的销毁不得影响 10021
+		assertThat(this.fixture.fake.hashes).as("a*b 自己的上下文已删")
+			.doesNotContainKey(this.fixture.store.contextKey("1002"));
+		assertThat(this.fixture.fake.hashes).as("a*b 自己的 transcript 已删")
+			.doesNotContainKey(ConversationTranscriptStore.dataKey("1002"));
+		assertThat(this.fixture.fake.hashes).as("axb 的上下文不得被 a*b 的通配误删")
+			.containsKey(this.fixture.store.contextKey("10021"));
+		assertThat(this.fixture.fake.hashes).as("axb 的 transcript 不得被 a*b 的通配误删")
+			.containsKey(ConversationTranscriptStore.dataKey("10021"));
+	}
+
+	@Test
+	void currentIndexValueFromAnotherSessionIsNotDeleted() {
+		// 1001 的 current 索引里放着另一会话（id=10012）的会话记录 JSON：销毁 1001 时必须跳过它。
+		String foreignCurrentKey = this.fixture.store.sessionCurrentKey("1001");
+		this.fixture.fake.strings.put(foreignCurrentKey,
+				"{\"sessionId\":\"10012\",\"lastActivity\":\"2026-10-25T00:00:00Z\",\"rounds\":1}");
+		// "10012" 自己的会话记录（身份段在键里，与上面的 current 索引不同键）。
+		String ownRecordKey = AiSessionService.keyFor("10012");
+		this.fixture.fake.strings.put(ownRecordKey, "{\"sessionId\":\"10012\",\"rounds\":1}");
+
+		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge("1001", "test");
 
 		assertThat(first.phase()).isNull();
 		assertThat(first.complete()).as("没有删到他会话的数据，本会话也没有残留").isTrue();
 		assertThat(first.runs()).as("JSON 值不是 runId，不得被当成活跃轮次").isEmpty();
 		assertThat(first.warnings()).as("前缀碰撞必须留痕").anyMatch(warning -> warning.contains("sessionCurrent"));
-		assertThat(this.fixture.fake.strings).as("他会话（current:s1）的会话记录不得被 s1 的销毁删掉")
+		assertThat(this.fixture.fake.strings).as("他会话（10012）的会话记录不得被 1001 的销毁删掉")
 			.containsKey(foreignCurrentKey);
-		assertThat(this.fixture.fake.strings).as("同理会话记录也不得被 s1 删掉").containsKey(ownRecordKey);
+		assertThat(this.fixture.fake.strings).as("同理会话记录也不得被 1001 删掉").containsKey(ownRecordKey);
 
-		AiSessionPurgeService.PurgeResult second = this.fixture.service.purge("current:s1", "test");
+		AiSessionPurgeService.PurgeResult second = this.fixture.service.purge("10012", "test");
 
 		assertThat(second.complete()).isTrue();
 		assertThat(this.fixture.fake.strings).as("按自己的 sessionId 销毁时，才删自己的会话记录")
 			.doesNotContainKey(ownRecordKey);
-		assertThat(this.fixture.fake.strings).as("s1 的 current 索引仍不是 current:s1 的所有物")
+		assertThat(this.fixture.fake.strings).as("1001 的 current 索引仍不是 10012 的所有物")
 			.containsKey(foreignCurrentKey);
 	}
 

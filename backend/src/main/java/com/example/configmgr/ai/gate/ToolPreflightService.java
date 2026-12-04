@@ -36,7 +36,6 @@ import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
@@ -232,8 +231,6 @@ public class ToolPreflightService {
 
     private static final String EXPORT_FILE_TYPE = "EXPORT";
 
-    private static final ObjectMapper JSON = AiJsonUtils.OBJECT_MAPPER;
-
     private static final ObjectWriter CANONICAL_JSON = AiJsonUtils.OBJECT_MAPPER.writer()
             .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
@@ -331,13 +328,13 @@ public class ToolPreflightService {
             }
             ExportFilterDraftStore.Draft draft = this.exportFilterDraftStore.write(sessionId, runId, items);
             try {
-                ObjectNode arguments = (ObjectNode) JSON.readTree(argumentsJson);
-                arguments.set("items", JSON.valueToTree(draft.items()));
-                arguments.set("currentValues", JSON.valueToTree(draft.items()));
-                arguments.set("schema", JSON.valueToTree(exportSchema(task)));
+                ObjectNode arguments = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+                arguments.set("items", AiJsonUtils.OBJECT_MAPPER.valueToTree(draft.items()));
+                arguments.set("currentValues", AiJsonUtils.OBJECT_MAPPER.valueToTree(draft.items()));
+                arguments.set("schema", AiJsonUtils.OBJECT_MAPPER.valueToTree(exportSchema(task)));
                 arguments.put("revision", draft.revision());
                 arguments.put("fingerprint", exportFingerprint(taskId, draft.items()));
-                return JSON.writeValueAsString(arguments);
+                return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
             } catch (Exception ex) {
                 throw new IllegalStateException("Failed to create export filter form", ex);
             }
@@ -356,8 +353,8 @@ public class ToolPreflightService {
 
     public static ExportJobInput readExportInput(String argumentsJson) {
         try {
-            JsonNode arguments = JSON.readTree(argumentsJson);
-            List<ExportJobInput.Item> items = JSON.convertValue(arguments.path("items"),
+            JsonNode arguments = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            List<ExportJobInput.Item> items = AiJsonUtils.OBJECT_MAPPER.convertValue(arguments.path("items"),
                     new TypeReference<List<ExportJobInput.Item>>() {
                     });
             return new ExportJobInput(arguments.path("taskId").asLong(), items,
@@ -377,14 +374,14 @@ public class ToolPreflightService {
 
     public static String confirmedExportArguments(String argumentsJson, ExportFilterDraftStore.Draft confirmed) {
         try {
-            ObjectNode arguments = (ObjectNode) JSON.readTree(argumentsJson);
+            ObjectNode arguments = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             long taskId = arguments.path("taskId").asLong();
             ExportJobInput input = confirmedExportInput(taskId, confirmed);
-            arguments.set("items", JSON.valueToTree(input.items()));
-            arguments.set("currentValues", JSON.valueToTree(input.items()));
+            arguments.set("items", AiJsonUtils.OBJECT_MAPPER.valueToTree(input.items()));
+            arguments.set("currentValues", AiJsonUtils.OBJECT_MAPPER.valueToTree(input.items()));
             arguments.put("revision", input.revision());
             arguments.put("fingerprint", input.fingerprint());
-            return JSON.writeValueAsString(arguments);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to update confirmed export filter values", ex);
         }
@@ -827,7 +824,7 @@ public class ToolPreflightService {
             return null;
         }
         try {
-            JsonNode node = JSON.readTree(argumentsJson);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             return node != null && node.isObject() ? node : null;
         } catch (Exception ex) {
             return null;
@@ -843,7 +840,7 @@ public class ToolPreflightService {
             return Map.of();
         }
         try {
-            return JSON.convertValue(conditionsNode, Map.class);
+            return AiJsonUtils.OBJECT_MAPPER.convertValue(conditionsNode, Map.class);
         } catch (RuntimeException ex) {
             return Map.of();
         }
@@ -867,7 +864,7 @@ public class ToolPreflightService {
         }
         JsonNode node;
         try {
-            node = JSON.readTree(argumentsJson);
+            node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
         } catch (Exception ex) {
             return new DefCodes(false, false, List.of());
         }
@@ -1075,7 +1072,7 @@ public class ToolPreflightService {
             return null;
         }
         try {
-            return normalizeImportMode(JSON.readTree(task.getSettingsJson()).path("importMode").asText(null));
+            return normalizeImportMode(AiJsonUtils.OBJECT_MAPPER.readTree(task.getSettingsJson()).path("importMode").asText(null));
         } catch (Exception ex) {
             return null;
         }
@@ -1418,7 +1415,7 @@ public class ToolPreflightService {
             return null;
         }
         try {
-            JsonNode node = JSON.readTree(argumentsJson);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             JsonNode taskId = node == null ? null : node.get("taskId");
             return taskId == null || taskId.isNull() ? null : taskId.asLong();
         } catch (Exception ex) {
@@ -1434,7 +1431,7 @@ public class ToolPreflightService {
             return null;
         }
         try {
-            JsonNode node = JSON.readTree(argumentsJson);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             JsonNode value = node == null ? null : node.get(field);
             return value == null || value.isNull() ? null : value.asText();
         } catch (Exception ex) {

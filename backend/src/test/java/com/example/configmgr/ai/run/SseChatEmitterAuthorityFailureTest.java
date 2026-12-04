@@ -24,7 +24,7 @@ import static org.mockito.Mockito.when;
  * <pre>{@code
  * try { authority = store.runLeaseAuthority(runId); }
  * catch (RuntimeException ex) { authority = null; } // "按原语义发送"
- * if (authority != null && authority.readOnly()) return;
+ * if (authority != null && authority.isReadOnly()) return;
  * }</pre>
  * 于是"判定本身失败"（Redis 抖动、租约视图读取异常）被吞成 {@code null}，业务帧继续
  * <b>取号 → 落档 → 发布 → 扇出</b>。用户批准的契约是"租约不可知时只读恢复"：

@@ -61,7 +61,7 @@ import static org.mockito.Mockito.when;
  */
 class AiControllerDeniedLogTraceTest {
 
-	private static final String SESSION = "s-denied";
+	private static final String SESSION = "1001";
 
 	private final AiProperties properties = new AiProperties();
 

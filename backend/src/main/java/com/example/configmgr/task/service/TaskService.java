@@ -21,7 +21,6 @@ import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
@@ -71,7 +70,6 @@ public class TaskService {
     private final ValidationIssueRepository issueRepository;
     private final ConfigStagingRowRepository stagingRowRepository;
     private final FileStorageService fileStorage;
-    private final ObjectMapper objectMapper = AiJsonUtils.OBJECT_MAPPER;
     private final PlatformTransactionManager transactionManager;
 
     public List<Task> findAll() {
@@ -231,7 +229,7 @@ public class TaskService {
             settings.put("aiCreateRun", runToken);
         }
         try {
-            task.setSettingsJson(objectMapper.writeValueAsString(settings));
+            task.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
         } catch (Exception ex) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                     "Could not serialize task settings", ex);
@@ -268,7 +266,7 @@ public class TaskService {
         continuationRuns.add(runToken);
         settings.put("aiCreateRuns", continuationRuns);
         try {
-            existing.setSettingsJson(objectMapper.writeValueAsString(settings));
+            existing.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
         } catch (Exception ex) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                     "Could not serialize the task continuation marker", ex);
@@ -309,7 +307,7 @@ public class TaskService {
             return new LinkedHashMap<>();
         }
         try {
-            Map<String, Object> settings = objectMapper.readValue(
+            Map<String, Object> settings = AiJsonUtils.OBJECT_MAPPER.readValue(
                     task.getSettingsJson(), new TypeReference<LinkedHashMap<String, Object>>() {
                     });
             if (settings == null) {
@@ -596,7 +594,7 @@ public class TaskService {
         if (StringUtils.isNotBlank(task.getSettingsJson())) {
             try {
                 @SuppressWarnings("unchecked")
-                Map<String, Object> parsed = objectMapper.readValue(task.getSettingsJson(), Map.class);
+                Map<String, Object> parsed = AiJsonUtils.OBJECT_MAPPER.readValue(task.getSettingsJson(), Map.class);
                 settings.putAll(parsed);
             } catch (Exception e) {
                 log.warn("Task settings unparseable, rebuilding taskId={}", taskId, e);
@@ -604,7 +602,7 @@ public class TaskService {
         }
         settings.put("importMode", mode);
         try {
-            task.setSettingsJson(objectMapper.writeValueAsString(settings));
+            task.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
         } catch (Exception e) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                     "Could not serialize task settings", e);

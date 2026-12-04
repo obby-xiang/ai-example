@@ -21,7 +21,7 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -58,7 +58,6 @@ public class ImportJobRunner {
     private final FileStorageService fileStorage;
     private final TaskSseService taskSseService;
     private final AppProperties appProperties;
-    private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
     private final JobProgressService progressService;
@@ -187,7 +186,7 @@ public class ImportJobRunner {
         sr.setRowKey(rowKey);
         sr.setScopeType(scopeType);
         sr.setScopeKey(scopeKey);
-        sr.setDataJson(objectMapper.writeValueAsString(row));
+        sr.setDataJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(row));
         sr.setStatus("STAGED");
         sr.setBaseVersion(dataRowRepository
                 .findRow(defCode, scopeType, scopeKey, rowKey)

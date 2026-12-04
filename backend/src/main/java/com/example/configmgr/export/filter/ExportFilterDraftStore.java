@@ -4,7 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.NonNull;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -53,7 +53,6 @@ public class ExportFilterDraftStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final Duration ttl;
 
@@ -162,7 +161,7 @@ public class ExportFilterDraftStore {
 
     private String writeValue(Object value) {
         try {
-            return this.mapper.writeValueAsString(value);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize export filter state", ex);
         }
@@ -170,7 +169,7 @@ public class ExportFilterDraftStore {
 
     private <T> T readValue(String raw, Class<T> type, String description) {
         try {
-            T value = this.mapper.readValue(raw, type);
+            T value = AiJsonUtils.OBJECT_MAPPER.readValue(raw, type);
             if (value == null) {
                 throw new IllegalStateException("Cannot parse " + description + ": null payload");
             }

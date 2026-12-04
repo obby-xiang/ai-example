@@ -2,7 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.GraphemeText;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -55,7 +55,6 @@ import java.util.concurrent.atomic.AtomicLong;
 @Slf4j
 public final class FrameSizeLimiter {
 
-	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 可截断的字段（帧里承载"模型正文"与"工具结果全文"的两个值）。 */
 	static final List<String> TRUNCATABLE_FIELDS = List.of("text", "result");
@@ -402,7 +401,7 @@ public final class FrameSizeLimiter {
 			return 0;
 		}
 		try {
-			return MAPPER.writeValueAsBytes(value).length - 2;
+			return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(value).length - 2;
 		}
 		catch (Exception ex) {
 			return value.length();
@@ -437,7 +436,7 @@ public final class FrameSizeLimiter {
 
 	private static byte[] serialize(Map<String, Object> frame) {
 		try {
-			return MAPPER.writeValueAsBytes(frame);
+			return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
 		}
 		catch (Exception ex) {
 			return null;

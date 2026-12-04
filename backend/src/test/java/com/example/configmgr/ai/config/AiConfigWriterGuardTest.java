@@ -64,7 +64,7 @@ class AiConfigWriterGuardTest {
 
 		// 只改显示名：baseUrl 原样带回（设置页的现实行为）
 		AiProvider updated = writer.updateProvider(seeded.getId(), new AiConfigWriter.ProviderCommand(null,
-				"我的本地桩", null, "http://127.0.0.1:18399", null, null, null, null, null, null));
+				"我的本地桩", "http://127.0.0.1:18399", null, null, null, null, null, null));
 
 		assertThat(updated.getDisplayName()).isEqualTo("我的本地桩");
 		assertThat(updated.getBaseUrl()).as("地址没变，闸不该介入").isEqualTo("http://127.0.0.1:18399");
@@ -76,7 +76,7 @@ class AiConfigWriterGuardTest {
 		AiProvider seeded = this.fixture.addEnvProvider("deepseek", "http://127.0.0.1:18399");
 
 		AiProvider updated = writer().updateProvider(seeded.getId(),
-				new AiConfigWriter.ProviderCommand(null, "改名", null, null, null, null, null, null, null, null));
+				new AiConfigWriter.ProviderCommand(null, "改名", null, null, null, null, null, null, null));
 
 		assertThat(updated.getDisplayName()).isEqualTo("改名");
 		assertThat(updated.getBaseUrl()).isEqualTo("http://127.0.0.1:18399");
@@ -88,7 +88,7 @@ class AiConfigWriterGuardTest {
 
 		// 改了地址 ⇒ 必须过闸；即便新旧都是私网，也不能"因为原来就是私网"而放行新的私网目标
 		assertThatThrownBy(() -> writer().updateProvider(seeded.getId(),
-				new AiConfigWriter.ProviderCommand(null, null, null, "http://192.168.1.10:8080", null, null, null,
+				new AiConfigWriter.ProviderCommand(null, null, "http://192.168.1.10:8080", null, null, null,
 						null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.hasFieldOrPropertyWithValue("code", "BLOCKED_PRIVATE_ENDPOINT");

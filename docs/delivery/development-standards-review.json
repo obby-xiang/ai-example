@@ -13247,6 +13247,782 @@
           "reason": "57 个纳管文件逐文件逐 hunk 复核；独立审查 APPROVED（含注释 Minor 复核后同一审查者 APPROVED）；主控后端 test-compile 与前端 npm run build 成功；真实 Redis/Cluster、多实例、TTL/purge、E2E、浏览器与压测均为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:69d37a2d30c8dad6295ae1607419dc89185cc50ab2ceaa7550e747923c64c98a",
+      "status": "reviewed",
+      "reason": "对最终暂存区逐文件、逐 hunk 复核，并与 p2-final-review-3.md 的独立 APPROVED（0 Critical、0 Important）核对。git 暂存 207 个路径（200 修改、5 新增、2 删除），standards 展开 covered 131、排除测试 76。本批覆盖 P2 协议、清理与配置：sessionId 严格边界前移到 availability/config/DB/Redis 之前、上传 defCodes 改为必填、traceId 与文案 args 签名清理、JsonValues 严格读、失效 spring.jackson 配置删除、AiJsonWebConfig 去重复 BeanPostProcessor、supportsVision 与可变 protocol 契约收敛、会话 TTL 统一压到 24h、MessageJsonCodec 时间戳元数据化、记忆键强制身份段、布尔别名与 mapper 别名及 @Data 清理、前端单一时间/ID 归一与死代码删除。IDEA Reformat Code 已对 110 个纳管生产 Java 执行；IDE 默认样式对 78 个文件产生约 1.65 万行整文件 tab 转 4 空格、Javadoc 展开、Allman 转 K&R、import 空行和文本块尾随空格等无关重排，按最小改动整体回退并逐 hunk 记录于 p2-commit-prep.md，回退后逐字节一致，格式化净变化为 0。主控已执行后端 mvn -o -q -s maven-settings.xml -DskipTests test-compile 成功、前端 npm run build 成功；格式化未改变生产代码，故未重复编译。真实 Redis/Redis Cluster、多实例、服务启动、HTTP/SSE/E2E、浏览器与压测均为 NOT_RUN，未据此主张运行通过。",
+      "reviewedAt": "2026-12-05T01:41:57+08:00",
+      "reviewer": "P2 最终独立审查 p2-final-review-3 APPROVED + DeepSeek 提交准备代理逐文件逐 hunk 核对",
+      "specChanges": [
+        {
+          "change": "所有 AI sessionId 入参端点在 availability、配置/DB、Redis 探活、身份与业务协作者之前统一使用 AiSessionService.isValidSessionId/requireValidSessionId；仅接受正十进制 long 字符串，非法值直接 400。",
+          "reason": "非法 sessionId 若先进入 availability/config 读取，会在 AI 不可用时返回 503 或触发数据库访问，错误码与副作用都不对。",
+          "impact": "chat/history/context/runs/current/feedback/cancel/client-request/purge 等入口共享同一校验；服务公共与私有入口同样 fail-closed，不新增第二份正则。"
+        },
+        {
+          "change": "上传接口 defCodes 改为必填契约：缺失、空白或空集合在任务锁、文件读取和任何写入之前返回 400；删除按任务 task_items 回退的旧行为；前端 uploadFile 不再提供空默认值。",
+          "reason": "隐式回退任务已选条目会让上传目标不可预测，且校验晚于副作用会产生部分写入。",
+          "impact": "调用方必须先提供页面草案选择集；未知编码仍整单 400、零文件写入。"
+        },
+        {
+          "change": "删除 ApiResponse.traceId、ProblemDetail 的 traceId 属性与统一出口回填；ErrorBodyFactory 的文案本地化方法删除 args 参数，结构化参数只由 envelope/problem 原样回填。",
+          "reason": "traceId 没有实际生产消费者，保留会形成未使用协议字段；args 不参与码级文案格式化，保留参数会误导调用方。",
+          "impact": "业务信封与 RFC 9457 响应不再包含 traceId；错误文案签名收敛，结构化参数形状不变。"
+        },
+        {
+          "change": "JsonValues 改为当前协议的严格读取：只接受十进制字符串与进程内 Long 投影；Integer/Double/BigDecimal 等其他数值、空白/非法/溢出字符串一律抛 IllegalArgumentException，不再静默返回 null。",
+          "reason": "静默 null 会把协议错误伪装成缺值；旧 number 兼容已不在当前规格内。",
+          "impact": "所有经 JSON 往返的 long 读取按字符串或 Long 处理，类型错误显式失败。"
+        },
+        {
+          "change": "删除 application.yml 中已失效的整段 spring.jackson.*（date-format/time-zone/default-property-inclusion）及历史键说明。",
+          "reason": "JacksonAutoConfiguration 已排除，这些键不参与任何 mapper 构建，只会误导配置面。",
+          "impact": "JSON 格式、时区与 NON_NULL 只由 AiJsonUtils.OBJECT_MAPPER 决定。"
+        },
+        {
+          "change": "AiJsonWebConfig 删除重复的 BeanPostProcessor（含 RequestMappingHandlerAdapter 与 ExceptionHandlerExceptionResolver 回填），只保留 extendMessageConverters。",
+          "reason": "MVC 转换器列表由 WebMvcConfigurationSupport 创建，适配器与异常解析器共享同一列表；重复回填没有额外效果。",
+          "impact": "MVC 仍绑定唯一 mapper，配置更简单；不再有第二套绑定路径。"
+        },
+        {
+          "change": "supportsVision 从实体/JPA 列、写入命令、服务模型、REST 视图、前端类型/设置页/i18n 全链路删除；能力位只保留 supportsToolCalling 与 supportsReasoning。",
+          "reason": "supportsVision 只有存储与回显，没有任何运行时消费者，属于无效协议字段。",
+          "impact": "配置写入与回显不再接受或返回 supportsVision；前端设置页移除视觉列。"
+        },
+        {
+          "change": "provider.protocol 固定为 OPENAI_COMPAT 内部常量，创建时写入、更新不可修改，写入面不再接收 protocol；只读回显。",
+          "reason": "本期只实现 OPENAI_COMPAT，把固定契约暴露为可写字段会产生无效组合。",
+          "impact": "配置 API 删除 protocol 入参；已有 provider 更新不会改变协议。"
+        },
+        {
+          "change": "删除会话 TTL 的 7 天绝对上限 MAX_SESSION_TTL 与 getAbsoluteSessionTtl；effectiveSessionTtl 将所有配置统一压到 24h 以内。",
+          "reason": "当前规格只有 24h 滑动过期，保留 7 天上限会制造第二套期限语义。",
+          "impact": "会话及相关键不存在超过 24h 的配置路径；超配值被 clamp 到 24h。"
+        },
+        {
+          "change": "MessageJsonCodec 的时间戳只存于 metadata 的 timestamp 键（ISO-8601），删除顶层 timestamp 冗余副本与 spikeTimestamp 旧键名。",
+          "reason": "顶层副本与 metadata 双写会产生不一致，旧键名属于已废弃格式。",
+          "impact": "序列化结果对同一消息幂等；反序列化只读 metadata，旧键不再被识别。"
+        },
+        {
+          "change": "RedisChatMemoryRepository 所有键强制包含 tenantId:userId 身份段，无身份拼键直接失败；删除运行期 setTtl 覆盖入口，明确不读取、不扫描、不迁移无身份旧键。",
+          "reason": "无身份键会跨身份共享或无法按身份销毁，运行期改 TTL 会破坏过期口径一致性。",
+          "impact": "记忆键形与身份绑定；旧裸键不参与读写与清理。"
+        },
+        {
+          "change": "删除重复布尔别名（acquired/heldElsewhere/enabled/measured/everCompacted/sensitive/matches 等），统一保留 is/has 形式并同步调用方。",
+          "reason": "同一布尔存在多个读取名会让 JSON 投影、调用方与审查口径分叉。",
+          "impact": "LeaseService、ToolResourceLocks、ContextState、ContextOverflow、ExcerptGuard、ToolResourceLocks 等调用点改用唯一 is/has 方法。"
+        },
+        {
+          "change": "生产代码删除仅为少写名称的 ObjectMapper 别名字段，全部直接使用 AiJsonUtils.OBJECT_MAPPER；未创建第二实例或派生 mapper。",
+          "reason": "别名不增加能力，却让唯一实例的审查与替换成本上升。",
+          "impact": "JSON 入口进一步收敛到冻结基线唯一创建点；序列化行为不变。"
+        },
+        {
+          "change": "生产主代码 22 处 @Data 拆分为 @Getter + @Setter，删除 lombok.Data import；不新增 @EqualsAndHashCode/@Value/@ToString。",
+          "reason": "@Data 会隐式生成 equals/hashCode 与 toString，违反项目显式契约和敏感字段要求。",
+          "impact": "实体/属性类只保留显式 getter/setter；相等性与 toString 语义不再由 Lombok 隐式生成。"
+        },
+        {
+          "change": "前端只保留 toTaskIdText 与 toSafeEpochMs 作为 ID/时间唯一归一入口，判型改用 lodash isNumber/isString/isFinite/isObjectLike；删除 normalizePositiveId、私有 toEpochMs、未使用的 riskRank/unicodeCharacterCount/buildTemplateBlob 与重复 barrel 出口。",
+          "reason": "重复归一函数会产生不同边界行为，死导出与 barrel 会扩大耦合面。",
+          "impact": "stores/parts/ai-identity/tests 统一走唯一入口；api/index.ts 与 types/index.ts 删除，按域直接导入。"
+        },
+        {
+          "change": "前端注释与协议说明更新：删除 AppJson/全局 Jackson 旧叙事，统一为 AiJsonUtils.OBJECT_MAPPER 的 NON_NULL 与 yyyy-MM-dd HH:mm:ss 固定格式；cluster3-probe 仅同步注释口径。",
+          "reason": "注释仍指向已删除入口会让维护者按旧事实判断。",
+          "impact": "前端类型/format 注释与验证脚本说明与当前 mapper 一致，无运行时行为变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "删除零消费者 isUsable 与 supportsVision 解析/回显，模型能力收敛为 supportsToolCalling 与 supportsReasoning。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名；ProviderCommand 不再接收 protocol，ModelCommand 不再接收 supportsVision；protocol 固定写 OPENAI_COMPAT。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名与不再使用的日志 URI 辅助说明，探测行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，模型清单解析直接使用 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "删除 7 天绝对会话上限与 getAbsoluteSessionTtl，注释明确所有 TTL 统一压到 24h 以内。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "删除会退回继承当前扩展的 forFrozenRequest 旧重载；冻结扩展 presence 为必需值。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProvider.java",
+          "status": "checked",
+          "reason": "新增 PROTOCOL_OPENAI_COMPAT 常量，protocol 字段注释改为内部固定契约、只读回显。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProviderModel.java",
+          "status": "checked",
+          "reason": "删除 supports_vision JPA 列与 supportsVision 属性，能力契约不再包含视觉位。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdownService.java",
+          "status": "checked",
+          "reason": "调用方从 measured() 改为 isMeasured()，上下文展示字段与阈值不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java",
+          "status": "checked",
+          "reason": "调用方从 everCompacted() 改为 hasEverCompacted()，压缩判定不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextOverflow.java",
+          "status": "checked",
+          "reason": "删除 matches 重复别名，保留 isMatched 作为唯一越窗判据。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextState.java",
+          "status": "checked",
+          "reason": "删除 measured/everCompacted 重复布尔别名，保留 isMeasured/hasEverCompacted。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，状态读写直接使用 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/ExcerptGuard.java",
+          "status": "checked",
+          "reason": "删除 sensitive 重复别名，保留 isSensitive 作为唯一凭据判据。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "删除 JSON 别名字段，参数序列化直接使用 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormAttachmentController.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，表单参数解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，schema/参数读取统一走 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "删除静态 JSON 别名，宿主表单序列化/解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/RedisFormAttachmentStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，附件 JSON 读写直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，任务引用参数解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "删除静态 JSON 别名，上下文刷新参数解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "注释从 everCompacted 改为 hasEverCompacted，工具执行与预算逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "删除静态 JSON 别名，预检参数读写直接使用 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolResourceLocks.java",
+          "status": "checked",
+          "reason": "删除 heldElsewhere/enabled 等重复布尔别名，保留 isHeldElsewhere 等唯一读取名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "删除静态 JSON 别名，目标解析参数读取直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptConfig.java",
+          "status": "checked",
+          "reason": "删除未使用的 ObjectMapper import，装配行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，会话记录序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，manifest 序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/HttpKbSource.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，HTTP KB 源直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbConfig.java",
+          "status": "checked",
+          "reason": "删除未使用的 ObjectMapper import，KB 配置装配不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbManifest.java",
+          "status": "checked",
+          "reason": "删除未使用的 ObjectMapper import，manifest 解析仍走唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSampleSeeder.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，样例播种序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，KB 服务 JSON 处理直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/LocalDirKbSource.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，本地 KB 源直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MessageJsonCodec.java",
+          "status": "checked",
+          "reason": "时间戳改为 metadata 的 timestamp 键（ISO-8601），删除顶层副本与 spikeTimestamp；删除 mapper 别名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "键强制含 tenantId:userId 身份段，无身份拼键失败；删除 setTtl 运行期覆盖与旧裸键读写说明。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java",
+          "status": "checked",
+          "reason": "删除静态 JSON 别名，结果视图字节预算计算直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，任务草案读写直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameSizeLimiter.java",
+          "status": "checked",
+          "reason": "删除静态 MAPPER 别名，帧字节测量直接使用 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "删除 acquired 重复布尔别名，保留 isAcquired；租约状态与 fence 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名；注释明确只读写固定 ACK HASH，不扫描或迁移旧键。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "删除 objectMapper 字段/别名，工具参数节点创建直接使用唯一 mapper；空值判断同步调整。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "调用方从 readOnly() 改为 isReadOnly()，恢复准入语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，运行快照序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "会话活动续期入口改用 AiSessionService.isValidSessionId，拒绝空白/非法 sessionId，避免以非法键形扫描。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "删除 objectMapper 字段，SSE 帧序列化直接使用 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "调用方从 ContextOverflow.matches 改为 isMatched，越窗分类规则不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "公共与私有 purge 入口先 requireValidSessionId，再读身份、pending 台账与 Redis；删除空白 sessionId 的分散校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "新增 isValidSessionId/requireValidSessionId 单一校验实现（正整数、long 范围、无前导零），供全部端点复用；删除 mapper 别名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，purge guard 锚点读写直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，pending 记录读写直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeRetryRunner.java",
+          "status": "checked",
+          "reason": "调用方从 lock.acquired() 改为 isAcquired()，重试语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，槽位选项解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RequestContextUtils.java",
+          "status": "checked",
+          "reason": "删除零消费者 isSystemUser 静态方法，身份读取入口保持唯一。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，身份错误响应序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantKeyScope.java",
+          "status": "checked",
+          "reason": "注释明确 sessionId 由服务边界限定为正十进制 long 字符串，身份段不能从键名反解。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantUser.java",
+          "status": "checked",
+          "reason": "删除零消费者 isSystemUser 实例方法，身份模型字段不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantUserDirectory.java",
+          "status": "checked",
+          "reason": "删除 exists 兼容别名，保留 isRegistered 作为唯一登记判据。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，工具上下文序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "删除未使用的 ObjectMapper import，守卫逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/SheetWriteGuard.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，参数与结果 JSON 解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "删除静态 JSON 别名，工具结果参数解析与转换直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java",
+          "status": "checked",
+          "reason": "删除静态 MAPPER 别名，schema 归一化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaReconciler.java",
+          "status": "checked",
+          "reason": "删除静态 MAPPER 别名，schema 调和直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/TruncationContract.java",
+          "status": "checked",
+          "reason": "删除静态 JSON 别名，截断标记读写直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/UiPrimitiveGuard.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，UI 原语参数解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/WizardActionGuard.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，向导动作参数解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java",
+          "status": "checked",
+          "reason": "sessionId 参数 Javadoc 明确必须是正十进制 long 字符串，非法值由入口统一 400。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiConfigController.java",
+          "status": "checked",
+          "reason": "删除 supportsVision 回显与模型视图字段；错误文案调用改用不含 args 的签名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "chat 入口最先校验 sessionId，非法值在 availability/config/DB/Redis 之前返回 400；删除 ObjectMapper 别名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java",
+          "status": "checked",
+          "reason": "DELETE /session/{sessionId} 在 Redis 探活、身份检查与 purgeService 之前使用统一 isValidSessionId，非法值直接 400。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/AvailableModelView.java",
+          "status": "checked",
+          "reason": "删除 supportsVision 字段，能力位收敛为两个扁平布尔。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/ModelView.java",
+          "status": "checked",
+          "reason": "删除 supportsVision JSON 字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ApiResponse.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter；删除未使用的 traceId 字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorBodyFactory.java",
+          "status": "checked",
+          "reason": "删除 message 本地化方法的 args 参数与 traceId 说明；结构化 args 仍由 envelope/problem 回填。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/GlobalExceptionHandler.java",
+          "status": "checked",
+          "reason": "删除 traceId 生成与回填、未使用的 LocaleContext 导入；locale 统一取 ErrorBodyFactory.requestLocale。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/jackson/JsonValues.java",
+          "status": "checked",
+          "reason": "改为严格读取：只接受十进制字符串与 Long，其他数值/空白/非法/溢出抛 IllegalArgumentException，不再静默 null。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AiJsonWebConfig.java",
+          "status": "checked",
+          "reason": "删除重复 BeanPostProcessor 及其适配器/异常解析器回填，只保留 extendMessageConverters 绑定唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AppProperties.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，配置属性集合与绑定键不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/entity/ConfigDataRow.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，实体字段与 JPA 映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/entity/ConfigStagingRow.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，staging 实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConfigDataService.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，条件 JSON 解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/QueryCondition.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，查询条件字段不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/entity/ConfigDefinition.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，定义实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/entity/ConfigField.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，字段实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelReader.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，Excel 读取直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelTemplateBuilder.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，选项 JSON 解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelWriter.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，Excel 写出直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，导出过滤草稿序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，导出输入读写直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessProperties.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，就绪探针配置键不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/Job.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，作业实体映射与字段不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/JobItem.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，作业项实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/ValidationIssue.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，校验问题实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，导出条件序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ImportJobRunner.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，导入数据序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，作业结果 JSON 解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PrecheckJobRunner.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，预检摘要序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PublishJobRunner.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，发布数据解析直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/masterdata/entity/Project.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，项目实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/masterdata/entity/Region.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，区域实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/HtaxBusinessData.java",
+          "status": "checked",
+          "reason": "删除静态 MAPPER 别名，种子数据序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/HtaxCatalog.java",
+          "status": "checked",
+          "reason": "删除静态 MAPPER 别名，目录选项序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "上传 defCodes 改为必填并在任务锁/文件读取/写入前校验；删除按 task_items 回退。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，任务实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskFile.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，任务文件实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskItem.java",
+          "status": "checked",
+          "reason": "@Data 拆为 @Getter/@Setter，任务项实体映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，事件信封序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，任务设置序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java",
+          "status": "checked",
+          "reason": "删除 ObjectMapper 别名，任务 SSE 数据序列化直接使用唯一 mapper。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "删除整段失效的 spring.jackson.* 历史键与说明；JSON 行为只由唯一 mapper 决定。"
+        },
+        {
+          "path": "frontend/src/api/aiConfig.ts",
+          "status": "checked",
+          "reason": "删除 supportsVision 与 protocol 类型字段，模型配置类型与后端当前视图一致。"
+        },
+        {
+          "path": "frontend/src/api/index.ts",
+          "status": "checked",
+          "reason": "删除 API barrel 出口文件，业务侧改为按域直接导入。"
+        },
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "uploadFile 的 defCodes 改为必填参数，删除空默认值与任务已选条目回退说明。"
+        },
+        {
+          "path": "frontend/src/constants/ai-settings-copy.ts",
+          "status": "checked",
+          "reason": "删除 vision 文案键，设置页能力位与后端一致。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "删除 Vision 文案项。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "删除“视觉”文案项。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "时间归一改用 toSafeEpochMs，ID 归一改用 toTaskIdText；删除 supportsVision 相关处理。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "注释从全局 Jackson default-property-inclusion 改为 AiJsonUtils.OBJECT_MAPPER 的 NON_NULL 口径。"
+        },
+        {
+          "path": "frontend/src/types/definition.ts",
+          "status": "checked",
+          "reason": "LocalDateTime 注释改为 yyyy-MM-dd HH:mm:ss 固定秒级格式，删除 AppJson 旧叙事。"
+        },
+        {
+          "path": "frontend/src/types/index.ts",
+          "status": "checked",
+          "reason": "删除类型 barrel 出口文件，跨层类型改为按域直接导入。"
+        },
+        {
+          "path": "frontend/src/utils/ai-identity.ts",
+          "status": "checked",
+          "reason": "删除 normalizePositiveId，改用 toTaskIdText 与 lodash isObjectLike；身份键形规则不变。"
+        },
+        {
+          "path": "frontend/src/utils/ai-regions.ts",
+          "status": "checked",
+          "reason": "删除未使用的 riskRank 导出，区域配置数据不变。"
+        },
+        {
+          "path": "frontend/src/utils/display-text.ts",
+          "status": "checked",
+          "reason": "删除未使用的 unicodeCharacterCount 导出，显示文本函数保留。"
+        },
+        {
+          "path": "frontend/src/utils/excel.ts",
+          "status": "checked",
+          "reason": "删除未使用的 buildTemplateBlob 导出，Excel 工具保留当前消费者。"
+        },
+        {
+          "path": "frontend/src/utils/format.ts",
+          "status": "checked",
+          "reason": "时间格式注释改为 yyyy-MM-dd HH:mm:ss 与 AiJsonUtils.OBJECT_MAPPER 口径。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "时间转换改用 toSafeEpochMs 唯一入口，删除私有 toEpochMs 调用。"
+        },
+        {
+          "path": "frontend/src/utils/safe-time.ts",
+          "status": "checked",
+          "reason": "toSafeEpochMs 成为全仓唯一时间归一入口，判型改用 lodash isNumber/isString/isFinite。"
+        },
+        {
+          "path": "frontend/src/utils/task-id.ts",
+          "status": "checked",
+          "reason": "toTaskIdText 成为全仓唯一 ID 归一入口，判型改用 lodash isNumber/isString，大整数文本保留。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "删除 supportsVision 表单字段、表头与复选框列。"
+        },
+        {
+          "path": "scripts/ci/cluster3-probe.mjs",
+          "status": "checked",
+          "reason": "仅更新注释中的 NON_NULL/ObjectMapperCustomizers 口径；未新增源码文本检查或运行时行为。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；前端判型改用既有 lodash，后端删除 mapper 别名与重复工具；未引入第二套 JSON 实例或框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "复核了 @Data 拆分、布尔 is/has 命名、mapper 别名消除、@Data 隐式 equals/hashCode/toString 禁令、Javadoc 与构造器/字段清理；未新增超长方法或可变静态集合。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除 traceId 后错误响应仍保留状态/码/文案与结构化 args；异常原文只进日志，用户文案固定短句；无吞没或包装成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端只清理设置页视觉列、重复工具与死导出；未改 ToC 文案、卡片渲染、静默恢复或 i18n 业务文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批重点覆盖 sessionId 入口顺序、上传 defCodes、记忆键身份段、Redis 旧键不迁移、MessageJsonCodec 元数据、TTL 24h 上限与错误响应形状；未改取消/租约/状态机主链。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8、代理对、字素簇、SSE 帧完整性或流式解析算法；前端时间/ID 归一仅影响存储与展示边界。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "131 个纳管文件逐文件逐 hunk 复核；独立审查 APPROVED（0 Critical/Important）；主控后端 test-compile 与前端 npm run build 成功；真实 Redis/Cluster、服务、HTTP/SSE/E2E、浏览器与压测均为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

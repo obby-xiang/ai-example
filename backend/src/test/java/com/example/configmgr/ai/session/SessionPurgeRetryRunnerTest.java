@@ -38,7 +38,7 @@ import static org.mockito.Mockito.when;
  */
 class SessionPurgeRetryRunnerTest {
 
-	private static final String SESSION = "sess-real";
+	private static final String SESSION = "1001";
 
 	private static final int MAX_ATTEMPTS = 10;
 

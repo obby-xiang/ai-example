@@ -37,12 +37,11 @@ public class AiProperties {
 
 	public static final Duration SESSION_ACTIVITY_TTL = Duration.ofHours(24);
 
-	public static final Duration MAX_SESSION_TTL = Duration.ofDays(7);
-
 	/**
 	 * 会话记忆滑动 TTL（写入刷新；默认 24h，用户裁决 2026-10-20 第 4 条）。
 	 *
-	 * <p>滑动续期 = 活跃即续；目标为最后真实用户活动起 24 小时，7 天仅作全局绝对上限。
+	 * <p>滑动续期 = 活跃即续；目标为最后真实用户活动起 24 小时。{@link #effectiveSessionTtl}
+	 * 把所有配置值统一压到 {@link #SESSION_ACTIVITY_TTL}（24h）以内，不存在更长的会话键期限。
 	 * run 级外置键（快照/待决/台账/帧/序号/心跳）的 TTL 同取本值且每次写/心跳都整额续期。
 	 */
 	private Duration sessionTtl = Duration.ofHours(24);
@@ -63,10 +62,6 @@ public class AiProperties {
 			throw new IllegalStateException("app.ai.config.models-cache-ttl must be > 0 (current = " + configured + ")");
 		}
 		return configured;
-	}
-
-	public Duration getAbsoluteSessionTtl() {
-		return MAX_SESSION_TTL;
 	}
 
 	private Memory memory = new Memory();

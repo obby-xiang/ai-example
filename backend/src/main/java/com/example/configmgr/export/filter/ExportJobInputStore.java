@@ -5,7 +5,6 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import lombok.NonNull;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -33,7 +32,6 @@ public class ExportJobInputStore {
 
     private final StringRedisTemplate redis;
 
-    private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
     private final ObjectWriter canonicalWriter;
 
@@ -78,7 +76,7 @@ public class ExportJobInputStore {
             return null;
         }
         try {
-            ExportJobInput input = this.mapper.readValue(raw, ExportJobInput.class);
+            ExportJobInput input = AiJsonUtils.OBJECT_MAPPER.readValue(raw, ExportJobInput.class);
             if (input == null) {
                 throw new IllegalStateException("Cannot parse export job input: null payload");
             }
@@ -125,7 +123,7 @@ public class ExportJobInputStore {
 
     private String writeValue(Object value) {
         try {
-            return this.mapper.writeValueAsString(value);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize export job input", ex);
         }

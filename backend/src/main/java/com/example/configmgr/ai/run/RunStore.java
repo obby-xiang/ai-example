@@ -20,8 +20,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -410,8 +410,6 @@ public class RunStore {
     private final String instanceId;
 
     private final StringRedisTemplate redis;
-
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     private final AiProperties properties;
 
@@ -1533,7 +1531,7 @@ public class RunStore {
         }
         String json;
         try {
-            json = this.mapper.writeValueAsString(snapshot);
+            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
         }
@@ -1660,7 +1658,7 @@ public class RunStore {
         }
         String json;
         try {
-            json = this.mapper.writeValueAsString(snapshot);
+            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
         }
@@ -2862,7 +2860,7 @@ public class RunStore {
         }
         RunSnapshot snapshot;
         try {
-            snapshot = this.mapper.readValue(raw, RunSnapshot.class);
+            snapshot = AiJsonUtils.OBJECT_MAPPER.readValue(raw, RunSnapshot.class);
         } catch (Exception ex) {
             // 值损坏 = 数据问题，不是依赖不可用：保持 IllegalStateException（不得转成 503）
             throw new IllegalStateException("Failed to read run snapshot " + runId, ex);
@@ -2999,7 +2997,7 @@ public class RunStore {
      * 解析失败 / 顶层不是对象 / {@code status} 缺失或不是字符串 ⇒ {@code null}（调用方按"不可知"处理）。
      */
     private String topLevelStatus(String rawJson) {
-        try (JsonParser parser = this.mapper.getFactory().createParser(rawJson)) {
+        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(rawJson)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 return null;
             }
@@ -3079,7 +3077,7 @@ public class RunStore {
      * 不得把这类值强转成字符串后再静默当"他会话"跳过）；顶层不是 JSON 对象 ⇒ {@code UNREADABLE}。
      */
     private SnapshotOwner topLevelOwner(String rawJson) throws java.io.IOException {
-        try (JsonParser parser = this.mapper.getFactory().createParser(rawJson)) {
+        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(rawJson)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 return SnapshotOwner.unreadable();
             }
@@ -3932,7 +3930,7 @@ public class RunStore {
     public void putPending(String runId, PendingToolCall pending) {
         try {
             this.redis.opsForHash().put(pendingKey(runId), pending.getToolCallId(),
-                    this.mapper.writeValueAsString(pending));
+                    AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending));
             this.redis.expire(pendingKey(runId), ttlFor(runId));
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write pending entry " + pending.getToolCallId(), ex);
@@ -3947,7 +3945,7 @@ public class RunStore {
         try {
             List<?> result = this.redis.execute(COMPLETE_EXECUTION_SCRIPT,
                     List.of(pendingKey(runId), claimKey(runId), fenceKey(runId)), pending.getToolCallId(),
-                    expectedClaim, this.mapper.writeValueAsString(pending), String.valueOf(ttlFor(runId).toMillis()),
+                    expectedClaim, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), String.valueOf(ttlFor(runId).toMillis()),
                     String.valueOf(claimedEpoch));
             if (result == null || result.size() < 2 || ((Number) result.getFirst()).longValue() != 1L) {
                 String outcome = result == null || result.size() < 2 ? "UNKNOWN" : String.valueOf(result.get(1));
@@ -4038,7 +4036,7 @@ public class RunStore {
         List<PendingToolCall> out = new ArrayList<>();
         for (Map.Entry<Object, Object> entry : all.entrySet()) {
             try {
-                PendingToolCall pending = this.mapper.readValue(String.valueOf(entry.getValue()),
+                PendingToolCall pending = AiJsonUtils.OBJECT_MAPPER.readValue(String.valueOf(entry.getValue()),
                         PendingToolCall.class);
                 applyRequestMarker(pending, markers.get(entry.getKey()));
                 applyDecisionMarker(pending, decisions.get(entry.getKey()));
@@ -4104,7 +4102,7 @@ public class RunStore {
             return null;
         }
         try {
-            return this.mapper.readValue(raw, PendingToolCall.class);
+            return AiJsonUtils.OBJECT_MAPPER.readValue(raw, PendingToolCall.class);
         } catch (Exception ex) {
             // JSON 损坏是数据错误，不是基础设施故障：保持原 IllegalStateException。
             throw new IllegalStateException("Failed to read pending entry " + toolCallId, ex);
@@ -4535,7 +4533,7 @@ public class RunStore {
             List<?> result = this.redis.execute(COMPLETE_EXECUTION_WITH_LEDGER_SCRIPT,
                     List.of(pendingKey(runId), claimKey(runId), fenceKey(runId), ledgerKey(runId), idemKey(runId),
                             CancellationRegistry.cancelKey(runId)),
-                    pending.getToolCallId(), expectedClaim, this.mapper.writeValueAsString(pending),
+                    pending.getToolCallId(), expectedClaim, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending),
                     String.valueOf(ttlFor(runId).toMillis()), String.valueOf(claimedEpoch), write.json(),
                     write.idemField(), write.indexTail(), IDEM_META_FIELD_PREFIX, write.metaJson(),
                     respectCancel ? "1" : "0");
@@ -4590,12 +4588,12 @@ public class RunStore {
             record.put(PendingToolCall.CREATED_JOB_ID, String.valueOf(pending.getCreatedJobId()));
         }
         try {
-            String json = this.mapper.writeValueAsString(record);
+            String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(record);
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("name", pending.getName());
             meta.put("atMs", Long.toString(atMs));
             meta.put("toolCallId", toolCallId);
-            String metaJson = this.mapper.writeValueAsString(meta);
+            String metaJson = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(meta);
             String indexTail = outcome + "|" + StringUtils.defaultString(code) + "|" + executedBy + "|" + atMs;
             return new LedgerWrite(json, idemField, indexTail, metaJson);
         } catch (Exception ex) {
@@ -4611,7 +4609,7 @@ public class RunStore {
         }
         for (String item : raw) {
             try {
-                out.add(this.mapper.readValue(item, new TypeReference<Map<String, Object>>() {
+                out.add(AiJsonUtils.OBJECT_MAPPER.readValue(item, new TypeReference<Map<String, Object>>() {
                 }));
             } catch (Exception ex) {
                 throw new IllegalStateException("Failed to read execution ledger: " + item, ex);
@@ -4751,7 +4749,7 @@ public class RunStore {
         page.put("nextOffset", end < originalChars ? end : null);
         page.put("content", content);
         try {
-            return this.mapper.writeValueAsString(page);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(page);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize tool result page", ex);
         }
@@ -4794,7 +4792,7 @@ public class RunStore {
         }
         String sessionId = null;
         boolean truncated = false;
-        try (JsonParser parser = this.mapper.getFactory().createParser(raw)) {
+        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(raw)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 return new SnapshotEvidence(SnapshotOwner.unreadable(), false);
             }
@@ -4843,7 +4841,7 @@ public class RunStore {
     }
 
     private Boolean readMessageTruncationEvidence(String rawMessage, String toolCallId) throws Exception {
-        try (JsonParser parser = this.mapper.getFactory().createParser(rawMessage)) {
+        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(rawMessage)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new IllegalStateException("messageJson entry must contain an object");
             }
@@ -4919,7 +4917,7 @@ public class RunStore {
         if (StringUtils.isBlank(json)) {
             return false;
         }
-        try (JsonParser parser = this.mapper.getFactory().createParser(json)) {
+        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(json)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new IllegalStateException("tool result envelope must be an object");
             }
@@ -4976,7 +4974,7 @@ public class RunStore {
             if (item == null) {
                 return Map.of();
             }
-            return this.mapper.readValue(item, new TypeReference<Map<String, Object>>() {
+            return AiJsonUtils.OBJECT_MAPPER.readValue(item, new TypeReference<Map<String, Object>>() {
             });
         } catch (Exception ex) {
             if (LogSampling.canAcquire("ledger-read-by-index")) {
@@ -5081,7 +5079,7 @@ public class RunStore {
             }
             Map<String, Object> meta;
             try {
-                meta = this.mapper.readValue(String.valueOf(raw), new TypeReference<Map<String, Object>>() {
+                meta = AiJsonUtils.OBJECT_MAPPER.readValue(String.valueOf(raw), new TypeReference<Map<String, Object>>() {
                 });
             } catch (Exception ex) {
                 incompleteProjection(runId, "Projection value is not valid JSON: " + field);
@@ -5240,7 +5238,7 @@ public class RunStore {
         try {
             List<?> result = this.redis.execute(CANCEL_PENDING_SCRIPT,
                     List.of(pendingKey(runId), decidedKey(runId), claimKey(runId), fenceKey(runId)),
-                    pending.getToolCallId(), this.mapper.writeValueAsString(pending), decided,
+                    pending.getToolCallId(), AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), decided,
                     String.valueOf(ttlFor(runId).toMillis()), String.valueOf(heldRunEpoch(runId)));
             return CollectionUtils.isNotEmpty(result) && ((Number) result.getFirst()).longValue() == 1L;
         } catch (Exception ex) {
@@ -5817,7 +5815,7 @@ public class RunStore {
         try {
             List<?> result = this.redis.execute(DECIDE_PENDING_SCRIPT,
                     List.of(pendingKey(runId), decidedKey(runId), claimKey(runId)), pending.getToolCallId(),
-                    this.mapper.writeValueAsString(pending), value, String.valueOf(ttlFor(runId).toMillis()),
+                    AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), value, String.valueOf(ttlFor(runId).toMillis()),
                     expectedGuard);
             if (result == null || result.size() < 2) {
                 throw new AiStateUnavailableException("Decision script returned null " + pending.getToolCallId());
@@ -5962,7 +5960,7 @@ public class RunStore {
             return 0L;
         }
         try {
-            JsonNode node = this.mapper.readTree(raw);
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
             if (HEARTBEAT_TYPE.equals(node.path("type").asText())) {
                 return 0L;
             }
@@ -6075,7 +6073,7 @@ public class RunStore {
         }
         String key = TenantKeyScope.scoped(SAFETY_PREFIX, sessionId);
         try {
-            this.redis.opsForList().leftPush(key, this.mapper.writeValueAsString(event));
+            this.redis.opsForList().leftPush(key, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(event));
             this.redis.opsForList().trim(key, 0, SAFETY_LEDGER_MAX - 1);
             touchContextTtl(key);
         } catch (Exception ex) {
@@ -6098,7 +6096,7 @@ public class RunStore {
                 return out;
             }
             for (String item : raw) {
-                out.add(this.mapper.readValue(item, new TypeReference<Map<String, Object>>() {
+                out.add(AiJsonUtils.OBJECT_MAPPER.readValue(item, new TypeReference<Map<String, Object>>() {
                 }));
             }
         } catch (Exception ex) {

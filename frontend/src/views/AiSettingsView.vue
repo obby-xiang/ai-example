@@ -746,7 +746,6 @@ async function saveModelRow(model: AiModelRow): Promise<void> {
         maxContext: model.maxContext,
         maxOutput: model.maxOutput,
         supportsToolCalling: model.supportsToolCalling,
-        supportsVision: model.supportsVision,
         supportsReasoning: model.supportsReasoning,
         enabled: model.enabled,
         isDefault: model.isDefault
@@ -1037,7 +1036,6 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
             <tr class="text-left text-[#909399]">
               <th class="py-1 pr-2 font-normal">{{ T.modelId }}</th>
               <th class="py-1 pr-2 font-normal">{{ T.toolCalling }}</th>
-              <th class="py-1 pr-2 font-normal">{{ T.vision }}</th>
               <th class="py-1 pr-2 font-normal">{{ T.reasoning }}</th>
               <th class="py-1 pr-2 font-normal">{{ T.maxContext }}</th>
               <th class="py-1 pr-2 font-normal">{{ T.maxOutput }}</th>
@@ -1050,7 +1048,6 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
             <tr v-for="model in selectedProvider.models" :key="model.id" class="border-t border-solid border-[#ebeef5]" data-testid="model-row">
               <td class="py-1 pr-2">{{ model.modelId }}</td>
               <td class="py-1 pr-2"><input v-model="model.supportsToolCalling" type="checkbox" /></td>
-              <td class="py-1 pr-2"><input v-model="model.supportsVision" type="checkbox" /></td>
               <td class="py-1 pr-2"><input v-model="model.supportsReasoning" type="checkbox" /></td>
               <td class="py-1 pr-2"><input v-model.number="model.maxContext" type="number" class="w-20 border border-solid border-[#dcdfe6] rounded px-1" /></td>
               <td class="py-1 pr-2"><input v-model.number="model.maxOutput" type="number" class="w-20 border border-solid border-[#dcdfe6] rounded px-1" /></td>

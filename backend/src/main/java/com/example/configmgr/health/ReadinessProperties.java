@@ -1,6 +1,7 @@
 package com.example.configmgr.health;
 
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -14,7 +15,8 @@ import java.time.Duration;
  * <p>三项都是"让端点按期给结论"的护栏，不是功能开关：改小会更早判 DOWN，改大更宽容，
  * 但都不允许 0/负值（那等于取消时限 —— 端点重新变成可被单个慢探针无限拖住）。
  */
-@Data
+@Getter
+@Setter
 @Component
 @ConfigurationProperties(prefix = "app.health.readiness")
 public class ReadinessProperties {
