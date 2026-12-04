@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -160,6 +161,60 @@ class ConfirmGateExportRejectionTest {
         ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
 
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+        assertThat(this.mapper.readTree(approved.getArguments()).path("revision").asLong()).isEqualTo(5L);
+        verify(this.draftStore).write(SESSION_ID, RUN_ID, edited);
+        verify(this.draftStore).confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID);
+    }
+
+    @Test
+    void failedApprovalPreflightKeepsDraftAndPendingRetryable() throws Exception {
+        List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "EUR", "name", "欧元")));
+        ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        PendingToolCall pending = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        String originalArguments = pending.getArguments();
+        ToolPreflightService.PreflightReport invalid = new ToolPreflightService.PreflightReport(false, Map.of(),
+                List.of(), "invalid", "", null, "invalid");
+        ToolPreflightService.PreflightReport valid = new ToolPreflightService.PreflightReport(true, Map.of(),
+                List.of(), "valid", "", null, "valid");
+        when(this.draftStore.read(SESSION_ID, RUN_ID)).thenAnswer(invocation -> this.current);
+        when(this.draftStore.write(org.mockito.ArgumentMatchers.eq(SESSION_ID),
+                org.mockito.ArgumentMatchers.eq(RUN_ID), org.mockito.ArgumentMatchers.anyList()))
+                .thenAnswer(invocation -> {
+                    this.current = new ExportFilterDraftStore.Draft(invocation.getArgument(2),
+                            this.current.revision() + 1L);
+                    return this.current;
+                });
+        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID)).thenAnswer(invocation -> this.current);
+        when(this.preflight.inspect(anyString(), anyString(), any())).thenReturn(invalid);
+        doAnswer(invocation -> {
+            PendingToolCall target = invocation.getArgument(0);
+            ExportFilterDraftStore.Draft draft = invocation.getArgument(2);
+            target.setArguments(ToolPreflightService.confirmedExportArguments(target.getArguments(), draft));
+            ToolPreflightService.PreflightReport report = this.preflight.inspect(target.getName(),
+                    target.getArguments(), invocation.getArgument(1));
+            if (!report.pass()) {
+                throw new IllegalStateException("Confirmed export preflight failed");
+            }
+            target.setPreflight(report.asMap());
+            return null;
+        }).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any());
+
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
+                .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class);
+
+        assertThat(this.current.revision()).isEqualTo(4L);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments()).isEqualTo(originalArguments);
+
+        when(this.preflight.inspect(anyString(), anyString(), any())).thenReturn(valid);
+        ConfirmGate.Submission retry = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
+
+        assertThat(retry.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        assertThat(this.current.revision()).isEqualTo(5L);
         PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
         assertThat(this.mapper.readTree(approved.getArguments()).path("revision").asLong()).isEqualTo(5L);

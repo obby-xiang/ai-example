@@ -1963,7 +1963,7 @@ public class ConfirmGate {
 
     private Submission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {
         try {
-            ExportSubmission prepared = writeExportSubmission(runId, pending, input, false);
+            ExportSubmission prepared = writeExportSubmission(runId, pending, input, true);
             ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(prepared.sessionId(), runId,
                     pending.getToolCallId());
             assertConfirmedDraft(prepared.taskId(), prepared.written(), confirmed);

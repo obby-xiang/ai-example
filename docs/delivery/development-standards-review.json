@@ -11872,6 +11872,32 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "新增中文规则为完整注解/YAML文本，不涉及UTF-8、Unicode截断、SSE事件、流式正文或增量解析。"},
         "verification-review": {"status": "checked", "reason": "独立只读逐hunk审查APPROVED；field-semantics-report.md记录指定单方法先因旧YAML缺少四位数字字符串规则而RED、补齐后GREEN，同一Maven命令完成主源码375个及测试源码773个文件编译并成功，IDEA Reformat无额外diff。本轮未重跑测试或编译，真实DeepSeek修复后尚未复测，不写真实模型或页面导出PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:16152f9d5395a6ca9b658b29de3df97c52b5005ed0ba774878d95d716ddb9ecd",
+      "status": "reviewed",
+      "reason": "导出批准在写草案前执行完整preflight共1个纳管生产文件，1个测试文件按规范排除。独立逐hunk及调用链审查确认确定性校验失败不再推进revision或改写pending，同卡修正重试可进入原批准链，合法批准和拒绝语义保持；写后非原子残余窗口单列Minor，最终APPROVED（0 Critical/Important）。",
+      "reviewedAt": "2026-12-04T09:35:55+08:00",
+      "reviewer": "独立审查代理（draft retry APPROVED）",
+      "specChanges": [
+        {
+          "change": "start_export批准路径在写ExportFilterDraftStore草案前执行既有完整preflight；确定性字段、步骤或preflight失败不推进draft revision、不改pending，用户修正后可使用同一待决卡重试；revision/fingerprint/items、confirm、confirmed draft及refresh校验全部保留。",
+          "reason": "原顺序先写draft再从refresh执行preflight，首次校验失败会把current revision推进而pending不更新，后续相同卡重试必然在draft一致性断言失败；应在任何持久化写入前拒绝确定性非法提交。",
+          "impact": "合法批准只增加一次只读预检，成功后仍只write/confirm一次并进入APPROVED；失败现场保持可重试，拒绝路径原有validateBeforeWrite=true及不生成confirmed draft语义不变，未增加伪造回滚或吞错。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "prepareExportConfirmation仅将writeExportSubmission的validateBeforeWrite由false改为true，复用既有validateExportSubmission；写后confirm、assertConfirmedDraft和refreshExportDraft顺序及异常处理原样保留。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用既有writeExportSubmission开关、validateExportSubmission、ToolPreflightService和草案存储，不新增依赖、补偿写入或并行校验链。"},
+        "java-api-style": {"status": "checked", "reason": "生产增量仅为既有布尔参数由false改true，不改变方法规模、空值、集合或返回语义；未新增ObjectMapper Bean、派生实例、static import或Lombok用法。"},
+        "logging-exception-safety": {"status": "checked", "reason": "确定性非法提交在写前抛出并沿用真实ExportFilterDraftWriteException上下文与WARN，合法批准后的confirm/refresh异常仍原样浮出，不吞错、不伪造回滚或成功。"},
+        "toc-interaction": {"status": "checked", "reason": "用户修正筛选或步骤后可继续使用同一张待决卡批准，避免旧revision导致永久draft mismatch；页面、卡片文案及拒绝交互未改。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "preflight现位于draft write前，失败时current revision与pending保持原值；成功后write/confirm/指纹及冻结校验不变，拒绝链不变。write→confirm→refresh仍非事务整体，Redis故障或并发状态变化的写后窗口为既有Minor，不能用再次write旧值补偿。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "本批仅调整批准校验与草案写入顺序，不涉及Unicode、UTF-8、SSE事件、流式正文或增量解析。"},
+        "verification-review": {"status": "checked", "reason": "独立只读静态审查APPROVED；draft-retry-report.md记录指定单方法首次失败后revision实际5的RED，以及修复后失败保持4、修正同卡重试成功仅升至5且write/confirm各一次的GREEN，主控test-compile为BUILD SUCCESS。本轮未重跑测试或编译，真实DeepSeek和真实Redis未复测，不写PASS；写后非原子窗口及非校验类中途故障未获事务保证已如实披露。"}
+      }
     }
   ]
 }
