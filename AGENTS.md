@@ -26,6 +26,7 @@ AI 对话数据库边界是重点审查项：只有模型配置和用户赞同/�
 
 - 字符串、集合、Map、数组等通常使用 `StringUtils`、`CollectionUtils`、`MapUtils`、`ArrayUtils` 等公共工具判空，不得只判 `null` 而忽略空值或空白值；特殊语义例外必须有明确依据。资源与线程池关闭等也先复用公共能力，例如现有 Guava 的 `MoreExecutors.shutdownAndAwaitTermination`，不重复造同义流程。
 - 禁止使用任何已废弃的方法、类、字段、配置、注解或其他引用；不得因仍能编译或旧逻辑兼容而继续调用，必须替换为当前推荐能力。确认废弃的自建代码直接删除，不保留兼容委托。
+- 不可变数据载体能使用 Java `record` 时优先使用；可变 JavaBean、继承、JPA 或其他框架不适配时优先使用 Lombok；能使用 Lombok 等价实现时，getter、setter、构造器、`toString`、builder 等不得手写重复代码。仍禁止 Lombok `@Data`、`@Value` 等隐式 `equals/hashCode`，敏感字段不得进入自动 `toString`。
 - JDK 21 顺序集合首尾元素必须使用 `getFirst()`/`getLast()`，禁止 `get(0)`、`get(size()-1)`；所有判断和循环块显式使用 `{}`。Java 方法最多 50 行、圈复杂度最多 20，不通过压缩行或嵌套回调规避。
 - Javadoc 必须使用多行块注释，禁止 `/** 单行内容 */`。注释只保留简洁、易懂且与当前行为一致的内容；修改代码时同步刷新，删除冗余、过时和开发过程叙述，不持续叠加历史说明。
 - 禁止自写脚本或正则解析器分析、批量替换、自动重构源代码；静态分析使用项目批准的 Checkstyle/PMD，修改必须逐文件、逐 hunk 可审查。

@@ -84,6 +84,7 @@
 
 ### 3.4 JSON、类型转换与 Lombok
 
+- 对不可变数据载体，能使用 Java `record` 时优先使用 `record`，不得用手写 POJO 重复其标准能力。需要可变 JavaBean、继承、JPA 实体或其他框架明确不适配 `record` 时，优先使用适合的 Lombok 注解，不手写重复代码；不得为迎合该规则破坏框架契约。
 - 涉及 JSON 序列化或反序列化的实体，其 JSON 字段名称必须通过 `@JsonProperty` 显式声明并保持稳定；字段、record 组件、构造器参数及属性访问器均不得依赖 Java 字段名或方法名隐式推导。重命名字段、方法或类时不得改变既有 `@JsonProperty` 值，并同步检查重复属性和派生 getter。
 - 能够使用项目已有 Lombok 等价实现时，不得手写重复的 getter、setter、构造器、`toString` 或 builder。替换前必须核对访问级别、惰性初始化、继承、Jackson/JPA 和 `toString` 语义。
 - 禁止使用 Lombok 自动生成 `equals` / `hashCode`：不得使用 `@EqualsAndHashCode`，也不得使用 `@Data`、`@Value` 等会隐式生成这两个方法的组合注解。业务确实涉及相等性判断时，必须手动覆写 `equals` 和 `hashCode` 并保持二者契约一致；不涉及相等性判断时不得覆写，也不得通过 Lombok 或 IDE 模板额外生成。
