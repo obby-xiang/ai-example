@@ -12542,6 +12542,92 @@
           "reason": "13 个纳管文件逐文件逐 hunk 复核；独立审查 APPROVED（0 Critical、0 Important、0 Minor）；主控 Maven test-compile 成功；IDEA 全文件样式重排已回退且生产净变化为 0；真实 Redis、服务、浏览器与测试为 NOT_RUN；预存在 seq 强转冲突未处理。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ea176e0b71ec0a2342f8c7de6096367b570f0c9fbefee62828d41729a056da88",
+      "status": "reviewed",
+      "reason": "对暂存区 2 个纯文档（AGENTS.md、docs/delivery/development-standards.md）逐 hunk 复核，并与独立 APPROVED 结论核对：公共能力复用顺序、公共工具判空、getFirst/getLast、多行 Javadoc、注释刷新、lodash 优先、废弃引用禁令、核心施工红线和未上线不留旧兼容口径均已写入且两处表述一致；未夹带代码、配置、测试或 ledger 自身以外的变更。暂存仅这两份文档，工作树其他 P1 改动未加入暂存。纯文档无编译、无测试、无运行，编译与测试均为 NOT_RUN；未启动服务、未使用浏览器。",
+      "reviewedAt": "2026-12-04T21:47:55+08:00",
+      "reviewer": "独立审查 APPROVED 复核 + DeepSeek 提交准备代理逐 hunk 核对",
+      "specChanges": [
+        {
+          "change": "公共能力复用顺序改为 Apache Commons → Guava → Spring 相关 → 项目已有的其他成熟通用包 → 手搓；业务专用、项目内部或供应商特定实现不得冒充通用工具库。",
+          "reason": "原四级顺序未覆盖 Spring 之外的成熟通用包，也未明确排除业务专用包；需要统一可审查的优先级。",
+          "impact": "后端公共能力选型与审查按五级顺序执行；前端样式继续 Tailwind，数据处理强制优先 lodash。"
+        },
+        {
+          "change": "字符串、集合、Map、数组判空必须优先使用 StringUtils、CollectionUtils、MapUtils、ArrayUtils 等公共工具，并区分 null、空值和空白值；对象复制、资源与线程池关闭先查公共库（如 Guava MoreExecutors.shutdownAndAwaitTermination），只补公共库无法表达的缺口。",
+          "reason": "仅判 null 会漏掉空容器/空字符串；重复实现关闭流程会与既有公共能力分叉。",
+          "impact": "审查将把裸 == null、手写空集合判断和重复关闭流程视为缺陷；特殊 null-only 语义需明确依据。"
+        },
+        {
+          "change": "前端数据处理、判空、类型与有限数值判断、集合处理、深拷贝、防抖、分组和排序必须优先使用 lodash（isNil、isString、isNumber、isFinite、isEmpty、cloneDeep、debounce、groupBy、orderBy），并核对方法真实语义与边界。",
+          "reason": "此前只要求优先复用 lodash，未强制到具体能力；手写同义工具会造成行为分叉。",
+          "impact": "前端新增工具函数前必须先证明 lodash 无对应能力；误用 isEmpty 等方法的类型边界需在审查中说明。"
+        },
+        {
+          "change": "新增禁止使用任何已废弃方法、类、字段、配置、注解或其他引用（含 JDK、公共库、框架与自建能力）；§2.4 标题改为“禁止废弃引用，废弃代码直接删除”，废弃自建代码仍直接删除、不保留兼容委托。",
+          "reason": "仅删除自建废弃代码不足以阻止继续调用外部废弃 API；未上线项目不应为兼容保留废弃引用。",
+          "impact": "编译通过不再作为保留废弃引用的理由；审查需替换为当前推荐能力并清理调用方。"
+        },
+        {
+          "change": "JDK 21 顺序集合首尾元素必须使用 getFirst()/getLast()，禁止 get(0)、get(size()-1) 及等价手写索引；Javadoc 必须使用多行块注释，禁止单行 /** ... */；注释须简洁、与当前行为一致并随代码修改同步刷新，删除冗余、过时与开发过程叙述。",
+          "reason": "首尾访问与注释规范此前存在“使用/不再写”的弱表述；单行 Javadoc 和叠加历史说明会降低可读性与一致性。",
+          "impact": "§3.3 扩展为“命名、集合访问、import 与注释”；审查按强制口径检查首尾访问、Javadoc 形态和注释时效。"
+        },
+        {
+          "change": "§1.1 与 §6.1 统一为未上线不留旧兼容：API、SSE 和历史数据只遵循当前明确规格，不承担旧版本兼容，不要求旧数据迁移、双读或兼容读取；协议字段、类型和必填性变化必须明确记录并同步前后端实现与测试。",
+          "reason": "项目尚未发布生产，保留旧协议兼容会制造双读/迁移分支和不可审查的历史状态。",
+          "impact": "删除、改义、改类型和新增必填字段不再按旧兼容流程处理，但必须记录规格变化并同步前后端与测试。"
+        },
+        {
+          "change": "AGENTS.md 新增“核心施工红线”：线程池/调度器禁止静态持有、普通方法创建、new Thread 与继承线程池，自管池必须有界并优雅停止；默认多实例与 Redis Cluster，跨请求唯一事实源不得用本地内存/锁/文件/ThreadLocal，AI 会话按真实用户活动 24 小时滑动过期；所有模型调用总并发上限 10；ToC 优先静默恢复与原地收口，错误与未知结局必须真实可观测；禁止自写脚本或正则解析器分析、批量替换源代码。",
+          "reason": "这些跨批高频规则此前分散在规范各节，需要在根约定中形成不可绕过的红线摘要。",
+          "impact": "后续施工与审查先按 AGENTS.md 红线判断，细节与例外仍以 development-standards.md 为准。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "新增公共能力五级优先级与 lodash 强制要求，新增核心施工红线（判空、废弃引用、getFirst/getLast、大括号、方法规模、多行 Javadoc、注释刷新、禁止自写源码分析脚本、线程池与优雅停止、多实例/Redis/TTL、模型并发 10、ToC 与真实可观测），并统一未上线不留旧兼容口径。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "§1.1 改为未上线不考虑旧逻辑/协议/数据兼容；§2.1 扩为五级复用顺序并新增公共工具判空与 Guava 关闭能力要求；§2.2 强制 lodash 具体能力与语义边界；§2.4 增加废弃引用禁令；§3.3 强制 getFirst/getLast、多行 Javadoc 与注释刷新；§6.1 改为只遵循当前规格、不做旧兼容与迁移双读。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复核 §2.1 五级复用顺序、§2.2 lodash 强制能力与 AGENTS 红线一致；明确业务专用/内部/供应商包不得冒充通用库，未新增依赖或要求复制库源码。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "复核 §3.3 的 getFirst/getLast、显式大括号、方法 50 行/复杂度 20、单行 Javadoc 禁令与注释刷新规则，以及与 AGENTS 核心红线的重复表述是否一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "AGENTS 红线重申错误、延迟、失败和未知结局必须真实可观测、不得包装成成功；本次未改 §4 的日志级别、异常与对外错误细则。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "AGENTS 新增 ToC 优先简单、静默恢复和原地收口、不增加技术话术与重复确认的红线；§5 正文未改，细节仍以规范为准。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "复核 §6.1 改为只按当前协议规格、不承担旧版本兼容，以及 AGENTS 的多实例/Redis Cluster、TTL 与 24 小时滑动、跨实例协调、模型总并发 10 等红线表述。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次两份文档未修改 UTF-8、代理对、字素簇、SSE 帧完整性或流式解析相关条款。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "仅两份纯文档变更，已逐 hunk 复核并与独立 APPROVED 结论核对；纯文档无编译/测试/运行，编译与测试为 NOT_RUN，未启动服务或使用浏览器。"
+        }
+      }
     }
   ]
 }
