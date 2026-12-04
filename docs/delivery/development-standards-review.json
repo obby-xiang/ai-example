@@ -12790,6 +12790,67 @@
           "reason": "AGENTS.md 单行新增已逐 hunk 复核并经 K3.1 Pro 独立审查 APPROVED；纯文档无编译/测试/运行，编译与测试为 NOT_RUN，未启动服务或使用浏览器。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3f7b02754daa6f6118ab4ed2f87630eac1e742501826f5cec9d98776ab27d21b",
+      "status": "reviewed",
+      "reason": "对暂存区唯一文档 AGENTS.md 逐 hunk 复核，并与 K3.1 Pro 独立审查 APPROVED 结论核对：将子智能体调度条款改为按任务关系与上下文长度调度——同一小任务、连续短返修或短复核且上下文较短时优先复用，原则上单实例不超过 4 轮；第 5 轮、无关任务或上下文明显膨胀时新建；独立审查必须独立于施工者，同一审查者可承接本批短返修的连续复核；DeepSeek 不受轮数限制。仅 AGENTS.md 一段替换，无代码、配置、依赖、协议或产品行为变化。纯文档无编译、无测试、无运行，编译与测试为 NOT_RUN；未启动服务、未使用浏览器。",
+      "reviewedAt": "2026-12-04T23:00:55+08:00",
+      "reviewer": "K3.1 Pro 短会话独立审查 APPROVED + DeepSeek 提交准备代理逐 hunk 核对",
+      "specChanges": [
+        {
+          "change": "K3.1 Pro 子智能体不再要求每批新建，改为按任务关系与上下文长度调度：同一小任务、连续短返修或短复核且上下文较短时优先复用，原则上单实例不超过 4 轮对话；达到第 5 轮、开始无关任务或上下文明显膨胀时新建。",
+          "reason": "机械地每批新建会浪费短任务上下文，长期复用又会造成上下文膨胀；需要以 4 轮为原则上限的调度口径。",
+          "impact": "短任务/短返修可复用同一 K3.1 Pro 实例至第 4 轮；第 5 轮或无关任务必须新建，DeepSeek 不受此限制。"
+        },
+        {
+          "change": "明确独立审查必须独立于施工者，但同一审查者可以承接本批短返修的连续复核。",
+          "reason": "审查独立性约束的是施工与审查角色的分离，不应禁止同一审查者对同一批短返修做连续复核。",
+          "impact": "本批及后续短返修可由同一独立审查者连续复核；施工者不得自审。"
+        },
+        {
+          "change": "保留 DeepSeek 子智能体不受轮数限制、可以复用的既有口径。",
+          "reason": "DeepSeek 子智能体不受 K3.1 Pro 的上下文轮数约束，原规则继续有效。",
+          "impact": "DeepSeek 实例可跨批次复用；K3.1 Pro 的 4 轮上限不适用于 DeepSeek。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "替换子智能体调度段落：K3.1 Pro 按小任务/短返修/短复核优先复用且原则上不超过 4 轮，第 5 轮、无关任务或上下文膨胀时新建；独立审查须独立于施工者但同一审查者可连续复核短返修；DeepSeek 不受轮数限制。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅调整子智能体调度与审查角色规则，不涉及依赖选择、授权或公共能力复用顺序。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次仅修改 AGENTS.md 的子智能体调度条款，不改 Java 代码形态、命名、集合访问、注释或 JSON 规则。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次不涉及日志级别、异常处理、对外错误映射或敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次不涉及前端 ToC、卡片、文案、动态字段或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本次不涉及 API、SSE、Redis、并发、取消、恢复或状态机语义。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次不涉及 UTF-8、代理对、字素簇、流式帧完整性或解析降级。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "AGENTS.md 单段替换已逐 hunk 复核并经 K3.1 Pro 短会话独立审查 APPROVED；独立审查须独立于施工者、同一审查者可连续复核短返修的边界已写明；纯文档无编译/测试/运行，编译与测试为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -40,6 +40,6 @@ AI 对话数据库边界是重点审查项：只有模型配置和用户赞同/�
 
 JSON 序列化只允许使用唯一静态常量 `AiJsonUtils.OBJECT_MAPPER`（REST/SSE/内部/测试共用）。禁止任何 `ObjectMapper` Bean（声明、`@Bean`、注入、`@MockBean`、容器获取）及唯一创建点之外的 `new ObjectMapper()`/`copy()`/派生实例；禁止会让 Boot 自动创建 mapper 的自动配置。详细规则见 `docs/delivery/development-standards.md` §3.4。
 
-K3.1 Pro 子智能体不得长期复用同一实例承接连续多批任务或无限延长的对话；新阶段、独立批次和上下文较长时应优先新建子智能体，避免上下文膨胀和不必要的 token 消耗。DeepSeek 子智能体不受此限制，可以复用。
+K3.1 Pro 子智能体按任务关系和上下文长度调度，不得机械地每批新建。同一小任务、连续短返修或短复核且上下文较短时优先复用，原则上单实例不超过 4 轮对话；达到第 5 轮、开始无关任务或上下文明显膨胀时新建。独立审查必须独立于施工者，但同一审查者可承接本批短返修的连续复核。DeepSeek 子智能体不受此轮数限制，可以复用。
 
 `AiJsonUtils`、`ObjectMapperCustomizers` 及用户提供的 Jackson converter/serializer/deserializer 是实现基线，禁止修改、删除或改变其配置逻辑；后续任务只能统一引用和接线，确需变更必须先取得用户明确授权。
