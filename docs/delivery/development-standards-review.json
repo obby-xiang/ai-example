@@ -11898,6 +11898,47 @@
         "unicode-stream-parsing": {"status": "not-affected", "reason": "本批仅调整批准校验与草案写入顺序，不涉及Unicode、UTF-8、SSE事件、流式正文或增量解析。"},
         "verification-review": {"status": "checked", "reason": "独立只读静态审查APPROVED；draft-retry-report.md记录指定单方法首次失败后revision实际5的RED，以及修复后失败保持4、修正同卡重试成功仅升至5且write/confirm各一次的GREEN，主控test-compile为BUILD SUCCESS。本轮未重跑测试或编译，真实DeepSeek和真实Redis未复测，不写PASS；写后非原子窗口及非校验类中途故障未获事务保证已如实披露。"}
       }
+    },
+    {
+      "fingerprint": "sha256:30af3a9b64210411b639ad097ae3b5d49852a3e2dfbc3b203ad94f7c669ea587",
+      "status": "reviewed",
+      "reason": "新增AI JSON工具及规范同步共11个纳管非测试文件，AiJsonUtilsTest按测试路径排除。独立审查代理逐hunk复核最终直接new ObjectMapper的唯一创建链、数字/日期/字符串转换和模块注册，最终APPROVED且无Critical/Important；本批仅工具实现，不替换全局AppJson调用。",
+      "reviewedAt": "2026-12-04T12:14:21+08:00",
+      "reviewer": "独立审查代理（AiJsonUtils final APPROVED）",
+      "specChanges": [
+        {
+          "change": "新增唯一静态AiJsonUtils.OBJECT_MAPPER，统一Long/BigInteger值及Map key的十进制字符串表示、BigDecimal去尾随零plain字符串、JavaTime格式和字符串trim/空白转null语义。",
+          "reason": "接入用户提供的JSON工具实现并适配com.example.configmgr包名，固定跨语言数值精度和日期/空字符串格式，避免不同调用点各自配置产生歧义。",
+          "impact": "新实例由AiJsonUtils.createMapper直接创建并完整配置；本批仅以5个单点测试锁定工具行为，未替换现有AppJson调用，全局REST/SSE/Redis及内部调用整改留给后续DeepSeek任务。"
+        },
+        {
+          "change": "开发规范§3.4与AGENTS同步指向AiJsonUtils.OBJECT_MAPPER，禁止ObjectMapper Bean及唯一创建点之外的new/copy/派生实例，并删除旧number/canonical writer兼容口径。",
+          "reason": "确保后续全局整改只保留一个静态JSON配置入口，不通过Boot自动配置、注入或第二实例形成并行协议；项目未上线，不保留旧协议专用实现。",
+          "impact": "后续REST/SSE/Redis/内部JSON及测试须共用该实例；当前批次不声称这些调用方已经迁移，也不改变现有AppJson运行行为。"
+        }
+      ],
+      "files": [
+        {"path": "AGENTS.md", "status": "checked", "reason": "唯一JSON入口由AppJson.MAPPER改指AiJsonUtils.OBJECT_MAPPER，同时保留Bean禁令并明确唯一创建点之外的new/copy/派生实例均禁止。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiJsonUtils.java", "status": "checked", "reason": "OBJECT_MAPPER为public static final，createMapper内仅new ObjectMapper一次并调用原始customizer.configure；最终版本无ModelOptionsUtils、copy、MapperFeature开关或第二实例。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/jackson/BigDecimalStripTrailingZerosConverter.java", "status": "checked", "reason": "只对BigDecimal调用stripTrailingZeros，null及非BigDecimal输入归一为null，作为序列化和反序列化委托共用的单一去尾零转换。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/jackson/BigDecimalStripTrailingZerosDeserializer.java", "status": "checked", "reason": "复用NumberDeserializers.BigDecimalDeserializer解析后去尾零，保留JSON null及非法数值异常边界，单点覆盖数值输入、null和非法字符串。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/jackson/BigDecimalStripTrailingZerosSerializer.java", "status": "checked", "reason": "去尾零后委托bigDecimalAsStringSerializer输出字符串，配合WRITE_BIGDECIMAL_AS_PLAIN覆盖普通小数、零和正负科学计数法的plain表示。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/jackson/ObjectMapperCustomizers.java", "status": "checked", "reason": "保留用户原始modules配置，固定NON_NULL、未知属性、空字符串、BigDecimal、JavaTime及Long/BigInteger/key和字符串模块；builder只configure既有唯一实例，不调用build。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/jackson/StringStripToNullConverter.java", "status": "checked", "reason": "复用Commons Lang StringUtils.stripToNull，仅处理String输入，非字符串及null返回null，trim与空白归一语义明确。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/jackson/StringStripToNullDeserializer.java", "status": "checked", "reason": "以StringDeserializer.instance为委托并在解析后执行stripToNull，普通字符串去首尾空白、全空白及JSON null均返回null。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/jackson/StringUpperCaseConverter.java", "status": "checked", "reason": "复用StringUtils.toRootUpperCase避免默认Locale影响，非字符串和null返回null，直接单点覆盖混合大小写、非字符串及null。"},
+        {"path": "backend/src/main/java/com/example/configmgr/common/jackson/ToStringKeySerializer.java", "status": "checked", "reason": "Map key通过value.toString写字段名，数字模块仅注册Long和BigInteger key，两个超过JavaScript安全整数的key均有输出断言。"},
+        {"path": "docs/delivery/development-standards.md", "status": "checked", "reason": "§3.4同步唯一AiJsonUtils创建/使用边界、Long字符串及双向恢复要求，并明确未上线项目不保留旧number、第二套实现或canonical writer兼容分支。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用项目现有Jackson、Spring Jackson2ObjectMapperBuilder.configure、JavaTimeModule、Commons Lang和Lombok，未新增或升级依赖；未引入第二套JSON工具或让builder创建实例。"},
+        "java-api-style": {"status": "checked", "reason": "唯一mapper及转换器实例均为静态常量，工具类构造器私有；生产代码无通配/static import，方法规模有界，可空转换显式归一，Long/BigInteger及Map key、BigDecimal和JavaTime双向格式固定。"},
+        "logging-exception-safety": {"status": "checked", "reason": "本批无日志或异常捕获；非法BigDecimal继续抛出JsonProcessingException，null按转换器契约处理，不吞错、不把非法输入伪造成默认值或成功结果。"},
+        "toc-interaction": {"status": "not-affected", "reason": "变更仅为后端JSON工具、其单点测试和规范文档，不修改页面、终端用户文案、卡片、交互或前端渲染。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "本批只建立未来共用的JSON格式，不改现有API/SSE/Redis调用、状态机、TTL、并发或数据库访问；全局AppJson替换明确留给后续DeepSeek任务，未借工具新增制造协议迁移已完成假象。"},
+        "unicode-stream-parsing": {"status": "not-affected", "reason": "转换发生在完整JSON标量值层面，不修改UTF-8字节解码、Unicode截断、SSE分帧、流式正文或增量解析。"},
+        "verification-review": {"status": "checked", "reason": "施工者实际执行5个单点：Long/BigInteger先RED后GREEN，BigDecimal与字符串GREEN，JavaTime先因ISO输出失败后修正配置并GREEN，UpperCase GREEN；最终直接new ObjectMapper版本5个单点再次全部GREEN，IDEA Reformat ok，单点Maven执行覆盖对应主代码及测试编译。独立审查代理未复跑，现存Surefire只保留最后单点；未做真实服务、全量测试或全局AppJson整改，不写这些范围PASS。"}
+      }
     }
   ]
 }

@@ -20,4 +20,4 @@ AI 对话数据库边界是重点审查项：只有模型配置和用户赞同/�
 
 新增或升级依赖必须取得用户明确授权。优先复用项目已有 Apache Commons、Guava、Spring、Tailwind CSS 和 lodash，不另造重复框架或门禁。
 
-JSON 序列化只允许使用唯一静态常量 `AppJson.MAPPER`（REST/SSE/内部/测试共用）。禁止任何 `ObjectMapper` Bean（声明、`@Bean`、注入、`@MockBean`、容器获取）及 `new ObjectMapper()`/`copy()`/派生实例；禁止会让 Boot 自动创建 mapper 的自动配置。详细规则见 `docs/delivery/development-standards.md` §3.4。
+JSON 序列化只允许使用唯一静态常量 `AiJsonUtils.OBJECT_MAPPER`（REST/SSE/内部/测试共用）。禁止任何 `ObjectMapper` Bean（声明、`@Bean`、注入、`@MockBean`、容器获取）及唯一创建点之外的 `new ObjectMapper()`/`copy()`/派生实例；禁止会让 Boot 自动创建 mapper 的自动配置。详细规则见 `docs/delivery/development-standards.md` §3.4。

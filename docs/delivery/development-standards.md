@@ -82,11 +82,11 @@
 - 禁止使用 Lombok 自动生成 `equals` / `hashCode`：不得使用 `@EqualsAndHashCode`，也不得使用 `@Data`、`@Value` 等会隐式生成这两个方法的组合注解。业务确实涉及相等性判断时，必须手动覆写 `equals` 和 `hashCode` 并保持二者契约一致；不涉及相等性判断时不得覆写，也不得通过 Lombok 或 IDE 模板额外生成。
 - JSON 序列化和 `toString`（包括 Lombok、record 或其他框架自动生成）不得泄露明文密钥、密码、令牌、私钥、证书、连接串、会话凭据、个人信息或其他敏感信息。敏感字段必须从 JSON 输出中排除，可使用 `@JsonIgnore`；`toString` 默认按白名单输出安全字段，Lombok 使用 `@ToString(onlyExplicitlyIncluded = true)` 配合 `@ToString.Include`，或使用 `@ToString.Exclude` 排除敏感字段。record 自动 `toString` 会包含全部组件，存在敏感组件时必须手动提供安全的 `toString`。
 - 不得仅依赖字段命名、全局 Jackson 配置或“不会记录日志”的假设防止泄露；新增或修改实体时必须检查序列化、继承、派生属性和 `toString` 的实际输出面。确需持久化敏感配置时必须经过既有加密边界，不得把明文序列化结果用于 API、日志、异常或排障输出。
-- 项目唯一的 `ObjectMapper` 是 `com.example.configmgr.config.AppJson.MAPPER` 静态常量。REST 自动响应、SSE、Redis/内部 JSON 及测试必须共用该实例；`AppJson` 是普通工具类，不是 Spring Bean。
-- 禁止声明、`@Bean`/`@Primary` 暴露、`@Autowired`/`@Inject`/构造器注入、`@MockBean`/`@MockitoBean` 注入、从 `ApplicationContext` 获取或以任何形式声明/使用 `ObjectMapper` Bean；测试配置同样禁止。必须排除 Spring Boot `JacksonAutoConfiguration` 以及会自建默认 `ObjectMapper` 的自动配置（如 `SpringDataWebAutoConfiguration`）；MVC/SSE 显式绑定 `AppJson.MAPPER`，其他类不得要求该 Bean。
-- 除 `AppJson` 静态初始化中的唯一创建外，禁止 `new ObjectMapper()`、`ObjectMapper.copy()`、`Jackson2ObjectMapperBuilder`、`JsonMapper.builder()` 或任何其他方式创建/派生 `ObjectMapper` 实例。
-- `long` / `Long` 的 JSON 表示由 `AppJson.MAPPER` 全局统一为十进制字符串，静态初始化只实现一次；显式 `@JsonFormat(shape = JsonFormat.Shape.STRING)` 仍兼容。反序列化必须保留字符串到 `long` / `Long` 的恢复能力。内部读取经 JSON 往返的 Long 时，必须使用 `AppJson.longValue` 等同时兼容 number 与字符串的入口。
-- 历史 canonical 指纹等确需旧 number 语义的内部场景，只能使用 `AppJson.legacyCanonicalWriter()`（同一个 `MAPPER` 的写属性分支），不得为此创建第二个 mapper。
+- 项目唯一的 `ObjectMapper` 是 `com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER` 静态常量。REST 自动响应、SSE、Redis/内部 JSON 及测试必须共用该实例；`AiJsonUtils` 是普通工具类，不是 Spring Bean。
+- 禁止声明、`@Bean`/`@Primary` 暴露、`@Autowired`/`@Inject`/构造器注入、`@MockBean`/`@MockitoBean` 注入、从 `ApplicationContext` 获取或以任何形式声明/使用 `ObjectMapper` Bean；测试配置同样禁止。必须排除 Spring Boot `JacksonAutoConfiguration` 以及会自建默认 `ObjectMapper` 的自动配置（如 `SpringDataWebAutoConfiguration`）；MVC/SSE 显式绑定 `AiJsonUtils.OBJECT_MAPPER`，其他类不得要求该 Bean。
+- 除 `AiJsonUtils.createMapper()` 中的唯一创建外，禁止 `new ObjectMapper()`、`ObjectMapper.copy()`、`JsonMapper.builder()` 或任何其他方式创建/派生 `ObjectMapper` 实例。`ObjectMapperCustomizers.createCustomizer()` 只用于配置这个实例，不得用于创建第二个实例。
+- `long` / `Long` 的 JSON 表示由 `AiJsonUtils.OBJECT_MAPPER` 全局统一为十进制字符串，静态初始化只实现一次；显式 `@JsonFormat(shape = JsonFormat.Shape.STRING)` 仍兼容。反序列化必须保留字符串到 `long` / `Long` 的恢复能力。内部读取经 JSON 往返的 Long 时，必须使用统一的读取入口，不得散落 number 与字符串的特判。
+- 项目未上线，不保留仅为旧 number、旧协议或旧兼容逻辑准备的第二套 JSON 实现、兼容分支或 canonical writer；发现后应直接删除。
 - 对可能存在跨语言精度丢失或格式歧义的其他数值、日期时间、枚举、二进制及自定义值类型，也必须显式评估并固定 JSON 格式和转换器，不得只处理 `long` 而忽略同类风险；新增或修改转换器时须同时覆盖序列化和反序列化方向及 `null`、非法值和边界值语义。
 
 ### 3.5 可空值、包装类型与 Boolean
