@@ -15054,6 +15054,32 @@
         "unicode-stream-parsing": {"status":"checked","reason":"#14复用现有流式未闭合围栏与净化规则，不新增换行预处理或第二套渲染路径。"},
         "verification-review": {"status":"checked","reason":"K3两项最终复核均Ready=Yes；DeepSeek补证结论如实保留NEED_RUNTIME_EVIDENCE；文档仅定义方案和用例，代码施工、单测、真实浏览器与模型验证全部NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:13f1b2f9d2d6b4783e020f2ba236ba791417e50685d1e8aaab7cb6d9758b6175",
+      "status": "reviewed",
+      "reason": "根据历史主会话后台Bash记录、既有启动脚本和真实启动日志逐行复核本地启动说明；明确真实模型脚本、固定htax库、8081/5202端口、环境变量注入和健康证据，禁止以IDEA默认配置替代。未读取或记录任何密钥值。",
+      "reviewedAt": "2026-12-05T17:21:45+08:00",
+      "reviewer": "DeepSeek agent-1375 历史证据核对 + 主控逐行复核",
+      "specChanges": [
+        {
+          "change": "本地真实模型回归固定使用仓外启动脚本和显式 PREVIEW_DB_URL，禁止IDEA默认run config、默认库、临时库和替代端口。",
+          "reason": "本次IDEA默认配置错误使用config_mgr_db并发生Flyway校验失败，与历史真实回归环境不一致。",
+          "impact": "后续启动统一为backend/target/config-mgr.jar、htax_20261203_0021_v1、8081/5202，启动后必须核查日志、provider、Redis和前后端健康。"
+        }
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"新增环境变量名称、构建前置、前后端历史命令、日志与健康检查及证据边界，敏感model.env只说明由脚本注入，不包含值。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅记录复用既有启动脚本和IDEA Maven路径，未修改依赖或构建实现。"},
+        "java-api-style": {"status":"not-affected","reason":"本次仅修改AGENTS.md启动约定，没有代码或注释变更。"},
+        "logging-exception-safety": {"status":"checked","reason":"禁止读取、打印和提交model.env；要求检查Flyway、AI_KEY_MISSING、连接异常与真实provider日志，不用端口存活冒充健康。"},
+        "toc-interaction": {"status":"not-affected","reason":"仅规定本地开发复测服务启动，不涉及产品界面或用户交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"固定本地Redis 127.0.0.1:6379并要求redis.available=true；明确DB、端口和provider配置边界，未修改服务实现。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本次没有修改编码、流式解析或文本处理。"},
+        "verification-review": {"status":"checked","reason":"启动说明来源于历史wire任务、脚本与日志交叉核对；本次新增文档本身未启动服务或执行测试，当前真实启动与健康仍须另行验证。"}
+      }
     }
   ]
 }
