@@ -351,9 +351,9 @@ class SseChatEmitterDrainHandoffTest {
 	private static PendingToolCall pending() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-w01");
-		pending.setName("ui_snapshot");
+		pending.setName("navigate_to");
 		pending.setKind(PendingToolCall.KIND_FRONTEND);
-		pending.setArguments("{\"limit\":10}");
+		pending.setArguments("{}");
 		pending.setStatus(PendingToolCall.PENDING);
 		return pending;
 	}

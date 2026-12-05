@@ -20,17 +20,7 @@
             <span v-if="field.sectionHint"
                   class="break-words text-[11.4px] text-[#8b949e]">{{ field.sectionHint }}</span>
           </div>
-          <div v-if="!readonly && isAdvancedGroupStart(field)">
-            <button
-                type="button"
-                data-testid="gf-advanced-toggle"
-                :aria-expanded="advancedOpen"
-                class="rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[9px] py-[3px] text-[12px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb]"
-                @click="toggleAdvanced"
-            >{{ advancedOpen ? t('ai.gf.advancedCollapse') : t('ai.gf.advancedExpand', {count: advancedCount}) }}
-            </button>
-          </div>
-          <template v-if="isFieldOpen(field)">
+          <template>
             <label
                 v-if="(field.type !== 'multi_select' || isTaxUnitField(field)) && field.variant !== 'radio'"
                 :for="controlId(field)"
@@ -467,8 +457,6 @@ const props = withDefaults(defineProps<{
   showHeader?: boolean
   /** 兼容旧调用；卡片外壳始终由宿主承担。 */
   flat?: boolean
-  /** FILTER 的高级条件渐进披露；导出筛选卡要求全部字段直接展示。 */
-  advancedCollapsible?: boolean
   /** 长标题在字段主滚动区内完整显示。 */
   fullTitle?: string
   /** 只读结局原因与字段共用主滚动区。 */
@@ -483,7 +471,6 @@ const props = withDefaults(defineProps<{
 }>(), {
   showHeader: false,
   disabled: false,
-  advancedCollapsible: true,
   businessWriteBlocked: false,
   initialValues: null,
   fullTitle: '',
@@ -576,7 +563,6 @@ function initialModel(): Record<string, FormModelValue> {
 }
 
 const model = ref<Record<string, FormModelValue>>(initialModel())
-const defaultModel = schemaDefaults()
 const rootRef = ref<HTMLElement | null>(null)
 const localIssues = ref<FormValueIssue[]>([])
 const touched = reactive(new Set<string>())
@@ -646,72 +632,6 @@ function isSectionStart(field: FormFieldSpec): boolean {
   }
   const index = visibleFields.value.findIndex((candidate) => candidate.key === field.key)
   return index === 0 || visibleFields.value[index - 1]?.sectionKey !== field.sectionKey
-}
-
-/**
- * 常用条件一屏能放下的字段数（AR-07 / Task 7 Step 3「常用筛选一屏，高级渐进披露」）。
- * 与 GOV.UK 式「一屏一问」相反：相互影响的筛选条件拆开只会让用户来回翻，
- * 故**常用条件始终同屏**，只有长尾可选条件折叠。
- */
-const FILTER_COMMON_FIELD_COUNT = 6
-
-/** 高级条件展开态（纯呈现层；不影响取值、校验与提交）。 */
-const advancedOpen = ref(false)
-
-function toggleAdvanced(): void {
-  advancedOpen.value = !advancedOpen.value
-  void nextTick(resizeLongTextareas)
-}
-
-function hasUserValue(field: FormFieldSpec): boolean {
-  const value = model.value[field.key]
-  const initial = defaultModel[field.key]
-  if (Array.isArray(value) || Array.isArray(initial)) {
-    const left = Array.isArray(value) ? value : []
-    const right = Array.isArray(initial) ? initial : []
-    return left.length !== right.length || left.some((item, index) => item !== right[index])
-  }
-  return value !== initial
-}
-
-/**
- * 渐进披露（AR-07）：哪些可见字段属"高级条件"（默认折叠）。
- *
- * <p>schema 没有"高级"标记（字段白名单不含该属性），故按**顺序 + 必填/已填/报错**推导：
- * 前 {@link FILTER_COMMON_FIELD_COUNT} 张可见卡是常用条件，其余**可选**字段是长尾高级条件。
- * 三条不折叠的例外：必填（折叠了表就交不出去）、用户已填（不藏用户自己的数据）、
- * 有错误（错误必须可见）。只读回放不折叠（整张表按提交原样呈现）；CLARIFY（确认型）
- * 也不折叠 —— 确认场景要的就是一眼看全。
- */
-const advancedKeys = computed<Set<string>>(() => {
-  const keys = new Set<string>()
-  if (props.readonly === true || props.advancedCollapsible === false || props.schema.scenario !== 'FILTER') {
-    return keys
-  }
-  visibleFields.value.forEach((field, index) => {
-    if (index < FILTER_COMMON_FIELD_COUNT) {
-      return
-    }
-    if (isFieldRequired(field, model.value) || hasUserValue(field) || fieldIssues(field).length > 0) {
-      return
-    }
-    keys.add(field.key)
-  })
-  return keys
-})
-
-/** 折叠区的字段数（按钮文案用）。 */
-const advancedCount = computed(() => visibleFields.value.filter((field) => advancedKeys.value.has(field.key)).length)
-
-/** 该字段此刻是否展开渲染（常用字段恒 true；高级字段看展开态）。 */
-function isFieldOpen(field: FormFieldSpec): boolean {
-  return !advancedKeys.value.has(field.key) || advancedOpen.value
-}
-
-/** 高级区的第一张（折叠按钮就挂在这里，保证整段只出现一个开关）。 */
-function isAdvancedGroupStart(field: FormFieldSpec): boolean {
-  const first = visibleFields.value.find((candidate) => advancedKeys.value.has(candidate.key))
-  return first !== undefined && first.key === field.key
 }
 
 /**

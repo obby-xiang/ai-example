@@ -1316,7 +1316,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private static boolean isCreatePrerequisiteReadTool(String name) {
         return switch (StringUtils.defaultString(name)) {
             case AiToolNames.LIST_CONFIG_DEFS, AiToolNames.GET_CONFIG_DEF, AiToolNames.LIST_TASKS,
-                 AiToolNames.GET_WORKSPACE_STATE, AiToolNames.UI_SNAPSHOT, AiToolNames.READ_TOOL_RESULT,
+                 AiToolNames.GET_WORKSPACE_STATE, AiToolNames.READ_TOOL_RESULT,
                  AiToolNames.KB_SEARCH, AiToolNames.KB_READ_DOC, AiToolNames.KB_LOOKUP_TERM -> true;
             default -> false;
         };

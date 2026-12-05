@@ -87,17 +87,6 @@ public class ExportFilterDraftStore {
         return raw == null ? null : readValue(raw, Draft.class, "export filter draft");
     }
 
-    public void renew(String sessionId, String runId) {
-        try {
-            Boolean renewed = this.redis.expire(draftKey(sessionId, runId), this.ttl);
-            if (!Boolean.TRUE.equals(renewed)) {
-                throw new IllegalStateException("Cannot renew a missing export filter draft");
-            }
-        } catch (RuntimeException ex) {
-            throw new IllegalStateException("Failed to renew export filter draft", ex);
-        }
-    }
-
     public Draft confirm(String sessionId, String runId, String toolCallId) {
         Draft confirmed = read(sessionId, runId);
         if (confirmed == null) {

@@ -72,7 +72,7 @@ import static org.mockito.Mockito.when;
  * <h2>口径</h2>
  * <ol>
  * <li>新任务 + 未知配置 ⇒ 挂起平铺多选（选项顺序 = 目录顺序，值 = defCode，无层级/无预填）；</li>
- * <li>用户已明确配置（本轮原话里点名编码）⇒ 不弹，照常交棒模型去 {@code select_definitions}；</li>
+ * <li>用户已明确配置（本轮原话/任务条目给出编码）⇒ 仍挂起可编辑的平铺多选，已知值只作预填；</li>
  * <li>旧任务的槽位/任务号不得污染新任务：旧槽位不压制新任务的表单，表单也不预填旧选择；</li>
  * <li>已完成的旧任务（普通浏览，本轮没有 {@code create_task}）⇒ 不弹；</li>
  * <li>表单回灌后的续跑：照常交棒（选择值进历史）；</li>
@@ -273,28 +273,35 @@ class DefinitionFormResumeParkTest {
 		assertThat(parked.getAssistantMetadata()).isEqualTo(metadata);
 	}
 
-	// ── ③ 已知配置：不弹，交给模型走 select_definitions ─────────────────────
+	// ── ③ 已知配置：仍弹可编辑选择卡，已知值只作预填 ─────────────────────────
 
 	@Test
-	void knownConfigFromTheUserMessageDrivesTheModelWithoutAForm() {
-		// 已知配置来自任务条目（结构化 defCodes），不再由宿主解析原话。
+	void knownConfigFromTheUserMessageStillShowsTheSelectionForm() {
+		// 已知配置来自任务条目（结构化 defCodes）；仍必须显示可编辑选择卡，已知值只作预选。
 		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS",
 				Task.TaskStatus.ACTIVE, "CURRENCY", "ROLE_DICT"));
 		seedCreatedTask(NEW_TASK_ID);
 		seedSuspendedRun(List.of(navigateEntry(NEW_TASK_ID)),
-				"帮我新建一个导出任务，导出 CURRENCY 和 ROLE_DICT");
+				"帮我新建一个导出任务，导出 CURRENCY 和 ROLE_DICT",
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE",
+						Map.of("pageId", "export")));
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(result.body()).containsEntry("reason", "DEFINITION_SELECT_PARKED");
+		assertThat(result.body()).as("已知配置仍显示可编辑选择卡")
+			.containsEntry("reason", "DEFINITION_FORM_PARKED")
+			.doesNotContainEntry("reason", "DEFINITION_SELECT_PARKED");
 		verify(this.chatService, never()).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
 				eq(this.emitter));
-		assertThat(this.store.pendingsLenient(RUN_ID))
-			.as("配置已知 ⇒ 不弹选择表，宿主经既有通道代选")
-			.noneMatch(pending -> CALL_FORM.equals(pending.getToolCallId()));
-		PendingToolCall selected = this.store.pending(RUN_ID, "host-def-select-" + NEW_TASK_ID);
-		assertThat(selected.getArguments()).contains("CURRENCY", "ROLE_DICT");
+		PendingToolCall parked = this.store.pending(RUN_ID, CALL_FORM);
+		assertThat(parked).as("已知配置仍必须挂起可编辑选择卡").isNotNull();
+		assertThat(this.store.pending(RUN_ID, DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + NEW_TASK_ID))
+			.as("不得自动代选").isNull();
+		List<String> defaults = new ArrayList<>();
+		parse(parked.getArguments()).path("form").path("fields").get(0).path("defaultValue")
+			.forEach(node -> defaults.add(node.asText()));
+		assertThat(defaults).as("已知值只作可编辑预选").containsExactly("CURRENCY", "ROLE_DICT");
 	}
 
 	// ── ③ 旧任务配置不带入新任务 ────────────────────────────────────────────

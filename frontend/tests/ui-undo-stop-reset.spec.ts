@@ -8,10 +8,9 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import * as aiDomTools from '@/utils/ai-dom-tools'
-import { aiFill, aiSnapshot, beginUiTurn } from '@/utils/ai-dom-tools'
-import { currentAiEpoch } from '@/utils/ai-regions'
+import { beginUiTurn } from '@/utils/ai-dom-tools'
 import { useAiStore } from '@/stores/ai'
-import { enterImportPage, makeRoot, registerRegion, resetAiTestState } from './ai-fixtures'
+import { resetAiTestState } from './ai-fixtures'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -47,14 +46,6 @@ describe('U-06（L-79）：撤销能力退役后的收敛面', () => {
     expect('uiUndoEntry' in store).toBe(false)
     expect('uiUndoToolCallId' in store).toBe(false)
     expect('undoLastUiAction' in store).toBe(false)
-
-    enterImportPage()
-    registerRegion(makeRoot('<input type="text" data-ai-ref="import.upload.query" data-ai-fill="allow" value="OLD" />'), {
-      risk: 'mutate-local'
-    })
-    aiSnapshot({})
-    const filled = await aiFill({ ref: 'import.upload.query', value: 'NEW', epoch: currentAiEpoch() })
-    expect(filled.outcome).toBe('ok')
 
     store.loading = true
     await store.stop()

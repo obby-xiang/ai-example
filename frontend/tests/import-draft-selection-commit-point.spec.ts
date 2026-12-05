@@ -112,6 +112,7 @@ vi.mock('@/components/wizard/DefSelector.vue', () => ({
 
 import ImportWizardView from '@/views/ImportWizardView.vue'
 import { getPageHandler } from '@/stores/workspace'
+import { getAiRegion } from '@/utils/ai-regions'
 
 const CURRENCY_DEF: ConfigDefinition = {
   code: 'CURRENCY',
@@ -214,14 +215,15 @@ describe('上传文件携带当前草案 defCodes：不得先提交选择集', (
       count: 1
     })
 
-    const handler = getPageHandler('import.receiveFile')
-    expect(handler).not.toBeNull()
-    const reply = await handler?.({ file })
+    const region = getAiRegion('import.upload')
+    expect(region?.receiveFile).toBeTypeOf('function')
+    const reply = await region!.receiveFile!(file)
     await flushPromises()
 
     expect(api.uploadFile).toHaveBeenCalledTimes(1)
     const [forTask, sentFile, sentCodes] = api.uploadFile.mock.calls[0] ?? []
-    expect(forTask).toBe(7)
+    // 任务号在页面侧统一收口为十进制字符串（`toTaskIdText`），API 同时接受 number | string。
+    expect(forTask).toBe('7')
     expect(sentFile).toBe(file)
     // 修复前（RED）：第三条实参不存在（后端只能靠"预先写入的 TaskItem"匹配）
     expect(sentCodes).toEqual(['CURRENCY', 'COUNTRY'])

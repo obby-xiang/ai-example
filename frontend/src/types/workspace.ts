@@ -6,36 +6,33 @@
  * 字段名一律对齐后端 AiChatRequest.Context（page/taskType/step/taskId/taskStatus/extra）。
  */
 
-import type { AiChatContext } from './ai'
-import type { ImportMode, TaskStatus, TaskStep, TaskType } from './task'
-import type { WorkspacePageId, UiEvent } from './tools'
+import type {AiChatContext} from './ai'
+import type {ImportMode, TaskStatus, TaskStep, TaskType} from './task'
+import type {WorkspacePageId, UiEvent} from './tools'
 
 /** 工作区内可注册的页面能力名（AI 经页面向导执行动作时按名取 handler）。 */
 export type PageHandlerName =
-  | 'export.selectDefs'
-  | 'export.nextStep'
-  | 'import.selectDefs'
-  | 'import.upload'
-  | 'import.startPrecheck'
-  | 'import.startImport'
-  | 'import.startPublish'
-  | 'import.nextStep'
-  | 'data.refresh'
-  /** AI 可视可操作专项：上传交接把用户手势选到的文件交回页面既有上传链（永不传路径）。 */
-  | 'import.receiveFile'
-  /**
-   * 批 D · D3（问题 6）：AI 触发作业后由页面把作业绑进自己的跟踪面（入参 taskId/jobId）。
-   * 导出侧 = 导出作业，导入侧 = 预检查 / 导入作业（页面按 jobType 落到各自的跟踪位）。
-   */
-  | 'export.syncJob'
-  | 'import.syncJob'
+    | 'export.selectDefs'
+    | 'export.nextStep'
+    | 'import.selectDefs'
+    | 'import.startPrecheck'
+    | 'import.startImport'
+    | 'import.startPublish'
+    | 'import.nextStep'
+    | 'data.refresh'
+    /**
+     * 批 D · D3（问题 6）：AI 触发作业后由页面把作业绑进自己的跟踪面（入参 taskId/jobId）。
+     * 导出侧 = 导出作业，导入侧 = 预检查 / 导入作业（页面按 jobType 落到各自的跟踪位）。
+     */
+    | 'export.syncJob'
+    | 'import.syncJob'
 
 /**
  * 一次前端工具执行的**存活标记**（由 `utils/frontend-tools` 的 `runWithBudget` 持有，
  * 停止时由 `abandonInFlightFrontendTools()` 一并作废）。
  *
  * <p>为什么需要：预算到点后 `executeFrontendTool` 已经回灌"超时"，但被抛弃的异步续体还在跑 ——
- * 它若继续写工作区（`setStep` / `setSelectedDefs` / `setQueryConditions` / `setImportMode` /
+ * 它若继续写工作区（`setStep` / `setSelectedDefs` / `setImportMode` /
  * `touch` / `ui_event_result`）或推进页面步骤，面板就会出现"已经超时的动作又报了一次同步"，
  * 下一轮请求也会带着一条模型并未确认的动作。用户点「停止」是同一类事实（本轮已放弃），
  * 故 `stop()` 也把在途工具的标记置为作废。
@@ -45,13 +42,13 @@ export type PageHandlerName =
  * 行为与改动前完全一致；不新增任何跨进程协议。
  */
 export interface UiEventLifetime {
-  abandoned: boolean
+    abandoned: boolean
 }
 
 /** 页面能力 handler：入参由各页自定，返回说明文本（作为工具结果回灌）。 */
 export type PageHandler = (
-  payload: Record<string, unknown>,
-  lifetime?: UiEventLifetime
+    payload: Record<string, unknown>,
+    lifetime?: UiEventLifetime
 ) => unknown | Promise<unknown>
 
 /**
@@ -61,78 +58,78 @@ export type PageHandler = (
  * @see WorkspaceContract.enterPage
  */
 export type WorkspacePageContext = Pick<
-  WorkspaceSnapshot,
-  'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'importMode'
+    WorkspaceSnapshot,
+    'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'importMode'
 >
 
 /** 工作区状态快照（AI 侧可读的摘要，raw 化前）。 */
 export interface WorkspaceSnapshot {
-  /**
-   * 当前页面标签（ToolScope 的 page:* 口径）：上报给后端的页面维度，
-   * **实现上与 `pageId` 同值**（路由页 id 的镜像，见 `stores/workspace.ts#enterPage` 的回退）；
-   * 合法值域 = tasks / export / import / definitions / data。
-   *
-   * <p><b>设置类页面（AI 设置 / AI 反馈）不上报 `settings`</b>：后端 page 是
-   * **闭集** —— `ContextFieldGate#page` 只放行 `ContextBuilder.PAGE_LABELS` 里的五个 id，未知值会被
-   * 降级成 `unknown`（每轮一条降级日志、提示词渲染成「未知页面」）。故这两页按「不在工作区内」处理：
-   * 复位到默认页 `tasks` + 任务态中性，**不虚增页面 id**（要真加 `settings`，须后端白名单、
-   * `PAGE_LABELS` 与 ToolScope 同批改，并同步本文件与 `stores/workspace.ts` 的映射表）。
-   */
-  page: string
-  /**
-   * 页面 id（路由级）；AI 侧判定"在哪个页面"请用本字段（`page` 只是它的镜像）。
-   * 设置类页面同样复位到默认页 `tasks`（理由见 {@link WorkspaceSnapshot.page}）。
-   */
-  pageId: WorkspacePageId
-  /** 任务类型 */
-  taskType: TaskType | null
-  /** 当前步骤 key */
-  step: TaskStep | null
-  /** 当前任务 id */
-  taskId: number | string | null
-  /** 当前任务状态（**每轮顶层上报**的上下文/域层事实；披露不单独按 COMPLETED 收窄） */
-  taskStatus: TaskStatus | null
-  /** 任务已选配置项编码 */
-  selectedDefs: string[]
-  /** 导入模式 */
-  importMode: ImportMode | null
-  /**
-   * 数据版本号（工作区状态变化的单调计数，供 AI 判断是否要重新拉取）。
-   * **时间线字段**：进页复位不重置它（见 {@link WorkspaceContract.enterPage}）。
-   */
-  dataVersion: number
+    /**
+     * 当前页面标签（ToolScope 的 page:* 口径）：上报给后端的页面维度，
+     * **实现上与 `pageId` 同值**（路由页 id 的镜像，见 `stores/workspace.ts#enterPage` 的回退）；
+     * 合法值域 = tasks / export / import / definitions / data。
+     *
+     * <p><b>设置类页面（AI 设置 / AI 反馈）不上报 `settings`</b>：后端 page 是
+     * **闭集** —— `ContextFieldGate#page` 只放行 `ContextBuilder.PAGE_LABELS` 里的五个 id，未知值会被
+     * 降级成 `unknown`（每轮一条降级日志、提示词渲染成「未知页面」）。故这两页按「不在工作区内」处理：
+     * 复位到默认页 `tasks` + 任务态中性，**不虚增页面 id**（要真加 `settings`，须后端白名单、
+     * `PAGE_LABELS` 与 ToolScope 同批改，并同步本文件与 `stores/workspace.ts` 的映射表）。
+     */
+    page: string
+    /**
+     * 页面 id（路由级）；AI 侧判定"在哪个页面"请用本字段（`page` 只是它的镜像）。
+     * 设置类页面同样复位到默认页 `tasks`（理由见 {@link WorkspaceSnapshot.page}）。
+     */
+    pageId: WorkspacePageId
+    /** 任务类型 */
+    taskType: TaskType | null
+    /** 当前步骤 key */
+    step: TaskStep | null
+    /** 当前任务 id */
+    taskId: number | string | null
+    /** 当前任务状态（**每轮顶层上报**的上下文/域层事实；披露不单独按 COMPLETED 收窄） */
+    taskStatus: TaskStatus | null
+    /** 任务已选配置项编码 */
+    selectedDefs: string[]
+    /** 导入模式 */
+    importMode: ImportMode | null
+    /**
+     * 数据版本号（工作区状态变化的单调计数，供 AI 判断是否要重新拉取）。
+     * **时间线字段**：进页复位不重置它（见 {@link WorkspaceContract.enterPage}）。
+     */
+    dataVersion: number
 }
 
 /** 契约层入口的窄接口（AI 面板只依赖这些）。 */
 export interface WorkspaceContract {
-  /** 注入到每次 chat / tool-result 请求的 Agent Context（六个顶层键，与后端 Context 一致） */
-  buildContext(): AiChatContext
+    /** 注入到每次 chat / tool-result 请求的 Agent Context（六个顶层键，与后端 Context 一致） */
+    buildContext(): AiChatContext
 
-  /** 供 get_workspace_state 类工具拉取的完整快照 */
-  snapshot(): WorkspaceSnapshot
+    /** 供 get_workspace_state 类工具拉取的完整快照 */
+    snapshot(): WorkspaceSnapshot
 
-  /**
-   * 进入某页：**声明本页的页面级上下文（声明即全集）**。
-   *
-   * <p>带页面身份（`pageId` / `page`）时，{@link WorkspacePageContext} 里**没声明**的字段一律回中性值
-   * （`null` / `[]` / `{}`）—— 上一页向导的 `taskType + step`、旧 `taskId`、终态 `taskStatus`、
-   * 选中集与查询条件都不得跨页残留（会让下一轮上下文报错页、让只读守卫误拒其它页的写事件）。
-   * 不带页面身份的调用是**增量更新**（只写显式给出的字段）。
-   *
-   * <p>**不扩大清空**：任务身份实际变化时作废旧任务 `recentActions`，身份不变时保留；
-   * `dataVersion` 与 `contractVersion` 一律保留。本页显式声明的值（例：数据浏览页正在浏览的
-   * `selectedDefs`）原样保留。
-   */
-  enterPage(init: Partial<WorkspaceSnapshot>): void
+    /**
+     * 进入某页：**声明本页的页面级上下文（声明即全集）**。
+     *
+     * <p>带页面身份（`pageId` / `page`）时，{@link WorkspacePageContext} 里**没声明**的字段一律回中性值
+     * （`null` / `[]` / `{}`）—— 上一页向导的 `taskType + step`、旧 `taskId`、终态 `taskStatus`、
+     * 选中集与查询条件都不得跨页残留（会让下一轮上下文报错页、让只读守卫误拒其它页的写事件）。
+     * 不带页面身份的调用是**增量更新**（只写显式给出的字段）。
+     *
+     * <p>**不扩大清空**：任务身份实际变化时作废旧任务 `recentActions`，身份不变时保留；
+     * `dataVersion` 与 `contractVersion` 一律保留。本页显式声明的值（例：数据浏览页正在浏览的
+     * `selectedDefs`）原样保留。
+     */
+    enterPage(init: Partial<WorkspaceSnapshot>): void
 
-  /**
-   * 服务端任务状态同步（作业终态后由页面刷新快照写回）：更新上下文与域层事实，
-   * 不单独驱动披露收窄。不记 `recentActions` —— 这是事实同步，不是用户/AI 的动作。
-   */
-  setTaskStatus(status: TaskStatus | null): void
+    /**
+     * 服务端任务状态同步（作业终态后由页面刷新快照写回）：更新上下文与域层事实，
+     * 不单独驱动披露收窄。不记 `recentActions` —— 这是事实同步，不是用户/AI 的动作。
+     */
+    setTaskStatus(status: TaskStatus | null): void
 
-  /** ui_event 统一分发（与用户点击调用同一 store action） */
-  dispatch(event: UiEvent): Promise<UiEventResult>
+    /** ui_event 统一分发（与用户点击调用同一 store action） */
+    dispatch(event: UiEvent): Promise<UiEventResult>
 }
 
 /**
@@ -143,9 +140,9 @@ export interface WorkspaceContract {
  * 失败同时作为「被拒」留在工作区时间线里。
  */
 export interface UiEventResult {
-  handled: boolean
-  /** 说明文本：'已打开导出向导' / '当前页面不支持该动作' 等 */
-  message: string
-  /** 可选用户摘要码；message 始终是模型/工作区原始回执。 */
-  userTextCode?: string
+    handled: boolean
+    /** 说明文本：'已打开导出向导' / '当前页面不支持该动作' 等 */
+    message: string
+    /** 可选用户摘要码；message 始终是模型/工作区原始回执。 */
+    userTextCode?: string
 }

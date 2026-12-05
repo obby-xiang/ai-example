@@ -35,14 +35,14 @@
                      ai-ref-prefix="export.selectDefs"/>
       </div>
       <div class="mt-2.5 text-[13px] text-[#909399]">
-        {{ t('views.export.selectedSummary', { count: selectedDefs.length }) }}
+        {{ t('views.export.selectedSummary', {count: selectedDefs.length}) }}
       </div>
     </div>
 
     <!-- ============ 第 2 步：筛选启动与导出结果 ============ -->
     <div v-show="stepIndex === 1">
       <el-alert v-if="listsLoadError" type="error" :closable="false" show-icon class="mb-3">
-        <div class="text-[13px]">{{ t('views.export.listsError.text', { reason: listsLoadError }) }}</div>
+        <div class="text-[13px]">{{ t('views.export.listsError.text', {reason: listsLoadError}) }}</div>
         <el-button size="small" type="primary" class="mt-2" :loading="retryingLists" @click="retryLoadLists">
           {{ t('views.export.listsError.retry') }}
         </el-button>
@@ -56,13 +56,15 @@
           </el-button>
           <el-button v-if="!jobRunning" size="small" :disabled="!checkedDefs.length"
                      :loading="isDownloadingPack('checked')" @click="downloadChecked">
-            {{ t('views.export.downloadChecked', { count: checkedDefs.length }) }}
+            {{ t('views.export.downloadChecked', {count: checkedDefs.length}) }}
           </el-button>
           <el-button v-if="!jobRunning" size="small" :loading="isDownloadingPack('all')" @click="downloadAll">{{
-            t('views.export.downloadAll') }}
+              t('views.export.downloadAll')
+            }}
           </el-button>
           <el-button v-if="!isReadOnly" size="small" :loading="savingFiles" @click="saveEdits">{{
-            t('views.export.saveEdits') }}
+              t('views.export.saveEdits')
+            }}
           </el-button>
         </template>
       </div>
@@ -386,9 +388,9 @@ const taskSubtitle = computed(() => {
 })
 
 /**
- * 步骤条节点级状态（下标与 `WIZARD_STEPS` 对齐）：只有第 3 步（导出）有作业，
+ * 步骤条节点级状态（下标与 `WIZARD_STEPS` 对齐）：只有第 2 步（导出）有作业，
  * 按该作业终态给色 —— 失败红 + 「（失败）」文字；取消中性灰（`el-step` 无
- * cancelled 档，用 'wait' 表达）。前两步是纯页面步骤，恒为 ''。
+ * cancelled 档，用 'wait' 表达）。第 1 步（选择）是纯页面步骤，恒为 ''。
  */
 const stepStatuses = computed<('' | 'error' | 'wait')[]>(() => [
   '',
@@ -2072,9 +2074,6 @@ function downloadCodesProblem(defCodes: readonly string[]): string | null {
 }
 
 async function ensureDownloadStep(): Promise<string | null> {
-  if (stepIndex.value === 2) {
-    return null
-  }
   if (isReadOnly.value) {
     await viewStep(1)
     return null

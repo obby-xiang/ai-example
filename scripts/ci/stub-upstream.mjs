@@ -290,7 +290,7 @@ function usageOf(shape) {
 //
 // 请求级工具路由与 epoch 注入（同为**提示词标记**选择，不受 faults 数值表管辖）：
 //   tool=<name>&args=<json>      直接指定本轮要调的工具与入参；仍受 requiresTools 披露闸约束
-//   epoch=<nonce-N>              把工具入参里的 epoch 换成该 token（真机 epoch 是页面 nonce）
+//   epoch=<nonce-N>              把工具入参里已有的 epoch 写成该 token（`stub-routes.json` 仍声明该开关）
 //
 // 三个非桩层开关（`faults.switches` 里标 layer=script/product）：`fe-tool-hang` 由用例的
 // 挂起处理器停住、`sheet-big` 由用例自建 500 行任务、`preflight-fail` 走产品既有预检语义。
@@ -507,9 +507,9 @@ function requestToolOf(body) {  const text = textOf(lastMessageWithRole(messages
 }
 
 /**
- * 请求级 epoch 注入（`epoch=<nonce-N>`）：真机 epoch 是模块加载期 random nonce + 计数器
- * （`ai-regions.ts` 的 `EPOCH_NONCE`），路由表里的固定串必被围栏拒 ⇒ V 域成功路径在模型侧不可达。
- * 用例把页面当前 epoch 写进提示词，桩把本轮工具入参里**已有的** `epoch` 键换掉（不新增键）。
+ * 请求级 epoch 注入（`epoch=<nonce-N>`）：把工具入参里**已有的** `epoch` 键换成提示词给的 token
+ * （不新增键）。`stub-routes.json` 的 faults.switches 仍声明该开关，故实现保留；
+ * 当前 E2E/验证脚本已无调用方。
  */
 const EPOCH_MARKER = /\bepoch=([a-z0-9]{6}-\d{1,6})\b/
 
@@ -1720,7 +1720,7 @@ async function handleChat(req, res, raw) {
   if (usageShape !== 'last') decision.usageShape = usageShape
   const faultNames = Object.keys(faults)
   if (faultNames.length) decision.faults = faultNames
-  // 请求级 epoch 注入（V 域成功路径的模型侧底座）：本轮工具入参里已有的 epoch 换成提示词给的 token
+  // 请求级 epoch 注入：把本轮工具入参里已有的 epoch 换成提示词给的 token（不新增键）
   if (applyEpoch(decision, epochOf(body ?? {}))) {
     console.log(`[req-${String(index).padStart(3, '0')}] epoch 注入 → ${decision.epoch}`)
   }
@@ -2467,7 +2467,7 @@ function selfCheck() {
     if (!Array.isArray(meta.cases) || meta.cases.length === 0) bad(`faults.switches.${name} 未登记支撑用例`)
     if (meta.layer === 'stub') {
       // 三类实现形态：marker 开关（FAULT_SWITCHES）/ 路由开关（messageAny 命中）/ 请求级标记
-      // （usage-shape / request-tool / epoch）
+      // （usage-shape / request-tool）
       const byMarker = FAULT_SWITCHES.includes(name) || REQUEST_LEVEL_SWITCHES.includes(name)
       const byRoute = routeMarkers.has(name) || [...routeMarkers].some((m) => m.startsWith(name))
       if (!byMarker && !byRoute) bad(`桩层开关 ${name} 在 faults.switches 里声明但桩内无实现（表与实现漂移）`)
@@ -2791,7 +2791,7 @@ function selfCheck() {
   ok(`definitions 数据源自证通过（${fixtureLevels.length} 个层级 / 样例 ${fixtureCount} 项；空或未知父值空列表；未注册 id 拒绝）`)
 
   section()
-  // ⑩ 批③b 桩增强：请求级工具路由 / epoch 注入 / 迟到帧。全部纯函数自证，不起服务。
+  // ⑩ 批③b 桩增强：请求级工具路由 / 迟到帧。全部纯函数自证，不起服务。
   // ⑩-a `tool=<name>&args=<json>` 解析：嵌套对象、字符串里的 `}`、缺 args、非法 JSON、无标记
   const toolCases = [
     ['嵌套对象', '前缀 tool=list_tasks&args={"status":"RUNNING","page":{"size":10}} 后缀',
@@ -2839,14 +2839,14 @@ function selfCheck() {
     const got = epochOf({ messages: [{ role: 'user', content: text }] })
     if (got !== want) bad(`epoch 标记解析失败（${label}）：得到 ${got}，期望 ${want}`)
   }
-  const epochDecision = { kind: 'tool_call', tool: 'ui_click', args: { ref: 'import.upload.choose', epoch: 'a1b2c3-1' } }
+  const epochDecision = { kind: 'tool_call', tool: 'list_tasks', args: { status: 'RUNNING', epoch: 'a1b2c3-1' } }
   if (!applyEpoch(epochDecision, 'zz9yy8-3')) bad('epoch 注入未生效')
   if (epochDecision.args.epoch !== 'zz9yy8-3') bad(`epoch 注入值 ${epochDecision.args.epoch}，期望 zz9yy8-3`)
-  if (epochDecision.args.ref !== 'import.upload.choose') bad('epoch 注入不得改动其他入参')
+  if (epochDecision.args.status !== 'RUNNING') bad('epoch 注入不得改动其他入参')
   const noEpochKey = { kind: 'tool_call', tool: 'list_tasks', args: { status: 'RUNNING' } }
   applyEpoch(noEpochKey, 'zz9yy8-3')
   if ('epoch' in noEpochKey.args) bad('epoch 注入不得给没有 epoch 键的工具**新增**入参键')
-  ok('epoch 请求级注入自证通过（形状与产品 Guard 同源 / 只改既有键 / 不新增键）')
+  ok('epoch 请求级注入自证通过（只改既有键 / 不改其他入参 / 不新增键）')
 
   // ⑩-d 迟到帧：`[DONE]` 之后才有内容（帧序 = 正常轮 + n 个迟到帧），且迟到帧自带内容
   const normalTail = textRound('收尾文本', 'ci-stub')

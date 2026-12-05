@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
@@ -280,7 +279,6 @@ public class DefinitionSelectionForm extends HostForm {
 
     /**
      * 导出配置不自动代选；只有用户真实提交同 purpose 选择表单后，才用提交值接入既有选择/推进链。
-     * 其他任务类型保留原通道判据。
      *
      * @return 已挂起用户提交值对应的选择工具时返回 {@code true}
      */
@@ -293,41 +291,7 @@ public class DefinitionSelectionForm extends HostForm {
             if (EXPORT_PAGE.equals(context.getPage())) {
                 return parkSubmittedDefinitionSelection(runId, context, settledBatch, history);
             }
-            Long createdTaskId = createdTaskInRun(runId);
-            if (createdTaskId == null || !createdTaskId.equals(context.getTaskId())) {
-                return false;
-            }
-            if (!EXPORT_PAGE.equals(context.getPage()) || !SELECT_DEFS_STEP.equals(context.getStep())) {
-                return false;
-            }
-            if (!hasNavigatedToTaskInRun(runId, createdTaskId) && !hasPersistedPageFact(context)) {
-                // 没有导航回执或已同步页面事实：页面归属不确定，交回模型
-                return false;
-            }
-            List<String> codes = TaskSlots.fromExtra(context.getExtra()).defCodes();
-            if (codes.isEmpty()) {
-                // 配置未知：交给平铺多选表单
-                return false;
-            }
-            if (isHandledInBatch(settledBatch, AiToolNames.SELECT_DEFINITIONS)) {
-                // 本批已处理（含失败）：不重复下发，让既有路径继续
-                return false;
-            }
-            String toolCallId = SELECT_TOOL_CALL_ID_PREFIX + createdTaskId;
-            if (hasIssued(runId, toolCallId)) {
-                return false;
-            }
-            Map<String, Object> arguments = new LinkedHashMap<>();
-            arguments.put("codes", codes);
-            arguments.put("mode", "REPLACE");
-            Optional<String> json = toJson(arguments);
-            if (json.isEmpty()) {
-                return false;
-            }
-            log.info("definitions already known; host sends select_definitions runId={} taskId={} codes={}", runId, createdTaskId,
-                    codes);
-            return shouldPark(runId, history,
-                    withToolTimeout(frontendTool(toolCallId, AiToolNames.SELECT_DEFINITIONS, json.get())));
+            return false;
         } catch (RuntimeException ex) {
             log.warn("host select_definitions was not sent (continue on existing path) runId={}", runId, ex);
             return false;

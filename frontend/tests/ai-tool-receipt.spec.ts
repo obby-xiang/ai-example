@@ -1,5 +1,5 @@
 /**
- * 批 A · 回执造口与机器码（D4-①）：A-08 / A-09 / A-10 / A-14。
+ * 批 A · 回执造口与机器码（D4-①）：A-08 / A-09 / A-14。
  *
  * 判据：失败回执必须**可判定**（outcome + code + 三段式人话），不得再把所有超时糊成
  * 「结局未知」；`unknown` 只留给「副作用可能已发生、只是回执没回来」的下载类白名单。
@@ -11,8 +11,7 @@ import {
   registerFrontendToolExecutor,
   unregisterFrontendToolExecutor
 } from '@/utils/frontend-tools'
-import { aiFill, aiSnapshot, beginUiTurn } from '@/utils/ai-dom-tools'
-import { currentAiEpoch } from '@/utils/ai-regions'
+import { beginUiTurn } from '@/utils/ai-dom-tools'
 import { isUiCode, sanitizeUiCode } from '@/utils/ui-receipt'
 import { enterExportPage, enterImportPage, makeRoot, registerRegion, resetAiTestState } from './ai-fixtures'
 
@@ -29,7 +28,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
-  unregisterFrontendToolExecutor('ui_click')
+  unregisterFrontendToolExecutor('ui_request_upload')
   unregisterFrontendToolExecutor('download_export_files')
 })
 
@@ -38,10 +37,10 @@ describe('A-08：只读原语预算耗尽 ⇒ timeout + UI_BUDGET_EXHAUSTED', ()
     vi.useFakeTimers()
     enterImportPage()
     registerRegion(makeRoot('<button data-ai-ref="import.upload.choose">上传</button>'))
-    registerFrontendToolExecutor('ui_click', () => new Promise(() => undefined))
+    registerFrontendToolExecutor('ui_request_upload', () => new Promise(() => undefined))
     const pending = executeFrontendTool({
-      name: 'ui_click',
-      args: { ref: 'import.upload.choose', epoch: currentAiEpoch() },
+      name: 'ui_request_upload',
+      args: {},
       runId: 'run-a08',
       budgetMs: 1_000
     })
@@ -72,27 +71,6 @@ describe('A-09：下载类超时仍是 unknown（白名单生效）', () => {
   })
 })
 
-describe('A-10：写前原值已被用户手改 ⇒ rejected + UI_PRECONDITION_CHANGED', () => {
-  it('不覆盖用户手改', async () => {
-    enterImportPage()
-    registerRegion(makeRoot('<input type="text" data-ai-ref="import.upload.query" data-ai-fill="allow" value="OLD" />'), {
-      risk: 'mutate-local'
-    })
-    aiSnapshot({})
-    const node = document.querySelector('[data-ai-ref="import.upload.query"]') as HTMLInputElement
-    const first = await aiFill({ ref: 'import.upload.query', value: 'AI-1', epoch: currentAiEpoch() })
-    expect(first.outcome).toBe('ok')
-
-    node.value = 'USER-EDIT'
-    const second = await aiFill({ ref: 'import.upload.query', value: 'AI-2', epoch: currentAiEpoch() })
-    expect(second.outcome).toBe('rejected')
-    expect(second.code).toBe('UI_PRECONDITION_CHANGED')
-    expect(second.userTextCode).toBe('UI_PRECONDITION_CHANGED')
-    expect(second.result).toContain('该控件在你上次写入后被用户手动改过')
-    expect(node.value).toBe('USER-EDIT')
-  })
-})
-
 describe('A-14：机器码闭集（前端侧同一口径）', () => {
   it('合法 UI_* 通过；小写 / 空格 / 超长 / 非 UI 前缀一律丢弃', () => {
     expect(isUiCode('UI_PAGE_NOT_READY')).toBe(true)
@@ -111,10 +89,10 @@ describe('回执造口：三段式（结论 / 原因 / 下一步）单一出口'
     vi.useFakeTimers()
     enterImportPage()
     registerRegion(makeRoot('<button data-ai-ref="import.upload.choose">上传</button>'))
-    registerFrontendToolExecutor('ui_click', () => new Promise(() => undefined))
+    registerFrontendToolExecutor('ui_request_upload', () => new Promise(() => undefined))
     const pending = executeFrontendTool({
-      name: 'ui_click',
-      args: { ref: 'import.upload.choose', epoch: currentAiEpoch() },
+      name: 'ui_request_upload',
+      args: {},
       runId: 'run-receipt',
       budgetMs: 1_000
     })

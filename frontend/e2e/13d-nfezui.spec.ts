@@ -1,18 +1,16 @@
 /**
- * 真机 E2E 批② · 13d —— Z 域（结果视图的 text / fallback 两支）+ I 域（工具面与结果视图文案双语）
+ * 真机 E2E 批② · 13d —— Z 域（结果视图未知 kind 的 fallback 支）+ I 域（工具面与结果视图文案双语）
  *
  * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.18（Z-02/Z-03）/ §2.20（I-04/I-07）
  *
- * **合成夹具声明**（Z-02/Z-03）：`kind=text` 与 `kind=chart` 在仓内**没有后端造口**
- * （`ListTasksResultViewProvider` 只造 `table`；`chart`/`form` 是契约占位）。故这两条用一个
- * **真工具卡** + 契约合法（`version=1.0` + 合法 `status` + 必填 `fallback.text`）的视图值，
- * 走真 `normalizeResultView` → 真 `ResultViewRenderer` → 真 DOM。合成的是「视图值」这一输入，
- * 渲染链、归一化、降级判定全部是产品代码。
+ * **合成夹具声明**（Z-03）：仓内没有 `gauge` 造口（`ListTasksResultViewProvider` 只造 `table`）。
+ * 该条用一个**真工具卡** + 契约合法（`version=1.0` + 合法 `status` + 必填 `fallback.text`）的
+ * 视图值，走真 `normalizeResultView` → 真 `ResultViewRenderer` → 真 DOM。合成的是「视图值」这一
+ * 输入，渲染链、归一化、降级判定全部是产品代码。
  */
 import { expect, test, type Page } from '@playwright/test'
 import {
   LIST_TASKS_MAX_ROWS,
-  assistantBubbles,
   cjkHits,
   createTask,
   expandToolCard,
@@ -60,40 +58,8 @@ async function attachView(page: Page, ids: ToolCardIds, view: Record<string, unk
   }, { messageId: ids.messageId, toolCallId: ids.toolCallId, view })
 }
 
-test.describe('@stub 13d · Z 结果视图（text / fallback）+ I 工具面双语', () => {
-  test('E2E-Z02 text 视图渲染：按纯文本渲染（不解析 markdown、不执行 HTML）、保留原文', async ({ page }) => {
-    await openPanel(page, '/tasks')
-    await send(page, `配置定义 用例-Z02-${unique('t')}`)
-    await expect(page.locator('[data-testid^="tool-card-"]').last()).toBeVisible({ timeout: 60_000 })
-    await waitSettled(page, 60_000)
-    const ids = await lastToolCard(page)
-    expect(ids.messageId).not.toBe('')
-    expect(ids.toolCallId).not.toBe('')
-
-    const text = '一句话结果：**不是加粗** <b>不是标签</b> 第一行\n第二行保留换行'
-    await attachView(page, ids, {
-      version: '1.0',
-      kind: 'text',
-      status: 'ok',
-      description: text,
-      fallback: { text: 'i18n:resultview.fallback.generic' }
-    })
-
-    const node = page.locator('[data-testid="resultview-text"]').last()
-    await expect(node).toBeVisible({ timeout: 15_000 })
-    const rendered = await node.innerText()
-    // 原文逐字保留（markdown 标记与 HTML 标记都当文本，不被解析）
-    expect(rendered).toContain('**不是加粗**')
-    expect(rendered).toContain('<b>不是标签</b>')
-    expect(rendered).toContain('第二行保留换行')
-    // 不解析：容器内没有 b/strong/a 标签被渲染出来
-    expect(await node.locator('b, strong, a').count()).toBe(0)
-    // 纯文本视图自带 whitespace-pre-wrap（换行可见）
-    const whiteSpace = await node.evaluate((el) => window.getComputedStyle(el).whiteSpace)
-    expect(whiteSpace).toBe('pre-wrap')
-  })
-
-  test('E2E-Z03 未知 kind（chart）走 fallback：出降级文案（不是空白），并保留原文兜底', async ({ page }) => {
+test.describe('@stub 13d · Z 结果视图（fallback）+ I 工具面双语', () => {
+  test('E2E-Z03 未知 kind（gauge）走 fallback：出降级文案（不是空白），并保留原文兜底', async ({ page }) => {
     await openPanel(page, '/tasks')
     await send(page, `配置定义 用例-Z03-${unique('t')}`)
     await expect(page.locator('[data-testid^="tool-card-"]').last()).toBeVisible({ timeout: 60_000 })
@@ -102,7 +68,7 @@ test.describe('@stub 13d · Z 结果视图（text / fallback）+ I 工具面双�
 
     await attachView(page, ids, {
       version: '1.0',
-      kind: 'chart',
+      kind: 'gauge',
       status: 'ok',
       fallback: { text: 'i18n:resultview.fallback.generic' },
       data: { inline: { series: [1, 2, 3] } }

@@ -3,10 +3,9 @@
  *
  * 只读复用 `support/helpers.ts` 的公共面（api / 页面驱动 / 夹具构造），不改动任何既有文件。
  *
- * 本域解锁的两条新桩面（见 `scripts/README.md` §2.3c）：
- *   - `tool=<name>&args=<json>` 请求级工具路由（L-02…L-08）；
- *   - `epoch=<nonce-N>` 请求级 epoch 注入（V 域模型侧成功路径）。
- * 两条都是**提示词标记**：同一提示词只发一次工具调用（桩的幂等闸），且续轮只发文本
+ * 本域解锁的新桩面（见 `scripts/README.md` §2.3c）：
+ *   - `tool=<name>&args=<json>` 请求级工具路由（L-02…L-08 / 上传交接）。
+ * 它是**提示词标记**：同一提示词只发一次工具调用（桩的幂等闸），且续轮只发文本
  * （收敛契约 ③），因此「一轮一条请求级工具」是本域用例的固定形态。
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
@@ -130,20 +129,13 @@ export function handoffCard(page: Page) {
 /**
  * 建立一张真实的上传交接卡。
  *
- * 两种入口（都是产品既有路径）：
- *   - `ref` 变体：先让模型自己 `ui_snapshot`（快照闸的合法来源），再**新建对话**发 `ui_request_upload`。
- *     必须换新会话：桩的收敛契约 ③ 规定"上下文已有 role=tool 就只发文本"，
- *     同一会话的第二轮请求级工具路由永远退化成文本轮。
- *   - 缺省变体：不带 ref ⇒ 产品取区域声明的 `uploadEntry`（不走快照闸），一轮即可。
+ * 缺省：不带 ref ⇒ 产品取区域声明的 `uploadEntry`，一轮即可。
+ * `ref` 变体：显式指定入口（当前上传逻辑只要求 ref 能反查到已注册区域，不再依赖界面快照），
+ * 同样一轮发出，不额外制造快照轮。
  */
 export async function startUploadHandoff(page: Page, options: { ref?: string } = {}): Promise<void> {
   const args: Record<string, unknown> = { accept: ['xlsx'] }
   if (options.ref !== undefined) args.ref = options.ref
-  if (options.ref !== undefined) {
-    await sendPrompt(page, `tool=ui_snapshot&args={"limit":40,"kinds":["button","input"]} ${uniq('snap')}`)
-    await page.locator('[data-testid="new-chat"]').click()
-    await expect(page.locator('[data-testid="empty-state"]')).toBeVisible({ timeout: 20_000 })
-  }
   await sendPromptUnsettled(page, `tool=ui_request_upload&args=${JSON.stringify(args)} ${uniq('handoff')}`)
   await expect(handoffCard(page)).toBeVisible({ timeout: 40_000 })
 }
@@ -261,7 +253,7 @@ export async function taskJobs(request: APIRequestContext, taskId: number, jobTy
  * 在真页面里 import 应用**真实加载过**的模块实例。
  *
  * 为什么不能 `import('/src/utils/ai-regions.ts')`：dev server 的 HMR 会给改动过的模块加 `?t=`，
- * 裸路径拿到的是另一份实例（epoch / 快照闸 / 区域表都是模块级状态）。按 `performance` 的
+ * 裸路径拿到的是另一份实例（epoch / 区域表都是模块级状态）。按 `performance` 的
  * 真实资源名取同一份 —— 与 `helpers-vl.ts` 同源做法（本文件自带一份，避免跨域助手耦合）。
  */
 export async function installImporter(page: Page): Promise<void> {
@@ -277,37 +269,6 @@ export async function installImporter(page: Page): Promise<void> {
   await page.evaluate(install).catch(() => undefined)
 }
 
-/**
- * 在页面里做一次**真快照**（产品的 `aiSnapshot`，真 DOM 遍历）并回读当前 epoch。
- *
- * 为什么要用例自己发起：桩的收敛契约 ③ 使"同一会话第二轮只发文本"，而
- * `registerAiRegion` 每次注册都会推 epoch —— 换新会话时区域重建会把上一轮的快照闸打失效。
- * 因此「模型先 ui_snapshot、再 ui_*」这条两轮链在同一个 epoch 里不可达；
- * 用例改为用产品同一个快照函数开闸（判据仍是产品自己的快照闸 + epoch 围栏）。
- */
-export async function snapshotAndEpoch(page: Page, args: Record<string, unknown> = { limit: 40 }): Promise<string> {
-  await installImporter(page)
-  return page.evaluate(async (snapshotArgs) => {
-    const host = window as unknown as { __unlockImport?: (path: string) => Promise<unknown> }
-    const load = async (path: string) => (host.__unlockImport ? host.__unlockImport(path) : import(path))
-    const dom = await load('/src/utils/ai-dom-tools.ts') as { aiSnapshot: (args: Record<string, unknown>) => unknown }
-    const regions = await load('/src/utils/ai-regions.ts') as { currentAiEpoch: () => string }
-    dom.aiSnapshot(snapshotArgs)
-    return regions.currentAiEpoch()
-  }, args)
-}
-
-/** 页面当前 epoch（`<6 位 nonce>-<计数器>`；V 域请求级 epoch 注入的取值来源）。 */
-export async function epochOf(page: Page): Promise<string> {
-  await installImporter(page)
-  return page.evaluate(async () => {
-    const host = window as unknown as { __unlockImport?: (path: string) => Promise<unknown> }
-    const load = async (path: string) => (host.__unlockImport ? host.__unlockImport(path) : import(path))
-    const regions = await load('/src/utils/ai-regions.ts') as { currentAiEpoch: () => string }
-    return regions.currentAiEpoch()
-  })
-}
-
 /** 读 store 里的活动交接态（断言"卡是否还活着"的离散量）。 */
 export async function activeHandoff(page: Page): Promise<{ toolCallId: string; status: string; ref: string | null } | null> {
   await installImporter(page)
@@ -318,32 +279,6 @@ export async function activeHandoff(page: Page): Promise<{ toolCallId: string; s
     const store = mod.useAiStore()
     const handoff = store.activeUploadHandoff as { toolCallId: string; status: string; ref: string | null } | null
     return handoff === null ? null : { toolCallId: handoff.toolCallId, status: handoff.status, ref: handoff.ref }
-  })
-}
-
-/** 页面里的 UI 原语运行时（写动词配额 / 撤销栈 / 播报 / epoch）。 */
-export async function uiRuntime(page: Page): Promise<{
-  writeCount: number
-  undo: unknown
-  announcement: string | null
-  epoch: string
-}> {
-  await installImporter(page)
-  return page.evaluate(async () => {
-    const host = window as unknown as { __unlockImport?: (path: string) => Promise<unknown> }
-    const load = async (path: string) => (host.__unlockImport ? host.__unlockImport(path) : import(path))
-    const dom = await load('/src/utils/ai-dom-tools.ts') as {
-      uiWriteVerbCount: () => number
-      peekUiUndo: () => unknown
-      peekUiAnnouncement: () => string | null
-    }
-    const regions = await load('/src/utils/ai-regions.ts') as { currentAiEpoch: () => string }
-    return {
-      writeCount: dom.uiWriteVerbCount(),
-      undo: dom.peekUiUndo(),
-      announcement: dom.peekUiAnnouncement(),
-      epoch: regions.currentAiEpoch()
-    }
   })
 }
 

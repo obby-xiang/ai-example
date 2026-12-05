@@ -418,8 +418,6 @@
       "notRetryable": "该表单已无法继续提交，请取消后让 AI 重新发起",
       "unsupportedType": "字段「{label}」的类型暂不支持，未渲染。请让 AI 重新发起表单。",
       "cascadeCleared": "已清空「{fields}」（新条件下不再适用）",
-      "advancedExpand": "更多条件（{count}）",
-      "advancedCollapse": "收起高级条件",
       "hintSeparator": "；",
       "hint": {
         "required": "必填",
@@ -559,12 +557,9 @@
         "HOST_FORM_PARK_FAILED": "表单未能打开，本次未执行；请稍后重试。",
         "WIZARD_ARGUMENTS_REJECTED": "参数不符合当前向导操作要求，本次未执行；请核对配置项和筛选条件后重试。",
         "SHEET_ARGUMENTS_REJECTED": "表格参数不完整或超出允许范围，本次未执行；请调整后重试。",
-        "UI_PRIMITIVE_ARGUMENTS_REJECTED": "界面操作参数不符合要求，本次未执行；请重新获取界面快照后再试。",
+        "UI_PRIMITIVE_ARGUMENTS_REJECTED": "上传请求参数不符合要求，本次未执行；请重新发起上传。",
         "UI_HIGHLIGHTED": "已高亮「{target}」，可在左侧工作区查看。",
-        "UI_PRECONDITION_CHANGED": "该控件已有手动修改。如需覆盖，请先确认。",
         "MANUAL_ACTION": "此操作需要你手动完成。",
-        "MANUAL_FILE_PICK": "请在文件选择卡片中选择文件。",
-        "CONSEQUENTIAL_ACTION": "此操作需要确认后才会执行。",
         "FRONTEND_EXECUTOR_FAILED": "操作未完成，请重试。",
         "UNCERTAIN_RECOVERY": "无法确认这一步之前是否已经执行；本页没有重复执行。请先核对页面结果，再继续。",
         "REJECTED": "已拒绝，本次未执行。",
@@ -1051,24 +1046,6 @@
     "download_templates": {
       "title": "下载模板"
     },
-    "ui_snapshot": {
-      "title": "查看界面"
-    },
-    "ui_click": {
-      "title": "点击界面元素"
-    },
-    "ui_fill": {
-      "title": "填写输入框"
-    },
-    "ui_select": {
-      "title": "选择选项"
-    },
-    "ui_scroll": {
-      "title": "滚动界面"
-    },
-    "ui_highlight": {
-      "title": "高亮界面元素"
-    },
     "ui_request_upload": {
       "title": "请用户选择文件"
     },
@@ -1479,17 +1456,11 @@
       "noTaskDesc": "导出向导需要挂在一条导出任务上（作业结果按任务存储）。可直接创建任务进入，或从任务中心点任务标题进入。",
       "createAndEnter": "创建导出任务并进入",
       "selectedSummary": "已选 {count} 个配置项；存在依赖关系的配置项将按依赖顺序导出。",
-      "emptySelect": "请先在第 1 步选择配置项",
-      "reExport": "重新导出",
-      "startExport": "开始导出",
-      "countRows": "查询精确行数",
-      "exactRowCount": "当前条件精确命中 {count} 行",
       "downloadCurrent": "下载当前配置项 xlsx",
       "downloadChecked": "打包下载勾选（{count}）",
       "optionLabel": "{name}（{rows} 行）",
       "steps": {
         "select": "选择配置",
-        "query": "查询配置",
         "export": "导出配置"
       },
       "taskBound": "任务 #{id}",
@@ -1504,13 +1475,6 @@
         "text": "下面显示的是第 {batch} 次导出的结果（旧结果，共 {count} 个文件）；第 {jobBatch} 次导出作业（#{jobId}，{status}）完成并载入新文件后才会替换。在此之前下载 / 保存拿到的是这一批旧文件。",
         "unknownStatus": "未知",
         "tabSuffix": " · 第 {batch} 次（旧结果）"
-      },
-      "conditionInput": {
-        "invalid": "查询条件里有未填值的字段：{issues}。这些字段会被丢弃并变成“无条件 = 导出全部”，已阻止保存与开始导出。请补上值或改用「为空 / 不为空」；确实要清空条件请显式清空。",
-        "issue": "{field}（{reason}）",
-        "separator": "；",
-        "emptyValue": "缺少取值",
-        "emptyIn": "包含于的取值列表为空"
       },
       "msg": {
         "defsLoadFailed": "配置定义未能加载，当前选择和筛选条件已保留。请重试。",

@@ -58,10 +58,6 @@ public class ExportStartForm extends HostForm {
         return TOOL_CALL_ID_PREFIX + (runId == null ? "" : runId + "-") + taskId;
     }
 
-    public boolean parkIfDueAtExport(String runId, AiContext context, List<Message> history) {
-        return parkIfDueAtExportResult(runId, context, history) == ParkResult.PARKED;
-    }
-
     public ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history) {
         return parkIfDueAtExportResult(runId, context, history, false);
     }

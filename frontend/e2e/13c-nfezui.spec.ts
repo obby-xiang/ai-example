@@ -1,17 +1,12 @@
 /**
- * 真机 E2E 批② · 13c —— U 域（撤销族）+ I 域（i18n 双语）+ Z-04（空视图）
+ * 真机 E2E 批② · 13c —— I 域（i18n 双语）+ Z-04（空视图）
  *
- * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.19 / §2.20 / §2.18
+ * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.20 / §2.18
  *
  * 运行：
  *   cd frontend && npx playwright test --config e2e/playwright.nfezui.config.ts e2e/13c-nfezui.spec.ts
  *
- * 撤销面的口径说明（重要）：`ui_*` 的**模型路径**在桩里带固定 epoch（`a1b2c3-1`），而 epoch 是
- * 每页随机 —— 桩永远进不了写动词（05-visop 已用"真模块真 DOM"绕开同一处）。本文件因此：
- *   - 元素选择/快照闸/风险分级/撤销栈/撤销回写**全部走真模块真 DOM**（`/src/utils/ai-dom-tools.ts`）；
- *   - 撤销按钮与卡面渲染走**真组件真点击**；
- *   - 唯一被用例直接赋值的是「帧 → store」这两跳（`uiUndoEntry` / `uiUndoToolCallId`），
- *     它们在生产里由 `runFrontendTool` 在收到 frontend_tool_request 后写入。
+ * 说明：界面撤销族（U 域）随通用界面原语与撤销栈一并退役；本文件只保留 i18n 与空视图。
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,7 +14,6 @@ import { expect, test, type Page } from '@playwright/test'
 import {
   assistantBubbles,
   cjkHits,
-  createImportTaskAtUpload,
   createTask,
   deleteAllTasks,
   expandToolCard,
@@ -27,8 +21,6 @@ import {
   listTasks,
   openPanel,
   send,
-  sessionIdOf,
-  storeEval,
   switchToChinese,
   switchToEnglish,
   userBubbles,
@@ -75,174 +67,7 @@ async function panelTextWithoutIdentityOptions(page: Page): Promise<string> {
   })
 }
 
-const IMPORT_PAGE = '/import'
 const unique = (tag: string): string => `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-
-interface MutateClickResult {
-  ref: string
-  before: string | null
-  after: string | null
-  outcome: string
-  hasUndo: boolean
-  kind: string
-}
-
-/** 走真模块做一次 mutate-local 点击（快照闸 + 风险分级 + 撤销栈都是产品真路径）。 */
-async function mutateLocalClick(page: Page): Promise<MutateClickResult> {
-  return page.evaluate(async () => {
-    const dom = await import('/src/utils/ai-dom-tools.ts') as unknown as {
-      aiSnapshot: (args: Record<string, unknown>) => { result?: string }
-      aiClick: (args: Record<string, unknown>) => Promise<{ outcome?: string; result?: string }>
-      peekUiUndo: () => { kind?: string } | null
-    }
-    const reg = await import('/src/utils/ai-regions.ts') as unknown as { currentAiEpoch: () => string }
-    const target = document.querySelector('[data-ai-undo="retoggle"]') as HTMLElement | null
-    const ref = target?.getAttribute('data-ai-ref') ?? ''
-    const before = target?.getAttribute('aria-checked') ?? null
-    dom.aiSnapshot({ limit: 40 })
-    const click = await dom.aiClick({ ref, epoch: reg.currentAiEpoch() })
-    const entry = dom.peekUiUndo() as { kind?: string } | null
-    return {
-      ref,
-      before,
-      after: target?.getAttribute('aria-checked') ?? null,
-      outcome: click.outcome ?? '',
-      hasUndo: entry !== null,
-      kind: entry?.kind ?? ''
-    }
-  })
-}
-
-test.describe('@stub 13c · U 撤销族', () => {
-  test('E2E-U01 界面撤销点出现：mutate-local 点击成功后，仅归属卡上出现撤销行', async ({ page, request }) => {
-    const taskId = await createImportTaskAtUpload(request)
-    await openPanel(page, `${IMPORT_PAGE}?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/UPLOAD', { timeout: 30_000 })
-
-    // 先有一张前端工具卡（真 frontend_tool_request → 卡面），撤销行只能挂在它自己的卡上
-    await send(page, `scenario=UI-CLICK 用例-U01-${unique('c')}`)
-    const toolCallId = await lastToolCallId(page)
-    expect(toolCallId.length).toBeGreaterThan(0)
-    await waitSettled(page, 60_000)
-    await expect(page.locator('[data-testid="ui-undo-row"]')).toHaveCount(0)
-
-    const click = await mutateLocalClick(page)
-    // 前端工具结局八态里「成功」的实发值是 'ok'（'succeeded' 是段状态名，不是 outcome）
-    expect(click.outcome).toBe('ok')
-    expect(click.hasUndo).toBe(true)
-    expect(click.kind).toBe('retoggle')
-    expect(click.before).not.toBe(click.after)
-
-    // 帧 → store 的两跳（生产由 runFrontendTool 写入）：指向那张真实工具卡
-    await storeEval(page, (store, arg) => {
-      const ai = store as unknown as { syncUiRuntimeState: () => void; uiUndoToolCallId: string | null }
-      ai.syncUiRuntimeState()
-      ai.uiUndoToolCallId = arg as string
-      return true
-    }, toolCallId)
-
-    await expandToolCard(page, toolCallId)
-    const row = page.locator('[data-testid="ui-undo-row"]')
-    await expect(row).toHaveCount(1)
-    await expect(row).toBeVisible()
-    await expect(row.locator('[data-testid="ui-undo-button"]')).toBeVisible()
-    // 归属正确：撤销行就在那张工具的卡体内（卡外无第二份）
-    await expect(page.locator(`[data-testid="tool-card-${toolCallId}"] [data-testid="ui-undo-row"]`)).toHaveCount(1)
-  })
-
-  test('E2E-U02 撤销恢复原值：真点撤销钮 → 控件回到点击前状态 + 回执文案 + 读屏播报', async ({ page, request }) => {
-    const taskId = await createImportTaskAtUpload(request)
-    await openPanel(page, `${IMPORT_PAGE}?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/UPLOAD', { timeout: 30_000 })
-
-    await send(page, `scenario=UI-CLICK 用例-U02-${unique('c')}`)
-    const toolCallId = await lastToolCallId(page)
-    await waitSettled(page, 60_000)
-
-    const click = await mutateLocalClick(page)
-    // 前端工具结局八态里「成功」的实发值是 'ok'（'succeeded' 是段状态名，不是 outcome）
-    expect(click.outcome).toBe('ok')
-    await storeEval(page, (store, arg) => {
-      const ai = store as unknown as { syncUiRuntimeState: () => void; uiUndoToolCallId: string | null }
-      ai.syncUiRuntimeState()
-      ai.uiUndoToolCallId = arg as string
-      return true
-    }, toolCallId)
-    await expandToolCard(page, toolCallId)
-
-    await expect(page.locator('[data-testid="ui-undo-button"]')).toBeVisible()
-    // 点撤销钮（卡体展开是异步的：坐标点击会因按钮位移落空，故走 locator 的命中测试点击）
-    await page.locator('[data-testid="ui-undo-button"]').click()
-
-    await expect(page.locator('[data-testid="ui-undo-row"]')).toHaveCount(0, { timeout: 20_000 })
-    // 控件回到点击前（逐值相等：aria-checked 复原）
-    const restored = await page.locator('[data-ai-undo="retoggle"]').first().getAttribute('aria-checked')
-    expect(restored).toBe(click.before)
-    // 回执文案（notice 槽）+ 读屏播报（aria-live 区非空）
-    await expect(page.locator('[data-testid="notice-bar"]')).toContainText('已撤销')
-  })
-
-  test('E2E-U03 撤销深度 1：撤销一次后按钮消失，不可二次撤销', async ({ page, request }) => {
-    const taskId = await createImportTaskAtUpload(request)
-    await openPanel(page, `${IMPORT_PAGE}?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/UPLOAD', { timeout: 30_000 })
-    await send(page, `scenario=UI-CLICK 用例-U03-${unique('c')}`)
-    const toolCallId = await lastToolCallId(page)
-    await waitSettled(page, 60_000)
-
-    const click = await mutateLocalClick(page)
-    expect(click.hasUndo).toBe(true)
-    await storeEval(page, (store, arg) => {
-      const ai = store as unknown as { syncUiRuntimeState: () => void; uiUndoToolCallId: string | null }
-      ai.syncUiRuntimeState()
-      ai.uiUndoToolCallId = arg as string
-      return true
-    }, toolCallId)
-    await expandToolCard(page, toolCallId)
-    await page.locator('[data-testid="ui-undo-button"]').click()
-    await expect(page.locator('[data-testid="ui-undo-row"]')).toHaveCount(0)
-
-    // 深度 1：撤销栈空；再调用一次只得到「没有可撤销的界面操作」，不产生假回执
-    const second = await storeEval(page, async (store) => {
-      const ai = store as unknown as { undoLastUiAction: () => Promise<string> }
-      return ai.undoLastUiAction()
-    })
-    expect(second).toContain('没有可撤销')
-    await expect(page.locator('[data-testid="ui-undo-row"]')).toHaveCount(0)
-  })
-
-  test('E2E-U07 撤销不跨刷新/跨会话：撤销栈是内存态，刷新与新建对话后都不出现撤销钮', async ({ page, request }) => {
-    const taskId = await createImportTaskAtUpload(request)
-    await openPanel(page, `${IMPORT_PAGE}?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/UPLOAD', { timeout: 30_000 })
-    await send(page, `scenario=UI-CLICK 用例-U07-${unique('c')}`)
-    const toolCallId = await lastToolCallId(page)
-    await waitSettled(page, 60_000)
-
-    const click = await mutateLocalClick(page)
-    expect(click.hasUndo).toBe(true)
-    await storeEval(page, (store, arg) => {
-      const ai = store as unknown as { syncUiRuntimeState: () => void; uiUndoToolCallId: string | null }
-      ai.syncUiRuntimeState()
-      ai.uiUndoToolCallId = arg as string
-      return true
-    }, toolCallId)
-    await expandToolCard(page, toolCallId)
-    await expect(page.locator('[data-testid="ui-undo-button"]')).toBeVisible()
-
-    // ① 真刷新 ⇒ 撤销栈（内存态）归零：页面上没有任何撤销钮
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('[data-testid="ui-undo-row"]')).toHaveCount(0)
-
-    // ② 新建对话 ⇒ 换会话收口（resetUiSurfaces），撤销点不跨会话
-    const sidBefore = await sessionIdOf(page)
-    await page.locator('[data-testid="new-chat"]').click()
-    await expect(page.locator('[data-testid="empty-state"]')).toBeVisible({ timeout: 20_000 })
-    expect(await sessionIdOf(page)).not.toBe(sidBefore)
-    await expect(page.locator('[data-testid="ui-undo-row"]')).toHaveCount(0)
-  })
-})
 
 test.describe('@stub 13c · I i18n 双语', () => {
   test('E2E-I01 zh→en 全局面板切换：面板头/空态/输入区/提示条转英文，无中文残留', async ({ page }) => {

@@ -50,7 +50,7 @@ import static org.mockito.Mockito.when;
  * <b>取消收尾被写门拒绝后必须有接管者</b>（主 CI run 40211303032 · AIE2E-W-30 的回归位）。
  *
  * <h2>现场（boot.log:6724-6748，runId 3fef5d65-…）</h2>
- * 首个工具 {@code ui_scroll}（FRONTEND）刚发出请求帧，取消就落了下来。日志里<b>没有</b>
+ * 首个工具 {@code navigate_to}（FRONTEND）刚发出请求帧，取消就落了下来。日志里<b>没有</b>
  * {@code approval_park}/{@code tool_call_park} —— 取消来自 {@code ConfirmGate#await} 的等待循环，
  * 该轮随后由驱动线程在 {@code cancelTerminal} 收尾。收尾被<b>唯一写门</b>拒绝：
  * {@code 续跑权只读：拒绝取消态 DB 历史/快照/记忆（租约设施不可用（无法确认是否仍持有））}
@@ -589,7 +589,7 @@ class CancelFinalizeHandoffTest {
 	private PendingToolCall seedPending(RunSnapshot snapshot) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("ui_scroll");
+		pending.setName("navigate_to");
 		pending.setKind(PendingToolCall.KIND_FRONTEND);
 		pending.setStatus(PendingToolCall.PENDING);
 		pending.setReq(Boolean.TRUE);

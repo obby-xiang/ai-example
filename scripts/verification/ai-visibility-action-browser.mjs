@@ -10,7 +10,7 @@ import {setTimeout as sleep} from 'node:timers/promises'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const frontendRequire = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const scenarios = new Set(['C-147', 'C-148', 'C-151', 'C-152'])
+const scenarios = new Set(['C-147', 'C-151', 'C-152'])
 const localHosts = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 const terminalParts = new Set(['succeeded', 'failed', 'rejected', 'blocked', 'expired', 'unknown', 'cancelled', 'skipped', 'timeout'])
 const terminalRuns = new Set(['DONE', 'FAILED', 'CANCELLED'])
@@ -867,12 +867,12 @@ function safeSnapshot(snapshot) {
   }
 }
 
-async function beginTool(context, name, args, epoch = null) {
+async function beginTool(context, name, args) {
   const {browser} = context
   const before = await browser.snapshot()
   const beforeIds = new Set(before.messages.flatMap((message) => message.parts.map((part) => part.toolCallId).filter(Boolean)))
   const nonce = randomUUID()
-  const prompt = `tool=${name}&args=${JSON.stringify(args)}${epoch ? ` epoch=${epoch}` : ''} verification=${nonce}`
+  const prompt = `tool=${name}&args=${JSON.stringify(args)} verification=${nonce}`
   await browser.sendPrompt(prompt)
   const found = await browser.waitFor(`(() => {
     const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
@@ -965,8 +965,8 @@ async function finishTool(context, begun, name, expectSuccess = true) {
   return {toolCallId: begun.toolCallId, runId, snapshot, history, run, target, resultText: target.part.result}
 }
 
-async function sendTool(context, name, args, expectSuccess = true, epoch = null) {
-  const begun = await beginTool(context, name, args, epoch)
+async function sendTool(context, name, args, expectSuccess = true) {
+  const begun = await beginTool(context, name, args)
   context.checks.require(`${name}.not-hitl`, begun.pending === false, 'automatic frontend execution', begun)
   return await finishTool(context, begun, name, expectSuccess)
 }
@@ -1021,115 +1021,6 @@ async function runC147(context) {
     && workspace.step === 'QUERY_COND' && workspace.selectedDefs.length === 1 && workspace.selectedDefs[0] === 'CURRENCY'
     && canonicalJson(workspace.queryConditions).includes('CNY'), 'real workspace has CNY condition draft', safeSnapshot(results.at(-1).snapshot).workspace)
   context.evidenceExtra.toolRuns = results.map((result) => ({toolCallId: result.toolCallId, runId: result.runId, name: result.target.part.name}))
-}
-
-function geometryEvidence(state, expectedValue = null) {
-  if (!state) return null
-  const {value, ...geometry} = state
-  return {
-    ...geometry,
-    value: textEvidence(value),
-    valueMatchesExpected: expectedValue === null ? null : value === expectedValue
-  }
-}
-
-async function setGeometryFixture(browser, mode) {
-  const state = await browser.evaluate(`(() => {
-    const el = document.querySelector('[data-ai-ref="export.selectDefs.search"]')
-    if (!el) return null
-    window.__aiVisibilityOriginalStyle = el.style.cssText
-    window.scrollTo(0, 0)
-    if (${JSON.stringify(mode)} === 'scrollable') el.style.marginTop = '1400px'
-    else el.style.cssText += ';position:fixed;top:2000px;left:16px;z-index:9999'
-    const rect = el.getBoundingClientRect()
-    const input = el.matches('input,textarea') ? el : el.querySelector('input,textarea')
-    return {
-      top: rect.top,
-      bottom: rect.bottom,
-      viewportHeight: window.innerHeight,
-      scrollHeight: document.documentElement.scrollHeight,
-      value: input?.value ?? ''
-    }
-  })()`, false)
-  return geometryEvidence(state)
-}
-
-async function geometryState(browser, expectedValue) {
-  const state = await browser.evaluate(`(() => {
-    const el = document.querySelector('[data-ai-ref="export.selectDefs.search"]')
-    if (!el) return null
-    const rect = el.getBoundingClientRect()
-    const input = el.matches('input,textarea') ? el : el.querySelector('input,textarea')
-    const hit = rect.width > 0 && rect.height > 0
-      ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null
-    return {
-      top: rect.top,
-      bottom: rect.bottom,
-      viewportHeight: window.innerHeight,
-      value: input?.value ?? '',
-      visibleInViewport: rect.bottom > 0 && rect.top < window.innerHeight && rect.width > 0 && rect.height > 0,
-      fullyInViewport: rect.top >= 0 && rect.bottom <= window.innerHeight
-        && rect.left >= 0 && rect.right <= window.innerWidth && rect.width > 0 && rect.height > 0,
-      hitTarget: !!(hit && (el.contains(hit) || hit.contains(el)))
-    }
-  })()`, false)
-  return geometryEvidence(state, expectedValue)
-}
-
-async function restoreGeometryFixture(browser) {
-  return await browser.evaluate(`(() => {
-    const el = document.querySelector('[data-ai-ref="export.selectDefs.search"]')
-    if (el && typeof window.__aiVisibilityOriginalStyle === 'string') el.style.cssText = window.__aiVisibilityOriginalStyle
-    delete window.__aiVisibilityOriginalStyle
-    return !window.__aiVisibilityOriginalStyle
-  })()`, false)
-}
-
-async function runC148(context) {
-  await prepareTask(context, 'empty')
-  await openFixture(context)
-  const baseline = await businessSnapshot(context.api, context.taskId)
-  const searchReady = `(() => {
-    const el = document.querySelector('[data-ai-ref="export.selectDefs.search"]')
-    return !!(el && el.isConnected && el.getClientRects().length > 0)
-  })()`
-  await context.browser.waitFor(searchReady, 'C-148.search-element-not-mounted')
-  const snapshot = await sendTool(context, 'ui_snapshot', {limit: 40, kinds: ['input']})
-  const searchInSnapshot = snapshot.resultText.includes('[export.selectDefs.search]')
-  context.checks.require('C-148.snapshot.search-registered', searchInSnapshot,
-    'real ui_snapshot contains export.selectDefs.search, proving AI region registration', {contains: searchInSnapshot})
-  const epoch = /\bepoch=([a-z0-9]{6}-\d{1,6})\b/.exec(snapshot.resultText)?.[1] ?? null
-  context.checks.require('C-148.epoch.real', epoch !== null, 'epoch obtained from real ui_snapshot result', epoch)
-  const before = await setGeometryFixture(context.browser, 'scrollable')
-  context.checks.require('C-148.offscreen.constructed', before && before.top > before.viewportHeight && before.scrollHeight > before.viewportHeight,
-    'real element starts below viewport with scrollable document', before)
-  await sendTool(context, 'ui_fill', {ref: 'export.selectDefs.search', value: 'CNY', epoch: 'a1b2c3-1'}, true, epoch)
-  const afterFill = await geometryState(context.browser, 'CNY')
-  context.checks.require('C-148.scroll-and-write', afterFill?.valueMatchesExpected === true
-    && afterFill.fullyInViewport && afterFill.hitTarget,
-  'tool scrolled the real element fully into viewport, preserved hit-testing and wrote CNY', afterFill)
-  await restoreGeometryFixture(context.browser)
-  await context.browser.waitFor(searchReady, 'C-148.search-element-not-remounted')
-  const snapshot2 = await sendTool(context, 'ui_snapshot', {limit: 40, kinds: ['input']})
-  const searchInSecondSnapshot = snapshot2.resultText.includes('[export.selectDefs.search]')
-  context.checks.require('C-148.snapshot.second-search-registered', searchInSecondSnapshot,
-    'second real ui_snapshot also contains the registered search element', {contains: searchInSecondSnapshot})
-  const epoch2 = /\bepoch=([a-z0-9]{6}-\d{1,6})\b/.exec(snapshot2.resultText)?.[1] ?? null
-  context.checks.require('C-148.epoch.second', epoch2 !== null, 'second real epoch', epoch2)
-  const impossible = await setGeometryFixture(context.browser, 'impossible')
-  context.checks.require('C-148.impossible.constructed', impossible?.top > impossible?.viewportHeight,
-    'fixed real element cannot be reached by document scrolling', impossible)
-  const rejected = await sendTool(context, 'ui_fill', {ref: 'export.selectDefs.search', value: 'USD', epoch: 'a1b2c3-1'}, false, epoch2)
-  const afterRejected = await geometryState(context.browser, 'CNY')
-  context.checks.require('C-148.impossible.no-write', afterRejected?.valueMatchesExpected === true
-    && afterRejected.visibleInViewport === false, 'unreachable element remains offscreen and its value is unchanged', afterRejected)
-  context.checks.require('C-148.impossible.fast-terminal', rejected.run.snapshot?.status !== 'SUSPENDED', 'no pending receipt', rejected.run.snapshot?.status)
-  context.checks.require('C-148.geometry.cleanup', await restoreGeometryFixture(context.browser) === true, 'fixture style restored', null)
-  const finalBusiness = await businessSnapshot(context.api, context.taskId)
-  assertBusinessStable(context, baseline, finalBusiness, 'C-148')
-  context.checks.require('C-148.business.zero-side-effect', finalBusiness.fingerprint === baseline.fingerprint,
-    baseline.fingerprint, finalBusiness.fingerprint)
-  context.evidenceExtra.geometry = {before, afterFill, impossible, afterRejected}
 }
 
 async function runC151(context) {
@@ -1450,7 +1341,7 @@ const rounds = []
 const seenSessions = new Set()
 const seenRunIds = new Set()
 const seenToolCallIds = new Set()
-const expectedRunCounts = {'C-147': 4, 'C-148': 4, 'C-151': 1, 'C-152': 2}
+const expectedRunCounts = {'C-147': 4, 'C-151': 1, 'C-152': 2}
 let fatal = null
 
 for (let round = 1; round <= 3; round += 1) {
@@ -1480,7 +1371,6 @@ for (let round = 1; round <= 3; round += 1) {
     if (seenSessions.has(sessionId)) throw new VerificationFailure('SESSION_NOT_FRESH')
     seenSessions.add(sessionId)
     if (config.scenario === 'C-147') await runC147(context)
-    if (config.scenario === 'C-148') await runC148(context)
     if (config.scenario === 'C-151') await runC151(context)
     if (config.scenario === 'C-152') await runC152(context)
     const expectedRunCount = expectedRunCounts[config.scenario]

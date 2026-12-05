@@ -147,16 +147,27 @@ describe('resultview · 白名单降级（§4-规则 1 / §7.2-3）', () => {
     expect(normalizeResultView(view({ fallback: { text: '  ', format: 'plain' } })).view).toBeNull()
   })
 
-  it('chart / form 在 v1 只占位 ⇒ 走 fallback', () => {
-    expect(normalizeResultView(view({ kind: 'chart' })).view).toBeNull()
-    expect(normalizeResultView(view({ kind: 'form' })).view).toBeNull()
+  it('非 ERROR text 一律不归一（ok / partial / empty）且不可渲', () => {
+    expect(normalizeResultView(view({kind: 'text', columns: undefined, data: undefined})).view).toBeNull()
+    expect(normalizeResultView(view({
+      kind: 'text', status: 'partial', columns: undefined, data: undefined
+    })).view).toBeNull()
+    expect(normalizeResultView(view({
+      kind: 'text', status: 'empty', columns: undefined, data: undefined
+    })).view).toBeNull()
+    expect(isRenderableView(view({kind: 'text', columns: undefined, data: undefined}))).toBe(false)
   })
 
-  it('text 视图无需 columns / data', () => {
-    const text = normalizeResultView(view({
-      kind: 'text', columns: undefined, data: undefined, description: 'i18n:some.sentence'
+  it('TEXT/ERROR 仍可归一，保留降级视图', () => {
+    const degraded = normalizeResultView(view({
+      kind: 'text',
+      status: 'error',
+      columns: undefined,
+      data: undefined,
+      error: {code: 'RESULT_VIEW_UNSUPPORTED', message: 'i18n:resultview.fallback.generic'}
     }))
-    expect(text.view?.kind).toBe('text')
+    expect(degraded.view?.kind).toBe('text')
+    expect(degraded.view?.status).toBe('error')
   })
 
   it('非对象输入不崩', () => {
@@ -213,15 +224,14 @@ describe('resultview · 数据引用与规模上限', () => {
  * **一个纯函数**里 —— 渲染器与旧路径各自判一次就等于两套口径（迟早出现"渲了视图又渲原文"）。
  */
 describe('resultview · 旧卡迁移判据 isRenderableView', () => {
-  it('可渲的 table / text 视图 ⇒ true（旧原文盒让位）', () => {
+  it('可渲的 table 视图 ⇒ true；非 ERROR text 不可渲', () => {
     expect(isRenderableView(view())).toBe(true)
-    expect(isRenderableView(view({ kind: 'text', columns: undefined, data: undefined, description: '一句话' })))
-      .toBe(true)
+    expect(isRenderableView(view({ kind: 'text', columns: undefined, data: undefined })))
+      .toBe(false)
   })
 
-  it('不可渲（未知 kind / 未实现 kind / 未知列类型 / 缺 fallback）⇒ false（回落旧原文盒）', () => {
-    expect(isRenderableView(view({ kind: 'chart' }))).toBe(false)
-    expect(isRenderableView(view({ kind: 'form' }))).toBe(false)
+  it('不可渲（未知 kind / 未知列类型 / 缺 fallback）⇒ false（回落旧原文盒）', () => {
+    expect(isRenderableView(view({ kind: 'gauge' as unknown as ResultView['kind'] }))).toBe(false)
     expect(isRenderableView(view({ columns: [{ key: 'a', type: 'rich-html' as never }] }))).toBe(false)
     expect(isRenderableView(view({ fallback: undefined as never }))).toBe(false)
     expect(isRenderableView(null)).toBe(false)

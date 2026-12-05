@@ -639,7 +639,7 @@ class UpstreamErrorRetryPolicyTest {
 	private static ChatResponse toolCallChunk() {
 		return new ChatResponse(List.of(new Generation(AssistantMessage.builder()
 			.content("")
-			.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "ui_snapshot", "{}")))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "navigate_to", "{}")))
 			.build())));
 	}
 

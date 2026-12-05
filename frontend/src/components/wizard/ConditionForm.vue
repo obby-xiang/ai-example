@@ -6,46 +6,44 @@
       `aria-live="polite"` 让读屏与模型都能读到"为什么不行"，不再只有一闪而过的 ElMessage。
     -->
     <div
-      v-if="issues.length > 0 || props.error"
-      role="alert"
-      aria-live="polite"
-      class="mb-2 rounded-[6px] border border-[#f56c6c] bg-[#fef0f0] px-3 py-2 text-xs leading-5 text-[#f56c6c]"
+        v-if="issues.length > 0 || props.error"
+        role="alert"
+        aria-live="polite"
+        class="mb-2 rounded-[6px] border border-[#f56c6c] bg-[#fef0f0] px-3 py-2 text-xs leading-5 text-[#f56c6c]"
     >
       <div class="font-semibold">{{ t('wizard.condition.errors.title') }}</div>
       <ul class="mt-1 list-disc pl-4">
         <li v-for="issue in issues" :key="`${issue.fieldCode}:${issue.code}`">{{ issueText(issue) }}</li>
-        <li v-if="props.error">{{ t('wizard.condition.errors.server', { reason: props.error }) }}</li>
+        <li v-if="props.error">{{ t('wizard.condition.errors.server', {reason: props.error}) }}</li>
       </ul>
     </div>
     <div v-for="(row, index) in rows" :key="index" class="flex gap-2 mb-2 items-center">
       <el-select
-        v-model="row.field"
-        :disabled="props.disabled"
-        :placeholder="t('wizard.condition.field')"
-        class="w-[180px]"
-        v-bind="aiAttrs(row, 'field', { role: 'combobox', 'data-ai-verbs': 'highlight,scroll', 'data-ai-label': aiLabelOf(row, '字段') })"
-        @change="onFieldChange(row)"
+          v-model="row.field"
+          :disabled="props.disabled"
+          :placeholder="t('wizard.condition.field')"
+          class="w-[180px]"
+          @change="onFieldChange(row)"
       >
         <el-option
-          v-for="field in fields"
-          :key="field.code"
-          :label="`${field.label}（${field.code}）`"
-          :value="field.code"
+            v-for="field in fields"
+            :key="field.code"
+            :label="`${field.label}（${field.code}）`"
+            :value="field.code"
         />
       </el-select>
       <el-select
-        :model-value="row.operator"
-        :disabled="props.disabled"
-        :placeholder="t('wizard.condition.operator')"
-        class="w-[130px]"
-        @update:model-value="onOperatorChange(row, $event)"
-        v-bind="aiAttrs(row, 'op', { role: 'combobox', 'data-ai-verbs': 'highlight,scroll', 'data-ai-label': aiLabelOf(row, '操作符') })"
+          :model-value="row.operator"
+          :disabled="props.disabled"
+          :placeholder="t('wizard.condition.operator')"
+          class="w-[130px]"
+          @update:model-value="onOperatorChange(row, $event)"
       >
         <el-option
-          v-for="option in operatorsOf(row.field)"
-          :key="option.value"
-          :label="t(option.labelCode)"
-          :value="option.value"
+            v-for="option in operatorsOf(row.field)"
+            :key="option.value"
+            :label="t(option.labelCode)"
+            :value="option.value"
         />
       </el-select>
 
@@ -54,129 +52,101 @@
              ① `CONTAINS/LIKE/STARTS_WITH` = 文本输入（按标签/编码含匹配）；
              ② `IN` = 多选（命中任一即可）；③ 其余（EQ/NE）= 单选。 -->
         <el-input
-          v-if="isTextOperator(row.operator)"
-          v-model="row.value"
-          :disabled="props.disabled || !hasOperatorValueRequirement(row.operator)"
-          :placeholder="valuePlaceholder(row)"
-          class="w-[180px]"
-          v-bind="aiAttrs(row, 'value', {
-            'data-ai-fill': 'allow',
-            'data-ai-risk': 'mutate-local',
-            'data-ai-verbs': 'fill,highlight,scroll',
-            'data-ai-label': aiLabelOf(row, '取值')
-          })"
+            v-if="isTextOperator(row.operator)"
+            v-model="row.value"
+            :disabled="props.disabled || !hasOperatorValueRequirement(row.operator)"
+            :placeholder="valuePlaceholder(row)"
+            class="w-[180px]"
         />
         <el-select
-          v-else-if="isMultiValueOperator(row.operator)"
-          :model-value="multiValuesOf(row)"
-          multiple
-          :disabled="props.disabled"
-          :placeholder="t('wizard.condition.optionMulti')"
-          class="w-[180px]"
-          clearable
-          filterable
-          @update:model-value="setMultiValues(row, $event)"
-          v-bind="aiAttrs(row, 'value', { role: 'combobox', 'data-ai-verbs': 'highlight,scroll', 'data-ai-label': aiLabelOf(row, '取值') })"
+            v-else-if="isMultiValueOperator(row.operator)"
+            :model-value="multiValuesOf(row)"
+            multiple
+            :disabled="props.disabled"
+            :placeholder="t('wizard.condition.optionMulti')"
+            class="w-[180px]"
+            clearable
+            filterable
+            @update:model-value="setMultiValues(row, $event)"
         >
           <el-option
-            v-for="option in optionsOf(row.field)"
-            :key="option.value"
-            :label="option.label"
-            :value="option.value"
+              v-for="option in optionsOf(row.field)"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
           />
         </el-select>
         <el-select
-          v-else
-          v-model="row.value"
-          :disabled="props.disabled"
-          :placeholder="t('wizard.condition.option')"
-          class="w-[180px]"
-          clearable
-          filterable
-          v-bind="aiAttrs(row, 'value', { role: 'combobox', 'data-ai-verbs': 'highlight,scroll', 'data-ai-label': aiLabelOf(row, '取值') })"
+            v-else
+            v-model="row.value"
+            :disabled="props.disabled"
+            :placeholder="t('wizard.condition.option')"
+            class="w-[180px]"
+            clearable
+            filterable
         >
           <el-option
-            v-for="option in optionsOf(row.field)"
-            :key="option.value"
-            :label="option.label"
-            :value="option.value"
+              v-for="option in optionsOf(row.field)"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
           />
         </el-select>
       </template>
       <template v-else-if="typeOf(row.field) === 'BOOLEAN'">
         <el-select
-          v-model="row.value"
-          :disabled="props.disabled"
-          :placeholder="t('wizard.condition.value')"
-          class="w-[180px]"
-          clearable
-          v-bind="aiAttrs(row, 'value', { role: 'combobox', 'data-ai-verbs': 'highlight,scroll', 'data-ai-label': aiLabelOf(row, '取值') })"
+            v-model="row.value"
+            :disabled="props.disabled"
+            :placeholder="t('wizard.condition.value')"
+            class="w-[180px]"
+            clearable
         >
-          <el-option :label="t('wizard.condition.yes')" value="true" />
-          <el-option :label="t('wizard.condition.no')" value="false" />
+          <el-option :label="t('wizard.condition.yes')" value="true"/>
+          <el-option :label="t('wizard.condition.no')" value="false"/>
         </el-select>
       </template>
       <template v-else-if="typeOf(row.field) === 'DATE'">
         <el-date-picker
-          v-model="row.value"
-          :disabled="props.disabled"
-          type="date"
-          value-format="YYYY-MM-DD"
-          :placeholder="t('wizard.condition.date')"
-          class="w-[180px]"
-          v-bind="aiAttrs(row, 'value', { role: 'textbox', 'data-ai-verbs': 'highlight,scroll', 'data-ai-label': aiLabelOf(row, '日期') })"
+            v-model="row.value"
+            :disabled="props.disabled"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :placeholder="t('wizard.condition.date')"
+            class="w-[180px]"
         />
       </template>
       <template v-else>
         <el-input
-          v-model="row.value"
-          :disabled="props.disabled || !hasOperatorValueRequirement(row.operator)"
-          :placeholder="valuePlaceholder(row)"
-          class="w-[180px]"
-          v-bind="aiAttrs(row, 'value', {
-            'data-ai-fill': 'allow',
-            'data-ai-risk': 'mutate-local',
-            'data-ai-verbs': 'fill,highlight,scroll',
-            'data-ai-label': aiLabelOf(row, '取值')
-          })"
+            v-model="row.value"
+            :disabled="props.disabled || !hasOperatorValueRequirement(row.operator)"
+            :placeholder="valuePlaceholder(row)"
+            class="w-[180px]"
         />
       </template>
 
       <el-input
-        v-if="row.operator === 'BETWEEN'"
-        v-model="row.value2"
-        :disabled="props.disabled"
-        :placeholder="t('wizard.condition.to')"
-        class="w-[140px]"
-        v-bind="aiAttrs(row, 'value2', {
-          'data-ai-fill': 'allow',
-          'data-ai-risk': 'mutate-local',
-          'data-ai-verbs': 'fill,highlight,scroll',
-          'data-ai-label': aiLabelOf(row, '上限')
-        })"
+          v-if="row.operator === 'BETWEEN'"
+          v-model="row.value2"
+          :disabled="props.disabled"
+          :placeholder="t('wizard.condition.to')"
+          class="w-[140px]"
       />
       <el-button
-        :icon="Delete"
-        circle
-        size="small"
-        :disabled="props.disabled"
-        v-bind="aiAttrs(row, 'remove', {
-          'data-ai-risk': 'mutate-local',
-          'data-ai-verbs': 'click,highlight',
-          'data-ai-label': aiLabelOf(row, '删除条件')
-        })"
-        @click="removeRow(index)"
+          :icon="Delete"
+          circle
+          size="small"
+          :disabled="props.disabled"
+          @click="removeRow(index)"
       />
 
     </div>
 
     <div class="flex items-center gap-2">
       <el-button
-        size="small"
-        :icon="Plus"
-        :disabled="props.disabled || fields.length === 0"
-        v-bind="aiAttrs(null, 'add', { 'data-ai-risk': 'mutate-local', 'data-ai-verbs': 'click,highlight', 'data-ai-label': '添加条件' })"
-        @click="addRow"
+          size="small"
+          :icon="Plus"
+          :disabled="props.disabled || fields.length === 0"
+          @click="addRow"
       >{{ t('wizard.condition.add') }}
       </el-button>
       <span class="text-xs text-[#c0c4cc]">{{ hint }}</span>
@@ -185,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
+import {useI18n} from 'vue-i18n'
 /**
  * 动态条件表单（类型感知），供数据浏览等通用条件能力共用。
  *
@@ -193,13 +163,10 @@ import { useI18n } from 'vue-i18n'
  * - 可选操作符随字段类型变（数值/日期有区间，枚举/引用有 IN，字符串有 EMPTY/NOT_EMPTY）；
  * - `BETWEEN` 是前端草案，提交时展开为 GTE + LTE 两条（后端无 BETWEEN）；
  * - 取值为空即视为"该字段未填 → 不提交"（EMPTY/NOT_EMPTY 例外，本就不带值）。
- *
- * AI 标注：传入 `aiRefPrefix` 时，字段、操作符、取值、删除与「添加条件」带 `data-ai-*`；
- * 选择类控件收紧到 `highlight,scroll`，文本取值框提供 `fill` 写入口。
  */
-import { computed, ref, watch } from 'vue'
-import { head } from 'lodash'
-import { Delete, Plus } from '@element-plus/icons-vue'
+import {computed, ref, watch} from 'vue'
+import {head} from 'lodash'
+import {Delete, Plus} from '@element-plus/icons-vue'
 import {
   buildFieldConditions,
   draftContentEqual,
@@ -213,31 +180,28 @@ import {
   type DraftOperator,
   type OperatorOption
 } from '@/types/condition'
-import { EMPTY_FIELD_OPTIONS, parseFieldOptions, type ConfigField, type FieldType } from '@/types/definition'
+import {EMPTY_FIELD_OPTIONS, parseFieldOptions, type ConfigField, type FieldType} from '@/types/definition'
 
-const { t } = useI18n()
+const {t} = useI18n()
 
 const props = withDefaults(
-  defineProps<{
-    fields: readonly ConfigField[]
-    modelValue: ConditionDraftModel
-    hint?: string
-    /** 只读态：逐控件禁用（只读查看用）；与既有 disabled 条件取「或」，不覆盖 */
-    disabled?: boolean
-    /** AI 标注前缀（形如 `export.cond.CURRENCY`）；缺省不标注（数据浏览页零变化） */
-    aiRefPrefix?: string
-    /**
-     * 服务端校验失败的原因（如提交/查询时服务端返回的 400 文案）；与本地校验共用区域内
-     * `role=alert` 承载 —— 不再只靠一闪而过的 ElMessage。
-     */
-    error?: string
-  }>(),
-  {
-    hint: '不设置条件表示导出全部数据',
-    disabled: false,
-    aiRefPrefix: '',
-    error: ''
-  }
+    defineProps<{
+      fields: readonly ConfigField[]
+      modelValue: ConditionDraftModel
+      hint?: string
+      /** 只读态：逐控件禁用（只读查看用）；与既有 disabled 条件取「或」，不覆盖 */
+      disabled?: boolean
+      /**
+       * 服务端校验失败的原因（如提交/查询时服务端返回的 400 文案）；与本地校验共用区域内
+       * `role=alert` 承载 —— 不再只靠一闪而过的 ElMessage。
+       */
+      error?: string
+    }>(),
+    {
+      hint: '不设置条件表示导出全部数据',
+      disabled: false,
+      error: ''
+    }
 )
 
 const emit = defineEmits<{ (event: 'update:modelValue', value: ConditionDraftModel): void }>()
@@ -259,66 +223,38 @@ function rowsFromModel(model: ConditionDraftModel): DraftRow[] {
 }
 
 watch(
-  () => props.modelValue,
-  (model) => {
-    syncing = true
-    rows.value = rowsFromModel(model)
-    syncing = false
-  },
-  { immediate: true, deep: true }
+    () => props.modelValue,
+    (model) => {
+      syncing = true
+      rows.value = rowsFromModel(model)
+      syncing = false
+    },
+    {immediate: true, deep: true}
 )
 
 watch(
-  rows,
-  () => {
-    if (syncing) {
-      return
-    }
-    const model: ConditionDraftModel = emptyDraftModel(props.modelValue.scopeKeys)
-    for (const row of rows.value) {
-      if (!row.field) {
-        continue
+    rows,
+    () => {
+      if (syncing) {
+        return
       }
-      model.fields[row.field] = { operator: row.operator, value: row.value, value2: row.value2 }
-    }
-    // 与外部模型**内容**等价时不再回写（否则"父级回填 → 子级再 emit"会互相触发成环）。
-    // 用内容判据而不是 JSON 全等：父级模型可能带 `verbatim`（原始条件），行重建不出来，
-    // 但那不是一次改动 —— 按 JSON 全等会把它 emit 掉，用户没动条件也会丢原条件。
-    if (draftContentEqual(model, props.modelValue)) {
-      return
-    }
-    emit('update:modelValue', model)
-  },
-  { deep: true }
+      const model: ConditionDraftModel = emptyDraftModel(props.modelValue.scopeKeys)
+      for (const row of rows.value) {
+        if (!row.field) {
+          continue
+        }
+        model.fields[row.field] = {operator: row.operator, value: row.value, value2: row.value2}
+      }
+      // 与外部模型内容等价时不再回写，避免“父级回填 → 子级再 emit”形成循环。
+      if (draftContentEqual(model, props.modelValue)) {
+        return
+      }
+      emit('update:modelValue', model)
+    },
+    {deep: true}
 )
 
 const fieldMap = computed(() => new Map(props.fields.map((field) => [field.code, field])))
-
-/**
- * AI 标注属性：ref = `<前缀>.<字段编码>.<部位>`；未给前缀 / 行还没选字段时不挂任何属性。
- *
- * 只读态统一补 `aria-disabled`：`el-select` / `el-date-picker` 的 root 是 div，
- * 快照的 state 推导读不到原生 `disabled`，不补就会把禁用控件显示成 enabled。
- */
-function aiAttrs(row: DraftRow | null, part: string, extra: Record<string, string> = {}): Record<string, string> {
-  if (!props.aiRefPrefix) {
-    return {}
-  }
-  if (row !== null && !row.field) {
-    return {}
-  }
-  const attrs: Record<string, string> = { ...extra }
-  if (part !== 'add' && props.disabled) {
-    attrs['aria-disabled'] = 'true'
-  }
-  attrs['data-ai-ref'] = row === null ? `${props.aiRefPrefix}.${part}` : `${props.aiRefPrefix}.${row.field}.${part}`
-  return attrs
-}
-
-function aiLabelOf(row: DraftRow, suffix: string): string {
-  const label = fieldMap.value.get(row.field)?.label ?? row.field
-  return `${label} ${suffix}`
-}
 
 function typeOf(code: string): FieldType | null {
   return fieldMap.value.get(code)?.fieldType ?? null
@@ -396,7 +332,7 @@ function addRow(): void {
   if (!first) {
     return
   }
-  rows.value.push({ field: first.code, operator: 'EQ', value: '', value2: '' })
+  rows.value.push({field: first.code, operator: 'EQ', value: '', value2: ''})
 }
 
 function removeRow(index: number): void {
@@ -417,7 +353,7 @@ const draftModel = computed<ConditionDraftModel>(() => {
   const model = emptyDraftModel(props.modelValue.scopeKeys)
   for (const row of rows.value) {
     if (row.field) {
-      model.fields[row.field] = { operator: row.operator, value: row.value, value2: row.value2 }
+      model.fields[row.field] = {operator: row.operator, value: row.value, value2: row.value2}
     }
   }
   return model
@@ -445,5 +381,5 @@ function issueText(issue: ConditionIssue): string {
   })
 }
 
-defineExpose({ fieldConditions, issues })
+defineExpose({fieldConditions, issues})
 </script>

@@ -45,7 +45,7 @@ import static org.mockito.Mockito.when;
  *
  * <h2>现场（run 40247120358 · runId {@code 5df1ce3c…}）</h2>
  * <ol>
- * <li>模型发 {@code ui_click}；{@code SpToolCallingManager} 调 {@code saveSuspended}：快照 SUSPENDED +
+ * <li>模型发 {@code navigate_to}；{@code SpToolCallingManager} 调 {@code saveSuspended}：快照 SUSPENDED +
  *     in-flight + 请求帧公布（此刻 {@code messageJson} 仍是 {@code [SYSTEM, USER]}）；</li>
  * <li>工具执行前的取消检查读到 UNKNOWN（上一轮打断 Redis GET 留下的进程级 5s 退避）⇒
  *     {@code AI_REDIS_UNAVAILABLE}；{@code emitted=false / sideEffect=false} ⇒ 重试判据放行；</li>
@@ -141,7 +141,7 @@ class RetryWithSuspendedToolRoundTest {
 			RunSnapshot suspended = this.store.get(RUN_ID);
 			suspended.setStatus(RunSnapshot.SUSPENDED);
 			suspended.setInFlightToolCalls(List.of(pending));
-			suspended.setAssistantContent("{\"toolCalls\":[{\"id\":\"" + CALL_ID + "\",\"name\":\"ui_click\"}]}");
+			suspended.setAssistantContent("{\"toolCalls\":[{\"id\":\"" + CALL_ID + "\",\"name\":\"navigate_to\"}]}");
 			suspended.setMessageJson(
 					this.codec.serializeAll(List.of(new SystemMessage("系统提示"), new UserMessage("点一下「选择文件」"))));
 			this.store.save(suspended);
@@ -187,7 +187,7 @@ class RetryWithSuspendedToolRoundTest {
 			RunSnapshot suspended = this.store.get(RUN_ID);
 			suspended.setStatus(RunSnapshot.SUSPENDED);
 			suspended.setInFlightToolCalls(List.of(pending));
-			suspended.setAssistantContent("{\"toolCalls\":[{\"id\":\"" + CALL_ID + "\",\"name\":\"ui_click\"}]}");
+			suspended.setAssistantContent("{\"toolCalls\":[{\"id\":\"" + CALL_ID + "\",\"name\":\"navigate_to\"}]}");
 			suspended.setMessageJson(
 					this.codec.serializeAll(List.of(new SystemMessage("系统提示"), new UserMessage("点一下「选择文件」"))));
 			this.store.save(suspended);
@@ -257,7 +257,7 @@ class RetryWithSuspendedToolRoundTest {
 	private static PendingToolCall pendingFrontendCall() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("ui_click");
+		pending.setName("navigate_to");
 		pending.setKind(PendingToolCall.KIND_FRONTEND);
 		pending.setStatus(PendingToolCall.PENDING);
 		pending.setReq(Boolean.TRUE);

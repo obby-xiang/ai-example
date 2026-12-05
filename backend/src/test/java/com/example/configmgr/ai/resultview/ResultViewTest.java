@@ -242,15 +242,6 @@ class ResultViewTest {
 		assertThat(error).containsEntry("code", "RESULT_VIEW_UNSUPPORTED");
 	}
 
-	@Test
-	void textViewNeedsNoColumnsAndKeepsTheSentence() {
-		ResultView view = ResultViews.text("rv-text", null, "i18n:resultview.test.sentence", FALLBACK);
-		Map<String, Object> map = view.toMap();
-		assertThat(map).containsEntry("kind", "text").containsEntry("status", "ok");
-		assertThat(map).doesNotContainKey("columns").doesNotContainKey("data");
-		assertThat(map.get("description")).isEqualTo("i18n:resultview.test.sentence");
-	}
-
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private static ResultView buildSimple() {

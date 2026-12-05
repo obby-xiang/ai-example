@@ -101,26 +101,6 @@ class ExportFilterDraftStoreTest {
     }
 
     @Test
-    void refreshesDraftTtlOnExplicitActivity() {
-        ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        AiProperties properties = new AiProperties();
-        properties.setSessionTtl(Duration.ofMinutes(5));
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, properties);
-
-        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
-            fake.advance(Duration.ofMinutes(4));
-            store.renew("session-1", "run-1");
-            fake.advance(Duration.ofMinutes(4));
-
-            ExportFilterDraftStore.Draft draft = store.read("session-1", "run-1");
-            assertThat(draft).isNotNull();
-            assertThat(draft.revision()).isEqualTo(1L);
-            assertThat(draft.items()).containsExactly(item("CURRENCY", "CNY"));
-        }
-    }
-
-    @Test
     void deletesDraftAndConfirmationByTheirOwners() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
         ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new AiProperties());

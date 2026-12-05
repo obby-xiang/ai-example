@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.form.DefinitionSelectionForm;
 import com.example.configmgr.ai.form.GenerativeFormGuard;
+import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
@@ -59,24 +60,25 @@ import static org.mockito.Mockito.when;
 
 /**
  * <b>已知信息跨"切标签页/导航"的续跑交棒</b>：用户在任务中心说"导出CNY货币字典"，模型建任务并导航到
- * 导出向导后，宿主<b>不得</b>再弹配置选择表单 —— 因为这句话本身就已经给出了配置与条件。
+ * 导出向导后，宿主仍显示<b>可编辑</b>的配置选择卡；本轮明确给出的配置只作为 {@code defaultValue}
+ * 预选，不自动代选、不跳过用户确认。
  *
  * <h2>被钉住的缺陷</h2>
  * 交棒前的槽位重算 {@code taskSlotResolver.enrich(context, "", history)} 用<b>空串</b>当"本轮用户文本"：
  * 而新任务的向导页在首次导航后会上报"已同步的空勾选"（{@code selectedDefs=[]} +
  * {@code selectionSynced=true}），这是<b>权威空</b>。当前文本为空 ⇒ 解析结果是"本轮没提选择" ⇒
- * 回落到权威空 ⇒ 用户刚说过的 CURRENCY 与 code=CNY 被一并抹掉，宿主误判"配置未知"而弹表单。
+ * 回落到权威空 ⇒ 用户刚说过的 CURRENCY 与 code=CNY 被一并抹掉，选择卡因此没有可用预选。
  *
  * <h2>本用例锁的口径</h2>
  * <ol>
  * <li>本轮原文<b>明确</b>给出的配置/条件按"当前用户明确值"参与重算：{@code defCodes=[CURRENCY]}、
- * {@code CURRENCY.code=CNY} 原样进入交棒槽位，配置表单不弹；</li>
+ * {@code CURRENCY.code=CNY} 原样进入交棒槽位，并作为选择卡的可编辑预选；</li>
  * <li>用户后来<b>手动清空</b>且最后一句只是"继续"时，权威空不得被历史选择复活（仍按缺失处理）；</li>
  * <li>只有"当前文本"能压过权威空 —— 用整段历史拼接当当前文本会复活旧选择，故只取<b>最近一条真实
  * 用户原文</b>（跳过合成消息）。</li>
  * </ol>
  *
- * <p><b>证红</b>：交棒前仍用空串当当前文本 ⇒ 第 1 条红（误弹配置表单、槽位丢失）；把整段历史拼成
+ * <p><b>证红</b>：交棒前仍用空串当当前文本 ⇒ 第 1 条红（预选丢失、表单回落到整目录）；把整段历史拼成
  * 当前文本 ⇒ 第 2 条红（清空后的旧选择复活）。
  */
 class KnownInfoHandoffResumeTest {
@@ -202,15 +204,15 @@ class KnownInfoHandoffResumeTest {
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
-		// 已知配置 ⇒ 宿主不弹平铺选择表，改经既有 select_definitions 通道代选并挂起（本拍不得再驱动模型）
-		assertThat(result.body()).as("用户本轮已明确配置 ⇒ 宿主代选而非弹配置选择表单")
+		// 已知配置仍必须显示可编辑选择卡：已知值只作预选，不再由宿主自动代选。
+		assertThat(result.body()).as("已知配置仍显示可编辑选择卡")
 			.containsEntry("resumed", false)
-			.containsEntry("reason", "DEFINITION_SELECT_PARKED")
-			.doesNotContainEntry("reason", "DEFINITION_FORM_PARKED");
+			.containsEntry("reason", "DEFINITION_FORM_PARKED")
+			.doesNotContainEntry("reason", "DEFINITION_SELECT_PARKED");
 		verify(this.chatService, never()).driveResumed(any(), any(), any(), any(), any());
-		assertHostDefinitionSelectParked("CURRENCY");
+		assertDefinitionFormParked("CURRENCY");
 
-		// 代选挂起后，权威配置必须仍留在持久化下一跳上下文里。
+		// 预选来自权威配置，且必须仍留在持久化下一跳上下文里。
 		AiContext persisted = AiContext.fromMap(this.store.get(RUN_ID).getContext());
 		TaskSlots persistedSlots = TaskSlots.fromExtra(persisted.getExtra());
 		assertThat(persistedSlots.defCodes()).as("持久化上下文保留本轮已知配置项")
@@ -231,12 +233,12 @@ class KnownInfoHandoffResumeTest {
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
-		assertThat(result.body()).as("页面已给出非空勾选 ⇒ 配置已知，宿主代选而非弹表")
+		assertThat(result.body()).as("页面已给出非空勾选 ⇒ 仍显示选择卡，页面值只作可编辑预选")
 			.containsEntry("resumed", false)
-			.containsEntry("reason", "DEFINITION_SELECT_PARKED")
-			.doesNotContainEntry("reason", "DEFINITION_FORM_PARKED");
+			.containsEntry("reason", "DEFINITION_FORM_PARKED")
+			.doesNotContainEntry("reason", "DEFINITION_SELECT_PARKED");
 		verify(this.chatService, never()).driveResumed(any(), any(), any(), any(), any());
-		assertHostDefinitionSelectParked("FX_RATE");
+		assertDefinitionFormParked("FX_RATE");
 	}
 
 	@Test
@@ -291,28 +293,28 @@ class KnownInfoHandoffResumeTest {
 	}
 
 	/**
-	 * 已知配置时的宿主代选：必须挂起 {@code host-def-select-42}
-	 * （{@code select_definitions}，codes 原样保留权威值，{@code mode=REPLACE}），且不得再弹平铺选择表。
+	 * 已知配置时的当前口径：仍必须挂起可编辑的平铺选择卡（{@code host-def-form-42}），已知值只作
+	 * {@code defaultValue} 预选；不得再出现宿主的 {@code select_definitions} 代选条目。
 	 */
-	private void assertHostDefinitionSelectParked(String... expectedCodes) {
-		PendingToolCall select = this.store.pending(RUN_ID,
-				DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + TASK_ID);
-		assertThat(select).as("已知配置 ⇒ 必须挂起宿主的 select_definitions 代选").isNotNull();
-		assertThat(select.getToolCallId()).isEqualTo("host-def-select-" + TASK_ID);
-		assertThat(select.getName()).isEqualTo("select_definitions");
-		assertThat(select.getKind()).isEqualTo(PendingToolCall.KIND_FRONTEND);
+	private void assertDefinitionFormParked(String... expectedDefaults) {
+		PendingToolCall form = this.store.pending(RUN_ID, DEF_FORM);
+		assertThat(form).as("已知配置仍必须显示可编辑选择卡").isNotNull();
+		assertThat(form.getToolCallId()).isEqualTo("host-def-form-" + TASK_ID);
+		assertThat(form.getName()).isEqualTo(GenerativeFormRules.TOOL_NAME);
+		assertThat(this.store.pending(RUN_ID, DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + TASK_ID))
+			.as("不得自动代选").isNull();
 		try {
-			com.fasterxml.jackson.databind.JsonNode args = this.mapper.readTree(select.getArguments());
-			assertThat(args.path("mode").asText()).isEqualTo("REPLACE");
-			List<String> codes = new ArrayList<>();
-			args.path("codes").forEach(node -> codes.add(node.asText()));
-			assertThat(codes).as("代选 codes 必须原样保留权威配置（原话/页面值不丢失）")
-				.containsExactly(expectedCodes);
+			com.fasterxml.jackson.databind.JsonNode args = this.mapper.readTree(form.getArguments());
+			assertThat(args.path("form").path("purpose").asText())
+				.isEqualTo(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS);
+			List<String> defaults = new ArrayList<>();
+			args.path("form").path("fields").get(0).path("defaultValue")
+				.forEach(node -> defaults.add(node.asText()));
+			assertThat(defaults).as("已知值只作可编辑预选").containsExactly(expectedDefaults);
 		}
 		catch (java.io.IOException ex) {
-			throw new AssertionError("select_definitions 参数不是合法 JSON: " + select.getArguments(), ex);
+			throw new AssertionError("选择表单参数不是合法 JSON: " + form.getArguments(), ex);
 		}
-		assertThat(this.store.pending(RUN_ID, DEF_FORM)).as("已知配置不得再弹平铺选择表").isNull();
 	}
 
 	private void seedCreatedTask() {

@@ -60,14 +60,8 @@ export function createExportFilterFormPlan(
     selectedSchema.forEach((entry, entryIndex) => {
         let sectionPending = true
         entry.fields.forEach((field) => {
-            const currentCommonValue = currentValues.find((item) => item.defCode === entry.defCode)
-                ?.conditions.taxCalcCommunityCode
-            const hasLegacyCommonValue = entry.level === undefined
-                && (Array.isArray(currentCommonValue) ? currentCommonValue.length > 0 : currentCommonValue !== undefined)
             if (field.key === 'taxCalcCommunityCode'
-                && ((entry.level === 'TAX_UNIT' && useCommonField)
-                    || (entry.level !== undefined && entry.level !== 'TAX_UNIT')
-                    || (entry.level === undefined && !hasLegacyCommonValue))) {
+                && ((entry.level === 'TAX_UNIT' && useCommonField) || entry.level !== 'TAX_UNIT')) {
                 return
             }
             const formKey = `def${entryIndex}_${field.key}`

@@ -1,7 +1,7 @@
 /**
  * S6 批 2 · {@code ResultViewRenderer} 的渲染锁（设计稿 §7.1-② / §7.2-3 / §7.2-7）。
  *
- * 判据：kind 分派（table/text）、未知 kind 降级为 fallback 文案（不白屏、不抛错）、
+ * 判据：kind 分派（table）、未知 kind 降级为 fallback 文案（不白屏、不抛错）、
  * 数据引用解析（inline / ref 指向 result JSON）、规模上限（收敛到 200 行）、
  * 表格 a11y（caption + 表头 scope="col"）、纯文本转义（不 v-html、不产生 script 元素）。
  */
@@ -63,16 +63,17 @@ describe('ResultViewRenderer · kind 分派', () => {
     wrapper.unmount()
   })
 
-  it('text ⇒ 纯文本行，不渲表格', () => {
+  it('text 降级视图 ⇒ 错误分支，不依赖独立 text 渲染器', () => {
     const wrapper = mountView({
       ...table,
       kind: 'text',
+      status: 'error',
       columns: undefined,
       data: undefined,
-      description: 'i18n:resultview.publishConflict.fallback'
+      error: { code: 'RESULT_VIEW_UNSUPPORTED', message: 'i18n:resultview.fallback.generic' }
     })
     expect(wrapper.find('[data-testid="resultview-table"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="resultview-text"]').text()).toContain('发布冲突')
+    expect(wrapper.find('[data-testid="resultview-fallback"]').text()).toContain('不支持结构化展示')
     wrapper.unmount()
   })
 
@@ -99,12 +100,6 @@ describe('ResultViewRenderer · kind 分派', () => {
     const fallback = wrapper.find('[data-testid="resultview-fallback"]')
     expect(fallback.exists()).toBe(true)
     expect(fallback.text()).toContain('不支持结构化展示')
-    wrapper.unmount()
-  })
-
-  it('chart 占位 ⇒ fallback（v1 不实现图表）', () => {
-    const wrapper = mountView({ ...table, kind: 'chart' })
-    expect(wrapper.find('[data-testid="resultview-fallback"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

@@ -13,7 +13,6 @@ import type { SseFrame } from '@/types/sse'
 import { useAiStore } from '@/stores/ai'
 import { applyFrameToParts } from '@/utils/parts'
 import { unregisterAiRegion } from '@/utils/ai-regions'
-import { aiSnapshot } from '@/utils/ai-dom-tools'
 import UploadHandoffCard from '@/components/AiPanel/UploadHandoffCard.vue'
 import { enterImportPage, makeRoot, resetAiTestState } from './ai-fixtures'
 import { registerAiRegion } from '@/utils/ai-regions'
@@ -77,8 +76,6 @@ function installRegion(options: { readOnly?: boolean } = {}): HTMLElement {
       return '匹配 1 个配置项'
     }
   })
-  // 批 A 快照闸：上传入口也是原语（store 的 degraded 回退会高亮它），先走一次真实快照。
-  aiSnapshot({})
   return root
 }
 
@@ -436,17 +433,15 @@ describe('交接卡组件（三态渲染）', () => {
   })
 })
 
-describe('批 A：显式 ref 必须来自本轮快照（设计稿 §6 #5）', () => {
-  it('未快照的 ref ⇒ 不建卡 + rejected + UI_REF_NOT_SNAPSHOTTED', async () => {
+describe('显式 ref 不可解析时回落到区域声明的上传入口', () => {
+  it('不存在的 ref ⇒ 卡仍建立，落点回落到 uploadEntry', async () => {
     enterImportPage()
     installRegion()
     const store = useAiStore()
     const { message, frame } = armFrame(store, { ref: 'import.upload.late' })
     await store.openUploadHandoff(message, frame)
-    expect(store.activeUploadHandoff).toBeNull()
-    expect(lastSubmitted().outcome).toBe('rejected')
-    expect(lastSubmitted().code).toBe('UI_REF_NOT_SNAPSHOTTED')
-    expect(lastSubmitted().result).toContain('快照')
+    expect(store.activeUploadHandoff).not.toBeNull()
+    expect(store.activeUploadHandoff?.ref).toBe('import.upload.choose')
   })
 })
 

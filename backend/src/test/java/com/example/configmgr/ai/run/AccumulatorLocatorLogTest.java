@@ -95,7 +95,7 @@ class AccumulatorLocatorLogTest {
 		AssistantMessage message = toolCalls
 				? AssistantMessage.builder()
 					.content(content)
-					.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "ui_snapshot", "{}")))
+					.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "navigate_to", "{}")))
 					.build()
 				: new AssistantMessage(content);
 		Generation generation = finishReason == null ? new Generation(message)

@@ -14588,6 +14588,82 @@
           "reason": "K3.1 Pro 最终文档复核 APPROVED；4 个文档逐个核对，standards 将 docs/verification/ 汇总排除为测试文档；纯文档无编译/测试，真实回归/思考复测/审计均为 NOT_RUN 或文档记录，不写成 PASS。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0c03a64b2d460d0304f333066580d18120bbc30b4a20665e35f34fd94490d1bf",
+      "status": "reviewed",
+      "reason": "对暂存区 36 个纳管文件逐文件、逐 hunk 复核，并以 git diff -w 区分 IDEA Reformat 的纯格式变化与语义删除：六个通用 UI 工具从后端注册/守卫/提示词和前端执行/描述符/文案中退役，上传交接保留并改走注册区域约束；旧通用筛选、ResultView 占位与三个零消费者/不可达后端入口按确认清单删除。65 个测试、E2E、桩及验证脚本文件由 standards v3 排除，不进 files 与指纹，但同步核对工具数、上传区域回调和高级折叠残留。K3.1 Pro 前后端两路独立审查及返修复审均 Ready to merge=Yes；TEXT 仅 ERROR 边界已补齐。主控后端 test-compile、前端最终 build、i18n residue 与 diff check 通过；仅执行明确单方法测试，E2E 与真实服务未运行。",
+      "reviewedAt": "2026-12-05T11:01:31+08:00",
+      "reviewer": "K3.1 Pro agent-1403 后端/ResultView 审查与复审 Yes + agent-1404 前端审查与复审 Yes + 主控逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "ui_snapshot/ui_click/ui_fill/ui_select/ui_scroll/ui_highlight 六个模型可见工具及其测试、E2E、桩和验证入口整体删除；后端工具 36→30、前端登记 18→12，UI 工具仅保留 ui_request_upload。",
+          "reason": "用户裁决做减法，通用可视可操作能力不再作为模型工具暴露。",
+          "impact": "模型不能再查看、点击、填写、选择、滚动或高亮通用界面元素；上传仍经用户手势交接卡、注册区域和既有上传链完成，内部快照/高亮只作上传及测试支撑。"
+        },
+        {
+          "change": "删除旧通用筛选的 verbatim 逆映射/编辑合并、无消费者 draft/parse、高级折叠、无 level 分支、旧条件组类型和不可达导出第三步。",
+          "reason": "现行导出使用固定筛选与两步向导，旧通用筛选代码已无生产消费者。",
+          "impact": "固定筛选、公共计税单元、共享条件结局校验和生成式表单核心不变；高级条件不再折叠，所有现行字段直接展示。"
+        },
+        {
+          "change": "ResultView 删除 chart/form/actions/description、正常 text 造口和独立文本渲染器，只保留 table 与 text/error 降级。",
+          "reason": "chart/form/actions 与正常 text 均为占位或零生产消费者，独立文本组件不可达。",
+          "impact": "list_tasks 表格与发布冲突卡不变；降级结果直接走 error 分支，未知 kind 与非 ERROR text 均走 fallback。"
+        },
+        {
+          "change": "删除 DefinitionSelectionForm 不可达宿主代选块、ExportStartForm 零消费者布尔重载、ExportFilterDraftStore.renew 零消费者便利方法。",
+          "reason": "三处代码分别不可达或没有调用方，现行用户提交选择、启动结果重载和统一续期链均已有实现。",
+          "impact": "已知配置仍显示可编辑选择卡；导出启动与 Redis 草案统一续期行为不变，不新增旧状态兼容。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"删除 EXPORT_PAGE 提前返回后不可达的宿主自动代选块，保留用户真实提交后的选择与推进链。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java","status":"checked","reason":"删除零消费者 parkIfDueAtExport 布尔重载，保留生产实际使用的 ParkResult 重载。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"创建前置只读工具白名单移除 UI_SNAPSHOT，其余配置读取、工作区与知识库工具不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/resultview/ResultView.java","status":"checked","reason":"删除 description/actions 字段、构造参数与 toMap 分支，保留现有表格和错误视图载荷。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewKind.java","status":"checked","reason":"枚举删除 CHART/FORM，保留 TABLE 与仅供 error 降级的 TEXT，并同步注释。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java","status":"checked","reason":"删除正常 text 造口并同步所有 ResultView 构造实参，table/degraded 与规模闸不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"删除 ui_snapshot 专属提示词块；IDEA 格式化后的文本块缩进与空白行已复核，其他规则包不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java","status":"checked","reason":"ALL 与常量表删除六个 UI 名，仅保留 UI_REQUEST_UPLOAD，注册总数由 36 收窄到 30。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java","status":"checked","reason":"UI 参数拒绝文案改为上传专用，与 guard 只认领 ui_request_upload 的现行范围一致。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/UiPrimitiveGuard.java","status":"checked","reason":"guard 从 ui_ 前缀收窄为 ui_request_upload，仅保留禁键、ref、accept 与回灌危险文本校验。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"删除六个 @Tool 哨兵方法，uiRequestUpload 的 FRONTEND 通道、ui:on scope 和风险声明保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java","status":"checked","reason":"删除零消费者 renew；write/read/confirm/delete 与 SessionActivityRenewal 统一 TTL 续期链不变。"},
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"删除高级折叠 prop、状态与模板开关，字段始终渲染；七型控件、联动、附件和草稿核心保留。"},
+        {"path":"frontend/src/components/AiPanel/cardPresentation.ts","status":"checked","reason":"删除 ui_snapshot 卡片图标映射，ui_request_upload 图标及其他工具卡面不变。"},
+        {"path":"frontend/src/components/AiPanel/resultview/ResultViewRenderer.vue","status":"checked","reason":"error 分支先于无渲染器 fallback，确保 text/error 在删除文本组件后仍显示真实错误。"},
+        {"path":"frontend/src/components/AiPanel/resultview/ResultViewText.vue","status":"checked","reason":"删除生产不可达的正常文本渲染组件；error 降级由 ResultViewRenderer 承接。"},
+        {"path":"frontend/src/components/AiPanel/resultview/registry.ts","status":"checked","reason":"渲染器注册表仅保留 table，注释明确 text/error 不走独立组件。"},
+        {"path":"frontend/src/components/export/ExportFilterForm.vue","status":"checked","reason":"移除已不存在的 advanced-collapsible 绑定，固定筛选表单主体不变。"},
+        {"path":"frontend/src/components/wizard/ConditionForm.vue","status":"checked","reason":"删除无非空消费者的 aiRefPrefix 与 data-ai 标注，保留共享条件编辑、校验和回写。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"删除六工具、死回执、高级折叠与旧筛选英文文案，上传参数拒绝文案改为上传专用。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"删除六工具、死回执、高级折叠与旧筛选中文文案，上传交接与现行提示保留。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"移除上传显式 ref 对已删模型快照的前置依赖；落点仍由 resolveUploadRegion 约束，内部受信高亮仅跳过快照闸。"},
+        {"path":"frontend/src/types/condition.ts","status":"checked","reason":"删除 verbatim/draft/parse 旧合并簇，保留 buildConditionOutcome、校验、摘要及 EMPTY_IN/EMPTY_VALUE/cleared 边界。"},
+        {"path":"frontend/src/types/resultview.ts","status":"checked","reason":"类型删除 chart/form/actions/description，保留 table/text 及 error/empty/fallback 合同。"},
+        {"path":"frontend/src/types/task.ts","status":"checked","reason":"删除零生产导入的旧 QueryCondition/ConditionGroup/ConditionItem，任务与两步向导类型不变。"},
+        {"path":"frontend/src/types/tools.ts","status":"checked","reason":"UI_TOOL_NAMES 仅含上传，FRONTEND_TOOLS 删除六描述符后为 12，ui:on 与上传 schema 保留。"},
+        {"path":"frontend/src/types/ui-handoff.ts","status":"checked","reason":"删除六工具集合与窄类型，ActiveUploadHandoff 状态、ref、accept 和文件名字段原样保留。"},
+        {"path":"frontend/src/types/workspace.ts","status":"checked","reason":"删除 import.upload/import.receiveFile 页面 handler 类型，真实上传区域 receiveFile 不属于该 handler 表且保留。"},
+        {"path":"frontend/src/utils/ai-dom-tools.ts","status":"checked","reason":"删除点击/填写/选择/滚动执行体及写动词专属围栏，保留上传所需内部快照、区域解析与受信高亮。"},
+        {"path":"frontend/src/utils/ai-regions.ts","status":"checked","reason":"删除仅 ui_select 使用的 setters 字段，区域注册、uploadEntry、receiveFile 与审计保留。"},
+        {"path":"frontend/src/utils/export-filter-form.ts","status":"checked","reason":"删除无 level 旧 schema 分支，公共计税单元仅对 TAX_UNIT 透传的现行规则不变。"},
+        {"path":"frontend/src/utils/frontend-tools.ts","status":"checked","reason":"删除六工具执行分支与写动词底座引用，navigate_to 同 run 同参去重及九表格工具保留。"},
+        {"path":"frontend/src/utils/resultview.ts","status":"checked","reason":"归一化仅接受 table 与 TEXT/ERROR，非 ERROR text 一律 fallback；表格行、列、字节与消毒规则不变。"},
+        {"path":"frontend/src/utils/ui-receipt.ts","status":"checked","reason":"删除写动词专属前置变化/禁用/隐藏机器码，上传及内部高亮仍使用的回执码保留。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"删除不可达第三步提前返回并同步两步注释，筛选弹窗提交即启动的现行流程不变。"},
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"删除旧页面 handler，上传区域 receiveFile 继续直接调用 uploadOne；只读、取消、拖拽和 AI 完成通知不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"本批只删除现有代码与同步文案/测试，未新增或升级依赖，也未引入同义手搓工具。"},
+        "java-api-style": {"status":"checked","reason":"Java 变更以删除为主，未新增集合首尾访问、ObjectMapper Bean 或派生实例；纳管文件已执行 IDEA Reformat，AiJsonUtils/Jackson 基线未改。"},
+        "logging-exception-safety": {"status":"checked","reason":"六工具及其回执删除不影响上传 guard 的参数/危险文本拒绝；失败与错误视图仍真实透出，未新增异常吞噬或成功包装。"},
+        "toc-interaction": {"status":"checked","reason":"通用界面操作与高级折叠交互移除，上传仍使用既有交接卡，未新增技术提示、重复确认或无关交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"工具名册与 ui:on scope 同步收窄；未改 SSE/Redis 键、TTL、锁或状态机，零消费者 renew 删除后统一续期链保持。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改 UTF-8、代理对、字素簇、流式帧、解析器或截断算法。"},
+        "verification-review": {"status":"checked","reason":"主控后端 test-compile、最终前端 build、i18n residue 909<940、git diff check 均通过；返修单方法用例 PASS；E2E/真实服务 NOT_RUN；K3.1 Pro 前后端审查及复审均 Ready to merge=Yes。"}
+      }
     }
   ]
 }

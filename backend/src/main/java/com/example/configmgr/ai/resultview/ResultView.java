@@ -23,120 +23,108 @@ import java.util.Map;
  */
 public final class ResultView {
 
-	/**
-	 * 契约版本（major-only 版本策略，§4-规则 7）。
-	 */
-	public static final String VERSION = "1.0";
+    /**
+     * 契约版本（major-only 版本策略，§4-规则 7）。
+     */
+    public static final String VERSION = "1.0";
 
-	private final String id;
+    private final String id;
 
-	private final int revision;
+    private final int revision;
 
-	private final ResultViewKind kind;
+    private final ResultViewKind kind;
 
-	private final String title;
+    private final String title;
 
-	private final String description;
+    private final ResultViewStatus status;
 
-	private final ResultViewStatus status;
+    private final Map<String, Object> data;
 
-	private final Map<String, Object> data;
+    private final List<ResultViewColumn> columns;
 
-	private final List<ResultViewColumn> columns;
+    private final Map<String, Object> empty;
 
-	private final List<Map<String, Object>> actions;
+    private final Map<String, Object> error;
 
-	private final Map<String, Object> empty;
+    private final Map<String, Object> a11y;
 
-	private final Map<String, Object> error;
+    private final Map<String, Object> fallback;
 
-	private final Map<String, Object> a11y;
+    private final Map<String, Object> meta;
 
-	private final Map<String, Object> fallback;
+    private final int rowCount;
 
-	private final Map<String, Object> meta;
+    ResultView(String id, int revision, ResultViewKind kind, String title,
+               ResultViewStatus status, Map<String, Object> data, List<ResultViewColumn> columns,
+               Map<String, Object> empty, Map<String, Object> error,
+               Map<String, Object> a11y, Map<String, Object> fallback, Map<String, Object> meta, int rowCount) {
+        this.id = id;
+        this.revision = revision;
+        this.kind = kind;
+        this.title = title;
+        this.status = status;
+        this.data = data;
+        this.columns = columns;
+        this.empty = empty;
+        this.error = error;
+        this.a11y = a11y;
+        this.fallback = fallback;
+        this.meta = meta;
+        this.rowCount = rowCount;
+    }
 
-	private final int rowCount;
+    public String id() {
+        return this.id;
+    }
 
-	ResultView(String id, int revision, ResultViewKind kind, String title, String description,
-			ResultViewStatus status, Map<String, Object> data, List<ResultViewColumn> columns,
-			List<Map<String, Object>> actions, Map<String, Object> empty, Map<String, Object> error,
-			Map<String, Object> a11y, Map<String, Object> fallback, Map<String, Object> meta, int rowCount) {
-		this.id = id;
-		this.revision = revision;
-		this.kind = kind;
-		this.title = title;
-		this.description = description;
-		this.status = status;
-		this.data = data;
-		this.columns = columns;
-		this.actions = actions;
-		this.empty = empty;
-		this.error = error;
-		this.a11y = a11y;
-		this.fallback = fallback;
-		this.meta = meta;
-		this.rowCount = rowCount;
-	}
+    public ResultViewKind kind() {
+        return this.kind;
+    }
 
-	public String id() {
-		return this.id;
-	}
+    public ResultViewStatus status() {
+        return this.status;
+    }
 
-	public ResultViewKind kind() {
-		return this.kind;
-	}
+    /**
+     * 实际随视图下发的行数（构造期规模闸之后的口径）。
+     */
+    public int rowCount() {
+        return this.rowCount;
+    }
 
-	public ResultViewStatus status() {
-		return this.status;
-	}
-
-	/**
-	 * 实际随视图下发的行数（构造期规模闸之后的口径）。
-	 */
-	public int rowCount() {
-		return this.rowCount;
-	}
-
-	/**
-	 * 帧载荷形态：键序固定（快照可对账）。可空的可选键<b>不出现</b>，
-	 * 而不是以 {@code null} 出现 —— 与既有 {@code preflight}/{@code context} 的 additive 口径一致。
-	 */
-	public Map<String, Object> toMap() {
-		Map<String, Object> map = new LinkedHashMap<>();
-		map.put("version", VERSION);
-		map.put("id", this.id);
-		map.put("revision", this.revision);
-		map.put("kind", this.kind.wire());
-		if (this.title != null) {
-			map.put("title", this.title);
-		}
-		if (this.description != null) {
-			map.put("description", this.description);
-		}
-		map.put("status", this.status.wire());
-		if (this.data != null) {
-			map.put("data", this.data);
-		}
-		if (CollectionUtils.isNotEmpty(this.columns)) {
-			map.put("columns", this.columns.stream().map(ResultViewColumn::toMap).toList());
-		}
-		if (CollectionUtils.isNotEmpty(this.actions)) {
-			map.put("actions", this.actions);
-		}
-		if (this.empty != null) {
-			map.put("empty", this.empty);
-		}
-		if (this.error != null) {
-			map.put("error", this.error);
-		}
-		if (this.a11y != null) {
-			map.put("a11y", this.a11y);
-		}
-		map.put("fallback", this.fallback);
-		if (this.meta != null) {
-			map.put("meta", this.meta);
-		}
-		return map;
-	}
+    /**
+     * 帧载荷形态：键序固定（快照可对账）。可空的可选键<b>不出现</b>，
+     * 而不是以 {@code null} 出现 —— 与既有 {@code preflight}/{@code context} 的 additive 口径一致。
+     */
+    public Map<String, Object> toMap() {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("version", VERSION);
+        map.put("id", this.id);
+        map.put("revision", this.revision);
+        map.put("kind", this.kind.wire());
+        if (this.title != null) {
+            map.put("title", this.title);
+        }
+        map.put("status", this.status.wire());
+        if (this.data != null) {
+            map.put("data", this.data);
+        }
+        if (CollectionUtils.isNotEmpty(this.columns)) {
+            map.put("columns", this.columns.stream().map(ResultViewColumn::toMap).toList());
+        }
+        if (this.empty != null) {
+            map.put("empty", this.empty);
+        }
+        if (this.error != null) {
+            map.put("error", this.error);
+        }
+        if (this.a11y != null) {
+            map.put("a11y", this.a11y);
+        }
+        map.put("fallback", this.fallback);
+        if (this.meta != null) {
+            map.put("meta", this.meta);
+        }
+        return map;
+    }
 }

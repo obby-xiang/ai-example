@@ -4,7 +4,6 @@
       :submitting="submitting"
       :error="error"
       :readonly="readonly"
-      :advanced-collapsible="false"
       :business-write-blocked="businessWriteBlocked"
       :read-only-reason="readOnlyReason"
       :read-only-reason-tone="readOnlyReasonTone"

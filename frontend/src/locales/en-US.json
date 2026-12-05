@@ -418,8 +418,6 @@
       "notRetryable": "This form can no longer be submitted; cancel and ask the assistant to start over",
       "unsupportedType": "Field \"{label}\" uses an unsupported type and was not rendered. Ask the assistant to start the form again.",
       "cascadeCleared": "Cleared {fields} — no longer applicable after the change",
-      "advancedExpand": "More conditions ({count})",
-      "advancedCollapse": "Hide advanced conditions",
       "hintSeparator": "; ",
       "hint": {
         "required": "required",
@@ -559,12 +557,9 @@
         "HOST_FORM_PARK_FAILED": "The form could not be opened, so this action was not executed. Please try again.",
         "WIZARD_ARGUMENTS_REJECTED": "The parameters do not meet the current wizard's requirements. No action was executed. Check the selected definitions and filter conditions, then try again.",
         "SHEET_ARGUMENTS_REJECTED": "The spreadsheet parameters are incomplete or outside the allowed range. No action was executed. Adjust them and try again.",
-        "UI_PRIMITIVE_ARGUMENTS_REJECTED": "The UI action parameters are invalid. No action was executed. Take a fresh UI snapshot and try again.",
+        "UI_PRIMITIVE_ARGUMENTS_REJECTED": "The upload request parameters are invalid. No action was executed. Start the upload again.",
         "UI_HIGHLIGHTED": "\"{target}\" is highlighted in the workspace on the left.",
-        "UI_PRECONDITION_CHANGED": "This control has manual changes. Confirm before overwriting them.",
         "MANUAL_ACTION": "You need to complete this action manually.",
-        "MANUAL_FILE_PICK": "Select a file in the file selection card.",
-        "CONSEQUENTIAL_ACTION": "This action requires confirmation before it can run.",
         "FRONTEND_EXECUTOR_FAILED": "The action did not complete. Please retry.",
         "UNCERTAIN_RECOVERY": "We cannot confirm whether this step ran before. This page did not repeat it. Check the page result before continuing.",
         "REJECTED": "Rejected. This action was not executed.",
@@ -1051,24 +1046,6 @@
     "download_templates": {
       "title": "Download templates"
     },
-    "ui_snapshot": {
-      "title": "View the UI"
-    },
-    "ui_click": {
-      "title": "Click a UI element"
-    },
-    "ui_fill": {
-      "title": "Fill an input"
-    },
-    "ui_select": {
-      "title": "Select an option"
-    },
-    "ui_scroll": {
-      "title": "Scroll the UI"
-    },
-    "ui_highlight": {
-      "title": "Highlight a UI element"
-    },
     "ui_request_upload": {
       "title": "Ask the user to pick a file"
     },
@@ -1479,17 +1456,11 @@
       "noTaskDesc": "The export wizard must be attached to an export task (results are stored per task). Create a task to enter, or open a task title from the task center.",
       "createAndEnter": "Create an export task and enter",
       "selectedSummary": "{count} definitions selected; definitions with dependencies are exported in dependency order.",
-      "emptySelect": "Select definitions in step 1 first",
-      "reExport": "Export again",
-      "startExport": "Start export",
-      "countRows": "Count exact rows",
-      "exactRowCount": "Exactly {count} rows match the current conditions",
       "downloadCurrent": "Download this definition as xlsx",
       "downloadChecked": "Download selected as zip ({count})",
       "optionLabel": "{name} ({rows} rows)",
       "steps": {
         "select": "Select definitions",
-        "query": "Query conditions",
         "export": "Export"
       },
       "taskBound": "Task #{id}",
@@ -1504,13 +1475,6 @@
         "text": "The results below are from export run {batch} (old results, {count} file(s)); they are replaced only after run {jobBatch} (job #{jobId}, {status}) finishes and its files are loaded. Until then, downloads / saves use this old batch.",
         "unknownStatus": "unknown",
         "tabSuffix": " · run {batch} (old results)"
-      },
-      "conditionInput": {
-        "invalid": "Some query conditions have no value: {issues}. Those fields would be dropped and the condition would become \"no condition = export everything\", so saving and starting the export were blocked. Fill in a value or use \"is empty / is not empty\"; to clear the condition, clear it explicitly.",
-        "issue": "{field} ({reason})",
-        "separator": "; ",
-        "emptyValue": "missing value",
-        "emptyIn": "empty \"in\" list"
       },
       "msg": {
         "defsLoadFailed": "Definitions could not be loaded. Your current selections and conditions are preserved; please retry.",

@@ -201,7 +201,7 @@ node scripts/perf/ai-api/core-coverage.mjs
 
 **挂起 EOF 有界重挂**：仅当服务端正常 EOF、predicate 未达且未收到 `done`/`error` 时，`callSse` 才以当前 `recoverySeq` 作为 `lastSeq` 重连，最多 8 次、每次间隔 200ms；每次先取消旧 reader，累计 frames 并保持 seq 严格递增。预算用尽后 predicate 未达断言失败，才进入既有 model circuit 与 `settleRunAfterSseError`；已收到 `done`/`error` 但 predicate 不匹配时不再重连。`recoverOnError=false`（settle 恢复与 load replay）一律不重试，即使传入了 `eofRetry`。fetch 失败、非 200、content-type 不符、seq 非递增或 predicate 抛错会立即进入熔断/结算，不等待预算。失败文本中的 `lastSeq` 与 `type:name:seq` 帧列表来自最终 predicate 未达断言；其它错误保留原错误文本。`readSseRaw` 跨重连保留最近一次实际收到的 HTTP status：若最后一次 fetch 在响应前失败，错误上的 `httpStatus` 可能来自此前连接（例如 200），不一定属于最后失败连接。阶段标签（如 `after-frontend-result-suspended`）写入 coverage attempts，收到 200 后流失败仍保留该 200 事实。
 
-**create_task fixture**：主 chat 使用“请调用 create_task 工具创建导出任务，不要调用 ui_snapshot 或其他工具。”作为明确的 HITL fixture 输入；这不改变 predicate，也不增加重试或纠正对话。自然语言稳定性仍由 D 套件负责。
+**create_task fixture**：主 chat 使用“请调用 create_task 工具创建导出任务，不要调用其他工具。”作为明确的 HITL fixture 输入；这不改变 predicate，也不增加重试或纠正对话。自然语言稳定性仍由 D 套件负责。
 
 ## 脚本超时、HITL 回灌与失败取证
 

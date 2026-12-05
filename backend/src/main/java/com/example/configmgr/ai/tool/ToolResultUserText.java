@@ -78,7 +78,7 @@ public final class ToolResultUserText {
             Map.entry("SHEET_ARGUMENTS_REJECTED",
                     "表格参数不完整或超出允许范围，本次未执行；请调整后重试。"),
             Map.entry("UI_PRIMITIVE_ARGUMENTS_REJECTED",
-                    "界面操作参数不符合要求，本次未执行；请重新获取界面快照后再试。"));
+                    "上传请求参数不符合要求，本次未执行；请重新发起上传。"));
 
     private ToolResultUserText() {
     }

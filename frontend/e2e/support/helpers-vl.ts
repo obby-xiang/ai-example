@@ -322,12 +322,9 @@ export function resolveVlRunDir(): string {
 // ── 页面侧：真模块直调（同一 Vite 模块实例） ──────────────────────────────────
 //
 // 为什么走「真模块直调」而不是桩路由：
-//   桩路由里 6 个 UI 原语的 `epoch` 是固定串（`a1b2c3-1`），而 epoch 是模块加载期随机
-//   nonce + 计数器（`ai-regions.ts` 的 `EPOCH_NONCE`）—— 模型路径必然停在「epoch 不匹配」
-//   这一层，到不了"原语成功路径"。本轮**不改** `scripts/ci/stub-upstream.mjs`（它属共用
-//   基建、且另有三路子智能体在并行读它），故成功路径在真页面里直接 import 真模块（与页面
-//   共享同一份实例），从 `executeFrontendTool` 入口走完"路由 → 围栏 → 执行 → 回执"整链；
-//   拒执路径仍走**真模型路径**（桩下发帧 → store → 执行器），两条路都落在真 DOM 上。
+//   桩路由只负责下发调用形状，真正的执行体在浏览器里；直接 import 页面已加载的那份模块实例，
+//   才能从 `executeFrontendTool` 入口走完"路由 → 页面 handler → 回执"整链，并让断言落在真 DOM 上。
+//   按 `performance` 的真实资源名取模块，避免 HMR 的 `?t=` 版本号造成第二份实例。
 
 export interface VlExecution {
   outcome?: string
@@ -335,18 +332,6 @@ export interface VlExecution {
   code?: string
   result?: string
   reason?: string
-}
-
-export interface VlCallOptions {
-  /** 先做一次真实快照（默认 true；V-08/V-18 这类"未看先动"用例要传 false）。 */
-  snapshot?: boolean
-  /** 显式 epoch：`undefined` = 用当前 epoch，`null` = 不传 epoch 参数。 */
-  epoch?: string | null
-  runId?: string
-  /** 新一轮 token（`beginUiTurn`）；同 token 不重置配额。 */
-  turn?: string
-  budgetMs?: number
-  snapshotArgs?: Record<string, unknown>
 }
 
 /**
@@ -378,18 +363,13 @@ async function vlPrepare(page: import('@playwright/test').Page): Promise<void> {
 }
 
 /** 在真页面里调一次前端工具（真模块、真 DOM、真回执）。 */
-export async function vlCall(page: import('@playwright/test').Page, name: string, args: Record<string, unknown> = {}, options: VlCallOptions = {}): Promise<VlExecution> {
+export async function vlCall(
+  page: import('@playwright/test').Page,
+  name: string,
+  args: Record<string, unknown> = {},
+  budgetMs?: number
+): Promise<VlExecution> {
   await vlPrepare(page)
-  const payload = {
-    name,
-    args,
-    snapshot: options.snapshot !== false,
-    epoch: options.epoch === undefined ? 'current' : options.epoch,
-    runId: options.runId,
-    turn: options.turn,
-    budgetMs: options.budgetMs,
-    snapshotArgs: options.snapshotArgs ?? { limit: 40 }
-  }
   return page.evaluate(async (input) => {
     const load = async (path: string) => {
       const host = window as unknown as { __vlImport?: (value: string) => Promise<unknown> }
@@ -398,24 +378,10 @@ export async function vlCall(page: import('@playwright/test').Page, name: string
     const tools = await load('/src/utils/frontend-tools.ts') as {
       executeFrontendTool: (call: Record<string, unknown>) => Promise<VlExecution>
     }
-    const dom = await load('/src/utils/ai-dom-tools.ts') as {
-      aiSnapshot: (args: Record<string, unknown>) => { result?: string }
-      beginUiTurn: (token: string) => void
-    }
-    const regions = await load('/src/utils/ai-regions.ts') as { currentAiEpoch: () => string }
-    if (input.turn) dom.beginUiTurn(input.turn)
-    if (input.snapshot) dom.aiSnapshot(input.snapshotArgs)
-    const callArgs: Record<string, unknown> = { ...input.args }
-    // 显式写在 args 里的 epoch 优先（"用旧 epoch 复现失效"这类用例靠它）
-    if (callArgs.epoch === undefined) {
-      if (input.epoch === 'current') callArgs.epoch = regions.currentAiEpoch()
-      else if (input.epoch !== null && input.epoch !== undefined) callArgs.epoch = input.epoch
-    }
-    const call: Record<string, unknown> = { name: input.name, args: callArgs }
-    if (input.runId) call.runId = input.runId
+    const call: Record<string, unknown> = { name: input.name, args: input.args }
     if (input.budgetMs) call.budgetMs = input.budgetMs
     return tools.executeFrontendTool(call)
-  }, payload)
+  }, { name, args, budgetMs })
 }
 
 export interface VlRefInfo {
@@ -479,60 +445,6 @@ export async function vlSnapshot(page: import('@playwright/test').Page, args: Re
       text: outcome.result ?? ''
     }
   }, args)
-}
-
-/** 读 UI 原语运行时状态（配额 / 撤销 / 播报），用于断言"副作用/配额/播报"这类离散量。 */
-export async function vlRuntime(page: import('@playwright/test').Page): Promise<{
-  writeCount: number
-  undo: unknown
-  announcement: string | null
-  epoch: string
-}> {
-  await vlPrepare(page)
-  return page.evaluate(async () => {
-    const load = async (path: string) => {
-      const host = window as unknown as { __vlImport?: (value: string) => Promise<unknown> }
-      return host.__vlImport ? host.__vlImport(path) : import(path)
-    }
-    const dom = await load('/src/utils/ai-dom-tools.ts') as {
-      uiWriteVerbCount: () => number
-      peekUiUndo: () => unknown
-      peekUiAnnouncement: () => string | null
-    }
-    const regions = await load('/src/utils/ai-regions.ts') as {
-      currentAiEpoch: () => string
-    }
-    return {
-      writeCount: dom.uiWriteVerbCount(),
-      undo: dom.peekUiUndo(),
-      announcement: dom.peekUiAnnouncement(),
-      epoch: regions.currentAiEpoch()
-    }
-  })
-}
-
-/** 开始新一轮（重置配额 / 停止位 / 去重作用域）。 */
-export async function vlBeginTurn(page: import('@playwright/test').Page, token: string): Promise<void> {
-  await vlPrepare(page)
-  await page.evaluate(async (value) => {
-    const host = window as unknown as { __vlImport?: (path: string) => Promise<unknown> }
-    const dom = await (host.__vlImport ? host.__vlImport('/src/utils/ai-dom-tools.ts') : import('/src/utils/ai-dom-tools.ts')) as {
-      beginUiTurn: (token: string) => void
-    }
-    dom.beginUiTurn(value)
-  }, token)
-}
-
-/** 模拟用户点「停止」对界面动词的收口（`abortUiOperations`）。 */
-export async function vlAbortOperations(page: import('@playwright/test').Page): Promise<void> {
-  await vlPrepare(page)
-  await page.evaluate(async () => {
-    const host = window as unknown as { __vlImport?: (path: string) => Promise<unknown> }
-    const dom = await (host.__vlImport ? host.__vlImport('/src/utils/ai-dom-tools.ts') : import('/src/utils/ai-dom-tools.ts')) as {
-      abortUiOperations: () => void
-    }
-    dom.abortUiOperations()
-  })
 }
 
 /** 打开应用并等首屏就绪（composer 可见）。 */

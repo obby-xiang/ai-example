@@ -5,7 +5,7 @@
  * 本文件承接可在**当前桩与产品面**上真机承载的 11 条；L-02…L-08 不可承载，
  * 理由（缺桩路由 / 无直接调用面）见交付报告。
  *
- * 两条执行路径同 12a：
+ * 执行路径：
  *   - 后端工具：真模型路径（桩下发 → 后端执行 → 卡面）与只读披露端点 `GET /api/ai/tools`；
  *   - 前端工具：真模块直调 `executeFrontendTool`（真 DOM、真下载、真落库）。
  */
@@ -17,7 +17,6 @@ import {
   VL_API,
   vlCall,
   vlOpenApp,
-  vlRuntime,
   vlSnapshotWithRegion,
   vlStableFooter,
   vlWaitRegions
@@ -73,7 +72,7 @@ async function callUntil(
   const deadline = Date.now() + timeoutMs
   let last: ToolOutcome = {}
   while (Date.now() < deadline) {
-    last = await vlCall(page, name, args, { snapshot: false })
+    last = await vlCall(page, name, args)
     if (ready(last)) return last
     await page.waitForTimeout(600)
   }
@@ -178,12 +177,11 @@ test.describe('@stub L 工具全量面（12b）', () => {
     expect(text).not.toContain('无法提供表格适配器')
     expect(text.length).toBeGreaterThan(10)
     // 不存在的编码：结构化失败（不静默给一份空诊断）
-    const ghost = await vlCall(page, 'inspect_columns', { defCode: 'NOT_A_DEF' }, { snapshot: false })
+    const ghost = await vlCall(page, 'inspect_columns', { defCode: 'NOT_A_DEF' })
     expect(String(ghost.outcome)).not.toBe('ok')
     expect(String(ghost.result ?? '')).toContain('NOT_A_DEF')
-    // 纯读：数据版本未变、无写动词计数（诊断只建议不改文件）
+    // 纯读：页脚数据版本未变（诊断只建议不改文件）
     expect(await vlStableFooter(page, 'task:IMPORT/')).toBe(footerBefore)
-    expect((await vlRuntime(page)).writeCount).toBe(0)
   })
 
   test('E2E-L10 review_cells：本地校验摘要带单元格地址、条数受上限约束', async ({ page, request }) => {
@@ -423,7 +421,7 @@ test.describe('@stub L 工具全量面（12b）', () => {
     expect(String(denied.result)).toContain('只支持：export')
   })
 
-  test('E2E-L17 工具定义 YAML 覆盖生效：标题走覆盖、未覆盖工具保持原样', async ({ request }) => {
+  test('E2E-L17 工具定义 YAML 覆盖生效：标题/风险/通道与覆盖声明一致', async ({ request }) => {
     const data = await toolsFor(request, 'page=tasks')
     const listTasks = data.tools.find((tool) => tool.name === 'list_tasks')
     // YAML（backend/src/main/resources/ai/tools.yaml）里 list_tasks 的 title 是「列出任务」
@@ -432,10 +430,6 @@ test.describe('@stub L 工具全量面（12b）', () => {
     expect(listTasks?.lang).toBe('zh')
     const createTask = data.tools.find((tool) => tool.name === 'create_task')
     expect(createTask?.displayName).toBe('创建任务')
-    // 未覆盖的工具（ui_* 不在 YAML 内）保持"显示名 = 工具名"
-    const snapshot = data.tools.find((tool) => tool.name === 'ui_snapshot')
-    expect(snapshot?.displayName).toBe('ui_snapshot')
-    expect(snapshot?.titleKey).toBe('tool.ui_snapshot.title')
     // 覆盖只改 UI 面，不改风险/通道
     expect(listTasks?.riskLevel).toBe('READ')
     expect(listTasks?.channel).toBe('BACKEND')

@@ -14,8 +14,7 @@ import {
   resolveAiRef,
   unregisterAiRegion
 } from '@/utils/ai-regions'
-import { aiClick, aiSnapshot } from '@/utils/ai-dom-tools'
-import { enterExportPage, enterImportPage, makeRoot, registerRegion, resetAiTestState } from './ai-fixtures'
+import { enterImportPage, makeRoot, registerRegion, resetAiTestState } from './ai-fixtures'
 
 beforeEach(() => {
   resetAiTestState()
@@ -137,18 +136,6 @@ describe('区域解析与风险继承', () => {
     const root = makeRoot('<button data-ai-ref="import.upload.templates" data-ai-risk="read">下载模板</button>')
     registerRegion(root, { risk: 'consequential' })
     expect(resolveAiRef('import.upload.templates')?.risk).toBe('read')
-  })
-
-  it('导出页拿导入页 ref：解析仍在表里，但任何动词都被上下文围栏拒绝（围栏② 的职责）', async () => {
-    enterImportPage()
-    const root = makeRoot('<button data-ai-ref="import.upload.choose">上传</button>')
-    registerRegion(root)
-    enterExportPage()
-    expect(resolveAiRef('import.upload.choose')).not.toBeNull()
-    aiSnapshot({})
-    const out = await aiClick({ ref: 'import.upload.choose', epoch: currentAiEpoch() })
-    expect(out.outcome).toBe('failed')
-    expect(out.result).toContain('当前页面为「export」')
   })
 
   it('区域 page 缺省取 ref 第一段', () => {

@@ -151,7 +151,7 @@ class FrontendResultTooLargeTest {
 
 	@Test
 	void overlongPlainTextIsStillTruncatedAndMarked() throws Exception {
-		PendingToolCall pending = pending("ui_snapshot", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
+		PendingToolCall pending = pending("navigate_to", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.isNull()))
@@ -174,7 +174,7 @@ class FrontendResultTooLargeTest {
 	/** JSON 形状的判据必须看"能否解析"，不能只看首字符 —— 否则一段以 '{' 开头的普通文本会被误伤。 */
 	@Test
 	void bracePrefixedPlainTextIsNotMistakenForJson() throws Exception {
-		PendingToolCall pending = pending("ui_snapshot", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
+		PendingToolCall pending = pending("navigate_to", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.isNull()))
@@ -191,7 +191,7 @@ class FrontendResultTooLargeTest {
 	/** 数组形态（带前导空白）同样是"明确 JSON 形状"：截断一样会切坏它。 */
 	@Test
 	void whitespacePrefixedJsonArrayCountsAsStructured() throws Exception {
-		PendingToolCall pending = pending("ui_snapshot", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
+		PendingToolCall pending = pending("navigate_to", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		String arrayJson = "\n  [\"" + "row\",\"".repeat(2000) + "tail\"]";

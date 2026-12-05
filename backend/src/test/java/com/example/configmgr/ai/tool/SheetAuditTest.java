@@ -203,7 +203,7 @@ class SheetAuditTest {
 
 		assertThat(audit.covers("read_sheet_summary")).isTrue();
 		assertThat(audit.covers("undo_last_sheet_edit")).isTrue();
-		assertThat(audit.covers("ui_snapshot")).isFalse();
+		assertThat(audit.covers("navigate_to")).isFalse();
 		assertThat(audit.covers("list_tasks")).isFalse();
 	}
 

@@ -238,20 +238,20 @@ describe('定稿：前端工具用户投影与模型回执分离', () => {
     frontendTools.executeFrontendTool.mockResolvedValue({
       outcome: 'failed',
       availability: 'degraded',
-      result: '界面写入：结论：未写入。下一步：重新 ui_snapshot',
-      userTextCode: 'UI_PRECONDITION_CHANGED'
+      result: '界面写入：结论：未写入。下一步：重新核对页面',
+      userTextCode: 'UI_HIGHLIGHTED'
     })
     const store = useAiStore()
     store.activeRunId = 'run-p03'
     const { message, frame } = armTool(store)
     await store.runFrontendTool(message, frame)
     expect(toolPart(message, 'p1')).toMatchObject({
-      result: '界面写入：结论：未写入。下一步：重新 ui_snapshot',
-      userTextCode: 'UI_PRECONDITION_CHANGED'
+      result: '界面写入：结论：未写入。下一步：重新核对页面',
+      userTextCode: 'UI_HIGHLIGHTED'
     })
-    expect(store.noticeCode).toBe('ai.panel.toolResult.UI_PRECONDITION_CHANGED')
+    expect(store.noticeCode).toBe('ai.panel.toolResult.UI_HIGHLIGHTED')
     expect(api.frontendToolResult).toHaveBeenCalledWith(
-      expect.objectContaining({ result: '界面写入：结论：未写入。下一步：重新 ui_snapshot' }),
+      expect.objectContaining({ result: '界面写入：结论：未写入。下一步：重新核对页面' }),
       expect.anything()
     )
   })

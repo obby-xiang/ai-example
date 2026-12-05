@@ -2328,7 +2328,7 @@ async function main() {
     })
 
     createdSessions.add(mainSession)
-    const mainUserMessage = '请调用 create_task 工具创建导出任务，不要调用 ui_snapshot 或其他工具。'
+    const mainUserMessage = '请调用 create_task 工具创建导出任务，不要调用其他工具。'
     const mainChat = await startChat(mainSession, mainUserMessage, null,
         (frame) => frame.type === 'confirm_request' && frame.name === 'create_task')
     const mainRun = mainChat.runId

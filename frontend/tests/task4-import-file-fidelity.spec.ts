@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { executeFrontendTool } from '@/utils/frontend-tools'
+import { getAiRegion } from '@/utils/ai-regions'
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -736,11 +737,9 @@ describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静�
     })
     const loadsBefore = grids.loads.length
 
-    await executeFrontendTool({
-      name: 'import.receiveFile',
-      args: { file: new File(['x'], 'COUNTRY.xlsx') },
-      budgetMs: 5_000
-    })
+    const region = getAiRegion('import.upload')
+    expect(region?.receiveFile).toBeTypeOf('function')
+    await region!.receiveFile!(new File(['x'], 'COUNTRY.xlsx'))
     await flushPromises()
 
     // 上传会用新文件盖掉匹配项的编辑区 ⇒ 有脏区时必须先确认（不能事后才说）
@@ -758,15 +757,13 @@ describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静�
     box.confirm.mockRejectedValue(new Error('cancel'))
     api.uploadFile.mockResolvedValue({ matchedFiles: [], unmatchedFiles: [] })
 
-    const execution = await executeFrontendTool({
-      name: 'import.receiveFile',
-      args: { file: new File(['x'], 'COUNTRY.xlsx') },
-      budgetMs: 5_000
-    })
+    const region = getAiRegion('import.upload')
+    expect(region?.receiveFile).toBeTypeOf('function')
+    const result = await region!.receiveFile!(new File(['x'], 'COUNTRY.xlsx'))
     await flushPromises()
 
     expect(api.uploadFile).not.toHaveBeenCalled()
-    expect(String(execution.result)).toContain('未上传')
+    expect(String(result)).toContain('未上传')
     expect(grids.loaded.CURRENCY).toBe('CURRENCY:USER-EDIT')
   })
 

@@ -98,7 +98,7 @@ class SheetSwitchesTest {
 	void nonSheetToolsAreNeverTouched() {
 		SheetSwitches allOff = switches(false, false);
 
-		for (String name : List.of("list_config_defs", "start_export", "ui_snapshot", "generative_form")) {
+		for (String name : List.of("list_config_defs", "start_export", "navigate_to", "generative_form")) {
 			assertThat(allOff.allows(name)).as("%s 不受表格开关治理", name).isTrue();
 		}
 		assertThat(allOff.allows(null)).isTrue();

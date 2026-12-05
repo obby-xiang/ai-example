@@ -4,19 +4,15 @@
  * 蓝本：`docs/research/设计-真机E2E用例全集-2026-10-23.md` §2（编号沿用）。
  *
  * **本文件实际承载**（逐条实跑通过）：
- *   A-07 / A-09 / R-17（交接卡放弃·刷新两态）· L-02~L-08（请求级工具路由）·
- *   S-10 / S-12 · P-04 / P-10 · V 域模型侧成功路径（epoch 注入）· E-11（失败卡半段）·
- *   I-05 · U-06 · R-05。
+ *   A-07 / A-09 / A-10 / R-17（交接卡放弃·刷新·区域消失·已交接）· L-02~L-08（请求级工具路由）·
+ *   S-10 / S-12 · P-04 / P-10 · E-11（失败卡半段）· I-05 · R-05。
  * **本文件显式跳过**（产品未实现 / 缺稳定触发面 / 蓝本断言与产品事实不符，逐条理由写在用例上方）：
- *   A-10 · R-18。
+ *   R-18。
  * **另见 `17b-unlock-budget.spec.ts`**：需要缩小超时/预算的 S-09 / S-11（整棒后端参数不同，故拆档）。
- * **未承载**（A-08 / R-03 / R-16 / T-04·T-10·T-11·T-12 / U-04·U-05 / E-12 / Z-07·Z-08 / N-03 / V-21）：
- *   理由逐条见交付报告「未承载清单」。
  *
  * 两条新桩面（`scripts/README.md` §2.3c）是本域的存在理由：
  *   - `tool=<name>&args=<json>` 请求级工具路由 —— 此前 L-02~L-08 缺桩路由、无直接调用面；
- *   - `epoch=<nonce-N>` 请求级 epoch 注入 —— 此前 V 域模型侧成功路径恒停在「epoch 不匹配」围栏；
- *   - 桩 `UI-UPLOAD` 的 ref 已修为 `import.upload.choose` —— 此前交接卡恒在 `UI_REF_NOT_SNAPSHOTTED`。
+ *   - 桩 `UI-UPLOAD` 的 ref 与产品真实上传入口一致（`import.upload.choose`）。
  *
  * 纪律：真浏览器 + 真后端 + 真桩上游；断言只落 `data-testid` / 终态文本 / 帧字段（离散量）；
  *       每条提示词带唯一后缀（桩的会话指纹 = 首条 user 消息）。
@@ -51,11 +47,9 @@ import {
   sendAndWaitGate,
   sendPrompt,
   sendPromptUnsettled,
-  snapshotAndEpoch,
   startUploadHandoff,
   taskJobs,
   toolResults,
-  uiRuntime,
   uniq
 } from './support/unlock'
 
@@ -76,7 +70,7 @@ function lastCardState(page: Page) {
 test.describe('@stub A 上传交接卡', () => {
   /**
    * A-07 交接卡放弃：`cancelled:true` ⇒ `FRONTEND_CANCELLED`，轮继续，卡落终态。
-   * 与 A-06 的区别：那张卡是真的建起来了（快照闸先被模型自己的 ui_snapshot 放行）。
+   * 与 A-06 的区别：那张卡是真的建起来了（区域声明的 uploadEntry 可直接作为交接落点）。
    */
   test('E2E-A07 交接卡放弃：cancelled 回灌 ⇒ 卡已取消、轮继续到 done、无悬挂条目', async ({ page, request }) => {
     const taskId = await createImportTaskAtStep(request, 'UPLOAD')
@@ -511,43 +505,6 @@ test.describe('@stub P 停止剩余条', () => {
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
-// V · VIS 模型侧成功路径（epoch 注入）：桩的固定 epoch 必被围栏拒，
-//     本域把页面真 epoch 写进提示词 ⇒ 工具入参被换成页面真值 ⇒ 成功路径可达。
-// ─────────────────────────────────────────────────────────────────────────────
-
-test.describe('@stub V epoch 注入成功路径', () => {
-  test('E2E-V02·V06(epoch) 模型侧成功路径：注入页面真 epoch 后 ui_highlight 真实生效并落回执', async ({ page, request }) => {
-    const taskId = await createImportTaskAtStep(request, 'UPLOAD')
-    await openImportUpload(page, taskId)
-    // 真快照（产品同一个 aiSnapshot）+ 页面真 epoch：快照闸与 epoch 围栏都取真值。
-    // 最多两轮：`registerAiRegion` 会推 epoch，若恰在"快照→工具执行"之间发生区域注册，
-    // 这一次会被围栏判为 epoch 不匹配（产品语义正确）—— 重取快照再来一次，不吞掉真实失败。
-    let ok = false
-    for (let attempt = 0; attempt < 2 && !ok; attempt += 1) {
-      if (attempt > 0) {
-        await page.locator('[data-testid="new-chat"]').click()
-        await expect(page.locator('[data-testid="empty-state"]')).toBeVisible({ timeout: 20_000 })
-      }
-      const epoch = await snapshotAndEpoch(page)
-      expect(epoch).toMatch(/^[a-z0-9]{6}-\d+$/)
-      // 注入只改**既有** epoch 键（不新增键）：args 里先放占位串，提示词里的真 epoch 覆盖它
-      await sendPrompt(
-        page,
-        `tool=ui_highlight&args={"ref":"import.upload.choose","note":"在这里上传","epoch":"a1b2c3-1"} epoch=${epoch} ${uniq('V02')}`,
-        90_000
-      )
-      ok = (await page.locator('[data-testid^="card-status-"]').last().getAttribute('data-state')) === 'succeeded'
-    }
-    expect(ok, '注入页面真 epoch 后 ui_highlight 应落到成功态').toBe(true)
-    // 回执原文（"已高亮「…」"）在卡体内；围栏拒执只会是 rejected + UI_* 机器码
-    await expect(page.locator('[data-testid^="msg-bubble-"].w-full').last()).toContainText('已高亮', { timeout: 20_000 })
-    // 高亮不改写屏外任何东西：写动词配额仍是 0（只读动作不占配额）
-    const runtime = await uiRuntime(page)
-    expect(runtime.writeCount).toBe(0)
-  })
-})
-
-// ─────────────────────────────────────────────────────────────────────────────
 // E · EMP 空态与错误卡族（§2.17）：E-11（失败卡半段；冲突半段见报告）
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -598,37 +555,6 @@ test.describe('@stub I 双语', () => {
     const text = (await live.innerText()).trim()
     expect(text).not.toMatch(/为必填项/)
     expect(text).not.toContain('VALUE_REQUIRED_MISSING')
-  })
-})
-
-// ─────────────────────────────────────────────────────────────────────────────
-// U · UND 撤销族（§2.19）：U-06 停止后撤销点失效
-// ─────────────────────────────────────────────────────────────────────────────
-
-test.describe('@stub U 撤销族', () => {
-  /** U-06 停止后撤销点失效：停止 ⇒ 撤销点清除、按钮消失（内存态按轮归属）。 */
-  test('E2E-U06 停止后撤销点失效：ui-undo-row 消失、不再可撤', async ({ page, request }) => {
-    const taskId = await createImportTaskAtStep(request, 'UPLOAD')
-    await openImportUpload(page, taskId)
-    const epoch = await snapshotAndEpoch(page)
-
-    await sendPrompt(
-      page,
-      `tool=ui_fill&args={"ref":"import.selectDefs.search","value":"E2E","epoch":"a1b2c3-1"} epoch=${epoch} ${uniq('U06')}`,
-      90_000
-    )
-    // mutate-local 的写动作会留下撤销点（且只挂在该卡上）
-    await expect(page.locator('[data-testid="ui-undo-row"]')).toHaveCount(1, { timeout: 20_000 })
-
-    // 起一轮慢流再停止 —— 停止 = 本轮被放弃，撤销点随之作废
-    await page.locator('[data-testid="composer-input"]').fill(`turn-text stall-frames=500 ${uniq('U06b')}`)
-    await page.locator('[data-testid="send-btn"]').click()
-    const stop = page.locator('[data-testid="stop-btn"]')
-    await expect(stop).toBeVisible({ timeout: 30_000 })
-    await stop.click()
-    await expect(stop).toHaveCount(0, { timeout: 30_000 })
-    await expect(page.locator('[data-testid="ui-undo-row"]')).toHaveCount(0, { timeout: 20_000 })
-    expect((await uiRuntime(page)).undo).toBeNull()
   })
 })
 

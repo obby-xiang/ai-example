@@ -1,9 +1,9 @@
 # ============================================================
-# E2E 验证脚本（main 版）：动态配置管理系统 全流程 166 用例
+# E2E 验证脚本（main 版）：动态配置管理系统 全流程 156 用例
 #   = 既有 35（TC1–TC22 + TC23 + GF1–GF6 + R-137×2 + E2E-CTX-1..4）
 #     + 批① 91（AIE2E-*，设计稿 docs/research/设计-AI对话E2E用例全集-2026-10-22.md §2 十二域
 #       ＋ L-21 两条表格主用例 T-13/T-14，设计稿之外新增、行内登记于 SH 域）
-#     + V1 34（AIE2E-W-*，测试扩充 V1 · 工作区原语全链（桩层）+ 缺口 0 动态披露修复的回归位）
+#     + V1 24（AIE2E-W-*，测试扩充 V1 · 留存的上传交接与动态披露回归位）
 #     + V2 4（AIE2E-W-35..W-38，测试扩充 V2 · 刷新恢复链的桩级三面：在途轮发现 / 全量重放 /
 #       挂起卡重建源数据 / 增量续收锚点）
 #     + V5 2（AIE2E-W-39..W-40，测试扩充 V5 · 不可撤销卡批准后执行（B9 后续链路）+
@@ -61,8 +61,8 @@
 #   TENANT-AI-1 用"裸请求必须 400 / 带头 2xx"钉住这条边界。
 #   末尾 TENANT-AI-1..4 是租户验收（身份边界 / 发号契约 / 会话归属 / 对话隔离），计入主 PASS/FAIL。
 #
-# 结果口径：166 个用例计入 PASS/FAIL —— 既有 35 + 批① 91（AIE2E-*）+ V1 34（AIE2E-W-*）+ V2 4 + V5 2
-#   另有主计数内的 4 条租户验收（TENANT-AI-1..4，租户任务 5 追加；不计入 AIE2E manifest 的 131）。
+# 结果口径：156 个用例计入 PASS/FAIL —— 既有 35 + 批① 91（AIE2E-*）+ V1 24（AIE2E-W-*）+ V2 4 + V5 2
+#   另有主计数内的 4 条租户验收（TENANT-AI-1..4，租户任务 5 追加；不计入 AIE2E manifest 的 121）。
 #   既有 35：TC1–TC22 共 22 个 + TC23（T3b 收尾：CONFIRM 卡快照重建）+ GF1–GF5 共 5 个
 #   （生成式表单端到端，docs/evidence/GFc-E2E用例设计-GLM-5.3.md）+ GF6（入参闸门，-EnableGf6，
 #   桩模式启用并计入主计数，底座为桩的确定性违规模式 --violate-form-type）+ R-137 红队补测
@@ -77,16 +77,17 @@
 #   SESSION_BUSY + runId + reattach，200 断独立 runId + done 无 error），TC18 的 Start-Sleep 与重试循环一并移除，
 #   桩开关与路由见 scripts/ci/stub-routes.json
 #   的 `faults.switches`（唯一取数点）；桩下**零 SKIP**，末尾 MANIFEST 自校验条数/逐域/优先级。
-#   V1 34（W 域）：7 个 `ui_*` 原语全链（B1 7 条）+ 拒执码落档（B3 2）+ 动态披露两分支（B4 2，
-#   缺口 0 的回归位）+ 不可撤销位三通道（B9 3）+ 交接卡（B14 2）+ 页面拒执如实落档（B15 2）+
-#   写动词轮内状态归零（B18 1）+ 前端注册表对账（B20 1）+ 停止/恢复五组（A9/A10/A11/A12/A13 共 14）。
+#   V1（W 域）：留存的上传交接 `ui_request_upload` 全链（披露 → 挂起 → 回灌 → done）+ 非法码容错
+#   + 动态披露两分支（缺口 0 的回归位）+ 不可撤销位三通道 + 交接卡放弃/停止面 +
+#   前端注册表对账 + 页面拒执/轮内状态等由其他现行工具承载的协议半段。
+#   六个通用界面原语（快照/点击/填写/选择/滚动/高亮）已删除，其专属用例一并退役。
 #   V2 4（W 域尾）：刷新恢复链的桩级三面 —— W-35 断开后在途轮发现（runs/current 的 RUNNING +
 #   archiveMaxSeq）/ W-36 断开后 lastSeq=0 全量重放完整 / W-37 断开后挂起卡重建源数据（kind/req/
 #   arguments 与 confirm_request 帧同源）/ W-38 已收末号续收只补新帧。
 #   V5 2（W 域尾）：W-39 不可撤销卡批准后执行（IRREV-PUBLISH 的 irreversible 保真 → 批准 →
 #   tool_result ok → done + 发布作业真实产生）/ W-40 预览→应用→撤销协议半段（SHEET-UPDATE 应用
 #   回灌 + SHEET-UNDO 撤销回灌，两轮同会话各自收敛；写闸关时两工具都不披露、零工具帧）。
-#   移植期缺陷清单（Q8）的两项断言单列计数（Q8 项 PASS/FAIL），不计入 166 与退出码。
+#   移植期缺陷清单（Q8）的两项断言单列计数（Q8 项 PASS/FAIL），不计入 156 与退出码。
 # 退出码：任一主用例 FAIL ⇒ exit 1；GF1–GF4 全部 SKIP（本棒零有效验证，硬底线）⇒ exit 1；
 #   E2E_STUB_MODE=1 且 GFSKIP≥1 ⇒ exit 1（桩模式零容忍）；
 #   批① 的 P2 红**单列不阻塞**（设计稿 §4.2 第 5 项：防一门禁把开发卡死），P0/P1 红照常 exit 1。
@@ -3106,7 +3107,7 @@ try {
 }
 
 # ============================================================
-# 批① · 桩模式 131 用例（AIE2E-*；设计稿 docs/research/设计-AI对话E2E用例全集-2026-10-22.md）
+# 批① · 桩模式 121 用例（AIE2E-*；设计稿 docs/research/设计-AI对话E2E用例全集-2026-10-22.md）
 #
 # 分层口径（设计稿 §4.1 的一次分配，逐条对账见本节末尾 MANIFEST）：
 #   154 = 批① 88（本节，桩下可确定性复现）+ 批② 10（nightly 真模型，本仓只登记）
@@ -3118,7 +3119,7 @@ try {
 #   本笔追加（挂账 L-21 销记）：T-13 聚合卡 / T-14 条件更新卡两条表格主用例 = 设计稿之外新增，
 #   88 → 90、P1 50 → 52；两条都只断言**协议半段**（工具帧 / 挂起 / 回灌 / 收敛 / 审计计数），
 #   卡面 DOM 与导出字节仍归批③（DOM 在桩里不存在，不以接口级断言冒充）。
-#   此后逐批追加（V1 34 / V2 4 / V5 2 / AR-04 的 D-13 1）把名单推到 131，逐条推导见本节末尾
+#   此后逐批追加（V1 现 24 / V2 4 / V5 2 / AR-04 的 D-13 1）把名单推到 121，逐条推导见本节末尾
 #   MANIFEST 上方的注释；本节标题与 runner 断言的数字以 MANIFEST 为准。
 #
 # 三条硬约束（设计稿 §4.2）：
@@ -3126,7 +3127,7 @@ try {
 #   ② 桩开关全走提示词标记（与 usage-shape / --violate-form-type 同族），未带标记的请求帧
 #      逐字节不变 ⇒ 既有 35 条零影响；标记清单的唯一取数点 = scripts/ci/stub-routes.json 的 faults.switches；
 #   ③ 桩下零 SKIP：本节**不调用 Gf-Skip**，每条用例必须给出 PASS 或 FAIL（runner 末尾断言
-#      executed=131 / skip=0，名单与逐域计数同 MANIFEST）。
+#      executed=121 / skip=0，名单与逐域计数同 MANIFEST）。
 #
 # 断言与修法解耦（设计稿 §0 红线）：断言点只落在「用户能观察到的事实」上——
 #   帧序 / 端点契约 / 归档可发现面 / 幂等码，不落任何实现细节（不读前端 store、不假设某个修法）。
@@ -5446,27 +5447,29 @@ Add-AiCase 'X-13' 'P2' '台账不落敏感值：runs/history 不含草稿哨兵�
 }
 
 # ============================================================
-# V1 · 工作区原语全链（桩层）34 条（W-01 … W-34）
+# V1 · 上传交接与动态披露（桩层）W 系列
 #
 # 两件事一起锁：
 #   ① 缺口 0（动态披露 `ui:on` 在生产链路不生效）：修复前 ContextFieldGate 把 `extra.uiRegionCount`
 #      当非白名单键丢弃 ⇒ ToolRegistry#buildTags 恒见"缺失"⇒ 恒 fail-open，显式 0 收不窄披露面。
 #      修法 = 闸门的 tag 专用旁路（ContextBuilder.TAG_ONLY_EXTRA_KEYS）：披露判定看得见、
 #      模型载荷看不见（A-13 锁不变）。W-10/W-11 是它的 HTTP 全链回归位（红→绿即此两条）。
-#   ② 7 个 `ui_*` 原语的协议半段（披露 → 挂起 → 回灌 → 结局帧 → done 收敛）+ 拒执码落档、
-#      交接卡、停止面（A9/A10/A11/A12/A13）。卡面 DOM 与浏览器内执行属前端 vitest 面，
+#   ② 留存的上传交接 `ui_request_upload` 的协议半段（披露 → 挂起 → 回灌 → 结局帧 → done 收敛）+
+#      拒执码落档、停止面（A9/A10/A11/A12/A13）。卡面 DOM 与浏览器内执行属前端 vitest 面，
 #      桩里没有 DOM，故不以接口级断言冒充（同 T-13/T-14 的登记口径）。
+#
+# 六个通用界面原语（快照/点击/填写/选择/滚动/高亮）删除后，原 W-01…W-06/W-08/W-17…W-19 一并退役；
+# 以它们为夹具的历史/停止/刷新类用例改用上传交接场景，断言面不变。
 #
 # 断言面（全部用户可观察，不落实现细节）：
 #   - 披露面：后端 DEBUG 行 `上下文=… 披露工具=[…]`（按 runId 取那一轮冻结的清单，与 /api/ai/tools 同源）；
 #   - 行为面：桩按"披露清单驱动"（requiresTools 硬闸）决定是否发起工具调用 ⇒ 缺席/在席两侧都可判；
 #   - 台账面：/api/ai/runs/{runId}（pending / historyRoles）、/runs/current、/api/ai/history、events 归档。
 # ============================================================
-Say '--- V1 · 工作区原语全链（34 条：ui_* 七工具 + 拒执码 + 动态披露 + HITL + 停止面） ---'
+Say '--- V1 · 上传交接与动态披露（W 系列） ---'
 
-# 7 个原语（与 backend @Tool(name) / frontend UI_TOOL_NAMES 严格同名）
-$script:aiUiTools = @('ui_snapshot', 'ui_click', 'ui_fill', 'ui_select', 'ui_scroll', 'ui_highlight',
-    'ui_request_upload')
+# 留存的前端 UI 工具（与 backend @Tool(name) / frontend UI_TOOL_NAMES 严格同名）
+$script:aiUiTools = @('ui_request_upload')
 
 # 工作区上下文：`ui:on` 的唯一判据 = extra.uiRegionCount（缺省 = 缺失 = fail-open）。
 # -Omit 走"旧客户端 / curl"形态（不带该键）。
@@ -5497,7 +5500,7 @@ function Ai-FePost($runId, $toolCallId, $result, $extra) {
     return Invoke-Api 'POST' '/api/ai/frontend-tool-result' $body
 }
 
-# 发一轮工作区原语对话（桩按 marker 决定发起哪个 ui_* 调用；会话 id 由调用方给，保证各用例互不串轮）
+# 发一轮工作区原语对话（桩按 marker 决定发起哪个前端工具调用；会话 id 由调用方给，保证各用例互不串轮）
 function Ai-UiChat($sid, $marker, $context) {
     $frames = New-Object System.Collections.ArrayList
     Read-Sse '/api/ai/chat' @{
@@ -5577,97 +5580,6 @@ function Ai-WaitNoPending($runId, [int]$sec = 10) {
     throw "停止后仍有 $($open.Count) 个条目停在 PENDING（${sec}s 内未收敛）"
 }
 
-Add-AiCase 'W-01' 'P1' 'ui_snapshot 全链：披露 → 挂起 → 回灌 → 结局帧 ok → done 收敛' {
-    $sid = Ai-NewSid 'w01'
-    $frames = Ai-UiChat $sid 'UI-SNAPSHOT' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request（ui_snapshot 未命中披露清单）' }
-    if ($req.name -ne 'ui_snapshot') { throw "挂起工具 $($req.name)，期望 ui_snapshot" }
-    $d = Ai-DisclosureOf $req.runId
-    if ($d.tools -notcontains 'ui_snapshot') { throw '披露清单里没有 ui_snapshot（挂起工具与披露面不自洽）' }
-    $a = $req.args | ConvertFrom-Json
-    if ([int]$a.limit -lt 1 -or [int]$a.limit -gt 40) { throw "args.limit=$($a.limit) 越 1..40（快照行硬顶）" }
-    $entry = Gf-PendingEntry $req.runId $req.toolCallId
-    if ($entry.kind -ne 'FRONTEND') { throw "pending.kind=$($entry.kind)，期望 FRONTEND" }
-    $conv = Ai-UiConverge $req '[import.upload.choose] button "选择文件" state=enabled（共 1 个元素，本次回 1 个）' $null
-    if ($conv.frame.outcome -ne 'ok') {
-        throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok"
-    }
-    return $null
-}
-
-Add-AiCase 'W-02' 'P1' 'ui_click 全链：入参只有 ref+epoch（无 selector 形态），回灌后收敛' {
-    $sid = Ai-NewSid 'w02'
-    $frames = Ai-UiChat $sid 'UI-CLICK' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request（ui_click 未命中披露清单）' }
-    if ($req.name -ne 'ui_click') { throw "挂起工具 $($req.name)，期望 ui_click" }
-    $a = $req.args | ConvertFrom-Json
-    if (-not $a.ref) { throw 'args 缺 ref' }
-    if (@($a.ref -split '\.').Count -lt 3) { throw "args.ref=$($a.ref) 不足三段（page.region.name）" }
-    if (-not $a.epoch) { throw 'args 缺 epoch（快照闸无从判定）' }
-    foreach ($k in @('selector', 'xpath', 'html', 'path', 'filePath')) {
-        if ([string]$req.args -like "*$k*") { throw "入参出现禁键 $k（选择器/路径形态一律不接受）" }
-    }
-    $conv = Ai-UiConverge $req '已点击「选择文件」（mutate-local，记撤销点）' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
-    return $null
-}
-
-Add-AiCase 'W-03' 'P1' 'ui_fill 全链：写值与回读由浏览器负责，协议侧结局帧原样回填' {
-    $sid = Ai-NewSid 'w03'
-    $frames = Ai-UiChat $sid 'UI-FILL' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request（ui_fill 未命中披露清单）' }
-    if ($req.name -ne 'ui_fill') { throw "挂起工具 $($req.name)，期望 ui_fill" }
-    $a = $req.args | ConvertFrom-Json
-    if ([string]::IsNullOrEmpty([string]$a.value)) { throw 'args 缺 value' }
-    if ($a.value.Length -gt 200) { throw "args.value 长度 $($a.value.Length) 超过 200" }
-    $conv = Ai-UiConverge $req '已写入「E2E」，回读一致' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
-    return $null
-}
-
-Add-AiCase 'W-04' 'P1' 'ui_select 全链：选项是语义值不是索引' {
-    $sid = Ai-NewSid 'w04'
-    $frames = Ai-UiChat $sid 'UI-SELECT' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request（ui_select 未命中披露清单）' }
-    if ($req.name -ne 'ui_select') { throw "挂起工具 $($req.name)，期望 ui_select" }
-    $a = $req.args | ConvertFrom-Json
-    if ([string]::IsNullOrEmpty([string]$a.option)) { throw 'args 缺 option（语义值）' }
-    if ($a.option -match '^\d+$') { throw "args.option=$($a.option) 是索引形态（语义值不是索引）" }
-    $conv = Ai-UiConverge $req '已选择 XLSX，回读一致' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
-    return $null
-}
-
-Add-AiCase 'W-05' 'P2' 'ui_scroll 全链：只改视口（入参 delta 在 ±2000 内）' {
-    $sid = Ai-NewSid 'w05'
-    $frames = Ai-UiChat $sid 'UI-SCROLL' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request（ui_scroll 未命中披露清单）' }
-    if ($req.name -ne 'ui_scroll') { throw "挂起工具 $($req.name)，期望 ui_scroll" }
-    $a = $req.args | ConvertFrom-Json
-    if ($null -ne $a.delta -and [Math]::Abs([int]$a.delta) -gt 2000) { throw "args.delta=$($a.delta) 超过 ±2000" }
-    $conv = Ai-UiConverge $req '已滚动到 export.panel.list' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
-    return $null
-}
-
-Add-AiCase 'W-06' 'P2' 'ui_highlight 全链：note ≤60 字符，只读不记撤销点' {
-    $sid = Ai-NewSid 'w06'
-    $frames = Ai-UiChat $sid 'UI-HIGHLIGHT' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request（ui_highlight 未命中披露清单）' }
-    if ($req.name -ne 'ui_highlight') { throw "挂起工具 $($req.name)，期望 ui_highlight" }
-    $a = $req.args | ConvertFrom-Json
-    if ($null -ne $a.note -and $a.note.Length -gt 60) { throw "args.note 长度 $($a.note.Length) 超过 60" }
-    $conv = Ai-UiConverge $req '已高亮「开始」并把用户送过去' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
-    return $null
-}
-
 Add-AiCase 'W-07' 'P1' 'ui_request_upload 全链：交接卡挂起 → 回灌 fileId → 收敛（永不经手路径）' {
     $sid = Ai-NewSid 'w07'
     $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
@@ -5684,28 +5596,12 @@ Add-AiCase 'W-07' 'P1' 'ui_request_upload 全链：交接卡挂起 → 回灌 fi
     return $null
 }
 
-Add-AiCase 'W-08' 'P1' '拒执机器码落档：UI_REF_NOT_SNAPSHOTTED 经 normalizeCode 进帧与台账（同源）' {
-    $sid = Ai-NewSid 'w08'
-    $frames = Ai-UiChat $sid 'UI-CLICK' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $conv = Ai-UiConverge $req '未执行：ref 不在本 epoch 快照里' @{ outcome = 'rejected'; code = 'UI_REF_NOT_SNAPSHOTTED' }
-    if ($conv.frame.code -ne 'UI_REF_NOT_SNAPSHOTTED') { throw "结局帧 code=$($conv.frame.code)，期望原样落档" }
-    if ($conv.frame.outcome -ne 'rejected') {
-        throw "结局帧 outcome=$($conv.frame.outcome)，期望 rejected"
-    }
-    if ($conv.frame.executed -ne $false) { throw "结局帧 executed=$($conv.frame.executed)，期望 false（拒执零副作用）" }
-    $entry = @(GetJson "/api/ai/pending/$($req.runId)" | Where-Object { $_.toolCallId -eq $req.toolCallId })[0]
-    if ($entry.code -ne 'UI_REF_NOT_SNAPSHOTTED') { throw "台账 code=$($entry.code)，与帧不同源" }
-    return $null
-}
-
 Add-AiCase 'W-09' 'P2' '非法机器码容错：不报 400、丢弃后回落状态推导（A-14 口径）' {
     $sid = Ai-NewSid 'w09'
-    $frames = Ai-UiChat $sid 'UI-FILL' (Ai-UiCtx 1)
+    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
     $req = Ai-One $frames 'frontend_tool_request'
     if (-not $req) { throw '未收到 frontend_tool_request' }
-    $conv = Ai-UiConverge $req '已写入 E2E' @{ code = 'ui_lower' }
+    $conv = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-3）' @{ code = 'ui_lower' }
     if ([string]::IsNullOrWhiteSpace([string]$conv.frame.code)) {
         # 期望分支：非法码被入口丢弃
     } else {
@@ -5715,9 +5611,9 @@ Add-AiCase 'W-09' 'P2' '非法机器码容错：不报 400、丢弃后回落状�
     return $null
 }
 
-Add-AiCase 'W-10' 'P0' '动态披露 · 显式 0：uiRegionCount=0 ⇒ 7 个 ui_* 不进本轮披露清单（缺口 0 回归位）' {
+Add-AiCase 'W-10' 'P0' '动态披露 · 显式 0：uiRegionCount=0 ⇒ ui_request_upload 不进本轮披露清单（缺口 0 回归位）' {
     $sid = Ai-NewSid 'w10'
-    $frames = Ai-UiChat $sid 'UI-SNAPSHOT' (Ai-UiCtx 0)
+    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 0)
     $start = Ai-One $frames 'start'
     if (-not $start) { throw '未收到 start 帧（runId 无法定位）' }
     $d = Ai-DisclosureOf $start.runId
@@ -5732,15 +5628,15 @@ Add-AiCase 'W-10' 'P0' '动态披露 · 显式 0：uiRegionCount=0 ⇒ 7 个 ui_
     return $null
 }
 
-Add-AiCase 'W-11' 'P0' '动态披露 · 缺失：不带 uiRegionCount（旧客户端/curl）⇒ 7 个 ui_* 仍在披露清单（fail-open）' {
+Add-AiCase 'W-11' 'P0' '动态披露 · 缺失：不带 uiRegionCount（旧客户端/curl）⇒ ui_request_upload 仍在披露清单（fail-open）' {
     $sid = Ai-NewSid 'w11'
-    $frames = Ai-UiChat $sid 'UI-SNAPSHOT' (Ai-UiCtx -Omit)
+    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx -Omit)
     $req = Ai-One $frames 'frontend_tool_request'
     if (-not $req) { throw '缺失 uiRegionCount 时 ui_* 未披露（fail-open 被破坏：旧客户端工具会静默消失）' }
     $d = Ai-DisclosureOf $req.runId
     $ui = @($d.tools | Where-Object { $_ -like 'ui_*' })
     if ($ui.Count -ne $script:aiUiTools.Count) { throw "缺失时 ui_* 披露 $($ui.Count) 个，期望 $($script:aiUiTools.Count)" }
-    $conv = Ai-UiConverge $req '共 0 个元素（本次回 0 个）' $null
+    $conv = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-4）' $null
     if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
     return $null
 }
@@ -5858,60 +5754,7 @@ Add-AiCase 'W-16' 'P1' '交接卡放弃：cancelled=true ⇒ FRONTEND_CANCELLED 
     return $null
 }
 
-Add-AiCase 'W-17' 'P1' '写动词被页面拒执：outcome=blocked 如实透出（不谎报成功、零副作用）' {
-    $sid = Ai-NewSid 'w17'
-    # 只读页面上写动词能不能做，判据在浏览器（区域 data-ai-verbs / data-ai-deny）；桩层断言的是
-    # "页面拒执之后协议必须如实落档"这一半段 —— 卡面与元素闸的判定属前端 vitest 面（ai-dom-verbs.spec.ts）。
-    $frames = Ai-UiChat $sid 'UI-SELECT' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $conv = Ai-UiConverge $req '该元素不允许「select」动词（data-ai-verbs 收紧了允许集）' @{ outcome = 'blocked' }
-    if ($conv.frame.outcome -ne 'blocked') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 blocked" }
-    if ($conv.frame.executed -ne $false) {
-        throw "结局帧 executed=$($conv.frame.executed)，期望 false（拒执零副作用）"
-    }
-    if (-not [string]::IsNullOrWhiteSpace([string]$conv.frame.code)) {
-        throw "结局帧 code=$($conv.frame.code)（页面没给码时不得臆造）"
-    }
-    return $null
-}
-
-Add-AiCase 'W-18' 'P2' '拒执不产生重试风暴：同一 toolCallId 的请求帧恰 1 条，本轮仍收敛到文本' {
-    $sid = Ai-NewSid 'w18'
-    $frames = Ai-UiChat $sid 'UI-FILL' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $conv = Ai-UiConverge $req '未执行：写前原值已被用户手改' @{ outcome = 'rejected'; code = 'UI_PRECONDITION_CHANGED' }
-    if ($conv.frame.code -ne 'UI_PRECONDITION_CHANGED') { throw "结局帧 code=$($conv.frame.code)" }
-    $reAsk = @($conv.after | Where-Object { $_.type -eq 'frontend_tool_request' -and $_.toolCallId -eq $req.toolCallId }).Count
-    if ($reAsk -ne 1) { throw "同一 toolCallId 的 frontend_tool_request $reAsk 条（拒执被当成重试信号）" }
-    if ((Ai-Text $conv.after).Length -lt 1) { throw '拒执后模型没有收到任何正文（本轮无收尾文本）' }
-    return $null
-}
-
-Add-AiCase 'W-19' 'P1' '写动词的轮内状态按轮归零：上一轮的计数/停止位不带进下一轮' {
-    # 轮 1：写动词挂起 → 回灌 → 收敛
-    $sid = Ai-NewSid 'w19'
-    $frames = Ai-UiChat $sid 'UI-FILL' (Ai-UiCtx 1)
-    $first = Ai-One $frames 'frontend_tool_request'
-    if (-not $first) { throw '轮 1 未挂起（写动词未披露）' }
-    $conv = Ai-UiConverge $first '已写入 E2E' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "轮 1 结局 $($conv.frame.outcome)" }
-    # 轮 2（同会话）：必须能发下一条（配额/停止位是轮内的，不是会话级累加）
-    $next = Ai-ChatRaw $sid '【AIE2E】继续：写动词之后再说一句。' @{ page = 'definitions'; extra = @{ pageId = 'definitions'; uiRegionCount = 1 } }
-    if (-not $next.ok) { throw "同会话下一轮 HTTP $($next.status)（被上一轮的状态挡住）" }
-    # 新轮里写动词仍可挂起（配额未被上一轮吃掉）：换会话 = 干净的一轮
-    $sid2 = Ai-NewSid 'w19b'
-    $frames2 = Ai-UiChat $sid2 'UI-FILL' (Ai-UiCtx 1)
-    $second = Ai-One $frames2 'frontend_tool_request'
-    if (-not $second) { throw '新轮写动词未挂起（配额/停止位跨轮残留）' }
-    if ($second.runId -eq $first.runId) { throw '两轮 runId 相同（轮次台账按 runId 归零的前提不成立）' }
-    $conv2 = Ai-UiConverge $second '已写入 E2E' $null
-    if ($conv2.frame.outcome -ne 'ok') { throw "新轮结局 $($conv2.frame.outcome)" }
-    return $null
-}
-
-Add-AiCase 'W-20' 'P1' '前端注册表 18 条与 /api/ai/tools 逐字段对账（名称/风险/通道/标题键/披露标签）' {
+Add-AiCase 'W-20' 'P1' '前端注册表 12 条与 /api/ai/tools 逐字段对账（名称/风险/通道/标题键/披露标签）' {
     $tsPath = Join-Path $PSScriptRoot '../frontend/src/types/tools.ts'
     if (-not (Test-Path $tsPath)) { throw "前端注册表不可读：$tsPath" }
     $src = Get-Content -Raw -Encoding UTF8 -Path $tsPath
@@ -5920,8 +5763,8 @@ Add-AiCase 'W-20' 'P1' '前端注册表 18 条与 /api/ai/tools 逐字段对账�
     $block = $src.Substring($at)
     $end = $block.IndexOf("`n]")
     if ($end -gt 0) { $block = $block.Substring(0, $end) }
-    $names = @([regex]::Matches($block, "(?m)^\s{4}name: '([a-z_0-9]+)'") | ForEach-Object { $_.Groups[1].Value })
-    if ($names.Count -ne 18) { throw "前端注册表有 $($names.Count) 条，期望 18（7 原语 + 9 表格 + 2 编辑器/下载）" }
+    $names = @([regex]::Matches($block, "(?m)^\s*name: '([a-z_0-9]+)',\r?\n\s*displayName:") | ForEach-Object { $_.Groups[1].Value })
+    if ($names.Count -ne 12) { throw "前端注册表有 $($names.Count) 条，期望 12（1 上传交接 + 9 表格 + 2 编辑器/下载）" }
     $h = Ai-SheetHealth
     $writeOn = [bool]$h.writeEnabled
     $items = @((GetJson '/api/ai/tools?taskType=EXPORT&step=EXPORT').tools)
@@ -5930,7 +5773,7 @@ Add-AiCase 'W-20' 'P1' '前端注册表 18 条与 /api/ai/tools 逐字段对账�
     $sheetWrite = @('normalize_column', 'replace_values', 'update_rows', 'undo_last_sheet_edit')
     foreach ($n in $names) {
         $declared = @()
-        $m = [regex]::Match($block, "(?m)^\s{4}name: '" + [regex]::Escape($n) + "'[\s\S]*?riskLevel: '(READ|WRITE|DANGER)'")
+        $m = [regex]::Match($block, "(?m)^\s*name: '" + [regex]::Escape($n) + "'[\s\S]*?riskLevel: '(READ|WRITE|DANGER)'")
         if ($m.Success) { $declared = @($m.Groups[1].Value) }
         $it = $byName[$n]
         if (-not $it) {
@@ -5951,10 +5794,10 @@ Add-AiCase 'W-20' 'P1' '前端注册表 18 条与 /api/ai/tools 逐字段对账�
 
 Add-AiCase 'W-21' 'P1' '历史恢复段序对账①：/history 段序与归档快照 historyRoles 同源（去 SYSTEM 后逐段相等）' {
     $sid = Ai-NewSid 'w21'
-    $frames = Ai-UiChat $sid 'UI-CLICK' (Ai-UiCtx 1)
+    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
     $req = Ai-One $frames 'frontend_tool_request'
     if (-not $req) { throw '未收到 frontend_tool_request' }
-    $conv = Ai-UiConverge $req '已点击「选择文件」' $null
+    $conv = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-w21）' $null
     $hist = GetJson "/api/ai/history/$sid"
     $msgs = @($hist.messages)
     $histTypes = @($msgs | ForEach-Object { $_.type })
@@ -5975,10 +5818,10 @@ Add-AiCase 'W-21' 'P1' '历史恢复段序对账①：/history 段序与归档�
 
 Add-AiCase 'W-22' 'P2' '历史恢复对账②：工具段只保留回灌 message 原文（不把声明/<tool_result>信封 JSON 透给用户）' {
     $sid = Ai-NewSid 'w22'
-    $frames = Ai-UiChat $sid 'UI-CLICK' (Ai-UiCtx 1)
+    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
     $req = Ai-One $frames 'frontend_tool_request'
     if (-not $req) { throw '未收到 frontend_tool_request' }
-    $null = Ai-UiConverge $req '已点击「选择文件」（mutate-local）' $null
+    $null = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-w22）' $null
     $hist = GetJson "/api/ai/history/$sid"
     $resp = @(@($hist.messages) | Where-Object { $null -ne $_.toolResponses })[0]
     if (-not $resp) { throw '历史里缺 TOOL 段' }
@@ -6048,7 +5891,7 @@ Add-AiCase 'W-26' 'P2' '停止归档收敛信号②：runs / pending / runs-当�
 
 Add-AiCase 'W-27' 'P1' '工具轮编排中停止：工具调用从未下发（零副作用）+ done{cancelled:true}' {
     $sid = Ai-NewSid 'w27'
-    $runId = Ai-StopMidTurn $sid '【AIE2E】scenario=UI-SNAPSHOT slow-tool=8000 慢编排中途停止。' (Ai-UiCtx 1)
+    $runId = Ai-StopMidTurn $sid '【AIE2E】scenario=UI-UPLOAD slow-tool=8000 慢编排中途停止。' (Ai-UiCtx 1)
     $replay = Ai-WaitArchivedDone $runId
     $done = Ai-Done $replay
     if ($done.cancelled -ne $true) { throw "done.cancelled=$($done.cancelled)，期望 true" }
@@ -6060,7 +5903,7 @@ Add-AiCase 'W-27' 'P1' '工具轮编排中停止：工具调用从未下发（�
 
 Add-AiCase 'W-28' 'P2' '工具轮停止后同会话可再发（编排中停止不锁会话）' {
     $sid = Ai-NewSid 'w28'
-    $runId = Ai-StopMidTurn $sid '【AIE2E】scenario=UI-SNAPSHOT slow-tool=8000 慢编排再发。' (Ai-UiCtx 1)
+    $runId = Ai-StopMidTurn $sid '【AIE2E】scenario=UI-UPLOAD slow-tool=8000 慢编排再发。' (Ai-UiCtx 1)
     $next = Ai-ChatRaw $sid '【AIE2E】继续：慢编排停止后的下一条。' @{ page = 'tasks' }
     if ($next.status -eq 409) { throw "停止后同会话再发被 409 拦（$($next.json.code)）" }
     if (-not $next.ok) { throw "停止后同会话再发 HTTP $($next.status)" }
@@ -6096,7 +5939,7 @@ Add-AiCase 'W-29' 'P0' '确认门挂起中停止：条目终态 + 迟到决策�
 
 Add-AiCase 'W-30' 'P1' '前端工具挂起中停止：迟到回灌 409 + 同会话可发下一轮（不锁死）' {
     $sid = Ai-NewSid 'w30'
-    $frames = Ai-UiChat $sid 'UI-SCROLL' (Ai-UiCtx 1)
+    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
     $req = Ai-One $frames 'frontend_tool_request'
     if (-not $req) { throw '未收到 frontend_tool_request' }
     $cancel = Ai-Cancel $req.runId
@@ -6127,10 +5970,10 @@ Add-AiCase 'W-30' 'P1' '前端工具挂起中停止：迟到回灌 409 + 同会�
 
 Add-AiCase 'W-31' 'P2' '历史分页不改段序：分片拼接 == 全量（offset/limit 只是切片）' {
     $sid = Ai-NewSid 'w31'
-    $frames = Ai-UiChat $sid 'UI-CLICK' (Ai-UiCtx 1)
+    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
     $req = Ai-One $frames 'frontend_tool_request'
     if (-not $req) { throw '未收到 frontend_tool_request' }
-    $null = Ai-UiConverge $req '已点击「选择文件」' $null
+    $null = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-w31）' $null
     $all = GetJson "/api/ai/history/${sid}"
     $total = [int]$all.total
     if ($total -lt 3) { throw "历史只有 $total 条（分页对照无从谈起）" }
@@ -6172,7 +6015,7 @@ Add-AiCase 'W-33' 'P2' '编排中停止零副作用：该轮台账无工具条�
 
 Add-AiCase 'W-34' 'P1' '挂起中停止不遮挡新轮：同会话下一轮可再挂起且 runs/current 指向新轮' {
     $sid = Ai-NewSid 'w34'
-    $frames = Ai-UiChat $sid 'UI-HIGHLIGHT' (Ai-UiCtx 1)
+    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
     $old = Ai-One $frames 'frontend_tool_request'
     if (-not $old) { throw '轮 1 未挂起' }
     $cur0 = GetJson "/api/ai/runs/current?sessionId=$sid"
@@ -6181,13 +6024,13 @@ Add-AiCase 'W-34' 'P1' '挂起中停止不遮挡新轮：同会话下一轮可�
     $null = Ai-WaitStatus $old.runId @('CANCELLED') 20
     $cur1 = GetJson "/api/ai/runs/current?sessionId=$sid"
     if ($cur1.found -and $cur1.snapshotStatus -eq 'SUSPENDED') { throw '停止后 runs/current 仍报 SUSPENDED' }
-    $frames2 = Ai-UiChat $sid 'UI-SCROLL' (Ai-UiCtx 1)
+    $frames2 = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
     $new = Ai-One $frames2 'frontend_tool_request'
     if (-not $new) { throw '停止后同会话下一轮未能再挂起（旧挂起遮挡了新轮）' }
     $cur2 = GetJson "/api/ai/runs/current?sessionId=$sid"
     if (-not $cur2.found) { throw '新轮挂起后 runs/current 为空' }
     if ($cur2.runId -ne $new.runId) { throw "runs/current 指向 $($cur2.runId)，期望新轮 $($new.runId)" }
-    $null = Ai-UiConverge $new '已滚动到 export.panel.list' $null
+    $null = Ai-UiConverge $new '已选择文件：数据.xlsx（fileId=f-e2e-w34）' $null
     return $null
 }
 
@@ -6433,14 +6276,15 @@ Add-AiCase 'W-40' 'P1' '预览→应用→撤销跨层闭环（桩级协议半�
 #     154 = 88（本节）+ 10（批② nightly 真模型）+ 41（批③ UI）+ 7（批④ 多实例）
 #           + 8（收编：G-03/G-05/G-06/D-12/C-03..C-06 已由既有 GF3/GF5/GF6/CTX-1..4 断言承载）
 #   本节名单 = 154 − 41 − 10 − 7 − 8；优先级 = §2 逐行 P 列的直接汇总（12/50/26）
-#   V1 追加（测试扩充 V1 · 工作区原语全链）：W 域 34 条（90 → 124），P0 12→15 / P1 52→72 / P2 26→37
+#   V1 追加（测试扩充 V1 · 工作区原语全链）：W 域原 34 条；六个通用界面原语删除后，
+#     其专属 10 条（W-01…W-06/W-08/W-17…W-19）退役，现为 24 条（含上传交接与动态披露）。
 #   V2 追加（测试扩充 V2 · 刷新/停止真形态下沉）：W 域 4 条（124 → 128）——
 #     W-35 在途轮发现 / W-36 全量重放 / W-37 挂起卡重建源数据 / W-38 增量续收锚点，
 #     P1 +3 / P2 +1（前端 jsdom 真形态 26 条见 tests/aie2e-refresh-forms.spec.ts，不计入本节）
 #   V5 追加（测试扩充 V5 · 不可撤销 & 预览/应用/撤销跨层）：W 域 2 条（128 → 130）——
 #     W-39 不可撤销卡批准后执行（IRREV-PUBLISH，P0；B9 批准后续链路）/
 #     W-40 预览→应用→撤销协议半段（SHEET-UPDATE + SHEET-UNDO，P1；B13/D7），P0 +1 / P1 +1
-#   AR-04 追加（2026-10-26 批次8A · Q-08 会话门裁决的施工面）：D 域 1 条（130 → 131）——
+#   AR-04 追加（2026-10-26 批次8A · Q-08 会话门裁决的施工面）：D 域 1 条（+1）——
 #     D-13 会话门持有期 409（**可控时序**：门确定被持有时发轮被拒、回执指向持有轮）。
 #     Q-08 / Q-05 / D-08 / M-07 同批改为**两果都合法**：200 走完成断言、409 走忙回执（SESSION_BUSY +
 #     runId + reattach），历史不污染 / 无幻影气泡 / 无假提示三面在两分支之前先断（条数不变、只改断言面）。
@@ -6448,7 +6292,7 @@ Add-AiCase 'W-40' 'P1' '预览→应用→撤销跨层闭环（桩级协议半�
 #     D-13 不来自设计稿 §2（设计稿 D 域止于 D-12，且 D-12 已收编）
 # ============================================================
 Say '============================================================'
-Say '--- 批① · 131 用例执行（桩模式，零 SKIP） ---'
+Say '--- 批① · 121 用例执行（桩模式，零 SKIP） ---'
 $script:aiStat = @{}
 $script:aiExecuted = 0
 $script:aiSkip = 0
@@ -6483,7 +6327,7 @@ foreach ($c in @($script:aiCases)) {
         No ("AIE2E-{0} [{1}] {2}" -f $c.id, $c.p, $c.title) $why
     }
 }
-$expect = [ordered]@{ S = 13; P = 1; H = 11; G = 11; T = 10; K = 6; Q = 4; C = 8; M = 3; D = 12; X = 12; W = 40 }
+$expect = [ordered]@{ S = 13; P = 1; H = 11; G = 11; T = 10; K = 6; Q = 4; C = 8; M = 3; D = 12; X = 12; W = 30 }
 $domainLines = @()
 foreach ($k in $expect.Keys) {
     $st = if ($script:aiStat.ContainsKey($k)) { $script:aiStat[$k] } else { @{ pass = 0; fail = 0 } }
@@ -6493,20 +6337,20 @@ Say (" 批① 逐域：" + ($domainLines -join '  '))
 Say (" 批① 合计：{0}/{1}（P0={2} P1={3} P2={4}）" -f $script:aiPass, $script:aiExecuted, $script:aiP.P0, $script:aiP.P1, $script:aiP.P2)
 
 $manifestWhy = @()
-if ($script:aiCases.Count -ne 131) { $manifestWhy += "用例清单 $($script:aiCases.Count) 条，蓝图要求 131（88 设计稿 + 2 L-21 主用例 + 34 V1 工作区原语 + 4 V2 刷新恢复链 + 2 V5 不可撤销/撤销闭环 + 1 AR-04 可控时序 409）" }
-if ($script:aiExecuted -ne 131) { $manifestWhy += "实际执行 $($script:aiExecuted) 条，期望 131（88 设计稿 + 2 L-21 主用例 + 34 V1 工作区原语 + 4 V2 刷新恢复链 + 2 V5 不可撤销/撤销闭环 + 1 AR-04 可控时序 409）" }
+if ($script:aiCases.Count -ne 121) { $manifestWhy += "用例清单 $($script:aiCases.Count) 条，蓝图要求 121（88 设计稿 + 2 L-21 主用例 + 24 V1 工作区原语 + 4 V2 刷新恢复链 + 2 V5 不可撤销/撤销闭环 + 1 AR-04 可控时序 409）" }
+if ($script:aiExecuted -ne 121) { $manifestWhy += "实际执行 $($script:aiExecuted) 条，期望 121（88 设计稿 + 2 L-21 主用例 + 24 V1 工作区原语 + 4 V2 刷新恢复链 + 2 V5 不可撤销/撤销闭环 + 1 AR-04 可控时序 409）" }
 if ($script:aiSkip -ne 0) { $manifestWhy += "SKIP=$($script:aiSkip) 条（桩下零 SKIP 是硬底线）" }
 foreach ($k in $expect.Keys) {
     $n = @($script:aiCases | Where-Object { $_.id -like "$k-*" }).Count
     if ($n -ne $expect[$k]) { $manifestWhy += "域 $k 有 $n 条，蓝图 $($expect[$k]) 条" }
 }
-if ($script:aiP.P0 -ne 18 -or $script:aiP.P1 -ne 74 -or $script:aiP.P2 -ne 39) {
-    $manifestWhy += "优先级分布 P0/P1/P2=$($script:aiP.P0)/$($script:aiP.P1)/$($script:aiP.P2)，蓝图 18/74/39（88 设计稿 12/50/26 + 2 条 P1 主用例 + V1 的 4/18/12 + V2 的 0/3/1 + V5 的 1/1/0 + D-13 的 1/0/0）"
+if ($script:aiP.P0 -ne 18 -or $script:aiP.P1 -ne 67 -or $script:aiP.P2 -ne 36) {
+    $manifestWhy += "优先级分布 P0/P1/P2=$($script:aiP.P0)/$($script:aiP.P1)/$($script:aiP.P2)，蓝图 18/67/36（88 设计稿 12/50/26 + 2 条 P1 主用例 + V1 的 4/11/9 + V2 的 0/3/1 + V5 的 1/1/0 + D-13 的 1/0/0）"
 }
 if ($manifestWhy.Count -gt 0) {
     No 'AIE2E-MANIFEST 计数自校验' ($manifestWhy -join '；')
 } else {
-    Ok ("AIE2E-MANIFEST 计数自校验：131 条 / 12 域（S13 P1 H11 G11 T10 K6 Q4 C8 M3 D12 X12 W40）/ P0 {0} · P1 {1} · P2 {2}，与设计稿 §2 逐行 P 列一致 + L-21 两条表格主用例（T-13/T-14，P1）+ V1 的 W 域 34 条 + V2 的刷新恢复链 4 条 + V5 的不可撤销批准/撤销闭环 2 条 + AR-04 的 D-13（可控时序 409，P0）" -f $script:aiP.P0, $script:aiP.P1, $script:aiP.P2)
+    Ok ("AIE2E-MANIFEST 计数自校验：121 条 / 12 域（S13 P1 H11 G11 T10 K6 Q4 C8 M3 D12 X12 W30）/ P0 {0} · P1 {1} · P2 {2}，与设计稿 §2 逐行 P 列一致 + L-21 两条表格主用例（T-13/T-14，P1）+ V1 的 W 域 24 条 + V2 的刷新恢复链 4 条 + V5 的不可撤销批准/撤销闭环 2 条 + AR-04 的 D-13（可控时序 409，P0）" -f $script:aiP.P0, $script:aiP.P1, $script:aiP.P2)
 }
 
 # ============================================================
@@ -6838,7 +6682,7 @@ try {
 } catch { Q8-No 'Q8 项回归' $_.Exception.Message }
 
 Say '============================================================'
-Say (" 结果：PASS={0}  FAIL={1}  （主用例计数，含 TC1–TC22、TC23、GF1–GF6（GF6 需 -EnableGf6）、E2E-CTX-1..4 与批① AIE2E 131 条 + V1 34 条 + V2 4 条；基数不写死，随用例演进）" -f $script:passed, $script:failed)
+Say (" 结果：PASS={0}  FAIL={1}  （主用例计数，含 TC1–TC22、TC23、GF1–GF6（GF6 需 -EnableGf6）、E2E-CTX-1..4 与批① AIE2E 121 条 + V1 24 条 + V2 4 条；基数不写死，随用例演进）" -f $script:passed, $script:failed)
 # 批① 门禁口径（设计稿 §4.2 第 5 项）：P0/P1 红 ⇒ exit 1；P2 红单列不阻塞（防一门禁把开发卡死）
 $aiP2Fail = [int]$script:aiP2Fail
 Say (" 批① AIE2E：PASS={0}  FAIL={1}（其中 P2 红 {2} 条，不阻塞退出码）" -f $script:aiPass, ($script:aiExecuted - $script:aiPass), $aiP2Fail)

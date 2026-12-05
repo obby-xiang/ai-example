@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.resultview;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import org.apache.commons.lang3.StringUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -129,8 +128,8 @@ public final class ResultViews {
         int byteBudget = maxBytes > 0 ? maxBytes : MAX_BYTES;
 
         if (total == 0) {
-            return new ResultView(id, 1, ResultViewKind.TABLE, safeTitle, null, ResultViewStatus.EMPTY,
-                    inlineData(List.of()), safeColumns, null, Map.of("text", safeEmpty), null,
+            return new ResultView(id, 1, ResultViewKind.TABLE, safeTitle, ResultViewStatus.EMPTY,
+                    inlineData(List.of()), safeColumns, Map.of("text", safeEmpty), null,
                     a11y("table", safeTitle), fallback(safeFallback), meta(source, null), 0);
         }
 
@@ -144,22 +143,12 @@ public final class ResultViews {
         Map<String, Object> truncated = shown < total
                 ? Map.of("shownRows", shown, "totalRows", total)
                 : null;
-        return new ResultView(id, 1, ResultViewKind.TABLE, safeTitle, null, status,
-                inlineData(safeRows.subList(0, shown)), safeColumns, null, null, null,
+        return new ResultView(id, 1, ResultViewKind.TABLE, safeTitle, status,
+                inlineData(safeRows.subList(0, shown)), safeColumns, null, null,
                 a11y("table", safeTitle), fallback(safeFallback), meta(source, truncated), shown);
     }
 
-    // ── 造口：text / degraded ───────────────────────────────────────────────
-
-    /**
-     * 只有一句话的结果（替换"把 JSON / 明细塞进 reason"的历史做法，§3.3）。
-     */
-    public static ResultView text(String id, String title, String text, String fallbackText) {
-        String safeFallback = requiredText(fallbackText);
-        return new ResultView(id, 1, ResultViewKind.TEXT, optionalText(title), optionalText(text),
-                ResultViewStatus.OK, null, null, null, null, null, a11y("text", optionalText(title)),
-                fallback(safeFallback), meta(null, null), 0);
-    }
+    // ── 造口：degraded ──────────────────────────────────────────────────────
 
     /**
      * 无内容可描述的降级出口：{@code kind=text} + {@code status=error} + 必填 fallback。
@@ -170,8 +159,8 @@ public final class ResultViews {
         error.put("code", CODE_UNSUPPORTED);
         error.put("message", safeFallback);
         error.put("retryable", false);
-        return new ResultView(id, 1, ResultViewKind.TEXT, null, null, ResultViewStatus.ERROR,
-                null, null, null, null, error, null, fallback(safeFallback), meta(null, null), 0);
+        return new ResultView(id, 1, ResultViewKind.TEXT, null, ResultViewStatus.ERROR,
+                null, null, null, error, null, fallback(safeFallback), meta(null, null), 0);
     }
 
     // ── 规模闸 ──────────────────────────────────────────────────────────────
@@ -200,9 +189,9 @@ public final class ResultViews {
     private static int bytesOf(String id, String title, List<ResultViewColumn> columns,
                                List<Map<String, Object>> rows, String fallback, String source, int shown, int total) {
         Map<String, Object> truncated = shown < total ? Map.of("shownRows", shown, "totalRows", total) : null;
-        ResultView candidate = new ResultView(id, 1, ResultViewKind.TABLE, title, null,
+        ResultView candidate = new ResultView(id, 1, ResultViewKind.TABLE, title,
                 shown < total ? ResultViewStatus.PARTIAL : ResultViewStatus.OK,
-                inlineData(rows.subList(0, shown)), columns, null, null, null, a11y("table", title),
+                inlineData(rows.subList(0, shown)), columns, null, null, a11y("table", title),
                 fallback(fallback), meta(source, truncated), shown);
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(candidate.toMap()).getBytes(StandardCharsets.UTF_8).length;

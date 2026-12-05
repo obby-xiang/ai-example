@@ -1,30 +1,30 @@
 <template>
   <TaskWizard
-    :title="t('views.import.title')"
-    :subtitle="taskSubtitle"
-    :steps="WIZARD_STEPS"
-    :active-index="stepIndex"
-    :step-statuses="stepStatuses"
-    :read-only="isReadOnly"
-    :task-status="task?.status ?? null"
-    :prev-disabled="stepIndex === 0"
-    :show-prev="!isReadOnly"
-    :show-next="!isReadOnly && stepIndex < 3"
-    :next-loading="busy === 'persist'"
-    @prev="goPrev"
-    @next="nextStep"
-    @step-click="viewStep"
+      :title="t('views.import.title')"
+      :subtitle="taskSubtitle"
+      :steps="WIZARD_STEPS"
+      :active-index="stepIndex"
+      :step-statuses="stepStatuses"
+      :read-only="isReadOnly"
+      :task-status="task?.status ?? null"
+      :prev-disabled="stepIndex === 0"
+      :show-prev="!isReadOnly"
+      :show-next="!isReadOnly && stepIndex < 3"
+      :next-loading="busy === 'persist'"
+      @prev="goPrev"
+      @next="nextStep"
+      @step-click="viewStep"
   >
     <!-- ============ 第 1 步：上传配置 ============ -->
     <div v-show="stepIndex === 0">
       <el-alert
-        v-if="!taskId"
-        type="warning"
-        :closable="false"
-        show-icon
-        :title="t('views.import.noTask')"
-        :description="t('views.import.noTaskDesc')"
-        class="mb-3"
+          v-if="!taskId"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="t('views.import.noTask')"
+          :description="t('views.import.noTaskDesc')"
+          class="mb-3"
       >
         <el-button size="small" type="primary" :loading="creatingTask" class="mt-2" @click="createAndBindTask">
           {{ t('views.import.createAndEnter') }}
@@ -32,31 +32,35 @@
       </el-alert>
 
       <div ref="aiSelectDefsRef">
-        <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly" ai-ref-prefix="import.selectDefs" />
+        <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
+                     ai-ref-prefix="import.selectDefs"/>
       </div>
 
       <div
-        ref="aiUploadRowRef"
-        class="flex items-center gap-3 my-3"
-        @dragover="onAiDragOver"
-        @drop="onAiDrop"
+          ref="aiUploadRowRef"
+          class="flex items-center gap-3 my-3"
+          @dragover="onAiDragOver"
+          @drop="onAiDrop"
       >
-        <el-button v-if="!isReadOnly" size="small" :disabled="!selectedDefs.length" :loading="busy === 'templates'" data-ai-ref="import.upload.templates" data-ai-risk="consequential" @click="downloadTemplates">
-          {{ t('views.import.downloadTemplate', { format: selectedDefs.length > 1 ? 'zip' : 'xlsx' }) }}
+        <el-button v-if="!isReadOnly" size="small" :disabled="!selectedDefs.length" :loading="busy === 'templates'"
+                   data-ai-ref="import.upload.templates" data-ai-risk="consequential" @click="downloadTemplates">
+          {{ t('views.import.downloadTemplate', {format: selectedDefs.length > 1 ? 'zip' : 'xlsx'}) }}
         </el-button>
         <el-upload
-          v-if="!isReadOnly"
-          :auto-upload="false"
-          :show-file-list="false"
-          :accept="UPLOAD_ACCEPT"
-          :disabled="!selectedDefs.length || busy === 'upload'"
-          :on-change="handleUpload"
+            v-if="!isReadOnly"
+            :auto-upload="false"
+            :show-file-list="false"
+            :accept="UPLOAD_ACCEPT"
+            :disabled="!selectedDefs.length || busy === 'upload'"
+            :on-change="handleUpload"
         >
-          <el-button size="small" type="primary" :loading="busy === 'upload'" :disabled="!selectedDefs.length" data-ai-ref="import.upload.choose" data-ai-risk="consequential">
+          <el-button size="small" type="primary" :loading="busy === 'upload'" :disabled="!selectedDefs.length"
+                     data-ai-ref="import.upload.choose" data-ai-risk="consequential">
             {{ t('views.import.upload') }}
           </el-button>
         </el-upload>
-        <el-button v-if="!isReadOnly" size="small" :disabled="!selectedDefs.length" :loading="busy === 'flush'" data-ai-ref="import.upload.flush" data-ai-risk="consequential" @click="flushEditors">
+        <el-button v-if="!isReadOnly" size="small" :disabled="!selectedDefs.length" :loading="busy === 'flush'"
+                   data-ai-ref="import.upload.flush" data-ai-risk="consequential" @click="flushEditors">
           {{ t('views.import.saveDraft') }}
         </el-button>
         <span class="text-xs text-[#909399]">
@@ -70,81 +74,87 @@
             <el-tab-pane v-for="def in editorDefs" :key="def.code" :name="def.code">
               <template #label>
                 <span
-                  :data-ai-ref="`import.grid.tab.${def.code}`"
-                  role="tab"
-                  :aria-selected="activeEditorTab === def.code ? 'true' : 'false'"
-                  data-ai-risk="read"
-                  data-ai-verbs="click,highlight"
-                  :data-ai-label="`${def.name}（${def.code}）`"
+                    :data-ai-ref="`import.grid.tab.${def.code}`"
+                    role="tab"
+                    :aria-selected="activeEditorTab === def.code ? 'true' : 'false'"
+                    data-ai-risk="read"
+                    data-ai-verbs="click,highlight"
+                    :data-ai-label="`${def.name}（${def.code}）`"
                 >{{ def.name }}（{{ def.code }}）</span>
-                <el-tag v-if="uploadedFiles[def.code]" size="small" type="success" class="ml-1">{{ t('views.import.uploaded') }}</el-tag>
-                <el-tag v-else-if="savedDefs.has(def.code)" size="small" type="info" class="ml-1">{{ t('views.import.draftSaved') }}</el-tag>
+                <el-tag v-if="uploadedFiles[def.code]" size="small" type="success" class="ml-1">
+                  {{ t('views.import.uploaded') }}
+                </el-tag>
+                <el-tag v-else-if="savedDefs.has(def.code)" size="small" type="info" class="ml-1">
+                  {{ t('views.import.draftSaved') }}
+                </el-tag>
               </template>
               <SpreadGrid
-                :ref="(el) => setGridRef(def.code, el)"
-                height="380px"
-                :read-only="isReadOnly"
-                :def-code="def.code"
-                :sheet-name="def.name"
-                @data-changed="onGridChanged(def.code, $event)"
-                @selection-changed="onGridSelectionChanged(def.code)"
+                  :ref="(el) => setGridRef(def.code, el)"
+                  height="380px"
+                  :read-only="isReadOnly"
+                  :def-code="def.code"
+                  :sheet-name="def.name"
+                  @data-changed="onGridChanged(def.code, $event)"
+                  @selection-changed="onGridSelectionChanged(def.code)"
               />
             </el-tab-pane>
           </el-tabs>
         </div>
       </template>
-      <el-empty v-else :description="t('views.import.emptyPick')" :image-size="60" />
+      <el-empty v-else :description="t('views.import.emptyPick')" :image-size="60"/>
     </div>
 
     <!-- ============ 第 2 步：检查配置 ============ -->
     <div v-show="stepIndex === 1">
       <div class="flex items-center gap-3 mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'check'" :disabled="isJobRunning(checkJob)" @click="startCheck">
+        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'check'" :disabled="isJobRunning(checkJob)"
+                   @click="startCheck">
           {{ t('views.import.startPrecheck') }}
         </el-button>
         <span class="text-xs text-[#909399]">{{ t('views.import.precheckHint') }}</span>
       </div>
       <JobProgress
-        :job="checkJob"
-        :issues="checkIssues"
-        :channel="checkChannel"
-        :error-message="errorMessageOf(checkJob, checkIssues)"
-        :read-only="isReadOnly"
-        @cancel="cancelJob(checkJob)"
+          :job="checkJob"
+          :issues="checkIssues"
+          :channel="checkChannel"
+          :error-message="errorMessageOf(checkJob, checkIssues)"
+          :read-only="isReadOnly"
+          @cancel="cancelJob(checkJob)"
       />
       <el-alert
-        v-if="checkJob && checkJob.status === 'COMPLETED'"
-        type="success"
-        :closable="false"
-        show-icon
-        class="mt-3"
-        :title="t('views.import.precheckPassed')"
+          v-if="checkJob && checkJob.status === 'COMPLETED'"
+          type="success"
+          :closable="false"
+          show-icon
+          class="mt-3"
+          :title="t('views.import.precheckPassed')"
       />
       <el-alert
-        v-else-if="checkJob && checkJob.status === 'FAILED'"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="mt-3"
-        :title="t('views.import.precheckFailed')"
+          v-else-if="checkJob && checkJob.status === 'FAILED'"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="mt-3"
+          :title="t('views.import.precheckFailed')"
       />
     </div>
 
     <!-- ============ 第 3 步：导入配置 ============ -->
     <div v-show="stepIndex === 2">
       <div class="flex items-center gap-3 mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'import'" :disabled="isJobRunning(importJob)" @click="startImport">
+        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'import'" :disabled="isJobRunning(importJob)"
+                   @click="startImport">
           {{ t('views.import.startImport') }}
         </el-button>
         <span class="text-xs text-[#909399]">{{ t('views.import.importHint') }}</span>
       </div>
       <JobProgress
-        :job="importJob"
-        :issues="importIssues"
-        :channel="importChannel"
-        :error-message="errorMessageOf(importJob, importIssues)"
-        :read-only="isReadOnly"
-        @cancel="cancelJob(importJob)"
+          :job="importJob"
+          :issues="importIssues"
+          :channel="importChannel"
+          :error-message="errorMessageOf(importJob, importIssues)"
+          :read-only="isReadOnly"
+          @cancel="cancelJob(importJob)"
       />
     </div>
 
@@ -157,37 +167,48 @@
             <div ref="aiModeRowRef" class="flex items-center gap-2">
               <el-radio-group v-model="importMode" size="small" :disabled="isReadOnly" @change="onImportModeChange">
                 <el-radio-button
-                  value="MERGE"
-                  data-ai-ref="import.mode.merge"
-                  role="radio"
-                  :aria-checked="importMode === 'MERGE' ? 'true' : 'false'"
-                  data-ai-option="MERGE"
-                  data-ai-risk="consequential"
-                  data-ai-label="增量合并"
-                >{{ t('views.import.mergeMode') }}</el-radio-button>
+                    value="MERGE"
+                    data-ai-ref="import.mode.merge"
+                    role="radio"
+                    :aria-checked="importMode === 'MERGE' ? 'true' : 'false'"
+                    data-ai-option="MERGE"
+                    data-ai-risk="consequential"
+                    data-ai-label="增量合并"
+                >{{ t('views.import.mergeMode') }}
+                </el-radio-button>
                 <el-radio-button
-                  value="REPLACE"
-                  data-ai-ref="import.mode.replace"
-                  role="radio"
-                  :aria-checked="importMode === 'REPLACE' ? 'true' : 'false'"
-                  data-ai-option="REPLACE"
-                  data-ai-risk="consequential"
-                  data-ai-label="范围内替换"
-                >{{ t('views.import.replaceMode') }}</el-radio-button>
+                    value="REPLACE"
+                    data-ai-ref="import.mode.replace"
+                    role="radio"
+                    :aria-checked="importMode === 'REPLACE' ? 'true' : 'false'"
+                    data-ai-option="REPLACE"
+                    data-ai-risk="consequential"
+                    data-ai-label="范围内替换"
+                >{{ t('views.import.replaceMode') }}
+                </el-radio-button>
               </el-radio-group>
-              <el-button size="small" :loading="stagingLoading" @click="loadStaging">{{ t('views.import.refresh') }}</el-button>
+              <el-button size="small" :loading="stagingLoading" @click="loadStaging">{{
+                  t('views.import.refresh')
+                }}
+              </el-button>
             </div>
           </div>
         </template>
-        <el-empty v-if="!staging.length" :description="t('views.import.emptyStaging')" :image-size="60" />
+        <el-empty v-if="!staging.length" :description="t('views.import.emptyStaging')" :image-size="60"/>
         <el-collapse v-else v-model="stagingOpen">
           <el-collapse-item v-for="group in staging" :key="group.defCode" :name="group.defCode">
             <template #title>
               <!-- 行高必须落在这个块级元素上：inline 子元素的小 line-height 会被 el-collapse-item__title 的 48px 行高「撑」回去 -->
-              <span class="block whitespace-normal leading-snug">{{ t('views.import.groupTitle', { name: defName(group.defCode), code: group.defCode, rows: group.rowCount }) }}</span>
+              <span class="block whitespace-normal leading-snug">{{
+                  t('views.import.groupTitle', {
+                    name: defName(group.defCode),
+                    code: group.defCode,
+                    rows: group.rowCount
+                  })
+                }}</span>
             </template>
             <el-table :data="group.rows.slice(0, 100)" size="small" border max-height="300">
-              <el-table-column prop="rowKey" :label="t('views.import.rowKey')" width="150" />
+              <el-table-column prop="rowKey" :label="t('views.import.rowKey')" width="150"/>
               <el-table-column prop="opType" :label="t('views.import.actions')" width="90">
                 <template #default="{ row }: { row: ConfigStagingRow }">
                   <el-tag size="small" :type="row.opType === 'DELETE' ? 'danger' : 'success'">
@@ -196,21 +217,25 @@
                 </template>
               </el-table-column>
               <el-table-column
-                v-for="field in fieldsOf(group.defCode)"
-                :key="field.code"
-                :label="field.label"
-                min-width="120"
+                  v-for="field in fieldsOf(group.defCode)"
+                  :key="field.code"
+                  :label="field.label"
+                  min-width="120"
               >
                 <template #default="{ row }: { row: ConfigStagingRow }">{{ cellValue(row, field.code) }}</template>
               </el-table-column>
             </el-table>
-            <div v-if="group.rowCount > 100" class="py-1.5 text-xs text-[#909399]">{{ t('views.import.first100') }}</div>
+            <div v-if="group.rowCount > 100" class="py-1.5 text-xs text-[#909399]">{{
+                t('views.import.first100')
+              }}
+            </div>
           </el-collapse-item>
         </el-collapse>
       </el-card>
 
       <div class="flex items-center gap-3 mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'publish'" :disabled="isJobRunning(publishJob)" @click="onStartPublishClick">
+        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'publish'" :disabled="isJobRunning(publishJob)"
+                   @click="onStartPublishClick">
           {{ t('views.import.publish') }}
         </el-button>
         <span class="text-xs text-[#909399]">
@@ -220,29 +245,29 @@
 
       <!-- Q4 异步形态：发布请求恒 201，冲突只从作业终态 + issues 读出 -->
       <el-alert
-        v-if="publishConflict"
-        type="error"
-        :closable="false"
-        show-icon
-        class="mb-3"
-        :title="t('views.import.conflictTitle', { message: publishConflict.message })"
-        :description="t('views.import.conflictDesc', { jobId: publishConflict.jobId, status: publishConflict.jobStatus, keys: publishConflict.issueKeys.slice(0, 8).join('、'), more: publishConflict.issueKeys.length > 8 ? t('views.import.conflictMore') : '' })"
+          v-if="publishConflict"
+          type="error"
+          :closable="false"
+          show-icon
+          class="mb-3"
+          :title="t('views.import.conflictTitle', { message: publishConflict.message })"
+          :description="t('views.import.conflictDesc', { jobId: publishConflict.jobId, status: publishConflict.jobStatus, keys: publishConflict.issueKeys.slice(0, 8).join('、'), more: publishConflict.issueKeys.length > 8 ? t('views.import.conflictMore') : '' })"
       />
 
       <JobProgress
-        :job="publishJob"
-        :issues="publishIssues"
-        :channel="publishChannel"
-        :error-message="errorMessageOf(publishJob, publishIssues)"
-        :read-only="isReadOnly"
-        @cancel="cancelJob(publishJob)"
+          :job="publishJob"
+          :issues="publishIssues"
+          :channel="publishChannel"
+          :error-message="errorMessageOf(publishJob, publishIssues)"
+          :read-only="isReadOnly"
+          @cancel="cancelJob(publishJob)"
       />
     </div>
   </TaskWizard>
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
+import {useI18n} from 'vue-i18n'
 /**
  * 导入配置向导（四步：上传配置 → 检查配置 → 导入配置 → 发布配置）。
  *
@@ -254,51 +279,58 @@ import { useI18n } from 'vue-i18n'
  *    `GET /jobs/{id}/issues` 文案 —— 前端只盯作业终态，绝不按同步错误判错；
  * 3. 进度通道 SSE（JOB_PROGRESS/JOB_DONE）+ 轮询兜底；蓝本是纯轮询。
  */
-import { computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
-import { head, uniq } from 'lodash'
+import {computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
+import {onBeforeRouteLeave, useRoute, useRouter} from 'vue-router'
+import {ElMessage, ElMessageBox, type UploadFile} from 'element-plus'
+import {head, uniq} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import SpreadGrid from '@/components/SpreadGrid.vue'
 import TaskWizard from '@/components/TaskWizard.vue'
-import { definitionsApi } from '@/api/definitions'
-import { jobsApi } from '@/api/jobs'
-import { tasksApi } from '@/api/tasks'
-import { useTaskStore } from '@/stores/task'
-import { registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@/stores/workspace'
-import { useAiStore } from '@/stores/ai'
-import { noteAiPage, registerAiRegion, unregisterAiRegion } from '@/utils/ai-regions'
-import { buildTemplateWorkbookJson, downloadBlob, xlsxFileName, type ExcelRowIssue } from '@/utils/excel'
-import { toTaskIdText } from '@/utils/task-id'
-import type { SheetAdapter } from '@/utils/sheet-tools'
-import { watchJob, type JobChannelState } from '@/utils/job-watch'
-import { userFacingErrorText } from '@/utils/ui-error'
-import { logCaughtError } from '@/utils/log-caught-error'
-import { confirmIrreversible, confirmPublishByMode } from '@/utils/confirm-irreversible'
-import { uiAbandonGuard, isUiAbandoned, uiAbandonedReply, uiStepAbandonedReply } from '@/utils/ui-lifetime'
-import { resolvePublishMode } from '@/utils/publish-mode'
-import { stepLabel } from '@/utils/format'
-import { definitionCodesProblem, normalizeDefinitionCodes } from '@/utils/definition-codes'
-import { UPLOAD_ACCEPT, checkUploadFile } from '@/constants/upload'
-import type { PublishConflictAsync } from '@/types/api'
-import { parseRowData, type ConfigStagingRow } from '@/types/data'
-import type { ConfigDefinition, ConfigField } from '@/types/definition'
-import type { Job, ValidationIssue } from '@/types/job'
-import { readImportMode, TaskSteps, type ImportMode, type Task } from '@/types/task'
-import type { WorkspaceActionSource } from '@/types/tools'
+import {definitionsApi} from '@/api/definitions'
+import {jobsApi} from '@/api/jobs'
+import {tasksApi} from '@/api/tasks'
+import {useTaskStore} from '@/stores/task'
+import {registerPageHandler, unregisterPageHandler, useWorkspaceStore} from '@/stores/workspace'
+import {useAiStore} from '@/stores/ai'
+import {noteAiPage, registerAiRegion, unregisterAiRegion} from '@/utils/ai-regions'
+import {buildTemplateWorkbookJson, downloadBlob, xlsxFileName, type ExcelRowIssue} from '@/utils/excel'
+import {toTaskIdText} from '@/utils/task-id'
+import type {SheetAdapter} from '@/utils/sheet-tools'
+import {watchJob, type JobChannelState} from '@/utils/job-watch'
+import {userFacingErrorText} from '@/utils/ui-error'
+import {logCaughtError} from '@/utils/log-caught-error'
+import {confirmIrreversible, confirmPublishByMode} from '@/utils/confirm-irreversible'
+import {uiAbandonGuard, isUiAbandoned, uiAbandonedReply, uiStepAbandonedReply} from '@/utils/ui-lifetime'
+import {resolvePublishMode} from '@/utils/publish-mode'
+import {stepLabel} from '@/utils/format'
+import {definitionCodesProblem, normalizeDefinitionCodes} from '@/utils/definition-codes'
+import {UPLOAD_ACCEPT, checkUploadFile} from '@/constants/upload'
+import type {PublishConflictAsync} from '@/types/api'
+import {parseRowData, type ConfigStagingRow} from '@/types/data'
+import type {ConfigDefinition, ConfigField} from '@/types/definition'
+import type {Job, ValidationIssue} from '@/types/job'
+import {readImportMode, TaskSteps, type ImportMode, type Task} from '@/types/task'
+import type {WorkspaceActionSource} from '@/types/tools'
 
 const EMPTY_JOBS: readonly Job[] = Object.freeze([])
-const { t, locale } = useI18n()
+const {t, locale} = useI18n()
 
 interface GridApi {
   loadFromXlsx(blob: Blob, fields: readonly ConfigField[]): Promise<{ missingHeaders: string[] }>
+
   loadFromJson(json: string, fields: readonly ConfigField[]): Promise<void>
+
   loadData(fields: readonly ConfigField[], rows?: readonly Record<string, unknown>[]): void
+
   collectRows(): Array<Record<string, string>>
+
   toXlsxBlob(): Promise<Blob>
+
   validateLocal(): ExcelRowIssue[]
+
   getSheetAdapter(): SheetAdapter
+
   /** L-115：等表格内容落定（载入在途时挂起，无在途载入立即结算） */
   whenLoaded(): Promise<void>
 }
@@ -314,10 +346,10 @@ type BusyKind = 'persist' | 'templates' | 'upload' | 'flush' | 'check' | 'import
 const STEP_KEYS = TaskSteps.IMPORT
 /** 步骤文案（i18n L-69：label 由 locale 派生，渲染期读 ⇒ 切语言即重算） */
 const WIZARD_STEPS = computed(() => [
-  { key: STEP_KEYS[0], label: t('views.import.steps.upload') },
-  { key: STEP_KEYS[1], label: t('views.import.steps.check') },
-  { key: STEP_KEYS[2], label: t('views.import.steps.import') },
-  { key: STEP_KEYS[3], label: t('views.import.steps.publish') }
+  {key: STEP_KEYS[0], label: t('views.import.steps.upload')},
+  {key: STEP_KEYS[1], label: t('views.import.steps.check')},
+  {key: STEP_KEYS[2], label: t('views.import.steps.import')},
+  {key: STEP_KEYS[3], label: t('views.import.steps.publish')}
 ])
 
 const route = useRoute()
@@ -368,6 +400,7 @@ const importMode = ref<ImportMode>('MERGE')
 const publishPending = ref(false)
 
 const gridRefs: Record<string, GridApi> = {}
+
 /**
  * 编辑区当前内容的**来源**（按任务代次记账）。
  *
@@ -381,6 +414,7 @@ interface EditorState {
   generation: number
   source: 'file' | 'template'
 }
+
 const editorState = new Map<string, EditorState>()
 
 /**
@@ -431,14 +465,14 @@ let filesInFlight: Promise<boolean> | null = null
 const jobWatchDisposes = new Map<string, () => void>()
 
 const editorDefs = computed(() =>
-  selectedDefs.value
-    .map((code) => defs.value.find((item) => item.code === code))
-    .filter((item): item is ConfigDefinition => item !== undefined)
+    selectedDefs.value
+        .map((code) => defs.value.find((item) => item.code === code))
+        .filter((item): item is ConfigDefinition => item !== undefined)
 )
 
 const taskSubtitle = computed(() => {
   if (!task.value) {
-    return taskId.value ? t('views.import.taskBound', { id: taskId.value }) : ''
+    return taskId.value ? t('views.import.taskBound', {id: taskId.value}) : ''
   }
   return `#${task.value.id} · ${task.value.title}`
 })
@@ -467,11 +501,11 @@ const stepStatuses = computed<('' | 'error' | 'wait')[]>(() => [
  * `currentStep` 实测永不为 `DONE`。
  */
 const isReadOnly = computed(
-  () =>
-    task.value?.status === 'CANCELLED' ||
-    (task.value?.type === 'IMPORT' &&
-      task.value?.status === 'COMPLETED' &&
-      publishJob.value?.status === 'COMPLETED')
+    () =>
+        task.value?.status === 'CANCELLED' ||
+        (task.value?.type === 'IMPORT' &&
+            task.value?.status === 'COMPLETED' &&
+            publishJob.value?.status === 'COMPLETED')
 )
 
 function readTaskId(): string | null {
@@ -497,7 +531,7 @@ function fieldsOf(code: string): readonly ConfigField[] {
  * @returns `null` = 全部编码可用；否则为可直接回灌的失败原因（点名无效码 + 可用码清单）
  */
 function selectDefsProblem(codes: readonly string[]): string | null {
-  return definitionCodesProblem(codes, defs.value.map((item) => item.code), { loading: defsLoading.value })
+  return definitionCodesProblem(codes, defs.value.map((item) => item.code), {loading: defsLoading.value})
 }
 
 /**
@@ -538,7 +572,7 @@ function errorMessageOf(job: Job | null, issues: readonly ValidationIssue[]): st
     return null
   }
   const first = issues.find((issue) => issue.severity === 'ERROR')
-  return first ? first.message : t('views.import.jobFailed', { count: job.errorCount })
+  return first ? first.message : t('views.import.jobFailed', {count: job.errorCount})
 }
 
 function cellValue(row: ConfigStagingRow, fieldCode: string): string {
@@ -778,7 +812,7 @@ async function loadTask(): Promise<void> {
   // 导出任务恢复上传清单与编辑区（"导出任务显示成导入向导"）。
   if (loaded.type === 'EXPORT') {
     taskDetailReady.value = false
-    await router.replace({ name: 'export-wizard', query: { taskId: String(taskId.value) } })
+    await router.replace({name: 'export-wizard', query: {taskId: String(taskId.value)}})
     return
   }
   task.value = loaded
@@ -896,7 +930,7 @@ function resetTaskScopedState(): void {
     try {
       grid.loadData(fieldsOf(code), [])
     } catch (error) {
-        logCaughtError(error, 'views/ImportWizardView.vue:649')
+      logCaughtError(error, 'views/ImportWizardView.vue:649')
       // 引擎未就绪等情形：真正的载入由 loadEditors 覆盖，清屏失败不影响读闸
     }
   }
@@ -939,7 +973,7 @@ async function resumeJobs(): Promise<void> {
     return
   }
   const latest = (type: 'PRECHECK' | 'IMPORT' | 'PUBLISH'): Job | undefined =>
-    head(jobs.filter((job) => job.jobType === type))
+      head(jobs.filter((job) => job.jobType === type))
   const check = latest('PRECHECK')
   if (check) {
     await attachJob('check', check, generation)
@@ -955,9 +989,9 @@ async function resumeJobs(): Promise<void> {
 }
 
 async function attachJob(
-  kind: 'check' | 'import' | 'publish',
-  job: Job,
-  generation: number = taskGeneration
+    kind: 'check' | 'import' | 'publish',
+    job: Job,
+    generation: number = taskGeneration
 ): Promise<void> {
   if (generation !== taskGeneration) {
     return
@@ -1018,10 +1052,10 @@ async function downloadTemplates(): Promise<void> {
   try {
     const blob = await tasksApi.downloadTemplates(taskId.value, [...selectedDefs.value])
     const name = selectedDefs.value.length === 1
-      ? xlsxFileName(head(selectedDefs.value) ?? '', defName(head(selectedDefs.value) ?? ''))
-      : `templates-${taskId.value}.zip`
+        ? xlsxFileName(head(selectedDefs.value) ?? '', defName(head(selectedDefs.value) ?? ''))
+        : `templates-${taskId.value}.zip`
     downloadBlob(blob, name)
-    ElMessage.success(t('views.import.msg.templateDownloaded', { name }))
+    ElMessage.success(t('views.import.msg.templateDownloaded', {name}))
   } catch (error) {
     ElMessage.error(userFacingErrorText(error, t('views.import.msg.templateDownloadFailed')))
   } finally {
@@ -1045,16 +1079,16 @@ async function canConfirmDiscardEdits(title: string, message: string, confirmTex
       confirmButtonText: confirmText,
       cancelButtonText: t('views.import.dialog.unsavedEditKeep')
     }).then(
-      () => true,
-      (error) => {
-        if (error === 'cancel' || error === 'close') {
-          return false
+        () => true,
+        (error) => {
+          if (error === 'cancel' || error === 'close') {
+            return false
+          }
+          throw error
         }
-        throw error
-      }
     )
   } catch (error) {
-      logCaughtError(error, 'views/ImportWizardView.vue:795')
+    logCaughtError(error, 'views/ImportWizardView.vue:795')
     return false
   }
 }
@@ -1073,16 +1107,16 @@ async function canConfirmDirtyBeforeUpload(): Promise<boolean> {
     return true
   }
   return await canConfirmDiscardEdits(
-    t('views.import.dialog.unsavedUploadTitle'),
-    t('views.import.msg.unsavedUploadConfirm', { codes: [...dirtyDefs].join('、') }),
-    t('views.import.dialog.unsavedUploadConfirm')
+      t('views.import.dialog.unsavedUploadTitle'),
+      t('views.import.msg.unsavedUploadConfirm', {codes: [...dirtyDefs].join('、')}),
+      t('views.import.dialog.unsavedUploadConfirm')
   )
 }
 
 /**
  * AI 可视可操作专项：单个文件的上传（`handleUpload` 与上传交接共用的**唯一**链路）。
  *
- * 抽出来后两条入口（用户手点 el-upload / 交接卡的 `import.receiveFile`）行为完全一致：
+ * 抽出来后两条入口（用户手点 el-upload / 交接卡所在区域的 `receiveFile`）行为完全一致：
  * 携带当前草案 `defCodes` 上传 → 匹配回填 → 刷新编辑区 → 通知 AI 交接收口。
  * 返回一句页面摘要（**不含路径**），作为 `ui_request_upload` 的回灌素材。
  *
@@ -1104,21 +1138,21 @@ async function showUnmatchedFiles(files: string[] | undefined): Promise<void> {
     return
   }
   await ElMessageBox.alert(
-    h('span', { class: 'whitespace-pre-line' }, files.join('\n')),
-    t('views.import.unmatchedFiles'),
-    { type: 'warning' }
+      h('span', {class: 'whitespace-pre-line'}, files.join('\n')),
+      t('views.import.unmatchedFiles'),
+      {type: 'warning'}
   )
 }
 
 async function uploadOne(file: File): Promise<string> {
-  // F9：扩展名 / 大小前置拦截。三条入口（手点 el-upload、AI 交接 `import.receiveFile`、
+  // F9：扩展名 / 大小前置拦截。三条入口（手点 el-upload、AI 交接区域 `receiveFile`、
   // 交接高亮区的拖放）都汇到本函数，因此**只这一处**就覆盖全部入口：
   // - 扩展名：`.xlsx` / `.zip`（常量与选择器 accept 同源，见 constants/upload）；
   // - 大小：后端 `spring.servlet.multipart.max-file-size: 5MB` 的前置镜像 —— 只是提前给
   //   可行动提示，后端仍是权威（放行不等于受理，拒绝也绝不替它补收）。
   const rejection = checkUploadFile(file)
   if (rejection) {
-    const message = t(rejection.key, { name: rejection.name })
+    const message = t(rejection.key, {name: rejection.name})
     ElMessage.warning(message)
     return `未上传：${message}`
   }
@@ -1145,7 +1179,7 @@ async function uploadOne(file: File): Promise<string> {
     const matched = result.matchedFiles ?? []
     applyUploadedMatches(matched)
     await showUnmatchedFiles(result.unmatchedFiles)
-    ElMessage.success(t('views.import.msg.uploadedMatched', { count: matched.length }))
+    ElMessage.success(t('views.import.msg.uploadedMatched', {count: matched.length}))
     // 用服务端刚存下的文件刷新编辑区（保证"所见即服务端所有"）
     await nextTick()
     // **只**重载本次被替换的配置项 —— 整页 `loadEditors(true)` 会把其它配置项
@@ -1240,8 +1274,8 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
     }
   }
   const targets = only === undefined
-    ? editorDefs.value
-    : editorDefs.value.filter((def) => only.includes(def.code))
+      ? editorDefs.value
+      : editorDefs.value.filter((def) => only.includes(def.code))
   for (const def of targets) {
     // 换任务后本次载入属于旧任务：直接丢弃，不写标记、不画字节
     if (generation !== taskGeneration) {
@@ -1270,17 +1304,17 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
         if (generation !== taskGeneration) {
           return
         }
-        const { missingHeaders } = await grid.loadFromXlsx(blob, def.fields)
+        const {missingHeaders} = await grid.loadFromXlsx(blob, def.fields)
         if (missingHeaders.length > 0) {
-          ElMessage.warning(t('views.import.msg.missingHeaders', { code: def.code, headers: missingHeaders.join(', ') }))
+          ElMessage.warning(t('views.import.msg.missingHeaders', {code: def.code, headers: missingHeaders.join(', ')}))
         }
         if (generation !== taskGeneration) {
           return
         }
-        editorState.set(def.code, { generation, source: 'file' })
+        editorState.set(def.code, {generation, source: 'file'})
       } else {
         // sheetName 是写进 xlsx 的工作表名（数据面，不随 UI 语言变）
-        const json = await buildTemplateWorkbookJson(def.fields, { defCode: def.code, sheetName: '数据', sample: false })
+        const json = await buildTemplateWorkbookJson(def.fields, {defCode: def.code, sheetName: '数据', sample: false})
         if (generation !== taskGeneration) {
           return
         }
@@ -1288,7 +1322,7 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
         if (generation !== taskGeneration) {
           return
         }
-        editorState.set(def.code, { generation, source: 'template' })
+        editorState.set(def.code, {generation, source: 'template'})
       }
       // 表格里现在是服务端文件（或模板）的字节：脏标记随载入清零
       dirtyDefs.delete(def.code)
@@ -1296,7 +1330,7 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
       aiStore.onSheetReloaded(def.code)
     } catch (error) {
       if (generation === taskGeneration) {
-        ElMessage.error(userFacingErrorText(error, t('views.import.msg.editorLoadFailed', { code: def.code })))
+        ElMessage.error(userFacingErrorText(error, t('views.import.msg.editorLoadFailed', {code: def.code})))
       }
     }
   }
@@ -1321,11 +1355,11 @@ function onGridSelectionChanged(defCode: string): void {
  */
 async function ensureEditorLoaded(code: string): Promise<{ ok: boolean; error: string }> {
   if (isEditorReady(code)) {
-    return { ok: true, error: '' }
+    return {ok: true, error: ''}
   }
   await loadEditors()
   if (isEditorReady(code)) {
-    return { ok: true, error: '' }
+    return {ok: true, error: ''}
   }
   const hint = definitionsUnavailableHint()
   return {
@@ -1342,10 +1376,10 @@ function onGridChanged(defCode: string | undefined, origin: 'user' | 'ai' = 'use
   // 契约联动：导入编辑区的内容改动同步进 AI 上下文（表格类改动只递增版本，避免刷爆动作记录）
   // 来源按实际写入者记（`origin='ai'` = AI 预览应用后的落笔）：AI 的写入不得冒充用户动作。
   workspace.touch(
-    origin === 'ai'
-      ? 'AI 已把改动写入导入编辑区（尚未写回服务端文件）'
-      : '导入编辑区内容已修改（尚未写回服务端文件）',
-    origin === 'ai' ? 'AI' : 'UI'
+      origin === 'ai'
+          ? 'AI 已把改动写入导入编辑区（尚未写回服务端文件）'
+          : '导入编辑区内容已修改（尚未写回服务端文件）',
+      origin === 'ai' ? 'AI' : 'UI'
   )
   // AI 表格工具治理 §5.4：手改之后重算「AI 改动 / 你的改动」的现算部分（只计数，不记坐标）
   void useAiStore().refreshSheetApplied(activeEditorCode())
@@ -1374,7 +1408,7 @@ interface FlushOutcome {
 async function flushEditors(): Promise<FlushOutcome> {
   if (taskId.value === null || selectedDefs.value.length === 0) {
     ElMessage.warning(t('views.import.msg.pickDefs'))
-    return { ok: false, savedDefs: [], reason: t('views.import.msg.pickDefs') }
+    return {ok: false, savedDefs: [], reason: t('views.import.msg.pickDefs')}
   }
   const generation = taskGeneration
   const forTask = taskId.value
@@ -1389,18 +1423,18 @@ async function flushEditors(): Promise<FlushOutcome> {
     if (!filesOk.value) {
       const listed = await canEnsureFileList()
       if (generation !== taskGeneration || forTask !== taskId.value) {
-        return { ok: false, savedDefs: [], reason: '任务已切换，本次写回中止（未把上一个任务的内容写到新任务上）' }
+        return {ok: false, savedDefs: [], reason: '任务已切换，本次写回中止（未把上一个任务的内容写到新任务上）'}
       }
       if (!listed) {
         const reason = `任务 #${forTask} 的服务端文件清单读取失败（GET /files），本次未写回任何文件`
-          + '（否则会用空模板覆盖服务端已有文件）'
+            + '（否则会用空模板覆盖服务端已有文件）'
         ElMessage.error(reason)
-        return { ok: false, savedDefs: [], reason }
+        return {ok: false, savedDefs: [], reason}
       }
       // 清单刚补到：编辑区必须按文件重来（若按"无文件"构造过模板，那内容不是服务端文件）
       await loadEditors(true)
       if (generation !== taskGeneration || forTask !== taskId.value) {
-        return { ok: false, savedDefs: [], reason: '任务已切换，本次写回中止（未把上一个任务的内容写到新任务上）' }
+        return {ok: false, savedDefs: [], reason: '任务已切换，本次写回中止（未把上一个任务的内容写到新任务上）'}
       }
     }
     await persistSelection(forTask)
@@ -1431,7 +1465,7 @@ async function flushEditors(): Promise<FlushOutcome> {
       const state = editorState.get(def.code)
       const current = state !== undefined && state.generation === generation ? state : null
       const writable = current !== null
-        && (current.source === 'file' || uploadedFiles[def.code] === undefined)
+          && (current.source === 'file' || uploadedFiles[def.code] === undefined)
       if (!writable) {
         skipped.push(def.code)
         continue
@@ -1465,7 +1499,7 @@ async function flushEditors(): Promise<FlushOutcome> {
     if (skipped.length > 0) {
       ok = false
       const skippedReason = `${skipped.join('、')} 的编辑区未载入（文件读取失败或载入未完成），本次未写回`
-        + ' —— 请先重试打开对应编辑区，再推进'
+          + ' —— 请先重试打开对应编辑区，再推进'
       ElMessage.warning(skippedReason)
       failureReason = failureReason ? `${failureReason}；${skippedReason}` : skippedReason
     }
@@ -1480,7 +1514,7 @@ async function flushEditors(): Promise<FlushOutcome> {
   } finally {
     busy.value = null
   }
-  return { ok, savedDefs: written, reason: failureReason }
+  return {ok, savedDefs: written, reason: failureReason}
 }
 
 /**
@@ -1493,32 +1527,32 @@ async function flushEditors(): Promise<FlushOutcome> {
  * @returns `ok:false` 时 `reason` 逐项点名没写回的配置项（可直接给用户看；调用方据此决定"确认放弃"）
  */
 async function flushDirtyDefs(
-  forTask: string,
-  codes: readonly string[],
-  generation: number
+    forTask: string,
+    codes: readonly string[],
+    generation: number
 ): Promise<{ ok: boolean; reason?: string }> {
   if (codes.length === 0) {
-    return { ok: true }
+    return {ok: true}
   }
   busy.value = 'flush'
   try {
     if (!filesOk.value) {
       const listed = await canEnsureFileList()
       if (generation !== taskGeneration || forTask !== taskId.value) {
-        return { ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch') }
+        return {ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch')}
       }
       if (!listed) {
-        return { ok: false, reason: t('views.import.msg.fileListUnreadable', { taskId: forTask }) }
+        return {ok: false, reason: t('views.import.msg.fileListUnreadable', {taskId: forTask})}
       }
     }
     const failed: string[] = []
     for (const code of codes) {
       if (generation !== taskGeneration || forTask !== taskId.value) {
-        return { ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch') }
+        return {ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch')}
       }
       const grid = gridRefs[code]
       if (!grid) {
-        failed.push(t('views.import.msg.editorUnmounted', { code }))
+        failed.push(t('views.import.msg.editorUnmounted', {code}))
         continue
       }
       // 字段闸（fail-closed）：0 字段的表写回去就是空文件（覆盖服务端真实文件）
@@ -1530,9 +1564,9 @@ async function flushDirtyDefs(
       const state = editorState.get(code)
       const current = state !== undefined && state.generation === generation ? state : null
       const writable = current !== null
-        && (current.source === 'file' || uploadedFiles[code] === undefined)
+          && (current.source === 'file' || uploadedFiles[code] === undefined)
       if (!writable) {
-        failed.push(t('views.import.msg.editorSourceUnknown', { code }))
+        failed.push(t('views.import.msg.editorSourceUnknown', {code}))
         continue
       }
       const issues = grid.validateLocal()
@@ -1549,7 +1583,7 @@ async function flushDirtyDefs(
       try {
         const blob = await grid.toXlsxBlob()
         if (generation !== taskGeneration || forTask !== taskId.value) {
-          return { ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch') }
+          return {ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch')}
         }
         await tasksApi.saveFile(forTask, code, await blob.arrayBuffer())
         savedDefs.add(code)
@@ -1563,9 +1597,9 @@ async function flushDirtyDefs(
       }
     }
     // 尽量写回后仍失败的那些：把「丢数据」的决定交回用户（reason 逐项点名，不统一甩锅）
-    return failed.length === 0 ? { ok: true } : { ok: false, reason: failed.join('；') }
+    return failed.length === 0 ? {ok: true} : {ok: false, reason: failed.join('；')}
   } catch (error) {
-    return { ok: false, reason: userFacingErrorText(error, t('views.import.msg.draftSaveFailed')) }
+    return {ok: false, reason: userFacingErrorText(error, t('views.import.msg.draftSaveFailed'))}
   } finally {
     // 与 N1 同一条纪律：只有代次没变时才由本层复位（换任务后由 resetTaskScopedState 清）
     if (generation === taskGeneration) {
@@ -1585,11 +1619,11 @@ async function flushDirtyDefs(
  * @returns true = 已写回或用户确认放弃；false = 用户取消（调用方必须维持原状：勾选/导航/任务都不动）
  */
 async function canSettleDirtyOrConfirm(
-  forTask: string,
-  codes: readonly string[],
-  title: string,
-  confirmText: string,
-  message: (reason: string) => string
+    forTask: string,
+    codes: readonly string[],
+    title: string,
+    confirmText: string,
+    message: (reason: string) => string
 ): Promise<boolean> {
   if (codes.length === 0) {
     return true
@@ -1603,9 +1637,9 @@ async function canSettleDirtyOrConfirm(
     return false
   }
   return await canConfirmDiscardEdits(
-    title,
-    message(outcome.reason ?? t('views.import.msg.unknownReason')),
-    confirmText
+      title,
+      message(outcome.reason ?? t('views.import.msg.unknownReason')),
+      confirmText
   )
 }
 
@@ -1617,15 +1651,15 @@ async function canSettleDirtyOrConfirm(
 async function canSettleDirtyBeforeSwitch(from: string): Promise<boolean> {
   const codes = [...dirtyDefs]
   return await canSettleDirtyOrConfirm(
-    from,
-    codes,
-    t('views.import.dialog.unsavedSwitchTitle'),
-    t('views.import.dialog.unsavedSwitchConfirm'),
-    (reason) => t('views.import.msg.unsavedSwitchConfirm', {
-      codes: codes.join('、'),
-      taskId: from,
-      reason
-    })
+      from,
+      codes,
+      t('views.import.dialog.unsavedSwitchTitle'),
+      t('views.import.dialog.unsavedSwitchConfirm'),
+      (reason) => t('views.import.msg.unsavedSwitchConfirm', {
+        codes: codes.join('、'),
+        taskId: from,
+        reason
+      })
   )
 }
 
@@ -1643,14 +1677,14 @@ async function canSettleDirtyBeforeDeselect(codes: readonly string[]): Promise<b
     return true
   }
   return await canSettleDirtyOrConfirm(
-    forTask,
-    codes,
-    t('views.import.dialog.unsavedDeselectTitle'),
-    t('views.import.dialog.unsavedDeselectConfirm'),
-    (reason) => t('views.import.msg.unsavedDeselectConfirm', {
-      codes: codes.join('、'),
-      reason
-    })
+      forTask,
+      codes,
+      t('views.import.dialog.unsavedDeselectTitle'),
+      t('views.import.dialog.unsavedDeselectConfirm'),
+      (reason) => t('views.import.msg.unsavedDeselectConfirm', {
+        codes: codes.join('、'),
+        reason
+      })
   )
 }
 
@@ -1700,7 +1734,7 @@ interface StepAdvanceOutcome {
  */
 async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceOutcome> {
   if (next < 0 || next >= STEP_KEYS.length) {
-    return { ok: false, reason: `目标步骤 ${next} 不在导入向导范围内` }
+    return {ok: false, reason: `目标步骤 ${next} 不在导入向导范围内`}
   }
   const generation = taskGeneration
   let writtenDefs: string[] = []
@@ -1708,7 +1742,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
     const flushed = await flushEditors()
     // 换任务途中写回已中止：不得把这次推进算到新任务的页面上（步骤/工作区都是任务级状态）
     if (generation !== taskGeneration) {
-      return { ok: false, reason: '任务已切换，本次未推进步骤' }
+      return {ok: false, reason: '任务已切换，本次未推进步骤'}
     }
     if (!flushed.ok) {
       ElMessage.warning(t('views.import.msg.unsavedEdits'))
@@ -1741,7 +1775,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
   if (generation === taskGeneration) {
     await ensureStepLoaded(next)
   }
-  return { ok: true, syncWarning, savedDefs: writtenDefs }
+  return {ok: true, syncWarning, savedDefs: writtenDefs}
 }
 
 /**
@@ -1766,29 +1800,29 @@ async function viewStep(index: number): Promise<void> {
  * 的唯一权威：只在前端切步不进后端，刷新会退回首步，模型也会读到旧步骤。
  */
 async function syncStepToBackend(
-  generation: number = taskGeneration,
-  forTask: string | null = taskId.value
+    generation: number = taskGeneration,
+    forTask: string | null = taskId.value
 ): Promise<{ ok: boolean; reason?: string }> {
   if (forTask === null) {
-    return { ok: true }
+    return {ok: true}
   }
   const step = STEP_KEYS[stepIndex.value]
   if (!step) {
-    return { ok: true }
+    return {ok: true}
   }
   try {
     const updated = await tasksApi.goToStep(forTask, step)
     if (generation === taskGeneration) {
       task.value = updated
     }
-    return { ok: true }
+    return {ok: true}
   } catch (error) {
     logCaughtError(error, 'import-wizard:request')
     // 单点提示 —— 本函数**不自弹**，由调用方
     // goStep 只弹一条 warning（与导出侧同改；全仓仅两个调用方，不留静默路径）。
     // 结构化失败结局照常返回，由 goStep 带进回灌。
     const reason = userFacingErrorText(error, t('api.error.safeUnknown'))
-    return { ok: false, reason }
+    return {ok: false, reason}
   }
 }
 
@@ -1849,7 +1883,7 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
       detached: false,
       taskId: taskId.value,
       error: `${modelKind}作业正在启动，请勿重复发起`,
-      displayError: t('views.import.msg.jobStartInFlight', { kind: t(`views.import.kinds.${kind}`) })
+      displayError: t('views.import.msg.jobStartInFlight', {kind: t(`views.import.kinds.${kind}`)})
     }
   }
   const owner = {}
@@ -1858,7 +1892,7 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
   try {
     if (taskId.value === null) {
       ElMessage.warning(t('views.import.msg.noTaskBound'))
-      return { job: null, detached: false, taskId: null }
+      return {job: null, detached: false, taskId: null}
     }
     const generation = taskGeneration
     const forTask = taskId.value
@@ -1870,9 +1904,9 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
       const job = await jobsApi.createJob(forTask, jobType)
       created = job
       if (generation !== taskGeneration) {
-        return { job, detached: true, taskId: forTask }
+        return {job, detached: true, taskId: forTask}
       }
-      ElMessage.success(t('views.import.msg.jobStarted', { kind: t(`views.import.kinds.${kind}`), id: job.id ?? '' }))
+      ElMessage.success(t('views.import.msg.jobStarted', {kind: t(`views.import.kinds.${kind}`), id: job.id ?? ''}))
       try {
         await attachJob(kind, job, generation)
         if (job.id !== undefined) {
@@ -1884,7 +1918,7 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
         displayError = userFacingErrorText(error, t('api.error.safeUnknown'))
       }
       // 挂接期间也可能换了任务：返回值必须与真实归属一致（否则回执会说"在本页已启动"）
-      return { job, detached: generation !== taskGeneration, taskId: forTask, attachError, displayError }
+      return {job, detached: generation !== taskGeneration, taskId: forTask, attachError, displayError}
     } catch (error) {
       if (created === null) {
         const displayError = userFacingErrorText(error, t('views.import.msg.jobStartFailed'))
@@ -1929,12 +1963,12 @@ async function startImport(): Promise<void> {
 
 /** 发布启动结局（按钮 / handler / 旧 run_job 三入口共用同一套确认语义）。 */
 type PublishStartOutcome =
-  | { kind: 'started'; job: Job; warning?: string }
-  | { kind: 'cancelled' }
-  /** 确认窗口期间任务被切换：A 的确认不得落到 B（**没有**建任何作业） */
-  | { kind: 'switched'; from: string; to: string | null }
-  | { kind: 'failed'; reason: string; displayReason: string; notified?: boolean }
-  | { kind: 'readonly' }
+    | { kind: 'started'; job: Job; warning?: string }
+    | { kind: 'cancelled' }
+    /** 确认窗口期间任务被切换：A 的确认不得落到 B（**没有**建任何作业） */
+    | { kind: 'switched'; from: string; to: string | null }
+    | { kind: 'failed'; reason: string; displayReason: string; notified?: boolean }
+    | { kind: 'readonly' }
 
 function syncResolvedPublishMode(mode: ImportMode): void {
   if (importMode.value !== mode) {
@@ -1946,21 +1980,21 @@ function syncResolvedPublishMode(mode: ImportMode): void {
 }
 
 function publishStartWarning(
-  started: Awaited<ReturnType<typeof startJob>> & { job: Job },
-  id: string
+    started: Awaited<ReturnType<typeof startJob>> & { job: Job },
+    id: string
 ): string | undefined {
   if (!started.detached && started.attachError === undefined) {
     return undefined
   }
   return `发布作业 #${started.job.id} 已建在任务 #${started.taskId ?? id}`
-    + (started.detached ? '（页面已切换到别的任务，本页未跟踪）' : '（本页未能跟踪该作业）')
-    + '；作业仍在后端继续，请勿重复发起'
+      + (started.detached ? '（页面已切换到别的任务，本页未跟踪）' : '（本页未能跟踪该作业）')
+      + '；作业仍在后端继续，请勿重复发起'
 }
 
 async function startPublish(): Promise<PublishStartOutcome> {
   // 只读态不得 createJob
   if (isReadOnly.value) {
-    return { kind: 'readonly' }
+    return {kind: 'readonly'}
   }
   // Minor 1：getTask + 确认框都在 startJob 之前，必须在这之前挡住第二次点击
   // （否则快速双击会弹两个对话框，后端只受理一个，另一次变成多余 409/报错）。
@@ -1993,7 +2027,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
     // C-1：模式判定只认任务服务端权威值。读取失败 / settings 不可解析 ⇒ fail-closed（不建作业）。
     const resolution = await resolvePublishMode(id)
     if (generation !== taskGeneration) {
-      return { kind: 'switched', from: id, to: taskId.value }
+      return {kind: 'switched', from: id, to: taskId.value}
     }
     if (!resolution.ok) {
       const reason = `${resolution.reason}，本次未启动发布作业`
@@ -2009,10 +2043,10 @@ async function startPublish(): Promise<PublishStartOutcome> {
     // REPLACE 会删除范围内旧行 ⇒ 复用复选框确认；MERGE 增量更新，免确认。
     const confirmed = await confirmPublishByMode(resolution.mode)
     if (generation !== taskGeneration || forTask !== taskId.value) {
-      return { kind: 'switched', from: id, to: taskId.value }
+      return {kind: 'switched', from: id, to: taskId.value}
     }
     if (!confirmed) {
-      return { kind: 'cancelled' }
+      return {kind: 'cancelled'}
     }
     publishConflict.value = null
     const started = await startJob('publish')
@@ -2024,8 +2058,8 @@ async function startPublish(): Promise<PublishStartOutcome> {
         notified: started.errorNotified === true
       }
     }
-    const note = publishStartWarning({ ...started, job: started.job }, id)
-    return { kind: 'started', job: started.job, warning: note }
+    const note = publishStartWarning({...started, job: started.job}, id)
+    return {kind: 'started', job: started.job, warning: note}
   } finally {
     publishPending.value = false
     // startJob 自己会清 busy；只有我们这层仍持有 'publish'（取消/读取失败）时才复位。
@@ -2043,9 +2077,9 @@ async function onStartPublishClick(): Promise<void> {
 }
 
 function beginWatchJob(
-  kind: 'check' | 'import' | 'publish',
-  rawJobId: number | string,
-  generation: number = taskGeneration
+    kind: 'check' | 'import' | 'publish',
+    rawJobId: number | string,
+    generation: number = taskGeneration
 ): void {
   const jobId = toTaskIdText(rawJobId)
   if (taskId.value === null || jobId === null || generation !== taskGeneration) {
@@ -2074,7 +2108,7 @@ function beginWatchJob(
       }
       const current = jobOf(kind)
       if (current) {
-        setJob(kind, { ...current, status: 'RUNNING', progress: payload.processed, total: payload.total })
+        setJob(kind, {...current, status: 'RUNNING', progress: payload.processed, total: payload.total})
       }
     },
     onSnapshot: (job) => {
@@ -2115,9 +2149,9 @@ function beginWatchJob(
         return
       }
       if (job.status === 'COMPLETED') {
-        ElMessage.success(t('views.import.msg.jobDone', { kind: t(`views.import.kinds.${kind}`) }))
+        ElMessage.success(t('views.import.msg.jobDone', {kind: t(`views.import.kinds.${kind}`)}))
       } else if (job.status === 'FAILED') {
-        ElMessage.error(t('views.import.msg.jobFailed', { kind: t(`views.import.kinds.${kind}`) }))
+        ElMessage.error(t('views.import.msg.jobFailed', {kind: t(`views.import.kinds.${kind}`)}))
       }
       if (kind === 'import' && job.status === 'COMPLETED') {
         await loadStaging()
@@ -2136,8 +2170,8 @@ function beginWatchJob(
  * 进而让 B 的 `isReadOnly` 判错（按钮消失/出现）。
  */
 async function refreshTaskSnapshot(
-  generation: number = taskGeneration,
-  forTask: string | null = taskId.value
+    generation: number = taskGeneration,
+    forTask: string | null = taskId.value
 ): Promise<void> {
   if (forTask === null) {
     return
@@ -2184,9 +2218,9 @@ function setChannel(kind: 'check' | 'import' | 'publish', state: JobChannelState
 }
 
 async function refreshIssues(
-  kind: 'check' | 'import' | 'publish',
-  jobId: number | string,
-  generation: number = taskGeneration
+    kind: 'check' | 'import' | 'publish',
+    jobId: number | string,
+    generation: number = taskGeneration
 ): Promise<void> {
   try {
     const page = await jobsApi.getIssues(jobId, 0, 200)
@@ -2297,14 +2331,14 @@ async function onImportModeChange(): Promise<void> {
   const generation = taskGeneration
   const forTask = taskId.value
   // C-1：PUT 失败时服务端保持原值；本地 v-model 必须回滚，不能停在“未生效的模式”上。
-  const previous = readImportMode(task.value ?? { settingsJson: null }) ?? 'MERGE'
+  const previous = readImportMode(task.value ?? {settingsJson: null}) ?? 'MERGE'
   try {
     const updated = await tasksApi.setImportMode(forTask, requested)
     if (generation !== taskGeneration || taskId.value !== forTask) {
       return
     }
     if (task.value && updated !== null && typeof updated === 'object') {
-      task.value = { ...task.value, ...updated }
+      task.value = {...task.value, ...updated}
     }
     workspace.setImportMode(requested)
     ElMessage.success(t('views.import.msg.importModeSet', {
@@ -2323,14 +2357,11 @@ async function onImportModeChange(): Promise<void> {
 
 const HANDLER_NAMES = [
   'import.selectDefs',
-  'import.upload',
   'import.startPrecheck',
   'import.startImport',
   'import.startPublish',
   'import.nextStep',
   'sheet.current',
-  // AI 可视可操作专项：上传交接把用户手势选到的 File 交回页面既有上传链
-  'import.receiveFile',
   // AI 触发 start_precheck / start_import 后把作业绑进本页跟踪面
   'import.syncJob',
   // 任务详情就绪探针（只读）：契约层导航/幂等判据据此等"选中集/模式/步骤已恢复"
@@ -2356,17 +2387,20 @@ function registerHandlers(): void {
     const jobId = toTaskIdText(payload.jobId)
     const jobTaskId = toTaskIdText(payload.taskId)
     if (jobId === null || jobTaskId === null) {
-      return { ok: false, reason: '未同步：作业号无效' }
+      return {ok: false, reason: '未同步：作业号无效'}
     }
     if (taskId.value === null || taskId.value !== jobTaskId) {
-      return { ok: false, reason: `未同步：该作业属于任务 #${jobTaskId}，当前导入向导绑定的是任务 #${taskId.value ?? '（无）'}` }
+      return {
+        ok: false,
+        reason: `未同步：该作业属于任务 #${jobTaskId}，当前导入向导绑定的是任务 #${taskId.value ?? '（无）'}`
+      }
     }
     await resumeJobs()
     const bound = [checkJob.value, importJob.value, publishJob.value].find(
-      (job) => job?.id !== undefined && String(job.id) === jobId
+        (job) => job?.id !== undefined && String(job.id) === jobId
     )
     if (!bound) {
-      return { ok: false, reason: `已刷新导入作业列表（未在本任务的作业中找到 #${jobId}）` }
+      return {ok: false, reason: `已刷新导入作业列表（未在本任务的作业中找到 #${jobId}）`}
     }
     // 终态：结果面刷一次（问题清单由 attachJob 按作业拉过；暂存行只在导入完成时才有内容）。
     // 跑得快的小作业会在结果帧到达前就进入终态 ⇒ 不补这一次，页面会停在空进度上。
@@ -2383,7 +2417,7 @@ function registerHandlers(): void {
   registerPageHandler('sheet.current', async (payload) => {
     const code = String(payload.defCode ?? activeEditorTab.value ?? '')
     if (!code) {
-      return { ok: false, reason: '当前没有激活的编辑标签页。请先在第 1 步勾选配置项并打开编辑区。' }
+      return {ok: false, reason: '当前没有激活的编辑标签页。请先在第 1 步勾选配置项并打开编辑区。'}
     }
     if (code !== activeEditorTab.value) {
       return {
@@ -2398,25 +2432,25 @@ function registerHandlers(): void {
       return {
         ok: false,
         reason: `${definitionProblem}：${code} 的编辑区无法建立（未按 0 字段载入）。`
-          + '请稍后重试；若持续失败，请让用户刷新页面重新加载配置定义。'
+            + '请稍后重试；若持续失败，请让用户刷新页面重新加载配置定义。'
       }
     }
     const grid = gridRefs[code]
     if (!grid || typeof grid.getSheetAdapter !== 'function') {
-      return { ok: false, reason: `${code} 的编辑区表格未挂载（请重开该标签页后重试）。` }
+      return {ok: false, reason: `${code} 的编辑区表格未挂载（请重开该标签页后重试）。`}
     }
     // 字段闸（fail-closed）：0 字段 = 没有任何可映射的列，交出适配器等于让工具在空表上
     // 读写（写进不存在的列 / 读成 0 行）。先如实拒绝。
     const fieldsProblem = fieldsUnavailableReason(code)
     if (fieldsProblem !== null) {
-      return { ok: false, reason: `${fieldsProblem}：表格列映射不可用，本次不交出表格能力。请确认定义列表已加载后重试。` }
+      return {ok: false, reason: `${fieldsProblem}：表格列映射不可用，本次不交出表格能力。请确认定义列表已加载后重试。`}
     }
     try {
       // L-115：编辑区可能还在载入（首次勾选 / 换文件后 `loadEditors` 在飞）—— 等**内容**落定
       // 再交出适配器，否则工具读到空表（T05 的「0 行」/ T13 的「0 组」）。
       const loaded = await ensureEditorLoaded(code)
       if (!loaded.ok) {
-        return { ok: false, reason: `${code} 的${loaded.error}` }
+        return {ok: false, reason: `${code} 的${loaded.error}`}
       }
       await grid.whenLoaded()
       return {
@@ -2431,7 +2465,7 @@ function registerHandlers(): void {
       }
     } catch (error) {
       logCaughtError(error, 'import-wizard:request')
-      return { ok: false, reason: `${code} 的编辑区表格未就绪，请重试` }
+      return {ok: false, reason: `${code} 的编辑区表格未就绪，请重试`}
     }
   })
 
@@ -2439,7 +2473,7 @@ function registerHandlers(): void {
   registerPageHandler('import.nextStep', async (payload, lifetime) => {
     // 只读态拦在 goStep 之前 —— 已结束任务不得借 AI 通道推进步骤（零写）
     if (isReadOnly.value) {
-      return { ok: false, reason: '任务已结束，仅供查看，不能推进步骤' }
+      return {ok: false, reason: '任务已结束，仅供查看，不能推进步骤'}
     }
     // 预算到点 / 本轮已停止 ⇒ 零写（交回执为确定性失败，不返回字符串）
     if (isUiAbandoned(lifetime)) {
@@ -2457,7 +2491,7 @@ function registerHandlers(): void {
     // I-4 / Minor 3：目标就是当前步 ⇒ 在 goStep 之前短路，既不发起无意义的 PUT /step，
     // 也不产生一个会被丢弃的 syncWarning。
     if (index === fromIndex) {
-      return { ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。` }
+      return {ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。`}
     }
     // 回灌文本必须与真实结局一致 —— 未推进就如实说"未推进 + 为什么"，
     // 否则模型会基于假的成功语义继续往下走（例如直接 start_import，而用户还停在第一步）。
@@ -2471,16 +2505,16 @@ function registerHandlers(): void {
       }
       const partial = advanced.savedDefs ?? []
       const partialNote = partial.length > 0
-        ? `其中 ${partial.length} 个配置项（${partial.join('、')}）的编辑内容已写回服务端文件；`
-        : ''
+          ? `其中 ${partial.length} 个配置项（${partial.join('、')}）的编辑内容已写回服务端文件；`
+          : ''
       // I-3：确定性失败必须返回结构化 `{ok:false}`，否则工具卡会把“未推进”渲染成成功；
       // Minor：`advanced.reason` 原样带出（底层错误 / 本地校验），不再统一甩锅“保存失败”。
       return {
         ok: false,
         reason: `步骤未推进：当前仍在「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」。`
-          + `${advanced.reason ?? '原因未知'}。`
-          + partialNote
-          + '请提示用户修正编辑区数据（或先点「保存草稿到服务端」）后重试。'
+            + `${advanced.reason ?? '原因未知'}。`
+            + partialNote
+            + '请提示用户修正编辑区数据（或先点「保存草稿到服务端」）后重试。'
       }
     }
     // I-4：只有“真正从第 1 步往后离开”才可能触发整表写回；回退 / 从第 2 步往后
@@ -2492,10 +2526,10 @@ function registerHandlers(): void {
     // 不能让模型/用户以为改动还停留在浏览器内存里。
     const saved = advanced.savedDefs ?? []
     const writeNote = fromIndex === 0
-      ? (saved.length > 0
-        ? `；离开第 1 步前已把 ${saved.length} 个配置项（${saved.join('、')}）的编辑内容写回服务端文件，后续预检查/导入读取的是这份文件`
-        : '；本次未写回服务端文件（没有可写回的编辑区内容）')
-      : '；本次未从第 1 步离开，未触发整表写回'
+        ? (saved.length > 0
+            ? `；离开第 1 步前已把 ${saved.length} 个配置项（${saved.join('、')}）的编辑内容写回服务端文件，后续预检查/导入读取的是这份文件`
+            : '；本次未写回服务端文件（没有可写回的编辑区内容）')
+        : '；本次未从第 1 步离开，未触发整表写回'
     const syncNote = advanced.syncWarning ? `（${advanced.syncWarning}）` : ''
     return `已推进到导入向导步骤「${stepLabel(STEP_KEYS[index])}」${syncNote}${writeNote}。`
   })
@@ -2503,7 +2537,7 @@ function registerHandlers(): void {
   registerPageHandler('import.selectDefs', async (payload, lifetime) => {
     // 只读态不改变所选配置项（含收敛工作区与重载编辑区一并短路）
     if (isReadOnly.value) {
-      return { ok: false, reason: '任务已结束，仅供查看，未变更所选配置项' }
+      return {ok: false, reason: '任务已结束，仅供查看，未变更所选配置项'}
     }
     // 预算到点 / 停止 ⇒ 选中集、工作区、编辑区一律不动
     if (isUiAbandoned(lifetime)) {
@@ -2514,7 +2548,7 @@ function registerHandlers(): void {
     // 选中集、不收敛工作区、不落库
     const problem = selectDefsProblem(codes)
     if (problem !== null) {
-      return { ok: false, reason: problem }
+      return {ok: false, reason: problem}
     }
     selectedDefs.value = payload.mode === 'ADD' ? uniq([...selectedDefs.value, ...codes]) : codes
     // AI handler 分支同样要显式收敛（来源记 'AI'；watch 随后比较已相等 ⇒ 短路）
@@ -2529,7 +2563,7 @@ function registerHandlers(): void {
       await selectionSettle
     }
     if (generation !== taskGeneration) {
-      return { ok: false, reason: '任务已切换：本次所选配置项属于原任务，未应用到当前页面的编辑区' }
+      return {ok: false, reason: '任务已切换：本次所选配置项属于原任务，未应用到当前页面的编辑区'}
     }
     if (isUiAbandoned(lifetime)) {
       // 已作废：选中集与工作区已在作废前同步（那一步发生在超时/停止之前），
@@ -2548,36 +2582,14 @@ function registerHandlers(): void {
     return `已选择配置项：${selectedDefs.value.join('、') || '（空）'}`
   })
 
-  registerPageHandler('import.upload', () => {
-    // 只读态如实回灌 —— 上传入口在只读页已隐藏（v-if="!isReadOnly"），
-    // 若仍引导用户去点「上传 xlsx / zip」就是指向一个不存在的按钮（回灌必须与真实结局一致）。
-    if (isReadOnly.value) {
-      return '任务已结束，仅供查看；上传入口在只读页面不可用，本次未执行上传。'
-    }
-    return '上传文件需要浏览器文件句柄：请提示用户点击「上传 xlsx / zip」选择文件（文件名需包含配置项编码）。'
-      + '若对话内已出现「选择文件」按钮，请让用户点它（那是同一套上传链的交接入口）。'
-  })
-
-  // AI 可视可操作专项：上传交接回手 —— 只收 File 句柄（**永不接受路径**），走既有 uploadOne 链
-  registerPageHandler('import.receiveFile', async (payload) => {
-    if (isReadOnly.value) {
-      return '任务已结束，仅供查看；本次未上传任何文件。'
-    }
-    const file = payload.file
-    if (!(file instanceof File)) {
-      return { ok: false, reason: '未接收到文件句柄，本次未上传任何文件。' }
-    }
-    return await uploadOne(file)
-  })
-
   registerPageHandler('import.startPrecheck', async () => {
     // 只读态不得 createJob（不许在已结束任务上建新作业）
     if (isReadOnly.value) {
-      return { ok: false, reason: '任务已结束，仅供查看，未启动预检查作业' }
+      return {ok: false, reason: '任务已结束，仅供查看，未启动预检查作业'}
     }
     const started = await startJob('check')
     if (!started.job) {
-      return { ok: false, reason: started.error ?? '预检查未启动' }
+      return {ok: false, reason: started.error ?? '预检查未启动'}
     }
     // 作业已建但本页没跟踪（切任务/挂接失败）⇒ 成功形回执 + 明确的"请勿重复发起"
     const note = jobStartedNote('预检查', started)
@@ -2590,11 +2602,11 @@ function registerHandlers(): void {
   registerPageHandler('import.startImport', async () => {
     // 只读态不得 createJob
     if (isReadOnly.value) {
-      return { ok: false, reason: '任务已结束，仅供查看，未启动导入作业' }
+      return {ok: false, reason: '任务已结束，仅供查看，未启动导入作业'}
     }
     const started = await startJob('import')
     if (!started.job) {
-      return { ok: false, reason: started.error ?? '导入未启动' }
+      return {ok: false, reason: started.error ?? '导入未启动'}
     }
     const note = jobStartedNote('导入', started)
     if (note) {
@@ -2608,24 +2620,24 @@ function registerHandlers(): void {
     // 失败/取消统一返回结构化 `{ok:false}`：工具结局落 failed，避免“卡面成功、正文未启动”。
     const outcome = await startPublish()
     if (outcome.kind === 'readonly') {
-      return { ok: false, reason: '任务已结束，仅供查看，未启动发布作业' }
+      return {ok: false, reason: '任务已结束，仅供查看，未启动发布作业'}
     }
     if (outcome.kind === 'cancelled') {
-      return { ok: false, reason: '用户取消了发布确认，未启动发布作业' }
+      return {ok: false, reason: '用户取消了发布确认，未启动发布作业'}
     }
     if (outcome.kind === 'switched') {
       // 没有建任何作业：如实说明"没在哪个任务上发布"，并要求重新确认（不是盲重重发）
       return {
         ok: false,
         reason: `发布确认期间任务已切换（确认的是任务 #${outcome.from}，当前是任务 #${outcome.to ?? '（无）'}）：`
-          + '本次未发起任何发布作业。如仍需发布，请在当前任务上重新发起并再次确认'
+            + '本次未发起任何发布作业。如仍需发布，请在当前任务上重新发起并再次确认'
       }
     }
     if (outcome.kind === 'failed') {
-      return { ok: false, reason: outcome.reason }
+      return {ok: false, reason: outcome.reason}
     }
     if (outcome.warning) {
-      return { ok: true, result: outcome.warning }
+      return {ok: true, result: outcome.warning}
     }
     if (outcome.job.id === undefined) {
       return '发布作业已启动（服务端未返回作业号）；发布结果按异步形态给出（作业终态 + 问题清单）'
@@ -2678,7 +2690,7 @@ function onAiDrop(event: DragEvent): void {
 }
 
 onMounted(async () => {
-  workspace.enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: STEP_KEYS[0], taskId: taskId.value })
+  workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: STEP_KEYS[0], taskId: taskId.value})
   // AI 可视可操作专项：声明 AI 当前页（换页才推进 epoch），再注册上传区
   noteAiPage('import')
   registerHandlers()
@@ -2696,7 +2708,7 @@ onMounted(async () => {
  * AI 可视可操作专项：注册上传区（区域围栏的唯一入口）。
  *
  * 三个按钮都显式标 `consequential`（下载模板 = 数据出域；上传 = 交出字节；保存草稿 = 服务端写）
- * ⇒ 通用原语 `ui_click` **一次都不会点**它们；上传只能走 `ui_request_upload` 的交接卡。
+ * ⇒ 上传只能走 `ui_request_upload` 的交接卡，模型不能直接触发它们。
  * 视觉零变化：这里只加属性，不改任何 class / 结构。
  */
 function registerAiUploadRegion(): void {
@@ -2741,8 +2753,8 @@ function registerAiSelectDefsRegion(): void {
  *
  * **与 42 件 §3.4.3 的登记不同**：那里记的是 `mutate-local`，但本页 `onImportModeChange`
  * 直接 `PUT /tasks/{id}/import-mode`（`ImportWizardView.vue:1075`）—— 是服务端写。
- * 按 `read` = 不产生服务端写的定义，这里必须标 `consequential`：通用原语一次不点，
- * 指路注册动作 `set_import_mode`（它进后端确认门）。
+ * 按 `read` = 不产生服务端写的定义，这里必须标 `consequential`：模型不能直接点它，
+ * 只能指路注册动作 `set_import_mode`（它进后端确认门）。
  */
 function registerAiModeRegion(): void {
   const root = aiModeRowRef.value
@@ -2778,11 +2790,11 @@ function registerAiGridRegion(): void {
 
 // 编辑区随勾选集出现/消失：出现即注册、消失即注销（漏收 = 脏 ref）。
 watch(
-  () => editorDefs.value.length,
-  async () => {
-    await nextTick()
-    registerAiGridRegion()
-  }
+    () => editorDefs.value.length,
+    async () => {
+      await nextTick()
+      registerAiGridRegion()
+    }
 )
 
 onBeforeUnmount(() => {
@@ -2824,14 +2836,14 @@ onBeforeRouteLeave(async () => {
   }
   const codes = [...dirtyDefs]
   return await canSettleDirtyOrConfirm(
-    forTask,
-    codes,
-    t('views.import.dialog.unsavedLeaveTitle'),
-    t('views.import.dialog.unsavedLeaveConfirm'),
-    (reason) => t('views.import.msg.unsavedLeaveConfirm', {
-      codes: codes.join('、'),
-      reason
-    })
+      forTask,
+      codes,
+      t('views.import.dialog.unsavedLeaveTitle'),
+      t('views.import.dialog.unsavedLeaveConfirm'),
+      (reason) => t('views.import.msg.unsavedLeaveConfirm', {
+        codes: codes.join('、'),
+        reason
+      })
   )
 })
 
@@ -2878,11 +2890,11 @@ async function createAndBindTask(): Promise<void> {
     }
     // 未保存编辑结算被取消 ⇒ 不切任务、不改地址栏（新任务已建出，可在任务中心打开）
     if (!(await canBindTask(String(created.id)))) {
-      ElMessage.info(t('views.import.msg.taskCreated', { id: created.id }))
+      ElMessage.info(t('views.import.msg.taskCreated', {id: created.id}))
       return
     }
-    await router.replace({ name: 'import-wizard', query: { taskId: String(created.id) } })
-    ElMessage.success(t('views.import.msg.taskCreated', { id: created.id }))
+    await router.replace({name: 'import-wizard', query: {taskId: String(created.id)}})
+    ElMessage.success(t('views.import.msg.taskCreated', {id: created.id}))
   } finally {
     creatingTask.value = false
   }
@@ -2967,22 +2979,22 @@ watch(selectedDefs, async (next, previous) => {
  * 先同步绑定 workspace（与 onMounted 同序），再拉任务详情；query 变为无 taskId 时不动绑定。
  */
 watch(
-  () => route.query.taskId,
-  async (raw) => {
-    const id = toTaskIdText(raw)
-    if (id === null || id === taskId.value) {
-      return
+    () => route.query.taskId,
+    async (raw) => {
+      const id = toTaskIdText(raw)
+      if (id === null || id === taskId.value) {
+        return
+      }
+      const from = taskId.value
+      if (await canBindTask(id)) {
+        return
+      }
+      // 用户选择「留在原任务」：地址栏已指向 B，必须还原 —— 否则刷新/复制链接就会跑到 B
+      await router.replace({
+        name: 'import-wizard',
+        query: from === null ? {} : {taskId: String(from)}
+      })
     }
-    const from = taskId.value
-    if (await canBindTask(id)) {
-      return
-    }
-    // 用户选择「留在原任务」：地址栏已指向 B，必须还原 —— 否则刷新/复制链接就会跑到 B
-    await router.replace({
-      name: 'import-wizard',
-      query: from === null ? {} : { taskId: String(from) }
-    })
-  }
 )
 
 /**
@@ -2990,15 +3002,15 @@ watch(
  * 只读 `workspace.step`，不反向写回（用户切步走 goStep），因此不会形成回环。
  */
 watch(
-  () => workspace.step,
-  (step) => {
-    const index = step ? STEP_KEYS.indexOf(step as (typeof STEP_KEYS)[number]) : -1
-    if (index >= 0 && index !== stepIndex.value) {
-      stepIndex.value = index
-      if (index === 3) {
-        void loadStaging()
+    () => workspace.step,
+    (step) => {
+      const index = step ? STEP_KEYS.indexOf(step as (typeof STEP_KEYS)[number]) : -1
+      if (index >= 0 && index !== stepIndex.value) {
+        stepIndex.value = index
+        if (index === 3) {
+          void loadStaging()
+        }
       }
     }
-  }
 )
 </script>
