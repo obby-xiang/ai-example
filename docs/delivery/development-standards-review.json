@@ -15018,6 +15018,42 @@
         "unicode-stream-parsing": {"status":"checked","reason":"恢复完整已归档帧，不截断或改写推理与正文，不调整UTF-8、字素或JSON解析行为。"},
         "verification-review": {"status":"checked","reason":"施工者新增8个场景及既有严格对账均按单方法RED/GREEN报告；主控实际test-compile通过且IDEA Reformat返回ok；K3初审No后返修复审Yes；真实模型、浏览器和Redis回归NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:64d22b88def53508a1c60f97909f2cbe19176aca594f9f5e5b5cfe2f8afacae7",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核设计文档新增 #12 恢复段重开、#13 同现场证据门禁、#14 标准 Markdown 管线及施工冲突；#13 经 DeepSeek 二次窄分析仍为 NEED_RUNTIME_EVIDENCE，未伪造最终修复。K3.1 Pro agent-1422 最终复核 Ready=Yes；同批复测清单 C-194 可见提示口径由 agent-1423 复核 Ready=Yes。",
+      "reviewedAt": "2026-12-05T17:10:00+08:00",
+      "reviewer": "K3.1 Pro agent-1422、agent-1423 轻量独立复核 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "新增 #12：在四个在途恢复入口重开未封口的末尾 text/reasoning 段，保留段身份与计时锚。",
+          "reason": "刷新归一将段置为非流式而宿主恢复在流，后续帧因此新起分段并形成多张思考卡。",
+          "impact": "仅计划修改 parts.ts 和 stores/ai.ts；endedAt、工具段和非在途消息不重开，不改全局reducer、后端或SSE协议，当前未施工。"
+        },
+        {
+          "change": "新增 #13：异常终止与恢复提示必须先取得同一现场证据，A/B/C未唯一落点前禁止施工。",
+          "reason": "自动恢复时序、transcript降级和probe 4xx封口均静态可达，现有证据不能唯一归因。",
+          "impact": "文档记录最小采集与唯一判据；#13不进入施工批次，不用隐藏提示掩盖真实降级。"
+        },
+        {
+          "change": "新增 #14：思考正文复用正文 renderMarkdown、DOMPurify、缓存和 Mermaid 管线，流式按part.streaming。",
+          "reason": "思考卡纯文本插值导致Markdown源码直接可见，现有正文管线已具备安全渲染能力。",
+          "impact": "仅计划调整AiPanel.vue及直接测试，采用标准换行语义，不新增渲染器、依赖或后端改动，当前未施工。"
+        }
+      ],
+      "files": [
+        {"path":"docs/superpowers/specs/2026-12-05-ai-export-interaction-remediation-design.md","status":"checked","reason":"总览扩为14项，#12/#14给最小待批准方案，#13保留证据门禁；施工顺序明确#3→#7→#14与#6→#12，未把任何项目写成已修复。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"纯设计文档新增方案，明确复用现有Markdown能力，未实际新增依赖或代码。"},
+        "java-api-style": {"status":"not-affected","reason":"本次仅修改设计与测试文档，没有Java或前端产品代码变更。"},
+        "logging-exception-safety": {"status":"checked","reason":"#13证据采集限定安全标量白名单和时间点，明确不保存原始异常体或整包敏感响应。"},
+        "toc-interaction": {"status":"checked","reason":"复核思考单卡恢复、标准Markdown展示、恢复提示时机与C-194用户可见单提示口径；均为待施工/NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"#12不改SSE或持久化协议，#13区分probe状态码和transcript终态，未授权修改状态机、Redis或数据库。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"#14复用现有流式未闭合围栏与净化规则，不新增换行预处理或第二套渲染路径。"},
+        "verification-review": {"status":"checked","reason":"K3两项最终复核均Ready=Yes；DeepSeek补证结论如实保留NEED_RUNTIME_EVIDENCE；文档仅定义方案和用例，代码施工、单测、真实浏览器与模型验证全部NOT_RUN。"}
+      }
     }
   ]
 }

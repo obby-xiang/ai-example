@@ -2,7 +2,8 @@
 
 - 状态：**方案待用户批准，未施工**。本文所有验证项均为施工后的验收建议，当前为 `NOT_RUN`；不代表任何代码已修改。
 - 唯一方案权威：2026-12-05 用户最新裁定（本文件已按裁定刷新）。冲突时优先级为：用户裁定 > K3.1 Pro 最终调整分析（`agent-s4wjwsjv/output.log`）> 本文旧稿；四份 `_ux-analysis-20261205` 报告只作证据参考。
-- 范围：AI 导出交互 11 项问题及配套规范；不涉及代码施工、不涉及导入功能扩展、不新增依赖或新 API。
+- 本次增补：新增 #12～#14 已按 DeepSeek 只读报告做 K3.1 Pro 轻量复核；仅抽查报告定位，不扩展为全仓排查。#12、#14 可直接进入待批准方案，#13 仍为证据门禁项。
+- 范围：原 AI 导出交互 11 项及新增 AI 恢复/思考渲染 3 项；不涉及代码施工、不涉及导入功能扩展、不新增依赖或新 API。
 - 约束：不修改 `ExcelWriter`、不改后端导出顺序、不新增数据库表/列/Redis key、不新增未提交草稿后端接口、不迁移 `el-dialog`、不扩展通用 option 元数据白名单。
 
 ## 总览
@@ -20,6 +21,9 @@
 | 9 | AI 选择卡复用 `DefSelector` | 编辑态表格只改 `defCodes`；提交时冻结 `definitionDisplaySnapshot`，已决卡只读快照 |
 | 10 | 列集最小化 | `DefSelector` 只加 `showMeta` / `showIndex` 两个布尔 prop |
 | 11 | 本批文案 | 保留/改写/删除/静默四类；计时统一向上取整，不改全仓文案 |
+| 12 | 思考中刷新后多卡 | 四个在途恢复入口重开末尾 `text/reasoning` 段；保留段身份与计时锚，不改全局 reducer 或后端 |
+| 13 | 异常终止与恢复提示时机 | 单根因尚未证实；先抓同刻 store/网络/后端证据，再按自动恢复、transcript、probe/reattach 三路径分流 |
+| 14 | 思考 Markdown 源码 | 复用现有 `renderMarkdown`、净化、缓存和 Mermaid 管线；流式按 `part.streaming`，不另造渲染器 |
 
 ---
 
@@ -544,6 +548,144 @@ AI 卡显示精确列集，表头全选、行选、序号、筛选隐藏后保�
 
 ---
 
+## 12. 思考中刷新后续写同一张卡
+
+### 轻量评审结论
+
+**可直接入方案。** 报告所述主路径经关键代码抽查成立：`openStreamPart` 只续写“末尾、同 kind、`streaming=true`”的段；镜像读取把所有段置为非流式，而四个在途恢复位置只恢复宿主消息，后续 reasoning 帧因此另起新段。历史重复 reasoning、镜像未匹配克隆仍只是需要实际载荷区分的次因，不写入本次确定根因，也不扩大修复。
+
+### 根因
+
+段级 `streaming=false` 是刷新归一结果，不等于服务端已经发出段终帧；宿主恢复为在流后，两者语义没有重新对齐。问题在前端恢复边界，不需要新增后端段协议。
+
+### 最终方案
+
+在 `frontend/src/utils/parts.ts` 新增一个窄纯函数，例如 `reopenRecoveredStreamPart(message)`：
+
+- 仅当 `message.streaming=true`、`message.done=false`，且末尾 part 是 `text` 或 `reasoning` 时，把该 part 的 `streaming` 恢复为 `true`；其他 part 不处理。
+- 只改这个布尔值，保留 `seg`、`seq`、`startedAt`、`lastFrameAt`、`lastFrameLocalAt` 和已有文本；函数必须幂等。
+- reasoning 已有 `endedAt` 时不得重开，也不得清除该值，避免跨显式 `message_end` 合并；本项只修刷新归一造成的“未封口但被置为非流式”。
+- 末尾是工具段、事件段或消息并非在途时保持现状，允许正常新段，不跨越业务段边界。
+
+只在以下四个恢复位置、宿主已恢复为在流之后调用：
+
+1. `loadHistory` 的镜像在途宿主恢复；
+2. `restoreInFlightRound`；
+3. `resumeSnapshotStream`；
+4. `reattachActive`，覆盖 `joinedHost` 并入分支和实际接管分支。
+
+**不改 `openStreamPart` 的全局续段条件**，避免把显式段终帧后的迟到帧并入旧段；不改 `SseChatEmitter`、history、SSE 字段、持久化格式或后端段语义。
+
+### 涉及文件
+
+- `frontend/src/utils/parts.ts`
+- `frontend/src/stores/ai.ts`
+- `frontend/tests/ai-reasoning-frame.spec.ts` 或同覆盖面的恢复测试
+
+### 单点验证
+
+必须让用例真实经过“镜像读取归一 → 宿主恢复 → 后续 reasoning delta/message_start”，不得手搭 `streaming=true` 段绕过缺陷。断言始终只有一个 reasoning part，文本为刷新前前缀加续写，`seg/seq/startedAt` 不变，计时锚不倒退，面板只有一张思考卡。另以已有 `endedAt`、末尾工具段和非在途消息验证不会误重开；正文段恢复保持同样边界。
+
+---
+
+## 13. 异常终止与“无法恢复”提示先取证再修
+
+### 轻量评审结论
+
+**当前不能把某个修改点直接写成确定方案。** 三条路径均静态可达，但本次没有同一现场的状态、网络和日志证据，不能判定唯一根因：
+
+| 候选路径 | 已定位机制 | 只有满足什么证据才进入修复 |
+| --- | --- | --- |
+| A. 自动恢复尚未耗尽即发布提示 | snapshot/history 失败交错时，`manualRecovery` 可能先于后续自动恢复发布；迟到成功也未必清除 `load` 错误 | 提示出现时自动恢复仍活动，随后接入成功；可据此复现“先提示、后恢复” |
+| B. 业务终态被 transcript 降级覆盖 | transcript 对账/写回失败可投影为 degraded、unconfirmed 或 incomplete | 业务 DONE 已成立，同刻历史/快照带 transcript 降级字段，后端有对应 reject/write 日志 |
+| C. probe/reattach 误判不可恢复 | 瞬时非 200、身份或归档代次问题可能触发提前收口 | 轮仍活或随后可接入，但 probe/reattach 瞬时失败并先触发 `sealLeftoverInFlight` / interrupted 发布 |
+
+### 证据门禁与条件化最小方案
+
+先抓同一时刻、同一轮的脱敏白名单证据，不保存原始异常体或整包响应：
+
+- store：`manualRecovery.scope/reason/error`、`restoringRecovery`、`autoRecoveryUsed`、`currentError/historyError`、`activeRunId`、`lastRoundOutcome`，以及末条消息的 `interrupted/unconfirmed/transcriptDegraded`。
+- 网络：`runs/current` 的 `found/runId/snapshotStatus/archiveMaxSeq`，history 末条 ASSISTANT 的 `outcome/errorCode/unconfirmed/transcriptDegraded/entryId`，reattach 状态码和 `lastSeq`。
+- 后端：terminal transcript 的拒绝阶段、incomplete/write failed、generation change，以及 probe/reattach 的 404/409/5xx。
+- 时序：提示是否早于第二次自动恢复或迟到接入；接入成功后提示是否残留。
+
+证据只用于选择下列一个分支，不同时施工：
+
+- **证实 A**：只调整 current 侧提示发布/清理时序，自动恢复活动期不发布，耗尽或明确不可恢复才发布；同 `scope/reason` 在恢复成功后清理。
+- **证实 B**：只修 terminal transcript 的对账或终态投影，不能用前端隐藏提示掩盖真实降级；单独评审其对终态面的影响。
+- **证实 C**：区分瞬时 probe 失败与确定终态，瞬时失败留在既有有界重试内，不提前 seal；成功接入后清理对应提示。
+
+### 已确认事实、最小采集与唯一判据
+
+**NEED_RUNTIME_EVIDENCE，且不得进入施工。** 现有真实回归只覆盖各自构造面，尚无同一现场同时包含 store、网络、history 终态、reattach 状态与后端 transcript 日志的证据。
+
+- **A（双失败后提前发布）**：同一次 load 中 history 读取失败与 `runs/current` 读取失败同时成立时，`restoreSnapshotGuarded` 的 finally 先于 `scheduleHistoryRecovery()` 执行：此时 history 自动链尚未 arm，`hasActiveAutoRecovery` 为 false，`load` 提示可在链启动前发布；链在 400ms 后才开始并可能成功接回。自动 `loadHistory` 成功或非终态 reattach 不清 `load`；只有终态 `sealAuthoritativeTerminal` 或手动 `retryRestoreSnapshot` 成功才清。该顺序缺口未被现有守卫完全阻断。
+- **B（DONE 后 transcript 降级）**：必须同时满足业务 `runStatus/outcome=DONE` 与显式 transcript 事实（`transcriptDegraded=true` 或 `historyComplete=false`，或 `AI_TRANSCRIPT_INCOMPLETE/WRITE_FAILED`），并有后端 `terminal transcript rejected` 或 `stage=final_text_mismatch`。普通 error、停止、网络失败不进入 B。
+- **C（probe 提前封口）**：仅当 `probeReattach` 返回 404/其他 4xx 时走 `sealLeftoverInFlight`，把未完成宿主封为 `interrupted`；0/5xx 只走 `sealRecovery('current')` 发布 `load`，不封 host；200/202 分别按终态/接回/准备中处理，不提前封。404 封口后宿主已 done，后续自动恢复无法再以 `preloadedInFlightHost` 接回。
+
+**同一现场最小采集（同一 session/run；白名单，不保存原始异常体或整包响应）**
+
+1. 提示首次可见时抓 store：`manualRecovery{scope,reason,error,runId}`、`restoringRecovery`、`autoRecoveryUsed`、`currentError/historyError`、`activeRunId/activeStreamRunId/activeStreamParked`、`lastRoundOutcome`、末条 assistant 的 `interrupted/unconfirmed/transcriptDegraded/stopped/code`、`recoveryGap.reason`。
+2. 同一 run 抓网络与时间：`runs/current` 的 `found/runId/snapshotStatus/archiveMaxSeq`；history 末条 ASSISTANT 的 `outcome/errorCode/unconfirmed/transcriptDegraded/historyComplete/entryId`；`events/{runId}?probe=1` 的状态与 `lastSeq`。
+3. 同一 run 抓后端：`terminal transcript rejected`、`terminal transcript recovery stage failed`（如 `final_text_mismatch`）、`generation change`、probe 404/409/5xx。
+4. 时序：提示 vs 第 1/2 次 auto attempt；接入成功 vs 提示残留；终态 vs 清理。
+5. 固定顺序：提示首次可见 → 每次 attempt → 接入/终态后 → 刷新重建后，各抓一次。
+
+**唯一判据（满足其一才进入对应分支；混合不合并）**
+
+- **A**：`reason='load'` + `error` 来自 `runs/current` + 提示早于 history 链尝试（或落在两次 attempt 之间）+ 后续 history 200、current RUNNING 或 reattach 成功 + 无 transcript 字段、无非 2xx probe。
+- **B**：`reason='transcript-degraded'` + host/history 显式 transcript 字段 + 后端 transcript 拒绝或 `final_text_mismatch`；无 probe 失败。
+- **C**：probe 404/4xx（或 0/5xx 的 `load` 变体）+ 封口/发布早于终态 + 同 run 随后仍活或可接入；404 变体 host `interrupted`，0/5xx 变体 host 未封。
+
+只有同一现场唯一落到一个分支后，才按上文“证据门禁与条件化最小方案”另行批准；当前三条都保持候选，不合并施工，不把任一条写成最终修复。
+
+**本项当前没有获授权的代码修改文件。** 现场证据唯一落点后，再把对应分支提升为最终方案。
+
+---
+
+## 14. 思考正文复用标准 Markdown 管线
+
+### 轻量评审结论
+
+**可直接入方案。** 思考正文当前确为 `{{ part.text }}` 纯文本插值，而现有 `renderMarkdown` 已同时提供 DOMPurify 净化、流式围栏处理、缓存和 Mermaid 降级，不需要第二套实现。
+
+### 最终方案与最小边界
+
+- 将 `AiPanel.vue` 的 `markdownHtml` 入参限制从仅 `text` 扩为 `text | reasoning`，思考正文使用同一函数和 `v-html`；复用现有 `md-body`、Mermaid hydrate 和 `onMdBodyClick` 事件委托。
+- **流式只按 `part.streaming`**，不再按 `message.streaming` 选择流式/历史缓存；继续用 `${message.id}:${part.seg}` 作为 block key，复用现有流式/历史缓存、降级提示和容量治理，不新增思考缓存。
+- 保留思考卡现有灰底、字号、折叠、计时和唯一卡内滚动区，不新建 `ReasoningMarkdown` 组件，不复制正文样式体系。
+- **换行裁决**：采用现有标准 Markdown 语义，单换行可按标准折叠、空行分段；移除思考正文的 `whitespace-pre-wrap` 依赖，不做换行预处理、`\n → <br>` 或“仅行内 Markdown”分支。
+- **Mermaid 裁决**：思考与正文共用现有管线。流式未闭合围栏继续按纯文本；闭合后走现有异步 SVG 净化、交互和失败源码兜底。不新增 reasoning 专用开关，不禁用 Mermaid，不另写渲染或净化路径。
+- `frontend/src/utils/markdown.ts` 原则上无需修改；不新增依赖、协议字段或后端改动。
+
+### 涉及文件
+
+- `frontend/src/components/AiPanel/AiPanel.vue`
+- `frontend/tests/ai-panel-parts-render.spec.ts` 或同覆盖面的组件测试
+
+### 单点验证
+
+思考中的粗体、行内代码、围栏代码和列表必须生成对应 HTML，恶意属性被净化；流式未闭合围栏不高亮、不触发 Mermaid，闭合后复用现有渲染。消息已收尾但 part 仍在流时仍走流式分支，反之走历史缓存；单换行、空行和 Mermaid 的结果与正文标准管线一致。思考卡滚动、折叠、计时和其他正文段不回归。
+
+---
+
+## 新增项真实复测矩阵
+
+以下均为**施工后的真实浏览器 + 真实后端验收建议**，当前全部 `NOT_RUN`；Vitest/jsdom 只能作前置回归，不能替代本矩阵。拒绝和取消两个子场景必须分别执行。故障注入只用于建立可重复现场，证据保留脱敏白名单字段、关键截图/录屏和请求时序，不保存整包敏感响应。
+
+| 场景 | 真实操作 | 必须断言的结果与证据 |
+| --- | --- | --- |
+| 思考中刷新 | reasoning 持续出帧时刷新，随后继续接收同轮 reasoning | 只有一张思考卡；文本连续，`seg/seq/startedAt` 不变、计时不倒退；reattach 与后续帧属于同一轮，无重复气泡 |
+| 思考中停止 | reasoning 出帧中点击停止，随后刷新 | 及时停止且不新增思考/正文；迟到帧不复活；刷新后保持真实停止/取消终态，不伪造成功、不额外弹恢复失败 |
+| 首帧前停止 | 发送后在任何 SSE 首帧到达前停止，再刷新 | 无空白助手、无错误卡双投影；迟到 start/delta 被代次守卫吞掉；刷新不复活该轮，停止请求与轮身份可追踪 |
+| 拒绝/取消后刷新 | 分别拒绝确认卡、取消表单卡，待真实终局后刷新 | 卡片分别保持 rejected/cancelled，不变成 stopped 或待决；下一张卡、输入区和后续 run 状态正确，无重复提交 |
+| 刷新后拒绝/取消 | 有待决确认卡/表单卡时刷新，再分别执行拒绝/取消 | 恢复的是同一 pending 身份；决策请求幂等且只生效一次；续跑接入正确，无旧卡复活、无重复气泡、无误导航 |
+| 恢复提示时机 | 构造 history/snapshot 失败与自动恢复仍在途，再分别验证迟到成功和真正耗尽 | 自动恢复活动期 `recoveryErrorVisible=false` 且 `manualRecovery=null`；真正耗尽才提示一次；迟到成功不残留同 scope/reason 提示。同步留存同刻 store、runs/current、history、reattach 白名单字段及必要后端日志 |
+
+已有“停止后刷新、批准/提交后续跑”等 jsdom 覆盖只能证明既有局部逻辑，不抵消上述真实复测缺口。
+
+---
+
 ## 施工批次与文件冲突
 
 ### 批次 1：选择事实与严格状态机
@@ -560,11 +702,13 @@ AI 卡显示精确列集，表头全选、行选、序号、筛选隐藏后保�
 
 | 轨道 | 顺序 | 冲突原因 |
 | --- | --- | --- |
-| A | **#3 → #7** | 都改 `AiPanel.vue`；#7 不再语义依赖 #1 的“全部配置项”推断，但仍需排在 #3 后避免同文件并发 |
+| A | **#3 → #7 → #14** | 都改 `AiPanel.vue`；#7 不再语义依赖 #1 的“全部配置项”推断，但仍需排在 #3 后避免同文件并发；#14 最后复用定稿后的思考卡结构 |
 | B | **#4 → #9/#10** | 都改 `FormRenderer.vue`；#9 还改 `AiPanel.vue`、`stores/ai.ts` 和 `GenerativeFormGuard.java`，并与 #10 同批协调 `DefSelector/ExportWizardView` |
 | C | **#5** | `ExportJobRunner.java` 独立 |
-| D | **#6** | 批次 1 完成后，`stores/ai.ts` 无其他并行轨道 |
+| D | **#6 → #12** | 批次 1 完成后串行修改 `stores/ai.ts`；#12 另改 `parts.ts`，不得与其他恢复轨道并发 |
 | E | **#8** | `PromptRulePacks.java/frontend-tools.ts` 独立 |
+
+#13 不进入施工批次；只有现场证据唯一确认路径后，才单独批准对应最小修改，避免与 #6/#12 并发改 `stores/ai.ts`。
 
 ### 批次 3：文案与规范
 
@@ -598,6 +742,9 @@ AI 卡显示精确列集，表头全选、行选、序号、筛选隐藏后保�
 - 不扩大成功静默到失败、取消、超时或未知，不处理本批之外的计时和文案。
 - 不增加旧协议、旧镜像或旧运行时兼容分支。
 - 不修改 `Spring AI` 相关内容，不新增现代 Web 指南依赖或新 API。
+- 不为刷新多卡修改全局 `openStreamPart` 条件、后端 SSE/history 或段身份协议，不跨显式 `message_end` 重开段。
+- 不在 #13 缺少同现场证据时选定根因或同时修三条路径，不用隐藏提示掩盖 transcript 降级。
+- 不为思考新增 Markdown/Mermaid 渲染器、净化器、缓存、换行预处理或专用禁用开关。
 
 ## 规范同步
 
@@ -616,4 +763,4 @@ AI 卡显示精确列集，表头全选、行选、序号、筛选隐藏后保�
 - 方案：**待用户批准**。
 - 施工：**未施工**。
 - 测试/构建/服务/浏览器：**NOT_RUN**。
-- 本文只定义方案与验收建议；不表示任何 11 项问题已修复。
+- 本文只定义方案与验收建议；不表示原 11 项或新增 #12～#14 已修复，#13 仍未通过证据门禁。
