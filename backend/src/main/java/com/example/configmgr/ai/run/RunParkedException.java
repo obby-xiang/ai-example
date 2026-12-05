@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 /**
- * <b>内部挂起控制信号</b>（人工等待 park；用户裁决 2026-10-25）。
+ * <b>内部挂起控制信号</b>（人工等待 park）。
  *
  * <h2>它不是失败、也不是取消</h2>
  * 确认门 / {@code generative_form} / 表格写·撤销 / 上传交接这类"等人或等前端"的等待，

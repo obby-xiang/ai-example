@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * {@code list_tasks} 的 {@code kind=table} 视图（迁移路径 §7.1-④ 的首个后端工具）。
+ * {@code list_tasks} 的 {@code kind=table} 视图（首个后端工具结果视图）。
  *
  * <h2>两条通道，两个真值来源</h2>
  * <b>实时帧</b>（{@code SpToolCallingManager#resultViewOf}）走 {@link #build(String, String, String)}：

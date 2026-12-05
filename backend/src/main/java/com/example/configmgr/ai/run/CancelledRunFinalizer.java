@@ -269,8 +269,8 @@ public class CancelledRunFinalizer {
 			this.executor.execute(() -> attempt(runId, key, cause, identity));
 		}
 		catch (RejectedExecutionException ex) {
-			// 触发池饱和：交棒动作本身很短，排一次重试即可 —— 但同样受 maxDispatchRetries 约束
-			// （M-3：旧实现这条路径绕过上限，池满时会无界重排）。
+			// 触发池饱和：交棒动作本身很短，排一次重试即可 —— 但同样受 maxDispatchRetries 约束，
+			// 池满时不会无界重排。
 			log.warn("cancel finalize handoff not dispatched (trigger pool saturated) runId={}", runId, ex);
 			rescheduleOrGiveUp(runId, key, cause, false, identity);
 		}

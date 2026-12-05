@@ -212,7 +212,7 @@ public class AiController {
     private final JobWatchdog jobWatchdog;
 
     /**
-     * R-163 T5：赞踩反馈仓储。**字段注入**（非构造器）——本批后端红线仅限赞踩端点，
+     * R-163 T5：赞踩反馈仓储。**字段注入**（非构造器）——只有赞踩端点需要该仓储，
      * 构造器签名不变 ⇒ 既有 AiController 全部测试（@WebMvcTest 等）零触碰。
      */
     @Autowired
@@ -702,7 +702,7 @@ public class AiController {
      * @param emitError 失败终帧的发送动作（在<b>同一把</b> per-run 监视器内执行；{@code null} = 不发帧）
      */
     private void writeOutsideTurnFailure(String runId, String code, Runnable emitError) {
-        // N2（返修）：与取消收尾共用同一把 per-run 监视器（经
+        // 与取消收尾共用同一把 per-run 监视器（经
         // {@link ResilientChatService#finalizeMonitor(String)}），且<b>失败终帧也在锁内发出</b> ——
         // 否则取消的 done{cancelled:true} 可以插在"写完 FAILED"与"锁外 out.error"之间。
         // 没有可用实例（轻装配 / 单测桩）时保持旧口径（单线程语义）。
@@ -830,7 +830,7 @@ public class AiController {
      *     取本次回灌值；换任务或解除绑定必须覆盖旧 run 快照，不能继续操作旧任务。</li>
      * <li><b>同一任务</b>的 {@code taskType/taskStatus/importMode} 保留服务端已有值，避免重复回灌翻转预检输入；
      *     换任务时旧任务槽位、创建候选与发布模式作废，再由续跑按新任务权威值重算。</li>
-     * <li><b>可选字段</b>：旧客户端不带 {@code context} ⇒ 不读不写，行为与改造前逐字一致；</li>
+     * <li><b>可选字段</b>：旧客户端不带 {@code context} ⇒ 不读不写，行为不变；</li>
      * <li><b>同一套消毒</b>：{@link ContextFieldGate} 白名单化（未知键丢弃并计数），客户端无法
      *     伪造服务端槽位或越过终态收窄；</li>
      * <li><b>只在"决策会被受理"时写</b>：调用方必须已预读待决条目；本方法要求条目存在、
@@ -842,7 +842,7 @@ public class AiController {
      * <li><b>证据读取失败关闭</b>：快照读取、上下文或 entry 证据解析异常同样返回
      *     {@code TASK_CONTEXT_MISMATCH}，不得带着未知任务绑定继续决策。</li>
      * <li><b>写回失败只 WARN</b>：页面事实是"让续跑更准"的增强，不是决策/授权面 —— 合并或保存失败不得让
-     *     用户的确认走不通（续跑会退回旧上下文，与改造前同形）；不新增 HITL、不自动重发。</li>
+     *     用户的确认走不通（续跑会退回旧上下文，与既有行为同形）；不新增 HITL、不自动重发。</li>
      * </ul>
      */
     private ResponseEntity<?> applyWorkspaceContext(String runId, AiChatRequest.Context raw, PendingToolCall entry,
@@ -995,7 +995,7 @@ public class AiController {
     }
 
     /**
-     * {@code context} 形状闸（与 {@code /chat} 同源；未注入闸门 = 不闸，与改造前同形）。
+     * {@code context} 形状闸（与 {@code /chat} 同源；未注入闸门 = 不闸，与既有行为同形）。
      */
     private AiChatRequest.Context sanitizedWorkspaceContext(AiChatRequest.Context raw) {
         if (raw == null) {
@@ -2023,8 +2023,8 @@ public class AiController {
             return ApiResponse.ok(Map.of("scanned", false, "reason", "AI_UNAVAILABLE",
                     "message", "无 AI key，模型侧未装配，启动自动续跑不参与"));
         }
-        // 模型配置专项批①：runner 改为无条件装配 ⇒ "runner 在但 AI 不可用" 必须在这里也给出
-        // reason=AI_UNAVAILABLE（旧实现该情形下 runner 压根不存在）。runner 自己的 lastScan 也有同一
+        // runner 改为无条件装配 ⇒ "runner 在但 AI 不可用" 必须在这里也给出
+        // reason=AI_UNAVAILABLE。runner 自己的 lastScan 也有同一
         // 分支（启动时跳过多），这里再判一次是为了"运行中 provider 被停用"的窗口。
         if (!this.availability.isAvailable()) {
             Map<String, Object> body = new LinkedHashMap<>();
@@ -2156,7 +2156,7 @@ public class AiController {
     /**
      * session 当前挂起轮的快照（T2b-D#2）：{@code GET /api/ai/runs/current?sessionId=}。
      *
-     * <h2>三分支语义（红队 D1）</h2>
+     * <h2>三分支语义</h2>
      * <ul>
      * <li><b>已超时</b>：等待循环把仍 PENDING 的条目标成 {@code TIMEOUT} → 条目
      * {@code entryStatus=TIMEOUT}、{@code awaitingExternal=false}；</li>
@@ -2172,7 +2172,7 @@ public class AiController {
      * 快照 SUSPENDED 但条目全决的"中间态"（D1）不会误判为仍在等待。
      *
      * <p>
-     * <b>约束（红队 B2）</b>：索引不承诺同 session 多页签共享 —— 只覆盖
+     * <b>约束</b>：索引不承诺同 session 多页签共享 —— 只覆盖
      * "挂起可重建"场景，以最后一次挂起为准。
      *
      * <p>
@@ -2848,7 +2848,7 @@ public class AiController {
      *
      * <p><b>与帧路径唯一的差别</b>（Task 6 / BZ-33）：这里显式标 {@code historical=true}。
      * 归档是"重放"，不允许再查一次业务库 —— 否则刷新后卡面显示的是今天的任务/数据，
-     * 与同轮 assistant 文本和历史"共 N 条"口径自相矛盾（旧实现每次 {@code /history} 都为每条历史
+     * 与同轮 assistant 文本和历史"共 N 条"口径自相矛盾（不能每次 {@code /history} 都为每条历史
      * {@code list_tasks} 重跑一次 {@code taskService.findAll()}）。
      */
     private Map<String, Object> historyResultView(ToolResponseMessage.ToolResponse response) {
@@ -2865,7 +2865,7 @@ public class AiController {
             }
             try {
                 // Task 6 / BZ-33：历史是"重放"，不是"重新查库"。投影器据此改用那次调用的结果原文，
-                // 不得用当前业务库改写归档卡面（旧实现每次 /history 都重跑 taskService.findAll()）。
+                // 不得用当前业务库改写归档卡面（不能每次 /history 都重跑 taskService.findAll()）。
                 ResultView view = provider.build(response.id(),
                         response.name(), resultText, true);
                 return view == null ? Map.of() : view.toMap();
@@ -3102,19 +3102,18 @@ public class AiController {
     }
 
     /**
-     * {@code /health} 的 SSE 投递观测面（T3-5 定值回灌补齐，2026-10-09）。
+     * {@code /health} 的 SSE 投递观测面。
      *
      * <p>
      * 在 {@link RunRegistry#deliveryPoolMetrics()} 的 poolSize/active/queueDepth/evicted 之上
-     * 补两个 T3-5 定值对象（补口依据：`docs/evidence/M2-T3-5-压测证据-DS-V4-Flash.md`
-     * §S2.4 与 §【待裁决】6a —— 此前投递队列容量 256 与心跳 2s/5s 在
+     * 补两个定值对象（此前投递队列容量 256 与心跳 2s/5s 在
      * {@code /health} 均不可观测）：
      * <ul>
      * <li>{@code queueCapacity}：每订阅者<b>实时</b>投递队列容量（单一事实源 =
      * {@code app.ai.sse.delivery-queue-capacity}；T3-5 定值 256，回放初始批豁免）；</li>
      * <li>{@code heartbeatIntervalMs}：心跳间隔两值（挂起期 / 流式期），按各自唯一来源常量读出
      * ——{@code ConfirmGate#HEARTBEAT_SECONDS} = 2s、{@code ResilientChatService
-     * #STREAMING_HEARTBEAT_MILLIS} = 5s（T3-5 维持现值，未改）。批次3 起 5s 这一档同时是
+     * #STREAMING_HEARTBEAT_MILLIS} = 5s（5s 为现值）。5s 这一档同时是
      * <b>请求前压缩阶段</b>（{@code phase=compacting}）的节拍 —— 它由 {@code TurnKeepalive} 的
      * 独立定时器出帧，故"流式"这一格覆盖"压缩 / 首包等待 / 包间静默 / 慢工具"四类静默。</li>
      * </ul>
@@ -3339,7 +3338,7 @@ public class AiController {
      * （Servlet 3.1 §2.3.3.3：超时 ≤ 0 的异步操作不会超时）。
      *
      * <p>为什么必须拆掉这条死线：确认门与 {@code generative_form} 的等待<b>没有上限</b>
-     * （用户裁决 2026-10-20 第 1/2 条）—— 一条流可能在等人上挂几十分钟，用
+     * —— 一条流可能在等人上挂几十分钟，用
      * {@code app.ai.resilience.total-budget}（300s）当 emitter 期限会在人点击之前把连接掐断。
      * 该预算仍是<b>机器预算</b>：判据在 {@code StreamWatchdog}（墙钟 − 挂起等待），
      * 上游不动 / 首包不来照样触发 {@code StreamViolationException}，与本传输死线是两层。

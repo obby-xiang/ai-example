@@ -17,10 +17,9 @@ import java.util.Map;
  * AI Runtime 运行参数（规格书 S4.2 §4 配置键表，逐键对应）。
  *
  * <p>
- * <b>唯一绑定</b>：{@code app.ai} 前缀只由本类绑定。第一棒时期基座
+ * <b>唯一绑定</b>：{@code app.ai} 前缀只由本类绑定。基座那套
  * {@code AppProperties.Ai}（max-iterations / session-ttl-minutes / hitl-timeout-minutes /
- * thinking-disabled）与本类并列绑定同一前缀（P1 §5 遗留 N4 双绑定），本棒已删除基座那套：
- * {@code thinking-disabled} 在新运行时早已失效；当前仅 env 种子目标通过
+ * thinking-disabled）已删除：{@code thinking-disabled} 在新运行时不再生效；仅 env 种子目标通过
  * {@code seedRequestExtraBody} 显式设置 {@code thinking.type=disabled}，不全局发送该扩展，
  * {@code max-iterations} 由官方循环的退出条件取代，
  * 两个 ttl/timeout 键则被本类的 Duration 形态取代。
@@ -38,7 +37,7 @@ public class AiProperties {
 	public static final Duration SESSION_ACTIVITY_TTL = Duration.ofHours(24);
 
 	/**
-	 * 会话记忆滑动 TTL（写入刷新；默认 24h，用户裁决 2026-10-20 第 4 条）。
+	 * 会话记忆滑动 TTL（写入刷新；默认 24h）。
 	 *
 	 * <p>滑动续期 = 活跃即续；目标为最后真实用户活动起 24 小时。{@link #effectiveSessionTtl}
 	 * 把所有配置值统一压到 {@link #SESSION_ACTIVITY_TTL}（24h）以内，不存在更长的会话键期限。
@@ -79,7 +78,7 @@ public class AiProperties {
 	private Resume resume = new Resume();
 
 	/**
-	 * 人工等待 <b>park</b>（等人/等前端时不驻留线程；用户裁决 2026-10-25）。
+	 * 人工等待 <b>park</b>（等人/等前端时不驻留线程）。
 	 */
 	private Park park = new Park();
 
@@ -245,7 +244,7 @@ public class AiProperties {
 		 * <p><b>只能收紧</b>：值 &gt; 5 时按 5 计；有效值 = {@code min(本键, 5)}，经
 		 * {@code /health.sheet.projectionMaxColumns} 下发前端。改本键需重启。
 		 *
-		 * <p><b>选区路径不适用</b>：用户亲手框选 = 逐次授权（2026-10-22 裁决，方案 §8 K-11 / §10 O-9），
+		 * <p><b>选区路径不适用</b>：用户亲手框选 = 逐次授权（方案 §8 K-11 / §10 O-9），
 		 * 故本键只约束 {@code columnCodes} 与缺省投影两条路径。
 		 */
 		private int projectionMaxColumns = 5;
@@ -584,7 +583,7 @@ public class AiProperties {
 	 * 故启动即失败并点名键与当前值（与 {@code verifyMemory} 的 {@code min-messages} 同类判据）。
 	 *
 	 * <p>
-	 * <b>大于硬顶不是坏值</b>：本批的口径是"只能收紧、不能放大"（§2.1 / S-04）——
+	 * <b>大于硬顶不是坏值</b>：口径是"只能收紧、不能放大"（§2.1 / S-04）——
 	 * 值 &gt; 20 / 5 时按硬顶计（由 {@code SheetSwitches} 收敛并在 {@code /health.sheet} 回显有效值），
 	 * 不在这里拒绝。理由是"配大了"不会造成静默错误，只会被收敛；拒绝反而会让一次笔误把服务挡在门外。
 	 */
@@ -731,9 +730,9 @@ public class AiProperties {
 		 * 结果还留着原文）。业界调研区间"保留最近 3–8 轮"是按轮算，本仓按条计（一轮提问+回答 = 2 条），
 		 * 40 条 ≈ 20 轮 ≈ 调研区间上限的 2–6 倍 —— 48k 预算才是真正起作用的那个维度。
 		 *
-		 * <p><b>B1 诚实化（2026-11-03）</b>：工具结果清理已经收敛到 {@code ContextCompactor}（唯一的
+		 * <p><b>B1 诚实化</b>：工具结果清理已经收敛到 {@code ContextCompactor}（唯一的
 		 * mutator），{@code MemoryWindow} 不再清内容、只做整轮淘汰；因此 min = max 时 token 预算
-		 * <b>只能触发一次 L1 清理</b>，按轮淘汰确实不可达。默认值保持不变（A4 主控裁决：不降 12、
+		 * <b>只能触发一次 L1 清理</b>，按轮淘汰确实不可达。默认值保持不变（不降 12、
 		 * 不新开放额外裁轮行为），启动期由 {@link #verifyMemory()} WARN 一次。
 		 */
 		private int minMessages = 40;
@@ -764,7 +763,7 @@ public class AiProperties {
 		/**
 		 * 即时执行类前端工具（{@code navigate_to} 等）的回执等待上限（<b>等机器</b>，默认 120s）。
 		 *
-		 * <p><b>哪些工具读本键</b>（用户裁决 2026-10-20 第 2 条）：只有"下发了就等一个机器回执"的
+		 * <p><b>哪些工具读本键</b>：只有"下发了就等一个机器回执"的
          * 即时执行类前端工具 —— 共 <b>5 个</b>：
 		 * <ul>
 		 * <li>{@code navigate_to}（页面导航）</li>
@@ -795,8 +794,7 @@ public class AiProperties {
 		 * （{@code frontend/src/utils/frontend-tools.ts#deriveFrontendToolBudgetMs}，折算式
 		 * `预算 = 服务端上限 − 回灌 POST 上限(60s)`）；本键若降到 60s，该式即为 0、预算落 5s 下限 ——
 		 * 该文件自己把 ≤65s 列为病态配置，而实测最慢的一次**成功**回灌发生在 30.6s，5s 会掐掉
-		 * 已知会成功的路径。故降到 60s 的前置 = 前端折算面（回灌 POST 单独给更短上限）专项裁决
-		 * （数字规格清点 P-1 / 等待治理 R-99②），<b>本次不动</b>。
+		 * 已知会成功的路径。故降到 60s 的前置 = 前端折算面（回灌 POST 单独给更短上限），当前不动。
 		 */
 		private Duration frontendToolTimeout = Duration.ofSeconds(120);
 	}
@@ -810,7 +808,7 @@ public class AiProperties {
 		 * 首包静默上限：从"发起本轮请求"到"上游第一个事件"之间允许的最长静默。
 		 *
 		 * <p>
-		 * 初值 30s —— <b>待技术方案 §13.2 #2 压测裁决</b>（模型排队/冷启动时的实际首包分布）。
+		 * 初值 30s —— <b>待压测定值</b>（模型排队/冷启动时的实际首包分布）。
 		 */
 		private Duration firstByteTimeout = Duration.ofSeconds(30);
 
@@ -818,11 +816,11 @@ public class AiProperties {
 		 * 事件间静默上限：两个上游事件之间允许的最长静默。
 		 *
 		 * <p>
-		 * 初值 90s —— <b>待 §13.2 #2 压测裁决</b>。注意它与硬规范①（阈值 &gt; 最长工具耗时）的
+		 * 初值 90s —— <b>待压测定值</b>。注意它与硬规范①（阈值 &gt; 最长工具耗时）的
 		 * 关系：挂起等待期间工具处于"活跃"，
 		 * {@link com.example.configmgr.ai.run.StreamWatchdog} 在工具执行期间<b>不计静默</b>、
 		 * 退出后以退出时刻重新计时，因此本值小于等待上限仍正确（即时执行类前端工具 120s &gt; 90s
-		 * 同属此理）；确认门与 {@code generative_form} 自 2026-10-20 起<b>无等待上限</b>，
+		 * 同属此理）；确认门与 {@code generative_form} <b>无等待上限</b>，
 		 * 不再参与本条的"上限关系"。
 		 */
 		private Duration interEventTimeout = Duration.ofSeconds(90);
@@ -836,8 +834,8 @@ public class AiProperties {
 		 * 单轮总预算（墙钟）：SSE 超时、流式等待上限与韧性看门狗的共同上界。
 		 *
 		 * <p>
-		 * 初值 300s —— <b>待 §13.2 #2 压测裁决</b>（现网最长一轮的真实耗时）。
-		 * <b>人机预算分离</b>（用户裁决 2026-10-20 第 3 条）：挂起等待（确认门 / 前端工具 /
+		 * 初值 300s —— <b>待压测定值</b>（现网最长一轮的真实耗时）。
+		 * <b>人机预算分离</b>：挂起等待（确认门 / 前端工具 /
 		 * 生成式表单）的时长<b>不计入</b>本预算 —— 判据口径是"墙钟 − 挂起等待"，
 		 * 见 {@link com.example.configmgr.ai.run.ToolActivityBeacon#gateWaitMs(String)}。
 		 */
@@ -868,25 +866,25 @@ public class AiProperties {
 		/**
 		 * 单次后端工具执行的独立超时（缺省 120s；决策看板 {@code :16}）。
 		 *
-		 * <p>修的是"后端工具无执行超时"这一过松项（盘点 §二 ③-1：300s 段预算独自兜底
-		 * 「工具无轮数上限 / 工具无执行超时 / 上游无 read timeout」三件事）。到点产出
+		 * <p>后端工具必须有独立执行超时，不能只靠 300s 段预算兜底（段预算同时承担
+		 * 「工具轮数上限 / 工具执行超时 / 上游无 read timeout」三件事）。到点产出
 		 * {@code TOOL_TIMEOUT}（{@code executed=false}），<b>轮继续</b>（同批后续调用照常）——
 		 * 一个卡死的工具不该把用户已经看到的正文一并废掉。
 		 *
 		 * <p>取值 120s 与既有 {@code app.ai.hitl.frontend-tool-timeout} 同量级：前端工具等回执、
 		 * 后端工具等执行，两者都不该比"人机等待"更松。长任务（IMPORT/EXPORT 等作业型）的
-		 * <b>opt-in 免超时机制本批不做</b>（已登记为批③ 候选），本批先给出统一上限。
+		 * <b>opt-in 免超时机制不提供</b>，当前统一使用本上限。
 		 */
 		private Duration execTimeout = Duration.ofSeconds(120);
 	}
 
 	/**
-	 * 人工等待 <b>park</b>（等人/等前端时结束本次执行、交还线程；用户裁决 2026-10-25）。
+	 * 人工等待 <b>park</b>（等人/等前端时结束本次执行、交还线程）。
 	 *
 	 * <h2>为什么</h2>
 	 * 确认门 / {@code generative_form} / 表格写·撤销 / 上传交接都是"等人或等前端"的等待：
 	 * 卡送达后 SSE 已按 B1 收流（{@code completeSubscriptions}），人可能在几秒后、也可能在几天后
-	 * 才动。旧实现让一条 {@code aiRunExecutor} 线程<b>驻留</b>在 {@code ConfirmGate#await} 里，
+	 * 才动。让一条 {@code aiRunExecutor} 线程<b>驻留</b>在 {@code ConfirmGate#await} 里会带来：
 	 * 同时每 2s 心跳、续期卡片数据、续租、看门狗继续判定 —— 挂起并发上限因此等于线程池容量，
 	 * 而且"一直有心跳"会让会话门/僵尸判据把**没人管**的轮当活轮。
 	 *
@@ -910,7 +908,7 @@ public class AiProperties {
 		/**
 		 * 是否启用人工等待 park（代码缺省 false；出厂 yml true —— 见类注）。
 		 *
-		 * <p>关闭 = 本批之前的阻塞式等待（线程驻留、2s 心跳、续租、看门狗继续判定）。
+		 * <p>关闭 = 阻塞式等待（线程驻留、2s 心跳、续租、看门狗继续判定）。
 		 */
 		private boolean enabled = false;
 
@@ -922,7 +920,7 @@ public class AiProperties {
 		 *
 		 * <p><b>I3：次数必须覆盖一次正常轮的收尾窗口</b>。一轮可持续到
 		 * {@code app.ai.resilience.total-budget}（300s），固定 500ms×3 的窗口（1.5s）覆盖不到
-		 * 任何一次真实轮次的收尾 ⇒ 等于"批准了但永久不执行"。本批改成<b>指数退避</b>
+		 * 任何一次真实轮次的收尾 ⇒ 等于"批准了但永久不执行"。改用<b>指数退避</b>
 		 * （{@link #dispatchRetryDelay} 起、按 {@link #dispatchRetryMaxDelay} 封顶），
 		 * 缺省 15 次 = 2+4+8+16+30×11 ≈ 360s 窗口（覆盖 300s + 60s 余量；10 次只有 210s，
 		 * 短于轮预算本身）；用尽后不再自动重排（死卡不占用调度线程），
@@ -1040,7 +1038,7 @@ public class AiProperties {
 		private int scanMaxAttempts = 20;
 
 		/**
-		 * <b>运行期低频死轮扫描</b>（批次8B / Task 12 Step 3）的开关。
+		 * <b>运行期低频死轮扫描</b>的开关。
 		 *
 		 * <p>
 		 * 启动扫描每实例只跑一拍；此后"进程死在模型调用中间"、"决策已落库但派发窗口整段错过"、
@@ -1352,14 +1350,14 @@ public class AiProperties {
 	 * 事件日志与轮次索引的容量治理（Redis 容量专项 A）。
 	 *
 	 * <h2>为什么需要它</h2>
-	 * {@code ai:xevents:<runId>} 此前只有<b>条数</b>预算（{@code XADD MAXLEN ~ 6000}）：单帧上限 64KB
-	 * ⇒ 单轮最坏 6000 × 64KB ≈ 384MB。部署用 {@code maxmemory-policy noeviction}（T3-9：AI 键
+	 * {@code ai:xevents:<runId>} 只有<b>条数</b>预算（{@code XADD MAXLEN ~ 6000}）：单帧上限 64KB
+	 * ⇒ 单轮最坏 6000 × 64KB ≈ 384MB。部署用 {@code maxmemory-policy noeviction}（AI 键
 	 * 宁报错不丢帧），容量触顶时<b>所有</b> AI 写入（含别的 run 与会话记忆）一起失败 —— 一条病态
 	 * 长轮可以拖垮整个 AI 面。{@code ai:runs} 索引也没有 TTL，只增不减。
 	 *
 	 * <h2>口径（保守等效，不引入新协议）</h2>
 	 * Redis 5.0 / Cluster 都<b>没有</b>按字节裁剪 Stream（{@code XTRIM} 只按条数/ID），真按字节治理
-	 * 要额外协议（{@code MEMORY USAGE} 采样 + 动态裁剪，且采样本身是 O(N) 或近似）。本批改用
+	 * 要额外协议（{@code MEMORY USAGE} 采样 + 动态裁剪，且采样本身是 O(N) 或近似）。改用
 	 * <b>可证的等效上界</b>：每条落档记录 ≤ 本轮观察到的最大帧载荷 + 固定开销，
 	 * 于是"有效窗口 = clamp(预算 ÷ 每条上界, 下限, 条数窗口)"即可保证"窗口 × 每条上界 ≤ 预算"。
 	 * 观察值是<b>本轮实际见过</b>的最大载荷（不是配置的 64KB 上界），所以正常小帧轮次仍保留
@@ -1368,7 +1366,7 @@ public class AiProperties {
 	 * <p>取舍（如实登记）：① 这是<b>上界</b>而不是实测字节，Redis 自身的分配器/碎片/keyspace 开销
 	 * 不在内 ⇒ 预算应显著小于 maxmemory；② 跨实例不共享观察值 —— 另一个实例写过大帧时，本实例
 	 * 仍按自己的窗口写，<b>全局上界退化为"各实例观察之和"</b>（要严格全局界需把观察值落共享键 =
-	 * 每帧多一次读写 + 新键族，本批按最小实现不做；多实例同时写同一个 run 的概率极低）；
+	 * 每帧多一次读写 + 新键族，为控制成本不做；多实例同时写同一个 run 的概率极低）；
 	 * ③ 收窄会让"能补回多远"变小 —— 读侧对"游标早于幸存窗口"单独计数
 	 * （{@code c1.streamReplayGap}），不伪装成"没有新帧"。
 	 */
@@ -1382,7 +1380,7 @@ public class AiProperties {
 		 *
 		 * <p>取值依据：部署 {@code maxmemory} ≈ 16GiB（技术方案 §9）；最坏态 ≈ 挂起池 20 轮
 		 * 同时写满 ⇒ 20 × 64MiB ≈ 1.25GiB ≈ 8%，给会话记忆/台账/业务键留出余量。
-		 * <b>{@code 0} = 关闭字节治理</b>（只按条数窗口，回到本批之前的语义，供压测对照）。
+		 * <b>{@code 0} = 关闭字节治理</b>（只按条数窗口，供压测对照）。
 		 *
 		 * <p>单轮最坏占用因此从 384MB 降到本值；下限窗口 {@code RedisFrameStore#MIN_WINDOW} 保证
 		 * 收窄后仍有可回放窗口（预算连下限都撑不住时计数 + WARN，见 {@code c1.streamByteFloor}）。
@@ -1406,13 +1404,13 @@ public class AiProperties {
 	 *
 	 * <p>与本专项的 B3（续跑权 fencing）和 L1（目标资源互斥）共用同一组原语：run 租约的 epoch 由
 	 * <b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{run:<runId>}}）在抢租脚本内
-	 * {@code INCR+SET} 发放（与 fence 同面同寿；号与占用必然同序，评审 I-1）；资源锁仍用旧的全局
+	 * {@code INCR+SET} 发放（与 fence 同面同寿；号与占用必然同序）；资源锁仍用全局
 	 * {@code ai:lease:epoch}，只作 token 编号、不参与 fencing。租约键带 TTL 并由持有者续租。
 	 *
 	 * <p>取值口径：TTL 30s = "持租进程卡顿/死亡后，别的实例多快能接管" 的上界；续租 10s = TTL/3，
 	 * 容忍两次连续续租失败（网络抖动）而不丢租约；重试 35s = TTL + 5s 余量，抢租失败的一方按它
-	 * 退避重试（批②b 的续跑触发路径消费，本批只建键与设施）。{@code resource-ttl} 60s 是
-	 * <b>另一条线</b>（L1 资源互斥，批③a），依据见字段注。
+	 * 退避重试（续跑触发路径消费）。{@code resource-ttl} 60s 是
+	 * <b>另一条线</b>（L1 资源互斥），依据见字段注。
 	 */
 	@Getter
 	@Setter
@@ -1436,12 +1434,12 @@ public class AiProperties {
 
 		/**
 		 * 资源互斥锁（L1：{@code ai:lock:task:<taskId>} / {@code ai:lock:job:<taskId>:<JOBTYPE>}，
-		 * 键名见 {@link com.example.configmgr.ai.run.LeaseKeys}）的有效期（B23L1 批③a / 裁决 12）。
+		 * 键名见 {@link com.example.configmgr.ai.run.LeaseKeys}）的有效期。
 		 *
 		 * <p>为什么是 60s 而不是跟续跑权一样 30s：这把锁包住的是一次<b>业务动作</b>（导入/发布/导出的
 		 * 发起与收尾），最长耗时可到分钟级；但如果按动作时长设 TTL，持锁进程崩溃后别的实例要白等
 		 * 整段动作时长才能接上。60s = 两倍续跑权 TTL，<b>不续租，TTL 仅作临界区上界</b>
-		 * （B23L1 批③b 复审 I-1：动作真超过上界时宁可让锁按 TTL 放开，也不把"事实永锁"续出来；
+		 * （动作真超过上界时宁可让锁按 TTL 放开，也不把"事实永锁"续出来；
 		 * 崩溃后的白等窗因此恒不超过一分钟）。
 		 *
 		 * <p>与 {@link #ttl} 分开是刻意的：续跑权的 TTL 约束"多快能接管一轮"，资源锁的 TTL 约束
@@ -1451,7 +1449,7 @@ public class AiProperties {
 	}
 
 	/**
-	 * 资源互斥开关（B23L1 批③a / 裁决 13）：{@code app.ai.lock.enabled}。
+	 * 资源互斥开关：{@code app.ai.lock.enabled}。
 	 *
 	 * <p>默认 <b>true</b>。关掉的唯一正当场景是"确定只有一个实例、且要排除锁设施本身的干扰"
 	 * （单实例冒烟/压测对照）；<b>不是</b>故障开关 —— 多实例下关掉它，任务级/作业级互斥整体失效
@@ -1479,7 +1477,7 @@ public class AiProperties {
 	 * UTF-8 三字节而被提前判死（2000 个汉字 = 6000 字节，仍须放行）。
 	 *
 	 * <p>
-	 * 超限<b>拒绝</b>而非截断（用户裁决 A1 建议 400）：截断会让模型基于半句话下结论。
+	 * 超限<b>拒绝</b>而非截断（建议 400）：截断会让模型基于半句话下结论。
 	 */
 	@Getter
 	@Setter

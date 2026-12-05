@@ -54,7 +54,7 @@ public class AiKeyCipher {
     public static final String KEK_ENV = "AI_SECRET_KEK";
 
     /**
-     * KEK 版本标识的环境变量名（P1 单 kid；轮换挂账）。
+     * KEK 版本标识的环境变量名（当前单 kid；轮换未实现）。
      */
     public static final String KEK_KID_ENV = "AI_SECRET_KEK_KID";
 
@@ -77,7 +77,7 @@ public class AiKeyCipher {
      * 待加密的 key 为空/空白（批① 复审登记 M6，批② 与 KEK 缺失分离）。
      *
      * <p>
-     * 旧实现把 {@code encrypt(null)} 也报成 {@link #CODE_KEK_MISSING}：调用方传了个空值，却让运维
+     * {@code encrypt(null)} 若报成 {@link #CODE_KEK_MISSING}：调用方传了个空值，却让运维
      * 去查环境变量。现在它是独立的 400 码（BAD_REQUEST 语义）—— "请求本身不合法" 与 "部署没配好"
      * 是两种修法，排障方向不能混。
      */

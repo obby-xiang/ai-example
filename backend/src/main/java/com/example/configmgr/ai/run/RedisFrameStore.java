@@ -71,11 +71,10 @@ import java.util.function.LongSupplier;
  * （O(差量)，且不依赖"低号帧一定先落"）。<b>不用排他下限 {@code (afterSeq-0}：那是 Redis 6.2 的语法，
  * 目标部署 5.0.14 会直接报错</b>，报错被 catch 折成空 ⇒ 差量读 0 帧。
  *
- * <p><b>2026-10-30（Task 2）：号与归档同一拍，落档不再改号</b>。旧口径是两步式：先用 {@code INCR}
- * 取号（可能拿到 5），落档时表尾已被别的实例的 {@code 6-0} 越过，于是<b>改号</b>成 7 重写 ——
- * "先取低号、落档改高号"。它有两条硬伤：① 实时流用旧号、回放用新号（交付号 ≠ 归档号）；
+ * <p><b>号与归档同一拍，落档不再改号</b>。两步式（先 {@code INCR} 取号、落档时表尾已被别的实例越过而改号）
+ * 的硬伤是：① 实时流用旧号、回放用新号（交付号 ≠ 归档号）；
  * ② 低号帧只能挤到表尾，游标一旦越过原号，所有已越过它的订阅者就永久缺那一帧。
- * 现在出帧路径走 {@link #appendAndAllocateSeq}：<b>一次脚本</b>里完成「按计数器/表尾定最终号 →
+ * 出帧路径改走 {@link #appendAndAllocateSeq}：<b>一次脚本</b>里完成「按计数器/表尾定最终号 →
  * 追加显式 ID {@code <seq>-0} → 续期 → 幂等标记」，脚本参数里带号占位
  * （{@link #newSeqPlaceholder()}：每次出帧随机的 18 位数字）的前后半段，脚本把它替换成最终号再写 —— 于是
  * <b>分配序 == 归档序 == 交付序</b>，归档字节就是交付字节。
@@ -247,7 +246,7 @@ public class RedisFrameStore implements FrameStore {
      * <p>它不是"末号/窗口大小"的派生值，而是<b>事实记录</b>：只有原子落档脚本在 XADD 前后
      * 观察到"幸存首条被推高"（= MAXLEN 真的丢了条目）时才写入。读侧据此判定
      * {@code afterSeq + 1 < 低水位} 为截断 —— 于是<b>跳号、遗留墙钟 ID、从未存在的号</b>
-     * 都不会被误报成"归档被裁"（那是本批要消灭的误报）。老流没有该键 ⇒ 不臆测。
+     * 都不会被误报成"归档被裁"（那是要消灭的误报）。老流没有该键 ⇒ 不臆测。
      */
     static final String XTRIM_PREFIX = "ai:xtrim:";
 
@@ -580,7 +579,7 @@ public class RedisFrameStore implements FrameStore {
     static final long SWEEP_INTERVAL_MS = 60_000L;
 
     /**
-     * 取号脚本的<b>最多尝试次数</b>（评审 I4）：只在"刚重建的计数器 + 归档末号读不出"（脚本拒绝交出
+     * 取号脚本的<b>最多尝试次数</b>：只在"刚重建的计数器 + 归档末号读不出"（脚本拒绝交出
      * 低号，返回 0）时重试 —— 瞬时抖动第二拍通常就恢复，因此界取 2；不收敛就交给进程内降级计数
      * （WARN，跨实例不重号承诺暂停），绝不把"可能是重复"的低号发出去。
      */
@@ -674,7 +673,7 @@ public class RedisFrameStore implements FrameStore {
         final AtomicBoolean appendFailureWarned = new AtomicBoolean();
 
         /**
-         * <b>上一次取号是降级结果</b>（评审 I4）：脚本回包带 {@code degraded=1} 时置位，
+         * <b>上一次取号是降级结果</b>：脚本回包带 {@code degraded=1} 时置位，
          * 下一次取号据此带 {@code forceRepair} 重读归档末号并原子抬号（成功即清位）。
          *
          * <p>为什么必须有这个位：判据 {@code cur == 1 || cur <= 降级号} 只覆盖"计数器刚重建/还没追上"，
@@ -759,7 +758,7 @@ public class RedisFrameStore implements FrameStore {
      * {@code seq}），常规路径就只是一次 {@code INCR} + {@code EXPIRE} ——
      * 比"INCR、EXPIRE 两次往返"还少一次。
      *
-     * <h2>锚点读不出时的三条退让（评审 I4）</h2>
+     * <h2>锚点读不出时的三条退让</h2>
      * <ol>
      * <li><b>刚重建 + 锚点读不出 ⇒ 不交出这个 1</b>：归档里可能已有 1..N，交出去等于复用已发号。
      * 脚本返回 {@code {0, degraded}}，本方法带 {@code forceRepair} <b>立刻重试</b>一次
@@ -831,7 +830,7 @@ public class RedisFrameStore implements FrameStore {
     }
 
     /**
-     * 脚本回包元素的解码（评审 I4）：兼容 {@code Number} / {@code String} / {@code byte[]}。
+     * 脚本回包元素的解码：兼容 {@code Number} / {@code String} / {@code byte[]}。
      *
      * <p>同一段脚本在不同客户端/序列化器下回来的是不同类型（Lettuce 整数回复 / 字符串编解码 /
      * 原始字节编解码）。只认 {@code Number} 会把后两种误判成"取号失败"⇒ 静默掉进进程内降级号
@@ -967,7 +966,7 @@ public class RedisFrameStore implements FrameStore {
         if (split == null) {
             // 占位在负载里定位不到/不唯一（随机 18 位数字，正常不可能命中）：**明确失败**。
             // 绝不退化成"先取号、再按精确号落档"的两步式 —— 那条路会重新打开"取到低号却被表尾越过"
-            // 的窗口，正是本批要消灭的形态。
+            // 的窗口，正是要消灭的形态。
             frame.remove(FIELD_SEQ);
             log.error("event log cannot locate seq placeholder uniquely runId={} type={} (frame not archived; never degrade)",
                     runId, type);
@@ -980,7 +979,7 @@ public class RedisFrameStore implements FrameStore {
         long ttlSeconds = Math.max(1L, ttl().toSeconds());
         String token = UUID.randomUUID().toString();
         boolean forceRepair = state.repairDegraded.get();
-        // 回包未知的重试<b>最多一次</b>（返修第 6 条）：每次重试都是持出帧锁跑一遍脚本
+        // 回包未知的重试<b>最多一次</b>：每次重试都是持出帧锁跑一遍脚本
         // （INCR + XADD），回包持续丢失时多试只会把锁占住更久；而同 token 的幂等判定是确定性的
         // —— 第二次认不出，第三次也不会认出。
         return appendWithRetries(runId, frame, type, split, state, token, ttlSeconds, window, forceRepair,
@@ -1274,9 +1273,9 @@ public class RedisFrameStore implements FrameStore {
      * <p>
      * <b>Stream 侧按 entry ID 读差量</b>：落档用的是显式 ID {@code <seq>-0}，所以
      * {@code XRANGE key <afterSeq+1>-0 + COUNT 窗口} 拿到的<b>恰好</b>是 {@code seq > afterSeq} 的记录
-     * ——完整（不依赖物理序与 seq 序一致）且代价 O(差量)。这是 I-2 的根治：旧实现按
-     * {@code 末号 − afterSeq} 估条数取尾，一旦低号帧后到（跨实例并发出帧 / 降级号回退），
-     * 它会被所有读者永久漏掉。下限用<b>闭区间 {@code afterSeq+1}</b>（不是 6.2 才支持的排他
+     * ——完整（不依赖物理序与 seq 序一致）且代价 O(差量)。按 {@code 末号 − afterSeq} 估条数取尾时，
+     * 一旦低号帧后到（跨实例并发出帧 / 降级号回退），它会被所有读者永久漏掉。
+     * 下限用<b>闭区间 {@code afterSeq+1}</b>（不是 6.2 才支持的排他
      * {@code (afterSeq}）：目标部署 5.0.14 会拒绝排他区间，而拒绝会被折成空结果 ⇒ 0 帧。
      *
      * <p>
@@ -1699,9 +1698,9 @@ public class RedisFrameStore implements FrameStore {
      * Stream 末号 = 末尾 {@value #TAIL_PROBE} 条的<b>最大</b> {@code seq}（一次 {@code XREVRANGE COUNT n}）。
      *
      * <p>
-     * 为什么不只读物理最后一条：本批起 ID == seq，物理末位就是最大号；但<b>升级期</b>流里可能残留
-     * 旧实现落的自动 ID 记录（ID 是墙钟，物理位次与号无关），此时末位未必是最大号。只读一条会把末号判小
-     * —— 而末号是"读取下限夹取"（M′）与"号回退修复"（M-1）的共同锚点。取末尾
+     * 为什么不只读物理最后一条：当前 ID == seq，物理末位就是最大号；但<b>升级期</b>流里可能残留
+     * 早期实现落的自动 ID 记录（ID 是墙钟，物理位次与号无关），此时末位未必是最大号。只读一条会把末号判小
+     * —— 而末号是"读取下限夹取"（M′）与"号回退修复"的共同锚点。取末尾
      * {@value #TAIL_PROBE} 条的最大 {@code seq} 仍是一次往返、只解析 {@code seq} 字段、不做 JSON 反序列化。
      */
     private StreamTail streamTailSeq(String runId) {
@@ -1968,7 +1967,7 @@ public class RedisFrameStore implements FrameStore {
      * <p>锚定用 CAS({@link RunState#UNINITIALIZED} → 锚点)，并发首次降级不会重复读归档。
      * <b>{@code ai:seq} 必须计入</b>：它记着"已经发出、还没落档"的号（出帧与落档之间本就不是原子的），
      * 只按归档末号锚定会把降级期的第一个号发成"已发出但未落档"的那个号 —— 复用已发 seq。
-     * 读 {@code ai:seq} 失败（降级期常见）时退回归档末号，与旧口径一致。
+     * 读 {@code ai:seq} 失败（降级期常见）时退回归档末号，行为不变。
      * 该锚点也参与 {@link #repairRollback} 的抬号（恢复后的 Redis 号必须跳过降级期发出的号）。
      */
     private long nextFallbackSeq(String runId) {

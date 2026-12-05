@@ -19,11 +19,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
- * 单次尝试的流式看门狗（S4.2 §2 韧性棒的判定核心）：把"首包静默 / 事件间静默 / <b>段</b>预算 / 取消"
+ * 单次尝试的流式看门狗（韧性判定核心）：把"首包静默 / 事件间静默 / <b>段</b>预算 / 取消"
  * 四种"流已不再前进"的情形统一变成一次 {@link StreamViolationException}。
  *
- * <h2>段预算（2026-10-21 决策看板 {@code :14}「挂起恢复计时口径裁决」）</h2>
- * 原判据是「轮开始 − 挂起等待 &gt; 300s」（扣除式）；现改为「<b>段开始</b> &gt; 300s」（重置式）：
+ * <h2>段预算</h2>
+ * 判据是「<b>段开始</b> &gt; 300s」（重置式）：
  * <b>挂起点段结束、恢复点段重置</b>。`{@code TOTAL_BUDGET}` 码名保留、语义改为「段」。
  * <ul>
  * <li>段起点由 {@link ToolActivityBeacon#segmentStartedAtMs(String, long)} 持有：轮开始/续跑入口播种，
@@ -55,7 +55,7 @@ import java.util.function.Consumer;
  * 于是"Redis 慢而不挂"（每次 GET 最长 {@code spring.data.redis.timeout}）不会再拖住
  * 首包/静默/段预算判定与其他轮的 5s 心跳。取消时效不变：同进程时
  * {@link CancellationRegistry#onCancel} 的监听者当场触发 {@link #fire(String, String)}（"加速"），
- * 跨进程上限仍是一个轮询节拍。测试/轻装配只给一个调度器时，取消读内联在节拍里（与旧实现一致）。
+ * 跨进程上限仍是一个轮询节拍。测试/轻装配只给一个调度器时，取消读内联在节拍里（行为不变）。
  */
 @Slf4j
 public class StreamWatchdog implements AutoCloseable {
@@ -139,7 +139,7 @@ public class StreamWatchdog implements AutoCloseable {
 
 	/**
 	 * @param cancelPollScheduler 取消轮询的专用调度器；{@code null} 或与 {@code scheduler} 相同 ⇒
-	 *        取消读内联在判定节拍里（测试/轻装配，行为与旧实现一致）
+	 *        取消读内联在判定节拍里（测试/轻装配，行为不变）
 	 */
 	public StreamWatchdog(String runId, ScheduledExecutorService scheduler, ScheduledExecutorService cancelPollScheduler,
 			AiProperties.Resilience config, ToolActivityBeacon beacon, CancellationRegistry cancellations,
@@ -303,7 +303,7 @@ public class StreamWatchdog implements AutoCloseable {
 	 *
 	 * <p>这条任务存在的唯一理由：把一次<b>同步 Redis GET</b> 从判定线程挪走。读到
 	 * {@code CANCELLED} 当拍就 {@link #fire(String, String)}（不必再等下一拍判定）——
-	 * 跨进程取消的时效与旧实现同为 ≤1 个 {@link #TICK_MILLIS}。
+	 * 跨进程取消的时效同为 ≤1 个 {@link #TICK_MILLIS}。
 	 * {@code UNKNOWN} 只更新快照：读抖动不触发任何不可逆动作（C2），段预算/静默判据照常推进。
 	 */
 	private void cancelTick() {

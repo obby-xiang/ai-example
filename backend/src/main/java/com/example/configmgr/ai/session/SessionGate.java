@@ -453,7 +453,7 @@ public class SessionGate {
 	 *
 	 * <p><b>当拍身份与 acquire 身份不一致时也必须收得回</b>（2026-10-30）：轮终态的 {@code finally}
 	 * 可能跑在带着<b>别身份</b>上下文的线程上（异步收尾/池化线程），按当拍身份算键会找不到 holder；
-	 * 旧实现只有"无身份"线程才按记录兜底 ⇒ holder 与其 watchdog 永久留在进程内表（锁被一直续期、
+	 * 只有"无身份"线程才按记录兜底时，holder 与其 watchdog 永久留在进程内表（锁被一直续期、
 	 * 之后同会话永远 409）。现在直接桶没命中就一律按<b>完整持有记录</b>（sessionId + runId + token
 	 * + 记录里的身份，见 {@link #findHolder}）唯一定位，并落在<b>持有者自己的</b>锁键上释放。
 	 *

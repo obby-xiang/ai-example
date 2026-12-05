@@ -11,7 +11,7 @@
  * 目标（轻量，只证明"有人工确认"，不证明语义正确）：
  *   本次暂存区出现 **AI 对话生产代码与核心契约**（block 面）时，要求同一笔提交里
  *   `docs/delivery/d6-review.json` **新增**一条与当前指纹匹配的确认记录：
- *     - status=synced       本批已同时更新 D6 正文（门禁核对 D6 文件确实在暂存区）
+ *     - status=synced       已同时更新 D6 正文（门禁核对 D6 文件确实在暂存区）
  *     - status=not-affected 本次改动不影响 D6 描述的迁移面，reason 必须写清为什么
  *   测试 / 模拟设施只告警（warn），文档（doc）与 CI/脚本/构建配置（infra）以及业务文件
  *   （other）都不阻断。

@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Redis 可用性前置探活（R4 裁决：AI 端点要"快速失败"，不能在 Redis 不可用时挂十几秒）。
+ * Redis 可用性前置探活（AI 端点要"快速失败"，不能在 Redis 不可用时挂十几秒）。
  *
  * <h2>为什么需要它</h2>
  * AI 运行时把三类状态都放在 Redis（会话记忆 {@code chat:mem:*}、挂起态 {@code ai:run:*}、

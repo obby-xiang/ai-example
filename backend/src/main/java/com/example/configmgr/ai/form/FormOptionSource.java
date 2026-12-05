@@ -100,8 +100,7 @@ public interface FormOptionSource {
      * （{@code GLOBAL/COUNTRY/TAX_UNIT}，大小写不敏感），选项 = 该层级的配置定义
      * （value=定义编码，label=定义名称）。
      *
-     * <p>用途：先让用户选"哪个层级的哪个配置项"（本批此前只能靠模型硬编码静态 options，
-     * 数据一变就失真），再用 {@link DefinitionFieldOptionSource} 展开该定义的字段。
+     * <p>用途：先让用户选"哪个层级的哪个配置项"（模型硬编码静态 options 会随数据变化失真），再用 {@link DefinitionFieldOptionSource} 展开该定义的字段。
      *
      * <p><b>空值不是通配符</b>：父值为空、空白或不是已知层级时返回<b>空列表</b>，
      * 绝不回退成"列出全部定义"。清空是用户在上层字段上的显式动作，

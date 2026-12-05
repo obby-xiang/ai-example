@@ -180,8 +180,8 @@ import java.util.concurrent.TimeoutException;
  * </ul>
  *
  * <h2>快照缺失时的执行路径（危险工具不得直执行）</h2>
- * 拿不到 {@code runId}（无 toolContext）或 Redis 里没有本轮快照时，挂起态无法外置。旧实现在这里
- * <b>原样委托官方执行</b>，于是 DANGER 工具会绕过确认门直接执行。现在的口径分两步：
+ * 拿不到 {@code runId}（无 toolContext）或 Redis 里没有本轮快照时，挂起态无法外置。若在这里
+ * <b>原样委托官方执行</b>，DANGER 工具会绕过确认门直接执行。口径因此分两步：
  * <ol>
  * <li><b>先恢复</b>：{@code toolContext} 里的本轮权威执行信封（{@link ToolExecutionEnvelope}）
  *     若存在且由<b>本实例创建</b>，就用它恢复快照（round/步数/预算原值带回，不写 {@code ai:seq}），
@@ -1649,7 +1649,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <p>park 开启时本批的 tool_start 与请求帧都前移到执行循环之前公布（帧序契约：tool_start 先于
      * request）。执行循环随后还会走到同一条卡（预算/预检/步数/主路径四个分支），必须靠本集合去重 ——
      * 否则同一张卡会出现两条 tool_start（前端会重复建段/重复动画）。非 park 路径集合恒空，
-     * 行为与改造前逐字一致。
+     * 行为不变。
      */
     private void emitToolStartOnce(String runId, Set<String> toolStarted, PendingToolCall pending) {
         if (toolStarted.add(pending.getToolCallId())) {
@@ -3105,7 +3105,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <li><b>入口 kind 硬闸</b>（入口 kind 校验批）：{@code kind=FRONTEND} 一律不执行（前端通道工具的
      * 桩体永不由后端跑）⇒ {@code blocked}/{@code TOOL_KIND_MISMATCH}，<b>在台账重放与认领之前</b>；</li>
      * <li><b>对账/重放</b>：{@code ai:idem:<runId>} 命中即回台账原结果（不取锁、不认领、不执行、无副作用）；
-     * 命中的结局是 {@code unknown} 就<b>保持 unknown</b>（B23L1 批③b U4：旧实现把它当成功重放）；</li>
+     * 命中的结局是 {@code unknown} 就<b>保持 unknown</b>（不能当成功重放）；</li>
      * <li><b>目标资源硬校验</b>（F2）：不成立 → {@code blocked/TARGET_INVALID}，<b>不占认领</b>；</li>
      * <li><b>资源互斥</b>（L1）：任务级 → 作业级；被别人持有 → {@code blocked/RESOURCE_LOCKED}
      * （不占认领、不抛、不断流）；设施不可用 → {@code blocked/PRECHECK_UNAVAILABLE}，同样不执行；</li>
@@ -3261,7 +3261,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         if (PendingToolCall.CANCELLED.equals(fresh.getStatus())) {
             // 存储里已经是取消终态、且没有任何执行证据（调用方手里是旧的 APPROVED/PENDING 副本）：
-            // 不认领、不执行，直接返回既有取消文本。旧口径在这里返回 null ⇒ 掉回 tryClaimExecution，
+            // 不认领、不执行，直接返回既有取消文本。在这里返回 null ⇒ 掉回 tryClaimExecution，
             // 会把一条已取消的调用真正执行掉。
             String text = fresh.getResultText();
             log.info("entry already cancelled before claim (no execution evidence); skipping execution runId={} tool={} toolCallId={}", runId,
@@ -3791,7 +3791,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 正常返回 —— <b>不 appendLedger、不占认领、不抛异常、不动 suspended</b>，同批后续调用照常
      * （{@code haltsBatch} 只认 REJECTED 与不可重试 FAILED）。认领失败入口不回写调用方旧副本，避免覆盖并发认领或执行结果。
      *
-     * <p><b>帧面不保证</b>（RT-21 裁决）：这里只<b>请求</b>一条 {@code outcome} 非 ok 的结局帧，是否真的
+     * <p><b>帧面不保证</b>：这里只<b>请求</b>一条 {@code outcome} 非 ok 的结局帧，是否真的
      * 落档/扇出由 {@link com.example.configmgr.ai.run.SseChatEmitter} 的写门判定。写回权已转移的
      * 旧驱动（{@code fence > 本进程 epoch}）会被写门丢弃该帧：它没有续跑权，不得再写共享事件/帧，
      * <b>不给这份旧驱动任何帧豁免</b>。但"没有共享帧"不等于"结果可以被吞"：{@code blocked} 文本与
@@ -3897,7 +3897,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * originalChars/returnedChars/notice} 五个字段照旧写进信封，模型仍能看见"这份结果不是全部"；
      * SSE 帧与执行台账里的 {@code resultText} 仍是全文（双通道口径不动）。
      *
-     * @param budget 本批剩余窗口（{@code unlimited()} = 不按窗口收缩，与改造前逐字一致）
+     * @param budget 本批剩余窗口（{@code unlimited()} = 不按窗口收缩）
      */
     private String modelData(PendingToolCall pending, String text, ModelWriteBudget budget) {
         String modelJson = ToolResultEnvelope
@@ -4170,7 +4170,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             pending.setType(ObjectUtils.defaultIfNull(call.type(), "function"));
             pending.setArguments(call.arguments());
             pending.setKind(kindOf(call.name()));
-            // 批4-D（用户 2026-10-23 裁决）：不可撤销 = 确认卡 + 复选框。判据是执行类别
+            // 不可撤销 = 确认卡 + 复选框。判据是执行类别
             // （Category.P = 不可逆写/发布），不是风险等级 —— DANGER 的 W/J 类工具照旧只弹确认卡。
             pending.setIrreversible(this.toolRegistry.categoryOf(call.name()) == ToolMeta.Category.P);
             out.add(pending);

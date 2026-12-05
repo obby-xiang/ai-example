@@ -275,7 +275,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 	 * <p>为什么守卫放在写口而不是删口：销毁端点清掉记忆后，在跑轮次的终局仍会整窗
 	 * {@code saveAll}（{@code ResilientChatService#convergeMemory}）。不拦这一笔，用户刚销毁的
 	 * 会话会在几秒后“复活”。读/删除不受影响 —— 销毁流程自己必须能删、重复销毁必须幂等。
-	 * 单测/非 Spring 装配保持三参构造（守卫为 null），语义与本批之前一致。
+	 * 单测/非 Spring 装配保持三参构造（守卫为 null），语义不变。
 	 */
 	private final SessionPurgeGuard purgeGuard;
 

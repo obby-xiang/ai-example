@@ -14313,6 +14313,144 @@
           "reason": "239 个文件逐文件核对为注释-only；用户明确本批不做独立审查；主控后端 test-compile 与前端 npm run build 成功；真实 Redis/Cluster、服务、HTTP/SSE/E2E、浏览器与压测为 NOT_RUN；按约束未执行 IDEA Reformat。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0d2fd1dafc9316e323203fc43e4a4b418fb39307555b8a5ec9b1b3d852084ed7",
+      "status": "reviewed",
+      "reason": "对最终暂存区 87 个文件逐文件、逐 hunk 复核，并与独立 DeepSeek 只读审查 comment-cleanup-independent-review.md 的 APPROVED 结论核对：当前 87 个文件全部为注释变化，未发现代码语句、字符串字面量、注解、import、字段/方法签名、配置键值、CI 命令、脚本断言/正则/种子数组、模板文本或绑定表达式变化；测试文件 0。唯一非注释起始外观行为 ConditionForm.vue 的两处 <!-- --> 块内续行，代码 token 未变。上一笔 9a6dcf5f..1bdc66d1 的注释-only 结论也经该独立审查复核成立。按用户约束未执行 IDEA Reformat：本批只允许改注释，整文件格式化会改动代码空白。主控已执行后端 test-compile 成功、前端 npm run build 成功、git diff --check 无错误；测试与真实运行未由提交准备执行。真实 Redis/Cluster、服务启动、HTTP/SSE/E2E、浏览器与压测均为 NOT_RUN。",
+      "reviewedAt": "2026-12-05T08:54:35+08:00",
+      "reviewer": "独立 DeepSeek 只读审查 comment-cleanup-independent-review.md APPROVED + DeepSeek 提交准备代理逐文件核对",
+      "specChanges": [
+        {
+          "change": "第二轮注释清理：继续删除剩余批次/返修/评审/裁决日期、旧实现/此前/兼容叙事与开发过程说明，改写为当前行为、失败模式、并发/安全/协议约束；Java、TS、Vue、脚本与 CI workflow 均只改注释。",
+          "reason": "首轮清理后仍有残留过程叙事；注释应与当前实现一致并避免随批次漂移。",
+          "impact": "仅注释内容变化，运行时行为、对外协议、配置键值、CI 命令、脚本断言与字符串文案均不变。"
+        },
+        {
+          "change": "CI workflow 与 scripts/ci 的注释口径同步：删除批次/裁决引用，保留当前检查目的与策略说明；run 正文、name、env、if/needs、探针对象与正则均未改。",
+          "reason": "门禁脚本与 workflow 的注释若继续引用已结束的批次，会误导后续维护者。",
+          "impact": "CI 与脚本执行语义零变化；仅注释文本更新。"
+        }
+      ],
+      "files": [
+        {"path":".github/workflows/ci.yml","status":"checked","reason":"仅注释：删除批次/裁决引用，run/name/env/if/needs 与命令未改。"},
+        {"path":".github/workflows/cluster-3node.yml","status":"checked","reason":"仅注释：删除批次叙事，step、镜像版本与命令未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行并清理过程叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiEndpointGuard.java","status":"checked","reason":"仅注释：删除批次/裁决叙事，URL 闸逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiKeyCipher.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，加密逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiModelConfig.java","status":"checked","reason":"仅注释：删除批次/装配历史叙事，Bean 定义未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java","status":"checked","reason":"仅注释：清理批次/裁决/旧默认值叙事，配置属性未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java","status":"checked","reason":"仅注释：删除批次/热生效历史叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/RedisAvailability.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdown.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，模型未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java","status":"checked","reason":"仅注释：删除压缩批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextConfig.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，配置未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java","status":"checked","reason":"仅注释：删除摘要旁路历史叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，消息构造未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/TurnBudgetPlan.java","status":"checked","reason":"仅注释：删除预算批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java","status":"checked","reason":"仅注释：删除线程治理批次叙事，池参数未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"仅注释：删除批次叙事，表单逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormIssue.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，模型未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormOptionSource.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，接口未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java","status":"checked","reason":"仅注释：删除批次/旧实现叙事，校验逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java","status":"checked","reason":"仅注释：删除规则批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/RedisFormAttachmentStore.java","status":"checked","reason":"仅注释：删除历史兼容叙事，附件逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"仅注释：删除确认门批次/裁决叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"仅注释：删除工具治理批次叙事，执行逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java","status":"checked","reason":"仅注释：删除旧信封兼容叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":"仅注释：删除预检批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java","status":"checked","reason":"仅注释：删除旧键/批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java","status":"checked","reason":"仅注释：删除批次叙事，视图 provider 未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewKind.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，枚举未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java","status":"checked","reason":"仅注释：删除取消治理批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java","status":"checked","reason":"仅注释：删除终态收尾历史叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/FrameStore.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，接口未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/FrameWakeListener.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，接口未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java","status":"checked","reason":"仅注释：删除旧键形叙事，常量未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java","status":"checked","reason":"仅注释：删除租约治理批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":"仅注释：删除旧字段/兼容叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java","status":"checked","reason":"仅注释：删除旧键迁移叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"仅注释：删除治理批次叙事，对话驱动逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java","status":"checked","reason":"仅注释：删除旧恢复/兼容叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunParkedException.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，异常语义未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java","status":"checked","reason":"仅注释：删除批次叙事，运行注册逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"仅注释：删除旧索引/兼容叙事，存储逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java","status":"checked","reason":"仅注释：删除批次叙事，键登记未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"仅注释：删除 SSE 治理批次叙事，帧写出未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/StreamWatchdog.java","status":"checked","reason":"仅注释：删除看门狗批次/旧判据叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ToolActivityBeacon.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java","status":"checked","reason":"仅注释：删除错误分类历史叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":"仅注释：删除销毁批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java","status":"checked","reason":"仅注释：删除旧会话格式叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java","status":"checked","reason":"仅注释：删除并发治理批次叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeDatabase.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tenant/RequestContextTaskDecorator.java","status":"checked","reason":"仅注释：删除批次叙事，装饰器逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java","status":"checked","reason":"仅注释：删除批次叙事，上下文组装未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/SheetAudit.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，审计逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolDefinitionOverride.java","status":"checked","reason":"仅注释：单行 Javadoc 转多行，模型未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolOutcome.java","status":"checked","reason":"仅注释：删除旧结局叙事，枚举未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java","status":"checked","reason":"仅注释：删除工具治理批次叙事，注册逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolResultLimiter.java","status":"checked","reason":"仅注释：删除预算批次叙事，裁剪逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/UiPrimitiveGuard.java","status":"checked","reason":"仅注释：删除旧校验叙事，代码未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/YamlToolDefinitionSource.java","status":"checked","reason":"仅注释：删除批次叙事，YAML 解析未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"仅注释：删除工具清单历史/批次叙事，工具定义未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java","status":"checked","reason":"仅注释：删除旧请求字段叙事，record 未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"仅注释：删除批次/端点历史叙事，控制器逻辑未改。"},
+        {"path":"backend/src/main/java/org/springframework/ai/openai/ReasoningAwareOpenAiChatModel.java","status":"checked","reason":"仅注释：删除批次/补丁历史叙事，createRequest 逻辑未改。"},
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"仅注释：删除批次/裁决/旧实现叙事，API 调用未改。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"仅注释：删除批次/裁决叙事，模板与脚本未改。"},
+        {"path":"frontend/src/components/JobProgress.vue","status":"checked","reason":"仅注释：删除批次叙事，进度组件逻辑未改。"},
+        {"path":"frontend/src/components/wizard/ConditionForm.vue","status":"checked","reason":"仅注释：删除挂账/批4-C 引用；两处 <!-- --> 块内续行，模板文本与绑定未改。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅注释：删除批次/返修/裁决编号与旧实现叙事；3 处行尾注释的代码 token 未改。"},
+        {"path":"frontend/src/stores/task.ts","status":"checked","reason":"仅注释：删除批次/红队叙事，store 逻辑未改。"},
+        {"path":"frontend/src/stores/workspace.ts","status":"checked","reason":"仅注释：删除批次叙事，状态逻辑未改。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"仅注释：删除批次/方案章节叙事，类型未改。"},
+        {"path":"frontend/src/types/form-schema.ts","status":"checked","reason":"仅注释：删除红队编号，类型未改。"},
+        {"path":"frontend/src/types/tools.ts","status":"checked","reason":"仅注释：删除裁决日期/批次，类型未改。"},
+        {"path":"frontend/src/utils/ai-dom-tools.ts","status":"checked","reason":"仅注释：删除批次/此前叙事，工具逻辑未改。"},
+        {"path":"frontend/src/utils/blocks.ts","status":"checked","reason":"仅注释：删除红队/批次叙事，渲染逻辑未改。"},
+        {"path":"frontend/src/utils/markdown.ts","status":"checked","reason":"仅注释：删除专项/防护批/日期叙事，渲染与白名单未改。"},
+        {"path":"frontend/src/utils/parts.ts","status":"checked","reason":"仅注释：删除批次/施工卡叙事，部件逻辑未改。"},
+        {"path":"frontend/src/utils/tool-summaries.ts","status":"checked","reason":"仅注释：删除批次前缀，摘要逻辑未改。"},
+        {"path":"frontend/src/views/AiFeedbackView.vue","status":"checked","reason":"仅注释：删除批次叙事，反馈视图逻辑未改。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"仅注释：删除批次/旧实现叙事，导出向导逻辑未改。"},
+        {"path":"scripts/ci/check-d6-sync.mjs","status":"checked","reason":"仅注释：删除批次/裁决叙事，REVIEW_PATH、规则版本与断言未改。"},
+        {"path":"scripts/ci/check-docs.mjs","status":"checked","reason":"仅注释：删除批次叙事，NAV_DOCS、正则与断言未改。"},
+        {"path":"scripts/ci/forbid-redis-cluster-unsafe.mjs","status":"checked","reason":"仅注释：删除批次叙事，探针对象、name/file/期望结果未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅注释变化，未新增/升级依赖、未改 workflow 命令或脚本依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批核心域：Java 单行 Javadoc 转多行、过程/历史叙事改为当前行为；未改代码语句、注解、import、字段/方法签名。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "仅注释变化，未改日志级别、限频、异常捕获或对外错误映射。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "Vue 仅改注释续行与 JSDoc，未改模板文本、绑定表达式、卡片渲染或 i18n 文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "仅注释校正，未改 API/SSE/Redis 键/TTL/取消/恢复/状态机或并发语义。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8、代理对、字素簇、流式帧完整性或解析降级算法。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "独立 DeepSeek 只读审查 APPROVED，确认 87 文件仅注释且上一笔无误改；主控后端 test-compile 与前端 npm run build 成功、git diff --check 无错误；测试与真实运行 NOT_RUN；按约束未执行 IDEA Reformat。"
+        }
+      }
     }
   ]
 }

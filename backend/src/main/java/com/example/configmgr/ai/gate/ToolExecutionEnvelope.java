@@ -17,8 +17,8 @@ import java.util.Map;
  * 的只读快照，随 {@code ToolCallingChatOptions.toolContext} 一路带到工具执行点。
  *
  * <h2>它解决什么</h2>
- * 工具执行点（{@link SpToolCallingManager#executeToolCalls}）原先只认 {@code ai:run:<runId>} 里
- * 那份外置快照。快照读不到（键被清/TTL 边界/运维误删）而 runId 仍在时，旧实现"回落官方默认执行"——
+ * 工具执行点（{@link SpToolCallingManager#executeToolCalls}）只认 {@code ai:run:<runId>} 里
+ * 那份外置快照。快照读不到（键被清/TTL 边界/运维误删）而 runId 仍在时，若"回落官方默认执行"——
  * 于是 <b>DANGER 工具会绕过确认门直接执行</b>。本类让执行点在本轮请求里带上一份<b>本实例创建</b>的
  * 权威事实，可以据此把快照原地恢复，继续走正常预检 → 挂起 → 确认卡 → 批准续跑；
  * 恢复不了才按失败关闭处理（见 {@link SpToolCallingManager}）。

@@ -611,7 +611,7 @@ let activeRoundHostId: string | null = null
 let authoritativeTerminalSealedRunId: string | null = null
 
 /**
- * 轮次纪元（B1 收口修 C-1）：**真正换轮**才递增 —— `send()` 起新轮、`reattachActive()` 重挂到
+ * 轮次纪元：**真正换轮**才递增 —— `send()` 起新轮、`reattachActive()` 重挂到
  * 既有轮、`adoptFreshSession()` 换会话、`stop()` 取消本轮。
  *
  * 与 `currentAbort` 的分工：后者是**连接**身份，挂起收流（服务端主动收流 → `finally` 置 null）
@@ -4570,7 +4570,7 @@ export function frameStatusToPendingStatus(status: unknown): PendingToolCall['st
  * 也算终态：用户取消后同一 toolCallId 不应再被重新挂起，`frontend_tool_request` case 的入口
  * 守卫（`hasDecidedPendingResidue`）据此把后到的同 toolCallId 帧挡在**任何新挂起投影**之外，
  * 防"取消竞态重挂"成一张 filling 死卡。
- * 帧终态覆盖乐观 cancelled 属**写入路径**，两条路各自的口径（F1/F2 收口修后）：
+ * 帧终态覆盖乐观 cancelled 属**写入路径**，两条路各自的口径：
  * - `frontend_tool_result` 帧路：`applyFrameToParts` 把乐观 cancelled 一并算作本地终态
  *   （first-wins），帧 status 只改非终态段；
  * - 非帧路（409 响应体 / 续收快照）：`applyFrontendToolTerminal` 仍按后端终态覆盖
@@ -6447,7 +6447,7 @@ export const useAiStore = defineStore('ai', {
               : undefined
             // 治理 P0-1：结局八态 **outcome 优先**（新载荷）—— 有合法 outcome 即用，缺/域外值才
             // 回落 status 旧表（旧载荷 / resume 重建轮 T4 同口径，行为一字不动）。
-            // M1（收口修）：PENDING 不得被 outcome='unknown' 覆写成 failed；APPROVED 恢复为
+            // PENDING 不得被 outcome='unknown' 覆写成 failed；APPROVED 恢复为
             // running + approved 决定，后续真实 outcome 仍可恢复执行结果，不冒充成功。
             const statusDerived = state?.status !== undefined ? historyToolCallStatus(state.status) : null
             const mappedStatus = statusDerived === 'pending'
@@ -8872,7 +8872,7 @@ export const useAiStore = defineStore('ai', {
         }
         return
       }
-      // B1 收口修（C-1）：本入口是**同一轮**的续收连接（挂起收流 → 决策后重连 / 刷新恢复），
+      // 本入口是**同一轮**的续收连接（挂起收流 → 决策后重连 / 刷新恢复），
       // 慢前端工具的结局仍属于本轮 ⇒ 不递增 `roundEpoch`（否则工具回灌会在重连后被误丢）。
       const driveToken = this.acquireRunStreamDrive(runId)
       if (driveToken === null) {
@@ -8953,7 +8953,7 @@ export const useAiStore = defineStore('ai', {
               }
               closeTrace.info = info
               // 苞 B 项 3：用户主动停止不报断流（同 send 的守卫；重挂/续收路径同样适用）
-              // B1（裁决 8）：挂起导致的服务端收流同样是正常收尾（多卡批次里第 2 张卡
+              // 挂起导致的服务端收流同样是正常收尾（多卡批次里第 2 张卡
               // 送达后就会再断一次；此时不提示"结果可能不完整"）。
               if (info.suspended) {
                 return
@@ -9011,7 +9011,7 @@ export const useAiStore = defineStore('ai', {
      * 挂起即断之后，人等人的那段时间没有连接 —— 决策送达后本轮的后续帧
      * （`confirm_decision` / `delta` / `tool_start` / `done` …）只会进归档。这里以
      * `runSeq[runId]`（前端已知的最大帧序号）为锚点重连，服务端只补 `seq > lastSeq`
-     * 的差量（裁决 3/4：delta 也入档），于是"决策 → 续跑"既不重复渲染也不缺口。
+     * 的差量（delta 也入档），于是"决策 → 续跑"既不重复渲染也不缺口。
      *
      * <p>
      * 复用 {@link resumeSnapshotStream}：**续写原宿主消息**（不新起助手消息、不引入任何新 UI），
@@ -9098,7 +9098,7 @@ export const useAiStore = defineStore('ai', {
       pendingAttachRunId = null
       authoritativeTerminalSealedRunId = null
       clearPendingToolPartSeqs()
-      // B1 收口修（C-1）：新消息 = 真正换轮 —— 上一轮在途的前端工具结局自此一律丢弃
+      // 新消息 = 真正换轮 —— 上一轮在途的前端工具结局自此一律丢弃
       roundEpoch += 1
       // 上一轮快照恢复留下的串行队列随换轮作废（不得把旧卡补进新轮）
       this.restoredPendingQueue = []
@@ -9712,7 +9712,7 @@ export const useAiStore = defineStore('ai', {
         }
         return
       }
-      // B1 收口修（C-1）：接管 = 换轮次身份 —— 在途的旧轮前端工具结局丢弃
+      // 接管 = 换轮次身份 —— 在途的旧轮前端工具结局丢弃
       roundEpoch += 1
       // 接管走实时帧重建，快照串行队列作废（防旧队列在重连后复读旧卡）
       this.restoredPendingQueue = []
@@ -9829,7 +9829,7 @@ export const useAiStore = defineStore('ai', {
               }
               closeTrace.info = info
               // 苞 B 项 3：用户主动停止不报断流（同 send 的守卫；接管/续收路径同样适用）
-              // B1（裁决 8）：挂起即断导致的收流是正常收尾 —— 不报断流（决策后另有显式重连）。
+              // 挂起即断导致的收流是正常收尾 —— 不报断流（决策后另有显式重连）。
               if (info.suspended) {
                 suspendedClose = true
                 return
@@ -9869,7 +9869,7 @@ export const useAiStore = defineStore('ai', {
           // R1 同型（issue#5）：被后一次接管/新轮取代的旧连接，其收尾不得复位新轮状态
           // 准备中仍在等快照 ⇒ 保持"有在途轮"（输入区禁用），直到重试/终态。
           this.loading = this.preparingRun !== null
-          // B1（裁决 8）：park 收流是正常收尾 —— 卡还在等人，挂起态由帧/投影决定，
+          // park 收流是正常收尾 —— 卡还在等人，挂起态由帧/投影决定，
           // 这里不得清（清掉后决策 POST 的 `parkedAtDecision` / `reconnectSuspendedRun` 全失据）。
           if (!suspendedClose) {
             this.suspended = false
@@ -10051,7 +10051,7 @@ export const useAiStore = defineStore('ai', {
      * 数据源 = `GET /api/ai/runs/current`，落**真实裁决回执**（APPROVED→已批准 / EXECUTED→
      * 已批准（执行成功） / REJECTED→已拒绝 / TIMEOUT→已超时 / CANCELLED→已取消（S13：
      * 用户停止是一次决策，与 confirm_decision(decision=cancel) 帧同口径） /
-     * BLOCKED→越界，不进审批只读卡 —— 2A 批裁决 §9 K2 的门卡四态由此增为五态）。
+     * BLOCKED→越界，不进审批只读卡 —— 门卡四态由此增为五态）。
      *
      * 条目仍未定（PENDING）、条目缺失、取数失败或轮次已不存在时 ⇒ **绝不伪造裁决**，
      * 但也不无限等待：走 {@link retryOrGiveUpGateSync} 有界重试，用尽即解锁（FE-17）。
@@ -10494,7 +10494,7 @@ export const useAiStore = defineStore('ai', {
 
     /**
      * 前端工具结果回灌（幂等：重复 → 409，未知 → 409）。
-     * GF-B：cancelled=true 为取消路径（GFa 裁决 #2，可选字段，与提交共用同一入口），
+     * GF-B：cancelled=true 为取消路径（可选字段，与提交共用同一入口），
      * 用户放弃 / 渲染器不可用时回灌让挂起立刻落 FRONTEND_CANCELLED，不必等超时。
      *
      * 返回结构化结果（供生成式表单区分 400 FORM_RESULT_REJECTED「挂起仍在等待，可重试」
@@ -10722,7 +10722,7 @@ export const useAiStore = defineStore('ai', {
      * FormRenderer），已有活动表单则**按到达序排队**（AR-07）；**不武装任何本地时限**
      * （去超时裁决：表单一直可填，收口只认后端结局帧 / 用户取消）；
      * 非法 / 缺 runId（渲染器不可用的任何异常路径）：带 cancelled:true 回灌，挂起立刻收敛
-     * （GFa §8.3 / 裁决 #3），绝不让通用执行器回灌说明文本。
+     * （GFa §8.3），绝不让通用执行器回灌说明文本。
      */
     openGenerativeForm(
       message: ChatMessage,
@@ -11985,7 +11985,7 @@ export const useAiStore = defineStore('ai', {
     },
 
     /**
-     * 2A 批（裁决 §3 缺陷①）：表单系取消 / 超时收尾记 `decidedAt`（**数据层记录，卡面不渲染**）。
+     * 表单系取消 / 超时收尾记 `decidedAt`（**数据层记录，卡面不渲染**）。
      * 只写第一次决策时刻（重入 / 帧后到不覆盖）；段不存在时静默跳过（与 cancel 回灌同口径）。
      */
     markFormDecided(toolCallId: string): void {
@@ -12143,7 +12143,7 @@ export const useAiStore = defineStore('ai', {
       // T2a-D#2（A2）：本地 cancel 仅乐观置位 —— 只收敛仍处 pending 的 pendingCall 投影；
       // 帧终态为最终裁决，后到帧可覆盖此乐观 cancelled（他端先提交时翻为 succeeded，不降级）
       this.applyPendingTerminal(form.toolCallId, 'cancelled')
-      // 2A 批（裁决 §3 缺陷①）：取消 / 超时收尾记决策时刻（数据层记录，卡面不渲染）
+      // 取消 / 超时收尾记决策时刻（数据层记录，卡面不渲染）
       this.markFormDecided(form.toolCallId)
       const outcome = await this.submitFrontendToolResult(form.toolCallId, '', 'http-post', true, form.runId)
       if (this.activeForm?.toolCallId === form.toolCallId) {
@@ -12809,7 +12809,7 @@ export const useAiStore = defineStore('ai', {
       cancelAutoRecovery()
       clearTerminalHistoryState(this.sessionId, runId ?? undefined)
       this.autoRecoveryUsed = {}
-      // B1 收口修（C-1）：停止 = 本轮被放弃 —— 在途前端工具结局不得再写段/回灌
+      // 停止 = 本轮被放弃 —— 在途前端工具结局不得再写段/回灌
       roundEpoch += 1
       // B2：停止也对**排队中**的工具生效 —— 队列项自带轮次现场判据（代次已变），
       // 轮到它们时零执行；这里只丢掉链表，不把新会话的新动作排到旧链尾。
@@ -13442,7 +13442,7 @@ export const useAiStore = defineStore('ai', {
       clearReturnIntentPending()
       // 换会话 = 真正换轮：旧会话"正在接管但未登记"的 run 不再属于当前轮（问题2）。
       pendingAttachRunId = null
-      // B1 收口修（C-1）：换会话 = 真正换轮 —— 旧会话在途的前端工具结局不得写进新会话
+      // 换会话 = 真正换轮 —— 旧会话在途的前端工具结局不得写进新会话
       roundEpoch += 1
       // B2：旧会话排队中的工具随会话作废（判据见 `enqueueFrontendTool`）
       clearFrontendToolChains()
@@ -14370,7 +14370,7 @@ export const useAiStore = defineStore('ai', {
         }
         case 'frontend_tool_result': {
           // 段侧终态裁决（帧 status 优先 → ok 兜底，本地已终态 first-wins）与 requiresAction 收口
-          // 全在 applyFrameToParts —— 它是本帧型**唯一**的段写点（F2 收口修：此处原先还二次调用
+          // 全在 applyFrameToParts —— 它是本帧型**唯一**的段写点（此处不应二次调用
           // applyFrontendToolTerminal。F1 之后该调用对绝大多数段是空写（段早已非 pending/cancelled），
           // 唯一不空的是本地乐观 cancelled 段：applyFrameToParts 的 first-wins 保留了 'cancelled'，
           // 二次调用却按帧 status 把它翻成另一种终态 —— 同一段两个写点给出不同裁决，正是要收掉的
@@ -14804,7 +14804,7 @@ export const useAiStore = defineStore('ai', {
      */
     /**
      * 批4④ A5'/D4：折叠块展开态写动作。blockId = groupParts 产出的稳定组 id
-     * （`${messageId}:${toolCallId}` / `${messageId}:reasoning-${seg}`，收口修 F1 命名空间）；expanded 为显式三态值（D-C6），
+     * （`${messageId}:${toolCallId}` / `${messageId}:reasoning-${seg}` 命名空间）；expanded 为显式三态值（D-C6），
      * 由 AiPanel 经 resolveBlockExpanded 与 isDefaultExpanded 合成最终展开态。
      */
     setBlockExpanded(blockId: string, expanded: boolean): void {
@@ -15148,7 +15148,7 @@ export const useAiStore = defineStore('ai', {
       frame: Extract<SseFrame, { type: 'frontend_tool_request' }>,
       guard?: RoundGuard
     ): Promise<void> {
-      // 批3③b D10（R-142）/ B1 收口修（C-1）：轮次现场在**入队时**捕获下来，回到现场再比一次
+      // 轮次现场在**入队时**捕获下来，回到现场再比一次
       // —— 丢弃判据 = "本轮已被真正换掉"（新消息 / 重挂 / 换会话 / 停止），而不是
       // "AbortController 引用变了"。挂起收流会在 `send()` 的 finally 里把 `currentAbort` 置 null，
       // 决策后的同轮重连还会换新 controller，但那一轮**尚未结束** —— 慢前端工具的结局必须照常
@@ -15368,7 +15368,7 @@ export const useAiStore = defineStore('ai', {
         }
         return accepted
       }
-      // B1 收口修（C-1）：await 返回后比对**轮次现场** —— 只有"真正换轮"（`send()` 起新轮 /
+      // await 返回后比对**轮次现场** —— 只有"真正换轮"（`send()` 起新轮 /
       // `reattachActive()` 重挂 / `adoptFreshSession()` 换会话 / `stop()` 取消本轮）才丢弃晚到
       // 结局：段终态写与回灌 POST（`submitFrontendToolResult`）整体不落，防晚到结局覆盖已收尾
       // 现场 / 向已取消轮或新轮回灌。挂起收流（`StreamCloseInfo.suspended`）与决策后的同轮重连

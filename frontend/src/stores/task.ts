@@ -514,7 +514,7 @@ export const useTaskStore = defineStore('task', {
      * 冲突只能从作业终态 + issues 文案读出。
      *
      * 出口语义（调用点是 stores/workspace.ts 的 `void` 调用，不接 rejection）：
-     * - **取消链路 = dispose 形态（唯一机制，C1 收口修对齐 M4）**：调用方持有返回的 dispose，
+     * - **取消链路 = dispose 形态（唯一机制）**：调用方持有返回的 dispose，
      *   轮次收尾/新一轮发起时调用即静默收摊（不弹提示）；不上抛（上抛即 unhandled rejection）；
      * - 360s 墙钟（独立定时器，终态到达即清）→ 非终态到达：提示恰好 1 次 + 收摊；
      * - 失败/成功终态 → onFinal 内收口（R-94 范围 B 双通道：ElMessage 瞬时提示 +

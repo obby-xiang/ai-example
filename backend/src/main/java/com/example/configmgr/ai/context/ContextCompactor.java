@@ -52,8 +52,8 @@ import java.util.Set;
  * （{@link ContextTrigger#upgradeAllowed} / {@link ContextTrigger#hardOverflow} 可逃逸）。
  *
  * <h2>B1：L2 读未清除的工具结果</h2>
- * 旧实现先 L1（把工具结果换成占位符）再摘要 —— 摘要模型看到的是"已清除"的空壳，资源 ID /
- * 参数 / 未决事项全丢。现在 L2 的摘要输入是<b>原历史</b>；L1 只作用于摘要后<b>保留的后缀</b>，
+ * 若先做 L1（把工具结果换成占位符）再摘要 —— 摘要模型看到的是"已清除"的空壳，资源 ID /
+ * 参数 / 未决事项全丢。L2 的摘要输入因此是<b>原历史</b>；L1 只作用于摘要后<b>保留的后缀</b>，
  * 两件事的记账也分开（{@code lostTokens} 只含 L2/L3 的折叠/丢弃量）。
  *
  * <h2>熔断（{@link CompactionFuse}）</h2>
@@ -554,8 +554,8 @@ public final class ContextCompactor {
         List<Message> current = clear.messages();
         HardTrim.Plan trim = HardTrim.plan(current, config.getKeepRecentTurns(),
                 request.protectedToolCallIds(), request.protectedRunIds());
-        // N-D：`clear` 在本节之前就已算好（零代价、未落任何存储），判据必须计入它的收益 ——
-        // 旧实现只减 `trim.lostTokens()`，"清掉旧结果就能过"的一轮被误判成"裁了也没用"。
+        // `clear` 在本节之前就已算好（零代价、未落任何存储），判据必须计入它的收益 ——
+        // 只减 `trim.lostTokens()` 会把"清掉旧结果就能过"的一轮误判成"裁了也没用"。
         int afterClear = decision.nextEst() - clear.savedTokens();
         int completionReserve = ContextTrigger.effectiveReserve(decision.limitTokens(), config.getReserveTokens(),
                 Math.max(0, request.maxOutputTokens()));

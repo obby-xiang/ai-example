@@ -1209,7 +1209,7 @@ function beginWatchJob(rawJobId: number | string, generation: number = taskGener
         ElMessage.info(t('views.export.msg.exportCancelled'))
       }
       // 任务状态由后端 JobTerminalWriter 联动作业终态，这里一律刷新快照（失败也要显示 FAILED），
-      // 与导入页 refreshTaskSnapshot 同口径（收口修 F3：补上 workspace.setTaskId 状态同步与
+      // 与导入页 refreshTaskSnapshot 同口径（补上 workspace.setTaskId 状态同步与
       // try/catch 兜底 —— getTask 失败时不再裸 reject）；刷新后 isReadOnly 才能在场内随导出成功翻为 true。
       if (forTask !== null && generation === taskGeneration) {
         try {

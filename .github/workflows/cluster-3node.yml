@@ -71,7 +71,7 @@ jobs:
       #   - 探针自身：SSE 解析、keep-alive 单连接判定、stats CSV、产品端点静态契约、桩路由契约；
       #   - 代理配置：roundrobin + readiness 探针，且无 stick-table / cookie / source 粘滞；
       #   - 工作流：只手工触发、只读权限、不引用 secrets、无禁用端口、失败也归档；
-      #   - 工作树：除本批三个文件外无改动（不碰产品代码与 docs）。
+      #   - 工作树：除本次三个文件外无改动（不碰产品代码与 docs）。
       - name: 静态/协议自证（cluster3-run.sh --self-check）
         run: bash scripts/ci/cluster3-run.sh --self-check
 

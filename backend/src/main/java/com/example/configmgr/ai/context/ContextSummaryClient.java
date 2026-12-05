@@ -34,7 +34,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 摘要模型客户端（上下文统计与压缩专项批③；设计稿 §3.5 / 裁决 D3；摘要链最小统一批）。
+ * 摘要模型客户端（设计稿 §3.5）。
  *
  * <h2>只用本轮 runtime</h2>
  * 摘要与对话轮次<b>同一供应商、同一模型、同一 options</b>：provider 由 {@link ProviderRuntime#chatModel()}

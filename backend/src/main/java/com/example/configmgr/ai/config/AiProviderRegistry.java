@@ -40,9 +40,9 @@ import java.util.function.Consumer;
  * <ul>
  * <li>{@code RuntimeKey = providerId | keyFingerprint | baseUrl | completionsPath}：任一项变了
  * ⇒ 下一次取用重建实例（在飞请求手里的旧引用继续跑完）——<b>不需要重启</b>；</li>
- * <li>模型名/参数<b>不在</b> key 里：本批（批①）还没有逐请求 options，模型名只能烙在实例的默认
+ * <li>模型名/参数<b>不在</b> key 里：模型名烙在实例的默认
  * 选项上，因此"同 provider 换模型"走<b>轻量重绑</b>（复用同一个 {@link OpenAiApi}，只重建
- * model+client，缓存条目数与 key 都不变）；批③ 引入逐请求 options 后这一步会被替掉；</li>
+ * model+client，缓存条目数与 key 都不变）；</li>
  * <li>改种子/换 KEK 需重启（种子只在启动跑、P1 单 kid）—— 刻意如此。</li>
  * </ul>
  *

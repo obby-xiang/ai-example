@@ -36,7 +36,9 @@ public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
 
 	private static final Logger logger = LoggerFactory.getLogger(ReasoningAwareOpenAiChatModel.class);
 
-	/** 当前实例所属供应方主键；{@code null} = 未接线，回放按 fail-closed 处理。 */
+	/**
+	 * 当前实例所属供应方主键；{@code null} = 未接线，回放按 fail-closed 处理。
+	 */
 	private final Long currentProviderId;
 
 	private final boolean supportsReasoning;
@@ -65,12 +67,16 @@ public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
 		return this.supportsReasoning;
 	}
 
-	/** 当前实例的供应方主键（诊断/接线断言用；{@code null} = 未接线）。 */
+	/**
+	 * 当前实例的供应方主键（诊断/接线断言用；{@code null} = 未接线）。
+	 */
 	public Long currentProviderId() {
 		return this.currentProviderId;
 	}
 
-	/** 父类负责标准消息、工具及 options；此处只替换 assistant 消息并保留完整请求。 */
+	/**
+	 * 父类负责标准消息、工具及 options；此处只替换 assistant 消息并保留完整请求。
+	 */
 	@Override
 	ChatCompletionRequest createRequest(Prompt prompt, boolean stream) {
 		ChatCompletionRequest parent = super.createRequest(prompt, stream);

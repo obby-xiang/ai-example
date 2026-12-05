@@ -185,7 +185,7 @@ public interface FrameStore {
      * <b>原子落档</b>（2026-10-30 Task 2 的核心）：<b>最终序号分配与归档在同一次 Redis 脚本里完成</b>，
      * 于是"分配序 == 归档序 == 交付序"，不存在"先取低号、被越过后改高号"的窗口。
      *
-     * <h2>为什么必须原子（旧口径的两个缺陷）</h2>
+     * <h2>为什么必须原子（两个缺陷）</h2>
      * <ol>
      * <li><b>交付号 ≠ 归档号</b>：两步式下 {@code INCR} 交出的号可能已被另一个实例的更高号越过，
      * 落档只能改号 —— 实时流用旧号、回放用新号，前端 {@code lastSeq} 与按号去重同时错位；</li>
@@ -326,7 +326,7 @@ public interface FrameStore {
     /**
      * 一次回读的结果：帧、是否降级（读失败）、是否<b>明确截断</b>。
      *
-     * <p><b>{@code truncated}</b>（2026-10-30 Task 2 返修，经 reattach 响应头
+     * <p><b>{@code truncated}</b>（经 reattach 响应头
      * {@code archive-trimmed} / {@code archive-from} / {@code archive-to} 暴露给前端）：
      * 本次回放<b>确实跳过了不可回放的区间</b> —— 判据是<b>真实裁剪低水位</b>
      * （{@code ai:xtrim}，由原子落档脚本在观察到"幸存首条被推高"时记录），

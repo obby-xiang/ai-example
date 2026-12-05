@@ -7,7 +7,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.Locale;
 
 /**
- * 资源互斥键名的<b>唯一生成入口</b>（B23L1 批③a / 裁决 7 的 L1 面）。
+ * 资源互斥键名的<b>唯一生成入口</b>（L1 面）。
  *
  * <h2>键形</h2>
  * <ul>

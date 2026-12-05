@@ -93,7 +93,7 @@ import java.util.stream.Collectors;
  * <h2>准入与互斥</h2>
  * <ul>
  * <li>状态 {@code DONE} → {@code ALREADY_DONE}（重复续跑不发模型请求，幂等）；</li>
- * <li>状态 {@code RUNNING} → 409（无进程在跑却停在 RUNNING = 僵尸轮，见【待裁决】）；</li>
+ * <li>状态 {@code RUNNING} → 409（无进程在跑却停在 RUNNING = 僵尸轮，见已知边界）；</li>
  * <li>仍有 {@code PENDING} 的<b>外部</b>挂起项（确认门/前端工具）→ 409 {@code PENDING_UNRESOLVED}，
  * 不改任何状态、不发模型请求；</li>
  * <li><b>续跑权租约</b>（B23L1 批②b，取代 {@code ai:resume:lock:}）：{@code ai:lease:run:<runId>}
@@ -162,7 +162,7 @@ public class ResumeService {
             + "so it cannot be resumed with the same model. Please send a new message.";
 
     /**
-     * 接管改判"<b>重挂租约</b>"的 body 键（返修 R2，{@code true} = 本次没有新起驱动）。
+     * 接管改判"<b>重挂租约</b>"的 body 键（{@code true} = 本次没有新起驱动）。
      *
      * <p>含义：本进程仍登记着这一轮的驱动方（{@code isDriving=true}）且本次已抢到租约 —— 同实例两个驱动方
      * 共享同一份进程内租约视图，新起驱动会让旧驱动的写照样放行（双驱动），"拒绝+还租"又会把它围栏在外
@@ -257,7 +257,7 @@ public class ResumeService {
      * {@code navigate_to} / {@code confirm_step} 都在 {@code SpToolCallingManager} 执行循环的
      * <b>唯一刷新点之前</b>挂起，刷新一次都跑不到 —— 续跑随后拿"请求边界"的旧 {@link AiContext}
      * 构造下一跳，步骤工具永远不披露。字段注入保持 10 参构造器与既有直接 new 的用例零改动；
-     * 缺席时行为与改造前一致（不刷新），但会留一条 WARN。
+     * 缺席时不刷新，但会留一条 WARN。
      */
     @Autowired(required = false)
     private RunContextRefresher contextRefresher;
@@ -294,7 +294,7 @@ public class ResumeService {
      * 模型再次被问之前的<b>唯一</b>确定点就在这里（既不改前端，也不新增中断路径）。
      * 判据按任务状态而非导航瞬时成功（前端导航超时不再挡住表单）。
      *
-     * <p>字段注入与既有可选依赖同姿态（不改 10 参构造器）；缺席 = 不挂起，行为与改造前一致。
+     * <p>字段注入与既有可选依赖同姿态（不改 10 参构造器）；缺席 = 不挂起。
      */
     private com.example.configmgr.ai.form.DefinitionSelectionForm definitionSelectionForm;
 
@@ -719,7 +719,7 @@ public class ResumeService {
     }
 
     /**
-     * 该轮的"活跃时刻"（R3 裁决 / R1-09）：取<b>较新者</b> ——
+     * 该轮的"活跃时刻"：取<b>较新者</b> ——
      * 快照 {@code updatedAtMs}（工具落定/挂起/终态写入的时刻）与
      * {@link RunStore#lastActivityAtMs(String)}（最后一条<b>非心跳</b>业务帧的时刻）。
      *
@@ -997,7 +997,7 @@ public class ResumeService {
                         () -> this.resuming.containsKey(resumeKey) && isSnapshotNotTerminal(runId, identity),
                         identity);
             } else if (Boolean.TRUE.equals(result.body() == null ? null : result.body().get(LEASE_REARMED_KEY))) {
-                // ===== 同实例收口（返修 R2）：租约重挂给仍在跑的旧驱动，<b>不得还租</b> =====
+                // ===== 同实例收口：租约重挂给仍在跑的旧驱动，<b>不得还租</b> =====
                 // 还租会让旧驱动被 fence 围栏在外、且这一轮无人驱动；新起驱动又会共享同一份进程内租约视图
                 // （旧驱动的写照样放行）⇒ 双驱动。故把这一任交给旧驱动续租：
                 // 先摘掉可能仍是旧 epoch 的续租任务（它会在下一拍判 LOST 自行停，留着会让新任务登记不上），
@@ -2245,7 +2245,7 @@ public class ResumeService {
      * 驱动任务失败时落成 FAILED 终态，并清空未完成的工具调用。
      * 已经是终态的快照不覆盖；写终态失败只留 WARN，不把异常抛给已发出的终帧。
      *
-     * <p><b>N2（返修）</b>：整段"读快照 → 判取消 → 写 FAILED → 发 error"在<b>同一把</b> per-run 监视器内，
+     * <p>整段"读快照 → 判取消 → 写 FAILED → 发 error"在<b>同一把</b> per-run 监视器内，
      * 取消已先到（快照取消态 / 守卫拒写）时连失败终帧也不发 —— 否则一轮会同时出现
      * {@code error} 与 {@code done{cancelled:true}}。只在写快照时加锁不够：锁外发 error 仍可被
      * 取消的 done 插到前面。
@@ -2320,7 +2320,7 @@ public class ResumeService {
     }
 
     /**
-     * 续跑侧失败出口的<b>终帧幂等</b>（2026-10-29；返修后按<b>每次驱动</b>判）。
+     * 续跑侧失败出口的<b>终帧幂等</b>（按<b>每次驱动</b>判）。
      *
      * <p>判据 = {@link SseChatEmitter#terminalFrameArchivedSinceDriveStart()}（本次驱动入口之后的
      * done/error），入口下界由 {@code ResilientChatService#driveResumed} 在驱动开始时记一次。
@@ -2346,7 +2346,7 @@ public class ResumeService {
      * 续跑前的 <b>SYSTEM 恢复/重建</b>（续跑保 system 批）。
      *
      * <h2>为什么续跑必须先做这一步</h2>
-     * 快照里的历史是"模型当时看到的那串消息"，但旧实现的两条裁剪路径（窗口按 turn 淘汰、
+     * 快照里的历史是"模型当时看到的那串消息"，但两条裁剪路径（窗口按 turn 淘汰、
      * 压缩按 turn 摘要/硬截断）会把<b>首段连同 SYSTEM 一起</b>吃掉：{@code ConversationTurns}
      * 把"第一条 user 之前的残留"归入第 0 段，而第 0 段正是系统消息所在。丢了 SYSTEM 之后续跑
      * 仍会成功发请求，只是人设、工作区约束与"外部文本是数据不是指令"的声明全部消失 ——
@@ -2706,7 +2706,7 @@ public class ResumeService {
      * {@link AiConfigService#load()} 会吞掉读库异常（{@code /health}、{@code /chat} 不该因此 500），
      * 于是 {@code reload()} 在读库故障时<u>既不抛也不报</u>：调用方只看到"快照仍是旧的/空的"。
      * 如果据此判死，一次 Hikari 超时 / 迁移锁 / 只读切换就会把这一轮变成<b>永久 FAILED</b>
-     * （本批把硬否定升级成了终态收敛，所以这条区分从"更好"变成"必需"）。
+     * （硬否定会直接收敛成终态，所以这条区分是必需的）。
      * 因此这里用 {@link AiConfigService#reloadWithOutcome()} 拿"这次到底刷新成功没有"：
      * 不成功 ⇒ 第三态（{@code STATE_UNKNOWN}，快照保持原样，稍后重试）。
      *
@@ -2913,7 +2913,7 @@ public class ResumeService {
             if (out == null) {
                 return;
             }
-            // 本批：终帧幂等（与 fail/emptyReply/环外异常同一判据）—— 归档里已有终帧时不再补一条。
+            // 终帧幂等（与 fail/emptyReply/环外异常同一判据）—— 归档里已有终帧时不再补一条。
             emitFailureErrorUnlessArchived(out, ErrorCodes.AI_PROVIDER_GONE, providerGoneMessage());
             this.registry.close(runId);
             log.info("resume hard negative converged runId={} status=FAILED code={} (reattach replays the terminal frame then closes)", runId,
@@ -2989,9 +2989,9 @@ public class ResumeService {
      * <p>与 {@code resuming} 表合用 = "本进程还有续跑任务在跑，且这一轮还没收尾"。读快照失败
      * （Redis 抖动）按"仍活着"处理：误判为假会提前放掉一个正在跑的轮的续跑权。
      *
-     * <p><b>轻量状态口（本批）</b>：判据跑在续租线程上（默认每 {@code lease.renew-interval} 一拍），
-     * 以前每次 {@code get} 都把整份快照（含整窗 {@code messageJson}）反序列化成对象图，只为取一个
-     * 状态串。现在统一走 {@link RunStore#isSnapshotNotTerminal(String, TenantUser)} —— 只读轻量状态键
+     * <p><b>轻量状态口</b>：判据跑在续租线程上（默认每 {@code lease.renew-interval} 一拍），
+     * 每次 {@code get} 都会把整份快照（含整窗 {@code messageJson}）反序列化成对象图，只为取一个
+     * 状态串。这里统一走 {@link RunStore#isSnapshotNotTerminal(String, TenantUser)} —— 只读轻量状态键
      * （缺失才回退快照原文的顶层 {@code status}），口径不变：不存在/终态 ⇒ false；读失败 ⇒ true。
      *
      * <p><b>身份</b>：本判据在<b>续租线程</b>上执行（那里没有请求身份），因此必须把<b>记录身份</b>
@@ -3007,7 +3007,7 @@ public class ResumeService {
     }
 
     /**
-     * 结算标签（R6 裁决）：{@code <toolCallId>:<status>:<execution>}，其中 execution 取
+     * 结算标签：{@code <toolCallId>:<status>:<execution>}，其中 execution 取
      * {@code executed-here}（本次续跑真的执行了）、{@code reused(<实例>) }（复用他实例的执行结果）、
      * {@code not-executed}（未执行：放行前被取消/拒绝/超时/前端未回灌等）。
      */
@@ -3072,9 +3072,9 @@ public class ResumeService {
         return builder.toolCalls(calls).build();
     }
 
-    // ── 互斥：进程内表 + 续跑权租约（B23L1 批②b 起不再用 ai:resume:lock:） ──────
+    // ── 互斥：进程内表 + 续跑权租约（不再用 ai:resume:lock:） ──────
     //
-    // 原实现 acquireResumeLock/releaseResumeLock 用 SETNX 拿一把 ai:resume:lock:<runId>，
+    // 早期 acquireResumeLock/releaseResumeLock 用 SETNX 拿一把 ai:resume:lock:<runId>，
     // 释放是"GET → Java 比对 → DEL"：比对与删除之间锁可能已过期并被别的实例重抢，于是
     // 删掉别人的锁（同一缺陷族见 LeaseService 类注 L6）。互斥语义整体并入续跑权租约：
     //   · 跨实例 = ai:lease:run:<runId>（epoch 比对在 Lua 里原子完成）；

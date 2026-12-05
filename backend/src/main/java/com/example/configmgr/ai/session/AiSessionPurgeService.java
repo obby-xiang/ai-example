@@ -104,7 +104,7 @@ import java.util.concurrent.CompletableFuture;
  * 任务/配置/provider/model/setting/KB/审计、资源锁 {@code ai:lock:*}、业务文件目录，
  * 以及<b>其它会话</b>的任何键/行/文件。本类没有任何通配删除、没有目录清空、没有 {@code FLUSHDB}。
  *
- * <h2>顺序（用户裁决）</h2>
+ * <h2>顺序</h2>
  * <b>先枚举 → 登记 durable pending → 装守卫 → H2 删 → 取消活跃 run → Redis 按 run 删 →
  * 上下文/附件/会话记录/草稿 →（仅主体无 errors/deferred 时）发现键 → 守卫保留期 + 移除 pending</b>。
  * 枚举失败<b>一个键都不删</b>；H2 删失败也不进入 Redis 删除（反馈表 DELETE 在自己的本地事务里）。

@@ -105,17 +105,16 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 /**
- * 单轮对话编排 + 韧性（S4.2 §2 {@code run/ResilientChatService}，本棒由 {@code AiChatService}
- * 更名演进而来 —— N1 裁决：韧性语义落在同一落点上，不另起一个平行的服务）。
+ * 单轮对话编排 + 韧性（{@code run/ResilientChatService}）。
  *
- * <h2>本棒新增的韧性四件套（移植自 SP-01d）</h2>
+ * <h2>韧性四件套</h2>
  * <ol>
  * <li><b>每轮/每次尝试重建请求</b>：尝试之间不复制任何"上一次的请求对象"——
  * {@code attemptStream} 每次被调用都重新组装（ChatClient 路径重读记忆窗口、重挂工具子集），
  * 因此重试不会把上一次的残留状态带进去；</li>
  * <li><b>双超时 + 段预算</b>（{@code app.ai.resilience.first-byte-timeout / inter-event-timeout /
  * total-budget}）：判定在 {@link StreamWatchdog}，首包与事件间分别计时；{@code total-budget}
- * 自 2026-10-21（决策看板 {@code :14}）为<b>段</b>预算 —— 挂起点段结束、恢复点段重置；</li>
+ * 为<b>段</b>预算 —— 挂起点段结束、恢复点段重置；</li>
  * <li><b>重试三条件</b>：次数未尽 <b>且</b> 预算未耗尽 <b>且</b> 本次尝试"未产出内容
  * 且无副作用"（副作用 = 本次尝试内工具开始执行过 {@link ToolActivityBeacon}，或台账在本次尝试
  * 之后新增了执行记录 —— 后者覆盖"执行完成、结果还没回填"的跨进程窗口）；</li>
@@ -124,12 +123,12 @@ import java.util.function.Predicate;
  * {@code returnDirect} 正常收流时不生成终帧，由捕获器的 park 标记优先进入既有挂起收尾，例外于本判断。</li>
  * </ol>
  *
- * <h2>两条硬规范（本棒的落地方式）</h2>
+ * <h2>两条硬规范</h2>
  * <ul>
  * <li><b>超时阈值 &gt; 最长工具耗时</b>：看门狗在工具执行期间（{@link ToolActivityBeacon#isActive}）
  * <b>完全不计静默</b>，工具退出后以退出时刻重新计时。配置值本身（默认 90s）可以小于挂起上限
  * （默认 120s）而仍然正确 —— 但"配置值应当直接大于最长工具耗时"这一更朴素的口径
- * 仍列为【待裁决】（见证据文档遗留项）。</li>
+ * 仍列为已知边界。</li>
  * <li><b>TCP 静默 FIN 按断流处理</b>：见上第 4 点；连接被重置/过早关闭（premature close /
  * reset / EOF）走异常路径，归为 {@code UPSTREAM_CONNECTION_BROKEN}，两者都进同一套重试判定。</li>
  * </ul>
@@ -153,7 +152,7 @@ public class ResilientChatService {
      * 保活心跳的节拍间隔（毫秒）：既是"模型生成中"的节拍，也是压缩期/上游静默期的节拍。
      *
      * <p><b>Task 5 Step 3 起</b>：节拍由 {@link TurnKeepalive} 的<b>独立定时器</b>产生，不再挂在
-     * 上游事件回调上（旧口径"每个上游事件至多补一帧"在上游不出事件时就等于没有保活）。
+     * 上游事件回调上（"每个上游事件至多补一帧"在上游不出事件时等于没有保活）。
      * 心跳仍不占业务 {@code seq}、不落事件归档 —— 与既有心跳契约逐字一致。
      */
     public static final long STREAMING_HEARTBEAT_MILLIS = 5000L;
@@ -313,12 +312,12 @@ public class ResilientChatService {
     private final ScheduledExecutorService cancelPollExecutor;
 
     /**
-     * 上下文压缩统一入口（上下文统计与压缩专项批①）。
+     * 上下文压缩统一入口。
      *
      * <p>
      * <b>字段注入</b>而非构造器参数：本类的构造器被三份既有 conformance/run 用例直接
      * {@code new}（{@code ChatTurnFrameSequenceConformanceTest} 等），改签名等于要求它们跟改
-     * —— 而"既有断言零删改"是本批的门禁。未注入（局部上下文/单测直接 new）时压缩与计量整体缺席，
+     * —— 而"既有断言零删改"是改造约束。未注入（局部上下文/单测直接 new）时压缩与计量整体缺席，
      * 帧里也就不带 {@code done.context}（"未装配"与"计量为 0"必须可区分）。
      */
     @Autowired(required = false)
@@ -337,7 +336,7 @@ public class ResilientChatService {
      * 业务知识库提示词后缀（业务知识问答 v1）。
      *
      * <p><b>字段注入</b>而非构造器参数：本类构造器被多份 conformance/run 用例直接 {@code new}
-     * （改签名等于要求它们跟改，而"既有断言零删改"是本批门禁）。缺席时（单测直接 new）
+     * （改签名等于要求它们跟改，而"既有断言零删改"是改造约束）。缺席时（单测直接 new）
      * 只是不注入知识段，与"知识库未启用"同形。
      */
     @Autowired(required = false)
@@ -815,7 +814,7 @@ public class ResilientChatService {
      */
     public void driveResumed(String runId, String sessionId, AiContext context, List<Message> history,
                              SseChatEmitter out) {
-        // 驱动入口（本批返修 I-2）：记一次归档下界。同一 runId 会被续跑/重挂驱动多次，
+        // 驱动入口：记一次归档下界。同一 runId 会被续跑/重挂驱动多次，
         // 上一次驱动留下的 error 不属于本次 —— 失败出口只认 seq 大于下界的终帧。
         if (out != null) {
             out.beginDrive();
@@ -2465,7 +2464,7 @@ public class ResilientChatService {
      * （FAILED + {@code EMPTY_REPLY}）。三形态（空串 / 纯空白 / 空文本但本轮用过工具）一律如此：
      * "用过工具"只说明这一轮做过事，不改变"模型没给出任何正文"这一事实。
      *
-     * <p><b>批次2 / AR-05：空回复的<b>一次</b>重试</b> —— 只有零正文、零副作用才允许再试一次；
+     * <p><b>空回复的<b>一次</b>重试</b> —— 只有零正文、零副作用才允许再试一次；
      * 无工具或本尝试全部工具均为结果完整的声明式 BACKEND READ。reasoning-only 也在同一边界内：
      * 首段思考作为前缀保留但不重发，retry 留在同一思考段内，第二次正文仍按原协议开段。
      * 写工具、未知风险、执行结果不明、已挂起工具轮、已到尝试上界或预算耗尽时不重试。
@@ -2631,7 +2630,7 @@ public class ResilientChatService {
                                       boolean lengthTruncated) {
         Object monitor = this.cancelFinalizer == null ? null : this.cancelFinalizer.finalizeMonitor(runId);
         if (monitor == null) {
-            // 轻装配/直接 new 的单测没有交棒器可提供监视器：维持单线程语义（与引入本批之前同形）。
+            // 轻装配/直接 new 的单测没有交棒器可提供监视器：维持单线程语义。
             finishSuccess(runId, sessionId, accumulator, attempts, watchdog, out, turn, correctionPrefix,
                     lengthTruncated);
             return;
@@ -3029,7 +3028,7 @@ public class ResilientChatService {
                         + "as unknown runId={} reread={} (no snapshot rewrite, no done frame)", runId,
                 persisted == null ? "(read failed or run absent)" : persisted.getStatus());
         int partialChars = accumulator == null ? 0 : accumulator.text().length();
-        // additive 明确字段（批次2 / AR-05）：这条 error 的语义是"终态暂不可确认"，不是普通失败。
+        // additive 明确字段：这条 error 的语义是"终态暂不可确认"，不是普通失败。
         // code 仍是既有的 AI_REDIS_UNAVAILABLE（真实故障码不动）；前端只能凭本键（或 turn_end=unconfirmed）
         // 进入中性视图，不得自行拿故障码猜"可能成功"。
         RunSnapshot transcriptSnapshot = ObjectUtils.defaultIfNull(persisted, localSnapshot);
@@ -3038,16 +3037,16 @@ public class ResilientChatService {
         if (transcriptSnapshot != null && transcriptHistory != null) {
             isRecordTranscript(runId, sessionId, transcriptHistory, true, "UNCONFIRMED", true, transcriptSnapshot);
         }
-        // 本批：出口统一走 emitFailureTerminal（发帧前判归档终帧），"恰好一条终帧"由归档而不是本地标记保证。
+        // 出口统一走 emitFailureTerminal（发帧前判归档终帧），"恰好一条终帧"由归档而不是本地标记保证。
         isEmitFailureTerminal(runId, out, code, messageFor(code), Map.of("unconfirmed", true), partialChars);
         emitTurnEnd(runId, sessionId, "unconfirmed", code, attempts, accumulator, turn, null);
     }
 
     /**
-     * <b>失败终帧的唯一出口</b>（2026-10-29；返修后按<b>每次驱动</b>判）：发 {@code error} 之前先问
+     * <b>失败终帧的唯一出口</b>（按<b>每次驱动</b>判）：发 {@code error} 之前先问
      * <b>本次驱动</b>有没有终帧。
      *
-     * <h2>判据（返修 I-2）</h2>
+     * <h2>判据</h2>
      * 用 {@link SseChatEmitter#terminalFrameArchivedSinceDriveStart()}，即"归档里 seq 大于<b>本次驱动
      * 入口</b>下界的 done/error"。不能用"整轮归档里有没有终帧"：同一 runId 会被续跑/重挂驱动多次，
      * 上一次驱动的 error 会把本次的 {@code textEnd}/{@code error} 整条吞掉。
@@ -3077,7 +3076,7 @@ public class ResilientChatService {
             log.warn("terminal frame archive state unreadable runId={} (lower bound unknown => continuing close as not archived)", runId);
         }
         out.isTextEnded(closeTextLength);
-        // 无 additive 键时走两参重载（与改造前逐字节同形：既有调用方/用例观察的是同一个方法）
+        // 无 additive 键时走两参重载（两参重载：既有调用方/用例观察的是同一个方法）
         if (MapUtils.isEmpty(extra)) {
             out.error(code, message);
         } else {
@@ -3309,7 +3308,7 @@ public class ResilientChatService {
     }
 
     /**
-     * <b>失败出口的取消优先守卫</b>（AR-05 / 批次2；三个 FAILED 写口共用）。
+     * <b>失败出口的取消优先守卫</b>（三个 FAILED 写口共用）。
      *
      * <p>三层判据：
      * <ol>
@@ -3393,7 +3392,7 @@ public class ResilientChatService {
      */
     private void emptyReply(String runId, String sessionId, Accumulator accumulator, int attempts, SseChatEmitter out,
                             TurnContext turn, boolean lengthTruncated, boolean createEntryCorrecting) {
-        // N2（返修）：与 {@link #fail} 同口径 —— "判取消 → 写终态 → 发 error"整段在 per-run 监视器内。
+        // 与 {@link #fail} 同口径 —— "判取消 → 写终态 → 发 error"整段在 per-run 监视器内。
         Object monitor = finalizeMonitor(runId);
         if (monitor == null) {
             emptyReplyLocked(runId, sessionId, accumulator, attempts, out, turn, lengthTruncated, createEntryCorrecting);
@@ -3447,7 +3446,7 @@ public class ResilientChatService {
             }
             recordFailureTerminal(snapshot, history);
         }
-        // 本批：失败出口统一走 emitFailureTerminal（发帧前判归档终帧）——
+        // 失败出口统一走 emitFailureTerminal（发帧前判归档终帧）——
         // 另一驱动方已落 done/error 时，这里不得把一轮翻成两条终帧。
         Map<String, Object> extra = new LinkedHashMap<>();
         if (lengthTruncated) {
@@ -3709,7 +3708,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 取消终局：快照转 CANCELLED，未决条目落 CANCELLED **并补裁决帧**（S5），终帧
+     * 取消终局：快照转 CANCELLED，未决条目落 CANCELLED **并补裁决帧**，终帧
      * {@code done{cancelled:true}}。主动停止整轮的半截正文带 {@code stopped}；HITL 拒绝或放弃
      * 当前动作虽复用 CANCELLED run 终态，但不写该标记，工具配对与零副作用语义不变。
      *
@@ -3727,7 +3726,7 @@ public class ResilientChatService {
                                 StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn, boolean userStopped) {
         // 交棒执行体与本驱动线程可能同时收尾同一轮（交棒刚取到租、本线程的写门又恰好恢复）：
         // "读快照判终态"与"写终态"必须原子，否则两边都读到 SUSPENDED ⇒ 两条终帧。
-        // 未装配交棒器（轻装配/直接 new 的单测）时不加锁，与引入本批之前逐字同形。
+        // 未装配交棒器（轻装配/直接 new 的单测）时不加锁。
         Object monitor = this.cancelFinalizer == null ? null : this.cancelFinalizer.finalizeMonitor(runId);
         if (monitor == null) {
             cancelTerminalLocked(runId, sessionId, accumulator, attempts, watchdog, out, turn, userStopped);
@@ -3858,8 +3857,8 @@ public class ResilientChatService {
                     + "runId={} handed={} (no frames from this thread; handoff re-acquires the lease and writes CANCELLED + terminal frame)", runId, handed);
             return;
         }
-        // 未装配交棒器（轻装配/直接 new 的单测）：保持旧口径继续走 —— 出帧仍会被写门丢弃，
-        // 结算/轮末照发，行为与引入本批之前逐字同形。
+        // 未装配交棒器（轻装配/直接 new 的单测）：保持原口径继续走 —— 出帧仍会被写门丢弃，
+        // 结算/轮末照发，行为不变。
         try {
             emitCancelOutcomes(runId, out, cancelledPendings);
             // park 结算（独立复审 M-2′）：取消是这些卡的终局 —— 批循环早在 park 处穿出，这条
@@ -3893,7 +3892,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 批G · S5：取消时给每个**尚未决策**的挂起条目补裁决帧，让任何再连接的客户端（重挂/刷新）
+     * 取消时给每个**尚未决策**的挂起条目补裁决帧，让任何再连接的客户端（重挂/刷新）
      * 都能收敛卡面。
      *
      * <p>
@@ -3918,9 +3917,9 @@ public class ResilientChatService {
      * 同 {@link #emitCancelOutcomes(String, RunStore, SseChatEmitter)}，但收敛后的条目清单由调用方提供
      * （只补帧，不再读/写条目表）。
      *
-     * <p>为什么要这个重载（L-75 / N8）：{@code cancelTerminal} 必须**先**收敛条目（否则记忆里的
+     * <p>为什么要这个重载：{@code cancelTerminal} 必须**先**收敛条目（否则记忆里的
      * 段级 `decision` 读不到 cancel），再补帧、再结算 park。清单因此在收口处读一次、两处复用；
-     * 旧实现让本重载又 {@code cancelPendings} 一次、又整表读一次，同一轮取消最多 4 次条目表往返。
+     * 让本重载又 {@code cancelPendings} 一次、又整表读一次，同一轮取消最多 4 次条目表往返。
      * 三参版本保持原语义（自己收敛、自己读），既有用例零改动。
      */
     static int emitCancelOutcomes(String runId, SseChatEmitter out, List<PendingToolCall> cancelledEntries) {
@@ -3959,7 +3958,7 @@ public class ResilientChatService {
     }
 
     /**
-     * {@code done.model} 的口径（批③ 裁决 F3）：<b>上游回显优先，回落本轮解析值</b>。
+     * {@code done.model} 的口径：<b>上游回显优先，回落本轮解析值</b>。
      *
      * <p>
      * 上游可能回显一个别名（厂商侧的 model 字段）或干脆不回显：前者是"这一轮真的跑了谁"的最强证据，
@@ -4051,7 +4050,7 @@ public class ResilientChatService {
      */
     private void fail(String runId, String sessionId, StreamViolationException violation, int attempts, boolean emitted,
                       boolean sideEffect, Accumulator accumulator, SseChatEmitter out, TurnContext turn) {
-        // N2（返修）：整段"判取消 → 写终态 → 发终帧"必须在<b>同一把</b> per-run 监视器里。
+        // 整段"判取消 → 写终态 → 发终帧"必须在<b>同一把</b> per-run 监视器里。
         // 只在写快照时加锁不够：锁内写 FAILED、锁外发 error，取消侧的 done{cancelled:true} 仍可插到
         // 两者之间 ⇒ 一轮两条终帧。synchronized 可重入 ⇒ 内部再进 cancelTerminal /
         // failRunUnlessCancelled 安全；轻装配（无交棒器）维持单线程语义。
@@ -4097,7 +4096,7 @@ public class ResilientChatService {
         // 再发终帧。否则"已产出半截正文后上游报错"会让运行以一条仍开着的文本消息收尾
         // （ag-ui 的 open-message-at-run-finished 判据：运行关闭前，它打开的一切都必须先关闭）。
         // 未开过段（纯工具轮 / 未产出正文）时 textEnd 是幂等空操作。
-        // 本批：出口走 emitFailureTerminal —— 归档里已有终帧（另一驱动方已收尾）时连 textEnd 都不发。
+        // 出口走 emitFailureTerminal —— 归档里已有终帧（另一驱动方已收尾）时连 textEnd 都不发。
         Map<String, Object> terminalExtra = null;
         if (accumulator != null && accumulator.isFinish() == UpstreamErrorClassifier.Finish.LENGTH) {
             terminalExtra = new LinkedHashMap<>();
@@ -6228,7 +6227,7 @@ public class ResilientChatService {
     /**
      * 本轮 <b>SYSTEM 文本</b>的唯一构造点（首轮与"续跑重建"共用）。
      *
-     * <p>为什么必须收敛成一个方法：续跑的快照里可能已经没有 SYSTEM（旧实现的窗口/压缩会把首段
+     * <p>为什么必须收敛成一个方法：续跑的快照里可能已经没有 SYSTEM（窗口/压缩会把首段
      * 连同 system 一起淘汰），要在续跑时重建；若重建逻辑与首轮各写一份，就会出现"首轮一套人设、
      * 续跑另一套"的静默分叉。分段顺序为 SYSTEM → 能力规则 → KB → 语言 → 工作区。
      *
@@ -6401,7 +6400,7 @@ public class ResilientChatService {
      *
      * <p><b>口径</b>：窗口 = {@code turn_accepted} 那一行 → {@code turn_start} 这一行。它因此<b>含</b>
      * 开始前的本地装配（记忆窗口读 + 请求前压缩 + 快照写）—— 那几段既不是模型也不是工具，若无本数
-     * 就整段不可见。要再拆出"纯池排队"需第三个时间戳，本批不加（手册同口径登记）。
+     * 就整段不可见。要再拆出"纯池排队"需第三个时间戳，当前不加。
      *
      * @param turnStartAtMs {@code turn_start} 的发射时刻（调用点取 {@code now}）
      */
@@ -6482,11 +6481,11 @@ public class ResilientChatService {
     /**
      * 按（可带派生后缀的）码取用户文案。
      *
-     * <p><b>批次2 / AR-05 口径修正：中文派生码按完整码文案。</b>派生码（{@code <base>_AFTER_PARTIAL} /
+     * <p><b>中文派生码按完整码文案。</b>派生码（{@code <base>_AFTER_PARTIAL} /
      * {@code <base>_AFTER_TOOL_SIDE_EFFECT}）在 {@code messages_zh.properties} 与
      * {@code messages_en.properties} 里都有一份<b>更精确</b>的文案（"已显示的内容不完整" /
-     * "且本轮已有工具执行；请先核对结果"）。旧实现只对 en 查完整码、zh 恒回落基础码短句 ——
-     * 同一个码在中英两侧说了两件事。现在两侧同源：<b>完整码优先</b>，缺键才回落基础码白名单。
+     * "且本轮已有工具执行；请先核对结果"）。只对 en 查完整码、zh 恒回落基础码短句时，
+     * 同一个码在中英两侧说了两件事。两侧因此同源：<b>完整码优先</b>，缺键才回落基础码白名单。
      *
      * <p>基础码（不带后缀）的中文仍用 {@link #SAFE_FAILURE_MESSAGES} 的白名单短句（逐字不变），
      * 只有派生码走完整码查表 —— 这样"精确化"只作用在需要它的地方，不搬运既有文案。
@@ -6638,7 +6637,7 @@ public class ResilientChatService {
         out.put("interEventTimeout", String.valueOf(config.getInterEventTimeout()));
         out.put("maxAttempts", config.getMaxAttempts());
         out.put("totalBudget", String.valueOf(config.getTotalBudget()));
-        // 确认门已无等待上限（裁决 2026-10-20），故不再报告 confirmTimeout；
+        // 确认门已无等待上限，故不再报告 confirmTimeout；
         // 前端工具键只对即时执行类前端工具有意义（generative_form 豁免）。
         out.put("frontendToolTimeout", String.valueOf(this.properties.getHitl().getFrontendToolTimeout()));
         out.put("watchdogTickMillis", StreamWatchdog.TICK_MILLIS);

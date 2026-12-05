@@ -27,9 +27,9 @@ import java.util.function.Function;
  * 因为逐键 try 下"某键失败"不应改变其余键的续期）。</li>
  * <li>{@link Renewal#READ}：任何实例的读/决策（{@code touchActiveRun}）在心跳面<b>之上追加</b>的键
  * （与心跳面不重叠，避免同一键一拍发两次 EXPIRE）：契约位 {@code ai:req} / 决策 guard {@code ai:decided} /
- * fence {@code ai:fence:run} + <b>本批并入的 {@code ai:cancel}</b>（用户裁定：取消信号随会话共亡
+ * fence {@code ai:fence:run} + <b>{@code ai:cancel}</b>（取消信号随会话共亡
  * —— 它不该比会话先死）+ <b>取号计数器 {@code ai:lease:epoch}</b>（必须与 fence 同面：号比 fence
- * 先过期 = 新租约从 1 起算、被残留 fence 拒死，评审 I-1 的变体）。</li>
+ * 先过期 = 新租约从 1 起算、被残留 fence 拒死）。</li>
  * <li>{@link Renewal#WRITE}：随写续期（写路径各自 SET/EXPIRE 整额 TTL）。只登记，不参与上面两个面。</li>
  * </ul>
  *
@@ -39,7 +39,7 @@ import java.util.function.Function;
  * <li><b>短命协调键</b>：{@code ai:lock:task|job:* } 与 {@code ai:lease:run:*}（短临界区/租约，不随会话续期）。</li>
  * </ul>
  *
- * <h2>两套数字要说清（评审 Minor 2；当前为 16 / 13）</h2>
+ * <h2>两套数字要说清（当前为 16 / 13）</h2>
  * <ul>
  * <li><b>本表的 run 级登记 = 16 条</b>（见 {@link #RUN_KEY_COUNT}）：快照 / 轻量状态 / 待决 / seq /
  * 事件 Stream（心跳 5）＋ req / decided / fence / cancel（读侧 4）＋ beat / ledger / idem / activity /
@@ -59,7 +59,7 @@ import java.util.function.Function;
  * {@code ai:seq:} / {@code ai:xevents:} / {@code ai:lease:run:} /
  * {@code ai:fence:run:} / {@code ai:req:} / {@code ai:decided:} / {@code ai:lease:epoch:}（取号）。
  * 三条多键脚本靠它同槽：{@code FENCED_SET}（快照+fence）、{@code IDEM_PUSH}（台账+索引）、
- * {@code ACQUIRE}（租约+计数器 —— 号与占用必须同序，评审 I-1）；{@code deleteRun} 的 13 键
+ * {@code ACQUIRE}（租约+计数器 —— 号与占用必须同序）；{@code deleteRun} 的 13 键
  * {@code DEL} 也靠它回到"一条命令、原子生效"。
  * 取键一律走 {@link RunStore#runScopedKey(String, String)}（{@code RedisFrameStore} 的两族键同理）；</li>
  * <li><b>裸前缀 + 身份段</b>（{@code ai:beat:} / {@code ai:activity:} /
@@ -93,7 +93,7 @@ public final class SessionKeyRegistry {
 		/**
 	 * 读/决策触发的续期（<b>心跳面之上追加</b>：契约位 2 + fence + 取号计数器 + 取消信号 = 5；
 	 * 与心跳面不重叠）。取号计数器必须跟 fence 同面：号一旦比 fence 先过期，新租约就会从 1 起算
-	 * 并被残留 fence 拒死（评审 I-1 的变体）。
+	 * 并被残留 fence 拒死。
 	 */
 		READ,
 

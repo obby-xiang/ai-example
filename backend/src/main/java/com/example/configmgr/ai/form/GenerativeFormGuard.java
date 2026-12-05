@@ -280,7 +280,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 		JsonNode values = parse(resultJson);
 		List<AttachmentRef> refs = attachmentRefs(form, values);
 		if (refs.isEmpty()) {
-			// NEW-2（返修二轮）：refs 为空既可能是"确实没传附件"，也可能是"入参/回灌解析失败"。
+			// refs 为空既可能是"确实没传附件"，也可能是"入参/回灌解析失败"。
 			// 收口回收若照删，后者会把用户已上传的附件当"未提交"删光 —— 这里 fail-safe：不消费、不回收。
 			// 代价只是这些件留到登记 TTL（或会话销毁），安全方向是多留不漏删。
 			if (log.isDebugEnabled()) {
@@ -455,7 +455,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 	/**
 	 * 一次性件被消费后已无第二次读取机会：删除落盘文件，避免附件目录只增不减。
 	 *
-	 * <p>登记簿里存的是<b>相对存储键</b>（新上传件）或历史绝对路径（迁移前登记）：两者都交给
+	 * <p>登记簿里存的是<b>相对存储键</b>（新上传件）或历史绝对路径（早期登记）：两者都交给
 	 * {@code FileStorageService#delete} 经 {@code resolve} 还原成本实例路径，调用方不拼路径。
 	 *
 	 * <p>删盘失败只告警、不回滚"已消费"结论（登记已删、墓碑已置位，重试也拿不回文件）；

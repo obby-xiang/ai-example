@@ -38,7 +38,7 @@ import java.util.function.Supplier;
  * 改为整体标记成一份合法 JSON（{@link TruncationContract#jsonMarker}，含 {@code preview} 头部分片）。</li>
  * </ul>
  *
- * <h2>挂账（本批不做）</h2>
+ * <h2>未实现</h2>
  * 超大结果的 <b>spill</b>（模型只拿 handle + 预览，正文落对象存储/本地文件，模型按需分段取回）
  * 与 <b>SSE 帧分片/续帧协议</b>不在本期范围：前者要新存储面与工具协议扩展，后者要前后端同时改
  * 帧消费逻辑，工作量均超出"双通道对齐"本身。本类与 {@code FrameSizeLimiter} 已把"截断"表达成

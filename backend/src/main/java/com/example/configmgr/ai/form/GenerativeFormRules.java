@@ -75,7 +75,7 @@ import java.util.regex.Pattern;
  * {@code form} 序列化 ≤ {@value #MAX_FORM_CHARS} 字符；
  * 回灌值 JSON ≤ {@value #MAX_RESULT_CHARS} 字符（两者都在模型上下文与前端渲染的成本上限之内）。
  *
- * <h2>前端同源约束（本批口径）</h2>
+ * <h2>前端同源约束</h2>
  * 前端 {@code types/form-schema.ts} 与这里对同一条规则给出<b>同一判据</b>：纯空格算空、
  * 200 字上限（longText 2000）、字段 ≤20 / 选项 ≤50 —— 避免"前端放行、后端 400"的两套口径。
  */
@@ -197,7 +197,7 @@ public final class GenerativeFormRules {
     public static final Set<String> OPTION_SOURCE_IDS = Set.of("definition_fields", "definitions");
 
     /**
-     * 字段键黑名单：<b>原型污染键</b>（与前端 {@code FORBIDDEN_FIELD_KEYS} 拦截口径一致，红队问题 3）。
+     * 字段键黑名单：<b>原型污染键</b>（与前端 {@code FORBIDDEN_FIELD_KEYS} 拦截口径一致）。
      *
      * <p>三者都能通过 {@code KEY_PATTERN}，但赋到 JS 对象上会改写 {@code Object.prototype} 或取不到值，
      * 前端防御性解析会因此丢掉整张表单 —— 对模型表现为一次无声的取消。后端在此一并拒绝，
@@ -225,7 +225,7 @@ public final class GenerativeFormRules {
     public static final int MAX_TEXT_VALUE_CHARS = 200;
 
     /**
-     * longText（textarea variant）的硬顶（本批新增；前端同源）。
+     * longText（textarea variant）的硬顶（前端同源）。
      */
     public static final int MAX_LONGTEXT_VALUE_CHARS = 2000;
 

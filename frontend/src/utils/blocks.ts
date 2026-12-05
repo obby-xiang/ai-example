@@ -54,7 +54,7 @@ function isActivityPart(part: MessagePart): part is ActivityPart {
 }
 
 /**
- * defaultExpanded 判定（R-154 #13+14 → 2A 批裁决 §15 K12 → r15 直裁）：
+ * defaultExpanded 判定：
  * ① requiresAction === true ⇒ true（强制展开，R4-5 + D-C6，手动收起不生效）；
  * ② 已决 HITL 段（{@link readOnlyDefaultExpanded}）⇒ 多态一律折叠；
  * ③ 其余（含 reason 非空、pending/running 进行中、纯 reasoning 段）一律 false。

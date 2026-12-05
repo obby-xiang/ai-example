@@ -1953,14 +1953,14 @@ function backToBottom(): void {
 const USER_MSG_MAX_HEIGHT_PX = 184
 
 /** S4 折叠态类 → S5a 项 6：限高 184px + 裁切 + 底部渐隐。
- *  2A 批（裁决 §14.4）：**用户长消息折叠 184px / 8 行维持不变**（本轮唯一不加双约束的限高族）。
+ *  **用户长消息折叠 184px / 8 行保持不变**（本轮唯一不加双约束的限高族）。
  *  遮罩改**绝对值**写法 `calc(100% - 90px)`（末 90px 渐隐，与折叠高度解耦 —— 以后再调高度不必再
  *  改百分比；v7.7 终裁口径）。 */
 const USER_MSG_COLLAPSE_CLASS = 'max-h-[184px] overflow-hidden [mask-image:linear-gradient(to_bottom,#000_calc(100%_-_90px),transparent)]'
 
 /** md-body 修正类（S4 项 3）：末块下外边距归零；用户侧另加字号直命中（根容器自身声明 13.8px
  *  会压继承，S2 遗留 13.5px 未真生效 ⇒ 用内部选择器直命中 p/li）。
- *  R-165 S5a 项 4：代码块 `pre` 纯限高内滚；2A 批（裁决 §14.4 代码族）改双约束
+ *  代码块 pre 纯限高内滚；代码族改双约束
  *  `min(280px,35vh)` ——`figure.code>pre` 的任意变体特异度高于渲染层注入在 `pre` 自身上的
  *  排版类，故无需 `!`（同值也保证 degraded 路与正常路一致）。
  *  R-165 S5c：末块外边距的**声明方**已是渲染层注入的工具类（markdown.ts `MD_P_CLASS` 等），
@@ -3057,7 +3057,7 @@ const MMD_PAN_CLASS = 'mmdc-pan [transform:translateX(var(--px,0px))_translateY(
 const MMD_STAGE_CLASS = 'mmdc-stage'
 const MMD_SOURCE_PANE_CLASS = 'mmdc-pane hidden'
 /** 源码态：小标题行 + 复制源码图标钮（24px 档）+ mono 盒双约束 `min(280px,35vh)` 内滚
- *  （2A 批裁决 §14.4 代码族，与代码块限高同口径）。 */
+ *  （与代码块限高同口径）。 */
 const MMD_SOURCE_BAR_CLASS = 'flex items-center gap-[6px] border-0 border-b border-solid border-[#eef0f3] bg-[#fbfbfc] px-[10px] py-[5px] text-[11px] text-[#8b949e]'
 /** mono 盒用 `div`（非 demo 的 `pre`）：preflight 关闭下 `<pre>` 吃 UA 默认外边距，且
  *  `.ai-chat .md-body pre`(0,2,1) 会压过全部 Tailwind 版式类（padding/字号/行高需 5 个 `!`）；
@@ -4575,7 +4575,7 @@ function faceReasonText(part: ToolPart): string {
 }
 
 /**
- * 工具展示名（S2 收口）：`tool.<name>.title` 是唯一来源（zh 值与迁移前 `TOOL_LABELS` 逐字一致）。
+ * 工具展示名：`tool.<name>.title` 是唯一来源（zh 值与既有 `TOOL_LABELS` 逐字一致）。
  * 缺键时使用业务化通用名称，不渲染内部工具名或资源键。
  */
 function toolLabel(name: string): string {
@@ -4907,7 +4907,7 @@ async function rateMessage(m: ChatMessage, rating: 1 | -1): Promise<void> {
     next.set(m.id, finalRating)
   }
   feedbackState.value = next
-  // R-163 收口修 F2：上报携被评价消息正文前 200 字符快照（人工复盘可读摘要）
+  // 上报携被评价消息正文前 200 字符快照（人工复盘可读摘要）
   const saved = await ai.submitFeedback(m.id, finalRating, takeGraphemePrefix(m.content, 200).text)
   if (!saved) {
     // 服务端没记上 ⇒ 本地态不得停在"已选中"
@@ -5195,7 +5195,7 @@ function onGateAckChange(toolCallId: string, event: Event): void {
 /**
  * 提交一次人工裁决（放行 / 拒绝）。
  *
- * 2A 批（裁决 §3 缺陷④ / §9 K1）：H1 **无理由框** —— 拒因输入框整段删除，拒绝只提交
+ * H1 **无理由框** —— 拒因输入框整段删除，拒绝只提交
  * 固定口径 `用户拒绝执行`（后端 reason 字段仍为可选，契约不变；「修正走会话」）。
  *
  * 审批身份（调研 §3.9 ③）：`toolCallId` 由按钮所在卡片逐段传入 —— 多卡并存时不得回落到

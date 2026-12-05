@@ -28,7 +28,7 @@ import java.util.Map;
  *
  * <p>
  * 三参构造器是<b>刻意保留</b>的：既有的 24 处 {@code new AiChatRequest(...)}（控制器归一化换新
- * record + 23 处测试）不必因为本批新增字段而改动。
+ * record + 23 处测试）不必因为新增字段而改动。
  *
  * @param sessionId       页签会话 id（记忆窗口的 CONVERSATION_ID）：必须是正十进制 {@code long}
  *                        字符串，由 {@code AiSessionService#requireValidSessionId} 在入口校验；
@@ -38,7 +38,7 @@ import java.util.Map;
  * @param modelId         本轮模型名（null/空白 = 用默认解析链）
  * @param params          本轮参数覆盖（null = 全部用全局默认）
  * @param clientRequestId 客户端请求 id（停止闭环 additive 字段；前端发送前生成并持久化，
- *                        后端据此在 run 创建前绑定/识别取消墓碑。null = 旧客户端，行为与改造前一致）
+ *                        后端据此在 run 创建前绑定/识别取消墓碑。null = 旧客户端，行为不变）
  */
 public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
                             @JsonProperty("message") String message, @JsonProperty("context") Context context,

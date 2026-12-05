@@ -181,7 +181,7 @@ public final class TurnBudgetPlan {
 		 * 该判定若以失败收尾，应使用的错误码（C13 第 5 项）。
 		 *
 		 * <p><b>收尾被无视 ≠ 真越窗</b>：{@link #REASON_WRAP_UP_IGNORED} 是"模型在被要求收尾后仍反复
-		 * 要工具"（硬上界命中），与"prompt 真的吃掉了整窗"是两件事。旧实现两者共用
+		 * 要工具"（硬上界命中），与"prompt 真的吃掉了整窗"是两件事。两者若共用
 		 * {@code CONTEXT_OVERFLOW}，用户被告知"开新会话"、运维去查窗口 —— 都指错了方向。故前者用
 		 * 已登记的 {@code TOOL_BUDGET_EXHAUSTED}（与轮内被拦下的工具调用同一个原因码）。
 		 */

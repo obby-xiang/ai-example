@@ -20,7 +20,7 @@ import java.util.List;
  * <li>只认<b>前缀</b>：历史开头的连续 {@code SYSTEM} 属于系统段（与首轮构造
  *     {@code [system] + memory + [user]} 同形）；</li>
  * <li>裁剪/摘要/硬截断都只处理其后的 body，最后把系统段原样复位到最前；</li>
- * <li>没有系统段时行为与改造前完全一致（body 即全量，返回同一引用）。</li>
+ * <li>没有系统段时 body 即全量，返回同一引用。</li>
  * </ul>
  */
 public final class SystemMessages {

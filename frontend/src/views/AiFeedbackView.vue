@@ -74,7 +74,7 @@ function ratingLabel(rating: number): { text: string; cls: string } {
 }
 
 /**
- * R-163 收口修 F2：消息摘要 = 正文快照（excerpt，人工复盘可读）。
+ * 消息摘要 = 正文快照（excerpt，人工复盘可读）。
  */
 function summaryOf(item: AiFeedbackEntry): string {
   return item.excerpt && item.excerpt.trim() !== ''

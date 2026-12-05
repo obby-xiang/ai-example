@@ -712,7 +712,7 @@ export function outcomeStatus(outcome: unknown): ToolRunStatus | null {
 }
 
 /**
- * `confirm_decision` 帧的门结局（2A 挂账①）：**帧 status/decision 是唯一来源**。
+ * `confirm_decision` 帧的门结局：**帧 status/decision 是唯一来源**。
  *
  * 后端实发（`SseChatEmitter#confirmDecision`）：`decision` ∈ {approve, reject, cancel}
  * （ConfirmGate 的三处发口），`status` ∈ {APPROVED, REJECTED, CANCELLED}。
@@ -729,7 +729,7 @@ type ConfirmOutcome =
 function confirmDecisionOutcome(frame: { decision?: unknown; status?: unknown }): ConfirmOutcome | null {
   const status = typeof frame.status === 'string' ? frame.status.toUpperCase() : ''
   const decision = typeof frame.decision === 'string' ? frame.decision.toLowerCase() : ''
-  // 2A 收口修 MINOR-1：**具体终态 status 先于 decision 词表**。后端 cancel 对非 PENDING 条目
+  // **具体终态 status 先于 decision 词表**。后端 cancel 对非 PENDING 条目
   // 仍发 decision='cancel' + 真实 status（APPROVED/EXECUTED/REJECTED/…）的帧 —— 若让 decision
   // 先行，会把「已批准（后执行失败）」「已拒绝」等真实结局误读成「已取消 → 卡面已超时」。
   if (status === 'APPROVED' || status === 'EXECUTED') {
@@ -810,7 +810,7 @@ export function canWriteSubmittedValuesToMessage(
     message.parts.splice(index, 1, {
       ...part,
       submittedValues: values,
-      // 2A 批（裁决 §3 缺陷①）：GF 提交同样记 `decidedAt`（**数据层记录，卡面不渲染** ——
+      // GF 提交同样记 `decidedAt`（**数据层记录，卡面不渲染** ——
       // r10 起卡头只留状态徽标 + 摘要 + chevron，时间不上卡面）。
       ...(part.decidedAt === undefined ? { decidedAt } : {}),
       requiresAction: false
@@ -837,7 +837,7 @@ export function canWriteSubmittedValuesToMessage(
  *   否则 **outcome 八态（I1）** > 帧 `status`（后端 PendingToolCall 大写实发值）> failed；
  * - `confirm_decision`：**帧 status/decision 优先**（REJECTED → rejected、CANCELLED → cancelled、
  *   APPROVED/EXECUTED → running + decision='approved'）；二者皆缺则不动段，
- *   超时帧对已落定段 first-wins（2A 挂账①）。
+ *   超时帧对已落定段 first-wins。
  */
 export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
   switch (frame.type) {
@@ -1027,7 +1027,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       })
       break
     case 'confirm_decision': {
-      // 2A 挂账①：结局以帧 status/decision 为准（REJECTED→rejected / CANCELLED→cancelled /
+      // 结局以帧 status/decision 为准（REJECTED→rejected / CANCELLED→cancelled /
       // APPROVED→running）。二者皆缺 ⇒ 无可翻译结局，不动段。
       const resolved = confirmDecisionOutcome(frame)
       if (resolved === null) {
@@ -1056,7 +1056,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         })
       } else {
         // 放行后工具立刻进入执行（工具卡转"调用中"，结果帧随后落定）。决策元数据一并落段，
-        // 供 readOnlyStateOf 的「已批准 · 执行失败」分支读（2A 挂账③）。
+        // 供 readOnlyStateOf 的「已批准 · 执行失败」分支读。
         upsertToolPart(message, {
           toolCallId: frame.toolCallId,
           name: frame.name,
@@ -1083,7 +1083,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       })
       break
     case 'frontend_tool_result': {
-      // F1（收口修）：帧的 `status` 是后端对该次调用的**终态裁决**（实发值见 frontendResultStatus
+      // 帧的 `status` 是后端对该次调用的**终态裁决**（实发值见 frontendResultStatus
       // 的注释）。旧 `ok` 布尔只表示"回灌已收到"，前端不消费；把它当成功/失败判据会让
       // 取消/超时/入参被拒四类终态全落成"执行失败"。
       // 本地已终态的段（含乐观 cancelled 与批3③a 的 unknown）first-wins：不得被回执帧改写成
@@ -1097,7 +1097,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         || existing?.status === 'blocked' || existing?.status === 'succeeded'
         || existing?.status === 'expired' || existing?.status === 'cancelled'
         || existing?.status === 'unknown' || existing?.status === 'skipped'
-      // 治理 P0-1 I1（收口修）：回执帧补齐 outcome 四字段后，结局以 outcome 为准（复用单表）——
+      // 回执帧补齐 outcome 四字段后，结局以 outcome 为准（复用单表）——
       // 后端回帧 status 仍是 FRONTEND_RESULT，若让旧表先行，失败结局会被盖成成功。
       // 契约增量：status='SKIPPED' 与 outcome='skipped' 同义；结局只认 outcome / status。
       const frameStatus: ToolRunStatus = frame.outcome === 'skipped' || frame.status === 'SKIPPED'

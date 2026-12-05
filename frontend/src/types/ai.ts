@@ -124,7 +124,7 @@ export interface FrontendToolResultRequest {
   /** 结果来源标注（默认 http-post），仅用于留档 */
   source?: string
   /**
-   * GF-B（GFa 裁决 #2，可选字段）：true = 用户放弃 / 渲染器不可用 ——
+   * GF-B（可选字段）：true = 用户放弃 / 渲染器不可用 ——
    * 条目立刻落 FRONTEND_CANCELLED，不必等超时；与提交共用同一幂等入口。
    */
   cancelled?: boolean
@@ -702,7 +702,7 @@ export interface ToolPart extends MessagePartBase {
    * R-158 #10：HITL 只读回执元数据（confirm()/submitGenerativeForm 写回，随段持久化，
    * 历史/镜像/过期降级的 spread 重建语义下保留；旧数据缺省 ⇒ 徽标从 status 派生）。
    *
-   * 2A 挂账①：`timeout` 已随确认门去超时退场，当前决策只有 approved / rejected / cancel。
+   * `timeout` 已随确认门去超时退场，当前决策只有 approved / rejected / cancel。
    * 批G · S13：`cancel` 是**用户决策**的第三种门结局（停止/取消收尾，闸门未开、本次未执行）——
    * 卡面「✗ 已取消」；缺省时 `cancelled` 段仍按 K2 归未批准收尾（已超时）。
    */

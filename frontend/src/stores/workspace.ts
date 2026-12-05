@@ -659,7 +659,7 @@ async function isCurrentTaskReadOnly(workspace: ReturnType<typeof useWorkspaceSt
   if (status !== 'COMPLETED' || workspace.taskId === null || workspace.taskType === null) {
     return false
   }
-  // R-137 收口修 R-1（口径差明示）：此处判「该类型**最近一条**作业 COMPLETED」；后端终态守卫
+  // 口径差明示：此处判「该类型**最近一条**作业 COMPLETED」；后端终态守卫
   // （JobService/TaskService 的 assertTaskNotFinalized）判「**存在任一** COMPLETED 最终作业」。
   // 发散方向仅「后端拒而前端放行」，且该状态在终态机下不可达（最终作业成功后任务即 COMPLETED、
   // 守卫拒新建；失败/取消均经 applyJobOutcome 联动改任务态），实际影响仅限遗留脏数据窗口。
@@ -855,7 +855,7 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
         const job = await jobsApi.createJob(event.taskId, event.jobType)
         if (event.jobType === 'PUBLISH') {
           // Q4 / R-94 范围 B：发布冲突是**异步形态**（恒 201），必须等作业终态后查 issues 组明细摘要。
-          // 取消链路 = dispose 形态（C1 收口修对齐 M4，唯一机制）：持有 dispose，
+          // 取消链路 = dispose 形态（唯一机制）：持有 dispose，
           // 新一轮 publish 发起时先收旧跟踪（轮次收尾），静默、不弹提示。
           publishWatcherDispose?.()
           publishWatcherDispose = taskStore.watchPublishOutcome(event.taskId, job.id ?? 0, {

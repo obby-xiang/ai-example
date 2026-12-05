@@ -600,7 +600,7 @@ export const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrol
 
 /** 表格双区（R-165 S5a 双区骨架 → 问题1 偏差修正批 aj04 改 v7.8 终裁右栏）：表头区不滚
  *  （programmatic scrollLeft 由 JS 同步）+ 表体区**长表格族**限高内滚（6px 圆角滚动条只贴表体右缘）。
- *  2A 批（裁决 §14.4）：表体限高改双约束 `min(480px,60vh)` —— 长表格族给高一档，矮窗口按视口收紧。
+ *  表体限高用双约束 `min(480px,60vh)` —— 长表格族给高一档，矮窗口按视口收紧。
  *  两表同 `w-full table-fixed`（等分列宽 ⇒ 两表逐列对齐，`table-fixed` 的适用边界见 v7.6 口径登记：
  *  宽表/内容驱动列宽需 JS 列宽同步，本场景不做）。
  *

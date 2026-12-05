@@ -67,10 +67,9 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
      * 登记有效期的兜底值：与 {@link AiProperties#getEffectiveSessionTtl()} 的默认值（24h）一致。
      *
      * <p>为什么必须与会话/待决条目<b>同一把尺</b>：{@code generative_form} 无等待上限，待决条目的 TTL
-     * 是 {@code app.ai.session-ttl}（挂起期随心跳续期）。旧实现把登记写死 2h —— 等超过 2h 的表单
+     * 是 {@code app.ai.session-ttl}（挂起期随心跳续期）。若把登记写死 2h —— 等超过 2h 的表单
      * 必然拿到 {@code ATTACHMENT_NOT_FOUND}，且失效文件没人回收（孤儿）。
-     * 现在登记/墓碑/两个索引/touch 同取 {@link AiProperties#getEffectiveSessionTtl()}（含 24h clamp）；
-     * 残留边界见类注释与 {@code docs/research/修复-AI表单附件与决策竞态-2026-10-29.md}。
+     * 登记/墓碑/两个索引/touch 同取 {@link AiProperties#getEffectiveSessionTtl()}（含 24h clamp）。
      */
     static final Duration DEFAULT_TTL = Duration.ofHours(24);
 
@@ -322,8 +321,8 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
     /**
      * 续期该表单名下的登记、表单索引与会话索引（挂起续期链的一次 touch）。
      *
-     * <p><b>RTT 收口（3N+2 → 3）</b>：旧实现对每件做 {@code EXPIRE + GET + EXPIRE} ——
-     * 一次挂起心跳在 N 件附件上要发 {@code 3N+2} 条命令。现在固定三次往返：
+     * <p><b>RTT 收口（3N+2 → 3）</b>：对每件做 {@code EXPIRE + GET + EXPIRE} 时，
+     * 一次挂起心跳在 N 件附件上要发 {@code 3N+2} 条命令。这里固定三次往返：
      * <ol>
      * <li>{@code SMEMBERS} 取表单索引（一次）；</li>
      * <li>一条 pipeline 批量 {@code GET} 登记（一次；逐键 {@code GET} 与结果逐项对应，见
@@ -398,7 +397,7 @@ public class RedisFormAttachmentStore implements FormAttachmentStore {
             return false;
         }
         List<String> liveRegistrationKeys = new ArrayList<>(fileIds.size());
-        // distinct sessionId：同一会话的多件附件只续一次会话索引（旧实现逐件续，重复往返）
+        // distinct sessionId：同一会话的多件附件只续一次会话索引（逐件续会重复往返）
         Set<String> sessionIndexKeys = new LinkedHashSet<>();
         for (int i = 0; i < fileIds.size(); i++) {
             Attachment attachment = parseRegistration(asString(raw.get().get(i)), fileIds.get(i));

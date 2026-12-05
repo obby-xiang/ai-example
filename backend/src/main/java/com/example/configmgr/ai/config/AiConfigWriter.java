@@ -65,36 +65,36 @@ import java.util.regex.Pattern;
 @Service
 public class AiConfigWriter {
 
-    // ── 稳定错误码（设计稿 §3.5 的封闭表 + 本批新增的五条，见类注末段） ──────────────
+    // ── 稳定错误码（设计稿 §3.5 的封闭表 + 追加的五条，见类注末段） ──────────────
 
     public static final String CODE_PROVIDER_NOT_FOUND = ErrorCodes.PROVIDER_NOT_FOUND;
 
     public static final String CODE_PROVIDER_IN_USE = ErrorCodes.PROVIDER_IN_USE;
 
     /**
-     * 本批新增：{@code code} 唯一（设计稿表里没有，但重名必须有可判定的码，否则只能落 500）。
+     * {@code code} 唯一（设计稿表里没有，但重名必须有可判定的码，否则只能落 500）。
      */
     public static final String CODE_PROVIDER_EXISTS = ErrorCodes.PROVIDER_EXISTS;
 
     public static final String CODE_MODEL_NOT_FOUND = ErrorCodes.MODEL_NOT_FOUND;
 
     /**
-     * 本批新增：{@code (provider_id, model_id)} 唯一。
+     * {@code (provider_id, model_id)} 唯一。
      */
     public static final String CODE_MODEL_EXISTS = ErrorCodes.MODEL_EXISTS;
 
     /**
-     * 本批新增：{@code code} 是密文 AAD 的一段，不可原地改（改了旧密文就解不开）。
+     * {@code code} 是密文 AAD 的一段，不可原地改（改了旧密文就解不开）。
      */
     public static final String CODE_CODE_IMMUTABLE = ErrorCodes.CODE_IMMUTABLE;
 
     /**
-     * 本批新增：数值/长度/格式类校验（temperature 越界、key 过短等统一落这里）。
+     * 数值/长度/格式类校验（temperature 越界、key 过短等统一落这里）。
      */
     public static final String CODE_INVALID_PARAM = ErrorCodes.INVALID_PARAM;
 
     /**
-     * 改主机名却保留旧 key（复核 I-2）：<b>专用码</b>，前端有"重新录入 key"的专属文案。
+     * 改主机名却保留旧 key：<b>专用码</b>，前端有"重新录入 key"的专属文案。
      *
      * <p>与 {@link #CODE_INVALID_PARAM} 分开的理由：那一条是"参数不在允许范围"的通用校验，
      * 用户看到它只会去改数值/重选供应商，永远学不到"改主机要重录 key"。语义边界见
@@ -103,7 +103,7 @@ public class AiConfigWriter {
     public static final String CODE_KEY_BOUND_TO_HOST = ErrorCodes.KEY_BOUND_TO_HOST;
 
     /**
-     * 本批新增：模型名不合法（空白/超长/含空白符）。
+     * 模型名不合法（空白/超长/含空白符）。
      */
     public static final String CODE_INVALID_MODEL = ErrorCodes.INVALID_MODEL;
 

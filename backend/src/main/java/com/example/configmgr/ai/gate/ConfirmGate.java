@@ -75,7 +75,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * <li><b>取消</b>：整轮被取消（{@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}）→ {@code status=CANCELLED}，不执行。</li>
  * </ul>
  *
- * <h2>等待没有时限（用户裁决 2026-10-20 第 1/2 条）</h2>
+ * <h2>等待没有时限</h2>
  * 确定性操作（确认门）与等**人**的前端工具（{@code generative_form} 与表格写工具，见
  * {@link #HUMAN_WAIT_FRONTEND_TOOLS}）的等待<b>不再有超时</b>：不再有 240s/120s 的死线，
  * 一直等到用户批准 / 拒绝 / 取消（前端另可 {@code cancelled=true} 放弃）。只有<b>其他前端工具</b>
@@ -253,9 +253,9 @@ public class ConfirmGate {
      * 等待侧的 Redis 轮询也读同一把锁：否则"决策已落库、回执帧还没发"这一瞬间，
      * 跨进程轮询路径会把同一个窗口重新打开。
      *
-     * <p><b>按 run 条带化（本批）</b>：旧实现是一把<b>实例级</b>监视器 —— 所有 run 的决策/回灌/挂起
-     * 生命周期切换互相排队，一次慢 Redis 往返会把无关 run 的决策一起堵住（与独立复审 I-2 同形态）。
-     * 现在按<b>裸 runId</b> 映射到同一条带（不掺线程身份，理由见 {@link #submitLockFor(String)}）：
+     * <p><b>按 run 条带化</b>：一把<b>实例级</b>监视器会让所有 run 的决策/回灌/挂起
+     * 生命周期切换互相排队，一次慢 Redis 往返会把无关 run 的决策一起堵住。
+     * 按<b>裸 runId</b> 映射到同一条带（不掺线程身份，理由见 {@link #submitLockFor(String)}）：
      * <b>同一轮仍然完全串行</b>（所有 {@code synchronized} 点都走这同一个映射），不同 run 只在
      * 哈希碰撞时共享条带 —— 那只是串行化，不共享任何状态。条带是构造期分配的常量数组，
      * 没有"每 run 一个监视器"的常驻增长，因此不需要终态清理。
@@ -293,7 +293,7 @@ public class ConfirmGate {
      *     {@code StartupResumeRunner} 直接调 {@code ResumeService.resume}，不经本入口，也不重置预算；</li>
      * <li><b>耗尽</b>：{@link #retryDispatch} 到 {@code max+1} 后把计数<b>钉死</b>（不 remove），
      *     于是同一个周期内的其它链、以及已排期任务的后续拍都看见同一份"已耗尽"，既不新建预算也不
-     *     再排期。旧实现耗尽即 remove，晚醒的链会各自拿到一整套新预算（一个周期内 15 × 链数）；</li>
+     *     再排期。耗尽若 remove，晚醒的链会各自拿到一整套新预算（一个周期内 15 × 链数）；</li>
      * <li><b>不清零</b>：调度器内部的续派（{@code allowRetry=false}）与任何 {@code runResume} 结局
      *     都不清 —— 否则"有界"只成立到"下一条链醒过来"。代价是计数会留到下一次外部触发（每个
      *     身份 + runId 一个小 AtomicInteger），这是有意的：宁可多留一行状态，也不要在故障期悄悄续命。</li>
@@ -564,7 +564,7 @@ public class ConfirmGate {
     }
 
     /**
-     * 该条目挂起等待的上限（秒）；<b>null = 不设上限</b>（用户裁决 2026-10-20）。
+     * 该条目挂起等待的上限（秒）；<b>null = 不设上限</b>。
      *
      * <ul>
      * <li>确认门（{@link PendingToolCall#KIND_CONFIRM}）：等的是人的决策 ⇒ 无上限；</li>
@@ -711,7 +711,7 @@ public class ConfirmGate {
     /**
      * 确认门：阻塞等人工决策，返回 Redis 里的<b>最终条目</b>（调用方据此决定执行与否）。
      *
-     * <p><b>无上限</b>：一直等到批准 / 拒绝 / 取消（用户裁决 2026-10-20 第 1 条）。
+     * <p><b>无上限</b>：一直等到批准 / 拒绝 / 取消。
      */
     public PendingToolCall awaitDecision(String runId, PendingToolCall pending) {
         return await(runId, pending, true);
@@ -1037,9 +1037,9 @@ public class ConfirmGate {
      * <b>park 退出的原子生命周期切换</b>：与 {@code submitDecision}/{@code submitFrontendResult} 的
      * "落库 → 回执帧 → 唤醒"共用<b>同一把 run 条带锁</b>（{@link #submitLockFor(String)}）。
      *
-     * <p>为什么必须原子：旧实现把"还租"留在锁外，形成"闸门已预登记、但没人 {@code await}"的窗口。
+     * <p>为什么必须原子：把"还租"留在锁外会形成"闸门已预登记、但没人 {@code await}"的窗口。
      * 决策落在窗口内时 {@code signal} 返回 true（唤醒的是预登记闸门），决策侧据此不再派发续跑；
-     * 随后 park 线程摘闸门退出 ⇒ 一轮没有任何驱动方（主 CI run 40174289141 的 H-01）。
+     * 随后 park 线程摘闸门退出 ⇒ 一轮没有任何驱动方。
      *
      * <p>两个出口：
      * <ul>
@@ -1134,10 +1134,10 @@ public class ConfirmGate {
     /**
      * 交棒后的存活判据（I7）：快照仍非终态，且本进程仍是该租约的主人。
      *
-     * <p><b>轻量状态口（本批）</b>：以前为回答"是否终态"要 {@link RunStore#get} 反序列化整份快照
+     * <p><b>轻量状态口</b>：回答"是否终态"若走 {@link RunStore#get}，要反序列化整份快照
      * （含整窗 {@code messageJson}），而这个判据在<b>续租线程</b>上每 {@code lease.renew-interval}
-     * （默认 10s）跑一拍。现在改调 {@link RunStore#snapshotNotTerminal(String, TenantUser)}：
-     * 只读轻量状态键（{@code ai:runstate:}，缺失才回退快照原文的顶层 {@code status}），口径逐字不变 ——
+     * （默认 10s）跑一拍。这里改调 {@link RunStore#snapshotNotTerminal(String, TenantUser)}：
+     * 只读轻量状态键（{@code ai:runstate:}，缺失才回退快照原文的顶层 {@code status}），口径不变 ——
      * <b>不存在/终态</b> ⇒ false；<b>读失败</b> ⇒ true（保守）。
      *
      * <p><b>身份</b>：本判据跑在续租线程上，那里没有请求身份；状态键与租约键都由身份拼出。
@@ -1163,7 +1163,7 @@ public class ConfirmGate {
      * {@code ai:lease:run:<runId>}；不匹配返回 null = 判据退化为恒真）。
      *
      * <p>反解一律交给 {@link RunStore#runIdFromLeaseKey(String)} —— 键形知识只留在 RunStore 一处。
-     * 这里曾经自己 {@code substring(前缀长度)}，B23L1 批① 给租约键加 {@code {run:<runId>}} tag 之后，
+     * 这里若自己 {@code substring(前缀长度)}，在租约键加上 {@code {run:<runId>}} tag 之后，
      * 那个写法会把 runId 反解成 {@code {run:<runId>}} ⇒ 存活判据读不到快照 ⇒ 每拍"判据转假"并释放
      * 租约（续跑权静默丢失）。键形一变就要跟着改的反解点，只应存在于拼键的那个类里。
      */
@@ -1208,7 +1208,7 @@ public class ConfirmGate {
     }
 
     /**
-     * L0（2026-10-21 裁决 A/C）：请求帧的"发车位"。
+     * L0：请求帧的"发车位"。
      *
      * <p>两件事在<b>同一把提交锁内</b>完成（与 {@link #submitDecision} / {@link #submitFrontendResult}
      * 的"落库 → 发回执帧 → 唤醒"共享同一互斥，因此"读到的已决"一定伴随已经写出去的回执帧）：
@@ -1225,9 +1225,9 @@ public class ConfirmGate {
      * {@link #hasActiveLatch} 在整批结算前恒真，挡住本进程的死卡兜底。归还动作与 {@code await}
      * 的 {@code finally} 同序（先摘闸门、后摘预登记标记）。
      *
-     * <p><b>M-1（2026-10-21 收口修）：置位后要再判一次。</b>{@link RunStore#markRequestEmitted} 是
+     * <p><b>置位后要再判一次。</b>{@link RunStore#markRequestEmitted} 是
      * 「读 → 判 → 写」而非原子 CAS：读时还是 {@code PENDING}、写前被另一实例决策，返回的就是一个
-     * <b>已决</b>条目（{@code RunStore} 原样返回、不覆写）。此时若照常发帧，裁决 C 的洞会在更窄的
+     * <b>已决</b>条目（{@code RunStore} 原样返回、不覆写）。此时若照常发帧，同一个洞会在更窄的
      * 跨进程窗口里复发 —— 故写后复判，已决则按已决消费（同样不发帧、不断流、归还闸门）。
      *
      * @return 已决条目（调用方直接消费）；未决返回 null（请求帧已获准发射、req 位已落）
@@ -1340,7 +1340,7 @@ public class ConfirmGate {
      * （{@code FRONTEND_TIMEOUT}）—— 副作用可能已经发生（如文件已落盘），故不再写
      * "本次调用未获得数据"这种会被读成"什么都没发生"的措辞。
      *
-     * <p><b>确认门没有这条路径</b>（裁决 2026-10-20 第 1 条）：确认卡只由人收摊，系统不再
+     * <p><b>确认门没有这条路径</b>：确认卡只由人收摊，系统不再
      * 产生 {@code decision=timeout} 帧。
      */
     private PendingToolCall expireFrontend(String runId, PendingToolCall pending, int timeoutSeconds) {
@@ -2146,9 +2146,9 @@ public class ConfirmGate {
      * <ul>
      * <li>条目带 kind 且不符 ⇒ {@code true}（调用方回 {@link Outcome#TOOL_KIND_MISMATCH}，
      *     条目一个字节都不改）；</li>
-     * <li><b>{@code kind=null} 也 ⇒ {@code true} + WARN</b>（本批收紧）：kind 是服务端写入的通道事实，
+     * <li><b>{@code kind=null} 也 ⇒ {@code true} + WARN</b>：kind 是服务端写入的通道事实，
      *     缺失时无法证明这个条目该走确认门还是前端回灌。缺证据不授权 —— <b>不得批准、不得执行</b>，
-     *     显式回 {@code TOOL_KIND_MISMATCH}，条目保持原状（旧兼容口径"放行 + WARN"已废止）；</li>
+     *     显式回 {@code TOOL_KIND_MISMATCH}，条目保持原状（不再"放行 + WARN"）；</li>
      * <li>相符 ⇒ {@code false}。</li>
      * </ul>
      *
@@ -2658,7 +2658,7 @@ public class ConfirmGate {
      * 死卡兜底（T3-6a 第 4 方案）：{@code woke=false} 且该轮快照仍是 {@code SUSPENDED} 时，
      * 触发一次 {@link ResumeService#resume(String)} 把"死卡"收敛为真实续跑。
      *
-     * <h2>为什么这条路径上一定安全（红队实读的结论）</h2>
+     * <h2>为什么这条路径上一定安全</h2>
      * {@code StartupResumeRunner} 对 {@code resumeable=false} 的轮<b>只 skip</b>（不落终态、不重建等待循环），
      * {@code ResumeService} 对仍 {@code PENDING} 的外部项返回 {@code PENDING_UNRESOLVED} 也不驱动 ——
      * 于是"快照 SUSPENDED + 已无进程等待"在重启后是一个<b>稳态</b>。而此刻外部输入刚到，

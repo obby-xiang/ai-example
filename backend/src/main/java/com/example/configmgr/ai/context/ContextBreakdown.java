@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 上下文类目拆分（上下文统计与压缩专项批①；设计稿 §3.3，裁决 D4 = 六项 + {@code free}）。
+ * 上下文类目拆分（设计稿 §3.3：六项 + {@code free}）。
  *
  * <h2>为什么要六项而不是四项</h2>
  * 本仓工具走<b>渐进披露</b>：7–18 个工具的 schema 常驻请求前缀，不单列 {@code tools} 会让

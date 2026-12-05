@@ -6,7 +6,7 @@
  * attachment 字段与 longText 变体。
  *
  * 后端 `GenerativeFormGuard` 已用闸门锁死合法 schema —— 前端这里只做**防御性兜底**：
- * parse 失败即视为"渲染器不可用"，由 store 带 `cancelled:true` 回灌收敛（GFa 裁决 #3）。
+ * parse 失败即视为"渲染器不可用"，由 store 带 `cancelled:true` 回灌收敛。
  * 但**取值约束**（纯空格算空 / 200 字硬顶 / longText 2000 / 字段≤20 / 选项≤50 / 命名格式 /
  * number·date·multi_select 的边界）与后端**同源同判据**：前端先校验，避免"前端放行、后端 400"。
  *
@@ -31,7 +31,7 @@ export interface FormCondition {
   values?: unknown[]
 }
 
-/** 选项形态：只能是 `{value, label?}` 对象，不接受裸字符串（GFa 裁决 #4）。 */
+/** 选项形态：只能是 `{value, label?}` 对象，不接受裸字符串。 */
 export interface FormFieldOption {
   value: string
   label?: string
@@ -460,7 +460,7 @@ function initialValueOf(field: FormFieldSpec): unknown {
       return typeof candidate === 'boolean' ? candidate : false
     case 'date':
       return typeof candidate === 'string' ? candidate : ''
-    // 2A 批（裁决 §1.4 / §3「枚举初值合法默认」）：enum 的初值必须落在合法枚举内 ——
+    // enum 的初值必须落在合法枚举内 ——
     // defaultValue 缺省 / 非法（不在 options 内）时取**首个选项**，不再回落空串。
     case 'enum':
       if (field.variant === 'radio') {

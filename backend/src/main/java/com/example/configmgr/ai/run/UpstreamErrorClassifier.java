@@ -22,7 +22,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  * 上游错误的<b>唯一分类点</b>（第 10 项）：先看异常类型与 HTTP 状态，最后才看 finishReason。
  *
  * <h2>为什么不再靠消息子串</h2>
- * 旧实现把 {@code reset} / {@code closed} / {@code premature} 之类的字面量当成"断流"判据 ——
+ * 把 {@code reset} / {@code closed} / {@code premature} 之类的字面量当成"断流"判据时 ——
  * 上游换个措辞就漏判，而一句无关的报错里碰巧含 {@code closed} 又会被误判成可重试。
  * 现在：<b>HTTP 状态优先于异常类型，异常类型优先于消息文本</b>；只有两处保留文本判据，
  * 且都是产品语义本身需要措辞识别的特例（上下文越窗、空流聚合异常）。

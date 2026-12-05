@@ -8,7 +8,7 @@ import org.apache.commons.lang3.StringUtils;
  * 单个工具的**可选覆盖项**（来自 YAML / 未来的 DB 版本表）。
  *
  * <p>
- * 契约（本批裁决 D-3）：**注解是缺省，YAML 是可选覆盖**。因此除 {@code toolKey} 外全部可空：
+ * 契约：**注解是缺省，YAML 是可选覆盖**。因此除 {@code toolKey} 外全部可空：
  * <ul>
  * <li>{@code description} 为空 ⇒ 用 {@code @Tool(description)}（模型侧文案一字不动）；</li>
  * <li>{@code inputSchema} 为空 ⇒ 用反射生成的 schema，且**不做对账**（没有覆盖就没有漂移面）；</li>
@@ -16,7 +16,7 @@ import org.apache.commons.lang3.StringUtils;
  * </ul>
  *
  * <p>
- * {@code lang} 是**模型侧**语言标签（zh / en），与用户 locale 无关（裁决 A：模型侧单语，
+ * {@code lang} 是**模型侧**语言标签（zh / en），与用户 locale 无关（模型侧单语，
  * 不随界面语言切换）。
  */
 public record ToolDefinitionOverride(

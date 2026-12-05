@@ -181,7 +181,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * <p>为什么必须启动失败而不是运行期兜底：没有元数据的回调会被
      * {@link #forContext} 当成"unscoped: always include"、被 {@link #matchesContext} 直接放行 ——
      * 于是"漏写 {@code @ToolScope}"变成"该工具在所有页面都披露且都能执行"，是静默扩大授权面。
-     * 空 scope 数组同理：披露面按"不匹配任何标签"不披露，执行面旧实现却按 unscoped 放行（分叉）。
+     * 空 scope 数组同理：披露面按"不匹配任何标签"不披露，执行面若按 unscoped 放行，两处就分叉。
      * 本断言把两种分叉在启动期一次性钉死；运行期仍保留同一判据（见两处方法）。
      */
     private void assertDisclosureConsistency() {

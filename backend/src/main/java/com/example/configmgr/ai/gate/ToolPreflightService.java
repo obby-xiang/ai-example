@@ -81,7 +81,7 @@ import java.util.Set;
  * 有据可查（{@code reportHash} 随批准绑定进台账）。</li>
  * </ul>
  *
- * <h2>协议口径（本批收口）</h2>
+ * <h2>协议口径</h2>
  * <ul>
  * <li><b>code + args 是协议面</b>：每个检查项带稳定机器码（{@link CheckCode}，如 {@code TASK_EXISTS}）
  * 与结构化参数（{@code args.taskId} 等）。前端/模型按码与参数分支，不解析中文长句；</li>
@@ -1325,7 +1325,7 @@ public class ToolPreflightService {
      * {@code toolName + target + checks(code/pass/args) + impactFact + conditionFact + publishMode}
      * 的规范串取 sha256 —— 同一份预检结论必然同指纹，任一检查结论/影响面/条件事实变化即变号。
      *
-     * <p><b>不直接吃展示文案</b>（本批收口）：{@code name}/{@code detail}/{@code impact}/{@code conditionSummary}
+     * <p><b>不直接吃展示文案</b>：{@code name}/{@code detail}/{@code impact}/{@code conditionSummary}
      * 的措辞随 {@link ReplyLanguage} 变，不直接参与哈希；若把新版展示文案额外加入哈希材料，英文请求在批准后
      * （复核线程 locale 可能为 zh）会被判 {@code PRECHECK_STALE}。既有 {@code checks[].args.reasons}
      * 仍按协议原样参与，校验方可从 {@code asMap()} 的 {@code checks[].code/args} 重算同一口径。
@@ -1537,7 +1537,7 @@ public class ToolPreflightService {
          *
          * <p>AR-02 的<b>三项知情字段</b>只增这三项：{@code impact}（影响面）、
          * {@code conditionSummary}（条件摘要，后端算好）、{@code publishMode}（权威发布模式）。
-         * 本批给每个检查项增 {@code code}/{@code args}（协议面；{@code name}/{@code detail} 保留为人读）。
+         * 每个检查项带 {@code code}/{@code args}（协议面；{@code name}/{@code detail} 保留为人读）。
          */
         public Map<String, Object> asMap() {
             Map<String, Object> out = new LinkedHashMap<>();

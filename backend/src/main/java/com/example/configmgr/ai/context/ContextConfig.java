@@ -8,13 +8,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 上下文专项的装配（批①②③：计量 + 展示 + L1/L2/L3 + 熔断）。
+ * 上下文能力的装配（计量 + 展示 + L1/L2/L3 + 熔断）。
  *
  * <p>
- * <b>为什么单独一个 {@code @Configuration} 而不并进 {@code AiModelConfig}</b>：后者与模型配置专项
- * 批③（逐请求模型选择）是<b>硬碰撞文件</b>（设计稿 §6.4 排他性约束）。本专项的分母取数点
+ * <b>为什么单独一个 {@code @Configuration} 而不并进 {@code AiModelConfig}</b>：后者与模型配置
+ * （逐请求模型选择）是<b>硬碰撞文件</b>。分母取数点
  * {@link ContextLimitResolver} 恰恰是"读对方 DB 列"的那一端，两边同时动同一个装配类必然 rebase 两次。
- * 因此本批的 bean 全部落在这里，{@code AiModelConfig} 一行不改。
+ * 因此这些 bean 全部落在这里，{@code AiModelConfig} 一行不改。
  *
  * <p>
  * 状态面使用同键形的 {@link RedisContextStateStore}，将写路径 strict read、version CAS 与字段级原子更新

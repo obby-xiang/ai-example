@@ -544,7 +544,7 @@ function selfCheck() {
       hits: 1,
     },
     {
-      // 评审 I-1 探针 2：注释里的 "Statement conn" 不得把 Redis 连接别名 conn 变成 JDBC。
+      // 探针 2：注释里的 "Statement conn" 不得把 Redis 连接别名 conn 变成 JDBC。
       name: 'comment pollution: // Statement conn must not exempt conn.execute (counter-example)',
       file: 'backend/src/main/java/x/Y.java',
       text: '// The JDBC Statement conn above is unrelated to this Redis connection.\n'
@@ -552,7 +552,7 @@ function selfCheck() {
       hits: 1,
     },
     {
-      // 评审 I-1 探针 3：字符串字面量里的 "PreparedStatement client" 同理。
+      // 探针 3：字符串字面量里的 "PreparedStatement client" 同理。
       name: 'string pollution: "PreparedStatement client" must not exempt client.execute (counter-example)',
       file: 'backend/src/main/java/x/Y.java',
       text: 'String doc = "legacy PreparedStatement client";\n'
@@ -560,7 +560,7 @@ function selfCheck() {
       hits: 1,
     },
     {
-      // 评审 I-1 探针 1：方法 A 的 JDBC 声明不得豁免方法 B 里同名的 RedisConnection。
+      // 探针 1：方法 A 的 JDBC 声明不得豁免方法 B 里同名的 RedisConnection。
       name: 'cross-scope same name, different type: A JDBC statement does not exempt B Redis statement (counter-example)',
       file: 'backend/src/main/java/x/Y.java',
       text: 'void sql(Connection connection) {\n'

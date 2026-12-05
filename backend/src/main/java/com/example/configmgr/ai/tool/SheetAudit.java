@@ -17,11 +17,11 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 表格采样/改动的审计面（AI 表格工具治理方案 2026-10-22 §4）。
+ * 表格采样/改动的审计面。
  *
  * <h2>三条硬约束（先于实现）</h2>
  * <ol>
- * <li><b>不落库</b>（立法性裁决 2026-10-21，{@code docs/决策看板.md:21}）：只许指标与元数据；</li>
+ * <li><b>不落库</b>：只许指标与元数据；</li>
  * <li><b>零组件日志面</b>（{@code docs/决策看板.md:42}）：不引 OTel / Micrometer，计数用
  * {@link AtomicLong} 手写快照（与 {@code SecurityEvents} 同一范式）；</li>
  * <li><b>不新增事件名、不新增键族、不新增持久层</b>：采样事实挂既有 {@code tool_call_end} 的
@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <h2>字段白名单是"入口"，不是"出口"</h2>
  * {@link #sanitize(Map)} 只保留 {@link #ALLOWED_FIELDS} 里的键并逐键归一；<b>其余一律丢弃</b> ——
  * 于是"日志/台账里出现单元格值、条件取值、scopeSummary 原文"这类违例在结构上不可表达，
- * 而不是靠评审记得不去写。白名单的两个增补键 {@code defCode}/{@code page} 是 D1 标识
+ * 而不是靠人工记得不写。白名单的两个增补键 {@code defCode}/{@code page} 是 D1 标识
  * （配置定义编码 / 页面 id），只进台账、不进日志（日志面严格等于设计稿 §4.2 的 8 字段）。
  */
 @Slf4j

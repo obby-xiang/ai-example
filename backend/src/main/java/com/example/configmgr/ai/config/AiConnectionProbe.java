@@ -207,7 +207,7 @@ public class AiConnectionProbe {
      * "该端点的 /models 返回格式不认识，请手填模型 ID"），不会落成 UNREACHABLE 或 500。
      * 已知残余：JDK HttpClient 仍会把整段 body 读进内存后才交给我们（没有响应体上限配置项）；
      * 截断保护的是<b>解析器与返回列表</b>，不是 RSS —— 真正的字节级上限要换
-     * {@code ofInputStream} + 自管读循环与截止时间，登记为后续（本批不做）。
+     * {@code ofInputStream} + 自管读循环与截止时间，当前不实现。
      */
     private static String boundedBody(byte[] body) {
         if (ArrayUtils.isEmpty(body)) {

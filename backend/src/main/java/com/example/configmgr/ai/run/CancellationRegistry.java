@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>退避只由<b>设施级</b>失败<b>新开</b>：本线程被取消/中断引起的读失败（因果链里有 {@code InterruptedException}）
  * 只让那一拍是 {@code UNKNOWN}，不会把 {@code degraded} 从 false 翻成 true —— 否则一个被取消的轮次能把整实例的
  * 取消判定锁进 5s UNKNOWN，让紧接着的另一个轮在工具边界误判为"基础设施不可用"（W-30 · run 40232440965）。
- * 若此前已有真实故障在退避，这一拍仍按既有节流等待（本批不改节流实现）。
+ * 若此前已有真实故障在退避，这一拍仍按既有节流等待（节流实现不变）。
  *
  * <h2>键的清理</h2>
  * 取消标志<b>故意不随轮终态删除</b>：它要在 TTL 内继续可见（取证），并且"取消后立刻重启"
@@ -94,7 +94,7 @@ public class CancellationRegistry {
 	 * <b>降级取消事实</b>（{@code slot → 过期时刻}）：取消已经发生、但 Redis 写入失败的窄窗记录。
 	 *
 	 * <p>为什么需要它：{@code cancel()} 可能早于 {@code register()}（取消端点在运行方登记之前到达），
-	 * 而那一刻 Redis 正好不可用 —— 旧实现既不建本地 flag（未注册），Redis 里也没有事实，用户已经点了
+	 * 而那一刻 Redis 正好不可用 —— 若既不建本地 flag（未注册），Redis 里也没有事实，用户已经点了
 	 * "停止"却没有任何地方记得。本表把"已取消"记在进程内，等 {@code register()} 到达时补置位。
 	 *
 	 * <p><b>有界</b>：每条带 <b>TTL</b>（{@value #DEGRADED_CANCEL_TTL_MS}ms，覆盖登记抖动窗口），
@@ -135,8 +135,8 @@ public class CancellationRegistry {
 	/**
 	 * 轮开始：登记进程内标志与监听者容器（不写 Redis —— 未取消的轮不该有键）。
 	 *
-	 * <p><b>必须用 {@code computeIfAbsent}</b>（性能/可靠性专项）：旧实现是
-	 * {@code flags.put(slot, new AtomicBoolean(false))} —— 若取消已经先到（同实例另一线程、或
+	 * <p><b>必须用 {@code computeIfAbsent}</b>（性能/可靠性）：用
+	 * {@code flags.put(slot, new AtomicBoolean(false))} 时，若取消已经先到（同实例另一线程、或
 	 * {@link #cancelState(String)} 已回填加速态），这一笔会把<b>已经置位的取消位重置成 false</b>，
 	 * 正在跑的轮随后读到"未取消"，取消丢失。{@code computeIfAbsent} 保留既有实例 ⇒ 取消位不会被
 	 * 注册动作抹掉。
@@ -197,11 +197,11 @@ public class CancellationRegistry {
 	/**
 	 * 发起取消：先唤起本进程监听者（加速），再写 Redis（权威）。
 	 *
-	 * <p><b>未注册的轮不建本地条目</b>（性能/可靠性专项）：取消端点可以点名任意 runId
-	 * （跨进程、已结束、或根本没在本实例跑）。旧实现的 {@code markLocal} 会
-	 * {@code flags.computeIfAbsent(...)} 建一个永久 sticky 的本地 flag —— 一个长期运行的实例
+	 * <p><b>未注册的轮不建本地条目</b>（性能/可靠性）：取消端点可以点名任意 runId
+	 * （跨进程、已结束、或根本没在本实例跑）。若对任意 runId 都
+	 * {@code flags.computeIfAbsent(...)} 建一个永久 sticky 的本地 flag，一个长期运行的实例
 	 * 会被"别人轮次的取消"慢慢撑大，且这些条目没有 TTL、也不会有 {@link #unregister} 来清。
-	 * 现在只对<b>已注册</b>的槽置位；未注册的轮完全靠 Redis 标志（{@code cancelState} 读到再回填，
+	 * 因此只对<b>已注册</b>的槽置位；未注册的轮完全靠 Redis 标志（{@code cancelState} 读到再回填，
 	 * 那时也只在已注册槽上回填，见 {@link #cancelState(String)}）。
 	 *
 	 * @return 本次调用产生的取消事实（供端点返回体取证）
@@ -412,7 +412,7 @@ public class CancellationRegistry {
 			// 上一轮失败点亮的退避上）⇒ 可重试失败 ⇒ 重试把轮次跑成 DONE。
 			// 判据与 {@link LeaseService#isLocalThreadInterrupt(Throwable)} 同源（因果链里有 InterruptedException）：
 			// 真正的设施故障（连接失败 / 查询超时 / CROSSSLOT）链上没有它，照旧降级。
-			// <b>已知窄残留（m1，本批只改注释）</b>：若此前已因真实故障处于退避（degraded 已为 true），
+			// <b>已知窄残留（只记录，不改变行为）</b>：若此前已因真实故障处于退避（degraded 已为 true），
 			// 本次读在 try 之前已经刷新了节流锚点，这一拍会顺延既有退避 —— 它不解除已有退避，只是不再新增一次。
 			if (LeaseService.isLocalThreadInterrupt(ex)) {
 				if (LogSampling.canAcquire("cancel-flag-read-interrupted")) {
@@ -461,8 +461,8 @@ public class CancellationRegistry {
 	 * 取消标志的存活期 = <b>min({@code app.ai.session-ttl}, 7 天)</b>（缺省 24h），只在真实读写时续期。
 	 *
 	 * <p>
-	 * 超时面治理批① 第 11 项（用户裁决「取消信号随会话共亡」）：原值 {@code total-budget × 2 = 600s}
-	 * 只说"10 分钟内可见"，而会话本身有 24h —— 于是一次挂起 15 分钟后取消的轮次，其取消标志可能已
+	 * 取消标志与会话同寿：若只按 {@code total-budget × 2 = 600s}，
+	 * 取消标志只保证"10 分钟内可见"，而会话本身有 24h —— 一次挂起 15 分钟后取消的轮次，其取消标志可能已
 	 * 先于会话消失（续跑/重挂在 10min~24h 之间读到的是"未取消"，会把已取消的轮重新捡起来）。
 	 * 取消标志与 run 快照/待决条目/帧归档同寿；它同时登记在
 	 * {@link SessionKeyRegistry} 的读侧续期面（{@code touchActiveRun} 会像其他会话级键一样整额续期）。

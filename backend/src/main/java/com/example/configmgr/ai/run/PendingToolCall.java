@@ -331,7 +331,7 @@ public class PendingToolCall {
      *
      * <p>来源 = 前端工具结果回灌体（{@code POST /api/ai/frontend-tool-result} 的可选
      * {@code sheetMeta}），**只允许白名单键**（{@link com.example.configmgr.ai.tool.SheetAudit#sanitize}）：
-     * 任何单元格值、条件取值、scopeSummary 原文都会被丢弃在入口处（不是"评审记得不写"）。
+     * 任何单元格值、条件取值、scopeSummary 原文都会被丢弃在入口处（不是靠人工记得不写）。
      *
      * <p>用途三处，全部只读元数据：① {@code tool_call_end} 的 additive 字段；
      * ② {@code ai:safety:<sessionId>} 的 {@code kind=sheet_sample} 台账；③ {@code /health.sheet} 计数。
@@ -345,7 +345,7 @@ public class PendingToolCall {
     private boolean sheetMetaPresent;
 
     /**
-     * 批4-D（用户 2026-10-23 裁决）：本次确认是否<b>不可撤销</b>
+     * 本次确认是否<b>不可撤销</b>
      * （{@code @ToolCategory(ToolMeta.Category.P)}，当前唯一 = {@code start_publish}）。
      *
      * <p>判定点在 {@code SpToolCallingManager#newPendings}（挂起落库<b>之前</b>定型，故刷新恢复

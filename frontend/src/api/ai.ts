@@ -339,7 +339,7 @@ export interface AiFeedbackRequest {
     sessionId: string
     rating: 1 | -1 | 0
     reason?: string
-    /** R-163 收口修 F2：被评价消息正文前 200 字符快照（人工复盘可读摘要）。 */
+    /** 被评价消息正文前 200 字符快照（人工复盘可读摘要）。 */
     excerpt?: string
 }
 

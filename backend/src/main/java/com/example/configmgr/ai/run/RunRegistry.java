@@ -50,7 +50,7 @@ public class RunRegistry {
      * <b>身份 + runId → 写出器条目</b>（键见 {@link LocalRunKey}）。
      *
      * <p>为什么键里必须带身份：runId 只在<b>一轮</b>内唯一，两个租户各自生成同形 runId 是合法且必然的。
-     * 旧实现按裸 runId 定键，于是 A、B 会拿到同一个写出器 —— A 的帧写进 B 的归档、A 的 {@code close}
+     * 按裸 runId 定键时，A、B 会拿到同一个写出器 —— A 的帧写进 B 的归档、A 的 {@code close}
      * 收掉 B 的连接、A 的订阅让 B 也被判成"本进程有活连接"。无身份时不生成键（调用方必须用
      * 精确身份重载，或先建立记录身份作用域）。
      */

@@ -1,7 +1,7 @@
 <template>
   <div>
     <!--
-      挂账 L-67：校验错误的**页面侧渲染面**（批4-C 的文本快照按 `role=alert` 取数）。
+      校验错误的**页面侧渲染面**（文本快照按 `role=alert` 取数）。
       三条来源共用这一条面：本地类型校验 / 服务端校验失败（`error` prop）/ 修正后自动消失。
       `aria-live="polite"` 让读屏与模型都能读到"为什么不行"，不再只有一闪而过的 ElMessage。
     -->
@@ -228,7 +228,7 @@ const props = withDefaults(
     aiRefPrefix?: string
     /**
      * 服务端校验失败的原因（如提交/查询时服务端返回的 400 文案）；与本地校验共用区域内
-     * `role=alert` 承载 —— 不再只靠一闪而过的 ElMessage（挂账 L-67）。
+     * `role=alert` 承载 —— 不再只靠一闪而过的 ElMessage。
      */
     error?: string
   }>(),
@@ -427,7 +427,7 @@ const draftModel = computed<ConditionDraftModel>(() => {
 const fieldConditions = computed(() => buildFieldConditions(draftModel.value))
 
 /**
- * 本地校验问题（挂账 L-67）：`role=alert` 面的数据源。
+ * 本地校验问题：`role=alert` 面的数据源。
  *
  * 只读态也保留显示 —— 已结束任务回看时，"这条条件为什么不合法"同样是用户要的信息。
  */

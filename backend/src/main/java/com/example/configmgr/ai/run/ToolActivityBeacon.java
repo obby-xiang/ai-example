@@ -23,8 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * "上游事件流静默"——若按配置值（默认 90s）直接判定，一次 120s 的人工确认就会被误判成断流。
  * {@link #isActive(String)} 把工具执行窗口告知 {@link StreamWatchdog}，
  * 使静默判定在工具执行期间<b>不参与</b>，退出后以退出时刻为锚点重新计时。</li>
- * <li><b>人机预算分离 → 段级预算</b>（2026-10-20 裁决第 3 条起步，2026-10-21 决策看板
- * {@code :14} 改为「段级预算重置式」）：挂起等待（{@link #beginGateWait} / {@link #endGateWait}）
+ * <li><b>人机预算分离 → 段级预算</b>：挂起等待（{@link #beginGateWait} / {@link #endGateWait}）
  * 仍累计成 {@link #gateWaitMs(String)}（<b>只供日志/指标</b>，不再参与预算判据）；预算判据改看
  * <b>段起点</b>（{@link #segmentStartedAtMs(String, long)}）—— 挂起点段结束（{@link #inGateWait}），
  * 恢复点（决策/回灌/续跑）段重置，于是每段各自重新拥有

@@ -7,7 +7,7 @@ import java.util.Optional;
  * 视图种类（设计稿 §3.3）：<b>封闭枚举</b>，同时是前端渲染器注册表的查表键。
  *
  * <p>{@code chart} 与 {@code form} 在 v1 只占位：枚举值保留（契约先立），渲染走 {@code fallback}
- * （仓内无图表库，见设计稿 §8.2-O2 裁决）。
+ * （仓内无图表库，见设计稿 §8.2-O2）。
  */
 public enum ResultViewKind {
 

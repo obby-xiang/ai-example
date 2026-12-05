@@ -4,7 +4,7 @@
  * 核对源：backend/.../ai/tools/AiTools.java（@Tool name/参数/风险/通道）、
  *         ai/tool/ToolScope.java（渐进披露标签）、ai/tool/ToolMeta.java（RiskLevel/Channel）
  *
- * **后端工具全集（本棒 DC-14 复核后重写；上一版沿 S4.2 口径，风险列已过期）**
+ * **后端工具全集**
  *
  * | 工具 | scope | 风险 | 通道 |
  * |---|---|---|---|

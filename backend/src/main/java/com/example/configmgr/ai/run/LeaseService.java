@@ -37,14 +37,14 @@ import java.util.function.BooleanSupplier;
  * <li><b>值 = {@code <epoch>|<owner>}</b>：号来自<b>与租约键同槽</b>的计数器
  * （{@code ai:lease:epoch:{run:<runId>}}，见 {@link #EPOCH_PREFIX} / {@link #epochKeyFor}），
  * {@code INCR} 与 {@code SET} 在<b>同一条 Lua</b> 里完成 —— 号与占用必然同序
- * （评审 I-1：取号若在脚本外，迟到者可能用比 fence 更小的号占住租约 ⇒ 这一轮永久 500、无自愈）。
+ * （取号若在脚本外，迟到者可能用比 fence 更小的号占住租约 ⇒ 这一轮永久 500、无自愈）。
  * 号跨进程单调由 Redis 的 {@code INCR} 保证，不依赖墙钟，也不依赖任何"每族一个号"的假设
  * —— 全仓的 epoch 比较只发生在<b>同一个 run 内</b>（{@code fence ≤ epoch}），所以 per-run 计数器语义等价；</li>
  * <li><b>抢</b>（{@link #tryAcquire} / {@link #acquireFenced}）：<b>三键</b> Lua（租约 / 计数器 / fence）
  * 内 {@code GET} → 命中<b>有效</b>现值（epoch ≥ fence）则原样返回（Java 侧据 owner 判
  * "可重入 / 占用拒"）并顺手补齐计数器；命中<b>陈旧</b>现值（epoch &lt; fence）或无现值则
  * {@code INCR} 取号、必要时抬到 {@code fence+1}，再 {@code SET PX}。整段是一个原子步
- * （评审 N-1：计数器先死也能自愈）；无 hash tag 的租约（资源锁）走单键变体 + 脚本外取号
+ * （计数器先死也能自愈）；无 hash tag 的租约（资源锁）走单键变体 + 脚本外取号
  * （它们的 epoch 不参与 fencing）；</li>
  * <li><b>续</b>（{@link #renew}）与<b>放</b>（{@link #release}）：Lua 内 {@code GET} 比对
  * {@code <epoch>|<owner>} 后再 {@code PEXPIRE} / {@code DEL}。这正是
@@ -67,12 +67,12 @@ import java.util.function.BooleanSupplier;
  * 全部退化成 plain SET（fence 键不再推进）。用"抢占前 epoch 是多少"来推断创建者身份是错的：
  * 并发同主双抢时两边读到的是同一个前置状态，推断必然同形。
  *
- * <h2>运维前提（M3）</h2>
+ * <h2>运维前提</h2>
  * <ul>
  * <li><b>run 租约</b>：号源是 per-slot 计数器，<b>三键脚本会在取号时与 fence 对账</b>
  * （{@code epoch = max(INCR, fence + 1)}，见 {@link #ACQUIRE_SCRIPT}）⇒ 计数器先过期、
  * 被 maxmemory 淘汰、甚至迁移时没搬，下一次 acquire 都会自愈。因此
- * <b>不再需要</b>"某个全局键必须 noeviction"这条硬约束，也<b>不需要</b>迁移前预置任何全局 epoch；</li>
+ * <b>不再需要</b>"某个全局键必须 noeviction"这条硬约束，也<b>不需要</b>预置任何全局 epoch；</li>
  * <li><b>资源锁</b>：仍用旧全局键 {@link #EPOCH_KEY}。它只作 token 的可读编号，不参与比较，
  * 因此即便被淘汰也不会让任何写回失去保护。</li>
  * </ul>
@@ -83,7 +83,7 @@ import java.util.function.BooleanSupplier;
  * （{@code HELD / LOST / UNAVAILABLE / NEVER_HELD}），{@code RunStore.save} 不再按
  * {@code epoch == 0} 判"可 plain 写"。视图与 Redis 真值冲突时以 Redis 为准（脚本返回值覆盖视图）。
  *
- * <h2>owner 维度（B23L1 批③a；裁决 7）</h2>
+ * <h2>owner 维度</h2>
  * 租约的持有者不再隐含"＝实例标识"：{@link #acquire(String, Duration, String)} 允许调用方显式给出
  * owner（L1 资源互斥按<b>任务/作业</b>记主，同一实例内两个不同的业务持有者必须能区分）。
  * 进程内视图与续租表按 {@code key + "\0" + owner} 记账 —— 同一个 Redis 键上，<b>不同 owner 是不同租约</b>
@@ -103,12 +103,12 @@ public class LeaseService {
 	 * 带 tag 的租约（run 租约）改用 {@link #EPOCH_PREFIX} 下与租约键<b>同槽</b>的计数器。
 	 *
 	 * <p>留着它是为了运维可观测（一眼看到"总发放量"）与兼容既有诊断；它<b>不许</b>再被当作
-	 * fencing 的号源 —— 号一旦与 fence 不同槽/不同源，就会出现"晚到者号更小"的卡死（评审 I-1）。
+	 * fencing 的号源 —— 号一旦与 fence 不同槽/不同源，就会出现"晚到者号更小"的卡死。
 	 */
 	public static final String EPOCH_KEY = "ai:lease:epoch";
 
 	/**
-	 * <b>per-slot</b> 取号键前缀（评审 I-1 的根治）：{@code ai:lease:epoch:{<t>:<u>:run:<runId>}}
+	 * <b>per-slot</b> 取号键前缀：{@code ai:lease:epoch:{<t>:<u>:run:<runId>}}
 	 * （键名由租约键的 hash tag 推导 ⇒ 身份自动进键；legacy 形 {@code {run:<runId>}} 同样适用）。
 	 *
 	 * <p>键名 = 本前缀 + 租约键里的 hash tag ⇒ 与租约键<b>同槽</b>（Cluster 下才能放进同一条
@@ -134,7 +134,7 @@ public class LeaseService {
 	/**
 	 * 抢：<b>三键一条 Lua</b>（KEYS = 租约键 / 计数器 / fence，三者同槽）。
 	 *
-	 * <h2>为什么必须三键（评审 N-1）</h2>
+	 * <h2>为什么必须三键</h2>
 	 * 两键版（租约+计数器）挡住了"取号与占用不同序"，但挡不住<b>计数器比 fence 先死</b>：
 	 * {@code fence} 会被每笔 {@code save} 的 {@code FENCED_SET} 反复续期，计数器只有取号/读侧才被动到
 	 * ⇒ 长跑 24h 或 maxmemory 淘汰后，计数器从 1 重来，残留 fence（比如 40）把这一轮<b>永久拒写</b>。
@@ -330,12 +330,12 @@ public class LeaseService {
 	}
 
 	/**
-	 * <b>写权限的权威判定</b>（续租 fencing 收口批）：{@link com.example.configmgr.ai.run.RunStore#save}
+	 * <b>写权限的权威判定</b>：{@link com.example.configmgr.ai.run.RunStore#save}
 	 * 与出帧/认领/台账的唯一判据。
 	 *
 	 * <h2>为什么不能用 {@code epoch == 0} 判"可写"</h2>
 	 * epoch=0 同时表示两件相反的事：<b>从未持租</b>（单实例/降级/首轮）与<b>持过但已丢租</b>
-	 * （续租返回 0 后进程内视图被清）。旧实现把两者都当"无租约 ⇒ plain SET"，于是丢租的 A
+	 * （续租返回 0 后进程内视图被清）。把两者都当"无租约 ⇒ plain SET"时，丢租的 A
 	 * 能把自己迟到的终态盖到新主人 B 的 DONE 上 —— fencing 在最后一笔写回处失效。
 	 *
 	 * <h2>四态</h2>
@@ -528,7 +528,7 @@ public class LeaseService {
 	 * 上次 {@code PING} 自证的结论（节流窗口内复用）。
 	 *
 	 * <p><b>初值 false = "还没有结论"</b>：{@code facilityHealthy} 为假说明设施刚被观测到失败，
-	 * 此时"尚未探出结论"不能当"健康"。旧实现初值为 true，一次在飞探针期间的并发判定会拿到它，
+	 * 此时"尚未探出结论"不能当"健康"。初值为 true 时，一次在飞探针期间的并发判定会拿到它，
 	 * 把"设施已知不可用"读成"从未持租 ⇒ 可写"。
 	 */
 	private volatile boolean lastProbeOk;
@@ -622,7 +622,7 @@ public class LeaseService {
 	}
 
 	/**
-	 * 抢租，<b>带上该租约的 fence 键</b>（run 租约的唯一生产入口）：三键同槽原子自愈（评审 N-1）。
+	 * 抢租，<b>带上该租约的 fence 键</b>（run 租约的唯一生产入口）：三键同槽原子自愈。
 	 *
 	 * <p>fence 键必须与租约键<b>同槽</b>（同一 {@code {run:<runId>}} tag），否则脚本本身就是 CROSSSLOT。
 	 * <b>fence 必填</b>：run 租约没有"无 fence"形态；资源锁（无 fence）走
@@ -660,7 +660,7 @@ public class LeaseService {
 			}
 		}
 		else {
-			// 入口闸（评审 Minor 1）：fence 必须与租约键<b>同 tag ⇒ 同槽</b>。传错 run 的 fence 会让三键脚本
+			// 入口闸：fence 必须与租约键<b>同 tag ⇒ 同槽</b>。传错 run 的 fence 会让三键脚本
 			// 跨槽 —— 真集群回 CROSSSLOT，而 CROSSSLOT 会被本方法的 catch 折成 UNAVAILABLE
 			// （整轮静默退化为进程内互斥，最难查）。无 tag 的资源锁同理（没有同槽的 fence）。
 			// 这是编程错误，不是运行时降级面，故在 try 之外直接抛。
@@ -684,7 +684,7 @@ public class LeaseService {
 				// 无 fence（资源锁）：取号走全局计数器（仅 token 用，不参与 fencing），两步式。
 				return acquireWithoutFence(key, holder, viewKey, effective);
 			}
-			// 带 fence：三键同槽原子自愈（评审 N-1 的根治）。入口闸已保证 tag 与 fence 同槽。
+			// 带 fence：三键同槽原子自愈。入口闸已保证 tag 与 fence 同槽。
 			String epochKey = epochKeyFor(key);
 			String raw = this.redis.execute(ACQUIRE_SCRIPT, List.of(key, epochKey, fenceKey), holder,
 					String.valueOf(effective.toMillis()), String.valueOf(epochTtlMillis()));
@@ -882,11 +882,11 @@ public class LeaseService {
 			Long released = this.redis.execute(RELEASE_SCRIPT, List.of(lease.key()), lease.token());
 			this.facilityHealthy = true;
 			// R3：<b>条件删除</b> —— 只有"本进程的视图仍是这一任"才摘视图、才停续租任务。
-			// 旧实现入口就无条件 stopDriving、失败分支无条件 held.remove(key)：一个迟到的
+			// 入口就无条件 stopDriving、失败分支无条件 held.remove(key) 时：一个迟到的
 			// release(旧租约) 会把本进程<b>当前</b>那一任的视图与续租任务一起误杀（新主人于是
 			// 拿不回 fencing 依据、续租也停了）。"错 epoch 不删别人的键"由脚本保证，
 			// "错 epoch 不动别人的进程内状态"由这里的条件删除保证。
-			// 批③a：视图与续租任务按 (key, owner) 记账 —— 错 owner 的 release 也摘不到别人那一任。
+			// 视图与续租任务按 (key, owner) 记账 —— 错 owner 的 release 也摘不到别人那一任。
 			String viewKey = viewKey(lease.key(), lease.owner());
 			if (this.held.remove(viewKey, lease)) {
 				stopDrivingExact(viewKey);
@@ -1341,7 +1341,7 @@ public class LeaseService {
 	private void renewTickInScope(Lease lease, BooleanSupplier alive, Duration renewTtl) {
 		try {
 			// 判据异常 = "这一拍问不出来"，不是"驱动者已不在"：按仍活着处理并照常续租。
-			// （旧实现让异常直接落到外层 catch ⇒ 跳过整拍续租 —— 一次判据读失败就可能丢租。）
+			// （若让异常直接落到外层 catch ⇒ 跳过整拍续租 —— 一次判据读失败就可能丢租。）
 			boolean driving;
 			try {
 				driving = alive.getAsBoolean();
@@ -1618,7 +1618,7 @@ public class LeaseService {
 	 * {@code interval} 之后。
 	 *
 	 * <h2>为什么不是单线程</h2>
-	 * 旧实现是 {@code newSingleThreadScheduledExecutor}：所有租约的续租任务共用一条线程。
+	 * 用 {@code newSingleThreadScheduledExecutor} 时：所有租约的续租任务共用一条线程。
 	 * 一个 Redis 命令卡到 {@code spring.data.redis.timeout}（2s）时，<b>其它所有轮次</b>的续租都被
 	 * 排在它后面 —— 一轮的网络抖动会波及其它轮的租约到期（丢租、被接管，双驱动/双跑）。
 	 * 固定 2 条线程后，单条慢命令只占一条线程，其它租约照常续期。
@@ -1640,7 +1640,7 @@ public class LeaseService {
 			pool.allowCoreThreadTimeOut(true);
 			// 取消即出队（否则每次 release 都留下一个空转的已取消任务直到原定触发时刻）。
 			pool.setRemoveOnCancelPolicy(true);
-			// 停机后不再执行剩余延迟任务（与旧实现的 shutdownNow 语义一致）。
+			// 停机后不再执行剩余延迟任务（行为与 shutdownNow 一致）。
 			pool.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
 			this.executor = pool;
 		}

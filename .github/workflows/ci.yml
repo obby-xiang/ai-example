@@ -4,12 +4,12 @@ name: CI 门禁
 # M2-T1.2：新增 e2e job（桩上游 + services:redis 容器，跑满 35 用例）。
 #   口径补注（设计草案 §4.3，只补注不改判定）：CI 内的 GFSKIP=0 由构造保证——桩按路由表下发
 #   生成式表单，"模型未触发/schema 漂移"两条 SKIP 分支不可达，故它只证明"桩给出的表单被产品链路
-#   正确消费"，不证明"模型服从率"。真模型的 E2E 维持本地手动（S5d 裁决 #3）；
+#   正确消费"，不证明"模型服从率"。真模型的 E2E 维持本地手动；
 #   真实模型证据线的归属见 M2 排期 T4（nightly 真 key job 评估项）。
-#   M2-T4 T4-4（裁决 4）：GF6 入参闸门用例在桩模式启用并进主计数（登记时 29，现 35），其非法 schema 由
+#   GF6 入参闸门用例在桩模式启用并进主计数，其非法 schema 由
 #   桩的 --violate-form-type（请求级，仅 GF6 提示词触发）构造保证 —— 故"桩模式零容忍"口径不变：
 #   GF6 的 SKIP 分支在桩下不可达（未产出即 FAIL），GFSKIP=0 仍由构造保证。
-# M2-T4 补充批（裁决①，2026-10-09）：**脱敏扫描分口径** ——
+# **脱敏扫描分口径** ——
 #   历史 blob 扫描（scan-history job）降级为**报告制非阻断**（命中照常全量输出 + 上传 artifact +
 #   step summary 标注，但 job 不让 CI 红；历史命中无法靠改工作树消除，改写历史需用户专项授权）；
 #   工作树口径的阻断面不变 = docs job（断言 ⑤ 命名纪律按 git ls-files 全量扫描；断言 ① 盘符路径
@@ -220,8 +220,8 @@ jobs:
 
   # ============================================================
   # E2E 全流程（M2-T1.2）：路线 a —— services:redis 容器 + 本机桩上游，零密钥、零外网。
-  #   - 阻塞门禁：push→main 与 pull_request→main 均触发（桩的确定性支撑，裁决 #4）
-  #   - needs: backend：后端单测红时不浪费 E2E 机时（裁决 #8）。A 期起还多一道门：job 级 if
+  #   - 阻塞门禁：push→main 与 pull_request→main 均触发（桩的确定性支撑）
+  #   - needs: backend：后端单测红时不浪费 E2E 机时。A 期起还多一道门：job 级 if
   #     （`needs.backend.result == 'success'` + 变更集 e2e 面），见 e2e 节头。
   #   - AI_API_KEY 是固定占位串而非密钥：后端可用性判据只看 key 是否非空（AiAvailability），
   #     故 workflow 内不存在任何仓库密钥引用
@@ -239,7 +239,7 @@ jobs:
   #     由官方镜像 entrypoint 兜底成 redis-server 参数；services.redis.options 只接受
   #     docker create 参数，混入会以 exit 125 使「Initialize containers」直接失败
   #     （2026-10-09 实证：命令行含该 flag 即 exit 125）。
-  #   - 安全防护批①（裁决 I3，2026-10-21）：**限流不在 E2E 覆盖面，由单测覆盖**
+  #   - **限流不在 E2E 覆盖面，由单测覆盖**
   #     （AiRateLimiterTest 锁滑动窗口语义与降级；AiControllerChatGateTest 锁 20/21、429 形状与
   #     归一化/长度闸）。E2E 的后端启动参数因此把 app.ai.limit.* 显式抬到实际不可达量级
   #     （session 200/分、ip 2000/分），使本 job 的失败只归因于产品，而不是"用例数增长后撞限流"。
@@ -288,7 +288,7 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
-      # 固定 Node 版本（红队问题 6②）：桩是纯 ESM 零依赖单文件，但不应依赖 runner 镜像预装版本的
+      # 固定 Node 版本：桩是纯 ESM 零依赖单文件，但不应依赖 runner 镜像预装版本的
       # 偶然可用性（R7 镜像迁移风险）——与全仓 actions 主版本口径一致。
       - name: 安装 Node 22
         uses: actions/setup-node@v5
@@ -319,7 +319,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           mkdir -p backend/target/e2e-artifacts/stub
-          # 崩溃栈保证落盘（红队问题 2）：tee 双写——既进 stub.log（artifact），也进作业控制台（首屏可见）。
+          # 崩溃栈保证落盘：tee 双写——既进 stub.log（artifact），也进作业控制台（首屏可见）。
           # 用进程替换而非 `node … | tee`，是为了让 `$!` 仍是 node 的 PID（管道形式下 $! 会是 tee 的 PID，
           # 收尾 kill 会杀错进程）。桩内部另有 fs.writeSync 同步兜底，两道保险互为补充。
           nohup node scripts/ci/stub-upstream.mjs --port 18399 --violate-form-type \
@@ -359,7 +359,7 @@ jobs:
         run: |
           for i in $(seq 1 90); do
             body=$(curl -s -m 3 http://127.0.0.1:18330/api/ai/health || true)
-            # 用 jq 判定而非 grep（红队问题 7）：不依赖 Jackson 序列化的空格/键序形态
+            # 用 jq 判定而非 grep：不依赖 Jackson 序列化的空格/键序形态
             if echo "$body" | jq -e '.available == true and .redis.available == true' >/dev/null 2>&1; then
               echo "后端就绪：$body"
               exit 0
@@ -381,9 +381,9 @@ jobs:
           echo "::error::60s 内 /api/definitions 未达 15（基座 7 + glm 8），种子播种未完成"; tail -n 40 backend/target/e2e-artifacts/boot.log; exit 1
 
       - name: 运行 E2E（35 用例）
-        # 去掉 run 内的 `pwsh -NoProfile -File` 双层调用（红队问题 6①）：step 已经声明 shell: pwsh，
+        # 去掉 run 内的 `pwsh -NoProfile -File` 双层调用：step 已经声明 shell: pwsh，
         # 直接以 pwsh 原生方式调用脚本；脚本内的 `exit N` 会成为 pwsh 进程退出码并被 shell 模板透传为 step 退出码。
-        # -EnableGf6（M2-T4 T4-4 裁决 4）：桩模式下 GF6 入参闸门用例启用并计入主计数；
+        # -EnableGf6：桩模式下 GF6 入参闸门用例启用并计入主计数；
         #   底座是桩的 --violate-form-type（请求级，只在 GF6 提示词上触发，GF1/GF3/GF4 不受影响）。
         shell: pwsh
         working-directory: ${{ github.workspace }}
@@ -395,7 +395,7 @@ jobs:
             -EnableGf6
 
       # 失败归因三件套：boot.log（产品日志）+ stub/req-*.json（桩收到的原请求与判定）+ gfc-*（脚本实收帧）。
-      # 与 S5d 裁决 #2"CI 运行日志不归档"的对象不同（那是匿名取作业日志需 admin 权限），不构成翻案。
+      # 与"CI 运行日志不归档"的对象不同（那是匿名取作业日志需 admin 权限），不构成翻案。
       # 版本核对（2026-10-08）：本仓其余 actions 一律取 v5（仓库现行 major 口径，设计草案 §2.1），
       #   故此处也取 v5；upload-artifact 自身的最新 major 是 v7（v1/v2/v3 已弃用，v5 不在其列），
       #   若要跟随该 action 自身最新 major，只改这一行即可。
@@ -426,7 +426,7 @@ jobs:
   #   pom.xml/package.json 一致 ③ README 引用文件存在 ④ 端口表与 application.yml/
   #   vite.config.ts 一致 ⑤ 命名纪律禁则（git ls-files 全量）⑥ .java 探针不参与构建。
   #   零第三方依赖（Node 内置模块），故无需安装依赖步骤。
-  #   断言 ①②③④ 只扫导航/口径文档（4 个，见脚本内 NAV_DOCS 清单），明确排除 docs/evidence/ 历史证据文档（裁决 7）。
+  #   断言 ①②③④ 只扫导航/口径文档（4 个，见脚本内 NAV_DOCS 清单），明确排除 docs/evidence/ 历史证据文档。
   # ============================================================
   docs:
     name: 文档与统一开发规范门禁｜阻断
@@ -481,10 +481,10 @@ jobs:
   #   scripts/githooks/scan-history.sh 扫 git rev-list --objects --all 可达的全部唯一 blob
   #   （含历史版本中被改掉/删掉的内容），与 pre-commit 共用 scan-lib.sh 的 SECRET/PATH/USER 规则。
   #
-  #   ★ 口径（裁决①，2026-10-09）｜**本 job = 报告制，不计门禁**：
+  #   ★ 口径｜**本 job = 报告制，不计门禁**：
   #     - 首跑实测：工作树/暂存区口径 0 命中，但**历史 blob** 有 278 处 PATH 命中（CI 模拟口径）。
   #     - ★ 两口径换算（勿混读）：278 = CI 模拟时点实测（施工报告 §14#1；其 USER 规则未生效，含仅存于
-  #       历史的 9 个路径）；302 = 当前 HEAD 全量实跑（红队复核 §d / T4-S2 复跑：302 处 / 40 个历史路径
+  #       历史的 9 个路径）；302 = 当前 HEAD 全量实跑（302 处 / 40 个历史路径
   #       = 278 PATH + 24 USER，其中 10 个路径仅存于历史、不在工作树）。
   #     - 历史内容删不掉 —— 唯一手段是历史改写（filter-repo/BFG + 凭据轮换评估），该专项需用户专项授权
   #       → 本周期不动，已在排期去向表登记为观察项。

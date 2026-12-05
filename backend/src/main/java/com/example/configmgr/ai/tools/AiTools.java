@@ -55,15 +55,15 @@ import java.util.stream.Collectors;
  * {@code gate/SpToolCallingManager} 判定"要不要挂起、挂哪种、失败后要不要停"的依据
  * （不在此处硬编码工具名清单）。
  *
- * <h2>本棒接回的工具（P1 遗留 N7 的收口）</h2>
+ * <h2>接回的工具</h2>
  * <ul>
  * <li><b>只读</b>：查询定义、任务与作业状态 —— 无副作用，直接执行；</li>
- * <li><b>任务创建</b>：{@code create_task}（AR-03 起 {@code @ToolRisk(DANGER)}，进确认门；
- * 宿主幂等 + 单轮上限 1）—— 批准后才落库，返回任务 id（S4.4e 裁决② + AR-03，见 {@link #createTask}）；</li>
+ * <li><b>任务创建</b>：{@code create_task}（{@code @ToolRisk(DANGER)}，进确认门；
+ * 宿主幂等 + 单轮上限 1）—— 批准后才落库，返回任务 id（见 {@link #createTask}）；</li>
  * <li><b>作业发起（确认门）</b>：{@code start_export} / {@code start_precheck} / {@code start_import} /
  * {@code start_publish} 四个工具统一为 {@code @ToolRisk(DANGER)} —— 执行前挂起、渲染确认卡片，
- * 放行才创建作业，拒绝（或历史上的超时记录）以"未执行"语义回填（FR-5.3 明文，S4.4e 裁决⑥，
- * 机制见 {@code gate/ConfirmGate}，无需工具名清单）；确认门自 2026-10-20 起<b>不再超时</b>
+ * 放行才创建作业，拒绝（或历史上的超时记录）以"未执行"语义回填（FR-5.3 明文，
+ * 机制见 {@code gate/ConfirmGate}，无需工具名清单）；确认门<b>不再超时</b>
  * ——一直等到用户批准/拒绝/取消；</li>
  * <li><b>前端指令</b>：{@code open_export_file_editor} / {@code download_export_files} /
  * {@code navigate_to} / {@code select_definitions} / {@code confirm_step} / {@code generative_form}
@@ -204,7 +204,7 @@ public class AiTools {
     /**
      * 读取单个配置定义的字段详情。
      *
-     * <p><b>未知编码 = 结构化 not-found（本批收口）</b>：不再让 {@code definitionService.findByCode}
+     * <p><b>未知编码 = 结构化 not-found</b>：不再让 {@code definitionService.findByCode}
      * 的默认文案直接上抛，而是抛携带稳定码 {@code RESOURCE_NOT_FOUND} 的
      * {@link com.example.configmgr.common.ResourceNotFoundException}，并把<b>入参编码</b>放进统一信封的
      * {@code target}（{@code ToolResultEnvelope#TARGET_KEYS} 已登记 {@code code}）—— 模型/前端拿到的是
@@ -271,7 +271,7 @@ public class AiTools {
      * 否则二次截断会先于本上限生效，下方"共 N 条仅显示前 M 条"的告知就成了假话。
      *
      * <p>为什么必须带告知：本工具是模型判断"任务是否存在、处于哪一步"的入口；静默截断会让模型把
-     * 不完整清单当完整清单（2026-10-10 数字规格清点裁决②：原值 10 无注释、无告知、无截断标记）。
+     * 不完整清单当完整清单（不能像旧值 10 那样无注释、无告知、无截断标记）。
      */
     public static final int LIST_TASKS_MAX_ROWS = 50;
 
@@ -411,7 +411,7 @@ public class AiTools {
         return this.runStore.readToolResult(runId, sessionId, toolCallId, offset, maxChars);
     }
 
-    // ==================== 任务创建（S4.4e 裁决②：AI 可从零创建任务） ====================
+    // ==================== 任务创建（AI 可从零创建任务） ====================
 
     /**
      * 任务创建：AI 从零建任务（P1 遗留 N7 的最后一个缺口接回）。
@@ -421,7 +421,7 @@ public class AiTools {
      * —— 因此"AI 建的任务"与"手点建的任务"在库里的形态没有差别（含 {@code currentStep} 初值与任务变更事件）。
      *
      * <p><b>为什么需要它</b>：S44d 的 V2/V3 实测里 AI 只能 {@code list_tasks} 选已有任务，
-     * 空任务中心的"帮我新建一个导出任务并导出 CONFIG_CODE"走不通（当年登记为【待裁决】2）。
+     * 空任务中心的"帮我新建一个导出任务并导出 CONFIG_CODE"走不通。
      * 补齐后的链路：{@code create_task} → {@code navigate_to(page, taskId)}
      * → {@code select_definitions} → 筛选启动确认卡 → {@code start_export}。
      *
@@ -573,10 +573,10 @@ public class AiTools {
      * 在启动前重新校验并冻结，不再读取任务旧条件，也不进入 {@code createAndStart} 的旧启动入口。
      * 该调整不影响既有的 {@code task:EXPORT/EXPORT} 披露（向导内照旧可用）。
      *
-     * <p><b>S4.4e 裁决⑥：风险等级由 {@code WRITE} 升为 {@code DANGER}，纳入确认门（FR-5.3 明文）</b>——
+     * <p><b>风险等级为 {@code DANGER}，纳入确认门（FR-5.3 明文）</b>——
      * 与 {@link #startPublish} 同一套 {@code gate/ConfirmGate}：执行前挂起并向前端渲染确认卡片，
      * <b>放行</b>才创建作业、<b>拒绝</b>以"用户拒绝 + 原因"回填且不执行；确认门<b>不设等待上限</b>
-     * （2026-10-20 裁决第 1 条：一直等到批准/拒绝/取消，只有历史遗留的超时记录仍按"未执行"结算）；
+     * （一直等到批准/拒绝/取消，只有历史遗留的超时记录仍按"未执行"结算）；
      * 机制完全由风险等级驱动（{@code SpToolCallingManager#kindOf}），
      * 此处不新增工具名清单。披露范围不变。
      */
@@ -618,7 +618,7 @@ public class AiTools {
      * 预检查作业发起：与 {@link #startExport} 同一口径 —— 披露范围补 {@code page:tasks}
      * （导入向导的「检查配置」步同样要有从任务中心出发的入口，否则模型的"检查"意图无处落地，
      * 会退化成继续 confirm_step 推进步骤 —— S44d 证据 V3-a 实测到了这一退化），
-     * 风险等级同为 {@code DANGER}（确认门，S4.4e 裁决⑥；FR-5.3 把"启动检查"与"启动导出/导入/发布"
+     * 风险等级同为 {@code DANGER}（确认门；FR-5.3 把"启动检查"与"启动导出/导入/发布"
      * 并列写进确认清单）。
      */
     @Tool(name = AiToolNames.START_PRECHECK, description = "启动预检查作业（需要用户确认）。前置：IMPORT 任务已选配置项且已上传数据文件；无在途作业。",
@@ -640,7 +640,7 @@ public class AiTools {
 
     /**
      * 写暂存（导入执行）发起：披露范围保持 {@code task:IMPORT/IMPORT} 不变（不在 S4.4d 放宽的两处之列，
-     * 只有向导走到「导入执行」步才披露）；风险等级 {@code DANGER}（确认门，S4.4e 裁决⑥）——
+     * 只有向导走到「导入执行」步才披露）；风险等级 {@code DANGER}（确认门）——
      * 它会真正写暂存区，人工确认的必要性不低于导出。
      */
     @Tool(name = AiToolNames.START_IMPORT, description = "启动导入作业（需要用户确认）。前置：IMPORT 任务有上传文件，且最近一次预检查通过且未过期；无在途作业。",
@@ -745,13 +745,13 @@ public class AiTools {
     /**
      * 选择配置项（勾选态写入）。
      *
-     * <p><b>风险档 {@code WRITE}（工具安全边界批，用户 2026-10-25 裁决）</b>：本工具改的是任务的
+     * <p><b>风险档 {@code WRITE}</b>：本工具改的是任务的
      * 工作选择 —— 勾选结果决定后续导出/导入处理哪些配置项。它<b>可逆、可见、可重选</b>，且真正的数据出口
      * （{@code start_export}/{@code start_import}/{@code start_publish}）各有 DANGER 确认门，
      * 因此按实际后果分级为 {@code WRITE}、<b>不进确认门</b>（多弹一次卡只是无意义打扰；
      * 且 FRONTEND 通道优先，DANGER 在这里也只会变成"标注了却不生效"的失真）。
      *
-     * <p><b>草案口径（2026-10-30 条件草案与提交边界裁决）</b>：勾选只形成<b>前端草案</b>
+     * <p><b>草案口径</b>：勾选只形成<b>前端草案</b>
      * （AI 对话候选存 Redis 会话），不在调用时写业务条目；导出选择成功后由宿主复用任务服务持久化并
      * 直接生成筛选启动卡，导入仍由原步骤推进链提交。
      *
@@ -801,7 +801,7 @@ public class AiTools {
     }
 
     /**
-     * 推进向导步骤。风险等级为 {@code WRITE}（R3-02 修订，用户 2026-10-24 裁决）：
+     * 推进向导步骤。风险等级为 {@code WRITE}：
      * 导入向导从第 1 步离开时，前端 {@code flushEditors} 会把在线编辑的整表写回服务端文件
      * （后续预检查/导入读的就是这份文件），因此不能再用 {@code READ} 的“无副作用”语义。
      *
@@ -851,7 +851,7 @@ public class AiTools {
 
     /**
      * 表单 schema —— 白名单的<b>类型化镜像</b>（只为让官方 JSON Schema 生成器把内层形状写进
-     * 工具 Schema，见 S4.4e 裁决③同一手法：模型不必从描述文字里猜形状）。
+     * 工具 Schema，同一手法：模型不必从描述文字里猜形状）。
      *
      * <p>注意：<b>校验的事实源不是这个 record</b>，而是 {@code GenerativeFormRules} 对
      * 入参<b>原文</b>的判定 —— record 反序列化会静默丢掉未知属性，而"白名单外的属性一律拒绝"
@@ -1150,7 +1150,7 @@ public class AiTools {
     /**
      * 撤销最近一次 AI 表格修改（前端有撤销栈，深度 3）。
      *
-     * <p><b>风险档 {@code WRITE} + 必须经前端预览卡确认</b>（工具安全边界批，用户 2026-10-25 裁决）：
+     * <p><b>风险档 {@code WRITE} + 必须经前端预览卡确认</b>：
      * 撤销会覆盖当前表格数据（反向补丁），不能当成"无后果"的动作。它走的是本仓既有的
      * <b>人围栏</b>（{@code frontend_tool_request} → 预览卡「应用/取消」，与三个写工具同一条链）——
      * 未经用户点「应用」<b>不写任何一格</b>；用户取消则以 {@code cancelled=true} 收口。

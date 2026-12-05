@@ -334,7 +334,7 @@ type UiRole = 'button' | 'input' | 'select' | 'toggle' | 'tab' | 'link'
 /**
  * 默认角色集（`ui_snapshot` 不带 `kinds` 时生效）。
  *
- * 挂账 L-66 裁决（测试扩充 V6）：把 `tab` 纳入默认 —— 编辑区标签页（`import.grid`）对 AI 可见是
+ * 把 `tab` 纳入默认 —— 编辑区标签页（`import.grid`）对 AI 可见是
  * 预期能力；要模型显式 `kinds:['all']` 才看得见属能力缺口。`link` 不进默认：
  * 链接的点击语义与业务动作无关，扩进来只会挤占 2000 字符预算。
  */
@@ -1146,7 +1146,7 @@ const WRITE_VERB_TOOL_NAMES: Record<string, string> = {
 }
 
 /**
- * 禁用判定（挂账 L-65）：原生 `disabled` / `disabled` 属性 / `aria-disabled="true"`。
+ * 禁用判定：原生 `disabled` / `disabled` 属性 / `aria-disabled="true"`。
  *
  * 祖先容器也认：`el-checkbox` / `el-radio-button` 的 `data-ai-ref` 挂在 label 根元素上，
  * 只读态的禁用面由根元素的 `aria-disabled` 承载（批4-B 补）；容器禁用时其内层可点节点
@@ -1168,7 +1168,7 @@ function isDisabledTarget(el: HTMLElement): boolean {
 }
 
 /**
- * 写动词命中禁用控件的回执（挂账 L-65 收口）。
+ * 写动词命中禁用控件的回执。
  *
  * 为什么不"点了再提示"：禁用元素的 `click()` 在浏览器里是空操作，回 `ok` 等于向模型
  * 谎报"界面已同步"；模型据此继续推进，用户看到的却是页面原地不动。
@@ -1237,7 +1237,7 @@ function staleTargetOutcome(verb: AiVerb, ref: string): UiToolOutcome {
 /**
  * 闸序（设计稿 §4.2 / A-15 锁）：停止 → 快照闸 → 区域闸 → 上下文闸 → 元素闸（epoch / detached /
  * deny / verbs / **disabled** / **hidden**）。后两档排在最后：前三档归因更根本，它们只对已经
- * 「看得见、够得着、动词也允许」的写动作追加事实校验（挂账 L-65 与 FE-32）。
+ * 「看得见、够得着、动词也允许」的写动作追加事实校验。
  */
 function checkFences(args: Record<string, unknown>, verb: AiVerb): FenceResult | FenceFailure {
   // ① 停止：必须先于快照闸 —— 否则停止后到达的写动词会被误报成「未快照」（错误归因）。
@@ -1316,7 +1316,7 @@ function checkFences(args: Record<string, unknown>, verb: AiVerb): FenceResult |
   if (!canUseVerb(hit.el, hit.region, verb)) {
     return { ok: false, outcome: fail(`该元素不允许「${verb}」动词（data-ai-verbs 收紧了允许集）。ref=${ref}`) }
   }
-  // ⑥ 禁用闸（挂账 L-65）：写动词命中禁用 / 只读控件 ⇒ 拒执 + `UI_TARGET_DISABLED`。
+  // ⑥ 禁用闸：写动词命中禁用 / 只读控件 ⇒ 拒执 + `UI_TARGET_DISABLED`。
   // 只拦写动词：scroll / highlight 不改任何状态，禁用元素也照样能描边、能滚到（拦了是能力倒退）。
   if (WRITE_VERBS.has(verb) && isDisabledTarget(hit.el)) {
     return { ok: false, outcome: disabledTargetOutcome(verb, ref) }

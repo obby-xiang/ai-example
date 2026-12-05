@@ -133,7 +133,7 @@ public enum ToolOutcome {
 	public static final String CODE_PRECHECK_UNAVAILABLE = ErrorCodes.PRECHECK_UNAVAILABLE;
 
 	/**
-	 * 目标资源正被同类动作占用（B23L1 批③a / 裁决 4）：L1 资源互斥（{@code ai:lock:*}，见
+	 * 目标资源正被同类动作占用：L1 资源互斥（{@code ai:lock:*}，见
 	 * {@code LeaseKeys}）抢不到锁时的机器可读码，结局 {@link #BLOCKED}。
 	 *
 	 * <p>为什么是 {@code blocked} 而不是 {@code failed}：这不是"执行出错"，而是"现在不能执行"——
@@ -145,7 +145,7 @@ public enum ToolOutcome {
 	public static final String CODE_RESOURCE_LOCKED = ErrorCodes.RESOURCE_LOCKED;
 
 	/**
-	 * 工具参数里的目标资源不成立（B23L1 批③a / 裁决 5；设计稿 F2 {@code ToolTargetResolver}）：
+	 * 工具参数里的目标资源不成立（设计稿 F2 {@code ToolTargetResolver}）：
 	 * 如 taskId 不存在/已删除，<b>尚未</b>进入确认门、<b>未</b>执行，结局 {@link #BLOCKED}，
 	 * <b>不可重试</b>（{@link #retryable(String)} 恒 false）—— 参数本身就是错的，重试同一个调用
 	 * 只会得到同一个结论；换目标重发是模型/用户的动作。

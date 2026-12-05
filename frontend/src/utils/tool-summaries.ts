@@ -4,7 +4,7 @@
  *
  * i18n（S2 收口）：模板不再写死在 TS 里，全部落在 `locales/*.json` 的
  * `tool.<name>.<variant>`；本文件只保留**选哪个变体**的判定（参数有无决定变体）。
- * zh 值逐字等于迁移前模板（`tool-summary-parity.spec.ts` 快照钉死）。
+ * zh 值逐字等于既有模板（`tool-summary-parity.spec.ts` 快照钉死）。
  *
  * args 解析不再自带一份 `JSON.parse` —— 与 `utils/blocks.ts` 共用 `toolArgsOf`
  * 的 WeakMap 缓存（同一段同一帧只解析一次）。
