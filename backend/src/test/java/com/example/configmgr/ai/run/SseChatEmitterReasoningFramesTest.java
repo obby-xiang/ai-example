@@ -187,6 +187,259 @@ class SseChatEmitterReasoningFramesTest {
 	}
 
 	@Test
+	void archiveTimelineSurvivesConcurrentFrameGenerationChurn() {
+		String expectedReasoning = "r".repeat(311);
+		this.frames.seed(RUN_ID,
+				frame(Map.of("type", "delta", "kind", "reasoning", "text", expectedReasoning, "seq", 1L)),
+				frame(Map.of("type", "tool_start", "toolCallId", "call-churn", "name", "create_task", "seq", 2L)));
+		org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
+				new java.util.ArrayList<>());
+
+		java.util.concurrent.atomic.AtomicInteger hookCalls = new java.util.concurrent.atomic.AtomicInteger();
+		Runnable[] hook = new Runnable[1];
+		hook[0] = () -> {
+			int call = hookCalls.incrementAndGet();
+			if (call <= 2) {
+				org.springframework.test.util.ReflectionTestUtils.invokeMethod(this.emitter,
+						"recordTranscriptFrame",
+						frame(Map.of("type", "delta", "text", "churn" + call, "seq", 100L + call)), 100L + call);
+				this.frames.onNextRead(hook[0]);
+			}
+		};
+		this.frames.onNextRead(hook[0]);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.ToolCallView> calls = List.of(
+				new com.example.configmgr.ai.history.TranscriptEntry.ToolCallView(
+						"call-churn", "function", "create_task", "{}"));
+		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+				.getLogger(SseChatEmitter.class);
+		ch.qos.logback.classic.Level previousLevel = logger.getLevel();
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+				new ch.qos.logback.core.read.ListAppender<>();
+		logs.start();
+		logger.setLevel(ch.qos.logback.classic.Level.DEBUG);
+		logger.addAppender(logs);
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
+		try {
+			segments = this.emitter.transcriptSegments("entry-churn", calls, "", expectedReasoning);
+		} finally {
+			logger.detachAppender(logs);
+			logger.setLevel(previousLevel);
+		}
+
+		assertThat(hookCalls.get()).isEqualTo(3);
+		assertThat(segments).isNotNull();
+		assertThat(segments.stream().map(com.example.configmgr.ai.history.TranscriptEntry.SegmentView::kind).toList())
+				.containsExactly("reasoning", "tool");
+		assertThat(segments.stream().filter(segment -> "reasoning".equals(segment.kind()))
+				.mapToInt(segment -> segment.text().length()).sum()).isEqualTo(311);
+		assertThat(segments.stream().filter(segment -> "tool".equals(segment.kind()))
+				.map(com.example.configmgr.ai.history.TranscriptEntry.SegmentView::toolCallId).toList())
+				.containsExactly("call-churn");
+		List<String> messages = logs.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+				.toList();
+		assertThat(messages).anyMatch(message -> message.contains("transcript archive read runId=" + RUN_ID)
+				&& message.contains("attempt=1/5") && message.contains("generationBefore=0")
+				&& message.contains("generationAfter=1") && message.contains("frames=2"));
+		assertThat(messages).anyMatch(message -> message.contains("transcript archive read runId=" + RUN_ID)
+				&& message.contains("attempt=2/5") && message.contains("generationBefore=1")
+				&& message.contains("generationAfter=2"));
+		assertThat(messages).anyMatch(message -> message.contains("transcript archive timeline accepted runId=" + RUN_ID)
+				&& message.contains("attempt=3"));
+		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable"));
+	}
+
+	@Test
+	void createTaskToolReasoningUsesArchivedPrefixWhenLocalTimelineStartsAfterSuspension() {
+		String expectedReasoning = "r".repeat(311);
+		this.frames.seed(RUN_ID,
+				frame(Map.of("type", "delta", "kind", "reasoning", "text", expectedReasoning, "seq", 1L)));
+		org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
+				new java.util.ArrayList<>());
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-suffix");
+		pending.setName("create_task");
+		this.emitter.toolStart(pending);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.ToolCallView> calls = List.of(
+				new com.example.configmgr.ai.history.TranscriptEntry.ToolCallView(
+						"call-suffix", "function", "create_task", "{}"));
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments =
+				this.emitter.transcriptSegments("entry-suffix", calls, "", expectedReasoning);
+
+		assertThat(segments).isNotNull();
+		assertThat(segments.stream().map(com.example.configmgr.ai.history.TranscriptEntry.SegmentView::kind).toList())
+				.containsExactly("reasoning", "tool");
+		assertThat(segments.stream().filter(segment -> "reasoning".equals(segment.kind()))
+				.mapToInt(segment -> segment.text().length()).sum()).isEqualTo(311);
+		assertThat(segments.stream().filter(segment -> "tool".equals(segment.kind()))
+				.map(com.example.configmgr.ai.history.TranscriptEntry.SegmentView::toolCallId).toList())
+				.containsExactly("call-suffix");
+	}
+
+	@Test
+	void archiveTimelineExhaustsFiveGenerationChangesAndWarnsOnlyAtExhaustion() {
+		String expectedReasoning = "r".repeat(311);
+		ControllableFrameStore controlled = new ControllableFrameStore();
+		controlled.seed(RUN_ID,
+				frame(Map.of("type", "delta", "kind", "reasoning", "text", expectedReasoning, "seq", 1L)),
+				frame(Map.of("type", "tool_start", "toolCallId", "call-exhaust", "name", "create_task", "seq", 2L)));
+		SseChatEmitter emitter = newEmitter(controlled);
+		java.util.concurrent.atomic.AtomicInteger churn = new java.util.concurrent.atomic.AtomicInteger();
+		Runnable[] hook = new Runnable[1];
+		hook[0] = () -> {
+			int call = churn.incrementAndGet();
+			if (call <= 5) {
+				org.springframework.test.util.ReflectionTestUtils.invokeMethod(emitter, "recordTranscriptFrame",
+						frame(Map.of("type", "delta", "text", "churn" + call, "seq", 100L + call)), 100L + call);
+				controlled.onNextRead(hook[0]);
+			}
+		};
+		controlled.onNextRead(hook[0]);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
+		List<String> messages;
+		List<ch.qos.logback.classic.spi.ILoggingEvent> events;
+		try (CapturedEmitterLogs captured = new CapturedEmitterLogs()) {
+			segments = emitter.transcriptSegments("entry-exhaust", toolCalls("call-exhaust"), "", expectedReasoning);
+			messages = captured.messages();
+			events = captured.events();
+		}
+
+		assertThat(segments).isNull();
+		assertThat(churn.get()).isEqualTo(5);
+		assertThat(controlled.statusReads()).isEqualTo(5);
+		assertThat(messages).filteredOn(message -> message.contains("transcript archive read runId=" + RUN_ID))
+				.hasSize(5);
+		assertThat(messages).filteredOn(message -> message.contains("transcript archive timeline generation changed"))
+				.hasSize(5);
+		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline accepted"));
+		assertThat(events).filteredOn(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN
+				&& event.getFormattedMessage().contains("transcript archive")).hasSize(1);
+		assertThat(messages).anyMatch(message -> message
+				.contains("transcript archive timeline unavailable after 5 attempts runId=" + RUN_ID));
+	}
+
+	@Test
+	void archiveTimelineDegradedTerminatesAfterSingleReadWithoutBackoff() {
+		ControllableFrameStore controlled = new ControllableFrameStore();
+		controlled.respond(() -> new FrameStore.ReadResult(archivedReasoningAndTool("call-degraded"), true, false));
+		SseChatEmitter emitter = newEmitter(controlled);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
+		List<String> messages;
+		try (CapturedEmitterLogs captured = new CapturedEmitterLogs()) {
+			segments = emitter.transcriptSegments("entry-degraded", toolCalls("call-degraded"), "", "r".repeat(311));
+			messages = captured.messages();
+		}
+
+		assertThat(segments).isNull();
+		assertThat(controlled.statusReads()).isEqualTo(1);
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive incomplete")
+				&& message.contains("degraded=true") && message.contains("truncated=false")
+				&& message.contains("frames=2") && message.contains("reason=degraded"));
+		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
+				|| message.contains("transcript archive timeline generation changed")
+				|| message.contains("transcript archive timeline accepted"));
+	}
+
+	@Test
+	void archiveTimelineTruncatedTerminatesAfterSingleReadWithoutBackoff() {
+		ControllableFrameStore controlled = new ControllableFrameStore();
+		controlled.respond(() -> new FrameStore.ReadResult(archivedReasoningAndTool("call-truncated"), false, true));
+		SseChatEmitter emitter = newEmitter(controlled);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
+		List<String> messages;
+		try (CapturedEmitterLogs captured = new CapturedEmitterLogs()) {
+			segments = emitter.transcriptSegments("entry-truncated", toolCalls("call-truncated"), "", "r".repeat(311));
+			messages = captured.messages();
+		}
+
+		assertThat(segments).isNull();
+		assertThat(controlled.statusReads()).isEqualTo(1);
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive incomplete")
+				&& message.contains("degraded=false") && message.contains("truncated=true")
+				&& message.contains("frames=2") && message.contains("reason=truncated"));
+		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
+				|| message.contains("transcript archive timeline generation changed")
+				|| message.contains("transcript archive timeline accepted"));
+	}
+
+	@Test
+	void archiveTimelineReadNullTerminatesAfterSingleReadWithoutBackoff() {
+		ControllableFrameStore controlled = new ControllableFrameStore();
+		controlled.respond(() -> null);
+		SseChatEmitter emitter = newEmitter(controlled);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
+		List<String> messages;
+		try (CapturedEmitterLogs captured = new CapturedEmitterLogs()) {
+			segments = emitter.transcriptSegments("entry-read-null", toolCalls("call-read-null"), "", "r".repeat(311));
+			messages = captured.messages();
+		}
+
+		assertThat(segments).isNull();
+		assertThat(controlled.statusReads()).isEqualTo(1);
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive incomplete")
+				&& message.contains("degraded=true") && message.contains("truncated=true")
+				&& message.contains("frames=0") && message.contains("reason=read_null"));
+		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
+				|| message.contains("transcript archive timeline generation changed")
+				|| message.contains("transcript archive timeline accepted"));
+	}
+
+	@Test
+	void archiveTimelineInvalidSeqTerminatesAfterSingleReadWithoutBackoff() {
+		ControllableFrameStore controlled = new ControllableFrameStore();
+		List<Map<String, Object>> frames = new java.util.ArrayList<>(archivedReasoningAndTool("call-invalid-seq"));
+		frames.add(frame(Map.of("type", "delta", "text", "bad", "seq", 0L)));
+		controlled.respond(() -> new FrameStore.ReadResult(frames, false));
+		SseChatEmitter emitter = newEmitter(controlled);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
+		List<String> messages;
+		try (CapturedEmitterLogs captured = new CapturedEmitterLogs()) {
+			segments = emitter.transcriptSegments("entry-invalid-seq", toolCalls("call-invalid-seq"), "",
+					"r".repeat(311));
+			messages = captured.messages();
+		}
+
+		assertThat(segments).isNull();
+		assertThat(controlled.statusReads()).isEqualTo(1);
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive invalid seq")
+				&& message.contains("attempt=1") && message.contains("frames=3"));
+		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
+				|| message.contains("transcript archive timeline generation changed")
+				|| message.contains("transcript archive timeline accepted"));
+	}
+
+	@Test
+	void archiveTimelineReadFailureTerminatesAfterSingleReadWithoutBackoff() {
+		ControllableFrameStore controlled = new ControllableFrameStore();
+		controlled.respond(() -> {
+			throw new IllegalStateException("archive read boom");
+		});
+		SseChatEmitter emitter = newEmitter(controlled);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
+		List<String> messages;
+		try (CapturedEmitterLogs captured = new CapturedEmitterLogs()) {
+			segments = emitter.transcriptSegments("entry-read-failure", toolCalls("call-read-failure"), "",
+					"r".repeat(311));
+			messages = captured.messages();
+		}
+
+		assertThat(segments).isNull();
+		assertThat(controlled.statusReads()).isEqualTo(1);
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive read failed")
+				&& message.contains("runId=" + RUN_ID) && message.contains("stage=timeline_read"));
+		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
+				|| message.contains("transcript archive timeline generation changed")
+				|| message.contains("transcript archive timeline accepted"));
+	}
+
+	@Test
 	void fragmentedReasoningIsCoalescedWithoutLosingTextOrToolOrdering() {
 		String chunk = "abcd";
 		String expected = chunk.repeat(400);
@@ -311,6 +564,110 @@ class SseChatEmitterReasoningFramesTest {
 		return frames.stream()
 				.filter(frame -> "delta".equals(frame.get("type")) && "reasoning".equals(frame.get("kind")))
 				.map(frame -> frame.get("text").toString()).reduce("", String::concat);
+	}
+
+	private static List<com.example.configmgr.ai.history.TranscriptEntry.ToolCallView> toolCalls(String toolCallId) {
+		return List.of(new com.example.configmgr.ai.history.TranscriptEntry.ToolCallView(
+				toolCallId, "function", "create_task", "{}"));
+	}
+
+	private static List<Map<String, Object>> archivedReasoningAndTool(String toolCallId) {
+		return List.of(
+				frame(Map.of("type", "delta", "kind", "reasoning", "text", "r".repeat(311), "seq", 1L)),
+				frame(Map.of("type", "tool_start", "toolCallId", toolCallId, "name", "create_task", "seq", 2L)));
+	}
+
+	private SseChatEmitter newEmitter(FrameStore frameStore) {
+		return new SseChatEmitter(RUN_ID, this.store, frameStore, Runnable::run, 256,
+				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
+	}
+
+	private static final class CapturedEmitterLogs implements AutoCloseable {
+
+		private final ch.qos.logback.classic.Logger logger;
+		private final ch.qos.logback.classic.Level previousLevel;
+		private final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+				new ch.qos.logback.core.read.ListAppender<>();
+
+		CapturedEmitterLogs() {
+			this.logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(SseChatEmitter.class);
+			this.previousLevel = this.logger.getLevel();
+			this.logs.start();
+			this.logger.setLevel(ch.qos.logback.classic.Level.DEBUG);
+			this.logger.addAppender(this.logs);
+		}
+
+		List<String> messages() {
+			return this.logs.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).toList();
+		}
+
+		List<ch.qos.logback.classic.spi.ILoggingEvent> events() {
+			return List.copyOf(this.logs.list);
+		}
+
+		@Override
+		public void close() {
+			this.logger.detachAppender(this.logs);
+			this.logger.setLevel(this.previousLevel);
+		}
+	}
+
+	private static final class ControllableFrameStore implements FrameStore {
+
+		private final InMemoryFrameStore delegate = new InMemoryFrameStore();
+		private final java.util.concurrent.atomic.AtomicInteger statusReads =
+				new java.util.concurrent.atomic.AtomicInteger();
+		private volatile java.util.function.Supplier<FrameStore.ReadResult> statusResponse;
+
+		@Override
+		public long nextSeq(String runId) {
+			return this.delegate.nextSeq(runId);
+		}
+
+		@Override
+		public void append(String runId, Map<String, Object> frame) {
+			this.delegate.append(runId, frame);
+		}
+
+		@Override
+		public List<Map<String, Object>> readFrom(String runId, long afterSeq, int limit) {
+			return this.delegate.readFrom(runId, afterSeq, limit);
+		}
+
+		@Override
+		public long lastSeq(String runId) {
+			return this.delegate.lastSeq(runId);
+		}
+
+		@Override
+		public FrameStore.ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			this.statusReads.incrementAndGet();
+			java.util.function.Supplier<FrameStore.ReadResult> response = this.statusResponse;
+			return response == null ? FrameStore.super.readFromWithStatus(runId, afterSeq, limit) : response.get();
+		}
+
+		void respond(java.util.function.Supplier<FrameStore.ReadResult> response) {
+			this.statusResponse = response;
+		}
+
+		void onNextRead(Runnable hook) {
+			this.delegate.onNextRead(hook);
+		}
+
+		@SafeVarargs
+		final void seed(String runId, Map<String, Object>... frames) {
+			this.delegate.seed(runId, frames);
+		}
+
+		int statusReads() {
+			return this.statusReads.get();
+		}
+	}
+
+	private static Map<String, Object> frame(Map<String, Object> values) {
+		Map<String, Object> frame = new java.util.LinkedHashMap<>(values);
+		frame.putIfAbsent("atMs", 1_000L);
+		return frame;
 	}
 
 	/**

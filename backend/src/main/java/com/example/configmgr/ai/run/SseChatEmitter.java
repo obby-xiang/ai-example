@@ -1,9 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.common.jackson.JsonValues;
-
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.history.TranscriptEntries;
@@ -45,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * 单轮对话的 SSE 帧写出器（S4.2 §3 时序的终端契约）。
@@ -241,6 +240,12 @@ import java.util.concurrent.atomic.AtomicReference;
 public class SseChatEmitter {
 
     private static final int TRANSCRIPT_LOG_SEGMENT_LIMIT = 20;
+
+    /**
+     * 归档时间线构建的有界重试：终态校验与尾部帧归档并发时，generation 可能连续变化。
+     */
+    private static final int TRANSCRIPT_ARCHIVE_ATTEMPTS = 5;
+    private static final long TRANSCRIPT_ARCHIVE_RETRY_NANOS = 2_000_000L;
 
     /**
      * 投递池指标：累计摘除的订阅者数（溢出 / 写出失败 / 池拒绝共用，供 /api/ai/health）。
@@ -3628,51 +3633,135 @@ public class SseChatEmitter {
     }
 
     private List<TranscriptSegment> archivedTranscriptTimeline() {
-        for (int attempt = 0; attempt < 2; attempt++) {
-            long generation;
-            synchronized (this.emitLock) {
-                generation = this.transcriptFrameGeneration;
-                if (this.archivedTranscriptTimeline != null && this.archivedTranscriptGeneration == generation) {
-                    return withTranscriptEntryIds(this.archivedTranscriptTimeline);
-                }
+        long lastGeneration = -1L;
+        int lastFrameCount = 0;
+        for (int attempt = 0; attempt < TRANSCRIPT_ARCHIVE_ATTEMPTS; attempt++) {
+            ArchiveAttempt result = archivedTranscriptAttempt(attempt);
+            if (result.timeline() != null || result.terminal()) {
+                return result.timeline();
             }
-            FrameStore.ReadResult archived;
-            try {
-                archived = this.frames.readFromWithStatus(this.runId, 0L, 0);
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                    log.warn("transcript timeline archive read failed runId={} stage=timeline_read entryId=- count=0",
-                            this.runId, ex);
-                }
-                return null;
-            }
-            if (archived == null || archived.degraded() || archived.truncated() || archived.frames() == null) {
-                if (log.isDebugEnabled())
-                    log.debug("transcript timeline archive incomplete runId={} degraded={} truncated={}", this.runId,
-                            archived == null || archived.degraded(), archived == null || archived.truncated());
-                return null;
-            }
-            List<TranscriptSegment> timeline = new ArrayList<>();
-            for (Map<String, Object> frame : archived.frames()) {
-                Long seq = frame == null ? null : JsonValues.longValue(frame.get("seq"));
-                if (seq == null || seq <= 0L) {
-                    return null;
-                }
-                recordTranscriptFrame(timeline, frame, seq);
-            }
-            synchronized (this.emitLock) {
-                if (generation == this.transcriptFrameGeneration) {
-                    this.archivedTranscriptTimeline = timeline;
-                    this.archivedTranscriptGeneration = generation;
-                    return withTranscriptEntryIds(timeline);
-                }
-                if (this.archivedTranscriptTimeline != null
-                        && this.archivedTranscriptGeneration == this.transcriptFrameGeneration) {
-                    return withTranscriptEntryIds(this.archivedTranscriptTimeline);
-                }
+            lastGeneration = result.generation();
+            lastFrameCount = result.frameCount();
+            if (attempt + 1 < TRANSCRIPT_ARCHIVE_ATTEMPTS) {
+                LockSupport.parkNanos(TRANSCRIPT_ARCHIVE_RETRY_NANOS);
             }
         }
+        log.warn("transcript archive timeline unavailable after {} attempts runId={} lastGeneration={} "
+                        + "lastFrames={} reason=generation_changed",
+                TRANSCRIPT_ARCHIVE_ATTEMPTS, this.runId, lastGeneration, lastFrameCount);
         return null;
+    }
+
+    private ArchiveAttempt archivedTranscriptAttempt(int attempt) {
+        long generation;
+        synchronized (this.emitLock) {
+            generation = this.transcriptFrameGeneration;
+            if (this.archivedTranscriptTimeline != null && this.archivedTranscriptGeneration == generation) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript archive timeline cache hit runId={} attempt={} generation={}",
+                            this.runId, attempt + 1, generation);
+                }
+                return ArchiveAttempt.completed(withTranscriptEntryIds(this.archivedTranscriptTimeline));
+            }
+        }
+        FrameStore.ReadResult archived;
+        try {
+            archived = this.frames.readFromWithStatus(this.runId, 0L, 0);
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
+                log.warn("transcript timeline archive read failed runId={} stage=timeline_read entryId=- count=0",
+                        this.runId, ex);
+            }
+            return ArchiveAttempt.completed(null);
+        }
+        int frameCount = archived == null || archived.frames() == null ? 0 : archived.frames().size();
+        boolean degraded = archived == null || archived.degraded();
+        boolean truncated = archived == null || archived.truncated();
+        long generationAfterRead;
+        synchronized (this.emitLock) {
+            generationAfterRead = this.transcriptFrameGeneration;
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("transcript archive read runId={} attempt={}/{} generationBefore={} generationAfter={} "
+                            + "frames={} degraded={} truncated={}",
+                    this.runId, attempt + 1, TRANSCRIPT_ARCHIVE_ATTEMPTS, generation, generationAfterRead,
+                    frameCount, degraded, truncated);
+        }
+        if (archived == null || degraded || truncated || archived.frames() == null) {
+            if (log.isDebugEnabled()) {
+                log.debug("transcript timeline archive incomplete runId={} attempt={} degraded={} truncated={} "
+                                + "frames={} reason={}",
+                        this.runId, attempt + 1, degraded, truncated, frameCount,
+                        archived == null ? "read_null" : degraded ? "degraded"
+                                : truncated ? "truncated" : "frames_null");
+            }
+            return ArchiveAttempt.completed(null);
+        }
+        List<TranscriptSegment> timeline = archivedTimelineFrames(archived.frames(), attempt, frameCount);
+        if (timeline == null) {
+            return ArchiveAttempt.completed(null);
+        }
+        return settleArchivedTranscriptAttempt(generation, timeline, frameCount, attempt);
+    }
+
+    private List<TranscriptSegment> archivedTimelineFrames(List<Map<String, Object>> frames, int attempt,
+                                                           int frameCount) {
+        List<TranscriptSegment> timeline = new ArrayList<>();
+        for (Map<String, Object> frame : frames) {
+            Long seq = frame == null ? null : JsonValues.longValue(frame.get("seq"));
+            if (seq == null || seq <= 0L) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript timeline archive invalid seq runId={} attempt={} frames={}",
+                            this.runId, attempt + 1, frameCount);
+                }
+                return null;
+            }
+            recordTranscriptFrame(timeline, frame, seq);
+        }
+        return timeline;
+    }
+
+    private ArchiveAttempt settleArchivedTranscriptAttempt(long generation, List<TranscriptSegment> timeline,
+                                                           int frameCount, int attempt) {
+        synchronized (this.emitLock) {
+            long generationNow = this.transcriptFrameGeneration;
+            if (generation == generationNow) {
+                this.archivedTranscriptTimeline = timeline;
+                this.archivedTranscriptGeneration = generation;
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript archive timeline accepted runId={} attempt={} generation={} frames={}",
+                            this.runId, attempt + 1, generation, frameCount);
+                }
+                return ArchiveAttempt.completed(withTranscriptEntryIds(timeline));
+            }
+            if (this.archivedTranscriptTimeline != null
+                    && this.archivedTranscriptGeneration == generationNow) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript archive timeline concurrent cache hit runId={} attempt={} generation={} "
+                                    + "frames={}",
+                            this.runId, attempt + 1, generationNow, frameCount);
+                }
+                return ArchiveAttempt.completed(withTranscriptEntryIds(this.archivedTranscriptTimeline));
+            }
+            if (log.isDebugEnabled()) {
+                log.debug("transcript archive timeline generation changed runId={} attempt={}/{} "
+                                + "generationBefore={} generationNow={} frames={}",
+                        this.runId, attempt + 1, TRANSCRIPT_ARCHIVE_ATTEMPTS, generation, generationNow, frameCount);
+            }
+            return ArchiveAttempt.retry(generationNow, frameCount);
+        }
+    }
+
+    private record ArchiveAttempt(List<TranscriptSegment> timeline, long generation, int frameCount,
+                                  boolean terminal) {
+
+        static ArchiveAttempt completed(List<TranscriptSegment> timeline) {
+            return new ArchiveAttempt(timeline, -1L, 0, true);
+        }
+
+        static ArchiveAttempt retry(long generation, int frameCount) {
+            return new ArchiveAttempt(null, generation, frameCount, false);
+        }
     }
 
     private List<TranscriptSegment> withTranscriptEntryIds(List<TranscriptSegment> archived) {

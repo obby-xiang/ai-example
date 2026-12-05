@@ -14992,6 +14992,32 @@
         "unicode-stream-parsing": {"status":"checked","reason":"仅保留或移除完整工具聚合，正文与推理原文不改，不涉及 UTF-8 解码、字素截断或二次转码。"},
         "verification-review": {"status":"checked","reason":"施工者 16 个明确单方法 RED→GREEN及20个既有单方法有报告证据；主控仅执行 test-compile 与 IDEA Reformat，未重复跑测试；真实上游 LENGTH、Cluster 和端到端场景 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:49db2d36d074adba64ab790ebf84a465a6d66fca9305c714b986291a0b4a02c4",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核归档时间线读取、generation 稳定校验、缓存发布、5次有界重试与立即终止分支；六处DEBUG日志开关已补齐，完整段和严格对账未放宽。K3.1 Pro agent-1420 初审发现两项阻断，返修后连续复核 Ready to merge=Yes。",
+      "reviewedAt": "2026-12-05T16:59:53+08:00",
+      "reviewer": "K3.1 Pro agent-1420 独立初审及返修复审 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "归档时间线仅在 generation 读前读后变化时最多重试5次，每次间隔2ms；其他不可读状态立即终止，耗尽记录WARN。",
+          "reason": "重挂后本地仅有时间线后缀时，终态尾部帧归档与历史构建并发会连续改变generation，原两次读取可能均丢弃完整候选并误报历史不可恢复。",
+          "impact": "稳定候选可从归档恢复完整推理与工具顺序；degraded、truncated、空读取、非法seq和读取异常不重试，严格正文/推理/工具校验不变。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"归档读取与2ms退避在emitLock外，缓存和代次确认在锁内；仅generation竞争重试，终止原因可观测，DEBUG均有级别开关且不输出正文。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"复用现有FrameStore、JsonValues和锁同步能力，仅使用JDK LockSupport有界退避，未新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"新增ArchiveAttempt record及拆分方法均在50行内，控制块显式大括号，集合无null返回改动；生产文件已由IDEA Reformat Code确认无需再变更。"},
+        "logging-exception-safety": {"status":"checked","reason":"六处DEBUG均有开关，读取异常保留Throwable最后参数，耗尽WARN与安全标量白名单完整；degraded/truncated等不吞成空成功。"},
+        "toc-interaction": {"status":"not-affected","reason":"本次仅修后端历史构建可靠性，没有修改面板文案、卡片、恢复提示时机或前端交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"重试仅覆盖归档代次竞争，读取和退避不持emitLock，旧代次不覆盖新缓存；Redis键、TTL、数据库边界和fence均未改，真实多实例NOT_RUN。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"恢复完整已归档帧，不截断或改写推理与正文，不调整UTF-8、字素或JSON解析行为。"},
+        "verification-review": {"status":"checked","reason":"施工者新增8个场景及既有严格对账均按单方法RED/GREEN报告；主控实际test-compile通过且IDEA Reformat返回ok；K3初审No后返修复审Yes；真实模型、浏览器和Redis回归NOT_RUN。"}
+      }
     }
   ]
 }
