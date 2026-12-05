@@ -338,7 +338,8 @@ public class ToolPreflightService {
                 arguments.set("items", AiJsonUtils.OBJECT_MAPPER.valueToTree(draft.items()));
                 arguments.set("currentValues", AiJsonUtils.OBJECT_MAPPER.valueToTree(draft.items()));
                 arguments.set("schema", AiJsonUtils.OBJECT_MAPPER.valueToTree(exportSchema(task)));
-                arguments.put("revision", draft.revision());
+                arguments.put("taskId", String.valueOf(taskId));
+                arguments.put("revision", String.valueOf(draft.revision()));
                 arguments.put("fingerprint", exportFingerprint(taskId, draft.items()));
                 return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
             } catch (Exception ex) {
@@ -398,7 +399,8 @@ public class ToolPreflightService {
             ExportJobInput input = confirmedExportInput(parsedTaskId, confirmed);
             arguments.set("items", AiJsonUtils.OBJECT_MAPPER.valueToTree(input.items()));
             arguments.set("currentValues", AiJsonUtils.OBJECT_MAPPER.valueToTree(input.items()));
-            arguments.put("revision", input.revision());
+            arguments.put("taskId", String.valueOf(parsedTaskId));
+            arguments.put("revision", String.valueOf(input.revision()));
             arguments.put("fingerprint", input.fingerprint());
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
         } catch (Exception ex) {

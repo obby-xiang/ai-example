@@ -92,7 +92,7 @@ public class ExportStartForm extends HostForm {
                 return ParkResult.NOT_DUE;
             }
             String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
-                    "{\"taskId\":" + taskId + "}", context);
+                    "{\"taskId\":\"" + taskId + "\"}", context);
             ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context);
             if (!report.pass()) {
                 log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,

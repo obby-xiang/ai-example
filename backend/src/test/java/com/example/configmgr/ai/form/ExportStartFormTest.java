@@ -232,6 +232,35 @@ class ExportStartFormTest {
     }
 
     @Test
+    void exportArgumentsWriteTaskIdAndRevisionAsDecimalStringsOnPrepareAndConfirm() {
+        Task task = exportTask();
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, task, null);
+
+        JsonNode prepared = read(preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}",
+                AiContext.empty()));
+        assertThat(prepared.path("taskId").isTextual()).as("prepare 写回 taskId 必须是十进制字符串").isTrue();
+        assertThat(prepared.path("taskId").asText()).isEqualTo("42");
+        assertThat(prepared.path("revision").isTextual()).as("prepare 写回 revision 必须是十进制字符串").isTrue();
+        assertThat(prepared.path("revision").asText()).isEqualTo("7");
+        assertThat(prepared.path("schema")).isNotEmpty();
+        assertThat(prepared.path("fingerprint").asText()).startsWith("sha256:");
+
+        ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY"))), 9L);
+        JsonNode confirmedArguments = read(
+                ToolPreflightService.confirmedExportArguments(prepared.toString(), confirmed));
+
+        assertThat(confirmedArguments.path("taskId").isTextual()).as("confirmed 写回 taskId 必须是十进制字符串").isTrue();
+        assertThat(confirmedArguments.path("taskId").asText()).isEqualTo("42");
+        assertThat(confirmedArguments.path("revision").isTextual()).as("confirmed 写回 revision 必须是十进制字符串").isTrue();
+        assertThat(confirmedArguments.path("revision").asText()).isEqualTo("9");
+        assertThat(confirmedArguments.path("items")).isEqualTo(confirmedArguments.path("currentValues"));
+        assertThat(confirmedArguments.path("items").get(0).path("conditions").path("code").asText()).isEqualTo("CNY");
+        assertThat(confirmedArguments.path("fingerprint").asText()).startsWith("sha256:");
+    }
+
+    @Test
     void legacyConditionIsNeverReadWhenCurrentDraftIsMissing() {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));

@@ -4663,14 +4663,16 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * <p><b>单一来源</b>：当前正文段非空时只使用它，<b>不再拼接</b>当前分片自带的 {@code direct}
      * （两种来源拼接会让同一跳的正文越过明确段边界）；聚合正文为空时保留 direct。
-     * 推理段非空时覆盖工具分片可能携带的空串，即使正文为空也会重建；显式抑制时先移除原始推理，
-     * 再合并已有推理段。tool_calls / media / 其它 metadata 原样保留。
+     * 推理段只在聚合为空、或捕获段比聚合更长时补齐/替换 —— 工具执行前的部分捕获不得覆盖聚合完整推理。
+     * 显式抑制时先移除原始推理，再按同一条件合并已有推理段。tool_calls / media / 其它 metadata 原样保留。
      */
     private static AssistantMessage assistantWithTurnContent(AssistantMessage assistant, String turnText,
                                                              String turnReasoning, boolean suppressReasoning) {
         boolean replaceText = StringUtils.isNotEmpty(turnText) && !turnText.equals(assistant.getText());
         Object currentReasoning = assistant.getMetadata().get("reasoningContent");
-        boolean replaceReasoning = StringUtils.isNotEmpty(turnReasoning) && !turnReasoning.equals(currentReasoning);
+        String currentReasoningText = currentReasoning instanceof String text ? text : null;
+        boolean replaceReasoning = StringUtils.isNotEmpty(turnReasoning)
+                && (StringUtils.isEmpty(currentReasoningText) || turnReasoning.length() > currentReasoningText.length());
         boolean removeReasoning = suppressReasoning && assistant.getMetadata().containsKey("reasoningContent");
         if (!replaceText && !replaceReasoning && !removeReasoning) {
             return assistant;

@@ -14925,6 +14925,39 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、流式解析或文本处理实现。"},
         "verification-review": {"status":"checked","reason":"逐 hunk 复核两份文档共 9 个改动段；纯文档无编译或测试，动态场景 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:87c02f96ab2e8d1aae8fb023101d275c1471b2c5dbc48b9812a0cabbe00ade88",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 3 个生产文件和 2 个直接测试：导出 prepare/confirm 的嵌套 taskId/revision 全部改十进制字符串；工具 assistant 仅在聚合为空或捕获更长时替换推理，避免部分捕获覆盖完整值。主控后端 test-compile 通过，两个 K3.1 Pro 独立审查及返修复审均 Ready to merge=Yes。",
+      "reviewedAt": "2026-12-05T15:50:13+08:00",
+      "reviewer": "K3.1 Pro agent-1415 导出参数审查 Yes + agent-1414 推理审查/复审 Yes + 主控编译核对",
+      "specChanges": [
+        {
+          "change": "start_export 宿主种子、prepareExport 与 confirmedExportArguments 的 taskId/revision 统一十进制字符串。",
+          "reason": "真实回归中嵌套 JSON number 导致前端字符串单读筛选卡退化为通用确认卡。",
+          "impact": "前端可恢复筛选控件，其他 items/schema/fingerprint 与严格解析、reportHash 不变。"
+        },
+        {
+          "change": "工具推理仅允许空聚合补齐或严格更长捕获替换，禁止部分捕获覆盖完整聚合。",
+          "reason": "54 字工具前捕获覆盖 76 字完整推理导致 transcript 严格对账失败。",
+          "impact": "保持完整推理与历史时间线一致，不放宽 AI_TRANSCRIPT_INCOMPLETE/final_text_mismatch。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java","status":"checked","reason":"宿主 start_export 种子 taskId 改 JSON 字符串，其他挂起逻辑不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"assistantWithTurnContent 推理替换改严格长度规则，suppress移除与空补保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":"prepare/confirmed 两阶段显式写字符串 taskId/revision，其他载荷不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅修改现有方法与测试，未新增或升级依赖。"},
+        "java-api-style": {"status":"checked","reason":"使用现有 StringUtils/String.valueOf 与既有测试风格，无新 mapper、废弃 API 或集合操作。"},
+        "logging-exception-safety": {"status":"checked","reason":"未新增异常捕获或吞错，transcript 与 final_text_mismatch 严格校验保持。"},
+        "toc-interaction": {"status":"checked","reason":"恢复后端参数与前端筛选卡契约，不新增数字兼容或技术提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅修嵌套 JSON 字段形态和内存推理选择，未改 Redis 键、TTL、锁或状态机。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"保留完整推理聚合，不截断正文或推理，不改 UTF-8/字素/帧解析。"},
+        "verification-review": {"status":"checked","reason":"新增导出 prepare/confirm 字符串单方法 RED→GREEN及宿主挂起回归 PASS；推理54/76、等长、90替换、空补和真实suppress单方法均 PASS；主控 test-compile 通过；真实服务回归尚未执行。"}
+      }
     }
   ]
 }

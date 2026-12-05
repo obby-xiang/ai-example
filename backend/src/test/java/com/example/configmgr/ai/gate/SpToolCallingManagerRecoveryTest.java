@@ -278,6 +278,42 @@ class SpToolCallingManagerRecoveryTest {
 	}
 
 	@Test
+	void fullAggregatedToolReasoningIsNotOverwrittenByPartialCapture() {
+		String fullReasoning = "r".repeat(76);
+		String partialReasoning = fullReasoning.substring(0, 54);
+		AssistantMessage aggregated = AssistantMessage.builder().content("")
+				.properties(Map.of("reasoningContent", fullReasoning))
+				.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "list_tasks", "{}")))
+				.build();
+
+		AssistantMessage result = ReflectionTestUtils.invokeMethod(SpToolCallingManager.class,
+				"assistantWithTurnContent", aggregated, "", partialReasoning, false);
+
+		assertThat(result.getMetadata()).containsEntry("reasoningContent", fullReasoning);
+
+		String equalLengthDifferentReasoning = "s".repeat(76);
+		AssistantMessage equalLength = ReflectionTestUtils.invokeMethod(SpToolCallingManager.class,
+				"assistantWithTurnContent", aggregated, "", equalLengthDifferentReasoning, false);
+
+		assertThat(equalLength.getMetadata()).containsEntry("reasoningContent", fullReasoning);
+	}
+
+	@Test
+	void longerTurnReasoningReplacesShorterAggregatedReasoning() {
+		String aggregatedReasoning = "a".repeat(76);
+		String longerReasoning = "b".repeat(90);
+		AssistantMessage aggregated = AssistantMessage.builder().content("")
+				.properties(Map.of("reasoningContent", aggregatedReasoning))
+				.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "list_tasks", "{}")))
+				.build();
+
+		AssistantMessage result = ReflectionTestUtils.invokeMethod(SpToolCallingManager.class,
+				"assistantWithTurnContent", aggregated, "", longerReasoning, false);
+
+		assertThat(result.getMetadata()).containsEntry("reasoningContent", longerReasoning);
+	}
+
+	@Test
 	void latestToolAssistantWithoutReasoningInheritsEarlierNonBlankReasoning() {
 		AssistantMessage earlier = AssistantMessage.builder().content("early answer")
 				.properties(Map.of("reasoningContent", "early-proof")).build();
@@ -293,8 +329,13 @@ class SpToolCallingManagerRecoveryTest {
 
 		assertThat(reasoning).isEqualTo("early-proof");
 		assertThat(restored.getMetadata()).containsEntry("reasoningContent", "early-proof");
+		AssistantMessage withReasoning = AssistantMessage.builder().content("")
+				.properties(Map.of("reasoningContent", "stale-proof"))
+				.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "read_tasks_probe", "{}")))
+				.build();
+		assertThat(withReasoning.getMetadata()).containsEntry("reasoningContent", "stale-proof");
 		AssistantMessage suppressed = ReflectionTestUtils.invokeMethod(SpToolCallingManager.class,
-				"assistantWithTurnContent", recent, "", "", true);
+				"assistantWithTurnContent", withReasoning, "", "", true);
 		assertThat(suppressed.getMetadata()).doesNotContainKey("reasoningContent");
 	}
 
