@@ -14854,6 +14854,32 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、流式解析或文本处理。"},
         "verification-review": {"status":"checked","reason":"对 AGENTS.md 单个新增段落逐行复核；纯规范文档无编译/测试，相关动态行为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:1ca2d553d2f190d8383190e2bea00f683782f42caefcd21db28e60c3c0f40492",
+      "status": "reviewed",
+      "reason": "在 AGENTS.md 既有后台任务规则中追加禁止无意义工具调用：不得执行 true、空输出命令或无信息/无实际作用的操作，不得用空操作填充回合；每次工具调用需有明确可验证目的。逐行核对未改其他规则。",
+      "reviewedAt": "2026-12-05T15:29:50+08:00",
+      "reviewer": "主控按用户明确指令逐行复核",
+      "specChanges": [
+        {
+          "change": "工具调用规范新增禁止空命令、无信息操作和以空调用填充回合。",
+          "reason": "用户指出 true 空命令没有信息价值，需要形成持久项目约束。",
+          "impact": "后续无实际工作时直接结束回复，不执行无意义命令或工具调用。"
+        }
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"后台任务调度段落追加无意义命令与空工具调用禁令，既有规则保留。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅修改调度规范文档，未涉及依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"未修改任何生产或测试代码。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未修改日志、异常或错误处理逻辑。"},
+        "toc-interaction": {"status":"not-affected","reason":"未修改用户界面或交互实现，仅约束工具调用行为。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未修改 API、SSE、Redis、并发或状态机实现。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、流式解析或文本处理。"},
+        "verification-review": {"status":"checked","reason":"对 AGENTS.md 单段追加逐行复核；纯规范文档无编译/测试，动态行为 NOT_RUN。"}
+      }
     }
   ]
 }
