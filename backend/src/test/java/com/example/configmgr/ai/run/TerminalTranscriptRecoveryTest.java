@@ -2014,6 +2014,105 @@ class TerminalTranscriptRecoveryTest {
         assertThat(this.persisted).isEmpty();
     }
 
+    @Test
+    void successTerminalWriteFlushesReasoningTailBeforeHistory() {
+        PendingToolCall pending = pending("tool-1");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(pending));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(pending));
+        String reasoningPrefix = "推".repeat(275);
+        String reasoningTail = "理".repeat(29);
+        String reasoning = reasoningPrefix + reasoningTail;
+        String text = "答".repeat(205);
+        AssistantMessage toolAssistant = AssistantMessage.builder().content(text)
+                .toolCalls(List.of(toolCall("tool-1")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, reasoning))
+                .build();
+        List<Message> history = List.of(new UserMessage("问"), toolAssistant, response("tool-1"));
+        RunSnapshot snapshot = snapshot(history, text);
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        SseChatEmitter out = emitter();
+        for (String chunk : reasoningChunks(reasoningPrefix, 64)) {
+            out.reasoningDelta(chunk);
+        }
+        out.toolStart(pending);
+        out.delta(text);
+        out.reasoningDelta(reasoningTail);
+
+        long boundariesBefore = boundaryFrameCount();
+        List<int[]> appendLengths = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            this.appendCalls++;
+            int[] archive = deltaLengths(this.frames.readFrom(RUN_ID, 0L, 0));
+            int[] local = localDeltaLengths(out);
+            appendLengths.add(new int[]{archive[0], archive[1], local[0], local[1]});
+            java.util.Map<String, TranscriptEntry> byId = new java.util.LinkedHashMap<>();
+            for (TranscriptEntry entry : this.persisted) {
+                byId.put(entry.entryId(), entry);
+            }
+            for (TranscriptEntry entry : (List<TranscriptEntry>) invocation.getArgument(3)) {
+                byId.put(entry.entryId(), entry);
+            }
+            this.persisted.clear();
+            this.persisted.addAll(byId.values());
+            return true;
+        }).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+
+        Object result = recordTerminal(history);
+
+        assertThat(ReflectionTestUtils.getField(result, "errorCode")).isNull();
+        assertThat(this.appendCalls).isEqualTo(1);
+        assertThat(appendLengths).singleElement().satisfies(lengths -> {
+            assertThat(lengths[0]).as("append 时归档 reasoning 已含尾段").isEqualTo(304);
+            assertThat(lengths[1]).as("append 时归档正文完整").isEqualTo(205);
+            assertThat(lengths[2]).as("append 时 local reasoning 已含尾段").isEqualTo(304);
+            assertThat(lengths[3]).as("append 时 local 正文完整").isEqualTo(205);
+        });
+        assertThat(boundaryFrameCount()).as("冲刷尾段不得新增段边界").isEqualTo(boundariesBefore);
+        TranscriptEntry assistant = this.persisted.stream()
+                .filter(entry -> "assistant".equals(entry.kind()))
+                .findFirst().orElseThrow();
+        assertThat(assistant.reasoning()).isEqualTo(reasoning);
+        assertThat(assistant.text()).isEqualTo(text);
+    }
+
+    private long boundaryFrameCount() {
+        return this.frames.readFrom(RUN_ID, 0L, 0).stream()
+                .filter(frame -> "message_start".equals(frame.get("type")) || "message_end".equals(frame.get("type")))
+                .count();
+    }
+
+    private static int[] deltaLengths(List<Map<String, Object>> frames) {
+        int reasoning = 0;
+        int text = 0;
+        for (Map<String, Object> frame : frames) {
+            if ("delta".equals(frame.get("type")) && frame.get("text") instanceof String value) {
+                if ("reasoning".equals(frame.get("kind"))) {
+                    reasoning += value.length();
+                } else {
+                    text += value.length();
+                }
+            }
+        }
+        return new int[]{reasoning, text};
+    }
+
+    private static int[] localDeltaLengths(SseChatEmitter out) {
+        List<?> timeline = (List<?>) ReflectionTestUtils.getField(out, "transcriptTimeline");
+        int reasoning = 0;
+        int text = 0;
+        for (Object segment : timeline) {
+            String kind = (String) ReflectionTestUtils.getField(segment, "kind");
+            StringBuilder value = (StringBuilder) ReflectionTestUtils.getField(segment, "text");
+            int length = value == null ? 0 : value.length();
+            if ("reasoning".equals(kind)) {
+                reasoning += length;
+            } else if ("text".equals(kind)) {
+                text += length;
+            }
+        }
+        return new int[]{reasoning, text};
+    }
+
     private Object recordTerminal(List<Message> history) {
         return ReflectionTestUtils.invokeMethod(this.chatService, "isRecordTerminalTranscript", RUN_ID,
                 "s-transcript-recovery", history);

@@ -4287,15 +4287,14 @@ public class ResilientChatService {
         if (snapshot == null || history == null) {
             return;
         }
-        flushReasoningTail(snapshot);
         isRecordTranscript(snapshot.getRunId(), snapshot.getSessionId(), history, true);
         convergeMemory(snapshot.getRunId(), snapshot.getSessionId(), history);
     }
 
     /**
-     * 失败写展示历史前，把 emitter 里合帧中的思考尾段落档：否则归档 reasoning 只是失败消息
-     * {@code reasoningContent} 的前缀，{@code completeTimeline} 拒绝归属，历史缺失败 assistant。
-     * 只冲刷缓冲，不关段、不新增帧型。
+     * 终态写历史前，把 emitter 里合帧中的思考尾段落档：否则归档 reasoning 只是终态消息
+     * {@code reasoningContent} 的前缀，{@code completeTimeline} 拒绝归属，历史缺终态 assistant。
+     * 成功与失败写点共用；只冲刷缓冲，不关段、不新增帧型。
      */
     private void flushReasoningTail(RunSnapshot snapshot) {
         SseChatEmitter out;
@@ -5398,6 +5397,7 @@ public class ResilientChatService {
             if (snapshot == null || !TenantKeyScope.hasIdentity(snapshot.getTenantId(), snapshot.getUserId())) {
                 return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
             }
+            flushReasoningTail(snapshot);
             List<TranscriptEntry> entries = buildTerminalEntries(runId, snapshot, history, includeLastAssistant);
             entries = completeTimeline(runId, snapshot, entries, terminalAttempt);
             if (entries == null) {

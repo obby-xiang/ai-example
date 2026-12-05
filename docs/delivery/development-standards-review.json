@@ -15250,6 +15250,33 @@
         "unicode-stream-parsing": {"status":"checked","reason":"首差仅记录UTF-16索引offset，文本本身不修改、不截断、不输出。"},
         "verification-review": {"status":"checked","reason":"最终Maven test-compile通过，既有最终assistant行为守卫单方法GREEN；新诊断的真实A效果NOT_RUN，K3执行失败和无有效预认领RED均明确保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:ed023e5d47c2b91044411dc2748c651c2511997202666c221383820cdf23d7ae",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核成功/失败终态共用思考尾冲刷：调用从recordFailureTerminal上移到isRecordTranscript身份校验后、buildTerminalEntries前；emitter实现不变。成功侧真实写点RED为AI_TRANSCRIPT_INCOMPLETE/append0，GREEN为304 reasoning+205 text且一次append。K3.1 Pro agent-1434独立复核Ready=Yes。",
+      "reviewedAt": "2026-12-05T22:28:22+08:00",
+      "reviewer": "K3.1 Pro agent-1434 独立审查与复审 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "所有终态历史写入在条目构建前统一冲刷现有reasoning合帧尾缓冲。",
+          "reason": "真实A写点工具assistant期望304字reasoning而归档只有275字，旧实现仅失败路径冲刷。",
+          "impact": "成功和失败均先落完整思考尾段再严格对账；不关段、不新增帧型，不修改正文同步写入、恢复等式或append规则。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"仅移动既有flush调用及刷新Javadoc，身份、RunIdentityScope和异常边界不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"flushReasoningTail实现不变，仅注释从失败尾段泛化为终态尾段；未新增text缓冲。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有flushReasoningTail与emitLock，未新增依赖或并行冲刷工具。"},
+        "java-api-style": {"status":"checked","reason":"两个后端文件已执行IDEA Reformat并清除text-block尾随空格，最终diff检查与Maven test-compile通过。"},
+        "logging-exception-safety": {"status":"checked","reason":"真实INCOMPLETE仍保留，未吞异常或把尾部缺失包装成成功。"},
+        "toc-interaction": {"status":"not-affected","reason":"仅后端历史一致性，不改用户文案、卡片或提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"冲刷仍由同emitter锁保护且先于归档对账，未改锁、Redis键、TTL或写门。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"只写出现有完整reasoning尾部，不截断或修改文本；正文同步路径未改。"},
+        "verification-review": {"status":"checked","reason":"成功侧精确RED/GREEN及三个相邻单方法PASS，主控test-compile通过；真实A正文194/205差异未归因text缓冲，最新真实A/C193仍NOT_RUN。"}
+      }
     }
   ]
 }

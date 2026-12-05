@@ -2686,10 +2686,10 @@ public class SseChatEmitter {
     }
 
     /**
-     * 终态写展示历史前冲刷思考合帧缓冲：只把已接收、尚未落档的 reasoning 尾段发成既有 delta，
-     * 不关段、不新增帧型。终帧前的 {@code message_end} 仍由收尾路径负责。
+     * 终态写历史前冲刷思考合帧缓冲（成功/失败写点共用）：只把已接收、尚未落档的 reasoning 尾段
+     * 发成既有 delta，不关段、不新增帧型。终帧前的 {@code message_end} 仍由收尾路径负责。
      *
-     * <p>不冲刷会让归档 reasoning 只是失败消息 {@code reasoningContent} 的前缀，
+     * <p>不冲刷会让归档 reasoning 只是终态消息 {@code reasoningContent} 的前缀，
      * 终态写点按全文归属时拒绝落库，历史只剩 user。
      */
     public void flushReasoningTail() {
