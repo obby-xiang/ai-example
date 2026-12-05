@@ -15203,6 +15203,32 @@
         "unicode-stream-parsing": {"status":"checked","reason":"正文和推理按原文精确匹配与保留，不做模糊包含、截断或转码；合帧尾缓冲先于历史对账。"},
         "verification-review": {"status":"checked","reason":"各施工项均有明确单方法RED/GREEN或真实生产RED；主控最终Maven test-compile通过；单测未复刻的A上游形状已如实记录，所有最新真实模型/浏览器回归仍NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c09aa44aecf918a6d7ef08578e97241e143615ea3d12f17f645f84669cc34aee",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核C188历史fallback：无segments时由非空正文、非空思考、空正文、空思考依次选择，解决空正文吞掉非空reasoning。K3.1 Pro agent-1432独立审查Ready=Yes；正常正文和纯空失败保持原行为。",
+      "reviewedAt": "2026-12-05T21:57:59+08:00",
+      "reviewer": "K3.1 Pro agent-1432 独立审查 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "无segments的历史条目fallback优先选择非空text或reasoning，空text不再抢占非空思考。",
+          "reason": "真实C188三轮history保留reasoning但刷新后只显示已停止，根因是空text优先导致reasoning未进入parts。",
+          "impact": "停止后刷新恢复唯一思考卡；正常正文仍优先，纯空失败仍保留错误事实，不改后端或stopped/outcome/interrupted。"
+        }
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅buildHistoryMessages无segments的fallback顺序及lodash isEmpty引入变化，选段后deriveProjections保持不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用lodash isEmpty配合trim，未新增同义工具或依赖。"},
+        "java-api-style": {"status":"checked","reason":"前端保持项目原格式，按新规范未使用IDEA格式化；类型收窄和空值归一不变。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未修改日志、异常或错误提示代码，纯空失败的errorCard事实保留。"},
+        "toc-interaction": {"status":"checked","reason":"恢复停止前思考内容且不新增提示、正文气泡或状态变化；真实浏览器复测NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"仅前端历史展示投影，不改SSE、Redis、数据库或状态机。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"仅按空白判断选择原字段，文本原值保留，不截断或转码。"},
+        "verification-review": {"status":"checked","reason":"C188主用例RED→GREEN，两个边界与两个相邻用例单方法GREEN；最终npm run build通过；AR-12经HEAD对照为既有红且未扩散；真实C188回归NOT_RUN。"}
+      }
     }
   ]
 }

@@ -14,7 +14,7 @@
 
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, ref, watch} from 'vue'
-import {head, last, uniq} from 'lodash'
+import {head, isEmpty, last, uniq} from 'lodash'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
 import {
@@ -6602,9 +6602,12 @@ export const useAiStore = defineStore('ai', {
                     legacyParts
                 )
                 const ordered = orderedParts !== null && orderedParts.length > 0 ? orderedParts : null
-                // 无 segments / 段序不完整：只取单一文本类段（正文优先、否则思考），
-                // 不把 reasoning→text→tools 重新聚合成工具顺序。
-                const fallbackPart = legacyParts.find((part) => part.kind === 'text')
+                // 无 segments 时只取单一文本类段：非空正文 → 非空思考 → 空正文 → 空思考。
+                // 先判非空是 C188 停止态的关键：history 会为无调用的空正文保留空 text 段，
+                // 若直接按 kind 取 text，会把同一轮唯一的非空 reasoning 丢掉（刷新后只剩“已停止”）。
+                const fallbackPart = legacyParts.find((part) => part.kind === 'text' && !isEmpty(part.text.trim()))
+                    ?? legacyParts.find((part) => part.kind === 'reasoning' && !isEmpty(part.text.trim()))
+                    ?? legacyParts.find((part) => part.kind === 'text')
                     ?? legacyParts.find((part) => part.kind === 'reasoning')
                 const parts = ordered ?? (fallbackPart ? [{...fallbackPart, seg: 0}] : [])
                 if (parts.length === 0) {

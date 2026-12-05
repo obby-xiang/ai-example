@@ -395,6 +395,52 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
     expect(complete.parts.map((part) => part.kind)).toEqual(['reasoning', 'text', 'tool'])
   })
 
+  it('C188 刷新：无 segments 的 stopped/CANCELLED 纯思考历史保留唯一思考段', () => {
+    const store = useAiStore()
+    const message = store.buildHistoryMessages([{
+      type: 'ASSISTANT',
+      text: '',
+      reasoningContent: '停止前的思考',
+      stopped: true,
+      outcome: 'CANCELLED'
+    }])[0]!
+
+    expect(message.stopped).toBe(true)
+    expect(message.parts.filter((part) => part.kind === 'text')).toHaveLength(0)
+    const reasoning = message.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoning).toHaveLength(1)
+    expect(reasoning[0]).toMatchObject({kind: 'reasoning', text: '停止前的思考'})
+    expect(message.reasoning).toBe('停止前的思考')
+  })
+
+  it('C188 回归：无 segments 的正常 text+reasoning 仍正文优先', () => {
+    const store = useAiStore()
+    const message = store.buildHistoryMessages([{
+      type: 'ASSISTANT',
+      text: '正文答案',
+      reasoningContent: '过程思考'
+    }])[0]!
+
+    expect(message.parts).toHaveLength(1)
+    expect(message.parts[0]).toMatchObject({kind: 'text', text: '正文答案'})
+    expect(message.content).toBe('正文答案')
+  })
+
+  it('C188 回归：无 segments 的纯空失败仍保留空 text 错误事实', () => {
+    const store = useAiStore()
+    const message = store.buildHistoryMessages([{
+      type: 'ASSISTANT',
+      text: '',
+      errorCode: 'EMPTY_REPLY',
+      errorMessage: '模型没有返回内容。'
+    }])[0]!
+
+    expect(message.parts).toHaveLength(1)
+    expect(message.parts[0]).toMatchObject({kind: 'text', text: ''})
+    expect(message.code).toBe('EMPTY_REPLY')
+    expect(message.errorCard).not.toBeNull()
+  })
+
   it('无起点（历史/旧帧）不显示计时；log 有可访问名、非加载非流式时 aria-busy=false', async () => {
     const wrapper = await mountPanel([messageWithReasoning('历史已完成思考', '答案')])
 
