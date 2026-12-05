@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.ai.chat.messages.Message;
@@ -38,7 +39,8 @@ import java.util.Set;
  * <h2>三条硬约束</h2>
  * <ol>
  * <li><b>按 turn 整轮淘汰</b>：切口永远落在 {@code UserMessage} 上，{@code tool_call} ↔
- * {@code tool_result} 配对不得被拆散（上游 400 的经典成因）；最后一轮一刀不剪；</li>
+ * {@code tool_result} 配对不得被拆散（上游 400 的经典成因）；最后一轮一刀不剪。压缩摘要
+ * （{@link RunMemoryMerge#isCompactionDigest}）钉在窗口头部：<b>不计 turn / 条数，但计 token 预算</b>；</li>
  * <li><b>条数下限不击穿</b>：预算再紧也不淘汰到 {@code min-messages} 以下 —— 预算把窗口压到
  * "只剩最后一轮"是失忆，不是省 token；淘汰到下限仍越线就<b>如实上报</b>
  * （{@link Plan#stillOverBudget()}），交给压缩谱系与上游，绝不静默继续砍；</li>
@@ -58,206 +60,252 @@ import java.util.Set;
  */
 public final class MemoryWindow {
 
-		/**
-		 * 未越预算（含"预算与条数上限都关闭"）。
-		 */
-	public static final String REASON_UNDER_BUDGET = "under_budget";
+    /**
+     * 未越预算（含"预算与条数上限都关闭"）。
+     */
+    public static final String REASON_UNDER_BUDGET = "under_budget";
 
-		/**
-		 * 越预算/越条数，但没有可动的东西（首段即最后一轮 / 全是受保护项）。
-		 */
-	public static final String REASON_NOTHING_TO_TRIM = "nothing_to_trim";
+    /**
+     * 越预算/越条数，但没有可动的东西（首段即最后一轮 / 全是受保护项）。
+     */
+    public static final String REASON_NOTHING_TO_TRIM = "nothing_to_trim";
 
-		/**
-		 * 按 turn 整轮淘汰了最旧的若干轮。
-		 */
-	public static final String REASON_TURN_TRIM = "turn_trim";
+    /**
+     * 按 turn 整轮淘汰了最旧的若干轮。
+     */
+    public static final String REASON_TURN_TRIM = "turn_trim";
 
-	/**
-	 * 窗口预算。
-	 *
-	 * @param tokenBudget    历史 token 预算（{@code 0} = 关闭，只按条数；负值启动期即失败，见
-	 *                       {@code AiProperties#verifyMemory}）
-	 * @param minMessages    条数下限（预算淘汰不得击穿它）
-	 * @param maxMessages    条数上限（{@code <=0} = 不限；与官方窗口同一个数）
-	 * @param keepToolResults <b>本类已不再使用</b>（B1：工具结果清理的唯一 mutator 是
-	 *                        {@link ContextCompactor}）；字段保留只为装配签名稳定，pin 窗口由
-	 *                        {@code app.ai.context.keep-tool-pairs} 在 L1 处读取
-	 */
-	public record Budget(int tokenBudget, int minMessages, int maxMessages, int keepToolResults) {
+    /**
+     * 窗口预算。
+     *
+     * @param tokenBudget     历史 token 预算（{@code 0} = 关闭，只按条数；负值启动期即失败，见
+     *                        {@code AiProperties#verifyMemory}）
+     * @param minMessages     条数下限（预算淘汰不得击穿它）
+     * @param maxMessages     条数上限（{@code <=0} = 不限；与官方窗口同一个数）
+     * @param keepToolResults <b>本类已不再使用</b>（B1：工具结果清理的唯一 mutator 是
+     *                        {@link ContextCompactor}）；字段保留只为装配签名稳定，pin 窗口由
+     *                        {@code app.ai.context.keep-tool-pairs} 在 L1 处读取
+     */
+    public record Budget(int tokenBudget, int minMessages, int maxMessages, int keepToolResults) {
 
-				/**
-		 * 从配置装配（唯一取数点：{@code app.ai.memory.*} + {@code app.ai.context.keep-tool-pairs}）。
-		 */
-		public static Budget from(AiProperties properties) {
-			AiProperties.Memory memory = properties.getMemory();
-			AiProperties.Context context = properties.getContext();
-			int keep = context == null ? 5 : context.getKeepToolPairs();
-			return new Budget(memory.getTokenBudget(), memory.getMinMessages(), memory.getMaxMessages(), keep);
-		}
+        /**
+         * 从配置装配（唯一取数点：{@code app.ai.memory.*} + {@code app.ai.context.keep-tool-pairs}）。
+         */
+        public static Budget from(AiProperties properties) {
+            AiProperties.Memory memory = properties.getMemory();
+            AiProperties.Context context = properties.getContext();
+            int keep = context == null ? 5 : context.getKeepToolPairs();
+            return new Budget(memory.getTokenBudget(), memory.getMinMessages(), memory.getMaxMessages(), keep);
+        }
 
-	}
+    }
 
-	/**
-	 * 一次窗口规划。
-	 *
-	 * @param messages           规划后的历史（{@link #changed()} 为 false 时与入参同引用）
-	 * @param beforeTokens       规划前历史估算
-	 * @param afterTokens        规划后历史估算
-	 * @param beforeCount        规划前消息条数
-	 * @param afterCount         规划后消息条数
-	 * @param droppedTurns       被整轮淘汰的轮数
-	 * @param stillOverBudget    淘汰到下限后仍越预算（调用方据此给 {@link ContextCompactor} 传
-	 *                           {@code l1Due}；L1 执行与记账只发生在那一个 mutator 里）
-	 * @param reason             执行/跳过原因（见本类常量）
-	 */
-	public record Plan(List<Message> messages, int beforeTokens, int afterTokens, int beforeCount, int afterCount,
-			int droppedTurns, boolean stillOverBudget, String reason) {
+    /**
+     * 一次窗口规划。
+     *
+     * @param messages        规划后的历史（{@link #changed()} 为 false 时与入参同引用）
+     * @param beforeTokens    规划前历史估算
+     * @param afterTokens     规划后历史估算
+     * @param beforeCount     规划前消息条数
+     * @param afterCount      规划后消息条数
+     * @param droppedTurns    被整轮淘汰的轮数
+     * @param stillOverBudget 淘汰到下限后仍越预算（调用方据此给 {@link ContextCompactor} 传
+     *                        {@code l1Due}；L1 执行与记账只发生在那一个 mutator 里）
+     * @param reason          执行/跳过原因（见本类常量）
+     */
+    public record Plan(List<Message> messages, int beforeTokens, int afterTokens, int beforeCount, int afterCount,
+                       int droppedTurns, boolean stillOverBudget, String reason) {
 
-		public boolean changed() {
-			return this.droppedTurns > 0;
-		}
+        public boolean changed() {
+            return this.droppedTurns > 0;
+        }
 
-				/**
-		 * 对外载荷（续跑响应体 / 事件同一份键）。
-		 */
-		public Map<String, Object> summary() {
-			Map<String, Object> body = new LinkedHashMap<>();
-			body.put("before", this.beforeCount);
-			body.put("after", this.afterCount);
-			body.put("tokensBefore", this.beforeTokens);
-			body.put("tokensAfter", this.afterTokens);
-			body.put("droppedTurns", this.droppedTurns);
-			body.put("stillOverBudget", this.stillOverBudget);
-			body.put("reason", this.reason);
-			return body;
-		}
+        /**
+         * 对外载荷（续跑响应体 / 事件同一份键）。
+         */
+        public Map<String, Object> summary() {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("before", this.beforeCount);
+            body.put("after", this.afterCount);
+            body.put("tokensBefore", this.beforeTokens);
+            body.put("tokensAfter", this.afterTokens);
+            body.put("droppedTurns", this.droppedTurns);
+            body.put("stillOverBudget", this.stillOverBudget);
+            body.put("reason", this.reason);
+            return body;
+        }
 
-	}
+    }
 
-	private MemoryWindow() {
-	}
+    private MemoryWindow() {
+    }
 
-	/**
-	 * 规划一次窗口裁剪（<b>纯函数</b>：不写任何存储，调用方负责写回/记账）。
-	 *
-	 * @param messages             当前历史（原消息对象不被修改）
-	 * @param budget               窗口预算（null = 缺省配置，防御性）
-	 * @param protectedToolCallIds <b>已不由本类消费</b>（B1：HITL 保护在 L1 的唯一 mutator 处执行）；
-	 *                             保留参数只为调用点签名稳定
-	 */
-	public static Plan plan(List<Message> messages, Budget budget, Set<String> protectedToolCallIds) {
-		return plan(messages, budget, protectedToolCallIds, Set.of());
-	}
+    /**
+     * 规划一次窗口裁剪（<b>纯函数</b>：不写任何存储，调用方负责写回/记账）。
+     *
+     * @param messages             当前历史（原消息对象不被修改）
+     * @param budget               窗口预算（null = 缺省配置，防御性）
+     * @param protectedToolCallIds <b>已不由本类消费</b>（B1：HITL 保护在 L1 的唯一 mutator 处执行）；
+     *                             保留参数只为调用点签名稳定
+     */
+    public static Plan plan(List<Message> messages, Budget budget, Set<String> protectedToolCallIds) {
+        return plan(messages, budget, protectedToolCallIds, Set.of());
+    }
 
-	public static Plan plan(List<Message> messages, Budget budget, Set<String> protectedToolCallIds,
-			Set<String> protectedRunIds) {
-		List<Message> original = ObjectUtils.defaultIfNull(messages, List.of());
-		int beforeTokens = ContextEstimator.estimateMessages(original);
-		int beforeCount = original.size();
-		if (original.isEmpty()) {
-			return new Plan(original, 0, 0, 0, 0, 0, false, REASON_NOTHING_TO_TRIM);
-		}
-		Budget config = ObjectUtils.getIfNull(budget, () -> new Budget(0, 1, 0, 5));
-		boolean overBudget = config.tokenBudget() > 0 && beforeTokens > config.tokenBudget();
-		boolean overCount = config.maxMessages() > 0 && beforeCount > config.maxMessages();
-		if (!overBudget && !overCount) {
-			return new Plan(original, beforeTokens, beforeTokens, beforeCount, beforeCount, 0, false,
-					REASON_UNDER_BUDGET);
-		}
-		// 续跑保 system 批：SYSTEM 不是可裁剪历史 —— 只对系统段之后的 body 做淘汰，
-		// 最后原样复位到最前。预算只量 body（ContextEstimator#estimateMessages 跳过 SYSTEM）。
-		List<Message> system = SystemMessages.leading(original);
-		List<Message> body = SystemMessages.body(original);
+    public static Plan plan(List<Message> messages, Budget budget, Set<String> protectedToolCallIds,
+                            Set<String> protectedRunIds) {
+        List<Message> original = ObjectUtils.defaultIfNull(messages, List.of());
+        int beforeTokens = ContextEstimator.estimateMessages(original);
+        int beforeCount = original.size();
+        if (original.isEmpty()) {
+            return new Plan(original, 0, 0, 0, 0, 0, false, REASON_NOTHING_TO_TRIM);
+        }
+        Budget config = ObjectUtils.getIfNull(budget, () -> new Budget(0, 1, 0, 5));
+        boolean overBudget = config.tokenBudget() > 0 && beforeTokens > config.tokenBudget();
+        // 摘要不计条数：早退判据必须先排除摘要，否则"1 摘要 + maxMessages 条正文"会误入裁剪。
+        boolean overCount = config.maxMessages() > 0 && nonDigestCount(original) > config.maxMessages();
+        if (!overBudget && !overCount) {
+            return new Plan(original, beforeTokens, beforeTokens, beforeCount, beforeCount, 0, false,
+                    REASON_UNDER_BUDGET);
+        }
+        // 续跑保 system 批：SYSTEM 不是可裁剪历史 —— 只对系统段之后的 body 做淘汰，
+        // 最后原样复位到最前。预算只量 body（ContextEstimator#estimateMessages 跳过 SYSTEM）。
+        List<Message> system = SystemMessages.leading(original);
+        List<Message> body = SystemMessages.body(original);
 
-		// B1：本类不再替换工具结果 —— 越预算只做整轮淘汰；淘汰到下限仍越线时如实上报，
-		// 由调用方把 l1Due 交给 ContextCompactor（工具结果清理的唯一 mutator）。
-		List<Message> current = body;
+        // 压缩摘要钉在窗口头部：不参与 turn 淘汰（不计 turn / maxMessages），但 token 预算照常计量。
+        // 摘要自身超预算时只保留并如实上报 stillOverBudget，由既有 L1/L3 与 CONTEXT_OVERFLOW 收口。
+        List<Message> digests = digestsOf(body);
+        List<Message> current = withoutDigests(body);
 
-		// ① 按 turn 整轮淘汰最旧（不击穿条数下限、不动最后一轮）
-		int dropped = 0;
-		int tokens = ContextEstimator.estimateMessages(current);
-		if (config.tokenBudget() > 0 && tokens > config.tokenBudget()) {
-			Drop drop = dropOldestTurns(current, ContextEstimator::estimateMessages,
-					measure -> measure > config.tokenBudget(), Math.max(1, config.minMessages()), protectedRunIds);
-			current = drop.messages();
-			dropped += drop.turns();
-			tokens = ContextEstimator.estimateMessages(current);
-		}
+        // ① 按 turn 整轮淘汰最旧（不击穿条数下限、不动最后一轮；摘要不参与计量与淘汰）
+        int dropped = 0;
+        if (config.tokenBudget() > 0 && ContextEstimator.estimateMessages(body) > config.tokenBudget()) {
+            Drop drop = dropOldestTurns(current,
+                    list -> ContextEstimator.estimateMessages(withDigests(digests, list)),
+                    measure -> measure > config.tokenBudget(), Math.max(1, config.minMessages()), protectedRunIds);
+            current = drop.messages();
+            dropped += drop.turns();
+        }
 
-		// ② 条数上限（官方窗口的兜底仍在）：同样按 turn 整轮淘汰，不拆配对
-		if (config.maxMessages() > 0 && current.size() > config.maxMessages()) {
-			Drop drop = dropOldestTurns(current, List::size, measure -> measure > config.maxMessages(), 1,
-					protectedRunIds);
-			current = drop.messages();
-			dropped += drop.turns();
-			tokens = ContextEstimator.estimateMessages(current);
-		}
+        // ② 条数上限（官方窗口的兜底仍在）：同样按 turn 整轮淘汰，摘要不计入条数
+        if (config.maxMessages() > 0 && current.size() > config.maxMessages()) {
+            Drop drop = dropOldestTurns(current, List::size, measure -> measure > config.maxMessages(), 1,
+                    protectedRunIds);
+            current = drop.messages();
+            dropped += drop.turns();
+        }
 
-		List<Message> planned = SystemMessages.reattach(system, current);
-		boolean stillOver = config.tokenBudget() > 0 && ContextEstimator.estimateMessages(planned) > config.tokenBudget();
-		String reason = dropped > 0 ? REASON_TURN_TRIM : REASON_NOTHING_TO_TRIM;
-		return new Plan(planned, beforeTokens, ContextEstimator.estimateMessages(planned), beforeCount,
-				planned.size(), dropped, stillOver, reason);
-	}
+        List<Message> planned = SystemMessages.reattach(system, withDigests(digests, current));
+        boolean stillOver = config.tokenBudget() > 0 && ContextEstimator.estimateMessages(planned) > config.tokenBudget();
+        String reason = dropped > 0 ? REASON_TURN_TRIM : REASON_NOTHING_TO_TRIM;
+        return new Plan(planned, beforeTokens, ContextEstimator.estimateMessages(planned), beforeCount,
+                planned.size(), dropped, stillOver, reason);
+    }
 
-	/**
-	 * 记一行 {@code event=memory_window}（只在真改动时发）。
-	 *
-	 * <p>与 {@code event=compaction} 同族但不同事件名：一个回答"读进来的历史为什么变短了"，
-	 * 一个回答"模型上下文占比到了哪一级"。合成一条会让排障时把"窗口本来就这么长"误读成
-	 * "压缩把历史吃掉了"。字段全是元数据（计数/原因/预算），不含任何正文。
-	 */
-	public static void emit(String runId, String sessionId, Plan plan, Budget budget) {
-		if (plan == null || !plan.changed()) {
-			return;
-		}
-		int tokensBudget = budget == null ? 0 : budget.tokenBudget();
-		AiTrace.eventOn(runId, sessionId, "memory_window", "reason", plan.reason(), "before", plan.beforeCount(),
-				"after", plan.afterCount(), "tokensBefore", plan.beforeTokens(), "tokensAfter", plan.afterTokens(),
-				"budget", tokensBudget, "droppedTurns", plan.droppedTurns(), "stillOver", plan.stillOverBudget());
-	}
+    /**
+     * 记一行 {@code event=memory_window}（只在真改动时发）。
+     *
+     * <p>与 {@code event=compaction} 同族但不同事件名：一个回答"读进来的历史为什么变短了"，
+     * 一个回答"模型上下文占比到了哪一级"。合成一条会让排障时把"窗口本来就这么长"误读成
+     * "压缩把历史吃掉了"。字段全是元数据（计数/原因/预算），不含任何正文。
+     */
+    public static void emit(String runId, String sessionId, Plan plan, Budget budget) {
+        if (plan == null || !plan.changed()) {
+            return;
+        }
+        int tokensBudget = budget == null ? 0 : budget.tokenBudget();
+        AiTrace.eventOn(runId, sessionId, "memory_window", "reason", plan.reason(), "before", plan.beforeCount(),
+                "after", plan.afterCount(), "tokensBefore", plan.beforeTokens(), "tokensAfter", plan.afterTokens(),
+                "budget", tokensBudget, "droppedTurns", plan.droppedTurns(), "stillOver", plan.stillOverBudget());
+    }
 
-	/**
-	 * 从前往后整轮淘汰，直到"淘汰后已不再越线"或"再淘汰会击穿条数下限"或"只剩最后一轮"。
-	 *
-	 * <p>判据总是对<b>淘汰后的列表</b>重新度量（而不是从总量里做减法）：token 与条数是两个口径，
-	 * 减法式在"同一条消息被两次计量"时会漂移；重算一次的量级是窗口大小，代价可忽略。
-	 *
-	 * @param measure 度量函数（token 或条数）
-	 * @param stillOver 该度量的越线判据
-	 */
-	private static Drop dropOldestTurns(List<Message> messages, java.util.function.ToIntFunction<List<Message>> measure,
-			java.util.function.IntPredicate stillOver, int floorMessages, Set<String> protectedRunIds) {
-		List<ConversationTurns.Segment> segments = ConversationTurns.split(messages);
-		if (segments.size() <= 1) {
-			return new Drop(messages, 0);
-		}
-		Set<String> activeRuns = ObjectUtils.defaultIfNull(protectedRunIds, Set.of());
-		int cut = 0;
-		while (cut < segments.size() - 1) {
-			ConversationTurns.Segment next = segments.get(cut);
-			if (ConversationTurns.containsRun(messages, next, activeRuns)) {
-				break;
-			}
-			int kept = messages.size() - next.startIndex() - next.size();
-			if (kept < floorMessages) {
-				break;
-			}
-			cut++;
-			int from = segments.get(cut).startIndex();
-			if (!stillOver.test(measure.applyAsInt(messages.subList(from, messages.size())))) {
-				break;
-			}
-		}
-		if (cut == 0) {
-			return new Drop(messages, 0);
-		}
-		int from = segments.get(cut).startIndex();
-		return new Drop(new ArrayList<>(messages.subList(from, messages.size())), cut);
-	}
+    /**
+     * 从前往后整轮淘汰，直到"淘汰后已不再越线"或"再淘汰会击穿条数下限"或"只剩最后一轮"。
+     *
+     * <p>判据总是对<b>淘汰后的列表</b>重新度量（而不是从总量里做减法）：token 与条数是两个口径，
+     * 减法式在"同一条消息被两次计量"时会漂移；重算一次的量级是窗口大小，代价可忽略。
+     *
+     * @param measure   度量函数（token 或条数）
+     * @param stillOver 该度量的越线判据
+     */
+    private static Drop dropOldestTurns(List<Message> messages, java.util.function.ToIntFunction<List<Message>> measure,
+                                        java.util.function.IntPredicate stillOver, int floorMessages, Set<String> protectedRunIds) {
+        List<ConversationTurns.Segment> segments = ConversationTurns.split(messages);
+        if (segments.size() <= 1) {
+            return new Drop(messages, 0);
+        }
+        Set<String> activeRuns = ObjectUtils.defaultIfNull(protectedRunIds, Set.of());
+        int cut = 0;
+        while (cut < segments.size() - 1) {
+            ConversationTurns.Segment next = segments.get(cut);
+            if (ConversationTurns.containsRun(messages, next, activeRuns)) {
+                break;
+            }
+            int kept = messages.size() - next.startIndex() - next.size();
+            if (kept < floorMessages) {
+                break;
+            }
+            cut++;
+            int from = segments.get(cut).startIndex();
+            if (!stillOver.test(measure.applyAsInt(messages.subList(from, messages.size())))) {
+                break;
+            }
+        }
+        if (cut == 0) {
+            return new Drop(messages, 0);
+        }
+        int from = segments.get(cut).startIndex();
+        return new Drop(new ArrayList<>(messages.subList(from, messages.size())), cut);
+    }
 
-	private record Drop(List<Message> messages, int turns) {
-	}
+    /**
+     * 压缩摘要（L2 合成前缀）：钉在窗口头部，不属于任何 turn，也不参与条数/turn 计数。
+     */
+    private static List<Message> digestsOf(List<Message> messages) {
+        List<Message> digests = new ArrayList<>();
+        for (Message message : messages) {
+            if (RunMemoryMerge.isCompactionDigest(message)) {
+                digests.add(message);
+            }
+        }
+        return digests;
+    }
+
+    private static List<Message> withoutDigests(List<Message> messages) {
+        List<Message> rest = new ArrayList<>(messages.size());
+        for (Message message : messages) {
+            if (!RunMemoryMerge.isCompactionDigest(message)) {
+                rest.add(message);
+            }
+        }
+        return rest;
+    }
+
+    private static int nonDigestCount(List<Message> messages) {
+        int count = 0;
+        for (Message message : messages) {
+            if (!RunMemoryMerge.isCompactionDigest(message)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 摘要复位到最前（原列表无摘要时返回同一引用，保持"未改动"的引用语义）。
+     */
+    private static List<Message> withDigests(List<Message> digests, List<Message> messages) {
+        if (digests.isEmpty()) {
+            return messages;
+        }
+        List<Message> combined = new ArrayList<>(digests.size() + messages.size());
+        combined.addAll(digests);
+        combined.addAll(messages);
+        return combined;
+    }
+
+    private record Drop(List<Message> messages, int turns) {
+    }
 
 }

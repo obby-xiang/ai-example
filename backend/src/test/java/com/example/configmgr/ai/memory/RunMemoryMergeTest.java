@@ -1,8 +1,10 @@
 package com.example.configmgr.ai.memory;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -357,6 +359,64 @@ class RunMemoryMergeTest {
 				true, WINDOW);
 
 		assertThat(texts(first)).as("同一毫秒起步也要有唯一顺序（按 runId 定序）").isEqualTo(texts(second));
+	}
+
+	// ── 摘要 pin 与裁剪切口 ────────────────────────────────────────────────
+
+	/** 摘要不计入 maxMessages：4 条正文 + 1 条摘要 ⇒ 上限 4 时摘要保留、正文仍可留 4 条。 */
+	@Test
+	void digestIsPinnedAndDoesNotCountTowardsMaxMessages() {
+		List<Message> window = new ArrayList<>();
+		window.add(digest("摘要"));
+		window.addAll(history("u1", "a1"));
+		window.addAll(history("u2", "a2"));
+		window.addAll(history("u3", "a3"));
+
+		List<Message> trimmed = RunMemoryMerge.trimKeepingToolPairs(window, 4, new HashSet<>());
+
+		assertThat(trimmed).hasSize(5);
+		assertThat(RunMemoryMerge.isCompactionDigest(trimmed.getFirst())).isTrue();
+		assertThat(texts(trimmed.subList(1, trimmed.size()))).containsExactly("u2", "a2", "u3", "a3");
+	}
+
+	/** 有后续 USER 时切口对齐到 USER 起点，不把一轮从 assistant 中间切开。 */
+	@Test
+	void cutMovesToTheFollowingUserStartInsteadOfMidTurn() {
+		List<Message> window = new ArrayList<>();
+		window.addAll(history("u1", "a1"));
+		window.addAll(history("u2", "a2"));
+		window.addAll(history("u3", "a3"));
+
+		List<Message> trimmed = RunMemoryMerge.trimKeepingToolPairs(window, 5, new HashSet<>());
+
+		assertThat(trimmed.getFirst()).isInstanceOf(UserMessage.class);
+		assertThat(texts(trimmed)).containsExactly("u2", "a2", "u3", "a3");
+	}
+
+	/** 无 USER 时退回 tool-pair 安全位置；若该位置会出空窗则整体不裁（如实超过上限）。 */
+	@Test
+	void unsafeFallbackWithoutUserKeepsTheWindowInsteadOfReturningEmpty() {
+		List<Message> window = List.of(toolCall("a1", "c1"), toolResult("c1", "r1"));
+
+		List<Message> trimmed = RunMemoryMerge.trimKeepingToolPairs(window, 1, new HashSet<>());
+
+		assertThat(trimmed).hasSize(2);
+		assertThat(trimmed.getFirst()).isInstanceOf(AssistantMessage.class);
+		assertThat(((AssistantMessage) trimmed.getFirst()).getToolCalls()).as("配对不得被拆").hasSize(1);
+	}
+
+	/** 活跃 run 的 pin 与摘要 pin 同时生效：裁不动时连摘要一起原样保留。 */
+	@Test
+	void pinnedActiveRunAlsoProtectsTheDigest() {
+		List<Message> window = new ArrayList<>();
+		window.add(digest("摘要"));
+		window.addAll(stamped(history("A1", "A2"), A));
+		window.addAll(stamped(history("B1", "B2"), B));
+
+		List<Message> trimmed = RunMemoryMerge.trimKeepingToolPairs(window, 2, new HashSet<>(Set.of("run-a")));
+
+		assertThat(RunMemoryMerge.isCompactionDigest(trimmed.getFirst())).isTrue();
+		assertThat(texts(trimmed)).contains("A1", "A2").contains("B1", "B2");
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────

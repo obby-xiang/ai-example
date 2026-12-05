@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.context;
 
+import com.example.configmgr.ai.memory.RunMemoryMerge;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -10,6 +11,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -285,5 +287,104 @@ class MemoryWindowTest {
 
 		assertThat(overCount.afterCount()).isEqualTo(40);
 		assertThat(overCount.droppedTurns()).isEqualTo(1);
+	}
+
+	// ── ⑨ 摘要 pin（L2 合成前缀） ─────────────────────────────────────────
+
+	/** token 预算淘汰旧轮时，摘要不计 turn 数但计预算：摘要留在最前，只裁正文。 */
+	@Test
+	void tokenBudgetKeepsTheDigestWhileDroppingOldTurns() {
+		Message digest = digest("摘要");
+		List<Message> messages = new ArrayList<>();
+		messages.add(digest);
+		messages.addAll(turns(6, 1700));
+
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(4_000, 1, 0, 5), Set.of());
+
+		assertThat(plan.messages()).hasSize(3);
+		assertThat(plan.messages().getFirst()).isSameAs(digest);
+		assertThat(plan.droppedTurns()).isEqualTo(5);
+		assertThat(plan.stillOverBudget()).isFalse();
+		assertThat(plan.reason()).isEqualTo(MemoryWindow.REASON_TURN_TRIM);
+	}
+
+	/** 摘要自身超预算：保留它并如实上报 stillOverBudget，不伪报"已压进预算"。 */
+	@Test
+	void digestOverBudgetIsKeptAndReportedAsStillOverBudget() {
+		Message digest = digest("摘".repeat(20_000));
+		List<Message> messages = List.of(digest, new UserMessage("u"), new AssistantMessage("a"));
+
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(1_000, 1, 0, 5), Set.of());
+
+		assertThat(plan.messages()).hasSize(3);
+		assertThat(plan.messages().getFirst()).isSameAs(digest);
+		assertThat(plan.changed()).isFalse();
+		assertThat(plan.stillOverBudget()).isTrue();
+		assertThat(plan.afterTokens()).isGreaterThan(1_000);
+		assertThat(plan.reason()).isEqualTo(MemoryWindow.REASON_NOTHING_TO_TRIM);
+	}
+
+	/** 条数上限不把摘要计入：上限 4 时窗口可以是"摘要 + 4 条正文"。 */
+	@Test
+	void countCapDoesNotCountTheDigest() {
+		Message digest = digest("摘要");
+		List<Message> messages = new ArrayList<>();
+		messages.add(digest);
+		messages.addAll(turns(3, 10));
+
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(0, 1, 4, 5), Set.of());
+
+		assertThat(plan.messages()).hasSize(5);
+		assertThat(plan.messages().getFirst()).isSameAs(digest);
+		assertThat(plan.droppedTurns()).isEqualTo(1);
+	}
+
+	/** 摘要不参与条数：1 摘要 + 4 条正文、上限 4 时本来就未超限，必须早退而不是误入裁剪。 */
+	@Test
+	void digestDoesNotMakeAnOtherwiseWithinCapWindowLookOverCount() {
+		Message digest = digest("摘要");
+		List<Message> messages = new ArrayList<>();
+		messages.add(digest);
+		messages.addAll(turns(2, 10));
+
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(0, 1, 4, 5), Set.of());
+
+		assertThat(plan.reason()).isEqualTo(MemoryWindow.REASON_UNDER_BUDGET);
+		assertThat(plan.droppedTurns()).isZero();
+		assertThat(plan.changed()).isFalse();
+		assertThat(plan.messages()).isSameAs(messages);
+	}
+
+	/** 活跃 run 的 pin 与摘要 pin 同时生效：只淘汰受保护轮之前的旧轮，摘要始终在最前。 */
+	@Test
+	void protectedActiveRunStopsTrimmingAndKeepsTheDigest() {
+		Message digest = digest("摘要");
+		List<Message> messages = new ArrayList<>();
+		messages.add(digest);
+		messages.addAll(runTurns("run-old", 2));
+		messages.addAll(runTurns("run-live", 1));
+
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(3_000, 1, 0, 5), Set.of("run-live"));
+
+		assertThat(plan.messages().getFirst()).isSameAs(digest);
+		assertThat(plan.droppedTurns()).isEqualTo(2);
+		assertThat(plan.afterTokens()).isLessThanOrEqualTo(3_000);
+		assertThat(plan.stillOverBudget()).isFalse();
+	}
+
+	private static Message digest(String text) {
+		return UserMessage.builder().text(text).metadata(Map.of(RunMemoryMerge.COMPACTED_KEY, true)).build();
+	}
+
+	private static List<Message> runTurns(String runId, int count) {
+		String text = "问" + "长".repeat(1699);
+		List<Message> messages = new ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			messages.add(UserMessage.builder().text(text)
+				.metadata(Map.<String, Object>of(RunMemoryMerge.RUN_ID_KEY, runId)).build());
+			messages.add(AssistantMessage.builder().content(text)
+				.properties(Map.<String, Object>of(RunMemoryMerge.RUN_ID_KEY, runId)).build());
+		}
+		return messages;
 	}
 }

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.memory;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,8 +42,10 @@ import org.springframework.ai.chat.messages.UserMessage;
  * </ul>
  *
  * <h2>裁剪</h2>
- * 合并后再按 {@code maxMessages} 裁：只从头部丢，且丢弃位置向后推到第一个非 {@code TOOL} 消息 ——
- * 窗口首条不得是孤立的工具结果（上游会 400）。活跃 run 的 pin 优先于条数上限。
+ * 合并后再按 {@code maxMessages} 裁：压缩摘要（L2 合成前缀）<b>钉住且不计入条数</b>；其余消息只从头部丢，
+ * 切口优先对齐到后续第一个 {@code USER}（不落在轮中间）。没有后续 {@code USER} 时退回
+ * "向后跳过 {@code TOOL}"的配对安全位置；若仍会出空窗、孤儿 {@code TOOL} 或拆配对，则<b>不裁</b>
+ * （窗口如实超过 {@code maxMessages}，交由上层预算/上游报错）。活跃 run 的 pin 优先于条数上限。
  */
 public final class RunMemoryMerge {
 
@@ -170,7 +173,7 @@ public final class RunMemoryMerge {
      * @param incoming        本 run 的历史（替换）或增量（追加）
      * @param turn            本轮归属
      * @param replaceRunBlock {@code true} = 替换本 run 的块；{@code false} = 追加
-     * @param maxMessages     合并后的条数上限（{@code <=0} = 不限）
+     * @param maxMessages     合并后<b>非摘要</b>消息的条数上限（摘要不计入；{@code <=0} = 不限）
      */
     public static List<Message> merge(List<Message> current, List<Message> incoming, MemoryTurn turn,
                                       boolean replaceRunBlock, int maxMessages) {
@@ -280,7 +283,11 @@ public final class RunMemoryMerge {
     }
 
     /**
-     * 窗口裁剪：只从头部丢，且丢弃位置推到第一个非 {@code TOOL} 消息（tool 配对不得被拆开）。
+     * 窗口裁剪：摘要钉住且不计条数；其余消息只从头部丢，切口优先对齐到后续第一个 {@code USER}。
+     *
+     * <p>没有后续 {@code USER} 时退回"跳过 {@code TOOL}"的安全位置；若该位置会造成空窗、孤儿
+     * {@code TOOL} 或拆配对，则<b>原样返回</b> —— 宁可如实超过 {@code maxMessages}，也不返回上游
+     * 必然 400 的窗口。
      */
     public static List<Message> trimKeepingToolPairs(List<Message> messages, int maxMessages) {
         return trimKeepingToolPairs(messages, maxMessages, Set.of());
@@ -291,17 +298,92 @@ public final class RunMemoryMerge {
         if (pinnedRunIds == null || maxMessages <= 0 || messages.size() <= maxMessages) {
             return messages;
         }
-        int drop = messages.size() - maxMessages;
-        for (int index = 0; index < drop; index++) {
-            if (pinnedRunIds.contains(runIdOf(messages.get(index)))) {
-                drop = index;
-                break;
+        List<Message> digests = new ArrayList<>();
+        List<Message> body = new ArrayList<>(messages.size());
+        for (Message message : messages) {
+            if (isCompactionDigest(message)) {
+                digests.add(message);
+            } else {
+                body.add(message);
             }
         }
-        while (drop < messages.size() && messages.get(drop).getMessageType() == MessageType.TOOL) {
-            drop++;
+        if (body.size() <= maxMessages) {
+            return messages;
         }
-        return new ArrayList<>(messages.subList(drop, messages.size()));
+        int drop = body.size() - maxMessages;
+        int cut = 0;
+        while (cut < body.size() && cut < drop) {
+            if (isPinnedRun(body.get(cut), pinnedRunIds)) {
+                break;
+            }
+            cut++;
+        }
+        int pinned = firstPinnedIndex(body, pinnedRunIds);
+        int nextUser = firstUserAtOrAfter(body, cut);
+        if (nextUser >= 0) {
+            cut = nextUser;
+        } else {
+            while (cut < body.size() && body.get(cut).getMessageType() == MessageType.TOOL) {
+                cut++;
+            }
+        }
+        if (pinned >= 0 && cut > pinned) {
+            cut = pinned;
+        }
+        if (cut <= 0 || cut >= body.size() || !pairsKeptFrom(body, cut)) {
+            return messages;
+        }
+        List<Message> trimmed = new ArrayList<>(digests.size() + body.size() - cut);
+        trimmed.addAll(digests);
+        trimmed.addAll(body.subList(cut, body.size()));
+        return trimmed;
+    }
+
+    private static boolean isPinnedRun(Message message, Set<String> pinnedRunIds) {
+        String runId = runIdOf(message);
+        return runId != null && pinnedRunIds.contains(runId);
+    }
+
+    private static int firstPinnedIndex(List<Message> messages, Set<String> pinnedRunIds) {
+        for (int index = 0; index < messages.size(); index++) {
+            if (isPinnedRun(messages.get(index), pinnedRunIds)) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    private static int firstUserAtOrAfter(List<Message> messages, int from) {
+        for (int index = Math.max(0, from); index < messages.size(); index++) {
+            if (messages.get(index).getMessageType() == MessageType.USER) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * 切口之后的窗口是否保持 tool 配对：每个保留的 tool 结果都必须有保留的 tool_call。
+     */
+    private static boolean pairsKeptFrom(List<Message> messages, int from) {
+        Set<String> calls = new HashSet<>();
+        for (int index = from; index < messages.size(); index++) {
+            if (messages.get(index) instanceof AssistantMessage assistant) {
+                for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+                    calls.add(call.id());
+                }
+            }
+        }
+        for (int index = from; index < messages.size(); index++) {
+            if (messages.get(index) instanceof ToolResponseMessage toolResponse) {
+                for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
+                    if (!calls.contains(response.id())) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     // ── 清除单调（L1 占位符单向优先） ──────────────────────────────────────────

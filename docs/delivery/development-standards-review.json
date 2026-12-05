@@ -14958,6 +14958,40 @@
         "unicode-stream-parsing": {"status":"checked","reason":"保留完整推理聚合，不截断正文或推理，不改 UTF-8/字素/帧解析。"},
         "verification-review": {"status":"checked","reason":"新增导出 prepare/confirm 字符串单方法 RED→GREEN及宿主挂起回归 PASS；推理54/76、等长、90替换、空补和真实suppress单方法均 PASS；主控 test-compile 通过；真实服务回归尚未执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:89fe2a84af5b17efb78018d11ba726d2703533b47ea72f7cc345cffef902c760",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核压缩摘要识别、窗口早退与淘汰、硬截断保留，以及流式响应最后 finishReason 的记录、清理和工具抑制。IDEA Reformat 后的纯缩进变化已重新核对；摘要 K3.1 Pro agent-1418 与 LENGTH K3.1 Pro agent-1419 均独立审查 Ready to merge=Yes，主控后端 test-compile 通过。",
+      "reviewedAt": "2026-12-05T16:38:17+08:00",
+      "reviewer": "K3.1 Pro agent-1418、agent-1419 独立审查 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "压缩摘要固定保留在窗口头部，计入 token 预算但不计消息条数或淘汰轮数，超预算时如实上报。",
+          "reason": "防止窗口裁剪和硬截断丢失已压缩的跨轮事实，同时避免摘要绕过预算控制。",
+          "impact": "RunMemoryMerge 统一摘要身份，MemoryWindow 与 HardTrim 保留摘要及 USER 切口、工具配对和既有安全退路。"
+        },
+        {
+          "change": "响应最后一个非空 finishReason 为 LENGTH 时，不交付任何延迟聚合的工具调用，正文、推理和 usage 保留。",
+          "reason": "截断响应中的工具参数即使看似完整也不能执行，避免模型输出不完整时产生副作用。",
+          "impact": "ResponseBoundOpenAiApi 记录并清理每订阅终态，后 STOP 可覆盖 LENGTH，STOP/TOOL_CALLS 与下游截断终态不变。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java","status":"checked","reason":"硬截断先提取并复位压缩摘要，仅对非摘要 turn 计算切口；无可淘汰项保持同引用，未改工具配对保护。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java","status":"checked","reason":"早退条数按非摘要消息计算，淘汰度量重新包含摘要 token；零淘汰和超预算原因保持真实，并修复早退误计摘要。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java","status":"checked","reason":"以现有 metadata 识别并提取压缩摘要，合并时保持其固定位置与内容，不改递归摘要或公共 turn 切口。"},
+        {"path":"backend/src/main/java/org/springframework/ai/openai/api/ResponseBoundOpenAiApi.java","status":"checked","reason":"每订阅记录最后非空 finishReason，LENGTH 清空工具但保留正文推理 usage，状态清理及后 STOP 覆盖正确，无新协议。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"四文件只复用现有 Spring AI 消息模型和项目上下文工具，未新增依赖或重复工具库。"},
+        "java-api-style": {"status":"checked","reason":"保留现有 record、不可变列表复制和集合工具，未新增 ObjectMapper、废弃 API 或索引首尾访问；四个生产文件已由 IDEA Reformat Code 实际格式化并复核纯缩进差异。"},
+        "logging-exception-safety": {"status":"checked","reason":"LENGTH 不包装成成功，下游截断失败路径保持；摘要超预算如实上报，未新增异常吞噬、敏感日志或用户错误文案。"},
+        "toc-interaction": {"status":"checked","reason":"防止截断工具触发业务副作用，不改变卡片、文案或交互流程；用户可感知真实运行验证仍为 NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"Flux.defer 保持每订阅状态隔离，终态覆盖和清理完整；未修改 Redis、数据库、线程池、锁或模型并发。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"仅保留或移除完整工具聚合，正文与推理原文不改，不涉及 UTF-8 解码、字素截断或二次转码。"},
+        "verification-review": {"status":"checked","reason":"施工者 16 个明确单方法 RED→GREEN及20个既有单方法有报告证据；主控仅执行 test-compile 与 IDEA Reformat，未重复跑测试；真实上游 LENGTH、Cluster 和端到端场景 NOT_RUN。"}
+      }
     }
   ]
 }

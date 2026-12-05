@@ -47,6 +47,9 @@ import java.util.function.Consumer;
  * <p>The minimal WebClient/SSE pipeline is adapted from Spring AI 1.1.7
  * {@code OpenAiApi.chatCompletionStream}, modified to establish the response boundary before window/merge.
  *
+ * <p>If the last non-empty {@code finish_reason} is {@code length}, the delayed tool-call aggregate is not
+ * delivered: a truncated response must not execute tools. Text, reasoning and usage framing stay unchanged.
+ *
  * @author Christian Tzolov
  * @author Michael Lavelle
  * @author Mariusz Bernacki
@@ -152,6 +155,11 @@ public final class ResponseBoundOpenAiApi extends OpenAiApi {
                 toolCalls, source.refusal(), source.audioOutput(), source.annotations(), source.reasoningContent());
     }
 
+    private static ChatCompletionMessage withoutToolCallDelta(ChatCompletionMessage source) {
+        return new ChatCompletionMessage(source.rawContent(), source.role(), source.name(), source.toolCallId(),
+                null, source.refusal(), source.audioOutput(), source.annotations(), source.reasoningContent());
+    }
+
     private static ChatCompletionMessage withResponseText(ChatCompletionMessage source, ChoiceText text) {
         return new ChatCompletionMessage(text.contentText(), source.role(), source.name(), source.toolCallId(),
                 source.toolCalls(), source.refusal(), source.audioOutput(), source.annotations(), text.reasoningText());
@@ -187,6 +195,12 @@ public final class ResponseBoundOpenAiApi extends OpenAiApi {
 
         private Usage latestUsage;
 
+        /**
+         * 最后一个非空 {@code finishReason}（含无工具的晚期终帧）；只按最后一个判，
+         * 后到的 STOP 必须覆盖先前的 LENGTH。
+         */
+        private OpenAiApi.ChatCompletionFinishReason terminalFinishReason;
+
         private boolean seenMultipleChoices;
 
         private boolean toolAggregateFinished;
@@ -196,6 +210,9 @@ public final class ResponseBoundOpenAiApi extends OpenAiApi {
                 this.latestUsage = chunk.usage();
             }
             ChunkScan scan = scan(chunk);
+            if (scan.validChoices() == 1 && scan.choice().finishReason() != null) {
+                this.terminalFinishReason = scan.choice().finishReason();
+            }
             if (this.toolAggregate == null && !scan.hasToolCalls()) {
                 return Flux.just(chunk);
             }
@@ -327,8 +344,15 @@ public final class ResponseBoundOpenAiApi extends OpenAiApi {
             if (toolChoice == null || toolChoice.delta() == null || text == null || this.toolCallAggregates.isEmpty()) {
                 return Flux.error(new IllegalStateException("Tool aggregate state is incomplete"));
             }
-            ChatCompletionMessage delta = withToolCalls(toolChoice.delta(), completedToolCalls());
-            ChunkChoice deferredChoice = copyChoice(toolChoice, withResponseText(delta, text));
+            // 最后一个非空 finishReason 是 length ⇒ 整响应工具调用不交付；正文/推理/usage 补帧不变。
+            boolean truncated = this.terminalFinishReason == OpenAiApi.ChatCompletionFinishReason.LENGTH;
+            ChatCompletionMessage delta = truncated
+                    ? withoutToolCallDelta(toolChoice.delta())
+                    : withToolCalls(toolChoice.delta(), completedToolCalls());
+            OpenAiApi.ChatCompletionFinishReason deferredFinish = this.terminalFinishReason != null
+                    ? this.terminalFinishReason : toolChoice.finishReason();
+            ChunkChoice deferredChoice = new ChunkChoice(deferredFinish, toolChoice.index(),
+                    withResponseText(delta, text), toolChoice.logprobs());
             ChatCompletionChunk deferred = copyChunk(this.toolAggregate, List.of(deferredChoice), this.latestUsage);
             this.toolAggregate = null;
             return Flux.just(deferred);
@@ -343,6 +367,7 @@ public final class ResponseBoundOpenAiApi extends OpenAiApi {
             this.lastToolCall = null;
             this.toolChoiceIndex = null;
             this.latestUsage = null;
+            this.terminalFinishReason = null;
             this.choiceTexts.clear();
             this.seenChoiceIndexes.clear();
             this.toolCallAggregates.clear();
