@@ -15107,6 +15107,32 @@
         "unicode-stream-parsing": {"status":"checked","reason":"后续文本追加到原段，保留已有Unicode文本，不新增截断、转码或解析路径。"},
         "verification-review": {"status":"checked","reason":"8个直接场景逐方法RED/GREEN，最终vue-tsc、ESLint和npm run build通过；K3初审No、返修复审Yes；真实DeepSeek+Chromium三次独立刷新C185仍NOT_RUN，history仅USER及取消收尾不在本项。"}
       }
+    },
+    {
+      "fingerprint": "sha256:73724c4f44df070755d749ebe127a804fce358a8e53a2f974f6ce5fd8cec8a44",
+      "status": "reviewed",
+      "reason": "按用户明确指令逐行复核AGENTS.md格式化边界：IDEA Reformat Code仅限后端，禁止用于任何前端代码；前端沿用现有格式和前端工具链，避免默认风格造成整文件噪声。",
+      "reviewedAt": "2026-12-05T17:56:56+08:00",
+      "reviewer": "主控按用户指令逐行复核",
+      "specChanges": [
+        {
+          "change": "IDEA格式化能力仅允许用于后端，前端明确禁用。",
+          "reason": "本次IDEA默认TypeScript风格造成整文件缩进噪声，与项目现有前端格式冲突。",
+          "impact": "后续后端继续使用IDEA Reformat；前端保持现有格式和前端工具链，不再调用IDEA前端格式化。"
+        }
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"在可见diff与IDEA使用约定中追加前后端格式化工具边界，其他规则不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅修改格式化工具约定，未涉及依赖。"},
+        "java-api-style": {"status":"checked","reason":"后端继续执行IDEA格式化规范，前端禁止套用过默认IDE风格并保留项目现有格式。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未修改日志、异常或错误处理。"},
+        "toc-interaction": {"status":"not-affected","reason":"仅开发工具约定，不涉及产品交互。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未修改API、SSE、Redis或并发实现。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、流式解析或文本处理。"},
+        "verification-review": {"status":"checked","reason":"纯规范文档逐行复核，无代码编译或动态测试；本次规则生效后的执行边界已明确。"}
+      }
     }
   ]
 }
