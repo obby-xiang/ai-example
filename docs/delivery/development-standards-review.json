@@ -14512,6 +14512,82 @@
           "reason": "3 个文件逐 hunk 复核；K3.1 Pro 独立审查 APPROVED；主控后端 test-compile 成功；真实思考帧单点复测进行中，未完成，按 NOT_RUN 记录，不提前写 PASS。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:bafcdddfffa9ee8483ced7b188fc3b853946a484d9594134d637745e15efd442",
+      "status": "reviewed",
+      "reason": "对暂存 4 个文档逐个核对：新建 docs/verification/AI真实回归与审查问题汇总-2026-12-05.md、docs/research/减法-旧通用能力裁剪方案-2026-12-05.md，修改 docs/任务看板.md、docs/research/README.md。standards v3 将 docs/verification/ 测试文档排除，故门禁 covered 3、该汇总文件 excluded，不进入 files/指纹；本记录按门禁 covered 3 覆盖。K3.1 Pro 最终文档复核 APPROVED。文档事实：真实回归 8 个 FAIL（FAIL-2 已由配置提交 67351cba 修复并 5/5 真实复测，其余 7 项未修复）；六路类型/契约审计 S1-S37 去重后均为静态确认/待运行确认，未施工；减法方案 A/B/C 分类仅为方案，未删除任何代码/配置/测试。纯文档无编译/测试/运行，相关动态项均为 NOT_RUN/PARTIAL，未把未施工项写成已修复。",
+      "reviewedAt": "2026-12-05T09:57:45+08:00",
+      "reviewer": "K3.1 Pro 最终文档复核 APPROVED + DeepSeek 提交准备代理逐文档核对",
+      "specChanges": [
+        {
+          "change": "新增《AI 真实回归与审查问题汇总（2026-12-05）》：记录真实环境主流程 8 个 FAIL（FAIL-1 时间 1799、FAIL-3 摘要不实、FAIL-4 空配置导出、FAIL-5 成功回复错误卡、FAIL-6 导入被执行成导出、FAIL-7 历史 JSON 异常、FAIL-8 默认模型显示；FAIL-2 思考缺失已由配置修复）、思考根因与 67351cba 后 5/5 复测、六路类型审计 S1-S37 去重、NOT_RUN/PARTIAL 与独立审查边界。",
+          "reason": "需要把真实回归、思考根因与类型审计收口为自包含现状清单，明确哪些已修复、哪些仅静态确认、哪些未运行。",
+          "impact": "仅新增验证文档；其余 7 个 FAIL 与 S1-S37 的施工状态不变，未修复项不得读成已修复。"
+        },
+        {
+          "change": "新增《减法：旧通用能力裁剪方案（2026-12-05）》：A1-A3 确定可删、B1-B9 产品裁决、C 必须保留；纳入 K3.1 六项修正（六 UI 与 demo delay 归 B、上传单独裁决、A2 死碎片、verbatim 测试保留通用断言、导航现场键、工具注册表同步）。",
+          "reason": "把三份只读减法分析与独立复核收口为可裁决、可分批施工的删除面与顺序。",
+          "impact": "仅新增研究文档；未删除任何代码/配置/测试，A 类施工与 B 类裁决均未发生。"
+        },
+        {
+          "change": "docs/任务看板.md 新增 12-05 日区 11 行：7 个待修复 FAIL、1 个已修复配置（思考）、JSON/前后端类型审计、真实回归汇总、减法方案状态。",
+          "reason": "看板需要如实登记本轮回归、审计与方案的真实状态，区分已修复/待修复/未施工。",
+          "impact": "仅看板记录变化；状态词与证据边界以验证汇总和减法方案为准。"
+        },
+        {
+          "change": "docs/research/README.md 索引从 104 件增至 105 件，新增减法方案条目并更新末次补登日期。",
+          "reason": "研究目录索引需要收录新增方案并保持件数与日期一致。",
+          "impact": "仅索引变化；既有 104 件结论与编号未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/research/README.md",
+          "status": "checked",
+          "reason": "索引末次补登改为 2026-12-05、件数 104→105，并新增减法方案第 105 条；既有条目未改。"
+        },
+        {
+          "path": "docs/research/减法-旧通用能力裁剪方案-2026-12-05.md",
+          "status": "checked",
+          "reason": "新增 A1-A3/B1-B9/C 分类、规模/依赖/删除面/施工顺序与验证场景；明确全部未施工、K3.1 复核为静态 NOT_RUN。"
+        },
+        {
+          "path": "docs/任务看板.md",
+          "status": "checked",
+          "reason": "新增 12-05 日区 11 行，登记 8 个 FAIL（1 个已修复/7 个待修复）、类型审计、真实回归汇总与减法方案状态；未把未施工写成已修复。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅新增/修改文档，未新增或升级依赖、未改构建配置。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次无 Java 代码变更；文档中记录的代码问题不改变现行代码形态。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次无日志/异常代码变更；文档对 FAIL 的记录不构成修复。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次仅文档汇总与看板登记，未改任何前端 ToC、卡片、文案或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "文档记录 S1-S37 中的 SSE/Redis/TTL/Lua 回包/取消与状态契约问题，但本次只记录、未改代码或协议；相关触发仍为 NOT_RUN/待运行确认。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次无流式解析代码变更；文档未提出已实施的 UTF-8/字素/帧完整性修改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3.1 Pro 最终文档复核 APPROVED；4 个文档逐个核对，standards 将 docs/verification/ 汇总排除为测试文档；纯文档无编译/测试，真实回归/思考复测/审计均为 NOT_RUN 或文档记录，不写成 PASS。"
+        }
+      }
     }
   ]
 }
