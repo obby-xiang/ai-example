@@ -15229,6 +15229,27 @@
         "unicode-stream-parsing": {"status":"checked","reason":"仅按空白判断选择原字段，文本原值保留，不截断或转码。"},
         "verification-review": {"status":"checked","reason":"C188主用例RED→GREEN，两个边界与两个相邻用例单方法GREEN；最终npm run build通过；AR-12经HEAD对照为既有红且未扩散；真实C188回归NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:60d5b34698bcee98158ba963575476f9e5beef1a685e23098667d223a8338530",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核本轮仅增加A失败链安全标量诊断；无有效RED的H==F==T预认领分支已删除，恢复既有已审行为。K3.1 Pro新上下文两次执行异常，未获得最终审查结论，不伪报独立通过；主控按差异和既有审查基线复核。",
+      "reviewedAt": "2026-12-05T22:10:10+08:00",
+      "reviewer": "主控最终暂存区逐 hunk 复核；K3.1 Pro agent-1433 两次执行失败、无最终结论",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"恢复前置和helper仅记录长度、首差offset、等式布尔和返回原因，plain未解析记录entryId与长度；不改正文比较或恢复决策。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"工具候选诊断区分local/archive/archive-fallback，记录entryId、seq、messageBoundary、文本长度等白名单元数据，不输出正文。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有日志和字符串长度/首差能力，未新增依赖或诊断框架。"},
+        "java-api-style": {"status":"checked","reason":"两个后端文件已由IDEA Reformat处理并清除text-block尾随空格，新增判断显式大括号，无废弃API或JSON变更。"},
+        "logging-exception-safety": {"status":"checked","reason":"新增诊断均为DEBUG且显式isDebugEnabled，不含正文、异常原文、密钥或整包响应，不改真实失败WARN。"},
+        "toc-interaction": {"status":"not-affected","reason":"仅后端排障诊断，没有修改用户界面、文案或提示时机。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"只读现有内存/归档候选元数据，不改变写入、锁、Redis、状态机或多实例行为。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"首差仅记录UTF-16索引offset，文本本身不修改、不截断、不输出。"},
+        "verification-review": {"status":"checked","reason":"最终Maven test-compile通过，既有最终assistant行为守卫单方法GREEN；新诊断的真实A效果NOT_RUN，K3执行失败和无有效预认领RED均明确保留。"}
+      }
     }
   ]
 }

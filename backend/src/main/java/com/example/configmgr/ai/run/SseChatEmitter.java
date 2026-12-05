@@ -3361,6 +3361,12 @@ public class SseChatEmitter {
         if (expectedCalls.isEmpty()) {
             List<TranscriptEntry.SegmentView> archived = archivedTranscriptSegments(entryId, expectedCalls, text, reasoning,
                     correctionEvidence);
+            if (log.isDebugEnabled()) {
+                log.debug("transcript segment candidate source=archive entryId={} calls={} expectedTextChars={} "
+                                + "expectedReasoningChars={} result={}",
+                        entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
+                        archived == null ? 0 : archived.size());
+            }
             if (archived != null) {
                 return archived;
             }
@@ -3368,6 +3374,12 @@ public class SseChatEmitter {
         synchronized (this.emitLock) {
             List<TranscriptEntry.SegmentView> local = transcriptSegments(this.transcriptTimeline, entryId,
                     expectedCalls, text, reasoning, correctionEvidence);
+            if (log.isDebugEnabled()) {
+                log.debug("transcript segment candidate source=local entryId={} calls={} expectedTextChars={} "
+                                + "expectedReasoningChars={} result={}",
+                        entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
+                        local == null ? 0 : local.size());
+            }
             if (local != null) {
                 return local;
             }
@@ -3375,7 +3387,15 @@ public class SseChatEmitter {
                 logLocalTranscriptMismatch(entryId, text, reasoning);
             }
         }
-        return archivedTranscriptSegments(entryId, expectedCalls, text, reasoning, correctionEvidence);
+        List<TranscriptEntry.SegmentView> archivedFallback = archivedTranscriptSegments(entryId, expectedCalls, text,
+                reasoning, correctionEvidence);
+        if (log.isDebugEnabled()) {
+            log.debug("transcript segment candidate source=archive-fallback entryId={} calls={} "
+                            + "expectedTextChars={} expectedReasoningChars={} result={}",
+                    entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
+                    archivedFallback == null ? 0 : archivedFallback.size());
+        }
+        return archivedFallback;
     }
 
     /**
@@ -3920,12 +3940,19 @@ public class SseChatEmitter {
     private static List<TranscriptSegment> transcriptToolCandidate(List<TranscriptSegment> timeline,
                                                                    List<TranscriptEntry.ToolCallView> calls, String text,
                                                                    String reasoning, CorrectionEvidence correctionEvidence) {
+        if (log.isDebugEnabled()) {
+            log.debug("transcript tool candidate start calls={} expectedTextChars={} expectedReasoningChars={}",
+                    calls.size(), StringUtils.length(text), StringUtils.length(reasoning));
+        }
         int first = -1;
         int last = -1;
         List<Integer> expectedToolSegments = new ArrayList<>(calls.size());
         for (TranscriptEntry.ToolCallView call : calls) {
             int found = transcriptToolSegment(timeline, call == null ? null : call.id());
             if (found < 0) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript tool candidate missing toolCallId={}", call == null ? null : call.id());
+                }
                 return null;
             }
             expectedToolSegments.add(found);
@@ -3937,8 +3964,16 @@ public class SseChatEmitter {
         List<TranscriptSegment> candidate = new ArrayList<>();
         for (int i = start; i <= last; i++) {
             if (!addTranscriptCandidateSegment(candidate, timeline.get(i), i, expectedToolSegments)) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript tool candidate rejected segment={} summary={}",
+                            transcriptSegmentSummary(timeline.get(i)), transcriptSegmentSummary(candidate));
+                }
                 return null;
             }
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("transcript tool candidate range start={} last={} summary={}", start, last,
+                    transcriptSegmentSummary(candidate));
         }
         if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
             return candidate;
@@ -3948,9 +3983,37 @@ public class SseChatEmitter {
                     expectedToolSegments, last + 1);
         }
         if (candidate == null || !isTranscriptCandidateComplete(candidate, calls, text, reasoning, correctionEvidence)) {
+            if (log.isDebugEnabled()) {
+                log.debug("transcript tool candidate incomplete summary={}",
+                        transcriptSegmentSummary(candidate));
+            }
             return null;
         }
         return candidate;
+    }
+
+    private static String transcriptSegmentSummary(List<TranscriptSegment> segments) {
+        if (segments == null) {
+            return "null";
+        }
+        StringBuilder summary = new StringBuilder();
+        for (TranscriptSegment segment : segments) {
+            if (summary.length() > 0) {
+                summary.append('|');
+            }
+            summary.append(segment.kind).append(':').append(segment.seq)
+                    .append(":entry=").append(segment.entryId)
+                    .append(":mb=").append(segment.messageBoundary)
+                    .append(":chars=").append(segment.text == null ? 0 : segment.text.length());
+        }
+        return summary.toString();
+    }
+
+    private static String transcriptSegmentSummary(TranscriptSegment segment) {
+        return segment.kind + ":" + segment.seq
+                + ":entry=" + segment.entryId
+                + ":mb=" + segment.messageBoundary
+                + ":chars=" + (segment.text == null ? 0 : segment.text.length());
     }
 
     private static boolean isTranscriptCandidateComplete(List<TranscriptSegment> candidate,

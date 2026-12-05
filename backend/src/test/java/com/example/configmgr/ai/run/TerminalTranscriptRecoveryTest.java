@@ -1829,6 +1829,54 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
+    void terminalWritePointKeepsExistingFinalAssistantSegments() {
+        PendingToolCall first = pending("tool-1");
+        PendingToolCall second = pending("tool-2");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(first, second));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(first, second));
+        AssistantMessage tools = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("tool-1"), toolCall("tool-2")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "推理"))
+                .build();
+        AssistantMessage finalAssistant = assistant("尾段", "final");
+        List<Message> history = List.of(new UserMessage("问"), tools, response("tool-1"),
+                response("tool-2"), finalAssistant);
+        RunSnapshot snapshot = snapshot(history, "尾段");
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        SseChatEmitter out = emitter();
+        out.reasoningDelta("推理");
+        out.reasoningEnd();
+        out.toolStart(first);
+        out.toolStart(second);
+        out.delta("尾段");
+        dedupeAppends();
+        List<TranscriptEntry> built = ReflectionTestUtils.invokeMethod(this.chatService, "buildTerminalEntries",
+                RUN_ID, snapshot, history, true);
+        assertThat(built.getLast().kind()).isEqualTo("assistant");
+        assertThat(built.getLast().text()).isEqualTo("尾段");
+        assertThat(built.getLast().runId()).isEqualTo(RUN_ID);
+        assertThat(out.transcriptTrailingContent().text()).isEqualTo("尾段");
+
+        Object result = recordTerminal(history);
+
+        assertThat(ReflectionTestUtils.getField(result, "errorCode")).isNull();
+        assertThat(this.appendCalls).isEqualTo(1);
+        List<TranscriptEntry> assistants = this.persisted.stream()
+                .filter(entry -> "assistant".equals(entry.kind())).toList();
+        assertThat(assistants).hasSize(2);
+        TranscriptEntry finalEntry = assistants.stream()
+                .filter(entry -> entry.toolCalls().isEmpty())
+                .findFirst().orElseThrow();
+        assertThat(finalEntry.text()).isEqualTo("尾段");
+        assertThat(finalEntry.segments()).isNotEmpty();
+        assertThat(this.persisted.stream().filter(entry -> "assistant".equals(entry.kind()))
+                .map(TranscriptEntry::text).reduce("", String::concat)).isEqualTo("尾段");
+        assertThat(this.persisted).filteredOn(entry -> "tool".equals(entry.kind())).hasSize(2);
+        assertThat(this.persisted).filteredOn(entry -> "tool".equals(entry.kind()))
+                .allMatch(entry -> !entry.segments().isEmpty());
+    }
+
+    @Test
     void terminalWritePointPreclaimsTrailingSegmentBeforeToolCandidates() {
         PendingToolCall first = pending("tool-1");
         PendingToolCall second = pending("tool-2");

@@ -4836,6 +4836,11 @@ public class ResilientChatService {
         } else if (correctionActive && out.isTranscriptContentClaimed(entry.text(), reasoning)) {
             claimedPlainEntries.add(index);
         } else {
+            if (log.isDebugEnabled()) {
+                log.debug("plain assistant unresolved runId={} entryId={} textChars={} reasoningChars={}",
+                        entry.runId(), entry.entryId(), StringUtils.length(entry.text()),
+                        StringUtils.length(entry.reasoning()));
+            }
             unresolvedPlainEntries.add(index);
         }
     }
@@ -4957,17 +4962,28 @@ public class ResilientChatService {
                     && StringUtils.equals(finalText, trailingText)) {
                 trailingText = trailingText.substring(joined.length());
             }
-            boolean trailingCompletes = StringUtils.isNotEmpty(trailingText)
-                    && StringUtils.equals(finalText, StringUtils.defaultString(archivedText) + trailingText)
-                    && StringUtils.equals(finalText, joined + trailingText);
+            boolean archivedEq = StringUtils.equals(finalText, archivedText);
+            boolean trailingEq = StringUtils.equals(finalText, StringUtils.defaultString(archivedText) + trailingText);
+            boolean joinedEq = StringUtils.equals(finalText, joined + trailingText);
+            boolean trailingCompletes = StringUtils.isNotEmpty(trailingText) && trailingEq && joinedEq;
+            String persistedText = null;
             if (!trailingCompletes) {
                 List<TranscriptEntry> persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
-                String persistedText = persisted == null ? null : joinedAssistantText(persisted.stream()
+                persistedText = persisted == null ? null : joinedAssistantText(persisted.stream()
                         .filter(entry -> StringUtils.equals(snapshot.getRunId(), entry.runId())).toList());
-                if (!StringUtils.equals(finalText, persistedText)) {
-                    return terminalRecoveryFailure(snapshot, "final_text_mismatch", null,
-                            history == null ? 0 : history.size());
-                }
+            }
+            boolean persistedEq = StringUtils.equals(finalText, persistedText);
+            if (log.isDebugEnabled()) {
+                log.debug("terminal transcript recovery text metrics runId={} finalChars={} archivedChars={} "
+                                + "joinedChars={} trailingChars={} persistedChars={} archivedEq={} trailingEq={} "
+                                + "joinedEq={} persistedEq={} firstDiff={}",
+                        snapshot.getRunId(), StringUtils.length(finalText), StringUtils.length(archivedText),
+                        StringUtils.length(joined), StringUtils.length(trailingText), StringUtils.length(persistedText),
+                        archivedEq, trailingEq, joinedEq, persistedEq, firstDiffOffset(finalText, archivedText));
+            }
+            if (!trailingCompletes && !persistedEq) {
+                return terminalRecoveryFailure(snapshot, "final_text_mismatch", null,
+                        history == null ? 0 : history.size());
             }
         }
         if (CollectionUtils.isEmpty(history)) {
@@ -5052,15 +5068,37 @@ public class ResilientChatService {
         }
         String trailingText = trailing.text();
         String joined = joinedAssistantText(entries);
+        if (log.isDebugEnabled()) {
+            TranscriptEntry lastForLog = entries.isEmpty() ? null : entries.getLast();
+            log.debug("withRecoveredFinalAssistant evaluate runId={} finalChars={} joinedChars={} trailingChars={} "
+                            + "entries={} lastKind={} lastEntryId={} lastTextChars={}",
+                    snapshot.getRunId(), StringUtils.length(finalText), StringUtils.length(joined),
+                    StringUtils.length(trailingText), entries.size(),
+                    lastForLog == null ? null : lastForLog.kind(),
+                    lastForLog == null ? null : lastForLog.entryId(),
+                    lastForLog == null ? -1 : StringUtils.length(lastForLog.text()));
+        }
         if (!StringUtils.equals(finalText, joined + trailingText)) {
             if (!StringUtils.startsWith(trailingText, joined)
                     || !StringUtils.equals(finalText, trailingText)) {
+                if (log.isDebugEnabled()) {
+                    log.debug("withRecoveredFinalAssistant action=return-mismatch runId={} firstDiff={}",
+                            snapshot.getRunId(), firstDiffOffset(finalText, joined + trailingText));
+                }
                 return entries;
             }
             trailingText = trailingText.substring(joined.length());
+            if (log.isDebugEnabled()) {
+                log.debug("withRecoveredFinalAssistant action=trim-prefix runId={} trimmedChars={}",
+                        snapshot.getRunId(), StringUtils.length(trailingText));
+            }
         }
         if (StringUtils.isEmpty(trailingText)
                 || !StringUtils.equals(finalText, joined + trailingText)) {
+            if (log.isDebugEnabled()) {
+                log.debug("withRecoveredFinalAssistant action=return-empty-tail runId={} trailingChars={}",
+                        snapshot.getRunId(), StringUtils.length(trailingText));
+            }
             return entries;
         }
         for (int i = entries.size() - 1; i >= 0; i--) {
@@ -5079,6 +5117,10 @@ public class ResilientChatService {
                 }
                 List<TranscriptEntry> updated = new ArrayList<>(entries);
                 updated.set(i, entry.withContent(trailingText, entry.reasoning()).withSegments(segments));
+                if (log.isDebugEnabled()) {
+                    log.debug("withRecoveredFinalAssistant action=fill-empty runId={} entryId={} segments={}",
+                            snapshot.getRunId(), entry.entryId(), segments.size());
+                }
                 return updated;
             }
             break;
@@ -5092,6 +5134,10 @@ public class ResilientChatService {
         }
         List<TranscriptEntry> recovered = new ArrayList<>(entries);
         recovered.add(recoveredEntry.withSegments(segments));
+        if (log.isDebugEnabled()) {
+            log.debug("withRecoveredFinalAssistant action=append runId={} entryId={} segments={} textChars={}",
+                    snapshot.getRunId(), recoveredEntry.entryId(), segments.size(), StringUtils.length(trailingText));
+        }
         return recovered;
     }
 
@@ -5103,6 +5149,19 @@ public class ResilientChatService {
             }
         }
         return text.toString();
+    }
+
+    private static int firstDiffOffset(String expected, String actual) {
+        if (expected == null || actual == null) {
+            return -1;
+        }
+        int common = Math.min(expected.length(), actual.length());
+        for (int i = 0; i < common; i++) {
+            if (expected.charAt(i) != actual.charAt(i)) {
+                return i;
+            }
+        }
+        return expected.length() == actual.length() ? -1 : common;
     }
 
     /**
