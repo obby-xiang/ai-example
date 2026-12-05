@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -496,6 +497,43 @@ class SseChatEmitterFrameStoreTest {
 			.filter(message -> message.startsWith("transcript timeline archive comparison"))
 			.findFirst()
 			.orElse("");
+	}
+
+	@Test
+	void archivedTranscriptFullTextRefreshesSharedFrameStoreAfterOtherEmitterAppend() {
+		InMemoryFrameStore shared = spy(new InMemoryFrameStore());
+		java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+		org.mockito.Mockito.doAnswer(invocation -> {
+			reads.incrementAndGet();
+			return invocation.callRealMethod();
+		}).when(shared).readFromWithStatus(org.mockito.ArgumentMatchers.anyString(),
+				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt());
+		shared.seed(RUN_ID, archivedFrame(1L, "A"));
+		SseChatEmitter a = emitter(new InMemoryRunStore(), shared);
+		SseChatEmitter b = emitter(new InMemoryRunStore(), shared);
+
+		assertThat(a.archivedTranscriptFullText()).isEqualTo("A");
+		assertThat(reads.get()).isEqualTo(1);
+		assertThat(ReflectionTestUtils.getField(a, "transcriptFrameGeneration")).isEqualTo(0L);
+		assertThat(ReflectionTestUtils.getField(a, "archivedTranscriptGeneration")).isEqualTo(0L);
+
+		b.delta("B");
+
+		assertThat(ReflectionTestUtils.getField(a, "transcriptFrameGeneration")).isEqualTo(0L);
+		assertThat((Long) ReflectionTestUtils.getField(b, "transcriptFrameGeneration")).isPositive();
+
+		assertThat(a.archivedTranscriptFullText()).isEqualTo("AB");
+		assertThat(reads.get()).isEqualTo(2);
+	}
+
+	private Map<String, Object> archivedFrame(long seq, String text) {
+		Map<String, Object> frame = new java.util.LinkedHashMap<>();
+		frame.put("seq", seq);
+		frame.put("type", "delta");
+		frame.put("atMs", seq);
+		frame.put("runId", RUN_ID);
+		frame.put("text", text);
+		return frame;
 	}
 
 	private SseChatEmitter emitter(RunStore store, FrameStore frames) {

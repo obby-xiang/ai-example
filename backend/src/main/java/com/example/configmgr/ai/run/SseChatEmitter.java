@@ -3570,6 +3570,10 @@ public class SseChatEmitter {
     }
 
     public String archivedTranscriptFullText() {
+        synchronized (this.emitLock) {
+            this.archivedTranscriptTimeline = null;
+            this.archivedTranscriptGeneration = -1L;
+        }
         List<TranscriptSegment> archived = archivedTranscriptTimeline();
         return archived == null ? null : transcriptFullText(archived);
     }

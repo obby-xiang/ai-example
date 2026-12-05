@@ -15351,6 +15351,32 @@
         "unicode-stream-parsing": {"status":"checked","reason":"仅拼接安全段元数据，不处理或截断业务正文。"},
         "verification-review": {"status":"checked","reason":"25段与20段边界单方法RED/GREEN，两个相邻单方法PASS；真实业务NOT_RUN，独立复审Ready=Yes。"}
       }
+    },
+    {
+      "fingerprint": "sha256:e08d21a23488372ba4c8fa3ffdcfa3dad2b012cb58222ff32567104ddc84f563",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核终态归档全文fresh read：archivedTranscriptFullText仅在emitLock清本实例缓存，再沿用有界归档读取。A/B共享FrameStore用例修前第二次A/read1，修后AB/read2且A generation不变。K3.1 Pro agent-1439独立审查与复审均Ready=Yes。",
+      "reviewedAt": "2026-12-06T00:01:51+08:00",
+      "reviewer": "K3.1 Pro agent-1439 独立审查与复审 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "终态归档全文读取前强制刷新本实例时间线缓存。",
+          "reason": "其他emitter追加共享归档不会推进当前emitter本地generation，旧缓存导致原始帧完整而timeline文本缺失。",
+          "impact": "终态恢复读取最新共享归档；普通分段缓存不变，不修改RedisFrameStore、recordTranscriptFrame或引入无界读取。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"仅archivedTranscriptFullText增加锁内本实例缓存失效，随后degraded/truncated和重试失败语义不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有缓存字段、emitLock和有界FrameStore读取，未新增依赖或协调协议。"},
+        "java-api-style": {"status":"checked","reason":"生产文件IDEA Reformat通过，主控Maven test-compile通过，锁内无IO且方法规模不变。"},
+        "logging-exception-safety": {"status":"checked","reason":"fresh read失败仍返回null，不用旧缓存伪装成功，不吞异常或修改错误语义。"},
+        "toc-interaction": {"status":"checked","reason":"目标是保留真实最终回答与思考，不修改用户提示；真实A/C193复测仍NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"只失效本实例可重建缓存，共享Redis事实不变；本地generation并发推进仍走既有重试。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"仅重新读取原有帧并拼接全文，不改文本或解析规则。"},
+        "verification-review": {"status":"checked","reason":"双emitter共享归档单方法RED/GREEN证明缓存根因，主控编译通过；真实A/C193和浏览器验收NOT_RUN。"}
+      }
     }
   ]
 }
