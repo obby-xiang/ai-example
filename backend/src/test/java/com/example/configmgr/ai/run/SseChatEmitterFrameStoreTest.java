@@ -6,13 +6,20 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -362,6 +369,134 @@ class SseChatEmitterFrameStoreTest {
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
+
+	@Test
+	void archiveTimelineDiagnosticReportsMissingMiddleSeq() {
+		SseChatEmitter out = emitter(new InMemoryRunStore());
+		out.delta("A");
+		out.toolStart(pending("t1"));
+		out.delta("B");
+		out.toolStart(pending("t2"));
+		removeArchivedSeq(3L);
+		Logger logger = (Logger) LoggerFactory.getLogger(SseChatEmitter.class);
+		Level previous = logger.getLevel();
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.setLevel(Level.DEBUG);
+		logger.addAppender(appender);
+		try {
+			out.transcriptFullText();
+		} finally {
+			logger.detachAppender(appender);
+			logger.setLevel(previous);
+		}
+
+		String diagnostic = diagnosticMessage(appender);
+		assertThat(diagnostic).as("归档缺少本地中段 seq 时必须报告")
+			.contains("firstMissingArchiveSeq=3")
+			.contains("missingSeqs=[3]")
+			.contains("extraSeqs=[]")
+			.contains("kind=text")
+			.contains("localTextLen=1")
+			.contains("archiveTextLen=0")
+			.contains("segmentOffset=1")
+			.contains("localSeqRange=1..4")
+			.contains("localSeqCount=4")
+			.contains("archiveSeqRange=1..4")
+			.contains("archiveSeqCount=3")
+			.contains("firstDiff=1")
+			.contains("frames=3")
+			.contains("degraded=false")
+			.contains("truncated=false");
+	}
+
+	@Test
+	void archiveTimelineDiagnosticReportsNoMissingSeq() {
+		SseChatEmitter out = emitter(new InMemoryRunStore());
+		out.delta("A");
+		out.toolStart(pending("t1"));
+		out.delta("B");
+		Logger logger = (Logger) LoggerFactory.getLogger(SseChatEmitter.class);
+		Level previous = logger.getLevel();
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.setLevel(Level.DEBUG);
+		logger.addAppender(appender);
+		try {
+			out.transcriptFullText();
+		} finally {
+			logger.detachAppender(appender);
+			logger.setLevel(previous);
+		}
+
+		String diagnostic = diagnosticMessage(appender);
+		assertThat(diagnostic).as("无缺失时 firstMissingArchiveSeq 必须为 -1")
+			.contains("firstMissingArchiveSeq=-1")
+			.contains("missingSeqs=[]")
+			.contains("extraSeqs=[]")
+			.contains("firstDiff=-1")
+			.contains("localSeqCount=3")
+			.contains("archiveSeqCount=3");
+	}
+
+	@Test
+	void archiveTimelineDiagnosticFailureLogsWarnWithThrowable() {
+		SseChatEmitter out = emitter(new InMemoryRunStore());
+		out.toolStart(pending("t1"));
+		@SuppressWarnings("unchecked")
+		List<Object> timeline = (List<Object>) ReflectionTestUtils.getField(out, "transcriptTimeline");
+		assertThat(timeline).isNotNull();
+		timeline.add(null);
+		Logger logger = (Logger) LoggerFactory.getLogger(SseChatEmitter.class);
+		Level previous = logger.getLevel();
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.setLevel(Level.DEBUG);
+		logger.addAppender(appender);
+		try {
+			out.transcriptFullText();
+		} finally {
+			logger.detachAppender(appender);
+			logger.setLevel(previous);
+		}
+
+		ILoggingEvent warning = appender.list.stream()
+			.filter(event -> event.getLevel() == Level.WARN)
+			.filter(event -> event.getFormattedMessage().startsWith("transcript timeline archive comparison skipped"))
+			.findFirst()
+			.orElse(null);
+		assertThat(warning).as("诊断自身失败必须 WARN").isNotNull();
+		assertThat(warning.getThrowableProxy()).as("WARN 必须携带最后 Throwable").isNotNull();
+		assertThat(warning.getFormattedMessage())
+			.as("日志消息不得拼接异常消息/正文")
+			.doesNotContain("NullPointerException")
+			.doesNotContain("Cannot invoke");
+	}
+
+	private static PendingToolCall pending(String id) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(id);
+		pending.setName("tool-" + id);
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		return pending;
+	}
+
+	@SuppressWarnings("unchecked")
+	private void removeArchivedSeq(long seq) {
+		Map<String, TreeMap<Long, Map<String, Object>>> logs =
+			(Map<String, TreeMap<Long, Map<String, Object>>>) ReflectionTestUtils.getField(this.frames, "logs");
+		TreeMap<Long, Map<String, Object>> run = logs.get(RUN_ID);
+		assertThat(run).as("测试替身中应已有 run 帧").isNotNull();
+		run.remove(seq);
+	}
+
+	private static String diagnosticMessage(ListAppender<ILoggingEvent> appender) {
+		return appender.list.stream()
+			.map(ILoggingEvent::getFormattedMessage)
+			.filter(message -> message.startsWith("transcript timeline archive comparison"))
+			.findFirst()
+			.orElse("");
+	}
 
 	private SseChatEmitter emitter(RunStore store, FrameStore frames) {
 		return new SseChatEmitter(RUN_ID, store, frames, Runnable::run,

@@ -31,6 +31,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
@@ -245,6 +247,11 @@ public class SseChatEmitter {
      * 归档时间线构建的有界重试：终态校验与尾部帧归档并发时，generation 可能连续变化。
      */
     private static final int TRANSCRIPT_ARCHIVE_ATTEMPTS = 5;
+
+    /**
+     * 归档诊断最多输出的 missing/extra seq 数。
+     */
+    private static final int DIAGNOSTIC_SEQ_LIMIT = 5;
     private static final long TRANSCRIPT_ARCHIVE_RETRY_NANOS = 2_000_000L;
 
     /**
@@ -3764,6 +3771,23 @@ public class SseChatEmitter {
                 return ArchiveAttempt.completed(withTranscriptEntryIds(this.archivedTranscriptTimeline));
             }
         }
+        TranscriptArchiveRead read = readTranscriptArchive(attempt, generation);
+        if (read == null) {
+            return ArchiveAttempt.completed(null);
+        }
+        List<TranscriptSegment> timeline = archivedTimelineFrames(read.frames(), attempt, read.frameCount());
+        if (timeline == null) {
+            return ArchiveAttempt.completed(null);
+        }
+        diagnoseArchiveTimeline(timeline, read.frameCount(), read.degraded(), read.truncated());
+        return settleArchivedTranscriptAttempt(generation, timeline, read.frameCount(), attempt);
+    }
+
+    private record TranscriptArchiveRead(List<Map<String, Object>> frames, int frameCount,
+                                         boolean degraded, boolean truncated) {
+    }
+
+    private TranscriptArchiveRead readTranscriptArchive(int attempt, long generation) {
         FrameStore.ReadResult archived;
         try {
             archived = this.frames.readFromWithStatus(this.runId, 0L, 0);
@@ -3772,7 +3796,7 @@ public class SseChatEmitter {
                 log.warn("transcript timeline archive read failed runId={} stage=timeline_read entryId=- count=0",
                         this.runId, ex);
             }
-            return ArchiveAttempt.completed(null);
+            return null;
         }
         int frameCount = archived == null || archived.frames() == null ? 0 : archived.frames().size();
         boolean degraded = archived == null || archived.degraded();
@@ -3795,13 +3819,116 @@ public class SseChatEmitter {
                         archived == null ? "read_null" : degraded ? "degraded"
                                 : truncated ? "truncated" : "frames_null");
             }
-            return ArchiveAttempt.completed(null);
+            return null;
         }
-        List<TranscriptSegment> timeline = archivedTimelineFrames(archived.frames(), attempt, frameCount);
-        if (timeline == null) {
-            return ArchiveAttempt.completed(null);
+        return new TranscriptArchiveRead(archived.frames(), frameCount, false, false);
+    }
+
+    /**
+     * 一次性只读诊断：按 seq 对照本地时间线与刚读回的归档时间线，只输出标量与最多 5 个 seq。
+     * 仅 DEBUG 生效；任何异常都被吞掉，不改变归档读取的返回值或异常语义，也不输出正文。
+     */
+    private void diagnoseArchiveTimeline(List<TranscriptSegment> archived, int frameCount,
+                                         boolean degraded, boolean truncated) {
+        if (!log.isDebugEnabled()) {
+            return;
         }
-        return settleArchivedTranscriptAttempt(generation, timeline, frameCount, attempt);
+        try {
+            List<TranscriptSegment> local;
+            synchronized (this.emitLock) {
+                local = List.copyOf(this.transcriptTimeline);
+            }
+            Map<Long, List<TranscriptSegment>> localBySeq = transcriptSegmentsBySeq(local);
+            Map<Long, List<TranscriptSegment>> archivedBySeq = transcriptSegmentsBySeq(archived);
+            List<Long> missing = firstMissingSeqs(localBySeq.keySet(), archivedBySeq.keySet());
+            List<Long> extra = firstMissingSeqs(archivedBySeq.keySet(), localBySeq.keySet());
+            long firstMissing = missing.isEmpty() ? -1L : missing.getFirst();
+            String kind = "-";
+            int localTextLen = 0;
+            int archivedTextLen = 0;
+            int segmentOffset = 0;
+            if (firstMissing >= 0L) {
+                List<TranscriptSegment> localAt = localBySeq.get(firstMissing);
+                if (CollectionUtils.isNotEmpty(localAt)) {
+                    kind = ObjectUtils.defaultIfNull(localAt.getFirst().kind, "-");
+                    localTextLen = transcriptSegmentTextLength(localAt);
+                }
+                segmentOffset = transcriptTextLengthBeforeSeq(local, firstMissing);
+            }
+            int firstDiff = StringUtils.indexOfDifference(transcriptFullText(local), transcriptFullText(archived));
+            String localRange = transcriptSeqRange(localBySeq);
+            String archivedRange = transcriptSeqRange(archivedBySeq);
+            log.debug("transcript timeline archive comparison runId={} firstMissingArchiveSeq={} missingSeqs={} "
+                            + "extraSeqs={} kind={} localTextLen={} archiveTextLen={} segmentOffset={} "
+                            + "localSeqRange={} localSeqCount={} archiveSeqRange={} archiveSeqCount={} firstDiff={} "
+                            + "frames={} degraded={} truncated={}",
+                    this.runId, firstMissing, missing, extra, kind, localTextLen, archivedTextLen, segmentOffset,
+                    localRange, localBySeq.size(), archivedRange, archivedBySeq.size(), firstDiff,
+                    frameCount, degraded, truncated);
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("transcript-archive-diagnostic")) {
+                log.warn("transcript timeline archive comparison skipped runId={} reason=diagnostic_failed",
+                        this.runId, ex);
+            }
+        }
+    }
+
+    private static Map<Long, List<TranscriptSegment>> transcriptSegmentsBySeq(List<TranscriptSegment> timeline) {
+        Map<Long, List<TranscriptSegment>> bySeq = new TreeMap<>();
+        for (TranscriptSegment segment : timeline) {
+            if (segment != null && segment.seq > 0L) {
+                bySeq.computeIfAbsent(segment.seq, ignored -> new ArrayList<>()).add(segment);
+            }
+        }
+        return bySeq;
+    }
+
+    private static List<Long> firstMissingSeqs(Set<Long> expected, Set<Long> actual) {
+        List<Long> missing = new ArrayList<>(DIAGNOSTIC_SEQ_LIMIT);
+        for (Long seq : expected) {
+            if (!actual.contains(seq)) {
+                missing.add(seq);
+                if (missing.size() >= DIAGNOSTIC_SEQ_LIMIT) {
+                    break;
+                }
+            }
+        }
+        return missing;
+    }
+
+    private static int transcriptSegmentTextLength(List<TranscriptSegment> segments) {
+        int length = 0;
+        for (TranscriptSegment segment : segments) {
+            length += transcriptSegmentTextLength(segment);
+        }
+        return length;
+    }
+
+    private static int transcriptSegmentTextLength(TranscriptSegment segment) {
+        if (segment == null || segment.text == null) {
+            return 0;
+        }
+        return "text".equals(segment.kind) || "reasoning".equals(segment.kind) ? segment.text.length() : 0;
+    }
+
+    private static int transcriptTextLengthBeforeSeq(List<TranscriptSegment> timeline, long seq) {
+        int length = 0;
+        for (TranscriptSegment segment : timeline) {
+            if (segment == null || segment.seq >= seq) {
+                continue;
+            }
+            length += transcriptSegmentTextLength(segment);
+        }
+        return length;
+    }
+
+    private static String transcriptSeqRange(Map<Long, List<TranscriptSegment>> bySeq) {
+        if (bySeq.isEmpty()) {
+            return "0..0";
+        }
+        long first = bySeq.keySet().stream().min(Long::compare).orElse(0L);
+        long last = bySeq.keySet().stream().max(Long::compare).orElse(0L);
+        return first + ".." + last;
     }
 
     private List<TranscriptSegment> archivedTimelineFrames(List<Map<String, Object>> frames, int attempt,
