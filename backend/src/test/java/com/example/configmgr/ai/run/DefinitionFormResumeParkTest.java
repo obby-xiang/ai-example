@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
@@ -310,10 +311,28 @@ class DefinitionFormResumeParkTest {
 		form.setResolvedAtMs(System.currentTimeMillis());
 		this.store.putPending(RUN_ID, form);
 
+		AssistantMessage.ToolCall formCall = formAssistant.getToolCalls().stream()
+			.filter(call -> CALL_FORM.equals(call.id()))
+			.findFirst()
+			.orElseThrow();
+		PendingToolCall parkedPending = new PendingToolCall();
+		parkedPending.setToolCallId(CALL_FORM);
+		parkedPending.setType(formCall.type());
+		parkedPending.setName(formCall.name());
+		parkedPending.setKind(form.getKind());
+		parkedPending.setStatus(PendingToolCall.PENDING);
+		parkedPending.setArguments(formCall.arguments());
+		parkedPending.setTranscriptReasoningVisible(false);
+		TranscriptEntry parkedEntry = TranscriptEntries.assistant(RUN_ID, 0L, 1L, formAssistant.getText(),
+				List.of(new TranscriptEntry.ToolCallView(CALL_FORM, formCall.type(), formCall.name(),
+						formCall.arguments())),
+				Map.of(CALL_FORM, TranscriptEntries.toolCallState(parkedPending, PendingToolCall.PENDING)))
+			.withContent(formAssistant.getText(), null);
+
 		when(this.registry.of(RUN_ID)).thenReturn(null);
 		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
 		when(transcript.readPage(anyString(), anyLong(), anyLong(), any(), any()))
-			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
+			.thenReturn(new ConversationTranscriptStore.ReadPage(List.of(parkedEntry), 1L, 1L, null, false, false));
 		when(transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		RunStore cancelStore = mock(RunStore.class);
 		when(cancelStore.get(RUN_ID)).thenReturn(parked);

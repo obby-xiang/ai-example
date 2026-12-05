@@ -7,6 +7,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -259,6 +260,75 @@ class EmptyReplyTerminalTest {
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
 		assertThat(snapshot.getError()).contains(ResilientChatService.EMPTY_REPLY_CODE);
 		assertThat(snapshot.getFinalText()).isEmpty();
+	}
+
+	@Test
+	void reasoningExhaustedOutputSkipsSameParameterRetry() {
+		this.properties.getResilience().setMaxAttempts(3);
+		ProviderRuntime exhausted = new ProviderRuntime(null, "test-provider", "test-model",
+				"http://localhost", "/chat/completions", "test|runtime",
+				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(16384).build(),
+				null, this.chatModel, mock(ChatClient.class));
+		when(this.providerRegistry.current()).thenReturn(exhausted);
+		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(exhausted));
+		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
+			.thenReturn(exhausted);
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.just(terminal("length", 100, 8192, 8192)));
+		RunSnapshot frozen = this.store.get(RUN_ID);
+		frozen.setMaxTokens(8192);
+		this.store.save(frozen);
+
+		FrameWire wire = runTurn();
+
+		verify(this.chatModel, org.mockito.Mockito.times(1)).stream(any(Prompt.class));
+		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.types(frames)).as("思考耗尽输出上限时不得再做同参数重试")
+			.containsExactly("start", "error");
+		assertThat(FrameContract.oneOfType(frames, "error"))
+			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE)
+			.containsEntry("truncated", true)
+			.containsEntry("terminalSignal", "finishReason=length");
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(snapshot.getError()).contains(ResilientChatService.EMPTY_REPLY_CODE);
+		assertThat(snapshot.getFinalText()).isEmpty();
+	}
+
+	@Test
+	void reasoningTailIsArchivedBeforeFailureTranscriptWrite() {
+		this.properties.getResilience().setMaxAttempts(2);
+		RunSnapshot frozen = this.store.get(RUN_ID);
+		frozen.setMaxTokens(8192);
+		frozen.setRequestText("问");
+		frozen.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问"))));
+		this.store.save(frozen);
+		String reasoningChunk = "推".repeat(100);
+		List<ChatResponse> attempt = new ArrayList<>();
+		for (int i = 0; i < 67; i++) {
+			attempt.add(reasoning(reasoningChunk));
+		}
+		attempt.add(terminal("length", 100, 8192, 4096));
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.fromIterable(attempt), Flux.fromIterable(attempt));
+
+		List<TranscriptEntry> appended = new ArrayList<>();
+		doAnswer(invocation -> {
+			appended.addAll(invocation.getArgument(3));
+			return true;
+		}).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+
+		FrameWire wire = runTurn();
+
+		assertThat(FrameContract.oneOfType(clientView(wire), "error"))
+			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE)
+			.containsEntry("truncated", true);
+		TranscriptEntry failed = appended.stream()
+			.filter(entry -> "assistant".equals(entry.kind()))
+			.findFirst().orElse(null);
+		assertThat(failed).as("失败终态的展示历史必须包含带完整思考的失败 assistant").isNotNull();
+		assertThat(failed.errorCode()).isEqualTo(ResilientChatService.EMPTY_REPLY_CODE);
+		assertThat(failed.reasoning()).hasSize(67 * reasoningChunk.length() * 2);
 	}
 
 	@Test

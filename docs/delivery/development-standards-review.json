@@ -15166,6 +15166,43 @@
         "unicode-stream-parsing": {"status":"checked","reason":"最终正文使用字符串原值严格拼接比较，不截断、转码或修改reasoning内容。"},
         "verification-review": {"status":"checked","reason":"A主场景/部分正文、C189、C190与去重均有单方法RED/GREEN；相关两个测试类15个方法逐一PASS；主控最终test-compile通过。真实final_text_mismatch原始差异与真实服务回归NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:4de3a76fe83ea9b675ed001688329b6ba10bc7d362c2db1f76dde5a6631f8b04",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核本轮三条真实失败链：多工具写点预认领最终尾段并严格恢复、取消终态按持久化或归档完整段更新状态、失败历史写入前冲刷思考尾缓冲；思考耗尽时跳过同参数重试。K3.1 Pro agent-1429、1431、1430最终审查均Ready=Yes。",
+      "reviewedAt": "2026-12-05T21:28:57+08:00",
+      "reviewer": "K3.1 Pro agent-1429、1431、1430 独立审查及连续复审 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "多工具写点在段填充前补可归属最终尾段；恢复仅在F==A或F==A+T且F==H+T时通过，持久化幂等比较限当前runId。",
+          "reason": "真实A三轮证明原helper仅挂恢复尾部，写点和final_text_mismatch前置使其从未执行，尾段还会污染工具候选。",
+          "impact": "保留最终assistant且不重复，工具/正文/推理严格校验不放宽，不改段协议或业务终态。"
+        },
+        {
+          "change": "取消终态仅复用精确匹配的同entryId持久化段或归档唯一完整段，失败整批不写并WARN。",
+          "reason": "真实C189/C190在live emitter段重建失败后静默保留PENDING或丢卡，旧单测绕过emitter。",
+          "impact": "REJECTED/FRONTEND_CANCELLED与内容、工具身份和段精确保留；通用无段fallback禁止，二次终态幂等。"
+        },
+        {
+          "change": "失败历史写入前冲刷思考尾缓冲；空正文LENGTH且reasoningTokens达到冻结maxOutputTokens时跳过同参数重试。",
+          "reason": "R5失败写点缺最后合帧delta导致思考严格前缀不匹配；8192额度全用于思考时第二次同参数调用仍失败。",
+          "impact": "失败assistant与完整reasoning进入历史；缺少必要指标时保持原重试，不新增错误码、不调整思考开关或输出上限。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"统一复核写点补尾、恢复前置、取消段恢复、失败冲刷和思考耗尽短路；状态写入与transcriptWritten分开，无异常吞没或跨轮正文放行。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"flushReasoningTail只冲刷不合段，archivedCancelSegments只接受非降级非截断的唯一完整组，原transcriptSegments与completeTimeline严格语义不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有emitter、TranscriptEntries、RunStore和Commons字符串集合能力，未新增依赖或第二套存储。"},
+        "java-api-style": {"status":"checked","reason":"两个生产文件已由IDEA Reformat处理并清除text-block尾随空格；显式控制块、空值与有界循环完整，无新mapper、废弃API或数据库会话状态。"},
+        "logging-exception-safety": {"status":"checked","reason":"取消恢复失败与append拒绝真实WARN/false，错误码和truncated事实保留；不记录正文、整包或敏感参数。"},
+        "toc-interaction": {"status":"checked","reason":"保留用户最终回答、思考、拒绝和取消卡，减少无效等待；不新增提示或设置项，真实浏览器结果仍待复测。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"取消按runId/entryId精确幂等，append仍有fence/写门，整批成功才写；失败尾冲刷在emitLock内，未新增本地共享事实源。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"正文和推理按原文精确匹配与保留，不做模糊包含、截断或转码；合帧尾缓冲先于历史对账。"},
+        "verification-review": {"status":"checked","reason":"各施工项均有明确单方法RED/GREEN或真实生产RED；主控最终Maven test-compile通过；单测未复刻的A上游形状已如实记录，所有最新真实模型/浏览器回归仍NOT_RUN。"}
+      }
     }
   ]
 }

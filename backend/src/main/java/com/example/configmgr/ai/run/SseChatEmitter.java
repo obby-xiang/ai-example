@@ -2685,6 +2685,23 @@ public class SseChatEmitter {
         emitDeltaText("reasoning", text);
     }
 
+    /**
+     * 终态写展示历史前冲刷思考合帧缓冲：只把已接收、尚未落档的 reasoning 尾段发成既有 delta，
+     * 不关段、不新增帧型。终帧前的 {@code message_end} 仍由收尾路径负责。
+     *
+     * <p>不冲刷会让归档 reasoning 只是失败消息 {@code reasoningContent} 的前缀，
+     * 终态写点按全文归属时拒绝落库，历史只剩 user。
+     */
+    public void flushReasoningTail() {
+        try {
+            synchronized (this.emitLock) {
+                flushPendingReasoning();
+            }
+        } finally {
+            flushWakeSyncIfUnlocked();
+        }
+    }
+
     public boolean reasoningEnd() {
         return isReasoningEnded();
     }
@@ -3359,6 +3376,69 @@ public class SseChatEmitter {
             }
         }
         return archivedTranscriptSegments(entryId, expectedCalls, text, reasoning, correctionEvidence);
+    }
+
+    /**
+     * 取消终态专用的归档段读取：归档里同一 {@code entryId} 可能只有部分段带归属（local 只见过 tool），
+     * 允许这些段与相邻未归属段组成完整段组，但只接受唯一解；降级、截断或内容对不上仍返回 null。
+     */
+    public List<TranscriptEntry.SegmentView> archivedCancelSegments(String entryId,
+                                                                    List<TranscriptEntry.ToolCallView> calls,
+                                                                    String text, String reasoning) {
+        List<TranscriptSegment> timeline = archivedTranscriptTimeline();
+        if (timeline == null) {
+            return null;
+        }
+        List<List<TranscriptSegment>> matches = new ArrayList<>();
+        for (int start = 0; start < timeline.size(); start++) {
+            TranscriptSegment first = timeline.get(start);
+            if (first.entryId != null && !first.entryId.equals(entryId)) {
+                continue;
+            }
+            if ("tool".equals(first.kind) && !hasTranscriptCall(calls, first.toolCallId)) {
+                continue;
+            }
+            List<TranscriptSegment> candidate = new ArrayList<>();
+            for (int i = start; i < timeline.size(); i++) {
+                TranscriptSegment segment = timeline.get(i);
+                if (segment.entryId != null && !segment.entryId.equals(entryId)) {
+                    break;
+                }
+                if ("tool".equals(segment.kind) && !hasTranscriptCall(calls, segment.toolCallId)) {
+                    break;
+                }
+                candidate.add(segment);
+                if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, entryId)) {
+                    matches.add(List.copyOf(candidate));
+                    break;
+                }
+            }
+        }
+        if (!isUniqueTranscriptSegmentGroup(matches)) {
+            return null;
+        }
+        return transcriptSegmentViews(matches.getFirst());
+    }
+
+    private static boolean hasTranscriptCall(List<TranscriptEntry.ToolCallView> calls, String toolCallId) {
+        return calls != null && calls.stream().anyMatch(call -> call != null && StringUtils.equals(call.id(), toolCallId));
+    }
+
+    private static boolean isUniqueTranscriptSegmentGroup(List<List<TranscriptSegment>> groups) {
+        if (groups.isEmpty()) {
+            return false;
+        }
+        List<Long> expected = transcriptSegmentSeqs(groups.getFirst());
+        for (int i = 1; i < groups.size(); i++) {
+            if (!expected.equals(transcriptSegmentSeqs(groups.get(i)))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<Long> transcriptSegmentSeqs(List<TranscriptSegment> segments) {
+        return segments.stream().map(segment -> segment.seq).toList();
     }
 
     private void logLocalTranscriptMismatch(String entryId, String text, String reasoning) {

@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -1737,6 +1738,296 @@ class TerminalTranscriptRecoveryTest {
         assertThat(this.appendCalls).as("重复恢复不得重复追加").isEqualTo(appends);
         assertThat(this.persisted.stream().filter(entry -> "assistant".equals(entry.kind()))
                 .map(TranscriptEntry::text).toList()).containsExactly("前", "后");
+    }
+
+    /**
+     * 正向 characterization（手工 seed 完整归档，不覆盖“尾段尚未落档”的失败写点；
+     * 真实 R5 复现见 {@code EmptyReplyTerminalTest#reasoningTailIsArchivedBeforeFailureTranscriptWrite}）：
+     * 两次 attempt 的 reasoning 在归档里合并为一段（157 帧），失败 assistant 正文为空、
+     * 失败事实只在 metadata 里。失败终态写展示历史时回放成 USER + 1 条失败 ASSISTANT，
+     * 元数据保留且重复收敛不产生重复条目。
+     */
+    @Test
+    void failedEmptyReplyTimelineReplaysUserAndFailedAssistantWithoutDuplication() {
+        String first = "推".repeat(19719);
+        String second = "理".repeat(21643);
+        String reasoning = first + second;
+        String errorMessage = "上游明确以 finishReason=length 结束且正文为空，按输出截断失败收尾。";
+        String messageId = "assistant-" + RUN_ID;
+        List<Map<String, Object>> archive = new ArrayList<>();
+        long seq = 1L;
+        archive.add(transcriptFrame(seq++, "start", Map.of("sessionId", "s-transcript-recovery")));
+        archive.add(transcriptFrame(seq++, "message_start", Map.of("kind", "reasoning", "messageId", messageId)));
+        for (String chunk : reasoningChunks(first, 76)) {
+            archive.add(transcriptFrame(seq++, "delta",
+                    Map.of("kind", "reasoning", "messageId", messageId, "text", chunk)));
+        }
+        archive.add(transcriptFrame(seq++, "retry", Map.of(
+                "code", ErrorCodes.EMPTY_REPLY, "nextAttempt", 2, "emptyReply", true,
+                "reason", "模型本轮未产出正文，仅重跑模型步（不重执行工具、不追加用户消息）",
+                "elapsedMs", 1L, "usage", Map.of())));
+        for (String chunk : reasoningChunks(second, 76)) {
+            archive.add(transcriptFrame(seq++, "delta",
+                    Map.of("kind", "reasoning", "messageId", messageId, "text", chunk)));
+        }
+        archive.add(transcriptFrame(seq++, "message_end",
+                Map.of("kind", "reasoning", "messageId", messageId, "chars", reasoning.length())));
+        archive.add(transcriptFrame(seq++, "error", Map.of(
+                "code", ErrorCodes.EMPTY_REPLY, "message", errorMessage,
+                "truncated", true, "terminalSignal", "finishReason=LENGTH")));
+        assertThat(archive).hasSize(157);
+        for (Map<String, Object> frame : archive) {
+            this.frames.seed(RUN_ID, frame);
+        }
+
+        AssistantMessage failed = AssistantMessage.builder().content("").properties(Map.of(
+                TranscriptEntries.ERROR_CODE_KEY, ErrorCodes.EMPTY_REPLY,
+                TranscriptEntries.ERROR_MESSAGE_KEY, errorMessage,
+                ResilientChatService.REASONING_METADATA_KEY, reasoning)).build();
+        List<Message> history = List.of(new SystemMessage("系统"), new UserMessage("问"), failed);
+        RunSnapshot snapshot = snapshot(history, "");
+        snapshot.setStatus(RunSnapshot.FAILED);
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            this.appendCalls++;
+            java.util.Map<String, TranscriptEntry> byId = new java.util.LinkedHashMap<>();
+            for (TranscriptEntry entry : this.persisted) {
+                byId.put(entry.entryId(), entry);
+            }
+            for (TranscriptEntry entry : (List<TranscriptEntry>) invocation.getArgument(3)) {
+                byId.put(entry.entryId(), entry);
+            }
+            this.persisted.clear();
+            this.persisted.addAll(byId.values());
+            return true;
+        }).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+        emitter();
+
+        this.chatService.recordFailureTerminal(snapshot, history);
+
+        assertThat(this.appendCalls)
+                .as("失败终态应写入展示历史（0 次 append = completeTimeline 等前置拒绝）")
+                .isEqualTo(1);
+        assertThat(this.persisted).extracting(TranscriptEntry::kind).containsExactly("user", "assistant");
+        TranscriptEntry replayed = this.persisted.get(1);
+        assertThat(replayed.text()).isEmpty();
+        assertThat(replayed.errorCode()).isEqualTo(ErrorCodes.EMPTY_REPLY);
+        assertThat(replayed.errorMessage()).isEqualTo(errorMessage);
+        assertThat(replayed.reasoning()).isEqualTo(reasoning);
+        assertThat(replayed.segments()).filteredOn(segment -> "reasoning".equals(segment.kind())).hasSize(1);
+
+        this.chatService.recordFailureTerminal(snapshot, history);
+
+        assertThat(this.persisted).as("重复收敛不得产生重复条目").hasSize(2);
+        assertThat(this.persisted).extracting(TranscriptEntry::entryId).doesNotHaveDuplicates();
+        assertThat(this.persisted).filteredOn(entry -> "assistant".equals(entry.kind()))
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.errorCode()).isEqualTo(ErrorCodes.EMPTY_REPLY);
+                    assertThat(entry.errorMessage()).isEqualTo(errorMessage);
+                    assertThat(entry.reasoning()).isEqualTo(reasoning);
+                });
+    }
+
+    @Test
+    void terminalWritePointPreclaimsTrailingSegmentBeforeToolCandidates() {
+        PendingToolCall first = pending("tool-1");
+        PendingToolCall second = pending("tool-2");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(first, second));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(first, second));
+        AssistantMessage tools = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("tool-1"), toolCall("tool-2")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "推理"))
+                .build();
+        List<Message> history = List.of(new UserMessage("问"), tools, response("tool-1"),
+                response("tool-2"));
+        RunSnapshot snapshot = snapshot(history, "尾段");
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        SseChatEmitter out = emitter();
+        out.reasoningDelta("推理");
+        out.reasoningEnd();
+        out.toolStart(first);
+        out.toolStart(second);
+        out.delta("尾段");
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        List<?> timeline = (List<?>) ReflectionTestUtils.getField(out, "transcriptTimeline");
+        List<Object> withoutReasoning = new ArrayList<>();
+        for (Object segment : timeline) {
+            String kind = (String) ReflectionTestUtils.getField(segment, "kind");
+            if ("tool".equals(kind) || "text".equals(kind)) {
+                withoutReasoning.add(segment);
+            }
+        }
+        ReflectionTestUtils.setField(out, "transcriptTimeline", withoutReasoning);
+        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+        dedupeAppends();
+
+        Object result = recordTerminal(history);
+
+        assertThat(ReflectionTestUtils.getField(result, "errorCode")).isNull();
+        assertThat(this.appendCalls).isEqualTo(1);
+        assertThat(this.persisted).filteredOn(entry -> "tool".equals(entry.kind())).hasSize(2);
+        assertThat(this.persisted).filteredOn(entry -> "tool".equals(entry.kind()))
+                .allMatch(entry -> !entry.segments().isEmpty());
+        assertThat(this.persisted.stream().filter(entry -> "assistant".equals(entry.kind()))
+                .map(TranscriptEntry::text).reduce("", String::concat)).isEqualTo("尾段");
+
+        Object again = recordTerminal(history);
+
+        assertThat(ReflectionTestUtils.getField(again, "errorCode")).isNull();
+        assertThat(this.persisted).extracting(TranscriptEntry::entryId).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void recoveryRejectsFinalTextOnlyPersistedByAnotherRun() {
+        this.persisted.add(TranscriptEntries.assistant("other-run", 1L, 2L, "前后", List.of(), null));
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of());
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of());
+        List<Message> history = List.of(new UserMessage("问"), assistant("前", "partial"));
+        RunSnapshot snapshot = snapshot(history, "前后");
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        SseChatEmitter out = emitter();
+        emitText(out, "前");
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isFalse();
+        assertThat(this.appendCalls).isZero();
+        assertThat(this.persisted).hasSize(1);
+    }
+
+    @Test
+    void recoveryAllowsLocalTrailingAssistantWhenArchiveLacksTail() {
+        PendingToolCall first = pending("tool-1");
+        PendingToolCall second = pending("tool-2");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(first, second));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(first, second));
+        AssistantMessage tools = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("tool-1"), toolCall("tool-2")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "推理"))
+                .build();
+        List<Message> history = List.of(new UserMessage("问"), tools, response("tool-1"),
+                response("tool-2"));
+        RunSnapshot snapshot = snapshot(history, "最终尾段");
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        SseChatEmitter out = emitter();
+        out.reasoningDelta("推理");
+        out.reasoningEnd();
+        out.toolStart(first);
+        out.toolStart(second);
+        emitText(out, "最终尾段");
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        ReflectionTestUtils.setField(out, "frames", archiveWithoutTail());
+        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+        dedupeAppends();
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isTrue();
+        assertThat(this.appendCalls).isEqualTo(1);
+        assertThat(this.persisted.stream().filter(entry -> "assistant".equals(entry.kind()))
+                .map(TranscriptEntry::text).reduce("", String::concat)).isEqualTo("最终尾段");
+
+        Object again = recover(snapshot);
+
+        assertThat(historyComplete(again)).isTrue();
+        assertThat(this.appendCalls).isEqualTo(1);
+        assertThat(this.persisted).extracting(TranscriptEntry::entryId).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void recoveryRejectsLocalTrailingAssistantWhenFinalTextDoesNotMatch() {
+        PendingToolCall first = pending("tool-1");
+        PendingToolCall second = pending("tool-2");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(first, second));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(first, second));
+        AssistantMessage tools = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("tool-1"), toolCall("tool-2")))
+                .properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "推理"))
+                .build();
+        List<Message> history = List.of(new UserMessage("问"), tools, response("tool-1"),
+                response("tool-2"));
+        RunSnapshot snapshot = snapshot(history, "最终尾段X");
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        SseChatEmitter out = emitter();
+        out.reasoningDelta("推理");
+        out.reasoningEnd();
+        out.toolStart(first);
+        out.toolStart(second);
+        emitText(out, "最终尾段");
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        ReflectionTestUtils.setField(out, "frames", archiveWithoutTail());
+        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isFalse();
+        assertThat(this.appendCalls).isZero();
+        assertThat(this.persisted).isEmpty();
+    }
+
+    private Object recordTerminal(List<Message> history) {
+        return ReflectionTestUtils.invokeMethod(this.chatService, "isRecordTerminalTranscript", RUN_ID,
+                "s-transcript-recovery", history);
+    }
+
+    private void dedupeAppends() {
+        org.mockito.Mockito.doAnswer(invocation -> {
+            this.appendCalls++;
+            java.util.Map<String, TranscriptEntry> byId = new java.util.LinkedHashMap<>();
+            for (TranscriptEntry entry : this.persisted) {
+                byId.put(entry.entryId(), entry);
+            }
+            for (TranscriptEntry entry : (List<TranscriptEntry>) invocation.getArgument(3)) {
+                byId.put(entry.entryId(), entry);
+            }
+            this.persisted.clear();
+            this.persisted.addAll(byId.values());
+            return true;
+        }).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+    }
+
+    private InMemoryFrameStore archiveWithoutTail() {
+        InMemoryFrameStore archive = new InMemoryFrameStore();
+        long seq = 1L;
+        archive.seed(RUN_ID, transcriptFrame(seq++, "start", Map.of("sessionId", "s-transcript-recovery")));
+        archive.seed(RUN_ID, transcriptFrame(seq++, "message_start",
+                Map.of("kind", "reasoning", "messageId", "assistant-" + RUN_ID)));
+        archive.seed(RUN_ID, transcriptFrame(seq++, "delta",
+                Map.of("kind", "reasoning", "text", "推理", "messageId", "assistant-" + RUN_ID)));
+        archive.seed(RUN_ID, transcriptFrame(seq++, "message_end", Map.of("kind", "reasoning", "chars", 2)));
+        archive.seed(RUN_ID, transcriptFrame(seq++, "tool_start", Map.of("toolCallId", "tool-1")));
+        archive.seed(RUN_ID, transcriptFrame(seq++, "tool_start", Map.of("toolCallId", "tool-2")));
+        archive.seed(RUN_ID, transcriptFrame(seq++, "error",
+                Map.of("code", ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "message", "incomplete")));
+        return archive;
+    }
+
+    private static Map<String, Object> transcriptFrame(long seq, String type) {
+        return transcriptFrame(seq, type, Map.of());
+    }
+
+    private static Map<String, Object> transcriptFrame(long seq, String type, Map<String, Object> extra) {
+        Map<String, Object> frame = new java.util.LinkedHashMap<>();
+        frame.put("seq", seq);
+        frame.put("type", type);
+        frame.put("atMs", seq);
+        frame.put("runId", RUN_ID);
+        frame.putAll(extra);
+        return frame;
+    }
+
+    private static List<String> reasoningChunks(String text, int parts) {
+        List<String> chunks = new ArrayList<>(parts);
+        int base = text.length() / parts;
+        int remainder = text.length() % parts;
+        int offset = 0;
+        for (int i = 0; i < parts; i++) {
+            int size = base + (i < remainder ? 1 : 0);
+            chunks.add(text.substring(offset, offset + size));
+            offset += size;
+        }
+        return chunks;
     }
 
     private static PendingToolCall pendingCall(String id, String name, String kind) {

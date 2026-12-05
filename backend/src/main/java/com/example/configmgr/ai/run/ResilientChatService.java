@@ -2501,7 +2501,8 @@ public class ResilientChatService {
         }
         if (!StringUtils.isNotBlank(text)) {
             boolean lengthTruncated = finish == UpstreamErrorClassifier.Finish.LENGTH;
-            boolean retryable = isModelStepRetryable(runId, accumulator, attempts, turn.turnStartedAtMs(),
+            boolean retryable = !isReasoningExhaustedOutput(accumulator, turn, finish)
+                    && isModelStepRetryable(runId, accumulator, attempts, turn.turnStartedAtMs(),
                     attemptStartedAtMs, beaconBefore, emptyReplyRetried, false);
             if (retryable) {
                 emitEmptyReplyRetry(runId, sessionId, attempts, out, turn, accumulator);
@@ -3186,6 +3187,26 @@ public class ResilientChatService {
     }
 
     /**
+     * 思考是否已耗尽本轮输出上限：同参数重试只会再次得到空正文，直接走既有失败终态。
+     *
+     * <p>只有“正文为空、finishReason 已标记 truncation、maxOutputTokens &gt; 0、
+     * reasoningTokens 存在且 &gt;= maxOutputTokens”全部成立才成立；任一指标缺失一律返回 false，
+     * 保持原重试策略。
+     */
+    private static boolean isReasoningExhaustedOutput(Accumulator accumulator, TurnContext turn,
+                                                      UpstreamErrorClassifier.Finish finish) {
+        if (accumulator == null || turn == null || finish == null || !finish.truncated()) {
+            return false;
+        }
+        int maxOutputTokens = turn.maxOutputTokens();
+        if (maxOutputTokens <= 0 || StringUtils.isNotBlank(accumulator.text())) {
+            return false;
+        }
+        Object reasoningTokens = accumulator.usage(turn.promptEstimate()).get(UsageDetails.REASONING_TOKENS);
+        return reasoningTokens instanceof Number number && number.longValue() >= maxOutputTokens;
+    }
+
+    /**
      * 对账本尝试的执行事实；只有无工具或全部是可续跑的声明式 READ 时才返回 true。
      */
     private boolean hasOnlyCompletedReadTools(String runId, long attemptStartedAtMs, long beaconBefore,
@@ -3736,14 +3757,15 @@ public class ResilientChatService {
         }
     }
 
-    private record CancelledPersistence(RunSnapshot snapshot, List<Message> history, boolean persisted) {
+    private record CancelledPersistence(RunSnapshot snapshot, List<Message> history, boolean persisted,
+                                        boolean transcriptWritten) {
     }
 
     private CancelledPersistence persistCancelledSnapshot(String runId, String sessionId, Accumulator accumulator,
                                                           int attempts, RunSnapshot snapshot, String partial,
                                                           boolean userStopped) {
         if (snapshot == null) {
-            return new CancelledPersistence(null, List.of(), false);
+            return new CancelledPersistence(null, List.of(), false, false);
         }
         List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));
         // 纠正前缀已含在 partial 里：先移除旧前缀 assistant，避免取消时历史出现重复前缀；
@@ -3778,13 +3800,246 @@ public class ResilientChatService {
             log.warn("cancel snapshot write inconclusive runId={} (not treating as persisted)", runId, ex);
         }
         if (!persisted) {
-            return new CancelledPersistence(null, history, false);
+            return new CancelledPersistence(null, history, false, false);
         }
         // 只有这一笔真的落库，快照才是可信的终态事实（completeClientRequest 只读它的身份/绑定）
         // B2：取消轮的半截正文 + 工具卡（含 CANCELLED 结局）写展示历史；
-        // 没有追加停止消息时不得把上一条旧 assistant 当本轮终稿
-        isRecordTranscript(runId, sessionId, history, appendedStopped);
-        return new CancelledPersistence(snapshot, history, true);
+        // 没有追加停止消息时不得把上一条旧 assistant 当本轮终稿。
+        // 展示历史写入单独报告：快照已 CANCELLED 不因 transcript 失败而回退。
+        boolean transcriptWritten = recordCancelledTranscript(runId, sessionId, snapshot, history, appendedStopped);
+        return new CancelledPersistence(snapshot, history, true, transcriptWritten);
+    }
+
+    /**
+     * 取消终态的展示历史写入：先找同 {@code entryId} 的已持久化 PENDING 完整段，没有才用归档里
+     * 唯一完整的可归属段。任一条工具 assistant 恢复不了就整批不写（不用无段 fallback），
+     * 失败只 WARN，快照 CANCELLED 不受影响。
+     */
+    private boolean recordCancelledTranscript(String runId, String sessionId, RunSnapshot snapshot,
+                                              List<Message> history, boolean includeLastAssistant) {
+        if (this.transcript == null) {
+            log.warn("cancel transcript not written runId={} entryId=- reason=transcript_unavailable", runId);
+            return false;
+        }
+        try {
+            List<TranscriptEntry> entries = buildTerminalEntries(runId, snapshot, history, includeLastAssistant);
+            List<TranscriptEntry> persisted = readPersistedEntries(sessionId, snapshot);
+            if (persisted == null) {
+                // 展示历史读降级时仍可用归档唯一完整段；是否写成功由后续恢复结果决定。
+                log.warn("cancel transcript persisted page unreadable runId={} (archive-only recovery)", runId);
+                persisted = List.of();
+            }
+            SseChatEmitter out = findCancelEmitter(snapshot);
+            List<TranscriptEntry> recovered = new ArrayList<>(entries.size());
+            Map<String, TranscriptEntry.SegmentView> toolSegments = new LinkedHashMap<>();
+            for (TranscriptEntry entry : entries) {
+                TranscriptEntry resolved = recoverCancelledEntry(runId, entry, persisted, toolSegments, out);
+                if (resolved == null) {
+                    return false;
+                }
+                recovered.add(resolved);
+            }
+            if (!isLinkToolSegments(recovered, toolSegments)) {
+                log.warn("cancel transcript not written runId={} entryId=- reason=tool_segment_unlinked", runId);
+                return false;
+            }
+            boolean appended = appendTerminalEntries(runId, sessionId, snapshot, recovered, null, false, false);
+            if (!appended) {
+                log.warn("cancel transcript not written runId={} entryId=- reason=append_refused", runId);
+            }
+            return appended;
+        } catch (RuntimeException ex) {
+            log.warn("cancel transcript not written runId={} entryId=- reason=write_failed", runId, ex);
+            return false;
+        }
+    }
+
+    private TranscriptEntry recoverCancelledEntry(String runId, TranscriptEntry entry,
+                                                  List<TranscriptEntry> persisted,
+                                                  Map<String, TranscriptEntry.SegmentView> toolSegments,
+                                                  SseChatEmitter out) {
+        if (!"assistant".equals(entry.kind()) || CollectionUtils.isEmpty(entry.toolCalls())) {
+            return entry;
+        }
+        List<TranscriptEntry.ToolCallView> requiredCalls = requiredTranscriptCalls(entry);
+        if (requiredCalls.isEmpty()) {
+            return entry;
+        }
+        PersistedCancelMatch match = persistedCancelMatch(entry, persisted, requiredCalls);
+        if (match.statusOnly()) {
+            // 同 entryId 的 PENDING 原本无段，且正文/推理/完整工具身份逐字一致：只覆盖状态，
+            // 段保持 null 交给存储合并；若存在需要锚点的工具条目，后续 isLinkToolSegments 会拒绝。
+            return entry;
+        }
+        if (match.entry() != null) {
+            collectToolSegments(match.entry().segments(), toolSegments);
+            return match.entry();
+        }
+        if (out == null) {
+            log.warn("cancel transcript not written runId={} entryId={} reason=emitter_unavailable", runId,
+                    entry.entryId());
+            return null;
+        }
+        List<TranscriptEntry.SegmentView> segments = out.archivedCancelSegments(entry.entryId(), requiredCalls,
+                entry.text(), entry.reasoning());
+        if (CollectionUtils.isEmpty(segments)) {
+            log.warn("cancel transcript not written runId={} entryId={} reason=segments_unresolved", runId,
+                    entry.entryId());
+            return null;
+        }
+        collectToolSegments(segments, toolSegments);
+        return entry.withSegments(segments);
+    }
+
+    /**
+     * 同 {@code entryId} 的已持久化条目匹配。
+     *
+     * <p>工具调用必须 id/type/name/arguments 与顺序逐字一致，required id 集合与段工具 id 也必须精确相等。
+     * 可见性一致才允许复用持久化内容（正文/推理精确一致）；可见性不同时不复用旧显示内容，交给归档
+     * 按当前正文/推理重新归属。PENDING 且原本无段时，只有内容与工具身份完全一致才允许仅覆盖状态；
+     * 已是目标终态的条目按同一内容/段规则接受，保证第二次取消幂等。
+     */
+    private static PersistedCancelMatch persistedCancelMatch(TranscriptEntry entry, List<TranscriptEntry> persisted,
+                                                             List<TranscriptEntry.ToolCallView> requiredCalls) {
+        List<String> requiredIds = requiredCalls.stream().map(TranscriptEntry.ToolCallView::id).toList();
+        if (requiredIds.isEmpty()) {
+            return PersistedCancelMatch.NONE;
+        }
+        String targetStatus = targetToolStatus(entry, requiredIds);
+        if (targetStatus == null) {
+            return PersistedCancelMatch.NONE;
+        }
+        for (TranscriptEntry candidate : persisted) {
+            if (!"assistant".equals(candidate.kind())
+                    || !StringUtils.equals(entry.runId(), candidate.runId())
+                    || !StringUtils.equals(entry.entryId(), candidate.entryId())
+                    || !entry.toolCalls().equals(candidate.toolCalls())
+                    || !requiredIds.equals(requiredTranscriptCalls(candidate).stream()
+                    .map(TranscriptEntry.ToolCallView::id).toList())) {
+                continue;
+            }
+            Boolean pending = pendingOrTarget(candidate, requiredIds, targetStatus);
+            if (pending == null) {
+                continue;
+            }
+            if (!sameReasoningVisibility(entry, candidate, requiredIds)) {
+                return PersistedCancelMatch.NONE;
+            }
+            if (!sameCancelContent(entry, candidate)) {
+                continue;
+            }
+            if (pending) {
+                if (CollectionUtils.isEmpty(candidate.segments())) {
+                    return new PersistedCancelMatch(entry, true);
+                }
+                if (!isCompleteCancelSegments(candidate, requiredIds)) {
+                    continue;
+                }
+            } else if (CollectionUtils.isEmpty(candidate.segments())
+                    || !isCompleteCancelSegments(candidate, requiredIds)) {
+                continue;
+            }
+            return new PersistedCancelMatch(withTerminalState(candidate, entry), false);
+        }
+        return PersistedCancelMatch.NONE;
+    }
+
+    private static String targetToolStatus(TranscriptEntry entry, List<String> requiredIds) {
+        String target = null;
+        for (String id : requiredIds) {
+            Object state = entry.toolCallStates().get(id);
+            if (!(state instanceof Map<?, ?> values) || !(values.get("status") instanceof String status)) {
+                return null;
+            }
+            if (target != null && !target.equals(status)) {
+                return null;
+            }
+            target = status;
+        }
+        return target;
+    }
+
+    private static Boolean pendingOrTarget(TranscriptEntry candidate, List<String> requiredIds, String targetStatus) {
+        Boolean pending = null;
+        for (String id : requiredIds) {
+            Object state = candidate.toolCallStates().get(id);
+            if (!(state instanceof Map<?, ?> values)) {
+                return null;
+            }
+            Object status = values.get("status");
+            boolean isPending = PendingToolCall.PENDING.equals(status);
+            boolean isTarget = Objects.equals(targetStatus, status);
+            if (!isPending && !isTarget) {
+                return null;
+            }
+            if (pending != null && pending != isPending) {
+                return null;
+            }
+            pending = isPending;
+        }
+        return pending;
+    }
+
+    private static boolean sameReasoningVisibility(TranscriptEntry entry, TranscriptEntry candidate,
+                                                   List<String> requiredIds) {
+        for (String id : requiredIds) {
+            if (!(entry.toolCallStates().get(id) instanceof Map<?, ?> current)
+                    || !(candidate.toolCallStates().get(id) instanceof Map<?, ?> previous)) {
+                return false;
+            }
+            if (!Objects.equals(current.get("transcriptReasoningVisible"),
+                    previous.get("transcriptReasoningVisible"))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameCancelContent(TranscriptEntry entry, TranscriptEntry candidate) {
+        return StringUtils.equals(StringUtils.defaultString(entry.text()), StringUtils.defaultString(candidate.text()))
+                && StringUtils.equals(StringUtils.defaultString(entry.reasoning()),
+                StringUtils.defaultString(candidate.reasoning()));
+    }
+
+    private static boolean isCompleteCancelSegments(TranscriptEntry candidate, List<String> requiredIds) {
+        return isPersistedSegmentContentComplete(candidate.segments(), StringUtils.defaultString(candidate.text()),
+                StringUtils.defaultString(candidate.reasoning()))
+                && segmentToolIds(candidate.segments()).equals(requiredIds);
+    }
+
+    private static List<String> segmentToolIds(List<TranscriptEntry.SegmentView> segments) {
+        return segments.stream().filter(segment -> "tool".equals(segment.kind()))
+                .map(TranscriptEntry.SegmentView::toolCallId).toList();
+    }
+
+    private static TranscriptEntry withTerminalState(TranscriptEntry candidate, TranscriptEntry entry) {
+        return candidate.withToolCallStates(entry.toolCallStates())
+                .withOutcome(entry.outcome(), entry.errorCardKey(), entry.unconfirmed(), entry.errorCode(),
+                        entry.errorMessage());
+    }
+
+    private record PersistedCancelMatch(TranscriptEntry entry, boolean statusOnly) {
+
+        private static final PersistedCancelMatch NONE = new PersistedCancelMatch(null, false);
+    }
+
+    private static void collectToolSegments(List<TranscriptEntry.SegmentView> segments,
+                                            Map<String, TranscriptEntry.SegmentView> toolSegments) {
+        for (TranscriptEntry.SegmentView segment : segments) {
+            if ("tool".equals(segment.kind()) && segment.toolCallId() != null) {
+                toolSegments.put(segment.toolCallId(), segment);
+            }
+        }
+    }
+
+    private SseChatEmitter findCancelEmitter(RunSnapshot snapshot) {
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+            return this.registry.find(snapshot.getRunId());
+        } catch (RuntimeException ex) {
+            log.warn("cancel transcript emitter lookup failed runId={} (segments cannot be recovered)",
+                    snapshot.getRunId(), ex);
+            return null;
+        }
     }
 
     private void cancelTerminalLocked(String runId, String sessionId, Accumulator accumulator, int attempts,
@@ -4032,8 +4287,30 @@ public class ResilientChatService {
         if (snapshot == null || history == null) {
             return;
         }
+        flushReasoningTail(snapshot);
         isRecordTranscript(snapshot.getRunId(), snapshot.getSessionId(), history, true);
         convergeMemory(snapshot.getRunId(), snapshot.getSessionId(), history);
+    }
+
+    /**
+     * 失败写展示历史前，把 emitter 里合帧中的思考尾段落档：否则归档 reasoning 只是失败消息
+     * {@code reasoningContent} 的前缀，{@code completeTimeline} 拒绝归属，历史缺失败 assistant。
+     * 只冲刷缓冲，不关段、不新增帧型。
+     */
+    private void flushReasoningTail(RunSnapshot snapshot) {
+        SseChatEmitter out;
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+            out = this.registry.find(snapshot.getRunId());
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
+                log.warn("transcript reasoning tail flush lookup failed runId={} (history write unaffected)",
+                        snapshot.getRunId(), ex);
+            }
+            return;
+        }
+        if (out != null) {
+            out.flushReasoningTail();
+        }
     }
 
     /**
@@ -4264,6 +4541,9 @@ public class ResilientChatService {
                         entries.isEmpty() ? null : entries.getFirst().entryId(), entries.size());
             }
             return forceEmitter ? null : entries;
+        }
+        if (terminalAttempt || forceEmitter) {
+            entries = withRecoveredFinalAssistant(snapshot, entries, out);
         }
         boolean correctionActive = isCorrectionMarked(snapshot, EXPORT_CORRECTION_MARKER)
                 || isCorrectionMarked(snapshot, CREATE_ENTRY_CORRECTION_MARKER)
@@ -4644,7 +4924,7 @@ public class ResilientChatService {
                 return terminalRecoveryFailure(snapshot, "archive_unreadable", null, 0);
             }
             List<Message> history = this.codec.deserializeAll(snapshot.getMessageJson());
-            TerminalTranscriptRecovery prerequisite = terminalRecoveryPrerequisite(snapshot, archivedText, history);
+            TerminalTranscriptRecovery prerequisite = terminalRecoveryPrerequisite(snapshot, archivedText, history, out);
             if (prerequisite != null) {
                 return prerequisite;
             }
@@ -4662,10 +4942,33 @@ public class ResilientChatService {
     }
 
     private TerminalTranscriptRecovery terminalRecoveryPrerequisite(RunSnapshot snapshot, String archivedText,
-                                                                    List<Message> history) {
-        if (!StringUtils.equals(snapshot.getFinalText(), archivedText)) {
-            return terminalRecoveryFailure(snapshot, "final_text_mismatch", null,
-                    history == null ? 0 : history.size());
+                                                                    List<Message> history, SseChatEmitter out) {
+        String finalText = snapshot.getFinalText();
+        if (!StringUtils.equals(finalText, archivedText)) {
+            String trailingText = null;
+            if (out != null) {
+                SseChatEmitter.TranscriptContent trailing = out.transcriptTrailingContent();
+                trailingText = trailing == null ? null : trailing.text();
+            }
+            String joined = joinedAssistantText(buildTerminalEntries(snapshot.getRunId(), snapshot, history, true));
+            if (StringUtils.isNotEmpty(trailingText)
+                    && !StringUtils.equals(finalText, joined + trailingText)
+                    && StringUtils.startsWith(trailingText, joined)
+                    && StringUtils.equals(finalText, trailingText)) {
+                trailingText = trailingText.substring(joined.length());
+            }
+            boolean trailingCompletes = StringUtils.isNotEmpty(trailingText)
+                    && StringUtils.equals(finalText, StringUtils.defaultString(archivedText) + trailingText)
+                    && StringUtils.equals(finalText, joined + trailingText);
+            if (!trailingCompletes) {
+                List<TranscriptEntry> persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
+                String persistedText = persisted == null ? null : joinedAssistantText(persisted.stream()
+                        .filter(entry -> StringUtils.equals(snapshot.getRunId(), entry.runId())).toList());
+                if (!StringUtils.equals(finalText, persistedText)) {
+                    return terminalRecoveryFailure(snapshot, "final_text_mismatch", null,
+                            history == null ? 0 : history.size());
+                }
+            }
         }
         if (CollectionUtils.isEmpty(history)) {
             return terminalRecoveryFailure(snapshot, "history_empty", null, 0);
@@ -4710,7 +5013,6 @@ public class ResilientChatService {
         if (entries == null) {
             return new TerminalTranscriptRecovery(true, false);
         }
-        entries = withRecoveredFinalAssistant(snapshot, entries, out);
         EntryReconciliation reconciliation = reconcileTerminalEntries(snapshot.getSessionId(), snapshot, entries);
         if (reconciliation == null) {
             return terminalRecoveryFailure(snapshot, "reconcile_failed", null, entries.size());
@@ -4748,12 +5050,48 @@ public class ResilientChatService {
         if (trailing == null || StringUtils.isEmpty(trailing.text())) {
             return entries;
         }
-        if (!StringUtils.equals(finalText, joinedAssistantText(entries) + trailing.text())) {
+        String trailingText = trailing.text();
+        String joined = joinedAssistantText(entries);
+        if (!StringUtils.equals(finalText, joined + trailingText)) {
+            if (!StringUtils.startsWith(trailingText, joined)
+                    || !StringUtils.equals(finalText, trailingText)) {
+                return entries;
+            }
+            trailingText = trailingText.substring(joined.length());
+        }
+        if (StringUtils.isEmpty(trailingText)
+                || !StringUtils.equals(finalText, joined + trailingText)) {
+            return entries;
+        }
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            TranscriptEntry entry = entries.get(i);
+            if (!isRunAssistantText(entry)) {
+                continue;
+            }
+            if (CollectionUtils.isEmpty(entry.toolCalls()) && StringUtils.isEmpty(entry.text())) {
+                if (!StringUtils.equals(finalText, trailingText)) {
+                    return entries;
+                }
+                List<TranscriptEntry.SegmentView> segments = out.transcriptSegments(entry.entryId(),
+                        List.of(), trailingText, null);
+                if (CollectionUtils.isEmpty(segments)) {
+                    return entries;
+                }
+                List<TranscriptEntry> updated = new ArrayList<>(entries);
+                updated.set(i, entry.withContent(trailingText, entry.reasoning()).withSegments(segments));
+                return updated;
+            }
+            break;
+        }
+        TranscriptEntry recoveredEntry = TranscriptEntries.assistant(snapshot.getRunId(),
+                snapshot.transcriptToolTurnStartedAtMs(), System.currentTimeMillis(), trailingText, List.of(), null);
+        List<TranscriptEntry.SegmentView> segments = out.transcriptSegments(recoveredEntry.entryId(),
+                List.of(), trailingText, null);
+        if (CollectionUtils.isEmpty(segments)) {
             return entries;
         }
         List<TranscriptEntry> recovered = new ArrayList<>(entries);
-        recovered.add(TranscriptEntries.assistant(snapshot.getRunId(), snapshot.transcriptToolTurnStartedAtMs(),
-                System.currentTimeMillis(), trailing.text(), List.of(), null));
+        recovered.add(recoveredEntry.withSegments(segments));
         return recovered;
     }
 

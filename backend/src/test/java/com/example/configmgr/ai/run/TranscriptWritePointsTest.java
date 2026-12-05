@@ -150,6 +150,12 @@ class TranscriptWritePointsTest {
 		completed.setResultText("工具结果");
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(completed));
 		when(this.store.pendings(RUN_ID)).thenReturn(List.of(completed));
+		// 轻装配没有 emitter：持久化 PENDING 自带完整工具/推理段，取消只覆盖状态。
+		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any())).thenReturn(
+				new ConversationTranscriptStore.ReadPage(List.of(pendingParkEntry("tool-done", "list_tasks", "{}",
+						"前置思考", List.of(new TranscriptEntry.SegmentView("reasoning", "前置思考", null, 2L),
+								new TranscriptEntry.SegmentView("tool", "", "tool-done", 3L)))), 1L, 1L, null,
+						false, false));
 		AssistantMessage toolAssistant = AssistantMessage.builder().content("")
 			.properties(Map.of("reasoningContent", "前置思考"))
 			.toolCalls(List.of(new AssistantMessage.ToolCall("tool-done", "function", "list_tasks", "{}")))
@@ -213,6 +219,10 @@ class TranscriptWritePointsTest {
 		when(this.store.pending(RUN_ID, "export-rejected")).thenReturn(settled);
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(settled));
 		when(this.store.pendings(RUN_ID)).thenReturn(List.of(settled));
+		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any())).thenReturn(
+				new ConversationTranscriptStore.ReadPage(List.of(pendingParkEntry("export-rejected", "start_export",
+						latest, "", List.of(new TranscriptEntry.SegmentView("tool", "", "export-rejected", 4L)))),
+						1L, 1L, null, false, false));
 
 		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
 				accumulator(""), 1, snapshot, "", true);
@@ -266,6 +276,11 @@ class TranscriptWritePointsTest {
 		// 现场等价：批量 pending 读取漏掉该 id，但同 run/toolCallId 的单条 pending 仍是 REJECTED。
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of());
 		when(this.store.pendingLenient(RUN_ID, toolCallId)).thenReturn(rejected);
+		// 轻装配没有 emitter：park 已持久化同 entryId 的 PENDING 条目（无段）且内容/工具身份逐字一致，
+		// 取消只允许覆盖状态，段由存储合并保留。
+		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any())).thenReturn(
+				new ConversationTranscriptStore.ReadPage(List.of(pendingParkEntry(toolCallId, "create_task",
+						"{\"type\":\"EXPORT\"}", "先想", List.of())), 1L, 1L, null, false, false));
 
 		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
 				accumulator(""), 1, snapshot, "", false);
@@ -637,6 +652,23 @@ class TranscriptWritePointsTest {
 			append.invoke(accumulator, reasoning, true);
 		}
 		return accumulator;
+	}
+
+	private static TranscriptEntry pendingParkEntry(String toolCallId, String name, String arguments,
+	                                                String reasoning, List<TranscriptEntry.SegmentView> segments) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setType("function");
+		pending.setName(name);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.PENDING);
+		pending.setArguments(arguments);
+		Map<String, Object> states = Map.of(toolCallId,
+				TranscriptEntries.toolCallState(pending, PendingToolCall.PENDING));
+		return TranscriptEntries.assistant(RUN_ID, 0L, 1L, "",
+				List.of(new TranscriptEntry.ToolCallView(toolCallId, "function", name, arguments)), states)
+			.withContent("", reasoning)
+			.withSegments(segments);
 	}
 
 	private RunSnapshot snapshot() {
