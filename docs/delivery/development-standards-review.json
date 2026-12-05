@@ -14451,6 +14451,67 @@
           "reason": "独立 DeepSeek 只读审查 APPROVED，确认 87 文件仅注释且上一笔无误改；主控后端 test-compile 与前端 npm run build 成功、git diff --check 无错误；测试与真实运行 NOT_RUN；按约束未执行 IDEA Reformat。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:17c04a0c333214f12a23b4e40803bf0dc56602cf9b161d5b089f55fd4584ead6",
+      "status": "reviewed",
+      "reason": "对暂存区 3 个文件逐 hunk 复核，并与 K3.1 Pro 独立 APPROVED 结论核对：application.yml 的 env 种子目标请求扩展由 thinking.type=disabled 改为 enabled；AiProperties 类注与 docs/03-技术方案文档-v2.1.md 的对应说明同步改为 enabled。改动只涉及该配置值与两处说明，未改其他配置键、全局 OpenAI 配置、请求装配、工具/SSE/Redis 逻辑或冻结 mapper。按用户约束未执行 IDEA 整文件格式化（仅配置值+注释，避免无关改动）。主控后端 test-compile 成功；真实思考帧单点复测仍在进行，未完成，故本记录写 NOT_RUN，不写成 PASS；测试与真实运行均未由提交准备执行。",
+      "reviewedAt": "2026-12-05T09:31:35+08:00",
+      "reviewer": "K3.1 Pro 独立审查 APPROVED + DeepSeek 提交准备代理逐 hunk 核对",
+      "specChanges": [
+        {
+          "change": "当前 env 种子目标的显式请求扩展由 {\"thinking\":{\"type\":\"disabled\"}} 改为 {\"thinking\":{\"type\":\"enabled\"}}；AiProperties 类注与 docs/03-技术方案文档-v2.1.md 同步。",
+          "reason": "当前种子目标需要开启上游 thinking 模式；该扩展仍只作用于 seed providerId+modelId，不改为全局配置。",
+          "impact": "仅 ENV_SEED 目标请求体携带 enabled；其他 provider/model 目标的额外扩展与缺省行为不变；reasoning 回放、ReasoningOrigin 与空字符串处理不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "仅 app.ai.config.seed-request-extra-body 的值由 thinking.type=disabled 改为 enabled；其他配置键与注释未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "仅类注中 seedRequestExtraBody 的 thinking.type 说明同步为 enabled；无代码、注解、import 或字段变更。"
+        },
+        {
+          "path": "docs/03-技术方案文档-v2.1.md",
+          "status": "checked",
+          "reason": "仅“当前 thinking 配置”行的 disabled 同步为 enabled；同表其他规格与回归说明未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅改一个已有配置值与两处说明，未新增/升级依赖、未引入新库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "AiProperties 仅改 Javadoc 文本，未改代码形态、命名、集合访问或 JSON 字段。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常处理或对外错误映射。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未涉及前端 ToC、卡片、文案或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "thinking 扩展只随 env 种子目标的请求体发送，不改全局配置、API/SSE 帧、Redis 键/TTL、取消或状态机；其他目标缺省行为不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8、代理对、字素簇、流式帧完整性或解析降级。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "3 个文件逐 hunk 复核；K3.1 Pro 独立审查 APPROVED；主控后端 test-compile 成功；真实思考帧单点复测进行中，未完成，按 NOT_RUN 记录，不提前写 PASS。"
+        }
+      }
     }
   ]
 }

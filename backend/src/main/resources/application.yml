@@ -139,7 +139,7 @@ app:
       seed-force: false
       # 当前 env 种子目标的显式请求扩展：只写入该 providerId+modelId，其他目标缺省不追加。
       # 这是上游 thinking 开关，只作为当前模型目标级的不透明请求扩展。
-      seed-request-extra-body: '{"thinking":{"type":"disabled"}}'
+      seed-request-extra-body: '{"thinking":{"type":"enabled"}}'
       # 读路径 DB 主键版本比对的最小间隔：稳态至多 1 次/秒/实例。
       reload-interval: 1s
       # URL 闸（SSRF）：写路径只接受 http/https 绝对地址、禁内嵌凭据；

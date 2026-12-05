@@ -20,7 +20,7 @@ import java.util.Map;
  * <b>唯一绑定</b>：{@code app.ai} 前缀只由本类绑定。基座那套
  * {@code AppProperties.Ai}（max-iterations / session-ttl-minutes / hitl-timeout-minutes /
  * thinking-disabled）已删除：{@code thinking-disabled} 在新运行时不再生效；仅 env 种子目标通过
- * {@code seedRequestExtraBody} 显式设置 {@code thinking.type=disabled}，不全局发送该扩展，
+ * {@code seedRequestExtraBody} 显式设置 {@code thinking.type=enabled}，不全局发送该扩展，
  * {@code max-iterations} 由官方循环的退出条件取代，
  * 两个 ttl/timeout 键则被本类的 Duration 形态取代。
  *
