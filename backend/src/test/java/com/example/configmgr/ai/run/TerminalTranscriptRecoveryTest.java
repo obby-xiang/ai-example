@@ -1647,6 +1647,108 @@ class TerminalTranscriptRecoveryTest {
         assertThat(this.removeCalls).isZero();
     }
 
+    @Test
+    void multiToolRunWithTrailingFinalTextRecoversWithoutMismatch() {
+        String finalText = "终".repeat(176);
+        String reasoning = "思".repeat(237);
+        List<PendingToolCall> pendings = List.of(
+                pendingCall("call-1", AiToolNames.CREATE_TASK, PendingToolCall.KIND_CONFIRM),
+                pendingCall("host-nav-129", AiToolNames.NAVIGATE_TO, PendingToolCall.KIND_FRONTEND),
+                pendingCall("host-def-form-129", AiToolNames.GENERATIVE_FORM, PendingToolCall.KIND_FRONTEND),
+                pendingCall("host-def-select-129", AiToolNames.SELECT_DEFINITIONS, PendingToolCall.KIND_FRONTEND),
+                pendingCall("host-start-export-129", AiToolNames.START_EXPORT, PendingToolCall.KIND_BACKEND));
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(pendings);
+        when(this.store.pendings(RUN_ID)).thenReturn(pendings);
+        List<Message> history = new ArrayList<>();
+        history.add(new UserMessage("问"));
+        for (int i = 0; i < pendings.size(); i++) {
+            PendingToolCall pending = pendings.get(i);
+            AssistantMessage.Builder assistant = AssistantMessage.builder()
+                    .content("")
+                    .toolCalls(List.of(new AssistantMessage.ToolCall(pending.getToolCallId(), "function",
+                            pending.getName(), "{}")));
+            if (i == 0) {
+                assistant.properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, reasoning));
+            }
+            history.add(assistant.build());
+            history.add(response(pending.getToolCallId(), pending.getName()));
+        }
+        SseChatEmitter out = emitter();
+        out.reasoningDelta(reasoning);
+        out.reasoningEnd();
+        for (PendingToolCall pending : pendings) {
+            out.toolStart(pending);
+            out.toolResult(pending, false, "ok");
+        }
+        emitText(out, finalText);
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        RunSnapshot snapshot = snapshot(history, finalText);
+
+        Object result = recover(snapshot);
+
+        String archived = out.archivedTranscriptFullText();
+        int compared = Math.min(finalText.length(), archived == null ? 0 : archived.length());
+        int firstDiff = 0;
+        while (firstDiff < compared && finalText.charAt(firstDiff) == archived.charAt(firstDiff)) {
+            firstDiff++;
+        }
+        System.out.println("[A-diag] finalChars=" + finalText.length()
+                + " archivedChars=" + (archived == null ? -1 : archived.length())
+                + " firstDiff=" + firstDiff + " historyEntries=" + history.size()
+                + " persistedEntries=" + this.persisted.size()
+                + " assistantEntryIds=" + this.persisted.stream()
+                        .filter(entry -> "assistant".equals(entry.kind()))
+                        .map(TranscriptEntry::entryId).toList());
+
+        assertThat(historyComplete(result)).as("不得因 final_text_mismatch / entry_unresolved 拒绝恢复").isTrue();
+        List<TranscriptEntry> assistants = this.persisted.stream()
+                .filter(entry -> "assistant".equals(entry.kind())).toList();
+        assertThat(assistants).as("terminal entries 必须含最终 assistant")
+                .anyMatch(entry -> entry.toolCalls().isEmpty() && finalText.equals(entry.text()));
+        StringBuilder written = new StringBuilder();
+        for (TranscriptEntry entry : assistants) {
+            written.append(entry.text());
+        }
+        assertThat(written.toString()).as("写回后的最终正文必须与快照一致").isEqualTo(finalText);
+    }
+
+    @Test
+    void partialPlainAssistantPlusArchiveTailRecoversRemainingFinalText() {
+        SseChatEmitter out = emitter();
+        emitText(out, "前");
+        emitText(out, "后");
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        emitter(this.frames);
+        List<Message> history = List.of(new UserMessage("问"), assistant("前", "partial"));
+        RunSnapshot snapshot = snapshot(history, "前后");
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isTrue();
+        List<String> assistantTexts = this.persisted.stream()
+                .filter(entry -> "assistant".equals(entry.kind()))
+                .map(TranscriptEntry::text).toList();
+        assertThat(assistantTexts).as("已有部分正文 + 归档尾部都要写回").containsExactly("前", "后");
+        assertThat(String.join("", assistantTexts)).isEqualTo("前后");
+
+        int appends = this.appendCalls;
+        Object second = recover(snapshot);
+        assertThat(historyComplete(second)).isTrue();
+        assertThat(this.appendCalls).as("重复恢复不得重复追加").isEqualTo(appends);
+        assertThat(this.persisted.stream().filter(entry -> "assistant".equals(entry.kind()))
+                .map(TranscriptEntry::text).toList()).containsExactly("前", "后");
+    }
+
+    private static PendingToolCall pendingCall(String id, String name, String kind) {
+        PendingToolCall pending = pending(id);
+        pending.setName(name);
+        pending.setKind(kind);
+        pending.setStatus(PendingToolCall.EXECUTED);
+        pending.setOutcome("ok");
+        pending.setResultText("ok");
+        return pending;
+    }
+
     private Object recoverInternalRejection(String name, String code) {
         PendingToolCall rejected = new PendingToolCall() {
             public boolean isTranscriptSegmentRequired() {

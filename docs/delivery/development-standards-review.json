@@ -15133,6 +15133,39 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、流式解析或文本处理。"},
         "verification-review": {"status":"checked","reason":"纯规范文档逐行复核，无代码编译或动态测试；本次规则生效后的执行边界已明确。"}
       }
+    },
+    {
+      "fingerprint": "sha256:a7acb769b9986a1c366ec7e199dd0b596d34a1f5af7b81082b26356f6b2805ae",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核三类后端修复：恢复路径按严格正文整体等值补齐最终assistant；terminal cancel按本轮工具身份有界补读pending；host form park持久化assistant/pending并在resume去重。K3.1 Pro agent-1429最终Ready=Yes，agent-1428对测试装配、顺序与去重阻断返修后Ready=Yes。",
+      "reviewedAt": "2026-12-05T19:22:40+08:00",
+      "reviewer": "K3.1 Pro agent-1429、agent-1428 独立审查与连续复审 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "多工具终态恢复在已有正文与可归属归档尾部拼接等于finalText时补齐普通最终assistant。",
+          "reason": "真实A中任务/作业完成但最终176字只在归档尾部，history缺最终assistant。",
+          "impact": "支持历史无正文和部分正文两种恢复，同entryId幂等；final_text_mismatch、工具配对和业务终态不放宽。"
+        },
+        {
+          "change": "取消终态从本轮history/in-flight对批量缺失的工具pending做单读补齐，host form park保存assistant/toolCallStates。",
+          "reason": "真实C189中REJECTED未覆盖park PENDING，C190中归档有表单而snapshot messageJson缺assistant导致历史丢卡。",
+          "impact": "刷新后同entryId分别保持REJECTED和FRONTEND_CANCELLED；resume对相同完整toolCall集合去重，不改UI或history读侧。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/HostForm.java","status":"checked","reason":"park前仅对尚未在历史出现的pending补assistant与状态，元数据复制合并，已有同id不重复，不改terminal cancel。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"pending补齐限制在最后真实USER之后及快照in-flight；最终assistant仅在严格文本等值时追加，保留严格对账和重复恢复保护。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java","status":"checked","reason":"rebuildResumeTools仅在历史没有相同完整toolCall集合时追加assistant，避免park新持久化形态重复，部分重叠不冒充同一项。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有TranscriptEntries、SyntheticMessages、Spring AI消息及Commons集合/字符串工具，未新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"新方法显式控制块、空值处理和本轮边界完整，未新增mapper或废弃API；三个生产文件已执行IDEA Reformat并清除其新增的text-block尾随空格，最终diff检查通过。"},
+        "logging-exception-safety": {"status":"checked","reason":"不隐藏真实transcript失败，不吞append结果或伪造成功；未新增日志正文或敏感输出。"},
+        "toc-interaction": {"status":"checked","reason":"刷新恢复应保留真实最终回答、拒绝卡和取消表单卡，不通过前端掩盖状态；真实浏览器复测仍NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"pending单读按runId/toolCallId有界且使用共享store，不新增本地事实源、DB访问、Redis键或无界循环；同entryId状态合并不变。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"最终正文使用字符串原值严格拼接比较，不截断、转码或修改reasoning内容。"},
+        "verification-review": {"status":"checked","reason":"A主场景/部分正文、C189、C190与去重均有单方法RED/GREEN；相关两个测试类15个方法逐一PASS；主控最终test-compile通过。真实final_text_mismatch原始差异与真实服务回归NOT_RUN。"}
+      }
     }
   ]
 }

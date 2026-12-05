@@ -1,11 +1,11 @@
 package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.history.SyntheticMessages;
+import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -19,8 +19,10 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -213,6 +215,53 @@ abstract class HostForm {
         return true;
     }
 
+    private static List<Message> withHostFormAssistant(List<Message> history, List<PendingToolCall> pendings,
+                                                       String content, Map<String, Object> metadata) {
+        List<AssistantMessage.ToolCall> calls = new ArrayList<>();
+        Map<String, Object> states = new LinkedHashMap<>();
+        for (PendingToolCall pending : pendings) {
+            if (pending == null || StringUtils.isBlank(pending.getToolCallId())
+                    || hasToolCall(history, pending.getToolCallId())) {
+                continue;
+            }
+            calls.add(new AssistantMessage.ToolCall(pending.getToolCallId(),
+                    ObjectUtils.defaultIfNull(pending.getType(), "function"), pending.getName(),
+                    StringUtils.defaultString(pending.getArguments())));
+            states.put(pending.getToolCallId(), TranscriptEntries.toolCallState(pending,
+                    StringUtils.defaultIfBlank(pending.getStatus(), PendingToolCall.PENDING)));
+        }
+        if (calls.isEmpty()) {
+            return history;
+        }
+        List<Message> out = new ArrayList<>(history);
+        Map<String, Object> properties = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
+        Object previous = properties.get("toolCallStates");
+        if (previous instanceof Map<?, ?> oldStates) {
+            Map<String, Object> merged = new LinkedHashMap<>();
+            oldStates.forEach((key, value) -> merged.put(String.valueOf(key), value));
+            merged.putAll(states);
+            properties.put("toolCallStates", merged);
+        } else {
+            properties.put("toolCallStates", states);
+        }
+        out.add(AssistantMessage.builder().content(StringUtils.defaultString(content)).properties(properties)
+                .toolCalls(calls).build());
+        return out;
+    }
+
+    private static boolean hasToolCall(List<Message> history, String toolCallId) {
+        for (Message message : history) {
+            if (message instanceof AssistantMessage assistant) {
+                for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+                    if (call != null && toolCallId.equals(call.id())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private boolean isParkStateSaved(String runId, List<Message> history, List<PendingToolCall> pendings,
                                      String assistantContent, Map<String, Object> assistantMetadata) {
         try {
@@ -224,6 +273,7 @@ abstract class HostForm {
             // 合成内部指令（尤其 condition handoff 的一次性 USER）只属于当前请求视图，
             // 不得随宿主表单挂起进入 messageJson/chat memory。
             List<Message> persistedHistory = SyntheticMessages.withoutCorrectionInstruction(history);
+            persistedHistory = withHostFormAssistant(persistedHistory, pendings, content, metadata);
             String fullText = this.registry.of(runId).transcriptFullText();
             this.store.saveSuspended(runId, content, fullText, pendings, persistedHistory, this.codec, metadata);
             return true;

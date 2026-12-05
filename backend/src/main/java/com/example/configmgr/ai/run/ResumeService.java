@@ -524,8 +524,8 @@ public class ResumeService {
      * @param complete   索引已到末尾
      */
     public record RunPage(@JsonProperty("items") List<Map<String, Object>> items,
-            @JsonProperty("offset") long offset, @JsonProperty("limit") int limit,
-            @JsonProperty("nextOffset") long nextOffset, @JsonProperty("complete") boolean complete) {
+                          @JsonProperty("offset") long offset, @JsonProperty("limit") int limit,
+                          @JsonProperty("nextOffset") long nextOffset, @JsonProperty("complete") boolean complete) {
 
         public RunPage {
             items = items == null ? List.of() : List.copyOf(items);
@@ -1533,7 +1533,9 @@ public class ResumeService {
             return rebuildWithoutTools(state);
         }
         AssistantMessage assistant = rebuildAssistant(state.snapshot);
-        state.history.add(assistant);
+        if (!hasAssistantToolCalls(state.history, assistant)) {
+            state.history.add(assistant);
+        }
         Prompt prompt = this.chatService.buildResumedPrompt(state.runId, state.sessionId,
                 AiContext.fromMap(state.snapshot.getContext()), new ArrayList<>(state.history));
         List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
@@ -1558,6 +1560,23 @@ public class ResumeService {
                     state.snapshot.getInFlightToolCalls());
         }
         return completeToolRebuild(state, responses);
+    }
+
+    private static boolean hasAssistantToolCalls(List<Message> history, AssistantMessage candidate) {
+        if (candidate.getToolCalls().isEmpty()) {
+            return false;
+        }
+        Set<String> candidateIds = candidate.getToolCalls().stream()
+                .map(AssistantMessage.ToolCall::id)
+                .collect(Collectors.toSet());
+        for (Message message : history) {
+            if (message instanceof AssistantMessage assistant && !assistant.getToolCalls().isEmpty()
+                    && assistant.getToolCalls().stream().map(AssistantMessage.ToolCall::id)
+                    .collect(Collectors.toSet()).equals(candidateIds)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private RebuildItem rebuildResumeTool(ResumeState state, Prompt prompt, PendingToolCall item,

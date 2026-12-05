@@ -1,6 +1,10 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.AiProviderRegistry;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntry;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.form.DefinitionSelectionForm;
 import com.example.configmgr.ai.form.ExportStartForm;
@@ -16,6 +20,7 @@ import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolCategory;
 import com.example.configmgr.ai.tool.ToolChannel;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -32,9 +37,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.annotation.Tool;
@@ -42,19 +49,22 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -112,7 +122,12 @@ class DefinitionFormResumeParkTest {
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
-	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+	private final ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor() {
+		@Override
+		public void execute(Runnable task) {
+			task.run();
+		}
+	};
 
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
@@ -175,14 +190,16 @@ class DefinitionFormResumeParkTest {
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenAnswer(invocation -> new Prompt(invocation.<List<Message>>getArgument(3),
 					ToolCallingChatOptions.builder().build()));
-		doAnswer(invocation -> {
-			invocation.getArgument(0, Runnable.class).run();
-			return null;
-		}).when(this.executor).execute(any(Runnable.class));
 
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
 				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
-		this.service.setContextRefresher(new RunContextRefresher(this.taskService));
+		RunContextRefresher refresher = new RunContextRefresher(this.taskService);
+		RunStore owners = mock(RunStore.class);
+		when(owners.snapshotOwner(anyString())).thenReturn(new RunStore.SnapshotOwner(
+				RunStore.SnapshotOwner.State.ATTRIBUTED, SESSION_ID));
+		refresher.setExportFilterDependencies(owners, mock(com.example.configmgr.export.filter.ExportFilterDraftStore.class),
+				mock(com.example.configmgr.export.filter.ExportFilterConditionValidator.class));
+		this.service.setContextRefresher(refresher);
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
 				this.beacon, List.of(new GenerativeFormGuard()));
@@ -235,7 +252,7 @@ class DefinitionFormResumeParkTest {
 		verify(this.emitter).suspended(eq(List.of(parked)), anyString(), anyString(), anyString());
 		verify(this.emitter).frontendToolRequest(eq(parked), org.mockito.ArgumentMatchers.isNull());
 
-		// 平铺多选：值 = 目录编码、顺序 = 目录顺序，无层级/无预填
+		// 平铺多选：值 = 目录编码、顺序 = 目录顺序；未显式选择时默认全选（当前生产口径）。
 		JsonNode form = parse(parked.getArguments()).path("form");
 		assertThat(form.path("purpose").asText()).isEqualTo(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS);
 		JsonNode field = form.path("fields").get(0);
@@ -243,12 +260,84 @@ class DefinitionFormResumeParkTest {
 		assertThat(field.path("options").findValuesAsText("value"))
 			.containsExactly("CURRENCY", "FX_RATE", "ROLE_DICT");
 		assertThat(field.path("options").findValuesAsText("label")).containsExactly("币种", "汇率", "角色字典");
-		assertThat(field.has("defaultValue")).isFalse();
+		assertThat(field.path("defaultValue")).hasSize(3);
+		assertThat(field.path("defaultValue").get(0).asText()).isEqualTo("CURRENCY");
+		assertThat(field.path("defaultValue").get(1).asText()).isEqualTo("FX_RATE");
+		assertThat(field.path("defaultValue").get(2).asText()).isEqualTo("ROLE_DICT");
 		assertThat(field.has("optionsFrom")).isFalse();
 
-		// 本批的 navigate_to 结果仍在交棒历史里（工具轮不丢：回灌后模型看到的就是这条 + 表单结果）
+		// 本批的 navigate_to 结果仍在交棒历史里；host form 的 assistant/toolCall 也必须持久化，
+		// 且只能有一条携带 CALL_FORM 的 assistant，紧跟在 TOOL 响应之后。
 		List<Message> persisted = this.codec.deserializeAll(snapshot.getMessageJson());
-		assertThat(persisted.get(persisted.size() - 1).getMessageType().name()).isEqualTo("TOOL");
+		assertThat(persisted).hasSizeGreaterThanOrEqualTo(2);
+		assertThat(persisted.get(persisted.size() - 2).getMessageType().name()).isEqualTo("TOOL");
+		assertThat(persisted.getLast()).isInstanceOf(AssistantMessage.class);
+		AssistantMessage formAssistant = (AssistantMessage) persisted.getLast();
+		assertThat(formAssistant.getToolCalls()).extracting(AssistantMessage.ToolCall::id)
+			.containsExactly(CALL_FORM);
+		assertThat(persisted).filteredOn(AssistantMessage.class::isInstance)
+			.map(AssistantMessage.class::cast)
+			.filteredOn(assistant -> assistant.getToolCalls().stream()
+				.anyMatch(call -> CALL_FORM.equals(call.id())))
+			.hasSize(1);
+	}
+
+	@Test
+	void parkedDefinitionFormSurvivesCancelAsFrontendCancelledHistoryEntry() {
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		seedCreatedTask(NEW_TASK_ID);
+		seedSuspendedRun(List.of(navigateEntry(NEW_TASK_ID)), "帮我新建一个导出任务",
+			AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
+		this.service.resume(RUN_ID);
+
+		RunSnapshot parked = this.store.get(RUN_ID);
+		parked.setCreatedAtMs(System.currentTimeMillis());
+		assertThat(this.store.pending(RUN_ID, CALL_FORM)).as("host form must be parked").isNotNull();
+		List<Message> persisted = this.codec.deserializeAll(parked.getMessageJson());
+		assertThat(persisted).extracting(message -> message.getMessageType().name()).contains("ASSISTANT");
+		AssistantMessage formAssistant = persisted.stream()
+			.filter(AssistantMessage.class::isInstance)
+			.map(AssistantMessage.class::cast)
+			.filter(assistant -> assistant.getToolCalls().stream().anyMatch(call -> CALL_FORM.equals(call.id())))
+			.findFirst()
+			.orElse(null);
+		assertThat(formAssistant).as("park snapshot must persist the host form assistant/toolCall").isNotNull();
+
+		PendingToolCall form = this.store.pending(RUN_ID, CALL_FORM);
+		form.setStatus(PendingToolCall.FRONTEND_CANCELLED);
+		form.setOutcome(ToolOutcome.CANCELLED.wire());
+		form.setResultText("用户取消了表单");
+		form.setResolvedAtMs(System.currentTimeMillis());
+		this.store.putPending(RUN_ID, form);
+
+		when(this.registry.of(RUN_ID)).thenReturn(null);
+		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+		when(transcript.readPage(anyString(), anyLong(), anyLong(), any(), any()))
+			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
+		when(transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		RunStore cancelStore = mock(RunStore.class);
+		when(cancelStore.get(RUN_ID)).thenReturn(parked);
+		when(cancelStore.isStatusSavedUnlessCancelled(parked)).thenReturn(true);
+		when(cancelStore.pendingsLenient(RUN_ID)).thenReturn(List.of(form));
+		ResilientChatService chat = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+			this.codec, cancelStore, this.registry, mock(ToolRegistry.class), mock(ContextBuilder.class),
+			mock(AiSessionService.class), this.properties, this.cancellations, this.beacon,
+			mock(ScheduledExecutorService.class));
+		ReflectionTestUtils.setField(chat, "transcript", transcript);
+
+		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
+			"", false);
+
+		verify(cancelStore).isStatusSavedUnlessCancelled(parked);
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
+		verify(transcript).append(eq(SESSION_ID), eq(1L), eq(101L), entries.capture(), anyLong());
+		TranscriptEntry terminal = entries.getValue().stream()
+			.filter(entry -> entry.entryId().equals(RUN_ID + ":assistant:" + CALL_FORM))
+			.findFirst()
+			.orElse(null);
+		assertThat(terminal).as("cancel must keep the host form assistant entryId").isNotNull();
+		assertThat(terminal.toolCallStates().get(CALL_FORM)).asString().contains("FRONTEND_CANCELLED");
 	}
 
 	// ── ②′ 挂起表单不得抹掉上一轮的推理元数据（下一跳的 provider 回放要用） ─────────
@@ -323,7 +412,10 @@ class DefinitionFormResumeParkTest {
 		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(),
 				any());
 		JsonNode field = parse(parked.getArguments()).path("form").path("fields").get(0);
-		assertThat(field.has("defaultValue")).as("旧任务的选择不得预填进新任务的表单").isFalse();
+		List<String> defaults = new ArrayList<>();
+		field.path("defaultValue").forEach(node -> defaults.add(node.asText()));
+		assertThat(defaults).as("旧任务槽位不得把新任务表单窄化成旧选择；未指定时默认全选")
+			.containsExactly("CURRENCY", "FX_RATE", "ROLE_DICT");
 		// 上下文已换成新任务（判据落在新任务的权威值上，而不是旧任务）
 		assertThat(AiContext.fromMap(this.store.get(RUN_ID).getContext()).getTaskId()).isEqualTo(NEW_TASK_ID);
 	}
@@ -372,10 +464,10 @@ class DefinitionFormResumeParkTest {
 			.containsExactly(CALL_FORM);
 	}
 
-	// ── ⑥ 表单回灌后的续跑：不再问第二次 ────────────────────────────────────
+	// ── ⑥ 表单回灌后的续跑：宿主直接下发 select_definitions，不再问模型 ──────────
 
 	@Test
-	void resumingAfterTheFormWasSubmittedHandsOffToTheModelWithoutAskingAgain() {
+	void formSubmissionParksSelectDefinitionsWithoutDrivingModel() {
 		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
 		seedCreatedTask(NEW_TASK_ID);
 		String values = "{\"defCodes\":[\"CURRENCY\"]}";
@@ -387,19 +479,45 @@ class DefinitionFormResumeParkTest {
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(result.body()).containsEntry("reason", "DEFINITION_SELECT_PARKED");
+		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+		String selectId = DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + NEW_TASK_ID;
+		PendingToolCall select = this.store.pending(RUN_ID, selectId);
+		assertThat(select).as("用户提交后宿主必须直接下发 select_definitions").isNotNull();
+		assertThat(select.getStatus()).isEqualTo(PendingToolCall.PENDING);
+		assertThat(select.getArguments()).contains("CURRENCY");
+		assertThat(this.store.get(RUN_ID).getInFlightToolCalls()).extracting(PendingToolCall::getToolCallId)
+			.containsExactly(selectId);
+	}
+
+	@Test
+	void resumeAfterRebuiltFormAssistantDoesNotDuplicateToolCalls() {
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		seedCreatedTask(NEW_TASK_ID);
+		PendingToolCall form = formEntry(PendingToolCall.FRONTEND_RESULT, "{\"defCodes\":[\"CURRENCY\"]}", null);
+		form.setArguments(form.getArguments().replace("SELECT_DEFINITIONS", "CLARIFY_FORM"));
+		seedSuspendedRun(List.of(form), "帮我新建一个导出任务",
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
+		AssistantMessage rebuilt = AssistantMessage.builder().content("")
+			.toolCalls(List.of(new AssistantMessage.ToolCall(CALL_FORM, "function",
+				GenerativeFormRules.TOOL_NAME, form.getArguments())))
+			.build();
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setMessageJson(this.codec.serializeAll(
+			List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage("帮我新建一个导出任务"), rebuilt)));
+		this.store.save(snapshot);
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
 		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
-				eq(this.emitter));
-		// 用户勾选的值作为工具结果进历史（模型据此调 select_definitions）；步数/步骤不变
+			eq(this.emitter));
 		List<Message> handed = historyOfDriveResumed();
-		Message last = handed.get(handed.size() - 1);
-		assertThat(last).isInstanceOf(org.springframework.ai.chat.messages.ToolResponseMessage.class);
-		List<org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse> responses =
-				((org.springframework.ai.chat.messages.ToolResponseMessage) last).getResponses();
-		assertThat(responses).hasSize(1);
-		assertThat(responses.get(0).name()).isEqualTo(GenerativeFormRules.TOOL_NAME);
-		assertThat(responses.get(0).responseData()).as("回灌值回填模型").contains("CURRENCY");
-		assertThat(contextOfDriveResumed().getStep()).as("表单只收集值，不推进步骤").isEqualTo("SELECT_DEFS");
-		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(1);
+		assertThat(handed).filteredOn(AssistantMessage.class::isInstance)
+			.map(AssistantMessage.class::cast)
+			.filteredOn(assistant -> assistant.getToolCalls().stream()
+				.anyMatch(call -> CALL_FORM.equals(call.id())))
+			.hasSize(1);
 	}
 
 	// ── ⑥ 连续节点：select_definitions 成功 → 宿主直接挂起筛选启动卡 ─────────────
@@ -475,13 +593,6 @@ class DefinitionFormResumeParkTest {
 
 	private static final String SYSTEM_TEXT = "PERSONA 行\n\n## 当前工作区状态\n<workspace_state>\n页面：任务中心\n"
 			+ "</workspace_state>\n";
-
-	private AiContext contextOfDriveResumed() {
-		ArgumentCaptor<AiContext> nextHop = ArgumentCaptor.forClass(AiContext.class);
-		verify(this.chatService, org.mockito.Mockito.atLeastOnce()).driveResumed(eq(RUN_ID), eq(SESSION_ID),
-				nextHop.capture(), any(), eq(this.emitter));
-		return nextHop.getValue();
-	}
 
 	@SuppressWarnings("unchecked")
 	private List<Message> historyOfDriveResumed() {

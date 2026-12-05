@@ -234,6 +234,59 @@ class TranscriptWritePointsTest {
 	}
 
 	@Test
+	void cancelAfterRejectedParkRepairsMissingBatchPendingWithoutChangingEntryId() throws Exception {
+		String toolCallId = "call-reject-park";
+		PendingToolCall inFlight = new PendingToolCall();
+		inFlight.setToolCallId(toolCallId);
+		inFlight.setName("create_task");
+		inFlight.setKind(PendingToolCall.KIND_CONFIRM);
+		inFlight.setStatus(PendingToolCall.PENDING);
+		inFlight.setArguments("{\"type\":\"EXPORT\"}");
+		Map<String, Object> parkedState = new java.util.LinkedHashMap<>();
+		parkedState.put("status", PendingToolCall.PENDING);
+		parkedState.put("transcriptSegmentRequired", true);
+		parkedState.put("transcriptReasoningVisible", true);
+		parkedState.put("kind", PendingToolCall.KIND_CONFIRM);
+		AssistantMessage parkedAssistant = AssistantMessage.builder()
+			.content("")
+			.properties(Map.of("reasoningContent", "先想", "toolCallStates", Map.of(toolCallId, parkedState)))
+			.toolCalls(List.of(new AssistantMessage.ToolCall(toolCallId, "function", "create_task",
+					"{\"type\":\"EXPORT\"}")))
+			.build();
+		PendingToolCall rejected = new PendingToolCall();
+		rejected.setToolCallId(toolCallId);
+		rejected.setName("create_task");
+		rejected.setKind(PendingToolCall.KIND_CONFIRM);
+		rejected.setStatus(PendingToolCall.REJECTED);
+		rejected.setOutcome("rejected");
+		rejected.setReason("用户拒绝");
+		rejected.setResultText("用户拒绝了该操作");
+		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话"), parkedAssistant));
+		snapshot.setInFlightToolCalls(List.of(inFlight));
+		// 现场等价：批量 pending 读取漏掉该 id，但同 run/toolCallId 的单条 pending 仍是 REJECTED。
+		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of());
+		when(this.store.pendingLenient(RUN_ID, toolCallId)).thenReturn(rejected);
+
+		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+				accumulator(""), 1, snapshot, "", false);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
+		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.store).pendingLenient(RUN_ID, toolCallId);
+		assertThat(entries.getValue()).extracting(TranscriptEntry::entryId)
+			.as("captured terminal entries").contains(RUN_ID + ":assistant:" + toolCallId);
+		TranscriptEntry terminal = entries.getValue().stream()
+			.filter(entry -> entry.entryId().equals(RUN_ID + ":assistant:" + toolCallId))
+			.findFirst()
+			.orElse(null);
+		assertThat(terminal).as("terminal cancel must keep the park assistant entryId").isNotNull();
+		assertThat(terminal.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+			.containsExactly(toolCallId);
+		assertThat(terminal.toolCallStates().get(toolCallId)).asString().contains("REJECTED");
+	}
+
+	@Test
 	void cancelWithoutSettledPendingKeepsSnapshotArguments() throws Exception {
 		PendingToolCall inFlight = new PendingToolCall();
 		inFlight.setToolCallId("snapshot-only");

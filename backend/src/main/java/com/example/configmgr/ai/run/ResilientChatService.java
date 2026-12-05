@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
@@ -4180,6 +4179,7 @@ public class ResilientChatService {
     private List<TranscriptEntry> buildTerminalEntries(String runId, RunSnapshot snapshot, List<Message> history,
                                                        boolean includeLastAssistant) {
         Map<String, PendingToolCall> pendings = transcriptPendings(runId);
+        completeTranscriptPendings(runId, snapshot, history, pendings);
         List<Message> withStates = new ArrayList<>(history.size());
         Map<String, String> resolvedStatuses = new LinkedHashMap<>();
         Predicate<String> executedInLedger = toolCallId -> MapUtils.isNotEmpty(ledgerEntry(runId, toolCallId));
@@ -4195,6 +4195,48 @@ public class ResilientChatService {
         }
         return TranscriptEntries.fromRunTerminal(withStates, pendings, runId,
                 snapshot.transcriptToolTurnStartedAtMs(), includeLastAssistant, resolvedStatuses, executedInLedger);
+    }
+
+    /**
+     * 批量 pending 读取可能漏掉仍在快照 in-flight 里的 id；终态写点按 id 单读补齐，
+     * 避免已持久化的工具卡因 pending 缺失而从 transcript 消失。
+     */
+    private void completeTranscriptPendings(String runId, RunSnapshot snapshot, List<Message> history,
+                                            Map<String, PendingToolCall> pendings) {
+        int runStart = 0;
+        for (int i = 0; i < history.size(); i++) {
+            if (history.get(i) instanceof UserMessage user && !SyntheticMessages.isSynthetic(user)) {
+                runStart = i;
+            }
+        }
+        for (int i = runStart; i < history.size(); i++) {
+            if (history.get(i) instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
+                completeTranscriptPendings(runId, assistant, pendings);
+            }
+        }
+        for (PendingToolCall inFlight : ObjectUtils.defaultIfNull(snapshot.getInFlightToolCalls(),
+                List.<PendingToolCall>of())) {
+            if (inFlight != null && StringUtils.isNotBlank(inFlight.getToolCallId())
+                    && !pendings.containsKey(inFlight.getToolCallId())) {
+                completeTranscriptPending(runId, inFlight.getToolCallId(), pendings);
+            }
+        }
+    }
+
+    private void completeTranscriptPendings(String runId, AssistantMessage assistant,
+                                            Map<String, PendingToolCall> pendings) {
+        for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+            if (call != null && StringUtils.isNotBlank(call.id()) && !pendings.containsKey(call.id())) {
+                completeTranscriptPending(runId, call.id(), pendings);
+            }
+        }
+    }
+
+    private void completeTranscriptPending(String runId, String toolCallId, Map<String, PendingToolCall> pendings) {
+        PendingToolCall resolved = this.store.pendingLenient(runId, toolCallId);
+        if (resolved != null && StringUtils.isNotBlank(resolved.getToolCallId())) {
+            pendings.put(resolved.getToolCallId(), resolved);
+        }
     }
 
     private List<TranscriptEntry> completeTimeline(String runId, RunSnapshot snapshot, List<TranscriptEntry> entries,
@@ -4611,7 +4653,7 @@ public class ResilientChatService {
             if (!isPurgeAllowed.getAsBoolean()) {
                 return terminalRecoveryFailure(snapshot, "purge_not_allowed", null, history.size());
             }
-            return recoverTerminalEntries(snapshot, history);
+            return recoverTerminalEntries(snapshot, history, out);
         } catch (RuntimeException ex) {
             log.warn("terminal transcript recovery stage failed runId={} stage=recovery_exception entryId=- count=0",
                     snapshot.getRunId(), ex);
@@ -4660,13 +4702,15 @@ public class ResilientChatService {
         }
     }
 
-    private TerminalTranscriptRecovery recoverTerminalEntries(RunSnapshot snapshot, List<Message> history) {
+    private TerminalTranscriptRecovery recoverTerminalEntries(RunSnapshot snapshot, List<Message> history,
+                                                              SseChatEmitter out) {
         String runId = snapshot.getRunId();
         List<TranscriptEntry> entries = buildTerminalEntries(runId, snapshot, history, true);
         entries = completeTimeline(runId, snapshot, entries, false, true);
         if (entries == null) {
             return new TerminalTranscriptRecovery(true, false);
         }
+        entries = withRecoveredFinalAssistant(snapshot, entries, out);
         EntryReconciliation reconciliation = reconcileTerminalEntries(snapshot.getSessionId(), snapshot, entries);
         if (reconciliation == null) {
             return terminalRecoveryFailure(snapshot, "reconcile_failed", null, entries.size());
@@ -4685,6 +4729,50 @@ public class ResilientChatService {
             return terminalRecoveryFailure(snapshot, "reread_failed", null, expected.size());
         }
         return new TerminalTranscriptRecovery(true, true);
+    }
+
+    /**
+     * 恢复路径补齐“只存在于归档尾部、未进快照历史”的最终 assistant。
+     *
+     * <p>判据：归档尾部（最后一个工具/已认领段之后）有可归属文本，且“已有 assistant 正文 + 尾部文本”
+     * 与快照 {@code finalText} 完全一致。已有部分正文时只补尾部剩余段；整体等值判定仍防止把工具卡正文、
+     * 重复尝试文本或其它轮内容误当终稿。
+     */
+    private List<TranscriptEntry> withRecoveredFinalAssistant(RunSnapshot snapshot, List<TranscriptEntry> entries,
+                                                              SseChatEmitter out) {
+        String finalText = snapshot.getFinalText();
+        if (StringUtils.isEmpty(finalText) || out == null) {
+            return entries;
+        }
+        SseChatEmitter.TranscriptContent trailing = out.transcriptTrailingContent();
+        if (trailing == null || StringUtils.isEmpty(trailing.text())) {
+            return entries;
+        }
+        if (!StringUtils.equals(finalText, joinedAssistantText(entries) + trailing.text())) {
+            return entries;
+        }
+        List<TranscriptEntry> recovered = new ArrayList<>(entries);
+        recovered.add(TranscriptEntries.assistant(snapshot.getRunId(), snapshot.transcriptToolTurnStartedAtMs(),
+                System.currentTimeMillis(), trailing.text(), List.of(), null));
+        return recovered;
+    }
+
+    private static String joinedAssistantText(List<TranscriptEntry> entries) {
+        StringBuilder text = new StringBuilder();
+        for (TranscriptEntry entry : entries) {
+            if (isRunAssistantText(entry)) {
+                text.append(StringUtils.defaultString(entry.text()));
+            }
+        }
+        return text.toString();
+    }
+
+    /**
+     * 本轮 assistant 正文条目（排除 L2 压缩摘要等合成前缀，它们不属于本轮回答）。
+     */
+    private static boolean isRunAssistantText(TranscriptEntry entry) {
+        return "assistant".equals(entry.kind())
+                && !SyntheticMessages.ORIGIN_COMPACTION_SUMMARY.equals(entry.origin());
     }
 
     private static boolean isRecoveredTranscriptCurrent(List<TranscriptEntry> expected, List<TranscriptEntry> persisted) {
