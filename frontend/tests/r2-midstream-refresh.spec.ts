@@ -22,7 +22,8 @@
  * 修 2 之后"找不到本轮宿主"只允许新建（绝不触碰已收尾的上一轮）。
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import type { ChatMessage } from '@/types/ai'
+import type { ChatMessage, MessagePart } from '@/types/ai'
+import { reopenRecoveredStreamPart } from '@/utils/parts'
 import { mirrorStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 
@@ -72,6 +73,21 @@ function textMessage(
     pendingCall: null,
     streaming: false,
     done: true,
+    ...extra
+  }
+}
+
+function assistantFixture(parts: MessagePart[], extra: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    id: 'a-fixture',
+    role: 'assistant',
+    content: '',
+    parts,
+    reasoning: '',
+    toolRuns: [],
+    pendingCall: null,
+    streaming: true,
+    done: false,
     ...extra
   }
 }
@@ -335,5 +351,396 @@ describe('R2 修 2：在途轮的宿主只认本轮，绝不回落上一轮', ()
       'assistant:第二答'
     ])
     expect(store.messages[1]?.id).toBe('a-2')
+  })
+})
+
+describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
+  it('镜像思考段归一为非流式后，宿主恢复为在流时续写同一段（只有一张思考卡）', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    sessionStorage.setItem(
+      mirrorStorageKey(SESSION),
+      JSON.stringify({
+        v: 2,
+        savedAt: 2000,
+        lastRunId: 'run-2',
+        inFlight: true,
+        runSeq: {'run-2': '6'},
+        messages: [
+          textMessage('u-2', 'user', '第二问', {runId: 'run-2'}),
+          {
+            id: 'a-2',
+            role: 'assistant',
+            runId: 'run-2',
+            content: '',
+            parts: [{
+              kind: 'reasoning',
+              seg: 0,
+              text: '刷新前思考',
+              streaming: true,
+              startedAt: 1000,
+              lastFrameAt: 2000,
+              seq: '3'
+            }],
+            reasoning: '刷新前思考',
+            toolRuns: [],
+            pendingCall: null,
+            streaming: true,
+            done: false
+          }
+        ]
+      })
+    )
+    api.history.mockResolvedValue(twoRoundsHistory())
+    api.runsCurrent.mockResolvedValue(snapshotOf())
+    api.reattachRun.mockImplementation(
+      (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
+        handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
+        handlers.onFrame({
+          type: 'delta', runId, kind: 'reasoning', text: '继续想', atMs: 3000, seq: '8'
+        })
+        return new Promise(() => {})
+      }
+    )
+
+    await store.loadHistory()
+    await flush()
+
+    const assistant = [...store.messages].reverse().find((message) => message.role === 'assistant')
+    const reasoningParts = assistant?.parts.filter((part) => part.kind === 'reasoning') ?? []
+    expect(reasoningParts).toHaveLength(1)
+    expect(reasoningParts[0]).toMatchObject({
+      kind: 'reasoning',
+      seg: 0,
+      seq: '3',
+      startedAt: 1000,
+      text: '刷新前思考继续想',
+      streaming: true
+    })
+  }, 20_000)
+
+  it('已有 endedAt 的思考段不重开：旧段保持封口，续写另起新段', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    sessionStorage.setItem(
+      mirrorStorageKey(SESSION),
+      JSON.stringify({
+        v: 2,
+        savedAt: 2000,
+        lastRunId: 'run-2',
+        inFlight: true,
+        runSeq: {'run-2': '6'},
+        messages: [
+          textMessage('u-2', 'user', '第二问', {runId: 'run-2'}),
+          {
+            id: 'a-2',
+            role: 'assistant',
+            runId: 'run-2',
+            content: '',
+            parts: [{
+              kind: 'reasoning',
+              seg: 0,
+              text: '刷新前思考',
+              streaming: true,
+              startedAt: 1000,
+              lastFrameAt: 2000,
+              endedAt: 2500,
+              seq: '3'
+            }],
+            reasoning: '刷新前思考',
+            toolRuns: [],
+            pendingCall: null,
+            streaming: true,
+            done: false
+          }
+        ]
+      })
+    )
+    api.history.mockResolvedValue(twoRoundsHistory())
+    api.runsCurrent.mockResolvedValue(snapshotOf())
+    api.reattachRun.mockImplementation(
+      (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
+        handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
+        handlers.onFrame({
+          type: 'delta', runId, kind: 'reasoning', text: '继续想', atMs: 3000, seq: '8'
+        })
+        return new Promise(() => {})
+      }
+    )
+
+    await store.loadHistory()
+    await flush()
+
+    const assistant = [...store.messages].reverse().find((message) => message.role === 'assistant')
+    const reasoningParts = assistant?.parts.filter((part) => part.kind === 'reasoning') ?? []
+    expect(reasoningParts).toHaveLength(2)
+    expect(reasoningParts[0]).toMatchObject({
+      text: '刷新前思考',
+      streaming: false,
+      endedAt: 2500
+    })
+    expect(reasoningParts[1]).toMatchObject({text: '继续想', streaming: true})
+  }, 20_000)
+
+  it('末尾是工具段时不跨越业务边界：旧思考段不重开，续写排在工具段之后', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    sessionStorage.setItem(
+      mirrorStorageKey(SESSION),
+      JSON.stringify({
+        v: 2,
+        savedAt: 2000,
+        lastRunId: 'run-2',
+        inFlight: true,
+        runSeq: {'run-2': '6'},
+        messages: [
+          textMessage('u-2', 'user', '第二问', {runId: 'run-2'}),
+          {
+            id: 'a-2',
+            role: 'assistant',
+            runId: 'run-2',
+            content: '',
+            parts: [
+              {
+                kind: 'reasoning',
+                seg: 0,
+                text: '刷新前思考',
+                streaming: true,
+                startedAt: 1000,
+                lastFrameAt: 2000,
+                seq: '3'
+              },
+              {
+                kind: 'tool',
+                seg: 1,
+                toolCallId: 'tc-c185',
+                name: 'start_export',
+                kind2: 'CONFIRM',
+                status: 'pending',
+                args: '{}',
+                requiresAction: true
+              }
+            ],
+            reasoning: '刷新前思考',
+            toolRuns: [],
+            pendingCall: null,
+            streaming: true,
+            done: false
+          }
+        ]
+      })
+    )
+    api.history.mockResolvedValue(twoRoundsHistory())
+    api.runsCurrent.mockResolvedValue(snapshotOf())
+    api.reattachRun.mockImplementation(
+      (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
+        handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
+        handlers.onFrame({
+          type: 'delta', runId, kind: 'reasoning', text: '继续想', atMs: 3000, seq: '8'
+        })
+        return new Promise(() => {})
+      }
+    )
+
+    await store.loadHistory()
+    await flush()
+
+    const assistant = [...store.messages].reverse().find((message) => message.role === 'assistant')
+    const reasoningParts = assistant?.parts.filter((part) => part.kind === 'reasoning') ?? []
+    expect(reasoningParts).toHaveLength(2)
+    expect(reasoningParts[0]).toMatchObject({text: '刷新前思考', streaming: false})
+    expect(assistant?.parts.map((part) => part.kind)).toEqual(['reasoning', 'tool', 'reasoning'])
+  }, 20_000)
+
+  it('末尾是正文段时同样续写同一段（不新起第二段正文）', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    sessionStorage.setItem(
+      mirrorStorageKey(SESSION),
+      JSON.stringify({
+        v: 2,
+        savedAt: 2000,
+        lastRunId: 'run-2',
+        inFlight: true,
+        runSeq: {'run-2': '6'},
+        messages: [
+          textMessage('u-2', 'user', '第二问', {runId: 'run-2'}),
+          {
+            id: 'a-2',
+            role: 'assistant',
+            runId: 'run-2',
+            content: '刷新前正文',
+            parts: [{
+              kind: 'text',
+              seg: 0,
+              text: '刷新前正文',
+              streaming: true,
+              seq: '3'
+            }],
+            reasoning: '',
+            toolRuns: [],
+            pendingCall: null,
+            streaming: true,
+            done: false
+          }
+        ]
+      })
+    )
+    api.history.mockResolvedValue(twoRoundsHistory())
+    api.runsCurrent.mockResolvedValue(snapshotOf())
+    api.reattachRun.mockImplementation(
+      (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
+        handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
+        handlers.onFrame({type: 'delta', runId, text: '继续写', atMs: 3000, seq: '8'})
+        return new Promise(() => {})
+      }
+    )
+
+    await store.loadHistory()
+    await flush()
+
+    const assistant = [...store.messages].reverse().find((message) => message.role === 'assistant')
+    const textParts = assistant?.parts.filter((part) => part.kind === 'text') ?? []
+    expect(textParts).toHaveLength(1)
+    expect(textParts[0]).toMatchObject({seg: 0, seq: '3', text: '刷新前正文继续写', streaming: true})
+  }, 20_000)
+
+  it('非在途消息保持现状：streaming=false 或 done=true 都不重开末尾段', () => {
+    const parts = (): MessagePart[] => [{
+      kind: 'reasoning',
+      seg: 0,
+      text: '已收尾',
+      streaming: false,
+      startedAt: 1000,
+      endedAt: 2000
+    }]
+
+    const idle = assistantFixture(parts(), {streaming: false, done: true})
+    reopenRecoveredStreamPart(idle)
+    expect(idle.parts[0]).toMatchObject({streaming: false, endedAt: 2000})
+
+    const done = assistantFixture(parts(), {streaming: true, done: true})
+    reopenRecoveredStreamPart(done)
+    expect(done.parts[0]).toMatchObject({streaming: false, endedAt: 2000})
+
+    // 空段数组保持空且不抛错（末尾段不存在的语义）。
+    const empty = assistantFixture([])
+    reopenRecoveredStreamPart(empty)
+    expect(empty.parts).toEqual([])
+  })
+
+  it('重开是幂等的：只改 streaming，seg/seq/计时锚与文本全部保留', () => {
+    const message = assistantFixture([{
+      kind: 'reasoning',
+      seg: 0,
+      text: '刷新前思考',
+      streaming: false,
+      startedAt: 1000,
+      lastFrameAt: 2000,
+      lastFrameLocalAt: 1900,
+      seq: '3'
+    }])
+
+    reopenRecoveredStreamPart(message)
+    reopenRecoveredStreamPart(message)
+
+    expect(message.parts[0]).toEqual({
+      kind: 'reasoning',
+      seg: 0,
+      text: '刷新前思考',
+      streaming: true,
+      startedAt: 1000,
+      lastFrameAt: 2000,
+      lastFrameLocalAt: 1900,
+      seq: '3'
+    })
+  })
+
+  it('resumeSnapshotStream 并入已有连接时重开宿主末尾思考段（不另起新段）', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    store.tabOwnership = 'owner'
+    const user: ChatMessage = {
+      id: 'u-2',
+      role: 'user',
+      content: '第二问',
+      parts: [{kind: 'text', seg: 0, text: '第二问', streaming: false}],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true,
+      runId: 'run-2'
+    }
+    store.messages = [user]
+    api.reattachRun.mockImplementation(() => new Promise(() => {}))
+
+    // 另一恢复入口先建立这条 run 的活连接；随后的续收只能并入，不得另开连接。
+    void store.reattachActive('run-2')
+    expect(store.activeStreamRunId).toBe('run-2')
+
+    const host = assistantFixture([{
+      kind: 'reasoning',
+      seg: 0,
+      text: '刷新前思考',
+      streaming: false,
+      startedAt: 1000,
+      lastFrameAt: 2000,
+      seq: '3'
+    }], {id: 'a-2', runId: 'run-2', streaming: false, done: false})
+    store.messages.push(host)
+
+    await store.resumeSnapshotStream('run-2', '6', 'a-2')
+
+    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoningParts).toHaveLength(1)
+    expect(reasoningParts[0]).toMatchObject({
+      seg: 0,
+      seq: '3',
+      text: '刷新前思考',
+      streaming: true
+    })
+    expect(host.streaming).toBe(true)
+    expect(host.done).toBe(false)
+  })
+
+  it('reattachActive 直接接管（无 loadHistory/restoreInFlightRound 前置）时重开宿主末尾思考段', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    store.tabOwnership = 'owner'
+    const host = assistantFixture([{
+      kind: 'reasoning',
+      seg: 0,
+      text: '刷新前思考',
+      streaming: false,
+      startedAt: 1000,
+      lastFrameAt: 2000,
+      seq: '3'
+    }], {id: 'a-2', runId: 'run-2', streaming: false, done: false})
+    store.messages = [host]
+    api.reattachRun.mockImplementation(
+      (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
+        handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
+        handlers.onFrame({
+          type: 'delta', runId, kind: 'reasoning', text: '继续想', atMs: 3000, seq: '8'
+        })
+        return new Promise(() => {})
+      }
+    )
+
+    void store.reattachActive('run-2', {hostMessageId: 'a-2', lastSeq: '6'})
+    await flush()
+
+    const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoningParts).toHaveLength(1)
+    expect(reasoningParts[0]).toMatchObject({
+      seg: 0,
+      seq: '3',
+      text: '刷新前思考继续想',
+      streaming: true
+    })
+    expect(host.streaming).toBe(true)
+    expect(host.done).toBe(false)
   })
 })

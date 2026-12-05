@@ -102,6 +102,7 @@ import {
     jobIdOfToolResult,
     markApplied,
     outcomeStatus,
+    reopenRecoveredStreamPart,
     sealTrailingStreamPart,
     upsertToolPart as writeToolPart,
     canWriteSubmittedValuesToMessage
@@ -6110,6 +6111,7 @@ export const useAiStore = defineStore('ai', {
                     if (host) {
                         host.done = false
                         host.streaming = true
+                        reopenRecoveredStreamPart(host)
                     }
                 }
                 // 读取侧收口存量镜像残留的 requiresAction=true，须在 writeMirror 回写之前完成 ——
@@ -7590,6 +7592,7 @@ export const useAiStore = defineStore('ai', {
             host.messageId = assistantMessageId(runId)
             host.streaming = true
             host.done = false
+            reopenRecoveredStreamPart(host)
             delete host.interrupted
             delete host.interruptedReason
             rememberRecoveryEntries(runId, current)
@@ -8925,6 +8928,7 @@ export const useAiStore = defineStore('ai', {
                 if (joined && (!joined.done || joined.runId === runId)) {
                     joined.streaming = true
                     joined.done = false
+                    reopenRecoveredStreamPart(joined)
                 }
                 return
             }
@@ -8964,6 +8968,7 @@ export const useAiStore = defineStore('ai', {
             if (host && (!host.done || host.runId === runId)) {
                 host.streaming = true
                 host.done = false
+                reopenRecoveredStreamPart(host)
                 // 续收 = 这一轮又有活的驱动：上一段断流事实作废
                 delete host.interrupted
                 delete host.interruptedReason
@@ -9755,6 +9760,7 @@ export const useAiStore = defineStore('ai', {
                 if (joinedHost && !joinedHost.done) {
                     joinedHost.runId = targetRunId
                     joinedHost.streaming = true
+                    reopenRecoveredStreamPart(joinedHost)
                 }
                 return
             }
@@ -9792,6 +9798,9 @@ export const useAiStore = defineStore('ai', {
             // 接管 = 重新建立活连接：上一段断流事实作废（与 `stopped=false` 同处）
             delete assistant.interrupted
             delete assistant.interruptedReason
+            assistant.streaming = true
+            assistant.done = false
+            reopenRecoveredStreamPart(assistant)
             this.loading = true
             this.streamInterrupted = false
             // 新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该

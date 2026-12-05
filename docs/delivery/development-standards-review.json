@@ -15080,6 +15080,33 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本次没有修改编码、流式解析或文本处理。"},
         "verification-review": {"status":"checked","reason":"启动说明来源于历史wire任务、脚本与日志交叉核对；本次新增文档本身未启动服务或执行测试，当前真实启动与健康仍须另行验证。"}
       }
+    },
+    {
+      "fingerprint": "sha256:65a4e17ddf8f1da8d2c8181720640910ea81afbaf6db87aa508a305296e0269f",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核恢复段重开纯函数及loadHistory、restoreInFlightRound、resumeSnapshotStream主/并入、reattachActive接管/并入调用。K3.1 Pro agent-1425初审发现两个分支遗漏和lodash判空问题，DeepSeek返修后连续复核Ready=Yes。IDEA Reformat曾产生不符合项目风格的整文件缩进，已剔除全部格式噪声并复核最终仅语义差异。",
+      "reviewedAt": "2026-12-05T17:55:26+08:00",
+      "reviewer": "K3.1 Pro agent-1425 独立初审与返修复审 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "刷新恢复为在途宿主后，重开尚未结束的末尾text/reasoning段，保留段身份、文本和计时锚。",
+          "reason": "真实C-185复现镜像归一将段置非流式而宿主恢复在流，后续reasoning另起新段形成多卡。",
+          "impact": "仅前端四个恢复边界调用；endedAt、工具段和非在途消息不重开，不改openStreamPart全局条件、后端、SSE或镜像格式。"
+        }
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"四处恢复边界及两类并入/接管分支均在宿主streaming=true/done=false后调用重开，调用顺序与身份边界已复核。"},
+        {"path":"frontend/src/utils/parts.ts","status":"checked","reason":"新增幂等reopenRecoveredStreamPart，仅末尾未结束text/reasoning可重开，lodash isNil处理空数组，其他元数据与全局续段逻辑不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有lodash isNil和parts/store能力，未新增依赖或另写判空工具。"},
+        "java-api-style": {"status":"checked","reason":"前端函数保持项目2空格风格和显式控制块，不修改JSON/API类型；IDEA默认TS风格造成的无关整文件格式变化已全部剔除，最终diff无格式噪声。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"本次没有修改日志、异常或错误提示，恢复失败语义不扩大。"},
+        "toc-interaction": {"status":"checked","reason":"目标是同一连续思考只有一张卡且计时连续；不隐藏真实错误或改变取消语义，真实浏览器验收NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"只恢复前端段级流式事实，不改SSE、持久化、Redis、锁或run身份；直接接管和已有连接并入均保持单驱动。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"后续文本追加到原段，保留已有Unicode文本，不新增截断、转码或解析路径。"},
+        "verification-review": {"status":"checked","reason":"8个直接场景逐方法RED/GREEN，最终vue-tsc、ESLint和npm run build通过；K3初审No、返修复审Yes；真实DeepSeek+Chromium三次独立刷新C185仍NOT_RUN，history仅USER及取消收尾不在本项。"}
+      }
     }
   ]
 }

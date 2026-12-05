@@ -10,7 +10,7 @@
  *
  * 本文件**不依赖 store**（纯函数：入参 message 就地改写、返回 void），便于仓内 vitest 直测。
  */
-import { uniq } from 'lodash'
+import { isNil, uniq } from 'lodash'
 import { toTaskIdText } from '@/utils/task-id'
 import { toSafeEpochMs } from '@/utils/safe-time'
 import {
@@ -179,6 +179,24 @@ export function sealTrailingStreamPart(message: ChatMessage): void {
   if (last && (last.kind === 'text' || last.kind === 'reasoning') && last.streaming) {
     sealStreamPart(last)
   }
+}
+
+/**
+ * 恢复边界：把刷新归一置为非流式的末尾 text/reasoning 段重新打开。
+ * 只改 streaming，保留段身份、计时锚和文本；已结束或跨工具边界时不重开。
+ */
+export function reopenRecoveredStreamPart(message: ChatMessage): void {
+  if (message.streaming !== true || message.done !== false) {
+    return
+  }
+  const last = message.parts[message.parts.length - 1]
+  if (isNil(last) || (last.kind !== 'text' && last.kind !== 'reasoning')) {
+    return
+  }
+  if (last.kind === 'reasoning' && last.endedAt !== undefined) {
+    return
+  }
+  last.streaming = true
 }
 
 /**
