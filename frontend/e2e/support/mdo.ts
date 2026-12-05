@@ -23,7 +23,11 @@ export const API_B = baseOf(process.env.E2E_DEGRADED_API_BASE, 'E2E_DEGRADED_BAC
 
 export interface SseFrame {
   type: string
-  seq?: number
+  /**
+   * 业务帧序号：线上 long → 十进制字符串（{@code AiJsonUtils} 契约）。
+   * 测试侧按字符串逐字比较；需要数值语义（差值/大小）时用 {@code BigInt(seq)}。
+   */
+  seq?: string
   runId?: string
   [key: string]: unknown
 }
@@ -70,8 +74,8 @@ export async function postChat(
 }
 
 /** 归档/回放通道整轮读取（终态轮次读完即收尾）。 */
-export async function eventsRaw(runId: string, lastSeq?: number, base = API): Promise<string> {
-  const suffix = lastSeq === undefined ? '' : `?lastSeq=${Math.max(0, Math.floor(lastSeq))}`
+export async function eventsRaw(runId: string, lastSeq?: string, base = API): Promise<string> {
+  const suffix = lastSeqQuery(lastSeq)
   const res = await aiFetch(`${base}/api/ai/events/${encodeURIComponent(runId)}${suffix}`, {
     signal: AbortSignal.timeout(60_000)
   })
@@ -80,7 +84,7 @@ export async function eventsRaw(runId: string, lastSeq?: number, base = API): Pr
 
 export async function eventsFrames(
   runId: string,
-  lastSeq?: number,
+  lastSeq?: string,
   base = API
 ): Promise<SseFrame[]> {
   return parseSse(await eventsRaw(runId, lastSeq, base))
@@ -197,11 +201,18 @@ export function countType(frames: SseFrame[], type: string): number {
   return frames.filter((frame) => frame.type === type).length
 }
 
-/** 帧序号序列（心跳不占业务序号，故只取带 seq 的帧）。 */
-export function seqs(frames: SseFrame[]): number[] {
+/** 帧序号序列（心跳不占业务序号，故只取带 seq 的帧）；seq 是线上十进制字符串，不做 number 折算。 */
+export function seqs(frames: SseFrame[]): string[] {
   return frames
-    .filter((frame) => typeof frame.seq === 'number')
-    .map((frame) => Number(frame.seq))
+    .filter((frame) => typeof frame.seq === 'string' && /^\d+$/.test(frame.seq))
+    .map((frame) => frame.seq as string)
+}
+
+/** {@code ?lastSeq=} 查询段：只接受十进制字符串，避免 Number/Math.floor 改写线上序号。 */
+function lastSeqQuery(lastSeq?: string): string {
+  if (lastSeq === undefined) return ''
+  if (!/^\d+$/.test(lastSeq)) throw new Error(`lastSeq 必须是十进制字符串，实得 ${lastSeq}`)
+  return `?lastSeq=${lastSeq}`
 }
 
 export async function waitFor(

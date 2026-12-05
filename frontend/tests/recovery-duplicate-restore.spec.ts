@@ -37,7 +37,7 @@ function snapshot(): AiRunCurrent {
     runId: RUN_ID,
     snapshotStatus: 'SUSPENDED',
     awaitingExternal: true,
-    archiveMaxSeq: 7,
+    archiveMaxSeq: '7',
     pendingEntries: [pendingEntry()],
     unresolvedExternal: []
   }
@@ -80,7 +80,7 @@ describe('C-163 · park 收流后的重复快照恢复', () => {
       businessAttemptCount: businessAttempts.mock.calls.length
     }
     expect(evidence).toEqual({
-      lastSeq: [7],
+      lastSeq: ['7'],
       probeCount: 2,
       resumeSnapshotStreamCount: 1,
       reattachActiveCount: 0,
@@ -88,17 +88,17 @@ describe('C-163 · park 收流后的重复快照恢复', () => {
       businessAttemptCount: 1
     })
 
-    current.archiveMaxSeq = 8
-    store.runSeq[RUN_ID] = 8
+    current.archiveMaxSeq = '8'
+    store.runSeq[RUN_ID] = '8'
     await store.restoreSuspendedSnapshot(() => true)
-    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual([7, 8])
+    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual(['7', '8'])
     expect(businessAttempts).toHaveBeenCalledTimes(2)
 
     current.pendingEntries = []
     current.awaitingExternal = false
     await store.restoreSuspendedSnapshot(() => true)
     expect(reattachActive).toHaveBeenCalledTimes(1)
-    expect(reattachActive.mock.calls[0]?.[1]).toMatchObject({ lastSeq: 8 })
+    expect(reattachActive.mock.calls[0]?.[1]).toMatchObject({ lastSeq: '8' })
   })
 
   it('显式用户动作清空同快照去重，允许重新接管', async () => {

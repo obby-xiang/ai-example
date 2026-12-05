@@ -35,7 +35,7 @@ import { installIdentityFixture } from './ai-identity-fixture'
 function mirrorOf(sessionId: string): {
   messages: Array<{ id: string; role: string; content: string; parts: unknown[]; stopped?: boolean }>
   inFlight?: boolean
-  runSeq?: Record<string, number>
+  runSeq?: Record<string, string>
   lastRunId?: string | null
 } | null {
   const raw = sessionStorage.getItem(mirrorStorageKey(sessionId))
@@ -80,7 +80,7 @@ function snapshotOf(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 12,
+    archiveMaxSeq: '12',
     ...overrides
   }
 }
@@ -128,7 +128,7 @@ beforeEach(() => {
   api.deleteHistory.mockResolvedValue({})
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: 0
+    awaitingExternal: false, archiveMaxSeq: '0'
   })
   installIdentityFixture()
 })
@@ -147,7 +147,7 @@ describe('批G · G2：在途轮刷新 ⇒ 静默全量重放续收', () => {
       savedAt: 1,
       lastRunId: 'run-g2',
       inFlight: true,
-      runSeq: { 'run-g2': 12 },
+      runSeq: { 'run-g2': '12' },
       messages: [
         { ...textMessage('u-1', 'user', '这个任务怎么导出'), stopped: undefined },
         { ...textMessage('a-1', 'assistant', '已经写了一部分的正文'), streaming: true }
@@ -160,8 +160,8 @@ describe('批G · G2：在途轮刷新 ⇒ 静默全量重放续收', () => {
     })
     api.runsCurrent.mockResolvedValue(snapshotOf())
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-g2', seq: 1 })
-      handlers.onFrame({ type: 'delta', runId, text: '重放正文', seq: 2 })
+      handlers.onFrame({ type: 'start', runId, sessionId: 's-g2', seq: '1' })
+      handlers.onFrame({ type: 'delta', runId, text: '重放正文', seq: '2' })
       return new Promise(() => {})
     })
 
@@ -170,7 +170,7 @@ describe('批G · G2：在途轮刷新 ⇒ 静默全量重放续收', () => {
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-g2')
     // 全量重放：镜像正文本就滞后，增量续收必有缺口
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 12 })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '12' })
 
     const assistants = store.messages.filter((message) => message.role === 'assistant')
     expect(assistants).toHaveLength(1) // 不新起气泡
@@ -203,7 +203,7 @@ describe('批G · G2：在途轮刷新 ⇒ 静默全量重放续收', () => {
     store.historyLoaded = true
     api.runsCurrent.mockResolvedValue(snapshotOf({ runId: 'run-g2b' }))
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'delta', runId, text: '第一段', seq: 2 })
+      handlers.onFrame({ type: 'delta', runId, text: '第一段', seq: '2' })
       return new Promise(() => {})
     })
 
@@ -251,7 +251,7 @@ describe('批G · G3：历史 + 未被历史覆盖的镜像在途轮合并', () 
       messages: [{ type: 'USER', text: '统计行数' }]
     })
     // 后端已无在途轮（例如轮次刚被后端收尾）：合并结果仍要保住镜像那一轮，随后封口
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0' })
 
     await store.loadHistory()
 
@@ -325,7 +325,7 @@ describe('批G · G4：镜像节流（leading + trailing）与离开页面立即
     store.messages.push(textMessage('u-1', 'user', '问题'))
     await Promise.resolve()
     vi.setSystemTime(2_000_000_050)
-    store.runSeq = { 'run-g4': 7 }
+    store.runSeq = { 'run-g4': '7' }
     store.messages.push(textMessage('a-1', 'assistant', '还没写进去的半截'))
     await Promise.resolve()
     expect(mirrorOf('s-g4b')?.messages).toHaveLength(1)
@@ -334,7 +334,7 @@ describe('批G · G4：镜像节流（leading + trailing）与离开页面立即
 
     const mirror = mirrorOf('s-g4b')
     expect(mirror?.messages).toHaveLength(2)
-    expect(mirror?.runSeq).toMatchObject({ 'run-g4': 7 })
+    expect(mirror?.runSeq).toMatchObject({ 'run-g4': '7' })
   })
 })
 
@@ -545,8 +545,8 @@ describe('批G · S3/S4：停止可见 + 半截正文立即入镜像', () => {
             'tc-rejected-history': { status: 'REJECTED', kind: 'CONFIRM', decision: 'rejected' }
           },
           segments: [
-            { kind: 'text', text: '请确认创建', seq: 0 },
-            { kind: 'tool', toolCallId: 'tc-rejected-history', seq: 1 }
+            { kind: 'text', text: '请确认创建', seq: '0' },
+            { kind: 'tool', toolCallId: 'tc-rejected-history', seq: '1' }
           ]
         },
         {

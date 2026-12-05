@@ -53,7 +53,7 @@ function snapshot(
     pendingEntries: [entry(status)],
     unresolvedExternal: [],
     awaitingExternal: snapshotStatus === 'SUSPENDED',
-    archiveMaxSeq: 4
+    archiveMaxSeq: '4'
   }
 }
 
@@ -123,7 +123,7 @@ beforeEach(() => {
   sse.probeReattach.mockReset()
   sse.probeReattach.mockResolvedValue({ status: 404, preparing: null })
   api.history.mockResolvedValue({ sessionId: 'sess-recovery-terminal', count: 0, messages: [] })
-  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0 })
+  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0' })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.chat.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({})
@@ -222,7 +222,7 @@ describe('恢复读取失败不伪造业务终态', () => {
         runId: 'run-timeout',
         toolCalls: [{ id: 'confirm-1', type: 'function', name: 'start_export', arguments: '{}' }],
         toolCallStates: { 'confirm-1': { status: 'TIMEOUT', kind: 'CONFIRM', decision: 'timeout' } },
-        segments: [{ seq: 1, kind: 'tool', toolCallId: 'confirm-1' }]
+        segments: [{ seq: '1', kind: 'tool', toolCallId: 'confirm-1' }]
       }]
     })
 
@@ -274,8 +274,8 @@ function historyAssistant(outcome: string | null, runId = 'run-1') {
       }
     },
     segments: [
-      { seq: 0, kind: 'text', text: outcome === null ? '当前未决正文' : '历史终态正文' },
-      { seq: 1, kind: 'tool', toolCallId: 'confirm-1' }
+      { seq: '0', kind: 'text', text: outcome === null ? '当前未决正文' : '历史终态正文' },
+      { seq: '1', kind: 'tool', toolCallId: 'confirm-1' }
     ]
   }
 }
@@ -480,7 +480,7 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
     const { store } = refreshedSeed('SUSPENDED')
     vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
     api.history.mockRejectedValueOnce(unavailable())
-    api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), archiveMaxSeq: '0' })
     await store.loadHistory()
     let host = store.messages.find((message) => message.runId === 'run-1') as ChatMessage
     expect(store.recoveryGap).toMatchObject({ reason: 'history-unavailable' })
@@ -507,7 +507,7 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
     store.markRecoveryGap('archive-window')
     host.recoveryGapReason = 'archive-window'
     store.writeMirrorNow()
-    api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), archiveMaxSeq: '0' })
     store.loading = false
     store.suspended = false
     await store.loadHistory()

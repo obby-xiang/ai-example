@@ -275,6 +275,17 @@ function Test-SessionId([string]$sid) {
     return ($value -gt 0)
 }
 
+# 线上 long 是十进制字符串：需要数值语义时一律先严格解析（拒绝小数/布尔/空/溢出），
+# 禁止 [int] 强转（Int32 会溢出）或直接字符串比较（"10" -le "9" 会按字典序误判）。
+function Ai-ToLong([object]$value) {
+    if ($null -eq $value) { throw '期望十进制整数，实得 null' }
+    $text = ([string]$value).Trim()
+    if ($text -notmatch '^-?[0-9]+$') { throw "期望十进制整数，实得 '$text'" }
+    $parsed = [long]0
+    if (-not [long]::TryParse($text, [ref]$parsed)) { throw "整数超出 Int64 范围：$text" }
+    return $parsed
+}
+
 function Ai-NewSid($tag, $identity = $null) {
     $r = Invoke-Api 'POST' '/api/ai/session' $null $identity
     if (-not $r.ok) { throw "POST /api/ai/session（$tag）=> HTTP $($r.status) $($r.text)" }
@@ -613,7 +624,7 @@ function Invoke-AiTurn($sessionId, $message, $context, [scriptblock]$onSuspend, 
         foreach ($f in $batch) {
             $frames.Add($f) | Out-Null
             if ($f.type -eq 'start' -and $f.runId) { $runId = $f.runId }
-            if ($f.seq -and [int]$f.seq -gt $lastSeq) { $lastSeq = [int]$f.seq }
+            if ($null -ne $f.seq) { $seqNow = Ai-ToLong $f.seq; if ($seqNow -gt $lastSeq) { $lastSeq = $seqNow } }
         }
         $term = @($batch | Where-Object { $_.type -eq 'done' -or $_.type -eq 'error' })
         if ($term.Count -gt 0) { break }
@@ -1127,7 +1138,7 @@ try {
     $mi = @($s9.items | Where-Object { $_.defCode -eq 'METRIC_DICT' })
     $ai = @($s9.items | Where-Object { $_.defCode -eq 'ALARM_THRESHOLD' })
     if ($mi.Count -ne 1 -or $ai.Count -ne 1) { throw "作业条目异常: $(@($s9.items).Count) 条" }
-    if ($mi[0].id -ge $ai[0].id) {
+    if ((Ai-ToLong $mi[0].id) -ge (Ai-ToLong $ai[0].id)) {
         throw "依赖拓扑错误：METRIC_DICT 条目 id=$($mi[0].id) 未先于 ALARM_THRESHOLD id=$($ai[0].id)"
     }
     $task9 = GetJson "/api/tasks/$t9"
@@ -1146,11 +1157,11 @@ Say '--- TC10 检查失败明细 + 未上传文件 ---'
 try {
     if (-not $script:tc3JobId) { throw 'TC3 未产出检查作业，无法验证明细' }
     $page = GetJson "/api/jobs/$($script:tc3JobId)/issues?page=0&size=10"
-    if ($page.totalElements -ne 4) { throw "明细总数 $($page.totalElements)，期望 4" }
+    if ((Ai-ToLong $page.totalElements) -ne 4) { throw "明细总数 $($page.totalElements)，期望 4" }
     if ($page.content.Count -ne 4) { throw "首页明细 $($page.content.Count) 条，期望 4" }
     if (@($page.content | Where-Object { $_.jobId -ne $script:tc3JobId }).Count -gt 0) { throw '明细混入其他作业' }
     $page2 = GetJson "/api/jobs/$($script:tc3JobId)/issues?page=0&size=2"
-    if ($page2.content.Count -ne 2 -or $page2.totalElements -ne 4) { throw '明细分页未生效' }
+    if ($page2.content.Count -ne 2 -or (Ai-ToLong $page2.totalElements) -ne 4) { throw '明细分页未生效' }
 
     $t10 = New-ImportTask 'S5B-TC10-未上传' @('PROJECT_ENV')
     $j10 = Start-JobOf $t10 'PRECHECK'
@@ -1262,7 +1273,7 @@ try {
     foreach ($k in @('CNY', 'USD', 'EUR')) {
         if (-not $afterMap.ContainsKey($k)) { throw "缺失 $k" }
         if ($afterMap[$k].id -ne $script:beforeIds12[$k]) { throw "$k 行 id 变化（$( $script:beforeIds12[$k] ) → $($afterMap[$k].id)），upsert 应保留行 id" }
-        if ($afterMap[$k].version -le 1) { throw "$k 版本未递增（$($afterMap[$k].version)）" }
+        if ((Ai-ToLong $afterMap[$k].version) -le 1) { throw "$k 版本未递增（$($afterMap[$k].version)）" }
     }
     if ($afterMap.ContainsKey('JPY') -or $afterMap.ContainsKey('GBP')) { throw '范围内未出现的旧行未被差集删除' }
 
@@ -1357,17 +1368,17 @@ try {
 Say '--- TC20 任务中心（列表/持久化/过滤/转义） ---'
 try {
     $pAll = GetJson '/api/tasks?page=0&size=500'
-    if ($pAll.totalElements -lt 1) { throw '任务列表为空' }
+    if ((Ai-ToLong $pAll.totalElements) -lt 1) { throw '任务列表为空' }
     $types = @($pAll.content | ForEach-Object { $_.task.type } | Sort-Object -Unique)
     if ($types.Count -lt 2) { throw "列表未同时包含导出与导入任务: $($types -join ',')" }
-    $sample = @($pAll.content | Where-Object { $_.task.id -eq $script:tExp4 })[0]
+    $sample = @($pAll.content | Where-Object { [string]$_.task.id -eq [string]$script:tExp4 })[0]
     if ($null -eq $sample) { throw 'TC4 的导出任务不在列表中' }
     if ($sample.itemCount -ne 3) { throw "itemCount=$($sample.itemCount)，期望 3" }
     if ($sample.fileCount -ne 3) { throw "fileCount=$($sample.fileCount)，期望 3" }
     if ($null -eq $sample.latestJob -or $sample.latestJob.status -ne 'COMPLETED') { throw 'latestJob 缺失或状态异常' }
 
     $immediate = PostJson '/api/tasks' @{ type = 'EXPORT'; title = 'S5B-TC20-即时可见' }
-    $found = @((GetJson '/api/tasks?page=0&size=500').content | Where-Object { $_.task.id -eq $immediate.id })
+    $found = @((GetJson '/api/tasks?page=0&size=500').content | Where-Object { [string]$_.task.id -eq [string]$immediate.id })
     if ($found.Count -ne 1) { throw '新建任务未立即出现在任务列表' }
     if ($found[0].task.status -ne 'ACTIVE') { throw "新建任务状态 $($found[0].task.status)" }
     if ($found[0].task.currentStep -ne 'SELECT_DEFS') { throw "新建任务步骤 $($found[0].task.currentStep)" }
@@ -1379,9 +1390,9 @@ try {
     $onlyDone = GetJson '/api/tasks?status=COMPLETED&page=0&size=500'
     if (@($onlyDone.content | Where-Object { $_.task.status -ne 'COMPLETED' }).Count -gt 0) { throw '状态过滤混入非终态任务' }
     $kwHit = GetJson '/api/tasks?keyword=S5B&page=0&size=500'
-    if ($kwHit.totalElements -lt 1) { throw '关键词 S5B 无命中' }
+    if ((Ai-ToLong $kwHit.totalElements) -lt 1) { throw '关键词 S5B 无命中' }
     $kwMiss = GetJson '/api/tasks?keyword=%25&page=0&size=500'
-    if ($kwMiss.totalElements -ne 0) { throw "关键词 % 命中 $($kwMiss.totalElements) 条（LIKE 转义未生效）" }
+    if ((Ai-ToLong $kwMiss.totalElements) -ne 0) { throw "关键词 % 命中 $($kwMiss.totalElements) 条（LIKE 转义未生效）" }
     $script:t20 = $immediate.id
     Ok 'TC20 统一列表/创建即持久化/类型与状态过滤/关键词转义（% 字符 → 0 命中）正确'
 } catch { No 'TC20' $_.Exception.Message }
@@ -1396,7 +1407,7 @@ try {
     $p1 = GetJson '/api/tasks?page=0&size=5'
     $p2 = GetJson '/api/tasks?page=1&size=5'
     if ($p1.content.Count -gt 5) { throw "第 1 页行数 $($p1.content.Count)" }
-    if ($p1.totalElements -lt 5) { throw "totalElements=$($p1.totalElements)" }
+    if ((Ai-ToLong $p1.totalElements) -lt 5) { throw "totalElements=$($p1.totalElements)" }
     if ($p2.content.Count -lt 1) { throw '第 2 页为空（历史任务应超过 5 条）' }
     if ($p1.number -ne 0 -or $p2.number -ne 1) { throw "分页号异常 $($p1.number)/$($p2.number)" }
     $ids1 = @($p1.content | ForEach-Object { $_.task.id })
@@ -1587,7 +1598,7 @@ function Invoke-FormTurn($sessionId, $message, $context, [scriptblock]$onSuspend
         foreach ($f in $batch) {
             $frames.Add($f) | Out-Null
             if ($f.type -eq 'start' -and $f.runId) { $runId = $f.runId }
-            if ($f.seq -and [int]$f.seq -gt $lastSeq) { $lastSeq = [int]$f.seq }
+            if ($null -ne $f.seq) { $seqNow = Ai-ToLong $f.seq; if ($seqNow -gt $lastSeq) { $lastSeq = $seqNow } }
         }
         $term = @($batch | Where-Object { $_.type -eq 'done' -or $_.type -eq 'error' })
         if ($term.Count -gt 0) { break }
@@ -2361,7 +2372,7 @@ try {
     Read-Sse "/api/ai/events/$($script:gf4Run)?lastSeq=$lastSeqGf4" $null @('done', 'error') $cont $null
     # 红队高-3 修复：续跑读到的结局帧/done 帧 seq 回写 gf4LastSeq（记到 done 帧 seq），
     # 使 GF5-A4 用最终 lastSeq 重挂时重放为空，不把 GF4 已见帧误判为新帧
-    foreach ($cf in $cont) { if ($cf.seq -and [int]$cf.seq -gt $script:gf4LastSeq) { $script:gf4LastSeq = [int]$cf.seq } }
+    foreach ($cf in $cont) { if ($null -ne $cf.seq) { $seqNow = Ai-ToLong $cf.seq; if ($seqNow -gt $script:gf4LastSeq) { $script:gf4LastSeq = $seqNow } } }
     $ftr4 = @($cont | Where-Object { $_.type -eq 'frontend_tool_result' })
     if ($ftr4.Count -ne 1 -or $ftr4[0].outcome -ne 'ok') { throw "续跑结局帧异常（$($ftr4.Count) 条，outcome=$($ftr4[0].outcome)，期望恰 1 条 outcome=ok）" }
     if (@($cont | Where-Object { $_.type -eq 'done' }).Count -lt 1) { throw '续跑未到达 done' }
@@ -3041,12 +3052,13 @@ try {
     if (-not $entry23) { throw 'TC23 pendingEntries 缺该 toolCallId（确认卡重建无对象）' }
     if ($entry23.entryStatus -ne 'PENDING') { throw "TC23 条目状态 $($entry23.entryStatus)，期望 PENDING" }
     if ($entry23.kind -ne 'CONFIRM') { throw "TC23 条目 kind=$($entry23.kind)，期望 CONFIRM" }
-    if ([int]$cur23.archiveMaxSeq -lt 1) { throw "TC23 archiveMaxSeq=$($cur23.archiveMaxSeq)，期望 > 0" }
+    $archiveMax23 = Ai-ToLong $cur23.archiveMaxSeq
+    if ($archiveMax23 -lt 1) { throw "TC23 archiveMaxSeq=$($cur23.archiveMaxSeq)，期望 > 0" }
 
     # ④ 差量续收的孤儿过滤（前端 resumeSnapshotStream 的接口级等价）：lastSeq=archiveMaxSeq 时，
     #    重挂只收"新帧"，旧业务帧一律不重发（seq ≤ lastSeq 即孤儿）
-    $brief23 = Read-Sse-Brief "/api/ai/events/$run23`?lastSeq=$([int]$cur23.archiveMaxSeq)" 5000
-    $orphans23 = @($brief23 | Where-Object { $null -ne $_.seq -and [int]$_.seq -le [int]$cur23.archiveMaxSeq })
+    $brief23 = Read-Sse-Brief "/api/ai/events/$run23`?lastSeq=$archiveMax23" 5000
+    $orphans23 = @($brief23 | Where-Object { $null -ne $_.seq -and (Ai-ToLong $_.seq) -le $archiveMax23 })
     if ($orphans23.Count -gt 0) { throw "TC23 差量续收重发了 $($orphans23.Count) 个旧帧（孤儿过滤失效）" }
 
     # ⑤ 用帧里的真实 toolCallId 提交决策（手工构造的 id 只会 409 UNKNOWN_TOOL_CALL）
@@ -3157,9 +3169,9 @@ function Ai-Done($frames) {
     return $d[0]
 }
 function Ai-SeqStrict($frames) {
-    $prev = 0
+    $prev = [long]0
     foreach ($f in @($frames | Where-Object { $null -ne $_.seq })) {
-        $s = [int]$f.seq
+        $s = Ai-ToLong $f.seq
         if ($s -le $prev) { throw "seq 未严格递增：$prev → $s（帧序有洞/回退）" }
         $prev = $s
     }
@@ -3201,8 +3213,8 @@ function Ai-SafetyDump($case, $frames, $needle) {
     }
 }
 function Ai-MaxSeq($frames) {
-    $m = 0
-    foreach ($f in @($frames | Where-Object { $null -ne $_.seq })) { if ([int]$f.seq -gt $m) { $m = [int]$f.seq } }
+    $m = [long]0
+    foreach ($f in @($frames | Where-Object { $null -ne $_.seq })) { $v = Ai-ToLong $f.seq; if ($v -gt $m) { $m = $v } }
     return $m
 }
 function Ai-Run($runId) {
@@ -3415,7 +3427,7 @@ Add-AiCase 'S-05' 'P0' '重连差量续收不重复（lastSeq 续收、正文不
     # 后端不因客户端断开而取消：本轮必须在断连后自行收敛
     Ai-WaitStatus $runId @('DONE', 'FAILED', 'CANCELLED') 30 | Out-Null
     $replay = Ai-Events $runId $lastSeq @('done', 'error')
-    $stale = @($replay | Where-Object { $null -ne $_.seq -and [int]$_.seq -le $lastSeq })
+    $stale = @($replay | Where-Object { $null -ne $_.seq -and (Ai-ToLong $_.seq) -le $lastSeq })
     if ($stale.Count -gt 0) { throw "差量续收重放了 $($stale.Count) 个 seq ≤ lastSeq 的旧帧" }
     if (@($replay | Where-Object { $_.type -eq 'done' }).Count -lt 1) { throw '续收段没有 done（差量续收收不到终态，用户停在"工作中…"）' }
     $dones = @($live | Where-Object { $_.type -eq 'done' }) + @($replay | Where-Object { $_.type -eq 'done' })
@@ -3596,8 +3608,8 @@ Add-AiCase 'S-14' 'P2' '慢订阅者隔离：两路订阅各自拿到完整帧�
     $second = Ai-Events $runId 0 @('done', 'error')
     if ($first.Count -lt 1) { throw '第一路订阅未在窗口内拿到任何帧' }
     if ($firstMs -gt 2000) { throw "第一路首帧延迟 ${firstMs}ms > 2000ms（订阅被拖慢）" }
-    $a = (@($first | Where-Object { $null -ne $_.seq } | ForEach-Object { [int]$_.seq }) | Sort-Object) -join ','
-    $b = (@($second | Where-Object { $null -ne $_.seq } | ForEach-Object { [int]$_.seq }) | Sort-Object) -join ','
+    $a = (@($first | Where-Object { $null -ne $_.seq } | ForEach-Object { Ai-ToLong $_.seq }) | Sort-Object) -join ','
+    $b = (@($second | Where-Object { $null -ne $_.seq } | ForEach-Object { Ai-ToLong $_.seq }) | Sort-Object) -join ','
     if ($a -ne $b) { throw '两路订阅拿到的 seq 集合不同（慢订阅者拖累了投递或有丢帧）' }
     return $null
 }
@@ -3681,10 +3693,10 @@ Add-AiCase 'M-09' 'P1' 'lastSeq 差量 + 孤儿过滤：只回放 seq>K，heartb
     $sid = Ai-NewSid 'm09'
     $turn = Invoke-AiTurn $sid '【AIE2E-M-09】turn-text 请回复一句。' @{ page = 'tasks' } $script:aiContinue 2
     $runId = Ai-RunId $turn.frames
-    $k = [int]([math]::Floor((Ai-MaxSeq $turn.frames) / 2))
+    $k = [long]([math]::Floor((Ai-MaxSeq $turn.frames) / 2))
     if ($k -lt 1) { throw "归档末号太小（$k），差量窗口不成立" }
     $replay = Ai-Events $runId $k @('done', 'error')
-    $stale = @($replay | Where-Object { $null -ne $_.seq -and [int]$_.seq -le $k })
+    $stale = @($replay | Where-Object { $null -ne $_.seq -and (Ai-ToLong $_.seq) -le $k })
     if ($stale.Count -gt 0) { throw "lastSeq=$k 时回放了 $($stale.Count) 个旧帧（孤儿过滤失效）" }
     if (@($replay | Where-Object { $_.type -eq 'heartbeat' }).Count -gt 0) { throw '差量重挂重放了 heartbeat 帧（应过滤）' }
     return $null
@@ -3981,7 +3993,7 @@ Add-AiCase 'H-10' 'P0' '挂起即断连接 + 决策后差量重连（续写原�
     $biz = @($quiet | Where-Object { $_.type -in @('delta', 'tool_start', 'tool_result', 'suspended') })
     if ($biz.Count -gt 0) {
         $maxOld = Ai-MaxSeq $frames
-        $new = @($biz | Where-Object { $null -ne $_.seq -and [int]$_.seq -gt $maxOld })
+        $new = @($biz | Where-Object { $null -ne $_.seq -and (Ai-ToLong $_.seq) -gt $maxOld })
         if ($new.Count -gt 0) { throw "挂起期仍有 $($new.Count) 个新业务帧（人机等待期仍在产帧）" }
     }
     # ② 决策后带 lastSeq 差量续收，且帧序接着原轮（不出现第二个 start）
@@ -3990,7 +4002,7 @@ Add-AiCase 'H-10' 'P0' '挂起即断连接 + 决策后差量重连（续写原�
     if (-not $conf.ok) { throw "POST /api/ai/confirm => HTTP $($conf.status) $($conf.text)" }
     $after = Ai-Events $runId $before @('done', 'error')
     if (@($after | Where-Object { $_.type -eq 'start' }).Count -gt 0) { throw '决策后重连出现第二个 start 帧（新建了一轮/新气泡）' }
-    $seqs = @($after | Where-Object { $null -ne $_.seq } | ForEach-Object { [int]$_.seq })
+    $seqs = @($after | Where-Object { $null -ne $_.seq } | ForEach-Object { Ai-ToLong $_.seq })
     if ($seqs.Count -gt 0 -and ($seqs | Measure-Object -Minimum).Minimum -le $before) {
         throw "决策后差量续收回放了 seq ≤ $before 的旧帧"
     }
@@ -4452,7 +4464,7 @@ Add-AiCase 'T-13' 'P1' '聚合卡主用例：aggregate_sheet 工具帧 → 挂�
     Ai-DoneIsLast $after
     Ai-SeqStrict $after
     if (@($after | Where-Object {
-        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $req.toolCallId -and $_.seq -gt $done.seq
+        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $req.toolCallId -and (Ai-ToLong $_.seq) -gt (Ai-ToLong $done.seq)
     }).Count -gt 0) {
         throw '结局帧落在了 done 之后（终帧不是最后帧）'
     }
@@ -5975,12 +5987,12 @@ Add-AiCase 'W-31' 'P2' '历史分页不改段序：分片拼接 == 全量（offs
     if (-not $req) { throw '未收到 frontend_tool_request' }
     $null = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-w31）' $null
     $all = GetJson "/api/ai/history/${sid}"
-    $total = [int]$all.total
+    $total = Ai-ToLong $all.total
     if ($total -lt 3) { throw "历史只有 $total 条（分页对照无从谈起）" }
     $joined = @()
     for ($off = 0; $off -lt $total; $off += 2) {
         $page = GetJson ("/api/ai/history/${sid}?offset={0}&limit=2" -f $off)
-        if ([int]$page.total -ne $total) { throw "分页 total=$($page.total) 与全量 $total 不一致（切片改写了总量）" }
+        if ((Ai-ToLong $page.total) -ne $total) { throw "分页 total=$($page.total) 与全量 $total 不一致（切片改写了总量）" }
         $joined += @($page.messages | ForEach-Object { $_.type })
     }
     $full = @($all.messages | ForEach-Object { $_.type })
@@ -5993,8 +6005,8 @@ Add-AiCase 'W-32' 'P2' '停止归档幂等：同一 runId 重挂两次帧集相�
     $runId = Ai-StopMidTurn $sid '【AIE2E】turn-text stall-frames=6000 归档幂等。' @{ page = 'tasks' }
     $a = Ai-WaitArchivedDone $runId
     $b = Ai-Events $runId 0 @('done', 'error')
-    $sa = (@($a | ForEach-Object { [int]$_.seq }) | Sort-Object) -join ','
-    $sb = (@($b | ForEach-Object { [int]$_.seq }) | Sort-Object) -join ','
+    $sa = (@($a | ForEach-Object { Ai-ToLong $_.seq }) | Sort-Object) -join ','
+    $sb = (@($b | ForEach-Object { Ai-ToLong $_.seq }) | Sort-Object) -join ','
     if ($sa -ne $sb) { throw "两次重挂帧集不同：[$sa] vs [$sb]" }
     $dones = @(@($a | Where-Object { $_.type -eq 'done' })) + @(@($b | Where-Object { $_.type -eq 'done' }))
     if ($dones.Count -ne 2) { throw "两次重挂合计 done $($dones.Count) 个（期望各 1）" }
@@ -6052,7 +6064,7 @@ Add-AiCase 'W-35' 'P1' '刷新恢复①在途轮发现：客户端断开后 runs
     $cur = Ai-WaitCurrentRun $sid $runId (Get-AiResilienceSeconds 'first-byte-timeout')
     if ($cur.runId -ne $runId) { throw "runs/current 指向 $($cur.runId)，期望 $runId" }
     if ($cur.snapshotStatus -ne 'RUNNING') { throw "断开后快照状态 $($cur.snapshotStatus)，期望 RUNNING（在途轮发现的判据）" }
-    if ([int]$cur.archiveMaxSeq -lt 1) { throw "archiveMaxSeq=$($cur.archiveMaxSeq)，期望 ≥1（无归档则刷新后无从续收）" }
+    if ((Ai-ToLong $cur.archiveMaxSeq) -lt 1) { throw "archiveMaxSeq=$($cur.archiveMaxSeq)，期望 ≥1（无归档则刷新后无从续收）" }
     $null = Ai-Cancel $runId
     $null = Ai-WaitStatus $runId @('CANCELLED') 20
     return $null
@@ -6106,7 +6118,7 @@ Add-AiCase 'W-37' 'P1' '刷新恢复③挂起卡重建：断开后快照条目�
     if ([string]::IsNullOrWhiteSpace([string]$entry.arguments)) { throw '条目缺 arguments（卡面入参无从渲染）' }
     $pend = @(GetJson "/api/ai/pending/$($cr.runId)" | Where-Object { $_.toolCallId -eq $cr.toolCallId })[0]
     if (-not $pend -or $pend.status -ne 'PENDING') { throw '/pending 与 runs/current 不同向（同一挂起两个口径）' }
-    if ([int]$cur.archiveMaxSeq -lt [int]$cr.seq) { throw "archiveMaxSeq=$($cur.archiveMaxSeq) < confirm_request.seq=$($cr.seq)（续收锚点落后于已发帧）" }
+    if ((Ai-ToLong $cur.archiveMaxSeq) -lt (Ai-ToLong $cr.seq)) { throw "archiveMaxSeq=$($cur.archiveMaxSeq) < confirm_request.seq=$($cr.seq)（续收锚点落后于已发帧）" }
     $null = Ai-Cancel $cr.runId
     $null = Ai-WaitStatus $cr.runId @('CANCELLED') 20
     return $null
@@ -6117,14 +6129,14 @@ Add-AiCase 'W-38' 'P2' '刷新恢复④增量续收锚点：以已收末号 last
     $head = New-Object System.Collections.ArrayList
     Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = '【AIE2E】turn-text stall-frames=700 刷新恢复增量续收。'; context = @{ page = 'tasks' } } @('delta') $head
     $runId = Ai-RunId $head
-    $seen = @($head | Where-Object { $null -ne $_.seq } | ForEach-Object { [int]$_.seq })
+    $seen = @($head | Where-Object { $null -ne $_.seq } | ForEach-Object { Ai-ToLong $_.seq })
     if ($seen.Count -eq 0) { throw '断开前未收到任何带序号的帧（锚点无从确定）' }
     $k = ($seen | Measure-Object -Maximum).Maximum
     $cur = GetJson "/api/ai/runs/current?sessionId=$sid"
     if (-not $cur.found) { throw '断开后 runs/current 为空' }
-    if ([int]$cur.archiveMaxSeq -lt $k) { throw "archiveMaxSeq=$($cur.archiveMaxSeq) < 已收末号 $k（锚点落后 ⇒ 续收会重放旧帧）" }
+    if ((Ai-ToLong $cur.archiveMaxSeq) -lt $k) { throw "archiveMaxSeq=$($cur.archiveMaxSeq) < 已收末号 $k（锚点落后 ⇒ 续收会重放旧帧）" }
     $tail = Ai-Events $runId $k @('done', 'error')
-    $old = @($tail | Where-Object { $null -ne $_.seq -and [int]$_.seq -le $k })
+    $old = @($tail | Where-Object { $null -ne $_.seq -and (Ai-ToLong $_.seq) -le $k })
     if ($old.Count -gt 0) { throw "增量续收重放了 $($old.Count) 个旧帧（lastSeq=$k 未生效）" }
     $done = Ai-Done $tail
     if ($done.cancelled -eq $true) { throw '增量续收收尾为 cancelled（未停止的轮被标成取消）' }

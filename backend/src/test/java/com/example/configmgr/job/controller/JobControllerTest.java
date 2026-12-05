@@ -4,6 +4,7 @@ import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.common.ApiResponse;
+import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.export.filter.ExportFilterControl;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
@@ -159,5 +160,37 @@ class JobControllerTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("complete export input");
         verify(jobService, never()).createAndStart(anyLong(), any());
+    }
+
+    @Test
+    void jobDiffReadsStagingRowsInStableIdOrder() {
+        JobService jobService = mock(JobService.class);
+        ConfigStagingRowRepository stagingRows = mock(ConfigStagingRowRepository.class);
+        JobController controller = new JobController(jobService, stagingRows, mock(ExportLaunchService.class),
+                mock(ExportFilterSchemaService.class), mock(ExportFilterOptionService.class),
+                mock(TaskItemRepository.class));
+        Job job = new Job();
+        job.setId(3L);
+        job.setTaskId(9L);
+        when(jobService.findById(3L)).thenReturn(job);
+        ConfigStagingRow first = stagingRow(1L);
+        ConfigStagingRow second = stagingRow(2L);
+        when(stagingRows.findByTaskIdOrderByIdAsc(9L)).thenReturn(List.of(first, second));
+
+        ApiResponse<List<ConfigStagingRow>> response = controller.getDiff(3L);
+
+        assertThat(response.getData()).containsExactly(first, second);
+        verify(stagingRows).findByTaskIdOrderByIdAsc(9L);
+        verify(stagingRows, never()).findByTaskId(anyLong());
+    }
+
+    private ConfigStagingRow stagingRow(long id) {
+        ConfigStagingRow row = new ConfigStagingRow();
+        row.setId(id);
+        row.setTaskId(9L);
+        row.setDefCode("SYS_PARAM");
+        row.setRowKey("ROW_" + id);
+        row.setDataJson("{}");
+        return row;
     }
 }

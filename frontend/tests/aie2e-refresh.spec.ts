@@ -52,7 +52,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 12,
+    archiveMaxSeq: '12',
     ...overrides
   }
 }
@@ -88,7 +88,7 @@ beforeEach(() => {
   api.deleteHistory.mockResolvedValue({})
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: 0
+    awaitingExternal: false, archiveMaxSeq: '0'
   })
   installIdentityFixture()
 })
@@ -119,7 +119,7 @@ describe('R-01（P0）：在途轮刷新不得"只剩用户气泡且无任何提
     expect(store.notice).toBeNull() // 静默续收：无占位文案/横幅
     expect(JSON.stringify(store.messages)).not.toContain('正在重挂')
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 0 }) // 全量重放
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' }) // 全量重放
   }, 20_000)
 })
 
@@ -143,7 +143,7 @@ describe('R-02（P0）：老会话第 2 轮流式刷新 —— 第 1 轮必须�
     writeMirrorFixture(SESSION, {
       inFlight: true,
       lastRunId: 'run-2',
-      runSeq: { 'run-2': 4 },
+      runSeq: { 'run-2': '4' },
       messages: [
         textMessage('u-2', 'user', '再按区域分一下'),
         textMessage('a-2', 'assistant', '正在分…', { streaming: true, done: false })
@@ -180,7 +180,7 @@ describe('R-03（P0）：工具执行中途刷新 —— 卡与说明文字续�
     writeMirrorFixture(SESSION, {
       inFlight: true,
       lastRunId: 'run-3',
-      runSeq: { 'run-3': 5 },
+      runSeq: { 'run-3': '5' },
       messages: [
         textMessage('u-3', 'user', '导出这个任务的清单'),
         {
@@ -194,14 +194,14 @@ describe('R-03（P0）：工具执行中途刷新 —— 卡与说明文字续�
     })
     api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-3' }))
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-3', seq: 4, text: '我先跑一次导出。' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-3', seq: '4', text: '我先跑一次导出。' }))
       handlers.onFrame(frame({
-        type: 'tool_start', runId: 'run-3', seq: 5, toolCallId: 'c3', name: 'start_export', kind: 'CONFIRM'
+        type: 'tool_start', runId: 'run-3', seq: '5', toolCallId: 'c3', name: 'start_export', kind: 'CONFIRM'
       }))
       handlers.onFrame(frame({
-        type: 'tool_result', runId: 'run-3', seq: 6, toolCallId: 'c3', name: 'start_export', result: '作业 9'
+        type: 'tool_result', runId: 'run-3', seq: '6', toolCallId: 'c3', name: 'start_export', result: '作业 9'
       }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-3', seq: 7, cancelled: false }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-3', seq: '7', cancelled: false }))
       return new Promise(() => {})
     })
 
@@ -269,9 +269,9 @@ describe('R-05（P1）：静默接管回到原气泡、无占位前缀、帧数�
     })
     api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-5' }))
     const replayed = [
-      frame({ type: 'delta', runId: 'run-5', seq: 1, text: '完整' }),
-      frame({ type: 'delta', runId: 'run-5', seq: 2, text: '答案' }),
-      frame({ type: 'message_end', runId: 'run-5', seq: 3, chars: 4 })
+      frame({ type: 'delta', runId: 'run-5', seq: '1', text: '完整' }),
+      frame({ type: 'delta', runId: 'run-5', seq: '2', text: '答案' }),
+      frame({ type: 'message_end', runId: 'run-5', seq: '3', chars: 4 })
     ]
     const delivered: unknown[] = []
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
@@ -391,7 +391,7 @@ describe('R-14（P1）：镜像落盘时机（切后台 + 全文比例 + lastRun
     store.sessionId = SESSION
     store.startMirror()
     store.activeRunId = 'run-14'
-    store.runSeq = { 'run-14': 42 }
+    store.runSeq = { 'run-14': '42' }
     store.loading = true
     const onScreen = '第一段正文'.repeat(40) // 200 字
     store.messages = [textMessage('u-14', 'user', '问'), textMessage('a-14', 'assistant', onScreen, {
@@ -415,7 +415,7 @@ describe('R-14（P1）：镜像落盘时机（切后台 + 全文比例 + lastRun
     const saved = mirror?.messages?.[1]?.content ?? ''
     expect(saved.length).toBeGreaterThanOrEqual(Math.floor(store.messages[1]!.content.length * 0.8))
     expect(mirror?.lastRunId).toBe('run-14')
-    expect(mirror?.runSeq).toMatchObject({ 'run-14': 42 })
+    expect(mirror?.runSeq).toMatchObject({ 'run-14': '42' })
     expect(mirror?.inFlight).toBe(true)
   }, 20_000)
 })
@@ -432,11 +432,11 @@ describe('R-18（P2）：续收期间不得出现"当前会话正在进行中"�
     api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-18' }))
     const notices: Array<string | null> = []
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'start', runId: 'run-18', seq: 1 }))
+      handlers.onFrame(frame({ type: 'start', runId: 'run-18', seq: '1' }))
       notices.push(store.notice)
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-18', seq: 2, text: '继续写' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-18', seq: '2', text: '继续写' }))
       notices.push(store.notice)
-      handlers.onFrame(frame({ type: 'done', runId: 'run-18', seq: 3, cancelled: false }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-18', seq: '3', cancelled: false }))
       notices.push(store.notice)
       return new Promise(() => {})
     })
@@ -473,7 +473,7 @@ describe('M-07（P2）：多页签同会话的降级（复制页签不得与原�
     expect(sessionStorage.getItem(sessionIdStorageKey())).toBeNull()
 
     api.chat.mockImplementation((_request: unknown, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'done', runId: 'run-m7', seq: 1, cancelled: false }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-m7', seq: '1', cancelled: false }))
       return Promise.resolve({ terminal: true })
     })
     await store.send('新页签自己的问题')
@@ -503,7 +503,7 @@ describe('Z-06（L-78）：结果视图随历史恢复（刷新后卡面仍是�
       status: 'ok',
       data: { inline: { rows: [{ id: 7, type: 'IMPORT', title: '发布用例', step: 'PUBLISH', status: 'ACTIVE' }] } },
       columns: [
-        { key: 'id', type: 'integer', label: 'i18n:resultview.listTasks.col.id', width: 1 },
+        { key: 'id', type: 'string', label: 'i18n:resultview.listTasks.col.id', width: 1 },
         { key: 'title', type: 'string', label: 'i18n:resultview.listTasks.col.title', width: 5 }
       ],
       fallback: { text: 'i18n:resultview.listTasks.fallback', format: 'plain' },

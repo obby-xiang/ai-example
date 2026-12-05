@@ -415,12 +415,13 @@ class RedisFrameStoreTest {
 	@Test
 	void appendRenewsSessionTtl() {
 		FakeFrameRedis redis = new FakeFrameRedis();
+		this.properties.setSessionTtl(Duration.ofHours(48));
 		RedisFrameStore store = store(redis);
 
 		nextAndAppend(store, "start");
 
 		assertThat(redis.expiry(store.streamKey(RUN_ID)))
-				.as("事件日志与会话同寿（每次 append 续满 session-ttl）")
+				.as("事件日志与会话同寿（每次 append 续满统一后的 session-ttl）")
 				.isEqualTo(Duration.ofHours(24));
 		assertThat(redis.expiry(store.seqKey(RUN_ID)))
 				.as("序号键同口径续期").isEqualTo(Duration.ofHours(24));

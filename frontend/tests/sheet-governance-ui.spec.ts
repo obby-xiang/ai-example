@@ -88,7 +88,7 @@ function armWrite(
   args: Record<string, unknown>,
   toolCallId = 't1'
 ): { message: ChatMessage; frame: Extract<SseFrame, { type: 'frontend_tool_request' }> } {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   const message = store.appendAssistantMessage()
   const frame: Extract<SseFrame, { type: 'frontend_tool_request' }> = {
     type: 'frontend_tool_request',
@@ -96,7 +96,7 @@ function armWrite(
     name,
     args: JSON.stringify(args),
     runId: 'run-1',
-    seq: 2
+    seq: '2'
   }
   applyFrameToParts(message, frame)
   return { message, frame }

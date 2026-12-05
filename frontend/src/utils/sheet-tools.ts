@@ -388,6 +388,84 @@ function isBlank(value: unknown): boolean {
   return text === null || text.trim() === ''
 }
 
+interface DecimalValue {
+  negative: boolean
+  digits: bigint
+  scale: number
+}
+
+/** 十进制文本（允许科学计数法）→ 符号 + 整数位 + scale；解析失败返回 null。 */
+const DECIMAL_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+const MAX_DECIMAL_EXPONENT = 1000
+
+function parseDecimal(text: string): DecimalValue | null {
+  const trimmed = text.trim()
+  if (!DECIMAL_PATTERN.test(trimmed)) {
+    return null
+  }
+  const exponentIndex = trimmed.search(/[eE]/)
+  const mantissa = exponentIndex === -1 ? trimmed : trimmed.slice(0, exponentIndex)
+  const exponentText = exponentIndex === -1 ? null : trimmed.slice(exponentIndex + 1)
+  let exponent = 0
+  if (exponentText !== null) {
+    const exponentNumber = Number(exponentText)
+    if (!Number.isInteger(exponentNumber) || Math.abs(exponentNumber) > MAX_DECIMAL_EXPONENT) {
+      return null
+    }
+    exponent = exponentNumber
+  }
+  const negative = mantissa.startsWith('-')
+  const body = mantissa.startsWith('-') || mantissa.startsWith('+') ? mantissa.slice(1) : mantissa
+  const [whole, fraction = ''] = body.split('.')
+  let digits = BigInt(`${whole || '0'}${fraction}`)
+  let scale = fraction.length - exponent
+  if (scale < 0) {
+    digits *= 10n ** BigInt(-scale)
+    scale = 0
+  }
+  return {negative: negative && digits !== 0n, digits, scale}
+}
+
+function decimalAtScale(value: DecimalValue, scale: number): bigint {
+  const scaled = value.digits * 10n ** BigInt(scale - value.scale)
+  return value.negative ? -scaled : scaled
+}
+
+function compareDecimals(left: DecimalValue, right: DecimalValue): number {
+  const scale = Math.max(left.scale, right.scale)
+  const a = decimalAtScale(left, scale)
+  const b = decimalAtScale(right, scale)
+  return a === b ? 0 : a < b ? -1 : 1
+}
+
+function addDecimals(left: DecimalValue, right: DecimalValue): DecimalValue {
+  const scale = Math.max(left.scale, right.scale)
+  const sum = decimalAtScale(left, scale) + decimalAtScale(right, scale)
+  return {
+    negative: sum < 0n,
+    digits: sum < 0n ? -sum : sum,
+    scale
+  }
+}
+
+function formatDecimal(value: DecimalValue): string {
+  if (value.digits === 0n) {
+    return '0'
+  }
+  const sign = value.negative ? '-' : ''
+  if (value.scale === 0) {
+    return `${sign}${value.digits}`
+  }
+  const text = value.digits.toString().padStart(value.scale + 1, '0')
+  const whole = text.slice(0, text.length - value.scale)
+  const fraction = text.slice(text.length - value.scale).replace(/0+$/, '')
+  return fraction === '' ? `${sign}${whole}` : `${sign}${whole}.${fraction}`
+}
+
+function zeroDecimal(): DecimalValue {
+  return {negative: false, digits: 0n, scale: 0}
+}
+
 function compareValues(a: string, b: string): number {
   if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(a) && /^\d{4}-\d{1,2}-\d{1,2}$/.test(b)) {
     const left = Date.parse(`${a}T00:00:00`)
@@ -396,10 +474,10 @@ function compareValues(a: string, b: string): number {
       return left - right
     }
   }
-  const leftNum = Number(a)
-  const rightNum = Number(b)
-  if (a.trim() !== '' && b.trim() !== '' && Number.isFinite(leftNum) && Number.isFinite(rightNum)) {
-    return leftNum - rightNum
+  const leftDecimal = parseDecimal(a)
+  const rightDecimal = parseDecimal(b)
+  if (leftDecimal !== null && rightDecimal !== null) {
+    return compareDecimals(leftDecimal, rightDecimal)
   }
   return a < b ? -1 : a > b ? 1 : 0
 }
@@ -1356,14 +1434,18 @@ export function readSheetSummaryAsync(
 
 interface MetricValue {
   text: string
-  /** 排序键：count/distinct/sum/blankRate 为数值；min/max 无天然数值序（用 text 比较）。 */
-  order: number | null
+  /** 排序键：count/distinct/blankRate 为 number；sum 为十进制字符串（无可求和数值时为 null）；min/max 用 text 比较。 */
+  order: number | string | null
 }
 
 interface MetricState {
   count: number
   blanks: number
-  sum: number
+  sum: DecimalValue
+  /** 参与求和的有效数值个数（与 blanks/非法值分开计）。 */
+  numericCount: number
+  /** 非空但无法解析为数值的单元格个数（这些值被跳过，不当作 0）。 */
+  invalidCount: number
   min: string | null
   max: string | null
   distinct?: Set<string>
@@ -1373,7 +1455,9 @@ function newMetricState(metrics: readonly string[]): MetricState {
   return {
     count: 0,
     blanks: 0,
-    sum: 0,
+    sum: zeroDecimal(),
+    numericCount: 0,
+    invalidCount: 0,
     min: null,
     max: null,
     ...(metrics.includes('distinct') ? { distinct: new Set<string>() } : {})
@@ -1383,10 +1467,16 @@ function newMetricState(metrics: readonly string[]): MetricState {
 function addMetricValue(state: MetricState, value: unknown, metrics: readonly string[]): void {
   state.count += 1
   const text = cellDisplay(value)
-  if (isBlank(value)) state.blanks += 1
-  if (metrics.includes('sum')) {
-    const num = Number(text)
-    if (Number.isFinite(num)) state.sum += num
+  const blank = isBlank(value)
+  if (blank) state.blanks += 1
+  if (metrics.includes('sum') && !blank) {
+    const decimal = parseDecimal(text)
+    if (decimal === null) {
+      state.invalidCount += 1
+    } else {
+      state.numericCount += 1
+      state.sum = addDecimals(state.sum, decimal)
+    }
   }
   if (text.trim() !== '') {
     if (state.min === null || compareValues(text, state.min) < 0) state.min = text
@@ -1407,8 +1497,14 @@ function metricFromState(state: MetricState, metric: string): MetricValue {
       const rate = state.count === 0 ? 0 : state.blanks / state.count
       return { text: `${Math.round(rate * 100)}%`, order: rate }
     }
-    case 'sum':
-      return { text: `${state.sum}`, order: state.sum }
+    case 'sum': {
+      if (state.numericCount === 0 && state.invalidCount > 0) {
+        // 组内只有非空非法值时没有"真实和"：不伪造 0，也不提供数值排序键。
+        return { text: '—', order: null }
+      }
+      const text = formatDecimal(state.sum)
+      return { text, order: text }
+    }
     case 'min':
       return state.min === null ? { text: '—', order: null } : { text: state.min, order: null }
     case 'max':
@@ -1479,12 +1575,34 @@ interface GroupEntry {
   metrics: Map<string, MetricValue>
 }
 
+function compareMetricOrder(left: number | string, right: number | string): number {
+  if (typeof left === 'number' && typeof right === 'number') {
+    return left - right
+  }
+  if (typeof left === 'string' && typeof right === 'string') {
+    const leftDecimal = parseDecimal(left)
+    const rightDecimal = parseDecimal(right)
+    if (leftDecimal !== null && rightDecimal !== null) {
+      return compareDecimals(leftDecimal, rightDecimal)
+    }
+  }
+  return compareValues(String(left), String(right))
+}
+
 function compareGroupEntries(left: GroupEntry, right: GroupEntry, sort: AggregateSort): number {
   if (sort.kind === 'metric') {
     const leftMetric = left.metrics.get(sort.metric) ?? { text: '', order: null }
     const rightMetric = right.metrics.get(sort.metric) ?? { text: '', order: null }
+    // sum 的 null order = 组内没有有效数值（未知/不可求和）：不得当作 0 参与数值排序，
+    // 且无论升降序都排在可求和组之后，避免未知组挤掉真实 Top-N。
+    if (sort.metric === 'sum' && (leftMetric.order === null || rightMetric.order === null)) {
+      if (leftMetric.order === null && rightMetric.order === null) {
+        return compareValues(left.label, right.label)
+      }
+      return leftMetric.order === null ? 1 : -1
+    }
     const cmp = leftMetric.order !== null && rightMetric.order !== null
-      ? leftMetric.order - rightMetric.order
+      ? compareMetricOrder(leftMetric.order, rightMetric.order)
       : compareValues(leftMetric.text, rightMetric.text)
     // 并列按标签升序，保证输出稳定（不受底层遍历顺序影响）
     if (cmp !== 0) return sort.desc ? -cmp : cmp

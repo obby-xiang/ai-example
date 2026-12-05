@@ -64,15 +64,15 @@ function feedJobResult(
   store: ReturnType<typeof useAiStore>,
   name: StartTool,
   structured: Record<string, unknown>,
-  seq = 1,
+  seq = '1',
   result = '作业已启动（作业 #999），进度由页面展示'
 ): void {
   store.handleFrame({
-    type: 'tool_start', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', args: '{"taskId":7}', runId: 'run-job', seq
+    type: 'tool_start', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', args: '{"taskId":"7"}', runId: 'run-job', seq
   })
   store.handleFrame({
     type: 'tool_result', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', executed: true,
-    outcome: 'ok', result, target: { taskId: '7', ...structured }, runId: 'run-job', seq: seq + 1
+    outcome: 'ok', result, target: { taskId: '7', ...structured }, runId: 'run-job', seq: String(Number(seq) + 1)
   })
 }
 
@@ -87,10 +87,11 @@ beforeEach(() => {
 
 describe('作业 ID 只走结构化事实', () => {
   it.each([
-    ['start_export', 'export.syncJob', 12],
-    ['start_precheck', 'import.syncJob', 31],
-    ['start_import', 'import.syncJob', 32],
-    ['start_publish', 'import.syncJob', 41]
+    ['start_export', 'export.syncJob', '12'],
+    ['start_precheck', 'import.syncJob', '31'],
+    ['start_import', 'import.syncJob', '32'],
+    ['start_publish', 'import.syncJob', '41'],
+    ['start_export', 'export.syncJob', '9007199254740993']
   ] as const)('%s 使用 target.jobId 而不是展示文本', (name, handlerName, jobId) => {
     const handler = vi.fn().mockResolvedValue('ok')
     registerPageHandler(handlerName, handler)
@@ -98,9 +99,9 @@ describe('作业 ID 只走结构化事实', () => {
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    feedJobResult(store, name, { jobId: String(jobId) })
+    feedJobResult(store, name, { jobId })
 
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: 7, jobId }))
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: '7', jobId }))
     unregisterPageHandler(handlerName)
   })
 
@@ -110,21 +111,21 @@ describe('作业 ID 只走结构化事实', () => {
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    feedJobResult(store, 'start_export', {}, 1, '导出作业已启动（作业 #12）')
+    feedJobResult(store, 'start_export', {}, '1', '导出作业已启动（作业 #12）')
 
     expect(handler).not.toHaveBeenCalled()
     expect(jobIdOfToolResult('导出作业已启动（作业 #12）', {})).toBeNull()
     unregisterPageHandler('export.syncJob')
   })
 
-  it.each([null, 0, -1, 1.5, 'abc', '9007199254740993'])('非法 jobId=%s 时不回退文本或误关联', async (jobId) => {
+  it.each([null, 0, -1, 1.5, 'abc', Number.MAX_SAFE_INTEGER + 1])('非法 jobId=%s 时不回退文本或误关联', async (jobId) => {
     const handler = vi.fn()
     registerPageHandler('import.syncJob', handler)
     const watch = vi.spyOn(useTaskStore(), 'watchPublishOutcome')
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    feedJobResult(store, 'start_publish', { jobId }, 1, '发布作业已启动（作业 #41）')
+    feedJobResult(store, 'start_publish', { jobId }, '1', '发布作业已启动（作业 #41）')
     await flushPromises()
 
     expect(handler).not.toHaveBeenCalled()
@@ -138,13 +139,13 @@ describe('作业 ID 只走结构化事实', () => {
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    feedJobResult(store, 'start_export', { jobId: '12' }, 1)
-    feedJobResult(store, 'start_export', { jobId: '13' }, 3)
-    feedJobResult(store, 'start_export', { jobId: '99' }, 1)
-    feedJobResult(store, 'start_export', { jobId: '98' }, 2)
+    feedJobResult(store, 'start_export', { jobId: '12' }, '1')
+    feedJobResult(store, 'start_export', { jobId: '13' }, '3')
+    feedJobResult(store, 'start_export', { jobId: '99' }, '1')
+    feedJobResult(store, 'start_export', { jobId: '98' }, '2')
 
     expect(handler).toHaveBeenCalledTimes(2)
-    expect(handler.mock.calls.map(([args]) => args.jobId)).toEqual([12, 13])
+    expect(handler.mock.calls.map(([args]) => args.jobId)).toEqual(['12', '13'])
     unregisterPageHandler('export.syncJob')
   })
 
@@ -154,8 +155,8 @@ describe('作业 ID 只走结构化事实', () => {
       type: 'ASSISTANT',
       text: '',
       runId: 'run-history-job',
-      segments: [{ kind: 'tool', toolCallId: 'c-history', seq: 0 }],
-      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":7}' }],
+      segments: [{ kind: 'tool', toolCallId: 'c-history', seq: '0' }],
+      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":"7"}' }],
       toolCallStates: {
         'c-history': {
           status: 'EXECUTED', outcome: 'ok', kind: 'CONFIRM',
@@ -188,8 +189,8 @@ describe('作业 ID 只走结构化事实', () => {
     store.sessionId = 's-history-job'
     const entry: AiHistoryMessage = {
       type: 'ASSISTANT', text: '', runId: 'run-history-job',
-      segments: [{ kind: 'tool', toolCallId: 'c-history', seq: 0 }],
-      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":7}' }],
+      segments: [{ kind: 'tool', toolCallId: 'c-history', seq: '0' }],
+      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":"7"}' }],
       toolCallStates: {
         'c-history': {
           status: 'EXECUTED', outcome: 'ok', kind: 'CONFIRM', target: { taskId: '7', jobId: '41' }
@@ -200,12 +201,12 @@ describe('作业 ID 只走结构化事实', () => {
       type: 'TOOL', text: '',
       toolResponses: [{ id: 'c-history', name: 'start_publish', responseData: '发布作业已启动（作业 #999）' }]
     }
-    api.history.mockResolvedValue({ messages: [entry, response], total: 2, hasMore: false, revision: 1 })
+    api.history.mockResolvedValue({ messages: [entry, response], total: '2', hasMore: false, revision: '1' })
     api.runsCurrent.mockResolvedValue({ found: false })
 
     await store.loadHistory()
 
-    expect(watch).toHaveBeenCalledWith(7, 41, expect.any(Object))
+    expect(watch).toHaveBeenCalledWith('7', '41', expect.any(Object))
 
     await store.loadHistory()
     const handlers = watch.mock.calls[0]?.[2] as { onDisposed?: () => void }
@@ -219,9 +220,9 @@ describe('作业 ID 只走结构化事实', () => {
         ...entry,
         toolCallStates: { 'c-history': { status: 'EXECUTED', outcome: 'ok', kind: 'CONFIRM' } }
       }, response],
-      total: 2,
+      total: '2',
       hasMore: false,
-      revision: 2
+      revision: '2'
     })
     await store.loadHistory()
 
@@ -238,8 +239,8 @@ describe('作业 ID 只走结构化事实', () => {
     store.sessionId = 's-history-preflight-retry'
     const entry: AiHistoryMessage = {
       type: 'ASSISTANT', text: '', runId: 'run-history-job',
-      segments: [{ kind: 'tool', toolCallId: 'c-history', seq: 0 }],
-      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":7}' }],
+      segments: [{ kind: 'tool', toolCallId: 'c-history', seq: '0' }],
+      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":"7"}' }],
       toolCallStates: {
         'c-history': {
           status: 'EXECUTED', outcome: 'ok', kind: 'CONFIRM', target: { taskId: '7', jobId: '41' }
@@ -250,7 +251,7 @@ describe('作业 ID 只走结构化事实', () => {
       type: 'TOOL', text: '',
       toolResponses: [{ id: 'c-history', name: 'start_publish', responseData: '发布作业已启动（作业 #999）' }]
     }
-    api.history.mockResolvedValue({ messages: [entry, response], total: 2, hasMore: false, revision: 1 })
+    api.history.mockResolvedValue({ messages: [entry, response], total: '2', hasMore: false, revision: '1' })
     api.runsCurrent.mockResolvedValue({ found: false })
 
     await store.loadHistory()

@@ -126,7 +126,7 @@ export function writeMirrorFixture(
     messages: ChatMessage[]
     inFlight?: boolean
     lastRunId?: string | null
-    runSeq?: Record<string, number>
+    runSeq?: Record<string, string>
   }
 ): void {
   sessionStorage.setItem(mirrorStorageKey(sessionId), JSON.stringify({
@@ -152,7 +152,7 @@ export function writeMirrorFixture(
 export function readMirrorFixture(sessionId: string): {
   lastRunId?: string | null
   inFlight?: boolean
-  runSeq?: Record<string, number>
+  runSeq?: Record<string, string>
   messages?: ChatMessage[]
 } | null {
   const raw = sessionStorage.getItem(mirrorStorageKey(sessionId))

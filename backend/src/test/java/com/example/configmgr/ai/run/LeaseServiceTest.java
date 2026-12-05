@@ -66,12 +66,15 @@ class LeaseServiceTest {
 	/** L1：空键可抢，epoch &gt; 0，TTL = 30s。 */
 	@Test
 	void acquiresAFreeKeyWithAFreshEpochAndTheConfiguredTtl() {
+		this.properties.setSessionTtl(Duration.ofHours(48));
 		Optional<LeaseService.Lease> acquired = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl);
 
 		assertThat(acquired).isPresent();
 		assertThat(acquired.get().epoch()).as("epoch 由 per-run INCR 发放，从 1 起").isPositive();
 		assertThat(acquired.get().owner()).isEqualTo("inst-a");
 		assertThat(this.fake.expiry(KEY)).as("租约 TTL = 传入的 30s").isEqualTo(Duration.ofSeconds(30));
+		assertThat(this.fake.expiry(EPOCH_KEY)).as("计数器 TTL 与会话同寿（48h 配置压到 24h）")
+			.isEqualTo(Duration.ofHours(24));
 		assertThat(this.fake.string(KEY)).isEqualTo(acquired.get().epoch() + "|inst-a");
 		assertThat(this.fake.string(EPOCH_KEY)).as("per-run 计数器（与租约键同槽）").isEqualTo(
 				String.valueOf(acquired.get().epoch()));

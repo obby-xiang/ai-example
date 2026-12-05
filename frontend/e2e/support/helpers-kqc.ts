@@ -244,7 +244,8 @@ export function toolNames(page?: string): Promise<string[]> {
 
 export interface Frame {
   type: string
-  seq?: number
+  /** 业务帧序号：线上 long → 十进制字符串。 */
+  seq?: string
   runId?: string
   [key: string]: unknown
 }

@@ -48,7 +48,7 @@ function noRun(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
@@ -181,13 +181,13 @@ describe('批次3 · 压缩阶段', () => {
       found: true,
       runId: 'run-p2',
       snapshotStatus: 'RUNNING',
-      archiveMaxSeq: 2
+      archiveMaxSeq: '2'
     })
     const reattach = vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
     await store.restoreSnapshotGuarded()
 
     expect(store.preparingRun).toBeNull()
-    expect(reattach).toHaveBeenCalledWith('run-p2', expect.objectContaining({ lastSeq: 2 }))
+    expect(reattach).toHaveBeenCalledWith('run-p2', expect.objectContaining({ lastSeq: '2' }))
   })
 
   it('done 后压缩完成提示不覆盖 unconfirmed / 错误卡（批次2 中性视图优先）', () => {

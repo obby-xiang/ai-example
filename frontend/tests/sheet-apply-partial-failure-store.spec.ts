@@ -112,7 +112,7 @@ describe('R1 应用中途异常的回执', () => {
     }
 
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const message: ChatMessage = store.appendAssistantMessage()
     const frame: Extract<SseFrame, { type: 'frontend_tool_request' }> = {
       type: 'frontend_tool_request',
@@ -120,7 +120,7 @@ describe('R1 应用中途异常的回执', () => {
       name: 'replace_values',
       args: JSON.stringify(args),
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     }
     applyFrameToParts(message, frame)
 
@@ -150,7 +150,7 @@ describe('R1 应用中途异常的回执', () => {
     }
 
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const message: ChatMessage = store.appendAssistantMessage()
     const frame: Extract<SseFrame, { type: 'frontend_tool_request' }> = {
       type: 'frontend_tool_request',
@@ -158,7 +158,7 @@ describe('R1 应用中途异常的回执', () => {
       name: 'replace_values',
       args: JSON.stringify(args),
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     }
     applyFrameToParts(message, frame)
     await store.openWritePreview(message, frame)

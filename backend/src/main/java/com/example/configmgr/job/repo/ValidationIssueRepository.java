@@ -12,7 +12,7 @@ import java.util.List;
 
 public interface ValidationIssueRepository extends JpaRepository<ValidationIssue, Long> {
     List<ValidationIssue> findByJobIdAndDefCode(Long jobId, String defCode);
-    Page<ValidationIssue> findByJobId(Long jobId, Pageable pageable);
+    Page<ValidationIssue> findByJobIdOrderByIdAsc(Long jobId, Pageable pageable);
     long countByJobIdAndSeverity(Long jobId, ValidationIssue.Severity severity);
     void deleteByJobId(Long jobId);
 

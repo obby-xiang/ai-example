@@ -1229,7 +1229,6 @@
     "field": "字段",
     "level": "级别",
     "message": "说明",
-    "sortOrder": "顺序",
     "definition": "配置项",
     "statusLabel": "状态",
     "processed": "已处理",

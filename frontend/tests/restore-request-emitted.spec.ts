@@ -52,7 +52,7 @@ function snapshot(entries: AiRunCurrentEntry[], overrides: Partial<AiRunCurrent>
     unresolvedExternal: entries.filter((item) => item.entryStatus === 'PENDING' && item.kind !== 'BACKEND')
       .map((item) => item.toolCallId),
     awaitingExternal: true,
-    archiveMaxSeq: 5,
+    archiveMaxSeq: '5',
     ...overrides
   }
 }
@@ -137,7 +137,7 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c1'])
     expect(store.suspended).toBe(true)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 5, awaitingInput: true })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: true })
   }, 15000)
 
   it('全 BACKEND 批（awaitingExternal=false）⇒ 不建卡、不置挂起，按在途轮静默全量续收（批G · G2）', async () => {
@@ -158,7 +158,7 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     expect(store.suspended).toBe(false)
     expect(store.notice).toBeNull()
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 5 })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5' })
     expect(api.reattachRun.mock.calls[0]?.[2]?.awaitingInput ?? false).toBe(false)
   }, 15000)
 
@@ -178,7 +178,7 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     expect(toolSegments(store.messages)).toHaveLength(0)
     // I-1（收口修）：无卡 ≠ 无后续帧 —— 仍以 archiveMaxSeq 挂差量续收，等请求帧实时到达
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 5, awaitingInput: false })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: false })
   }, 15000)
 
   it('I-1 回归：卡 1 已决 + 卡 2 未发卡的窗口刷新 → 无卡但已挂流，卡 2 请求帧随后到达即渲染', async () => {
@@ -196,7 +196,7 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     expect(toolSegments(store.messages)).toHaveLength(0)
     expect(store.suspended).toBe(false)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 5, awaitingInput: false })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: false })
     const handlers = api.reattachRun.mock.calls[0]?.[1] as {
       onFrame: (frame: Record<string, unknown>) => void
     }
@@ -209,7 +209,7 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
       toolCallId: 'c2',
       name: 'start_export',
       args: '{"taskId":9}',
-      seq: 6
+      seq: '6'
     })
 
     expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c2'])

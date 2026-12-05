@@ -127,6 +127,16 @@ describe('R-01 Definitions 取消按钮复用 common.action.cancel', () => {
 })
 
 describe('R-02 JobProgress 状态 / 严重度 / 进度 / 通道提示走 locale', () => {
+  it('JobProgress 不再渲染恒空的 sortOrder 列', () => {
+    const wrapper = mount(JobProgress, {
+      props: { job: jobFixture(), issues: [], channel: null },
+      global: { stubs }
+    })
+
+    expect(wrapper.html()).not.toContain('sortOrder')
+    wrapper.unmount()
+  })
+
   it('未知 severity 回落 INFO，不把拼出来的 key 原样上屏', async () => {
     applyLocale('en-US')
     const unknown = { ...issueFixture(), severity: 'SEVERITY' as ValidationIssue['severity'], message: 'odd row' }

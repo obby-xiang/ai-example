@@ -23,8 +23,6 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.util.List;
 import java.util.Map;
 
-import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -72,7 +70,9 @@ class AiControllerRunsCurrentTest {
 			.andExpect(jsonPath("$.data.pendingEntries").isEmpty())
 			.andExpect(jsonPath("$.data.unresolvedExternal").isEmpty())
 			.andExpect(jsonPath("$.data.awaitingExternal").value(false))
-			.andExpect(jsonPath("$.data.archiveMaxSeq").value(0));
+			// archiveMaxSeq 是 Java long → 线上十进制字符串；数字断言会被 MockMvc 重映射而假绿
+			.andExpect(jsonPath("$.data.archiveMaxSeq").isString())
+			.andExpect(jsonPath("$.data.archiveMaxSeq").value("0"));
 	}
 
 	@Test
@@ -108,7 +108,8 @@ class AiControllerRunsCurrentTest {
 			.andExpect(jsonPath("$.data.pendingEntries[0].arguments").value("{}"))
 			.andExpect(jsonPath("$.data.unresolvedExternal[0]").value("c-1"))
 			.andExpect(jsonPath("$.data.awaitingExternal").value(true))
-			.andExpect(jsonPath("$.data.archiveMaxSeq").value(42));
+			.andExpect(jsonPath("$.data.archiveMaxSeq").isString())
+			.andExpect(jsonPath("$.data.archiveMaxSeq").value("42"));
 	}
 
 	@Test
@@ -184,7 +185,9 @@ class AiControllerRunsCurrentTest {
 			.andExpect(jsonPath("$.data.pendingEntries[0].preflight.impact")
 				.value("将发布 1 个配置定义 · 影响 12,480 行数据"))
 			.andExpect(jsonPath("$.data.pendingEntries[0].preflight.checks[0].name").value("任务存在"))
-			.andExpect(jsonPath("$.data.pendingEntries[0].preflight.target.taskId").value(7))
+			// preflight.target.taskId 在线上是字符串（long → string），钉类型与字面值
+			.andExpect(jsonPath("$.data.pendingEntries[0].preflight.target.taskId").isString())
+			.andExpect(jsonPath("$.data.pendingEntries[0].preflight.target.taskId").value("7"))
 			.andExpect(jsonPath("$.data.awaitingExternal").value(true));
 	}
 
@@ -206,13 +209,12 @@ class AiControllerRunsCurrentTest {
 		PendingToolCall call = pending("c-1", PendingToolCall.PENDING, PendingToolCall.KIND_CONFIRM);
 		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(call));
 
-		// 未发射（旧实例 / 还没轮到的卡）：req=false、reqAtMs=null（**键仍在、值为 null** ——
-		// N-1：`doesNotExist()` 对显式 null 与缺键都通过，区分不开，故用 nullValue() 断言"键在而值空"）
+		// 未发射（旧实例 / 还没轮到的卡）：req=false；reqAtMs 为 null 时被全局 NON_NULL 省略，
+		// 实际形状是"缺键"而非"键在值空"——未知只能表现为缺键，绝不折算成 0。
 		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].req").value(false))
-			.andExpect(jsonPath("$.data.pendingEntries[0].reqAtMs").value(nullValue()))
-			.andExpect(jsonPath("$.data.pendingEntries[0].keys()").value(hasItem("reqAtMs")));
+			.andExpect(jsonPath("$.data.pendingEntries[0].reqAtMs").doesNotExist());
 
 		// 发射后：req=true + 置位时刻
 		call.setReq(Boolean.TRUE);
@@ -220,7 +222,8 @@ class AiControllerRunsCurrentTest {
 		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.pendingEntries[0].req").value(true))
-			.andExpect(jsonPath("$.data.pendingEntries[0].reqAtMs").value(1_790_000_000_000L));
+			.andExpect(jsonPath("$.data.pendingEntries[0].reqAtMs").isString())
+			.andExpect(jsonPath("$.data.pendingEntries[0].reqAtMs").value("1790000000000"));
 	}
 
 	@Test
@@ -257,8 +260,8 @@ class AiControllerRunsCurrentTest {
 	 * AR-10（批次3 补齐）：24h <b>只可见化</b> —— 卡面剩余时间只能来自后端对
 	 * {@code ai:run:<runId>} 的只读 {@code PTTL} 推导，前端不得用 24h 常量另算一套。
 	 *
-	 * <p>本用例锁两件事：① 已知剩余寿命 ⇒ 两个 additive 键（剩余毫秒 + 到期时刻）随载荷下发；
-	 * ② 读不到（键刚过期 / 读失败 / 无 TTL）⇒ 键仍在、值为 null（"未知"，不是 0）。
+	 * <p>本用例锁两件事：① 已知剩余寿命 ⇒ 两个 additive 键（剩余毫秒 + 到期时刻）按十进制字符串随载荷下发；
+	 * ② 读不到（键刚过期 / 读失败 / 无 TTL）⇒ 值为 null 被全局 NON_NULL 省略为缺键（"未知"，不是 0）。
 	 */
 	@Test
 	void snapshotTtlRemainingIsExposedWithoutTouchingTheTtl() throws Exception {
@@ -269,22 +272,25 @@ class AiControllerRunsCurrentTest {
 		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.found").value(true))
-			.andExpect(jsonPath("$.data.snapshotRemainingMs").value(3_600_000))
-			.andExpect(jsonPath("$.data.snapshotExpiresAt").isNumber());
+			// snapshotRemainingMs/snapshotExpiresAt 都是 Long（线上十进制字符串）
+			.andExpect(jsonPath("$.data.snapshotRemainingMs").isString())
+			.andExpect(jsonPath("$.data.snapshotRemainingMs").value("3600000"))
+			.andExpect(jsonPath("$.data.snapshotExpiresAt").isString());
 
-		// 未知寿命：两键都在、值为 null —— 前端据此"不显示时间"，绝不折算成 0（0 = 引导用户以为已到期）
+		// 未知寿命：两键为 null，被全局 NON_NULL 省略 ⇒ 缺键 —— 前端据此"不显示时间"，
+		// 绝不折算成 0（0 = 引导用户以为已到期）
 		when(this.runStore.runKeyTtlRemainingMs("r-1")).thenReturn(null);
 		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.snapshotRemainingMs").value(nullValue()))
-			.andExpect(jsonPath("$.data.snapshotExpiresAt").value(nullValue()));
+			.andExpect(jsonPath("$.data.snapshotRemainingMs").doesNotExist())
+			.andExpect(jsonPath("$.data.snapshotExpiresAt").doesNotExist());
 
-		// 空态分支同样键在值 null（保持形状稳定，前端无需分支判键是否存在）
+		// 空态分支同样缺键（未知不伪装成 0）
 		when(this.runStore.sessionCurrentRunId("1002")).thenReturn(null);
 		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1002"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.snapshotRemainingMs").value(nullValue()))
-			.andExpect(jsonPath("$.data.snapshotExpiresAt").value(nullValue()));
+			.andExpect(jsonPath("$.data.snapshotRemainingMs").doesNotExist())
+			.andExpect(jsonPath("$.data.snapshotExpiresAt").doesNotExist());
 	}
 
 	/**
@@ -304,7 +310,8 @@ class AiControllerRunsCurrentTest {
 
 		mvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.archiveMaxSeq").value(77));
+			.andExpect(jsonPath("$.data.archiveMaxSeq").isString())
+			.andExpect(jsonPath("$.data.archiveMaxSeq").value("77"));
 	}
 
 	/** I-1：末号读失败不得回 0（前端会当全量回放锚点）；端点必须 503 + degraded。 */

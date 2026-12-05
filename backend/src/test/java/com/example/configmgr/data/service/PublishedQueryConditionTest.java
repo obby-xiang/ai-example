@@ -18,9 +18,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * S5.a 用例（移植自 glm-5.3 {@code ConfigDataServiceTest}）：已发布数据的查询条件引擎。
  *
  * <p>glm 侧被测类是 {@code ConfigDataService#queryPublished(code, List<ConditionDTO.Condition>)}；
- * 本仓库同职责的实现是 {@link ConfigDataService#findPagedFiltered} / {@link ConfigDataService#countFiltered}
- * 与 {@link ConditionEvaluator}（导出作业、{@code /count}、列表端点三处同源）。故断言直接落在这一对上，
- * 条件对象用 {@link QueryCondition}。
+ * 本仓库同职责的实现是 {@link ConfigDataService#findPagedFiltered} 与 {@link ConditionEvaluator}
+ * （导出作业与列表端点同源）。故断言直接落在这一对上，条件对象用 {@link QueryCondition}。
  *
  * <p><b>条件模型差异（改写点）</b>：
  * <ul>
@@ -57,8 +56,6 @@ class PublishedQueryConditionTest {
     void noConditionReturnsAllPublishedRows() {
         assertThat(rows(SYS_PARAM, null)).hasSize(40);
         assertThat(rows(METRIC_DICT, null)).hasSize(30);
-        // 列表口径与 /count 口径同源（同一份过滤逻辑），命中数必须相等
-        assertThat(dataService.countFiltered(SYS_PARAM, null, null)).isEqualTo(40);
     }
 
     // ── 用例 2：文本 CONTAINS ──
@@ -174,7 +171,7 @@ class PublishedQueryConditionTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("BETWEEN");
 
-        assertThatCode(() -> dataService.countFiltered(SYS_PARAM, null, field("paramKey", "  ", "a")))
+        assertThatCode(() -> dataService.findPagedFiltered(SYS_PARAM, null, field("paramKey", "  ", "a"), 0, 10))
                 .as("空白操作符仍是'该字段不参与过滤'的既有口径，不得被本守卫误伤")
                 .doesNotThrowAnyException();
     }

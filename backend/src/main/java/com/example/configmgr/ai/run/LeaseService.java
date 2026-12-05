@@ -1559,14 +1559,12 @@ public class LeaseService {
 	}
 
 		/**
-	 * 计数器 TTL = min(session-ttl, 7 天)，至少 1ms；真实取号时续期。
+	 * 计数器 TTL = {@code app.ai.session-ttl} 的有效值（统一压到 24h 上限），至少 1ms；真实取号时续期。
 	 */
 	private long epochTtlMillis() {
-		Duration sessionTtl = this.properties.getSessionTtl();
 		// 下限 1ms：{@code session-ttl} 被配成 0/负时，{@code PEXPIRE 0} 会当场删掉计数器 ——
 		// 那正是 N-1 要消灭的"计数器比 fence 先死"。与其它 TTL 口径统一为"至少 1ms"。
-		long effective = Math.max(1L, ObjectUtils.getIfNull(sessionTtl, () -> Duration.ofHours(24)).toMillis());
-		return Math.min(effective, Duration.ofDays(7).toMillis());
+		return Math.max(1L, this.properties.getEffectiveSessionTtl().toMillis());
 	}
 
 	/**

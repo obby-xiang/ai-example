@@ -60,7 +60,7 @@ export interface ConfigDefinition {
     deps?: string | null
     keyword?: string | null
     fields: ConfigField[]
-    /** LocalDateTime → `yyyy-MM-dd HH:mm:ss`（AiJsonUtils.OBJECT_MAPPER 的固定秒级格式） */
+    /** 服务端只读 ISO 本地时间 `yyyy-MM-dd'T'HH:mm:ss`（写请求中的同名字段不参与反序列化） */
     createdAt?: string
     updatedAt?: string
 }

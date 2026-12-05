@@ -1,7 +1,9 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -33,7 +35,9 @@ class CreateTaskDraftStoreAtomicTtlTest {
 
     private static final long TASK_ID = 42L;
 
-    private static final Duration TTL = Duration.ofMinutes(30);
+    private static final Duration TTL = Duration.ofHours(48);
+
+    private static final Duration EXPECTED_TTL = Duration.ofHours(24);
 
     private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -43,12 +47,16 @@ class CreateTaskDraftStoreAtomicTtlTest {
 
     private final RunStore runStore = mock(RunStore.class);
 
-    private final String key = CreateTaskDraftStore.sessionKey(SESSION_ID);
+    private RequestContextUtils.SafeCloseable identity;
+
+    private String key;
 
     private CreateTaskDraftStore store;
 
     @BeforeEach
     void setUp() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+        this.key = CreateTaskDraftStore.sessionKey(SESSION_ID);
         ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
         when(redisProvider.getIfAvailable()).thenReturn(this.redis);
         ObjectProvider<RunStore> runStoreProvider = mock(ObjectProvider.class);
@@ -63,6 +71,11 @@ class CreateTaskDraftStoreAtomicTtlTest {
         this.store = new CreateTaskDraftStore(redisProvider, properties, runStoreProvider);
     }
 
+    @AfterEach
+    void tearDown() {
+        this.identity.close();
+    }
+
     @Test
     void saveWritesValueAndTtlInOneSingleKeyCommand() {
         this.store.save(RUN_ID, TASK_ID, List.of("CURRENCY"));
@@ -72,10 +85,11 @@ class CreateTaskDraftStoreAtomicTtlTest {
         verify(this.redis).execute(any(RedisScript.class), keys.capture(), args.capture());
 
         assertThat(keys.getValue()).containsExactly(this.key);
-        assertThat(args.getValue()).hasSize(3);
+        assertThat(args.getValue()).hasSize(4);
         assertThat(args.getValue()[0]).isEqualTo(Long.toString(TASK_ID));
-        assertThat(args.getValue()[2]).isEqualTo(Long.toString(TTL.toMillis()));
-        CreateTaskDraftStore.Draft written = parseDraft(String.valueOf(args.getValue()[1]));
+        assertThat(String.valueOf(args.getValue()[1])).isEmpty();
+        assertThat(args.getValue()[3]).isEqualTo(Long.toString(EXPECTED_TTL.toMillis()));
+        CreateTaskDraftStore.Draft written = parseDraft(String.valueOf(args.getValue()[2]));
         assertThat(written.defCodes()).containsExactly("CURRENCY");
 
         verify(this.hashOps, never()).put(anyString(), any(), any());
@@ -109,7 +123,7 @@ class CreateTaskDraftStoreAtomicTtlTest {
         verify(this.redis).execute(any(RedisScript.class), anyList(), args.capture());
         CreateTaskDraftStore.Draft merged = parseDraft(String.valueOf(args.getValue()[1]));
         assertThat(merged.defCodes()).containsExactly("CURRENCY", "DOC_TYPE");
-        assertThat(args.getValue()[2]).isEqualTo(Long.toString(TTL.toMillis()));
+        assertThat(args.getValue()[2]).isEqualTo(Long.toString(EXPECTED_TTL.toMillis()));
         verify(this.hashOps, never()).put(anyString(), any(), any());
         verify(this.redis, never()).expire(anyString(), any(Duration.class));
     }

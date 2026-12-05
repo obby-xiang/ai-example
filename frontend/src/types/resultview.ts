@@ -44,8 +44,6 @@ export interface ResultViewColumn {
     type: ResultViewColumnType
     /** 列头文案：i18n key（`i18n:` 前缀）或业务字段码；缺省 = key 原样展示 */
     label?: string
-    /** 语义格式（`number:2` / `date` / `datetime` …）；禁 pattern 串 */
-    format?: string
     /** 相对权重 1..12 */
     width?: number
     align?: 'left' | 'right' | 'center'

@@ -61,7 +61,8 @@ export function createExportFilterFormPlan(
         let sectionPending = true
         entry.fields.forEach((field) => {
             if (field.key === 'taxCalcCommunityCode'
-                && ((entry.level === 'TAX_UNIT' && useCommonField) || entry.level !== 'TAX_UNIT')) {
+                && ((entry.level === 'TAX_UNIT' && useCommonField)
+                    || (entry.level !== undefined && entry.level !== 'TAX_UNIT'))) {
                 return
             }
             const formKey = `def${entryIndex}_${field.key}`

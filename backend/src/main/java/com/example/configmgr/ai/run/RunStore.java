@@ -21,7 +21,9 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -172,6 +174,13 @@ public class RunStore {
     public static final String RUN_LIST_INDEX_PREFIX = "ai:runs:";
 
     private static final int RECOVERY_RECONCILE_BATCH = 64;
+
+    /**
+     * 持久化快照的严格读取器：字段拼错（出现未知键）必须解析失败，不得静默忽略。
+     */
+    private static final ObjectReader SNAPSHOT_READER = AiJsonUtils.OBJECT_MAPPER
+            .readerFor(RunSnapshot.class)
+            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     /**
      * 列表单页默认条数（也是缺省上限的基准）：列表读取与逐条投影必须同时有界。
@@ -2860,7 +2869,7 @@ public class RunStore {
         }
         RunSnapshot snapshot;
         try {
-            snapshot = AiJsonUtils.OBJECT_MAPPER.readValue(raw, RunSnapshot.class);
+            snapshot = SNAPSHOT_READER.readValue(raw);
         } catch (Exception ex) {
             // 值损坏 = 数据问题，不是依赖不可用：保持 IllegalStateException（不得转成 503）
             throw new IllegalStateException("Failed to read run snapshot " + runId, ex);

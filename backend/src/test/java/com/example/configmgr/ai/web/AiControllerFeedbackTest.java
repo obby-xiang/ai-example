@@ -146,6 +146,26 @@ class AiControllerFeedbackTest {
 	}
 
 	@Test
+	void nonIntegralRatingIsRejectedWithoutAnyDbWrite() throws Exception {
+		asUserA(() -> {
+			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
+					.content("{\"messageId\":\"m-9\",\"sessionId\":\"1001\",\"rating\":1.9}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)
+					.content("{\"messageId\":\"m-9\",\"sessionId\":\"1001\",\"rating\":-0.9}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+		});
+
+		verify(this.feedbackRepository, never()).save(any());
+		verify(this.feedbackRepository, never()).delete(any());
+		verify(this.feedbackRepository, never())
+			.findByMessageIdAndTenantIdAndUserId(anyString(), anyLong(), anyLong());
+	}
+
+	@Test
 	void invalidPayloadRejectedWith400() throws Exception {
 		asUserA(() -> {
 			this.mockMvc.perform(post("/api/ai/feedback").contentType(MediaType.APPLICATION_JSON)

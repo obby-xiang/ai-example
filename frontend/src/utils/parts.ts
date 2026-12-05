@@ -162,7 +162,7 @@ export function reasoningElapsedMs(part: ReasoningPart, nowMs: number): number |
     }
     return confirmed
   }
-  if (typeof part.lastFrameAt === 'number' && Number.isFinite(part.lastFrameAt)) {
+  if (lastFrameAt !== null) {
     return confirmed
   }
   return null
@@ -1212,7 +1212,7 @@ export function deriveCopyText(message: ChatMessage): string {
 }
 
 /** 该帧是否已应用过（消息级幂等记账，R2-1：只去重、不做连续性判定）。 */
-export function alreadyApplied(message: ChatMessage, seq: number): boolean {
+export function alreadyApplied(message: ChatMessage, seq: string): boolean {
   return Array.isArray(message.appliedSeqs) && message.appliedSeqs.includes(seq)
 }
 
@@ -1226,7 +1226,7 @@ export function alreadyApplied(message: ChatMessage, seq: number): boolean {
 export const APPLIED_SEQ_WINDOW = 64
 
 /** 记账一条已应用的帧序号（幂等；保留最近 {@link APPLIED_SEQ_WINDOW} 条，仍按成员去重）。 */
-export function markApplied(message: ChatMessage, seq: number): void {
+export function markApplied(message: ChatMessage, seq: string): void {
   if (!Array.isArray(message.appliedSeqs)) {
     message.appliedSeqs = []
   }

@@ -99,7 +99,7 @@ beforeEach(() => {
   api.health.mockResolvedValue(healthFixture())
   api.history.mockResolvedValue({ sessionId: 's', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
-    found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: 0
+    found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: '0'
   })
   api.chat.mockResolvedValue(undefined)
   api.cancel.mockResolvedValue({ cancelled: true })
@@ -128,7 +128,7 @@ describe('C5-01 无会话：新建对话后回到空态（不留在旧会话的�
     const store = useAiStore()
     const oldSession = store.sessionId
     // 新建对话要拿**新**号：显式声明下一次发号的返回值（同一身份默认重复取号稳定）
-    queueNextSessionId(Number(oldSession) + 1)
+    queueNextSessionId((BigInt(oldSession) + 1n).toString())
     store.messages = [buildMessage([{ kind: 'text', seg: 0, text: '上一会话的答案', streaming: false }])]
     store.historyLoaded = true
     const wrapper = await mountPanel()

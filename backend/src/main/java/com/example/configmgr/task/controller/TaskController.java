@@ -31,6 +31,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -56,8 +57,8 @@ public class TaskController {
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        Task.TaskType tt = StringUtils.isBlank(type) ? null : Task.TaskType.valueOf(type.toUpperCase());
-        Task.TaskStatus st = StringUtils.isBlank(status) ? null : Task.TaskStatus.valueOf(status.toUpperCase());
+        Task.TaskType tt = StringUtils.isBlank(type) ? null : taskTypeOf(type);
+        Task.TaskStatus st = StringUtils.isBlank(status) ? null : taskStatusOf(status);
         Page<Task> result = taskService.search(tt, st, keyword, PageRequest.of(page, size));
         return ApiResponse.ok(result.map(this::toSummary));
     }
@@ -84,10 +85,52 @@ public class TaskController {
 
     @PostMapping
     public ResponseEntity<ApiResponse<Task>> create(@RequestBody Map<String, String> body) {
-        Task.TaskType type = Task.TaskType.valueOf(body.getOrDefault("type", "EXPORT"));
-        String title = body.getOrDefault("title", (type == Task.TaskType.EXPORT ? "导出任务" : "导入任务"));
+        String rawType = body.get("type");
+        if (StringUtils.isBlank(rawType)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.TASK_TYPE_INVALID,
+                    "Task type must be EXPORT or IMPORT");
+        }
+        Task.TaskType type = taskTypeOf(rawType);
+        String title;
+        if (body.containsKey("title")) {
+            title = body.get("title");
+            if (StringUtils.isBlank(title)) {
+                throw new CodedIllegalArgumentException(ErrorCodes.TASK_TITLE_EMPTY,
+                        "Task title must not be blank");
+            }
+        } else {
+            title = type == Task.TaskType.EXPORT ? "导出任务" : "导入任务";
+        }
         Task task = taskService.create(type, title);
         return ResponseEntity.status(201).body(ApiResponse.ok(task));
+    }
+
+    private static Task.TaskType taskTypeOf(String raw) {
+        String normalized = StringUtils.trimToNull(raw);
+        if (normalized == null) {
+            throw new CodedIllegalArgumentException(ErrorCodes.TASK_TYPE_INVALID,
+                    "Task type must be EXPORT or IMPORT");
+        }
+        try {
+            return Task.TaskType.valueOf(normalized.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new CodedIllegalArgumentException(ErrorCodes.TASK_TYPE_INVALID,
+                    "Task type must be EXPORT or IMPORT: " + raw, ex);
+        }
+    }
+
+    private static Task.TaskStatus taskStatusOf(String raw) {
+        String normalized = StringUtils.trimToNull(raw);
+        if (normalized == null) {
+            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                    "Task status must not be blank");
+        }
+        try {
+            return Task.TaskStatus.valueOf(normalized.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                    "Unknown task status: " + raw, ex);
+        }
     }
 
     @GetMapping("/{id}")

@@ -63,7 +63,7 @@ function requestFrame(toolCallId: string, runId: string): ToolRequestFrame {
     args: '{}',
     timeoutSeconds: 120,
     runId,
-    seq: 2
+    seq: '2'
   }
 }
 
@@ -84,7 +84,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0
+    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.frontendToolResult.mockResolvedValue({})
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
@@ -110,11 +110,11 @@ function runFastRound(
 ): ChatMessage {
   store.loading = true
   const host = store.appendAssistantMessage('')
-  store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: 1 })
-  store.handleFrame({ type: 'delta', runId, text: '刚完成的回答', seq: 2 })
+  store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: '1' })
+  store.handleFrame({ type: 'delta', runId, text: '刚完成的回答', seq: '2' })
   store.handleFrame(terminal === 'done'
-    ? { type: 'done', runId, seq: 3 }
-    : { type: 'error', runId, code: 'MODEL_FAILED', message: '模型调用失败', seq: 3 })
+    ? { type: 'done', runId, seq: '3' }
+    : { type: 'error', runId, code: 'MODEL_FAILED', message: '模型调用失败', seq: '3' })
   return host
 }
 

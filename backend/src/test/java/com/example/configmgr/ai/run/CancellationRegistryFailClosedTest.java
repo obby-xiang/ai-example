@@ -2,16 +2,21 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.RedisDegradation;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -56,6 +61,25 @@ class CancellationRegistryFailClosedTest {
 
 		assertThat(registry.cancelState(RUN_ID)).as("本地已取消是确定的，不依赖 Redis")
 			.isEqualTo(CancellationRegistry.CancelState.CANCELLED);
+	}
+
+	@Test
+	void cancelFlagTtlIsCappedAtTheUnifiedSessionTtl() {
+		StringRedisTemplate redis = mock(StringRedisTemplate.class);
+		ValueOperations<String, String> values = mock(ValueOperations.class);
+		when(redis.opsForValue()).thenReturn(values);
+		this.properties.setSessionTtl(Duration.ofHours(48));
+		CancellationRegistry registry = new CancellationRegistry(redis, this.properties);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			registry.register(RUN_ID);
+
+			registry.cancel(RUN_ID, "inst-a");
+		}
+
+		ArgumentCaptor<Duration> ttl = ArgumentCaptor.forClass(Duration.class);
+		verify(values).set(anyString(), anyString(), ttl.capture());
+		assertThat(ttl.getValue()).as("取消旗标与会话同寿：统一压到 24h")
+			.isEqualTo(Duration.ofHours(24));
 	}
 
 	@Test

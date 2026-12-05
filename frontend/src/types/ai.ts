@@ -173,12 +173,13 @@ export interface AiHealth {
   suspendPoolSize: number
   activeSuspendGates: number
   heldSessions: number
-  sessionLockRenewals: number
+  /** Long 十进制字符串（计数只展示，不做算术）。 */
+  sessionLockRenewals: string
   /**
    * 会话锁**累计丢锁**次数（续期失败：脚本返 0 或异常）—— additive 观测键。
-   * 计数是进程内累计值（不随轮次释放回落）。
+   * 计数是进程内累计值（不随轮次释放回落）；Long 十进制字符串。
    */
-  sessionLockLost?: number
+  sessionLockLost?: string
   /**
    * 会话锁已降级（跨实例互斥失效，仅剩进程内单值门）—— additive 观测键。
    * 两条来源：①累计丢锁 > 0；②取门时锁服务不可确认（只置持有者降级、不累加丢锁计数）。
@@ -278,11 +279,12 @@ export interface AiHistoryMessage extends MessageTruncationFields {
     kind: 'text' | 'reasoning' | 'tool'
     text?: string | null
     toolCallId?: string | null
-    seq: number | string
-    /** 本段真实 SSE 帧时刻（后端 Long 字符串或旧 number）；缺省 = 无时间证据，不显示耗时。 */
-    startedAt?: number | string
-    endedAt?: number | string
-    lastFrameAt?: number | string
+    /** 该段首帧的 Long 十进制字符串序号（历史恢复的段序身份）。 */
+    seq: string
+    /** 本段真实 SSE 帧时刻（后端 Long 十进制字符串）；边界用 `toSafeEpochMs` 归一为内部 number。 */
+    startedAt?: string
+    endedAt?: string
+    lastFrameAt?: string
   }>
   /** 失败终帧的机器码与诊断原文；空白正文的失败条目也据此保留并重建错误卡。 */
   errorCode?: string
@@ -411,9 +413,9 @@ export interface AiHistory {
   truncated?: boolean
   /**
    * R-154 #16 additive：窗口内条目总数（不受本次切片影响）。
-   * 缺省 = 旧后端不支持分页（等价于本次返回即全量）。
+   * 后端 Long 输出十进制字符串；缺省 = 旧后端不支持分页（等价于本次返回即全量）。
    */
-  total?: number
+  total?: string
   /** 本次切片之前还有更早条目；有则通过 nextCursor 继续向前读取。 */
   hasMore?: boolean
 }
@@ -552,7 +554,7 @@ export interface ChatMessage {
    * **内部幂等记账，不入镜像**：`writeMirror` 的 `Pick` 不含本字段（刷新后新消息从空集合起算，
    * 旧帧的"已应用"事实不必跨刷新保留 —— 重挂以 `runSeq.lastSeq` 为准）。
    */
-  appliedSeqs?: number[]
+  appliedSeqs?: string[]
   /**
    * R-165 S5c：错误卡（demo v7.7 裁决区 08）—— **内联于对话流、按发生位置插入，绝不做顶部固定**。
    * 挂在本消息上（= 错误发生的那一轮），面板在元信息行之后渲染；分类口径见 `utils/error-card.ts`。
@@ -614,8 +616,8 @@ interface MessagePartBase {
   seg: number
   /** 持久化条目身份；与 seq 成对出现，缺省 = 实时新段或旧数据无跨来源身份。 */
   entryId?: string
-  /** 该段首个展示帧的 run 内序号；不是本地 seg，也不用于压缩事件。 */
-  seq?: number
+  /** 该段首个展示帧的 run 内序号（Long 十进制字符串）；不是本地 seg，也不用于压缩事件。 */
+  seq?: string
 }
 
 /** A10 R-15：正文/思考 delta 的帧级截断字段（与 ToolPart 同形；缺键 = 未截断）。 */
@@ -649,12 +651,12 @@ export interface ReasoningPart extends MessagePartBase, MessageTruncationFields 
   kind: 'reasoning'
   text: string
   streaming: boolean
-  /** 服务端帧时刻：本段第一个思考帧（`message_start{kind:'reasoning'}` 优先）。无 = 无起点。 */
-  startedAt?: number | string
+  /** 服务端帧时刻（内部安全 number，边界已归一）。无 = 无起点。 */
+  startedAt?: number
   /** 服务端帧时刻：本段封口（`message_end{kind:'reasoning'}` / 换段 / 轮终态）。缺省 = 仍在流式。 */
-  endedAt?: number | string
-  /** 服务端帧时刻：本段最后一帧。 */
-  lastFrameAt?: number | string
+  endedAt?: number
+  /** 服务端帧时刻：本段最后一帧（内部安全 number）。 */
+  lastFrameAt?: number
   /**
    * 本地接收锚：收到该帧那一刻的 `Date.now()`（与 `lastFrameAt` 成对，吸收两端钟差）。
    * **只存在于运行时**：镜像写出时剔除（AR-12 不新增持久化字段），刷新读回时由镜像
@@ -1056,7 +1058,7 @@ export interface AiSessionMirror {
    * 批G · G4：各 runId 已收到的最大帧序号（刷新后若走增量续收，服务端据此只补差量）。
    * 缺省 = 序号未知（走全量重放）。
    */
-  runSeq?: Record<string, number>
+  runSeq?: Record<string, string>
   /**
    * 本端已发出停止的那一轮（run 级停止墓碑）。取消请求可能因后端不可达而失败；
    * 刷新后靠它识别"这条 run 是本端停掉的"：权威状态已取消 ⇒ 正常收口；仍在运行 ⇒
@@ -1294,8 +1296,8 @@ export interface AiRunCurrent {
   pendingEntries: AiRunCurrentEntry[]
   unresolvedExternal: string[]
   awaitingExternal: boolean
-  /** 归档流最大帧序号：增量续收（lastSeq）的锚点 */
-  archiveMaxSeq: number
+  /** 归档流最大帧序号（Long 十进制字符串）：增量续收（lastSeq）的锚点 */
+  archiveMaxSeq: string
   /**
    * `true` = 本轮**已 start（runId 已知）但快照尚未建立**（首轮压缩窗口）。
    *
@@ -1326,8 +1328,8 @@ export interface AiRunCurrent {
  */
 export interface AiPreparingRun {
   runId: string
-  /** 准备开始时刻（客户端锚点：收到服务端 elapsed 时按"此刻 − elapsed"折算）。 */
-  startedAtMs: number
+  /** 准备开始时刻（客户端锚点：收到服务端 elapsed 时按"此刻 − elapsed"折算；未知 = null）。 */
+  startedAtMs: number | null
   /** 最近一次服务端已用毫秒（缺省 = null，内部恢复计时回落本地 elapsed）。 */
   elapsedMs: number | null
 }

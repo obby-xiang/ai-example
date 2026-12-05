@@ -75,7 +75,7 @@ function noSuspension(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
@@ -291,7 +291,7 @@ describe('治理 P0-1 ⑤：回灌 POST 请求体携带前端执行器 outcome',
       result: '页面动作失败'
     })
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const assistant = store.appendAssistantMessage()
     store.handleFrame({
       type: 'frontend_tool_request',
@@ -300,7 +300,7 @@ describe('治理 P0-1 ⑤：回灌 POST 请求体携带前端执行器 outcome',
       args: '{}',
       timeoutSeconds: 120,
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     })
 
     await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledWith(

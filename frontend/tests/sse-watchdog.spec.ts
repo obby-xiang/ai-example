@@ -151,7 +151,7 @@ describe('reattach 挂起快照恢复', () => {
   it('已知本轮等待外部输入时，空回放后收流是正常挂起收尾，不重连', async () => {
     const onReconnect = vi.fn()
     const pending = reattach('run-parked', { onReconnect }, {
-      lastSeq: 4,
+      lastSeq: '4',
       awaitingInput: true,
       random: () => 0.5
     })
@@ -176,7 +176,7 @@ describe('reattach 挂起快照恢复', () => {
     const controller = new AbortController()
     const pending = reattach('run-resumed', { onReconnect }, {
       signal: controller.signal,
-      lastSeq: 4,
+      lastSeq: '4',
       random: () => 0.5
     })
     last()?.open()
@@ -197,13 +197,13 @@ describe('reattach 挂起快照恢复', () => {
 
   it('决策帧本身不证明已离开挂起：回放后正常收流仍不重连', async () => {
     const onReconnect = vi.fn()
-    const pending = reattach('run-decision', { onReconnect }, { awaitingInput: true, lastSeq: 4 })
+    const pending = reattach('run-decision', { onReconnect }, { awaitingInput: true, lastSeq: '4' })
     const source = last()
     source?.open()
     await flush()
     source?.push({
       type: 'confirm_decision', runId: 'run-decision', toolCallId: 'c1', name: 'start_export',
-      decision: 'REJECTED', status: 'REJECTED', approved: false, seq: 5
+      decision: 'REJECTED', status: 'REJECTED', approved: false, seq: '5'
     })
     await flush()
     source?.end()
@@ -221,13 +221,13 @@ describe('reattach 挂起快照恢复', () => {
     const pending = reattach('run-progress', { onReconnect }, {
       signal: controller.signal,
       awaitingInput: true,
-      lastSeq: 4,
+      lastSeq: '4',
       random: () => 0.5
     })
     const source = last()
     source?.open()
     await flush()
-    source?.push({ type: 'delta', runId: 'run-progress', messageId: 'm1', seg: 0, text: '继续执行', seq: 5 })
+    source?.push({ type: 'delta', runId: 'run-progress', messageId: 'm1', seg: 0, text: '继续执行', seq: '5' })
     await flush()
     source?.end()
     await flush()
@@ -247,7 +247,7 @@ describe('reattach 挂起快照恢复', () => {
     const onReconnect = vi.fn()
     const pending = reattach('run-unreachable', { onReconnect }, {
       awaitingInput: true,
-      lastSeq: 4,
+      lastSeq: '4',
       random: () => 0.5
     })
     for (const delay of [0, 1_000, 2_000, 4_000, 8_000]) {
@@ -269,11 +269,11 @@ describe('reattach 挂起快照恢复', () => {
   })
 
   it('已有挂起快照也不覆盖终帧：done 仍按终态收尾', async () => {
-    const pending = reattach('run-terminal', {}, { awaitingInput: true, lastSeq: 4 })
+    const pending = reattach('run-terminal', {}, { awaitingInput: true, lastSeq: '4' })
     const source = last()
     source?.open()
     await flush()
-    source?.push({ type: 'done', runId: 'run-terminal', status: 'DONE', seq: 5 })
+    source?.push({ type: 'done', runId: 'run-terminal', status: 'DONE', seq: '5' })
     await flush()
     source?.end()
     await flush()

@@ -331,18 +331,32 @@ export function toolArgsOf(part: ToolPart): Record<string, unknown> | null {
     return parsed
 }
 
+/** 十进制 Long 身份：只认十进制字符串并原样保留（不 Number，超 2^53 不丢位）。 */
+function decimalIdOf(value: unknown): string | null {
+    return typeof value === 'string' && /^\d+$/.test(value) ? value : null
+}
+
 export function exportFilterPendingOf(part: ToolPart): SseExportFilterPending | null {
     if (part.name !== 'start_export') {
         return null
     }
     const value = toolArgsOf(part)
-    if (value === null || typeof value.taskId !== 'number' || !Number.isFinite(value.taskId)
-        || typeof value.revision !== 'number' || !Number.isFinite(value.revision)
-        || typeof value.fingerprint !== 'string'
+    if (value === null || typeof value.fingerprint !== 'string'
         || !Array.isArray(value.schema) || !Array.isArray(value.currentValues)) {
         return null
     }
-    return value as unknown as SseExportFilterPending
+    const taskId = decimalIdOf(value.taskId)
+    const revision = decimalIdOf(value.revision)
+    if (taskId === null || revision === null) {
+        return null
+    }
+    return {
+        taskId,
+        schema: value.schema as SseExportFilterPending['schema'],
+        currentValues: value.currentValues as SseExportFilterPending['currentValues'],
+        revision,
+        fingerprint: value.fingerprint
+    }
 }
 
 /** 统一入口：ToolPart 走 WeakMap；原串走有界 LRU；空值直接 null。 */

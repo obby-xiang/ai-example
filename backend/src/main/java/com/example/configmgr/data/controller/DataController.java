@@ -19,8 +19,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Map;
-
 @Slf4j
 @RestController
 @RequestMapping("/api/data")
@@ -78,20 +76,5 @@ public class DataController {
         return ApiResponse.ok(dataRowRepository.findRowsInScopePaged(
                 defCode, effectiveScopeType(defCode, scopeType), scopeKey,
                 PageRequest.of(page, size)));
-    }
-
-    /**
-     * 与导出作业一致的真实行数：定义的全部已发布行，再应用同一查询条件。
-     */
-    @GetMapping("/{defCode}/count")
-    public ApiResponse<Map<String, Long>> count(@PathVariable String defCode,
-                                                @RequestParam(required = false) String scopeType,
-                                                @RequestParam(required = false) String scopeKey,
-                                                @RequestParam(required = false) String conditions) {
-        QueryCondition cond = configDataService.parseCondition(conditions);
-        long count = cond == null
-                ? configDataService.count(defCode, effectiveScopeType(defCode, scopeType), null)
-                : configDataService.countFiltered(defCode, null, cond);
-        return ApiResponse.ok(Map.of("count", count));
     }
 }

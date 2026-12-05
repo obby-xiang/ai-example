@@ -20,7 +20,6 @@
             <span v-if="field.sectionHint"
                   class="break-words text-[11.4px] text-[#8b949e]">{{ field.sectionHint }}</span>
           </div>
-          <template>
             <label
                 v-if="(field.type !== 'multi_select' || isTaxUnitField(field)) && field.variant !== 'radio'"
                 :for="controlId(field)"
@@ -324,7 +323,6 @@
             <span v-if="fieldIssues(field).length > 0" :id="errorId(field)" :class="[FMSG, 'mt-[5px]']">
               {{ fieldIssues(field).map((issue) => issueText(field, issue)).join('；') }}
             </span>
-          </template>
         </div>
         <div
             v-if="readonly && readOnlyReason"
@@ -394,6 +392,7 @@ import {
   isFieldDisabled,
   isFieldRequired,
   isFieldVisible,
+  isDecimalText,
   isRetryableIssue,
   pruneCascadeValues,
   resolveFieldOptions,
@@ -413,8 +412,8 @@ import {formFieldTypeText, textFormatText} from '@/utils/card-content'
 import {logCaughtError} from '@/utils/log-caught-error'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 
-/** 七型取值并集（number 的"未填"用 undefined 表示；attachment 的值是 fileId 字符串）。 */
-type FormModelValue = string | number | boolean | undefined | string[]
+/** 七型取值并集（number 以十进制字符串承载，"未填"用 undefined 表示；attachment 的值是 fileId 字符串）。 */
+type FormModelValue = string | boolean | undefined | string[]
 
 /** 附件扩展名白名单（与后端 `GenerativeFormAttachmentController` 白名单同源，单一事实源）。 */
 const ATTACHMENT_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'pdf', 'txt', 'csv', 'xlsx'] as const
@@ -541,7 +540,7 @@ function initialModel(): Record<string, FormModelValue> {
         base[field.key] = value
       }
     } else if (field.type === 'number') {
-      if (typeof value === 'number' && Number.isFinite(value)) {
+      if (typeof value === 'string' && isDecimalText(value)) {
         base[field.key] = value
       }
     } else if (field.type === 'boolean') {
@@ -740,13 +739,13 @@ function textValue(key: string): string {
   return typeof value === 'string' ? value : ''
 }
 
-function numberValue(key: string): number | string {
+function numberValue(key: string): string {
   const field = props.schema.fields.find((candidate) => candidate.key === key)
   if (props.readonly === true && field && isSensitiveField(field)) {
     return MASKED_VALUE
   }
   const value = model.value[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : ''
+  return typeof value === 'string' ? value : ''
 }
 
 /**
@@ -777,15 +776,10 @@ function setValue(key: string, value: FormModelValue): void {
   emit('draft', {...model.value})
 }
 
-/** number：原生 input[type=number] 的字符串值按"空 / 非法 = undefined"折算回数值模型。 */
+/** number：原生 input[type=number] 的字符串值按"空 = undefined"折算；不做 Number 转换。 */
 function onNumberInput(key: string, event: Event): void {
   const raw = (event.target as HTMLInputElement).value
-  if (raw === '') {
-    setValue(key, undefined)
-    return
-  }
-  const parsed = Number(raw)
-  setValue(key, Number.isFinite(parsed) ? parsed : undefined)
+  setValue(key, raw === '' ? undefined : raw)
 }
 
 type OptionStatus = 'loading' | 'failed' | 'empty'

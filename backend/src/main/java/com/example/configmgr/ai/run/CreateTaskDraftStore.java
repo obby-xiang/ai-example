@@ -5,7 +5,8 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -35,11 +36,6 @@ public class CreateTaskDraftStore {
      */
 	public static final String KEY_PREFIX = "ai:ctdraft:";
 
-    /**
-     * 兜底 TTL：与 {@link AiProperties#getSessionTtl()} 的默认值一致（24h）。
-     */
-	static final Duration DEFAULT_TTL = Duration.ofHours(24);
-
 	/**
 	 * 单键 CAS：只有当前字段仍等于调用方读到的旧原文时才写入合并值并续满 TTL。
 	 * 冲突由调用方有界重读合并，避免互补字段被并发写覆盖。
@@ -56,6 +52,13 @@ public class CreateTaskDraftStore {
 			redis.call('PEXPIRE', KEYS[1], ARGV[4])
 			return 1
 			""", Long.class);
+
+	/**
+	 * 内部草案 JSON 的严格读取器：字段拼错（出现未知键）必须解析失败，不得静默忽略。
+	 */
+	private static final ObjectReader DRAFT_READER = AiJsonUtils.OBJECT_MAPPER
+			.readerFor(Draft.class)
+			.with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
 	private final ObjectProvider<StringRedisTemplate> redisProvider;
 
@@ -74,10 +77,7 @@ public class CreateTaskDraftStore {
 			AiProperties properties, ObjectProvider<RunStore> runStoreProvider) {
 		this.redisProvider = redisProvider;
 		this.runStoreProvider = runStoreProvider;
-		Duration configured = properties == null ? null : properties.getSessionTtl();
-		Duration effective = configured == null || configured.isZero() || configured.isNegative() ? DEFAULT_TTL : configured;
-		Duration maxTtl = Duration.ofDays(7);
-		this.ttl = effective.compareTo(maxTtl) > 0 ? maxTtl : effective;
+		this.ttl = properties.getEffectiveSessionTtl();
 	}
 
 	/**
@@ -235,7 +235,7 @@ public class CreateTaskDraftStore {
 	private Draft parse(String raw, long taskId) {
 		Draft draft;
 		try {
-			draft = AiJsonUtils.OBJECT_MAPPER.readValue(raw, Draft.class);
+			draft = DRAFT_READER.readValue(raw);
         } catch (Exception ex) {
 			throw new IllegalStateException("Cannot parse session task draft content taskId=" + taskId, ex);
 		}
@@ -266,9 +266,8 @@ public class CreateTaskDraftStore {
 	}
 
 	/**
-     * 某个任务的配置项候选；旧 JSON 中的 conditions 字段不再读取。
+     * 某个任务的配置项候选。
 	 */
-	@JsonIgnoreProperties(ignoreUnknown = true)
     public record Draft(List<String> defCodes, long atMs) {
 
 		public Draft {

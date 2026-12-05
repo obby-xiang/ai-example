@@ -41,7 +41,7 @@ function snapshot(entries: AiRunCurrentEntry[]): AiRunCurrent {
     pendingEntries: entries,
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: 7
+    archiveMaxSeq: '7'
   }
 }
 
@@ -74,7 +74,7 @@ beforeEach(() => {
     fn.mockReset()
   }
   api.history.mockResolvedValue({ sessionId: 'sess', count: 0, messages: [] })
-  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0 })
+  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0' })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.chat.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({})
@@ -129,10 +129,10 @@ describe('AI store 恢复与重试收口', () => {
     expect(host.streaming).toBe(true)
     expect(host.done).toBe(false)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 7, awaitingInput: false })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '7', awaitingInput: false })
 
     const handlers = api.reattachRun.mock.calls[0]?.[1] as { onFrame: (frame: SseFrame) => void }
-    handlers.onFrame({ type: 'done', runId: 'run-recovery', seq: 8 } as SseFrame)
+    handlers.onFrame({ type: 'done', runId: 'run-recovery', seq: '8' } as SseFrame)
     expect(host.streaming).toBe(false)
     expect(host.done).toBe(true)
     expect(store.suspended).toBe(false)
@@ -198,7 +198,7 @@ describe('AI store 恢复与重试收口', () => {
           text: '已有正文',
           runId: 'run-recovery',
           outcome: 'DONE',
-          segments: [{ kind: 'text', text: '已有正文', seq: 1 }]
+          segments: [{ kind: 'text', text: '已有正文', seq: '1' }]
         }]
       }
     })
@@ -251,7 +251,7 @@ describe('AI store 恢复与重试收口', () => {
         transcriptDegraded: true,
         errorCode: 'AI_RUN_FAILED',
         errorMessage: 'failed',
-        segments: [{ kind: 'text', text: '已有正文', seq: 1 }]
+        segments: [{ kind: 'text', text: '已有正文', seq: '1' }]
       }]
     })
 

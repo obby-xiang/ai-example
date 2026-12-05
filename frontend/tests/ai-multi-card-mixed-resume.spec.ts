@@ -64,7 +64,7 @@ function noSuspension(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
@@ -94,7 +94,7 @@ function suspendedSnapshot(entries: AiRunCurrentEntry[], runId = 'run-1'): AiRun
     pendingEntries: entries,
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: 4
+    archiveMaxSeq: '4'
   }
 }
 
@@ -157,7 +157,7 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
         decision: 'APPROVED',
         status: 'APPROVED',
         runId: 'run-1',
-        seq: 5
+        seq: '5'
       })
       return { accepted: true, duplicate: false }
     })
@@ -205,14 +205,14 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
 describe('409 幂等拒绝后的恢复（不止一次权威校正，且用尽后必须解锁）', () => {
   /** 造一张活的确认门（start → confirm_request），返回 toolCallId。 */
   function armGate(store: ReturnType<typeof useAiStore>, toolCallId = 'c9'): string {
-    store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
     store.handleFrame({
       type: 'confirm_request',
       toolCallId,
       name: 'danger_tool',
       args: '{"x":1}',
-      seq: 2
+      seq: '2'
     })
     return toolCallId
   }
@@ -418,7 +418,7 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
         decision: 'APPROVED',
         status: 'APPROVED',
         runId: 'run-1',
-        seq: 5
+        seq: '5'
       })
       return { accepted: true, duplicate: false }
     })
@@ -433,7 +433,7 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
       name: 'generative_form',
       args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
       runId: 'run-1',
-      seq: 6
+      seq: '6'
     })
     expect(store.suspended).toBe(true)
     expect(store.activeForm?.toolCallId).toBe('g2')
@@ -453,7 +453,7 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
     api.reattachRun.mockClear()
 
     api.confirm.mockImplementation(async () => {
-      store.handleFrame({ type: 'done', runId: 'run-1', seq: 9 })
+      store.handleFrame({ type: 'done', runId: 'run-1', seq: '9' })
       return { accepted: true, duplicate: false }
     })
     await store.confirm(true, undefined, 'c1')
@@ -480,7 +480,7 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
         decision: 'APPROVED',
         status: 'APPROVED',
         runId: 'run-1',
-        seq: 5
+        seq: '5'
       })
       return { accepted: true, duplicate: false }
     })

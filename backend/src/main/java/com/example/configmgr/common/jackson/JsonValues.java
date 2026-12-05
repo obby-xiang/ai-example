@@ -1,6 +1,9 @@
 package com.example.configmgr.common.jackson;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.lang3.StringUtils;
+
+import java.math.BigDecimal;
 
 /**
  * 统一 JSON 数字读取的边界工具。
@@ -10,6 +13,11 @@ import org.apache.commons.lang3.StringUtils;
  * 进程内尚未序列化的帧/元数据仍是 {@code long}，因此只额外接受精确的 {@link Long} 投影。
  * 其他数值类型（{@code Integer}/{@code Double}/{@code BigDecimal} 等）与非十进制字符串一律视为
  * 契约漂移并明确失败，不再静默折算成 {@code null}。
+ *
+ * <p>
+ * 工具入参还需要另一种更宽松的"严格"：JSON 数字可能以 {@code 1.0} 的形式出现，但语义必须是
+ * <b>数学精确整数</b>且落在 Long 范围内。该口径由 {@link #longValueExact(Object)} /
+ * {@link #longValueExact(JsonNode)} 提供 —— 精确整数规范化，小数/布尔/溢出仍返回 {@code null}。
  */
 public final class JsonValues {
 
@@ -39,6 +47,80 @@ public final class JsonValues {
         }
         catch (NumberFormatException ex) {
             throw new IllegalArgumentException("JSON long is not a decimal long: " + text, ex);
+        }
+    }
+
+    /**
+     * 读取进程内/反序列化后的数值并归一到 Long：只接受十进制整数文本或数学精确整数。
+     *
+     * <p>用于工具入参这类可能由 JSON 数字、模型文本或进程内投影混入的 ID：
+     * {@code 1.0} 视为 {@code 1}；{@code 1.9}、布尔、空值、超出 Long 范围一律返回
+     * {@code null}（调用方按"缺失/非法"失败关闭，不截断）。
+     */
+    public static Long longValueExact(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return exactLong(number);
+        }
+        if (value instanceof String text) {
+            return parseDecimalLong(text);
+        }
+        return null;
+    }
+
+    /**
+     * 读取 JSON 节点并归一到 Long（口径同 {@link #longValueExact(Object)}）。
+     */
+    public static Long longValueExact(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (node.isIntegralNumber()) {
+            return node.canConvertToLong() ? node.asLong() : null;
+        }
+        if (node.isFloatingPointNumber()) {
+            try {
+                return exactLong(node.decimalValue());
+            }
+            catch (NumberFormatException ex) {
+                return null;
+            }
+        }
+        if (node.isTextual()) {
+            return parseDecimalLong(node.asText());
+        }
+        return null;
+    }
+
+    private static Long exactLong(Number number) {
+        try {
+            return exactLong(new BigDecimal(number.toString()));
+        }
+        catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static Long exactLong(BigDecimal decimal) {
+        try {
+            return decimal.longValueExact();
+        }
+        catch (ArithmeticException ex) {
+            return null;
+        }
+    }
+
+    private static Long parseDecimalLong(String text) {
+        if (StringUtils.isBlank(text)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(text.trim());
+        }
+        catch (NumberFormatException ex) {
+            return null;
         }
     }
 }

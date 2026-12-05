@@ -84,7 +84,7 @@ function snapshotOf(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 5,
+    archiveMaxSeq: '5',
     ...overrides
   }
 }
@@ -120,8 +120,8 @@ async function freshStore() {
 function replaySecondRound(text: string): void {
   api.reattachRun.mockImplementation(
     (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: SESSION, seq: 1 })
-      handlers.onFrame({ type: 'delta', runId, text, seq: 2 })
+      handlers.onFrame({ type: 'start', runId, sessionId: SESSION, seq: '1' })
+      handlers.onFrame({ type: 'delta', runId, text, seq: '2' })
       return new Promise(() => {})
     }
   )
@@ -157,7 +157,7 @@ beforeEach(() => {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   })
   installIdentityFixture()
 })
@@ -178,7 +178,7 @@ describe('R2 修 1：启动期不得用空态覆盖持久化镜像', () => {
         savedAt: 1,
         lastRunId: 'run-2',
         inFlight: true,
-        runSeq: { 'run-2': 6 },
+        runSeq: { 'run-2': '6' },
         messages: [
           textMessage('u-2', 'user', '第二问'),
           textMessage('a-2', 'assistant', '第二答写到一半', {
@@ -211,7 +211,7 @@ describe('R2 修 1：启动期不得用空态覆盖持久化镜像', () => {
         savedAt: 1,
         lastRunId: 'run-2',
         inFlight: true,
-        runSeq: { 'run-2': 6 },
+        runSeq: { 'run-2': '6' },
         messages: [
           textMessage('u-2', 'user', '第二问'),
           textMessage('a-2', 'assistant', '第二答写到一半', {

@@ -83,7 +83,7 @@ beforeEach(() => {
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: 0
+    awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.confirm.mockResolvedValue({ accepted: true, duplicate: false, runId: 'run-1', toolCallId: 'c1' })
   api.frontendToolResult.mockResolvedValue({ accepted: true, duplicate: false, runId: 'run-1', toolCallId: 'gf-1' })
@@ -108,14 +108,14 @@ describe('B1 裁决 8：挂起收流 = 正常收尾（不判断流）', () => {
         onClose?: (info: { terminal: boolean; suspended?: boolean; reconnects: number; reason?: string }) => void
       }
     ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.({
         type: 'confirm_request',
         runId: 'run-1',
         toolCallId: 'c1',
         name: 'start_export',
         args: '{"taskId":7}',
-        seq: 2
+        seq: '2'
       })
       handlers?.onClose?.(emitSuspendThenClose())
     })
@@ -132,7 +132,7 @@ describe('B1 裁决 8：挂起收流 = 正常收尾（不判断流）', () => {
     const assistant = store.messages.find((message) => message.role === 'assistant') as ChatMessage
     expect(assistant.done).toBe(false)
     expect(store.pendingToolCall?.toolCallId).toBe('c1')
-    expect(store.runSeq['run-1']).toBe(2)
+    expect(store.runSeq['run-1']).toBe('2')
   }, 20_000)
 
   it('普通断流（无挂起）仍按 ADR-6 报「结果可能不完整」（负控制）', async () => {
@@ -145,7 +145,7 @@ describe('B1 裁决 8：挂起收流 = 正常收尾（不判断流）', () => {
         onClose?: (info: { terminal: boolean; reconnects: number; reason?: string }) => void
       }
     ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       handlers?.onClose?.({ terminal: false, reconnects: 0, reason: '网络断了' })
     })
 
@@ -167,14 +167,14 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
         onClose?: (info: { terminal: boolean; suspended?: boolean; reconnects: number; reason?: string }) => void
       }
     ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.({
         type: 'confirm_request',
         runId: 'run-1',
         toolCallId: 'c1',
         name: 'start_export',
         args: '{"taskId":7}',
-        seq: 5
+        seq: '5'
       })
       handlers?.onClose?.(emitSuspendThenClose())
     })
@@ -196,7 +196,7 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     const [runId, , options] = api.reattachRun.mock.calls[0] as [string, unknown, { lastSeq?: number }]
     expect(runId).toBe('run-1')
-    expect(options.lastSeq).toBe(5) // lastSeq 锚定 = 已收到的最大帧序号
+    expect(options.lastSeq).toBe('5') // lastSeq 锚定 = 已收到的最大帧序号
     expect(store.messages.length).toBe(before) // 不新起助手气泡
     expect(store.loading).toBe(true) // 重连期 loading 复置
   })
@@ -211,14 +211,14 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
         onClose?: (info: { terminal: boolean; suspended?: boolean; reconnects: number; reason?: string }) => void
       }
     ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.({
         type: 'frontend_tool_request',
         runId: 'run-1',
         toolCallId: 'gf-1',
         name: 'generative_form',
         args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
-        seq: 7
+        seq: '7'
       })
       handlers?.onClose?.(emitSuspendThenClose())
     })
@@ -235,7 +235,7 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     const [runId, , options] = api.reattachRun.mock.calls[0] as [string, unknown, { lastSeq?: number }]
     expect(runId).toBe('run-1')
-    expect(options.lastSeq).toBe(7)
+    expect(options.lastSeq).toBe('7')
     expect(store.messages.length).toBe(before)
   })
 
@@ -249,14 +249,14 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
         onClose?: (info: { terminal: boolean; suspended?: boolean; reconnects: number; reason?: string }) => void
       }
     ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.({
         type: 'frontend_tool_request',
         runId: 'run-1',
         toolCallId: 'gf-1',
         name: 'generative_form',
         args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
-        seq: 3
+        seq: '3'
       })
       handlers?.onClose?.(emitSuspendThenClose())
     })
@@ -269,7 +269,7 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
       expect.objectContaining({ headers: expect.any(Object) })
     )
     const [, , options] = api.reattachRun.mock.calls[0] as [string, unknown, { lastSeq?: number }]
-    expect(options.lastSeq).toBe(3)
+    expect(options.lastSeq).toBe('3')
   })
 })
 
@@ -445,7 +445,7 @@ const FRONTEND_TOOL_FRAME = {
   name: 'navigate_to',
   args: '{"page":"export"}',
   timeoutSeconds: 120,
-  seq: 3
+  seq: '3'
 }
 
 const OK_EXECUTION = {
@@ -481,7 +481,7 @@ describe('B1 收口修 C-1：慢前端工具晚于挂起收流返回仍回灌', 
     const store = useAiStore()
     const deferred = deferExecution()
     api.chat.mockImplementation(async (_request: unknown, handlers?: ChatHandlerStub) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.(FRONTEND_TOOL_FRAME)
       // 裁决 1：服务端在请求帧之后**立刻**收流 —— 工具执行晚于此
       handlers?.onClose?.(emitSuspendThenClose())
@@ -516,14 +516,14 @@ describe('B1 收口修 C-1：慢前端工具晚于挂起收流返回仍回灌', 
     const store = useAiStore()
     const deferred = deferExecution()
     api.chat.mockImplementation(async (_request: unknown, handlers?: ChatHandlerStub) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.({
         type: 'confirm_request',
         runId: 'run-1',
         toolCallId: 'c1',
         name: 'start_export',
         args: '{"taskId":7}',
-        seq: 2
+        seq: '2'
       })
       handlers?.onFrame?.(FRONTEND_TOOL_FRAME)
       handlers?.onClose?.(emitSuspendThenClose())
@@ -561,12 +561,12 @@ describe('B1 收口修 C-1：慢前端工具晚于挂起收流返回仍回灌', 
     api.chat.mockImplementation(async (_request: unknown, handlers?: ChatHandlerStub) => {
       chatCall += 1
       if (chatCall === 1) {
-        handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+        handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
         handlers?.onFrame?.(FRONTEND_TOOL_FRAME)
         handlers?.onClose?.(emitSuspendThenClose())
         return
       }
-      handlers?.onFrame?.({ type: 'start', runId: 'run-2', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-2', sessionId: store.sessionId, seq: '1' })
     })
 
     await store.send('第一轮')
@@ -590,7 +590,7 @@ describe('B1 收口修 C-1：慢前端工具晚于挂起收流返回仍回灌', 
     const store = useAiStore()
     const deferred = deferExecution()
     api.chat.mockImplementation(async (_request: unknown, handlers?: ChatHandlerStub) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.(FRONTEND_TOOL_FRAME)
       handlers?.onClose?.(emitSuspendThenClose())
     })

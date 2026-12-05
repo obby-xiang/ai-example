@@ -32,7 +32,7 @@ beforeEach(() => {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   })
   api.getContext.mockResolvedValue({ source: 'none' })
   installIdentityFixture()
@@ -47,7 +47,7 @@ describe('历史工具结果用户文案代码', () => {
         type: 'ASSISTANT',
         text: '',
         toolCalls: [{ id: 'matched-call', name: 'create_task', arguments: '{}' }],
-        segments: [{ kind: 'tool', toolCallId: 'matched-call', seq: 0 }]
+        segments: [{ kind: 'tool', toolCallId: 'matched-call', seq: '0' }]
       },
       {
         type: 'TOOL',
@@ -64,7 +64,7 @@ describe('历史工具结果用户文案代码', () => {
         type: 'ASSISTANT',
         text: '',
         toolCalls: [{ id: 'fallback-call', name: 'fallback_tool', arguments: '{}' }],
-        segments: [{ kind: 'tool', toolCallId: 'fallback-call', seq: 0 }]
+        segments: [{ kind: 'tool', toolCallId: 'fallback-call', seq: '0' }]
       },
       {
         type: 'TOOL',
@@ -80,7 +80,7 @@ describe('历史工具结果用户文案代码', () => {
         type: 'ASSISTANT',
         text: '',
         toolCalls: [{ id: 'null-call', name: 'null_tool', arguments: '{}' }],
-        segments: [{ kind: 'tool', toolCallId: 'null-call', seq: 0 }]
+        segments: [{ kind: 'tool', toolCallId: 'null-call', seq: '0' }]
       },
       {
         type: 'TOOL',
@@ -91,7 +91,7 @@ describe('历史工具结果用户文案代码', () => {
         type: 'ASSISTANT',
         text: '',
         toolCalls: [{ id: 'missing-call', name: 'missing_tool', arguments: '{}' }],
-        segments: [{ kind: 'tool', toolCallId: 'missing-call', seq: 0 }]
+        segments: [{ kind: 'tool', toolCallId: 'missing-call', seq: '0' }]
       }
     ]
     const store = useAiStore()
@@ -121,7 +121,7 @@ describe('历史工具结果用户文案代码', () => {
         type: 'ASSISTANT',
         text: '',
         toolCalls: [{ id: 'create-only-call', name: 'create_task', arguments: '{"openWizard":false}' }],
-        segments: [{ kind: 'tool', toolCallId: 'create-only-call', seq: 0 }],
+        segments: [{ kind: 'tool', toolCallId: 'create-only-call', seq: '0' }],
         toolCallStates: {
           'create-only-call': {
             status: 'EXECUTED',

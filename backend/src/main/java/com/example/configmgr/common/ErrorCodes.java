@@ -350,6 +350,14 @@ public final class ErrorCodes {
      */
     public static final String TASK_JOB_SET_CHANGED = "TASK_JOB_SET_CHANGED";
     /**
+     * 400：任务类型为空或不在 EXPORT/IMPORT 内。
+     */
+    public static final String TASK_TYPE_INVALID = "TASK_TYPE_INVALID";
+    /**
+     * 400：任务标题为空白。
+     */
+    public static final String TASK_TITLE_EMPTY = "TASK_TITLE_EMPTY";
+    /**
      * 409：配置定义编码重复。
      */
     public static final String DEFINITION_CODE_DUPLICATE = "DEFINITION_CODE_DUPLICATE";
@@ -371,6 +379,10 @@ public final class ErrorCodes {
     public static final String DEFINITION_FIELD_CODE_EMPTY = "DEFINITION_FIELD_CODE_EMPTY";
     public static final String DEFINITION_FIELD_CODE_INVALID = "DEFINITION_FIELD_CODE_INVALID";
     public static final String DEFINITION_FIELD_CODE_DUPLICATE = "DEFINITION_FIELD_CODE_DUPLICATE";
+    public static final String DEFINITION_FIELD_LABEL_EMPTY = "DEFINITION_FIELD_LABEL_EMPTY";
+    public static final String DEFINITION_FIELD_TYPE_EMPTY = "DEFINITION_FIELD_TYPE_EMPTY";
+    public static final String DEFINITION_CODE_EMPTY = "DEFINITION_CODE_EMPTY";
+    public static final String DEFINITION_NAME_EMPTY = "DEFINITION_NAME_EMPTY";
     public static final String DEFINITION_FIELD_REFERENCE_INCOMPLETE = "DEFINITION_FIELD_REFERENCE_INCOMPLETE";
     public static final String DEFINITION_PRIMARY_KEY_REQUIRED = "DEFINITION_PRIMARY_KEY_REQUIRED";
     public static final String DEFINITION_DEPENDENCY_NOT_FOUND = "DEFINITION_DEPENDENCY_NOT_FOUND";

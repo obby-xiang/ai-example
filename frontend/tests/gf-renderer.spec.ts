@@ -119,6 +119,39 @@ describe('G-F 输入类型与 textarea', () => {
     expect(wrapper.find('textarea#gf-field-note').exists()).toBe(true)
     expect(wrapper.find('textarea#gf-field-note').attributes('maxlength')).toBe('2000')
   })
+
+  it('number 编辑与提交保持十进制字符串，18 位整数不丢精度', async () => {
+    const wrapper = mountForm({
+      scenario: 'CLARIFY',
+      fields: [{ key: 'big', label: '大整数', type: 'number', required: true, integer: true }]
+    })
+
+    await wrapper.get('#gf-field-big').setValue('9007199254740993')
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({ big: '9007199254740993' })
+  })
+
+  it('number 初始/只读回填只接受十进制字符串，JSON number 回填被拒绝', () => {
+    const schema: FormSpec = {
+      scenario: 'CLARIFY',
+      fields: [{ key: 'big', label: '大整数', type: 'number' }]
+    }
+    const fromString = mountForm(schema, {
+      readonly: true,
+      initialValues: { big: '9007199254740993' }
+    })
+    expect((fromString.get('input[type="number"]').element as HTMLInputElement).value).toBe('9007199254740993')
+
+    const fromNumber = mountForm(schema, {
+      readonly: true,
+      initialValues: { big: 9007199254740993 }
+    })
+    expect((fromNumber.get('input[type="number"]').element as HTMLInputElement).value).toBe('')
+
+    const draft = mountForm(schema, { initialValues: { big: '9007199254740993' } })
+    expect((draft.get('#gf-field-big').element as HTMLInputElement).value).toBe('9007199254740993')
+  })
 })
 
 describe('G-D 联动在渲染层生效', () => {

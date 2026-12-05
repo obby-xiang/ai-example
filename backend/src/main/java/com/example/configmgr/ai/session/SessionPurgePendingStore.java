@@ -191,7 +191,7 @@ public class SessionPurgePendingStore {
             local attempts = tonumber(rec['attempts']) or 0
             if attempts >= tonumber(ARGV[3]) then attempts = 0 end
             rec['attempts'] = attempts
-            rec['nextAtMs'] = tonumber(ARGV[2])
+            rec['nextAtMs'] = ARGV[2]
             rec['verifyAtMs'] = nil
             local encoded = cjson.encode(rec)
             redis.call('SET', KEYS[1], encoded, 'PX', ARGV[4])
@@ -239,7 +239,7 @@ public class SessionPurgePendingStore {
             local epoch = (tonumber(rec['executionEpoch']) or 0) + 1
             rec['executionOwner'] = ARGV[1]
             rec['executionEpoch'] = epoch
-            rec['leaseExpiresAtMs'] = tonumber(ARGV[3]) + tonumber(ARGV[4])
+            rec['leaseExpiresAtMs'] = tostring(tonumber(ARGV[3]) + tonumber(ARGV[4]))
             rec['phase'] = 'ACQUIRED'
             local encoded = cjson.encode(rec)
             redis.call('SET', KEYS[1], encoded, 'PX', ARGV[5])
@@ -270,7 +270,7 @@ public class SessionPurgePendingStore {
             if rec['purgeId'] ~= ARGV[3] or rec['executionOwner'] ~= ARGV[1]
               or tonumber(rec['executionEpoch']) ~= tonumber(ARGV[2]) then return 0 end
             if (tonumber(rec['leaseExpiresAtMs']) or 0) <= tonumber(ARGV[4]) then return 0 end
-            rec['leaseExpiresAtMs'] = tonumber(ARGV[4]) + tonumber(ARGV[5])
+            rec['leaseExpiresAtMs'] = tostring(tonumber(ARGV[4]) + tonumber(ARGV[5]))
             if ARGV[6] == '1' then rec['phase'] = ARGV[7] else rec['phase'] = nil end
             redis.call('SET', KEYS[1], cjson.encode(rec), 'PX', ARGV[8])
             return 1

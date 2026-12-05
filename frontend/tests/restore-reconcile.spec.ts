@@ -61,7 +61,7 @@ function suspendedSnapshot(overrides: Partial<AiRunCurrent> = {}): AiRunCurrent 
     ],
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: 7,
+    archiveMaxSeq: '7',
     ...overrides
   }
 }
@@ -193,7 +193,7 @@ describe('restoreSuspendedSnapshot 的 await 后二次对账', () => {
     // 增量续收：lastSeq 取快照的 archiveMaxSeq
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-old')
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 7 })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '7' })
   }, 15000)
 
   it('正例②：runs/current 条目带 preflight → 重建段保留预检摘要（MAJOR-1 回归锁）', async () => {

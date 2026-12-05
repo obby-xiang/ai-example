@@ -6,11 +6,12 @@ import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -47,7 +48,6 @@ import java.util.regex.Pattern;
  * 再序列化整份 JSON（{@link #toModelJson(ToolResultLimiter, String)}）—— 先组装后截断会把
  * JSON 本身截坏。
  */
-@JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("code") String code,
                                  @JsonProperty("outcome") String outcome, @JsonProperty("retryable") boolean retryable,
@@ -81,6 +81,13 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     public boolean isTargetPresent() {
         return this.targetStatus == TargetStatus.PRESENT;
     }
+
+    /**
+     * 内部持久化信封的严格读取器：字段拼错（出现未知键）必须解析失败，不得静默忽略。
+     */
+    private static final ObjectReader ENVELOPE_READER = AiJsonUtils.OBJECT_MAPPER
+            .readerFor(ToolResultEnvelope.class)
+            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     /**
      * 目标资源提取的字段白名单（顺序即序列化顺序）。
@@ -434,7 +441,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
             return null;
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.readValue(unwrapModelJson(json), ToolResultEnvelope.class);
+            return ENVELOPE_READER.readValue(unwrapModelJson(json));
         } catch (JsonProcessingException ex) {
             throw new CodedIllegalArgumentException(ErrorCodes.TOOL_ENVELOPE_PARSE_FAILED,
                     "Failed to parse tool result envelope", ex);

@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>回灌通道沿用既有 {@code POST /api/ai/frontend-tool-result}（幂等语义不变），
  * 但生成式表单的结果必须与<b>当初下发的那份 schema</b>逐字段相符 —— 本类锁的正是这条：
- * number 必须是 JSON 数字（不是字符串）、date 必须是合法日历日、enum/multi_select 的值必须在选项内、
+ * number 必须是十进制字符串（不接受 JSON 数字，避免精度丢失）、date 必须是合法日历日、enum/multi_select 的值必须在选项内、
  * 未知字段与缺失必填一律拒绝、结果必须是 JSON 对象。
  */
 class GenerativeFormSubmissionRulesTest {
@@ -37,7 +37,7 @@ class GenerativeFormSubmissionRulesTest {
 	@Test
 	void acceptsValuesMatchingEveryWhitelistedType() throws Exception {
 		String values = """
-				{"keyword":"CNY","minAmount":10.5,"onlyEnabled":true,"effectiveDate":"2026-10-07",
+				{"keyword":"CNY","minAmount":"10.5","onlyEnabled":true,"effectiveDate":"2026-10-07",
 				 "scopeKey":"XN","defs":["CURRENCY","DOC_TYPE"]}""";
 		assertThat(GenerativeFormRules.resultReasons(schema(), values(values))).isEmpty();
 	}
@@ -55,18 +55,35 @@ class GenerativeFormSubmissionRulesTest {
 	@Test
 	void acceptsFalsyAndZeroValuesForOptionalFields() throws Exception {
 		String values = """
-				{"keyword":"X","minAmount":0,"onlyEnabled":false,"scopeKey":"XN","defs":["DOC_TYPE"]}""";
+				{"keyword":"X","minAmount":"0","onlyEnabled":false,"scopeKey":"XN","defs":["DOC_TYPE"]}""";
 		assertThat(GenerativeFormRules.resultReasons(schema(), values(values))).isEmpty();
 	}
 
 	// ── 反例：类型不符 ───────────────────────────────────────────────────────
 
 	@Test
-	void rejectsNumberGivenAsText() throws Exception {
-		String values = """
+	void numberValuesAreDecimalStringsAndPreserve18DigitIntegers() throws Exception {
+		String form = """
+				{"scenario":"CLARIFY","fields":[{"key":"n","label":"N","type":"number","integer":true}]}""";
+		assertThat(GenerativeFormRules.resultIssues(this.mapper.readTree(form),
+				values("{\"n\":\"9007199254740993\"}"))).isEmpty();
+		assertThat(GenerativeFormRules.resultIssues(this.mapper.readTree(form),
+				values("{\"n\":\"9007199254740993.5\"}")))
+			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_NOT_INTEGER);
+		assertThat(GenerativeFormRules.resultIssues(this.mapper.readTree(form),
+				values("{\"n\":9007199254740993}")))
+			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_TYPE_MISMATCH);
+	}
+
+	@Test
+	void acceptsNumberAsDecimalTextAndRejectsJsonNumber() throws Exception {
+		String text = """
 				{"keyword":"X","minAmount":"10","scopeKey":"XN","defs":["CURRENCY"]}""";
-		assertThat(joined(GenerativeFormRules.resultReasons(schema(), values(values))))
-				.contains("minAmount").contains("期望 number").contains("文本");
+		assertThat(GenerativeFormRules.resultReasons(schema(), values(text))).isEmpty();
+		String number = """
+				{"keyword":"X","minAmount":10,"scopeKey":"XN","defs":["CURRENCY"]}""";
+		assertThat(joined(GenerativeFormRules.resultReasons(schema(), values(number))))
+				.contains("minAmount").contains("十进制数字符串").contains("数字");
 	}
 
 	@Test

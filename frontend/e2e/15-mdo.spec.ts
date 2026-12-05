@@ -319,8 +319,8 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     expect(diffSeqs.length).toBeGreaterThan(0)
     expect(diffSeqs.length).toBeLessThan(fullSeqs.length)
     // 只回放差量：每一帧都严格大于 K，且与全量尾部逐值相同
-    expect(diffSeqs.every((seq) => seq > pivot)).toBe(true)
-    expect(diffSeqs).toEqual(fullSeqs.filter((seq) => seq > pivot))
+    expect(diffSeqs.every((seq) => BigInt(seq) > BigInt(pivot))).toBe(true)
+    expect(diffSeqs).toEqual(fullSeqs.filter((seq) => BigInt(seq) > BigInt(pivot)))
     expect(countType(diff, 'heartbeat')).toBe(0)
     expect(countType(diff, 'done')).toBe(1)
 

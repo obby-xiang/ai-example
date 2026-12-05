@@ -56,6 +56,10 @@ class ListTasksResultViewProviderTest {
 				.containsEntry("status", "ok")
 				.containsEntry("id", "rv-call-9");
 		assertThat((List<?>) map.get("columns")).hasSize(5);
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> columns = (List<Map<String, Object>>) map.get("columns");
+		assertThat(columns.getFirst()).as("任务 id 列必须是 STRING（Long 以十进制字符串展示）")
+				.containsEntry("key", "id").containsEntry("type", "string");
 		List<Map<String, Object>> rows = ResultViewTest.rowsOf(map);
 		assertThat(rows).hasSize(2);
 		assertThat(rows.getFirst()).containsEntry("id", 7L).containsEntry("type", "EXPORT")

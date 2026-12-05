@@ -105,8 +105,8 @@ function feedJobFrames(
   name: 'start_export' | 'start_precheck' | 'start_import' | 'start_publish',
   result: string,
   ok = true,
-  args = '{"taskId":7}',
-  seq = 1
+  args = '{"taskId":"7"}',
+  seq = '1'
 ): void {
   const jobId = /作业 #(\d+)/.exec(result)?.[1] ?? null
   store.handleFrame({
@@ -115,7 +115,7 @@ function feedJobFrames(
   store.handleFrame({
     type: 'tool_result', toolCallId: `c-${seq}`, name, kind: 'CONFIRM', executed: true,
     outcome: ok ? 'ok' : 'failed', result,
-    target: jobId === null ? { taskId: '7' } : { taskId: '7', jobId }, runId: 'run-1', seq: seq + 1
+    target: jobId === null ? { taskId: '7' } : { taskId: '7', jobId }, runId: 'run-1', seq: String(Number(seq) + 1)
   })
 }
 
@@ -150,7 +150,7 @@ describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20
     await flushPromises()
 
     expect(handler).toHaveBeenCalledTimes(1)
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: 7, jobId: 12 }))
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: '7', jobId: '12' }))
   })
 
   it('start_precheck / start_import ok ⇒ 调 import.syncJob（同一页面能力，作业类型由 jobId 归属）', async () => {
@@ -159,13 +159,13 @@ describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    feedJobFrames(store, 'start_precheck', '预检查已启动（作业 #31），正在检查数据格式和依赖关系…', true, '{"taskId":7}', 1)
+    feedJobFrames(store, 'start_precheck', '预检查已启动（作业 #31），正在检查数据格式和依赖关系…', true, '{"taskId":"7"}', '1')
     await flushPromises()
-    expect(handler).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: 7, jobId: 31 }))
+    expect(handler).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: '7', jobId: '31' }))
 
-    feedJobFrames(store, 'start_import', '导入作业已启动（作业 #32），数据将写入暂存区，发布前可预览', true, '{"taskId":7}', 3)
+    feedJobFrames(store, 'start_import', '导入作业已启动（作业 #32），数据将写入暂存区，发布前可预览', true, '{"taskId":"7"}', '3')
     await flushPromises()
-    expect(handler).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: 7, jobId: 32 }))
+    expect(handler).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: '7', jobId: '32' }))
     expect(handler).toHaveBeenCalledTimes(2)
   })
 
@@ -178,10 +178,10 @@ describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20
     feedJobFrames(store, 'start_export', '导出作业已启动（作业 #12），请稍后查看进度', false)
     feedJobFrames(store, 'start_export', '导出作业已启动，请稍后查看进度')
     store.handleFrame({
-      type: 'tool_start', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: 3
+      type: 'tool_start', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: '3'
     })
     store.handleFrame({
-      type: 'tool_result', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', executed: true, result: '作业 #12', runId: 'run-1', seq: 4
+      type: 'tool_result', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', executed: true, result: '作业 #12', runId: 'run-1', seq: '4'
     })
     await flushPromises()
 
@@ -199,35 +199,35 @@ describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20
 })
 
 describe('D3 · 导出向导页：AI 触发 start_export 后 exportJob 绑定并进入跟踪', { timeout: 20_000 }, () => {
-  it('作业号进页面：exportJob = 作业 #12，且开始跟踪（openTaskEvents 按 taskId 7 / jobId 12 建通道）', async () => {
-    api.listJobs.mockResolvedValue([
-      { id: 12, taskId: 7, jobType: 'EXPORT', status: 'RUNNING', progress: 3, total: 10, errorCount: 0, warningCount: 0, items: [] }
-    ])
+  it('作业号进页面：exportJob = 作业 #12，且开始跟踪（getJob → getIssues → openTaskEvents 按 job 12 / task 7 建链）', async () => {
+    api.getJob.mockResolvedValue({
+      id: '12', taskId: '7', jobType: 'EXPORT', status: 'RUNNING', progress: 3, total: 10, errorCount: 0, warningCount: 0, items: []
+    })
     const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
     const wrapper = mount(ExportWizardView, { global: { plugins: [createPinia()] } })
     await flushPromises()
-    // 挂载期的既有恢复链（loadTask → resumeJobs）先清零：本用例只计 AI 同步这一次
+    // 挂载期的既有恢复链先清零：本用例只计 AI 同步这一次
     api.getIssues.mockClear()
     api.openTaskEvents.mockClear()
-    api.listJobs.mockClear()
+    api.getJob.mockClear()
 
     const store = useAiStore()
     store.messages = [streamingMessage()]
     feedJobFrames(store, 'start_export', '导出作业已启动（作业 #12），请稍后查看进度')
     await flushPromises()
 
-    // 绑定：页面按本任务的作业清单重走 resumeJobs（listJobs(7) → exportJob = #12 → getIssues(#12)）
-    expect(api.listJobs).toHaveBeenCalledWith(7)
-    expect(api.getIssues).toHaveBeenCalledWith(12)
+    // 绑定：页面按 job 12 读取并绑进 exportJob，再拉问题清单
+    expect(api.getJob).toHaveBeenCalledWith('12')
+    expect(api.getIssues).toHaveBeenCalledWith('12')
     // 跟踪：进度通道按该作业建立（taskId 7 / jobId 12，与用户手点「开始导出」同一条链）
-    expect(api.openTaskEvents).toHaveBeenCalledWith(7, expect.any(Function), expect.anything())
+    expect(api.openTaskEvents).toHaveBeenCalledWith('7', expect.any(Function), expect.anything())
     wrapper.unmount()
   })
 
   it('taskId 不匹配 ⇒ 不把别的任务的作业绑进来（只回一句如实说明）', async () => {
     const { getPageHandler } = await import('@/stores/workspace')
     api.listJobs.mockResolvedValue([
-      { id: 12, taskId: 7, jobType: 'EXPORT', status: 'RUNNING', progress: 3, total: 10, errorCount: 0, warningCount: 0, items: [] }
+      { id: '12', taskId: '7', jobType: 'EXPORT', status: 'RUNNING', progress: 3, total: 10, errorCount: 0, warningCount: 0, items: [] }
     ])
     const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
     const wrapper = mount(ExportWizardView, { global: { plugins: [createPinia()] } })
@@ -238,7 +238,7 @@ describe('D3 · 导出向导页：AI 触发 start_export 后 exportJob 绑定并
     const handler = getPageHandler('export.syncJob')
     expect(handler).not.toBeNull()
 
-    const reply = await handler?.({ taskId: 99, jobId: 12, toolCallId: 'c-9' })
+    const reply = await handler?.({ taskId: '99', jobId: '12', toolCallId: 'c-9' })
 
     // 批次 5B：失败分支改为结构化 `{ ok:false, reason }`（store 侧据此出可见回执）
     expect(reply).toMatchObject({ ok: false })
@@ -271,7 +271,7 @@ describe('批次 5B · start_publish 同步 / 失败回执可见 / AR-08 事件�
     await flushPromises()
 
     expect(handler).toHaveBeenCalledTimes(1)
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: 7, jobId: 41 }))
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: '7', jobId: '41' }))
   })
 
   it('页面同步连续失败 ⇒ 自动重试一次后显示定稿，不展示内部 reason', async () => {

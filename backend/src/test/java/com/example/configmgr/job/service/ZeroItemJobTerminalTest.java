@@ -146,7 +146,7 @@ class ZeroItemJobTerminalTest {
                 .isPositive();
         assertThat(finished.getFinishedAt()).as("必须有界地到达终态").isNotNull();
 
-        var issues = this.issueRepository.findByJobId(jobId, PageRequest.of(0, 20)).getContent();
+        var issues = this.issueRepository.findByJobIdOrderByIdAsc(jobId, PageRequest.of(0, 20)).getContent();
         assertThat(issues)
                 .as("零条目失败必须留下作业级 issue（否则用户只看到一句 FAILED）")
                 .anyMatch(issue -> issue.getSeverity() == ValidationIssue.Severity.ERROR

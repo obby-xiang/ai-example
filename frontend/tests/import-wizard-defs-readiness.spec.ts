@@ -33,7 +33,7 @@ const api = vi.hoisted(() => ({
   uploadFile: vi.fn(),
   downloadTemplates: vi.fn(),
   downloadFile: vi.fn(),
-  countData: vi.fn(),
+
   createJob: vi.fn(),
   cancelJob: vi.fn(),
   openTaskEvents: vi.fn(),
@@ -69,7 +69,7 @@ vi.mock('vue-router', async (importOriginal) => {
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: api }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
-vi.mock('@/api/data', () => ({ dataApi: { countData: api.countData } }))
+vi.mock('@/api/data', () => ({ dataApi: {} }))
 vi.mock('@/api/http', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
   saveBlob: api.saveBlob
@@ -178,7 +178,7 @@ beforeEach(() => {
   api.goToStep.mockImplementation((id: number) => Promise.resolve(task(id)))
   api.saveFile.mockResolvedValue(undefined)
   api.downloadFile.mockResolvedValue(new Blob(['x']))
-  api.countData.mockResolvedValue({ count: 0 })
+
   api.createJob.mockResolvedValue({ id: 31, jobType: 'PRECHECK', status: 'PENDING', progress: 0, total: 0 })
   api.cancelJob.mockResolvedValue({})
   api.openTaskEvents.mockReturnValue({ onopen: null, onerror: null, readyState: 1, close: vi.fn() })

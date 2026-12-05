@@ -85,7 +85,7 @@ describe('新轮清槽', () => {
     expect(store.lastUiEventResult).not.toBeNull()
 
     api.chat.mockImplementation((_request: unknown, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'done', runId: 'run-silent', seq: 1, cancelled: false })
+      handlers.onFrame({ type: 'done', runId: 'run-silent', seq: '1', cancelled: false })
       return Promise.resolve({ terminal: true, reconnects: 0 })
     })
 

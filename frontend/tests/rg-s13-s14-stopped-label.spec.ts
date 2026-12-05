@@ -135,7 +135,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: 0
+    awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
@@ -178,7 +178,7 @@ describe('批G · S13：停止后确认卡是「✗ 已取消」，不是「! �
     expect((store.messages[1] as ChatMessage).stopped).toBe(true)
 
     store.handleFrame(
-      { type: 'done', runId: 'run-s13b', seq: 30, cancelled: true } as never,
+      { type: 'done', runId: 'run-s13b', seq: '30', cancelled: true } as never,
       'a-s13b'
     )
 
@@ -202,7 +202,7 @@ describe('批G · S13：停止后确认卡是「✗ 已取消」，不是「! �
     store.loading = true
 
     store.handleFrame(
-      { type: 'done', runId: 'run-rejected-live', seq: 30, cancelled: true, userStopped: false } as never
+      { type: 'done', runId: 'run-rejected-live', seq: '30', cancelled: true, userStopped: false } as never
     )
 
     expect(store.lastRoundOutcome).toBe('cancelled')
@@ -226,7 +226,7 @@ describe('批G · S13：停止后确认卡是「✗ 已取消」，不是「! �
     store.loading = true
 
     store.handleFrame(
-      { type: 'error', runId: 'run-rejected-error', seq: 31, code: 'AI_RUN_CANCELLED', userStopped: false } as never
+      { type: 'error', runId: 'run-rejected-error', seq: '31', code: 'AI_RUN_CANCELLED', userStopped: false } as never
     )
 
     expect(store.lastRoundOutcome).toBe('cancelled')
@@ -278,7 +278,7 @@ describe('批G · S13：停止后确认卡是「✗ 已取消」，不是「! �
     store.loading = true
 
     store.handleFrame(
-      { type: 'done', runId: 'run-cross-tab', seq: 30, cancelled: true, userStopped: true } as never
+      { type: 'done', runId: 'run-cross-tab', seq: '30', cancelled: true, userStopped: true } as never
     )
     expect((store.messages[0] as ChatMessage).stopped).toBe(true)
 
@@ -290,7 +290,7 @@ describe('批G · S13：停止后确认卡是「✗ 已取消」，不是「! �
     store.activeRunId = 'run-cross-tab-error'
     store.loading = true
     store.handleFrame(
-      { type: 'error', runId: 'run-cross-tab-error', seq: 31, code: 'AI_RUN_CANCELLED', userStopped: true } as never
+      { type: 'error', runId: 'run-cross-tab-error', seq: '31', code: 'AI_RUN_CANCELLED', userStopped: true } as never
     )
     expect((store.messages[0] as ChatMessage).stopped).toBe(true)
   })

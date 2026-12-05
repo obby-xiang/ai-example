@@ -85,7 +85,7 @@ beforeEach(() => {
   api.getContext.mockRejectedValue(new Error('no context'))
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0
+    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.deleteHistory.mockResolvedValue({})
   api.cancel.mockResolvedValue({})
@@ -118,8 +118,8 @@ describe('Task 4：身份切换的会话发号与存储隔离', () => {
     let releaseOld: () => void = () => undefined
     api.chat.mockImplementation((_request: unknown, handlers: any) => new Promise((resolve) => {
       releaseOld = () => {
-        handlers.onFrame?.({ type: 'delta', runId: 'run-old', seq: 1, messageId: 'm-old', text: '旧响应' })
-        handlers.onFrame?.({ type: 'done', runId: 'run-old', seq: 2, cancelled: false })
+        handlers.onFrame?.({ type: 'delta', runId: 'run-old', seq: '1', messageId: 'm-old', text: '旧响应' })
+        handlers.onFrame?.({ type: 'done', runId: 'run-old', seq: '2', cancelled: false })
         resolve({ terminal: true })
       }
     }))

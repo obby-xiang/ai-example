@@ -254,7 +254,7 @@ describe('批 D · D2：滚动跟随（二次钉底 / RO 观测内容层 / 跟�
     expect(wrapper.find('[data-testid="back-to-bottom"]').exists()).toBe(true)
 
     // 新内容到达：不得把视图拽回底部
-    store.handleFrame({ type: 'delta', text: '\n补充一段说明。', seq: 12 })
+    store.handleFrame({ type: 'delta', text: '\n补充一段说明。', seq: '12' })
     await settleTicks(wrapper)
     expect(wrap.scrollTop).toBe(300)
 
@@ -265,7 +265,7 @@ describe('批 D · D2：滚动跟随（二次钉底 / RO 观测内容层 / 跟�
     expect(wrapper.find('[data-testid="back-to-bottom"]').exists()).toBe(false)
 
     // 恢复后：新内容到达重新钉底
-    store.handleFrame({ type: 'delta', text: '\n再补一段。', seq: 13 })
+    store.handleFrame({ type: 'delta', text: '\n再补一段。', seq: '13' })
     await settleTicks(wrapper)
     expect(wrap.scrollTop).toBe(1000)
     wrapper.unmount()

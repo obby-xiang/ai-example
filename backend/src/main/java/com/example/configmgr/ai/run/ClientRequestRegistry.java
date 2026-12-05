@@ -472,9 +472,7 @@ public class ClientRequestRegistry {
 	}
 
 	private Duration ttl() {
-		Duration sessionTtl = this.properties.getSessionTtl();
-		return sessionTtl != null && !sessionTtl.isZero() && !sessionTtl.isNegative()
-				? sessionTtl : Duration.ofHours(24);
+		return this.properties.getEffectiveSessionTtl();
 	}
 
 		/**

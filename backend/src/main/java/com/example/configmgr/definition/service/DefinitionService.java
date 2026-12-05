@@ -69,14 +69,15 @@ public class DefinitionService {
      */
     @Transactional
     public ConfigDefinition save(ConfigDefinition definition) {
-        // 编号为空时交给唯一约束/后续校验，这里只拦"已存在的编码"
+        validateDefinitionIdentity(definition.getCode(), definition.getName());
+        validateFields(definition);
+        // 定义身份/字段结构先于任何仓库调用校验；这里只拦"已存在的编码"
         if (definition.getCode() != null && definitionRepository.findByCode(definition.getCode()).isPresent()) {
             throw new ConflictException(ErrorCodes.DEFINITION_CODE_DUPLICATE,
                     "Configuration definition code " + definition.getCode()
                             + " already exists (DEFINITION_CODE_DUPLICATE); use a different code or the update endpoint");
         }
         validateDependencies(definition);
-        validateFields(definition);
         // Set defCode on all fields
         if (definition.getFields() != null) {
             for (int i = 0; i < definition.getFields().size(); i++) {
@@ -180,6 +181,8 @@ public class DefinitionService {
      */
     @Transactional
     public ConfigDefinition update(String code, ConfigDefinition update) {
+        validateDefinitionIdentity(code, update.getName());
+        validateFields(update);
         ConfigDefinition existing = findByCode(code);
         existing.setName(update.getName());
         existing.setDescription(update.getDescription());
@@ -188,10 +191,9 @@ public class DefinitionService {
         existing.setDeps(update.getDeps());
         existing.setKeyword(update.getKeyword());
 
-        // 校验新字段结构（编码唯一、REFERENCE 引用完整）与目录依赖目标。
+        // 校验依赖目标（字段结构已在入口前校验）。
         update.setCode(code);
         validateDependencies(update);
-        validateFields(update);
 
         mergeFields(existing, update.getFields());
         ConfigDefinition saved = definitionRepository.save(existing);
@@ -236,8 +238,19 @@ public class DefinitionService {
         existing.getFields().addAll(merged);
     }
 
+    private void validateDefinitionIdentity(String code, String name) {
+        if (StringUtils.isBlank(code)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_CODE_EMPTY,
+                    "Configuration definition code must not be blank");
+        }
+        if (StringUtils.isBlank(name)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_NAME_EMPTY,
+                    "Configuration definition name must not be blank");
+        }
+    }
+
     /**
-     * 字段结构校验：编码非空且唯一、REFERENCE 字段必须声明引用目标。
+     * 字段结构校验：定义编码/名称、字段编码/标签/类型、编码唯一、REFERENCE 字段必须声明引用目标。
      */
     private void validateFields(ConfigDefinition definition) {
         List<ConfigField> fields = definition.getFields();
@@ -254,6 +267,14 @@ public class DefinitionService {
                 throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_FIELD_CODE_INVALID,
                         "Field code must start with a letter and contain only letters, digits, and underscores: "
                                 + f.getCode());
+            }
+            if (StringUtils.isBlank(f.getLabel())) {
+                throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_FIELD_LABEL_EMPTY,
+                        "Field label must not be blank: " + f.getCode());
+            }
+            if (f.getFieldType() == null) {
+                throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_FIELD_TYPE_EMPTY,
+                        "Field type must not be blank: " + f.getCode());
             }
             if (!codes.add(f.getCode())) {
                 throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_FIELD_CODE_DUPLICATE,

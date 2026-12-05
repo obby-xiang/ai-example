@@ -96,6 +96,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -2484,7 +2485,7 @@ public class AiController {
         if (transcriptPage.truncated()) {
             body.put("truncated", true);
         }
-        // B3：已提交压缩事实（按 atMs,eventId 升序）；读失败只降级为空事件，不拖垮历史正文。
+        // B3：已提交压缩事实（有效 atMs 升序、非法/缺失 atMs 排最后；同时间按 eventId）；读失败只降级为空事件，不拖垮历史正文。
         body.put("events", historyCompactionEvents(sessionId));
         return ResponseEntity.ok(ApiResponse.ok(body));
     }
@@ -2506,10 +2507,21 @@ public class AiController {
             return List.of();
         }
         List<Map<String, Object>> sorted = new ArrayList<>(raw);
+        // 有效 atMs 精确升序（Long.compare，不经 double）；非法/缺失 atMs 排最后（nullsLast），
+        // 组内仍按 eventId 稳定排序 —— 不把非法时间折成 0 混进真实时间序列。
         sorted.sort((left, right) -> {
-            long leftAt = longOf(left.get("atMs"));
-            long rightAt = longOf(right.get("atMs"));
-            int byAt = Long.compare(leftAt, rightAt);
+            Long leftAt = JsonValues.longValueExact(left.get("atMs"));
+            Long rightAt = JsonValues.longValueExact(right.get("atMs"));
+            int byAt;
+            if (leftAt == null && rightAt == null) {
+                byAt = 0;
+            } else if (leftAt == null) {
+                byAt = 1;
+            } else if (rightAt == null) {
+                byAt = -1;
+            } else {
+                byAt = Long.compare(leftAt, rightAt);
+            }
             return byAt != 0 ? byAt : String.valueOf(left.get("eventId"))
                     .compareTo(String.valueOf(right.get("eventId")));
         });
@@ -2523,16 +2535,6 @@ public class AiController {
             out.add(item);
         }
         return out;
-    }
-
-    private static long longOf(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value instanceof String text) {
-            return NumberUtils.toLong(StringUtils.trim(text), 0L);
-        }
-        return 0L;
     }
 
     /**
@@ -3414,9 +3416,27 @@ public class AiController {
 
     private static FeedbackInput feedbackInput(Map<String, Object> body) {
         Object ratingRaw = body.get("rating");
-        Integer rating = ratingRaw instanceof Number number ? number.intValue() : null;
+        Integer rating = ratingOf(ratingRaw);
         return new FeedbackInput(stringOf(body.get("messageId")), stringOf(body.get("sessionId")), rating,
                 stringOf(body.get("reason")), stringOf(body.get("excerpt")));
+    }
+
+    /**
+     * rating 的严格整数解析：只接受数学精确整数（{@code 1.0} 视为 {@code 1}）。
+     *
+     * <p>小数（{@code 1.9} / {@code -0.9}）、布尔、超出 int 范围一律返回 {@code null}，由调用方
+     * 以 400 拒绝；禁止先 {@code intValue()} 截断再校验 —— 那会把 {@code 1.9} 当成赞、
+     * 把 {@code -0.9} 当成"取消"而误删已有反馈。
+     */
+    private static Integer ratingOf(Object raw) {
+        if (!(raw instanceof Number number)) {
+            return null;
+        }
+        try {
+            return new BigDecimal(number.toString()).intValueExact();
+        } catch (NumberFormatException | ArithmeticException ex) {
+            return null;
+        }
     }
 
     private ResponseEntity<?> cancelFeedback(String messageId, long tenantId, long userId) {

@@ -72,7 +72,7 @@ beforeEach(() => {
   api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
-  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0 })
+  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0' })
   installIdentityFixture()
 })
 
@@ -106,7 +106,7 @@ function armGate(
   }
   // 换轮场景：先走真实 start 帧，后续帧才会落到新宿主
   if (options.runId !== undefined && store.activeRunId !== runId) {
-    store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: gateSeq++ })
+    store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: String(gateSeq++) })
   }
   const assistant = store.appendAssistantMessage()
   store.handleFrame({
@@ -116,7 +116,7 @@ function armGate(
     args: '{"taskId":291}',
     atMs,
     runId,
-    seq: gateSeq++
+    seq: String(gateSeq++)
   })
   return assistant
 }

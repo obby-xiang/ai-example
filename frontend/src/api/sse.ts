@@ -20,7 +20,8 @@ import { acceptLanguage } from '@/locales'
 import { translate } from '@/composables/useCopy'
 import { identityHeaders } from '@/utils/ai-identity'
 import { logCaughtError } from '@/utils/log-caught-error'
-import { frameSeq, isTerminalFrame, toSseFrame } from '@/types/sse'
+import { toSafeEpochMs } from '@/utils/safe-time'
+import { frameSeq, isTerminalFrame, maxSeq, toSseFrame } from '@/types/sse'
 import type { SseDoneFrame, SseErrorFrame, SseFrame } from '@/types/sse'
 import type { AiChatRequest, AuthoritativeTerminalFacts, StreamCloseInfo } from '@/types/ai'
 
@@ -110,10 +111,10 @@ export const SSE_PATHS = {
    * reattach 通道（DC-14 T6）：带 `lastSeq` 时服务端只补发 `seq > lastSeq` 的帧
    * （孤儿过滤）—— 长轮次的重挂代价从"整轮全部帧"降到"差量"。
    */
-  events: (runId: string, lastSeq?: number): string =>
+  events: (runId: string, lastSeq?: string): string =>
     lastSeq === undefined
       ? `/api/ai/events/${encodeURIComponent(runId)}`
-      : `/api/ai/events/${encodeURIComponent(runId)}?lastSeq=${Math.max(0, Math.floor(lastSeq))}`,
+      : `/api/ai/events/${encodeURIComponent(runId)}?lastSeq=${lastSeq}`,
   /**
    * M08：同路径的**轻量探测**（`?probe=1` + JSON）—— 服务端只读状态，
    * 不建 SseEmitter、不回放、不 `touchActiveRun`。
@@ -129,8 +130,11 @@ export const SSE_PATHS = {
  */
 export interface PreparingProbe {
   runId: string
-  /** 服务端钟的真实已用毫秒（只用于内部恢复计时与对账，不是进度百分比或独立阶段展示）。 */
-  elapsedMs: number
+  /**
+   * 服务端钟的真实已用毫秒（只用于内部恢复计时与对账，不是进度百分比或独立阶段展示）。
+   * 缺失/非法 = null（未知保持未知，不伪造 0）。
+   */
+  elapsedMs: number | null
   /** 后端建议的下一次重试间隔（毫秒；缺省 = null，调用方自行决定）。 */
   retryAfterMs: number | null
 }
@@ -239,10 +243,10 @@ export interface SseStreamOptions {
    */
   random?: () => number
   /**
-   * reattach 专用（DC-14 T6）：前端已收到的最大帧序号 —— 服务端据此只补发增量。
-   * 不传 = 全量回放（与 S4.2 时期行为一致）。
+   * reattach 专用（DC-14 T6）：前端已收到的最大帧序号（Long 十进制字符串身份）——
+   * 服务端据此只补发增量。不传 = 全量回放。
    */
-  lastSeq?: number
+  lastSeq?: string
   /** 快照或剩余待决卡证明本轮仍 park；旧请求帧不会因增量回放再次送达。 */
   awaitingInput?: boolean
 }
@@ -253,8 +257,8 @@ interface StreamState {
   terminalFacts: AuthoritativeTerminalFacts | null
   lastFrame: SseFrame | null
   reconnects: number
-  /** 已收到的最大帧序号（T6：重挂时回传，服务端只补增量）。 */
-  lastSeq: number | null
+  /** 已收到的最大帧序号（T6：重挂时回传，服务端只补增量；十进制字符串身份）。 */
+  lastSeq: string | null
   /**
    * 本连接收到挂起类请求帧，或调用方已由快照/剩余待决卡确认本轮仍 park。
    *
@@ -459,7 +463,7 @@ function consumeFrame(
   state.lastFrame = frame
   const seq = frameSeq(frame)
   if (seq !== null) {
-    state.lastSeq = state.lastSeq === null ? seq : Math.max(state.lastSeq, seq)
+    state.lastSeq = maxSeq(state.lastSeq, seq)
   }
   if (frame.type === 'start') {
     state.runId = frame.runId
@@ -738,16 +742,14 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
       }
       if (body && typeof body === 'object' && (body as { preparing?: unknown }).preparing === true) {
         const candidate = body as { runId?: unknown; elapsedMs?: unknown; retryAfterMs?: unknown }
+        const elapsedMs = toSafeEpochMs(candidate.elapsedMs as number | string | null | undefined)
+        const retryAfterMs = toSafeEpochMs(candidate.retryAfterMs as number | string | null | undefined)
         return {
           status: response.status,
           preparing: {
             runId: typeof candidate.runId === 'string' && candidate.runId !== '' ? candidate.runId : runId,
-            elapsedMs: typeof candidate.elapsedMs === 'number' && Number.isFinite(candidate.elapsedMs)
-              ? Math.max(0, candidate.elapsedMs)
-              : 0,
-            retryAfterMs: typeof candidate.retryAfterMs === 'number' && Number.isFinite(candidate.retryAfterMs)
-              ? Math.max(0, candidate.retryAfterMs)
-              : null
+            elapsedMs: elapsedMs !== null ? Math.max(0, elapsedMs) : null,
+            retryAfterMs: retryAfterMs !== null ? Math.max(0, retryAfterMs) : null
           }
         }
       }

@@ -35,7 +35,7 @@ describe('响应路径收敛', () => {
       pendingEntries: [],
       unresolvedExternal: [],
       awaitingExternal: false,
-      archiveMaxSeq: 3
+      archiveMaxSeq: '3'
     })
     api.cancel.mockResolvedValue({})
     api.deleteHistory.mockResolvedValue({})

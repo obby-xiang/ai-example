@@ -204,15 +204,15 @@ describe('流式中不跳动（C-36）', () => {
     }
 
     // 不传 assistantId ⇒ 宿主取当前助手消息（并视为本轮，进入完整分支）
-    store.handleFrame({ type: 'message_start', messageId: 'a-1', kind: 'text', runId: 'r', seq: 1 } as never)
-    store.handleFrame({ type: 'delta', messageId: 'a-1', text: '继', runId: 'r', seq: 2 } as never)
+    store.handleFrame({ type: 'message_start', messageId: 'a-1', kind: 'text', runId: 'r', seq: '1' } as never)
+    store.handleFrame({ type: 'delta', messageId: 'a-1', text: '继', runId: 'r', seq: '2' } as never)
     expect(store.contextUsage?.usedTokens).toBe(42000)
 
     store.handleFrame(
       {
         type: 'done',
         runId: 'r',
-        seq: 3,
+        seq: '3',
         cancelled: false,
         context: { usedTokens: 90000, limitTokens: 128000, percent: 70.3, level: 'L1', est: false, circuit: 'closed' }
       } as never
@@ -248,7 +248,7 @@ describe('流式中不跳动（C-36）', () => {
       {
         type: 'context',
         runId: 'r',
-        seq: 1,
+        seq: '1',
         level: 'L1',
         before: 90000,
         after: 60000,

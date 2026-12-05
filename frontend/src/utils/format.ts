@@ -7,6 +7,7 @@ import type { TaskType } from '@/types/task'
 import type { ProgressView } from '@/types/job'
 import { formatJobProgress } from '@/types/job'
 import { translate } from '@/composables/useCopy'
+import { toSafeEpochMs } from '@/utils/safe-time'
 
 /**
  * 后端时间字符串的固定形态：`yyyy-MM-dd HH:mm:ss`（秒级，无小数秒）。
@@ -62,7 +63,8 @@ export function formatFromNow(value: string | null | undefined, fallback = '—'
  * `now` 注入可测（epoch 毫秒或 Date；缺省取当前时刻）。未来时刻/无法解析 ⇒ `HH:mm` / 空串。
  */
 export function formatProgressiveTs(ts: unknown, now?: number | Date): string {
-  const parsed = typeof ts === 'number' ? dayjs(ts) : dayjs(String(ts ?? ''))
+  const ms = toSafeEpochMs(ts as number | string | null | undefined)
+  const parsed = ms !== null ? dayjs(ms) : dayjs(String(ts ?? ''))
   if (!parsed.isValid()) {
     return ''
   }

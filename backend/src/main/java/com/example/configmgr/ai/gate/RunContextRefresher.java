@@ -12,6 +12,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
@@ -222,7 +223,7 @@ public class RunContextRefresher {
     private void applyNavigate(String runId, AiContext base, PendingToolCall settled) {
         JsonNode args = parse(settled.getArguments());
         String page = text(args == null ? null : args.get("page"));
-        Long taskId = longOf(args == null ? null : args.get("taskId"));
+        Long taskId = JsonValues.longValueExact(args == null ? null : args.get("taskId"));
         if (taskId == null) {
             // 无任务导航：旧任务的类型/步骤/状态必须清掉，否则新页面仍在旧任务的披露面里；
             // 任务作用域的服务端 extra（槽位/创建候选）同样作废。
@@ -405,7 +406,7 @@ public class RunContextRefresher {
      */
     private void applyConfirmStep(String runId, AiContext base, PendingToolCall settled) {
         JsonNode args = parse(settled.getArguments());
-        Long taskId = longOf(args == null ? null : args.get("taskId"));
+        Long taskId = JsonValues.longValueExact(args == null ? null : args.get("taskId"));
         if (taskId == null) {
             taskId = base.getTaskId();
         }
@@ -585,26 +586,6 @@ public class RunContextRefresher {
         }
         String value = node.asText();
         return StringUtils.isBlank(value) ? null : value.trim();
-    }
-
-    /**
-     * JSON 取值 → long（只认整数与数字文本；小数/布尔/对象/数组/空一律 null，口径同 ToolTargetResolver）。
-     */
-    private static Long longOf(JsonNode node) {
-        if (node == null || node.isNull() || node.isFloatingPointNumber() || node.isBoolean()) {
-            return null;
-        }
-        if (node.isIntegralNumber()) {
-            return node.asLong();
-        }
-        if (node.isTextual()) {
-            try {
-                return Long.parseLong(node.asText().trim());
-            } catch (NumberFormatException ex) {
-                return null;
-            }
-        }
-        return null;
     }
 
 }

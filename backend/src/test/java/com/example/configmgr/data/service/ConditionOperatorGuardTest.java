@@ -1,6 +1,7 @@
 package com.example.configmgr.data.service;
 
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportJobInputStore;
@@ -58,6 +59,8 @@ class ConditionOperatorGuardTest {
     private static final List<String> REGISTERED = List.of(
             "EQ", "NE", "CONTAINS", "LIKE", "STARTS_WITH", "IN", "EMPTY", "NOT_EMPTY", "GT", "GTE", "LT", "LTE");
 
+    private static final Map<String, ConfigField.FieldType> TYPES = Map.of("code", ConfigField.FieldType.STRING);
+
     @Autowired
     private MockMvc mockMvc;
     @Autowired
@@ -79,7 +82,7 @@ class ConditionOperatorGuardTest {
 
     @Test
     void evaluatorThrowsOnUnknownOperator() {
-        assertThatThrownBy(() -> ConditionEvaluator.matches(Map.of("code", "CNY"), cond("BETWEEN", "CNY")))
+        assertThatThrownBy(() -> ConditionEvaluator.matches(Map.of("code", "CNY"), cond("BETWEEN", "CNY"), TYPES))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("BETWEEN");
     }
@@ -87,7 +90,7 @@ class ConditionOperatorGuardTest {
     @Test
     void evaluatorAcceptsEveryRegisteredOperator() {
         for (String op : REGISTERED) {
-            assertThatCode(() -> ConditionEvaluator.matches(Map.of("code", "CNY"), cond(op, "CNY")))
+            assertThatCode(() -> ConditionEvaluator.matches(Map.of("code", "CNY"), cond(op, "CNY"), TYPES))
                     .as("已登记算子 %s 不得被守卫误伤", op)
                     .doesNotThrowAnyException();
             assertThatCode(() -> ConditionEvaluator.validate(cond(op, "CNY"))).doesNotThrowAnyException();
@@ -108,13 +111,6 @@ class ConditionOperatorGuardTest {
         mockMvc.perform(get("/api/data/{def}", DEF).param("conditions", betweenJson()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.message").value(containsString("未知的查询条件操作符")));
-    }
-
-    @Test
-    void countEndpointReturns400OnUnknownOperator() throws Exception {
-        mockMvc.perform(get("/api/data/{def}/count", DEF).param("conditions", betweenJson()))
-                .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(containsString("未知的查询条件操作符")));
     }
 

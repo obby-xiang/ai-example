@@ -3,8 +3,10 @@ package com.example.configmgr.ai.resultview;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.RecordComponent;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +70,14 @@ class ResultViewTest {
 		assertThat(meta).containsEntry("catalogId", "configmgr/resultview/v1")
 				.containsEntry("source", "validation_issue");
 		assertThat(meta).doesNotContainKey("truncated");
+	}
+
+	@Test
+	void columnContractHasNoFormatField() {
+		assertThat(Arrays.stream(ResultViewColumn.class.getRecordComponents())
+				.map(RecordComponent::getName))
+				.as("S29：列只描述 key/type/label/width/align/options/hidden，不承载格式化器")
+				.doesNotContain("format");
 	}
 
 	@Test

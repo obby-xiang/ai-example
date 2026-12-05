@@ -85,13 +85,13 @@ describe('R-155：注册表 + 冲突明细落工具段 reason', () => {
     }]
     store.handleFrame({
       type: 'tool_start', toolCallId: 'tc-1', name: 'start_publish', kind: 'BACKEND',
-      args: '{"taskId":3}', runId: 'run-1', seq: 1
+      args: '{"taskId":3}', runId: 'run-1', seq: '1'
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-1', name: 'start_publish', kind: 'BACKEND',
       executed: true, outcome: 'ok',
       result: '发布作业已启动（作业 #42），正在将数据写入正式库…',
-      target: { taskId: '3', jobId: '42' }, messageId: 'tool-tc-1', runId: 'run-1', seq: 2
+      target: { taskId: '3', jobId: '42' }, messageId: 'tool-tc-1', runId: 'run-1', seq: '2'
     })
 
     expect(findPublishTool(42)).toEqual({ toolCallId: 'tc-1', sessionId: store.sessionId })
@@ -106,7 +106,7 @@ describe('R-155：注册表 + 冲突明细落工具段 reason', () => {
       type: 'tool_result', toolCallId: 'tc-bad', name: 'start_publish', kind: 'BACKEND',
       executed: true, outcome: 'failed',
       result: '发布作业已启动（作业 #43）', target: { taskId: '3', jobId: '43' },
-      messageId: 'tool-tc-bad', runId: 'run-1', seq: 1
+      messageId: 'tool-tc-bad', runId: 'run-1', seq: '1'
     })
 
     expect(findPublishTool(43)).toBeUndefined()
@@ -119,12 +119,12 @@ describe('R-155：注册表 + 冲突明细落工具段 reason', () => {
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-9', name: 'start_export', kind: 'BACKEND',
       executed: true, result: '导出作业已启动（作业 #7）',
-      messageId: 'tool-tc-9', runId: 'run-1', seq: 1
+      messageId: 'tool-tc-9', runId: 'run-1', seq: '1'
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-9', name: 'start_publish', kind: 'BACKEND',
       executed: true, result: '执行完成',
-      messageId: 'tool-tc-9', runId: 'run-1', seq: 2
+      messageId: 'tool-tc-9', runId: 'run-1', seq: '2'
     })
 
     expect(findPublishTool(7)).toBeUndefined()
@@ -175,12 +175,12 @@ describe('R-155：注册表 + 冲突明细落工具段 reason', () => {
     }]
     store.handleFrame({
       type: 'tool_start', toolCallId: 'tc-1', name: 'start_publish', kind: 'BACKEND',
-      args: '{"taskId":3}', runId: 'run-1', seq: 1
+      args: '{"taskId":3}', runId: 'run-1', seq: '1'
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-1', name: 'start_publish', kind: 'BACKEND',
       executed: true, result: '发布作业已启动（作业 #42）',
-      target: { taskId: '3', jobId: '42' }, messageId: 'tool-tc-1', runId: 'run-1', seq: 2
+      target: { taskId: '3', jobId: '42' }, messageId: 'tool-tc-1', runId: 'run-1', seq: '2'
     })
 
     workspace.setTaskId(4)

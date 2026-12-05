@@ -85,7 +85,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 's', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: 0
+    unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: '0'
   })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({})
@@ -145,7 +145,7 @@ describe('B10-02 提交：拒绝不受勾选限制，批准必须已勾选', () 
     expect(store.gateAckOf('pub3')).toBe(false)
 
     store.handleFrame({
-      type: 'confirm_decision', seq: 1, atMs: 1_790_000_000_000,
+      type: 'confirm_decision', seq: '1', atMs: 1_790_000_000_000,
       toolCallId: 'pub3', name: 'start_publish', decision: 'APPROVED', approved: true, status: 'APPROVED'
     } as never)
     expect(store.gateAckOf('pub3')).toBe(false)
@@ -183,7 +183,7 @@ describe('B10-03 变更即复位：新请求帧 / 结局帧 / 换会话 / 停止
     part.status = 'pending'
     part.requiresAction = true
     store.handleFrame({
-      type: 'confirm_request', seq: 2, atMs: 1_790_000_000_100, runId: 'run-5',
+      type: 'confirm_request', seq: '2', atMs: 1_790_000_000_100, runId: 'run-5',
       toolCallId: 'pub5', name: 'start_publish', args: '{"taskId":9}', irreversible: true
     } as never)
     expect(store.gateAckOf('pub5')).toBe(false)

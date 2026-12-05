@@ -17,13 +17,12 @@ import { defineComponent } from 'vue'
 const api = vi.hoisted(() => ({
   listDefinitions: vi.fn(),
   listData: vi.fn(),
-  countData: vi.fn(),
   listRegions: vi.fn(),
   listProjects: vi.fn()
 }))
 
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
-vi.mock('@/api/data', () => ({ dataApi: { listData: api.listData, countData: api.countData } }))
+vi.mock('@/api/data', () => ({ dataApi: { listData: api.listData } }))
 vi.mock('@/api/masterdata', () => ({
   masterDataApi: { listRegions: api.listRegions, listProjects: api.listProjects }
 }))
@@ -73,7 +72,7 @@ const ElTableColumnStub = defineComponent({
       scopeKey: null,
       rowKey: 'DEMO:GLOBAL',
       dataJson: '{}',
-      version: 1,
+      version: '1',
       updatedAt: '2026-01-01T00:00:00'
     }
     return () => (slots.default ? slots.default({ row }) : null)
@@ -84,7 +83,6 @@ beforeEach(() => {
   setActivePinia(createPinia())
   api.listDefinitions.mockReset()
   api.listData.mockReset()
-  api.countData.mockReset()
   api.listRegions.mockReset()
   api.listProjects.mockReset()
   api.listDefinitions.mockResolvedValue([{ code: 'DEMO', name: '演示配置', level: 'GLOBAL', fields: [] }])

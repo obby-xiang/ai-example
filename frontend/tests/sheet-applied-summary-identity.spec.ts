@@ -189,7 +189,7 @@ const step1Args = {
 
 /** 走 store 的正式入口：预览 → 应用（与 `SheetPreviewCard` 的「应用」同一个 action）。 */
 async function previewAndApply(store: ReturnType<typeof useAiStore>): Promise<ChatMessage> {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   const message = store.appendAssistantMessage()
   const frame = {
     type: 'frontend_tool_request',
@@ -197,7 +197,7 @@ async function previewAndApply(store: ReturnType<typeof useAiStore>): Promise<Ch
     name: 'replace_values',
     args: JSON.stringify(step1Args),
     runId: 'run-1',
-    seq: 2
+    seq: '2'
   } as Extract<SseFrame, { type: 'frontend_tool_request' }>
   applyFrameToParts(message, frame)
   await store.openWritePreview(message, frame)
@@ -299,7 +299,7 @@ describe('L-74 撤销：重解析上下文后仍能撤回这一批（且必须�
     const store = useAiStore()
     await previewAndApply(store)
 
-    store.handleFrame({ type: 'start', runId: 'run-undo', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-undo', sessionId: store.sessionId, seq: '1' })
     const message = store.appendAssistantMessage()
     const frame = {
       type: 'frontend_tool_request',
@@ -307,7 +307,7 @@ describe('L-74 撤销：重解析上下文后仍能撤回这一批（且必须�
       name: 'undo_last_sheet_edit',
       args: JSON.stringify({ defCode: 'DEMO' }),
       runId: 'run-undo',
-      seq: 2
+      seq: '2'
     } as Extract<SseFrame, { type: 'frontend_tool_request' }>
     applyFrameToParts(message, frame)
     await store.openWritePreview(message, frame)

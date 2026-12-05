@@ -11,6 +11,7 @@ import java.util.List;
 public interface ConfigStagingRowRepository extends JpaRepository<ConfigStagingRow, Long> {
     List<ConfigStagingRow> findByTaskIdAndDefCode(Long taskId, String defCode);
     List<ConfigStagingRow> findByTaskId(Long taskId);
+    List<ConfigStagingRow> findByTaskIdOrderByIdAsc(Long taskId);
     long countByTaskIdAndDefCode(Long taskId, String defCode);
 
     @Modifying

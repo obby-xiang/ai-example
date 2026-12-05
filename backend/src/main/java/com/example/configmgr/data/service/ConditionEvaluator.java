@@ -3,14 +3,21 @@ package com.example.configmgr.data.service;
 import com.example.configmgr.common.BlankText;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -34,6 +41,18 @@ public final class ConditionEvaluator {
      * 已登记的操作符（唯一注册定义在 {@link ConditionOperators}；{@link #validate} 与 {@link #isOperatorMatch} 同源）。
      */
     private static final Set<String> OPERATORS = Set.copyOf(ConditionOperators.NAMES);
+
+    /**
+     * 需要做类型收敛的操作符：只有这些对 NUMBER 走 BigDecimal、对 DATE 走 LocalDate。
+     */
+    private static final Set<String> TYPED_VALUE_OPERATORS = Set.of(
+            "EQ", "NE", "IN", "GT", "GTE", "LT", "LTE");
+
+    /**
+     * 当前 Excel 日期文本（如 {@code 2026/10/1}）；ISO 由 {@link DateTimeFormatter#ISO_LOCAL_DATE} 处理。
+     */
+    private static final DateTimeFormatter EXCEL_DATE = DateTimeFormatter.ofPattern("uuuu/M/d", Locale.ROOT)
+            .withResolverStyle(ResolverStyle.STRICT);
 
     private ConditionEvaluator() {
     }
@@ -140,6 +159,72 @@ public final class ConditionEvaluator {
         validateScopeKeys(cond.getScopeKeys());
     }
 
+    /**
+     * 带字段类型的校验：在通用校验之上，对 NUMBER / DATE 的条件值做类型收敛（非法值 → 400）。
+     */
+    public static void validate(QueryCondition cond, Map<String, ConfigField.FieldType> fieldTypes) {
+        validate(cond);
+        if (fieldTypes == null || fieldTypes.isEmpty() || cond.getFields() == null) {
+            return;
+        }
+        for (QueryCondition.FieldCondition fc : cond.getFields()) {
+            if (fc == null || StringUtils.isBlank(fc.getOperator())) {
+                continue;
+            }
+            ConfigField.FieldType type = fieldTypes.get(fc.getFieldCode());
+            String op = fc.getOperator().toUpperCase();
+            if (type == null || !TYPED_VALUE_OPERATORS.contains(op)) {
+                continue;
+            }
+            if (type == ConfigField.FieldType.NUMBER) {
+                requireDecimal(fc, op);
+            } else if (type == ConfigField.FieldType.DATE) {
+                requireDate(fc, op);
+            }
+        }
+    }
+
+    private static void requireDecimal(QueryCondition.FieldCondition fc, String op) {
+        if ("IN".equals(op)) {
+            for (Object item : inValues(fc.getValue())) {
+                requireDecimalValue(fc.getFieldCode(), item);
+            }
+            return;
+        }
+        requireDecimalValue(fc.getFieldCode(), fc.getValue());
+    }
+
+    private static void requireDate(QueryCondition.FieldCondition fc, String op) {
+        if ("IN".equals(op)) {
+            for (Object item : inValues(fc.getValue())) {
+                requireDateValue(fc.getFieldCode(), item);
+            }
+            return;
+        }
+        requireDateValue(fc.getFieldCode(), fc.getValue());
+    }
+
+    private static List<?> inValues(Object value) {
+        return value instanceof List<?> list ? list : List.of();
+    }
+
+    private static void requireDecimalValue(String fieldCode, Object value) {
+        if (decimalOrNull(value) == null) {
+            throw invalidTypedValue(fieldCode, ConfigField.FieldType.NUMBER);
+        }
+    }
+
+    private static void requireDateValue(String fieldCode, Object value) {
+        if (dateOrNull(value) == null) {
+            throw invalidTypedValue(fieldCode, ConfigField.FieldType.DATE);
+        }
+    }
+
+    private static CodedIllegalArgumentException invalidTypedValue(String fieldCode, ConfigField.FieldType type) {
+        return new CodedIllegalArgumentException(ErrorCodes.CONDITION_JSON_INVALID,
+                "Invalid " + type + " condition value for field " + fieldCode);
+    }
+
     private static void validateFieldConditions(List<QueryCondition.FieldCondition> fields) {
         if (fields == null) {
             return;
@@ -211,7 +296,27 @@ public final class ConditionEvaluator {
                 + " (field " + fieldCode + "); registered operators: " + OPERATORS);
     }
 
-    public static boolean matches(Map<String, Object> row, QueryCondition cond) {
+    /**
+     * 从配置定义构建字段类型表（调用方已有定义时直接使用，不额外查库）。
+     */
+    public static Map<String, ConfigField.FieldType> fieldTypes(ConfigDefinition definition) {
+        if (definition == null) {
+            return Map.of();
+        }
+        Map<String, ConfigField.FieldType> types = new LinkedHashMap<>();
+        for (ConfigField field : CollectionUtils.emptyIfNull(definition.getFields())) {
+            if (field != null && StringUtils.isNotBlank(field.getCode()) && field.getFieldType() != null) {
+                types.put(field.getCode(), field.getFieldType());
+            }
+        }
+        return types.isEmpty() ? Map.of() : Map.copyOf(types);
+    }
+
+    /**
+     * 带字段类型上下文的求值：NUMBER 走 BigDecimal、DATE 走 LocalDate；其余字段类型沿用既有口径。
+     */
+    public static boolean matches(Map<String, Object> row, QueryCondition cond,
+                                  Map<String, ConfigField.FieldType> fieldTypes) {
         if (cond == null) {
             return true;
         }
@@ -232,12 +337,121 @@ public final class ConditionEvaluator {
                     continue;
                 }
                 Object val = row.get(fc.getFieldCode());
-                if (!isOperatorMatch(val, fc)) {
+                ConfigField.FieldType type = fieldTypes == null ? null : fieldTypes.get(fc.getFieldCode());
+                if (!isOperatorMatch(val, fc, type)) {
                     return false;
                 }
             }
         }
         return true;
+    }
+
+    private static boolean isOperatorMatch(Object val, QueryCondition.FieldCondition fc,
+                                           ConfigField.FieldType type) {
+        if (type == ConfigField.FieldType.NUMBER) {
+            return isNumberMatch(val, fc);
+        }
+        if (type == ConfigField.FieldType.DATE) {
+            return isDateMatch(val, fc);
+        }
+        return isOperatorMatch(val, fc);
+    }
+
+    private static boolean isNumberMatch(Object val, QueryCondition.FieldCondition fc) {
+        String op = fc.getOperator().toUpperCase();
+        if (!TYPED_VALUE_OPERATORS.contains(op)) {
+            return isOperatorMatch(val, fc);
+        }
+        if (val == null) {
+            return "NE".equals(op);
+        }
+        BigDecimal actual = decimalOrNull(val);
+        if (actual == null) {
+            return false;
+        }
+        if ("IN".equals(op)) {
+            for (Object item : inValues(fc.getValue())) {
+                BigDecimal expected = decimalOrNull(item);
+                if (expected != null && actual.compareTo(expected) == 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        BigDecimal expected = decimalOrNull(fc.getValue());
+        return expected != null && compareOutcome(op, actual.compareTo(expected));
+    }
+
+    private static boolean isDateMatch(Object val, QueryCondition.FieldCondition fc) {
+        String op = fc.getOperator().toUpperCase();
+        if (!TYPED_VALUE_OPERATORS.contains(op)) {
+            return isOperatorMatch(val, fc);
+        }
+        if (val == null) {
+            return "NE".equals(op);
+        }
+        LocalDate actual = dateOrNull(val);
+        if (actual == null) {
+            return false;
+        }
+        if ("IN".equals(op)) {
+            for (Object item : inValues(fc.getValue())) {
+                LocalDate expected = dateOrNull(item);
+                if (expected != null && actual.isEqual(expected)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        LocalDate expected = dateOrNull(fc.getValue());
+        return expected != null && compareOutcome(op, actual.compareTo(expected));
+    }
+
+    private static boolean compareOutcome(String op, int cmp) {
+        return switch (op) {
+            case "EQ" -> cmp == 0;
+            case "NE" -> cmp != 0;
+            case "GT" -> cmp > 0;
+            case "GTE" -> cmp >= 0;
+            case "LT" -> cmp < 0;
+            case "LTE" -> cmp <= 0;
+            default -> false;
+        };
+    }
+
+    private static BigDecimal decimalOrNull(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        String text = StringUtils.trimToNull(Objects.toString(value, null));
+        if (text == null) {
+            return null;
+        }
+        try {
+            return new BigDecimal(text);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static LocalDate dateOrNull(Object value) {
+        if (value instanceof LocalDate date) {
+            return date;
+        }
+        String text = StringUtils.trimToNull(Objects.toString(value, null));
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text, DateTimeFormatter.ISO_LOCAL_DATE);
+        } catch (DateTimeParseException ignored) {
+            // 继续尝试 Excel 日期文本
+        }
+        try {
+            return LocalDate.parse(text, EXCEL_DATE);
+        } catch (DateTimeParseException ignored) {
+            return null;
+        }
     }
 
     private static boolean isOperatorMatch(Object val, QueryCondition.FieldCondition fc) {

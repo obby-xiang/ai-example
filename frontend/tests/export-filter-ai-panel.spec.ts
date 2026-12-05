@@ -75,18 +75,19 @@ const finalItems = [{
 
 function args(items = initialItems): string {
   return JSON.stringify({
-    taskId: 7,
+    taskId: '7',
     items,
     currentValues: items,
     schema: [{
       defCode: 'MERP_HTAX_SS_040',
       defName: '税制配置',
+      level: 'TAX_UNIT',
       fields: [
         { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
         { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
       ]
     }],
-    revision: 4,
+    revision: '4',
     fingerprint: 'fp-pending'
   })
 }
@@ -158,7 +159,7 @@ describe('AI export filter terminal rendering', () => {
       name: 'start_export',
       args: args(),
       runId: 'run-export',
-      seq: 1
+      seq: '1'
     })
     await flushPromises()
 

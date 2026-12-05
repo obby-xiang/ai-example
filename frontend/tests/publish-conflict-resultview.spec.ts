@@ -115,12 +115,12 @@ describe('S6 批2 · tool_result.resultView 落段', () => {
       fallback: { text: 'i18n:resultview.listTasks.fallback', format: 'plain' }
     }
     store.handleFrame({
-      type: 'tool_start', toolCallId: 'tc-l', name: 'list_tasks', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: 1
+      type: 'tool_start', toolCallId: 'tc-l', name: 'list_tasks', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: '1'
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-l', name: 'list_tasks', kind: 'BACKEND',
       executed: true, result: '- #1 [EXPORT] 任务', resultView: view,
-      messageId: 'tool-tc-l', runId: 'run-1', seq: 2
+      messageId: 'tool-tc-l', runId: 'run-1', seq: '2'
     })
     const part = findPart(store.messages, 'tc-l')
     expect(part.resultView).toEqual(view)
@@ -134,11 +134,11 @@ describe('S6 批2 · tool_result.resultView 落段', () => {
       reasoning: '', toolRuns: [], pendingCall: null, streaming: false, done: true
     }]
     store.handleFrame({
-      type: 'tool_start', toolCallId: 'tc-n', name: 'list_tasks', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: 1
+      type: 'tool_start', toolCallId: 'tc-n', name: 'list_tasks', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: '1'
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 'tc-n', name: 'list_tasks', kind: 'BACKEND',
-      executed: true, result: '文本', messageId: 'tool-tc-n', runId: 'run-1', seq: 2
+      executed: true, result: '文本', messageId: 'tool-tc-n', runId: 'run-1', seq: '2'
     })
     expect('resultView' in findPart(store.messages, 'tc-n')).toBe(false)
   })
@@ -171,7 +171,7 @@ describe('S6 批2 · tool_result.resultView 落段', () => {
     api.history.mockResolvedValue({ sessionId: sid, count: 0, messages: [] })
     api.runsCurrent.mockResolvedValue({
       found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0
+      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
     })
 
     await store.loadHistory()

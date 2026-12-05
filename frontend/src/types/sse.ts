@@ -232,11 +232,10 @@ export interface SseFrameBase {
   type: SseFrameType
   runId?: string
   /**
-   * 帧的单调序号（DC-14 T6，后端每帧递增，重启续跑后接着归档里的最大值继续）。
-   * reattach 时回传 `?lastSeq=N` 即只补差量；旧帧可能没有该字段（按"照收"处理）。
+   * 帧的单调序号（DC-14 T6，后端 Long 输出十进制字符串，后端每帧递增，重启续跑后接着归档里的最大值继续）。
+   * reattach 时回传 `?lastSeq=<原串>` 即只补差量；缺字段的帧按"照收"处理。
    */
-  /** 后端 Long 输出十进制字符串；兼容旧 number 帧。 */
-  seq?: number | string
+  seq?: string
   /**
    * T4-3：帧的**服务端构造时刻**（epoch 毫秒；后端帧构造点 `SseChatEmitter#frame` 取值）。
    * **实时帧与归档 / 回放帧都带本字段**（同一份帧：`RunStore#appendEvent` 的补入只是兜底），
@@ -360,12 +359,12 @@ export interface SseToolResultFrame extends SseFrameBase {
   preflight?: ToolPreflightSummary | null
 }
 
-/** start_export 挂起 args 内的固定筛选 schema、当前值与草案身份。 */
+/** start_export 挂起 args 内的固定筛选 schema、当前值与草案身份（Long 一律十进制字符串）。 */
 export interface SseExportFilterPending {
-  taskId: number | string
+  taskId: string
   schema: ExportFilterSchema[]
   currentValues: ExportFilterItemInput[]
-  revision: number
+  revision: string
   fingerprint: string
 }
 
@@ -643,19 +642,39 @@ export function toSseFrame(value: unknown): SseFrame | null {
   return (SseFrameTypes as readonly string[]).includes(candidate.type) ? (value as SseFrame) : null
 }
 
+/** 十进制序号身份：只认十进制字符串并原样返回；其余（含 number）一律 null。 */
+export function seqIdentityOf(value: unknown): string | null {
+  return typeof value === 'string' && /^\d+$/.test(value) ? value : null
+}
+
 /**
- * 帧序号的读取（DC-14 T6）：缺字段/非数字一律返回 null（老帧按"照收"处理，不参与孤儿过滤）。
+ * 帧序号的读取（DC-14 T6）：只认十进制字符串身份；缺字段/非十进制一律 null
+ * （无序号帧按"照收"处理，不参与孤儿过滤）。
  */
-export function frameSeq(frame: SseFrame): number | null {
-  const candidate = frame as { seq?: unknown }
-  if (typeof candidate.seq === 'number') {
-    return Number.isSafeInteger(candidate.seq) ? candidate.seq : null
+export function frameSeq(frame: SseFrame): string | null {
+  return seqIdentityOf((frame as { seq?: unknown }).seq)
+}
+
+/**
+ * 两个十进制序号身份的精确大小比较（-1/0/1）。
+ *
+ * <p>BigInt 只用于比较，序号身份始终保留十进制字符串 —— 超过 2^53 也不丢位、不折算。
+ */
+export function compareSeq(left: string, right: string): number {
+  const a = BigInt(left)
+  const b = BigInt(right)
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+/** 取较大序号（null/undefined = 无锚点）；身份原串返回。 */
+export function maxSeq(left: string | null | undefined, right: string | null | undefined): string | null {
+  if (left === null || left === undefined) {
+    return right ?? null
   }
-  if (typeof candidate.seq === 'string' && /^\d+$/.test(candidate.seq)) {
-    const parsed = Number(candidate.seq)
-    return Number.isSafeInteger(parsed) ? parsed : null
+  if (right === null || right === undefined) {
+    return left
   }
-  return null
+  return compareSeq(left, right) >= 0 ? left : right
 }
 
 // ── 任务级事件通道（GET /api/tasks/{id}/events，形态与 AI 帧不同） ──────────────

@@ -15,17 +15,16 @@ import java.util.Map;
  * @param key     数据文档里的字段名
  * @param type    封闭枚举（{@link ResultViewColumnType}）
  * @param label   列头文案（i18n key 或字段码；可空）
- * @param format  语义格式（{@code number:2} / {@code date} …；可空，禁 pattern 串）
  * @param width   相对权重 1..12（可空）
  * @param align   {@code left|right|center}（可空 = 按 type 推导）
  * @param options {@code type=enum|badge} 的取值表（可空）
  * @param hidden  保留列定义但不参与渲染（可空 = false）
  */
-public record ResultViewColumn(String key, ResultViewColumnType type, String label, String format,
+public record ResultViewColumn(String key, ResultViewColumnType type, String label,
 		Integer width, String align, List<Map<String, Object>> options, Boolean hidden) {
 
 	public static ResultViewColumn of(String key, ResultViewColumnType type, String label, Integer width) {
-		return new ResultViewColumn(key, type, label, null, width, null, null, null);
+		return new ResultViewColumn(key, type, label, width, null, null, null);
 	}
 
 	Map<String, Object> toMap() {
@@ -34,9 +33,6 @@ public record ResultViewColumn(String key, ResultViewColumnType type, String lab
 		map.put("type", this.type == null ? null : this.type.wire());
 		if (this.label != null) {
 			map.put("label", this.label);
-		}
-		if (this.format != null) {
-			map.put("format", this.format);
 		}
 		if (this.width != null) {
 			map.put("width", this.width);

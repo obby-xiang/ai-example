@@ -39,15 +39,17 @@ export interface ExportFilterItemInput {
 }
 
 export interface ExportJobInput {
-    taskId: number | string
+    /** Long 十进制字符串身份（无旧 number 双读）。 */
+    taskId: string
     items: ExportFilterItemInput[]
-    revision: number | string
+    /** Long 十进制字符串身份；未取得权威值前不得以 0 占位。 */
+    revision: string
     fingerprint: string
 }
 
 export interface ExportFilterSchemaResponse {
     schema: ExportFilterSchema[]
     currentValues: ExportFilterItemInput[]
-    revision: number | string
+    revision: string
     fingerprint: string
 }

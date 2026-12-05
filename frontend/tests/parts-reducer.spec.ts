@@ -322,7 +322,7 @@ describe('⑧ deriveProjections：唯一派生写口（全量映射）', () => {
       name: 'danger_tool',
       args: '{"x":1}',
       atMs: 1_700_000_000_000,
-      seq: 1
+      seq: '1'
     })
 
     // 段侧不再落倒计时字段（确认门超时口径整段退役），atMs 仍保留用于对账
@@ -342,13 +342,13 @@ describe('⑧ deriveProjections：唯一派生写口（全量映射）', () => {
 describe('②⑦ seq 记账与 o-R1 封口（纯函数层）', () => {
   it('alreadyApplied/markApplied：记账幂等、未记账为 false、seq 缺失（null）路径不做记账判据', () => {
     const message = makeMessage()
-    expect(alreadyApplied(message, 5)).toBe(false)
-    markApplied(message, 5)
-    markApplied(message, 5)
-    expect(message.appliedSeqs).toEqual([5])
-    expect(alreadyApplied(message, 5)).toBe(true)
-    expect(alreadyApplied(message, 6)).toBe(false)
-    expect(alreadyApplied(message, null as unknown as number)).toBe(false)
+    expect(alreadyApplied(message, '5')).toBe(false)
+    markApplied(message, '5')
+    markApplied(message, '5')
+    expect(message.appliedSeqs).toEqual(['5'])
+    expect(alreadyApplied(message, '5')).toBe(true)
+    expect(alreadyApplied(message, '6')).toBe(false)
+    expect(alreadyApplied(message, null as unknown as string)).toBe(false)
   })
 
   it('o-R1：reasoning/text 交错时先封口被中断的上一段（与工具段封口对称）', () => {
@@ -397,20 +397,20 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
 
-    store.handleFrame({ type: 'delta', text: '你好', seq: 1 })
-    store.handleFrame({ type: 'delta', text: '你好', seq: 1 })
+    store.handleFrame({ type: 'delta', text: '你好', seq: '1' })
+    store.handleFrame({ type: 'delta', text: '你好', seq: '1' })
 
     expect(assistant.content).toBe('你好')
     expect(assistant.parts.map((part) => part.kind)).toEqual(['text'])
 
-    store.handleFrame({ type: 'tool_start', toolCallId: 'c1', name: 'probe_tool', kind: 'BACKEND', args: '{}', seq: 2 })
-    store.handleFrame({ type: 'tool_start', toolCallId: 'c1', name: 'probe_tool', kind: 'BACKEND', args: '{}', seq: 2 })
+    store.handleFrame({ type: 'tool_start', toolCallId: 'c1', name: 'probe_tool', kind: 'BACKEND', args: '{}', seq: '2' })
+    store.handleFrame({ type: 'tool_start', toolCallId: 'c1', name: 'probe_tool', kind: 'BACKEND', args: '{}', seq: '2' })
 
     expect(assistant.parts.map((part) => part.kind)).toEqual(['text', 'tool'])
     expect(assistant.toolRuns).toHaveLength(1)
 
     // 新 seq 照收
-    store.handleFrame({ type: 'delta', text: '！', seq: 3 })
+    store.handleFrame({ type: 'delta', text: '！', seq: '3' })
     expect(assistant.content).toBe('你好！')
   })
 
@@ -418,13 +418,13 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
 
-    store.handleFrame({ type: 'delta', text: '五', seq: 5 })
-    store.handleFrame({ type: 'delta', text: '三', seq: 3 }) // 迟到帧：seq 更小但未应用过 → 照收
+    store.handleFrame({ type: 'delta', text: '五', seq: '5' })
+    store.handleFrame({ type: 'delta', text: '三', seq: '3' }) // 迟到帧：seq 更小但未应用过 → 照收
     expect(assistant.content).toBe('五三')
 
-    store.handleFrame({ type: 'delta', text: '三', seq: 3 }) // 再来一次 → 幂等丢弃
+    store.handleFrame({ type: 'delta', text: '三', seq: '3' }) // 再来一次 → 幂等丢弃
     expect(assistant.content).toBe('五三')
-    expect(assistant.appliedSeqs).toEqual(expect.arrayContaining([3, 5]))
+    expect(assistant.appliedSeqs).toEqual(expect.arrayContaining(['3', '5']))
   })
 
   it('derive 时机：delta 高频路径不重算投影（数组身份不变），工具帧/终帧后全量重算', () => {
@@ -432,7 +432,7 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
     const assistant = store.appendAssistantMessage()
     const runsBefore = assistant.toolRuns
 
-    store.handleFrame({ type: 'delta', text: '正文', seq: 1 })
+    store.handleFrame({ type: 'delta', text: '正文', seq: '1' })
     // 结构性断言：delta 路径不调 deriveProjections（否则 toolRuns 会被新数组替换）
     expect(assistant.toolRuns).toBe(runsBefore)
     expect(assistant.content).toBe('正文')
@@ -441,11 +441,11 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
       assistant.parts.filter((part) => part.kind === 'text').map((part) => (part.kind === 'text' ? part.text : '')).join('')
     )
 
-    store.handleFrame({ type: 'tool_start', toolCallId: 'c1', name: 'probe_tool', kind: 'BACKEND', args: '{}', seq: 2 })
+    store.handleFrame({ type: 'tool_start', toolCallId: 'c1', name: 'probe_tool', kind: 'BACKEND', args: '{}', seq: '2' })
     expect(assistant.toolRuns).not.toBe(runsBefore)
     expect(assistant.toolRuns).toHaveLength(1)
 
-    store.handleFrame({ type: 'done', runId: 'run-1', seq: 3 })
+    store.handleFrame({ type: 'done', runId: 'run-1', seq: '3' })
     expect(assistant.toolRuns).toHaveLength(1)
     expect(assistant.pendingCall).toBeNull()
   })
@@ -458,14 +458,14 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
     const round = store.send('旧轮消息') // send 同步落 activeRoundHostId（宿主 = 新助手消息）
     await vi.waitFor(() => expect(api.chat).toHaveBeenCalled())
     const old = store.messages[1] as ChatMessage
-    store.handleFrame({ type: 'delta', text: '旧轮内容', seq: 1 }, old.id)
+    store.handleFrame({ type: 'delta', text: '旧轮内容', seq: '1' }, old.id)
     expect(old.content).toBe('旧轮内容')
 
     await store.resetSession()
     expect(store.messages).toHaveLength(0)
 
-    store.handleFrame({ type: 'delta', text: '旧轮迟到', seq: 2 }, old.id)
-    store.handleFrame({ type: 'tool_start', toolCallId: 'c-old', name: 'probe_tool', kind: 'BACKEND', args: '{}', seq: 3 }, old.id)
+    store.handleFrame({ type: 'delta', text: '旧轮迟到', seq: '2' }, old.id)
+    store.handleFrame({ type: 'tool_start', toolCallId: 'c-old', name: 'probe_tool', kind: 'BACKEND', args: '{}', seq: '3' }, old.id)
 
     // 新会话零污染：既没有新消息，旧宿主消息也不再被改写
     expect(store.messages).toHaveLength(0)
@@ -478,7 +478,7 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
   it('residue 守卫（批2 改读段）：已取消的 generative_form 帧重放不再重挂挂起态', async () => {
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const formArgs = JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } })
     store.handleFrame({
       type: 'frontend_tool_request',
@@ -487,7 +487,7 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
       args: formArgs,
       timeoutSeconds: 120,
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     })
     expect(store.activeForm?.toolCallId).toBe('g1')
 
@@ -503,7 +503,7 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
       args: formArgs,
       timeoutSeconds: 120,
       runId: 'run-1',
-      seq: 3
+      seq: '3'
     })
 
     expect(store.suspended).toBe(false)
@@ -518,15 +518,15 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
 
-    store.handleFrame({ type: 'confirm_request', toolCallId: 'c1', name: 'danger_a', args: '{}', seq: 1 })
-    store.handleFrame({ type: 'confirm_request', toolCallId: 'c2', name: 'danger_b', args: '{}', seq: 2 })
+    store.handleFrame({ type: 'confirm_request', toolCallId: 'c1', name: 'danger_a', args: '{}', seq: '1' })
+    store.handleFrame({ type: 'confirm_request', toolCallId: 'c2', name: 'danger_b', args: '{}', seq: '2' })
     expect(store.pendingConfirms.map((part) => part.toolCallId)).toEqual(['c1', 'c2'])
     expect(store.suspended).toBe(true)
 
     // 第一张卡落终态：另一张仍待决 ⇒ 挂起态不得被误导清
     store.handleFrame({
       type: 'confirm_decision', toolCallId: 'c1', name: 'danger_a',
-      decision: 'APPROVED', status: 'APPROVED', seq: 3
+      decision: 'APPROVED', status: 'APPROVED', seq: '3'
     })
     expect(toolPart(assistant, 'c1')).toMatchObject({ status: 'running', requiresAction: false })
     expect(store.pendingConfirms.map((part) => part.toolCallId)).toEqual(['c2'])
@@ -535,7 +535,7 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
     // 最后一张也落终态：无其它待决确认段 ⇒ 挂起态收口
     store.handleFrame({
       type: 'confirm_decision', toolCallId: 'c2', name: 'danger_b',
-      decision: 'REJECTED', status: 'REJECTED', reason: '用户拒绝', seq: 4
+      decision: 'REJECTED', status: 'REJECTED', reason: '用户拒绝', seq: '4'
     })
     expect(toolPart(assistant, 'c2')).toMatchObject({ status: 'rejected', requiresAction: false })
     expect(store.pendingConfirms).toEqual([])
@@ -953,16 +953,16 @@ describe('2A 挂账修复：①超时口径（decision/status 优先 + first-win
     const assistant = store.appendAssistantMessage()
     store.handleFrame({
       type: 'confirm_request', toolCallId: 's1', name: 'danger_tool', args: '{"x":1}',
-      atMs: 1_700_000_000_000, seq: 1
+      atMs: 1_700_000_000_000, seq: '1'
     })
     // 无乐观写：本页签只是收到另一端批准 / 重挂回放的帧
     store.handleFrame({
       type: 'confirm_decision', toolCallId: 's1', name: 'danger_tool', decision: 'approve',
-      status: 'APPROVED', seq: 2
+      status: 'APPROVED', seq: '2'
     })
     store.handleFrame({
       type: 'tool_result', toolCallId: 's1', name: 'danger_tool', kind: 'CONFIRM', executed: true,
-      status: 'APPROVED', outcome: 'failed', code: 'TOOL_EXECUTION_FAILED', result: '工具执行失败：boom', seq: 3
+      status: 'APPROVED', outcome: 'failed', code: 'TOOL_EXECUTION_FAILED', result: '工具执行失败：boom', seq: '3'
     })
 
     const part = toolPart(assistant, 's1')
@@ -992,9 +992,9 @@ describe('2A 挂账修复：①超时口径（decision/status 优先 + first-win
             'hist-t1': { status: 'TIMEOUT', kind: 'CONFIRM', decision: 'timeout' }
           },
           segments: [
-            { seq: 0, kind: 'text', text: '历史确认轮' },
-            { seq: 1, kind: 'tool', toolCallId: 'hist-f1' },
-            { seq: 2, kind: 'tool', toolCallId: 'hist-t1' }
+            { seq: '0', kind: 'text', text: '历史确认轮' },
+            { seq: '1', kind: 'tool', toolCallId: 'hist-f1' },
+            { seq: '2', kind: 'tool', toolCallId: 'hist-t1' }
           ]
         }
       ]
@@ -1006,7 +1006,7 @@ describe('2A 挂账修复：①超时口径（decision/status 优先 + first-win
       pendingEntries: [],
       unresolvedExternal: [],
       awaitingExternal: false,
-      archiveMaxSeq: 0
+      archiveMaxSeq: '0'
     })
 
     await store.loadHistory()
@@ -1040,7 +1040,7 @@ describe('批次6A 返修：reasoningElapsedMs 的接收锚换算', () => {
   it('无起点 ⇒ null；endedAt 后静止 = 服务端两端差值（不受本地钟影响）', () => {
     expect(reasoningElapsedMs(part({}), 999_999)).toBeNull()
     expect(reasoningElapsedMs(part({ startedAt: 1_000, lastFrameAt: 4_000, endedAt: 6_000 }), 999_999)).toBe(5_000)
-    expect(reasoningElapsedMs(part({ startedAt: '1000', lastFrameAt: '4000', endedAt: '6000' }), 999_999)).toBe(5_000)
+    expect(reasoningElapsedMs(part({ startedAt: 1_000, lastFrameAt: 4_000, endedAt: 6_000 }), 999_999)).toBe(5_000)
   })
 
   it('进行中 = 已确认 + 收帧锚后的本地间隔；刷新/离线那段也计入（钟差被锚吸收）', () => {

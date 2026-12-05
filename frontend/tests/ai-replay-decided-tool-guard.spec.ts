@@ -77,7 +77,7 @@ function requestFrame(
   toolCallId: string,
   name = 'probe.tool',
   runId = 'run-replay',
-  seq = 2
+  seq = '2'
 ): ToolRequestFrame {
   return {
     type: 'frontend_tool_request',
@@ -99,7 +99,7 @@ function resultFrame(toolCallId: string, name = 'probe.tool', runId = 'run-repla
     status: 'FRONTEND_RESULT',
     result: '已选择 A',
     runId,
-    seq: 3
+    seq: '3'
   }
 }
 
@@ -111,7 +111,7 @@ function runningSnapshot(runId = 'run-replay'): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
@@ -144,7 +144,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0
+    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.frontendToolResult.mockResolvedValue({})
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
@@ -178,10 +178,10 @@ describe('① 刷新回放：已决工具零重执行 / 零回灌', () => {
 
     // 后端归档全量重放：start → 同一条工具的请求帧 → 结果帧 → done
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-replay', seq: 1 })
+      handlers.onFrame({ type: 'start', runId, sessionId: 's-replay', seq: '1' })
       handlers.onFrame(requestFrame('tc-1', 'select_definitions', runId))
       handlers.onFrame(resultFrame('tc-1', 'select_definitions', runId))
-      handlers.onFrame({ type: 'done', runId, seq: 4 })
+      handlers.onFrame({ type: 'done', runId, seq: '4' })
       return new Promise(() => {})
     })
 
@@ -214,7 +214,7 @@ describe('① 刷新回放：已决工具零重执行 / 零回灌', () => {
     store.activeRunId = 'run-step'
 
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-replay-step', seq: 1 })
+      handlers.onFrame({ type: 'start', runId, sessionId: 's-replay-step', seq: '1' })
       handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId))
       handlers.onFrame(resultFrame('tc-step', 'confirm_step', runId))
       return new Promise(() => {})
@@ -259,7 +259,7 @@ describe('① 刷新回放：已决工具零重执行 / 零回灌', () => {
     frontendTools.executeFrontendTool.mockResolvedValue(SUCCESS)
     store.activeRunId = 'run-b'
     store.loading = true
-    store.handleFrame(requestFrame('tc-same', 'probe.tool', 'run-b', 9))
+    store.handleFrame(requestFrame('tc-same', 'probe.tool', 'run-b', '9'))
     await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
     expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
   })
@@ -294,7 +294,7 @@ describe('② 回灌 await 窗口：同 id 不得重入', () => {
 
     // 重连/重复投递来的第二份同 id 请求帧（新 seq：seq 幂等只挡同序号重复投递，
     // 重放/重连后的重投会带新序号 —— 这正是"同一调用被跑第二遍"的实际形态）
-    store.handleFrame(requestFrame('tc-dup', 'probe.tool', 'run-dup', 5))
+    store.handleFrame(requestFrame('tc-dup', 'probe.tool', 'run-dup', '5'))
     await flushPromises()
     expect(toolPart(host, 'tc-dup').status).toBe('running')
 
@@ -326,8 +326,8 @@ describe('② 回灌 await 窗口：同 id 不得重入', () => {
     frontendTools.executeFrontendTool.mockResolvedValue(SUCCESS)
 
     // 连续两帧（不同 seq）在同一批里到达：首条还在队列里没开跑
-    store.handleFrame(requestFrame('tc-batch', 'probe.tool', 'run-batch', 2))
-    store.handleFrame(requestFrame('tc-batch', 'probe.tool', 'run-batch', 5))
+    store.handleFrame(requestFrame('tc-batch', 'probe.tool', 'run-batch', '2'))
+    store.handleFrame(requestFrame('tc-batch', 'probe.tool', 'run-batch', '5'))
 
     await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => setTimeout(resolve, 30))
@@ -358,7 +358,7 @@ describe('② 回灌 await 窗口：同 id 不得重入', () => {
     await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
 
     // 结束后（段已 succeeded）再来同 id 请求帧（新 seq）：零执行（已决守卫），而非排队等待
-    store.handleFrame(requestFrame('tc-rel', 'probe.tool', 'run-rel', 5))
+    store.handleFrame(requestFrame('tc-rel', 'probe.tool', 'run-rel', '5'))
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)

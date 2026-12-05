@@ -66,7 +66,7 @@ beforeEach(() => {
   api.getContext.mockRejectedValue(new Error('no context'))
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0
+    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.deleteHistory.mockResolvedValue({})
   api.cancel.mockResolvedValue({ cancelled: true })
@@ -91,8 +91,8 @@ describe('Task 3 · 切换身份：旧轮 best-effort 取消', () => {
     // 旧身份下起一轮在途对话（start 帧确定 runId）。
     const inFlight = store.send('开始')
     await flushPromises()
-    fakeChat.last().emit({ type: 'start', runId: 'run-old', sessionId: '7001', seq: 1 })
-    fakeChat.last().emit({ type: 'delta', runId: 'run-old', seq: 2, text: '旧回答' })
+    fakeChat.last().emit({ type: 'start', runId: 'run-old', sessionId: '7001', seq: '1' })
+    fakeChat.last().emit({ type: 'delta', runId: 'run-old', seq: '2', text: '旧回答' })
     await flushPromises()
     expect(store.activeRunId).toBe('run-old')
 
@@ -148,7 +148,7 @@ function assistantMessage(extra: Partial<ChatMessage> = {}): ChatMessage {
     streaming: false,
     done: true,
     runId: 'run-old',
-    appliedSeqs: [3],
+    appliedSeqs: ['3'],
     ...extra
   }
 }
@@ -417,11 +417,11 @@ describe('Task 3 · 恢复挂起轮', () => {
       pendingEntries: [{ toolCallId: 'tc-late', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', req: false }],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: 4
+      archiveMaxSeq: '4'
     })
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: '7001', seq: 1 })
-      handlers.onFrame({ type: 'delta', runId, seq: 2, text: '第二答' })
+      handlers.onFrame({ type: 'start', runId, sessionId: '7001', seq: '1' })
+      handlers.onFrame({ type: 'delta', runId, seq: '2', text: '第二答' })
       return new Promise(() => {})
     })
 
@@ -479,10 +479,10 @@ describe('Task 3 · 归档裁剪只认后端明确状态', () => {
 
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
       // 锚点 lastSeq=3，首帧 seq=7：多实例发号允许的正常跳号，不是"归档被裁掉"的证据。
-      handlers.onFrame({ type: 'delta', runId, seq: 7, text: '续写' })
+      handlers.onFrame({ type: 'delta', runId, seq: '7', text: '续写' })
       return new Promise(() => {})
     })
-    void store.resumeSnapshotStream('run-9', 3, 'a-host')
+    void store.resumeSnapshotStream('run-9', '3', 'a-host')
     await flushPromises()
 
     expect(host.content).toContain('续写')

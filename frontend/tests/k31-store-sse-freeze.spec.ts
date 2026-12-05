@@ -42,7 +42,7 @@ function current(entries: AiRunCurrentEntry[], overrides: Partial<AiRunCurrent> 
     pendingEntries: entries,
     unresolvedExternal: entries.filter((entry) => entry.entryStatus === 'PENDING').map((entry) => entry.toolCallId),
     awaitingExternal: entries.some((entry) => entry.entryStatus === 'PENDING'),
-    archiveMaxSeq: 4,
+    archiveMaxSeq: '4',
     ...overrides
   }
 }

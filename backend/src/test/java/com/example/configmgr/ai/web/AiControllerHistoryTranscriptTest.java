@@ -97,8 +97,13 @@ class AiControllerHistoryTranscriptTest {
 			.andExpect(jsonPath("$.data.messages[0].text").value("原话"))
 			.andExpect(jsonPath("$.data.messages[0].runId").value("run-a"))
 			.andExpect(jsonPath("$.data.messages[1].text").value("原文回答"))
-			.andExpect(jsonPath("$.data.total").value(2))
-			.andExpect(jsonPath("$.data.revision").value(7));
+			// total/revision 是 Java long → 线上十进制字符串；必须同时钉类型与字面值，
+			// 不能只写 .value(2)/.value(7)：MockMvc 在类型不匹配时会按期望类型重新求值，
+			// 把线上的 "7" 重映射成数字 7 而“假绿”。
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("2"))
+			.andExpect(jsonPath("$.data.revision").isString())
+			.andExpect(jsonPath("$.data.revision").value("7"));
 	}
 
 	@Test
@@ -114,9 +119,13 @@ class AiControllerHistoryTranscriptTest {
 
 		mockMvc().perform(get("/api/ai/history/1001"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].segments[0].startedAt").value(1000))
-				.andExpect(jsonPath("$.data.messages[0].segments[0].endedAt").value(3000))
-				.andExpect(jsonPath("$.data.messages[0].segments[0].lastFrameAt").value(2500));
+				// startedAt/endedAt/lastFrameAt 是 Long（线上十进制字符串），同样必须钉住类型
+				.andExpect(jsonPath("$.data.messages[0].segments[0].startedAt").isString())
+				.andExpect(jsonPath("$.data.messages[0].segments[0].startedAt").value("1000"))
+				.andExpect(jsonPath("$.data.messages[0].segments[0].endedAt").isString())
+				.andExpect(jsonPath("$.data.messages[0].segments[0].endedAt").value("3000"))
+				.andExpect(jsonPath("$.data.messages[0].segments[0].lastFrameAt").isString())
+				.andExpect(jsonPath("$.data.messages[0].segments[0].lastFrameAt").value("2500"));
 	}
 
 	@Test
@@ -183,7 +192,8 @@ class AiControllerHistoryTranscriptTest {
 
 		mockMvc().perform(get("/api/ai/history/1001").param("before", "19").param("latest", "1"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.total").value(20))
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("20"))
 			.andExpect(jsonPath("$.data.count").value(1))
 			.andExpect(jsonPath("$.data.hasMore").value(true))
 			.andExpect(jsonPath("$.data.nextCursor").value("c-19"));
@@ -203,7 +213,8 @@ class AiControllerHistoryTranscriptTest {
 		mockMvc().perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.count").value(0))
-			.andExpect(jsonPath("$.data.total").value(0))
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("0"))
 			.andExpect(jsonPath("$.data.messages").isEmpty());
 	}
 

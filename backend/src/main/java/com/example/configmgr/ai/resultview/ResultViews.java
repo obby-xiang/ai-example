@@ -247,7 +247,7 @@ public final class ResultViews {
                 continue;
             }
             out.add(new ResultViewColumn(column.key(), column.type(), optionalText(column.label()),
-                    column.format(), column.width(), column.align(), sanitizeOptions(column.options()), column.hidden()));
+                    column.width(), column.align(), sanitizeOptions(column.options()), column.hidden()));
         }
         return List.copyOf(out);
     }

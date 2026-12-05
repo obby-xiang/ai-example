@@ -3,6 +3,7 @@ package com.example.configmgr.ai.conformance;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -25,6 +26,88 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FrameContractFalsificationTest {
 
 	// ── 正控：合规流必须是安静的 ─────────────────────────────────────────────
+
+	/**
+	 * 真实线帧的 {@code seq} 是十进制字符串（{@code AiJsonUtils} 把 long 序列化为字符串）：
+	 * 帧序校验器与帧线测试视图必须按字符串契约接受，不能要求 {@code Number}。
+	 *
+	 * <p>kill：把 {@code seqContract} 改回 {@code seq instanceof Number} ⇒ 本条红
+	 * （真实线帧被判"缺 seq"）；把 {@code FrameWire#normalize} 的 long 字符串归一删掉 ⇒ 本条红。
+	 */
+	@Test
+	void acceptsDecimalStringSeqFromTheRealWire() {
+		List<Map<String, Object>> frames = new ArrayList<>();
+		frames.add(wire("start", "1", "runId", "r-1", "sessionId", "s-1"));
+		frames.add(wire("message_start", "2", "messageId", "assistant-r-1", "kind", "text"));
+		frames.add(wire("delta", "3", "messageId", "assistant-r-1", "text", "你好"));
+		frames.add(wire("message_end", "4", "messageId", "assistant-r-1", "kind", "text", "chars", 2));
+		frames.add(wire("done", "5", "runId", "r-1", "cancelled", false));
+
+		assertThat(FrameContract.violations(frames)).isEmpty();
+		assertThat(FrameContract.archiveSeqContract(frames)).isEmpty();
+
+		// FrameWire 的测试视图把线帧的 long 字符串归一为 Long；payloads() 仍保留线上原文。
+		Map<String, Object> delta = new LinkedHashMap<>();
+		delta.put("type", "delta");
+		delta.put("seq", "5");
+		assertThat(FrameWire.normalize(delta)).containsEntry("seq", 5L);
+
+		Map<String, Object> heartbeat = new LinkedHashMap<>();
+		heartbeat.put("type", "heartbeat");
+		heartbeat.put("heartbeatSeq", "3");
+		assertThat(FrameWire.normalize(heartbeat)).containsEntry("heartbeatSeq", 3L);
+	}
+
+	/**
+	 * 字符串 seq 只接受<b>完整十进制</b>：[0-9]+，不得经 trim / 正号 / 负号 / 小数 / 科学计数被“洗”成合法；
+	 * 内部 {@code Long/Integer} 仍原样接受（进程内未序列化帧）。
+	 *
+	 * <p>kill：把 {@code seqOf} 的解析改回 {@code Long.parseLong(text.trim())} ⇒ 空白/正号/负号用例红。
+	 */
+	@Test
+	void acceptsOnlyCompleteDecimalStringSeq() {
+		assertThat(FrameContract.seqOf("5")).isEqualTo(5L);
+		assertThat(FrameContract.seqOf("0")).isEqualTo(0L);
+		assertThat(FrameContract.seqOf("9007199254740993")).isEqualTo(9007199254740993L);
+		assertThat(FrameContract.seqOf(5L)).isEqualTo(5L);
+		assertThat(FrameContract.seqOf(5)).isEqualTo(5L);
+
+		for (String bad : List.of(" 5", "5 ", "+5", "-5", "5.0", "5e3", "abc", "", "0x10")) {
+			assertThat(FrameContract.seqOf(bad)).as("非法 seq 文本：'%s'", bad).isNull();
+		}
+		assertThat(FrameContract.seqOf("9223372036854775808")).as("超出 Long 范围").isNull();
+	}
+
+	/** {@link FrameWire#normalize} 只把完整十进制串归一为 Long；其余形态保持原文，不得被洗成数字。 */
+	@Test
+	void frameWireNormalizesOnlyCompleteDecimalLongStrings() {
+		assertThat(FrameWire.normalize(longField("seq", "5"))).containsEntry("seq", 5L);
+		assertThat(FrameWire.normalize(longField("seq", 5))).containsEntry("seq", 5L);
+		assertThat(FrameWire.normalize(longField("heartbeatSeq", "3"))).containsEntry("heartbeatSeq", 3L);
+
+		for (String bad : List.of(" 5", "5 ", "+5", "-5", "5.0", "5e3", "abc", "0x10")) {
+			assertThat(FrameWire.normalize(longField("seq", bad)))
+				.as("非完整十进制串必须保持原文：'%s'", bad)
+				.containsEntry("seq", bad);
+		}
+		assertThat(FrameWire.normalize(longField("seq", "9223372036854775808")))
+			.as("超出 Long 范围的文本保持原文")
+			.containsEntry("seq", "9223372036854775808");
+	}
+
+	private static Map<String, Object> longField(String key, Object value) {
+		Map<String, Object> frame = new LinkedHashMap<>();
+		frame.put("type", "delta");
+		frame.put(key, value);
+		return frame;
+	}
+
+	/** 造一帧"真实线帧形态"的负向/正向语料：seq 是十进制字符串。 */
+	private static Map<String, Object> wire(String type, String seq, Object... keyValues) {
+		Map<String, Object> frame = FrameContract.fixture(type, 0L, keyValues);
+		frame.put("seq", seq);
+		return frame;
+	}
 
 	/**
 	 * 一条完全合规的一轮（含工具、确认门、正文三段式、终帧）→ 零违规。

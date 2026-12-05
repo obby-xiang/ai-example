@@ -44,7 +44,7 @@ const api = vi.hoisted(() => ({
   uploadFile: vi.fn(),
   downloadTemplates: vi.fn(),
   downloadFile: vi.fn(),
-  countData: vi.fn(),
+
   createJob: vi.fn(),
   cancelJob: vi.fn(),
   openTaskEvents: vi.fn(),
@@ -63,7 +63,7 @@ vi.mock('vue-router', async (importOriginal) => {
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: api }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
-vi.mock('@/api/data', () => ({ dataApi: { countData: api.countData } }))
+vi.mock('@/api/data', () => ({ dataApi: {} }))
 vi.mock('@/utils/excel', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
   buildTemplateWorkbookJson: vi.fn().mockResolvedValue('{"sheets":{}}')

@@ -148,3 +148,124 @@ describe('B①-6 语义变更断言（单列）：分组输出顺序由“出现
     expect(groupLabels(await aggregate({ sort: 'none' }))[0]).toBe('Zeta')
   })
 })
+
+describe('B①-7 十进制精确求和与排序', async () => {
+  const preciseFields = [
+    field('code', '编码', { required: true, key: true }),
+    field('group', '分组'),
+    field('amount', '金额')
+  ]
+
+  async function aggregatePrecise(
+    preciseRows: Array<Record<string, unknown>>,
+    args: Record<string, unknown>
+  ): Promise<string> {
+    const sheet = makeFakeSheet({ fields: preciseFields, rows: preciseRows })
+    const result = await aggregateSheet(sheet.ctx, { defCode: 'DEMO', groupBy: 'group', ...args })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.reason)
+    return result.text
+  }
+
+  it('sum(0.1, 0.2) 精确输出 0.3（不是 0.30000000000000004）', async () => {
+    const text = await aggregatePrecise([
+      { code: 'A1', group: 'A', amount: '0.1' },
+      { code: 'A2', group: 'A', amount: '0.2' }
+    ], { metrics: ['sum'], columnCode: 'amount', sort: 'none' })
+    expect(text.match(/sum=([^\s·]+)/)?.[1]).toBe('0.3')
+  })
+
+  it('18 位整数求和逐字保留，不丢位', async () => {
+    const text = await aggregatePrecise([
+      { code: 'B1', group: 'B', amount: '9007199254740993' },
+      { code: 'B2', group: 'B', amount: '0' }
+    ], { metrics: ['sum'], columnCode: 'amount', sort: 'none' })
+    expect(text).toContain('sum=9007199254740993')
+  })
+
+  it('sum 排序按精确值（9007199254740994 > …993 > …992），与 min/max 同源', async () => {
+    const text = await aggregatePrecise([
+      { code: 'C1', group: 'C', amount: '9007199254740992' },
+      { code: 'D1', group: 'D', amount: '9007199254740993' },
+      { code: 'E1', group: 'E', amount: '9007199254740994' }
+    ], { metrics: ['sum', 'min', 'max'], columnCode: 'amount', sort: 'sum' })
+    expect(groupLabels(text)).toEqual(['E', 'D', 'C'])
+    expect(text).toContain('sum=9007199254740994')
+    expect(text).toContain('min=9007199254740994')
+    expect(text).toContain('max=9007199254740994')
+  })
+
+  it('超过 2^53 的相邻整数按精确值排序', async () => {
+    const text = await aggregatePrecise([
+      { code: 'F1', group: 'F', amount: '9007199254740992' },
+      { code: 'G1', group: 'G', amount: '9007199254740993' }
+    ], { metrics: ['sum'], columnCode: 'amount', sort: 'sum' })
+    expect(groupLabels(text)).toEqual(['G', 'F'])
+  })
+})
+
+describe('B①-8 非数值输入不得伪造 sum=0', async () => {
+  async function aggregateAmounts(
+    amountRows: Array<Record<string, unknown>>,
+    args: Record<string, unknown>
+  ): Promise<string> {
+    const sheet = makeFakeSheet({ fields, rows: amountRows })
+    const result = await aggregateSheet(sheet.ctx, { defCode: 'DEMO', groupBy: 'region', ...args })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.reason)
+    return result.text
+  }
+
+  it('全非法组不参与数值 Top-N：sum=—，且不让未知组顶掉真实负和', async () => {
+    const text = await aggregateAmounts([
+      { code: 'A1', region: 'Alpha', amount: '5' },
+      { code: 'B1', region: 'Broken', amount: 'abc' },
+      { code: 'B2', region: 'Broken', amount: 'def' },
+      { code: 'C1', region: 'Charlie', amount: '-1' }
+    ], { metrics: ['sum'], columnCode: 'amount', sort: 'sum', limit: 2 })
+
+    // 旧实现：Broken 伪造 sum=0，降序排在 Charlie(-1) 之前，Top-2 会挤掉真实负和。
+    expect(groupLabels(text)).toEqual(['Alpha', 'Charlie'])
+    expect(text).toContain('sum=5')
+    expect(text).toContain('sum=-1')
+    expect(text).not.toContain('sum=0')
+    expect(text).not.toContain('Broken：')
+  })
+
+  it('无分组总计全非法：sum=—，不是 sum=0', async () => {
+    const sheet = makeFakeSheet({
+      fields,
+      rows: [{ code: 'X1', region: 'X', amount: 'abc' }]
+    })
+    const result = await aggregateSheet(sheet.ctx, {
+      defCode: 'DEMO',
+      metrics: ['sum'],
+      columnCode: 'amount'
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.reason)
+    expect(result.text).toContain('sum=—')
+    expect(result.text).not.toContain('sum=0')
+  })
+
+  it('混合合法与非法：只累加合法数值（非空非法跳过），合法 0 仍保持 0', async () => {
+    const text = await aggregateAmounts([
+      { code: 'A1', region: 'Alpha', amount: '5' },
+      { code: 'A2', region: 'Alpha', amount: 'abc' },
+      { code: 'A3', region: 'Alpha', amount: '0' }
+    ], { metrics: ['sum'], columnCode: 'amount', sort: 'none' })
+
+    expect(text).toContain('sum=5')
+    expect(text).not.toContain('sum=—')
+  })
+
+  it('空值按现行规则跳过：全空组仍是 sum=0（不是未知）', async () => {
+    const text = await aggregateAmounts([
+      { code: 'A1', region: 'Alpha', amount: '' },
+      { code: 'A2', region: 'Alpha', amount: null }
+    ], { metrics: ['sum'], columnCode: 'amount', sort: 'none' })
+
+    expect(text).toContain('sum=0')
+    expect(text).not.toContain('sum=—')
+  })
+})

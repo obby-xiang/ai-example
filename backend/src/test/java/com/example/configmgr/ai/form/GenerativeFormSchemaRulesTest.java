@@ -25,7 +25,7 @@ class GenerativeFormSchemaRulesTest {
 	private static final String VALID_FORM = """
 			{"scenario":"CLARIFY","title":"导出筛选条件","fields":[
 			  {"key":"keyword","label":"关键字","type":"text","required":true,"placeholder":"如 CNY","defaultValue":"CNY"},
-			  {"key":"minAmount","label":"最小金额","type":"number","placeholder":"0","defaultValue":10},
+			  {"key":"minAmount","label":"最小金额","type":"number","placeholder":"0","defaultValue":"10"},
 			  {"key":"onlyEnabled","label":"只看启用","type":"boolean","defaultValue":true},
 			  {"key":"effectiveDate","label":"生效日期","type":"date","placeholder":"2026-10-07","defaultValue":"2026-10-07"},
 			  {"key":"scopeKeys","label":"范围","type":"enum","required":true,
@@ -274,16 +274,26 @@ class GenerativeFormSchemaRulesTest {
 	}
 
 	@Test
+	void rejectsStringMinMaxForNumberFields() throws Exception {
+		String form = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number","min":"1","max":"10"}]}""";
+		assertThat(GenerativeFormRules.schemaIssues(form(form)))
+			.extracting(FormIssue::code)
+			.containsExactly(FormIssueCodes.FIELD_NUMBER_BOUND_INVALID);
+	}
+
+	@Test
 	void rejectsDefaultValuesThatDoNotMatchType() throws Exception {
 		String form = """
 				{"scenario":"CLARIFY","fields":[
-				  {"key":"n","label":"N","type":"number","defaultValue":"10"},
+				  {"key":"n","label":"N","type":"number","defaultValue":10},
 				  {"key":"d","label":"D","type":"date","defaultValue":"2026-02-30"},
 				  {"key":"b","label":"B","type":"boolean","defaultValue":"true"},
 				  {"key":"e","label":"E","type":"enum","defaultValue":"ZZ","options":[{"value":"A"}]},
 				  {"key":"m","label":"M","type":"multi_select","defaultValue":["A","Z"],"options":[{"value":"A"}]}]}""";
 		String reasons = joined(GenerativeFormRules.schemaReasons(form(form)));
-		assertThat(reasons).contains("期望 number").contains("期望合法日期").contains("期望 boolean")
+		assertThat(reasons).contains("期望十进制数字符串").contains("期望合法日期").contains("期望 boolean")
 				.contains("不在选项内").contains("含不在选项内的值");
 	}
 

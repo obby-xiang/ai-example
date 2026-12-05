@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
@@ -40,14 +39,10 @@ import java.util.Map;
  *     <b>取消是吸收态</b>：快照写入路径的原子守卫保证任何非取消状态都不得从 CANCELLED 转出
  *     （见 {@code RunStore#saveStatusUnlessCancelled}）。</li>
  * </ul>
- *
- * <p><b>滚动升级兼容</b>：{@code @JsonIgnoreProperties(ignoreUnknown = true)} —— 多实例滚动期新版本
- * 先写入的 additive 字段，旧版本反序列化时直接忽略，不会因为"多了一个键"读不出快照。
  */
 @Getter
 @Setter
 @ToString(onlyExplicitlyIncluded = true)
-@JsonIgnoreProperties(ignoreUnknown = true)
 public class RunSnapshot {
 
 	public static final String RUNNING = "RUNNING";

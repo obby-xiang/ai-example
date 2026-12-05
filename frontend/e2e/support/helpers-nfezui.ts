@@ -266,8 +266,8 @@ export async function fulfillTruncatedStream(page: Page, marker: string, partial
     }
     const runId = `nfezui-truncated-${Date.now()}`
     const frames = [
-      `data: ${JSON.stringify({ type: 'start', runId, sessionId: 'nfezui', turnNo: 1, seq: 1 })}\n\n`,
-      `data: ${JSON.stringify({ type: 'delta', runId, seq: 2, text: partial, assistantId: 'nfezui-a' })}\n\n`
+      `data: ${JSON.stringify({ type: 'start', runId, sessionId: 'nfezui', turnNo: 1, seq: '1' })}\n\n`,
+      `data: ${JSON.stringify({ type: 'delta', runId, seq: '2', text: partial, assistantId: 'nfezui-a' })}\n\n`
     ].join('')
     await route.fulfill({
       status: 200,

@@ -506,7 +506,7 @@ describe('批次2 · 续跑成功（#5）', () => {
     store.lastRoundOutcome = 'interrupted'
 
     // 续跑拿到非取消 done：轮次结局复位、断流事实清除
-    store.handleFrame({ type: 'done', runId: 'run-a', seq: 9 } as never)
+    store.handleFrame({ type: 'done', runId: 'run-a', seq: '9' } as never)
 
     expect(store.lastRoundOutcome).toBe('ok')
     expect(reply.interrupted).toBeUndefined()
@@ -612,12 +612,12 @@ describe('批次2 · 断流后刷新（#1 端到端）', () => {
     api.chat.mockImplementation((
       _req: unknown,
       handlers: {
-        onFrame?: (frame: { type: string; runId: string; seq: number; sessionId?: string; text?: string }) => void
+        onFrame?: (frame: { type: string; runId: string; seq: string; sessionId?: string; text?: string }) => void
         onClose?: (info: { terminal: boolean; reason?: string }) => void
       }
     ) => {
-      handlers.onFrame?.({ type: 'start', runId: 'run-int-e2e', sessionId, seq: 1 })
-      handlers.onFrame?.({ type: 'delta', runId: 'run-int-e2e', seq: 2, text: '半截回答' })
+      handlers.onFrame?.({ type: 'start', runId: 'run-int-e2e', sessionId, seq: '1' })
+      handlers.onFrame?.({ type: 'delta', runId: 'run-int-e2e', seq: '2', text: '半截回答' })
       handlers.onClose?.({ terminal: false, reason: '断流' })
       return Promise.resolve({ terminal: false, reason: '断流' })
     })

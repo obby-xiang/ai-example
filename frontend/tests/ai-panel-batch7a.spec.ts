@@ -399,7 +399,7 @@ describe('批次 7A：渲染生命周期与缓存边界', () => {
     const store = useAiStore(testPinia)
     await settle(wrapper)
     const baseline = debugOf(wrapper).measurePasses.length
-    store.handleFrame({ type: 'delta', text: '继续', seq: 2 })
+    store.handleFrame({ type: 'delta', text: '继续', seq: '2' })
     await settle(wrapper)
     // 夹具自检：帧必须落在**已在屏上的**宿主消息里。`messageWith()` 默认 `done:true` + 助手角色，
     // `currentAssistantMessage()` 会判成"无宿主"另开一条空气泡 —— 那是整列重渲，量全部消息是夹具

@@ -27,7 +27,7 @@ const api = vi.hoisted(() => ({
   listJobs: vi.fn(),
   getIssues: vi.fn(),
   listDefinitions: vi.fn(),
-  countData: vi.fn(),
+
   saveFile: vi.fn(),
   saveBlob: vi.fn()
 }))
@@ -56,7 +56,7 @@ vi.mock('vue-router', async (importOriginal) => {
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: { listJobs: api.listJobs, getIssues: api.getIssues } }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
-vi.mock('@/api/data', () => ({ dataApi: { countData: api.countData } }))
+vi.mock('@/api/data', () => ({ dataApi: {} }))
 vi.mock('@/api/http', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
   saveBlob: api.saveBlob
@@ -163,7 +163,7 @@ beforeEach(() => {
   api.listJobs.mockResolvedValue([])
   api.getIssues.mockResolvedValue({ content: [] })
   api.listDefinitions.mockResolvedValue([DEMO_DEF])
-  api.countData.mockResolvedValue({ count: 0 })
+
   api.saveFile.mockResolvedValue(undefined)
 })
 

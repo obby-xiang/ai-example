@@ -72,8 +72,8 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
 
-    store.handleFrame({ type: 'message_start', messageId: 'm1', kind: 'text', seq: 1 })
-    store.handleFrame({ type: 'delta', text: '你好', messageId: 'm1', seq: 2 })
+    store.handleFrame({ type: 'message_start', messageId: 'm1', kind: 'text', seq: '1' })
+    store.handleFrame({ type: 'delta', text: '你好', messageId: 'm1', seq: '2' })
 
     // 文本段：单段、流式中
     expect(assistant.parts.map((part) => part.kind)).toEqual(['text'])
@@ -85,7 +85,7 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
       name: 'probe_tool',
       kind: 'BACKEND',
       args: '{"a":1}',
-      seq: 3
+      seq: '3'
     })
 
     // 工具段插入：先封口末尾文本段，再 push 工具段
@@ -112,7 +112,7 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
       outcome: 'ok',
       messageId: 'tool-c1',
       result: 'ok',
-      seq: 4
+      seq: '4'
     })
 
     // ③ 就地更新：仍是同一段（seg 不变、不产生第二个工具段）
@@ -126,7 +126,7 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
       messageId: 'tool-c1'
     })
 
-    store.handleFrame({ type: 'delta', text: '后续', messageId: 'm1', seq: 5 })
+    store.handleFrame({ type: 'delta', text: '后续', messageId: 'm1', seq: '5' })
 
     // 工具段之后的正文另起新文本段（seg 递增，不复用已封口段）
     const kinds = assistant.parts.map((part) => part.kind)
@@ -139,10 +139,10 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
 
     // ④ 段边界帧不改段结构
     const before = segDigest(assistant.parts)
-    store.handleFrame({ type: 'message_end', messageId: 'm1', kind: 'text', chars: 4, seq: 6 })
+    store.handleFrame({ type: 'message_end', messageId: 'm1', kind: 'text', chars: 4, seq: '6' })
     expect(segDigest(assistant.parts)).toBe(before)
 
-    store.handleFrame({ type: 'done', runId: 'run-1', seq: 7 })
+    store.handleFrame({ type: 'done', runId: 'run-1', seq: '7' })
     expect(store.messages[0]?.parts.map((part) => part.kind)).toEqual(['text', 'tool', 'text'])
 
     // ② 旧投影由段派生，与段逐字一致
@@ -166,7 +166,7 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
       name: 'danger_tool',
       args: '{"x":1}',
       atMs: 1_700_000_000_000,
-      seq: 1
+      seq: '1'
     })
 
     expect(assistant.pendingCall).toMatchObject({ toolCallId: 'c2', kind: 'CONFIRM', status: 'pending', rawArgs: '{"x":1}' })
@@ -190,7 +190,7 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
       decision: 'REJECTED',
       status: 'REJECTED',
       reason: '用户拒绝',
-      seq: 2
+      seq: '2'
     })
 
     // 批2（权威翻转）：段转 rejected 且离开"等动作"态 ⇒ 派生出的挂起卡为 null（结局由工具卡承载）；
@@ -212,8 +212,8 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
     const assistant = store.appendAssistantMessage()
 
     store.handleFrame({ type: 'delta', kind: 'reasoning', text: '想' })
-    store.handleFrame({ type: 'delta', text: '答', seq: 2 })
-    store.handleFrame({ type: 'delta', text: '案', seq: 3 })
+    store.handleFrame({ type: 'delta', text: '答', seq: '2' })
+    store.handleFrame({ type: 'delta', text: '案', seq: '3' })
     store.handleFrame({ type: 'delta', kind: 'reasoning', text: '再想' })
 
     // 段序：工厂的空文本段(0) → 思考段(1) → 正文段(2) → 思考段(3)：段间不串写
@@ -264,7 +264,7 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
       pendingEntries: [],
       unresolvedExternal: [],
       awaitingExternal: false,
-      archiveMaxSeq: 0
+      archiveMaxSeq: '0'
     })
 
     await store.loadHistory()

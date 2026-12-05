@@ -15,11 +15,13 @@ import {
   buildInitialValues,
   checkFormIssues,
   checkFormValues,
+  isConditionTrue,
   isFieldDisabled,
   isFieldRequired,
   isFieldVisible,
   parseFormSchema,
   resolveFieldOptions,
+  visibleValues,
   type FormSpec
 } from '@/types/form-schema'
 
@@ -57,11 +59,24 @@ describe('GF 校验最小集（前端先校验，与后端同源）', () => {
     expect(issues[0]?.code).toBe('VALUE_FORMAT_MISMATCH')
   })
 
-  it('number 的 min/max/step/integer 与后端同判据', () => {
+  it('number 的 min/max/step/integer 与后端同判据（十进制字符串）', () => {
     const parsed = spec(BASE)
-    expect(checkFormIssues(parsed, { age: 30 })).toEqual([])
-    expect(checkFormIssues(parsed, { age: 121 }).map((i) => i.code)).toEqual(['VALUE_OUT_OF_RANGE'])
-    expect(checkFormIssues(parsed, { age: 1.5 }).map((i) => i.code)).toEqual(['VALUE_STEP_MISMATCH', 'VALUE_NOT_INTEGER'])
+    expect(checkFormIssues(parsed, { age: '30' })).toEqual([])
+    expect(checkFormIssues(parsed, { age: '121' }).map((i) => i.code)).toEqual(['VALUE_OUT_OF_RANGE'])
+    expect(checkFormIssues(parsed, { age: '1.5' }).map((i) => i.code)).toEqual(['VALUE_STEP_MISMATCH', 'VALUE_NOT_INTEGER'])
+    expect(checkFormIssues(parsed, { age: 30 }).map((i) => i.code)).toEqual(['VALUE_TYPE_MISMATCH'])
+  })
+
+  it('number 逐字保留 18 位整数，不经过 Number', () => {
+    const parsed = spec({
+      scenario: 'CLARIFY',
+      fields: [{ key: 'big', label: '大整数', type: 'number', integer: true }]
+    })
+
+    expect(checkFormIssues(parsed, { big: '9007199254740993' })).toEqual([])
+    expect(checkFormIssues(parsed, { big: '9007199254740993.0' })).toEqual([])
+    expect(checkFormIssues(parsed, { big: '9007199254740993.5' }).map((i) => i.code))
+      .toEqual(['VALUE_NOT_INTEGER'])
   })
 
   it('date 的 min/max 按 ISO 字符串比较', () => {
@@ -223,6 +238,43 @@ describe('GF attachment / longText（G-E / G-F）', () => {
     })
     expect(parsed.fields[0]?.variant).toBe('longText')
     expect(parsed.fields[1]?.format).toBe('email')
+  })
+})
+
+describe('R1 number 字符串与联动数值比较', () => {
+  it('number 默认值只接受十进制字符串，JSON number 入站拒绝', () => {
+    expect(parseFormSchema({
+      scenario: 'CLARIFY',
+      fields: [{ key: 'n', label: 'N', type: 'number', defaultValue: '10' }]
+    })).not.toBeNull()
+    expect(parseFormSchema({
+      scenario: 'CLARIFY',
+      fields: [{ key: 'n', label: 'N', type: 'number', defaultValue: 10 }]
+    })).toBeNull()
+  })
+
+  it('between/eq/in/notIn 用精确十进制比较字符串与数字操作数', () => {
+    expect(isConditionTrue({ key: 'n', op: 'between', values: [2, 20] }, { n: '10' })).toBe(true)
+    expect(isConditionTrue({ key: 'n', op: 'eq', value: 1 }, { n: '1.0' })).toBe(true)
+    expect(isConditionTrue({ key: 'n', op: 'in', values: [2, 20] }, { n: '10' })).toBe(false)
+    expect(isConditionTrue({ key: 'n', op: 'in', values: [10, 20] }, { n: '10' })).toBe(true)
+    expect(isConditionTrue({ key: 'n', op: 'notIn', values: [2, 20] }, { n: '30' })).toBe(true)
+    expect(isConditionTrue({ key: 'n', op: 'between', values: [2, 20] }, { n: 'abc' })).toBe(false)
+  })
+
+  it('visibleValues 不因数值字符串误判删除条件字段', () => {
+    const parsed = spec({
+      scenario: 'CLARIFY',
+      fields: [
+        { key: 'n', label: 'N', type: 'number' },
+        {
+          key: 'flag', label: 'Flag', type: 'text',
+          visibleWhen: { key: 'n', op: 'between', values: [2, 20] }
+        }
+      ]
+    })
+
+    expect(visibleValues(parsed, { n: '10', flag: 'keep' })).toEqual({ n: '10', flag: 'keep' })
   })
 })
 

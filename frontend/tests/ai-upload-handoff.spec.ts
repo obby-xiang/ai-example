@@ -83,7 +83,7 @@ function armFrame(
   store: ReturnType<typeof useAiStore>,
   args: Record<string, unknown> = {}
 ): { message: ChatMessage; frame: Extract<SseFrame, { type: 'frontend_tool_request' }> } {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   const message = store.appendAssistantMessage()
   const frame: Extract<SseFrame, { type: 'frontend_tool_request' }> = {
     type: 'frontend_tool_request',
@@ -91,7 +91,7 @@ function armFrame(
     name: 'ui_request_upload',
     args: JSON.stringify(args),
     runId: 'run-1',
-    seq: 2
+    seq: '2'
   }
   applyFrameToParts(message, frame)
   return { message, frame }
@@ -451,7 +451,7 @@ describe('帧路由：frontend_tool_request 的 ui_request_upload 走交接特�
     installRegion()
     installPicker([new File(['x'], 'a.xlsx')])
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
     store.handleFrame({
       type: 'frontend_tool_request',
@@ -459,7 +459,7 @@ describe('帧路由：frontend_tool_request 的 ui_request_upload 走交接特�
       name: 'ui_request_upload',
       args: JSON.stringify({ accept: ['xlsx'] }),
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.activeUploadHandoff?.toolCallId).toBe('ui-up-frame')

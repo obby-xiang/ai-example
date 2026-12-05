@@ -25,7 +25,7 @@ const api = vi.hoisted(() => ({
   listJobs: vi.fn(),
   getIssues: vi.fn(),
   listDefinitions: vi.fn(),
-  countData: vi.fn()
+
 }))
 
 vi.mock('vue-router', async (importOriginal) => {
@@ -57,7 +57,7 @@ vi.mock('@/components/TaskWizard.vue', async () => {
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: { listJobs: api.listJobs, getIssues: api.getIssues } }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
-vi.mock('@/api/data', () => ({ dataApi: { countData: api.countData } }))
+vi.mock('@/api/data', () => ({ dataApi: {} }))
 
 const CURRENCY_DEF = {
   id: 1,
@@ -97,7 +97,7 @@ beforeEach(() => {
   api.listJobs.mockResolvedValue([])
   api.getIssues.mockResolvedValue({ content: [] })
   api.listDefinitions.mockResolvedValue([CURRENCY_DEF])
-  api.countData.mockResolvedValue({ count: 0 })
+
 })
 
 describe('export.openEditor 缺 defCode：结构化失败，零执行（R7）', () => {

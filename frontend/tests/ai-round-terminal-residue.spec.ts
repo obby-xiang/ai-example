@@ -78,10 +78,10 @@ function installRegion(): HTMLElement {
 async function armHandoff(
   store: ReturnType<typeof useAiStore>,
   toolCallId = 'ui-up-1',
-  seq = 2
+  seq = '2'
 ): Promise<ChatMessage> {
-  if (seq === 2) {
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  if (seq === '2') {
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   }
   const message = store.messages[store.messages.length - 1]?.role === 'assistant'
     ? store.messages[store.messages.length - 1]!
@@ -108,7 +108,7 @@ describe('终态（done/error）必须收口人围栏单例', () => {
     expect(store.activeUploadHandoff?.toolCallId).toBe('ui-up-1')
     expect(store.uploadHandoffAvailability()).toBe('waiting')
 
-    store.handleFrame({ type: 'done', runId: 'run-1', seq: 9 })
+    store.handleFrame({ type: 'done', runId: 'run-1', seq: '9' })
 
     expect(store.activeUploadHandoff).toBeNull()
     expect(store.uploadHandoffAvailability()).toBeNull()
@@ -120,7 +120,7 @@ describe('终态（done/error）必须收口人围栏单例', () => {
   it('error：表格预览计划与失效标记一并清（不再能应用/放弃已收口轮的写计划）', async () => {
     enterImportPage()
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
     // 直接装一个活动预览计划（建真实 plan 需要 SpreadJS 引擎，与本缺陷无关）
     const plan = {
@@ -135,7 +135,7 @@ describe('终态（done/error）必须收口人围栏单例', () => {
     ;(store as unknown as { activePreview: SheetWritePlan | null }).activePreview = plan
     ;(store as unknown as { stalePreviewToolCallId: string | null }).stalePreviewToolCallId = 'sheet-old'
 
-    store.handleFrame({ type: 'error', runId: 'run-1', code: 'UPSTREAM', message: '上游异常', seq: 9 })
+    store.handleFrame({ type: 'error', runId: 'run-1', code: 'UPSTREAM', message: '上游异常', seq: '9' })
 
     expect(store.activePreview).toBeNull()
     expect(store.stalePreviewToolCallId).toBeNull()
@@ -149,7 +149,7 @@ describe('终态（done/error）必须收口人围栏单例', () => {
     installRegion()
     const store = useAiStore()
     // 走真实帧路：`frontend_tool_request` 会把 suspended 置位并建交接卡（等用户手势）
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
     store.handleFrame({
       type: 'frontend_tool_request',
@@ -157,14 +157,14 @@ describe('终态（done/error）必须收口人围栏单例', () => {
       name: 'ui_request_upload',
       args: '{}',
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     })
     await Promise.resolve()
     expect(store.suspended).toBe(true)
     expect(store.activeUploadHandoff?.toolCallId).toBe('ui-up-1')
     api.reattachRun.mockClear()
 
-    store.handleFrame({ type: 'error', runId: 'run-1', code: 'UPSTREAM', message: '上游异常', seq: 9 })
+    store.handleFrame({ type: 'error', runId: 'run-1', code: 'UPSTREAM', message: '上游异常', seq: '9' })
 
     // 段侧：待决段过期降级（既有口径，不破）
     expect(store.pendingToolCall).toBeNull()
@@ -198,7 +198,7 @@ describe('终态（done/error）必须收口人围栏单例', () => {
         status: 'PENDING',
         executed: false
       }],
-      seq: 3
+      seq: '3'
     })
     // 连接收尾（onClose 的 `suspended: true` 分支不写断流提示、也不清卡）
     store.loading = false
@@ -214,8 +214,8 @@ describe('多卡共用上传单例：放弃只作用于**本卡**', () => {
     enterImportPage()
     installRegion()
     const store = useAiStore()
-    await armHandoff(store, 'ui-up-1', 2)
-    await armHandoff(store, 'ui-up-2', 3)
+    await armHandoff(store, 'ui-up-1', '2')
+    await armHandoff(store, 'ui-up-2', '3')
     // 单例只记最后一张（既有限制）；第一张的卡面仍在 messages 里
     expect(store.activeUploadHandoff?.toolCallId).toBe('ui-up-2')
 
@@ -231,7 +231,7 @@ describe('多卡共用上传单例：放弃只作用于**本卡**', () => {
     enterImportPage()
     installRegion()
     const store = useAiStore()
-    await armHandoff(store, 'ui-up-2', 2)
+    await armHandoff(store, 'ui-up-2', '2')
 
     await store.cancelUploadHandoff('ui-up-2')
     const body = api.frontendToolResult.mock.calls[0]?.[0] as { toolCallId?: string; cancelled?: boolean }

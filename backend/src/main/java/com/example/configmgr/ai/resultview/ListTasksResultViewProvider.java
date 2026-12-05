@@ -230,7 +230,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
 
     private static List<ResultViewColumn> columns() {
         return List.of(
-                ResultViewColumn.of("id", ResultViewColumnType.INTEGER, "i18n:resultview.listTasks.col.id", 1),
+                ResultViewColumn.of("id", ResultViewColumnType.STRING, "i18n:resultview.listTasks.col.id", 1),
                 ResultViewColumn.of("type", ResultViewColumnType.STRING, "i18n:resultview.listTasks.col.type", 2),
                 ResultViewColumn.of("title", ResultViewColumnType.STRING, "i18n:resultview.listTasks.col.title", 5),
                 ResultViewColumn.of("step", ResultViewColumnType.STRING, "i18n:resultview.listTasks.col.step", 2),

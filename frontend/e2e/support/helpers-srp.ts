@@ -15,7 +15,8 @@ export const API_BASE = process.env.E2E_API_BASE
 
 export interface SseFrame {
   type: string
-  seq?: number
+  /** 业务帧序号：线上 long → 十进制字符串（直接逐字比较；大小/差值用 BigInt）。 */
+  seq?: string
   runId?: string
   [key: string]: unknown
 }
@@ -86,15 +87,22 @@ export function stubRequestsContaining(marker: string): StubRequest[] {
 }
 
 /** 打开 GET /api/ai/events/{runId}?lastSeq= 直读文本（回放/续收通道；带身份头）。 */
-export async function eventsRaw(runId: string, lastSeq?: number): Promise<string> {
-  const suffix = lastSeq === undefined ? '' : `?lastSeq=${Math.max(0, Math.floor(lastSeq))}`
+export async function eventsRaw(runId: string, lastSeq?: string): Promise<string> {
+  const suffix = ifLastSeq(lastSeq)
   const res = await aiFetch(`${API_BASE}/api/ai/events/${encodeURIComponent(runId)}${suffix}`)
   return res.text()
 }
 
-export function eventsUrl(runId: string, lastSeq?: number): string {
-  const suffix = lastSeq === undefined ? '' : `?lastSeq=${Math.max(0, Math.floor(lastSeq))}`
+export function eventsUrl(runId: string, lastSeq?: string): string {
+  const suffix = ifLastSeq(lastSeq)
   return `${API_BASE}/api/ai/events/${encodeURIComponent(runId)}${suffix}`
+}
+
+/** lastSeq 查询段：线上序号是十进制字符串，非十进制直接失败（不 Number/Math.floor）。 */
+function ifLastSeq(lastSeq?: string): string {
+  if (lastSeq === undefined) return ''
+  if (!/^\d+$/.test(lastSeq)) throw new Error(`lastSeq 必须是十进制字符串，实得 ${lastSeq}`)
+  return `?lastSeq=${lastSeq}`
 }
 
 export function deltaText(frames: SseFrame[]): string {
@@ -178,7 +186,7 @@ export async function runDetail(request: APIRequestContext, runId: string): Prom
 }
 
 /** 归档帧序列（按 seq 升序，去掉心跳）。 */
-export async function archivedFrames(runId: string, lastSeq = 0): Promise<SseFrame[]> {
+export async function archivedFrames(runId: string, lastSeq: string = '0'): Promise<SseFrame[]> {
   return parseSse(await eventsRaw(runId, lastSeq)).filter((f) => f.type !== 'heartbeat')
 }
 
@@ -187,7 +195,7 @@ export interface MirrorPayload {
   v?: number
   inFlight?: boolean
   lastRunId?: string | null
-  runSeq?: Record<string, number>
+  runSeq?: Record<string, string>
   messages?: Array<{ id?: string; role?: string; content?: string; stopped?: boolean; done?: boolean; parts?: unknown[] }>
 }
 

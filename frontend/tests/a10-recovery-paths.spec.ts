@@ -41,7 +41,7 @@ vi.mock('@/api/aiConfig', () => ({
   }
 }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
-vi.mock('@/api/data', () => ({ dataApi: { listData: api.listData, countData: vi.fn() } }))
+vi.mock('@/api/data', () => ({ dataApi: { listData: api.listData } }))
 vi.mock('@/api/masterdata', () => ({
   masterDataApi: { listRegions: api.listRegions, listProjects: api.listProjects }
 }))

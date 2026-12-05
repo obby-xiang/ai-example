@@ -38,11 +38,11 @@ function noSuspension(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
-function runningSnapshot(runId = 'run-live', archiveMaxSeq = 3): AiRunCurrent {
+function runningSnapshot(runId = 'run-live', archiveMaxSeq = '3'): AiRunCurrent {
   return {
     found: true,
     runId,
@@ -61,7 +61,7 @@ function seedInFlightMirror(sessionId: string, text = '半截回答'): void {
     savedAt: Date.now(),
     lastRunId: 'run-mirror',
     inFlight: true,
-    runSeq: { 'run-mirror': 4 },
+    runSeq: { 'run-mirror': '4' },
     messages: [{
       id: 'a-mirror',
       role: 'assistant',
@@ -234,7 +234,7 @@ describe('批次2 · 镜像失败现场与旧镜像兼容', () => {
     store.sessionId = 'sess-mirror'
     store.historyLoaded = true
     api.chat.mockImplementation((_req: unknown, handlers: { onFrame?: (frame: SseFrame) => void }) => {
-      handlers.onFrame?.({ type: 'error', runId: 'run-m', seq: 9, code: 'EMPTY_REPLY', message: 'empty' } as SseFrame)
+      handlers.onFrame?.({ type: 'error', runId: 'run-m', seq: '9', code: 'EMPTY_REPLY', message: 'empty' } as SseFrame)
       return Promise.resolve()
     })
     await store.send('问一句')
@@ -327,7 +327,7 @@ describe('批次2 · park 等待状态与 unconfirmed 中性态', () => {
       handlers.onFrame?.({
         type: 'error',
         runId: 'run-u',
-        seq: 5,
+        seq: '5',
         code: 'TURN_UNCONFIRMED',
         message: 'state unconfirmed',
         turnEnd: 'unconfirmed'
@@ -357,12 +357,12 @@ describe('批次2 · 归档窗口缺口（Task 3：只认后端明确的响应�
     }) => {
       // Task 3：缺帧只能由后端明确告知（reattach 响应头 → onArchiveTrim）；
       // 生产多实例发号正常跳号（seq 9 / 锚点 5）本身不是证据。
-      handlers.onFrame?.({ type: 'delta', runId: 'run-gap', seq: 9, text: '后半段' } as SseFrame)
+      handlers.onFrame?.({ type: 'delta', runId: 'run-gap', seq: '9', text: '后半段' } as SseFrame)
       handlers.onArchiveTrim?.({ fromSeq: 6, toSeq: 8 })
       return new Promise(() => {})
     })
 
-    void store.resumeSnapshotStream('run-gap', 5, host.id)
+    void store.resumeSnapshotStream('run-gap', '5', host.id)
     await Promise.resolve()
 
     expect(store.recoveryGap).toMatchObject({ reason: 'archive-window', fromSeq: 6, toSeq: 8 })
@@ -395,7 +395,7 @@ describe('批次2 · 开流前瞬时失败的有界重试', () => {
     const store = freshStore()
     store.sessionId = 'sess-noretry'
     api.chat.mockImplementation((_req: unknown, handlers: { onFrame?: (frame: SseFrame) => void }) => {
-      handlers.onFrame?.({ type: 'delta', runId: 'run-x', seq: 1, text: '已产出' } as SseFrame)
+      handlers.onFrame?.({ type: 'delta', runId: 'run-x', seq: '1', text: '已产出' } as SseFrame)
       return Promise.reject(new ApiError('boom', 502, 'UPSTREAM_BAD_GATEWAY', null))
     })
 
@@ -488,7 +488,7 @@ describe('批次2 · 接管清掉断流事实（#6）', () => {
     host.interrupted = true
     api.reattachRun.mockResolvedValue({ terminal: false, reason: '断流' })
 
-    await store.reattachActive('run-int-clear', { hostMessageId: host.id, lastSeq: 1 })
+    await store.reattachActive('run-int-clear', { hostMessageId: host.id, lastSeq: '1' })
 
     expect(host.interrupted).toBeUndefined()
   })
@@ -568,7 +568,7 @@ describe('批次2 · 断流是消息级事实（刷新可恢复）', () => {
       return Promise.resolve({ terminal: false, reason: '断流' })
     })
 
-    await store.reattachActive('run-int', { hostMessageId: 'a-int', lastSeq: 1 })
+    await store.reattachActive('run-int', { hostMessageId: 'a-int', lastSeq: '1' })
 
     expect(store.lastRoundOutcome).toBe('interrupted')
     expect(host.interrupted).toBe(true)
@@ -606,7 +606,7 @@ describe('批次2 · unconfirmed 的显式协议字段', () => {
       handlers.onFrame?.({
         type: 'error',
         runId: 'run-unconfirmed',
-        seq: 7,
+        seq: '7',
         code: 'AI_REDIS_UNAVAILABLE',
         message: 'state unconfirmed',
         unconfirmed: true
@@ -629,7 +629,7 @@ describe('批次2 · unconfirmed 的显式协议字段', () => {
       handlers.onFrame?.({
         type: 'error',
         runId: 'run-real-redis',
-        seq: 8,
+        seq: '8',
         code: 'AI_REDIS_UNAVAILABLE',
         message: 'redis down'
       } as SseFrame)

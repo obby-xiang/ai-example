@@ -96,7 +96,7 @@ beforeEach(() => {
   api.health.mockResolvedValue(healthFixture())
   api.history.mockResolvedValue({ sessionId: 's', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
-    found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: 0
+    found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: '0'
   })
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
   const workspace = useWorkspaceStore()
@@ -206,8 +206,8 @@ describe('C8-03 同一 runId 的并发 reattach：单飞并入（M08）', () => 
 
     // 同一连接回放同一批帧（相同 seq）：文本只累加一次（帧幂等）
     const handlers = api.reattachRun.mock.calls[0]?.[1] as { onFrame: (frame: SseFrame) => void }
-    handlers.onFrame({ type: 'delta', text: '重放正文', seq: 1, runId: 'run-c3' } as SseFrame)
-    handlers.onFrame({ type: 'delta', text: '重放正文', seq: 1, runId: 'run-c3' } as SseFrame)
+    handlers.onFrame({ type: 'delta', text: '重放正文', seq: '1', runId: 'run-c3' } as SseFrame)
+    handlers.onFrame({ type: 'delta', text: '重放正文', seq: '1', runId: 'run-c3' } as SseFrame)
 
     expect(assistantTexts(store.messages)).toEqual(['重放正文'])
     expect(store.messages[0]?.parts.filter((part) => part.kind === 'text')).toHaveLength(1)

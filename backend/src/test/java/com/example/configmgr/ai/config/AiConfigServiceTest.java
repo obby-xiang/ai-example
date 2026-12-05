@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiProvider;
+import com.example.configmgr.ai.config.db.AiProviderModel;
 import com.example.configmgr.ai.config.db.AiSetting;
 import org.junit.jupiter.api.Test;
 
@@ -285,6 +286,34 @@ class AiConfigServiceTest {
 		assertThat(service.describeProviders()).hasSize(1);
 		assertThat(service.describeProviders().get(0)).containsEntry("synthetic", false)
 			.containsEntry("id", persisted.getId());
+	}
+
+	/**
+	 * 请求扩展必须<b>直接</b>从 JSON 文本读成 Map：大整数保持精确、小数保留原始位数、嵌套数值仍是 number。
+	 *
+	 * <p>证红：先 {@code readTree} 再 {@code convertValue} 时，全局
+	 * {@code JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES} 会在树节点阶段去掉尾零
+	 * （{@code 1.2300 → 1.23}），本用例的 scale 断言变红。
+	 */
+	@Test
+	void requestExtraBodyPreservesNumberTypesAndDecimalScale() {
+		AiProvider provider = this.fixture.addDbProvider("deepseek", "http://db-endpoint", null);
+		AiProviderModel model = this.fixture.addModel(provider.getId(), "probe-model", true);
+		model.setRequestExtraBody(
+				"{\"big\":900719925474099312345678901,\"decimal\":1.2300,\"nested\":{\"d\":2.5000},\"list\":[3,4.5000]}");
+		AiConfigService service = this.fixture.service();
+
+		Map<String, Object> body = service.requestExtraBody(provider.getId(), model.getModelId());
+
+		assertThat(body.get("big")).isInstanceOf(java.math.BigInteger.class)
+			.isEqualTo(new java.math.BigInteger("900719925474099312345678901"));
+		assertThat(body.get("decimal")).isInstanceOf(java.math.BigDecimal.class);
+		assertThat(((java.math.BigDecimal) body.get("decimal")).scale())
+			.as("小数保持原始位数（不经 JsonNode 去尾零）").isEqualTo(4);
+		Map<?, ?> nested = (Map<?, ?>) body.get("nested");
+		assertThat(((java.math.BigDecimal) nested.get("d")).scale()).isEqualTo(4);
+		List<?> list = (List<?>) body.get("list");
+		assertThat(((java.math.BigDecimal) list.get(1)).scale()).isEqualTo(4);
 	}
 
 }

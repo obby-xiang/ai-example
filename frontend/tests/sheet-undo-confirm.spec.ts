@@ -73,7 +73,7 @@ function installSheet(): void {
 async function applyOneEdit(store: ReturnType<typeof useAiStore>): Promise<void> {
   toolSeq += 1
   const toolCallId = `edit-${toolSeq}`
-  store.handleFrame({ type: 'start', runId: `run-${toolSeq}`, sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: `run-${toolSeq}`, sessionId: store.sessionId, seq: '1' })
   const message: ChatMessage = store.appendAssistantMessage()
   const frame = {
     type: 'frontend_tool_request',
@@ -88,7 +88,7 @@ async function applyOneEdit(store: ReturnType<typeof useAiStore>): Promise<void>
       preview: 'sample-diff'
     }),
     runId: `run-${toolSeq}`,
-    seq: 2
+    seq: '2'
   } as Extract<SseFrame, { type: 'frontend_tool_request' }>
   applyFrameToParts(message, frame)
   await store.openWritePreview(message, frame)
@@ -101,7 +101,7 @@ function undoFrame(toolCallId = 'undo-1', runId = 'run-undo'): {
   frame: Extract<SseFrame, { type: 'frontend_tool_request' }>
 } {
   const store = useAiStore()
-  store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: '1' })
   const message = store.appendAssistantMessage()
   const frame = {
     type: 'frontend_tool_request',
@@ -109,7 +109,7 @@ function undoFrame(toolCallId = 'undo-1', runId = 'run-undo'): {
     name: 'undo_last_sheet_edit',
     args: JSON.stringify({ defCode: 'DEMO' }),
     runId,
-    seq: 2
+    seq: '2'
   } as Extract<SseFrame, { type: 'frontend_tool_request' }>
   applyFrameToParts(message, frame)
   return { message, frame }
@@ -124,7 +124,7 @@ function writeFrame(
   frame: Extract<SseFrame, { type: 'frontend_tool_request' }>
 } {
   const store = useAiStore()
-  store.handleFrame({ type: 'start', runId: 'run-w', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-w', sessionId: store.sessionId, seq: '1' })
   const message = store.appendAssistantMessage()
   const frame = {
     type: 'frontend_tool_request',
@@ -132,7 +132,7 @@ function writeFrame(
     name: 'replace_values',
     args: JSON.stringify(args),
     runId: 'run-w',
-    seq: 2
+    seq: '2'
   } as Extract<SseFrame, { type: 'frontend_tool_request' }>
   applyFrameToParts(message, frame)
   return { message, frame }
@@ -183,7 +183,7 @@ describe('边界 2：未经确认不执行', () => {
     const writesBefore = sheet.writes.length
     api.frontendToolResult.mockClear()
 
-    store.handleFrame({ type: 'start', runId: 'run-frame', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-frame', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
     store.handleFrame({
       type: 'frontend_tool_request',
@@ -191,7 +191,7 @@ describe('边界 2：未经确认不执行', () => {
       name: 'undo_last_sheet_edit',
       args: JSON.stringify({ defCode: 'DEMO' }),
       runId: 'run-frame',
-      seq: 2
+      seq: '2'
     } as Extract<SseFrame, { type: 'frontend_tool_request' }>)
 
     // handleFrame 对预览卡是 fire-and-forget：openWritePreview 内部要等表格上下文解析与

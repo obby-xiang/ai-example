@@ -138,7 +138,7 @@ describe('②/③ 刷新恢复：无本地 plan ⇒ stale + 放弃回灌 cancell
       }],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: 3
+      archiveMaxSeq: '3'
     })
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.activePreview).toBeNull()

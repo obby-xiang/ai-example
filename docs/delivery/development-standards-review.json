@@ -14702,6 +14702,132 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改流式解析、UTF-8、字素簇或帧处理。"},
         "verification-review": {"status":"checked","reason":"四组 DeepSeek 只读分析后由 K3.1 Pro 独立确认，文档复审 Critical/Important/Minor 均无；代码施工、测试、E2E 与真实服务均 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:b47b1eab2e560ed2c6cd2f5283eaab3430779e876132da335b99a7a8fa2f42f6",
+      "status": "reviewed",
+      "reason": "对 61 个 covered 文件逐文件、逐 hunk 静态审查：覆盖 number 表单十进制字符串与精确联动、seq/archiveMaxSeq/版本/ID 十进制字符串身份、严格 ID 拒绝 asLong/intValue 截断、运行期 TTL 统一 getEffectiveSessionTtl、NUMBER/DATE 的 BigDecimal/LocalDate 全链、内部持久化 JSON 未知字段失败、无消费者死代码删除，以及前端/探针契约同步；证据取自 A-K 与 R1/R2 报告及本轮 staged diff。主控后端 test-compile、前端 npm run build、git diff --check 通过；K3.1 Pro agent-1411/1409/1410 最终复审 Ready to merge=Yes。E2E、真实 Cluster、真实 Redis Lua、真实上游、真实 24h TTL 均 NOT_RUN；IDEA Reformat 本轮未执行；empty-panel-matrix C5-01 为既有产品文案/chips 断言红，未写成 PASS。",
+      "reviewedAt": "2026-12-05T14:11:05+08:00",
+      "reviewer": "K3.1 Pro backend agent-1411、frontend agent-1409、tests agent-1410 最终独立复审 Ready to merge=Yes；主控 test-compile/build/diff --check 通过",
+      "specChanges": [
+        {
+          "change": "generative_form 的 number 取值、defaultValue/defaultFrom、联动条件字面量统一为十进制字符串；前后端用 BigInt/BigDecimal 精确判定 min/max/step/integer 与 eq/in/notIn/between，schema 期拒绝 JSON number 字面量与数组形态的 eq 值。",
+          "reason": "double/Number 在 18 位整数与 0.1+0.2 场景丢精度，字典序比较会把 \"10\" 判在 \"2\"..\"20\" 之外，number 回填字符串也会被旧 typeof number 分支丢弃。",
+          "impact": "只读回填、草稿与刷新恢复的 number 字符串不再丢失；超 2^53 整数逐字保留；非 number 字段仍走文本语义，文本数字串参与数值比较的边界已在 R1 报告注明。"
+        },
+        {
+          "change": "SSE seq/archiveMaxSeq/lastSeq、@Version、任务/作业/配置/条目 ID 与 history total/revision 的线上 JSON 统一十进制字符串；前端身份只存原串，用 BigInt 的 compareSeq/maxSeq 比较，删除 number 双读。",
+          "reason": "Long 超过 2^53 后 Number 折算会丢位，字符串直接比较会按字典序误判 \"10\" < \"9\"，身份必须逐字保留。",
+          "impact": "前端 seq/runSeq/appliedSeqs/version 全部改 string，number 入站按缺失或非法处理；MockMvc 数字断言无法再钉住类型，测试改为 isString() 加字符串字面值。"
+        },
+        {
+          "change": "以 JsonValues.longValueExact 作为唯一严格 Long 入口：taskId/revision/rating/atMs/argsOf 的 ID 键只接受数学精确整数（1.0 规范为 1），小数、布尔、缺失、超 Long 返回 null 或 400，删除五处本地 longOf 与 asLong/intValue 截断。",
+          "reason": "asLong/intValue 会把 1.9 截成 1、把 2^64+7 回绕成 7，预检/续跑/反馈会命中错误身份或错误删除已有数据。",
+          "impact": "非法 ID 在触达仓储前失败关闭；0.0 仍规范化为 0；既有 7 与 \"7\" 等有效输入行为不变。"
+        },
+        {
+          "change": "RedisFrameStore/CreateTaskDraftStore/CancellationRegistry/ClientRequestRegistry/LeaseService(epoch) 的运行期 TTL 统一为 AiProperties.getEffectiveSessionTtl()（min(session-ttl,24h)），删除各自 24h 兜底与 7 天 cap。",
+          "reason": "各点自行兜底/上限导致同一会话的流、草案、取消旗标、请求登记与计数器寿命不一致，24h 滑动过期契约无法保证。",
+          "impact": "session-ttl=48h 时上述键仍收敛到 24h；租约键 effectiveLeaseTtl 与 executionEpoch 数值 fence 未动；真实 Redis PEXPIRE 与 24h TTL 未观测（NOT_RUN）。"
+        },
+        {
+          "change": "ConditionEvaluator 增加 typed validate/matches/fieldTypes：NUMBER 的 EQ/NE/IN/GT/GTE/LT/LTE 用 BigDecimal 精确比较，DATE 接受 ISO 与 Excel 文本并归一 LocalDate；ConfigDataService 与 ExportJobRunner 均接类型表，删除 2 参 matches。",
+          "reason": "旧路径按字符串或字典序比较，导致 10 与 10.0 不等、跨月/跨年日期排序错误，列表/计数与导出过滤口径分叉。",
+          "impact": "非法 NUMBER/DATE 条件在列表/计数返回 CONDITION_JSON_INVALID 400，导出按既有异步失败语义收口；行内非法 DATE 不命中；其他字段类型比较保持原语义。"
+        },
+        {
+          "change": "RunSnapshot/CreateTaskDraftStore.Draft/ToolResultEnvelope 删除 @JsonIgnoreProperties(ignoreUnknown=true)，分别用 FAIL_ON_UNKNOWN_PROPERTIES 的静态 ObjectReader 读取；异常归类保持 IllegalStateException 与 TOOL_ENVELOPE_PARSE_FAILED。",
+          "reason": "全局 mapper 显式 failOnUnknownProperties(false)，只删注解不会改变行为；静默忽略拼错键会把损坏的内部快照/草案/信封读成默认值。",
+          "impact": "ai:run 快照、任务草案与工具结果信封出现未知键即按值损坏失败，不保留滚动兼容；HTTP 入站白名单及其它 ignoreUnknown 使用点未改。"
+        },
+        {
+          "change": "删除无消费者的 GET /api/data/{defCode}/count 与前端 countData/DataCountResult、ResultViewColumn.format、JobProgress.sortOrder 列及 locale 键、5 个本地 longOf、ConditionEvaluator 2 参 matches 与无排序仓库方法。",
+          "reason": "零消费者端点、字段与重复解析器只扩大协议面、误导调用方并保留两套语义，项目未发布无需兼容分支。",
+          "impact": "分页 totalElements 继续提供计数；fallback.format 与 rowCount 等仍保留；调用方在编译期收敛，无静默降级或双读。"
+        },
+        {
+          "change": "TaskController 的 type/status 改 trim+Locale.ROOT 归一、create 的 type 必填且显式空白 title 400；DefinitionService 在前置位置校验 code/name/字段 label/type；list_tasks 的 id 列改 STRING；issues 与 diff 改 id 升序派生查询；rating 严格整数；压缩事件 atMs 非法排最后。",
+          "reason": "裸 valueOf/intValue/asLong 会产生 500 或错误身份，无排序分页与 diff 行序会随数据库变化，定义空白字段会落到数据库非空异常。",
+          "impact": "非法入参在触达仓储前返回 400；分页与 diff 顺序由 SQL order by 稳定保证；atMs 非法值不再折 0 混入真实时间序列。"
+        },
+        {
+          "change": "cluster3-probe.mjs 的 seq/lastSeq 改十进制字符串并统一 BigInt 精确比较，删除 number 过滤；assertNoExecution 的 claimedAtMs/claimedEpoch/executedAtMs 要求键必须存在且仅允许 null/0，缺键判红。",
+          "reason": "number 折算会丢失 2^53 以上序号，?? 0 会把载荷缺键与显式零证据混同，造成零执行判据 false-pass。",
+          "impact": "线上字符串 seq 可被正确续收与去重；条目缺三键立即失败而非按 0 放过；真实 Cluster/探针运行 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java","status":"checked","reason":"REQUEST_EXTRA_BODY_READER 由 readTree+convertValue 改为 readerFor(LinkedHashMap) 直读并保留 FAIL_ON_TRAILING_TOKENS，大整数与小数 scale 不再经 JsonNode 去尾零；未新增 mapper。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"两处 taskId 解析由本地 longOf 改为 JsonValues.longValueExact 并删除 26 行本地解析器；7.0 规范为 7，7.5、布尔与溢出返回 null。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java","status":"checked","reason":"受共享解析器收敛影响的唯一外部调用点，改为 JsonValues.longValueExact；非法 taskId 返回 null 而非截断成相邻任务号。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java","status":"checked","reason":"number 回灌值/默认值限定十进制字符串并用 BigDecimal 校验 min/max/step/integer；联动 eq/in/notIn/between 按被引用字段类型走 BigDecimal 精确比较，eq 值拒绝数组；JSON number 报 LINKAGE_CONDITION_INVALID。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java","status":"checked","reason":"两处 taskId 取值改用 JsonValues.longValueExact 并删除本地 longOf；小数、布尔、溢出返回 null，不再 asLong 截断。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":"readExportInput 的 taskId/revision 与 confirmedExportArguments 改严格 Long，失败即 IllegalArgumentException；taskIdOf 去 asLong；argsOf 对 taskId/jobId/workspaceTaskId 输出规范十进制文本，1.9 不再截断成 1。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java","status":"checked","reason":"两处 taskId 改 JsonValues.longValueExact 并删除本地 longOf；7.5 拒绝，2^64+7 不再回绕成任务 7。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java","status":"checked","reason":"list_tasks 的 id 列类型由 INTEGER 改 STRING，行值仍是 task.getId() 的 Long，经统一 mapper 序列化为十进制字符串。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumn.java","status":"checked","reason":"record 删除 format 组件、Javadoc、of() 实参与 toMap() 分支，列级格式化能力从协议移除。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java","status":"checked","reason":"sanitizeColumns 不再拷贝 column.format()；fallback.format 字段保留不动，未实现任何格式化器。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java","status":"checked","reason":"cancelFlagTtl() 改为 properties.getEffectiveSessionTtl()，删除 24h 兜底与 7 天 cap，类与方法 Javadoc 同步为统一 TTL。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java","status":"checked","reason":"ttl() 改为 getEffectiveSessionTtl()，删除本地 sessionTtl 判空兜底；键名与并发语义未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java","status":"checked","reason":"删除 DEFAULT_TTL 与 24h/7 天兜底，构造器统一 getEffectiveSessionTtl；同时删除 Draft 的 ignoreUnknown，DRAFT_READER 以 FAIL_ON_UNKNOWN_PROPERTIES 严格读取。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java","status":"checked","reason":"epochTtlMillis() 改为 Math.max(1L, getEffectiveSessionTtl().toMillis()) 并删除 7 天 cap；租约键 effectiveLeaseTtl 未动，executionEpoch 仍为数值 fence。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"appendFormRules 增补 form.scenario 只能是 CLARIFY、工具参数仅允许 form 一个顶层键，禁止 FILTER 与顶层散字段。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java","status":"checked","reason":"ttl() 统一 getEffectiveSessionTtl()，删除 24h 兜底与 7 天 cap；类注释的 EXPIRE 口径同步，流与 seq 键续期路径未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java","status":"checked","reason":"删除类级 @JsonIgnoreProperties(ignoreUnknown=true) 与滚动升级兼容说明，未知键交由 RunStore 的严格 reader 拒绝。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"新增 SNAPSHOT_READER = readerFor(RunSnapshot).with(FAIL_ON_UNKNOWN_PROPERTIES)，readSnapshot 改用它；坏快照仍抛 IllegalStateException。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java","status":"checked","reason":"守卫锚点 tenantId/userId 由数值改为 String.valueOf 十进制字符串，与常规会话登记的身份形状一致。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java","status":"checked","reason":"Lua 中 nextAtMs 直接写 ARGV 字符串、leaseExpiresAtMs 写 tostring(和)，executionEpoch 保持 number 作为 CAS fence；读取侧 tonumber 未变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java","status":"checked","reason":"context extra 的 taskId 改用 JsonValues.longValueExact 并删除本地 longOf；无法解析的形状返回 null，不误绑定任务。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java","status":"checked","reason":"删除 @JsonIgnoreProperties(ignoreUnknown=true)，fromJson 改用 ENVELOPE_READER(FAIL_ON_UNKNOWN_PROPERTIES)；坏信封仍映射 TOOL_ENVELOPE_PARSE_FAILED。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"删除本地 longOf 改 longValueExact；generative_form 描述、参数与 record 注解同步 CLARIFY 唯一、仅 form 顶层键、number 值/默认值/联动字面量为十进制字符串、min/max/step 为 JSON 数字。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"feedback rating 改用 BigDecimal.intValueExact 严格整数并在任何仓储调用前 400；压缩事件 atMs 改 longValueExact，非法/缺失 nullsLast、同刻按 eventId 稳定排序。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"新增 TASK_TYPE_INVALID、TASK_TITLE_EMPTY 与 DEFINITION_CODE_EMPTY、DEFINITION_NAME_EMPTY、DEFINITION_FIELD_LABEL_EMPTY、DEFINITION_FIELD_TYPE_EMPTY 六个 400 码。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/jackson/JsonValues.java","status":"checked","reason":"新增 longValueExact(Object/JsonNode)：整数与数学精确小数规范化，fraction、NaN、布尔、超 Long 返回 null；保留原 longValue 行为，作为唯一严格解析入口。"},
+        {"path":"backend/src/main/java/com/example/configmgr/data/controller/DataController.java","status":"checked","reason":"删除无消费者的 GET /{defCode}/count 方法与相关 import；/{defCode} 分页端点保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/data/repo/ConfigStagingRowRepository.java","status":"checked","reason":"新增 findByTaskIdOrderByIdAsc 派生查询供 diff 稳定行序；原 findByTaskId 保留给只关心条数的调用。"},
+        {"path":"backend/src/main/java/com/example/configmgr/data/service/ConditionEvaluator.java","status":"checked","reason":"新增 typed validate/matches/fieldTypes：NUMBER 走 BigDecimal 精确 EQ/NE/IN/GT/GTE/LT/LTE，DATE 接受 ISO 与 Excel 文本归一到 LocalDate；非法条件抛 CONDITION_JSON_INVALID，删除 2 参 matches。"},
+        {"path":"backend/src/main/java/com/example/configmgr/data/service/ConfigDataService.java","status":"checked","reason":"countFiltered/findPagedFiltered 接 fieldTypes 并先 validate 再逐行 typed matches；删除 count/countFiltered 及其调用面。"},
+        {"path":"backend/src/main/java/com/example/configmgr/definition/entity/ConfigDefinition.java","status":"checked","reason":"createdAt/updatedAt 增加 READ_ONLY 与 yyyy-MM-dd'T'HH:mm:ss 格式，写请求不能篡改服务端时间；仍为 LocalDateTime 与自动时间戳。"},
+        {"path":"backend/src/main/java/com/example/configmgr/definition/service/DefinitionService.java","status":"checked","reason":"save/update 在 findByCode 与仓库调用前校验 code/name 空白及字段 label/type 空白，抛 400 码并保持零仓库交互。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/controller/JobController.java","status":"checked","reason":"getDiff 改调 findByTaskIdOrderByIdAsc，diff 行序稳定；未新增分页。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/repo/ValidationIssueRepository.java","status":"checked","reason":"findByJobId(Pageable) 改为 findByJobIdOrderByIdAsc(Pageable)，删除无排序方法，调用方在编译期收敛。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java","status":"checked","reason":"filterRows 复用已加载 def 取 fieldTypes，cond 非空先 validate 再 typed matches；不新增定义查询，列表/计数与导出过滤同源。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/JobService.java","status":"checked","reason":"findIssues 改调 findByJobIdOrderByIdAsc，分页仍 PageRequest.of(page,size)，顺序由派生查询保证。"},
+        {"path":"backend/src/main/java/com/example/configmgr/task/controller/TaskController.java","status":"checked","reason":"列表 type/status 改 trim+Locale.ROOT 归一，非法值 400；create 的 type 必填、显式空白 title 400，仅未传 title 时给默认标题。"},
+        {"path":"backend/src/main/resources/ai/tools.yaml","status":"checked","reason":"generative_form 描述同步 CLARIFY 唯一、仅 form 顶层键、number 十进制字符串与 min/max/step JSON 数字口径。"},
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"AiHistoryPage.revision 由 number 改 string（Long 十进制字符串，仅作游标代次，不做算术）。"},
+        {"path":"frontend/src/api/data.ts","status":"checked","reason":"删除 DataCountResult、countData 与 dataApi.countData，dataApi 只保留 listData，配合 count 端点下线。"},
+        {"path":"frontend/src/api/sse.ts","status":"checked","reason":"lastSeq 全链改 string 并逐字拼 URL，consumeFrame 用 maxSeq；probeReattach 的 elapsedMs/retryAfterMs 走 toSafeEpochMs，elapsedMs 非法为 null 不再伪造 0。"},
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"删除包裹字段控件的裸 template 使控件真实渲染；FormModelValue 去掉 number，initialModel 只接受十进制字符串，onNumberInput 保留原串不做 Number。"},
+        {"path":"frontend/src/components/JobProgress.vue","status":"checked","reason":"删除恒空的 sortOrder 表格列，defCode 列与既有排序/展示未动，未向后端补字段。"},
+        {"path":"frontend/src/components/export/ExportFilterLaunchDialog.vue","status":"checked","reason":"taskId/revision 收紧为 string；revision 默认 null，未取得权威值时 currentInput 返回 null 并禁止提交，取消时不构造 null revision 入站对象。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"删除 job.sortOrder 文案键，避免 JobProgress 删除列后残留无消费者文案。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"删除 job.sortOrder 文案键，与 en-US 同步，definitions 命名空间的 sortOrder 保留。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"心跳 elapsedMs、历史 decidedAt、快照 claimedAtMs/claimedEpoch 走 toSafeEpochMs；history total/revision 安全归一；seq/runSeq/appliedSeqs 全字符串身份用 compareSeq/maxSeq，preparing 未知保持 null，删除 ?? 0 兜底。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"AiHistory.total 与 segments 的 seq/时间字段改 Long 字符串，archiveMaxSeq/appliedSeqs/runSeq 改字符串；health 会话锁计数改 string；ReasoningPart 内部时刻仍 number；preparing startedAtMs 可 null。"},
+        {"path":"frontend/src/types/data.ts","status":"checked","reason":"ConfigDataRow.version 与 ConfigStagingRow.baseVersion 由 number 改 string（@Version Long）。"},
+        {"path":"frontend/src/types/definition.ts","status":"checked","reason":"createdAt/updatedAt 注释改为服务端只读 ISO 本地秒级格式，与实体 READ_ONLY 和 JsonFormat 注解一致。"},
+        {"path":"frontend/src/types/export-filter.ts","status":"checked","reason":"ExportJobInput 与 ExportFilterSchemaResponse 的 taskId/revision 删除 number 联合，统一 string 身份。"},
+        {"path":"frontend/src/types/form-schema.ts","status":"checked","reason":"新增 BigInt DecimalValue/decimalOf/compareDecimal；number 默认值只接受十进制字符串，范围/step/integer 精确判定；numericOperand 使 eq/between/in/notIn 对字符串与数字操作数走精确比较。"},
+        {"path":"frontend/src/types/resultview.ts","status":"checked","reason":"ResultViewColumn 删除 format?: string，列级格式化从类型面移除。"},
+        {"path":"frontend/src/types/sse.ts","status":"checked","reason":"SseFrameBase.seq 改 string；新增 seqIdentityOf/frameSeq/compareSeq/maxSeq（BigInt 只比较、身份原串）；SseExportFilterPending 的 taskId/revision 改 string。"},
+        {"path":"frontend/src/types/task.ts","status":"checked","reason":"Task.version 与 TaskFile.version 由 number 改 string（@Version Long）；rowCount 等计数保持 number。"},
+        {"path":"frontend/src/utils/blocks.ts","status":"checked","reason":"exportFilterPendingOf 删除 as unknown as 强转，改为 decimalIdOf 校验 taskId/revision 并逐字段重建；只认十进制字符串，number 不再产卡。"},
+        {"path":"frontend/src/utils/export-filter-form.ts","status":"checked","reason":"taxCalcCommunityCode 保留判据改为 level 缺失时按 owner-bound 专用字段渲染，只有显式非 TAX_UNIT 才跳过。"},
+        {"path":"frontend/src/utils/format.ts","status":"checked","reason":"formatProgressiveTs 先经 toSafeEpochMs 归一十进制 epoch 字符串与 number，再交 dayjs，避免字符串被宽松解析成错误年份。"},
+        {"path":"frontend/src/utils/parts.ts","status":"checked","reason":"alreadyApplied/markApplied 的 seq 改 string 身份；reasoningElapsedMs 去掉对已归一 lastFrameAt 的二次 number 类型拒绝。"},
+        {"path":"frontend/src/utils/sheet-tools.ts","status":"checked","reason":"compareValues/求和/排序改 BigInt 十进制精确实现（parseDecimal/compareDecimals/addDecimals）；sum 增加 numericCount/invalidCount，无有效数值且有非法值时输出 — 与 order null，未知组不参与数值 Top-N。"},
+        {"path":"scripts/ci/cluster3-probe.mjs","status":"checked","reason":"seq/lastSeq 全链改十进制字符串并用 BigInt 精确比较，删除 number 过滤；assertNoExecution 三键改为键必须存在且仅允许 null/0（缺键判红），BigInt 与严格比较辅助未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"未新增或升级依赖；BigInt/BigDecimal/LocalDate 均为标准库，前端复用既有 safe-time 与工具函数，后端删除 5 个重复 longOf 统一到 JsonValues，未引入第二套解析器或 ObjectMapper 实例。"},
+        "java-api-style": {"status":"checked","reason":"改动保持现有 record/局部不可变与 4 空格风格，JSON 只用 AiJsonUtils.OBJECT_MAPPER/readerFor，未新增 ObjectMapper Bean、派生实例或废弃 API；本轮 IDEA Reformat 未执行，提交前仍需按门禁补格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"严格 ID、持久化未知字段、条件非法均以显式异常或 400 收口，未见吞异常、提前返回或成功包装；rating 在仓储前拒绝，内部 JSON 坏值失败，导出 DATE 非法按异步失败；服务未启动，运行日志 NOT_RUN。"},
+        "toc-interaction": {"status":"checked","reason":"筛选卡控件从 inert template 恢复真实渲染；number 18 位精度与只读/草稿回填不丢；revision 未知禁止提交且不以 0 占位；恒空 sortOrder 列移除；未新增技术话术或重复确认。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"SSE seq/lastSeq/archiveMaxSeq 与 ID/版本改十进制字符串身份，TTL 统一 getEffectiveSessionTtl；Lua 时间字段写字符串而 executionEpoch 保持数值 fence；未改键名、未新增锁或线程池；真实 Redis/Cluster/Lua NOT_RUN。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"SSE 帧序号改字符串身份并用 BigInt 比较，lastSeq 逐字透传；未改 UTF-8 解码、代理对、字素簇、正文截断与拼接算法；真实流式与 E2E NOT_RUN。"},
+        "verification-review": {"status":"checked","reason":"主控最终后端 test-compile 与前端 npm run build 通过，git diff --check 通过；K3.1 Pro backend agent-1411、frontend agent-1409、tests agent-1410 最终复审 Ready to merge=Yes；E2E/真实 Cluster/Redis Lua/真实上游/24h TTL 均 NOT_RUN；empty-panel-matrix C5-01 为既有产品文案/chips 断言红，未写成 PASS；IDEA Reformat 本轮未执行。"}
+      }
     }
   ]
 }

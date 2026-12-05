@@ -101,7 +101,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: 0
+    awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
@@ -159,7 +159,7 @@ describe('批G · G8：刷新后在途轮恢复停止入口', () => {
   it('RUNNING 快照恢复后（静默续收中）停止按钮出现，点击即取消该轮', async () => {
     api.runsCurrent.mockResolvedValue({
       found: true, runId: 'run-g8', snapshotStatus: 'RUNNING', pendingEntries: [],
-      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 3
+      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '3'
     })
 
     const { wrapper, store } = await mountPanel()

@@ -18,8 +18,8 @@ export interface ConfigDataRow {
     rowKey: string
     /** 行数据 JSON **字符串**（后端为 String/CLOB，前端按需求自行 parse） */
     dataJson: string
-    /** 乐观锁版本（发布冲突检测依据） */
-    version?: number
+    /** 乐观锁版本（@Version Long，十进制字符串；发布冲突检测依据） */
+    version?: string
     createdAt?: string
     updatedAt?: string
 }
@@ -41,8 +41,8 @@ export interface ConfigStagingRow {
     scopeKey?: string | null
     dataJson: string
     status: StagingStatus | string
-    /** 导入时刻对应已发布行的版本号；null 表示当时为新增行（发布并发冲突检测） */
-    baseVersion?: number | null
+    /** 导入时刻对应已发布行的版本号（Long 十进制字符串）；null 表示当时为新增行（发布并发冲突检测） */
+    baseVersion?: string | null
     createdAt?: string
 }
 

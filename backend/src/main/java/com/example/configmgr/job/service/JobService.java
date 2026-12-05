@@ -497,7 +497,7 @@ public class JobService {
     }
 
     public Page<ValidationIssue> findIssues(Long jobId, int page, int size) {
-        return issueRepository.findByJobId(jobId, PageRequest.of(page, size));
+        return issueRepository.findByJobIdOrderByIdAsc(jobId, PageRequest.of(page, size));
     }
 
     /**

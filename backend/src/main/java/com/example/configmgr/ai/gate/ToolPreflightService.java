@@ -12,6 +12,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
@@ -234,6 +235,11 @@ public class ToolPreflightService {
     private static final ObjectWriter CANONICAL_JSON = AiJsonUtils.OBJECT_MAPPER.writer()
             .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
+    /**
+     * 检查项里按 Long ID 规范化输出的键（值必须是数学精确整数，见 {@link #argsOf}）。
+     */
+    private static final Set<String> ID_ARG_KEYS = Set.of("taskId", "jobId", "workspaceTaskId");
+
     private final JobService jobService;
 
     private final TaskFileRepository taskFileRepository;
@@ -351,14 +357,24 @@ public class ToolPreflightService {
         }
     }
 
+    /**
+     * 读取挂起的导出草稿入参：{@code taskId}/{@code revision} 只接受十进制整数文本或数学精确整数。
+     *
+     * <p>小数（如 {@code 1.9}）、布尔、缺失、超出 Long 范围一律按"待决输入非法"失败关闭，
+     * 不做 {@code asLong()} 式截断 —— 截断会把"任务 1 的一半"当成任务 1、把旧版本当成新版本。
+     */
     public static ExportJobInput readExportInput(String argumentsJson) {
         try {
             JsonNode arguments = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             List<ExportJobInput.Item> items = AiJsonUtils.OBJECT_MAPPER.convertValue(arguments.path("items"),
                     new TypeReference<List<ExportJobInput.Item>>() {
                     });
-            return new ExportJobInput(arguments.path("taskId").asLong(), items,
-                    arguments.path("revision").asLong(), arguments.path("fingerprint").asText());
+            Long taskId = JsonValues.longValueExact(arguments.path("taskId"));
+            Long revision = JsonValues.longValueExact(arguments.path("revision"));
+            if (taskId == null || revision == null) {
+                throw new IllegalArgumentException("taskId and revision must be decimal integers within Long range");
+            }
+            return new ExportJobInput(taskId, items, revision, arguments.path("fingerprint").asText());
         } catch (Exception ex) {
             throw new IllegalArgumentException("Pending export input is invalid", ex);
         }
@@ -375,8 +391,11 @@ public class ToolPreflightService {
     public static String confirmedExportArguments(String argumentsJson, ExportFilterDraftStore.Draft confirmed) {
         try {
             ObjectNode arguments = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
-            long taskId = arguments.path("taskId").asLong();
-            ExportJobInput input = confirmedExportInput(taskId, confirmed);
+            Long parsedTaskId = JsonValues.longValueExact(arguments.path("taskId"));
+            if (parsedTaskId == null) {
+                throw new IllegalArgumentException("taskId must be a decimal integer within Long range");
+            }
+            ExportJobInput input = confirmedExportInput(parsedTaskId, confirmed);
             arguments.set("items", AiJsonUtils.OBJECT_MAPPER.valueToTree(input.items()));
             arguments.set("currentValues", AiJsonUtils.OBJECT_MAPPER.valueToTree(input.items()));
             arguments.put("revision", input.revision());
@@ -1393,14 +1412,18 @@ public class ToolPreflightService {
 
     /**
      * 检查项参数（偶数位：键、值、键、值……；保持插入顺序，指纹因此稳定）。
+     *
+     * <p>ID 类键统一按严格 Long 口径规范化：数学精确整数（{@code 1.0}）输出十进制文本
+     * {@code "1"}；小数/布尔/溢出输出 {@code null}，绝不截断成相邻任务号。
      */
-    private static Map<String, Object> argsOf(Object... keyValues) {
+    static Map<String, Object> argsOf(Object... keyValues) {
         Map<String, Object> args = new LinkedHashMap<>();
         for (int i = 0; i + 1 < keyValues.length; i += 2) {
             String key = String.valueOf(keyValues[i]);
             Object value = keyValues[i + 1];
-            if (value instanceof Number && ("taskId".equals(key) || "jobId".equals(key) || "workspaceTaskId".equals(key))) {
-                value = String.valueOf(value);
+            if (value != null && ID_ARG_KEYS.contains(key)) {
+                Long id = JsonValues.longValueExact(value);
+                value = id == null ? null : String.valueOf(id);
             }
             args.put(key, value);
         }
@@ -1408,7 +1431,8 @@ public class ToolPreflightService {
     }
 
     /**
-     * 从工具入参取 {@code taskId}（缺失/非法一律 null，由"任务存在"检查如实失败）。
+     * 从工具入参取 {@code taskId}：只接受十进制整数文本或数学精确整数；
+     * 缺失/小数/布尔/超 Long 范围一律 {@code null}（由"任务存在"检查如实失败）。
      */
     private static Long taskIdOf(String argumentsJson) {
         if (StringUtils.isBlank(argumentsJson)) {
@@ -1416,8 +1440,7 @@ public class ToolPreflightService {
         }
         try {
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
-            JsonNode taskId = node == null ? null : node.get("taskId");
-            return taskId == null || taskId.isNull() ? null : taskId.asLong();
+            return node == null ? null : JsonValues.longValueExact(node.get("taskId"));
         } catch (Exception ex) {
             return null;
         }

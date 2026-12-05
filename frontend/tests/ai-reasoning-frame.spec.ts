@@ -62,10 +62,10 @@ beforeEach(() => {
 
 describe('L-91 帧解析：delta 的 kind 位', () => {
   it('思考 delta 被收下且 kind 保留（不被白名单静默丢弃）', () => {
-    const frame = toSseFrame({ type: 'delta', text: '先想一步', kind: 'reasoning', seq: 3 })
+    const frame = toSseFrame({ type: 'delta', text: '先想一步', kind: 'reasoning', seq: '3' })
 
     expect(frame).not.toBeNull()
-    expect(frame).toMatchObject({ type: 'delta', text: '先想一步', kind: 'reasoning', seq: 3 })
+    expect(frame).toMatchObject({ type: 'delta', text: '先想一步', kind: 'reasoning', seq: '3' })
   })
 
   it('正文 delta 没有 kind 键（旧帧形态）照旧收下', () => {
@@ -100,13 +100,13 @@ describe('L-91 store 承接：思考段与正文段分流', () => {
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
 
-    store.handleFrame({ type: 'message_start', messageId: 'm-1', kind: 'reasoning', seq: 1 })
-    store.handleFrame({ type: 'delta', text: '先想', kind: 'reasoning', messageId: 'm-1', seq: 2 })
-    store.handleFrame({ type: 'delta', text: '一步', kind: 'reasoning', messageId: 'm-1', seq: 3 })
-    store.handleFrame({ type: 'message_end', messageId: 'm-1', kind: 'reasoning', chars: 4, seq: 4 })
-    store.handleFrame({ type: 'message_start', messageId: 'm-1', kind: 'text', seq: 5 })
-    store.handleFrame({ type: 'delta', text: '答案是 2', messageId: 'm-1', seq: 6 })
-    store.handleFrame({ type: 'message_end', messageId: 'm-1', kind: 'text', chars: 5, seq: 7 })
+    store.handleFrame({ type: 'message_start', messageId: 'm-1', kind: 'reasoning', seq: '1' })
+    store.handleFrame({ type: 'delta', text: '先想', kind: 'reasoning', messageId: 'm-1', seq: '2' })
+    store.handleFrame({ type: 'delta', text: '一步', kind: 'reasoning', messageId: 'm-1', seq: '3' })
+    store.handleFrame({ type: 'message_end', messageId: 'm-1', kind: 'reasoning', chars: 4, seq: '4' })
+    store.handleFrame({ type: 'message_start', messageId: 'm-1', kind: 'text', seq: '5' })
+    store.handleFrame({ type: 'delta', text: '答案是 2', messageId: 'm-1', seq: '6' })
+    store.handleFrame({ type: 'message_end', messageId: 'm-1', kind: 'text', chars: 5, seq: '7' })
 
     // 段序：工厂空文本段(0) → 思考段(1) → 正文段(2)
     expect(assistant.parts.filter((part) => part.kind !== 'text' || part.text).map((part) => part.kind))
@@ -125,9 +125,9 @@ describe('L-91 store 承接：思考段与正文段分流', () => {
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
 
-    store.handleFrame({ type: 'message_start', messageId: 'm-2', kind: 'text', seq: 1 })
-    store.handleFrame({ type: 'delta', text: '只有正文', messageId: 'm-2', seq: 2 })
-    store.handleFrame({ type: 'message_end', messageId: 'm-2', kind: 'text', chars: 4, seq: 3 })
+    store.handleFrame({ type: 'message_start', messageId: 'm-2', kind: 'text', seq: '1' })
+    store.handleFrame({ type: 'delta', text: '只有正文', messageId: 'm-2', seq: '2' })
+    store.handleFrame({ type: 'message_end', messageId: 'm-2', kind: 'text', chars: 4, seq: '3' })
 
     expect(assistant.reasoning).toBe('')
     expect(assistant.parts.some((part) => part.kind === 'reasoning')).toBe(false)
@@ -137,9 +137,9 @@ describe('L-91 store 承接：思考段与正文段分流', () => {
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
 
-    store.handleFrame({ type: 'delta', text: '想', kind: 'reasoning', seq: 1 })
-    store.handleFrame({ type: 'delta', text: '答', seq: 2 })
-    store.handleFrame({ type: 'delta', text: '再想', kind: 'reasoning', seq: 3 })
+    store.handleFrame({ type: 'delta', text: '想', kind: 'reasoning', seq: '1' })
+    store.handleFrame({ type: 'delta', text: '答', seq: '2' })
+    store.handleFrame({ type: 'delta', text: '再想', kind: 'reasoning', seq: '3' })
 
     expect(assistant.parts.filter((part) => part.kind === 'reasoning').map((part) => part.text))
       .toEqual(['想', '再想'])
@@ -285,12 +285,12 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       vi.setSystemTime(T0)
       const store = useAiStore()
       const assistant = store.appendAssistantMessage()
-      store.handleFrame({ type: 'message_start', messageId: 'm-6a', kind: 'reasoning', atMs: T0, seq: 1 })
+      store.handleFrame({ type: 'message_start', messageId: 'm-6a', kind: 'reasoning', atMs: T0, seq: '1' })
       // 每帧的"接收锚"= 该帧到达时的本地钟（与 atMs 同步推进，模拟两端同速的在线流）
       vi.setSystemTime(T0 + 1_000)
-      store.handleFrame({ type: 'delta', text: '先想', kind: 'reasoning', messageId: 'm-6a', atMs: T0 + 1_000, seq: 2 })
+      store.handleFrame({ type: 'delta', text: '先想', kind: 'reasoning', messageId: 'm-6a', atMs: T0 + 1_000, seq: '2' })
       vi.setSystemTime(T0 + 2_000)
-      store.handleFrame({ type: 'delta', text: '再想', kind: 'reasoning', messageId: 'm-6a', atMs: T0 + 2_000, seq: 3 })
+      store.handleFrame({ type: 'delta', text: '再想', kind: 'reasoning', messageId: 'm-6a', atMs: T0 + 2_000, seq: '3' })
 
       const reasoning = assistant.parts.find((part) => part.kind === 'reasoning')
       expect(reasoning).toMatchObject({ startedAt: T0, lastFrameAt: T0 + 2_000, lastFrameLocalAt: T0 + 2_000 })
@@ -323,7 +323,7 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       expect(timer().text()).toContain('5 秒')
 
       // 封口：message_end 的服务端 atMs 成为 endedAt ⇒ 秒表停住（不再跟本地时钟涨）
-      store.handleFrame({ type: 'message_end', messageId: 'm-6a', kind: 'reasoning', atMs: T0 + 5_000, seq: 4 })
+      store.handleFrame({ type: 'message_end', messageId: 'm-6a', kind: 'reasoning', atMs: T0 + 5_000, seq: '4' })
       await wrapper.vm.$nextTick()
       expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考过程')
       expect(timer().text()).toContain('5 秒')
@@ -342,8 +342,8 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
     store.messages = store.buildHistoryMessages([{
       entryId: 'entry-history-time', type: 'ASSISTANT', text: '正文不变', reasoningContent: '历史思考',
       segments: [
-        { kind: 'reasoning', text: '历史思考', seq: 2, startedAt: 1_000, endedAt: 3_000, lastFrameAt: 2_500 },
-        { kind: 'text', text: '正文不变', seq: 4 }
+        { kind: 'reasoning', text: '历史思考', seq: '2', startedAt: '1000', endedAt: '3000', lastFrameAt: '2500' },
+        { kind: 'text', text: '正文不变', seq: '4' }
       ]
     }])
 
@@ -367,8 +367,8 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       toolCalls: [toolCall],
       toolCallStates: { 'call-1': { status: 'EXECUTED', outcome: 'ok', kind: 'BACKEND' } },
       segments: [
-        { kind: 'text', text: '工具前正文', seq: 4 },
-        { kind: 'tool', toolCallId: 'call-1', seq: 5 }
+        { kind: 'text', text: '工具前正文', seq: '4' },
+        { kind: 'tool', toolCallId: 'call-1', seq: '5' }
       ]
     }])[0]!
 
@@ -386,9 +386,9 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       toolCalls: [toolCall],
       toolCallStates: { 'call-1': { status: 'EXECUTED', outcome: 'ok', kind: 'BACKEND' } },
       segments: [
-        { kind: 'reasoning', text: '聚合思考', seq: 3 },
-        { kind: 'text', text: '工具前正文', seq: 4 },
-        { kind: 'tool', toolCallId: 'call-1', seq: 5 }
+        { kind: 'reasoning', text: '聚合思考', seq: '3' },
+        { kind: 'text', text: '工具前正文', seq: '4' },
+        { kind: 'tool', toolCallId: 'call-1', seq: '5' }
       ]
     }])[0]!
     expect(complete.parts.filter((part) => part.kind === 'reasoning')).toHaveLength(1)
@@ -484,8 +484,8 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       vi.setSystemTime(T0 + 5_000)
       const store = useAiStore()
       store.appendAssistantMessage()
-      store.handleFrame({ type: 'message_start', messageId: 'm-skew', kind: 'reasoning', atMs: T0, seq: 1 })
-      store.handleFrame({ type: 'delta', text: '想', kind: 'reasoning', messageId: 'm-skew', atMs: T0, seq: 2 })
+      store.handleFrame({ type: 'message_start', messageId: 'm-skew', kind: 'reasoning', atMs: T0, seq: '1' })
+      store.handleFrame({ type: 'delta', text: '想', kind: 'reasoning', messageId: 'm-skew', atMs: T0, seq: '2' })
       store.historyLoaded = true
       const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
       const wrapper = mount(AiPanel, { global: { stubs } })

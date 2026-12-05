@@ -409,7 +409,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
       ],
       unresolvedExternal: ['rpf1'],
       awaitingExternal: true,
-      archiveMaxSeq: 3
+      archiveMaxSeq: '3'
     })
     const store = useAiStore()
     store.sessionId = 'sess-pf'
@@ -909,7 +909,7 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
 
     store.handleFrame({
       type: 'frontend_tool_request', toolCallId: 'r1', name: 'probe.tool', args: '{}',
-      timeoutSeconds: 120, runId: 'run-1', seq: 2
+      timeoutSeconds: 120, runId: 'run-1', seq: '2'
     }, old.id)
     await wrapper.vm.$nextTick()
 
@@ -929,15 +929,15 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
       // 全量回放现场：request / suspended / 终态帧都到达新宿主
       options.onFrame({
         type: 'frontend_tool_request', toolCallId: 'r1', name: 'probe.tool', args: '{}',
-        timeoutSeconds: 120, runId: 'run-x', seq: 11
+        timeoutSeconds: 120, runId: 'run-x', seq: '11'
       } as never)
       options.onFrame({
-        type: 'suspended', runId: 'run-x', seq: 12,
+        type: 'suspended', runId: 'run-x', seq: '12',
         toolCalls: [{ toolCallId: 'r1', name: 'probe.tool', type: 'function', kind: 'FRONTEND', arguments: '{}', status: 'PENDING', executed: false }]
       } as never)
       options.onFrame({
         type: 'frontend_tool_result', toolCallId: 'r1', name: 'probe.tool',
-        executed: true, status: 'FRONTEND_RESULT', result: 'ok', runId: 'run-x', seq: 13
+        executed: true, status: 'FRONTEND_RESULT', result: 'ok', runId: 'run-x', seq: '13'
       } as never)
       return new Promise(() => {})
     })
@@ -967,7 +967,7 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
         }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
 
     await store.loadHistory()
     const wrapper = await mountPanel(store.messages)
@@ -1279,7 +1279,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     // 空态挂载会触发 onMounted 的 loadHistory（messages 为空）：桩掉后端历史，避免未处理拒绝
     const store = useAiStore()
     api.history.mockResolvedValue({ sessionId: store.sessionId, count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
     const wrapper = await mountPanelWith([])
     const chips = wrapper.findAll('[data-testid="suggestion-chip"]')
     expect(chips.length).toBeGreaterThanOrEqual(4)
@@ -1355,7 +1355,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         { type: 'ASSISTANT', text: '历史回答', timestamp: '2026-01-01T00:00:00Z' }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
 
     await store.loadHistory()
     expect(store.messages[0].timestamp).toBe(1_700_000_000_000)
@@ -1399,7 +1399,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
 
     await store.loadHistory()
     const text = store.messages[0]!.parts.find((part) => part.kind === 'text')
@@ -1458,7 +1458,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
 
     await store.loadHistory()
     const text = store.messages[0]!.parts.find((part) => part.kind === 'text')
@@ -2866,7 +2866,7 @@ describe('R-161：阈值拆分滞回 / RO 内容重钉 / 平滑回底 / reduced-
     })
     // 确认门帧到达（工具段插入 = 卡体增高前兆；指纹 watch 只盯末段，RO 接管钉底）
     store.handleFrame(
-      { type: 'confirm_request', toolCallId: 'c1', name: 'start_export', args: '{"taskId":1}', runId: 'run-1', seq: 2 },
+      { type: 'confirm_request', toolCallId: 'c1', name: 'start_export', args: '{"taskId":1}', runId: 'run-1', seq: '2' },
       message.id
     )
     await wrapper.vm.$nextTick()
@@ -2892,7 +2892,7 @@ describe('R-161：阈值拆分滞回 / RO 内容重钉 / 平滑回底 / reduced-
     Object.defineProperty(wrap, 'clientHeight', { value: 500, configurable: true })
     scrollToDist(wrap, 100, wrapper) // 用户上滑：followBottom=false
     store.handleFrame(
-      { type: 'confirm_request', toolCallId: 'c1', name: 'start_export', args: '{"taskId":1}', runId: 'run-1', seq: 2 },
+      { type: 'confirm_request', toolCallId: 'c1', name: 'start_export', args: '{"taskId":1}', runId: 'run-1', seq: '2' },
       message.id
     )
     await wrapper.vm.$nextTick()
@@ -2942,7 +2942,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
         { type: 'ASSISTANT', text: '历史正文', toolCalls: calls, toolResponses: [], toolCallStates: states }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
     return store
   }
 
@@ -3030,7 +3030,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     api.runsCurrent.mockResolvedValue({
       found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true, expiresAt, atMs }],
-      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: 0
+      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: '0'
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
@@ -3053,7 +3053,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     api.runsCurrent.mockResolvedValue({
       found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true, expiresAt: 1_700_000_240_000, atMs: 1_700_000_000_000 }],
-      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: 0
+      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: '0'
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
@@ -3073,7 +3073,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     api.runsCurrent.mockResolvedValue({
       found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true }],
-      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: 0
+      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: '0'
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
@@ -3877,7 +3877,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     api.chat.mockReset()
     api.chat.mockResolvedValue(undefined)
     api.history.mockResolvedValue({ sessionId: store.sessionId, count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: 0 })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs } })
     await wrapper.vm.$nextTick()
@@ -4583,7 +4583,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     // （旧断言把 `startAt: ''` 一起上送，正是「表单认为没填、后端按类型判 400」的成因）。
     expect(submitted![0][0]).toEqual({
       name: '数据同步',
-      interval: 300,
+      interval: '300',
       dryRun: false,
       mode: 'fast',
       tags: []
@@ -4661,7 +4661,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     await wrapper.setProps({
       initialValues: {
         name: '季度导出',
-        interval: 30,
+        interval: '30',
         dryRun: true,
         startAt: '2026-10-19',
         mode: 'safe',
@@ -5963,14 +5963,14 @@ describe('问题4 composer v2 阶段二：store send outcome 映射', () => {
         onClose?: (info: { terminal: boolean; reconnects: number; reason?: string }) => void
       }
     ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-gf', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-gf', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.({
         type: 'frontend_tool_request',
         runId: 'run-gf',
         toolCallId: 'gf-keep',
         name: 'generative_form',
         args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
-        seq: 2
+        seq: '2'
       })
       handlers?.onClose?.({ terminal: false, reconnects: 2, reason: '重挂耗尽' })
     })
@@ -5995,14 +5995,14 @@ describe('问题4 composer v2 阶段二：store send outcome 映射', () => {
         onClose?: (info: { terminal: boolean; reconnects: number; reason?: string }) => void
       }
     ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-c', sessionId: store.sessionId, seq: 1 })
+      handlers?.onFrame?.({ type: 'start', runId: 'run-c', sessionId: store.sessionId, seq: '1' })
       handlers?.onFrame?.({
         type: 'confirm_request',
         runId: 'run-c',
         toolCallId: 'c-keep',
         name: 'start_publish',
         args: '{"taskId":1}',
-        seq: 2
+        seq: '2'
       })
       handlers?.onClose?.({ terminal: false, reconnects: 2, reason: '重挂耗尽' })
     })
@@ -6051,7 +6051,7 @@ describe('问题4 composer v2 阶段二：store send outcome 映射', () => {
       ) =>
         new Promise<never>((_resolve, reject) => {
           options?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
-          handlers?.onFrame?.({ type: 'start', runId: 'run-s', sessionId: store.sessionId, seq: 1 })
+          handlers?.onFrame?.({ type: 'start', runId: 'run-s', sessionId: store.sessionId, seq: '1' })
         })
     )
     const pending = store.send('停止我')
@@ -6209,7 +6209,7 @@ describe('S6 批2 迁移步④ · 工具卡输出区由 resultView 接管（list
       }
     },
     columns: [
-      { key: 'id', type: 'integer' as const, label: 'i18n:resultview.listTasks.col.id', width: 1 },
+      { key: 'id', type: 'string' as const, label: 'i18n:resultview.listTasks.col.id', width: 1 },
       { key: 'type', type: 'string' as const, label: 'i18n:resultview.listTasks.col.type', width: 2 },
       { key: 'title', type: 'string' as const, label: 'i18n:resultview.listTasks.col.title', width: 5 },
       { key: 'step', type: 'string' as const, label: 'i18n:resultview.listTasks.col.step', width: 2 },
@@ -6307,7 +6307,7 @@ describe('S6 批2 迁移步④ · 工具卡输出区由 resultView 接管（list
       status: 'empty' as const,
       data: { inline: { rows: [] } },
       columns: [
-        { key: 'id', type: 'integer' as const, label: 'i18n:resultview.listTasks.col.id', width: 1 },
+        { key: 'id', type: 'string' as const, label: 'i18n:resultview.listTasks.col.id', width: 1 },
         { key: 'type', type: 'string' as const, label: 'i18n:resultview.listTasks.col.type', width: 2 },
         { key: 'title', type: 'string' as const, label: 'i18n:resultview.listTasks.col.title', width: 5 },
         { key: 'step', type: 'string' as const, label: 'i18n:resultview.listTasks.col.step', width: 2 },
@@ -6482,7 +6482,7 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
       ],
       unresolvedExternal: ['rpub1'],
       awaitingExternal: true,
-      archiveMaxSeq: 2
+      archiveMaxSeq: '2'
     })
     const store = useAiStore()
     store.sessionId = 'sess-pub'
@@ -6550,7 +6550,7 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
     expect(store.gateAckOf('pub3')).toBe(true)
 
     store.handleFrame({
-      type: 'confirm_decision', seq: 1, atMs: 1_790_000_000_000,
+      type: 'confirm_decision', seq: '1', atMs: 1_790_000_000_000,
       toolCallId: 'pub3', name: 'start_publish', decision: 'rejected', approved: false, status: 'REJECTED'
     } as never)
     expect(store.gateAckOf('pub3')).toBe(false)
@@ -6661,7 +6661,7 @@ describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，�
     const store = useAiStore()
     const noSuspension = {
       found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-      unresolvedExternal: [], archiveMaxSeq: 0
+      unresolvedExternal: [], archiveMaxSeq: '0'
     }
     api.runsCurrent.mockResolvedValue(noSuspension)
     api.history.mockResolvedValue({
@@ -6867,7 +6867,7 @@ describe('定稿：预检用户摘要', () => {
 
 describe('Task 5 fixed export filter confirmation', () => {
   const pendingArgs = JSON.stringify({
-    taskId: 7,
+    taskId: '7',
     items: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
     currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
     schema: [{
@@ -6877,7 +6877,7 @@ describe('Task 5 fixed export filter confirmation', () => {
         { key: 'name', label: '名称', control: 'FUZZY_TEXT', required: false }
       ]
     }],
-    revision: 4,
+    revision: '4',
     fingerprint: 'fp-pending'
   })
 
@@ -6904,9 +6904,9 @@ describe('Task 5 fixed export filter confirmation', () => {
       toolCallId: 'export-1',
       approved: true,
       input: {
-        taskId: 7,
+        taskId: '7',
         items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', name: 'Euro' } }],
-        revision: 4,
+        revision: '4',
         fingerprint: 'fp-pending'
       }
     })
@@ -6940,9 +6940,9 @@ describe('Task 5 fixed export filter confirmation', () => {
     expect(api.confirm).toHaveBeenCalledTimes(2)
     expect(api.confirm.mock.calls[1]![0]).toMatchObject({ approved: false, toolCallId: 'export-2' })
     expect(api.confirm.mock.calls[1]![0].input).toEqual({
-      taskId: 7,
+      taskId: '7',
       items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', name: 'Euro' } }],
-      revision: 4,
+      revision: '4',
       fingerprint: 'fp-pending'
     })
     expect(store.messages[0]!.stopped).not.toBe(true)

@@ -242,7 +242,7 @@ test.describe('@stub S 流式稳定', () => {
     const decoder = new TextDecoder()
     let buffered = ''
     let runId = ''
-    let lastSeq = 0
+    let lastSeq = ''
     let deltas = 0
     let aborted = false
     while (true) {
@@ -260,13 +260,17 @@ test.describe('@stub S 流式稳定', () => {
         if (!line.startsWith('data:')) continue
         const payload = line.slice(5).trim()
         if (!payload.startsWith('{')) continue
-        const frame = JSON.parse(payload) as { type: string; runId?: string; seq?: number; text?: string }
+        const frame = JSON.parse(payload) as { type: string; runId?: string; seq?: string; text?: string }
         first.push(payload)
         if (frame.type === 'start') runId = String(frame.runId ?? '')
         if (frame.type === 'delta') {
           deltas += 1
         }
-        if (typeof frame.seq === 'number') lastSeq = Math.max(lastSeq, frame.seq)
+        // seq 是线上十进制字符串：逐字校验后用 BigInt 取最大值（不经 Number/Math.max）。
+        if (typeof frame.seq === 'string' && /^\d+$/.test(frame.seq)
+          && (lastSeq === '' || BigInt(frame.seq) > BigInt(lastSeq))) {
+          lastSeq = frame.seq
+        }
         if (deltas >= 2) {
           // 真实断连：客户端单方掐断（后端轮次照跑，归档继续增长）
           controller.abort()
@@ -280,9 +284,9 @@ test.describe('@stub S 流式稳定', () => {
 
     expect(aborted).toBe(true)
     expect(runId.length).toBeGreaterThan(0)
-    expect(lastSeq).toBeGreaterThan(0)
+    expect(lastSeq !== '' && BigInt(lastSeq) > 0n).toBe(true)
 
-    // ① 重连 URL 含 lastSeq=K（差量语义的显式形态）
+    // ① 重连 URL 含 lastSeq=K（差量语义的显式形态；序号按字符串原样带回）
     const url = eventsUrl(runId, lastSeq)
     expect(url).toContain(`lastSeq=${lastSeq}`)
 
@@ -290,17 +294,18 @@ test.describe('@stub S 流式稳定', () => {
     const replay = parseSse(await (await aiFetch(url)).text())
     expect(replay.length).toBeGreaterThan(0)
     for (const frame of replay) {
-      if (typeof frame.seq === 'number') expect(frame.seq).toBeGreaterThan(lastSeq)
+      if (typeof frame.seq === 'string') expect(BigInt(frame.seq) > BigInt(lastSeq)).toBe(true)
     }
     const firstFrames = first.map((payload) => JSON.parse(payload) as { type: string; text?: string })
     const joined = deltaText(firstFrames) + deltaText(replay)
     expect(joined).toBe(TURN_TEXT)
     expect(countType(firstFrames, 'done') + countType(replay, 'done')).toBe(1)
 
-    // ③ 无重复段：两段 seq 集合不相交
-    const firstSeqs = new Set(firstFrames.map((frame) => (frame as { seq?: number }).seq).filter((seq): seq is number => typeof seq === 'number'))
+    // ③ 无重复段：两段 seq 集合不相交（字符串逐字比较）
+    const firstSeqs = new Set(firstFrames.map((frame) => (frame as { seq?: string }).seq)
+      .filter((seq): seq is string => typeof seq === 'string'))
     for (const frame of replay) {
-      if (typeof frame.seq === 'number') expect(firstSeqs.has(frame.seq)).toBe(false)
+      if (typeof frame.seq === 'string') expect(firstSeqs.has(frame.seq)).toBe(false)
     }
   })
 

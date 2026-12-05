@@ -47,7 +47,7 @@
         <button
             type="submit"
             class="min-h-[36px] rounded-[8px] bg-[#2563eb] px-[13px] text-[13px] font-semibold text-white disabled:bg-[#8b949e]"
-            :disabled="launching"
+            :disabled="launching || activeRevision === null"
             data-testid="export-filter-submit"
             @click="submit"
         >{{ launching ? t('exportFilter.launching') : t('exportFilter.launch') }}
@@ -70,10 +70,11 @@ import {userFacingErrorText} from '@/utils/ui-error'
 
 const props = withDefaults(defineProps<{
   open: boolean
-  taskId: number | string
+  taskId: string
   schema?: ExportFilterSchema[]
   currentValues?: ExportFilterItemInput[]
-  revision?: number | string
+  /** 未取得权威值 = null：保持未初始化并禁止提交，不以 0 占位。 */
+  revision?: string | null
   fingerprint?: string
   inline?: boolean
   serverError?: string | null
@@ -85,7 +86,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   schema: undefined,
   currentValues: () => [],
-  revision: 0,
+  revision: null,
   fingerprint: '',
   inline: false,
   serverError: null,
@@ -113,7 +114,7 @@ const draft = ref<ExportFilterItemInput[]>(props.currentValues.map((item) => ({
 })))
 const activeSchema = ref<ExportFilterSchema[]>(props.schema ?? [])
 const schemaGeneration = ref(0)
-const activeRevision = ref(props.revision)
+const activeRevision = ref<string | null>(props.revision ?? null)
 const activeFingerprint = ref(props.fingerprint)
 const launching = ref(false)
 const launchError = ref('')
@@ -139,7 +140,7 @@ watch(() => props.taskId, () => {
     defCode: item.defCode,
     conditions: {...item.conditions}
   }))
-  activeRevision.value = props.revision
+  activeRevision.value = props.revision ?? null
   activeFingerprint.value = props.fingerprint
   launchError.value = ''
   void initializeSchema()
@@ -164,7 +165,7 @@ watch(
         defCode: item.defCode,
         conditions: {...item.conditions}
       }))
-      activeRevision.value = revision
+      activeRevision.value = revision ?? null
       activeFingerprint.value = fingerprint
       launchError.value = ''
     }
@@ -185,7 +186,7 @@ async function initializeSchema(): Promise<void> {
     }
     activeSchema.value = response.schema
     draft.value = response.currentValues
-    activeRevision.value = response.revision
+    activeRevision.value = response.revision ?? null
     activeFingerprint.value = response.fingerprint
     schemaLoaded = true
     launchError.value = ''
@@ -215,13 +216,16 @@ function cancel(): void {
     emit('update:open', false)
   }
   if (props.inline) {
-    emit('cancel', currentInput())
+    emit('cancel', currentInput() ?? undefined)
     return
   }
   emit('cancel')
 }
 
-function currentInput(): ExportJobInput {
+function currentInput(): ExportJobInput | null {
+  if (activeRevision.value === null) {
+    return null
+  }
   return {
     taskId: props.taskId,
     items: draft.value,
@@ -239,12 +243,15 @@ async function submit(): Promise<void> {
   if (props.readonly || launchOwner !== null || (!props.inline && fieldsRef.value?.validate() !== true)) {
     return
   }
+  const input = currentInput()
+  if (input === null) {
+    return // 版本尚未取得权威值：保持未初始化，禁止提交
+  }
   const owner = {}
   launchOwner = owner
   launching.value = true
   launchError.value = ''
   try {
-    const input = currentInput()
     const result = props.launchHandler
         ? await props.launchHandler(input)
         : await exportFilterApi.launch(props.taskId, input)

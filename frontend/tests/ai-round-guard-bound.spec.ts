@@ -92,7 +92,7 @@ describe('B2-02 confirm：提交失败不得把已取消的卡改回待决', () 
       expiresAt: Date.now() + 240_000,
       atMs: Date.now(),
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     } as SseFrame)
     return assistant
   }
@@ -177,7 +177,7 @@ describe('B2-03 写预览：await 期间换会话 ⇒ 预览不在新会话复�
       name: 'replace_values',
       args: JSON.stringify(args),
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     } as Extract<SseFrame, { type: 'frontend_tool_request' }>
 
     const pending = store.openWritePreview(message, frame)
@@ -229,15 +229,15 @@ describe('B2-05 序号台账有界', () => {
   it('appliedSeqs：保留最近 64 条，成员去重语义不变', () => {
     const message = makeMessage()
     for (let seq = 1; seq <= APPLIED_SEQ_WINDOW + 8; seq += 1) {
-      markApplied(message, seq)
+      markApplied(message, String(seq))
     }
     expect(message.appliedSeqs).toHaveLength(APPLIED_SEQ_WINDOW)
-    expect(alreadyApplied(message, APPLIED_SEQ_WINDOW + 8)).toBe(true)
-    expect(alreadyApplied(message, APPLIED_SEQ_WINDOW)).toBe(true)
+    expect(alreadyApplied(message, String(APPLIED_SEQ_WINDOW + 8))).toBe(true)
+    expect(alreadyApplied(message, String(APPLIED_SEQ_WINDOW))).toBe(true)
     // 最旧的已滑出窗口
-    expect(alreadyApplied(message, 1)).toBe(false)
+    expect(alreadyApplied(message, '1')).toBe(false)
     // 重复记账不挤掉别的位置
-    markApplied(message, APPLIED_SEQ_WINDOW + 8)
+    markApplied(message, String(APPLIED_SEQ_WINDOW + 8))
     expect(message.appliedSeqs).toHaveLength(APPLIED_SEQ_WINDOW)
   })
 
@@ -246,7 +246,7 @@ describe('B2-05 序号台账有界', () => {
     const assistant = store.appendAssistantMessage()
     for (let index = 1; index <= 20; index += 1) {
       store.handleFrame(
-        { type: 'delta', text: `t${index}`, seq: index, runId: `run-${index}` },
+        { type: 'delta', text: `t${index}`, seq: String(index), runId: `run-${index}` },
         assistant.id
       )
     }

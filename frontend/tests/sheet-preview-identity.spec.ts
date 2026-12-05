@@ -87,7 +87,7 @@ async function armPreview(
 ): Promise<Armed> {
   toolSeq += 1
   const id = toolCallId || `t${toolSeq}`
-  store.handleFrame({ type: 'start', runId: `run-${id}`, sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: `run-${id}`, sessionId: store.sessionId, seq: '1' })
   const message = store.appendAssistantMessage()
   const frame = {
     type: 'frontend_tool_request',
@@ -95,7 +95,7 @@ async function armPreview(
     name,
     args: JSON.stringify(args),
     runId: `run-${id}`,
-    seq: 2
+    seq: '2'
   } as Extract<SseFrame, { type: 'frontend_tool_request' }>
   applyFrameToParts(message, frame)
   await store.openWritePreview(message, frame)

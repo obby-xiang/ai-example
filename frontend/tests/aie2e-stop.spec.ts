@@ -63,7 +63,7 @@ beforeEach(() => {
   api.deleteHistory.mockResolvedValue({})
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: 0
+    awaitingExternal: false, archiveMaxSeq: '0'
   })
 })
 
@@ -183,7 +183,7 @@ describe('P-05（P0）：HITL 挂起中停止 —— 不锁死、点卡不发请
 
     // 本会话能成功发出下一条
     api.chat.mockImplementation((_request: unknown, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'done', runId: 'run-5b', seq: 1, cancelled: false }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-5b', seq: '1', cancelled: false }))
       return Promise.resolve({ terminal: true })
     })
     const next = await store.send('那先别发布')
@@ -233,7 +233,7 @@ describe('P-07（P0）：停止后立刻发新消息 —— 全部发出、无�
     store.loading = true
     store.activeRunId = 'run-7'
     api.chat.mockImplementation((_request: unknown, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'done', runId: 'run-7x', seq: 1, cancelled: false }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-7x', seq: '1', cancelled: false }))
       return Promise.resolve({ terminal: true })
     })
 
@@ -270,7 +270,7 @@ describe('P-08（P2）：停止后同 tick 回车 —— 不得静默吞掉草�
       gate.release = () => resolve({ cancelled: true, alreadyCancelled: false })
     }))
     api.chat.mockImplementation((_request: unknown, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'done', runId: 'run-8b', seq: 1, cancelled: false }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-8b', seq: '1', cancelled: false }))
       return Promise.resolve({ terminal: true })
     })
 
@@ -334,9 +334,9 @@ describe('P-11（P0）：停止后迟到帧不写 —— 屏上帧数不增、�
     const partsBefore = JSON.stringify(store.messages[1]?.parts)
     const mirrorBefore = JSON.stringify(readMirrorFixture(SESSION))
 
-    store.handleFrame(frame({ type: 'delta', runId: 'run-11', seq: 99, text: '迟到正文' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-11', seq: '99', text: '迟到正文' }))
     store.handleFrame(frame({
-      type: 'tool_start', runId: 'run-11', seq: 100, toolCallId: 'late', name: 'list_tasks', kind: 'BACKEND'
+      type: 'tool_start', runId: 'run-11', seq: '100', toolCallId: 'late', name: 'list_tasks', kind: 'BACKEND'
     }))
 
     expect(store.messages).toHaveLength(countBefore) // 屏上帧数不增（不得凭空多一条气泡）
@@ -369,7 +369,7 @@ describe('P-11（P0）：停止后迟到帧不写 —— 屏上帧数不增、�
     const countBefore = store.messages.length
     const idsBefore = store.messages.map((item) => item.id)
 
-    store.handleFrame(frame({ type: 'done', runId: 'run-11b', seq: 101, cancelled: true }))
+    store.handleFrame(frame({ type: 'done', runId: 'run-11b', seq: '101', cancelled: true }))
 
     expect(store.messages).toHaveLength(countBefore) // 终帧也不得凭空多一条气泡
     expect(store.messages.map((item) => item.id)).toEqual(idsBefore) // 宿主身份不变

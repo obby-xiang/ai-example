@@ -513,11 +513,9 @@ final class PurgeFakeRedis {
 						attempts = 0;
 					}
 					rec.put("attempts", attempts);
-					rec.put("nextAtMs", Long.parseLong(String.valueOf(args[1])));
+					rec.put("nextAtMs", String.valueOf(args[1]));
 					rec.remove("verifyAtMs");
-					String encoded = this.json.writeValueAsString(rec);
-					this.strings.put(key, encoded);
-					return encoded;
+					return writeRecord(key, rec);
 				}
 				catch (Exception ex) {
 					return "";
@@ -754,14 +752,14 @@ final class PurgeFakeRedis {
 		if (!purgeId.equals(String.valueOf(rec.get("purgeId")))) {
 			return List.of(0L, "PURGE_MISMATCH", this.strings.get(key));
 		}
-		long expires = rec.get("leaseExpiresAtMs") instanceof Number number ? number.longValue() : 0L;
+		long expires = longValue(rec.get("leaseExpiresAtMs"));
 		if (expires > nowMs) {
 			return List.of(0L, "BUSY", this.strings.get(key));
 		}
-		long epoch = (rec.get("executionEpoch") instanceof Number number ? number.longValue() : 0L) + 1L;
+		long epoch = longValue(rec.get("executionEpoch")) + 1L;
 		rec.put("executionOwner", owner);
 		rec.put("executionEpoch", epoch);
-		rec.put("leaseExpiresAtMs", nowMs + leaseTtlMs);
+		rec.put("leaseExpiresAtMs", String.valueOf(nowMs + leaseTtlMs));
 		rec.put("phase", "ACQUIRED");
 		String encoded = writeRecord(key, rec);
 		return List.of(1L, Long.toString(epoch), encoded);
@@ -785,7 +783,7 @@ final class PurgeFakeRedis {
 		if (rec == null || !matchesOwner(rec, owner, epoch) || leaseExpiry(rec) <= nowMs) {
 			return 0L;
 		}
-		rec.put("leaseExpiresAtMs", nowMs + leaseTtlMs);
+		rec.put("leaseExpiresAtMs", String.valueOf(nowMs + leaseTtlMs));
 		writeRecord(key, rec);
 		return 1L;
 	}
@@ -802,11 +800,26 @@ final class PurgeFakeRedis {
 		if (!owner.equals(String.valueOf(rec.get("executionOwner")))) {
 			return false;
 		}
-		return rec.get("executionEpoch") instanceof Number value && value.longValue() == epoch;
+		return longValue(rec.get("executionEpoch")) == epoch;
 	}
 
 	private static long leaseExpiry(Map<String, Object> rec) {
-		return rec.get("leaseExpiresAtMs") instanceof Number value ? value.longValue() : 0L;
+		return longValue(rec.get("leaseExpiresAtMs"));
+	}
+
+	private static long longValue(Object value) {
+		if (value instanceof Number number) {
+			return number.longValue();
+		}
+		if (value instanceof String text) {
+			try {
+				return Long.parseLong(text);
+			}
+			catch (NumberFormatException ignored) {
+				return 0L;
+			}
+		}
+		return 0L;
 	}
 
 	private Map<String, Object> readRecord(String key) {
@@ -822,9 +835,28 @@ final class PurgeFakeRedis {
 		}
 	}
 
+	/**
+	 * 按 Redis cjson 的语义编码台账：Lua 数值写成 JSON number、字符串写成 JSON string。
+	 *
+	 * <p>不能直接 {@code valueToTree(rec)}：{@code AiJsonUtils} 把 Long 序列化为十进制字符串，
+	 * 用它编码会把 Lua number 写成 string，掩盖"哪些字段必须保持数值"的契约。
+	 */
 	private String writeRecord(String key, Map<String, Object> rec) {
 		try {
-			String encoded = this.json.writeValueAsString(rec);
+			com.fasterxml.jackson.databind.node.ObjectNode node = this.json.createObjectNode();
+			for (Map.Entry<String, Object> entry : rec.entrySet()) {
+				Object value = entry.getValue();
+				if (value == null) {
+					node.putNull(entry.getKey());
+				}
+				else if (value instanceof Number number) {
+					node.put(entry.getKey(), number.longValue());
+				}
+				else {
+					node.put(entry.getKey(), String.valueOf(value));
+				}
+			}
+			String encoded = this.json.writeValueAsString(node);
 			this.strings.put(key, encoded);
 			return encoded;
 		}

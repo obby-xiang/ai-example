@@ -132,11 +132,11 @@ public final class FrameContract {
 				continue;
 			}
 			Object seq = frames.get(i).get("seq");
-			if (!(seq instanceof Number number)) {
+			Long value = seqOf(seq);
+			if (value == null) {
 				out.add("第 " + i + " 帧（" + type(frames.get(i)) + "）缺 seq");
 				continue;
 			}
-			long value = number.longValue();
 			if (value != expected) {
 				out.add("第 " + i + " 帧（" + type(frames.get(i)) + "）seq=" + value + "，期望 " + expected
 						+ "（严格递增且无缺口）");
@@ -163,11 +163,10 @@ public final class FrameContract {
 		long previous = 0L;
 		Set<Long> seen = new LinkedHashSet<>();
 		for (Map<String, Object> frame : archived) {
-			Object seq = frame.get("seq");
-			if (!(seq instanceof Number number)) {
+			Long value = seqOf(frame.get("seq"));
+			if (value == null) {
 				continue;
 			}
-			long value = number.longValue();
 			if (value <= previous) {
 				out.add("归档内 seq 非严格递增：" + previous + " → " + value);
 			}
@@ -539,6 +538,31 @@ public final class FrameContract {
 
 	public static boolean hasTerminal(List<Map<String, Object>> frames) {
 		return frames.stream().anyMatch(frame -> TERMINALS.contains(type(frame)));
+	}
+
+	/**
+	 * 帧的 {@code seq} → long：真实线帧是十进制字符串（{@code AiJsonUtils} 把 long 序列化为字符串），
+	 * 进程内尚未序列化的帧仍是 {@link Long}；其它形态（小数/布尔/对象/数组）返回 {@code null}。
+	 *
+	 * <p>只做"忠实读取"，不做宽松折算：字符串必须整体是十进制整数，Number 必须是整数包装类型。
+	 */
+	public static Long seqOf(Object raw) {
+		if (raw instanceof Long || raw instanceof Integer || raw instanceof Short || raw instanceof Byte) {
+			return ((Number) raw).longValue();
+		}
+		if (raw instanceof String text) {
+			// 完整十进制匹配：不做 trim，不接受 +/-、小数、科学计数或非数字（“洗白”即契约漏洞）。
+			if (!text.matches("[0-9]+")) {
+				return null;
+			}
+			try {
+				return Long.parseLong(text);
+			}
+			catch (NumberFormatException ex) {
+				return null;
+			}
+		}
+		return null;
 	}
 
 	public static String type(Map<String, Object> frame) {

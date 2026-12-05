@@ -38,6 +38,15 @@ class PromptRulePacksTest {
     }
 
     @Test
+    void formRulesNameTheOnlyScenarioAndForbidTopLevelArguments() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM));
+
+        assertThat(rules).contains("form.scenario 只能是 CLARIFY")
+                .contains("工具参数只允许 form 一个顶层键")
+                .contains("不得使用 FILTER");
+    }
+
+    @Test
     void formRulesDoNotDiscloseLegacyConditionPurpose() {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM, AiToolNames.CONFIRM_STEP));
 

@@ -104,7 +104,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: 0
+    awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
@@ -131,7 +131,7 @@ describe('截断专项 · 实时流：done.truncated ⇒ 消息级标记', () =>
     store.messages = [userMessage('u-1', '写一段长回答'), streamingHost('a-1', '半截回答')]
     store.activeRunId = 'run-trunc'
 
-    store.handleFrame({ type: 'done', runId: 'run-trunc', seq: 9, truncated: true } as never)
+    store.handleFrame({ type: 'done', runId: 'run-trunc', seq: '9', truncated: true } as never)
 
     const message = store.messages[1] as ChatMessage
     expect(message.truncated).toBe(true)
@@ -147,7 +147,7 @@ describe('截断专项 · 实时流：done.truncated ⇒ 消息级标记', () =>
     store.messages = [userMessage('u-1', '问题'), streamingHost('a-1', '完整回答')]
     store.activeRunId = 'run-stop'
 
-    store.handleFrame({ type: 'done', runId: 'run-stop', seq: 9 } as never)
+    store.handleFrame({ type: 'done', runId: 'run-stop', seq: '9' } as never)
 
     const message = store.messages[1] as ChatMessage
     expect(message.truncated).toBeUndefined()
@@ -160,7 +160,7 @@ describe('截断专项 · 实时流：done.truncated ⇒ 消息级标记', () =>
     store.messages = [userMessage('u-1', '问题'), streamingHost('a-1', '半截回答')]
     store.activeRunId = 'run-cancel'
 
-    store.handleFrame({ type: 'done', runId: 'run-cancel', seq: 9, cancelled: true, truncated: true } as never)
+    store.handleFrame({ type: 'done', runId: 'run-cancel', seq: '9', cancelled: true, truncated: true } as never)
 
     const message = store.messages[1] as ChatMessage
     expect(message.stopped).toBe(true)
@@ -173,7 +173,7 @@ describe('截断专项 · 实时流：done.truncated ⇒ 消息级标记', () =>
     store.messages = [userMessage('u-1', '问题'), streamingHost('a-1', '半截回答')]
     store.activeRunId = 'run-mirror'
 
-    store.handleFrame({ type: 'done', runId: 'run-mirror', seq: 9, truncated: true } as never)
+    store.handleFrame({ type: 'done', runId: 'run-mirror', seq: '9', truncated: true } as never)
     store.writeMirrorNow()
 
     const raw = sessionStorage.getItem(mirrorStorageKey('s-trunc-mirror'))

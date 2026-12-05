@@ -93,7 +93,7 @@ beforeEach(() => {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   })
   api.history.mockResolvedValue({ sessionId: '', count: 0, messages: [] })
   api.deleteHistory.mockResolvedValue({})

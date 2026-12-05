@@ -129,11 +129,11 @@ function noRun(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
-function runningRun(runId: string, archiveMaxSeq = 3): AiRunCurrent {
+function runningRun(runId: string, archiveMaxSeq = '3'): AiRunCurrent {
   return {
     ...noRun(),
     found: true,
@@ -223,7 +223,7 @@ describe('1 · 准备中自动有界恢复（不靠不存在的按钮）', () =>
       expect(store.preparingRun?.runId).toBe('run-prep')
 
       // 快照建成（服务端压缩结束）：下一次自动探活应接管续收
-      api.runsCurrent.mockResolvedValue(runningRun('run-prep', 2))
+      api.runsCurrent.mockResolvedValue(runningRun('run-prep', '2'))
       const reattach = vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
       // 手动重试动作不得被调用（面板没有这个按钮）
       const retryPreparing = vi.spyOn(store, 'retryRestoreSnapshot')
@@ -231,7 +231,7 @@ describe('1 · 准备中自动有界恢复（不靠不存在的按钮）', () =>
       await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
 
       expect(retryPreparing).not.toHaveBeenCalled()
-      expect(reattach).toHaveBeenCalledWith('run-prep', expect.objectContaining({ lastSeq: 2 }))
+      expect(reattach).toHaveBeenCalledWith('run-prep', expect.objectContaining({ lastSeq: '2' }))
       expect(store.preparingRun).toBeNull()
       expect(store.currentError).toBeNull()
     } finally {
@@ -289,9 +289,9 @@ describe('2 · 重挂 / 续收断流收尾必须封口旧消息', () => {
       return new Promise(() => {})
     })
 
-    void store.reattachActive('run-seal', { hostMessageId: host.id, lastSeq: 0 })
+    void store.reattachActive('run-seal', { hostMessageId: host.id, lastSeq: '0' })
     await flushPromises()
-    handlers!.onFrame?.(asFrame({ type: 'delta', runId: 'run-seal', seq: 1, text: '半截正文' }))
+    handlers!.onFrame?.(asFrame({ type: 'delta', runId: 'run-seal', seq: '1', text: '半截正文' }))
     await flushPromises()
 
     handlers!.onClose?.({ terminal: false, reason: '连接中断' } as never)
@@ -317,7 +317,7 @@ describe('2 · 重挂 / 续收断流收尾必须封口旧消息', () => {
       return new Promise(() => {})
     })
 
-    void store.resumeSnapshotStream('run-resume', 0, host.id, false)
+    void store.resumeSnapshotStream('run-resume', '0', host.id, false)
     await flushPromises()
     handlers!.onClose?.({ terminal: false, reason: '连接中断' } as never)
     await flushPromises()
@@ -339,7 +339,7 @@ describe('3 · 权威快照恢复成功清恢复缺口', () => {
     host.recoveryGap = true
     store.activeRunId = 'run-gap'
     store.recoveryGap = { reason: 'snapshot-unavailable', fromSeq: null, toSeq: null, at: 1 }
-    api.runsCurrent.mockResolvedValue(runningRun('run-gap', 2))
+    api.runsCurrent.mockResolvedValue(runningRun('run-gap', '2'))
     vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
 
     await store.restoreSnapshotGuarded()
@@ -473,7 +473,7 @@ describe('8 · 共用有界自动恢复（零副作用面）', () => {
       store.sessionId = 'sess-first-frame'
       store.historyLoaded = true
       const transport = await startRound(store, '跑一个长任务')
-      api.runsCurrent.mockResolvedValue(runningRun('run-ff', 4))
+      api.runsCurrent.mockResolvedValue(runningRun('run-ff', '4'))
       let reattachSink: SseFrameHandlers | null = null
       api.reattachRun.mockImplementation((_runId: string, sink: SseFrameHandlers) => {
         reattachSink = sink
@@ -592,7 +592,7 @@ describe('R1 · I-1 缺口只清"读快照能解决"的那一类', () => {
       host.recoveryGap = true
       store.activeRunId = 'run-arch'
       store.recoveryGap = { reason, fromSeq: 3, toSeq: 5, at: 1 }
-      api.runsCurrent.mockResolvedValue(runningRun('run-arch', 6))
+      api.runsCurrent.mockResolvedValue(runningRun('run-arch', '6'))
       vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
 
       await store.restoreSnapshotGuarded()
@@ -640,11 +640,11 @@ describe('R1 · M-1 进度通知清理排在轮次归属判定之后', () => {
     store.notice = '连接中断，正在第 2 次重连'
 
     // 旧轮（非本轮宿主）迟到的 start 帧：不得改写轮次级通知
-    store.handleFrame(asFrame({ type: 'start', runId: 'run-old', seq: 1 }), late.id)
+    store.handleFrame(asFrame({ type: 'start', runId: 'run-old', seq: '1' }), late.id)
     expect(store.noticeCode).toBe('ai.notice.reconnect')
 
     // 对照：本轮的帧照样清（清理本身不能被修死）
-    store.handleFrame(asFrame({ type: 'start', runId: 'run-new', seq: 1 }))
+    store.handleFrame(asFrame({ type: 'start', runId: 'run-new', seq: '1' }))
     expect(store.noticeCode).toBeNull()
   })
 })
@@ -659,7 +659,7 @@ describe('R1 · M-2 首帧超时恢复以"真接回"为判据', () => {
       const transport = await startRound(store, '跑一个长任务')
       const host = store.messages.find((message) => message.role === 'assistant')
       expect(host).toBeTruthy()
-      api.runsCurrent.mockResolvedValue(runningRun('run-ff-x', 3))
+      api.runsCurrent.mockResolvedValue(runningRun('run-ff-x', '3'))
       // 驱动预算已用尽 ⇒ restoreInFlightRound 只置 loading、不建连接（loading 不能当"接回"）
       store.streamDrives = {
         'run-ff-x': { token: 1, used: RUN_STREAM_DRIVE_BUDGET, active: false }

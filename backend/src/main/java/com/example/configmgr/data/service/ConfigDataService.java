@@ -11,6 +11,7 @@ import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.ConfigRowIdentity;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -64,20 +65,6 @@ public class ConfigDataService {
     }
 
     /**
-     * 与无条件导出一致：统计该定义的全部已发布行，不按独立范围参数收窄。
-     */
-    public long count(String defCode, String scopeType, String scopeKey) {
-        return dataRowRepository.countByDefCode(defCode);
-    }
-
-    /**
-     * 条件命中的真实行数；与条件列表、导出作业共用 {@link ConditionEvaluator}。
-     */
-    public long countFiltered(String defCode, String scopeKey, QueryCondition condition) {
-        return filterRows(defCode, scopeKey, condition).size();
-    }
-
-    /**
      * 带查询条件的分页列表。
      *
      * <p>口径与导出作业（{@link com.example.configmgr.job.service.ExportJobRunner}）<b>同源</b>：
@@ -88,7 +75,11 @@ public class ConfigDataService {
      */
     public Page<ConfigDataRow> findPagedFiltered(String defCode, String scopeKey, QueryCondition condition,
                                                  int page, int size) {
-        List<ConfigDataRow> matched = filterRows(defCode, scopeKey, condition);
+        Map<String, ConfigField.FieldType> fieldTypes = fieldTypes(defCode, condition);
+        if (condition != null) {
+            ConditionEvaluator.validate(condition, fieldTypes);
+        }
+        List<ConfigDataRow> matched = filterRows(defCode, scopeKey, condition, fieldTypes);
         PageRequest pageable = PageRequest.of(page, size);
         int from = (int) Math.min(pageable.getOffset(), matched.size());
         int to = (int) Math.min(from + pageable.getPageSize(), matched.size());
@@ -124,7 +115,8 @@ public class ConfigDataService {
     /**
      * 逐行求值：范围键收窄 + {@link ConditionEvaluator} 字段级条件（AND）。
      */
-    private List<ConfigDataRow> filterRows(String defCode, String scopeKey, QueryCondition cond) {
+    private List<ConfigDataRow> filterRows(String defCode, String scopeKey, QueryCondition cond,
+                                           Map<String, ConfigField.FieldType> fieldTypes) {
         return dataRowRepository.findByDefCodeOrderByRowKey(defCode).stream()
                 .filter(r -> StringUtils.isBlank(scopeKey) || scopeKey.equals(r.getScopeKey()))
                 .filter(r -> {
@@ -137,9 +129,25 @@ public class ConfigDataService {
                         return false;
                     }
                     // 求值异常（如未登记的操作符）必须冒泡 → 400，不能被"行级兜底"吞成 0 行
-                    return ConditionEvaluator.matches(data, cond);
+                    return ConditionEvaluator.matches(data, cond, fieldTypes);
                 })
                 .toList();
+    }
+
+    /**
+     * 条件涉及的字段类型（字段类型上下文只由定义提供；未涉及/无条件时返回空表）。
+     */
+    private Map<String, ConfigField.FieldType> fieldTypes(String defCode, QueryCondition condition) {
+        if (condition == null || condition.getFields() == null || condition.getFields().isEmpty()) {
+            return Map.of();
+        }
+        ConfigDefinition definition;
+        try {
+            definition = definitionService.findByCode(defCode);
+        } catch (ResourceNotFoundException e) {
+            return Map.of();
+        }
+        return ConditionEvaluator.fieldTypes(definition);
     }
 
     @Transactional

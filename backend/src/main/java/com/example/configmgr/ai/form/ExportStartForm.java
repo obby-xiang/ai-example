@@ -12,6 +12,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -160,7 +161,7 @@ public class ExportStartForm extends HostForm {
                 continue;
             }
             JsonNode arguments = parseJson(pending.getArguments());
-            Long requestedTaskId = DefinitionSelectionForm.longOf(arguments == null ? null : arguments.get("taskId"));
+            Long requestedTaskId = JsonValues.longValueExact(arguments == null ? null : arguments.get("taskId"));
             if (toolCallId.equals(pending.getToolCallId()) || requestedTaskId == null || taskId.equals(requestedTaskId)) {
                 return true;
             }

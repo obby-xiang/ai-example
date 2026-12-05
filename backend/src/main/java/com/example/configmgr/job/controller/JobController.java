@@ -129,7 +129,7 @@ public class JobController {
     @GetMapping("/jobs/{jobId}/diff")
     public ApiResponse<List<ConfigStagingRow>> getDiff(@PathVariable Long jobId) {
         Job job = jobService.findById(jobId);
-        List<ConfigStagingRow> staging = stagingRowRepository.findByTaskId(job.getTaskId());
+        List<ConfigStagingRow> staging = stagingRowRepository.findByTaskIdOrderByIdAsc(job.getTaskId());
         return ApiResponse.ok(staging);
     }
 }

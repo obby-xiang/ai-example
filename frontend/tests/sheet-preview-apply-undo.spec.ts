@@ -87,11 +87,11 @@ async function previewAndApply(
 ): Promise<string> {
   toolSeq += 1
   const toolCallId = `t${toolSeq}`
-  store.handleFrame({ type: 'start', runId: `run-${toolSeq}`, sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: `run-${toolSeq}`, sessionId: store.sessionId, seq: '1' })
   const message: ChatMessage = store.appendAssistantMessage()
   const frame = {
     type: 'frontend_tool_request', toolCallId, name: 'replace_values',
-    args: JSON.stringify(args), runId: `run-${toolSeq}`, seq: 2
+    args: JSON.stringify(args), runId: `run-${toolSeq}`, seq: '2'
   } as Extract<SseFrame, { type: 'frontend_tool_request' }>
   applyFrameToParts(message, frame)
   await store.openWritePreview(message, frame)
@@ -107,11 +107,11 @@ async function undo(): Promise<string> {
   const store = useAiStore()
   toolSeq += 1
   const toolCallId = `u${toolSeq}`
-  store.handleFrame({ type: 'start', runId: `run-u${toolSeq}`, sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: `run-u${toolSeq}`, sessionId: store.sessionId, seq: '1' })
   const message = store.appendAssistantMessage()
   const frame = {
     type: 'frontend_tool_request', toolCallId, name: 'undo_last_sheet_edit',
-    args: JSON.stringify({ defCode: 'DEMO' }), runId: `run-u${toolSeq}`, seq: 2
+    args: JSON.stringify({ defCode: 'DEMO' }), runId: `run-u${toolSeq}`, seq: '2'
   } as Extract<SseFrame, { type: 'frontend_tool_request' }>
   applyFrameToParts(message, frame)
   api.frontendToolResult.mockClear()
@@ -157,11 +157,11 @@ describe('B13-01 预览 → 应用：同一绘制入口的两种色，写只发�
     instrument(sheet)
     const store = useAiStore()
 
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const message = store.appendAssistantMessage()
     const frame = {
       type: 'frontend_tool_request', toolCallId: 't1', name: 'replace_values',
-      args: JSON.stringify(step1Args), runId: 'run-1', seq: 2
+      args: JSON.stringify(step1Args), runId: 'run-1', seq: '2'
     } as Extract<SseFrame, { type: 'frontend_tool_request' }>
     applyFrameToParts(message, frame)
 
@@ -254,11 +254,11 @@ describe('B13-04 预览色不参与撤销链：撤销只清「已应用」那一
 
     // 第二次预览只上色、不应用
     const before = clears.length
-    store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: '1' })
     const message = store.appendAssistantMessage()
     const frame = {
       type: 'frontend_tool_request', toolCallId: 't9', name: 'replace_values',
-      args: JSON.stringify({ ...step1Args, search: '启用', replace: '在运行' }), runId: 'run-9', seq: 2
+      args: JSON.stringify({ ...step1Args, search: '启用', replace: '在运行' }), runId: 'run-9', seq: '2'
     } as Extract<SseFrame, { type: 'frontend_tool_request' }>
     applyFrameToParts(message, frame)
     await store.openWritePreview(message, frame)

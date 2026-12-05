@@ -72,7 +72,7 @@ function soleToolPart(message: ChatMessage): ToolPart {
 
 /** 驱动一条 confirm_request 帧：建 pendingCall 投影 + pending/requiresAction 工具段。 */
 function armConfirm(store: ReturnType<typeof useAiStore>, toolCallId = 'c1'): ChatMessage {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   const assistant = store.appendAssistantMessage()
   store.handleFrame({
     type: 'confirm_request',
@@ -80,14 +80,14 @@ function armConfirm(store: ReturnType<typeof useAiStore>, toolCallId = 'c1'): Ch
     name: 'danger_tool',
     args: '{"x":1}',
     atMs: 1_700_000_000_000,
-    seq: 2
+    seq: '2'
   })
   return assistant
 }
 
 /** 驱动一条 generative_form 的 frontend_tool_request 帧（合法 schema → 武装 activeForm）。 */
 function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g1'): ChatMessage {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   const assistant = store.appendAssistantMessage()
   store.handleFrame({
     type: 'frontend_tool_request',
@@ -96,7 +96,7 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
     args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
     timeoutSeconds: 120,
     runId: 'run-1',
-    seq: 2
+    seq: '2'
   })
   return assistant
 }
@@ -110,7 +110,7 @@ function noSuspension(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
@@ -123,12 +123,12 @@ describe('施工项1：requiresAction 六残留点写段收口', () => {
       toolCallId: 'c2',
       name: 'danger_tool',
       args: '{"y":2}',
-      seq: 3
+      seq: '3'
     })
     expect(toolPartsOf(assistant).map((part) => part.requiresAction)).toEqual([true, true])
     expect(assistant.pendingCall?.toolCallId).toBe('c2')
 
-    store.handleFrame({ type: 'done', runId: 'run-1', seq: 9 })
+    store.handleFrame({ type: 'done', runId: 'run-1', seq: '9' })
 
     // 投影：仍处 pending 的挂起被收掉（基线语义不变）
     expect(assistant.pendingCall).toBeNull()
@@ -141,7 +141,7 @@ describe('施工项1：requiresAction 六残留点写段收口', () => {
     const store = useAiStore()
     const assistant = armConfirm(store, 'c1')
 
-    store.handleFrame({ type: 'error', runId: 'run-1', code: 'UPSTREAM', message: '上游异常', seq: 9 })
+    store.handleFrame({ type: 'error', runId: 'run-1', code: 'UPSTREAM', message: '上游异常', seq: '9' })
 
     expect(assistant.done).toBe(true)
     const part = soleToolPart(assistant)
@@ -197,7 +197,7 @@ describe('施工项1：requiresAction 六残留点写段收口', () => {
       toolCallId: 'c2',
       name: 'danger_tool',
       args: '{"y":2}',
-      seq: 3
+      seq: '3'
     })
     api.confirm.mockResolvedValue({})
 
@@ -226,7 +226,7 @@ describe('施工项1：requiresAction 六残留点写段收口', () => {
       api.runsCurrent.mockResolvedValue({
         found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
         pendingEntries: [{ toolCallId: 'c1', entryStatus: 'REJECTED', kind: 'CONFIRM', name: 'danger_tool' }],
-        unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0
+        unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
       } as AiRunCurrent)
 
       await store.confirm(true)
@@ -310,7 +310,7 @@ describe('施工项1：requiresAction 六残留点写段收口', () => {
 
   it('applyFrontendToolTerminal：非 GF FRONTEND 的 pending 段消费后端权威终态', async () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const assistant = store.appendAssistantMessage()
     store.handleFrame({
       type: 'frontend_tool_request',
@@ -319,7 +319,7 @@ describe('施工项1：requiresAction 六残留点写段收口', () => {
       args: '{"page":"tasks"}',
       timeoutSeconds: 120,
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     })
     // 同步断言在异步本地执行改写之前：段仍是 pending + requiresAction
     expect(soleToolPart(assistant)).toMatchObject({ status: 'pending', requiresAction: true })
@@ -473,7 +473,7 @@ describe('施工项2：镜像读取侧 requiresAction 残留收口（GLM o1）',
 describe('施工项3：m-R2 六写点回归锁', () => {
   it('写点① frontend_tool_request：建段 pending + requiresAction=true（同步可见，先于异步本地执行）', async () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 0 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '0' })
     const assistant = store.appendAssistantMessage()
 
     store.handleFrame({
@@ -482,7 +482,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
       name: 'probe.unknown-tool',
       args: '{"a":1}',
       timeoutSeconds: 120,
-      seq: 1
+      seq: '1'
     })
 
     expect(assistant.parts.map((part) => part.kind)).toEqual(['text', 'tool'])
@@ -507,7 +507,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
     try {
       const assistant = store.appendAssistantMessage()
       store.handleFrame({
-        type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 0
+        type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '0'
       })
       store.handleFrame({
         type: 'frontend_tool_request',
@@ -516,7 +516,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
         args: '{}',
         timeoutSeconds: 120,
         runId: 'run-1',
-        seq: 1
+        seq: '1'
       })
       // 等本地执行先收尾（段已 succeeded，但 messageId 只能由结果帧写点落段）
       await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
@@ -530,7 +530,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
         status: 'FRONTEND_RESULT',
         messageId: 'tool-r2',
         result: 'ok',
-        seq: 2
+        seq: '2'
       })
 
       expect(toolPartsOf(assistant)).toHaveLength(1)
@@ -556,7 +556,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
       toolCallId: 's1',
       name: 'danger_tool',
       args: '{"x":1}',
-      seq: 1
+      seq: '1'
     })
     // 模拟段曾被清理过的现场：requiresAction=false，status 仍 pending
     const index = assistant.parts.findIndex((part) => part.kind === 'tool')
@@ -566,7 +566,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
       type: 'suspended',
       runId: 'run-9',
       toolCalls: [{ toolCallId: 's1', name: 'danger_tool', type: 'function', kind: 'CONFIRM', arguments: '{"x":1}', status: 'PENDING', executed: false }],
-      seq: 2
+      seq: '2'
     })
 
     // 只更新语义：不新建段（仍是 text+tool 两段）、seg 不变、status 保持 pending、requiresAction 复位为 true
@@ -579,7 +579,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
       type: 'suspended',
       runId: 'run-9',
       toolCalls: [{ toolCallId: 's-new', name: 'probe.auto', type: 'function', kind: 'FRONTEND', arguments: '{}', status: 'PENDING', executed: false }],
-      seq: 3
+      seq: '3'
     })
     expect(other.parts.some((part) => part.kind === 'tool' && part.toolCallId === 's-new')).toBe(true)
     const created = other.parts.find((part) => part.kind === 'tool' && part.toolCallId === 's-new')
@@ -594,14 +594,14 @@ describe('施工项3：m-R2 六写点回归锁', () => {
       type: 'suspended',
       runId: 'run-9',
       toolCalls: [{ toolCallId: 's2', name: 'danger_tool', type: 'function', kind: 'CONFIRM', arguments: '{}', status: 'PENDING', executed: false }],
-      seq: 1
+      seq: '1'
     })
     // "只发 suspended"的现场：段已建（占位 pending + requiresAction）
     expect(soleToolPart(assistant)).toMatchObject({ toolCallId: 's2', status: 'pending', requiresAction: true })
     expect(assistant.pendingCall).toMatchObject({ toolCallId: 's2', status: 'pending' })
 
     // 后端最终发出轮终态（done 帧；error 帧同口径）—— 占位段不得永久 pending
-    store.handleFrame({ type: 'done', runId: 'run-9', seq: 2 })
+    store.handleFrame({ type: 'done', runId: 'run-9', seq: '2' })
 
     expect(soleToolPart(assistant)).toMatchObject({ toolCallId: 's2', status: 'expired', requiresAction: false })
     expect(assistant.pendingCall).toBeNull()
@@ -609,7 +609,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
 
   it('写点④ openGenerativeForm 失败收尾：本地 failed 段 + requiresAction=false（表单不武装）', async () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const assistant = store.appendAssistantMessage()
     // form schema 非法（fields 缺失）→ 防御性解析失败 → 取消收敛路径
     store.handleFrame({
@@ -619,7 +619,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
       args: JSON.stringify({ form: { scenario: 'broken' } }),
       timeoutSeconds: 120,
       runId: 'run-1',
-      seq: 2
+      seq: '2'
     })
 
     expect(store.activeForm).toBeNull()
@@ -640,17 +640,17 @@ describe('施工项3：m-R2 六写点回归锁', () => {
     try {
       const okMsg = store.appendAssistantMessage()
       store.handleFrame({
-        type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 0
+        type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '0'
       })
       store.handleFrame({
-        type: 'frontend_tool_request', toolCallId: 'l1', name: 'probe.local-ok', args: '{}', timeoutSeconds: 120, runId: 'run-1', seq: 1
+        type: 'frontend_tool_request', toolCallId: 'l1', name: 'probe.local-ok', args: '{}', timeoutSeconds: 120, runId: 'run-1', seq: '1'
       })
       await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
       expect(soleToolPart(okMsg)).toMatchObject({ toolCallId: 'l1', status: 'succeeded', result: '本地完成', requiresAction: false })
 
       const failMsg = store.appendAssistantMessage()
       store.handleFrame({
-        type: 'frontend_tool_request', toolCallId: 'l2', name: 'probe.local-fail', args: '{}', timeoutSeconds: 120, runId: 'run-1', seq: 2
+        type: 'frontend_tool_request', toolCallId: 'l2', name: 'probe.local-fail', args: '{}', timeoutSeconds: 120, runId: 'run-1', seq: '2'
       })
       await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(2))
       expect(soleToolPart(failMsg)).toMatchObject({ toolCallId: 'l2', status: 'failed', requiresAction: false })
@@ -748,7 +748,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
       release = resolve
     }))
     try {
-      store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       const assistant = store.appendAssistantMessage()
       store.handleFrame({
         type: 'frontend_tool_request',
@@ -757,7 +757,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
         args: '{"q":1}',
         timeoutSeconds: 120,
         runId: 'run-1',
-        seq: 2
+        seq: '2'
       })
 
       // ① 挂起：段 pending + requiresAction=true
@@ -784,7 +784,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
         status: 'FRONTEND_RESULT',
         messageId: 'tool-e2e-1',
         result: '端到端执行完成',
-        seq: 3
+        seq: '3'
       })
 
       expect(toolPartsOf(assistant)).toHaveLength(1)

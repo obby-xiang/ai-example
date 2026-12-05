@@ -73,12 +73,12 @@ describe('分页 · 首屏只取最近一页', () => {
   it(`长历史（500 条）首屏只取最近 ${HISTORY_PAGE_SIZE} 条，并记录窗口位置`, async () => {
     api.history.mockImplementation((_sid: string, page: { offset: number; limit: number }) => {
       if (page.offset === 0) {
-        return Promise.resolve({ sessionId: 's', count: HISTORY_PAGE_SIZE, total: 500, messages: pageOf(0, page.limit, 500).messages })
+        return Promise.resolve({ sessionId: 's', count: HISTORY_PAGE_SIZE, total: '500', messages: pageOf(0, page.limit, 500).messages })
       }
       return Promise.resolve({
         sessionId: 's',
         count: page.limit,
-        total: 500,
+        total: '500',
         hasMore: true,
         messages: pageOf(page.offset, page.limit, 500).messages
       })
@@ -104,7 +104,7 @@ describe('分页 · 首屏只取最近一页', () => {
     api.history.mockImplementation((_sid: string, page: { offset: number; limit: number }) => Promise.resolve({
       sessionId: 's',
       count: Math.min(page.limit, 3),
-      total: 3,
+      total: '3',
       messages: [entry(0), entry(1), entry(2)].slice(0, page.limit)
     }))
     const store = useAiStore()
@@ -138,7 +138,7 @@ describe('分页 · 首屏只取最近一页', () => {
   })
 
   it('容量裁剪（truncated）与 hasMore 分开：裁掉 ≠ 还能向前取（不再设 store 字段）', async () => {
-    api.history.mockResolvedValue({ sessionId: 's', count: 2, total: 2, truncated: true, messages: [entry(0), entry(1)] })
+    api.history.mockResolvedValue({ sessionId: 's', count: 2, total: '2', truncated: true, messages: [entry(0), entry(1)] })
     const store = useAiStore()
     store.sessionId = 'sess-trunc'
 
@@ -155,7 +155,7 @@ describe('分页 · 加载更早', () => {
     api.history.mockImplementation((_sid: string, page: { offset: number; limit: number }) => Promise.resolve({
       sessionId: 's',
       count: page.limit,
-      total: 5,
+      total: '5',
       hasMore: page.offset > 0,
       messages: pageOf(page.offset, page.limit, 5).messages
     }))
@@ -226,7 +226,7 @@ describe('分页 · 加载更早的跨页配对接线', () => {
     api.history.mockImplementation((_sid: string, page: { offset: number; limit: number }) => Promise.resolve({
       sessionId: 's',
       count: page.limit,
-      total: 4,
+      total: '4',
       hasMore: page.offset > 0,
       messages: entries.slice(page.offset, page.offset + page.limit)
     }))

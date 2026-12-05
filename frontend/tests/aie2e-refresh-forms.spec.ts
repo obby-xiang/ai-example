@@ -68,7 +68,7 @@ function emptySnapshot() {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
@@ -80,7 +80,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 12,
+    archiveMaxSeq: '12',
     ...overrides
   }
 }
@@ -293,7 +293,7 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
     writeMirrorFixture(SESSION, {
       inFlight: true,
       lastRunId: 'run-a2',
-      runSeq: { 'run-a2': 12 },
+      runSeq: { 'run-a2': '12' },
       messages: [textMessage('u-2', 'user', '查完这五项就发布'), fiveCardsMirrorHost()]
     })
     api.runsCurrent.mockResolvedValue(snapshot({
@@ -326,7 +326,7 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
     expect(store.activeRunId).toBe('run-a2')
     expect(store.notice).toBeNull()
     // 挂起卡走差量续收（不从 0 全量重放：挂起轮已收下的帧不必再来一遍）
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 12 })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '12' })
   }, 20_000)
 
   it('刷新后批准：决策带 runId/toolCallId 送达，后续帧到达即本轮跑完（卡转终态、挂起收口）', async () => {
@@ -346,15 +346,15 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
         return new Promise(() => {})
       }
       handlers.onFrame(frame({
-        type: 'confirm_decision', runId: 'run-a2b', seq: 13, toolCallId: 'c6',
+        type: 'confirm_decision', runId: 'run-a2b', seq: '13', toolCallId: 'c6',
         name: 'start_export', decision: 'APPROVED', approved: true, status: 'APPROVED'
       }))
       handlers.onFrame(frame({
-        type: 'tool_result', runId: 'run-a2b', seq: 14, toolCallId: 'c6', name: 'start_export',
+        type: 'tool_result', runId: 'run-a2b', seq: '14', toolCallId: 'c6', name: 'start_export',
         kind: 'CONFIRM', executed: true, status: 'EXECUTED', result: '作业 42'
       }))
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-a2b', seq: 15, text: '已发布。' }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-a2b', seq: 16, cancelled: false }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-a2b', seq: '15', text: '已发布。' }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-a2b', seq: '16', cancelled: false }))
       return Promise.resolve({ terminal: true })
     })
 
@@ -401,12 +401,12 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
 
     await store.loadHistory()
     const replay = {
-      type: 'confirm_request', runId: 'run-a2c', seq: 13, toolCallId: 'c6',
+      type: 'confirm_request', runId: 'run-a2c', seq: '13', toolCallId: 'c6',
       name: 'start_export', args: '{"taskId":1}'
     }
     live.handlers?.onFrame(frame(replay))
     live.handlers?.onFrame(frame(replay)) // 同序号重投（seq 幂等）
-    live.handlers?.onFrame(frame({ ...replay, seq: 14 })) // 语义重投（新序号、同 toolCallId）
+    live.handlers?.onFrame(frame({ ...replay, seq: '14' })) // 语义重投（新序号、同 toolCallId）
 
     const cards = toolSegments(store.messages[1])
     expect(cards.filter((part) => part.toolCallId === 'c6')).toHaveLength(1)
@@ -451,11 +451,11 @@ describe('A3（R-09 · P0）：表单半填刷新后逐值相等', () => {
 
     // 帧腿：同一张表的请求帧重放（他端/重连重复投递）⇒ 不建第二张卡、草稿值不被清
     const replay = {
-      type: 'frontend_tool_request', runId: 'run-a3', seq: 9, toolCallId: 'gf-1',
+      type: 'frontend_tool_request', runId: 'run-a3', seq: '9', toolCallId: 'gf-1',
       name: 'generative_form', args: JSON.stringify({ form: FORM_SPEC })
     }
     live.handlers?.onFrame(frame(replay))
-    live.handlers?.onFrame(frame({ ...replay, seq: 10 }))
+    live.handlers?.onFrame(frame({ ...replay, seq: '10' }))
     expect(toolSegments(store.messages[1]).filter((part) => part.toolCallId === 'gf-1')).toHaveLength(1)
     expect(store.activeForm?.values).toEqual(DRAFT_VALUES)
   }, 20_000)
@@ -560,11 +560,11 @@ describe('A4（R-08 · P1）：GF 挂起中刷新的结构重建与提交后续�
         return new Promise(() => {})
       }
       handlers.onFrame(frame({
-        type: 'frontend_tool_result', runId: 'run-a4b', seq: 13, toolCallId: 'gf-1',
+        type: 'frontend_tool_result', runId: 'run-a4b', seq: '13', toolCallId: 'gf-1',
         name: 'generative_form', status: 'FRONTEND_RESULT', result: JSON.stringify(DRAFT_VALUES)
       }))
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-a4b', seq: 14, text: '已按你的条件筛好。' }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-a4b', seq: 15, cancelled: false }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-a4b', seq: '14', text: '已按你的条件筛好。' }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-a4b', seq: '15', cancelled: false }))
       return Promise.resolve({ terminal: true })
     })
 
@@ -759,8 +759,8 @@ describe('A6（R-16 · P1）：刷新后预览卡失效收口（不得出现可�
         first = false
         return new Promise(() => {})
       }
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-a6b', seq: 13, text: '那我换个说法再试。' }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-a6b', seq: 14, cancelled: false }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-a6b', seq: '13', text: '那我换个说法再试。' }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-a6b', seq: '14', cancelled: false }))
       return Promise.resolve({ terminal: true })
     })
 
@@ -878,10 +878,10 @@ describe('A8（R-15 · P2）：刷新后上下文 pill 与轮末 done.context �
     const store = await freshStoreClean()
     store.sessionId = SESSION
     api.chat.mockImplementation((_request: unknown, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'start', runId: 'run-a8', sessionId: SESSION, seq: 1 }))
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-a8', seq: 2, text: '答' }))
+      handlers.onFrame(frame({ type: 'start', runId: 'run-a8', sessionId: SESSION, seq: '1' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-a8', seq: '2', text: '答' }))
       handlers.onFrame(frame({
-        type: 'done', runId: 'run-a8', seq: 3, cancelled: false,
+        type: 'done', runId: 'run-a8', seq: '3', cancelled: false,
         context: { usedTokens: 64000, limitTokens: 128000, percent: 50, level: 'soft', est: false, circuit: 'closed' }
       }))
       return Promise.resolve({ terminal: true })
@@ -1104,22 +1104,22 @@ describe('R-01 三件套：镜像滞后的半截 + 快照 RUNNING + 全量重放
     writeMirrorFixture(SESSION, {
       inFlight: true,
       lastRunId: 'run-sp1',
-      runSeq: { 'run-sp1': 3 },
+      runSeq: { 'run-sp1': '3' },
       messages: [
         textMessage('u-sp1', 'user', '这个任务怎么导出'),
         textMessage('a-sp1', 'assistant', '旧半截', { streaming: true, done: false })
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp1', archiveMaxSeq: 3 }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp1', archiveMaxSeq: '3' }))
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'start', runId: 'run-sp1', seq: 1 }))
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-sp1', seq: 2, text: '完整正文' }))
+      handlers.onFrame(frame({ type: 'start', runId: 'run-sp1', seq: '1' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-sp1', seq: '2', text: '完整正文' }))
       return new Promise(() => {})
     })
 
     await store.loadHistory()
 
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 3 }) // appliedSeq=0 ⇒ archiveMaxSeq
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '3' }) // appliedSeq=0 ⇒ archiveMaxSeq
     expect(store.messages).toHaveLength(2)
     expect(store.messages[1]?.id).toBe('a-sp1')
     expect(store.messages[1]?.content).toBe('完整正文') // 不含"旧半截"
@@ -1155,13 +1155,13 @@ describe('R-07 三件套：镜像里 APPROVED 卡 + 快照 RUNNING + 结局帧',
     }))
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
       // 全量重放：镜像正文被清空后由归档补齐（含卡前那句说明文字）
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-sp2', seq: 4, text: '已批准，正在跑。' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-sp2', seq: '4', text: '已批准，正在跑。' }))
       handlers.onFrame(frame({
-        type: 'tool_result', runId: 'run-sp2', seq: 5, toolCallId: 'c7', name: 'start_export',
+        type: 'tool_result', runId: 'run-sp2', seq: '5', toolCallId: 'c7', name: 'start_export',
         kind: 'CONFIRM', executed: true, status: 'EXECUTED', result: '作业 42'
       }))
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-sp2', seq: 6, text: '跑完了。' }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-sp2', seq: 7, cancelled: false }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-sp2', seq: '6', text: '跑完了。' }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-sp2', seq: '7', cancelled: false }))
       return Promise.resolve({ terminal: true })
     })
 
@@ -1202,7 +1202,7 @@ describe('R-13 三件套：镜像在途轮 + 快照待决条目 + 续收帧', ()
       runId: 'run-sp3',
       snapshotStatus: 'SUSPENDED',
       awaitingExternal: true,
-      archiveMaxSeq: 12,
+      archiveMaxSeq: '12',
       pendingEntries: [pendingConfirm('c13')]
     }))
     // 捕获句柄放在对象属性上：`let` 变量在闭包里赋值时 TS 会把它窄成 null（句柄用不了）
@@ -1217,13 +1217,13 @@ describe('R-13 三件套：镜像在途轮 + 快照待决条目 + 续收帧', ()
     expect(store.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
     expect(store.messages[1]?.content).toBe('第一答') // 第 1 轮不被吃
 
-    live.handlers?.onFrame(frame({ type: 'delta', runId: 'run-sp3', seq: 13, text: '后续正文' }))
+    live.handlers?.onFrame(frame({ type: 'delta', runId: 'run-sp3', seq: '13', text: '后续正文' }))
 
     expect(store.messages).toHaveLength(4) // 续写不新建气泡
     expect(store.messages[3]?.content).toContain('后续正文')
     expect(store.messages[3]?.id).toBe('a-sp3')
     expect(toolSegments(store.messages[3]).filter((part) => part.toolCallId === 'c13')).toHaveLength(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 12 }) // 挂起轮走差量
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '12' }) // 挂起轮走差量
   }, 20_000)
 })
 
@@ -1242,7 +1242,7 @@ describe('R-12 三件套：刷新恢复的在途轮 + 停止 + done(cancelled) �
         textMessage('a-sp4', 'assistant', '', { streaming: true, done: false })
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp4', archiveMaxSeq: 4 }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp4', archiveMaxSeq: '4' }))
     // 捕获句柄放在对象属性上：`let` 变量在闭包里赋值时 TS 会把它窄成 null（句柄用不了）
     const live: { handlers: FrameHandlers | null } = { handlers: null }
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
@@ -1251,14 +1251,14 @@ describe('R-12 三件套：刷新恢复的在途轮 + 停止 + done(cancelled) �
     })
 
     await store.loadHistory()
-    live.handlers?.onFrame(frame({ type: 'delta', runId: 'run-sp4', seq: 5, text: '半截正文' }))
+    live.handlers?.onFrame(frame({ type: 'delta', runId: 'run-sp4', seq: '5', text: '半截正文' }))
     expect(store.messages[1]?.content).toBe('半截正文')
 
     await store.stop()
     expect(api.cancel.mock.calls.map((call) => call[0])).toContain('run-sp4')
     expect(store.canSend).toBe(true) // 刷新恢复的轮也能停、也能立刻继续用
 
-    live.handlers?.onFrame(frame({ type: 'done', runId: 'run-sp4', seq: 6, cancelled: true }))
+    live.handlers?.onFrame(frame({ type: 'done', runId: 'run-sp4', seq: '6', cancelled: true }))
 
     expect(store.messages).toHaveLength(2)
     expect(store.messages[1]?.content).toBe('半截正文') // 不回滚
@@ -1284,13 +1284,13 @@ describe('R-18 三件套：镜像在途 + 快照 RUNNING + 续收帧全程无横
         textMessage('a-sp5', 'assistant', '半截', { streaming: true, done: false })
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp5', archiveMaxSeq: 2 }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp5', archiveMaxSeq: '2' }))
     const notices: Array<string | null> = []
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
       for (const payload of [
-        { type: 'start', runId: 'run-sp5', seq: 1 },
-        { type: 'delta', runId: 'run-sp5', seq: 2, text: '续收正文' },
-        { type: 'done', runId: 'run-sp5', seq: 3, cancelled: false }
+        { type: 'start', runId: 'run-sp5', seq: '1' },
+        { type: 'delta', runId: 'run-sp5', seq: '2', text: '续收正文' },
+        { type: 'done', runId: 'run-sp5', seq: '3', cancelled: false }
       ]) {
         handlers.onFrame(frame(payload))
         notices.push(store.notice)
@@ -1388,9 +1388,9 @@ describe('R-02 三件套：老会话第 2 轮流式中刷新 + 续收帧', () =>
         textMessage('a-2', 'assistant', '', { streaming: true, done: false })
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-r02', archiveMaxSeq: 6 }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-r02', archiveMaxSeq: '6' }))
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-r02', seq: 7, text: '按区域拆成 3 段。' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-r02', seq: '7', text: '按区域拆成 3 段。' }))
       return new Promise(() => {})
     })
 

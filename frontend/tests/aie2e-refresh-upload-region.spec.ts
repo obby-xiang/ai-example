@@ -54,7 +54,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: 8,
+    archiveMaxSeq: '8',
     ...overrides
   }
 }

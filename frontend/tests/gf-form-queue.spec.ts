@@ -95,7 +95,7 @@ function suspendedSnapshot(entries: AiRunCurrentEntry[]): AiRunCurrent {
     pendingEntries: entries,
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: 4
+    archiveMaxSeq: '4'
   }
 }
 
@@ -174,9 +174,9 @@ describe('AR-07 单活动表单 + 同批排队', () => {
 
   it('队列里那张已在他处结算（结局帧先到）⇒ 出队清草稿，不呈现死卡', async () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
-    for (const [toolCallId, form, seq] of [['g1', FORM_A, 2], ['g2', FORM_B, 3]] as const) {
+    for (const [toolCallId, form, seq] of [['g1', FORM_A, '2'], ['g2', FORM_B, '3']] as const) {
       store.handleFrame({
         type: 'frontend_tool_request',
         toolCallId,
@@ -197,7 +197,7 @@ describe('AR-07 单活动表单 + 同批排队', () => {
       executed: false,
       status: 'TIMEOUT',
       runId: 'run-1',
-      seq: 4
+      seq: '4'
     })
 
     // 已决的那张不再排队（否则补出来就是一张点不动的死卡）

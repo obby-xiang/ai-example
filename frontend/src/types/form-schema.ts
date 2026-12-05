@@ -265,6 +265,10 @@ function parseField(raw: unknown): FormFieldSpec | null {
   if (raw.defaultValue !== undefined && raw.defaultValue !== null) {
     field.defaultValue = raw.defaultValue
   }
+  if (type === 'number' && raw.defaultValue !== undefined && raw.defaultValue !== null
+    && (typeof raw.defaultValue !== 'string' || !isDecimalText(raw.defaultValue))) {
+    return null
+  }
   if (raw.placeholder !== undefined && typeof raw.placeholder === 'string') {
     field.placeholder = raw.placeholder
   }
@@ -455,7 +459,7 @@ function initialValueOf(field: FormFieldSpec): unknown {
     case 'text':
       return typeof candidate === 'string' ? candidate : ''
     case 'number':
-      return typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : undefined
+      return typeof candidate === 'string' && isDecimalText(candidate) ? candidate : undefined
     case 'boolean':
       return typeof candidate === 'boolean' ? candidate : false
     case 'date':
@@ -518,14 +522,23 @@ function isEmptyValue(value: unknown): boolean {
   return Array.isArray(value) && value.length === 0
 }
 
+function numericOperand(value: unknown): DecimalValue | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return decimalOf(String(value))
+  }
+  return typeof value === 'string' ? decimalOf(value) : null
+}
+
 function isEqualValue(actual: unknown, expected: unknown): boolean {
   const left = comparable(actual)
   const right = comparable(expected)
   if (left === null || right === null) {
     return false
   }
-  if (typeof left === 'number' && typeof right === 'number') {
-    return left === right
+  const leftNumber = numericOperand(left)
+  const rightNumber = numericOperand(right)
+  if (leftNumber !== null && rightNumber !== null) {
+    return compareDecimal(leftNumber, rightNumber) === 0
   }
   return String(left) === String(right)
 }
@@ -549,8 +562,11 @@ export function isConditionTrue(condition: FormCondition | undefined, values: Re
       return !(condition.values ?? []).some((item) => isEqualValue(actual, item))
     case 'between': {
       const [low, high] = condition.values ?? []
-      if (typeof actual === 'number' && typeof low === 'number' && typeof high === 'number') {
-        return actual >= low && actual <= high
+      const actualNumber = numericOperand(actual)
+      const lowNumber = numericOperand(low)
+      const highNumber = numericOperand(high)
+      if (actualNumber !== null && lowNumber !== null && highNumber !== null) {
+        return compareDecimal(actualNumber, lowNumber) >= 0 && compareDecimal(actualNumber, highNumber) <= 0
       }
       const text = comparable(actual)
       if (text === null) {
@@ -800,10 +816,56 @@ function isIsoDate(value: string): boolean {
   return DATE_PATTERN.test(value) && !Number.isNaN(Date.parse(value))
 }
 
-function isNumberOutOfRange(field: FormFieldSpec, value: number): boolean {
-  const min = typeof field.min === 'number' ? field.min : undefined
-  const max = typeof field.max === 'number' ? field.max : undefined
-  return (min !== undefined && value < min) || (max !== undefined && value > max)
+const DECIMAL_TEXT = /^-?\d+(?:\.\d+)?$/
+
+interface DecimalValue {
+  negative: boolean
+  digits: bigint
+  scale: number
+}
+
+/** 十进制字符串 → 精确整数表示（不做 Number 转换；18 位整数逐字保留）。 */
+function decimalOf(text: string): DecimalValue | null {
+  const trimmed = text.trim()
+  if (!DECIMAL_TEXT.test(trimmed)) {
+    return null
+  }
+  const negative = trimmed.startsWith('-')
+  const body = negative ? trimmed.slice(1) : trimmed
+  const [whole, fraction = ''] = body.split('.')
+  const digits = BigInt(`${whole}${fraction}`)
+  return {negative: negative && digits !== 0n, digits, scale: fraction.length}
+}
+
+export function isDecimalText(text: string): boolean {
+  return decimalOf(text) !== null
+}
+
+function decimalPow(exp: number): bigint {
+  return 10n ** BigInt(exp)
+}
+
+function decimalAtScale(value: DecimalValue, scale: number): bigint {
+  const scaled = value.digits * decimalPow(scale - value.scale)
+  return value.negative ? -scaled : scaled
+}
+
+function compareDecimal(left: DecimalValue, right: DecimalValue): number {
+  const scale = Math.max(left.scale, right.scale)
+  const a = decimalAtScale(left, scale)
+  const b = decimalAtScale(right, scale)
+  return a === b ? 0 : a < b ? -1 : 1
+}
+
+function isDecimalInteger(value: DecimalValue): boolean {
+  return value.digits % decimalPow(value.scale) === 0n
+}
+
+function isNumberOutOfRange(field: FormFieldSpec, value: DecimalValue): boolean {
+  const min = typeof field.min === 'number' ? decimalOf(String(field.min)) : null
+  const max = typeof field.max === 'number' ? decimalOf(String(field.max)) : null
+  return (min !== null && compareDecimal(value, min) < 0)
+    || (max !== null && compareDecimal(value, max) > 0)
 }
 
 function isDateOutOfRange(field: FormFieldSpec, value: string): boolean {
@@ -812,13 +874,18 @@ function isDateOutOfRange(field: FormFieldSpec, value: string): boolean {
   return (min !== undefined && value < min) || (max !== undefined && value > max)
 }
 
-function hasStepMismatch(field: FormFieldSpec, value: number): boolean {
+function hasStepMismatch(field: FormFieldSpec, value: DecimalValue): boolean {
   if (field.step === undefined || field.step <= 0) {
     return false
   }
-  const base = typeof field.min === 'number' ? field.min : 0
-  const units = (value - base) / field.step
-  return Math.abs(units - Math.round(units)) > 1e-6
+  const step = decimalOf(String(field.step))
+  if (step === null || step.digits === 0n) {
+    return false
+  }
+  const base = typeof field.min === 'number' ? decimalOf(String(field.min)) : null
+  const scale = Math.max(value.scale, step.scale, base?.scale ?? 0)
+  const diff = decimalAtScale(value, scale) - decimalAtScale(base ?? {negative: false, digits: 0n, scale}, scale)
+  return diff % decimalAtScale(step, scale) !== 0n
 }
 
 /**
@@ -885,17 +952,22 @@ function fieldValueIssues(
       break
     }
     case 'number': {
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
-        push('VALUE_TYPE_MISMATCH', `「${field.label}」应为数字`)
+      if (typeof value !== 'string') {
+        push('VALUE_TYPE_MISMATCH', `「${field.label}」应为十进制数字符串`)
         break
       }
-      if (isNumberOutOfRange(field, value)) {
+      const decimal = decimalOf(value)
+      if (decimal === null) {
+        push('VALUE_TYPE_MISMATCH', `「${field.label}」应为十进制数字符串（实际 ${value}）`)
+        break
+      }
+      if (isNumberOutOfRange(field, decimal)) {
         push('VALUE_OUT_OF_RANGE', `「${field.label}」超出范围：${value}`)
       }
-      if (hasStepMismatch(field, value)) {
+      if (hasStepMismatch(field, decimal)) {
         push('VALUE_STEP_MISMATCH', `「${field.label}」必须按步长 ${field.step} 取值（实际 ${value}）`)
       }
-      if (field.integer === true && !Number.isInteger(value)) {
+      if (field.integer === true && !isDecimalInteger(decimal)) {
         push('VALUE_NOT_INTEGER', `「${field.label}」必须是整数（实际 ${value}）`)
       }
       break

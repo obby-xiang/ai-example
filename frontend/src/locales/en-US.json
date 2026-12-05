@@ -1229,7 +1229,6 @@
     "field": "Field",
     "level": "Level",
     "message": "Message",
-    "sortOrder": "Order",
     "definition": "Definition",
     "statusLabel": "Status",
     "processed": "Processed",

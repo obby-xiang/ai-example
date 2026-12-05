@@ -20,7 +20,7 @@ function current(overrides: Partial<AiRunCurrent> = {}): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: 1,
+    archiveMaxSeq: '1',
     ...overrides
   }
 }

@@ -49,7 +49,7 @@ class GenerativeFormProBatchRulesTest {
 				  {"key":"email","label":"邮箱","type":"text","format":"email"},
 				  {"key":"age","label":"年龄","type":"number","integer":true}]}""";
 		List<FormIssue> issues = GenerativeFormRules.resultIssues(schema(schema),
-				values("{\"email\":\"not-an-email\",\"age\":3.5}"));
+				values("{\"email\":\"not-an-email\",\"age\":\"3.5\"}"));
 		assertThat(issues).extracting(FormIssue::key).containsExactly("email", "age");
 		assertThat(issues).extracting(FormIssue::code)
 			.containsExactly(FormIssueCodes.VALUE_FORMAT_MISMATCH, FormIssueCodes.VALUE_NOT_INTEGER);
@@ -140,18 +140,18 @@ class GenerativeFormProBatchRulesTest {
 				{"scenario":"CLARIFY","fields":[
 				  {"key":"n","label":"N","type":"number","min":1,"max":10,"step":0.5,"integer":false}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(schema))).isEmpty();
-		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":1.5}"))).isEmpty();
-		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":1.3}")))
+		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":\"1.5\"}"))).isEmpty();
+		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":\"1.3\"}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_STEP_MISMATCH);
-		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":11}")))
+		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":\"11\"}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_OUT_OF_RANGE);
-		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":0}")))
+		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":\"0\"}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_OUT_OF_RANGE);
 
 		String integer = """
 				{"scenario":"CLARIFY","fields":[{"key":"i","label":"I","type":"number","integer":true}]}""";
-		assertThat(GenerativeFormRules.resultIssues(schema(integer), values("{\"i\":2.0}"))).isEmpty();
-		assertThat(GenerativeFormRules.resultIssues(schema(integer), values("{\"i\":2.2}")))
+		assertThat(GenerativeFormRules.resultIssues(schema(integer), values("{\"i\":\"2.0\"}"))).isEmpty();
+		assertThat(GenerativeFormRules.resultIssues(schema(integer), values("{\"i\":\"2.2\"}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_NOT_INTEGER);
 
 		String badBounds = """
@@ -173,13 +173,13 @@ class GenerativeFormProBatchRulesTest {
 				{"scenario":"CLARIFY","fields":[
 				  {"key":"n","label":"N","type":"number"},
 				  {"key":"eqFlag","label":"EQ","type":"text",
-				     "requiredWhen":{"key":"n","op":"eq","value":9007199254740993}},
+				     "requiredWhen":{"key":"n","op":"eq","value":"9007199254740993"}},
 				  {"key":"inFlag","label":"IN","type":"text",
-				     "requiredWhen":{"key":"n","op":"in","values":[9007199254740993]}},
+				     "requiredWhen":{"key":"n","op":"in","values":["9007199254740993"]}},
 				  {"key":"btwFlag","label":"BTW","type":"text",
-				     "requiredWhen":{"key":"n","op":"between","values":[9007199254740993,9007199254740993]}}]}""";
+				     "requiredWhen":{"key":"n","op":"between","values":["9007199254740993","9007199254740993"]}}]}""";
 		assertThat(GenerativeFormRules.schemaIssues(form(form))).isEmpty();
-		assertThat(GenerativeFormRules.resultIssues(schema(form), values("{\"n\":9007199254740992}")))
+		assertThat(GenerativeFormRules.resultIssues(schema(form), values("{\"n\":\"9007199254740992\"}")))
 			.as("9007199254740992 不等于/不在 9007199254740993 的条件内 ⇒ 三个联动都不成立")
 			.isEmpty();
 
@@ -188,7 +188,7 @@ class GenerativeFormProBatchRulesTest {
 				  {"key":"v","label":"V","type":"number","min":9007199254740993},
 				  {"key":"w","label":"W","type":"number","integer":true}]}""";
 		assertThat(GenerativeFormRules.resultIssues(schema(bounds),
-				values("{\"v\":9007199254740992,\"w\":9007199254740993}")))
+				values("{\"v\":\"9007199254740992\",\"w\":\"9007199254740993\"}")))
 			.as("值域下限与精确整数都不得因 double 折值而误判")
 			.extracting(FormIssue::code)
 			.containsExactly(FormIssueCodes.VALUE_OUT_OF_RANGE);
@@ -199,6 +199,106 @@ class GenerativeFormProBatchRulesTest {
 		assertThat(GenerativeFormRules.schemaIssues(form(badBounds))).extracting(FormIssue::code)
 			.as("schema 的 min>max 也要按精确值判定")
 			.contains(FormIssueCodes.FIELD_MIN_GREATER_THAN_MAX);
+	}
+
+	/**
+	 * number 字段的联动字面量必须与回灌值同口径（十进制字符串）：JSON 数字与非法十进制都在
+	 * schema 期拒绝，不能靠后续文本比较"凑合"。
+	 */
+	@Test
+	void numberLinkageLiteralsMustBeDecimalStrings() throws Exception {
+		String ok = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number"},
+				  {"key":"f","label":"F","type":"text",
+				     "requiredWhen":{"key":"n","op":"between","values":["2","20"]}}]}""";
+		assertThat(GenerativeFormRules.schemaIssues(form(ok))).isEmpty();
+
+		String jsonNumbers = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number"},
+				  {"key":"f","label":"F","type":"text",
+				     "requiredWhen":{"key":"n","op":"eq","value":10}}]}""";
+		assertThat(GenerativeFormRules.schemaIssues(form(jsonNumbers)))
+			.extracting(FormIssue::code).containsExactly(FormIssueCodes.LINKAGE_CONDITION_INVALID);
+
+		String malformed = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number"},
+				  {"key":"f","label":"F","type":"text",
+				     "visibleWhen":{"key":"n","op":"between","values":["2","abc"]}}]}""";
+		assertThat(GenerativeFormRules.schemaIssues(form(malformed)))
+			.extracting(FormIssue::code).containsExactly(FormIssueCodes.LINKAGE_CONDITION_INVALID);
+		assertThat(GenerativeFormRules.schemaIssues(form(malformed)).getFirst().message())
+			.contains("十进制字符串").contains(".values[1]");
+
+		// eq 只接受单个字面量：数组（空数组或 ["10"]）不得被“逐元素展开”后放行
+		String eqEmptyArray = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number"},
+				  {"key":"f","label":"F","type":"text",
+				     "requiredWhen":{"key":"n","op":"eq","value":[]}}]}""";
+		assertThat(GenerativeFormRules.schemaIssues(form(eqEmptyArray)))
+			.extracting(FormIssue::code).containsExactly(FormIssueCodes.LINKAGE_CONDITION_INVALID);
+
+		String eqArray = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number"},
+				  {"key":"f","label":"F","type":"text",
+				     "requiredWhen":{"key":"n","op":"eq","value":["10"]}}]}""";
+		List<FormIssue> eqArrayIssues = GenerativeFormRules.schemaIssues(form(eqArray));
+		assertThat(eqArrayIssues).extracting(FormIssue::code)
+			.containsExactly(FormIssueCodes.LINKAGE_CONDITION_INVALID);
+		assertThat(eqArrayIssues.getFirst().message()).contains(".value").contains("十进制字符串");
+
+		String disabled = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number"},
+				  {"key":"f","label":"F","type":"text",
+				     "disabledWhen":{"key":"n","op":"in","values":[10]}}]}""";
+		assertThat(GenerativeFormRules.schemaIssues(form(disabled)))
+			.extracting(FormIssue::code).containsExactly(FormIssueCodes.LINKAGE_CONDITION_INVALID);
+	}
+
+	/**
+	 * 被引用字段是 number 时，{@code eq/in/notIn/between} 一律按 {@link java.math.BigDecimal}
+	 * 精确比较：{@code "10"} 在 {@code "2".."20"} 内、{@code "1.0"} 等于 {@code 1}；
+	 * 不能退回字符串字典序。
+	 */
+	@Test
+	void numberLinkageComparesByExactDecimalNotTextOrder() throws Exception {
+		String schema = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number"},
+				  {"key":"betweenFlag","label":"B","type":"text",
+				     "requiredWhen":{"key":"n","op":"between","values":["2","20"]}},
+				  {"key":"eqFlag","label":"E","type":"text",
+				     "requiredWhen":{"key":"n","op":"eq","value":"1.0"}},
+				  {"key":"inFlag","label":"I","type":"text",
+				     "requiredWhen":{"key":"n","op":"in","values":["10.0"]}},
+				  {"key":"notInFlag","label":"NI","type":"text",
+				     "requiredWhen":{"key":"n","op":"notIn","values":["10.0"]}}]}""";
+		assertThat(GenerativeFormRules.schemaIssues(form(schema))).isEmpty();
+
+		// 文本序会把 "10" 排在 "2" 之前、且 "10" != "10.0" —— 两种判错都不得出现
+		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":\"10\"}")))
+			.extracting(FormIssue::key).containsExactly("betweenFlag", "inFlag");
+		// "1.0" 与 1 数值相等（文本比较会判不等）
+		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":\"1\"}")))
+			.extracting(FormIssue::key).containsExactly("eqFlag", "notInFlag");
+		// 不在区间且不等于 10.0 ⇒ 只有 notIn 成立
+		assertThat(GenerativeFormRules.resultIssues(schema(schema), values("{\"n\":\"21\"}")))
+			.extracting(FormIssue::key).containsExactly("notInFlag");
+
+		String visibility = """
+				{"scenario":"CLARIFY","fields":[
+				  {"key":"n","label":"N","type":"number"},
+				  {"key":"shown","label":"S","type":"text","required":true,
+				     "visibleWhen":{"key":"n","op":"between","values":["2","20"]}}]}""";
+		// visibleWhen 同样按数值区间：10 可见（必填缺失被报），21 隐藏（不参与复核）
+		assertThat(GenerativeFormRules.resultIssues(schema(visibility), values("{\"n\":\"10\"}")))
+			.extracting(FormIssue::key).containsExactly("shown");
+		assertThat(GenerativeFormRules.resultIssues(schema(visibility), values("{\"n\":\"21\"}"))).isEmpty();
 	}
 
 	@Test

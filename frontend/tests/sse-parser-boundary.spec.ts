@@ -112,9 +112,9 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
 
   it('C1-02 一块多帧：单次 push 产出三个载荷且保持到达顺序', () => {
     const payloads = collect([
-      sseLine({ type: 'delta', seq: 1, text: 'A' })
-        + sseLine({ type: 'delta', seq: 2, text: 'B' })
-        + sseLine({ type: 'done', seq: 3, cancelled: false })
+      sseLine({ type: 'delta', seq: '1', text: 'A' })
+        + sseLine({ type: 'delta', seq: '2', text: 'B' })
+        + sseLine({ type: 'done', seq: '3', cancelled: false })
     ])
     expect(payloads).toHaveLength(3)
     expect(payloads.map((item) => (JSON.parse(item) as { text?: string }).text ?? 'done')).toEqual([
@@ -171,10 +171,10 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
 
   it('C1-10 流尾 flush：无结尾 \\n\\n 的残余块产出；空白残余与二次 flush 均为空', () => {
     const parser = new SseChunkParser()
-    expect(parser.push('data: {"type":"done","seq":9,"cancelled":false}')).toEqual([])
+    expect(parser.push('data: {"type":"done","seq":"9","cancelled":false}')).toEqual([])
     const flushed = parser.flush()
     expect(flushed).toHaveLength(1)
-    expect(parseSseFrame(flushed[0] ?? '')).toMatchObject({ type: 'done', seq: 9 })
+    expect(parseSseFrame(flushed[0] ?? '')).toMatchObject({ type: 'done', seq: '9' })
     expect(parser.flush()).toEqual([])
 
     const blank = new SseChunkParser()
@@ -229,19 +229,19 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
 describe('C2 帧序异常（跳号 / 回退 / 重复 / 双 runId 交错）', () => {
   it('C2-01 seq 跳号与缺省：解析层不做连续性判定，业务帧全部投递', async () => {
     const { seen, info } = await runSse([
-      sseLine({ type: 'start', runId: 'run-j', seq: 1 })
-      + sseLine({ type: 'delta', runId: 'run-j', seq: 7, text: '跳' })
+      sseLine({ type: 'start', runId: 'run-j', seq: '1' })
+      + sseLine({ type: 'delta', runId: 'run-j', seq: '7', text: '跳' })
       + 'data: {"type":"delta","runId":"run-j","text":"缺seq"}\n\n'
-      + sseLine({ type: 'done', runId: 'run-j', seq: 12, cancelled: false })
+      + sseLine({ type: 'done', runId: 'run-j', seq: '12', cancelled: false })
     ])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'delta', 'done'])
     expect(seen[1]?.text).toBe('跳')
     expect(seen[2]?.text).toBe('缺seq')
     expect(info.terminal).toBe(true)
-    // 缺字段 / 非数字 seq 不参与序号记账
+    // 缺字段 / 非十进制字符串 seq 不参与序号记账；字符串身份原样返回。
     expect(frameSeq({ type: 'delta' } as SseFrame)).toBeNull()
-    expect(frameSeq({ type: 'delta', seq: '5' } as unknown as SseFrame)).toBeNull()
-    expect(frameSeq({ type: 'delta', seq: Number.NaN } as SseFrame)).toBeNull()
+    expect(frameSeq({ type: 'delta', seq: '5' } as SseFrame)).toBe('5')
+    expect(frameSeq({ type: 'delta', seq: 5 } as unknown as SseFrame)).toBeNull()
   })
 
   it('C2-02 seq 回退：lastSeq 取最大值（重挂只补最大号之后，不因回退重放）', async () => {
@@ -271,8 +271,8 @@ describe('C2 帧序异常（跳号 / 回退 / 重复 / 双 runId 交错）', () 
           return Promise.resolve(response as unknown as Response)
         }
         return Promise.resolve({ ok: true, body: byteStream([
-          sseLine({ type: 'start', runId: 'run-r', seq: 5 })
-          + sseLine({ type: 'delta', runId: 'run-r', seq: 3, text: '回退' })
+          sseLine({ type: 'start', runId: 'run-r', seq: '5' })
+          + sseLine({ type: 'delta', runId: 'run-r', seq: '3', text: '回退' })
         ]) })
       }))
       const controller = new AbortController()
@@ -303,27 +303,27 @@ describe('C2 帧序异常（跳号 / 回退 / 重复 / 双 runId 交错）', () 
     store.sessionId = 's-dup'
     store.messages = [textMessage('a-dup', 'assistant', '', { streaming: true, done: false })]
 
-    const delta = frame({ type: 'delta', runId: 'run-d', seq: 4, text: '不重复' })
+    const delta = frame({ type: 'delta', runId: 'run-d', seq: '4', text: '不重复' })
     store.handleFrame(delta)
     store.handleFrame(delta)
 
     expect(store.messages).toHaveLength(1)
     expect(store.messages[0]?.content).toBe('不重复')
-    expect(store.runSeq['run-d']).toBe(4)
-    expect(store.messages[0]?.appliedSeqs).toEqual([4])
+    expect(store.runSeq['run-d']).toBe('4')
+    expect(store.messages[0]?.appliedSeqs).toEqual(['4'])
   })
 
   it('C2-04 两个 runId 在同一连接交错：异轮帧不投递、异轮 done 不终结本轮', async () => {
     FakeEventSource.urls = []
     ;(globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource
     const { seen, info } = await runSse([
-      sseLine({ type: 'start', runId: 'run-A', seq: 1 })
-      + sseLine({ type: 'delta', runId: 'run-A', seq: 2, text: 'A1' })
-      + sseLine({ type: 'start', runId: 'run-B', seq: 1 })
-      + sseLine({ type: 'delta', runId: 'run-B', seq: 2, text: 'B' })
-      + sseLine({ type: 'done', runId: 'run-B', seq: 3, cancelled: false })
-      + sseLine({ type: 'delta', runId: 'run-A', seq: 3, text: 'A2' })
-      + sseLine({ type: 'done', runId: 'run-A', seq: 4, cancelled: false })
+      sseLine({ type: 'start', runId: 'run-A', seq: '1' })
+      + sseLine({ type: 'delta', runId: 'run-A', seq: '2', text: 'A1' })
+      + sseLine({ type: 'start', runId: 'run-B', seq: '1' })
+      + sseLine({ type: 'delta', runId: 'run-B', seq: '2', text: 'B' })
+      + sseLine({ type: 'done', runId: 'run-B', seq: '3', cancelled: false })
+      + sseLine({ type: 'delta', runId: 'run-A', seq: '3', text: 'A2' })
+      + sseLine({ type: 'done', runId: 'run-A', seq: '4', cancelled: false })
     ])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'delta', 'done'])
     expect(seen.map((item) => item.text).filter(Boolean)).toEqual(['A1', 'A2'])
@@ -339,11 +339,11 @@ describe('C2 帧序异常（跳号 / 回退 / 重复 / 双 runId 交错）', () 
 describe('C3 未知帧前向兼容（对称于后端 FrameCompatReadTest）', () => {
   it('C3-01 未知帧类型不崩、不阻断后续帧（streamChat 全链）', async () => {
     const { seen, info } = await runSse([
-      sseLine({ type: 'start', runId: 'run-f', seq: 1 })
-      + sseLine({ type: 'future_frame', runId: 'run-f', seq: 2, payload: { x: 1 } })
+      sseLine({ type: 'start', runId: 'run-f', seq: '1' })
+      + sseLine({ type: 'future_frame', runId: 'run-f', seq: '2', payload: { x: 1 } })
       + 'data: 这不是 JSON\n\n'
-      + sseLine({ type: 'delta', runId: 'run-f', seq: 3, text: '后续' })
-      + sseLine({ type: 'done', runId: 'run-f', seq: 4, cancelled: false })
+      + sseLine({ type: 'delta', runId: 'run-f', seq: '3', text: '后续' })
+      + sseLine({ type: 'done', runId: 'run-f', seq: '4', cancelled: false })
     ])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'done'])
     expect(seen[1]?.text).toBe('后续')
@@ -367,7 +367,7 @@ describe('C3 未知帧前向兼容（对称于后端 FrameCompatReadTest）', ()
 describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文本）', () => {
   it('C12-01 超长单行：20 万字符的 data 行完整解析', () => {
     const longText = 'x'.repeat(200_000)
-    const payload = JSON.stringify({ type: 'delta', runId: 'run-long', seq: 1, text: longText })
+    const payload = JSON.stringify({ type: 'delta', runId: 'run-long', seq: '1', text: longText })
     const payloads = collect([`data: ${payload.slice(0, 100_000)}`, `${payload.slice(100_000)}\n\n`])
     expect(payloads).toEqual([payload])
     const parsed = parseSseFrame(payloads[0] ?? '') as { text?: string } | null
@@ -379,10 +379,10 @@ describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文
     expect(parseSseFrame('{"type":"delta","text":"a\u0001b"}')).toBeNull()
 
     const { seen, info } = await runSse([
-      sseLine({ type: 'start', runId: 'run-nul', seq: 1 })
+      sseLine({ type: 'start', runId: 'run-nul', seq: '1' })
       + 'data: {"type":"delta","text":"坏\u0000帧"}\n\n'
-      + sseLine({ type: 'delta', runId: 'run-nul', seq: 2, text: '好帧' })
-      + sseLine({ type: 'done', runId: 'run-nul', seq: 3, cancelled: false })
+      + sseLine({ type: 'delta', runId: 'run-nul', seq: '2', text: '好帧' })
+      + sseLine({ type: 'done', runId: 'run-nul', seq: '3', cancelled: false })
     ])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'done'])
     expect(seen[1]?.text).toBe('好帧')
@@ -412,9 +412,9 @@ describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文
 
   it('C12-05 半截 UTF-8 跨块：4 字节 emoji 被切成多块时不产生替换符、代理项对不碎', async () => {
     const text = '\u524D\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}\u540E'
-    const sse = sseLine({ type: 'start', runId: 'run-u', seq: 1 })
-      + sseLine({ type: 'delta', runId: 'run-u', seq: 2, text })
-      + sseLine({ type: 'done', runId: 'run-u', seq: 3, cancelled: false })
+    const sse = sseLine({ type: 'start', runId: 'run-u', seq: '1' })
+      + sseLine({ type: 'delta', runId: 'run-u', seq: '2', text })
+      + sseLine({ type: 'done', runId: 'run-u', seq: '3', cancelled: false })
     const bytes = encode(sse)
     const textStart = encode(sse.slice(0, sse.indexOf(text))).length
     const { seen, info } = await runSse([
@@ -433,9 +433,9 @@ describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文
 
 describe('集成位（streamChat + fetch mock ReadableStream）', () => {
   it('I-01 终帧闸门的 flush 残余路径：done 之后、无结尾 \\n\\n 的迟到帧不落地', async () => {
-    const body = sseLine({ type: 'start', runId: 'run-t', seq: 1 })
-      + sseLine({ type: 'delta', runId: 'run-t', seq: 2, text: '正文' })
-      + sseLine({ type: 'done', runId: 'run-t', seq: 3, cancelled: false })
+    const body = sseLine({ type: 'start', runId: 'run-t', seq: '1' })
+      + sseLine({ type: 'delta', runId: 'run-t', seq: '2', text: '正文' })
+      + sseLine({ type: 'done', runId: 'run-t', seq: '3', cancelled: false })
       + 'data: {"type":"delta","runId":"run-t","seq":4,"text":"迟到"}'
     const { seen, info } = await runSse([body])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'done'])
@@ -448,15 +448,15 @@ describe('集成位（streamChat + fetch mock ReadableStream）', () => {
     store.sessionId = 's-order'
     store.messages = [textMessage('a-order', 'assistant', '', { streaming: true, done: false })]
 
-    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: 5, text: 'A' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: 3, text: 'B' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: 5, text: 'A' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '5', text: 'A' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '3', text: 'B' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '5', text: 'A' }))
 
     // 乱序帧照常落地（解析层不做重排），重复 seq 只应用一次
     expect(store.messages[0]?.content).toBe('AB')
-    expect(store.messages[0]?.appliedSeqs).toEqual([5, 3])
+    expect(store.messages[0]?.appliedSeqs).toEqual(['5', '3'])
     // 重挂锚点取最大序号：回退帧不得把已确认的位点拉低
-    expect(store.runSeq['run-o']).toBe(5)
+    expect(store.runSeq['run-o']).toBe('5')
   })
 
   it('I-03 两个 runId 的序号账本相互独立（同一宿主上交错投递不串号）', async () => {
@@ -464,10 +464,10 @@ describe('集成位（streamChat + fetch mock ReadableStream）', () => {
     store.sessionId = 's-two'
     store.messages = [textMessage('a-two', 'assistant', '', { streaming: true, done: false })]
 
-    store.handleFrame(frame({ type: 'delta', runId: 'run-A', seq: 5, text: 'A' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-B', seq: 9, text: 'B' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-A', seq: 6, text: 'A2' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-A', seq: '5', text: 'A' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-B', seq: '9', text: 'B' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-A', seq: '6', text: 'A2' }))
 
-    expect(store.runSeq).toMatchObject({ 'run-A': 6, 'run-B': 9 })
+    expect(store.runSeq).toMatchObject({ 'run-A': '6', 'run-B': '9' })
   })
 })

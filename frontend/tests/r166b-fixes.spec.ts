@@ -75,7 +75,7 @@ function toolPartsOf(message: ChatMessage): ToolPart[] {
 
 /** 驱动一条 generative_form 的 frontend_tool_request 帧（合法 schema → 武装 activeForm）。 */
 function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g1'): ChatMessage {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   const assistant = store.appendAssistantMessage()
   store.handleFrame({
     type: 'frontend_tool_request',
@@ -84,7 +84,7 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
     args: JSON.stringify({ form: { scenario: 'export_query', fields: [{ key: 'region', label: '导出范围', type: 'text', required: true }] } }),
     timeoutSeconds: 120,
     runId: 'run-1',
-    seq: 2
+    seq: '2'
   })
   return assistant
 }
@@ -110,7 +110,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0
+    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.frontendToolResult.mockResolvedValue({})
   api.cancel.mockResolvedValue({})
@@ -145,7 +145,7 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
       executed: true,
       status: 'FRONTEND_RESULT',
       result: '已提交',
-      seq: 3
+      seq: '3'
     })
     // 结局帧先到：表单已在 :2409 处收口（activeForm = null）—— 写回不得因此被守卫吞掉
     expect(store.activeForm).toBeNull()
@@ -187,7 +187,7 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
       executed: true,
       status: 'FRONTEND_RESULT',
       result: '已提交',
-      seq: 3
+      seq: '3'
     })
     expect(toolPartsOf(assistant)[0]).toMatchObject({ status: 'succeeded', submittedValues: { region: 'HB' } })
   })
@@ -210,7 +210,7 @@ describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
       executed: true,
       status: 'FRONTEND_RESULT',
       result: '{"region":"HB"}',
-      seq: 3,
+      seq: '3',
       ...overrides
     } as Parameters<ReturnType<typeof useAiStore>['handleFrame']>[0]
   }
@@ -236,7 +236,7 @@ describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
 
   it('非 GF 前端工具 ⇒ 不写 submittedValues（通用 FRONTEND 结果不是表单值）', () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const assistant = store.appendAssistantMessage()
     store.handleFrame({
       type: 'tool_start',
@@ -244,7 +244,7 @@ describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
       name: 'navigate_to',
       kind: 'FRONTEND',
       args: '{"page":"tasks"}',
-      seq: 2
+      seq: '2'
     })
     store.handleFrame({
       type: 'frontend_tool_result',
@@ -253,7 +253,7 @@ describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
       executed: false,
       status: 'FRONTEND_RESULT',
       result: '{"page":"tasks"}',
-      seq: 3
+      seq: '3'
     })
     expect(toolPartsOf(assistant)[0]).toMatchObject({ status: 'succeeded' })
     expect(toolPartsOf(assistant)[0]!.submittedValues).toBeUndefined()
@@ -357,7 +357,7 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
 
   it('无 POST 应答：全部空宿主都得到帧内提交值（不只当前帧宿主）', () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const first = host(store, 'g1')
     const untouched = host(store, 'other')
     const second = host(store, 'g1')
@@ -369,7 +369,7 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
       executed: false,
       status: 'FRONTEND_RESULT',
       result: '{"region":"HB"}',
-      seq: 2
+      seq: '2'
     })
 
     // 非帧宿主也必须拿到值（旧实现只写当前宿主 ⇒ 另一条卡面空）
@@ -381,7 +381,7 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
 
   it('帧宿主已有值：first-wins 不被覆盖，并以首个值为准补齐空宿主', () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const first = host(store, 'g1')
     const second = host(store, 'g1', { submittedValues: { region: 'OLD' } })
 
@@ -392,7 +392,7 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
       executed: false,
       status: 'FRONTEND_RESULT',
       result: '{"region":"HB"}',
-      seq: 2
+      seq: '2'
     })
 
     // 帧宿主已有值：不被后到的帧值覆盖
@@ -411,7 +411,7 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
     for (const scenario of scenarios) {
       setActivePinia(createPinia())
       const store = useAiStore()
-      store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+      store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
       // 非成功终态必须落在仍待决的段上（已终态段 first-wins，帧的失败态本就不可改写它）
       const first = host(store, 'g1', { status: 'pending', requiresAction: true }, scenario.name)
       const second = host(store, 'g1', { status: 'pending', requiresAction: true }, scenario.name)
@@ -423,7 +423,7 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
         executed: false,
         status: scenario.status,
         result: scenario.result,
-        seq: 2
+        seq: '2'
       })
 
       expect(toolPartsOf(first)[0]!.submittedValues).toBeUndefined()

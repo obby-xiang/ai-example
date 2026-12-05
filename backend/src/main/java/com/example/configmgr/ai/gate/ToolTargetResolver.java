@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
@@ -115,7 +116,7 @@ public class ToolTargetResolver {
 	public static Long taskIdOf(String argumentsJson) {
 		JsonNode node = parse(argumentsJson);
 		JsonNode id = node == null ? null : node.get("taskId");
-		Long value = longOf(id);
+		Long value = JsonValues.longValueExact(id);
 		return value == null || value <= 0L ? null : value;
 	}
 
@@ -140,7 +141,7 @@ public class ToolTargetResolver {
 		if (idNode == null || idNode.isNull()) {
 			return Verdict.invalid("缺少 taskId");
 		}
-		Long parsed = longOf(idNode);
+		Long parsed = JsonValues.longValueExact(idNode);
 		if (parsed == null || parsed <= 0L) {
 			return Verdict.invalid("taskId 非法（" + idNode.asText() + "）");
 		}
@@ -193,30 +194,6 @@ public class ToolTargetResolver {
 					&& item.getDefCode().equalsIgnoreCase(defCode));
 		return belongs ? Verdict.ok()
 				: Verdict.invalid("配置定义 " + defCode + " 不在任务 #" + task.getId() + " 内");
-	}
-
-	/**
-	 * JSON 取值 → long（只认整数与数字文本；小数/布尔/对象/数组/空一律 null）。
-	 *
-	 * <p>不直接用 {@code canConvertToLong()}：它把 {@code 7.5} 也当"可转换"（截断成 7），
-	 * 于是"任务 7 的一半"会被当成"任务 7"。这里显式拒掉浮点。
-	 */
-	private static Long longOf(JsonNode node) {
-		if (node == null || node.isNull() || node.isFloatingPointNumber() || node.isBoolean()) {
-			return null;
-		}
-		if (node.isIntegralNumber()) {
-			return node.asLong();
-		}
-		if (node.isTextual()) {
-			try {
-				return Long.parseLong(node.asText().trim());
-			}
-			catch (NumberFormatException ex) {
-				return null;
-			}
-		}
-		return null;
 	}
 
 	private static JsonNode parse(String argumentsJson) {

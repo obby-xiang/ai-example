@@ -105,7 +105,7 @@ describe('B3 压缩事件恢复', () => {
 
     store.handleFrame({
       type: 'context',
-      seq: 2,
+      seq: '2',
       level: 'L1',
       before: 100,
       after: 90,

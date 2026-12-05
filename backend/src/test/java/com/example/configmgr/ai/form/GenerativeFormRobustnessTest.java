@@ -135,7 +135,7 @@ class GenerativeFormRobustnessTest {
 				  {"key":"age","label":"年龄","type":"number","step":1e999}]}""";
 
 		assertThatCode(() -> {
-			List<FormIssue> issues = GenerativeFormRules.resultIssues(schema(form), values("{\"age\":10}"));
+			List<FormIssue> issues = GenerativeFormRules.resultIssues(schema(form), values("{\"age\":\"10\"}"));
 			assertThat(issues).extracting(FormIssue::key).contains("age");
 			assertThat(issues).extracting(FormIssue::code).contains(FormIssueCodes.FIELD_STEP_INVALID);
 		}).doesNotThrowAnyException();
@@ -148,7 +148,7 @@ class GenerativeFormRobustnessTest {
 				  {"key":"age","label":"年龄","type":"number","min":0,"step":1}]}""";
 
 		assertThatCode(() -> {
-			List<FormIssue> issues = GenerativeFormRules.resultIssues(schema(form), values("{\"age\":1e999}"));
+			List<FormIssue> issues = GenerativeFormRules.resultIssues(schema(form), values("{\"age\":\"1e999\"}"));
 			assertThat(issues).extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_TYPE_MISMATCH);
 		}).doesNotThrowAnyException();
 	}
@@ -160,8 +160,8 @@ class GenerativeFormRobustnessTest {
 				  {"key":"age","label":"年龄","type":"number","min":0,"step":5}]}""";
 
 		assertThat(GenerativeFormRules.schemaIssues(schema(form))).isEmpty();
-		assertThat(GenerativeFormRules.resultIssues(schema(form), values("{\"age\":10}"))).isEmpty();
-		assertThat(GenerativeFormRules.resultIssues(schema(form), values("{\"age\":7}")))
+		assertThat(GenerativeFormRules.resultIssues(schema(form), values("{\"age\":\"10\"}"))).isEmpty();
+		assertThat(GenerativeFormRules.resultIssues(schema(form), values("{\"age\":\"7\"}")))
 			.extracting(FormIssue::code).containsExactly(FormIssueCodes.VALUE_STEP_MISMATCH);
 	}
 

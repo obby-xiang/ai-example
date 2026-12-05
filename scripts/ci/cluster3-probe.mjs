@@ -457,8 +457,13 @@ function check(condition, message) {
 
 function checkEq(actual, expected, label) {
   if (actual !== expected) {
-    throw new Error(`${label}：期望 ${JSON.stringify(expected)}，实得 ${JSON.stringify(actual)}`)
+    throw new Error(`${label}：期望 ${showValue(expected)}，实得 ${showValue(actual)}`)
   }
+}
+
+/** 断言消息里的值渲染：BigInt 走 toString（JSON.stringify(BigInt) 会抛 TypeError）。 */
+function showValue(value) {
+  return typeof value === 'bigint' ? value.toString() : JSON.stringify(value)
 }
 
 function checkIn(actual, allowed, label) {
@@ -483,20 +488,30 @@ function checkIncludes(haystack, needle, label) {
 
 function checkStrictlyIncreasing(seqs, label) {
   check(Array.isArray(seqs) && seqs.length > 0, `${label}：seq 列表为空`)
-  for (let i = 1; i < seqs.length; i += 1) {
-    if (!(seqs[i] > seqs[i - 1])) {
-      throw new Error(`${label}：seq 未严格递增（${seqs[i - 1]} → ${seqs[i]}）；全列=${JSON.stringify(seqs)}`)
+  // 线帧的 seq 是十进制字符串：先按 BigInt 精确解析，再做递增/重复判定（不经 Number）。
+  const values = seqs.map((seq) => {
+    const big = seqBig(seq)
+    if (big === null) {
+      throw new Error(`${label}：seq 不是十进制整数（${JSON.stringify(seq)}）`)
+    }
+    return big
+  })
+  for (let i = 1; i < values.length; i += 1) {
+    if (!(values[i] > values[i - 1])) {
+      throw new Error(`${label}：seq 未严格递增（${values[i - 1]} → ${values[i]}）；全列=${values.map(String).join(',')}`)
     }
   }
-  checkEq(new Set(seqs).size, seqs.length, `${label}：seq 重复`)
+  checkEq(new Set(values.map(String)).size, values.length, `${label}：seq 重复`)
 }
 
 /** seq 必须从 `from` 起逐号连续（1,2,3…）：断号 = 归档少了一帧或多发了一号，两者都是缺陷。 */
 function checkSeqContiguous(seqs, from, label) {
   checkStrictlyIncreasing(seqs, label)
-  checkEq(seqs[0], from, `${label}：起始 seq`)
+  const expectedStart = seqBig(from)
+  check(expectedStart !== null, `${label}：起始 seq 不是十进制整数（${JSON.stringify(from)}）`)
+  checkEq(seqBig(seqs[0]), expectedStart, `${label}：起始 seq`)
   for (let i = 1; i < seqs.length; i += 1) {
-    checkEq(seqs[i], seqs[i - 1] + 1, `${label}：seq 断号（第 ${i} 项）`)
+    checkEq(seqBig(seqs[i]), seqBig(seqs[i - 1]) + 1n, `${label}：seq 断号（第 ${i} 项）`)
   }
 }
 
@@ -508,20 +523,46 @@ function isHeartbeat(frame) {
 }
 
 /**
+ * 线帧 seq → BigInt：真实线帧是十进制字符串（`AiJsonUtils` 把 long 序列化为字符串）；
+ * 自检夹具里仍可能是 number。只接受非负十进制整数，其它形态（小数/布尔/空）= null。
+ *
+ * <p>比较与断号一律走 BigInt，不经 Number —— 超过 2^53 的号也不得丢精度。
+ */
+function seqBig(value) {
+  if (typeof value === 'bigint') return value
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value)
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return BigInt(value)
+  return null
+}
+
+/**
  * 业务帧的 seq 列。**缺 seq 直接报错，不再过滤跳过**：
  * 旧实现 `filter(f => typeof f.seq === 'number')` 会把"某帧没有 seq"静默忽略 —— 只要其余号仍是
  * 1..N，连续性断言照样通过（复审 I2 的 false-pass）。心跳是唯一的例外（它本就不占号）。
+ *
+ * <p>线帧的 seq 是十进制字符串：先按 BigInt 精确解析，再以规范十进制字符串输出
+ * （证据可 JSON 序列化；比较时再转 BigInt）。
  */
 function seqsOf(frames, label = 'seq 列') {
   const out = []
   frames.forEach((frame, index) => {
     if (isHeartbeat(frame)) return
-    if (!Number.isInteger(frame.seq)) {
-      throw new Error(`${label}：第 ${index} 帧（type=${frame.type}）缺少整数 seq —— 缺号不得被跳过`)
+    const big = seqBig(frame.seq)
+    if (big === null) {
+      throw new Error(`${label}：第 ${index} 帧（type=${frame.type}）缺少整数 seq（十进制字符串）—— 缺号不得被跳过`)
     }
-    out.push(frame.seq)
+    out.push(big.toString())
   })
   return out
+}
+
+/** 十进制 seq 相加（返回规范字符串，避免字符串拼接或 Number 精度丢失）。 */
+function seqAdd(value, delta) {
+  const big = seqBig(value)
+  if (big === null) {
+    throw new Error(`seq 不是十进制整数：${JSON.stringify(value)}`)
+  }
+  return (big + BigInt(delta)).toString()
 }
 
 function businessFrames(frames) {
@@ -845,7 +886,7 @@ function assertFrameLedger(frames, { toolCallId, label = '全量回放帧册' })
   // 不是"done.seq == 服务端 archiveMaxSeq"：终态会清掉 session→current 索引，
   // `/runs/current` 的 archiveMaxSeq 此时不可读。服务端权威末号只在 park/kill 边界
   // （仍 SUSPENDED/RUNNING）可用，见 createSuspendedRun 与 caseSuspendKillA。
-  checkEq(
+  checkEqNumber(
     findOf(business, 'done').seq,
     lastSeq,
     `${label}：done.seq 必须等于本次全量回放的末号（replay tip，不是服务端 archiveMaxSeq）`
@@ -1165,15 +1206,17 @@ class SseStream {
   }
 
   lastSeq() {
-    let last = 0
+    let last = 0n
     for (const frame of this.frames) {
-      if (typeof frame.seq === 'number' && frame.seq > last) last = frame.seq
+      const seq = seqBig(frame.seq)
+      if (seq !== null && seq > last) last = seq
     }
-    return last
+    // 十进制字符串：证据可直接 JSON 序列化，拼 URL 也不用再经 Number。
+    return last.toString()
   }
 
   seqs() {
-    return this.frames.filter((f) => typeof f.seq === 'number').map((f) => f.seq)
+    return seqsOf(this.frames, '实时帧 seq')
   }
 
   types() {
@@ -2489,7 +2532,7 @@ function assertFrontendLedger(frames, { toolCallId, expectedName = null, expecte
   )
   checkSeqContiguous(seqs, 1, label)
   const lastSeq = seqs[seqs.length - 1]
-  checkEq(findOf(business, 'done').seq, lastSeq, `${label}：done.seq 必须等于本次全量回放的末号（replay tip）`)
+  checkEqNumber(findOf(business, 'done').seq, lastSeq, `${label}：done.seq 必须等于本次全量回放的末号（replay tip）`)
 
   const { name } = assertFrontendParkedPayloads(frames, { toolCallId, label })
   const result = findOf(business, 'frontend_tool_result', toolCallId)
@@ -2579,16 +2622,19 @@ async function createFrontendParkedRun(
 }
 
 function checkEqNumber(actual, expected, label) {
-  const n = Number(actual)
-  if (!Number.isFinite(n) || n !== expected) {
-    throw new Error(`${label}：期望 ${expected}，实得 ${JSON.stringify(actual)}`)
+  // seq/archiveMaxSeq/usage 等长整数在线上是十进制字符串：一律按 BigInt 精确比较，不经 Number。
+  const actualBig = seqBig(actual)
+  const expectedBig = seqBig(expected)
+  if (actualBig === null || expectedBig === null || actualBig !== expectedBig) {
+    throw new Error(`${label}：期望 ${showValue(expected)}，实得 ${showValue(actual)}`)
   }
 }
 
 function checkGeNumber(actual, minimum, label) {
-  const n = Number(actual)
-  if (!Number.isFinite(n) || n < minimum) {
-    throw new Error(`${label}：期望 >= ${minimum}，实得 ${JSON.stringify(actual)}`)
+  const actualBig = seqBig(actual)
+  const minimumBig = seqBig(minimum)
+  if (actualBig === null || minimumBig === null || actualBig < minimumBig) {
+    throw new Error(`${label}：期望 >= ${showValue(minimum)}，实得 ${showValue(actual)}`)
   }
 }
 
@@ -3023,8 +3069,8 @@ async function caseReattachAnyInstance() {
   await ensureUp()
   const run = await runPlainChat('a', 'cluster3-reattach')
   const fullB = await fullReplayToTerminal('b', run.runId)
-  checkStrictlyIncreasing(fullB.filter((f) => typeof f.seq === 'number').map((f) => f.seq), 'B 全量回放 seq')
-  const seqsB = fullB.filter((f) => typeof f.seq === 'number').map((f) => f.seq)
+  const seqsB = seqsOf(fullB, 'B 全量回放 seq')
+  checkStrictlyIncreasing(seqsB, 'B 全量回放 seq')
   checkEq(JSON.stringify(seqsB), JSON.stringify(run.seqs), 'B 全量回放与 A 实时流 seq 列表')
 
   const cut = run.seqs[Math.floor(run.seqs.length / 2)]
@@ -3034,11 +3080,11 @@ async function caseReattachAnyInstance() {
   let diffSeqs = []
   try {
     await streamC.waitTerminal(60000)
-    diffSeqs = streamC.frames.filter((f) => typeof f.seq === 'number').map((f) => f.seq)
+    diffSeqs = seqsOf(streamC.frames, 'C 侧差量 seq')
   } finally {
     streamC.close()
   }
-  const expected = run.seqs.filter((seq) => seq > cut)
+  const expected = run.seqs.filter((seq) => seqBig(seq) > seqBig(cut))
   checkEq(JSON.stringify(diffSeqs), JSON.stringify(expected), `C 侧 lastSeq=${cut} 差量`)
   checkStrictlyIncreasing(diffSeqs, 'C 侧差量 seq')
 
@@ -3078,7 +3124,10 @@ async function caseSeqCrossInstance() {
   try {
     const start = await streamA.waitType('start', { timeoutMs: 30000 })
     runId = start.runId
-    await streamA.waitFor((f) => typeof f.seq === 'number' && f.seq >= 2, { timeoutMs: 30000, label: '等待第 2 帧' })
+    await streamA.waitFor((f) => {
+      const seq = seqBig(f.seq)
+      return seq !== null && seq >= 2n
+    }, { timeoutMs: 30000, label: '等待第 2 帧' })
     cut = streamA.lastSeq()
     const streamB = await reattachOn('b', runId, cut, { timeoutMs: 120000 })
     try {
@@ -3090,12 +3139,12 @@ async function caseSeqCrossInstance() {
       const seqsB = streamB.seqs()
       checkStrictlyIncreasing(seqsA, 'A 实时流 seq')
       checkStrictlyIncreasing(seqsB, `B 增量重挂 seq（lastSeq=${cut}）`)
-      checkGe(seqsB[0], cut + 1, 'B 增量起始 seq 必须 > lastSeq')
-      const expectedB = seqsA.filter((seq) => seq > cut)
+      check(seqBig(seqsB[0]) > seqBig(cut), 'B 增量起始 seq 必须 > lastSeq')
+      const expectedB = seqsA.filter((seq) => seqBig(seq) > seqBig(cut))
       checkEq(JSON.stringify(seqsB), JSON.stringify(expectedB), 'B 增量 seq 必须是 A 的连续后缀（不重不漏）')
 
       const fullC = await fullReplayToTerminal('c', runId, 90000)
-      const seqsC = fullC.filter((f) => typeof f.seq === 'number').map((f) => f.seq)
+      const seqsC = seqsOf(fullC, 'C 全量回放 seq')
       checkEq(JSON.stringify(seqsC), JSON.stringify(seqsA), 'C 全量回放 seq 与 A 实时流')
       saveFrames('A-live.jsonl', streamA.frames)
       saveFrames('B-diff.jsonl', streamB.frames)
@@ -3206,7 +3255,7 @@ async function caseSuspendCrossInstance() {
     terminalB = await streamB.waitTerminal(RUN.killTakeoverTimeoutMs)
     saveFrames('B-reattach.jsonl', streamB.frames)
     checkEq(terminalB.type, 'done', 'B 侧决策后重挂终帧')
-    bDeltaSeqs = assertDeltaContiguous(streamB.frames, run.lastSeq + 1, 'B 侧补帧 seq（必须从 lastSeq+1 逐号连续）')
+    bDeltaSeqs = assertDeltaContiguous(streamB.frames, seqAdd(run.lastSeq, 1), 'B 侧补帧 seq（必须从 lastSeq+1 逐号连续）')
     bDeltaSummary = assertDeltaFrames(streamB.frames, {
       toolCallId: run.toolCallId,
       expectedName: run.toolName,
@@ -3245,7 +3294,7 @@ async function caseSuspendCrossInstance() {
   )
   checkEq(
     JSON.stringify(bDeltaSeqs),
-    JSON.stringify(cSeqs.filter((seq) => seq > run.lastSeq)),
+    JSON.stringify(cSeqs.filter((seq) => seqBig(seq) > seqBig(run.lastSeq))),
     'B 差量必须是 C 全量的连续后缀（不重不漏）'
   )
 
@@ -3447,7 +3496,10 @@ async function caseSessionPurgeCrossInstance() {
   try {
     const start = await slow.waitType('start', { timeoutMs: 30000 })
     activeRunId = start.runId
-    await slow.waitFor((f) => typeof f.seq === 'number' && f.seq >= 2, { timeoutMs: 30000, label: '等待在途慢流第 2 帧' })
+    await slow.waitFor((f) => {
+      const seq = seqBig(f.seq)
+      return seq !== null && seq >= 2n
+    }, { timeoutMs: 30000, label: '等待在途慢流第 2 帧' })
     check(!slow.ended, 'DELETE 前慢流不应已结束')
 
     // 冻结 A：它无法处理取消标志，purge 的 1.5s 等待窗口内 run 必然仍是活跃态 ⇒ deferred。
@@ -3889,7 +3941,7 @@ async function caseSuspendKillA() {
     // 证据优先：终帧到手先落盘，再断言（下面的 finally 保证失败/超时也有帧）。
     saveFrames('B-takeover.jsonl', streamB.frames)
     checkEq(terminal.type, 'done', 'B 侧接管终帧')
-    bDeltaSeqs = assertDeltaContiguous(streamB.frames, run.lastSeq + 1, 'B 侧接管补帧 seq（必须从 lastSeq+1 逐号连续）')
+    bDeltaSeqs = assertDeltaContiguous(streamB.frames, seqAdd(run.lastSeq, 1), 'B 侧接管补帧 seq（必须从 lastSeq+1 逐号连续）')
     // 差量的帧型/载荷（复审 I1(c)）：此处允许 tool_start（窗口里原实例可能落档、或续跑补发）。
     bDeltaSummary = assertDeltaFrames(streamB.frames, {
       toolCallId: run.toolCallId,
@@ -3913,7 +3965,7 @@ async function caseSuspendKillA() {
   const ledgerSummary = assertFrameLedger(full, { toolCallId: run.toolCallId })
   checkEq(
     JSON.stringify(bDeltaSeqs),
-    JSON.stringify(seqsOf(full, 'C 全量回放').filter((seq) => seq > run.lastSeq)),
+    JSON.stringify(seqsOf(full, 'C 全量回放').filter((seq) => seqBig(seq) > seqBig(run.lastSeq))),
     'B 差量必须是 C 全量的连续后缀（不重不漏）'
   )
   // 帧册收口（复审 N3）：只记录观测 —— "SIGKILL 前客户端有没有看到 tool_start"；
@@ -4001,7 +4053,10 @@ async function caseStreamingKillA() {
   try {
     const start = await streamA.waitType('start', { timeoutMs: 30000 })
     runId = start.runId
-    await streamA.waitFor((f) => typeof f.seq === 'number' && f.seq >= 2, { timeoutMs: 30000, label: '等待流式第 2 帧' })
+    await streamA.waitFor((f) => {
+      const seq = seqBig(f.seq)
+      return seq !== null && seq >= 2n
+    }, { timeoutMs: 30000, label: '等待流式第 2 帧' })
     lastSeq = streamA.lastSeq()
     lastFrameAt = Date.now()
     check(!streamA.frames.some((f) => f.type === 'done' || f.type === 'error'), 'kill 前不应出现终帧')
@@ -4032,14 +4087,14 @@ async function caseStreamingKillA() {
     terminal = await streamC.waitTerminal(RUN.killTakeoverTimeoutMs)
     checkEq(terminal.type, 'done', 'C 侧接管终帧')
     checkStrictlyIncreasing(streamC.seqs(), `C 侧接管补帧 seq（lastSeq=${lastSeq}）`)
-    checkGe(streamC.seqs()[0], lastSeq + 1, '接管补帧起始 seq 必须 > kill 前 lastSeq')
+    check(seqBig(streamC.seqs()[0]) > seqBig(lastSeq), '接管补帧起始 seq 必须 > kill 前 lastSeq')
     takeoverLastSeq = streamC.lastSeq()
   } finally {
     streamC.close()
   }
 
   const full = await fullReplayToTerminal('b', runId, 90000)
-  const fullSeqs = full.filter((f) => typeof f.seq === 'number').map((f) => f.seq)
+  const fullSeqs = seqsOf(full, '全量回放 seq')
   checkStrictlyIncreasing(fullSeqs, '全量回放 seq')
   const captured = streamA.seqs()
   checkEq(JSON.stringify(fullSeqs.slice(0, captured.length)), JSON.stringify(captured), 'kill 前已收帧必须是全量回放的前缀')
@@ -4266,7 +4321,10 @@ async function caseReadinessRemoval() {
   try {
     const start = await slow.waitType('start', { timeoutMs: 30000 })
     runId = start.runId
-    await slow.waitFor((f) => typeof f.seq === 'number' && f.seq >= 2, { timeoutMs: 30000, label: '等待在途慢流第 2 帧' })
+    await slow.waitFor((f) => {
+      const seq = seqBig(f.seq)
+      return seq !== null && seq >= 2n
+    }, { timeoutMs: 30000, label: '等待在途慢流第 2 帧' })
     lastSeq = slow.lastSeq()
     caseLog(`在途慢流 runId=${runId} lastSeq=${lastSeq}；准备 SIGTERM A`)
     const warm = await readinessOf('a', { timeoutMs: 3000, agent: readyAgent })
@@ -4620,11 +4678,10 @@ const CANCELLED_BEFORE_CLAIM_TEXT = '本轮对话已被用户取消，该工具�
 const R1_REPLAY_OBSERVE_MS = 10000
 
 function cancelFlagKey(runId) {
-  // 取消标志是**裸前缀 + 身份段**键（租户任务 2 收尾组）：产品 `CancellationRegistry#cancelKey`
-  // = `TenantKeyScope.scoped(CANCEL_PREFIX, runId)` = `ai:cancel:<tenantId>:<userId>:<runId>`
-  // （`POST /api/ai/cancel/{runId}` 的响应体 `cancelKey` 即此形态；身份取探针统一请求头）。
-  // 仍不进 hash tag：它是单键命令/单键脚本用的 run 锚点键，与 `ai:beat:` / `ai:activity:` 同族。
-  return `${CANCEL_KEY_PREFIX}${AI_TENANT_ID}:${AI_USER_ID}:${runId}`
+  // 取消标志与认领表同为 **run 级作用域键**：产品 `CancellationRegistry#cancelKey`
+  // = `RunStore.runScopedKey(CANCEL_PREFIX, runId)` = `RunKeyScope.scoped`，
+  // 形如 `ai:cancel:{<tenantId>:<userId>:run:<runId>}`（带 hash tag、与 claim/pending/fence 同槽）。
+  return `${CANCEL_KEY_PREFIX}{${AI_TENANT_ID}:${AI_USER_ID}:run:${runId}}`
 }
 
 /**
@@ -4744,14 +4801,27 @@ async function executionStateOf(key, runId, toolCallId) {
   }
 }
 
+/**
+ * 零执行证据字段的判据：键必须存在；值只允许 null 或 0。
+ *
+ * <p>缺键 ≠ 显式 0：键缺失说明载荷契约已漂移，必须判红，不得按 0 放过。
+ * 线上 `PendingToolCall.asMap()` 恒写十进制字符串（`Long.toString`），未认领/未执行时为 `"0"`。
+ */
+function checkAbsentEvidence(entry, field, label) {
+  check(entry && Object.prototype.hasOwnProperty.call(entry, field),
+    `${label}：条目缺少 ${field} 键（缺键不得按 0 放过）`)
+  if (entry[field] === null) return
+  checkEqNumber(entry[field], 0, `${label}：${field} 必须是 null 或 0`)
+}
+
 /** "该工具没有执行"的统一判据：条目零执行证据 + 台账为空 +（默认）认领表无该条目。 */
 function assertNoExecution(state, label, { allowClaim = false } = {}) {
   check(state.entry, `${label}：条目缺失`)
   checkEq(state.entry.executed, false, `${label}：条目 executed 必须是 false`)
   checkEq(state.entry.executedBy, null, `${label}：条目 executedBy 必须为空`)
-  checkEqNumber(state.entry.claimedAtMs, 0, `${label}：条目 claimedAtMs 必须是 0`)
-  checkEqNumber(state.entry.claimedEpoch, 0, `${label}：条目 claimedEpoch 必须是 0`)
-  checkEqNumber(state.entry.executedAtMs, 0, `${label}：条目 executedAtMs 必须是 0`)
+  checkAbsentEvidence(state.entry, 'claimedAtMs', label)
+  checkAbsentEvidence(state.entry, 'claimedEpoch', label)
+  checkAbsentEvidence(state.entry, 'executedAtMs', label)
   checkEq(state.ledger.length, 0, `${label}：该 toolCallId 不得有台账条目（没有执行）`)
   if (!allowClaim) {
     checkEq(state.claimPresent, false, `${label}：认领表不得出现该 toolCallId`)
@@ -5943,12 +6013,12 @@ function selfTestSseParser() {
   // 用本地 HTTP 服务构造任意 chunk 边界 / CRLF / 多行 data / [DONE]。
   return new Promise((resolve, reject) => {
     const payload = [
-      'data: {"type":"start","runId":"r-1","seq":1}\n\n',
-      'data: {"type":"message_start","seq":2}\r\n\r\n',
+      'data: {"type":"start","runId":"r-1","seq":"1"}\n\n',
+      'data: {"type":"message_start","seq":"2"}\r\n\r\n',
       'data: {"type":"delta","text":"第一段",\n',
-      'data: "seq":3}\n\n',
+      'data: "seq":"3"}\n\n',
       'data: [DONE]\n\n',
-      'data: {"type":"late","seq":4}\n\n'
+      'data: {"type":"late","seq":"4"}\n\n'
     ].join('')
     const server = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Cluster-Node': 'node-selftest' })
@@ -5979,7 +6049,7 @@ function selfTestSseParser() {
         const types = stream.types()
         checkEq(types.slice(0, 3).join(','), 'start,message_start,delta', '自检 SSE 帧顺序（多行 data 合并）')
         checkEq(stream.frames[2].text, '第一段', '自检多行 data 字段合并')
-        checkEq(stream.frames[2].seq, 3, '自检多行 data 的 seq')
+        checkEq(stream.frames[2].seq, '3', '自检多行 data 的 seq')
         checkEq(stream.node, 'node-selftest', '自检 X-Cluster-Node')
         stream.close()
         server.closeAllConnections?.()
@@ -6175,7 +6245,7 @@ function selfTestEvidenceBeforeAssertions() {
 function selfTestParkBoundaryContract() {
   const parked = parkedFixture()
   const summary = assertParkedFrameSet(parked, SELF_TOOL_CALL_ID)
-  checkEq(summary.lastSeq, 4, '自检 park 边界 lastSeq')
+  checkEq(summary.lastSeq, '4', '自检 park 边界 lastSeq')
   checkEq(summary.types, 'start,suspended,confirm_request,tool_start', '自检 park 边界业务帧型')
 
   selfExpectThrow(() => assertParkedFrameSet(parked.slice(0, 3), SELF_TOOL_CALL_ID), '自检：缺 tool_start 必须红')
@@ -6222,14 +6292,14 @@ function selfTestAllowedPreParkFrames() {
     { ...parked[3], seq: 9 }
   ]
   const summary = assertParkedFrameSet(noisy, SELF_TOOL_CALL_ID)
-  checkEq(summary.lastSeq, 9, '自检噪声帧集的 lastSeq（心跳不占号）')
+  checkEq(summary.lastSeq, '9', '自检噪声帧集的 lastSeq（心跳不占号）')
   checkEq(summary.heartbeats, 2, '自检心跳计数')
   assertParkedPayloads(noisy, { toolCallId: SELF_TOOL_CALL_ID, label: '自检噪声载荷' })
 
   // "确认卡已到"的契约（早杀路径）：不要求 tool_start。
   const cardOnly = [parked[0], { type: 'heartbeat', heartbeatSeq: 1 }, parked[1], parked[2]]
   const cardSummary = assertCardReachedFrameSet(cardOnly, SELF_TOOL_CALL_ID)
-  checkEq(cardSummary.lastSeq, 3, '自检"卡已到"契约 lastSeq')
+  checkEq(cardSummary.lastSeq, '3', '自检"卡已到"契约 lastSeq')
 
   selfExpectThrow(
     () => assertCardReachedFrameSet([parked[0], parked[1], { type: 'brand_new', seq: 3 }, parked[2]], SELF_TOOL_CALL_ID),
@@ -6262,7 +6332,7 @@ function selfTestMissingSeqRejected() {
 function selfTestBadPayloadRejected() {
   const ledger = ledgerFixture()
   const summary = assertFrameLedger(ledger, { toolCallId: SELF_TOOL_CALL_ID })
-  checkEq(summary.lastSeq, 10, '自检帧册 lastSeq')
+  checkEq(summary.lastSeq, '10', '自检帧册 lastSeq')
   checkEq(summary.deltas, 1, '自检帧册 delta 数')
 
   const mutate = (predicate, patch) => ledger.map((frame) => (predicate(frame) ? { ...frame, ...patch(frame) } : frame))
@@ -6463,7 +6533,7 @@ function selfTestLedgerTipScope() {
   const ledger = ledgerFixture()
   const summary = assertFrameLedger(ledger, { toolCallId: SELF_TOOL_CALL_ID })
   checkEq(summary.lastSeqScope, 'full-replay', '自检末号口径')
-  checkEq(summary.lastSeq, findOf(ledger, 'done').seq, '自检末号 = done.seq')
+  checkEq(summary.lastSeq, String(findOf(ledger, 'done').seq), '自检末号 = done.seq')
   // 末号声明为 full-replay 时，与"服务端 archiveMaxSeq"是两个口径：这里只断言回放内的一致性。
   const truncatedAfterDone = ledger.slice(0, ledger.length - 1) // 去掉 done → 必须红（不是"末号"问题，而是缺终帧）
   selfExpectThrow(
@@ -6495,7 +6565,7 @@ function selfTestDeltaContiguous() {
     { type: 'delta', seq: 7, text: 'x' },
     { type: 'done', seq: 8 }
   ]
-  checkEq(JSON.stringify(assertDeltaContiguous(delta, 5, '自检差量')), JSON.stringify([5, 6, 7, 8]), '自检差量 seq')
+  checkEq(JSON.stringify(assertDeltaContiguous(delta, 5, '自检差量')), JSON.stringify(['5', '6', '7', '8']), '自检差量 seq')
   selfExpectThrow(
     () => assertDeltaContiguous([delta[0], delta[2], delta[3]], 5, '自检差量缺帧'),
     '自检：差量中间缺帧（5,7）必须红'
@@ -6583,7 +6653,7 @@ function selfTestParkCloseBarrier() {
     try {
       const okStream = await openSse(`http://127.0.0.1:${bounded.address().port}/events`, { timeoutMs: 10000 })
       const settled = await settleParkBoundary(okStream, { toolCallId: 'tc-park', timeoutMs: 5000 })
-      checkEq(settled.lastSeq, 4, '自检 park 收流后的 lastSeq')
+      checkEq(settled.lastSeq, '4', '自检 park 收流后的 lastSeq')
       checkEq(settled.types, 'start,suspended,confirm_request,tool_start', '自检 park 收流帧型')
       okStream.close()
 
@@ -6632,6 +6702,25 @@ function selfTestSeqAndAssertions() {
   }
   check(dupThrew, '自检：重复 seq 必须被拒绝')
   return '递增/乱序/重复三态'
+}
+
+/**
+ * 线帧 seq 是十进制字符串（long → string）：seqsOf 必须接受，断号/递增用 BigInt 精确比较；
+ * 小数与非十进制文本必须拒绝。kill：把 seqsOf 改回 `Number.isInteger(frame.seq)` ⇒ 本条红。
+ */
+function selfTestWireStringSeq() {
+  const wire = ledgerFixture().map((frame) => (
+    frame.seq === undefined ? frame : { ...frame, seq: String(frame.seq) }
+  ))
+  const seqs = seqsOf(wire, '自检线帧 seq')
+  checkEq(seqs.length, 10, '自检线帧 seq 列长度')
+  checkEq(seqs[0], '1', '自检线帧 seq 起点（十进制字符串）')
+  checkSeqContiguous(seqs, 1, '自检线帧 seq')
+  checkEqNumber(seqs[seqs.length - 1], 10, '自检线帧 seq 末号')
+  check(seqBig('18446744073709551617') > seqBig('18446744073709551616'), '自检 BigInt 精确比较')
+  selfExpectThrow(() => seqsOf([{ type: 'delta', seq: '1.0' }], '自检小数 seq'), '自检：小数 seq 必须拒绝')
+  selfExpectThrow(() => seqsOf([{ type: 'delta', seq: 'abc' }], '自检非法 seq'), '自检：非十进制 seq 必须拒绝')
+  return '字符串 seq + BigInt 精确比较'
 }
 
 function selfTestPortHygiene() {
@@ -6705,9 +6794,9 @@ function selfTestProductContract() {
     'default boolean required()'
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java', [
-    '@DeleteMapping({ "/session/{sessionId}", "/history/{sessionId}" })',
-    'body.put("deleted", result.complete())',
-    'body.put("activeRunId"'
+    '@DeleteMapping("/session/{sessionId}")',
+    'new LinkedHashMap<>(result.toBody())',
+    'body.put("identity"'
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java', [
     'body.put("complete", this.complete)',
@@ -6728,7 +6817,7 @@ function selfTestProductContract() {
     'defaults.version()'
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java', [
-    'record DefaultsCommand(String modelId',
+    'record DefaultsCommand(@JsonProperty("modelId") String modelId,',
     'Long providerId'
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/web/dto/DefaultsView.java', [
@@ -6865,15 +6954,13 @@ function selfTestL150GridContract() {
     'private String settleIfCancelledBeforeClaim(',
     'CancelState.UNKNOWN'
   ])
-  // 夹具自身的键形态：认领表必须带 run 作用域 + 身份段，取消标志必须带身份段且**不进 tag**。
-  // 两者各有产品侧实证：`ai:claim:` 由 `runScopedKey`/`RunKeyScope.tag` 拼（本源码断言），
-  // `ai:cancel:` 见 `CancellationRegistry#cancelKey`（`TenantKeyScope.scoped`，单键命令，不进 tag）。
+  // 夹具自身的键形态：认领表与取消标志都必须是 **run 作用域 + 身份段 + hash tag** 的同一拼接口。
   checkEq(executionClaimKey('l150-probe'), `ai:claim:{${AI_TENANT_ID}:${AI_USER_ID}:run:l150-probe}`, 'R-3 夹具的认领表键必须带身份 + run 作用域')
-  checkEq(cancelFlagKey('l150-probe'), `ai:cancel:${AI_TENANT_ID}:${AI_USER_ID}:l150-probe`,
-    'R-1 夹具的取消标志键必须是"裸前缀 + 身份段"（与产品 TenantKeyScope 同一拼接口）')
-  // 产品侧键形实证：取消标志经 TenantKeyScope 拼身份段（无身份上下文才退回旧裸形）。
+  checkEq(cancelFlagKey('l150-probe'), `ai:cancel:{${AI_TENANT_ID}:${AI_USER_ID}:run:l150-probe}`,
+    'R-1 夹具的取消标志键必须与产品 RunKeyScope 同一拼接口（身份段 + run 作用域 + hash tag）')
+  // 产品侧键形实证：取消标志经 RunStore.runScopedKey / RunKeyScope 拼身份段与 run tag。
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java', [
-    'TenantKeyScope.scoped(CANCEL_PREFIX, runId)'
+    'RunStore.runScopedKey(CANCEL_PREFIX, runId)'
   ])
   const source = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
   // 先剔除本函数自身，避免"检查项里自带这些字符串"造成恒真。
@@ -7504,6 +7591,7 @@ async function selfCheckMain() {
   selfCheck('端口段 231xx 且禁用端口不出现', selfTestPortHygiene)
   selfCheck('静态 import 全部为 node: 内置模块', selfTestStaticImports)
   selfCheck('seq 断言（递增/乱序/重复）', selfTestSeqAndAssertions)
+  selfCheck('线帧 seq 十进制字符串契约（BigInt 精确比较）', selfTestWireStringSeq)
   selfCheck('park 边界帧集契约（含 tool_start 与终帧禁止）', selfTestParkBoundaryContract)
   selfCheck('允许的 pre-park 帧（心跳/文本/压缩/重试不得误判）', selfTestAllowedPreParkFrames)
   selfCheck('全量回放帧册（seq 连续/恰一次/顺序/帧型白名单）', selfTestFrameLedger)

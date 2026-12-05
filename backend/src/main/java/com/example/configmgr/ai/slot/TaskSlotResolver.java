@@ -4,6 +4,7 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
@@ -191,7 +192,7 @@ public class TaskSlotResolver {
                 || !(context.getExtra().get(CREATE_TASK_DEF_CODES_KEY) instanceof List<?> raw)) {
             return List.of();
         }
-        Long boundTaskId = longOf(context.getExtra().get(CREATE_TASK_TASK_ID_KEY));
+        Long boundTaskId = JsonValues.longValueExact(context.getExtra().get(CREATE_TASK_TASK_ID_KEY));
         if (boundTaskId == null || !boundTaskId.equals(context.getTaskId())) {
             return List.of();
         }
@@ -203,23 +204,6 @@ public class TaskSlotResolver {
             }
         }
         return out.isEmpty() ? List.of() : out;
-    }
-
-    /**
-     * 服务端 extra 里的任务号（数字或数字文本；其它形态 = 没有绑定）。
-     */
-    private static Long longOf(Object raw) {
-        if (raw instanceof Number number) {
-            return number.longValue();
-        }
-        if (raw == null) {
-            return null;
-        }
-        try {
-            return Long.valueOf(String.valueOf(raw).trim());
-        } catch (NumberFormatException ex) {
-            return null;
-        }
     }
 
     /**

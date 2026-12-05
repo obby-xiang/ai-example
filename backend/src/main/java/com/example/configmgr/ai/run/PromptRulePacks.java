@@ -81,6 +81,8 @@ final class PromptRulePacks {
             sb.append("""
 
                     generative_form 只收集真实缺口，不用于已知值、二次确认或取消后自动重问；用途必须可判定。
+                    form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，
+                    scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。
                     选择/类型表单按各自要求显式给出 purpose，通用澄清允许缺省。
                     TASK_TYPE 仅在类型未知时使用单个 EXPORT/IMPORT 单选。表单提交不推进步骤，下一批仍按当前披露继续。
                     导出筛选值在启动确认卡中核对和修改，不使用 generative_form 代替。

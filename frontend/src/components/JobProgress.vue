@@ -42,7 +42,6 @@
           <div v-else class="py-2 px-4 text-[#909399]">{{ t('job.noDetail') }}</div>
         </template>
       </el-table-column>
-      <el-table-column prop="sortOrder" :label="t('job.sortOrder')" width="64" />
       <el-table-column prop="defCode" :label="t('job.definition')" min-width="160" />
       <el-table-column :label="t('job.statusLabel')" width="100">
         <template #default="{ row }">

@@ -104,7 +104,7 @@ describe('AR-10 · 运行态保留期（界面倒计时已退役，只留 store 
         ],
         unresolvedExternal: ['c1'],
         awaitingExternal: true,
-        archiveMaxSeq: 3,
+        archiveMaxSeq: '3',
         snapshotRemainingMs: 120_000,
         snapshotExpiresAt: Date.now() + 120_000
       })

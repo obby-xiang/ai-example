@@ -31,8 +31,8 @@ function stubFetch(): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
     body: sseBody([
-      { type: 'start', runId: 'run-lang', sessionId: 's-lang', seq: 1 },
-      { type: 'done', runId: 'run-lang', seq: 2, cancelled: false }
+      { type: 'start', runId: 'run-lang', sessionId: 's-lang', seq: '1' },
+      { type: 'done', runId: 'run-lang', seq: '2', cancelled: false }
     ])
   })
   vi.stubGlobal('fetch', fetchMock)

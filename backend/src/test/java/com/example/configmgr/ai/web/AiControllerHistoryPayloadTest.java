@@ -399,7 +399,8 @@ class AiControllerHistoryPayloadTest {
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.count").value(3))
-			.andExpect(jsonPath("$.data.total").value(3))
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("3"))
 			.andExpect(jsonPath("$.data.hasMore").value(false))
 			.andExpect(jsonPath("$.data.messages.length()").value(3))
 			.andExpect(jsonPath("$.data.messages[0].text").value("m0"))
@@ -415,7 +416,8 @@ class AiControllerHistoryPayloadTest {
 		this.mockMvc.perform(get("/api/ai/history/1001").param("before", "4").param("latest", "2"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.count").value(2))
-			.andExpect(jsonPath("$.data.total").value(5))
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("5"))
 			.andExpect(jsonPath("$.data.hasMore").value(true))
 			.andExpect(jsonPath("$.data.messages.length()").value(2))
 			.andExpect(jsonPath("$.data.messages[0].text").value("m1"))
@@ -430,7 +432,8 @@ class AiControllerHistoryPayloadTest {
 		this.mockMvc.perform(get("/api/ai/history/1001").param("latest", "2"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.count").value(2))
-			.andExpect(jsonPath("$.data.total").value(5))
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("5"))
 			.andExpect(jsonPath("$.data.hasMore").value(true))
 			.andExpect(jsonPath("$.data.messages[0].text").value("m3"))
 			.andExpect(jsonPath("$.data.messages[1].text").value("m4"));
@@ -443,7 +446,8 @@ class AiControllerHistoryPayloadTest {
 		this.mockMvc.perform(get("/api/ai/history/1001").param("latest", "0"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.count").value(0))
-			.andExpect(jsonPath("$.data.total").value(2))
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("2"))
 			.andExpect(jsonPath("$.data.hasMore").value(false))
 			.andExpect(jsonPath("$.data.messages.length()").value(0));
 	}
@@ -455,7 +459,8 @@ class AiControllerHistoryPayloadTest {
 		this.mockMvc.perform(get("/api/ai/history/1001").param("latest", "-1"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.count").value(0))
-			.andExpect(jsonPath("$.data.total").value(2))
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("2"))
 			.andExpect(jsonPath("$.data.hasMore").value(false))
 			.andExpect(jsonPath("$.data.messages.length()").value(0));
 	}
@@ -467,7 +472,8 @@ class AiControllerHistoryPayloadTest {
 		this.mockMvc.perform(get("/api/ai/history/1001").param("before", "1"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.count").value(0))
-			.andExpect(jsonPath("$.data.total").value(2))
+			.andExpect(jsonPath("$.data.total").isString())
+			.andExpect(jsonPath("$.data.total").value("2"))
 			.andExpect(jsonPath("$.data.hasMore").value(false))
 			.andExpect(jsonPath("$.data.messages.length()").value(0));
 	}
@@ -506,7 +512,9 @@ class AiControllerHistoryPayloadTest {
 			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.kind").value("table"))
 			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.id").value("rv-tc-1"))
 			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.columns[0].key").value("id"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value(7));
+			// 行 id 来自 long（历史文本解析）→ 线上十进制字符串
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").isString())
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value("7"));
 	}
 
 	/**
@@ -546,12 +554,14 @@ class AiControllerHistoryPayloadTest {
 
 		mvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value(7))
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").isString())
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value("7"))
 			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].title")
 				.value("当时的标题"))
 			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].step")
 				.value("PRECHECK"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").value(8));
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").isString())
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").value("8"));
 
 		verify(taskService, never()).findAll();
 	}

@@ -38,16 +38,16 @@ interface FrameHandlers {
 /** 交错一轮的蓝本帧（t → tool → t → tool），seq 连续：实时与回放共用同一份。 */
 function interleavedFrames(): Array<ReturnType<typeof frame>> {
   return [
-    frame({ type: 'start', runId: 'run-s2', sessionId: SESSION, seq: 1 }),
-    frame({ type: 'message_start', runId: 'run-s2', seq: 2, atMs: 1 }),
-    frame({ type: 'delta', runId: 'run-s2', seq: 3, text: '先查配置。' }),
-    frame({ type: 'tool_start', runId: 'run-s2', seq: 4, toolCallId: 'c1', name: 'list_config_defs', kind: 'BACKEND' }),
-    frame({ type: 'tool_result', runId: 'run-s2', seq: 5, toolCallId: 'c1', name: 'list_config_defs', result: '12 条' }),
-    frame({ type: 'delta', runId: 'run-s2', seq: 6, text: '再看任务。' }),
-    frame({ type: 'tool_start', runId: 'run-s2', seq: 7, toolCallId: 'c2', name: 'list_tasks', kind: 'BACKEND' }),
-    frame({ type: 'tool_result', runId: 'run-s2', seq: 8, toolCallId: 'c2', name: 'list_tasks', result: '3 条' }),
-    frame({ type: 'message_end', runId: 'run-s2', seq: 9, chars: 12 }),
-    frame({ type: 'done', runId: 'run-s2', seq: 10, cancelled: false })
+    frame({ type: 'start', runId: 'run-s2', sessionId: SESSION, seq: '1' }),
+    frame({ type: 'message_start', runId: 'run-s2', seq: '2', atMs: 1 }),
+    frame({ type: 'delta', runId: 'run-s2', seq: '3', text: '先查配置。' }),
+    frame({ type: 'tool_start', runId: 'run-s2', seq: '4', toolCallId: 'c1', name: 'list_config_defs', kind: 'BACKEND' }),
+    frame({ type: 'tool_result', runId: 'run-s2', seq: '5', toolCallId: 'c1', name: 'list_config_defs', result: '12 条' }),
+    frame({ type: 'delta', runId: 'run-s2', seq: '6', text: '再看任务。' }),
+    frame({ type: 'tool_start', runId: 'run-s2', seq: '7', toolCallId: 'c2', name: 'list_tasks', kind: 'BACKEND' }),
+    frame({ type: 'tool_result', runId: 'run-s2', seq: '8', toolCallId: 'c2', name: 'list_tasks', result: '3 条' }),
+    frame({ type: 'message_end', runId: 'run-s2', seq: '9', chars: 12 }),
+    frame({ type: 'done', runId: 'run-s2', seq: '10', cancelled: false })
   ]
 }
 
@@ -64,7 +64,7 @@ beforeEach(() => {
   api.deleteHistory.mockResolvedValue({})
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: 0
+    awaitingExternal: false, archiveMaxSeq: '0'
   })
 })
 
@@ -127,12 +127,12 @@ describe('S-03（P2）：建连看门狗到点后必须有可重试面，不得"
     store.historyLoaded = true
     store.messages = [textMessage('a1', 'assistant', '已经收到的半截正文', { streaming: true, done: false })]
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-s3', seq: 2, text: '…' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-s3', seq: '2', text: '…' }))
       handlers.onClose?.({ terminal: false, reason: '建连超时（15s）' })
       return Promise.resolve({ terminal: false, reason: '建连超时（15s）' })
     })
 
-    await store.reattachActive('run-s3', { hostMessageId: 'a1', lastSeq: 1 })
+    await store.reattachActive('run-s3', { hostMessageId: 'a1', lastSeq: '1' })
 
     expect(store.streamInterrupted).toBe(true)
     expect(store.lastRoundOutcome).toBe('interrupted')
@@ -153,13 +153,13 @@ describe('S-05（P0）：重连差量续收不重复、不丢段', () => {
     const store = await freshStore()
     store.sessionId = SESSION
     store.historyLoaded = true
-    store.runSeq = { 'run-s5': 3 }
+    store.runSeq = { 'run-s5': '3' }
     store.messages = [textMessage('a1', 'assistant', '第一段第二段', { streaming: true, done: false })]
     const doneSeen: unknown[] = []
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-s5', seq: 4, text: '第三段' }))
-      handlers.onFrame(frame({ type: 'message_end', runId: 'run-s5', seq: 5, chars: 12 }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-s5', seq: 6, cancelled: false }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-s5', seq: '4', text: '第三段' }))
+      handlers.onFrame(frame({ type: 'message_end', runId: 'run-s5', seq: '5', chars: 12 }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-s5', seq: '6', cancelled: false }))
       doneSeen.push('done')
       handlers.onClose?.({ terminal: true })
       return Promise.resolve({ terminal: true })
@@ -168,7 +168,7 @@ describe('S-05（P0）：重连差量续收不重复、不丢段', () => {
     await store.reattachActive('run-s5', { hostMessageId: 'a1' })
 
     // 续收必须带位点（服务端只补差量）
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: 3 })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '3' })
     expect(store.messages[0]?.content).toBe('第一段第二段第三段')
     expect(store.messages[0]?.content.match(/第三段/g)).toHaveLength(1)
     expect(doneSeen).toHaveLength(1)
@@ -179,8 +179,8 @@ describe('S-05（P0）：重连差量续收不重复、不丢段', () => {
     const store = await freshStore()
     store.sessionId = SESSION
     store.messages = [textMessage('a1', 'assistant', '', { streaming: true, done: false })]
-    store.handleFrame(frame({ type: 'delta', runId: 'run-s5b', seq: 7, text: 'AB' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-s5b', seq: 7, text: 'AB' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-s5b', seq: '7', text: 'AB' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-s5b', seq: '7', text: 'AB' }))
     expect(store.messages[0]?.content).toBe('AB')
   }, 20_000)
 })
@@ -195,8 +195,8 @@ describe('S-06（P0）：上游中途断流 ⇒ 终态可见、正文保留、�
     store.sessionId = SESSION
     store.historyLoaded = true
     api.chat.mockImplementation((_request: unknown, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'start', runId: 'run-s6', sessionId: SESSION, seq: 1 }))
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-s6', seq: 2, text: '已经写了一半' }))
+      handlers.onFrame(frame({ type: 'start', runId: 'run-s6', sessionId: SESSION, seq: '1' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-s6', seq: '2', text: '已经写了一半' }))
       handlers.onClose?.({ terminal: false, reason: '上游连接被重置' })
       return Promise.resolve({ terminal: false, reason: '上游连接被重置' })
     })
@@ -210,8 +210,8 @@ describe('S-06（P0）：上游中途断流 ⇒ 终态可见、正文保留、�
 
     // 页面可继续发下一条：第二次发送照常走网络（不是 409 / 不是本地拦截）
     api.chat.mockImplementation((_request: unknown, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'start', runId: 'run-s6b', sessionId: SESSION, seq: 1 }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-s6b', seq: 2, cancelled: false }))
+      handlers.onFrame(frame({ type: 'start', runId: 'run-s6b', sessionId: SESSION, seq: '1' }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-s6b', seq: '2', cancelled: false }))
       handlers.onClose?.({ terminal: true })
       return Promise.resolve({ terminal: true })
     })

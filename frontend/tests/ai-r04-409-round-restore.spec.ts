@@ -66,7 +66,7 @@ function runningSnapshot(runId: string) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 3
+    archiveMaxSeq: '3'
   }
 }
 
@@ -78,7 +78,7 @@ function emptySnapshot() {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 

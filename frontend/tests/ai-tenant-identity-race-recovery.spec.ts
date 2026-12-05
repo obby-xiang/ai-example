@@ -58,7 +58,7 @@ beforeEach(() => {
   api.getContext.mockRejectedValue(new Error('no context'))
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: 0
+    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
   })
   api.deleteHistory.mockResolvedValue({})
   api.cancel.mockResolvedValue({})
@@ -112,7 +112,7 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
 
     // 后续请求必须用 A 的新号（配 A 的头）。
     api.chat.mockImplementation((_request: unknown, handlers: any) => {
-      handlers.onFrame?.({ type: 'done', runId: 'run-a', seq: 1, cancelled: false })
+      handlers.onFrame?.({ type: 'done', runId: 'run-a', seq: '1', cancelled: false })
       return Promise.resolve({ terminal: true })
     })
     await store.send('查一下')
@@ -126,7 +126,7 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
       .mockRejectedValueOnce(new Error('session endpoint still down'))
       .mockResolvedValue('5001')
     api.chat.mockImplementation((_request: unknown, handlers: any) => {
-      handlers.onFrame?.({ type: 'done', runId: 'run-r', seq: 1, cancelled: false })
+      handlers.onFrame?.({ type: 'done', runId: 'run-r', seq: '1', cancelled: false })
       return Promise.resolve({ terminal: true })
     })
 

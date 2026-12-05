@@ -103,14 +103,38 @@ public final class FrameWire {
 
 	/**
 	 * 帧的数字归一：JSON 解出来的小整数是 {@code Integer}，而帧在线上的原值来自 {@code int}/{@code long}
-	 * 两种来源（{@code seq} 是 long、{@code chars}/{@code attempts} 是 int）。不归一就会出现
-	 * "5 不等于 5L"这种与协议无关的断言噪音。
+	 * 两种来源（{@code chars}/{@code attempts} 是 int）。{@code AiJsonUtils#OBJECT_MAPPER} 把 long
+	 * 序列化为<b>十进制字符串</b>，因此线帧里的 long 字段（{@code seq}/{@code heartbeatSeq}/{@code atMs}/
+	 * {@code expiresAt}/{@code elapsedMs}）解码后是 String —— 测试视图统一归一为 {@link Long}，
+	 * 断言只需一套数字口径；{@link #payloads()} 仍保留线上原文，供"确实发的是字符串"这类断言使用。
 	 */
 	public static Map<String, Object> normalize(Map<String, Object> frame) {
 		Map<String, Object> out = new java.util.LinkedHashMap<>();
-		frame.forEach((key, value) -> out.put(key, value instanceof Integer number ? (Object) number.longValue()
-				: value));
+		frame.forEach((key, value) -> out.put(key, normalizeValue(key, value)));
 		return out;
+	}
+
+	/** 线上 long 字段（十进制字符串）的键集；只归一这些键，避免把数字形态的字符串 ID 改掉。 */
+	private static final java.util.Set<String> WIRE_LONG_KEYS = java.util.Set.of(
+			"seq", "heartbeatSeq", "atMs", "expiresAt", "elapsedMs");
+
+	private static Object normalizeValue(String key, Object value) {
+		if (value instanceof Integer number) {
+			return number.longValue();
+		}
+		if (!WIRE_LONG_KEYS.contains(key) || !(value instanceof String text)) {
+			return value;
+		}
+		// 只归一"完整十进制"文本：空白/正号/负号/小数/科学计数/非数字/溢出一律保持原文。
+		if (!text.matches("[0-9]+")) {
+			return value;
+		}
+		try {
+			return Long.valueOf(text);
+		}
+		catch (NumberFormatException ex) {
+			return value;
+		}
 	}
 
 	/** 整表归一（归档视角的帧也可以用同一套数字口径断言）。 */

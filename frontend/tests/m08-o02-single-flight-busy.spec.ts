@@ -101,7 +101,7 @@ beforeEach(() => {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   })
   api.cancel.mockResolvedValue({})
   api.deleteHistory.mockResolvedValue({})
@@ -117,8 +117,8 @@ describe('M08 · 同一 runId 单飞（single-flight）', () => {
 
     // 两个入口在同一 tick 并发：接管（全量回放 lastSeq=0）与增量续收（archiveMaxSeq=7，
     // 无宿主 —— I-1「无卡挂流」路径，与"全量回放"并存就是双倍连接的那一对）
-    void store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: 0 })
-    void store.resumeSnapshotStream('run-1', 7, undefined, false)
+    void store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: '0' })
+    void store.resumeSnapshotStream('run-1', '7', undefined, false)
 
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-1')
@@ -129,21 +129,21 @@ describe('M08 · 同一 runId 单飞（single-flight）', () => {
     store.messages = [assistantHost()]
     store.activeRunId = 'run-1'
 
-    void store.resumeSnapshotStream('run-1', 4, 'a-1', false)
+    void store.resumeSnapshotStream('run-1', '4', 'a-1', false)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     const first = handlersOf(0)
-    first.onFrame({ type: 'delta', runId: 'run-1', seq: 9, text: '（已收）' } as SseFrame)
-    expect(store.runSeq['run-1']).toBe(9)
+    first.onFrame({ type: 'delta', runId: 'run-1', seq: '9', text: '（已收）' } as SseFrame)
+    expect(store.runSeq['run-1']).toBe('9')
 
     // 第二个入口想从更小的锚点重来：并入现连接，既不新建连接，也不把锚点退回去
-    void store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: 0 })
+    void store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: '0' })
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(store.runSeq['run-1']).toBe(9)
+    expect(store.runSeq['run-1']).toBe('9')
 
     // 换一轮接管（run-2）：旧连接此后收尾，其回调一律不得再写现场
-    void store.reattachActive('run-2', { hostMessageId: 'a-1', lastSeq: 0 })
+    void store.reattachActive('run-2', { hostMessageId: 'a-1', lastSeq: '0' })
     expect(api.reattachRun).toHaveBeenCalledTimes(2)
-    first.onFrame({ type: 'delta', runId: 'run-1', seq: 10, text: '（迟到）' } as SseFrame)
+    first.onFrame({ type: 'delta', runId: 'run-1', seq: '10', text: '（迟到）' } as SseFrame)
     first.onReconnect(2, 1000)
     first.onClose({ terminal: false, suspended: false })
 
@@ -218,7 +218,7 @@ describe('O02 · 停止 + 发送（同 tick）与忙提示', () => {
     store.activeRunId = 'run-1'
     store.busyRun = { runId: 'run-1' }
 
-    store.handleFrame({ type: 'done', runId: 'run-1', seq: 12 } as SseFrame)
+    store.handleFrame({ type: 'done', runId: 'run-1', seq: '12' } as SseFrame)
 
     expect(store.busyRun).toBeNull()
   })
@@ -229,7 +229,7 @@ describe('O02 · 停止 + 发送（同 tick）与忙提示', () => {
     store.activeRunId = 'run-1'
     store.busyRun = { runId: 'run-1' }
 
-    store.handleFrame({ type: 'done', runId: 'run-1', seq: 12, cancelled: true } as SseFrame)
+    store.handleFrame({ type: 'done', runId: 'run-1', seq: '12', cancelled: true } as SseFrame)
 
     expect(store.busyRun).toBeNull()
   })
@@ -240,7 +240,7 @@ describe('O02 · 停止 + 发送（同 tick）与忙提示', () => {
     store.activeRunId = 'run-1'
     store.busyRun = { runId: 'run-1' }
 
-    store.handleFrame({ type: 'error', runId: 'run-1', seq: 12, code: 'UPSTREAM_ERROR', message: 'boom' } as SseFrame)
+    store.handleFrame({ type: 'error', runId: 'run-1', seq: '12', code: 'UPSTREAM_ERROR', message: 'boom' } as SseFrame)
 
     expect(store.busyRun).toBeNull()
   })
@@ -258,7 +258,7 @@ describe('M08-R2 · 驱动所有权与重试预算按 runId 固化（跨连接�
       return lifecycle.promise
     })
 
-    const driving = store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: 0 })
+    const driving = store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: '0' })
     // 真机形态：内部退避重连若干次（仍属同一次 reattachRun 的预算）后依旧断流
     handlers!.onReconnect(1, 400)
     handlers!.onReconnect(4, 3200)
@@ -268,8 +268,8 @@ describe('M08-R2 · 驱动所有权与重试预算按 runId 固化（跨连接�
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
 
     // 同一 run 的另一个恢复入口（下一拍）不得另起一条驱动：总连接仍是一次生命周期
-    void store.resumeSnapshotStream('run-1', 0, 'a-1', false)
-    void store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: 0 })
+    void store.resumeSnapshotStream('run-1', '0', 'a-1', false)
+    void store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: '0' })
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
   })
 
@@ -284,7 +284,7 @@ describe('M08-R2 · 驱动所有权与重试预算按 runId 固化（跨连接�
       return lifecycle.promise
     })
 
-    const driving = store.resumeSnapshotStream('run-1', 4, 'a-1', true)
+    const driving = store.resumeSnapshotStream('run-1', '4', 'a-1', true)
     // 挂起即断：服务端送达请求帧后主动收流 —— 正常收尾，不是断流
     handlers!.onClose({ terminal: false, suspended: true })
     lifecycle.resolve()
@@ -292,7 +292,7 @@ describe('M08-R2 · 驱动所有权与重试预算按 runId 固化（跨连接�
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
 
     // 刷新恢复再来一次（卡还在等人）：必须能续收，不被"预算"锁死
-    void store.resumeSnapshotStream('run-1', 4, 'a-1', true)
+    void store.resumeSnapshotStream('run-1', '4', 'a-1', true)
     expect(api.reattachRun).toHaveBeenCalledTimes(2)
   })
 
@@ -307,21 +307,21 @@ describe('M08-R2 · 驱动所有权与重试预算按 runId 固化（跨连接�
       return lifecycle.promise
     })
 
-    const driving = store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: 0 })
-    handlers!.onFrame({ type: 'delta', runId: 'run-1', seq: 9, text: '（已收）' } as SseFrame)
+    const driving = store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: '0' })
+    handlers!.onFrame({ type: 'delta', runId: 'run-1', seq: '9', text: '（已收）' } as SseFrame)
     handlers!.onClose({ terminal: false })
     lifecycle.resolve()
     await driving
-    expect(store.runSeq['run-1']).toBe(9)
+    expect(store.runSeq['run-1']).toBe('9')
 
     // 自动入口到此为止：同一 run 不再自动重开（预算不翻倍）
-    void store.resumeSnapshotStream('run-1', 0, 'a-1', false)
+    void store.resumeSnapshotStream('run-1', '0', 'a-1', false)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
 
     // 显式动作（决策送达 / 用户重试 / 回到进行中的回答）重新接管：锚点取已收最大序号
     store.restartRunStreamDrive('run-1')
     void store.reattachActive('run-1', { hostMessageId: 'a-1' })
     expect(api.reattachRun).toHaveBeenCalledTimes(2)
-    expect((api.reattachRun.mock.calls[1]?.[2] as { lastSeq?: number } | undefined)?.lastSeq).toBe(9)
+    expect((api.reattachRun.mock.calls[1]?.[2] as { lastSeq?: number } | undefined)?.lastSeq).toBe('9')
   })
 })

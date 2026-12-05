@@ -145,6 +145,21 @@ class ToolTargetResolverTest {
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "not-json", CONTEXT).valid()).isFalse();
 	}
 
+	@Test
+	void taskIdOutsideLongRangeIsInvalidEvenWhenItWrapsToAValidId() {
+		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
+
+		// 2^64 + 7 超出 Long：旧实现 BigInteger.longValue() 回绕成 7（真实任务），必须判非法
+		ToolTargetResolver.Verdict overflow = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
+				"{\"taskId\":18446744073709551623}", CONTEXT);
+		assertThat(overflow.valid()).isFalse();
+		assertThat(overflow.detail()).contains("taskId 非法");
+
+		// 7.0 是数学精确整数，规范化后等于 7（与 ToolPreflightService 同一口径）
+		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7.0}", CONTEXT).valid())
+			.isTrue();
+	}
+
 	// ── F8：defCode 分支（私有预留，用合成入参驱动） ───────────────────────
 
 	@Test

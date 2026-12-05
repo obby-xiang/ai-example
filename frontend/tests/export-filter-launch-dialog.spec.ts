@@ -155,10 +155,10 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 9,
+        taskId: '9',
         schema: htaxSchema,
         currentValues: distinctOwnerValues,
-        revision: 2,
+        revision: '2',
         fingerprint: 'fp-h-distinct',
         launchHandler
       }
@@ -184,7 +184,7 @@ describe('ExportFilterLaunchDialog', () => {
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
     expect(launchHandler).toHaveBeenCalledWith({
-      taskId: 9,
+      taskId: '9',
       items: [
         {
           defCode: 'MERP_HTAX_SS_040',
@@ -195,7 +195,7 @@ describe('ExportFilterLaunchDialog', () => {
           conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0002'] }
         }
       ],
-      revision: 2,
+      revision: '2',
       fingerprint: 'fp-h-distinct'
     })
   })
@@ -217,12 +217,12 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 9,
+        taskId: '9',
         schema: htaxSchema.map((entry) => entry.defCode === 'MERP_HTAX_SS_050'
           ? { ...entry, fields: entry.fields.slice(0, 2) }
           : entry),
         currentValues: restoredValues,
-        revision: 2,
+        revision: '2',
         fingerprint: 'fp-h-distinct',
         launchHandler
       }
@@ -240,9 +240,9 @@ describe('ExportFilterLaunchDialog', () => {
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
     expect(launchHandler).toHaveBeenCalledWith({
-      taskId: 9,
+      taskId: '9',
       items: restoredValues,
-      revision: 2,
+      revision: '2',
       fingerprint: 'fp-h-distinct'
     })
   })
@@ -254,10 +254,10 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 9,
+        taskId: '9',
         schema: htaxSchema,
         currentValues: htaxValues,
-        revision: 2,
+        revision: '2',
         fingerprint: 'fp-h',
         launchHandler
       }
@@ -281,9 +281,9 @@ describe('ExportFilterLaunchDialog', () => {
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
     expect(launchHandler).toHaveBeenCalledWith({
-      taskId: 9,
+      taskId: '9',
       items: htaxValues,
-      revision: 2,
+      revision: '2',
       fingerprint: 'fp-h'
     })
   })
@@ -293,10 +293,10 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema,
         currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending'
       }
     })
@@ -316,10 +316,10 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema: [{ defCode: 'APPROVE_ROLE', defName: '审批角色', fields: [] }],
         currentValues: [{ defCode: 'APPROVE_ROLE', conditions: {} }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending'
       }
     })
@@ -336,13 +336,13 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema: [
           { defCode: 'CURRENCY', defName: '货币字典', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] },
           { defCode: 'DOC_TYPE', defName: '单据类型', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }
         ],
         currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending'
       }
     })
@@ -353,12 +353,40 @@ describe('ExportFilterLaunchDialog', () => {
     expect(wrapper.find('#gf-field-def1_code').exists()).toBe(false)
   })
 
+  it('renders the fixed filter controls under each section instead of only the section title', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: '7',
+        schema: [{
+          defCode: 'CURRENCY',
+          defName: '货币字典',
+          fields: [
+            { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
+            { key: 'name', label: '名称', control: 'FUZZY_TEXT', required: false }
+          ]
+        }],
+        currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+        revision: '3',
+        fingerprint: 'fp-pending'
+      }
+    })
+    await wrapper.vm.$nextTick()
+
+    const code = wrapper.get('#gf-field-def0_code')
+    const name = wrapper.get('#gf-field-def0_name')
+    expect(code.element.closest('template')).toBeNull()
+    expect(name.element.closest('template')).toBeNull()
+    expect(wrapper.findAll('input[type="text"]')).toHaveLength(2)
+  })
+
   it('keeps text radio and checkbox controls through the FormRenderer adapter', async () => {
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema: [{
           defCode: 'CURRENCY',
           defName: '货币字典',
@@ -376,7 +404,7 @@ describe('ExportFilterLaunchDialog', () => {
           ]
         }],
         currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending'
       }
     })
@@ -414,7 +442,7 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema: [{
           defCode: 'MERP_HTAX_SS_040',
           defName: '税制配置',
@@ -424,7 +452,7 @@ describe('ExportFilterLaunchDialog', () => {
           defCode: 'MERP_HTAX_SS_040',
           conditions: { taxCalcCommunityCode: ['TU0001'] }
         }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending',
         launchHandler
       }
@@ -451,12 +479,12 @@ describe('ExportFilterLaunchDialog', () => {
 
     expect(api.taxUnits).toHaveBeenCalledTimes(1)
     expect(launchHandler).toHaveBeenCalledWith({
-      taskId: 7,
+      taskId: '7',
       items: [{
         defCode: 'MERP_HTAX_SS_040',
         conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] }
       }],
-      revision: 3,
+      revision: '3',
       fingerprint: 'fp-pending'
     })
   })
@@ -467,7 +495,7 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: false,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema: [{
           defCode: 'MERP_HTAX_SS_050',
           defName: '税种配置',
@@ -477,7 +505,7 @@ describe('ExportFilterLaunchDialog', () => {
           defCode: 'MERP_HTAX_SS_050',
           conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] }
         }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending'
       }
     })
@@ -499,7 +527,7 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema: [{
           defCode: 'CURRENCY',
           defName: '货币字典',
@@ -508,7 +536,7 @@ describe('ExportFilterLaunchDialog', () => {
           }))
         }],
         currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending'
       }
     })
@@ -527,10 +555,10 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema,
         currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'CNY', category: 'INVOICE' } }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending',
         launchHandler
       }
@@ -545,9 +573,9 @@ describe('ExportFilterLaunchDialog', () => {
     await flushPromises()
 
     expect(launchHandler).toHaveBeenCalledWith({
-      taskId: 7,
+      taskId: '7',
       items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', category: 'INVOICE' } }],
-      revision: 3,
+      revision: '3',
       fingerprint: 'fp-pending'
     })
   })
@@ -558,10 +586,10 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema: [{ defCode: 'APPROVE_ROLE', defName: '审批角色', fields: [] }],
         currentValues: [{ defCode: 'APPROVE_ROLE', conditions: {} }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending',
         launchHandler
       }
@@ -572,9 +600,9 @@ describe('ExportFilterLaunchDialog', () => {
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
     expect(launchHandler).toHaveBeenCalledWith({
-      taskId: 7,
+      taskId: '7',
       items: [{ defCode: 'APPROVE_ROLE', conditions: {} }],
-      revision: 3,
+      revision: '3',
       fingerprint: 'fp-pending'
     })
   })
@@ -586,10 +614,10 @@ describe('ExportFilterLaunchDialog', () => {
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema,
         currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
-        revision: 3,
+        revision: '3',
         fingerprint: 'fp-pending'
       }
     })
@@ -621,12 +649,12 @@ describe('ExportFilterLaunchDialog', () => {
     api.schema.mockResolvedValue({
       schema: loadedSchema,
       currentValues: [{ defCode: 'CURRENCY', conditions: {} }, { defCode: 'DOC_TYPE', conditions: {} }],
-      revision: 0,
+      revision: '0',
       fingerprint: 'fp-initial'
     })
-    api.launch.mockResolvedValue({ id: 19, taskId: 7, jobType: 'EXPORT', status: 'PENDING' })
+    api.launch.mockResolvedValue({ id: 19, taskId: '7', jobType: 'EXPORT', status: 'PENDING' })
     const wrapper = mount(ExportFilterLaunchDialog, {
-      props: { open: true, taskId: 7 }
+      props: { open: true, taskId: '7' }
     })
     await flushPromises()
 
@@ -635,15 +663,15 @@ describe('ExportFilterLaunchDialog', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(api.schema).toHaveBeenCalledWith(7)
+    expect(api.schema).toHaveBeenCalledWith('7')
     expect(api.launch).toHaveBeenCalledTimes(1)
-    expect(api.launch).toHaveBeenCalledWith(7, {
-      taskId: 7,
+    expect(api.launch).toHaveBeenCalledWith('7', {
+      taskId: '7',
       items: [
         { defCode: 'CURRENCY', conditions: { code: 'USD' } },
         { defCode: 'DOC_TYPE', conditions: { category: 'INVOICE' } }
       ],
-      revision: 0,
+      revision: '0',
       fingerprint: 'fp-initial'
     })
     expect(wrapper.emitted('launched')).toHaveLength(1)
@@ -654,43 +682,43 @@ describe('ExportFilterLaunchDialog', () => {
     const taskB = deferred<{
       schema: ExportFilterSchema[]
       currentValues: Array<{ defCode: string; conditions: Record<string, string> }>
-      revision: number
+      revision: string
       fingerprint: string
     }>()
     api.schema.mockResolvedValueOnce({
       schema: [{ defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }],
       currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
-      revision: 1,
+      revision: '1',
       fingerprint: 'fp-a'
     }).mockReturnValueOnce(taskB.promise)
-    api.launch.mockResolvedValue({ id: 20, taskId: 8, jobType: 'EXPORT', status: 'PENDING' })
+    api.launch.mockResolvedValue({ id: 20, taskId: '8', jobType: 'EXPORT', status: 'PENDING' })
     const wrapper = mount(ExportFilterLaunchDialog, {
-      props: { open: true, taskId: 7 }
+      props: { open: true, taskId: '7' }
     })
     await flushPromises()
     expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('USD')
 
-    await wrapper.setProps({ taskId: 8 })
+    await wrapper.setProps({ taskId: '8' })
     await wrapper.vm.$nextTick()
     expect(api.schema).toHaveBeenCalledTimes(2)
-    expect(api.schema).toHaveBeenNthCalledWith(2, 8)
+    expect(api.schema).toHaveBeenNthCalledWith(2, '8')
     expect(wrapper.find('[data-testid="filter-CURRENCY-code"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('USD')
 
     taskB.resolve({
       schema: [{ defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }],
       currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }],
-      revision: 2,
+      revision: '2',
       fingerprint: 'fp-b'
     })
     await flushPromises()
     expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('CNY')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(api.launch).toHaveBeenCalledWith(8, {
-      taskId: 8,
+    expect(api.launch).toHaveBeenCalledWith('8', {
+      taskId: '8',
       items: [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }],
-      revision: 2,
+      revision: '2',
       fingerprint: 'fp-b'
     })
   })
@@ -702,28 +730,28 @@ describe('ExportFilterLaunchDialog', () => {
     api.schema.mockReturnValueOnce(firstA.promise)
       .mockReturnValueOnce(taskB.promise)
       .mockReturnValueOnce(latestA.promise)
-    api.launch.mockResolvedValue({ id: 21, taskId: 7, jobType: 'EXPORT', status: 'PENDING' })
-    const response = (code: string, revision: number, fingerprint: string): ExportFilterSchemaResponse => ({
+    api.launch.mockResolvedValue({ id: 21, taskId: '7', jobType: 'EXPORT', status: 'PENDING' })
+    const response = (code: string, revision: string, fingerprint: string): ExportFilterSchemaResponse => ({
       schema: [{ defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }],
       currentValues: [{ defCode: 'CURRENCY', conditions: { code } }],
       revision,
       fingerprint
     })
     const wrapper = mount(ExportFilterLaunchDialog, {
-      props: { open: true, taskId: 7 }
+      props: { open: true, taskId: '7' }
     })
     await wrapper.vm.$nextTick()
-    await wrapper.setProps({ taskId: 8 })
+    await wrapper.setProps({ taskId: '8' })
     await wrapper.vm.$nextTick()
-    await wrapper.setProps({ taskId: 7 })
+    await wrapper.setProps({ taskId: '7' })
     await wrapper.vm.$nextTick()
-    expect(api.schema.mock.calls.map((call) => call[0])).toEqual([7, 8, 7])
+    expect(api.schema.mock.calls.map((call) => call[0])).toEqual(['7', '8', '7'])
 
-    latestA.resolve(response('CNY', 3, 'fp-a-latest')
+    latestA.resolve(response('CNY', '3', 'fp-a-latest')
     )
     await flushPromises()
     expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('CNY')
-    taskB.resolve(response('USD', 2, 'fp-b-stale'))
+    taskB.resolve(response('USD', '2', 'fp-b-stale'))
     await flushPromises()
     expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('CNY')
     firstA.reject(new ApiError('Request failed', 500, 'SERVER', null))
@@ -732,10 +760,10 @@ describe('ExportFilterLaunchDialog', () => {
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(api.launch).toHaveBeenCalledWith(7, {
-      taskId: 7,
+    expect(api.launch).toHaveBeenCalledWith('7', {
+      taskId: '7',
       items: [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }],
-      revision: 3,
+      revision: '3',
       fingerprint: 'fp-a-latest'
     })
   })
@@ -751,9 +779,9 @@ describe('ExportFilterLaunchDialog', () => {
       props: {
         inline: true,
         open: true,
-        taskId: 7,
+        taskId: '7',
         currentValues: [],
-        revision: 0,
+        revision: '0',
         fingerprint: '',
         launchHandler
       }
@@ -764,7 +792,7 @@ describe('ExportFilterLaunchDialog', () => {
     await wrapper.setProps({
       schema: pendingSchema,
       currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }],
-      revision: 5,
+      revision: '5',
       fingerprint: 'fp-5'
     })
     await wrapper.vm.$nextTick()
@@ -774,7 +802,7 @@ describe('ExportFilterLaunchDialog', () => {
     await wrapper.setProps({
       schema: [...pendingSchema],
       currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
-      revision: 5,
+      revision: '5',
       fingerprint: 'fp-5'
     })
     await wrapper.vm.$nextTick()
@@ -782,15 +810,15 @@ describe('ExportFilterLaunchDialog', () => {
 
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     expect(launchHandler).toHaveBeenCalledWith({
-      taskId: 7,
+      taskId: '7',
       items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR' } }],
-      revision: 5,
+      revision: '5',
       fingerprint: 'fp-5'
     })
     await wrapper.setProps({
       schema: [...pendingSchema],
       currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
-      revision: 6,
+      revision: '6',
       fingerprint: 'fp-6'
     })
     await wrapper.vm.$nextTick()
@@ -806,10 +834,10 @@ describe('ExportFilterLaunchDialog', () => {
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {
         open: true,
-        taskId: 7,
+        taskId: '7',
         schema: [{ defCode: 'CURRENCY', fields: [] }],
         currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
-        revision: 0,
+        revision: '0',
         fingerprint: 'fp-initial'
       }
     })
@@ -817,10 +845,10 @@ describe('ExportFilterLaunchDialog', () => {
     await button.trigger('click')
     await button.trigger('click')
     expect(api.launch).toHaveBeenCalledTimes(1)
-    expect(api.launch).toHaveBeenCalledWith(7, {
-      taskId: 7,
+    expect(api.launch).toHaveBeenCalledWith('7', {
+      taskId: '7',
       items: [{ defCode: 'CURRENCY', conditions: {} }],
-      revision: 0,
+      revision: '0',
       fingerprint: 'fp-initial'
     })
 
@@ -849,7 +877,7 @@ describe('ExportWizardView fixed filter launch', () => {
       title: '导出任务',
       status: 'ACTIVE',
       currentStep: 'EXPORT',
-      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
+      items: [{ taskId: '7', defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
     })
     wizardApi.getFiles.mockResolvedValue([])
     wizardApi.listJobs.mockResolvedValue([])
@@ -896,14 +924,14 @@ describe('ExportWizardView fixed filter launch', () => {
       title: '导出任务',
       status: 'ACTIVE',
       currentStep: 'SELECT_DEFS',
-      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
+      items: [{ taskId: '7', defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
     }
     wizardApi.getTask.mockResolvedValue(selectedTask)
     wizardApi.goToStep.mockResolvedValue({ ...selectedTask, currentStep: 'EXPORT' })
     api.schema.mockResolvedValue({
       schema,
       currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
-      revision: 4,
+      revision: '4',
       fingerprint: 'fp-frozen'
     })
     const launched = deferred<unknown>()
@@ -948,13 +976,13 @@ describe('ExportWizardView fixed filter launch', () => {
     expect(api.launch).toHaveBeenCalledWith('7', {
       taskId: '7',
       items: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
-      revision: 4,
+      revision: '4',
       fingerprint: 'fp-frozen'
     })
 
     launched.resolve({
       id: 19,
-      taskId: 7,
+      taskId: '7',
       jobType: 'EXPORT',
       status: 'COMPLETED',
       progress: 1,
@@ -976,12 +1004,12 @@ describe('ExportWizardView fixed filter launch', () => {
       title: '导出任务',
       status: 'ACTIVE',
       currentStep: 'SELECT_DEFS',
-      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
+      items: [{ taskId: '7', defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
     })
     api.schema.mockResolvedValue({
       schema,
       currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
-      revision: 4,
+      revision: '4',
       fingerprint: 'fp-frozen'
     })
     const pinia = createPinia()
@@ -1025,7 +1053,7 @@ describe('ExportWizardView fixed filter launch', () => {
       title: '导出任务',
       status: 'ACTIVE',
       currentStep: 'SELECT_DEFS',
-      items: [{ taskId: 7, defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
+      items: [{ taskId: '7', defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
     })
     const pinia = createPinia()
     setActivePinia(pinia)

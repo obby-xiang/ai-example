@@ -4,10 +4,12 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -193,6 +195,68 @@ class SessionPurgePendingStoreTest {
 		assertThat(this.store.listDue(Long.MAX_VALUE - 1L, 10))
 			.as("退避后仍可被有界 ZRANGEBYSCORE 发现").extracting(SessionPurgePendingStore.Pending::sessionId)
 			.contains("s-1");
+	}
+
+	@Test
+	void guardAnchorWritesIdentityAsDecimalStrings() throws Exception {
+		new SessionPurgeGuard(this.fake.redis).arm("s-1", "purge-1|tester", java.time.Duration.ofHours(24));
+
+		JsonNode anchor = readLedger(AiSessionService.keyFor("s-1", ALICE));
+		assertThat(anchor.path("tenantId").isTextual()).as("与常规会话登记一致：身份是十进制字符串").isTrue();
+		assertThat(anchor.path("tenantId").asText()).isEqualTo("1");
+		assertThat(anchor.path("userId").isTextual()).isTrue();
+		assertThat(anchor.path("userId").asText()).isEqualTo("101");
+	}
+
+	@Test
+	void leaseLedgerWritesTimeFieldsAsDecimalStringsButKeepsEpochNumeric() throws Exception {
+		long now = System.currentTimeMillis();
+		this.store.register(ALICE, "s-1", "purge-1", "tester", now);
+		assertThat(this.store.acquire("s-1", "purge-1", "owner-1", now, 60_000L).execution()).isNotNull();
+
+		String key = SessionPurgePendingStore.pendingKey("s-1", 1L, 101L);
+		JsonNode acquired = readLedger(key);
+		assertThat(acquired.path("leaseExpiresAtMs").isTextual())
+			.as("Lua 写入的租约时刻是十进制字符串").isTrue();
+		assertThat(acquired.path("leaseExpiresAtMs").asText()).matches("\\d+");
+		assertThat(acquired.path("executionEpoch").isIntegralNumber())
+			.as("executionEpoch 是 CAS fence，保持数值").isTrue();
+
+		this.store.register(ALICE, "s-1", "purge-2", "tester", now + 1L);
+		JsonNode reset = readLedger(key);
+		assertThat(reset.path("nextAtMs").isTextual()).as("Lua 重置的 nextAt 是十进制字符串").isTrue();
+		assertThat(reset.path("nextAtMs").asText()).matches("\\d+");
+	}
+
+	private JsonNode readLedger(String key) throws Exception {
+		return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(this.fake.strings.get(key));
+	}
+
+	@Test
+	void luaScriptsWriteTimeFieldsAsDecimalStringsAndKeepEpochNumeric() {
+		String manualReset = scriptText("MANUAL_RESET");
+		assertThat(manualReset).contains("rec['nextAtMs'] = ARGV[2]")
+			.as("nextAtMs 以 ARGV 原样（十进制字符串）写回")
+			.doesNotContain("rec['nextAtMs'] = tonumber");
+
+		String acquire = scriptText("EXECUTION_ACQUIRE");
+		assertThat(acquire)
+			.contains("rec['leaseExpiresAtMs'] = tostring(tonumber(ARGV[3]) + tonumber(ARGV[4]))")
+			.as("租约时刻按统一登记口径写成十进制字符串")
+			.doesNotContain("rec['leaseExpiresAtMs'] = tonumber");
+		assertThat(acquire).contains("rec['executionEpoch'] = epoch")
+			.as("executionEpoch 是 CAS fence，保持数值，不得 tostring");
+
+		String renew = scriptText("EXECUTION_RENEW");
+		assertThat(renew)
+			.contains("rec['leaseExpiresAtMs'] = tostring(tonumber(ARGV[4]) + tonumber(ARGV[5]))")
+			.doesNotContain("rec['leaseExpiresAtMs'] = tonumber");
+	}
+
+	private static String scriptText(String field) {
+		RedisScript<?> script = (RedisScript<?>) ReflectionTestUtils.getField(SessionPurgePendingStore.class, field);
+		assertThat(script).as(field).isNotNull();
+		return script.getScriptAsString();
 	}
 
 }

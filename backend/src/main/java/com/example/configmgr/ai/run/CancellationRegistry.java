@@ -55,8 +55,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <h2>键的清理</h2>
  * 取消标志<b>故意不随轮终态删除</b>：它要在 TTL 内继续可见（取证），并且"取消后立刻重启"
- * 时仍然拦得住续跑。TTL = min({@code app.ai.session-ttl}, 7 天)（缺省 24h；超时面治理批①
- * 第 11 项改述 —— 原为 {@code total-budget × 2 = 600s}，见 {@link #cancelFlagTtl()}）。
+ * 时仍然拦得住续跑。TTL = {@code app.ai.session-ttl} 的有效值（统一压到 24h 上限；缺省 24h；
+ * 超时面治理批①第 11 项改述 —— 原为 {@code total-budget × 2 = 600s}，见 {@link #cancelFlagTtl()}）。
  */
 @Slf4j
 @Component
@@ -458,7 +458,7 @@ public class CancellationRegistry {
 	}
 
 	/**
-	 * 取消标志的存活期 = <b>min({@code app.ai.session-ttl}, 7 天)</b>（缺省 24h），只在真实读写时续期。
+	 * 取消标志的存活期 = {@code app.ai.session-ttl} 的有效值（统一压到 24h 上限；缺省 24h），只在真实读写时续期。
 	 *
 	 * <p>
 	 * 取消标志与会话同寿：若只按 {@code total-budget × 2 = 600s}，
@@ -469,10 +469,7 @@ public class CancellationRegistry {
 	 */
 	@NonNull
 	private Duration cancelFlagTtl() {
-		Duration sessionTtl = this.properties.getSessionTtl();
-		Duration effective = ObjectUtils.getIfNull(sessionTtl, () -> Duration.ofHours(24));
-		Duration maxTtl = Duration.ofDays(7);
-		return effective.compareTo(maxTtl) > 0 ? maxTtl : effective;
+		return this.properties.getEffectiveSessionTtl();
 	}
 
 	/**

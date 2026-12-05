@@ -52,7 +52,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     const slow = deferred<unknown>()
     api.history.mockImplementation((_sid: string, page: { before?: string }) => page.before === '5'
       ? Promise.resolve({
-          total: 10, hasMore: true, nextCursor: '4', revision: 2,
+          total: '10', hasMore: true, nextCursor: '4', revision: '2',
           events: [{ eventId: 'event-next', runId: 'run-next' }], messages: [nextEntry]
         })
       : slow.promise)
@@ -62,7 +62,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     store.historyOffset = 5
     store.historyHasMore = true
     store.historyNextCursor = '5'
-    store.historyRevision = 1
+    store.historyRevision = '1'
     store.historyEvents = [{ eventId: 'event-old', runId: 'run-old' }]
     store.historyWindowEntries = [oldEntry]
     store.historyLoaded = false
@@ -74,11 +74,11 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     await store.loadEarlierHistory()
     expect(store.historyOffset).toBe(4)
     expect(store.historyNextCursor).toBe('4')
-    expect(store.historyRevision).toBe(2)
+    expect(store.historyRevision).toBe('2')
     expect(store.historyWindowEntries).toEqual([nextEntry, oldEntry])
 
     slow.resolve({
-      total: 999, hasMore: true, nextCursor: '999', revision: 99,
+      total: '999', hasMore: true, nextCursor: '999', revision: '99',
       events: [{ eventId: 'event-stale', runId: 'run-stale' }], messages: [staleEntry]
     })
     await stale
@@ -87,7 +87,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     expect(store.historyOffset).toBe(4)
     expect(store.historyHasMore).toBe(true)
     expect(store.historyNextCursor).toBe('4')
-    expect(store.historyRevision).toBe(2)
+    expect(store.historyRevision).toBe('2')
     expect(store.historyEvents).toEqual([{ eventId: 'event-next', runId: 'run-next' }])
     expect(store.historyWindowEntries).toEqual([nextEntry, oldEntry])
     expect(store.historyLoaded).toBe(false)
@@ -106,7 +106,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     store.historyOffset = 5
     store.historyHasMore = true
     store.historyNextCursor = '5'
-    store.historyRevision = 1
+    store.historyRevision = '1'
     store.historyEvents = [{ eventId: 'event-old', runId: 'run-old' }]
     store.historyWindowEntries = [oldEntry]
     store.historyLoaded = false
@@ -118,7 +118,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     store.markRecoveryGap('history-unavailable', { fromSeq: 2, toSeq: 4 })
     const newGap = store.recoveryGap
     slow.resolve({
-      total: 999, hasMore: true, nextCursor: '999', revision: 99,
+      total: '999', hasMore: true, nextCursor: '999', revision: '99',
       events: [{ eventId: 'event-stale', runId: 'run-stale' }], messages: [staleEntry]
     })
     await stale
@@ -129,7 +129,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     expect(store.historyOffset).toBe(5)
     expect(store.historyHasMore).toBe(true)
     expect(store.historyNextCursor).toBe('5')
-    expect(store.historyRevision).toBe(1)
+    expect(store.historyRevision).toBe('1')
     expect(store.historyEvents).toEqual([{ eventId: 'event-old', runId: 'run-old' }])
     expect(store.historyWindowEntries).toEqual([oldEntry])
     expect(store.historyLoaded).toBe(false)

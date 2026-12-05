@@ -49,7 +49,7 @@ function snapshot(entries: AiRunCurrentEntry[], overrides: Partial<AiRunCurrent>
     unresolvedExternal: entries.filter((item) => item.entryStatus === 'PENDING' && item.kind !== 'BACKEND')
       .map((item) => item.toolCallId),
     awaitingExternal: true,
-    archiveMaxSeq: 9,
+    archiveMaxSeq: '9',
     ...overrides
   }
 }
@@ -250,7 +250,7 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
       toolCallId: 'c2',
       name: 'start_export',
       args: '{"taskId":2}',
-      seq: 10
+      seq: '10'
     })
     expect(visiblePendingIds(store.messages)).toEqual(['c2'])
   }, 15000)

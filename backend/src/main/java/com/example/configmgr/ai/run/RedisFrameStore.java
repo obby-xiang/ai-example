@@ -50,7 +50,7 @@ import java.util.function.LongSupplier;
  * seq <n> frame <json>}（近似裁剪；<b>窗口 = min(条数窗口 {@link #STREAM_WINDOW}, 字节预算推导的等效窗口)</b>，
  * 见 {@link #windowForPayload(long)}；<b>entry ID = {@code seq}-0</b>），
  * 字段 {@code seq} + {@code frame}（帧 JSON 原文，已含截断结果，与实时投递同一份）；
- * 每次追加后 {@code EXPIRE}= min(session-ttl, 7 天)（仅真实读写续期，不保留永久键）；</li>
+ * 每次追加后 {@code EXPIRE}= {@code app.ai.session-ttl} 的有效值（统一压到 24h 上限；仅真实读写续期，不保留永久键）；</li>
  * <li>{@code ai:seq:<runId>} STRING —— 业务序号发放口（{@code INCR}，跨实例原子）；
  * 键缺失/过期/降级后恢复时按"已落档末号"自修复抬回（{@code repairRollback}），
  * 保证 24h 后键过期不会让号从 1 重来；</li>
@@ -1993,11 +1993,7 @@ public class RedisFrameStore implements FrameStore {
 
     @NonNull
     private Duration ttl() {
-        Duration configured = this.properties == null ? null : this.properties.getSessionTtl();
-        Duration effective = configured == null || configured.isZero() || configured.isNegative()
-                ? Duration.ofHours(24) : configured;
-        Duration maxTtl = Duration.ofDays(7);
-        return effective.compareTo(maxTtl) > 0 ? maxTtl : effective;
+        return this.properties.getEffectiveSessionTtl();
     }
 
     private static long seqOf(Map<String, Object> frame) {

@@ -1,8 +1,10 @@
 package com.example.configmgr.common.jackson;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -51,5 +53,33 @@ class JsonValuesTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> JsonValues.longValue(12.0d))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void exactLongAcceptsOnlyMathematicallyIntegralValuesWithinLongRange() throws Exception {
+        // 数学精确整数：1.0 规范为 1，不保留 ".0"、不截断
+        assertThat(JsonValues.longValueExact((Object) 1)).isEqualTo(1L);
+        assertThat(JsonValues.longValueExact((Object) 1.0d)).isEqualTo(1L);
+        assertThat(JsonValues.longValueExact((Object) new BigDecimal("1.000"))).isEqualTo(1L);
+        assertThat(JsonValues.longValueExact((Object) "5")).isEqualTo(5L);
+        assertThat(JsonValues.longValueExact((Object) Long.MAX_VALUE)).isEqualTo(Long.MAX_VALUE);
+        assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("1.0"))).isEqualTo(1L);
+        assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("\"5\""))).isEqualTo(5L);
+        assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("9223372036854775807")))
+                .isEqualTo(Long.MAX_VALUE);
+
+        // 小数、布尔、空白、超 Long 范围：null（失败关闭，不截断、不回绕）
+        assertThat(JsonValues.longValueExact((Object) 1.9d)).isNull();
+        assertThat(JsonValues.longValueExact((Object) new BigDecimal("1.9"))).isNull();
+        assertThat(JsonValues.longValueExact((Object) "1.0")).isNull();
+        assertThat(JsonValues.longValueExact((Object) " ")).isNull();
+        assertThat(JsonValues.longValueExact((Object) Boolean.TRUE)).isNull();
+        assertThat(JsonValues.longValueExact((Object) new BigInteger("18446744073709551621"))).isNull();
+        assertThat(JsonValues.longValueExact((Object) Double.NaN)).isNull();
+        assertThat(JsonValues.longValueExact((Object) null)).isNull();
+        assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("1.9"))).isNull();
+        assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("true"))).isNull();
+        assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("18446744073709551621")))
+                .isNull();
     }
 }

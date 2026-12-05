@@ -110,8 +110,11 @@ import {ErrorCode, STRUCTURED_RESULT_MAX_CHARS, type SuspendPoolSaturated} from 
 import {toTaskIdText} from '@/utils/task-id'
 import {toSafeEpochMs} from '@/utils/safe-time'
 import {
+    compareSeq,
     frameSeq,
     isTerminalFrame,
+    maxSeq,
+    seqIdentityOf,
     type SseConfirmDecisionFrame,
     type SseFrame,
     type SseFrontendToolResultFrame,
@@ -709,14 +712,15 @@ function isStillSameRound(guard: RoundGuard, sessionId: string | null, runId: st
  */
 const RUN_SEQ_MAX_RUNS = 16
 
-function recordRunSeq(runSeqs: Record<string, number>, runId: string, seq: number): Record<string, number> {
-    runSeqs[runId] = Math.max(runSeqs[runId] ?? 0, seq)
+function recordRunSeq(runSeqs: Record<string, string>, runId: string, seq: string): Record<string, string> {
+    const previous = runSeqs[runId]
+    runSeqs[runId] = previous === undefined || compareSeq(seq, previous) > 0 ? seq : previous
     const ids = Object.keys(runSeqs)
     if (ids.length <= RUN_SEQ_MAX_RUNS) {
         return runSeqs
     }
     return Object.fromEntries(
-        ids.slice(-RUN_SEQ_MAX_RUNS).map((id) => [id, runSeqs[id] as number] as const)
+        ids.slice(-RUN_SEQ_MAX_RUNS).map((id) => [id, runSeqs[id] as string] as const)
     )
 }
 
@@ -729,18 +733,16 @@ function recordRunSeq(runSeqs: Record<string, number>, runId: string, seq: numbe
  * 本函数只回答"本页签确实处理过哪些帧"：`runSeq`（按 run 记录的应用台账，随镜像落盘）+ 各消息的
  * `appliedSeqs`（同一份事实的按消息视图，取最大值即可 —— 帧去重仍按单帧序号判定）。
  *
- * @returns 0 = 本端锚点未知；调用方不得因此清空既有段或把旧请求帧当成首次执行
+ * @returns null = 本端锚点未知；调用方不得因此清空既有段或把旧请求帧当成首次执行
  */
-function appliedSeqOfRun(runSeq: Record<string, number>, messages: ChatMessage[], runId: string): number {
-    let applied = runSeq[runId] ?? 0
+function appliedSeqOfRun(runSeq: Record<string, string>, messages: ChatMessage[], runId: string): string | null {
+    let applied: string | null = runSeq[runId] ?? null
     for (const message of messages) {
         if (message.runId !== runId || !Array.isArray(message.appliedSeqs)) {
             continue
         }
         for (const seq of message.appliedSeqs) {
-            if (seq > applied) {
-                applied = seq
-            }
+            applied = maxSeq(applied, seq)
         }
     }
     return applied
@@ -1412,12 +1414,19 @@ function toLoadErrorView(scope: AiLoadErrorScope, error: unknown): AiLoadErrorVi
     return {scope, code: FRONTEND_ERROR_CODES.UNKNOWN_ERROR, status: 0, at: Date.now()}
 }
 
-/** 阶段心跳里的真实已用毫秒（只认 `elapsedMs`；缺省 = null）。 */
+/** 阶段心跳里的真实已用毫秒（Long 字符串/null 缺省；非法 = null）。 */
 function heartbeatElapsedMs(frame: { elapsedMs?: unknown }): number | null {
-    if (typeof frame.elapsedMs === 'number' && Number.isFinite(frame.elapsedMs)) {
-        return Math.max(0, frame.elapsedMs)
+    const elapsed = toSafeEpochMs(frame.elapsedMs as number | string | null | undefined)
+    return elapsed !== null ? Math.max(0, elapsed) : null
+}
+
+/** `/history.total` 的入站契约：只认十进制字符串；归一为非负安全整数，非法 = null。 */
+function historyTotalOf(value: unknown): number | null {
+    if (typeof value !== 'string' || value === '') {
+        return null
     }
-    return null
+    const parsed = toSafeEpochMs(value)
+    return parsed !== null && Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null
 }
 
 /** 409 回执 → 可手动指回的进行中轮（runId 不可用时返回 null）。 */
@@ -2917,9 +2926,11 @@ function snapshotExecutionFact(entry: AiRunCurrentEntry | undefined): SnapshotEx
         claimedAtMs?: unknown
         claimedEpoch?: unknown
     }
+    const claimedAtMs = toSafeEpochMs(raw.claimedAtMs as number | string | null | undefined)
+    const claimedEpoch = toSafeEpochMs(raw.claimedEpoch as number | string | null | undefined)
     if (raw.executed === true || (typeof raw.executedBy === 'string' && raw.executedBy !== '')
-        || (typeof raw.claimedAtMs === 'number' && raw.claimedAtMs > 0)
-        || (typeof raw.claimedEpoch === 'number' && raw.claimedEpoch > 0)) {
+        || (claimedAtMs !== null && claimedAtMs > 0)
+        || (claimedEpoch !== null && claimedEpoch > 0)) {
         return 'claimed'
     }
     // PENDING 且没有任何认领痕迹 = 仍在等首次执行。`executed` 字段缺失时也必须保持这条路径，
@@ -3288,7 +3299,7 @@ function writeMirror(
     lastRunId: string | null,
     extra: {
         inFlight?: boolean
-        runSeq?: Record<string, number>
+        runSeq?: Record<string, string>
         /** run 级停止墓碑（刷新后识别"本端停掉的轮"，见 AiSessionMirror.stoppedRunId）。 */
         stoppedRunId?: string | null
         /** 当前轮客户端请求 id + 是否已被本端停止（停止闭环，见 AiSessionMirror）。 */
@@ -3718,13 +3729,13 @@ function isUnprovenLocalTerminal(part: ToolPart): boolean {
 const applyFrameToPartsRaw = applyFrameToParts
 
 const PENDING_TOOL_PART_SEQ_MAX_ENTRIES = 256
-const pendingToolPartSeqs = new Map<string, number>()
+const pendingToolPartSeqs = new Map<string, string>()
 
 function pendingToolPartSeqKey(runId: string, toolCallId: string): string {
     return `${runId}\0${toolCallId}`
 }
 
-function reserveSuspendedToolPartSeqs(runId: string | null, seq: number | null, frame: SseSuspendedFrame): void {
+function reserveSuspendedToolPartSeqs(runId: string | null, seq: string | null, frame: SseSuspendedFrame): void {
     if (runId === null || seq === null) {
         return
     }
@@ -3746,7 +3757,7 @@ function reserveSuspendedToolPartSeqs(runId: string | null, seq: number | null, 
     }
 }
 
-function consumeReservedToolPartSeq(runId: string | null, toolCallId: string): number | null {
+function consumeReservedToolPartSeq(runId: string | null, toolCallId: string): string | null {
     if (runId === null) {
         return null
     }
@@ -4068,8 +4079,8 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
 
 type MirrorTextPart = Extract<MessagePart, { kind: 'text' } | { kind: 'reasoning' }>
 
-function partSeq(part: MessagePart): number | null {
-    return typeof part.seq === 'number' && Number.isSafeInteger(part.seq) ? part.seq : null
+function partSeq(part: MessagePart): string | null {
+    return typeof part.seq === 'string' ? part.seq : null
 }
 
 function partEntryId(part: MessagePart): string | null {
@@ -4125,7 +4136,7 @@ function insertMirrorPart(parts: MessagePart[], addition: MessagePart, previousA
     if (seq !== null) {
         const nextIndex = parts.findIndex((part) => {
             const candidateSeq = partSeq(part)
-            return candidateSeq !== null && candidateSeq > seq
+            return candidateSeq !== null && compareSeq(candidateSeq, seq) > 0
         })
         if (nextIndex >= 0) {
             parts.splice(nextIndex, 0, addition)
@@ -4150,10 +4161,10 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
     const targetTools = new Map<string, ToolPart>()
     const mergedParts = [...target.parts]
     const textPool = target.parts.filter((part): part is MirrorTextPart => part.kind === 'text' || part.kind === 'reasoning')
-    let latestTargetSeq = -Infinity
+    let latestTargetSeq: string | null = null
     let latestIdentifiedPartIndex = -1
     target.parts.forEach((part, index) => {
-        latestTargetSeq = Math.max(latestTargetSeq, partSeq(part) ?? -Infinity)
+        latestTargetSeq = maxSeq(latestTargetSeq, partSeq(part))
         if (part.kind === 'tool' && !targetTools.has(part.toolCallId)) {
             targetTools.set(part.toolCallId, part)
         }
@@ -4193,7 +4204,8 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
                 } else {
                     historyPlaceholderStatusIds.delete(addition.toolCallId)
                 }
-                const uncertain = seq === null || seq < latestTargetSeq
+                const uncertain = seq === null
+                    || (latestTargetSeq !== null && compareSeq(seq, latestTargetSeq) < 0)
                 if (!historyAuthoritative || !uncertain) {
                     insertMirrorPart(mergedParts, addition, previousAnchor)
                     targetTools.set(addition.toolCallId, addition)
@@ -4203,7 +4215,7 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
                     target.recoveryGap = true
                 }
             }
-            latestTargetSeq = Math.max(latestTargetSeq, seq ?? -Infinity)
+            latestTargetSeq = maxSeq(latestTargetSeq, seq)
             continue
         }
         if (seq === null) {
@@ -4244,7 +4256,7 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
             if (mergeMirrorTextPart(existing, sourcePart)) {
                 existing.seq = seq
                 previousAnchor = existing
-                latestTargetSeq = Math.max(latestTargetSeq, seq)
+                latestTargetSeq = maxSeq(latestTargetSeq, seq)
                 continue
             }
         }
@@ -4268,7 +4280,8 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
                 previousAnchor = existing
             }
         } else {
-            const uncertain = sameFrame.length > 0 || hasLegacyAfterLatestIdentified || seq < latestTargetSeq
+            const uncertain = sameFrame.length > 0 || hasLegacyAfterLatestIdentified
+                || (latestTargetSeq !== null && compareSeq(seq, latestTargetSeq) < 0)
             if (!historyAuthoritative || !uncertain) {
                 const addition = {...sourcePart}
                 insertMirrorPart(mergedParts, addition, previousAnchor)
@@ -4279,7 +4292,7 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
                 target.recoveryGap = true
             }
         }
-        latestTargetSeq = Math.max(latestTargetSeq, seq)
+        latestTargetSeq = maxSeq(latestTargetSeq, seq)
     }
     target.parts = mergedParts.map((part, seg) => ({...part, seg})) as MessagePart[]
     deriveProjections(target)
@@ -4504,11 +4517,11 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
     }
     const usedTools = new Set<string>()
     const parts: MessagePart[] = []
-    let previousSeq = -Infinity
+    let previousSeq: string | null = null
     for (const segment of item.segments) {
         // 同一条 suspended 帧可携带多个工具段，因此 seq 允许相等，只拒绝倒序。
-        const segmentSeq = toSafeEpochMs(segment?.seq)
-        if (segmentSeq === null || segmentSeq < previousSeq) {
+        const segmentSeq = seqIdentityOf(segment?.seq)
+        if (segmentSeq === null || (previousSeq !== null && compareSeq(segmentSeq, previousSeq) < 0)) {
             return null
         }
         previousSeq = segmentSeq
@@ -4535,9 +4548,9 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
             text: segment.text,
             streaming: false,
             ...(segment.kind === 'reasoning' ? {
-                startedAt: segment.startedAt,
-                endedAt: segment.endedAt,
-                lastFrameAt: segment.lastFrameAt
+                startedAt: toSafeEpochMs(segment.startedAt) ?? undefined,
+                endedAt: toSafeEpochMs(segment.endedAt) ?? undefined,
+                lastFrameAt: toSafeEpochMs(segment.lastFrameAt) ?? undefined
             } : {}),
             ...persistentIdentity
         } as MessagePart)
@@ -5033,7 +5046,7 @@ export const useAiStore = defineStore('ai', {
         historyWindowEntries: markRaw([]) as AiHistoryMessage[],
         /** 稳定向前游标与首屏版本；加载更早期间首屏刷新会使旧响应作废。 */
         historyNextCursor: null as string | null,
-        historyRevision: 0,
+        historyRevision: '',
         /**
          * B4：最近一次**已提交**压缩事实的 eventId（`context{committed:true,eventId}`）。
          * 供面板把「压缩完成」播报绑定到真实提交事实，而不是紫色退场（未提交/失败/停止也会退场）。
@@ -5122,7 +5135,7 @@ export const useAiStore = defineStore('ai', {
          * 已收到的最大帧序号（DC-14 T6）：reattach 时回传，服务端只补增量。
          * 按 runId 记录 —— 换轮次（新 runId）即从零开始，不跨轮混用序号。
          */
-        runSeq: {} as Record<string, number>,
+        runSeq: {} as Record<string, string>,
         /**
          * 批4④ A5'/D4：折叠块展开态（**会话内内存态**：不进镜像、不做 sessionStorage）。
          * 三态（D-C6）：true = 显式展开 / false = 显式收起 / 键缺省（undefined）= 未触碰 ——
@@ -5432,7 +5445,7 @@ export const useAiStore = defineStore('ai', {
                 ? Date.now() - elapsedMs
                 : current?.runId === runId
                     ? current.startedAtMs
-                    : Date.now()
+                    : null
             this.preparingRun = {
                 runId,
                 startedAtMs,
@@ -6167,14 +6180,14 @@ export const useAiStore = defineStore('ai', {
                 || (currentAbort !== null && !this.stopped)
                 || roundStartSeq !== roundStartAtEntry
             const pageEntries = [...(history.messages ?? [])]
-            const total = history.total ?? pageEntries.length
+            const total = historyTotalOf(history.total) ?? pageEntries.length
             const pageOffset = Math.max(0, total - pageEntries.length)
             const commitHistoryProjection = (): void => {
                 this.historyTotal = total
                 this.historyOffset = pageOffset
                 this.historyHasMore = history.hasMore === true
                 this.historyNextCursor = history.nextCursor ?? null
-                this.historyRevision = history.revision ?? 0
+                this.historyRevision = history.revision ?? ''
                 this.historyEvents = history.events ?? []
                 this.historyWindowEntries = markRaw(pageEntries)
             }
@@ -6520,15 +6533,16 @@ export const useAiStore = defineStore('ai', {
                             requiresAction: false
                         }
                         // 回读决策元数据三字段（历史路不读会让刷新回执卡不渲染）。decision 按当前词表白名单
-                        // （approved/rejected/cancel）；decidedAt 仅认数值；submittedValues 为后端 resultText 原文（限 FRONTEND），
+                        // （approved/rejected/cancel）；decidedAt 按 Long 十进制字符串/数值归一；submittedValues 为后端 resultText 原文（限 FRONTEND），
                         // JSON.parse 失败兜底 null。
                         if (state) {
                             if (state.decision === 'approved' || state.decision === 'rejected'
                                 || state.decision === 'cancel') {
                                 part.decision = state.decision
                             }
-                            if (typeof state.decidedAt === 'number') {
-                                part.decidedAt = state.decidedAt
+                            const decidedAt = toSafeEpochMs(state.decidedAt as number | string | null | undefined)
+                            if (decidedAt !== null) {
+                                part.decidedAt = decidedAt
                             }
                             if (kind === 'FRONTEND' && typeof state.submittedValues === 'string') {
                                 let submitted: Record<string, unknown> | null = null
@@ -6766,7 +6780,7 @@ export const useAiStore = defineStore('ai', {
                     this.historyOffset = start
                     this.historyWindowEntries = markRaw([...pageMessages, ...this.historyWindowEntries])
                 }
-                this.historyTotal = page.total ?? this.historyTotal
+                this.historyTotal = historyTotalOf(page.total) ?? this.historyTotal
                 this.historyHasMore = page.hasMore === true
                 this.historyNextCursor = page.nextCursor ?? null
                 this.historyRevision = page.revision ?? revision
@@ -7226,7 +7240,7 @@ export const useAiStore = defineStore('ai', {
                     if (probe?.status === 200 && recoveryRunId && preloadedInFlightHost) {
                         void this.reattachActive(recoveryRunId, {
                             hostMessageId: preloadedInFlightHost.id,
-                            lastSeq: this.runSeq[recoveryRunId] ?? 0,
+                            lastSeq: this.runSeq[recoveryRunId] ?? '0',
                             awaitingInput: probe.snapshotStatus === 'SUSPENDED'
                                 && this.hasHostPendingCard(preloadedInFlightHost.id)
                         })
@@ -7306,8 +7320,9 @@ export const useAiStore = defineStore('ai', {
                 const inFlightHost = this.findInFlightHost() ?? sameRunHost
                 // 老镜像没有帧锚点时，不能清段后全量重放。保留现有正文，从服务端已确认的位置继续，
                 // 并明确标出展示缺口；快照负责恢复待决卡，不把请求帧重放成副作用。
-                const resumeAnchor = appliedSeq > 0 ? appliedSeq : current.archiveMaxSeq
-                if (appliedSeq === 0 && inFlightHost !== null && current.archiveMaxSeq > 0) {
+                const resumeAnchor = appliedSeq ?? current.archiveMaxSeq
+                if (appliedSeq === null && inFlightHost !== null
+                    && current.archiveMaxSeq !== '' && compareSeq(current.archiveMaxSeq, '0') > 0) {
                     inFlightHost.recoveryGap = true
 
                 }
@@ -7579,8 +7594,9 @@ export const useAiStore = defineStore('ai', {
             delete host.interruptedReason
             rememberRecoveryEntries(runId, current)
             const appliedSeq = appliedSeqOfRun(this.runSeq, this.messages, runId)
-            const lastSeq = appliedSeq > 0 ? appliedSeq : current.archiveMaxSeq
-            if (appliedSeq === 0 && current.archiveMaxSeq > 0 && hasProgressMessage(host)) {
+            const lastSeq = appliedSeq ?? current.archiveMaxSeq
+            if (appliedSeq === null && current.archiveMaxSeq !== ''
+                && compareSeq(current.archiveMaxSeq, '0') > 0 && hasProgressMessage(host)) {
                 host.recoveryGap = true
 
             }
@@ -8853,7 +8869,7 @@ export const useAiStore = defineStore('ai', {
         /** 同轮续收：保留持久历史/镜像，只应用连接交付的有序帧。 */
         async resumeSnapshotStream(
             runId: string,
-            lastSeq: number,
+            lastSeq: string,
             hostMessageId?: string,
             awaitingInput = false,
             _onReplaySettled?: () => void
@@ -8902,7 +8918,7 @@ export const useAiStore = defineStore('ai', {
                 if (pendingAttachRunId === runId) {
                     pendingAttachRunId = null
                 }
-                this.runSeq = recordRunSeq(this.runSeq, runId, Math.max(lastSeq, this.runSeq[runId] ?? 0))
+                this.runSeq = recordRunSeq(this.runSeq, runId, lastSeq)
                 this.loading = true
                 this.streamInterrupted = false
                 const joined = hostMessageId ? this.messages.find((item) => item.id === hostMessageId) : null
@@ -9103,7 +9119,7 @@ export const useAiStore = defineStore('ai', {
             // M08-R2：决策送达是**显式动作** —— 重新接管该 run 的驱动（重置预算；挂起语义连接
             // 不再代表后续帧）。决不能让"单飞/预算"把决策后的合法续跑吞掉。
             this.restartRunStreamDrive(runId)
-            void this.resumeSnapshotStream(runId, this.runSeq[runId] ?? 0, host.id, awaitingInput)
+            void this.resumeSnapshotStream(runId, this.runSeq[runId] ?? '0', host.id, awaitingInput)
         },
 
         /**
@@ -9674,7 +9690,7 @@ export const useAiStore = defineStore('ai', {
          */
         async reattachActive(
             runId?: string,
-            options: { hostMessageId?: string; lastSeq?: number; awaitingInput?: boolean } = {}
+            options: { hostMessageId?: string; lastSeq?: string; awaitingInput?: boolean } = {}
         ): Promise<void> {
             const entrySessionEpoch = sessionEpoch
             const entryRoundEpoch = roundEpoch
@@ -9729,8 +9745,8 @@ export const useAiStore = defineStore('ai', {
                 if (pendingAttachRunId === targetRunId) {
                     pendingAttachRunId = null
                 }
-                const joinedSeq = options.lastSeq ?? this.runSeq[targetRunId] ?? 0
-                this.runSeq = recordRunSeq(this.runSeq, targetRunId, Math.max(joinedSeq, this.runSeq[targetRunId] ?? 0))
+                const joinedSeq = options.lastSeq ?? this.runSeq[targetRunId] ?? '0'
+                this.runSeq = recordRunSeq(this.runSeq, targetRunId, joinedSeq)
                 this.loading = true
                 this.streamInterrupted = false
                 const joinedHost = options.hostMessageId
@@ -12633,7 +12649,7 @@ export const useAiStore = defineStore('ai', {
                 // （否则无卡轮会被永久 park、静默收流）；非 park 连接保持既有"在跑"口径。
                 void this.reattachActive(runId, {
                     hostMessageId,
-                    lastSeq: this.runSeq[runId] ?? 0,
+                    lastSeq: this.runSeq[runId] ?? '0',
                     awaitingInput: probe.snapshotStatus === 'SUSPENDED'
                         && this.hasHostPendingCard(hostMessageId)
                 })
@@ -12647,11 +12663,11 @@ export const useAiStore = defineStore('ai', {
             }
             if (probe.status === 202 && probe.preparing !== null) {
                 // 已有 start/归档帧：复用既有 preparing 有界自动恢复（快照建成后走 restoreInFlightRound）。
-                this.notePreparingState(runId, probe.preparing?.elapsedMs ?? 0)
+                this.notePreparingState(runId, probe.preparing?.elapsedMs ?? null)
                 return null
             }
             // 连 start/归档都还没有：保持"同一轮待就绪"，由有界 readiness 链继续 probe。
-            this.beginDuplicateReadiness(runId, hostMessageId, sessionId, epoch, probe.preparing?.elapsedMs ?? 0)
+            this.beginDuplicateReadiness(runId, hostMessageId, sessionId, epoch, probe.preparing?.elapsedMs ?? null)
             return null
         },
 
@@ -12664,7 +12680,7 @@ export const useAiStore = defineStore('ai', {
             hostMessageId: string,
             sessionId: string,
             epoch: number,
-            elapsedMs: number
+            elapsedMs: number | null
         ): void {
             if (!this.isDuplicateRoundStillCurrent(runId, hostMessageId, sessionId, epoch)) {
                 return
@@ -12704,7 +12720,7 @@ export const useAiStore = defineStore('ai', {
                         // 与首次 probe 同口径：SUSPENDED + 屏上确有待决卡才按 park 建连
                         void this.reattachActive(runId, {
                             hostMessageId,
-                            lastSeq: this.runSeq[runId] ?? 0,
+                            lastSeq: this.runSeq[runId] ?? '0',
                             awaitingInput: probe.snapshotStatus === 'SUSPENDED'
                                 && this.hasHostPendingCard(hostMessageId)
                         })
@@ -12718,7 +12734,7 @@ export const useAiStore = defineStore('ai', {
                         // 已有 start/归档帧：本链只负责把"完全不可读"等到"可进入既有 preparing 恢复"。
                         // 让出本链（返回 true）后切换到既有 notePreparingState（快照建成后 restoreInFlightRound
                         // 接回）；用一次性定时器避开同类自动恢复的 in-flight 互斥。
-                        this.notePreparingHeartbeat(runId, probe.preparing?.elapsedMs ?? 0)
+                        this.notePreparingHeartbeat(runId, probe.preparing?.elapsedMs ?? null)
                         setTimeout(() => {
                             if (this.stopped || this.stoppedRunId === runId) {
                                 return
@@ -12726,7 +12742,7 @@ export const useAiStore = defineStore('ai', {
                             if (!this.isDuplicateRoundStillCurrent(runId, hostMessageId, sessionId, epoch)) {
                                 return
                             }
-                            this.notePreparingState(runId, probe.preparing?.elapsedMs ?? 0)
+                            this.notePreparingState(runId, probe.preparing?.elapsedMs ?? null)
                         }, 0)
                         return true
                     }
@@ -13592,7 +13608,7 @@ export const useAiStore = defineStore('ai', {
             this.historyEvents = []
             this.historyWindowEntries = markRaw([])
             this.historyNextCursor = null
-            this.historyRevision = 0
+            this.historyRevision = ''
             this.lastCommittedCompactionEventId = null
             // B4：压缩过程态是消息级内存态，跨会话不带走
             this.clearCompactingMessages()
@@ -14120,7 +14136,9 @@ export const useAiStore = defineStore('ai', {
             // T6：按 runId 记录最大帧序号（reattach 时回传，服务端只补增量）
             const seq = frameSeq(frame)
             const seqRunId = frame.runId ?? message.runId ?? (ownedByActiveRound ? this.activeRunId : null)
-            if (seq !== null && seqRunId && seq <= (this.runSeq[seqRunId] ?? 0)) {
+            const appliedAnchor = seqRunId ? this.runSeq[seqRunId] : undefined
+            if (seq !== null && seqRunId && appliedAnchor !== undefined
+                && compareSeq(seq, appliedAnchor) <= 0) {
                 return
             }
 

@@ -163,7 +163,8 @@ export function cancelClientRequest(
 
 export interface AiHistoryPage extends AiHistory {
     nextCursor?: string
-    revision?: number
+    /** 后端 Long 十进制字符串；仅作游标代次，不做算术。 */
+    revision?: string
 }
 
 /** 无参数读取最近一页；latest 限定页大小，before 稳定向前翻页。 */

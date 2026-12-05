@@ -267,7 +267,7 @@ describe('R4 停止态不恢复挂起卡 + 探针原文零出口', { timeout: 20
       ],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: 9
+      archiveMaxSeq: '9'
     })
     store.loading = true
     await store.stop()
@@ -318,7 +318,7 @@ describe('R4 停止态不恢复挂起卡 + 探针原文零出口', { timeout: 20
       ],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: 9
+      archiveMaxSeq: '9'
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
 

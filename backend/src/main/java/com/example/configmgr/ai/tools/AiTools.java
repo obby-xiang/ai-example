@@ -19,6 +19,7 @@ import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.data.service.ConditionOperators;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
@@ -350,7 +351,7 @@ public class AiTools {
             ToolContext toolContext) {
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(
                 toolContext == null ? null : toolContext.getContext());
-        Long currentTaskId = envelope == null ? taskId : longOf(envelope.context().get("taskId"));
+        Long currentTaskId = envelope == null ? taskId : JsonValues.longValueExact(envelope.context().get("taskId"));
         return workspaceState(currentTaskId);
     }
 
@@ -477,7 +478,7 @@ public class AiTools {
         String runId = context == null ? null : stringOf(context.get("runId"));
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(context);
         Long continuationTaskId = Boolean.TRUE.equals(independent) || envelope == null ? null
-                : longOf(envelope.context().get("taskId"));
+                : JsonValues.longValueExact(envelope.context().get("taskId"));
         try {
             TaskService.CreateOutcome outcome = continuationTaskId == null
                     ? taskService.createIdempotent(taskType, effectiveTitle, runId)
@@ -542,20 +543,6 @@ public class AiTools {
 
     private static String stringOf(Object value) {
         return Objects.toString(value, null);
-    }
-
-    private static Long longOf(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value == null || StringUtils.isBlank(String.valueOf(value))) {
-            return null;
-        }
-        try {
-            return Long.valueOf(String.valueOf(value).trim());
-        } catch (NumberFormatException ex) {
-            return null;
-        }
     }
 
     // ==================== 作业发起：导出 / 预检查 / 导入 / 发布（确认门） ====================
@@ -834,17 +821,21 @@ public class AiTools {
      * 不通过本工具恢复旧条件步骤。表单提交不推进步骤，取消形成真实终态。
      */
     @Tool(name = AiToolNames.GENERATIVE_FORM, description = "在对话内渲染结构化表单并等待用户填写，只用于真实信息缺口，不用于已知信息、预填确认或取消后自动重问。"
+            + "form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，"
+            + "scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。"
             + "purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT/IMPORT 单选；导出筛选值在启动确认卡中核对，不使用本工具收集。"
             + "配置项已明确时直接使用 select_definitions。字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，"
             + "禁止 HTML、脚本和自定义属性；attachment 只能由用户上传，不得预填。"
             + "披露时保留完整当前 Schema 和联动能力，高级联动仍受后端白名单与闭集数据源校验。表单只收集值，不推进向导步骤；"
-            + "用户提交后的字段值在统一信封 message 中，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。")
+            + "用户提交后的字段值在统一信封 message 中，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。"
+            + "number 字段的取值、defaultValue/defaultFrom 与联动条件字面量一律用十进制字符串（如 \"10\"、\"10.5\"），"
+            + "min/max/step 仍是 JSON 数字。")
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.H)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String generativeForm(
-            @ToolParam(description = "通用表单对象：scenario/purpose/title/fields；字段与约束以当前 inputSchema 为准。"
+            @ToolParam(description = "通用表单对象：scenario（只能是 CLARIFY）/purpose/title/fields；字段与约束以当前 inputSchema 为准。"
                     + "基础类型含 attachment；不得自行添加当前 Schema 未披露的联动属性") FormSpec form) {
         return FRONTEND_STUB;
     }
@@ -864,7 +855,7 @@ public class AiTools {
      * @param fields   字段列表（1..20）
      */
     public record FormSpec(
-            @ToolParam(description = "场景：CLARIFY（信息不足时向用户澄清）") String scenario,
+            @ToolParam(description = "场景：只能是 CLARIFY（信息不足时向用户澄清），不得使用 FILTER 或其它值") String scenario,
             @ToolParam(description = "用途（选择/类型表单必须显式给）：SELECT_DEFINITIONS（收集配置项选择）/ "
                     + "TASK_TYPE（收集任务类型：只在类型未知时，单个 enum 单选 EXPORT/IMPORT）/ "
                     + "GENERAL_CLARIFY（通用澄清，缺省）。宿主按用途判断槽位是否已齐，"
@@ -891,16 +882,16 @@ public class AiTools {
      * @param label        字段标签（≤100 字符）
      * @param type         字段类型（白名单七型）
      * @param required     是否必填（缺省 false）
-     * @param defaultValue 默认值（类型必须与 {@code type} 相符；enum/multi_select 必须在选项内）
+     * @param defaultValue 默认值（类型必须与 {@code type} 相符；number 为十进制字符串；enum/multi_select 必须在选项内）
      * @param options      选项（enum/multi_select 必填，或改用 optionsFrom）
      * @param placeholder  占位提示（仅 text/number/date 可带）
      * @param variant      仅 text：{@code longText}（textarea 渲染，上限 2000）
      * @param minLength    text 最小长度
      * @param maxLength    text 最大长度（硬顶 200；longText 2000）
      * @param format       text 命名格式：email/tel/url/idcard（不接受正则）
-     * @param min          number 下限 / date 起始日（ISO）
-     * @param max          number 上限 / date 截止日（ISO）
-     * @param step         number 步长
+     * @param min          number 下限（JSON 数字）/ date 起始日（ISO）
+     * @param max          number 上限（JSON 数字）/ date 截止日（ISO）
+     * @param step         number 步长（JSON 数字）
      * @param integer      number 是否只允许整数
      * @param minItems     multi_select 最少选项数
      * @param maxItems     multi_select 最多选项数
@@ -915,16 +906,16 @@ public class AiTools {
             @ToolParam(description = "字段标签（≤100 字符）") String label,
             @ToolParam(description = "字段类型：text/number/boolean/date/enum/multi_select/attachment") String type,
             @ToolParam(description = "是否必填（缺省 false）", required = false) Boolean required,
-            @ToolParam(description = "默认值（类型必须与 type 相符；enum/multi_select 必须在选项内）", required = false) Object defaultValue,
+            @ToolParam(description = "默认值（类型必须与 type 相符；number 用十进制字符串；enum/multi_select 必须在选项内）", required = false) Object defaultValue,
             @ToolParam(description = "选项（enum/multi_select 必填，其余类型禁止带）", required = false) List<FormOption> options,
             @ToolParam(description = "占位提示（仅 text/number/date 可带，≤100 字符）", required = false) String placeholder,
             @ToolParam(description = "仅 text 可带的变体：longText（textarea，上限 2000）", required = false) String variant,
             @ToolParam(description = "text 最小长度", required = false) Integer minLength,
             @ToolParam(description = "text 最大长度（硬顶 200；longText 2000）", required = false) Integer maxLength,
             @ToolParam(description = "text 命名格式：email/tel/url/idcard（不接受正则）", required = false) String format,
-            @ToolParam(description = "number 下限 / date 起始日（yyyy-MM-dd）", required = false) Object min,
-            @ToolParam(description = "number 上限 / date 截止日（yyyy-MM-dd）", required = false) Object max,
-            @ToolParam(description = "number 步长（正数）", required = false) Double step,
+            @ToolParam(description = "number 下限（JSON 数字）/ date 起始日（yyyy-MM-dd）", required = false) Object min,
+            @ToolParam(description = "number 上限（JSON 数字）/ date 截止日（yyyy-MM-dd）", required = false) Object max,
+            @ToolParam(description = "number 步长（正数，JSON 数字）", required = false) Double step,
             @ToolParam(description = "number 是否只允许整数", required = false) Boolean integer,
             @ToolParam(description = "multi_select 最少选项数", required = false) Integer minItems,
             @ToolParam(description = "multi_select 最多选项数", required = false) Integer maxItems,
@@ -943,14 +934,15 @@ public class AiTools {
      *
      * @param key    依赖字段键（必须已在表单中声明，且不得是字段自身）
      * @param op     比较操作
-     * @param value  op=eq 时的比较值
-     * @param values op=in/notIn（至少 1 个）/ between（恰好 2 个）时的比较值数组
+     * @param value  op=eq 时的比较值（被引用字段为 number 时用十进制字符串）
+     * @param values op=in/notIn（至少 1 个）/ between（恰好 2 个）时的比较值数组（被引用字段为 number 时每项用十进制字符串）
      */
     public record FormCondition(
             @ToolParam(description = "依赖字段键（必须是本表单已声明的字段，不得自引用）") String key,
             @ToolParam(description = "比较操作：eq/in/notIn/empty/notEmpty/between") String op,
-            @ToolParam(description = "op=eq 时的比较值", required = false) Object value,
-            @ToolParam(description = "op=in/notIn 时至少 1 个比较值；op=between 时恰好 2 个比较值", required = false) List<Object> values) {
+            @ToolParam(description = "op=eq 时的比较值（被引用字段为 number 时必须是十进制字符串）", required = false) Object value,
+            @ToolParam(description = "op=in/notIn 时至少 1 个比较值；op=between 时恰好 2 个比较值"
+                    + "（被引用字段为 number 时每项必须是十进制字符串）", required = false) List<Object> values) {
     }
 
     /**
@@ -977,11 +969,11 @@ public class AiTools {
      * 默认值静态映射（联动原语 ⑤）。
      *
      * @param dependsOn 父字段键
-     * @param map       父值 → 本字段默认值（值类型必须与本字段 type 相符）
+     * @param map       父值 → 本字段默认值（值类型必须与本字段 type 相符；number 为十进制字符串）
      */
     public record FormDefaultFrom(
             @ToolParam(description = "父字段键（必须是本表单已声明的字段）") String dependsOn,
-            @ToolParam(description = "父值 → 默认值的静态映射") Map<String, Object> map) {
+            @ToolParam(description = "父值 → 默认值的静态映射（number 字段的默认值用十进制字符串）") Map<String, Object> map) {
     }
 
     /**

@@ -83,11 +83,11 @@ function armWrite(
   args: Record<string, unknown>,
   toolCallId = 't1'
 ): void {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   const message: ChatMessage = store.appendAssistantMessage()
   const frame: Extract<SseFrame, { type: 'frontend_tool_request' }> = {
     type: 'frontend_tool_request', toolCallId, name: 'replace_values',
-    args: JSON.stringify(args), runId: 'run-1', seq: 2
+    args: JSON.stringify(args), runId: 'run-1', seq: '2'
   }
   applyFrameToParts(message, frame)
 }
@@ -107,7 +107,7 @@ async function openPreview(
   const message = store.messages[0]!
   const frame = {
     type: 'frontend_tool_request', toolCallId: 't1', name: 'replace_values',
-    args: JSON.stringify(args), runId: 'run-1', seq: 2
+    args: JSON.stringify(args), runId: 'run-1', seq: '2'
   } as Extract<SseFrame, { type: 'frontend_tool_request' }>
   await store.openWritePreview(message, frame)
 }

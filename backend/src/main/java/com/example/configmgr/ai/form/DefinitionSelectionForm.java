@@ -15,6 +15,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.task.entity.Task;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
@@ -435,7 +436,7 @@ public class DefinitionSelectionForm extends HostForm {
             }
             JsonNode arguments = parseJson(pending.getArguments());
             JsonNode raw = arguments == null ? null : arguments.get("taskId");
-            Long navigated = longOf(raw);
+            Long navigated = JsonValues.longValueExact(raw);
             if (navigated != null && navigated == taskId) {
                 return true;
             }
@@ -480,7 +481,7 @@ public class DefinitionSelectionForm extends HostForm {
                 continue;
             }
             JsonNode arguments = parseJson(settled.getArguments());
-            Long argTask = longOf(arguments == null ? null : arguments.get("taskId"));
+            Long argTask = JsonValues.longValueExact(arguments == null ? null : arguments.get("taskId"));
             if (argTask == null || argTask != taskId) {
                 continue;
             }
@@ -527,26 +528,6 @@ public class DefinitionSelectionForm extends HostForm {
             }
         }
         return false;
-    }
-
-    /**
-     * JSON 整数/数字文本 → long；其它形状（小数/布尔/对象/数组/空）= {@code null}。
-     */
-    static Long longOf(JsonNode node) {
-        if (node == null || node.isNull() || node.isFloatingPointNumber() || node.isBoolean()) {
-            return null;
-        }
-        if (node.isIntegralNumber()) {
-            return node.asLong();
-        }
-        if (node.isTextual()) {
-            try {
-                return Long.parseLong(node.asText().trim());
-            } catch (NumberFormatException ex) {
-                return null;
-            }
-        }
-        return null;
     }
 
     /**

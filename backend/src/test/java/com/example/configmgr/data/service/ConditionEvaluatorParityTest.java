@@ -1,5 +1,6 @@
 package com.example.configmgr.data.service;
 
+import com.example.configmgr.definition.entity.ConfigField;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -19,6 +20,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 故两侧同时锁死（设计稿 §8 风险 12）。
  */
 class ConditionEvaluatorParityTest {
+
+    private static final Map<String, ConfigField.FieldType> TYPES = Map.of(
+            "code", ConfigField.FieldType.STRING,
+            "name", ConfigField.FieldType.STRING,
+            "region", ConfigField.FieldType.STRING,
+            "amount", ConfigField.FieldType.NUMBER,
+            "date", ConfigField.FieldType.DATE,
+            "note", ConfigField.FieldType.STRING);
 
     private static List<Map<String, Object>> rows() {
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -53,7 +62,7 @@ class ConditionEvaluatorParityTest {
     private static List<String> hits(QueryCondition condition) {
         List<String> names = new ArrayList<>();
         for (Map<String, Object> row : rows()) {
-            if (ConditionEvaluator.matches(row, condition)) {
+            if (ConditionEvaluator.matches(row, condition, TYPES)) {
                 names.add(String.valueOf(row.get("name")));
             }
         }
@@ -98,15 +107,16 @@ class ConditionEvaluatorParityTest {
 
     @Test
     void unknownOperatorThrowsInsteadOfSilentlyWidening() {
-        assertThatThrownBy(() -> ConditionEvaluator.matches(rows().get(0), condition("code", "BETWEEN", "1")))
+        assertThatThrownBy(() -> ConditionEvaluator.matches(rows().get(0), condition("code", "BETWEEN", "1"), TYPES))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("未知的查询条件操作符");
     }
 
     @Test
     void emptyConditionMatchesEveryRow() {
-        assertThat(ConditionEvaluator.matches(new LinkedHashMap<>(), null)).isTrue();
-        assertThat(ConditionEvaluator.matches(row("X", "x", "XN", "1", null, null), new QueryCondition())).isTrue();
+        assertThat(ConditionEvaluator.matches(new LinkedHashMap<>(), null, Map.of())).isTrue();
+        assertThat(ConditionEvaluator.matches(row("X", "x", "XN", "1", null, null), new QueryCondition(), TYPES))
+                .isTrue();
     }
 
 }

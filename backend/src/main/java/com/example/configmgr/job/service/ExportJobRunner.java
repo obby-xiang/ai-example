@@ -8,6 +8,7 @@ import com.example.configmgr.data.service.ConditionEvaluator;
 import com.example.configmgr.data.service.ConfigDataService;
 import com.example.configmgr.data.service.QueryCondition;
 import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
 import com.example.configmgr.export.filter.ExportFilterQueryMapper;
@@ -281,11 +282,15 @@ public class ExportJobRunner {
     private List<Map<String, Object>> filterRows(Job job, ConfigDefinition def, QueryCondition cond,
                                                  List<ConfigDataRow> allRows, Long itemId, RunState state,
                                                  ItemState item, List<Map<String, Object>> filtered) throws Exception {
+        Map<String, ConfigField.FieldType> fieldTypes = cond == null ? Map.of() : ConditionEvaluator.fieldTypes(def);
+        if (cond != null) {
+            ConditionEvaluator.validate(cond, fieldTypes);
+        }
         for (ConfigDataRow r : allRows) {
             item.rowsSeen++;
             Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
             });
-            if (!ConditionEvaluator.matches(data, cond)) {
+            if (!ConditionEvaluator.matches(data, cond, fieldTypes)) {
                 continue;
             }
             filtered.add(data);

@@ -49,7 +49,7 @@ function inboxSnapshot(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0
+    archiveMaxSeq: '0'
   }
 }
 
@@ -225,7 +225,7 @@ describe('M-18 建卡失败 + 回灌（C1：先提交，成功续流）', () => 
 
     // 续流到终帧：本轮正常收口（挂起态不会被永久锁住）
     const sink = reattach as unknown as SseFrameHandlers
-    sink.onFrame?.({ type: 'done', runId: 'run-m18', seq: 9 } as SseFrame)
+    sink.onFrame?.({ type: 'done', runId: 'run-m18', seq: '9' } as SseFrame)
     await flushPromises()
     expect(store.suspended).toBe(false)
   })
@@ -592,16 +592,16 @@ describe('N4 帧归属先于 seq 记账', () => {  it('N4 原始：旧宿主的�
     hostA.done = true
 
     const round = await startRound(store, '新一轮')
-    round.transport.emit({ type: 'start', runId: 'run-B', seq: 1 } as SseFrame)
+    round.transport.emit({ type: 'start', runId: 'run-B', seq: '1' } as SseFrame)
     await flushPromises()
-    expect(store.runSeq['run-B']).toBe(1)
+    expect(store.runSeq['run-B']).toBe('1')
 
     // 旧宿主上的迟到帧（无 runId、seq=7）：归属不是本轮 ⇒ 不得写进新 run 的帧序号锚点
     // （帧门上游本就会按连接身份丢弃这类帧；这里直接对 handleFrame 断言"归属先于 seq 记账"的顺序）
-    store.handleFrame({ type: 'delta', text: '迟到帧', seq: 7 } as SseFrame, hostA.id)
+    store.handleFrame({ type: 'delta', text: '迟到帧', seq: '7' } as SseFrame, hostA.id)
     await flushPromises()
 
-    expect(store.runSeq['run-B']).toBe(1)
+    expect(store.runSeq['run-B']).toBe('1')
 
     round.transport.close({ terminal: true })
     await round.sending
@@ -613,11 +613,11 @@ describe('N4 帧归属先于 seq 记账', () => {  it('N4 原始：旧宿主的�
     store.historyLoaded = true
 
     const round = await startRound(store, '正常一轮')
-    round.transport.emit({ type: 'start', runId: 'run-ok', seq: 1 } as SseFrame)
-    round.transport.emit({ type: 'delta', text: '正文', seq: 2 } as SseFrame)
+    round.transport.emit({ type: 'start', runId: 'run-ok', seq: '1' } as SseFrame)
+    round.transport.emit({ type: 'delta', text: '正文', seq: '2' } as SseFrame)
     await flushPromises()
 
-    expect(store.runSeq['run-ok']).toBe(2)
+    expect(store.runSeq['run-ok']).toBe('2')
 
     round.transport.close({ terminal: true })
     await round.sending
@@ -711,7 +711,7 @@ describe('N-1（Minor）停止后历史重载：await 后只比对轮次纪元',
     const loading = store.loadHistory()
 
     // 未停止：await 期间起了续收连接（roundEpoch 未变，但 currentAbort 从 null 变为在途）
-    void store.resumeSnapshotStream('run-live', 0, host.id, false)
+    void store.resumeSnapshotStream('run-live', '0', host.id, false)
     await Promise.resolve()
 
     history.resolve({

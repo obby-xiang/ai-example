@@ -23,7 +23,7 @@ const api = vi.hoisted(() => ({
   listJobs: vi.fn(),
   getIssues: vi.fn(),
   listDefinitions: vi.fn(),
-  countData: vi.fn(),
+
   createJob: vi.fn(),
   cancel: vi.fn(),
   health: vi.fn(),
@@ -67,7 +67,7 @@ vi.mock('@/api/ai', () => ({ aiApi: api }))
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: { listJobs: api.listJobs, getIssues: api.getIssues, createJob: api.createJob } }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
-vi.mock('@/api/data', () => ({ dataApi: { countData: api.countData } }))
+vi.mock('@/api/data', () => ({ dataApi: {} }))
 vi.mock('@/router', () => ({
   default: { push: async () => undefined },
   ROUTE_NAMES: new Proxy({}, { get: (_target, key) => String(key) })
@@ -117,7 +117,6 @@ beforeEach(() => {
   api.getIssues.mockResolvedValue({ content: [] })
   api.createJob.mockResolvedValue({ id: 99 })
   api.listDefinitions.mockResolvedValue([CURRENCY_DEF])
-  api.countData.mockResolvedValue({ count: 0 })
   api.cancel.mockResolvedValue({})
 })
 

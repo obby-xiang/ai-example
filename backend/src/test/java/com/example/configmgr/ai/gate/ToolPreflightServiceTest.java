@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -141,6 +142,43 @@ class ToolPreflightServiceTest {
 
 		assertThat(report.pass()).isFalse();
 		assertThat(report.target()).containsEntry("taskId", null);
+	}
+
+	@Test
+	void exportInputAndPreflightTaskIdAcceptOnlyExactDecimalIntegers() {
+		// 数学精确整数（1.0 / 2.0）按规范整数解析：不得因浮点形态被拒，也不得保留 ".0"
+		ExportJobInput exact = ToolPreflightService.readExportInput(
+				"{\"taskId\":5.0,\"revision\":2.0,\"items\":[],\"fingerprint\":\"f\"}");
+		assertThat(exact.taskId()).isEqualTo(5L);
+		assertThat(exact.revision()).isEqualTo(2L);
+
+		// 小数（不截断）、布尔、缺失、超 Long 范围：一律拒绝
+		for (String args : List.of(
+				"{\"taskId\":5.9,\"revision\":1,\"items\":[],\"fingerprint\":\"f\"}",
+				"{\"taskId\":5,\"revision\":1.9,\"items\":[],\"fingerprint\":\"f\"}",
+				"{\"taskId\":true,\"revision\":1,\"items\":[],\"fingerprint\":\"f\"}",
+				"{\"taskId\":5,\"items\":[],\"fingerprint\":\"f\"}",
+				"{\"taskId\":18446744073709551621,\"revision\":1,\"items\":[],\"fingerprint\":\"f\"}")) {
+			assertThatThrownBy(() -> ToolPreflightService.readExportInput(args))
+				.as(args)
+				.isInstanceOf(IllegalArgumentException.class);
+		}
+
+		// 预检入口：5.0 取任务 5，args 规范为十进制文本 "5"；5.9 不得截断成 5
+		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));
+		ToolPreflightService.PreflightReport integral = this.service.inspect("start_publish", "{\"taskId\":5.0}");
+		assertThat(integral.checks().getFirst().pass()).isTrue();
+		assertThat(integral.checks().getFirst().args()).containsEntry("taskId", "5");
+
+		ToolPreflightService.PreflightReport fractional = this.service.inspect("start_publish", "{\"taskId\":5.9}");
+		assertThat(fractional.checks().getFirst().pass()).isFalse();
+		assertThat(fractional.checks().getFirst().args()).containsEntry("taskId", null);
+
+		// argsOf 本身：1.0 规范为 "1"，1.9 不得截断为 "1"
+		Map<String, Object> canonical = ToolPreflightService.argsOf("taskId", 1.0d);
+		assertThat(canonical).containsEntry("taskId", "1");
+		Map<String, Object> truncated = ToolPreflightService.argsOf("taskId", 1.9d);
+		assertThat(truncated).containsEntry("taskId", null);
 	}
 
 	@Test

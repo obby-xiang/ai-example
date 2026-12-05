@@ -66,7 +66,7 @@ function requestFrame(
   toolCallId: string,
   name: string,
   runId: string,
-  seq = 2,
+  seq = '2',
   args = '{}'
 ) {
   return {
@@ -80,7 +80,7 @@ function requestFrame(
   }
 }
 
-function resultFrame(toolCallId: string, name: string, runId: string, seq = 3) {
+function resultFrame(toolCallId: string, name: string, runId: string, seq = '3') {
   return {
     type: 'frontend_tool_result' as const,
     toolCallId,
@@ -101,7 +101,7 @@ function snapshot(overrides: Partial<AiRunCurrent> = {}): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: 0,
+    archiveMaxSeq: '0',
     ...overrides
   }
 }
@@ -169,9 +169,9 @@ describe('① 回放按 toolCallId 与快照对账：已非 PENDING 只补展示
     })
 
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-gate', seq: 1 })
-      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId, 2, '{"step":"EXPORT"}'))
-      handlers.onFrame(resultFrame('tc-step', 'confirm_step', runId, 3))
+      handlers.onFrame({ type: 'start', runId, sessionId: 's-gate', seq: '1' })
+      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId, '2', '{"step":"EXPORT"}'))
+      handlers.onFrame(resultFrame('tc-step', 'confirm_step', runId, '3'))
       return new Promise(() => {})
     })
 
@@ -211,10 +211,10 @@ describe('① 回放按 toolCallId 与快照对账：已非 PENDING 只补展示
     frontendTools.executeFrontendTool.mockResolvedValue(SUCCESS)
 
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-gate2', seq: 1 })
-      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId, 2, '{"step":"EXPORT"}'))
-      handlers.onFrame(resultFrame('tc-step', 'confirm_step', runId, 3))
-      handlers.onFrame(requestFrame('tc-cond', 'set_condition', runId, 4, '{"defCode":"DEMO","conditions":{}}'))
+      handlers.onFrame({ type: 'start', runId, sessionId: 's-gate2', seq: '1' })
+      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId, '2', '{"step":"EXPORT"}'))
+      handlers.onFrame(resultFrame('tc-step', 'confirm_step', runId, '3'))
+      handlers.onFrame(requestFrame('tc-cond', 'set_condition', runId, '4', '{"defCode":"DEMO","conditions":{}}'))
       return new Promise(() => {})
     })
 
@@ -260,7 +260,7 @@ describe('② confirm_step 幂等：目标步骤已达就不重复推进', () =>
     })
     store.activeRunId = 'run-step'
 
-    await store.runFrontendTool(host, requestFrame('tc-idem', 'confirm_step', 'run-step', 2, '{"step":"EXPORT"}'))
+    await store.runFrontendTool(host, requestFrame('tc-idem', 'confirm_step', 'run-step', '2', '{"step":"EXPORT"}'))
 
     expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
     expect(api.frontendToolResult).toHaveBeenCalledWith(
@@ -293,7 +293,7 @@ describe('② confirm_step 幂等：目标步骤已达就不重复推进', () =>
     })
     store.activeRunId = 'run-step2'
 
-    await store.runFrontendTool(host, requestFrame('tc-adv', 'confirm_step', 'run-step2', 2, '{"step":"EXPORT"}'))
+    await store.runFrontendTool(host, requestFrame('tc-adv', 'confirm_step', 'run-step2', '2', '{"step":"EXPORT"}'))
 
     expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
   })
@@ -324,9 +324,9 @@ describe('③ 快照条目不可用：有副作用工具保守不执行 + 可恢
     })
 
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-untrusted', seq: 1 })
-      handlers.onFrame(requestFrame('tc-write', 'set_condition', runId, 2, '{"defCode":"DEMO","conditions":{}}'))
-      handlers.onFrame(requestFrame('tc-read', 'read_sheet_summary', runId, 4, '{"defCode":"DEMO"}'))
+      handlers.onFrame({ type: 'start', runId, sessionId: 's-untrusted', seq: '1' })
+      handlers.onFrame(requestFrame('tc-write', 'set_condition', runId, '2', '{"defCode":"DEMO","conditions":{}}'))
+      handlers.onFrame(requestFrame('tc-read', 'read_sheet_summary', runId, '4', '{"defCode":"DEMO"}'))
       return new Promise(() => {})
     })
 

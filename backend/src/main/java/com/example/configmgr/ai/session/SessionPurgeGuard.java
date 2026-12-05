@@ -164,8 +164,8 @@ public class SessionPurgeGuard {
         if (anchor == null) {
             anchor = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
             anchor.put("sessionId", sessionId);
-            anchor.put("tenantId", identity.tenantId());
-            anchor.put("userId", identity.userId());
+            anchor.put("tenantId", String.valueOf(identity.tenantId()));
+            anchor.put("userId", String.valueOf(identity.userId()));
         }
         anchor.put("purging", true);
         anchor.put("purgingOwner", purgeOwnerPrefix(purgeId));

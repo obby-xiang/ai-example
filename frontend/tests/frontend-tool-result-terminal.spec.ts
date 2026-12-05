@@ -146,13 +146,13 @@ function suspendedFrontendSnapshot(): AiRunCurrent {
     ],
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: 7
+    archiveMaxSeq: '7'
   }
 }
 
 /** 驱动一条 generative_form 的 frontend_tool_request 帧（合法 schema → 武装 activeForm）。 */
 function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g1'): ChatMessage {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
   const assistant = store.appendAssistantMessage()
   store.handleFrame({
     type: 'frontend_tool_request',
@@ -161,7 +161,7 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
     args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
     timeoutSeconds: 120,
     runId: 'run-1',
-    seq: 2
+    seq: '2'
   })
   return assistant
 }
@@ -256,7 +256,7 @@ describe('F1 ② store 链路级：handleFrame 收 frontend_tool_result 终帧',
       executed: false,
       status: 'FRONTEND_CANCELLED',
       result: '用户取消了该前端操作',
-      seq: 3
+      seq: '3'
     })
 
     // 终态由 applyFrameToParts 单点落段（GF 的 status 写段不再依赖 applyFrontendToolTerminal）
@@ -282,7 +282,7 @@ describe('F1 ② store 链路级：handleFrame 收 frontend_tool_result 终帧',
       status: 'FRONTEND_RESULT',
       messageId: 'tool-g1',
       result: '{"k":"v"}',
-      seq: 3
+      seq: '3'
     })
 
     expect(soleToolPart(assistant)).toMatchObject({
@@ -315,7 +315,7 @@ describe('F1 ② store 链路级：handleFrame 收 frontend_tool_result 终帧',
       executed: false,
       status: 'TIMEOUT',
       result: '未在 120 秒内收到前端回执',
-      seq: 8
+      seq: '8'
     }, host.id)
 
     expect(soleToolPart(host)).toMatchObject({
@@ -341,7 +341,7 @@ describe('F2：帧路径段终态的单写点（applyFrameToParts）与终态收
       executed: false,
       status: 'FRONTEND_CANCELLED',
       result: '用户取消了该前端操作',
-      seq: 3
+      seq: '3'
     })
 
     // 帧路径不再有第二个写点（GF 的 status 写段随之不再依赖它）
@@ -362,7 +362,7 @@ describe('F2：帧路径段终态的单写点（applyFrameToParts）与终态收
       executed: false,
       status: 'FRONTEND_CANCELLED',
       result: '用户取消了该前端操作',
-      seq: 3
+      seq: '3'
     })
     const before = { ...soleToolPart(assistant) }
 
@@ -460,11 +460,11 @@ describe('批3③a T3：hasDecidedPendingResidue 对 unknown / failed 段的拦�
 describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FRONTEND 工具重投不重执行）', () => {
   it('frontend_tool_request 重投（已决 succeeded）：执行器不被二次调用、段不被改回 pending', async () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const assistant = store.appendAssistantMessage()
     store.handleFrame({
       type: 'frontend_tool_request', toolCallId: 'r1', name: 'probe.tool', args: '{}',
-      timeoutSeconds: 120, runId: 'run-1', seq: 2
+      timeoutSeconds: 120, runId: 'run-1', seq: '2'
     })
     await vi.waitFor(() => expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1))
     expect(soleToolPart(assistant)).toMatchObject({ status: 'succeeded', requiresAction: false })
@@ -472,7 +472,7 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
     // 重投（新 seq）：已决守卫必须拦截 —— 不二次执行、终态不被改写、挂起语义不复活
     store.handleFrame({
       type: 'frontend_tool_request', toolCallId: 'r1', name: 'probe.tool', args: '{}',
-      timeoutSeconds: 120, runId: 'run-1', seq: 3
+      timeoutSeconds: 120, runId: 'run-1', seq: '3'
     })
     await Promise.resolve()
     await Promise.resolve()
@@ -492,7 +492,7 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
 
     store.handleFrame({
       type: 'frontend_tool_request', toolCallId: 'u1', name: 'probe.tool', args: '{}',
-      timeoutSeconds: 120, runId: 'run-1', seq: 2
+      timeoutSeconds: 120, runId: 'run-1', seq: '2'
     })
     await Promise.resolve()
     await Promise.resolve()
@@ -514,7 +514,7 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
     store.handleFrame({
       type: 'suspended',
       runId: 'run-1',
-      seq: 2,
+      seq: '2',
       toolCalls: [{ toolCallId: 'f1', name: 'probe.tool', type: 'function', kind: 'FRONTEND', arguments: '{}', status: 'PENDING', executed: false }]
     })
     expect(soleToolPart(assistant)).toMatchObject({ status: 'failed', requiresAction: false })
@@ -531,7 +531,7 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
 
     store.handleFrame({
       type: 'confirm_request', toolCallId: 'c1', name: 'danger_tool',
-      args: '{}', seq: 2
+      args: '{}', seq: '2'
     })
     expect(soleToolPart(assistant)).toMatchObject({ status: 'cancelled', requiresAction: false })
     expect(assistant.pendingCall).toBeNull()
@@ -542,7 +542,7 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
     const assistant = armGenerativeForm(store, 'g1')
     store.handleFrame({
       type: 'frontend_tool_result', toolCallId: 'g1', name: 'generative_form',
-      executed: false, status: 'FRONTEND_CANCELLED', result: '用户取消了该前端操作', seq: 3
+      executed: false, status: 'FRONTEND_CANCELLED', result: '用户取消了该前端操作', seq: '3'
     })
     expect(soleToolPart(assistant)).toMatchObject({ status: 'cancelled', requiresAction: false })
     expect(store.activeForm).toBeNull()
@@ -551,7 +551,7 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
     store.handleFrame({
       type: 'frontend_tool_request', toolCallId: 'g1', name: 'generative_form',
       args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
-      timeoutSeconds: 120, runId: 'run-1', seq: 4
+      timeoutSeconds: 120, runId: 'run-1', seq: '4'
     })
     expect(store.activeForm).toBeNull()
     expect(soleToolPart(assistant)).toMatchObject({ status: 'cancelled', requiresAction: false })
@@ -559,11 +559,11 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
 
   it('收窄面：未决 toolCallId 的首轮 frontend_tool_request 照常执行（闸不误拦）', async () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const assistant = store.appendAssistantMessage()
     store.handleFrame({
       type: 'frontend_tool_request', toolCallId: 'n1', name: 'probe.tool', args: '{}',
-      timeoutSeconds: 120, runId: 'run-1', seq: 2
+      timeoutSeconds: 120, runId: 'run-1', seq: '2'
     })
     await vi.waitFor(() => expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1))
     expect(soleToolPart(assistant)).toMatchObject({ status: 'succeeded', requiresAction: false })
@@ -574,7 +574,7 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
 describe('批3③b D10：轮次失配丢弃（stop 后在途 executeFrontendTool 不写段、不回灌）', () => {
   it('执行器晚于轮次句柄替换返回 ⇒ 段不被终态覆盖、回灌 POST 不发', async () => {
     const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: 1 })
+    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const assistant = store.appendAssistantMessage()
     let resolveExecution!: (value: unknown) => void
     frontendTools.executeFrontendTool.mockImplementation(() => new Promise((resolve) => {
@@ -582,7 +582,7 @@ describe('批3③b D10：轮次失配丢弃（stop 后在途 executeFrontendTool
     }))
     store.handleFrame({
       type: 'frontend_tool_request', toolCallId: 'r1', name: 'probe.tool', args: '{}',
-      timeoutSeconds: 120, runId: 'run-1', seq: 2
+      timeoutSeconds: 120, runId: 'run-1', seq: '2'
     })
     // 开跑落 running 属正常（校验点只在 await 返回之后）
     await vi.waitFor(() => expect(soleToolPart(assistant).status).toBe('running'))

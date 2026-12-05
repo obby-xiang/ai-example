@@ -72,8 +72,8 @@ export interface Task {
     status: TaskStatus
     /** 任务级设置的 JSON 字符串（含 importMode） */
     settingsJson?: string | null
-    /** 乐观锁版本（@Version） */
-    version?: number
+    /** 乐观锁版本（@Version Long，十进制字符串） */
+    version?: string
     items: TaskItem[]
     createdAt?: string
     updatedAt?: string
@@ -88,7 +88,8 @@ export interface TaskFile {
     fileType: 'TEMPLATE' | 'UPLOAD' | 'EXPORT' | string
     fileName?: string | null
     rowCount?: number | null
-    version?: number
+    /** @Version Long，十进制字符串 */
+    version?: string
     createdAt?: string
     updatedAt?: string
 }

@@ -118,11 +118,12 @@ public class AiConfigService {
     public static final String BOUND_PROVIDER_MISSING_REASON =
             "AI 默认供应商不存在：请在「设置 → AI」重新选择默认模型";
 
-    private static final ObjectReader REQUEST_EXTRA_BODY_READER = AiJsonUtils.OBJECT_MAPPER.reader()
-            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-
     private static final TypeReference<LinkedHashMap<String, Object>> REQUEST_EXTRA_BODY_TYPE = new TypeReference<>() {
     };
+
+    private static final ObjectReader REQUEST_EXTRA_BODY_READER = AiJsonUtils.OBJECT_MAPPER
+            .readerFor(REQUEST_EXTRA_BODY_TYPE)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private final AiProviderRepository providerRepository;
 
@@ -560,11 +561,11 @@ public class AiConfigService {
             return Map.of();
         }
         try {
-            com.fasterxml.jackson.databind.JsonNode root = REQUEST_EXTRA_BODY_READER.readTree(raw);
-            if (root == null || !root.isObject()) {
+            Map<String, Object> body = REQUEST_EXTRA_BODY_READER.readValue(raw);
+            if (body == null) {
                 throw new IllegalArgumentException("Configured requestExtraBody must be a JSON object");
             }
-            return AiJsonUtils.OBJECT_MAPPER.convertValue(root, REQUEST_EXTRA_BODY_TYPE);
+            return body;
         } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw new IllegalArgumentException("Configured requestExtraBody must be a JSON object", ex);
         }

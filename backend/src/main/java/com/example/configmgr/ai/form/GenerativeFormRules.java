@@ -51,7 +51,7 @@ import java.util.regex.Pattern;
  * <tr><td>{@code format}</td><td>否</td><td>仅 {@code text}；命名格式枚举 {@code email/tel/url/idcard}，<b>不接受模型自带正则</b></td></tr>
  * <tr><td>{@code min/max/step/integer}</td><td>否</td><td>number 的数值约束；date 只接受 {@code min/max}（ISO 日期）</td></tr>
  * <tr><td>{@code minItems/maxItems}</td><td>否</td><td>仅 {@code multi_select}</td></tr>
- * <tr><td>{@code visibleWhen/requiredWhen/disabledWhen}</td><td>否</td><td>联动条件 {@code {key,op,value|values}}，op ∈ {@code eq/in/notIn/empty/notEmpty/between}</td></tr>
+ * <tr><td>{@code visibleWhen/requiredWhen/disabledWhen}</td><td>否</td><td>联动条件 {@code {key,op,value|values}}，op ∈ {@code eq/in/notIn/empty/notEmpty/between}；被引用字段为 {@code number} 时字面量是十进制字符串，按 {@link BigDecimal} 精确比较（其它类型按文本）</td></tr>
  * <tr><td>{@code optionsFrom}</td><td>否</td><td>选项级联：静态映射 {@code {dependsOn,map}} 或注册数据源 {@code {dependsOn,sourceId}}</td></tr>
  * <tr><td>{@code defaultFrom}</td><td>否</td><td>默认值静态映射 {@code {dependsOn,map}}</td></tr>
  * </table>
@@ -256,6 +256,9 @@ public final class GenerativeFormRules {
 
     private static final Pattern IDCARD_PATTERN = Pattern.compile("^(\\d{15}|\\d{17}[\\dXx])$");
 
+    /** number 值：十进制字符串（不接受 JSON 数字，避免 JS Number 精度丢失）。 */
+    private static final Pattern DECIMAL_TEXT_PATTERN = Pattern.compile("^-?\\d+(?:\\.\\d+)?$");
+
     /**
      * 日期口径：严格 ISO（{@code yyyy-MM-dd}，月/日必须两位，非法日历日拒绝 —— 如 2026-02-30）。
      */
@@ -444,11 +447,11 @@ public final class GenerativeFormRules {
         for (Map.Entry<String, JsonNode> entry : fields.get().entrySet()) {
             String key = entry.getKey();
             JsonNode field = entry.getValue();
-            if (!isVisible(field, values)) {
+            if (!isVisible(field, values, fields.get())) {
                 // 显隐联动：不可见字段既不必填，也不复核（前端不渲染、不提交它的值）
                 continue;
             }
-            boolean required = isRequired(field, values);
+            boolean required = isRequired(field, values, fields.get());
             JsonNode value = values.get(key);
             if (value == null || value.isNull()) {
                 if (required) {
@@ -789,9 +792,13 @@ public final class GenerativeFormRules {
     private static List<FormIssue> numberBoundIssues(String at, String key, JsonNode min, JsonNode max,
                                                      JsonNode step, JsonNode integer) {
         List<FormIssue> issues = new ArrayList<>();
+        boolean boundIsString = (min != null && min.isTextual()) || (max != null && max.isTextual());
         BigDecimal minValue = finiteDecimalOrNull(min);
         BigDecimal maxValue = finiteDecimalOrNull(max);
-        if ((min != null && minValue == null) || (max != null && maxValue == null)) {
+        if (boundIsString) {
+            issues.add(FormIssue.field(key, FormIssueCodes.FIELD_NUMBER_BOUND_INVALID,
+                    at + ".min/max 必须是 JSON 数字，不接受字符串"));
+        } else if ((min != null && minValue == null) || (max != null && maxValue == null)) {
             issues.add(FormIssue.field(key, FormIssueCodes.FIELD_NUMBER_BOUND_INVALID,
                     at + ".min/max 必须是有限数字（NaN/Infinity/1e999 这类值不接受）"));
         } else if (minValue != null && maxValue != null && minValue.compareTo(maxValue) > 0) {
@@ -896,9 +903,9 @@ public final class GenerativeFormRules {
         switch (type) {
             case "text" -> issues.addAll(defaultTextIssues(value, prefix, key, field));
             case "number" -> {
-                if (!value.isNumber()) {
+                if (!value.isTextual() || !DECIMAL_TEXT_PATTERN.matcher(value.asText()).matches()) {
                     issues.add(FormIssue.field(key, FormIssueCodes.DEFAULT_TYPE_MISMATCH,
-                            prefix + " 期望 number（JSON 数字），实际是" + typeName(value)));
+                            prefix + " 期望十进制数字符串，实际是" + typeName(value)));
                 }
             }
             case "boolean" -> {
@@ -971,14 +978,14 @@ public final class GenerativeFormRules {
 
     private static List<FormIssue> linkageIssues(JsonNode fields) {
         List<FormIssue> issues = new ArrayList<>();
-        Map<String, Integer> indexByKey = new LinkedHashMap<>();
+        Map<String, JsonNode> fieldByKey = new LinkedHashMap<>();
         Set<String> declared = new LinkedHashSet<>();
         for (int i = 0; i < fields.size(); i++) {
             JsonNode field = fields.get(i);
             String key = textOrNull(field.get("key"));
             if (StringUtils.isNotBlank(key)) {
                 declared.add(key);
-                indexByKey.putIfAbsent(key, i);
+                fieldByKey.putIfAbsent(key, field);
             }
         }
         Map<String, Set<String>> deps = new LinkedHashMap<>();
@@ -991,7 +998,7 @@ public final class GenerativeFormRules {
             if (StringUtils.isBlank(key)) {
                 continue;
             }
-            issues.addAll(linkageFieldIssues(field, i, key, declared, deps.get(key)));
+            issues.addAll(linkageFieldIssues(field, i, key, declared, deps.get(key), fieldByKey));
         }
         issues.addAll(cycleIssues(deps));
         issues.addAll(depthIssues(deps));
@@ -999,7 +1006,7 @@ public final class GenerativeFormRules {
     }
 
     private static List<FormIssue> linkageFieldIssues(JsonNode field, int index, String key, Set<String> declared,
-                                                      Set<String> depsOfField) {
+                                                      Set<String> depsOfField, Map<String, JsonNode> fieldByKey) {
         List<FormIssue> issues = new ArrayList<>();
         String at = "fields[" + index + "]";
         for (String attr : List.of("visibleWhen", "requiredWhen", "disabledWhen")) {
@@ -1007,7 +1014,7 @@ public final class GenerativeFormRules {
             if (condition == null) {
                 continue;
             }
-            issues.addAll(conditionIssues(attr, condition, at, key, declared, depsOfField));
+            issues.addAll(conditionIssues(attr, condition, at, key, declared, depsOfField, fieldByKey));
         }
         JsonNode optionsFrom = field.get("optionsFrom");
         if (optionsFrom != null) {
@@ -1034,7 +1041,8 @@ public final class GenerativeFormRules {
     }
 
     private static List<FormIssue> conditionIssues(String attr, JsonNode condition, String at, String key,
-                                                   Set<String> declared, Set<String> depsOfField) {
+                                                   Set<String> declared, Set<String> depsOfField,
+                                                   Map<String, JsonNode> fieldByKey) {
         String where = at + "." + attr;
         List<FormIssue> issues = conditionReferenceIssues(condition, where, key, declared, depsOfField);
         String op = textOrNull(condition.get("op"));
@@ -1043,7 +1051,11 @@ public final class GenerativeFormRules {
                     where + ".op=" + op + " 不在支持的操作内（" + String.join("/", sorted(CONDITION_OPS)) + "）"));
             return issues;
         }
-        issues.addAll(conditionValueIssues(condition.get("value"), condition.get("values"), where, key, op));
+        String ref = textOrNull(condition.get("key"));
+        JsonNode referenced = ref == null ? null : fieldByKey.get(ref);
+        boolean numberReference = referenced != null && "number".equals(textOrNull(referenced.get("type")));
+        issues.addAll(conditionValueIssues(condition.get("value"), condition.get("values"), where, key, op,
+                numberReference));
         return issues;
     }
 
@@ -1077,25 +1089,31 @@ public final class GenerativeFormRules {
     }
 
     private static List<FormIssue> conditionValueIssues(JsonNode value, JsonNode values, String where, String key,
-                                                        String op) {
+                                                        String op, boolean numberReference) {
         List<FormIssue> issues = new ArrayList<>();
         switch (op) {
             case "eq" -> {
                 if (value == null) {
                     issues.add(FormIssue.field(key, FormIssueCodes.LINKAGE_CONDITION_INVALID,
                             where + " op=eq 必须带 value"));
+                } else if (numberReference) {
+                    issues.addAll(numberLiteralIssue(value, where + ".value", key));
                 }
             }
             case "in", "notIn" -> {
                 if (values == null || !values.isArray() || values.isEmpty()) {
                     issues.add(FormIssue.field(key, FormIssueCodes.LINKAGE_CONDITION_INVALID,
                             where + " op=" + op + " 必须带非空 values 数组"));
+                } else if (numberReference) {
+                    issues.addAll(numberLiteralIssues(values, where + ".values", key));
                 }
             }
             case "between" -> {
                 if (values == null || !values.isArray() || values.size() != 2) {
                     issues.add(FormIssue.field(key, FormIssueCodes.LINKAGE_CONDITION_INVALID,
                             where + " op=between 必须带两个元素的 values 数组"));
+                } else if (numberReference) {
+                    issues.addAll(numberLiteralIssues(values, where + ".values", key));
                 }
             }
             default -> {
@@ -1103,6 +1121,30 @@ public final class GenerativeFormRules {
             }
         }
         return issues;
+    }
+
+    /**
+     * number 字段的联动字面量：十进制字符串（与 number 回灌值同一口径），JSON 数字与其它类型一律拒绝。
+     */
+    private static List<FormIssue> numberLiteralIssues(JsonNode literalOrArray, String where, String key) {
+        List<FormIssue> issues = new ArrayList<>();
+        if (literalOrArray.isArray()) {
+            for (int i = 0; i < literalOrArray.size(); i++) {
+                issues.addAll(numberLiteralIssue(literalOrArray.get(i), where + "[" + i + "]", key));
+            }
+            return issues;
+        }
+        issues.addAll(numberLiteralIssue(literalOrArray, where, key));
+        return issues;
+    }
+
+    private static List<FormIssue> numberLiteralIssue(JsonNode literal, String where, String key) {
+        if (literal != null && literal.isTextual() && DECIMAL_TEXT_PATTERN.matcher(literal.asText()).matches()) {
+            return List.of();
+        }
+        return List.of(FormIssue.field(key, FormIssueCodes.LINKAGE_CONDITION_INVALID,
+                where + " 必须是十进制字符串（被引用字段是 number；例：\"10\"），实际是"
+                        + typeName(literal) + "：" + literal));
     }
 
     private static List<FormIssue> optionsFromIssues(JsonNode optionsFrom, String at, String key, JsonNode field,
@@ -1174,7 +1216,7 @@ public final class GenerativeFormRules {
             JsonNode value = entry.getValue();
             boolean ok = switch (type) {
                 case "text", "date", "enum", "attachment" -> value.isTextual();
-                case "number" -> value.isNumber();
+                case "number" -> value.isTextual() && DECIMAL_TEXT_PATTERN.matcher(value.asText()).matches();
                 case "boolean" -> value.isBoolean();
                 case "multi_select" -> value.isArray();
                 default -> false;
@@ -1330,13 +1372,35 @@ public final class GenerativeFormRules {
     }
 
     /**
-     * JSON 数字是否为精确整数（{@code 2.0} 算整数；{@code 2.2} 不算；大整数不丢位）。
+     * 联动字面量与 number 回灌值 → 精确 {@link BigDecimal}：十进制字符串（number 值的线上形态）
+     * 与 JSON 数字都接受；空值、非十进制文本、NaN/±Infinity 返回 {@code null}。
+     *
+     * <p>number 字段的 {@code eq/in/notIn/between} 只走这里，不退回文本比较 ——
+     * 否则 {@code "10"} 会按字典序排在 {@code "2"} 之前，区间判定与相等判定都会出错。
      */
-    private static boolean isExactInteger(JsonNode node) {
-        if (node.isIntegralNumber()) {
-            return true;
+    private static BigDecimal exactDecimalOrNull(JsonNode node) {
+        if (node == null) {
+            return null;
         }
-        return node.decimalValue().stripTrailingZeros().scale() <= 0;
+        if (node.isTextual()) {
+            String text = node.asText();
+            if (!DECIMAL_TEXT_PATTERN.matcher(text).matches()) {
+                return null;
+            }
+            try {
+                return new BigDecimal(text);
+            } catch (NumberFormatException ex) {
+                return null;
+            }
+        }
+        return finiteDecimalOrNull(node);
+    }
+
+    /**
+     * 十进制值是否为整数（{@code 2.0} 算整数；{@code 2.2} 不算；大整数不丢位）。
+     */
+    private static boolean isExactInteger(BigDecimal value) {
+        return value.stripTrailingZeros().scale() <= 0;
     }
 
     private static List<FormIssue> valueIssues(String key, JsonNode field, JsonNode value, boolean required,
@@ -1400,62 +1464,67 @@ public final class GenerativeFormRules {
     }
 
     private static List<FormIssue> numberValueIssues(String key, JsonNode field, JsonNode value) {
-        if (!value.isNumber()) {
+        if (!value.isTextual() || !DECIMAL_TEXT_PATTERN.matcher(value.asText()).matches()) {
             return List.of(FormIssue.field(key, FormIssueCodes.VALUE_TYPE_MISMATCH,
-                    "字段 " + key + " 期望 number（JSON 数字），实际是" + typeName(value) + "：" + value));
+                    "字段 " + key + " 期望十进制数字符串，实际是" + typeName(value) + "：" + value));
         }
-        double number = value.asDouble();
-        if (!Double.isFinite(number)) {
-            // JSON 的 1e999 会解析成 Infinity：后续 BigDecimal 步长计算会抛 NumberFormatException（线上 = 500）
+        BigDecimal exactValue;
+        try {
+            exactValue = new BigDecimal(value.asText());
+        } catch (NumberFormatException ex) {
             return List.of(FormIssue.field(key, FormIssueCodes.VALUE_TYPE_MISMATCH,
-                    "字段 " + key + " 期望有限数字（NaN/Infinity 不接受），实际是 " + value));
+                    "字段 " + key + " 期望十进制数字符串，实际是 " + value));
         }
-        List<FormIssue> issues = numberRangeIssues(key, field, value);
-        issues.addAll(numberStepIssues(key, field, value, number));
+        List<FormIssue> issues = numberRangeIssues(key, field, exactValue);
+        issues.addAll(numberStepIssues(key, field, exactValue));
         return issues;
     }
 
-    private static List<FormIssue> numberRangeIssues(String key, JsonNode field, JsonNode value) {
+    private static List<FormIssue> numberRangeIssues(String key, JsonNode field, BigDecimal exactValue) {
         List<FormIssue> issues = new ArrayList<>();
+        boolean boundIsString = (field.has("min") && field.get("min").isTextual())
+                || (field.has("max") && field.get("max").isTextual());
         BigDecimal exactMin = finiteDecimalOrNull(field.get("min"));
         BigDecimal exactMax = finiteDecimalOrNull(field.get("max"));
-        BigDecimal exactValue = value.decimalValue();
-        boolean boundsBroken = (field.has("min") && exactMin == null)
+        boolean boundsBroken = boundIsString
+                || (field.has("min") && exactMin == null)
                 || (field.has("max") && exactMax == null);
         if (boundsBroken) {
             issues.add(FormIssue.field(key, FormIssueCodes.FIELD_NUMBER_BOUND_INVALID,
-                    "字段 " + key + " 的 schema min/max 不是有限数字，无法复核取值范围（请重新生成表单）"));
+                    boundIsString
+                            ? "字段 " + key + " 的 schema min/max 必须是 JSON 数字，不接受字符串"
+                            : "字段 " + key + " 的 schema min/max 不是有限数字，无法复核取值范围（请重新生成表单）"));
         } else if ((exactMin != null && exactValue.compareTo(exactMin) < 0)
                 || (exactMax != null && exactValue.compareTo(exactMax) > 0)) {
             issues.add(FormIssue.field(key, FormIssueCodes.VALUE_OUT_OF_RANGE,
-                    "字段 " + key + " 超出范围：" + exactValue + "（允许 " + (exactMin == null ? "-∞" : exactMin)
-                            + ".." + (exactMax == null ? "+∞" : exactMax) + "）"));
+                    "字段 " + key + " 超出范围：" + exactValue.toPlainString() + "（允许 "
+                            + (exactMin == null ? "-∞" : exactMin.toPlainString()) + ".."
+                            + (exactMax == null ? "+∞" : exactMax.toPlainString()) + "）"));
         }
-        if (field.path("integer").asBoolean(false) && !isExactInteger(value)) {
+        if (field.path("integer").asBoolean(false) && !isExactInteger(exactValue)) {
             issues.add(FormIssue.field(key, FormIssueCodes.VALUE_NOT_INTEGER,
-                    "字段 " + key + " 必须是整数（实际 " + exactValue + "）"));
+                    "字段 " + key + " 必须是整数（实际 " + exactValue.toPlainString() + "）"));
         }
         return issues;
     }
 
-    private static List<FormIssue> numberStepIssues(String key, JsonNode field, JsonNode value, double number) {
+    private static List<FormIssue> numberStepIssues(String key, JsonNode field, BigDecimal exactValue) {
         List<FormIssue> issues = new ArrayList<>();
-        Double step = finiteOrNull(field.get("step"));
-        if (field.has("step") && step == null) {
+        BigDecimal step = finiteDecimalOrNull(field.get("step"));
+        if (field.has("step") && (step == null || step.signum() <= 0)) {
             // 非有限 step 只可能来自旧版闸门放行的待决表单：给字段错误，不做步长算术（会抛异常）
             issues.add(FormIssue.field(key, FormIssueCodes.FIELD_STEP_INVALID,
                     "字段 " + key + " 的 schema step 不是有限正数（" + field.get("step")
                             + "），无法按步长复核（请重新生成表单）"));
             return issues;
         }
-        if (step != null && step > 0) {
+        if (step != null) {
             BigDecimal exactMin = finiteDecimalOrNull(field.get("min"));
-            double base = exactMin == null ? 0 : exactMin.doubleValue();
-            BigDecimal units = BigDecimal.valueOf(number - base)
-                    .divide(BigDecimal.valueOf(step), 8, java.math.RoundingMode.HALF_UP);
-            if (units.subtract(new BigDecimal(units.toBigInteger())).abs().doubleValue() > 1e-6) {
+            BigDecimal base = exactMin == null ? BigDecimal.ZERO : exactMin;
+            if (exactValue.subtract(base).remainder(step).compareTo(BigDecimal.ZERO) != 0) {
                 issues.add(FormIssue.field(key, FormIssueCodes.VALUE_STEP_MISMATCH,
-                        "字段 " + key + " 必须按步长 " + step + " 取值（实际 " + number + "）"));
+                        "字段 " + key + " 必须按步长 " + step.toPlainString()
+                                + " 取值（实际 " + exactValue.toPlainString() + "）"));
             }
         }
         return issues;
@@ -1557,23 +1626,23 @@ public final class GenerativeFormRules {
     /**
      * 显隐联动：没有 visibleWhen 即可见；有条件则按回灌值求值。
      */
-    private static boolean isVisible(JsonNode field, JsonNode values) {
+    private static boolean isVisible(JsonNode field, JsonNode values, Map<String, JsonNode> fieldByKey) {
         JsonNode condition = field.get("visibleWhen");
-        return condition == null || isConditionMatched(condition, values);
+        return condition == null || isConditionMatched(condition, values, fieldByKey);
     }
 
     /**
      * 必填联动：静态 required 或 requiredWhen 成立。
      */
-    private static boolean isRequired(JsonNode field, JsonNode values) {
+    private static boolean isRequired(JsonNode field, JsonNode values, Map<String, JsonNode> fieldByKey) {
         if (field.path("required").asBoolean(false)) {
             return true;
         }
         JsonNode condition = field.get("requiredWhen");
-        return condition != null && isConditionMatched(condition, values);
+        return condition != null && isConditionMatched(condition, values, fieldByKey);
     }
 
-    private static boolean isConditionMatched(JsonNode condition, JsonNode values) {
+    private static boolean isConditionMatched(JsonNode condition, JsonNode values, Map<String, JsonNode> fieldByKey) {
         if (condition == null || !condition.isObject()) {
             return false;
         }
@@ -1583,13 +1652,16 @@ public final class GenerativeFormRules {
         if (op == null) {
             return false;
         }
+        // 被引用字段的类型决定比较口径：number 按 BigDecimal 精确比较，其余类型保持文本语义。
+        JsonNode referenced = ref == null ? null : fieldByKey.get(ref);
+        boolean numberReference = referenced != null && "number".equals(textOrNull(referenced.get("type")));
         return switch (op) {
             case "empty" -> isEmptyValue(actual);
             case "notEmpty" -> !isEmptyValue(actual);
-            case "eq" -> isEqualValue(actual, condition.get("value"));
-            case "in" -> containsValue(condition.get("values"), actual);
-            case "notIn" -> !containsValue(condition.get("values"), actual);
-            case "between" -> isBetween(actual, condition.get("values"));
+            case "eq" -> isEqualValue(actual, condition.get("value"), numberReference);
+            case "in" -> containsValue(condition.get("values"), actual, numberReference);
+            case "notIn" -> !containsValue(condition.get("values"), actual, numberReference);
+            case "between" -> isBetween(actual, condition.get("values"), numberReference);
             default -> false;
         };
     }
@@ -1607,9 +1679,14 @@ public final class GenerativeFormRules {
         return false;
     }
 
-    private static boolean isEqualValue(JsonNode actual, JsonNode expected) {
+    private static boolean isEqualValue(JsonNode actual, JsonNode expected, boolean numberReference) {
         if (actual == null || actual.isNull() || expected == null || expected.isNull()) {
             return false;
+        }
+        if (numberReference) {
+            BigDecimal left = exactDecimalOrNull(actual);
+            BigDecimal right = exactDecimalOrNull(expected);
+            return left != null && right != null && left.compareTo(right) == 0;
         }
         if (actual.isBoolean() && expected.isBoolean()) {
             return actual.asBoolean() == expected.asBoolean();
@@ -1621,30 +1698,37 @@ public final class GenerativeFormRules {
         return actual.asText().equals(expected.asText());
     }
 
-    private static boolean containsValue(JsonNode list, JsonNode actual) {
+    private static boolean containsValue(JsonNode list, JsonNode actual, boolean numberReference) {
         if (list == null || !list.isArray()) {
             return false;
         }
         for (JsonNode element : list) {
-            if (isEqualValue(actual, element)) {
+            if (isEqualValue(actual, element, numberReference)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean isBetween(JsonNode actual, JsonNode bounds) {
+    private static boolean isBetween(JsonNode actual, JsonNode bounds, boolean numberReference) {
         if (actual == null || actual.isNull() || bounds == null || !bounds.isArray() || bounds.size() != 2) {
             return false;
         }
         JsonNode low = bounds.get(0);
         JsonNode high = bounds.get(1);
+        if (numberReference) {
+            BigDecimal value = exactDecimalOrNull(actual);
+            BigDecimal lowValue = exactDecimalOrNull(low);
+            BigDecimal highValue = exactDecimalOrNull(high);
+            return value != null && lowValue != null && highValue != null
+                    && value.compareTo(lowValue) >= 0 && value.compareTo(highValue) <= 0;
+        }
         if (actual.isNumber() && low.isNumber() && high.isNumber()) {
             // C N10：区间也按精确数值比较（>2^53 的边界不再因 double 丢位而误判）
             return compareNumbers(actual, low) >= 0 && compareNumbers(actual, high) <= 0;
         }
-        String value = actual.asText();
-        return value.compareTo(low.asText()) >= 0 && value.compareTo(high.asText()) <= 0;
+        String text = actual.asText();
+        return text.compareTo(low.asText()) >= 0 && text.compareTo(high.asText()) <= 0;
     }
 
     // ── 小工具 ───────────────────────────────────────────────────────────────
