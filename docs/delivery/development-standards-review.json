@@ -14880,6 +14880,51 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、流式解析或文本处理。"},
         "verification-review": {"status":"checked","reason":"对 AGENTS.md 单段追加逐行复核；纯规范文档无编译/测试，动态行为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:2a003cd94198a92818b65e9b83228d325c005f2256a34b381b741098114fe03a",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核设计文档 #1 草稿权威顺序、#2 异步真实持久化、#3 呼吸、#6 合并字段、#7 三例摘要、#9 展示快照、#11 向上取整及批次/不做项，共 7 处主线改动；同步复核规范 §5.2 与 §5.3 两个 hunk，删除“不到 1 秒”“全部配置项”旧口径；未改代码或测试，动态行为 NOT_RUN。",
+      "reviewedAt": "2026-12-05T15:44:21+08:00",
+      "reviewer": "主控按用户 2026-12-05 最新裁定逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "设计文档顶部权威改为用户最新裁定，并刷新 #1 草稿选择权威、#2 export.selectDefs 异步持久化、#3 呼吸、#6 合并字段、#7 暂未确定摘要、#9 展示快照、#11 计时向上取整。",
+          "reason": "用户裁定要求已持久化草稿（含显式空）优先、AI 保存失败不得成功、摘要不得推断全部配置项、已决卡只读快照、计时统一向上取整。",
+          "impact": "施工顺序与冲突清单同步更新；#1/#2 仍须同批，#9 扩大到 AiPanel、stores/ai 和后端提交闸；方案仍为待批准、未施工。"
+        },
+        {
+          "change": "规范 §5.2 改为思考图标和标题复用既有呼吸动画，计时统一向上取整，删除“不到 1 秒”和隐藏计时口径。",
+          "reason": "最新裁定明确 live 时使用 animate-breathe/animate-breathe-text，0ms→0、1ms→1、1000ms→1、1001ms→2，不新增特殊文案键。",
+          "impact": "后续组件实现只保留 thinkingSeconds；不新增 keyframes、locale 键或扩散到其他计时组件。"
+        },
+        {
+          "change": "规范 §5.3 改为未指定/null/空数组/不可解析统一“暂未确定”，非空显示编码（名称），并新增选择提交展示快照不可变规则。",
+          "reason": "用户裁定删除“未指定显示全部配置项”，并要求冻结 definitionDisplaySnapshot、已决卡不实时反查。",
+          "impact": "摘要只做展示解析，不校验、不阻断、不影响后续卡；快照仅作展示元数据，不写入 target 或 reportHash。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核 §5.2 呼吸与向上取整、§5.3 暂未确定与快照不可变及草稿优先，删除旧“不到 1 秒”“全部配置项”口径，其他条款未改。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-05-ai-export-interaction-remediation-design.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核权威声明、#1 草稿顺序、#2 异步持久化、#3 呼吸、#6 合并字段、#7 三例摘要、#9 快照、#11 计时及批次/不做项，验证项均为施工后 NOT_RUN。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅更新交互设计文档和开发规范，未新增依赖或复用实现。"},
+        "java-api-style": {"status":"not-affected","reason":"未修改 Java 代码或 API 风格规则，仅调整文档口径。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志、异常或错误处理代码，仅保留既有失败真实原则。"},
+        "toc-interaction": {"status":"checked","reason":"逐 hunk 复核 #1/#2/#3/#6/#7/#9/#11 的交互口径及规范 §5.2/§5.3 同步。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未修改 API、SSE、Redis 或状态机实现，仅同步文档描述。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、流式解析或文本处理实现。"},
+        "verification-review": {"status":"checked","reason":"逐 hunk 复核两份文档共 9 个改动段；纯文档无编译或测试，动态场景 NOT_RUN。"}
+      }
     }
   ]
 }
