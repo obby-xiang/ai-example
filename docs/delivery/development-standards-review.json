@@ -14828,6 +14828,32 @@
         "unicode-stream-parsing": {"status":"checked","reason":"SSE 帧序号改字符串身份并用 BigInt 比较，lastSeq 逐字透传；未改 UTF-8 解码、代理对、字素簇、正文截断与拼接算法；真实流式与 E2E NOT_RUN。"},
         "verification-review": {"status":"checked","reason":"主控最终后端 test-compile 与前端 npm run build 通过，git diff --check 通过；K3.1 Pro backend agent-1411、frontend agent-1409、tests agent-1410 最终复审 Ready to merge=Yes；E2E/真实 Cluster/Redis Lua/真实上游/24h TTL 均 NOT_RUN；empty-panel-matrix C5-01 为既有产品文案/chips 断言红，未写成 PASS；IDEA Reformat 本轮未执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:9f16acdb7024f60a220b07ebc5341b36cd8911d4139e31aa8bedd78e11fc0f7c",
+      "status": "reviewed",
+      "reason": "仅修改 AGENTS.md 的后台任务调度约定，明确禁止等待、轮询或反复查询状态，禁止 WaitFor 及把 TaskOutput/TaskList 用作等待手段；有其他工作就继续，没有则结束当前回合并由完成通知续接。逐行核对未改其他项目规则。",
+      "reviewedAt": "2026-12-05T14:58:59+08:00",
+      "reviewer": "主控按用户明确指令逐行复核",
+      "specChanges": [
+        {
+          "change": "后台 agent/任务调度改为完成通知驱动，禁止等待、轮询和重复等待话术。",
+          "reason": "用户明确要求无其他工作时立即停止，避免无效等待和空操作。",
+          "impact": "后续任务启动后仅执行可并行工作；无工作时结束当前回合，收到完成通知再继续。"
+        }
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"新增后台任务禁止等待/轮询与完成通知驱动规则，其他规则不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅修改调度规范文档，未涉及依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"未修改任何生产或测试代码。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未修改日志、异常或错误处理逻辑。"},
+        "toc-interaction": {"status":"not-affected","reason":"未修改用户界面或交互实现，仅约束主控调度行为。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未修改 API、SSE、Redis、并发或状态机实现。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、流式解析或文本处理。"},
+        "verification-review": {"status":"checked","reason":"对 AGENTS.md 单个新增段落逐行复核；纯规范文档无编译/测试，相关动态行为 NOT_RUN。"}
+      }
     }
   ]
 }
