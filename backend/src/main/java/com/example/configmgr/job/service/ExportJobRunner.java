@@ -78,8 +78,6 @@ public class ExportJobRunner {
      */
     private static final String JOB_LEVEL_DEF_CODE = "-";
 
-    private static final String NO_MATCHING_ROWS_MESSAGE = "没有符合条件的数据";
-
     @Transactional
     public void run(Job job) {
         try {
@@ -257,9 +255,6 @@ public class ExportJobRunner {
             if (state.cancelled) {
                 return filtered;
             }
-            if (filtered.isEmpty() && hasConditions(cond)) {
-                throw new NoMatchingExportRowsException();
-            }
             item.rowsSeen = item.defTotal;
             state.processedRows = state.finishedDefRows + item.rowsSeen;
             state.finishedDefRows += item.defTotal;
@@ -272,11 +267,6 @@ public class ExportJobRunner {
         } finally {
             heartbeatRegistry.release(job.getId());
         }
-    }
-
-    private static boolean hasConditions(QueryCondition condition) {
-        return condition != null && (condition.getFields() != null && !condition.getFields().isEmpty()
-                || condition.getScopeKeys() != null && !condition.getScopeKeys().isEmpty());
     }
 
     private List<Map<String, Object>> filterRows(Job job, ConfigDefinition def, QueryCondition cond,
@@ -354,7 +344,7 @@ public class ExportJobRunner {
             throw e;
         }
         log.error("Export item failed defCode={}", defCode, e);
-        saveIssue(job.getId(), defCode, issueMessage(e));
+        saveIssue(job.getId(), defCode, issueMessage());
         state.errorCount++;
         state.finishedDefRows += item.defTotal;
         state.processedRows = state.finishedDefRows;
@@ -363,12 +353,6 @@ public class ExportJobRunner {
         progressService.compensateItemFailure(itemId,
                 Math.max(item.defTotal, item.rowsSeen), item.defTotal);
         taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
-    }
-
-    private static final class NoMatchingExportRowsException extends RuntimeException {
-        private NoMatchingExportRowsException() {
-            super(NO_MATCHING_ROWS_MESSAGE);
-        }
     }
 
     private static final class RunState {
@@ -431,16 +415,6 @@ public class ExportJobRunner {
         issue.setSeverity(ValidationIssue.Severity.ERROR);
         issue.setMessage(message);
         issueRepository.save(issue);
-    }
-
-    /**
-     * 零命中给出明确原因；其他异常仍只落通用失败说明。
-     */
-    private static String issueMessage(Exception failure) {
-        if (failure instanceof NoMatchingExportRowsException) {
-            return NO_MATCHING_ROWS_MESSAGE;
-        }
-        return issueMessage();
     }
 
     /**

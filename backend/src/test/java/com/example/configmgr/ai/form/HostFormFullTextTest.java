@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.mockito.InOrder;
 
 import java.util.List;
 import java.util.Map;
@@ -24,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -67,6 +70,28 @@ class HostFormFullTextTest {
 		ToolResponseMessage response = (ToolResponseMessage) persisted.get(1);
 		assertThat(assistant.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly("create-1");
 		assertThat(response.getResponses()).extracting(ToolResponseMessage.ToolResponse::id).containsExactly("create-1");
+	}
+
+	@Test
+	void parkFlushesReasoningTailBeforeFullTextAndSave() {
+		RunStore store = mock(RunStore.class);
+		RunSnapshot snapshot = new RunSnapshot();
+		when(store.get(RUN_ID)).thenReturn(snapshot);
+		SseChatEmitter emitter = mock(SseChatEmitter.class);
+		when(emitter.transcriptFullText()).thenReturn("正文");
+		RunRegistry registry = mock(RunRegistry.class);
+		when(registry.of(RUN_ID)).thenReturn(emitter);
+		MessageJsonCodec codec = new MessageJsonCodec();
+		doAnswer(invocation -> null).when(store).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(),
+				eq(codec), any());
+		TestHostForm form = new TestHostForm(store, registry, mock(ConfirmGate.class), codec);
+
+		assertThat(form.park(List.of(new UserMessage("问")), pending("call-1"))).isTrue();
+
+		InOrder order = inOrder(emitter, store);
+		order.verify(emitter).flushReasoningTail();
+		order.verify(emitter).transcriptFullText();
+		order.verify(store).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), eq(codec), any());
 	}
 
 	private static PendingToolCall pending(String id) {

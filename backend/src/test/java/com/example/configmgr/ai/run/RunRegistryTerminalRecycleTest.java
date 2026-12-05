@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -10,8 +11,23 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 /**
  * <b>终态 / 收流后的资源回收</b>（资源修复批）。
@@ -174,6 +190,68 @@ class RunRegistryTerminalRecycleTest {
 		// 幂等：再挂一次不得重复回收（避免同一轮被摘两次、把新条目误摘）
 		late.setRecycleHook(recycled::incrementAndGet);
 		assertThat(recycled.get()).isEqualTo(1);
+	}
+
+	/**
+	 * {@code close} 的摘除/冲刷顺序：flush 阻塞期间条目仍在表里，{@code of()} 只能拿到同一个
+	 * 写出器；flush 完成后才条件摘除、complete、forget。用受控单线程池 + 锁确定化。
+	 */
+	@Test
+	void closeKeepsCurrentEmitterVisibleWhileFlushBlocks() throws Exception {
+		FrameStore frames = mock(FrameStore.class);
+		RunRegistry registry = new RunRegistry(this.store, null, frames, this.bus, this.listener, null);
+		registry.of(RUN_ID);
+		CountDownLatch flushStarted = new CountDownLatch(1);
+		CountDownLatch releaseFlush = new CountDownLatch(1);
+		SseChatEmitter controlled = mock(SseChatEmitter.class);
+		doAnswer(invocation -> {
+			flushStarted.countDown();
+			releaseFlush.await(5, TimeUnit.SECONDS);
+			return null;
+		}).when(controlled).flushReasoningTail();
+		replaceCurrentEmitter(registry, controlled);
+
+		ExecutorService executor = Executors.newSingleThreadExecutor();
+		Future<?> closing = executor.submit(() -> {
+			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
+				registry.close(RUN_ID);
+			}
+		});
+		try {
+			assertThat(flushStarted.await(5, TimeUnit.SECONDS)).isTrue();
+			verify(controlled, never()).complete();
+			verify(frames, never()).forget(RUN_ID);
+			SseChatEmitter duringFlush = registry.of(RUN_ID);
+			assertThat(duringFlush).as("flush 阻塞期间 of 不得创建新 emitter").isSameAs(controlled);
+
+			releaseFlush.countDown();
+			closing.get(5, TimeUnit.SECONDS);
+
+			InOrder order = inOrder(controlled, frames);
+			order.verify(controlled).flushReasoningTail();
+			order.verify(controlled).complete();
+			order.verify(frames).forget(RUN_ID);
+			SseChatEmitter afterClose = registry.of(RUN_ID);
+			assertThat(afterClose).as("flush 完成后才条件摘除，之后 of 才是新 emitter")
+					.isNotSameAs(duringFlush);
+		} finally {
+			releaseFlush.countDown();
+			executor.shutdownNow();
+			executor.awaitTermination(5, TimeUnit.SECONDS);
+		}
+	}
+
+	private static void replaceCurrentEmitter(RunRegistry registry, SseChatEmitter emitter) throws Exception {
+		Field emittersField = RunRegistry.class.getDeclaredField("emitters");
+		emittersField.setAccessible(true);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> emitters = (Map<String, Object>) emittersField.get(registry);
+		String key = LocalRunKey.of(RUN_ID);
+		Object current = emitters.get(key);
+		assertThat(current).isNotNull();
+		Constructor<?> ctor = current.getClass().getDeclaredConstructor(String.class, SseChatEmitter.class, long.class);
+		ctor.setAccessible(true);
+		emitters.put(key, ctor.newInstance(RUN_ID, emitter, System.currentTimeMillis()));
 	}
 
 }

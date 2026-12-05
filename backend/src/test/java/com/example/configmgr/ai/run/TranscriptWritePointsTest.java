@@ -10,6 +10,7 @@ import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -35,6 +36,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -669,6 +671,107 @@ class TranscriptWritePointsTest {
 				List.of(new TranscriptEntry.ToolCallView(toolCallId, "function", name, arguments)), states)
 			.withContent("", reasoning)
 			.withSegments(segments);
+	}
+
+	@Test
+	void parkBatchFlushesReasoningTailBeforeSuspendSaveAndTranscript() throws Exception {
+		InMemoryFrameStore frames = new InMemoryFrameStore();
+		RunRegistry runRegistry = mock(RunRegistry.class);
+		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, frames,
+				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
+				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
+				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
+				new ToolResultLimiter(this.properties));
+		ReflectionTestUtils.setField(out, "deliveryIdentity",
+				new com.example.configmgr.ai.tenant.TenantUser(TENANT, USER));
+		when(runRegistry.find(RUN_ID)).thenReturn(out);
+		when(runRegistry.of(RUN_ID)).thenReturn(out);
+		ConfirmGate gate = mock(ConfirmGate.class);
+		when(gate.canPublishRequestsAheadOfLoop()).thenReturn(false);
+		SpToolCallingManager manager = new SpToolCallingManager(this.store, runRegistry, gate,
+				mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
+				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
+		manager.setConversationTranscriptStore(this.transcript);
+		RunSnapshot snapshot = snapshot();
+		when(this.store.get(RUN_ID)).thenReturn(snapshot);
+		String reasoningPrefix = "推".repeat(366);
+		String reasoningTail = "理".repeat(32);
+		String reasoning = reasoningPrefix + reasoningTail;
+		PendingToolCall pending = pending("park-1");
+		AssistantMessage assistant = AssistantMessage.builder().content("")
+				.properties(Map.of("reasoningContent", reasoning))
+				.toolCalls(List.of(new AssistantMessage.ToolCall("park-1", "function", "list_tasks", "{}")))
+				.build();
+		for (String chunk : chunks(reasoningPrefix, 64)) {
+			out.reasoningDelta(chunk);
+		}
+		out.toolStart(pending);
+		out.reasoningDelta(reasoningTail);
+
+		Prompt prompt = new Prompt(List.of(new UserMessage("原话")));
+		Class<?> stateClass = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$ToolBatchState");
+		Class<?> budgetClass = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$ModelWriteBudget");
+		java.lang.reflect.Constructor<?> ctor = stateClass.getDeclaredConstructor(SpToolCallingManager.class,
+				String.class, RunSnapshot.class, Prompt.class, AssistantMessage.class, AiContext.class,
+				SseChatEmitter.class, budgetClass, boolean.class);
+		ctor.setAccessible(true);
+		Object state = ctor.newInstance(manager, RUN_ID, snapshot, prompt, assistant, AiContext.empty(), out,
+				null, false);
+		java.lang.reflect.Field suspendedField = stateClass.getDeclaredField("suspended");
+		suspendedField.setAccessible(true);
+		@SuppressWarnings("unchecked")
+		List<PendingToolCall> suspended = (List<PendingToolCall>) suspendedField.get(state);
+		suspended.add(pending);
+
+		List<int[]> saveLengths = new ArrayList<>();
+		doAnswer(invocation -> {
+			saveLengths.add(deltaLengths(frames.readFrom(RUN_ID, 0L, 0)));
+			return null;
+		}).when(this.store).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), eq(this.codec), any());
+		List<int[]> appendLengths = new ArrayList<>();
+		doAnswer(invocation -> {
+			appendLengths.add(deltaLengths(frames.readFrom(RUN_ID, 0L, 0)));
+			return true;
+		}).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+
+		ReflectionTestUtils.invokeMethod(manager, "persistSuspendedBatch", state, List.of(pending));
+
+		assertThat(saveLengths).singleElement().satisfies(lengths -> {
+			assertThat(lengths[0]).as("saveSuspended 前归档 reasoning 已含尾段").isEqualTo(398);
+			assertThat(lengths[1]).isZero();
+		});
+		assertThat(appendLengths).singleElement().satisfies(lengths -> {
+			assertThat(lengths[0]).as("park transcript 回调时归档 reasoning 已含尾段").isEqualTo(398);
+			assertThat(lengths[1]).isZero();
+		});
+	}
+
+	private static List<String> chunks(String text, int parts) {
+		List<String> chunks = new ArrayList<>(parts);
+		int base = text.length() / parts;
+		int remainder = text.length() % parts;
+		int offset = 0;
+		for (int i = 0; i < parts; i++) {
+			int size = base + (i < remainder ? 1 : 0);
+			chunks.add(text.substring(offset, offset + size));
+			offset += size;
+		}
+		return chunks;
+	}
+
+	private static int[] deltaLengths(List<Map<String, Object>> frames) {
+		int reasoning = 0;
+		int text = 0;
+		for (Map<String, Object> frame : frames) {
+			if ("delta".equals(frame.get("type")) && frame.get("text") instanceof String value) {
+				if ("reasoning".equals(frame.get("kind"))) {
+					reasoning += value.length();
+				} else {
+					text += value.length();
+				}
+			}
+		}
+		return new int[]{reasoning, text};
 	}
 
 	private RunSnapshot snapshot() {

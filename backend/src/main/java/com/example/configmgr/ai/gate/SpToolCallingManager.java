@@ -1339,6 +1339,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private void persistSuspendedBatch(ToolBatchState state, List<PendingToolCall> pendings) {
+        state.out.flushReasoningTail();
         persistToolSteps(state.runId, state.stepsUsed);
         List<Message> suspendedHistory = SyntheticMessages.withoutCorrectionInstruction(
                 CollectionUtils.isEmpty(state.snapshot.getMessageJson()) ? state.prompt.getInstructions()

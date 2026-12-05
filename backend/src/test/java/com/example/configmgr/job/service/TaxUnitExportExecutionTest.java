@@ -132,7 +132,7 @@ class TaxUnitExportExecutionTest {
     }
 
     @Test
-    void filteredNoMatchFailsWithoutFileAndDoesNotEraseOtherConfigurationResults() {
+    void filteredNoMatchCompletesWithHeaderOnlyAndDoesNotEraseOtherConfigurationResults() {
         row(DEF_040, "TAX_UNIT", "R1", "{\"taxRegimeCode\":\"R1\",\"taxUnitCode\":\"0001\"}");
         row(DEF_050, "TAX_UNIT", "C1", "{\"taxCategoryCode\":\"C1\",\"taxUnitCode\":\"0001\"}");
         row(DEF_050, "TAX_UNIT", "C2", "{\"taxCategoryCode\":\"C2\",\"taxUnitCode\":\"0002\"}");
@@ -143,16 +143,14 @@ class TaxUnitExportExecutionTest {
                 new ExportJobInput.Item(DEF_040, noMatch),
                 new ExportJobInput.Item(DEF_050, Map.of())));
 
-        assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.FAILED);
-        assertThat(finished.getErrorCount()).isEqualTo(1);
+        assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
+        assertThat(finished.getErrorCount()).isZero();
         assertThat(finished.getProgress()).isEqualTo(3);
         assertThat(finished.getTotal()).isEqualTo(3);
-        assertThat(finished.getProgress()).isLessThanOrEqualTo(finished.getTotal());
-        assertThat(finished.getItems()).filteredOn(item -> "COMPLETED".equals(item.getStatus())).hasSize(1);
-        assertThat(finished.getItems()).filteredOn(item -> "FAILED".equals(item.getStatus())).hasSize(1);
+        assertThat(finished.getItems()).filteredOn(item -> "COMPLETED".equals(item.getStatus())).hasSize(2);
         assertThat(finished.getItems()).filteredOn(item -> DEF_040.equals(item.getDefCode()))
                 .singleElement().satisfies(item -> {
-                    assertThat(item.getStatus()).isEqualTo("FAILED");
+                    assertThat(item.getStatus()).isEqualTo("COMPLETED");
                     assertThat(item.getProcessed()).isEqualTo(1);
                     assertThat(item.getTotal()).isEqualTo(1);
                 });
@@ -162,14 +160,14 @@ class TaxUnitExportExecutionTest {
                     assertThat(item.getProcessed()).isEqualTo(2);
                     assertThat(item.getTotal()).isEqualTo(2);
                 });
-        assertThat(this.exported).doesNotContainKey(DEF_040);
+        assertThat(this.exported.get(DEF_040)).isEmpty();
         assertThat(this.exported.get(DEF_050)).extracting(row -> row.get("taxCategoryCode"))
                 .containsExactly("C1", "C2");
         assertThat(this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(
-                finished.getTaskId(), DEF_040, "EXPORT")).isEmpty();
+                finished.getTaskId(), DEF_040, "EXPORT")).isPresent();
+        assertThat(rowCount(finished, DEF_040)).isZero();
         assertThat(rowCount(finished, DEF_050)).isEqualTo(2);
-        assertThat(this.issueRepository.findByJobIdAndDefCode(finished.getId(), DEF_040))
-                .singleElement().satisfies(issue -> assertThat(issue.getMessage()).contains("没有符合条件的数据"));
+        assertThat(this.issueRepository.findByJobIdAndDefCode(finished.getId(), DEF_040)).isEmpty();
     }
 
     @Test

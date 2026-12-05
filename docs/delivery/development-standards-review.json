@@ -15277,6 +15277,40 @@
         "unicode-stream-parsing": {"status":"checked","reason":"只写出现有完整reasoning尾部，不截断或修改文本；正文同步路径未改。"},
         "verification-review": {"status":"checked","reason":"成功侧精确RED/GREEN及三个相邻单方法PASS，主控test-compile通过；真实A正文194/205差异未归因text缓冲，最新真实A/C193仍NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:bc42be61b46eae17f19e662f06321a563919e937a8c65916acead79b275ee93a",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核跨emitter思考尾冲刷和零命中成功导出。park、HostForm保存、emitter close均先冲刷当前emitter，close使用get→flush→条件remove→complete→forget消除并发窗口；零命中删除主动异常，保留真实读写失败。K3.1 Pro agent-1434与1435最终均Ready=Yes。",
+      "reviewedAt": "2026-12-05T22:56:18+08:00",
+      "reviewer": "K3.1 Pro agent-1434 跨emitter审查/复审 + agent-1435 空结果独立审查 + 主控逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "每次普通park、宿主表单park和emitter关闭前均冲刷该emitter的思考尾缓冲，保留终态冲刷兜底。",
+          "reason": "真实A跨5次park/resume使用不同emitter，仅冲刷终态当前emitter无法找回旧emitter尾段。",
+          "impact": "close按实例条件摘除并消除新emitter提前出帧窗口；正文同步路径、段关闭、恢复等式和严格对账不变。"
+        },
+        {
+          "change": "合法筛选零命中由FAILED改为COMPLETED，生成只有表头的xlsx，rowCount=0。",
+          "reason": "ExportJobRunner主动抛NoMatchingExportRowsException导致真实C195两次失败，与既定0行成功规格冲突。",
+          "impact": "删除无用异常/helper/专用issue文案，其他配置项和真实读取、解析、写入失败处理不变。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/HostForm.java","status":"checked","reason":"当前emitter先冲刷再读取fullText和saveSuspended，注释与前置delta/suspended真实顺序一致。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"persistSuspendedBatch入口先冲刷，确保fullText、保存和park transcript看到完整思考。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java","status":"checked","reason":"close先保留当前entry冲刷再条件移除，异常WARN且资源清理继续，不错误complete接替实例。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java","status":"checked","reason":"仅删除筛选后0行主动失败路径与无用类/helper，ExcelWriter、真实失败和其他项处理不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有emitter、RunRegistry、ExcelWriter和保存链路，未新增依赖或重复实现。"},
+        "java-api-style": {"status":"checked","reason":"四个后端生产文件IDEA Reformat均返回ok；方法边界、异常保序和无用代码删除完整，无新增mapper或废弃引用。"},
+        "logging-exception-safety": {"status":"checked","reason":"flush失败保留Throwable WARN且继续清理；真实导出错误仍失败，只有合法0行不再造异常。"},
+        "toc-interaction": {"status":"checked","reason":"目标是历史内容不丢及0行成功下载表头，不新增提示或设置；真实A/C193/C195仍需复测。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"条件remove避免误清理新实例，flush期间of复用当前emitter；帧归档顺序、fence和共享store边界保持。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"仅冲刷既有完整reasoning尾，正文同步写入和文本内容不改；xlsx表头结构由真实读写测试锁定。"},
+        "verification-review": {"status":"checked","reason":"跨emitter、普通park、HostForm顺序和并发关闭均有单方法RED/GREEN；0行单条件及多项、对照均单方法PASS；主控最终test-compile通过，真实服务验收NOT_RUN。"}
+      }
     }
   ]
 }

@@ -1,14 +1,25 @@
 package com.example.configmgr.job.service;
 
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.data.entity.ConfigDataRow;
+import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
+import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportJobInputStore;
+import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.job.entity.Job;
+import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.JobRepository;
+import com.example.configmgr.job.repo.ValidationIssueRepository;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,6 +28,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 
@@ -40,6 +53,14 @@ class ExportJobRunnerTest {
     private TaskFileRepository taskFileRepository;
     @Autowired
     private TaskItemRepository taskItemRepository;
+    @Autowired
+    private ValidationIssueRepository issueRepository;
+    @Autowired
+    private DefinitionService definitionService;
+    @Autowired
+    private ConfigDataRowRepository dataRowRepository;
+    @Autowired
+    private FileStorageService fileStorage;
     @Autowired
     private ExportJobRunner exportJobRunner;
     @Autowired
@@ -132,6 +153,55 @@ class ExportJobRunnerTest {
                 .get().extracting(file -> file.getRowCount()).isEqualTo(5);
         verify(this.inputStore).renew(1L, 101L, job.getId());
         verify(this.inputStore).delete(1L, 101L, job.getId());
+    }
+
+    @Test
+    void zeroMatchConditionCompletesWithHeaderOnlyFile() throws Exception {
+        String defCode = "C195_EMPTY_" + System.nanoTime();
+        ConfigField codeField = new ConfigField();
+        codeField.setCode("code");
+        codeField.setLabel("代码");
+        codeField.setFieldType(ConfigField.FieldType.STRING);
+        codeField.setKey(true);
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode(defCode);
+        definition.setName("空筛选零行");
+        definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+        definition.setFields(List.of(codeField));
+        this.definitionService.save(definition);
+        ConfigDataRow row = new ConfigDataRow();
+        row.setDefCode(defCode);
+        row.setScopeType("GLOBAL");
+        row.setRowKey("r1");
+        row.setDataJson("{\"code\":\"USD\"}");
+        this.dataRowRepository.save(row);
+
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "空筛选零行合法成功");
+        this.taskService.selectDefs(task.getId(), List.of(defCode));
+        Job job = job(task.getId());
+        ExportJobInput frozen = new ExportJobInput(task.getId(), List.of(
+                new ExportJobInput.Item(defCode, Map.of("fields", List.of(
+                        Map.of("fieldCode", "code", "operator", "EQ", "value", "NO_SUCH_DATA"))))),
+                1L, "sha256:zero-match");
+        when(this.inputStore.read(1L, 101L, job.getId())).thenReturn(frozen);
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            this.exportJobRunner.run(job);
+        }
+
+        Job finished = this.jobRepository.findById(job.getId()).orElseThrow();
+        assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
+        assertThat(finished.getErrorCount()).isZero();
+        assertThat(this.issueRepository.countByJobIdAndSeverity(job.getId(), ValidationIssue.Severity.ERROR)).isZero();
+        TaskFile file = this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(
+                task.getId(), defCode, "EXPORT").orElseThrow();
+        assertThat(file.getRowCount()).isZero();
+        try (InputStream input = Files.newInputStream(this.fileStorage.resolve(file.getStoragePath()));
+             Workbook workbook = WorkbookFactory.create(input)) {
+            assertThat(workbook.getSheetAt(0).getLastRowNum()).isZero();
+            assertThat(workbook.getSheetAt(0).getRow(0)).isNotNull();
+            assertThat(workbook.getSheetAt(0).getRow(1)).isNull();
+        }
     }
 
     private Job job(Long taskId) {

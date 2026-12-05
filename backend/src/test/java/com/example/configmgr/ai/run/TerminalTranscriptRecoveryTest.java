@@ -2019,8 +2019,8 @@ class TerminalTranscriptRecoveryTest {
         PendingToolCall pending = pending("tool-1");
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(pending));
         when(this.store.pendings(RUN_ID)).thenReturn(List.of(pending));
-        String reasoningPrefix = "推".repeat(275);
-        String reasoningTail = "理".repeat(29);
+        String reasoningPrefix = "推".repeat(366);
+        String reasoningTail = "理".repeat(32);
         String reasoning = reasoningPrefix + reasoningTail;
         String text = "答".repeat(205);
         AssistantMessage toolAssistant = AssistantMessage.builder().content(text)
@@ -2030,21 +2030,35 @@ class TerminalTranscriptRecoveryTest {
         List<Message> history = List.of(new UserMessage("问"), toolAssistant, response("tool-1"));
         RunSnapshot snapshot = snapshot(history, text);
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
-        SseChatEmitter out = emitter();
-        for (String chunk : reasoningChunks(reasoningPrefix, 64)) {
-            out.reasoningDelta(chunk);
+        RunRegistry registry = TestRunRegistryFactory.create(this.store, new AiProperties(), this.frames);
+        SseChatEmitter old;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            old = registry.of(RUN_ID);
         }
-        out.toolStart(pending);
-        out.delta(text);
-        out.reasoningDelta(reasoningTail);
+        for (String chunk : reasoningChunks(reasoningPrefix, 64)) {
+            old.reasoningDelta(chunk);
+        }
+        old.suspended(List.of(pending), "state", "pending", "test");
+        old.delta(text);
+        old.reasoningDelta(reasoningTail);
 
         long boundariesBefore = boundaryFrameCount();
+        int framesBefore = this.frames.readFrom(RUN_ID, 0L, 0).size();
+        SseChatEmitter current;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            registry.close(RUN_ID);
+            current = registry.of(RUN_ID);
+        }
+
+        assertThat(current).as("close 后 current 必须是新 emitter").isNotSameAs(old);
+        List<Map<String, Object>> framesAfterClose = this.frames.readFrom(RUN_ID, 0L, 0);
+
+        this.chatService = service(this.store, registry);
         List<int[]> appendLengths = new ArrayList<>();
         org.mockito.Mockito.doAnswer(invocation -> {
             this.appendCalls++;
             int[] archive = deltaLengths(this.frames.readFrom(RUN_ID, 0L, 0));
-            int[] local = localDeltaLengths(out);
-            appendLengths.add(new int[]{archive[0], archive[1], local[0], local[1]});
+            appendLengths.add(new int[]{archive[0], archive[1]});
             java.util.Map<String, TranscriptEntry> byId = new java.util.LinkedHashMap<>();
             for (TranscriptEntry entry : this.persisted) {
                 byId.put(entry.entryId(), entry);
@@ -2059,15 +2073,20 @@ class TerminalTranscriptRecoveryTest {
 
         Object result = recordTerminal(history);
 
+        assertThat(this.appendCalls).as("close 已补思考尾段后终态写历史必须 append 一次").isEqualTo(1);
         assertThat(ReflectionTestUtils.getField(result, "errorCode")).isNull();
-        assertThat(this.appendCalls).isEqualTo(1);
+        assertThat(framesAfterClose).hasSize(framesBefore + 1);
+        Map<String, Object> flushed = framesAfterClose.getLast();
+        assertThat(flushed).containsEntry("type", "delta").containsEntry("kind", "reasoning");
+        assertThat((String) flushed.get("text")).hasSize(32);
+        assertThat(boundaryFrameCount()).as("close 的 flush 不得新增段边界").isEqualTo(boundariesBefore);
+        assertThat(deltaLengths(framesAfterClose)).as("共享归档已含完整 reasoning 与正文")
+                .containsExactly(398, 205);
+        assertThat(current.archivedTranscriptFullText()).isEqualTo(text);
         assertThat(appendLengths).singleElement().satisfies(lengths -> {
-            assertThat(lengths[0]).as("append 时归档 reasoning 已含尾段").isEqualTo(304);
+            assertThat(lengths[0]).as("append 时归档 reasoning 已含尾段").isEqualTo(398);
             assertThat(lengths[1]).as("append 时归档正文完整").isEqualTo(205);
-            assertThat(lengths[2]).as("append 时 local reasoning 已含尾段").isEqualTo(304);
-            assertThat(lengths[3]).as("append 时 local 正文完整").isEqualTo(205);
         });
-        assertThat(boundaryFrameCount()).as("冲刷尾段不得新增段边界").isEqualTo(boundariesBefore);
         TranscriptEntry assistant = this.persisted.stream()
                 .filter(entry -> "assistant".equals(entry.kind()))
                 .findFirst().orElseThrow();
@@ -2091,23 +2110,6 @@ class TerminalTranscriptRecoveryTest {
                 } else {
                     text += value.length();
                 }
-            }
-        }
-        return new int[]{reasoning, text};
-    }
-
-    private static int[] localDeltaLengths(SseChatEmitter out) {
-        List<?> timeline = (List<?>) ReflectionTestUtils.getField(out, "transcriptTimeline");
-        int reasoning = 0;
-        int text = 0;
-        for (Object segment : timeline) {
-            String kind = (String) ReflectionTestUtils.getField(segment, "kind");
-            StringBuilder value = (StringBuilder) ReflectionTestUtils.getField(segment, "text");
-            int length = value == null ? 0 : value.length();
-            if ("reasoning".equals(kind)) {
-                reasoning += length;
-            } else if ("text".equals(kind)) {
-                text += length;
             }
         }
         return new int[]{reasoning, text};

@@ -134,7 +134,8 @@ abstract class HostForm {
 
     /**
      * 既有挂起面（与模型自己下发的 {@code generative_form} 同一条路）：外置挂起态 → {@code suspended}
-     * → 请求帧 → 本轮收流。顺序是硬要求（{@code saveSuspended} 先于任何帧）。
+     * → 请求帧 → 本轮收流。顺序是硬要求（{@code saveSuspended} 先于 {@code suspended}/请求帧；
+     * 前置 reasoning flush 只补既有 delta，不改变该顺序）。
      *
      * <p><b>正文/推理元数据沿用当前快照</b>：{@code saveSuspended} 会把 {@code assistantContent} 与
      * {@code assistantMetadata} 一起覆盖写 —— 这里传 {@code ""}/{@code null} 等于抹掉模型刚产出的那一轮。
@@ -274,7 +275,9 @@ abstract class HostForm {
             // 不得随宿主表单挂起进入 messageJson/chat memory。
             List<Message> persistedHistory = SyntheticMessages.withoutCorrectionInstruction(history);
             persistedHistory = withHostFormAssistant(persistedHistory, pendings, content, metadata);
-            String fullText = this.registry.of(runId).transcriptFullText();
+            SseChatEmitter out = this.registry.of(runId);
+            out.flushReasoningTail();
+            String fullText = out.transcriptFullText();
             this.store.saveSuspended(runId, content, fullText, pendings, persistedHistory, this.codec, metadata);
             return true;
         } catch (RuntimeException ex) {

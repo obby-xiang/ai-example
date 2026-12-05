@@ -400,10 +400,17 @@ public class RunRegistry {
      */
     public void close(String runId) {
         String key = LocalRunKey.of(runId);
-        EmitterEntry entry = this.emitters.remove(key);
-        SseChatEmitter emitter = entry == null ? null : entry.emitter();
-        if (emitter != null) {
-            emitter.complete();
+        EmitterEntry entry = this.emitters.get(key);
+        if (entry != null) {
+            SseChatEmitter emitter = entry.emitter();
+            try {
+                emitter.flushReasoningTail();
+            } catch (RuntimeException ex) {
+                log.warn("run close reasoning tail flush failed runId={} (cleanup continues)", runId, ex);
+            }
+            if (this.emitters.remove(key, entry)) {
+                emitter.complete();
+            }
         }
         if (this.frames != null) {
             try {
