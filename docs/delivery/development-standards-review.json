@@ -14664,6 +14664,44 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改 UTF-8、代理对、字素簇、流式帧、解析器或截断算法。"},
         "verification-review": {"status":"checked","reason":"主控后端 test-compile、最终前端 build、i18n residue 909<940、git diff check 均通过；返修单方法用例 PASS；E2E/真实服务 NOT_RUN；K3.1 Pro 前后端审查及复审均 Ready to merge=Yes。"}
       }
+    },
+    {
+      "fingerprint": "sha256:ef83cb30c563c89b01545e358e092afe44b383d74b385dcf1e693a13b5b45ba4",
+      "status": "reviewed",
+      "reason": "对暂存的三份文档逐节核对：新建 11 项 AI 导出交互整改设计，AGENTS.md 增补选择初始化与零行成功原则，development-standards.md 增补成功静默、思考滚动、弹层视口、摘要展示解析和宿主预检身份规则。方案明确标记待用户批准、未施工；K3.1 Pro 对四份 DeepSeek 分析的独立确认及文档复审均通过，未夹带当前并发代码修改。",
+      "reviewedAt": "2026-12-05T12:43:57+08:00",
+      "reviewer": "K3.1 Pro agent-1408 独立方案确认与文档复审 Ready to merge=Yes",
+      "specChanges": [
+        {
+          "change": "配置项选择区分未初始化与显式清空，未指定且未初始化时默认全选；合法筛选得到 0 行改为成功并生成仅表头文件。",
+          "reason": "空数组同时表示未指定和用户清空会导致默认全选复活；零命中是合法结果而不是执行异常。",
+          "impact": "后续施工需持久化初始化事实，清空后刷新不复活；空结果不得进入 FAILED/ERROR。"
+        },
+        {
+          "change": "成功导航、恢复和刷新默认静默；思考卡独立滚动，弹层按视口防裁剪；摘要只做固定 schema 展示解析。",
+          "reason": "内部过程话术增加用户心智负担，思考与下拉存在具体交互缺陷，摘要不得借展示新增业务校验。",
+          "impact": "失败和未知仍真实提示；思考完成重开从顶部开始；原生 dialog 弹层留在其顶层；展示文案不进入 target/reportHash。"
+        },
+        {
+          "change": "宿主筛选预检例外只能核对服务端 pending 的精确 run/toolCallId/name/kind/taskId 身份，作业创建前不得提前进入执行步骤。",
+          "reason": "客户端步骤字符串或裸 ID 前缀会扩大预检放行面。",
+          "impact": "后续 AI 筛选卡可在 SELECT_DEFS 待决，普通模型直调仍要求 EXPORT，其他预检不跳过。"
+        }
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"ToC 条款仅追加初始化空集区分与合法零行成功两条约束，既有规则未改。"},
+        {"path":"docs/delivery/development-standards.md","status":"checked","reason":"§5.1、§5.2、§5.3、§6.1 增补对应交互和预检规则，编号层级正确，无重复段落。"},
+        {"path":"docs/superpowers/specs/2026-12-05-ai-export-interaction-remediation-design.md","status":"checked","reason":"新建 11 项逐项根因、方案、文件、单点验证、施工顺序与不做项，明确待用户批准且 NOT_RUN。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅文档与规范变更，未新增或升级依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"未修改 Java/前端代码、集合、注释或 JSON 实现。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未修改日志、异常处理或错误映射，仅规定后续真实失败与未知提示边界。"},
+        "toc-interaction": {"status":"checked","reason":"设计覆盖默认选择、思考滚动、弹层、空结果、草稿、摘要、静默和文案审查，符合 ToC 降心智负担原则。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"规范限定预检例外只认精确宿主身份且不得跳过其他检查，未改当前协议或 Redis 实现。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改流式解析、UTF-8、字素簇或帧处理。"},
+        "verification-review": {"status":"checked","reason":"四组 DeepSeek 只读分析后由 K3.1 Pro 独立确认，文档复审 Critical/Important/Minor 均无；代码施工、测试、E2E 与真实服务均 NOT_RUN。"}
+      }
     }
   ]
 }
