@@ -15331,6 +15331,26 @@
         "unicode-stream-parsing": {"status":"checked","reason":"仅记录文本长度和字符首差offset，不输出或修改文本。"},
         "verification-review": {"status":"checked","reason":"中段缺失、无缺失和诊断异常三单方法RED/GREEN；主控test-compile通过；真实A的seq诊断结果仍NOT_RUN，K3复审失败边界明确。"}
       }
+    },
+    {
+      "fingerprint": "sha256:91164e9532605b7354503e0abb2089d3e9a63e7f9798bfcdd793cea170ac7f80",
+      "status": "reviewed",
+      "reason": "补审0696a2f1后修复唯一阻断：transcriptSegmentSummary复用20段日志上限，输出total/omitted，避免DEBUG下无界字符串、锁内开销和刷屏。K3.1 Pro agent-1437初审No、返修复审Ready=Yes。",
+      "reviewedAt": "2026-12-05T23:54:37+08:00",
+      "reviewer": "K3.1 Pro agent-1437 独立补审与连续复审 + 主控逐 hunk 复核",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"段摘要仅遍历前min(total,20)段并记录total/omitted，单段安全标量和候选业务行为不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用TRANSCRIPT_LOG_SEGMENT_LIMIT与现有集合能力，未新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"后端生产文件IDEA Reformat返回ok，Maven test-compile通过，控制块与空值语义保持。"},
+        "logging-exception-safety": {"status":"checked","reason":"单条DEBUG摘要现在有界且不输出正文，降低锁内分配和重复刷屏风险。"},
+        "toc-interaction": {"status":"not-affected","reason":"仅内部诊断格式，不改变用户交互。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未修改候选、锁、归档或投递行为，仅缩短锁内日志构造。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"仅拼接安全段元数据，不处理或截断业务正文。"},
+        "verification-review": {"status":"checked","reason":"25段与20段边界单方法RED/GREEN，两个相邻单方法PASS；真实业务NOT_RUN，独立复审Ready=Yes。"}
+      }
     }
   ]
 }

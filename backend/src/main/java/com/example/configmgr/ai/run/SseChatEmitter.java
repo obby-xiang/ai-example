@@ -4123,17 +4123,16 @@ public class SseChatEmitter {
         if (segments == null) {
             return "null";
         }
-        StringBuilder summary = new StringBuilder();
-        for (TranscriptSegment segment : segments) {
-            if (summary.length() > 0) {
+        int total = segments.size();
+        int limit = Math.min(total, TRANSCRIPT_LOG_SEGMENT_LIMIT);
+        StringBuilder summary = new StringBuilder("total=").append(total).append(" [");
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
                 summary.append('|');
             }
-            summary.append(segment.kind).append(':').append(segment.seq)
-                    .append(":entry=").append(segment.entryId)
-                    .append(":mb=").append(segment.messageBoundary)
-                    .append(":chars=").append(segment.text == null ? 0 : segment.text.length());
+            summary.append(transcriptSegmentSummary(segments.get(i)));
         }
-        return summary.toString();
+        return summary.append("] omitted=").append(total - limit).toString();
     }
 
     private static String transcriptSegmentSummary(TranscriptSegment segment) {

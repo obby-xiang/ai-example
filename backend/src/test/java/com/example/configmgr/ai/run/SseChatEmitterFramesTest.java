@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -536,6 +538,45 @@ class SseChatEmitterFramesTest {
         assertThat(this.emitter.subscriberCount()).isZero();
         this.emitter.attach(mock(SseEmitter.class));
         assertThat(this.emitter.subscriberCount()).isEqualTo(1);
+    }
+
+    @Test
+    void transcriptSegmentSummaryIsBoundedToLogLimit() throws Exception {
+        Class<?> segmentClass = Class.forName("com.example.configmgr.ai.run.SseChatEmitter$TranscriptSegment");
+        Constructor<?> ctor = segmentClass.getDeclaredConstructor(String.class, String.class, String.class,
+                long.class, String.class);
+        ctor.setAccessible(true);
+        List<Object> segments = new ArrayList<>();
+        for (int i = 1; i <= 25; i++) {
+            segments.add(ctor.newInstance("text", "x".repeat(i), null, (long) i, "entry-" + i));
+        }
+        Method summary = SseChatEmitter.class.getDeclaredMethod("transcriptSegmentSummary", List.class);
+        summary.setAccessible(true);
+
+        String bounded = (String) summary.invoke(null, segments);
+
+        String expected = boundedSummary(1, 20, 25, 5);
+        assertThat(bounded).isEqualTo(expected);
+        assertThat(bounded.length()).isEqualTo(expected.length());
+        assertThat(bounded).doesNotContain("entry-21");
+        String inside = bounded.substring(bounded.indexOf('[') + 1, bounded.indexOf(']'));
+        assertThat(inside.split("\\|", -1)).hasSize(20);
+
+        String exact = (String) summary.invoke(null, segments.subList(0, 20));
+        assertThat(exact).isEqualTo(boundedSummary(1, 20, 20, 0));
+        assertThat(exact).doesNotContain("omitted=1");
+    }
+
+    private static String boundedSummary(int first, int last, int total, int omitted) {
+        StringBuilder summary = new StringBuilder("total=").append(total).append(" [");
+        for (int i = first; i <= last; i++) {
+            if (i > first) {
+                summary.append('|');
+            }
+            summary.append("text:").append(i).append(":entry=entry-").append(i)
+                    .append(":mb=false:chars=").append(i);
+        }
+        return summary.append("] omitted=").append(omitted).toString();
     }
 
 }
