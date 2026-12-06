@@ -1265,14 +1265,6 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
-    void conditionOperatorUnknownPairNeedsNoSseSegment() {
-        Object result = recoverInternalRejection(AiToolNames.CONFIRM_STEP, ErrorCodes.CONDITION_OPERATOR_UNKNOWN);
-
-        assertThat(historyComplete(result)).isTrue();
-        assertInternalRejectionEntries(AiToolNames.CONFIRM_STEP);
-    }
-
-    @Test
     void userVisibleRejectionStillRequiresSseSegment() {
         PendingToolCall rejected = rejectedWithVisibleSegment("internal-1", AiToolNames.GENERATIVE_FORM,
                 "USER_VISIBLE_REJECTION");
@@ -1656,7 +1648,7 @@ class TerminalTranscriptRecoveryTest {
                 pendingCall("call-1", AiToolNames.CREATE_TASK, PendingToolCall.KIND_CONFIRM),
                 pendingCall("host-nav-129", AiToolNames.NAVIGATE_TO, PendingToolCall.KIND_FRONTEND),
                 pendingCall("host-def-form-129", AiToolNames.GENERATIVE_FORM, PendingToolCall.KIND_FRONTEND),
-                pendingCall("host-def-select-129", AiToolNames.SELECT_DEFINITIONS, PendingToolCall.KIND_FRONTEND),
+                pendingCall("host-def-editor-129", AiToolNames.OPEN_EXPORT_FILE_EDITOR, PendingToolCall.KIND_FRONTEND),
                 pendingCall("host-start-export-129", AiToolNames.START_EXPORT, PendingToolCall.KIND_BACKEND));
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(pendings);
         when(this.store.pendings(RUN_ID)).thenReturn(pendings);

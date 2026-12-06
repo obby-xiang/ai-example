@@ -10,7 +10,7 @@
  *   - 前端工具：真模块直调 `executeFrontendTool`（真 DOM、真下载、真落库）。
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { api, createExportedTask, createImportTaskAtUpload, createUploadedImportTask, sendMessage, waitRoundSettled } from './support/helpers'
+import { api, createExportedTask, createUploadedImportTask, sendMessage, waitRoundSettled } from './support/helpers'
 import {
   ensureVlStack,
   stopVlStack,
@@ -79,52 +79,57 @@ async function callUntil(
   return last
 }
 
-/** 造一个停在「查询配置」步的导出任务。 */
-async function createExportTaskAtQueryCond(request: APIRequestContext, defCodes: string[] = ['CURRENCY']): Promise<number> {
-  const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'EXPORT', title: `E2E-VL-EXP-${Date.now()}` })
+/** 造一个停在选择步、只选了指定配置的导出任务（人工下一步/筛选卡的起点）。 */
+async function createExportTaskAtSelectDefs(
+  request: APIRequestContext,
+  defCodes: string[] = ['MERP_HTAX_SS_040']
+): Promise<number> {
+  const task = await api.post<{ id: number }>(request, '/api/tasks', {
+    type: 'EXPORT',
+    title: `E2E-VL-SELECT-${Date.now()}`
+  })
   await api.post(request, `/api/tasks/${task.id}/select-defs`, { defCodes })
-  await api.put(request, `/api/tasks/${task.id}/step`, { step: 'QUERY_COND' })
   return task.id
 }
 
-/** 读任务条目里**业务库**的 `conditionJson` 原文（任务里没有该条目 ⇒ 空串）。 */
-async function conditionJsonOf(request: APIRequestContext, taskId: number, defCode: string): Promise<string> {
-  const task = await api.get<{ items?: Array<{ defCode: string; conditionJson: string | null }> }>(request, `/api/tasks/${taskId}`)
-  return task.items?.find((entry) => entry.defCode === defCode)?.conditionJson ?? ''
-}
-
-interface ConditionWrites {
-  /** 已发出的写请求 URL（按发出序）。 */
-  requests: string[]
-  /** 对应响应码（按到达序）。 */
-  statuses: number[]
+interface SelectionFlowWrites {
+  /** 旧条件直写通道（草案阶段必须 0 次）。 */
+  conditionWrites: string[]
+  /** 真实导出作业创建（人工提交筛选卡恰好 1 次）。 */
+  jobPosts: string[]
 }
 
 /**
- * 侦听页面发往「任务条目查询条件」的写请求（`PUT /api/tasks/{id}/items/{defCode}/condition`）。
+ * 记录选择 → 筛选提交流程的写请求。
  *
- * 草案口径（2026-10-30）：`set_condition` 只写页面草案、不碰业务库，唯一提交点是离开
- * 查询条件步的 `persistStepData`（`confirm_step` / 开始导出）。于是"写了几次、写在哪一拍"
- * 本身就是判据：草案阶段必须 0 次（提前写），推进时有且只有 1 次（重复写也是缺陷）。
- * 事后读库只能证明"最终值对不对"，分辨不出这两类回归，故用页面真实写请求作证据面。
+ * <p>"草案阶段零条件写入"与"人工提交恰好一次"都靠请求计数判据：事后读库只证明最终值，
+ * 分辨不出提前写 / 重复写。旧条件 PUT 通道已下线，仍保留监听以证明页面不会再走它。
  */
-function watchConditionWrites(page: Page, taskId: number, defCode: string): ConditionWrites {
-  const target = `/api/tasks/${taskId}/items/${defCode}/condition`
-  const matched = (url: string): boolean => {
-    try {
-      return new URL(url).pathname.endsWith(target)
-    } catch {
-      return false
-    }
-  }
-  const writes: ConditionWrites = { requests: [], statuses: [] }
+function watchSelectionFlow(page: Page, taskId: number): SelectionFlowWrites {
+  const conditionPath = `/api/tasks/${taskId}/items/`
+  const jobPath = `/api/tasks/${taskId}/jobs`
+  const writes: SelectionFlowWrites = { conditionWrites: [], jobPosts: [] }
   page.on('request', (req) => {
-    if (req.method() === 'PUT' && matched(req.url())) writes.requests.push(req.url())
-  })
-  page.on('response', (res) => {
-    if (res.request().method() === 'PUT' && matched(res.url())) writes.statuses.push(res.status())
+    let path = ''
+    try {
+      path = new URL(req.url()).pathname
+    } catch {
+      return
+    }
+    if (req.method() === 'PUT' && path.startsWith(conditionPath) && path.endsWith('/condition')) {
+      writes.conditionWrites.push(path)
+    }
+    if (req.method() === 'POST' && path === jobPath) {
+      writes.jobPosts.push(path)
+    }
   })
   return writes
+}
+
+/** 人工「下一步」：保存当前选择并打开固定筛选卡（不创建作业）。 */
+async function openManualFilterCard(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '下一步' }).first().click()
+  await expect(page.locator('[data-testid="export-filter-submit"]')).toBeVisible({ timeout: 30_000 })
 }
 
 test.describe('@stub L 工具全量面（12b）', () => {
@@ -205,129 +210,75 @@ test.describe('@stub L 工具全量面（12b）', () => {
     expect(String(capped.result ?? '')).toContain('limit 只能是 1 到 20 的整数')
   })
 
-  test('E2E-L11 select_definitions：前端动作真选中，回执与选中态一致', async ({ page, request }) => {
-    const taskId = await createImportTaskAtUpload(request)
-    await vlOpenApp(page, `/import?taskId=${taskId}`)
-    await vlWaitRegions(page, 'import.selectDefs')
-    const target = page.locator('[data-ai-ref="import.selectDefs.APPROVE_ROLE"]')
-    await expect(target).toHaveAttribute('aria-checked', 'false')
-
-    const outcome = await vlCall(page, 'select_definitions', { codes: ['APPROVE_ROLE'], task: 'import' })
-    expect(outcome.outcome).toBe('ok')
-    expect(String(outcome.result)).toContain('APPROVE_ROLE')
-    // 页面选中态真的变了（不是只回一句话）
-    await expect(target).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
-
-    // 非法编码如实失败（不谎报已选）。旧断言只看回执"含 NOT_A_DEF"——旧实现回的是
-    // 「已选择配置项：APPROVE_ROLE、NOT_A_DEF」（成功语义），这个弱断言照样通过。
-    // 真判据：结局必须是 failed、回执点名无效码与可用码、**页面选中态未变**（没有"部分成功"）。
-    const bad = await vlCall(page, 'select_definitions', { codes: ['NOT_A_DEF'], task: 'import' })
-    expect(String(bad.outcome)).toBe('failed')
-    const badText = String(bad.result ?? '')
-    expect(badText).toContain('NOT_A_DEF')
-    expect(badText).toContain('可用编码')
-    await expect(target).toHaveAttribute('aria-checked', 'true')
-    await expect(page.locator('[data-ai-ref$=".NOT_A_DEF"]')).toHaveCount(0)
-  })
-
-  test('E2E-L12 set_condition：只形成页面草案，下一步才提交一次', async ({ page, request }) => {
-    const taskId = await createExportTaskAtQueryCond(request)
-    const writes = watchConditionWrites(page, taskId, 'CURRENCY')
+  test('E2E-L12 人工下一步 + 筛选卡：草案阶段零条件写入，提交恰好一次', async ({ page, request }) => {
+    const taskId = await createExportTaskAtSelectDefs(request, ['MERP_HTAX_SS_040'])
+    const writes = watchSelectionFlow(page, taskId)
     await vlOpenApp(page, `/export?taskId=${taskId}`)
-    // L-109：区域注册可能晚于断言（首帧后页面还会被重载/重挂）⇒ 轮询到区域真出现在快照里
-    const before = await vlSnapshotWithRegion(page, 'export.cond')
-    expect(before.regionIds).toContain('export.cond')
-    expect(await conditionJsonOf(request, taskId, 'CURRENCY')).toBe('')
+    await vlSnapshotWithRegion(page, 'export.selectDefs')
 
-    const outcome = await callUntil(page, 'set_condition', {
-      defCode: 'CURRENCY',
-      conditions: { fields: [{ fieldCode: 'code', operator: 'EQ', value: 'USD' }] }
-    }, (view) => view.outcome === 'ok' && String(view.result ?? '').includes('CURRENCY'))
-    expect(outcome.outcome).toBe('ok')
-    expect(String(outcome.result)).toContain('CURRENCY')
-
-    // 草案阶段（2026-10-30 提交边界）：设置条件只写页面草案，业务库仍是旧值 —— 本任务从无 ⇒ 空。
-    // 负断言留一个有界窗口：提前写入若发生，这一拍之内必然已经发到后端（否则读库只是抢在 HTTP 之前）。
+    await openManualFilterCard(page)
+    // 草案阶段：只填字段、不提交 —— 业务库与作业都必须零写入
+    const regime = page.locator('[data-testid="filter-MERP_HTAX_SS_040-taxRegimeCode"]')
+    await expect(regime).toBeVisible({ timeout: 30_000 })
+    await regime.fill('R1')
     await page.waitForTimeout(500)
-    expect(writes.requests).toHaveLength(0)
-    expect(await conditionJsonOf(request, taskId, 'CURRENCY')).toBe('')
+    expect(writes.conditionWrites).toHaveLength(0)
+    expect(writes.jobPosts).toHaveLength(0)
 
-    // 非法条件（缺 defCode）结构化失败。R6：除文本外必须断言 outcome=failed ——
-    // 旧页面 handler 缺 defCode 时回**字符串**，`interpretHandlerOutcome` 会把它判成 ok（假成功）。
-    const bad = await callUntil(page, 'set_condition', { conditions: { fields: [] } },
-      (view) => String(view.outcome) === 'failed' && String(view.result ?? '').includes('缺少 defCode'))
-    expect(String(bad.outcome)).toBe('failed')
-    expect(String(bad.result ?? '')).toContain('缺少 defCode')
-
-    // 既有 confirm_step（「下一步」）是唯一提交点：草案在这一拍一次性落库。
-    // 次数判据比"最终值对不对"更细 —— 提前写（草案阶段 1 次）与重复写（推进后 2 次）都是缺陷。
-    const advanced = await callUntil(page, 'confirm_step', { step: 'EXPORT' },
-      (view) => view.outcome === 'ok' && String(view.result ?? '').includes('已推进'))
-    expect(advanced.outcome).toBe('ok')
-    await expect.poll(() => writes.requests.length, { timeout: 15_000 }).toBe(1)
-    await expect.poll(() => writes.statuses.length, { timeout: 15_000 }).toBe(1)
-    expect(writes.statuses[0]).toBeGreaterThanOrEqual(200)
-    expect(writes.statuses[0]).toBeLessThan(300)
-
-    // 落库：后端 conditionJson 是导出作业的唯一条件来源，且落的就是草案那一份（不多不少一条）
-    const raw = await conditionJsonOf(request, taskId, 'CURRENCY')
-    expect(raw).toContain('USD')
-    const parsed = JSON.parse(raw) as { fields?: Array<{ fieldCode: string; operator: string; value: unknown }> }
-    expect(parsed.fields).toHaveLength(1)
-    expect(parsed.fields?.[0]).toMatchObject({ fieldCode: 'code', operator: 'EQ', value: 'USD' })
-  })
-
-  test('E2E-L12b set_condition（多值 IN）：confirm_step 不得把条件换义（数组仍是数组）', async ({ page, request }) => {
-    const taskId = await createExportTaskAtQueryCond(request)
-    await vlOpenApp(page, `/export?taskId=${taskId}`)
-    await vlSnapshotWithRegion(page, 'export.cond')
-
-    const set = await callUntil(page, 'set_condition', {
-      defCode: 'CURRENCY',
-      conditions: { fields: [{ fieldCode: 'code', operator: 'IN', value: ['CNY', 'USD'] }] }
-    }, (view) => view.outcome === 'ok' && String(view.result ?? '').includes('CURRENCY'))
-    expect(set.outcome).toBe('ok')
-
-    // 真机确认推进（confirm_step 会走 persistStepData）：草案对多值 IN 必须无损
-    const advanced = await callUntil(page, 'confirm_step', { step: 'EXPORT' },
-      (view) => view.outcome === 'ok' && String(view.result ?? '').includes('已推进'))
-    expect(advanced.outcome).toBe('ok')
-
-    const task = await api.get<{ items: Array<{ defCode: string; conditionJson: string | null }> }>(request, `/api/tasks/${taskId}`)
-    const item = task.items.find((entry) => entry.defCode === 'CURRENCY')
-    const parsed = JSON.parse(item?.conditionJson ?? '{}') as {
-      fields?: Array<{ fieldCode: string; operator: string; value: unknown }>
+    const jobRequest = page.waitForRequest((req) => {
+      try {
+        return req.method() === 'POST' && new URL(req.url()).pathname === `/api/tasks/${taskId}/jobs`
+      } catch {
+        return false
+      }
+    })
+    await page.locator('[data-testid="export-filter-submit"]').click()
+    const body = (await jobRequest).postDataJSON() as {
+      input?: { items?: Array<{ defCode: string; conditions?: Record<string, unknown> }> }
     }
-    const field = parsed.fields?.find((entry) => entry.fieldCode === 'code')
-    expect(field?.operator).toBe('IN')
-    // 修复前：confirm_step 把 IN 数组压成 "CNY,USD" 字符串（后端按整串比较 ⇒ 命中 0 行）
-    expect(Array.isArray(field?.value)).toBe(true)
-    expect(field?.value).toEqual(['CNY', 'USD'])
+
+    // 人工提交恰好一次：作业 1 次、旧条件直写 0 次
+    expect(writes.jobPosts).toHaveLength(1)
+    expect(writes.conditionWrites).toHaveLength(0)
+    const item = body.input?.items?.find((entry) => entry.defCode === 'MERP_HTAX_SS_040')
+    expect(item?.conditions?.taxRegimeCode).toBe('R1')
   })
 
-  test('E2E-L13 confirm_step：步骤真实推进、非法步骤被拒（不越级）', async ({ page, request }) => {
-    const taskId = await createExportTaskAtQueryCond(request)
+  test('E2E-L12b 人工筛选卡：多值以数组提交，不换义成字符串', async ({ page, request }) => {
+    const taskId = await createExportTaskAtSelectDefs(request, ['MERP_HTAX_SS_040'])
+    const writes = watchSelectionFlow(page, taskId)
     await vlOpenApp(page, `/export?taskId=${taskId}`)
-    // L-109：区域注册晚于断言 ⇒ 轮询到区域真出现在快照里（页面处理器同批注册）
-    await vlSnapshotWithRegion(page, 'export.cond')
+    await vlSnapshotWithRegion(page, 'export.selectDefs')
 
-    // 越级/非法目标：明确拒绝并给出可选值。
-    // 就绪判据 = 真拿到**页面侧**的拒绝文案；打到后端 ui_event（"ui_event 处理失败：…步骤序列内"）
-    // 说明页面处理器还没注册好，属就绪问题而非产品回归。
-    const illegal = await callUntil(page, 'confirm_step', { step: 'NOPE' },
-      (view) => String(view.result ?? '').includes('不在导出向导范围内'))
-    expect(String(illegal.result ?? '')).toContain('不在导出向导范围内')
-    // 界面仍停在原步骤
-    await expect(page.locator('footer')).toContainText('task:EXPORT/QUERY_COND', { timeout: 15_000 })
+    await openManualFilterCard(page)
+    // 通用计税单元是唯一多值筛选：选 2 个，提交后必须仍是数组（后端按 IN 语义读取）
+    await page.locator('[data-testid="filter-__common__-taxCalcCommunityCode"]').click()
+    await expect(page.locator('[data-testid="tax-unit-option-0001"]')).toBeVisible({ timeout: 30_000 })
+    await page.locator('[data-testid="tax-unit-option-0001"]').click()
+    await page.locator('[data-testid="tax-unit-option-0002"]').click()
+    await page.keyboard.press('Escape')
 
-    // 合法推进：QUERY_COND → EXPORT
-    const advanced = await callUntil(page, 'confirm_step', { step: 'EXPORT' },
-      (view) => String(view.result ?? '').includes('导出执行'))
-    expect(String(advanced.result ?? '')).toContain('导出执行')
-    await expect(page.locator('footer')).toContainText('task:EXPORT/EXPORT', { timeout: 30_000 })
-    // 落库：任务当前步骤同步
-    const task = await api.get<{ currentStep: string }>(request, `/api/tasks/${taskId}`)
-    expect(task.currentStep).toBe('EXPORT')
+    expect(writes.conditionWrites).toHaveLength(0)
+    expect(writes.jobPosts).toHaveLength(0)
+
+    const jobRequest = page.waitForRequest((req) => {
+      try {
+        return req.method() === 'POST' && new URL(req.url()).pathname === `/api/tasks/${taskId}/jobs`
+      } catch {
+        return false
+      }
+    })
+    await page.locator('[data-testid="export-filter-submit"]').click()
+    const body = (await jobRequest).postDataJSON() as {
+      input?: { items?: Array<{ defCode: string; conditions?: Record<string, unknown> }> }
+    }
+
+    expect(writes.jobPosts).toHaveLength(1)
+    expect(writes.conditionWrites).toHaveLength(0)
+    const item = body.input?.items?.find((entry) => entry.defCode === 'MERP_HTAX_SS_040')
+    expect(item?.conditions?.taxCalcCommunityCode).toEqual(['0001', '0002'])
+    // 数组不得被压成 "0001,0002" 字符串
+    expect(typeof item?.conditions?.taxCalcCommunityCode).not.toBe('string')
   })
 
   test('E2E-L14 open_export_file_editor：真打开编辑器并载入该文件；无产物时结构化失败', async ({ page, request }) => {

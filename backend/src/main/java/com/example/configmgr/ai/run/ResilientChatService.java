@@ -202,7 +202,6 @@ public class ResilientChatService {
 
     static final String SYSTEM_PROMPT = """
             你是一个专业的配置管理 AI 助手，帮助用户完成配置数据的导出和管理工作。
-
             已知信息复用：用户已明确的配置定义、条件、任务类型与模式直接用于对应工具，禁止重复收集或再次确认
             已提供的信息；这不免除第 6 条规定的具体动作确认，也不得对已有有效裁决的同一动作重复确认。
             只有真实缺失或存在歧义时才做结构化补充。当前任务事实优先于历史候选，旧任务参数不自动带入新任务。
@@ -216,9 +215,7 @@ public class ResilientChatService {
             启动确认仍不可绕过，只有用户批准后才可真实执行；用户明确只创建或创建后停止时才在创建后收尾。
             任务 status 不能单独证明目标作业已完成，必须结合当前 step 和各 jobType 的真实状态判断。
             任务 COMPLETED 本身不能替代 EXPORT 作业状态，已有成功 EXPORT 作业不得重复导出；不得仅凭任务状态拒绝其他合法启动。
-
             跟随用户语言，简洁专业，保留必要术语和原始标识；未明确要求时不新增emoji，原文既有符号不清理。
-
             工作原则：
             1. 回答语言遵循系统「回答语言（本轮）」段的统一规则。
             2. 用户明确要求操作时调用当前披露的工具，不只描述步骤；没有对应工具时说明原因与下一步。
@@ -408,26 +405,6 @@ public class ResilientChatService {
     @Autowired(required = false)
     public void setTaskSlotResolver(TaskSlotResolver resolver) {
         this.taskSlotResolver = resolver;
-    }
-
-    /**
-     * 宿主确定性任务类型表单（类型未知 + 主动新建意图 ⇒ 宿主先挂起 {@code EXPORT} 单选）。
-     *
-     * <p><b>为什么挂在首轮、驱动模型之前</b>：类型未知时这一轮本来没有可执行动作
-     * （{@code create_task} 缺必填的 type），先问一句是这一轮最短的路径；而"让模型自己问"是不可控的
-     * ——它可能写成文字反问。判据只看用户原话与槽位，与模型这一拍的输出无关。
-     *
-     * <p><b>为什么字段注入</b>：与 {@link #taskSlotResolver} 同因（本类构造器被多份用例直接 new）；
-     * 缺席 = 不挂起，首轮行为与引入之前逐字同形。
-     */
-    private com.example.configmgr.ai.form.TaskTypeForm taskTypeForm;
-
-    /**
-     * 可选注入（缺席 = 不弹类型表单，模型侧既有路径不变）。
-     */
-    @Autowired(required = false)
-    public void setTaskTypeForm(com.example.configmgr.ai.form.TaskTypeForm form) {
-        this.taskTypeForm = form;
     }
 
     /**
@@ -1505,7 +1482,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 只有用户仍需补充信息的创建失败才落到澄清错误：最近一次创建是引用未决或任务类型缺失/非法。
+     * 只有用户仍需补充信息的创建失败才落到澄清错误：最近一次创建是引用未决。
      * 真实预检、目录读取等失败已经通过工具结果如实呈现，不得再包装成“请补充配置项”。
      */
     private boolean hasFailedCreateTask(String runId) {
@@ -1525,8 +1502,7 @@ public class ResilientChatService {
             }
             return latest != null && latest.effectiveOutcome() == ToolOutcome.FAILED && !latest.isExecuted()
                     && latest.getCreatedTaskId() == null
-                    && (CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(latest.getCode())
-                    || com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(latest.getArguments()));
+                    && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(latest.getCode());
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("create-entry-correction-tool-evidence")) {
                 log.warn("create entry correction tool evidence unavailable runId={}", runId, ex);
@@ -2289,8 +2265,8 @@ public class ResilientChatService {
 
     /**
      * 本 run 是否已经有<b>当前任务完整续接</b>的结构化事实：成功 create_task 的真实 createdTaskId
-     * 与当前任务一致，且原始 openWizard 允许续接。仅凭 confirm_step/select_definitions/start_export
-     * 不能推导启动意图；openWizard=false 也不由收尾纠正自动启动。
+     * 与当前任务一致，且原始 openWizard 允许续接。仅凭 start_export 不能推导启动意图；
+     * openWizard=false 也不由收尾纠正自动启动。
      */
     boolean exportProgressionObserved(String runId) {
         List<PendingToolCall> pendings;

@@ -23,15 +23,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>覆盖三类容易在改动中悄悄失守的事：
  * <ol>
- * <li><b>通道与风险（S4.4d；R3-02 + 工具安全边界批修订）</b>：4 个向导动作必须是 {@code FRONTEND} 通道
- * （后端只挂起、不执行副作用）；{@code confirm_step}（导入第 1 步 flush 写回服务端文件）、
- * {@code select_definitions}（勾选即落任务项）按事实标 {@code WRITE}，{@code navigate_to} 保持
- * {@code READ}（只改路由/任务绑定，可逆且无持久写）；
- * <b>不得</b>升级成 DANGER —— FRONTEND 通道优先，且这些动作的后果由下游 {@code start_*} 确认门兜底，
- * 多一道确认卡只会变成无意义弹窗（用户 2026-10-25 裁决）；</li>
- * <li><b>披露边界</b>：向导动作按<b>能成功的步骤</b>披露（2026-10-28 步骤披露收口：任务中心只披露
- * 入口动作，{@code select_definitions}/{@code confirm_step} 按步骤收窄到
- * SELECT_DEFS / 整个导出任务），非向导页面（配置定义/数据浏览）
+ * <li><b>通道与风险（S4.4d；工具安全边界批修订）</b>：现存向导动作必须是 {@code FRONTEND} 通道
+ * （后端只挂起、不执行副作用）；{@code navigate_to} 保持 {@code READ}（只改路由/任务绑定，可逆且无持久写）；
+ * <b>不得</b>升级成 DANGER —— FRONTEND 通道优先，且真正的数据出口由 {@code start_export} 确认门兜底；</li>
+ * <li><b>披露边界</b>：导出能力按<b>能成功的步骤</b>披露；非向导页面（配置定义/数据浏览）
  * 与空上下文不披露；导入任务不再披露任何 AI 启动工具，并显式登记 S4.4d 放宽的
  * {@code start_export}（增加 {@code page:tasks}）；</li>
  * <li><b>S4.4e + AR-03 三项</b>：{@code create_task} 的披露范围（任务中心 + 两类向导页，其余页面不披露）
@@ -49,12 +44,11 @@ class ToolRegistryDisclosureTest {
      * 受页面/任务类型约束的 3 个向导动作（{@code navigate_to} 是任意页面的导航入口，
      * 披露范围为 {@code *}，不参与"非向导页面不披露"的断言）。
      */
-    private static final List<String> SCOPED_WIZARD_TOOLS = List.of("select_definitions", "confirm_step");
+    private static final List<String> SCOPED_WIZARD_TOOLS = List.of();
 
-    /** 前端通道工具（2 个既有 + 4 个工作区动作 + DC-15 的 generative_form；仅 confirm_step = WRITE）。 */
+    /** 前端通道工具（2 个既有 + navigate_to + DC-15 的 generative_form）。 */
     private static final List<String> FRONTEND_TOOLS = List.of("open_export_file_editor", "download_export_files",
-            "navigate_to", "select_definitions", "confirm_step",
-            com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME);
+            "navigate_to", com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME);
 
     /** AI 表格操作专项的 9 个工具（读侧 5 / 写侧 3 + 撤销；normalize 双档同名）。 */
     private static final List<String> SHEET_READ_TOOLS = List.of("read_sheet_summary", "aggregate_sheet",
@@ -79,8 +73,8 @@ class ToolRegistryDisclosureTest {
     @Autowired
     private List<FrontendToolGuard> frontendGuards;
 
-    /** 会落服务端的向导动作（工具安全边界批 2026-10-25 裁决：WRITE，不是 READ）。 */
-    private static final List<String> WIZARD_WRITE_TOOLS = List.of("select_definitions", "confirm_step");
+    /** 会落服务端的向导动作（select_definitions/confirm_step 已退出 AI 注册）。 */
+    private static final List<String> WIZARD_WRITE_TOOLS = List.of();
 
     @Test
     void wizardToolsUseFrontendChannelAndHonestRisk() {
@@ -111,20 +105,6 @@ class ToolRegistryDisclosureTest {
         }
         for (String name : GATED_START_TOOLS) {
             assertThat(toolRegistry.riskOf(name)).as(name).isEqualTo(ToolMeta.RiskLevel.DANGER);
-        }
-    }
-
-    /**
-     * 守卫接线（工具安全边界批）：两个向导写的复核器必须真的进了挂起链路，
-     * 且同一工具名只被一个复核器认领（多个认领会让"第一个命中即返回"变成顺序彩票）。
-     */
-    @Test
-    void wizardActionGuardIsWiredAndClaimsEachToolExactlyOnce() {
-        assertThat(this.frontendGuards).as("生产装配里的前端复核器")
-                .anyMatch(com.example.configmgr.ai.tool.WizardActionGuard.class::isInstance);
-        for (String name : List.of("select_definitions", "undo_last_sheet_edit")) {
-            long claims = this.frontendGuards.stream().filter(guard -> guard.supports(name)).count();
-            assertThat(claims).as("%s 的复核器数量", name).isEqualTo(1);
         }
     }
 
@@ -245,14 +225,14 @@ class ToolRegistryDisclosureTest {
     @Test
     void wizardToolDisclosureIsStepScoped() {
         List<String> atSelectDefs = namesFor(AiContext.of("export", "EXPORT", "SELECT_DEFS", 1L, Map.of()));
-        assertThat(atSelectDefs).as("EXPORT/SELECT_DEFS：选配置与推进可见，启动工具不可见")
-                .contains("navigate_to", "select_definitions", "confirm_step")
-                .doesNotContain("start_export");
+        assertThat(atSelectDefs).as("EXPORT/SELECT_DEFS：只剩导航入口，启动工具不可见")
+                .contains("navigate_to")
+                .doesNotContain("start_export", "select_definitions", "confirm_step");
 
         List<String> atExport = namesFor(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of()));
-        assertThat(atExport).as("EXPORT/EXPORT：只剩推进与作业入口")
-                .contains("navigate_to", "confirm_step", "start_export")
-                .doesNotContain("select_definitions");
+        assertThat(atExport).as("EXPORT/EXPORT：只剩导航与作业入口")
+                .contains("navigate_to", "start_export")
+                .doesNotContain("select_definitions", "confirm_step");
 
         // 导入：AI 已不再驱动导入向导，任何步骤都只保留通用导航入口
         for (String step : List.of("UPLOAD", "PRECHECK", "IMPORT", "PUBLISH")) {
@@ -288,8 +268,6 @@ class ToolRegistryDisclosureTest {
         // 后端桩体永不执行：任何直接调用都只能拿到哨兵文本，绝不产生副作用
         assertThat(aiTools.navigateTo("export", 1L)).isEqualTo(AiTools.FRONTEND_STUB);
         assertThat(aiTools.downloadExportFiles(1L, new String[] { "CURRENCY" })).isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.selectDefinitions(new String[] { "CURRENCY" }, "REPLACE")).isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.confirmStep(null)).isEqualTo(AiTools.FRONTEND_STUB);
     }
 
     // ── S4.4e 裁决②：create_task 的披露范围与风险 ───────────────────────────────
@@ -369,7 +347,7 @@ class ToolRegistryDisclosureTest {
                 AiContext.of("import", "IMPORT", "PUBLISH", 1L, Map.of()));
         List<String> allTools = List.of("list_config_defs", "get_config_def", "list_tasks", "get_workspace_state",
                 "check_job_status", "create_task", "start_export", "open_export_file_editor",
-                "download_export_files", "navigate_to", "select_definitions", "confirm_step",
+                "download_export_files", "navigate_to",
                 com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME,
                 "read_sheet_summary", "aggregate_sheet", "inspect_columns", "review_cells", "find_rows",
                 "normalize_column", "replace_values", "update_rows", "undo_last_sheet_edit");

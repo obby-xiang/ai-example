@@ -13,6 +13,8 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import io.micrometer.observation.ObservationRegistry;
@@ -53,7 +55,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * <b>官方模型循环 × 批间动态披露</b>：第一跳 {@code navigate_to} 成功之后，<b>第二跳上游请求的
- * {@code tools} 数组本身</b>必须换成新披露面（{@code select_definitions}/{@code confirm_step} 出现），
+ * {@code tools} 数组本身</b>必须换成新披露面（任务作用域的 {@code check_job_status} 出现），
  * 而不是只有 {@link SpToolCallingManager#resolveToolDefinitions} 被单独调用时才对。
  *
  * <p>为什么这条缝值得单独证明：{@code resolveToolDefinitions} 的单测（
@@ -143,7 +145,12 @@ class ModelLoopHopToolDisclosureTest {
 
         this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
                 this.beacon, this.cancellations, this.limiter, List.of());
-        this.manager.setContextRefresher(new RunContextRefresher(this.taskService));
+        when(this.store.snapshotOwner(RUN_ID)).thenReturn(new RunStore.SnapshotOwner(
+                RunStore.SnapshotOwner.State.ATTRIBUTED, "sess-model-loop"));
+        RunContextRefresher refresher = new RunContextRefresher(this.taskService);
+        refresher.setExportFilterDependencies(this.store, mock(ExportFilterDraftStore.class),
+                mock(ExportFilterConditionValidator.class));
+        this.manager.setContextRefresher(refresher);
     }
 
     @AfterEach
@@ -192,7 +199,7 @@ class ModelLoopHopToolDisclosureTest {
         // 第二跳：官方循环自己发出的上游请求 —— tools 数组必须按刷新后的快照重算
         assertThat(toolNames(requests.get(1)))
             .as("第二跳上游请求的 tools 必须已换成新披露面（不是只调了 resolveToolDefinitions）")
-            .contains("navigate_to", "select_definitions", "confirm_step", "check_job_status")
+            .contains("navigate_to", "check_job_status")
             // 步骤仍是 SELECT_DEFS：EXPORT 专属的 start_export 不提前出现
             .doesNotContain("start_export");
 

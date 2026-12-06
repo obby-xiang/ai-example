@@ -66,10 +66,6 @@ public final class AiToolNames {
 
     public static final String NAVIGATE_TO = "navigate_to";
 
-    public static final String SELECT_DEFINITIONS = "select_definitions";
-
-    public static final String CONFIRM_STEP = "confirm_step";
-
     public static final String GENERATIVE_FORM = "generative_form";
 
     // ── AI 表格工具（9）：名字同时被 {@code SheetSwitches} 的披露闸引用 ──
@@ -115,8 +111,8 @@ public final class AiToolNames {
      */
     public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_CONFIG_DEF, LIST_TASKS, GET_WORKSPACE_STATE,
             CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK, START_EXPORT,
-            OPEN_EXPORT_FILE_EDITOR, DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, SELECT_DEFINITIONS,
-            CONFIRM_STEP, GENERATIVE_FORM, READ_SHEET_SUMMARY, AGGREGATE_SHEET, INSPECT_COLUMNS, REVIEW_CELLS,
+            OPEN_EXPORT_FILE_EDITOR, DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, GENERATIVE_FORM,
+            READ_SHEET_SUMMARY, AGGREGATE_SHEET, INSPECT_COLUMNS, REVIEW_CELLS,
             FIND_ROWS, NORMALIZE_COLUMN, REPLACE_VALUES, UPDATE_ROWS, UNDO_LAST_SHEET_EDIT,
             KB_SEARCH, KB_READ_DOC, KB_LOOKUP_TERM);
 

@@ -9,9 +9,11 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
@@ -27,8 +29,10 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 @Component
@@ -61,25 +65,36 @@ public class ExportStartForm extends HostForm {
     }
 
     public ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history) {
-        return parkIfDueAtExportResult(runId, context, history, false);
+        return parkIfDueAtExportResult(runId, context, history, false, false);
     }
 
     private ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history,
-                                               boolean definitionSelectionCompleted) {
+                                               boolean definitionSelectionCompleted, boolean strict) {
         if (runId == null || context == null || history == null || !isParkEnabled()) {
             return ParkResult.NOT_DUE;
         }
         try {
             Long taskId = context.getTaskId();
             if (taskId == null || this.taskService == null || this.preflight == null) {
+                if (strict) {
+                    throw new IllegalStateException("Export launch dependencies are unavailable runId=" + runId);
+                }
                 return ParkResult.NOT_DUE;
             }
             if (RunContextRefresher.hasExportFilterDraftWriteFailure(context)) {
                 log.warn("export filter draft write failed; no empty launch confirmation parked runId={} taskId={}", runId, taskId);
+                if (strict) {
+                    throw new IllegalStateException("Export filter draft write failed runId=" + runId
+                            + " taskId=" + taskId);
+                }
                 return ParkResult.NOT_DUE;
             }
             Task task = this.taskService.findById(taskId);
             if (!isExportReady(task, definitionSelectionCompleted)) {
+                if (strict) {
+                    throw new IllegalStateException("Task is not ready for export launch confirmation runId=" + runId
+                            + " taskId=" + taskId);
+                }
                 return ParkResult.NOT_DUE;
             }
             List<PendingToolCall> pendings = this.store.pendings(runId);
@@ -87,7 +102,20 @@ public class ExportStartForm extends HostForm {
                 return ParkResult.NOT_DUE;
             }
             String toolCallId = toolCallId(runId, taskId);
-            if (hasStartExport(pendings, taskId, toolCallId) || hasIssued(runId, toolCallId)
+            if (strict) {
+                // 严格路径只复用“精确宿主身份 + 当前可接受的待决/批准”条目；其余旧卡一律失败，
+                // 不得按同 id/同 taskId 猜测成幂等成功。
+                if (reusableHostLaunch(pendings, runId, toolCallId) != null) {
+                    return ParkResult.PARKED;
+                }
+                if (hasConflictingStartExport(pendings, taskId, toolCallId)) {
+                    throw new IllegalStateException("Existing start_export entry cannot be reused as the host launch card runId="
+                            + runId + " taskId=" + taskId);
+                }
+            } else if (hasStartExport(pendings, taskId, toolCallId)) {
+                return ParkResult.NOT_DUE;
+            }
+            if (hasIssued(runId, toolCallId)
                     || !ObjectUtils.defaultIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
                     || hasJobConflict(taskId)) {
                 return ParkResult.NOT_DUE;
@@ -102,6 +130,10 @@ public class ExportStartForm extends HostForm {
             if (!report.pass()) {
                 log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
                         report.failures().stream().map(ToolPreflightService.PreflightReport.Check::code).toList());
+                if (strict) {
+                    throw new IllegalStateException("Export launch preflight failed runId=" + runId
+                            + " taskId=" + taskId);
+                }
                 return ParkResult.NOT_DUE;
             }
             return park(runId, history, confirm(toolCallId, arguments, report));
@@ -112,9 +144,15 @@ public class ExportStartForm extends HostForm {
                 this.store.save(snapshot);
             }
             log.warn("export filter draft write failed; blocked context saved and no launch confirmation parked runId={}", runId, ex);
+            if (strict) {
+                throw ex;
+            }
             return ParkResult.NOT_DUE;
         } catch (RuntimeException ex) {
             log.warn("host start_export confirmation was not parked (continue on existing path) runId={}", runId, ex);
+            if (strict) {
+                throw ex;
+            }
             return ParkResult.NOT_DUE;
         }
     }
@@ -129,24 +167,58 @@ public class ExportStartForm extends HostForm {
         }
     }
 
-    public ParkResult parkAfterDefinitionSelection(String runId, AiContext context, List<Message> history) {
+    /**
+     * 用户提交的配置选择：直接写 {@link TaskService#selectDefs}，保存成功后才生成筛选启动卡。
+     * 保存失败（含终态/非法编码）不生成筛选卡，保留用户可重新选择的路径。
+     */
+    public ParkResult parkAfterSubmittedSelection(String runId, AiContext context, List<String> defCodes,
+                                                  List<Message> history) {
         if (runId == null || context == null || history == null || !isParkEnabled() || context.getTaskId() == null
-                || this.taskService == null) {
-            return ParkResult.NOT_DUE;
-        }
-        List<String> defCodes = TaskSlots.fromExtra(context.getExtra()).defCodes();
-        if (defCodes.isEmpty()) {
+                || this.taskService == null || CollectionUtils.isEmpty(defCodes)) {
             return ParkResult.NOT_DUE;
         }
         Long taskId = context.getTaskId();
-        Task selected = this.taskService.selectDefs(taskId, defCodes);
+        Task current = this.taskService.findById(taskId);
+        boolean alreadySaved = current != null && TaskSlotResolver.hasPersistedSelection(current)
+                && sameCodes(current, defCodes);
+        Task selected;
+        try {
+            selected = alreadySaved ? current : this.taskService.selectDefs(taskId, defCodes);
+        } catch (RuntimeException ex) {
+            log.warn("definition selection save failed; resume must not hand off runId={} taskId={}", runId, taskId, ex);
+            throw ex;
+        }
         if (selected == null) {
-            throw new IllegalStateException("Task selection returned no task after definition selection");
+            throw new IllegalStateException("Definition selection save returned no task runId=" + runId
+                    + " taskId=" + taskId);
+        }
+        List<String> savedCodes = selected.getItems().stream().map(item -> item.getDefCode()).toList();
+        context.setTaskType(selected.getType().name());
+        context.setStep(selected.getCurrentStep());
+        context.setTaskStatus(selected.getStatus().name());
+        Map<String, Object> extra = context.getExtra();
+        extra.put(TaskSlots.EXTRA_KEY,
+                new TaskSlots(selected.getType().name(), savedCodes, false, true).toMap());
+        RunSnapshot snapshot = this.store.get(runId);
+        if (snapshot != null) {
+            snapshot.setContext(context.toMap());
+            this.store.save(snapshot);
         }
         // 作业尚未创建：任务保持 SELECT_DEFS，由 JobService 在真实启动后再写 EXPORT。
         AiContext selectContext = AiContext.of(context.getPage(), selected.getType().name(),
                 selected.getCurrentStep(), selected.getId(), selected.getStatus().name(), context.getExtra());
-        return parkIfDueAtExportResult(runId, selectContext, history, true);
+        ParkResult result = parkIfDueAtExportResult(runId, selectContext, history, true, true);
+        if (result != ParkResult.PARKED) {
+            throw new IllegalStateException("Export launch confirmation was not parked after definition save runId="
+                    + runId + " taskId=" + taskId + " result=" + result);
+        }
+        return ParkResult.PARKED;
+    }
+
+    private static boolean sameCodes(Task task, List<String> submitted) {
+        Set<String> current = new LinkedHashSet<>();
+        task.getItems().forEach(item -> current.add(item.getDefCode()));
+        return current.equals(new LinkedHashSet<>(submitted));
     }
 
     /**
@@ -158,31 +230,87 @@ public class ExportStartForm extends HostForm {
      * 批准后执行复核仍走同一判据（不因 status=APPROVED 放宽）。
      */
     public static boolean isHostLaunchPending(RunStore store, String runId, PendingToolCall pending) {
+        return hostLaunchEntry(store, runId, pending) != null;
+    }
+
+    /**
+     * 精确读取并核验宿主启动卡；返回服务端存储条目，身份不成立返回 {@code null}。
+     */
+    private static PendingToolCall hostLaunchEntry(RunStore store, String runId, PendingToolCall pending) {
         if (store == null || StringUtils.isBlank(runId) || pending == null
+                || !pending.isHostIssued()
                 || !AiToolNames.START_EXPORT.equals(pending.getName())
                 || !PendingToolCall.KIND_CONFIRM.equals(pending.getKind())) {
-            return false;
+            return null;
         }
         JsonNode arguments = parseJson(pending.getArguments());
         Long taskId = JsonValues.longValueExact(arguments == null ? null : arguments.get("taskId"));
         if (taskId == null) {
-            return false;
+            return null;
         }
         String expected = toolCallId(runId, taskId);
         if (!expected.equals(pending.getToolCallId())) {
-            return false;
+            return null;
         }
         PendingToolCall stored = store.pending(runId, expected);
         if (stored == null
+                || !stored.isHostIssued()
                 || !expected.equals(stored.getToolCallId())
                 || !AiToolNames.START_EXPORT.equals(stored.getName())
                 || !PendingToolCall.KIND_CONFIRM.equals(stored.getKind())) {
-            return false;
+            return null;
         }
         JsonNode storedArguments = parseJson(stored.getArguments());
         Long storedTaskId = JsonValues.longValueExact(
                 storedArguments == null ? null : storedArguments.get("taskId"));
-        return storedTaskId != null && storedTaskId.equals(taskId);
+        return storedTaskId != null && storedTaskId.equals(taskId) ? stored : null;
+    }
+
+    /**
+     * 严格路径的可复用宿主启动卡：精确身份 + 未执行 + {@code PENDING}/{@code APPROVED}，
+     * 且结局不是已成功/已拒绝/已失败。
+     */
+    private PendingToolCall reusableHostLaunch(List<PendingToolCall> pendings, String runId, String toolCallId) {
+        for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
+            if (pending == null || !toolCallId.equals(pending.getToolCallId())) {
+                continue;
+            }
+            PendingToolCall stored = hostLaunchEntry(this.store, runId, pending);
+            if (stored != null && acceptableHostLaunchState(pending) && acceptableHostLaunchState(stored)) {
+                return stored;
+            }
+        }
+        return null;
+    }
+
+    private static boolean acceptableHostLaunchState(PendingToolCall pending) {
+        if (pending.isExecuted()
+                || !(PendingToolCall.PENDING.equals(pending.getStatus())
+                || PendingToolCall.APPROVED.equals(pending.getStatus()))) {
+            return false;
+        }
+        ToolOutcome outcome = pending.effectiveOutcome();
+        return outcome != ToolOutcome.OK && outcome != ToolOutcome.REJECTED && outcome != ToolOutcome.FAILED;
+    }
+
+    /**
+     * 严格路径下是否存在无法安全复用的旧 {@code start_export}：同 id（含缺 taskId / 错 taskId）
+     * 或同任务但不同 id 都算冲突。
+     */
+    private static boolean hasConflictingStartExport(List<PendingToolCall> pendings, long taskId,
+                                                     String toolCallId) {
+        for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
+            if (pending == null || !AiToolNames.START_EXPORT.equals(pending.getName())) {
+                continue;
+            }
+            JsonNode arguments = parseJson(pending.getArguments());
+            Long requestedTaskId = JsonValues.longValueExact(arguments == null ? null : arguments.get("taskId"));
+            if (toolCallId.equals(pending.getToolCallId())
+                    || (requestedTaskId != null && requestedTaskId.equals(taskId))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isExportReady(Task task, boolean definitionSelectionCompleted) {

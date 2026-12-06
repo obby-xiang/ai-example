@@ -1691,31 +1691,6 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     wrapper.unmount()
   })
 
-  it('2A：无参数纯确认 ⇒ 卡体仍有「操作」行原样；卡头可折叠（不再有 0 行无入口）', async () => {
-    const msg = buildMessage([
-      {
-        kind: 'tool', seg: 0, toolCallId: 'e9', name: 'confirm_step', kind2: 'CONFIRM',
-        status: 'succeeded', args: '{}', requiresAction: false, decision: 'approved', decidedAt: 1_700_000_000_000
-      }
-    ])
-    const wrapper = await mountPanel([msg])
-    const head = wrapper.find('[data-testid="ro-toggle-e9"]')
-    expect(head.exists()).toBe(true)
-    expect(head.attributes('disabled')).toBeUndefined()
-    expect(head.classes()).toContain('cursor-pointer')
-    expect(head.findAll('span').at(-1)!.text()).toBe('›')
-    const body = wrapper.find('[data-testid="ro-body-e9"]')
-    expect(body.exists()).toBe(true)
-    await head.trigger('click')
-    expect(wrapper.find('[data-testid="ro-body-e9"]').attributes('style') ?? '').not.toContain('display: none')
-    expect(wrapper.find('[data-testid="ro-rows-e9"]').text()).toContain('操作')
-    expect(wrapper.find('[data-testid="ro-rows-e9"]').text()).toContain('确认步骤')
-    // 成功终态摘要仍在（折叠 / 展开都不改摘要文本）；状态文本只由右标签承担
-    expect(wrapper.find('[data-testid="ro-badge-e9"]').text()).toBe('已批准')
-    expect(wrapper.find('[data-testid="ro-summary-e9"]').text()).toContain('确认当前步骤')
-    wrapper.unmount()
-  })
-
   it('2A：GF 已决 = 同一张表单原生 disabled 值回填（枚举中文 / 布尔是否 / 多选 / 文本；零按钮）', async () => {
     const gf = buildMessage([
       {
@@ -1870,7 +1845,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
       { kind: 'tool', seg: 0, toolCallId: 'p1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', requiresAction: false },
       { kind: 'tool', seg: 1, toolCallId: 'b1', name: 'start_export', kind2: 'CONFIRM', status: 'blocked', args: '{"taskId":2}', requiresAction: false },
       { kind: 'tool', seg: 2, toolCallId: 'u1', name: 'start_export', kind2: 'CONFIRM', status: 'unknown', args: '{"taskId":3}', requiresAction: false },
-      { kind: 'tool', seg: 3, toolCallId: 'gate', name: 'confirm_step', kind2: 'CONFIRM', status: 'pending', args: '{}', requiresAction: true }
+      { kind: 'tool', seg: 3, toolCallId: 'gate', name: 'create_task', kind2: 'CONFIRM', status: 'pending', args: '{}', requiresAction: true }
     ])
     const store = useAiStore()
     const wrapper = await mountPanel([msg])

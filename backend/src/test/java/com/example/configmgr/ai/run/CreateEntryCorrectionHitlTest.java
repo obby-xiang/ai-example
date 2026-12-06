@@ -969,8 +969,6 @@ class CreateEntryCorrectionHitlTest {
     @Test
     void correctedMissingTypeFailsClosedWithoutTypeFormOrNextHop() {
         useRealChatClient();
-        com.example.configmgr.ai.form.TaskTypeForm taskTypeForm = mock(com.example.configmgr.ai.form.TaskTypeForm.class);
-        this.manager.setTaskTypeForm(taskTypeForm);
         unresolvedThenCorrected(AiToolNames.CREATE_TASK, "{\"defCodes\":[],\"conditions\":{}}");
 
         chat();
@@ -980,7 +978,6 @@ class CreateEntryCorrectionHitlTest {
         PendingToolCall corrected = this.store.pending(RUN_ID, CORRECTED_CALL_ID);
         assertThat(corrected.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
         assertThat(corrected.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
-        verifyNoInteractions(taskTypeForm);
     }
 
     @Test

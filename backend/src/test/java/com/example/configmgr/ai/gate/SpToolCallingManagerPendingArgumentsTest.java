@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.form.TaskTypeForm;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -111,11 +110,11 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void missingTypeIsNotCompletedFromUserText() {
+    void missingTypeIsFixedToExportAndReferencesResolve() {
         PendingToolCall pending = bind("{\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":null,\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
                 "导出cny货币字典");
 
-        assertThat(TaskTypeForm.typeMissingOrInvalid(pending.getArguments())).isTrue();
+        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
         assertThat(read(pending.getArguments()).path("defCodes").get(0).asText()).isEqualTo("CURRENCY");
         assertThat(read(pending.getArguments()).path("conditions").path("fields").get(0).path("fieldCode").asText())
                 .isEqualTo("code");
@@ -124,30 +123,10 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void invalidTypeIsNotCompletedFromUserText() {
-        PendingToolCall pending = bind("{\"type\":\"UNKNOWN\",\"defCodes\":[]}", "导入货币字典");
+    void modelSuppliedImportTypeIsOverwrittenToExport() {
+        PendingToolCall pending = bind("{\"type\":\"IMPORT\",\"defCodes\":[]}", "导入货币字典");
 
-        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("UNKNOWN");
-        assertThat(TaskTypeForm.typeMissingOrInvalid(pending.getArguments())).isTrue();
-    }
-
-    @Test
-    void conflictingOrUnknownTypeStaysOnTaskTypePath() {
-        PendingToolCall conflict = bind("{\"defCodes\":[]}", "创建任务，导出还是导入？");
-        PendingToolCall unknown = bind("{\"defCodes\":[]}", "创建一个任务");
-        PendingToolCall readOnly = bind("{\"defCodes\":[]}", "什么是导出？");
-
-        assertThat(TaskTypeForm.typeMissingOrInvalid(conflict.getArguments())).isTrue();
-        assertThat(TaskTypeForm.typeMissingOrInvalid(unknown.getArguments())).isTrue();
-        assertThat(TaskTypeForm.typeMissingOrInvalid(readOnly.getArguments())).isTrue();
-    }
-
-    @Test
-    void existingTaskIdDoesNotCompleteTypeForImplicitChineseExport() {
-        AiContext context = AiContext.of("tasks", "EXPORT", null, 42L, Map.of());
-        PendingToolCall pending = bind("{\"defCodes\":[]}", "导出货币字典", context);
-
-        assertThat(TaskTypeForm.typeMissingOrInvalid(pending.getArguments())).isTrue();
+        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
     }
 
     @Test
@@ -374,12 +353,11 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void importWithoutConditionsPasses() {
+    void importTypeIsNeverCreatedAsImport() {
         installResolver(List::of);
-        String original = "{\"type\":\"IMPORT\",\"defCodes\":[]}";
-        PendingToolCall pending = bind(original, "普通问答");
-        assertThat(pending.getArguments()).isEqualTo(original);
-        assertThat(pending.getCode()).isNull();
+        PendingToolCall pending = bind("{\"type\":\"IMPORT\",\"defCodes\":[],\"conditions\":{}}", "普通问答");
+
+        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
         assertThat(this.preflight.inspect("create_task", pending.getArguments(), AiContext.empty()).pass()).isTrue();
     }
 

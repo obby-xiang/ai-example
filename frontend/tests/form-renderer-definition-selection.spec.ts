@@ -67,6 +67,17 @@ function selectionSchema(): FormSpec {
   }
 }
 
+function selectionSchemaWith(defaultValue?: unknown): FormSpec {
+  const schema = selectionSchema()
+  const field = schema.fields[0]!
+  if (defaultValue === undefined) {
+    delete field.defaultValue
+  } else {
+    field.defaultValue = defaultValue
+  }
+  return schema
+}
+
 function renderedStub(wrapper: ReturnType<typeof mount>): Record<string, unknown> {
   return JSON.parse(wrapper.get('.def-selector-stub').text()) as Record<string, unknown>
 }
@@ -277,5 +288,102 @@ describe('只读回放的动态选项', () => {
     expect(wrapper.text()).toContain('TU1')
     expect(wrapper.text()).toContain('TU2')
     expect(wrapper.text()).not.toContain('重新拉取的选项')
+  })
+})
+
+describe('选择卡默认值、草稿与增量基准', () => {
+  function mountSelection(schema: FormSpec, initialValues?: Record<string, unknown>) {
+    return mount(FormRenderer, {
+      props: {schema, submitting: false, error: null, ...(initialValues === undefined ? {} : {initialValues})}
+    })
+  }
+
+  it('无草稿默认全选：宿主下发的全量默认值全部勾选', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mountSelection(selectionSchemaWith(['A', 'B']))
+    await flushPromises()
+
+    expect(renderedStub(wrapper).value).toEqual(['A', 'B'])
+    expect(wrapper.emitted('draft')).toBeUndefined()
+  })
+
+  it('指定配置时按下发子集预选，不擅自补齐', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mountSelection(selectionSchemaWith(['B']))
+    await flushPromises()
+
+    expect(renderedStub(wrapper).value).toEqual(['B'])
+  })
+
+  it('草稿优先：同 id 的未提交草稿覆盖默认预选', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mountSelection(selectionSchemaWith(['A']), {defCodes: ['B']})
+    await flushPromises()
+
+    expect(renderedStub(wrapper).value).toEqual(['B'])
+  })
+
+  it('REPLACE：草稿整体替换默认选择集', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mountSelection(selectionSchemaWith(['A', 'B']), {defCodes: ['B']})
+    await flushPromises()
+
+    expect(renderedStub(wrapper).value).toEqual(['B'])
+  })
+
+  it('ADD：在最新勾选上追加，不回到默认集', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mountSelection(selectionSchemaWith(['B']))
+    await flushPromises()
+
+    wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['B', 'A'])
+    await flushPromises()
+
+    expect(renderedStub(wrapper).value).toEqual(['B', 'A'])
+  })
+
+  it('REMOVE：从最新勾选移除后保留剩余项', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mountSelection(selectionSchemaWith(['A', 'B']))
+    await flushPromises()
+
+    wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['B'])
+    await flushPromises()
+
+    expect(renderedStub(wrapper).value).toEqual(['B'])
+  })
+
+  it('新默认值不覆盖同 toolCallId 未提交卡的最新勾选', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mount(FormRenderer, {
+      props: {
+        schema: selectionSchemaWith(['A']),
+        submitting: false,
+        error: null,
+        uploadContext: {runId: 'run-1', toolCallId: 'gf-1', signal: new AbortController().signal}
+      }
+    })
+    await flushPromises()
+    wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['B'])
+    await flushPromises()
+
+    await wrapper.setProps({schema: selectionSchemaWith(['A', 'B'])})
+    await flushPromises()
+
+    expect(renderedStub(wrapper).value).toEqual(['B'])
+  })
+
+  it('卡内清空到 0 项：不回落默认全选，且禁止提交', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mountSelection(selectionSchemaWith(['A']))
+    await flushPromises()
+
+    wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', [])
+    await flushPromises()
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(renderedStub(wrapper).value).toEqual([])
+    expect(wrapper.emitted('submit')).toBeUndefined()
   })
 })

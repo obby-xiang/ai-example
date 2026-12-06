@@ -42,7 +42,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     const context = body.context as Record<string, unknown>
     expect(context).toBeTruthy()
     expect(context.step).toBe('EXPORT')
-    expect(context.taskId).toBe(42)
+    expect(context.taskId).toBe('42')
     expect((context.extra as Record<string, unknown>).selectedDefs).toEqual([])
     expect((context.extra as Record<string, unknown>).selectionSynced).toBe(true)
   })
@@ -99,17 +99,17 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     await confirm({ runId: 'r-create', toolCallId: 'c-create', approved: true }, owner(null))
 
     const [, body] = post.mock.calls[0] as unknown as [string, Record<string, unknown>]
-    expect((body.context as Record<string, unknown>).taskId).toBe(42)
+    expect((body.context as Record<string, unknown>).taskId).toBe('42')
   })
 
   it('快照为 null 时 pending 的 A 任务证据优先，当前 B 不附带', async () => {
     const workspace = useWorkspaceStore()
     workspace.enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'PRECHECK', taskId: 7 })
     const evidence = workspaceOwnerEvidence({ taskId: null }, {
-      name: 'confirm_step',
+      name: 'download_export_files',
       arguments: '{"taskId":42}'
     })
-    expect(evidence).toEqual({ known: true, taskId: 42 })
+    expect(evidence).toEqual({ known: true, taskId: '42' })
 
     await confirm({ runId: 'r-a', toolCallId: 'c-a', approved: true }, {
       workspaceOwnerEvidence: evidence
@@ -124,15 +124,15 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
   })
 
   it('挂起归属只从既有 run 快照或 pending 证据推导', () => {
-    expect(workspaceOwnerEvidence({ taskId: '42' })).toEqual({ known: true, taskId: 42 })
+    expect(workspaceOwnerEvidence({ taskId: '42' })).toEqual({ known: true, taskId: '42' })
     expect(workspaceOwnerEvidence(undefined, {
       name: 'start_export',
       preflight: { target: { taskId: 42 } }
-    })).toEqual({ known: true, taskId: 42 })
+    })).toEqual({ known: true, taskId: '42' })
     expect(workspaceOwnerEvidence(undefined, {
-      name: 'confirm_step',
+      name: 'download_export_files',
       arguments: '{"taskId":42}'
-    })).toEqual({ known: true, taskId: 42 })
+    })).toEqual({ known: true, taskId: '42' })
     expect(workspaceOwnerEvidence(undefined, { name: 'create_task', arguments: '{}' }))
       .toEqual({ known: true, taskId: null })
     expect(workspaceOwnerEvidence(undefined, { name: 'generative_form', arguments: '{}' }))

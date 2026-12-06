@@ -1,4 +1,4 @@
-version: 2026-12-04.1
+version: 2026-12-06.1
 lang: zh
 tools:
   - toolKey: list_config_defs
@@ -39,7 +39,7 @@ tools:
     title: 创建任务
     description: >-
       用户明确要新建导出任务时直接调用 create_task，不以 list_config_defs 或 get_config_def 作为创建前置。
-      需要任务类型 type（EXPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。
+      固定创建 EXPORT 任务；可选 title、必传 defCodes 数组（未提及配置时显式传 []）；必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。
       defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
       先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时查已披露字段元数据或用既有澄清机制；
       fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段的兜底，不得省略条件或清空 fields。
@@ -49,7 +49,7 @@ tools:
       字段必须属于目标配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、
       FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理；创建条件只接受 fields，不使用独立范围键。
       defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。
-      标题不追问，缺省按类型生成；类型无法判断时才用 TASK_TYPE 表单。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。
+      标题不追问，缺省按导出任务生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。
       未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。
       完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，批准后才真实执行；SUSPENDED 不得提前 DONE。
   - toolKey: start_export
@@ -79,32 +79,14 @@ tools:
       跳转页面并绑定任务（前端执行）。前置：目标页面存在；create_task 返回任务 id 后用它打开该任务向导。
       只打开任务时，页面、任务绑定与详情就绪后即可收尾；完整执行时下一批按最新披露继续，
       不要在同一批里并排调用后续动作。同一目标页不要重复导航。
-  - toolKey: select_definitions
-    title: 选择配置项
-    description: >-
-      在工作区勾选配置项（前端执行；导出选择成功后由宿主持久化）。前置：已打开导出向导并绑定 taskId，
-      且当前在「选择配置」步（SELECT_DEFS）—— 只在它被披露的步骤调用。
-      选择项优先用本工具，不要用开放式文字询问。用户已明确配置定义时直接调用，不用表单重复询问（编码、中文名称/别名、或已用 list_config_defs / get_config_def 确认的映射都算已明确）。
-      导出选择成功后直接生成筛选启动确认卡，不要再调用 confirm_step。
-      勾选后不要声称已写入业务库：导出由宿主在选择成功后持久化。
-  - toolKey: confirm_step
-    title: 确认步骤
-    description: >-
-      确认并推进向导步骤（前端执行），需已导航到导出向导；本工具只推进步骤，不启动作业。
-      默认不传 step，只前进一步；合法目标步骤仍须完成必经步骤。导出步骤为 SELECT_DEFS/EXPORT。
-      前置：当前步骤校验通过。只推进到目标步骤时，目标达成即可收尾；完整执行时下一批按最新披露继续，不要在同一批里连续推进。
-      推进失败即停，如实说明原因与当前步骤，不要重试推进或跳步。
-      导出选择成功后由宿主直接进入 EXPORT 并生成筛选启动确认卡，不要再为此调用本工具；
-      筛选启动确认卡核对当前草案并冻结输入，本工具不代替启动确认。
-      本工具必须单独成批，同一批里的其它调用不得与它混用。
   - toolKey: generative_form
     title: 生成式表单
     description: >-
       在对话内渲染结构化表单并等待用户填写，只用于真实信息缺口，不用于已知信息、预填确认或取消后自动重问。
       form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，
       scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。
-      purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT 单选；导出筛选值在启动确认卡中核对，不使用本工具收集。
-      配置项已明确时直接使用 select_definitions。字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，
+      purpose 必须对应实际用途；配置选择由宿主选择卡完成，不使用本工具收集。导出筛选值在启动确认卡中核对，不使用本工具收集。
+      字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，
       禁止 HTML、脚本和自定义属性；attachment 只能由用户上传，不得预填。披露时保留完整当前 Schema 和联动能力，高级联动仍受后端白名单与闭集数据源校验。
       表单只收集值，不推进向导步骤；用户提交后的字段值在统一信封 message 中，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。
       number 字段的取值、defaultValue/defaultFrom 与联动条件字面量一律用十进制字符串（如 "10"、"10.5"）；min/max/step 仍是 JSON 数字。

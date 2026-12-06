@@ -45,7 +45,8 @@ import {ElMessage} from 'element-plus'
 import router, {ROUTE_NAMES} from '@/router'
 import {getPageHandler, onWorkspaceEvent, useWorkspaceStore} from '@/stores/workspace'
 import {useTaskStore} from '@/stores/task'
-import {TaskSteps} from '@/types/task'
+import {tasksApi} from '@/api/tasks'
+import {type Task} from '@/types/task'
 import {aiConfigErrorKey} from '@/constants/ai-settings-copy'
 import {
     deriveFrontendToolBudgetMs,
@@ -147,6 +148,7 @@ import {
     type AuthoritativeTerminalFacts,
     type ChatMessage,
     type ContextUsage,
+    type FrontendToolResultAck,
     type GateStaleCode,
     type GateSubmission,
     type MessagePart,
@@ -1577,8 +1579,8 @@ let workspaceSyncStops: Array<() => void> = []
 /**
  * 成功即**不回执位**的 ui_event（"结果已在工具卡/业务页体现"）。
  *
- * 这些写类动作的成功都能在页面上直接看见（导航换页、向导切步、选配置/设条件/改模式落表、
- * 取消作业后的状态、导入批次/动作后的页面状态）；模型侧要的证明也已由工具结果回灌文本给出。
+ * 这些写类动作的成功都能在页面上直接看见（导航换页、取消作业后的状态、导入批次/动作后的
+ * 页面状态、定义/数据/任务列表刷新）；模型侧要的证明也已由工具结果回灌文本给出。
  *
  * **保留回执的成功结果**（"视口外/异步，页面此刻看不全"）：
  * - `download`：文件落在下载目录，不在视口内。
@@ -1591,8 +1593,6 @@ let workspaceSyncStops: Array<() => void> = []
 const SILENT_SUCCESS_UI_EVENTS: ReadonlySet<string> = new Set([
     'open_page',
     'restore_task',
-    'goto_step',
-    'select_defs',
     'cancel_job',
     'export_started',
     'refresh_defs',
@@ -2607,7 +2607,7 @@ const frontendToolChains = new Map<string, Promise<void>>()
  *
  * <h2>为什么必须串行</h2>
  * 一帧 `frontend_tool_request` 只有一条工具，但同一轮里模型可以连续下发多条
- * （`navigate_to` 后紧跟 `select_definitions`）。若每条都 `void runFrontendTool(...)`
+ * （如连续的 `navigate_to` / 页面动作）。若每条都 `void runFrontendTool(...)`
  * 并发开跑：后一条会在前一条改变界面**之前**读现场（目标页还没挂载 / 任务还没绑定），
  * 于是模型拿到"页面不支持该动作"这种**假失败**，并据此放弃一条本来可行的工作区操作。
  *
@@ -2993,28 +2993,6 @@ async function withFrontendToolFence<T>(
         logCaughtError(error, 'stores/ai.ts:2145')
         return {acquired: false, failed: true}
     }
-}
-
-const CONFIRM_STEP_TOOL_NAMES: ReadonlySet<string> = new Set(['confirm_step', 'goto_step', 'advance_step'])
-
-function isStepAlreadyReached(
-    current: string | null,
-    target: string,
-    taskType: 'EXPORT' | 'IMPORT' | null
-): boolean {
-    if (current === null || current === '') {
-        return false
-    }
-    if (current === target || current === TaskSteps.DONE) {
-        return true
-    }
-    if (taskType !== 'EXPORT' && taskType !== 'IMPORT') {
-        return false
-    }
-    const order: readonly string[] = taskType === 'EXPORT' ? TaskSteps.EXPORT : TaskSteps.IMPORT
-    const currentIndex = order.indexOf(current)
-    const targetIndex = order.indexOf(target)
-    return currentIndex >= 0 && targetIndex >= 0 && currentIndex >= targetIndex
 }
 
 /* ============================ 镜像增量 / 有界 / idle 落盘 ============================
@@ -4711,7 +4689,7 @@ function isRestorablePendingEntry(entry: AiRunCurrentEntry): boolean {
  * 快照条目是否证明「本轮仍在等**本页签**的动作」（= 服务端会按 park 收流）。
  *
  * <p>与 {@link isRestorablePendingEntry} 的分界：后者回答"能不能重建出一张可点的卡"，本函数回答
- * **连接语义**。自动前端工具（`navigate_to` / `select_definitions` 等）没有可重建的卡，但请求帧
+ * **连接语义**。自动前端工具（`navigate_to` 等）没有可重建的卡，但请求帧
  * 已发、后端正等这一条的回灌 —— 不算它，`resumeSnapshotStream` 就会按"无人在等"建连：服务端
  * park 收流后这条正常收尾被判成断流（误报"结果可能不完整"），且挂起态被判成空闲。
  *
@@ -4985,6 +4963,93 @@ function purgeSession(sessionId: string, identity: AiIdentity | null): Promise<v
     })
     sessionPurgeTasks.set(key, tracked)
     return tracked
+}
+
+/** 选择卡提交后的只读同步：有界确认次数与间隔（后端结算可能晚于回灌受理）。 */
+const SELECTION_SYNC_ATTEMPTS = 4
+const SELECTION_SYNC_RETRY_MS = 150
+
+/**
+ * 选择同步的提交代次（按身份 + 会话 + 任务作用域隔离）。
+ *
+ * <p>同一任务连续两次提交时，两次只读 GET 可能乱序返回；没有 fence 时旧响应会最后写入、
+ * 覆盖用户更新的选择。代次键只由**会话身份 + 会话号 + taskId** 组成，A 任务的提交不会
+ * 取消 B 任务仍为最新的同步；不同会话/身份各记各的。代次按全局单调序号发放，键内比较。
+ *
+ * <p>有界：最多保留 {@link SELECTION_SYNC_FENCE_LIMIT} 个键，超出按插入序淘汰最旧；
+ * 会话/身份切换在 {@link clearSelectionSyncFences} 的现有清理点整体释放。
+ */
+const SELECTION_SYNC_FENCE_LIMIT = 16
+let selectionSyncFenceSeq = 0
+const selectionSyncFences = new Map<string, number>()
+
+interface SelectionSyncFence {
+    key: string
+    generation: number
+}
+
+function selectionSyncFenceKey(identity: AiIdentity | null, sessionId: string, taskId: string): string {
+    // JSON 数组作键：三段互相不拼接歧义，且不含控制字符。
+    return JSON.stringify([identity === null ? '' : identityFingerprint(identity), sessionId, taskId])
+}
+
+/** 为一次新的选择提交签发代次（同键覆盖为最新；Map 超限淘汰最旧）。 */
+function issueSelectionSyncFence(
+    identity: AiIdentity | null,
+    sessionId: string,
+    taskId: string
+): SelectionSyncFence {
+    const key = selectionSyncFenceKey(identity, sessionId, taskId)
+    const generation = ++selectionSyncFenceSeq
+    selectionSyncFences.set(key, generation)
+    if (selectionSyncFences.size > SELECTION_SYNC_FENCE_LIMIT) {
+        const oldest = selectionSyncFences.keys().next()
+        if (oldest.done !== true) {
+            selectionSyncFences.delete(oldest.value)
+        }
+    }
+    return {key, generation}
+}
+
+function isSelectionSyncFenceCurrent(fence: SelectionSyncFence): boolean {
+    return selectionSyncFences.get(fence.key) === fence.generation
+}
+
+/** 会话/身份切换的清理点：旧会话的选择同步不再有任何落点。 */
+function clearSelectionSyncFences(): void {
+    selectionSyncFences.clear()
+}
+
+function sameCodeSet(left: readonly string[], right: ReadonlySet<string>): boolean {
+    return left.length === right.size && left.every((code) => right.has(code))
+}
+
+/**
+ * 回灌回包里的权威任务（后端 GF 结算链直接写 `TaskService.selectDefs` 后返回）。
+ *
+ * <p>字段名以当前后端为准；未见任务体时返回 null，调用方回落一次**只读**任务详情刷新，
+ * 绝不再发一次选择保存。
+ */
+function authoritativeTaskFromAck(ack: unknown, forTask: string): Task | null {
+    if (ack === null || typeof ack !== 'object') {
+        return null
+    }
+    const record = ack as Record<string, unknown>
+    for (const key of ['task', 'savedTask', 'taskDetail']) {
+        const candidate = record[key]
+        if (candidate === null || typeof candidate !== 'object') {
+            continue
+        }
+        const task = candidate as {id?: unknown; items?: unknown}
+        if (!Array.isArray(task.items)) {
+            continue
+        }
+        const id = toTaskIdText(task.id)
+        if (id === null || id === forTask) {
+            return candidate as Task
+        }
+    }
+    return null
 }
 
 export const useAiStore = defineStore('ai', {
@@ -10851,6 +10916,8 @@ export const useAiStore = defineStore('ai', {
              * 可重复提交，只能保持「已提交、结果待确认」并由后续刷新/结局帧收敛。
              */
             uncertain?: boolean
+            /** 成功受理的回包体（选择卡据此只读同步后端已写入的权威任务）。 */
+            ack?: FrontendToolResultAck
         }> {
             // 表单回灌优先用表单创建时捕获的 runId，
             // 缺省才回退当前轮的 activeRunId（避免旧表单错配到新 run）
@@ -10885,7 +10952,7 @@ export const useAiStore = defineStore('ai', {
                 && isSameIdentity(identityAtSubmit, this.sessionIdentity)
                 && !hasStoppedRun(this.sessionId, targetRunId, identityAtSubmit)
             try {
-                await aiApi.frontendToolResult(
+                const ack = await aiApi.frontendToolResult(
                     cancelled
                         ? {
                             runId: targetRunId,
@@ -10921,7 +10988,7 @@ export const useAiStore = defineStore('ai', {
                 this.reconnectSuspendedRun(targetRunId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
                 // GF / 上传 / 表格预览（放弃）等同族决策 — 快照批次里下一张接着出现
                 this.advanceRestoredDecision(targetRunId, toolCallId)
-                return {ok: true}
+                return {ok: true, ack}
             } catch (error) {
                 // 换身份/换轮之后的旧回灌包 —— 整段作废（不写通知、不改新身份的卡/挂起态）。
                 if (!isStillLive()) {
@@ -12317,6 +12384,75 @@ export const useAiStore = defineStore('ai', {
             deriveProjections(host)
         },
 
+        /**
+         * GF 选择卡提交成功后的**只读**同步。
+         *
+         * <p>选择权威在任务条目里，由后端 GF 结算链直接调用 `TaskService.selectDefs` 写入；
+         * 前端只刷新/镜像，**不**发 `POST /tasks/{id}/select-defs`、不产生宿主代选事件。
+         *
+         * <p>后端结算发生在回灌受理之后（回包可能早于选择落库），因此这里做**有界确认**：
+         * 只在权威任务条目与本次提交集合一致时才写入镜像；读不到一致集合就保持现状，
+         * 既不报“保存失败”，也不用旧集合覆盖用户刚提交的选择。
+         *
+         * <p>保存已经成功 —— 同步失败只记日志，不得回退成可编辑卡、不得重发写请求。
+         * 响应回来时任务已切换（或不再是 EXPORT）⇒ 丢弃，旧任务的选择不得写进新任务。
+         */
+        async syncSelectionFromAuthoritativeTask(
+            forTask: string | null,
+            submittedCodes: readonly string[],
+            ack: FrontendToolResultAck | undefined,
+            fence: SelectionSyncFence | null
+        ): Promise<void> {
+            const workspace = useWorkspaceStore()
+            if (fence === null || !isSelectionSyncFenceCurrent(fence)) {
+                return
+            }
+            if (forTask === null || workspace.taskType !== 'EXPORT' || workspace.taskId !== forTask) {
+                return
+            }
+            const expected = new Set(submittedCodes)
+            if (expected.size === 0) {
+                return
+            }
+            let hinted = authoritativeTaskFromAck(ack, forTask)
+            for (let attempt = 0; attempt < SELECTION_SYNC_ATTEMPTS; attempt += 1) {
+                let task = hinted
+                hinted = null
+                if (task === null) {
+                    try {
+                        task = await tasksApi.getTask(forTask)
+                    } catch (error) {
+                        logCaughtError(error, 'stores/ai.ts:selection-sync')
+                        return
+                    }
+                }
+                if (!isSelectionSyncFenceCurrent(fence)
+                    || workspace.taskType !== 'EXPORT' || workspace.taskId !== forTask) {
+                    return
+                }
+                const items = task.items
+                if (!Array.isArray(items)) {
+                    return
+                }
+                const codes = uniq(items
+                    .map((item) => String(item.defCode ?? '').trim())
+                    .filter((code) => code !== ''))
+                if (sameCodeSet(codes, expected)) {
+                    // 只读镜像：不记 recentActions（这不是用户/AI 的一次新动作，权威写已由后端完成）。
+                    workspace.selectedDefs = codes
+                    workspace.setSelectionInitialized(true)
+                    return
+                }
+                if (attempt < SELECTION_SYNC_ATTEMPTS - 1) {
+                    await new Promise((resolve) => setTimeout(resolve, SELECTION_SYNC_RETRY_MS))
+                    if (!isSelectionSyncFenceCurrent(fence)
+                        || workspace.taskType !== 'EXPORT' || workspace.taskId !== forTask) {
+                        return
+                    }
+                }
+            }
+        },
+
         /** GF-B：提交表单值 —— result 为字段 key→值的 JSON 字符串；客户端复核不过就地提示不发出。 */
         async submitGenerativeForm(values: Record<string, unknown>): Promise<void> {
             if (this.businessWriteBlocked) {
@@ -12348,6 +12484,16 @@ export const useAiStore = defineStore('ai', {
             form.status = 'submitting'
             form.error = null
             form.fieldErrors = []
+            // 提交时刻的任务现场：回包回来时若已切任务，权威选择不得写进新任务。
+            const syncTaskId = useWorkspaceStore().taskId
+            const submittedDefCodes = Array.isArray(values.defCodes)
+                ? values.defCodes.map((code) => String(code))
+                : null
+            // 新提交一落定就作废**同任务**的旧同步（即使本次最终被拒/未知，也不让更旧的响应反写）；
+            // 其它任务/会话的代次不受影响。
+            const syncFence = submittedDefCodes === null || syncTaskId === null
+                ? null
+                : issueSelectionSyncFence(this.sessionIdentity, this.sessionId, syncTaskId)
             const outcome = await this.submitFrontendToolResult(form.toolCallId, resultText, 'http-post', false, form.runId, 'ok')
             /**
              * 等待回包期间本轮被停止 ⇒ `isStillSameRound` 会让结果表现为 `ok=false`。
@@ -12395,6 +12541,11 @@ export const useAiStore = defineStore('ai', {
                 // 权威提交值，不写回（既不覆盖先到帧值，也不写入空段冒充「同值」）。正常 ok 路径照旧。
                 if (!outcome.duplicate) {
                     this.writeSubmittedValues(form.toolCallId, values)
+                }
+                if (outcome.ok && submittedDefCodes !== null) {
+                    // 后端已在 GF 结算链写完选择：前端只读同步，绝不二次保存。
+                    void this.syncSelectionFromAuthoritativeTask(
+                        syncTaskId, submittedDefCodes, outcome.ack, syncFence)
                 }
                 if (this.activeForm?.toolCallId === form.toolCallId) {
                     form.status = 'submitted'
@@ -13876,6 +14027,8 @@ export const useAiStore = defineStore('ai', {
             // B2：旧会话排队中的工具随会话作废（判据见 `enqueueFrontendTool`）
             clearFrontendToolChains()
             clearRecoveryEntries()
+            // 换会话 = 选择同步的会话作用域已结束：旧代次不得再驱动新会话的镜像。
+            clearSelectionSyncFences()
             // 历史占位账属于旧会话的段：换会话即清，跨会话不得撞 toolCallId。
             historyPlaceholderStatusIds.clear()
             // 旧会话的快照串行队列不得落进新会话
@@ -15354,45 +15507,6 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * `confirm_step` 的目标步骤是否**已经到达**（⇒ 不再重复推进）。
-         *
-         * <p>判据只看**可观测的工作区步骤**（`workspace.step`）与任务类型里的步骤顺序：
-         * 已到目标（或已越过目标 / 已是终态 DONE）⇒ 已达；仍在前序步骤 ⇒ 未达（照常执行）。
-         * 步骤未知（页面还没恢复出任务上下文）时不猜"已达"，保持既有行为（此时由快照闸兜底）。
-         *
-         * <p>结局口径：**当前步等于目标步** = 幂等成功短事实（零 goStep / persistStepData）；
-         * "已越过目标 / 终态 DONE" 不扩大成功面，保持既有失败短路。
-         */
-        confirmStepAlreadyReached(
-            frame: Extract<SseFrame, { type: 'frontend_tool_request' }>
-        ): Awaited<ReturnType<typeof executeFrontendTool>> | null {
-            if (!CONFIRM_STEP_TOOL_NAMES.has(frame.name)) {
-                return null
-            }
-            const args = parseToolArgs(frame.args)
-            const target = typeof args.step === 'string' ? args.step.trim() : ''
-            if (target === '') {
-                return null
-            }
-            const workspace = useWorkspaceStore()
-            if (!isStepAlreadyReached(workspace.step, target, workspace.taskType)) {
-                return null
-            }
-            if (workspace.step === target) {
-                return {
-                    outcome: 'ok',
-                    availability: 'available',
-                    result: `步骤未改变：当前已在「${target}」步骤，本次未重复推进，也未触发写回。`
-                }
-            }
-            return {
-                outcome: 'failed',
-                availability: 'degraded',
-                result: `目标步骤（${target}）已到达（当前 ${workspace.step ?? '—'}），本次未推进向导，也未触发写回。`
-            }
-        },
-
-        /**
          * 段仍无结论（pending / running）时**中性收敛**为 `unknown`（结局未知）。
          *
          * <p>只用于"这一轮的结局再也不会有人写"的出口（换轮 / 409 已决但后端没给可翻译状态）：
@@ -15502,8 +15616,8 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             // 同一 toolCallId 的执行去重。回灌受理前段仍是 running，
-            // 重复投递 / 重连重放的请求帧不再被段状态挡住 —— 无占位就会再跑一遍（二次浏览器副作用，
-            // `confirm_step` 会真的二次推进）。占位范围 = 执行 → 回灌受理结束；`finally` 释放。
+            // 重复投递 / 重连重放的请求帧不再被段状态挡住 —— 无占位就会再跑一遍（二次浏览器副作用）。
+            // 占位范围 = 执行 → 回灌受理结束；`finally` 释放。
             if (frontendToolsInFlight.has(frame.toolCallId)) {
                 return
             }
@@ -15597,7 +15711,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 const newSinceTrustedSnapshot = recovery?.trusted === true && entry === undefined
                 if (fact !== 'not-executed' && !newSinceTrustedSnapshot
-                    && !isReplaySafeWithoutSnapshotFact(frame.name) && this.confirmStepAlreadyReached(frame) === null) {
+                    && !isReplaySafeWithoutSnapshotFact(frame.name)) {
                     return await this.canSettleUncertainRecoveryTool(message, frame, round)
                 }
             }
@@ -15631,10 +15745,6 @@ export const useAiStore = defineStore('ai', {
                 requiresAction: false
             }, false)
             deriveProjections(message)
-            // `confirm_step` 幂等 —— 目标步骤**已经到达**（刷新回放 / 重复投递 /
-            // 回灌 409 后的重放）就不再 goStep / persistStepData：那会真的把向导再推进一次（导入向导
-            // 离开第 1 步还会整表写回服务端文件）。仍停在原步骤时才真正执行。
-            const isStepAlreadyReached = this.confirmStepAlreadyReached(frame)
             // 已完成台账只允许重放真实结局；没有台账且获准执行时才调用执行器。
             let execution: Awaited<ReturnType<typeof executeFrontendTool>> | null = completed !== null
                 ? {
@@ -15644,7 +15754,7 @@ export const useAiStore = defineStore('ai', {
                     ...(completed.sheetMeta !== undefined ? {sheetMeta: completed.sheetMeta} : {}),
                     ...(completed.code !== undefined ? {code: completed.code} : {})
                 }
-                : isStepAlreadyReached
+                : null
             if (execution === null && completed === null) {
                 try {
                     execution = await executeFrontendTool({

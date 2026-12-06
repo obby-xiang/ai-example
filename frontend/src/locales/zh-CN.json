@@ -393,8 +393,7 @@
         "clarify": "信息确认"
       },
       "purpose": {
-        "selectDefinitions": "选择配置项",
-        "taskType": "选择任务类型"
+        "selectDefinitions": "选择配置项"
       },
       "selectPlaceholder": "请选择{label}",
       "multiSelect": {
@@ -981,16 +980,6 @@
       "title": "生成式表单",
       "summary": "生成式表单（待填写）"
     },
-    "select_definitions": {
-      "title": "选择配置项",
-      "summary": "选择配置项",
-      "withCount": "选择配置项（{count} 项）"
-    },
-    "confirm_step": {
-      "title": "确认步骤",
-      "summary": "确认当前步骤",
-      "withStep": "确认步骤 {step}"
-    },
     "read_sheet_summary": {
       "title": "读取表格摘要",
       "summary": "读取表格摘要",
@@ -1054,16 +1043,6 @@
       "title": "恢复任务",
       "summary": "恢复任务",
       "withTask": "恢复任务 #{taskId}"
-    },
-    "goto_step": {
-      "title": "跳转到向导步骤",
-      "summary": "跳转向导步骤",
-      "withStep": "跳转到步骤 {step}"
-    },
-    "select_defs": {
-      "title": "选择配置项",
-      "summary": "选择配置项",
-      "withCount": "选择配置项（{count} 项）"
     },
     "cancel_job": {
       "title": "取消作业",

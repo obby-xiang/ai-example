@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * （{@code AiTools#selectDefinitions} 的 {@code @ToolScope} 只在 {@code task:EXPORT/SELECT_DEFS}
  * 与 {@code task:IMPORT/UPLOAD} 披露），而 {@code RunContextRefresher} 刷新上下文时只认
  * {@link TaskService} 的权威 {@code currentStep}。若导入任务被写成 {@code SELECT_DEFS}，
- * 刷出来的上下文就是 {@code task:IMPORT/SELECT_DEFS}：该步不披露 select_definitions 与表格工具，
+ * 刷出来的上下文就是 {@code task:IMPORT/SELECT_DEFS}：该步不披露表格工具，
  * 模型"刚选过配置却看不见选择工具"。
  */
 @SpringBootTest

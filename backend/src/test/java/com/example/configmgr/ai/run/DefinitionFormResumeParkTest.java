@@ -87,8 +87,8 @@ import static org.mockito.Mockito.when;
  * <li>旧任务的槽位/任务号不得污染新任务：旧槽位不压制新任务的表单，表单也不预填旧选择；</li>
  * <li>已完成的旧任务（普通浏览，本轮没有 {@code create_task}）⇒ 不弹；</li>
  * <li>表单回灌后的续跑：照常交棒（选择值进历史）；</li>
- * <li>选择成功后的连续节点（{@code select_definitions} 成功 → 宿主直接交给筛选启动卡）
- * ⇒ 不驱动模型、不再发 {@code confirm_step}，也不再问第二次配置。</li>
+ * <li>提交后的连续节点（提交值直接保存 → 宿主直接交给筛选启动卡）
+ * ⇒ 不驱动模型，也不再问第二次配置。</li>
  * </ol>
  */
 class DefinitionFormResumeParkTest {
@@ -205,7 +205,7 @@ class DefinitionFormResumeParkTest {
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
 				this.beacon, List.of(new GenerativeFormGuard()));
 		this.exportStartForm = mock(ExportStartForm.class);
-		when(this.exportStartForm.parkAfterDefinitionSelection(anyString(), any(), any()))
+		when(this.exportStartForm.parkAfterSubmittedSelection(anyString(), any(), anyList(), any()))
 				.thenReturn(ExportStartForm.ParkResult.PARKED);
 		DefinitionSelectionForm selectionForm = new DefinitionSelectionForm(this.store, this.registry, gate,
 				this.codec, this.properties, this.catalog);
@@ -404,8 +404,6 @@ class DefinitionFormResumeParkTest {
 				eq(this.emitter));
 		PendingToolCall parked = this.store.pending(RUN_ID, CALL_FORM);
 		assertThat(parked).as("已知配置仍必须挂起可编辑选择卡").isNotNull();
-		assertThat(this.store.pending(RUN_ID, DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + NEW_TASK_ID))
-			.as("不得自动代选").isNull();
 		List<String> defaults = new ArrayList<>();
 		parse(parked.getArguments()).path("form").path("fields").get(0).path("defaultValue")
 			.forEach(node -> defaults.add(node.asText()));
@@ -483,10 +481,10 @@ class DefinitionFormResumeParkTest {
 			.containsExactly(CALL_FORM);
 	}
 
-	// ── ⑥ 表单回灌后的续跑：宿主直接下发 select_definitions，不再问模型 ──────────
+	// ── ⑥ 表单回灌后的续跑：宿主直接保存选择并挂筛选卡，不再问模型 ──────────
 
 	@Test
-	void formSubmissionParksSelectDefinitionsWithoutDrivingModel() {
+	void formSubmissionSavesDefinitionsAndParksLaunchWithoutDrivingModel() {
 		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
 		seedCreatedTask(NEW_TASK_ID);
 		String values = "{\"defCodes\":[\"CURRENCY\"]}";
@@ -500,13 +498,10 @@ class DefinitionFormResumeParkTest {
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
 		assertThat(result.body()).containsEntry("reason", "DEFINITION_SELECT_PARKED");
 		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
-		String selectId = DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + NEW_TASK_ID;
-		PendingToolCall select = this.store.pending(RUN_ID, selectId);
-		assertThat(select).as("用户提交后宿主必须直接下发 select_definitions").isNotNull();
-		assertThat(select.getStatus()).isEqualTo(PendingToolCall.PENDING);
-		assertThat(select.getArguments()).contains("CURRENCY");
-		assertThat(this.store.get(RUN_ID).getInFlightToolCalls()).extracting(PendingToolCall::getToolCallId)
-			.containsExactly(selectId);
+		verify(this.exportStartForm).parkAfterSubmittedSelection(eq(RUN_ID), any(AiContext.class),
+				eq(List.of("CURRENCY")), any());
+		assertThat(this.store.pendingsLenient(RUN_ID))
+				.noneMatch(pending -> "select_definitions".equals(pending.getName()));
 	}
 
 	@Test
@@ -537,33 +532,6 @@ class DefinitionFormResumeParkTest {
 			.filteredOn(assistant -> assistant.getToolCalls().stream()
 				.anyMatch(call -> CALL_FORM.equals(call.id())))
 			.hasSize(1);
-	}
-
-	// ── ⑥ 连续节点：select_definitions 成功 → 宿主直接挂起筛选启动卡 ─────────────
-
-	@Test
-	void selectionSuccessParksExportLaunchWithoutModelConfirmStep() {
-		this.taskState.set(taskWithDefs(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS",
-				Task.TaskStatus.ACTIVE, "CURRENCY"));
-		seedCreatedTask(NEW_TASK_ID);
-		seedSuspendedRun(List.of(entry(CALL_SELECT, "select_definitions",
-				"{\"codes\":[\"CURRENCY\"]}", PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT,
-				ToolOutcome.OK.wire())), "帮我新建一个导出任务",
-				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
-		assertThat(this.store.get(RUN_ID).getTenantId()).isEqualTo(1L);
-		assertThat(RequestContextUtils.getTenantId()).isEqualTo(1L);
-
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
-
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(result.body()).containsEntry("reason", "EXPORT_START_CONFIRM_PARKED");
-		assertThat(result.body()).containsEntry("resumed", false);
-		assertThat(result.body()).containsEntry("taskId", NEW_TASK_ID);
-		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
-		verify(this.exportStartForm).parkAfterDefinitionSelection(eq(RUN_ID), any(AiContext.class), any());
-		assertThat(this.store.pendingsLenient(RUN_ID))
-				.noneMatch(pending -> "confirm_step".equals(pending.getName()))
-				.noneMatch(pending -> CALL_FORM.equals(pending.getToolCallId()));
 	}
 
 	@Test
@@ -741,24 +709,6 @@ class DefinitionFormResumeParkTest {
 		public String createTask(@ToolParam(description = "任务类型") String type,
 				@ToolParam(description = "标题", required = false) String title) {
 			return "不应被执行";
-		}
-
-		@Tool(name = "select_definitions", description = "勾选配置项")
-		@ToolScope({ "task:EXPORT/SELECT_DEFS", "task:IMPORT/UPLOAD" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String selectDefinitions(@ToolParam(description = "配置定义编码列表") String[] codes) {
-			return "前端哨兵桩（永不执行）";
-		}
-
-		@Tool(name = "confirm_step", description = "确认并推进向导步骤")
-		@ToolScope({ "task:EXPORT", "task:IMPORT" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String confirmStep(@ToolParam(description = "目标步骤", required = false) String step) {
-			return "前端哨兵桩（永不执行）";
 		}
 
 	}

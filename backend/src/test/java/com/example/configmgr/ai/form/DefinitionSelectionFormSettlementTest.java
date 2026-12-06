@@ -263,8 +263,6 @@ class DefinitionSelectionFormSettlementTest {
 
 		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(cancelled),
 				List.of(new UserMessage("next")))).isFalse();
-		assertThat(this.form.parkAdvanceIfDue(RUN_ID, wizardContext(Map.of()), List.of(cancelled),
-				List.of(new UserMessage("next")))).isFalse();
 		verifyNoInteractions(this.taskService, this.jobService);
 		assertThat(this.store.pendingsLenient(RUN_ID)).noneMatch(pending ->
 				com.example.configmgr.ai.tool.AiToolNames.START_EXPORT.equals(pending.getName()));
@@ -278,8 +276,8 @@ class DefinitionSelectionFormSettlementTest {
 		PendingToolCall historicalSelection = new PendingToolCall();
 		historicalSelection.setToolCallId("call-historical-select");
 		historicalSelection.setKind(PendingToolCall.KIND_FRONTEND);
-		historicalSelection.setName(com.example.configmgr.ai.tool.AiToolNames.SELECT_DEFINITIONS);
-		historicalSelection.setArguments("{\"codes\":[\"CURRENCY\"],\"mode\":\"REPLACE\"}");
+		historicalSelection.setName(com.example.configmgr.ai.tool.AiToolNames.NAVIGATE_TO);
+		historicalSelection.setArguments("{\"page\":\"export\",\"taskId\":" + TASK_ID + "}");
 		historicalSelection.setStatus(PendingToolCall.FRONTEND_RESULT);
 		historicalSelection.setOutcome(ToolOutcome.OK.wire());
 		this.store.putPending(RUN_ID, historicalSelection);
@@ -288,8 +286,6 @@ class DefinitionSelectionFormSettlementTest {
 		extra.put(com.example.configmgr.ai.slot.TaskSlots.EXTRA_KEY,
 				new com.example.configmgr.ai.slot.TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
 
-		assertThat(this.form.parkAdvanceIfDue(RUN_ID, wizardContext(extra), List.of(),
-				List.of(new UserMessage("next")))).isFalse();
 		assertThat(this.form.parkIfDue(RUN_ID, wizardContext(extra), List.of(navigateTo(TASK_ID)),
 				List.of(new UserMessage("next")))).isFalse();
 		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(2)
@@ -311,29 +307,15 @@ class DefinitionSelectionFormSettlementTest {
 			submitted = onlyPending();
 		}
 
+		installExportStartForm();
 		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(submitted),
 				List.of(new UserMessage("next")))).isTrue();
-		PendingToolCall selected = pending(DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + TASK_ID);
-		assertThat(selected.getArguments()).isEqualTo("{\"codes\":[" + joined + "],\"mode\":\"REPLACE\"}");
-		GateCalls.submit(this.gate, RUN_ID, selected.getToolCallId(), "已选择配置项", "unit-test", false,
-				ToolOutcome.OK.wire());
-		selected = pending(DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + TASK_ID);
-		assertThat(selected.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
-		Map<String, Object> extra = new LinkedHashMap<>();
-		extra.put(com.example.configmgr.ai.slot.TaskSlots.EXTRA_KEY,
-				new com.example.configmgr.ai.slot.TaskSlots("EXPORT", codes).toMap());
-		installExportStartForm();
-
-		assertThat(this.form.parkAdvanceIfDue(RUN_ID, wizardContext(extra), List.of(selected),
-				List.of(new UserMessage("next")))).isTrue();
-		assertThat(this.store.pendingsLenient(RUN_ID))
-				.noneMatch(pending -> com.example.configmgr.ai.tool.AiToolNames.CONFIRM_STEP.equals(pending.getName()));
 		PendingToolCall launch = pending(ExportStartForm.toolCallId(RUN_ID, TASK_ID));
 		assertThat(launch.getName()).isEqualTo(com.example.configmgr.ai.tool.AiToolNames.START_EXPORT);
 		assertThat(launch.getKind()).isEqualTo(PendingToolCall.KIND_CONFIRM);
 		verify(this.taskService).selectDefs(TASK_ID, codes);
-		verify(this.taskService).goToStep(TASK_ID, "EXPORT");
-		assertThat(this.task.getCurrentStep()).isEqualTo("EXPORT");
+		verify(this.taskService, never()).goToStep(any(), any());
+		assertThat(this.task.getCurrentStep()).isEqualTo("SELECT_DEFS");
 		assertThat(this.task.getItems()).extracting(TaskItem::getDefCode).containsExactlyElementsOf(codes);
 		verify(this.jobService, never()).createAndStartExport(any(), any());
 		try {

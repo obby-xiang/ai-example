@@ -254,9 +254,9 @@ public class ResumeService {
      * 批间运行上下文刷新器（多步工作流批的续跑侧入口）。
      *
      * <p>为什么续跑侧必须有它：生产 {@code app.ai.park.enabled=true} 时 {@code create_task} /
-     * {@code navigate_to} / {@code confirm_step} 都在 {@code SpToolCallingManager} 执行循环的
+     * {@code navigate_to} 都在 {@code SpToolCallingManager} 执行循环的
      * <b>唯一刷新点之前</b>挂起，刷新一次都跑不到 —— 续跑随后拿"请求边界"的旧 {@link AiContext}
-     * 构造下一跳，步骤工具永远不披露。字段注入保持 10 参构造器与既有直接 new 的用例零改动；
+     * 构造下一跳，导出能力永远不披露。字段注入保持 10 参构造器与既有直接 new 的用例零改动；
      * 缺席时不刷新，但会留一条 WARN。
      */
     @Autowired(required = false)
@@ -1684,8 +1684,6 @@ public class ResumeService {
                 state.history)) reason = "DEFINITION_NAVIGATE_PARKED";
         else if (this.definitionSelectionForm.parkSelectDefinitionsIfDue(state.runId, state.nextHopContext,
                 state.settledInBatch, state.history)) reason = "DEFINITION_SELECT_PARKED";
-        else if (this.definitionSelectionForm.parkAdvanceIfDue(state.runId, state.nextHopContext, state.settledInBatch,
-                state.history)) reason = "EXPORT_START_CONFIRM_PARKED";
         else if (this.definitionSelectionForm.parkIfDue(state.runId, state.nextHopContext, state.settledInBatch,
                 state.history)) reason = "DEFINITION_FORM_PARKED";
         if (reason == null) {
@@ -2007,10 +2005,9 @@ public class ResumeService {
      *
      * <h2>为什么必须在续跑侧补这一刀</h2>
      * 首轮的刷新点在 {@code SpToolCallingManager} 执行循环的尾部。生产 {@code app.ai.park.enabled=true}
-     * 时 {@code create_task} / {@code navigate_to} / {@code confirm_step} 都在<b>那个点之前</b>就挂起
+     * 时 {@code create_task} / {@code navigate_to} 都在<b>那个点之前</b>就挂起
      * （{@code RunParkedException} 直接结束这一轮），刷新一次都跑不到 —— 续跑随后拿请求边界的旧
-     * {@link AiContext} 构造下一跳，于是步骤工具（{@code select_definitions} / {@code confirm_step} /
-     * {@code start_export}）永远不披露。
+     * {@link AiContext} 构造下一跳，于是导出工具（{@code start_export} 等）永远不披露。
      *
      * <h2>三条口径</h2>
      * <ol>

@@ -437,15 +437,15 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
-	void settledFrontendSelectionBeforeEmptyLengthStillAllowsOneModelRecovery() {
+	void settledFrontendActionBeforeEmptyLengthStillAllowsOneModelRecovery() {
 		PendingToolCall selected = new PendingToolCall();
-		selected.setToolCallId("call-select-definitions");
-		selected.setName("select_definitions");
+		selected.setToolCallId("call-navigate");
+		selected.setName("navigate_to");
 		selected.setKind(PendingToolCall.KIND_FRONTEND);
 		selected.setStatus(PendingToolCall.EXECUTED);
 		selected.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.OK.wire());
 		selected.setExecuted(true);
-		selected.setResultText("选择配置项 已提交");
+		selected.setResultText("导航已提交");
 		selected.setRequestedAtMs(1L);
 		selected.setResolvedAtMs(1L);
 		selected.setExecutedAtMs(1L);

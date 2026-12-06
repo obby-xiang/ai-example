@@ -301,8 +301,6 @@ class KnownInfoHandoffResumeTest {
 		assertThat(form).as("已知配置仍必须显示可编辑选择卡").isNotNull();
 		assertThat(form.getToolCallId()).isEqualTo("host-def-form-" + TASK_ID);
 		assertThat(form.getName()).isEqualTo(GenerativeFormRules.TOOL_NAME);
-		assertThat(this.store.pending(RUN_ID, DefinitionSelectionForm.SELECT_TOOL_CALL_ID_PREFIX + TASK_ID))
-			.as("不得自动代选").isNull();
 		try {
 			com.fasterxml.jackson.databind.JsonNode args = this.mapper.readTree(form.getArguments());
 			assertThat(args.path("form").path("purpose").asText())
@@ -434,24 +432,6 @@ class KnownInfoHandoffResumeTest {
 		public String createTask(@ToolParam(description = "任务类型") String type,
 				@ToolParam(description = "标题", required = false) String title) {
 			return "不应被执行";
-		}
-
-		@Tool(name = "select_definitions", description = "勾选配置项")
-		@ToolScope({ "task:EXPORT/SELECT_DEFS", "task:IMPORT/UPLOAD" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String selectDefinitions(@ToolParam(description = "配置定义编码列表") String[] codes) {
-			return "前端哨兵桩（永不执行）";
-		}
-
-		@Tool(name = "confirm_step", description = "推进向导步骤")
-		@ToolScope({ "task:EXPORT", "task:IMPORT" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String confirmStep(@ToolParam(description = "目标步骤", required = false) String step) {
-			return "前端哨兵桩（永不执行）";
 		}
 
 	}

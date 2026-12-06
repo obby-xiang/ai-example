@@ -206,9 +206,9 @@ class HostFormParkAllTest {
 			return shouldParkAll(runId, history, pendings);
 		}
 
-		private static PendingToolCall call(String toolCallId, String defCode) {
-			String arguments = "{\"codes\":[\"" + defCode + "\"]}";
-			return frontendTool(toolCallId, AiToolNames.SELECT_DEFINITIONS, arguments);
+		private static PendingToolCall call(String toolCallId, String taskId) {
+			String arguments = "{\"page\":\"export\",\"taskId\":" + taskId + "}";
+			return frontendTool(toolCallId, AiToolNames.NAVIGATE_TO, arguments);
 		}
 	}
 

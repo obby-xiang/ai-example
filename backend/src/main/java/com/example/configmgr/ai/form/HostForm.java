@@ -29,7 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 宿主确定性表单的<b>共用挂起面</b>：选择配置项、任务类型与 {@code confirm_step} 的条件兜底
+ * 宿主确定性表单的<b>共用挂起面</b>：配置选择卡与筛选启动卡
  * 走的是<b>同一份</b>挂起、去重、序列化与失败收敛逻辑，
  * 只有"什么时候该发"这一条按节点各不相同。
  *
@@ -112,7 +112,8 @@ abstract class HostForm {
     }
 
     /**
-     * 同一张宿主表单只挂一次：{@code toolCallId} 是确定性的，待决条目里已有同号即视为已挂过。
+     * 同一张宿主表单只挂一次：{@code toolCallId} 是确定性的，待决条目里已有同号<b>宿主来源</b>
+     * （{@link PendingToolCall#isHostIssued()}）条目即视为已挂过；模型伪造同名 id 不算。
      *
      * <p>读不出来就不冒"重复弹表"的险：宁可不发，交回既有路径。
      */
@@ -125,7 +126,7 @@ abstract class HostForm {
             return true;
         }
         for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
-            if (pending != null && toolCallId.equals(pending.getToolCallId())) {
+            if (pending != null && toolCallId.equals(pending.getToolCallId()) && pending.isHostIssued()) {
                 return true;
             }
         }
@@ -151,7 +152,7 @@ abstract class HostForm {
      * 显式带上<b>当前模型 assistant 正文/元数据</b>的挂起（工具跳提前 park 用）。
      *
      * <p>既有签名（{@code assistantContent == null}）继续沿用快照里的正文，保持所有老调用零变化。
-     * 工具执行点在 {@code confirm_step} 等提前 park 场景必须显式传本段正文：此刻快照里的
+     * 工具执行点在提前 park 场景必须显式传本段正文：此刻快照里的
      * {@code assistantContent} 还是上一轮/空值，不传就会把模型刚产出的正文丢掉。
      */
     protected boolean shouldPark(String runId, List<Message> history, PendingToolCall pending, String assistantContent,
@@ -164,7 +165,7 @@ abstract class HostForm {
      * 先外置、再 {@code suspended}、再逐条请求帧、最后收流；失败时全部收敛成终态，绝不留
      * "看不见的 PENDING"挡住续跑。
      *
-     * <p>用于宿主一次性下发的多条结构化草案（例如多个 {@code defCodes} 的 {@code select_definitions}）：
+     * <p>用于宿主一次性下发的多条前端动作（例如导航与表单）：
      * 逐条 {@code saveSuspended} 会互相覆盖 {@code inFlightToolCalls}，只留最后一条。
      */
     protected boolean shouldParkAll(String runId, List<Message> history, List<PendingToolCall> pendings) {
@@ -181,6 +182,12 @@ abstract class HostForm {
                                     String assistantContent, Map<String, Object> assistantMetadata) {
         if (CollectionUtils.isEmpty(pendings)) {
             return false;
+        }
+        // 服务端宿主来源事实：本方法的所有条目都由宿主构造，落库前置位；模型无法写入。
+        for (PendingToolCall pending : pendings) {
+            if (pending != null) {
+                pending.setHostIssued(true);
+            }
         }
         if (!isParkStateSaved(runId, history, pendings, assistantContent, assistantMetadata)) {
             return false;
@@ -328,8 +335,8 @@ abstract class HostForm {
     }
 
     /**
-     * 机器执行类前端工具（{@code navigate_to} / {@code select_definitions} / {@code confirm_step}
-     * 等，<b>没有可点的人工卡片</b>）的到期时刻：与确认门共用同一份
+     * 机器执行类前端工具（{@code navigate_to} / {@code open_export_file_editor} 等，
+     * <b>没有可点的人工卡片</b>）的到期时刻：与确认门共用同一份
      * {@link ConfirmGate#suspendWaitSeconds(PendingToolCall)}（默认 {@code app.ai.hitl.frontend-tool-timeout}），
      * 避免这类条目以永久 PENDING 挡住续跑。
      *
@@ -350,7 +357,7 @@ abstract class HostForm {
     }
 
     /**
-     * 任意前端工具的确定性待决条目（宿主代替模型下发时用，例如结构化 {@code select_definitions} 草案）。
+     * 任意前端工具的确定性待决条目（宿主代替模型下发时用，例如宿主导航）。
      * 形状与模型自己的调用一致：前端通道、可逆、非确认门。
      */
     protected static PendingToolCall frontendTool(String toolCallId, String name, String arguments) {

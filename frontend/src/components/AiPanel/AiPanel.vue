@@ -4293,8 +4293,7 @@ function cardStatusTestId(part: ToolPart): string {
 }
 
 const FORM_PURPOSE_TITLE_KEYS = {
-  SELECT_DEFINITIONS: 'ai.gf.purpose.selectDefinitions',
-  TASK_TYPE: 'ai.gf.purpose.taskType'
+  SELECT_DEFINITIONS: 'ai.gf.purpose.selectDefinitions'
 } as const
 
 type SpecificFormPurpose = keyof typeof FORM_PURPOSE_TITLE_KEYS

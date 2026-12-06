@@ -16,7 +16,7 @@ class PromptRulePacksTest {
 
     @Test
     void createTaskRulesKeepOnlyActionPriorityAndKnownInformation() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.CONFIRM_STEP));
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
         assertThat(rules).contains("用户明确新建时直接 create_task")
                 .contains("不先用列表摸底")
@@ -48,7 +48,7 @@ class PromptRulePacksTest {
 
     @Test
     void formRulesDoNotDiscloseLegacyConditionPurpose() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM, AiToolNames.CONFIRM_STEP));
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM));
 
         assertThat(rules).contains("导出筛选值在启动确认卡中核对和修改")
                 .doesNotContain("SET_CONDITIONS")
@@ -59,13 +59,11 @@ class PromptRulePacksTest {
     @Test
     void toolDescriptionsAndYamlUseFixedFilterLaunchWorkflowAndVersion() throws NoSuchMethodException {
         YamlToolDefinitionSource yamlSource = new YamlToolDefinitionSource();
-        List<ToolDefinitionOverride> overrides = List.of(yamlSource.load().find(AiToolNames.CREATE_TASK),
-                yamlSource.load().find(AiToolNames.CONFIRM_STEP));
+        List<ToolDefinitionOverride> overrides = List.of(yamlSource.load().find(AiToolNames.CREATE_TASK));
         List<Tool> annotations = List.of(
-                AiTools.class.getMethod("createTask", String.class, String.class, String[].class,
+                AiTools.class.getMethod("createTask", String.class, String[].class,
                         AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class,
-                        org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class),
-                AiTools.class.getMethod("confirmStep", String.class).getAnnotation(Tool.class));
+                        org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class));
 
         for (ToolDefinitionOverride override : overrides) {
             assertThat(override.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
@@ -78,7 +76,7 @@ class PromptRulePacksTest {
         for (Tool annotation : annotations) {
             assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
-        assertThat(yamlSource.version()).isEqualTo("2026-12-04.1");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-06.1");
     }
 
     @Test

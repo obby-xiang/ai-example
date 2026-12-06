@@ -1,12 +1,12 @@
 /**
  * 无噪声成功批：**成功即静默**的边界（`lastUiEventResult` 回执位）。
  *
- * 现场：`navigate_to` / `restore_task` / `goto_step` / 三类刷新成功时，面板顶部仍弹一条
+ * 现场：`navigate_to` / `restore_task` / `cancel_job` / 三类刷新成功时，面板顶部仍弹一条
  * "已打开… / 已恢复到… "的灰条 —— 页面已经换过去了，用户看得见，回执位只是噪声；
  * 模型侧要的证明也已由工具结果（回灌文本）给出。
  *
  * 锁住三条边界：
- * 1. `handled=true` 且属于那六类 ⇒ **不写**回执位；
+ * 1. `handled=true` 且属于静默集合 ⇒ **不写**回执位；
  * 2. 失败（`handled=false`）与有副作用的成功（`download` …）⇒ **照写**；
  * 3. 新轮清槽：上一轮留在槽里的回执不带到下一轮。
  *
@@ -43,10 +43,10 @@ function receipt(event: string, handled: boolean, message: string): void {
   emitWorkspaceEvent('ui_event_result', { event, handled, message })
 }
 
-describe('成功即静默：导航 / 恢复 / 切步 / 刷新', () => {
-  it('六类事件 handled=true ⇒ 回执位保持为空', () => {
+describe('成功即静默：导航 / 恢复 / 取消 / 刷新', () => {
+  it('静默集合 handled=true ⇒ 回执位保持为空', () => {
     const store = useAiStore()
-    for (const event of ['open_page', 'restore_task', 'goto_step', 'refresh_defs', 'refresh_data', 'refresh_tasks']) {
+    for (const event of ['open_page', 'restore_task', 'cancel_job', 'refresh_defs', 'refresh_data', 'refresh_tasks']) {
       receipt(event, true, `已执行 ${event}`)
       expect(store.lastUiEventResult).toBeNull()
     }
@@ -70,9 +70,9 @@ describe('成功即静默：导航 / 恢复 / 切步 / 刷新', () => {
 
   it('静默成功不抹掉槽里已有的失败事实', () => {
     const store = useAiStore()
-    receipt('select_defs', false, '任务已结束，仅供查看')
+    receipt('restore_task', false, '无法确认任务 #7 的类型')
     receipt('open_page', true, '已打开任务中心')
-    expect(store.lastUiEventResult).toEqual({ event: 'select_defs', handled: false, message: '任务已结束，仅供查看' })
+    expect(store.lastUiEventResult).toEqual({ event: 'restore_task', handled: false, message: '无法确认任务 #7 的类型' })
   })
 })
 

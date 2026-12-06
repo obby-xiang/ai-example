@@ -574,9 +574,8 @@ function cellValue(row: ConfigStagingRow, fieldCode: string): string {
 /**
  * 把页面选中集收敛进 workspace（AI 上下文 `extra.selectedDefs` 的唯一来源）。
  *
- * 与导出向导同因同修：手动勾选（`DefSelector` 的 v-model）与 AI 的 `select_definitions`
- * 页面 handler 都只改本页 `selectedDefs` ref 时，`workspace.selectedDefs` 要等到
- * `persistSelection()`（推进步骤等动作）才更新 ⇒ AI 侧 `buildContext()` 读到旧值。
+ * 手动勾选（`DefSelector` 的 v-model）只改本页 `selectedDefs` ref 时，`workspace.selectedDefs`
+ * 要等到 `persistSelection()`（推进步骤等动作）才更新 ⇒ AI 侧 `buildContext()` 读到旧值。
  * 相等短路 ⇒ 恢复任务（`loadTask` 同步块内先赋 ref、紧接着 `enterPage({selectedDefs})`）
  * 不会二次 touch；比较按集合（顺序不敏感，裁决⑤）。
  */
@@ -1702,7 +1701,7 @@ interface StepAdvanceOutcome {
 }
 
 /**
- * 推进到目标步骤（界面「下一步」与 AI `confirm_step` 共用）。
+ * 推进到目标步骤（界面「上一步 / 下一步」唯一入口）。
  *
  * @param guard 存活判据（AI 通道的预算到点 / 停止）：写回服务端文件是 await，之后若已作废
  *   ⇒ 不切步骤、不写工作区（"超时/已停止"不得被迟到的步骤推进推翻）。
@@ -2578,7 +2577,7 @@ watch(
 )
 
 /**
- * 契约联动：外部（AI 经 `ui_event.goto_step` → 契约层）改了工作区步骤时，页面跟随。
+ * 契约联动：外部改了工作区步骤时，页面跟随。
  * 只读 `workspace.step`，不反向写回（用户切步走 goStep），因此不会形成回环。
  */
 watch(

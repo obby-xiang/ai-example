@@ -3,7 +3,7 @@
  *
  * <h2>缺陷</h2>
  * 一帧 `frontend_tool_request` 只有一条工具，但同一轮里模型会连续下发多条
- * （`navigate_to` 后紧跟 `select_definitions`）。旧实现每条都 `void runFrontendTool(...)`
+ * （如连续两条 `navigate_to` / 页面动作）。旧实现每条都 `void runFrontendTool(...)`
  * 并发开跑：后一条会在前一条改变界面**之前**读现场 —— 目标页还没挂载、任务还没绑定，
  * 于是模型拿到"页面不支持该动作"这种**假失败**，并据此放弃一条本来可行的工作区操作。
  *

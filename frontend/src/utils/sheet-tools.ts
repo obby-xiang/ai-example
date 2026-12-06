@@ -2366,7 +2366,7 @@ export function planAppliedText(
   if (plan.skippedCount > 0) {
     lines.push(`跳过：${plan.skippedCount} 格（校验器拒绝）`)
   }
-  lines.push('未保存到服务端：改动只在当前页面表格内（不在服务端）；导入向导离开第 1 步（「下一步」/ confirm_step）会整表写回服务端文件，导出向导需点「保存编辑到服务端」；可撤销（undo_last_sheet_edit）')
+  lines.push('未保存到服务端：改动只在当前页面表格内（不在服务端）；导入向导离开第 1 步（「下一步」）会整表写回服务端文件，导出向导需点「保存编辑到服务端」；可撤销（undo_last_sheet_edit）')
   lines.push(`共 ${cells} 格`)
   return lines.join('\n')
 }

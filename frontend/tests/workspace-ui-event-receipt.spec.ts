@@ -10,9 +10,16 @@
  * 2. 失败仍走 `ui_event_result`（`handled=false` + 原因文案）进面板回执位，并留在工作区时间线里
  *    （模型下一轮要知道这一手被拒，不得当成已改动 —— `gate-matrix` 的只读壳用例锁住这一条）。
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { dispatchUiEvent, onWorkspaceEvent, useWorkspaceStore } from '@/stores/workspace'
+
+vi.mock('@/stores/task', () => ({
+  useTaskStore: () => ({
+    ensureTaskType: async () => null,
+    resolveWizardRoute: () => ({ name: 'export' })
+  })
+}))
 
 describe('批次5A ui_event 回执：失败不报「已同步」，回执仍可展示', () => {
   beforeEach(() => {
@@ -28,17 +35,17 @@ describe('批次5A ui_event 回执：失败不报「已同步」，回执仍可�
       receipts.push(payload as Record<string, unknown>)
     })
 
-    // 无任务上下文时 select_defs 必拒（fail 分支，零 API 调用）
-    const result = await dispatchUiEvent({ type: 'select_defs', task: 'export', defCodes: ['A'] })
+    // 任务类型无法确认 ⇒ restore_task 确定性失败（fail 分支，零路由跳转）
+    const result = await dispatchUiEvent({ type: 'restore_task', taskId: 99 })
     offReceipt()
 
     expect(result.handled).toBe(false)
     // 失败回执仍可展示：handled=false + 原因文案
     expect(receipts).toHaveLength(1)
-    expect(receipts[0]).toMatchObject({ event: 'select_defs', handled: false })
-    expect(String(receipts[0].message)).toContain('当前没有进行中的任务')
+    expect(receipts[0]).toMatchObject({ event: 'restore_task', handled: false })
+    expect(String(receipts[0].message)).toContain('无法确认任务 #99 的类型')
     // ③ 时间线仍留「这一手被拒」（source=AI，模型可见）
     expect(workspace.recentActions.at(-1)).toMatchObject({ source: 'AI' })
-    expect(workspace.recentActions.at(-1)?.summary).toContain('当前没有进行中的任务')
+    expect(workspace.recentActions.at(-1)?.summary).toContain('无法确认任务 #99 的类型')
   })
 })

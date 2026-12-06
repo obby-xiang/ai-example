@@ -189,7 +189,7 @@ public class ToolPreflightService {
     public static final String CHECK_TARGET_CONSISTENT = CheckCode.TARGET_CONSISTENT.label(false);
 
     /**
-     * 导出必须先走到 EXPORT 步（直接 start_export 不得绕过 confirm_step 链）。
+     * 导出必须先走到 EXPORT 步（直接 start_export 不得绕过选择保存与筛选启动卡）。
      */
     public static final String CHECK_STEP_READY = CheckCode.STEP_READY.label(false);
 
@@ -584,10 +584,9 @@ public class ToolPreflightService {
      *
      * <h2>结构化 {@code defCodes} 必须由宿主校验（2026-10-30 复审项）</h2>
      * {@code create_task} 的 {@code defCodes} 会经 {@code RunContextRefresher} 写成
-     * "已知配置项候选"（{@code taskSlots.defCodes}），从而让配置选择表单被
-     * {@code FORM_SLOTS_ALREADY_KNOWN} 拒绝、模型直接 {@code select_definitions}。若候选来自模型
-     * 拼出的编码而未校验，等于让<b>模型参数直接成为宿主事实</b>（不存在的编码会一路成为"已知"，
-     * 直到前端落库才 400）。因此本方法逐个调 {@link DefinitionService#findByCode}：
+     * "配置选择卡预选候选"（{@code taskSlots.defCodes}）。若候选来自模型拼出的编码而未校验，
+     * 等于让<b>模型参数直接成为宿主事实</b>（不存在的编码会一路成为"已知"，直到保存才 400）。
+     * 因此本方法逐个调 {@link DefinitionService#findByCode}：
      * <ul>
      * <li>全部存在 ⇒ 通过，且编码写进 {@code target.defCodes}、{@code CREATE_DEF_CODES.args}、
      *     影响面文案与报告指纹（确认卡上看到的就是被校验过的那一组）；</li>

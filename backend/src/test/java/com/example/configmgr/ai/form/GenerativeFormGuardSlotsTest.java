@@ -26,7 +26,7 @@ class GenerativeFormGuardSlotsTest {
 
         assertThat(verdict.accepted()).isFalse();
         assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-        assertThat(verdict.render()).contains("CURRENCY").contains("select_definitions").contains("未向前端下发表单");
+        assertThat(verdict.render()).contains("CURRENCY").contains("宿主选择卡").contains("未向前端下发表单");
     }
 
     @Test
@@ -44,6 +44,18 @@ class GenerativeFormGuardSlotsTest {
                 form("SELECT_DEFINITIONS", "defs"), AiContext.empty());
 
         assertThat(verdict.accepted()).isTrue();
+    }
+
+    @Test
+    void emptyRequiredMultiSelectSelectionIsRejected() {
+        String arguments = "{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\","
+                + "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
+                + "\"options\":[{\"value\":\"CURRENCY\",\"label\":\"币种\"}]}]}}";
+
+        FrontendToolGuard.Verdict verdict = this.guard.inspectResult(arguments, "{\"defCodes\":[]}");
+
+        assertThat(verdict.accepted()).isFalse();
+        assertThat(verdict.render()).contains("必填");
     }
 
     @Test

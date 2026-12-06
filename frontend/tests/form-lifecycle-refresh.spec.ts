@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { flushPromises } from '@vue/test-utils'
 import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage, ToolPart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { ApiError } from '@/api/http'
@@ -31,6 +32,12 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn()
 }))
 vi.mock('@/api/ai', () => ({aiApi: api}))
+
+const tasksApiMock = vi.hoisted(() => ({
+  getTask: vi.fn(),
+  selectDefs: vi.fn()
+}))
+vi.mock('@/api/tasks', () => ({tasksApi: tasksApiMock}))
 
 const SESSION = 'sess-form-lifecycle'
 const INITIAL = [{defCode: 'CURRENCY', conditions: {code: 'USD'}}]
@@ -90,6 +97,65 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
     runId: 'run-1',
     seq: '2'
   })
+}
+
+/** GF 选择卡（唯一的 defCodes/multi_select 字段，options=A/B）。 */
+const SELECTION_FORM_ARGS = JSON.stringify({
+  form: {
+    scenario: 'CLARIFY',
+    purpose: 'SELECT_DEFINITIONS',
+    fields: [{
+      key: 'defCodes',
+      label: '配置项',
+      type: 'multi_select',
+      required: true,
+      options: [{value: 'A', label: '甲'}, {value: 'B', label: '乙'}],
+      defaultValue: ['A']
+    }]
+  }
+})
+
+function armSelectionForm(store: ReturnType<typeof useAiStore>, toolCallId = 'gf-sel-1', runId = 'run-1'): void {
+  store.sessionId = SESSION
+  store.handleFrame({type: 'start', runId, sessionId: SESSION, seq: '1'})
+  store.appendAssistantMessage()
+  store.handleFrame({
+    type: 'frontend_tool_request',
+    toolCallId,
+    name: 'generative_form',
+    args: SELECTION_FORM_ARGS,
+    timeoutSeconds: 120,
+    runId,
+    seq: '2'
+  })
+}
+
+function bindExportTask(taskId = '7', selectedDefs: string[] = ['A']): void {
+  useWorkspaceStore().enterPage({
+    pageId: 'export',
+    page: 'export',
+    taskType: 'EXPORT',
+    step: 'SELECT_DEFS',
+    taskId,
+    selectedDefs,
+    selectionInitialized: true
+  })
+}
+
+function authoritativeTask(taskId: number, codes: string[]): Record<string, unknown> {
+  return {
+    id: taskId,
+    type: 'EXPORT',
+    status: 'ACTIVE',
+    currentStep: 'SELECT_DEFS',
+    items: codes.map((defCode) => ({defCode}))
+  }
+}
+
+function submittedDefCodes(call: unknown): string[] {
+  const body = call as {result?: unknown}
+  const parsed = JSON.parse(String(body.result)) as {defCodes?: unknown}
+  return Array.isArray(parsed.defCodes) ? parsed.defCodes.map((code) => String(code)) : []
 }
 
 function armTwoGenerativeForms(
@@ -217,6 +283,8 @@ beforeEach(() => {
   })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.frontendToolResult.mockResolvedValue({accepted: true})
+  tasksApiMock.getTask.mockReset()
+  tasksApiMock.selectDefs.mockReset()
   installIdentityFixture()
 })
 
@@ -442,6 +510,198 @@ describe('生成式表单提交回包丢失', () => {
 
     await store.submitGenerativeForm({currency: 'EUR'})
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('GF 选择卡提交后的只读同步', () => {
+  it('提交卡片最终集合后只读刷新任务，不再调用 select-defs 二次保存', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    tasksApiMock.getTask.mockResolvedValue(authoritativeTask(7, ['B']))
+    armSelectionForm(store)
+
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await flushPromises()
+
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+    expect(submittedDefCodes(api.frontendToolResult.mock.calls[0]?.[0])).toEqual(['B'])
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+    expect(tasksApiMock.getTask).toHaveBeenCalledWith('7')
+    expect(useWorkspaceStore().selectedDefs).toEqual(['B'])
+    expect(useWorkspaceStore().selectionInitialized).toBe(true)
+    expect(store.activeForm?.status).toBe('submitted')
+    const segments = store.messages.flatMap((message) => message.parts)
+    expect(segments.some((part) => part.kind === 'tool'
+        && (part.name.startsWith('host-def-select') || part.toolCallId.startsWith('host-def-select-')))).toBe(false)
+  })
+
+  it('保存已成功但权威刷新失败：不误报保存失败、不重复写库', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    tasksApiMock.getTask.mockRejectedValue(new Error('GET /tasks/7 500'))
+    armSelectionForm(store)
+
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await flushPromises()
+
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+    expect(tasksApiMock.getTask).toHaveBeenCalledWith('7')
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(store.activeForm?.error).toBeNull()
+    expect(String(store.notice ?? '')).not.toContain('保存失败')
+  })
+
+  it('任务切换后迟到的权威任务响应不写入新任务', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    let resolveTask!: (value: Record<string, unknown>) => void
+    tasksApiMock.getTask.mockImplementation(() => new Promise((resolve) => {
+      resolveTask = resolve
+    }))
+    armSelectionForm(store)
+
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await flushPromises()
+    expect(tasksApiMock.getTask).toHaveBeenCalledWith('7')
+
+    bindExportTask('8', ['A'])
+    resolveTask(authoritativeTask(7, ['B']))
+    await flushPromises()
+
+    expect(useWorkspaceStore().taskId).toBe('8')
+    expect(useWorkspaceStore().selectedDefs).toEqual(['A'])
+  })
+
+  it('权威任务仍是旧集合时不回写镜像，避免覆盖刚提交的选择', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    tasksApiMock.getTask.mockResolvedValue(authoritativeTask(7, ['A']))
+    armSelectionForm(store)
+
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    await flushPromises()
+
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+    expect(tasksApiMock.getTask.mock.calls.length).toBeGreaterThan(1)
+    expect(useWorkspaceStore().selectedDefs).toEqual(['A'])
+  })
+
+  it('结算晚于回包：有界刷新读到新集合后同步镜像', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    tasksApiMock.getTask
+        .mockResolvedValueOnce(authoritativeTask(7, ['A']))
+        .mockResolvedValue(authoritativeTask(7, ['B']))
+    armSelectionForm(store)
+
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    await flushPromises()
+
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+    expect(useWorkspaceStore().selectedDefs).toEqual(['B'])
+  })
+
+  it('同任务两次提交乱序：旧同步响应不覆盖新选择', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    let resolveOld!: (value: Record<string, unknown>) => void
+    tasksApiMock.getTask
+        .mockImplementationOnce(() => new Promise((resolve) => {
+          resolveOld = resolve
+        }))
+        .mockResolvedValue(authoritativeTask(7, ['A', 'B']))
+
+    armSelectionForm(store, 'gf-sel-1')
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await flushPromises()
+    expect(tasksApiMock.getTask).toHaveBeenCalledTimes(1)
+
+    armSelectionForm(store, 'gf-sel-2', 'run-2')
+    await store.submitGenerativeForm({defCodes: ['A', 'B']})
+    await flushPromises()
+    expect(useWorkspaceStore().selectedDefs).toEqual(['A', 'B'])
+
+    resolveOld(authoritativeTask(7, ['B']))
+    await flushPromises()
+
+    expect(useWorkspaceStore().selectedDefs).toEqual(['A', 'B'])
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+  })
+
+  it('A 任务同步在途时 B 任务提交：A 仍完成镜像且互不写串', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    let resolveA!: (value: Record<string, unknown>) => void
+    tasksApiMock.getTask.mockImplementation((id: string) => (
+      id === '7'
+        ? new Promise((resolve) => {
+          resolveA = resolve
+        })
+        : Promise.resolve(authoritativeTask(8, ['B']))
+    ))
+
+    armSelectionForm(store, 'gf-sel-a', 'run-a')
+    await store.submitGenerativeForm({defCodes: ['A', 'B']})
+    await flushPromises()
+    expect(tasksApiMock.getTask).toHaveBeenCalledTimes(1)
+
+    // B 任务的提交只作废 B 自己的旧同步，不得取消 A 仍为最新的同步
+    bindExportTask('8', ['B'])
+    armSelectionForm(store, 'gf-sel-b', 'run-b')
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await flushPromises()
+    expect(useWorkspaceStore().selectedDefs).toEqual(['B'])
+
+    // 回到 A：A 的只读 GET 仍在途，迟到返回必须能完成 A 的镜像
+    bindExportTask('7', ['A'])
+    resolveA(authoritativeTask(7, ['A', 'B']))
+    await flushPromises()
+
+    expect(useWorkspaceStore().selectedDefs).toEqual(['A', 'B'])
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+  })
+
+  it('会话切换清理选择同步代次：旧会话的迟到响应不再写工作区', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    let resolveA!: (value: Record<string, unknown>) => void
+    tasksApiMock.getTask.mockImplementation(() => new Promise((resolve) => {
+      resolveA = resolve
+    }))
+
+    armSelectionForm(store, 'gf-sel-a', 'run-a')
+    await store.submitGenerativeForm({defCodes: ['A', 'B']})
+    await flushPromises()
+
+    // 可真实构造的会话切换边界（单例 store 不并存两个 session）
+    store.adoptFreshSession()
+    resolveA(authoritativeTask(7, ['A', 'B']))
+    await flushPromises()
+
+    expect(useWorkspaceStore().selectedDefs).toEqual(['A'])
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+  })
+
+  it('提交被 400 拒绝时保留可编辑卡，不刷新任务也不二次保存', async () => {
+    const store = useAiStore()
+    bindExportTask('7', ['A'])
+    armSelectionForm(store)
+    api.frontendToolResult.mockRejectedValue(new ApiError(
+        'rejected', 400, ErrorCode.FORM_RESULT_REJECTED, {reasons: ['defCodes 非法'], issues: []}
+    ))
+
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await flushPromises()
+
+    expect(store.activeForm?.status).toBe('filling')
+    expect(tasksApiMock.getTask).not.toHaveBeenCalled()
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+    expect(store.messages.flatMap((message) => message.parts)
+        .some((part) => part.kind === 'tool' && part.name === 'start_export')).toBe(false)
   })
 })
 

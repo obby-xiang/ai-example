@@ -1,5 +1,5 @@
 /**
- * AI 向导数据正确性 · 勾选面：`select_definitions` 必须按**当前定义列表**校验编码。
+ * 导出向导数据正确性 · 勾选面：页面选择能力必须按**当前定义列表**校验编码。
  *
  * 现场：导出向导的 `selectDefs` 页面 handler 直接把模型传来的 `codes` 写进本页选中集并
  * 收敛进工作区（`extra.selectedDefs`），从不校验编码是否存在。模型给错编码（拼写、幻觉、
@@ -165,7 +165,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('导出向导：select_definitions 按当前定义列表校验编码', () => {
+describe('导出向导：配置选择按当前定义列表校验编码', () => {
   it('非法编码 ⇒ 结构化失败，选中集/工作区/服务端都不动，回执点名无效码与可用码', async () => {
     await mountExport()
     const workspace = useWorkspaceStore()
