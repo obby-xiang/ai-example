@@ -15705,6 +15705,31 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批只修改结构化摘要标签和页面步骤，不涉及正文、Unicode或SSE分片。"},
         "verification-review": {"status":"checked","reason":"公共摘要及切步直接/竞态/集成场景逐单方法有RED/GREEN证据，最终K3 v2 Yes，主控前后端构建exit 0；真实浏览器/模型NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:2db63b44865104ee1cd9e0840f8ce9cc8030423fe86ca93e4763bf1c069f5142",
+      "status": "reviewed",
+      "reason": "显式空选择bulk删除与公共组标题修复逐hunk复核，K3.1 Pro agent-1454最终Ready=Yes。后端IDEA Reformat/test-compile、前端npm run build通过；真实JPA/H2单方法覆盖非空到空/子集，真实服务与浏览器回归NOT_RUN。",
+      "reviewedAt": "2026-12-06T13:24:14+08:00",
+      "reviewer": "K3.1 Pro agent-1454独立审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"selectDefs空集分支使用与非空分支一致的bulk DELETE，保存flush后脱离旧父聚合并按任务id重新读取。","reason":"派生删除会让200响应保留旧items；仅改bulk后旧EAGER父聚合仍会在refresh时抛EntityNotFoundException。","impact":"响应和task_items均反映真实空集/子集，selectionInitialized保留；不改Task.items级联、clearAutomatically或第二事实源。"},
+        {"change":"人工筛选公共fieldset的组标题使用既有exportFilter.commonFilters，字段label保持计税单元及for关联。","reason":"组标题与字段名都显示计税单元造成重复。","impact":"显示通用条件组名+计税单元字段名，DOM结构和控件可访问关联不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/task/repo/TaskItemRepository.java","status":"checked","reason":"新增@Modifying bulk DELETE按taskId清空子行，与既有非空NOT IN删除原语一致，无clearAutomatically。"},
+        {"path":"backend/src/main/java/com/example/configmgr/task/service/TaskService.java","status":"checked","reason":"空集改bulk删除，saveAndFlush后detach旧父实体并findById重读；同事务和悲观锁内完成，不改实体级联或审计语义。"},
+        {"path":"frontend/src/components/export/ExportFilterFields.vue","status":"checked","reason":"仅公共组legend改既有commonFilters键，字段label、输入id和for关联不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用Spring Data JPA @Modifying/@Query和既有i18n键，无新增依赖、存储或第二选择状态。"},
+        "java-api-style": {"status":"checked","reason":"两个后端生产文件已IDEA Reformat且test-compile通过；事务内显式flush/detach/findById，无废弃API或全局clear。"},
+        "logging-exception-safety": {"status":"checked","reason":"持久化结果由真实DB重读后返回，不再把删除失败或旧聚合视图包装成200成功。"},
+        "toc-interaction": {"status":"checked","reason":"显式清空在刷新前后保持一致，公共组标题与字段标签不重复；人工选择控件结构不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"任务父行悲观锁和事务边界保持，重读避免旧一级缓存；未新增Redis、API或跨实例内存状态。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只改配置集合持久化与固定文案，不涉及正文、Unicode或流式解析。"},
+        "verification-review": {"status":"checked","reason":"非空到空/子集真实JPA单方法RED/GREEN及相邻用例通过，K3 Yes，主控前后端构建exit 0；htax服务与真实浏览器NOT_RUN。"}
+      }
     }
   ]
 }

@@ -5,7 +5,7 @@
         class="min-w-0 rounded-[8px] border border-solid border-[#e3e6ea] px-[12px] py-[10px]"
         data-testid="filter-group-__common__"
     >
-      <legend class="px-[4px] text-[13px] font-semibold text-[#1f2328]">{{ commonTaxUnitField.label }}</legend>
+      <legend class="px-[4px] text-[13px] font-semibold text-[#1f2328]">{{ t('exportFilter.commonFilters') }}</legend>
       <label class="mb-[4px] block text-[12.5px] text-[#1f2328]" :for="inputId('__common__', commonTaxUnitField.key)">
         {{ commonTaxUnitField.label }}
       </label>

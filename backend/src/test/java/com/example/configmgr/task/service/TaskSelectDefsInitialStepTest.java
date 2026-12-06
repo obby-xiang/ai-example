@@ -7,6 +7,7 @@ import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +44,9 @@ class TaskSelectDefsInitialStepTest {
 
     @Autowired
     private TaskRepository taskRepository;
+
+    @Autowired
+    private TaskItemRepository taskItemRepository;
 
     @Autowired
     private JobRepository jobRepository;
@@ -103,6 +107,47 @@ class TaskSelectDefsInitialStepTest {
 
         assertThat(updated.getItems()).isEmpty();
         assertThat(settingsOf(task.getId())).containsEntry("selectionInitialized", true);
+    }
+
+    /**
+     * 用户明确清空<b>已有选择</b>：返回对象与落库的 {@code task_items} 必须都为空，且
+     * {@code selectionInitialized=true}（"已初始化空集"与"尚未初始化"是两种状态）。
+     *
+     * <p>与 {@link #emptySelectionAlsoMarksSelectionInitialized()} 的区别是本用例先建出非空选择，
+     * 因此真正走到"删除既有条目"的分支 —— 新建任务直接清空时删除无事可做，覆盖不到该路径。
+     */
+    @Test
+    void clearingExistingSelectionEmptiesPersistedItemsAndMarksInitialized() throws Exception {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-清空已有选择");
+        this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM", "ROLE_DICT"));
+        assertThat(this.taskItemRepository.findByTaskIdOrderBySortOrder(task.getId()))
+                .as("前置：先落两条选择")
+                .hasSize(2);
+
+        Task updated = this.taskService.selectDefs(task.getId(), List.of());
+
+        assertThat(updated.getItems()).as("响应里的 items 必须为空").isEmpty();
+        assertThat(this.taskItemRepository.findByTaskIdOrderBySortOrder(task.getId()))
+                .as("task_items 实际行必须为空（不是只在响应对象上清）")
+                .isEmpty();
+        assertThat(settingsOf(task.getId())).containsEntry("selectionInitialized", true);
+    }
+
+    /**
+     * 非空 → 子集对照：只保留被选中的条目，其余真实删除（同时证明非空分支的删除原语可靠）。
+     */
+    @Test
+    void narrowingExistingSelectionKeepsOnlySubmittedSubset() {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-缩小选择");
+        this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM", "ROLE_DICT", "CURRENCY"));
+
+        Task updated = this.taskService.selectDefs(task.getId(), List.of("ROLE_DICT"));
+
+        assertThat(updated.getItems()).extracting(item -> item.getDefCode()).containsExactly("ROLE_DICT");
+        assertThat(this.taskItemRepository.findByTaskIdOrderBySortOrder(task.getId()))
+                .extracting(item -> item.getDefCode())
+                .as("task_items 实际只剩子集")
+                .containsExactly("ROLE_DICT");
     }
 
     @Test

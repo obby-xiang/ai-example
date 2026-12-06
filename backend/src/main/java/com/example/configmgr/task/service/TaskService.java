@@ -1,7 +1,6 @@
 package com.example.configmgr.task.service;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ConflictException;
@@ -468,7 +467,7 @@ public class TaskService {
         if (!defCodes.isEmpty()) {
             taskItemRepository.deleteByTaskIdAndDefCodeNotIn(taskId, defCodes);
         } else {
-            taskItemRepository.deleteByTaskId(taskId);
+            taskItemRepository.deleteAllByTaskId(taskId);
         }
 
         // Add new items
@@ -496,13 +495,11 @@ public class TaskService {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                     "Could not serialize the selection initialization marker", ex);
         }
-        // 必须先 flush 再 refresh：refresh 会以库里的状态覆盖内存，未 flush 的改动会被丢弃；
-        // flush 后 refresh 仍按原意重读 EAGER 的 items 快照。
+        // 保存后按库重读返回对象：EAGER 集合在方法入口已快照，bulk DELETE 不会更新它，
+        // refresh 会去重读已删除的子行而抛 EntityNotFound；丢弃实例后重读即可与落库真值一致。
         task = taskRepository.saveAndFlush(task);
-        // EAGER 集合在方法入口 findById 时已快照；一级缓存里还是旧对象，
-        // 用 refresh 强制从数据库重读，保证返回的 items 包含刚保存的条目。
-        entityManager.refresh(task);
-        return task;
+        entityManager.detach(task);
+        return taskRepository.findById(taskId).orElseThrow();
     }
 
     /**

@@ -326,4 +326,29 @@ describe('ExportFilterFields', () => {
     expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('')
     expect(wrapper.get('[data-testid="current-DOC_TYPE-category"]').text()).toContain('UNKNOWN')
   })
+
+  /**
+   * 公共分组（各配置共享的计税单元）只能有一个"字段名"：`legend` 是**分组标题**（通用条件），
+   * 字段名只出现在 `<label for=控件>` 上。旧实现两者都渲染 `field.label`，界面上「计税单元」出现两次。
+   */
+  it('renders the common group legend as the group title and keeps exactly one field label', async () => {
+    optionApi.taxUnits.mockResolvedValue(taxUnits)
+    const wrapper = mount(ExportFilterFields, {
+      props: { schema: commonTaxUnitSchema, modelValue: [] }
+    })
+    await flushPromises()
+
+    const group = wrapper.get('[data-testid="filter-group-__common__"]')
+    expect(group.get('legend').text()).toBe('通用条件')
+
+    const label = group.get('label')
+    expect(label.text()).toBe('计税单元')
+    expect(group.findAll('legend, label').map(node => node.text()).filter(text => text === '计税单元'))
+      .toHaveLength(1)
+
+    // label 的 for 关联必须保留（点击标签可聚焦控件）
+    const forId = label.attributes('for')
+    expect(forId).toBe('export-filter-__common__-taxCalcCommunityCode')
+    expect(group.find(`#${forId}`).exists()).toBe(true)
+  })
 })
