@@ -15948,6 +15948,32 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批只改固定状态映射，不涉及正文、Unicode或流式解析。"},
         "verification-review": {"status":"checked","reason":"拒绝/取消/其他卡三项单方法及K3 Yes，主控前端生产构建exit 0；真实F5 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:2ecf9a28d5bd39096f7b147beb239e879966131d8f8fe6364082f2739e07e552",
+      "status": "reviewed",
+      "reason": "EXPORT规格、工具与GF减法的权威设计、六批实施计划及审查纪律逐hunk复核；K3多轮审查后agent-1472最终Ready=Yes。测试验证方案同批提交但按测试文档排除纳管指纹；本批只定方案，不代表代码施工或真实验证完成。",
+      "reviewedAt": "2026-12-06T18:18:49+08:00",
+      "reviewer": "K3.1 Pro agent-1470/1471/1472独立方案与文档审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"权威设计固定AI仅EXPORT、创建确认后的选择+筛选双卡、保留13/删除13工具及GF单选择用途契约。","reason":"消除已知信息跳卡、模型代选/步骤推进/直接导出和通用表单过度实现。","impact":"模型只做结构化预选预填，业务副作用由宿主卡和现有业务服务承接，人工能力及指定扩展链保留。"},
+        {"change":"实施计划将选择后端直接保存、宿主筛选直调ExportLaunchService、工具/GF删减、条件解析和整体验收拆为六批。","reason":"每批需要独立单方法、构建、K3、提交和真实复测证据，避免边定方案边施工。","impact":"每批文件/接口/测试/门禁明确，共享筛选渲染、完整快照和人工路径设为正控。"},
+        {"change":"AGENTS新增DeepSeek结论必须K3独立复核及规格不明/文档冲突停问用户。","reason":"防止将模型盘点或K3建议误当用户裁决，或在多种解释中自行选择。","impact":"后续分析、施工和文档均以用户确认规格为唯一产品边界。"}
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"新增DeepSeek结论K3复核、误解先纠正及规格不明/文档冲突停问用户的强制流程。"},
+        {"path":"docs/superpowers/plans/2026-12-06-ai-export-interaction-subtraction.md","status":"checked","reason":"六批任务列出实际文件、接口、单方法、构建、K3、提交和真实复测门禁，保留链与删除链分开。"},
+        {"path":"docs/superpowers/specs/2026-12-06-ai-export-interaction-subtraction-design.md","status":"checked","reason":"完整固定双卡、工具13/13、选择/筛选默认、条件只解析、GF最小契约、快照独立大小及人工保留边界。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"方案要求复用现有TaskService/ExportLaunchService/FormRenderer和业务协议，不新增依赖或第二框架。"},
+        "java-api-style": {"status":"not-affected","reason":"本批只有Markdown和AGENTS流程文本，没有Java或前端源码变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"方案明确保存失败、同步失败、TIMEOUT、取消/拒绝和真实执行结局分别处理，不包装成功或确定化未知。"},
+        "toc-interaction": {"status":"checked","reason":"选择+筛选双卡、默认预选预填、至少一项、取消不自动重弹及摘要暂未确定均按用户裁决固化。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"计划保留reportHash、锁、claim、createdJobId、快照现有存储和作业同步，不新增Redis键/表/第二状态机。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只写方案，不修改正文、Unicode或流式解析实现。"},
+        "verification-review": {"status":"checked","reason":"方案经多轮K3纠错及最终Ready Yes；验证文档要求逐单方法、每批构建/审查/真实复测和NOT_RUN诚实边界，施工尚未开始。"}
+      }
     }
   ]
 }
