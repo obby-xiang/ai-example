@@ -15574,6 +15574,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批修改结构化引用、条件和导航状态，不改变正文、思考、SSE分片或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"创建解析34+48方法逐一通过、导航直接单方法通过有施工证据；两轮K3关闭旧预期和fail-open，主控前后端构建exit 0，真实复测NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:07a3ebc30b21901f14c078a19813e864e17b18286a4baa8014ac4493a8912c0c",
+      "status": "reviewed",
+      "reason": "已决选择卡表头全选真实禁用修复逐hunk复核，K3.1 Pro agent-1460独立审查Ready=Yes且无Critical/Important；前端npm run build通过。原86e4295c真实回归FAIL由本修复针对，修后真实浏览器复测NOT_RUN。",
+      "reviewedAt": "2026-12-06T12:06:33+08:00",
+      "reviewer": "K3.1 Pro agent-1460独立静态审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"DefSelector表头与行复选框统一使用组件渲染的真实disabled，不再依赖Element Plus内置selection列表头状态。","reason":"内置selectable只约束行，已决卡表头仍可点击并改变自身视觉状态。","impact":"只读时表头和行均不可编辑；编辑态以modelValue为唯一选中集，全选只作用可见行并保留筛选隐藏已选行。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/wizard/DefSelector.vue","status":"checked","reason":"表头/行el-checkbox真实绑定disabled，半选和全选从modelValue派生，删除内置表格选中同步和双状态，不用CSS掩盖可操作控件。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"新增Select all rows可访问名称，其他选择文案不变。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"新增选择所有行可访问名称，其他选择文案不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有Element Plus el-checkbox和DefSelector，无新增依赖或第二选择组件。"},
+        "java-api-style": {"status":"not-affected","reason":"本批只改Vue模板/脚本与中英文locale，没有Java或后端API形态变化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"本批不修改异常、日志或请求路径；只读控制不发送保存请求的行为保持。"},
+        "toc-interaction": {"status":"checked","reason":"已决卡表头和行均真实只读，编辑态全选、半选、筛选隐藏已选行和可访问名称保持通用语义。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"本批只统一本地选择控件状态，不修改API、SSE、Redis、数据库或跨实例状态。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只改复选框和可访问文案，不涉及正文、Unicode或流式解析。"},
+        "verification-review": {"status":"checked","reason":"只读与编辑态逐单方法RED/GREEN有施工证据，K3审查Yes，主控前端生产构建exit 0；修后真实浏览器NOT_RUN。"}
+      }
     }
   ]
 }

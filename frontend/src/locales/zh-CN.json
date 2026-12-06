@@ -1306,6 +1306,7 @@
       "dependencies": "依赖",
       "description": "描述",
       "selectAria": "选择 {name}（{code}）",
+      "selectAllAria": "选择所有行",
       "none": "无",
       "empty": "暂无配置定义"
     }

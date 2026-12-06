@@ -1306,6 +1306,7 @@
       "dependencies": "Depends on",
       "description": "Description",
       "selectAria": "Select {name} ({code})",
+      "selectAllAria": "Select all rows",
       "none": "None",
       "empty": "No definitions yet"
     }

@@ -32,15 +32,22 @@
       />
     </div>
     <el-table
-        ref="tableRef"
         v-loading="loading"
         :data="filteredDefs"
         size="small"
         border
         :height="height"
-        @selection-change="onSelectionChange"
     >
-      <el-table-column type="selection" width="48" :selectable="() => !props.disabled">
+      <el-table-column width="48">
+        <template #header>
+          <el-checkbox
+              :model-value="allVisibleSelected"
+              :indeterminate="partiallyVisibleSelected"
+              :disabled="props.disabled || filteredDefs.length === 0"
+              :aria-label="t('wizard.defs.selectAllAria')"
+              @change="toggleAllVisible"
+          />
+        </template>
         <template #default="{ row }">
           <el-checkbox
               :model-value="isSelected(row)"
@@ -92,11 +99,9 @@ import {useI18n} from 'vue-i18n'
  * 勾选语义：筛选隐藏的行**保留**已选状态（导出/导入的选中集不因筛选而丢）。
  *
  * AI 标注（visop 批 B）：传入 `aiRefPrefix`（区域 id）时，搜索框 / 层级单选 / 行勾选框
- * 带 `data-ai-*`；行勾选框由本组件渲染（替换 el-table 内置的 selection 单元格），
- * 选中集仍以表格内部状态为权威。
+ * 带 `data-ai-*`；行勾选框与表头全选由本组件渲染，选中集以 `modelValue` 为权威。
  */
-import {computed, nextTick, ref, watch} from 'vue'
-import type {TableInstance} from 'element-plus'
+import {computed, ref} from 'vue'
 import type {ConfigDefinition, ConfigLevel} from '@/types/definition'
 
 const {t} = useI18n()
@@ -161,23 +166,11 @@ function aiAttrs(suffix: string, extra: Record<string, string> = {}): Record<str
 
 const levelFilter = ref<'' | ConfigLevel>('')
 const keyword = ref('')
-const tableRef = ref<TableInstance | null>(null)
-let syncing = false
 
 const selectedSet = computed(() => new Set(props.modelValue))
 
 function isSelected(row: ConfigDefinition): boolean {
   return selectedSet.value.has(row.code)
-}
-
-/**
- * 行勾选框的点击入口。
- *
- * 为什么走 `toggleRowSelection` 而不是直接 emit：表格内部的选中集是「全选表头 / 区间选择」
- * 的权威，绕开它只改 v-model 会让表头状态与行状态分叉。
- */
-function toggleRow(row: ConfigDefinition): void {
-  tableRef.value?.toggleRowSelection(row)
 }
 
 const filteredDefs = computed(() => {
@@ -194,6 +187,38 @@ const filteredDefs = computed(() => {
   })
 })
 
+const visibleCodes = computed(() => filteredDefs.value.map((item) => item.code))
+
+const allVisibleSelected = computed(() => visibleCodes.value.length > 0
+    && visibleCodes.value.every((code) => selectedSet.value.has(code)))
+
+const partiallyVisibleSelected = computed(() => {
+  const selected = visibleCodes.value.filter((code) => selectedSet.value.has(code)).length
+  return selected > 0 && selected < visibleCodes.value.length
+})
+
+/** 行勾选框：选中集只由 `modelValue` 决定，筛选隐藏的行保留原状态。 */
+function toggleRow(row: ConfigDefinition): void {
+  if (props.disabled) {
+    return
+  }
+  const current = props.modelValue
+  const next = current.includes(row.code)
+      ? current.filter((code) => code !== row.code)
+      : [...current, row.code]
+  emit('update:modelValue', next)
+}
+
+/** 表头全选：只作用于当前可见行；隐藏行保留原状态。 */
+function toggleAllVisible(): void {
+  if (props.disabled) {
+    return
+  }
+  const visible = new Set(visibleCodes.value)
+  const kept = props.modelValue.filter((code) => !visible.has(code))
+  emit('update:modelValue', allVisibleSelected.value ? kept : [...kept, ...visibleCodes.value])
+}
+
 /** 依赖：REFERENCE 字段引用的配置编码（去重、排除自身） */
 function dependenciesOf(def: ConfigDefinition): string[] {
   const codes = new Set<string>()
@@ -206,44 +231,6 @@ function dependenciesOf(def: ConfigDefinition): string[] {
     }
   }
   return [...codes]
-}
-
-/**
- * 表格选中态同步的序号（last-wins）：watch 是异步的（`await nextTick()`），
- * 选中集/定义表连续变化时旧一轮的回写会晚于新一轮 —— 没有序号时"后跑完的那轮"说了算，
- * 结果就是勾选状态回退到上一份 modelValue。只让最新一轮落地。
- */
-let syncSeq = 0
-
-watch(
-    () => [props.modelValue, props.defs],
-    async () => {
-      if (!tableRef.value) {
-        return
-      }
-      const seq = ++syncSeq
-      syncing = true
-      await nextTick()
-      if (seq !== syncSeq) {
-        // 更新的同步已接管：本次不得再改表格选中态，也不得替它清 syncing
-        return
-      }
-      const selected = new Set(props.modelValue)
-      for (const def of props.defs) {
-        tableRef.value.toggleRowSelection(def, selected.has(def.code))
-      }
-      syncing = false
-    },
-    {immediate: true, deep: true}
-)
-
-function onSelectionChange(rows: ConfigDefinition[]): void {
-  if (syncing) {
-    return
-  }
-  const visible = new Set(filteredDefs.value.map((item) => item.code))
-  const kept = props.modelValue.filter((code) => !visible.has(code))
-  emit('update:modelValue', [...kept, ...rows.map((row) => row.code)])
 }
 
 function levelType(level: ConfigLevel): 'success' | 'warning' | 'primary' | 'info' {
