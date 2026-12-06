@@ -2,7 +2,6 @@ package com.example.configmgr.perf.production;
 
 import com.example.configmgr.config.RedisClusterTopologyGuard;
 import com.example.configmgr.ai.context.RedisContextStateStore;
-import com.example.configmgr.ai.form.RedisFormAttachmentStore;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.kb.CachedKbSource;
 import com.example.configmgr.ai.kb.KbService;
@@ -43,7 +42,7 @@ final class ProductionProvenance {
 			ConversationTranscriptStore.class, LeaseService.class, RedisFrameStore.class, TaskSseService.class,
 			RedisChatMemoryRepository.class, RunStore.class, CachedKbSource.class, RedisClusterTopologyGuard.class,
 			AiModelCatalog.class, CreateTaskDraftStore.class, JobHeartbeatRegistry.class, SessionPurgePendingStore.class,
-			CancellationRegistry.class, RedisKbCacheStore.class, KbService.class, RedisFormAttachmentStore.class,
+			CancellationRegistry.class, RedisKbCacheStore.class, KbService.class,
 			AiSessionPurgeService.class, StartupResumeRunner.class, RedisTaskEventBus.class, RedisContextStateStore.class);
 
 	private static final List<ScriptRef> LUA_SCRIPTS = List.of(

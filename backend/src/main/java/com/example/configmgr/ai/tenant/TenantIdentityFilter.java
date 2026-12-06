@@ -23,7 +23,7 @@ import java.util.Set;
  * <h2>纳入边界的范围</h2>
  * 覆盖<b>对话数据面</b>（{@code /api/ai} 与 {@code /api/ai/}）及任务业务面
  * （{@code /api/tasks} 与 {@code /api/tasks/}）。对话入口包括 chat/confirm/events/runs/history/session/
- * context/pending/feedback/cancel/表单附件，以及 startup-resume 的读取与手工扫描；任务入口包括人工导出启动。
+ * context/pending/feedback/cancel/表单，以及 startup-resume 的读取与手工扫描；任务入口包括人工导出启动。
  * <b>默认受保护</b>，排除面只有两类：
  * <ul>
  * <li><b>精确路径</b>：{@code health}、{@code tools}、{@code tenants}。其<b>子路径不排除</b> ——

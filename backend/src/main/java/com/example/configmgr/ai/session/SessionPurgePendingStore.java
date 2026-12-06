@@ -756,7 +756,7 @@ public class SessionPurgePendingStore {
      * 记录一次失败并退避（purgeId 条件；旧重试不得改写新 pending）。
      *
      * <p><b>fix4</b>：复核失败必须保留 {@code verifyAtMs} —— 否则下一次到点会退化成"整轮 retry"
-     * （再删一遍 DB/附件），而本意只是记忆面复核。
+     * （再删一遍会话数据），而本意只是记忆面复核。
      *
      * @return true = 本条 pending 仍归该 purgeId 且已更新
      */

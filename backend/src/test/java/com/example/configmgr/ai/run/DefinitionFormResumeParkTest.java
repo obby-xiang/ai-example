@@ -487,7 +487,8 @@ class DefinitionFormResumeParkTest {
 	void formSubmissionSavesDefinitionsAndParksLaunchWithoutDrivingModel() {
 		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
 		seedCreatedTask(NEW_TASK_ID);
-		String values = "{\"defCodes\":[\"CURRENCY\"]}";
+		String values = "{\"defCodes\":[\"CURRENCY\"],\"definitionDisplaySnapshot\":["
+				+ "{\"code\":\"CURRENCY\",\"name\":\"币种\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":true}]}";
 		// 挂起那一刻的现场就是"已在新任务的配置选择步骤"（宿主表单正是在这里挂起的）
 		seedSuspendedRun(List.of(formEntry(PendingToolCall.FRONTEND_RESULT, values, null)),
 				"帮我新建一个导出任务",
@@ -506,12 +507,14 @@ class DefinitionFormResumeParkTest {
 
 	@Test
 	void resumeAfterRebuiltFormAssistantDoesNotDuplicateToolCalls() {
-		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
 		seedCreatedTask(NEW_TASK_ID);
-		PendingToolCall form = formEntry(PendingToolCall.FRONTEND_RESULT, "{\"defCodes\":[\"CURRENCY\"]}", null);
+		PendingToolCall form = formEntry(PendingToolCall.FRONTEND_RESULT, "{\"defCodes\":[\"CURRENCY\"],"
+				+ "\"definitionDisplaySnapshot\":[{\"code\":\"CURRENCY\",\"name\":\"币种\",\"level\":\"GLOBAL\","
+				+ "\"description\":\"\",\"selected\":true}]}", null);
 		form.setArguments(form.getArguments().replace("SELECT_DEFINITIONS", "CLARIFY_FORM"));
 		seedSuspendedRun(List.of(form), "帮我新建一个导出任务",
-				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
+				AiContext.of("export", "EXPORT", "EXPORT", NEW_TASK_ID, "ACTIVE", Map.of()));
 		AssistantMessage rebuilt = AssistantMessage.builder().content("")
 			.toolCalls(List.of(new AssistantMessage.ToolCall(CALL_FORM, "function",
 				GenerativeFormRules.TOOL_NAME, form.getArguments())))
@@ -627,7 +630,7 @@ class DefinitionFormResumeParkTest {
 		pending.setToolCallId(CALL_FORM);
 		pending.setName(GenerativeFormRules.TOOL_NAME);
 		pending.setType("function");
-		pending.setArguments("{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\","
+		pending.setArguments("{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\","
 				+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
 				+ "\"options\":[{\"value\":\"CURRENCY\",\"label\":\"币种\"}]}]}}");
 		pending.setKind(PendingToolCall.KIND_FRONTEND);

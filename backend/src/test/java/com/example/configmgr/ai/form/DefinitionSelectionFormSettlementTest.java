@@ -87,6 +87,8 @@ class DefinitionSelectionFormSettlementTest {
 			new SlotDefinition("FX_RATE", "汇率", List.of()),
 			new SlotDefinition("ROLE_DICT", "角色字典", List.of())));
 
+	private static final List<String> FULL_CATALOG = List.of("CURRENCY", "FX_RATE", "ROLE_DICT");
+
 	private final DefinitionCatalog catalog = () -> new ArrayList<>(this.definitions);
 
 	private final GenerativeFormGuard guard = new GenerativeFormGuard();
@@ -106,6 +108,7 @@ class DefinitionSelectionFormSettlementTest {
 	@BeforeEach
 	void setUp() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
+		this.store.setDeepCopyPending(true);
 		this.properties.getPark().setEnabled(true);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -167,7 +170,7 @@ class DefinitionSelectionFormSettlementTest {
 	@Test
 	void submittingTheFormSettlesThroughTheExistingFrontendResultPath() {
 		assertThat(park()).isTrue();
-		String values = "{\"" + DefinitionSelectionForm.FIELD_KEY + "\":[\"CURRENCY\",\"ROLE_DICT\"]}";
+		String values = selectionResult("CURRENCY", "ROLE_DICT");
 
 		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID,
 				DefinitionSelectionForm.toolCallId(TASK_ID), values, "unit-test");
@@ -234,7 +237,7 @@ class DefinitionSelectionFormSettlementTest {
 	void theSameTaskNeverGetsASecondFormEvenAfterTheFirstOneWasAnswered() {
 		assertThat(park()).isTrue();
 		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID),
-				"{\"" + DefinitionSelectionForm.FIELD_KEY + "\":[\"CURRENCY\"]}", "unit-test");
+				selectionResult("CURRENCY"), "unit-test");
 
 		// 模型可能再次导航到同一任务：宿主不得再弹一张（同一缺口只问一次）
 		boolean parkedAgain = this.form.parkIfDue(RUN_ID, wizardContext(java.util.Map.of()),
@@ -296,14 +299,13 @@ class DefinitionSelectionFormSettlementTest {
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
 
 	private void assertSubmittedSelectionPersistsThenAdvances(List<String> codes, boolean modelForm) {
-		String joined = String.join(",", codes.stream().map(code -> "\"" + code + "\"").toList());
 		PendingToolCall submitted;
 		if (modelForm) {
-			submitted = submittedModelForm("call-model-form", joined);
+			submitted = submittedModelForm("call-model-form", codes);
 		} else {
 			assertThat(park()).isTrue();
 			GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID),
-					"{\"defCodes\":[" + joined + "]}", "unit-test");
+					selectionResult(codes.toArray(String[]::new)), "unit-test");
 			submitted = onlyPending();
 		}
 
@@ -370,15 +372,30 @@ class DefinitionSelectionFormSettlementTest {
 				this.properties, this.taskService, this.jobService, preflight));
 	}
 
-	private static PendingToolCall submittedModelForm(String toolCallId, String joinedCodes) {
+	private static String selectionResult(String... codes) {
+		List<String> selected = java.util.Arrays.asList(codes);
+		String joined = String.join(",", selected.stream().map(code -> "\"" + code + "\"").toList());
+		String rows = String.join(",", FULL_CATALOG.stream().map(code -> "{\"code\":\"" + code
+				+ "\",\"name\":\"" + code + "\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":"
+				+ selected.contains(code) + "}").toList());
+		return "{\"defCodes\":[" + joined + "],\"definitionDisplaySnapshot\":[" + rows + "]}";
+	}
+
+	private static PendingToolCall submittedModelForm(String toolCallId, List<String> codes) {
 		PendingToolCall submitted = new PendingToolCall();
 		submitted.setToolCallId(toolCallId);
 		submitted.setName(GenerativeFormRules.TOOL_NAME);
 		submitted.setKind(PendingToolCall.KIND_FRONTEND);
 		submitted.setStatus(PendingToolCall.FRONTEND_RESULT);
 		submitted.setOutcome(ToolOutcome.OK.wire());
-		submitted.setArguments("{\"form\":{\"purpose\":\"" + GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS + "\"}}");
-		submitted.setResultText("{\"defCodes\":[" + joinedCodes + "]}");
+		String options = String.join(",", codes.stream().map(code -> "{\"value\":\"" + code + "\"}").toList());
+		submitted.setArguments("{\"form\":{\"purpose\":\"" + GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS
+				+ "\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\","
+				+ "\"required\":true,\"options\":[" + options + "]}]}}");
+		String joined = String.join(",", codes.stream().map(code -> "\"" + code + "\"").toList());
+		String rows = String.join(",", codes.stream().map(code -> "{\"code\":\"" + code + "\",\"name\":\"" + code
+				+ "\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":true}").toList());
+		submitted.setResultText("{\"defCodes\":[" + joined + "],\"definitionDisplaySnapshot\":[" + rows + "]}");
 		return submitted;
 	}
 

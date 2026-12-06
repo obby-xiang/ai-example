@@ -744,9 +744,8 @@
                                   <!-- GF-B：生成式表单挂起 —— 渲染 FormRenderer 等用户填写（同 toolCallId 可重发/取消） -->
                                   <!-- T2a-D#3（D10 不扩判据）：同 toolCallId 至多一个 FormRenderer —— 只渲染在宿主
                                        消息（最后一条持该挂起调用的消息）上；非宿主消息不再出独立 tag 列（D-C7 已删） -->
-                                  <!-- 卡面一致性：嵌入态**单框** —— FormRenderer 走
-                                       flat（自绘描边/底色/外边距整块退役，只剩字段与操作行），外框由统一卡容器承担；
-                                       无时限脚注（表单一直可填）。 -->
+                                  <!-- 卡面一致性：嵌入态**单框** —— FormRenderer 只出字段与操作行，
+                                       外框由统一卡容器承担；无时限脚注（表单一直可填）。 -->
                                   <FormRenderer
                                       v-if="liveForm && liveForm.toolCallId === part.toolCallId && m.id === formHostMessageId"
                                       :key="liveForm.toolCallId"
@@ -758,9 +757,7 @@
                                       :field-errors="liveForm.fieldErrors"
                                       :initial-values="liveForm.values"
                                       :full-title="formBodyTitle(part)"
-                                      :upload-context="{ runId: liveForm.runId, toolCallId: liveForm.toolCallId, signal: formAttachmentAbort.signal }"
-                                      :show-header="false"
-                                      flat
+                                      :tool-call-id="liveForm.toolCallId"
                                       @submit="onFormSubmit"
                                       @cancel="onFormCancel"
                                       @draft="onFormDraft"
@@ -1485,10 +1482,9 @@ import type {ErrorCardVariant} from '@/utils/error-card'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {takeGraphemePrefix} from '@/utils/graphemes'
 
-
 const {t, locale} = useI18n()
 const ai = useAiStore()
-const formAttachmentAbort = ref(new AbortController())
+
 const uploadHandoffSnapshots = ref<Record<string, ActiveUploadHandoff>>({})
 
 watch(() => ai.sessionId, () => {
@@ -1523,11 +1519,6 @@ watch(() => ai.activeUploadHandoff, (handoff) => {
     uploadHandoffSnapshots.value[handoff.toolCallId] = {...handoff}
   }
 }, {immediate: true})
-
-function resetFormAttachmentAbort(): void {
-  formAttachmentAbort.value.abort()
-  formAttachmentAbort.value = new AbortController()
-}
 
 /**
  * 消息流（`role="log"`）的 `aria-busy` —— 加载与流式两种"还在变"的状态。
@@ -1626,7 +1617,6 @@ watch(
 watch(
     () => ai.sessionId,
     () => {
-      resetFormAttachmentAbort()
       compactionAnnounceSeq += 1
       compactionAnnouncement.value = ''
     }
@@ -4180,42 +4170,12 @@ const FORM_PURPOSE_TITLE_KEYS = {
   SELECT_DEFINITIONS: 'ai.gf.purpose.selectDefinitions'
 } as const
 
-type SpecificFormPurpose = keyof typeof FORM_PURPOSE_TITLE_KEYS
-type FormPurpose = SpecificFormPurpose | 'GENERAL_CLARIFY'
-
-function isSpecificFormPurpose(value: string): value is SpecificFormPurpose {
-  return Object.prototype.hasOwnProperty.call(FORM_PURPOSE_TITLE_KEYS, value)
-}
-
-function formPurposeOf(part: ToolPart): FormPurpose | null {
-  const rawForm = parseToolArgs(part.args).form
-  if (rawForm === null || typeof rawForm !== 'object' || Array.isArray(rawForm)) {
-    return null
-  }
-  const rawPurpose = (rawForm as Record<string, unknown>).purpose
-  if (typeof rawPurpose === 'string' && rawPurpose.trim() !== '') {
-    const purpose = rawPurpose.trim()
-    return isSpecificFormPurpose(purpose) || purpose === 'GENERAL_CLARIFY' ? purpose : null
-  }
-  const spec = cardFormSpec(part)
-  if (spec === null) {
-    return null
-  }
-  if (spec.fields.some((field) => field.optionsFrom?.sourceId === 'definitions')) {
-    return 'SELECT_DEFINITIONS'
-  }
-  return 'GENERAL_CLARIFY'
-}
-
 function formCardTitle(part: ToolPart): string {
-  const purpose = formPurposeOf(part)
-  if (purpose === null) {
-    return t('ai.gf.title')
+  const spec = cardFormSpec(part)
+  if (spec?.purpose === 'SELECT_DEFINITIONS') {
+    return t(FORM_PURPOSE_TITLE_KEYS.SELECT_DEFINITIONS)
   }
-  if (purpose !== 'GENERAL_CLARIFY') {
-    return t(FORM_PURPOSE_TITLE_KEYS[purpose])
-  }
-  return cardFormSpec(part)?.title?.trim() || t('ai.gf.scenario.clarify')
+  return spec?.title?.trim() || t('ai.gf.title')
 }
 
 /** 卡头只表达短动作或用途；完整业务对象由卡体字段承担。 */
@@ -5029,7 +4989,6 @@ async function send(): Promise<void> {
 }
 
 function stop(): void {
-  resetFormAttachmentAbort()
   clearStreamMdCache()
   void ai.stop()
 }
@@ -5624,7 +5583,6 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  formAttachmentAbort.value.abort()
   if (copyTimer !== null) {
     clearTimeout(copyTimer)
     copyTimer = null

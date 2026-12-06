@@ -150,11 +150,8 @@ class Config:
     verify_settle_seconds: int = 0
     keep_guard: bool = False
 
-    enable_attachments: bool = True
     enable_kb: bool = True
     enable_kb_reload: bool = False
-    allow_file_delete: bool = False
-    app_file_storage_path: str = ""
     write_global_run_index: bool = False
 
     allow_large_scale: bool = False
@@ -240,11 +237,8 @@ class Config:
                 "scan_count": self.scan_count,
                 "verify_settle_seconds": self.verify_settle_seconds,
                 "keep_guard": self.keep_guard,
-                "enable_attachments": self.enable_attachments,
                 "enable_kb": self.enable_kb,
                 "enable_kb_reload": self.enable_kb_reload,
-                "allow_file_delete": self.allow_file_delete,
-                "file_storage_path_configured": bool(self.app_file_storage_path),
                 "write_global_run_index": self.write_global_run_index,
                 "allow_large_scale": self.allow_large_scale,
                 "allow_background_million": self.allow_background_million,
@@ -346,13 +340,8 @@ def load(env: Optional[Dict[str, str]] = None) -> Config:
     cfg.verify_settle_seconds = _int(source, "PERF_VERIFY_SETTLE_SECONDS", 0, errors, 0)
     cfg.keep_guard = _bool(source, "PERF_KEEP_GUARD", False, errors)
 
-    cfg.enable_attachments = _bool(source, "PERF_ENABLE_ATTACHMENTS", True, errors)
     cfg.enable_kb = _bool(source, "PERF_ENABLE_KB", True, errors)
     cfg.enable_kb_reload = _bool(source, "PERF_ENABLE_KB_RELOAD", False, errors)
-    cfg.allow_file_delete = _bool(source, "PERF_ALLOW_FILE_DELETE", False, errors)
-    cfg.app_file_storage_path = _get(source, "PERF_APP_FILE_STORAGE_PATH", "")
-    if cfg.app_file_storage_path and not os.path.isabs(cfg.app_file_storage_path):
-        errors.append("PERF_APP_FILE_STORAGE_PATH must be absolute (used for residual-file checks and safe deletion)")
     cfg.write_global_run_index = _bool(source, "PERF_WRITE_GLOBAL_RUN_INDEX", False, errors)
 
     cfg.allow_large_scale = _bool(source, "PERF_ALLOW_LARGE_SCALE", False, errors)
@@ -379,7 +368,6 @@ def load(env: Optional[Dict[str, str]] = None) -> Config:
         "transcript_large": _int(source, "PERF_TRANSCRIPT_LARGE", 5000, errors, 0),
         "memory_small": _int(source, "PERF_MEMORY_SMALL", 24, errors, 0),
         "memory_large": _int(source, "PERF_MEMORY_LARGE", 400, errors, 0),
-        "attachment_max": _int(source, "PERF_ATTACHMENT_MAX", 3, errors, 0),
         "feedback_rows": _int(source, "PERF_FEEDBACK_ROWS", 2, errors, 0),
     }
     for name, value in cfg.sizes.items():

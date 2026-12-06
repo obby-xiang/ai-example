@@ -39,8 +39,8 @@ fs.mkdirSync(DIR, { recursive: true })
 
 /**
  * 共享路由表（只读复用 `scripts/ci/stub-routes.json`）：本域不新增路由，只借它把
- * `gf-expr-linkage` / `gf-attachment` 这类既有形状发出来（X-10 / X-12 的前置）。
- * 表缺失 ⇒ 数组为空，其余用例不受影响（唯一影响是那两条用例的提示词退化为文本轮）。
+ * `gf-expr-linkage` 这类既有形状发出来（X-10 的前置）。
+ * 表缺失 ⇒ 数组为空，其余用例不受影响（唯一影响是 X-10 的提示词退化为文本轮）。
  */
 const ROUTES_FILE = argOf('routes', fileURLToPath(new URL('../../../scripts/ci/stub-routes.json', import.meta.url)))
 const ROUTES = (() => {
@@ -342,7 +342,7 @@ function decide(body) {
   if (md) return { kind: 'md', name: md[1], reason: `正文形状 md=${md[1]}` }
   const safety = /\bsafety=([a-z]+)\b/.exec(userText ?? '')
   if (safety) return { kind: 'safety', name: safety[1], reason: `安全样本 safety=${safety[1]}` }
-  // 共享路由表（只读复用 `scripts/ci/stub-routes.json`，不为本域扩表）：X-10/X-12 的 GF 形状走这里
+  // 共享路由表（只读复用 `scripts/ci/stub-routes.json`，不为本域扩表）：X-10 的 GF 形状走这里
   const route = matchRoute(messages, body)
   if (route) {
     return { kind: 'tool_call', tool: route.tool, args: route.arguments, route: route.id, reason: `共享路由 ${route.id}` }

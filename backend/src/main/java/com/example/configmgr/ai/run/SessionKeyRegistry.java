@@ -216,7 +216,7 @@ public final class SessionKeyRegistry {
 				List.of(Renewal.WRITE), "create_task 候选草案 HASH（字段 = taskId；会话销毁按同一键删除）"));
 		all.add(new Entry(SessionActivityRenewal.SHARD_CURSOR_PREFIX,
 				SessionActivityRenewal.SHARD_CURSOR_PREFIX + "<sessionId>", Scope.SESSION, List.of(Renewal.WRITE),
-				"会话活动续期游标 HASH（run/附件/暂存/表单各一页游标；SessionActivityRenewal 单键脚本推进并续期，会话销毁删除）"));
+				"会话活动续期游标 HASH（run/暂存各一页游标及按 run 的表单游标字段；SessionActivityRenewal 单键脚本推进并续期，会话销毁删除）"));
 		return Collections.unmodifiableList(all);
 	}
 

@@ -9,7 +9,6 @@
       :read-only-reason-tone="readOnlyReasonTone"
       :initial-values="initialValues"
       :option-loader="loadOptions"
-      flat
       @draft="updateDraft"
       @submit="submit"
       @cancel="emit('cancel')"

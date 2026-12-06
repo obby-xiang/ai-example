@@ -91,7 +91,7 @@ class SessionActivityRenewalTest {
     }
 
     /**
-     * 小会话：会话级键恒续 + run 键 + 表单索引；游标页全部走完时不残留任何游标字段。
+     * 小会话：会话级键恒续 + run 键 + 待决确认索引；游标页全部走完时不残留任何游标字段。
      */
     @Test
     void renewsSessionRunAndFormKeysWithoutLeavingCursorState() {
@@ -108,78 +108,13 @@ class SessionActivityRenewalTest {
                 TenantKeyScope.scoped(SessionActivityRenewal.SHARD_CURSOR_PREFIX, TENANT, USER, SESSION),
                 ExportFilterDraftStore.draftKey(SESSION, "run-a"),
                 ExportFilterDraftStore.confirmedKey("run-a", "call-a"),
-                RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-a"),
-                formIndexKey("run-a", "call-a"));
+                RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-a"));
         assertThat(fake.cursorState).as("页内全部完成 ⇒ 不残留游标字段").isEmpty();
     }
 
     /**
-     * C-1：附件索引超过 1024 件时，每拍只取一页且只在整页成功后推进；多拍并集必须覆盖全部附件键。
-     */
-    @Test
-    void everyAttachmentIsEventuallyRenewedAcrossBoundedPages() {
-        RenewalFake fake = new RenewalFake();
-        List<String> fileIds = new ArrayList<>();
-        for (int index = 0; index < 1050; index++) {
-            fileIds.add("att_" + index);
-        }
-        fake.setIndex(attachmentIndexKey(), fileIds, 24);
-        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
-
-        Set<String> renewed = new LinkedHashSet<>();
-        int passes = 0;
-        while (!fake.cursorState.isEmpty() || passes == 0) {
-            assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-trigger", DATA_KEY))
-                    .as("第 %s 拍必须成功", passes + 1)
-                    .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-            List<String> passKeys = fake.takeRenewed();
-            assertThat(passKeys).as("单拍仍然有界").hasSizeLessThanOrEqualTo(1024);
-            renewed.addAll(passKeys);
-            passes++;
-            if (passes > 60) {
-                fail("attachment pages did not converge within 60 passes");
-            }
-        }
-
-        assertThat(passes).isEqualTo(44);
-        for (int index = 0; index < fileIds.size(); index++) {
-            String fileId = fileIds.get(index);
-            assertThat(renewed).contains("ai:form:att:1:101:" + fileId, "ai:form:att:used:1:101:" + fileId);
-        }
-    }
-
-    /**
-     * C-1：附件页与暂存页有各自配额和游标；附件页处理完不能挤掉同一拍的暂存页。
-     */
-    @Test
-    void stagingIsRenewedEvenWhenTheAttachmentPageIsFull() {
-        RenewalFake fake = new RenewalFake();
-        List<String> fileIds = new ArrayList<>();
-        for (int index = 0; index < 32; index++) {
-            fileIds.add("att_" + index);
-        }
-        fake.setIndex(attachmentIndexKey(), fileIds, 24);
-        List<String> tokens = new ArrayList<>();
-        for (int index = 0; index < 40; index++) {
-            tokens.add("tok_" + index);
-        }
-        fake.setIndex(RedisChatMemoryRepository.stagingIndexKey(SESSION), tokens, 24);
-        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
-
-        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-trigger", DATA_KEY))
-                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        Set<String> firstPass = new LinkedHashSet<>(fake.takeRenewed());
-        assertThat(firstPass).contains("ai:form:att:1:101:att_0", stagingKey("tok_0"), stagingKey("tok_23"));
-
-        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-trigger", DATA_KEY))
-                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        assertThat(fake.takeRenewed()).as("暂存第二页不被附件页饿死").contains(stagingKey("tok_24"),
-                stagingKey("tok_39"));
-    }
-
-    /**
-     * C-1：全量 run 页只有"页内所有 run（含表单索引）都续期成功"才推进 SSCAN 游标；
-     * 页内表单未扫完时保留页内未完成列表，下一拍继续，多拍并集覆盖整页与后续页。
+     * C-1：全量 run 页只有"页内所有 run（含待决确认）都续期成功"才推进 SSCAN 游标；
+     * 页内确认键未扫完时保留页内未完成列表，下一拍继续，多拍并集覆盖整页与后续页。
      */
     @Test
     void runPageCursorAdvancesOnlyAfterTheWholePageIsRenewed() {
@@ -193,9 +128,9 @@ class SessionActivityRenewalTest {
         assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
                 .isEqualTo(SessionActivityRenewal.Result.RENEWED);
         Set<String> firstPass = new LinkedHashSet<>(fake.takeRenewed());
-        assertThat(fake.cursorState.get("runsPending")).as("run-0 的表单索引还没扫完").contains("run-0");
+        assertThat(fake.cursorState.get("runsPending")).as("run-0 的待决确认还没扫完").contains("run-0");
         assertThat(fake.cursorState.get("runsNext")).as("下一页游标已取到但页未完成").isEqualTo("1");
-        assertThat(fake.cursorState.get("formCursor:run-0")).as("表单游标保留在页内继续").isEqualTo("1");
+        assertThat(fake.cursorState.get("formCursor:run-0")).as("确认游标保留在页内继续").isEqualTo("1");
         assertThat(fake.cursorState).doesNotContainKey("runsCursor");
         for (int index = 0; index < 8; index++) {
             assertThat(firstPass).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-" + index));
@@ -282,7 +217,7 @@ class SessionActivityRenewalTest {
     }
 
     /**
-     * C-1：单次 HSCAN 合法返回 64 条表单（超过 COUNT 与每拍配额）；分拍处理完才让 run 页推进。
+     * C-1：单次 HSCAN 合法返回 64 条待决确认（超过 COUNT 与每拍配额）；分拍处理完才让 run 页推进。
      */
     @Test
     void oversizedFormPageIsProcessedAcrossPassesWithoutLosingMembers() {
@@ -317,39 +252,7 @@ class SessionActivityRenewalTest {
         }
 
         for (int index = 0; index < 64; index++) {
-            assertThat(renewed).contains(formIndexKey("run-a", "call-" + index));
-        }
-    }
-
-    /**
-     * C-1：单次 SSCAN 合法返回 200 件附件（超过 COUNT 与每拍配额）；分拍处理完才推进游标。
-     */
-    @Test
-    void oversizedAttachmentPageIsProcessedAcrossPassesWithoutLosingMembers() {
-        RenewalFake fake = new RenewalFake();
-        List<String> fileIds = new ArrayList<>();
-        for (int index = 0; index < 200; index++) {
-            fileIds.add("att_" + index);
-        }
-        fake.setSinglePage(attachmentIndexKey(), fileIds);
-        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
-
-        Set<String> renewed = new LinkedHashSet<>();
-        int passes = 0;
-        while (!fake.cursorState.isEmpty() || passes == 0) {
-            assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-trigger", DATA_KEY))
-                    .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-            List<String> passKeys = fake.takeRenewed();
-            assertThat(passKeys).hasSizeLessThanOrEqualTo(1024);
-            renewed.addAll(passKeys);
-            passes++;
-            if (passes > 20) {
-                fail("oversized attachment page did not converge within 20 passes");
-            }
-        }
-
-        for (String fileId : fileIds) {
-            assertThat(renewed).contains("ai:form:att:1:101:" + fileId);
+            assertThat(renewed).contains(ExportFilterDraftStore.confirmedKey("run-a", "call-" + index));
         }
     }
 
@@ -386,7 +289,7 @@ class SessionActivityRenewalTest {
     }
 
     /**
-     * 容量：状态读取不得用 HGETALL；固定字段 + 当前页 pending/表单字段有硬上限。
+     * 容量：状态读取不得用 HGETALL；固定字段 + 当前页 pending/确认字段有硬上限。
      */
     @Test
     void renewalStateUsesTargetedReadsAndStaysWithinCapacity() {
@@ -407,7 +310,7 @@ class SessionActivityRenewalTest {
     }
 
     /**
-     * 容量：不同触发轮/当前轮在大 run 页跨拍期间不得各自累积表单游标字段。
+     * 容量：不同触发轮/当前轮在大 run 页跨拍期间不得各自累积确认游标字段。
      */
     @Test
     void extraTriggerAndCurrentRunsDoNotAccumulateFormCursorFields() {
@@ -431,32 +334,32 @@ class SessionActivityRenewalTest {
     }
 
     /**
-     * 容量：单次合法返回 600 件附件（超过 512 的 pending 硬容量）时，整页在本拍消费完，
+     * 容量：单次合法返回 600 个暂存 token（超过 512 的 pending 硬容量）时，整页在本拍消费完，
      * 不落超容量 pending、不丢成员、不永久失败。
      */
     @Test
     void overCapacityScanPageIsConsumedInPlaceWithoutLosingMembers() {
         RenewalFake fake = new RenewalFake();
-        List<String> fileIds = new ArrayList<>();
+        List<String> tokens = new ArrayList<>();
         for (int index = 0; index < 600; index++) {
-            fileIds.add("att_" + index);
+            tokens.add("tok_" + index);
         }
-        fake.setSinglePage(attachmentIndexKey(), fileIds);
+        fake.setSinglePage(RedisChatMemoryRepository.stagingIndexKey(SESSION), tokens);
         SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
 
         assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-trigger", DATA_KEY))
                 .isEqualTo(SessionActivityRenewal.Result.RENEWED);
 
-        assertThat(fake.cursorState).as("超容量页不落 pending").doesNotContainKey("attachPending");
+        assertThat(fake.cursorState).as("超容量页不落 pending").doesNotContainKey("stagingPending");
         List<String> passKeys = fake.takeRenewed();
-        for (String fileId : fileIds) {
-            assertThat(passKeys).contains("ai:form:att:1:101:" + fileId);
+        for (String token : tokens) {
+            assertThat(passKeys).contains(stagingKey(token));
         }
     }
 
     /**
-     * 超容量 run 页每拍最多处理 8 个 run、每个 run 最多一次 HSCAN 响应；首个表单未完成的 run
-     * 停止本拍窗口并保留表单游标待下一拍，失败原位；多拍后才完成整页并覆盖全部 run。
+     * 超容量 run 页每拍最多处理 8 个 run、每个 run 最多一次 HSCAN 响应；首个确认未完成的 run
+     * 停止本拍窗口并保留确认游标待下一拍，失败原位；多拍后才完成整页并覆盖全部 run。
      */
     @Test
     void oversizedRunPageProcessesEightRunsPerWindowWithOneScanPerRun() {
@@ -471,7 +374,7 @@ class SessionActivityRenewalTest {
                 .isEqualTo(SessionActivityRenewal.Result.RENEWED);
         Set<String> renewed = new LinkedHashSet<>(fake.takeRenewed());
         assertThat(fake.takeHscanCalls()).as("首拍停在首个 run，只发一次 HSCAN").isEqualTo(1);
-        assertThat(fake.cursorState).as("游标非 0 时保留表单游标")
+        assertThat(fake.cursorState).as("游标非 0 时保留确认游标")
                 .containsKey("runsOffset")
                 .containsKey("formCursor:run-0")
                 .doesNotContainKey("runsCursor");
@@ -512,12 +415,12 @@ class SessionActivityRenewalTest {
     @Test
     void byteOnlyOversizedPageStillEmitsTheOversizedWarning() {
         RenewalFake fake = new RenewalFake();
-        List<String> fileIds = new ArrayList<>();
+        List<String> tokens = new ArrayList<>();
         String padding = "x".repeat(400);
         for (int index = 0; index < 200; index++) {
-            fileIds.add("att_" + index + "_" + padding);
+            tokens.add("tok_" + index + "_" + padding);
         }
-        fake.setSinglePage(attachmentIndexKey(), fileIds);
+        fake.setSinglePage(RedisChatMemoryRepository.stagingIndexKey(SESSION), tokens);
         SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
         Logger logger = (Logger) LoggerFactory.getLogger(SessionActivityRenewal.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -535,16 +438,16 @@ class SessionActivityRenewalTest {
             assertThat(event.getLevel()).isEqualTo(Level.WARN);
             assertThat(event.getFormattedMessage()).contains("oversized");
         });
-        assertThat(fake.cursorState).as("超容量页不落 pending").doesNotContainKey("attachPending");
+        assertThat(fake.cursorState).as("超容量页不落 pending").doesNotContainKey("stagingPending");
         List<String> passKeys = fake.takeRenewed();
         assertThat(passKeys).hasSizeLessThanOrEqualTo(1024);
-        for (String fileId : fileIds) {
-            assertThat(passKeys).contains("ai:form:att:1:101:" + fileId);
+        for (String token : tokens) {
+            assertThat(passKeys).contains(stagingKey(token));
         }
     }
 
     /**
-     * 吞吐：1441 run 的超容量页按每拍最多 8 个 run 推进；无表单时约 181 拍（181 分钟 < 24h）完成，
+     * 吞吐：1441 run 的超容量页按每拍最多 8 个 run 推进；无待决确认时约 181 拍（181 分钟 < 24h）完成，
      * 每拍 HSCAN ≤ 8、失败原位、最终全覆盖。
      */
     @Test
@@ -605,17 +508,9 @@ class SessionActivityRenewalTest {
         return TenantKeyScope.scoped(RunStore.SESSION_RUNS_PREFIX, TENANT, USER, SESSION);
     }
 
-    private static String attachmentIndexKey() {
-        return TenantKeyScope.scoped("ai:form:att:sess:", TENANT, USER, SESSION);
-    }
-
     private static String stagingKey(String token) {
         return "chat:mem:staging:" + TenantKeyScope.segmentOf(TENANT, USER) + SessionKeyCodec.hashTag(SESSION) + ":"
                 + token;
-    }
-
-    private static String formIndexKey(String runId, String toolCallId) {
-        return "ai:form:att:form:" + TenantKeyScope.segmentOf(TENANT, USER) + runId + ":" + toolCallId;
     }
 
     /**

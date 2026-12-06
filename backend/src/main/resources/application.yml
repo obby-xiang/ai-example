@@ -35,9 +35,7 @@ spring:
 
   servlet:
     multipart:
-      # GF 优化批（G-E attachment）：固定上传口允许 5MB（与
-      # GenerativeFormAttachmentController.MAX_ATTACHMENT_BYTES 同口径），
-      # 请求体留 1MB 余量给 multipart 边界与表单字段。
+      # 文件上传口允许 5MB，请求体留 1MB 余量给 multipart 边界与表单字段。
       max-file-size: 5MB
       max-request-size: 6MB
 

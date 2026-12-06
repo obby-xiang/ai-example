@@ -193,7 +193,6 @@ class SessionPurgeRetryRunnerTest {
 				new AiSessionPurgeService.TranscriptView(false, 0L, false),
 				List.of(), List.of(),
 				new AiSessionPurgeService.ContextView(false, false, false, 0),
-				new AiSessionPurgeService.AttachmentView(0, 0, 0, List.of()),
 				new AiSessionPurgeService.SessionView(false, false),
 				new AiSessionPurgeService.ClientCleanup("mirror", "draft", List.of()), List.of(), List.of());
 	}

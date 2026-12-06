@@ -124,7 +124,7 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     expect(first.status()).toBe(200)
     // DELETE 回的是裸对象（与 /cancel、/context 同姿态，不套 ApiResponse）
     // 契约来源：`AiController` 的 DELETE 已统一委托 `AiSessionPurgeService`（完整会话销毁）——
-    // 删该会话全部 AI 数据（记忆 / run 13 键 / 上下文 / 附件 / 反馈 / 会话索引），
+    // 删该会话全部 AI 数据（记忆 / run 13 键 / 上下文 / 反馈 / 会话索引），
     // 业务数据不碰；旧 `/history` 只是兼容路径，**没有第二套"只清记忆窗口"的语义**。
     // 数据库面只剩反馈（`database.feedbackRows/feedbackDeleted`）：ai_chat_message 与完整历史端点已移除。
     const removed = (await first.json()) as {
@@ -139,7 +139,6 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
       memory?: { existed?: boolean; messages?: number; deleted?: boolean }
       runs?: Array<{ runId: string; deleted?: boolean; deferred?: boolean }>
       context?: { deletedKeys?: number }
-      attachments?: { registered?: number; registrationsDeleted?: number; filesDeleted?: number; failedFileIds?: string[] }
       session?: { currentDeleted?: boolean; recordDeleted?: boolean }
       database?: {
         feedbackRows?: number
@@ -160,10 +159,6 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     expect(removed.context?.deletedKeys ?? 0).toBeGreaterThan(0)
     expect(removed.database?.feedbackRows ?? 0).toBeGreaterThan(0)
     expect(removed.database?.feedbackDeleted).toBe(removed.database?.feedbackRows)
-    // 附件面：N-04 的桩场景没有挂起表单 ⇒ 没有附件实例可造（不伪造）。
-    // 这里只钉"响应必须如实交代附件面、且没有删除失败"；真正的附件删除由 hgta 域用真表单覆盖。
-    expect(removed.attachments?.registrationsDeleted).toBe(removed.attachments?.registered)
-    expect(removed.attachments?.failedFileIds ?? []).toEqual([])
 
     // ② 销毁后：记忆窗口、反馈、上下文计量、会话/记忆/上下文键全部归零/不可读
     expect((await historyOf(request, sid)).count).toBe(0)

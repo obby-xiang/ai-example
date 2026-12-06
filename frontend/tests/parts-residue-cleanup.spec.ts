@@ -93,7 +93,13 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
     type: 'frontend_tool_request',
     toolCallId,
     name: 'generative_form',
-    args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
+    args: JSON.stringify({ form: {
+      purpose: 'SELECT_DEFINITIONS',
+      fields: [{
+        key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+        options: [{value: 'A', label: '甲'}]
+      }]
+    } }),
     timeoutSeconds: 120,
     runId: 'run-1',
     seq: '2'

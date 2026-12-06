@@ -85,9 +85,12 @@ class FrontendGuardPreSuspendTest {
 
 	private SpToolCallingManager manager;
 
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	@SuppressWarnings("unchecked")
 	void setUp() {
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		this.properties.getPark().setEnabled(true);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
@@ -100,8 +103,17 @@ class FrontendGuardPreSuspendTest {
 				List.of(), provider, Runnable::run, null, (ConfirmGate.RetryScheduler) null);
 		this.manager = newManager(rejectingGuard());
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
+	}
+
+	@org.junit.jupiter.api.AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	private SpToolCallingManager newManager(FrontendToolGuard guard) {
@@ -229,7 +241,7 @@ class FrontendGuardPreSuspendTest {
 	private static ChatResponse response() {
 		AssistantMessage assistant = AssistantMessage.builder()
 			.toolCalls(List.of(new AssistantMessage.ToolCall(CALL_ID, "function", "generative_form",
-					"{\"form\":{\"scenario\":\"FILTER\",\"fields\":[{\"key\":\"scope\",\"type\":\"html\"}]}}")))
+					"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}")))
 			.build();
 		return new ChatResponse(List.of(new Generation(assistant)));
 	}

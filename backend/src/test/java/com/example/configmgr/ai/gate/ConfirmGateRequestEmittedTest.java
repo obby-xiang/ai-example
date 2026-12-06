@@ -8,6 +8,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
@@ -78,12 +79,29 @@ class ConfirmGateRequestEmittedTest {
 			this.toolRegistry, mock(MessageJsonCodec.class), this.beacon, this.cancellations,
 			new ToolResultLimiter(new AiProperties()), List.of());
 
+	private static com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identityScope;
+
+	@org.junit.jupiter.api.BeforeAll
+	static void bindIdentity() {
+		identityScope = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@org.junit.jupiter.api.AfterAll
+	static void releaseIdentity() {
+		if (identityScope != null) {
+			identityScope.close();
+		}
+	}
+
 	@BeforeEach
 	void stubCommon() {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.channelOf("generative_form")).thenReturn(ToolMeta.Channel.FRONTEND);
+		when(this.toolRegistry.riskOf("generative_form")).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.toolRegistry.channelOf("start_export")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_export")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
@@ -91,6 +109,10 @@ class ConfirmGateRequestEmittedTest {
 		when(this.toolRegistry.channelOf("read_tasks")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("read_tasks")).thenReturn(ToolMeta.RiskLevel.READ);
 		this.store.seedRun(RUN_ID, "sess-1");
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		this.store.save(snapshot);
 	}
 
 	@Test
@@ -181,10 +203,14 @@ class ConfirmGateRequestEmittedTest {
 		FrameWire wire = FrameWire.attachTo(this.out);
 		when(this.toolRegistry.channelOf("generative_form")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf("generative_form")).thenReturn(ToolMeta.RiskLevel.READ);
-		Thread runner = new Thread(() -> this.manager.executeToolCalls(prompt(), response(
-				new AssistantMessage.ToolCall("call-gf", "function", "generative_form",
-						"{\"form\":{\"scenario\":\"demo\",\"fields\":[]}}"))),
-				"frontend-request-emitted");
+		Thread runner = new Thread(() -> {
+			try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+					com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+				this.manager.executeToolCalls(prompt(), response(
+						new AssistantMessage.ToolCall("call-gf", "function", "generative_form",
+								"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}")));
+			}
+		}, "frontend-request-emitted");
 		runner.start();
 		try {
 			wire.awaitType("frontend_tool_request", 5000);

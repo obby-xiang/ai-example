@@ -41,9 +41,9 @@ class CreateTaskDefCodesSlotTest {
 
 	private static final long TASK_ID = 7L;
 
-	private static final String SELECT_DEFINITIONS_FORM = "{\"form\":{\"scenario\":\"CLARIFY\","
-			+ "\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":["
-			+ "{\"key\":\"defs\",\"label\":\"配置项\",\"type\":\"text\"}]}}";
+	private static final String SELECT_DEFINITIONS_FORM = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\","
+			+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
+			+ "\"options\":[{\"value\":\"CURRENCY\",\"label\":\"币种\"}]}]}}";
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

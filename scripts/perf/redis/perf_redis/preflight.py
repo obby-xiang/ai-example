@@ -257,13 +257,6 @@ def _workspace_checks(cfg: Config, checks: List[Dict[str, object]], write_probe:
     except Exception as exc:
         _add(checks, "dependencies", "fail", error_detail(exc))
     _add(checks, "python", "pass", "%s (%s)" % (sys.version.split()[0], platform.platform()))
-    if cfg.app_file_storage_path:
-        root = Path(cfg.app_file_storage_path)
-        _add(checks, "file_storage_root", "pass" if root.exists() else "info",
-             "%s exists=%s" % (root, root.exists()))
-    if cfg.allow_file_delete and not cfg.app_file_storage_path:
-        _add(checks, "file_delete_safety", "fail",
-             "PERF_ALLOW_FILE_DELETE=true without PERF_APP_FILE_STORAGE_PATH; files cannot be deleted safely")
 
 
 def _safety_checks(cfg: Config, checks: List[Dict[str, object]]) -> None:

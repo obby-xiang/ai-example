@@ -41,9 +41,9 @@ import java.util.Set;
  *
  * <h2>被替换掉的自由裁量</h2>
  * 同一现场下模型的输出不可控：它可能写成文字反问（"请告诉我导出哪个配置"），也可能自己拼一份
- * 带层级 / 级联的 options。用户口径是确定性的：<b>任务停在选择步骤 ⇒ 宿主直接发
+ * 形状不稳定的表单。用户口径是确定性的：<b>任务停在选择步骤 ⇒ 宿主直接发
  * 平铺多选</b>，选项来自 {@link DefinitionCatalog}（{@code value=defCode}、{@code label=定义名称}），
- * 不需要 {@code dependsOn}、不需要模型先 {@code list_config_defs}。
+ * 不需要模型先 {@code list_config_defs}。
  *
  * <h2>触发判据（全部成立才挂起）</h2>
  * <ol>
@@ -57,8 +57,8 @@ import java.util.Set;
  * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填 —— 已持久化选择（含显式空集）
  * 精确使用；尚未初始化时的非空候选精确预选；两者都不成立才默认选中完整目录。已知候选也必须显示，
  * 配置选择由本卡提交后直接保存；{@code unavailable=true} 是读取失败，不得生成新表；</li>
- * <li><b>目录可枚举</b>：目录非空、可读，且条数不超过平铺上限
- * （{@link GenerativeFormRules#MAX_OPTIONS}）。空目录/读取失败/超上限一律<b>不生成残缺表单</b> ——
+ * <li><b>目录可枚举</b>：目录非空且可读，配置项编码完整（非空、不超长、不重复）。
+ * 空目录/读取失败/编码不可平铺一律<b>不生成残缺表单</b> ——
  * 交回既有失败恢复与模型侧路径，绝不下发一张"选了也没用"的空表；</li>
  * <li><b>本批没有自己处理</b>：条目里已经有 {@code generative_form} 时不重复；同一任务也只挂一次
  * （{@link #toolCallId(long)}）。</li>
@@ -521,9 +521,9 @@ public class DefinitionSelectionForm extends HostForm {
      * 平铺多选的表单正文（<b>纯函数</b>）：选项就是 {@link DefinitionCatalog} 的配置项。
      *
      * <p>{@code defaultValue}：已持久化选择（含显式空）精确使用；尚未初始化且候选非空时精确预选；
-     * 两者都不成立时取完整目录。不生成 {@code optionsFrom}（不需要 {@code dependsOn} 层级：选项平铺）。
+     * 两者都不成立时取完整目录。选项平铺为静态 {@code options}。
      *
-     * @return {@code empty} = 目录为空 / 不可枚举 / 超出平铺上限（<b>不得</b>下发空表或残表）
+     * @return {@code empty} = 目录为空 / 不可枚举 / 存在不可平铺的配置项编码（<b>不得</b>下发空表或残表）
      */
     private Optional<String> buildArguments(Long taskId, List<String> selectedCodes, boolean selectionInitialized) {
         List<SlotDefinition> definitions;
@@ -535,11 +535,6 @@ public class DefinitionSelectionForm extends HostForm {
         }
         if (CollectionUtils.isEmpty(definitions)) {
             log.info("definition catalog is empty; host skips the empty form taskId={} (fall back to failure recovery and the model path)", taskId);
-            return Optional.empty();
-        }
-        if (definitions.size() > GenerativeFormRules.MAX_OPTIONS) {
-            log.warn("definition count {} exceeds flat limit {}; host skips the truncated form taskId={} (fall back to model path)",
-                    definitions.size(), GenerativeFormRules.MAX_OPTIONS, taskId);
             return Optional.empty();
         }
         List<Map<String, Object>> options = new ArrayList<>(definitions.size());
@@ -564,16 +559,28 @@ public class DefinitionSelectionForm extends HostForm {
         field.put("type", "multi_select");
         field.put("required", true);
         field.put("options", options);
-        List<String> defaults = selectionInitialized || CollectionUtils.isNotEmpty(selectedCodes)
-                ? List.copyOf(selectedCodes) : List.copyOf(seen);
+        List<String> defaults = normalizedDefaults(selectionInitialized || CollectionUtils.isNotEmpty(selectedCodes)
+                ? selectedCodes : new ArrayList<>(seen), seen);
         field.put("defaultValue", defaults);
 
         Map<String, Object> form = new LinkedHashMap<>();
-        form.put("scenario", "CLARIFY");
         form.put("purpose", GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS);
         form.put("title", TITLE);
         form.put("fields", List.of(field));
         return formArguments(form);
+    }
+
+    /**
+     * 默认值 = 目录内、去重、保持目录/选择顺序的子集。
+     */
+    private static List<String> normalizedDefaults(List<String> codes, Set<String> catalogCodes) {
+        Set<String> defaults = new LinkedHashSet<>();
+        for (String code : ObjectUtils.defaultIfNull(codes, List.<String>of())) {
+            if (StringUtils.isNotBlank(code) && catalogCodes.contains(code)) {
+                defaults.add(code);
+            }
+        }
+        return List.copyOf(defaults);
     }
 
     /**

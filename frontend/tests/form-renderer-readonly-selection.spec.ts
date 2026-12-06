@@ -10,15 +10,10 @@ import type { FormSpec } from '@/types/form-schema'
 
 const api = vi.hoisted(() => ({listDefinitions: vi.fn()}))
 vi.mock('@/api/definitions', () => ({definitionsApi: api}))
-vi.mock('@/api/ai', () => ({
-  formOptionSource: vi.fn(async () => []),
-  uploadFormAttachment: vi.fn()
-}))
 vi.mock('@/utils/log-caught-error', () => ({logCaughtError: vi.fn()}))
 
 function selectionSchema(): FormSpec {
   return {
-    scenario: 'CLARIFY',
     purpose: 'SELECT_DEFINITIONS',
     fields: [
       {

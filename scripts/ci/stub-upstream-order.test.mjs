@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /**
- * G-09…G-12 桩跨用例台账回归（零依赖，node --test 运行）。
+ * G-09/G-10 桩跨用例台账回归（零依赖，node --test 运行）。
  *
- * 背景（CI run 40214177582）：G-11 与 G-12 的提示词除了落点字段外完全相同（都走 `gf-options-from`），
- * 而桩的会话台账（`turns`）只按**首条 user 文本**做指纹，且仅当 `messages.length` 严格回退时才清零。
- * 桩是「每提示词路由一次」：G-11 首次请求占掉 `GF-OPTIONS-FROM` 名额后，续跑（4 条消息）只回文本；
- * 若 G-12 的首请（2 条消息）在 G-11 的续跑**之前**到达，长度没有回退 ⇒ 台账不清零 ⇒ 路由已在
- * `used` 里 ⇒ G-12 退化成 18 字文本收尾。CI 另一次运行顺序相反，所以同一份代码时红时绿。
- * G-09/G-10 共用 `gf-linkage`，同型风险。
+ * 背景（CI run 40214177582）：G-09 与 G-10 共用 `gf-linkage` 路由，而桩的会话台账（`turns`）
+ * 只按**首条 user 文本**做指纹，且仅当 `messages.length` 严格回退时才清零。
+ * 桩是「每提示词路由一次」：G-09 首次请求占掉 `GF-LINKAGE` 名额后，续跑（4 条消息）只回文本；
+ * 若 G-10 的首请（2 条消息）在 G-09 的续跑**之前**到达，长度没有回退 ⇒ 台账不清零 ⇒ 路由已在
+ * `used` 里 ⇒ G-10 退化为文本收尾。CI 另一次运行顺序相反，所以同一份代码时红时绿。
+ * G-11/G-12 的 `GF-OPTIONS-FROM` 场景已随通用选项源删除，本回归只保留仍存在的 G-09/G-10。
  *
- * 本回归不做静态字符串比对：它从**实际的 scripts/verify-e2e.ps1** 里读出 G-09…G-12 的
+ * 本回归不做静态字符串比对：它从**实际的 scripts/verify-e2e.ps1** 里读出 G-09/G-10 的
  * `Ai-FormSuspend` 标记与消息模板，按产品首请形状（2 条消息：system+user，披露 generative_form）
- * 在**同一个真实 stub-upstream 进程**上按 G-09→G-10→G-11→G-12 连续发，中间不插入任何续跑请求
- * —— 也就是失败那次 CI 的到达顺序。旧编排下 G-10/G-12 会拿到文本收尾（RED）；标记各自可辨识后
- * 四次都必须是 generative_form 工具轮（GREEN）。
+ * 在**同一个真实 stub-upstream 进程**上按 G-09→G-10 连续发，中间不插入任何续跑请求
+ * —— 也就是失败那次 CI 的到达顺序。旧编排下 G-10 会拿到文本收尾（RED）；标记各自可辨识后
+ * 两次都必须是 generative_form 工具轮（GREEN）。
  *
  * 只读产品/桩事实源，不改它们的导出面；端口取随机空闲端口，测试结束必关桩。
  */
@@ -30,7 +30,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
 const PS1 = path.join(REPO, 'scripts', 'verify-e2e.ps1');
 const STUB = path.join(HERE, 'stub-upstream.mjs');
-const CASES = ['G-09', 'G-10', 'G-11', 'G-12'];
+const CASES = ['G-09', 'G-10'];
 /** 桩文本收尾的固定串（`decide` 的 CLOSING_TEXT）；RED 时用它说明现场。 */
 const CLOSING_TEXT = '好的，本轮已完成，请查看上方的结果。';
 
@@ -139,7 +139,7 @@ function decisionOf(sse) {
   return { kind: tool ? 'tool_call' : 'text', tool, text };
 }
 
-test('G-09→G-12 首请连续到达（无续跑插入）：四个标记各自独立命中 generative_form', { timeout: 30_000 }, async (t) => {
+test('G-09→G-10 首请连续到达（无续跑插入）：两个标记各自独立命中 generative_form', { timeout: 30_000 }, async (t) => {
   const src = fs.readFileSync(PS1, 'utf8');
   const template = readTemplate(src);
   const prompts = CASES.map((id) => {
@@ -167,7 +167,7 @@ test('G-09→G-12 首请连续到达（无续跑插入）：四个标记各自�
     seen.push({ ...p, decision: decisionOf(await res.text()) });
   }
 
-  // 桩真的收到了四份首请（每条 2 条消息），没有续跑混进来 —— 顺序即失败 CI 的到达顺序。
+  // 桩真的收到了全部首请（每条 2 条消息），没有续跑混进来 —— 顺序即失败 CI 的到达顺序。
   const records = fs.readdirSync(dir).filter((n) => /^req-\d+\.json$/.test(n)).sort();
   assert.equal(records.length, CASES.length, `桩收到 ${records.length} 次请求，期望 ${CASES.length}（只发首请）`);
   for (const name of records) {

@@ -2,7 +2,6 @@ package com.example.configmgr.ai.web;
 
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.session.AiSessionPurgeService;
-import com.example.configmgr.ai.session.AiSessionPurgeService.AttachmentView;
 import com.example.configmgr.ai.session.AiSessionPurgeService.ClientCleanup;
 import com.example.configmgr.ai.session.AiSessionPurgeService.ContextView;
 import com.example.configmgr.ai.session.AiSessionPurgeService.DeferredView;
@@ -38,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@code DELETE /api/ai/session/{sessionId}} 的 HTTP 契约。
  *
  * <p>响应即 {@link PurgeResult#toBody()} 的当前形状：顶层 {@code complete/found/aborted/deferred/
- * errors}，各删除面嵌在 {@code memory/transcript/context/attachments/session} 对象里，另附
+ * errors}，各删除面嵌在 {@code memory/transcript/context/session} 对象里，另附
  * {@code identity} 身份快照。成功与“部分成功/活跃 run 延后”都是 200，但 {@code complete} 不恒 true；
  * Redis 不可用才 503；{@code clientCleanup} 交给前端删 sessionStorage 镜像/草稿。
  */
@@ -192,7 +191,7 @@ class AiSessionPurgeControllerTest {
 				new MemoryView(true, 2, true),
 				new TranscriptView(true, 7L, true),
 				List.of(new RunView("r-1", "DONE", false, true, false)), deferred,
-				new ContextView(true, true, true, 5), new AttachmentView(1, 1, 1, List.of()),
+				new ContextView(true, true, true, 5),
 				new SessionView(true, true),
 				new ClientCleanup("ai-mirror:1001", "cm.ai.form.draft.", List.of("call-1")),
 				List.of(), List.of());

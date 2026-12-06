@@ -13,12 +13,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 已知信息复用（2026-10-28）：工具描述与系统提示词同批收口 —— 已知配置定义/条件直接调用，
- * {@code generative_form} 只补真实缺口。
+ * {@code generative_form} 只用于配置项选择，不用于已知配置或二次确认。
  *
  * <p><b>为什么注解与 YAML 都要断言</b>：YAML 是可选覆盖（注解是缺省），两边写反了模型看到的口径就
  * 不一样；本用例把两份描述锁在同一组关键句上，防漂移。
  *
- * <p><b>证红</b>：{@code generative_form} 的「只用于真实信息缺口」删掉 ⇒ 第 1 条红；版本不升 ⇒ 第 2 条红。
+ * <p><b>证红</b>：{@code generative_form} 的「不用于已知配置」删掉 ⇒ 第 1 条红；版本不升 ⇒ 第 2 条红。
  */
 class KnownInfoToolDescriptionsTest {
 
@@ -32,17 +32,17 @@ class KnownInfoToolDescriptionsTest {
     @Test
     void generativeFormDescriptionBansKnownInfoConfirmationAndAutoReask() throws Exception {
         String annotation = annotationDescription("generativeForm", AiTools.FormSpec.class);
-        assertTrue(annotation.contains("只用于真实信息缺口"), annotation);
-        assertTrue(annotation.contains("不用于已知信息"), annotation);
+        assertTrue(annotation.contains("配置项选择"), annotation);
+        assertTrue(annotation.contains("不用于已知配置"), annotation);
         assertTrue(annotation.contains("取消后自动重问"), annotation);
 
         ToolDefinitionOverride yaml = new YamlToolDefinitionSource().load().find("generative_form");
         assertNotNull(yaml);
         assertTrue(yaml.hasDescription(), "generative_form 必须保留 YAML 描述覆盖");
-        assertTrue(yaml.description().contains("只用于真实信息缺口"), yaml.description());
-        assertTrue(yaml.description().contains("不用于已知信息"), yaml.description());
+        assertTrue(yaml.description().contains("配置项选择"), yaml.description());
+        assertTrue(yaml.description().contains("不用于已知配置"), yaml.description());
         assertTrue(yaml.description().contains("取消后自动重问"), yaml.description());
-        assertTrue(yaml.description().contains("不推进步骤"), "表单不推进步骤的口径保留：" + yaml.description());
+        assertTrue(yaml.description().contains("不推进向导步骤"), "表单不推进步骤的口径保留：" + yaml.description());
     }
 
     @Test
@@ -79,7 +79,7 @@ class KnownInfoToolDescriptionsTest {
     @Test
     void toolsVersionBumpedForKnownInfoDescriptions() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-        assertEquals("2026-12-06.1", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
+        assertEquals("2026-12-06.2", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
         assertTrue(!shipped.load().find("list_config_defs").description().contains("level 可收窄"));
     }
 }

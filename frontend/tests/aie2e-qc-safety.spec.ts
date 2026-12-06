@@ -200,7 +200,10 @@ describe('X-13（P2）：草稿不落服务器/不进镜像（敏感值只活在
     store.historyLoaded = true
     store.messages = [assistant('请填写表单')]
     store.activeForm = {
-      toolCallId: 'gf-1', runId: 'run-x13', form: { scenario: 'FILTER', fields: [] } as never,
+      toolCallId: 'gf-1', runId: 'run-x13', form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{ key: 'defCodes', label: '配置项', type: 'multi_select', required: true, options: [{ value: 'DEF_A', label: '配置 A' }] }]
+      },
       status: 'filling', error: null, values: {}, fieldErrors: []
     }
 

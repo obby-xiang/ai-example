@@ -554,36 +554,6 @@ class ApiClient {
     return dataOf(response)
   }
 
-  async uploadFormAttachment(runId, toolCallId, sessionId, fieldKey, fixturePath) {
-    const bytes = await readFile(fixturePath)
-    const filename = path.basename(fixturePath)
-    const extension = path.extname(filename).toLowerCase()
-    const contentType = {
-      '.png': 'image/png',
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.webp': 'image/webp',
-      '.pdf': 'application/pdf',
-      '.txt': 'text/plain',
-      '.csv': 'text/csv',
-      '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    }[extension]
-    if (!contentType) throw new ScenarioNotRun('ATTACHMENT_TYPE_UNSUPPORTED', `attachment extension is not in the public whitelist: ${extension}`)
-    const form = new FormData()
-    form.append('file', new Blob([bytes], { type: contentType }), filename)
-    form.append('runId', runId)
-    form.append('toolCallId', toolCallId)
-    form.append('sessionId', sessionId)
-    form.append('fieldKey', fieldKey)
-    const response = await this.expect('ai.form.attachment.upload', '/api/ai/form/attachments', {
-      method: 'POST', body: form,
-      multipart: { runId, toolCallId, sessionId, fieldKey, fileName: filename, size: bytes.length }
-    })
-    const data = dataOf(response)
-    if (typeof data?.fileId !== 'string' || data.fileId === '') throw new ScenarioFailure('attachment upload returned no fileId')
-    return data
-  }
-
   async files(taskId) {
     const response = await this.expect('task.files.list', `/api/tasks/${taskId}/files`)
     const files = dataOf(response)
@@ -1838,7 +1808,6 @@ function redisKeys(context) {
     'ai:ctx:events': `ai:ctx:events:${identity}${context.sessionId}`,
     'ai:safety': `ai:safety:${identity}${context.sessionId}`,
     'ai:creq': `ai:creq:${identity}${context.sessionId}`,
-    'ai:form:att:sess': `ai:form:att:sess:${identity}${context.sessionId}`,
     'ai:ctdraft': `ai:ctdraft:{${identity}session:${context.sessionId}}`,
     'chat:mem': `chat:mem:${identity}${sessionTag}`,
     'chat:mem:ver': `chat:mem:${identity}${sessionTag}:ver`,
@@ -1850,15 +1819,6 @@ function redisKeys(context) {
     'ai:tx:truncated': `ai:tx:${identity}${sessionTag}:truncated`
   }
   for (const [role, key] of Object.entries(sessionKeys)) keys.set(role, key)
-  for (const frame of uniqueToolFrames(context, ['frontend_tool_request'])) {
-    if (frame.name === 'generative_form') {
-      keys.set(`ai:form:att:form:${frame.toolCallId}`, `ai:form:att:form:${identity}${context.runId}:${frame.toolCallId}`)
-    }
-  }
-  for (const attachment of context.attachments) {
-    keys.set(`ai:form:att:${attachment.fileId}`, `ai:form:att:${identity}${attachment.fileId}`)
-    keys.set(`ai:form:att:used:${attachment.fileId}`, `ai:form:att:used:${identity}${attachment.fileId}`)
-  }
   return keys
 }
 
@@ -2004,40 +1964,6 @@ function validateRedisSnapshot(context, snapshot, phase) {
     context.checks.add(`redis.${phase}.ledger.exact-set`, canonicalJson(ids) === canonicalJson(expectedLedgerIds),
       'ledger is exactly the ordered executed tool_result set with no unknown execution', { expectedLedgerIds, ledgerIds: ids })
   }
-  const submittedAttachments = context.attachments.filter((attachment) => attachment.submitted === true)
-  const unsubmittedAttachments = context.attachments.filter((attachment) => attachment.submitted !== true)
-  context.checks.add(`redis.${phase}.attachments.consumed-state`, context.attachments.length <= 100
-    && context.attachments.every((attachment) => {
-      const registration = byRole.get(`ai:form:att:${attachment.fileId}`)
-      const used = byRole.get(`ai:form:att:used:${attachment.fileId}`)
-      return attachment.submitted === true
-        ? registration?.type === 'none' && used?.type === 'string' && used.value === '1'
-        : registration?.type === 'string' && used?.type === 'none'
-    }), 'submitted attachments have only bounded used=1 tombstones; unsubmitted attachments retain registration only',
-    context.attachments.map((attachment) => ({
-      fileId: attachment.fileId,
-      submitted: attachment.submitted,
-      registration: byRole.get(`ai:form:att:${attachment.fileId}`) ?? null,
-      used: byRole.get(`ai:form:att:used:${attachment.fileId}`) ?? null
-    })))
-  const expectedFileIds = unsubmittedAttachments.map((attachment) => attachment.fileId).sort()
-  const attachmentIndex = byRole.get('ai:form:att:sess')
-  const indexedFileIds = attachmentIndex?.type === 'set' ? [...new Set(attachmentIndex.value)].sort() : []
-  context.checks.add(`redis.${phase}.attachments.session-index`, canonicalJson(indexedFileIds) === canonicalJson(expectedFileIds),
-    'session index contains exactly the unsubmitted attachments', { expectedFileIds, indexedFileIds })
-  const formToolCallIds = [...new Set(context.attachments.map((attachment) => attachment.toolCallId))]
-  context.checks.add(`redis.${phase}.attachments.form-indexes`, formToolCallIds.every((toolCallId) => {
-    const expected = unsubmittedAttachments.filter((attachment) => attachment.toolCallId === toolCallId)
-      .map((attachment) => attachment.fileId).sort()
-    const index = byRole.get(`ai:form:att:form:${toolCallId}`)
-    const actual = index?.type === 'set' ? [...new Set(index.value)].sort() : []
-    return canonicalJson(actual) === canonicalJson(expected)
-  }), 'each form index contains exactly its unsubmitted attachments', formToolCallIds.map((toolCallId) => ({
-    toolCallId,
-    index: byRole.get(`ai:form:att:form:${toolCallId}`) ?? null,
-    expected: unsubmittedAttachments.filter((attachment) => attachment.toolCallId === toolCallId)
-      .map((attachment) => attachment.fileId)
-  })))
   return context.checks.items.slice(firstCheck).every((check) => check.pass)
 }
 
@@ -2254,25 +2180,11 @@ async function handleGenerativeForm(context, frame, runId) {
       blank: value === null || String(value).trim() === '',
       nonEmpty: value !== null && String(value).trim() !== ''
     }
-  } else if (fields.length > 0 && fields.every((field) => field.type === 'attachment')) {
-    if (!context.config.attachmentFile) {
-      throw new ScenarioNotRun('ATTACHMENT_REQUIRED', 'a real attachment form requires ATTACHMENT_FILE; no fileId or upload success was fabricated')
-    }
-    values = {}
-    for (const field of fields) {
-      const uploaded = await context.api.uploadFormAttachment(runId, frame.toolCallId, context.sessionId, field.key,
-        context.config.attachmentFile)
-      values[field.key] = uploaded.fileId
-      context.attachments.push({ ...uploaded, runId, toolCallId: frame.toolCallId, fieldKey: field.key, submitted: false })
-    }
   } else {
     throw new ScenarioFailure(`unsupported generative form purpose/schema: ${purpose ?? 'unknown'}`)
   }
   await context.evidence.writeJson(`form-${frame.toolCallId}.json`, { runId, toolCallId: frame.toolCallId, form, values })
   await submitFrontendResult(context, runId, frame.toolCallId, JSON.stringify(values))
-  for (const attachment of context.attachments) {
-    if (attachment.toolCallId === frame.toolCallId) attachment.submitted = true
-  }
 }
 
 async function handleDownloadTool(context, frame, runId) {
@@ -3031,7 +2943,6 @@ function loadConfig() {
     outDir: requiredOutsidePath('OUT_DIR'),
     backendLogFile: requiredOutsidePath('BACKEND_LOG_FILE', true),
     fixtureXlsx: requiredOutsidePath('FIXTURE_XLSX', true),
-    attachmentFile: requiredOutsidePath('ATTACHMENT_FILE', true),
     timeoutMs: integerEnv('TIMEOUT_MS', 45_000, 1_000),
     runTimeoutMs: integerEnv('RUN_TIMEOUT_MS', 600_000, 10_000),
     jobTimeoutMs: integerEnv('JOB_TIMEOUT_MS', 180_000, 1_000),
@@ -3083,7 +2994,6 @@ const context = {
   targetJobId: null,
   fixtureTaskId: null,
   decisions: [],
-  attachments: [],
   downloads: [],
   tracked: {
     tasks: new Set(),
@@ -3202,7 +3112,6 @@ const summary = {
   assertions: checks.items,
   failedAssertions: checks.failures,
   decisions: context.decisions,
-  attachments: context.attachments,
   downloads: context.downloads,
   archive: context.archiveEvidence ?? { status: 'NOT_RUN' },
   derivedChecks,

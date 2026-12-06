@@ -139,7 +139,6 @@ async function mountPanel(messages: ChatMessage[]): Promise<ReturnType<typeof mo
 
 interface PanelDebug {
   markdownHtmlCalls: number
-  gfCardRenders: Record<string, number>
 }
 
 function debugOf(wrapper: ReturnType<typeof mount>): PanelDebug {
@@ -538,82 +537,21 @@ describe('滚动 · stick-to-bottom', () => {
 // ── M-1 · GF 卡 memo 边界（2026-10-29 返修）─────────────────────────────────
 
 const GF_FORM = {
-  scenario: 'FILTER',
-  title: '导出参数',
+  purpose: 'SELECT_DEFINITIONS',
   fields: [
-    { key: 'region', label: '导出范围', type: 'enum', required: true, options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }] }
+    {
+      key: 'defCodes',
+      label: '导出范围',
+      type: 'multi_select',
+      required: true,
+      options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }]
+    }
   ]
 }
 
 const GF_ARGS = JSON.stringify({ form: GF_FORM })
 
 describe('M-1 · GF 卡 memo 边界', () => {
-  it('只有当前表单的宿主卡随 liveForm 值更新，历史 GF 卡不整列失效', async () => {
-    const store = useAiStore()
-    const history = message('a-gf-hist', [
-      {
-        kind: 'tool',
-        seg: 0,
-        toolCallId: 'g-hist',
-        name: 'generative_form',
-        kind2: 'FRONTEND',
-        status: 'succeeded',
-        args: GF_ARGS,
-        requiresAction: false,
-        submittedValues: { region: 'HB' }
-      }
-    ])
-    const live = message('a-gf-live', [
-      {
-        kind: 'tool',
-        seg: 0,
-        toolCallId: 'g-live',
-        name: 'generative_form',
-        kind2: 'FRONTEND',
-        status: 'pending',
-        args: GF_ARGS,
-        requiresAction: true
-      }
-    ], {
-      done: false,
-      pendingCall: {
-        toolCallId: 'g-live',
-        name: 'generative_form',
-        kind: 'FRONTEND',
-        args: { form: GF_FORM },
-        rawArgs: GF_ARGS,
-        status: 'pending'
-      }
-    })
-    store.activeForm = {
-      toolCallId: 'g-live',
-      runId: 'run-1',
-      form: GF_FORM as never,
-      status: 'filling',
-      error: null,
-      values: { region: 'HB' },
-      fieldErrors: []
-    }
-
-    const wrapper = await mountPanel([history, live])
-    const before = debugOf(wrapper).gfCardRenders
-    expect(before['g-hist'] ?? 0).toBeGreaterThan(0)
-    expect(before['g-live'] ?? 0).toBeGreaterThan(0)
-
-    // 用户在当前表单里改值：`liveForm.value` 与 `values` 身份都被替换
-    store.activeForm = { ...store.activeForm!, values: { region: 'HD' } }
-    await settle(wrapper)
-    const after = debugOf(wrapper).gfCardRenders
-
-    // 宿主卡照常更新（表单值这一帧就在它身上）
-    expect(after['g-live'] ?? 0).toBeGreaterThan(before['g-live'] ?? 0)
-    // 历史 GF 卡不该被全局 liveForm 拖下水（每敲一个字就整列重渲）
-    expect(after['g-hist'] ?? 0).toBe(before['g-hist'] ?? 0)
-    // 卡面本身没坏：历史卡仍是同一张只读卡
-    expect(wrapper.find('[data-testid="ro-summary-g-hist"]').text()).toContain('导出范围 华北')
-    wrapper.unmount()
-  })
-
   /**
    * 复审 M-1′：`queuedForms` 的总数只以标量入 memo —— 必须证明"取消后面那张"时，
    * 前面那张**位次不变、总数变小**的卡面也会更新（只靠位次 dep 是锁不住的）。

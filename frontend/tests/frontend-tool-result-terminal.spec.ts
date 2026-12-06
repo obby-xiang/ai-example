@@ -158,7 +158,13 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
     type: 'frontend_tool_request',
     toolCallId,
     name: 'generative_form',
-    args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
+    args: JSON.stringify({ form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{
+          key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+          options: [{value: 'A', label: '甲'}]
+        }]
+      } }),
     timeoutSeconds: 120,
     runId: 'run-1',
     seq: '2'
@@ -550,7 +556,13 @@ describe('批3③b D8：已决 toolCallId 的重投帧闸（R-141③，通用 FR
     // 重投 request 帧：守卫仍拦（前缀去掉后 GF 路径口径不变）
     store.handleFrame({
       type: 'frontend_tool_request', toolCallId: 'g1', name: 'generative_form',
-      args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
+      args: JSON.stringify({ form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{
+          key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+          options: [{value: 'A', label: '甲'}]
+        }]
+      } }),
       timeoutSeconds: 120, runId: 'run-1', seq: '4'
     })
     expect(store.activeForm).toBeNull()

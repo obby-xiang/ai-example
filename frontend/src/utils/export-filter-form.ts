@@ -80,7 +80,7 @@ export function createExportFilterFormPlan(
         })
     })
     return {
-        form: {scenario: 'FILTER', fields},
+        form: {fields},
         bindings,
         commonTargets,
         selectedItems: currentValues.map((item) => ({
@@ -103,7 +103,7 @@ function toExportFormField(field: ExportFilterField, formKey: string): FormField
             defaultValue: '',
             ...(field.options === undefined ? {} : {options: field.options}),
             ...(field.options === undefined && field.optionProvider
-                ? {optionsFrom: {dependsOn: '', sourceId: field.optionProvider}}
+                ? {optionsFrom: {sourceId: field.optionProvider}}
                 : {})
         }
     }
@@ -113,9 +113,9 @@ function toExportFormField(field: ExportFilterField, formKey: string): FormField
         defaultValue: [],
         ...(field.options === undefined ? {} : {options: field.options}),
         ...(field.key === 'taxCalcCommunityCode'
-            ? {optionsFrom: {dependsOn: '', sourceId: 'tax-units'}}
+            ? {optionsFrom: {sourceId: 'tax-units'}}
             : field.options === undefined && field.optionProvider
-                ? {optionsFrom: {dependsOn: '', sourceId: field.optionProvider}}
+                ? {optionsFrom: {sourceId: field.optionProvider}}
                 : {})
     }
 }

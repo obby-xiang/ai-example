@@ -50,17 +50,23 @@ const stubs = {
   FormRenderer: true
 }
 
-const FORM_A = {
-  scenario: 'FILTER',
+const FORM_A: FormSpec = {
+  purpose: 'SELECT_DEFINITIONS',
   title: '第一张表单',
-  fields: [{ key: 'name', label: '名称', type: 'text', required: true }]
-} as unknown as FormSpec
+  fields: [{
+    key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+    options: [{value: 'A', label: '甲'}, {value: 'B', label: '乙'}], defaultValue: []
+  }]
+}
 
-const FORM_B = {
-  scenario: 'FILTER',
+const FORM_B: FormSpec = {
+  purpose: 'SELECT_DEFINITIONS',
   title: '第二张表单',
-  fields: [{ key: 'code', label: '编码', type: 'text', required: true }]
-} as unknown as FormSpec
+  fields: [{
+    key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+    options: [{value: 'B', label: '乙'}, {value: 'C', label: '丙'}], defaultValue: []
+  }]
+}
 
 beforeEach(() => {
   sessionStorage.clear()
@@ -151,8 +157,8 @@ describe('GF 排队卡（AR-07 卡面）', () => {
     const queueCards = wrapper.findAll('[data-testid="gf-queue-card"]')
     expect(queueCards).toHaveLength(2)
     expect(queueCards.map((card) => card.attributes('data-tool-call-id'))).toEqual(['call-2', 'call-3'])
-    expect(queueCards[0]?.find('[data-testid="gf-queue-position"]').text()).toBe('排队中 · 第 1 / 2 张')
-    expect(queueCards[1]?.find('[data-testid="gf-queue-position"]').text()).toBe('排队中 · 第 2 / 2 张')
+    expect(queueCards[0]?.find('[data-testid="gf-queue-position"]').text()).toBe('排队中 · 第 2 / 3 张')
+    expect(queueCards[1]?.find('[data-testid="gf-queue-position"]').text()).toBe('排队中 · 第 3 / 3 张')
     // 每张都有一句"为什么现在不能填"（不留无说明死卡）
     expect(queueCards[0]?.find('[data-testid="gf-queue-hint"]').text()).toContain('正在填写另一张表单')
 

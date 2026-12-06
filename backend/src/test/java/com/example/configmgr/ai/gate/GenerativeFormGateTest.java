@@ -10,7 +10,6 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -18,6 +17,7 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -35,9 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -51,7 +49,8 @@ import static org.mockito.Mockito.when;
  * <ol>
  * <li><b>下发前</b>（{@link SpToolCallingManager}）：schema 不合白名单 ⇒
  * <b>不挂起</b>（确认门/前端等待的入口一次都没被调用）、不下发前端，只把
- * {@code FORM_SCHEMA_REJECTED} + 原因清单回填模型，条目不留在 {@code PENDING}；</li>
+ * {@code FORM_SCHEMA_REJECTED} + 原因清单回填模型，条目不留在 {@code PENDING}；
+ * schema 合法但由模型下发 ⇒ 槽位规则拒绝（{@code FORM_SLOTS_ALREADY_KNOWN}，选择卡只由宿主下发）；</li>
  * <li><b>回灌前</b>（{@link ConfirmGate}）：值不合 schema ⇒ {@code Outcome.REJECTED}、
  * <b>状态不变、不发帧、不唤醒</b>（可修正后重试）；值合规 ⇒ 既有回灌语义（{@code FRONTEND_RESULT}）；
  * 用户取消 ⇒ {@link PendingToolCall#FRONTEND_CANCELLED}（明确终态，不悬置）；
@@ -65,16 +64,18 @@ class GenerativeFormGateTest {
 
 	private static final String CALL_ID = "call-form-1";
 
-	/** 合法 schema（一个必填 text 字段）。 */
-	private static final String VALID_ARGS = "{\"form\":{\"scenario\":\"CLARIFY\",\"fields\":["
-			+ "{\"key\":\"keyword\",\"label\":\"关键字\",\"type\":\"text\",\"required\":true}]}}";
+	/** 合法选择表单（恰好一个 defCodes 多选）。 */
+	private static final String VALID_ARGS = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择配置项\","
+			+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
+			+ "\"options\":[{\"value\":\"CURRENCY\",\"label\":\"币种\"},{\"value\":\"DOC_TYPE\",\"label\":\"单据类型\"}]}]}}";
 
-	/** 可挂起的合法通用澄清表单。 */
-	private static final String SUSPEND_ARGS = "{\"form\":{\"purpose\":\"GENERAL_CLARIFY\",\"scenario\":\"CLARIFY\","
-			+ "\"fields\":[{\"key\":\"keyword\",\"label\":\"关键字\",\"type\":\"text\",\"required\":true}]}}";
+	/** 合法回灌：defCodes + 覆盖表单 options 的全量展示快照。 */
+	private static final String VALID_VALUES = "{\"defCodes\":[\"CURRENCY\"],\"definitionDisplaySnapshot\":["
+			+ "{\"code\":\"CURRENCY\",\"name\":\"币种\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":true},"
+			+ "{\"code\":\"DOC_TYPE\",\"name\":\"单据类型\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":false}]}";
 
 	/** 非法 schema：{@code type:"html"} 越白名单。 */
-	private static final String INVALID_ARGS = "{\"form\":{\"scenario\":\"CLARIFY\",\"fields\":["
+	private static final String INVALID_ARGS = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":["
 			+ "{\"key\":\"content\",\"label\":\"内容\",\"type\":\"html\",\"html\":\"<img onerror=alert(1)>\"}]}}";
 
 	private final RunStore store = mock(RunStore.class);
@@ -106,6 +107,15 @@ class GenerativeFormGateTest {
 
 	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
+	@org.junit.jupiter.api.AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
+	}
+
 	/** 前端通道的等待入口做成桩：本类关心的是"闸门放行与否"，不是挂起等待本身。 */
 	private final ConfirmGate gateForSuspension = mock(ConfirmGate.class);
 
@@ -119,6 +129,7 @@ class GenerativeFormGateTest {
 
 	@BeforeEach
 	void stubCommon() {
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.store.get(RUN_ID)).thenReturn(snapshot());
@@ -137,44 +148,27 @@ class GenerativeFormGateTest {
 	class SuspensionGate {
 
 		@Test
-		void validSchemaSuspendsAtFrontendGate() {
-			when(GenerativeFormGateTest.this.gateForSuspension.awaitFrontendResult(eq(RUN_ID),
-					any(PendingToolCall.class))).thenAnswer(invocation -> {
-						PendingToolCall pending = invocation.getArgument(1);
-						pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-						pending.setResultText("{\"keyword\":\"CNY\"}");
-						return pending;
-					});
-
+		void modelIssuedSelectionFormIsRejectedWithoutSuspension() {
 			ToolExecutionResult result = GenerativeFormGateTest.this.manager.executeToolCalls(
-					prompt(), response("generative_form", SUSPEND_ARGS));
+					prompt(), response("generative_form", VALID_ARGS));
 
-			// 回填模型的是前端回灌的值本体（统一信封的 message 字段；值本体一字不差）
 			ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
-			assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
-			assertThat(envelope.message()).isEqualTo("{\"keyword\":\"CNY\"}");
-			verify(GenerativeFormGateTest.this.gateForSuspension).awaitFrontendResult(eq(RUN_ID),
-					any(PendingToolCall.class));
-		}
+			assertThat(envelope.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
+			assertThat(envelope.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+			assertThat(envelope.message()).contains("宿主选择卡").contains("未向前端下发表单");
 
-		@Test
-		void cancelledResultThrowsCancelledInsteadOfReturningTextToTheModel() {
-			when(GenerativeFormGateTest.this.gateForSuspension.awaitFrontendResult(eq(RUN_ID),
-					any(PendingToolCall.class))).thenAnswer(invocation -> {
-						PendingToolCall pending = invocation.getArgument(1);
-						pending.setStatus(PendingToolCall.FRONTEND_CANCELLED);
-						pending.setOutcome(ToolOutcome.CANCELLED.wire());
-						pending.setResultText("用户取消，未获得数据");
-						return pending;
-					});
-
-			assertThatThrownBy(() -> GenerativeFormGateTest.this.manager.executeToolCalls(
-					prompt(), response("generative_form", SUSPEND_ARGS)))
-				.isInstanceOf(StreamViolationException.class)
-				.satisfies(ex -> assertThat(((StreamViolationException) ex).getCode())
-					.isEqualTo(StreamViolationException.CANCELLED));
-			verify(GenerativeFormGateTest.this.gateForSuspension).awaitFrontendResult(eq(RUN_ID),
+			// 选择卡只由宿主下发：一次都不等前端，模型调用也没有任何副作用认领
+			verify(GenerativeFormGateTest.this.gateForSuspension, never()).awaitFrontendResult(anyString(),
 					any(PendingToolCall.class));
+			verify(GenerativeFormGateTest.this.store, never()).claimExecution(anyString(), anyString(), anyString());
+
+			ArgumentCaptor<PendingToolCall> captor = ArgumentCaptor.forClass(PendingToolCall.class);
+			verify(GenerativeFormGateTest.this.store).putPending(eq(RUN_ID), captor.capture());
+			assertThat(captor.getValue().getStatus()).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+			assertThat(captor.getValue().getReason()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+			verify(GenerativeFormGateTest.this.emitter, never()).toolStart(any(PendingToolCall.class));
+			verify(GenerativeFormGateTest.this.emitter, never()).frontendToolResult(any(PendingToolCall.class),
+					anyString());
 		}
 
 		@Test
@@ -188,7 +182,7 @@ class GenerativeFormGateTest {
 			assertThat(envelope.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
 			assertThat(envelope.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
 			assertThat(envelope.message()).startsWith(GenerativeFormRules.SCHEMA_REJECTED)
-					.contains("未向前端下发表单").contains("不在白名单类型内").contains("1. ");
+					.contains("未向前端下发表单").contains("type 必须是 multi_select").contains("1. ");
 
 			// ② 一次都没挂起（前端从未被要求渲染这张非法表单），也没有任何副作用认领
 			verify(GenerativeFormGateTest.this.gateForSuspension, never()).awaitFrontendResult(anyString(),
@@ -218,7 +212,7 @@ class GenerativeFormGateTest {
 		void validSubmissionIsAcceptedAndWakesTheLoop() {
 			PendingToolCall pending = formPending();
 			when(GenerativeFormGateTest.this.store.pending(RUN_ID, CALL_ID)).thenReturn(pending);
-			String values = "{\"keyword\":\"CNY\"}";
+			String values = VALID_VALUES;
 
 			ConfirmGate.Submission submission = GateCalls.submit(GenerativeFormGateTest.this.gate, RUN_ID, CALL_ID, values, "unit-test");
 
@@ -234,7 +228,7 @@ class GenerativeFormGateTest {
 			PendingToolCall pending = formPending();
 			when(GenerativeFormGateTest.this.store.pending(RUN_ID, CALL_ID)).thenReturn(pending);
 			// 回灌内容本身合法（过得了结果复核）；outcome 是前端自报的"执行失败"
-			String values = "{\"keyword\":\"CNY\"}";
+			String values = VALID_VALUES;
 
 			ConfirmGate.Submission submission = GateCalls.submit(GenerativeFormGateTest.this.gate, RUN_ID, CALL_ID, values, "frontend-download", false, "failed");
 
@@ -250,7 +244,7 @@ class GenerativeFormGateTest {
 		void absentFrontendOutcomeKeepsLegacyOkFallback() {
 			PendingToolCall pending = formPending();
 			when(GenerativeFormGateTest.this.store.pending(RUN_ID, CALL_ID)).thenReturn(pending);
-			String values = "{\"keyword\":\"CNY\"}";
+			String values = VALID_VALUES;
 
 			ConfirmGate.Submission submission = GateCalls.submit(GenerativeFormGateTest.this.gate, RUN_ID, CALL_ID, values, "unit-test", false, null);
 
@@ -310,10 +304,14 @@ class GenerativeFormGateTest {
 		void repeatedSubmissionIsDuplicateEvenWhenCancelling() {
 			PendingToolCall pending = formPending();
 			pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-			pending.setResultText("{\"keyword\":\"CNY\"}");
+			pending.setResultText(VALID_VALUES);
 			when(GenerativeFormGateTest.this.store.pending(RUN_ID, CALL_ID)).thenReturn(pending);
 
-			ConfirmGate.Submission again = GateCalls.submit(GenerativeFormGateTest.this.gate, RUN_ID, CALL_ID, "{\"keyword\":\"HD\"}", "http-post");
+			String otherSelection = "{\"defCodes\":[\"DOC_TYPE\"],\"definitionDisplaySnapshot\":["
+					+ "{\"code\":\"CURRENCY\",\"name\":\"币种\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":false},"
+					+ "{\"code\":\"DOC_TYPE\",\"name\":\"单据类型\",\"level\":\"GLOBAL\",\"description\":\"\","
+					+ "\"selected\":true}]}";
+			ConfirmGate.Submission again = GateCalls.submit(GenerativeFormGateTest.this.gate, RUN_ID, CALL_ID, otherSelection, "http-post");
 			ConfirmGate.Submission cancelled = GateCalls.submit(GenerativeFormGateTest.this.gate, RUN_ID, CALL_ID, null, "frontend-form", true);
 
 			assertThat(again.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);

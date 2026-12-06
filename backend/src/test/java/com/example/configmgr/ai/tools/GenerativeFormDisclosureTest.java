@@ -28,9 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>披露口径（决策与理由见 {@code AiTools#generativeForm}）：
  * <ul>
- * <li>场景①（收集筛选条件）的现场 = <b>任务中心</b>（{@code page:tasks}）与<b>导出向导各步骤</b>
- * （{@code task:EXPORT}，含「查询条件」步 —— 条件不必跳转向导就能在对话里填）；</li>
- * <li>场景②（询问澄清）与任务类型无关 ⇒ {@code task:*}（任意任务上下文，与 {@code check_job_status} 同标签）；</li>
+ * <li>配置项选择的现场 = <b>任务中心</b>（{@code page:tasks}）与<b>导出/导入向导各步骤</b>
+ * （{@code task:*}，用户可能在任意步骤通过对话补充配置选择）；</li>
  * <li>刻意不用 {@code *}：{@code definitions/data} 等"只看不改"的页面不披露
  * （与 DC-14 渐进披露的"最小必要工具集"同向），空上下文同样不披露。</li>
  * </ul>
@@ -116,10 +115,10 @@ class GenerativeFormDisclosureTest {
 
     @Test
     void toolBodyIsSentinelStub() {
-        AiTools.FormSpec form = new AiTools.FormSpec("CLARIFY", "信息确认",
-                List.of(new AiTools.FormField("keyword", "关键字", "text", true, "CNY", null, "如 CNY",
-                        null, null, null, null, null, null, null, null, null, null,
-                        null, null, null, null, null)));
+        AiTools.FormSpec form = new AiTools.FormSpec(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS, "选择配置项",
+                List.of(new AiTools.FormField(GenerativeFormRules.DEF_CODES_KEY, "配置项", "multi_select", true,
+                        List.of("CURRENCY"),
+                        List.of(new AiTools.FormOption("CURRENCY", "币种")))));
         assertThat(aiTools.generativeForm(form))
                 .as("后端桩体永不执行（副作用在前端）")
                 .isEqualTo(AiTools.FRONTEND_STUB);

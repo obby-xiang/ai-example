@@ -18,8 +18,7 @@ import java.util.Map;
 /**
  * 选项数据源（G-D 原语④ {@code optionsFrom.sourceId} 的<b>唯一开放面</b>）。
  *
- * <p><b>闭集</b>：只有本包内注册的实现可被模型引用；模型给 URL / 脚本 / 任意标识一律在
- * schema 闸门判 {@code OPTIONS_SOURCE_UNKNOWN}（{@link GenerativeFormRules#OPTION_SOURCE_IDS}）。
+ * <p><b>闭集</b>：只有本包内注册的实现可被引用；外部输入（URL / 脚本 / 任意标识）一律拒绝。
  * 这是"远程校验器开放注册面"被明确排除后的最小落地：<b>两个</b>内置数据源
  * （{@code definition_fields} 定义字段 / {@code definitions} 定义枚举），都只读既有
  * {@link DefinitionService}，不新增任何外部访问面。
@@ -27,7 +26,12 @@ import java.util.Map;
 public interface FormOptionSource {
 
     /**
-     * 数据源 id（必须出现在 {@link GenerativeFormRules#OPTION_SOURCE_IDS} 中）。
+     * 单次展开的选项上限（固定筛选下拉的展示预算）。
+     */
+    int MAX_SOURCE_OPTIONS = 50;
+
+    /**
+     * 数据源 id（必须出现在 {@link FormOptionSourceRegistry#REGISTERED_SOURCE_IDS} 中）。
      */
     String id();
 
@@ -106,7 +110,7 @@ public interface FormOptionSource {
      * 绝不回退成"列出全部定义"。清空是用户在上层字段上的显式动作，
      * 不允许空串在数据源里被当成"未筛选"的隐式语义，也不与非法空值混用。
      *
-     * <p>上限 = {@link GenerativeFormRules#MAX_OPTIONS}（与表单内联选项同一口径），
+     * <p>上限 = {@link #MAX_SOURCE_OPTIONS}（固定筛选下拉的展示预算），
      * 顺序按 {@code sortOrder, code} 稳定输出，避免下拉项每次刷新换序。
      */
     @Slf4j
@@ -154,7 +158,7 @@ public interface FormOptionSource {
             ordered.sort(Comparator.comparingInt(ConfigDefinition::getSortOrder)
                     .thenComparing(ConfigDefinition::getCode));
             for (ConfigDefinition definition : ordered) {
-                if (out.size() >= GenerativeFormRules.MAX_OPTIONS) {
+                if (out.size() >= MAX_SOURCE_OPTIONS) {
                     break;
                 }
                 Map<String, String> option = new LinkedHashMap<>();

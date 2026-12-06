@@ -9,8 +9,6 @@
  * 本文件锁**键盘路径也不放行 + 草稿一字不丢 + 零请求**（用户实际按 Enter 的那条路）；</li>
  * <li>快照 2000：`ai-perception-batch-c.spec.ts#C-03` 锁「控件行吃掉大半预算、文本段被压缩」；
  * 本文件锁**控件行自己就超 2000** 的另一分支（文本段整段让位，尾行仍诚实）；</li>
- * <li>附件：后端 `GenerativeFormAttachmentController` 有白名单（5MB / 8 扩展名），前端此前**只靠
- * `<input accept>`**（浏览器软过滤，用户可切「所有文件」），故本格同时是 C6 的缺陷面；</li>
  * <li>64KB：`ai-panel-parts-render.spec.ts#2` / `parts-reducer.spec.ts` 锁的是**截断标记的渲染**；
  * 本文件锁**未截断的贴边帧**（恰好 ≤65536 字节、多字节字符不被切碎、前端不自行截断）。</li>
  * </ul>
@@ -20,9 +18,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage } from '@/types/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
-import type { FormSpec } from '@/types/form-schema'
 import { useWorkspaceStore } from '@/stores/workspace'
-import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import { SseChunkParser, parseSseFrame } from '@/api/sse'
 import { applyFrameToParts } from '@/utils/parts'
 import { aiSnapshot } from '@/utils/ai-dom-tools'
@@ -38,15 +34,11 @@ const api = vi.hoisted(() => ({
   cancel: vi.fn(),
   deleteHistory: vi.fn(),
   confirm: vi.fn(),
-  feedbackSubmit: vi.fn(),
-  uploadFormAttachment: vi.fn(),
-  formOptionSource: vi.fn()
+  feedbackSubmit: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({
-  aiApi: api,
-  uploadFormAttachment: api.uploadFormAttachment,
-  formOptionSource: api.formOptionSource
+  aiApi: api
 }))
 
 const stubs = {
@@ -58,14 +50,6 @@ const stubs = {
   'el-skeleton': true,
   'el-tag': { template: '<span class="tag"><slot /></span>' },
   FormRenderer: true
-}
-
-const MB = 1024 * 1024
-
-const ATTACH_SCHEMA: FormSpec = {
-  scenario: 'CLARIFY',
-  title: '上传证据',
-  fields: [{ key: 'evidence', label: '附件', type: 'attachment', required: true }]
 }
 
 function healthFixture(): Record<string, unknown> {
@@ -89,74 +73,10 @@ beforeEach(() => {
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: '0'
   })
   api.chat.mockResolvedValue(undefined)
-  api.formOptionSource.mockResolvedValue({ options: [] })
   const workspace = useWorkspaceStore()
   workspace.page = 'tasks'
   workspace.pageId = 'tasks'
   installIdentityFixture()
-})
-
-function pickFile(input: ReturnType<ReturnType<typeof mount>['find']>, file: File): Promise<void> {
-  Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
-  return input.trigger('change')
-}
-
-function fileOf(name: string, type: string, size: number): File {
-  const file = new File(['x'], name, { type })
-  Object.defineProperty(file, 'size', { value: size })
-  return file
-}
-
-describe('C6-01 附件大小：超 5MB 在浏览器侧拦下（不发请求、给可行动文案）', () => {
-  it('5MB + 1 字节 ⇒ 零上传请求 + 字段错误说清上限；5MB 整照常上传', async () => {
-    api.uploadFormAttachment.mockResolvedValue({ fileId: 'att_ok', fileName: 'evidence.pdf', size: MB })
-    const wrapper = mount(FormRenderer, {
-      props: { schema: ATTACH_SCHEMA, submitting: false, error: null, uploadContext: { runId: 'r1', toolCallId: 'c1' } }
-    })
-
-    const input = wrapper.find('#gf-field-evidence')
-    await pickFile(input, fileOf('evidence.pdf', 'application/pdf', 5 * MB + 1))
-    await flushPromises()
-
-    expect(api.uploadFormAttachment).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('附件不能超过 5MB')
-    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(true)
-
-    // 边界另一侧：恰好 5MB 放行
-    await pickFile(input, fileOf('evidence.pdf', 'application/pdf', 5 * MB))
-    await flushPromises()
-    expect(api.uploadFormAttachment).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).not.toContain('附件不能超过 5MB')
-    expect(wrapper.text()).toContain('evidence.pdf')
-    wrapper.unmount()
-  })
-})
-
-describe('C6-02 附件 MIME：扩展名白名单（accept 只是软过滤，仍要硬拦）', () => {
-  it('accept 与后端白名单同源；.exe 与无扩展名被拒且零上传', async () => {
-    const wrapper = mount(FormRenderer, {
-      props: { schema: ATTACH_SCHEMA, submitting: false, error: null, uploadContext: { runId: 'r1', toolCallId: 'c1' } }
-    })
-    const input = wrapper.find('#gf-field-evidence')
-    expect(input.attributes('accept')).toBe('.png,.jpg,.jpeg,.webp,.pdf,.txt,.csv,.xlsx')
-
-    await pickFile(input, fileOf('setup.exe', 'application/octet-stream', 1024))
-    await flushPromises()
-    expect(api.uploadFormAttachment).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('不支持该文件类型')
-
-    await pickFile(input, fileOf('README', '', 1024))
-    await flushPromises()
-    expect(api.uploadFormAttachment).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('不支持该文件类型')
-
-    // 大小写不敏感：.PDF 放行
-    api.uploadFormAttachment.mockResolvedValue({ fileId: 'att_pdf', fileName: 'A.PDF', size: 1024 })
-    await pickFile(input, fileOf('A.PDF', 'application/pdf', 1024))
-    await flushPromises()
-    expect(api.uploadFormAttachment).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
-  })
 })
 
 describe('C6-03 草稿长度：按住 Enter 也发不出去，草稿一字不丢', () => {

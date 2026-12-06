@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import {
   createExportFilterFormPlan,
   exportFilterItems
@@ -41,7 +43,7 @@ describe('export filter FormRenderer adapter', () => {
     expect(plan.form.fields.map((field) => field.key)).toEqual([
       'common_tax_unit', 'def0_taxRegimeCode', 'def1_taxCategoryType'
     ])
-    expect(plan.form.fields[0]?.optionsFrom).toEqual({ dependsOn: '', sourceId: 'tax-units' })
+    expect(plan.form.fields[0]?.optionsFrom).toEqual({sourceId: 'tax-units'})
     expect(plan.form.fields.map((field) => field.key)).not.toContain('common_name')
     expect(items).toEqual([
       {
@@ -75,6 +77,89 @@ describe('export filter FormRenderer adapter', () => {
     })
 
     expect(items).toEqual([{ defCode: 'MERP_HTAX_SS_040', conditions: {} }])
+  })
+
+  it('共享渲染text-enum-radio-multi_select-tax-units-sections保留', async () => {
+    const schema: ExportFilterSchema[] = [{
+      defCode: 'DEF_A',
+      defName: '配置 A',
+      level: 'TAX_UNIT',
+      fields: [
+        {key: 'name', label: '名称', control: 'EXACT_TEXT', required: false},
+        {
+          key: 'status', label: '状态', control: 'SINGLE_SELECT', required: false,
+          optionProvider: 'status-source'
+        },
+        {
+          key: 'tags', label: '标签', control: 'MULTI_SELECT', required: false,
+          options: [{value: 'T1', label: '标签一'}, {value: 'T2', label: '标签二'}]
+        },
+        commonField
+      ]
+    }]
+    const plan = createExportFilterFormPlan(schema, [{
+      defCode: 'DEF_A',
+      conditions: {taxCalcCommunityCode: ['TU0001']}
+    }], labels)
+
+    expect('scenario' in plan.form).toBe(false)
+    expect(plan.form.fields[0]).toMatchObject({
+      key: 'common_tax_unit',
+      type: 'multi_select',
+      optionsFrom: {sourceId: 'tax-units'},
+      sectionKey: '__common__',
+      sectionTitle: '公共筛选'
+    })
+    expect(plan.form.fields.find((field) => field.key.endsWith('_name'))?.type).toBe('text')
+    expect(plan.form.fields.find((field) => field.key.endsWith('_status'))).toMatchObject({
+      type: 'enum',
+      variant: 'radio'
+    })
+    expect(plan.form.fields.find((field) => field.key.endsWith('_tags'))?.type).toBe('multi_select')
+    expect(plan.form.fields.filter((field) => field.sectionTitle).map((field) => field.sectionTitle))
+      .toEqual(['公共筛选', '配置 A'])
+
+    const loader = vi.fn(async (sourceId: string) => sourceId === 'tax-units'
+      ? [{value: 'TU0001', label: '计税单元一'}]
+      : [{value: 'ON', label: '启用'}, {value: 'OFF', label: '停用'}])
+    const wrapper = mount(FormRenderer, {
+      props: {
+        schema: plan.form,
+        submitting: false,
+        error: null,
+        initialValues: {def0_name: '名称', def0_tags: ['T1']},
+        optionLoader: loader
+      },
+      global: {
+        stubs: {
+          TaxUnitMultiSelect: {
+            name: 'TaxUnitMultiSelect',
+            props: ['modelValue', 'options'],
+            emits: ['update:modelValue'],
+            template: '<div class="tax-unit-stub">{{ options.length }}:{{ modelValue.join(",") }}</div>'
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(loader).toHaveBeenCalledWith('tax-units')
+    expect(loader).toHaveBeenCalledWith('status-source')
+    expect(wrapper.findAll('[data-testid="gf-section"]')).toHaveLength(2)
+    expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('名称')
+    expect(wrapper.find('fieldset input[type="radio"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('标签一')
+
+    wrapper.findComponent({name: 'TaxUnitMultiSelect'}).vm.$emit('update:modelValue', ['TU0001'])
+    await wrapper.get('fieldset input[value="ON"]').setValue(true)
+    expect(wrapper.get('.tax-unit-stub').text()).toBe('1:TU0001')
+
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    const submitted = (wrapper.emitted('submit') ?? []).at(-1)?.[0] as Record<string, unknown>
+    expect(submitted.common_tax_unit).toEqual(['TU0001'])
+    expect(submitted.def0_status).toBe('ON')
+    expect(wrapper.text()).not.toContain('的取值不在选项内')
+    expect(wrapper.text()).not.toContain('的取值应在选项内')
   })
 
   it('does not send common tax units to configurations outside the tax unit level', () => {

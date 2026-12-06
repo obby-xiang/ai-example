@@ -71,26 +71,6 @@ public final class RedisDegradation {
 	public static final String L139_RENEW_NOT_ATTEMPTED = "l139.renewNotAttempted";
 
 	/**
-	 * B3：附件登记写 Redis 失败（登记侧 fail-closed，不再回落进程内 Map）。
-	 */
-	public static final String B3_ATTACHMENT_REGISTER = "b3.attachmentRegister";
-
-	/**
-	 * B3：附件读取失败（find / 元数据）。
-	 */
-	public static final String B3_ATTACHMENT_READ = "b3.attachmentRead";
-
-	/**
-	 * B3：附件消费失败（consume）。
-	 */
-	public static final String B3_ATTACHMENT_CONSUME = "b3.attachmentConsume";
-
-	/**
-	 * B3：附件墓碑读取失败（wasConsumed）。
-	 */
-	public static final String B3_ATTACHMENT_TOMBSTONE = "b3.attachmentTombstone";
-
-	/**
 	 * C1：事件日志的<b>字节预算</b>成为实际约束（有效窗口 &lt; 条数窗口，流被裁得更短）。
 	 *
 	 * <p>Redis 容量专项 A：{@code ai:xevents} 的条数窗口（6000）在单帧上限 64KB 下并不封顶字节。
@@ -145,7 +125,6 @@ public final class RedisDegradation {
 	private static final String[] KNOWN = { A1_FENCE_READ, A3_FRAME_RANGE_READ, A4_FRAME_TAIL_READ, A5_CANCEL_READ,
 			A5_CANCEL_UNKNOWN, A6_DECISION_GUARD_READ, A6_PENDING_READ, A7_FRAME_APPEND, L139_RENEW_KEY,
 			L139_RENEW_NOT_ATTEMPTED,
-			B3_ATTACHMENT_REGISTER, B3_ATTACHMENT_READ, B3_ATTACHMENT_CONSUME, B3_ATTACHMENT_TOMBSTONE,
 			C1_STREAM_BYTE_CAP, C1_STREAM_BYTE_FLOOR, C1_STREAM_REPLAY_GAP, C1_RUN_INDEX_PRUNE, W1_MEMORY_WRITE,
 			O1_OBSERVATION_CLAIM };
 

@@ -25,8 +25,6 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
   confirm: vi.fn(),
   feedbackSubmit: vi.fn(),
-  uploadFormAttachment: vi.fn(),
-  formOptionSource: vi.fn(),
   goToStep: vi.fn(),
   selectDefs: vi.fn(),
   setCondition: vi.fn(),
@@ -39,9 +37,7 @@ const api = vi.hoisted(() => ({
 const taskStore = vi.hoisted(() => ({ cancelJob: vi.fn(), resolveWizardRoute: vi.fn() }))
 
 vi.mock('@/api/ai', () => ({
-  aiApi: api,
-  uploadFormAttachment: api.uploadFormAttachment,
-  formOptionSource: api.formOptionSource
+  aiApi: api
 }))
 vi.mock('@/api/tasks', () => ({
   tasksApi: {

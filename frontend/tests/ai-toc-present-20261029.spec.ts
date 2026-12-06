@@ -46,7 +46,6 @@ const stubs = {
 }
 
 const FORM_SPEC: FormSpec = {
-  scenario: 'FILTER',
   title: '导出参数',
   fields: [
     { key: 'region', label: '导出范围', type: 'enum', required: true, options: [{ value: 'HB', label: '华北' }] },

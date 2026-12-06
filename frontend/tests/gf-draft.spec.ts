@@ -25,19 +25,21 @@ const api = vi.hoisted(() => ({
   reattachRun: vi.fn(),
   chat: vi.fn(),
   feedbackSubmit: vi.fn(),
-  confirm: vi.fn(),
-  uploadFormAttachment: vi.fn(),
-  formOptionSource: vi.fn()
+  confirm: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
 
 const FORM: FormSpec = {
-  scenario: 'FILTER',
-  fields: [
-    { key: 'name', label: '名称', type: 'text', required: true },
-    { key: 'note', label: '备注', type: 'text', placeholder: '可留空' }
-  ]
+  purpose: 'SELECT_DEFINITIONS',
+  fields: [{
+    key: 'defCodes',
+    label: '配置项',
+    type: 'multi_select',
+    required: true,
+    options: [{value: 'A', label: '甲'}, {value: 'B', label: '乙'}],
+    defaultValue: ['A']
+  }]
 }
 
 function message(): ChatMessage {
@@ -101,19 +103,19 @@ describe('GF 草稿镜像（sessionStorage，按 toolCallId）', () => {
 
   it('刷新恢复：重新打开同一 toolCallId 的表单时回填草稿值', () => {
     const store = useAiStore()
-    saveFormDraft('call-1', { name: '填了一半' })
+    saveFormDraft('call-1', {defCodes: ['B']})
     store.openGenerativeForm(message(), frame(FORM))
-    expect(store.activeForm?.values).toEqual({ name: '填了一半' })
+    expect(store.activeForm?.values).toEqual({defCodes: ['B']})
   })
 
   it('草稿随填写更新；提交成功后镜像无残留', async () => {
     const store = useAiStore()
     store.openGenerativeForm(message(), frame(FORM))
-    store.updateFormDraft({ name: '张三', note: 'x' })
-    expect(loadFormDraft('call-1')).toEqual({ name: '张三', note: 'x' })
+    store.updateFormDraft({defCodes: ['B']})
+    expect(loadFormDraft('call-1')).toEqual({defCodes: ['B']})
 
     // 回灌成功（不打真网络：@/api/ai 已整体桩化）
-    await store.submitGenerativeForm({ name: '张三', note: 'x' })
+    await store.submitGenerativeForm({defCodes: ['B']})
     expect(loadFormDraft('call-1')).toBeNull()
     expect(store.activeForm?.values ?? {}).toEqual({})
   })
@@ -121,7 +123,7 @@ describe('GF 草稿镜像（sessionStorage，按 toolCallId）', () => {
   it('取消后镜像无残留', async () => {
     const store = useAiStore()
     store.openGenerativeForm(message(), frame(FORM))
-    store.updateFormDraft({ name: '半' })
+    store.updateFormDraft({defCodes: ['A']})
     await store.cancelGenerativeForm()
     expect(loadFormDraft('call-1')).toBeNull()
   })

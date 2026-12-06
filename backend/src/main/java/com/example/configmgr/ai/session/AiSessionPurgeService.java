@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.form.FormAttachmentStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
@@ -16,7 +15,6 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
-import com.example.configmgr.file.FileStorageService;
 import io.lettuce.core.RedisFuture;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
@@ -34,8 +32,6 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -80,7 +76,6 @@ import java.util.concurrent.CompletableFuture;
  * {@code sessionId} 与租户身份；索引读失败 ⇒ 枚举整次中止（一个数据键都还没删）；</li>
  * <li>{@code ai:ctx:<sid>} / {@code ai:ctx:ledger:<sid>} / {@code ai:ctx:events:<sid>} /
  * {@code ai:safety:<sid>}；</li>
- * <li>表单附件：该会话的登记、登记索引成员、<b>且只按登记里的 storagePath 删文件</b>（不扫目录）；</li>
  * <li>{@code ai_feedback} 表<b>该身份 + 该会话</b>的行（H2 先行；按 {@code sessionId + tenantId + userId}
  * 三元组定位，跨租户同 sessionId 不误删）；</li>
  * <li>{@code ai:session:<sid>} 会话记录；<b>会话级 {@code create_task} 候选草案</b>
@@ -106,7 +101,7 @@ import java.util.concurrent.CompletableFuture;
  *
  * <h2>顺序</h2>
  * <b>先枚举 → 登记 durable pending → 装守卫 → H2 删 → 取消活跃 run → Redis 按 run 删 →
- * 上下文/附件/会话记录/草稿 →（仅主体无 errors/deferred 时）发现键 → 守卫保留期 + 移除 pending</b>。
+ * 上下文/会话记录/草稿 →（仅主体无 errors/deferred 时）发现键 → 守卫保留期 + 移除 pending</b>。
  * 枚举失败<b>一个键都不删</b>；H2 删失败也不进入 Redis 删除（反馈表 DELETE 在自己的本地事务里）。
  * 重复 DELETE <b>复用已有 pending</b>（同一 purgeId/owner，不重置 attempts）；中止回滚只撤销
  * "本次新建"的台账，不会抹掉上一轮留下的 deferred 义务。
@@ -201,10 +196,6 @@ public class AiSessionPurgeService {
 
     private final ChatMemoryRepository chatMemoryRepository;
 
-    private final FormAttachmentStore attachments;
-
-    private final FileStorageService fileStorage;
-
     private final SessionPurgeDatabase database;
 
     private final SessionPurgeGuard guard;
@@ -221,9 +212,9 @@ public class AiSessionPurgeService {
     @Autowired
     public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore, SessionGate sessionGate,
                                  CancellationRegistry cancellations, ChatMemoryRepository chatMemoryRepository,
-                                 FormAttachmentStore attachments, FileStorageService fileStorage, SessionPurgeDatabase database,
+                                 SessionPurgeDatabase database,
                                  SessionPurgeGuard guard, SessionPurgePendingStore pendingStore, AiProperties properties) {
-        this(redis, runStore, sessionGate, cancellations, chatMemoryRepository, attachments, fileStorage, database,
+        this(redis, runStore, sessionGate, cancellations, chatMemoryRepository, database,
                 guard, pendingStore, properties, DEFAULT_ACTIVE_WAIT);
     }
 
@@ -232,7 +223,7 @@ public class AiSessionPurgeService {
      */
     public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore, SessionGate sessionGate,
                                  CancellationRegistry cancellations, ChatMemoryRepository chatMemoryRepository,
-                                 FormAttachmentStore attachments, FileStorageService fileStorage, SessionPurgeDatabase database,
+                                 SessionPurgeDatabase database,
                                  SessionPurgeGuard guard, SessionPurgePendingStore pendingStore, AiProperties properties,
                                  Duration activeWait) {
         this.redis = redis;
@@ -240,8 +231,6 @@ public class AiSessionPurgeService {
         this.sessionGate = sessionGate;
         this.cancellations = cancellations;
         this.chatMemoryRepository = chatMemoryRepository;
-        this.attachments = attachments;
-        this.fileStorage = fileStorage;
         this.database = database;
         this.guard = guard;
         this.pendingStore = pendingStore;
@@ -276,13 +265,6 @@ public class AiSessionPurgeService {
     }
 
     /**
-     * 附件面（文件只按登记路径删）。
-     */
-    public record AttachmentView(int registered, int registrationsDeleted, int filesDeleted,
-                                 List<String> failedFileIds) {
-    }
-
-    /**
      * 会话键面。
      */
     public record SessionView(boolean currentDeleted, boolean recordDeleted) {
@@ -308,7 +290,7 @@ public class AiSessionPurgeService {
                               SessionPurgeDatabase.Deleted databaseDeleted,
                               MemoryView memory, TranscriptView transcript, List<RunView> runs,
                               List<DeferredView> deferred,
-                              ContextView context, AttachmentView attachments, SessionView session,
+                              ContextView context, SessionView session,
                               ClientCleanup clientCleanup, List<String> errors, List<String> warnings) {
 
         /**
@@ -348,10 +330,6 @@ public class AiSessionPurgeService {
             }).toList());
             body.put("context", Map.of("context", this.context.context(), "ledger", this.context.ledger(),
                     "safety", this.context.safety(), "deletedKeys", this.context.deletedKeys()));
-            body.put("attachments", Map.of("registered", this.attachments.registered(),
-                    "registrationsDeleted", this.attachments.registrationsDeleted(),
-                    "filesDeleted", this.attachments.filesDeleted(),
-                    "failedFileIds", this.attachments.failedFileIds()));
             body.put("session", Map.of("currentDeleted", this.session.currentDeleted(), "recordDeleted",
                     this.session.recordDeleted()));
             body.put("clientCleanup", Map.of("mirrorKey", this.clientCleanup.mirrorKey(), "draftPrefix",
@@ -381,7 +359,7 @@ public class AiSessionPurgeService {
      * 销毁一个会话的全部 AI 数据，<b>显式指定身份</b>（HTTP 边界/用例用；不读线程上下文）。
      *
      * <p>身份在入口固定：pending 台账写入 {@code tenantId/userId}，删除主体全程在该身份的
-     * {@link RequestContextUtils#useContext} 作用域内执行 —— 于是 RunStore/记忆/附件等下游
+     * {@link RequestContextUtils#useContext} 作用域内执行 —— 于是 RunStore/记忆等下游
      * 按上下文算出的键必然是本身份的键。
      *
      * @return 幂等结果；{@code complete=false} 表示有延后/部分失败，可重试
@@ -526,13 +504,13 @@ public class AiSessionPurgeService {
     }
 
     private record DeletionViews(MemoryView memory, TranscriptView transcriptView, List<RunView> runViews,
-                                 List<DeferredView> deferred, ContextView context, AttachmentView attachmentView,
+                                 List<DeferredView> deferred, ContextView context,
                                  SessionView session) {
     }
 
     private DeletionViews deleteAllTargets(PurgeExecution execution, Enumeration current, List<String> errors,
                                            List<String> warnings) {
-        // Redis 面：记忆 → 按 run 删 13 键 → 上下文 → 会话记录/草稿 → 附件文件
+        // Redis 面：记忆 → 按 run 删 13 键 → 上下文 → 会话记录/草稿
         // → 最后才删 sessionRuns/sessionActive/sessionCurrent 三把发现键（仅当主体无错误且无 defer）。
         // 状态刷新阶段读到的终态快照随枚举结果带下来：删除阶段对同一把键不再整份重读
         // （活跃轮不受影响 —— 它们仍要重新读一次判活，见 deleteOrDefer）。
@@ -551,9 +529,7 @@ public class AiSessionPurgeService {
         ContextView context = deleteContext(execution, current.context(), errors, warnings);
         execution.checkpoint("DELETE_SESSION");
         SessionView session = deleteSessionRecordKeys(execution, errors, warnings);
-        execution.checkpoint("DELETE_ATTACHMENTS");
-        AttachmentView attachmentView = deleteAttachments(execution, current.attachments(), errors, warnings);
-        return new DeletionViews(memory, transcriptView, runViews, deferred, context, attachmentView, session);
+        return new DeletionViews(memory, transcriptView, runViews, deferred, context, session);
     }
 
     /**
@@ -599,13 +575,12 @@ public class AiSessionPurgeService {
                     com.example.configmgr.ai.history.ConversationTranscriptStore.orderKey(sessionId));
             transcriptEntries = ObjectUtils.defaultIfNull(size, 0L);
         }
-        List<FormAttachmentStore.Attachment> attachments = this.attachments.findBySessionId(sessionId);
         SessionPurgeDatabase.Snapshot db = snapshotFeedback(sessionId);
         boolean found = memory.hasMemory() || existence.hasTranscript() || !runEnumeration.runs().isEmpty()
-                || existence.context().any() || !attachments.isEmpty() || db.feedbackRows() > 0
+                || existence.context().any() || db.feedbackRows() > 0
                 || existence.hasSessionCurrent() || existence.hasSessionRecord() || existence.hasDraft();
         ClientCleanup cleanup = clientCleanup(sessionId, runEnumeration.toolCallIds(), RequestContextUtils.require());
-        return new Enumeration(runEnumeration.runs(), Map.of(), attachments, existence.context(), memory.hasMemory(),
+        return new Enumeration(runEnumeration.runs(), Map.of(), existence.context(), memory.hasMemory(),
                 memory.messages(), existence.hasTranscript(), transcriptEntries, List.copyOf(memory.staging()), db,
                 existence.hasSessionCurrent(), existence.hasSessionRecord(), found, cleanup,
                 List.copyOf(runEnumeration.warnings()));
@@ -998,7 +973,7 @@ public class AiSessionPurgeService {
         return enumeration.withRuns(refreshed, Map.copyOf(settled));
     }
 
-    // ── 删除：记忆 / run / 上下文 / 会话 / 附件 ─────────────────────────────
+    // ── 删除：记忆 / run / 上下文 / 会话 ─────────────────────────────────────
 
     /**
      * 记忆面删除：当前身份键（仓储的同槽脚本）+ 本会话 staging 键（在飞写回的中间态）。
@@ -1017,7 +992,7 @@ public class AiSessionPurgeService {
     /**
      * <b>只碰记忆面</b>的删除 + 删后复核（销毁主体与 fix4 的一次性复核共用）。
      *
-     * <p>范围严格限定 {@code chat:mem:*}（当前身份键）+ 本会话 staging 键；不碰 DB、附件、上下文、
+     * <p>范围严格限定 {@code chat:mem:*}（当前身份键）+ 本会话 staging 键；不碰 DB、上下文、
      * 会话键、run 级键与任何业务数据 —— 到点复核绝不能"顺手再删一遍"其它面。
      *
      * @param knownStaging 枚举阶段按精确索引读出的 staging 键；{@code null} = 复核时重新读索引
@@ -1077,7 +1052,7 @@ public class AiSessionPurgeService {
      * {@code verifyAtMs} 到点时调用）。
      *
      * <h2>为什么是"复核"而不是重跑销毁</h2>
-     * 台账此时代表"删除主体已完成，只等一次崩溃残留补偿"。重跑 {@link #retry} 会再删 DB/附件/上下文
+     * 台账此时代表"删除主体已完成，只等一次崩溃残留补偿"。重跑 {@link #retry} 会再删 DB/上下文
      * —— 既超出本意，也把"只读复核"变成有副作用的整轮操作。因此本方法<b>只</b>做：
      * 守卫复核 → 记忆面 delete（当前身份键/staging）→ 删后复核 → 成功才移除台账。
      *
@@ -1530,77 +1505,6 @@ public class AiSessionPurgeService {
         return new SessionView(currentDeleted, session.recordDeleted());
     }
 
-    private int deleteAttachmentFile(FormAttachmentStore.Attachment attachment, List<String> errors,
-                                     List<String> failed) {
-        String storagePath = attachment.storagePath();
-        if (StringUtils.isBlank(storagePath)) {
-            return 0;
-        }
-        Path path;
-        try {
-            path = this.fileStorage.resolve(storagePath);
-        } catch (IllegalArgumentException ex) {
-            errors.add("attachment[" + attachment.fileId() + "]: 登记路径非法");
-            failed.add(attachment.fileId());
-            return -1;
-        }
-        boolean existed = Files.exists(path);
-        try {
-            this.fileStorage.delete(storagePath);
-        } catch (RuntimeException ex) {
-            errors.add("attachment[" + attachment.fileId() + "]: 文件删除失败（登记保留以便重试）："
-                    + storagePath);
-            failed.add(attachment.fileId());
-            return -1;
-        }
-        if (Files.exists(path)) {
-            errors.add("attachment[" + attachment.fileId() + "]: 文件删除失败（登记保留以便重试）："
-                    + storagePath);
-            failed.add(attachment.fileId());
-            return -1;
-        }
-        return existed ? 1 : 0;
-    }
-
-    private AttachmentView deleteAttachments(PurgeExecution execution, List<FormAttachmentStore.Attachment> list,
-                                             List<String> errors, List<String> warnings) {
-        String sessionId = execution.sessionId();
-        int registrations = 0;
-        int files = 0;
-        List<String> failed = new ArrayList<>();
-        for (FormAttachmentStore.Attachment attachment : list) {
-            execution.checkDeadline();
-            if (!sessionId.equals(attachment.sessionId())) {
-                warnings.add("attachment[" + attachment.fileId() + "]: 登记归属与请求会话不一致，跳过（不删他会话文件）");
-                errors.add("attachment[" + attachment.fileId() + "]: 会话索引归属污染（保留索引，fail-closed）");
-                failed.add(attachment.fileId());
-                continue;
-            }
-            int fileOutcome = deleteAttachmentFile(attachment, errors, failed);
-            if (fileOutcome < 0) {
-                continue;
-            }
-            files += fileOutcome;
-            try {
-                FormAttachmentStore.Attachment removed = this.attachments.deleteRegistration(attachment);
-                if (removed != null) {
-                    registrations++;
-                }
-            } catch (RuntimeException ex) {
-                errors.add("attachment[" + attachment.fileId() + "]: 登记删除失败（可重试）：" + safeFailure());
-                failed.add(attachment.fileId());
-            }
-        }
-        if (failed.isEmpty() && errors.isEmpty()) {
-            try {
-                this.attachments.deleteSessionIndex(sessionId);
-            } catch (RuntimeException ex) {
-                errors.add("attachments: 会话索引删除失败（可重试）：" + safeFailure());
-            }
-        }
-        return new AttachmentView(list.size(), registrations, files, List.copyOf(failed));
-    }
-
     private PurgeResult finalizeDeletion(PurgeExecution execution, String purgeId, String actor,
                                          Enumeration current, DeletionViews views, List<String> errors, List<String> warnings,
                                          SessionPurgeDatabase.Deleted dbDeleted) {
@@ -1610,7 +1514,6 @@ public class AiSessionPurgeService {
         List<RunView> runViews = views.runViews();
         List<DeferredView> deferred = views.deferred();
         ContextView context = views.context();
-        AttachmentView attachmentView = views.attachmentView();
         SessionView session = completeDiscoveryIfReady(execution, views.session(), deferred, errors, warnings);
         if (!errors.isEmpty() || !deferred.isEmpty()) {
             recordIncompleteDeletion(execution, deferred, errors);
@@ -1627,11 +1530,10 @@ public class AiSessionPurgeService {
         complete = errors.isEmpty() && deferred.isEmpty();
         PurgeResult result = new PurgeResult(sessionId, purgeId, complete, current.found(), null,
                 current.database(), dbDeleted, memory, transcriptView, runViews, deferred, context,
-                attachmentView, session, current.clientCleanup(), errors, warnings);
+                session, current.clientCleanup(), errors, warnings);
         log.info("Session purge completed sessionId={} purgeId={} complete={} runs={} deferred={} errors={} "
-                        + "memoryExisted={} feedbackDeleted={} attachments={}/{}", sessionId, purgeId, complete, runViews.size(),
-                deferred.size(), errors.size(), memory.existed(), dbDeleted.feedbackRows(),
-                attachmentView.registrationsDeleted(), attachmentView.registered());
+                        + "memoryExisted={} feedbackDeleted={}", sessionId, purgeId, complete, runViews.size(),
+                deferred.size(), errors.size(), memory.existed(), dbDeleted.feedbackRows());
         return result;
     }
 
@@ -1686,7 +1588,7 @@ public class AiSessionPurgeService {
         String phase = pending == null || pending.phase() == null ? "inProgress" : "inProgress:" + pending.phase();
         return new PurgeResult(sessionId, purgeId, false, pending != null, phase, enumeration.database(), null,
                 new MemoryView(false, 0, false), new TranscriptView(false, 0L, false), List.of(), List.of(),
-                new ContextView(false, false, false, 0), new AttachmentView(0, 0, 0, List.of()),
+                new ContextView(false, false, false, 0),
                 new SessionView(false, false), enumeration.clientCleanup(), List.of(), List.of());
     }
 
@@ -1706,7 +1608,7 @@ public class AiSessionPurgeService {
      * 枚举失败时的占位结果（不读取任何依赖，保证"失败不半删"可判定）。
      */
     private static Enumeration enumerationForFailure(String sessionId, TenantUser identity) {
-        return new Enumeration(List.of(), Map.of(), List.of(), new ContextTargets(false, false, false, false),
+        return new Enumeration(List.of(), Map.of(), new ContextTargets(false, false, false, false),
                 false, 0, false, 0L, List.of(), new SessionPurgeDatabase.Snapshot(0), false, false, false,
                 clientCleanup(sessionId, List.of(), identity), List.of());
     }
@@ -1719,7 +1621,6 @@ public class AiSessionPurgeService {
                 List.of(), List.of(),
                 new ContextView(enumeration.context().context(), enumeration.context().ledger(),
                         enumeration.context().safety(), 0),
-                new AttachmentView(enumeration.attachments().size(), 0, 0, List.of()),
                 new SessionView(false, false), enumeration.clientCleanup(),
                 List.of(phase + ": " + safeFailure()), enumeration.warnings());
     }
@@ -1799,7 +1700,7 @@ public class AiSessionPurgeService {
      * @param stagingKeys      枚举阶段按会话精确索引读出的 staging 键
      */
     private record Enumeration(List<RunTarget> runs, Map<String, RunSnapshot> settledSnapshots,
-                               List<FormAttachmentStore.Attachment> attachments, ContextTargets context,
+                               ContextTargets context,
                                boolean memoryExisted,
                                int memoryMessages, boolean transcriptExisted, long transcriptEntries,
                                List<String> stagingKeys,
@@ -1808,7 +1709,7 @@ public class AiSessionPurgeService {
                                boolean found, ClientCleanup clientCleanup, List<String> warnings) {
 
         Enumeration withRuns(List<RunTarget> refreshed, Map<String, RunSnapshot> settled) {
-            return new Enumeration(refreshed, settled, this.attachments, this.context, this.memoryExisted,
+            return new Enumeration(refreshed, settled, this.context, this.memoryExisted,
                     this.memoryMessages, this.transcriptExisted, this.transcriptEntries, this.stagingKeys,
                     this.database, this.sessionCurrentExisted, this.sessionRecordExisted, this.found,
                     this.clientCleanup, this.warnings);

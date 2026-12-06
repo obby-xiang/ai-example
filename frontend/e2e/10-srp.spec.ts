@@ -845,9 +845,9 @@ test.describe('@stub R 刷新恢复', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="gf-fields"]')).toBeVisible({ timeout: 30_000 })
 
-    // ① 标题与七型字段完整重建
+    // ① 标题与字段完整重建
     await expect(page.locator('[data-testid^="msg-bubble-"]').last()).toContainText('七型渲染基线')
-    for (const key of ['f_text', 'f_number', 'f_boolean', 'f_date', 'f_enum', 'f_file']) {
+    for (const key of ['f_text', 'f_number', 'f_boolean', 'f_date', 'f_enum']) {
       await expect(page.locator(`#gf-field-${key}`)).toBeVisible()
     }
     // ② 无倒计时：**卡面**不得出现「剩余 Ns」类文案（去超时裁决的直接可见面）。
@@ -862,15 +862,9 @@ test.describe('@stub R 刷新恢复', () => {
     await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
     await expect(toggle).toBeChecked()
 
-    // ④ 必填项与其余字段填好并提交：本轮跑完（空 date / 空附件会被表单校验拦下，属既有校验口径）
+    // ④ 必填项与其余字段填好并提交：本轮跑完（空 date 会被表单校验拦下，属既有校验口径）
     await page.locator('#gf-field-f_text').fill('R08 恢复后提交')
     await page.locator('#gf-field-f_date').fill('2026-10-23')
-    const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-      'base64'
-    )
-    await page.locator('#gf-field-f_file').setInputFiles({ name: 'e2e-r08.png', mimeType: 'image/png', buffer: png })
-    await expect(page.locator('[data-testid="gf-fields"]')).toContainText('e2e-r08.png', { timeout: 20_000 })
     await page.locator('[data-testid="gf-submit"]').click()
     await expect(page.locator('[data-testid="gf-submit"]')).toHaveCount(0, { timeout: 30_000 })
     await expect(page.locator('[data-testid="gf-error"]')).toHaveCount(0)

@@ -9,13 +9,11 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage } from '@/types/ai'
-import type { FormSpec } from '@/types/form-schema'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { registerAiRegion, resetAiRegions, unregisterAiRegion } from '@/utils/ai-regions'
 import { ApiError } from '@/api/http'
-import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import { acceptLanguage, applyLocale, i18n } from '@/locales'
 
 const api = vi.hoisted(() => ({
@@ -28,14 +26,11 @@ const api = vi.hoisted(() => ({
   feedbackSubmit: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
-  deleteHistory: vi.fn(),
-  uploadFormAttachment: vi.fn()
+  deleteHistory: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({
-  aiApi: api,
-  uploadFormAttachment: api.uploadFormAttachment,
-  formOptionSource: vi.fn().mockResolvedValue({ options: [] })
+  aiApi: api
 }))
 
 class ResizeObserverStub {
@@ -481,47 +476,5 @@ describe('L-85（P1）：区域消失后交接卡不可点、点下去不谎报'
     expect(wrapper.get('[data-testid="upload-handoff-cancel"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
     resetAiRegions()
-  }, 20_000)
-})
-
-describe('G-18（P0）：boolean 开关真实可点 —— 提交体随点击变化、键盘可切', () => {
-  const SCHEMA: FormSpec = {
-    scenario: 'FILTER',
-    fields: [
-      { key: 'onlyPk', label: '只看含主键', type: 'boolean' },
-      { key: 'name', label: '名称', type: 'text' }
-    ]
-  }
-
-  it('点击后提交体里的该键值翻转（不是只改控件外观）', async () => {
-    const wrapper = mount(FormRenderer, { props: { schema: SCHEMA, submitting: false, error: null } })
-    const input = wrapper.find('#gf-field-onlyPk')
-    const element = input.element as HTMLInputElement
-    expect(element.checked).toBe(false)
-
-    element.click()
-    await wrapper.vm.$nextTick()
-    element.dispatchEvent(new Event('change', { bubbles: true }))
-    await wrapper.vm.$nextTick()
-
-    await wrapper.find('[data-testid="gf-submit"]').trigger('click')
-    await flushPromises()
-    const submitted = (wrapper.emitted('submit') ?? []).at(-1)?.[0] as Record<string, unknown>
-    expect(submitted.onlyPk).toBe(true) // 提交体随点击变化（Q9 的断言点）
-    expect(element.checked).toBe(true)
-    wrapper.unmount()
-  }, 20_000)
-
-  it('键盘 Space 同样可切（无障碍路径，不依赖鼠标）', async () => {
-    const wrapper = mount(FormRenderer, { props: { schema: SCHEMA, submitting: false, error: null } })
-    const element = wrapper.find('#gf-field-onlyPk').element as HTMLInputElement
-    // 原生 checkbox 的空格激活 = 点击事件（浏览器行为；jsdom 不做默认行为，故按等价路径验）
-    element.focus()
-    element.click()
-    element.dispatchEvent(new Event('change', { bubbles: true }))
-    await wrapper.vm.$nextTick()
-    expect(element.checked).toBe(true)
-    expect((wrapper.emitted('draft') ?? []).at(-1)?.[0]).toMatchObject({ onlyPk: true })
-    wrapper.unmount()
   }, 20_000)
 })

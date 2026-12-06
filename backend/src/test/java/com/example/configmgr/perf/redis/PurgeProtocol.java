@@ -625,15 +625,7 @@ public final class PurgeProtocol {
 		List<String> crossSlot = new ArrayList<>(List.of(
 				KeyShapes.sessionKey(this.cfg.tenantId, this.cfg.userId, sessionId),
 				KeyShapes.contextKey(this.cfg.tenantId, this.cfg.userId, sessionId),
-				KeyShapes.attachmentSessionIndexKey(this.cfg.tenantId, this.cfg.userId, sessionId),
-				KeyShapes.attachmentKey(this.cfg.tenantId, this.cfg.userId, "file-" + sessionId),
 				KeyShapes.sessionCurrentKey(this.cfg.tenantId, this.cfg.userId, sessionId)));
-		if (dataset.runIds != null) {
-			for (String runId : dataset.runIds) {
-				crossSlot.add(KeyShapes.attachmentFormIndexKey(this.cfg.tenantId, this.cfg.userId, runId,
-						"call-" + runId));
-			}
-		}
 		for (List<String> batch : CountingRedis.batch(crossSlot, this.cfg.batchSize)) {
 			renewLeaseIfDue(lease, "DELETE_SESSION");
 			List<String[]> commands = new ArrayList<>();

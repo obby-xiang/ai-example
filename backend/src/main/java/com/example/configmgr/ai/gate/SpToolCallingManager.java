@@ -2962,7 +2962,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private String settleFrontendRejected(String runId, PendingToolCall pending, String code, String message,
                                           List<String> reasons, List<FormIssue> issues) {
-        String text = new FrontendToolGuard.Verdict(false, code, message, reasons, issues, null).render();
+        String text = new FrontendToolGuard.Verdict(false, code, message, reasons, issues).render();
         pending.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
         pending.setOutcome(ToolOutcome.REJECTED.wire());
         pending.setCode(code);

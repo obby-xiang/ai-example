@@ -126,14 +126,6 @@ def cleanup_rows(result: Dict[str, object]) -> List[Dict[str, object]]:
                       % (item.get("planned"), item.get("deleted"), item.get("checked"),
                          item.get("remaining"), item.get("unknown")),
         })
-    for item in result.get("files", []) or []:
-        rows.append({
-            "kind": "file",
-            "key": item.get("storage_key"),
-            "action": item.get("action"),
-            "status": item.get("status"),
-            "detail": item.get("detail"),
-        })
     for item in result.get("feedback", []) or []:
         if "ok" in item:
             status = "pass" if item.get("ok") else "fail"
@@ -147,14 +139,6 @@ def cleanup_rows(result: Dict[str, object]) -> List[Dict[str, object]]:
             "action": "cancel",
             "status": status,
             "detail": detail,
-        })
-    for item in (result.get("plan") or {}).get("skipped", []) or []:
-        rows.append({
-            "kind": "skipped",
-            "key": item.get("file_id"),
-            "action": "skip",
-            "status": "info",
-            "detail": item.get("reason"),
         })
     if result.get("executed"):
         for item in result.get("remaining", {}).get("exact", []) or []:

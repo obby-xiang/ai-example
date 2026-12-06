@@ -35,8 +35,6 @@ final class ProductionScenarioCatalog {
 		register(new TranscriptPaginationScenario());
 		register(new ContextCompactionLedgerScenario());
 		register(new LedgerIdemLargeProjectionScenario());
-		register(new AttachmentLifecycleScenario());
-		register(new AttachmentFailureScenario());
 		register(new SessionRunScenario.RegistrationAndGateToken());
 		register(new SessionRunScenario.SnapshotHotSave());
 		register(new SessionRunScenario.RecoveryIndexLarge());

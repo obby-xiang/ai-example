@@ -4,7 +4,6 @@ import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.common.ErrorCodes;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -13,150 +12,95 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/**
+ * 槽位规则：配置项选择卡由宿主按任务步骤确定性下发，模型调用 {@code generative_form}
+ * 一律被拒（不向前端下发第二张选择卡）；任务信息不可用时 fail-closed。
+ */
 class GenerativeFormGuardSlotsTest {
 
-    private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
+	private final GenerativeFormGuard guard = new GenerativeFormGuard();
 
-    private final GenerativeFormGuard guard = new GenerativeFormGuard();
+	private static final String VALID_ARGS = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择配置项\","
+			+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
+			+ "\"options\":[{\"value\":\"CURRENCY\",\"label\":\"币种\"},{\"value\":\"DOC_TYPE\",\"label\":\"单据类型\"}]}]}}";
 
-    @Test
-    void selectDefinitionsFormIsRejectedWhenDefCodesKnown() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                form("SELECT_DEFINITIONS", "defs"), context(List.of("CURRENCY")));
+	@Test
+	void modelSelectionFormIsRejectedWhenDefCodesAreKnown() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				VALID_ARGS, context(List.of("CURRENCY")));
 
-        assertThat(verdict.accepted()).isFalse();
-        assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-        assertThat(verdict.render()).contains("CURRENCY").contains("宿主选择卡").contains("未向前端下发表单");
-    }
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+		assertThat(verdict.render()).contains("CURRENCY").contains("宿主的配置选择卡").contains("未向前端下发表单");
+	}
 
-    @Test
-    void unavailableSlotsFailSelectionCollectionClosed() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                form("SELECT_DEFINITIONS", "defs"), context(Map.of("taskType", "EXPORT", "unavailable", true)));
+	@Test
+	void modelSelectionFormIsRejectedEvenWhenDefCodesAreUnknown() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				VALID_ARGS, AiContext.empty());
 
-        assertThat(verdict.accepted()).isFalse();
-        assertThat(verdict.render()).contains("暂不可用");
-    }
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+		assertThat(verdict.render()).contains("宿主选择卡");
+	}
 
-    @Test
-    void unknownSlotsLetTheFormThrough() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                form("SELECT_DEFINITIONS", "defs"), AiContext.empty());
+	@Test
+	void unavailableSlotsFailSelectionCollectionClosed() {
+		Map<String, Object> slots = new LinkedHashMap<>();
+		slots.put("taskType", "EXPORT");
+		slots.put("unavailable", true);
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				VALID_ARGS, context(slots));
 
-        assertThat(verdict.accepted()).isTrue();
-    }
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.AI_CONTEXT_UNAVAILABLE);
+		assertThat(verdict.render()).contains("暂不可用");
+	}
 
-    @Test
-    void emptyRequiredMultiSelectSelectionIsRejected() {
-        String arguments = "{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\","
-                + "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
-                + "\"options\":[{\"value\":\"CURRENCY\",\"label\":\"币种\"}]}]}}";
+	@Test
+	void invalidSchemaIsRejectedBeforeSlotRules() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}", context(List.of("CURRENCY")));
 
-        FrontendToolGuard.Verdict verdict = this.guard.inspectResult(arguments, "{\"defCodes\":[]}");
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
+	}
 
-        assertThat(verdict.accepted()).isFalse();
-        assertThat(verdict.render()).contains("必填");
-    }
+	@Test
+	void legacyGeneralClarifyFormIsRejectedByTheSchemaWhitelist() {
+		String legacy = "{\"form\":{\"purpose\":\"GENERAL_CLARIFY\",\"fields\":["
+				+ "{\"key\":\"note\",\"label\":\"说明\",\"type\":\"text\"}]}}";
 
-    @Test
-    void generalClarifyIsNeverBlockedByKnownSlots() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                form("GENERAL_CLARIFY", "note"), context(List.of("CURRENCY")));
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				legacy, context(List.of("CURRENCY")));
 
-        assertThat(verdict.accepted()).isTrue();
-    }
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
+	}
 
-    @Test
-    void missingPurposeDefaultsToGeneralClarifyAndIsAllowed() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                form(null, "note"), context(List.of("CURRENCY")));
+	@Test
+	void emptyRequiredMultiSelectSelectionIsRejected() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectResult(VALID_ARGS,
+				"{\"defCodes\":[],\"definitionDisplaySnapshot\":["
+						+ "{\"code\":\"CURRENCY\",\"name\":\"币种\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":false},"
+						+ "{\"code\":\"DOC_TYPE\",\"name\":\"单据类型\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":false}]}");
 
-        assertThat(verdict.accepted()).isTrue();
-    }
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.RESULT_REJECTED);
+		assertThat(verdict.render()).contains("至少选择 1 项");
+	}
 
-    @Test
-    void invalidSchemaIsRejectedBeforeSlotRules() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}", context(List.of("CURRENCY")));
+	private static AiContext context(List<String> defCodes) {
+		TaskSlots slots = new TaskSlots(null, defCodes);
+		Map<String, Object> extra = new LinkedHashMap<>();
+		extra.put(TaskSlots.EXTRA_KEY, slots.toMap());
+		return AiContext.of("tasks", null, null, 42L, extra);
+	}
 
-        assertThat(verdict.accepted()).isFalse();
-        assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
-    }
-
-    @Test
-    void missingPurposeIsGeneralClarifyEvenWithDefinitionsSource() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                definitionSelectionForm(null), context(List.of("CURRENCY")));
-
-        assertThat(verdict.accepted()).isTrue();
-    }
-
-    @Test
-    void missingPurposeWithDefinitionsSourceStillAllowsUnknownDefinitions() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                definitionSelectionForm(null), AiContext.empty());
-
-        assertThat(verdict.accepted()).isTrue();
-    }
-
-    @Test
-    void explicitGeneralClarifyIsNotOverriddenByShape() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                definitionSelectionForm("GENERAL_CLARIFY"),
-                AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, Map.of()));
-
-        assertThat(verdict.accepted()).isTrue();
-    }
-
-    @Test
-    void filterScenarioWithoutPurposeIsGeneralClarify() {
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                filterForm(), context(List.of("CURRENCY")));
-
-        assertThat(verdict.accepted()).isTrue();
-    }
-
-    @Test
-    void titleAndLabelAloneDoNotInferPurpose() {
-        String form = "{\"form\":{\"scenario\":\"CLARIFY\",\"title\":\"选择配置项\",\"fields\":["
-                + "{\"key\":\"defs\",\"label\":\"配置项\",\"type\":\"text\"}]}}";
-        FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-                form, context(List.of("CURRENCY")));
-
-        assertThat(verdict.accepted()).isTrue();
-    }
-
-    private static AiContext context(List<String> defCodes) {
-        TaskSlots slots = new TaskSlots(null, defCodes);
-        Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put(TaskSlots.EXTRA_KEY, slots.toMap());
-        return AiContext.of("tasks", null, null, 42L, extra);
-    }
-
-    private static AiContext context(Map<String, Object> slots) {
-        Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put(TaskSlots.EXTRA_KEY, slots);
-        return AiContext.of("tasks", null, null, 42L, extra);
-    }
-
-    private String form(String purpose, String fieldKey) {
-        String purposeField = purpose == null ? "" : "\"purpose\":\"" + purpose + "\",";
-        return "{\"form\":{" + purposeField + "\"scenario\":\"CLARIFY\",\"fields\":["
-                + "{\"key\":\"" + fieldKey + "\",\"label\":\"值\",\"type\":\"text\"}]}}";
-    }
-
-    private static String definitionSelectionForm(String purpose) {
-        String purposeField = purpose == null ? "" : "\"purpose\":\"" + purpose + "\",";
-        return "{\"form\":{" + purposeField + "\"scenario\":\"CLARIFY\",\"fields\":["
-                + "{\"key\":\"level\",\"label\":\"层级\",\"type\":\"enum\",\"required\":true,"
-                + "\"options\":[{\"value\":\"GLOBAL\",\"label\":\"全局\"},{\"value\":\"PROJECT\",\"label\":\"项目\"}]},"
-                + "{\"key\":\"defs\",\"label\":\"配置项\",\"type\":\"multi_select\","
-                + "\"optionsFrom\":{\"dependsOn\":\"level\",\"sourceId\":\"definitions\"}}]}}";
-    }
-
-    private static String filterForm() {
-        return "{\"form\":{\"scenario\":\"FILTER\",\"fields\":["
-                + "{\"key\":\"value\",\"label\":\"值\",\"type\":\"text\"}]}}";
-    }
+	private static AiContext context(Map<String, Object> slots) {
+		Map<String, Object> extra = new LinkedHashMap<>();
+		extra.put(TaskSlots.EXTRA_KEY, slots);
+		return AiContext.of("tasks", null, null, 42L, extra);
+	}
 
 }

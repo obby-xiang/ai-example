@@ -49,7 +49,6 @@ public final class DatasetGenerator {
 		writeRuns(dataset, scenario, runIds);
 		writeStaging(dataset, scenario);
 		writeArchives(dataset, scenario);
-		writeAttachments(dataset, scenario, runIds);
 
 		if (scenario.background() > 0) {
 			dataset.background = scenario.background();
@@ -332,28 +331,6 @@ public final class DatasetGenerator {
 		}
 		this.redis.pexpire(index, this.ttl.toMillis());
 		dataset.keys.add(index);
-	}
-
-	private void writeAttachments(Manifest.Dataset dataset, ScenarioCatalog.Scenario scenario,
-			List<String> runIds) {
-		if (runIds.isEmpty()) {
-			return;
-		}
-		String fileId = "file-" + dataset.sessionId;
-		String sessionIndex = KeyShapes.attachmentSessionIndexKey(this.cfg.tenantId, this.cfg.userId,
-				dataset.sessionId);
-		this.redis.sadd(sessionIndex, List.of(fileId));
-		this.redis.pexpire(sessionIndex, this.ttl.toMillis());
-		dataset.keys.add(sessionIndex);
-
-		String formIndex = KeyShapes.attachmentFormIndexKey(this.cfg.tenantId, this.cfg.userId,
-				runIds.get(0), "call-" + runIds.get(0));
-		this.redis.set(formIndex, fileId, this.ttl);
-		dataset.keys.add(formIndex);
-
-		String attachment = KeyShapes.attachmentKey(this.cfg.tenantId, this.cfg.userId, fileId);
-		this.redis.set(attachment, "{\"fileId\":\"" + fileId + "\",\"name\":\"a.txt\",\"size\":2}", this.ttl);
-		dataset.keys.add(attachment);
 	}
 
 	private void writeBackground(Manifest.Dataset dataset) {

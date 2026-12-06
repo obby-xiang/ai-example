@@ -388,9 +388,6 @@
         "expired": "Expired",
         "unrecoverable": "Unrecoverable"
       },
-      "scenario": {
-        "clarify": "Confirm details"
-      },
       "purpose": {
         "selectDefinitions": "Select configuration items"
       },
@@ -413,12 +410,9 @@
       "submit": "Submit",
       "submitting": "Submitting…",
       "notRetryable": "This form can no longer be submitted; cancel and ask the assistant to start over",
-      "unsupportedType": "Field \"{label}\" uses an unsupported type and was not rendered. Ask the assistant to start the form again.",
-      "cascadeCleared": "Cleared {fields} — no longer applicable after the change",
       "hintSeparator": "; ",
       "hint": {
-        "required": "required",
-        "format": "format: {format}"
+        "required": "required"
       },
       "formats": {
         "email": "email address",
@@ -426,48 +420,14 @@
         "url": "URL",
         "idcard": "ID number"
       },
-      "types": {
-        "text": "text",
-        "number": "number",
-        "boolean": "yes/no",
-        "date": "date",
-        "enum": "single choice",
-        "multi_select": "multiple choice",
-        "attachment": "attachment"
-      },
-      "attachment": {
-        "choose": "Choose file",
-        "hint": "png/jpg/webp/pdf/txt/csv/xlsx, up to 5MB each",
-        "uploading": "Uploading…",
-        "remove": "Remove",
-        "failed": "Attachment upload failed, please retry",
-        "unknownName": "Uploaded attachment"
-      },
       "cardError": "The form was not submitted. Your entries are kept; review them and submit again. If this happens again, cancel and ask the assistant to start a new form.",
       "errors": {
         "VALUE_REQUIRED_MISSING": "\"{label}\" is required",
-        "VALUE_TOO_SHORT": "\"{label}\" is too short (at least {min} characters)",
         "VALUE_TOO_LONG": "\"{label}\" is too long (limit {limit} characters)",
-        "VALUE_FORMAT_MISMATCH": "\"{label}\" is not a valid {format}",
-        "VALUE_OUT_OF_RANGE": "\"{label}\" is out of the allowed range",
-        "VALUE_STEP_MISMATCH": "\"{label}\" must match the allowed step",
-        "FIELD_STEP_INVALID": "\"{label}\" has an unusable step setting; please regenerate the form",
-        "FIELD_NUMBER_BOUND_INVALID": "\"{label}\" has an unusable numeric range setting; please regenerate the form",
-        "VALUE_NOT_INTEGER": "\"{label}\" must be an integer",
-        "VALUE_TOO_FEW_ITEMS": "\"{label}\" needs at least {min} selections",
-        "VALUE_TOO_MANY_ITEMS": "\"{label}\" allows at most {max} selections",
         "VALUE_OUT_OF_OPTIONS": "\"{label}\" is not one of the available options",
         "VALUE_DUPLICATE": "\"{label}\" must not contain duplicates",
         "VALUE_TYPE_MISMATCH": "\"{label}\" has a value of the wrong type",
-        "VALUE_ATTACHMENT_ID_INVALID": "\"{label}\" has an invalid attachment, please upload again",
         "RESULT_UNKNOWN_FIELD": "The form contains an unknown field",
-        "ATTACHMENT_NOT_FOUND": "\"{label}\" attachment is missing or expired, please upload again",
-        "ATTACHMENT_FORBIDDEN": "\"{label}\" attachment does not belong to this form, please upload again",
-        "ATTACHMENT_CONSUMED": "\"{label}\" attachment has already been used, please upload again",
-        "ATTACHMENT_UNAVAILABLE": "\"{label}\" attachment check is temporarily unavailable, please retry later",
-        "ATTACHMENT_UPLOAD_FAILED": "\"{label}\" upload failed, please retry",
-        "ATTACHMENT_TOO_LARGE": "\"{label}\" attachment must be 5MB or smaller",
-        "ATTACHMENT_TYPE_UNSUPPORTED": "\"{label}\" unsupported file type; allowed: png/jpg/webp/pdf/txt/csv/xlsx",
         "UNKNOWN_ERROR": "The form was not submitted. Your entries are kept; review them and submit again. If this happens again, cancel and ask the assistant to start a new form."
       }
     },

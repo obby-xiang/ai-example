@@ -54,7 +54,7 @@ def _runs(count: int, status: str = "DONE") -> List[Dict[str, object]]:
 def _plan(session_record: bool = True, memory: int = 0, staging: int = 0,
           transcript: int = 0, runs: Optional[List[Dict[str, object]]] = None,
           archives: int = 0, ctx_turn_no: Optional[int] = None,
-          attachments: int = 0, feedback: int = 0, background: Optional[str] = None,
+          feedback: int = 0, background: Optional[str] = None,
           ops: Optional[List[str]] = None, verify_mode: str = "delete",
           gate_holder_index: Optional[int] = None, initial_ttl_seconds: Optional[int] = None,
           guard_prefilled: bool = False, activity_sentinel: bool = False,
@@ -67,7 +67,6 @@ def _plan(session_record: bool = True, memory: int = 0, staging: int = 0,
         "runs": list(runs or []),
         "archive_count": int(archives),
         "ctx_turn_no": ctx_turn_no,
-        "attachments": int(attachments),
         "feedback": int(feedback),
         "background": background,
         "ops": list(ops or ["delete"]),
@@ -214,16 +213,6 @@ def build_matrix(cfg: Config) -> Dict[str, Dict[str, object]]:
                            memory=int(s["memory_small"]), transcript=int(s["transcript_small"]),
                            ctx_turn_no=2), True)
 
-    matrix["attachments_1"] = _scenario(
-        "1 个真实上传附件（挂起表单 + 真实上传 API），验证文件/登记/索引清理",
-        ("full",), _plan(runs=[_run("SUSPENDED", pending=1, frames=8, pending_fields=1)],
-                          attachments=1, transcript=8), True, needs_http=True)
-
-    matrix["attachments_3"] = _scenario(
-        "3 个真实上传附件（同一表单 3 个 attachment 字段）",
-        ("full",), _plan(runs=[_run("SUSPENDED", pending=1, frames=8, pending_fields=3)],
-                          attachments=int(s["attachment_max"]), transcript=8), True, needs_http=True)
-
     matrix["feedback_rows"] = _scenario(
         "H2 ai_feedback 行（经真实 POST /api/ai/feedback），验证 DB 删除",
         ("full",), _plan(runs=_runs(1), feedback=int(s["feedback_rows"])), True, needs_http=True)
@@ -259,7 +248,7 @@ def build_matrix(cfg: Config) -> Dict[str, Dict[str, object]]:
         "显式双实例：history 驱动 24h 全键滑动续期、60s Redis 节流、背景不续期及共享索引 member 保留",
         (), _plan(runs=[_run("SUSPENDED", pending=1, frames=8, pending_fields=1, lease_held=True)],
                   memory=int(s["memory_small"]), staging=int(s["staging_small"]),
-                  transcript=int(s["transcript_small"]), ctx_turn_no=2, attachments=1,
+                  transcript=int(s["transcript_small"]), ctx_turn_no=2,
                   background="bg_activity", activity_sentinel=True, initial_ttl_seconds=3600,
                   ops=["history", "history_secondary", "history_after_window", "startup_resume"],
                   verify_mode="reads"), False, needs_http=True)
@@ -335,8 +324,6 @@ def resolve_selection(cfg: Config) -> Tuple[List[str], List[Dict[str, str]]]:
             reason = "one million background keys also require PERF_ALLOW_LARGE_SCALE=true"
         if name == "kb_reload" and not cfg.enable_kb_reload:
             reason = "KB reload is disabled by default; set PERF_ENABLE_KB_RELOAD=true"
-        if (name.startswith("attachments") or name == "session_activity") and not cfg.enable_attachments:
-            reason = "attachment scenarios are disabled by PERF_ENABLE_ATTACHMENTS=false"
         if name == "session_activity" and not cfg.secondary_app_base_url:
             reason = "session_activity requires APP_SECONDARY_BASE_URL for a real second application instance"
         if name == "session_activity" and cfg.secondary_app_base_url == cfg.app_base_url:

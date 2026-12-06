@@ -141,40 +141,6 @@ def copy_keys(cfg: Config, scenario: str, plan: Dict[str, object], copy: Dict[st
         K.session_active_key(sid, t, u),
     ]
 
-    attachments: Dict[str, object] = {
-        "registrations": [],
-        "consumed": [],
-        "session_index": K.attachment_session_index_key(sid, t, u),
-        "form_indexes": [],
-        "files": [],
-    }
-    registrations: List[str] = []
-    consumed: List[str] = []
-    form_indexes: List[str] = []
-    files: List[str] = []
-    first_run_id = ""
-    for run in copy.get("runs") or []:
-        if isinstance(run, dict):
-            first_run_id = str(run.get("run_id"))
-            break
-    for item in copy.get("attachments") or []:
-        if not isinstance(item, dict):
-            continue
-        file_id = str(item.get("file_id") or "")
-        if not file_id:
-            continue
-        registrations.append(K.attachment_registration_key(file_id, t, u))
-        consumed.append(K.attachment_consumed_key(file_id, t, u))
-        storage_key = str(item.get("storage_key") or "")
-        if storage_key:
-            files.append(storage_key)
-    if registrations and first_run_id:
-        form_indexes.append(K.attachment_form_index_key(first_run_id, M.tool_call_id(first_run_id, 0), t, u))
-    attachments["registrations"] = registrations
-    attachments["consumed"] = consumed
-    attachments["form_indexes"] = form_indexes
-    attachments["files"] = files
-
     expected_absent: List[str] = []
     if session_record:
         expected_absent.append(session_record)
@@ -190,11 +156,6 @@ def copy_keys(cfg: Config, scenario: str, plan: Dict[str, object], copy: Dict[st
     if int(plan.get("staging_count", 0)) > 0:
         expected_absent.append(K.memory_staging_index_key(sid, t, u))
     expected_absent.extend(misc_keys)
-    expected_absent.extend(registrations)
-    expected_absent.extend(consumed)
-    if registrations:
-        expected_absent.append(str(attachments["session_index"]))
-        expected_absent.extend(form_indexes)
 
     return {
         "session_record": session_record,
@@ -204,7 +165,6 @@ def copy_keys(cfg: Config, scenario: str, plan: Dict[str, object], copy: Dict[st
         "transcript": transcript_keys,
         "memory": memory,
         "misc": misc_keys,
-        "attachments": attachments,
         "expected_absent_on_clean": K.dedupe(expected_absent),
         "run_index_refs": [ref for item in runs.values() for ref in item["index_refs"]],
         "guard": K.purge_guard_key(sid, t, u),
@@ -233,12 +193,6 @@ def activity_keys(cfg: Config, scenario: str, plan: Dict[str, object],
     if int(plan.get("staging_count", 0)) > 0:
         renewable.append(K.memory_staging_index_key(keys["session_id"], cfg.tenant_id, cfg.user_id))
     renewable.extend(str(key) for key in keys["misc"])
-    attachments = keys["attachments"]
-    renewable.extend(str(key) for key in attachments["registrations"])
-    renewable.extend(str(key) for key in attachments["consumed"])
-    renewable.extend(str(key) for key in attachments["form_indexes"])
-    if attachments["registrations"]:
-        renewable.append(str(attachments["session_index"]))
     renewable.extend(str(ref["key"]) for ref in keys["run_index_refs"])
     return {
         "derived": keys,

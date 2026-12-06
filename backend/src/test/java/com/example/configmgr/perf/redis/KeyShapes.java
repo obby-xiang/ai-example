@@ -157,20 +157,6 @@ public final class KeyShapes {
 		return transcriptKey(tenantId, userId, sessionId) + ":ready";
 	}
 
-	public static String attachmentSessionIndexKey(long tenantId, long userId, String sessionId) {
-		return "ai:form:att:sess:" + segment(tenantId, userId) + sessionId;
-	}
-
-	public static String attachmentFormIndexKey(long tenantId, long userId, String runId, String toolCallId) {
-		requireSafe(toolCallId, "toolCallId");
-		return "ai:form:att:form:" + segment(tenantId, userId) + runId + ":" + toolCallId;
-	}
-
-	public static String attachmentKey(long tenantId, long userId, String fileId) {
-		requireSafe(fileId, "fileId");
-		return "ai:form:att:" + segment(tenantId, userId) + fileId;
-	}
-
 	/** 候选新增：purge 三键与记忆/守卫共享会话 tag，使"检查守卫 + 拒绝写回"可单脚本原子完成。 */
 	public static String purgeGuardKey(long tenantId, long userId, String sessionId) {
 		requireSafe(sessionId, "sessionId");

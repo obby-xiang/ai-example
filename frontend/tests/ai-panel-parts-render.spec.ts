@@ -130,15 +130,16 @@ function makeActiveForm(toolCallId: string, status: ActiveGenerativeForm['status
 
 async function mountPanel(
   messages: ChatMessage[],
-  options: { realForm?: boolean } = {}
+  options: { realForm?: boolean; stubs?: Record<string, unknown> } = {}
 ): Promise<ReturnType<typeof mount>> {
   const store = useAiStore()
   store.messages = messages
   store.historyLoaded = true
   const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
+  const extra = options.stubs ?? {}
   const global = options.realForm
-    ? { stubs: { ...stubs, FormRenderer: false } }
-    : { stubs }
+    ? { stubs: { ...stubs, ...extra, FormRenderer: false } }
+    : { stubs: { ...stubs, ...extra } }
   const wrapper = mount(AiPanel, { global })
   await wrapper.vm.$nextTick()
   return wrapper
@@ -1691,24 +1692,24 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     wrapper.unmount()
   })
 
-  it('2A：GF 已决 = 同一张表单原生 disabled 值回填（枚举中文 / 布尔是否 / 多选 / 文本；零按钮）', async () => {
+  it('2A：GF 已决 = 同一张表单原生 disabled 值回填（多选中文；零按钮）', async () => {
     const gf = buildMessage([
       {
         kind: 'tool', seg: 0, toolCallId: 'g1', name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded',
         requiresAction: false,
         args: JSON.stringify({
           form: {
-            scenario: 'export_query',
-            title: '导出参数',
-            fields: [
-              { key: 'region', label: '导出范围', type: 'enum', required: true, options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }] },
-              { key: 'compress', label: '是否压缩', type: 'boolean', required: false },
-              { key: 'tags', label: '标签', type: 'multi_select', required: false, options: [{ value: 'A', label: '甲' }, { value: 'B', label: '乙' }] },
-              { key: 'outputFile', label: '结果文件', type: 'text', required: false }
-            ]
+            purpose: 'SELECT_DEFINITIONS',
+            fields: [{
+              key: 'defCodes',
+              label: '导出范围',
+              type: 'multi_select',
+              required: true,
+              options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }]
+            }]
           }
         }),
-        submittedValues: { region: 'HB', compress: true, tags: ['A', 'B'], outputFile: '/srv/app/exports/sync-report-2026-10-15.json' }
+        submittedValues: { defCodes: ['HB'] }
       }
     ])
     gf.id = 'a-gf'
@@ -1720,39 +1721,25 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     const wrapper = await mountPanel([gf, plain], { realForm: true })
     const receipt = wrapper.find('[data-testid="hitl-receipt"]')
     expect(receipt.text()).toContain('已提交')
-    expect(receipt.find('[data-testid="card-title-g1"]').text()).toBe('导出参数')
-    expect(receipt.find('[data-testid="ro-summary-g1"]').text()).toContain('导出范围 华北')
+    expect(receipt.find('[data-testid="card-title-g1"]').text()).toBe('选择配置项')
     const head = wrapper.find('[data-testid="ro-toggle-g1"]')
     await head.trigger('click')
     const body = wrapper.find('[data-testid="ro-body-g1"]')
     // 卡面一致性：只读体不再重复标题（标题只在统一卡头），卡体直接字段表（demo 场景五）
-    expect(body.text()).not.toContain('导出参数')
     expect(body.find('[data-testid="gf-fields"]').exists()).toBe(true)
-    // P2-4 卡体留白锁：只读 GF = 与门卡只读态同构的 mx-[11px] mt-[9px] 包裹（demo 场景五），
-    // inset 只由包裹层承担，字段区不再叠加第二份 11px。
-    const formWrap = body.find('[data-testid="ro-form-g1"]')
-    expect(formWrap.exists()).toBe(true)
-    expect(formWrap.classes()).toEqual(expect.arrayContaining(['mx-[11px]', 'mt-[9px]']))
-    expect(formWrap.find('[data-testid="gf-fields"]').exists()).toBe(true)
-    expect(formWrap.find('[data-testid="gf-fields"]').classes()).not.toContain('mx-[11px]')
-    const select = body.find('select')
-    expect(select.element.value).toBe('HB')
-    expect(select.attributes('disabled')).toBeDefined()
-    expect(body.text()).toContain('华北')
+    expect(body.find('[data-testid="ro-form-g1"]').exists()).toBe(true)
     const checkboxes = body.findAll('input[type="checkbox"]')
-    expect(checkboxes).toHaveLength(3) // 1 布尔 + 2 多选
+    expect(checkboxes).toHaveLength(2)
     expect(checkboxes.every((box) => box.attributes('disabled') !== undefined)).toBe(true)
-    const checkedStates = checkboxes.map((box) => (box.element as HTMLInputElement).checked)
-    expect(checkedStates).toEqual([true, true, true]) // compress=true / tags=[A,B]
-    const textInput = body.find('input[type="text"]')
-    expect((textInput.element as HTMLInputElement).value).toBe('/srv/app/exports/sync-report-2026-10-15.json')
+    expect(checkboxes.map((box) => (box.element as HTMLInputElement).checked)).toEqual([true, false])
+    expect(body.text()).toContain('华北')
     // 已决分支零操作按钮（K1：不是置灰、不是隐藏节点）
     expect(body.findAll('button')).toHaveLength(0)
     expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="gf-deadline"]').exists()).toBe(false)
     // 任何路径不展示 JSON / 表单定义键（正文文本）
-    for (const key of ['scenario', 'fields', '{', '[', 'multi_select']) {
+    for (const key of ['purpose', 'fields', '{', '[', 'multi_select']) {
       expect(body.text()).not.toContain(key)
     }
     // 普通 BACKEND 工具卡不出只读卡（本消息域恰有 1 张只读卡）
@@ -1791,9 +1778,14 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
   it('r15：六态矩阵 —— 回合未结束时全部展开；loading 结束后全部折叠（aria-expanded=false）+ 摘要非空', async () => {
     const formArgs = JSON.stringify({
       form: {
-        scenario: 'CONFIRM',
-        title: '补充发布说明',
-        fields: [{ key: 'note', label: '说明', type: 'text', required: false }]
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{
+          key: 'defCodes',
+          label: '配置项',
+          type: 'multi_select',
+          required: true,
+          options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }]
+        }]
       }
     })
     const msg = buildMessage([
@@ -1801,8 +1793,8 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
       { kind: 'tool', seg: 1, toolCallId: 't-no', name: 'start_publish', kind2: 'CONFIRM', status: 'rejected', args: '{"taskId":4}', requiresAction: false, decision: 'rejected' },
       { kind: 'tool', seg: 2, toolCallId: 't-exp', name: 'start_export', kind2: 'CONFIRM', status: 'expired', args: '{"taskId":5}', requiresAction: false },
       { kind: 'tool', seg: 3, toolCallId: 't-bad', name: 'start_publish', kind2: 'CONFIRM', status: 'failed', args: '{"taskId":6}', requiresAction: false, decision: 'approved', reason: '发布失败：目标库不可写' },
-      { kind: 'tool', seg: 4, toolCallId: 'g-ok', name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded', args: formArgs, requiresAction: false, submittedValues: { note: '已提交内容' } },
-      { kind: 'tool', seg: 5, toolCallId: 'g-no', name: 'generative_form', kind2: 'FRONTEND', status: 'cancelled', args: formArgs, requiresAction: false, submittedValues: { note: '半成品内容' } }
+      { kind: 'tool', seg: 4, toolCallId: 'g-ok', name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded', args: formArgs, requiresAction: false, submittedValues: { defCodes: ['HB'] } },
+      { kind: 'tool', seg: 5, toolCallId: 'g-no', name: 'generative_form', kind2: 'FRONTEND', status: 'cancelled', args: formArgs, requiresAction: false, submittedValues: { defCodes: ['HD'] } }
     ])
     const ids = ['t-ok', 't-no', 't-exp', 't-bad', 'g-ok', 'g-no']
     const store = useAiStore()
@@ -1828,8 +1820,8 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
       expect(wrapper.find(`[data-testid="ro-summary-${id}"]`).text().trim()).not.toBe('')
     }
     // 取消不拼接 / 不恢复未提交值（即使段上残留 submittedValues）
-    expect(wrapper.find('[data-testid="ro-summary-g-no"]').text()).not.toContain('半成品内容')
-    expect(wrapper.find('[data-testid="ro-summary-g-no"]').text()).not.toContain('说明 半成品')
+    expect(wrapper.find('[data-testid="ro-summary-g-no"]').text()).not.toContain('华东')
+    expect(wrapper.find('[data-testid="ro-summary-g-no"]').text()).not.toContain('配置项 华东')
     // 手动点击展开 / 再收起（已决卡用户优先）
     await wrapper.find('[data-testid="ro-toggle-t-no"]').trigger('click')
     expect(wrapper.find('[data-testid="ro-body-t-no"]').attributes('style') ?? '').not.toContain('display: none')
@@ -1870,41 +1862,102 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
         kind: 'tool', seg: 0, toolCallId: 'g9', name: 'generative_form', kind2: 'FRONTEND',
         status: 'cancelled', requiresAction: false,
         // 段上纵有残留值（异常/竞态），未提交收尾一律不记录
-        submittedValues: { note: '半成品内容', mode: 'safe' },
+        submittedValues: { defCodes: ['B'] },
         args: JSON.stringify({
           form: {
-            scenario: 'CONFIRM',
-            title: '补充发布说明',
-            fields: [
-              { key: 'note', label: '说明', type: 'text', required: false },
-              { key: 'mode', label: '模式', type: 'enum', required: false, options: [{ value: 'fast', label: '快速' }, { value: 'safe', label: '安全' }] }
-            ]
+            purpose: 'SELECT_DEFINITIONS',
+            fields: [{
+              key: 'defCodes',
+              label: '配置项',
+              type: 'multi_select',
+              required: true,
+              options: [{ value: 'A', label: '甲' }, { value: 'B', label: '乙' }]
+            }]
           }
         })
       }
     ])
     const wrapper = await mountPanel([msg], { realForm: true })
     expect(wrapper.find('[data-testid="ro-badge-g9"]').text()).toBe('已取消')
-    // r15：取消终态同样默认折叠（回合已结束）；摘要非空且不拼接任何未提交值
+    // r15：取消终态同样默认折叠（回合已结束）
     expect(wrapper.find('[data-testid="ro-body-g9"]').attributes('style') ?? '').toContain('display: none')
     expect(wrapper.find('[data-testid="ro-toggle-g9"]').attributes('aria-expanded')).toBe('false')
     // 未提交不记录：状态只在右标签；摘要明确「未提交」且不拼接任何残留值
-    expect(wrapper.find('[data-testid="ro-badge-g9"]').text()).toBe('已取消')
     const summary = wrapper.find('[data-testid="ro-summary-g9"]').text().trim()
     expect(summary).toBe('未提交，填写内容不作记录')
-    expect(summary).not.toContain('半成品内容')
-    expect(summary).not.toContain('安全')
-    // 手动展开：同一张表单回初始空态（残留提交值也不回填）
+    expect(summary).not.toContain('乙')
+    expect(summary).not.toContain('配置项 乙')
+    // 手动展开：同一张表单回初始空态
     await wrapper.find('[data-testid="ro-toggle-g9"]').trigger('click')
     const body = wrapper.find('[data-testid="ro-body-g9"]')
     expect(wrapper.find('[data-testid="ro-toggle-g9"]').attributes('aria-expanded')).toBe('true')
     expect(body.attributes('style') ?? '').not.toContain('display: none')
-    expect((body.find('input[type="text"]').element as HTMLInputElement).value).toBe('')
-    // 枚举回合法默认（首个选项），不是当时选中的 safe
-    expect((body.find('select').element as HTMLSelectElement).value).toBe('fast')
-    expect(body.text()).not.toContain('半成品内容')
+    const boxes = body.findAll('input[type="checkbox"]')
+    expect(boxes).toHaveLength(2)
+    expect(boxes.map((box) => (box.element as HTMLInputElement).checked)).toEqual([false, false])
     // 只读态零按钮
     expect(body.findAll('button')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('2A② 端到端：只读卡已挂载（无值）⇒ submittedValues 晚到，展开即重灌全量快照与提交值', async () => {
+    const msg = buildMessage([
+      {
+        kind: 'tool', seg: 0, toolCallId: 'g-late', name: 'generative_form', kind2: 'FRONTEND',
+        status: 'succeeded', requiresAction: false,
+        args: JSON.stringify({
+          form: {
+            purpose: 'SELECT_DEFINITIONS',
+            fields: [{
+              key: 'defCodes',
+              label: '配置项',
+              type: 'multi_select',
+              required: true,
+              options: [{ value: 'DEF_A', label: '配置 A' }, { value: 'DEF_B', label: '配置 B' }]
+            }]
+          }
+        })
+      }
+    ])
+    msg.id = 'a-late'
+    const defSelectorStub = {
+      name: 'DefSelector',
+      props: ['defs', 'modelValue', 'loading', 'disabled', 'showMeta', 'showIndex', 'showFilters'],
+      template: `<div class="def-selector-stub"
+        :data-defs="defs.map((d) => d.code).join(',')"
+        :data-names="defs.map((d) => d.name).join(',')"
+        :data-value="modelValue.join(',')"
+        :data-disabled="String(disabled)"
+      ><span v-for="def in defs" :key="def.code">{{ def.name }}</span></div>`
+    }
+    const wrapper = await mountPanel([msg], { realForm: true, stubs: { DefSelector: defSelectorStub } })
+    await wrapper.find('[data-testid="ro-toggle-g-late"]').trigger('click')
+    const body = () => wrapper.find('[data-testid="ro-body-g-late"]')
+
+    // 无提交值 ⇒ 无快照表，回退普通多选且全未选
+    expect(body().find('.def-selector-stub').exists()).toBe(false)
+    expect(body().findAll('input[type="checkbox"]').map((box) => (box.element as HTMLInputElement).checked))
+      .toEqual([false, false])
+
+    // POST 应答后写回（旧实现只写首宿主且 FormRenderer 不重灌 ⇒ 卡面停在空态）
+    useAiStore().writeSubmittedValues('g-late', {
+      defCodes: ['DEF_B'],
+      definitionDisplaySnapshot: [
+        { code: 'DEF_A', name: '定义甲', level: 'GLOBAL', description: '', selected: false },
+        { code: 'DEF_B', name: '定义乙', level: 'TAX_UNIT', description: '', selected: true }
+      ]
+    })
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+
+    const selector = body().get('.def-selector-stub')
+    expect(selector.attributes('data-defs')).toBe('DEF_A,DEF_B')
+    expect(selector.attributes('data-names')).toBe('定义甲,定义乙')
+    expect(selector.attributes('data-value')).toBe('DEF_B')
+    expect(selector.attributes('data-disabled')).toBe('true')
+    expect(body().text()).toContain('定义乙')
+    // 快照表接管后不再渲染回退用的裸复选框
+    expect(body().findAll('input[type="checkbox"]')).toHaveLength(0)
     wrapper.unmount()
   })
 
@@ -2146,56 +2199,6 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     wrapper.unmount()
   })
 
-  it('R-166B RC-1：GF 只读态摘要取 submittedValues（字段 label + 可读值），不出现表单 schema 键', async () => {
-    const withValues = buildMessage([
-      {
-        kind: 'tool', seg: 0, toolCallId: 'g1', name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded', requiresAction: false,
-        args: JSON.stringify({
-          form: {
-            scenario: 'export_query',
-            title: '导出参数',
-            fields: [
-              { key: 'region', label: '导出范围', type: 'enum', required: true },
-              { key: 'compress', label: '是否压缩', type: 'boolean', required: false },
-              { key: 'tags', label: '标签', type: 'multi_select', required: false },
-              { key: 'note', label: '备注', type: 'text', required: false }
-            ]
-          }
-        }),
-        submittedValues: { region: 'HB', compress: true, tags: ['A', 'B'], note: '备注文本' }
-      }
-    ])
-    withValues.id = 'a-gf-r166b'
-    // 无本地提交值（他端提交/超时收口）⇒ 降级为「表单已提交」，仍不得回落到 schema 键
-    const noValues = buildMessage([
-      {
-        kind: 'tool', seg: 0, toolCallId: 'g2', name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded', requiresAction: false,
-        args: JSON.stringify({ form: { scenario: 'export_query', fields: [{ key: 'region', label: '导出范围', type: 'enum', required: true }] } })
-      }
-    ])
-    noValues.id = 'a-gf-r166b-empty'
-
-    const wrapper = await mountPanel([withValues, noValues])
-    const receipts = wrapper.findAll('[data-testid="hitl-receipt"]')
-    expect(receipts).toHaveLength(2)
-
-    // 前三项「字段label 值」：布尔→是/否、数组→顿号列表，尾部省略号示意还有更多项
-    const summary = receipts[0]!.find('[data-testid="ro-summary-g1"]').text()
-    expect(summary).toBe('导出范围 HB，是否压缩 是，标签 A、B…')
-    // 任何路径不得把表单定义（scenario / title / fields / form）当摘要内容
-    for (const key of ['scenario', 'title', 'fields', 'form', 'enum', 'multi_select']) {
-      expect(summary).not.toContain(key)
-    }
-    expect(summary).not.toContain('=')
-
-    // 无本地提交值（他端提交/超时收口）⇒ 摘要为空、状态只由右标签「已提交」承担；卡体仍为原样只读（可展开）
-    expect(receipts[1]!.find('[data-testid="ro-badge-g2"]').text()).toBe('已提交')
-    expect(receipts[1]!.find('[data-testid="ro-summary-g2"]').text()).toBe('')
-    expect(wrapper.find('[data-testid="ro-toggle-g2"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.find('[data-testid="ro-body-g2"]').exists()).toBe(true)
-    wrapper.unmount()
-  })
-
   it('2A：徽标系决策态——approve 即显「已批准」；批准后失败仍读决策态；缺省回退 status', async () => {
     const running = buildMessage([
       { kind: 'tool', seg: 0, toolCallId: 'r1', name: 'start_publish', kind2: 'CONFIRM', status: 'running', args: '{"taskId":3}', requiresAction: false, decision: 'approved', decidedAt: 1_700_000_000_000 }
@@ -2281,12 +2284,16 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
 
 describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 右状态标签）', () => {
   const GF_FORM: FormSpec = {
-    scenario: 'CONFIRM',
+    purpose: 'SELECT_DEFINITIONS',
     title: '税务配置差异导出表单',
-    fields: [
-      { key: 'note', label: '说明', type: 'text', required: true },
-      { key: 'mode', label: '模式', type: 'enum', required: true, options: [{ value: 'fast', label: '快速' }] }
-    ]
+    fields: [{
+      key: 'defCodes',
+      label: '配置项',
+      type: 'multi_select',
+      required: true,
+      options: [{ value: 'A', label: '甲' }],
+      defaultValue: ['A']
+    }]
   }
   const GF_ARGS = JSON.stringify({ form: GF_FORM })
 
@@ -2912,7 +2919,17 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
       sessionId: store.sessionId,
       count: 1,
       messages: [
-        { type: 'ASSISTANT', text: '历史正文', toolCalls: calls, toolResponses: [], toolCallStates: states }
+        {
+          type: 'ASSISTANT',
+          text: '历史正文',
+          toolCalls: calls,
+          toolResponses: [],
+          toolCallStates: states,
+          segments: [
+            { kind: 'text', text: '历史正文', seq: '1' },
+            ...calls.map((call, index) => ({ kind: 'tool', toolCallId: call.id, seq: String(index + 2) }))
+          ]
+        }
       ]
     })
     api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
@@ -2944,17 +2961,22 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     wrapper.unmount()
   })
 
-  it('M1：submittedValues 限 FRONTEND 回读 —— GF 提交值可回溯；坏 JSON 兜底不伪造；CONFIRM 不读', async () => {
+  it('M1：submittedValues 回读 —— GF 提交值可回溯；坏 JSON 兜底不伪造；start_export 宿主卡允许回读', async () => {
     const gfArgs = JSON.stringify({
       form: {
-        scenario: 'export_query',
-        title: '导出参数',
-        fields: [{ key: 'region', label: '导出范围', type: 'enum', required: true, options: [{ value: 'HB', label: '华北' }] }]
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{
+          key: 'defCodes',
+          label: '导出范围',
+          type: 'multi_select',
+          required: true,
+          options: [{ value: 'HB', label: '华北' }]
+        }]
       }
     })
     const store = historyWith(
       {
-        'g1': { status: 'FRONTEND_RESULT', kind: 'FRONTEND', decision: 'approved', submittedValues: '{"region":"HB"}' },
+        'g1': { status: 'FRONTEND_RESULT', kind: 'FRONTEND', decision: 'approved', submittedValues: '{"defCodes":["HB"]}' },
         'g2': { status: 'FRONTEND_RESULT', kind: 'FRONTEND', submittedValues: 'not-json{' },
         'c1': { status: 'EXECUTED', kind: 'CONFIRM', decision: 'approved', submittedValues: '{"taskId":3}' }
       },
@@ -2969,25 +2991,28 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     const g1 = parts.find((p) => p.toolCallId === 'g1')!
     const g2 = parts.find((p) => p.toolCallId === 'g2')!
     const c1 = parts.find((p) => p.toolCallId === 'c1')!
-    expect(g1.submittedValues).toEqual({ region: 'HB' }) // JSON.parse 成功
+    expect(g1.submittedValues).toEqual({ defCodes: ['HB'] }) // JSON.parse 成功
     expect(g2.submittedValues).toBeUndefined() // 坏 JSON 兜底（不伪造提交值）
-    expect(c1.submittedValues).toBeUndefined() // 限 FRONTEND：CONFIRM 的 submittedValues 不回读
+    expect(c1.submittedValues).toEqual({ taskId: 3 }) // start_export 宿主筛选卡允许回读提交值
 
     const wrapper = await mountPanel(store.messages, { realForm: true })
     expect(wrapper.findAll('[data-testid="hitl-receipt"]')).toHaveLength(3)
-    // g1：有提交值 ⇒ 同一张表单值回填（只读 select 选中 HB）
+    // g1：有提交值 ⇒ 同一张表单值回填（只读多选选中 HB）
     await wrapper.find('[data-testid="ro-toggle-g1"]').trigger('click')
     const g1Body = wrapper.find('[data-testid="ro-body-g1"]')
-    expect((g1Body.find('select').element as HTMLSelectElement).value).toBe('HB')
-    expect(g1Body.find('select').attributes('disabled')).toBeDefined()
+    const g1Boxes = g1Body.findAll('input[type="checkbox"]')
+    expect(g1Boxes).toHaveLength(1)
+    expect((g1Boxes[0]!.element as HTMLInputElement).checked).toBe(true)
+    expect(g1Boxes[0]!.attributes('disabled')).toBeDefined()
     // g2：提交值解析失败 ⇒ 仍渲同一张表单（回落初始态），不伪造提交值
     await wrapper.find('[data-testid="ro-toggle-g2"]').trigger('click')
     const g2Body = wrapper.find('[data-testid="ro-body-g2"]')
     expect(g2Body.find('[data-testid="gf-fields"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="ro-toggle-g2"]').attributes('disabled')).toBeUndefined()
-    // c1：CONFIRM 只读体渲 args（不读 submittedValues）；成功终态默认折叠 ⇒ 点击展开
+    // c1：CONFIRM 只读体渲业务化字段行；成功终态默认折叠 ⇒ 点击展开
     await wrapper.find('[data-testid="ro-toggle-c1"]').trigger('click')
-    expect(wrapper.find('[data-testid="ro-body-c1"]').text()).toContain('taskId')
+    expect(wrapper.find('[data-testid="ro-body-c1"]').text()).toContain('任务')
+    expect(wrapper.find('[data-testid="ro-body-c1"]').text()).toContain('3')
     expect(wrapper.find('[data-testid="ro-body-c1"]').text()).not.toContain('HB')
     wrapper.unmount()
   })
@@ -3795,38 +3820,6 @@ describe('R-163B：视觉对齐 demo v6（样式生效 + 横滚止血）', () =>
  * 其余用例把 FormRenderer 走 `true` 桩（本仓只关心挂载与宿主条件），本组**直接挂真身**锁内部结构。
  */
 describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 收口', () => {
-  /** 六型齐备的 GF schema（用于把六型控件一次全渲出来）。 */
-  const GF_SCHEMA: FormSpec = {
-    scenario: 'CONFIRM',
-    title: '需要你补充两个参数',
-    fields: [
-      { key: 'name', label: '任务名', type: 'text', required: true, placeholder: '请输入任务名' },
-      { key: 'interval', label: '执行间隔（秒）', type: 'number', required: true },
-      { key: 'dryRun', label: '预演', type: 'boolean', required: false },
-      { key: 'startAt', label: '开始日期', type: 'date', required: false },
-      {
-        key: 'mode',
-        label: '执行模式',
-        type: 'enum',
-        required: true,
-        options: [{ value: 'fast', label: '快速' }, { value: 'safe' }]
-      },
-      {
-        key: 'tags',
-        label: '标签',
-        type: 'multi_select',
-        required: false,
-        options: [{ value: 'a', label: '甲' }, { value: 'b' }]
-      }
-    ]
-  }
-
-  function mountGf(overrides: Partial<{ submitting: boolean; error: string | null }> = {}) {
-    return mount(FormRenderer, {
-      props: { schema: GF_SCHEMA, submitting: false, error: null, ...overrides }
-    })
-  }
-
   /** 阶段一挂载：health 按用例预置（ok / 未探测 / 探测报错），loading/suspended 一并预置。 */
   async function mountPhase1(init: {
     loading?: boolean
@@ -4474,265 +4467,68 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     wrapper.unmount()
   })
 
-  it('GF 表单卡：容器/卡头/字段体/footer 四段 v7 结构；六型控件全原生（el-* 零残留）', () => {
-    const wrapper = mountGf()
-    const card = wrapper.element as HTMLElement
-    for (const cls of ['border-solid', 'border-[#e3e6ea]', 'rounded-[10px]', 'bg-white', 'overflow-hidden', 'mb-2.5']) {
-      expect(card.className).toContain(cls)
-    }
-
-    // 卡头：▤ + 标题 + 场景胶囊（右贴）
-    const head = card.children[0] as HTMLElement
-    for (const cls of ['px-[11px]', 'py-[9px]', 'border-b', 'border-[#eef0f3]', 'bg-[#f6f7f9]', 'text-[12.8px]', '[font-weight:650]']) {
-      expect(head.className).toContain(cls)
-    }
-    expect(head.textContent).toContain('需要你补充两个参数')
-    const chip = head.children[head.children.length - 1] as HTMLElement
-    expect(chip.textContent).toBe('信息确认')
-    for (const cls of ['ml-auto', 'text-[9.5px]', 'rounded-[5px]', 'bg-[#eff4ff]']) {
-      expect(chip.className).toContain(cls)
-    }
-
-    // 字段体
-    const body = card.children[1] as HTMLElement
-    expect(body.className).toContain('p-[11px]')
-
-    // label 口径（12.2px #57606a + mb 4px）
-    const label = wrapper.find('div > label.block')
-    expect(label.classes()).toEqual(expect.arrayContaining(['block', 'text-[12.2px]', 'mb-[4px]', 'text-[#57606a]']))
-
-    // 六型控件：原生 input/select/checkbox，无一个 EP 控件
-    const text = wrapper.find('input[type="text"]')
-    expect(text.classes()).toEqual(expect.arrayContaining(['w-full', 'rounded-[8px]', 'px-[9px]', 'py-[6px]', 'text-[13px]', 'border-solid', 'border-[#e3e6ea]', 'bg-white']))
-    expect(wrapper.find('input[type="number"]').exists()).toBe(true)
-    expect(wrapper.find('input[type="date"]').exists()).toBe(true)
-    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(3) // 1 布尔开关 + 2 多选胶囊
-    expect(wrapper.findAll('select')).toHaveLength(1)
-    expect(wrapper.html()).not.toContain('<el-')
-
-    // 双钮（去超时裁决后无时限脚注）
-    const cancel = wrapper.find('[data-testid="gf-cancel"]')
-    const submit = wrapper.find('[data-testid="gf-submit"]')
-    expect(cancel.element.tagName).toBe('BUTTON')
-    expect(submit.element.tagName).toBe('BUTTON')
-    expect(cancel.classes()).toEqual(expect.arrayContaining(['rounded-[8px]', 'px-[13px]', 'py-[5px]', 'text-[12.6px]', 'bg-white', 'border-[#e3e6ea]']))
-    // R-165 S5a 项 10：提交钮撤 ml-auto（操作行 justify-end gap-2 相邻右对齐），取消在左相邻
-    expect(submit.classes()).toEqual(expect.arrayContaining(['bg-[#2563eb]', 'text-white']))
-    expect(submit.classes()).not.toContain('ml-auto')
-    const actRow = submit.element.parentElement as HTMLElement
-    expect(actRow.className).toContain('justify-end')
-    expect(actRow.className).toContain('gap-2')
-    expect(cancel.element.parentElement).toBe(actRow)
-    expect(submit.text()).toBe('提交')
-    // 去超时裁决：时限脚注整块退役（表单一直可填）
-    expect(wrapper.find('[data-testid="gf-deadline"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('剩余填写时间')
-    expect(wrapper.text()).not.toContain('已超时，表单不可再提交')
-    wrapper.unmount()
-  })
-
-  it('GF 表单卡：必填未填 ⇒ 字段红框 + 字段下 .fmsg；填齐 ⇒ 提交值上抛（无本地超时态）', async () => {
-    const wrapper = mountGf()
-    await wrapper.find('[data-testid="gf-submit"]').trigger('click')
-    await wrapper.vm.$nextTick()
-
-    const name = wrapper.find('input[type="text"]')
-    expect(name.classes()).toEqual(expect.arrayContaining(['border-[#c0392b]', 'bg-[#fdf1ef]']))
-    const label = wrapper.find('div > label.block')
-    expect(label.classes()).toContain('text-[#c0392b]')
-    const msg = wrapper.findAll('span').find((item) => item.text().includes('「任务名」为必填项'))
-    expect(msg).toBeTruthy()
-    expect(msg!.classes()).toEqual(expect.arrayContaining(['text-[11.8px]', 'text-[#c0392b]', 'bg-[#fdf1ef]', 'border-[#f0d5d0]', 'rounded-[6px]']))
-    // 可归属问题只落字段级，卡级错误条不重复承载
-    expect(wrapper.find('[data-testid="gf-error"]').exists()).toBe(false)
-
-    await name.setValue('数据同步')
-    await wrapper.find('input[type="number"]').setValue('300')
-    await wrapper.find('select').setValue('fast')
-    await wrapper.find('[data-testid="gf-submit"]').trigger('click')
-    const submitted = wrapper.emitted('submit')
-    expect(submitted).toBeTruthy()
-    // L-76 语义变更（裁定：前端丢弃空串可选值）：可选日期留空 = 未填 ⇒ 不提交该键
-    // （旧断言把 `startAt: ''` 一起上送，正是「表单认为没填、后端按类型判 400」的成因）。
-    expect(submitted![0][0]).toEqual({
-      name: '数据同步',
-      interval: '300',
-      dryRun: false,
-      mode: 'fast',
-      tags: []
-    })
-    expect(Object.prototype.hasOwnProperty.call(submitted![0][0] as Record<string, unknown>, 'startAt')).toBe(false)
-    wrapper.unmount()
-
-    // 后端拒绝说明（FORM_RESULT_REJECTED）落卡级错误条
-    const rejected = mountGf({ error: '服务端拒绝：执行间隔过大' })
-    const bar = rejected.find('[data-testid="gf-error"]')
-    expect(bar.exists()).toBe(true)
-    expect(bar.text()).toContain('服务端拒绝：执行间隔过大')
-    expect(bar.classes()).toEqual(expect.arrayContaining(['text-[#c0392b]', 'bg-[#fdf1ef]', 'border-[#f0d5d0]']))
-    rejected.unmount()
-
-    // 去超时裁决：任何时刻都不出现「已超时」态，提交钮不被本地时限置灰
-    const alwaysOpen = mountGf()
-    expect(alwaysOpen.find('[data-testid="gf-deadline"]').exists()).toBe(false)
-    expect(alwaysOpen.find('[data-testid="gf-submit"]').attributes('disabled')).toBeUndefined()
-    alwaysOpen.unmount()
-  })
-
-  it('2A 缺陷②：enum 初值合法默认（缺省 / 非法 defaultValue ⇒ 首个选项；合法 defaultValue 保留）', () => {
-    const schemaWith = (extra: Record<string, unknown>): FormSpec => ({
-      scenario: 'CONFIRM',
-      title: '枚举初值',
-      fields: [{
-        key: 'mode',
-        label: '执行模式',
-        type: 'enum',
-        required: true,
-        options: [{ value: 'fast', label: '快速' }, { value: 'safe', label: '安全' }],
-        ...extra
-      }]
-    })
-    const mountWith = (schema: FormSpec) => mount(FormRenderer, {
-      props: { schema, submitting: false, error: null }
-    })
-    // 缺省 ⇒ 首个选项（不落空串 / 不落「请选择…」非法初态）
-    const none = mountWith(schemaWith({}))
-    expect((none.find('select').element as HTMLSelectElement).value).toBe('fast')
-    none.unmount()
-    // 非法 defaultValue ⇒ 首个选项
-    const illegal = mountWith(schemaWith({ defaultValue: 'nope' }))
-    expect((illegal.find('select').element as HTMLSelectElement).value).toBe('fast')
-    illegal.unmount()
-    // 合法 defaultValue 照原样保留
-    const legal = mountWith(schemaWith({ defaultValue: 'safe' }))
-    expect((legal.find('select').element as HTMLSelectElement).value).toBe('safe')
-    legal.unmount()
-  })
-
-  it('2A② 缺陷①：readonly 挂载时值未到 ⇒ 回落默认；值后到 ⇒ 六型控件全部重灌真值（只读先到）', async () => {
-    const wrapper = mount(FormRenderer, {
-      props: {
-        schema: GF_SCHEMA,
-        submitting: false,
-        error: null,
-        readonly: true,
-        initialValues: null
+  const FIELD_SCHEMA: FormSpec = {
+    title: '导出参数',
+    fields: [
+      {key: 'name', label: '名称', type: 'text', required: true},
+      {
+        key: 'mode', label: '模式', type: 'enum', required: true,
+        options: [{value: 'fast', label: '快速'}, {value: 'safe', label: '安全'}]
       }
+    ]
+  }
+
+  it('2A② 缺陷①：readonly 挂载时值未到 ⇒ 回落默认；值后到 ⇒ 控件重灌真值（只读先到）', async () => {
+    const wrapper = mount(FormRenderer, {
+      props: {schema: FIELD_SCHEMA, submitting: false, error: null, readonly: true, initialValues: null}
     })
     const read = () => ({
       text: (wrapper.find('input[type="text"]').element as HTMLInputElement).value,
-      number: (wrapper.find('input[type="number"]').element as HTMLInputElement).value,
-      date: (wrapper.find('input[type="date"]').element as HTMLInputElement).value,
-      select: (wrapper.find('select').element as HTMLSelectElement).value,
-      boxes: wrapper.findAll('input[type="checkbox"]').map((box) => (box.element as HTMLInputElement).checked)
+      select: (wrapper.find('select').element as HTMLSelectElement).value
     })
 
-    // 挂载即只读但值未到：六型回落 schema 初始态（枚举 = 首个合法选项，布尔 = false）
-    expect(read()).toEqual({ text: '', number: '', date: '', select: 'fast', boxes: [false, false, false] })
+    expect(read()).toEqual({text: '', select: 'fast'})
 
-    // POST 后 submittedValues 晚于挂载到达 ⇒ 只读卡必须重灌真值（旧实现 model 停留在初始态）
-    await wrapper.setProps({
-      initialValues: {
-        name: '季度导出',
-        interval: '30',
-        dryRun: true,
-        startAt: '2026-10-19',
-        mode: 'safe',
-        tags: ['a', 'b']
-      }
-    })
-    expect(read()).toEqual({
-      text: '季度导出',
-      number: '30',
-      date: '2026-10-19',
-      select: 'safe',
-      boxes: [true, true, true]
-    })
+    await wrapper.setProps({initialValues: {name: '季度导出', mode: 'safe'}})
+    expect(read()).toEqual({text: '季度导出', select: 'safe'})
     expect(wrapper.findAll('input, select').every((control) => control.attributes('disabled') !== undefined)).toBe(true)
     wrapper.unmount()
   })
 
-  it('2A② 缺陷①：editable 本地输入不被 initialValues 变化覆盖；readonly 后到 ⇒ 以提交值为准（值先到）', async () => {
+  it('2A② 缺陷①：editable 本地输入不被 initialValues 变化覆盖；readonly 后到 ⇒ 以提交值为准', async () => {
     const wrapper = mount(FormRenderer, {
-      props: {
-        schema: GF_SCHEMA,
-        submitting: false,
-        error: null,
-        readonly: false,
-        initialValues: null
-      }
+      props: {schema: FIELD_SCHEMA, submitting: false, error: null, readonly: false, initialValues: null}
     })
     const text = wrapper.find('input[type="text"]')
     const select = () => wrapper.find('select').element as HTMLSelectElement
     await text.setValue('本地草稿')
 
-    // 编辑态：initialValues 变化（如他端/预填数据晚到）不得覆盖用户正在输入的内容
-    await wrapper.setProps({ initialValues: { name: '服务端值', mode: 'safe', tags: ['b'] } })
+    await wrapper.setProps({initialValues: {name: '服务端值', mode: 'safe'}})
     expect((text.element as HTMLInputElement).value).toBe('本地草稿')
     expect(select().value).toBe('fast')
 
-    // 只读后到：同一张表单锁定并回填提交值（用户本地草稿让位于已提交事实）
-    await wrapper.setProps({ readonly: true })
+    await wrapper.setProps({readonly: true})
     expect((text.element as HTMLInputElement).value).toBe('服务端值')
     expect(select().value).toBe('safe')
     expect(wrapper.findAll('[data-testid="gf-submit"]')).toHaveLength(0)
     wrapper.unmount()
   })
 
-  it('2A② 缺陷①：readonly 下 initialValues 从有到无（取消/超时收尾）⇒ 回落默认，不保留半成品', async () => {
+  it('2A② 缺陷①：readonly 下 initialValues 从有到无 ⇒ 回落默认，不保留半成品', async () => {
     const wrapper = mount(FormRenderer, {
       props: {
-        schema: GF_SCHEMA,
+        schema: FIELD_SCHEMA,
         submitting: false,
         error: null,
         readonly: true,
-        initialValues: { name: '已提交', mode: 'safe' }
+        initialValues: {name: '已提交', mode: 'safe'}
       }
     })
     const name = () => (wrapper.find('input[type="text"]').element as HTMLInputElement).value
     expect(name()).toBe('已提交')
-    await wrapper.setProps({ initialValues: null })
+    await wrapper.setProps({initialValues: null})
     expect(name()).toBe('')
     expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('fast')
-    wrapper.unmount()
-  })
-
-  it('2A② 缺陷①端到端：只读卡已挂载（无值）⇒ submittedValues 后到，展开即显示提交值', async () => {
-    const args = JSON.stringify({
-      form: {
-        scenario: 'export_query',
-        title: '导出参数',
-        fields: [
-          {
-            key: 'region',
-            label: '导出范围',
-            type: 'enum',
-            required: true,
-            options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }]
-          },
-          { key: 'note', label: '说明', type: 'text', required: false }
-        ]
-      }
-    })
-    const msg = buildMessage([
-      {
-        kind: 'tool', seg: 0, toolCallId: 'g-late', name: 'generative_form', kind2: 'FRONTEND',
-        status: 'succeeded', args, requiresAction: false
-      }
-    ])
-    msg.id = 'a-late'
-    const wrapper = await mountPanel([msg], { realForm: true })
-    await wrapper.find('[data-testid="ro-toggle-g-late"]').trigger('click')
-    const body = () => wrapper.find('[data-testid="ro-body-g-late"]')
-    expect((body().find('select').element as HTMLSelectElement).value).toBe('HB')
-    expect((body().find('input[type="text"]').element as HTMLInputElement).value).toBe('')
-
-    // POST 应答后写回（旧实现：store 只写首宿主且 FormRenderer 不重灌 ⇒ 卡面停在默认值）
-    useAiStore().writeSubmittedValues('g-late', { region: 'HD', note: '晚到值' })
-    await wrapper.vm.$nextTick()
-    expect((body().find('select').element as HTMLSelectElement).value).toBe('HD')
-    expect((body().find('input[type="text"]').element as HTMLInputElement).value).toBe('晚到值')
-    expect(body().text()).toContain('华东')
     wrapper.unmount()
   })
 
@@ -5944,7 +5740,16 @@ describe('问题4 composer v2 阶段二：store send outcome 映射', () => {
         runId: 'run-gf',
         toolCallId: 'gf-keep',
         name: 'generative_form',
-        args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
+        args: JSON.stringify({ form: {
+          purpose: 'SELECT_DEFINITIONS',
+          fields: [{
+            key: 'defCodes',
+            label: '配置项',
+            type: 'multi_select',
+            required: true,
+            options: [{ value: 'DEF_A', label: '配置 A' }]
+          }]
+        } }),
         seq: '2'
       })
       handlers?.onClose?.({ terminal: false, reconnects: 2, reason: '重挂耗尽' })

@@ -8,6 +8,8 @@ import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.context.ContextLimitResolver;
+import com.example.configmgr.ai.form.FormPurposes;
+import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
@@ -130,7 +132,7 @@ import java.util.concurrent.RejectedExecutionException;
  * <tr><td>{@code GET /api/ai/history/{sessionId}}</td><td>用户展示历史（transcript，唯一读源）</td></tr>
  * <tr><td>{@code DELETE /api/ai/session/{sessionId}}</td>
  * <td><b>完整会话销毁</b>：删除该会话全部 AI 数据（记忆/run 13 键/
- * 上下文/附件/反馈/会话索引），业务数据不碰；幂等 200，Redis 不可用 503，
+ * 上下文/反馈/会话索引），业务数据不碰；幂等 200，Redis 不可用 503，
  * 有活跃 run 时先取消、其 13 键延后（{@code complete=false} + {@code deferred}），不 409</td></tr>
  * <tr><td>{@code GET /api/ai/health}</td><td>AI 可用性/模型名/记忆后端（供前端降级提示）</td></tr>
  * </table>
@@ -947,6 +949,11 @@ public class AiController {
             "recentActions", "dataVersion", "contractVersion");
 
     /**
+     * 选择表单回灌的序列化外壳开销：快照键、冒号、逗号与最外层花括号（按字节级上界取整）。
+     */
+    private static final int SNAPSHOT_ENVELOPE_OVERHEAD = 32;
+
+    /**
      * 页面事实合并：页面/步骤与任务绑定取客户端当前值；换任务时旧任务槽位、候选和发布模式一并作废。
      * 同一任务的重复回灌仍保留服务端任务事实与已有发布模式，避免无意翻转预检输入。
      */
@@ -1004,7 +1011,6 @@ public class AiController {
             return confirmationReason.rejection();
         }
         this.runStore.touchActiveRun(request.runId());
-        this.confirmGate.touchSuspendedResources(request.runId());
         PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
         PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_CONFIRM);
         if (wrongKind != null) {
@@ -1102,7 +1108,6 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
         }
         this.runStore.touchActiveRun(request.runId());
-        this.confirmGate.touchSuspendedResources(request.runId());
         boolean cancelled = Boolean.TRUE.equals(request.cancelled());
         PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
         PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_FRONTEND);
@@ -1133,23 +1138,24 @@ public class AiController {
     private FrontendResultPayload prepareFrontendResult(FrontendToolResultRequest request, PendingToolCall entry,
                                                         boolean cancelled) {
         int callbackMaxChars = this.properties.getResultBudget().getCallback().getMaxChars();
+        int limit = resultLimitFor(entry, callbackMaxChars);
         String result = request.result();
         int originalChars = result == null ? 0 : result.length();
-        if (result != null && originalChars > callbackMaxChars && isStructuredOversize(entry, result) && !cancelled) {
+        if (result != null && originalChars > limit && isStructuredOversize(entry, result) && !cancelled) {
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.FRONTEND_RESULT_TOO_LARGE, null, request.runId(),
-                    "chars", originalChars, "limit", callbackMaxChars, "name", entry.getName(), "kind", entry.getKind());
+                    "chars", originalChars, "limit", limit, "name", entry.getName(), "kind", entry.getKind());
             log.info("structured frontend result oversized; rejected without persisting runId={} toolCallId={} tool={} chars={} limit={}",
-                    request.runId(), request.toolCallId(), entry.getName(), originalChars, callbackMaxChars);
+                    request.runId(), request.toolCallId(), entry.getName(), originalChars, limit);
             return new FrontendResultPayload(json(HttpStatus.BAD_REQUEST, frontendResultTooLarge(request.runId(),
-                    request.toolCallId(), entry, originalChars, callbackMaxChars)), null, false, originalChars, originalChars);
+                    request.toolCallId(), entry, originalChars, limit)), null, false, originalChars, originalChars);
         }
-        if (result == null || result.length() <= callbackMaxChars) {
+        if (result == null || result.length() <= limit) {
             return new FrontendResultPayload(null, result, false, originalChars, originalChars);
         }
-        String notice = "结果过长已截断：原 " + originalChars + " 字符，上限 " + callbackMaxChars
+        String notice = "结果过长已截断：原 " + originalChars + " 字符，上限 " + limit
                 + " 字符；strategy=" + TruncationContract.STRATEGY_HEAD;
         String marker = "…（" + notice + "）";
-        int budget = Math.max(0, callbackMaxChars - marker.length());
+        int budget = Math.max(0, limit - marker.length());
         int end = Math.min(budget, result.length());
         if (end > 0 && Character.isHighSurrogate(result.charAt(end - 1))) {
             end--;
@@ -1159,8 +1165,34 @@ public class AiController {
             this.securityEvents.payloadTruncated();
         }
         log.info("frontend tool result truncated runId={} toolCallId={} originalChars={} limit={}", request.runId(),
-                request.toolCallId(), originalChars, callbackMaxChars);
+                request.toolCallId(), originalChars, limit);
         return new FrontendResultPayload(null, result, true, originalChars, result.length());
+    }
+
+    /**
+     * 回灌上限：普通工具沿用 callback 上限；配置项选择表单额外给展示快照留独立预算
+     * （快照自身由 {@code GenerativeFormRules} 按行数/字段/JSON 开销复核）。
+     */
+    private int resultLimitFor(PendingToolCall entry, int callbackMaxChars) {
+        if (entry == null || !GenerativeFormRules.TOOL_NAME.equals(entry.getName())
+                || !isSelectionArguments(entry.getArguments())) {
+            return callbackMaxChars;
+        }
+        // 合法上限 = 普通字段 8KB + 快照独立预算 + 快照键/冒号/逗号/外层花括号的序列化开销。
+        long extended = (long) callbackMaxChars + GenerativeFormRules.MAX_SNAPSHOT_CHARS
+                + SNAPSHOT_ENVELOPE_OVERHEAD;
+        return extended > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) extended;
+    }
+
+    private boolean isSelectionArguments(String argumentsJson) {
+        if (StringUtils.isBlank(argumentsJson)) {
+            return false;
+        }
+        try {
+            return FormPurposes.isSelection(AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson).path("form"));
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     private ConfirmGate.Submission submitFrontendResult(FrontendToolResultRequest request, String result,
@@ -1294,7 +1326,6 @@ public class AiController {
             return this.preparingOrUnknown(runId);
         }
         this.runStore.touchActiveRun(snapshot);
-        this.confirmGate.touchSuspendedResources(runId);
         return null;
     }
 
@@ -2182,7 +2213,6 @@ public class AiController {
         body.put("snapshotStatus", snapshot.getStatus());
         body.put("context", snapshot.getContext());
         this.runStore.touchActiveRun(snapshot);
-        this.confirmGate.touchSuspendedResources(runId);
         Long snapshotRemainingMs = this.runStore.runKeyTtlRemainingMs(runId);
         Long snapshotExpiresAt = snapshotRemainingMs == null ? null
                 : Long.valueOf(System.currentTimeMillis() + snapshotRemainingMs);

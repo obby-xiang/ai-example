@@ -61,7 +61,13 @@ function confirmEntry(toolCallId: string, extra: Partial<AiRunCurrentEntry> = {}
   return { toolCallId, entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', ...extra }
 }
 
-const GF_ARGS = JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } })
+const GF_ARGS = JSON.stringify({ form: {
+  purpose: 'SELECT_DEFINITIONS',
+  fields: [{
+    key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+    options: [{value: 'A', label: '甲'}]
+  }]
+} })
 
 function gfEntry(toolCallId: string, extra: Partial<AiRunCurrentEntry> = {}): AiRunCurrentEntry {
   return { toolCallId, entryStatus: 'PENDING', kind: 'FRONTEND', name: 'generative_form', arguments: GF_ARGS, ...extra }

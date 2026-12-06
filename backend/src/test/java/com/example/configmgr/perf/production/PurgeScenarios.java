@@ -3,7 +3,6 @@ package com.example.configmgr.perf.production;
 import java.time.Duration;
 import java.util.List;
 
-import com.example.configmgr.ai.form.FormAttachmentStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -17,7 +16,6 @@ import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.session.SessionPurgePendingStore;
 import com.example.configmgr.ai.session.SessionPurgeRetryRunner;
 import com.example.configmgr.ai.tenant.TenantUser;
-import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.perf.redis.Manifest;
 import org.springframework.ai.chat.messages.UserMessage;
 
@@ -292,11 +290,9 @@ final class PurgeScenarios {
 		SessionPurgeDatabase database = mock(SessionPurgeDatabase.class);
 		when(database.snapshot(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Snapshot(0));
 		when(database.delete(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Deleted(0));
-		FormAttachmentStore attachments = mock(FormAttachmentStore.class);
-		when(attachments.findBySessionId(anyString())).thenReturn(List.of());
 		AiSessionPurgeService purge = new AiSessionPurgeService(support.redis, runStore,
 				new SessionGate(support.redis, support.aiProperties), new CancellationRegistry(support.redis,
-						support.aiProperties), memory, attachments, mock(FileStorageService.class), database, guard, pending,
+						support.aiProperties), memory, database, guard, pending,
 				support.aiProperties, Duration.ZERO);
 		return new Fixture(runStore, purge, pending, guard, memory, leases);
 	}

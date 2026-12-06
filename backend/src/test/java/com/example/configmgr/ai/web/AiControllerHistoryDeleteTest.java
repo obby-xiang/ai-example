@@ -2,7 +2,6 @@ package com.example.configmgr.ai.web;
 
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.session.AiSessionPurgeService;
-import com.example.configmgr.ai.session.AiSessionPurgeService.AttachmentView;
 import com.example.configmgr.ai.session.AiSessionPurgeService.ClientCleanup;
 import com.example.configmgr.ai.session.AiSessionPurgeService.ContextView;
 import com.example.configmgr.ai.session.AiSessionPurgeService.DeferredView;
@@ -136,7 +135,7 @@ class AiControllerHistoryDeleteTest {
 				new MemoryView(found, found ? 1 : 0, true),
 				new TranscriptView(found, found ? 1 : 0, true),
 				List.of(new RunView("r-0", "DONE", false, true, false)), deferred,
-				new ContextView(true, true, true, 3), new AttachmentView(0, 0, 0, List.of()),
+				new ContextView(true, true, true, 3),
 				new SessionView(true, true), new ClientCleanup("ai-mirror:1:101:1001", "cm.ai.form.draft.1:101.",
 						List.of()),
 				List.of(), List.of());

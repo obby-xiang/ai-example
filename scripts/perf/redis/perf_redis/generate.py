@@ -12,7 +12,6 @@ Every value written here has the shape produced by the real services:
   * ai:tx:*                          HASH entries + :order ZSET + :meta HASH
   * ai:ctx:* + ai:ctx:archive:*      HASH + STRING archives
   * ai:session:* / current / runs / active / lock
-  * ai:form:att:*                    created through the real upload endpoint only
 
 Only PERF_NAMESPACE-derived session keys and their own run index members are touched.
 """
@@ -93,20 +92,19 @@ def _frame_entries(count: int, terminal: str, gap: bool, terminal_type: str) -> 
     return entries
 
 
-def _form_arguments(field_count: int) -> str:
-    fields = []
-    for index in range(1, max(1, field_count) + 1):
-        fields.append({
-            "key": "evidence%d" % index,
-            "type": "attachment",
-            "label": "Perf evidence %d" % index,
-            "required": False,
-        })
+def _form_arguments() -> str:
     return json.dumps({
         "form": {
-            "title": "Perf attachment form",
-            "scenario": "FILTER",
-            "fields": fields,
+            "purpose": "SELECT_DEFINITIONS",
+            "title": "Perf 配置选择",
+            "fields": [{
+                "key": "defCodes",
+                "label": "配置项",
+                "type": "multi_select",
+                "required": True,
+                "options": [{"value": "PERF_A", "label": "Perf A"}],
+                "defaultValue": [],
+            }],
         }
     }, ensure_ascii=False)
 
@@ -203,7 +201,7 @@ def _write_run(ops: RedisOps, cfg: Config, run_id: str, session_id: str, spec: D
         if index == 0 and pending_fields > 0:
             name = "generative_form"
             kind = "FRONTEND"
-            arguments = _form_arguments(pending_fields)
+            arguments = _form_arguments()
         else:
             name = "start_export"
             kind = "CONFIRM"
@@ -292,43 +290,6 @@ def _write_run(ops: RedisOps, cfg: Config, run_id: str, session_id: str, spec: D
     }
 
 
-def _upload_attachments(cfg: Config, api: ApiClient, ops: RedisOps, session_id: str, run_id: str,
-                        count: int, field_count: int) -> List[Dict[str, str]]:
-    uploaded: List[Dict[str, str]] = []
-    for index in range(1, count + 1):
-        field_key = "evidence%d" % index
-        filename = "perf-%s-%d.txt" % (session_id, index)
-        content = ("perf attachment %d for %s\n" % (index, session_id)).encode("utf-8")
-        result = api.upload_attachment(run_id, M.tool_call_id(run_id, 0), session_id, field_key,
-                                       filename, content, "text/plain")
-        business = result.get("business") or {}
-        file_id = business.get("fileId") if isinstance(business, dict) else None
-        if not result.get("ok") or not file_id:
-            uploaded.append({
-                "file_id": "",
-                "field_key": field_key,
-                "error": "upload failed status=%s transport_error=%s" % (
-                    result.get("status"), result.get("transport_error", "")),
-            })
-            continue
-        storage_key = ""
-        try:
-            registration_key = K.attachment_registration_key(str(file_id), cfg.tenant_id, cfg.user_id)
-            raw = ops.get_str(registration_key)
-            if raw:
-                parsed = json.loads(raw)
-                storage_key = str(parsed.get("storagePath") or "")
-        except Exception:
-            storage_key = ""
-        uploaded.append({
-            "file_id": str(file_id),
-            "field_key": field_key,
-            "storage_key": storage_key,
-            "size": str(len(content)),
-        })
-    return uploaded
-
-
 def generate_copy(cfg: Config, ops: RedisOps, api: Optional[ApiClient], scenario: str,
                   plan: Dict[str, object], copy_name: str) -> Dict[str, object]:
     ttl = int(plan.get("initial_ttl_seconds") or cfg.key_ttl_seconds)
@@ -348,7 +309,6 @@ def generate_copy(cfg: Config, ops: RedisOps, api: Optional[ApiClient], scenario
         "ctx_turn_no": plan.get("ctx_turn_no"),
         "transcript_entries": int(plan.get("transcript_entries", 0)),
         "memory_messages": int(plan.get("memory_messages", 0)),
-        "attachments": [],
         "feedback": [],
         "errors": [],
     }
@@ -493,18 +453,7 @@ def generate_copy(cfg: Config, ops: RedisOps, api: Optional[ApiClient], scenario
         ops.hset_mapping(K.creq_key(session_id, t, u),
                          {"perf-client-request": run_ids[0] if run_ids else "none"}, ttl)
 
-    # HTTP-backed faces: real upload endpoint / real feedback endpoint only.
-    attachments = int(plan.get("attachments", 0))
-    if attachments > 0:
-        if api is None:
-            copy["errors"].append("attachments requested but HTTP client unavailable")
-        elif not suspended_run_ids:
-            copy["errors"].append("attachments requested but no SUSPENDED run with a generative_form pending")
-        else:
-            field_count = int((plan.get("runs") or [{}])[0].get("pending_fields", attachments))
-            copy["attachments"] = _upload_attachments(cfg, api, ops, session_id, suspended_run_ids[0],
-                                                      attachments, field_count)
-
+    # HTTP-backed face: real feedback endpoint only.
     feedback = int(plan.get("feedback", 0))
     if feedback > 0:
         if api is None:
@@ -611,10 +560,10 @@ def generate(cfg: Config, manifest: Dict[str, object], selected: List[str]) -> D
             if entry.get("status") == "generated":
                 summary["scenarios"][scenario] = {"status": "already_generated"}
                 continue
-            needs_http = bool(plan.get("attachments")) or bool(plan.get("feedback"))
+            needs_http = bool(plan.get("feedback"))
             if needs_http and not http_ready:
                 entry["status"] = "unsupported"
-                entry["reason"] = "real HTTP API required for attachments/feedback, but the application is unreachable: %s" % (
+                entry["reason"] = "real HTTP API required for feedback, but the application is unreachable: %s" % (
                     summary.get("app_error") or "unknown")
                 summary["scenarios"][scenario] = {"status": "unsupported", "reason": entry["reason"]}
                 M.save_manifest(cfg, manifest)

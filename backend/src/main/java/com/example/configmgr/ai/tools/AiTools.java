@@ -588,173 +588,69 @@ public class AiTools {
     // ==================== 生成式表单（DC-15：限定形态生成式 UI 的后端工具） ====================
 
     /**
-     * 白名单 schema 驱动的通用信息收集表单。任务类型与配置项使用显式 purpose，
-     * 通用澄清可缺省；已知槽位不重复询问。导出筛选值只在启动确认卡中核对，
-     * 不通过本工具恢复旧条件步骤。表单提交不推进步骤，取消形成真实终态。
+     * 配置项选择表单：固定 {@code purpose=SELECT_DEFINITIONS}，恰好一个
+     * {@code defCodes/multi_select/required=true} 字段，选项为当次完整配置目录。
+     * 提交 defCodes 非空去重集合与全量定义展示快照；表单提交不推进步骤，取消形成真实终态。
      */
-    @Tool(name = AiToolNames.GENERATIVE_FORM, description = "在对话内渲染结构化表单并等待用户填写，只用于真实信息缺口，不用于已知信息、预填确认或取消后自动重问。"
-            + "form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，"
-            + "scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。"
-            + "purpose 必须对应实际用途；配置选择由宿主选择卡完成，不使用本工具收集。导出筛选值在启动确认卡中核对，不使用本工具收集。"
-            + "字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，"
-            + "禁止 HTML、脚本和自定义属性；attachment 只能由用户上传，不得预填。"
-            + "披露时保留完整当前 Schema 和联动能力，高级联动仍受后端白名单与闭集数据源校验。表单只收集值，不推进向导步骤；"
-            + "用户提交后的字段值在统一信封 message 中，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。"
-            + "number 字段的取值、defaultValue/defaultFrom 与联动条件字面量一律用十进制字符串（如 \"10\"、\"10.5\"），"
-            + "min/max/step 仍是 JSON 数字。")
+    @Tool(name = AiToolNames.GENERATIVE_FORM, description = "在对话内渲染配置项选择表单并等待用户选择。"
+            + "form.purpose 固定为 SELECT_DEFINITIONS，form.fields 恰好一个 defCodes 字段（multi_select、required=true），"
+            + "options 为当次完整配置目录，defaultValue 为其非重复子集；工具参数只允许 form 一个顶层键。"
+            + "配置选择由宿主选择卡完成，模型不使用本工具重复收集，也不用于已知配置、二次确认或取消后自动重问；"
+            + "用户提交值为 defCodes 非空去重集合与全量 definitionDisplaySnapshot；"
+            + "导出筛选值在启动确认卡中核对和修改，不使用本工具；"
+            + "表单提交不推进向导步骤，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。")
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.H)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String generativeForm(
-            @ToolParam(description = "通用表单对象：scenario（只能是 CLARIFY）/purpose/title/fields；字段与约束以当前 inputSchema 为准。"
-                    + "基础类型含 attachment；不得自行添加当前 Schema 未披露的联动属性") FormSpec form) {
+            @ToolParam(description = "选择表单对象：purpose 固定 SELECT_DEFINITIONS，fields 恰好一个 "
+                    + "defCodes（multi_select、required=true、options 为完整配置目录）") FormSpec form) {
         return FRONTEND_STUB;
     }
 
     /**
-     * 表单 schema —— 白名单的<b>类型化镜像</b>（只为让官方 JSON Schema 生成器把内层形状写进
-     * 工具 Schema，同一手法：模型不必从描述文字里猜形状）。
+     * 表单 schema 的类型化镜像（只为让官方 JSON Schema 生成器把内层形状写进工具 Schema）。
      *
-     * <p>注意：<b>校验的事实源不是这个 record</b>，而是 {@code GenerativeFormRules} 对
-     * 入参<b>原文</b>的判定 —— record 反序列化会静默丢掉未知属性，而"白名单外的属性一律拒绝"
-     * 恰恰要求看得见它们。两者的属性名由用例对账锁定（防止改了 record 却忘了白名单）。
+     * <p>校验事实源是 {@code GenerativeFormRules} 对入参原文的判定；record 只为生成 schema。
      *
-     * @param scenario 场景：{@code CLARIFY}（信息不足时澄清）
-     * @param purpose  用途：{@code GENERAL_CLARIFY}（配置选择由宿主选择卡完成，不走本工具）
-     *                 （可选，缺省 {@code GENERAL_CLARIFY}；宿主按它判断槽位是否已齐）
-     * @param title    表单标题（可选）
-     * @param fields   字段列表（1..20）
+     * @param purpose 用途：固定 {@code SELECT_DEFINITIONS}
+     * @param title   表单标题（可选）
+     * @param fields  字段列表（恰好 1 个 defCodes）
      */
     public record FormSpec(
-            @ToolParam(description = "场景：只能是 CLARIFY（信息不足时向用户澄清），不得使用 FILTER 或其它值") String scenario,
-            @ToolParam(description = "用途：GENERAL_CLARIFY（通用澄清，缺省）；配置选择由宿主选择卡完成，"
-                    + "不使用本工具。宿主按用途判断槽位是否已齐，禁止靠标题猜用途", required = false) String purpose,
+            @ToolParam(description = "用途：固定 SELECT_DEFINITIONS") String purpose,
             @ToolParam(description = "表单标题（可选，≤100 字符）", required = false) String title,
-            @ToolParam(description = "字段列表（1..20 个）") List<FormField> fields) {
-
-        /**
-         * 兼容构造器：既有调用（含测试）不传 purpose —— 缺省 {@code GENERAL_CLARIFY}。
-         */
-        public FormSpec(String scenario, String title, List<FormField> fields) {
-            this(scenario, null, title, fields);
-        }
+            @ToolParam(description = "字段列表（恰好 1 个 defCodes）") List<FormField> fields) {
     }
 
     /**
-     * 单个表单字段（白名单属性集与 {@code GenerativeFormRules.FIELD_ATTRIBUTES} 逐项对账）。
+     * 配置项选择字段（属性白名单与 {@code GenerativeFormRules.FIELD_ATTRIBUTES} 逐项对账）。
      *
-     * <p>GF 优化批新增：{@code variant}（longText 文本域）、{@code minLength/maxLength/format}（text）、
-     * {@code min/max/step/integer}（number）、{@code min/max}（date）、{@code minItems/maxItems}
-     * （multi_select）、三态联动条件与 {@code optionsFrom/defaultFrom}。
-     *
-     * @param key          字段键（回灌结果按此键给值；字母/下划线开头，≤40 字符，表单内唯一）
+     * @param key          固定 {@code defCodes}
      * @param label        字段标签（≤100 字符）
-     * @param type         字段类型（白名单七型）
-     * @param required     是否必填（缺省 false）
-     * @param defaultValue 默认值（类型必须与 {@code type} 相符；number 为十进制字符串；enum/multi_select 必须在选项内）
-     * @param options      选项（enum/multi_select 必填，或改用 optionsFrom）
-     * @param placeholder  占位提示（仅 text/number/date 可带）
-     * @param variant      仅 text：{@code longText}（textarea 渲染，上限 2000）
-     * @param minLength    text 最小长度
-     * @param maxLength    text 最大长度（硬顶 200；longText 2000）
-     * @param format       text 命名格式：email/tel/url/idcard（不接受正则）
-     * @param min          number 下限（JSON 数字）/ date 起始日（ISO）
-     * @param max          number 上限（JSON 数字）/ date 截止日（ISO）
-     * @param step         number 步长（JSON 数字）
-     * @param integer      number 是否只允许整数
-     * @param minItems     multi_select 最少选项数
-     * @param maxItems     multi_select 最多选项数
-     * @param visibleWhen  显隐联动条件
-     * @param requiredWhen 条件必填
-     * @param disabledWhen 条件禁用
-     * @param optionsFrom  选项级联（静态映射或注册数据源）
-     * @param defaultFrom  默认值静态映射
+     * @param type         固定 {@code multi_select}
+     * @param required     固定 true
+     * @param defaultValue 默认选项子集（去重、必须在 options 内）
+     * @param options      完整配置目录（value=defCode，label=定义名称）
      */
     public record FormField(
-            @ToolParam(description = "字段键（字母或下划线开头，≤40 字符，表单内唯一）") String key,
+            @ToolParam(description = "字段键：固定 defCodes") String key,
             @ToolParam(description = "字段标签（≤100 字符）") String label,
-            @ToolParam(description = "字段类型：text/number/boolean/date/enum/multi_select/attachment") String type,
-            @ToolParam(description = "是否必填（缺省 false）", required = false) Boolean required,
-            @ToolParam(description = "默认值（类型必须与 type 相符；number 用十进制字符串；enum/multi_select 必须在选项内）", required = false) Object defaultValue,
-            @ToolParam(description = "选项（enum/multi_select 必填，其余类型禁止带）", required = false) List<FormOption> options,
-            @ToolParam(description = "占位提示（仅 text/number/date 可带，≤100 字符）", required = false) String placeholder,
-            @ToolParam(description = "仅 text 可带的变体：longText（textarea，上限 2000）", required = false) String variant,
-            @ToolParam(description = "text 最小长度", required = false) Integer minLength,
-            @ToolParam(description = "text 最大长度（硬顶 200；longText 2000）", required = false) Integer maxLength,
-            @ToolParam(description = "text 命名格式：email/tel/url/idcard（不接受正则）", required = false) String format,
-            @ToolParam(description = "number 下限（JSON 数字）/ date 起始日（yyyy-MM-dd）", required = false) Object min,
-            @ToolParam(description = "number 上限（JSON 数字）/ date 截止日（yyyy-MM-dd）", required = false) Object max,
-            @ToolParam(description = "number 步长（正数，JSON 数字）", required = false) Double step,
-            @ToolParam(description = "number 是否只允许整数", required = false) Boolean integer,
-            @ToolParam(description = "multi_select 最少选项数", required = false) Integer minItems,
-            @ToolParam(description = "multi_select 最多选项数", required = false) Integer maxItems,
-            @ToolParam(description = "显隐联动：条件成立才显示", required = false) FormCondition visibleWhen,
-            @ToolParam(description = "条件必填：条件成立时必填", required = false) FormCondition requiredWhen,
-            @ToolParam(description = "条件禁用：条件成立时只读", required = false) FormCondition disabledWhen,
-            @ToolParam(description = "选项级联：{dependsOn,map} 或 {dependsOn,sourceId}（sourceId 只许后端注册数据源）", required = false) FormOptionsFrom optionsFrom,
-            @ToolParam(description = "默认值静态映射：{dependsOn,map}", required = false) FormDefaultFrom defaultFrom) {
+            @ToolParam(description = "字段类型：固定 multi_select") String type,
+            @ToolParam(description = "是否必填：固定 true") Boolean required,
+            @ToolParam(description = "默认选项子集（去重、必须在 options 内）", required = false) List<String> defaultValue,
+            @ToolParam(description = "完整配置目录（value=defCode，label=定义名称）") List<FormOption> options) {
     }
 
     /**
-     * 联动条件（<b>闭集原语，不是表达式</b>）：{@code op} ∈ eq/in/notIn/empty/notEmpty/between。
+     * 选项 —— 统一为 {@code {"value":"…","label":"…"}} 对象（不接受裸字符串）。
      *
-     * <p>后端 {@code GenerativeFormRules} 拒绝任何非对象形态（{@code visibleWhen:"a===1"} 直接拒），
-     * 前端只按 op 做数据比较、永不执行表达式。
-     *
-     * @param key    依赖字段键（必须已在表单中声明，且不得是字段自身）
-     * @param op     比较操作
-     * @param value  op=eq 时的比较值（被引用字段为 number 时用十进制字符串）
-     * @param values op=in/notIn（至少 1 个）/ between（恰好 2 个）时的比较值数组（被引用字段为 number 时每项用十进制字符串）
-     */
-    public record FormCondition(
-            @ToolParam(description = "依赖字段键（必须是本表单已声明的字段，不得自引用）") String key,
-            @ToolParam(description = "比较操作：eq/in/notIn/empty/notEmpty/between") String op,
-            @ToolParam(description = "op=eq 时的比较值（被引用字段为 number 时必须是十进制字符串）", required = false) Object value,
-            @ToolParam(description = "op=in/notIn 时至少 1 个比较值；op=between 时恰好 2 个比较值"
-                    + "（被引用字段为 number 时每项必须是十进制字符串）", required = false) List<Object> values) {
-    }
-
-    /**
-     * 选项级联：静态映射 {@code {dependsOn,map}} 或后端注册数据源 {@code {dependsOn,sourceId}}。
-     *
-     * <p><b>{@code dependsOn} 恒必填</b>（两种形态都要父字段）：没有父值就没有"级联"，
-     * 放开必填等于让表单下发一张永远解析不出选项的空壳。
-     *
-     * @param dependsOn 父字段键（必填；必须是本表单已声明的字段）
-     * @param map       父值 → 选项数组（静态映射）
-     * @param sourceId  后端注册的数据源 id（闭集，见
-     *                  {@code GenerativeFormRules#OPTION_SOURCE_IDS}：{@code definition_fields}
-     *                  / {@code definitions}；URL/脚本一律拒）
-     */
-    public record FormOptionsFrom(
-            @ToolParam(description = "父字段键（必须是本表单已声明的字段）") String dependsOn,
-            @ToolParam(description = "父值 → 选项数组的静态映射", required = false) Map<String, List<FormOption>> map,
-            @ToolParam(description = "后端注册的数据源 id：definition_fields（父值=配置定义编码→该定义的字段）"
-                    + "或 definitions（父值=层级 GLOBAL/COUNTRY/TAX_UNIT→该层级的配置定义，即「层级→定义」用法）",
-                    required = false) String sourceId) {
-    }
-
-    /**
-     * 默认值静态映射（联动原语 ⑤）。
-     *
-     * @param dependsOn 父字段键
-     * @param map       父值 → 本字段默认值（值类型必须与本字段 type 相符；number 为十进制字符串）
-     */
-    public record FormDefaultFrom(
-            @ToolParam(description = "父字段键（必须是本表单已声明的字段）") String dependsOn,
-            @ToolParam(description = "父值 → 默认值的静态映射（number 字段的默认值用十进制字符串）") Map<String, Object> map) {
-    }
-
-    /**
-     * 选项 —— 统一为 {@code {"value":"…","label":"…"}} 对象（<b>不接受裸字符串</b>：
-     * 一种形态一条契约，模型不必猜"这次能不能只给字符串"）。
-     *
-     * @param value 选项值（回灌时按此值判"是否在选项内"）
-     * @param label 选项展示文本（缺省用 value）
+     * @param value 选项值（配置定义编码，≤100 字符）
+     * @param label 选项展示文本（可选，≤100 字符，缺省用 value）
      */
     public record FormOption(
-            @ToolParam(description = "选项值（≤100 字符）") String value,
+            @ToolParam(description = "选项值（配置定义编码，≤100 字符）") String value,
             @ToolParam(description = "选项展示文本（可选，≤100 字符，缺省用 value）", required = false) String label) {
     }
 
