@@ -662,8 +662,13 @@ async function loadSelectionDefinitions(): Promise<void> {
   }
 }
 
+const selectionEmpty = computed(() => {
+  const field = selectionField.value
+  return field !== null && props.readonly !== true && multiValues(field).length === 0
+})
+
 const selectionSubmitBlocked = computed(() => isSelectionForm.value && props.readonly !== true
-    && (!selectionLoaded.value || selectionLoading.value || selectionError.value))
+    && (selectionEmpty.value || !selectionLoaded.value || selectionLoading.value || selectionError.value))
 
 function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<string, unknown>> | null {
   const field = selectionField.value

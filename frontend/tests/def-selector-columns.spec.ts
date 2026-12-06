@@ -81,4 +81,15 @@ describe('DefSelector 列集开关', () => {
     expect(ai.find('.el-table__header input[type="checkbox"]').exists()).toBe(true)
     expect(ai.find('.el-checkbox.is-checked').exists()).toBe(true)
   })
+
+  it('同一 tick 内连续取消勾选按最新集合累积（不回弹）', async () => {
+    const wrapper = await mountSelector({modelValue: ['CURRENCY', 'REGION']})
+    const boxes = wrapper.findAllComponents({name: 'ElCheckbox'})
+    // [0]=表头全选，[1]=CURRENCY，[2]=REGION；不 await，模拟同一渲染周期内的多次 change
+    boxes[1]!.vm.$emit('change', false)
+    boxes[2]!.vm.$emit('change', false)
+
+    const emitted = wrapper.emitted('update:modelValue') as string[][][]
+    expect(emitted.at(-1)![0]).toEqual([])
+  })
 })
