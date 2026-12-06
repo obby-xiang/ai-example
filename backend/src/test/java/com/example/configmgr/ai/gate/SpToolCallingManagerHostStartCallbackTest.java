@@ -8,37 +8,45 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.ToolMeta;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
-import com.example.configmgr.ai.tools.AiTools;
-import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
-import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
-import java.util.Arrays;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -46,10 +54,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 宿主已批准 start_export 在 SELECT_DEFS 续跑时的回调解析。
+ * 宿主筛选启动卡在 claimed execution 叶的直接执行契约。
  *
- * <p>只覆盖 {@link SpToolCallingManager#delegateSingle} 这一处执行接缝：宿主条目在
- * SELECT_DEFS 没有披露面，但批准后仍必须能解析到真实工具回调并执行；模型直调与已披露场景不补。
+ * <p>{@code start_export} 已退出模型工具注册；只有服务端存储的
+ * {@code host-start-export-<run>-<task>} 且 {@code KIND_CONFIRM + APPROVED} 的条目，才能经续跑
+ * 结算直接调用 {@link ExportLaunchService}。非宿主条目、未批准/拒绝/取消条目一律不创建作业。
+ *
+ * <p>TIMEOUT 对账只接受精确归属：台账命中确定结局，或本次 launch 在作业行创建时回填的
+ * {@code createdJobId} 能按 id 查到同一任务/类型的 Job。时间上新鲜的候选 Job、多个候选、
+ * 跨实例时间边界、单次空查询，以及排队未开始/外层已开始但未完成，均保持 {@code UNKNOWN}；
+ * 仅既有 executor-saturated 分支在提交前拒绝时按未执行。
  */
 class SpToolCallingManagerHostStartCallbackTest {
 
@@ -65,41 +79,63 @@ class SpToolCallingManagerHostStartCallbackTest {
 			+ "\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\",\"conditions\":{}}],"
 			+ "\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	private final TestRunStore store = new TestRunStore();
+
+	private final RunRegistry registry = mock(RunRegistry.class);
+
+	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
+
+	private final ConfirmGate gate = mock(ConfirmGate.class);
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
+	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
+
+	private final ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+
+	private final ToolPreflightService preflight = mock(ToolPreflightService.class);
+
 	private final ExportLaunchService launchService = mock(ExportLaunchService.class);
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, mock(RunRegistry.class),
-			mock(ConfirmGate.class), this.toolRegistry, mock(MessageJsonCodec.class), new ToolActivityBeacon(),
-			mock(CancellationRegistry.class), new ToolResultLimiter(new AiProperties()), List.of(),
-			mock(ToolPreflightService.class));
+	private final JobService jobService = mock(JobService.class);
 
-	private ToolCallback startCallback;
+	private final SpToolCallingManager manager = manager(Duration.ZERO, null);
 
-	private AtomicReference<Long> createdJobId;
+	private final SpToolCallingManager boundedManager = manager(Duration.ofMillis(200), null);
 
 	private RequestContextUtils.SafeCloseable identity;
+
+	private SpToolCallingManager manager(Duration execTimeout, ExecutorService toolTimeoutExecutor) {
+		AiProperties properties = new AiProperties();
+		properties.getTool().setExecTimeout(execTimeout);
+		SpToolCallingManager created = new SpToolCallingManager(this.store, this.registry, this.gate,
+				this.toolRegistry, new MessageJsonCodec(), new ToolActivityBeacon(), this.cancellations,
+				new ToolResultLimiter(properties), List.of(), this.preflight, null, null, null, properties,
+				toolTimeoutExecutor);
+		created.setExportFilterDraftStore(this.draftStore);
+		created.setExportLaunchService(this.launchService);
+		created.setJobService(this.jobService);
+		return created;
+	}
 
 	@BeforeEach
 	void setUp() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
-		when(this.toolRegistry.forContext(any())).thenReturn(List.of());
-		Job job = new Job();
-		job.setId(JOB_ID);
-		job.setTaskId(TASK_ID);
-		job.setJobType(Job.JobType.EXPORT);
-		when(this.launchService.launch(any(ExportJobInput.class))).thenReturn(job);
-		AiTools tools = new AiTools(mock(DefinitionService.class), mock(TaskService.class), mock(JobService.class));
-		tools.setExportLaunchService(this.launchService);
-		this.startCallback = Arrays
-			.stream(MethodToolCallbackProvider.builder().toolObjects(tools).build().getToolCallbacks())
-			.filter(callback -> AiToolNames.START_EXPORT.equals(callback.getToolDefinition().name()))
-			.findFirst()
-			.orElseThrow();
-		when(this.toolRegistry.getCallback(AiToolNames.START_EXPORT)).thenReturn(this.startCallback);
-		seedRun();
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()).toMap());
+		this.store.save(snapshot);
+		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+		when(this.toolRegistry.riskOf(AiToolNames.START_EXPORT)).thenReturn(ToolMeta.RiskLevel.READ);
+		when(this.draftStore.readConfirmed(eq(RUN_ID), anyString()))
+			.thenReturn(new ExportFilterDraftStore.Draft(
+					List.of(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of())), 2L));
+		when(this.launchService.launch(any(ExportJobInput.class), any()))
+			.thenAnswer(invocation -> {
+				Job job = job(LocalDateTime.now());
+				invocation.getArgument(1, LongConsumer.class).accept(job.getId());
+				return job;
+			});
 	}
 
 	@AfterEach
@@ -108,72 +144,465 @@ class SpToolCallingManagerHostStartCallbackTest {
 	}
 
 	@Test
-	void hostApprovedStartExportAtSelectDefsResolvesCallbackAndRunsToolBody() {
-		PendingToolCall pending = hostPending();
-		Prompt original = prompt(false);
+	void hostApprovedStartExportCreatesJobThroughClaimedExecution() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
-		String text = this.manager.delegateSingle(original, pending);
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
 		assertThat(text).contains("作业 #" + JOB_ID);
-		assertThat(this.createdJobId).hasValue(JOB_ID);
-		assertThat(((ToolCallingChatOptions) original.getOptions()).getToolCallbacks()).isEmpty();
-		verify(this.launchService, times(1)).launch(any(ExportJobInput.class));
+		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.isExecuted()).as("宿主批准后确实执行了导出启动").isTrue();
+		assertThat(settled.getCreatedJobId()).as("真实 Job.id 必须写入结算条目与结构化事实").isEqualTo(JOB_ID);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+		assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).as("执行成功必须落台账").isNotNull();
 	}
 
 	@Test
-	void modelInitiatedStartExportIsNotBackfilledAndStaysUnresolvable() {
-		PendingToolCall pending = pending("call-model-1", PendingToolCall.APPROVED);
+	void modelInitiatedStartExportIsNotExecuted() {
+		PendingToolCall pending = pending("call-model-1", PendingToolCall.KIND_BACKEND, PendingToolCall.PENDING);
 		this.store.putPending(RUN_ID, pending);
 
-		assertThatThrownBy(() -> this.manager.delegateSingle(prompt(false), pending))
-			.hasMessageContaining("No ToolCallback found");
-		verify(this.toolRegistry, never()).getCallback(AiToolNames.START_EXPORT);
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains(SpToolCallingManager.NON_HOST_START_EXPORT_TEXT);
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
+		assertThat(settled.effectiveCode()).isEqualTo(ToolOutcome.CODE_SCOPE_NOT_DISCLOSED);
+		assertThat(settled.isExecuted()).isFalse();
 	}
 
 	@Test
-	void exportStepExistingStartCallbackIsNotDuplicated() {
-		PendingToolCall pending = hostPending();
+	void forgedHostIdentityIsNotExecuted() {
+		PendingToolCall pending = pending("host-start-export-other-run-7",
+				PendingToolCall.KIND_CONFIRM, PendingToolCall.APPROVED);
+		pending.setHostIssued(true);
+		this.store.putPending(RUN_ID, pending);
 
-		String text = this.manager.delegateSingle(prompt(true), pending);
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains(SpToolCallingManager.NON_HOST_START_EXPORT_TEXT);
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		assertThat(settled(pending).isExecuted()).isFalse();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { PendingToolCall.PENDING, PendingToolCall.REJECTED, PendingToolCall.CANCELLED })
+	void nonApprovedHostStartNeverLaunches(String status) {
+		PendingToolCall pending = hostPending(status);
+
+		this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+	}
+
+	@Test
+	void storedPendingWithForgedApprovedCopyIsNotExecuted() {
+		PendingToolCall stored = hostPending(PendingToolCall.PENDING);
+		PendingToolCall forged = pending(stored.getToolCallId(), PendingToolCall.KIND_CONFIRM,
+				PendingToolCall.APPROVED);
+		forged.setHostIssued(true);
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), forged);
+
+		assertThat(text).contains(SpToolCallingManager.NON_HOST_START_EXPORT_TEXT);
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		PendingToolCall settled = settled(forged);
+		assertThat(settled.getStatus()).as("存储条目未被伪造批准覆盖").isEqualTo(PendingToolCall.BLOCKED);
+		assertThat(settled.effectiveCode()).isEqualTo(ToolOutcome.CODE_SCOPE_NOT_DISCLOSED);
+		assertThat(settled.isExecuted()).isFalse();
+		assertThat(settled.getCreatedJobId()).as("不得创建作业").isNull();
+		assertThat(this.store.idemFor(RUN_ID, forged.getToolCallId())).as("不得写执行台账").isNull();
+	}
+
+	@Test
+	void ledgerHitDoesNotLaunchAgain() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		PendingToolCall recorded = pending(pending.getToolCallId(), PendingToolCall.KIND_CONFIRM,
+				PendingToolCall.APPROVED);
+		recorded.setOutcome(ToolOutcome.OK.wire());
+		recorded.setCreatedJobId(900L);
+		recorded.setExecutedBy("instance-a");
+		this.store.appendLedger(RUN_ID, recorded, "导出作业已启动（作业 #900）");
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("#900");
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.getCreatedJobId()).isEqualTo(900L);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+	}
+
+	@Test
+	void jobLaunchSurvivesCancellationAfterClaim() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+			RunSnapshot snapshot = this.store.get(RUN_ID);
+			snapshot.setStatus(RunSnapshot.CANCELLED);
+			this.store.save(snapshot);
+			return job(LocalDateTime.now());
+		});
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
 		assertThat(text).contains("作业 #" + JOB_ID);
-		verify(this.toolRegistry, never()).getCallback(AiToolNames.START_EXPORT);
-		verify(this.launchService, times(1)).launch(any(ExportJobInput.class));
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.isExecuted()).as("作业已创建后的结算不得被取消丢弃").isTrue();
+		assertThat(settled.getCreatedJobId()).isEqualTo(JOB_ID);
 	}
 
-	private void seedRun() {
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
-		snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()).toMap());
-		this.store.save(snapshot);
+	@Test
+	void timeoutReconciledToExactCreatedJobKeepsJobIdAndResult() {
+		timeoutLaunch(true);
+		when(this.jobService.findById(JOB_ID)).thenReturn(job(LocalDateTime.now()));
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("作业 #" + JOB_ID);
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.isExecuted()).as("精确归属的 Job 才保留执行结果").isTrue();
+		assertThat(settled.getCreatedJobId()).isEqualTo(JOB_ID);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
 	}
 
-	private PendingToolCall hostPending() {
-		PendingToolCall pending = pending(ExportStartForm.toolCallId(RUN_ID, TASK_ID), PendingToolCall.APPROVED);
+	@Test
+	void timeoutWithEmptyJobLookupStaysUnknownEvenWhenJobAppearsLater() {
+		timeoutLaunch(true);
+		when(this.jobService.findById(JOB_ID)).thenReturn(null);
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("结局未知");
+		assertThat(text).doesNotContain("本次未创建导出作业");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).as("单次空查询不得写成未执行").isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.isExecuted()).isFalse();
+
+		// 迟到的真实 Job 出现：已结算的 UNKNOWN 不得被回写成成功。
+		when(this.jobService.findById(JOB_ID)).thenReturn(job(LocalDateTime.now()));
+		assertThat(settled(pending).effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled(pending).isExecuted()).isFalse();
+	}
+
+	@Test
+	void timeoutWithUnreadableExactJobStaysUnknown() {
+		timeoutLaunch(true);
+		when(this.jobService.findById(JOB_ID)).thenThrow(new IllegalStateException("job table unavailable"));
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("结局未知");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.isExecuted()).isFalse();
+	}
+
+	@Test
+	void timeoutWithUnreadableLedgerStaysUnknown() {
+		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+			store.failLedgerRead = true;
+			sleepThroughTimeout();
+			return job(LocalDateTime.now());
+		});
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("结局未知");
+		assertThat(text).doesNotContain("已对账", "本次未创建导出作业");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).as("台账不可读不得写成成功或未执行").isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.isExecuted()).isFalse();
+	}
+
+	@Test
+	void timeoutLedgerHitRestoresCreatedJobId() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		Map<String, Object> ledgerRow = new LinkedHashMap<>();
+		ledgerRow.put("toolCallId", pending.getToolCallId());
+		ledgerRow.put("name", AiToolNames.START_EXPORT);
+		ledgerRow.put("kind", PendingToolCall.KIND_CONFIRM);
+		ledgerRow.put("outcome", ToolOutcome.OK.wire());
+		ledgerRow.put("code", null);
+		ledgerRow.put("resultText", "导出作业已启动（作业 #900）");
+		ledgerRow.put(PendingToolCall.CREATED_JOB_ID, "900");
+		ledgerRow.put("executedBy", "instance-a");
+		this.store.deferLedger(ledgerRow);
+		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+			// 另一实例在本次 launch 期间落账：执行前读不到，对账读可见。
+			store.revealDeferredLedger();
+			sleepThroughTimeout();
+			return job(LocalDateTime.now());
+		});
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("#900");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.getCreatedJobId()).as("台账命中的 createdJobId 必须恢复").isEqualTo(900L);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+		assertThat(settled.isExecuted()).isTrue();
+		ArgumentCaptor<PendingToolCall> frames = ArgumentCaptor.forClass(PendingToolCall.class);
+		verify(this.emitter).toolResult(frames.capture(), eq(false), anyString());
+		assertThat(frames.getValue().getCreatedJobId()).as("target.jobId 来源同样保留").isEqualTo(900L);
+	}
+
+	@Test
+	void timeoutWithUnrelatedFreshJobStaysUnknown() {
+		timeoutLaunch(false);
+		when(this.jobService.findByTaskId(TASK_ID))
+			.thenReturn(List.of(job(777L, LocalDateTime.now())));
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("结局未知");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.getCreatedJobId()).as("无关新 Job 不得被认作本次启动").isNull();
+		verify(this.jobService).findByTaskId(TASK_ID);
+	}
+
+	@Test
+	void timeoutWithMultipleFreshCandidatesStaysUnknown() {
+		timeoutLaunch(false);
+		when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of(
+				job(777L, LocalDateTime.now()), job(778L, LocalDateTime.now().plusSeconds(1))));
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("结局未知");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.getCreatedJobId()).isNull();
+		verify(this.jobService).findByTaskId(TASK_ID);
+	}
+
+	@Test
+	void timeoutWithCrossInstanceBoundaryJobStaysUnknown() {
+		timeoutLaunch(false);
+		// 别的实例的时间边界候选：createdAt 刚过本次 claim 时刻，但没有本次 launch 的精确 id。
+		when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of(
+				job(779L, LocalDateTime.now().minusNanos(1_000))));
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("结局未知");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.isExecuted()).isFalse();
+		verify(this.jobService).findByTaskId(TASK_ID);
+	}
+
+	@Test
+	void timeoutWhileLaunchTaskQueuedStaysUnknown() throws Exception {
+		ExecutorService blockedExecutor = Executors.newSingleThreadExecutor();
+		CountDownLatch blockerStarted = new CountDownLatch(1);
+		CountDownLatch releaseBlocker = new CountDownLatch(1);
+		try {
+			blockedExecutor.submit(() -> {
+				blockerStarted.countDown();
+				releaseBlocker.await();
+				return null;
+			});
+			assertThat(blockerStarted.await(5, TimeUnit.SECONDS)).isTrue();
+			SpToolCallingManager blockedManager = manager(Duration.ofMillis(50), blockedExecutor);
+			PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+			String text = blockedManager.resolvePending(RUN_ID, prompt(), pending);
+
+			assertThat(text).contains("结局未知");
+			assertThat(text).doesNotContain("启动调用未开始", "本次未创建导出作业");
+			PendingToolCall settled = settled(pending);
+			assertThat(settled.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
+			assertThat(settled.effectiveOutcome()).as("排队未开始也不能证明未执行").isEqualTo(ToolOutcome.UNKNOWN);
+			assertThat(settled.isExecuted()).isFalse();
+			verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		} finally {
+			releaseBlocker.countDown();
+			blockedExecutor.shutdownNow();
+		}
+	}
+
+	@Test
+	void timeoutAfterLaunchWrapperStartedButBeforeResultStaysUnknown() {
+		CountDownLatch launchEntered = new CountDownLatch(1);
+		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+			launchEntered.countDown();
+			sleepThroughTimeout();
+			return job(LocalDateTime.now());
+		});
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(launchEntered.getCount()).as("外层包装已开始").isZero();
+		assertThat(text).contains("结局未知");
+		assertThat(text).doesNotContain("启动调用未开始", "本次未创建导出作业");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).as("外层已开始、内层未完成同样只能是 UNKNOWN")
+			.isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
+	}
+
+	@Test
+	void launchReturningNullJobStaysUnknown() {
+		when(this.launchService.launch(any(ExportJobInput.class), any())).thenReturn(null);
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("未返回可识别的作业");
+		assertThat(text).doesNotContain("超时", "未执行", "已启动");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.effectiveCode()).isEqualTo(ToolOutcome.CODE_TOOL_RESULT_MISSING);
+		assertThat(settled.getStatus()).as("同步不可识别结果使用既有 EXECUTED 状态").isEqualTo(PendingToolCall.EXECUTED);
+		assertThat(settled.isExecuted()).isTrue();
+		assertThat(settled.getCreatedJobId()).isNull();
+	}
+
+	@Test
+	void launchReturningNullJobIdStaysUnknown() {
+		Job noId = job(LocalDateTime.now());
+		noId.setId(null);
+		when(this.launchService.launch(any(ExportJobInput.class), any())).thenReturn(noId);
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("未返回可识别的作业");
+		assertThat(text).doesNotContain("超时", "未执行", "已启动");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.effectiveCode()).isEqualTo(ToolOutcome.CODE_TOOL_RESULT_MISSING);
+		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.EXECUTED);
+		assertThat(settled.isExecuted()).isTrue();
+	}
+
+	private void timeoutLaunch(boolean notifyCreatedJob) {
+		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+			if (notifyCreatedJob) {
+				invocation.getArgument(1, LongConsumer.class).accept(JOB_ID);
+			}
+			sleepThroughTimeout();
+			return job(LocalDateTime.now());
+		});
+	}
+
+	private static void sleepThroughTimeout() {
+		try {
+			Thread.sleep(800L);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	private static Job job(LocalDateTime createdAt) {
+		return job(JOB_ID, createdAt);
+	}
+
+	private static Job job(long id, LocalDateTime createdAt) {
+		Job job = new Job();
+		job.setId(id);
+		job.setTaskId(TASK_ID);
+		job.setJobType(Job.JobType.EXPORT);
+		job.setStatus(Job.JobStatus.RUNNING);
+		job.setCreatedAt(createdAt);
+		return job;
+	}
+
+	private PendingToolCall hostPending(String status) {
+		PendingToolCall pending = pending(ExportStartForm.toolCallId(RUN_ID, TASK_ID),
+				PendingToolCall.KIND_CONFIRM, status);
+		pending.setHostIssued(true);
 		this.store.putPending(RUN_ID, pending);
 		return pending;
 	}
 
-	private static PendingToolCall pending(String toolCallId, String status) {
+	private static PendingToolCall pending(String toolCallId, String kind, String status) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
 		pending.setName(AiToolNames.START_EXPORT);
 		pending.setType("function");
 		pending.setArguments(ARGS);
-		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setKind(kind);
 		pending.setStatus(status);
 		return pending;
 	}
 
-	private Prompt prompt(boolean includeStartCallback) {
-		this.createdJobId = new AtomicReference<>();
+	private PendingToolCall settled(PendingToolCall pending) {
+		return this.store.pending(RUN_ID, pending.getToolCallId());
+	}
+
+	private static Prompt prompt() {
 		Map<String, Object> toolContext = new LinkedHashMap<>();
 		toolContext.put("runId", RUN_ID);
 		toolContext.put("sessionId", SESSION_ID);
-		toolContext.put(PendingToolCall.CREATED_JOB_ID, this.createdJobId);
-		List<ToolCallback> callbacks = includeStartCallback ? List.of(this.startCallback) : List.of();
-		return new Prompt(List.of(new UserMessage("继续启动导出")), ToolCallingChatOptions.builder()
-			.toolCallbacks(callbacks)
-			.toolContext(toolContext)
-			.build());
+		return new Prompt(List.of(new UserMessage("继续启动导出")),
+				ToolCallingChatOptions.builder().toolContext(toolContext).build());
 	}
+
+	/**
+	 * 测试替身：补上进程内 {@code completeExecution}，并提供"台账读异常"与
+	 * "在 launch 线程写台账"的窄口（真实 RunStore 的这两条路径走 Redis）。
+	 */
+	private static final class TestRunStore extends InMemoryRunStore {
+
+		private volatile boolean failLedgerRead;
+
+		private volatile Map<String, Object> deferredLedger;
+
+		private volatile boolean revealDeferredLedger;
+
+		@Override
+		public void completeExecution(String runId, PendingToolCall pending, long claimedEpoch, String claimedBy) {
+			putPending(runId, pending);
+		}
+
+		@Override
+		public Map<String, Object> idemFor(String runId, String toolCallId) {
+			if (this.failLedgerRead) {
+				throw new IllegalStateException("ledger unavailable");
+			}
+			Map<String, Object> deferred = visibleDeferredLedger(toolCallId);
+			return deferred != null ? deferred : super.idemFor(runId, toolCallId);
+		}
+
+		@Override
+		public Map<String, Object> ledgerFor(String runId, String toolCallId) {
+			if (this.failLedgerRead) {
+				throw new IllegalStateException("ledger unavailable");
+			}
+			Map<String, Object> deferred = visibleDeferredLedger(toolCallId);
+			return deferred != null ? deferred : super.ledgerFor(runId, toolCallId);
+		}
+
+		private Map<String, Object> visibleDeferredLedger(String toolCallId) {
+			if (!this.revealDeferredLedger || this.deferredLedger == null || toolCallId == null) {
+				return null;
+			}
+			return toolCallId.equals(this.deferredLedger.get("toolCallId")) ? this.deferredLedger : null;
+		}
+
+		private void deferLedger(Map<String, Object> row) {
+			this.deferredLedger = row;
+			this.revealDeferredLedger = false;
+		}
+
+		private void revealDeferredLedger() {
+			this.revealDeferredLedger = true;
+		}
+
+	}
+
 }

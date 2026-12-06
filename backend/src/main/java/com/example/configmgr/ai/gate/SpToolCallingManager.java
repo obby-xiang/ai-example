@@ -56,6 +56,9 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportLaunchService;
+import com.example.configmgr.job.entity.Job;
+import com.example.configmgr.job.service.JobService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
@@ -211,6 +214,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     public static final String CODE_TOOL_EXECUTION_THREW = "TOOL_EXECUTION_THREW";
 
     /**
+     * 执行后失败的 message 追加语（副作用可能已发生，必须人工对账）。
+     */
+    public static final String RECONCILIATION_NOTE = "该操作可能已产生部分副作用，需人工对账。";
+
+    /**
      * 步数到顶时的收尾指令（超时面治理批② 第 2 项；决策看板 {@code :14}）。
      *
      * <p>到顶<b>不判整轮失败</b>：把指令追加到历史末尾，让模型用已有信息收尾（部分完成也要说清缺什么）。
@@ -314,9 +322,30 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private ExportFilterDraftStore exportFilterDraftStore;
 
+    /**
+     * 宿主筛选确认卡的真实启动入口；{@code start_export} 已退出模型工具注册，只由宿主在
+     * claimed execution 叶直接调用本服务。null = 轻装配面（启动将确定性失败，不执行）。
+     */
+    private ExportLaunchService exportLaunchService;
+
+    /**
+     * 超时对账的作业事实源（宿主启动超时后确认是否已有真实 Job）；null = 无法确认，保持未知。
+     */
+    private JobService jobService;
+
     @Autowired(required = false)
     public void setExportFilterDraftStore(ExportFilterDraftStore draftStore) {
         this.exportFilterDraftStore = draftStore;
+    }
+
+    @Autowired(required = false)
+    public void setExportLaunchService(ExportLaunchService launchService) {
+        this.exportLaunchService = launchService;
+    }
+
+    @Autowired(required = false)
+    public void setJobService(JobService jobService) {
+        this.jobService = jobService;
     }
 
     /**
@@ -1650,11 +1679,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     // ── 批策略（P1-10） ─────────────────────────────────────────────────────
-
-    /**
-     * 执行后失败的 message 追加语（副作用可能已发生，必须人工对账）。
-     */
-    public static final String RECONCILIATION_NOTE = "该操作可能已产生部分副作用，需人工对账。";
 
     /**
      * 批次首错即停的判据：类别 W/J/P，且结算后的结局是<b>人工拒绝或确定性失败</b>
@@ -3009,6 +3033,21 @@ public class SpToolCallingManager implements ToolCallingManager {
             + "本次既不批准也不执行（blocked），未认领、未写台账。请让用户重新发起该操作。";
 
     /**
+     * 模型直调（或非宿主）{@code start_export} 的固定口径：该工具已退出模型注册，
+     * 只有宿主筛选确认卡的精确条目（host + APPROVED）才能启动；其余一律未执行。
+     */
+    public static final String NON_HOST_START_EXPORT_TEXT = ToolOutcome.CODE_SCOPE_NOT_DISCLOSED
+            + "：start_export 已不再向模型披露，只允许宿主筛选确认卡在用户批准后执行；"
+            + "本次未执行（blocked），未创建作业。请让用户通过宿主选择卡与筛选卡完成导出。";
+
+    /**
+     * 宿主启动同步返回 null Job / null jobId 的固定口径：不是超时，也不是成功；结局保持
+     * {@code UNKNOWN} + 既有 {@code TOOL_RESULT_MISSING}，不得声称未执行或已启动。
+     */
+    public static final String HOST_START_UNRECOGNIZABLE_TEXT = "导出启动未返回可识别的作业；"
+            + "是否已创建尚不确定，请先核对任务与页面状态，不要直接重复执行。\n" + RECONCILIATION_NOTE;
+
+    /**
      * 批准后执行前复核 {@code reportHash} 不一致的固定口径：<b>不执行、要求重新确认</b>。
      *
      * <p>确认卡上那份预检报告是批准的依据；执行时状态已变（文件被替换、有在途作业、任务改了步骤……）
@@ -3105,6 +3144,14 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (ledger != null) {
             return replayLedger(runId, pending, ledger);
         }
+        // start_export 已退出模型工具注册：只有精确的宿主筛选确认卡（host 条目 + APPROVED）
+        // 才能在 claimed execution 叶直接启动；模型直调/PENDING/拒绝/取消一律不执行。
+        // 闸门放在 confirmed draft 读取之前：非宿主条目不得触碰草案/预检，也不得被别的阻断文案掩盖。
+        if (AiToolNames.START_EXPORT.equals(pending.getName()) && !isHostStartApproved(runId, pending)) {
+            log.warn("refused non-host start_export execution (model tool retired) runId={} toolCallId={} status={}",
+                    runId, pending.getToolCallId(), pending.getStatus());
+            return settleBlocked(runId, pending, ToolOutcome.CODE_SCOPE_NOT_DISCLOSED, NON_HOST_START_EXPORT_TEXT);
+        }
         String unreadableExport = applyConfirmedExportInput(runId, pending, context);
         if (unreadableExport != null) {
             return unreadableExport;
@@ -3150,6 +3197,23 @@ public class SpToolCallingManager implements ToolCallingManager {
         return ExportStartForm.isHostLaunchPending(this.store, runId, pending)
                 ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
                 : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
+    }
+
+    /**
+     * 宿主启动卡的精确执行身份：{@code KIND_CONFIRM + APPROVED}，且服务端存储条目同样为
+     * {@code APPROVED} 的宿主卡。
+     *
+     * <p>四个条件缺一不可：PENDING 尚未获得用户批准；REJECTED/CANCELLED 是用户的明确决定；
+     * 非宿主条目（模型直调/伪造 host id）没有启动授权；传入副本的 APPROVED 也不算数 ——
+     * 授权只看 {@link ExportStartForm#isHostLaunchApproved} 读回的存储条目状态。
+     * 只有这一种条目允许在 claimed execution 叶直接调用 {@link ExportLaunchService}。
+     */
+    private boolean isHostStartApproved(String runId, PendingToolCall pending) {
+        return pending != null
+                && AiToolNames.START_EXPORT.equals(pending.getName())
+                && PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
+                && PendingToolCall.APPROVED.equals(pending.getStatus())
+                && ExportStartForm.isHostLaunchApproved(this.store, runId, pending);
     }
 
     private String applyConfirmedExportInput(String runId, PendingToolCall pending, AiContext context) {
@@ -3287,13 +3351,21 @@ public class SpToolCallingManager implements ToolCallingManager {
         long claimedEpoch = claim.epoch();
         String claimedBy = this.store.instanceId();
         JobExecutionScope jobScope = jobExecutionScope(prompt, pending);
-        ToolExecution execution = executeClaimedTool(runId, jobScope.prompt(), pending);
+        long claimedAtMs = System.currentTimeMillis();
+        ToolExecution execution = executeClaimedTool(runId, jobScope.prompt(), pending, claimedAtMs);
         if (execution.settleAsUnexecuted()) {
             jobScope.takeCreatedJobId();
             return settleToolTimeout(runId, pending, execution.text(), settleObservation, claimedEpoch, claimedBy);
         }
+        if (execution.settleAsUnknown()) {
+            jobScope.takeCreatedJobId();
+            return settleToolUnknown(runId, pending, execution.text(), settleObservation, claimedEpoch, claimedBy);
+        }
         PendingToolCall fresh = freshForSettlement(runId, jobScope.prompt(), pending, execution, jobScope);
-        boolean respectCancel = this.toolRegistry.riskOf(pending.getName()) == ToolMeta.RiskLevel.READ;
+        // start_export 已退出工具注册：riskOf 对未登记工具回落 READ，必须显式排除宿主启动，
+        // 保证作业启动后的非 READ 结算不会被取消丢弃（respectCancel=false）。
+        boolean respectCancel = !AiToolNames.START_EXPORT.equals(pending.getName())
+                && this.toolRegistry.riskOf(pending.getName()) == ToolMeta.RiskLevel.READ;
         if (!this.store.isExecutionCompletedWithLedger(runId, fresh, execution.text(), claimedEpoch, claimedBy,
                 respectCancel)) {
             checkCancelled(runId);
@@ -3354,7 +3426,10 @@ public class SpToolCallingManager implements ToolCallingManager {
         return text;
     }
 
-    private ToolExecution executeClaimedTool(String runId, Prompt prompt, PendingToolCall pending) {
+    private ToolExecution executeClaimedTool(String runId, Prompt prompt, PendingToolCall pending, long claimedAtMs) {
+        if (AiToolNames.START_EXPORT.equals(pending.getName())) {
+            return executeHostStartExport(runId, prompt, pending, claimedAtMs);
+        }
         try {
             String text = executeWithTimeout(prompt, pending);
             if (text == null) {
@@ -3372,6 +3447,250 @@ public class SpToolCallingManager implements ToolCallingManager {
         } catch (Exception ex) {
             return toolFailureResult(runId, pending, ex);
         }
+    }
+
+    /**
+     * 宿主筛选确认卡的 claimed execution 叶：不再经官方 ToolCallback，而是直接调用
+     * {@link ExportLaunchService#launch}（business name 仅作内部协议名）。
+     *
+     * <p>前置顺序已由 {@code executeOnce} 保证：confirmed draft → reportHash → target →
+     * 资源锁 → 取消复核 → claim；本方法只做执行与超时对账。
+     */
+    private ToolExecution executeHostStartExport(String runId, Prompt prompt, PendingToolCall pending,
+                                                 long claimedAtMs) {
+        if (this.exportLaunchService == null) {
+            throw new IllegalStateException("Export launch service is not configured");
+        }
+        try {
+            Job job = executeHostLaunchBounded(runId, prompt, pending);
+            if (job == null || job.getId() == null) {
+                // 同步返回不可识别的结果：不是超时。工具已执行（调用返回了），但作业是否创建不可知；
+                // 用既有 RESULT_MISSING + UNKNOWN 表达，写台账防止重放时再次启动。
+                log.warn("host start_export returned no identifiable job; outcome stays unknown runId={} toolCallId={}",
+                        runId, pending.getToolCallId());
+                pending.setStatus(PendingToolCall.EXECUTED);
+                pending.setOutcome(ToolOutcome.UNKNOWN.wire());
+                pending.setCode(ToolOutcome.CODE_TOOL_RESULT_MISSING);
+                return new ToolExecution(HOST_START_UNRECOGNIZABLE_TEXT, false, false);
+            }
+            recordCreatedJobId(prompt, job.getId());
+            pending.setOutcome(ToolOutcome.OK.wire());
+            pending.setCode(null);
+            return new ToolExecution(launchStartedText(job), true, false);
+        } catch (ToolExecutionTimeoutException ex) {
+            return reconcileHostStartTimeout(runId, prompt, pending, claimedAtMs, ex);
+        } catch (ToolExecutorSaturatedException ex) {
+            return toolSaturatedResult(runId, pending, ex);
+        } catch (Exception ex) {
+            return toolFailureResult(runId, pending, ex);
+        }
+    }
+
+    private Job executeHostLaunchBounded(String runId, Prompt prompt, PendingToolCall pending) {
+        Callable<Job> call = () -> this.exportLaunchService.launch(
+                ToolPreflightService.readExportInput(pending.getArguments()),
+                jobId -> recordCreatedJobId(prompt, jobId));
+        Duration timeout = this.properties.getTool().getExecTimeout();
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            try {
+                return call.call();
+            } catch (RuntimeException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                throw new IllegalStateException("Host export launch failed", ex);
+            }
+        }
+        return executeBounded(call, timeout, pending.getName(), pending.getToolCallId());
+    }
+
+    private static String launchStartedText(Job job) {
+        if (job == null || job.getId() == null) {
+            return "导出作业已启动";
+        }
+        return String.format("导出作业已启动（作业 #%d），进度由页面展示", job.getId());
+    }
+
+    private static void recordCreatedJobId(Prompt prompt, Long jobId) {
+        if (jobId == null || prompt == null || !(prompt.getOptions() instanceof ToolCallingChatOptions options)) {
+            return;
+        }
+        Map<String, Object> context = options.getToolContext();
+        if (context != null
+                && context.get(PendingToolCall.CREATED_JOB_ID) instanceof java.util.concurrent.atomic.AtomicReference<?> holder) {
+            ((java.util.concurrent.atomic.AtomicReference<Long>) holder).set(jobId);
+        }
+    }
+
+    /**
+     * 宿主启动超时的对账：只接受<b>精确归属</b>的事实，绝不按任务/时间猜测作业。
+     *
+     * <ol>
+     * <li>台账命中确定结局 ⇒ 采用台账结局，并显式恢复台账里的 {@code createdJobId}（最终条目与
+     * {@code target.jobId} 都不丢）；台账读异常 ⇒ {@link #hostStartUnknown}。</li>
+     * <li>本次 launch 在作业行创建时回填的 {@code createdJobId}（{@code ExportLaunchService.launch}
+     * 的观察回调）⇒ 按 id 查作业；只有任务号与类型都对得上才成功。查不到/对不上/查询异常 ⇒
+     * {@code UNKNOWN}（事务可能未提交或稍后提交，不能写成未执行）。</li>
+     * <li>普通超时即使 callable 尚未开始，也不能证明外层包装未开始或以后不执行 ⇒ 无精确 Job/台账
+     * 事实一律 {@code UNKNOWN}；仅既有 executor-saturated 分支在提交前拒绝时按未执行。</li>
+     * <li>其余（包括时间上新鲜的无关 Job、多个候选、跨实例时间边界、单次空查询）⇒ {@code UNKNOWN}。
+     * 时间候选只用于诊断日志，永不计入成功。</li>
+     * </ol>
+     */
+    private ToolExecution reconcileHostStartTimeout(String runId, Prompt prompt, PendingToolCall pending,
+                                                    long claimedAtMs,
+                                                    ToolExecutionTimeoutException ex) {
+        log.warn("host start_export timed out; reconciling ledger/claim/job runId={} toolCallId={} timeout={}",
+                runId, pending.getToolCallId(), ex.getTimeout());
+        ToolExecution ledgerReplay = reconcileTimeoutLedger(runId, prompt, pending);
+        if (ledgerReplay != null) {
+            return ledgerReplay;
+        }
+        ToolExecution exactJob = reconcileTimeoutExactJob(runId, prompt, pending);
+        if (exactJob != null) {
+            return exactJob;
+        }
+        logUnprovenFreshJobs(runId, pending, claimedAtMs);
+        return hostStartUnknown(pending);
+    }
+
+    /**
+     * 台账对账：命中确定结局才采用；台账不可读 ⇒ UNKNOWN。{@code null} = 台账无确定结局，继续后续对账。
+     */
+    private ToolExecution reconcileTimeoutLedger(String runId, Prompt prompt, PendingToolCall pending) {
+        Map<String, Object> ledger;
+        try {
+            ledger = ledgerOf(runId, pending.getToolCallId());
+        } catch (RuntimeException ledgerError) {
+            log.warn("host start_export timeout reconciliation could not read ledger (stays unknown) runId={} toolCallId={}",
+                    runId, pending.getToolCallId(), ledgerError);
+            return hostStartUnknown(pending);
+        }
+        if (ledger == null) {
+            return null;
+        }
+        ToolOutcome recorded = ToolOutcome.fromWire(ObjectUtils.toString(ledger.get("outcome"), (String) null));
+        if (recorded == null || recorded == ToolOutcome.UNKNOWN) {
+            return null;
+        }
+        Long ledgerJobId = longValueOf(ledger.get(PendingToolCall.CREATED_JOB_ID));
+        if (ledgerJobId != null) {
+            recordCreatedJobId(prompt, ledgerJobId);
+            pending.setCreatedJobId(ledgerJobId);
+        }
+        pending.setOutcome(recorded.wire());
+        pending.setCode(ObjectUtils.toString(ledger.get("code"), (String) null));
+        return new ToolExecution(String.valueOf(ledger.getOrDefault("resultText", "")),
+                recorded == ToolOutcome.OK, false);
+    }
+
+    /**
+     * 本次 launch 在作业行创建时回填的精确 jobId 对账。{@code null} = 没有精确 jobId，继续后续对账。
+     */
+    private ToolExecution reconcileTimeoutExactJob(String runId, Prompt prompt, PendingToolCall pending) {
+        Long exactJobId = createdJobIdOf(prompt);
+        if (exactJobId == null) {
+            return null;
+        }
+        Job job;
+        try {
+            job = this.jobService == null ? null : this.jobService.findById(exactJobId);
+        } catch (RuntimeException queryError) {
+            log.warn("host start_export timeout reconciliation could not read exact job (stays unknown) runId={} jobId={}",
+                    runId, exactJobId, queryError);
+            return hostStartUnknown(pending);
+        }
+        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+        if (job != null && job.getId() != null && job.getJobType() == Job.JobType.EXPORT
+                && taskId != null && taskId.equals(job.getTaskId())) {
+            recordCreatedJobId(prompt, job.getId());
+            pending.setCreatedJobId(job.getId());
+            pending.setOutcome(ToolOutcome.OK.wire());
+            pending.setCode(null);
+            log.info("host start_export timeout reconciled by exact created job runId={} taskId={} jobId={}",
+                    runId, taskId, job.getId());
+            return new ToolExecution(launchStartedText(job), true, false);
+        }
+        log.warn("host start_export timeout found created job id but could not confirm it; outcome stays unknown "
+                + "runId={} jobId={}", runId, exactJobId);
+        return hostStartUnknown(pending);
+    }
+
+    /**
+     * 超时后仍未取得精确归属时的诊断：时间上新鲜的 Job 只记日志，永不据此判定成功或未执行。
+     */
+    private void logUnprovenFreshJobs(String runId, PendingToolCall pending, long claimedAtMs) {
+        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+        if (taskId == null || this.jobService == null) {
+            return;
+        }
+        List<Job> candidates;
+        try {
+            candidates = freshExportJobs(taskId, claimedAtMs);
+        } catch (RuntimeException queryError) {
+            log.warn("host start_export timeout could not read candidate jobs (stays unknown) runId={} taskId={}",
+                    runId, taskId, queryError);
+            return;
+        }
+        if (!candidates.isEmpty()) {
+            log.warn("host start_export timeout has {} fresh EXPORT job(s) without proven ownership; "
+                            + "staying unknown runId={} taskId={} jobIds={}",
+                    candidates.size(), runId, taskId, candidates.stream().map(Job::getId).toList());
+        }
+    }
+
+    private List<Job> freshExportJobs(long taskId, long claimedAtMs) {
+        List<Job> jobs = this.jobService.findByTaskId(taskId);
+        if (CollectionUtils.isEmpty(jobs)) {
+            return List.of();
+        }
+        List<Job> fresh = new ArrayList<>();
+        for (Job job : jobs) {
+            if (job == null || job.getJobType() != Job.JobType.EXPORT || job.getCreatedAt() == null) {
+                continue;
+            }
+            long createdAtMs = job.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+            if (createdAtMs >= claimedAtMs) {
+                fresh.add(job);
+            }
+        }
+        return fresh;
+    }
+
+    private static Long createdJobIdOf(Prompt prompt) {
+        if (prompt == null || !(prompt.getOptions() instanceof ToolCallingChatOptions options)) {
+            return null;
+        }
+        Map<String, Object> context = options.getToolContext();
+        if (context == null) {
+            return null;
+        }
+        Object value = context.get(PendingToolCall.CREATED_JOB_ID);
+        if (value instanceof java.util.concurrent.atomic.AtomicReference<?> holder
+                && holder.get() instanceof Long jobId) {
+            return jobId;
+        }
+        return null;
+    }
+
+    private static Long longValueOf(Object raw) {
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        if (raw instanceof String text && StringUtils.isNotBlank(text)) {
+            try {
+                return Long.valueOf(text);
+            } catch (NumberFormatException ex) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private ToolExecution hostStartUnknown(PendingToolCall pending) {
+        pending.setOutcome(ToolOutcome.UNKNOWN.wire());
+        pending.setCode(ToolOutcome.CODE_TOOL_TIMEOUT);
+        return new ToolExecution("工具执行超时（TOOL_TIMEOUT），台账/认领/作业尚未完成权威对账，"
+                + "本次结局未知，需人工核对后再决定。\n" + RECONCILIATION_NOTE, false, false, true);
     }
 
     private ToolExecution toolTimeoutResult(String runId, PendingToolCall pending,
@@ -3422,7 +3741,10 @@ public class SpToolCallingManager implements ToolCallingManager {
                     .get(PendingToolCall.CREATED_TASK_ID)));
         }
         Long createdJobId = jobScope.takeCreatedJobId();
-        if (execution.ok() && createdJobId != null) {
+        if (createdJobId == null) {
+            createdJobId = pending.getCreatedJobId();
+        }
+        if (createdJobId != null) {
             fresh.setCreatedJobId(createdJobId);
         }
         fresh.setResultText(execution.text());
@@ -3431,6 +3753,12 @@ public class SpToolCallingManager implements ToolCallingManager {
         fresh.setExecutedAtMs(System.currentTimeMillis());
         fresh.setReason(PendingToolCall.KIND_BACKEND.equals(fresh.getKind()) ? "IN_PROCESS_EXECUTION" : fresh.getReason());
         if (PendingToolCall.KIND_BACKEND.equals(fresh.getKind())) {
+            fresh.setStatus(PendingToolCall.EXECUTED);
+            fresh.setResolvedAtMs(fresh.getExecutedAtMs());
+        }
+        // 同步不可识别结果（如 null Job）：调用已返回，条目按既有 EXECUTED 状态落库，
+        // 结局仍由 outcome=UNKNOWN 表达，不伪造成功、也不写成超时。
+        if (PendingToolCall.EXECUTED.equals(pending.getStatus())) {
             fresh.setStatus(PendingToolCall.EXECUTED);
             fresh.setResolvedAtMs(fresh.getExecutedAtMs());
         }
@@ -3483,7 +3811,12 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     }
 
-    private record ToolExecution(String text, boolean ok, boolean settleAsUnexecuted) {
+    private record ToolExecution(String text, boolean ok, boolean settleAsUnexecuted, boolean settleAsUnknown) {
+
+        private ToolExecution(String text, boolean ok, boolean settleAsUnexecuted) {
+            this(text, ok, settleAsUnexecuted, false);
+        }
+
     }
 
     /**
@@ -3659,6 +3992,43 @@ public class SpToolCallingManager implements ToolCallingManager {
         log.warn("tool not-executed outcome settled (executed=false; turn continues) runId={} tool={} toolCallId={} code={}", runId,
                 pending.getName(), pending.getToolCallId(), fresh.getCode());
         return text;
+    }
+
+    /**
+     * 超时对账未能确认结局时的收口：保留 {@code UNKNOWN}（不写未执行、不伪造成功）。
+     */
+    private String settleToolUnknown(String runId, PendingToolCall pending, String text, boolean settleObservation,
+                                     long claimedEpoch, String claimedBy) {
+        PendingToolCall fresh = pendingLenient(runId, pending);
+        fresh.setOutcome(ToolOutcome.UNKNOWN.wire());
+        fresh.setCode(ToolOutcome.CODE_TOOL_TIMEOUT);
+        fresh.setReason(ToolOutcome.CODE_TOOL_TIMEOUT);
+        fresh.setResultText(text);
+        fresh.setExecuted(false);
+        fresh.setExecutedBy(null);
+        fresh.setResolvedAtMs(System.currentTimeMillis());
+        fresh.setStatus(PendingToolCall.TIMEOUT);
+        this.store.completeExecution(runId, fresh, claimedEpoch, claimedBy);
+        this.registry.of(runId).toolResult(fresh, false, frameText(text));
+        if (settleObservation) {
+            ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh, text);
+        }
+        log.warn("tool timeout outcome stays UNKNOWN (reconciliation incomplete) runId={} tool={} toolCallId={}",
+                runId, pending.getName(), pending.getToolCallId());
+        return text;
+    }
+
+    private PendingToolCall pendingLenient(String runId, PendingToolCall pending) {
+        try {
+            PendingToolCall fresh = this.store.pendingLenient(runId, pending.getToolCallId());
+            return fresh == null ? pending : fresh;
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("settlement-pending-read")) {
+                log.warn("settlement could not read pending entry; falling back to arguments runId={} toolCallId={}", runId,
+                        pending.getToolCallId(), ex);
+            }
+            return pending;
+        }
     }
 
     /**
@@ -3842,28 +4212,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 找不到就会抛 No ToolCallback found —— 用当前披露面的 callbacks 副本保证可解析（集合可随披露面
         // 变化，但不是授权：能否执行仍由防线③与确认门/HITL 决定）。
         Prompt execution = executionPrompt(prompt, pending.getName());
-        String runId = runIdOf(execution);
-        if (runId != null && execution.getOptions() instanceof ToolCallingChatOptions options
-                && ObjectUtils.defaultIfNull(options.getToolCallbacks(), List.<ToolCallback>of()).stream()
-                .noneMatch(callback -> callback != null && pending.getName().equals(toolNameOf(callback)))
-                && AiToolNames.START_EXPORT.equals(pending.getName())
-                && PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
-                && PendingToolCall.APPROVED.equals(pending.getStatus())
-                && ExportStartForm.isHostLaunchPending(this.store, runId, pending)) {
-            // 宿主启动卡在 SELECT_DEFS 批准时本就不在披露面；只给这个精确条目补一次可解析回调，
-            // 不写回 options/快照，授权仍由执行前的 HOST 预检与 reportHash 复核裁决。
-            ToolCallback callback = this.toolRegistry.getCallback(pending.getName());
-            if (callback != null) {
-                ToolCallingChatOptions copy = options.copy();
-                if (copy != null) {
-                    List<ToolCallback> callbacks = new ArrayList<>(
-                            ObjectUtils.defaultIfNull(options.getToolCallbacks(), List.<ToolCallback>of()));
-                    callbacks.add(callback);
-                    copy.setToolCallbacks(callbacks);
-                    execution = new Prompt(execution.getInstructions(), copy);
-                }
-            }
-        }
         ToolExecutionResult result = this.delegate.executeToolCalls(execution,
                 new ChatResponse(List.of(new Generation(single))));
         return result.conversationHistory()

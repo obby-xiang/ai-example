@@ -1,6 +1,8 @@
 package com.example.configmgr.task.service;
 
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
@@ -19,7 +21,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <li><b>终态守卫</b>（口径与 JobService.assertTaskNotFinalized / 前端 isCurrentTaskReadOnly 同构）：
  *     CANCELLED 恒拒；COMPLETED 按类型核最终作业（IMPORT→PUBLISH 成功、EXPORT→EXPORT 成功）；FAILED 放行；</li>
  * <li><b>step 校验</b>：非空 + 格式（{@code ^[A-Z][A-Z0-9_]*$}）+ 集中常量白名单
- *     （按任务类型步骤序列 + 完成态 DONE；ExportJobRunner/PublishJobRunner 的 "EXPORT"/"PUBLISH" 落位内）。</li>
+ *     （按任务类型步骤序列 + 完成态 DONE）。EXPORT 是作业结果态，通用 {@code goToStep} 一律拒绝，
+ *     只能由 {@link TaskService#writeExportStepAfterJobLaunch} 在真实作业创建后写入。</li>
  * </ol>
  */
 @SpringBootTest
@@ -74,17 +77,26 @@ class TaskGoToStepGuardTest {
     }
 
     @Test
-    void failedTaskAllowsGoToStep() {
+    void failedTaskRejectsGenericExportStep() {
         long taskId = task(Task.TaskType.EXPORT, Task.TaskStatus.FAILED);
-        Task updated = taskService.goToStep(taskId, "EXPORT");
-        assertThat(updated.getCurrentStep()).isEqualTo("EXPORT");
+        assertThatThrownBy(() -> taskService.goToStep(taskId, "EXPORT"))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.STEP_INVALID));
     }
 
     @Test
-    void activeTaskAllowsGoToStep() {
+    void activeTaskRejectsGenericExportStep() {
         long taskId = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-        Task updated = taskService.goToStep(taskId, "EXPORT");
-        assertThat(updated.getCurrentStep()).isEqualTo("EXPORT");
+        assertThatThrownBy(() -> taskService.goToStep(taskId, "EXPORT"))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.STEP_INVALID));
+    }
+
+    @Test
+    void jobDomainWriterIsTheOnlyExportStepEntry() {
+        long taskId = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+        taskService.writeExportStepAfterJobLaunch(taskId);
+        assertThat(taskService.findById(taskId).getCurrentStep()).isEqualTo("EXPORT");
     }
 
     // ── step 校验（非空 + 格式 + 白名单）──
@@ -125,7 +137,6 @@ class TaskGoToStepGuardTest {
         long exportId = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
         long importId = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
         assertThat(taskService.goToStep(exportId, "SELECT_DEFS").getCurrentStep()).isEqualTo("SELECT_DEFS");
-        assertThat(taskService.goToStep(exportId, "EXPORT").getCurrentStep()).isEqualTo("EXPORT");
         assertThat(taskService.goToStep(exportId, "DONE").getCurrentStep()).isEqualTo("DONE");
         assertThat(taskService.goToStep(importId, "UPLOAD").getCurrentStep()).isEqualTo("UPLOAD");
         assertThat(taskService.goToStep(importId, "PRECHECK").getCurrentStep()).isEqualTo("PRECHECK");

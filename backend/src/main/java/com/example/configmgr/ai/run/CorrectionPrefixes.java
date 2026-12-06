@@ -67,7 +67,6 @@ public final class CorrectionPrefixes {
         Map<String, Object> extra = current.getExtra() == null ? new LinkedHashMap<>()
                 : new LinkedHashMap<>(current.getExtra());
         extra.remove("createEntryCorrectionUsed");
-        extra.remove("exportCorrectionUsed");
         extra.remove(CREATE_ENTRY_CORRECTION_PREFIX_KEY);
         extra.remove(EXPORT_CORRECTION_PREFIX_KEY);
         extra.remove(PARKED_FULL_TEXT_KEY);

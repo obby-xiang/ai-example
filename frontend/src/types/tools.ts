@@ -14,7 +14,6 @@
  * | get_workspace_state | `*` | READ | BACKEND |
  * | check_job_status | `page:tasks`, `task:*` | READ | BACKEND |
  * | create_task | `*` | WRITE | BACKEND |
- * | start_export | `page:tasks`, `task:EXPORT/EXPORT` | **DANGER**（确认门） | BACKEND |
  * | download_export_files | `task:EXPORT/EXPORT` | READ | FRONTEND |
  * | navigate_to | `*` | READ | FRONTEND |
  * | generative_form | `*` | READ | FRONTEND |
@@ -91,7 +90,7 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
         displayName: '下载导出文件',
         description: '下载指定配置项的既有导出文件（前端执行）：1 个编码直出单文件 xlsx，2 个及以上编码打包为单个 zip；不打开在线编辑器，也不启动新的导出。'
             + '前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出下载/获取文件意图时调用。'
-            + '任务已完成（COMPLETED）本身不是授权，不要用它替代 start_export，也不要仅凭状态自动下载。浏览器下载结局未确认时如实说明，不把已发起当作已保存。',
+            + '任务已完成（COMPLETED）本身不是新导出或下载授权，也不要仅凭状态自动下载。浏览器下载结局未确认时如实说明，不把已发起当作已保存。',
         channel: 'FRONTEND',
         riskLevel: 'READ',
         scopePatterns: ['task:EXPORT/EXPORT'],

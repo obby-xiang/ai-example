@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.LongConsumer;
 
 @Service
 @RequiredArgsConstructor
@@ -28,10 +29,23 @@ public class ExportLaunchService {
     private final JobService jobService;
 
     public Job launch(@NonNull ExportJobInput submitted) {
+        return launch(submitted, jobId -> {
+        });
+    }
+
+    /**
+     * 启动导出，并在作业行创建后（同一事务内）把真实 jobId 交给调用方观察。
+     *
+     * <p>观察回调只服务"超时后精确归属"：调用方拿到的是本次 {@code createAndStartExport}
+     * 创建的那一行 id，而不是按任务/时间猜测的候选。回调不得抛异常（抛了会让作业事务回滚）。
+     */
+    public Job launch(@NonNull ExportJobInput submitted, @NonNull LongConsumer onJobCreated) {
         ExportFilterDraftStore.Draft confirmed = validate(submitted);
         TenantUser identity = RequestContextUtils.require();
-        return this.jobService.createAndStartExport(submitted.taskId(), jobId ->
-                this.inputStore.freeze(identity.tenantId(), identity.userId(), jobId, submitted.taskId(), confirmed));
+        return this.jobService.createAndStartExport(submitted.taskId(), jobId -> {
+            this.inputStore.freeze(identity.tenantId(), identity.userId(), jobId, submitted.taskId(), confirmed);
+            onJobCreated.accept(jobId);
+        });
     }
 
     private ExportFilterDraftStore.Draft validate(ExportJobInput submitted) {

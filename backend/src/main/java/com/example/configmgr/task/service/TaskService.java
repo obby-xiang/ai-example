@@ -530,9 +530,30 @@ public class TaskService {
                     "Target step is not in the sequence for this task type: " + step
                             + " (" + task.getType() + " allows " + TaskSteps.sequence(task.getType()) + ")");
         }
+        // EV2：EXPORT 是作业结果态，只能由真实作业创建/完成的既有域路径写入；
+        // 通用步骤跳转（REST / 页面 / 任何入口）一律拒绝，避免"没有 Job 却已在 EXPORT"。
+        if (TaskSteps.EXPORT.equals(normalized)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.STEP_INVALID,
+                    "EXPORT step is written only after a real export job is created");
+        }
         task.setCurrentStep(normalized);
         task = taskRepository.save(task);
         return task;
+    }
+
+    /**
+     * 真实导出作业创建后的 EXPORT 步写入口（仅供 {@code JobService#createAndStart} 调用）。
+     *
+     * <p>与通用 {@link #goToStep} 的分界：这里不做"目标步骤"校验（EXPORT 本就不接受外部跳转），
+     * 调用方已在同一个任务行锁内完成终态/在途/预检守卫并真实创建了作业；本方法只负责把任务
+     * 权威步骤收口到 EXPORT。任何非 Job 域调用都不得使用本方法。
+     */
+    @Transactional
+    public void writeExportStepAfterJobLaunch(Long taskId) {
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        task.setCurrentStep(TaskSteps.EXPORT);
+        taskRepository.save(task);
     }
 
     /**

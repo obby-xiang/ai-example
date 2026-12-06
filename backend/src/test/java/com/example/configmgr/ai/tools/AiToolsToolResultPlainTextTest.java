@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tools;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.tool.PlainTextToolResultConverter;
 import com.example.configmgr.ai.tool.ToolChannel;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -11,8 +10,6 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
-import com.example.configmgr.export.filter.ExportJobInput;
-import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -39,24 +36,24 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * R3-01：10 个 BACKEND 业务工具的文本结果曾走官方 {@code DefaultToolCallResultConverter}，
+ * R3-01：6 个 BACKEND 业务工具的文本结果曾走官方 {@code DefaultToolCallResultConverter}，
  * 被二次 JSON 编码（模型看到 {@code "\"- CURRENCY…\\n…"}）。KB 三工具已按 L-88 修好，本类把
  * {@code AiTools} 的同一面钉住。
  *
  * <p>证据面与真机一致：走官方 {@link MethodToolCallbackProvider}（生产注册路径），再看
  * {@code role:tool} 消息里的 {@code message} 首字符 —— 它必须是正文，不是引号。
  *
- * <p>边界（本任务口径）：只给 7 个 BACKEND 业务工具挂 {@link PlainTextToolResultConverter}；
+ * <p>边界（本任务口径）：只给 6 个 BACKEND 业务工具挂 {@link PlainTextToolResultConverter}；
  * 独立的结果回读工具 {@code read_tool_result} 也使用该转换器，但不计入业务工具名单。
- * 15 个 FRONTEND 哨兵工具（{@code @ToolChannel(FRONTEND)}）<b>不机械全挂</b> —— 它们的方法体
+ * 3 个 FRONTEND 哨兵工具（{@code @ToolChannel(FRONTEND)}）<b>不机械全挂</b> —— 它们的方法体
  * 根本不面向模型，结果由前端回灌，维持官方默认转换器。
  */
 class AiToolsToolResultPlainTextTest {
 
-    /** 7 个 BACKEND 业务工具；独立回读工具 read_tool_result 另计。 */
+    /** 6 个 BACKEND 业务工具；独立回读工具 read_tool_result 另计。 */
     private static final Set<String> BACKEND_BUSINESS_TOOLS = Set.of(
             "list_config_defs", "get_config_def", "list_tasks", "get_workspace_state", "check_job_status",
-            "create_task", "start_export");
+            "create_task");
 
     private static ToolCallback callback(AiTools tools, String name) {
         return java.util.Arrays.stream(MethodToolCallbackProvider.builder().toolObjects(tools).build()
@@ -124,20 +121,8 @@ class AiToolsToolResultPlainTextTest {
         JobService jobService = mock(JobService.class);
         when(jobService.findById(9L)).thenReturn(job());
         when(jobService.createAndStart(any(), any())).thenReturn(job());
-        ExportLaunchService exportLaunchService = mock(ExportLaunchService.class);
-        when(exportLaunchService.launch(any(ExportJobInput.class))).thenReturn(job());
 
-        AiTools tools = new AiTools(definitionService, taskService, jobService);
-        tools.setExportLaunchService(exportLaunchService);
-        return tools;
-    }
-
-    private static String exportArguments() {
-        List<ExportJobInput.Item> items = List.of(new ExportJobInput.Item("CURRENCY",
-                Map.of("currencyCode", "CNY")));
-        return "{\"taskId\":1,\"items\":[{\"defCode\":\"CURRENCY\","
-                + "\"conditions\":{\"currencyCode\":\"CNY\"}}],\"revision\":1,\"fingerprint\":\""
-                + ToolPreflightService.exportFingerprint(1L, items) + "\"}";
+        return new AiTools(definitionService, taskService, jobService);
     }
 
     @Test
@@ -151,9 +136,8 @@ class AiToolsToolResultPlainTextTest {
         calls.put("get_workspace_state", "{\"taskId\":1}");
         calls.put("check_job_status", "{\"jobId\":9}");
         calls.put("create_task", "{\"type\":\"EXPORT\",\"title\":\"导出任务\"}");
-        calls.put("start_export", exportArguments());
 
-        assertThat(calls.keySet()).as("7 个 BACKEND 业务工具名单必须与审计口径一致")
+        assertThat(calls.keySet()).as("6 个 BACKEND 业务工具名单必须与审计口径一致")
                 .containsExactlyInAnyOrderElementsOf(BACKEND_BUSINESS_TOOLS);
 
         for (Map.Entry<String, String> call : calls.entrySet()) {
@@ -230,9 +214,9 @@ class AiToolsToolResultPlainTextTest {
             }
         }
 
-        assertThat(converters).as("工具总数（11 BACKEND + 22 FRONTEND）").hasSize(33);
-        assertThat(frontend).as("FRONTEND 哨兵工具数（set_conditions 已随旧条件流程移除）").hasSize(22);
-        assertThat(backend).as("BACKEND 工具数（10 个业务工具 + read_tool_result）").hasSize(11);
+        assertThat(converters).as("工具总数（7 BACKEND + 3 FRONTEND）").hasSize(10);
+        assertThat(frontend).as("FRONTEND 哨兵工具数（set_conditions 已随旧条件流程移除）").hasSize(3);
+        assertThat(backend).as("BACKEND 工具数（6 个业务工具 + read_tool_result）").hasSize(7);
 
         Set<String> expectedPlainText = new LinkedHashSet<>(BACKEND_BUSINESS_TOOLS);
         expectedPlainText.add("read_tool_result");

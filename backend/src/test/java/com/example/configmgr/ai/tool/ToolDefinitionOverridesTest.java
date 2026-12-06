@@ -16,8 +16,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -261,8 +263,9 @@ class ToolDefinitionOverridesTest {
     void shippedYamlCoversEveryDeclaredTool() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
         List<String> declared = List.of("list_config_defs", "get_config_def", "list_tasks", "get_workspace_state",
-                "check_job_status", "create_task", "start_export",
+                "check_job_status", "create_task",
                 "download_export_files", "navigate_to", "generative_form");
+        assertNull(shipped.load().find("start_export"), "start_export 已退出模型工具注册，YAML 不得再有条目");
         for (String tool : declared) {
             assertNotNull(shipped.load().find(tool), "YAML 缺工具条目：" + tool);
             assertEquals("tool." + tool + ".title", shipped.load().find(tool).effectiveTitleKey());
@@ -274,19 +277,12 @@ class ToolDefinitionOverridesTest {
      *
      * <p>旧描述把"任务已完成"直接写成改用 {@code download_export_files} 的理由 —— 与系统提示词
      * "只有用户明确提出下载/获取文件意图时才可调用"正面冲突，模型据工具描述即可自动下载（副作用）。
-     * 本用例锁住：描述必须点名"用户明确意图"，且删除"已完成就改用下载"的旧口径；
-     * 改描述必须按头部约定升 version。
+     * 本用例锁住：描述必须点名"用户明确意图"、禁止凭状态自动下载，且删除"已完成就改用下载"的旧口径；
+     * {@code start_export} 已退出模型工具注册，不再读取其描述。改描述必须按头部约定升 version。
      */
     @Test
     void shippedDownloadRequiresExplicitUserIntentAndBumpVersion() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-
-        ToolDefinitionOverride startExport = shipped.load().find("start_export");
-        assertNotNull(startExport);
-        String startExportDescription = startExport.description();
-        assertTrue(!startExportDescription.contains("任务已完成时改用 download_export_files"),
-                "旧口径（已完成就改用下载）必须删除：" + startExportDescription);
-        assertTrue(startExportDescription.contains("用户明确"), startExportDescription);
 
         ToolDefinitionOverride download = shipped.load().find("download_export_files");
         assertNotNull(download);
@@ -294,8 +290,15 @@ class ToolDefinitionOverridesTest {
         assertTrue(!downloadDescription.contains("任务已完成时用它"),
                 "旧口径（已完成为由推荐下载）必须删除：" + downloadDescription);
         assertTrue(downloadDescription.contains("用户明确"), downloadDescription);
+        assertTrue(downloadDescription.contains("不要仅凭状态自动下载"), downloadDescription);
+        assertTrue(downloadDescription.contains("任务已完成（COMPLETED）本身不是新导出或下载授权"),
+                downloadDescription);
+        assertFalse(downloadDescription.contains("start_export"),
+                "下载描述不得再引用已退出的 start_export：" + downloadDescription);
+        assertFalse(downloadDescription.contains("不要用它替代"),
+                "旧 start_export 替代口径必须删除：" + downloadDescription);
 
-        assertEquals("2026-12-06.1", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-06.2", shipped.version(), "改描述必须发新 version");
     }
 
     /**

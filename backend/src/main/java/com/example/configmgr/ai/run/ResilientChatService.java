@@ -210,9 +210,8 @@ public class ResilientChatService {
             字段未知时保留条件并传 fieldCode=null，由宿主在创建前解析或收集。
             终态任务上用户再次明确完整导出时直接 create_task 新建，不重复启动旧任务；创建确认和后续启动确认不变。
             用户本轮要求创建、配置或执行时，所有能同轮完成的步骤必须连续推进；创建或完成配置/条件后，
-            继续按披露发起相应启动确认，不得要求用户另发一轮；本 run 已有 start_export 条目时不得重复调用。
-            旧任务、openWizard=false 后明确启动、park 未启用或宿主未生成条目时，模型仍按披露调用 start_export。
-            启动确认仍不可绕过，只有用户批准后才可真实执行；用户明确只创建或创建后停止时才在创建后收尾。
+            继续按披露推进并等待宿主确认卡，不得要求用户另发一轮，也不得代替用户确认。
+            宿主筛选确认卡批准前不得真实执行；用户明确只创建或创建后停止时才在创建后收尾。
             任务 status 不能单独证明目标作业已完成，必须结合当前 step 和各 jobType 的真实状态判断。
             任务 COMPLETED 本身不能替代 EXPORT 作业状态，已有成功 EXPORT 作业不得重复导出；不得仅凭任务状态拒绝其他合法启动。
             跟随用户语言，简洁专业，保留必要术语和原始标识；未明确要求时不新增emoji，原文既有符号不清理。
@@ -1385,20 +1384,12 @@ public class ResilientChatService {
     private boolean isCorrectionDue(AttemptLoopState state, AttemptRound round) {
         UpstreamErrorClassifier.Finish finish = round.accumulator.isFinish();
         String correctionText = round.accumulator.unpersistedText();
-        if (isCreateEntryCorrectionDue(state, round, finish)) {
-            startCorrection(state, round, correctionText, true);
-            log.info("create entry correction due, sending one internal correction runId={} chars={}",
-                    state.runId, state.prefixText.length());
-            rearmKeepalive(state.keepalive);
-            return true;
-        }
-        if (!isExportCorrectionDue(state, round, finish, correctionText)) {
+        if (!isCreateEntryCorrectionDue(state, round, finish)) {
             return false;
         }
-        startCorrection(state, round, correctionText, false);
-        log.info("before export close, sending one internal correction: require "
-                        + "start_export confirmation card (not auto-executed) runId={} chars={}", state.runId,
-                state.prefixText.length());
+        startCorrection(state, round, correctionText);
+        log.info("create entry correction due, sending one internal correction runId={} chars={}",
+                state.runId, state.prefixText.length());
         rearmKeepalive(state.keepalive);
         return true;
     }
@@ -1415,27 +1406,11 @@ public class ResilientChatService {
         return due && isMarkCreateEntryCorrectionUsed(state.runId, round.accumulator.unpersistedText());
     }
 
-    private boolean isExportCorrectionDue(AttemptLoopState state, AttemptRound round,
-                                          UpstreamErrorClassifier.Finish finish, String correctionText) {
-        boolean correctable = finish != UpstreamErrorClassifier.Finish.LENGTH
-                && finish != UpstreamErrorClassifier.Finish.CONTENT_FILTER
-                && finish != UpstreamErrorClassifier.Finish.TOOL_CALLS
-                && StringUtils.isNotBlank(round.accumulator.text());
-        return !state.exportCorrectionUsed && !state.correcting && correctable
-                && exportWrapUpCorrectionDue(state.runId, state.context, state.lastUserText)
-                && isMarkExportCorrectionUsed(state.runId, correctionText);
-    }
-
-    private void startCorrection(AttemptLoopState state, AttemptRound round, String correctionText,
-                                 boolean createEntry) {
-        if (createEntry) {
-            state.createEntryCorrectionUsed = true;
-            state.emptyReplyRetried = true;
-        } else {
-            state.exportCorrectionUsed = true;
-        }
+    private void startCorrection(AttemptLoopState state, AttemptRound round, String correctionText) {
+        state.createEntryCorrectionUsed = true;
+        state.emptyReplyRetried = true;
         state.correcting = true;
-        state.createEntryCorrecting = createEntry;
+        state.createEntryCorrecting = true;
         state.prefixText = round.accumulator.text();
         state.prefixSegment = correctionText;
         state.correctionHistoryPrefix = correctionText;
@@ -1705,7 +1680,6 @@ public class ResilientChatService {
         private Long retryAfterMs;
         private List<Message> retryHistory;
         private boolean emptyReplyRetried;
-        private boolean exportCorrectionUsed;
         private boolean createEntryCorrectionUsed;
         private String prefixText;
         private String prefixSegment;
@@ -1737,7 +1711,6 @@ public class ResilientChatService {
             this.prefixText = StringUtils.defaultString(resumePrefix);
             this.prefixSegment = StringUtils.defaultString(resumePendingSegment);
             this.correctionHistoryPrefix = this.prefixText;
-            this.exportCorrectionUsed = exportCorrectionAlreadyUsed(runId);
             this.createEntryCorrectionUsed = originalFirstTurn
                     && correctionAlreadyUsed(runId, CREATE_ENTRY_CORRECTION_MARKER);
         }
@@ -1915,59 +1888,6 @@ public class ResilientChatService {
         }
     }
 
-    /**
-     * 导出收尾的一轮内部纠正判据（Task 1 第 5 项）。
-     *
-     * <p>只在以下条件<b>全部</b>成立时为真：原导出意图已进入 {@code EXPORT}、{@code start_export}
-     * 已在本次披露面里、本轮还没有任何 {@code start_export} 记录（未发起/未拒绝/未取消/未失败）、
-     * 本轮尚未纠正过。为真时调用方只<b>再问模型一次</b>，
-     * 要求它发起确认卡；<b>绝不自动执行</b>任何作业。
-     */
-    static boolean needsExportWrapUpCorrection(AiContext context, boolean startExportDisclosed,
-                                               List<PendingToolCall> pendings, String lastUserText, boolean alreadyCorrected,
-                                               boolean exportProgressionObserved) {
-        if (alreadyCorrected || context == null || !startExportDisclosed) {
-            return false;
-        }
-        // 只按本 run 已执行的真实结构化导出推进工具记录判断，不解析用户原文，也不按标题或配置编码特判。
-        // EXPORT 页面的状态/条数/条件问答、只打开或只推进都不得注入 start_export。
-        if (!exportProgressionObserved) {
-            return false;
-        }
-        if (context.getTaskId() == null || !"EXPORT".equalsIgnoreCase(context.getTaskType())
-                || !TaskSteps.isExportExecutionStep(context.getStep())) {
-            return false;
-        }
-        if (pendings != null) {
-            for (PendingToolCall pending : pendings) {
-                if (pending != null && AiToolNames.START_EXPORT.equals(pending.getName())) {
-                    // 已发起/待确认/已拒绝/已取消/已失败：都不纠正（拒绝与取消是用户的明确决定）
-                    return false;
-                }
-            }
-        }
-        // 已发起/待确认/已拒绝/已取消/已失败均有明确结局，不再重复驱动启动确认。
-        return true;
-    }
-
-    /**
-     * 内部纠正的指令文本（只在本次模型请求的系统段/续跑历史里出现，不写回快照）。
-     */
-    static String exportWrapUpCorrection(Long taskId) {
-        return com.example.configmgr.ai.history.SyntheticMessages.EXPORT_CORRECTION_PREFIX
-                + "原导出意图已进入 EXPORT、start_export 已披露，但尚未发起。"
-                + "请在本次回复中调用一次 start_export" + (taskId == null ? "" : "(taskId=" + taskId + ")")
-                + " 发起 start_export 确认卡，由既有确认卡承接用户确认；不得自动执行作业，"
-                + "也不得用正文说明代替确认卡。只调用工具，不输出解释、道歉或重复状态。";
-    }
-
-    /**
-     * 本轮披露面里是否有 {@code start_export}（按冻结上下文取，与请求侧同源）。
-     */
-    boolean disclosedStartExport(AiContext context) {
-        return disclosedTool(context, AiToolNames.START_EXPORT);
-    }
-
     boolean disclosedTool(AiContext context, String toolName) {
         if (this.toolRegistry == null || context == null || toolName == null) {
             return false;
@@ -1985,14 +1905,6 @@ public class ResilientChatService {
         }
         return false;
     }
-
-    /**
-     * 读本轮待决条目并判定收尾纠正（读失败 = 不纠正：宁可少问一次，也不在不确定状态多驱动一拍）。
-     */
-    /**
-     * run 级"已纠正"标记（随快照 context 持久化：跨实例/跨续跑都只纠正一次）。
-     */
-    static final String EXPORT_CORRECTION_MARKER = "exportCorrectionUsed";
 
     /**
      * 纠正轮已上屏前缀（随快照持久化：挂起后续跑用它 seed，最终成功/取消时去重）。
@@ -2054,12 +1966,8 @@ public class ResilientChatService {
     }
 
     /**
-     * 本轮/本 run 是否已经补过收尾纠正（快照标记）。
+     * 本轮/本 run 是否已经补过纠正（快照标记）。
      */
-    boolean exportCorrectionAlreadyUsed(String runId) {
-        return correctionAlreadyUsed(runId, EXPORT_CORRECTION_MARKER);
-    }
-
     private static boolean isCorrectionMarked(RunSnapshot snapshot, String marker) {
         if (snapshot == null || snapshot.getContext() == null) {
             return false;
@@ -2093,10 +2001,6 @@ public class ResilientChatService {
     /**
      * 纠正轮已保存的前缀（挂起后续跑 seed / 成功与取消去重）；没有则空串。
      */
-    String exportCorrectionPrefix(String runId) {
-        return correctionPrefix(runId);
-    }
-
     String correctionPrefix(RunSnapshot snapshot) {
         try {
             return CorrectionPrefixes.correctionPrefix(snapshot);
@@ -2110,13 +2014,6 @@ public class ResilientChatService {
 
     String correctionPrefix(String runId) {
         return correctionPrefix(this.store.get(runId));
-    }
-
-    /**
-     * 写 run 级"已纠正"标记；写不进去 = 不纠正（宁可少问一次，也不在多实例/续跑里重复纠正）。
-     */
-    private boolean isMarkExportCorrectionUsed(String runId, String prefixText) {
-        return isMarkCorrectionUsed(runId, prefixText, EXPORT_CORRECTION_MARKER, EXPORT_CORRECTION_PREFIX_KEY);
     }
 
     private boolean isMarkCorrectionUsed(String runId, String prefixText, String marker, String prefixKey) {
@@ -2155,7 +2052,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 最新运行上下文（工具批会刷新快照 context）：同轮推进到 EXPORT 后才能触发收尾纠正。
+     * 最新运行上下文（工具批会刷新快照 context）：创建入口纠正读取本轮最新步骤与任务事实。
      */
     private AiContext latestContext(String runId, AiContext fallback) {
         RunSnapshot snapshot = this.store.get(runId);
@@ -2172,7 +2069,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 收尾纠正的模型请求：历史取自<b>最新快照</b>（工具批已把本轮的 assistant(tool_calls) 与工具结果
+     * 纠正轮的模型请求：历史取自<b>最新快照</b>（工具批已把本轮的 assistant(tool_calls) 与工具结果
      * 写进 {@code messageJson}），再补上第一次已上屏、但<b>尚未作为工具卡落库</b>的 assistant 正文与
      * 内部纠正指令（已落库的正文不重复补）。
      *
@@ -2188,10 +2085,9 @@ public class ResilientChatService {
         AiContext latest = createEntry ? AiContext.fromMap(snapshot.getContext()) : latestContext(runId, fallbackContext);
         List<Message> history = correctionHistory(snapshot, fallbackHistory, prefixText, prefixReasoning);
         persistCorrectionHistory(runId, snapshot, history);
-        String instruction = createEntry ? createEntryCorrection(runId, latest, originalUserMessage)
-                : exportWrapUpCorrection(latest.getTaskId());
+        String instruction = createEntryCorrection(runId, latest, originalUserMessage);
         history.add(SyntheticMessages.internalUser(instruction, SyntheticMessages.Kind.CORRECTION,
-                createEntry ? "create-entry" : "export-wrap-up"));
+                "create-entry"));
         Prompt prompt = buildResumedPrompt(runtime, runId, sessionId, latest, history, snapshot,
                 out == null ? this.store.lastIssuedSeq(runId) : out.lastIssuedSeq(), turnTextBody);
         if (createEntry && prompt.getOptions() instanceof ToolCallingChatOptions options) {
@@ -2202,8 +2098,8 @@ public class ResilientChatService {
             toolContext.put(SpToolCallingManager.TOOL_CONTEXT_CREATE_ENTRY_CORRECTION, true);
             options.setToolContext(toolContext);
         }
-        log.info("close correction request: history {} entries (incl. tool messages), type={} runId={}",
-                history.size(), createEntry ? "create_task" : "start_export", runId);
+        log.info("close correction request: history {} entries (incl. tool messages), type=create_task runId={}",
+                history.size(), runId);
         return runtime.chatModel().stream(prompt);
     }
 
@@ -2245,40 +2141,6 @@ public class ResilientChatService {
         }
         Message last = history.getLast();
         return last instanceof AssistantMessage assistant && text.equals(assistant.getText());
-    }
-
-    boolean exportWrapUpCorrectionDue(String runId, AiContext context, String lastUserText) {
-        List<PendingToolCall> pendings;
-        try {
-            pendings = this.store.pendingsLenient(runId);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
-                log.warn("read pending entries failed, skipping close correction runId={}", runId, ex);
-            return false;
-        }
-        AiContext latest = latestContext(runId, context);
-        boolean hostOwned = latest != null && this.properties != null && this.properties.getPark().isEnabled()
-                && ExportStartForm.hasContinuationIntent(pendings, latest.getTaskId());
-        return !hostOwned && needsExportWrapUpCorrection(latest, disclosedStartExport(latest), pendings, lastUserText, false,
-                exportProgressionObserved(runId));
-    }
-
-    /**
-     * 本 run 是否已经有<b>当前任务完整续接</b>的结构化事实：成功 create_task 的真实 createdTaskId
-     * 与当前任务一致，且原始 openWizard 允许续接。仅凭 start_export 不能推导启动意图；
-     * openWizard=false 也不由收尾纠正自动启动。
-     */
-    boolean exportProgressionObserved(String runId) {
-        List<PendingToolCall> pendings;
-        try {
-            pendings = this.store.pendingsLenient(runId);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
-                log.warn("read pending entries failed, treating as no new export evidence runId={}", runId, ex);
-            return false;
-        }
-        AiContext latest = latestContext(runId, null);
-        return latest != null && ExportStartForm.hasContinuationIntent(pendings, latest.getTaskId());
     }
 
     /**
@@ -4618,8 +4480,7 @@ public class ResilientChatService {
         if (terminalAttempt || forceEmitter) {
             entries = withRecoveredFinalAssistant(snapshot, entries, out);
         }
-        boolean correctionActive = isCorrectionMarked(snapshot, EXPORT_CORRECTION_MARKER)
-                || isCorrectionMarked(snapshot, CREATE_ENTRY_CORRECTION_MARKER)
+        boolean correctionActive = isCorrectionMarked(snapshot, CREATE_ENTRY_CORRECTION_MARKER)
                 || StringUtils.isNotEmpty(correctionPrefix(snapshot))
                 || StringUtils.isNotEmpty(CorrectionPrefixes.parkedFullText(snapshot));
         SseChatEmitter.CorrectionEvidence correctionEvidence = correctionActive
@@ -6576,7 +6437,7 @@ public class ResilientChatService {
     /**
      * 快照是否已停在 SUSPENDED（即使 in-flight 清单意外为空也不得被纠正兜底写成 DONE）。
      *
-     * <p><b>只允许在 correcting（导出收尾纠正）判据里使用</b>：普通失败/重试门只认
+     * <p><b>只允许在 correcting（创建入口纠正）判据里使用</b>：普通失败/重试门只认
      * {@link #isPersistedParkedToolRound}（SUSPENDED + in-flight 非空）。否则"单纯 SUSPENDED"的
      * 普通续跑异常会被误判成挂起轮而静默交还（无 error 终帧、不写 FAILED、不重试）。
      */
