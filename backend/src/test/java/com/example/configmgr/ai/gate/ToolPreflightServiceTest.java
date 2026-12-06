@@ -658,6 +658,46 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
+	void explicitNullDefCodePublicConditionSummaryAndSelectionRebuildTreatAsUnspecified() {
+		ToolPreflightService summaryService = createSummaryService();
+		ToolPreflightService.PreflightReport report = summaryService.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"],"
+						+ "\"defCode\":null}]}}",
+				AiContext.empty());
+		assertThat(report.conditionSummary()).isEqualTo("计税单元A：0021");
+
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("A")).thenReturn(List.of(new ExportFilterDefinition(
+				"taxCalcCommunityCode", "计税单元A", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.schemaFor("B")).thenReturn(List.of(new ExportFilterDefinition(
+				"taxCalcCommunityCode", "计税单元B", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.displayNameFor("A")).thenReturn("配置A");
+		when(schemas.displayNameFor("B")).thenReturn("配置B");
+		when(schemas.levelFor("A")).thenReturn("GLOBAL");
+		when(schemas.levelFor("B")).thenReturn("GLOBAL");
+		ToolPreflightService preflight = prepareExportService(schemas, exportTask(List.of("A", "B")));
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export"))
+				.thenReturn(new ExportFilterDraftStore.Draft(List.of(), 2L));
+		when(draftStore.write(eq("session-export"), eq("run-export"), anyList()))
+				.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 3L));
+		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of(
+				RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+				"{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"],"
+						+ "\"defCode\":null}]}"));
+
+		JsonNode values = read(preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", context)).path("currentValues");
+		assertThat(values).hasSize(2);
+		assertThat(values.get(0).path("conditions").path("taxCalcCommunityCode").toString())
+				.isEqualTo("[\"0021\"]");
+		assertThat(values.get(1).path("conditions").path("taxCalcCommunityCode").toString())
+				.isEqualTo("[\"0021\"]");
+	}
+
+	@Test
 	void createTaskConditionSummaryKeepsConfigLabelPrecedenceAndRejectsNamedUnselected() {
 		ToolPreflightService service = createSummaryService();
 
