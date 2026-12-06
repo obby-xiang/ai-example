@@ -335,9 +335,8 @@ class SseChatEmitterReasoningFramesTest {
 
 		assertThat(segments).isNull();
 		assertThat(controlled.statusReads()).isEqualTo(1);
-		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive incomplete")
-				&& message.contains("degraded=true") && message.contains("truncated=false")
-				&& message.contains("frames=2") && message.contains("reason=degraded"));
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive metadata incomplete")
+				&& message.contains("degraded=true") && message.contains("truncated=false"));
 		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
 				|| message.contains("transcript archive timeline generation changed")
 				|| message.contains("transcript archive timeline accepted"));
@@ -358,9 +357,8 @@ class SseChatEmitterReasoningFramesTest {
 
 		assertThat(segments).isNull();
 		assertThat(controlled.statusReads()).isEqualTo(1);
-		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive incomplete")
-				&& message.contains("degraded=false") && message.contains("truncated=true")
-				&& message.contains("frames=2") && message.contains("reason=truncated"));
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive metadata incomplete")
+				&& message.contains("degraded=false") && message.contains("truncated=true"));
 		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
 				|| message.contains("transcript archive timeline generation changed")
 				|| message.contains("transcript archive timeline accepted"));
@@ -381,9 +379,8 @@ class SseChatEmitterReasoningFramesTest {
 
 		assertThat(segments).isNull();
 		assertThat(controlled.statusReads()).isEqualTo(1);
-		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive incomplete")
-				&& message.contains("degraded=true") && message.contains("truncated=true")
-				&& message.contains("frames=0") && message.contains("reason=read_null"));
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive metadata incomplete")
+				&& message.contains("degraded=true") && message.contains("truncated=true"));
 		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
 				|| message.contains("transcript archive timeline generation changed")
 				|| message.contains("transcript archive timeline accepted"));
@@ -407,8 +404,8 @@ class SseChatEmitterReasoningFramesTest {
 
 		assertThat(segments).isNull();
 		assertThat(controlled.statusReads()).isEqualTo(1);
-		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive invalid seq")
-				&& message.contains("attempt=1") && message.contains("frames=3"));
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive invalid raw frame")
+				&& message.contains("attempt=1") && message.contains("seq=0"));
 		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
 				|| message.contains("transcript archive timeline generation changed")
 				|| message.contains("transcript archive timeline accepted"));
@@ -432,8 +429,8 @@ class SseChatEmitterReasoningFramesTest {
 
 		assertThat(segments).isNull();
 		assertThat(controlled.statusReads()).isEqualTo(1);
-		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive read failed")
-				&& message.contains("runId=" + RUN_ID) && message.contains("stage=timeline_read"));
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive metadata read failed")
+				&& message.contains("runId=" + RUN_ID) && message.contains("stage=timeline_meta"));
 		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline unavailable")
 				|| message.contains("transcript archive timeline generation changed")
 				|| message.contains("transcript archive timeline accepted"));
@@ -644,6 +641,47 @@ class SseChatEmitterReasoningFramesTest {
 			this.statusReads.incrementAndGet();
 			java.util.function.Supplier<FrameStore.ReadResult> response = this.statusResponse;
 			return response == null ? FrameStore.super.readFromWithStatus(runId, afterSeq, limit) : response.get();
+		}
+
+		/**
+		 * 归档时间线先探元数据再读原文：这里把可控响应同时暴露给两个口，
+		 * 保持“一次归档读”的计数与降级/截断/异常语义。
+		 */
+		@Override
+		public FrameStore.ReadResult replayMeta(String runId, long afterSeq) {
+			this.statusReads.incrementAndGet();
+			java.util.function.Supplier<FrameStore.ReadResult> response = this.statusResponse;
+			if (response == null) {
+				return FrameStore.super.replayMeta(runId, afterSeq);
+			}
+			FrameStore.ReadResult result = response.get();
+			return result == null ? new FrameStore.ReadResult(List.of(), true, true) : result;
+		}
+
+		@Override
+		public List<FrameStore.RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			java.util.function.Supplier<FrameStore.ReadResult> response = this.statusResponse;
+			if (response == null) {
+				return this.delegate.readRawFrom(runId, afterSeq, limit);
+			}
+			FrameStore.ReadResult result = response.get();
+			return result == null ? null : rawFramesOf(result.frames());
+		}
+
+		private static List<FrameStore.RawFrame> rawFramesOf(List<Map<String, Object>> frames) {
+			List<FrameStore.RawFrame> raw = new java.util.ArrayList<>();
+			for (Map<String, Object> frame : frames) {
+				Object seq = frame.get("seq");
+				long value = seq instanceof Number number ? number.longValue() : 0L;
+				try {
+					raw.add(new FrameStore.RawFrame(value,
+							com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame)));
+				}
+				catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+					throw new IllegalStateException("raw frame serialization failed", ex);
+				}
+			}
+			return raw;
 		}
 
 		void respond(java.util.function.Supplier<FrameStore.ReadResult> response) {

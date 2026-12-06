@@ -18,6 +18,7 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.sse.SseWriteBudget;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -3791,41 +3792,239 @@ public class SseChatEmitter {
                                          boolean degraded, boolean truncated) {
     }
 
+    /**
+     * 归档时间线只读归档<b>原文</b>再显式投影：全局 {@code String} 反序列化会 strip 首尾空白，
+     * 走 typed {@code Map} 会把正文/推理的首尾空白丢掉，归档重建与本地时间线因此对不上。
+     */
     private TranscriptArchiveRead readTranscriptArchive(int attempt, long generation) {
-        FrameStore.ReadResult archived;
+        OptionalLong tail = readTranscriptArchiveTail(attempt);
+        if (tail == null || tail.isEmpty()) {
+            return null;
+        }
+        long lastSeq = tail.getAsLong();
+        List<FrameStore.RawFrame> raw = readTranscriptArchiveRaw();
+        if (raw == null || !isTranscriptArchiveComplete(attempt, raw, lastSeq)) {
+            return null;
+        }
+        List<Map<String, Object>> parsed = new ArrayList<>(raw.size());
+        for (FrameStore.RawFrame item : raw) {
+            if (item == null) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript timeline archive null raw frame runId={} attempt={}",
+                            this.runId, attempt + 1);
+                }
+                return null;
+            }
+            Map<String, Object> frame = transcriptFrameFromRaw(item);
+            if (frame == null) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript timeline archive invalid raw frame runId={} attempt={} seq={}",
+                            this.runId, attempt + 1, item.seq());
+                }
+                return null;
+            }
+            parsed.add(frame);
+        }
+        logTranscriptArchiveRead(attempt, generation, parsed.size(), raw.size(), lastSeq);
+        return new TranscriptArchiveRead(parsed, parsed.size(), false, false);
+    }
+
+    /**
+     * 归档回放元数据与末号；任一位读失败、降级或截断都返回 {@code null}（失败关闭）。
+     */
+    private OptionalLong readTranscriptArchiveTail(int attempt) {
         try {
-            archived = this.frames.readFromWithStatus(this.runId, 0L, 0);
+            FrameStore.ReadResult meta = this.frames.replayMeta(this.runId, 0L);
+            boolean degraded = meta != null && meta.degraded();
+            boolean truncated = meta != null && meta.truncated();
+            if (meta == null || degraded || truncated) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript timeline archive metadata incomplete runId={} attempt={} degraded={} "
+                            + "truncated={}", this.runId, attempt + 1, degraded, truncated);
+                }
+                return null;
+            }
+            OptionalLong tail = this.frames.lastSeqIfKnown(this.runId);
+            if (tail == null || tail.isEmpty()) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript timeline archive tail unknown runId={} attempt={}", this.runId, attempt + 1);
+                }
+                return null;
+            }
+            return tail;
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("transcript timeline archive read failed runId={} stage=timeline_read entryId=- count=0",
+                log.warn("transcript timeline archive metadata read failed runId={} stage=timeline_meta entryId=- "
+                        + "count=0", this.runId, ex);
+            }
+            return null;
+        }
+    }
+
+    private List<FrameStore.RawFrame> readTranscriptArchiveRaw() {
+        try {
+            return this.frames.readRawFrom(this.runId, 0L, ARCHIVE_SCAN_BUDGET);
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
+                log.warn("transcript timeline archive raw read failed runId={} stage=timeline_raw entryId=- count=0",
                         this.runId, ex);
             }
             return null;
         }
-        int frameCount = archived == null || archived.frames() == null ? 0 : archived.frames().size();
-        boolean degraded = archived == null || archived.degraded();
-        boolean truncated = archived == null || archived.truncated();
+    }
+
+    /**
+     * 原文必须覆盖到末号：空原文、预算耗尽、空末条或末条序号小于末号都说明归档不完整，不得用来重建时间线。
+     */
+    private boolean isTranscriptArchiveComplete(int attempt, List<FrameStore.RawFrame> raw, long lastSeq) {
+        if (raw.size() >= ARCHIVE_SCAN_BUDGET) {
+            if (log.isDebugEnabled()) {
+                log.debug("transcript timeline archive incomplete runId={} attempt={} lastSeq={} raw={} "
+                        + "reason=budget_exhausted", this.runId, attempt + 1, lastSeq, raw.size());
+            }
+            return false;
+        }
+        if (raw.isEmpty()) {
+            if (lastSeq <= 0L) {
+                return true;
+            }
+            if (log.isDebugEnabled()) {
+                log.debug("transcript timeline archive empty runId={} attempt={} lastSeq={} reason=empty_archive",
+                        this.runId, attempt + 1, lastSeq);
+            }
+            return false;
+        }
+        FrameStore.RawFrame last = raw.getLast();
+        if (last == null || lastSeq > 0L && last.seq() < lastSeq) {
+            if (log.isDebugEnabled()) {
+                log.debug("transcript timeline archive incomplete runId={} attempt={} lastSeq={} raw={} "
+                        + "reason=invalid_tail", this.runId, attempt + 1, lastSeq, raw.size());
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private void logTranscriptArchiveRead(int attempt, long generation, int frameCount, int rawCount, long lastSeq) {
+        if (!log.isDebugEnabled()) {
+            return;
+        }
         long generationAfterRead;
         synchronized (this.emitLock) {
             generationAfterRead = this.transcriptFrameGeneration;
         }
-        if (log.isDebugEnabled()) {
-            log.debug("transcript archive read runId={} attempt={}/{} generationBefore={} generationAfter={} "
-                            + "frames={} degraded={} truncated={}",
-                    this.runId, attempt + 1, TRANSCRIPT_ARCHIVE_ATTEMPTS, generation, generationAfterRead,
-                    frameCount, degraded, truncated);
-        }
-        if (archived == null || degraded || truncated || archived.frames() == null) {
-            if (log.isDebugEnabled()) {
-                log.debug("transcript timeline archive incomplete runId={} attempt={} degraded={} truncated={} "
-                                + "frames={} reason={}",
-                        this.runId, attempt + 1, degraded, truncated, frameCount,
-                        archived == null ? "read_null" : degraded ? "degraded"
-                                : truncated ? "truncated" : "frames_null");
-            }
+        log.debug("transcript archive read runId={} attempt={}/{} generationBefore={} generationAfter={} "
+                        + "frames={} raw={} lastSeq={}",
+                this.runId, attempt + 1, TRANSCRIPT_ARCHIVE_ATTEMPTS, generation, generationAfterRead,
+                frameCount, rawCount, lastSeq);
+    }
+
+    /**
+     * 归档原文到时间线帧的显式投影。<b>只</b>用 tree 读取（不触发 String 值反序列化），
+     * {@code text} 原样保留；未知/非法结构按坏帧失败关闭。
+     */
+    private Map<String, Object> transcriptFrameFromRaw(FrameStore.RawFrame raw) {
+        if (raw == null) {
             return null;
         }
-        return new TranscriptArchiveRead(archived.frames(), frameCount, false, false);
+        long rawSeq = raw.seq();
+        JsonNode root;
+        try {
+            root = AiJsonUtils.OBJECT_MAPPER.readTree(raw.json());
+        } catch (Exception ex) {
+            log.error("transcript archive frame parse failed runId={} seq={}", this.runId, rawSeq, ex);
+            return null;
+        }
+        if (root == null || !root.isObject()) {
+            return null;
+        }
+        JsonNode type = root.get("type");
+        JsonNode kind = root.get("kind");
+        JsonNode toolCallId = root.get("toolCallId");
+        if (type == null || !type.isTextual() || StringUtils.isEmpty(type.textValue())) {
+            return null;
+        }
+        if (kind != null && !kind.isNull() && !kind.isTextual()) {
+            return null;
+        }
+        if (toolCallId != null && !toolCallId.isNull() && !toolCallId.isTextual()) {
+            return null;
+        }
+        Long seq = transcriptRawSeq(root.get("seq"), rawSeq);
+        if (seq == null || seq <= 0L) {
+            return null;
+        }
+        Map<String, Object> frame = new LinkedHashMap<>();
+        frame.put("type", type.textValue());
+        frame.put("seq", seq);
+        if (kind != null && kind.isTextual()) {
+            frame.put("kind", kind.textValue());
+        }
+        if (toolCallId != null && toolCallId.isTextual()) {
+            frame.put("toolCallId", toolCallId.textValue());
+        }
+        return putTranscriptFramePayload(root, frame) ? frame : null;
+    }
+
+    /**
+     * 显式 null 与缺失同义（写侧 delta 会落 {@code text=null}）；字段存在但类型不符才是坏帧。
+     */
+    private static boolean putTranscriptFramePayload(JsonNode root, Map<String, Object> frame) {
+        JsonNode atMsNode = root.get("atMs");
+        if (atMsNode != null && !atMsNode.isNull()) {
+            Long atMs = JsonValues.longValueExact(atMsNode);
+            if (atMs == null) {
+                return false;
+            }
+            frame.put("atMs", atMsNode.isTextual() ? atMsNode.textValue() : atMs);
+        }
+        JsonNode text = root.get("text");
+        if (text != null && !text.isNull()) {
+            if (!text.isTextual()) {
+                return false;
+            }
+            frame.put("text", text.textValue());
+        }
+        JsonNode toolCalls = root.get("toolCalls");
+        if (toolCalls != null && !toolCalls.isNull()) {
+            List<Map<String, Object>> calls = transcriptRawToolCalls(toolCalls);
+            if (calls == null) {
+                return false;
+            }
+            frame.put("toolCalls", calls);
+        }
+        return true;
+    }
+
+    private static Long transcriptRawSeq(JsonNode node, long rawSeq) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        Long value = JsonValues.longValueExact(node);
+        if (value == null || value <= 0L || value != rawSeq) {
+            return null;
+        }
+        return value;
+    }
+
+    private static List<Map<String, Object>> transcriptRawToolCalls(JsonNode node) {
+        if (!node.isArray()) {
+            return null;
+        }
+        List<Map<String, Object>> calls = new ArrayList<>(node.size());
+        for (JsonNode item : node) {
+            if (item == null || !item.isObject()) {
+                return null;
+            }
+            JsonNode id = item.get("toolCallId");
+            if (id == null || !id.isTextual()) {
+                return null;
+            }
+            Map<String, Object> call = new LinkedHashMap<>();
+            call.put("toolCallId", id.textValue());
+            calls.add(call);
+        }
+        return calls;
     }
 
     /**

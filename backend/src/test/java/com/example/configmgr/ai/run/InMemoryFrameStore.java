@@ -1,5 +1,8 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,6 +73,26 @@ final class InMemoryFrameStore implements FrameStore {
 		if (hook != null) {
 			this.afterReadHook = null;
 			hook.run();
+		}
+		return out;
+	}
+
+	/**
+	 * 归档原文读口：把内部帧按落档同形序列化，保留 seq 与原文语义；
+	 * 读取顺序与 {@link #readFrom} 一致，并复用其回读钩子。
+	 */
+	@Override
+	public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+		List<RawFrame> out = new ArrayList<>();
+		for (Map<String, Object> frame : readFrom(runId, afterSeq, limit)) {
+			Object seq = frame.get("seq");
+			long value = seq instanceof Number number ? number.longValue() : 0L;
+			try {
+				out.add(new RawFrame(value, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame)));
+			}
+			catch (JsonProcessingException ex) {
+				throw new IllegalStateException("raw frame serialization failed", ex);
+			}
 		}
 		return out;
 	}

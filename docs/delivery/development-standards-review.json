@@ -15377,6 +15377,32 @@
         "unicode-stream-parsing": {"status":"checked","reason":"仅重新读取原有帧并拼接全文，不改文本或解析规则。"},
         "verification-review": {"status":"checked","reason":"双emitter共享归档单方法RED/GREEN证明缓存根因，主控编译通过；真实A/C193和浏览器验收NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:e2d04ed28b707fd80b7ff9bc018d78efc0fd6a856bda6f6f1577a4c4add0ff3f",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核归档原文保真读取：真实run证明typed反序列化裁分片首尾空白，现仅归档timeline改有界raw+readTree投影，recordTranscriptFrame/Jackson/其他typed路径不变。K3.1 Pro agent-1446初审四阻断，返修后复审Ready=Yes。",
+      "reviewedAt": "2026-12-06T00:48:21+08:00",
+      "reviewer": "K3.1 Pro agent-1446 独立审查与复审 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "归档transcript时间线使用6256帧有界原文读取和同一AiJsonUtils的tree投影，保留首尾及纯空白分片。",
+          "reason": "真实A正文587→559、工具前reasoning1329→1316与StringStripToNull逐delta裁剪完全吻合。",
+          "impact": "完整正文/思考参与严格对账；不修改冻结Jackson基线、不新增mapper、不改帧协议或其他typed消费方。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"replayMeta/lastSeq/预算/末号失败关闭，raw-tree逐字段校验，JSON seq与envelope一致，非法形状和null raw不逃逸，text:null真实协议保留。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用FrameStore.readRawFrom、ARCHIVE_SCAN_BUDGET和AiJsonUtils.readTree，未新增依赖或第二mapper。"},
+        "java-api-style": {"status":"checked","reason":"生产文件IDEA Reformat通过，主控Maven test-compile通过；方法拆分与显式失败分支满足规模约束。"},
+        "logging-exception-safety": {"status":"checked","reason":"raw空、坏帧、元数据/末号异常均null且不记录正文，catch不再次解引用空元素，失败不包装成功。"},
+        "toc-interaction": {"status":"checked","reason":"目标是保留完整最终回答与思考，不新增用户提示或设置；真实A/C193验收仍NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"固定6256预算、尾号和envelope一致性防止不完整缓存，不新增无界读取、Redis键或跨实例状态。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"tree模型原样保留空格、换行、制表和纯空白delta，不再经String deserializer裁剪。"},
+        "verification-review": {"status":"checked","reason":"空白保真、四个失败边界及归档/cancel相关用例均逐单方法验证；主控编译通过，独立复审Yes；真实A/C193 NOT_RUN。"}
+      }
     }
   ]
 }

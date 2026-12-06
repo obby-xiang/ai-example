@@ -44,7 +44,7 @@ class SseChatEmitterFrameStoreTest {
 
 	private final List<String> journal = new CopyOnWriteArrayList<>();
 
-	private final InMemoryFrameStore frames = new InMemoryFrameStore(this.journal);
+	private final InMemoryFrameStore frames = rawReadableStore(new InMemoryFrameStore(this.journal));
 
 	private final FakeWakeBus bus = new FakeWakeBus(this.journal);
 
@@ -505,8 +505,9 @@ class SseChatEmitterFrameStoreTest {
 		java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
 		org.mockito.Mockito.doAnswer(invocation -> {
 			reads.incrementAndGet();
-			return invocation.callRealMethod();
-		}).when(shared).readFromWithStatus(org.mockito.ArgumentMatchers.anyString(),
+			return rawFramesOf(shared, invocation.getArgument(0), invocation.getArgument(1),
+					invocation.getArgument(2));
+		}).when(shared).readRawFrom(org.mockito.ArgumentMatchers.anyString(),
 				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt());
 		shared.seed(RUN_ID, archivedFrame(1L, "A"));
 		SseChatEmitter a = emitter(new InMemoryRunStore(), shared);
@@ -526,6 +527,149 @@ class SseChatEmitterFrameStoreTest {
 		assertThat(reads.get()).isEqualTo(2);
 	}
 
+	/**
+	 * 归档重建必须读<b>原文</b>：全局 {@code String} 反序列化会 strip 首尾空白，
+	 * 走 typed {@code readFromWithStatus} 后正文/推理的首尾空白在归档时间线里消失。
+	 */
+	@Test
+	void transcriptArchiveReadUsesRawFramesAndPreservesWhitespace() throws Exception {
+		FrameStore textStore = mock(FrameStore.class);
+		when(textStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false));
+		when(textStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(3L));
+		List<FrameStore.RawFrame> textRaw = List.of(
+				new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"kind\":\"text\",\"seq\":\"1\",\"text\":\"  A\"}"),
+				new FrameStore.RawFrame(2L, "{\"type\":\"delta\",\"kind\":\"text\",\"seq\":\"2\",\"text\":\" \\t \"}"),
+				new FrameStore.RawFrame(3L, "{\"type\":\"delta\",\"kind\":\"text\",\"seq\":\"3\",\"text\":\"B  \"}"));
+		when(textStore.readRawFrom(RUN_ID, 0L, SseChatEmitter.ARCHIVE_SCAN_BUDGET)).thenReturn(textRaw);
+		SseChatEmitter textOut = emitter(new InMemoryRunStore(), textStore);
+
+		assertThat(textOut.archivedTranscriptFullText()).isEqualTo("  A \t B  ");
+		verify(textStore).readRawFrom(eq(RUN_ID), eq(0L), eq(SseChatEmitter.ARCHIVE_SCAN_BUDGET));
+		verify(textStore, org.mockito.Mockito.never()).readFromWithStatus(
+				org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong(),
+				org.mockito.ArgumentMatchers.anyInt());
+
+		StringBuilder typed = new StringBuilder();
+		StringBuilder tree = new StringBuilder();
+		for (FrameStore.RawFrame frame : textRaw) {
+			Map<?, ?> parsed = this.mapper.readValue(frame.json(), Map.class);
+			if (parsed.get("text") instanceof String value) {
+				typed.append(value);
+			}
+			tree.append(this.mapper.readTree(frame.json()).get("text").textValue());
+		}
+		assertThat(typed.toString()).as("typed Map 反序列化会 strip 首尾空白（对照）").isEqualTo("AB");
+		assertThat(tree.toString()).as("tree 读取保留原文").isEqualTo("  A \t B  ");
+
+		FrameStore reasoningStore = mock(FrameStore.class);
+		when(reasoningStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false));
+		when(reasoningStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(5L));
+		when(reasoningStore.readRawFrom(RUN_ID, 0L, SseChatEmitter.ARCHIVE_SCAN_BUDGET)).thenReturn(List.of(
+				new FrameStore.RawFrame(1L, "{\"type\":\"message_start\",\"kind\":\"reasoning\",\"seq\":1}"),
+				new FrameStore.RawFrame(2L, "{\"type\":\"delta\",\"kind\":\"reasoning\",\"seq\":2,\"text\":\"  R\"}"),
+				new FrameStore.RawFrame(3L, "{\"type\":\"delta\",\"kind\":\"reasoning\",\"seq\":3,\"text\":\"\\n\"}"),
+				new FrameStore.RawFrame(4L, "{\"type\":\"delta\",\"kind\":\"reasoning\",\"seq\":4,\"text\":\"S  \"}"),
+				new FrameStore.RawFrame(5L,
+						"{\"type\":\"suspended\",\"seq\":5,\"toolCalls\":[{\"toolCallId\":\"tool-1\"}]}")));
+		SseChatEmitter reasoningOut = emitter(new InMemoryRunStore(), reasoningStore);
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.ToolCallView> calls =
+				List.of(new com.example.configmgr.ai.history.TranscriptEntry.ToolCallView("tool-1", "function", "x", "{}"));
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments =
+				reasoningOut.transcriptSegments(RUN_ID + ":assistant:tool-1", calls, "", "  R\nS  ");
+		assertThat(segments).as("推理段首尾空白保留后才能与期望工具段内容精确匹配").isNotNull();
+		assertThat(segments).extracting(com.example.configmgr.ai.history.TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "tool");
+		assertThat(segments.getFirst().text()).isEqualTo("  R\nS  ");
+
+		FrameStore emptyStore = mock(FrameStore.class);
+		when(emptyStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false));
+		when(emptyStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(5L));
+		when(emptyStore.readRawFrom(RUN_ID, 0L, SseChatEmitter.ARCHIVE_SCAN_BUDGET)).thenReturn(List.of());
+		SseChatEmitter emptyOut = emitter(new InMemoryRunStore(), emptyStore);
+
+		assertThat(emptyOut.archivedTranscriptFullText()).as("末号 > 0 却读到空原文，必须失败关闭").isNull();
+	}
+
+	/**
+	 * 预算耗尽必须在"末号未知（0）"放行之前拒绝：满预算页不足以下结论。
+	 */
+	@Test
+	void transcriptArchiveRejectsFullScanBudgetWhenTailIsUnknown() {
+		List<FrameStore.RawFrame> fullBudget = new ArrayList<>();
+		for (int index = 1; index <= SseChatEmitter.ARCHIVE_SCAN_BUDGET; index++) {
+			fullBudget.add(new FrameStore.RawFrame(index,
+					"{\"type\":\"delta\",\"seq\":" + index + ",\"text\":\"x\"}"));
+		}
+
+		assertThat(rawArchiveText(0L, fullBudget)).as("lastSeq=0 且原文占满扫描预算，不得当作完整归档").isNull();
+	}
+
+	/**
+	 * 原文的 JSON seq 必须存在、合法，并与落档记录的 seq 一致；缺失/null/不匹配都失败关闭。
+	 */
+	@Test
+	void transcriptArchiveRejectsRawFrameSeqMissingNullOrMismatched() {
+		assertThat(rawArchiveText(1L, singleRawFrame(1L, "{\"type\":\"delta\",\"text\":\"A\"}")))
+			.as("missing seq").isNull();
+		assertThat(rawArchiveText(1L, singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":null,\"text\":\"A\"}")))
+			.as("null seq").isNull();
+		assertThat(rawArchiveText(1L, singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":\"abc\",\"text\":\"A\"}")))
+			.as("non-numeric seq").isNull();
+		assertThat(rawArchiveText(1L, singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":2,\"text\":\"A\"}")))
+			.as("seq mismatch").isNull();
+	}
+
+	/**
+	 * 字段存在但形状非法必须判坏帧，不得静默丢弃；缺失（或显式 null）才按缺省处理。
+	 */
+	@Test
+	void transcriptArchiveRejectsFieldsWithInvalidShape() {
+		assertThat(rawArchiveText(1L, singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":1,\"text\":123}")))
+			.as("non-textual text").isNull();
+		assertThat(rawArchiveText(1L, singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":1,\"text\":[\"A\"]}")))
+			.as("array text").isNull();
+		assertThat(rawArchiveText(1L,
+				singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":1,\"text\":\"A\",\"atMs\":\"abc\"}")))
+			.as("non-numeric textual atMs").isNull();
+		assertThat(rawArchiveText(1L,
+				singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":1,\"text\":\"A\",\"atMs\":{\"x\":1}}")))
+			.as("object atMs").isNull();
+		assertThat(rawArchiveText(1L,
+				singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":1,\"text\":\"A\",\"atMs\":\"1000\"}")))
+			.as("valid textual atMs stays accepted").isEqualTo("A");
+		assertThat(rawArchiveText(1L, singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":1,\"text\":null}")))
+			.as("explicit null text is treated as absent, like the write side emits").isEmpty();
+	}
+
+	/**
+	 * 原文列表中的空元素必须失败关闭，且尾校验与解析日志都不得解引用空元素抛 NPE。
+	 */
+	@Test
+	void transcriptArchiveRejectsNullRawElementsWithoutEscaping() {
+		List<FrameStore.RawFrame> trailingNull = new ArrayList<>();
+		trailingNull.add(singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":1,\"text\":\"A\"}").getFirst());
+		trailingNull.add(null);
+		assertThat(rawArchiveText(1L, trailingNull)).as("tail check must not dereference null").isNull();
+
+		List<FrameStore.RawFrame> leadingNull = new ArrayList<>();
+		leadingNull.add(null);
+		leadingNull.add(singleRawFrame(1L, "{\"type\":\"delta\",\"seq\":1,\"text\":\"A\"}").getFirst());
+		assertThat(rawArchiveText(1L, leadingNull)).as("parse loop must not dereference null").isNull();
+	}
+
+	private String rawArchiveText(long lastSeq, List<FrameStore.RawFrame> raw) {
+		FrameStore store = mock(FrameStore.class);
+		when(store.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false));
+		when(store.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(lastSeq));
+		when(store.readRawFrom(RUN_ID, 0L, SseChatEmitter.ARCHIVE_SCAN_BUDGET)).thenReturn(raw);
+		return emitter(new InMemoryRunStore(), store).archivedTranscriptFullText();
+	}
+
+	private static List<FrameStore.RawFrame> singleRawFrame(long seq, String json) {
+		return List.of(new FrameStore.RawFrame(seq, json));
+	}
+
 	private Map<String, Object> archivedFrame(long seq, String text) {
 		Map<String, Object> frame = new java.util.LinkedHashMap<>();
 		frame.put("seq", seq);
@@ -534,6 +678,31 @@ class SseChatEmitterFrameStoreTest {
 		frame.put("runId", RUN_ID);
 		frame.put("text", text);
 		return frame;
+	}
+
+	/**
+	 * 事件日志替身默认不支持原文读取；归档重建改读原文后，替身需把 {@code readFrom} 的帧
+	 * 序列化成与落档同形的原文，才能覆盖真实的归档路径。
+	 */
+	private static InMemoryFrameStore rawReadableStore(InMemoryFrameStore store) {
+		InMemoryFrameStore readable = spy(store);
+		org.mockito.Mockito.doAnswer(invocation -> rawFramesOf(store, invocation.getArgument(0),
+				invocation.getArgument(1), invocation.getArgument(2)))
+			.when(readable).readRawFrom(org.mockito.ArgumentMatchers.anyString(),
+					org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt());
+		return readable;
+	}
+
+	private static List<FrameStore.RawFrame> rawFramesOf(InMemoryFrameStore store, String runId, long afterSeq,
+			int limit) throws Exception {
+		List<FrameStore.RawFrame> raw = new ArrayList<>();
+		for (Map<String, Object> frame : store.readFrom(runId, afterSeq, limit)) {
+			Object seq = frame.get("seq");
+			long value = seq instanceof Number number ? number.longValue() : 0L;
+			raw.add(new FrameStore.RawFrame(value,
+					com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame)));
+		}
+		return raw;
 	}
 
 	private SseChatEmitter emitter(RunStore store, FrameStore frames) {
