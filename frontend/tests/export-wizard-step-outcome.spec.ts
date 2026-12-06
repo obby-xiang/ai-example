@@ -92,6 +92,10 @@ async function clickNext(wrapper: VueWrapper): Promise<void> {
   await flushPromises()
 }
 
+function setupState(wrapper: VueWrapper): Record<string, unknown> {
+  return (wrapper.vm as unknown as {$: {setupState: Record<string, unknown>}}).$.setupState
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   routeHolder.route.query.taskId = '7'
@@ -220,26 +224,36 @@ describe('人工步骤推进与配置选择', () => {
   })
 })
 
-describe('下载与编辑器在 persist 失败时 fail-closed', () => {
-  it('goStep 被 persist 阻断 ⇒ 不发起下载', async () => {
-    api.getFiles.mockImplementation((id: number | string) => Promise.resolve(
-      String(id) === '8' ? [{ fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 1 }] : []
-    ))
-    await mountWizard()
+describe('下载前只切只读结果视图，不推进权威步骤', () => {
+  it('非只读任务下载前不 PUT EXPORT，下载仍发起，页面切到结果步', async () => {
+    api.getFiles.mockResolvedValue([{ fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 1 }])
+    const wrapper = await mountWizard()
+    // 任务权威步骤仍是 SELECT_DEFS；工作区上下文按真实调用场景停在 EXPORT（download_export_files
+    // 只在该步披露，否则工具在 scope 闸就被判 unavailable）。页面视图再用零写的 viewStep(0)
+    // 退回到选择步 —— 这样下载前后 stepIndex 的 0→1 只能由下载自身的 viewStep 造成。
     useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })
-    api.getTask.mockImplementation((id: number) => Promise.resolve({ ...TASK_7, id }))
-    api.selectDefs.mockRejectedValue(new Error('selectDefs 注入失败'))
+    await flushPromises()
+    await (setupState(wrapper).viewStep as (index: number) => Promise<void>)(0)
+    await flushPromises()
+    expect((setupState(wrapper).stepIndex as number)).toBe(0)
 
     const execution = await executeFrontendTool({
       name: 'download_export_files',
-      args: { taskId: 8, defCodes: ['DEMO'] },
+      args: { taskId: 7, defCodes: ['DEMO'] },
       budgetMs: 5_000
     })
-    expect(execution.result).toContain('无法切换')
-    expect(execution.outcome).not.toBe('ok')
-    expect(api.downloadBlob).not.toHaveBeenCalled()
-  })
+    await flushPromises()
 
+    expect(execution.outcome).toBe('ok')
+    expect(String(execution.result)).toContain('已发起下载')
+    expect(api.goToStep).not.toHaveBeenCalled()
+    expect(api.selectDefs).not.toHaveBeenCalled()
+    expect(api.downloadBlob).toHaveBeenCalledTimes(1)
+    expect((setupState(wrapper).stepIndex as number)).toBe(1)
+  })
+})
+
+describe('下载在清单读取失败时 fail-closed', () => {
   it('getFiles reject ⇒ 回执点名清单读取失败且零下载', async () => {
     api.getFiles.mockRejectedValue(new Error('GET /files 500'))
     await mountWizard()

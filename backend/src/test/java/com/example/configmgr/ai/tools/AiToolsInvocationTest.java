@@ -9,8 +9,6 @@ import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
-import com.example.configmgr.job.entity.Job;
-import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
@@ -50,8 +48,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <li>{@code create_task} 自 AR-03 起是 DANGER 级确认门工具（宿主幂等 + 单轮上限 1）；
  *     <b>直调</b>本用例绕开确认卡，只验"批准后的创建语义"与幂等 → 用例 3；</li>
  * <li>{@code set_selected_configs} / {@code submit_config_data} 是前端通道的哨兵桩
- *     （选择与上传的副作用在浏览器）→ 用例用 {@code TaskService} 与真实上传件准备前置状态，
- *     但<b>作业发起一律走 AI 工具</b>，从而覆盖"工具 → 作业 → 数据面"这条链路；</li>
+ *     （选择与上传的副作用在浏览器）→ 用例用 {@code TaskService} 与真实上传件准备前置状态；
+ *     导出作业发起在 Task2 后只由宿主筛选启动卡批准后调用 {@code ExportLaunchService}（不再是模型工具），
+ *     其真实作业/落盘路径由 {@code ExportLaunchServiceTest} 与 {@code HtaxRealExcelExportTest} 覆盖；</li>
  * <li>glm 的步骤守卫（CHECK 步不许发布）在本仓库不存在，未移植（见证据文档【待裁决】）。</li>
  * </ul>
  */
@@ -67,9 +66,6 @@ class AiToolsInvocationTest {
 
     private static final String ROLE_DICT = "ROLE_DICT";
 
-    /** 作业异步执行 + 数据面写库的等待上限（demo 延迟已置 0，正常 1s 内完成）。 */
-    private static final long JOB_WAIT_MS = 30_000;
-
     private static ToolContext ctx(String runId) {
         return new ToolContext(Map.of("runId", runId));
     }
@@ -82,8 +78,6 @@ class AiToolsInvocationTest {
     private TaskRepository taskRepository;
     @Autowired
     private TaskFileRepository taskFileRepository;
-    @Autowired
-    private JobRepository jobRepository;
     @Autowired
     private ConfigDataRowRepository dataRowRepository;
     @Autowired
@@ -183,28 +177,6 @@ class AiToolsInvocationTest {
         assertThat(firstId(nextTurn)).as("新一轮可再创建（幂等按轮作用域）").isNotEqualTo(firstId);
     }
 
-    // ── 用例 4：导出工具链 → 真起作业 → 真落导出文件 ──
-
-    @Test
-    void exportToolChainRunsRealJobAndWritesFile() throws Exception {
-        long taskId = firstId(aiTools.createTask("S5A-AI-导出", null, null, null, null, ctx("s5a-create-4")));
-        taskService.selectDefs(taskId, List.of("CURRENCY"));
-
-        assertThat(aiTools.startExport(taskId, List.of(new com.example.configmgr.export.filter.ExportJobInput.Item(
-                "CURRENCY", Map.of("code", "CNY"))), 1L, "sha256:confirmed", null))
-                .contains("导出作业已启动");
-
-        Job job = awaitJob(taskId, Job.JobType.EXPORT);
-        assertThat(job.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-        assertThat(aiTools.checkJobStatus(job.getId())).contains("COMPLETED");
-
-        // param.2、param.20~29 = 11 行；导出文件由作业真落盘
-        TaskFile file = taskFileRepository
-                .findByTaskIdAndDefCodeAndFileType(taskId, "CURRENCY", "EXPORT").orElseThrow();
-        assertThat(file.getRowCount()).isEqualTo(1);
-        assertThat(fileStorage.read(file.getStoragePath())).isNotEmpty();
-    }
-
     // ── 用例 6：未知配置编码如实回报 ──
 
     @Test
@@ -229,32 +201,6 @@ class AiToolsInvocationTest {
     }
 
     // ───────────────────────── helpers ─────────────────────────
-
-    /** 轮询等待指定类型的作业进入终态（作业由确认门放行后异步执行）。 */
-    private Job awaitJob(long taskId, Job.JobType type) {
-        long deadline = System.currentTimeMillis() + JOB_WAIT_MS;
-        Job last = null;
-        while (System.currentTimeMillis() < deadline) {
-            last = jobRepository.findTopByTaskIdAndJobTypeOrderByCreatedAtDesc(taskId, type).orElse(null);
-            if (last != null && (last.getStatus() == Job.JobStatus.COMPLETED
-                    || last.getStatus() == Job.JobStatus.FAILED
-                    || last.getStatus() == Job.JobStatus.CANCELLED)) {
-                return last;
-            }
-            sleep();
-        }
-        throw new AssertionError("等待 " + type + " 作业终态超时，最后状态="
-                + (last == null ? "无作业" : last.getStatus()));
-    }
-
-    private void sleep() {
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("等待作业被中断", e);
-        }
-    }
 
     private long firstId(String text) {
         Matcher m = Pattern.compile("#(\\d+)").matcher(text);

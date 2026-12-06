@@ -178,21 +178,20 @@ class SystemPromptHitlConfirmTest {
 				AiToolNames.GENERATIVE_FORM, AiToolNames.START_EXPORT, AiToolNames.DOWNLOAD_EXPORT_FILES));
 
 		assertThat(systemText).as("完整导出沿当前披露自动接续，不要求用户另发一轮")
-			.contains("继续按披露发起相应启动确认")
+			.contains("继续按披露推进并等待宿主确认卡")
 			.contains("不得要求用户另发一轮")
-			.contains("启动确认仍不可绕过");
+			.contains("不得代替用户确认")
+			.contains("宿主筛选确认卡批准前不得真实执行");
 		assertThat(toolRules).as("配置选择由宿主平铺选择卡完成，模型不得代选")
 			.contains("配置选择由宿主选择卡完成")
 			.contains("不使用 generative_form 代选");
 		assertThat(toolRules).as("启动导出与下载旧结果严格分离")
-			.contains("成功后不得自动下载或打开编辑器")
 			.contains("只有用户明确提出下载导出文件意图时才调用 download_export_files")
 			.contains("查看或编辑导出文件不等于下载")
 			.contains("任务或作业完成状态本身不是授权");
-		assertThat(toolRules).as("高危动作由确认卡承接，用户批准后才执行")
-			.contains("start_export 必须先发起确认卡")
-			.contains("由用户批准后才真正启动")
-			.contains("创建仍走确认卡");
+		assertThat(toolRules).as("高危动作由确认卡承接，用户批准后才执行；模型不再直调 start_export")
+			.contains("创建仍走确认卡")
+			.doesNotContain("start_export");
 		assertThat(ToolPreflightService.NOT_APPROVED_NOT_EXECUTED).as("未批准与已批准但未执行必须可区分")
 			.isEqualTo("未批准·未执行");
 		assertThat(ToolPreflightService.APPROVED_NOT_EXECUTED).isEqualTo("已批准·未执行")
@@ -220,8 +219,8 @@ class SystemPromptHitlConfirmTest {
 			.contains("不与同批其他动作混用")
 			.contains("完整执行时按最新披露和权威步骤继续")
 			.contains("不要求用户重复原始意图");
-		assertThat(systemText).as("披露不等于授权：启动仍由确认卡承接，页面级失败即停")
-			.contains("启动确认仍不可绕过，只有用户批准后才可真实执行")
+		assertThat(systemText).as("披露不等于授权：启动仍由宿主确认卡承接，页面级失败即停")
+			.contains("宿主筛选确认卡批准前不得真实执行")
 			.contains("页面级或只读调用失败即停");
 	}
 

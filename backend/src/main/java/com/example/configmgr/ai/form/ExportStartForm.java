@@ -234,6 +234,16 @@ public class ExportStartForm extends HostForm {
     }
 
     /**
+     * 宿主启动卡的批准执行身份：精确身份成立，且服务端存储条目本身是 {@code APPROVED}。
+     *
+     * <p>只认存储条目的状态：调用方传入的副本可能被伪造或已过期，不能作为执行授权依据。
+     */
+    public static boolean isHostLaunchApproved(RunStore store, String runId, PendingToolCall pending) {
+        PendingToolCall stored = hostLaunchEntry(store, runId, pending);
+        return stored != null && PendingToolCall.APPROVED.equals(stored.getStatus());
+    }
+
+    /**
      * 精确读取并核验宿主启动卡；返回服务端存储条目，身份不成立返回 {@code null}。
      */
     private static PendingToolCall hostLaunchEntry(RunStore store, String runId, PendingToolCall pending) {

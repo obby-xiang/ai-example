@@ -16,7 +16,6 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
-import com.example.configmgr.task.service.TaskSteps;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.MissingNode;
@@ -183,8 +182,9 @@ public class JobService {
         job = jobRepository.save(job);
         beforeStart.accept(job.getId());
         if (jobType == Job.JobType.EXPORT) {
-            // select-defs 会回落到首步；作业已真实创建后恢复权威 EXPORT 步，失败/取消也不再回首步。
-            taskService.goToStep(taskId, TaskSteps.EXPORT);
+            // select-defs 会回落到首步；作业已真实创建后由本域路径恢复权威 EXPORT 步，
+            // 通用 goToStep 不再接受 EXPORT 目标。
+            taskService.writeExportStepAfterJobLaunch(taskId);
         }
         cancellationRegistry.register(job.getId());
 

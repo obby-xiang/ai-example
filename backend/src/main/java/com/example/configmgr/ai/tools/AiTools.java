@@ -24,8 +24,6 @@ import com.example.configmgr.data.service.ConditionOperators;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
-import com.example.configmgr.export.filter.ExportJobInput;
-import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -61,9 +59,9 @@ import java.util.stream.Collectors;
  * <li><b>只读</b>：查询定义、任务与作业状态 —— 无副作用，直接执行；</li>
  * <li><b>任务创建</b>：{@code create_task}（{@code @ToolRisk(DANGER)}，进确认门；
  * 宿主幂等 + 单轮上限 1）—— 批准后才落库，返回任务 id（见 {@link #createTask}）；</li>
- * <li><b>作业发起（确认门）</b>：{@code start_export} 工具为 {@code @ToolRisk(DANGER)} —— 执行前挂起、渲染确认卡片，
- * 放行才创建作业，拒绝（或历史上的超时记录）以"未执行"语义回填（FR-5.3 明文，
- * 机制见 {@code gate/ConfirmGate}，无需工具名清单）；确认门<b>不再超时</b>
+ * <li><b>作业发起（宿主确认卡）</b>：{@code start_export} 已退出模型工具注册，仅保留为宿主筛选
+ * 启动卡的内部业务协议名；批准后由 {@code gate/SpToolCallingManager} 在认领后的执行叶直接调用
+ * {@code ExportLaunchService}，拒绝/取消不创建作业（FR-5.3 明文）；确认门<b>不再超时</b>
  * ——一直等到用户批准/拒绝/取消；</li>
  * <li><b>前端指令</b>：{@code download_export_files} /
  * {@code navigate_to} / {@code generative_form}
@@ -106,13 +104,6 @@ public class AiTools {
     private final RunStore runStore;
 
     private final DefinitionSlotCatalog definitionSlotCatalog;
-
-    private ExportLaunchService exportLaunchService;
-
-    @Autowired(required = false)
-    public void setExportLaunchService(ExportLaunchService launchService) {
-        this.exportLaunchService = launchService;
-    }
 
     @Autowired
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService,
@@ -527,62 +518,6 @@ public class AiTools {
         return Objects.toString(value, null);
     }
 
-    // ==================== 作业发起：导出 / 预检查 / 导入 / 发布（确认门） ====================
-
-    /**
-     * 导出作业发起。
-     *
-     * <p><b>S4.4d 披露范围补 {@code page:tasks}（两处既有工具披露调整之一，另一处为
-     * {@link #startPrecheck}，同一口径）</b>：
-     * 一轮对话的工具子集在请求边界冻结（模型在同一轮里发起的多次调用共享同一份披露集），
-     * 而"在任务中心一句话驱动导出"这条路径的起点上下文就是 {@code page:tasks}（无 taskType）——
-     * 不补这一档，模型能在同一轮里把向导驱动到「导出执行」步，却<b>拿不到启动作业的入口</b>
-     * （S44d 证据 V2-a 实测：模型如实回复"披露的工具里没有可以直接触发导出的入口"）。
-     * 作业创建统一走 {@link ExportLaunchService}：确认门写回的完整 items、revision 和当前值指纹
-     * 在启动前重新校验并冻结，不再读取任务旧条件，也不进入 {@code createAndStart} 的旧启动入口。
-     * 该调整不影响既有的 {@code task:EXPORT/EXPORT} 披露（向导内照旧可用）。
-     *
-     * <p><b>风险等级为 {@code DANGER}，纳入确认门（FR-5.3 明文）</b>——
-     * 与 {@link #startPublish} 同一套 {@code gate/ConfirmGate}：执行前挂起并向前端渲染确认卡片，
-     * <b>放行</b>才创建作业、<b>拒绝</b>以"用户拒绝 + 原因"回填且不执行；确认门<b>不设等待上限</b>
-     * （一直等到批准/拒绝/取消，只有历史遗留的超时记录仍按"未执行"结算）；
-     * 机制完全由风险等级驱动（{@code SpToolCallingManager#kindOf}），
-     * 此处不新增工具名清单。披露范围不变。
-     */
-    @Tool(name = AiToolNames.START_EXPORT, description = "启动配置导出作业（需要用户确认）。前置：EXPORT 任务已选配置项；"
-            + "CANCELLED 任务不得启动，已有成功 EXPORT 作业不得重复导出；任务 COMPLETED 本身不能替代 EXPORT 作业状态，"
-            + "不得仅凭任务状态拒绝其他合法启动；无同类在途作业。受理不代表完成，以页面真实终态为准。下载只在用户明确要求时进行（已完成状态本身不是授权）。",
-            resultConverter = PlainTextToolResultConverter.class)
-    @ToolScope({"page:tasks", AiToolNames.SCOPE_EXPORT_EXECUTION})
-    @ToolRisk(ToolMeta.RiskLevel.DANGER)
-    @ToolCategory(ToolMeta.Category.J)
-    public String startExport(
-            @ToolParam(description = "任务ID") Long taskId,
-            @ToolParam(description = "确认卡中的完整配置及当前筛选值", required = false) List<ExportJobInput.Item> items,
-            @ToolParam(description = "确认卡草案版本", required = false) Long revision,
-            @ToolParam(description = "确认卡当前值指纹", required = false) String fingerprint,
-            ToolContext toolContext) {
-        if (this.exportLaunchService == null) {
-            throw new IllegalStateException("Export launch service is not configured");
-        }
-        if (taskId == null || items == null || revision == null || StringUtils.isBlank(fingerprint)) {
-            throw new IllegalArgumentException("Confirmed export input is incomplete");
-        }
-        Job job = this.exportLaunchService.launch(new ExportJobInput(taskId, items, revision, fingerprint));
-        recordCreatedJobId(job, toolContext);
-        return String.format("导出作业已启动（作业 #%d），进度由页面展示", job.getId());
-    }
-
-    private static void recordCreatedJobId(Job job, ToolContext toolContext) {
-        if (job == null || job.getId() == null || toolContext == null) {
-            return;
-        }
-        Map<String, Object> context = toolContext.getContext();
-        if (context != null && context.get(PendingToolCall.CREATED_JOB_ID) instanceof AtomicReference<?> holder) {
-            ((AtomicReference<Long>) holder).set(job.getId());
-        }
-    }
-
     // ==================== 前端指令（副作用在浏览器，后端桩体永不执行） ====================
 
     /**
@@ -604,7 +539,7 @@ public class AiTools {
      */
     @Tool(name = AiToolNames.DOWNLOAD_EXPORT_FILES, description = "下载指定配置项的既有导出文件（前端执行）：1 个编码直出单文件 xlsx，2 个及以上编码打包为单个 zip；不启动新的导出。"
             + "前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出下载/获取文件意图时调用。"
-            + "任务已完成（COMPLETED）本身不是授权，不要用它替代 start_export，也不要仅凭状态自动下载。浏览器下载结局未确认时如实说明，不把已发起当作已保存。")
+            + "任务已完成（COMPLETED）本身不是新导出或下载授权，也不要仅凭状态自动下载。浏览器下载结局未确认时如实说明，不把已发起当作已保存。")
     @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.F)

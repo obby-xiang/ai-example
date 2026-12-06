@@ -71,7 +71,7 @@ class TaskSelectDefsInitialStepTest {
     @Test
     void exportSelectDefsResetsAuthoritativeStepToSelectDefs() {
         Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-首步归属");
-        this.taskService.goToStep(task.getId(), "EXPORT");
+        this.taskService.writeExportStepAfterJobLaunch(task.getId());
 
         Task updated = this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM"));
 
@@ -190,7 +190,7 @@ class TaskSelectDefsInitialStepTest {
     @Test
     void completedTaskWithSuccessfulExportRejectsSelectionAndStepReset() {
         Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-COMPLETED-选择变更");
-        this.taskService.goToStep(task.getId(), "EXPORT");
+        this.taskService.writeExportStepAfterJobLaunch(task.getId());
         Task fresh = this.taskRepository.findById(task.getId()).orElseThrow();
         fresh.setStatus(Task.TaskStatus.COMPLETED);
         this.taskRepository.save(fresh);

@@ -2671,8 +2671,8 @@ function downloadingLabel(slot: DownloadSlot): string {
 
 /**
  * `download_export_files` 的前置校验（方案 A 的"AI 真正该等的那一段"，**逐码**）：参数 →
- * 任务绑定闸门 → 结果存在性，外加切页（让用户看到下载发生的位置；只读态走零写的 `viewStep`，
- * 非只读态 `goStep` —— 见 §S3e）。
+ * 任务绑定闸门 → 结果存在性，外加切页（让用户看到下载发生的位置；统一走零写的 `viewStep`，
+ * 不推进权威步骤、不 PUT 步骤 —— 见 §S3e）。
  *
  * 为什么这一段必须 `await` 且必须失败即回灌失败：三者任一不成立都**确定"未触发下载"**，
  * 可以如实回灌 `failed`（卡片显示原因）；而浏览器侧下载链路的结局是"可能已发生但不可知"，
@@ -2682,7 +2682,7 @@ function downloadingLabel(slot: DownloadSlot): string {
  * 回执点名无效码并给出可用码清单 —— 只下"能下的那几个"会让模型以为整批都已完成，
  * 而用户拿到的文件不全（静默丢弃）。
  *
- * 切页（非只读态 `goStep(1)`）的同步失败不由本函数处理。
+ * 切页只切本地结果视图（`viewStep(1)`），不写权威步骤，因此不存在需要处理的步骤同步失败。
  */
 function downloadCodesProblem(defCodes: readonly string[]): string | null {
   const available = exportResults.value.map((item) => item.defCode)
@@ -2705,12 +2705,10 @@ function downloadCodesProblem(defCodes: readonly string[]): string | null {
 }
 
 async function ensureDownloadStep(): Promise<string | null> {
-  if (isReadOnly.value) {
-    await viewStep(1)
-    return null
-  }
-  const advanced = await goStep(1)
-  return advanced.ok ? null : `已预检通过，但无法切换到导出结果步骤：${advanced.reason}。本次未触发下载`
+  // 下载只读既有结果，不推进权威步骤：EXPORT 只能由后端真实作业创建后写入，
+  // 前端 PUT /step(EXPORT) 会被拒绝。viewStep 只切本地结果视图并懒加载，零权威写入。
+  await viewStep(1)
+  return null
 }
 
 async function preflightDownload(

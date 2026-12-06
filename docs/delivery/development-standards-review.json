@@ -16200,6 +16200,40 @@
         "unicode-stream-parsing":{"status":"checked","reason":"文档以UTF-8保存，无本机路径、密钥或敏感内容，不涉及流式解析代码。"},
         "verification-review":{"status":"checked","reason":"五路DeepSeek初审、K3分域复核及agent-1492文档Ready Yes；报告明确非批准修改清单、待确认事项和实测边界。"}
       }
+    },
+    {
+      "fingerprint":"sha256:e15bc3ec8141955965e572171f00b34adeae0a848eeec6514be9b0acb01b9ebd",
+      "status":"reviewed",
+      "reason":"当前暂存区13个纳管文件（10个后端Java、tools.yaml、types/tools.ts、ExportWizardView.vue）逐文件逐hunk静态复核通过：start_export退出模型注册改由存储条目APPROVED的宿主筛选确认卡在claimed叶启动，EXPORT步骤仅作业创建域路径写入，下载只切只读视图不PUT步骤；K3 agent-1493独立最终集成评审Spec✅质量Approved，backend -DskipTests test-compile与frontend npm run build通过，IDEA Reformat 10个Java文件返回ok且无差异；TIMEOUT真实回归、真实模型与Chromium为NOT_RUN。",
+      "reviewedAt":"2026-12-07T01:05:53+08:00",
+      "reviewer":"K3 agent-1493 独立最终集成评审 + 主控逐hunk暂存区复核",
+      "specChanges":[
+        {"change":"start_export退出模型工具注册与YAML披露，只有RunStore存储条目为APPROVED的宿主筛选确认卡可在claimed execution叶启动导出；EXPORT步骤仅由作业创建域路径写入；下载只切只读结果视图且不PUT步骤。","reason":"模型直调导出与前端推进EXPORT会绕过宿主确认与真实作业事实，需收拢为单一宿主确认启动和单一步骤写入口。","impact":"模型不再看到或直调start_export，下载描述不再引用它；人工筛选确认卡与真实作业创建链路保留，未批准或伪造条目一律blocked且不建Job。"}
+      ],
+      "files":[
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java","status":"checked","reason":"逐hunk核对新增isHostLaunchApproved复用hostLaunchEntry读回存储条目并要求status=APPROVED；isHostLaunchPending身份判据未改，批准前预检仍使用；无新依赖或执行链。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"逐hunk核对start_export非宿主硬闸置于draft读取前、以存储APPROVED裁决；claimed叶直接launch、台账与精确jobId超时对账、UNKNOWN不写未执行；respectCancel排除该工具；delegate补回调分支删除；claim/fence与Redis键未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CorrectionPrefixes.java","status":"checked","reason":"删除已废弃exportCorrectionUsed清理键，保留EXPORT_CORRECTION_PREFIX_KEY与创建入口前缀清理；变更仅限该context字段。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"删除start_export规则块，下载规则与其余工具规则未动；仅提示文本变化，无意图匹配或特判。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"删除导出收尾纠正链的判据、指令、marker、prefix读取与请求分支，保留创建入口纠正；纠正请求与终端判定改用单一marker；无新增文本匹配或状态机。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java","status":"checked","reason":"ALL移除START_EXPORT，常量与ConfirmTool映射保留；工具注册一致性仍由既有启动校验保障。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"删除startExport的@Tool及ExportLaunchService字段、导入与recordCreatedJobId；宿主执行改由gate直接调用服务；下载描述统一为COMPLETED非新导出或下载授权。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java","status":"checked","reason":"新增launch(submitted, LongConsumer)重载，在同一createAndStartExport事务回调中冻结草案后回传真实jobId；旧签名委托空回调；无异常吞噬或新依赖。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/JobService.java","status":"checked","reason":"EXPORT步骤写入由通用goToStep改为域方法writeExportStepAfterJobLaunch，调用点仍在守卫与真实创建之后，并移除TaskSteps导入。"},
+        {"path":"backend/src/main/java/com/example/configmgr/task/service/TaskService.java","status":"checked","reason":"通用goToStep拒绝EXPORT并抛STEP_INVALID；新增@Transactional writeExportStepAfterJobLaunch仅供Job域调用，事务边界与既有步骤收口一致。"},
+        {"path":"backend/src/main/resources/ai/tools.yaml","status":"checked","reason":"删除start_export条目并同步下载描述；list_config_defs完整说明等其余条目与version 2026-12-06.2未改。"},
+        {"path":"frontend/src/types/tools.ts","status":"checked","reason":"删除start_export表行并同步下载描述；前端工具注册表仍只有download_export_files，无新工具或依赖。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"ensureDownloadStep统一走零写viewStep(1)，删除非只读goStep分支及步骤同步失败文案；下载前置校验顺序与回执口径未变，不写权威步骤。"}
+      ],
+      "domains":{
+        "dependency-reuse":{"status":"checked","reason":"复用现有ExportLaunchService、JobService、TaskService、CollectionUtils与LogSampling，未新增依赖；仅使用JDK LongConsumer与AtomicReference。"},
+        "java-api-style":{"status":"checked","reason":"10个后端Java文件逐hunk核对多行Javadoc、显式import、record兼容重载与集合空返回；K3 agent-1493 Approved，IDEA Reformat 10文件返回ok且无差异。"},
+        "logging-exception-safety":{"status":"checked","reason":"超时、台账与作业读取失败均保持UNKNOWN并带上下文warn，异常不吞；null Job不伪造成功或未执行；阻断与拒绝均留日志，不包装成功。"},
+        "toc-interaction":{"status":"checked","reason":"下载只切只读结果视图不再PUT步骤；宿主筛选确认卡文案替换模型直调叙事，无技术话术、无新增重复确认。"},
+        "protocol-redis-concurrency":{"status":"checked","reason":"claim/fence与台账Lua未改；执行前改读存储条目状态；EXPORT步骤仅域路径写入；超时按台账与精确jobId归属，不按时间猜测；AI会话DB边界未变。"},
+        "unicode-stream-parsing":{"status":"not-affected","reason":"未改SSE与UTF-8流式解码、字素截断或前端流解析，仅中文提示与工具描述文本。"},
+        "verification-review":{"status":"checked","reason":"K3 agent-1493独立最终集成评审Spec✅质量Approved；backend -DskipTests test-compile与frontend npm run build通过；TIMEOUT真实回归、真实模型与Chromium验证NOT_RUN，未冒充PASS。"}
+      }
     }
   ]
 }

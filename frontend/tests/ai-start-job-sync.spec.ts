@@ -19,6 +19,7 @@ import type { ChatMessage } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { getPageHandler, registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { useTaskStore } from '@/stores/task'
+import { findFrontendTool } from '@/types/tools'
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -155,6 +156,20 @@ afterEach(() => {
 })
 
 describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20_000 }, () => {
+  it('start_export 已退出前端工具注册表，但仍作为宿主内部业务协议名驱动 export.syncJob', async () => {
+    expect(findFrontendTool('start_export')).toBeNull()
+    const handler = vi.fn().mockResolvedValue('ok')
+    registerPageHandler('export.syncJob', handler)
+    const store = useAiStore()
+    store.messages = [streamingMessage()]
+
+    feedJobFrames(store, 'start_export', '导出作业已启动（作业 #12），请稍后查看进度')
+    await flushPromises()
+
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: '7', jobId: '12' }))
+  })
+
   it('start_export ok ⇒ 调 export.syncJob，带 taskId 与 jobId', async () => {
     const handler = vi.fn().mockResolvedValue('ok')
     registerPageHandler('export.syncJob', handler)

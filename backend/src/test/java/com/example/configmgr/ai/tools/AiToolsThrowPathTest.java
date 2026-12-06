@@ -1,7 +1,10 @@
 package com.example.configmgr.ai.tools;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
@@ -22,18 +25,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * R-137（T3+T6）AI 工具异常通道的回归用例。
  *
- * <p><b>T6 重抛面（恢复 ok=false）</b>：createTask 的 Exception 分支 + 四件 start_* 的
- * catch Exception——工具不再以字符串回填失败，改为抛出业务异常（中文文案保留于异常 message），
- * 由 {@code SpToolCallingManager.executeOnce} 的 catch 置 ok=false 呈给模型
- * （统一信封 {@code outcome=failed}，message="工具执行失败：&lt;message&gt;"）。
+ * <p><b>T6 重抛面（恢复 ok=false）</b>：createTask 的 Exception 分支——工具不再以字符串回填失败，
+ * 改为抛出业务异常（中文文案保留于异常 message），由 {@code SpToolCallingManager.executeOnce}
+ * 的 catch 置 ok=false 呈给模型（统一信封 {@code outcome=failed}，message="工具执行失败：&lt;message&gt;"）。
  *
  * <p><b>P0-1：读路径不再吞错</b>：getConfigDef / getWorkspaceState / checkJobStatus
  * 的"未找到"抛 {@link ResourceNotFoundException}（带 RESOURCE_NOT_FOUND 码），
  * createTask 的参数非法抛 {@code ConflictException(ILLEGAL_ARGUMENT)} —— 这些路径以前返回
  * "未找到…"/"任务类型不合法…"的字符串，模型与帧都读成 success。
  *
- * <p><b>T3 终态拒的 AI 通道形态</b>：终态任务上调 start_* ⇒ ConflictException("TASK_FINALIZED")
- * 透传（executeOnce 呈 ok=false + 文案），REST 侧由 GlobalExceptionHandler 转 409。
+ * <p><b>T3 终态拒的执行通道形态</b>：终态任务上启动导出 ⇒ ConflictException("TASK_FINALIZED")
+ * 透传（宿主链路呈 ok=false + 文案），REST 侧由 GlobalExceptionHandler 转 409。
  */
 @SpringBootTest
 @TestPropertySource(properties = {
@@ -51,17 +53,20 @@ class AiToolsThrowPathTest {
     private TaskRepository taskRepository;
     @Autowired
     private JobRepository jobRepository;
+    @Autowired
+    private ExportLaunchService exportLaunchService;
 
-    // ── T6 重抛面：四件 start_* 在终态任务上抛 ConflictException（不再吞成字符串） ──
+    // ── T6 重抛面：终态任务上启动导出抛 ConflictException（不再吞成字符串） ──
 
     @Test
-    void startExportOnCancelledTaskThrowsInsteadOfString() {
+    void exportLaunchOnCancelledTaskThrowsInsteadOfString() {
         long taskId = cancelledExportTask();
-        assertThatThrownBy(() -> aiTools.startExport(taskId, List.of(
-                new com.example.configmgr.export.filter.ExportJobInput.Item("CURRENCY", Map.of())),
-                1L, "sha256:confirmed", null))
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            assertThatThrownBy(() -> exportLaunchService.launch(new ExportJobInput(taskId,
+                    List.of(new ExportJobInput.Item("CURRENCY", Map.of())), 1L, "sha256:confirmed")))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("TASK_FINALIZED");
+        }
     }
 
     // ── P0-1：读路径"未找到"与参数非法都以带码异常浮出（不再吞成字符串） ──
@@ -88,9 +93,10 @@ class AiToolsThrowPathTest {
     private long cancelledExportTask() {
         Task task = taskService.create(Task.TaskType.EXPORT, "R137-AI-导出-取消");
         taskService.selectDefs(task.getId(), List.of("CURRENCY"));
-        task.setStatus(Task.TaskStatus.CANCELLED);
-        taskRepository.save(task);
-        return task.getId();
+        Task current = taskRepository.findById(task.getId()).orElseThrow();
+        current.setStatus(Task.TaskStatus.CANCELLED);
+        taskRepository.save(current);
+        return current.getId();
     }
 
     private long cancelledImportTask() {
