@@ -51,7 +51,7 @@ class CreateTaskDefCodesSlotTest {
 
 	private final RunContextRefresher refresher = new RunContextRefresher(this.taskService);
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard();
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(() -> List.of());
 
 	@Test
 	void defCodesFromCreateTaskBecomeSlotFactsAndOnlyThenBlockTheSelectionForm() {

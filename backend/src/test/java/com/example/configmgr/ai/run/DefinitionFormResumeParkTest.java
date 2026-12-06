@@ -203,7 +203,7 @@ class DefinitionFormResumeParkTest {
 		this.service.setContextRefresher(refresher);
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-				this.beacon, List.of(new GenerativeFormGuard()));
+				this.beacon, List.of(new GenerativeFormGuard(() -> List.of())));
 		this.exportStartForm = mock(ExportStartForm.class);
 		when(this.exportStartForm.parkAfterSubmittedSelection(anyString(), any(), anyList(), any()))
 				.thenReturn(ExportStartForm.ParkResult.PARKED);

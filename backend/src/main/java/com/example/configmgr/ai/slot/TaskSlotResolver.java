@@ -204,8 +204,11 @@ public class TaskSlotResolver {
         return task != null && (isSelectionInitialized(task) || !taskDefCodes(task).isEmpty());
     }
 
-    private static boolean isSelectionInitialized(Task task) {
-        if (StringUtils.isBlank(task.getSettingsJson())) {
+    /**
+     * 任务是否已显式初始化过选择（含用户明确清空的空集）。
+     */
+    public static boolean isSelectionInitialized(Task task) {
+        if (task == null || StringUtils.isBlank(task.getSettingsJson())) {
             return false;
         }
         try {
@@ -221,6 +224,13 @@ public class TaskSlotResolver {
             }
             return false;
         }
+    }
+
+    /**
+     * 任务已保存的配置项编码（未初始化时可能为空；初始化空集也返回空列表）。
+     */
+    public static List<String> savedDefCodes(Task task) {
+        return taskDefCodes(task);
     }
 
     /**

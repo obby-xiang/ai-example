@@ -26,7 +26,7 @@ class GenerativeFormResultSizeRulesTest {
 		String result = resultWithOrdinaryLength(GenerativeFormRules.MAX_RESULT_CHARS);
 
 		assertThat(ordinaryLength(result)).isEqualTo(GenerativeFormRules.MAX_RESULT_CHARS);
-		assertThat(new GenerativeFormGuard().inspectResult(form(result), result).issues()).isEmpty();
+		assertThat(new GenerativeFormGuard(() -> List.of()).inspectResult(form(result), result).issues()).isEmpty();
 	}
 
 	@Test
@@ -34,7 +34,7 @@ class GenerativeFormResultSizeRulesTest {
 		String result = resultWithOrdinaryLength(GenerativeFormRules.MAX_RESULT_CHARS + 1);
 
 		assertThat(ordinaryLength(result)).isEqualTo(GenerativeFormRules.MAX_RESULT_CHARS + 1);
-		FrontendToolGuard.Verdict verdict = new GenerativeFormGuard().inspectResult(form(result), result);
+		FrontendToolGuard.Verdict verdict = new GenerativeFormGuard(() -> List.of()).inspectResult(form(result), result);
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.issues()).extracting(FormIssue::code).contains(FormIssueCodes.RESULT_TOO_LARGE);
 		assertThat(verdict.issues()).extracting(FormIssue::message)

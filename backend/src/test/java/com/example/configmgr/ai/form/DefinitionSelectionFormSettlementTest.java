@@ -91,7 +91,7 @@ class DefinitionSelectionFormSettlementTest {
 
 	private final DefinitionCatalog catalog = () -> new ArrayList<>(this.definitions);
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard();
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(() -> List.of());
 
 	private ConfirmGate gate;
 

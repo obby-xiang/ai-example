@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
@@ -8,22 +10,33 @@ import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * {@code generative_form} 的复核器（DC-15 安全闸）：把模型给的表单 schema 与前端回灌的填写值，
  * 交给 {@link GenerativeFormRules} 的白名单规则判定，产出可回填的 {@link Verdict}。
  *
- * <p>生成式表单只剩配置项选择一种用途，且选择卡由宿主按任务步骤确定性下发；
- * 模型调用本工具不承担配置选择收集（槽位规则拒绝并引导宿主卡），宿主表单在
- * {@link HostForm#formArguments} 里过同一份 schema 规则。
+ * <p>配置项选择仍以宿主选择卡为主；只有任务已初始化选择、仍在导出选择步时，模型才被允许用
+ * 同一张 {@code generative_form} 展示增量结果（新增/删除/改选），且选项必须与当次完整目录精确一致。
+ * 首次/未初始化选择、错误上下文和目录不可用一律拒绝；宿主表单在 {@link HostForm#formArguments}
+ * 里过同一份 schema 规则。
  */
 @Slf4j
 @Component
 public class GenerativeFormGuard implements FrontendToolGuard {
+
+    private final DefinitionCatalog catalog;
+
+    @Autowired
+    public GenerativeFormGuard(DefinitionCatalog catalog) {
+        this.catalog = catalog;
+    }
 
     @Override
     public boolean supports(String toolName) {
@@ -59,13 +72,90 @@ public class GenerativeFormGuard implements FrontendToolGuard {
             return Verdict.rejectIssues(GenerativeFormRules.SCHEMA_REJECTED,
                     "表单 schema 未通过白名单校验，工具未执行（未向前端下发表单）", issues);
         }
-        return inspectSlots(TaskSlots.fromExtra(context == null ? null : context.getExtra()));
+        TaskSlots slots = TaskSlots.fromExtra(context == null ? null : context.getExtra());
+        if (!allowsModelSelection(context, slots)) {
+            return rejectSlots(slots);
+        }
+        return inspectCatalogOptions(arguments);
     }
 
     /**
-     * 选择卡由宿主按任务步骤下发；读取不可用时把"未知"如实说成未知，不据此生成新动作。
+     * 模型重开选择卡的窄口径：已初始化选择、仍在导出选择步，才允许用现有 GF 展示增量结果；
+     * 首次/未初始化仍由宿主选择卡负责。
      */
-    private Verdict inspectSlots(TaskSlots slots) {
+    private static boolean allowsModelSelection(AiContext context, TaskSlots slots) {
+        return context != null
+                && "export".equals(context.getPage())
+                && context.getTaskId() != null && context.getTaskId() > 0L
+                && "EXPORT".equals(context.getTaskType())
+                && "SELECT_DEFS".equals(context.getStep())
+                && !slots.isUnavailable()
+                && slots.selectionInitialized();
+    }
+
+    /**
+     * 选项必须与当次完整目录精确一致：缺项、多项都拒绝，绝不静默补齐。
+     */
+    private Verdict inspectCatalogOptions(JsonNode arguments) {
+        Set<String> expected = catalogCodes();
+        if (expected == null) {
+            return Verdict.reject(ErrorCodes.AI_CONTEXT_UNAVAILABLE,
+                    "配置目录暂不可用，选择表单未下发（零副作用）",
+                    List.of("无法读取当次完整配置目录，不能确认选项是否完整", "请稍后重试，不要据此生成新的选择动作"));
+        }
+        Set<String> provided = providedOptionValues(arguments);
+        if (!expected.equals(provided)) {
+            log.warn("generative_form options do not match the current catalog (expected={} provided={}; not parked, not sent)",
+                    expected.size(), provided.size());
+            return Verdict.reject(GenerativeFormRules.SCHEMA_REJECTED,
+                    "表单选项与当前完整配置目录不一致，工具未执行（未向前端下发表单）",
+                    List.of("options.value 必须与当次完整配置目录完全一致",
+                            "不得缺少、不得多出、不得静默补齐"));
+        }
+        return Verdict.accept();
+    }
+
+    private Set<String> catalogCodes() {
+        if (this.catalog == null) {
+            return Set.of();
+        }
+        List<SlotDefinition> definitions;
+        try {
+            definitions = this.catalog.list();
+        } catch (RuntimeException ex) {
+            log.warn("could not read definition catalog for generative_form options; rejecting (fail-closed)", ex);
+            return null;
+        }
+        if (definitions == null) {
+            return Set.of();
+        }
+        Set<String> codes = new LinkedHashSet<>();
+        for (SlotDefinition definition : definitions) {
+            if (definition != null && StringUtils.isNotBlank(definition.code())) {
+                codes.add(definition.code());
+            }
+        }
+        return codes;
+    }
+
+    private static Set<String> providedOptionValues(JsonNode arguments) {
+        Set<String> values = new LinkedHashSet<>();
+        JsonNode options = arguments.path("form").path("fields").get(0).path("options");
+        if (options.isArray()) {
+            for (JsonNode option : options) {
+                if (option != null && option.path("value").isTextual()
+                        && StringUtils.isNotBlank(option.path("value").asText())) {
+                    values.add(option.path("value").asText());
+                }
+            }
+        }
+        return values;
+    }
+
+    /**
+     * 条件不满足：保持原拒绝语义，不新增收集动作。
+     */
+    private static Verdict rejectSlots(TaskSlots slots) {
         if (slots.isUnavailable()) {
             return new Verdict(false, ErrorCodes.AI_CONTEXT_UNAVAILABLE,
                     "任务信息暂不可用，配置项选择未下发（零副作用）",

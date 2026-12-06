@@ -122,7 +122,7 @@ class GenerativeFormDefinitionSnapshotTest {
 		}
 		String arguments = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\","
 				+ "\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[" + options + "]}]}}";
-		List<FormIssue> issues = new GenerativeFormGuard().inspectResult(arguments,
+		List<FormIssue> issues = new GenerativeFormGuard(() -> List.of()).inspectResult(arguments,
 				"{\"defCodes\":[\"D0\"],\"definitionDisplaySnapshot\":[" + rows + "]}").issues();
 
 		assertThat(issues).extracting(FormIssue::code).contains(FormIssueCodes.RESULT_DISPLAY_SNAPSHOT_INVALID);
@@ -170,7 +170,7 @@ class GenerativeFormDefinitionSnapshotTest {
 		String args = formWithOptions(options.toString());
 		String result = "{\"defCodes\":[\"" + String.format("%04d", 0) + "C".repeat(60)
 				+ "\"],\"definitionDisplaySnapshot\":[" + rows + "]}";
-		List<FormIssue> issues = new GenerativeFormGuard().inspectResult(args, result).issues();
+		List<FormIssue> issues = new GenerativeFormGuard(() -> List.of()).inspectResult(args, result).issues();
 
 		assertThat(issues).as("1000 行 × 最大字段宽度仍是合法快照").isEmpty();
 		assertThat(("[" + rows + "]").length())
@@ -201,7 +201,7 @@ class GenerativeFormDefinitionSnapshotTest {
 
 		assertThat(GenerativeFormRules.argumentReasons(AiJsonUtils.OBJECT_MAPPER.readTree(args)))
 			.as("生产保证目录 <50：最坏字段宽度仍能生成合法表单").isEmpty();
-		assertThat(new GenerativeFormGuard().inspectResult(args, result).issues()).isEmpty();
+		assertThat(new GenerativeFormGuard(() -> List.of()).inspectResult(args, result).issues()).isEmpty();
 		assertThat(args.length()).isLessThanOrEqualTo(GenerativeFormRules.MAX_FORM_CHARS);
 		assertThat(("[" + rows + "]").length()).isLessThanOrEqualTo(GenerativeFormRules.MAX_SNAPSHOT_CHARS);
 	}
@@ -210,7 +210,7 @@ class GenerativeFormDefinitionSnapshotTest {
 	void rejectsSnapshotFieldsBeyondTheirColumnWidths() throws Exception {
 		String longCode = "A".repeat(65);
 		String codeArgs = formWithOptions("{\"value\":\"" + longCode + "\"},{\"value\":\"B\"}");
-		assertThat(new GenerativeFormGuard().inspectResult(codeArgs, "{\"defCodes\":[\"" + longCode
+		assertThat(new GenerativeFormGuard(() -> List.of()).inspectResult(codeArgs, "{\"defCodes\":[\"" + longCode
 				+ "\"],\"definitionDisplaySnapshot\":[{\"code\":\"" + longCode + "\",\"name\":\"甲\","
 				+ "\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":true},"
 				+ "{\"code\":\"B\",\"name\":\"乙\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":false}]}")
@@ -230,7 +230,7 @@ class GenerativeFormDefinitionSnapshotTest {
 				+ "\",\"selected\":true}";
 		String result = "{\"defCodes\":[\"A\"],\"definitionDisplaySnapshot\":[" + rowA + ","
 				+ ROW_B_UNSELECTED + "]}";
-		assertThat(new GenerativeFormGuard().inspectResult(SELECTION_FORM, result).issues())
+		assertThat(new GenerativeFormGuard(() -> List.of()).inspectResult(SELECTION_FORM, result).issues())
 			.extracting(FormIssue::message)
 			.as("%s 超宽必须被拒", field)
 			.anyMatch(message -> message.contains("." + field + " 过长"));
@@ -243,6 +243,6 @@ class GenerativeFormDefinitionSnapshotTest {
 	}
 
 	private static List<FormIssue> inspect(String resultJson) {
-		return new GenerativeFormGuard().inspectResult(SELECTION_FORM, resultJson).issues();
+		return new GenerativeFormGuard(() -> List.of()).inspectResult(SELECTION_FORM, resultJson).issues();
 	}
 }

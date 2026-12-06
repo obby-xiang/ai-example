@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.form;
 
+import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
@@ -9,35 +11,36 @@ import org.junit.jupiter.api.Test;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 槽位规则：配置项选择卡由宿主按任务步骤确定性下发，模型调用 {@code generative_form}
- * 一律被拒（不向前端下发第二张选择卡）；任务信息不可用时 fail-closed。
+ * 槽位规则：只有任务已初始化选择、仍在导出选择步时，模型才可用 {@code generative_form}
+ * 重开选择卡；选项必须与当次完整目录精确一致，未初始化/不可用/错误上下文一律拒绝。
  */
 class GenerativeFormGuardSlotsTest {
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard();
+	private static final DefinitionCatalog CATALOG = () -> List.of(
+			new SlotDefinition("CURRENCY", "币种", List.of()),
+			new SlotDefinition("DOC_TYPE", "单据类型", List.of()));
 
-	private static final String VALID_ARGS = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择配置项\","
-			+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
-			+ "\"options\":[{\"value\":\"CURRENCY\",\"label\":\"币种\"},{\"value\":\"DOC_TYPE\",\"label\":\"单据类型\"}]}]}}";
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(CATALOG);
 
 	@Test
-	void modelSelectionFormIsRejectedWhenDefCodesAreKnown() {
+	void initializedExportSelectionStepAllowsExactCatalog() {
 		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-				VALID_ARGS, context(List.of("CURRENCY")));
+				args("CURRENCY", "DOC_TYPE"), initializedContext());
 
-		assertThat(verdict.accepted()).isFalse();
-		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-		assertThat(verdict.render()).contains("CURRENCY").contains("宿主的配置选择卡").contains("未向前端下发表单");
+		assertThat(verdict.accepted()).isTrue();
+		assertThat(verdict.issues()).isEmpty();
 	}
 
 	@Test
-	void modelSelectionFormIsRejectedEvenWhenDefCodesAreUnknown() {
+	void uninitializedSelectionStillRejectsModelForm() {
 		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-				VALID_ARGS, AiContext.empty());
+				args("CURRENCY", "DOC_TYPE"),
+				context("export", "EXPORT", "SELECT_DEFS", new TaskSlots("EXPORT", List.of(), false, false)));
 
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
@@ -45,12 +48,37 @@ class GenerativeFormGuardSlotsTest {
 	}
 
 	@Test
-	void unavailableSlotsFailSelectionCollectionClosed() {
-		Map<String, Object> slots = new LinkedHashMap<>();
-		slots.put("taskType", "EXPORT");
-		slots.put("unavailable", true);
+	void wrongPageRejectsModelForm() {
 		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-				VALID_ARGS, context(slots));
+				args("CURRENCY", "DOC_TYPE"), context("tasks", "EXPORT", "SELECT_DEFS", initializedSlots()));
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+	}
+
+	@Test
+	void wrongStepRejectsModelForm() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY", "DOC_TYPE"), context("export", "EXPORT", "EXPORT", initializedSlots()));
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+	}
+
+	@Test
+	void wrongTaskTypeRejectsModelForm() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY", "DOC_TYPE"), context("export", "IMPORT", "SELECT_DEFS", initializedSlots()));
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+	}
+
+	@Test
+	void unavailableSlotsRejectModelForm() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY", "DOC_TYPE"),
+				context("export", "EXPORT", "SELECT_DEFS", TaskSlots.unavailable("EXPORT")));
 
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.code()).isEqualTo(ErrorCodes.AI_CONTEXT_UNAVAILABLE);
@@ -58,9 +86,29 @@ class GenerativeFormGuardSlotsTest {
 	}
 
 	@Test
+	void optionsMissingCatalogItemRejected() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY"), initializedContext());
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
+		assertThat(verdict.render()).contains("完整配置目录");
+	}
+
+	@Test
+	void optionsWithExtraCatalogItemRejected() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY", "DOC_TYPE", "NOT_IN_CATALOG"), initializedContext());
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
+		assertThat(verdict.render()).contains("完整配置目录");
+	}
+
+	@Test
 	void invalidSchemaIsRejectedBeforeSlotRules() {
 		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}", context(List.of("CURRENCY")));
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}", initializedContext());
 
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
@@ -72,7 +120,7 @@ class GenerativeFormGuardSlotsTest {
 				+ "{\"key\":\"note\",\"label\":\"说明\",\"type\":\"text\"}]}}";
 
 		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
-				legacy, context(List.of("CURRENCY")));
+				legacy, initializedContext());
 
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
@@ -80,7 +128,7 @@ class GenerativeFormGuardSlotsTest {
 
 	@Test
 	void emptyRequiredMultiSelectSelectionIsRejected() {
-		FrontendToolGuard.Verdict verdict = this.guard.inspectResult(VALID_ARGS,
+		FrontendToolGuard.Verdict verdict = this.guard.inspectResult(args("CURRENCY", "DOC_TYPE"),
 				"{\"defCodes\":[],\"definitionDisplaySnapshot\":["
 						+ "{\"code\":\"CURRENCY\",\"name\":\"币种\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":false},"
 						+ "{\"code\":\"DOC_TYPE\",\"name\":\"单据类型\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":false}]}");
@@ -90,17 +138,74 @@ class GenerativeFormGuardSlotsTest {
 		assertThat(verdict.render()).contains("至少选择 1 项");
 	}
 
-	private static AiContext context(List<String> defCodes) {
-		TaskSlots slots = new TaskSlots(null, defCodes);
-		Map<String, Object> extra = new LinkedHashMap<>();
-		extra.put(TaskSlots.EXTRA_KEY, slots.toMap());
-		return AiContext.of("tasks", null, null, 42L, extra);
+	@Test
+	void nullTaskIdRejectsModelForm() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY", "DOC_TYPE"),
+				context("export", "EXPORT", "SELECT_DEFS", null, initializedSlots()));
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
 	}
 
-	private static AiContext context(Map<String, Object> slots) {
+	@Test
+	void zeroTaskIdRejectsModelForm() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY", "DOC_TYPE"),
+				context("export", "EXPORT", "SELECT_DEFS", 0L, initializedSlots()));
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+	}
+
+	@Test
+	void negativeTaskIdRejectsModelForm() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY", "DOC_TYPE"),
+				context("export", "EXPORT", "SELECT_DEFS", -7L, initializedSlots()));
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+	}
+
+	@Test
+	void catalogReadFailureIsFailClosed() {
+		GenerativeFormGuard failingGuard = new GenerativeFormGuard(() -> {
+			throw new IllegalStateException("catalog unavailable");
+		});
+
+		FrontendToolGuard.Verdict verdict = failingGuard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args("CURRENCY", "DOC_TYPE"), initializedContext());
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.code()).isEqualTo(ErrorCodes.AI_CONTEXT_UNAVAILABLE);
+	}
+
+	private static AiContext initializedContext() {
+		return context("export", "EXPORT", "SELECT_DEFS", initializedSlots());
+	}
+
+	private static TaskSlots initializedSlots() {
+		return new TaskSlots("EXPORT", List.of("CURRENCY"), false, true);
+	}
+
+	private static AiContext context(String page, String taskType, String step, TaskSlots slots) {
+		return context(page, taskType, step, 42L, slots);
+	}
+
+	private static AiContext context(String page, String taskType, String step, Long taskId, TaskSlots slots) {
 		Map<String, Object> extra = new LinkedHashMap<>();
-		extra.put(TaskSlots.EXTRA_KEY, slots);
-		return AiContext.of("tasks", null, null, 42L, extra);
+		extra.put(TaskSlots.EXTRA_KEY, slots.toMap());
+		return AiContext.of(page, taskType, step, taskId, "ACTIVE", extra);
+	}
+
+	private static String args(String... optionValues) {
+		String options = java.util.Arrays.stream(optionValues)
+				.map(value -> "{\"value\":\"" + value + "\",\"label\":\"" + value + "\"}")
+				.collect(Collectors.joining(","));
+		return "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择配置项\","
+				+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\","
+				+ "\"required\":true,\"options\":[" + options + "]}]}}";
 	}
 
 }

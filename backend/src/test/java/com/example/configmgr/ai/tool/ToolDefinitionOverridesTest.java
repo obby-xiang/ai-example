@@ -298,7 +298,7 @@ class ToolDefinitionOverridesTest {
         assertFalse(downloadDescription.contains("不要用它替代"),
                 "旧 start_export 替代口径必须删除：" + downloadDescription);
 
-        assertEquals("2026-12-06.2", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-07.1", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -327,7 +327,7 @@ class ToolDefinitionOverridesTest {
             assertTrue(description.contains("创建不等于执行"), description);
         }
 
-        assertEquals("2026-12-06.2", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
+        assertEquals("2026-12-07.1", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
     }
 
     private static String createTaskDescriptionFromYaml() {

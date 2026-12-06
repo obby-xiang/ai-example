@@ -45,6 +45,11 @@ class PromptRulePacksTest {
                 .contains("恰好一个 defCodes 字段")
                 .contains("工具参数只允许 form 一个顶层键")
                 .contains("defaultValue 为其非重复子集")
+                .contains("先调用 get_workspace_state")
+                .contains("REPLACE")
+                .contains("ADD")
+                .contains("REMOVE")
+                .contains("不得开卡")
                 .doesNotContain("scenario")
                 .doesNotContain("GENERAL_CLARIFY");
     }
@@ -79,7 +84,7 @@ class PromptRulePacksTest {
         for (Tool annotation : annotations) {
             assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
-        assertThat(yamlSource.version()).isEqualTo("2026-12-06.2");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-07.1");
     }
 
     @Test

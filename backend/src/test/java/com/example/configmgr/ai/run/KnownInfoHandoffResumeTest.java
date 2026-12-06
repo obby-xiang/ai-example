@@ -177,7 +177,7 @@ class KnownInfoHandoffResumeTest {
 		this.service.setContextRefresher(new RunContextRefresher(this.taskService));
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-				this.beacon, List.of(new GenerativeFormGuard()));
+				this.beacon, List.of(new GenerativeFormGuard(() -> List.of())));
 		this.service.setDefinitionSelectionForm(new DefinitionSelectionForm(this.store, this.registry, gate,
 				this.codec, this.properties, this.catalog));
 	}

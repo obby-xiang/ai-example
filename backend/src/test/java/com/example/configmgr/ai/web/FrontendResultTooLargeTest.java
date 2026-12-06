@@ -119,7 +119,7 @@ class FrontendResultTooLargeTest {
 		assertThat(ordinary.toString()).as("普通字段恰好 8000 字符").hasSize(GenerativeFormRules.MAX_RESULT_CHARS);
 		assertThat(values.path("definitionDisplaySnapshot")).as("快照覆盖全部 1000 行")
 			.hasSize(GenerativeFormRules.MAX_SNAPSHOT_ROWS);
-		assertThat(new com.example.configmgr.ai.form.GenerativeFormGuard()
+		assertThat(new com.example.configmgr.ai.form.GenerativeFormGuard(() -> java.util.List.of())
 			.inspectResult(fixture.arguments(), result).issues())
 			.as("合法普通 8000 + 1000 行快照必须通过真实规则复核").isEmpty();
 

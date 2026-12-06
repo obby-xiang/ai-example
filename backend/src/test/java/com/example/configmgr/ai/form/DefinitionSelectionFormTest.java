@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -88,7 +89,7 @@ class DefinitionSelectionFormTest {
 
 	private DefinitionSelectionForm form;
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard();
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(() -> List.of());
 
 	@BeforeEach
 	void setUp() {
@@ -525,6 +526,71 @@ class DefinitionSelectionFormTest {
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
+	@Test
+	void modelFormOkOnInitializedTaskSavesOnceWithoutHostCard() {
+		PendingToolCall modelForm = submittedForm(List.of("CURRENCY"));
+		modelForm.setToolCallId("call-model-form");
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		when(exportStartForm.parkAfterSubmittedSelection(eq(RUN_ID), any(AiContext.class),
+				eq(List.of("CURRENCY")), any())).thenReturn(ExportStartForm.ParkResult.PARKED);
+		this.form.setExportStartForm(exportStartForm);
+
+		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+				List.of(modelForm), history())).as("模型选择卡已结算 ⇒ 宿主不补第二张选择卡").isFalse();
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
+
+		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+				List.of(modelForm), history())).isTrue();
+		verify(exportStartForm, times(1)).parkAfterSubmittedSelection(eq(RUN_ID), any(AiContext.class),
+				eq(List.of("CURRENCY")), any());
+	}
+
+	@Test
+	void cancelledModelFormDoesNotReissueOrSave() {
+		PendingToolCall modelForm = submittedForm(List.of("CURRENCY"));
+		modelForm.setToolCallId("call-model-cancel");
+		modelForm.setStatus(PendingToolCall.FRONTEND_CANCELLED);
+		modelForm.setOutcome(ToolOutcome.CANCELLED.wire());
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		this.form.setExportStartForm(exportStartForm);
+
+		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+				List.of(modelForm), history())).isFalse();
+		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+				List.of(modelForm), history())).isFalse();
+		verifyNoInteractions(exportStartForm);
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void rejectedModelFormDoesNotReissueOrSave() {
+		PendingToolCall modelForm = submittedForm(List.of("CURRENCY"));
+		modelForm.setToolCallId("call-model-reject");
+		modelForm.setOutcome(ToolOutcome.REJECTED.wire());
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		this.form.setExportStartForm(exportStartForm);
+
+		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+				List.of(modelForm), history())).isFalse();
+		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+				List.of(modelForm), history())).isFalse();
+		verifyNoInteractions(exportStartForm);
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void modelFormWithoutRealFrontendOkDoesNotSave() {
+		PendingToolCall modelForm = submittedForm(List.of("CURRENCY"));
+		modelForm.setToolCallId("call-model-executed");
+		modelForm.setStatus(PendingToolCall.EXECUTED);
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		this.form.setExportStartForm(exportStartForm);
+
+		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+				List.of(modelForm), history())).isFalse();
+		verifyNoInteractions(exportStartForm);
+	}
+
 	// ── ⑥ 提交值直接保存：不读旧槽位，空值/保存失败不出筛选卡 ────────────────
 
 	@Test
@@ -600,6 +666,12 @@ class DefinitionSelectionFormTest {
 	private static Map<String, Object> knownConfig() {
 		Map<String, Object> extra = new LinkedHashMap<>();
 		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
+		return extra;
+	}
+
+	private static Map<String, Object> initializedSelection() {
+		Map<String, Object> extra = new LinkedHashMap<>();
+		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY"), false, true).toMap());
 		return extra;
 	}
 

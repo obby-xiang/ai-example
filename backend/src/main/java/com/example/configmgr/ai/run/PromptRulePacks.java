@@ -62,10 +62,15 @@ final class PromptRulePacks {
     private static void appendFormRules(Set<String> tools, StringBuilder sb) {
         if (tools.contains(AiToolNames.GENERATIVE_FORM)) {
             sb.append("""
-                    generative_form 只用于配置项选择，不用于已知值、二次确认或取消后自动重问。
+                    generative_form 只用于配置项选择，不用于无新增/删除/改选意图的已知配置复述或二次确认，也不在取消后自动重问。
                     form.purpose 固定 SELECT_DEFINITIONS，form.fields 恰好一个 defCodes 字段（multi_select、required=true），
                     options 为当次完整配置目录，defaultValue 为其非重复子集；工具参数只允许 form 一个顶层键。
-                    配置选择由宿主选择卡完成，不使用 generative_form 代选。
+                    只有任务选择已初始化、仍在导出 SELECT_DEFS，且用户在本轮新消息明确要求新增/删除/改选时才使用。
+                    先调用 get_workspace_state 读取已保存 defCodes 与 selectionInitialized；若结构化工作区已有同步后的页面
+                    selectedDefs（含未提交编辑和空集）优先，否则用工具已保存 defCodes。
+                    按用户意图计算最终非空集合：REPLACE 整体替换、ADD 并集去重、REMOVE 差集；用最终集合写 defaultValue，
+                    不新增 operation 字段。REMOVE 结果为空时不得开卡、不得保存，说明至少保留 1 项。
+                    首次/未初始化选择仍由宿主选择卡负责，不使用 generative_form 代选。
                     表单提交不推进步骤，下一批仍按当前披露继续；提交值为 defCodes 与 definitionDisplaySnapshot。
                     导出筛选值在启动确认卡中核对和修改，不使用 generative_form 代替。
                     """);

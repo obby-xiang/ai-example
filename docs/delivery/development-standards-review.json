@@ -16649,6 +16649,92 @@
           "reason": "K3 agent-1498 Ready Yes/Approved；2 个单方法真实 RED→GREEN（disabled 断言、同 tick 末次 []），7 个相关单方法回归 PASS，npm run build 通过；真实 Chromium + deepseek-flash 回归 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:70fcb6e84dba62f5efe79e10e5bc4a8946f50cbaa5edb983026f9905291dec63",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 6 个非测试文件的 R05 增量选择修复：GenerativeFormGuard 注入 DefinitionCatalog 并改为六条件窄开（导出页、正数 taskId、EXPORT、SELECT_DEFS、非 unavailable、selectionInitialized），同时要求 options.value 与目录编码集合精确相等、目录读取异常按 AI_CONTEXT_UNAVAILABLE 失败关闭；DefinitionSelectionForm 只认 kind=FRONTEND 且 status=FRONTEND_RESULT 的 OK 回灌，并在本批已有选择 GF 结算时不再补宿主卡；TaskSlotResolver 开放 isSelectionInitialized 与 savedDefCodes；AiTools.workspaceState 改用 hasPersistedSelection 与 savedDefCodes 输出三态并同步描述；PromptRulePacks 与 tools.yaml 改为增量口径，version 升至 2026-12-07.1。全部施工测试逐单方法执行，Important 用例真实 RED→GREEN，边界方法为表征 PASS，5 个生产 Java 文件 IDEA Reformat ok，最终 -DskipTests test-compile 通过；workspaceStateHintsWhenNoTask 基线红与 @Nested Tests run 0 如实记为 NOT_RUN，真实模型 Chromium 回归 NOT_RUN。",
+      "reviewedAt": "2026-12-07T04:45:13+08:00",
+      "reviewer": "K3 agent-1499 独立复核（Spec ✅ / 质量 Approved）",
+      "specChanges": [
+        {
+          "change": "模型 generative_form 在已初始化导出选择任务中允许展示增量选择卡",
+          "reason": "GenerativeFormGuard 由无条件拒绝改为六条件窄开，并在放行前校验 options.value 与 DefinitionCatalog 编码集合缺一不可、多一不可；未初始化与错误上下文仍走 FORM_SLOTS_ALREADY_KNOWN。",
+          "impact": "模型可承接用户本轮明示的新增/删除/改选；首次收集仍走宿主选择卡，选项缺项/多项与目录异常都零副作用拒绝。"
+        },
+        {
+          "change": "get_workspace_state 增加已初始化选择与已保存配置项三态输出",
+          "reason": "输出新增“已初始化选择”与“已保存配置项”，以 hasPersistedSelection（显式标记或非空条目）与 savedDefCodes 为唯一来源，区分已保存集合、已明确清空、未初始化，未新增 DB 查询。",
+          "impact": "模型在增量计算前取得权威基线；显式空集与尚未初始化不再混淆。"
+        },
+        {
+          "change": "generative_form 提示词与工具描述改为 REPLACE/ADD/REMOVE 增量口径",
+          "reason": "PromptRulePacks、AiTools 注解与 tools.yaml 同步为先读工作区、页面 selectedDefs 优先、REPLACE/ADD/REMOVE 计算最终非空 defaultValue、REMOVE 为空不开卡，并把二次确认表述收窄为无新增/删除/改选意图的已知配置复述。",
+          "impact": "模型只在用户本轮明确要求时开增量卡，不新增 operation 字段、第二套状态机或新存储；tools.yaml version 升至 2026-12-07.1。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 submittedDefinitionCodes 增加 KIND_FRONTEND 与 FRONTEND_RESULT 条件、parkSelectDefinitionsIfDue 把 hostSelectionFormHandled 移到页面/步骤与 unavailable 判定之后并新增 selectionInitialized 且 selectionFormSettled 时不补卡、新增 selectionFormSettled 只按 purpose=SELECT_DEFINITIONS 识别本批已结算 GF；保存链与既有去重未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 catalog 构造注入并删除无参构造、allowsModelSelection 的页/步/类型/正 taskId/初始化/可用性六条件、inspectCatalogOptions 的精确集合校验、catalog.list() 异常返回 null 并按 AI_CONTEXT_UNAVAILABLE 失败关闭；rejectSlots 保持原拒绝码与话术。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 appendFormRules 文本块替换为增量口径（先读工作区、页面 selectedDefs 优先、REPLACE/ADD/REMOVE、最终非空 defaultValue、REMOVE 空不开卡），并把二次确认句收窄；无逻辑分支与调用变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 isSelectionInitialized 改 public 并补 null 任务短路、新增 savedDefCodes 复用既有 taskDefCodes(items) 解析；未新增存储、查询或解析分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 TaskSlotResolver 导入、get_workspace_state 描述补充三态口径、workspaceState 改用 hasPersistedSelection 与 savedDefCodes 并输出三态、generative_form 注解改为窄口径与增量计算说明；沿用已有 findById 结果，未新增 DB 查询。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "逐 hunk 复核 version 升至 2026-12-07.1、get_workspace_state 与 generative_form 描述同步三态与增量口径；只改描述文本与版本号，未新增工具或字段。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增依赖或工具库：只注入既有 DefinitionCatalog 与 TaskSlotResolver 静态口，集合与判空沿用 JDK 及既有 StringUtils/List。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "调整 5 个生产 Java 文件的方法与 Javadoc：构造注入、public 静态口、私有方法均补多行 Javadoc，判断与循环块显式花括号；IDEA Reformat 已在 5 个生产文件执行并 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "catalog.list() 异常不吞：log.warn 后返回 null 并按 AI_CONTEXT_UNAVAILABLE 失败关闭；表单未下发即零副作用，未新增静默回退、降级或异步掩盖。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "已初始化任务本批已有选择 GF 结算时不再补第二张宿主卡；工作区明确区分已明确清空与未初始化；REMOVE 结果为空不开卡不保存，避免重复确认。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改工具协议字段、SSE 帧、Redis 键、claim/fence 或并发控制；selectionInitialized 仍是既有任务设置标记，未新增存储或分布式协调。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 字素截断、SSE 编解码或流式解析；选项比较按配置编码集合做 equals，不涉及文本解析或截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1499 Spec ✅/质量 Approved；Important 用例真实 RED→GREEN，2 个空集用例复跑 PASS，4 个边界方法为表征 PASS，全部逐单方法执行，最终 -DskipTests test-compile 通过，5 个生产 Java IDEA Reformat ok；workspaceStateHintsWhenNoTask 基线红与 @Nested Tests run 0 记为 NOT_RUN，真实模型 Chromium 回归 NOT_RUN。"
+        }
+      }
     }
   ]
 }
