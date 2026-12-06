@@ -11,8 +11,7 @@ import java.util.Set;
  *
  * <h2>为什么要有它</h2>
  * 算子白名单在后端有多个消费方：{@link ConditionEvaluator#validate}（求值白名单）、
- * {@code ai/tool/WizardActionGuard}（前端工具入参白名单）
- * 、{@code ai/gate/ToolPreflightService#operatorLabel}（人读摘要），
+ * {@code ai/gate/ToolPreflightService#operatorLabel}（人读摘要），
  * 另有 {@code AiTools} 的 {@code @ToolParam} 描述。副本漂移不报错，只会让"求值认的算子"
  * 与"工具放行的算子"分叉（模型传一个工具放行、求值拒绝的算子，得到"工具成功、导出 0 行"）。
  * 本类把<b>名称、是否有值、按语言的人读标签</b>收成一处，其余只引用。

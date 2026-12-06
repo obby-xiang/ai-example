@@ -57,11 +57,11 @@ import static org.mockito.Mockito.when;
  * <b>park=true 的续跑批必须刷新运行上下文，再按新上下文构造下一跳</b>（Task 1 的续跑侧）。
  *
  * <h2>被钉住的缺陷</h2>
- * 生产 {@code app.ai.park.enabled=true} 时 {@code create_task}/{@code navigate_to}/{@code confirm_step}
+ * 生产 {@code app.ai.park.enabled=true} 时 {@code create_task}/{@code navigate_to}
  * 都在<b>唯一上下文刷新点</b>（{@code SpToolCallingManager} 执行循环尾部的
  * {@code refreshRunContext}）之前就挂起：执行循环被 {@code RunParkedException} 打断，刷新一次都
  * 跑不到。于是续跑一直用<b>请求边界</b>的旧 {@code context} 构造下一跳 —— 模型永远看不到
- * {@code select_definitions} / {@code confirm_step} / {@code start_export} 这些步骤工具。
+ * {@code start_export} 等导出工具。
  *
  * <h2>本用例钉住的三条口径</h2>
  * <ol>
@@ -232,7 +232,7 @@ class ResumeContextRefreshTest {
 
 		// ② 披露面：下一跳的工具集里出现步骤工具，且终止步骤的工具仍不出现
 		List<String> nextHopTools = toolNames(driveContext);
-		assertThat(nextHopTools).contains("select_definitions", "confirm_step");
+		assertThat(nextHopTools).contains("navigate_to");
 		assertThat(nextHopTools).doesNotContain("start_export");
 
 		// ③ 同一批不扩权：结算用的 Prompt 仍是按<b>批首</b>旧上下文披露的那一份
@@ -277,23 +277,6 @@ class ResumeContextRefreshTest {
 	}
 
 	// ── B：配置选择推进到 EXPORT 后披露启动工具 ─────────────────────────────
-
-	@Test
-	void stepAdvanceToExportDisclosesStartExportAfterRefresh() {
-		AiContext wizard = AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE", null);
-		seedSuspendedRun(List.of(entry(CALL_STEP, "confirm_step", "{}", PendingToolCall.KIND_FRONTEND,
-				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(), "前端已执行：confirm_step")));
-		this.store.get(RUN_ID).setContext(wizard.toMap());
-		this.store.save(this.store.get(RUN_ID));
-		this.taskState.set(task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
-		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
-			.thenReturn("已执行");
-
-		assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		AiContext afterFirst = contextOfDriveResumed();
-		assertThat(afterFirst.getStep()).isEqualTo("EXPORT");
-		assertThat(toolNames(afterFirst)).contains("start_export");
-	}
 
 	// ── C：刷新后给模型权威工作区状态（SYSTEM 的工作区段重写，其余历史不动）────
 
@@ -362,7 +345,7 @@ class ResumeContextRefreshTest {
 
 	/**
 	 * <b>挂起期用户在向导里手动改了步骤</b>（返修 Important 1）：挂起批里没有任何
-	 * {@code navigate_to / create_task / confirm_step} 结算（这里只有 {@code select_definitions}），
+	 * {@code navigate_to / create_task} 结算（这里只有 {@code list_tasks}），
 	 * 旧实现的唯一刷新点因此什么都不做，下一跳仍带挂起前的 {@code SELECT_DEFS} ——
 	 * 提示词让模型"以权威步骤为准"，而权威步骤恰好是旧的。
 	 *
@@ -378,9 +361,9 @@ class ResumeContextRefreshTest {
 	@Test
 	void nonRefreshToolBatchStillSyncsAuthoritativeStepBeforeHandoff() {
 		this.taskState.set(task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
-		seedSuspendedRun(List.of(entry("call-select", "select_definitions", "{\"codes\":[\"CURRENCY\"]}",
-				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(),
-				"前端已执行：select_definitions")));
+		seedSuspendedRun(List.of(entry("call-list", "list_tasks", "{}",
+				PendingToolCall.KIND_BACKEND, PendingToolCall.EXECUTED, ToolOutcome.OK.wire(),
+				"任务列表")));
 		seedSuspendedContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE",
 				Map.of("pageId", "export", "selectedDefs", List.of("CURRENCY"), "selectionSynced", true)));
 		settleApprovedEntries();
@@ -393,7 +376,7 @@ class ResumeContextRefreshTest {
 		assertThat(drive.getTaskType()).isEqualTo("EXPORT");
 		assertThat(drive.getTaskStatus()).isEqualTo("ACTIVE");
 		// ② 披露面按新步骤重算
-		assertThat(toolNames(drive)).contains("start_export").doesNotContain("select_definitions");
+		assertThat(toolNames(drive)).contains("start_export");
 		// ③ 工作区状态跟着换（交棒历史里的 SYSTEM 段）
 		assertThat(systemTextOfDriveResumed()).contains("当前步骤: EXPORT");
 		// ④ 写回快照
@@ -404,7 +387,7 @@ class ResumeContextRefreshTest {
 		verify(this.toolCallingManager).resolvePending(eq(RUN_ID), settlementPrompt.capture(),
 				any(PendingToolCall.class));
 		assertThat(callbacksOf(settlementPrompt.getValue()))
-			.contains("select_definitions");
+			.contains("list_tasks");
 	}
 
 	/**
@@ -414,9 +397,9 @@ class ResumeContextRefreshTest {
 	void taskReadFailureOnlyWarnsAndKeepsTheSnapshotStep() {
 		this.taskState.set(task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
 		when(this.taskService.findByIdRaw(42L)).thenThrow(new IllegalStateException("读取任务失败（用例）"));
-		seedSuspendedRun(List.of(entry("call-select-fail", "select_definitions", "{\"codes\":[\"CURRENCY\"]}",
-				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(),
-				"前端已执行：select_definitions")));
+		seedSuspendedRun(List.of(entry("call-list-fail", "list_tasks", "{}",
+				PendingToolCall.KIND_BACKEND, PendingToolCall.EXECUTED, ToolOutcome.OK.wire(),
+				"任务列表")));
 		seedSuspendedContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE",
 				Map.of("pageId", "export", "selectedDefs", List.of("CURRENCY"), "selectionSynced", true)));
 		settleApprovedEntries();
@@ -425,7 +408,7 @@ class ResumeContextRefreshTest {
 
 		AiContext drive = contextOfDriveResumed();
 		assertThat(drive.getStep()).as("读失败保留旧步骤").isEqualTo("SELECT_DEFS");
-		assertThat(toolNames(drive)).contains("select_definitions");
+		assertThat(toolNames(drive)).contains("list_tasks");
 	}
 
 	/**
@@ -439,9 +422,9 @@ class ResumeContextRefreshTest {
 		task.setSettingsJson("{\"selectionInitialized\":true}");
 		this.taskState.set(task);
 		when(this.taskService.findById(42L)).thenReturn(task);
-		seedSuspendedRun(List.of(entry("call-select-empty", "select_definitions", "{\"codes\":[]}",
-				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(),
-				"前端已执行：select_definitions")));
+		seedSuspendedRun(List.of(entry("call-list-empty", "list_tasks", "{}",
+				PendingToolCall.KIND_BACKEND, PendingToolCall.EXECUTED, ToolOutcome.OK.wire(),
+				"任务列表")));
 		seedSuspendedContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE",
 				Map.of("pageId", "export", "selectedDefs", List.of("CURRENCY"), "selectionSynced", true,
 						TaskSlots.EXTRA_KEY,
@@ -506,8 +489,9 @@ class ResumeContextRefreshTest {
 
 	/** 把快照重新置成"又 park 了一次"（快照历史已由上一轮续跑落定）。 */
 	private void repark(Map<String, Object> context) {
-		repark(context, entry(CALL_STEP, "confirm_step", "{}", PendingToolCall.KIND_FRONTEND,
-				PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(), "前端已执行：confirm_step"));
+		repark(context, entry(CALL_STEP, "navigate_to", "{\"page\":\"export\",\"taskId\":42}",
+				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(),
+				"前端已执行：navigate_to"));
 	}
 
 	/** 同上，但由调用方指定"这一次挂起的是哪张卡"（故障注入用例要一张真能推进上下文的卡）。 */
@@ -667,23 +651,12 @@ class ResumeContextRefreshTest {
 			return "不应被执行";
 		}
 
-		@Tool(name = "select_definitions", description = "勾选配置项")
-		@ToolScope({ "task:EXPORT/SELECT_DEFS", "task:IMPORT/UPLOAD" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String selectDefinitions(@ToolParam(description = "配置定义编码列表") String[] codes,
-				@ToolParam(description = "选择模式", required = false) String mode) {
-			return "前端哨兵桩（永不执行）";
-		}
-
-		@Tool(name = "confirm_step", description = "确认并推进向导步骤")
-		@ToolScope({ "task:EXPORT", "task:IMPORT" })
-		@ToolRisk(ToolMeta.RiskLevel.WRITE)
-		@ToolCategory(ToolMeta.Category.U)
-		@ToolChannel(ToolMeta.Channel.FRONTEND)
-		public String confirmStep(@ToolParam(description = "目标步骤", required = false) String step) {
-			return "前端哨兵桩（永不执行）";
+		@Tool(name = "list_tasks", description = "列出任务")
+		@ToolScope("*")
+		@ToolRisk(ToolMeta.RiskLevel.READ)
+		@ToolCategory(ToolMeta.Category.R)
+		public String listTasks() {
+			return "任务列表";
 		}
 
 		@Tool(name = "start_export", description = "启动导出作业（确认门）")

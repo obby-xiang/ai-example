@@ -35,6 +35,20 @@ public class PendingToolCall {
     public static final String CREATED_JOB_ID = "createdJobId";
 
     /**
+     * 宿主 toolCallId 的保留命名空间：模型工具调用不得使用此前缀。
+     */
+    public static final String HOST_TOOL_CALL_ID_NAMESPACE = "host-";
+
+    /**
+     * 模型伪造宿主 toolCallId 时的拒绝码（确定性命名空间，不按 purpose/content 猜测来源）。
+     */
+    public static final String CODE_HOST_TOOL_CALL_ID_RESERVED = "HOST_TOOL_CALL_ID_RESERVED";
+
+    public static boolean isHostToolCallId(String toolCallId) {
+        return toolCallId != null && toolCallId.startsWith(HOST_TOOL_CALL_ID_NAMESPACE);
+    }
+
+    /**
      * 等待外部输入（人工确认或前端回灌）。
      */
     public static final String PENDING = "PENDING";
@@ -326,6 +340,15 @@ public class PendingToolCall {
      */
     @JsonProperty("irreversible")
     private boolean irreversible;
+
+    /**
+     * 服务端宿主来源事实：只由 {@code HostForm} 在挂起前置位，模型无法写入。
+     *
+     * <p>宿主卡的 toolCallId 属于 {@code host-} 保留命名空间，但模型可以伪造同名字符串；
+     * 因此身份判定不能只看 id/name/kind，必须同时看这个由服务端置位的来源位。
+     */
+    @JsonProperty("hostIssued")
+    private boolean hostIssued;
 
     @JsonProperty("preflightPresent")
     public boolean isPreflightPresent() {

@@ -56,12 +56,12 @@ import java.util.Set;
  * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号非空、权威步骤 {@code SELECT_DEFS}；</li>
  * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填 —— 已持久化选择（含显式空集）
  * 精确使用；尚未初始化时的非空候选精确预选；两者都不成立才默认选中完整目录。已知候选也必须显示，
- * 不再经 {@code select_definitions} 自动代选；{@code unavailable=true} 是读取失败，不得生成新表；</li>
+ * 配置选择由本卡提交后直接保存；{@code unavailable=true} 是读取失败，不得生成新表；</li>
  * <li><b>目录可枚举</b>：目录非空、可读，且条数不超过平铺上限
  * （{@link GenerativeFormRules#MAX_OPTIONS}）。空目录/读取失败/超上限一律<b>不生成残缺表单</b> ——
  * 交回既有失败恢复与模型侧路径，绝不下发一张"选了也没用"的空表；</li>
- * <li><b>本批没有自己处理</b>：条目里已经有 {@code generative_form} / {@code select_definitions}
- * 时不重复；同一任务也只挂一次（{@link #toolCallId(long)}）。</li>
+ * <li><b>本批没有自己处理</b>：条目里已经有 {@code generative_form} 时不重复；同一任务也只挂一次
+ * （{@link #toolCallId(long)}）。</li>
  * </ol>
  *
  * <h2>复用的是既有机制，不新增中断路径</h2>
@@ -70,7 +70,7 @@ import java.util.Set;
  * （置 {@code req} 并发 {@code frontend_tool_request}）→ 本轮收流。之后用户的<b>提交</b>与<b>取消</b>
  * 走既有 {@code POST /api/ai/frontend-tool-result}（{@link ConfirmGate#submitFrontendResult}）与既有续跑，
  * 值经既有回灌闸门（{@link GenerativeFormGuard#inspectResult}）复核后作为工具结果回填模型；
- * 选择本身仍由既有 {@code select_definitions} 完成 —— HITL 确认门、步骤守卫、任务状态机一字不动。
+ * 提交值由宿主直接经 {@code TaskService.selectDefs} 保存 —— HITL 确认门、步骤守卫、任务状态机一字不动。
  *
  * <h2>两条挂起期的硬约束</h2>
  * <ol>
@@ -141,12 +141,6 @@ public class DefinitionSelectionForm extends HostForm {
      * 首次宿主导航非 OK 终结后的<b>唯一一次</b>重试后缀（{@code host-nav-<taskId>-r2}）。
      */
     public static final String NAVIGATE_RETRY_SUFFIX = "-r2";
-
-    /**
-     * 宿主代选的 {@code toolCallId} 前缀（后接任务号：同一任务只代选一次）。
-     */
-    public static final String SELECT_TOOL_CALL_ID_PREFIX = "host-def-select-";
-
 
     private final DefinitionCatalog catalog;
 
@@ -240,15 +234,8 @@ public class DefinitionSelectionForm extends HostForm {
             if (createdInBatch == null || createdTaskId != createdInBatch) {
                 return null;
             }
-            String type = taskTypeOf(created.getArguments());
-            if (type == null) {
-                // 上下文已绑定该新任务（上面的判据），类型可用其权威值
-                type = context.getTaskType();
-            }
-            String page = wizardPage(type);
-            if (page == null || !EXPORT_PAGE.equals(page) && !RunContextRefresher.openWizard(created.getArguments())) {
-                return null;
-            }
+            // create_task 固定创建 EXPORT；配置选择卡是必需流程，openWizard=false 也不能跳过。
+            String page = EXPORT_PAGE;
             if (settledBatch.stream()
                     .filter(settled -> settled != null && AiToolNames.NAVIGATE_TO.equals(settled.getName()))
                     .anyMatch(settled -> !settled.resolved() || settled.effectiveOutcome() == ToolOutcome.OK)) {
@@ -284,41 +271,29 @@ public class DefinitionSelectionForm extends HostForm {
             return false;
         }
         try {
-            if (EXPORT_PAGE.equals(context.getPage())) {
-                return parkSubmittedDefinitionSelection(runId, context, settledBatch, history);
+            if (!EXPORT_PAGE.equals(context.getPage()) || context.getTaskId() == null
+                    || !SELECT_DEFS_STEP.equals(context.getStep())) {
+                return false;
             }
-            return false;
+            Optional<List<String>> submitted = submittedDefinitionCodes(settledBatch);
+            if (submitted.isEmpty()) {
+                return false;
+            }
+            if (this.exportStartForm == null) {
+                throw new IllegalStateException("ExportStartForm is required after a submitted definition selection");
+            }
+            log.info("user submitted definitions; host saves them and parks export launch runId={} taskId={} codes={}",
+                    runId, context.getTaskId(), submitted.get());
+            ExportStartForm.ParkResult result = this.exportStartForm.parkAfterSubmittedSelection(runId, context,
+                    submitted.get(), history);
+            if (result == ExportStartForm.ParkResult.PARK_FAILED) {
+                throw new IllegalStateException("Export launch confirmation could not be parked after definition save");
+            }
+            return result == ExportStartForm.ParkResult.PARKED;
         } catch (RuntimeException ex) {
-            log.warn("host select_definitions was not sent (continue on existing path) runId={}", runId, ex);
-            return false;
+            log.error("submitted definition selection failed; resume must not hand off runId={}", runId, ex);
+            throw ex;
         }
-    }
-
-    private boolean parkSubmittedDefinitionSelection(String runId, AiContext context,
-                                                     List<PendingToolCall> settledBatch, List<Message> history) {
-        if (context.getTaskId() == null || !SELECT_DEFS_STEP.equals(context.getStep())
-                || isHandledInBatch(settledBatch, AiToolNames.SELECT_DEFINITIONS)) {
-            return false;
-        }
-        Optional<List<String>> submitted = submittedDefinitionCodes(settledBatch);
-        if (submitted.isEmpty()) {
-            return false;
-        }
-        String toolCallId = SELECT_TOOL_CALL_ID_PREFIX + context.getTaskId();
-        if (hasIssued(runId, toolCallId)) {
-            return false;
-        }
-        Map<String, Object> arguments = new LinkedHashMap<>();
-        arguments.put("codes", submitted.get());
-        arguments.put("mode", "REPLACE");
-        Optional<String> json = toJson(arguments);
-        if (json.isEmpty()) {
-            return false;
-        }
-        log.info("user submitted definitions; host sends select_definitions runId={} taskId={} codes={}", runId,
-                context.getTaskId(), submitted.get());
-        return shouldPark(runId, history,
-                withToolTimeout(frontendTool(toolCallId, AiToolNames.SELECT_DEFINITIONS, json.get())));
     }
 
     private static Optional<List<String>> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
@@ -390,65 +365,6 @@ public class DefinitionSelectionForm extends HostForm {
             }
         }
         return null;
-    }
-
-    /**
-     * {@code create_task} 入参里的 {@code type}（缺键/非文本/空白 = {@code null}）。
-     */
-    private static String taskTypeOf(String argumentsJson) {
-        JsonNode arguments = parseJson(argumentsJson);
-        JsonNode type = arguments == null ? null : arguments.get("type");
-        if (type == null || !type.isTextual()) {
-            return null;
-        }
-        String value = type.asText("").trim();
-        return value.isEmpty() ? null : value;
-    }
-
-    /**
-     * 本 run 是否有一条<b>成功结算</b>的 {@code navigate_to}，且目标正是该任务：待决条目里
-     * {@code name=navigate_to}、前端通道、已结算、{@code outcome=OK}、{@code arguments.taskId} 匹配。
-     *
-     * <p>这是页面归属的一种结构证据；手工切换则由 {@link #hasPersistedPageFact} 补充证明。
-     * 读失败按"没有导航证据"处理（交回模型，不猜）。
-     */
-    private boolean hasNavigatedToTaskInRun(String runId, long taskId) {
-        List<PendingToolCall> pendings;
-        try {
-            pendings = this.store.pendingsLenient(runId);
-        } catch (RuntimeException ex) {
-            log.warn("could not read navigation evidence; not treated as navigated runId={}", runId, ex);
-            return false;
-        }
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
-            if (pending == null || !AiToolNames.NAVIGATE_TO.equals(pending.getName())
-                    || !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
-                    || !pending.resolved() || pending.effectiveOutcome() != ToolOutcome.OK) {
-                continue;
-            }
-            JsonNode arguments = parseJson(pending.getArguments());
-            JsonNode raw = arguments == null ? null : arguments.get("taskId");
-            Long navigated = JsonValues.longValueExact(raw);
-            if (navigated != null && navigated == taskId) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 回灌时持久化的当前页面事实：pageId 与任务页一致，且任务详情已应用。
-     * 手工切任务没有 navigate_to 条目；这个标记与当前 run 创建回执、当前 taskId 一起证明页面归属。
-     * 仅 create_task 推算出的上下文没有 selectionSynced，不得冒充页面已打开。
-     */
-    private static boolean hasPersistedPageFact(AiContext context) {
-        if (context == null || context.getExtra() == null || context.getPage() == null) {
-            return false;
-        }
-        Object pageId = context.getExtra().get("pageId");
-        return context.getPage().equals(String.valueOf(pageId))
-                && context.getExtra().get(ContextBuilder.SELECTION_SYNCED_KEY) instanceof Boolean synced
-                && BooleanUtils.isTrue(synced);
     }
 
     /**
@@ -555,49 +471,6 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     /**
-     * 本批配置选择成功后，持久化最终选中集并在任务仍停留于 {@code SELECT_DEFS} 时挂起既有筛选启动卡；
-     * 作业由确认后的真实启动创建，步骤也由 {@code JobService} 写入 {@code EXPORT}。
-     * 不再要求模型或宿主另发一次 {@code confirm_step}；旧推进待决条目仍由原通道完成，避免重复推进。
-     */
-    public boolean parkAdvanceIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                                    List<Message> history) {
-        if (runId == null || context == null || history == null || !isParkEnabled()
-                || context.getTaskId() == null || !EXPORT_PAGE.equals(context.getPage())
-                || !SELECT_DEFS_STEP.equals(context.getStep())
-                || !TaskSlots.fromExtra(context.getExtra()).hasDefCodes()
-                || isHandledInBatch(settledBatch, AiToolNames.CONFIRM_STEP)
-                || !hasSuccessfulSelection(settledBatch)) {
-            return false;
-        }
-        if (hasIssued(runId, "host-def-next-" + context.getTaskId())) {
-            return false;
-        }
-        if (this.exportStartForm == null) {
-            throw new IllegalStateException("ExportStartForm is required after a successful definition selection");
-        }
-        log.info("definitions selected; host persists the selection and parks export launch runId={} taskId={}", runId,
-                context.getTaskId());
-        ExportStartForm.ParkResult result = this.exportStartForm.parkAfterDefinitionSelection(runId, context, history);
-        if (result == ExportStartForm.ParkResult.PARK_FAILED) {
-            throw new IllegalStateException("Export launch confirmation could not be parked after definition selection");
-        }
-        return result == ExportStartForm.ParkResult.PARKED;
-    }
-
-    private static boolean hasSuccessfulSelection(List<PendingToolCall> settledBatch) {
-        if (settledBatch == null) {
-            return false;
-        }
-        for (PendingToolCall settled : settledBatch) {
-            if (settled != null && AiToolNames.SELECT_DEFINITIONS.equals(settled.getName())
-                    && com.example.configmgr.ai.tool.ToolOutcome.OK == settled.effectiveOutcome()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * 判据 + 表单正文（不含任何外置写）。
      *
      * <p>判据<b>按任务状态驱动</b>：上下文带任务号、
@@ -611,11 +484,7 @@ public class DefinitionSelectionForm extends HostForm {
         if (taskId == null) {
             return Optional.empty();
         }
-        if (!hasNavigatedToTaskInRun(runId, taskId) && !hasPersistedPageFact(context)) {
-            // 没有导航回执或已同步页面事实：交回模型
-            return Optional.empty();
-        }
-        if (isHandledInBatch(settledBatch, GenerativeFormRules.TOOL_NAME, AiToolNames.SELECT_DEFINITIONS)) {
+        if (hostSelectionFormHandled(settledBatch, taskId)) {
             return Optional.empty();
         }
         if (!EXPORT_PAGE.equals(context.getPage()) || !SELECT_DEFS_STEP.equals(context.getStep())) {
@@ -630,6 +499,22 @@ public class DefinitionSelectionForm extends HostForm {
             return Optional.empty();
         }
         return buildArguments(taskId, slots.defCodes(), slots.selectionInitialized());
+    }
+
+    /**
+     * 本批是否已经处理过<b>当前任务真实宿主选择卡</b>：只认确定性 toolCallId 且已成功结算。
+     * 模型自发的选择表/通用澄清/失败或取消的表单都不算。
+     */
+    private static boolean hostSelectionFormHandled(List<PendingToolCall> settledBatch, long taskId) {
+        String expected = toolCallId(taskId);
+        for (PendingToolCall pending : ObjectUtils.defaultIfNull(settledBatch, List.<PendingToolCall>of())) {
+            if (pending != null && pending.isHostIssued() && GenerativeFormRules.TOOL_NAME.equals(pending.getName())
+                    && expected.equals(pending.getToolCallId()) && pending.resolved()
+                    && pending.effectiveOutcome() == ToolOutcome.OK) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

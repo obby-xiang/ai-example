@@ -29,9 +29,8 @@ import static org.mockito.Mockito.when;
  * <p>锁两半（同一用例，两半必须同时在）：
  * <ol>
  * <li>带 {@code defCodes} ⇒ {@code RunContextRefresher} 写入候选（{@code extra.taskSlots} 有 defCodes），
- *     {@code generative_form(SELECT_DEFINITIONS)} 被 {@code FORM_SLOTS_ALREADY_KNOWN} 拒绝，模型直接
- *     {@code select_definitions}；</li>
- * <li>不带 {@code defCodes} ⇒ 没有候选，同一张选择表单照常放行（宿主只弹一次）。</li>
+ *     宿主配置选择卡只预选该候选；模型 {@code generative_form(SELECT_DEFINITIONS)} 不下发。</li>
+ * <li>不带 {@code defCodes} ⇒ 没有候选，宿主选择卡仍默认全选。</li>
  * </ol>
  *
  * <p><b>证红</b>：删掉 {@code RunContextRefresher#applyCreateTask} 里的
@@ -61,7 +60,7 @@ class CreateTaskDefCodesSlotTest {
 
 		// ── 上半：用户本轮明确"货币字典" ⇒ 模型在 create_task 里给出结构化候选 ──
 		AiContext withDefs = this.refresher.next(AiContext.empty(),
-				settledCreateTask("{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"]}")).orElseThrow();
+				settledCreateTask("{\"defCodes\":[\"CURRENCY\"]}")).orElseThrow();
 
 		assertThat(TaskSlots.fromExtra(withDefs.getExtra()).defCodes())
 			.as("create_task 的结构化 defCodes 必须成为槽位候选").containsExactly("CURRENCY");
@@ -72,16 +71,16 @@ class CreateTaskDefCodesSlotTest {
 				SELECT_DEFINITIONS_FORM, withDefs);
 		assertThat(blocked.accepted()).as("已知配置不再允许下发重复选择表单").isFalse();
 		assertThat(blocked.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-		assertThat(blocked.render()).contains("CURRENCY").contains("select_definitions");
+		assertThat(blocked.render()).contains("CURRENCY").contains("宿主的配置选择卡");
 
 		// ── 下半：用户没提配置 ⇒ 没有候选，表单照常可用（宿主只弹一次） ──
 		AiContext withoutDefs = this.refresher.next(AiContext.empty(),
-				settledCreateTask("{\"type\":\"EXPORT\"}")).orElseThrow();
+				settledCreateTask("{}")).orElseThrow();
 
 		assertThat(TaskSlots.fromExtra(withoutDefs.getExtra()).hasDefCodes())
 			.as("未传 defCodes 时不得凭空产生候选").isFalse();
 		assertThat(this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME, SELECT_DEFINITIONS_FORM, withoutDefs)
-			.accepted()).as("未知配置仍可用选择表单收集").isTrue();
+			.accepted()).as("配置选择只由宿主选择卡收集，模型表单不下发").isFalse();
 	}
 
 	@Test
@@ -94,7 +93,7 @@ class CreateTaskDefCodesSlotTest {
 		AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", extra);
 
 		AiContext next = this.refresher.next(current,
-				settledCreateTask("{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"]}")).orElseThrow();
+				settledCreateTask("{\"defCodes\":[\"CURRENCY\"]}")).orElseThrow();
 
 		TaskSlots slots = TaskSlots.fromExtra(next.getExtra());
 		assertThat(slots.defCodes()).as("an explicitly persisted empty selection wins over new candidates").isEmpty();
@@ -112,7 +111,7 @@ class CreateTaskDefCodesSlotTest {
 		AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
 
 		AiContext next = this.refresher.next(current,
-				settledCreateTask("{\"type\":\"EXPORT\",\"defCodes\":[\"ROLE_DICT\"]}")).orElseThrow();
+				settledCreateTask("{\"defCodes\":[\"ROLE_DICT\"]}")).orElseThrow();
 
 		assertThat(TaskSlots.fromExtra(next.getExtra()).defCodes())
 				.as("persisted task items must not be replaced by the new candidate slots").isEmpty();

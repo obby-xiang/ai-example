@@ -392,8 +392,7 @@
         "clarify": "Confirm details"
       },
       "purpose": {
-        "selectDefinitions": "Select configuration items",
-        "taskType": "Select task type"
+        "selectDefinitions": "Select configuration items"
       },
       "selectPlaceholder": "Select {label}",
       "multiSelect": {
@@ -923,16 +922,6 @@
       "title": "Generated form",
       "summary": "Generated form (pending)"
     },
-    "select_definitions": {
-      "title": "Select definitions",
-      "summary": "Select definitions",
-      "withCount": "Select definitions ({count})"
-    },
-    "confirm_step": {
-      "title": "Confirm step",
-      "summary": "Confirm current step",
-      "withStep": "Confirm step {step}"
-    },
     "download_templates": {
       "title": "Download templates"
     },
@@ -948,16 +937,6 @@
       "title": "Restore task",
       "summary": "Restore task",
       "withTask": "Restore task #{taskId}"
-    },
-    "goto_step": {
-      "title": "Go to step",
-      "summary": "Go to step",
-      "withStep": "Go to step {step}"
-    },
-    "select_defs": {
-      "title": "Select definitions",
-      "summary": "Select definitions",
-      "withCount": "Select definitions ({count})"
     },
     "cancel_job": {
       "title": "Cancel job",

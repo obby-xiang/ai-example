@@ -10,17 +10,12 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
-import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
-import com.example.configmgr.ai.tool.WizardActionGuard;
-import com.example.configmgr.task.entity.Task;
-import com.example.configmgr.task.entity.TaskItem;
-import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -238,171 +233,7 @@ class SpToolCallingManagerScopeGuardTest {
         assertThat(capturedPending().getStatus()).isEqualTo(PendingToolCall.BLOCKED);
     }
 
-    /**
-     * 向导写（WRITE / FRONTEND）在范围内：走前端挂起等回执，<b>不会</b>变成后端确认卡。
-     *
-     * <p>这条锁住"风险档只用于如实披露"的口径：把 {@code select_definitions} 标成 WRITE 后，
-     * 若哪天有人顺手把通道优先级改成"风险优先"，确认门就会拦住一次表单状态写 —— 那是无意义弹窗。
-     */
-    @Test
-    void inScopeWizardWriteSuspendsAsFrontendWithoutConfirmCard() {
-        stubRun();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, null)));
-        when(this.toolRegistry.channelOf("select_definitions")).thenReturn(ToolMeta.Channel.FRONTEND);
-        when(this.toolRegistry.riskOf("select_definitions")).thenReturn(ToolMeta.RiskLevel.WRITE);
-        when(this.toolRegistry.isContextMatched(eq("select_definitions"), any(AiContext.class))).thenReturn(true);
-        when(this.gate.awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
-            PendingToolCall pending = invocation.getArgument(1);
-            pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-            pending.setResultText("已选择配置项（CURRENCY、REGION）");
-            return pending;
-        });
-        String args = "{\"codes\":[\"CURRENCY\",\"REGION\"],\"mode\":\"REPLACE\"}";
-
-        this.manager.executeToolCalls(prompt("select_definitions", args), response("select_definitions", args));
-
-        // 请求帧由 ConfirmGate 发（此处 gate 是替身），本类能断言的是"确实进入了前端等待、
-        // 而不是确认门等待"—— 这正是"WRITE 档不新增无意义确认卡"的接线证据。
-        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-        verify(this.gate).awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class));
-    }
-
-    /**
-     * 新守卫接上之后：非法入参<b>不挂起、不下发</b>，只回填结构化错误（fail-closed）。
-     *
-     * <p>这是"参数畸形不得进入执行面"的落地断言 —— 与只读/写的分级无关，任何分级都先过这道闸。
-     */
-    @Test
-    void rejectedWizardArgumentsNeverSuspendOrReachTheFrontend() {
-        stubRun();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, null)));
-        when(this.toolRegistry.channelOf("select_definitions")).thenReturn(ToolMeta.Channel.FRONTEND);
-        when(this.toolRegistry.riskOf("select_definitions")).thenReturn(ToolMeta.RiskLevel.WRITE);
-        when(this.toolRegistry.isContextMatched(eq("select_definitions"), any(AiContext.class))).thenReturn(true);
-        var definitions = mock(com.example.configmgr.definition.service.DefinitionService.class);
-        var definition = new com.example.configmgr.definition.entity.ConfigDefinition();
-        definition.setCode("CURRENCY");
-        var field = new com.example.configmgr.definition.entity.ConfigField();
-        field.setCode("code");
-        definition.setFields(List.of(field));
-        when(definitions.findByCode("CURRENCY")).thenReturn(definition);
-        var guarded = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
-                this.beacon, this.cancellations, this.limiter,
-                List.of(new WizardActionGuard(definitions, mock(TaskService.class), new TaskSlotResolver())));
-        String args = "{\"codes\":[],\"mode\":\"REPLACE\"}";
-
-        ToolExecutionResult result = guarded.executeToolCalls(prompt("select_definitions", args),
-                response("select_definitions", args));
-
-        ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
-        assertThat(envelope.ok()).isFalse();
-        assertThat(envelope.code()).isEqualTo(WizardActionGuard.REJECTED_CODE);
-        assertThat(envelope.message()).contains("codes");
-        verify(this.gate, never()).awaitFrontendResult(anyString(), any(PendingToolCall.class));
-        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-        verify(this.emitter, never()).frontendToolRequest(any(PendingToolCall.class), any());
-        assertThat(capturedPending().getStatus()).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
-    }
-
-    @Test
-    void emptyExportSelectionConfirmStepIsRejectedBeforeFrontend() {
-        TaskService tasks = mock(TaskService.class);
-        when(tasks.findById(7L)).thenReturn(exportTask(false));
-        SpToolCallingManager guarded = wizardManager(tasks);
-        stubConfirmStep();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(selectionContext(List.of())));
-
-        ToolExecutionResult result = guarded.executeToolCalls(prompt("confirm_step", "{\"step\":\"EXPORT\"}"),
-                response("confirm_step", "{\"step\":\"EXPORT\"}"));
-
-        ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
-        assertThat(envelope.ok()).isFalse();
-        assertThat(envelope.code()).isEqualTo(WizardActionGuard.REJECTED_CODE);
-        assertThat(envelope.message()).contains("尚未选择配置项").contains("select_definitions");
-        verify(this.gate, never()).awaitFrontendResult(anyString(), any(PendingToolCall.class));
-        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-        verify(this.emitter, never()).frontendToolRequest(any(PendingToolCall.class), any());
-        assertThat(capturedPending().getStatus()).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
-    }
-
-    @Test
-    void selectedExportDefinitionsConfirmStepStillReachesFrontend() {
-        TaskService tasks = mock(TaskService.class);
-        when(tasks.findById(7L)).thenReturn(exportTask(true));
-        SpToolCallingManager guarded = wizardManager(tasks);
-        stubConfirmStep();
-
-        ToolExecutionResult result = guarded.executeToolCalls(prompt("confirm_step", "{\"step\":\"EXPORT\"}"),
-                response("confirm_step", "{\"step\":\"EXPORT\"}"));
-
-        ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
-        assertThat(envelope.ok()).isTrue();
-        verify(this.gate).awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class));
-        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-    }
-
-    @Test
-    void selectedExportPageDraftConfirmStepStillReachesFrontend() {
-        TaskService tasks = mock(TaskService.class);
-        when(tasks.findById(7L)).thenReturn(exportTask(false));
-        SpToolCallingManager guarded = wizardManager(tasks);
-        stubConfirmStep();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(selectionContext(List.of("CURRENCY"))));
-
-        ToolExecutionResult result = guarded.executeToolCalls(prompt("confirm_step", "{\"step\":\"EXPORT\"}"),
-                response("confirm_step", "{\"step\":\"EXPORT\"}"));
-
-        ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
-        assertThat(envelope.ok()).isTrue();
-        verify(this.gate).awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class));
-        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-    }
-
     // ── 桩与辅助 ────────────────────────────────────────────────────────────
-
-    private SpToolCallingManager wizardManager(TaskService tasks) {
-        var definitions = mock(com.example.configmgr.definition.service.DefinitionService.class);
-        return new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
-                this.beacon, this.cancellations, this.limiter, List.of(new WizardActionGuard(definitions, tasks, new TaskSlotResolver())));
-    }
-
-    private void stubConfirmStep() {
-        stubRun();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, null)));
-        when(this.toolRegistry.channelOf("confirm_step")).thenReturn(ToolMeta.Channel.FRONTEND);
-        when(this.toolRegistry.riskOf("confirm_step")).thenReturn(ToolMeta.RiskLevel.WRITE);
-        when(this.toolRegistry.isContextMatched(eq("confirm_step"), any(AiContext.class))).thenReturn(true);
-        when(this.gate.awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
-            PendingToolCall pending = invocation.getArgument(1);
-            pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-            pending.setOutcome(ToolOutcome.OK.wire());
-            pending.setResultText("已推进到导出向导步骤 EXPORT");
-            return pending;
-        });
-    }
-
-    private static AiContext selectionContext(List<String> selectedDefs) {
-        Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put("pageId", "export");
-        extra.put("selectedDefs", selectedDefs);
-        extra.put("selectionSynced", true);
-        return AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, extra);
-    }
-
-    private static Task exportTask(boolean selected) {
-        Task task = new Task();
-        task.setId(7L);
-        task.setType(Task.TaskType.EXPORT);
-        task.setCurrentStep("SELECT_DEFS");
-        task.setStatus(Task.TaskStatus.ACTIVE);
-        if (selected) {
-            TaskItem item = new TaskItem();
-            item.setTaskId(7L);
-            item.setDefCode("CURRENCY");
-            task.setItems(List.of(item));
-        }
-        return task;
-    }
 
     private void stubRun() {
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);

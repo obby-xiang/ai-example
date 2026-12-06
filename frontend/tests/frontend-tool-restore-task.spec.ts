@@ -260,7 +260,7 @@ describe('冷缓存：类型缓存优先、未命中查一次、查不到不导�
   })
 })
 
-describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）', () => {
+describe('导航成功前等"任务详情已应用"（防页面动作空写）', () => {
   it('新规：push 成功、任务已绑定但详情探针未应用 ⇒ ok（路由已成功，不伪报失败）', async () => {
     api.getTask.mockResolvedValue({ id: 55, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
     registerPageHandler('export.taskDetailReady', () => false)

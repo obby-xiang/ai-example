@@ -6,9 +6,12 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiChatRequest;
@@ -30,6 +33,7 @@ import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -40,24 +44,18 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * E4 用例：写类/作业类动作必须走<b>确认卡</b>，不得用正文文字询问替代。
+ * E4 用例：写类/作业类动作必须走<b>确认卡</b>，不得把确认挪到正文文字里。
  *
  * <p>
- * 现状缺口（用户评审 2026-10-22 问题 5）：提示词第 9 条只说明"启动导出/检查/导入/发布会渲染确认卡、
- * 发起后如实告诉用户"，却没有禁止"不发起工具、改用一句话问用户要不要执行"。模型于是可以停在
- * 「需要我帮你启动导出吗？」—— 用户答"好"，它再发起；这一问一答把确认门从<b>卡片</b>挪到了
- * <b>正文</b>，HITL 的可审计/可回放（确认卡带 runId/toolCallId/预检摘要）随之丢失。
+ * 取证分两层：{@code chat()} 传给 {@code ChatClient.system(..)} 的主提示（规则 6/10/13），以及按
+ * 当前披露工具渲染的 {@link PromptRulePacks}（创建/导航/表单/启动/下载）。
  *
- * <p>
- * 本用例从真实装配点取证（{@code chat()} 传给 {@code ChatClient.system(..)} 的那一串），锁两件事：
  * <ol>
- * <li>硬规则存在且顺延编号（17/18），点名作业类/写类动作与"确认卡"；</li>
- * <li>措辞明确禁止"正文文字询问替代确认"，同时保留"开放式信息可以文字询问"的唯一出口
- * （否则规则会把正常追问也禁掉，模型只能硬发起工具）。</li>
+ * <li>确认卡权威：{@code start_export}/{@code create_task} 由各自确认卡承接，禁止绕过 DANGER；</li>
+ * <li>自动接续但不重复授权：完整导出沿最新披露继续，已创建的任务不重建、不重复批准；</li>
+ * <li>下载意图隔离：启动成功不等于下载授权，只有用户明确提出下载意图才调用 download_export_files；</li>
+ * <li>失败即停：页面级/只读调用失败不自动重试，真实失败如实说明。</li>
  * </ol>
- *
- * <p><b>证红方式</b>：把第 17 条的"禁止在正文里用文字询问"删掉 ⇒ 第 1 条红；把第 18 条
- * "开放式信息"删掉 ⇒ 第 2 条红。
  */
 class SystemPromptHitlConfirmTest {
 
@@ -104,10 +102,13 @@ class SystemPromptHitlConfirmTest {
 
 	private ScheduledExecutorService watchdogExecutor;
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	private ResilientChatService service;
 
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		Task task = new Task();
 		task.setId(TASK_ID);
 		task.setType(Task.TaskType.EXPORT);
@@ -142,97 +143,86 @@ class SystemPromptHitlConfirmTest {
 	@AfterEach
 	void tearDown() {
 		this.watchdogExecutor.shutdownNow();
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	@Test
 	void systemPromptRequiresToolDrivenConfirmCardForWriteActions() {
 		String systemText = runTurnAndCaptureSystemText();
 
-		assertThat(systemText).as("E4：硬规则必须顺延既有编号（第 16 条之后是 17/18）")
-			.contains("17.")
-			.contains("18.");
-		assertThat(systemText).as("E4：点名作业类/写类动作的四种形态")
-			.contains("导出")
-			.contains("预检查")
-			.contains("导入")
-			.contains("发布");
-		assertThat(systemText).as("E4：必须调用对应工具，确认由确认卡承接")
-			.contains("必须调用对应工具")
-			.contains("确认卡");
-		assertThat(systemText).as("E4：禁止用正文文字询问替代确认卡（逐字）")
-			.contains("禁止在正文里用文字询问");
+		assertThat(systemText).as("写类/作业类动作必须走各自确认卡，禁止绕过 DANGER")
+			.contains("需要确认的动作必须走各自确认卡")
+			.contains("禁止绕过 DANGER")
+			.contains("只有确认卡待决时才提示用户批准");
+		assertThat(systemText).as("确认卡待决前不得提前收尾，也不得要求用户另发一轮")
+			.contains("SUSPENDED 不得提前 DONE")
+			.contains("不得要求用户再发一轮");
+	}
+
+	@Test
+	void textQuestionsRemainLimitedToMissingOrUncertainInformation() {
+		String systemText = runTurnAndCaptureSystemText();
+
+		assertThat(systemText).as("文字补充只用于真实缺失、冲突或无法确认，而不是把动作确认挪到正文")
+			.contains("信息缺失、冲突或无法确认时")
+			.contains("明确说明已知、未知与不确定性")
+			.contains("禁止编造事实");
 	}
 
 	@Test
 	void systemPromptPinsExportContinuationFlatSelectionAndDownloadIntent() {
 		String systemText = runTurnAndCaptureSystemText();
+		String toolRules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO,
+				AiToolNames.GENERATIVE_FORM, AiToolNames.START_EXPORT, AiToolNames.DOWNLOAD_EXPORT_FILES));
 
-		assertThat(systemText).as("无任务时沿既有导出链自动接续")
-			.contains("create_task → navigate_to → select_definitions → confirm_step → start_export")
-			.contains("不要求用户重复导出意图")
-			.contains("不得绕过 DANGER 确认");
-		assertThat(systemText).as("导出配置项表单直接平铺多选")
-			.contains("直接平铺多选配置项")
-			.contains("不得要求用户先选择 GLOBAL/REGION/PROJECT");
-		assertThat(systemText).as("启动导出与下载旧结果严格分离")
-			.contains("start_export 成功后严禁自动调用 download_export_files")
-			.contains("只有用户明确提出下载/获取文件意图")
-			.contains("不得把“启动导出”")
-			.contains("改写成“下载旧结果”");
-		assertThat(systemText).as("仅高危确认卡声明后果说明与复选框权威值")
-			.contains("高危确认卡上的后果说明与复选框勾选状态是**宿主权威值**")
-			.contains("勾选复选框后才可批准")
-			.doesNotContain("确认卡上的影响面、条件摘要、发布模式");
-		assertThat(systemText).as("AR-02/AR-03：两种未执行语义必须分开")
-			.contains("未批准·未执行").contains("已批准·未执行");
+		assertThat(systemText).as("完整导出沿当前披露自动接续，不要求用户另发一轮")
+			.contains("继续按披露发起相应启动确认")
+			.contains("不得要求用户另发一轮")
+			.contains("启动确认仍不可绕过");
+		assertThat(toolRules).as("配置选择由宿主平铺选择卡完成，模型不得代选")
+			.contains("配置选择由宿主选择卡完成")
+			.contains("不使用 generative_form 代选");
+		assertThat(toolRules).as("启动导出与下载旧结果严格分离")
+			.contains("成功后不得自动下载或打开编辑器")
+			.contains("只有用户明确提出下载导出文件意图时才调用 download_export_files")
+			.contains("查看或编辑导出文件不等于下载")
+			.contains("任务或作业完成状态本身不是授权");
+		assertThat(toolRules).as("高危动作由确认卡承接，用户批准后才执行")
+			.contains("start_export 必须先发起确认卡")
+			.contains("由用户批准后才真正启动")
+			.contains("创建仍走确认卡");
+		assertThat(ToolPreflightService.NOT_APPROVED_NOT_EXECUTED).as("未批准与已批准但未执行必须可区分")
+			.isEqualTo("未批准·未执行");
+		assertThat(ToolPreflightService.APPROVED_NOT_EXECUTED).isEqualTo("已批准·未执行")
+			.isNotEqualTo(ToolPreflightService.NOT_APPROVED_NOT_EXECUTED);
 	}
 
-	/**
-	 * 用户 2026-10-27 裁决（多步工作流）：新建任务获批准后，导航<b>不是</b>本轮终点 ——
-	 * 页面级动作可在后续批次按 {@code navigate_to → select_definitions → confirm_step → start_export}
-	 * 串行接续，进入新页面/步骤后使用最新披露的工具列表；HITL 不变
-	 * （{@code create_task} 与 {@code start_*} 仍走各自确认卡，披露不等于授权）。
-	 *
-	 * <p>本轮同时锁住创建侧不变的两条：拿到真实 taskId 的同一轮立即导航且不与 create_task 并批；
-	 * 已创建成功即"任务已存在"，不得再要批准、不得要求用户回复继续。
-	 */
 	@Test
 	void systemPromptPinsCreateThenNavigateInSameTurnWithoutReapproval() {
 		String systemText = runTurnAndCaptureSystemText();
+		String toolRules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO,
+				AiToolNames.START_EXPORT));
 
-		assertThat(systemText).as("只有确认卡待决时才说批准；已创建成功即任务已存在")
-			.contains("只有确认卡确实待决时才提示")
-			.contains("已批准且创建成功即\"任务已存在\"")
-			.contains("不得再次索要批准")
-			.contains("不得要求用户回复继续");
-		assertThat(systemText).as("同一轮拿到真实 taskId 后立即导航，不并批、不提前 select/confirm")
-			.contains("同一轮立即单独调用 navigate_to(page, taskId)")
-			.contains("禁止把 create_task 与 navigate_to 放进同一批并行调用")
-			.contains("page 按任务类型取对应向导")
-			.contains("导航前不要调用 select_definitions / confirm_step");
-		assertThat(systemText).as("旧口径（导航成功即结束本轮）必须删除")
-			.doesNotContain("导航成功后结束本轮")
-			.doesNotContain("导航成功后即结束本轮")
-			.contains("导航成功后不要结束本轮");
-		assertThat(systemText).as("页面级动作按批串行接续，进入新页面/步骤后用最新披露的工具列表")
-			.contains("navigate_to → select_definitions → confirm_step → start_export")
-			.contains("一批只做一步")
-			.contains("下一批按最新披露")
-			.doesNotContain("推进只对下一轮生效");
-		assertThat(systemText).as("动态披露只是当前可用，不等于用户授权；创建与启动仍由确认卡承接")
-			.contains("披露不等于授权")
-			.contains("create_task 与 start_* 仍必须由各自确认卡承接")
-			.contains("页面级动作失败即停");
-	}
-
-	@Test
-	void textQuestionsRemainOnlyForOpenEndedInformation() {
-		String systemText = runTurnAndCaptureSystemText();
-
-		assertThat(systemText).as("E4：给文字询问留唯一出口 —— 开放式信息")
-			.contains("开放式信息");
-		assertThat(systemText).as("E4：出口限定为开放式信息，不是「什么都先问一句」")
-			.contains("才");
+		assertThat(systemText).as("只有确认卡待决时才提示批准；已有有效裁决的同一动作不重复确认")
+			.contains("只有确认卡待决时才提示用户批准")
+			.contains("不得对已有有效裁决的同一动作重复确认");
+		assertThat(toolRules).as("已创建的任务不得重建或重复批准")
+			.contains("已创建的任务不得重建或重复批准")
+			.contains("每轮最多一次");
+		assertThat(toolRules).as("拿到真实 taskId 后同一轮继续导航，且不得与创建并批")
+			.contains("完整执行时继续单独调用 navigate_to 打开对应向导")
+			.contains("禁止与 create_task 并批")
+			.contains("导航前不得勾选或推进");
+		assertThat(toolRules).as("批内只做一步，下一批按最新披露继续")
+			.contains("navigate_to 只负责打开目标页面或向导")
+			.contains("不与同批其他动作混用")
+			.contains("完整执行时按最新披露和权威步骤继续")
+			.contains("不要求用户重复原始意图");
+		assertThat(systemText).as("披露不等于授权：启动仍由确认卡承接，页面级失败即停")
+			.contains("启动确认仍不可绕过，只有用户批准后才可真实执行")
+			.contains("页面级或只读调用失败即停");
 	}
 
 	// ── 装配与取证 ──────────────────────────────────────────────────────────
@@ -266,7 +256,8 @@ class SystemPromptHitlConfirmTest {
 
 	private ProviderRuntime runtime(String modelId) {
 		return new ProviderRuntime(7L, "deepseek", modelId, "http://placeholder", "/chat/completions",
-				"7|fp|u|p", null, null, this.chatModel, this.chatClient);
+				"7|fp|u|p", org.springframework.ai.openai.OpenAiChatOptions.builder().model(modelId).build(), null,
+				this.chatModel, this.chatClient);
 	}
 
 	private static ChatResponse chunk(String text) {

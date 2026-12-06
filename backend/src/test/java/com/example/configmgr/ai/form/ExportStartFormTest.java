@@ -50,7 +50,9 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ExportStartFormTest {
@@ -420,10 +422,16 @@ class ExportStartFormTest {
     @Test
     void definitionSelectionKeepsTaskAtSelectDefsAndParksHostCard() {
         Task task = exportTaskAtSelectDefs();
+        List<TaskItem> savedItems = task.getItems();
+        // 尚未持久化选择（空集），提交值必须真正走一次 selectDefs，而不是被幂等跳过
+        task.setItems(List.of());
         JobService jobService = mock(JobService.class);
         ToolPreflightService preflight = hostPreflight(jobService, task, null);
         TaskService taskService = mock(TaskService.class);
-        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY"))).thenReturn(task);
+        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY"))).thenAnswer(invocation -> {
+            task.setItems(savedItems);
+            return task;
+        });
         when(taskService.findById(TASK_ID)).thenReturn(task);
         ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
                 new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
@@ -431,13 +439,253 @@ class ExportStartFormTest {
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE",
                 Map.of(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY"), false, true).toMap()));
 
-        ExportStartForm.ParkResult result = form.parkAfterDefinitionSelection(RUN_ID, context,
-                List.of(new UserMessage("next")));
+        ExportStartForm.ParkResult result = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next")));
 
         assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
         verify(taskService).selectDefs(TASK_ID, List.of("CURRENCY"));
         verify(taskService, never()).goToStep(any(), any());
         assertThat(parkedPending().getToolCallId()).isEqualTo(ExportStartForm.toolCallId(RUN_ID, TASK_ID));
+    }
+
+    @Test
+    void submittedSelectionSavesSubmittedCodesNotContextSlots() {
+        Task task = exportTaskAtSelectDefs();
+        TaskItem item = new TaskItem();
+        item.setDefCode("FX_RATE");
+        item.setStatus("READY");
+        // 尚未持久化选择（空集），提交值必须真正走一次 selectDefs，而不是被幂等跳过
+        task.setItems(List.of());
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, task, null);
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.selectDefs(TASK_ID, List.of("FX_RATE"))).thenAnswer(invocation -> {
+            task.setItems(List.of(item));
+            return task;
+        });
+        when(taskService.findById(TASK_ID)).thenReturn(task);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
+        stubHostParking();
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE",
+                Map.of(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY"), false, true).toMap()));
+
+        ExportStartForm.ParkResult result = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("FX_RATE"), List.of(new UserMessage("next")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        verify(taskService).selectDefs(TASK_ID, List.of("FX_RATE"));
+        verify(taskService, never()).selectDefs(TASK_ID, List.of("CURRENCY"));
+        assertThat(parkedPending().getArguments()).contains("FX_RATE").doesNotContain("CURRENCY");
+    }
+
+    @Test
+    void emptySubmittedSelectionDoesNotSaveOrPark() {
+        TaskService taskService = mock(TaskService.class);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, mock(JobService.class),
+                mock(ToolPreflightService.class));
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        ExportStartForm.ParkResult result = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of(), List.of(new UserMessage("next")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.NOT_DUE);
+        verifyNoInteractions(taskService);
+    }
+
+    @Test
+    void selectionSaveFailurePropagatesAndParksNothing() {
+        Task task = exportTaskAtSelectDefs();
+        task.setItems(List.of());
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.findById(TASK_ID)).thenReturn(task);
+        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY")))
+                .thenThrow(new IllegalStateException("save failed"));
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, mock(JobService.class),
+                mock(ToolPreflightService.class));
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("save failed");
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void postSaveParkFailurePropagatesAndRetryDoesNotSaveTwice() {
+        Task task = exportTaskAtSelectDefs();
+        task.setItems(List.of());
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.findById(TASK_ID)).thenReturn(task);
+        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY"))).thenAnswer(invocation -> {
+            TaskItem item = new TaskItem();
+            item.setDefCode("CURRENCY");
+            task.setItems(List.of(item));
+            return task;
+        });
+        ToolPreflightService preflight = mock(ToolPreflightService.class);
+        when(preflight.prepareExport(anyString(), eq(RUN_ID), anyString(), any(AiContext.class)))
+                .thenThrow(new IllegalStateException("park read failed"))
+                .thenReturn("{\"taskId\":\"" + TASK_ID + "\"}");
+        when(preflight.inspect(eq(AiToolNames.START_EXPORT), anyString(), any(AiContext.class), any()))
+                .thenReturn(new ToolPreflightService.PreflightReport(true, Map.of(), List.of(),
+                        "ok", "", null, "report"));
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, mock(JobService.class), preflight);
+        stubHostParking();
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("park read failed");
+        ExportStartForm.ParkResult retried = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next")));
+
+        assertThat(retried).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        verify(taskService, times(1)).selectDefs(TASK_ID, List.of("CURRENCY"));
+        verify(this.store, times(1)).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void retryAfterSuccessfulParkReturnsParkedWithoutSavingAgain() {
+        Task task = exportTaskAtSelectDefs();
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.findById(TASK_ID)).thenReturn(task);
+        ToolPreflightService preflight = mock(ToolPreflightService.class);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, mock(JobService.class), preflight);
+        PendingToolCall parked = hostStartExport(ExportStartForm.toolCallId(RUN_ID, TASK_ID), "42",
+                PendingToolCall.KIND_CONFIRM);
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(parked));
+        when(this.store.pending(RUN_ID, ExportStartForm.toolCallId(RUN_ID, TASK_ID))).thenReturn(parked);
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        ExportStartForm.ParkResult retried = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next")));
+
+        assertThat(retried).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        verify(taskService, never()).selectDefs(any(), any());
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(preflight);
+    }
+
+    @Test
+    void strictRejectsHostCardForAnotherTask() {
+        Task task = exportTaskAtSelectDefs();
+        ExportStartForm form = hostForm(task, mock(JobService.class), mock(ToolPreflightService.class));
+        PendingToolCall wrongTask = hostStartExport(ExportStartForm.toolCallId(RUN_ID, TASK_ID), "43",
+                PendingToolCall.KIND_CONFIRM);
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(wrongTask));
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cannot be reused");
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void strictRejectsHostCardWithoutTaskId() {
+        Task task = exportTaskAtSelectDefs();
+        ExportStartForm form = hostForm(task, mock(JobService.class), mock(ToolPreflightService.class));
+        PendingToolCall missingTaskId = hostStartExport(ExportStartForm.toolCallId(RUN_ID, TASK_ID), "42",
+                PendingToolCall.KIND_CONFIRM);
+        missingTaskId.setArguments("{}");
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(missingTaskId));
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cannot be reused");
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void strictRejectsHostCardWithDifferentToolCallId() {
+        Task task = exportTaskAtSelectDefs();
+        ExportStartForm form = hostForm(task, mock(JobService.class), mock(ToolPreflightService.class));
+        PendingToolCall otherId = hostStartExport("call-model-start", "42", PendingToolCall.KIND_CONFIRM);
+        otherId.setHostIssued(false);
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(otherId));
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cannot be reused");
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void strictRejectsRejectedExecutedOrFailedHostCard() {
+        Task task = exportTaskAtSelectDefs();
+        String expected = ExportStartForm.toolCallId(RUN_ID, TASK_ID);
+        PendingToolCall old = hostStartExport(expected, "42", PendingToolCall.KIND_CONFIRM);
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(old));
+        when(this.store.pending(RUN_ID, expected)).thenReturn(old);
+        ExportStartForm form = hostForm(task, mock(JobService.class), mock(ToolPreflightService.class));
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        old.setStatus(PendingToolCall.REJECTED);
+        old.setOutcome(ToolOutcome.REJECTED.wire());
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cannot be reused");
+
+        old.setStatus(PendingToolCall.EXECUTED);
+        old.setExecuted(true);
+        old.setOutcome(ToolOutcome.OK.wire());
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cannot be reused");
+
+        old.setStatus(PendingToolCall.PRECHECK_FAILED);
+        old.setExecuted(false);
+        old.setOutcome(ToolOutcome.FAILED.wire());
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cannot be reused");
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void strictReusesValidPendingHostCardAndSavesDefinitionsExactlyOnce() {
+        Task task = exportTaskAtSelectDefs();
+        task.setItems(List.of());
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.findById(TASK_ID)).thenReturn(task);
+        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY"))).thenAnswer(invocation -> {
+            TaskItem item = new TaskItem();
+            item.setDefCode("CURRENCY");
+            item.setStatus("READY");
+            task.setItems(List.of(item));
+            return task;
+        });
+        ToolPreflightService preflight = mock(ToolPreflightService.class);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, mock(JobService.class), preflight);
+        String expected = ExportStartForm.toolCallId(RUN_ID, TASK_ID);
+        PendingToolCall pendingHost = hostStartExport(expected, "42", PendingToolCall.KIND_CONFIRM);
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(pendingHost));
+        when(this.store.pending(RUN_ID, expected)).thenReturn(pendingHost);
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        ExportStartForm.ParkResult result = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        verify(taskService, times(1)).selectDefs(TASK_ID, List.of("CURRENCY"));
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(preflight);
     }
 
     @Test
@@ -575,6 +823,7 @@ class ExportStartFormTest {
         pending.setName(AiToolNames.START_EXPORT);
         pending.setKind(kind);
         pending.setArguments("{\"taskId\":\"" + taskId + "\"}");
+        pending.setHostIssued(true);
         return pending;
     }
 

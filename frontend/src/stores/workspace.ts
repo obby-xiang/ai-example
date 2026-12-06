@@ -508,103 +508,6 @@ export function recordWorkspaceIntent(summary: string): void {
 // ── ui_event 统一分发（AI → 业务，与用户点击同一套 action） ───────────────────
 
 /**
- * 草案写类事件：改的是任务里的选中集 / 条件 / 步骤。
- *
- * <p><b>只认页面能力 handler</b>：这三个动作的落库判据长在页面上（编码是否存在于当前定义列表、
- * 推进步骤前必须先把配置选择 `persistStepData` 落库）。契约层自己发写请求
- * 等于绕过页面状态直接改任务 —— 页面挂载后按任务详情回灌，界面与 AI 看到的是两份互相覆盖的事实；
- * `goto_step` 尤其危险：跳过 `persistStepData` 就"推进成功"，用户看到的是"已到下一步、什么都没有"。
- *
- * <p>因此页面未注册能力时一律**确定性失败**（「页面未就绪」，零业务 API、零工作区写），
- * 已注册则原样交给页面（与用户手点同路径）。
- */
-type DraftWriteEvent = 'select_defs' | 'goto_step'
-
-/** 草案写动作所属向导。 */
-type DraftWizard = 'export'
-
-/** 草案写动作 → 页面能力名（`registerPageHandler` 的名字即 handler 名）。 */
-const DRAFT_WRITE_HANDLERS: Record<DraftWriteEvent, Record<DraftWizard, string | null>> = {
-  select_defs: { export: 'export.selectDefs' },
-  goto_step: { export: 'export.nextStep' }
-}
-
-/** 回执文案：动作名 / 未落地时如实陈述 / 交给页面且没拿到具体文案时的通用成功语。 */
-const DRAFT_WRITE_LABELS: Record<DraftWriteEvent, { action: string; undone: string; done: string }> = {
-  select_defs: { action: '选择配置项', undone: '未变更所选配置项', done: '已变更所选配置项' },
-  goto_step: { action: '推进步骤', undone: '未跳转步骤', done: '已跳转步骤' }
-}
-
-/**
- * 事件落在哪个向导：**工作区绑定任务的类型是事实源**，`select_defs.task` 只是模型给的草案目标
- * （两者不一致时以任务为准 —— 写错的向导页不可能同时挂载）。
- */
-function draftWizardOf(workspace: { taskType: TaskType | null }, hint?: DraftWizard): DraftWizard | null {
-  if (workspace.taskType === 'EXPORT') {
-    return 'export'
-  }
-  return hint ?? null
-}
-
-/**
- * 取该动作为当前向导登记的页面能力。
- *
- * 返回 null = 页面未就绪（页面没挂载 / 还在加载 / 该页没有这项能力）：调用方必须落「未就绪」，
- * 不得自己写业务后台。任务类型未知（未绑定任务的冷启动）时两种向导都问一次。
- */
-function draftPageHandlerOf(event: DraftWriteEvent, wizard: DraftWizard | null): PageHandler | null {
-  const candidates: DraftWizard[] = wizard === null ? ['export'] : [wizard]
-  for (const candidate of candidates) {
-    const name = DRAFT_WRITE_HANDLERS[event][candidate]
-    const handler = name === null ? null : getPageHandler(name)
-    if (handler) {
-      return handler
-    }
-  }
-  return null
-}
-
-/** 「页面未就绪」的确定性失败回执（零业务写入；文案点名动作与缺失的页面）。 */
-function draftNotReady(event: DraftWriteEvent, wizard: DraftWizard | null): UiEventResult {
-  const page = wizard === null ? '目标向导页' : PAGE_LABELS[wizard]
-  const { action, undone } = DRAFT_WRITE_LABELS[event]
-  return fail(
-    `页面未就绪：${page}未注册「${action}」能力（页面未打开或仍在加载），本次${undone}`
-    + '（未落库、未写工作区）。请先打开该任务的向导，或由用户在界面上手动完成。'
-  )
-}
-
-/**
- * 把草案写事件交给页面能力 handler —— 与用户手点同一套页面逻辑（含页面状态更新）。
- *
- * <p>返回值口径与 `utils/frontend-tools.ts#interpretHandlerOutcome` 同源：字符串 = 成功回执；
- * `{ ok:false, reason }` = **确定性失败**（不得折回成功）；`{ ok:true, result? }` = 成功。
- */
-async function runDraftHandler(
-  handler: PageHandler,
-  payload: Record<string, unknown>,
-  event: DraftWriteEvent,
-  lifetime: UiEventLifetime | undefined
-): Promise<UiEventResult> {
-  const outcome = await handler(payload, lifetime)
-  if (typeof outcome === 'string') {
-    return ok(outcome)
-  }
-  if (outcome !== null && typeof outcome === 'object' && 'ok' in outcome) {
-    const structured = outcome as { ok?: unknown; reason?: unknown; result?: unknown }
-    if (structured.ok === false) {
-      return fail(
-        typeof structured.reason === 'string' && structured.reason !== ''
-          ? structured.reason
-          : '页面执行失败，本次动作未完成'
-      )
-    }
-    return ok(typeof structured.result === 'string' ? structured.result : DRAFT_WRITE_LABELS[event].done)
-  }
-  return ok(DRAFT_WRITE_LABELS[event].done)
-}
-
-/**
  * `ui_event download` 的下载请求上限（毫秒）：<b>代码同源</b> = `utils/time-constants.ts` 的
  * {@link HTTP_TIMEOUT_MS}（axios 单请求上限）。两者都是"拉字节"类请求、延迟分布同类，
  * 故不各写一个字面量。
@@ -682,8 +585,6 @@ async function isCurrentTaskReadOnly(workspace: ReturnType<typeof useWorkspaceSt
 /** `undefined` 表示非任务作用域事件；`null` 是有效的空任务身份，二者不能合并。 */
 function taskIdentityOfUiEvent(event: UiEvent, currentTaskId: string | null): string | null | undefined {
   switch (event.type) {
-    case 'goto_step':
-    case 'select_defs':
     case 'cancel_job':
       return currentTaskId
     default:
@@ -697,11 +598,8 @@ function taskIdentityOfUiEvent(event: UiEvent, currentTaskId: string | null): st
  * 每个分支都落到**与用户手点相同**的 API/action 上，因此 AI 驱动与手工操作
  * 的后端副作用完全一致（不新建"AI 专用后门"）。
  *
- * <p>草案写类事件（`select_defs` / `goto_step`）**只认页面能力 handler**：
- * 页面未注册能力时返回「页面未就绪」的确定性失败，零业务 API、零工作区写 ——
- * 契约层不替页面落库（否则会绕过页面的编码/载荷判据与 `persistStepData`，
- * 见 {@link DRAFT_WRITE_HANDLERS}）。导航类（`open_page` / `restore_task` / `export_started` …）
- * 与刷新类不受影响。
+ * <p>模型代选/步骤推进事件已随对应工具删除；导航类
+ * （`open_page` / `restore_task` / `export_started` …）、取消作业与刷新类不受影响。
  *
  * 契约联动：
  * - **成功/失败都记入工作区时间线**（`source=AI`，随下一轮请求回到模型）；任务作用域事件
@@ -746,11 +644,9 @@ function navigationPushFailed(result: unknown): boolean {
     return !isNavigationFailure(result, NavigationFailureType.duplicated)
 }
 
-async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<UiEventResult> {
+async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<UiEventResult> {
   const workspace = useWorkspaceStore()
   const taskStore = useTaskStore()
-  /** 预算是否已作废（到点后不再写工作区；每个 await 之后各查一次）。 */
-  const isAbandoned = (): boolean => lifetime?.abandoned === true
   try {
     switch (event.type) {
       case 'open_page': {
@@ -774,55 +670,6 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
         }
         const isImport = target.name === ROUTE_NAMES.importWizard
         return ok(`已恢复到任务 #${event.taskId} 的向导（${isImport ? '导入' : '导出'}）`)
-      }
-      case 'goto_step': {
-        const taskId = workspace.taskId
-        if (taskId === null) {
-          return fail('当前没有进行中的任务，无法跳转步骤')
-        }
-        // R-137（T5）：只读态守卫，与 F6 五处同构 —— 终态任务的 currentStep 不得再动
-        if (await isCurrentTaskReadOnly(workspace)) {
-          return fail('任务已结束，无法跳转步骤')
-        }
-        // 守卫期间预算可能已到点：到点后不得再发写请求
-        if (isAbandoned()) {
-          return fail('前端工具预算已到点：本次未跳转步骤')
-        }
-        // 草案写类只认页面能力：页面未挂载时**不再** `tasksApi.goToStep` —— 那会绕过页面的
-        // `persistStepData`（勾选集/条件没落库却报「已推进」），页面随后按任务详情回灌，
-        // 用户看到的是"已到下一步、什么都没有"。未注册 ⇒ 确定性失败，零写。
-        const wizard = draftWizardOf(workspace)
-        const handler = draftPageHandlerOf('goto_step', wizard)
-        if (!handler) {
-          return draftNotReady('goto_step', wizard)
-        }
-        return await runDraftHandler(handler, { step: event.step }, 'goto_step', lifetime)
-      }
-      case 'select_defs': {
-        const taskId = workspace.taskId
-        if (taskId === null) {
-          return fail('当前没有进行中的任务，无法选择配置项')
-        }
-        // 只读态守卫，与页面 handler 同口径
-        if (await isCurrentTaskReadOnly(workspace)) {
-          return fail('任务已结束，仅供查看，未变更所选配置项')
-        }
-        if (isAbandoned()) {
-          return fail('前端工具预算已到点：本次未变更所选配置项')
-        }
-        // 编码是否存在于**当前**定义列表由页面 handler 判（`selectDefsProblem`，与用户勾选同口径）；
-        // 契约层不再自己落库 —— 页面未挂载时零写、确定性失败（见 {@link DRAFT_WRITE_HANDLERS}）。
-        const wizard = draftWizardOf(workspace)
-        const handler = draftPageHandlerOf('select_defs', wizard)
-        if (!handler) {
-          return draftNotReady('select_defs', wizard)
-        }
-        return await runDraftHandler(
-          handler,
-          { defCodes: event.defCodes, mode: 'REPLACE' },
-          'select_defs',
-          lifetime
-        )
       }
       case 'cancel_job': {
         // 只读态守卫 —— 与页面侧「取消作业」守卫同根同口径

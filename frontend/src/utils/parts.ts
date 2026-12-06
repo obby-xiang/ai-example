@@ -600,20 +600,14 @@ export function frontendResultStatus(status: unknown): ToolRunStatus | null {
  *
  * <p>共同点：被判的是模型输入或调用顺序，不是用户的动作 —— 零副作用、有明确纠正出口，
  * 后端只把结论回执模型，不对用户发任何卡片帧。
- * <ul>
- * <li>{@code generative_form}：{@code FORM_SLOTS_ALREADY_KNOWN}（没有信息缺口）与
- * {@code FORM_SCHEMA_REJECTED}（schema 未过白名单）；</li>
- * <li>{@code confirm_step}：{@code FORM_SLOTS_ALREADY_KNOWN}（条件已具备）与
- * {@code CONDITION_OPERATOR_UNKNOWN}（条件操作符需要模型纠正）。</li>
- * </ul>
+ * <p>{@code generative_form}：{@code FORM_SLOTS_ALREADY_KNOWN}（没有信息缺口）与
+ * {@code FORM_SCHEMA_REJECTED}（schema 未过白名单）。
  */
 export const FORM_SLOTS_ALREADY_KNOWN = 'FORM_SLOTS_ALREADY_KNOWN'
 
 const FORM_SCHEMA_REJECTED = 'FORM_SCHEMA_REJECTED'
-const CONDITION_OPERATOR_UNKNOWN = 'CONDITION_OPERATOR_UNKNOWN'
 
 const SYSTEM_REJECT_GENERATIVE_FORM_CODES = new Set([FORM_SLOTS_ALREADY_KNOWN, FORM_SCHEMA_REJECTED])
-const SYSTEM_REJECT_CONFIRM_STEP_CODES = new Set([FORM_SLOTS_ALREADY_KNOWN, CONDITION_OPERATOR_UNKNOWN])
 
 /**
  * 该 toolCall 是否是后端未发用户帧的<b>系统拒绝幻影卡</b>。
@@ -630,10 +624,7 @@ export function isSystemRejectPhantom(name: unknown, code?: string | null): bool
   if (typeof code !== 'string') {
     return false
   }
-  if (name === GENERATIVE_FORM_TOOL) {
-    return SYSTEM_REJECT_GENERATIVE_FORM_CODES.has(code)
-  }
-  return name === 'confirm_step' && SYSTEM_REJECT_CONFIRM_STEP_CODES.has(code)
+  return name === GENERATIVE_FORM_TOOL && SYSTEM_REJECT_GENERATIVE_FORM_CODES.has(code)
 }
 
 /**

@@ -165,13 +165,13 @@ describe('1 · 同一事实只留一个提示面', () => {
   it('工作区同步反馈条已退役：UI 事件回执是唯一提示面', async () => {
     const store = useAiStore()
     // ① 失败回执（handled=false）
-    store.lastUiEventResult = { event: 'select_defs', handled: false, message: '当前没有进行中的任务' }
+    store.lastUiEventResult = { event: 'cancel_job', handled: false, message: '当前没有进行中的任务' }
     const wrapper = await mountPanel([buildMessage([{ kind: 'text', seg: 0, text: '回答', streaming: false }])])
     expect(wrapper.find('[data-testid="panel-context-bar"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="alert-ui-event"]').exists()).toBe(true)
 
     // ② 成功回执（handled=true）：无同步反馈可让位，回执位照常显示
-    store.lastUiEventResult = { event: 'select_defs', handled: true, message: '已设置筛选条件' }
+    store.lastUiEventResult = { event: 'cancel_job', handled: true, message: '已取消作业 #9' }
     await nextTick()
     expect(wrapper.find('[data-testid="alert-ui-event"]').exists()).toBe(true)
     wrapper.unmount()

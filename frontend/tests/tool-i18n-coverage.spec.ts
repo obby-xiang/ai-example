@@ -22,8 +22,6 @@ const LEGACY_TITLES: Record<string, string> = {
   download_export_files: '下载导出文件',
   navigate_to: '跳转页面',
   generative_form: '生成式表单',
-  select_definitions: '选择配置项',
-  confirm_step: '确认步骤',
   download_templates: '下载模板'
 }
 
@@ -42,13 +40,9 @@ const LEGACY_SUMMARIES: Array<[string, string, string]> = [
   ['navigate_to', '{"page":"data"}', '跳转页面（data）'],
   ['open_page', '{"page":"data"}', '跳转页面（data）'],
   ['restore_task', '{"taskId":9}', '恢复任务 #9'],
-  ['goto_step', '{"step":"EXPORT"}', '跳转到步骤 EXPORT'],
   ['download_export_files', '{"defCodes":["A","B"]}', '下载导出文件（2 个配置项）'],
   ['download', '{"filename":"a.xlsx"}', '下载文件 a.xlsx'],
   ['generative_form', '{}', '生成式表单（待填写）'],
-  ['select_definitions', '{"codes":["A"]}', '选择配置项（1 项）'],
-  ['select_defs', '{"codes":["A","B"]}', '选择配置项（2 项）'],
-  ['confirm_step', '{"step":"EXPORT"}', '确认步骤 EXPORT'],
   ['cancel_job', '{"jobId":8}', '取消作业 #8'],
   ['refresh_defs', '{}', '刷新配置定义列表'],
   ['refresh_data', '{}', '刷新配置数据'],
@@ -78,10 +72,10 @@ describe('工具文案 i18n（M7-1/M7-2）', () => {
     }
   })
 
-  it('M7-2 缺 key 时渲染工具名原文，不渲染 key 片段', () => {
+  it('M7-2 缺 key 时回落业务化兜底，不渲染 key 片段或内部工具名', () => {
     const fallback = i18n.global.t('tool.mystery_tool.title')
     expect(fallback).toBe('tool.mystery_tool.title')
-    expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('mystery_tool · 失败')
+    expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('其他操作 · 失败')
   })
 
   it('状态词随语言切换，且 zh 与迁移前一致', () => {
@@ -95,7 +89,7 @@ describe('工具文案 i18n（M7-1/M7-2）', () => {
   it('en 下的摘要不是中文（模板已外置）', () => {
     useLocaleStore().setLocale('en-US')
     expect(toolSummary(part('start_export', '{"taskId":7}'))).toBe('Start export job (task #7)')
-    expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('mystery_tool · failed')
+    expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('Other action · Failed')
   })
 })
 

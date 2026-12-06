@@ -112,8 +112,8 @@ afterEach(() => {
   }
 })
 
-describe('export.nextStep 当前步骤推进', () => {
-  it('成功路径先保存选择再打开筛选，且不发步骤 PUT', async () => {
+describe('人工步骤推进与配置选择', () => {
+  it('人工下一步：先保存最新选择再打开筛选，且不发步骤 PUT', async () => {
     api.getTask.mockResolvedValue(selectedTask())
     const wrapper = await mountWizard()
     await clickNext(wrapper)
@@ -124,7 +124,7 @@ describe('export.nextStep 当前步骤推进', () => {
     expect(ElMessage.warning).not.toHaveBeenCalled()
   })
 
-  it('显式空集不默认全选，空选中校验优先提示', async () => {
+  it('人工下一步：显式空集不默认全选，空选中校验优先提示', async () => {
     api.getTask.mockResolvedValue({...TASK_7, settingsJson: '{"selectionInitialized":true}'})
     const wrapper = await mountWizard()
     await clickNext(wrapper)
@@ -134,50 +134,89 @@ describe('export.nextStep 当前步骤推进', () => {
     expect(api.goToStep).not.toHaveBeenCalled()
   })
 
-  it('selectDefs reject ⇒ 回灌含筛选未打开与保存失败语义', async () => {
-    await mountWizard()
-    api.selectDefs.mockRejectedValue(new Error('selectDefs 注入失败'))
+  it('人工步骤推进：从导出步返回选择步先落库再 PUT 步骤', async () => {
+    const wrapper = await mountWizard()
+    const workspace = useWorkspaceStore()
+    workspace.setStep('EXPORT')
+    await flushPromises()
+    api.selectDefs.mockResolvedValue(selectedTask())
 
-    const execution = await executeFrontendTool({ name: 'export.nextStep', args: {}, budgetMs: 5_000 })
-    expect(execution.result).toContain('筛选未打开')
-    expect(execution.result).toContain('操作未完成')
-    expect(execution.outcome).toBe('failed')
+    wrapper.findComponent({name: 'TaskWizard'}).vm.$emit('prev')
+    await flushPromises()
+
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['DEMO'])
+    expect(api.goToStep).toHaveBeenCalledWith('7', 'SELECT_DEFS')
+    expect(workspace.step).toBe('SELECT_DEFS')
   })
 
-  it('目标步骤等于当前步 ⇒ ok 短事实（零 PUT，不称已推进）', async () => {
-    await mountWizard()
-    useWorkspaceStore().setStep('EXPORT')
+  it('人工步骤推进：goToStep 服务端 5xx 时页面仍退回选择步，只弹同步失败 warning，不弹 error', async () => {
+    const wrapper = await mountWizard()
+    const workspace = useWorkspaceStore()
+    workspace.setStep('EXPORT')
     await flushPromises()
-    api.goToStep.mockClear()
+    api.selectDefs.mockResolvedValue(selectedTask())
+    api.goToStep.mockRejectedValue(new Error('goToStep 注入 5xx'))
 
-    const execution = await executeFrontendTool({
-      name: 'export.nextStep',
-      args: { step: 'EXPORT' },
-      budgetMs: 5_000
-    })
+    wrapper.findComponent({name: 'TaskWizard'}).vm.$emit('prev')
+    await flushPromises()
 
-    expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('步骤未改变')
-    expect(execution.result).not.toContain('已推进')
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['DEMO'])
+    expect(api.goToStep).toHaveBeenCalledWith('7', 'SELECT_DEFS')
+    // 服务端同步失败不阻断人工推进：页面实际停在选择步。
+    expect(workspace.step).toBe('SELECT_DEFS')
+    expect(ElMessage.warning).toHaveBeenCalledTimes(1)
+    expect(String(vi.mocked(ElMessage.warning).mock.calls[0]?.[0] ?? '')).toContain('步骤已推进')
+    expect(ElMessage.error).not.toHaveBeenCalled()
+
+    // 模板 @prev 丢弃 goStep 返回值；直接复核同一人工路径的结构化 syncWarning 原文。
+    vi.mocked(ElMessage.warning).mockClear()
+    vi.mocked(ElMessage.error).mockClear()
+    const setupState = (wrapper.vm as unknown as {
+      $: { setupState: { goStep: (next: number) => Promise<{ syncWarning?: string }> } }
+    }).$.setupState
+    const outcome = await setupState.goStep(0)
+    await flushPromises()
+
+    expect(outcome.syncWarning).toContain('服务端步骤同步失败')
+    expect(ElMessage.warning).toHaveBeenCalledTimes(1)
+    expect(ElMessage.error).not.toHaveBeenCalled()
+  })
+
+  it('人工 selectDefs 能力保留：页面 handler 仍按页面选择保存到任务', async () => {
+    await mountWizard()
+
+    const reply = await getPageHandler('export.selectDefs')?.({defCodes: ['DEMO'], mode: 'REPLACE'})
+    await flushPromises()
+
+    expect(reply).not.toMatchObject({ok: false})
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['DEMO'])
     expect(api.goToStep).not.toHaveBeenCalled()
   })
 
-  it('goToStep reject ⇒ 回灌包含服务端步骤同步失败警告', async () => {
+  it('confirm_step 与 select_definitions 不再是可执行 AI 前端工具', async () => {
     await mountWizard()
-    // 从执行步退回选择步：只在这一路径仍走 goStep，用于验证既有同步失败告警不回归。
-    useWorkspaceStore().setStep('EXPORT')
-    await flushPromises()
-    api.goToStep.mockRejectedValue(new Error('goToStep 注入 5xx'))
 
-    const execution = await executeFrontendTool({
-      name: 'export.nextStep',
-      args: { step: 'SELECT_DEFS' },
-      budgetMs: 5_000
-    })
-    expect(execution.result).toContain('已推进')
-    expect(execution.result).toContain('服务端步骤同步失败')
-    expect(ElMessage.error).not.toHaveBeenCalled()
-    expect(ElMessage.warning).toHaveBeenCalledTimes(1)
+    for (const name of ['confirm_step', 'select_definitions']) {
+      const execution = await executeFrontendTool({
+        name,
+        args: {step: 'EXPORT', codes: ['DEMO']},
+        budgetMs: 5_000
+      })
+      expect(execution.outcome).toBe('failed')
+      expect(execution.availability).toBe('unavailable')
+      expect(String(execution.result)).toContain('未知前端工具')
+    }
+    expect(getPageHandler('export.nextStep')).toBeNull()
+  })
+
+  it('export.nextStep 页面能力已下线，人工下一步不依赖该名称', async () => {
+    const wrapper = await mountWizard()
+    expect(getPageHandler('export.nextStep')).toBeNull()
+
+    await clickNext(wrapper)
+
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['DEMO'])
+    expect(wrapper.findComponent({name: 'ExportFilterLaunchDialog'}).exists()).toBe(true)
   })
 })
 

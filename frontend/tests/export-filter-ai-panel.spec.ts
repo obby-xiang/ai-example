@@ -195,7 +195,7 @@ describe('AI export filter terminal rendering', () => {
       kind: 'tool',
       seg: 0,
       toolCallId: 'select-failed',
-      name: 'select_definitions',
+      name: 'download_export_files',
       kind2: 'FRONTEND',
       status: 'failed',
       args: '{"taskId":7}',

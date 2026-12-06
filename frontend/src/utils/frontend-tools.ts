@@ -2,14 +2,14 @@
  * 前端工具执行器（规格 §2「契约窄接口」/ §3 前端工具回灌）。
  *
  * **后端口径核对（AI 导出交互减法后复核）**：后端 `AiTools` 按 `@ToolChannel(FRONTEND)`
- * 披露 `download_export_files`、`navigate_to`、`select_definitions`、`confirm_step`、
- * `generative_form`。在线导出文件编辑器与 AI 表格工具已整体退场。所以：
+ * 披露 `download_export_files`、`navigate_to`、`generative_form`。在线导出文件编辑器与
+ * AI 表格工具已整体退场。模型代选与步骤推进工具已删除：
+ * 选择经 GF 卡提交并由后端 `TaskService.selectDefs` 写入，人工 `nextStep`/`goStep`/`selectDefs` 保留。
+ * 所以：
  * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具（当前只有 `download_export_files`，
  *   由导出向导页面注册执行器）；
- * - 路由 2（兜底直调 `dispatchUiEvent`，与路由 3 是**同一落点**，并非"落回路由 3"）是**补丁②**：把蓝本形态的工作区动作（`navigate_to` /
- *   `select_definitions` / `confirm_step` 及蓝本别名）做成可执行能力表 ——
- *   这 4 个后端已标为 FRONTEND 并披露，故今天经任何 `frontend_tool_request` 帧或契约层驱动
- *   即可生效，前端零改动（见 `WORKSPACE_ACTIONS`）；
+ * - 路由 2（兜底直调 `dispatchUiEvent`，与路由 3 是**同一落点**，并非"落回路由 3"）是**补丁②**：
+ *   把蓝本形态的工作区动作（`navigate_to` 及蓝本别名）做成可执行能力表（见 `WORKSPACE_ACTIONS`）；
  * - `generative_form` 前端执行接入已落地（GF-B）：`stores/ai.ts` 对 `frontend_tool_request` 特判 +
  *   AiPanel 渲染 `FormRenderer`，**不走本文件通用执行器**；
  * - **上传交接（保留的通用扩展点，当前无生产者）**：`ui_request_upload` 已退出后端
@@ -25,13 +25,12 @@
  * 四条路由（AI 经 frontend_tool 帧驱动工作区的统一入口；编号与 `dispatchFrontendTool`
  * 内的分支注释一致，实读该方法确认共 4 条）：
  * 1. **后端披露的前端工具**（`FRONTEND_TOOLS`）：参数校验 + @ToolScope 校验 + 执行器/默认执行器；
- * 2. **工作区动作表**（`WORKSPACE_ACTIONS`：navigate_to / select_definitions /
- *    confirm_step；别名经 `WORKSPACE_ACTION_ALIASES` 归一：select_config_defs /
- *    goto_step / advance_step / restore_task / open_page）：
+ * 2. **工作区动作表**（`WORKSPACE_ACTIONS`：navigate_to；别名经 `WORKSPACE_ACTION_ALIASES`
+ *    归一：restore_task / open_page）：
  *    先找页面能力 handler，再落契约层 `dispatchUiEvent`（与用户点击**同一套** action）；
  *    其中 navigate_to 走 {@link runNavigateTo}，`restore_task` 更早一步被前置特判接走；
- * 3. **ui_event 同名动作**（`select_defs` / `goto_step` / `open_page` /
- *    `download` …）：直接经契约层分发（导航类事件同样等页面就绪 + 任务绑定 + 详情应用）；
+ * 3. **ui_event 同名动作**（`open_page` / `download` …）：直接经契约层分发
+ *    （导航类事件同样等页面就绪 + 任务绑定 + 详情应用）；
  * 4. **页面能力 handler**（页面经 `registerPageHandler` 反向暴露，名字即 handler 名；
  *    该页未登记时本分支走不到）。
  *
@@ -571,9 +570,9 @@ async function runWithBudget(
  *
  * R-156 换名（`download_export_file` → `download_export_files`，1 码 xlsx / ≥2 码 zip 单工具）
  * 后，**旧名已从本名单移除**：它不再登记于 `FRONTEND_TOOLS`，也不在 `WORKSPACE_ACTION_ALIASES`
- * （该表只归一 select_config_defs / goto_step / advance_step /
- * restore_task / open_page），送进来会立刻落到"未知前端工具"的 unavailable 结局、预算不介入，
- * **达不成超时文案** —— 保留旧名只会让"工具面唯一"的硬保证在文案层留一条不可能命中的分支。
+ * （该表只归一 restore_task / open_page），送进来会立刻落到"未知前端工具"的 unavailable
+ * 结局、预算不介入，**达不成超时文案** —— 保留旧名只会让"工具面唯一"的硬保证在文案层
+ * 留一条不可能命中的分支。
  */
 const DOWNLOAD_TOOL_NAMES: readonly string[] = ['download_export_files', 'download']
 
@@ -787,12 +786,12 @@ async function dispatchFrontendToolInner(
     if (call.name === 'restore_task') {
         return await runRestoreTask(call.args, lifetime)
     }
-    // 路由 2：工作区动作表（补丁②：导航 / 选配置 / 填条件 / 推进步骤 + 蓝本别名）
+    // 路由 2：工作区动作表（补丁②：导航 + 蓝本别名）
     const action = findWorkspaceAction(call.name)
     if (action) {
         return await runWorkspaceAction(action, call.args, lifetime)
     }
-    // 路由 3：ui_event 同名动作（AI 经契约层驱动工作区：导航/选配置/填条件/触发下载）
+    // 路由 3：ui_event 同名动作（AI 经契约层驱动工作区：导航/刷新/触发下载）
     if (isUiEventType(call.name)) {
         return await runUiEventAction(call.name, call.args, lifetime)
     }
@@ -842,7 +841,7 @@ interface WorkspaceAction {
  */
 const PAGE_READY_PROBES: Record<WorkspacePageId, readonly string[]> = {
     tasks: [],
-    export: ['export.nextStep'],
+    export: ['export.taskDetailReady'],
     import: [],
     definitions: [],
     data: []
@@ -887,10 +886,10 @@ async function pollUntilReady<T>(
 /**
  * 等待目标页面就绪（F3，参照 kimi-k3 蓝本"导航后等页面可用再动作"的实践）。
  *
- * 竞态现场（S4.4d/f 实测）：同一轮里模型先 `navigate_to(export, taskId)` 再
- * `select_definitions` —— 前者只是 `router.push`，目标组件要等异步路由解析 + onMounted
- * 才注册 handler；后者若在那之前执行，会落到"页面不支持该动作"的 degraded 分支，
- * 模型据此误判"这条路走不通"（而界面上明明可以）。
+ * 竞态现场（S4.4d/f 实测）：同一轮里模型先 `navigate_to(export, taskId)` 再执行依赖该页面的
+ * 动作 —— 前者只是 `router.push`，目标组件要等异步路由解析 + onMounted 才注册 handler；
+ * 后者若在那之前执行，会落到"页面不支持该动作"的 degraded 分支，模型据此误判
+ * "这条路走不通"（而界面上明明可以）。
  *
  * @returns true = 目标页面已就绪；false = 上界内未就绪（按最后一拍现场判，见 {@link pollUntilReady}）
  */
@@ -977,7 +976,7 @@ export interface TaskBindWaitResult {
  * 而 `navigate_to(page, taskId)` 经 `restore_task` **只改路由 query**。目标向导页
  * 已挂载时（同一路由记录下组件不重建、onMounted 不再执行），handler 早就注册着，
  * 于是 waitForPageReady 立刻返回 true，`workspace.taskId` 却仍是 null ——
- * 紧随其后的 `select_definitions` 被 needsTask 判成"当前没有进行中的任务"（实测 100% 复现）。
+ * 紧随其后的任务作用域动作被 needsTask 判成"当前没有进行中的任务"（实测 100% 复现）。
  *
  * 为什么"任务已绑定"还不够：绑定是**同步**写 `workspace.taskId` 的，详情仍在路上 ——
  * 此时放行即让后续动作打在"空选中集 / 未恢复的条件"上（见 {@link TASK_DETAIL_READY_PROBES}）。
@@ -1014,7 +1013,7 @@ export async function waitForTaskBound(
  * 等待任务身份落位（只看 `workspace.taskId`，不看页面 handler / 详情）。
  *
  * 路由 push 已成功 ⇒ 导航这一事实已成立；页面能力注册时序与任务详情加载只是后续动作的同步面，
- * 不得再用来把导航改判成失败（真实 P0：`export.nextStep` 未注册时 8s 后伪报 UI_PAGE_NOT_READY）。
+ * 不得再用来把导航改判成失败（历史 P0：页面能力 handler 缺失时 8s 后伪报 UI_PAGE_NOT_READY）。
  * 身份不匹配才是真实失败面，仍由上界兜住。
  */
 async function waitForTaskIdentityBound(
@@ -1125,8 +1124,7 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
 /**
  * `navigate_to` 的执行体。
  *
- * 导航是**唯一**同时需要"先查权威任务类型、后等页面就绪"的动作，故单独成体，避免与
- * 选配置 / 设条件 / 推进步骤那三条本页动作混在一个分支里。
+ * 导航是**唯一**同时需要"先查权威任务类型、后等页面就绪"的动作，故单独成体。
  *
  * 关键口径：AI 导航只覆盖 `tasks` / `export` / `definitions` / `data`；`import` 在边界直接
  * fail-closed（人工导入向导只能在任务中心手动打开）。带 taskId 时以**服务端任务类型**为准：
@@ -1216,7 +1214,8 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
 /**
  * 工作区动作表。
  *
- * 名字来源（**核对过后端口径**）：`navigate_to` / `select_definitions` / `confirm_step`。
+ * 名字来源（**核对过后端口径**）：仅 `navigate_to` —— 模型代选与步骤推进工具已删除；
+ * 选择经 GF 卡提交，人工 `nextStep`/`goStep`/`selectDefs` 保留。
  * 这些动作经「前端工具帧」或「契约层」触发；导出筛选值只在统一启动弹窗中编辑。
  *
  * `navigate_to` 只保留展示名与页面白名单（回灌文案、`toolDisplayName` 用）：
@@ -1230,33 +1229,6 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
         allowPages: ['tasks', 'export', 'definitions', 'data'],
         allowSteps: [],
         handlerNames: []
-    },
-    {
-        name: 'select_definitions',
-        displayName: '选择配置项',
-        allowPages: ['export'],
-        allowSteps: ['SELECT_DEFS'],
-        needsTask: true,
-        handlerNames: ['export.selectDefs'],
-        toUiEvent: (args) => {
-            const codes = toStringList(args.codes ?? args.defCodes)
-            if (codes.length === 0) {
-                return null
-            }
-            return {type: 'select_defs', task: 'export', defCodes: codes}
-        }
-    },
-    {
-        name: 'confirm_step',
-        displayName: '推进向导步骤',
-        allowPages: ['export'],
-        allowSteps: [],
-        needsTask: true,
-        handlerNames: ['export.nextStep'],
-        toUiEvent: (args) => {
-            const step = typeof args.step === 'string' ? args.step : ''
-            return step === '' ? null : {type: 'goto_step', step}
-        }
     }
 ] as const
 
@@ -1280,11 +1252,8 @@ function resolveNavigateIntent(args: Record<string, unknown>): { page: Workspace
     return {page, taskId: page === 'export' ? taskId : null}
 }
 
-/** 蓝本名 / ui_event 名 → 动作名（别名表）；旧条件单条动作与别名不再登记。 */
+/** 蓝本名 / ui_event 名 → 动作名（别名表）；选配置与推进步骤的模型动作已删除。 */
 const WORKSPACE_ACTION_ALIASES: Readonly<Record<string, string>> = {
-    select_config_defs: 'select_definitions',
-    goto_step: 'confirm_step',
-    advance_step: 'confirm_step',
     restore_task: 'navigate_to',
     open_page: 'navigate_to'
 }
@@ -1297,17 +1266,13 @@ function findWorkspaceAction(name: string): WorkspaceAction | null {
 /** 工作区动作的参数错误提示，不回显原始参数。 */
 const WORKSPACE_ACTION_REQUIRED_ARGS: Readonly<Record<string, string>> = {
     navigate_to: '缺少 page（页面标识：tasks / export / definitions / data）',
-    restore_task: '缺少 taskId 或它不是数字',
-    select_definitions: '缺少 codes（配置项编码列表，不能为空）',
-    confirm_step: '缺少 step（目标步骤标识）'
+    restore_task: '缺少 taskId 或它不是数字'
 }
 
 /** ui_event 动作的参数错误提示。 */
 const UI_EVENT_REQUIRED_ARGS: Readonly<Record<string, string>> = {
     open_page: '缺少 page（页面标识：tasks / export / definitions / data）',
     restore_task: '缺少 taskId 或它不是数字',
-    goto_step: '缺少 step 或它是空串',
-    select_defs: '缺少 defCodes 或它不是数组',
     cancel_job: '缺少 jobId 或它不是数字',
     download: '缺少 url 或它是空串',
     refresh_defs: '参数类型不符',
@@ -1356,8 +1321,7 @@ async function runWorkspaceAction(
     args: Record<string, unknown>,
     lifetime: UiEventLifetime
 ): Promise<FrontendToolExecution> {
-    // 导航是唯一需要"先查权威任务类型、后等页面就绪"的动作：单独成体。
-    // 其余两条（选配置 / 推进步骤）留在本函数里按"本页动作"处理。
+    // 工作区动作表当前仅 navigate_to：直接走导航执行体（类型/就绪判据都在那里）。
     if (action.name === 'navigate_to') {
         return await runNavigateTo(args, lifetime)
     }
@@ -1402,21 +1366,8 @@ async function runWorkspaceAction(
 }
 
 /** 动作 args → 页面 handler 载荷（把别名参数归一，handler 只需认识一套字段名）。 */
-function normalizeActionArgs(action: WorkspaceAction, args: Record<string, unknown>): Record<string, unknown> {
-    switch (action.name) {
-        case 'select_definitions':
-            return {defCodes: toStringList(args.codes ?? args.defCodes), mode: args.mode === 'ADD' ? 'ADD' : 'REPLACE'}
-        case 'confirm_step':
-            return {step: args.step ?? ''}
-        default:
-            return args
-    }
-}
-
-const EMPTY_STRING_LIST: readonly string[] = Object.freeze([])
-
-function toStringList(value: unknown): readonly string[] {
-    return Array.isArray(value) ? value.map((item) => String(item)).filter((item) => item !== '') : EMPTY_STRING_LIST
+function normalizeActionArgs(_action: WorkspaceAction, args: Record<string, unknown>): Record<string, unknown> {
+    return args
 }
 
 /** 路由 1：登记在册的前端工具（参数校验 + scope 校验 + 执行器）。 */
@@ -1511,7 +1462,7 @@ type UiEventNavigationWait =
  *
  * 直接经路由 3 驱动的 ui_event 已经由契约层完成 `router.push`（`handled=true`），
  * 导航这一事实已成立；这里只对 `restore_task` 复核任务身份，其余导航事件不再用
- * 页面就绪探针把已成功路由改判失败（真实 P0：`export.nextStep` 未注册导致 8s 后伪报失败）。
+ * 页面就绪探针把已成功路由改判失败（历史 P0：页面能力 handler 缺失导致 8s 后伪报失败）。
  *
  * @returns `none` = 本事件不导航（无需等待）
  */
@@ -1671,16 +1622,6 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
             return taskType === null
                 ? {type: 'restore_task', taskId}
                 : {type: 'restore_task', taskId, taskType}
-        }
-        case 'goto_step': {
-            const step = args.step
-            return typeof step === 'string' && step !== '' ? {type: 'goto_step', step} : null
-        }
-        case 'select_defs': {
-            const codes = args.defCodes
-            return Array.isArray(codes)
-                ? {type: 'select_defs', task: 'export', defCodes: codes.map((item) => String(item))}
-                : null
         }
         case 'cancel_job': {
             const jobId = toTaskIdText(args.jobId)

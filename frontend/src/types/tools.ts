@@ -17,8 +17,6 @@
  * | start_export | `page:tasks`, `task:EXPORT/EXPORT` | **DANGER**（确认门） | BACKEND |
  * | download_export_files | `task:EXPORT/EXPORT` | READ | FRONTEND |
  * | navigate_to | `*` | READ | FRONTEND |
- * | select_definitions | `task:EXPORT/SELECT_DEFS` | **WRITE**（勾选即改任务项；不进确认门） | FRONTEND |
- * | confirm_step | `task:EXPORT` | **WRITE**（自动执行，不进确认门） | FRONTEND |
  * | generative_form | `*` | READ | FRONTEND |
  *
  * 在线导出文件编辑器（`open_export_file_editor`）与 AI 表格工具（读 5 / 写 3 + 撤销 1）已退出
@@ -29,14 +27,12 @@
  *
  * 两处**已过期的旧口径**（勿再沿用）：① 四个 `start_*` 曾标 WRITE/BACKEND 且不进确认门，
  * S4.4e 裁决⑥ 已全部升为 `DANGER`（执行前挂起、前端渲染确认卡片，FR-5.3）；
- * ② `download_export_files` 曾被写成"唯一两个 FRONTEND 工具"之一，
- * S4.4d 起 `navigate_to`/`select_definitions`/`confirm_step` 也是 FRONTEND，
- * DC-15 起 `generative_form` 亦然（前端接入已落地：GF-B 在 `stores/ai.ts` 对 `frontend_tool_request`
- * 特判 + AiPanel 的 `FormRenderer` 渲染）。
- * ③ `confirm_step` 曾标 READ；R3-02 起按事实标 **WRITE**（推进导出向导时会先结算页面草稿）。
- * `select_definitions` 会改变配置选择，按事实标 WRITE；导出筛选值只在启动确认卡中编辑并冻结。
- * 三者仍是 FRONTEND 通道，通道判定优先于风险等级 ⇒ 不会因此新增确认门；
- * 它们的人围栏就是下游 `start_export` 的 DANGER 确认卡。
+ * ② `download_export_files` 曾被写成"唯一两个 FRONTEND 工具"之一；后续 `navigate_to` 与
+ * `generative_form` 也是 FRONTEND（前端接入在 `stores/ai.ts` 对 `frontend_tool_request` 特判 +
+ * AiPanel 的 `FormRenderer` 渲染）。在线导出文件编辑器与 AI 表格工具已整体退场。
+ * ③ 模型代选与步骤推进工具已删除：选择经 GF 卡提交并由后端 `TaskService.selectDefs` 写入，
+ * 人工 `nextStep`/`goStep`/`selectDefs` 保留。导出筛选值只在启动确认卡中编辑并冻结；
+ * 人围栏是下游 `start_export` 的 DANGER 确认卡。
  * 增量执行兜底（DC-14 T1）：越 scope 的调用即使被上游发起，后端也会拦截并回灌结构化错误
  * （帧里 `tool_result.status=BLOCKED`）。
  */
@@ -161,8 +157,6 @@ export type WorkspacePageId = 'tasks' | 'export' | 'import' | 'definitions' | 'd
 export type UiEvent =
     | { type: 'open_page'; page: WorkspacePageId }
     | { type: 'restore_task'; taskId: number | string; taskType?: TaskType }
-    | { type: 'goto_step'; step: string }
-    | { type: 'select_defs'; task: 'export'; defCodes: readonly string[] }
     | { type: 'cancel_job'; jobId: number | string }
     | { type: 'export_started'; taskId: number | string }
     | { type: 'download'; url: string; filename?: string }
@@ -174,8 +168,6 @@ export type UiEvent =
 export const UI_EVENT_TYPES: readonly UiEvent['type'][] = [
     'open_page',
     'restore_task',
-    'goto_step',
-    'select_defs',
     'cancel_job',
     'export_started',
     'download',

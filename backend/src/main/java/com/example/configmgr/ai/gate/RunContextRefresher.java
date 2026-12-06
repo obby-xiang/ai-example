@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -46,10 +45,7 @@ import java.util.Optional;
  * <li>{@code create_task}：从回执里取真实任务号；{@code defCodes} 写入会话级配置候选，
  * {@code conditions} 经固定 schema 转换后写入当前 session/run 的 ExportFilterDraftStore；
  * 两者都不写任务条目条件；</li>
- * <li>{@code confirm_step}：<b>只按 {@link TaskService} 的权威 {@code currentStep} 更新步骤</b> ——
- * 绝不照抄入参里的 {@code step}（模型可能自报"已跳到 EXPORT"，而域层根本没前进：
- * 步骤决定 {@code start_export} 等工具的披露面，猜错就是把假入口给模型）；</li>
- * <li>以上动作一旦拿到有效 {@code taskId}（{@code confirm_step} 入参没有则沿用当前上下文的），就按
+ * <li>以上动作一旦拿到有效 {@code taskId}，就按
  * {@link TaskService} 的<b>权威值</b>读 {@code type/currentStep/status}（任务状态是上下文与域层事实，披露面不单独按 COMPLETED 收窄
  * 不能靠猜）；</li>
  * <li><b>无 taskId 的导航</b>清掉旧的 {@code taskType/step/taskStatus}（否则新页面仍带着旧任务的
@@ -77,11 +73,6 @@ public class RunContextRefresher {
      * 任务创建工具名（后端确认门；回执里带真实任务号）。
      */
     public static final String TOOL_CREATE_TASK = AiToolNames.CREATE_TASK;
-
-    /**
-     * 步骤推进工具名（前端通道；成功回执代表前端已把任务推进并落库）。
-     */
-    public static final String TOOL_CONFIRM_STEP = AiToolNames.CONFIRM_STEP;
 
     /**
      * 页面里已注册 AI 区域的数量（{@code ui:on} 标签的判据）。键名与 {@code ToolRegistry} 同源。
@@ -143,8 +134,7 @@ public class RunContextRefresher {
      * 该工具是否会推进运行上下文（调用方据此跳过无谓的 Redis 读）。
      */
     public static boolean isSupported(String toolName) {
-        return TOOL_NAVIGATE.equals(toolName) || TOOL_CREATE_TASK.equals(toolName)
-                || TOOL_CONFIRM_STEP.equals(toolName);
+        return TOOL_NAVIGATE.equals(toolName) || TOOL_CREATE_TASK.equals(toolName);
     }
 
     public static boolean supports(String toolName) {
@@ -171,7 +161,7 @@ public class RunContextRefresher {
      * @param runId   本轮 id（{@code create_task} 结算时写任务级草案要用它解析会话号；null = 不写草案）
      * @param current 当前上下文（null 按空上下文处理）
      * @param settled 已结算的待决条目：只认 {@code outcome=OK} 的
-     *                {@code navigate_to}/{@code create_task}/{@code confirm_step}
+     *                {@code navigate_to}/{@code create_task}
      * @return 新上下文；{@code empty} = 这个结果不改变上下文
      * @throws IllegalStateException 权威任务读不到/读取失败（调用方必须保留旧上下文）
      */
@@ -187,10 +177,8 @@ public class RunContextRefresher {
         AiContext base = copyOf(before);
         if (TOOL_NAVIGATE.equals(settled.getName())) {
             applyNavigate(runId, base, settled);
-        } else if (TOOL_CREATE_TASK.equals(settled.getName())) {
-            applyCreateTask(runId, base, settled);
         } else {
-            applyConfirmStep(runId, base, settled);
+            applyCreateTask(runId, base, settled);
         }
         return base.equals(before) ? Optional.empty() : Optional.of(base);
     }
@@ -200,7 +188,7 @@ public class RunContextRefresher {
      * {@code taskType / step / taskStatus}（页面与 extra 不动）。
      *
      * <p><b>为什么必须有</b>：挂起期内用户可以在向导里手动改步骤/状态；而续跑批里可能没有任何
-     * {@code navigate_to / create_task / confirm_step} 结算（{@link #supports} 全不命中）
+     * {@code navigate_to / create_task} 结算（{@link #supports} 全不命中）
      * ⇒ 批间刷新什么都不做，下一跳永远带挂起那一刻的旧步骤。调用方（{@code ResumeService}）
      * 只在<b>交棒前</b>用它，批内判定用的上下文仍冻结在批首。
      *
@@ -288,10 +276,8 @@ public class RunContextRefresher {
      * 结构化 {@code create_task(defCodes=…)} 的候选配置项：只写进运行上下文（{@code extra}），
      * 供 {@code TaskSlotResolver}/表单放行判定当作"已知配置"使用。
      *
-     * <p><b>不落任务条目</b>：条目仍由 {@code select_definitions} 创建（创建≠选配置项）。
-     * 同批后续的 {@code generative_form(purpose=SELECT_DEFINITIONS)} 因此被
-     * {@code FORM_SLOTS_ALREADY_KNOWN} 零副作用拒绝，模型直接 {@code select_definitions}；
-     * 未传 {@code defCodes} 时这里什么都不写，宿主仍只弹一次配置表。
+     * <p><b>不落任务条目</b>：条目由宿主配置选择卡提交后经 {@code TaskService.selectDefs} 保存
+     * （创建≠选配置项）。未传 {@code defCodes} 时这里什么都不写，宿主仍只弹一次配置表。
      */
     private static void applyCreateTaskDefCodes(AiContext base, PendingToolCall settled, Task task) {
         List<String> defCodes = defCodesOf(parse(settled.getArguments()));
@@ -388,35 +374,6 @@ public class RunContextRefresher {
             if (LogSampling.canAcquire("run-context-create-task-draft")) {
                 log.warn("create_task definition candidates could not be written to the session draft taskId={}", taskId, ex);
             }
-        }
-    }
-
-    /**
-     * 步骤推进：<b>步骤只认 {@link TaskService} 的权威 {@code currentStep}</b>。
-     *
-     * <p>为什么绝不按入参 {@code step} 猜：{@code confirm_step} 的 {@code step} 只是"希望推进到哪一步"，
-     * 前端校验不过时根本不会前进；而步骤是 {@code start_export} 等工具的披露判据 —— 照抄入参会把
-     * "模型以为到了 EXPORT"变成"确实给了 start_export 假入口"。因此 {@code args.step} 一律忽略，
-     * 只读权威值。
-     *
-     * <p>任务定位：条目入参带 {@code taskId} 就用它，否则沿用<b>当前上下文</b>的 taskId；两者都没有 ⇒
-     * 不动上下文（没有任务就没有可刷新的步骤事实，WARN 一条即可）。
-     */
-    private void applyConfirmStep(String runId, AiContext base, PendingToolCall settled) {
-        JsonNode args = parse(settled.getArguments());
-        Long taskId = JsonValues.longValueExact(args == null ? null : args.get("taskId"));
-        if (taskId == null) {
-            taskId = base.getTaskId();
-        }
-        if (taskId == null || taskId <= 0L) {
-            log.warn("confirm_step has no usable taskId (neither in arguments nor context); run context unchanged toolCallId={}",
-                    settled.getToolCallId());
-            return;
-        }
-        Task task = requireTask(taskId);
-        applyTask(runId, base, task);
-        if (StringUtils.isBlank(base.getPage())) {
-            applyPage(base, pageOf(task.getType()));
         }
     }
 

@@ -35,7 +35,7 @@ class SystemPromptNewTaskCreationTest {
 
     @Test
     void detailedCreateSlotRulesLeaveSystemPromptAndRulePack() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.CONFIRM_STEP));
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
         for (String prompt : java.util.List.of(ResilientChatService.SYSTEM_PROMPT, rules)) {
             assertThat(prompt).contains("直接")

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.context.CompactionFuse;
 import com.example.configmgr.ai.context.ContextEstimator;
@@ -55,6 +56,8 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -144,7 +147,7 @@ import java.util.concurrent.TimeoutException;
  * 同批所有调用的预检/防线③/目标校验都用它 —— 于是"导航成功后同批立刻选配置"仍被
  * {@code SCOPE_NOT_DISCLOSED} 拒绝（一批工具不允许自我扩权）；</li>
  * <li><b>批间刷新</b>：逐条<b>成功结算</b>后由 {@link RunContextRefresher} 把
- * {@code navigate_to}/{@code create_task}/{@code confirm_step} 的真实结果写回快照上下文
+ * {@code navigate_to}/{@code create_task} 的真实结果写回快照上下文
  * （导航/建任务更新页面与任务，推进步骤只认任务权威 {@code currentStep}；失败只 WARN、保留旧值）；
  * {@link #resolveToolDefinitions} 每跳按<b>当前快照</b>重算 {@code ToolRegistry#forContext}，
  * 下一批的 scope 判据与披露面才换成新的。执行侧若遇到"本批请求边界之外的新披露回调"，
@@ -419,16 +422,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     @Autowired(required = false)
     public void setContextRefresher(RunContextRefresher refresher) {
         this.contextRefresher = refresher;
-    }
-
-    /**
-     * 宿主类型表单（结构化 create_task 缺 type 时挂起；缺失 = 不挂，交给既有预检）。
-     */
-    private com.example.configmgr.ai.form.TaskTypeForm taskTypeForm;
-
-    @Autowired(required = false)
-    public void setTaskTypeForm(com.example.configmgr.ai.form.TaskTypeForm form) {
-        this.taskTypeForm = form;
     }
 
     private CreateTaskReferenceResolver createTaskReferenceResolver;
@@ -953,6 +946,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (!TOOL_CREATE_TASK.equals(pending.getName())) {
             return null;
         }
+        pending.setArguments(withFixedExportType(pending.getArguments()));
         if (this.createTaskReferenceResolver == null) {
             CreateTaskReferenceResolver.Resolution resolution = new CreateTaskReferenceResolver.Resolution(
                     CreateTaskReferenceResolver.Status.FAILED, pending.getArguments(), List.of(),
@@ -968,6 +962,23 @@ public class SpToolCallingManager implements ToolCallingManager {
             blockCreateTaskReferences(runId, pending, resolution);
         }
         return resolution;
+    }
+
+    /**
+     * create_task 的模型 schema 不再含 {@code type}：宿主在解析引用前固定写入 EXPORT。
+     * 模型即使夹带其他类型也会被覆盖，保证创建路径只有 EXPORT。
+     */
+    private static String withFixedExportType(String argumentsJson) {
+        try {
+            JsonNode parsed = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            if (!(parsed instanceof ObjectNode root)) {
+                return argumentsJson;
+            }
+            root.put("type", "EXPORT");
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(root);
+        } catch (Exception ex) {
+            return argumentsJson;
+        }
     }
 
     private static Map<String, Object> conditionPrefillAudit(String runId, PendingToolCall pending,
@@ -1030,7 +1041,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return;
         }
         for (PendingToolCall pending : pendings) {
-            preparePending(state, pending, pendings.size(), createTaskResolutions.get(pending.getToolCallId()));
+            preparePending(state, pending, createTaskResolutions.get(pending.getToolCallId()));
         }
     }
 
@@ -1044,7 +1055,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 引用未决纠正必须给出非空条件；显式空对象/空 fields 不得借丢弃审计绕过该守卫。
         if (pendings.size() == 1 && isResolvedCreateTask(candidate, resolution)
                 && !this.createTaskReferenceResolver.hasEmptyConditions(candidate.getArguments())) {
-            preparePending(state, candidate, 1, resolution);
+            preparePending(state, candidate, resolution);
             return;
         }
         if (!isCreateTaskReferenceBlocked(candidate)) {
@@ -1060,7 +1071,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     private static boolean isResolvedCreateTask(PendingToolCall pending,
                                                 CreateTaskReferenceResolver.Resolution resolution) {
         return TOOL_CREATE_TASK.equals(pending.getName())
-                && !com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(pending.getArguments())
                 && resolution != null && resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED;
     }
 
@@ -1074,12 +1084,14 @@ public class SpToolCallingManager implements ToolCallingManager {
         return toolContext != null && Boolean.TRUE.equals(toolContext.get(TOOL_CONTEXT_CREATE_ENTRY_CORRECTION));
     }
 
-    private void preparePending(ToolBatchState state, PendingToolCall pending, int batchSize,
+    private void preparePending(ToolBatchState state, PendingToolCall pending,
                                 CreateTaskReferenceResolver.Resolution createTaskResolution) {
-        blockCreateTaskReferencesIfDue(state, pending, createTaskResolution);
-        if (!isCreateEntryCorrection(state.prompt)) {
-            parkTaskTypeIfDue(state, pending, batchSize);
+        if (PendingToolCall.isHostToolCallId(pending.getToolCallId())) {
+            settleHostToolCallIdRejected(state.runId, pending);
+            state.frontendRejected.add(pending.getToolCallId());
+            return;
         }
+        blockCreateTaskReferencesIfDue(state, pending, createTaskResolution);
         if (isPreflightBlocked(state, pending) || isCreateTaskBlocked(state, pending)
                 || isFrontendSkipped(state, pending)) {
             return;
@@ -1104,27 +1116,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     private boolean isInternalCreateTaskReferenceRejection(ToolBatchState state, PendingToolCall pending) {
         return state.pendings.size() == 1 && !isCreateEntryCorrection(state.prompt)
                 && isSystemRejectedWithoutUserFrames(pending);
-    }
-
-    private void parkTaskTypeIfDue(ToolBatchState state, PendingToolCall pending, int batchSize) {
-        if (state.budgetArmed || this.taskTypeForm == null || batchSize != 1
-                || !TOOL_CREATE_TASK.equals(pending.getName()) || !PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
-                || !com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(pending.getArguments())) {
-            return;
-        }
-        List<Message> typeHistory = new ArrayList<>(state.prompt.getInstructions());
-        typeHistory.add(assistantWithoutText(state.assistant));
-        typeHistory.add(ToolResponseMessage.builder()
-                .responses(List.of(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                        "create_task 缺少合法 type（EXPORT），已改为类型表单收集")))
-                .build());
-        String assistantBody = StringUtils.defaultString(state.assistant.getText());
-        if (this.taskTypeForm.parkIfCreateTaskMissingType(state.runId, state.context, pending.getArguments(),
-                typeHistory, assistantBody, state.assistant.getMetadata())) {
-            commitTurnText(state.prompt);
-            recordParkedHostFormTranscript(state.runId, state.prompt, state.assistant);
-            throw new RunParkedException(state.runId, pending.getToolCallId(), PendingToolCall.KIND_FRONTEND);
-        }
     }
 
     private boolean isPreflightBlocked(ToolBatchState state, PendingToolCall pending) {
@@ -2900,6 +2891,29 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
+     * 模型伪造宿主 toolCallId：在挂起/执行前就结算成 {@code REJECTED_ARGUMENTS}，不发卡、不执行。
+     *
+     * <p>命名空间是确定性的（{@code host-}），不按 purpose/content 猜测来源；宿主自己的条目由
+     * {@code HostForm} 置 {@code hostIssued=true}，两者互不冒充。
+     */
+    private void settleHostToolCallIdRejected(String runId, PendingToolCall pending) {
+        String text = "工具调用 ID 属于宿主保留命名空间（" + PendingToolCall.HOST_TOOL_CALL_ID_NAMESPACE
+                + "），模型不得使用；本次未执行。";
+        pending.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+        pending.setOutcome(ToolOutcome.REJECTED.wire());
+        pending.setCode(PendingToolCall.CODE_HOST_TOOL_CALL_ID_RESERVED);
+        pending.setReason(PendingToolCall.CODE_HOST_TOOL_CALL_ID_RESERVED);
+        pending.setExecuted(false);
+        pending.setExecutedBy(null);
+        pending.setResolvedAtMs(System.currentTimeMillis());
+        pending.setResultText(text);
+        pending.setTranscriptSegmentRequired(false);
+        this.store.putPending(runId, pending);
+        log.warn("model tool call used the reserved host toolCallId namespace; rejected before persistence runId={} tool={} toolCallId={}",
+                runId, pending.getName(), pending.getToolCallId());
+    }
+
+    /**
      * 入参拒绝的<b>结算</b>（状态/码/原因/结果文本 + 落库 + WARN）；不发帧、不认领、不记台账。
      *
      * <p>复核结论<b>整份</b>带下去（含 {@code issues}）：拆成 code/message/reasons 再重建会把
@@ -4467,7 +4481,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 模型输入或调用顺序可由其下一拍纠正的零副作用拒绝，不产生用户可见工具帧。
      *
-     * <p>静默只覆盖 create_task 的初始未决引用、生成式表单的 schema/槽位拒绝，以及 {@code confirm_step} 的条件结构纠正；
+     * <p>静默只覆盖 create_task 的初始未决引用与生成式表单的 schema/槽位拒绝；
      * 条目、日志和模型回执全部保留。corrected 最终失败、表单回灌值不合法、用户拒绝/取消和真实执行失败不在此列。
      */
     private static boolean isSystemRejectedWithoutUserFrames(PendingToolCall pending) {
@@ -4475,12 +4489,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (TOOL_CREATE_TASK.equals(pending.getName())) {
             return CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(code);
         }
-        if (GenerativeFormRules.TOOL_NAME.equals(pending.getName())) {
-            return ErrorCodes.FORM_SCHEMA_REJECTED.equals(code)
-                    || ErrorCodes.FORM_SLOTS_ALREADY_KNOWN.equals(code);
-        }
-        return AiToolNames.CONFIRM_STEP.equals(pending.getName())
-                && (ErrorCodes.CONDITION_OPERATOR_UNKNOWN.equals(code)
+        return GenerativeFormRules.TOOL_NAME.equals(pending.getName())
+                && (ErrorCodes.FORM_SCHEMA_REJECTED.equals(code)
                 || ErrorCodes.FORM_SLOTS_ALREADY_KNOWN.equals(code));
     }
 

@@ -182,7 +182,7 @@ import {watchJob, type JobChannelState} from '@/utils/job-watch'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {confirmIrreversible} from '@/utils/confirm-irreversible'
-import {uiAbandonGuard, isUiAbandoned, uiAbandonedReply, uiStepAbandonedReply} from '@/utils/ui-lifetime'
+import {uiAbandonGuard, isUiAbandoned, uiAbandonedReply} from '@/utils/ui-lifetime'
 import {clearWizardDraft, loadWizardDraft, saveWizardDraft} from '@/utils/wizard-drafts'
 
 const {t, locale} = useI18n()
@@ -244,8 +244,8 @@ const confirmedSelection = ref<string[]>([])
  *
  * 为什么单独成一个事实：`restore_task` / 同页绑定只同步写 `workspace.taskId`，`/tasks/{id}`
  * 还在路上时本页的勾选集仍是空的。契约层据此等（`export.taskDetailReady` 探针，见
- * `utils/frontend-tools.ts` 的 `TASK_DETAIL_READY_PROBES`），否则紧随的 `confirm_step`
- * 会拿空选中集推进并向服务端落库（"AI 说按勾选导出，实际导出全量"）。
+ * `utils/frontend-tools.ts` 的 `TASK_DETAIL_READY_PROBES`），否则紧随的写类动作会拿空选中集
+ * 向服务端落库（"AI 说按勾选导出，实际导出全量"）。
  *
  * 口径：只在 `enterPage` **之后**置 true，且不等定义列表 / 结果文件 / 作业 / 表格引擎 / 编辑器。
  */
@@ -451,9 +451,9 @@ const jobErrorMessage = computed(() => {
 /**
  * 把页面选中集收敛进 workspace（AI 上下文 `extra.selectedDefs` 的唯一来源）。
  *
- * 为什么需要：手动勾选（`DefSelector` 的 v-model）与 AI 的 `select_definitions` 页面 handler
- * 都只改本页 `selectedDefs` ref 时，`workspace.selectedDefs` 仍停在 `enterPage` 时的值 ⇒
- * `buildContext().extra.selectedDefs` 永远滞后，模型看不到"用户刚勾了什么"。
+ * 为什么需要：手动勾选（`DefSelector` 的 v-model）与页面 handler 都只改本页 `selectedDefs`
+ * ref 时，`workspace.selectedDefs` 仍停在 `enterPage` 时的值 ⇒ `buildContext().extra.selectedDefs`
+ * 永远滞后，模型看不到"用户刚勾了什么"。
  *
  * **相等短路**（幂等收敛）：程序性恢复时 `loadTask` 在同一同步块内先赋 ref、紧接着
  * `enterPage({selectedDefs})`，watch 回调（flush: 'pre'）必然在其之后执行 ⇒ 此时工作区已等于
@@ -893,7 +893,7 @@ function fieldsOf(code: string): readonly ConfigField[] {
 }
 
 /**
- * `select_definitions` 的编码校验（按**当前**定义列表；判据与文案与契约层兜底同源，
+ * 配置选择的编码校验（按**当前**定义列表；判据与文案与契约层兜底同源，
  * 见 `utils/definition-codes`）。
  *
  * @returns `null` = 全部编码可用；否则为可直接回灌的失败原因（点名无效码 + 可用码清单）
@@ -1534,7 +1534,7 @@ interface StepAdvanceOutcome {
 }
 
 /**
- * 推进到目标步骤（界面「下一步」与 AI `confirm_step` 共用）。
+ * 推进到目标步骤（界面「上一步 / 下一步」唯一入口）。
  *
  * @param guard 存活判据（AI 通道的预算到点 / 停止）：落库 await 之后、写步骤之前再问一次 ——
  *   已作废 ⇒ 不切步骤、不写工作区（"超时/已停止"不得被迟到的步骤推进推翻）。
@@ -2574,7 +2574,6 @@ async function saveEdits(): Promise<SaveOutcome> {
 
 const HANDLER_NAMES = [
   'export.selectDefs',
-  'export.nextStep',
   // AI 触发 start_export 后把作业绑进本页跟踪面
   'export.syncJob',
   // 任务详情就绪探针（只读）：契约层导航/幂等判据据此等"选中集/步骤已恢复"
@@ -2822,63 +2821,6 @@ function registerHandlers(): void {
     return `已同步导出作业 #${jobId}（${job.status}）到导出向导${stepNote}`
   })
 
-  // 补丁②：AI 工作区动作 confirm_step 的页面实现（推进到下一步；与用户点「下一步」同路径）
-  registerPageHandler('export.nextStep', async (payload, lifetime) => {
-    // 只读态拦在 goStep 之前 —— 已结束任务不得借 AI 通道推进步骤（零写）
-    if (isReadOnly.value) {
-      return {ok: false, reason: '任务已结束，仅供查看，不能推进步骤'}
-    }
-    // 预算到点 / 本轮已停止 ⇒ 本 handler 一律零写（步骤、工作区都不动）
-    if (isUiAbandoned(lifetime)) {
-      return uiAbandonedReply('推进步骤')
-    }
-    const target = typeof payload.step === 'string' && payload.step !== '' ? payload.step : null
-    const index = target ? STEP_KEYS.indexOf(target as (typeof STEP_KEYS)[number]) : stepIndex.value + 1
-    if (index < 0 || index >= STEP_KEYS.length) {
-      return {ok: false, reason: `步骤 ${payload.step ?? index} 不在导出向导范围内（可选：${STEP_KEYS.join('、')}）`}
-    }
-    if (index === stepIndex.value) {
-      return `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」步骤，本次未重复推进，也未触发写回。`
-    }
-    // SELECT_DEFS → EXPORT：与人工「下一步」同一条路径 —— 保存选择成功后打开筛选，
-    // 不提前切步；作业由确认后的真实启动创建，步骤再由服务端写入 EXPORT。
-    if (stepIndex.value === 0 && index === 1) {
-      const opened = await saveSelectionAndOpenFilter(uiAbandonGuard(lifetime))
-      if (!opened.ok) {
-        if (isUiAbandoned(lifetime)) {
-          return uiStepAbandonedReply(opened.reason)
-        }
-        return {
-          ok: false,
-          reason: `筛选未打开：${opened.reason ?? '保存当前配置选择失败'}。选择仍保留在`
-              + `「${stepLabel(STEP_KEYS[0])}」，请提示用户核对后重试。`
-        }
-      }
-      return '已保存配置选择并打开筛选设置（导出作业尚未启动，需用户确认后才会创建）'
-    }
-    // 取 goStep 真实结局再回灌 —— persist 失败阻断推进
-    // 时必须如实说"未推进"，否则模型会带着假的成功语义继续往下走。
-    // guard：落库 await 之后若已作废（超时/停止），goStep 停在原步、不写工作区。
-    const advanced = await goStep(index, uiAbandonGuard(lifetime))
-    if (!advanced.ok) {
-      // 作废（预算到点/停止）不是"数据/网络问题" —— 不得追加重试/改数据的指引；
-      // 但也不得丢掉 goStep/persist 已经给出的真实原因（"已提交、未写工作区"）。
-      if (isUiAbandoned(lifetime)) {
-        return uiStepAbandonedReply(advanced.reason)
-      }
-      // 结构化失败原样上报（A3 解读支）——不得返回字符串：字符串走「兼容⇒ok」会让卡面 tag
-      // 显示「已成功」而卡内文写「步骤未推进」，卡面与回灌自相矛盾（复核 I1）。
-      return {
-        ok: false,
-        reason: `步骤未推进：${advanced.reason ?? '保存当前步骤数据失败'}。界面仍停在「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」，`
-            + '请提示用户核对网络后重试，或手动在界面上操作。'
-      }
-    }
-    if (advanced.syncWarning) {
-      return `已推进到导出向导步骤「${stepLabel(STEP_KEYS[index])}」（${advanced.syncWarning}）。`
-    }
-    return `已推进到导出向导步骤「${stepLabel(STEP_KEYS[index])}」`
-  })
   registerPageHandler('export.selectDefs', async (payload, lifetime) => {
     // 只读态不改变所选配置项：只读态下选中集与工作区均不再写入。
     if (isReadOnly.value) {
@@ -3092,7 +3034,7 @@ async function createAndBindTask(): Promise<void> {
  * 契约联动：AI 侧 `navigate_to(page="export", taskId=N)` 经 `restore_task`
  * **只改路由 query**；同一路由记录下本组件不会重建（onMounted 不再执行），于是任务绑定
  * 必须由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null，
- * 紧随的 `select_definitions` 会被 needsTask 判成"当前没有进行中的任务"（实测复现）。
+ * 紧随的页面动作与上下文都会指向旧任务。
  *
  * 绑定走 {@link applyTaskBinding}（与跨任务执行器同一条链路）：先同步绑 workspace
  * （与 onMounted 同序），再拉详情与导出结果；AI 侧的"绑定完成"判据因此立刻成立，
@@ -3115,13 +3057,37 @@ watch(selectedDefs, () => {
   syncSelectedDefsToWorkspace()
 })
 
+/**
+ * AI 选择卡提交后的只读同步：`stores/ai.ts` 把后端已写入的权威任务选择镜像进
+ * `workspace.selectedDefs`，页面在这里跟随该值 —— **不**反向落库、不触发自动保存。
+ *
+ * 页面存在更晚的未保存编辑（当前选择 ≠ 已确认快照）时不覆盖页面值：用户提交后仍在页面上改选，
+ * 更晚的人工编辑优先。但权威基线必须前进到本次同步值，并按新基线重写 pending 草稿 ——
+ * 否则刷新时 `readRestoredSelection` 会因草稿 confirmed 仍是旧值而丢弃用户更新后的 pending。
+ */
+watch(() => workspace.selectedDefs, (codes) => {
+  if (sameCodeSet(selectedDefs.value, codes)) {
+    return
+  }
+  if (!sameCodeSet(selectedDefs.value, confirmedSelection.value)) {
+    confirmedSelection.value = [...codes]
+    const forTask = taskId.value
+    if (forTask !== null) {
+      saveSelectionDraft(forTask, selectedDefs.value)
+    }
+    return
+  }
+  selectedDefs.value = [...codes]
+  confirmedSelection.value = [...codes]
+})
+
 // 未初始化时的默认值（候选优先，其次全选；不写库）；恢复/切换任务或 AI 候选晚到后重新判定。
 watch([taskDetailReady, defs, defsLoading, isReadOnly, stepIndex, () => ai.messages], () => {
   applyDefaultSelectionIfDue()
 })
 
 /**
- * 契约联动：外部（AI 经 `ui_event.goto_step` → 契约层）改了工作区步骤时，页面跟随。
+ * 契约联动：外部改了工作区步骤时，页面跟随。
  *
  * 只读 `workspace.step`，不反向写回（用户切步走 goStep），因此不会形成回环。
  */

@@ -2,15 +2,14 @@
  * 测试扩充 V4 · C7 权限关闸（前端断言）。
  *
  * <p>两格 = 全局停用（`AI_UNAVAILABLE`，本仓等价于「无可用 provider / key 缺失」，没有 `app.ai.enabled`
- * 这种总开关）· 只读任务写动词拒执（F6 五处 + `goto_step`）。
+ * 这种总开关）· 只读任务写动词拒执（F6 各处）。
  *
- * <p>与既有覆盖的分界：`goto-step-readonly-guard.spec.ts` 只锁 `goto_step` 一条；
- * 本文件锁**只读写事件一次性矩阵**在工作区动作上的呈现。
+ * <p>与既有覆盖的分界：`workspace-cancel-job-readonly-guard.spec.ts` 只锁 `cancel_job` 一条；
+ * 本文件锁**只读写事件矩阵**在工作区动作上的呈现。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import type { UiEvent } from '@/types/tools'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { useWorkspaceStore, dispatchUiEvent } from '@/stores/workspace'
@@ -142,31 +141,23 @@ describe('C7-01 全局停用：不可用时发不出去，且原因如实上屏'
   }, 20_000)
 })
 
-describe('C7-02 只读任务：五条写事件 + 跳步骤一律拒执、零 API', () => {
-  it('CANCELLED 任务 ⇒ select_defs / cancel_job 全部 fail 且零副作用', async () => {
+describe('C7-02 只读任务：写事件一律拒执、零 API', () => {
+  it('CANCELLED 任务 ⇒ cancel_job fail 且零副作用', async () => {
     const workspace = useWorkspaceStore()
     workspace.taskId = '7'
     workspace.taskType = 'EXPORT'
     workspace.taskStatus = 'CANCELLED'
 
-    const cases: Array<{ event: UiEvent; expect: string }> = [
-      { event: { type: 'select_defs', task: 'export', defCodes: ['A', 'B'] }, expect: '未变更所选配置项' },
-      { event: { type: 'cancel_job', jobId: 11 }, expect: '未取消作业' }
-    ]
+    const result = await dispatchUiEvent({ type: 'cancel_job', jobId: 11 })
 
-    for (const item of cases) {
-      const result = await dispatchUiEvent(item.event)
-      expect(result.handled, item.event.type).toBe(false)
-      expect(result.message, item.event.type).toContain('任务已结束')
-      expect(result.message, item.event.type).toContain(item.expect)
-    }
-
-    expect(api.selectDefs).not.toHaveBeenCalled()
+    expect(result.handled).toBe(false)
+    expect(result.message).toContain('任务已结束')
+    expect(result.message).toContain('未取消作业')
     expect(api.setImportMode).not.toHaveBeenCalled()
     expect(api.createJob).not.toHaveBeenCalled()
     expect(taskStore.cancelJob).not.toHaveBeenCalled()
     // 只读壳里的写事件不写工作区动作（模型下一轮读不到"已改动"的假事实）
-    expect(workspace.recentActions.filter((action) => action.source === 'AI')).toHaveLength(5)
+    expect(workspace.recentActions.filter((action) => action.source === 'AI')).toHaveLength(1)
     expect(workspace.recentActions.every((action) => action.summary.includes('任务已结束'))).toBe(true)
   })
 })

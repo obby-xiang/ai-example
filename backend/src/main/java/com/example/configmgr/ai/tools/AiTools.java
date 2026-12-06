@@ -66,7 +66,7 @@ import java.util.stream.Collectors;
  * 机制见 {@code gate/ConfirmGate}，无需工具名清单）；确认门<b>不再超时</b>
  * ——一直等到用户批准/拒绝/取消；</li>
  * <li><b>前端指令</b>：{@code download_export_files} /
- * {@code navigate_to} / {@code select_definitions} / {@code confirm_step} / {@code generative_form}
+ * {@code navigate_to} / {@code generative_form}
  * （{@code @ToolChannel(FRONTEND)}）—— 副作用在浏览器里，后端方法体是哨兵桩，
  * 由 {@code SpToolCallingManager} 挂起并由 {@code POST /api/ai/frontend-tool-result} 回灌结果。
  * 其中 {@code generative_form}（DC-15）额外挂了两道后端闸门（schema 白名单校验 / 回灌类型复核），
@@ -74,7 +74,7 @@ import java.util.stream.Collectors;
  * </ul>
  *
  * <h2>工作区动作</h2>
- * {@code navigate_to} / {@code select_definitions} / {@code confirm_step} 通过既有前端通道驱动向导。
+ * {@code navigate_to} 通过既有前端通道驱动向导。
  * 配置选择只在 SELECT_DEFS/UPLOAD 披露，步骤推进在整个任务内披露；导出筛选值由启动确认卡承载，
  * 不再提供独立的条件工具。工具批之间按真实结果刷新页面、任务与权威步骤，下一跳重新计算披露面。
  *
@@ -423,7 +423,7 @@ public class AiTools {
      * <p><b>为什么需要它</b>：S44d 的 V2/V3 实测里 AI 只能 {@code list_tasks} 选已有任务，
      * 空任务中心的"帮我新建一个导出任务并导出 CONFIG_CODE"走不通。
      * 补齐后的链路：{@code create_task} → {@code navigate_to(page, taskId)}
-     * → {@code select_definitions} → 筛选启动确认卡 → {@code start_export}。
+     * → 宿主配置选择卡 → 筛选启动确认卡 → {@code start_export}。
      *
      * <p><b>披露范围（{@code *}）</b>：任务中心、任意业务页面以及没有显式工作区上下文的场景都可创建任务；
      * 已有任务或已完成任务页面也可按用户要求另建一条，无需先导航回任务中心。
@@ -448,13 +448,13 @@ public class AiTools {
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
     @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出任务时直接调用，不要先用目录查询或文字追问代替创建。"
-            + "需要任务类型 type（EXPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。"
+            + "固定创建 EXPORT 任务；可选 title、必传 defCodes 数组（未提及配置时显式传 []）；必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。"
             + "defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时查已披露字段元数据或用既有澄清机制；fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段的兜底，不得省略条件或清空 fields。"
             + "单配置条件 entry 保持 fieldCode/operator/value；多配置专属条件必须额外带属于 defCodes 的 defCode，同配置同字段不得重复；公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置，不支持时必须拒绝。"
             + "公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。"
             + "字段必须属于目标配置的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理。公共 taxCalcCommunityCode 也接受 EQ+单个字符串，宿主确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名，部分或歧义引用必须澄清。"
             + "defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。"
-            + "标题不追问，缺省按类型生成；类型无法判断时才用 TASK_TYPE 表单。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。"
+            + "标题不追问，缺省按导出任务生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。"
             + "未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。"
             + "完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，SUSPENDED 不得提前 DONE。",
             resultConverter = PlainTextToolResultConverter.class)
@@ -462,18 +462,13 @@ public class AiTools {
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
     @ToolCategory(ToolMeta.Category.W)
     public String createTask(
-            @ToolParam(description = "任务类型：EXPORT（导出配置）") String type,
-            @ToolParam(description = "任务标题，不传则按类型生成默认标题", required = false) String title,
+            @ToolParam(description = "任务标题，不传则按导出任务生成默认标题", required = false) String title,
             @ToolParam(description = "必传：配置定义编码或名称的结构化数组，例如 [\"CONFIG_CODE\"]；未提及时显式传 []，提及时保留引用并由宿主解析，仅作宿主槽位候选，不在创建时隐式落库", required = true) String[] defCodes,
             @ToolParam(description = "EXPORT 必传的条件对象；无筛选传 {}，缺失或 null 不表示明确全量。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底；字段未知时查已披露元数据或用既有澄清", required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "是否另建独立任务；省略或 false 表示可续接当前任务", required = false) Boolean independent,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
             ToolContext toolContext) {
-        Task.TaskType taskType = parseTaskType(type);
-        if (taskType != Task.TaskType.EXPORT) {
-            throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                    "Invalid task type (supported: EXPORT)");
-        }
+        Task.TaskType taskType = Task.TaskType.EXPORT;
         String effectiveTitle = TaskService.effectiveCreateTitle(taskType, title);
         boolean shouldOpenWizard = BooleanUtils.isNotFalse(openWizard);
         Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
@@ -491,15 +486,6 @@ public class AiTools {
         } catch (Exception e) {
             throw new CodedIllegalStateException(ErrorCodes.TOOL_EXECUTION_FAILED,
                     "Failed to create the task; verify the current task state and retry, or contact an administrator", e);
-        }
-    }
-
-    private static Task.TaskType parseTaskType(String type) {
-        try {
-            return Task.TaskType.valueOf(StringUtils.upperCase(StringUtils.trimToEmpty(type)));
-        } catch (IllegalArgumentException e) {
-            throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                    "Invalid task type (supported: EXPORT)");
         }
     }
 
@@ -535,11 +521,6 @@ public class AiTools {
         }
         return task.getItems().stream().map(item -> item.getDefCode())
                 .collect(Collectors.joining("、", "当前任务条目：", "。"));
-    }
-
-    public String createTask(String type, String title, String[] defCodes, CreateTaskFieldQueryCondition conditions,
-                             ToolContext toolContext) {
-        return createTask(type, title, defCodes, conditions, null, null, toolContext);
     }
 
     private static String stringOf(Object value) {
@@ -653,39 +634,6 @@ public class AiTools {
     }
 
     /**
-     * 选择配置项（勾选态写入）。
-     *
-     * <p><b>风险档 {@code WRITE}</b>：本工具改的是任务的
-     * 工作选择 —— 勾选结果决定后续导出处理哪些配置项。它<b>可逆、可见、可重选</b>，且真正的数据出口
-     * （{@code start_export}）有 DANGER 确认门，
-     * 因此按实际后果分级为 {@code WRITE}、<b>不进确认门</b>（多弹一次卡只是无意义打扰；
-     * 且 FRONTEND 通道优先，DANGER 在这里也只会变成"标注了却不生效"的失真）。
-     *
-     * <p><b>草案口径</b>：勾选只形成<b>前端草案</b>
-     * （AI 对话候选存 Redis 会话），不在调用时写业务条目；导出选择成功后由宿主复用任务服务持久化并
-     * 直接生成筛选启动卡。
-     *
-     * <p><b>下发前的硬校验</b>（{@code ai/tool/WizardActionGuard}）：未知顶层键、空 {@code codes}、
-     * 小写/未知 {@code mode}（前端会把 {@code "add"} 静默当成 REPLACE）、不存在的配置定义编码
-     * ⇒ <b>不挂起、不下发</b>，只回填逐条原因（fail-closed）。
-     */
-    @Tool(name = AiToolNames.SELECT_DEFINITIONS, description = "在工作区勾选配置项（前端执行；导出选择成功后由宿主持久化）。"
-            + "前置：已打开导出向导并绑定 taskId，且当前在「选择配置」步（SELECT_DEFS）—— 只在它被披露的步骤调用。"
-            + "选择项优先用本工具，不要用开放式文字询问。用户已明确配置定义时直接调用，不用表单重复询问"
-            + "（编码、中文名称/别名、或已用 list_config_defs / get_config_def 确认的映射都算已明确）。"
-            + "导出选择成功后直接生成筛选启动确认卡，不要再调用 confirm_step。"
-            + "勾选后不要声称已写入业务库：导出由宿主在选择成功后持久化。")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_SELECT_DEFS)
-    @ToolRisk(ToolMeta.RiskLevel.WRITE)
-    @ToolCategory(ToolMeta.Category.U)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String selectDefinitions(
-            @ToolParam(description = "配置定义编码列表") String[] codes,
-            @ToolParam(description = "选择模式：REPLACE（替换，默认）/ ADD（追加）", required = false) String mode) {
-        return FRONTEND_STUB;
-    }
-
-    /**
      * create_task 的导出创建条件；只暴露执行器支持的 fields 契约。
      */
     public record CreateTaskFieldQueryCondition(
@@ -702,30 +650,6 @@ public class AiTools {
             @JsonProperty("value") @ToolParam(description = "条件值（文本/数字）；EMPTY/NOT_EMPTY 不传，IN 传字符串数组", required = false) Object value) {
     }
 
-    /**
-     * 推进向导步骤。风险等级为 {@code WRITE}：步骤推进是显式动作。
-     *
-     * <p>
-     * <b>不加确认门</b>：本工具是 {@code FRONTEND} 通道，{@code SpToolCallingManager#kindOf}
-     * 通道判定优先于风险等级，WRITE 不会触发后端确认卡；用户点页面「下一步」与 AI 调用
-     * {@code confirm_step} 仍是同一条路径。回执必须如实说明实际写回了哪些配置项。
-     */
-    @Tool(name = AiToolNames.CONFIRM_STEP, description = "确认并推进向导步骤（前端执行），需已导航到导出向导；本工具只推进步骤，不启动作业。"
-            + "默认不传 step，只前进一步；合法目标步骤仍须完成必经步骤。导出步骤为 SELECT_DEFS/EXPORT。"
-            + "前置：当前步骤校验通过。只推进到目标步骤时，目标达成即可收尾；完整执行时下一批按最新披露继续，不要在同一批里连续推进。"
-            + "推进失败即停，如实说明原因与当前步骤，不要重试推进或跳步。"
-            + "导出选择成功后由宿主直接进入 EXPORT 并生成筛选启动确认卡，不要再为此调用本工具；"
-            + "筛选启动确认卡核对当前草案并冻结输入，本工具不代替启动确认。"
-            + "本工具必须单独成批，同一批里的其它调用不得与它混用。")
-    @ToolScope(AiToolNames.SCOPE_TASK_EXPORT)
-    @ToolRisk(ToolMeta.RiskLevel.WRITE)
-    @ToolCategory(ToolMeta.Category.U)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String confirmStep(
-            @ToolParam(description = "目标步骤（可选）：导出向导只能 SELECT_DEFS/EXPORT。不传则推进到下一步", required = false) String step) {
-        return FRONTEND_STUB;
-    }
-
     // ==================== 生成式表单（DC-15：限定形态生成式 UI 的后端工具） ====================
 
     /**
@@ -736,8 +660,8 @@ public class AiTools {
     @Tool(name = AiToolNames.GENERATIVE_FORM, description = "在对话内渲染结构化表单并等待用户填写，只用于真实信息缺口，不用于已知信息、预填确认或取消后自动重问。"
             + "form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，"
             + "scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。"
-            + "purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT 单选；导出筛选值在启动确认卡中核对，不使用本工具收集。"
-            + "配置项已明确时直接使用 select_definitions。字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，"
+            + "purpose 必须对应实际用途；配置选择由宿主选择卡完成，不使用本工具收集。导出筛选值在启动确认卡中核对，不使用本工具收集。"
+            + "字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，"
             + "禁止 HTML、脚本和自定义属性；attachment 只能由用户上传，不得预填。"
             + "披露时保留完整当前 Schema 和联动能力，高级联动仍受后端白名单与闭集数据源校验。表单只收集值，不推进向导步骤；"
             + "用户提交后的字段值在统一信封 message 中，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。"
@@ -762,17 +686,15 @@ public class AiTools {
      * 恰恰要求看得见它们。两者的属性名由用例对账锁定（防止改了 record 却忘了白名单）。
      *
      * @param scenario 场景：{@code CLARIFY}（信息不足时澄清）
-     * @param purpose  用途：{@code SELECT_DEFINITIONS}/{@code TASK_TYPE}/{@code GENERAL_CLARIFY}
+     * @param purpose  用途：{@code GENERAL_CLARIFY}（配置选择由宿主选择卡完成，不走本工具）
      *                 （可选，缺省 {@code GENERAL_CLARIFY}；宿主按它判断槽位是否已齐）
      * @param title    表单标题（可选）
      * @param fields   字段列表（1..20）
      */
     public record FormSpec(
             @ToolParam(description = "场景：只能是 CLARIFY（信息不足时向用户澄清），不得使用 FILTER 或其它值") String scenario,
-            @ToolParam(description = "用途（选择/类型表单必须显式给）：SELECT_DEFINITIONS（收集配置项选择）/ "
-                    + "TASK_TYPE（收集任务类型：只在类型未知时，单个 enum 单选 EXPORT/IMPORT）/ "
-                    + "GENERAL_CLARIFY（通用澄清，缺省）。宿主按用途判断槽位是否已齐，"
-                    + "禁止靠标题猜用途", required = false) String purpose,
+            @ToolParam(description = "用途：GENERAL_CLARIFY（通用澄清，缺省）；配置选择由宿主选择卡完成，"
+                    + "不使用本工具。宿主按用途判断槽位是否已齐，禁止靠标题猜用途", required = false) String purpose,
             @ToolParam(description = "表单标题（可选，≤100 字符）", required = false) String title,
             @ToolParam(description = "字段列表（1..20 个）") List<FormField> fields) {
 

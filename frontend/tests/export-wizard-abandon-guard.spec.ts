@@ -2,16 +2,14 @@
  * 导出向导页面能力的"作废后零写"回归锁（2026-10-29）。
  *
  * 页面 handler 拿到 `UiEventLifetime`（第二参数）后，必须在**入口**与**每个 await 之后**
- * 读它：预算到点或用户停止 ⇒ 不写选中集 / 筛选输入 / 工作区 / 步骤。本文件覆盖三条可达写入口
- * （selectDefs / nextStep / filterLaunch）与一条在途路径（confirm_step 落库 await 期间停止）。
+ * 读它：预算到点或用户停止 ⇒ 不写选中集 / 筛选输入 / 工作区 / 步骤。本文件覆盖仍可达的
+ * 写入口（selectDefs / filterLaunch / openEditor）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExportWizardView from '@/views/ExportWizardView.vue'
-import { executeFrontendTool } from '@/utils/frontend-tools'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
-import { useAiStore } from '@/stores/ai'
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -133,19 +131,6 @@ describe('R1 入口即作废：三条写入口零写', () => {
     expect(workspace.selectedDefs).toEqual(before)
   })
 
-  it('export.nextStep：作废 ⇒ 零落库、零步骤推进（工作区 step 不变）', async () => {
-    await mountWizard()
-    const workspace = useWorkspaceStore()
-    const before = workspace.step
-
-    const reply = await getPageHandler('export.nextStep')?.({ step: 'EXPORT' }, abandonedLifetime)
-
-    expect(reply).toMatchObject({ ok: false })
-    expect(api.selectDefs).not.toHaveBeenCalled()
-    expect(api.goToStep).not.toHaveBeenCalled()
-    expect(workspace.step).toBe(before)
-  })
-
   it('相邻对照：同一 handler 不传 lifetime（用户手点/直调）照常工作', async () => {
     await mountWizard()
     const workspace = useWorkspaceStore()
@@ -157,62 +142,8 @@ describe('R1 入口即作废：三条写入口零写', () => {
   })
 })
 
-describe('R2 在途作废：confirm_step 落库 await 期间停止 ⇒ 不切步骤、不写工作区', () => {
-  it('stop() 后落库返回 ⇒ goStep 停在原步（零 setStep / 零 goToStep）', async () => {
-    await mountWizard()
-    const workspace = useWorkspaceStore()
-    const before = workspace.step
-
-    let releaseSelect: () => void = () => {}
-    api.selectDefs.mockImplementation(() => new Promise<void>((resolve) => {
-      releaseSelect = resolve
-    }))
-
-    const store = useAiStore()
-    store.$patch({ loading: true, activeRunId: 'run-1' })
-    const pending = executeFrontendTool({ name: 'confirm_step', args: { step: 'EXPORT' }, budgetMs: 5_000 })
-    // 等 persistStepData 进入 selectDefs 的 await
-    await vi.waitFor(() => {
-      expect(api.selectDefs).toHaveBeenCalled()
-    })
-
-    await store.stop()
-    releaseSelect()
-    await pending
-
-    expect(workspace.step).toBe(before)
-    expect(api.goToStep).not.toHaveBeenCalled()
-  })
-})
-
 describe('R4 作废后的收尾复查与文案（复审 Minor-2/4）', () => {
-  it('export.openEditor：ensureTaskBoundForTool await 后复用 guard ⇒ 不切标签页，回执是作废而非结果缺失', async () => {
-    await mountWizard()
-    const handler = getPageHandler('export.openEditor')
-    expect(handler).not.toBeNull()
-
-    let releaseTask: (value: unknown) => void = () => {}
-    api.getTask.mockImplementation((id: number) => (id === 8
-      ? new Promise((resolve) => {
-        releaseTask = resolve
-      })
-      : Promise.resolve(exportTask())))
-
-    const lifetime = { abandoned: false }
-    const pending = handler?.({ taskId: 8, defCode: 'CURRENCY' }, lifetime)
-    await vi.waitFor(() => {
-      expect(api.getTask).toHaveBeenCalledWith(8)
-    })
-
-    lifetime.abandoned = true
-    releaseTask({ ...exportTask(), id: 8 })
-    const reply = await pending
-
-    expect(reply).toMatchObject({ ok: false })
-    expect((reply as { reason: string }).reason).toContain('本次未打开在线编辑器')
-  })
-
-  it('export.nextStep：goStep 期间作废 ⇒ 回执不作"数据/网络"归因', async () => {
+  it('export.selectDefs：落库 await 期间作废 ⇒ 保留真实保存事实，不误报失败', async () => {
     await mountWizard()
     let releaseSelect: (value: unknown) => void = () => {}
     api.selectDefs.mockImplementation(() => new Promise((resolve) => {
@@ -220,7 +151,7 @@ describe('R4 作废后的收尾复查与文案（复审 Minor-2/4）', () => {
     }))
 
     const lifetime = { abandoned: false }
-    const pending = getPageHandler('export.nextStep')?.({ step: 'EXPORT' }, lifetime)
+    const pending = getPageHandler('export.selectDefs')?.({ defCodes: ['CURRENCY'] }, lifetime)
     await vi.waitFor(() => {
       expect(api.selectDefs).toHaveBeenCalled()
     })
@@ -229,10 +160,9 @@ describe('R4 作废后的收尾复查与文案（复审 Minor-2/4）', () => {
     releaseSelect({})
     const reply = await pending
 
-    expect(reply).toMatchObject({ ok: false })
-    const reason = (reply as { reason: string }).reason
-    expect(reason).toContain('预算已到点或本轮已停止')
-    expect(reason).not.toContain('核对网络')
-    expect(reason).not.toContain('手动在界面上操作')
+    // 已真实落库：作废只阻止页面同步，不得伪称保存失败
+    expect(typeof reply).toBe('string')
+    expect(String(reply)).toContain('已保存到任务 #7')
+    expect(String(reply)).toContain('本轮已停止')
   })
 })

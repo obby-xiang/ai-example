@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  * <caption>表单级属性（{@code form}）</caption>
  * <tr><th>属性</th><th>必填</th><th>约束</th></tr>
  * <tr><td>{@code scenario}</td><td>是</td><td>{@code CLARIFY}（询问澄清）</td></tr>
- * <tr><td>{@code purpose}</td><td>否</td><td>{@code SELECT_DEFINITIONS}（收集配置项选择）/ {@code TASK_TYPE}（收集任务类型，固定为单个 enum 单选 EXPORT）/ {@code GENERAL_CLARIFY}（通用澄清）；缺省固定为 GENERAL_CLARIFY，形状约束只对显式 purpose 生效</td></tr>
+ * <tr><td>{@code purpose}</td><td>否</td><td>{@code SELECT_DEFINITIONS}（宿主配置选择卡）/ {@code GENERAL_CLARIFY}（通用澄清）；缺省固定为 GENERAL_CLARIFY</td></tr>
  * <tr><td>{@code title}</td><td>否</td><td>文本 ≤ {@value #MAX_TITLE_CHARS} 字符</td></tr>
  * <tr><td>{@code fields}</td><td>是</td><td>1..{@value #MAX_FIELDS} 个字段</td></tr>
  * </table>
@@ -123,23 +123,11 @@ public final class GenerativeFormRules {
     public static final String PURPOSE_SELECT_DEFINITIONS = FormPurposes.SELECT_DEFINITIONS;
 
     /**
-     * 收集<b>任务类型</b>的用途（2026-10-29 闭环批）：只在类型未知时下发，
-     * 形状固定为"单个 enum 单选 {@code EXPORT}"（见 {@link #taskTypeShapeIssues}）——
-     * 用自由文本问类型等于把结构化缺口退回文字反问。
-     */
-    public static final String PURPOSE_TASK_TYPE = FormPurposes.TASK_TYPE;
-
-    /**
      * 缺省用途：兼容既有 {@code generative_form} 调用（它们没有 purpose 字段）。
      */
     public static final String DEFAULT_PURPOSE = FormPurposes.DEFAULT;
 
     public static final List<String> FORM_PURPOSES = FormPurposes.ALL;
-
-    /**
-     * 任务类型表单的选项闭集（与 {@code Task.TaskType} 同名）。
-     */
-    public static final List<String> TASK_TYPES = List.of("EXPORT");
 
     public static final Set<String> FORM_ATTRIBUTES = Set.of("scenario", "purpose", "title", "fields");
 
@@ -394,7 +382,6 @@ public final class GenerativeFormRules {
                     "purpose 只能取 " + String.join("/", FORM_PURPOSES) + " 之一（缺省 = "
                             + DEFAULT_PURPOSE + "）；实际：" + purpose));
         }
-        issues.addAll(purposeShapeIssues(form));
         return issues;
     }
 
@@ -570,56 +557,6 @@ public final class GenerativeFormRules {
 
     private static FormIssue snapshotInvalid(String message) {
         return FormIssue.form(FormIssueCodes.RESULT_DISPLAY_SNAPSHOT_INVALID, message);
-    }
-
-    // ── purpose 专属的表单形状（2026-10-29 闭环批） ─────────────────────────
-
-    /**
-     * 显式 {@code purpose} 决定的表单形状：<b>只对显式给出的 purpose</b>生效
-     * （缺省 purpose 仍固定为 GENERAL_CLARIFY，通用澄清表单不受新形状约束）。
-     *
-     * <ul>
-     * <li>{@code TASK_TYPE}：恰好 1 个 {@code enum} 字段，选项正好 {@code EXPORT}。</li>
-     * </ul>
-     *
-     * <p>形状不合规 = <b>schema 级拒绝</b>（零副作用：表单不下发、不挂起），模型改一版即可用。
-     */
-    private static List<FormIssue> purposeShapeIssues(JsonNode form) {
-        String purpose = FormPurposes.explicit(form);
-        JsonNode fields = form.get("fields");
-        if (purpose == null || fields == null || !fields.isArray() || fields.isEmpty()) {
-            // 缺 fields / 空 fields 由既有规则报，这里不重复
-            return List.of();
-        }
-        if (PURPOSE_TASK_TYPE.equals(purpose)) {
-            return taskTypeShapeIssues(fields);
-        }
-        return List.of();
-    }
-
-    private static List<FormIssue> taskTypeShapeIssues(JsonNode fields) {
-        List<FormIssue> issues = new ArrayList<>();
-        if (fields.size() != 1) {
-            issues.add(FormIssue.form(FormIssueCodes.FORM_FIELDS_TOO_MANY,
-                    "purpose=TASK_TYPE 的表单只允许 1 个字段（任务类型的单个单选），实际 " + fields.size() + " 个"));
-            return issues;
-        }
-        JsonNode field = fields.get(0);
-        String at = fieldKeyOrIndex(field, 0);
-        String type = textOrNull(field.get("type"));
-        if (!"enum".equals(type)) {
-            issues.add(FormIssue.field(at, FormIssueCodes.FIELD_TYPE_UNSUPPORTED,
-                    "purpose=TASK_TYPE 的字段类型必须是 enum（单个单选；自由文本等于文字反问，多选会得到多个类型），实际 type="
-                            + type));
-            return issues;
-        }
-        List<String> options = optionValues(field);
-        if (options.size() != TASK_TYPES.size() || !options.containsAll(TASK_TYPES)) {
-            issues.add(FormIssue.field(at, FormIssueCodes.FIELD_ATTRIBUTE_INVALID,
-                    "purpose=TASK_TYPE 的选项必须正好是 " + String.join("/", TASK_TYPES) + "（实际："
-                            + (options.isEmpty() ? "无" : String.join("/", options)) + "）"));
-        }
-        return issues;
     }
 
     /**

@@ -556,7 +556,7 @@ class TranscriptEntriesTest {
 		PendingToolCall pending = exportConfirmation(completeExportArguments());
 		pending.setStatus(PendingToolCall.PENDING);
 		PendingToolCall otherConfirm = exportConfirmation(completeExportArguments());
-		otherConfirm.setName("confirm_step");
+		otherConfirm.setName("start_export");
 		otherConfirm.setStatus(PendingToolCall.APPROVED);
 
 		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.PENDING))

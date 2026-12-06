@@ -53,7 +53,7 @@ import static org.mockito.Mockito.when;
  * 生成式表单的<b>系统拒绝</b>（schema 白名单 {@code FORM_SCHEMA_REJECTED} 与槽位放行
  * {@link ErrorCodes#FORM_SLOTS_ALREADY_KNOWN}）静默用户可见的工具帧，其余三面<b>一字不改</b>：
  * 条目仍是 {@code REJECTED_ARGUMENTS} + 同名 code（审计/幂等/排障可查）、日志照旧 WARN、
- * 模型照旧收到结构化的纠正回执（含"下一步直接调 select_definitions"的指引）。
+ * 模型照旧收到结构化的纠正回执（含"等待宿主选择卡"的指引）。
  * schema 那一半的用例见 {@link GenerativeFormSchemaRejectSilenceTest}。
  *
  * <p>两条反向用例钉住"不修复过度"：①槽位未知/歧义 ⇒ 表单照旧下发（挂起 + 请求帧 + 工具卡全在）；
@@ -133,7 +133,7 @@ class FormSlotSilenceTest {
 		// ③ 模型仍收到纠正回执（含码与人话指引）：静默的是用户帧，不是给模型的事实
 		String modelReceipt = toolResponseData(result);
 		assertThat(modelReceipt).contains(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-		assertThat(modelReceipt).contains("select_definitions");
+		assertThat(modelReceipt).contains("宿主的配置选择卡");
 	}
 
 	@Test
@@ -159,20 +159,6 @@ class FormSlotSilenceTest {
 		assertThat(this.store.archivedTypes(RUN_ID)).contains("tool_start", "frontend_tool_result");
 		assertThat(this.store.pending(RUN_ID, CALL_ID).getCode()).isEqualTo("SOME_OTHER_ARGUMENT_REJECTION");
 		assertThat(this.store.pending(RUN_ID, CALL_ID).asMap()).containsEntry("transcriptSegmentRequired", true);
-	}
-
-	@Test
-	void conditionOperatorUnknownSettlementAlsoMarksNoSegmentRequired() {
-		PendingToolCall pending = new PendingToolCall();
-		pending.setToolCallId("confirm-1");
-		pending.setName("confirm_step");
-		pending.setKind(PendingToolCall.KIND_FRONTEND);
-
-		ReflectionTestUtils.invokeMethod(this.manager(accepting()), "settleFrontendRejected", RUN_ID, pending,
-				ErrorCodes.CONDITION_OPERATOR_UNKNOWN, "条件结构需要纠正", java.util.List.of("operator"));
-
-		assertThat(this.store.pending(RUN_ID, "confirm-1").asMap())
-				.containsEntry("transcriptSegmentRequired", false);
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
@@ -229,7 +215,7 @@ class FormSlotSilenceTest {
 				}
 				return Verdict.reject(rejectCode, "表单未下发（零副作用）",
 						List.of("已确定配置项：CURRENCY（系统解析，不是猜测）",
-								"下一步：直接调用 select_definitions"));
+								"下一步：继续等待宿主的配置选择卡"));
 			}
 		};
 	}

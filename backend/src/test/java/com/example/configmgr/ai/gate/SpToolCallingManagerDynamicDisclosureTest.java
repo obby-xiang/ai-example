@@ -20,6 +20,8 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.AfterEach;
@@ -31,6 +33,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.model.tool.ToolExecutionResult;
@@ -64,7 +67,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>覆盖四条口径：
  * <ol>
- * <li><b>批间刷新、批内冻结</b>：{@code navigate_to}/{@code create_task}/{@code confirm_step} 成功结算后
+ * <li><b>批间刷新、批内冻结</b>：{@code navigate_to}/{@code create_task} 成功结算后
  * 按真实结果刷新 {@code RunSnapshot.context}；<b>同一批</b>里后续调用的 scope 判据仍是批首那一份
  * （导航后同批选配置必须 {@code SCOPE_NOT_DISCLOSED}），下一批才按新上下文披露；</li>
  * <li><b>下一跳重算披露面</b>：{@code resolveToolDefinitions} 每跳按<b>当前快照</b>重算
@@ -135,13 +138,22 @@ class SpToolCallingManagerDynamicDisclosureTest {
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
+        when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+            .thenReturn(true);
         when(this.taskService.findByIdRaw(any())).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get())
             .filter(task -> task.getId() != null && task.getId().equals(invocation.getArgument(0))));
 
+        when(this.store.snapshotOwner(RUN_ID)).thenReturn(new RunStore.SnapshotOwner(
+                RunStore.SnapshotOwner.State.ATTRIBUTED, "session-dyn"));
         this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
                 this.beacon, this.cancellations, this.limiter, List.of());
         // 既有构造签名不动：刷新器走可选 setter 注入（轻装配面不注入 = 不刷新）
-        this.manager.setContextRefresher(new RunContextRefresher(this.taskService));
+        RunContextRefresher refresher = new RunContextRefresher(this.taskService);
+        refresher.setExportFilterDependencies(this.store, mock(ExportFilterDraftStore.class),
+                mock(ExportFilterConditionValidator.class));
+        this.manager.setContextRefresher(refresher);
+        this.manager.setCreateTaskReferenceResolver(new CreateTaskReferenceResolver(() -> List.of()));
     }
 
     @AfterEach
@@ -163,16 +175,15 @@ class SpToolCallingManagerDynamicDisclosureTest {
         assertThat(definitionNames(this.manager.resolveToolDefinitions(boundary)))
             .containsExactly("navigate_to");
 
-        // 同一批：先导航成功，再选配置 —— 选配置仍按<b>批首</b>冻结的 scope 被拒（不许同批扩权）
         ToolExecutionResult batch = run(boundary,
                 call("c1", "navigate_to", "{\"page\":\"export\",\"taskId\":7}"),
-                call("c2", "select_definitions", "{\"codes\":[\"CURRENCY\"]}"));
+                call("c2", "check_job_status", "{\"taskId\":7}"));
 
         assertThat(envelopeOf(batch, "c1").outcome()).isEqualTo(ToolOutcome.OK.wire());
+        // 同一批：导航成功后不得按新上下文自我扩权 —— 后续调用仍按批首冻结的 scope 判据被拒
         ToolResultEnvelope outOfScope = envelopeOf(batch, "c2");
         assertThat(outOfScope.outcome()).isEqualTo(ToolOutcome.BLOCKED.wire());
         assertThat(outOfScope.code()).isEqualTo(SpToolCallingManager.SCOPE_VIOLATION_CODE);
-        // 同批只有一个前端调用真的挂起等回执（navigate_to）；被拒绝的 select_definitions 没有挂起
         verify(this.gate, times(1)).awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class));
 
         // 批间：快照上下文按真实任务推进（page/taskId 来自入参，type/step/status 来自 TaskService）
@@ -184,16 +195,10 @@ class SpToolCallingManagerDynamicDisclosureTest {
         assertThat(refreshed.getTaskStatus()).isEqualTo("ACTIVE");
         verify(this.store, atLeastOnce()).save(any(RunSnapshot.class));
 
-        // 下一跳：同一份冻结 options，按新上下文重算披露面 —— 选择/推进可见，
-        // 但当前是 SELECT_DEFS：start_export 仍不出现
+        // 下一跳：同一份冻结 options，按新上下文重算披露面 —— 当前 SELECT_DEFS 仍不出现 start_export
         List<String> nextHop = definitionNames(this.manager.resolveToolDefinitions(boundary));
-        assertThat(nextHop).contains("navigate_to", "select_definitions", "confirm_step", "check_job_status");
+        assertThat(nextHop).contains("navigate_to", "check_job_status");
         assertThat(nextHop).doesNotContain("start_export");
-
-        // 下一批（新一批）选择配置：判据换成刷新后的上下文 ⇒ 放行
-        ToolExecutionResult selectBatch = run(boundary,
-                call("c3", "select_definitions", "{\"codes\":[\"CURRENCY\"]}"));
-        assertThat(envelopeOf(selectBatch, "c3").outcome()).isEqualTo(ToolOutcome.OK.wire());
 
         // 本批新增披露的后端回调不在旧 options 里：执行侧必须用当前 callbacks 副本保证可解析
         ToolExecutionResult backendBatch = run(boundary, call("c4", "check_job_status", "{\"taskId\":7}"));
@@ -212,8 +217,23 @@ class SpToolCallingManagerDynamicDisclosureTest {
         assertThat(definitionNames(this.manager.resolveToolDefinitions(boundary))).contains("start_export");
     }
 
-    // ── B：无任务导航清旧任务字段 + 换页删 uiRegionCount ──────────────────────
+    @Test
+    void modelToolCallCannotClaimReservedHostToolCallId() {
+        seedSnapshot(DEFINITIONS_PAGE);
+        this.taskState.set(task(7L, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+        frontendSucceeds();
+        ToolCallingChatOptions boundary = optionsFor(DEFINITIONS_PAGE);
 
+        ToolExecutionResult batch = run(boundary,
+                call("host-def-form-7", "navigate_to", "{\"page\":\"export\",\"taskId\":7}"));
+
+        ToolResultEnvelope rejected = envelopeOf(batch, "host-def-form-7");
+        assertThat(rejected.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
+        assertThat(rejected.code()).isEqualTo(PendingToolCall.CODE_HOST_TOOL_CALL_ID_RESERVED);
+        verify(this.gate, never()).awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class));
+    }
+
+    // ── B：无任务导航清旧任务字段 + 换页删 uiRegionCount ──────────────────────
     @Test
     void tasklessNavigateClearsStaleTaskFieldsAndRegionCount() {
         Map<String, Object> extra = new LinkedHashMap<>();
@@ -251,7 +271,7 @@ class SpToolCallingManagerDynamicDisclosureTest {
         ToolCallingChatOptions boundary = optionsFor(AiContext.of("tasks", null, null, null, null));
 
         ToolExecutionResult created = run(boundary,
-                call("c1", "create_task", "{\"type\":\"EXPORT\",\"title\":\"月度导出\"}"));
+                call("c1", "create_task", "{\"title\":\"月度导出\"}"));
 
         assertThat(envelopeOf(created, "c1").outcome()).isEqualTo(ToolOutcome.OK.wire());
         AiContext afterCreate = persistedContext();
@@ -293,43 +313,23 @@ class SpToolCallingManagerDynamicDisclosureTest {
     // ── D：confirm_step 推进步骤 → 进入 EXPORT 才披露 start_export ────────────
 
     /**
-     * 步骤推进的刷新口径：{@code confirm_step} 成功结算后按 <b>TaskService 权威 currentStep</b> 刷新，
+     * 步骤推进的刷新口径：{@code navigate_to} 成功结算后按 <b>TaskService 权威 currentStep</b> 刷新，
      * 而不是照抄入参里的 {@code step}；披露面下一批才变 —— 进入 EXPORT 前仍无 {@code start_export}，
      * 进入后才出现。HITL/风险通道不变（{@code start_export} 仍是 DANGER+BACKEND，执行前照样进确认门）。
      */
     @Test
-    void confirmStepRefreshesStepAndDisclosesStartExportOnlyAfterExport() {
-        AiContext wizard = AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, "ACTIVE", null);
+    void startExportStaysDangerBackendAndGoesThroughConfirmGate() {
+        AiContext wizard = AiContext.of("export", "EXPORT", "EXPORT", 7L, "ACTIVE", null);
         seedSnapshot(wizard);
-        this.taskState.set(task(7L, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
-        frontendSucceeds();
-        ToolCallingChatOptions boundary = optionsFor(wizard);
-        List<String> atSelectDefs = definitionNames(this.manager.resolveToolDefinitions(boundary));
-        assertThat(atSelectDefs).contains("select_definitions", "confirm_step")
-            .doesNotContain("start_export");
-
-        // ① 推进到 EXPORT：步骤只认 TaskService（前端已把步骤落库），不从入参猜
         this.taskState.set(task(7L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE));
-        ToolExecutionResult export = run(boundary, call("c1", "confirm_step", "{}"));
-
-        assertThat(envelopeOf(export, "c1").outcome()).isEqualTo(ToolOutcome.OK.wire());
-        AiContext afterExport = persistedContext();
-        assertThat(afterExport.getStep()).isEqualTo("EXPORT");
-        assertThat(afterExport.getTaskId()).isEqualTo(7L);
-        assertThat(afterExport.getTaskType()).isEqualTo("EXPORT");
+        ToolCallingChatOptions boundary = optionsFor(wizard);
         assertThat(definitionNames(this.manager.resolveToolDefinitions(boundary))).contains("start_export");
 
-        // ② 模型自报退回 SELECT_DEFS，但权威步骤仍是 EXPORT ⇒ 不得据此猜测或撤回启动披露
-        ToolExecutionResult guessed = run(boundary, call("c2", "confirm_step", "{\"step\":\"SELECT_DEFS\"}"));
-        assertThat(envelopeOf(guessed, "c2").outcome()).isEqualTo(ToolOutcome.OK.wire());
-        assertThat(persistedContext().getStep()).isEqualTo("EXPORT");
-        assertThat(definitionNames(this.manager.resolveToolDefinitions(boundary))).contains("start_export");
-
-        // ③ 动态披露不等于授权：start_export 仍是 DANGER+BACKEND，执行前照样弹确认门（HITL 不变）
+        // 动态披露不等于授权：高危确认卡照样先问人
         assertThat(this.toolRegistry.riskOf("start_export")).isEqualTo(ToolMeta.RiskLevel.DANGER);
         assertThat(this.toolRegistry.channelOf("start_export")).isEqualTo(ToolMeta.Channel.BACKEND);
         confirmRejects();
-        assertThatThrownBy(() -> run(boundary, call("c4", "start_export", "{\"taskId\":7}")))
+        assertThatThrownBy(() -> run(boundary, call("c1", "start_export", "{\"taskId\":7}")))
             .isInstanceOf(StreamViolationException.class)
             .satisfies(ex -> assertThat(((StreamViolationException) ex).getCode())
                 .isEqualTo(StreamViolationException.CANCELLED));
@@ -354,22 +354,13 @@ class SpToolCallingManagerDynamicDisclosureTest {
             return "前端哨兵桩（永不执行）";
         }
 
-        @Tool(name = "select_definitions", description = "勾选配置项")
-        @ToolScope({ "task:EXPORT/SELECT_DEFS", "task:IMPORT/UPLOAD" })
-        @ToolRisk(ToolMeta.RiskLevel.WRITE)
+        @Tool(name = "open_export_file_editor", description = "打开导出文件在线编辑器")
+        @ToolScope("task:EXPORT/EXPORT")
+        @ToolRisk(ToolMeta.RiskLevel.READ)
         @ToolCategory(ToolMeta.Category.U)
         @ToolChannel(ToolMeta.Channel.FRONTEND)
-        public String selectDefinitions(@ToolParam(description = "配置定义编码列表") String[] codes,
-                @ToolParam(description = "选择模式", required = false) String mode) {
-            return "前端哨兵桩（永不执行）";
-        }
-
-        @Tool(name = "confirm_step", description = "确认并推进向导步骤")
-        @ToolScope({ "task:EXPORT", "task:IMPORT" })
-        @ToolRisk(ToolMeta.RiskLevel.WRITE)
-        @ToolCategory(ToolMeta.Category.U)
-        @ToolChannel(ToolMeta.Channel.FRONTEND)
-        public String confirmStep(@ToolParam(description = "目标步骤", required = false) String step) {
+        public String openExportFileEditor(@ToolParam(description = "任务ID") Long taskId,
+                @ToolParam(description = "配置编码") String defCode) {
             return "前端哨兵桩（永不执行）";
         }
 
@@ -385,9 +376,14 @@ class SpToolCallingManagerDynamicDisclosureTest {
         @ToolScope({ "page:tasks", "task:EXPORT", "task:IMPORT" })
         @ToolRisk(ToolMeta.RiskLevel.DANGER)
         @ToolCategory(ToolMeta.Category.W)
-        public String createTask(@ToolParam(description = "任务类型") String type,
-                @ToolParam(description = "标题", required = false) String title) {
-            // 回执照 AiTools#createTask 的形态带真实任务号（#42）
+        @SuppressWarnings("unchecked")
+        public String createTask(@ToolParam(description = "标题", required = false) String title,
+                ToolContext toolContext) {
+            // 结构化任务号由工具上下文写入（与 AiTools#createTask 同形），回执照样带 #42 供展示
+            Object holder = toolContext == null ? null : toolContext.getContext().get(PendingToolCall.CREATED_TASK_ID);
+            if (holder instanceof AtomicReference<?> reference) {
+                ((AtomicReference<Object>) reference).set(42L);
+            }
             return "已创建导出任务 #42（标题：" + title + "，当前步骤：SELECT_DEFS）。创建不等于执行：尚未启动任何作业。";
         }
 
@@ -449,7 +445,7 @@ class SpToolCallingManagerDynamicDisclosureTest {
     private ToolCallingChatOptions optionsFor(AiContext boundary) {
         return ToolCallingChatOptions.builder()
             .toolCallbacks(this.toolRegistry.forContext(boundary))
-            .toolContext(Map.of("runId", RUN_ID))
+            .toolContext(Map.of("runId", RUN_ID, PendingToolCall.CREATED_TASK_ID, new AtomicReference<Long>()))
             .build();
     }
 

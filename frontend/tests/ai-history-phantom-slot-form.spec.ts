@@ -53,7 +53,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
     expect(isSystemRejectPhantom('generative_form', 'FORM_SLOTS_ALREADY_KNOWN')).toBe(true)
     expect(isSystemRejectPhantom('generative_form', 'FORM_SCHEMA_REJECTED')).toBe(true)
     expect(isSystemRejectPhantom('generative_form', 'FORM_RESULT_REJECTED')).toBe(false)
-    expect(isSystemRejectPhantom('select_definitions', 'FORM_SLOTS_ALREADY_KNOWN')).toBe(false)
+    expect(isSystemRejectPhantom('download_export_files', 'FORM_SLOTS_ALREADY_KNOWN')).toBe(false)
     expect(isSystemRejectPhantom('generative_form', null)).toBe(false)
 
     api.history.mockResolvedValue({
@@ -68,7 +68,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
             { id: 'form-phantom', name: 'generative_form', arguments: '{"form":{}}' },
             // 浏览器实测形态：非法顶层 purpose/scenario/title 被系统拒绝的那次调用
             { id: 'form-schema-reject', name: 'generative_form', arguments: '{"form":{"scenario":"REPORT"}}' },
-            { id: 'select-real', name: 'select_definitions', arguments: '{"codes":["CURRENCY"]}' }
+            { id: 'select-real', name: 'download_export_files', arguments: '{"defCodes":["CURRENCY"]}' }
           ],
           toolCallStates: {
             'form-phantom': {
@@ -92,7 +92,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
           toolResponses: [
             { id: 'form-phantom', name: 'generative_form', responseData: 'FORM_SLOTS_ALREADY_KNOWN：已确定配置项' },
             { id: 'form-schema-reject', name: 'generative_form', responseData: 'FORM_SCHEMA_REJECTED：schema 未过白名单' },
-            { id: 'select-real', name: 'select_definitions', responseData: '已勾选 CURRENCY' }
+            { id: 'select-real', name: 'download_export_files', responseData: '已触发下载' }
           ]
         }
       ]
@@ -106,7 +106,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
     expect(parts.map((part) => part.toolCallId)).toEqual(['select-real'])
     expect(parts.some((part) => part.name === 'generative_form')).toBe(false)
     // 被隐藏的只是"幻影卡"：正常段的工具结果仍按 id 回填，序位兜底不得把幻影响应错配给它
-    expect(parts[0].result).toBe('已勾选 CURRENCY')
+    expect(parts[0].result).toBe('已触发下载')
   })
 
   /**
@@ -145,15 +145,15 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
         {
           type: 'ASSISTANT',
           text: '',
-          toolCalls: [{ id: 'select-real', name: 'select_definitions', arguments: '{"codes":["CURRENCY"]}' }],
+          toolCalls: [{ id: 'select-real', name: 'download_export_files', arguments: '{"defCodes":["CURRENCY"]}' }],
           toolCallStates: { 'select-real': { status: 'FRONTEND_RESULT', outcome: 'ok', kind: 'FRONTEND' } }
         },
         {
           type: 'TOOL',
           text: '',
-          toolResponses: [{ id: 'select-real', name: 'select_definitions', responseData: '已勾选 CURRENCY' }]
+          toolResponses: [{ id: 'select-real', name: 'download_export_files', responseData: '已触发下载' }]
         },
-        { type: 'ASSISTANT', text: '配置项已勾选，准备推进。' }
+        { type: 'ASSISTANT', text: '下载已触发。' }
       ]
     })
 
@@ -176,7 +176,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
     // ④ 合并后的段：工具段（select_real）在前、正文段在后；工具结果按 id 配对，没被幻影抢走
     const parts = toolParts(messages as unknown as Array<{ parts: Array<{ kind: string }> }>)
     expect(parts.map((part) => part.toolCallId)).toEqual(['select-real'])
-    expect(parts[0].result).toBe('已勾选 CURRENCY')
+    expect(parts[0].result).toBe('已触发下载')
     expect(parts.some((part) => part.name === 'generative_form')).toBe(false)
     expect(messages[1].parts.map((part) => part.kind)).toEqual(['tool', 'text'])
   })

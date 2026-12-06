@@ -1173,6 +1173,47 @@ describe('ExportWizardView fixed filter launch', () => {
     writeAiIdentity({ tenantId: 7, userId: 71 })
   }
 
+  it('AI 选择卡只读同步的选择被页面采用，人工下一步按最新集合保存', async () => {
+    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    const wrapper = mountWizard()
+    await flushPromises()
+
+    useWorkspaceStore().selectedDefs = ['OTHER']
+    await flushPromises()
+
+    wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+    await flushPromises()
+
+    expect(wizardApi.selectDefs).toHaveBeenCalledWith('7', ['OTHER'])
+    expect(wizardApi.goToStep).not.toHaveBeenCalled()
+  })
+
+  it('选择卡同步遇到更晚人工编辑：保留编辑并推进 confirmed/草稿基线', async () => {
+    installDraftIdentity()
+    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    const wrapper = mountWizard()
+    await flushPromises()
+
+    const defSelector = wrapper.findComponent({ name: 'DefSelector' })
+    expect(defSelector.exists()).toBe(true)
+    defSelector.vm.$emit('update:modelValue', ['OTHER'])
+    await flushPromises()
+
+    // 人工编辑尚未落库（防抖窗口内），此时权威选择卡同步到达
+    useWorkspaceStore().selectedDefs = ['SYNCED']
+    await flushPromises()
+
+    // 未二次保存
+    expect(wizardApi.selectDefs).not.toHaveBeenCalled()
+    // 草稿基线推进到权威值，pending 保留更晚的人工编辑（刷新可恢复）
+    const key = wizardDraftKey('export-selection', '7')
+    expect(key).not.toBeNull()
+    const envelope = JSON.parse(sessionStorage.getItem(key ?? '') ?? '{}') as {
+      value?: { confirmed?: string[]; pending?: string[] }
+    }
+    expect(envelope.value).toEqual({ confirmed: ['SYNCED'], pending: ['OTHER'] })
+  })
+
   it('restores an unsubmitted manual filter draft after refresh and reopens the dialog', async () => {
     installDraftIdentity()
     wizardApi.getTask.mockResolvedValue(selectDefsTask())

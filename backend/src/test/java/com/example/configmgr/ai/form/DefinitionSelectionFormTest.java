@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -55,8 +56,7 @@ import static org.mockito.Mockito.when;
  * <li>目录为空/读取失败/超出平铺上限 ⇒ <b>不生成空表单</b>（走既有失败恢复，模型侧照旧）；</li>
  * <li>表单正文仍由既有白名单闸门（{@link GenerativeFormGuard}）与既有回灌/取消路径承认 ——
  * 本批不新增表单框架，也不新增中断路径。</li>
- * <li>选择成功后由宿主持久化并直接生成筛选启动卡；选择失败或本批已有 {@code confirm_step} 时
- * <b>不重复推进</b>（避免同一批里推进两次）。</li>
+ * <li>选择成功后由宿主持久化并直接生成筛选启动卡；保存失败时不生成筛选启动卡。</li>
  * </ol>
  */
 class DefinitionSelectionFormTest {
@@ -231,15 +231,16 @@ class DefinitionSelectionFormTest {
 	}
 
 	@Test
-	void noFormWhenTheBatchAlreadyHandledTheSelectionItself() {
-		PendingToolCall ownForm = entry("call-own-form", GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"scenario\":\"CLARIFY\",\"fields\":[]}}", PendingToolCall.KIND_FRONTEND,
-				ToolOutcome.OK);
+	void acceptedModelSelectionFormDoesNotSkipHostSelectionCard() {		PendingToolCall modelForm = entry("call-own-form", GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
-				List.of(navigateTo(TASK_ID, ToolOutcome.OK), ownForm), history());
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK), modelForm), history());
 
-		assertThat(parked).as("本批已有模型自己的表单 ⇒ 宿主不再重复挂一张").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		assertThat(parked).as("模型自己的表单不是宿主选择卡 ⇒ 宿主仍必须挂出可编辑的选择卡").isTrue();
+		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), any(), any(), eq(this.codec),
+				org.mockito.ArgumentMatchers.isNull());
 	}
 
 	@Test
@@ -355,6 +356,7 @@ class DefinitionSelectionFormTest {
 	void theSameTaskNeverPopsASecondForm() {
 		PendingToolCall already = entry(DefinitionSelectionForm.toolCallId(TASK_ID),
 				GenerativeFormRules.TOOL_NAME, "{}", PendingToolCall.KIND_FRONTEND, null);
+		already.setHostIssued(true);
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(already));
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
@@ -437,34 +439,134 @@ class DefinitionSelectionFormTest {
 		verifyNoInteractions(this.gate);
 	}
 
-	// ── ⑥ 选择成功后的宿主推进：失败/本批已处理时不重复下发 ────────────────
+	// ── ⑥ 模型表单不冒充宿主选择卡 ──────────────────────────────────────────
 
 	@Test
-	void failedSelectionNeverAdvancesTheWizardFromTheHost() {
-		PendingToolCall failedSelection = entry("call-select", "select_definitions",
-				"{\"codes\":[\"CURRENCY\"]}", PendingToolCall.KIND_FRONTEND, ToolOutcome.FAILED);
+	void rejectedModelSelectionFormDoesNotSkipHostSelectionCard() {
+		PendingToolCall modelForm = entry("call-model-select", GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.REJECTED);
 
-		boolean parked = this.form.parkAdvanceIfDue(RUN_ID, selectionStepContext(knownConfig()),
-				List.of(failedSelection), history());
+		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(modelForm), history());
 
-		assertThat(parked).as("选择失败 ⇒ 宿主不得代替用户/模型推进步骤").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
-		verifyNoInteractions(this.gate);
+		assertThat(parked).isTrue();
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<PendingToolCall>> captor = ArgumentCaptor.forClass(List.class);
+		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), eq(this.codec),
+				org.mockito.ArgumentMatchers.isNull());
+		assertThat(captor.getValue()).singleElement().satisfies(
+				pending -> assertThat(pending.getToolCallId()).isEqualTo("host-def-form-" + TASK_ID));
 	}
 
 	@Test
-	void batchThatAlreadyAdvancedIsNotAdvancedTwice() {
-		PendingToolCall selected = entry("call-select", "select_definitions",
-				"{\"codes\":[\"CURRENCY\"]}", PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
-		PendingToolCall alreadyAdvanced = entry("call-step", "confirm_step", "{}",
+	void generalClarifyInSameBatchDoesNotSkipHostSelectionCard() {
+		PendingToolCall clarify = entry("call-clarify", GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"scenario\":\"CLARIFY\",\"title\":\"补充\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 
-		boolean parked = this.form.parkAdvanceIfDue(RUN_ID, selectionStepContext(knownConfig()),
-				List.of(selected, alreadyAdvanced), history());
+		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(clarify), history());
 
-		assertThat(parked).as("本批已有 confirm_step ⇒ 宿主不再重复推进").isFalse();
+		assertThat(parked).isTrue();
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<PendingToolCall>> captor = ArgumentCaptor.forClass(List.class);
+		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), eq(this.codec),
+				org.mockito.ArgumentMatchers.isNull());
+		assertThat(captor.getValue()).singleElement().satisfies(
+				pending -> assertThat(pending.getToolCallId()).isEqualTo("host-def-form-" + TASK_ID));
+	}
+
+	@Test
+	void modelFormSquattingHostIdWithGeneralClarifyOkStillPopsHostSelectionCard() {
+		PendingToolCall squat = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"scenario\":\"CLARIFY\",\"fields\":[]}}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
+
+		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(squat), history());
+
+		assertThat(parked).as("模型伪造宿主 ID 但无宿主来源事实 ⇒ 不得冒充宿主卡").isTrue();
+		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), any(), any(), eq(this.codec),
+				org.mockito.ArgumentMatchers.isNull());
+	}
+
+	@Test
+	void modelFormSquattingHostIdAndRejectedStillPopsHostSelectionCard() {
+		PendingToolCall squat = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.REJECTED);
+
+		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(squat), history());
+
+		assertThat(parked).as("模型伪造宿主 ID 且被拒 ⇒ 宿主卡仍必须挂出").isTrue();
+		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), any(), any(), eq(this.codec),
+				org.mockito.ArgumentMatchers.isNull());
+	}
+
+	@Test
+	void realHostFormWithResolvedOkDoesNotPopASecondCard() {
+		PendingToolCall host = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
+		host.setHostIssued(true);
+
+		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(host), history());
+
+		assertThat(parked).as("真实宿主卡已成功结算 ⇒ 不重复挂卡").isFalse();
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
-		verifyNoInteractions(this.gate);
+	}
+
+	// ── ⑥ 提交值直接保存：不读旧槽位，空值/保存失败不出筛选卡 ────────────────
+
+	@Test
+	void submittedValuesWinOverContextSlotsAndParkLaunch() {
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		when(exportStartForm.parkAfterSubmittedSelection(eq(RUN_ID), any(AiContext.class),
+				eq(List.of("FX_RATE")), any())).thenReturn(ExportStartForm.ParkResult.PARKED);
+		this.form.setExportStartForm(exportStartForm);
+
+		boolean parked = this.form.parkSelectDefinitionsIfDue(RUN_ID,
+				selectionStepContext(knownConfig()), List.of(submittedForm(List.of("FX_RATE"))), history());
+
+		assertThat(parked).isTrue();
+		verify(exportStartForm).parkAfterSubmittedSelection(eq(RUN_ID), any(AiContext.class),
+				eq(List.of("FX_RATE")), any());
+	}
+
+	@Test
+	void emptySubmittedValuesAreNotSaved() {
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		this.form.setExportStartForm(exportStartForm);
+
+		boolean parked = this.form.parkSelectDefinitionsIfDue(RUN_ID,
+				selectionStepContext(knownConfig()), List.of(submittedForm(List.of())), history());
+
+		assertThat(parked).isFalse();
+		verifyNoInteractions(exportStartForm);
+	}
+
+	@Test
+	void saveFailurePropagatesFromSubmittedSelection() {
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		when(exportStartForm.parkAfterSubmittedSelection(anyString(), any(AiContext.class), any(), any()))
+				.thenThrow(new IllegalStateException("save failed"));
+		this.form.setExportStartForm(exportStartForm);
+
+		assertThatThrownBy(() -> this.form.parkSelectDefinitionsIfDue(RUN_ID,
+				selectionStepContext(knownConfig()), List.of(submittedForm(List.of("FX_RATE"))), history()))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("save failed");
+	}
+
+	private static PendingToolCall submittedForm(List<String> codes) {
+		PendingToolCall pending = entry("call-form", GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
+		String joined = String.join(",", codes.stream().map(code -> "\"" + code + "\"").toList());
+		pending.setResultText("{\"defCodes\":[" + joined + "]}");
+		return pending;
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────

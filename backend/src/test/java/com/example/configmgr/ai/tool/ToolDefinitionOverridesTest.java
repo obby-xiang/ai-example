@@ -262,31 +262,11 @@ class ToolDefinitionOverridesTest {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
         List<String> declared = List.of("list_config_defs", "get_config_def", "list_tasks", "get_workspace_state",
                 "check_job_status", "create_task", "start_export",
-                "download_export_files", "navigate_to", "select_definitions", "confirm_step", "generative_form");
+                "download_export_files", "navigate_to", "generative_form");
         for (String tool : declared) {
             assertNotNull(shipped.load().find(tool), "YAML 缺工具条目：" + tool);
             assertEquals("tool." + tool + ".title", shipped.load().find(tool).effectiveTitleKey());
         }
-    }
-
-    /**
-     * 多步工作流（2026-10-27）：confirm_step 的模型侧描述改为"推进成功后下一批按最新披露继续、
-     * 失败即停"，旧的"推进只对下一轮生效"必须删除；默认不传 step 的口径保留。
-     * 描述覆盖存在 YAML 里，改它必须同时升 version。
-     */
-    @Test
-    void shippedConfirmStepOverridePinsDefaultNextStepAndBumpsVersion() {
-        YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-        ToolDefinitionOverride override = shipped.load().find("confirm_step");
-        assertNotNull(override);
-        assertTrue(override.hasDescription(), "confirm_step 必须保留描述覆盖（否则回落注解）");
-        assertTrue(override.description().contains("默认不传 step，只前进一步"), override.description());
-        assertTrue(override.description().contains("合法目标步骤仍须完成必经步骤"), override.description());
-        assertTrue(!override.description().contains("推进只对下一轮生效"),
-                "旧口径（推进只对下一轮生效）必须删除：" + override.description());
-        assertTrue(override.description().contains("下一批按最新披露"), override.description());
-        assertTrue(override.description().contains("失败即停"), override.description());
-        assertEquals("2026-12-06.1", shipped.version(), "改描述必须发新 version");
     }
 
     /**
@@ -314,11 +294,6 @@ class ToolDefinitionOverridesTest {
         assertTrue(!downloadDescription.contains("任务已完成时用它"),
                 "旧口径（已完成为由推荐下载）必须删除：" + downloadDescription);
         assertTrue(downloadDescription.contains("用户明确"), downloadDescription);
-
-        ToolDefinitionOverride confirmStep = shipped.load().find("confirm_step");
-        assertNotNull(confirmStep);
-        assertTrue(confirmStep.description().contains("筛选启动确认卡"), confirmStep.description());
-        assertTrue(confirmStep.description().contains("冻结输入"), confirmStep.description());
 
         assertEquals("2026-12-06.1", shipped.version(), "改描述必须发新 version");
     }
@@ -362,53 +337,15 @@ class ToolDefinitionOverridesTest {
     private static String createTaskDescriptionFromAnnotation() {
         try {
             java.lang.reflect.Method method = com.example.configmgr.ai.tools.AiTools.class
-                .getMethod("createTask", String.class, String.class, String[].class,
+                .getMethod("createTask", String.class, String[].class,
                         com.example.configmgr.ai.tools.AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
             Tool tool = method.getAnnotation(Tool.class);
             assertNotNull(tool, "AiTools#createTask 必须带 @Tool");
             return tool.description();
         }
         catch (NoSuchMethodException ex) {
-            throw new AssertionError("AiTools#createTask(String,String,String[],FieldQueryCondition,Boolean,Boolean,ToolContext) 不存在", ex);
+            throw new AssertionError("AiTools#createTask(String,String[],FieldQueryCondition,Boolean,Boolean,ToolContext) 不存在", ex);
         }
     }
 
-    /**
-     * 独立条件工具移除后，{@code confirm_step} 保留失败即停与启动确认卡边界，
-     * 不再携带旧 QUERY_COND/set_conditions 流程的零副作用纠正例外。
-     */
-    @Test
-    void shippedConfirmStepUsesFailStopWithoutLegacyConditionCorrection() {
-        ToolDefinitionOverride confirmStep = new YamlToolDefinitionSource().load().find("confirm_step");
-        assertNotNull(confirmStep);
-        String description = confirmStep.description();
-        assertTrue(description.contains("推进失败即停"), description);
-        assertTrue(description.contains("不要重试推进或跳步"), description);
-        assertTrue(description.contains("筛选启动确认卡"), description);
-        assertTrue(description.contains("冻结输入"), description);
-
-        String annotation = confirmStepDescriptionFromAnnotation();
-        for (String current : List.of(description, annotation)) {
-            assertTrue(!current.contains("第 29 条"), current);
-            assertTrue(!current.contains("零副作用"), current);
-            assertTrue(!current.contains("一次不同的纠正动作"), current);
-            assertTrue(!current.contains("set_conditions"), current);
-            assertTrue(!current.contains("QUERY_COND"), current);
-        }
-        assertTrue(annotation.contains("推进失败即停"), annotation);
-    }
-
-    /** {@code @Tool(description=...)} 的回落面（YAML 缺描述时模型看到的那一份）。 */
-    private static String confirmStepDescriptionFromAnnotation() {
-        try {
-            java.lang.reflect.Method method = com.example.configmgr.ai.tools.AiTools.class
-                .getMethod("confirmStep", String.class);
-            Tool tool = method.getAnnotation(Tool.class);
-            assertNotNull(tool, "AiTools#confirmStep 必须带 @Tool");
-            return tool.description();
-        }
-        catch (NoSuchMethodException ex) {
-            throw new AssertionError("AiTools#confirmStep(String) 不存在", ex);
-        }
-    }
 }

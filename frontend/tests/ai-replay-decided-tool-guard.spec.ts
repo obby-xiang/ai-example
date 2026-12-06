@@ -2,11 +2,11 @@
  * 刷新回放 / 回灌窗口 / 409 权威纠偏：前端工具**零重执行、零重回灌、终态不被本地覆盖**。
  *
  * <h2>用户实测缺陷（2026-10-31 阻断）</h2>
- * 刷新后 `select_definitions` / `set_condition` 卡片显示"执行失败"，实际第一次已成功：
+ * 刷新后 `download_export_files` / `set_condition` 卡片显示"执行失败"，实际第一次已成功：
  * `restoreInFlightRound` 必须清段 + `lastSeq=0` 全量重放（镜像正文滞后），但段一清，
  * 重放回来的 `frontend_tool_request` 就再也看不到"这条工具已经成功过"——
  * `hasDecidedPendingResidue` 读段读不到 ⇒ 二次真实执行（第二次页面未就绪 ⇒ 失败），
- * 本地 failed 再覆盖成功；`confirm_step` 更是会**真实再推进一次**。
+ * 本地 failed 再覆盖成功。
  *
  * <h2>口径（本文件锁住）</h2>
  * <ol>
@@ -160,13 +160,13 @@ afterEach(() => {
 })
 
 describe('① 刷新回放：已决工具零重执行 / 零回灌', () => {
-  it('replay 里已 succeeded 的 select_definitions 不再执行、不再回灌，卡片仍是成功且只有一段', async () => {
+  it('replay 里已 succeeded 的 download_export_files 不再执行、不再回灌，卡片仍是成功且只有一段', async () => {
     const store = useAiStore()
     store.sessionId = 's-replay'
     const host = seedInFlightHost(store)
     store.upsertToolPart(host, {
       toolCallId: 'tc-1',
-      name: 'select_definitions',
+      name: 'download_export_files',
       kind2: 'FRONTEND',
       status: 'succeeded',
       args: '{"defCodes":["A"]}',
@@ -179,8 +179,8 @@ describe('① 刷新回放：已决工具零重执行 / 零回灌', () => {
     // 后端归档全量重放：start → 同一条工具的请求帧 → 结果帧 → done
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
       handlers.onFrame({ type: 'start', runId, sessionId: 's-replay', seq: '1' })
-      handlers.onFrame(requestFrame('tc-1', 'select_definitions', runId))
-      handlers.onFrame(resultFrame('tc-1', 'select_definitions', runId))
+      handlers.onFrame(requestFrame('tc-1', 'download_export_files', runId))
+      handlers.onFrame(resultFrame('tc-1', 'download_export_files', runId))
       handlers.onFrame({ type: 'done', runId, seq: '4' })
       return new Promise(() => {})
     })
@@ -196,38 +196,6 @@ describe('① 刷新回放：已决工具零重执行 / 零回灌', () => {
     // 卡片仍是成功，且没有因为回放重复建段
     expect(toolPart(host, 'tc-1')).toMatchObject({ status: 'succeeded', requiresAction: false })
     expect(toolParts(host)).toHaveLength(1)
-  })
-
-  it('replay 里已 succeeded 的 confirm_step 不会真的再推进一次（执行器零调用）', async () => {
-    const store = useAiStore()
-    store.sessionId = 's-replay-step'
-    const host = seedInFlightHost(store, 'run-step')
-    store.upsertToolPart(host, {
-      toolCallId: 'tc-step',
-      name: 'confirm_step',
-      kind2: 'FRONTEND',
-      status: 'succeeded',
-      args: '{}',
-      result: '已进入下一步',
-      requiresAction: false
-    })
-    store.activeRunId = 'run-step'
-
-    api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-replay-step', seq: '1' })
-      handlers.onFrame(requestFrame('tc-step', 'confirm_step', runId))
-      handlers.onFrame(resultFrame('tc-step', 'confirm_step', runId))
-      return new Promise(() => {})
-    })
-
-    void store.restoreInFlightRound(runningSnapshot('run-step'))
-    await flushPromises()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-
-    // confirm_step 是会真实推进向导的写工具：二次执行 = 二次推进 ⇒ 必须零调用、零回灌
-    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
-    expect(api.frontendToolResult).not.toHaveBeenCalled()
-    expect(toolPart(host, 'tc-step').status).toBe('succeeded')
   })
 
   it('回放保留的已决 id 只对本 run 生效：换 run 后同 toolCallId 的请求帧照常执行（不串 run）', async () => {
@@ -381,14 +349,14 @@ describe('③ 409 DUPLICATE：后端权威终态纠正本地结论', () => {
     host.runId = 'run-dup409'
     store.upsertToolPart(host, {
       toolCallId: 'tc-409',
-      name: 'select_definitions',
+      name: 'download_export_files',
       kind2: 'FRONTEND',
       status: 'running',
       args: '{"defCodes":["A"]}',
       requiresAction: false
     })
 
-    await store.runFrontendTool(host, requestFrame('tc-409', 'select_definitions', 'run-dup409'))
+    await store.runFrontendTool(host, requestFrame('tc-409', 'download_export_files', 'run-dup409'))
 
     // 后端权威结局 = 成功（第一次真的成功了）；本地这次失败只是重复执行的副产物
     expect(toolPart(host, 'tc-409').status).toBe('succeeded')

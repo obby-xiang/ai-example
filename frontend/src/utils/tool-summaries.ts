@@ -13,9 +13,8 @@
  * - 后端 @Tool（AiTools.java）：list_config_defs / get_config_def / list_tasks /
  *   get_workspace_state / check_job_status / create_task / start_export /
  *   download_export_files / navigate_to / generative_form
- * - 前端工具（utils/frontend-tools.ts 执行器）：navigate_to（别名 open_page / restore_task /
- *   goto_step）、download_export_files、generative_form、
- *   select_definitions（别名 select_defs）、confirm_step、cancel_job、download、
+ * - 前端工具（utils/frontend-tools.ts 执行器）：navigate_to（别名 open_page / restore_task）、
+ *   download_export_files、generative_form、cancel_job、download、
  *   refresh_defs / refresh_data / refresh_tasks
  */
 
@@ -24,7 +23,6 @@ import type { ToolPart, ToolRunStatus } from '@/types/ai'
 import { toolArgsOf } from '@/utils/blocks'
 import {
     configLevelText,
-    taskStepText,
     taskTypeText,
     workspacePageText
 } from '@/utils/card-content'
@@ -125,10 +123,6 @@ function summaryFor(name: string, args: ToolArgs): string | null {
     }
     case 'restore_task':
       return taskId ? optional('tool.restore_task.withTask', { taskId }) : optional('tool.restore_task.summary')
-    case 'goto_step': {
-      const step = str(args, 'step')
-      return step ? optional('tool.goto_step.withStep', { step: taskStepText(step) }) : optional('tool.goto_step.summary')
-    }
     case 'download_export_files': {
       const codes = args['defCodes']
       const count = Array.isArray(codes) ? codes.length : 0
@@ -144,16 +138,6 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       return optional('tool.read_tool_result.summary')
     case 'generative_form':
       return optional('tool.generative_form.summary')
-    case 'select_definitions':
-    case 'select_defs': {
-      const codes = args['codes'] ?? args['defCodes']
-      const count = Array.isArray(codes) ? codes.length : 0
-      return count > 0 ? optional(`tool.${name}.withCount`, { count }) : optional(`tool.${name}.summary`)
-    }
-    case 'confirm_step': {
-      const step = str(args, 'step')
-      return step ? optional('tool.confirm_step.withStep', { step: taskStepText(step) }) : optional('tool.confirm_step.summary')
-    }
     case 'cancel_job': {
       const jobId = num(args, 'jobId')
       return jobId ? optional('tool.cancel_job.withJob', { jobId }) : optional('tool.cancel_job.summary')

@@ -10,6 +10,9 @@
  * - `loadGrid` 在定义列表**在途**时等它就绪（有界），再判定字段可用性；
  * - 定义到达后**自动恢复**：重新载入当前激活标签的结果（不再等用户手动重开）；
  * - 定义加载**失败**（或就绪后仍无该定义/无字段）⇒ 保持 fail-closed（不按 0 字段载入、不产出空文件）。
+ *
+ * 本文件只保留不依赖已退场 `export.openEditor` 的人工 SpreadGrid 恢复用例；原先三个依赖
+ * `openEditor` 页 handler 的用例随该能力删除。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
@@ -99,7 +102,6 @@ vi.mock('@/components/wizard/ConditionForm.vue', () => ({
 }))
 
 import ExportWizardView from '@/views/ExportWizardView.vue'
-import { getPageHandler } from '@/stores/workspace'
 
 const DEMO_DEF: ConfigDefinition = {
   code: 'DEMO',
@@ -125,16 +127,6 @@ function task() {
   }
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
-  let resolve!: (value: T) => void
-  let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
-
 const mounted: VueWrapper[] = []
 
 async function mountWizard(): Promise<VueWrapper> {
@@ -142,12 +134,6 @@ async function mountWizard(): Promise<VueWrapper> {
   mounted.push(wrapper)
   await flushPromises()
   return wrapper
-}
-
-async function openEditor(defCode = 'DEMO'): Promise<unknown> {
-  const handler = getPageHandler('export.openEditor')
-  expect(handler).not.toBeNull()
-  return await handler?.({ defCode, taskId: 7 })
 }
 
 beforeEach(() => {
@@ -174,52 +160,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('定义慢加载：等待就绪后按真实列载入（不再初始化空白）', () => {
-  it('定义在途时打开编辑器 ⇒ 等定义到达后成功载入 1 列（旧实现立刻失败且不重试）', async () => {
-    const gate = deferred<ConfigDefinition[]>()
-    api.listDefinitions.mockReturnValue(gate.promise)
-
-    await mountWizard()
-    // 任务与文件已到，但定义还在路上：此时不得按 0 字段载入
-    const pending = openEditor()
-    await flushPromises()
-    expect(grids.loadCalls).toEqual([])
-
-    gate.resolve([DEMO_DEF])
-    const reply = await pending
-    await flushPromises()
-
-    // 修复前（RED）：0 字段失败 ⇒ 结构化失败，且定义到达后没有任何人重试（grids.loadCalls 一直为空）
-    expect(typeof reply).toBe('string')
-    expect(String(reply)).toContain('已打开')
-    expect(grids.loadCalls).toEqual(['DEMO:1'])
-  })
-
-  it('定义加载失败 ⇒ 保持 fail-closed：结构化失败、零载入、零下载', async () => {
-    api.listDefinitions.mockRejectedValue(new Error('GET /api/definitions 503'))
-
-    await mountWizard()
-    const reply = await openEditor()
-    await flushPromises()
-
-    expect(reply).toMatchObject({ ok: false })
-    expect(String((reply as { reason?: string }).reason ?? '')).toContain('字段')
-    expect(grids.loadCalls).toEqual([])
-    expect(api.downloadFile).not.toHaveBeenCalled()
-  })
-
-  it('定义就绪但列表里没有该编码 ⇒ 立即失败（不必等，也不按 0 字段载入）', async () => {
-    api.listDefinitions.mockResolvedValue([{ ...DEMO_DEF, code: 'OTHER' }])
-
-    await mountWizard()
-    const reply = await openEditor()
-    await flushPromises()
-
-    expect(reply).toMatchObject({ ok: false })
-    expect(String((reply as { reason?: string }).reason ?? '')).toContain('定义列表')
-    expect(grids.loadCalls).toEqual([])
-  })
-
+describe('定义首次失败后重试读取自动恢复当前标签', () => {
   it('定义首次失败后「重试读取」拿到定义 ⇒ 自动恢复载入当前标签（不需要手动重开）', async () => {
     api.listDefinitions.mockRejectedValueOnce(new Error('GET /api/definitions 503'))
     api.listJobs.mockRejectedValueOnce(new Error('GET /api/jobs 503'))

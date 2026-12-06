@@ -16,8 +16,11 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
@@ -136,36 +139,47 @@ class AiToolsInvocationTest {
 
     @Test
     void createTaskFromAiPersistsTaskAndReportsNextAction() {
-        String text = aiTools.createTask("EXPORT", null, null, null, ctx("s5a-create-1"));
+        String text = aiTools.createTask(null, null, null, null, null, ctx("s5a-create-1"));
 
         assertThat(text).contains("已创建导出任务").contains("SELECT_DEFS").contains("navigate_to");
         long taskId = firstId(text);
         Task task = taskRepository.findById(taskId).orElseThrow();
         assertThat(task.getStatus()).isEqualTo(Task.TaskStatus.ACTIVE);
-        assertThat(task.getTitle()).as("缺省标题按类型生成").isEqualTo("导出任务");
+        assertThat(task.getType()).as("create_task 固定 EXPORT").isEqualTo(Task.TaskType.EXPORT);
+        assertThat(task.getTitle()).as("缺省标题按导出任务生成").isEqualTo("导出任务");
         assertThat(task.getCurrentStep()).isEqualTo("SELECT_DEFS");
+    }
 
-        // 类型非法 → 抛带 ILLEGAL_ARGUMENT 码的业务异常（由统一信封回填，不再伪造成功文本）
-        assertThatThrownBy(() -> aiTools.createTask("NOPE", null, null, null, ctx("s5a-create-3")))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("Invalid task type");
+    @Test
+    void createTaskSchemaHasNoTypeAndWizardToolsAreNotRegistered() throws Exception {
+        ToolCallback create = java.util.Arrays.stream(MethodToolCallbackProvider.builder().toolObjects(aiTools).build()
+                        .getToolCallbacks())
+                .filter(callback -> AiToolNames.CREATE_TASK.equals(callback.getToolDefinition().name()))
+                .findFirst()
+                .orElseThrow();
+        JsonNode properties = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+                .readTree(create.getToolDefinition().inputSchema()).path("properties");
+
+        assertThat(properties.has("type")).as("create_task 模型 schema 不再含 type").isFalse();
+        assertThat(properties.has("defCodes")).isTrue();
+        assertThat(AiToolNames.ALL).doesNotContain("select_definitions", "confirm_step");
     }
 
     @Test
     void createTaskHostIdempotencyAndSingleTurnLimit() {
-        String first = aiTools.createTask("EXPORT", "同轮幂等任务", null, null, ctx("run-idem-1"));
+        String first = aiTools.createTask("同轮幂等任务", null, null, null, null, ctx("run-idem-1"));
         long firstId = firstId(first);
 
-        String repeated = aiTools.createTask("EXPORT", "同轮幂等任务", null, null, ctx("run-idem-1"));
+        String repeated = aiTools.createTask("同轮幂等任务", null, null, null, null, ctx("run-idem-1"));
         assertThat(firstId(repeated)).as("同轮同键复用，绝不二次创建").isEqualTo(firstId);
         assertThat(repeated).contains("复用");
 
-        assertThatThrownBy(() -> aiTools.createTask("EXPORT", "同轮另一个标题", null, null, ctx("run-idem-1")))
+        assertThatThrownBy(() -> aiTools.createTask("同轮另一个标题", null, null, null, null, ctx("run-idem-1")))
             .as("同轮不同键 = 明确冲突，不是静默丢弃")
             .isInstanceOf(ConflictException.class)
             .hasMessageContaining("同一轮只允许创建一次");
 
-        String nextTurn = aiTools.createTask("EXPORT", "同轮幂等任务", null, null, ctx("run-idem-2"));
+        String nextTurn = aiTools.createTask("同轮幂等任务", null, null, null, null, ctx("run-idem-2"));
         assertThat(firstId(nextTurn)).as("新一轮可再创建（幂等按轮作用域）").isNotEqualTo(firstId);
     }
 
@@ -173,7 +187,7 @@ class AiToolsInvocationTest {
 
     @Test
     void exportToolChainRunsRealJobAndWritesFile() throws Exception {
-        long taskId = firstId(aiTools.createTask("EXPORT", "S5A-AI-导出", null, null, ctx("s5a-create-4")));
+        long taskId = firstId(aiTools.createTask("S5A-AI-导出", null, null, null, null, ctx("s5a-create-4")));
         taskService.selectDefs(taskId, List.of("CURRENCY"));
 
         assertThat(aiTools.startExport(taskId, List.of(new com.example.configmgr.export.filter.ExportJobInput.Item(
@@ -205,12 +219,13 @@ class AiToolsInvocationTest {
     }
 
     @Test
-    void aiImportToolsAreNotRegisteredAndCreateTaskRejectsImport() {
+    void aiImportAndWizardToolsAreNotRegisteredAndCreateTaskIsFixedExport() {
         assertThat(AiToolNames.ALL)
-                .doesNotContain(AiToolNames.START_PRECHECK, AiToolNames.START_IMPORT, AiToolNames.START_PUBLISH);
-        assertThatThrownBy(() -> aiTools.createTask("IMPORT", "不应创建的导入任务", new String[0], null, ctx("s-neg-import")))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("Invalid task type");
+                .doesNotContain(AiToolNames.START_PRECHECK, AiToolNames.START_IMPORT, AiToolNames.START_PUBLISH,
+                        "select_definitions", "confirm_step");
+        String text = aiTools.createTask("不应创建的导入任务", new String[0], null, null, null, ctx("s-neg-import"));
+        Task task = taskRepository.findById(firstId(text)).orElseThrow();
+        assertThat(task.getType()).isEqualTo(Task.TaskType.EXPORT);
     }
 
     // ───────────────────────── helpers ─────────────────────────

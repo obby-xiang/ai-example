@@ -284,7 +284,7 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
     expect(part.submittedValues).toBeUndefined()
   })
 
-  it('历史不回读其他 CONFIRM 的提交值；无筛选参数的 confirm_step 只读态走决策分支', () => {
+  it('历史不回读其他 CONFIRM 的提交值；无筛选参数的 CONFIRM 只读态走决策分支', () => {
     const store = useAiStore()
     const messages = store.buildHistoryMessages([
       ...formHistory({
@@ -296,7 +296,7 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
       ...formHistory({
         toolCallId: 'c-export',
         kind: 'CONFIRM',
-        name: 'confirm_step',
+        name: 'create_task',
         status: 'EXECUTED',
         outcome: 'ok',
         decision: 'approved',
@@ -311,7 +311,7 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
     expect(readOnlyStateOf(form)).toBe('submitted')
     // 历史写入面按 kind 门：其他 CONFIRM 载荷里的 submittedValues 不进段（不是消费面结论）
     expect(confirm.submittedValues).toBeUndefined()
-    // 无筛选参数的 confirm_step 走决策分支（exportFilterPendingOf === null）
+    // 无筛选参数的 CONFIRM 走决策分支（exportFilterPendingOf === null）
     expect(exportFilterPendingOf(confirm)).toBeNull()
     expect(readOnlyStateOf(confirm)).toBe('approved')
   })
@@ -373,7 +373,7 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
       store.buildHistoryMessages(formHistory({
         toolCallId: 'c-other-confirm',
         kind: 'CONFIRM',
-        name: 'confirm_step',
+        name: 'create_task',
         status: 'APPROVED',
         decision: 'approved',
         submittedValues: raw,

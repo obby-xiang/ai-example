@@ -503,11 +503,8 @@ describe('RC-3：前端工具参数错误文案人话化（任何路径不内嵌
     )
   })
 
-  it('工作区动作参数不符 ⇒ 指名必填字段（select_definitions / restore_task）', async () => {
+  it('工作区动作参数不符 ⇒ 指名必填字段（restore_task）', async () => {
     useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 7 })
-    const select = await executeFrontendTool({ name: 'select_definitions', args: {} })
-    expectHumanText(select.result, '选择配置项的参数不完整：缺少 codes（配置项编码列表，不能为空）')
-
     const restore = await executeFrontendTool({ name: 'restore_task', args: {} })
     expectHumanText(restore.result, '恢复任务的参数不完整：缺少 taskId 或它不是数字')
   })

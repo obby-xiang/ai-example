@@ -652,11 +652,9 @@ public class AiProperties {
          * 即时执行类前端工具（{@code navigate_to} 等）的回执等待上限（<b>等机器</b>，默认 120s）。
          *
          * <p><b>哪些工具读本键</b>：只有"下发了就等一个机器回执"的
-         * 即时执行类前端工具 —— 共 <b>4 个</b>：
+         * 即时执行类前端工具 —— 共 <b>2 个</b>：
          * <ul>
          * <li>{@code navigate_to}（页面导航）</li>
-         * <li>{@code select_definitions}（选择配置项）</li>
-         * <li>{@code confirm_step}（推进向导步骤）</li>
          * <li>{@code download_export_files}（触发浏览器下载）</li>
          * </ul>
          * 这些工具都是"请求前端做一件事、等它回一个回执"，回执没回来是<b>机器故障</b>而非人的决定，
