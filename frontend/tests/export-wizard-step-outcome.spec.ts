@@ -143,6 +143,24 @@ describe('export.nextStep 当前步骤推进', () => {
     expect(execution.outcome).toBe('failed')
   })
 
+  it('目标步骤等于当前步 ⇒ ok 短事实（零 PUT，不称已推进）', async () => {
+    await mountWizard()
+    useWorkspaceStore().setStep('EXPORT')
+    await flushPromises()
+    api.goToStep.mockClear()
+
+    const execution = await executeFrontendTool({
+      name: 'export.nextStep',
+      args: { step: 'EXPORT' },
+      budgetMs: 5_000
+    })
+
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toContain('步骤未改变')
+    expect(execution.result).not.toContain('已推进')
+    expect(api.goToStep).not.toHaveBeenCalled()
+  })
+
   it('goToStep reject ⇒ 回灌包含服务端步骤同步失败警告', async () => {
     await mountWizard()
     // 从执行步退回选择步：只在这一路径仍走 goStep，用于验证既有同步失败告警不回归。

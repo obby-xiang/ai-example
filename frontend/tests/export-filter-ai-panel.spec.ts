@@ -7,6 +7,7 @@ import { ElSelect } from 'element-plus'
 import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { ChatMessage, ToolPart } from '@/types/ai'
+import { mirrorStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -282,8 +283,7 @@ describe('AI export filter terminal rendering', () => {
     expectSameForm(wrapper, true, '执行失败')
   })
 
-  it('shows post execution failure over the pre approved submission without mutating tool facts', async () => {
-    const current = message('succeeded')
+  it('shows post execution failure over the pre approved submission without mutating tool facts', async () => {    const current = message('succeeded')
     const start = current.parts[0] as ToolPart
     start.args = args(finalItems)
     start.decision = 'approved'
@@ -324,4 +324,33 @@ describe('AI export filter terminal rendering', () => {
     expect(start.submittedValues).toEqual({ taskId: 7, items: finalItems })
     expect(check.result).toBe('作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1')
   })
+
+  it('编辑未提交筛选草稿后镜像包含该字段（刷新可恢复的写入口）', async () => {
+    const session = 'sess-edit-filter-draft'
+    const store = useAiStore()
+    store.sessionId = session
+    store.messages = [message()]
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    store.suspended = true
+    store.startMirror()
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    await field(wrapper, 'def0_taxRegimeCode').setValue('DRAFT-REFRESH-6B')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+
+    const raw = sessionStorage.getItem(mirrorStorageKey(session))
+    expect(raw).not.toBeNull()
+    const mirror = JSON.parse(raw as string) as { messages: ChatMessage[] }
+    const mirrored = mirror.messages
+        .flatMap((item) => item.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool'
+            && candidate.toolCallId === 'export-terminal')
+    expect(mirrored?.exportFilterDraft).toEqual([{
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'DRAFT-REFRESH-6B', taxCalcCommunityCode: ['TU0001'] }
+    }])
+    expect(mirrored?.args).toBe(args())
+  }, 20_000)
 })

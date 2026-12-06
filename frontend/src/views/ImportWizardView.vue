@@ -2491,7 +2491,7 @@ function registerHandlers(): void {
     // I-4 / Minor 3：目标就是当前步 ⇒ 在 goStep 之前短路，既不发起无意义的 PUT /step，
     // 也不产生一个会被丢弃的 syncWarning。
     if (index === fromIndex) {
-      return {ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。`}
+      return `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」步骤，本次未重复推进，也未触发写回。`
     }
     // 回灌文本必须与真实结局一致 —— 未推进就如实说"未推进 + 为什么"，
     // 否则模型会基于假的成功语义继续往下走（例如直接 start_import，而用户还停在第一步）。

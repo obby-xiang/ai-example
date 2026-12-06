@@ -7,7 +7,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { PAGE_READY_TIMEOUT_MS, executeFrontendTool } from '@/utils/frontend-tools'
-import { registerPageHandler, useWorkspaceStore } from '@/stores/workspace'
+import { registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { useTaskStore } from '@/stores/task'
 import { resetAiTestState } from './ai-fixtures'
 
@@ -96,28 +96,50 @@ describe('A-03：同页但任务不同 ⇒ 不直返，正常派发', () => {
   })
 })
 
-describe('A-04：导航已提交但页面未就绪 ⇒ failed + UI_PAGE_NOT_READY（不再「结局未知」）', () => {
-  it('等待上界耗尽 ⇒ 可判定失败 + 「本轮不要重复导航」', async () => {
+describe('A-04 新规：路由已成功即工具成功（handler 未注册不伪报失败）', () => {
+  it('页面已挂载且任务已绑定，但 export.nextStep 未注册 ⇒ ok + 短事实', async () => {
     vi.useFakeTimers()
     try {
       enter('tasks')
+      useTaskStore().knownTaskTypes[580] = 'EXPORT'
+      unregisterPageHandler('export.nextStep')
+      unregisterPageHandler('export.taskDetailReady')
+      push.mockImplementationOnce(async () => {
+        useWorkspaceStore().enterPage({
+          pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 580
+        })
+      })
       const pending = executeFrontendTool({
         name: 'navigate_to',
-        args: { page: 'export' },
-        runId: 'run-a04',
+        args: { page: 'export', taskId: 580 },
+        runId: 'run-a04-new',
         budgetMs: 30_000
       })
       await vi.advanceTimersByTimeAsync(PAGE_READY_TIMEOUT_MS + 500)
       const execution = await pending
-      expect(execution.outcome).toBe('failed')
-      expect(execution.code).toBe('UI_PAGE_NOT_READY')
-      expect(execution.availability).toBe('degraded')
-      expect(execution.result).toContain('导航已提交')
-      expect(execution.result).toContain('本轮不要重复导航')
-      expect(execution.result).not.toContain('结局未知')
+      expect(execution.outcome).toBe('ok')
+      expect(execution.result).toContain('已打开任务 #580')
+      expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
+      expect(push).toHaveBeenCalledTimes(1)
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('A-04 新规：路由 push 已结算 ⇒ 导航成功（页面探针不参与成败）', () => {
+  it('页面未挂载且无 taskId ⇒ ok + 「已打开目标页面」，push 1 次', async () => {
+    enter('tasks')
+    const execution = await executeFrontendTool({
+      name: 'navigate_to',
+      args: { page: 'export' },
+      runId: 'run-a04',
+      budgetMs: 30_000
+    })
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
+    expect(push).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -145,19 +167,22 @@ describe('A-05：同 run 同参去重（第二次回执「本轮已执行过」�
     expect(push).toHaveBeenCalledTimes(0)
   })
 
-  it('首次导航失败（超时）⇒ 不缓存，同参重试会真执行（push 2 次）', async () => {
+  it('首次导航身份未落位（失败）⇒ 不缓存，同参重试会真执行（push 2 次）', async () => {
     vi.useFakeTimers()
     try {
       enter('tasks')
+      useTaskStore().knownTaskTypes[581] = 'EXPORT'
       const call = () => executeFrontendTool({
         name: 'navigate_to',
-        args: { page: 'export' },
+        args: { page: 'export', taskId: 581 },
         runId: 'run-a05b',
         budgetMs: 30_000
       })
       const first = call()
       await vi.advanceTimersByTimeAsync(PAGE_READY_TIMEOUT_MS + 500)
-      expect((await first).outcome).toBe('failed')
+      const firstResult = await first
+      expect(firstResult.outcome).toBe('failed')
+      expect(firstResult.result).toContain('绑定没有完成')
 
       const second = call()
       await vi.advanceTimersByTimeAsync(PAGE_READY_TIMEOUT_MS + 500)

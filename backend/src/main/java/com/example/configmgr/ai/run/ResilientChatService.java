@@ -1504,15 +1504,29 @@ public class ResilientChatService {
                 || hasFailedCreateTask(state.runId));
     }
 
+    /**
+     * 只有用户仍需补充信息的创建失败才落到澄清错误：最近一次创建是引用未决或任务类型缺失/非法。
+     * 真实预检、目录读取等失败已经通过工具结果如实呈现，不得再包装成“请补充配置项”。
+     */
     private boolean hasFailedCreateTask(String runId) {
         try {
-            List<PendingToolCall> pendings = this.store.pendings(runId);
-            boolean created = pendings.stream().anyMatch(pending -> AiToolNames.CREATE_TASK.equals(pending.getName())
-                    && pending.isExecuted() && pending.effectiveOutcome() == ToolOutcome.OK
-                    && pending.getCreatedTaskId() != null);
-            return !created && pendings.stream().anyMatch(pending -> AiToolNames.CREATE_TASK.equals(pending.getName())
-                    && pending.effectiveOutcome() == ToolOutcome.FAILED && !pending.isExecuted()
-                    && pending.getCreatedTaskId() == null);
+            List<PendingToolCall> creates = this.store.pendings(runId).stream()
+                    .filter(pending -> AiToolNames.CREATE_TASK.equals(pending.getName())).toList();
+            boolean created = creates.stream().anyMatch(pending -> pending.isExecuted()
+                    && pending.effectiveOutcome() == ToolOutcome.OK && pending.getCreatedTaskId() != null);
+            if (created) {
+                return false;
+            }
+            PendingToolCall latest = null;
+            for (PendingToolCall create : creates) {
+                if (latest == null || create.getRequestedAtMs() >= latest.getRequestedAtMs()) {
+                    latest = create;
+                }
+            }
+            return latest != null && latest.effectiveOutcome() == ToolOutcome.FAILED && !latest.isExecuted()
+                    && latest.getCreatedTaskId() == null
+                    && (CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(latest.getCode())
+                    || com.example.configmgr.ai.form.TaskTypeForm.typeMissingOrInvalid(latest.getArguments()));
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("create-entry-correction-tool-evidence")) {
                 log.warn("create entry correction tool evidence unavailable runId={}", runId, ex);

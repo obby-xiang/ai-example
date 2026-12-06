@@ -481,6 +481,20 @@ describe('R3-02 confirm_step 离开第 1 步：回执与实际 saveFile 一致',
 })
 
 describe('R3-02 confirm_step：非推进/回退分支不得谎称推进或写回', () => {
+  it('目标步骤等于当前步 ⇒ ok:true 短事实（幂等成功，零写回/PUT）', async () => {
+    await mountView(importTask({ currentStep: 'UPLOAD', settingsJson: '{"importMode":"MERGE"}' }))
+    api.goToStep.mockClear()
+
+    const raw = await getPageHandler('import.nextStep')!({ step: 'UPLOAD' })
+    const result = outcomeText(raw)
+
+    expect(outcomeOk(raw)).toBe(true)
+    expect(result).toContain('步骤未改变')
+    expect(result).not.toContain('已推进')
+    expect(result).not.toContain('本次未写回服务端文件')
+    expect(api.goToStep).not.toHaveBeenCalled()
+  })
+
   it('目标步骤等于当前步 ⇒ 如实说“步骤未改变”，不出现“已推进/未写回”', async () => {
     await mountView(importTask({ currentStep: 'UPLOAD', settingsJson: '{"importMode":"MERGE"}' }))
     api.goToStep.mockClear()

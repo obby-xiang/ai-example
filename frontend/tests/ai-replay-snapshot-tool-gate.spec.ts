@@ -153,6 +153,31 @@ afterEach(() => {
   Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
 })
 
+describe('confirm_step 前置短路：同一步幂等成功，已越过仍失败', () => {
+  it('目标步骤等于当前步 ⇒ ok 短事实（不重复 goStep/persist）', () => {
+    const store = useAiStore()
+    store.sessionId = 's-same-step'
+    useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })
+    const frame = requestFrame('tc-same', 'confirm_step', 'run-same', '2', '{"step":"EXPORT"}')
+
+    const result = store.confirmStepAlreadyReached(frame as never)
+
+    expect(result).toMatchObject({ outcome: 'ok', availability: 'available' })
+    expect(result?.result).toContain('步骤未改变')
+  })
+
+  it('已越过目标但不等 ⇒ 保持 failed 短路（不扩大成功面）', () => {
+    const store = useAiStore()
+    store.sessionId = 's-passed-step'
+    useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })
+    const frame = requestFrame('tc-passed', 'confirm_step', 'run-passed', '2', '{"step":"SELECT_DEFS"}')
+
+    const result = store.confirmStepAlreadyReached(frame as never)
+
+    expect(result).toMatchObject({ outcome: 'failed' })
+  })
+})
+
 describe('① 回放按 toolCallId 与快照对账：已非 PENDING 只补展示', () => {
   it('本地段仍 running + 快照 FRONTEND_RESULT ⇒ 零二次执行、零二次回灌，卡片由重放结果帧落成 succeeded', async () => {
     const store = useAiStore()

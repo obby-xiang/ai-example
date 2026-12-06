@@ -26,8 +26,8 @@
  * - **`restore_task` 前置特判**（{@link runRestoreTask}：按**服务端**任务类型
  *   恢复向导，导入任务不跳导出）；`navigate_to` 的执行体抽成 {@link runNavigateTo}
  *   （带 taskId 时同样以服务端类型为准 —— `ensureTaskType` 缓存优先、未命中拉一次 GET，
- *   查不到就**不导航**；导航成功前等"页面挂载 + 任务绑定 + 任务详情已应用"三者齐备，
- *   路由 3 的导航类事件同理）。
+ *   查不到就**不导航**；**路由 push 结算即导航成功**，页面 handler 注册时序与任务详情加载
+ *   只是后续动作的同步面，不再参与导航成败；身份不匹配才真实失败）。
  *
  * 四条路由（AI 经 frontend_tool 帧驱动工作区的统一入口；编号与 `dispatchFrontendTool`
  * 内的分支注释一致，实读该方法确认共 4 条）：
@@ -951,8 +951,8 @@ export async function waitForPageReady(page: WorkspacePageId, timeoutMs = PAGE_R
  *
  * 为什么"页面挂载 + 任务绑定"还不够：`restore_task` / 同页绑定只同步写 `workspace.taskId`，
  * 而选中集 / 条件草案 / 步骤 / 状态要等 `loadTask` 把 `GET /tasks/{id}` 应用完才恢复。
- * 这个窗口里 `confirm_step` 一旦被驱动，就会用**空的 selectedDefs** 推进向导并落库
- * （"导出了全量、AI 说已按勾选"）。所以导航的成功判据必须含这一维。
+ * 该探针保留给需要显式等待详情同步面的调用方；**导航成功判据已不再使用它** ——
+ * 路由 push 成功即导航成功，详情加载时序不得把导航改判失败。
  *
  * 只覆盖两个向导页：任务中心的"详情"就是列表行，其余页没有任务详情。
  */
@@ -988,7 +988,7 @@ function isTaskDetailReady(page: WorkspacePageId): boolean {
 }
 
 /**
- * 等"任务详情已应用"（同页幂等早退用：页面没变、任务已绑，但详情可能才刚起飞）。
+ * 等"任务详情已应用"（供需要显式等待详情同步面的调用方使用）。
  *
  * @returns true = 详情已应用（或该维度不适用）；false = 上界内仍未应用（按最后一拍现场判）
  */
@@ -1023,8 +1023,10 @@ export interface TaskBindWaitResult {
  * 详情维度由页面自报，**不等**定义列表 / 结果文件 / 作业 / SpreadJS / 编辑器。
  *
  * 超时口径与 `waitForPageReady` 一致（默认 {@link PAGE_READY_TIMEOUT_MS}，轮询 50ms），
- * **不无限等**：到点后的**最后一拍现场**如实返回三维现状（见 {@link pollUntilReady}），
- * 由调用方决定降级文案（不得当成成功）。
+ * **不无限等**：到点后的**最后一拍现场**如实返回三维现状（见 {@link pollUntilReady}）。
+ *
+ * 该函数保留为**显式同步工具**；导航主链（`navigate_to` / `restore_task`）已不再以它为成功判据 ——
+ * 路由 push 结算即导航成功，身份是否落位由调用方单独复核。
  */
 export async function waitForTaskBound(
     page: WorkspacePageId,
@@ -1047,36 +1049,26 @@ export async function waitForTaskBound(
     )
 }
 
-function delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 /**
- * 等待"**某个向导页**就绪且任务已绑定且详情已应用"（`restore_task` 未带任务类型时的完成判据）。
+ * 等待任务身份落位（只看 `workspace.taskId`，不看页面 handler / 详情）。
  *
- * 为什么不能先猜页面：目标页由任务类型决定，而类型没给就必须由服务端说了算。这里只等
- * "任务绑上了、且落在一个向导页面上"，不替用户/模型选边（选错页正是"导入跳导出"）。
- *
- * 三维**分开返回**（NAV2）：`opened` = 落在某个向导页且任务已绑定；`detailReady` = 详情已应用。
- * 只有布尔值时，"页已打开、详情还在加载"与"页根本没打开"会挤进同一个 false，回执只能瞎猜一侧
- * —— 前者被说成"页面未就绪/未跳转"就是谎报。两维都只读现场，不加等待时长。
+ * 路由 push 已成功 ⇒ 导航这一事实已成立；页面能力注册时序与任务详情加载只是后续动作的同步面，
+ * 不得再用来把导航改判成失败（真实 P0：`export.nextStep` 未注册时 8s 后伪报 UI_PAGE_NOT_READY）。
+ * 身份不匹配才是真实失败面，仍由上界兜住。
  */
-async function waitForTaskOpened(
-    expectedTaskId: number | string,
+async function waitForTaskIdentityBound(
+    taskId: number | string,
     timeoutMs = PAGE_READY_TIMEOUT_MS
-): Promise<{ opened: boolean; detailReady: boolean }> {
+): Promise<boolean> {
     return await pollUntilReady(
-        () => {
-            const workspace = useWorkspaceStore()
-            const page = workspace.pageId
-            const wizardReady = (page === 'export' || page === 'import')
-                && PAGE_READY_PROBES[page].some((name) => getPageHandler(name) !== null)
-            const opened = wizardReady && workspace.taskId === String(expectedTaskId)
-            return {opened, detailReady: opened && isTaskDetailReady(page)}
-        },
-        (state) => state.opened && state.detailReady,
+        () => useWorkspaceStore().taskId === String(taskId),
+        (bound) => bound,
         timeoutMs
     )
+}
+
+function delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /** `restore_task` 的目标页（任务类型 → 向导页）：类型由服务端给定，不由调用方猜。 */
@@ -1109,74 +1101,12 @@ function taskTypeUnknown(taskId: number | string): FrontendToolExecution {
 }
 
 /**
- * 页面与任务都在位、但**任务详情未应用**时的统一回执（不谎报成功，也不谎报"没导航"）。
- *
- * 这一拍页面上的选中集/条件仍是空的：放行成 ok，紧随的 `confirm_step` 就会拿空选中集推进
- * 并向服务端落库（"AI 说按勾选导出，实际导出全量"）。故如实报 failed + 可行动下一步。
- *
- * NAV2 口径：`router.push` 已经成功、目标页也挂上了，缺的只是**详情**这一维 —— 回执必须说
- * "页面已打开、详情仍在加载"，不能写成"导航未执行 / 未跳转 / 打开失败"（模型会据此重新导航，
- * 页面再挂一次，且真正的等待窗口被重新计时）。路由**不改**：不重推、不回退。
- *
- * @param label 向导中文名（`导出` / `导入`）；未带任务类型时页名不可知，传 `null` 走通用主语
- */
-function taskDetailNotReady(label: string | null, taskId: number | string): FrontendToolExecution {
-    return makeExecution({
-        outcome: 'failed',
-        availability: 'degraded',
-        code: 'UI_PAGE_NOT_READY',
-        result: formatUiReceipt({
-            tool: label === null ? '任务向导' : `${label}向导`,
-            conclusion: `已打开任务 #${taskId}，但详情仍在加载（选中的配置项 / 查询条件 / 步骤尚未恢复）`,
-            reason: '详情读取慢或读取失败，此时页面上的勾选集为空；路由已经落位，本轮不要重复导航',
-            next: '本轮不要再设置条件或推进步骤；请稍后重试或提示用户手动打开该任务'
-        })
-    })
-}
-
-/**
- * `restore_task`：按**服务端**任务类型恢复向导，等目标页就绪再回灌。
+ * `restore_task`：按**服务端**任务类型恢复向导。
  *
  * 与 `navigate_to(page, taskId)` 的分工：本动作**不需要** page 入参（类型是事实，不是参数），
  * 模型只给任务号即可；`navigate_to` 给了 page 也仍以服务端类型为准（见 {@link runNavigateTo}）。
+ * 路由 push 结算即导航成功；之后只复核任务身份是否落到目标值。
  */
-function restoreTaskWaitResult(
-    message: string,
-    wait: Awaited<ReturnType<typeof waitForTaskBound>>,
-    label: string,
-    taskId: number | string
-): FrontendToolExecution {
-    if (wait.pageReady && wait.taskBound && wait.detailReady) {
-        return makeExecution({
-            outcome: 'ok',
-            availability: 'available',
-            result: `已打开任务 #${taskId}`
-        })
-    }
-    if (wait.pageReady && wait.taskBound) {
-        return taskDetailNotReady(label, taskId)
-    }
-    if (wait.pageReady) {
-        return makeExecution({
-            outcome: 'failed',
-            availability: 'degraded',
-            result: `${message}，但任务 #${taskId} 的绑定没有完成（${label}向导已就绪，未绑定该任务）。`
-                + '请核对任务号，或提示用户手动在任务中心打开该任务后重试。'
-        })
-    }
-    return makeExecution({
-        outcome: 'failed',
-        availability: 'degraded',
-        code: 'UI_PAGE_NOT_READY',
-        result: formatUiReceipt({
-            tool: '恢复任务',
-            conclusion: `导航已提交，但${label}向导在等待上界内仍未就绪（任务 #${taskId}）`,
-            reason: '页面加载慢，或该页尚未注册可操作能力',
-            next: '本轮不要重复导航；请稍后重试或提示用户手动打开该页面'
-        })
-    })
-}
-
 async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLifetime): Promise<FrontendToolExecution> {
     const taskId = toTaskIdText(args.taskId)
     if (taskId === null) {
@@ -1194,10 +1124,6 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
     const workspace = useWorkspaceStore()
     const context = workspace.snapshot()
     if (context.pageId === page && context.taskId === taskId) {
-        // 幂等早退也要等详情：页面/任务没变不代表选中集与条件已经恢复（详见 TASK_DETAIL_READY_PROBES）
-        if (!(await canWaitForTaskDetailApplied(page))) {
-            return taskDetailNotReady(label, taskId)
-        }
         return makeExecution({
             outcome: 'ok',
             availability: 'available',
@@ -1213,8 +1139,20 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
             result: `恢复任务 #${taskId} 的向导未完成（${outcome.message}）。请提示用户在任务中心手动打开该任务。`
         })
     }
-    const wait = await waitForTaskBound(page, taskId)
-    return restoreTaskWaitResult(outcome.message, wait, label, taskId)
+    // 路由已提交：成功判据只保留任务身份；页面 handler / 详情加载不得把导航改判成失败。
+    if (!(await waitForTaskIdentityBound(taskId))) {
+        return makeExecution({
+            outcome: 'failed',
+            availability: 'degraded',
+            result: `导航已提交，但任务 #${taskId} 的绑定没有完成（${label}向导未确认该任务）。`
+                + '请核对任务号，或提示用户手动在任务中心打开该任务后重试。'
+        })
+    }
+    return makeExecution({
+        outcome: 'ok',
+        availability: 'available',
+        result: `已打开任务 #${taskId}`
+    })
 }
 
 /**
@@ -1240,7 +1178,6 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
     }
     let page = intent.page
     let taskType: TaskType | null = null
-    let taskLabel = ''
     let correction = ''
     if (intent.taskId !== null) {
         taskType = await resolveAuthoritativeTaskType(intent.taskId)
@@ -1248,7 +1185,6 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
             return taskTypeUnknown(intent.taskId)
         }
         const target = wizardPageOf(taskType)
-        taskLabel = target.label
         if (target.page !== page) {
             correction = `（任务 #${intent.taskId} 是${target.label}任务，已按服务端类型进入${target.label}向导）`
             page = target.page
@@ -1257,37 +1193,12 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
     const workspace = useWorkspaceStore()
     const context = workspace.snapshot()
     // 批 A（A-01/A-02）：同页同参幂等直返（导航重试风暴的根因就是"每次都当真执行"）。
-    // 幂等也必须等真实页面/任务探针就绪，不能仅凭 workspace 当前 id 为未挂载页面背书。
+    // 已在目标页且任务身份一致 ⇒ 成功 no-op；不再拿页面 handler / 详情探针把成功改判失败。
     if (page === context.pageId && (intent.taskId === null || intent.taskId === context.taskId)) {
-        const wait: TaskBindWaitResult = intent.taskId === null
-            ? {pageReady: await waitForPageReady(page), taskBound: true, detailReady: true}
-            : await waitForTaskBound(page, intent.taskId)
-        if (!wait.pageReady) {
-            return makeExecution({
-                outcome: 'failed',
-                availability: 'degraded',
-                code: 'UI_PAGE_NOT_READY',
-                result: formatUiReceipt({
-                    tool: '页面导航',
-                    conclusion: `目标页面在等待上界内仍未就绪（${page}${intent.taskId === null ? '' : `，任务 #${intent.taskId}`}）`,
-                    reason: '页面加载慢，或该页尚未注册可操作能力',
-                    next: '本轮不要重复导航；请稍后重试或提示用户手动打开该页面'
-                })
-            })
-        }
-        if (!wait.taskBound) {
-            return makeExecution({
-                outcome: 'failed',
-                availability: 'degraded',
-                result: `目标页面已就绪，但任务 #${intent.taskId} 的绑定未保持，本次未按同页成功处理。`
-            })
-        }
-        if (intent.taskId !== null && !wait.detailReady) {
-            return taskDetailNotReady(taskLabel, intent.taskId)
-        }
         return makeExecution({
             outcome: 'ok',
             availability: 'available',
+            code: 'UI_ALREADY_ON_PAGE',
             result: intent.taskId === null ? '已打开目标页面' : `已打开任务 #${intent.taskId}`
         })
     }
@@ -1302,39 +1213,20 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
             result: `${outcome.message}。请提示用户在界面上手动完成该动作。`
         })
     }
-    // F3：导航类动作等目标页面就绪再回灌（否则同一轮里紧随的动作会打在页面未挂载的窗口上）；
-    // 带 taskId 时还要等**任务详情已应用**（否则紧随的 confirm_step 会拿空选中集推进并落库）
-    const wait: TaskBindWaitResult = intent.taskId === null
-        ? {pageReady: await waitForPageReady(page), taskBound: true, detailReady: true}
-        : await waitForTaskBound(page, intent.taskId)
-    if (wait.pageReady && wait.taskBound && wait.detailReady) {
-        return makeExecution({
-            outcome: 'ok',
-            availability: 'available',
-            result: (intent.taskId === null ? '已打开目标页面' : `已打开任务 #${intent.taskId}`) + correction
-        })
-    }
-    if (wait.pageReady && wait.taskBound && intent.taskId !== null) {
-        return taskDetailNotReady(taskLabel, intent.taskId)
-    }
-    if (wait.pageReady) {
+    // 路由已成功 ⇒ 导航这一事实已成立。页面 handler 未注册、详情仍在加载都不得改判失败；
+    // 只有任务身份没有落到目标值才是真实失败面。
+    if (intent.taskId !== null && !(await waitForTaskIdentityBound(intent.taskId))) {
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `${outcome.message}，但任务 #${intent.taskId} 的绑定没有完成（向导页已就绪，未绑定该任务）。`
+            result: `导航已提交，但任务 #${intent.taskId} 的绑定没有完成（向导页未确认该任务）。`
                 + `请核对任务 #${intent.taskId} 是否存在，或提示用户手动在任务中心打开该任务后重试。`
         })
     }
     return makeExecution({
-        outcome: 'failed',
-        availability: 'degraded',
-        code: 'UI_PAGE_NOT_READY',
-        result: formatUiReceipt({
-            tool: '页面导航',
-            conclusion: `导航已提交，但目标页面在等待上界内仍未就绪（${page}${intent.taskId === null ? '' : `，任务 #${intent.taskId} 待绑定`}）`,
-            reason: '页面加载慢，或该页尚未注册可操作能力',
-            next: '本轮不要重复导航；请稍后重试或提示用户手动打开该页面'
-        })
+        outcome: 'ok',
+        availability: 'available',
+        result: (intent.taskId === null ? '已打开目标页面' : `已打开任务 #${intent.taskId}`) + correction
     })
 }
 
@@ -1776,57 +1668,37 @@ function normalizeExecutorReturn(value: string | FrontendToolExecution): Fronten
 /**
  * 导航类 ui_event 的等待结局。
  *
- * `opened-detail-pending` 必须与 `not-ready` 分开：`router.push` 已经成功、目标页也挂上了，
- * 只差任务详情这一维 —— 把它并进 `not-ready` 就会被回执说成"页面未就绪/没导航"，
- * 与事实相反（模型据此重新导航，页面再挂一次，真正的等待窗口又被重新计时）。
+ * 路由 push 成功即导航成功；此处只保留**任务身份**失败面（身份未落到目标值）。
+ * 页面 handler 注册时序与详情加载不改变导航结局。
  */
 type UiEventNavigationWait =
     | { kind: 'none' }
     | { kind: 'ready' }
-    | { kind: 'opened-detail-pending'; taskId: number | string; label: string | null }
-    | { kind: 'not-ready' }
+    | { kind: 'identity-mismatch'; taskId: number | string; label: string | null }
 
 /**
- * 导航类 ui_event 的目标页与完成判据（导航后等目标页就绪再回灌）。
+ * 导航类 ui_event 的完成判据。
  *
- * 直接经路由 3 驱动的 ui_event（`export_started` / `import_batch` / `import_action` / `open_page`）
- * 若"push 即回执"，同一轮里紧随的动作会打在"页面还没挂载"的窗口上。`restore_task` 的目标页由任务类型决定 —— 有 `taskType` 就按它对页面，
- * 没有就等"某个向导页就绪且任务已绑定"（不猜）。
- *
- * `restore_task` 的成功判据与 `navigate_to` / `runRestoreTask` **同源**：页面 + 绑定 + **详情**
- * 三维齐了才算就绪（漏掉详情这一维，紧随的 `confirm_step` 会拿空选中集落库）。
+ * 直接经路由 3 驱动的 ui_event 已经由契约层完成 `router.push`（`handled=true`），
+ * 导航这一事实已成立；这里只对 `restore_task` 复核任务身份，其余导航事件不再用
+ * 页面就绪探针把已成功路由改判失败（真实 P0：`export.nextStep` 未注册导致 8s 后伪报失败）。
  *
  * @returns `none` = 本事件不导航（无需等待）
  */
 async function waitForUiEventNavigation(event: UiEvent): Promise<UiEventNavigationWait> {
     switch (event.type) {
         case 'open_page':
-            return await waitForPageReady(event.page) ? {kind: 'ready'} : {kind: 'not-ready'}
         case 'export_started':
-            return await waitForPageReady('export') ? {kind: 'ready'} : {kind: 'not-ready'}
         case 'import_batch':
         case 'import_action':
-            return await waitForPageReady('import') ? {kind: 'ready'} : {kind: 'not-ready'}
+            return {kind: 'ready'}
         case 'restore_task': {
-            if (event.taskType === 'IMPORT' || event.taskType === 'EXPORT') {
-                const {page, label} = wizardPageOf(event.taskType)
-                const wait = await waitForTaskBound(page, event.taskId)
-                if (wait.pageReady && wait.taskBound && wait.detailReady) {
-                    return {kind: 'ready'}
-                }
-                // 页已打开、任务已绑定，只差详情：回执照实说"已打开"，不说"未就绪/未导航"
-                return wait.pageReady && wait.taskBound
-                    ? {kind: 'opened-detail-pending', taskId: event.taskId, label}
-                    : {kind: 'not-ready'}
-            }
-            const opened = await waitForTaskOpened(event.taskId)
-            if (opened.detailReady) {
-                return {kind: 'ready'}
-            }
-            // 未带类型：页名不可知（类型归服务端），回执只用通用主语"任务向导"
-            return opened.opened
-                ? {kind: 'opened-detail-pending', taskId: event.taskId, label: null}
-                : {kind: 'not-ready'}
+            const label = event.taskType === 'IMPORT' || event.taskType === 'EXPORT'
+                ? wizardPageOf(event.taskType).label
+                : null
+            return await waitForTaskIdentityBound(event.taskId)
+                ? {kind: 'ready'}
+                : {kind: 'identity-mismatch', taskId: event.taskId, label}
         }
         default:
             return {kind: 'none'}
@@ -1859,24 +1731,16 @@ async function runUiEventAction(
                 userTextCode: outcome.userTextCode
             })
         }
-        // 导航类事件等目标页就绪再回灌（等待上界与 navigate_to 同源）
+        // 导航类事件：路由已成功即导航成功；仅身份未落位才是真实失败。
         const wait = await waitForUiEventNavigation(event)
-        // 页已打开、任务已绑定，只差详情：共用 `taskDetailNotReady`（failed + degraded，不改路由、
-        // 不说"没导航"），与 `navigate_to` / `restore_task` 三条导航路径同一口径。
-        if (wait.kind === 'opened-detail-pending') {
-            return taskDetailNotReady(wait.label, wait.taskId)
-        }
-        if (wait.kind === 'not-ready') {
+        // 路由已成功即导航成功：页面 handler / 详情加载不再改判失败；身份未落位才是真实失败。
+        if (wait.kind === 'identity-mismatch') {
             return makeExecution({
                 outcome: 'failed',
                 availability: 'degraded',
-                code: 'UI_PAGE_NOT_READY',
-                result: formatUiReceipt({
-                    tool: name,
-                    conclusion: `导航已提交，但目标页面在等待上界内仍未就绪（${event.type}）`,
-                    reason: '页面加载慢，或该页尚未注册可操作能力',
-                    next: '本轮不要重复导航；请稍后重试或提示用户手动打开该页面'
-                })
+                result: `导航已提交，但任务 #${wait.taskId} 的绑定没有完成`
+                    + `${wait.label === null ? '（任务向导未确认该任务）' : `（${wait.label}向导未确认该任务）`}。`
+                    + '请核对任务号，或提示用户手动在任务中心打开该任务后重试。'
             })
         }
         return makeExecution({

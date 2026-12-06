@@ -9,6 +9,8 @@ import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
+import { useAiStore } from '@/stores/ai'
+import type { ChatMessage } from '@/types/ai'
 
 const routeHolder = vi.hoisted(() => ({ route: null as unknown as { query: { taskId: string } } }))
 const api = vi.hoisted(() => ({
@@ -68,10 +70,11 @@ const DEFS = [
 
 const mounted: VueWrapper[] = []
 
-async function mountWizard(task: Record<string, unknown>): Promise<VueWrapper> {
+async function mountWizard(task: Record<string, unknown>, aiMessages: ChatMessage[] = []): Promise<VueWrapper> {
   api.getTask.mockResolvedValue(task)
   const pinia = createPinia()
   setActivePinia(pinia)
+  useAiStore().messages = aiMessages
   const wrapper = shallowMount(ExportWizardView, {
     attachTo: document.body,
     global: {
@@ -112,6 +115,32 @@ function exportTask(overrides: Record<string, unknown> = {}): Record<string, unk
   }
 }
 
+/** AI 已创建任务的工具段（候选只在未首次持久化时作页面默认值，不是权威）。 */
+function createTaskMessage(defCodes: string[], taskId = '7'): ChatMessage {
+  return {
+    id: 'assistant-ai-create',
+    role: 'assistant',
+    content: '',
+    reasoning: '',
+    toolRuns: [],
+    pendingCall: null,
+    streaming: false,
+    done: true,
+    runId: 'run-ai-create',
+    parts: [{
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'call-create',
+      name: 'create_task',
+      kind2: 'CONFIRM',
+      status: 'succeeded',
+      args: JSON.stringify({type: 'EXPORT', defCodes, conditions: {}}),
+      target: {taskId},
+      requiresAction: false
+    }]
+  }
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   routeHolder.route.query.taskId = '7'
@@ -139,6 +168,40 @@ describe('默认全选与显式空集', () => {
     expect(workspace.selectedDefs).toEqual(['DEF_A', 'DEF_B'])
     expect(workspace.selectionInitialized).toBe(false)
     expect(api.selectDefs).not.toHaveBeenCalled()
+  })
+
+  it('未首次持久化时按 create_task 非空候选精确预选（不是全选）', async () => {
+    await mountWizard(exportTask(), [createTaskMessage(['DEF_A'])])
+    const workspace = useWorkspaceStore()
+
+    expect(workspace.selectedDefs).toEqual(['DEF_A'])
+    expect(workspace.selectionInitialized).toBe(false)
+    expect(api.selectDefs).not.toHaveBeenCalled()
+  })
+
+  it('create_task 显式空候选仍默认全选（未指定 = 未初始化）', async () => {
+    await mountWizard(exportTask(), [createTaskMessage([])])
+    const workspace = useWorkspaceStore()
+
+    expect(workspace.selectedDefs).toEqual(['DEF_A', 'DEF_B'])
+    expect(workspace.selectionInitialized).toBe(false)
+  })
+
+  it('显式空集权威不被 create_task 候选覆盖', async () => {
+    await mountWizard(exportTask({settingsJson: '{"selectionInitialized":true}'}), [createTaskMessage(['DEF_A'])])
+    const workspace = useWorkspaceStore()
+
+    expect(workspace.selectedDefs).toEqual([])
+    expect(workspace.selectionInitialized).toBe(true)
+    expect(api.selectDefs).not.toHaveBeenCalled()
+  })
+
+  it('已持久化选择权威不被 create_task 候选覆盖', async () => {
+    await mountWizard(exportTask({items: [{defCode: 'DEF_B'}]}), [createTaskMessage(['DEF_A'])])
+    const workspace = useWorkspaceStore()
+
+    expect(workspace.selectedDefs).toEqual(['DEF_B'])
+    expect(workspace.selectionInitialized).toBe(true)
   })
 
   it('已持久化的显式空集恢复后保持为空，不再默认全选', async () => {

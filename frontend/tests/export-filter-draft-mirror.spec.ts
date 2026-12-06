@@ -195,4 +195,95 @@ describe('未提交筛选草稿的镜像恢复', () => {
     expect(part?.exportFilterDraft).toBeUndefined()
     expect(part?.args).toBe(PENDING_ARGS)
   })
+
+  it('编辑写进 part.exportFilterDraft 后，镜像落盘包含该字段（刷新可恢复）', async () => {
+    writeMirror()
+    const store = useAiStore()
+    store.sessionId = SESSION
+    await store.loadHistory()
+    const part = store.messages
+        .flatMap((message) => message.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'filter-1')
+    expect(part).toBeDefined()
+
+    // 与 AiPanel 的编辑入口同一条链：`@update:model-value="part.exportFilterDraft = $event"`。
+    const edited = [{defCode: 'CURRENCY', conditions: {code: 'EUR'}}]
+    part!.exportFilterDraft = edited
+    await new Promise((resolve) => setTimeout(resolve, 400))
+
+    const raw = sessionStorage.getItem(mirrorStorageKey(SESSION))
+    expect(raw).not.toBeNull()
+    const mirror = JSON.parse(raw as string) as {messages: ChatMessage[]}
+    const mirrored = mirror.messages
+        .flatMap((message) => message.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'filter-1')
+    expect(mirrored?.exportFilterDraft).toEqual(edited)
+    expect(mirrored?.args).toBe(PENDING_ARGS)
+  })
+
+  it('镜像段带生产 seq、历史结构已覆盖同一轮时，未提交草稿仍要合并', async () => {
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      total: 2,
+      messages: [
+        {type: 'USER', text: '导出币种'},
+        {
+          type: 'ASSISTANT',
+          text: '请确认筛选条件',
+          runId: 'run-1',
+          entryId: 'run-1:assistant:filter-1',
+          segments: [
+            {kind: 'text', text: '请确认筛选条件', seq: '1'},
+            {kind: 'tool', toolCallId: 'filter-1', seq: '2'}
+          ],
+          toolCalls: [{id: 'filter-1', type: 'function', name: 'start_export', arguments: PENDING_ARGS}],
+          toolCallStates: {['filter-1']: {status: 'PENDING', kind: 'CONFIRM'}}
+        }
+      ]
+    })
+    sessionStorage.setItem(mirrorStorageKey(SESSION), JSON.stringify({
+      v: 2,
+      savedAt: 1,
+      lastRunId: 'run-1',
+      inFlight: true,
+      messages: [
+        {
+          id: 'u-1',
+          role: 'user',
+          content: '导出币种',
+          parts: [{kind: 'text', seg: 0, text: '导出币种', streaming: false}],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: false,
+          done: true
+        },
+        {
+          id: 'a-1',
+          role: 'assistant',
+          runId: 'run-1',
+          content: '请确认筛选条件',
+          parts: [
+            {kind: 'text', seg: 0, text: '请确认筛选条件', streaming: false, seq: '1'},
+            draftPart()
+          ],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: false,
+          done: true
+        }
+      ]
+    }))
+    const store = useAiStore()
+    store.sessionId = SESSION
+    await store.loadHistory()
+
+    const part = store.messages
+        .flatMap((message) => message.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'filter-1')
+    expect(part?.exportFilterDraft).toEqual(DRAFT)
+    expect(part?.args).toBe(PENDING_ARGS)
+  })
 })

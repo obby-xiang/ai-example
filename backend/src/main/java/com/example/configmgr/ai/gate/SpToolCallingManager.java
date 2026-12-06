@@ -879,7 +879,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         Map<String, Object> toolContext = toolContextOf(prompt);
         boolean suppressReasoning = toolContext != null && Boolean.TRUE.equals(toolContext.get(TOOL_CONTEXT_SUPPRESS_REASONING));
         String turnReasoning = turnText == null ? "" : turnText.reasoningText();
-        if (suppressReasoning && StringUtils.isEmpty(turnReasoning)) {
+        if (suppressReasoning) {
+            // 纠正请求的推理必须被丢弃；保留原轮推理，避免挂起快照与后续回放丢失最初思考段。
             turnReasoning = reasoningBeforeToolCall(prompt);
         }
         assistant = assistantWithTurnContent(assistant, turnText == null ? "" : turnText.segmentText(),
@@ -1056,9 +1057,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                                                  Map<String, CreateTaskReferenceResolver.Resolution> createTaskResolutions) {
         PendingToolCall candidate = pendings.getFirst();
         CreateTaskReferenceResolver.Resolution resolution = createTaskResolutions.get(candidate.getToolCallId());
+        // 引用未决纠正必须给出非空条件；显式空对象/空 fields 不得借丢弃审计绕过该守卫。
         if (pendings.size() == 1 && isResolvedCreateTask(candidate, resolution)
-                && (!resolution.discardedConditions().isEmpty()
-                || !this.createTaskReferenceResolver.hasEmptyConditions(candidate.getArguments()))) {
+                && !this.createTaskReferenceResolver.hasEmptyConditions(candidate.getArguments())) {
             preparePending(state, candidate, 1, resolution);
             return;
         }
@@ -4685,7 +4686,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         Object currentReasoning = assistant.getMetadata().get("reasoningContent");
         String currentReasoningText = currentReasoning instanceof String text ? text : null;
         boolean replaceReasoning = StringUtils.isNotEmpty(turnReasoning)
-                && (StringUtils.isEmpty(currentReasoningText) || turnReasoning.length() > currentReasoningText.length());
+                && (suppressReasoning || StringUtils.isEmpty(currentReasoningText)
+                || turnReasoning.length() > currentReasoningText.length());
         boolean removeReasoning = suppressReasoning && assistant.getMetadata().containsKey("reasoningContent");
         if (!replaceText && !replaceReasoning && !removeReasoning) {
             return assistant;

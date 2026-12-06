@@ -219,6 +219,7 @@ const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaceStore()
 const taskStore = useTaskStore()
+const ai = useAiStore()
 
 const taskId = ref<string | null>(readTaskId())
 const task = ref<Task | null>(null)
@@ -696,8 +697,43 @@ function onUserSelectionChanged(codes: readonly string[]): void {
 }
 
 /**
- * 未初始化时的默认全选：只在新任务、详情就绪、条目为空、定义已加载、只读为假且用户未操作时生效。
- * 默认值**不写库**，也不把 `selectionInitialized` 置真。
+ * AI `create_task` 的配置项候选（只作**未首次持久化时的页面默认值**，不是权威、不落库）。
+ *
+ * <p>只认 `target.taskId` 与本任务一致的工具段：候选与创建它的任务绑定；尚未创建成功（无 target）、
+ * 参数不可解析或候选为空一律返回空数组 —— 调用方回落默认全选。已持久化/显式空集由
+ * {@link selectionInitialized} 守卫，不会走到这里。
+ */
+function createTaskCandidateDefCodes(forTask: string): string[] {
+  const messages = ai.messages
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    for (const part of messages[index]?.parts ?? []) {
+      if (part.kind !== 'tool' || part.name !== 'create_task') {
+        continue
+      }
+      if (toTaskIdText(part.target?.taskId) !== forTask) {
+        continue
+      }
+      try {
+        const parsed = JSON.parse(part.args ?? '') as Record<string, unknown>
+        if (!Array.isArray(parsed.defCodes)) {
+          return []
+        }
+        const codes = parsed.defCodes
+            .map((item) => String(item).trim())
+            .filter((code) => code !== '')
+        return codes.length > 0 ? [...new Set(codes)] : []
+      } catch (error) {
+        logCaughtError(error, 'views/ExportWizardView.vue:createTaskCandidateDefCodes')
+        return []
+      }
+    }
+  }
+  return []
+}
+
+/**
+ * 未初始化时的页面默认值：**create_task 非空候选优先，未指定才默认全选**。
+ * 默认值不写库，也不把 `selectionInitialized` 置真。
  */
 function applyDefaultSelectionIfDue(): void {
   if (selectionInitialized.value || taskId.value === null || !taskDetailReady.value) {
@@ -706,10 +742,20 @@ function applyDefaultSelectionIfDue(): void {
   if (isReadOnly.value || defsLoading.value || defs.value.length === 0) {
     return
   }
-  if (stepIndex.value !== 0 || selectedDefs.value.length > 0) {
+  if (stepIndex.value !== 0) {
     return
   }
-  const codes = defs.value.map((definition) => definition.code)
+  const allCodes = defs.value.map((definition) => definition.code)
+  const known = new Set(allCodes)
+  const candidate = createTaskCandidateDefCodes(taskId.value).filter((code) => known.has(code))
+  const codes = candidate.length > 0 ? candidate : allCodes
+  if (selectedDefs.value.length > 0) {
+    // 未初始化时非空选中只可能是本函数上一轮写入的系统默认：候选晚到（刷新后历史/镜像先慢）
+    // 时允许把"默认全选"收敛成候选。用户/AI 改选已置 selectionInitialized，不会走到这里。
+    if (!sameCodeSnapshot(selectedDefs.value, allCodes)) {
+      return
+    }
+  }
   selectedDefs.value = codes
   // 系统默认不是用户动作：只同步工作区事实，不记 recentActions（watch 随后相等短路）。
   workspace.selectedDefs = [...codes]
@@ -2522,7 +2568,7 @@ function registerHandlers(): void {
       return {ok: false, reason: `步骤 ${payload.step ?? index} 不在导出向导范围内（可选：${STEP_KEYS.join('、')}）`}
     }
     if (index === stepIndex.value) {
-      return {ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。`}
+      return `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」步骤，本次未重复推进，也未触发写回。`
     }
     // SELECT_DEFS → EXPORT：与人工「下一步」同一条路径 —— 保存选择成功后打开筛选，
     // 不提前切步；作业由确认后的真实启动创建，步骤再由服务端写入 EXPORT。
@@ -2908,8 +2954,8 @@ watch(selectedDefs, () => {
   syncSelectedDefsToWorkspace()
 })
 
-// 未初始化时的默认全选（不写库）；恢复/切换任务后重新判定。
-watch([taskDetailReady, defs, defsLoading, isReadOnly, stepIndex], () => {
+// 未初始化时的默认值（候选优先，其次全选；不写库）；恢复/切换任务或 AI 候选晚到后重新判定。
+watch([taskDetailReady, defs, defsLoading, isReadOnly, stepIndex, () => ai.messages], () => {
   applyDefaultSelectionIfDue()
 })
 

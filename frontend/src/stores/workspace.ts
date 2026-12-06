@@ -21,6 +21,7 @@
 
 import { defineStore } from 'pinia'
 import { head, uniq } from 'lodash'
+import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import router, { ROUTE_NAMES } from '@/router'
 import { saveBlob } from '@/api/http'
 import { ElMessage } from 'element-plus'
@@ -743,6 +744,22 @@ export async function dispatchUiEvent(event: UiEvent, lifetime?: UiEventLifetime
   return result
 }
 
+/**
+ * `router.push` 的 NavigationFailure 收口。
+ *
+ * Vue Router 对"中止 / 取消 / 重复导航"**不 reject**，而是 resolve 一个 NavigationFailure：
+ * - `aborted` / `cancelled` 是真实导航失败（浏览器取消、守卫拦截、被替换）⇒ `handled=false`；
+ * - `duplicated` 表示目标已经一致 ⇒ 幂等成功，由调用方随后的身份复核继续把关。
+ *
+ * 不能因为 `workspace.taskId` 没变就把中止当成功：任务号相同不等于路由动作被执行过。
+ */
+function navigationPushFailed(result: unknown): boolean {
+    if (!isNavigationFailure(result)) {
+        return false
+    }
+    return !isNavigationFailure(result, NavigationFailureType.duplicated)
+}
+
 async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<UiEventResult> {
   const workspace = useWorkspaceStore()
   const taskStore = useTaskStore()
@@ -758,7 +775,9 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
     switch (event.type) {
       case 'open_page': {
         const routeName = PAGE_ROUTES[event.page]
-        await router.push({ name: routeName })
+        if (navigationPushFailed(await router.push({ name: routeName }))) {
+          return fail(`导航被中止（浏览器取消或路由守卫拦截），未进入${PAGE_LABELS[event.page]}`)
+        }
         return ok(`已打开${PAGE_LABELS[event.page]}`)
       }
       case 'restore_task': {
@@ -770,7 +789,9 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
           return fail(`无法确认任务 #${event.taskId} 的类型（任务不存在或读取失败），未导航`)
         }
         const target = taskStore.resolveWizardRoute(event.taskId, taskType)
-        await router.push(target)
+        if (navigationPushFailed(await router.push(target))) {
+          return fail(`恢复任务 #${event.taskId} 的导航被中止（浏览器取消或路由守卫拦截），未进入向导`)
+        }
         const isImport = target.name === ROUTE_NAMES.importWizard
         return ok(`已恢复到任务 #${event.taskId} 的向导（${isImport ? '导入' : '导出'}）`)
       }
@@ -902,15 +923,27 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
         return outcome.handled ? ok(outcome.message) : fail(outcome.message)
       }
       case 'export_started': {
-        await router.push({ name: ROUTE_NAMES.exportWizard, query: { taskId: String(event.taskId) } })
+        if (navigationPushFailed(await router.push({
+          name: ROUTE_NAMES.exportWizard,
+          query: { taskId: String(event.taskId) }
+        }))) {
+          return fail('进入导出向导的导航被中止（浏览器取消或路由守卫拦截）')
+        }
         return ok(`已进入导出向导（任务 #${event.taskId}）`)
       }
       case 'import_batch': {
-        await router.push({ name: ROUTE_NAMES.importWizard, query: { taskId: String(event.batchId) } })
+        if (navigationPushFailed(await router.push({
+          name: ROUTE_NAMES.importWizard,
+          query: { taskId: String(event.batchId) }
+        }))) {
+          return fail('进入导入向导的导航被中止（浏览器取消或路由守卫拦截）')
+        }
         return ok(`已进入导入向导（任务 #${event.batchId}）`)
       }
       case 'import_action': {
-        await router.push({ name: ROUTE_NAMES.importWizard })
+        if (navigationPushFailed(await router.push({ name: ROUTE_NAMES.importWizard }))) {
+          return fail('打开导入向导的导航被中止（浏览器取消或路由守卫拦截）')
+        }
         return ok(`已打开导入向导，请执行：${event.action}`)
       }
       case 'download': {

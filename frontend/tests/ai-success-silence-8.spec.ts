@@ -121,7 +121,7 @@ describe('#8 成功静默', () => {
         }
     })
 
-    it('详情未就绪保持非成功，只说已打开但详情仍加载', async () => {
+    it('详情未就绪仍按成功静默（路由已成功，不伪报失败）', async () => {
         api.getTask.mockResolvedValue({ id: 51, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
         registerPageHandler('export.taskDetailReady', () => false)
 
@@ -129,14 +129,12 @@ describe('#8 成功静默', () => {
             name: 'navigate_to', args: { page: 'export', taskId: 51 }, budgetMs: 10_000
         })
 
-        expect(execution.outcome).toBe('failed')
-        expect(execution.availability).toBe('degraded')
-        expect(execution.code).toBe('UI_PAGE_NOT_READY')
-        expect(execution.result).toContain('已打开任务 #51')
-        expect(execution.result).toContain('详情仍在加载')
-        expect(execution.result).not.toContain('页面已就绪')
-        expect(execution.result).not.toContain('已绑定')
-        expect(execution.result).not.toContain('未导航')
-        expect(execution.result).not.toContain('未跳转')
+        expect(execution.outcome).toBe('ok')
+        expect(execution.result).toBe('已打开任务 #51')
+        expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
+        for (const suffix of BANNED_SUCCESS_SUFFIXES) {
+            expect(execution.result).not.toContain(suffix)
+        }
+        expect(execution.result).not.toContain('详情')
     }, 15_000)
 })

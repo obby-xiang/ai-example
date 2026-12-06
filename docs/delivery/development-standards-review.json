@@ -15542,6 +15542,38 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批不修改流式正文、Unicode或解析实现，只限制以文本匹配驱动业务意图和场景。"},
         "verification-review": {"status":"checked","reason":"要求行为类别、不变量、未出现同类表达及负例，审查发现拟合测试或非常规绕过必须退回；本批文档无动态验证。"}
       }
+    },
+    {
+      "fingerprint": "sha256:256b08b4d58d06ed3f416871159e3ee9ba66fde070a63c9b474ff821b064a7c8",
+      "status": "reviewed",
+      "reason": "第二批创建引用解析、导航幂等、候选预选和筛选草稿镜像逐hunk复核；K3.1 Pro agent-1455创建解析复审Yes，agent-1459导航完整diff终审Yes，#1/#6由agent-1454审查Yes。后端IDEA Reformat及test-compile、前端npm run build通过；本批真实模型回归NOT_RUN。",
+      "reviewedAt": "2026-12-06T11:55:19+08:00",
+      "reviewer": "K3.1 Pro agent-1454/1455/1459独立审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"创建引用按配置目录和计税单元数据做通用解析，缺失/null/空白defCodes视为未指定，未知引用不阻断创建。","reason":"模型可能把公共计税单元编码放入defCodes，创建阶段不应因此报错或中断对话。","impact":"唯一计税单元引用转为taxCalcCommunityCode条件，配置项留待选择卡；不按0021等示例值或自然语言关键字特判。"},
+        {"change":"纠正轮显式空conditions不再被丢弃审计绕过，澄清失败只看最近create_task及真实引用/类型问题。","reason":"避免显式清空被篡改，同时避免目录异常和真实预检失败被误归为用户提供信息不足。","impact":"真实失败保持原错误语义，纠正推理隔离不变。"},
+        {"change":"router.push真实NavigationFailure均失败，仅duplicated和同页同任务幂等成功；当前步等于目标步零写回成功。","reason":"旧实现等待附加页面探针导致路由成功却误报失败，兼容桩放行又会掩盖真实取消。","impact":"五类导航统一判定，不恢复附加探针，不留helper缺失fail-open。"},
+        {"change":"宿主页仅未初始化时按同任务create_task候选预选，筛选本地草稿在待决镜像合并中保留。","reason":"候选不应被默认全选覆盖，历史已含工具段也不应跳过本地未提交草稿。","impact":"持久化选择、显式空和用户编辑优先；不改服务端pending args或已决卡。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java","status":"checked","reason":"按目录与计税单元通用身份解析引用，空defCodes和未知引用不阻断；无示例值硬编码或文本场景匹配。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"纠正批显式空fields失败闭合，discardedConditions不再清空权威条件，推理替换仅作用于纠正轮。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"仅最近create_task的引用未决/类型缺失或非法进入澄清失败，目录异常和真实预检失败不重新分类。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"带exportFilterDraft的待决镜像强制走既有合并，confirm_step同一步幂等成功且已越过目标仍失败。"},
+        {"path":"frontend/src/stores/workspace.ts","status":"checked","reason":"真实aborted/cancelled失败，duplicated幂等成功；删除helper缺失兼容放行，五类导航统一使用Vue Router公开API。"},
+        {"path":"frontend/src/utils/frontend-tools.ts","status":"checked","reason":"成功工具回执收敛为短业务事实并移除技术后缀，失败、部分完成和未知仍保留真实结局。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"同任务create_task候选仅初始化默认选择且不落库，同一步nextStep在写回前短路，其他持久化失败不放宽。"},
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"当前步等于目标步在goStep/saveFile/PUT前成功短路，非等值导入推进和saveFile失败语义不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有目录/计税单元解析、Vue Router、镜像合并和向导handler，无新增依赖、第二路由器或并行状态机。"},
+        "java-api-style": {"status":"checked","reason":"三个后端生产文件已IDEA Reformat并清理文本块尾随空白，Maven test-compile通过；前端保持既有格式且未用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"真实导航取消、目录异常、非法任务类型、显式空条件和持久化失败均不伪报成功，用户面不暴露内部异常原文。"},
+        "toc-interaction": {"status":"checked","reason":"创建未识别引用继续进入正常选择卡，导航与成功回执减少技术噪音；本批真实浏览器和模型验收NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"导航及步骤幂等不产生重复写回，镜像草稿不改权威pending；未新增API、Redis键、数据库状态或跨实例内存事实。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批修改结构化引用、条件和导航状态，不改变正文、思考、SSE分片或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"创建解析34+48方法逐一通过、导航直接单方法通过有施工证据；两轮K3关闭旧预期和fail-open，主控前后端构建exit 0，真实复测NOT_RUN。"}
+      }
     }
   ]
 }

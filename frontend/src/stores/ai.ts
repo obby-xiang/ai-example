@@ -4389,9 +4389,17 @@ function hasProgressMessage(message: ChatMessage): boolean {
 
 /**
  * 有 part 身份时按 part 判断覆盖；镜像没有 part 身份时仅用正文前缀判断版本新旧，且不据此创建 part。
+ *
+ * <p>例外：镜像**待决**工具段带未提交筛选草稿（`exportFilterDraft`）时判未覆盖 —— 历史条目不可能
+ * 携带这份本地编辑，结构覆盖不等于内容覆盖；直接走合并让 `mergeToolPartFields` 带走草稿。
+ * 否则刷新对账会跳过合并，随后镜像回写就把草稿抹掉（#6）。已决卡的残留草稿不进此分支。
  */
 function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage): boolean {
     if (target.done !== true || target.streaming) {
+        return false
+    }
+    if (mirror.parts.some((part) => part.kind === 'tool' && part.exportFilterDraft !== undefined
+        && (part.status === 'pending' || part.requiresAction))) {
         return false
     }
     const toolIds = new Set(target.parts.flatMap((part) => part.kind === 'tool' ? [part.toolCallId] : []))
@@ -15159,6 +15167,9 @@ export const useAiStore = defineStore('ai', {
          * <p>判据只看**可观测的工作区步骤**（`workspace.step`）与任务类型里的步骤顺序：
          * 已到目标（或已越过目标 / 已是终态 DONE）⇒ 已达；仍在前序步骤 ⇒ 未达（照常执行）。
          * 步骤未知（页面还没恢复出任务上下文）时不猜"已达"，保持既有行为（此时由快照闸兜底）。
+         *
+         * <p>结局口径：**当前步等于目标步** = 幂等成功短事实（零 goStep / persistStepData）；
+         * "已越过目标 / 终态 DONE" 不扩大成功面，保持既有失败短路。
          */
         confirmStepAlreadyReached(
             frame: Extract<SseFrame, { type: 'frontend_tool_request' }>
@@ -15174,6 +15185,13 @@ export const useAiStore = defineStore('ai', {
             const workspace = useWorkspaceStore()
             if (!isStepAlreadyReached(workspace.step, target, workspace.taskType)) {
                 return null
+            }
+            if (workspace.step === target) {
+                return {
+                    outcome: 'ok',
+                    availability: 'available',
+                    result: `步骤未改变：当前已在「${target}」步骤，本次未重复推进，也未触发写回。`
+                }
             }
             return {
                 outcome: 'failed',

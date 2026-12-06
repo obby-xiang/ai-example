@@ -11,12 +11,14 @@
  * ① 类型取自 `GET /tasks/{id}`（`taskStore.ensureTaskType`），导入任务进导入向导；
  * ② 类型查不到 ⇒ **fail-closed 不导航**（不猜、不兜底 EXPORT），回执可行动；
  * ③ `navigate_to(page=export, taskId=导入任务)` 同样以服务端类型为准，并在回执里说明修正；
- * ④ 导航后等目标页就绪（任务已绑定）才回灌，不等则判 `UI_PAGE_NOT_READY`。
+ * ④ 路由 push 结算即导航成功；页面 handler 未注册、任务详情仍在加载都不再改判失败，
+ *    只有任务身份未落到目标值（绑定未完成）才真实失败。
  *
  * 本文件**只写不跑**（批次 5B 只跑 `task-center-view.spec.ts` 的一条聚焦用例）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { ApiError } from '@/api/http'
 import { executeFrontendTool } from '@/utils/frontend-tools'
 import { dispatchUiEvent, getPageHandler, registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@/stores/workspace'
@@ -51,7 +53,7 @@ vi.mock('element-plus', () => ({
 
 /**
  * push 桩：模拟"目标页挂载"——页面 `onMounted` 会 `enterPage` 并注册能力 handler。
- * 这正是 `waitForTaskBound` 的完成判据（页面 id 匹配 + 探针 handler 已登记 + 任务已绑定）。
+ * 导航成功以 push 结算为准；任务身份由 `enterPage` 写入后用于身份复核。
  */
 function mountPageOnPush(): void {
   push.mockImplementation(async (target: RouteLocationRaw) => {
@@ -76,6 +78,28 @@ function mountPageOnPush(): void {
  * 单独放宽超时，等待上界与断言口径一字不动。
  */
 const REAL_WAIT_TEST_TIMEOUT_MS = 15_000
+
+/**
+ * 造一个真实的 Vue Router `NavigationFailure`（workspace 用真实 `isNavigationFailure` 判定）。
+ * - `aborted`：守卫返回 false（浏览器/守卫真实中止）；
+ * - `duplicated`：目标已一致，重复导航（幂等成功面）。
+ */
+async function realNavigationFailure(kind: 'aborted' | 'duplicated'): Promise<unknown> {
+  const testRouter = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {path: '/', name: 'home', component: {template: '<div/>'}},
+      {path: '/export', name: 'exportWizard', component: {template: '<div/>'}},
+      {path: '/tasks', name: 'tasks', component: {template: '<div/>'}}
+    ]
+  })
+  if (kind === 'aborted') {
+    testRouter.beforeEach(() => false)
+    return await testRouter.push({name: 'exportWizard', query: {taskId: '7'}})
+  }
+  await testRouter.push({name: 'exportWizard', query: {taskId: '7'}})
+  return await testRouter.push({name: 'exportWizard', query: {taskId: '7'}})
+}
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -171,21 +195,21 @@ describe('navigate_to(page, taskId)：已知任务类型优先于模型写的页
 })
 
 describe('导航后等目标页就绪', () => {
-  it('目标页在等待上界内未就绪 ⇒ 可判定失败 UI_PAGE_NOT_READY（不谎报成功）', async () => {
-    // push 不模拟挂载（页面一直没起来）⇒ waitForPageReady 到点返回 false
+  it('目标页 handler 未注册 ⇒ 路由已结算即 ok（不谎报失败）', async () => {
+    // push 不模拟挂载：页面 handler 始终没有注册。新规：路由已成功即工具成功。
     push.mockResolvedValue(undefined)
     unregisterPageHandler('export.nextStep')
 
     const execution = await executeFrontendTool({
       name: 'navigate_to',
       args: { page: 'export' },
-      // 预算给足 8s 等待上界 + 余量
       budgetMs: 10_000
     })
 
-    expect(execution.outcome).toBe('failed')
-    expect(execution.code).toBe('UI_PAGE_NOT_READY')
-  }, REAL_WAIT_TEST_TIMEOUT_MS)
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
+  })
 
   it('restore_task 后页面就绪但任务未绑定 ⇒ degraded（区分"还在加载"与"绑不上"）', async () => {
     api.getTask.mockResolvedValue({ id: 7, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
@@ -243,7 +267,22 @@ describe('冷缓存：类型缓存优先、未命中查一次、查不到不导�
 })
 
 describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）', () => {
-  it('详情未应用 ⇒ failed（不自称成功），回执点名"本轮不要推进步骤"', async () => {
+  it('新规：push 成功、任务已绑定但详情探针未应用 ⇒ ok（路由已成功，不伪报失败）', async () => {
+    api.getTask.mockResolvedValue({ id: 55, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
+    registerPageHandler('export.taskDetailReady', () => false)
+    try {
+      const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 55 }, budgetMs: 10_000 })
+
+      expect(push).toHaveBeenCalledTimes(1)
+      expect(useWorkspaceStore().taskId).toBe('55')
+      expect(execution.outcome).toBe('ok')
+      expect(execution.result).toBe('已打开任务 #55')
+    } finally {
+      unregisterPageHandler('export.taskDetailReady')
+    }
+  }, REAL_WAIT_TEST_TIMEOUT_MS)
+
+  it('详情未应用 ⇒ ok + 短事实（路由已成功，详情不参与成败）', async () => {
     api.getTask.mockResolvedValue({ id: 51, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
     registerPageHandler('export.taskDetailReady', () => false)
     try {
@@ -253,25 +292,18 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
         budgetMs: 10_000
       })
 
-      expect(execution.outcome).toBe('failed')
-      expect(execution.code).toBe('UI_PAGE_NOT_READY')
-      expect(execution.result).toContain('详情')
-      expect(execution.result).not.toContain('可继续执行本页动作')
-      // NAV2：页已打开、任务已绑定，只差详情 —— 不得倒过来说成"没导航/没打开"
-      expect(execution.availability).toBe('degraded')
-      expect(execution.result).toContain('已打开任务 #51')
-      expect(execution.result).not.toContain('已绑定')
-      expect(execution.result).toContain('不要再设置条件或推进步骤')
-      expect(execution.result).not.toContain('未导航')
-      expect(execution.result).not.toContain('未跳转')
-      expect(execution.result).not.toContain('导航未执行')
-      expect(execution.result).not.toContain('打开失败')
+      expect(execution.outcome).toBe('ok')
+      expect(execution.availability).toBe('available')
+      expect(execution.result).toBe('已打开任务 #51')
+      expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
+      expect(execution.result).not.toContain('详情')
+      expect(execution.result).not.toContain('不要再设置条件或推进步骤')
     } finally {
       unregisterPageHandler('export.taskDetailReady')
     }
-  }, REAL_WAIT_TEST_TIMEOUT_MS)
+  })
 
-  it('restore_task：push 已成功、页与任务都在位但详情未就绪 ⇒ 照实说"页面已打开"，不改路由', async () => {
+  it('restore_task：push 已成功、页与任务都在位但详情未就绪 ⇒ ok + 短事实，不改路由', async () => {
     api.getTask.mockResolvedValue({ id: 54, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
     registerPageHandler('export.taskDetailReady', () => false)
     try {
@@ -285,20 +317,17 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
       expect(push).toHaveBeenCalledTimes(1)
       expect(useWorkspaceStore().pageId).toBe('export')
       expect(useWorkspaceStore().taskId).toBe('54')
-      expect(execution.outcome).toBe('failed')
-      expect(execution.availability).toBe('degraded')
-      expect(execution.code).toBe('UI_PAGE_NOT_READY')
-      expect(execution.result).toContain('已打开任务 #54')
-      expect(execution.result).not.toContain('已绑定')
-      expect(execution.result).toContain('详情')
+      expect(execution.outcome).toBe('ok')
+      expect(execution.availability).toBe('available')
+      expect(execution.result).toBe('已打开任务 #54')
+      expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
+      expect(execution.result).not.toContain('详情')
       expect(execution.result).not.toContain('未导航')
       expect(execution.result).not.toContain('未跳转')
-      expect(execution.result).not.toContain('导航未执行')
-      expect(execution.result).not.toContain('打开失败')
     } finally {
       unregisterPageHandler('export.taskDetailReady')
     }
-  }, REAL_WAIT_TEST_TIMEOUT_MS)
+  })
 
   it('详情已应用 ⇒ ok，回执只给已打开任务', async () => {
     api.getTask.mockResolvedValue({ id: 52, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
@@ -318,7 +347,7 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
     }
   })
 
-  it('同页同参幂等早退也等详情：详情未应用 ⇒ 不再回 UI_ALREADY_ON_PAGE', async () => {
+  it('同页同参幂等早退：详情未应用也回 UI_ALREADY_ON_PAGE（成功 no-op）', async () => {
     useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 53 })
     api.getTask.mockResolvedValue({ id: 53, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
     registerPageHandler('export.taskDetailReady', () => false)
@@ -329,52 +358,81 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
         budgetMs: 10_000
       })
 
-      expect(execution.outcome).toBe('failed')
-      expect(execution.code).not.toBe('UI_ALREADY_ON_PAGE')
+      expect(execution.outcome).toBe('ok')
+      expect(execution.code).toBe('UI_ALREADY_ON_PAGE')
+      expect(execution.result).toBe('已打开任务 #53')
       expect(push).not.toHaveBeenCalled()
     } finally {
       unregisterPageHandler('export.taskDetailReady')
     }
-  }, REAL_WAIT_TEST_TIMEOUT_MS)
+  })
 
-  it('详情在 3–8 秒之间完成：旧 3s 上界会降级、8s 上界应成功；超过 8s 仍 UI_PAGE_NOT_READY', async () => {
+  it('详情探针不参与成败：false 也立即 ok，不等到 8s 上界', async () => {
     vi.useFakeTimers()
-    let detailReady = false
-    registerPageHandler('export.taskDetailReady', () => detailReady)
+    registerPageHandler('export.taskDetailReady', () => false)
     try {
-      // 边界一：详情在 5s 应用 —— 旧 3s 上界已到点（failed + degraded），8s 上界仍在等
-      api.getTask.mockResolvedValue({ id: 71, type: 'EXPORT', status: 'ACTIVE', items: [], currentStep: 'EXPORT' })
-      const within = executeFrontendTool({
-        name: 'navigate_to',
-        args: { page: 'export', taskId: 71 },
-        budgetMs: 20_000
-      })
-      await vi.advanceTimersByTimeAsync(4_950)
-      expect(detailReady).toBe(false)
-      detailReady = true
-      await vi.advanceTimersByTimeAsync(100)
-      const withinExecution = await within
-      expect(withinExecution.outcome).toBe('ok')
-      expect(withinExecution.result).toContain('已打开任务 #71')
-      expect(withinExecution.result).not.toContain('可继续执行本页动作')
-
-      // 边界二：详情始终不应用，超过 8s ⇒ 仍是 UI_PAGE_NOT_READY（上界是硬边界，不退化成无限等）
-      detailReady = false
       api.getTask.mockResolvedValue({ id: 72, type: 'EXPORT', status: 'ACTIVE', items: [], currentStep: 'EXPORT' })
-      const beyond = executeFrontendTool({
+      const pending = executeFrontendTool({
         name: 'navigate_to',
         args: { page: 'export', taskId: 72 },
         budgetMs: 20_000
       })
-      await vi.advanceTimersByTimeAsync(8_100)
-      const beyondExecution = await beyond
-      expect(beyondExecution.outcome).toBe('failed')
-      expect(beyondExecution.availability).toBe('degraded')
-      expect(beyondExecution.code).toBe('UI_PAGE_NOT_READY')
+      await vi.advanceTimersByTimeAsync(50)
+      const execution = await pending
+      expect(execution.outcome).toBe('ok')
+      expect(execution.result).toBe('已打开任务 #72')
+      expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
     } finally {
       vi.useRealTimers()
       unregisterPageHandler('export.taskDetailReady')
     }
+  })
+})
+
+describe('路由 push 返回 NavigationFailure：中止/取消是真实失败，duplicated 幂等成功', () => {
+  it('restore_task：push 被中止且 taskId 未变 ⇒ failed（取消不被身份掩盖）', async () => {
+    api.getTask.mockResolvedValue({ id: 7, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
+    useWorkspaceStore().enterPage({ pageId: 'tasks', page: 'tasks', taskType: null, step: null, taskId: 7 })
+    push.mockResolvedValueOnce(await realNavigationFailure('aborted'))
+
+    const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 7 }, budgetMs: 5_000 })
+
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(execution.outcome).toBe('failed')
+    expect(execution.result).toContain('中止')
+  })
+
+  it('navigate_to：push 被中止且 taskId 未变 ⇒ failed', async () => {
+    useWorkspaceStore().enterPage({ pageId: 'tasks', page: 'tasks', taskType: null, step: null, taskId: 7 })
+    useTaskStore().knownTaskTypes[7] = 'EXPORT'
+    push.mockResolvedValueOnce(await realNavigationFailure('aborted'))
+
+    const execution = await executeFrontendTool({
+      name: 'navigate_to',
+      args: { page: 'export', taskId: 7 },
+      budgetMs: 5_000
+    })
+
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(execution.outcome).toBe('failed')
+    expect(execution.result).toContain('中止')
+  })
+
+  it('uiEvent open_page：push 被中止且 taskId 未变 ⇒ handled=false', async () => {
+    useWorkspaceStore().enterPage({ pageId: 'tasks', page: 'tasks', taskType: null, step: null, taskId: 7 })
+    push.mockResolvedValueOnce(await realNavigationFailure('aborted'))
+
+    const result = await dispatchUiEvent({ type: 'open_page', page: 'export' })
+
+    expect(result.handled).toBe(false)
+  })
+
+  it('uiEvent open_page：duplicated ⇒ handled=true（目标已一致，幂等成功）', async () => {
+    push.mockResolvedValueOnce(await realNavigationFailure('duplicated'))
+
+    const result = await dispatchUiEvent({ type: 'open_page', page: 'export' })
+
+    expect(result.handled).toBe(true)
   })
 })
 
