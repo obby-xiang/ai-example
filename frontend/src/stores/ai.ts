@@ -6579,10 +6579,12 @@ export const useAiStore = defineStore('ai', {
                                 part.decidedAt = decidedAt
                             }
                             // 解析、形状校验与兜底只归口 parts.ts 的统一 helper；历史与帧同一口径：
-                            // 只有成功终态才认提交值（FAILED/CANCELLED/拒绝等即使结果是对象也不写），
-                            // 坏 JSON、数组、标量与普通文本同样不伪造。徽标/回执继续从 status 派生。
-                            if (kind === 'FRONTEND' && mappedStatus === 'succeeded'
-                                && typeof state.submittedValues === 'string') {
+                            // FRONTEND 只认成功终态；start_export 的宿主筛选卡还允许 APPROVED（running）。
+                            const acceptsSubmittedValues = kind === 'FRONTEND'
+                                ? mappedStatus === 'succeeded'
+                                : kind === 'CONFIRM' && name === 'start_export'
+                                    && (mappedStatus === 'succeeded' || mappedStatus === 'running')
+                            if (acceptsSubmittedValues && typeof state.submittedValues === 'string') {
                                 part.submittedValues =
                                     submittedValuesFromResult(name, state.submittedValues) ?? undefined
                             }

@@ -774,11 +774,12 @@ function confirmDecisionOutcome(frame: { decision?: unknown; status?: unknown })
 
 /**
  * 2A②：GF 结局帧的 `result` 就是用户提交值原文（ConfirmGate#submitFrontendResult 落 resultText
- * → SseChatEmitter#frontendToolResult 原样入帧）。只收合法 JSON **对象**；坏 JSON / 数组 /
- * null / 标量一律不伪造（回执卡从 status 派生，值缺失保持空）。
+ * → SseChatEmitter#frontendToolResult 原样入帧）；start_export 的宿主筛选卡由历史状态携带同一形状。
+ * 只收合法 JSON **对象**；坏 JSON / 数组 / null / 标量一律不伪造（回执卡从 status 派生，值缺失保持空）。
  */
 export function submittedValuesFromResult(name: string, result: string | null | undefined): Record<string, unknown> | null {
-  if (name !== GENERATIVE_FORM_TOOL || typeof result !== 'string' || result === '') {
+  if ((name !== GENERATIVE_FORM_TOOL && name !== 'start_export')
+      || typeof result !== 'string' || result === '') {
     return null
   }
   let parsed: unknown

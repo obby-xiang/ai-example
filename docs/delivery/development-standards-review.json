@@ -15879,6 +15879,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批不修改正文、Unicode或SSE分片，仅删除结构化IMPORT工具和交互分支。"},
         "verification-review": {"status":"checked","reason":"三轮K3及最终staged复审Yes，前后端构建exit 0，关键AI负例和人工并发/发布单方法有证据；真实服务/浏览器NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:508967e559e72f41907c0e508e318da5a846a792ebeef7126eaec4f20c86e70e",
+      "status": "reviewed",
+      "reason": "宿主start_export筛选提交值history持久化逐hunk复核，K3 agent-1468独立审查Ready=Yes。后端IDEA Reformat/test-compile、前端npm run build通过；APPROVED/EXECUTED及负例有单方法，真实F5/无镜像新页签NOT_RUN。",
+      "reviewedAt": "2026-12-06T15:56:33+08:00",
+      "reviewer": "K3.1 Pro agent-1468独立静态审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"成功的宿主start_export在history toolCallStates投影精简提交快照，APPROVED执行中与EXECUTED+ok均可恢复。","reason":"提交值原先仅在前端镜像，终态轮跳过镜像合并后F5和新页签丢失。","impact":"仅CONFIRM start_export开放running/succeeded读取，快照四键不带schema；PENDING/取消/拒绝/失败/其他工具不写。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"校验真实APPROVED或EXECUTED+ok及taskId/revision/items/fingerprint完整契约，用唯一mapper序列化四键，不改arguments/resultText。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"历史读取按kind/name/status分组，FRONTEND仍只succeeded，start_export CONFIRM允许running/succeeded，其他CONFIRM不变。"},
+        {"path":"frontend/src/utils/parts.ts","status":"checked","reason":"submittedValuesFromResult白名单增加start_export，完整JSON对象校验和GF原逻辑保持。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有TranscriptEntries、AiJsonUtils和submittedValuesFromResult，无新增依赖、镜像旁路或第二存储。"},
+        "java-api-style": {"status":"checked","reason":"TranscriptEntries已IDEA Reformat且后端test-compile通过，唯一mapper与字符串Long契约保持；前端未用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"缺字段、待决、取消、拒绝和失败均省略快照，不伪造部分提交事实或成功结局。"},
+        "toc-interaction": {"status":"checked","reason":"已提交筛选卡执行中/完成后刷新均可显示实际值，不改筛选控件和其他确认卡。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅history既有toolCallStates增加精简投影，无新API/Redis键/数据库字段，history既有条数和8MiB上限不变。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"结构化arguments原值不改，序列化仅四键快照，不涉及正文、Unicode或SSE delta。"},
+        "verification-review": {"status":"checked","reason":"后端六新方法、前端running/succeeded/其他CONFIRM等单方法和K3 Yes，主控前后端构建exit 0；真实F5与无镜像恢复NOT_RUN。"}
+      }
     }
   ]
 }

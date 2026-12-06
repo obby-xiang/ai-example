@@ -284,7 +284,7 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
     expect(part.submittedValues).toBeUndefined()
   })
 
-  it('历史不回读 CONFIRM 的提交值；无筛选参数的 start_export 只读态走决策分支', () => {
+  it('历史不回读其他 CONFIRM 的提交值；无筛选参数的 confirm_step 只读态走决策分支', () => {
     const store = useAiStore()
     const messages = store.buildHistoryMessages([
       ...formHistory({
@@ -296,7 +296,7 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
       ...formHistory({
         toolCallId: 'c-export',
         kind: 'CONFIRM',
-        name: 'start_export',
+        name: 'confirm_step',
         status: 'EXECUTED',
         outcome: 'ok',
         decision: 'approved',
@@ -309,11 +309,80 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
 
     // 只读卡/表单只读态：GF 成功走 submitted（值来自 submittedValues 反序列化）
     expect(readOnlyStateOf(form)).toBe('submitted')
-    // 历史写入面按 kind 门：CONFIRM 载荷里的 submittedValues 不进段（不是消费面结论）
+    // 历史写入面按 kind 门：其他 CONFIRM 载荷里的 submittedValues 不进段（不是消费面结论）
     expect(confirm.submittedValues).toBeUndefined()
-    // 无筛选参数的 start_export 走决策分支（exportFilterPendingOf === null）
+    // 无筛选参数的 confirm_step 走决策分支（exportFilterPendingOf === null）
     expect(exportFilterPendingOf(confirm)).toBeNull()
     expect(readOnlyStateOf(confirm)).toBe('approved')
+  })
+
+  it('start_export CONFIRM 在 EXECUTED/ok 时回填提交值', () => {
+    const store = useAiStore()
+    const raw = JSON.stringify({
+      taskId: '610',
+      items: [{defCode: 'MERP_HTAX_SS_140', conditions: {taxCalcCommunityCode: ['0021']}}],
+      revision: '2',
+      fingerprint: 'sha256:abc'
+    })
+    const part = toolPart(
+      store.buildHistoryMessages(formHistory({
+        toolCallId: 'c-export-executed',
+        kind: 'CONFIRM',
+        name: 'start_export',
+        status: 'EXECUTED',
+        outcome: 'ok',
+        decision: 'approved',
+        submittedValues: raw,
+        responseData: '导出作业已启动（作业 #481）'
+      })),
+      'c-export-executed'
+    )
+
+    expect(part.submittedValues).toEqual(JSON.parse(raw))
+  })
+
+  it('start_export CONFIRM 在 APPROVED/running 时回填提交值', () => {
+    const store = useAiStore()
+    const raw = JSON.stringify({
+      taskId: '610',
+      items: [{defCode: 'MERP_HTAX_SS_140', conditions: {taxCalcCommunityCode: ['0021']}}],
+      revision: '2',
+      fingerprint: 'sha256:abc'
+    })
+    const part = toolPart(
+      store.buildHistoryMessages(formHistory({
+        toolCallId: 'c-export-approved',
+        kind: 'CONFIRM',
+        name: 'start_export',
+        status: 'APPROVED',
+        decision: 'approved',
+        submittedValues: raw,
+        responseData: '导出作业已启动（作业 #481）'
+      })),
+      'c-export-approved'
+    )
+
+    expect(part.submittedValues).toEqual(JSON.parse(raw))
+  })
+
+  it('其他 CONFIRM 的提交值仍不进入工具段', () => {
+    const store = useAiStore()
+    const raw = '{"taskId":3}'
+
+    const part = toolPart(
+      store.buildHistoryMessages(formHistory({
+        toolCallId: 'c-other-confirm',
+        kind: 'CONFIRM',
+        name: 'confirm_step',
+        status: 'APPROVED',
+        decision: 'approved',
+        submittedValues: raw,
+        responseData: raw
+      })),
+      'c-other-confirm'
+    )
+
+    expect(part.submittedValues).toBeUndefined()
   })
 
   it('start_export 的筛选卡只读态消费已有段上的提交值', () => {

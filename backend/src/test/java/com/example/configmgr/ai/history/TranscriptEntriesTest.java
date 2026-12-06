@@ -3,6 +3,7 @@ package com.example.configmgr.ai.history;
 import com.example.configmgr.ai.context.RollingSummarizer;
 import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.TruncationContract;
@@ -14,6 +15,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -451,6 +453,140 @@ class TranscriptEntriesTest {
 
 		assertThat(toolEntry(objectRaw).result()).isEqualTo(objectRaw);
 		assertThat(toolEntry(textRaw).result()).isEqualTo(textRaw);
+	}
+
+	@Test
+	void approvedStartExportProjectsOnlyConfirmedArguments() throws Exception {
+		String arguments = completeExportArguments();
+		PendingToolCall pending = exportConfirmation(arguments);
+		pending.setStatus(PendingToolCall.APPROVED);
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.APPROVED);
+
+		assertThat(pending.getArguments()).isEqualTo(arguments);
+		assertThat(pending.getResultText()).isNull();
+		assertThat(state).containsEntry("decision", "approved").doesNotContainKey("outcome");
+		var projected = confirmedProjection(state);
+		List<String> names = new ArrayList<>();
+		projected.fieldNames().forEachRemaining(names::add);
+		assertThat(names).containsExactlyInAnyOrder("taskId", "items", "revision", "fingerprint");
+		assertThat(projected.get("taskId").asText()).isEqualTo("610");
+		assertThat(projected.get("revision").asText()).isEqualTo("2");
+		assertThat(projected.get("fingerprint").asText()).isEqualTo("sha256:abc");
+		assertThat(projected.get("items").isArray()).isTrue();
+		assertThat(projected.get("items").get(0).get("defCode").asText()).isEqualTo("MERP_HTAX_SS_140");
+		assertThat(projected.has("schema")).isFalse();
+		assertThat(projected.has("currentValues")).isFalse();
+	}
+
+	@Test
+	void executedStartExportWithOkProjectsConfirmedArguments() throws Exception {
+		PendingToolCall pending = exportConfirmation(completeExportArguments());
+		pending.setStatus(PendingToolCall.APPROVED);
+		pending.setExecuted(true);
+		pending.setOutcome(ToolOutcome.OK.wire());
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
+
+		assertThat(state).containsEntry("outcome", ToolOutcome.OK.wire());
+		assertThat(confirmedProjection(state).get("fingerprint").asText()).isEqualTo("sha256:abc");
+	}
+
+	@Test
+	void executedStartExportWithoutOkDoesNotProjectConfirmedArguments() {
+		PendingToolCall pending = exportConfirmation(completeExportArguments());
+		pending.setStatus(PendingToolCall.APPROVED);
+		pending.setExecuted(true);
+		pending.setOutcome(ToolOutcome.FAILED.wire());
+
+		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED))
+			.doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void rejectedOrCancelledStartExportDoesNotProjectConfirmedArguments() {
+		PendingToolCall rejected = exportConfirmation(completeExportArguments());
+		rejected.setStatus(PendingToolCall.REJECTED);
+		rejected.setOutcome(ToolOutcome.REJECTED.wire());
+		PendingToolCall cancelled = exportConfirmation(completeExportArguments());
+		cancelled.setStatus(PendingToolCall.CANCELLED);
+		cancelled.setOutcome(ToolOutcome.CANCELLED.wire());
+
+		assertThat(TranscriptEntries.toolCallState(rejected, PendingToolCall.REJECTED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(cancelled, PendingToolCall.CANCELLED))
+			.doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void startExportMissingContractFieldsDoesNotProjectConfirmedArguments() {
+		PendingToolCall noTaskId = exportConfirmation(
+			"{\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\",\"conditions\":{}}],"
+				+ "\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}");
+		noTaskId.setStatus(PendingToolCall.APPROVED);
+		PendingToolCall noRevision = exportConfirmation(
+			"{\"taskId\":\"610\",\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\",\"conditions\":{}}],"
+				+ "\"fingerprint\":\"sha256:abc\"}");
+		noRevision.setStatus(PendingToolCall.APPROVED);
+		PendingToolCall noFingerprint = exportConfirmation(
+			"{\"taskId\":\"610\",\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\",\"conditions\":{}}],"
+				+ "\"revision\":\"2\"}");
+		noFingerprint.setStatus(PendingToolCall.APPROVED);
+		PendingToolCall emptyItems = exportConfirmation(
+			"{\"taskId\":\"610\",\"items\":[],\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}");
+		emptyItems.setStatus(PendingToolCall.APPROVED);
+		PendingToolCall itemsNotArray = exportConfirmation(
+			"{\"taskId\":\"610\",\"items\":{},\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}");
+		itemsNotArray.setStatus(PendingToolCall.APPROVED);
+
+		assertThat(TranscriptEntries.toolCallState(noTaskId, PendingToolCall.APPROVED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(noRevision, PendingToolCall.APPROVED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(noFingerprint, PendingToolCall.APPROVED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(emptyItems, PendingToolCall.APPROVED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(itemsNotArray, PendingToolCall.APPROVED))
+			.doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void pendingOrOtherConfirmDoesNotProjectConfirmedArguments() {
+		PendingToolCall pending = exportConfirmation(completeExportArguments());
+		pending.setStatus(PendingToolCall.PENDING);
+		PendingToolCall otherConfirm = exportConfirmation(completeExportArguments());
+		otherConfirm.setName("confirm_step");
+		otherConfirm.setStatus(PendingToolCall.APPROVED);
+
+		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.PENDING))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(otherConfirm, PendingToolCall.APPROVED))
+			.doesNotContainKey("submittedValues");
+	}
+
+	private static PendingToolCall exportConfirmation(String arguments) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-start-export-run-610");
+		pending.setName(AiToolNames.START_EXPORT);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments(arguments);
+		return pending;
+	}
+
+	private static String completeExportArguments() {
+		return "{\"taskId\":\"610\","
+			+ "\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\","
+			+ "\"conditions\":{\"taxCalcCommunityCode\":[\"0021\"]}}],"
+			+ "\"revision\":\"2\",\"fingerprint\":\"sha256:abc\","
+			+ "\"schema\":[{\"defCode\":\"MERP_HTAX_SS_140\"}],\"currentValues\":[]}";
+	}
+
+	private static com.fasterxml.jackson.databind.JsonNode confirmedProjection(Map<String, Object> state)
+			throws Exception {
+		assertThat(state.get("submittedValues")).isInstanceOf(String.class);
+		return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+			.readTree((String) state.get("submittedValues"));
 	}
 
 	private static Map<String, Object> stateFor(String resultText) {

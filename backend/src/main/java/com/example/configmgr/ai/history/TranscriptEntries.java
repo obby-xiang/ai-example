@@ -4,14 +4,17 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -365,6 +368,7 @@ public final class TranscriptEntries {
                 && isJsonObjectDocument(pending.getResultText())) {
             state.put("submittedValues", pending.getResultText());
         }
+        putConfirmedExportValues(state, pending, kind, status);
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
                 pending.getCreatedJobId());
         if (MapUtils.isNotEmpty(target)) {
@@ -412,6 +416,57 @@ public final class TranscriptEntries {
             return node != null && node.isObject();
         } catch (JsonProcessingException ex) {
             return false;
+        }
+    }
+
+    /**
+     * 宿主已受理的 start_export 筛选值：仅 {@code {taskId, items, revision, fingerprint}}，
+     * 供历史只读卡在刷新后回填；参数缺项或契约不完整时不写，绝不改写原始 args/resultText。
+     */
+    private static void putConfirmedExportValues(Map<String, Object> state, PendingToolCall pending,
+                                                 String kind, String status) {
+        if (!PendingToolCall.KIND_CONFIRM.equals(kind) || !AiToolNames.START_EXPORT.equals(pending.getName())) {
+            return;
+        }
+        boolean accepted = (PendingToolCall.APPROVED.equals(status)
+                && PendingToolCall.APPROVED.equals(pending.getStatus()))
+                || (PendingToolCall.EXECUTED.equals(status)
+                && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK);
+        if (!accepted) {
+            return;
+        }
+        String projected = confirmedExportValues(pending.getArguments());
+        if (projected != null) {
+            state.put("submittedValues", projected);
+        }
+    }
+
+    private static String confirmedExportValues(String argumentsJson) {
+        if (StringUtils.isBlank(argumentsJson)) {
+            return null;
+        }
+        try {
+            JsonNode arguments = JSON_DOCUMENT_READER.readValue(argumentsJson);
+            if (arguments == null || !arguments.isObject()) {
+                return null;
+            }
+            JsonNode items = arguments.get("items");
+            JsonNode fingerprint = arguments.get("fingerprint");
+            if (JsonValues.longValueExact(arguments.get("taskId")) == null
+                    || JsonValues.longValueExact(arguments.get("revision")) == null
+                    || items == null || !items.isArray() || items.isEmpty()
+                    || fingerprint == null || !fingerprint.isTextual()
+                    || StringUtils.isBlank(fingerprint.asText())) {
+                return null;
+            }
+            ObjectNode projected = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
+            projected.set("taskId", arguments.get("taskId"));
+            projected.set("items", items);
+            projected.set("revision", arguments.get("revision"));
+            projected.set("fingerprint", fingerprint);
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(projected);
+        } catch (JsonProcessingException ex) {
+            return null;
         }
     }
 
