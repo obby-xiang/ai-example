@@ -15630,6 +15630,29 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批只处理结构化选择、筛选和作业状态，不修改正文、Unicode或SSE分片。"},
         "verification-review": {"status":"checked","reason":"各保留问题族逐单方法RED/GREEN有施工证据，两轮返修后K3最终Yes，主控前端生产构建exit 0；真实服务/浏览器NOT_RUN，工作簿与上传恢复明确未闭环。"}
       }
+    },
+    {
+      "fingerprint": "sha256:108db76a620ccd01a4451fd379c8ab81d28206f1f9c76468d79060abcb55dbe0",
+      "status": "reviewed",
+      "reason": "提示交互清单按两轮K3意见完成承载面、现状与整改目标纠偏；agent-1458最终复核Ready=Yes。仅文档事实和范围澄清，不表示清单内问题已经施工或通过真实验证。",
+      "reviewedAt": "2026-12-06T12:23:01+08:00",
+      "reviewer": "K3.1 Pro agent-1458初审与复核 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"提示清单按Toast、通知条、业务卡、横幅、内联提示和原生确认框区分当前承载面与整改目标。","reason":"混写会把重复提示现状误当成既有兜底能力，或导致删除唯一真实失败出口。","impact":"B11/B12、N17/N20/N23及真实通知键准确登记；有卡复用卡，无卡才保留通知兜底。"},
+        {"change":"清单不再自称唯一白名单，并明确11项确定修改、4项验证或保留。","reason":"导入、作业跟踪和其他提示面仍有遗漏，文档是整改清单而非删除所有业务状态的授权。","impact":"真实失败、取消/同步未知、下载失败及AI不可用继续保留唯一可见出口。"}
+      ],
+      "files": [
+        {"path":"docs/superpowers/specs/2026-12-06-ai-prompt-interaction-remediation-inventory.md","status":"checked","reason":"逐项落实K3对Toast遗漏、承载面、计数、N16/N17/N20/N23、P11/P14和真实失败边界的复核意见。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"本批仅修改提示清单Markdown，未选择或新增任何代码依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"本批没有Java、TypeScript或API实现变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"明确真实失败、未知和下载错误必须保留可行动出口，不以ToC减负为由静默或伪报。"},
+        "toc-interaction": {"status":"checked","reason":"重复提示以业务卡为唯一承载，成功可见结果默认静默；文档仅登记方向，实际施工和真实验证另计。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"本批不修改API、SSE、Redis、存储或状态机，只澄清提示承载面和整改边界。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批不修改正文、Unicode或流式解析。"},
+        "verification-review": {"status":"checked","reason":"K3初审No后完成三处纠偏并复核Yes；清单内代码施工、测试和真实浏览器结果均不得由本文档推断为完成。"}
+      }
     }
   ]
 }
