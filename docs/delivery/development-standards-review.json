@@ -15517,6 +15517,31 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批只改配置编码、名称等结构化字段的展示和校验，不修改正文流、Unicode切分或SSE帧。"},
         "verification-review": {"status":"checked","reason":"K3独立审查Yes；单方法RED/GREEN证据来自施工报告，主控前端生产构建和后端test-compile均exit 0，真实复测NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:53334b0f53e696332a6c095d77d06f06bb9f22e0a427c3dec934fd3a1b5787b9",
+      "status": "reviewed",
+      "reason": "新增AI对话反特判与通用实现规范，并同步选择快照现行口径；逐hunk确认禁止的是意图/场景/测试拟合，不误伤通用协议解析、安全过滤和结构化schema校验。纯规范文档变更，代码与动态测试NOT_RUN。",
+      "reviewedAt": "2026-12-06T11:48:20+08:00",
+      "reviewer": "主控按用户明确规则逐hunk复核",
+      "specChanges": [
+        {"change":"AI对话生产实现禁止以精确文本、关键字、正则、示例值或模型措辞匹配识别意图、路由场景或拟合测试。","reason":"文本特判会制造伪智能、不可泛化分支和测试驱动生产行为。","impact":"统一使用结构化工具调用、真实业务状态和通用规则；通用协议、安全和schema校验保留明确边界。"},
+        {"change":"禁止为单场景增加并行意图识别器、隐藏回退、额外存储或协议等过度及非常规实现。","reason":"局部补丁会增加复杂度和未知结局，不能以单点测试通过替代通用正确性。","impact":"审查必须退回特判并要求通用行为测试、未出现同类表达和负例。"},
+        {"change":"选择快照规范更新为冻结当次全部定义展示行及选择状态。","reason":"现行实现已修复只显示所选项的问题，旧文档口径滞后。","impact":"规范与全量只读提交快照及实际defCodes语义一致。"}
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"核心红线直接纳入反文本特判、反测试拟合、反过度实现及正常格式/安全校验边界。"},
+        {"path":"docs/delivery/development-standards.md","status":"checked","reason":"新增5.4通用实现与反特判五条规则，并刷新5.3全量选择快照描述。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"本批仅修改AGENTS.md和development-standards.md文本，未新增或选择任何代码依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"本批没有Java、前端源码或API形态变化，仅规定后续实现与审查边界。"},
+        "logging-exception-safety": {"status":"checked","reason":"明确禁止为测试或特定话语放宽校验、改变状态或制造成功，真实失败和未知仍按既有错误规范处理。"},
+        "toc-interaction": {"status":"checked","reason":"意图与工具选择回归结构化通用交互，无法通用解决时使用正常澄清或选择卡而非场景特判。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"明确禁止旁路协议、额外存储、特殊延时轮询和第二状态机，既有真实状态与协议边界保持不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批不修改流式正文、Unicode或解析实现，只限制以文本匹配驱动业务意图和场景。"},
+        "verification-review": {"status":"checked","reason":"要求行为类别、不变量、未出现同类表达及负例，审查发现拟合测试或非常规绕过必须退回；本批文档无动态验证。"}
+      }
     }
   ]
 }
