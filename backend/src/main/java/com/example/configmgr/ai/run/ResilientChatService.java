@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.run;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
@@ -14,7 +13,6 @@ import com.example.configmgr.ai.context.MemoryWindow;
 import com.example.configmgr.ai.feedback.ExcerptGuard;
 import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.gate.ConfirmGate;
-import com.example.configmgr.ai.gate.CreateTaskReferenceResolver;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.ToolTargetResolver;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
@@ -37,22 +35,18 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tool.AiContext;
-import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolMeta;
-import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -70,7 +64,6 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -207,7 +200,7 @@ public class ResilientChatService {
             只有真实缺失或存在歧义时才做结构化补充。当前任务事实优先于历史候选，旧任务参数不自动带入新任务。
             用户明确要求创建任务时直接调用 create_task，已知配置名和条件直接复用；不得以任何只读工具作为创建前置，
             包括 list_config_defs 和 get_config_def；用户提及的配置传编码或名称，未提及时 defCodes=[]；
-            字段未知时保留条件并传 fieldCode=null，由宿主在创建前解析或收集。
+            字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用由创建后的选择卡收集。
             终态任务上用户再次明确完整导出时直接 create_task 新建，不重复启动旧任务；创建确认和后续启动确认不变。
             用户本轮要求创建、配置或执行时，所有能同轮完成的步骤必须连续推进；创建或完成配置/条件后，
             继续按披露推进并等待宿主确认卡，不得要求用户另发一轮，也不得代替用户确认。
@@ -276,12 +269,6 @@ public class ResilientChatService {
     private final ToolRegistry toolRegistry;
 
     private final ContextBuilder contextBuilder;
-
-    @Autowired(required = false)
-    private DefinitionCatalog definitionCatalog;
-
-    @Autowired(required = false)
-    private CreateTaskReferenceResolver createTaskReferenceResolver;
 
     private final AiSessionService sessionService;
 
@@ -741,9 +728,7 @@ public class ResilientChatService {
                         var withTools = setup.tools().isEmpty() ? spec : spec.toolCallbacks(setup.tools());
                         return withTools.stream().chatResponse();
                     });
-                }, (prefix, reasoning, createEntry) -> correctionStream(setup.runtime(), runId, setup.sessionId(),
-                        setup.context(), List.of(), out, prefix, reasoning, turnTextBody, createEntry,
-                        setup.request().message()), true);
+                });
     }
 
     private record FirstTurnMemory(AiContext context, boolean isExistingSession, long turnStartedAtMs,
@@ -858,8 +843,7 @@ public class ResilientChatService {
                         Prompt prompt = buildResumedPrompt(runtime, runId, sessionId, context, requestHistory, snapshot,
                                 out == null ? this.store.lastIssuedSeq(runId) : out.lastIssuedSeq(), turnTextBody);
                         return runtime.chatModel().stream(prompt);
-                    }, (prefix, reasoning, createEntry) -> correctionStream(runtime, runId, sessionId,
-                            context, modelHistory, out, prefix, reasoning, turnTextBody, createEntry, lastUserText), false);
+                    });
         } finally {
             finishTurn(runId, keepalive, null, registered);
         }
@@ -1259,20 +1243,12 @@ public class ResilientChatService {
 
     }
 
-    @FunctionalInterface
-    private interface CorrectionStreamFactory {
-
-        Flux<ChatResponse> apply(String prefixText, String prefixReasoning, boolean createEntry);
-
-    }
-
     private void runAttempts(String runId, String sessionId, long turnStartedAtMs, SseChatEmitter out,
                              TurnContext turn, TurnKeepalive keepalive, AiContext context, String lastUserText,
                              String resumePrefix, String resumePendingSegment, SpToolCallingManager.TurnTextCapture turnTextBody,
-                             AttemptStreamFactory attemptStream, CorrectionStreamFactory correctionStream,
-                             boolean originalFirstTurn) {
+                             AttemptStreamFactory attemptStream) {
         AttemptLoopState state = new AttemptLoopState(runId, sessionId, turnStartedAtMs, out, turn, keepalive, context,
-                lastUserText, resumePrefix, resumePendingSegment, turnTextBody, attemptStream, correctionStream, originalFirstTurn);
+                lastUserText, resumePrefix, resumePendingSegment, turnTextBody, attemptStream);
         while (true) {
             if (isAttemptBudgetExhausted(state)) {
                 return;
@@ -1289,24 +1265,22 @@ public class ResilientChatService {
     }
 
     private boolean isAttemptBudgetExhausted(AttemptLoopState state) {
-        if (state.correcting || state.budgetedAttempts < state.maxAttempts) {
+        if (state.budgetedAttempts < state.maxAttempts) {
             return false;
         }
         stopKeepalive(state.keepalive);
         emptyReply(state.runId, state.sessionId, new Accumulator(state.runId), Math.max(1, state.budgetedAttempts),
-                state.out, state.turn, false, false);
+                state.out, state.turn, false);
         return true;
     }
 
     private void beginAttempt(AttemptLoopState state) {
         state.attempt++;
-        if (!state.correcting) {
-            state.budgetedAttempts++;
-        }
+        state.budgetedAttempts++;
     }
 
     private boolean isRetryBackoffCancelled(AttemptLoopState state) {
-        if (!state.correcting && state.budgetedAttempts > 1) {
+        if (state.budgetedAttempts > 1) {
             if (isAwaitRetryBackoff(state.runId, state.budgetedAttempts - 1, state.turnStartedAtMs, state.config,
                     state.retryAfterMs)) {
                 stopKeepalive(state.keepalive);
@@ -1343,9 +1317,6 @@ public class ResilientChatService {
     private AttemptStep executeAttempt(AttemptLoopState state, AttemptRound round) {
         try {
             subscribeAndAwait(state, round);
-            if (isCorrectionDue(state, round)) {
-                return AttemptStep.CONTINUE;
-            }
             return finishAttempt(state, round);
         } catch (Throwable error) {
             return handleAttemptError(state, round, error);
@@ -1355,15 +1326,12 @@ public class ResilientChatService {
     }
 
     private void subscribeAndAwait(AttemptLoopState state, AttemptRound round) {
-        Flux<ChatResponse> stream = state.correcting
-                ? state.correctionStream.apply(state.correctionHistoryPrefix, state.prefixReasoning,
-                state.createEntryCorrecting)
-                : state.attemptStream.apply(state.attempt, state.retryHistory);
+        Flux<ChatResponse> stream = state.attemptStream.apply(state.attempt, state.retryHistory);
         round.subscription = stream
                 .subscribe(response -> {
                     try (RunIdentityScope.Scope ignored = RunIdentityScope.open(state.upstreamIdentity)) {
                         round.watchdog.onUpstreamEvent();
-                        consume(response, state.out, round.accumulator, state.turnTextBody, state.createEntryCorrecting);
+                        consume(response, state.out, round.accumulator, state.turnTextBody);
                     }
                 }, round.settled::completeExceptionally, () -> round.settled.complete(null));
         round.watchdog.bind(round.subscription);
@@ -1381,62 +1349,17 @@ public class ResilientChatService {
         }
     }
 
-    private boolean isCorrectionDue(AttemptLoopState state, AttemptRound round) {
-        UpstreamErrorClassifier.Finish finish = round.accumulator.isFinish();
-        String correctionText = round.accumulator.unpersistedText();
-        if (!isCreateEntryCorrectionDue(state, round, finish)) {
-            return false;
-        }
-        startCorrection(state, round, correctionText);
-        log.info("create entry correction due, sending one internal correction runId={} chars={}",
-                state.runId, state.prefixText.length());
-        rearmKeepalive(state.keepalive);
-        return true;
-    }
-
-    private boolean isCreateEntryCorrectionDue(AttemptLoopState state, AttemptRound round,
-                                               UpstreamErrorClassifier.Finish finish) {
-        if (state.createEntryCorrectionUsed || state.correcting) {
-            return false;
-        }
-        boolean unresolvedRoundClosed = finish == UpstreamErrorClassifier.Finish.TOOL_CALLS
-                || finish == UpstreamErrorClassifier.Finish.STOP || finish == UpstreamErrorClassifier.Finish.UNKNOWN;
-        boolean due = unresolvedRoundClosed && createEntryReferenceCorrectionDue(state.runId, state.context,
-                state.originalFirstTurn);
-        return due && isMarkCreateEntryCorrectionUsed(state.runId, round.accumulator.unpersistedText());
-    }
-
-    private void startCorrection(AttemptLoopState state, AttemptRound round, String correctionText) {
-        state.createEntryCorrectionUsed = true;
-        state.emptyReplyRetried = true;
-        state.correcting = true;
-        state.createEntryCorrecting = true;
-        state.prefixText = round.accumulator.text();
-        state.prefixSegment = correctionText;
-        state.correctionHistoryPrefix = correctionText;
-        state.prefixReasoning = round.accumulator.reasoningText();
-        state.prefixReasoningSegment = round.accumulator.unpersistedReasoning();
-    }
-
     private AttemptStep finishAttempt(AttemptLoopState state, AttemptRound round) {
         stopKeepalive(state.keepalive);
-        if (isCreateEntryClarificationDue(state, round)) {
-            emitDeferredReasoning(round.accumulator, state.out);
-            emptyReply(state.runId, state.sessionId, round.accumulator, state.budgetedAttempts, state.out, state.turn,
-                    round.accumulator.isFinish() == UpstreamErrorClassifier.Finish.LENGTH, true);
-            return AttemptStep.RETURN;
-        }
         boolean handled = isFinish(state.runId, state.sessionId, round.accumulator, state.budgetedAttempts,
                 round.watchdog, state.out, state.turn, round.startedAtMs, round.beaconBefore, state.emptyReplyRetried,
-                state.correctionHistoryPrefix, false);
+                state.correctionHistoryPrefix);
         if (handled) {
             return AttemptStep.RETURN;
         }
         state.retryHistory = round.accumulator.retryHistory();
         rearmKeepalive(state.keepalive);
         state.emptyReplyRetried = true;
-        state.correcting = false;
-        state.createEntryCorrecting = false;
         boolean preserveLengthPrefix = round.accumulator.isFinish() == UpstreamErrorClassifier.Finish.LENGTH
                 && round.accumulator.hasVisibleBody();
         state.prefixText = preserveLengthPrefix ? round.accumulator.text() : "";
@@ -1446,59 +1369,8 @@ public class ResilientChatService {
         return AttemptStep.CONTINUE;
     }
 
-    private boolean isCreateEntryClarificationDue(AttemptLoopState state, AttemptRound round) {
-        UpstreamErrorClassifier.Finish finish = round.accumulator.isFinish();
-        boolean normalFinish = finish == UpstreamErrorClassifier.Finish.STOP
-                || finish == UpstreamErrorClassifier.Finish.LENGTH
-                || finish == UpstreamErrorClassifier.Finish.UNKNOWN;
-        return normalFinish && !round.accumulator.hasToolCalls()
-                && (state.createEntryCorrecting && !hasAttemptToolEvidence(state.runId, round.startedAtMs)
-                || hasFailedCreateTask(state.runId));
-    }
-
-    /**
-     * 只有用户仍需补充信息的创建失败才落到澄清错误：最近一次创建是引用未决。
-     * 真实预检、目录读取等失败已经通过工具结果如实呈现，不得再包装成“请补充配置项”。
-     */
-    private boolean hasFailedCreateTask(String runId) {
-        try {
-            List<PendingToolCall> creates = this.store.pendings(runId).stream()
-                    .filter(pending -> AiToolNames.CREATE_TASK.equals(pending.getName())).toList();
-            boolean created = creates.stream().anyMatch(pending -> pending.isExecuted()
-                    && pending.effectiveOutcome() == ToolOutcome.OK && pending.getCreatedTaskId() != null);
-            if (created) {
-                return false;
-            }
-            PendingToolCall latest = null;
-            for (PendingToolCall create : creates) {
-                if (latest == null || create.getRequestedAtMs() >= latest.getRequestedAtMs()) {
-                    latest = create;
-                }
-            }
-            return latest != null && latest.effectiveOutcome() == ToolOutcome.FAILED && !latest.isExecuted()
-                    && latest.getCreatedTaskId() == null
-                    && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(latest.getCode());
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("create-entry-correction-tool-evidence")) {
-                log.warn("create entry correction tool evidence unavailable runId={}", runId, ex);
-            }
-            return true;
-        }
-    }
-
-    private boolean hasAttemptToolEvidence(String runId, long attemptStartedAtMs) {
-        try {
-            return this.store.pendings(runId).stream().anyMatch(pending -> isAttemptTool(pending, attemptStartedAtMs));
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("create-entry-correction-tool-evidence")) {
-                log.warn("create entry correction tool evidence unavailable runId={}", runId, ex);
-            }
-            return true;
-        }
-    }
-
     private AttemptStep handleAttemptError(AttemptLoopState state, AttemptRound round, Throwable error) {
-        boolean correctionFlushFailed = isCorrectionPrefixFlushFailed(state, round, error);
+        flushCorrectionPrefixBeforeFailure(state, round, error);
         if (error instanceof RunParkedException parked) {
             stopKeepalive(state.keepalive);
             parkTurn(state.runId, state.sessionId, parked);
@@ -1514,17 +1386,7 @@ public class ResilientChatService {
                     state.out, state.turn, violation.isUserStopped());
             return AttemptStep.RETURN;
         }
-        boolean correctionPrefixFailure = correctionFlushFailed || violation instanceof CorrectionPrefixes.CorrectionPrefixException;
         boolean parkedToolRound = isPersistedParkedToolRound(state.runId);
-        boolean suspendedRound = state.correcting && isSuspendedStatus(state.runId);
-        if (state.correcting && !correctionPrefixFailure && !parkedToolRound && !suspendedRound) {
-            log.warn("close correction failed, closing with on-screen text runId={} code={}", state.runId,
-                    violation.getCode(), violation);
-            stopKeepalive(state.keepalive);
-            finishSuccessGuarded(state.runId, state.sessionId, round.accumulator, state.budgetedAttempts, round.watchdog,
-                    state.out, state.turn, state.prefixText, false);
-            return AttemptStep.RETURN;
-        }
         AttemptFailure failure = evaluateAttemptFailure(state, round, outcome, violation, parkedToolRound);
         logAttemptFailure(state, round, failure);
         if (!failure.isRetryable()) {
@@ -1542,16 +1404,14 @@ public class ResilientChatService {
         return AttemptStep.CONTINUE;
     }
 
-    private boolean isCorrectionPrefixFlushFailed(AttemptLoopState state, AttemptRound round, Throwable error) {
+    private void flushCorrectionPrefixBeforeFailure(AttemptLoopState state, AttemptRound round, Throwable error) {
         try {
             flushCorrectionPrefix(state.out, round.accumulator, state.turnTextBody);
-            return false;
         } catch (Throwable flushError) {
             if (flushError != error) {
                 error.addSuppressed(flushError);
             }
             log.warn("correction prefix flush failed; preserving primary attempt error runId={}", state.runId, error);
-            return true;
         }
     }
 
@@ -1562,7 +1422,7 @@ public class ResilientChatService {
                 || this.store.ledgerCountSince(state.runId, round.startedAtMs) > 0;
         boolean overBudget = segmentElapsedMs(state.runId, state.turnStartedAtMs) >= state.config.getTotalBudget().toMillis();
         boolean retryable = outcome.retryable() && !emitted && !sideEffect && state.budgetedAttempts < state.maxAttempts
-                && !overBudget && !parkedToolRound && !state.correcting;
+                && !overBudget && !parkedToolRound;
         if (retryable && outcome.retryAfterMillis() != null) {
             long remaining = state.config.getTotalBudget().toMillis() - segmentElapsedMs(state.runId, state.turnStartedAtMs);
             if (outcome.retryAfterMillis() + RetryBackoff.BUDGET_MARGIN_MS > remaining) {
@@ -1672,30 +1532,24 @@ public class ResilientChatService {
         private final String lastUserText;
         private final SpToolCallingManager.TurnTextCapture turnTextBody;
         private final AttemptStreamFactory attemptStream;
-        private final CorrectionStreamFactory correctionStream;
-        private final boolean originalFirstTurn;
         private final AiProperties.Resilience config = ResilientChatService.this.properties.getResilience();
         private final TenantUser upstreamIdentity = RequestContextUtils.currentOrNull();
         private final int maxAttempts = Math.max(1, this.config.getMaxAttempts());
         private Long retryAfterMs;
         private List<Message> retryHistory;
         private boolean emptyReplyRetried;
-        private boolean createEntryCorrectionUsed;
         private String prefixText;
         private String prefixSegment;
         private String correctionHistoryPrefix;
         private String prefixReasoning = "";
         private String prefixReasoningSegment = "";
-        private boolean correcting;
-        private boolean createEntryCorrecting;
         private int attempt;
         private int budgetedAttempts;
 
         private AttemptLoopState(String runId, String sessionId, long turnStartedAtMs, SseChatEmitter out,
                                  TurnContext turn, TurnKeepalive keepalive, AiContext context, String lastUserText, String resumePrefix,
                                  String resumePendingSegment, SpToolCallingManager.TurnTextCapture turnTextBody,
-                                 AttemptStreamFactory attemptStream, CorrectionStreamFactory correctionStream,
-                                 boolean originalFirstTurn) {
+                                 AttemptStreamFactory attemptStream) {
             this.runId = runId;
             this.sessionId = sessionId;
             this.turnStartedAtMs = turnStartedAtMs;
@@ -1706,212 +1560,17 @@ public class ResilientChatService {
             this.lastUserText = lastUserText;
             this.turnTextBody = turnTextBody;
             this.attemptStream = attemptStream;
-            this.correctionStream = correctionStream;
-            this.originalFirstTurn = originalFirstTurn;
             this.prefixText = StringUtils.defaultString(resumePrefix);
             this.prefixSegment = StringUtils.defaultString(resumePendingSegment);
             this.correctionHistoryPrefix = this.prefixText;
-            this.createEntryCorrectionUsed = originalFirstTurn
-                    && correctionAlreadyUsed(runId, CREATE_ENTRY_CORRECTION_MARKER);
         }
 
-    }
-
-    /**
-     * 首轮 create_task 引用未决补全的 run 级事实；旧 createTaskCorrection* 兼容键不参与判定。
-     */
-    static final String CREATE_ENTRY_CORRECTION_MARKER = "createEntryCorrectionUsed";
-
-    private boolean createEntryReferenceCorrectionDue(String runId, AiContext fallback, boolean originalFirstTurn) {
-        RunSnapshot snapshot = requireCreateEntryCorrectionAllowed(runId);
-        try {
-            AiContext latest = AiContext.fromMap(snapshot.getContext());
-            List<PendingToolCall> pendings = this.store.pendings(runId);
-            List<Map<String, Object>> ledger = this.store.ledger(runId);
-            Map<String, Object> extra = latest.getExtra();
-            boolean alreadyCorrected = extra != null && Boolean.TRUE.equals(extra.get(CREATE_ENTRY_CORRECTION_MARKER));
-            boolean due = needsCreateEntryCorrection(originalFirstTurn, latest,
-                    disclosedTool(latest, AiToolNames.CREATE_TASK), pendings, ledger, alreadyCorrected);
-            if (!due) {
-                return false;
-            }
-            log.info("create action references unresolved, correction due runId={}", runId);
-            return true;
-        } catch (RuntimeException ex) {
-            log.warn("read create-entry close facts failed, skipping correction runId={}", runId, ex);
-            return false;
-        }
-    }
-
-    private RunSnapshot requireCreateEntryCorrectionAllowed(String runId) {
-        RunSnapshot snapshot = this.store.get(runId);
-        if (snapshot == null) {
-            throw new AiStateUnavailableException("Create-entry correction requires a run snapshot " + runId);
-        }
-        if (cancellationRequested(runId)
-                || isClientRequestCancelled(snapshot.getSessionId(), snapshot.getClientRequestId())) {
-            throw new StreamViolationException(StreamViolationException.CANCELLED,
-                    "Create-entry correction cancelled before the second model request");
-        }
-        if (!isPersistAllowed(runId, "create-entry correction request")) {
-            throw new AiStateUnavailableException("Cannot confirm resume authority; refusing correction request " + runId);
-        }
-        return snapshot;
-    }
-
-    private boolean isMarkCreateEntryCorrectionUsed(String runId, String prefixText) {
-        return isMarkCorrectionUsed(runId, prefixText, CREATE_ENTRY_CORRECTION_MARKER, CREATE_ENTRY_CORRECTION_PREFIX_KEY);
-    }
-
-    boolean needsCreateEntryCorrection(boolean originalFirstTurn, AiContext context,
-                                       boolean createTaskDisclosed, List<PendingToolCall> pendings,
-                                       List<Map<String, Object>> ledger, boolean alreadyCorrected) {
-        if (!originalFirstTurn || alreadyCorrected || context == null || context.getTaskId() != null
-                || !createTaskDisclosed) {
-            return false;
-        }
-        List<PendingToolCall> pendingRecords = ObjectUtils.defaultIfNull(pendings, List.of());
-        List<PendingToolCall> readPendings = new ArrayList<>();
-        List<Map<String, Object>> readLedgers = new ArrayList<>();
-        boolean unresolvedCreateTask = false;
-        for (PendingToolCall pending : pendingRecords) {
-            if (pending == null) {
-                return false;
-            }
-            if (!AiToolNames.CREATE_TASK.equals(pending.getName())) {
-                if (!isCompletedReadTool(pending)) {
-                    return false;
-                }
-                readPendings.add(pending);
-                continue;
-            }
-            boolean unresolved = PendingToolCall.PRECHECK_FAILED.equals(pending.getStatus())
-                    && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(pending.getCode());
-            if (!unresolved || unresolvedCreateTask) {
-                return false;
-            }
-            unresolvedCreateTask = true;
-        }
-        for (Map<String, Object> record : ObjectUtils.defaultIfNull(ledger, List.<Map<String, Object>>of())) {
-            if (record == null) {
-                return false;
-            }
-            if (!AiToolNames.CREATE_TASK.equals(record.get("name"))) {
-                readLedgers.add(record);
-                continue;
-            }
-            boolean unresolved = CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(record.get("code"))
-                    && !Boolean.TRUE.equals(record.get("executed"));
-            if (!unresolved) {
-                return false;
-            }
-        }
-        return unresolvedCreateTask && hasUniqueReadLedgerPairs(readPendings, readLedgers);
-    }
-
-    private boolean hasUniqueReadLedgerPairs(List<PendingToolCall> readPendings,
-                                             List<Map<String, Object>> readLedgers) {
-        if (readPendings.size() != readLedgers.size()) {
-            return false;
-        }
-        for (PendingToolCall pending : readPendings) {
-            long matches = readLedgers.stream().filter(record -> isMatchingReadLedger(record, pending)).count();
-            if (matches != 1L) {
-                return false;
-            }
-        }
-        for (Map<String, Object> record : readLedgers) {
-            long matches = readPendings.stream().filter(pending -> isMatchingReadLedger(record, pending)).count();
-            if (matches != 1L) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private boolean isMatchingReadLedger(Map<String, Object> record, PendingToolCall pending) {
-        return ToolOutcome.OK.wire().equals(record.get("outcome")) && record.get("toolCallId") instanceof String id
-                && id.equals(pending.getToolCallId())
-                && Objects.equals(record.get("name"), pending.getName())
-                && Objects.equals(record.get("resultText"), pending.getResultText())
-                && isCompletedReadTool(pending);
-    }
-
-    private List<ToolCallback> createEntryCorrectionTools(AiContext context) {
-        return this.toolRegistry.forContext(context).stream()
-                .filter(callback -> AiToolNames.CREATE_TASK.equals(callback.getToolDefinition().name()))
-                .toList();
-    }
-
-    private String createEntryCorrection(String runId, AiContext context, String originalUserMessage) {
-        List<PendingToolCall> unresolved = this.store.pendings(runId).stream()
-                .filter(pending -> AiToolNames.CREATE_TASK.equals(pending.getName())
-                        && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(pending.getCode()))
-                .toList();
-        List<ToolCallback> tools = createEntryCorrectionTools(context);
-        if (tools.size() != 1) {
-            throw new AiStateUnavailableException("Create-entry correction tool is unavailable " + runId);
-        }
-        if (unresolved.size() != 1 || this.createTaskReferenceResolver == null
-                || this.definitionCatalog == null) {
-            throw new AiStateUnavailableException("Create-entry correction facts are unavailable " + runId);
-        }
-        PendingToolCall original = unresolved.getFirst();
-        CreateTaskReferenceResolver.Resolution resolution = this.createTaskReferenceResolver.resolve(
-                original.getArguments());
-        if (resolution.status() != CreateTaskReferenceResolver.Status.UNRESOLVED) {
-            throw new AiStateUnavailableException("Create-entry correction requires unresolved references " + runId);
-        }
-        try {
-            ObjectNode input = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
-            input.put("originalArguments", original.getArguments());
-            input.put("originalUserMessage", originalUserMessage);
-            input.set("definitions", AiJsonUtils.OBJECT_MAPPER.valueToTree(this.definitionCatalog.list()));
-            input.set("taxUnitCandidates", AiJsonUtils.OBJECT_MAPPER.valueToTree(
-                    this.createTaskReferenceResolver.taxUnitCandidates(original.getArguments())));
-            input.set("unresolved", AiJsonUtils.OBJECT_MAPPER.valueToTree(resolution.unresolved()));
-            input.put("createTaskDescription", tools.getFirst().getToolDefinition().description());
-            input.set("createTaskSchema", AiJsonUtils.OBJECT_MAPPER.readTree(tools.getFirst().getToolDefinition().inputSchema()));
-            return SyntheticMessages.EXPORT_CORRECTION_PREFIX
-                    + "上一次 create_task 因下列引用未唯一解析而失败。请依据原始用户消息、原始对话、目录、未决项和 Schema，"
-                    + "仅通过现有 create_task 重新生成完整参数，而不是只修 defCodes；保留所有目标与条件，不得发明取值；"
-                    + "EXPORT 必须显式传 conditions；defCodes 只放配置编码或名称，原始用户同时提到配置与数据限定时，"
-                    + "必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes；字段未知时传 fieldCode=null，不得省略条件；"
-                    + "defCodes 条目同时含配置名称和限定片段时，只能按目录中的唯一配置名和精确计税单元候选拆解，"
-                    + "多个配置或取值候选时保持未决，不得任选；条件无法唯一解析时仅不预填，不得阻塞已知配置创建；"
-                    + "原始未决条件必须保留，禁止 conditions.fields=[]，不得用 conditions={} 或空 fields 清空原条件；"
-                    + "只有原始用户明确不筛选时 conditions={} 才合法，但本补全仍不得把原条件清空；"
-                    + "否则必须返回完整筛选条件。不得调用其他工具或直接创建任务。若仍无法确定，如实说明，不要重复已展示正文。\n"
-                    + AiJsonUtils.OBJECT_MAPPER.writeValueAsString(input);
-        } catch (Exception ex) {
-            throw new AiStateUnavailableException("Cannot build create-entry correction " + runId, ex);
-        }
-    }
-
-    boolean disclosedTool(AiContext context, String toolName) {
-        if (this.toolRegistry == null || context == null || toolName == null) {
-            return false;
-        }
-        try {
-            List<ToolCallback> tools = this.toolRegistry.forContext(context);
-            for (ToolCallback callback : ObjectUtils.defaultIfNull(tools, List.<ToolCallback>of())) {
-                if (callback != null && callback.getToolDefinition() != null
-                        && toolName.equals(callback.getToolDefinition().name())) {
-                    return true;
-                }
-            }
-        } catch (RuntimeException ex) {
-            log.warn("read disclosure surface failed, treating close correction as not triggered", ex);
-        }
-        return false;
     }
 
     /**
      * 纠正轮已上屏前缀（随快照持久化：挂起后续跑用它 seed，最终成功/取消时去重）。
      */
     static final String EXPORT_CORRECTION_PREFIX_KEY = CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY;
-
-    static final String CREATE_ENTRY_CORRECTION_PREFIX_KEY = CorrectionPrefixes.CREATE_ENTRY_CORRECTION_PREFIX_KEY;
 
     /**
      * 终态后清掉两类"待合并前缀"：run 级"已纠正"标记保留（含续跑只纠正一次），前缀不再 seed。
@@ -1926,7 +1585,6 @@ public class ResilientChatService {
         }
         Map<String, Object> extra = new LinkedHashMap<>(current.getExtra());
         extra.remove(EXPORT_CORRECTION_PREFIX_KEY);
-        extra.remove(CREATE_ENTRY_CORRECTION_PREFIX_KEY);
         extra.remove(CorrectionPrefixes.PARKED_FULL_TEXT_KEY);
         extra.remove(CorrectionPrefixes.PENDING_SEGMENT_KEY);
         snapshot.setContext(AiContext.of(current.getPage(), current.getTaskType(), current.getStep(),
@@ -1966,39 +1624,6 @@ public class ResilientChatService {
     }
 
     /**
-     * 本轮/本 run 是否已经补过纠正（快照标记）。
-     */
-    private static boolean isCorrectionMarked(RunSnapshot snapshot, String marker) {
-        if (snapshot == null || snapshot.getContext() == null) {
-            return false;
-        }
-        try {
-            Map<String, Object> extra = AiContext.fromMap(snapshot.getContext()).getExtra();
-            return extra != null && Boolean.TRUE.equals(extra.get(marker));
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
-                log.warn("read correction marker failed (treating as not marked)", ex);
-            }
-            return false;
-        }
-    }
-
-    boolean correctionAlreadyUsed(String runId, String marker) {
-        RunSnapshot snapshot = this.store.get(runId);
-        if (snapshot == null) {
-            return false;
-        }
-        try {
-            Map<String, Object> extra = AiContext.fromMap(snapshot.getContext()).getExtra();
-            return extra != null && Boolean.TRUE.equals(extra.get(marker));
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
-                log.warn("read close correction marker failed runId={} (treating as not corrected)", runId, ex);
-            return false;
-        }
-    }
-
-    /**
      * 纠正轮已保存的前缀（挂起后续跑 seed / 成功与取消去重）；没有则空串。
      */
     String correctionPrefix(RunSnapshot snapshot) {
@@ -2014,125 +1639,6 @@ public class ResilientChatService {
 
     String correctionPrefix(String runId) {
         return correctionPrefix(this.store.get(runId));
-    }
-
-    private boolean isMarkCorrectionUsed(String runId, String prefixText, String marker, String prefixKey) {
-        try {
-            if (!isPersistAllowed(runId, "close correction marker")) {
-                return false;
-            }
-            RunSnapshot snapshot = this.store.get(runId);
-            if (snapshot == null) {
-                return false;
-            }
-            AiContext current = AiContext.fromMap(snapshot.getContext());
-            Map<String, Object> extra = current.getExtra() == null ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(current.getExtra());
-            if (Boolean.TRUE.equals(extra.get(marker))) {
-                return false;
-            }
-            extra.put(marker, Boolean.TRUE);
-            extra.remove(CorrectionPrefixes.PENDING_SEGMENT_KEY);
-            extra.remove(CorrectionPrefixes.PARKED_FULL_TEXT_KEY);
-            extra.remove(EXPORT_CORRECTION_PREFIX_KEY);
-            extra.remove(CREATE_ENTRY_CORRECTION_PREFIX_KEY);
-            if (StringUtils.isNotBlank(prefixText)) {
-                extra.put(prefixKey, prefixText);
-            }
-            snapshot.setContext(AiContext.of(current.getPage(), current.getTaskType(), current.getStep(),
-                    current.getTaskId(), current.getTaskStatus(), extra).toMap());
-            this.store.save(snapshot);
-            // 写口是 void（可能静默拒写）：回读 marker 才算登记成功，保证"每类纠正至多一次"，
-            // 也让 correctionStream 能看到同一份 marker 事实。
-            return correctionAlreadyUsed(runId, marker);
-        } catch (RuntimeException ex) {
-            log.warn("write close correction marker failed, skipping correction runId={}", runId, ex);
-            return false;
-        }
-    }
-
-    /**
-     * 最新运行上下文（工具批会刷新快照 context）：创建入口纠正读取本轮最新步骤与任务事实。
-     */
-    private AiContext latestContext(String runId, AiContext fallback) {
-        RunSnapshot snapshot = this.store.get(runId);
-        if (snapshot == null) {
-            return fallback;
-        }
-        try {
-            return AiContext.fromMap(snapshot.getContext());
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
-                log.warn("read latest context failed runId={} (falling back to drive context)", runId, ex);
-            return fallback;
-        }
-    }
-
-    /**
-     * 纠正轮的模型请求：历史取自<b>最新快照</b>（工具批已把本轮的 assistant(tool_calls) 与工具结果
-     * 写进 {@code messageJson}），再补上第一次已上屏、但<b>尚未作为工具卡落库</b>的 assistant 正文与
-     * 内部纠正指令（已落库的正文不重复补）。
-     *
-     * <p>这样纠正请求看得到本轮全部工具消息（不会重复副作用）；内部指令不写回快照/记忆，
-     * 首次正文与后续真实工具消息仍由既有终态和挂起路径统一落库。
-     */
-    private Flux<ChatResponse> correctionStream(ProviderRuntime runtime, String runId, String sessionId,
-                                                AiContext fallbackContext, List<Message> fallbackHistory, SseChatEmitter out,
-                                                String prefixText, String prefixReasoning,
-                                                SpToolCallingManager.TurnTextCapture turnTextBody, boolean createEntry,
-                                                String originalUserMessage) {
-        RunSnapshot snapshot = createEntry ? requireCreateEntryCorrectionAllowed(runId) : this.store.get(runId);
-        AiContext latest = createEntry ? AiContext.fromMap(snapshot.getContext()) : latestContext(runId, fallbackContext);
-        List<Message> history = correctionHistory(snapshot, fallbackHistory, prefixText, prefixReasoning);
-        persistCorrectionHistory(runId, snapshot, history);
-        String instruction = createEntryCorrection(runId, latest, originalUserMessage);
-        history.add(SyntheticMessages.internalUser(instruction, SyntheticMessages.Kind.CORRECTION,
-                "create-entry"));
-        Prompt prompt = buildResumedPrompt(runtime, runId, sessionId, latest, history, snapshot,
-                out == null ? this.store.lastIssuedSeq(runId) : out.lastIssuedSeq(), turnTextBody);
-        if (createEntry && prompt.getOptions() instanceof ToolCallingChatOptions options) {
-            options.setToolCallbacks(createEntryCorrectionTools(latest));
-            options.setToolNames(Set.of(AiToolNames.CREATE_TASK));
-            Map<String, Object> toolContext = new LinkedHashMap<>(options.getToolContext());
-            toolContext.put(SpToolCallingManager.TOOL_CONTEXT_SUPPRESS_REASONING, true);
-            toolContext.put(SpToolCallingManager.TOOL_CONTEXT_CREATE_ENTRY_CORRECTION, true);
-            options.setToolContext(toolContext);
-        }
-        log.info("close correction request: history {} entries (incl. tool messages), type=create_task runId={}",
-                history.size(), runId);
-        return runtime.chatModel().stream(prompt);
-    }
-
-    private void persistCorrectionHistory(String runId, RunSnapshot snapshot, List<Message> history) {
-        if (snapshot == null) {
-            return;
-        }
-        if (!isPersistAllowed(runId, "close correction history")) {
-            throw new AiStateUnavailableException("Cannot confirm resume authority; refusing correction history " + runId);
-        }
-        snapshot.setMessageJson(this.codec.serializeAll(SyntheticMessages.withoutCorrectionInstruction(history)));
-        this.store.save(snapshot);
-    }
-
-    /**
-     * 纠正请求的历史：快照 {@code messageJson}（工具批已把 assistant(tool_calls) 与工具结果写进去）
-     * 优先；缺失时回落驱动历史。第一次已上屏但未落库的正文补成一条 assistant 消息
-     * （末条同文则幂等跳过）。
-     */
-    List<Message> correctionHistory(RunSnapshot snapshot, List<Message> fallbackHistory, String prefixText,
-                                    String prefixReasoning) {
-        List<Message> history = new ArrayList<>();
-        if (snapshot != null && CollectionUtils.isNotEmpty(snapshot.getMessageJson())) {
-            history.addAll(this.codec.deserializeAll(snapshot.getMessageJson()));
-        } else if (fallbackHistory != null) {
-            history.addAll(fallbackHistory);
-        }
-        if (StringUtils.isNotBlank(prefixText) && !isEndsWithAssistantText(history, prefixText)) {
-            AssistantMessage prefix = assistantMessage(prefixText, storedReasoning(prefixReasoning));
-            history.add(ReasoningOrigin.stamp(prefix, snapshot == null ? null : snapshot.getProviderId(),
-                    snapshot == null ? null : snapshot.getModelId()));
-        }
-        return CorrectionPrefixes.historyWithSingleCorrectionPrefix(history, prefixText);
     }
 
     private static boolean isEndsWithAssistantText(List<Message> history, String text) {
@@ -2320,7 +1826,6 @@ public class ResilientChatService {
      * 首段思考作为前缀保留但不重发，retry 留在同一思考段内，第二次正文仍按原协议开段。
      * 写工具、未知风险、执行结果不明、已挂起工具轮、已到尝试上界或预算耗尽时不重试。
      * 空 STOP 与空 LENGTH 都沿用同一冻结 runtime 和通用请求参数，不切换思考策略。
-     * 原始请求后已做 create correction 时总请求数已到 2，不再叠加通用恢复。
      *
      * <p><b>LENGTH 不得静默 DONE</b>：空 LENGTH 沿用上述恢复；有前导正文时只有完整 READ 历史才允许
      * 同一一次恢复，并保留前导正文/工具/reasoning。其余 LENGTH 以 FAILED + truncated 收尾。
@@ -2330,8 +1835,7 @@ public class ResilientChatService {
      */
     private boolean isFinish(String runId, String sessionId, Accumulator accumulator, int attempts,
                              StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn, long attemptStartedAtMs,
-                             long beaconBefore, boolean emptyReplyRetried, String correctionPrefix,
-                             boolean createEntryCorrecting) {
+                             long beaconBefore, boolean emptyReplyRetried, String correctionPrefix) {
         UpstreamErrorClassifier.Finish finish = accumulator.isFinish();
         // content_filter = 明确失败（即使已有半截正文也不当作完成）
         if (finish == UpstreamErrorClassifier.Finish.CONTENT_FILTER) {
@@ -2361,7 +1865,7 @@ public class ResilientChatService {
                 return false;
             }
             emitDeferredReasoning(accumulator, out);
-            emptyReply(runId, sessionId, accumulator, attempts, out, turn, lengthTruncated, createEntryCorrecting);
+            emptyReply(runId, sessionId, accumulator, attempts, out, turn, lengthTruncated);
             return true;
         }
         // LENGTH 已在上方按可恢复/真实失败收口；到达成功临界区的响应不得再标 truncated。
@@ -3263,8 +2767,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 空回复终局：普通空正文使用 {@value #EMPTY_REPLY_CODE}；create correction 未形成确认门时统一使用
-     * {@link ErrorCodes#CREATE_ENTRY_CLARIFICATION_REQUIRED}，终帧均为 {@code error}。
+     * 空回复终局：统一使用 {@value #EMPTY_REPLY_CODE}，终帧为 {@code error}。
      *
      * <p>本轮失败消息保留 {@code errorCode/errorMessage} 与已有正文；即使正文为空，也用仅带失败事实的
      * assistant 记录本轮结局，让刷新历史和下一轮记忆都能取得原轮上下文。已经打开过的正文段
@@ -3275,31 +2778,27 @@ public class ResilientChatService {
      * 写口走 {@link #writeFailureUnlessCancelled}（与 {@link #fail} 共用同一守卫）。
      */
     private void emptyReply(String runId, String sessionId, Accumulator accumulator, int attempts, SseChatEmitter out,
-                            TurnContext turn, boolean lengthTruncated, boolean createEntryCorrecting) {
+                            TurnContext turn, boolean lengthTruncated) {
         // 与 {@link #fail} 同口径 —— "判取消 → 写终态 → 发 error"整段在 per-run 监视器内。
         Object monitor = finalizeMonitor(runId);
         if (monitor == null) {
-            emptyReplyLocked(runId, sessionId, accumulator, attempts, out, turn, lengthTruncated, createEntryCorrecting);
+            emptyReplyLocked(runId, sessionId, accumulator, attempts, out, turn, lengthTruncated);
             return;
         }
         synchronized (monitor) {
-            emptyReplyLocked(runId, sessionId, accumulator, attempts, out, turn, lengthTruncated, createEntryCorrecting);
+            emptyReplyLocked(runId, sessionId, accumulator, attempts, out, turn, lengthTruncated);
         }
     }
 
     private void emptyReplyLocked(String runId, String sessionId, Accumulator accumulator, int attempts,
-                                  SseChatEmitter out, TurnContext turn, boolean lengthTruncated,
-                                  boolean createEntryCorrecting) {
+                                  SseChatEmitter out, TurnContext turn, boolean lengthTruncated) {
         String text = accumulator.text();
-        String terminalCode = createEntryCorrecting
-                ? ErrorCodes.CREATE_ENTRY_CLARIFICATION_REQUIRED : ErrorCodes.EMPTY_REPLY;
+        String terminalCode = ErrorCodes.EMPTY_REPLY;
         String detail = lengthTruncated
                 ? "上游明确以 finishReason=length 结束且正文为空，按输出截断失败收尾。"
                 : "模型本轮未产出任何正文（去空白后为空），按失败收尾。"
                 + "常见成因：上游静默截断产出 0 字符的\"成功\"响应，或模型返回空回复；请重试或换一种问法。";
-        String message = createEntryCorrecting
-                ? "未能确定配置项或筛选条件，请补充后再试。"
-                : messageFor(ErrorCodes.EMPTY_REPLY, detail);
+        String message = messageFor(ErrorCodes.EMPTY_REPLY, detail);
         log.error("AI turn empty reply runId={} sessionId={} attempts={} rawChars={} lastFrames=[{}]", runId, sessionId, attempts,
                 text.length(), accumulator.tailSummary());
         RunSnapshot snapshot = this.store.get(runId);
@@ -3320,7 +2819,7 @@ public class ResilientChatService {
                         target.setMessageJson(this.codec.serializeAll(history));
                         target.setInFlightToolCalls(new ArrayList<>());
                         target.setAssistantContent(null);
-                        target.setFinalText(createEntryCorrecting ? "" : text);
+                        target.setFinalText(text);
                         target.setCancelled(false);
                     });
             if (!written) {
@@ -4480,8 +3979,7 @@ public class ResilientChatService {
         if (terminalAttempt || forceEmitter) {
             entries = withRecoveredFinalAssistant(snapshot, entries, out);
         }
-        boolean correctionActive = isCorrectionMarked(snapshot, CREATE_ENTRY_CORRECTION_MARKER)
-                || StringUtils.isNotEmpty(correctionPrefix(snapshot))
+        boolean correctionActive = StringUtils.isNotEmpty(correctionPrefix(snapshot))
                 || StringUtils.isNotEmpty(CorrectionPrefixes.parkedFullText(snapshot));
         SseChatEmitter.CorrectionEvidence correctionEvidence = correctionActive
                 ? new SseChatEmitter.CorrectionEvidence(correctionPrefix(snapshot), CorrectionPrefixes.parkedFullText(snapshot))
@@ -4582,16 +4080,9 @@ public class ResilientChatService {
                                              PersistedEntryLookup persistedEntries) {
         TranscriptEntry entry = entries.get(index);
         List<TranscriptEntry.ToolCallView> requiredCalls = requiredTranscriptCalls(entry);
-        int createEntryPair = persistedEntries.isCreateEntryCorrection() ? createEntryPairIndex(entries, index) : -1;
         if (requiredCalls.isEmpty()) {
-            List<TranscriptEntry.SegmentView> contentSegments = createEntryPair < 0 ? null
-                    : out.transcriptSegments(entry.entryId(), List.of(), entry.text(), entry.reasoning());
-            entries.set(index, entry.withSegments(contentSegments == null ? List.of() : contentSegments));
+            entries.set(index, entry.withSegments(List.of()));
             return true;
-        }
-        if (createEntryPair >= 0) {
-            entry = withoutClaimedInternalContent(entries.get(createEntryPair), entry);
-            entries.set(index, entry);
         }
         TranscriptEntry recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
         List<TranscriptEntry.SegmentView> segments;
@@ -4623,55 +4114,6 @@ public class ResilientChatService {
             }
         }
         return true;
-    }
-
-    private static int createEntryPairIndex(List<TranscriptEntry> entries, int index) {
-        TranscriptEntry entry = entries.get(index);
-        int direction = isUnresolvedCreate(entry) ? 1 : isCorrectedCreate(entry) ? -1 : 0;
-        if (direction == 0) {
-            return -1;
-        }
-        for (int i = index + direction; i >= 0 && i < entries.size(); i += direction) {
-            TranscriptEntry candidate = entries.get(i);
-            if ("tool".equals(candidate.kind())) {
-                continue;
-            }
-            boolean paired = direction > 0 ? isCorrectedCreate(candidate) : isUnresolvedCreate(candidate);
-            return paired ? i : -1;
-        }
-        return -1;
-    }
-
-    private static boolean isUnresolvedCreate(TranscriptEntry entry) {
-        if (!"assistant".equals(entry.kind()) || entry.toolCalls().size() != 1
-                || !AiToolNames.CREATE_TASK.equals(entry.toolCalls().getFirst().name())
-                || !requiredTranscriptCalls(entry).isEmpty()) {
-            return false;
-        }
-        Object state = entry.toolCallStates().get(entry.toolCalls().getFirst().id());
-        return state instanceof Map<?, ?> values
-                && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(values.get("code"));
-    }
-
-    private static boolean isCorrectedCreate(TranscriptEntry entry) {
-        return "assistant".equals(entry.kind()) && entry.toolCalls().size() == 1
-                && AiToolNames.CREATE_TASK.equals(entry.toolCalls().getFirst().name())
-                && requiredTranscriptCalls(entry).size() == 1;
-    }
-
-    private static TranscriptEntry withoutClaimedInternalContent(TranscriptEntry previous, TranscriptEntry entry) {
-        if (!isPersistedSegmentContentComplete(previous.segments(), previous.text(), previous.reasoning())) {
-            return entry;
-        }
-        String text = entry.text();
-        String reasoning = entry.reasoning();
-        if (StringUtils.isNotEmpty(text) && StringUtils.equals(text, previous.text())) {
-            text = "";
-        }
-        if (StringUtils.isNotEmpty(reasoning) && StringUtils.equals(reasoning, previous.reasoning())) {
-            reasoning = "";
-        }
-        return entry.withContent(text, reasoning);
     }
 
     private static TranscriptEntry persistedToolEntry(TranscriptEntry entry,
@@ -5241,10 +4683,6 @@ public class ResilientChatService {
             this.snapshot = snapshot;
         }
 
-        private boolean isCreateEntryCorrection() {
-            return isCorrectionMarked(this.snapshot, CREATE_ENTRY_CORRECTION_MARKER);
-        }
-
         private TranscriptEntry find(TranscriptEntry entry) {
             if (this.entries == null) {
                 this.entries = loadEntries();
@@ -5719,19 +5157,17 @@ public class ResilientChatService {
     /**
      * 消费一个上游分片：思考段先发帧（并累全文），随后正文进累计器并发 delta。
      * correction 新输出起点重复已 seed 的前导 prefix 时，三个消费面共用去掉重复副本后的文本。
-     * 创建引用补全只保留首次正文，第二段正文不上屏；其 reasoning 暂存且仅在 reasoning-only 空回复收口时补发并保留，
-     * 正常 corrected tool 成功链继续隔离该段推理。
      *
      * <p><b>L-99</b>：输出侧 DLP 已删除 —— 除上述 correction 重复前缀外，正文<b>原样</b>发帧与落记忆，
      * 不再有脱敏、尾部保留窗口或"阻断终态"。{@code message_end.chars == Σ delta 长度} 的同源判据因此更直接：
      * 累计器与 delta 吃的是同一份文本。
      */
     private void consume(ChatResponse response, SseChatEmitter out, Accumulator accumulator,
-                         SpToolCallingManager.TurnTextCapture turnTextBody, boolean suppressVisibleOutput) {
+                         SpToolCallingManager.TurnTextCapture turnTextBody) {
         // L-91：先发思考段（模型"先想再答"；同一分片也可能同带 reasoning 与正文）。
         // L-98：reasoning 不进正文（不参与 message_end(text).chars、不进 finalText），
         // 但**全文**由累加器保留，随落定/取消写进 assistant 消息 metadata（下一轮回填）。
-        boolean suppressOutput = suppressVisibleOutput || turnTextBody.isReturnDirectTextSuppressed();
+        boolean suppressOutput = turnTextBody.isReturnDirectTextSuppressed();
         String reasoning = chunkReasoning(response);
         if (StringUtils.isNotEmpty(reasoning)) {
             if (suppressOutput) {
@@ -6434,22 +5870,6 @@ public class ResilientChatService {
      * <p>读失败按"不是挂起轮"处理：不能因为一次读抖动把一次可重试失败改成静默挂起（那会让轮次
      * 永远停在 RUNNING）。代价是这种极端情况下仍会走旧的重试路径（已知边界，见报告）。
      */
-    /**
-     * 快照是否已停在 SUSPENDED（即使 in-flight 清单意外为空也不得被纠正兜底写成 DONE）。
-     *
-     * <p><b>只允许在 correcting（创建入口纠正）判据里使用</b>：普通失败/重试门只认
-     * {@link #isPersistedParkedToolRound}（SUSPENDED + in-flight 非空）。否则"单纯 SUSPENDED"的
-     * 普通续跑异常会被误判成挂起轮而静默交还（无 error 终帧、不写 FAILED、不重试）。
-     */
-    private boolean isSuspendedStatus(String runId) {
-        try {
-            RunSnapshot snapshot = this.store.get(runId);
-            return snapshot != null && RunSnapshot.SUSPENDED.equals(snapshot.getStatus());
-        } catch (RuntimeException ex) {
-            return false;
-        }
-    }
-
     private boolean isPersistedParkedToolRound(String runId) {
         try {
             RunSnapshot snapshot = this.store.get(runId);

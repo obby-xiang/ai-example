@@ -7,6 +7,8 @@
       "complex": "（复杂值）",
       "unknown": "未知值",
       "unknownWithCode": "未知值（{code}）",
+      "undetermined": "暂未确定",
+      "codeWithName": "{code}（{name}）",
       "listSeparator": "、"
     },
     "card": {

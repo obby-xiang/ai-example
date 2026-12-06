@@ -220,7 +220,7 @@ class HtaxRealExcelExportTest {
 
     private Job runExport(List<String> defCodes, String conditions) throws Exception {
         JsonNode json = this.mapper.readTree(conditions);
-        List<ExportJobInput.Item> items = this.conditionValidator.normalizeCreateConditions(defCodes, json);
+        List<ExportJobInput.Item> items = this.conditionValidator.buildDraftItems(defCodes, json);
         Task task = this.taskService.create(Task.TaskType.EXPORT, "HTAX真实Excel场景");
         this.taskService.selectDefs(task.getId(), defCodes);
         ExportJobInput submitted = new ExportJobInput(task.getId(), items, 7L, "stale-client-fingerprint");

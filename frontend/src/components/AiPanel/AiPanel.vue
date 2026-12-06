@@ -1423,6 +1423,7 @@ import {
   argRows,
   cardStatusOf,
   cardTypeOf,
+  createTaskSummaryRows,
   exportFilterPendingOf as exportFilterPending,
   formSpecOf,
   isBlankText,
@@ -4616,7 +4617,9 @@ function gateRows(part: ToolPart): FieldRow[] {
       'gateRows',
       [part.args, part.preflight],
       () => {
-        let rows = [...argRows(part, true)]
+        let rows = part.name === 'create_task'
+            ? createTaskSummaryRows(part, true)
+            : [...argRows(part, true)]
         const preflight = part.preflight
         if (!preflight) {
           return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && row.value.trim() !== ''))

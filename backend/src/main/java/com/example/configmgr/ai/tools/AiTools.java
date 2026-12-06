@@ -440,7 +440,7 @@ public class AiTools {
      */
     @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出任务时直接调用，不要先用目录查询或文字追问代替创建。"
             + "固定创建 EXPORT 任务；可选 title、必传 defCodes 数组（未提及配置时显式传 []）；必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。"
-            + "defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时查已披露字段元数据或用既有澄清机制；fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段的兜底，不得省略条件或清空 fields。"
+            + "defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。"
             + "单配置条件 entry 保持 fieldCode/operator/value；多配置专属条件必须额外带属于 defCodes 的 defCode，同配置同字段不得重复；公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置，不支持时必须拒绝。"
             + "公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。"
             + "字段必须属于目标配置的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理。公共 taxCalcCommunityCode 也接受 EQ+单个字符串，宿主确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名，部分或歧义引用必须澄清。"
@@ -455,7 +455,7 @@ public class AiTools {
     public String createTask(
             @ToolParam(description = "任务标题，不传则按导出任务生成默认标题", required = false) String title,
             @ToolParam(description = "必传：配置定义编码或名称的结构化数组，例如 [\"CONFIG_CODE\"]；未提及时显式传 []，提及时保留引用并由宿主解析，仅作宿主槽位候选，不在创建时隐式落库", required = true) String[] defCodes,
-            @ToolParam(description = "EXPORT 必传的条件对象；无筛选传 {}，缺失或 null 不表示明确全量。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底；字段未知时查已披露元数据或用既有澄清", required = false) CreateTaskFieldQueryCondition conditions,
+            @ToolParam(description = "EXPORT 必传的条件对象；无筛选传 {}，缺失或 null 不表示明确全量。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "是否另建独立任务；省略或 false 表示可续接当前任务", required = false) Boolean independent,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
             ToolContext toolContext) {
@@ -580,7 +580,7 @@ public class AiTools {
      */
     public record FieldCondition(
             @JsonProperty("defCode") @ToolParam(description = "仅 create_task 多配置条件使用：目标配置编码，必须属于 defCodes；专属条件必传，公共 taxCalcCommunityCode 可省略表示共享；其他工具忽略此字段", required = false) String defCode,
-            @JsonProperty("fieldCode") @ToolParam(description = "字段编码；仅 create_task 接受精确字段标签。先按用户语义选字段再规范化值，有效性、类型、状态不得放入编码或名称字段；字段未知时查已披露元数据或用既有澄清。fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底；其他工具不接受标签或 null") String fieldCode,
+            @JsonProperty("fieldCode") @ToolParam(description = "字段编码；仅 create_task 接受精确字段标签。先按用户语义选字段再规范化值，有效性、类型、状态不得放入编码或名称字段；字段未知时查已披露元数据或用既有澄清。未提供或 null 时宿主按公共计税单元解析；其他工具不接受标签或 null") String fieldCode,
             @JsonProperty("operator") @ToolParam(description = "操作符（闭集，见 ConditionOperators）：" + ConditionOperators.JOINED_NAMES) String operator,
             @JsonProperty("value") @ToolParam(description = "条件值（文本/数字）；EMPTY/NOT_EMPTY 不传，IN 传字符串数组", required = false) Object value) {
     }

@@ -71,8 +71,8 @@ class KnownInfoToolDescriptionsTest {
         for (String description : List.of(annotation, yaml.description())) {
             assertTrue(description.contains("先按用户语义选择字段，再规范化值"), description);
             assertTrue(description.contains("有效性、类型、状态等描述不得放入编码或名称字段"), description);
-            assertTrue(description.contains("fieldCode=null 仅表示目标定义唯一主键"), description);
-            assertTrue(description.contains("已披露字段元数据"), description);
+            assertTrue(description.contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析"), description);
+            assertTrue(description.contains("未识别的配置引用交给创建后的选择卡"), description);
         }
     }
 

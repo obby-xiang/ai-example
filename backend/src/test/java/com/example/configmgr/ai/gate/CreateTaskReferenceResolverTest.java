@@ -1,7 +1,5 @@
 package com.example.configmgr.ai.gate;
 
-import com.example.configmgr.ai.gate.CreateTaskReferenceResolver.Kind;
-import com.example.configmgr.ai.gate.CreateTaskReferenceResolver.Reason;
 import com.example.configmgr.ai.gate.CreateTaskReferenceResolver.Status;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
@@ -12,6 +10,12 @@ import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigDefinition.ConfigLevel;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
+import com.example.configmgr.export.filter.ExportFilterControl;
+import com.example.configmgr.export.filter.ExportFilterDefinition;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
+import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -34,17 +38,16 @@ class CreateTaskReferenceResolverTest {
     private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @Test
-    void resolvesNamesAndInfersSinglePrimaryKey() {
+    void resolvesDefinitionNamesAndKeepsExplicitKeyField() {
         CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD")));
 
         CreateTaskReferenceResolver.Resolution byName = resolver.resolve("""
-                {"type":"EXPORT","defCodes":[" 货币字典 "],"conditions":{"fields":[{"fieldCode":null,"operator":"EQ","value":"CNY"}]}}
+                {"type":"EXPORT","defCodes":[" 货币字典 "],"conditions":{"fields":[{"fieldCode":"code","operator":"EQ","value":"CNY"}]}}
                 """);
         assertThat(byName.status()).isEqualTo(Status.RESOLVED);
         JsonNode canonical = read(byName.canonicalArguments());
         assertThat(canonical.path("defCodes")).containsExactly(json("CURRENCY"));
         assertThat(canonical.path("conditions").path("fields").get(0).path("fieldCode").asText()).isEqualTo("code");
-        assertThat(byName.unresolved()).isEmpty();
         assertThat(byName.failureCode()).isNull();
 
         CreateTaskReferenceResolver.Resolution byCode = resolver.resolve("""
@@ -77,7 +80,6 @@ class CreateTaskReferenceResolverTest {
                 """);
         assertThat(discarded.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(discarded.canonicalArguments()).path("conditions").path("fields")).isEmpty();
-        assertThat(discarded.unresolved()).isEmpty();
     }
 
     @Test
@@ -104,7 +106,6 @@ class CreateTaskReferenceResolverTest {
 
         assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(resolution.canonicalArguments()).path("conditions").path("fields")).isEmpty();
-        assertThat(resolution.unresolved()).isEmpty();
     }
 
     @Test
@@ -123,7 +124,6 @@ class CreateTaskReferenceResolverTest {
         assertThat(field.path("fieldCode").asText()).isEqualTo("taxCalcCommunityCode");
         assertThat(field.path("operator").asText()).isEqualTo("IN");
         assertThat(field.path("value")).containsExactly(json("0021"));
-        assertThat(resolution.unresolved()).isEmpty();
     }
 
     @Test
@@ -135,7 +135,6 @@ class CreateTaskReferenceResolverTest {
 
         assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(resolution.canonicalArguments()).path("defCodes")).isEmpty();
-        assertThat(resolution.unresolved()).isEmpty();
     }
 
     @Test
@@ -147,7 +146,6 @@ class CreateTaskReferenceResolverTest {
 
         assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(resolution.canonicalArguments()).path("defCodes")).isEmpty();
-        assertThat(resolution.unresolved()).isEmpty();
         assertThat(resolution.failureCode()).isNull();
     }
 
@@ -160,7 +158,6 @@ class CreateTaskReferenceResolverTest {
 
         assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(resolution.canonicalArguments()).path("conditions").path("fields")).isEmpty();
-        assertThat(resolution.unresolved()).isEmpty();
     }
 
     @Test
@@ -174,12 +171,35 @@ class CreateTaskReferenceResolverTest {
                 new SlotField("second", "重复", true, List.of())));
         CreateTaskReferenceResolver resolver = resolver(() -> List.of(sharedOne, sharedTwo, fields));
 
-        assertUnresolved(resolver, "{\"type\":\"EXPORT\",\"defCodes\":[\"共享\"],\"conditions\":{}}",
-                Kind.DEFINITION, "共享", Reason.AMBIGUOUS);
+        CreateTaskReferenceResolver.Resolution ambiguous = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"共享\"],\"conditions\":{}}");
+        assertThat(ambiguous.status()).isEqualTo(Status.RESOLVED);
+        assertThat(read(ambiguous.canonicalArguments()).path("defCodes")).isEmpty();
+        assertThat(ambiguous.resolutionAudits())
+                .anySatisfy(audit -> assertThat(audit.reason()).isEqualTo("AMBIGUOUS"));
         CreateTaskReferenceResolver.Resolution fieldResolution = resolver.resolve(
                 "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[{\"fieldCode\":\"重复\",\"operator\":\"EQ\",\"value\":\"x\"}]}}");
         assertThat(fieldResolution.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(fieldResolution.canonicalArguments()).path("conditions").path("fields")).isEmpty();
+    }
+
+    @Test
+    void unknownAmbiguousAndCompositeReferencesAreDroppedWithoutBlockingCreation() {
+        SlotDefinition sharedOne = new SlotDefinition("ONE", "共享", List.of(
+                new SlotField("code", "代码", true, List.of())));
+        SlotDefinition sharedTwo = new SlotDefinition("TWO", "共享", List.of(
+                new SlotField("code", "代码", true, List.of())));
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(sharedOne, sharedTwo, currency()));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"不存在\",\"共享\",\"cny货币字典\"],\"conditions\":{}}");
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.failureCode()).isNull();
+        assertThat(read(resolution.canonicalArguments()).path("defCodes")).isEmpty();
+        assertThat(resolution.resolutionAudits())
+                .anySatisfy(audit -> assertThat(audit.reason()).isEqualTo("AMBIGUOUS"))
+                .anySatisfy(audit -> assertThat(audit.reason()).isEqualTo("DROPPED_NOT_FOUND"));
     }
 
     @Test
@@ -191,25 +211,26 @@ class CreateTaskReferenceResolverTest {
         CreateTaskReferenceResolver.Resolution blankResult = resolver.resolve(blank);
         assertThat(blankResult.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(blankResult.canonicalArguments()).path("defCodes")).isEmpty();
-        assertThat(blankResult.unresolved()).isEmpty();
 
         CreateTaskReferenceResolver.Resolution nullResult = resolver.resolve(nullRef);
         assertThat(nullResult.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(nullResult.canonicalArguments()).path("defCodes")).isEmpty();
-        assertThat(nullResult.unresolved()).isEmpty();
     }
 
     @Test
-    void nullFieldWithoutUniqueKeyIsDroppedWithoutBlockingCreation() {
-        CreateTaskReferenceResolver resolver = resolver(() -> List.of(new SlotDefinition("CURRENCY", "货币字典", List.of(
-                new SlotField("first", "第一", true, List.of()), new SlotField("second", "第二", true, List.of())))));
+    void explicitNullFieldDefaultsToCommonTaxUnit() {
+        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(
+                () -> List.of(new SlotDefinition("MERP_HTAX_SS_140", "税则配置",
+                        List.of(new SlotField("taxCalcCommunityCode", "计税单元", false, List.of())))));
 
         CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
-                "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[{\"fieldCode\":null,\"operator\":\"EQ\",\"value\":\"x\"}]}}");
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],"
+                        + "\"conditions\":{\"fields\":[{\"fieldCode\":null,\"operator\":\"IN\",\"value\":[\"0021\"]}]}}");
 
         assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
-        assertThat(read(resolution.canonicalArguments()).path("conditions").path("fields")).isEmpty();
-        assertThat(resolution.unresolved()).isEmpty();
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("fieldCode").asText()).isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(field.path("value")).containsExactly(json("0021"));
     }
 
     @Test
@@ -414,9 +435,9 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
-    void nullFieldPlaceholderKeepsKeyInferenceWithoutVerificationDependencies() {
+    void explicitKeyFieldStillResolvesWithoutVerificationDependencies() {
         String arguments = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
-                + "\"conditions\":{\"fields\":[{\"fieldCode\":null,\"operator\":\"EQ\",\"value\":\"cny\"}]}}";
+                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"cny\"}]}}";
 
         CreateTaskReferenceResolver.Resolution result = resolver(() -> List.of(currency())).resolve(arguments);
 
@@ -424,7 +445,6 @@ class CreateTaskReferenceResolverTest {
         JsonNode field = read(result.canonicalArguments()).path("conditions").path("fields").get(0);
         assertThat(field.path("fieldCode").asText()).isEqualTo("code");
         assertThat(field.path("value").asText()).isEqualTo("cny");
-        assertThat(result.unresolved()).isEmpty();
     }
 
     @Test
@@ -466,7 +486,6 @@ class CreateTaskReferenceResolverTest {
         assertThat(failed.status()).isEqualTo(Status.FAILED);
         assertThat(failed.failureCode()).isEqualTo("CREATE_TASK_REFERENCE_RESOLUTION_FAILED");
         assertThat(failed.canonicalArguments()).isEqualTo(original);
-        assertThat(failed.unresolved()).isEmpty();
     }
 
     @Test
@@ -497,7 +516,30 @@ class CreateTaskReferenceResolverTest {
 
         assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(resolution.canonicalArguments()).path("conditions").path("fields")).isEmpty();
-        assertThat(resolution.unresolved()).isEmpty();
+    }
+
+    @Test
+    void mixedPublicTaxUnitAndOwnerlessFieldsKeepPublicConditionWithoutDefinitions() {
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD")));
+        String arguments = "{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{\"fields\":["
+                + "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]},"
+                + "{\"fieldCode\":\"货币代码\",\"operator\":\"EQ\",\"value\":\"CNY\"},"
+                + "{\"defCode\":\"CURRENCY\",\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}";
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(arguments);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode fields = read(resolution.canonicalArguments()).path("conditions").path("fields");
+        assertThat(fields).hasSize(1);
+        assertThat(fields.get(0).path("fieldCode").asText()).isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(fields.get(0).path("operator").asText()).isEqualTo("IN");
+        assertThat(fields.get(0).path("value")).containsExactly(json("0021"));
+        assertThat(resolution.discardedConditions()).hasSize(2)
+                .allSatisfy(discarded -> {
+                    assertThat(discarded.kind()).isEqualTo("FIELD");
+                    assertThat(discarded.reason()).isEqualTo("NO_UNIQUE_OWNER");
+                });
+        assertThat(resolution.failureCode()).isNull();
     }
 
     @Test
@@ -510,7 +552,6 @@ class CreateTaskReferenceResolverTest {
 
         assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
         assertThat(read(resolution.canonicalArguments()).path("conditions").path("fields")).isEmpty();
-        assertThat(resolution.unresolved()).isEmpty();
     }
 
     @Test
@@ -524,8 +565,7 @@ class CreateTaskReferenceResolverTest {
             assertThat(resolution.status()).as(arguments).isEqualTo(Status.RESOLVED);
             assertThat(read(resolution.canonicalArguments()).path("conditions"))
                     .isEqualTo(read("{}"));
-            assertThat(resolution.unresolved()).isEmpty();
-        }
+            }
     }
 
     @Test
@@ -539,8 +579,7 @@ class CreateTaskReferenceResolverTest {
             CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(arguments);
             assertThat(resolution.status()).as(arguments).isEqualTo(Status.RESOLVED);
             assertThat(read(resolution.canonicalArguments()).path("defCodes")).isEmpty();
-            assertThat(resolution.unresolved()).isEmpty();
-        }
+            }
     }
 
     @Test
@@ -553,6 +592,107 @@ class CreateTaskReferenceResolverTest {
         assertThat(defCodes.required()).isTrue();
         assertThat(defCodes.description()).contains("必传").doesNotContain("可选");
         assertThat(tool.description()).contains("必传 defCodes 数组").doesNotContain("可选 defCodes");
+    }
+
+    @Test
+    void unspecifiedFieldDefaultsToCommonTaxUnit() {
+        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(
+                () -> List.of(new SlotDefinition("MERP_HTAX_SS_140", "税则配置",
+                        List.of(new SlotField("taxCalcCommunityCode", "计税单元", false, List.of())))));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],"
+                        + "\"conditions\":{\"fields\":[{\"operator\":\"IN\",\"value\":[\"0021\"]}]}}");
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("fieldCode").asText()).isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(json("0021"));
+        assertThat(resolution.failureCode()).isNull();
+    }
+
+    @Test
+    void specifiedDefinitionMatchesOnlyFixedSchemaFields() {
+        SlotDefinition currency = new SlotDefinition("CURRENCY", "货币字典", List.of(
+                new SlotField("code", "货币代码", true, List.of()),
+                new SlotField("note", "备注", false, List.of())));
+        CreateTaskReferenceResolver resolver = fixedSchemaResolver(currency, List.of("code"));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+                        + "{\"defCode\":\"CURRENCY\",\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}");
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("defCode").asText()).isEqualTo("CURRENCY");
+        assertThat(field.path("fieldCode").asText()).isEqualTo("code");
+        assertThat(field.path("value").asText()).isEqualTo("CNY");
+        assertThat(resolution.discardedConditions()).isEmpty();
+        assertThat(resolution.failureCode()).isNull();
+    }
+
+    @Test
+    void fieldsOutsideTheFixedSchemaAreDropped() {
+        SlotDefinition currency = new SlotDefinition("CURRENCY", "货币字典", List.of(
+                new SlotField("code", "货币代码", true, List.of()),
+                new SlotField("note", "备注", false, List.of())));
+        CreateTaskReferenceResolver resolver = fixedSchemaResolver(currency, List.of("code"));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+                        + "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"},"
+                        + "{\"fieldCode\":\"note\",\"operator\":\"EQ\",\"value\":\"x\"}]}}");
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode fields = read(resolution.canonicalArguments()).path("conditions").path("fields");
+        assertThat(fields).hasSize(1);
+        assertThat(fields.get(0).path("fieldCode").asText()).isEqualTo("code");
+        assertThat(resolution.discardedConditions())
+                .anySatisfy(discarded -> {
+                    assertThat(discarded.kind()).isEqualTo("EXPORT_FILTER");
+                    assertThat(discarded.reason()).isEqualTo("NOT_IN_FIXED_SCHEMA");
+                });
+        assertThat(resolution.failureCode()).isNull();
+    }
+
+    @Test
+    void unparseableConditionsBecomeEmptyWithoutBlocking() {
+        CreateTaskReferenceResolver resolver = fixedSchemaResolver(currency("CNY"), List.of("code"));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
+                        + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\","
+                        + "\"value\":{\"a\":1}}]}}");
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode conditions = read(resolution.canonicalArguments()).path("conditions");
+        assertThat(conditions.isObject()).isTrue();
+        assertThat(conditions.isEmpty()).isTrue();
+        assertThat(resolution.failureCode()).isNull();
+    }
+
+    @Test
+    void unrecognizedConditionsNeverProduceTheCreateEntryClarificationCode() {
+        CreateTaskReferenceResolver resolver = fixedSchemaResolver(currency("CNY"), List.of("code"));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
+                        + "\"conditions\":{\"fields\":[{\"fieldCode\":\"missing\",\"operator\":\"EQ\","
+                        + "\"value\":\"x\"}]}}");
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.failureCode()).isNull();
+    }
+
+    private CreateTaskReferenceResolver fixedSchemaResolver(SlotDefinition definition, List<String> fixedKeys) {
+        ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+        when(schemas.schemaFor(definition.code())).thenReturn(fixedKeys.stream()
+                .map(key -> new ExportFilterDefinition(key, key, ExportFilterControl.EXACT_TEXT, null, false))
+                .toList());
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemas,
+                mock(ExportFilterOptionService.class));
+        return new CreateTaskReferenceResolver(() -> List.of(definition), null, null, new TaxUnitCatalog(), validator);
     }
 
     private CreateTaskReferenceResolver resolver(DefinitionCatalog catalog) {
@@ -568,14 +708,12 @@ class CreateTaskReferenceResolverTest {
         assertThat(result.status()).isEqualTo(Status.RESOLVED);
         assertThat(result.failureCode()).isNull();
         assertThat(result.canonicalArguments()).isEqualTo(arguments);
-        assertThat(result.unresolved()).isEmpty();
     }
 
     private void assertFailedUnchanged(CreateTaskReferenceResolver.Resolution result, String arguments) {
         assertThat(result.status()).isEqualTo(Status.FAILED);
         assertThat(result.failureCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
         assertThat(result.canonicalArguments()).isEqualTo(arguments);
-        assertThat(result.unresolved()).isEmpty();
     }
 
     private static ConfigDefinition definition(ConfigLevel level) {
@@ -594,27 +732,6 @@ class CreateTaskReferenceResolverTest {
         row.setRowKey(rowKey);
         row.setDataJson("{\"code\":\"" + rowKey + "\"}");
         return row;
-    }
-
-    private void assertUnresolved(CreateTaskReferenceResolver resolver, String arguments, Kind kind, String reference,
-            Reason reason) {
-        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(arguments);
-        assertThat(resolution.status()).isEqualTo(Status.UNRESOLVED);
-        assertThat(resolution.failureCode()).isEqualTo("CREATE_TASK_REFERENCES_UNRESOLVED");
-        assertThat(resolution.canonicalArguments()).isEqualTo(arguments);
-        assertThat(resolution.unresolved()).anySatisfy(item -> {
-            assertThat(item.kind()).isEqualTo(kind);
-            assertThat(item.reference()).isEqualTo(reference);
-            assertThat(item.reason()).isEqualTo(reason);
-            if (kind == Kind.DEFINITION) {
-                assertThat(item.definitionIndex()).isZero();
-                assertThat(item.fieldIndex()).isEqualTo(-1);
-            }
-            else {
-                assertThat(item.definitionIndex()).isZero();
-                assertThat(item.fieldIndex()).isZero();
-            }
-        });
     }
 
     private static SlotDefinition currency(String... options) {

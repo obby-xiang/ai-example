@@ -13,6 +13,7 @@ import {
   argRows,
   cardStatusOf,
   cardTypeOf,
+  createTaskSummaryRows,
   formSpecOf,
   groupParts,
   hasToolBody,
@@ -490,6 +491,196 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     expect(rows).toEqual([
       { key: 'taskId', label: '任务', value: '7' },
       { key: 'codes', label: '配置项', value: 'A、B' }
+    ])
+  })
+
+  it('固定创建摘要：配置与条件缺失时两行都存在且为「暂未确定」', () => {
+    const rows = createTaskSummaryRows(makeTool({name: 'create_task', args: '{"type":"EXPORT"}'}))
+    expect(rows.find((row) => row.key === 'defCodes')?.value).toBe('暂未确定')
+    expect(rows.find((row) => row.key === 'conditions')?.value).toBe('暂未确定')
+  })
+
+  it('固定创建摘要：配置为 null/空数组/不可解析时显示「暂未确定」', () => {
+    for (const args of ['{"defCodes":null}', '{"defCodes":[]}', '{"defCodes":"A"}']) {
+      const rows = createTaskSummaryRows(makeTool({name: 'create_task', args}))
+      expect(rows.find((row) => row.key === 'defCodes')?.value).toBe('暂未确定')
+    }
+  })
+
+  it('固定创建摘要：条件为 null/空/不可解析时显示「暂未确定」', () => {
+    for (const args of [
+      '{"conditions":null}',
+      '{"conditions":{}}',
+      '{"conditions":{"fields":[]}}',
+      '{"conditions":"x"}'
+    ]) {
+      const rows = createTaskSummaryRows(makeTool({name: 'create_task', args}))
+      expect(rows.find((row) => row.key === 'conditions')?.value).toBe('暂未确定')
+    }
+  })
+
+  it('固定创建摘要：codes 与 defCodes 的空数组语义一致（均为暂未确定）', () => {
+    const byDefCodes = createTaskSummaryRows(makeTool({name: 'create_task', args: '{"defCodes":[]}'}))
+    const byCodes = createTaskSummaryRows(makeTool({name: 'create_task', args: '{"codes":[]}'}))
+    expect(byDefCodes.find((row) => row.key === 'defCodes')?.value).toBe('暂未确定')
+    expect(byCodes.find((row) => row.key === 'defCodes')?.value).toBe('暂未确定')
+  })
+
+  it('固定创建摘要：codes 与 defCodes 归一为唯一配置行', () => {
+    const rows = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: JSON.stringify({
+        codes: ['A'],
+        defCodes: ['B'],
+        definitionDisplaySnapshot: [
+          {code: 'A', name: '甲', selected: true},
+          {code: 'B', name: '乙', selected: true}
+        ]
+      })
+    }))
+    expect(rows.some((row) => row.key === 'codes')).toBe(false)
+    const configRows = rows.filter((row) => row.key === 'defCodes')
+    expect(configRows).toHaveLength(1)
+    expect(configRows[0].value).toBe('B（乙）')
+  })
+
+  it('固定创建摘要：codes/defCodes 空数组时只有唯一配置行且为「暂未确定」', () => {
+    for (const args of ['{"codes":[],"defCodes":[]}', '{"codes":[]}', '{"defCodes":[]}']) {
+      const rows = createTaskSummaryRows(makeTool({name: 'create_task', args}))
+      expect(rows.some((row) => row.key === 'codes')).toBe(false)
+      const configRows = rows.filter((row) => row.key === 'defCodes')
+      expect(configRows).toHaveLength(1)
+      expect(configRows[0].value).toBe('暂未确定')
+    }
+  })
+
+  it('固定创建摘要：preflight 优先时也不出现 codes 行', () => {
+    const rows = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: '{"codes":["A"],"defCodes":[]}',
+      preflight: {
+        target: {type: 'EXPORT', title: '月报'},
+        configSummary: 'MERP_HTAX_SS_140（税则配置）'
+      } as unknown as ToolPart['preflight']
+    }))
+    expect(rows.some((row) => row.key === 'codes')).toBe(false)
+    const configRows = rows.filter((row) => row.key === 'defCodes')
+    expect(configRows).toHaveLength(1)
+    expect(configRows[0].value).toBe('MERP_HTAX_SS_140（税则配置）')
+  })
+
+  it('固定创建摘要：畸形 conditions 不抛错并回落「暂未确定」', () => {
+    for (const args of [
+      '{"conditions":{"fields":[null]}}',
+      '{"conditions":{"fields":{}}}',
+      '{"conditions":{"fields":"x"}}',
+      '{"conditions":{"scopeKeys":123}}',
+      '{"conditions":{"scopeKeys":{"a":1}}}',
+      '{"conditions":{"scopeKeys":[null,{},[]]}}',
+      '{"conditions":{"fields":[[],{}]}}',
+      '{"conditions":{"fields":[{"fieldCode":null,"operator":"EQ","value":"x"}]}}'
+    ]) {
+      const rows = createTaskSummaryRows(makeTool({name: 'create_task', args}))
+      expect(rows.find((row) => row.key === 'conditions')?.value).toBe('暂未确定')
+    }
+  })
+
+  it('固定创建摘要：畸形条件元素不显示 null/[object Object]', () => {
+    const rows = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: '{"conditions":{"fields":[{"fieldCode":"x","operator":"EQ","value":[null,{}]}]}}'
+    }))
+    const value = rows.find((row) => row.key === 'conditions')?.value ?? ''
+    expect(value).not.toContain('null')
+    expect(value).not.toContain('[object Object]')
+  })
+
+  it('固定创建摘要：未知算子/空值数组/全非法值数组/仅 scopeKeys 均回落「暂未确定」', () => {
+    const invalid = [
+      '{"conditions":{"fields":[{"fieldCode":"x","operator":"BETWEEN","value":"1"}]}}',
+      '{"conditions":{"fields":[{"fieldCode":"x","operator":"EQ","value":[]}]}}',
+      '{"conditions":{"fields":[{"fieldCode":"x","operator":"EQ","value":[null,{},[]]}]}}',
+      '{"conditions":{"scopeKeys":["XN"],"fields":[]}}'
+    ]
+    for (const args of invalid) {
+      const rows = createTaskSummaryRows(makeTool({name: 'create_task', args}))
+      expect(rows.find((row) => row.key === 'conditions')?.value).toBe('暂未确定')
+    }
+  })
+
+  it('固定创建摘要：合法算子与值仍显示条件摘要', () => {
+    const rows = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: '{"conditions":{"fields":[{"fieldCode":"x","operator":"EQ","value":"1"}]}}'
+    }))
+    expect(rows.find((row) => row.key === 'conditions')?.value).toBe('x 等于 1')
+  })
+
+  it('固定创建摘要：非法配置元素不显示 null/[object Object]', () => {
+    for (const args of ['{"defCodes":[null]}', '{"defCodes":[{}]}', '{"defCodes":[null,{}]}']) {
+      const rows = createTaskSummaryRows(makeTool({name: 'create_task', args}))
+      const value = rows.find((row) => row.key === 'defCodes')?.value ?? ''
+      expect(value).toBe('暂未确定')
+      expect(value).not.toContain('null')
+      expect(value).not.toContain('[object Object]')
+    }
+    const mixed = createTaskSummaryRows(makeTool({name: 'create_task', args: '{"defCodes":[null,"A"]}'}))
+    const mixedValue = mixed.find((row) => row.key === 'defCodes')?.value ?? ''
+    expect(mixedValue).toBe('A')
+    expect(mixedValue).not.toContain('null')
+  })
+
+  it('固定创建摘要：明确配置显示编码（名称），明确条件显示条件摘要', () => {
+    const rows = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: JSON.stringify({
+        type: 'EXPORT',
+        defCodes: ['A', 'B'],
+        definitionDisplaySnapshot: [
+          {code: 'A', name: '甲', selected: true},
+          {code: 'B', name: '乙', selected: true}
+        ],
+        conditions: {fields: [{fieldCode: 'taxCalcCommunityCode', operator: 'IN', value: ['0021']}]}
+      })
+    }))
+    expect(rows.find((row) => row.key === 'defCodes')?.value).toBe('A（甲）、B（乙）')
+    expect(rows.find((row) => row.key === 'conditions')?.value).toBe('taxCalcCommunityCode 包含于 0021')
+    expect(rows.some((row) => row.key === 'definitionDisplaySnapshot')).toBe(false)
+  })
+
+  it('固定创建摘要：preflight 摘要优先于裸参数', () => {
+    const rows = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: '{"defCodes":[],"conditions":null}',
+      preflight: {
+        target: {type: 'EXPORT', title: '月报'},
+        configSummary: 'MERP_HTAX_SS_140（税则配置）',
+        conditionSummary: '计税单元：0021'
+      } as unknown as ToolPart['preflight']
+    }))
+    expect(rows.find((row) => row.key === 'defCodes')?.value).toBe('MERP_HTAX_SS_140（税则配置）')
+    expect(rows.find((row) => row.key === 'conditions')?.value).toBe('计税单元：0021')
+  })
+
+  it('复用：通用工具卡不做编码补名称与暂未确定替换', () => {
+    const rows = argRows(JSON.stringify({
+      codes: ['A'],
+      definitionDisplaySnapshot: [{code: 'A', name: '甲', selected: true}]
+    }))
+    expect(rows).toEqual([{key: 'codes', label: '配置项', value: 'A'}])
+  })
+
+  it('复用：非固定创建摘要的空条件与普通 codes 保持通用语义', () => {
+    expect(argRows('{"conditions":{"fields":[],"scopeKeys":[]}}'))
+      .toEqual([{key: 'conditions', label: '筛选条件', value: '全部数据（无条件）'}])
+    expect(argRows('{"defCodes":[]}')).toEqual([{key: 'defCodes', label: '配置项', value: '（空）'}])
+    expect(argRows('{"codes":[]}')).toEqual([{key: 'codes', label: '配置项', value: '（空）'}])
+    expect(argRows(makeTool({
+      name: 'refresh_data',
+      args: '{"conditions":{"fields":[]},"codes":[]}'
+    }))).toEqual([
+      {key: 'conditions', label: '筛选条件', value: '全部数据（无条件）'},
+      {key: 'codes', label: '配置项', value: '（空）'}
     ])
   })
 

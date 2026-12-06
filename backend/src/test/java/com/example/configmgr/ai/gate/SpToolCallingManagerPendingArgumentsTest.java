@@ -111,7 +111,7 @@ class SpToolCallingManagerPendingArgumentsTest {
 
     @Test
     void missingTypeIsFixedToExportAndReferencesResolve() {
-        PendingToolCall pending = bind("{\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":null,\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
+        PendingToolCall pending = bind("{\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
                 "导出cny货币字典");
 
         assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
@@ -164,7 +164,7 @@ class SpToolCallingManagerPendingArgumentsTest {
             preflightArguments.set(invocation.getArgument(1));
             return failingReport();
         });
-        execute("{\"type\":\"EXPORT\",\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":null,\"operator\":\"EQ\",\"value\":\"CNY\"}]}}");
+        execute("{\"type\":\"EXPORT\",\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}");
 
         JsonNode canonical = read(preflightArguments.get());
         assertThat(canonical.path("defCodes").get(0).asText()).isEqualTo("CURRENCY");
@@ -175,22 +175,27 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void unresolvedReferencesDoNotReachPreflightOrHitl() {
+    void unknownDefinitionReferencesAreDroppedAndReachPreflight() {
         installResolver(() -> List.of(currencySlot()));
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}";
-        execute(original);
+        AtomicReference<String> preflightArguments = new AtomicReference<>();
+        when(this.preflightProbe.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenAnswer(invocation -> {
+            preflightArguments.set(invocation.getArgument(1));
+            return failingReport();
+        });
 
-        verifyNoInteractions(this.preflightProbe);
-        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
+        execute("{\"type\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}");
+
+        JsonNode canonical = read(preflightArguments.get());
+        assertThat(canonical.path("defCodes")).isEmpty();
+        assertThat(canonical.path("conditions")).isEmpty();
         PendingToolCall pending = capturedPending();
-        assertThat(pending.getCode()).isEqualTo(CreateTaskReferenceResolver.UNRESOLVED_CODE);
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
-        assertThat(pending.getArguments()).isEqualTo(original);
         assertThat(pending.isExecuted()).isFalse();
+        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
     }
 
     @Test
-    void unresolvedCreateTaskInMultiToolBatchFailsClosedBeforePreflightOrHitl() {
+    void droppedDefinitionReferencesInMultiToolBatchStillReachPreflight() {
         installResolver(() -> List.of(currencySlot()));
         when(this.preflightProbe.inspect(eq("create_task"), anyString(), any(AiContext.class)))
                 .thenReturn(failingReport());
@@ -200,7 +205,8 @@ class SpToolCallingManagerPendingArgumentsTest {
                 new AssistantMessage.ToolCall("call-create", "function", "create_task", original),
                 new AssistantMessage.ToolCall("call-create-2", "function", "create_task", original));
 
-        verifyNoInteractions(this.preflightProbe);
+        verify(this.preflightProbe, org.mockito.Mockito.times(2))
+                .inspect(eq("create_task"), anyString(), any(AiContext.class));
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
         ArgumentCaptor<PendingToolCall> captor = ArgumentCaptor.forClass(PendingToolCall.class);
         verify(this.store, atLeastOnce()).putPending(eq("run-pending-arguments"), captor.capture());
@@ -208,60 +214,21 @@ class SpToolCallingManagerPendingArgumentsTest {
                 .hasSize(2)
                 .extracting(PendingToolCall::getToolCallId)
                 .containsExactly("call-create", "call-create-2");
-        assertThat(captor.getAllValues()).filteredOn(entry -> "call-create".equals(entry.getToolCallId()))
-                .singleElement().satisfies(entry -> {
-                    assertThat(entry.getCode()).isEqualTo(CreateTaskReferenceResolver.UNRESOLVED_CODE);
+        assertThat(captor.getAllValues()).filteredOn(entry -> "create_task".equals(entry.getName()))
+                .allSatisfy(entry -> {
                     assertThat(entry.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
-                    assertThat(entry.getArguments()).isEqualTo(original);
-                    assertThat(entry.isExecuted()).isFalse();
-                });
-        assertThat(captor.getAllValues()).filteredOn(entry -> "call-create-2".equals(entry.getToolCallId()))
-                .singleElement().satisfies(entry -> {
-                    assertThat(entry.getCode()).isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_UPSTREAM_FAILED);
-                    assertThat(entry.getStatus()).isEqualTo(PendingToolCall.SKIPPED);
-                    assertThat(entry.getArguments()).isEqualTo(original);
                     assertThat(entry.isExecuted()).isFalse();
                 });
     }
 
     @Test
-    void unresolvedCreateTaskPreventsAnyOtherActionInBatch() {
-        installResolver(() -> List.of(currencySlot()));
-        String unresolved = "{\"type\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}";
-        String valid = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}";
-        when(this.preflightProbe.inspect(eq("create_task"), eq(valid), any(AiContext.class)))
-                .thenReturn(new ToolPreflightService.PreflightReport(true, Map.of("type", "EXPORT"), List.of(),
-                        "valid", "", null, "valid-report"));
-        when(this.gate.awaitDecision(anyString(), any(PendingToolCall.class))).thenAnswer(invocation -> {
-            PendingToolCall pending = invocation.getArgument(1);
-            pending.setStatus(PendingToolCall.REJECTED);
-            return pending;
-        });
-
-        executeCalls(new AssistantMessage.ToolCall("call-unresolved", "function", "create_task", unresolved),
-                new AssistantMessage.ToolCall("call-valid", "function", "create_task", valid));
-
-        verifyNoInteractions(this.preflightProbe);
-        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-        ArgumentCaptor<PendingToolCall> captor = ArgumentCaptor.forClass(PendingToolCall.class);
-        verify(this.store, atLeastOnce()).putPending(eq("run-pending-arguments"), captor.capture());
-        assertThat(captor.getAllValues()).filteredOn(entry -> "call-valid".equals(entry.getToolCallId()))
-                .singleElement().satisfies(entry -> {
-                    assertThat(entry.getStatus()).isEqualTo(PendingToolCall.SKIPPED);
-                    assertThat(entry.isExecuted()).isFalse();
-                });
-    }
-
-    @Test
-    void unresolvedCreateTaskIsBlockedWithoutCompensationForm() throws Exception {
+    void resolutionFailureIsBlockedWithoutCompensationForm() throws Exception {
         CreateTaskReferenceResolver resolver = mock(CreateTaskReferenceResolver.class);
         String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}";
-        CreateTaskReferenceResolver.Resolution unresolved = new CreateTaskReferenceResolver.Resolution(
-                CreateTaskReferenceResolver.Status.UNRESOLVED, original, List.of(
-                        new CreateTaskReferenceResolver.UnresolvedReference(CreateTaskReferenceResolver.Kind.DEFINITION,
-                                0, -1, "未知字典", List.of())),
-                CreateTaskReferenceResolver.UNRESOLVED_CODE);
-        when(resolver.resolve(original)).thenReturn(unresolved);
+        CreateTaskReferenceResolver.Resolution failed = new CreateTaskReferenceResolver.Resolution(
+                CreateTaskReferenceResolver.Status.FAILED, original,
+                CreateTaskReferenceResolver.FAILED_CODE);
+        when(resolver.resolve(original)).thenReturn(failed);
         ReflectionTestUtils.setField(this.manager, "createTaskReferenceResolver", resolver);
         AtomicReference<String> persistedJson = new AtomicReference<>();
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -274,13 +241,11 @@ class SpToolCallingManagerPendingArgumentsTest {
         verify(resolver).resolve(original);
         verifyNoInteractions(this.preflightProbe);
         PendingToolCall persisted = this.mapper.readValue(persistedJson.get(), PendingToolCall.class);
-        assertThat(persisted.getCode()).isEqualTo(CreateTaskReferenceResolver.UNRESOLVED_CODE);
+        assertThat(persisted.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
         assertThat(persisted.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
-        assertThat(persisted.isTranscriptSegmentRequired()).isFalse();
-        assertThat(result.conversationHistory().toString()).contains(CreateTaskReferenceResolver.UNRESOLVED_CODE);
-        verify(this.emitter, never()).toolStart(any(PendingToolCall.class));
-        verify(this.emitter, never()).toolResult(any(PendingToolCall.class),
-                org.mockito.ArgumentMatchers.anyBoolean(), anyString());
+        assertThat(persisted.isTranscriptSegmentRequired()).isTrue();
+        assertThat(result.conversationHistory().toString()).contains(CreateTaskReferenceResolver.FAILED_CODE);
+        verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
     }
 
     @Test
@@ -398,7 +363,7 @@ class SpToolCallingManagerPendingArgumentsTest {
         pending.setName("create_task");
         pending.setArguments(arguments);
         ReflectionTestUtils.invokeMethod(this.manager, "bindPendingArguments", "run-pending-arguments", context,
-                new Prompt(List.of(new UserMessage(userText))), List.of(pending));
+                List.of(pending));
         return pending;
     }
 

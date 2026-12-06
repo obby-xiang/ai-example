@@ -723,11 +723,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     public static final String TOOL_CONTEXT_SUPPRESS_REASONING = "suppressReasoningContent";
 
     /**
-     * 只存在于单次 create_entry correction Prompt 的进程内工具上下文。
-     */
-    public static final String TOOL_CONTEXT_CREATE_ENTRY_CORRECTION = "createEntryCorrection";
-
-    /**
      * 本轮正文、推理与人工等待 park 的<b>分段捕获器</b>（进程内、随 run 的请求对象走，不落全局表）。
      *
      * <p>每个工具跳只取走当前正文与推理段，并在该跳聚合消息持久化后同时清空。终态、取消与失败的
@@ -933,8 +928,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         assistant = ReasoningOrigin.stamp(assistant, snapshot.getProviderId(), snapshot.getModelId());
         List<PendingToolCall> pendings = newPendings(assistant);
         AiContext context = AiContext.fromMap(snapshot.getContext());
-        Map<String, CreateTaskReferenceResolver.Resolution> createTaskResolutions = bindPendingArguments(runId, context,
-                prompt, pendings);
+        bindPendingArguments(runId, context, pendings);
         ModelWriteBudget modelBudget = modelWriteBudget(snapshot, prompt, assistant, pendings.size());
         boolean budgetArmed = this.beacon.isBudgetArmed(runId);
         if (budgetArmed) {
@@ -944,7 +938,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         ToolBatchState state = new ToolBatchState(runId, snapshot, prompt, assistant, context, out, modelBudget,
                 budgetArmed);
         state.pendings = pendings;
-        prepareBatch(state, pendings, createTaskResolutions);
+        prepareBatch(state, pendings);
         prepareSuspension(state, pendings);
         List<String> gateWaitIds = budgetArmed ? List.of() : gateWaitToolCallIds(state.suspended);
         this.gate.arm(runId, gateWaitIds);
@@ -957,40 +951,30 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private Map<String, CreateTaskReferenceResolver.Resolution> bindPendingArguments(String runId, AiContext context,
-                                                                                     Prompt prompt,
-                                                                                     List<PendingToolCall> pendings) {
-        Map<String, CreateTaskReferenceResolver.Resolution> resolutions = new LinkedHashMap<>();
+    private void bindPendingArguments(String runId, AiContext context, List<PendingToolCall> pendings) {
         for (PendingToolCall pending : pendings) {
-            CreateTaskReferenceResolver.Resolution resolution = resolveCreateTaskReferences(runId, context, pending, prompt);
-            if (resolution != null) {
-                resolutions.put(pending.getToolCallId(), resolution);
-            }
+            resolveCreateTaskReferences(runId, context, pending);
         }
-        return resolutions;
     }
 
-    private CreateTaskReferenceResolver.Resolution resolveCreateTaskReferences(String runId, AiContext context,
-                                                                               PendingToolCall pending, Prompt prompt) {
+    private void resolveCreateTaskReferences(String runId, AiContext context, PendingToolCall pending) {
         if (!TOOL_CREATE_TASK.equals(pending.getName())) {
-            return null;
+            return;
         }
         pending.setArguments(withFixedExportType(pending.getArguments()));
         if (this.createTaskReferenceResolver == null) {
-            CreateTaskReferenceResolver.Resolution resolution = new CreateTaskReferenceResolver.Resolution(
-                    CreateTaskReferenceResolver.Status.FAILED, pending.getArguments(), List.of(),
-                    CreateTaskReferenceResolver.FAILED_CODE);
-            blockCreateTaskReferences(runId, pending, resolution);
-            return resolution;
+            blockCreateTaskReferences(runId, pending, new CreateTaskReferenceResolver.Resolution(
+                    CreateTaskReferenceResolver.Status.FAILED, pending.getArguments(),
+                    CreateTaskReferenceResolver.FAILED_CODE));
+            return;
         }
         CreateTaskReferenceResolver.Resolution resolution = this.createTaskReferenceResolver.resolve(pending.getArguments());
         if (resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED) {
             pending.setArguments(resolution.canonicalArguments());
             pending.setConditionPrefillAudit(conditionPrefillAudit(runId, pending, resolution));
-        } else if (resolution.status() == CreateTaskReferenceResolver.Status.FAILED) {
-            blockCreateTaskReferences(runId, pending, resolution);
+            return;
         }
-        return resolution;
+        blockCreateTaskReferences(runId, pending, resolution);
     }
 
     /**
@@ -1048,79 +1032,21 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static boolean isCreateTaskReferenceBlocked(PendingToolCall pending) {
-        return CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(pending.getCode())
-                || CreateTaskReferenceResolver.FAILED_CODE.equals(pending.getCode());
+        return CreateTaskReferenceResolver.FAILED_CODE.equals(pending.getCode());
     }
 
-    private void prepareBatch(ToolBatchState state, List<PendingToolCall> pendings,
-                              Map<String, CreateTaskReferenceResolver.Resolution> createTaskResolutions) {
-        if (isCreateEntryCorrection(state.prompt)) {
-            prepareCorrectedCreateTaskBatch(state, pendings, createTaskResolutions);
-            return;
-        }
-        PendingToolCall unresolved = pendings.stream().filter(pending -> {
-            CreateTaskReferenceResolver.Resolution resolution = createTaskResolutions.get(pending.getToolCallId());
-            return resolution != null && resolution.status() == CreateTaskReferenceResolver.Status.UNRESOLVED;
-        }).findFirst().orElse(null);
-        if (unresolved != null) {
-            CreateTaskReferenceResolver.Resolution resolution = createTaskResolutions.get(unresolved.getToolCallId());
-            blockCreateTaskReferencesIfDue(state, unresolved, resolution);
-            state.preflightBlocked.add(unresolved.getToolCallId());
-            state.haltedBy = unresolved;
-            return;
-        }
+    private void prepareBatch(ToolBatchState state, List<PendingToolCall> pendings) {
         for (PendingToolCall pending : pendings) {
-            preparePending(state, pending, createTaskResolutions.get(pending.getToolCallId()));
+            preparePending(state, pending);
         }
     }
 
-    /**
-     * 引用未决纠正要求完整非空条件。
-     */
-    private void prepareCorrectedCreateTaskBatch(ToolBatchState state, List<PendingToolCall> pendings,
-                                                 Map<String, CreateTaskReferenceResolver.Resolution> createTaskResolutions) {
-        PendingToolCall candidate = pendings.getFirst();
-        CreateTaskReferenceResolver.Resolution resolution = createTaskResolutions.get(candidate.getToolCallId());
-        // 引用未决纠正必须给出非空条件；显式空对象/空 fields 不得借丢弃审计绕过该守卫。
-        if (pendings.size() == 1 && isResolvedCreateTask(candidate, resolution)
-                && !this.createTaskReferenceResolver.hasEmptyConditions(candidate.getArguments())) {
-            preparePending(state, candidate, resolution);
-            return;
-        }
-        if (!isCreateTaskReferenceBlocked(candidate)) {
-            CreateTaskReferenceResolver.Resolution failure = resolution != null
-                    && resolution.status() == CreateTaskReferenceResolver.Status.UNRESOLVED ? resolution
-                    : failedCreateTaskResolution(candidate);
-            blockCreateTaskReferences(state.runId, candidate, failure);
-        }
-        state.preflightBlocked.add(candidate.getToolCallId());
-        state.haltedBy = candidate;
-    }
-
-    private static boolean isResolvedCreateTask(PendingToolCall pending,
-                                                CreateTaskReferenceResolver.Resolution resolution) {
-        return TOOL_CREATE_TASK.equals(pending.getName())
-                && resolution != null && resolution.status() == CreateTaskReferenceResolver.Status.RESOLVED;
-    }
-
-    private static CreateTaskReferenceResolver.Resolution failedCreateTaskResolution(PendingToolCall pending) {
-        return new CreateTaskReferenceResolver.Resolution(CreateTaskReferenceResolver.Status.FAILED,
-                pending.getArguments(), List.of(), CreateTaskReferenceResolver.FAILED_CODE);
-    }
-
-    private boolean isCreateEntryCorrection(Prompt prompt) {
-        Map<String, Object> toolContext = toolContextOf(prompt);
-        return toolContext != null && Boolean.TRUE.equals(toolContext.get(TOOL_CONTEXT_CREATE_ENTRY_CORRECTION));
-    }
-
-    private void preparePending(ToolBatchState state, PendingToolCall pending,
-                                CreateTaskReferenceResolver.Resolution createTaskResolution) {
+    private void preparePending(ToolBatchState state, PendingToolCall pending) {
         if (PendingToolCall.isHostToolCallId(pending.getToolCallId())) {
             settleHostToolCallIdRejected(state.runId, pending);
             state.frontendRejected.add(pending.getToolCallId());
             return;
         }
-        blockCreateTaskReferencesIfDue(state, pending, createTaskResolution);
         if (isPreflightBlocked(state, pending) || isCreateTaskBlocked(state, pending)
                 || isFrontendSkipped(state, pending)) {
             return;
@@ -1128,23 +1054,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         state.suspended.add(pending);
     }
 
-    private void blockCreateTaskReferencesIfDue(ToolBatchState state, PendingToolCall pending,
-                                                CreateTaskReferenceResolver.Resolution resolution) {
-        if (resolution != null && resolution.status() == CreateTaskReferenceResolver.Status.UNRESOLVED) {
-            pending.setTranscriptSegmentRequired(!isInternalCreateTaskReferenceRejection(state, pending, resolution));
-            blockCreateTaskReferences(state.runId, pending, resolution);
-        }
-    }
-
-    private boolean isInternalCreateTaskReferenceRejection(ToolBatchState state, PendingToolCall pending,
-                                                           CreateTaskReferenceResolver.Resolution resolution) {
-        return state.pendings.size() == 1 && !isCreateEntryCorrection(state.prompt)
-                && CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(resolution.failureCode());
-    }
-
     private boolean isInternalCreateTaskReferenceRejection(ToolBatchState state, PendingToolCall pending) {
-        return state.pendings.size() == 1 && !isCreateEntryCorrection(state.prompt)
-                && isSystemRejectedWithoutUserFrames(pending);
+        return state.pendings.size() == 1 && isSystemRejectedWithoutUserFrames(pending);
     }
 
     private boolean isPreflightBlocked(ToolBatchState state, PendingToolCall pending) {
@@ -1596,10 +1507,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         List<Message> nextModelHistory = CorrectionPrefixes.historyWithSingleCorrectionPrefix(budget.modelHistory(),
                 CorrectionPrefixes.correctionPrefix(state.snapshot));
-        boolean correctedNonOk = isCreateEntryCorrection(state.prompt) && pendings.stream()
-                .anyMatch(pending -> pending.resolved() && pending.effectiveOutcome() != ToolOutcome.OK);
-        boolean blockedCreateTask = correctedNonOk
-                || pendings.stream().anyMatch(SpToolCallingManager::isCreateTaskReferenceBlocked);
+        boolean blockedCreateTask = pendings.stream().anyMatch(SpToolCallingManager::isCreateTaskReferenceBlocked);
         TurnTextCapture turnText = turnTextOf(state.prompt);
         if (blockedCreateTask && turnText != null) {
             turnText.suppressReturnDirectText();
@@ -2725,9 +2633,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                            CreateTaskReferenceResolver.Resolution resolution) {
         long now = System.currentTimeMillis();
         String code = resolution.failureCode();
-        String text = code + (CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(code)
-                ? "：创建参数中的配置、字段或枚举引用尚未唯一解析，本次未进入预检或确认门、未执行。"
-                : "：创建参数引用解析失败，本次未进入预检或确认门、未执行。");
+        String text = code + "：创建参数引用解析失败，本次未进入预检或确认门、未执行。";
         pending.setStatus(PendingToolCall.PRECHECK_FAILED);
         pending.setOutcome(ToolOutcome.FAILED.wire());
         pending.setCode(code);
@@ -2738,8 +2644,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResolvedAtMs(now);
         pending.setResultText(text);
         this.store.putPending(runId, pending);
-        log.warn("create_task reference resolution blocked before preflight and confirm gate runId={} code={} unresolvedCount={}",
-                runId, code, resolution.unresolved().size());
+        log.warn("create_task reference resolution blocked before preflight and confirm gate runId={} code={}",
+                runId, code);
     }
 
     /**
@@ -4829,14 +4735,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 模型输入或调用顺序可由其下一拍纠正的零副作用拒绝，不产生用户可见工具帧。
      *
-     * <p>静默只覆盖 create_task 的初始未决引用与生成式表单的 schema/槽位拒绝；
-     * 条目、日志和模型回执全部保留。corrected 最终失败、表单回灌值不合法、用户拒绝/取消和真实执行失败不在此列。
+     * <p>静默只覆盖生成式表单的 schema/槽位拒绝；条目、日志和模型回执全部保留。
+     * 表单回灌值不合法、用户拒绝/取消和真实执行失败不在此列。
      */
     private static boolean isSystemRejectedWithoutUserFrames(PendingToolCall pending) {
         String code = pending.effectiveCode();
-        if (TOOL_CREATE_TASK.equals(pending.getName())) {
-            return CreateTaskReferenceResolver.UNRESOLVED_CODE.equals(code);
-        }
         return GenerativeFormRules.TOOL_NAME.equals(pending.getName())
                 && (ErrorCodes.FORM_SCHEMA_REJECTED.equals(code)
                 || ErrorCodes.FORM_SLOTS_ALREADY_KNOWN.equals(code));

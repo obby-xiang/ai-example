@@ -100,6 +100,12 @@ public class RunContextRefresher {
      */
     public static final String EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED = "exportFilterDraftWriteFailed";
 
+    /**
+     * 创建时解析出的筛选条件：保留到选择完成，出卡时按任务实际选择重建草案；
+     * 随 run 快照的 context extra 存储，不新增独立存储。
+     */
+    public static final String EXTRA_CREATE_TASK_CONDITIONS = "createTaskConditions";
+
     private final TaskService taskService;
 
     /**
@@ -249,6 +255,7 @@ public class RunContextRefresher {
         clearCreateTaskCandidates(base);
         bindCreateTaskCandidates(runId, base, taskId);
         applyCreateTaskDefCodes(base, settled, task);
+        bindCreateTaskConditions(base, settled);
         try {
             persistExportFilterDraft(runId, settled);
         } catch (RuntimeException ex) {
@@ -293,30 +300,48 @@ public class RunContextRefresher {
         base.setExtra(extra);
     }
 
+    /**
+     * 创建条件保留在 run 快照中，供选择完成后按实际 defCodes 重建筛选草案。
+     */
+    private static void bindCreateTaskConditions(AiContext base, PendingToolCall settled) {
+        JsonNode args = parse(settled.getArguments());
+        JsonNode conditions = args == null ? null : args.get("conditions");
+        if (conditions == null || !conditions.isObject() || conditions.isEmpty()) {
+            return;
+        }
+        Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
+        extra.put(EXTRA_CREATE_TASK_CONDITIONS, conditions.toString());
+        base.setExtra(extra);
+    }
+
+    /**
+     * 创建阶段的条件只用于预填：按固定 schema 宽松重建草案，解析失败按无条件处理，
+     * 不因条件形状或取值不可用阻断创建后的筛选卡。
+     */
     private void persistExportFilterDraft(String runId, PendingToolCall settled) {
         JsonNode args = parse(settled.getArguments());
         JsonNode conditions = args == null ? null : args.get("conditions");
-        if (conditions == null) {
+        if (conditions == null || conditions.isNull()) {
             return;
         }
-        if (!conditions.isObject()) {
-            throw new IllegalArgumentException("Export filter conditions must be an object");
-        }
-        if (conditions.isEmpty()) {
-            List<ExportJobInput.Item> items = new ArrayList<>();
-            for (String defCode : defCodesOf(args)) {
-                items.add(new ExportJobInput.Item(defCode, Map.of()));
-            }
-            writeExportFilterDraft(runId, items);
+        List<String> defCodes = defCodesOf(args);
+        if (!conditions.isObject() || conditions.isEmpty()) {
+            writeExportFilterDraft(runId, emptyDraftItems(defCodes));
             return;
         }
         if (this.exportFilterConditionValidator == null) {
             throw new IllegalStateException("Export filter validation is unavailable");
         }
-        List<String> defCodes = defCodesOf(args);
-        List<ExportJobInput.Item> items = this.exportFilterConditionValidator
-                .normalizeCreateConditions(defCodes, conditions);
-        writeExportFilterDraft(runId, items);
+        writeExportFilterDraft(runId,
+                this.exportFilterConditionValidator.buildDraftItems(defCodes, conditions));
+    }
+
+    private static List<ExportJobInput.Item> emptyDraftItems(List<String> defCodes) {
+        List<ExportJobInput.Item> items = new ArrayList<>();
+        for (String defCode : defCodes) {
+            items.add(new ExportJobInput.Item(defCode, Map.of()));
+        }
+        return items;
     }
 
     private void writeExportFilterDraft(String runId, List<ExportJobInput.Item> items) {
@@ -433,6 +458,7 @@ public class RunContextRefresher {
         extra.remove(EXTRA_CREATE_TASK_DEF_CODES);
         extra.remove(EXTRA_CREATE_TASK_TASK_ID);
         extra.remove(EXTRA_CREATE_TASK_RUN_ID);
+        extra.remove(EXTRA_CREATE_TASK_CONDITIONS);
         extra.remove(EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED);
     }
 

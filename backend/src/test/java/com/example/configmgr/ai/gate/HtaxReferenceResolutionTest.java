@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.gate;
 
-import com.example.configmgr.ai.gate.CreateTaskReferenceResolver.Reason;
 import com.example.configmgr.ai.gate.CreateTaskReferenceResolver.Status;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
@@ -23,13 +22,14 @@ class HtaxReferenceResolutionTest {
     private final CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(catalog());
 
     @Test
-    void createTaskRejectsRemovedScopeKeysInsteadOfResolvingThem() {
+    void createTaskTreatsRemovedScopeKeysAsNoConditions() {
         CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"scopeKeys":["0001"],"fields":[]}}
                 """);
 
-        assertThat(resolution.status()).isEqualTo(Status.FAILED);
-        assertThat(resolution.failureCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.failureCode()).isNull();
+        assertThat(readUnchecked(resolution.canonicalArguments()).path("conditions").isEmpty()).isTrue();
     }
 
     @Test
@@ -95,7 +95,7 @@ class HtaxReferenceResolutionTest {
     }
 
     @Test
-    void compositeDefinitionWithMultipleConfigurationCandidatesStaysUnresolved() {
+    void compositeDefinitionWithMultipleConfigurationCandidatesIsDropped() {
         CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(() -> List.of(
                 new SlotDefinition("A", "税则配置", List.of()),
                 new SlotDefinition("B", "税则配置", List.of())));
@@ -104,17 +104,11 @@ class HtaxReferenceResolutionTest {
                 {"type":"EXPORT","defCodes":["0021税则配置"],"conditions":{}}
                 """);
 
-        assertThat(resolution.status()).isEqualTo(Status.UNRESOLVED);
-        assertThat(resolution.canonicalArguments()).contains("0021税则配置");
-        assertThat(resolution.unresolved()).singleElement().satisfies(reference -> {
-            assertThat(reference.kind()).isEqualTo(CreateTaskReferenceResolver.Kind.DEFINITION);
-            assertThat(reference.reason()).isEqualTo(Reason.AMBIGUOUS);
-            assertThat(reference.options()).containsExactly("A", "B");
-        });
-        assertThat(resolver.taxUnitCandidates("""
-                {"type":"EXPORT","defCodes":["0021税则配置"],"conditions":{}}
-                """)).extracting(com.example.configmgr.export.filter.TaxUnitOption::taxCalcCommunityCode)
-                .containsExactly("0021");
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.failureCode()).isNull();
+        assertThat(readUnchecked(resolution.canonicalArguments()).path("defCodes")).isEmpty();
+        assertThat(resolution.resolutionAudits())
+                .anySatisfy(audit -> assertThat(audit.reason()).isEqualTo("AMBIGUOUS"));
     }
 
     @Test
@@ -135,7 +129,7 @@ class HtaxReferenceResolutionTest {
     }
 
     @Test
-    void partialMultiCandidateTaxUnitReferenceStaysUnresolvedWithoutChoosingAnyValue() throws Exception {
+    void partialMultiCandidateTaxUnitValueIsDiscardedWithoutChoosingAnyValue() throws Exception {
         String arguments = """
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
                   {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["Synthetic Tax Unit 000"]}
@@ -144,19 +138,16 @@ class HtaxReferenceResolutionTest {
 
         CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve(arguments);
 
-        assertThat(resolution.status()).isEqualTo(Status.UNRESOLVED);
-        assertThat(resolution.canonicalArguments()).isEqualTo(arguments);
-        assertThat(resolution.unresolved()).singleElement().satisfies(reference -> {
-            assertThat(reference.kind()).isEqualTo(CreateTaskReferenceResolver.Kind.TAX_UNIT_VALUE);
-            assertThat(reference.reason()).isEqualTo(Reason.AMBIGUOUS);
-            assertThat(reference.isArray()).isTrue();
-            assertThat(reference.resolvedValues()).isEmpty();
-            assertThat(reference.options()).isNotEmpty().hasSizeLessThanOrEqualTo(20);
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(read(resolution.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("TAX_UNIT_VALUE");
+            assertThat(discarded.reason()).isEqualTo("AMBIGUOUS");
         });
     }
 
     @Test
-    void multiConfigurationNullFieldUsesTargetDefinitionUniquePrimaryKey() throws Exception {
+    void multiConfigurationNullFieldDefaultsToCommonTaxUnitAndDropsUnknownValue() throws Exception {
         CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040","MERP_HTAX_SS_050"],"conditions":{"fields":[
                   {"defCode":"MERP_HTAX_SS_040","fieldCode":null,"operator":"EQ","value":"TR1"}
@@ -164,10 +155,11 @@ class HtaxReferenceResolutionTest {
                 """);
 
         assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
-        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
-        assertThat(field.path("defCode").asText()).isEqualTo(DEF_040);
-        assertThat(field.path("fieldCode").asText()).isEqualTo("taxRegimeCode");
-        assertThat(field.path("value").asText()).isEqualTo("TR1");
+        assertThat(read(resolution.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded ->
+                assertThat(discarded.kind()).isEqualTo("TAX_UNIT_VALUE"));
+        assertThat(read(resolution.canonicalArguments()).path("conditions").toString())
+                .doesNotContain("taxRegimeCode");
     }
 
     @Test
@@ -225,12 +217,18 @@ class HtaxReferenceResolutionTest {
         assertThat(exact.status()).isEqualTo(Status.RESOLVED);
         assertThat(readUnchecked(exact.canonicalArguments()).path("conditions").path("fields").get(0)
                 .path("value").asText()).isEqualTo("SHARED");
-        assertThat(ambiguous.status()).isEqualTo(Status.UNRESOLVED);
-        assertThat(ambiguous.unresolved()).singleElement()
-                .returns(Reason.AMBIGUOUS, CreateTaskReferenceResolver.UnresolvedReference::reason);
-        assertThat(unknown.status()).isEqualTo(Status.UNRESOLVED);
-        assertThat(unknown.unresolved()).singleElement()
-                .returns(Reason.NOT_FOUND, CreateTaskReferenceResolver.UnresolvedReference::reason);
+        assertThat(ambiguous.status()).isEqualTo(Status.RESOLVED);
+        assertThat(readUnchecked(ambiguous.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(ambiguous.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("ENUM_VALUE");
+            assertThat(discarded.reason()).isEqualTo("AMBIGUOUS");
+        });
+        assertThat(unknown.status()).isEqualTo(Status.RESOLVED);
+        assertThat(readUnchecked(unknown.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(unknown.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("ENUM_VALUE");
+            assertThat(discarded.reason()).isEqualTo("NOT_FOUND");
+        });
     }
 
     @Test
@@ -254,9 +252,12 @@ class HtaxReferenceResolutionTest {
                 new SlotDefinition(DEF_050, "税种配置", List.of(new SlotField("taxCategoryType", "税种类型", false,
                         List.of("A", "B"), ambiguousOptions, true)))));
         CreateTaskReferenceResolver.Resolution ambiguous = ambiguousResolver.resolve(template.formatted("重复"));
-        assertThat(ambiguous.status()).isEqualTo(Status.UNRESOLVED);
-        assertThat(ambiguous.unresolved()).singleElement()
-                .returns(Reason.AMBIGUOUS, CreateTaskReferenceResolver.UnresolvedReference::reason);
+        assertThat(ambiguous.status()).isEqualTo(Status.RESOLVED);
+        assertThat(readUnchecked(ambiguous.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(ambiguous.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("ENUM_VALUE");
+            assertThat(discarded.reason()).isEqualTo("AMBIGUOUS");
+        });
     }
 
     private void assertInvalidOptionalCondition(CreateTaskReferenceResolver.Resolution resolution, String candidate) throws Exception {

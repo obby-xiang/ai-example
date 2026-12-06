@@ -4,7 +4,6 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
-import java.util.Optional;
 
 /**
  * 定义目录的一行（配置定义及其字段的<b>只读快照</b>）：解析器只依赖这个形状，
@@ -32,11 +31,6 @@ public record SlotDefinition(@JsonProperty("code") String code, @JsonProperty("n
      */
     public List<SlotField> keyFields() {
         return fields.stream().filter(SlotField::isKey).toList();
-    }
-
-    public Optional<SlotField> keyField() {
-        List<SlotField> keys = keyFields();
-        return keys.size() == 1 ? Optional.of(keys.getFirst()) : Optional.empty();
     }
 
     /**

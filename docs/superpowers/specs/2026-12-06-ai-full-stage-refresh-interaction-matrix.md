@@ -1,11 +1,14 @@
 # AI 全阶段刷新交互矩阵（2026-12-06）
 
 > 状态：**设计矩阵 / 只读分析**（本版按 K3 审查修正事实、计数与裁决）。除文末“当前交付与边界”列出的主线提交外，本文不把候选/未取证项写成已修复或已通过。
+> 审查口径：本文出现的“K3 裁决 / 确定修改 / 已定”均为 K3 审查建议，不是用户裁定；最终以用户确认与现行规格为准。规格不明或文档冲突时停止并询问用户，不得自行选择解释继续施工。
 > 代码事实快照：主仓当前工作树（HEAD `b7e0e670` 叠加工作树中已存在的并行改动）；以下交付提交是**主线交付登记**，可能晚于该快照，二者不是同一时点，矩阵事实/行号不因交付基线自动更新。
 > 当前主线交付基线（只记录，不并入矩阵结论）：选择卡 `86e4295c`、规范 `a661d358`、第二批 `bb242c76`（仅提交主题登记，不代表第 2 批轨道全部条目完成或验收）、表头只读 `f50f439a`。并行 worktree 与真实回归边界见文末第 6 节。
 > 标注口径：**【事实】** = 当前代码可直接读到；**【推断】** = 由代码路径推导、尚未用真实浏览器/接口复现；**【需现场证据】** = 必须抓同一 session/run 的 DOM、网络、store 与后端日志才能定性。
 
-## 0. 用户裁定（本文的验收前提）
+## 0. 验收前提（K3 审查建议，非用户裁定）
+
+> 以下五条是 K3 审查给出的验收建议，作为待用户确认的前提；K3 只给建议，不改写用户裁决。
 
 1. 减少心智负担不能流于形式：**必须全阶段覆盖刷新**，不能只修已复现的单点。
 2. 能安全静默重试/恢复的，一律静默；自动恢复期间不先弹错误/提示。
@@ -47,7 +50,7 @@
 | 子态与时点 | 刷新一次 | 刷新两次 | 网络/日志证据 | 标注 |
 | --- | --- | --- | --- | --- |
 | S0a 请求在途/无 run（关键帧 `start` 前） | **事实（K3 修正）**：首屏 `loadHistory` 每次都会调用 `restoreManualRecovery`（`stores/ai.ts:6326`、`:6340`）；空助手被 `sealLeftoverInFlight` 标成 `interrupted`（`:7724`）且当前无连接、无终态时，`settleInterruptedRecovery` 会**立即发布恢复条**（`:8435`）。因此**第一次刷新就会出恢复条**；“继续”被恢复条隐藏，而不是第二次刷新才出现该分支。空消息容器始终渲染（`AiPanel.vue:325`）。**预期**：用户消息保留；恢复条作为真实未知的唯一出口只出现一条，不同时出现“继续”；不得再叠加错误卡。 | 第二次刷新仍按 `interrupted` 标记重建恢复条；是否重复/更新取决于同 scope/reason 去重，需现场证据。 | 无 `/chat` 成功响应或仅有 `POST /chat` 未回包；`runs/current` `found=false`；无 `turn_accepted`。 | **【事实】**（K3 修正）；二次刷新去重 **【需现场证据】**。 |
-| S0b preparing（`start` 后、快照未建） | **事实（K3 修正）**：`GET /events/{runId}?probe=1` 返回 202/preparing → `notePreparingState`（`stores/ai.ts:5508-5519`）静默置 `loading`；自动恢复 `preparing` 2 次 ×400ms（`:900-905`），耗尽才 `notePreparingExhausted` 发布一条 `load` 条（`:5543-5555`）。`/runs/current` 的空态与就绪态均返回 200，不是 202 来源。**预期**：仅工作呼吸/禁用输入，无文案；耗尽后一条。preparing 已有 `start`，文案不得写“暂未开始处理”。 | 刷新后重新开始一轮有界恢复；恢复预算不跨刷新持久化（M4 已裁决），验收约束为本链耗尽前无提示、同屏一条，不把刷新后的再次提示一概判错。 | `GET /events/{runId}?probe=1` 202 `preparing=true`；`/runs/current` 200；无 `turn_parked`。 | **【事实】**（K3 修正）；耗全文案 **【确定修改】**；预算不持久化 **【已裁决 M4】**。 |
+| S0b preparing（`start` 后、快照未建） | **事实（K3 修正）**：`GET /events/{runId}?probe=1` 返回 202/preparing → `notePreparingState`（`stores/ai.ts:5508-5519`）静默置 `loading`；自动恢复 `preparing` 2 次 ×400ms（`:900-905`），耗尽才 `notePreparingExhausted` 发布一条 `load` 条（`:5543-5555`）。`/runs/current` 的空态与就绪态均返回 200，不是 202 来源。**预期**：仅工作呼吸/禁用输入，无文案；耗尽后一条。preparing 已有 `start`，文案不得写“暂未开始处理”。 | 刷新后重新开始一轮有界恢复；恢复预算不跨刷新持久化（M4：K3 建议，待用户确认），验收约束为本链耗尽前无提示、同屏一条，不把刷新后的再次提示一概判错。 | `GET /events/{runId}?probe=1` 202 `preparing=true`；`/runs/current` 200；无 `turn_parked`。 | **【事实】**（K3 修正）；耗全文案 **【确定修改】**；预算不持久化 **【M4：K3 建议，待用户确认】**。 |
 | S0c 零帧首帧超时 | **事实**：`onClose` `timeoutStage='first-frame'` 且 `sawAnyFrame=false` → 自动恢复 `first-frame`（`stores/ai.ts:9398-9404`），耗尽 `publishInterruptedRecovery('first-frame')`（`:9318-9334`）。**预期**：恢复期间仅恢复三点；耗尽一条“对话未能继续 / 连接超时：尚未收到本轮处理进度，请重试核对。”。零帧不能证明后端“没有开始处理”，文案不得越过证据。**禁止**：提前提示、错误卡。 | 第二次刷新若消息已 `interrupted`，`restoreManualRecovery` 可能重新发布提示（即使正在重接）；需与 M3 一起验证。 | `/events/{runId}` 建立后无帧；日志 `sse_detach` 无 `turn_*` 帧。 | **【事实】+【需现场证据】**（M3）；文案 **【确定修改】**。 |
 | S0d 首帧前停止 | **事实（K3 修正）**：`stop()` 本地同步 `cancelled`，保留 transport 等 `start` 补 cancel，并写 `clientRequestStopped`（`stores/ai.ts:12858-12960`）。文档原先引用的 `cancelStoppedClientRequest + sealLeftoverInFlight` 分支要求 `commitHistory === undefined`（`:7126`）；真实首屏 `loadHistory` 会传入 `commitHistory`（`:6326`、`:6891`），因此**不会走该分支**，而是在后续停止检查处提交历史并返回（`:7199`）。不能据此声称刷新一定补发取消。**预期**：保持停止态、不复活、不提示恢复失败；输入可用。 | 两次刷新仍保持停止；首次按 `clientRequestId` 取消失败后，刷新是否再次补发取消需单独现场核查，静态路径不支持确定性描述。 | `POST /cancel`（或 `clientRequestId` 取消）；日志 `turn judged terminal` / `turn_end cancelled`。 | **【事实】**（K3 修正）；二次补取消 **【需现场证据】**。 |
 
@@ -81,7 +84,7 @@
 
 #### S2 补登可达子态（K3 补登，未闭环）
 
-- **S2e 上传交接**：`ui_request_upload` 与生成式表单、表格预览同属可重建待人卡。至少覆盖“等待选文件”“上传已发未回”“上传完成但回灌未回”“页面区域已丢失/交接失效（missing/stale）”。刷新按交接卡恢复，用户可继续或放弃；**上传已发未回不能写成保存成功**，需保持未知/失效出口。重建入口见 `stores/ai.ts:4707`、`:8829`（`UI_HANDOFF_TOOLS` / `needsSheetPreview`）。
+- **S2e 上传交接（不纳入本批）**：`ui_request_upload` 与生成式表单、表格预览同属可重建待人卡；后续另行覆盖“等待选文件”“上传已发未回”“上传完成但回灌未回”“页面区域已丢失/交接失效（missing/stale）”。刷新按交接卡恢复，用户可继续或放弃；**上传已发未回不能写成保存成功**，需保持未知/失效出口。重建入口见 `stores/ai.ts:4707`、`:8829`（`UI_HANDOFF_TOOLS` / `needsSheetPreview`）。
 - **S2f 表格写预览**：预览计划有镜像 `previewPlans` 与 `mirrorPreviewPlanFor` 恢复链（`stores/ai.ts:2501`）：**有计划证据时按镜像恢复**；只有无法恢复时才落“预览已失效”并提供放弃入口，不得把旧 plan 当可应用。应用/取消在途时刷新按真实未知处理，不重复写单元格。二次刷新细节仍 **【需现场证据】**，不能写成“刷新必丢”。
 - AI inline 筛选草稿已由 `part.exportFilterDraft` 走镜像；人工筛选弹窗草稿见 M7，不在本表内重复。
 
@@ -92,7 +95,7 @@
 | 子态与时点 | 刷新一次 | 刷新两次 | 网络/日志证据 | 标注 |
 | --- | --- | --- | --- | --- |
 | S3a 默认/候选预选（未初始化） | **事实**：恢复只读 `task.items`；空条目时按 `create_task` 候选，否则全选（`ExportWizardView.vue:697-760`，工作树改动）；默认不写库。**预期**：候选精确预选或全选；`selectionInitialized=false`。**禁止**：把默认当已保存、写库。 | 第二次刷新仍按同一权威顺序；候选来源若来自 AI 会话镜像/历史，需确认晚到后收敛（watch `ai.messages`）。 | `GET /tasks/{id}` items；无 `selectDefs` 请求。 | **【事实】**；晚到候选收敛 **【推断】**。 |
-| S3b 用户改选、防抖未落库（`scheduleSelectionSave` 500ms 前） | **事实**：`selectedDefs` 只在组件 ref 与内存 workspace；无镜像/草稿持久化（`ExportWizardView.vue:230`、`stores/workspace.ts`）。刷新后按 `task.items` 恢复，**未保存编辑丢失且无提示**。**裁决（M5）**：恢复到原选择控件；显式空集必须保留；复用 #1 已持久化选择与清单 P8 的 pending 选择镜像（字段/写入/清理见 M5），未保存编辑不得覆盖服务端已确认选择。当前未闭环。**禁止**：静默丢失后还显示“已选 N”。 | 两次刷新同样丢失；无网络证据（没有请求）。 | 无 `selectDefs`；`GET /tasks/{id}` 旧 items。 | **【事实】+【确定修改】**（M5）；防抖窗口 **【需现场证据】**。 |
+| S3b 用户改选、防抖未落库（`scheduleSelectionSave` 500ms 前） | **事实**：`selectedDefs` 只在组件 ref 与内存 workspace；无镜像/草稿持久化（`ExportWizardView.vue:230`、`stores/workspace.ts`）。刷新后按 `task.items` 恢复，**未保存编辑丢失且无提示**。**K3 建议（M5，待用户确认）**：恢复到原选择控件；显式空集必须保留；复用 #1 已持久化选择与清单 P8 的 pending 选择镜像（字段/写入/清理见 M5），未保存编辑不得覆盖服务端已确认选择。当前未闭环。**禁止**：静默丢失后还显示“已选 N”。 | 两次刷新同样丢失；无网络证据（没有请求）。 | 无 `selectDefs`；`GET /tasks/{id}` 旧 items。 | **【事实】+【确定修改】**（M5）；防抖窗口 **【需现场证据】**。 |
 | S3c `selectDefs` 保存中 | **事实**：串行链 + 写前代次复检；刷新会中断请求；服务端可能已写入。**预期（M5/P8）**：刷新后先按任务详情对账；已写入则用新值；请求未确认/未写入时由 pending 选择镜像恢复本地编辑，不能静默回旧值；只有已保存快照优先于页面瞬时编辑，不提示失败/成功（成功与否由对账定）。**禁止**：把未知说成保存成功；用附加探针反判保存失败。 | 第二次刷新仍按上述口径：已确认写入则以服务端为准，未确认则恢复本地 pending 草稿；无恢复提示。 | `POST /tasks/{id}/select-defs`；`GET /tasks/{id}`；日志（业务侧）。 | **【事实】**；请求中断结局 **【需现场证据】**。 |
 | S3d 保存失败 | **事实**：`persistSelectionSnapshot` `ElMessage.error(displayReason)`，本地编辑保留（`:520-530`）；刷新当前会回到旧值（未持久化）。**预期（M5/P8）**：真实失败提示一条；刷新应经 pending 选择镜像恢复**未保存草稿**；只有已保存快照或在途请求对账才以服务端为准，**不能用旧快照覆盖失败后的本地草稿**。**禁止**：静默吞错、把失败后的草稿当成未发生。 | 两次刷新应恢复失败时的本地草稿（显式空集保留）；当前未闭环，现状仍回到旧值。 | `POST /select-defs` 非 2xx；`GET /tasks/{id}`。 | **【事实：当前会丢】+【确定修改 M5/P8】**。 |
 
@@ -103,8 +106,8 @@
 | 子态与时点 | 刷新一次 | 刷新两次 | 网络/日志证据 | 标注 |
 | --- | --- | --- | --- | --- |
 | S4a AI inline 草稿（`part.exportFilterDraft`） | **事实**：编辑写 part；镜像序列化整段；刷新对账需合并该字段（`stores/ai.ts:3967-3981`）；工作树另有“待决卡草稿不被覆盖快路径跳过”的守卫（`:4390-4402`）。**预期**：刷新后字段值恢复；pending args 不被改写；输入随卡锁定。**禁止**：用未提交编辑改写服务端 args；恢复提示。 | 第二次刷新仍恢复；若已提交则按 S4d。 | `ai-mirror` 中 part 含 `exportFilterDraft`；`/history` segments 不含草稿（历史无此字段）。 | **【事实】**（工作树改动，合入状态见第 6 节）；生产镜像形状 **【需现场证据】**。 |
-| S4b 人工筛选弹窗草稿（非 inline） | **事实**：`ExportFilterLaunchDialog` 非 inline 只在本地 `draft`，`ExportWizardView.vue:121-127` 不监听 `update:modelValue`，无任何持久化。刷新即丢失。**裁决（M7）**：人工弹窗草稿写页签级存储，按身份、任务与 schema revision/fingerprint 隔离；明确取消或成功启动后清除；AI inline 已随 `part.exportFilterDraft` 入镜像，不重做。当前未闭环。**禁止**：静默丢失。 | 两次刷新同样丢失。 | 无（当前没有草稿写入）。 | **【事实】+【确定修改】**（M7）。 |
-| S4c 提交在途（`confirm`/`launch` POST） | **事实**：AI 路径 `decide(true, input)` → `confirm` 乐观 approved；手动路径 `exportFilterApi.launch`。刷新会丢失本地 `launchOwner/gateSubmissions`。**裁决（M6，已合并 M14）**：POST 已发出但回包丢失不得立刻回到可重复提交；先做有界权威对账，仍未知只给一个“结果待确认”出口；刷新按段上的 `decision/decidedAt/submittedValues` 与权威 `entryStatus/arguments` 重建只读卡；多卡区分已决只读卡与第一张真正未决卡。**禁止**：重复创建作业；把成功说成失败；把未知说成成功。 | 第二次刷新仍取决于服务端快照/历史；按 M6 的只读/未决区分验收，不以本地 `gateSubmissions` 为唯一依据。 | `POST /confirm` 或 `POST /export/launch`；`runs/current` entryStatus/arguments；`/history` outcome。 | **【事实】+【确定修改】**（M6）；实际回包丢失与多卡中间刷新 **【需现场证据】**。 |
+| S4b 人工筛选弹窗草稿（非 inline） | **事实**：`ExportFilterLaunchDialog` 非 inline 只在本地 `draft`，`ExportWizardView.vue:121-127` 不监听 `update:modelValue`，无任何持久化。刷新即丢失。**K3 建议（M7，待用户确认）**：人工弹窗草稿写页签级存储，按身份、任务与 schema revision/fingerprint 隔离；明确取消或成功启动后清除；AI inline 已随 `part.exportFilterDraft` 入镜像，不重做。当前未闭环。**禁止**：静默丢失。 | 两次刷新同样丢失。 | 无（当前没有草稿写入）。 | **【事实】+【确定修改】**（M7）。 |
+| S4c 提交在途（`confirm`/`launch` POST） | **事实**：AI 路径 `decide(true, input)` → `confirm` 乐观 approved；手动路径 `exportFilterApi.launch`。刷新会丢失本地 `launchOwner/gateSubmissions`。**K3 建议（M6，已合并 M14，待用户确认）**：POST 已发出但回包丢失不得立刻回到可重复提交；先做有界权威对账，仍未知只给一个“结果待确认”出口；刷新按段上的 `decision/decidedAt/submittedValues` 与权威 `entryStatus/arguments` 重建只读卡；多卡区分已决只读卡与第一张真正未决卡。**禁止**：重复创建作业；把成功说成失败；把未知说成成功。 | 第二次刷新仍取决于服务端快照/历史；按 M6 的只读/未决区分验收，不以本地 `gateSubmissions` 为唯一依据。 | `POST /confirm` 或 `POST /export/launch`；`runs/current` entryStatus/arguments；`/history` outcome。 | **【事实】+【确定修改】**（M6）；实际回包丢失与多卡中间刷新 **【需现场证据】**。 |
 | S4d 启动成功（作业已建） | **事实**：手动 `onFilterLaunched` 关窗、切 EXPORT、接作业；AI `export_started` 导航成功静默（`SILENT_SUCCESS_UI_EVENTS`，`stores/ai.ts:1620-1633`），失败仅一条“作业已启动，但页面未能打开”（`:15011-15028`）。**预期**：页面/作业卡可见结果；成功不弹回执；失败提示不否定作业。 | 第二次刷新作业仍在；AI 轮已完成；无恢复提示。 | `POST /confirm` 成功、`start_export` `tool_result`；`GET /jobs`/作业 SSE；日志 `tool_call_end ok=true`。 | **【事实】**；AI 路径页面步骤跟随 **【确定修改 M8，现场证据用于验收】**。 |
 | S4e 启动失败/取消 | **事实**：卡片内 `launchError`（`exportFilter.launchFailed/schemaLoadFailed`）；确认门失败回退待决 + “确认提交失败”（`:10598-10621`）；取消走真实取消。**预期**：一条真实失败/取消；卡保持可操作（可重试/取消）。**禁止**：伪装成功、恢复条。 | 第二次刷新仍按服务端 PENDING/终态重建。 | `POST /confirm` 非 2xx；`runs/current` 状态；`/history`。 | **【事实】**。 |
 
@@ -119,10 +122,10 @@
 | S5c 失败/取消 | **事实**：页面 `ElMessage.error('导出失败，请查看作业明细')` / `info('导出作业已取消')`（`:1570-1572`）与作业卡问题列表同时存在。**预期**：一条真实失败 + 可查看明细；取消是中性终态。**禁止**：AI 恢复条、把取消说成失败。 | 正常二次刷新不重复提示；终态作业不进入 `beginWatchJob`（同 S5b），不再把“终态后刷新重复 Toast”作为泛化开放问题。 | 作业 `FAILED/CANCELLED`、issues；日志 `JOB_DONE`。 | **【事实】**（K3 修正）；在途收口恰好一次 **【需现场证据】**。 |
 | S5d AI 启动成功后的页面步骤 | **事实**：AI 路径成功导航只 `router.push` 同路由（no-op）；`export.syncJob` 只刷新结果/绑定（`ExportWizardView.vue:2523-2553`），不切步；`navigateExportStartedOnce` 不读任务步骤。**预期（M8）**：主操作成功不能被“页面步骤探针”反判；页面应跟随服务端 `currentStep=EXPORT` 或保持可用。**禁止**：把已启动的作业显示成仍在选择配置。 | 第二次刷新按任务详情恢复步骤（`restoreExportTaskState`），可自愈。 | `GET /tasks/{id}` `currentStep`；`start_export` 成功；日志 `tool_call_end ok=true`。 | **【事实】**；M8 **【确定修改】；现场证据仅用于验收】**。 |
 
-#### S3–S5 补登：导入向导与在线编辑（K3 补登，未闭环）
+#### S3–S5 补登：导入向导与在线编辑（K3 补登，未闭环；在线工作簿不纳入本批）
 
 - **导入向导全流程**：矩阵原先基本只覆盖导出。导入侧至少还有：未保存的选择、上传在途、预检查/导入/发布三类作业、发布冲突、导入模式与步骤恢复（`ImportWizardView.vue:371`、`:962`、`:1878`、`:2126`）。这些阶段刷新时的卡/步骤/作业跟踪必须按与导出相同的“真实状态、唯一出口”口径验收；当前未逐项闭环。
-- **在线表格未保存编辑**：导入 `dirtyDefs` 与导出 `gridDirty` 都是内存态，刷新即丢失（`ImportWizardView.vue:421`、`ExportWizardView.vue:1762`、`:2900`）。这是全阶段刷新必须回答的输入草稿问题；**工作簿 base64 草稿候选已撤销，问题未闭环**，不得写成已解决。
+- **在线表格未保存编辑（不纳入本批）**：导入 `dirtyDefs` 与导出 `gridDirty` 都是内存态，刷新即丢失（`ImportWizardView.vue:421`、`ExportWizardView.vue:1762`、`:2900`）。这是全阶段刷新必须回答的输入草稿问题，但本批不实现；**工作簿 base64 草稿候选已撤销，问题未闭环**，不得写成已解决。
 - **导入作业列表失败被当成空列表**：`resumeJobs` 捕获 `listJobs` 失败后返回 `EMPTY_JOBS`（`ImportWizardView.vue:962`），会把“不知道作业状态”显示成“没有作业”，还可能允许重复启动。应按导出页 fail-closed 口径：读取失败保持未知、单个可重试入口、权威状态恢复前阻止重复建作业；当前未闭环。
 
 ### S6 终态：done / stop / reject / cancel / fail
@@ -138,7 +141,7 @@
 | S6e 失败 | **事实（K3 修正）**：错误码 → `buildErrorCard` 内联卡（`utils/error-card.ts:274-292`）；专属 Alert 码由 `buildErrorCard` 返回 `null`（`:63`、`:273`），**不是“无错误码”才通知条**。其余才可能落通知条（`stores/ai.ts:14782-14788`）。**预期**：一条真实错误卡/Alert，不叠加同义通知。**禁止**：恢复条与错误卡同义叠加、技术话术。 | 两次刷新错误卡按历史 `errorCode` 重建。 | `/history` `errorCode/outcome`；日志 `turn_end`。 | **【事实】**（K3 修正）。 |
 | S6f unconfirmed | **事实**：先自动对账 2 次（history），pending 才 `keepUnconfirmedRecovery(true)` 发布“本轮结果未能确认/重新核对”（`:8232-8243`）；刷新 `restoreManualRecovery` 重新触发（`:8501-8504`）。**预期**：对账期间静默；耗尽一条带“重新核对”的提示；成功后清除。**禁止**：对账中提前提示、成功后残留。 | 第二次刷新可能提前/重复提示；需与时序一起验证。 | `/history` `outcome=UNCONFIRMED` / `unconfirmed=true`；日志 `terminal transcript`。 | **【事实】**；时序 **【需现场证据】**。 |
 | S6g transcript-degraded | **事实（K3 修正）**：`recoverTranscriptDegradedTerminal` 一进入就调用 `publishTranscriptDegradedRecovery`（`stores/ai.ts:8412`），**不是自动对账耗尽后才发布**。因此“自动恢复中 `manualRecovery` 应为 null”被该路径直接违反。**方向（M2/S6g 确定修改）**：先静默有界对账，只有耗尽才发布一条“已保留当前内容，部分历史记录未能自动恢复”；成功后清除。**禁止**：伪装完整、叠错误卡。 | 两次刷新按消息标记重建；重复/提前提示受 M3 约束，需现场证据。 | `/history` `transcriptDegraded/historyComplete`；日志 `terminal transcript recovery stage failed`。 | **【事实】**（K3 修正）；时序 **【确定修改方向 + 需现场证据】**。 |
-| S6h archive-window | **事实（K3 修正）**：只认 reattach 响应头；收到明确归档裁剪信号后**立即发布**“部分内容缺失”永久条，无按钮（`stores/ai.ts:7928-7941`、`AiPanel.vue:1727-1729`），不是“两次恢复耗尽”路径。这属于确定不可完整恢复的永久/中性事实，可以保留。**预期（M15）**：一条中性缺口说明；不伪造补全；不新增“仍可继续提问”按钮，输入继续解锁。**禁止**：无限重试、把缺口说成网络失败。 | 两次刷新仍保留（历史/消息标记）。 | `/events` 响应头截断信号；日志 `archive`。 | **【事实】**（K3 修正）；M15 **【已裁决：保留，不新增动作】**。 |
+| S6h archive-window | **事实（K3 修正）**：只认 reattach 响应头；收到明确归档裁剪信号后**立即发布**“部分内容缺失”永久条，无按钮（`stores/ai.ts:7928-7941`、`AiPanel.vue:1727-1729`），不是“两次恢复耗尽”路径。这属于确定不可完整恢复的永久/中性事实，可以保留。**预期（M15）**：一条中性缺口说明；不伪造补全；不新增“仍可继续提问”按钮，输入继续解锁。**禁止**：无限重试、把缺口说成网络失败。 | 两次刷新仍保留（历史/消息标记）。 | `/events` 响应头截断信号；日志 `archive`。 | **【事实】**（K3 修正）；M15 **【K3 建议（待用户确认）：保留，不新增动作】**。 |
 
 ### S7 自动恢复中 / 成功 / 耗尽
 
@@ -146,12 +149,12 @@
 | --- | --- | --- | --- | --- |
 | S7a 自动恢复中（`restoringRecovery`） | **事实**：`runPhase='recovering'`，面板显示恢复三点（`AiPanel.vue:888-903`），无文案；`businessWriteBlocked` 锁写。**但 `manualRecovery` 并非恒为 null**：`recoverTranscriptDegradedTerminal` 一进入就发布 `transcriptDegraded` 恢复条（`stores/ai.ts:8412`），`archive-window` 收到响应头也立即发布（`:7928`）。**预期**：可恢复失败（`load/first-frame/interrupted/unconfirmed`）在途静默，耗尽后按 M11 锁写并给重试/核对动作；`transcript-degraded` 应先有界对账、耗尽才发布（M2/S6g 确定修改），`archive-window` 作为确定缺口可立即发布；`transcript/archive` 按 M15 是中性缺口说明，无额外动作，**输入解锁**（M11 例外）。 | 第二次刷新：恢复预算与 `manualRecovery` 不持久，恢复链重新开始；`interrupted` 标记可能让 `restoreManualRecovery` 提前发布（M3）。 | `runs/current`/`history` 重试请求；自动恢复无独立网络名。 | **【事实】**（K3 修正）；M3/M2 时序 **【需现场证据】**。 |
 | S7b 恢复成功 | **事实**：`settleInterruptedRecovery` 接回/终态才清 `manualRecovery`（`:8435-8451`）；`applySnapshotFacts` 清 `currentError`（`:7222-7228`）。**预期**：提示消失、输入恢复、同一轮继续；不追加成功提示。**禁止**：成功后残留旧条、重复“继续”。 | 第二次刷新仍干净（终态/历史权威）。 | 接回 `/events` 200；`/history` DONE；日志 `resumed=true`。 | **【事实】**。 |
-| S7c 恢复耗尽 | **事实（K3 修正）**：`load`/`first-frame`/`interrupted`/`unconfirmed` 走 2 次 ×400ms 的 `onExhausted` 发布一条；`transcript-degraded` 当前是进入即发布（应改为有界后发布，M2/S6g），`archive-window` 收到响应头即发布，二者**不在这 2 次预算内**。`businessWriteBlocked=true`（transcript/archive 例外，`:5404-5407`）。**预期**：可恢复失败——一条可行动条（重试/重新核对），按原因锁写，同义提示不叠加；`transcript/archive`——中性缺口说明，无新增动作，**输入解锁**（M11/M15 例外）。**禁止**：多条、Toast+条、错误卡+条。 | 第二次刷新按消息标记重建一条；每刷新重新开始一轮有界恢复（M4：不持久化预算），验收为本链耗尽前无提示、同屏一条，不把刷新后的再次提示一概判错。 | `/history`/`runs/current` 失败响应；日志错误码。 | **【事实】**（K3 修正）；二次刷新节奏 **【已裁决 M4 + 现场证据】**。 |
-| S7d 刷新打断恢复 | **事实**：刷新时 `manualRecovery`/`autoRecoveryUsed` 为内存态，不随镜像恢复；`restoreManualRecovery` 从消息标记重建部分提示。**裁决（M4）**：恢复预算**不跨刷新持久化**；用户主动刷新开启一轮新的有界静默恢复，刷新后再次提示本身不判错。验收约束为“本链耗尽前无提示、同屏只有一条”，且提交事实/输入草稿必须跨刷新保留——这与恢复预算不是同一种持久化决策。**禁止**：同一链恢复未耗尽先提示；同屏多条同义提示。 | 两次刷新用于验证“同链提前提示/重复提示”和“成功接回后旧条清除”，不是验证“刷新后绝不再提示”。 | 同 S7a/S7c。 | **【推断】+【已裁决 M4】**；同链时序 **【需现场证据】**。 |
+| S7c 恢复耗尽 | **事实（K3 修正）**：`load`/`first-frame`/`interrupted`/`unconfirmed` 走 2 次 ×400ms 的 `onExhausted` 发布一条；`transcript-degraded` 当前是进入即发布（应改为有界后发布，M2/S6g），`archive-window` 收到响应头即发布，二者**不在这 2 次预算内**。`businessWriteBlocked=true`（transcript/archive 例外，`:5404-5407`）。**预期**：可恢复失败——一条可行动条（重试/重新核对），按原因锁写，同义提示不叠加；`transcript/archive`——中性缺口说明，无新增动作，**输入解锁**（M11/M15 例外）。**禁止**：多条、Toast+条、错误卡+条。 | 第二次刷新按消息标记重建一条；每刷新重新开始一轮有界恢复（M4：不持久化预算），验收为本链耗尽前无提示、同屏一条，不把刷新后的再次提示一概判错。 | `/history`/`runs/current` 失败响应；日志错误码。 | **【事实】**（K3 修正）；二次刷新节奏 **【M4：K3 建议（待用户确认）+ 现场证据】**。 |
+| S7d 刷新打断恢复 | **事实**：刷新时 `manualRecovery`/`autoRecoveryUsed` 为内存态，不随镜像恢复；`restoreManualRecovery` 从消息标记重建部分提示。**K3 建议（M4，待用户确认）**：恢复预算**不跨刷新持久化**；用户主动刷新开启一轮新的有界静默恢复，刷新后再次提示本身不判错。验收约束为“本链耗尽前无提示、同屏只有一条”，且提交事实/输入草稿必须跨刷新保留——这与恢复预算不是同一种持久化决策。**禁止**：同一链恢复未耗尽先提示；同屏多条同义提示。 | 两次刷新用于验证“同链提前提示/重复提示”和“成功接回后旧条清除”，不是验证“刷新后绝不再提示”。 | 同 S7a/S7c。 | **【推断】+【M4：K3 建议（待用户确认）】**；同链时序 **【需现场证据】**。 |
 
 ## 3. 跨阶段缺口与裁决
 
-> 编号仅用于本矩阵；每项给出“事实→问题→裁决/待证据”。已裁决项不再保留开放选项；仍标【需现场证据】的只表示验收取证未完成，不表示方向未定。
+> 编号仅用于本矩阵；每项给出“事实→问题→建议/待证据”。K3 已给出建议的项不再保留开放选项（最终待用户确认）；仍标【需现场证据】的只表示验收取证未完成，不表示方向未定。
 
 ### M1 首帧前无 run 的空白助手与“继续”
 - 事实：`sealLeftoverInFlight` 把未收尾空助手封 `interrupted`（`:7724-7744`）；面板 `canShowContinue` 对失败/中断末条出“继续”（`AiPanel.vue:5019`）。
@@ -161,17 +164,17 @@
 ### M2 preparing 耗尽文案与可见性
 - 事实（K3 修正）：preparing 来自 `GET /events/{runId}?probe=1` 的 202，**此时已有 `start`**；preparing 期间无文案；耗尽 `PREPARING_TIMEOUT` 走 `loadErrorUnknown`（`AiPanel.vue:1712-1719`）。
 - 问题：文案“读取本会话状态时发生错误”与“模型正在准备”事实不符；且 preparing 已有 `start`，不能写“暂未开始处理”；零帧也不能证明后端没有开始处理。
-- 裁决（确定修改）：**只改写耗尽文案**为“尚未收到/恢复本轮处理进度，请重试核对”一类不越过证据的表述；preparing 阶段复用现有“工作中”呼吸，**不新增 preparing 专属提示**；输入禁用与呼吸态已表达“正在工作”，不另造提示。
+- K3 建议（待用户确认）：**只改写耗尽文案**为“尚未收到/恢复本轮处理进度，请重试核对”一类不越过证据的表述；preparing 阶段复用现有“工作中”呼吸，**不新增 preparing 专属提示**；输入禁用与呼吸态已表达“正在工作”，不另造提示。
 
 ### M3 恢复提示早于自动接回/残留
 - 事实：`loadHistory` 先 `await restoreSnapshotGuarded`，再 `restoreManualRecovery`；挂起卡路径的 `resumeSnapshotStream` 是 `void`（`:7354`），`settleInterruptedRecovery` 只看 `activeStreamRunId/activeStreamParked`（`:8435-8451`），不看 `pendingAttachRunId/restoringRecovery`。
 - 问题：消息已 `interrupted` 时，第二次刷新可能在自动接回尚未完成前就发布恢复条；接回成功后没有统一的“清 interrupted 条”路径（只有 `settleInterruptedRecovery` 的调用点）。
-- 裁决（确定修改）：发布 `interrupted` 前，把 `pendingAttachRunId`、正在接回的在途状态（含 `restoringRecovery` 中真正仍在接回的路径）纳入等待条件；**不能简单用 `restoringRecovery` 一刀切**，否则耗尽回调也会被压住。接回或权威终态收口后统一 `settle` 一次，清掉旧提示。现场证据用于验收，不作为是否修改的前提。
+- K3 建议（待用户确认）：发布 `interrupted` 前，把 `pendingAttachRunId`、正在接回的在途状态（含 `restoringRecovery` 中真正仍在接回的路径）纳入等待条件；**不能简单用 `restoringRecovery` 一刀切**，否则耗尽回调也会被压住。接回或权威终态收口后统一 `settle` 一次，清掉旧提示。现场证据用于验收，不作为是否修改的前提。
 
 ### M4 恢复预算/提示不跨刷新
 - 事实：`autoRecoveryUsed`、`manualRecovery`、`restoringRecovery` 均为内存态；刷新重置。
 - 问题：同一失败在刷新后会重新尝试 2 次并可能再次提示；用户感知为“刷新后又弹一次”。
-- 裁决（K3，已定）：**恢复预算无需跨刷新持久化**。用户主动刷新可以开启一轮新的有界静默恢复；每次刷新后重新尝试两次本身不违规。验收应约束“每条恢复链耗尽前无提示、同屏只有一条”，而不是把刷新后的再次提示一概判错。**提交事实和输入草稿必须跨刷新保留**，与恢复预算不是同一种“内存态是否持久化”的决策。
+- K3 建议（待用户确认）：**恢复预算无需跨刷新持久化**。用户主动刷新可以开启一轮新的有界静默恢复；每次刷新后重新尝试两次本身不违规。验收应约束“每条恢复链耗尽前无提示、同屏只有一条”，而不是把刷新后的再次提示一概判错。**提交事实和输入草稿必须跨刷新保留**，与恢复预算不是同一种“内存态是否持久化”的决策。
 
 ### M5 未保存的配置项选择不跨刷新
 - 事实：`selectedDefs` 只在组件 ref/内存 workspace；无镜像/草稿（`ExportWizardView.vue:230`、`stores/workspace.ts`）。
@@ -207,8 +210,8 @@
 
 ### M11 恢复期输入/按钮锁的粒度
 - 事实：`businessWriteBlocked = restoringRecovery || manualRecovery(除 transcript/archive)`（`:5404-5407`）；卡片按钮、表单、确认均读它。
-- 问题：transcript/archive 不锁写（合理），但 `load`/`interrupted` 条期间所有业务卡禁用；是否所有阶段都该锁曾待裁决。K3 已定：维持禁写，不按卡开放。
-- 裁决（K3，已定）：**维持恢复期禁写**。权威快照未稳定前，所有业务写入都可能作用于过期卡，不能只锁发送；transcript/archive 继续例外解锁。不采用“恢复中开放其他业务卡”的候选。
+- 问题：transcript/archive 不锁写（合理），但 `load`/`interrupted` 条期间所有业务卡禁用；是否所有阶段都该锁曾待确认。K3 建议（待用户确认）：维持禁写，不按卡开放。
+- K3 建议（待用户确认）：**维持恢复期禁写**。权威快照未稳定前，所有业务写入都可能作用于过期卡，不能只锁发送；transcript/archive 继续例外解锁。不采用“恢复中开放其他业务卡”的候选。
 
 ### M12 “继续”与错误卡/恢复条的互斥边界
 - 事实：普通消息 `canShowContinue = !recoveryErrorVisible && isFailedLastAssistant(...)`（`AiPanel.vue:5018`）；quota 错误卡自己的“继续”只检查失败末条，没有检查恢复条（`AiPanel.vue:2019`）。
@@ -218,30 +221,30 @@
 ### M13 0 行成功提示
 - 事实：`ExportJobRunner` 空结果仍写表头并 `COMPLETED`（`ExportJobRunner.java:215-270`）；页面只在下载说明用“没有符合条件的数据（0 行）”（`:1534`）。
 - 问题：无失败提示（正确）；需确认下载说明不被误读为失败。
-- 裁决（K3，已定）：**保留**。0 行是 `COMPLETED`，不新增提示、不改文案；只验证没有失败色/失败词。
+- K3 建议（待用户确认）：**保留**。0 行是 `COMPLETED`，不新增提示、不改文案；只验证没有失败色/失败词。
 
 ### M14 多卡批次的二次刷新
 - 事实：`restoredPendingQueue` 只内存；第二次刷新重新从快照第一张开始（`:7295-7348`）。
 - 问题：多卡批次中间刷新可能重复呈现已决卡或跳过队列顺序。
-- 裁决：**并入 M6**。按 `batchIndex` + 已决段（decision/decidedAt/submittedValues）区分“已决只读卡”和“第一张真正未决卡”，保证只呈现第一张未决；不再单独保留本项候选。二次刷新中间态 **【需现场证据】**。
+- K3 建议：**并入 M6**（待用户确认）。按 `batchIndex` + 已决段（decision/decidedAt/submittedValues）区分“已决只读卡”和“第一张真正未决卡”，保证只呈现第一张未决；不再单独保留本项候选。二次刷新中间态 **【需现场证据】**。
 
 ### M15 归档缺口/降级提示的可行动性
 - 事实：archive/transcript 条无重试按钮（`AiPanel.vue:114`）；来源是永久/中性事实。
 - 问题：符合“确定失败才提示”，但用户无动作；当前也使用 error Alert 容器。
-- 裁决（K3，已定）：保留为中性/缺口说明，**不新增“仍可继续提问”按钮**（规范禁止无行动价值提示，输入框解锁已表达可用性）。若定义为中性缺口，改用 neutral/warning 表现而非 error；输入继续解锁。archive 可立即发布；transcript 先有界对账、耗尽再发布（M2/S6g）。
+- K3 建议（待用户确认）：保留为中性/缺口说明，**不新增“仍可继续提问”按钮**（规范禁止无行动价值提示，输入框解锁已表达可用性）。若定义为中性缺口，改用 neutral/warning 表现而非 error；输入继续解锁。archive 可立即发布；transcript 先有界对账、耗尽再发布（M2/S6g）。
 
 ### M16 主操作成功被附加探针反判的残留点
 - 事实：`runNavigateTo/restore_task` 已改为“路由成功 + 身份绑定”才判失败（`frontend-tools.ts:1216-1230`）；`armStartJobSync` 页面 handler 失败只警告（`:15042-15108`）；`syncStepToBackend` 失败只警告（`ExportWizardView.vue:1324-1328`）。**残留**：`onFilterLaunched` 对 job 字段不匹配直接 `return`（`:1496-1499`），作业已启动但页面不切步且无提示。
-- 裁决（M8/M16，确定修改）：`onFilterLaunched` 对“作业真实存在但页面字段不匹配”给出事实说明或重读任务，不把它当失败；字段不匹配时不得静默 `return`。页面探针/详情失败只影响附加信息，不反判主操作；现场证据用于验收。
+- K3 建议（M8/M16，待用户确认）：`onFilterLaunched` 对“作业真实存在但页面字段不匹配”给出事实说明或重读任务，不把它当失败；字段不匹配时不得静默 `return`。页面探针/详情失败只影响附加信息，不反判主操作；现场证据用于验收。
 
 ### M17 导入作业列表失败被当成空列表
 - 事实：`resumeJobs` 捕获 `listJobs` 失败后返回 `EMPTY_JOBS`（`ImportWizardView.vue:962`）。
 - 问题：把“不知道作业状态”显示成“没有作业”，还可能允许重复启动。
 - 裁决（K3，确定修改）：复用导出页 fail-closed 口径——读取失败保持未知、显示单个可重试入口，并在权威状态恢复前阻止重复建作业。当前未闭环。
 
-### 已撤销候选（不纳入本矩阵）
-- **工作簿 base64 草稿**：候选已撤销；在线编辑工作簿跨刷新问题**未闭环**，按 S3–S5 补登的未覆盖缺口登记，不得写成已解决。
-- **上传 pending 扩展**：候选已撤销；上传已发未回/未确认落盘问题**未闭环**，按 S2e 的真实未知出口处理，不得写成保存成功。
+### 已撤销候选（不纳入本批）
+- **工作簿 base64 草稿**：候选已撤销；在线编辑工作簿跨刷新问题**未闭环且不纳入本批**，按 S3–S5 补登的未覆盖缺口登记，不得写成已解决。
+- **上传 pending 扩展**：候选已撤销；上传已发未回/未确认落盘问题**未闭环且不纳入本批**，按 S2e 的真实未知出口处理，不得写成保存成功。
 
 ## 4. 必测现场证据
 
@@ -254,7 +257,7 @@
 5. S5b/S5c：在途作业经 SSE/轮询收口时 `onFinal` 恰好一次；不再把“终态后普通刷新重复 Toast”作为泛化疑点。
 6. S6f/S6g/S7a/M3：自动恢复在途、最后一次尝试耗尽、接回成功三个时点；`transcript-degraded` 当前进入即发布、`archive-window` 收到响应头即发布，需分别核对。
 7. M8/M16：AI 与人工启动导出、导入、发布后的页面步骤；作业列表或详情失败时不得否定已建作业。
-8. 补登可达阶段：上传交接、表格预览、导入/导出未保存工作簿、发布冲突的一二次刷新。
+8. 补登可达阶段：本批仅覆盖表格预览、发布冲突的一二次刷新；上传交接、导入/导出未保存工作簿为**本批外、后续另行覆盖**，不得作为本批必测证据。
 9. 导入作业列表读取失败：是否被显示成“没有作业”、是否允许重复启动。
 10. 0 行作业：`COMPLETED`、表头文件、成功色与下载说明，不得出现失败色/失败词。
 
@@ -264,6 +267,9 @@
 - 同义提示不得叠加：Toast + 通知条 + 错误卡 + 恢复条任选其一（按“页面是否已可见”）。
 - 不得把主操作成功（导航/保存/作业启动）因页面探针、详情加载、进度同步失败改判为失败。
 - 不得新增场景特判、无行动价值的“可以继续”类提示或清单外的临时提示；真实失败、取消失败、同步未知、下载失败和 AI 不可用必须保留唯一可见出口。新增提示按《AI 提示交互整改清单》登记触发、承载面、分类与裁决人；该清单不是删除业务卡状态/失败诊断的白名单。
+- 固定筛选只服务当前导出固定 schema，不得以“交互减法/通用化”为名回扩为通用筛选、通用表单或第二套状态机。
+- 取消、拒绝、停止后不得自动重弹同类选择/筛选卡；只有用户新的明确请求才重新走选择→筛选流程，且用户文案不得含技术心智负担。
+- 上传交接与在线工作簿未列入本批，不得用本矩阵登记为已覆盖、已修复或本批施工项。
 - 每阶段至少验证“刷新一次”和“刷新两次”；关键帧前后各一次；所有断言必须给 DOM/网络/日志证据，禁止用静态阅读冒充通过。
 
 ## 6. 当前交付与边界
@@ -272,4 +278,4 @@
 - **快照与基线关系**：分析 HEAD `b7e0e670`（叠加工作树并行改动）是代码事实快照；四个交付提交是主线交付登记，可能晚于该快照，不能把矩阵行号/事实与交付基线当成同一快照。
 - **并行支线**：表单生命周期刷新、导入恢复、提示/交互收口等按各自 worktree 的交付报告与独立审查为准；在合入主线前不计入上表，也不以本文替代其验收。
 - **真实回归边界**：本文是设计与验收口径，不是真实模型回归结论。第 4 节列出的每项都必须用同 session/run 的 DOM、store、网络和后端日志取证；未执行项不得写成 PASS。静态阅读只能支持“事实/推断/待证据”标注。
-- **已撤销候选**：工作簿 base64 草稿与上传 pending 扩展均已撤销，对应问题（在线编辑工作簿跨刷新、上传已发未回/未确认落盘）**未闭环**，见第 3 节补登与“已撤销候选”。
+- **已撤销候选**：工作簿 base64 草稿与上传 pending 扩展均已撤销，对应问题（在线编辑工作簿跨刷新、上传已发未回/未确认落盘）**未闭环且不纳入本批**，见第 3 节补登与“已撤销候选”。

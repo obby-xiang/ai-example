@@ -460,8 +460,6 @@ class EmptyReplyTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(snapshot.getFinalText()).isEqualTo("继续确认配置项");
-		assertThat(com.example.configmgr.ai.tool.AiContext.fromMap(snapshot.getContext()).getExtra())
-				.doesNotContainKey(ResilientChatService.CREATE_ENTRY_CORRECTION_MARKER);
 	}
 
 	@Test

@@ -1,10 +1,12 @@
 package com.example.configmgr.export.filter;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.NonNull;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 
@@ -15,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+@Slf4j
 @Service
 public class ExportFilterConditionValidator {
 
@@ -28,101 +31,151 @@ public class ExportFilterConditionValidator {
         this.optionService = optionService;
     }
 
-    public Map<String, Object> normalizeCreateConditions(@NonNull String defCode, @NonNull JsonNode conditions) {
-        if (!conditions.isObject()) {
-            throw new IllegalArgumentException("Export filter conditions must be an object");
+    /**
+     * 创建阶段一次性读取各配置的固定导出筛选字段：只用于"匹配/丢弃"，不产生校验结论。
+     */
+    public Map<String, Set<String>> fixedSchemaFields(List<String> defCodes) {
+        Map<String, Set<String>> schemas = new LinkedHashMap<>();
+        for (String defCode : distinctCodes(defCodes)) {
+            schemas.put(defCode, Set.copyOf(declaredFieldsOrEmpty(defCode).keySet()));
         }
-        if (conditions.isEmpty()) {
-            return Map.of();
-        }
-        JsonNode fields = conditions.get("fields");
-        if (conditions.size() != 1 || fields == null || !fields.isArray() || fields.isEmpty()) {
-            throw new IllegalArgumentException("Export filter fields must be a non-empty array without unknown keys");
-        }
-        List<ExportFilterDefinition> schema = this.schemaService.schemaFor(defCode);
-        Map<String, ExportFilterDefinition> declared = declaredFields(schema);
-        Map<String, Object> values = new LinkedHashMap<>();
-        Set<String> seen = new HashSet<>();
-        for (JsonNode field : fields) {
-            addCreateValue(declared, seen, values, field);
-        }
-        Map<String, Object> normalized = new LinkedHashMap<>();
-        for (NormalizedField field : normalizeValues(defCode, schema, values)) {
-            normalized.put(field.key(), field.value());
-        }
-        return normalized;
+        return Map.copyOf(schemas);
     }
 
-    public List<ExportJobInput.Item> normalizeCreateConditions(@NonNull List<String> defCodes,
-                                                               @NonNull JsonNode conditions) {
-        if (!conditions.isObject()) {
-            throw new IllegalArgumentException("Export filter conditions must be an object");
+    /**
+     * 创建阶段/出卡阶段的宽松重建：按固定 schema 保留可用字段，丢弃不匹配、不可解析或选项非法的条目；
+     * 不做 required 校验，也不抛出 —— 创建成功与筛选卡都不得因预填不可用而被阻断。
+     */
+    public List<ExportJobInput.Item> buildDraftItems(List<String> defCodes, JsonNode conditions) {
+        List<String> selected = distinctCodes(defCodes);
+        if (selected.isEmpty()) {
+            return List.of();
         }
-        if (new HashSet<>(defCodes).size() != defCodes.size()) {
-            throw new IllegalArgumentException("Export filter defCodes must not contain duplicates");
+        Map<String, Map<String, Object>> values = new LinkedHashMap<>();
+        for (String defCode : selected) {
+            values.put(defCode, new LinkedHashMap<>());
         }
-        if (conditions.isEmpty()) {
-            return defCodes.stream().map(defCode -> new ExportJobInput.Item(defCode, Map.of())).toList();
-        }
-        ArrayNode fields = createFields(conditions);
-        Map<String, ArrayNode> grouped = new LinkedHashMap<>();
-        for (String defCode : defCodes) {
-            grouped.put(defCode, JsonNodeFactory.instance.arrayNode());
-        }
-        for (JsonNode field : fields) {
-            for (String target : targetsFor(defCodes, field)) {
-                ObjectNode copy = ((ObjectNode) field).deepCopy();
-                copy.remove("defCode");
-                grouped.get(target).add(copy);
+        JsonNode fields = conditions == null || !conditions.isObject() ? null : conditions.get("fields");
+        Map<String, Map<String, ExportFilterDefinition>> schemas = schemasFor(selected);
+        if (fields instanceof ArrayNode array) {
+            for (JsonNode entry : array) {
+                addDraftEntry(selected, schemas, values, entry);
             }
         }
-        List<ExportJobInput.Item> items = new ArrayList<>();
-        for (String defCode : defCodes) {
-            ArrayNode owned = grouped.get(defCode);
-            Map<String, Object> values = owned.isEmpty() ? Map.of()
-                    : normalizeCreateConditions(defCode, groupedConditions(owned));
-            items.add(new ExportJobInput.Item(defCode, values));
+        List<ExportJobInput.Item> items = new ArrayList<>(selected.size());
+        for (String defCode : selected) {
+            items.add(new ExportJobInput.Item(defCode, values.get(defCode)));
         }
         return List.copyOf(items);
     }
 
-    private ArrayNode createFields(JsonNode conditions) {
-        if (!conditions.isObject()) {
-            throw new IllegalArgumentException("Export filter conditions must be an object");
+    /**
+     * 已有草案按固定 schema 去噪：只保留仍可用的字段值，丢弃不可用项，绝不抛出。
+     */
+    public List<ExportJobInput.Item> sanitizeDraftItems(List<ExportJobInput.Item> items) {
+        if (CollectionUtils.isEmpty(items)) {
+            return List.of();
         }
-        JsonNode fields = conditions.get("fields");
-        if (conditions.size() != 1 || !(fields instanceof ArrayNode array) || array.isEmpty()) {
-            throw new IllegalArgumentException("Export filter fields must be a non-empty array without unknown keys");
-        }
-        return array;
-    }
-
-    private List<String> targetsFor(List<String> defCodes, JsonNode field) {
-        if (!(field instanceof ObjectNode object) || (object.size() != 3 && object.size() != 4)) {
-            throw new IllegalArgumentException("Export filter field entries have an invalid shape");
-        }
-        String key = text(object.get("fieldCode"));
-        boolean common = TaxUnitCatalog.COMMON_FIELD_CODE.equals(key);
-        String owner = object.has("defCode") ? text(object.get("defCode")) : null;
-        if (owner == null && (defCodes.size() == 1 || common)) {
-            if (defCodes.isEmpty()) {
-                throw new IllegalArgumentException("Export filter conditions require selected defCodes");
+        List<ExportJobInput.Item> safe = new ArrayList<>(items.size());
+        Map<String, Map<String, ExportFilterDefinition>> schemas = new LinkedHashMap<>();
+        for (ExportJobInput.Item item : items) {
+            if (item == null || StringUtils.isBlank(item.defCode())) {
+                continue;
             }
-            return common && defCodes.size() > 1 ? defCodes : List.of(defCodes.getFirst());
+            Map<String, ExportFilterDefinition> declared = schemas.computeIfAbsent(item.defCode(),
+                    this::declaredFieldsOrEmpty);
+            safe.add(new ExportJobInput.Item(item.defCode(), sanitizeConditions(declared, item.conditions())));
         }
-        if (owner == null) {
-            throw new IllegalArgumentException("Multi-configuration dedicated conditions require defCode");
-        }
-        if (!defCodes.contains(owner)) {
-            throw new IllegalArgumentException("Export filter condition defCode must belong to selected defCodes");
-        }
-        return List.of(owner);
+        return List.copyOf(safe);
     }
 
-    private ObjectNode groupedConditions(ArrayNode fields) {
-        ObjectNode conditions = JsonNodeFactory.instance.objectNode();
-        conditions.set("fields", fields);
-        return conditions;
+    private Map<String, Object> sanitizeConditions(Map<String, ExportFilterDefinition> declared,
+                                                   Map<String, Object> conditions) {
+        Map<String, Object> safe = new LinkedHashMap<>();
+        if (conditions == null || conditions.isEmpty()) {
+            return safe;
+        }
+        for (Map.Entry<String, Object> entry : conditions.entrySet()) {
+            ExportFilterDefinition definition = declared.get(entry.getKey());
+            if (definition == null) {
+                continue;
+            }
+            Object value = draftValue(definition, AiJsonUtils.OBJECT_MAPPER.valueToTree(entry.getValue()));
+            if (value != null) {
+                safe.put(entry.getKey(), value);
+            }
+        }
+        return safe;
+    }
+
+    private void addDraftEntry(List<String> selected, Map<String, Map<String, ExportFilterDefinition>> schemas,
+                               Map<String, Map<String, Object>> values, JsonNode entry) {
+        if (!(entry instanceof ObjectNode object)) {
+            return;
+        }
+        String fieldCode = text(object.get("fieldCode"));
+        if (fieldCode == null) {
+            fieldCode = TaxUnitCatalog.COMMON_FIELD_CODE;
+        }
+        String owner = text(object.get("defCode"));
+        List<String> targets = draftTargets(selected, owner, fieldCode);
+        for (String target : targets) {
+            ExportFilterDefinition definition = schemas.getOrDefault(target, Map.of()).get(fieldCode);
+            if (definition == null) {
+                continue;
+            }
+            Object value = draftValue(definition, object.get("value"));
+            if (value != null) {
+                values.get(target).putIfAbsent(fieldCode, value);
+            }
+        }
+    }
+
+    /**
+     * 公共字段可共享到全部已选配置；专属字段必须指明所属配置，多配置下没有归属时丢弃。
+     */
+    private static List<String> draftTargets(List<String> selected, String owner, String fieldCode) {
+        if (owner != null) {
+            return selected.contains(owner) ? List.of(owner) : List.of();
+        }
+        if (TaxUnitCatalog.COMMON_FIELD_CODE.equals(fieldCode) || selected.size() == 1) {
+            return selected;
+        }
+        return List.of();
+    }
+
+    private Map<String, Map<String, ExportFilterDefinition>> schemasFor(List<String> defCodes) {
+        Map<String, Map<String, ExportFilterDefinition>> schemas = new LinkedHashMap<>();
+        for (String defCode : distinctCodes(defCodes)) {
+            schemas.put(defCode, declaredFieldsOrEmpty(defCode));
+        }
+        return schemas;
+    }
+
+    private Map<String, ExportFilterDefinition> declaredFieldsOrEmpty(String defCode) {
+        try {
+            return declaredFields(this.schemaService.schemaFor(defCode));
+        } catch (RuntimeException ex) {
+            log.warn("could not read export filter schema; dropping create-stage prefill defCode={}", defCode, ex);
+            return Map.of();
+        }
+    }
+
+    private Object draftValue(ExportFilterDefinition definition, JsonNode node) {
+        try {
+            NormalizedField normalized = normalizeValue(definition, createValue(definition.control(), node));
+            return normalized == null ? null : normalized.value();
+        } catch (RuntimeException ex) {
+            log.warn("dropped unusable create-stage filter prefill field={}", definition.key(), ex);
+            return null;
+        }
+    }
+
+    private static List<String> distinctCodes(List<String> defCodes) {
+        if (CollectionUtils.isEmpty(defCodes)) {
+            return List.of();
+        }
+        return defCodes.stream().filter(StringUtils::isNotBlank).distinct().toList();
     }
 
     public ExportJobInput.Item normalizeLaunchItem(@NonNull ExportJobInput.Item item) {
@@ -133,26 +186,6 @@ public class ExportFilterConditionValidator {
         }
         Map<String, Object> conditions = fields.isEmpty() ? Map.of() : Map.of("fields", fields);
         return new ExportJobInput.Item(item.defCode(), conditions);
-    }
-
-    private void addCreateValue(Map<String, ExportFilterDefinition> declared, Set<String> seen,
-                                Map<String, Object> values, JsonNode field) {
-        if (field == null || !field.isObject() || field.size() != 3
-                || !field.has("fieldCode") || !field.has("operator") || !field.has("value")) {
-            throw new IllegalArgumentException("Export filter field entries must contain only fieldCode, operator and value");
-        }
-        String key = text(field.get("fieldCode"));
-        ExportFilterDefinition definition = declared.get(key);
-        if (definition == null) {
-            throw new IllegalArgumentException("Unknown export filter field");
-        }
-        if (!seen.add(key)) {
-            throw new IllegalArgumentException("Duplicate export filter field");
-        }
-        if (!expectedOperator(definition.control()).equals(text(field.get("operator")))) {
-            throw new IllegalArgumentException("Export filter operator is invalid");
-        }
-        values.put(key, createValue(definition.control(), field.get("value")));
     }
 
     private List<NormalizedField> normalizeValues(String defCode, List<ExportFilterDefinition> schema,

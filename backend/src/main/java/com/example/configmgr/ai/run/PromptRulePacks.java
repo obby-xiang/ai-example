@@ -33,7 +33,7 @@ final class PromptRulePacks {
                 EXPORT 必须显式传 conditions；用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。
                 defCodes 只放配置编码或名称；同时提到配置与数据限定时分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
                 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。
-                字段未知时查已披露字段元数据或用既有澄清机制；fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底。
+                字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用由创建后的选择卡收集。
                 单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带目标 defCode，同配置同字段不得重复。
                 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置。
                 公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名，部分或歧义引用正常澄清，不擅自选择。

@@ -193,7 +193,7 @@ class HtaxSeedCatalogTest {
     }
 
     @Test
-    void removedCurrencyDictionaryCannotResolveOrPassPreflightAndCreatesNoTask() {
+    void removedCurrencyDictionaryIsDroppedAndRawArgumentsStillFailPreflight() {
         String arguments = "{\"type\":\"EXPORT\",\"title\":\"导出货币字典\",\"defCodes\":[\"CURRENCY\"],"
                 + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}";
         long tasksBefore = this.taskRepository.count();
@@ -202,11 +202,11 @@ class HtaxSeedCatalogTest {
         ToolPreflightService.PreflightReport report = this.preflightService.inspect("create_task", arguments,
                 AiContext.empty());
 
-        assertThat(resolution.status()).isEqualTo(CreateTaskReferenceResolver.Status.UNRESOLVED);
-        assertThat(resolution.unresolved()).singleElement().satisfies(reference -> {
-            assertThat(reference.kind()).isEqualTo(CreateTaskReferenceResolver.Kind.DEFINITION);
-            assertThat(reference.reference()).isEqualTo("CURRENCY");
-        });
+        assertThat(resolution.status()).isEqualTo(CreateTaskReferenceResolver.Status.RESOLVED);
+        assertThat(resolution.failureCode()).isNull();
+        assertThat(resolution.canonicalArguments()).contains("\"defCodes\":[]");
+        assertThat(resolution.resolutionAudits())
+                .anySatisfy(audit -> assertThat(audit.reason()).isEqualTo("DROPPED_NOT_FOUND"));
         assertThat(report.pass()).isFalse();
         assertThat(this.taskRepository.count()).isEqualTo(tasksBefore);
     }

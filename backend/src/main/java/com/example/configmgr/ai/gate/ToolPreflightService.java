@@ -320,13 +320,11 @@ public class ToolPreflightService {
             Task task = this.jobService.findTask(taskId)
                     .orElseThrow(() -> new IllegalArgumentException("Export task does not exist"));
             ExportFilterDraftStore.Draft current = this.exportFilterDraftStore.read(sessionId, runId);
-            List<ExportJobInput.Item> items = exportItems(task, current);
             if (this.exportFilterConditionValidator == null) {
                 throw new IllegalStateException("Export filter validation is unavailable");
             }
-            for (ExportJobInput.Item item : items) {
-                this.exportFilterConditionValidator.normalizeLaunchItem(item);
-            }
+            List<ExportJobInput.Item> items = mergeCreateConditions(exportItems(task, current), current, context);
+            items = this.exportFilterConditionValidator.sanitizeDraftItems(items);
             ExportFilterDraftStore.Draft draft = this.exportFilterDraftStore.write(sessionId, runId, items);
             try {
                 ObjectNode arguments = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
@@ -416,6 +414,43 @@ public class ToolPreflightService {
             throw new IllegalStateException("Confirmed export preflight failed");
         }
         pending.setPreflight(refreshed.asMap());
+    }
+
+    /**
+     * 创建条件保留到选择完成：已有草案没有该配置条目时，按任务实际 defCodes 重建预填；
+     * 已有条目（含用户清空的空条件）保持权威，不被创建条件覆盖。
+     */
+    private List<ExportJobInput.Item> mergeCreateConditions(List<ExportJobInput.Item> items,
+                                                           ExportFilterDraftStore.Draft current, AiContext context) {
+        Object raw = context == null || context.getExtra() == null ? null
+                : context.getExtra().get(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+        if (raw == null || CollectionUtils.isEmpty(items)) {
+            return items;
+        }
+        JsonNode conditions = parseObject(String.valueOf(raw));
+        if (conditions == null || !conditions.isObject()) {
+            return items;
+        }
+        List<String> missing = items.stream().map(ExportJobInput.Item::defCode)
+                .filter(defCode -> !hasDraftItem(current, defCode)).toList();
+        if (missing.isEmpty()) {
+            return items;
+        }
+        Map<String, Map<String, Object>> rebuilt = new LinkedHashMap<>();
+        for (ExportJobInput.Item item : this.exportFilterConditionValidator.buildDraftItems(missing, conditions)) {
+            rebuilt.put(item.defCode(), item.conditions());
+        }
+        List<ExportJobInput.Item> merged = new ArrayList<>(items.size());
+        for (ExportJobInput.Item item : items) {
+            merged.add(hasDraftItem(current, item.defCode()) ? item
+                    : new ExportJobInput.Item(item.defCode(), rebuilt.getOrDefault(item.defCode(), Map.of())));
+        }
+        return merged;
+    }
+
+    private static boolean hasDraftItem(ExportFilterDraftStore.Draft current, String defCode) {
+        return current != null && CollectionUtils.isNotEmpty(current.items())
+                && current.items().stream().anyMatch(item -> item != null && defCode.equals(item.defCode()));
     }
 
     private List<ExportJobInput.Item> exportItems(Task task, ExportFilterDraftStore.Draft current) {
@@ -875,13 +910,18 @@ public class ToolPreflightService {
             return null;
         }
         JsonNode fieldCodeNode = entry.get("fieldCode");
+        if (fieldCodeNode != null && !fieldCodeNode.isNull() && !fieldCodeNode.isTextual()) {
+            return null;
+        }
         JsonNode operatorNode = entry.get("operator");
-        if (fieldCodeNode == null || !fieldCodeNode.isTextual() || StringUtils.isBlank(fieldCodeNode.asText())
-                || operatorNode == null || !operatorNode.isTextual()
+        if (operatorNode == null || !operatorNode.isTextual()
                 || !ConditionOperators.isKnown(operatorNode.asText())) {
             return null;
         }
-        String fieldCode = fieldCodeNode.asText().trim();
+        // 未指定字段的条件项按公共计税单元展示（与创建阶段解析同一口径）
+        String fieldCode = fieldCodeNode == null || fieldCodeNode.isNull()
+                || StringUtils.isBlank(fieldCodeNode.asText())
+                ? TaxUnitCatalog.COMMON_FIELD_CODE : fieldCodeNode.asText().trim();
         String operator = ConditionOperators.normalize(operatorNode.asText());
         String entryDefCode = null;
         if (entry.has("defCode")) {
