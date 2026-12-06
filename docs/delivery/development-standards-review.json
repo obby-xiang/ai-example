@@ -15730,6 +15730,29 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批只改配置集合持久化与固定文案，不涉及正文、Unicode或流式解析。"},
         "verification-review": {"status":"checked","reason":"非空到空/子集真实JPA单方法RED/GREEN及相邻用例通过，K3 Yes，主控前后端构建exit 0；htax服务与真实浏览器NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:7f3342971cfc7774cbb5460cf74b17c94cc7cabf04685f30653f9b62f1f5fc41",
+      "status": "reviewed",
+      "reason": "当前取消/失败终态工具配对与真实结局保留逐hunk复核，K3.1 Pro agent-1452两轮审查最终Ready=Yes。8组单方法有RED/GREEN证据，IDEA Reformat/test-compile通过；施工报告披露少量循环调用单方法的流程偏差，主控未重复，真实上游回归NOT_RUN。",
+      "reviewedAt": "2026-12-06T13:25:19+08:00",
+      "reviewer": "K3.1 Pro agent-1452独立审查与复审 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"取消终态分别判断call与response，已link调用补缺失response，混合已有/新增调用按协议顺序闭合。","reason":"宿主挂起assistant(tool_calls)已在历史时，旧逻辑因call存在跳过响应，下一轮模型请求必然400。","impact":"已有call的response先于stopped/partial assistant，新assistant(tool_calls)后紧跟其response；已配对不重复。"},
+        {"change":"failureHistory追加失败正文前先补已有call缺失的response，已结算工具保留真实effectiveOutcome/effectiveCode。","reason":"失败写入同族会产生悬空配对，且复用取消结果会把FAILED/TIMEOUT/BLOCKED误改为RUN_CANCELLED。","impact":"仅未结算UNKNOWN未执行工具使用取消家族，真实失败/超时/阻断/成功结局不变；不做旧数据读侧自愈。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"当前cancel/failure写入以linked/missing配对辅助收口，按response id去重，保留真实结局，不接convergeMemory/首轮/续跑旧数据修复。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有ToolOutcome、ToolResultEnvelope、isHistoryHasToolCall和取消结果构造，无新增依赖、错误码或协议字段。"},
+        "java-api-style": {"status":"checked","reason":"ResilientChatService已IDEA Reformat且test-compile通过；配对辅助当前写入专用，record与方法复杂度经K3核对。"},
+        "logging-exception-safety": {"status":"checked","reason":"FAILED/TIMEOUT/BLOCKED/OK及code均按持久化事实保留，仅UNKNOWN未执行使用取消家族，不吞真实结局。"},
+        "toc-interaction": {"status":"checked","reason":"修复取消后同会话无法继续的协议根因，不新增错误卡、技术提示或旧数据修复提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅当前终态history/memory写入形状变化，不新增Redis/数据库访问、读侧迁移或跨实例本地状态。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只调整工具消息配对和结构化结局，不修改正文、Unicode或流式delta。"},
+        "verification-review": {"status":"checked","reason":"8组形状/顺序/结局单方法与K3复审通过，主控test-compile exit 0；施工循环调用偏差已披露，主控未批量执行，真实模型取消续聊NOT_RUN。"}
+      }
     }
   ]
 }

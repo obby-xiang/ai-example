@@ -3273,6 +3273,18 @@ public class ResilientChatService {
                         && isHistoryToolResultCurrent(pending, response.responseData()));
     }
 
+    /**
+     * 历史里是否已有该 {@code toolCallId} 的工具响应（只判 id 存在性，不比正文新旧）。
+     *
+     * <p>终态写入用它去重：同一个 id 再写一条响应会让配对完整性从"缺响应"变成"重复响应"。
+     * 读侧的"响应是否仍是当前结果"由 {@link #isHistoryHasToolResponse} 另行判定。
+     */
+    private static boolean isHistoryHasToolResponseId(List<Message> history, String toolCallId) {
+        return history.stream().filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
+                .flatMap(message -> message.getResponses().stream())
+                .anyMatch(response -> toolCallId.equals(response.id()));
+    }
+
     private static boolean isHistoryToolResultCurrent(PendingToolCall pending, String responseData) {
         if (Objects.equals(pending.getResultText(), responseData)) {
             return true;
@@ -3528,38 +3540,39 @@ public class ResilientChatService {
      *     {@code RunStore#saveSuspended} 落盘、续跑侧 {@code ResumeService#rebuildAssistant} 同源重建），
      *     这里按同一映射重建一条 assistant 消息（正文 = 半截正文，可为空）；仅主动停止整轮时带
      *     {@code stopped}，HITL 拒绝或放弃当前动作不得伪装成主动停止；</li>
-     * <li>再补一条**配对**的 {@code role:tool}（按条目真实结构化结局）—— 悬空的 {@code tool_calls} 会让下一轮
-     *     请求被上游以"tool_calls 没有对应 tool 响应"拒绝，配对完整性是记忆面的硬约束；</li>
-     * <li>历史里已经出现过该 toolCallId（异常流程下的重复挂起）时不重复造消息。</li>
+     * <li>工具段按 <b>call 与 response 各自的落历史情况</b>补齐：调用已在历史里、只缺响应的先补响应
+     *     （它必须紧跟历史里那条 assistant），调用与响应都缺的由新 assistant 携带、响应紧跟其后 ——
+     *     悬空的 {@code tool_calls} 会让下一轮请求被上游以"tool_calls 没有对应 tool 响应"拒绝；</li>
+     * <li>历史里已有该 toolCallId 的响应（异常流程下的重复挂起）时不再重复写；只补响应、没有新正文与
+     *     新调用时不造空气泡。</li>
      * </ol>
-     * 都不满足（无正文、无思考且无 in-flight）⇒ 返回空列表（旧口径：不写空气泡）。
      *
      * <p><b>L-98</b>：这条半截 assistant 同时携带本段已产生的思考全文（键
      * {@link #REASONING_METADATA_KEY}）—— 取消不是"丢历史"的理由，后续每一轮都要能回填。
      */
     private List<Message> cancelledRoundMessages(List<Message> history, RunSnapshot snapshot, String partial,
                                                  String reasoning, boolean userStopped) {
-        List<PendingToolCall> inFlight = ObjectUtils.defaultIfNull(snapshot.getInFlightToolCalls(), List.of());
-        List<AssistantMessage.ToolCall> calls = new ArrayList<>(inFlight.size());
-        List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>(inFlight.size());
-        for (PendingToolCall item : inFlight) {
-            if (item.getToolCallId() == null || isHistoryHasToolCall(history, item.getToolCallId())) {
-                continue;
-            }
-            PendingToolCall settled = this.store.pending(snapshot.getRunId(), item.getToolCallId());
-            String arguments = settled != null && StringUtils.isNotBlank(settled.getArguments())
-                    ? settled.getArguments() : item.getArguments();
-            calls.add(new AssistantMessage.ToolCall(item.getToolCallId(),
-                    ObjectUtils.defaultIfNull(item.getType(), "function"), item.getName(), arguments));
-            String text = StringUtils.isNotBlank(item.getResultText()) ? item.getResultText()
-                    : userStopped ? "本轮对话已被用户取消，该工具未执行。" : "本轮对话已结束，该工具未执行。";
-            String resultText = settled != null && StringUtils.isNotBlank(settled.getResultText())
-                    ? settled.getResultText() : text;
-            responses.add(new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
-                    cancelledRoundToolResult(settled == null ? item : settled, resultText).toJson()));
+        TerminalToolPairing pairing = terminalToolPairing(history, snapshot);
+        List<ToolResponseMessage.ToolResponse> linkedResponses = new ArrayList<>(pairing.linked().size());
+        for (TerminalToolCall linked : pairing.linked()) {
+            linkedResponses.add(terminalToolResponse(linked, userStopped));
         }
-        List<Message> out = new ArrayList<>(2);
-        if (!StringUtils.isNotBlank(partial) && calls.isEmpty() && !StringUtils.isNotBlank(reasoning)) {
+        List<AssistantMessage.ToolCall> calls = new ArrayList<>(pairing.missing().size());
+        List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>(pairing.missing().size());
+        for (TerminalToolCall missing : pairing.missing()) {
+            String arguments = missing.settled() != null && StringUtils.isNotBlank(missing.settled().getArguments())
+                    ? missing.settled().getArguments() : missing.item().getArguments();
+            calls.add(new AssistantMessage.ToolCall(missing.item().getToolCallId(),
+                    ObjectUtils.defaultIfNull(missing.item().getType(), "function"), missing.item().getName(),
+                    arguments));
+            responses.add(terminalToolResponse(missing, userStopped));
+        }
+        List<Message> out = new ArrayList<>(3);
+        if (!linkedResponses.isEmpty()) {
+            out.add(ToolResponseMessage.builder().responses(linkedResponses).build());
+        }
+        boolean hasSegment = StringUtils.isNotBlank(partial) || StringUtils.isNotBlank(reasoning);
+        if (!hasSegment && calls.isEmpty()) {
             return out;
         }
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -3579,6 +3592,56 @@ public class ResilientChatService {
             out.add(ToolResponseMessage.builder().responses(responses).build());
         }
         return out;
+    }
+
+    /**
+     * 终态写入的配对划分（只服务当前轮终态写历史，不参与读侧自愈）：
+     * {@code linked} = assistant 调用已在历史里、只缺响应；{@code missing} = 调用与响应都不在历史里。
+     * 已有响应的调用两边都不进 —— 终态写入不重复造响应。
+     */
+    private TerminalToolPairing terminalToolPairing(List<Message> history, RunSnapshot snapshot) {
+        List<TerminalToolCall> linked = new ArrayList<>();
+        List<TerminalToolCall> missing = new ArrayList<>();
+        List<PendingToolCall> inFlight = ObjectUtils.defaultIfNull(snapshot.getInFlightToolCalls(), List.of());
+        for (PendingToolCall item : inFlight) {
+            if (item.getToolCallId() == null || isHistoryHasToolResponseId(history, item.getToolCallId())) {
+                continue;
+            }
+            TerminalToolCall call = new TerminalToolCall(item,
+                    this.store.pending(snapshot.getRunId(), item.getToolCallId()));
+            if (isHistoryHasToolCall(history, item.getToolCallId())) {
+                linked.add(call);
+            } else {
+                missing.add(call);
+            }
+        }
+        return new TerminalToolPairing(linked, missing);
+    }
+
+    /**
+     * 终态配对用的工具响应：<b>已结算条目原样保留其 {@code outcome/code}</b>（失败/超时/越权等真实结局
+     * 不得被改写成取消）；只有尚无真实结局（{@link ToolOutcome#UNKNOWN}，即因整轮结束而未执行）的调用
+     * 才用取消家族表示"未继续执行"。
+     */
+    private static ToolResponseMessage.ToolResponse terminalToolResponse(TerminalToolCall call, boolean userStopped) {
+        PendingToolCall item = call.item();
+        PendingToolCall source = call.settled() == null ? item : call.settled();
+        String fallback = userStopped ? "本轮对话已被用户取消，该工具未执行。" : "本轮对话已结束，该工具未执行。";
+        String resultText = StringUtils.isNotBlank(source.getResultText()) ? source.getResultText()
+                : StringUtils.isNotBlank(item.getResultText()) ? item.getResultText() : fallback;
+        ToolOutcome outcome = source.effectiveOutcome();
+        if (outcome != ToolOutcome.UNKNOWN) {
+            return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
+                    ToolResultEnvelope.of(outcome, source.effectiveCode(), resultText, source.getArguments()).toJson());
+        }
+        return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
+                cancelledRoundToolResult(source, resultText).toJson());
+    }
+
+    private record TerminalToolCall(PendingToolCall item, PendingToolCall settled) {
+    }
+
+    private record TerminalToolPairing(List<TerminalToolCall> linked, List<TerminalToolCall> missing) {
     }
 
     private static ToolResultEnvelope cancelledRoundToolResult(PendingToolCall item, String text) {
@@ -4250,6 +4313,9 @@ public class ResilientChatService {
     /**
      * 失败现场进入本轮真实历史：未落库正文或推理段追加为失败 assistant；没有当前段时
      * 只给既有 assistant 补错误事实。这样刷新保留半截与错误，普通“继续”新轮也能从记忆拿到原轮上下文。
+     *
+     * <p>追加任何消息之前先补齐历史里已有调用缺的响应：失败 assistant 若落在悬空
+     * {@code tool_calls} 之后，下一轮请求会被上游以"没有对应 tool 响应"拒绝。
      */
     public List<Message> failureHistory(RunSnapshot snapshot, String segment, String reasoning, String code, String message) {
         List<Message> history = snapshot == null ? new ArrayList<>()
@@ -4261,8 +4327,10 @@ public class ResilientChatService {
         if (StringUtils.isNotEmpty(storedReasoning)) {
             failure.put(REASONING_METADATA_KEY, storedReasoning);
         }
-        if (StringUtils.isNotEmpty(storedReasoning)
-                || StringUtils.isNotEmpty(segment) && !isEndsWithAssistantText(history, segment)) {
+        boolean appendSegment = StringUtils.isNotEmpty(storedReasoning)
+                || StringUtils.isNotEmpty(segment) && !isEndsWithAssistantText(history, segment);
+        appendLinkedToolResponses(history, snapshot);
+        if (appendSegment) {
             AssistantMessage failed = AssistantMessage.builder().content(segment).properties(failure).build();
             history.add(ReasoningOrigin.stamp(failed, snapshot.getProviderId(), snapshot.getModelId()));
             return history;
@@ -4295,6 +4363,22 @@ public class ResilientChatService {
         AssistantMessage failed = AssistantMessage.builder().content("").properties(failure).build();
         history.add(ReasoningOrigin.stamp(failed, snapshot.getProviderId(), snapshot.getModelId()));
         return history;
+    }
+
+    /**
+     * 失败终态追加任何消息之前，先补齐历史里已有调用缺的响应；已有响应不重复写。
+     */
+    private void appendLinkedToolResponses(List<Message> history, RunSnapshot snapshot) {
+        if (snapshot == null) {
+            return;
+        }
+        List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
+        for (TerminalToolCall linked : terminalToolPairing(history, snapshot).linked()) {
+            responses.add(terminalToolResponse(linked, false));
+        }
+        if (!responses.isEmpty()) {
+            history.add(ToolResponseMessage.builder().responses(responses).build());
+        }
     }
 
     public void recordFailureTerminal(RunSnapshot snapshot, List<Message> history) {
