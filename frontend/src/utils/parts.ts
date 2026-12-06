@@ -1019,7 +1019,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         ...(frame.resultView ? { resultView: frame.resultView } : {}),
         // H1 预检展示摘要（additive 可选键）：刷新恢复的全量帧重放对"已决"确认工具会跳过
         // suspended/confirm_request，结局帧是唯一还会被应用的帧 —— 卡头业务标题与必要后果说明
-        // 靠它重建（后端只发白名单 target/impact/conditionSummary/publishMode）。
+        // 靠它重建（后端只发白名单 target/impact/configSummary/conditionSummary/publishMode）。
         ...(frame.preflight ? { preflight: frame.preflight } : {}),
         reason,
         requiresAction: false

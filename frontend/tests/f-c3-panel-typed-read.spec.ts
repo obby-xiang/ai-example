@@ -3,7 +3,7 @@
  * 也不再有"无 `busyRun` 时拿 `activeRunId` 猜一轮"的不可达兜底。
  *
  * <p>本套用例用**旧别名**注入状态：改造前它们会被 `storeField` / `storeAction` 命中并驱动 UI；
- * 改造后 store 的真实契约（`busyRun` / `historyError` / `currentError` / `retryRestoreSnapshot()` /
+ * 改造后 store 的真实契约（`busyRun` / `manualRecovery` / `retryRestoreSnapshot()` /
  * `retryLoadHistory()`、`message.unconfirmed` + `lastRoundOutcome`）仍然照常判定。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -149,7 +149,7 @@ describe('F-C3 · unconfirmed 只认当前判定链', () => {
   })
 })
 
-describe('F-C3 · 恢复错误只认 historyError / currentError', () => {
+describe('F-C3 · 恢复错误只认 manualRecovery', () => {
   it('旧别名 restoreError / snapshotError 不再产错误条', async () => {
     const wrapper = await mountPanel([textMessage()], {
       restoreError: { scope: 'history', code: 'NETWORK_ERROR', status: 0, at: Date.now() },
@@ -159,11 +159,15 @@ describe('F-C3 · 恢复错误只认 historyError / currentError', () => {
     wrapper.unmount()
   })
 
-  it('historyError 直读：错误条 + 重试走真实 retryLoadHistory', async () => {
+  it('manualRecovery(history) 直读：错误条 + 重试走真实 retryLoadHistory', async () => {
     const store = useAiStore()
     const retry = vi.spyOn(store, 'retryLoadHistory').mockResolvedValue(undefined)
     const wrapper = await mountPanel([textMessage()], {
-      historyError: { scope: 'history', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      manualRecovery: {
+        scope: 'history',
+        reason: 'load',
+        error: { scope: 'history', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      }
     })
     const bar = wrapper.find('[data-testid="alert-history-error"]')
     expect(bar.exists()).toBe(true)
@@ -183,15 +187,19 @@ describe('F-C3 · 恢复错误只认 historyError / currentError', () => {
     wrapper.unmount()
   })
 
-  it('currentError 直读：重试走真实 retryRestoreSnapshot', async () => {
+  it('manualRecovery(current) 直读：重试走真实 retryRestoreSnapshot', async () => {
     const store = useAiStore()
     const restore = vi.spyOn(store, 'retryRestoreSnapshot').mockResolvedValue(undefined)
     const wrapper = await mountPanel([textMessage()], {
-      currentError: { scope: 'current', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      manualRecovery: {
+        scope: 'current',
+        reason: 'load',
+        error: { scope: 'current', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      }
     })
     const bar = wrapper.find('[data-testid="alert-history-error"]')
     expect(bar.exists()).toBe(true)
-    expect(bar.text()).toContain('会话恢复失败')
+    expect(bar.text()).toContain('对话未能继续')
     await bar.find('[data-testid="retry-history"]').trigger('click')
     expect(restore).toHaveBeenCalledTimes(1)
     wrapper.unmount()

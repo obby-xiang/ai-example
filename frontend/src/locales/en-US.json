@@ -60,7 +60,7 @@
           "action": "Start new chat"
         },
         "generic": {
-          "title": "Something went wrong this turn"
+          "title": "This round did not finish"
         },
         "emptyReply": {
           "title": "No content was returned this turn",
@@ -119,7 +119,7 @@
           "guide": "Pick a tenant and user above, then try again."
         },
         "summary": {
-          "generic": "This turn did not finish normally.",
+          "generic": "This round could not be completed. Please try again.",
           "quota": "The request was rate-limited or over quota.",
           "filter": "The request was blocked by the safety policy.",
           "context": "This conversation is longer than the model can accept.",
@@ -185,6 +185,7 @@
       "toolSubmitFailed": "Failed to submit the action result",
       "startJobSyncFailed": "The job has started. Reopen the task to check its progress.",
       "startJobSyncFailedReason": "Job #{jobId} started, but the page could not sync it: {reason}",
+      "exportStartedNavFailed": "The job has started, but the page could not be opened",
       "sheetLargePlan": "This changes {rows} rows / {cells} cells (more than 200 rows): tick \"I understand the impact\" before applying.",
       "sessionIssueFailed": "The conversation cannot start right now. Please retry.",
       "directoryFailed": "Your account identity cannot be confirmed right now. Please retry.",
@@ -412,6 +413,9 @@
         "empty": "No options available",
         "retry": "Retry"
       },
+      "definitionSelection": {
+        "unavailable": "Definitions could not be loaded or do not match this form. Please retry."
+      },
       "cancel": "Cancel",
       "submit": "Submit",
       "submitting": "Submitting…",
@@ -488,7 +492,7 @@
       },
       "identity": "Identity",
       "identityUnavailable": "Your account identity cannot be confirmed right now. Sending is paused.",
-      "identityNotReady": "Session not ready: no session has been issued yet, sending is paused",
+      "identityNotReady": "The connection is not ready yet. Sending is paused.",
       "identityRetry": "Retry",
       "collapse": "Collapse",
       "breathing": "Working…",
@@ -529,7 +533,7 @@
         "note": "Conversations live only in this tab's browser mirror plus the server's 24-hour sliding memory window: refresh restores the tab, and there is no long-term archive."
       },
       "thinking": "Thinking process",
-      "thinkingLive": "Thinking",
+      "thinkingLive": "Thinking…",
       "thinkingSeconds": "{seconds}s",
       "preflightPrefix": "This action was not executed. Complete the following prerequisites:",
       "preflightReasons": {
@@ -545,8 +549,8 @@
         "UPSTREAM_FAILED": "The previous step did not succeed, so this step was not executed. The assistant will continue with the available information.",
         "CREATE_TASK_TURN_LIMIT": "Only one task can be created per turn, so no additional task was created. Please request a new task in the next turn.",
         "CREATE_TASK_TURN_LIMIT_WITH_ID": "Task #{id} was already created in this turn. Only one task can be created per turn, so no additional task was created.",
-        "CREATE_TASK_SUCCESS": "Task #{id} was created. No job has been started; you decide whether to configure it next.",
-        "CREATE_TASK_CREATE_ONLY": "Task #{id} was created without opening the wizard or starting a job. You can configure it later.",
+        "CREATE_TASK_SUCCESS": "Task #{id} was created. You can configure it next.",
+        "CREATE_TASK_CREATE_ONLY": "Task #{id} was created. You can configure it later.",
         "RESOURCE_LOCKED": "This task already has a job running, so this action was not executed. Wait for the job to finish and try again.",
         "TOOL_KIND_MISMATCH": "This step was not executed. Complete this action on the current page.",
         "SHEET_DISABLED": "Spreadsheet features have been disabled by an administrator, so this step was not executed.",
@@ -596,8 +600,8 @@
       "dismiss": "Dismiss",
       "turnUnconfirmed": "The result of this turn could not be confirmed",
       "turnUnconfirmedHint": "The previous turn's outcome is not confirmed. Recheck it before sending another message.",
-      "recoveryGap": "Some content could not be fully restored",
-      "recoveryGapHint": "Some earlier content can no longer be recovered, but you can continue asking questions.",
+      "recoveryGap": "Some content is missing",
+      "recoveryGapHint": "Some earlier content can no longer be shown. You can keep asking questions.",
       "transcriptDegradedHint": "Your current content is preserved, but some history could not be recovered automatically.",
       "compactionEvent": "Context compacted",
       "compactionEventAria": "Context was compacted here; earlier content is kept as a summary",
@@ -607,8 +611,8 @@
       "compactingMessageElapsed": "Compacting… · {seconds}s elapsed",
       "compactingMessageAria": "Compacting context",
       "compactionFinishedAria": "Context compaction complete",
-      "historyLoadFailed": "History restore failed",
-      "recoveryFailed": "Session restore failed",
+      "historyLoadFailed": "Earlier messages could not be loaded",
+      "recoveryFailed": "The conversation could not continue",
       "reviewRecovery": "Recheck",
       "retryRecovery": "Retry",
       "loadErrorNetwork": "The network is unreachable, so this session could not be read from the server.",
@@ -1292,6 +1296,7 @@
     },
     "defs": {
       "searchPlaceholder": "Search code / name",
+      "index": "No.",
       "code": "Code",
       "name": "Name",
       "level": "Level",
@@ -1526,7 +1531,7 @@
         "downloadedWithNote": "Downloaded {name} ({origin}; {rows})",
         "sourceGrid": "content is the current table with online edits",
         "sourceServerFallback": "the tab was not loaded, so the server export file was used",
-        "serverRowsZero": "the server records 0 rows (genuinely empty result)",
+        "serverRowsZero": "No data matches the conditions (0 rows)",
         "serverRows": "the server records {count} rows",
         "zipBatchFailed": "Packaging failed: none of the {count} files were downloaded (no partial zip is produced) — {reason}",
         "saveBlockedByLists": "Failed to read the export results / job list ({reason}); the server files cannot be confirmed, so nothing was saved. Click \"Retry loading\" first, then save",
@@ -1743,8 +1748,8 @@
     }
   },
   "exportFilter": {
-    "allDataHint": "All data is exported when no filter is entered.",
-    "commonFilters": "Common filters",
+    "allDataHint": "When no conditions are filled in, all data is exported.",
+    "commonFilters": "Common conditions",
     "allDataOption": "All data",
     "optionsLoading": "Loading options…",
     "optionsError": "Options could not be loaded. Your entries are preserved.",
@@ -1752,12 +1757,12 @@
     "currentSelection": "Current value: {value}",
     "required": "Enter {label}.",
     "invalidOption": "Current value {value} is not an available option. Select another value.",
-    "launchTitle": "Filter and start export",
+    "launchTitle": "Confirm conditions and start export",
     "cancel": "Cancel",
     "launch": "Start export",
     "launching": "Starting…",
     "launchFailed": "The export could not be started. Your entries are preserved; retry.",
-    "schemaLoadFailed": "The filter configuration could not be loaded. Retry."
+    "schemaLoadFailed": "The filter configuration could not be loaded. Your input was preserved. Please try again."
   },
   "markdown": {
     "copyCode": "Copy code",

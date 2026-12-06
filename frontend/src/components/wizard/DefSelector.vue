@@ -57,6 +57,7 @@
           />
         </template>
       </el-table-column>
+      <el-table-column v-if="props.showIndex" type="index" :label="t('wizard.defs.index')" width="64"/>
       <el-table-column prop="code" :label="t('wizard.defs.code')" width="160"/>
       <el-table-column prop="name" :label="t('wizard.defs.name')" min-width="140"/>
       <el-table-column :label="t('wizard.defs.level')" width="90">
@@ -64,10 +65,10 @@
           <el-tag size="small" :type="levelType(row.level)">{{ levelLabel(row.level) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column :label="t('wizard.defs.fieldCount')" width="90">
+      <el-table-column v-if="props.showMeta" :label="t('wizard.defs.fieldCount')" width="90">
         <template #default="{ row }">{{ row.fields?.length ?? 0 }}</template>
       </el-table-column>
-      <el-table-column :label="t('wizard.defs.dependencies')" min-width="140">
+      <el-table-column v-if="props.showMeta" :label="t('wizard.defs.dependencies')" min-width="140">
         <template #default="{ row }">
           <span v-if="dependenciesOf(row).length">{{ dependenciesOf(row).join(', ') }}</span>
           <span v-else class="text-[#c0c4cc]">{{ t('wizard.defs.none') }}</span>
@@ -84,7 +85,7 @@
 <script setup lang="ts">
 import {useI18n} from 'vue-i18n'
 /**
- * 配置项选择器（导出/导入向导第 1 步共用）。
+ * 配置项选择器：导出/导入向导第 1 步与 AI 选择卡的 `defCodes` 字段共用。
  *
  * 依赖列的来源：`ConfigDefinition.fields` 里 fieldType=REFERENCE 的 refDefCode
  * （后端依赖顺序由 DependencyResolver 按同一份字段定义推导，前端只做展示）。
@@ -114,12 +115,18 @@ const props = withDefaults(
        * 行勾选框才带 `data-ai-*`，缺省不标注（数据浏览等未扩面用途零变化）。
        */
       aiRefPrefix?: string
+      /** 字段数与依赖两列（导入默认展示；AI 选择卡与人工导出隐藏）。 */
+      showMeta?: boolean
+      /** 序号列（AI 选择卡展示；人工导入/导出默认不展示）。 */
+      showIndex?: boolean
     }>(),
     {
       loading: false,
       height: 380,
       disabled: false,
-      aiRefPrefix: ''
+      aiRefPrefix: '',
+      showMeta: true,
+      showIndex: false
     }
 )
 

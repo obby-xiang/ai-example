@@ -220,14 +220,18 @@ describe('批次2 · unconfirmed 中性视图', () => {
 })
 
 describe('批次2 · 历史恢复错误出口', () => {
-  it('historyError 存在时出错误条，点重试调用适配器 action', async () => {
+  it('manualRecovery(history) 存在时出错误条，点重试调用适配器 action', async () => {
     const store = useAiStore()
     const wrapper = await mountPanel([buildMessage([{ kind: 'text', seg: 0, text: '本地缓存', streaming: false }])], {
-      historyError: { scope: 'history', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      manualRecovery: {
+        scope: 'history',
+        reason: 'load',
+        error: { scope: 'history', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      }
     })
     const bar = wrapper.find('[data-testid="alert-history-error"]')
     expect(bar.exists()).toBe(true)
-    expect(bar.text()).toContain('历史恢复失败')
+    expect(bar.text()).toContain('更早的对话未能加载')
     expect(bar.text()).toContain('网络不可达')
     const retry = vi.spyOn(store, 'retryLoadHistory').mockResolvedValue(undefined)
     await bar.find('[data-testid="retry-history"]').trigger('click')
@@ -236,39 +240,48 @@ describe('批次2 · 历史恢复错误出口', () => {
   })
 
   it('仅快照恢复失败（无 recoveryGap）时只有错误条与一个动作，不出现完整性文案', async () => {
-    // restoreSuspendedSnapshot 的 preparingRun 分支只写 currentError、不登记缺口
+    // restoreSuspendedSnapshot 的 preparingRun 分支只写 manualRecovery(current/load)、不登记缺口
     // （ai.ts:3717-3719）—— 此时「内容可能不完整」是凭空的事实，不得上屏。
     const store = useAiStore()
     const restore = vi.spyOn(store, 'retryRestoreSnapshot').mockResolvedValue(undefined)
     const wrapper = await mountPanel([buildMessage([{ kind: 'text', seg: 0, text: '完整内容', streaming: false }])], {
-      currentError: { scope: 'current', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      manualRecovery: {
+        scope: 'current',
+        reason: 'load',
+        error: { scope: 'current', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      }
     })
     const bar = wrapper.find('[data-testid="alert-history-error"]')
     expect(bar.exists()).toBe(true)
-    expect(bar.text()).toContain('会话恢复失败')
+    expect(bar.text()).toContain('对话未能继续')
     expect(bar.findAll('button')).toHaveLength(1)
     expect(wrapper.find('[data-testid="alert-recovery-gap"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('不完整')
+    expect(wrapper.text()).not.toContain('部分内容缺失')
     await bar.find('[data-testid="retry-history"]').trigger('click')
     expect(restore).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
-  it('同一恢复失败只出一条全局提示与一个重试动作（错误条合并不完整事实，消息级不重复）', async () => {
+  it('同一恢复失败只出一条全局提示与一个重试动作（不重复消息级提示）', async () => {
     const reply = buildMessage([{ kind: 'text', seg: 0, text: '镜像里的这一段', streaming: false }])
     reply.id = 'a-gap'
     reply.recoveryGap = true
     const store = useAiStore()
-    // sealRecovery 的一次失败：historyError 与 recoveryGap 同帧写入
+    // sealRecovery 的一次失败：manualRecovery(history/load) 与 recoveryGap 同帧写入
     const wrapper = await mountPanel([reply], {
-      historyError: { scope: 'history', code: 'NETWORK_ERROR', status: 0, at: Date.now() },
+      manualRecovery: {
+        scope: 'history',
+        reason: 'load',
+        error: { scope: 'history', code: 'NETWORK_ERROR', status: 0, at: Date.now() }
+      },
       recoveryGap: { reason: 'history-unavailable', fromSeq: null, toSeq: null, at: Date.now() }
     })
     expect(wrapper.findAll('[data-testid="alert-history-error"]')).toHaveLength(1)
     expect(wrapper.find('[data-testid="alert-recovery-gap"]').exists()).toBe(false)
     const bar = wrapper.find('[data-testid="alert-history-error"]')
-    expect(bar.text()).toContain('历史恢复失败')
-    expect(bar.text()).toContain('部分内容可能不完整')
+    expect(bar.text()).toContain('更早的对话未能加载')
+    expect(bar.text()).toContain('网络不可达')
+    // 当前 contract：load 错误条只陈述加载失败；archive-window 缺口由独立用例覆盖，不另起第二条
     // 一个动作：不再并列第二个「重新载入」
     expect(bar.findAll('button')).toHaveLength(1)
     expect(wrapper.find('[data-testid="retry-recovery-gap"]').exists()).toBe(false)
@@ -287,13 +300,15 @@ describe('批次2 · 历史恢复错误出口', () => {
     reply.id = 'a-gap2'
     reply.recoveryGap = true
     const wrapper = await mountPanel([reply], {
+      manualRecovery: {scope: 'history', reason: 'archive-window', error: null},
       recoveryGap: { reason: 'archive-window', fromSeq: 4, toSeq: 6, at: Date.now() }
     })
-    expect(wrapper.find('[data-testid="alert-history-error"]').exists()).toBe(false)
-    const bar = wrapper.find('[data-testid="alert-recovery-gap"]')
+    const bar = wrapper.find('[data-testid="alert-history-error"]')
     expect(bar.exists()).toBe(true)
-    expect(bar.text()).toContain('部分内容可能不完整')
-    expect(bar.findAll('button')).toHaveLength(1)
+    expect(bar.text()).toContain('部分内容缺失')
+    // archive-window 是中性缺口事实，不提供人工重试
+    expect(bar.findAll('button')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="alert-recovery-gap"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })
@@ -448,11 +463,12 @@ describe('批次2 · recoveryGap 的中性呈现', () => {
     reply.id = 'a-gap'
     reply.recoveryGap = true
     const wrapper = await mountPanel([reply], {
+      manualRecovery: {scope: 'history', reason: 'archive-window', error: null},
       recoveryGap: { reason: 'history-unavailable', fromSeq: null, toSeq: null, at: Date.now() }
     })
-    const bar = wrapper.find('[data-testid="alert-recovery-gap"]')
+    const bar = wrapper.find('[data-testid="alert-history-error"]')
     expect(bar.exists()).toBe(true)
-    expect(bar.text()).toContain('不完整')
+    expect(bar.text()).toContain('部分内容缺失')
     // 同一事实只留一个提示面：全局条已在说这件事，消息级不再重复
     expect(wrapper.find('[data-testid="recovery-gap-msg-a-gap"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="error-card-a-gap"]').exists()).toBe(false)

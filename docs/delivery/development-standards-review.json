@@ -15425,6 +15425,66 @@
         "unicode-stream-parsing": {"status":"checked","reason":"跳过的是已在历史完整保留的重放分片，不删除文本或修改Unicode内容。"},
         "verification-review": {"status":"checked","reason":"主场景与守卫/合法第二段逐单方法RED/GREEN，两个相邻单方法及npm run build通过；真实C193浏览器/SSE NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:7bc81891b51ebca39c467ca1947aae2b50546c963e97b34fe93d2e2277a43271",
+      "status": "reviewed",
+      "reason": "14项worktree最终批次：#1-#4/#6-#11/#14全部逐批DeepSeek施工、K3.1 Pro独立审查与返修复审；整分支agent-1451最终Critical/Important均无、Ready=Yes。前后端构建通过，后端15个生产文件IDEA Reformat完成，前端未用IDEA格式化。#5/#12已在main不重复，#13证据不足未施工。",
+      "reviewedAt": "2026-12-06T01:30:00+08:00",
+      "reviewer": "K3.1 Pro各批独立审查（1440/1441/1443-1450）+ agent-1451整分支终审 + 主控暂存区复核",
+      "specChanges": [
+        {"change":"选择草稿含显式空为权威，未初始化才默认全选；保存成功后开筛选，真实Job后才进入EXPORT。","reason":"区分默认空与显式空，消除提前切步和AI假持久化。","impact":"settingsJson保存selectionInitialized，保存链固定任务/代次/快照，宿主SELECT_DEFS预检使用RunStore精确身份。"},
+        {"change":"思考卡独立滚动、呼吸、向上取整，并复用正文Markdown管线。","reason":"修复滚动/动效/源码展示及防抖末帧不更新。","impact":"32px卡内跟随、完成重开顶部、标准Markdown与Mermaid净化，流式reasoning纳入mdStreamTick。"},
+        {"change":"计税单元下拉按inline/modal包含上下文teleport并限高。","reason":"祖先overflow与原生dialog top-layer裁剪不同。","impact":"AI传body，人工传dialog内容器，fixed/flip/viewport与唯一滚动，不改全局z-index。"},
+        {"change":"创建摘要独立configSummary和固定conditionSummary，畸形统一暂未确定。","reason":"不得把未指定推断为全部或把展示解析变成业务校验。","impact":"编码名称/条件只展示，target/impact/condition/reportHash不变，历史白名单恢复。"},
+        {"change":"选择卡复用DefSelector并冻结definitionDisplaySnapshot，未提交筛选草稿经镜像恢复。","reason":"统一表格且已决展示不受定义漂移影响。","impact":"defCodes语义不变，快照仅展示元数据，普通表单拒绝，showMeta/showIndex控制列集。"},
+        {"change":"成功导航/恢复默认静默，本批用户文案和计时统一。","reason":"消除技术话术且不吞失败、取消、未知。","impact":"短业务事实、部分完成仍非成功，中英文保留键和占位符锁定。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"按持久化/候选/未初始化生成选择默认值，显式空不默认全选。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java","status":"checked","reason":"选择后停留SELECT_DEFS，RunStore精确核验宿主工具身份。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormIssueCodes.java","status":"checked","reason":"新增快照非法业务码，普通错误码语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java","status":"checked","reason":"仅选择用途窄接受展示快照并校验形状/顺序，普通表单拒绝。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"确认提交和草稿刷新贯穿宿主窄步骤策略，其他预检保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java","status":"checked","reason":"持久化选择优先，未持久化候选不覆盖显式空。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"批准后应用/复核沿用精确宿主身份与窄策略。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":"步骤策略与独立摘要解析并存，展示不进入target/hash或新增校验。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java","status":"checked","reason":"历史合并白名单保留configSummary。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"展示白名单输出configSummary，无新存储。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"成功导航规则不描述内部绑定/详情。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"仅同步摘要白名单注释，无帧逻辑变化。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java","status":"checked","reason":"草稿/显式空/候选权威顺序正确，页面瞬时值不覆盖。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/slot/TaskSlots.java","status":"checked","reason":"selectionInitialized往返和isEmpty语义完整，不向提示词暴露。"},
+        {"path":"backend/src/main/java/com/example/configmgr/task/service/TaskService.java","status":"checked","reason":"同事务保存空/非空选择和标记，保留其他settings并失败回滚。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"思考滚动/Markdown/摘要行/快照展示集成，流式memo依赖完整。"},
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"选择用途复用DefSelector并冻结快照，加载错误禁提交。"},
+        {"path":"frontend/src/components/AiPanel/ReasoningHeader.vue","status":"checked","reason":"呼吸和向上取整计时复用既有键与动画。"},
+        {"path":"frontend/src/components/export/ExportFilterFields.vue","status":"checked","reason":"透传计税单元append目标。"},
+        {"path":"frontend/src/components/export/ExportFilterLaunchDialog.vue","status":"checked","reason":"dialog内popper容器与唯一正文滚动，标题按钮固定。"},
+        {"path":"frontend/src/components/export/TaxUnitMultiSelect.vue","status":"checked","reason":"teleport/fixed/flip/viewport和240px/40vh限高。"},
+        {"path":"frontend/src/components/wizard/DefSelector.vue","status":"checked","reason":"showMeta/showIndex两prop及只读快照复用。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"本批英文文案、序号/选择错误和占位符同步。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"本批中文文案与保留键同步。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"筛选草稿镜像合并、启动导航去重和失败i18n，不改权威pending。"},
+        {"path":"frontend/src/stores/workspace.ts","status":"checked","reason":"selectionInitialized仅派生展示事实，不进入后端extra。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"仅同步段字段注释。"},
+        {"path":"frontend/src/types/form-schema.ts","status":"checked","reason":"透传purpose并窄接受展示快照键。"},
+        {"path":"frontend/src/types/sse.ts","status":"checked","reason":"ToolPreflightSummary增加configSummary。"},
+        {"path":"frontend/src/types/task.ts","status":"checked","reason":"安全读取settings中的初始化标记。"},
+        {"path":"frontend/src/types/workspace.ts","status":"checked","reason":"工作区派生初始化布尔类型。"},
+        {"path":"frontend/src/utils/frontend-tools.ts","status":"checked","reason":"成功回执短事实，失败未知保持真实。"},
+        {"path":"frontend/src/utils/parts.ts","status":"checked","reason":"仅同步段白名单注释。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"选择保存串行快照、筛选后Job导航、列集和0行文案集成。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用lodash debounce/isEmpty、现有Element Plus/DefSelector/Markdown和Spring工具，无新增依赖，安装产生lock变更已清理。"},
+        "java-api-style": {"status":"checked","reason":"后端15生产文件IDEA Reformat并编译；前端保持现有格式未用IDEA，类型/locale与注释同步。"},
+        "logging-exception-safety": {"status":"checked","reason":"保存/预检/导航失败真实可见，未知和部分完成不静默，无敏感正文日志。"},
+        "toc-interaction": {"status":"checked","reason":"默认选择、筛选弹层、思考渲染、摘要和成功静默均按ToC规格；真实浏览器验收尚未执行。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"保存代次与RunStore精确身份防止跨任务/错位放行，无AI会话数据库、无新Redis键或协议通道。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"Markdown沿用净化/未闭合围栏，文本与思考原值保留，不新增截断/转码。"},
+        "verification-review": {"status":"checked","reason":"各批独立审查与整分支终审均Yes；前端npm run build和后端test-compile通过。早期批次1部分前端按文件执行已如实记录，返修新增均单方法；真实服务/浏览器/模型回归NOT_RUN。"}
+      }
     }
   ]
 }

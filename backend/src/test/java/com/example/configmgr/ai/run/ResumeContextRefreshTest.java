@@ -429,21 +429,21 @@ class ResumeContextRefreshTest {
 	}
 
 	/**
-	 * <b>续跑槽位重算</b>（返修：旧 taskSlots 不得覆盖挂起期间的页面事实）：用户在挂起期把勾选全部
-	 * 取消（页面显式空 + 已同步），快照里却还留着旧槽位 CURRENCY —— 续跑必须重算，显式空仍是权威空。
+	 * <b>续跑槽位重算</b>：已持久化的显式空集（{@code selectionInitialized=true}）优先于页面的
+	 * 瞬时勾选与快照里的旧槽位；续跑重算后旧槽位不得复活页面值。
 	 */
 	@Test
-	void resumedSlotsFollowLatestPageFactsAndDropStaleTaskSlots() {
+	void resumedSlotsFollowPersistedSelectionOverPageFacts() {
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
-		Task task = task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE,
-				"CURRENCY");
+		Task task = task(42L, Task.TaskType.EXPORT, "EXPORT", Task.TaskStatus.ACTIVE);
+		task.setSettingsJson("{\"selectionInitialized\":true}");
 		this.taskState.set(task);
 		when(this.taskService.findById(42L)).thenReturn(task);
 		seedSuspendedRun(List.of(entry("call-select-empty", "select_definitions", "{\"codes\":[]}",
 				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire(),
 				"前端已执行：select_definitions")));
 		seedSuspendedContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE",
-				Map.of("pageId", "export", "selectedDefs", List.of(), "selectionSynced", true,
+				Map.of("pageId", "export", "selectedDefs", List.of("CURRENCY"), "selectionSynced", true,
 						TaskSlots.EXTRA_KEY,
 						new TaskSlots("EXPORT", List.of("CURRENCY")).toMap())));
 		settleApprovedEntries();
@@ -452,7 +452,8 @@ class ResumeContextRefreshTest {
 
 		AiContext drive = contextOfDriveResumed();
 		assertThat(TaskSlots.fromExtra(drive.getExtra()).defCodes())
-			.as("页面显式空 + 已同步 ⇒ 权威空，旧槽位/任务条目都不得复活").isEmpty();
+			.as("已持久化显式空 ⇒ 权威空，页面瞬时值与旧槽位都不得复活").isEmpty();
+		assertThat(TaskSlots.fromExtra(drive.getExtra()).selectionInitialized()).isTrue();
 		assertThat(TaskSlots.fromExtra(AiContext.fromMap(this.store.get(RUN_ID).getContext()).getExtra()).defCodes())
 			.as("重算结果写回快照").isEmpty();
 	}

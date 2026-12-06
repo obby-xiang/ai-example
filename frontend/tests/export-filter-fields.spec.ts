@@ -163,6 +163,25 @@ describe('ExportFilterFields', () => {
     ])
   })
 
+  it('forwards the popper append target to the shared tax unit select', async () => {
+    optionApi.taxUnits.mockResolvedValue(taxUnits)
+    const wrapper = mount(ExportFilterFields, {
+      props: {
+        schema: commonTaxUnitSchema,
+        modelValue: [
+          { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } },
+          { defCode: 'MERP_HTAX_SS_050', conditions: {} }
+        ]
+      }
+    })
+    await flushPromises()
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('appendTo')).toBe('body')
+
+    const popper = document.createElement('div')
+    await wrapper.setProps({ appendTo: popper })
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('appendTo')).toBe(popper)
+  })
+
   it('validates a common tax unit selection against the single loaded catalog', async () => {
     optionApi.taxUnits.mockResolvedValue(taxUnits)
     const wrapper = mount(ExportFilterFields, {

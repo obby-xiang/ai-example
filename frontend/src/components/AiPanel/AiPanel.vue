@@ -429,9 +429,15 @@
                             :data-testid="'reasoning-body-' + block.id"
                         >
                           <div
-                              :class="['max-h-[min(280px,35vh)] overflow-y-auto whitespace-pre-wrap break-words text-[12.6px] leading-[1.7] text-[#57606a]', SCROLLBAR_CLASS]"
-                              :data-testid="'reasoning-scroll-' + block.id">{{ part.text }}
-                          </div>
+                              :ref="reasoningScrollRefFor(block.id)"
+                              :class="['md-body max-h-[min(280px,35vh)] overflow-y-auto break-words text-[12.6px] leading-[1.7] text-[#57606a]', SCROLLBAR_CLASS]"
+                              :data-testid="'reasoning-scroll-' + block.id"
+                              :data-expanded="isBlockExpanded(block) ? 'true' : 'false'"
+                              :data-streaming="part.streaming ? 'true' : 'false'"
+                              @scroll="onReasoningScroll(block.id)"
+                              @click="onMdBodyClick"
+                              v-html="markdownHtml(m, block)"
+                          ></div>
                         </div>
                       </article>
                       <template v-else-if="part.kind === 'tool'">
@@ -1052,7 +1058,7 @@
                    的位置插入，绝不做顶部固定**（位置 static，非 fixed/sticky）——故挂在「出错那一轮」的
                    消息上（store 写 `m.errorCard`），紧随该轮元信息行渲染，与顶部 Alert 族互不替代：
                    409 SESSION_BUSY / 503 挂起池饱和 / 503 AI 不可用走各自的顶部 Alert（不重复出卡），
-                   本卡只承载「本轮出错」的三变体分派（429 红 / 内容过滤灰 / 上下文超限蓝）+
+                   本卡只承载「本轮未完成」的三变体分派（429 红 / 内容过滤灰 / 上下文超限蓝）+
                    未分类故障的通用红卡。分类与文案见 utils/error-card.ts。 -->
               <div
                   v-if="m.errorCard"
@@ -1408,7 +1414,8 @@
  * 块间距统一为 Markdown→卡 16px、卡→卡 10px、卡→Markdown 12px；
  * 原始 JSON、轮次标识与机器诊断原文不上用户卡面。
  */
-import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch} from 'vue'
+import type {ComponentPublicInstance} from 'vue'
 import {head} from 'lodash'
 import {ArrowRight} from '@element-plus/icons-vue'
 import {useAiStore} from '@/stores/ai'
@@ -2894,13 +2901,13 @@ function historyMarkdownHtml(message: ChatMessage, blockKey: string, text: strin
 function markdownHtml(message: ChatMessage, block: Block): string {
   markdownHtmlCalls += 1
   const part = head(block.parts)
-  if (part?.kind !== 'text') {
+  if (part?.kind !== 'text' && part?.kind !== 'reasoning') {
     return ''
   }
-  const text = projectDisplayText(part.text)
+  const text = part.kind === 'text' ? projectDisplayText(part.text) : part.text
   const blockKey = `${message.id}:${part.seg}`
   const localeKey = currentLocaleKey()
-  return message.streaming
+  return part.streaming
       ? streamingMarkdownHtml(message, blockKey, text, localeKey)
       : historyMarkdownHtml(message, blockKey, text, localeKey)
 }
@@ -3778,8 +3785,144 @@ function isReadOnlyLike(part: ToolPart): boolean {
   return !hasIndependentCardHeader(part) && (isReadOnlyCard(part) || isFormAwaitingOutcome(part))
 }
 
+/**
+ * #3：每张思考卡独立滚动状态（key = block.id）。
+ * `pinTop` 记录程序化钉底的落点，±1px 的 scroll 回声不翻转跟随闸。
+ */
+interface ReasoningScrollState {
+  element: HTMLElement | null
+  follow: boolean
+  pinTop: number | null
+  streaming: boolean
+  lastHeight: number
+}
+
+type ReasoningScrollRef = (element: Element | ComponentPublicInstance | null) => void
+const reasoningScrollStates = new Map<string, ReasoningScrollState>()
+const reasoningScrollRefs = new Map<string, ReasoningScrollRef>()
+
+function ensureReasoningScrollState(blockId: string): ReasoningScrollState {
+  let state = reasoningScrollStates.get(blockId)
+  if (state === undefined) {
+    state = {element: null, follow: false, pinTop: null, streaming: false, lastHeight: 0}
+    reasoningScrollStates.set(blockId, state)
+  }
+  return state
+}
+
+// 同一 block.id 复用同一个 ref 函数，避免每次渲染都被当成新 ref 而先清空 element。
+function reasoningScrollRefFor(blockId: string): ReasoningScrollRef {
+  let refFn = reasoningScrollRefs.get(blockId)
+  if (refFn === undefined) {
+    refFn = (element) => {
+      const state = ensureReasoningScrollState(blockId)
+      const previous = state.element
+      state.element = element instanceof HTMLElement ? element : null
+      if (state.element === null) {
+        reasoningScrollStates.delete(blockId)
+        reasoningScrollRefs.delete(blockId)
+        return
+      }
+      if (state.element !== previous) {
+        state.lastHeight = state.element.scrollHeight
+      }
+    }
+    reasoningScrollRefs.set(blockId, refFn)
+  }
+  return refFn
+}
+
+function pinReasoningToBottom(blockId: string): void {
+  const state = reasoningScrollStates.get(blockId)
+  const element = state?.element
+  if (state === undefined || !element) {
+    return
+  }
+  element.scrollTop = Math.max(0, element.scrollHeight - element.clientHeight)
+  state.pinTop = element.scrollTop
+  state.follow = true
+  state.lastHeight = element.scrollHeight
+}
+
+// 卡内滚动：离底 ≥32px 暂停跟随，回到 <32px 恢复；钉底回声不改变跟随态。
+function onReasoningScroll(blockId: string): void {
+  const state = reasoningScrollStates.get(blockId)
+  const element = state?.element
+  if (state === undefined || !element) {
+    return
+  }
+  const echo = state.pinTop !== null && Math.abs(element.scrollTop - state.pinTop) <= 1
+  if (echo && state.follow) {
+    return
+  }
+  state.pinTop = null
+  state.follow = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_THRESHOLD_PX
+}
+
+// 展开：流式中贴底并恢复跟随；已完成则从顶部开始（follow=false）。
+function onReasoningExpanded(blockId: string, streaming: boolean): void {
+  const state = ensureReasoningScrollState(blockId)
+  if (streaming) {
+    state.streaming = true
+    state.follow = true
+    state.pinTop = null
+    void nextTick(() => {
+      pinReasoningToBottom(blockId)
+    })
+    return
+  }
+  state.streaming = false
+  state.follow = false
+  state.pinTop = null
+  void nextTick(() => {
+    const current = reasoningScrollStates.get(blockId)
+    if (current?.element) {
+      current.element.scrollTop = 0
+      current.lastHeight = current.element.scrollHeight
+    }
+  })
+}
+
+// DOM 补丁后同步：仅"展开 + 流式 + 仍跟随"的卡在内容增长时钉底；流式结束立即停止跟随。
+function syncReasoningScrolls(): void {
+  for (const [blockId, state] of reasoningScrollStates) {
+    const element = state.element
+    if (element === null) {
+      continue
+    }
+    const expanded = element.dataset.expanded === 'true'
+    const streaming = element.dataset.streaming === 'true'
+    const stopped = state.streaming && !streaming
+    state.streaming = streaming
+    if (stopped) {
+      state.follow = false
+      state.pinTop = null
+      state.lastHeight = element.scrollHeight
+      continue
+    }
+    const height = element.scrollHeight
+    const grew = height > state.lastHeight
+    state.lastHeight = height
+    if (grew && expanded && streaming && state.follow) {
+      pinReasoningToBottom(blockId)
+    }
+  }
+}
+
+onUpdated(syncReasoningScrolls)
+
 function toggleBlock(block: Block): void {
-  ai.setBlockExpanded(block.id, !isBlockExpanded(block))
+  const expanded = !isBlockExpanded(block)
+  ai.setBlockExpanded(block.id, expanded)
+  const part = block.parts[0]
+  if (part?.kind !== 'reasoning') {
+    return
+  }
+  if (expanded) {
+    onReasoningExpanded(block.id, part.streaming)
+    return
+  }
+  ensureReasoningScrollState(block.id).pinTop = null
 }
 
 /**
@@ -3819,6 +3962,10 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
         part.originalChars,
         part.returnedChars
     )
+    // 与正文同口径：流式思考也必须并入 75ms 防抖的落地信号，否则停吐后的末帧被 v-memo 跳过。
+    if (part.streaming) {
+      deps.push(mdStreamTick.value)
+    }
     return deps
   }
   if (part.kind === 'event') {
@@ -4682,6 +4829,11 @@ function gateRows(part: ToolPart): FieldRow[] {
           if (!rows.some((existing) => existing.key === row.key)) {
             rows.push(row)
           }
+        }
+        const configSummary = preflight.configSummary?.trim()
+        if (configSummary) {
+          rows = rows.filter((row) => row.key !== 'defCodes')
+          rows.push({key: 'defCodes', label: cardFieldLabel('defCodes'), value: configSummary})
         }
         const conditionSummary = preflight.conditionSummary?.trim()
         if (conditionSummary) {

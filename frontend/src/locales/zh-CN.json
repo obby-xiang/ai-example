@@ -60,7 +60,7 @@
           "action": "开新会话"
         },
         "generic": {
-          "title": "本轮出错"
+          "title": "本轮未完成"
         },
         "emptyReply": {
           "title": "本轮没有返回内容",
@@ -119,7 +119,7 @@
           "guide": "请在上方选择租户与用户后重试。"
         },
         "summary": {
-          "generic": "本轮没有正常完成。",
+          "generic": "本轮未能完成，请重试。",
           "quota": "这次请求被限流或超出了配额。",
           "filter": "这次请求被安全策略拦截了。",
           "context": "本轮对话已超出模型能处理的最大长度。",
@@ -185,6 +185,7 @@
       "toolSubmitFailed": "操作结果提交失败",
       "startJobSyncFailed": "作业已启动，可重新打开任务查看进度。",
       "startJobSyncFailedReason": "作业 #{jobId} 已启动，但页面未能同步该作业：{reason}",
+      "exportStartedNavFailed": "作业已启动，但页面未能打开",
       "sheetLargePlan": "本次将修改 {rows} 行 / {cells} 格（超过 200 行）：请先勾选「我了解影响范围」再点「应用」。",
       "sessionIssueFailed": "对话暂时无法开始，请重试。",
       "directoryFailed": "暂时无法确认账号身份，请重试。",
@@ -412,6 +413,9 @@
         "empty": "暂无可选项",
         "retry": "重试"
       },
+      "definitionSelection": {
+        "unavailable": "配置定义加载失败或与当前表单不一致，请重试"
+      },
       "cancel": "取消",
       "submit": "提交",
       "submitting": "提交中…",
@@ -488,7 +492,7 @@
       },
       "identity": "身份",
       "identityUnavailable": "暂时无法确认账号身份，发送已暂停。",
-      "identityNotReady": "会话未就绪：暂未取得会话号，发送已暂停",
+      "identityNotReady": "连接尚未准备好，发送已暂停",
       "identityRetry": "重试",
       "collapse": "收起",
       "breathing": "工作中…",
@@ -529,7 +533,7 @@
         "note": "对话只留本页签浏览器镜像与服务端 24 小时滑动记忆窗口，刷新可恢复、没有长期归档。"
       },
       "thinking": "思考过程",
-      "thinkingLive": "思考中",
+      "thinkingLive": "思考中…",
       "thinkingSeconds": "{seconds} 秒",
       "preflightPrefix": "本次操作未执行，请先完成以下准备：",
       "preflightReasons": {
@@ -545,8 +549,8 @@
         "UPSTREAM_FAILED": "上一个步骤没有成功，这一步没有执行；AI 会用已有信息继续回答。",
         "CREATE_TASK_TURN_LIMIT": "同一轮只允许创建一次任务，这一次没有再创建；需要新任务请在下一轮提出。",
         "CREATE_TASK_TURN_LIMIT_WITH_ID": "本轮已创建任务 #{id}；同一轮只允许创建一次任务，这一次没有再创建。",
-        "CREATE_TASK_SUCCESS": "任务 #{id} 已创建，尚未启动作业；后续由你决定是否配置",
-        "CREATE_TASK_CREATE_ONLY": "任务 #{id} 已创建，未自动打开向导，也未启动作业；以后可继续配置",
+        "CREATE_TASK_SUCCESS": "任务 #{id} 已创建，可以继续配置",
+        "CREATE_TASK_CREATE_ONLY": "任务 #{id} 已创建，可以稍后配置",
         "RESOURCE_LOCKED": "该任务已有作业在执行，本次未执行；请等待作业结束后再试。",
         "TOOL_KIND_MISMATCH": "这一步没有执行；该操作需要由当前页面完成。",
         "SHEET_DISABLED": "表格功能已被管理员关闭，这一步没有执行。",
@@ -596,8 +600,8 @@
       "dismiss": "关闭",
       "turnUnconfirmed": "本轮结果未能确认",
       "turnUnconfirmedHint": "上一轮结果尚未确认，请重新核对；核对完成前暂不能发送。",
-      "recoveryGap": "部分内容未能完整恢复",
-      "recoveryGapHint": "更早的部分内容已无法恢复，你仍可继续提问。",
+      "recoveryGap": "部分内容缺失",
+      "recoveryGapHint": "更早的部分内容已无法显示，你仍可继续提问。",
       "transcriptDegradedHint": "已保留当前内容，部分历史记录未能自动恢复。",
       "compactionEvent": "已压缩上下文",
       "compactionEventAria": "此处上下文已压缩，更早的内容以摘要保留",
@@ -607,8 +611,8 @@
       "compactingMessageElapsed": "压缩中… · 已用 {seconds} 秒",
       "compactingMessageAria": "正在压缩上下文",
       "compactionFinishedAria": "上下文压缩完成",
-      "historyLoadFailed": "历史恢复失败",
-      "recoveryFailed": "会话恢复失败",
+      "historyLoadFailed": "更早的对话未能加载",
+      "recoveryFailed": "对话未能继续",
       "reviewRecovery": "重新核对",
       "retryRecovery": "重试",
       "loadErrorNetwork": "网络不可达，没能从服务端读取本会话状态。",
@@ -1292,6 +1296,7 @@
     },
     "defs": {
       "searchPlaceholder": "搜索编码 / 名称",
+      "index": "序号",
       "code": "编码",
       "name": "名称",
       "level": "层级",
@@ -1526,7 +1531,7 @@
         "downloadedWithNote": "已下载 {name}（{origin}；{rows}）",
         "sourceGrid": "内容为在线编辑后的当前表格",
         "sourceServerFallback": "该标签未载入，已回落服务端导出文件",
-        "serverRowsZero": "服务端记录 0 行（真实空结果）",
+        "serverRowsZero": "没有符合条件的数据（0 行）",
         "serverRows": "服务端记录 {count} 行",
         "zipBatchFailed": "打包下载失败：{count} 个文件均未下载（不会产出残缺 zip）—— {reason}",
         "saveBlockedByLists": "导出结果/作业清单读取失败（{reason}），无法确认服务端文件，本次未保存任何编辑。请先点「重试读取」，读成功后再保存",
@@ -1743,8 +1748,8 @@
     }
   },
   "exportFilter": {
-    "allDataHint": "不填写筛选条件时导出全部数据。",
-    "commonFilters": "公共筛选",
+    "allDataHint": "未填写条件时，导出全部数据。",
+    "commonFilters": "通用条件",
     "allDataOption": "全部数据",
     "optionsLoading": "正在加载选项…",
     "optionsError": "选项未能加载，已填写的内容保留。",
@@ -1752,12 +1757,12 @@
     "currentSelection": "当前值：{value}",
     "required": "请填写{label}。",
     "invalidOption": "当前值 {value} 不在可用选项中，请重新选择。",
-    "launchTitle": "筛选并启动导出",
+    "launchTitle": "确认条件并开始导出",
     "cancel": "取消",
     "launch": "启动导出",
     "launching": "正在启动…",
     "launchFailed": "导出未能启动，已填写的内容保留。请重试。",
-    "schemaLoadFailed": "筛选配置未能加载，请重试。"
+    "schemaLoadFailed": "筛选配置未能加载，已填内容保留，请重试。"
   },
   "markdown": {
     "copyCode": "复制代码",

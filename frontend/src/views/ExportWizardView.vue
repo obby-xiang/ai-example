@@ -32,7 +32,9 @@
       </el-alert>
       <div ref="aiExportSelectDefsRef">
         <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
-                     ai-ref-prefix="export.selectDefs"/>
+                     :show-meta="false"
+                     ai-ref-prefix="export.selectDefs"
+                     @update:model-value="onUserSelectionChanged"/>
       </div>
       <div class="mt-2.5 text-[13px] text-[#909399]">
         {{ t('views.export.selectedSummary', {count: selectedDefs.length}) }}
@@ -139,7 +141,7 @@ import {useI18n} from 'vue-i18n'
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
-import {head, uniq} from 'lodash'
+import {debounce, head, uniq} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import JobProgress from '@/components/JobProgress.vue'
@@ -153,7 +155,7 @@ import {registerPageHandler, unregisterPageHandler, useWorkspaceStore} from '@/s
 import {noteAiPage, registerAiRegion, unregisterAiRegion} from '@/utils/ai-regions'
 import type {ConfigDefinition, ConfigField} from '@/types/definition'
 import type {Job, ValidationIssue} from '@/types/job'
-import {TaskSteps, type Task, type TaskFile} from '@/types/task'
+import {readSelectionInitialized, TaskSteps, type Task, type TaskFile} from '@/types/task'
 import {type WorkspaceActionSource} from '@/types/tools'
 import {
   downloadBlob,
@@ -226,6 +228,13 @@ const creatingTask = ref(false)
 
 const stepIndex = ref(0)
 const selectedDefs = ref<string[]>([])
+/**
+ * 选择是否已初始化（本页派生事实，不是新存储）。
+ *
+ * 恢复自服务端：`settingsJson.selectionInitialized` 或已有非空条目；用户/AI 明确改选、清空后置真。
+ * 默认全选**不**置真，也不写库。显式空集因此能在刷新后保持为空，而不会被再次默认全选。
+ */
+const selectionInitialized = ref(false)
 /**
  * 任务详情是否已**应用**到本页（选中集 / 步骤 / 状态已按服务端事实恢复并 `enterPage`）。
  *
@@ -438,8 +447,8 @@ const jobErrorMessage = computed(() => {
  * 真实变化（手动勾选/减选、AI handler）才写入，并记入 `recentActions` 供模型感知。
  *
  * 比较按**集合**（顺序不敏感，裁决⑤）：同一集合仅顺序不同（表格行序 vs 任务 items 序）不算变化。
- * 本函数**不**调 `tasksApi.selectDefs`：逐个勾选都落库会把后端 `currentStep` 回退到该类型的首步
- * （导出 SELECT_DEFS / 导入 UPLOAD，遗留 L-1），落库仍只发生在切步时的 `persistStepData`。
+ * 本函数**不**直接调 `tasksApi.selectDefs`：选中集由 `scheduleSelectionSave` 的防抖保存与
+ * 切步/打开筛选前的 `persistStepData` 统一串行落库；这里只同步工作区展示事实。
  */
 function syncSelectedDefsToWorkspace(source: WorkspaceActionSource = 'UI'): void {
   const codes = [...selectedDefs.value]
@@ -448,6 +457,262 @@ function syncSelectedDefsToWorkspace(source: WorkspaceActionSource = 'UI'): void
     return
   }
   workspace.setSelectedDefs(codes, 'REPLACE', source)
+}
+
+/** 用户改选的防抖保存窗口（只服务编辑体验；最终权威仍以保存成功的服务端事实为准）。 */
+const SELECTION_SAVE_DEBOUNCE_MS = 500
+
+/**
+ * 一次改选保存的结构化结局。
+ *
+ * <p>区分"服务端已写入的快照"与"完成后页面上的最新编辑"：`savedCodes` 是真正落库的编码快照，
+ * `currentCodes`/`hasLaterEdits` 表示保存完成时是否还有更晚的未保存编辑。`persisted` 一旦为真，
+ * 调用方不得再声称"未写入"（即使随后任务切换、作废或详情刷新失败）。
+ */
+interface SelectionPersistResult {
+  ok: boolean
+  /** HTTP 已成功写入服务端（即使随后任务切换/停止/详情刷新失败）。 */
+  persisted?: boolean
+  /** 写前因任务/代次变化而跳过，未发请求。 */
+  skipped?: boolean
+  /** 写入后到完成期间任务已切换。 */
+  taskSwitched?: boolean
+  /** 写入成功但任务详情刷新失败（服务端事实已保存）。 */
+  refreshFailed?: boolean
+  /** 已写入的编码快照（按顺序）。 */
+  savedCodes?: string[]
+  /** 保存完成时页面上的最新编码（可能含更晚的未保存编辑）。 */
+  currentCodes?: string[]
+  /** 完成后仍有比 `savedCodes` 更晚的未保存编辑。 */
+  hasLaterEdits?: boolean
+  /** 本次是否把页面/工作区同步为保存快照。 */
+  workspaceSynced?: boolean
+  /** 本次保存因预算/停止被作废（但 HTTP 可能已成功）。 */
+  abandoned?: boolean
+  reason?: string
+  displayReason?: string
+}
+
+function sameCodeSnapshot(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((code, index) => code === right[index])
+}
+
+/** 串行化改选保存；每个排队项固定 task + 代次 + 编码快照。 */
+let selectionSaveChain: Promise<void> = Promise.resolve()
+
+/**
+ * 保存一个**固定快照**。进入 HTTP 前再复检代次/任务：排队期间已切换则不发请求，
+ * 避免把新任务的选择写成旧任务的条目。
+ */
+async function persistSelectionSnapshot(
+    snapshot: { taskId: string; generation: number; codes: string[] },
+    guard?: () => boolean
+): Promise<SelectionPersistResult> {
+  if (snapshot.generation !== taskGeneration || snapshot.taskId !== taskId.value) {
+    return {ok: false, skipped: true, reason: '任务已切换，本次未保存'}
+  }
+  if (!taskDetailReady.value) {
+    return {ok: false, reason: '任务详情尚未恢复，本次未保存', displayReason: t('views.export.msg.taskLoadFailed')}
+  }
+  persisting.value = true
+  try {
+    try {
+      await tasksApi.selectDefs(snapshot.taskId, [...snapshot.codes])
+    } catch (error) {
+      const displayReason = userFacingErrorText(error, t('api.error.safeUnknown'))
+      const switched = snapshot.generation !== taskGeneration || snapshot.taskId !== taskId.value
+      if (switched) {
+        return {ok: false, taskSwitched: true, reason: '任务已切换，本次保存结局未知', displayReason: t('views.export.msg.saveAborted')}
+      }
+      ElMessage.error(displayReason)
+      return {ok: false, reason: `配置选择保存失败（${displayReason}），本次未完成落库`, displayReason}
+    }
+
+    const savedCodes = [...snapshot.codes]
+    // 每个 await 之后再取页面最新值：getTask 期间用户仍可能继续编辑。
+    const stateAfter = (): { currentCodes: string[]; hasLaterEdits: boolean } => {
+      const currentCodes = [...selectedDefs.value]
+      return {
+        currentCodes,
+        hasLaterEdits: !sameCodeSnapshot(savedCodes, currentCodes)
+      }
+    }
+    const switchedAfterWrite = snapshot.generation !== taskGeneration || snapshot.taskId !== taskId.value
+    if (switchedAfterWrite) {
+      return {
+        ok: true,
+        persisted: true,
+        taskSwitched: true,
+        workspaceSynced: false,
+        savedCodes,
+        ...stateAfter()
+      }
+    }
+    try {
+      const refreshed = await tasksApi.getTask(snapshot.taskId)
+      if (snapshot.generation === taskGeneration && snapshot.taskId === taskId.value) {
+        task.value = refreshed
+      }
+    } catch (error) {
+      logCaughtError(error, 'export-wizard:request')
+      return {
+        ok: true,
+        persisted: true,
+        refreshFailed: true,
+        workspaceSynced: false,
+        savedCodes,
+        ...stateAfter(),
+        reason: '配置选择已保存，但任务详情刷新失败'
+      }
+    }
+    const switchedAfterRefresh = snapshot.generation !== taskGeneration || snapshot.taskId !== taskId.value
+    if (switchedAfterRefresh) {
+      return {
+        ok: true,
+        persisted: true,
+        taskSwitched: true,
+        workspaceSynced: false,
+        savedCodes,
+        ...stateAfter()
+      }
+    }
+    const {currentCodes, hasLaterEdits} = stateAfter()
+    if (guard?.() === true) {
+      return {
+        ok: true,
+        persisted: true,
+        abandoned: true,
+        workspaceSynced: false,
+        savedCodes,
+        currentCodes,
+        hasLaterEdits
+      }
+    }
+    if (!hasLaterEdits) {
+      syncSelectedDefsToWorkspace()
+    }
+    return {
+      ok: true,
+      persisted: true,
+      workspaceSynced: !hasLaterEdits,
+      savedCodes,
+      currentCodes,
+      hasLaterEdits
+    }
+  } finally {
+    if (snapshot.generation === taskGeneration) {
+      persisting.value = false
+    }
+  }
+}
+
+/** 把快照排入统一串行链；执行前再次复检任务/代次。 */
+function enqueueSelectionSave(
+    snapshot: { taskId: string; generation: number; codes: string[] },
+    guard?: () => boolean
+): Promise<SelectionPersistResult> {
+  const run = selectionSaveChain.then(() => {
+    if (snapshot.generation !== taskGeneration || snapshot.taskId !== taskId.value) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: '任务已切换，本次未保存'
+      } as SelectionPersistResult
+    }
+    return persistSelectionSnapshot(snapshot, guard)
+  })
+  selectionSaveChain = run.then(() => undefined, () => undefined)
+  return run
+}
+
+/**
+ * 保存页面当前选择，并在保存期间仍有更晚编辑时补存最新快照（最多 3 轮）。
+ * 每轮都先取消待触发的防抖，避免旧防抖在显式保存之后又把更早的编辑写回去。
+ */
+async function persistCurrentSelectionStable(
+    generation: number,
+    forTask: string | null,
+    guard?: () => boolean
+): Promise<SelectionPersistResult> {
+  if (forTask === null) {
+    return {ok: true}
+  }
+  let result: SelectionPersistResult = {ok: false, reason: '保存配置选择失败'}
+  for (let attempt = 0; attempt < 3; attempt++) {
+    cancelScheduledSelectionSave()
+    if (generation !== taskGeneration || forTask !== taskId.value) {
+      return {ok: false, skipped: true, reason: '任务已切换，本次未保存'}
+    }
+    result = await enqueueSelectionSave(
+        {taskId: forTask, generation, codes: [...selectedDefs.value]},
+        guard
+    )
+    if (!result.ok || !result.hasLaterEdits || result.abandoned || result.taskSwitched) {
+      return result
+    }
+  }
+  return result
+}
+
+/**
+ * 改选后的防抖保存（lodash trailing）：到点才固定当时的 task + 代次 + 编码快照，
+ * 之后由统一串行链保存；失败由 `persistSelectionSnapshot` 真实警告并保留本地编辑。
+ */
+const scheduleSelectionSave = debounce(() => {
+  const generation = taskGeneration
+  const forTask = taskId.value
+  // 只在该步可编辑时落库：执行步或作业在途时改选不得覆盖正在使用的条目。
+  if (forTask === null || !taskDetailReady.value || isReadOnly.value || stepIndex.value !== 0 || jobRunning.value) {
+    return
+  }
+  void enqueueSelectionSave({taskId: forTask, generation, codes: [...selectedDefs.value]})
+}, SELECTION_SAVE_DEBOUNCE_MS)
+
+function cancelScheduledSelectionSave(): void {
+  scheduleSelectionSave.cancel()
+}
+
+/** 切步/打开筛选前等在途的改选保存先落定，再按当前最新值保存一次。 */
+async function waitForSelectionSave(): Promise<void> {
+  cancelScheduledSelectionSave()
+  await selectionSaveChain
+}
+
+/**
+ * 用户手点勾选（`DefSelector` 的 `update:modelValue`）。
+ *
+ * 程序性恢复与默认全选不经过这里，所以不会把“系统默认”误记成“用户已初始化”。
+ * 置真后走防抖真实保存；保存失败保留本地编辑并警告（见 `persistStepData`）。
+ */
+function onUserSelectionChanged(codes: readonly string[]): void {
+  if (isReadOnly.value || taskId.value === null) {
+    return
+  }
+  selectedDefs.value = [...codes]
+  selectionInitialized.value = true
+  workspace.setSelectionInitialized(true)
+  syncSelectedDefsToWorkspace()
+  scheduleSelectionSave()
+}
+
+/**
+ * 未初始化时的默认全选：只在新任务、详情就绪、条目为空、定义已加载、只读为假且用户未操作时生效。
+ * 默认值**不写库**，也不把 `selectionInitialized` 置真。
+ */
+function applyDefaultSelectionIfDue(): void {
+  if (selectionInitialized.value || taskId.value === null || !taskDetailReady.value) {
+    return
+  }
+  if (isReadOnly.value || defsLoading.value || defs.value.length === 0) {
+    return
+  }
+  if (stepIndex.value !== 0 || selectedDefs.value.length > 0) {
+    return
+  }
+  const codes = defs.value.map((definition) => definition.code)
+  selectedDefs.value = codes
+  // 系统默认不是用户动作：只同步工作区事实，不记 recentActions（watch 随后相等短路）。
+  workspace.selectedDefs = [...codes]
 }
 
 function readTaskId(): string | null {
@@ -627,6 +892,7 @@ let inFlightTaskLoad: { generation: number; taskId: string; promise: Promise<Tas
 function restoreExportTaskState(loaded: Task): void {
   task.value = loaded
   selectedDefs.value = (loaded.items ?? []).map((item) => item.defCode)
+  selectionInitialized.value = readSelectionInitialized(loaded) || selectedDefs.value.length > 0
   const restoredStep = STEP_KEYS.indexOf(loaded.currentStep as (typeof STEP_KEYS)[number])
   stepIndex.value = restoredStep >= 0 ? restoredStep : 0
   workspace.enterPage({
@@ -636,7 +902,8 @@ function restoreExportTaskState(loaded: Task): void {
     step: STEP_KEYS[stepIndex.value],
     taskId: taskId.value,
     taskStatus: loaded.status,
-    selectedDefs: [...selectedDefs.value]
+    selectedDefs: [...selectedDefs.value],
+    selectionInitialized: selectionInitialized.value
   })
 }
 
@@ -849,6 +1116,8 @@ async function retryLoadLists(): Promise<void> {
  */
 function resetTaskScopedState(): void {
   filterLaunchOpen.value = false
+  // 换任务：旧任务的待触发防抖一律作废，不能在新任务上保存旧任务的选择。
+  cancelScheduledSelectionSave()
   taskGeneration += 1
   // 换任务 = 详情重新起飞：在新任务 `enterPage` 之前，本页不得对外的"详情已应用"作任何背书
   taskDetailReady.value = false
@@ -979,7 +1248,12 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
   // D7：先落库当前步数据再切步 —— persist 失败时界面必须停在原步（阻断推进）。
   const persisted = await persistStepData(generation, forTask, guard)
   if (generation !== taskGeneration) {
-    return {ok: false, reason: '任务已切换，本次未推进步骤'}
+    return {
+      ok: false,
+      reason: persisted.persisted
+          ? '任务已切换，本次未推进步骤（配置选择已保存到原任务）'
+          : '任务已切换，本次未推进步骤'
+    }
   }
   if (!persisted.ok) {
     return {
@@ -1062,6 +1336,54 @@ async function syncStepToBackend(
   }
 }
 
+/**
+ * 保存当前选择并立即打开筛选（**不**切步、不发步骤 PUT）。
+ *
+ * 顺序是硬要求：非空校验 → `persistStepData`/`selectDefs` 成功 → 打开筛选。
+ * 保存仍在途或失败时不得打开；取消只关窗，任务仍停在 SELECT_DEFS。
+ */
+async function saveSelectionAndOpenFilter(guard?: () => boolean): Promise<StepAdvanceOutcome> {
+  if (selectedDefs.value.length === 0) {
+    return {
+      ok: false,
+      reason: '未选择任何配置项',
+      displayReason: t('views.export.msg.pickAtLeastOne')
+    }
+  }
+  const generation = taskGeneration
+  const forTask = taskId.value
+  await waitForSelectionSave()
+  if (generation !== taskGeneration || forTask !== taskId.value) {
+    return {ok: false, reason: '任务已切换，本次未打开筛选'}
+  }
+  const persisted = await persistCurrentSelectionStable(generation, forTask, guard)
+  if (generation !== taskGeneration || forTask !== taskId.value) {
+    return {
+      ok: false,
+      reason: persisted.persisted
+          ? '任务已切换，配置选择已保存到原任务，本次未打开筛选'
+          : '任务已切换，本次未打开筛选'
+    }
+  }
+  if (!persisted.ok) {
+    return {
+      ok: false,
+      reason: persisted.reason ?? '保存配置选择失败',
+      displayReason: persisted.displayReason
+    }
+  }
+  if (persisted.abandoned || guard?.() === true) {
+    return {ok: false, reason: '前端工具预算已到点或本轮已停止：选择已保存，筛选未打开'}
+  }
+  if (persisted.hasLaterEdits) {
+    return {ok: false, reason: '选择仍在变化，本次未打开筛选，请重试'}
+  }
+  selectionInitialized.value = true
+  workspace.setSelectionInitialized(true)
+  filterLaunchOpen.value = true
+  return {ok: true}
+}
+
 async function nextStep(): Promise<void> {
   if (!taskDetailReady.value && taskId.value !== null) {
     const generation = taskGeneration
@@ -1075,80 +1397,73 @@ async function nextStep(): Promise<void> {
       return
     }
   }
-  if (stepIndex.value === 0 && selectedDefs.value.length === 0) {
-    ElMessage.warning(t('views.export.msg.pickAtLeastOne'))
+  if (stepIndex.value === 0) {
+    const opened = await saveSelectionAndOpenFilter()
+    if (!opened.ok) {
+      ElMessage.warning(opened.displayReason ?? opened.reason ?? t('api.error.safeUnknown'))
+    }
     return
   }
-  const openFilter = stepIndex.value === 0
   const outcome = await goStep(stepIndex.value + 1)
   if (!outcome.ok) {
     ElMessage.warning(outcome.displayReason ?? outcome.reason ?? t('api.error.safeUnknown'))
-    return
-  }
-  if (openFilter) {
-    filterLaunchOpen.value = true
   }
 }
 
 /**
  * 配置选择落库（后端是选中集的权威存储；筛选输入只由启动确认卡冻结）。返回结构化结局。
  *
- * 任务号与代次都在**入口捕获**：落库跨多个 await，实时读 `taskId.value` 会在"落库途中换任务"时
- * 把 A 的选中集写到 B（I2）。代次变了即中止并如实回报，调用方不得据此建作业。
+ * <p>任务号与代次在**入口固定**，并交给统一串行链；每个排队项都带自己的编码快照，写前复检
+ * 代次/任务，绝不把新任务的选择写到旧任务。保存期间仍有更晚编辑时补存最新快照，结果用
+ * `savedCodes` / `currentCodes` / `hasLaterEdits` 区分"已保存快照"与"后续未保存编辑"。
  *
- * @param guard 存活判据（AI 通道的预算到点 / 停止）：最后一个 await 之后、写工作区之前再问一次
- *   —— 落库（已发出的 HTTP）无法撤回，但"作废的续体不得再写工作区"必须守住。
+ * <p>`persisted=true` 表示服务端确实已写入：即使随后任务切换、预算到点或任务详情刷新失败，
+ * 调用方也不得再声称"未写入"。
+ *
+ * @param guard 存活判据（AI 通道的预算到点 / 停止）：写入成功之后只决定是否同步工作区，
+ *   不回滚已经落库的事实。
  */
 async function persistStepData(
     generation: number = taskGeneration,
     forTask: string | null = taskId.value,
     guard?: () => boolean
-): Promise<{ ok: boolean; reason?: string; displayReason?: string }> {
+): Promise<SelectionPersistResult> {
   if (forTask === null) {
     return {ok: true}
   }
   if (!taskDetailReady.value) {
     return {ok: false, reason: '任务详情尚未恢复，本次未保存或推进', displayReason: t('views.export.msg.taskLoadFailed')}
   }
-  persisting.value = true
-  try {
-    await tasksApi.selectDefs(forTask, [...selectedDefs.value])
-    if (generation !== taskGeneration) {
-      return {ok: false, reason: '任务已切换，本次未落库（未把上一个任务的选中集写到新任务上）'}
-    }
-    const refreshed = await tasksApi.getTask(forTask)
-    if (generation !== taskGeneration) {
-      return {ok: false, reason: '任务已切换，本次未完成落库'}
-    }
-    task.value = refreshed
-    if (guard?.() === true) {
-      return {
-        ok: false,
-        reason: `前端工具预算已到点或本轮已停止：配置选择已提交给任务 #${forTask}，未写入当前工作区`
-      }
-    }
-    syncSelectedDefsToWorkspace()
-    return {ok: true}
-  } catch (error) {
-    const displayReason = userFacingErrorText(error, t('api.error.safeUnknown'))
-    if (generation !== taskGeneration) {
-      return {ok: false, reason: '任务已切换，本次未完成落库', displayReason: t('views.export.msg.saveAborted')}
-    }
-    ElMessage.error(displayReason)
-    return {ok: false, reason: `配置选择保存失败（${displayReason}），本次未完成落库`, displayReason}
-  } finally {
-    if (generation === taskGeneration) {
-      persisting.value = false
-    }
-  }
+  return await persistCurrentSelectionStable(generation, forTask, guard)
 }
 
 // ── 第 2 步：筛选启动与导出作业 ────────────────────────────────────────────────
 
+/**
+ * 筛选弹窗返回**真实 Job** 后才进入执行步骤：关窗、本地切到 EXPORT 并同步工作区、
+ * 接入既有作业跟踪，再后台重读任务按服务端状态对账。
+ *
+ * 作业尚未创建（取消/校验失败/拒绝）时走不到这里，任务保持 SELECT_DEFS。
+ */
 async function onFilterLaunched(job: Job): Promise<void> {
   filterLaunchOpen.value = false
+  if (job.id === undefined || taskId.value === null || taskId.value !== String(job.taskId)
+      || job.jobType !== 'EXPORT') {
+    return
+  }
+  const generation = taskGeneration
+  stepIndex.value = 1
+  workspace.setStep(STEP_KEYS[1])
   jobBatch.value += 1
-  await canAttachJob(job)
+  const attached = await canAttachJob(job, generation)
+  if (!attached || generation !== taskGeneration) {
+    return
+  }
+  void ensureStepLoaded(1)
+  // 后台对账：服务端在建作业事务内已写 EXPORT；刷新任务快照与结果面。
+  void loadTask().catch((error) => {
+    logCaughtError(error, 'export-wizard:request')
+  })
 }
 
 function beginWatchJob(rawJobId: number | string, generation: number = taskGeneration): void {
@@ -1530,10 +1845,14 @@ async function buildXlsx(code: string): Promise<XlsxSource> {
   return {blob, fileName, source: 'server', rowCount}
 }
 
-/** 逐码的字节来源说明（AI 回执用：发起时即可区分"在线编辑内容 / 回落服务端 / 真实 0 行"）。 */
+/** 逐码的字节来源说明（AI 回执用：发起时即可区分"在线编辑内容 / 回落服务端 / 0 行"）。 */
 function describeDownloadSource(code: string): string {
   const item = exportResults.value.find((entry) => entry.defCode === code)
-  const rows = item === undefined ? '服务端行数未知' : item.rowCount === 0 ? '服务端记录 0 行（真实空结果，不是未载入）' : `服务端记录 ${item.rowCount} 行`
+  const rows = item === undefined
+      ? '服务端行数未知'
+      : item.rowCount === 0
+          ? t('views.export.msg.serverRowsZero')
+          : t('views.export.msg.serverRows', {count: item.rowCount})
   return gridRefs[code] && loadedGrids.has(code) ? `${code} = 在线编辑后的当前表格（${rows}）` : `${code} = 标签未载入，回落服务端导出文件字节（${rows}）`
 }
 
@@ -2205,6 +2524,22 @@ function registerHandlers(): void {
     if (index === stepIndex.value) {
       return {ok: false, reason: `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」，本次未触发写回。`}
     }
+    // SELECT_DEFS → EXPORT：与人工「下一步」同一条路径 —— 保存选择成功后打开筛选，
+    // 不提前切步；作业由确认后的真实启动创建，步骤再由服务端写入 EXPORT。
+    if (stepIndex.value === 0 && index === 1) {
+      const opened = await saveSelectionAndOpenFilter(uiAbandonGuard(lifetime))
+      if (!opened.ok) {
+        if (isUiAbandoned(lifetime)) {
+          return uiStepAbandonedReply(opened.reason)
+        }
+        return {
+          ok: false,
+          reason: `筛选未打开：${opened.reason ?? '保存当前配置选择失败'}。选择仍保留在`
+              + `「${stepLabel(STEP_KEYS[0])}」，请提示用户核对后重试。`
+        }
+      }
+      return '已保存配置选择并打开筛选设置（导出作业尚未启动，需用户确认后才会创建）'
+    }
     // 取 goStep 真实结局再回灌 —— persist 失败阻断推进
     // 时必须如实说"未推进"，否则模型会带着假的成功语义继续往下走。
     // guard：落库 await 之后若已作废（超时/停止），goStep 停在原步、不写工作区。
@@ -2228,15 +2563,19 @@ function registerHandlers(): void {
     }
     return `已推进到导出向导步骤「${stepLabel(STEP_KEYS[index])}」`
   })
-  registerPageHandler('export.selectDefs', (payload, lifetime) => {
+  registerPageHandler('export.selectDefs', async (payload, lifetime) => {
     // 只读态不改变所选配置项 —— 与导入侧 `import.selectDefs` 守卫对称；
     // 只读态下选中集与工作区均不再写入。
     if (isReadOnly.value) {
       return {ok: false, reason: '任务已结束，仅供查看，未变更所选配置项'}
     }
-    // 预算到点 / 本轮已停止 ⇒ 选中集与工作区都不得再写（本 handler 全同步，入口判一次即可）
+    // 预算到点 / 本轮已停止 ⇒ 选中集与工作区都不得再写
     if (isUiAbandoned(lifetime)) {
       return uiAbandonedReply('变更所选配置项')
+    }
+    const forTask = taskId.value
+    if (forTask === null) {
+      return {ok: false, reason: '当前没有进行中的任务，未保存所选配置项'}
     }
     const codes = normalizeDefinitionCodes(Array.isArray(payload.defCodes) ? payload.defCodes : [])
     // 编码必须存在于**当前**定义列表（空清单 = 不知道可用编码，同样拒绝）：非法码不写
@@ -2245,11 +2584,44 @@ function registerHandlers(): void {
     if (problem !== null) {
       return {ok: false, reason: problem}
     }
-    selectedDefs.value = payload.mode === 'ADD' ? uniq([...selectedDefs.value, ...codes]) : codes
+    const generation = taskGeneration
+    // 固定本次编码快照（ADD 也基于调用瞬间的页面选择一次算定），后续用户编辑不得改写这次落库内容。
+    const snapshotCodes = payload.mode === 'ADD' ? uniq([...selectedDefs.value, ...codes]) : [...codes]
+    selectedDefs.value = snapshotCodes
+    selectionInitialized.value = true
+    workspace.setSelectionInitialized(true)
     // AI 走的是 handler 分支（`runPageHandler` 无 store 副作用），必须显式收敛；
     // 用 'AI' 保住来源（watch 随后比较已相等 ⇒ 短路，不会多记一条"界面"假动作）。
     syncSelectedDefsToWorkspace('AI')
-    return `已选择配置项：${selectedDefs.value.join('、') || '（空）'}`
+    // 显式动作优先于尚在防抖窗口里的旧编辑；统一串行链保证保存顺序与页面动作顺序一致。
+    cancelScheduledSelectionSave()
+    const persisted = await enqueueSelectionSave(
+        {taskId: forTask, generation, codes: [...snapshotCodes]},
+        uiAbandonGuard(lifetime)
+    )
+    if (generation !== taskGeneration || forTask !== taskId.value) {
+      if (persisted.persisted) {
+        return `配置选择已保存到原任务 #${forTask}；任务已切换，当前页面未同步`
+      }
+      return isUiAbandoned(lifetime)
+          ? uiAbandonedReply('变更所选配置项')
+          : {ok: false, reason: '任务已切换，本次未保存'}
+    }
+    if (isUiAbandoned(lifetime)) {
+      return persisted.persisted
+          ? `配置选择已保存到任务 #${forTask}，但本轮已停止，当前页面未同步`
+          : uiAbandonedReply('变更所选配置项')
+    }
+    if (!persisted.ok) {
+      return {ok: false, reason: persisted.reason ?? '配置选择保存失败，所选配置项未写入任务'}
+    }
+    const savedCodes = persisted.savedCodes ?? snapshotCodes
+    const currentCodes = [...selectedDefs.value]
+    if (sameCodeSnapshot(savedCodes, currentCodes)) {
+      return `已选择配置项：${currentCodes.join('、') || '（空）'}`
+    }
+    return `已保存配置项：${savedCodes.join('、') || '（空）'}；此后用户又改为：`
+        + `${currentCodes.join('、') || '（空）'}（尚未保存）`
   })
 
   // AI 表格操作专项：把**当前激活结果标签页**的表格适配器反向暴露给 AI 工具。
@@ -2401,7 +2773,7 @@ function registerHandlers(): void {
       throw new Error(preflight.message)
     }
     const {defCodes} = preflight
-    // 内容来源在**发起时**就如实交代（"在线编辑内容 / 标签未载入回落服务端 / 真实 0 行"三态可区分）；
+    // 内容来源在**发起时**就如实交代（"在线编辑内容 / 标签未载入回落服务端 / 0 行"三态可区分）；
     // 失败只能落在异步侧（toast 点名"表格未载入 + 回落失败"），回执不预设成败。
     const sources = describeDownloadSources(defCodes)
     const busy = downloading.value
@@ -2470,6 +2842,8 @@ function registerAiExportRegions(): void {
 }
 
 onBeforeUnmount(() => {
+  // 离开页面后不再按旧任务补发改选保存（在途请求仍会自行收口）。
+  cancelScheduledSelectionSave()
   // B12：离开承载表格的页面 ⇒ 预览计划失效（屏幕色同步清），不回灌（用户没点应用/取消）
   useAiStore().onSheetPageLeft()
   stopWatchJob?.()
@@ -2532,6 +2906,11 @@ watch(
 // 选中集变化收敛进工作区
 watch(selectedDefs, () => {
   syncSelectedDefsToWorkspace()
+})
+
+// 未初始化时的默认全选（不写库）；恢复/切换任务后重新判定。
+watch([taskDetailReady, defs, defsLoading, isReadOnly, stepIndex], () => {
+  applyDefaultSelectionIfDue()
 })
 
 /**

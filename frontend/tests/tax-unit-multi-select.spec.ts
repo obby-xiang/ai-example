@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ElOption, ElSelect } from 'element-plus'
@@ -14,6 +14,10 @@ const options: ExportFilterOption[] = [
 
 beforeEach(() => {
   setActivePinia(createPinia())
+})
+
+afterEach(() => {
+  document.querySelector('#export-filter-popper')?.remove()
 })
 
 describe('TaxUnitMultiSelect', () => {
@@ -85,7 +89,7 @@ describe('TaxUnitMultiSelect', () => {
     expect(select.props('collapseTagsTooltip')).toBe(true)
     expect(select.props('tagTooltip')).toMatchObject({ teleported: true })
     expect(select.props('popperClass')).toBe('tax-unit-select__dropdown')
-    expect(select.props('teleported')).toBe(false)
+    expect(select.props('teleported')).toBe(true)
     expect(wrapper.classes()).toEqual(expect.arrayContaining(['tax-unit-select', 'rounded-[6px]', 'text-[13px]']))
     expect(wrapper.classes()).not.toContain('overflow-hidden')
     expect(wrapper.classes()).not.toContain('h-[32px]')
@@ -104,6 +108,37 @@ describe('TaxUnitMultiSelect', () => {
     await wrapper.setProps({ disabled: true, modelValue: ['TU0001', 'TU0002'] })
     expect(select.props('disabled')).toBe(true)
     expect(select.props('modelValue')).toEqual(['TU0001', 'TU0002'])
+  })
+
+  it('appends the dropdown and its tag tooltip to the configured target with a viewport-bounded fixed popper', async () => {
+    const defaultWrapper = mount(TaxUnitMultiSelect, {
+      props: { id: 'tax-unit-default', modelValue: [], options }
+    })
+    const defaultSelect = defaultWrapper.findComponent(ElSelect)
+    expect(defaultSelect.props('teleported')).toBe(true)
+    expect(defaultSelect.props('appendTo')).toBe('body')
+    expect(defaultSelect.props('tagTooltip')).toMatchObject({ teleported: true, appendTo: 'body' })
+    const popperOptions = defaultSelect.props('popperOptions') as {
+      strategy?: string
+      modifiers?: Array<{ name: string, options?: Record<string, unknown> }>
+    }
+    expect(popperOptions.strategy).toBe('fixed')
+    expect(popperOptions.modifiers?.some((modifier) => modifier.name === 'flip')).toBe(true)
+    const preventOverflow = popperOptions.modifiers?.find((modifier) => modifier.name === 'preventOverflow')
+    expect(preventOverflow?.options).toMatchObject({ boundary: 'viewport', padding: 8 })
+
+    const popper = document.createElement('div')
+    popper.id = 'export-filter-popper'
+    document.body.appendChild(popper)
+    const customWrapper = mount(TaxUnitMultiSelect, {
+      props: { id: 'tax-unit-custom', modelValue: [], options, appendTo: '#export-filter-popper' }
+    })
+    const customSelect = customWrapper.findComponent(ElSelect)
+    expect(customSelect.props('appendTo')).toBe('#export-filter-popper')
+    expect(customSelect.props('tagTooltip')).toMatchObject({
+      teleported: true,
+      appendTo: '#export-filter-popper'
+    })
   })
 
   it('uses the local select in FormRenderer and loads the catalog only once', async () => {

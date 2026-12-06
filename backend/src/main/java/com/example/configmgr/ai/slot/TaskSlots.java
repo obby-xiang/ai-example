@@ -15,7 +15,8 @@ import java.util.Objects;
  */
 public record TaskSlots(@JsonProperty("taskType") String taskType,
                         @JsonProperty("defCodes") List<String> defCodes,
-                        @JsonProperty("unavailable") boolean isUnavailable) {
+                        @JsonProperty("unavailable") boolean isUnavailable,
+                        @JsonProperty("selectionInitialized") boolean selectionInitialized) {
 
 	public static final String EXTRA_KEY = "taskSlots";
 
@@ -25,19 +26,23 @@ public record TaskSlots(@JsonProperty("taskType") String taskType,
 	}
 
     public TaskSlots(String taskType, List<String> defCodes) {
-        this(taskType, defCodes, false);
+        this(taskType, defCodes, false, false);
+	}
+
+	public TaskSlots(String taskType, List<String> defCodes, boolean isUnavailable) {
+		this(taskType, defCodes, isUnavailable, false);
 	}
 
 	public static TaskSlots empty() {
-        return new TaskSlots(null, List.of());
+        return new TaskSlots(null, List.of(), false, false);
 	}
 
 	public static TaskSlots unavailable(String taskType) {
-        return new TaskSlots(taskType, List.of(), true);
+        return new TaskSlots(taskType, List.of(), true, false);
 	}
 
 	public boolean isEmpty() {
-        return taskType == null && defCodes.isEmpty() && !isUnavailable;
+        return taskType == null && defCodes.isEmpty() && !isUnavailable && !selectionInitialized;
 	}
 
 	public boolean hasDefCodes() {
@@ -54,6 +59,9 @@ public record TaskSlots(@JsonProperty("taskType") String taskType,
 		}
 		if (isUnavailable) {
 			out.put("unavailable", true);
+		}
+		if (selectionInitialized) {
+			out.put("selectionInitialized", true);
 		}
 		return out;
 	}
@@ -77,7 +85,8 @@ public record TaskSlots(@JsonProperty("taskType") String taskType,
 			}
 		}
         boolean unavailable = map.get("unavailable") instanceof Boolean value && BooleanUtils.isTrue(value);
-        return new TaskSlots(taskType, defCodes, unavailable);
+        boolean initialized = map.get("selectionInitialized") instanceof Boolean value && BooleanUtils.isTrue(value);
+        return new TaskSlots(taskType, defCodes, unavailable, initialized);
 	}
 
 	private static String text(Object raw) {

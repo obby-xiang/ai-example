@@ -16,10 +16,11 @@
  * </ol>
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import type { ChatMessage, MessagePart } from '@/types/ai'
+import type { ChatMessage, MessagePart, ReasoningPart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
+import ReasoningHeader from '@/components/AiPanel/ReasoningHeader.vue'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { toSseFrame } from '@/types/sse'
 
@@ -87,9 +88,10 @@ describe('L-91 帧解析：delta 的 kind 位', () => {
     })
   })
 
-  it('同一帧型集不变：reasoning 仍不是白名单帧型（只做旧流兜底）', () => {
-    // 后端 L-91 不再发 type:'reasoning'；旧桩/旧归档回放仍可被解析（前向兼容）
-    expect(toSseFrame({ type: 'reasoning', text: '旧形态' })).toMatchObject({ type: 'reasoning' })
+  it('旧 type=reasoning 帧不再解析；思考仍走 delta{kind=reasoning}', () => {
+    // 当前协议只认 delta / message_start / message_end 上的 kind:'reasoning'，
+    // 不为旧 type:'reasoning' 帧型保留兼容分支。
+    expect(toSseFrame({ type: 'reasoning', text: '旧形态' })).toBeNull()
   })
 })
 
@@ -222,8 +224,8 @@ describe('L-91 渲染：思考块独立成框、可折叠、不混入正文', ()
       .replace('reasoning-toggle-', '')
     const reasoningText = wrapper.find(`[data-testid="reasoning-scroll-${blockId}"]`).text()
 
-    const bodies = wrapper.findAll('.md-body')
-    expect(bodies.length).toBeGreaterThan(0)
+    const bodies = wrapper.findAll('[data-testid="msg-bubble-a-l91"] .md-body').filter((candidate) => candidate.text().includes('答案是 2'))
+    expect(bodies[0]?.exists()).toBe(true)
     for (const body of bodies) {
       expect(body.text()).not.toContain(reasoningText)
     }
@@ -240,43 +242,371 @@ describe('L-91 渲染：思考块独立成框、可折叠、不混入正文', ()
   })
 })
 
-// ── ④ 批次6A：思考段计时（服务端 atMs）与无障碍 ─────────────────────────────
+// ── ④ #3：思考卡呼吸与独立滚动 ──────────────────────────────────────────────
+
+describe('#3 思考卡呼吸状态', () => {
+  it('live 思考复用既有呼吸类，message_end 后图标与标题都移除', async () => {
+    const message = messageWithReasoning('正在思考', '')
+    message.streaming = true
+    message.done = false
+    const part = message.parts.find((item) => item.kind === 'reasoning')
+    if (part?.kind !== 'reasoning') throw new Error('reasoning part missing')
+    part.streaming = true
+    const wrapper = await mountPanel([message])
+    const toggle = wrapper.find('[data-testid^="reasoning-toggle-"]')
+    const blockId = toggle.attributes('data-testid')!.replace('reasoning-toggle-', '')
+    expect((toggle.element.firstElementChild as HTMLElement).classList.contains('animate-breathe')).toBe(true)
+    expect((toggle.element.firstElementChild as HTMLElement).classList.contains('motion-reduce:animate-none')).toBe(true)
+    expect(wrapper.get(`[data-testid="reasoning-title-${blockId}"]`).classes())
+      .toEqual(expect.arrayContaining(['animate-breathe-text', 'motion-reduce:animate-none']))
+
+    const store = useAiStore()
+    const liveMessage = store.messages[0]!
+    const livePart = liveMessage.parts.find((item) => item.kind === 'reasoning')
+    if (livePart?.kind !== 'reasoning') throw new Error('reasoning part missing')
+    livePart.streaming = false
+    livePart.endedAt = Date.now()
+    liveMessage.streaming = false
+    liveMessage.done = true
+    await wrapper.vm.$nextTick()
+
+    const settled = wrapper.find('[data-testid^="reasoning-toggle-"]')
+    expect((settled.element.firstElementChild as HTMLElement).classList.contains('animate-breathe')).toBe(false)
+    expect((settled.element.firstElementChild as HTMLElement).classList.contains('motion-reduce:animate-none')).toBe(false)
+    expect(wrapper.get(`[data-testid="reasoning-title-${blockId}"]`).classes())
+      .not.toContain('animate-breathe-text')
+    expect(wrapper.get(`[data-testid="reasoning-title-${blockId}"]`).classes())
+      .not.toContain('motion-reduce:animate-none')
+    wrapper.unmount()
+  })
+})
+
+describe('#3 思考卡独立滚动', () => {
+  function scrollOf(wrapper: ReturnType<typeof mount>, messageId: string): HTMLElement {
+    return wrapper.get(`[data-testid="reasoning-scroll-${messageId}:reasoning-1"]`).element as HTMLElement
+  }
+
+  function atBottom(element: HTMLElement): boolean {
+    return Math.abs(element.scrollTop - Math.max(0, element.scrollHeight - element.clientHeight)) <= 1
+  }
+
+  function mockMetrics(element: HTMLElement, clientHeight: number): void {
+    let top = 0
+    const contentHeight = (): number => 180 + (element.textContent ?? '').length * 4
+    Object.defineProperty(element, 'clientHeight', {configurable: true, get: () => clientHeight})
+    Object.defineProperty(element, 'scrollHeight', {configurable: true, get: contentHeight})
+    Object.defineProperty(element, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(Math.max(0, value), Math.max(0, contentHeight() - clientHeight))
+      }
+    })
+  }
+
+  async function settle(wrapper: ReturnType<typeof mount>, times = 4): Promise<void> {
+    for (let index = 0; index < times; index += 1) {
+      await wrapper.vm.$nextTick()
+    }
+    await flushPromises()
+    // 流式 Markdown 有 75ms 合并窗口：等窗口落地并触发一次重渲染，再测滚动跟随。
+    await new Promise((resolve) => setTimeout(resolve, 90))
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+  }
+
+  async function toggle(wrapper: ReturnType<typeof mount>, messageId: string): Promise<void> {
+    await wrapper.get(`[data-testid="reasoning-toggle-${messageId}:reasoning-1"]`).trigger('click')
+    await settle(wrapper)
+  }
+
+  function streamingMessage(reasoning: string, text: string, id: string): ChatMessage {
+    const message = messageWithReasoning(reasoning, text)
+    message.id = id
+    message.streaming = true
+    message.done = false
+    const part = message.parts.find((item) => item.kind === 'reasoning')
+    if (part?.kind === 'reasoning') {
+      part.streaming = true
+    }
+    return message
+  }
+
+  function reasoningPartOf(_wrapper: ReturnType<typeof mount>, messageId: string) {
+    const part = useAiStore().messages.find((message) => message.id === messageId)?.parts
+      .find((item) => item.kind === 'reasoning')
+    if (part?.kind !== 'reasoning') throw new Error('reasoning part missing')
+    return part
+  }
+
+  it('流式展开贴底跟随，上滚 32px 暂停，回底恢复，钉底回声不解除跟随', async () => {
+    const wrapper = await mountPanel([streamingMessage('第一段思考', '答案', 'a-3-follow')])
+    const scroll = scrollOf(wrapper, 'a-3-follow')
+    mockMetrics(scroll, 100)
+    await toggle(wrapper, 'a-3-follow')
+    expect(atBottom(scroll)).toBe(true)
+    const topAfterExpand = scroll.scrollTop
+
+    // 程序化钉底的 scroll 回声与落点相差 ≤1px：不得解除跟随
+    scroll.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    reasoningPartOf(wrapper, 'a-3-follow').text += '，继续思考更多内容'
+    await settle(wrapper)
+    expect(atBottom(scroll)).toBe(true)
+    expect(scroll.scrollTop).toBeGreaterThan(topAfterExpand)
+
+    // 用户上滚到顶部：暂停跟随，新文本不改变 scrollTop
+    scroll.scrollTop = 0
+    scroll.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    reasoningPartOf(wrapper, 'a-3-follow').text += '，这一段不应把视图拽回底部'
+    await settle(wrapper)
+    expect(scroll.scrollTop).toBe(0)
+
+    // 回到离底 20px（<32px）：恢复跟随，新文本重新贴底
+    scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 20
+    scroll.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    reasoningPartOf(wrapper, 'a-3-follow').text += '，恢复跟随'
+    await settle(wrapper)
+    expect(atBottom(scroll)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('折叠期间继续流式，再展开时重新贴底并恢复跟随', async () => {
+    const wrapper = await mountPanel([streamingMessage('折叠中的思考', '', 'a-3-collapse')])
+    const scroll = scrollOf(wrapper, 'a-3-collapse')
+    mockMetrics(scroll, 100)
+    await toggle(wrapper, 'a-3-collapse')
+    expect(atBottom(scroll)).toBe(true)
+
+    scroll.scrollTop = 0
+    scroll.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    await toggle(wrapper, 'a-3-collapse')
+    reasoningPartOf(wrapper, 'a-3-collapse').text += '，折叠期间继续增长'
+    await settle(wrapper)
+
+    await toggle(wrapper, 'a-3-collapse')
+    expect(atBottom(scroll)).toBe(true)
+    reasoningPartOf(wrapper, 'a-3-collapse').text += '，重新展开后继续跟随'
+    await settle(wrapper)
+    expect(atBottom(scroll)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('流式结束后仍展开时停止跟随，不跳底也不改变阅读位置', async () => {
+    const wrapper = await mountPanel([streamingMessage('即将结束的思考', '', 'a-3-end')])
+    const scroll = scrollOf(wrapper, 'a-3-end')
+    mockMetrics(scroll, 100)
+    await toggle(wrapper, 'a-3-end')
+    expect(atBottom(scroll)).toBe(true)
+
+    // 流式仍未结束：先上滚到明确非底部，记录结束前的位置
+    scroll.scrollTop = 0
+    scroll.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    expect(atBottom(scroll)).toBe(false)
+    const topBeforeEnd = scroll.scrollTop
+
+    const store = useAiStore()
+    const message = store.messages.find((item) => item.id === 'a-3-end')!
+    const part = reasoningPartOf(wrapper, 'a-3-end')
+    part.streaming = false
+    part.endedAt = Date.now()
+    message.streaming = false
+    message.done = true
+    await settle(wrapper)
+
+    // 结束立即停止跟随：位置保持结束前，不跳底
+    expect(scroll.scrollTop).toBe(topBeforeEnd)
+    expect(atBottom(scroll)).toBe(false)
+
+    // 结束后再追加文本也不得改变阅读位置
+    part.text += '，结束后追加也不应跟随'
+    await settle(wrapper)
+    expect(scroll.scrollTop).toBe(topBeforeEnd)
+    expect(atBottom(scroll)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('完成态收起再展开从顶部开始，不恢复跟随', async () => {
+    const wrapper = await mountPanel([messageWithReasoning('已完成的思考', '答案')])
+    const scroll = scrollOf(wrapper, 'a-l91')
+    mockMetrics(scroll, 100)
+    await toggle(wrapper, 'a-l91')
+    expect(scroll.scrollTop).toBe(0)
+
+    scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight
+    scroll.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    await toggle(wrapper, 'a-l91')
+    await toggle(wrapper, 'a-l91')
+    expect(scroll.scrollTop).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('多张思考卡的滚动与跟随状态互不影响', async () => {
+    const wrapper = await mountPanel([
+      streamingMessage('A 卡思考', '', 'a-3-multi-a'),
+      streamingMessage('B 卡思考', '', 'a-3-multi-b')
+    ])
+    const scrollA = scrollOf(wrapper, 'a-3-multi-a')
+    const scrollB = scrollOf(wrapper, 'a-3-multi-b')
+    mockMetrics(scrollA, 100)
+    mockMetrics(scrollB, 100)
+    await toggle(wrapper, 'a-3-multi-a')
+    await toggle(wrapper, 'a-3-multi-b')
+    expect(atBottom(scrollA)).toBe(true)
+    expect(atBottom(scrollB)).toBe(true)
+
+    scrollA.scrollTop = 0
+    scrollA.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    const topB = scrollB.scrollTop
+
+    reasoningPartOf(wrapper, 'a-3-multi-b').text += '，B 卡继续增长'
+    await settle(wrapper)
+    expect(atBottom(scrollB)).toBe(true)
+    expect(scrollB.scrollTop).toBeGreaterThan(topB)
+    expect(scrollA.scrollTop).toBe(0)
+
+    reasoningPartOf(wrapper, 'a-3-multi-a').text += '，A 卡增长但不跟随'
+    await settle(wrapper)
+    expect(scrollA.scrollTop).toBe(0)
+    expect(atBottom(scrollB)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('离底 32px 暂停跟随、31px 恢复跟随', async () => {
+    const wrapper = await mountPanel([streamingMessage('边界测试思考', '', 'a-3-threshold')])
+    const scroll = scrollOf(wrapper, 'a-3-threshold')
+    mockMetrics(scroll, 100)
+    await toggle(wrapper, 'a-3-threshold')
+    expect(atBottom(scroll)).toBe(true)
+
+    const maxTop = (): number => scroll.scrollHeight - scroll.clientHeight
+    scroll.scrollTop = maxTop() - 32
+    scroll.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    const pausedTop = scroll.scrollTop
+    reasoningPartOf(wrapper, 'a-3-threshold').text += '，离底 32px 不应跟随'
+    await settle(wrapper)
+    expect(scroll.scrollTop).toBe(pausedTop)
+    expect(atBottom(scroll)).toBe(false)
+
+    scroll.scrollTop = maxTop() - 31
+    scroll.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
+    reasoningPartOf(wrapper, 'a-3-threshold').text += '，离底 31px 恢复跟随'
+    await settle(wrapper)
+    expect(atBottom(scroll)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('钉底回声与 pinTop 相差 ±1px 时不解除跟随', async () => {
+    const wrapper = await mountPanel([streamingMessage('回声测试思考', '', 'a-3-echo')])
+    const scroll = scrollOf(wrapper, 'a-3-echo')
+    mockMetrics(scroll, 100)
+    await toggle(wrapper, 'a-3-echo')
+    expect(atBottom(scroll)).toBe(true)
+
+    for (const delta of [-1, 1]) {
+      const pin = scroll.scrollTop
+      let forced = pin + delta
+      Object.defineProperty(scroll, 'scrollTop', {
+        configurable: true,
+        get: () => forced,
+        set: (value: number) => {
+          forced = value
+        }
+      })
+      scroll.dispatchEvent(new Event('scroll'))
+      await wrapper.vm.$nextTick()
+      reasoningPartOf(wrapper, 'a-3-echo').text += `，回声 ${delta}px 后继续`
+      await settle(wrapper)
+      expect(atBottom(scroll)).toBe(true)
+    }
+    wrapper.unmount()
+  })
+
+  it('卸载与同 id 重建后清理该卡滚动状态，不继承旧跟随', async () => {
+    const wrapper = await mountPanel([streamingMessage('重建测试思考', '', 'a-3-rebuild')])
+    const first = scrollOf(wrapper, 'a-3-rebuild')
+    mockMetrics(first, 100)
+    await toggle(wrapper, 'a-3-rebuild')
+    expect(atBottom(first)).toBe(true)
+
+    const store = useAiStore()
+    store.expanded = false
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+    store.expanded = true
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+
+    const rebuilt = scrollOf(wrapper, 'a-3-rebuild')
+    mockMetrics(rebuilt, 100)
+    expect(wrapper.get('[data-testid="reasoning-body-a-3-rebuild:reasoning-1"]').attributes('style') ?? '')
+      .not.toContain('display: none')
+    expect(rebuilt.scrollTop).toBe(0)
+    expect(atBottom(rebuilt)).toBe(false)
+
+    reasoningPartOf(wrapper, 'a-3-rebuild').text += '，重建后不继承旧跟随'
+    await settle(wrapper)
+    expect(rebuilt.scrollTop).toBe(0)
+    expect(atBottom(rebuilt)).toBe(false)
+
+    await toggle(wrapper, 'a-3-rebuild')
+    await toggle(wrapper, 'a-3-rebuild')
+    expect(atBottom(rebuilt)).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+// ── ⑤ 批次6A：思考段计时（服务端 atMs）与无障碍 ─────────────────────────────
 
 const T0 = 1_700_000_000_000
 
 describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
   it('卡头保留思考中/思考过程与计时，不显示字数或展开收起文字', async () => {
-    const live = messageWithReasoning('正在思考', '')
-    live.streaming = true
-    live.done = false
-    const part = live.parts.find((item) => item.kind === 'reasoning')
-    if (part?.kind !== 'reasoning') throw new Error('reasoning part missing')
-    part.streaming = true
-    const receivedAt = Date.now()
-    part.startedAt = receivedAt - 2_000
-    part.lastFrameAt = receivedAt
-    part.lastFrameLocalAt = receivedAt
-    const wrapper = await mountPanel([live])
-    const toggle = wrapper.find('[data-testid^="reasoning-toggle-"]')
-    const blockId = toggle.attributes('data-testid')!.replace('reasoning-toggle-', '')
-    expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考中')
-    expect(wrapper.find(`[data-testid="reasoning-timer-${blockId}"]`).text()).toBe('2 秒')
-    expect(toggle.text()).not.toContain('字')
-    expect(toggle.text()).not.toContain('点击展开')
-    expect(toggle.text()).not.toContain('点击收起')
+    vi.useFakeTimers()
+    try {
+      const receivedAt = T0 + 2_000
+      vi.setSystemTime(receivedAt)
+      const live = messageWithReasoning('正在思考', '')
+      live.streaming = true
+      live.done = false
+      const part = live.parts.find((item) => item.kind === 'reasoning')
+      if (part?.kind !== 'reasoning') throw new Error('reasoning part missing')
+      part.streaming = true
+      part.startedAt = receivedAt - 2_000
+      part.lastFrameAt = receivedAt
+      part.lastFrameLocalAt = receivedAt
+      const wrapper = await mountPanel([live])
+      const toggle = wrapper.find('[data-testid^="reasoning-toggle-"]')
+      const blockId = toggle.attributes('data-testid')!.replace('reasoning-toggle-', '')
+      expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考中…')
+      expect(wrapper.find(`[data-testid="reasoning-timer-${blockId}"]`).text()).toBe('2 秒')
+      expect(toggle.text()).not.toContain('字')
+      expect(toggle.text()).not.toContain('点击展开')
+      expect(toggle.text()).not.toContain('点击收起')
 
-    const store = useAiStore()
-    const current = store.messages[0]!
-    const currentPart = current.parts.find((item) => item.kind === 'reasoning')
-    if (currentPart?.kind !== 'reasoning') throw new Error('reasoning part missing')
-    currentPart.streaming = false
-    currentPart.endedAt = receivedAt + 3_000
-    current.streaming = false
-    current.done = true
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考过程')
-    expect(wrapper.find(`[data-testid="reasoning-timer-${blockId}"]`).text()).toBe('5 秒')
-    wrapper.unmount()
+      const store = useAiStore()
+      const current = store.messages[0]!
+      const currentPart = current.parts.find((item) => item.kind === 'reasoning')
+      if (currentPart?.kind !== 'reasoning') throw new Error('reasoning part missing')
+      currentPart.streaming = false
+      currentPart.endedAt = receivedAt + 3_000
+      current.streaming = false
+      current.done = true
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考过程')
+      expect(wrapper.find(`[data-testid="reasoning-timer-${blockId}"]`).text()).toBe('5 秒')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('实时秒表从服务端起点走、message_end 的 atMs 落静止；无起点不显示', async () => {
@@ -308,7 +638,7 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       const timer = (): ReturnType<typeof wrapper.find> => wrapper.find(`[data-testid="reasoning-timer-${blockId}"]`)
       expect(timer().exists()).toBe(true)
       expect(timer().attributes('aria-live')).toBe('off')
-      expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考中')
+      expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考中…')
       expect(timer().text()).toContain('2 秒')
       // 折叠控件可访问：aria-expanded + aria-controls 指向正文节点
       expect(toggle.attributes('aria-expanded')).toBe('false')
@@ -319,7 +649,7 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       // 局部秒表：只在组件内部 1s 一跳推进，面板其余部分不因秒数重渲染
       vi.advanceTimersByTime(3_000)
       await wrapper.vm.$nextTick()
-      expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考中')
+      expect(wrapper.find(`[data-testid="reasoning-title-${blockId}"]`).text()).toBe('思考中…')
       expect(timer().text()).toContain('5 秒')
 
       // 封口：message_end 的服务端 atMs 成为 endedAt ⇒ 秒表停住（不再跟本地时钟涨）
@@ -545,6 +875,54 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       await wrapper.vm.$nextTick()
       expect(timer().text()).toContain('2 秒')
       wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('#11 思考计时按秒向上取整，固定 endedAt 后不再增长', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(T0)
+      const streamingPart = (elapsedMs: number): ReasoningPart => ({
+        kind: 'reasoning',
+        seg: 1,
+        text: '思考',
+        streaming: true,
+        startedAt: T0,
+        lastFrameAt: T0,
+        lastFrameLocalAt: T0 - elapsedMs
+      })
+      const cases: Array<[number, string]> = [[0, '0 秒'], [1, '1 秒'], [1_000, '1 秒'], [1_001, '2 秒']]
+      for (const [elapsedMs, expected] of cases) {
+        const wrapper = mount(ReasoningHeader, {
+          props: { part: streamingPart(elapsedMs), blockId: 'timer', expanded: false, truncatedTitle: '' }
+        })
+        expect(wrapper.get('[data-testid="reasoning-timer-timer"]').text()).toBe(expected)
+        wrapper.unmount()
+      }
+
+      const completed = mount(ReasoningHeader, {
+        props: {
+          part: {
+            kind: 'reasoning',
+            seg: 1,
+            text: '思考',
+            streaming: false,
+            startedAt: T0,
+            lastFrameAt: T0 + 1_500,
+            endedAt: T0 + 1_500
+          },
+          blockId: 'timer',
+          expanded: false,
+          truncatedTitle: ''
+        }
+      })
+      expect(completed.get('[data-testid="reasoning-timer-timer"]').text()).toBe('2 秒')
+      vi.advanceTimersByTime(5_000)
+      await completed.vm.$nextTick()
+      expect(completed.get('[data-testid="reasoning-timer-timer"]').text()).toBe('2 秒')
+      completed.unmount()
     } finally {
       vi.useRealTimers()
     }

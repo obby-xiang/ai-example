@@ -121,7 +121,7 @@ function field(wrapper: VueWrapper, key: string) {
 }
 
 function expectSameForm(wrapper: VueWrapper, readonly: boolean, statusLabel: string): void {
-  expect(wrapper.get('[data-testid="card-title-export-terminal"]').text()).toBe('筛选并启动导出')
+  expect(wrapper.get('[data-testid="card-title-export-terminal"]').text()).toBe('确认条件并开始导出')
   expect(wrapper.get(`[data-testid="${readonly ? 'ro-badge' : 'card-status'}-export-terminal"]`).text()).toBe(statusLabel)
   const cardText = wrapper.get('[data-testid="card-title-export-terminal"]').element.closest('article')?.textContent ?? ''
   expect(cardText).not.toContain('待确认')

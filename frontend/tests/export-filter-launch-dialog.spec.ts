@@ -7,6 +7,7 @@ import ExportWizardView from '@/views/ExportWizardView.vue'
 import ConditionForm from '@/components/wizard/ConditionForm.vue'
 import type { ExportFilterItemInput, ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse, TaxUnitOption } from '@/types/export-filter'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
+import ExportFilterFields from '@/components/export/ExportFilterFields.vue'
 import { ElOption, ElSelect } from 'element-plus'
 import { ApiError } from '@/api/http'
 
@@ -596,7 +597,7 @@ describe('ExportFilterLaunchDialog', () => {
     })
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.get('[data-testid="gf-full-title"]').text()).toContain('不填写筛选条件时导出全部数据')
+    expect(wrapper.get('[data-testid="gf-full-title"]').text()).toContain('未填写条件时，导出全部数据。')
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
     expect(launchHandler).toHaveBeenCalledWith({
@@ -605,6 +606,41 @@ describe('ExportFilterLaunchDialog', () => {
       revision: '3',
       fingerprint: 'fp-pending'
     })
+  })
+
+  it('keeps the tax unit popper outside the scrolling dialog body', async () => {
+    api.taxUnits.mockResolvedValue([])
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        open: true,
+        taskId: '7',
+        schema: [{
+          defCode: 'MERP_HTAX_SS_040',
+          defName: '税制配置',
+          fields: [
+            { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
+            { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+          ]
+        }],
+        currentValues: [{ defCode: 'MERP_HTAX_SS_040', conditions: {} }],
+        revision: '3',
+        fingerprint: 'fp-pending'
+      }
+    })
+    await flushPromises()
+
+    const dialog = wrapper.get('dialog')
+    expect(dialog.classes()).toEqual(expect.arrayContaining(['max-h-[calc(100vh-32px)]', 'overflow-visible']))
+    const popper = wrapper.get('[data-testid="export-filter-popper"]')
+    const scroll = wrapper.get('[data-testid="export-filter-scroll"]')
+    expect(scroll.classes()).toEqual(expect.arrayContaining(['overflow-y-auto']))
+    expect(scroll.element.contains(popper.element)).toBe(false)
+    expect(dialog.element.contains(popper.element)).toBe(true)
+    expect(scroll.element.contains(wrapper.get('[data-testid="export-filter-fields"]').element)).toBe(true)
+    expect(scroll.element.contains(wrapper.get('#export-filter-launch-title').element)).toBe(false)
+    expect(scroll.element.contains(wrapper.get('[data-testid="export-filter-submit"]').element)).toBe(false)
+    expect(wrapper.findComponent(ExportFilterFields).props('appendTo')).toBe(popper.element)
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('appendTo')).toBe(popper.element)
   })
 
   it('preserves inputs when option loading or launch fails', async () => {

@@ -35,6 +35,7 @@
           :data-testid="`filter-__common__-${commonTaxUnitField.key}`"
           :model-value="commonTaxUnitValue()"
           :options="optionsFor('__common__', commonTaxUnitField)"
+          :append-to="appendTo"
           @update:model-value="updateCommonTaxUnits"
       />
       <span
@@ -168,10 +169,13 @@ import type {
   ExportFilterSchema
 } from '@/types/export-filter'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   schema: ExportFilterSchema[]
   modelValue: ExportFilterItemInput[]
-}>()
+  appendTo?: string | HTMLElement
+}>(), {
+  appendTo: 'body'
+})
 
 const emit = defineEmits<{
   'update:modelValue': [value: ExportFilterItemInput[]]

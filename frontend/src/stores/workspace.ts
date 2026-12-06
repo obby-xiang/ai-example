@@ -90,7 +90,7 @@ const PAGE_LABEL_KEYS: Record<WorkspacePageId, string> = {
 let publishWatcherDispose: (() => void) | null = null
 
 type WorkspacePageState = Pick<WorkspaceSnapshot,
-    'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'importMode'>
+    'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'selectionInitialized' | 'importMode'>
 
 function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
   store.taskType = init.taskType ?? null
@@ -98,6 +98,7 @@ function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
   store.taskId = init.taskId == null ? null : toTaskIdText(init.taskId)
   store.taskStatus = init.taskStatus ?? null
   store.selectedDefs = init.selectedDefs === undefined ? [] : [...init.selectedDefs]
+  store.selectionInitialized = init.selectionInitialized === true
   store.importMode = init.importMode ?? null
 }
 
@@ -107,6 +108,7 @@ function patchWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
   if (init.taskId !== undefined) store.taskId = init.taskId == null ? null : toTaskIdText(init.taskId)
   if (init.taskStatus !== undefined) store.taskStatus = init.taskStatus
   if (init.selectedDefs !== undefined) store.selectedDefs = [...init.selectedDefs]
+  if (init.selectionInitialized !== undefined) store.selectionInitialized = init.selectionInitialized
   if (init.importMode !== undefined) store.importMode = init.importMode
 }
 
@@ -133,6 +135,8 @@ export const useWorkspaceStore = defineStore('workspace', {
     taskStatus: null as TaskStatus | null,
     /** 已选配置项编码 */
     selectedDefs: [] as string[],
+    /** 本页派生事实：选择是否已初始化（默认全选不置真；不是持久化存储） */
+    selectionInitialized: false,
     /** 导入模式 */
     importMode: null as ImportMode | null,
     /** 数据版本号：工作区状态每次变更自增，供 AI 判断是否需要重拉 */
@@ -245,6 +249,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.taskType = null
       this.step = null
       this.selectedDefs = []
+      this.selectionInitialized = false
       this.importMode = null
       this.recentActions = []
       this.dataVersion += 1
@@ -303,6 +308,16 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
       const joined = this.selectedDefs.join('、')
       this.touch(`已选择配置项：${joined || '（空）'}`, source)
+    },
+
+    /**
+     * 选择初始化事实（本页派生，不是持久化存储）。
+     *
+     * 服务端恢复/用户或 AI 明确改选、清空后置真；默认全选保持 false。
+     * 不记 `recentActions`：它随 `setSelectedDefs` 的动作记录一起展示，不重复。
+     */
+    setSelectionInitialized(initialized: boolean): void {
+      this.selectionInitialized = initialized
     },
 
     setImportMode(mode: ImportMode | null): void {
@@ -397,6 +412,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         taskId: this.taskId,
         taskStatus: this.taskStatus,
         selectedDefs: [...this.selectedDefs],
+        selectionInitialized: this.selectionInitialized,
         importMode: this.importMode,
         dataVersion: this.dataVersion
       }

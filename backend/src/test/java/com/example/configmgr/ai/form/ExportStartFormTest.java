@@ -49,6 +49,8 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ExportStartFormTest {
@@ -415,6 +417,122 @@ class ExportStartFormTest {
                 .isFalse();
     }
 
+    @Test
+    void definitionSelectionKeepsTaskAtSelectDefsAndParksHostCard() {
+        Task task = exportTaskAtSelectDefs();
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, task, null);
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY"))).thenReturn(task);
+        when(taskService.findById(TASK_ID)).thenReturn(task);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
+        stubHostParking();
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE",
+                Map.of(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY"), false, true).toMap()));
+
+        ExportStartForm.ParkResult result = form.parkAfterDefinitionSelection(RUN_ID, context,
+                List.of(new UserMessage("next")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        verify(taskService).selectDefs(TASK_ID, List.of("CURRENCY"));
+        verify(taskService, never()).goToStep(any(), any());
+        assertThat(parkedPending().getToolCallId()).isEqualTo(ExportStartForm.toolCallId(RUN_ID, TASK_ID));
+    }
+
+    @Test
+    void hostLaunchIdentityRequiresExactToolCallIdNameKindAndTask() {
+        String expected = ExportStartForm.toolCallId(RUN_ID, TASK_ID);
+        PendingToolCall exact = hostStartExport(expected, "42", PendingToolCall.KIND_CONFIRM);
+        when(this.store.pending(RUN_ID, expected)).thenReturn(exact);
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, exact)).isTrue();
+
+        PendingToolCall prefixed = hostStartExport("host-start-export-other-42", "42",
+                PendingToolCall.KIND_CONFIRM);
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, prefixed)).isFalse();
+
+        PendingToolCall wrongTask = hostStartExport(expected, "43", PendingToolCall.KIND_CONFIRM);
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, wrongTask)).isFalse();
+
+        PendingToolCall wrongKind = hostStartExport(expected, "42", PendingToolCall.KIND_BACKEND);
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, wrongKind)).isFalse();
+
+        PendingToolCall notStored = hostStartExport(expected, "42", PendingToolCall.KIND_CONFIRM);
+        when(this.store.pending(RUN_ID, expected)).thenReturn(null);
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, notStored)).isFalse();
+
+        PendingToolCall storedKindDiffers = hostStartExport(expected, "42", PendingToolCall.KIND_BACKEND);
+        when(this.store.pending(RUN_ID, expected)).thenReturn(storedKindDiffers);
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, exact)).isFalse();
+
+        PendingToolCall storedTaskDiffers = hostStartExport(expected, "43", PendingToolCall.KIND_CONFIRM);
+        when(this.store.pending(RUN_ID, expected)).thenReturn(storedTaskDiffers);
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, exact)).isFalse();
+
+        PendingToolCall storedIdDiffers = hostStartExport("host-start-export-other-42", "42",
+                PendingToolCall.KIND_CONFIRM);
+        when(this.store.pending(RUN_ID, expected)).thenReturn(storedIdDiffers);
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, exact)).isFalse();
+    }
+
+    @Test
+    void approvedHostLaunchStillPassesExecutionRecheck() {
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, exportTaskAtSelectDefs(), null);
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+        String expected = ExportStartForm.toolCallId(RUN_ID, TASK_ID);
+        PendingToolCall approved = hostStartExport(expected, "42", PendingToolCall.KIND_CONFIRM);
+        approved.setStatus(PendingToolCall.APPROVED);
+        when(this.store.pending(RUN_ID, expected)).thenReturn(approved);
+
+        assertThat(ExportStartForm.isHostLaunchPending(this.store, RUN_ID, approved))
+                .as("approval must not invalidate the exact host identity")
+                .isTrue();
+
+        ExportFilterDraftStore.Draft draft = new ExportFilterDraftStore.Draft(
+                List.of(new ExportJobInput.Item("CURRENCY", Map.of())), 7L);
+        preflight.refreshConfirmedExport(approved, context, draft,
+                ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION);
+
+        assertThat(approved.getPreflight())
+                .as("the approved host card keeps a passing refreshed report at SELECT_DEFS")
+                .isNotNull();
+    }
+
+    @Test
+    void modelDirectStartExportAtSelectDefsStaysRejectedWhileHostPolicyPasses() {
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, exportTaskAtSelectDefs(), null);
+        String arguments = "{\"taskId\":42,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}],\"revision\":7}";
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        assertThat(preflight.inspect(AiToolNames.START_EXPORT, arguments, context).pass())
+                .as("a model-direct call while the task still sits on SELECT_DEFS must be rejected").isFalse();
+        assertThat(preflight.inspect(AiToolNames.START_EXPORT, arguments, context,
+                ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION).pass())
+                .as("the narrow host policy may start right after a persisted definition selection").isTrue();
+    }
+
+    @Test
+    void refreshConfirmedExportCarriesTheNarrowHostPolicy() {
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, exportTaskAtSelectDefs(), null);
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+        ExportFilterDraftStore.Draft draft = new ExportFilterDraftStore.Draft(
+                List.of(new ExportJobInput.Item("CURRENCY", Map.of())), 7L);
+        PendingToolCall host = hostStartExport(ExportStartForm.toolCallId(RUN_ID, TASK_ID), "42",
+                PendingToolCall.KIND_CONFIRM);
+
+        preflight.refreshConfirmedExport(host, context, draft,
+                ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION);
+
+        assertThat(host.getPreflight()).as("the host card keeps a passing refreshed report").isNotNull();
+        PendingToolCall modelDirect = hostStartExport("call-model-42", "42", PendingToolCall.KIND_CONFIRM);
+        assertThatThrownBy(() -> preflight.refreshConfirmedExport(modelDirect, context, draft))
+                .as("a model-direct refresh must still reject the SELECT_DEFS step")
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     private ToolPreflightService hostPreflight(JobService jobService, Task task,
                                                ExportFilterDraftStore.Draft current) {
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
@@ -440,6 +558,38 @@ class ExportStartFormTest {
         when(taskService.findById(TASK_ID)).thenReturn(task);
         return new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
                 new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
+    }
+
+    private void stubHostParking() {
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of());
+        when(this.store.ledgerFor(eq(RUN_ID), anyString())).thenReturn(Map.of());
+        RunSnapshot snapshot = new RunSnapshot();
+        snapshot.setRunId(RUN_ID);
+        snapshot.setSessionId("session-export");
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+    }
+
+    private static PendingToolCall hostStartExport(String toolCallId, String taskId, String kind) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(toolCallId);
+        pending.setName(AiToolNames.START_EXPORT);
+        pending.setKind(kind);
+        pending.setArguments("{\"taskId\":\"" + taskId + "\"}");
+        return pending;
+    }
+
+    private static Task exportTaskAtSelectDefs() {
+        Task task = new Task();
+        TaskItem item = new TaskItem();
+        item.setDefCode("CURRENCY");
+        item.setStatus("READY");
+        task.setId(TASK_ID);
+        task.setType(Task.TaskType.EXPORT);
+        task.setTitle("Export");
+        task.setCurrentStep(TaskSteps.SELECT_DEFS);
+        task.setStatus(Task.TaskStatus.ACTIVE);
+        task.setItems(List.of(item));
+        return task;
     }
 
     private void stubHostContinuation() {

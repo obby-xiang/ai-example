@@ -56,9 +56,9 @@ final class PromptRulePacks {
         if (tools.contains(AiToolNames.NAVIGATE_TO)) {
             sb.append("""
 
-                    navigate_to 只负责打开目标页面或向导，不与同批其他动作混用；只打开任务时，
-                    页面、任务绑定与详情就绪后即可收尾。完整执行时按最新披露和权威步骤继续，
-                    不要求用户重复原始意图。
+                    navigate_to 只负责打开目标页面或向导，不与同批其他动作混用；打开/恢复成功后即收尾，
+                    不描述页面、绑定、详情或恢复过程；用户明确要求时最多一句“已打开任务 #N”。
+                    完整执行时按最新披露和权威步骤继续，不要求用户重复原始意图。
                     """);
         }
         if (tools.contains(AiToolNames.SELECT_DEFINITIONS)) {

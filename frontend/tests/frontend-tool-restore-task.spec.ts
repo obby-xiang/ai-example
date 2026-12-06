@@ -83,21 +83,23 @@ beforeEach(() => {
   mountPageOnPush()
   registerPageHandler('import.nextStep', async () => 'ok')
   registerPageHandler('export.nextStep', async () => 'ok')
+  registerPageHandler('import.taskDetailReady', () => true)
+  registerPageHandler('export.taskDetailReady', () => true)
 })
 
 describe('restore_task：类型以服务端为准（导入不跳导出）', () => {
-  it('导入任务 ⇒ 进导入向导（不是导出向导），回执说明类型来源', async () => {
+  it('导入任务 ⇒ 进导入向导（不是导出向导）', async () => {
     api.getTask.mockResolvedValue({ id: 7, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
 
     const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 7 }, budgetMs: 8_000 })
 
-    expect(api.getTask).toHaveBeenCalledWith(7)
+    expect(api.getTask).toHaveBeenCalledWith('7')
     expect(push).toHaveBeenCalledTimes(1)
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '7' } })
     expect(push).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'exportWizard' }))
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('导入')
-    expect(execution.result).toContain('已绑定')
+    expect(execution.result).toContain('已打开任务 #7')
+    expect(execution.result).not.toContain('已绑定')
   })
 
   it('类型查不到 ⇒ fail-closed：不导航 + 可行动回执（不兜底 EXPORT）', async () => {
@@ -135,6 +137,7 @@ describe('navigate_to(page, taskId)：已知任务类型优先于模型写的页
 
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '7' } })
     expect(execution.outcome).toBe('ok')
+    expect(execution.result).toContain('已打开任务 #7')
     expect(execution.result).toContain('已按服务端类型进入导入向导')
   })
 
@@ -162,7 +165,8 @@ describe('navigate_to(page, taskId)：已知任务类型优先于模型写的页
 
     expect(push).not.toHaveBeenCalled()
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已在目标页')
+    expect(execution.result).toContain('已打开任务 #9')
+    expect(execution.result).not.toContain('已绑定')
   })
 })
 
@@ -210,6 +214,7 @@ describe('冷缓存：类型缓存优先、未命中查一次、查不到不导�
 
     expect(api.getTask).toHaveBeenCalledTimes(1)
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '41' } })
+    expect(execution.result).toContain('已打开任务 #41')
     expect(execution.result).toContain('已按服务端类型进入导入向导')
   })
 
@@ -254,8 +259,8 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
       expect(execution.result).not.toContain('可继续执行本页动作')
       // NAV2：页已打开、任务已绑定，只差详情 —— 不得倒过来说成"没导航/没打开"
       expect(execution.availability).toBe('degraded')
-      expect(execution.result).toContain('页面已打开')
-      expect(execution.result).toContain('任务 #51 已绑定')
+      expect(execution.result).toContain('已打开任务 #51')
+      expect(execution.result).not.toContain('已绑定')
       expect(execution.result).toContain('不要再设置条件或推进步骤')
       expect(execution.result).not.toContain('未导航')
       expect(execution.result).not.toContain('未跳转')
@@ -279,12 +284,12 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
       // 路由确实执行过：一次 push，页与任务都已落位
       expect(push).toHaveBeenCalledTimes(1)
       expect(useWorkspaceStore().pageId).toBe('export')
-      expect(useWorkspaceStore().taskId).toBe(54)
+      expect(useWorkspaceStore().taskId).toBe('54')
       expect(execution.outcome).toBe('failed')
       expect(execution.availability).toBe('degraded')
       expect(execution.code).toBe('UI_PAGE_NOT_READY')
-      expect(execution.result).toContain('页面已打开')
-      expect(execution.result).toContain('任务 #54 已绑定')
+      expect(execution.result).toContain('已打开任务 #54')
+      expect(execution.result).not.toContain('已绑定')
       expect(execution.result).toContain('详情')
       expect(execution.result).not.toContain('未导航')
       expect(execution.result).not.toContain('未跳转')
@@ -295,7 +300,7 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
     }
   }, REAL_WAIT_TEST_TIMEOUT_MS)
 
-  it('详情已应用 ⇒ ok，回执说明已绑定', async () => {
+  it('详情已应用 ⇒ ok，回执只给已打开任务', async () => {
     api.getTask.mockResolvedValue({ id: 52, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
     registerPageHandler('export.taskDetailReady', () => true)
     try {
@@ -306,7 +311,8 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
       })
 
       expect(execution.outcome).toBe('ok')
-      expect(execution.result).toContain('任务 #52 已绑定')
+      expect(execution.result).toContain('已打开任务 #52')
+      expect(execution.result).not.toContain('已绑定')
     } finally {
       unregisterPageHandler('export.taskDetailReady')
     }
@@ -349,7 +355,8 @@ describe('导航成功前等"任务详情已应用"（防 confirm_step 空写）
       await vi.advanceTimersByTimeAsync(100)
       const withinExecution = await within
       expect(withinExecution.outcome).toBe('ok')
-      expect(withinExecution.result).toContain('可继续执行本页动作')
+      expect(withinExecution.result).toContain('已打开任务 #71')
+      expect(withinExecution.result).not.toContain('可继续执行本页动作')
 
       // 边界二：详情始终不应用，超过 8s ⇒ 仍是 UI_PAGE_NOT_READY（上界是硬边界，不退化成无限等）
       detailReady = false
@@ -388,7 +395,8 @@ describe('ensureTaskType：有限退避（200ms / 400ms，共 3 次）', () => {
     expect(api.getTask).toHaveBeenCalledTimes(3)
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '61' } })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('导入')
+    expect(execution.result).toBe('已打开任务 #61')
+    expect(execution.result).not.toContain('导入')
     expect(useTaskStore().knownTaskTypes[61]).toBe('IMPORT')
   })
 

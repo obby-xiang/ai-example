@@ -150,7 +150,7 @@ describe('历史工具结果用户文案代码', () => {
     expect(part?.userTextCode).toBe('CREATE_TASK_CREATE_ONLY')
     expect(part?.target).toEqual({ taskId: '43', openWizard: false })
     expect(translate(`ai.panel.toolResult.${part?.userTextCode}`, { id: 43 })).toBe(
-      'Task #43 was created without opening the wizard or starting a job. You can configure it later.'
+      'Task #43 was created. You can configure it later.'
     )
   })
 })

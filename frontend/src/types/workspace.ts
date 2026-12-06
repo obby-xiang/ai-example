@@ -59,7 +59,7 @@ export type PageHandler = (
  */
 export type WorkspacePageContext = Pick<
     WorkspaceSnapshot,
-    'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'importMode'
+    'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'selectionInitialized' | 'importMode'
 >
 
 /** 工作区状态快照（AI 侧可读的摘要，raw 化前）。 */
@@ -91,6 +91,12 @@ export interface WorkspaceSnapshot {
     taskStatus: TaskStatus | null
     /** 任务已选配置项编码 */
     selectedDefs: string[]
+    /**
+     * 本页已知的“选择是否已初始化”派生事实：服务端标记或非空条目为 true，
+     * 用户/AI 明确改选或清空后也为 true。默认全选**不**置真。
+     * 只用于本页 UI 初始化与提示，不是持久化存储，也不参与后端权威裁决。
+     */
+    selectionInitialized: boolean
     /** 导入模式 */
     importMode: ImportMode | null
     /**

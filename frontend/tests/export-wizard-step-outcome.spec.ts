@@ -112,17 +112,19 @@ afterEach(() => {
 })
 
 describe('export.nextStep 当前步骤推进', () => {
-  it('成功路径仍推进', async () => {
+  it('成功路径先保存选择再打开筛选，且不发步骤 PUT', async () => {
     api.getTask.mockResolvedValue(selectedTask())
     const wrapper = await mountWizard()
     await clickNext(wrapper)
 
-    expect(api.selectDefs).toHaveBeenCalledTimes(1)
-    expect(api.goToStep).toHaveBeenCalledTimes(1)
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['DEMO'])
+    expect(api.goToStep).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({name: 'ExportFilterLaunchDialog'}).exists()).toBe(true)
     expect(ElMessage.warning).not.toHaveBeenCalled()
   })
 
-  it('空选中原校验仍优先提示', async () => {
+  it('显式空集不默认全选，空选中校验优先提示', async () => {
+    api.getTask.mockResolvedValue({...TASK_7, settingsJson: '{"selectionInitialized":true}'})
     const wrapper = await mountWizard()
     await clickNext(wrapper)
 
@@ -131,21 +133,28 @@ describe('export.nextStep 当前步骤推进', () => {
     expect(api.goToStep).not.toHaveBeenCalled()
   })
 
-  it('selectDefs reject ⇒ handler 回灌含未推进与保存失败语义', async () => {
+  it('selectDefs reject ⇒ 回灌含筛选未打开与保存失败语义', async () => {
     await mountWizard()
     api.selectDefs.mockRejectedValue(new Error('selectDefs 注入失败'))
 
     const execution = await executeFrontendTool({ name: 'export.nextStep', args: {}, budgetMs: 5_000 })
-    expect(execution.result).toContain('未推进')
+    expect(execution.result).toContain('筛选未打开')
     expect(execution.result).toContain('操作未完成')
     expect(execution.outcome).toBe('failed')
   })
 
   it('goToStep reject ⇒ 回灌包含服务端步骤同步失败警告', async () => {
     await mountWizard()
+    // 从执行步退回选择步：只在这一路径仍走 goStep，用于验证既有同步失败告警不回归。
+    useWorkspaceStore().setStep('EXPORT')
+    await flushPromises()
     api.goToStep.mockRejectedValue(new Error('goToStep 注入 5xx'))
 
-    const execution = await executeFrontendTool({ name: 'export.nextStep', args: {}, budgetMs: 5_000 })
+    const execution = await executeFrontendTool({
+      name: 'export.nextStep',
+      args: { step: 'SELECT_DEFS' },
+      budgetMs: 5_000
+    })
     expect(execution.result).toContain('已推进')
     expect(execution.result).toContain('服务端步骤同步失败')
     expect(ElMessage.error).not.toHaveBeenCalled()
@@ -155,8 +164,8 @@ describe('export.nextStep 当前步骤推进', () => {
 
 describe('下载与编辑器在 persist 失败时 fail-closed', () => {
   it('goStep 被 persist 阻断 ⇒ 不发起下载', async () => {
-    api.getFiles.mockImplementation((id: number) => Promise.resolve(
-      id === 8 ? [{ fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 1 }] : []
+    api.getFiles.mockImplementation((id: number | string) => Promise.resolve(
+      String(id) === '8' ? [{ fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 1 }] : []
     ))
     await mountWizard()
     useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })

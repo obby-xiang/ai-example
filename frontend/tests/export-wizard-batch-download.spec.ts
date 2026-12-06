@@ -259,7 +259,7 @@ describe('L-82：前置校验悬挂 ⇒ 显式超时结局（不能再无结局�
 // ══════════════════════════════════════════════════════════════════════════════
 
 describe('批次1B：回执必须交代字节来源（未载入回落服务端 / 真实 0 行不再混淆）', () => {
-  it('1 码且服务端记录 0 行 ⇒ 回执写明"回落服务端"与"真实空结果"', async () => {
+  it('1 码且服务端记录 0 行 ⇒ 回执写明"回落服务端"与既有 0 行文案', async () => {
     api.getFiles.mockResolvedValue([
       { fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 0 }
     ])
@@ -269,9 +269,24 @@ describe('批次1B：回执必须交代字节来源（未载入回落服务端 /
     await flushPromises()
 
     expect(execution.outcome).toBe('ok')
-    // 本夹具没有表格组件 ⇒ 字节源是服务端文件（不是在线编辑表格），且 0 行是真实空结果
+    // 本夹具没有表格组件 ⇒ 字节源是服务端文件（不是在线编辑表格）；0 行是合法空结果
     expect(execution.result).toContain('回落服务端导出文件字节')
-    expect(execution.result).toContain('真实空结果')
+    expect(execution.result).toContain('没有符合条件的数据（0 行）')
+    expect(execution.result).not.toContain('真实空结果')
+  })
+
+  it('1 码且服务端记录 3 行 ⇒ 回执保留实际行数', async () => {
+    api.getFiles.mockResolvedValue([
+      { fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 3 }
+    ])
+    await mountWizard()
+
+    const execution = await runTool({ taskId: 7, defCodes: ['DEMO'] })
+    await flushPromises()
+
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toContain('服务端记录 3 行')
+    expect(execution.result).not.toContain('没有符合条件的数据（0 行）')
   })
 })
 

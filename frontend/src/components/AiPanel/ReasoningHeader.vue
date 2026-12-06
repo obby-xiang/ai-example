@@ -43,7 +43,7 @@ onBeforeUnmount(stopTicker)
 
 const elapsedSeconds = computed(() => {
   const elapsed = reasoningElapsedMs(props.part, nowMs.value)
-  return elapsed === null ? null : Math.max(0, Math.floor(elapsed / 1000))
+  return elapsed === null ? null : Math.max(0, Math.ceil(elapsed / 1000))
 })
 
 const timerText = computed(() => {
@@ -64,12 +64,18 @@ const bodyId = computed(() => `reasoning-body-${props.blockId}`)
     :aria-controls="bodyId"
     @click="emit('toggle')"
   >
-    <span class="flex h-[24px] w-[24px] flex-none items-center justify-center text-[#8b949e]" aria-hidden="true">
+    <span
+        :class="['flex h-[24px] w-[24px] flex-none items-center justify-center text-[#8b949e]', live ? 'animate-breathe motion-reduce:animate-none' : '']"
+        aria-hidden="true"
+    >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" focusable="false">
         <path v-for="path in iconPaths" :key="path" :d="path" />
       </svg>
     </span>
-    <span class="min-w-0 flex-1 truncate text-[12px] font-medium leading-[1.7] text-[#57606a]" :data-testid="'reasoning-title-' + blockId">{{ titleText }}</span>
+    <span
+        :class="['min-w-0 flex-1 truncate text-[12px] font-medium leading-[1.7] text-[#57606a]', live ? 'animate-breathe-text motion-reduce:animate-none' : '']"
+        :data-testid="'reasoning-title-' + blockId"
+    >{{ titleText }}</span>
     <span
       v-if="timerText !== null"
       class="flex-none text-[11px] leading-[1.7] text-[#8b949e]"

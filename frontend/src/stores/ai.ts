@@ -41,6 +41,8 @@ import {
     type SseFrameHandlers,
     type SseStreamOptions
 } from '@/api/sse'
+import {ElMessage} from 'element-plus'
+import router, {ROUTE_NAMES} from '@/router'
 import {getPageHandler, onWorkspaceEvent, reportUiEventResult, useWorkspaceStore} from '@/stores/workspace'
 import {useTaskStore} from '@/stores/task'
 import {TaskSteps} from '@/types/task'
@@ -2693,6 +2695,8 @@ function clearFrontendToolChains(): void {
 
 /** 同一页签内同一 toolCallId 的执行/回灌单飞占位。 */
 const frontendToolsInFlight = new Set<string>()
+/** start_export 成功后的 `export_started` 导航去重（同一工具调用只导航一次）。 */
+const exportStartedNavigated = new Set<string>()
 const completedSnapshotRestores = new Map<string, string>()
 
 const EXECUTOR_CRASH_TEXT = '前端工具执行异常，本次未完成。请提示用户手动重试'
@@ -3973,6 +3977,7 @@ function mergeToolPartFields(target: ToolPart, source: ToolPart, mirrorWins: boo
     target.decision = preferMergedValue(target.decision, source.decision, mirrorWins)
     target.decidedAt = preferMergedValue(target.decidedAt, source.decidedAt, mirrorWins)
     target.submittedValues = preferMergedValue(target.submittedValues, source.submittedValues, mirrorWins)
+    target.exportFilterDraft = preferMergedValue(target.exportFilterDraft, source.exportFilterDraft, mirrorWins)
     target.outcome = preferMergedValue(target.outcome, source.outcome, mirrorWins)
     target.resultView = preferMergedValue(target.resultView, source.resultView, mirrorWins)
     target.truncated = preferMergedValue(target.truncated, source.truncated, mirrorWins)
@@ -14990,6 +14995,31 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
+         * `start_export` 成功且取得真实作业号后导航到该任务的导出向导。
+         *
+         * <p>以 `toolCallId` 去重：重连/重放同一帧不会重复导航；已停在同一任务时静默。
+         * 导航成功静默；失败只说明"作业已启动，但页面未能打开" —— 作业在后端照常运行。
+         */
+        navigateExportStartedOnce(toolCallId: string, taskId: string): void {
+            if (exportStartedNavigated.has(toolCallId)) {
+                return
+            }
+            exportStartedNavigated.add(toolCallId)
+            const current = router.currentRoute.value
+            if (current.name === ROUTE_NAMES.exportWizard && String(current.query.taskId ?? '') === taskId) {
+                return
+            }
+            void router.push({name: ROUTE_NAMES.exportWizard, query: {taskId}}).then((failure) => {
+                if (failure) {
+                    ElMessage.warning(translate('ai.notice.exportStartedNavFailed'))
+                }
+            }).catch((error) => {
+                logCaughtError(error, 'ai:export-started')
+                ElMessage.warning(translate('ai.notice.exportStartedNavFailed'))
+            })
+        },
+
+        /**
          * 批 D · D3（问题 6）：AI 触发作业后把"任务号 + 作业号"同步给工作区页面。
          *
          * 仿 {@link armPublishConflictWatch} 体例：作业号只读 `target.jobId`，任务号取工具段 args 的
@@ -15027,6 +15057,11 @@ export const useAiStore = defineStore('ai', {
             // 无活动 pinia（单测直接调 store、未装 pinia）时跳过：那是测试装配，不是运行期现场。
             if (getActivePinia()) {
                 useTaskStore().notifyJobEvent(frame.name)
+            }
+            // 作业已真实创建：按 toolCallId 去重导航一次。导航**不依赖**页面 handler 是否已注册；
+            // 成功静默，失败只说"作业已启动但页面未打开"，绝不说成作业未启动。
+            if (frame.name === 'start_export') {
+                this.navigateExportStartedOnce(frame.toolCallId, taskId)
             }
             const handler = getPageHandler(handlerName)
             if (!handler) {
