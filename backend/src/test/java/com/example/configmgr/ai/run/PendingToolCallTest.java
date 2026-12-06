@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +12,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PendingToolCallTest {
 
     private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
+
+    @Test
+    void rejectedStatusMapsToRejectedCode() {
+        PendingToolCall call = new PendingToolCall();
+        call.setStatus(PendingToolCall.REJECTED);
+        call.setOutcome(ToolOutcome.REJECTED.wire());
+        call.setResultText("用户拒绝了该操作，工具未执行。");
+
+        assertThat(call.effectiveCode()).isEqualTo(ToolOutcome.CODE_REJECTED);
+    }
 
     @Test
     void legacyDraftDefCodeIsIgnoredAndHasNoAccessors() throws Exception {

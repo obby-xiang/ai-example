@@ -415,6 +415,7 @@ public class PendingToolCall {
         return switch (this.status) {
             case BLOCKED -> ToolOutcome.CODE_SCOPE_NOT_DISCLOSED;
             case TIMEOUT -> StringUtils.defaultIfBlank(this.reason, "TIMEOUT");
+            case REJECTED -> ToolOutcome.CODE_REJECTED;
             case REJECTED_ARGUMENTS -> StringUtils.defaultIfBlank(this.reason, "REJECTED_ARGUMENTS");
             case CANCELLED -> ToolOutcome.CODE_RUN_CANCELLED;
             case FRONTEND_CANCELLED -> ToolOutcome.CODE_FRONTEND_CANCELLED;

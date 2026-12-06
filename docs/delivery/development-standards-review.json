@@ -15903,6 +15903,29 @@
         "unicode-stream-parsing": {"status":"checked","reason":"结构化arguments原值不改，序列化仅四键快照，不涉及正文、Unicode或SSE delta。"},
         "verification-review": {"status":"checked","reason":"后端六新方法、前端running/succeeded/其他CONFIRM等单方法和K3 Yes，主控前后端构建exit 0；真实F5与无镜像恢复NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:0a9942e8c27524c832d674c35f2f0ab10f792174c9f621d06e411402c8d82e95",
+      "status": "reviewed",
+      "reason": "REJECTED有效码映射和空code安全摘要查询逐hunk复核，K3 agent-1469独立审查Ready=Yes。后端IDEA Reformat/test-compile通过，新拒绝/空code history及相邻结局有单方法，真实拒绝重放NOT_RUN。",
+      "reviewedAt": "2026-12-06T16:24:39+08:00",
+      "reviewer": "K3.1 Pro agent-1469独立静态审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"PendingToolCall.effectiveCode补REJECTED映射，ToolResultUserText以空code安全summaryOf统一摘要查询。","reason":"拒绝分支code为空且状态映射遗漏，导致不可变Map.get(null)使history持续500。","impact":"新拒绝显示已拒绝未执行，空code TIMEOUT仍不确定、其他通用失败，非空已映射/未映射码行为不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":"effectiveCode补case REJECTED到既有ToolOutcome.CODE_REJECTED，其他状态映射不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java","status":"checked","reason":"StringUtils.isBlank保护summaryOf并替换全部直接containsKey/get，空码不查询不可变Map，不吞真实失败。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有ToolOutcome码和Spring StringUtils，无新增依赖、错误码或文案表。"},
+        "java-api-style": {"status":"checked","reason":"两个后端生产文件IDEA Reformat且test-compile通过，空值处理集中且方法简洁。"},
+        "logging-exception-safety": {"status":"checked","reason":"消除null key系统异常，真实REJECTED/TIMEOUT/FAILED/UNKNOWN仍按原结局和用户文案返回，不包装成功。"},
+        "toc-interaction": {"status":"checked","reason":"拒绝后history可正常展示，拒绝/超时/未知文案保持普通用户语义，无新增技术提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅补既有条目code派生和安全投影，不修改API形状、Redis/数据库或确认门状态机。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只处理结构化结局码和固定文案，不涉及正文、Unicode或流式分片。"},
+        "verification-review": {"status":"checked","reason":"REJECTED映射、空code MockMvc history 200及相邻单方法通过，K3 Yes，主控test-compile exit 0；真实浏览器拒绝重放NOT_RUN。"}
+      }
     }
   ]
 }

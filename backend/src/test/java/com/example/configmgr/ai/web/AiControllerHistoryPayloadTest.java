@@ -723,6 +723,25 @@ class AiControllerHistoryPayloadTest {
 					org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<tool_result>"))));
 	}
 
+	@Test
+	void rejectedToolWithNullCodeProjectsHistoryWithout500() throws Exception {
+		ToolResponseMessage rejected = ToolResponseMessage.builder()
+			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-rejected", "start_export",
+					com.example.configmgr.ai.tool.ToolResultEnvelope
+						.rejected(null, "用户拒绝了该操作，工具未执行。", "{}")
+						.toJson())))
+			.build();
+		when(this.chatMemory.get("1001")).thenReturn(List.of(rejected));
+
+		this.mockMvc.perform(get("/api/ai/history/1001"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.messages[0].type").value("TOOL"))
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+				.value("本次操作未完成，请稍后重试或联系管理员。"))
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+				.value("TOOL_FAILED_GENERIC"));
+	}
+
 	@SuppressWarnings("unchecked")
 	private com.example.configmgr.ai.history.ConversationTranscriptStore.ReadPage transcriptPage(String sessionId,
 			Long before, Integer latest) {

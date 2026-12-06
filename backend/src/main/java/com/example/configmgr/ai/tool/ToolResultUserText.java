@@ -133,12 +133,12 @@ public final class ToolResultUserText {
             return TOOL_RESULT_UNCERTAIN;
         }
         if (effective == ToolOutcome.TIMEOUT) {
-            return SUMMARIES.containsKey(code) ? code : TOOL_RESULT_UNCERTAIN;
+            return summaryOf(code) != null ? code : TOOL_RESULT_UNCERTAIN;
         }
         if (StringUtils.isBlank(code)) {
             return TOOL_FAILED_GENERIC;
         }
-        return ErrorCodes.PRECHECK_FAILED.equals(code) || SUMMARIES.containsKey(code)
+        return ErrorCodes.PRECHECK_FAILED.equals(code) || summaryOf(code) != null
                 ? code : TOOL_FAILED_GENERIC;
     }
 
@@ -165,7 +165,7 @@ public final class ToolResultUserText {
             return UNCERTAIN_TEXT;
         }
         if (effective == ToolOutcome.TIMEOUT) {
-            String summary = SUMMARIES.get(code);
+            String summary = summaryOf(code);
             return summary == null ? UNCERTAIN_TEXT : summary;
         }
         if (ErrorCodes.CREATE_TASK_TURN_LIMIT.equals(code) && taskId != null) {
@@ -174,8 +174,12 @@ public final class ToolResultUserText {
         if (ErrorCodes.PRECHECK_FAILED.equals(code)) {
             return preflightSummary(structuredArgs);
         }
-        String summary = SUMMARIES.get(code);
+        String summary = summaryOf(code);
         return summary == null ? GENERIC_FAILURE_TEXT : summary;
+    }
+
+    private static String summaryOf(String code) {
+        return StringUtils.isBlank(code) ? null : SUMMARIES.get(code);
     }
 
     private static ToolOutcome effectiveOutcome(ToolOutcome outcome) {

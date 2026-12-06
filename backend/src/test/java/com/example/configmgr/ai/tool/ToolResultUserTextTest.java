@@ -130,6 +130,41 @@ class ToolResultUserTextTest {
     }
 
     @Test
+    void rejectedWithoutCodeUsesRejectedCopyWhenMappedAndGenericWhenLegacyNull() {
+        String raw = "用户拒绝了该操作，工具未执行。拒绝原因：用户取消";
+
+        assertThat(ToolResultUserText.forUser(ToolOutcome.REJECTED, "start_export",
+                ToolOutcome.CODE_REJECTED, raw, null)).isEqualTo("已拒绝，本次未执行。");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.REJECTED, "start_export",
+                ToolOutcome.CODE_REJECTED, null)).isEqualTo("REJECTED");
+
+        assertThat(ToolResultUserText.forUser(ToolOutcome.REJECTED, "start_export", null, raw, null))
+                .isEqualTo("本次操作未完成，请稍后重试或联系管理员。");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.REJECTED, "start_export", null, null))
+                .isEqualTo("TOOL_FAILED_GENERIC");
+    }
+
+    @Test
+    void timeoutWithoutCodeUsesUncertainInsteadOfThrowing() {
+        assertThat(ToolResultUserText.forUser(ToolOutcome.TIMEOUT, "run_job", null, "超时原文", null))
+                .contains("结果尚未确认");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.TIMEOUT, "run_job", null, null))
+                .isEqualTo("TOOL_RESULT_UNCERTAIN");
+    }
+
+    @Test
+    void cancelledUnknownOkAndUnmappedFailureKeepExistingCopy() {
+        assertThat(ToolResultUserText.forUser(ToolOutcome.CANCELLED, "start_export",
+                ErrorCodes.RUN_CANCELLED, "取消原文", null)).isEqualTo("本轮已停止，该操作未执行。");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.UNKNOWN, "run_job", null, "未知原文", null))
+                .contains("结果尚未确认");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.OK, "navigate_to", null, "已打开任务 #7", null))
+                .isEqualTo("已打开任务 #7");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.FAILED, "start_export", "FUTURE_CODE", "原文", null))
+                .isEqualTo("本次操作未完成，请稍后重试或联系管理员。");
+    }
+
+    @Test
     void preflightMissingTaskDoesNotClaimThatAJobIsRunning() {
         Map<String, Object> args = ToolResultUserText.preflightUserTextArgs(Map.of("checks", List.of(
                 Map.of("code", "TASK_EXISTS", "pass", false),
