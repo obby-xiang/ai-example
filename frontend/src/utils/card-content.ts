@@ -144,6 +144,7 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
     jobId: 'ai.fields.jobId',
     defCode: 'ai.fields.defCode',
     defCodes: 'ai.fields.defCodes',
+    codes: 'ai.fields.codes',
     code: 'ai.fields.code',
     type: 'ai.fields.type',
     taskType: 'ai.fields.type',
@@ -210,7 +211,8 @@ const INTERNAL_FIELDS = new Set([
     'downloadurl',
     'reporthash',
     'openwizard',
-    'independent'
+    'independent',
+    'definitiondisplaysnapshot'
 ])
 
 export function canShowCardField(key: string): boolean {

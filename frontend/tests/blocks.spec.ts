@@ -428,6 +428,14 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     expect(argRows('{"password":"p@ss"}', false)).toEqual([{ key: 'password', label: 'password', value: 'p@ss' }])
   })
 
+  it('定义选择参数使用业务标签并隐藏展示快照内部字段', () => {
+    const rows = argRows('{"taskId":"7","codes":["A","B"],"definitionDisplaySnapshot":[{"code":"A"}]}')
+    expect(rows).toEqual([
+      { key: 'taskId', label: '任务', value: '7' },
+      { key: 'codes', label: '配置项', value: 'A、B' }
+    ])
+  })
+
   it('parsePublishConflicts / reasonHeadline：明细行解析成表格数据，首行为摘要', () => {
     const reason = [
       '发布作业 #317 校验冲突明细（共 2 处）',

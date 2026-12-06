@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="flex gap-3 mb-2.5">
+    <div v-if="props.showFilters" class="flex gap-3 mb-2.5">
       <el-radio-group v-model="levelFilter" size="small" :disabled="props.disabled">
         <el-radio-button
             v-for="level in LEVEL_FILTERS"
@@ -119,6 +119,10 @@ const props = withDefaults(
       showMeta?: boolean
       /** 序号列（AI 选择卡展示；人工导入/导出默认不展示）。 */
       showIndex?: boolean
+      /**
+       * 层级按钮组与搜索框（人工导入/导出默认展示；AI 选择卡只保留表格，DOM 不渲染工具条）。
+       */
+      showFilters?: boolean
     }>(),
     {
       loading: false,
@@ -126,7 +130,8 @@ const props = withDefaults(
       disabled: false,
       aiRefPrefix: '',
       showMeta: true,
-      showIndex: false
+      showIndex: false,
+      showFilters: true
     }
 )
 

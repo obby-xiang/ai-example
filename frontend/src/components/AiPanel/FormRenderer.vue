@@ -204,7 +204,7 @@
                   class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
                   :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
               >
-                {{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
+                {{ fieldLabel(field) }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
               </legend>
               <DefSelector
                   :model-value="multiValues(field)"
@@ -213,6 +213,7 @@
                   :disabled="isDisabled(field)"
                   :show-meta="false"
                   :show-index="true"
+                  :show-filters="false"
                   @update:model-value="setValue(field.key, $event)"
               />
               <div
@@ -883,6 +884,25 @@ function isSelectionField(field: FormFieldSpec): boolean {
   return selectionField.value !== null && field.key === selectionField.value.key
 }
 
+/** 选择字段的展示标签固定走业务 i18n，绝不回显模型给的 codes/defCodes 原始键名。 */
+const selectionLabel = computed(() => t('ai.gf.definitionSelection.label'))
+
+function fieldLabel(field: FormFieldSpec): string {
+  return isSelectionField(field) ? selectionLabel.value : field.label
+}
+
+/** 本地复核用同一套业务标签，避免校验错误里出现原始键名。 */
+const validationSchema = computed<FormSpec>(() => {
+  if (!isSelectionForm.value) {
+    return props.schema
+  }
+  const label = selectionLabel.value
+  return {
+    ...props.schema,
+    fields: props.schema.fields.map((field) => isSelectionField(field) ? {...field, label} : field)
+  }
+})
+
 const selectionRows = ref<ConfigDefinition[]>([])
 const selectionLoading = ref(false)
 const selectionLoaded = ref(false)
@@ -977,7 +997,10 @@ async function loadSelectionDefinitions(): Promise<void> {
 const selectionSubmitBlocked = computed(() => isSelectionForm.value && props.readonly !== true
     && (!selectionLoaded.value || selectionLoading.value || selectionError.value))
 
-/** 按 defCodes 顺序冻结仅所选条目的展示元数据；缺项返回 null（fail-closed）。 */
+/**
+ * 按表格行序冻结**全部展示行**（含未选行）及当次选择状态；`defCodes` 仍是实际选中值。
+ * 选中项缺行/缺定义时返回 null（fail-closed）。
+ */
 function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<string, unknown>> | null {
   const field = selectionField.value
   if (field === null) {
@@ -986,20 +1009,19 @@ function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<
   const raw = values[field.key]
   const codes = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
   const byCode = new Map(selectionRows.value.map((definition) => [definition.code, definition]))
-  const snapshot: Array<Record<string, unknown>> = []
   for (const code of codes) {
-    const definition = byCode.get(code)
-    if (definition === undefined) {
+    if (!byCode.has(code)) {
       return null
     }
-    snapshot.push({
-      code: definition.code,
-      name: definition.name ?? '',
-      level: definition.level,
-      description: definition.description ?? ''
-    })
   }
-  return snapshot
+  const selected = new Set(codes)
+  return selectionRows.value.map((definition) => ({
+    code: definition.code,
+    name: definition.name ?? '',
+    level: definition.level,
+    description: definition.description ?? '',
+    selected: selected.has(definition.code)
+  }))
 }
 
 function multiValues(field: FormFieldSpec): string[] {
@@ -1381,7 +1403,7 @@ function onSubmit(): void {
   if (disabled.value || props.businessWriteBlocked === true || selectionSubmitBlocked.value) {
     return
   }
-  const issues = checkFormIssues(props.schema, model.value)
+  const issues = checkFormIssues(validationSchema.value, model.value)
   localIssues.value = issues
   if (issues.length > 0) {
     void focusFirstIssue(issues)

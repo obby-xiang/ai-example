@@ -117,8 +117,6 @@ describe('批次 #11 文案：改写精确值 / 保留键快照', () => {
     expect(en['ai.panel.toolResult.CREATE_TASK_SUCCESS']).toBe('Task #{id} was created. You can configure it next.')
     expect(zh['ai.panel.toolResult.CREATE_TASK_CREATE_ONLY']).toBe('任务 #{id} 已创建，可以稍后配置')
     expect(en['ai.panel.toolResult.CREATE_TASK_CREATE_ONLY']).toBe('Task #{id} was created. You can configure it later.')
-    expect(zh['exportFilter.allDataHint']).toBe('未填写条件时，导出全部数据。')
-    expect(en['exportFilter.allDataHint']).toBe('When no conditions are filled in, all data is exported.')
     expect(zh['exportFilter.commonFilters']).toBe('通用条件')
     expect(en['exportFilter.commonFilters']).toBe('Common conditions')
     expect(zh['exportFilter.launchTitle']).toBe('确认条件并开始导出')

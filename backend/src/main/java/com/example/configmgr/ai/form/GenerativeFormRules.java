@@ -272,7 +272,9 @@ public final class GenerativeFormRules {
 
     private static final Pattern IDCARD_PATTERN = Pattern.compile("^(\\d{15}|\\d{17}[\\dXx])$");
 
-    /** number 值：十进制字符串（不接受 JSON 数字，避免 JS Number 精度丢失）。 */
+    /**
+     * number 值：十进制字符串（不接受 JSON 数字，避免 JS Number 精度丢失）。
+     */
     private static final Pattern DECIMAL_TEXT_PATTERN = Pattern.compile("^-?\\d+(?:\\.\\d+)?$");
 
     /**
@@ -490,8 +492,10 @@ public final class GenerativeFormRules {
     }
 
     /**
-     * 选择用途的展示快照：与 {@code defCodes} 等长、顺序一致，每项只含
-     * {@code code/name/level/description} 四个文本字段；空/缺省视为"没有快照"，不报错。
+     * 选择用途的展示快照：**全量展示行 + 选择状态**。每行只含
+     * {@code code/name/level/description/selected} 五个字段；行编码唯一；
+     * {@code selected=true} 的编码集合必须与 {@code defCodes} 精确一致。
+     * 空/缺省视为"没有快照"，不报错。
      */
     private static List<FormIssue> displaySnapshotIssues(JsonNode values) {
         JsonNode snapshot = values.get(DISPLAY_SNAPSHOT_KEY);
@@ -500,31 +504,41 @@ public final class GenerativeFormRules {
         }
         JsonNode defCodes = values.get("defCodes");
         if (!snapshot.isArray() || defCodes == null || !defCodes.isArray()) {
-            return List.of(snapshotInvalid("definitionDisplaySnapshot 必须是数组，并与 defCodes 一一对应"));
+            return List.of(snapshotInvalid("definitionDisplaySnapshot 必须是数组，并与 defCodes 的选中项一致"));
         }
         List<FormIssue> issues = new ArrayList<>();
-        if (snapshot.size() != defCodes.size()) {
-            issues.add(snapshotInvalid("definitionDisplaySnapshot 条目数必须与 defCodes 一致"));
-            return issues;
-        }
+        Set<String> seenCodes = new LinkedHashSet<>();
+        Set<String> selectedCodes = new LinkedHashSet<>();
         for (int index = 0; index < snapshot.size(); index++) {
             JsonNode item = snapshot.get(index);
             if (!item.isObject()) {
                 issues.add(snapshotInvalid("definitionDisplaySnapshot 第 " + (index + 1) + " 条必须是对象"));
                 continue;
             }
-            issues.addAll(snapshotItemIssues(item, defCodes.get(index), index));
+            String code = snapshotItemIssues(item, index, issues, selectedCodes);
+            if (code != null && !seenCodes.add(code)) {
+                issues.add(snapshotInvalid("definitionDisplaySnapshot 第 " + (index + 1) + " 条.code 重复：" + code));
+            }
+        }
+        Set<String> expectedCodes = new LinkedHashSet<>();
+        for (JsonNode code : defCodes) {
+            if (code != null && code.isTextual()) {
+                expectedCodes.add(code.asText());
+            }
+        }
+        if (!selectedCodes.equals(expectedCodes)) {
+            issues.add(snapshotInvalid("definitionDisplaySnapshot 的 selected=true 项必须与 defCodes 精确一致"));
         }
         return issues;
     }
 
-    private static List<FormIssue> snapshotItemIssues(JsonNode item, JsonNode expectedCode, int index) {
-        List<FormIssue> issues = new ArrayList<>();
+    private static String snapshotItemIssues(JsonNode item, int index, List<FormIssue> issues,
+                                             Set<String> selectedCodes) {
         String where = "definitionDisplaySnapshot 第 " + (index + 1) + " 条";
-        if (!item.has("code") || !item.has("name") || !item.has("level") || !item.has("description")
-                || item.size() != 4) {
-            issues.add(snapshotInvalid(where + "必须只含 code/name/level/description 四个字段"));
-            return issues;
+        if (item.size() != 5 || !item.has("code") || !item.has("name") || !item.has("level")
+                || !item.has("description") || !item.has("selected") || !item.get("selected").isBoolean()) {
+            issues.add(snapshotInvalid(where + "必须只含 code/name/level/description/selected 五个字段，且 selected 为布尔"));
+            return null;
         }
         String code = snapshotText(item.get("code"), SNAPSHOT_CODE_MAX_CHARS, where + ".code", issues);
         snapshotText(item.get("name"), SNAPSHOT_NAME_MAX_CHARS, where + ".name", issues);
@@ -536,11 +550,10 @@ public final class GenerativeFormRules {
         if (level != null && StringUtils.isBlank(level)) {
             issues.add(snapshotInvalid(where + ".level 不得为空"));
         }
-        String expected = expectedCode != null && expectedCode.isTextual() ? expectedCode.asText() : null;
-        if (code != null && !code.equals(expected)) {
-            issues.add(snapshotInvalid(where + ".code 与 defCodes 第 " + (index + 1) + " 项不一致"));
+        if (item.get("selected").asBoolean() && code != null && StringUtils.isNotBlank(code)) {
+            selectedCodes.add(code);
         }
-        return issues;
+        return code;
     }
 
     private static String snapshotText(JsonNode node, int maxChars, String where, List<FormIssue> issues) {

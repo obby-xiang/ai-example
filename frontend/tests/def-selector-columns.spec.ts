@@ -62,4 +62,23 @@ describe('DefSelector 列集开关', () => {
 
     expect(wrapper.text()).toContain('序号')
   })
+
+  it('showFilters=false 时 DOM 移除层级与搜索工具条，表格与已选保持', async () => {
+    const manual = await mountSelector()
+    expect(manual.find('.el-radio-group').exists()).toBe(true)
+    expect(manual.find('input[placeholder]').exists()).toBe(true)
+
+    const ai = await mountSelector({showFilters: false, showMeta: false, showIndex: true, modelValue: ['CURRENCY']})
+    expect(ai.find('.el-radio-group').exists()).toBe(false)
+    expect(ai.find('input[placeholder]').exists()).toBe(false)
+    expect(ai.find('.el-table').exists()).toBe(true)
+    expect(ai.findAll('.el-table__row')).toHaveLength(DEFS.length)
+    expect(ai.get('.el-table__header').text()).toContain('序号')
+    expect(ai.get('.el-table__header').text()).toContain('编码')
+    expect(ai.get('.el-table__header').text()).toContain('名称')
+    expect(ai.get('.el-table__header').text()).toContain('层级')
+    expect(ai.get('.el-table__header').text()).toContain('描述')
+    expect(ai.find('.el-table__header input[type="checkbox"]').exists()).toBe(true)
+    expect(ai.find('.el-checkbox.is-checked').exists()).toBe(true)
+  })
 })

@@ -414,6 +414,7 @@
         "retry": "Retry"
       },
       "definitionSelection": {
+        "label": "Configuration items",
         "unavailable": "Definitions could not be loaded or do not match this form. Please retry."
       },
       "cancel": "Cancel",
@@ -753,6 +754,7 @@
       "jobId": "Job",
       "defCode": "Definition",
       "defCodes": "Definitions",
+      "codes": "Configuration items",
       "code": "Definition code",
       "type": "Task type",
       "title": "Task name",
@@ -1748,7 +1750,6 @@
     }
   },
   "exportFilter": {
-    "allDataHint": "When no conditions are filled in, all data is exported.",
     "commonFilters": "Common conditions",
     "allDataOption": "All data",
     "optionsLoading": "Loading options…",

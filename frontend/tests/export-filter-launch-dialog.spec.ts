@@ -581,7 +581,7 @@ describe('ExportFilterLaunchDialog', () => {
     })
   })
 
-  it('shows the all-data meaning and submits an explicitly empty filter', async () => {
+  it('does not show the all-data hint and submits an explicitly empty filter', async () => {
     const launchHandler = vi.fn().mockResolvedValue(undefined)
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {
@@ -597,7 +597,8 @@ describe('ExportFilterLaunchDialog', () => {
     })
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.get('[data-testid="gf-full-title"]').text()).toContain('未填写条件时，导出全部数据。')
+    expect(wrapper.find('[data-testid="gf-full-title"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('未填写条件时，导出全部数据。')
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
     expect(launchHandler).toHaveBeenCalledWith({

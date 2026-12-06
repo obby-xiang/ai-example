@@ -77,7 +77,7 @@ describe('ExportFilterFields', () => {
     expect((code.element as HTMLInputElement).value).toBe('USD')
     expect(wrapper.find('[data-testid="filter-CURRENCY-category"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="filter-APPROVE_ROLE-code"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="all-data-hint-CURRENCY"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="all-data-hint-CURRENCY"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="filter-CURRENCY-name"]').setValue('Dollar')
     const emitted = wrapper.emitted('update:modelValue')

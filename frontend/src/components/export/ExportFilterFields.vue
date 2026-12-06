@@ -52,9 +52,6 @@
         :data-testid="`filter-group-${entry.defCode}`"
     >
       <legend class="px-[4px] text-[13px] font-semibold text-[#1f2328]">{{ entry.defCode }}</legend>
-      <p class="pb-[8px] text-[12px] text-[#57606a]" :data-testid="`all-data-hint-${entry.defCode}`">
-        {{ t('exportFilter.allDataHint') }}
-      </p>
       <div class="flex flex-col gap-[10px]">
         <div v-for="field in entry.fields" :key="field.key">
           <label class="mb-[4px] block text-[12.5px] text-[#1f2328]" :for="inputId(entry.defCode, field.key)">

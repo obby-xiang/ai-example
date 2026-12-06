@@ -414,6 +414,7 @@
         "retry": "重试"
       },
       "definitionSelection": {
+        "label": "配置项",
         "unavailable": "配置定义加载失败或与当前表单不一致，请重试"
       },
       "cancel": "取消",
@@ -753,6 +754,7 @@
       "jobId": "作业",
       "defCode": "配置项",
       "defCodes": "配置项",
+      "codes": "配置项",
       "code": "配置项编码",
       "type": "任务类型",
       "title": "任务名称",
@@ -1748,7 +1750,6 @@
     }
   },
   "exportFilter": {
-    "allDataHint": "未填写条件时，导出全部数据。",
     "commonFilters": "通用条件",
     "allDataOption": "全部数据",
     "optionsLoading": "正在加载选项…",

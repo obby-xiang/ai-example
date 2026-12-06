@@ -8,7 +8,6 @@
       :read-only-reason="readOnlyReason"
       :read-only-reason-tone="readOnlyReasonTone"
       :initial-values="initialValues"
-      :full-title="t('exportFilter.allDataHint')"
       :option-loader="loadOptions"
       flat
       @draft="updateDraft"

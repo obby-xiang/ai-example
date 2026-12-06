@@ -15485,6 +15485,38 @@
         "unicode-stream-parsing": {"status":"checked","reason":"Markdown沿用净化/未闭合围栏，文本与思考原值保留，不新增截断/转码。"},
         "verification-review": {"status":"checked","reason":"各批独立审查与整分支终审均Yes；前端npm run build和后端test-compile通过。早期批次1部分前端按文件执行已如实记录，返修新增均单方法；真实服务/浏览器/模型回归NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:b8449fc2fd9eeef01a7691a6ae155799827834c2052b6b15cc185d0af18674d9",
+      "status": "reviewed",
+      "reason": "选择卡全量提交快照、AI工具条移除、内部字段国际化及allDataHint删除逐hunk复核；K3.1 Pro agent-1460独立审查Ready=Yes且无Critical/Important。后端IDEA Reformat后test-compile通过，前端npm run build通过；真实模型和浏览器回归NOT_RUN。",
+      "reviewedAt": "2026-12-06T11:38:22+08:00",
+      "reviewer": "K3.1 Pro agent-1460独立静态审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"definitionDisplaySnapshot由仅所选项改为提交时全部表格行及selected状态，defCodes仍为实际选中值。","reason":"只选一项提交后未选行消失，已决卡必须保留完整选择上下文。","impact":"前后端按全量行、唯一编码和selected/defCodes集合一致性校验；不保留旧仅所选项快照兼容。"},
+        {"change":"AI选择用途显式关闭DefSelector层级按钮组和搜索框，人工入口默认保留。","reason":"选择卡只呈现表格，且不得用CSS掩盖多余工具条。","impact":"showFilters仅在AI选择用途传false，导入导出既有筛选能力不变。"},
+        {"change":"codes及选择字段统一使用配置项国际化标签，definitionDisplaySnapshot作为内部字段隐藏。","reason":"内部协议键不得直接展示给普通用户。","impact":"中英文标签同步，业务defCodes值和后端契约不变。"},
+        {"change":"删除exportFilter.allDataHint及两处渲染，不提供替代提示。","reason":"未填写条件的说明没有行动价值并增加阅读负担。","impact":"仅移除冗余文案，空条件提交和导出语义不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java","status":"checked","reason":"全量快照五行字段、布尔selected、编码唯一性及与defCodes集合精确一致均失败闭合，普通表单仍拒绝展示键。"},
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"冻结全部selectionRows及选择状态，已决卡只读快照且不反查定义，选择用途关闭工具条并采用业务标签。"},
+        {"path":"frontend/src/components/export/ExportFilterFields.vue","status":"checked","reason":"删除all-data-hint节点，计税单元和其他筛选字段逻辑未改。"},
+        {"path":"frontend/src/components/export/ExportFilterForm.vue","status":"checked","reason":"停止传递allDataHint标题，其余筛选提交和弹层标题保持原状。"},
+        {"path":"frontend/src/components/wizard/DefSelector.vue","status":"checked","reason":"showFilters默认true，仅AI选择用途不渲染工具条；showMeta/showIndex和人工默认列集保持。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"新增Configuration items及选择字段英文标签，删除allDataHint英文键。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"新增配置项及选择字段中文标签，删除allDataHint中文键。"},
+        {"path":"frontend/src/utils/card-content.ts","status":"checked","reason":"codes映射ai.fields.codes，definitionDisplaySnapshot加入内部字段隐藏集合，其他字段标签不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有DefSelector、FormRenderer、i18n和GenerativeFormRules，无新增依赖或同义组件。"},
+        "java-api-style": {"status":"checked","reason":"GenerativeFormRules已用IDEA Reformat，后端test-compile通过；集合校验显式失败，无废弃API或旧快照分支。"},
+        "logging-exception-safety": {"status":"checked","reason":"非法快照、缺定义和选择不一致继续返回真实校验失败，不以缺省快照掩盖非法提交。"},
+        "toc-interaction": {"status":"checked","reason":"完整表格、未选行保留、内部键国际化和冗余提示删除均按普通用户阅读口径，真实浏览器NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅调整既有submittedValues展示元数据及校验，不新增API、Redis键、数据库存储或第二协议。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只改配置编码、名称等结构化字段的展示和校验，不修改正文流、Unicode切分或SSE帧。"},
+        "verification-review": {"status":"checked","reason":"K3独立审查Yes；单方法RED/GREEN证据来自施工报告，主控前端生产构建和后端test-compile均exit 0，真实复测NOT_RUN。"}
+      }
     }
   ]
 }

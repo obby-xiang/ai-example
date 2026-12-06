@@ -24,7 +24,8 @@ vi.mock('@/components/wizard/DefSelector.vue', async () => {
         loading: {type: Boolean, default: false},
         disabled: {type: Boolean, default: false},
         showMeta: {type: Boolean, default: true},
-        showIndex: {type: Boolean, default: false}
+        showIndex: {type: Boolean, default: false},
+        showFilters: {type: Boolean, default: true}
       },
       emits: ['update:modelValue'],
       setup: (props) => () => h('div', {class: 'def-selector-stub'}, JSON.stringify({
@@ -34,7 +35,8 @@ vi.mock('@/components/wizard/DefSelector.vue', async () => {
         loading: props.loading,
         disabled: props.disabled,
         showMeta: props.showMeta,
-        showIndex: props.showIndex
+        showIndex: props.showIndex,
+        showFilters: props.showFilters
       }))
     })
   }
@@ -91,6 +93,30 @@ describe('选择用途复用 DefSelector', () => {
     expect(wrapper.get('[data-testid="gf-fields"]').classes()).not.toContain('overflow-y-auto')
   })
 
+  it('选择用途隐藏 DefSelector 的层级与搜索工具条', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mount(FormRenderer, {
+      props: {schema: selectionSchema(), submitting: false, error: null}
+    })
+    await flushPromises()
+
+    expect(renderedStub(wrapper).showFilters).toBe(false)
+  })
+
+  it('选择字段原始 key 标签按 i18n 业务名渲染', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const schema = selectionSchema()
+    schema.fields[0]!.label = 'codes'
+    const wrapper = mount(FormRenderer, {
+      props: {schema, submitting: false, error: null}
+    })
+    await flushPromises()
+
+    const legend = wrapper.get('[data-testid="gf-selection-defCodes"] legend')
+    expect(legend.text()).toContain('配置项')
+    expect(legend.text()).not.toContain('codes')
+  })
+
   it('显式空 defaultValue 保持空集，不自动全选', async () => {
     api.listDefinitions.mockResolvedValue(DEFS)
     const schema = selectionSchema()
@@ -132,7 +158,7 @@ describe('选择用途复用 DefSelector', () => {
     expect(wrapper.get('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
   })
 
-  it('提交按 defCodes 顺序冻结展示快照', async () => {
+  it('提交冻结全部展示行与选择状态，defCodes 仍是实际选中值', async () => {
     api.listDefinitions.mockResolvedValue(DEFS)
     const wrapper = mount(FormRenderer, {
       props: {schema: selectionSchema(), submitting: false, error: null}
@@ -146,12 +172,31 @@ describe('选择用途复用 DefSelector', () => {
     const submitted = wrapper.emitted('submit')?.[0]?.[0] as Record<string, unknown>
     expect(submitted.defCodes).toEqual(['B', 'A'])
     expect(submitted.definitionDisplaySnapshot).toEqual([
-      {code: 'B', name: '乙', level: 'TAX_UNIT', description: '乙说明'},
-      {code: 'A', name: '甲', level: 'GLOBAL', description: '甲说明'}
+      {code: 'A', name: '甲', level: 'GLOBAL', description: '甲说明', selected: true},
+      {code: 'B', name: '乙', level: 'TAX_UNIT', description: '乙说明', selected: true}
     ])
   })
 
-  it('已决只读卡只读提交快照，不实时反查定义', async () => {
+  it('只选 1 项时快照仍含未选行，选中状态与 defCodes 一致', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mount(FormRenderer, {
+      props: {schema: selectionSchema(), submitting: false, error: null}
+    })
+    await flushPromises()
+
+    wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['A'])
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+
+    const submitted = wrapper.emitted('submit')?.[0]?.[0] as Record<string, unknown>
+    expect(submitted.defCodes).toEqual(['A'])
+    expect(submitted.definitionDisplaySnapshot).toEqual([
+      {code: 'A', name: '甲', level: 'GLOBAL', description: '甲说明', selected: true},
+      {code: 'B', name: '乙', level: 'TAX_UNIT', description: '乙说明', selected: false}
+    ])
+  })
+
+  it('已决只读卡展示提交时全部行，未选行保留且勾选只读', async () => {
     api.listDefinitions.mockRejectedValue(new Error('must not refetch definitions'))
     const wrapper = mount(FormRenderer, {
       props: {
@@ -162,7 +207,8 @@ describe('选择用途复用 DefSelector', () => {
         initialValues: {
           defCodes: ['A'],
           definitionDisplaySnapshot: [
-            {code: 'A', name: '旧名称', level: 'GLOBAL', description: '旧描述'}
+            {code: 'A', name: '旧名称', level: 'GLOBAL', description: '旧描述', selected: true},
+            {code: 'B', name: '旧乙', level: 'TAX_UNIT', description: '旧乙描述', selected: false}
           ]
         }
       }
@@ -170,8 +216,9 @@ describe('选择用途复用 DefSelector', () => {
     await flushPromises()
 
     const rendered = renderedStub(wrapper)
-    expect(rendered.defs).toEqual(['A'])
-    expect(rendered.names).toEqual(['旧名称'])
+    expect(rendered.defs).toEqual(['A', 'B'])
+    expect(rendered.names).toEqual(['旧名称', '旧乙'])
+    expect(rendered.value).toEqual(['A'])
     expect(rendered.disabled).toBe(true)
     expect(api.listDefinitions).not.toHaveBeenCalled()
   })

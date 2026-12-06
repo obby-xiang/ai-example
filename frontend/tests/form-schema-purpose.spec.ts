@@ -41,7 +41,8 @@ describe('选择用途的展示快照旁路', () => {
     const issues = checkFormIssues(spec, {
       defCodes: ['CURRENCY'],
       definitionDisplaySnapshot: [
-        {code: 'CURRENCY', name: '币种', level: 'GLOBAL', description: '币种字典'}
+        {code: 'CURRENCY', name: '币种', level: 'GLOBAL', description: '币种字典', selected: true},
+        {code: 'OTHER', name: '其他', level: 'GLOBAL', description: '其他字典', selected: false}
       ]
     })
 
@@ -57,7 +58,8 @@ describe('选择用途的展示快照旁路', () => {
     const issues = checkFormIssues(spec, {
       defCodes: ['CURRENCY'],
       definitionDisplaySnapshot: [
-        {code: 'CURRENCY', name: '币种', level: 'GLOBAL', description: '币种字典'}
+        {code: 'CURRENCY', name: '币种', level: 'GLOBAL', description: '币种字典', selected: true},
+        {code: 'OTHER', name: '其他', level: 'GLOBAL', description: '其他字典', selected: false}
       ]
     })
 
