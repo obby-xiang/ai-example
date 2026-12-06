@@ -15653,6 +15653,32 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批不修改正文、Unicode或流式解析。"},
         "verification-review": {"status":"checked","reason":"K3初审No后完成三处纠偏并复核Yes；清单内代码施工、测试和真实浏览器结果均不得由本文档推断为完成。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c0d5c161475a4379125173f9146373fdcb757e0b1bf6f2ac5559962af09ad077",
+      "status": "reviewed",
+      "reason": "全阶段刷新矩阵与导出整改设计按K3两轮事实复核完成修订，agent-1457最终Ready=Yes。明确代码事实快照、交付登记和真实验证是不同时点；工作簿/上传撤销项、#13证据门禁及其他未测项均未写成完成。",
+      "reviewedAt": "2026-12-06T12:28:54+08:00",
+      "reviewer": "K3.1 Pro agent-1457初审与终审 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"全阶段矩阵补齐S0-S7及上传、预览、导入、在线编辑等可达阶段，并区分代码事实、目标和现场证据。","reason":"原矩阵存在网络归因、恢复时序和承载面事实错误及范围遗漏。","impact":"未确认问题保留候选/证据门禁，不以静态推断冒充真实PASS。"},
+        {"change":"M4不跨刷新持久化恢复预算，M11恢复期维持禁写但transcript/archive例外解锁，M13零行保持成功。","reason":"这些事项由既有规格和K3事实复核直接裁决，不再作为开放选项。","impact":"每轮恢复有界静默，权威未稳定前防旧卡写入，中性缺口不增加无价值动作。"},
+        {"change":"pending选择镜像与已保存服务端快照边界明确，预览优先从镜像恢复，无法恢复才失效。","reason":"保存成功durable和保存失败/在途草稿是不同事实，不能一概回旧值或声称预览必丢。","impact":"显式空、写入清理时机、身份任务切换和P8锚点明确，服务端权威不被旧草稿覆盖。"},
+        {"change":"#13仅transcript-degraded进入即发布的提示时机可独立施工，A/B/C根因和终态投影继续受证据门禁。","reason":"提示时序是静态确定问题，业务DONE被降级覆盖仍需同现场证据。","impact":"施工批次和交付边界同步，不扩大为无证据根因修复。"}
+      ],
+      "files": [
+        {"path":"docs/superpowers/specs/2026-12-05-ai-export-interaction-remediation-design.md","status":"checked","reason":"刷新#1/#13边界、施工例外和当前交付登记，旧未施工总状态已替换且不代表所有轨道完成。"},
+        {"path":"docs/superpowers/specs/2026-12-06-ai-full-stage-refresh-interaction-matrix.md","status":"checked","reason":"落实S2f、M5/S3d、S7a/S7c及交付基线消歧，登记全部未闭环范围和必测现场证据。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"本批仅修改两份Markdown设计与矩阵文档，未新增或选择代码依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"本批没有Java、前端源码或API形态变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"文档要求真实失败、未知和归档缺口保持可观测，不用静默、降级或业务DONE掩盖异常。"},
+        "toc-interaction": {"status":"checked","reason":"恢复原控件和真实业务卡，成功静默；可恢复失败提供必要动作，transcript/archive使用中性说明且不锁输入。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"明确权威快照、代次、在途提交和浏览器草稿边界，不把本地内存或旧请求结果当跨请求事实。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"归档裁剪和transcript降级单独保留证据及中性提示边界，不与普通可恢复失败混写。"},
+        "verification-review": {"status":"checked","reason":"K3初审和五项终审均落实，代码事实HEAD与交付提交消歧；文档不证明施工、测试、真实浏览器或模型PASS。"}
+      }
     }
   ]
 }
