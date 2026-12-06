@@ -15,59 +15,59 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * {@code list_config_defs} 截断上限（50）与截断告知的回归锁 —— 与
- * {@code AiToolsListTasksTruncationTest} 同一口径（同一个 50 行预算、同一种"告知必须真"的要求）。
+ * {@code list_config_defs} 完整目录与统计口径的回归锁。
  *
  * <h2>为什么必须锁</h2>
- * 配置定义条数随业务随时可增，而模型上下文是有限预算：工具必须**有界披露**，且超限时要如实告诉模型
- * "这不是全集"。两个方向都会制造错误结论：
- * <ul>
- * <li><b>静默截断</b> —— 模型把不完整目录当完整目录（"系统里只有这 50 个"）；</li>
- * <li><b>假告知</b>（恰好 50 条也追加"仅显示前 50 个"）—— 模型以为还有更多，白跑一轮过滤。</li>
- * </ul>
- * 因此判据是三条：行数 / 告知文案 / 边界不告知，落在两个用例里（51 条截断并告知、恰 50 条不告知）。
+ * 生产配置目录固定小于 50，工具不再做输出截断；即使目录超过 50 也必须完整返回，不能把截断清单
+ * 当完整目录。判据是三条：头部权威总数 / 本次返回数 / 层级分布必须真实，且每一行都必须出现。
  *
  * <p>纯单测：只桩 {@link DefinitionService#findAll()}（排序由服务层负责，用例按稳定顺序喂入），
  * 不经 Spring 容器。
  */
 class AiToolsListConfigDefsTruncationTest {
 
-    /** 规格值：与 {@link AiTools#LIST_CONFIG_DEFS_MAX_ROWS} 互为锁（常量为实现侧，本值为裁决侧）。 */
-    private static final int SPEC_MAX_ROWS = 50;
-
     private final DefinitionService definitionService = mock(DefinitionService.class);
 
     private final AiTools aiTools = new AiTools(definitionService, mock(TaskService.class), mock(JobService.class));
 
     @Test
-    void truncatesToMaxRowsAndAppendsTotalCountNotice() {
-        when(definitionService.findAll()).thenReturn(definitions(SPEC_MAX_ROWS + 1));
+    void returnsAllDefinitionsWithAuthoritativeStatsAboveFifty() {
+        when(definitionService.findAll()).thenReturn(definitions(51));
 
         String text = aiTools.listConfigDefs();
         List<String> lines = List.of(text.split("\n", -1));
 
-        assertThat(AiTools.LIST_CONFIG_DEFS_MAX_ROWS).isEqualTo(SPEC_MAX_ROWS);
-        // 50 行结果 + 1 行告知
-        assertThat(lines).hasSize(SPEC_MAX_ROWS + 1);
-        assertThat(lines.get(lines.size() - 1)).isEqualTo(
-                AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX + (SPEC_MAX_ROWS + 1) + AiTools.LIST_CONFIG_DEFS_TOTAL_SUFFIX);
-        assertThat(text).contains("共 51 个").contains("仅显示前 50 个");
+        assertThat(lines).hasSize(52);
+        assertThat(lines.getFirst())
+                .contains("共 51 个")
+                .contains("本次返回 51 个")
+                .contains("完整目录")
+                .contains("GLOBAL=17")
+                .contains("COUNTRY=17")
+                .contains("TAX_UNIT=17");
         assertThat(lines.stream().filter(line -> line.startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX)).count())
-                .isEqualTo(SPEC_MAX_ROWS);
-        // 第 51 条只允许出现在告知里的数字中，不得作为定义行出现
-        assertThat(text).doesNotContain("DEF_51");
+                .isEqualTo(51);
+        assertThat(text).contains("DEF_51");
+        assertThat(text).doesNotContain("仅显示前");
     }
 
     @Test
-    void doesNotAppendNoticeWhenRowCountEqualsMaxRows() {
-        when(definitionService.findAll()).thenReturn(definitions(SPEC_MAX_ROWS));
+    void returnsAllDefinitionsAtTheFormerBoundary() {
+        when(definitionService.findAll()).thenReturn(definitions(50));
 
         String text = aiTools.listConfigDefs();
+        List<String> lines = List.of(text.split("\n", -1));
 
-        assertThat(List.of(text.split("\n", -1))).hasSize(SPEC_MAX_ROWS + 1);
-        assertThat(text).doesNotContain("仅显示前");
-        assertThat(text).contains("共 50 个").contains("本次返回 50 个");
+        assertThat(lines).hasSize(51);
+        assertThat(lines.getFirst())
+                .contains("共 50 个")
+                .contains("本次返回 50 个")
+                .contains("完整目录")
+                .contains("GLOBAL=16")
+                .contains("COUNTRY=17")
+                .contains("TAX_UNIT=17");
         assertThat(text).contains("DEF_50");
+        assertThat(text).doesNotContain("仅显示前");
     }
 
     /** 与产品同形的行：`- <code>（<name>）层级:<LEVEL> 说明:<description>`。 */

@@ -36,8 +36,8 @@ import java.util.Optional;
  * 解析不了就<b>不出视图</b>（回落原始文本），绝不用当前库补一张表。
  *
  * <h2>与工具自身上限的关系</h2>
- * 工具回填模型的口径是"前 {@link AiTools#LIST_TASKS_MAX_ROWS} 条 + 共 N 条"（{@code AiTools}）。
- * 视图按同一口径裁行，因此卡面看到的行数 = 模型看到的行数，不会出现"卡面比模型多出几行"的
+ * 工具回填模型的口径是“按任务记录更新时间倒序的前 {@link AiTools#LIST_TASKS_MAX_ROWS} 条 + 共 N 条”
+ * （{@code AiTools}）。视图按同一口径裁行，因此卡面看到的行数 = 模型看到的行数，不会出现"卡面比模型多出几行"的
  * 两套事实；超出部分体现在 {@code meta.truncated{shownRows,totalRows}} 上（归档侧取当时的"共 N 条"）。
  *
  * <h2>失败姿态</h2>

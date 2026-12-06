@@ -22,7 +22,7 @@ import static org.mockito.Mockito.when;
  * <ul>
  * <li>只认领 {@code list_tasks}，其余工具一律不认（缺视图 = 旧卡面）；</li>
  * <li>实时帧的行来自服务层<b>结构化数据</b>（不是把结果文本反解回来）；归档通道见下。</li>
- * <li>行数超过工具自身上限（50）⇒ {@code status=partial} + {@code meta.truncated}；</li>
+ * <li>行数超过工具自身上限（20）⇒ {@code status=partial} + {@code meta.truncated}；</li>
  * <li>零任务 ⇒ {@code status=empty} + {@code empty.text}；</li>
  * <li>取数异常 ⇒ 返回 null（视图构造失败不能拖垮工具执行/帧）。</li>
  * </ul>
