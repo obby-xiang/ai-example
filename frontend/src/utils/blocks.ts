@@ -15,7 +15,7 @@ import {last} from 'lodash'
 import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
 import type {SseExportFilterPending} from '@/types/sse'
 import {parseFormSchema, type FormSpec} from '@/types/form-schema'
-import {conditionSummaryText, conditionSummaryView, isConditionEmpty, type FieldQueryCondition} from '@/types/condition'
+import {conditionSummaryText, conditionSummaryView, isConditionEmpty, type ConditionOperator, type ConditionSummaryView, type FieldQueryCondition} from '@/types/condition'
 import {translate} from '@/composables/useCopy'
 import {cardFieldLabel, localizedCardFieldValue, canShowCardField} from '@/utils/card-content'
 import {logCaughtError} from '@/utils/log-caught-error'
@@ -403,6 +403,162 @@ function argValueText(key: string, value: unknown): string {
         }
     }
     return localizedCardFieldValue(key, value) ?? readableValue(value)
+}
+
+const DEFINITION_DISPLAY_SNAPSHOT_KEY = 'definitionDisplaySnapshot'
+
+/** 可展示的编码/字段名：仅非空字符串；其它类型一律视为不可展示。 */
+function displayableCode(value: unknown): string | null {
+    return typeof value === 'string' && value.trim() !== '' ? value : null
+}
+
+/** 固定创建摘要里的配置文案：非空编码按展示快照补名称；其余（缺失/null/空/不可解析）统一“暂未确定”。 */
+function fixedConfigText(parsed: Record<string, unknown>, preflightSummary: string | null | undefined): string {
+    const summary = typeof preflightSummary === 'string' ? preflightSummary.trim() : ''
+    if (summary !== '') {
+        return summary
+    }
+    const raw = Array.isArray(parsed['defCodes']) ? parsed['defCodes'] : parsed['codes']
+    if (!Array.isArray(raw)) {
+        return translate('ai.value.undetermined')
+    }
+    const codes = raw
+        .map(displayableCode)
+        .filter((code): code is string => code !== null)
+    if (codes.length === 0) {
+        return translate('ai.value.undetermined')
+    }
+    const names = new Map<string, string>()
+    const snapshot = parsed[DEFINITION_DISPLAY_SNAPSHOT_KEY]
+    if (Array.isArray(snapshot)) {
+        for (const row of snapshot) {
+            if (row === null || typeof row !== 'object') {
+                continue
+            }
+            const code = (row as {code?: unknown}).code
+            const name = (row as {name?: unknown}).name
+            if (typeof code === 'string' && typeof name === 'string' && name !== '') {
+                names.set(code, name)
+            }
+        }
+    }
+    return codes
+        .map((code) => {
+            const name = names.get(code)
+            return name === undefined ? code : translate('ai.value.codeWithName', {code, name})
+        })
+        .join(translate('ai.value.listSeparator'))
+}
+
+/** 仅展示用的标量：字符串/有限数字/布尔；null、对象、数组等无法展示的值一律丢弃。 */
+function displayableScalar(value: unknown): string | null {
+    if (typeof value === 'string') {
+        return value.trim() === '' ? null : value
+    }
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? String(value) : null
+    }
+    if (typeof value === 'boolean') {
+        return String(value)
+    }
+    return null
+}
+
+/** 固定创建摘要可展示的已知算子（与后端条件算子白名单同源）。 */
+const KNOWN_CONDITION_OPERATORS: readonly ConditionOperator[] = [
+    'EQ', 'NE', 'CONTAINS', 'LIKE', 'STARTS_WITH', 'IN', 'EMPTY', 'NOT_EMPTY', 'GT', 'GTE', 'LT', 'LTE'
+]
+
+/** 不要求值的算子：没有值也可形成可展示子句。 */
+const CONDITION_OPERATORS_WITHOUT_VALUE: readonly ConditionOperator[] = ['EMPTY', 'NOT_EMPTY']
+
+function knownConditionOperator(value: unknown): ConditionOperator | null {
+    return typeof value === 'string' && (KNOWN_CONDITION_OPERATORS as readonly string[]).includes(value)
+        ? value as ConditionOperator
+        : null
+}
+
+/**
+ * 固定创建摘要的条件安全解析：只认固定 fields schema。
+ * 畸形元素、未知算子、需要值但没有任何有效标量的子句一律跳过；无任何可展示子句返回 null。
+ */
+function safeConditionView(value: unknown): ConditionSummaryView | null {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        return null
+    }
+    const source = value as Record<string, unknown>
+    const fields: ConditionSummaryView['fields'] = []
+    if (Array.isArray(source['fields'])) {
+        for (const rawField of source['fields']) {
+            if (rawField === null || typeof rawField !== 'object' || Array.isArray(rawField)) {
+                continue
+            }
+            const field = rawField as Record<string, unknown>
+            const fieldCode = displayableCode(field['fieldCode'])
+            const operator = knownConditionOperator(field['operator'])
+            if (fieldCode === null || operator === null) {
+                continue
+            }
+            const values: string[] = []
+            const rawValues = Array.isArray(field['value']) ? field['value'] : [field['value']]
+            for (const rawValue of rawValues) {
+                const text = displayableScalar(rawValue)
+                if (text !== null) {
+                    values.push(text)
+                }
+            }
+            if (!CONDITION_OPERATORS_WITHOUT_VALUE.includes(operator) && values.length === 0) {
+                continue
+            }
+            fields.push({fieldCode, operator, values})
+        }
+    }
+    if (fields.length === 0) {
+        return null
+    }
+    return {empty: false, scopeKeys: [], fields}
+}
+
+/** 固定创建摘要里的条件文案：明确条件走摘要；其余（缺失/null/空/畸形）统一“暂未确定”。 */
+function fixedConditionText(parsed: Record<string, unknown>, preflightSummary: string | null | undefined): string {
+    const summary = typeof preflightSummary === 'string' ? preflightSummary.trim() : ''
+    if (summary !== '') {
+        return summary
+    }
+    const view = safeConditionView(parsed['conditions'])
+    return view === null ? translate('ai.value.undetermined') : conditionSummaryText(view, translate)
+}
+
+function upsertSummaryRow(rows: FieldRow[], key: string, value: string): void {
+    const index = rows.findIndex((row) => row.key === key)
+    if (index >= 0) {
+        rows[index] = {...rows[index], value}
+        return
+    }
+    rows.push({key, label: cardFieldLabel(key), value})
+}
+
+function createTaskBaseRows(parsed: Record<string, unknown>, maskSensitive: boolean): FieldRow[] {
+    return Object.entries(parsed)
+        .filter(([key]) => canShowCardField(key) && key !== 'defCodes' && key !== 'codes' && key !== 'conditions')
+        .map(([key, value]) => ({
+            key,
+            label: cardFieldLabel(key),
+            value: maskSensitive && SENSITIVE_KEY_RE.test(key) ? MASKED_VALUE : argValueText(key, value)
+        }))
+}
+
+/**
+ * AI EXPORT 固定创建摘要的字段行：配置与条件两行**始终存在**，且配置归一为唯一 `defCodes` 行。
+ * 任一缺失/null/空值/空数组/不可解析时显示“暂未确定”；明确时显示编码（名称）/条件摘要。
+ * 只服务于固定创建摘要，通用工具卡继续走 {@link argRows} 的原语义。
+ */
+export function createTaskSummaryRows(part: ToolPart, maskSensitive = false): FieldRow[] {
+    const parsed = toolArgsOf(part) ?? {}
+    const rows = createTaskBaseRows(parsed, maskSensitive)
+    upsertSummaryRow(rows, 'defCodes', fixedConfigText(parsed, part.preflight?.configSummary))
+    upsertSummaryRow(rows, 'conditions', fixedConditionText(parsed, part.preflight?.conditionSummary))
+    return rows
 }
 
 /**

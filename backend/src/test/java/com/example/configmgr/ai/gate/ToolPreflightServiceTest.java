@@ -7,12 +7,15 @@ import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterControl;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -28,9 +31,13 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -751,7 +758,295 @@ class ToolPreflightServiceTest {
 		assertThat(report.conditionSummary()).isEqualTo("暂未确定");
 	}
 
+	@Test
+	void summaryShowsExplicitConfigCodeNameAndCondition() {
+		ToolPreflightService service = createSummaryService();
+
+		ToolPreflightService.PreflightReport report = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
+				AiContext.empty());
+
+		assertThat(report.asMap().get("configSummary")).isEqualTo("MERP_HTAX_SS_140（税则配置）");
+		assertThat(report.conditionSummary()).isEqualTo("计税单元A：0021");
+	}
+
+	@Test
+	void summaryShowsNotDeterminedWhenUnspecified() {
+		ToolPreflightService service = createSummaryService();
+
+		ToolPreflightService.PreflightReport report = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"title\":\"季度导出\"}", AiContext.empty());
+
+		assertThat(String.valueOf(report.asMap().get("configSummary"))).isEqualTo("暂未确定").doesNotContain("全部");
+		assertThat(report.conditionSummary()).isEqualTo("暂未确定");
+	}
+
+	@Test
+	void summaryDefaultsUnspecifiedConditionFieldToCommonTaxUnit() {
+		ToolPreflightService service = createSummaryService();
+
+		ToolPreflightService.PreflightReport report = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+						+ "{\"operator\":\"IN\",\"value\":[\"0021\"]}]}}", AiContext.empty());
+
+		assertThat(report.conditionSummary()).isEqualTo("计税单元A：0021");
+	}
+
+	@Test
+	void unrecognizedConditionsDoNotProduceCreateEntryClarification() {
+		ToolPreflightService service = createSummaryService();
+
+		ToolPreflightService.PreflightReport report = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"missing\",\"operator\":\"EQ\",\"value\":\"x\"}]}}", AiContext.empty());
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+				.containsExactly("CREATE_TYPE", "CREATE_DEF_CODES");
+		assertThat(report.conditionSummary()).isEqualTo("暂未确定");
+		assertThat(report.asMap().toString())
+				.doesNotContain("CREATE_ENTRY_CLARIFICATION_REQUIRED", "CREATE_TASK_REFERENCES_UNRESOLVED");
+	}
+
+	@Test
+	void prepareExportSanitizesStoredPrefillInsteadOfBlockingTheCard() throws Exception {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+				"code", "编码", ExportFilterControl.EXACT_TEXT, null, false)));
+		when(schemas.displayNameFor("CURRENCY")).thenReturn("货币字典");
+		when(schemas.levelFor("CURRENCY")).thenReturn("GLOBAL");
+		ToolPreflightService preflight = prepareExportService(schemas);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export")).thenReturn(new ExportFilterDraftStore.Draft(List.of(
+				new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY", "unknown", "x"))), 3L));
+		when(draftStore.write(eq("session-export"), eq("run-export"), anyList()))
+				.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 4L));
+
+		JsonNode arguments = read(preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", AiContext.empty()));
+
+		JsonNode conditions = arguments.path("currentValues").get(0).path("conditions");
+		assertThat(conditions.path("code").asText()).isEqualTo("CNY");
+		assertThat(conditions.has("unknown")).isFalse();
+		assertThat(arguments.path("revision").asText()).isEqualTo("4");
+	}
+
+	@Test
+	void prepareExportDropsUnusablePrefillButStillEmitsTheCard() throws Exception {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+				"enableFlag", "有效标识", ExportFilterControl.SINGLE_SELECT, "test-options", false)));
+		when(schemas.displayNameFor("CURRENCY")).thenReturn("货币字典");
+		when(schemas.levelFor("CURRENCY")).thenReturn("GLOBAL");
+		ExportFilterOptionService options = mock(ExportFilterOptionService.class);
+		when(options.options("test-options")).thenReturn(List.of(Map.of("value", "Y"), Map.of("value", "N")));
+		ToolPreflightService preflight = prepareExportService(schemas, options);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export")).thenReturn(new ExportFilterDraftStore.Draft(List.of(
+				new ExportJobInput.Item("CURRENCY", Map.of("enableFlag", "NOPE"))), 3L));
+		when(draftStore.write(eq("session-export"), eq("run-export"), anyList()))
+				.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 4L));
+
+		JsonNode arguments = read(preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", AiContext.empty()));
+
+		assertThat(arguments.path("currentValues").get(0).path("conditions").isEmpty()).isTrue();
+		assertThat(arguments.path("revision").asText()).isEqualTo("4");
+	}
+
+	@Test
+	void prepareExportKeepsPublicConditionWhenSelectionComesLater() throws Exception {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+				"taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.displayNameFor("CURRENCY")).thenReturn("货币字典");
+		when(schemas.levelFor("CURRENCY")).thenReturn("GLOBAL");
+		ToolPreflightService preflight = prepareExportService(schemas);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export"))
+				.thenReturn(new ExportFilterDraftStore.Draft(List.of(), 2L));
+		when(draftStore.write(eq("session-export"), eq("run-export"), anyList()))
+				.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 3L));
+		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of(
+				RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+				"{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}"));
+
+		JsonNode arguments = read(preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", context));
+
+		JsonNode conditions = arguments.path("currentValues").get(0).path("conditions");
+		assertThat(conditions.path("taxCalcCommunityCode").toString()).isEqualTo("[\"0021\"]");
+		assertThat(arguments.path("revision").asText()).isEqualTo("3");
+	}
+
+	@Test
+	void prepareExportRebuildsMixedNoDefinitionConditionsAfterSelection() throws Exception {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("A")).thenReturn(List.of(
+				new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
+				new ExportFilterDefinition("taxCalcCommunityCode", "计税单元",
+						ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.schemaFor("B")).thenReturn(List.of(new ExportFilterDefinition(
+				"taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.displayNameFor("A")).thenReturn("配置A");
+		when(schemas.displayNameFor("B")).thenReturn("配置B");
+		when(schemas.levelFor("A")).thenReturn("GLOBAL");
+		when(schemas.levelFor("B")).thenReturn("GLOBAL");
+		ToolPreflightService preflight = prepareExportService(schemas, exportTask(List.of("A", "B")));
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export"))
+				.thenReturn(new ExportFilterDraftStore.Draft(List.of(), 2L));
+		when(draftStore.write(eq("session-export"), eq("run-export"), anyList()))
+				.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 3L));
+		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of(
+				RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+				"{\"fields\":["
+						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]},"
+						+ "{\"fieldCode\":\"货币代码\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}"));
+
+		JsonNode arguments = read(preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", context));
+
+		JsonNode values = arguments.path("currentValues");
+		assertThat(values).hasSize(2);
+		assertThat(values.get(0).path("defCode").asText()).isEqualTo("A");
+		assertThat(values.get(0).path("conditions").path("taxCalcCommunityCode").toString())
+				.isEqualTo("[\"0021\"]");
+		assertThat(values.get(0).path("conditions").has("货币代码")).isFalse();
+		assertThat(values.get(1).path("defCode").asText()).isEqualTo("B");
+		assertThat(values.get(1).path("conditions").path("taxCalcCommunityCode").toString())
+				.isEqualTo("[\"0021\"]");
+		assertThat(values.get(1).path("conditions").has("货币代码")).isFalse();
+	}
+
+	@Test
+	void prepareExportRebuildsPublicConditionForNewlySelectedConfiguration() throws Exception {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("A")).thenReturn(List.of(new ExportFilterDefinition(
+				"code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
+				new ExportFilterDefinition("taxCalcCommunityCode", "计税单元",
+						ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.schemaFor("B")).thenReturn(List.of(new ExportFilterDefinition(
+				"taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.displayNameFor("A")).thenReturn("配置A");
+		when(schemas.displayNameFor("B")).thenReturn("配置B");
+		when(schemas.levelFor("A")).thenReturn("GLOBAL");
+		when(schemas.levelFor("B")).thenReturn("GLOBAL");
+		ToolPreflightService preflight = prepareExportService(schemas, exportTask(List.of("A", "B")));
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export")).thenReturn(new ExportFilterDraftStore.Draft(List.of(
+				new ExportJobInput.Item("A", Map.of("code", "A1", "taxCalcCommunityCode", List.of("0021")))), 2L));
+		when(draftStore.write(eq("session-export"), eq("run-export"), anyList()))
+				.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 3L));
+		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of(
+				RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+				"{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}"));
+
+		JsonNode arguments = read(preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", context));
+
+		JsonNode values = arguments.path("currentValues");
+		assertThat(values.get(0).path("defCode").asText()).isEqualTo("A");
+		assertThat(values.get(0).path("conditions").path("code").asText()).isEqualTo("A1");
+		assertThat(values.get(1).path("defCode").asText()).isEqualTo("B");
+		assertThat(values.get(1).path("conditions").path("taxCalcCommunityCode").toString())
+				.isEqualTo("[\"0021\"]");
+	}
+
+	@Test
+	void prepareExportDoesNotRefillExistingEmptyDraftItem() throws Exception {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+				"taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.displayNameFor("CURRENCY")).thenReturn("货币字典");
+		when(schemas.levelFor("CURRENCY")).thenReturn("GLOBAL");
+		ToolPreflightService preflight = prepareExportService(schemas);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export")).thenReturn(new ExportFilterDraftStore.Draft(List.of(
+				new ExportJobInput.Item("CURRENCY", Map.of())), 2L));
+		when(draftStore.write(eq("session-export"), eq("run-export"), anyList()))
+				.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 3L));
+		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of(
+				RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+				"{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}"));
+
+		JsonNode arguments = read(preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", context));
+
+		assertThat(arguments.path("currentValues").get(0).path("conditions").isEmpty()).isTrue();
+	}
+
+	@Test
+	void prepareExportKeepsUnreadableDraftBlocked() {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+				"code", "编码", ExportFilterControl.EXACT_TEXT, null, false)));
+		ToolPreflightService preflight = prepareExportService(schemas);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export")).thenThrow(new IllegalStateException("read failed"));
+
+		assertThatThrownBy(() -> preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", AiContext.empty()))
+				.isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class);
+		verify(draftStore, never()).write(anyString(), anyString(), anyList());
+	}
+
 	// ── helpers ────────────────────────────────────────────────────────────
+
+	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas) {
+		return prepareExportService(schemas, mock(ExportFilterOptionService.class), exportTask(List.of("CURRENCY")));
+	}
+
+	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas,
+			ExportFilterOptionService options) {
+		return prepareExportService(schemas, options, exportTask(List.of("CURRENCY")));
+	}
+
+	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas, Task task) {
+		return prepareExportService(schemas, mock(ExportFilterOptionService.class), task);
+	}
+
+	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas,
+			ExportFilterOptionService options, Task task) {
+		when(this.jobService.findTask(42L)).thenReturn(Optional.of(task));
+		ToolPreflightService preflight = new ToolPreflightService(this.jobService, this.taskFileRepository,
+				this.stagingRowRepository, mock(DefinitionService.class));
+		preflight.setExportFilterSchemaService(schemas);
+		preflight.setExportFilterOptionService(options);
+		preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemas, options));
+		return preflight;
+	}
+
+	private static Task exportTask(List<String> defCodes) {
+		Task task = new Task();
+		task.setId(42L);
+		task.setType(Task.TaskType.EXPORT);
+		task.setStatus(Task.TaskStatus.ACTIVE);
+		task.setCurrentStep("EXPORT");
+		List<TaskItem> items = new java.util.ArrayList<>();
+		for (int index = 0; index < defCodes.size(); index++) {
+			items.add(item(defCodes.get(index), index));
+		}
+		task.setItems(items);
+		return task;
+	}
+
+	private static JsonNode read(String json) {
+		try {
+			return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(json);
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
 
 	private ToolPreflightService createSummaryService() {
 		DefinitionService definitions = mock(DefinitionService.class);

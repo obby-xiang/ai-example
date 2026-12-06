@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -99,6 +98,23 @@ class CreateTaskExportFilterDraftTest {
     }
 
     @Test
+    void switchingTasksClearsCreateTaskConditionsExtra() {
+        long nextTaskId = 43L;
+        when(this.taskService.findByIdRaw(nextTaskId)).thenReturn(Optional.of(task(nextTaskId)));
+        PendingToolCall createNext = settledCreateTask("""
+                {"type":"EXPORT","defCodes":[],"conditions":{}}
+                """);
+        createNext.setCreatedTaskId(nextTaskId);
+        AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE",
+                Map.of(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+                        "{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}"));
+
+        AiContext switched = this.refresher.next(RUN_ID, current, createNext).orElseThrow();
+
+        assertThat(switched.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+    }
+
+    @Test
     void createTaskMapsEveryFixedControlIntoTheCurrentRunDraft() {
         when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
                 definition("code", ExportFilterControl.EXACT_TEXT),
@@ -144,7 +160,7 @@ class CreateTaskExportFilterDraftTest {
     }
 
     @Test
-    void createTaskRejectsPublicAndUndeclaredFieldsWithoutWritingADraft() {
+    void createTaskDropsUndeclaredFieldsAndKeepsFixedSchemaPrefill() {
         when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
                 definition("code", ExportFilterControl.EXACT_TEXT)));
         String arguments = """
@@ -157,10 +173,25 @@ class CreateTaskExportFilterDraftTest {
                 }}
                 """;
 
-        assertThatThrownBy(() -> this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasCauseInstanceOf(IllegalArgumentException.class);
-        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+        this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments));
+
+        assertThat(writtenItems()).singleElement().satisfies(item ->
+                assertThat(item.conditions()).containsExactlyEntriesOf(Map.of("code", "CNY")));
+    }
+
+    @Test
+    void createTaskKeepsParsedConditionsForLaterSelection() {
+        String arguments = """
+                {"type":"EXPORT","defCodes":[],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]}
+                ]}}
+                """;
+
+        AiContext next = this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments)).orElseThrow();
+
+        assertThat(next.getExtra()).containsKey(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+        assertThat(String.valueOf(next.getExtra().get(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS)))
+                .contains("0021");
     }
 
     @Test
@@ -200,59 +231,58 @@ class CreateTaskExportFilterDraftTest {
     }
 
     @Test
-    void bypassedEmptyFieldsMarksDraftFailureAndThrowsWithCause() throws Exception {
+    void emptyConditionFieldsInitializeAnEmptyDraftWithoutBlocking() {
         String arguments = """
                 {"type":"EXPORT","defCodes":["FILTERS"],"conditions":{"fields":[]}}
                 """;
 
-        Throwable failure = org.assertj.core.api.Assertions.catchThrowable(
-                () -> this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments)));
+        this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments));
 
-        assertThat(failure).isInstanceOf(IllegalStateException.class)
-                .hasCauseInstanceOf(IllegalArgumentException.class);
-        AiContext blocked = (AiContext) failure.getClass().getMethod("context").invoke(failure);
-        assertThat(blocked.getExtra()).containsEntry(
-                RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, Boolean.TRUE);
+        assertThat(writtenItems()).singleElement().satisfies(item -> {
+            assertThat(item.defCode()).isEqualTo("FILTERS");
+            assertThat(item.conditions()).isEmpty();
+        });
+    }
+
+    @Test
+    void createTaskNullConditionsDoNotInitializeADraft() {
+        this.refresher.next(RUN_ID, AiContext.empty(),
+                settledCreateTask("{\"type\":\"EXPORT\",\"defCodes\":[\"FILTERS\"],\"conditions\":null}"));
+
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
     }
 
     @Test
-    void createTaskRejectsNullConditionsWithoutWritingADraft() throws Exception {
-        assertNonObjectConditionsBlocked("{\"type\":\"EXPORT\",\"defCodes\":[\"FILTERS\"],\"conditions\":null}");
+    void createTaskArrayConditionsInitializeAnEmptyDraftWithoutBlocking() {
+        assertUnparseableConditionsInitializeEmptyDraft(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"FILTERS\"],\"conditions\":[]}");
     }
 
     @Test
-    void createTaskRejectsArrayConditionsWithoutWritingADraft() throws Exception {
-        assertNonObjectConditionsBlocked("{\"type\":\"EXPORT\",\"defCodes\":[\"FILTERS\"],\"conditions\":[]}");
+    void createTaskTextualConditionsInitializeAnEmptyDraftWithoutBlocking() {
+        assertUnparseableConditionsInitializeEmptyDraft(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"FILTERS\"],\"conditions\":\"\"}");
+    }
+
+    private void assertUnparseableConditionsInitializeEmptyDraft(String arguments) {
+        this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments));
+
+        assertThat(writtenItems()).singleElement().satisfies(item -> {
+            assertThat(item.defCode()).isEqualTo("FILTERS");
+            assertThat(item.conditions()).isEmpty();
+        });
     }
 
     @Test
-    void createTaskRejectsTextualConditionsWithoutWritingADraft() throws Exception {
-        assertNonObjectConditionsBlocked("{\"type\":\"EXPORT\",\"defCodes\":[\"FILTERS\"],\"conditions\":\"\"}");
-    }
-
-    private void assertNonObjectConditionsBlocked(String arguments) throws Exception {
-        Throwable failure = org.assertj.core.api.Assertions.catchThrowable(
-                () -> this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments)));
-
-        assertThat(failure).isInstanceOf(IllegalStateException.class)
-                .hasCauseInstanceOf(IllegalArgumentException.class);
-        AiContext blocked = (AiContext) failure.getClass().getMethod("context").invoke(failure);
-        assertThat(blocked.getExtra()).containsEntry(
-                RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, Boolean.TRUE);
-        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
-    }
-
-    @Test
-    void createTaskRejectsNonFieldsConditionPayloadWithoutWritingADraft() {
+    void createTaskIgnoresNonFieldsConditionPayloadWithoutBlocking() {
         String arguments = """
                 {"type":"EXPORT","defCodes":["FILTERS"],"conditions":{"filters":[]}}
                 """;
 
-        assertThatThrownBy(() -> this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasCauseInstanceOf(IllegalArgumentException.class);
-        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+        this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments));
+
+        assertThat(writtenItems()).singleElement().satisfies(item ->
+                assertThat(item.conditions()).isEmpty());
     }
 
     @Test

@@ -2,11 +2,9 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
-import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
@@ -27,7 +25,6 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class CorrectionPrefixResumeTest {
 
@@ -176,100 +173,71 @@ class CorrectionPrefixResumeTest {
 	}
 
 	@Test
-	void createCorrectionPrefixDrivesParkingWithoutReadingLegacyKeys() {
+	void exportCorrectionPrefixDrivesParkingAndFullText() {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setContext(AiContext.of("tasks", "EXPORT", null, null, Map.of(
-				"createEntryCorrectionPrefix", "创建前缀",
-				"createTaskCorrectionPrefix", "legacy前缀")).toMap());
+				CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "导出前缀")).toMap());
 
-		assertThat(CorrectionPrefixes.correctionPrefix(snapshot)).isEqualTo("创建前缀");
-		CorrectionPrefixes.recordParkedFullText(snapshot, "创建前缀后续");
+		assertThat(CorrectionPrefixes.correctionPrefix(snapshot)).isEqualTo("导出前缀");
+		CorrectionPrefixes.recordParkedFullText(snapshot, "导出前缀后续");
 
-		assertThat(CorrectionPrefixes.parkedFullText(snapshot)).isEqualTo("创建前缀后续");
+		assertThat(CorrectionPrefixes.parkedFullText(snapshot)).isEqualTo("导出前缀后续");
 		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
-				.containsEntry("createEntryCorrectionPrefix", "创建前缀")
-				.containsEntry("createTaskCorrectionPrefix", "legacy前缀");
+				.containsEntry(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "导出前缀");
 	}
 
 	@Test
-	void legacyCreateCorrectionKeysAreIgnoredWithoutCleanupWhileExportRemainsActive() {
+	void exportCorrectionCleanupRemovesOnlyExportPrefix() {
 		java.util.Map<String, Object> mixedExtra = new java.util.LinkedHashMap<>();
-		mixedExtra.put("createTaskCorrectionUsed", true);
-		mixedExtra.put("createTaskCorrectionPrefix", "旧create前缀");
 		mixedExtra.put(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "export前缀");
+		mixedExtra.put(CorrectionPrefixes.PARKED_FULL_TEXT_KEY, "parked前缀");
+		mixedExtra.put("businessValue", "保留");
 		RunSnapshot mixed = new RunSnapshot();
 		mixed.setContext(AiContext.of("export", "EXPORT", null, null, mixedExtra).toMap());
 
 		assertThat(CorrectionPrefixes.correctionPrefix(mixed)).isEqualTo("export前缀");
 		ReflectionTestUtils.invokeMethod(ResilientChatService.class, "clearExportCorrectionPrefix", mixed);
-		java.util.Map<String, Object> cleared = AiContext.fromMap(mixed.getContext()).getExtra();
-		assertThat(cleared).containsEntry("createTaskCorrectionUsed", true)
-				.containsEntry("createTaskCorrectionPrefix", "旧create前缀")
-				.doesNotContainKey(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY);
-
-		RunSnapshot legacyOnly = new RunSnapshot();
-		legacyOnly.setContext(AiContext.of("export", "EXPORT", null, null,
-				Map.of("createTaskCorrectionUsed", true, "createTaskCorrectionPrefix", "旧create前缀")).toMap());
-		assertThat(CorrectionPrefixes.correctionPrefix(legacyOnly)).isEmpty();
-		CorrectionPrefixes.recordParkedFullText(legacyOnly, "不得持久化");
-		assertThat(CorrectionPrefixes.parkedFullText(legacyOnly)).isEmpty();
-		assertThat(AiContext.fromMap(legacyOnly.getContext()).getExtra())
-				.containsEntry("createTaskCorrectionUsed", true)
-				.containsEntry("createTaskCorrectionPrefix", "旧create前缀")
-				.doesNotContainKey(CorrectionPrefixes.PARKED_FULL_TEXT_KEY);
+		assertThat(AiContext.fromMap(mixed.getContext()).getExtra())
+				.doesNotContainKeys(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY,
+						CorrectionPrefixes.PARKED_FULL_TEXT_KEY)
+				.containsEntry("businessValue", "保留");
 	}
 
 	@Test
-	void newCorrectionDoesNotInheritPreviousParkedFullText() {
-		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setContext(AiContext.of("export", "EXPORT", null, null,
+	void newRunDoesNotInheritPreviousParkedFullText() {
+		AiContext reused = AiContext.of("export", "EXPORT", null, null,
 				Map.of(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "旧前缀",
 						CorrectionPrefixes.PENDING_SEGMENT_KEY, "旧段",
-						CorrectionPrefixes.PARKED_FULL_TEXT_KEY, "旧完整正文")).toMap());
-		RunStore store = mock(RunStore.class);
-		when(store.get("run-new-correction")).thenReturn(snapshot);
-		when(store.isWritePermitted("run-new-correction", "close correction marker")).thenReturn(true);
-		ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
-				new MessageJsonCodec(), store, mock(RunRegistry.class), mock(ToolRegistry.class),
-				mock(ContextBuilder.class), mock(AiSessionService.class), new AiProperties(),
-				mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), null);
-
-		ReflectionTestUtils.invokeMethod(service, "isMarkCorrectionUsed", "run-new-correction", "新前缀",
-				ResilientChatService.CREATE_ENTRY_CORRECTION_MARKER, ResilientChatService.CREATE_ENTRY_CORRECTION_PREFIX_KEY);
+						CorrectionPrefixes.PARKED_FULL_TEXT_KEY, "旧完整正文"));
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setContext(CorrectionPrefixes.withoutRunInternalState(reused).toMap());
 
 		assertThat(CorrectionPrefixes.parkedFullText(snapshot)).isEmpty();
+		assertThat(CorrectionPrefixes.correctionPrefix(snapshot)).isEmpty();
+		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
+				.doesNotContainKeys(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY,
+						CorrectionPrefixes.PENDING_SEGMENT_KEY, CorrectionPrefixes.PARKED_FULL_TEXT_KEY);
 	}
 
 	/**
-	 * 纠正历史必须保留本轮全部工具消息与第一次已上屏的正文（否则纠正请求会重复副作用/丢工具结果）。
-	 * 从已删的导出收尾纠正测试迁移；只去掉 export wrap-up 专属判据，断言不降级。
+	 * 续跑前缀历史必须保留本轮全部工具消息与第一次已上屏的正文（否则续跑请求会重复副作用/丢工具结果）。
 	 */
 	@Test
-	void correctionHistoryKeepsToolMessagesAndFirstAnswer() {
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			InMemoryRunStore store = new InMemoryRunStore();
-			MessageJsonCodec codec = new MessageJsonCodec();
-			RunSnapshot snapshot = store.seedRun("run-correction-history", "s-correction-history");
-			AssistantMessage toolCall = AssistantMessage.builder().content("").toolCalls(List.of(
-					new AssistantMessage.ToolCall("call-1", "function", "start_export", "{\"taskId\":42}")))
-				.build();
-			ToolResponseMessage toolResult = ToolResponseMessage.builder()
-				.responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "start_export", "{\"ok\":true}")))
-				.build();
-			snapshot.setMessageJson(codec.serializeAll(List.of(new SystemMessage("SYS"), new UserMessage("导出"),
-					toolCall, toolResult)));
-			ResilientChatService service = new ResilientChatService(
-					mock(AiProviderRegistry.class), mock(ChatMemory.class), codec, store,
-					mock(RunRegistry.class), mock(ToolRegistry.class), mock(ContextBuilder.class),
-					mock(AiSessionService.class), new AiProperties(), mock(CancellationRegistry.class),
-					mock(ToolActivityBeacon.class), null);
+	void resumePrefixHistoryKeepsToolMessagesAndFirstAnswer() {
+		AssistantMessage toolCall = AssistantMessage.builder().content("").toolCalls(List.of(
+				new AssistantMessage.ToolCall("call-1", "function", "start_export", "{\"taskId\":42}")))
+			.build();
+		ToolResponseMessage toolResult = ToolResponseMessage.builder()
+			.responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "start_export", "{\"ok\":true}")))
+			.build();
+		List<Message> history = new ArrayList<>(List.of(new SystemMessage("SYS"), new UserMessage("导出"),
+				new AssistantMessage("第一段"), toolCall, toolResult));
 
-			List<Message> history = service.correctionHistory(snapshot, List.of(), "第一段", "");
+		List<Message> modelHistory = CorrectionPrefixes.historyWithSingleCorrectionPrefix(history, "第一段");
 
-			assertThat(history).anyMatch(ToolResponseMessage.class::isInstance);
-			assertThat(history).anyMatch(message -> message instanceof AssistantMessage assistant
-					&& "第一段".equals(assistant.getText()));
-		}
+		assertThat(modelHistory).anyMatch(ToolResponseMessage.class::isInstance);
+		assertThat(modelHistory).anyMatch(message -> message instanceof AssistantMessage assistant
+				&& "第一段".equals(assistant.getText()));
 	}
 
 	/** 前缀去重只删本轮同文 assistant；往轮同文必须保留（从已删的导出收尾纠正测试迁移）。 */

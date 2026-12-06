@@ -250,7 +250,7 @@ class ResumeContextRefreshTest {
 	}
 
 	@Test
-	void invalidCreateConditionsPersistBlockedContextAcrossResume() {
+	void emptyCreateConditionFieldsDoNotBlockResume() {
 		this.taskState.set(task(42L, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
 		PendingToolCall create = entry(CALL_CREATE, "create_task",
 				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[]}}",
@@ -271,9 +271,9 @@ class ResumeContextRefreshTest {
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
 		assertThat(AiContext.fromMap(this.store.get(RUN_ID).getContext()).getExtra())
-				.containsEntry(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, true);
+				.doesNotContainKey(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED);
 		assertThat(contextOfDriveResumed().getExtra())
-				.containsEntry(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, true);
+				.doesNotContainKey(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED);
 	}
 
 	// ── B：配置选择推进到 EXPORT 后披露启动工具 ─────────────────────────────

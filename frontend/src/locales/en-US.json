@@ -7,6 +7,8 @@
       "complex": "(complex value)",
       "unknown": "Unknown value",
       "unknownWithCode": "Unknown value ({code})",
+      "undetermined": "Not determined",
+      "codeWithName": "{code} ({name})",
       "listSeparator": ", "
     },
     "card": {

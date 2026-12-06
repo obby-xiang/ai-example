@@ -19,7 +19,7 @@ class SystemPromptNewTaskCreationTest {
                 .contains("list_config_defs")
                 .contains("get_config_def")
                 .contains("用户提及的配置传编码或名称，未提及时 defCodes=[]")
-                .contains("字段未知时保留条件并传 fieldCode=null，由宿主在创建前解析或收集")
+                .contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析")
                 .doesNotContain("即使需要确认配置编码也先创建任务，由宿主继续选择/补充");
     }
 

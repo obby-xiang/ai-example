@@ -80,14 +80,10 @@ class RunStoreFirstSnapshotWriteTest {
 	@Test
 	void createDropsCurrentRunCorrectionStateFromDirectlyReusedContext() {
 		Map<String, Object> extra = new java.util.LinkedHashMap<>();
-		extra.put("createEntryCorrectionUsed", true);
 		extra.put("exportCorrectionUsed", true);
-		extra.put("createEntryCorrectionPrefix", "前驱create正文");
 		extra.put(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "前驱export正文");
 		extra.put(CorrectionPrefixes.PARKED_FULL_TEXT_KEY, "前驱parked正文");
 		extra.put(CorrectionPrefixes.PENDING_SEGMENT_KEY, "前驱pending正文");
-		extra.put("createTaskCorrectionUsed", true);
-		extra.put("createTaskCorrectionPrefix", "legacy正文");
 		extra.put("businessValue", "保留");
 		AiContext reused = AiContext.of("tasks", "EXPORT", null, null, null, extra);
 		List<Message> history = List.of(new UserMessage("新轮原话"),
@@ -98,11 +94,9 @@ class RunStoreFirstSnapshotWriteTest {
 				1000L);
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra())
-				.doesNotContainKeys("createEntryCorrectionUsed", "exportCorrectionUsed", "createEntryCorrectionPrefix",
+				.doesNotContainKeys("exportCorrectionUsed",
 						CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, CorrectionPrefixes.PARKED_FULL_TEXT_KEY,
 						CorrectionPrefixes.PENDING_SEGMENT_KEY)
-				.containsEntry("createTaskCorrectionUsed", true)
-				.containsEntry("createTaskCorrectionPrefix", "legacy正文")
 				.containsEntry("businessValue", "保留");
 		assertThat(this.codec.deserializeAll(snapshot.getMessageJson())).hasSize(2);
 		assertThat(this.codec.deserializeAll(snapshot.getMessageJson()).get(1).getText()).isEqualTo("历史正文");

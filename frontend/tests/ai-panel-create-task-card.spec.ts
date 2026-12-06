@@ -197,4 +197,30 @@ describe('create_task 确认卡：预检 target 无任务号 ⇒ 用「创建」
     expect(rows).not.toContain('fieldCode')
     expect(rows).not.toContain('taxCalcCommunityCode')
   })
+
+  it('创建卡缺配置/条件摘要时两行仍显示「暂未确定」', async () => {
+    const wrapper = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-create-empty-summary',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"type":"EXPORT"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          target: {type: 'EXPORT', title: '月报'},
+          impact: '将创建 EXPORT 任务「月报」',
+          publishMode: null
+        } as unknown as ToolPreflight
+      })
+    ])
+
+    const rows = wrapper.get('[data-testid="gate-rows"]').text()
+    expect(rows).toContain('配置项')
+    expect(rows).toContain('筛选条件')
+    expect((rows.match(/暂未确定/g) ?? []).length).toBeGreaterThanOrEqual(2)
+  })
 })

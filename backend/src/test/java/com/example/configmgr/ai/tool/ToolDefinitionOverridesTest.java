@@ -314,12 +314,12 @@ class ToolDefinitionOverridesTest {
         String annotation = createTaskDescriptionFromAnnotation();
 
         for (String description : List.of(yaml, annotation)) {
-            assertTrue(description.contains("需要任务类型"), description);
-            assertTrue(description.contains("EXPORT 必须显式传 conditions"), description);
+            assertTrue(description.contains("固定创建 EXPORT 任务"), description);
+            assertTrue(description.contains("必须显式传 conditions"), description);
             assertTrue(description.contains("用户没有提出数据限定时传 conditions={}"), description);
             assertTrue(description.contains("不得把限定词拼入 defCodes"), description);
             assertTrue(description.contains("先按用户语义选择字段，再规范化值"), description);
-            assertTrue(description.contains("fieldCode=null 仅表示目标定义唯一主键"), description);
+            assertTrue(description.contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析"), description);
             assertTrue(description.contains("固定导出筛选 schema"), description);
             assertTrue(description.contains("公共计税单元编码是四位数字字符串（含前导零）"), description);
             assertTrue(description.contains("配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode"), description);

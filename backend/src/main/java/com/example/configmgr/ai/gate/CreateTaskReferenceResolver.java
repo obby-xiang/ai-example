@@ -22,9 +22,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -33,9 +35,9 @@ import java.util.stream.Collectors;
 @Component
 public class CreateTaskReferenceResolver {
 
-    public static final String UNRESOLVED_CODE = "CREATE_TASK_REFERENCES_UNRESOLVED";
-
     public static final String FAILED_CODE = "CREATE_TASK_REFERENCE_RESOLUTION_FAILED";
+
+    private static final Set<String> CONDITION_FIELD_KEYS = Set.of("fieldCode", "operator", "value", "defCode");
 
     private final DefinitionCatalog catalog;
 
@@ -84,19 +86,15 @@ public class CreateTaskReferenceResolver {
             if (catalogEntries == null) {
                 throw new IllegalStateException("definition catalog returned null");
             }
-            List<UnresolvedReference> unresolved = new ArrayList<>();
             String originalConditions = root.path("conditions").isMissingNode() ? null : root.get("conditions").toString();
-            DefinitionResolution definitions = resolveDefinitions(root, catalogEntries, unresolved);
-            if (!unresolved.isEmpty()) {
-                return new Resolution(Status.UNRESOLVED, argumentsJson, unresolved, UNRESOLVED_CODE);
-            }
+            DefinitionResolution definitions = resolveDefinitions(root, catalogEntries);
             ConditionPrefill prefill = resolveOptionalConditions(root, definitions.definitions(), definitions.audits(),
                     originalConditions);
-            return new Resolution(Status.RESOLVED, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(root), List.of(), null,
+            return new Resolution(Status.RESOLVED, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(root), null,
                     prefill.originalConditions(), prefill.discarded(), prefill.audits());
         } catch (Exception ex) {
             log.warn("could not resolve structured create_task references; creation remains blocked", ex);
-            return new Resolution(Status.FAILED, argumentsJson, List.of(), FAILED_CODE);
+            return new Resolution(Status.FAILED, argumentsJson, FAILED_CODE);
         }
     }
 
@@ -114,17 +112,58 @@ public class CreateTaskReferenceResolver {
         if (!invalid.isEmpty()) {
             discarded.addAll(discardInvalidFields(root, invalid));
         }
-        if (this.exportFilterConditionValidator != null && !root.path("conditions").isEmpty()
-                && !defCodes(root).isEmpty()) {
-            try {
-                this.exportFilterConditionValidator.normalizeCreateConditions(defCodes(root), root.get("conditions"));
-            } catch (IllegalArgumentException ex) {
-                String candidate = root.get("conditions").toString();
-                clearConditions(root);
-                discarded.add(new DiscardedCondition(-1, "EXPORT_FILTER", "INVALID_PREFILL", candidate));
-            }
-        }
+        discarded.addAll(discardOutsideFixedSchema(root));
         return new ConditionPrefill(discarded.isEmpty() && audits.isEmpty() ? null : original, discarded, audits);
+    }
+
+    /**
+     * 创建阶段只做展示解析：固定 schema 之外的字段（含未选配置的专属字段）直接丢弃，不校验、不阻断。
+     */
+    private List<DiscardedCondition> discardOutsideFixedSchema(ObjectNode root) {
+        if (this.exportFilterConditionValidator == null) {
+            return List.of();
+        }
+        JsonNode conditions = root.get("conditions");
+        JsonNode source = conditions == null ? null : conditions.get("fields");
+        if (!(source instanceof ArrayNode array) || array.isEmpty()) {
+            return List.of();
+        }
+        List<String> resolvedCodes = defCodes(root);
+        Set<String> codes = Set.copyOf(resolvedCodes);
+        Map<String, Set<String>> schemas = this.exportFilterConditionValidator.fixedSchemaFields(resolvedCodes);
+        ArrayNode retained = AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode();
+        List<DiscardedCondition> discarded = new ArrayList<>();
+        for (int index = 0; index < array.size(); index++) {
+            JsonNode entry = array.get(index);
+            String fieldCode = entry.path("fieldCode").asText("");
+            String owner = entry.hasNonNull("defCode") ? entry.get("defCode").asText() : null;
+            if (!isFixedSchemaField(codes, schemas, owner, fieldCode)) {
+                discarded.add(new DiscardedCondition(index, "EXPORT_FILTER", "NOT_IN_FIXED_SCHEMA",
+                        entry.toString()));
+                continue;
+            }
+            retained.add(entry);
+        }
+        if (retained.isEmpty()) {
+            clearConditions(root);
+        } else {
+            ((ObjectNode) conditions).set("fields", retained);
+        }
+        return discarded;
+    }
+
+    private static boolean isFixedSchemaField(Set<String> codes, Map<String, Set<String>> schemas, String owner,
+                                              String fieldCode) {
+        if (StringUtils.isBlank(fieldCode)) {
+            return false;
+        }
+        if (owner != null) {
+            return codes.contains(owner) && schemas.getOrDefault(owner, Set.of()).contains(fieldCode);
+        }
+        if (codes.isEmpty()) {
+            return TaxUnitCatalog.COMMON_FIELD_CODE.equals(fieldCode);
+        }
+        return codes.stream().anyMatch(code -> schemas.getOrDefault(code, Set.of()).contains(fieldCode));
     }
 
     private List<DiscardedCondition> discardInvalidFields(ObjectNode root, List<UnresolvedReference> invalid) {
@@ -169,33 +208,9 @@ public class CreateTaskReferenceResolver {
     }
 
     /**
-     * 引用未决纠正中的 EXPORT 必须显式给出条件对象，且不得用空对象或空 fields 清空条件。
+     * 配置项引用只做解析：无法唯一识别的引用直接丢弃，由创建后的宿主选择卡让用户选择。
      */
-    public boolean hasEmptyConditions(String argumentsJson) {
-        try {
-            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
-            if (!"EXPORT".equalsIgnoreCase(root.path("type").asText())) {
-                return false;
-            }
-            JsonNode conditions = root.get("conditions");
-            if (conditions == null || conditions.isNull()) {
-                return true;
-            }
-            if (!conditions.isObject()) {
-                return false;
-            }
-            if (conditions.isEmpty()) {
-                return true;
-            }
-            JsonNode fields = conditions.get("fields");
-            return fields != null && fields.isArray() && fields.isEmpty();
-        } catch (Exception ex) {
-            return false;
-        }
-    }
-
-    private DefinitionResolution resolveDefinitions(ObjectNode root, List<SlotDefinition> catalogEntries,
-                                                    List<UnresolvedReference> unresolved) {
+    private DefinitionResolution resolveDefinitions(ObjectNode root, List<SlotDefinition> catalogEntries) {
         JsonNode references = root.get("defCodes");
         if (references == null || references.isNull()) {
             root.set("defCodes", AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode());
@@ -234,15 +249,10 @@ public class CreateTaskReferenceResolver {
                 continue;
             }
             if (matches.size() > 1) {
-                retained.add(referenceNode);
                 List<String> candidates = matches.stream().map(SlotDefinition::code).distinct().limit(20).toList();
-                unresolved.add(unresolved(Kind.DEFINITION, index, -1, reference, candidates,
-                        matchReason(reference, matches.size())));
-                continue;
-            }
-            if (looksLikeCompositeReference(reference, catalogEntries)) {
-                retained.add(referenceNode);
-                unresolved.add(unresolved(Kind.DEFINITION, index, -1, reference, List.of(), Reason.NOT_FOUND));
+                log.info("create_task definition reference is ambiguous; dropped and left to the selection card "
+                        + "reference={} candidates={}", reference, candidates);
+                audits.add(new ResolutionAudit(index, "DEFINITION", "AMBIGUOUS", reference, null, null));
                 continue;
             }
             TaxUnitMatch taxUnit = taxUnitMatch(reference);
@@ -346,16 +356,6 @@ public class CreateTaskReferenceResolver {
                 || StringUtils.equals(StringUtils.trim(reference), StringUtils.trim(definition.name())));
     }
 
-    private static boolean looksLikeCompositeReference(String reference, List<SlotDefinition> catalogEntries) {
-        String candidate = StringUtils.trim(reference);
-        if (StringUtils.isBlank(candidate)) {
-            return false;
-        }
-        return catalogEntries.stream().anyMatch(entry -> entry != null && StringUtils.isNotBlank(entry.name())
-                && candidate.length() > entry.name().trim().length()
-                && candidate.endsWith(entry.name().trim()));
-    }
-
     private void resolveFields(ObjectNode root, List<SlotDefinition> definitions,
                                List<UnresolvedReference> unresolved) {
         JsonNode conditions = root.get("conditions");
@@ -370,26 +370,29 @@ public class CreateTaskReferenceResolver {
         }
         JsonNode fields = conditions.get("fields");
         if (fields == null || fields.isNull()) {
+            clearConditions(root);
             return;
         }
         if (!(fields instanceof ArrayNode fieldArray)) {
             throw new IllegalArgumentException("conditions.fields must be an array");
         }
         if (fieldArray.isEmpty()) {
+            clearConditions(root);
             return;
         }
+        validateConditionShapes(fieldArray);
+        defaultUnspecifiedFields(fieldArray);
         if (definitions.isEmpty()) {
-            if (allSharedTaxUnitFields(fieldArray)) {
-                for (int index = 0; index < fieldArray.size(); index++) {
-                    if (!(fieldArray.get(index) instanceof ObjectNode field)) {
-                        throw new IllegalArgumentException("conditions.fields entries must be objects");
-                    }
-                    resolveTaxUnitValues(field, index, unresolved);
+            for (int index = 0; index < fieldArray.size(); index++) {
+                if (!(fieldArray.get(index) instanceof ObjectNode field)) {
+                    throw new IllegalArgumentException("conditions.fields entries must be objects");
                 }
-                return;
+                if (isTaxUnitField(field) && !field.hasNonNull("defCode")) {
+                    resolveTaxUnitValues(field, index, unresolved);
+                    continue;
+                }
+                unresolved.add(unresolvedField(index, field.path("fieldCode").asText(), Reason.NO_UNIQUE_OWNER));
             }
-            unresolved.add(unresolved(Kind.DEFINITION, 0, -1, null, List.of(), Reason.NO_UNIQUE_OWNER));
-            addFieldsWithoutUniqueDefinition(fieldArray, unresolved);
             return;
         }
         for (int index = 0; index < fieldArray.size(); index++) {
@@ -404,6 +407,67 @@ public class CreateTaskReferenceResolver {
                 resolveTaxUnitValues(field, index, unresolved);
             } else {
                 resolveField(field, owner, (ObjectNode) conditions, index, unresolved);
+            }
+        }
+    }
+
+    /**
+     * 条件项形状：operator 非空文本、value 为标量或标量数组、defCode 可选非空文本、未知键拒绝。
+     * 任一条目不满足 ⇒ 整体按"解析失败"清空条件，不进入业务校验。
+     */
+    private static void validateConditionShapes(ArrayNode fields) {
+        for (JsonNode node : fields) {
+            if (!(node instanceof ObjectNode field)) {
+                throw new IllegalArgumentException("conditions.fields entries must be objects");
+            }
+            JsonNode operator = field.get("operator");
+            if (operator == null || !operator.isTextual() || StringUtils.isBlank(operator.asText())) {
+                throw new IllegalArgumentException("condition operator must be a non-blank string");
+            }
+            JsonNode value = field.get("value");
+            if (value == null || !isUsableConditionValue(value)) {
+                throw new IllegalArgumentException("condition value must be a scalar or an array of scalars");
+            }
+            JsonNode defCode = field.get("defCode");
+            if (defCode != null && !defCode.isNull()
+                    && (!defCode.isTextual() || StringUtils.isBlank(defCode.asText()))) {
+                throw new IllegalArgumentException("condition defCode must be a non-blank string");
+            }
+            Iterator<String> names = field.fieldNames();
+            while (names.hasNext()) {
+                if (!CONDITION_FIELD_KEYS.contains(names.next())) {
+                    throw new IllegalArgumentException("conditions support only fieldCode/operator/value/defCode");
+                }
+            }
+        }
+    }
+
+    private static boolean isUsableConditionValue(JsonNode value) {
+        if (value.isNull() || value.isTextual() || value.isNumber() || value.isBoolean()) {
+            return true;
+        }
+        if (!value.isArray()) {
+            return false;
+        }
+        for (JsonNode element : value) {
+            if (!(element.isTextual() || element.isNumber() || element.isBoolean())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 未提供字段（缺键、空白文本或显式 {@code null}）的条件项统一归入公共计税单元；
+     * 指定配置的专属条件仍按 defCode 归属。
+     */
+    private static void defaultUnspecifiedFields(ArrayNode fields) {
+        for (JsonNode node : fields) {
+            ObjectNode field = (ObjectNode) node;
+            JsonNode fieldCode = field.get("fieldCode");
+            if (fieldCode == null || fieldCode.isNull()
+                    || fieldCode.isTextual() && StringUtils.isBlank(fieldCode.asText())) {
+                field.put("fieldCode", TaxUnitCatalog.COMMON_FIELD_CODE);
             }
         }
     }
@@ -442,32 +506,6 @@ public class CreateTaskReferenceResolver {
 
     private static boolean isSharedTaxUnit(ObjectNode field, List<SlotDefinition> definitions) {
         return definitions.size() > 1 && isTaxUnitField(field) && !field.has("defCode");
-    }
-
-    private static boolean allSharedTaxUnitFields(ArrayNode fields) {
-        if (fields.isEmpty()) {
-            return false;
-        }
-        for (int index = 0; index < fields.size(); index++) {
-            if (!(fields.get(index) instanceof ObjectNode field) || !isTaxUnitField(field) || field.has("defCode")) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static void addFieldsWithoutUniqueDefinition(ArrayNode fields, List<UnresolvedReference> unresolved) {
-        for (int index = 0; index < fields.size(); index++) {
-            if (!(fields.get(index) instanceof ObjectNode field)) {
-                throw new IllegalArgumentException("conditions.fields entries must be objects");
-            }
-            JsonNode referenceNode = field.get("fieldCode");
-            if (referenceNode == null || !referenceNode.isNull() && !referenceNode.isTextual()) {
-                throw new IllegalArgumentException("fieldCode must be a string or null");
-            }
-            String reference = referenceNode.isNull() ? null : referenceNode.asText();
-            unresolved.add(unresolved(Kind.FIELD, 0, index, reference, List.of(), Reason.NO_UNIQUE_OWNER));
-        }
     }
 
     private void resolveTaxUnitValues(ObjectNode field, int fieldIndex, List<UnresolvedReference> unresolved) {
@@ -530,36 +568,6 @@ public class CreateTaskReferenceResolver {
         return new TaxUnitMatch(List.of(), candidates, reason);
     }
 
-    public List<TaxUnitOption> taxUnitCandidates(String argumentsJson) {
-        try {
-            JsonNode references = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson).path("defCodes");
-            if (!(references instanceof ArrayNode array)) {
-                return List.of();
-            }
-            List<SlotDefinition> definitions = this.catalog.list();
-            Set<TaxUnitOption> candidates = new LinkedHashSet<>();
-            for (JsonNode reference : array) {
-                if (!reference.isTextual()) {
-                    continue;
-                }
-                String prefix = compositePrefix(reference.asText(), definitions);
-                if (prefix == null) {
-                    continue;
-                }
-                TaxUnitMatch match = taxUnitMatch(prefix);
-                if (!match.exact().isEmpty()) {
-                    candidates.addAll(match.exact());
-                } else {
-                    candidates.addAll(match.candidates().stream().limit(20).toList());
-                }
-            }
-            return List.copyOf(candidates);
-        } catch (Exception ex) {
-            log.warn("could not resolve tax unit candidates for create correction", ex);
-            return List.of();
-        }
-    }
-
     private static boolean isExactTaxUnit(String reference, TaxUnitOption unit) {
         return reference.equals(unit.taxCalcCommunityCode()) || reference.equals(unit.taxCalcCommunityName())
                 || reference.equals(unit.taxCalcCommunityNameAlias());
@@ -571,18 +579,8 @@ public class CreateTaskReferenceResolver {
     private void resolveField(ObjectNode field, SlotDefinition definition, ObjectNode conditions, int fieldIndex,
                               List<UnresolvedReference> unresolved) {
         JsonNode referenceNode = field.get("fieldCode");
-        if (referenceNode != null && referenceNode.isNull()) {
-            Optional<SlotField> key = definition.keyField();
-            if (key.isPresent()) {
-                field.put("fieldCode", key.get().code());
-                resolveValue(field, definition, key.get(), conditions, fieldIndex, unresolved);
-            } else {
-                unresolved.add(unresolvedField(fieldIndex, null, Reason.NO_UNIQUE_KEY));
-            }
-            return;
-        }
         if (referenceNode == null || !referenceNode.isTextual()) {
-            throw new IllegalArgumentException("fieldCode must be a string or null");
+            throw new IllegalArgumentException("fieldCode must be a string");
         }
         String reference = referenceNode.asText();
         List<SlotField> matches = StringUtils.isBlank(reference) ? List.of()
@@ -752,7 +750,6 @@ public class CreateTaskReferenceResolver {
 
     public enum Status {
         RESOLVED,
-        UNRESOLVED,
         FAILED
     }
 
@@ -763,22 +760,13 @@ public class CreateTaskReferenceResolver {
         TAX_UNIT_VALUE
     }
 
-    public record Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,
-                             String failureCode, String originalConditions,
+    public record Resolution(Status status, String canonicalArguments, String failureCode, String originalConditions,
                              List<DiscardedCondition> discardedConditions, List<ResolutionAudit> resolutionAudits) {
-        public Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,
-                          String failureCode, String originalConditions,
-                          List<DiscardedCondition> discardedConditions) {
-            this(status, canonicalArguments, unresolved, failureCode, originalConditions, discardedConditions, List.of());
-        }
-
-        public Resolution(Status status, String canonicalArguments, List<UnresolvedReference> unresolved,
-                          String failureCode) {
-            this(status, canonicalArguments, unresolved, failureCode, null, List.of(), List.of());
+        public Resolution(Status status, String canonicalArguments, String failureCode) {
+            this(status, canonicalArguments, failureCode, null, List.of(), List.of());
         }
 
         public Resolution {
-            unresolved = unresolved == null ? List.of() : List.copyOf(unresolved);
             discardedConditions = discardedConditions == null ? List.of() : List.copyOf(discardedConditions);
             resolutionAudits = resolutionAudits == null ? List.of() : List.copyOf(resolutionAudits);
         }
@@ -804,8 +792,7 @@ public class CreateTaskReferenceResolver {
         NOT_FOUND,
         AMBIGUOUS,
         BLANK,
-        NO_UNIQUE_OWNER,
-        NO_UNIQUE_KEY
+        NO_UNIQUE_OWNER
     }
 
     public record UnresolvedReference(Kind kind, int definitionIndex, int fieldIndex, String reference,

@@ -110,15 +110,15 @@ class ToolResultUserTextTest {
     }
 
     @Test
-    void unresolvedCreateReferencesUseActionableUserTextWithoutInternalCode() {
-        String raw = "CREATE_TASK_REFERENCES_UNRESOLVED：创建参数中的配置、字段或枚举引用尚未唯一解析，本次未进入预检或确认门、未执行。";
-        String code = com.example.configmgr.ai.gate.CreateTaskReferenceResolver.UNRESOLVED_CODE;
+    void createReferenceResolutionFailureUsesActionableUserTextWithoutInternalCode() {
+        String raw = "CREATE_TASK_REFERENCE_RESOLUTION_FAILED：创建参数引用解析失败，本次未进入预检或确认门、未执行。";
+        String code = com.example.configmgr.ai.gate.CreateTaskReferenceResolver.FAILED_CODE;
 
         assertThat(ToolResultUserText.userTextCode(ToolOutcome.BLOCKED, "create_task", code, null))
                 .isEqualTo(code);
         assertThat(ToolResultUserText.forUser(ToolOutcome.BLOCKED, "create_task", code, raw, null))
-                .isEqualTo("本次未创建任务；请补充或确认配置项与筛选条件。")
-                .doesNotContain("CREATE_TASK_REFERENCES_UNRESOLVED", "预检", "确认门");
+                .isEqualTo("本次未创建任务，请稍后重试。")
+                .doesNotContain("CREATE_TASK_REFERENCE_RESOLUTION_FAILED", "预检", "确认门");
     }
 
     @Test

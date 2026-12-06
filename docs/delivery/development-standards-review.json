@@ -16312,6 +16312,157 @@
         "unicode-stream-parsing":{"status":"checked","reason":"仅修改表单 schema、locale 与工具描述文本，SSE 解码、UTF-8 字素截断与流式解析文件未进入本次变更。"},
         "verification-review":{"status":"checked","reason":"K3 agent-1494 产品 Approved、agent-1495 README/格式化 Ready Yes/Spec✅/Approved；backend test-compile 与 frontend npm run build 通过；r15、2A/F9、en-us-flow 为 HEAD 基线 FAIL 如实保留，真实 E2E/性能/模型/Chromium NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:0d4dd8f6a4dd3a43038048ae9ae50bae26b2de795e6dcf9fee8df86a926f45a2",
+      "status": "reviewed",
+      "reason": "本轮暂存 20 个纳管非测试文件（11 个后端生产 Java、tools.yaml、AGENTS 与 3 份文档、4 个前端源码）逐文件逐 hunk 复核：创建阶段只做宽松解析与丢弃并默认公共计税单元，条件保留到选择后按实际 defCodes 重建，创建卡摘要统一编码（名称）、条件、暂未确定，create-entry correction、UNRESOLVED、二次纠正与死辅助链删除。K3 agent-1496 Spec✅ 质量 Approved；backend -DskipTests test-compile 与 frontend npm run build 通过；11 个后端生产 Java IDEA Reformat 返回 ok。真实模型与 Chromium NOT_RUN；Task4 基线测试红未计为本批 PASS/FAIL。",
+      "reviewedAt": "2026-12-07T02:43:07+08:00",
+      "reviewer": "K3 agent-1496 Spec✅ 质量 Approved + 主控交付前逐文件逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "新增开发规范第 8 条：规格不明或文档冲突必须停止询问，K3 建议不得写成用户裁定。",
+          "reason": "把冲突处理与独立复核纪律写入固定规范，避免施工方自行解释。",
+          "impact": "后续批次的冲突处理与审查记录必须按该条执行。"
+        },
+        {
+          "change": "补充 AI 导出固定 schema 边界：固定筛选与选择卡不得回扩通用筛选、通用表单或第二套状态机，上传交接与在线工作簿不纳入本批。",
+          "reason": "本批只做交互减法，需要锁定边界防止后续以通用化为名回扩。",
+          "impact": "后续导出交互变更需先确认是否越界并更新本规范。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增固定导出 schema 边界条款，明确固定筛选不得回扩通用表单、上传交接与在线工作簿不在本批；其它条目未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除 UNRESOLVED/纠正通道与 taxUnitCandidates、keyField 分支；创建阶段按固定 schema 逐条保留公共 taxCalcCommunityCode、丢弃未知或专属字段，空条件与形状校验仍收敛为 RESOLVED 或 FAILED。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 EXTRA_CREATE_TASK_CONDITIONS 保存创建条件，草案改走 buildDraftItems 宽松重建，并在 clear 时移除该键。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除 create-entry correction 上下文、未决阻断与 transcript 配对；创建引用失败只保留 FAILED 阻断并统一回执行文本。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：出卡前 mergeCreateConditions 按实际选择重建、sanitizeDraftItems 去噪，未指定字段显示公共计税单元；提交路径 normalizeLaunchItem 未放宽。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CorrectionPrefixes.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除 create-entry 前缀键与读取分支，保留 export 前缀、parked、pending 清理与 withoutRunInternalState。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅更新 create_task 字段未知与未识别配置引用文案，其它规则行未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除 create-entry correction、UNRESOLVED、二次纠正文案与死辅助链（含 correcting 分支、marker、correctionHistory），保留 prefix/parked 恢复、removeAssistantWithText、失败历史与正式终态；未恢复 export 收尾纠正。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/SlotDefinition.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除已无调用的 keyField() 与 Optional import，字段快照形状未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除 CREATE_TASK_REFERENCES_UNRESOLVED 用户文案，保留 FAILED 文案。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：只更新 create_task 与 FieldCondition 的字段未知、公共计税单元文案，工具参数 required 与其它 schema 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 fixedSchemaFields、buildDraftItems、sanitizeDraftItems 宽松重建与固定 schema 丢弃，保留 normalizeLaunchItem 严格提交校验。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅同步 create_task 条件文案两行，version 仍为 2026-12-06.2，无 start_export 条目。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增规格冲突停止询问与 K3 复核纪律第 8 条，以及固定导出 schema 不回扩通用面的边界条款。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-06-ai-full-stage-refresh-interaction-matrix.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对：把 K3 裁决改写为待用户确认建议，补上传交接与在线工作簿不纳入本批及审查口径，未改代码事实结论。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-06-ai-prompt-interaction-remediation-inventory.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对：同步 K3 建议口径与不纳入本批边界，计数与 P 项分类未新增产品逻辑。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：gateRows 对 create_task 改用 createTaskSummaryRows，其它工具卡仍走 argRows。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对：只新增 undetermined 与 codeWithName 两个 AI 值文案键，与中文键对齐。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对：只新增 暂未确定 与 编码（名称）两个 AI 值文案键，与英文键对齐。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 createTaskSummaryRows、safeConditionView 等固定创建摘要，scopeKeys 不回退，未知算子与无值子句跳过，argRows 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "删除 create-entry 纠正与未决链路后依赖只减不增；重建与出卡复用既有 ExportFilterConditionValidator、TaxUnitCatalog、RunContextRefresher，未引入新库或新通用筛选面。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "11 个后端生产 Java 经 IDEA Reformat 返回 ok，新增方法保持包内可见性与显式 import，无通配 import。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "解析失败与预填不可用改为 WARN 与丢弃，不阻断创建；正式提交仍由 normalizeLaunchItem 抛错；删除纠正死链后异常出口未改，真实运行 NOT_RUN。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "创建卡固定配置与条件两行，缺失统一暂未确定，未知算子不展示半截子句；取消、拒绝与宿主卡交互未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "run context 新增 createTaskConditions 键并随 clear 清理，删除纠正 marker 与前缀键；claim、fence、run 快照与取消幂等逻辑未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次无 SSE 编解码、UTF-8 字素截断或流式解析代码变更，blocks.ts 仅做固定创建摘要的字符串展示。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1496 Spec✅ 质量 Approved；backend -DskipTests test-compile 与 frontend npm run build 通过；11 个后端生产 Java IDEA Reformat 返回 ok；真实模型与 Chromium NOT_RUN，Task4 基线测试红未计为本批 PASS/FAIL。"
+        }
+      }
     }
   ]
 }
