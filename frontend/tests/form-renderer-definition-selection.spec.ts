@@ -505,6 +505,8 @@ describe('选择卡默认值、草稿与增量基准', () => {
 
     wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', [])
     await flushPromises()
+
+    expect(wrapper.get('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
 

@@ -16599,6 +16599,56 @@
           "reason": "K3 agent-1497 ADDRESSED/Final Spec✅/Approved；3 个用例逐单方法真实 RED→GREEN，摘要 RED 为 计税单元A：0021 vs 暂未确定；backend -DskipTests test-compile 通过；真实模型与 Chromium NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:fde12b65e9ece9e3c1d3f25d8a1c96e08457f894285666f417d9a7db815c0aaf",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 FormRenderer.vue 的 selectionEmpty 派生与 selectionSubmitBlocked 并入、DefSelector.vue 的 pendingSelection/effectiveSelection 与父值落地清空；测试仅补按钮 disabled 断言与同拍累积方法；K3 agent-1498 Ready Yes/Approved，RED→GREEN 与 npm run build 为当次证据，真实 Chromium + deepseek-flash 回归 NOT_RUN。",
+      "reviewedAt": "2026-12-07T03:35:03+08:00",
+      "reviewer": "K3 agent-1498 独立复核（Ready Yes/Approved）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增只读 selectionEmpty（按 multiValues(defCodes).length===0）并并入 selectionSubmitBlocked；按钮 :disabled 与 onSubmit 守卫读同一派生，checkFormIssues 必填防线保留；未改默认值、草稿与 initialModel。"
+        },
+        {
+          "path": "frontend/src/components/wizard/DefSelector.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 pendingSelection/effectiveSelection、watch(props.modelValue) 清空、selectedSet 与 toggleRow/toggleAllVisible 改读 effectiveSelection；行注释同步为 effectiveSelection 口径；props 仍为最终权威，单次点击语义不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增依赖或工具库；只用 Vue 既有 computed/ref/watch，未引入 lodash 之外的新工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未改 Java 源文件与 Javadoc，本次仅前端 Vue/TS 变更。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改异常、日志或静默吞错路径；提交前 checkFormIssues 校验保留，禁用只发生在渲染态判定。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "0 项时提交按钮禁用、同一渲染周期多次勾选累积，清空后不回弹、不发写、不出筛选卡；默认全选/指定子集/草稿优先三条预选路径未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改协议、SSE 帧、Redis 键、claim/fence 或并发控制；改动仅限前端选择集状态与按钮派生。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 字素截断、SSE 编解码或流式解析；集合处理仅按配置编码去重与差集。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1498 Ready Yes/Approved；2 个单方法真实 RED→GREEN（disabled 断言、同 tick 末次 []），7 个相关单方法回归 PASS，npm run build 通过；真实 Chromium + deepseek-flash 回归 NOT_RUN。"
+        }
+      }
     }
   ]
 }

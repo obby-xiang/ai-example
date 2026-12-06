@@ -101,7 +101,7 @@ import {useI18n} from 'vue-i18n'
  * AI 标注（visop 批 B）：传入 `aiRefPrefix`（区域 id）时，搜索框 / 层级单选 / 行勾选框
  * 带 `data-ai-*`；行勾选框与表头全选由本组件渲染，选中集以 `modelValue` 为权威。
  */
-import {computed, ref} from 'vue'
+import {computed, ref, watch} from 'vue'
 import type {ConfigDefinition, ConfigLevel} from '@/types/definition'
 
 const {t} = useI18n()
@@ -167,7 +167,19 @@ function aiAttrs(suffix: string, extra: Record<string, string> = {}): Record<str
 const levelFilter = ref<'' | ConfigLevel>('')
 const keyword = ref('')
 
-const selectedSet = computed(() => new Set(props.modelValue))
+/**
+ * 同一渲染周期内连续勾选的本地事实：多次 change 先累积在这里，
+ * 父组件落地新的 `modelValue` 后清空，`props` 仍是最终权威。
+ */
+const pendingSelection = ref<readonly string[] | null>(null)
+
+const effectiveSelection = computed<readonly string[]>(() => pendingSelection.value ?? props.modelValue)
+
+watch(() => props.modelValue, () => {
+  pendingSelection.value = null
+})
+
+const selectedSet = computed(() => new Set(effectiveSelection.value))
 
 function isSelected(row: ConfigDefinition): boolean {
   return selectedSet.value.has(row.code)
@@ -197,15 +209,19 @@ const partiallyVisibleSelected = computed(() => {
   return selected > 0 && selected < visibleCodes.value.length
 })
 
-/** 行勾选框：选中集只由 `modelValue` 决定，筛选隐藏的行保留原状态。 */
+/**
+ * 行勾选框：选中集由 `effectiveSelection` 决定（同 tick 内先读待落盘的
+ * `pendingSelection`），筛选隐藏的行保留原状态。
+ */
 function toggleRow(row: ConfigDefinition): void {
   if (props.disabled) {
     return
   }
-  const current = props.modelValue
+  const current = effectiveSelection.value
   const next = current.includes(row.code)
       ? current.filter((code) => code !== row.code)
       : [...current, row.code]
+  pendingSelection.value = next
   emit('update:modelValue', next)
 }
 
@@ -215,8 +231,10 @@ function toggleAllVisible(): void {
     return
   }
   const visible = new Set(visibleCodes.value)
-  const kept = props.modelValue.filter((code) => !visible.has(code))
-  emit('update:modelValue', allVisibleSelected.value ? kept : [...kept, ...visibleCodes.value])
+  const kept = effectiveSelection.value.filter((code) => !visible.has(code))
+  const next = allVisibleSelected.value ? kept : [...kept, ...visibleCodes.value]
+  pendingSelection.value = next
+  emit('update:modelValue', next)
 }
 
 /** 依赖：REFERENCE 字段引用的配置编码（去重、排除自身） */
