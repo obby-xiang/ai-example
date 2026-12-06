@@ -9,7 +9,7 @@ package com.example.configmgr.ai.tenant;
  * <li>{@code ai:session:1:101:<sessionId>}（会话记录）</li>
  * <li>{@code ai:session:lock:1:101:<sessionId>}（会话门）</li>
  * <li>{@code ai:purge:pending:1:101:<sessionId>}（销毁台账）</li>
- * <li>{@code ai:form:att:sess:1:101:<sessionId>}（附件会话索引）</li>
+ * <li>{@code ai:runs:1:101}（身份 run 列表索引）</li>
  * </ul>
  * 与前端镜像/草稿键形同一口径：{@code ai-mirror:<t>:<u>:<sid>}、
  * {@code cm.ai.form.draft.<t>:<u>.<toolCallId>}。

@@ -209,7 +209,10 @@ describe('P-06（P0）：GF 挂起中停止 —— 表单收起、卡显示已�
       }
     ]
     store.activeForm = {
-      toolCallId: 'gf-1', runId: 'run-6', form: { scenario: 'FILTER', fields: [] } as never,
+      toolCallId: 'gf-1', runId: 'run-6', form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{ key: 'defCodes', label: '配置项', type: 'multi_select', required: true, options: [{ value: 'DEF_A', label: '配置 A' }] }]
+      },
       status: 'filling', error: null, values: {}, fieldErrors: []
     }
     store.suspended = true

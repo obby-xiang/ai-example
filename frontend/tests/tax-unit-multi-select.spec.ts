@@ -146,13 +146,12 @@ describe('TaxUnitMultiSelect', () => {
     const wrapper = mount(FormRenderer, {
       props: {
         schema: {
-          scenario: 'FILTER',
           fields: [{
             key: 'common_tax_unit',
             label: '计税单元',
             type: 'multi_select',
             required: false,
-            optionsFrom: { dependsOn: '', sourceId: 'tax-units' }
+            optionsFrom: { sourceId: 'tax-units' }
           }]
         },
         optionLoader,

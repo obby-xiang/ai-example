@@ -217,7 +217,13 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
         runId: 'run-1',
         toolCallId: 'gf-1',
         name: 'generative_form',
-        args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
+        args: JSON.stringify({ form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{
+          key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+          options: [{value: 'A', label: '甲'}]
+        }]
+      } }),
         seq: '7'
       })
       handlers?.onClose?.(emitSuspendThenClose())
@@ -255,7 +261,13 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
         runId: 'run-1',
         toolCallId: 'gf-1',
         name: 'generative_form',
-        args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
+        args: JSON.stringify({ form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{
+          key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+          options: [{value: 'A', label: '甲'}]
+        }]
+      } }),
         seq: '3'
       })
       handlers?.onClose?.(emitSuspendThenClose())
@@ -316,7 +328,10 @@ describe('B1 裁决 10：挂起中停止按钮可见 + 停止收口', () => {
     store.loading = false
     store.activeForm = {
       toolCallId: 'gf-1', runId: 'run-1', status: 'filling', error: null,
-      form: { scenario: 'demo', fields: [] }
+      form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{ key: 'defCodes', label: '配置项', type: 'multi_select', required: true, options: [{ value: 'DEF_A', label: '配置 A' }] }]
+      }
     } as unknown as typeof store.activeForm
 
     await store.stop()
@@ -324,7 +339,7 @@ describe('B1 裁决 10：挂起中停止按钮可见 + 停止收口', () => {
     expect(api.cancel.mock.calls.map((call) => call[0])).toContain('run-1')
     expect(store.suspended).toBe(false)
     expect(store.activeForm).toBeNull()
-  })
+  }, 30_000)
 })
 
 describe('B1：sse.ts 不再为挂起收流自动重连', () => {

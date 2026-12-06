@@ -58,8 +58,9 @@ class TaskSlotResolverTest {
         AiContext enriched = this.withTasks.enrich(context, null, List.of());
         boolean accepted = new GenerativeFormGuard()
                 .inspectArguments(GenerativeFormRules.TOOL_NAME,
-                        "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"scenario\":\"CLARIFY\",\"fields\":["
-                                + "{\"key\":\"defs\",\"label\":\"配置项\",\"type\":\"text\"}]}}", enriched)
+                        "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":["
+                                + "{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\","
+                                + "\"required\":true,\"options\":[{\"value\":\"CURRENCY\"}]}]}}", enriched)
                 .accepted();
 
         assertThat(accepted).isFalse();

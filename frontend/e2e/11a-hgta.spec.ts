@@ -1,8 +1,8 @@
 /**
- * 批③ 11a · H 域（HITL 确认门）+ A 域（附件上传全链）
+ * 批③ 11a · H 域（HITL 确认门）
  *
- * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.4 / §2.16。
- * 批① 已覆盖 H-02（拒绝零执行）/ H-09（不可撤销复选框），本文件做其余 H 条 + 全部 A 条。
+ * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.4。
+ * 批① 已覆盖 H-02（拒绝零执行）/ H-09（不可撤销复选框），本文件做其余 H 条。
  *
  * 端口段 18730/18799/18801、Redis DB 11（统一 `support/harness.ts` 按 `playwright.hgta.config.ts`
  * 提供的 `E2E_*` env 自起自收，RUN_DIR 独立、不与别路共用
@@ -11,7 +11,6 @@
 import { aiRequestOptions, newAiSession } from './support/ai-identity'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import {
-  createPublishableImportTask,
   openApp,
   openPath,
   sendMessage,
@@ -26,11 +25,8 @@ import {
   chatFrames,
   currentRun,
   sidOf,
-  stubRequests,
   stubRequestsFor,
-  toolMessagesOf,
   uniq,
-  watchPost,
   type CurrentRun
 } from './support/hgta'
 
@@ -662,225 +658,5 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(1)
     // 已决卡不被补发帧复活：刷新后 + 决策后都不再出现待决门
     await expect(gate(page)).toHaveCount(0)
-  })
-})
-
-// ── A 域：附件上传全链（§2.16） ──────────────────────────────────────────────
-
-/** 页面侧跑过多少次附件上传（POST /api/ai/form/attachments）。 */
-function attachmentPostCount(page: Page): { value: number } {
-  const counter = { value: 0 }
-  page.on('request', (req) => {
-    if (req.url().includes('/api/ai/form/attachments') && req.method() === 'POST') counter.value += 1
-  })
-  return counter
-}
-
-async function openAttachmentForm(page: Page, tag: string): Promise<void> {
-  await openApp(page)
-  await sendMessage(page, `gf-attachment ${tag}`)
-  await expect(page.locator('[data-testid="gf-fields"]')).toBeVisible({ timeout: 40_000 })
-  await expect(page.locator('#gf-field-sheet')).toHaveAttribute('type', 'file')
-}
-
-test.describe('@stub A 附件上传全链', () => {
-  test('E2E-A01/A04 附件两段式：上传只得 fileId、回灌只带 fileId、文件内容不进模型', async ({ page }) => {
-    // 文件名可以进模型（元数据），内容不行 ⇒ 两个标记分开：文件名标记 / 内容哨兵
-    const nameMark = uniq('file').toUpperCase()
-    const contentMark = `ZQXSENTINEL${uniq().toUpperCase()}`
-    const fileName = `sheet-${nameMark}.txt`
-    await openAttachmentForm(page, `用例A01-${uniq()}`)
-    const posts = attachmentPostCount(page)
-
-    const uploaded = page.waitForResponse(
-      (res) => res.url().includes('/api/ai/form/attachments') && res.request().method() === 'POST',
-      { timeout: 30_000 }
-    )
-    await page.locator('#gf-field-sheet').setInputFiles({
-      name: fileName,
-      mimeType: 'text/plain',
-      buffer: Buffer.from(`${contentMark}\nsecret line two\n`)
-    })
-    const response = await uploaded
-    expect(response.status()).toBe(200)
-    const payload = (await response.json()) as { data?: { fileId?: string; fileName?: string; size?: number } }
-    const fileId = payload.data?.fileId ?? ''
-    expect(fileId).toMatch(/^att_[A-Za-z0-9_-]{8,64}$/)
-    expect(payload.data?.fileName).toBe(fileName)
-    expect(payload.data?.size).toBeGreaterThan(0)
-    expect(posts.value).toBe(1)
-
-    // 字段回显：文件名 + 大小 + 移除入口
-    const fields = page.locator('[data-testid="gf-fields"]')
-    await expect(fields).toContainText(fileName, { timeout: 20_000 })
-    await expect(fields).toContainText(/\d+(\.\d+)?\s?(B|KB)/)
-    await expect(page.locator('[data-testid="gf-attach-remove-sheet"]')).toBeVisible()
-
-    // 第二段：回灌体只含 fileId（不含内容/base64）
-    const submitted = watchPost(page, '/api/ai/frontend-tool-result')
-    await page.locator('[data-testid="gf-submit"]').click()
-    const req = await submitted
-    const raw = req.postData() ?? ''
-    const body = req.postDataJSON() as { result?: string; cancelled?: boolean }
-    expect(body.cancelled).toBeFalsy()
-    const values = JSON.parse(body.result ?? '{}') as Record<string, unknown>
-    expect(values.sheet).toBe(fileId)
-    expect(raw).not.toContain(contentMark)
-    expect(raw).not.toContain('secret line two')
-    expect(raw).not.toMatch(/base64/i)
-
-    await waitRoundSettled(page, 60_000)
-    await expect(page.locator('[data-testid="gf-submit"]')).toHaveCount(0)
-
-    // A-04：文件内容从未进模型上下文（上游请求原文逐字节扫描，零命中）
-    const allBodies = stubRequests().map((item) => item.raw).join('\n')
-    expect(allBodies).not.toContain(contentMark)
-    expect(allBodies).not.toContain('secret line two')
-    // 元数据（fileName / fileId）确实到了模型侧 —— 否则"两段式"只走到一半
-    expect(allBodies).toContain(fileName)
-    expect(stubRequests().some((item) => toolMessagesOf(item.body).some((text) => text.includes(fileId)))).toBe(true)
-  })
-
-  test('E2E-A03 大小与类型前端拒绝：零上传、可行动文案、字段回到未选态', async ({ page }) => {
-    await openAttachmentForm(page, `用例A03-${uniq()}`)
-    const posts = attachmentPostCount(page)
-    const input = page.locator('#gf-field-sheet')
-
-    // ① 类型不支持（.exe）
-    await input.setInputFiles({ name: 'evil.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('MZ') })
-    await expect(page.locator('#gf-field-sheet-error')).toContainText('不支持该文件类型', { timeout: 15_000 })
-    await expect(page.locator('[data-testid="gf-attach-remove-sheet"]')).toHaveCount(0)
-
-    // ② 超过 5MB 上限（与后端 MAX_ATTACHMENT_BYTES 同口径）
-    await input.setInputFiles({
-      name: 'big.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.alloc(5 * 1024 * 1024 + 16, 97)
-    })
-    await expect(page.locator('#gf-field-sheet-error')).toContainText('不能超过 5MB', { timeout: 15_000 })
-    await expect(page.locator('[data-testid="gf-attach-remove-sheet"]')).toHaveCount(0)
-
-    // 两次都在本地拦下：一次上传都没有（不占额度、不落文件）
-    expect(posts.value).toBe(0)
-    // 字段仍可再次选择（未进入不可恢复态）
-    await expect(input).toBeEnabled()
-  })
-
-  test('E2E-A05 上传中断可重试：失败文案可见、无残留 fileId、重选即成功', async ({ page }) => {
-    await openAttachmentForm(page, `用例A05-${uniq()}`)
-    const posts = attachmentPostCount(page)
-    let abortOnce = true
-    await page.route('**/api/ai/form/attachments**', async (route) => {
-      if (abortOnce) {
-        abortOnce = false
-        await route.abort('failed')
-        return
-      }
-      await route.continue()
-    })
-
-    await page.locator('#gf-field-sheet').setInputFiles({
-      name: 'retry.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('retry me')
-    })
-    await expect(page.locator('#gf-field-sheet-error')).toBeVisible({ timeout: 20_000 })
-    await expect(page.locator('#gf-field-sheet-error')).toContainText(/上传失败|重试/)
-    // 无残留：没有 fileId 回显，也没有删除入口
-    await expect(page.locator('[data-testid="gf-attach-remove-sheet"]')).toHaveCount(0)
-
-    // 再选一次（这次放行）⇒ 成功且可移除
-    await page.locator('#gf-field-sheet').setInputFiles({
-      name: 'retry.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('retry me')
-    })
-    await expect(page.locator('[data-testid="gf-attach-remove-sheet"]')).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('#gf-field-sheet-error')).toHaveCount(0)
-    expect(posts.value).toBe(2)
-
-    // 移除入口真的能清掉字段值（回灌体里不带附件）
-    await page.locator('[data-testid="gf-attach-remove-sheet"]').click()
-    await expect(page.locator('[data-testid="gf-attach-remove-sheet"]')).toHaveCount(0)
-  })
-
-  test('E2E-A02 附件三重校验：伪造 id / 换 runId 归属不符 / 消费即失效，均零副作用', async ({ request }) => {
-    // 两张并行挂起的表单：各自 (runId, toolCallId)
-    const sid1 = await newAiSession(API)
-    const chat1 = await chatFrames(request, { sessionId: sid1, message: `gf-attachment 用例A02a-${uniq()}`, context: { page: 'tasks' } })
-    expect(chat1.frames.map((frame) => String(frame.type))).toContain('frontend_tool_request')
-    const run1 = await currentRun(request, sid1)
-    const t1 = String((run1.pendingEntries ?? [])[0]?.toolCallId ?? '')
-    expect(run1.runId).toBeTruthy()
-    expect(t1).not.toBe('')
-
-    const sid2 = await newAiSession(API)
-    await chatFrames(request, { sessionId: sid2, message: `gf-attachment 用例A02b-${uniq()}`, context: { page: 'tasks' } })
-    const run2 = await currentRun(request, sid2)
-    const t2 = String((run2.pendingEntries ?? [])[0]?.toolCallId ?? '')
-    expect(run2.runId).toBeTruthy()
-    expect(t2).not.toBe('')
-
-    const upload = async (runId: string, toolCallId: string, name: string): Promise<string> => {
-      const res = await request.post(`${API}/api/ai/form/attachments`, aiRequestOptions('/api/ai/form/attachments', {
-        multipart: {
-          file: { name, mimeType: 'text/plain', buffer: Buffer.from('a02 payload') },
-          runId,
-          toolCallId
-        }
-      }))
-      if (!res.ok()) throw new Error(`上传失败 HTTP ${res.status()} ${await res.text()}`)
-      const json = (await res.json()) as { data?: { fileId?: string } }
-      return json.data?.fileId ?? ''
-    }
-
-    // ① 伪造 id：不存在 ⇒ 拒绝
-    const forged = await apiPostRaw(request, '/api/ai/frontend-tool-result', {
-      runId: String(run1.runId),
-      toolCallId: t1,
-      result: JSON.stringify({ sheet: 'att_FORGEDFORGED01', memo: 'x' })
-    })
-    expect(forged.status).toBe(400)
-    expect(forged.text).toContain('ATTACHMENT_')
-
-    // ② 归属不符：A 表单上传的 fileId 拿到 B 表单提交 ⇒ 拒绝
-    const fileIdA = await upload(String(run1.runId), t1, 'owned-a.txt')
-    expect(fileIdA).toMatch(/^att_[A-Za-z0-9_-]{8,64}$/)
-    const wrongOwner = await apiPostRaw(request, '/api/ai/frontend-tool-result', {
-      runId: String(run2.runId),
-      toolCallId: t2,
-      result: JSON.stringify({ sheet: fileIdA, memo: 'x' })
-    })
-    expect(wrongOwner.status).toBe(400)
-    expect(wrongOwner.text).toContain('ATTACHMENT_FORBIDDEN')
-
-    // 零副作用：两次失败都没让挂起态变化
-    const stillPending = await currentRun(request, sid2)
-    expect(stillPending.snapshotStatus).toBe('SUSPENDED')
-    expect((stillPending.pendingEntries ?? [])[0]?.entryStatus).toBe('PENDING')
-
-    // ③ 一次性：正确 (run1,t1) 提交后消费；同一 toolCallId 的上传口随即关闭
-    const ok = await apiPostRaw(request, '/api/ai/frontend-tool-result', {
-      runId: String(run1.runId),
-      toolCallId: t1,
-      result: JSON.stringify({ sheet: fileIdA, memo: 'ok' })
-    })
-    expect(ok.status).toBe(200)
-    const afterConsume = await request.post(`${API}/api/ai/form/attachments`, aiRequestOptions('/api/ai/form/attachments', {
-      multipart: {
-        file: { name: 'late.txt', mimeType: 'text/plain', buffer: Buffer.from('late') },
-        runId: String(run1.runId),
-        toolCallId: t1
-      }
-    }))
-    expect(afterConsume.ok()).toBe(false)
-    // 已消费的 fileId 不可再用（换一张表单也不行）
-    const reuse = await apiPostRaw(request, '/api/ai/frontend-tool-result', {
-      runId: String(run2.runId),
-      toolCallId: t2,
-      result: JSON.stringify({ sheet: fileIdA, memo: 'reuse' })
-    })
-    expect(reuse.status).toBe(400)
-    expect(reuse.text).toMatch(/ATTACHMENT_(FORBIDDEN|CONSUMED|NOT_FOUND)/)
   })
 })

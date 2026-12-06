@@ -19,7 +19,6 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { loadFormDraft, saveFormDraft } from '@/utils/form-draft'
-import { parseFormSchema } from '@/types/form-schema'
 import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
@@ -36,13 +35,19 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api/ai', () => ({ aiApi: api }))
 
 const FORM_A = {
-  scenario: 'FILTER',
-  fields: [{ key: 'name', label: '名称', type: 'text', required: true }]
+  purpose: 'SELECT_DEFINITIONS',
+  fields: [{
+    key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+    options: [{value: 'A', label: '甲'}, {value: 'B', label: '乙'}], defaultValue: []
+  }]
 }
 
 const FORM_B = {
-  scenario: 'FILTER',
-  fields: [{ key: 'code', label: '编码', type: 'text', required: true }]
+  purpose: 'SELECT_DEFINITIONS',
+  fields: [{
+    key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+    options: [{value: 'B', label: '乙'}, {value: 'C', label: '丙'}], defaultValue: []
+  }]
 }
 
 beforeEach(() => {
@@ -141,19 +146,19 @@ describe('AR-07 单活动表单 + 同批排队', () => {
   it('排队不串草稿：第二张补上时回填自己的镜像，不是第一张的', async () => {
     const store = useAiStore()
     const host = message()
-    saveFormDraft('call-1', { name: '第一张的半成品' })
-    saveFormDraft('call-2', { code: 'B-42' })
+    saveFormDraft('call-1', {defCodes: ['A']})
+    saveFormDraft('call-2', {defCodes: ['B']})
 
     store.openGenerativeForm(host, frame(FORM_A, 'call-1'))
     store.openGenerativeForm(host, frame(FORM_B, 'call-2'))
-    expect(store.activeForm?.values).toEqual({ name: '第一张的半成品' })
+    expect(store.activeForm?.values).toEqual({defCodes: ['A']})
 
     await store.cancelGenerativeForm()
     expect(store.activeForm?.toolCallId).toBe('call-2')
-    expect(store.activeForm?.values).toEqual({ code: 'B-42' })
+    expect(store.activeForm?.values).toEqual({defCodes: ['B']})
     // 第一张结算即清自己的镜像；第二张的镜像还在（它尚未提交/取消）
     expect(loadFormDraft('call-1')).toBeNull()
-    expect(loadFormDraft('call-2')).toEqual({ code: 'B-42' })
+    expect(loadFormDraft('call-2')).toEqual({defCodes: ['B']})
   })
 
   it('队列里的那张可单独取消：不动正在填写的那张', async () => {
@@ -161,7 +166,7 @@ describe('AR-07 单活动表单 + 同批排队', () => {
     const host = message()
     store.openGenerativeForm(host, frame(FORM_A, 'call-1'))
     store.openGenerativeForm(host, frame(FORM_B, 'call-2'))
-    saveFormDraft('call-2', { code: '半张' })
+    saveFormDraft('call-2', {defCodes: ['B']})
 
     await store.cancelGenerativeForm('call-2')
 
@@ -234,7 +239,7 @@ describe('AR-07 单活动表单 + 同批排队', () => {
     const host = message()
     store.openGenerativeForm(host, frame(FORM_A, 'call-1'))
     store.openGenerativeForm(host, frame(FORM_B, 'call-2'))
-    saveFormDraft('call-2', { code: '半张' })
+    saveFormDraft('call-2', {defCodes: ['B']})
 
     // 2026-10-29 收口：**停止生成**走 `suspendActiveFormDrafts`（保留未提交草稿），
     // 本用例锁的是"明确收口"那条出口 —— 换轮 / 轮终态 / 换会话仍由 dropActiveForm 清草稿。
@@ -243,58 +248,5 @@ describe('AR-07 单活动表单 + 同批排队', () => {
     expect(store.activeForm).toBeNull()
     expect(queuedIds(store)).toEqual([])
     expect(loadFormDraft('call-2')).toBeNull()
-  })
-})
-
-describe('AR-07 schema fail-closed：空选项 + 必填在解析期拒绝', () => {
-  const deadEnd = (required: boolean) => ({
-    scenario: 'FILTER',
-    fields: [
-      { key: 'country', label: '国家', type: 'enum', options: [{ value: 'CN' }, { value: 'US' }] },
-      {
-        key: 'defs',
-        label: '配置项',
-        type: 'enum',
-        required,
-        // US 分支缺失：切到 US 时这一格没有任何可选项 ⇒ 必填永远填不出来
-        optionsFrom: { dependsOn: 'country', map: { CN: [{ value: 'CURRENCY' }] } }
-      }
-    ]
-  })
-
-  it('必填但某个父值分支没有选项 ⇒ schema 解析即失败（非必填则仍可渲染）', () => {
-    expect(parseFormSchema(deadEnd(true))).toBeNull()
-    expect(parseFormSchema(deadEnd(false))).not.toBeNull()
-  })
-
-  it('拒绝后不武装表单：带 cancelled 回灌，卡面说明要求重出一张可填的表；修好即可填', () => {
-    const store = useAiStore()
-    const host = message()
-    store.openGenerativeForm(host, frame(deadEnd(true), 'call-dead'))
-    expect(store.activeForm).toBeNull()
-    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
-    expect(api.frontendToolResult.mock.calls[0]?.[0]).toMatchObject({ toolCallId: 'call-dead', cancelled: true })
-    // 卡面（段 result）留一句可执行的下一步：让模型重出一张可填的表
-    const part = host.parts.find((item) => item.kind === 'tool' && item.toolCallId === 'call-dead')
-    expect(part && 'result' in part ? String(part.result) : '').toContain('重新生成')
-
-    // 模型按提示重出一张"每个分支都有选项"的表 ⇒ 正常进入填写
-    store.openGenerativeForm(host, frame({
-      scenario: 'FILTER',
-      fields: [
-        { key: 'country', label: '国家', type: 'enum', options: [{ value: 'CN' }, { value: 'US' }] },
-        {
-          key: 'defs',
-          label: '配置项',
-          type: 'enum',
-          required: true,
-          optionsFrom: {
-            dependsOn: 'country',
-            map: { CN: [{ value: 'CURRENCY' }], US: [{ value: 'DOC_TYPE' }] }
-          }
-        }
-      ]
-    }, 'call-good'))
-    expect(store.activeForm?.toolCallId).toBe('call-good')
   })
 })

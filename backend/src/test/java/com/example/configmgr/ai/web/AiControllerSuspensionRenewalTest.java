@@ -37,14 +37,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 读侧续期链（2026-10-29 第二轮返修 NEW-1）。
  *
  * <p>park 开启时挂起线程已经交还，心跳不再跑；待决条目靠<b>读侧</b>续命
- * （{@code RunStore#touchActiveRun}）。复核器持有的一次性资源（生成式表单的附件登记）必须挂在
- * <b>同一个位置</b>续期，否则会出现"卡还活着、附件先过期"（用户刷新回来提交，得到
- * {@code ATTACHMENT_NOT_FOUND}，且失效文件没有回收入口）。
- *
- * <p>本类只锁"调用点存在"：四个读侧续期点（{@code /confirm}、{@code /frontend-tool-result}、
- * {@code GET /events/{runId}}、{@code /runs/current}）在与 {@code touchActiveRun} 同一位置调
- * {@link ConfirmGate#touchSuspendedResources}。续期语义本身（只续 PENDING、失败不抛、25 小时仍可提交）
- * 在 {@code GenerativeFormAttachmentConsumeOrderTest} 用真实确认门验证。
+ * （{@code RunStore#touchActiveRun}）。本类锁四个读侧续期点
+ * （{@code /confirm}、{@code /frontend-tool-result}、{@code GET /events/{runId}}、
+ * {@code /runs/current}）都在同一位置调用 {@code touchActiveRun}。
  */
 class AiControllerSuspensionRenewalTest {
 
@@ -75,8 +70,6 @@ class AiControllerSuspensionRenewalTest {
 		this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001")).andExpect(status().isOk());
 
 		verify(this.runStore).touchActiveRun(snapshot);
-		// 与 touchActiveRun 同一位置：刷新是 park 期最强的"还有人看这张卡"信号，附件登记必须同拍续期
-		verify(this.gate).touchSuspendedResources("r-1");
 	}
 
 	@Test
@@ -93,7 +86,6 @@ class AiControllerSuspensionRenewalTest {
 			.andExpect(status().isOk());
 
 		verify(this.runStore).touchActiveRun("r-1");
-		verify(this.gate).touchSuspendedResources("r-1");
 	}
 
 	@Test
@@ -109,7 +101,6 @@ class AiControllerSuspensionRenewalTest {
 			.content("{\"runId\":\"r-1\",\"toolCallId\":\"c-1\",\"approved\":true}")).andExpect(status().isOk());
 
 		verify(this.runStore).touchActiveRun("r-1");
-		verify(this.gate).touchSuspendedResources("r-1");
 	}
 
 	private static PendingToolCall pending() {

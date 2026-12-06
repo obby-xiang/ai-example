@@ -65,8 +65,8 @@
  *                                   multi-choice / cancel-before-complete / timeline-nonprefix；
  *                                   只发上游 chunk，应用帧仍由产品生成
  *   context-overflow / summary-500   越窗 400（措辞取产品 ContextOverflow.MARKERS）/ 摘要请求 500
- *   gf-seven-types / gf-linkage / gf-expr-linkage / gf-deep-linkage / gf-options-from /
- *   gf-attachment / gf-longtext      GF 新能力面的路由开关（stub-routes.json 的 GF-* 路由）
+ *   gf-seven-types / gf-linkage / gf-expr-linkage / gf-deep-linkage / gf-longtext
+ *                                   GF 路由开关（stub-routes.json 的 GF-* 路由）
  *   【AIE2E-X-02】/【AIE2E-X-03】    安全面探针（L-137）：X-02 发**跨分片**的假密钥串、X-03 发**完整**假
  *                                   PEM 块 —— 让 ps1 的输出侧断言有对象（此前桩回复不含探针串，旧断言
  *                                   仍绿属"没被触发"的空断言）。只认这两个请求级标记，其余请求零漂移；
@@ -118,17 +118,17 @@ const VIOLATE_FORM_TYPE = flag('violate-form-type')
 // 残留观察项（见 M2-T4 施工报告 §观察项）：③-b 模板校验里的 fields 数量上限（1..20）与 label
 //   长度上限（100）仍是**行内字面量**，未纳入本次逐值对账集合。
 const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype']
-const FIELD_TYPES = ['text', 'number', 'boolean', 'date', 'enum', 'multi_select', 'attachment']
+const FIELD_TYPES = ['text', 'number', 'boolean', 'date', 'enum', 'multi_select']
 const SCENARIOS = ['FILTER', 'CLARIFY']
 // 2026-10-28（677e06f 验收返修）：产品白名单新增 `purpose`（缺省 GENERAL_CLARIFY，见
 // GenerativeFormRules#FORM_ATTRIBUTES / DEFAULT_PURPOSE）。缺省值由后端补齐，桩只做入参白名单校验，
 // 故此处只需同步名单；不同步时 `--self-check` ③ 会红（e2e job 在起服务前即失败）。
 const FORM_ATTRIBUTES = ['scenario', 'purpose', 'title', 'fields']
-// GF 优化批（attachment + 联动五原语/两条 from + 文本修饰）已进产品白名单，桩副本必须同步；
+// 联动三原语与文本修饰由既有 GF 路由使用；optionsFrom/defaultFrom 方言已随通用选项源删除。
 // 未同步时 `--self-check` ③ 会红（事实源对账），这正是漂移窗口的告警位。
 const FIELD_ATTRIBUTES = ['key', 'label', 'type', 'required', 'defaultValue', 'options', 'placeholder',
   'variant', 'minLength', 'maxLength', 'format', 'min', 'max', 'step', 'integer', 'minItems', 'maxItems',
-  'visibleWhen', 'requiredWhen', 'disabledWhen', 'optionsFrom', 'defaultFrom']
+  'visibleWhen', 'requiredWhen', 'disabledWhen']
 const OPTION_ATTRIBUTES = ['value', 'label']
 const PLACEHOLDER_TYPES = ['text', 'number', 'date']
 const OPTION_TYPES = ['enum', 'multi_select']
@@ -136,11 +136,6 @@ const CONDITION_OPS = ['eq', 'in', 'notIn', 'empty', 'notEmpty', 'between']
 const CONDITION_ATTRIBUTES = ['key', 'op', 'value', 'values']
 const VARIANT_TYPES = ['text']
 const TEXT_FORMATS = ['email', 'tel', 'url', 'idcard']
-// 选项数据源闭集：**必须与产品 `GenerativeFormRules.OPTION_SOURCE_IDS` 逐值一致**（自检 ③ 对账）。
-// `definitions` = 配置定义枚举（父值 = 层级 GLOBAL/REGION/PROJECT → 该层级的定义），
-// 供"先选配置项"用；样例返回的唯一取数点 = stub-routes.json 的 `optionSources.definitions`。
-const OPTION_SOURCE_IDS = ['definition_fields', 'definitions']
-const DEFINITION_SOURCE_ID = 'definitions'
 const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
 
 const MAX_TITLE_CHARS = 100
@@ -1351,7 +1346,7 @@ function timelineNonprefixDecision(body) {
   return { kind: 'text', text: CLOSING_TEXT, reason: 'timeline-nonprefix 工具结果序列不符（退化为文本）' }
 }
 
-const CREATE_ENTRY_MARKER = /\bcreate-entry=(export-defcodes|import-defcodes|import-conditions|select-definitions|definitions-source|bound-task|unrelated|approved-chain|multi-park)\b/
+const CREATE_ENTRY_MARKER = /\bcreate-entry=(export-defcodes|import-defcodes|import-conditions|select-definitions|bound-task|unrelated|approved-chain|multi-park)\b/
 const CREATE_ENTRY_PREFIX_TEXT = '我需要先确认一些信息才能创建导出任务。'
 const CREATE_ENTRY_SUFFIX_TEXT = '仍需先确认配置项。'
 const CREATE_ENTRY_FINAL_TEXT = '创建流程已按确认结果收尾。'
@@ -1366,13 +1361,6 @@ function createEntryForm(variant) {
     return { purpose: 'SELECT_DEFINITIONS', scenario: 'CLARIFY', fields: [
       { key: 'chosen', label: '配置项', type: 'multi_select', required: true,
         options: [{ value: 'CURRENCY', label: '货币' }] }
-    ] }
-  }
-  if (variant === 'definitions-source') {
-    return { purpose: 'GENERAL_CLARIFY', scenario: 'CLARIFY', fields: [
-      { key: 'level', label: '层级', type: 'enum', options: [{ value: 'GLOBAL', label: '全局' }] },
-      { key: 'chosen', label: '配置项', type: 'multi_select',
-        optionsFrom: { dependsOn: 'level', sourceId: 'definitions' } }
     ] }
   }
   const key = variant === 'import-conditions' ? 'conditions' : variant === 'unrelated' ? 'note' : 'defCodes'
@@ -1960,7 +1948,6 @@ function checkConstantsAgainstSource(src, bad) {
     ['CONDITION_ATTRIBUTES', CONDITION_ATTRIBUTES],
     ['VARIANT_TYPES', VARIANT_TYPES],
     ['TEXT_FORMATS', TEXT_FORMATS],
-    ['OPTION_SOURCE_IDS', OPTION_SOURCE_IDS],
     ['FORBIDDEN_FIELD_KEYS', FORBIDDEN_KEYS]
   ]
   for (const [javaName, local] of lists) {
@@ -1989,26 +1976,6 @@ function checkConstantsAgainstSource(src, bad) {
     if (value === null) bad(`事实源未解析到上限 ${name}（宽松解析失败）`)
     else if (value !== local) bad(`上限 ${name} 与事实源不一致：桩 ${local} vs 事实源 ${value}`)
   }
-}
-
-// ── 选项数据源样例返回（`optionsFrom.sourceId` 的桩内返回面） ─────────────────
-// 与后端 `FormOptionSource` 同语义：未注册 id ⇒ null（调用方按拒绝处理）；
-// `definitions` 只认层级（trim + 大写归一），**空 / 未知父值 ⇒ 空列表**——
-// 绝不回退成"列出全部定义"（空值不是通配符），与产品侧"清空是显式动作"的口径一致。
-// 本函数只供 `--self-check` 断言"层级 → 定义"的返回是可用样例而非空壳；不新增 HTTP 端点。
-function definitionOptionFixture() {
-  const fixture = ROUTES?.optionSources?.[DEFINITION_SOURCE_ID]
-  return fixture && typeof fixture === 'object' && !Array.isArray(fixture) ? fixture : {}
-}
-
-function optionSourceOptions(sourceId, parentValue) {
-  if (!OPTION_SOURCE_IDS.includes(sourceId)) return null
-  // definition_fields 的选项在业务数据里（父值 = 定义编码 → 字段），桩不伪造业务数据
-  if (sourceId !== DEFINITION_SOURCE_ID) return []
-  const fixture = definitionOptionFixture()
-  const level = typeof parentValue === 'string' ? parentValue.trim().toUpperCase() : ''
-  const options = fixture[level]
-  return Array.isArray(options) ? options.map((o) => ({ value: o.value, label: o.label })) : []
 }
 
 function selfCheck() {
@@ -2109,9 +2076,9 @@ function selfCheck() {
         }
       }
       if (f.type === 'enum' || f.type === 'multi_select') {
-        // 产品口径：options 与 optionsFrom 二选一（缺两者才判非法）
+        // 产品口径：枚举/多选必须带静态 options。
         const hasOptions = Array.isArray(f.options) && f.options.length > 0
-        if (!hasOptions && !f.optionsFrom) bad(`${at} 字段 ${f.key} 缺 options（枚举型必须静态选项或 optionsFrom）`)
+        if (!hasOptions) bad(`${at} 字段 ${f.key} 缺 options（枚举型必须静态选项）`)
         if (Array.isArray(f.options) && f.options.length > MAX_OPTIONS) {
           bad(`${at} 字段 ${f.key} 的 options ${f.options.length} 项，超过上限 ${MAX_OPTIONS}`)
         }
@@ -2154,33 +2121,6 @@ function selfCheck() {
           bad(`${at} 字段 ${f.key} 的 ${attr} ${c.op} 缺 values 数组`)
         }
       }
-      // optionsFrom / defaultFrom（G-11/G-12 的底座；sourceId 只收注册 id，URL/脚本判非法）
-      for (const attr of ['optionsFrom', 'defaultFrom']) {
-        const v = f[attr]
-        if (v === undefined) continue
-        if (!v || typeof v !== 'object' || Array.isArray(v)) {
-          bad(`${at} 字段 ${f.key} 的 ${attr} 不是对象`)
-          continue
-        }
-        if (!allKeys.has(v.dependsOn) || v.dependsOn === f.key) bad(`${at} 字段 ${f.key} 的 ${attr}.dependsOn 非法`)
-        if (attr === 'optionsFrom') {
-          if (!OPTION_TYPES.includes(f.type)) bad(`${at} 字段 ${f.key}（type=${f.type}）不该带 optionsFrom`)
-          if (v.map && v.sourceId) bad(`${at} 字段 ${f.key} 的 optionsFrom 的 map 与 sourceId 只能二选一`)
-          if (!v.map && !v.sourceId) bad(`${at} 字段 ${f.key} 的 optionsFrom 缺 map/sourceId`)
-          if (v.sourceId && !OPTION_SOURCE_IDS.includes(v.sourceId)) {
-            bad(`${at} 字段 ${f.key} 的 optionsFrom.sourceId=${v.sourceId} 不是注册数据源`)
-          }
-          if (v.map) for (const [k, arr] of Object.entries(v.map)) {
-            if (!Array.isArray(arr)) bad(`${at} 字段 ${f.key} 的 optionsFrom.map["${k}"] 不是数组`)
-          }
-        } else if (!v.map || typeof v.map !== 'object') {
-          bad(`${at} 字段 ${f.key} 的 defaultFrom.map 必须是对象`)
-        }
-      }
-      // attachment 的值由用户上传产生，模型不得预填（产品侧同判）
-      if (f.type === 'attachment' && f.defaultValue !== undefined) {
-        bad(`${at} 字段 ${f.key} 是 attachment，不得带 defaultValue`)
-      }
       // variant 只放开 text 的 longText（textarea 渲染 + 2000 字上限）
       if (f.variant !== undefined && (!VARIANT_TYPES.includes(f.type) || f.variant !== 'longText')) {
         bad(`${at} 字段 ${f.key} 的 variant=${f.variant} 越白名单`)
@@ -2190,7 +2130,7 @@ function selfCheck() {
       }
     }
   }
-  ok(`生成式表单模板逐字段校验通过（白名单形状取自事实源对账结果；含 6 项上限 + 联动三原语 + 两条 from + attachment 禁预填 + variant/format 闭集）`)
+  ok(`生成式表单模板逐字段校验通过（白名单形状取自事实源对账结果；含 6 项上限 + 联动三原语 + variant/format 闭集）`)
 
   section()
   // ④ 收敛自证：逐路由跑"首轮→工具调用、续轮→文本"的模拟循环（长度递增形态）
@@ -2700,7 +2640,7 @@ function selfCheck() {
   else if (!SUMMARY_REQUEST.test(summarizerSrc)) bad('摘要请求识别式与产品提示词不同源（RollingSummarizer 的指令头已改）')
   else ok('summary-500 的摘要请求识别式与产品提示词同源（RollingSummarizer 两段指令头）')
 
-  // ⑨-g GF 新能力面：七型 = 白名单全集；深联动确实超深；两条 from 用注册源
+  // ⑨-g GF 路由底座：六型 = 白名单全集；深联动确实超深
   const sevenRoute = (ROUTES.routes || []).find((r) => r.id === 'GF-SEVEN-TYPES')
   const sevenTypes = (sevenRoute?.arguments?.form?.fields || []).map((f) => f.type)
   if (sortedJoin(sevenTypes) !== sortedJoin(FIELD_TYPES)) {
@@ -2719,76 +2659,7 @@ function selfCheck() {
   }
   const deepest = Math.max(0, ...deepFields.map((f) => chain(f.key)))
   if (deepest <= MAX_LINKAGE_DEPTH) bad(`GF-DEEP-LINKAGE 的依赖深度 ${deepest} 未超上限 ${MAX_LINKAGE_DEPTH}（用例 G-13 会空转）`)
-  const optRoute = (ROUTES.routes || []).find((r) => r.id === 'GF-OPTIONS-FROM')
-  const optField = (optRoute?.arguments?.form?.fields || []).find((f) => f.optionsFrom)
-  if (!optField || !optField.optionsFrom.map) bad('GF-OPTIONS-FROM 缺 optionsFrom.map（G-11 无底座）')
-  const defField = (optRoute?.arguments?.form?.fields || []).find((f) => f.defaultFrom)
-  if (!defField) bad('GF-OPTIONS-FROM 缺 defaultFrom（G-12 无底座）')
-  ok(`GF 新能力面自证通过（七型覆盖 / 深联动 ${deepest} 层 > ${MAX_LINKAGE_DEPTH} / optionsFrom+defaultFrom 底座在位）`)
-
-  // ⑨-h `definitions`（配置定义枚举，批次4 后端D）：路由 +「层级 → 定义」样例返回必须同源、可用。
-  //   三条硬边界：①样例不得是空壳（每个层级 ≥1 项，value/label 非空且 value 不重复）；
-  //   ②空 / 未知父值 ⇒ 空列表（unknown parent 不得回退全量；也不许 ALL/* 这类通配层级）；
-  //   ③未注册 id ⇒ null（与后端注册表同语义：闭集扩容不等于开放面）。
-  const defRoute = (ROUTES.routes || []).find((r) => r.id === 'GF-DEFINITION-OPTIONS')
-  const defFixture = definitionOptionFixture()
-  const fixtureLevels = Object.keys(defFixture)
-  if (!defRoute) {
-    bad('缺 GF-DEFINITION-OPTIONS 路由：definitions 数据源在桩内没有可用返回面（空壳）')
-  } else {
-    const defFields = defRoute.arguments?.form?.fields || []
-    const levelField = defFields.find((f) => f.key === 'level')
-    const sourcedField = defFields.find((f) => f.optionsFrom?.sourceId === DEFINITION_SOURCE_ID)
-    if (!sourcedField) bad('GF-DEFINITION-OPTIONS 缺 optionsFrom.sourceId=definitions 的字段（返回面是空壳）')
-    else if (sourcedField.optionsFrom.dependsOn !== 'level') {
-      bad(`GF-DEFINITION-OPTIONS 的 definitions 级联必须以 level 为父字段（实际 ${sourcedField.optionsFrom.dependsOn}）`)
-    }
-    const levelValues = (levelField?.options || []).map((o) => o.value)
-    if (!levelField) bad('GF-DEFINITION-OPTIONS 缺 level 字段（definitions 级联没有父字段可选）')
-    else if (sortedJoin(levelValues) !== sortedJoin(fixtureLevels)) {
-      bad(`GF-DEFINITION-OPTIONS 的 level 选项 [${levelValues.join(',')}] 与样例层级 [${fixtureLevels.join(',')}] 不一致`)
-    }
-  }
-  if (fixtureLevels.length === 0) {
-    bad('stub-routes.json 的 optionSources.definitions 为空（层级 → 定义样例缺失，返回即空壳）')
-  }
-  if (fixtureLevels.some((k) => ['ALL', 'ANY', '*', '__ALL__'].includes(k))) {
-    bad(`optionSources.definitions 含通配层级 [${fixtureLevels.join(',')}]：unknown parent 不得回退全量`)
-  }
-  let fixtureCount = 0
-  for (const level of fixtureLevels) {
-    const options = defFixture[level]
-    if (!Array.isArray(options) || options.length === 0) {
-      bad(`optionSources.definitions["${level}"] 为空（不得返回空壳）`)
-      continue
-    }
-    fixtureCount += options.length
-    const seenValues = new Set()
-    for (const option of options) {
-      const value = option?.value
-      if (typeof value !== 'string' || value.trim() === '') bad(`optionSources.definitions["${level}"] 含空 value`)
-      else if (seenValues.has(value)) bad(`optionSources.definitions["${level}"] 的 value "${value}" 重复`)
-      else seenValues.add(value)
-      if (typeof option?.label !== 'string' || option.label.trim() === '') {
-        bad(`optionSources.definitions["${level}"] 含空 label（选项必须有可读文案）`)
-      }
-    }
-    // 解析器与样例同源：层级大小写/首尾空白归一后仍返回同一批选项
-    const resolved = optionSourceOptions(DEFINITION_SOURCE_ID, ` ${level.toLowerCase()} `)
-    if (resolved.length !== options.length) {
-      bad(`definitions 解析 "${level}" 得到 ${resolved.length} 项，样例 ${options.length} 项（解析器与样例不同源）`)
-    }
-  }
-  for (const parent of [undefined, null, '', '   ', 'ALL', 'NOPE']) {
-    const resolved = optionSourceOptions(DEFINITION_SOURCE_ID, parent)
-    if (!Array.isArray(resolved) || resolved.length !== 0) {
-      bad(`definitions 对父值 ${JSON.stringify(parent)} 必须返回空列表（unknown parent 不得回退全量）`)
-    }
-  }
-  if (optionSourceOptions('definitions_all', 'GLOBAL') !== null) {
-    bad('未注册的选项数据源必须返回 null（与后端注册表同语义，闭集不因扩容变开放面）')
-  }
-  ok(`definitions 数据源自证通过（${fixtureLevels.length} 个层级 / 样例 ${fixtureCount} 项；空或未知父值空列表；未注册 id 拒绝）`)
+  ok(`GF 新能力面自证通过（六型覆盖 / 深联动 ${deepest} 层 > ${MAX_LINKAGE_DEPTH}）`)
 
   section()
   // ⑩ 批③b 桩增强：请求级工具路由 / 迟到帧。全部纯函数自证，不起服务。

@@ -479,7 +479,13 @@ describe('handleFrame 集成：seq 幂等 / 乱序兜底 / derive 时机', () =>
     const store = useAiStore()
     const assistant = store.appendAssistantMessage()
     store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
-    const formArgs = JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } })
+    const formArgs = JSON.stringify({ form: {
+      purpose: 'SELECT_DEFINITIONS',
+      fields: [{
+        key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+        options: [{value: 'A', label: '甲'}]
+      }]
+    } })
     store.handleFrame({
       type: 'frontend_tool_request',
       toolCallId: 'g1',

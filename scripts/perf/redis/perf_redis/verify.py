@@ -174,38 +174,6 @@ def _check_background(cfg: Config, ops: RedisOps, checks: List[Dict[str, object]
                % (bucket, len(probes)))
 
 
-def _check_files(cfg: Config, checks: List[Dict[str, object]], scenario: str, copy_name: str,
-                 copy: Dict[str, object]) -> None:
-    import os
-
-    root = cfg.app_file_storage_path
-    for item in copy.get("attachments") or []:
-        if not isinstance(item, dict):
-            continue
-        storage_key = str(item.get("storage_key") or "")
-        file_id = str(item.get("file_id") or "")
-        if not storage_key:
-            _check(checks, scenario, copy_name, "attachment_file_%s" % file_id, "unknown",
-                   "storageKey was not recorded (registration read or upload failed); file existence is unknown")
-            continue
-        if not root:
-            _check(checks, scenario, copy_name, "attachment_file_%s" % file_id, "unknown",
-                   "PERF_APP_FILE_STORAGE_PATH is not configured; cannot check file key=%s" % storage_key)
-            continue
-        candidate = os.path.normpath(os.path.join(root, storage_key))
-        root_norm = os.path.normpath(root)
-        if not candidate.startswith(root_norm + os.sep) and candidate != root_norm:
-            _check(checks, scenario, copy_name, "attachment_file_%s" % file_id, "fail",
-                   "storageKey escapes the configured storage root: %s" % storage_key)
-            continue
-        if os.path.exists(candidate):
-            _check(checks, scenario, copy_name, "attachment_file_%s" % file_id, "fail",
-                   "file still exists: %s" % candidate)
-        else:
-            _check(checks, scenario, copy_name, "attachment_file_%s" % file_id, "pass",
-                   "file deleted: %s" % storage_key)
-
-
 def _check_feedback(api: ApiClient, checks: List[Dict[str, object]], scenario: str, copy_name: str,
                     copy: Dict[str, object]) -> None:
     rows = [item for item in copy.get("feedback") or [] if isinstance(item, dict)]
@@ -426,20 +394,7 @@ def _check_clean(cfg: Config, ops: RedisOps, api: ApiClient, checks: List[Dict[s
             _check(checks, scenario, copy_name, "response_transcript_deleted", "fail",
                    "complete=true but transcript.existed=true/deleted=%s"
                    % transcript_business.get("deleted"))
-    attachment_business = business.get("attachments") if isinstance(business, dict) else None
-    if isinstance(attachment_business, dict):
-        registered = int(attachment_business.get("registered") or 0)
-        deleted_regs = int(attachment_business.get("registrationsDeleted") or 0)
-        failed_ids = attachment_business.get("failedFileIds") or []
-        if registered > 0 and (deleted_regs != registered or failed_ids):
-            _check(checks, scenario, copy_name, "response_attachments", "fail",
-                   "attachments registered=%s deletedRegs=%s failed=%s"
-                   % (registered, deleted_regs, _sample([str(item) for item in failed_ids])))
-        elif registered > 0:
-            _check(checks, scenario, copy_name, "response_attachments", "pass",
-                   "attachment registrations deleted %s/%s" % (deleted_regs, registered))
 
-    _check_files(cfg, checks, scenario, copy_name, copy)
     _check_feedback(api, checks, scenario, copy_name, copy)
     _check_background(cfg, ops, checks, scenario, copy_name, plan, background_counts)
 
@@ -595,21 +550,6 @@ def _check_retained(cfg: Config, ops: RedisOps, api: ApiClient, checks: List[Dic
     _check_bounded_existing(ops, checks, scenario, copy_name, "shared_index_ttls",
                             [str(ref["key"]) for ref in keys["run_index_refs"]] + [K.PURGE_DUE_KEY])
 
-    attachment_keys = list(keys["attachments"]["registrations"])
-    if attachment_keys:
-        existence = ops.exists_many(attachment_keys)
-        alive = [key for key in attachment_keys if existence.get(key) is True]
-        unknown = [key for key in attachment_keys if existence.get(key) is None]
-        if alive:
-            _check(checks, scenario, copy_name, "attachments_deleted_on_defer", "fail",
-                   "attachment registrations should be deleted in this round even for a deferred run; remaining: %s" % _sample(alive))
-        elif unknown:
-            _check(checks, scenario, copy_name, "attachments_deleted_on_defer", "unknown",
-                   "attachment registration existence is unknown: %s" % _sample(unknown))
-        else:
-            _check(checks, scenario, copy_name, "attachments_deleted_on_defer", "pass",
-                   "attachment registrations deleted regardless of run deferral")
-        _check_files(cfg, checks, scenario, copy_name, copy)
     _check_feedback(api, checks, scenario, copy_name, copy)
 
     discovery = [K.session_current_key(keys["session_id"], cfg.tenant_id, cfg.user_id),

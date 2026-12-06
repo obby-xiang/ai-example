@@ -2310,7 +2310,6 @@ public class ConfirmGate {
                 && AiToolNames.GENERATIVE_FORM.equals(pending.getName())) {
             declared = ToolOutcome.OK;
         }
-        boolean outcomeUnknown = declared == null || declared == ToolOutcome.UNKNOWN;
         if (declared == null) {
             declared = ToolOutcome.UNKNOWN;
         }
@@ -2318,11 +2317,7 @@ public class ConfirmGate {
         // 批 A：前端机器码随条目落库（入口已归一；未带 = null）。
         pending.setCode(code);
         pending.setReason("source=" + (StringUtils.defaultIfBlank(source, "http-post")));
-        // G-E：复核器可在放行时补一段**元数据**（附件只暴露 fileName/fileId/size，内容永不进上下文）
         String resultText = StringUtils.defaultString(result);
-        if (verdict != null && verdict.resultSuffix() != null) {
-            resultText = resultText + verdict.resultSuffix();
-        }
         pending.setResultText(resultText);
         pending.setResolvedAtMs(System.currentTimeMillis());
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
@@ -2340,13 +2335,6 @@ public class ConfirmGate {
             settleParkedToolCall(runId, pending, resultText);
         }
         // ===== 校验与消费分离（2026-10-29 修复批）=====
-        // 一次性资源（表单附件）的消费挪到这里：结论已落库（上面 putPending 成功）、结局帧已发、
-        // 唤醒已完成。放在锁外是因为消费是 Redis + 删盘往返，不得占用提交锁（同一轮的决策可见性）。
-        // 钩子内部只告警不抛：走到这一步"可修正后重试"已经不可能，任何失败都不能改写结论。
-        // 结局未知/缺失时不得执行接受侧结算（不消费一次性资源、不按成功收口）。
-        if (!outcomeUnknown) {
-            settleAccepted(runId, pending, result);
-        }
         return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
     }
 
@@ -2361,93 +2349,6 @@ public class ConfirmGate {
             }
         }
         return null;
-    }
-
-    /**
-     * 决策落库之后的"接受"钩子（一次性资源消费/回收）：每个工具至多一个复核器认领。
-     *
-     * <p>只在这里（{@code doSubmitFrontendResult} 的末尾，落库/发帧/唤醒都已完成之后）或
-     * {@link #dismiss} 末尾调用；失败只 WARN —— 判定已经定了。
-     */
-    private void settleAccepted(String runId, PendingToolCall pending, String result) {
-        FrontendToolGuard guard = guardFor(pending.getName());
-        if (guard == null) {
-            return;
-        }
-        try {
-            guard.settleAcceptedResult(runId, pending.getToolCallId(), pending.getArguments(), result);
-        } catch (RuntimeException ex) {
-            log.warn("resource closeout failed after decision (persisted result unaffected) toolCallId={} name={}", pending.getToolCallId(),
-                    pending.getName(), ex);
-        }
-    }
-
-    /**
-     * 决策落库之后的"放弃"钩子（同 {@link #settleAccepted} 的口径：只在结论落库后调用）。
-     */
-    private void settleDiscarded(String runId, PendingToolCall pending) {
-        FrontendToolGuard guard = guardFor(pending.getName());
-        if (guard == null) {
-            return;
-        }
-        try {
-            guard.settleDiscardedResult(runId, pending.getToolCallId());
-        } catch (RuntimeException ex) {
-            log.warn("resource cleanup failed after abandon (persisted result unaffected) toolCallId={} name={}", pending.getToolCallId(),
-                    pending.getName(), ex);
-        }
-    }
-
-    private FrontendToolGuard guardFor(String toolName) {
-        for (FrontendToolGuard guard : this.frontendGuards) {
-            if (guard.isSupported(toolName)) {
-                return guard;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * 挂起期续期：对该轮仍 {@code PENDING} 的条目，逐个调复核器的 {@link FrontendToolGuard#touchSuspension}。
-     *
-     * <p><b>公开</b>是因为它是明确用户读侧的"挂起续期链"入口：
-     * {@code AiController} 的 {@code /confirm}、{@code /frontend-tool-result}、
-     * {@code GET /events/{runId}}、{@code /runs/current} 在与 {@code RunStore#touchActiveRun}
-     * <b>同一位置</b>调用它。ConfirmGate 后台心跳不调用本方法；一次性资源只随真实用户活动续期。
-     *
-     * <p>只续 {@code PENDING}：决策/放弃之后一次性资源已被消费或回收，再续只会把已删的键重新养出来
-     * （Redis {@code EXPIRE} 对缺键虽是无操作，但语义上"已收口就不该再续"）。
-     * <b>不抛</b>：续期是养活性维护，用户读侧不得因它失败而中断，失败只 DEBUG/WARN。
-     */
-    public void touchSuspendedResources(String runId) {
-        List<PendingToolCall> entries;
-        try {
-            entries = this.store.pendingsLenient(runId);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("park-renewal-pending-read")) {
-                log.warn("park renewal could not read pending entry runId={}", runId, ex);
-            }
-            return;
-        }
-        if (CollectionUtils.isEmpty(entries)) {
-            return;
-        }
-        for (PendingToolCall entry : entries) {
-            if (entry == null || entry.getToolCallId() == null
-                    || !PendingToolCall.PENDING.equals(entry.getStatus())) {
-                continue;
-            }
-            FrontendToolGuard guard = guardFor(entry.getName());
-            if (guard == null) {
-                continue;
-            }
-            try {
-                guard.touchSuspension(runId, entry.getToolCallId());
-            } catch (RuntimeException ex) {
-                log.warn("park renewal failed for one-shot resources (wait unaffected) runId={} toolCallId={}", runId,
-                        entry.getToolCallId(), ex);
-            }
-        }
     }
 
     /**
@@ -2484,9 +2385,6 @@ public class ConfirmGate {
         if (canPublishRequestsAheadOfLoop()) {
             settleParkedToolCall(runId, pending, text);
         }
-        // 放弃也是"这张卡的结论"：校验与消费分离批的回收钩子（该表单名下没提交的附件）。
-        // 必须在结论落库之后调用 —— 失败只告警，不回滚取消结论。
-        settleDiscarded(runId, pending);
         log.info("frontend tool cancelled by user [contract=frontend tool cancelled by user] runId={} toolCallId={} name={}", runId, pending.getToolCallId(), pending.getName());
         return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
     }

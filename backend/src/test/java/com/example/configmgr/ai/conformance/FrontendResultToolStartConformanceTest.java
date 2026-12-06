@@ -379,7 +379,8 @@ class FrontendResultToolStartConformanceTest {
 	private static ChatResponse response() {
 		AssistantMessage assistant = AssistantMessage.builder()
 			.toolCalls(List.of(new AssistantMessage.ToolCall(CALL_ID, "function", "generative_form",
-					"{\"form\":{\"scenario\":\"FILTER\"}}")))
+					"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\","
+							+ "\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}")))
 			.build();
 		return new ChatResponse(List.of(new Generation(assistant)));
 	}

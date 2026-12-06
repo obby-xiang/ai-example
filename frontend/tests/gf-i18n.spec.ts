@@ -54,7 +54,7 @@ describe('GF 文案双语覆盖', () => {
     expect(gf.title).toBeTypeOf('string')
     expect(gf.submit).toBeTypeOf('string')
     expect(gf.cancel).toBeTypeOf('string')
-    expect((gf.attachment as Tree).choose).toBeTypeOf('string')
+    expect((gf.purpose as Tree).selectDefinitions).toBeTypeOf('string')
     expect((gf.errors as Tree).VALUE_REQUIRED_MISSING).toBeTypeOf('string')
     const gfEn = ((enUS as Tree).ai as Tree).gf as Tree
     expect(String(gfEn.submit).toLowerCase()).toContain('submit')

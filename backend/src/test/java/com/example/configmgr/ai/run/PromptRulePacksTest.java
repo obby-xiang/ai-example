@@ -38,12 +38,15 @@ class PromptRulePacksTest {
     }
 
     @Test
-    void formRulesNameTheOnlyScenarioAndForbidTopLevelArguments() {
+    void formRulesDescribeTheSelectionOnlyContract() {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM));
 
-        assertThat(rules).contains("form.scenario 只能是 CLARIFY")
+        assertThat(rules).contains("form.purpose 固定 SELECT_DEFINITIONS")
+                .contains("恰好一个 defCodes 字段")
                 .contains("工具参数只允许 form 一个顶层键")
-                .contains("不得使用 FILTER");
+                .contains("defaultValue 为其非重复子集")
+                .doesNotContain("scenario")
+                .doesNotContain("GENERAL_CLARIFY");
     }
 
     @Test
@@ -76,7 +79,7 @@ class PromptRulePacksTest {
         for (Tool annotation : annotations) {
             assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
-        assertThat(yamlSource.version()).isEqualTo("2026-12-06.1");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-06.2");
     }
 
     @Test

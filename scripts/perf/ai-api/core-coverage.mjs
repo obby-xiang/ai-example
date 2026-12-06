@@ -14,14 +14,24 @@ import {
     shouldRetrySseEof,
     summarizeLatencies
 } from './load-support.mjs'
-import {
-    attachmentEvidenceReport,
-    createAttachmentEvidence,
-    frameEvidence,
-    observeAttachmentFrame,
-    persistAttachmentEvidence,
-    recordAttachmentPhase
-} from './attachment-evidence.mjs'
+
+function frameEvidence(frame) {
+    if (frame === null || frame === undefined) return null
+    return {
+        type: frame.type ?? null,
+        name: frame.name ?? null,
+        runId: frame.runId ?? null,
+        toolCallId: frame.toolCallId ?? null,
+        seq: frame.seq ?? null,
+        code: frame.code ?? null,
+        errorCode: frame.errorCode ?? null,
+        cancelled: frame.cancelled ?? null,
+        status: frame.status ?? null,
+        transcriptDegraded: frame.transcriptDegraded ?? null,
+        historyComplete: frame.historyComplete ?? null,
+        turnEndCode: frame.turnEnd?.code ?? null
+    }
+}
 
 const baseInput = process.env.BASE_URL?.trim()
 if (!baseInput) throw new Error('BASE_URL is required')
@@ -104,7 +114,6 @@ const loadFeedbackMessageIds = new Set()
 const loadSessionIds = []
 const loadBaselines = {captured: false, tasks: new Set(), runs: new Set()}
 const activeRuns = new Set()
-const attachmentEvidenceAttempts = []
 const cleanupLog = []
 const cleanupErrors = []
 const coreCleanupErrors = []
@@ -142,14 +151,8 @@ const API_LOAD_PLAN = [
         variant: 'shared-readonly',
         scenario: 'shared-readonly'
     },
-    {key: 'GET /api/ai/kb/docs', route: 'GET /api/ai/kb/docs', variant: 'shared-readonly', scenario: 'shared-readonly'},
     {
-        key: 'GET /api/ai/form/option-sources/{sourceId}',
-        route: 'GET /api/ai/form/option-sources/{sourceId}',
-        variant: 'shared-readonly',
-        scenario: 'shared-readonly',
-        note: 'loads the registered definitions source; unregistered sourceId 400 stays in core coverage'
-    },
+        key: 'GET /api/ai/kb/docs', route: 'GET /api/ai/kb/docs', variant: 'shared-readonly', scenario: 'shared-readonly'},
     {key: 'GET /api/ai/runs', route: 'GET /api/ai/runs', variant: 'shared-readonly', scenario: 'shared-readonly'},
     {
         key: 'GET /api/ai/runs/{runId}',
@@ -244,14 +247,6 @@ const API_LOAD_PLAN = [
         variant: 'independent-message-id',
         scenario: 'independent-resource',
         note: 'each request uses a unique messageId and is removed with rating=0 in finally'
-    },
-    {
-        key: 'POST /api/ai/form/attachments',
-        route: 'POST /api/ai/form/attachments',
-        variant: 'independent-form',
-        scenario: 'independent-model-workflow',
-        modelGate: true,
-        note: 'each request owns a separate real pending form; single-field supersede is never raced'
     },
     {
         key: 'POST /api/ai/session',
@@ -433,8 +428,6 @@ const coverage = Object.fromEntries([
     ['GET /api/ai/feedback', true],
     ['GET /api/ai/kb/status', true],
     ['GET /api/ai/kb/docs', true],
-    ['POST /api/ai/form/attachments', true],
-    ['GET /api/ai/form/option-sources/{sourceId}', true],
     ['POST /api/ai/session', true],
     ['DELETE /api/ai/session/{sessionId}', true],
     ['GET /api/ai/tools', true],
@@ -1184,25 +1177,8 @@ async function captureRequiredPending(runId, phase, error) {
     assignPendingEvidence(error, phase, observation)
 }
 
-async function withholdAttachmentCleanup(runEvidence, runId, error, cleanupError) {
-    if (runEvidence === null) return
-    const failure = copySettlementEvidence(new CoverageError(`SETTLEMENT_FAILED: ${errorDetail(cleanupError)}`),
-        error, runId)
-    failure.cancellationSource = 'SETTLEMENT_FAILED'
-    runEvidence.cleanupWithheld = true
-    runEvidence.evidenceComplete = false
-    try {
-        await persistAttachmentEvidence(outDir, runEvidence, 'FAILURE', failure)
-    } catch {
-        runEvidence.cleanupWithheld = true
-        runEvidence.evidenceComplete = false
-    }
-}
-
-async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreCleanupErrors, runEvidence = null) {
+async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreCleanupErrors) {
     if (!runId) {
-        const cleanupError = new CoverageError('runId=unknown:SSE cleanup ownership unknown')
-        await withholdAttachmentCleanup(runEvidence, runId ?? null, error, cleanupError)
         const detail = 'runId=unknown:SSE cleanup ownership unknown'
         cleanupLog.push(detail)
         cleanupErrors.push(detail)
@@ -1211,11 +1187,6 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
     }
     activeRuns.add(runId)
     try {
-        if (runEvidence !== null) {
-            await captureRequiredPending(runId, 'beforeCancel', error)
-            recordAttachmentPhase(runEvidence, 'CANCEL_REQUESTED', {runId, lastSeq})
-            await persistAttachmentEvidence(outDir, runEvidence, 'BEFORE_CANCEL', error)
-        }
         const response = await request(`/api/ai/cancel/${runId}`, {method: 'POST'})
         assert(response.status >= 200 && response.status < 300, `SSE error cancel ${response.status}`)
         const data = dataObject(response)
@@ -1232,20 +1203,16 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
             error.terminalEvidence = frameEvidence(terminal.matched)
             error.lastSseEvidence = error.terminalEvidence
             error.realCode = terminalRealCode(terminal.matched)
-            if (runEvidence !== null) await captureRequiredPending(runId, 'afterCancel', error)
             const realFailure = data.statusBeforeCancel === 'FAILED' || terminal.matched.type === 'error'
                 || error.realCode !== null
             if (realFailure) {
                 const failure = copySettlementEvidence(new RealTerminalFailureError(
                     `REAL_TERMINAL_FAILURE runId=${runId} realCode=${error.realCode ?? 'unknown'}`), error, runId)
-                failure.attachmentEvidencePath = runEvidence?.evidencePath ?? null
                 tripModelCircuit(failure, 'real-terminal-failed')
-                if (runEvidence !== null) await persistAttachmentEvidence(outDir, runEvidence, 'FINAL', failure)
                 activeRuns.delete(runId)
                 throw failure
             }
             assertHealthyTerminal(terminal.matched, {runId, cancelled: false})
-            if (runEvidence !== null) await persistAttachmentEvidence(outDir, runEvidence, 'FINAL', error)
             activeRuns.delete(runId)
             cleanupLog.push(`sse-error-cancel:${runId}=ok`)
             safelyRecoveredModelErrors.add(error)
@@ -1257,10 +1224,6 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
         error.terminalEvidence = frameEvidence(terminal.matched)
         error.lastSseEvidence = error.terminalEvidence
         error.realCode = terminalRealCode(terminal.matched)
-        if (runEvidence !== null) {
-            await captureRequiredPending(runId, 'afterCancel', error)
-            await persistAttachmentEvidence(outDir, runEvidence, 'FINAL', error)
-        }
         activeRuns.delete(runId)
         cleanupLog.push(`sse-error-cancel:${runId}=ok`)
         safelyRecoveredModelErrors.add(error)
@@ -1268,7 +1231,6 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
     } catch (cleanupError) {
         if (cleanupError instanceof RealTerminalFailureError) throw cleanupError
         console.error('SSE error cleanup failed:', cleanupError)
-        await withholdAttachmentCleanup(runEvidence, runId, error, cleanupError)
         const detail = `sse-error-cancel:${runId}=${errorDetail(cleanupError)}`
         cleanupLog.push(detail)
         cleanupErrors.push(detail)
@@ -1278,7 +1240,7 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
 }
 
 async function readSseRaw(runId, lastSeq, predicate, recoverOnError = true, scopeErrors = coreCleanupErrors,
-                          eofRetry = 0, drainToEof = false, runEvidence = null) {
+                          eofRetry = 0, drainToEof = false) {
     const started = Date.now()
     let reader = null
     let previousSeq = lastSeq ?? 0
@@ -1313,7 +1275,6 @@ async function readSseRaw(runId, lastSeq, predicate, recoverOnError = true, scop
                 }
                 if (recoverOnError) trackCreatedTaskFrame(frame)
                 frames.push(frame)
-                if (runEvidence !== null) observeAttachmentFrame(runEvidence, runId, previousSeq, frame)
                 if (matched === null && predicate(frame)) matched = frame
                 recoverySeq = previousSeq
             }
@@ -1360,7 +1321,7 @@ async function readSseRaw(runId, lastSeq, predicate, recoverOnError = true, scop
         if (recoverOnError) {
             const scriptTimeout = isScriptTimeout(error)
             if (!scriptTimeout) tripModelCircuit(error, runId ? 'sse-failed' : 'sse-unknown')
-            const recovered = await settleRunAfterSseError(runId, recoverySeq, error, scopeErrors, runEvidence)
+            const recovered = await settleRunAfterSseError(runId, recoverySeq, error, scopeErrors)
             if (scriptTimeout) throw scriptTimeoutCancelError(error, runId, recoverySeq, 'MODEL_RESPONSE', recovered)
         }
         throw error
@@ -1371,13 +1332,13 @@ async function readSseRaw(runId, lastSeq, predicate, recoverOnError = true, scop
 }
 
 async function startChat(sessionId, message, context, predicate, awaitTerminal = false, recordCoverage = true,
-                         scopeErrors = coreCleanupErrors, params = null, allowPlainTextRetry = false, runEvidence = null) {
+                         scopeErrors = coreCleanupErrors, params = null, allowPlainTextRetry = false) {
     const started = Date.now()
     return modelCall(async () => {
         let chat
         try {
             chat = await readSseChat(sessionId, message, context, predicate, true, scopeErrors,
-                params, allowPlainTextRetry, runEvidence)
+                params, allowPlainTextRetry)
         } catch (error) {
             if (recordCoverage && !(allowPlainTextRetry && error instanceof PlainTextModelResponseError)) {
                 record('POST /api/ai/chat', {
@@ -1394,13 +1355,13 @@ async function startChat(sessionId, message, context, predicate, awaitTerminal =
             if (frame.type !== 'done' && frame.type !== 'error') return false
             assertHealthyTerminal(frame, {runId: chat.runId})
             return true
-        }, true, scopeErrors, 'model-terminal', false, true, runEvidence)
+        }, true, scopeErrors, 'model-terminal', false, true)
         return {...chat, terminal: terminal.matched, terminalLatencyMs: terminal.latencyMs}
     }, allowPlainTextRetry)
 }
 
 async function readSseChat(sessionId, message, context, predicate, recoverOnError = true,
-                           scopeErrors = coreCleanupErrors, params = null, allowPlainTextRetry = false, runEvidence = null) {
+                           scopeErrors = coreCleanupErrors, params = null, allowPlainTextRetry = false) {
     const started = Date.now()
     const body = {
         sessionId, message, context, clientRequestId: `${runPrefix}-${randomUUID()}`,
@@ -1436,7 +1397,6 @@ async function readSseChat(sessionId, message, context, predicate, recoverOnErro
             trackCreatedTaskFrame(frame)
             if (frame.type === 'done' || frame.type === 'error') assertHealthyTerminal(frame, {runId})
             frames.push(frame)
-            if (runEvidence !== null) observeAttachmentFrame(runEvidence, runId, previousSeq, frame)
             if (predicate(frame)) matched = frame
             recoverySeq = previousSeq
             if (allowPlainTextRetry && matched === null && frame.type === 'done' && frame.cancelled !== true
@@ -1467,7 +1427,7 @@ async function readSseChat(sessionId, message, context, predicate, recoverOnErro
             if (!scriptTimeout && (!allowPlainTextRetry || !(error instanceof PlainTextModelResponseError))) {
                 tripModelCircuit(error, runId ? 'sse-failed' : 'sse-unknown')
             }
-            const recovered = await settleRunAfterSseError(runId, recoverySeq, error, scopeErrors, runEvidence)
+            const recovered = await settleRunAfterSseError(runId, recoverySeq, error, scopeErrors)
             if (scriptTimeout) throw scriptTimeoutCancelError(error, runId, recoverySeq, 'MODEL_RESPONSE', recovered)
         }
         throw error
@@ -1478,11 +1438,11 @@ async function readSseChat(sessionId, message, context, predicate, recoverOnErro
 }
 
 async function callSse(runId, lastSeq, predicate, recordResult = true, scopeErrors = coreCleanupErrors,
-                       stage = 'unspecified', drainToEof = false, recoverOnError = true, runEvidence = null) {
+                       stage = 'unspecified', drainToEof = false, recoverOnError = true) {
     const started = Date.now()
     try {
         const result = await readSseRaw(runId, lastSeq, predicate, recoverOnError, scopeErrors,
-            SSE_EOF_RETRY_ATTEMPTS, drainToEof, runEvidence)
+            SSE_EOF_RETRY_ATTEMPTS, drainToEof)
         if (recordResult) {
             record('GET /api/ai/events/{runId}', {
                 httpStatus: 200,
@@ -1612,11 +1572,6 @@ function taskIdFrom(frames) {
     return null
 }
 
-function attachmentCleanupWithheld({runId = null, sessionId = null}) {
-    return attachmentEvidenceAttempts.some((evidence) => !evidence.evidenceComplete
-        && ((runId !== null && evidence.runId === runId) || (sessionId !== null && evidence.sessionId === sessionId)))
-}
-
 async function cleanupOne(kind, id, fn, scopeErrors = coreCleanupErrors) {
     try {
         await fn()
@@ -1721,8 +1676,7 @@ async function runLoadScenario(runner, plan, unit, overrides = {}) {
                 message: limitedMessage(errorDetail(error)),
                 classification: error?.classification ?? 'FAIL',
                 realCode: error?.realCode ?? null,
-                runId: error?.runId ?? null,
-                evidencePath: error?.attachmentEvidencePath ?? null
+                runId: error?.runId ?? null
             }
         }
     })
@@ -1751,8 +1705,7 @@ async function runLoadScenario(runner, plan, unit, overrides = {}) {
                 message: limitedMessage(errorDetail(settled.reason)),
                 classification: settled.reason?.classification ?? 'FAIL',
                 realCode: settled.reason?.realCode ?? null,
-                runId: settled.reason?.runId ?? null,
-                evidencePath: settled.reason?.attachmentEvidencePath ?? null
+                runId: settled.reason?.runId ?? null
             })
             return
         }
@@ -1816,13 +1769,6 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
         const data = dataArray(response)
         assert(data.every((doc) => typeof doc.id === 'string' && typeof doc.title === 'string'), 'KB doc shape invalid')
     }))
-    units.set('GET /api/ai/form/option-sources/{sourceId}',
-        httpUnit('/api/ai/form/option-sources/definitions?value=GLOBAL', {}, (response) => {
-            ok(response)
-            const data = dataObject(response)
-            assert(data.sourceId === 'definitions' && Array.isArray(data.options) && data.options.length > 0,
-                'definition option source is empty')
-        }))
     units.set('GET /api/ai/runs', httpUnit('/api/ai/runs', {}, (response) => {
         ok(response)
         const data = dataObject(response)
@@ -1943,22 +1889,6 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
         }
         return {status: response.status, latencyMs: response.latencyMs}
     })
-    units.set('POST /api/ai/form/attachments', async () => {
-        let upload = null
-        try {
-            await attachmentWorkflow({
-                recordCoverage: false,
-                onSession: (loadSession) => loadCreatedSessions.add(loadSession),
-                onUpload: (info) => {
-                    upload = info
-                }
-            })
-        } catch (error) {
-            throw attachHttpStatus(error, upload?.status ?? null)
-        }
-        assert(upload !== null && upload.ok === true, 'independent attachment workflow produced no upload evidence')
-        return {status: upload.status, latencyMs: upload.latencyMs}
-    })
     units.set('POST /api/ai/session', async () => {
         const response = await request('/api/ai/session', {method: 'POST', json: true})
         try {
@@ -2054,157 +1984,6 @@ async function knowledgeWorkflow() {
     activeRuns.delete(knowledge.runId)
 }
 
-async function attachmentWorkflow(options = {}) {
-    let currentEvidence = null
-    const beginAttempt = (sessionId) => {
-        currentEvidence = createAttachmentEvidence(sessionId, options.recordCoverage === false ? 'load' : 'core')
-        attachmentEvidenceAttempts.push(currentEvidence)
-        return currentEvidence
-    }
-    try {
-        await performAttachmentWorkflow(options, beginAttempt)
-        if (currentEvidence !== null && !currentEvidence.evidenceComplete) {
-            currentEvidence.status = 'PASS'
-            currentEvidence.classification = 'PASS'
-            await persistAttachmentEvidence(outDir, currentEvidence, 'FINAL')
-        }
-    } catch (error) {
-        let finalError = error
-        if (currentEvidence !== null) {
-            if (isScriptTimeout(error) && !(error instanceof ScriptTimeoutCancelError)) {
-                let recovered = false
-                if (!currentEvidence.cleanupWithheld) {
-                    recovered = await settleRunAfterSseError(currentEvidence.runId, currentEvidence.lastSeq, error,
-                        options.recordCoverage === false ? apiLoad.cleanupErrors : coreCleanupErrors, currentEvidence)
-                }
-                finalError = scriptTimeoutCancelError(error, currentEvidence.runId, currentEvidence.lastSeq,
-                    'HITL_RECEIPT', recovered)
-            } else if (!(error instanceof ScriptTimeoutCancelError) && !currentEvidence.evidenceComplete
-                && !currentEvidence.cleanupWithheld) {
-                error.cancellationSource = 'ATTACHMENT_FAILURE_CLEANUP'
-                await settleRunAfterSseError(currentEvidence.runId, currentEvidence.lastSeq, error,
-                    options.recordCoverage === false ? apiLoad.cleanupErrors : coreCleanupErrors, currentEvidence)
-            }
-            finalError.runId = finalError.runId ?? currentEvidence.runId
-            finalError.attachmentEvidencePath = currentEvidence.evidencePath
-            if (!currentEvidence.evidenceComplete && !currentEvidence.cleanupWithheld) {
-                await persistAttachmentEvidence(outDir, currentEvidence, 'FINAL', finalError)
-                finalError.attachmentEvidencePath = currentEvidence.evidencePath
-            }
-        }
-        throw finalError
-    }
-}
-
-async function performAttachmentWorkflow(options, beginAttempt) {
-    const {recordCoverage = true, onSession = null, onUpload = null} = options
-    const cleanupScopeErrors = recordCoverage ? coreCleanupErrors : apiLoad.cleanupErrors
-    let attachmentSession = null
-    let attachmentChat = null
-    let runEvidence = null
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-        const firstAttempt = attempt === 0
-        attachmentSession = `${runPrefix}-attachment-${randomUUID()}`
-        createdSessions.add(attachmentSession)
-        onSession?.(attachmentSession)
-        runEvidence = beginAttempt(attachmentSession)
-        recordAttachmentPhase(runEvidence, 'CHAT_STARTED')
-        try {
-            attachmentChat = await startChat(attachmentSession,
-                '请调用 generative_form 工具，不要只回复文字，也不要调用其它工具。工具入参必须且只能是：'
-                + '{"form":{"scenario":"CLARIFY","purpose":"GENERAL_CLARIFY","title":"上传文本附件","fields":[{"key":"evidence","label":"文本附件","type":"attachment","required":true}]}}',
-                null,
-                (frame) => {
-                    const form = formOf(frame)
-                    return form !== null && Array.isArray(form.fields) && form.fields.some((field) => field.type === 'attachment')
-                },
-                false,
-                recordCoverage,
-                cleanupScopeErrors,
-                {temperature: 0},
-                firstAttempt,
-                runEvidence)
-        } catch (error) {
-            if (!firstAttempt || !(error instanceof PlainTextModelResponseError)) throw error
-            plainTextRetryCount += 1
-        }
-        if (attachmentChat !== null) break
-    }
-    recordAttachmentPhase(runEvidence, 'HITL_RECEIPT_PENDING', {
-        runId: attachmentChat.runId,
-        lastSeq: attachmentChat.lastSeq,
-        frame: attachmentChat.matched
-    })
-    const form = formOf(attachmentChat.matched)
-    const attachmentField = form.fields.find((field) => field.type === 'attachment')
-    assert(attachmentField?.key, 'attachment field key missing')
-    if (recordCoverage) {
-        record('POST /api/ai/chat', {
-            httpStatus: 200,
-            latencyMs: attachmentChat.latencyMs,
-            assertions: ['real generative_form with attachment field pending']
-        })
-    }
-    const formData = new FormData()
-    formData.append('file', new Blob([`core coverage ${attachmentSession}\n`], {type: 'text/plain'}), 'core-evidence.txt')
-    formData.append('runId', attachmentChat.runId)
-    formData.append('toolCallId', attachmentChat.matched.toolCallId)
-    formData.append('sessionId', attachmentSession)
-    formData.append('fieldKey', attachmentField.key)
-    let uploaded
-    recordAttachmentPhase(runEvidence, 'UPLOADING_ATTACHMENT')
-    try {
-        uploaded = await call('POST /api/ai/form/attachments', '/api/ai/form/attachments', {
-            method: 'POST',
-            body: formData
-        }, async (response) => {
-            ok(response)
-            const data = dataObject(response)
-            assert(typeof data.fileId === 'string' && data.fileId.length > 0, 'attachment fileId missing')
-            return `uploaded ${data.fileId}`
-        }, recordCoverage)
-    } catch (error) {
-        onUpload?.({ok: false, status: error?.httpStatus ?? null, latencyMs: null})
-        throw error
-    }
-    recordAttachmentPhase(runEvidence, 'ATTACHMENT_UPLOADED')
-    onUpload?.({ok: true, status: uploaded.status, latencyMs: uploaded.latencyMs})
-    const fileId = dataObject(uploaded).fileId
-    recordAttachmentPhase(runEvidence, 'SUBMITTING_HITL_RECEIPT')
-    await call('POST /api/ai/frontend-tool-result', '/api/ai/frontend-tool-result', {
-        method: 'POST',
-        json: true,
-        body: JSON.stringify({
-            runId: attachmentChat.runId,
-            toolCallId: attachmentChat.matched.toolCallId,
-            result: JSON.stringify({[attachmentField.key]: fileId}),
-            source: 'http-post', outcome: 'ok'
-        })
-    }, async (response) => {
-        ok(response)
-        assert(dataObject(response).accepted === true, 'attachment form result not accepted')
-        return 'real attachment form result accepted'
-    }, recordCoverage)
-    recordAttachmentPhase(runEvidence, 'HITL_RECEIPT_ACCEPTED')
-    const {terminal} = await modelCall(async () => {
-        recordAttachmentPhase(runEvidence, 'WAITING_FOR_MODEL_TERMINAL')
-        const terminal = await callSse(attachmentChat.runId, attachmentChat.lastSeq, (frame) => {
-            if (frame.type !== 'done' && frame.type !== 'error') return false
-            assertHealthyTerminal(frame, {runId: attachmentChat.runId})
-            return true
-        }, recordCoverage, cleanupScopeErrors, 'attachment-terminal', false, true, runEvidence)
-        if (recordCoverage) {
-            record('POST /api/ai/chat', {
-                httpStatus: 200,
-                latencyMs: terminal.latencyMs,
-                assertions: ['attachment scenario done terminal confirmed']
-            })
-        }
-        return {terminal}
-    }, false, runEvidence, cleanupScopeErrors)
-    recordAttachmentPhase(runEvidence, 'MODEL_TERMINAL_OBSERVED', {frame: terminal.matched})
-    activeRuns.delete(attachmentChat.runId)
-}
 
 async function independentModelWorker(workflow) {
     try {
@@ -2217,7 +1996,7 @@ async function independentModelWorker(workflow) {
 
 async function runIndependentModelScenarios() {
     const results = await Promise.allSettled([
-        knowledgeWorkflow, attachmentWorkflow, knowledgeWorkflow, knowledgeWorkflow, knowledgeWorkflow, knowledgeWorkflow
+        knowledgeWorkflow, knowledgeWorkflow, knowledgeWorkflow, knowledgeWorkflow, knowledgeWorkflow, knowledgeWorkflow
     ].map((workflow) => independentModelWorker(workflow)))
     if (modelFailure !== null) throw modelFailure.error
     const failed = results.find((result) => result.status === 'rejected')
@@ -2255,24 +2034,6 @@ let feedbackCreated = false
 let redisExpectation = null
 
 async function main() {
-    if (process.env.EVAL_ATTACHMENT_PROBE === 'true') {
-        const probeCount = Number.parseInt(process.env.EVAL_ATTACHMENT_PROBE_COUNT ?? '1', 10)
-        if (!Number.isInteger(probeCount) || probeCount < 1 || probeCount > 2) {
-            throw new CoverageError('EVAL_ATTACHMENT_PROBE_COUNT must be 1 or 2')
-        }
-        if (process.env.EVAL_ATTACHMENT_PROBE_LOAD === 'true') {
-            const plan = API_LOAD_PLAN.find((candidate) => candidate.key === 'POST /api/ai/form/attachments')
-            const runner = createLoadRunner({concurrency: apiLoadConfig.concurrency})
-            await runLoadScenario(runner, plan, () => attachmentWorkflow({recordCoverage: false}), {configured: probeCount})
-            return
-        }
-        const results = await Promise.allSettled(Array.from({length: probeCount}, () =>
-            independentModelWorker(() => attachmentWorkflow({recordCoverage: false}))))
-        if (modelFailure !== null) throw modelFailure.error
-        const failed = results.find((result) => result.status === 'rejected')
-        if (failed) throw failed.reason
-        return
-    }
     await call('GET /api/ai/health', '/api/ai/health', {}, async (response) => {
         const data = dataObject(response)
         assert([200, 503].includes(response.status), `health unexpected ${response.status}`)
@@ -2302,13 +2063,6 @@ async function main() {
         const data = dataArray(response)
         assert(data.every((doc) => typeof doc.id === 'string' && typeof doc.title === 'string'), 'KB doc shape invalid')
         return `kb docs=${data.length}`
-    })
-    await call('GET /api/ai/form/option-sources/{sourceId}', '/api/ai/form/option-sources/definitions?value=GLOBAL', {}, async (response) => {
-        ok(response)
-        const data = dataObject(response)
-        assert(data.sourceId === 'definitions' && Array.isArray(data.options) && data.options.length > 0,
-            'definition option source is empty')
-        return `options=${data.options.length}`
     })
 
     const clientCancelSession = `${runPrefix}-client-cancel-${randomUUID()}`
@@ -2585,15 +2339,6 @@ try {
             if (!loadBaselines.runs.has(runId)) loadActiveRuns.add(runId)
         }
     }
-    for (const evidence of attachmentEvidenceAttempts) {
-        if (evidence.evidenceComplete) continue
-        const detail = `attachment-evidence-cleanup-withheld:${evidence.runId ?? evidence.sessionId}:`
-            + `${evidence.persistError ?? 'final evidence was not written'}`
-        cleanupLog.push(detail)
-        cleanupErrors.push(detail)
-        const scopeErrors = evidence.scope === 'load' ? apiLoad.cleanupErrors : coreCleanupErrors
-        scopeErrors.push(detail)
-    }
     if (feedbackCreated) {
         await cleanupOne('feedback-rating-zero', feedbackMessageId, async () => {
             const response = await request('/api/ai/feedback', {
@@ -2617,7 +2362,6 @@ try {
         }, apiLoad.cleanupErrors)
     }
     for (const runId of activeRuns) {
-        if (attachmentCleanupWithheld({runId})) continue
         await cleanupOne(`cancel-run:${runId}`, runId, async () => {
             const response = await request(`/api/ai/cancel/${runId}`, {method: 'POST'})
             assert(response.status >= 200 && response.status < 300, `cancel cleanup ${response.status}`)
@@ -2630,7 +2374,6 @@ try {
         }, loadCreatedTasks.has(taskId) ? apiLoad.cleanupErrors : coreCleanupErrors)
     }
     for (const sessionId of createdSessions) {
-        if (attachmentCleanupWithheld({sessionId})) continue
         await cleanupOne(`delete-session:${sessionId}`, sessionId, async () => {
             const response = await request(`/api/ai/session/${sessionId}`, {method: 'DELETE'})
             assert(response.status >= 200 && response.status < 300, `session cleanup ${response.status}`)
@@ -2676,17 +2419,15 @@ try {
                 : apiLoad.cleanupErrors.join('; ')
     }
     const missing = Object.values(coverage).filter((entry) => !entry.covered || entry.assertions.length === 0)
-    const attachmentEvidence = attachmentEvidenceReport(attachmentEvidenceAttempts)
     const loadComplete = apiLoad.enabled ? apiLoad.complete === true : true
     const httpComplete = missing.length === 0 && cleanupErrors.length === 0 && fatalError === null
-        && modelFailure === null && loadComplete && attachmentEvidence.complete
+        && modelFailure === null && loadComplete
     const complete = httpComplete && redisEvidence.status === 'PASS'
     const verificationVerdict = complete
         ? 'PASS'
         : !httpComplete || redisEvidence.status === 'FAIL' ? 'FAIL' : 'NOT_RUN'
     const notRun = [
         ...missing.map((entry) => `${entry.method} ${entry.path}`),
-        ...attachmentEvidence.missing.map((entry) => `ATTACHMENT_EVIDENCE ${entry.runId ?? entry.sessionId} ${entry.status}`),
         ...(redisEvidence.status === 'NOT_RUN' ? ['READ_ONLY Redis pre/post verification'] : [])
     ]
     for (const entry of Object.values(coverage)) {
@@ -2723,7 +2464,6 @@ try {
         },
         endpoints: coverage,
         load: apiLoad,
-        attachmentEvidence,
         cleanup: cleanupLog,
         cleanupErrors,
         coreCleanupErrors,

@@ -23,10 +23,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *
  * <p>
  * 回归背景（2026-10-22，GF 批）：victools 生成 schema 时，被同一 record 引用 ≥2 次的类型
- * （{@code AiTools.FormCondition} 被 {@code FormField} 的 visibleWhen/requiredWhen/disabledWhen
- * 引用 3 次）会被<strong>提级</strong>成 {@code $defs} 条目，但落点是<b>参数级子 schema</b>
+ * （例如 {@code AiTools.FormOption} 同时被 {@code defaultValue} 与 {@code options} 引用）
+ * 会被<strong>提级</strong>成 {@code $defs} 条目，但落点是<b>参数级子 schema</b>
  * （{@code properties.form.$defs}），而 {@code $ref} 写的是从<b>文档根</b>解析的
- * {@code #/$defs/FormCondition} —— 根上没有该定义。后端自身不校验（Spring AI 原样透传），
+ * {@code #/$defs/…} —— 根上没有该定义。后端自身不校验（Spring AI 原样透传），
  * 直到上游模型接口回 400「Invalid schema for function 'generative_form'」，表现为
  * "披露 GF 的页面整轮失败、所有 HITL 卡不可达"。
  *
@@ -83,37 +83,36 @@ class ToolSchemaRefIntegrityTest {
     }
 
     /**
-     * 回归锚点：{@code generative_form} 的 {@code FormCondition} 必须落在<b>文档根</b> {@code $defs}，
-     * 且参数级 {@code properties.form.$defs} 不再留存死副本。
+     * 回归锚点：{@code generative_form} 的 schema 必须自洽 —— 若存在 {@code $defs}，它只能落在文档根，
+     * 参数级 {@code properties.form.$defs} 不留死副本；且不再含通用表单的联动/附件/场景定义。
      *
      * <p>
      * 只断言"没有悬空 ref"还不够：把 {@code $ref} 删掉（症状压制）也能让上一条绿。这里把
-     * "<b>类型定义被提升并且还被引用</b>"钉成结构事实 —— 三个联动属性仍指向同一份根定义。
+     * "<b>类型定义被提升并且还能解析</b>"钉成结构事实。
      */
     @Test
     void generativeFormDefsAreHoistedToDocumentRoot() throws Exception {
         ToolCallback callback = toolRegistry.getCallback("generative_form");
         assertThat(callback).as("generative_form 必须已登记").isNotNull();
 
-        JsonNode document = MAPPER.readTree(callback.getToolDefinition().inputSchema());
-        JsonNode formCondition = document.path("$defs").path("FormCondition");
-        assertThat(formCondition.isMissingNode())
-                .as("FormCondition 必须提升到文档根 $defs（否则 #/$defs/FormCondition 无解）")
-                .isFalse();
-        assertThat(fieldNamesOf(formCondition.path("properties")))
-                .as("提升后的定义必须保留完整字段结构，不能退化成空壳")
-                .contains("key", "op", "value", "values");
-
+        String schema = callback.getToolDefinition().inputSchema();
+        JsonNode document = MAPPER.readTree(schema);
         assertThat(document.at("/properties/form/$defs").isMissingNode())
                 .as("参数级 $defs 已提升，不应在子 schema 里留死副本")
                 .isTrue();
+        assertThat(unresolvedRefs("generative_form", schema)).isEmpty();
 
-        for (String property : List.of("visibleWhen", "requiredWhen", "disabledWhen")) {
-            assertThat(document.at("/properties/form/properties/fields/items/properties/" + property).path("$ref")
-                    .asText())
-                    .as("%s 仍必须引用同一份根定义（不是删 ref 的症状压制）", property)
-                    .isEqualTo("#/$defs/FormCondition");
-        }
+        String flattened = document.toString();
+        assertThat(flattened)
+                .as("通用表单的联动/附件/场景定义必须已从 schema 消失")
+                .doesNotContain("FormCondition")
+                .doesNotContain("visibleWhen")
+                .doesNotContain("requiredWhen")
+                .doesNotContain("disabledWhen")
+                .doesNotContain("attachment")
+                .doesNotContain("scenario");
+        assertThat(document.at("/properties/form/properties/fields/items/properties/key").isObject()).isTrue();
+        assertThat(document.at("/properties/form/properties/fields/items/properties/options").isObject()).isTrue();
     }
 
     private static List<String> fieldNamesOf(JsonNode node) {

@@ -5,13 +5,11 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.form.FormAttachmentStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.file.FileStorageService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,10 +62,6 @@ class AiSessionPurgeMemoryResidueTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final FormAttachmentStore attachments = mock(FormAttachmentStore.class);
-
-	private final FileStorageService fileStorage = mock(FileStorageService.class);
-
 	private final SessionPurgeDatabase database = mock(SessionPurgeDatabase.class);
 
 	private final SessionPurgeGuard guard = new SessionPurgeGuard(this.fake.redis);
@@ -90,7 +84,6 @@ class AiSessionPurgeMemoryResidueTest {
 		this.memory = new RedisChatMemoryRepository(this.fake.redis, this.codec, Duration.ofHours(24), this.guard);
 		when(this.gate.currentRunId(anyString())).thenReturn(null);
 		when(this.cancellations.keyFor(anyString())).thenAnswer(invocation -> "ai:cancel:" + invocation.getArgument(0));
-		when(this.attachments.findBySessionId(anyString())).thenReturn(List.of());
 		when(this.database.snapshot(anyString(), anyLong(), anyLong()))
 			.thenReturn(new SessionPurgeDatabase.Snapshot(0));
 		when(this.database.delete(anyString(), anyLong(), anyLong()))
@@ -242,8 +235,7 @@ class AiSessionPurgeMemoryResidueTest {
 
 	private AiSessionPurgeService serviceWith(RedisChatMemoryRepository repository) {
 		return new AiSessionPurgeService(this.fake.redis, this.store, this.gate, this.cancellations, repository,
-				this.attachments, this.fileStorage, this.database, this.guard, this.pendingStore, this.properties,
-				Duration.ZERO);
+				this.database, this.guard, this.pendingStore, this.properties, Duration.ZERO);
 	}
 
 	private void seedMemory(String sessionId) {

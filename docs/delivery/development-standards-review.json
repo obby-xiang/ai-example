@@ -16234,6 +16234,84 @@
         "unicode-stream-parsing":{"status":"not-affected","reason":"未改SSE与UTF-8流式解码、字素截断或前端流解析，仅中文提示与工具描述文本。"},
         "verification-review":{"status":"checked","reason":"K3 agent-1493独立最终集成评审Spec✅质量Approved；backend -DskipTests test-compile与frontend npm run build通过；TIMEOUT真实回归、真实模型与Chromium验证NOT_RUN，未冒充PASS。"}
       }
+    },
+    {
+      "fingerprint":"sha256:b6834234fa4ebf0173ae5f48a3cc84f9815d49327fefcac2409cf3e6597b2fee",
+      "status":"reviewed",
+      "reason":"当前暂存区 38 个纳管非测试文件（27 个后端生产 Java、tools.yaml、application.yml、8 个前端源码与 scripts/README.md）逐文件逐 hunk 复核：生成式表单收缩为 SELECT_DEFINITIONS 单 defCodes 选择卡，删除附件上传/存储/Redis 键、通用 purpose/联动/optionsFrom 与前端附件控件；固定筛选、通用 purge/renewal/KB 保留。K3 agent-1494 产品 Approved，agent-1495 README/格式化 Ready Yes、Spec✅、Approved；backend -DskipTests test-compile 与 frontend npm run build 通过；22 个后端生产 Java 经 IDEA Reformat，主控 git diff -w --exit-code 确认仅空白变化。r15、2A/F9 与 en-us-flow 三条为 HEAD 基线 FAIL，不写成 PASS；真实 E2E、性能、模型与 Chromium 为 NOT_RUN。",
+      "reviewedAt":"2026-12-07T02:03:43+08:00",
+      "reviewer":"K3 agent-1494 产品评审 + agent-1495 README/格式化复核 + 主控最终暂存区逐 hunk 复核",
+      "specChanges":[
+        {
+          "change":"生成式表单只接受 purpose=SELECT_DEFINITIONS、单个 defCodes multi_select 字段与全量 definitionDisplaySnapshot；移除 GENERAL_CLARIFY、attachment、联动三原语、optionsFrom/defaultFrom 与通用字段类型。",
+          "reason":"模型直出通用表单与附件会把已删除协议留在契约里，选择卡需要单一结构化输入与提交形状。",
+          "impact":"模型只能下发配置选择卡；附件上传端点、Redis 键与前端附件控件全部删除，固定筛选仍走既有渲染。"
+        },
+        {
+          "change":"附件一次性资源链删除：FormAttachmentStore、RedisFormAttachmentStore、GenerativeFormAttachmentController、会话 purge 删除文件、活动续期附件游标、RedisDegradation 附件键与 resultSuffix 结算钩子全部移除。",
+          "reason":"附件能力已整体下线，保留空钩子或续期键会形成无实现者的生产运行链与永久 Redis 残留。",
+          "impact":"会话销毁不再访问文件存储或附件索引，续期只处理 run/暂存/确认键；固定筛选确认键续期保留。"
+        },
+        {
+          "change":"宿主选择卡与固定筛选保留：DefinitionSelectionForm 只生成平铺 defCodes 选择卡，FormOptionSource 只服务固定筛选本地数据源，前端 FormRenderer 同时服务选择卡与固定筛选。",
+          "reason":"配置选择必须由宿主确定性发放，固定筛选的 tax-units 与 /export-filter-options 仍需要共享字段渲染。",
+          "impact":"选择卡提交仍保存 defCodes 并回灌快照；固定筛选字段与 tax-units 本地选项未改，模型不再收集筛选值。"
+        },
+        {
+          "change":"tools.yaml、AiTools 描述与前端 locale 同步选择契约，version 保持 2026-12-06.2；scripts/README.md 路由开关表同步现存 GF 路由。",
+          "reason":"模型提示、工具 schema、前端文案与测试文档必须与剩余选择卡契约一致，避免旧附件或通用选项源描述继续暴露。",
+          "impact":"工具清单与 README 不再列出 attachment、optionsFrom 或已删除 GF 开关；固定筛选说明保留。"
+        }
+      ],
+      "files":[
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"逐 hunk 核对：宿主只生成 SELECT_DEFINITIONS 平铺多选卡，删除 MAX_OPTIONS/dependsOn/级联旧口径，目录判据改为编码非空不超长不重复。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormAttachmentStore.java","status":"checked","reason":"逐 hunk 核对：整文件删除附件登记接口，生产与测试无残留引用。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormIssueCodes.java","status":"checked","reason":"逐 hunk 核对：删除 attachment/linkage/options-source 与通用字段错误码，保留选择卡参数、schema、选项与回灌值错误码。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormOptionSource.java","status":"checked","reason":"逐 hunk 核对：固定筛选数据源上限改为本地 MAX_SOURCE_OPTIONS，注册 id 改指 REGISTERED_SOURCE_IDS，删除 GenerativeFormRules 依赖。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormOptionSourceRegistry.java","status":"checked","reason":"逐 hunk 核对：注册表头改为固定筛选选项数据源，失效 Javadoc 链接改指本类闭集，解析逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java","status":"checked","reason":"逐 hunk 核对：只保留 SELECT_DEFINITIONS 与 isSelection，删除 GENERAL_CLARIFY、DEFAULT、resolve/explicit/is 等通用用途方法。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormAttachmentController.java","status":"checked","reason":"逐 hunk 核对：整文件删除附件上传端点，路由与 multipart 绑定不再存在。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java","status":"checked","reason":"逐 hunk 核对：入参只校验选择卡 defCodes 与全量快照，删除 attachment 归属/一次性消费、联动与选项源校验及结算钩子。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java","status":"checked","reason":"逐 hunk 核对：白名单收敛为 purpose/title/fields 与单一 defCodes，保留 8000 普通预算、1000 行快照与快照必填校验，删除通用字段/联动/附件规则。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/RedisFormAttachmentStore.java","status":"checked","reason":"逐 hunk 核对：整文件删除 Redis 附件登记、墓碑与会话索引实现，无残留键形。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"逐 hunk 核对：删除附件结算/放弃/续期钩子与 resultSuffix 拼接，保留取消幂等、悬挂续期与决策落库。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"逐 hunk 核对：Verdict 构造由六参收敛为五参，去掉空 resultSuffix 实参。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"逐 hunk 核对：提交值文档删除附件元数据后缀示例，JSON 整段对象判定逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/observe/RedisDegradation.java","status":"checked","reason":"逐 hunk 核对：删除 B3 附件登记/读取/消费/墓碑四个降级键并从 KNOWN 集合移除。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"逐 hunk 核对：生成式表单提示收缩为配置选择卡，删除通用澄清与附件字段提示，其余工具规则未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java","status":"checked","reason":"逐 hunk 核对：删除附件索引游标、附件键与表单索引键，保留 run/暂存/待决确认键续期与固定筛选确认键。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java","status":"checked","reason":"逐 hunk 核对：续期游标说明改为 run/暂存游标及按 run 的确认字段，表项键形未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":"逐 hunk 核对：删除附件登记枚举、文件删除与 storagePath 处理，保留记忆/run/上下文/反馈/会话索引强一致销毁。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java","status":"checked","reason":"逐 hunk 核对：失败退避注释由再删 DB/附件改为再删会话数据，状态机逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java","status":"checked","reason":"逐 hunk 核对：身份边界入口清单删除表单附件字样，路径过滤实现未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tenant/TenantKeyScope.java","status":"checked","reason":"逐 hunk 核对：键形示例删除附件会话索引，改为身份 run 列表索引，作用域方法未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java","status":"checked","reason":"逐 hunk 核对：删除 settleAccepted/settleDiscarded/touchSuspension 空钩子与 Verdict.resultSuffix/withResultSuffix，保留复核入口。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java","status":"checked","reason":"逐 hunk 核对：披露注释删除 generative_form 联动/optionsFrom 旧属性描述，过滤实现未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"逐 hunk 核对：generative_form 注解与 schema 收敛为选择卡，删除 FormCondition/FormOptionsFrom/FormDefaultFrom 与附件描述，其他工具未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"逐 hunk 核对：选择卡回灌预算按快照上限扩展、purpose 以 isSelection 判定，删除附件入口与附件销毁注释。"},
+        {"path":"backend/src/main/resources/ai/tools.yaml","status":"checked","reason":"逐 hunk 核对：generative_form 描述改为 SELECT_DEFINITIONS 单 defCodes 与全量快照，版本仍为 2026-12-06.2。"},
+        {"path":"backend/src/main/resources/application.yml","status":"checked","reason":"逐 hunk 核对：multipart 仅注释同步为文件上传口 5MB/6MB，容量与键值未改。"},
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"逐 hunk 核对：删除 uploadFormAttachment 与 formOptionSource 两个已下线 API 客户端，其余请求封装未改。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"逐 hunk 核对：删除附件上传 AbortController/上下文与通用 purpose 识别，选择卡标题只认 SELECT_DEFINITIONS，其余卡片渲染未改。"},
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"逐 hunk 核对：渲染器收缩为选择卡与固定筛选共用字段，删除 attachment/longText/联动/optionsFrom 分支与上传控件。"},
+        {"path":"frontend/src/components/export/ExportFilterForm.vue","status":"checked","reason":"逐 hunk 核对：移除已退役 flat 属性，固定筛选字段与提交绑定未改。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"逐 hunk 核对：删除 GF 附件/types/通用校验文案与 clarify 场景，保留选择卡及固定筛选文案。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"逐 hunk 核对：与 en-US 同步删除附件/types/通用校验文案与 clarify 场景，键集保持一致。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"逐 hunk 核对：提交校验改用 checkFormIssues，快照从 8000 普通结果预算中剔除，未知结局与草稿逻辑未改。"},
+        {"path":"frontend/src/types/form-schema.ts","status":"checked","reason":"逐 hunk 核对：生成式表单类型收敛为 SELECT_DEFINITIONS 单 defCodes，保留固定筛选 text/enum/multi_select/tax-units 共享类型与解析。"},
+        {"path":"frontend/src/utils/card-content.ts","status":"checked","reason":"逐 hunk 核对：删除已无引用的 formFieldTypeText，其余字段文案函数未改。"},
+        {"path":"frontend/src/utils/export-filter-form.ts","status":"checked","reason":"逐 hunk 核对：固定筛选表单去掉 scenario 与 dependsOn 旧属性，tax-units/optionProvider 源 id 保留。"},
+        {"path":"scripts/README.md","status":"checked","reason":"逐 hunk 核对：路由开关表删除 gf-options-from/gf-attachment，覆盖用例收敛为现存 G-08/G-09/G-10/G-13/P-06/R-08/R-09/X-10，其他 README 内容未改。"}
+      ],
+      "domains":{
+        "dependency-reuse":{"status":"checked","reason":"删除附件存储、上传控制器与前端附件 API 后依赖面只减不增；固定筛选继续复用既有 FormOptionSource、DefinitionService 与 lodash 工具。"},
+        "java-api-style":{"status":"checked","reason":"22 个后端生产 Java 由 IDEA Reformat 格式化，主控 git diff -w --exit-code 确认仅空白变化；K3 agent-1495 Ready Yes，Javadoc 多行与显式 import 保持。"},
+        "logging-exception-safety":{"status":"checked","reason":"删除附件降级键与结算钩子后异常面缩小；purge、续期与回灌保留真实失败日志和未知结局，不吞异常、不包装成功，真实运行验证 NOT_RUN。"},
+        "toc-interaction":{"status":"checked","reason":"生成式表单只剩配置选择卡，附件上传控件与通用表单文案删除；固定筛选和取消/提交交互保留，无新增技术话术或重复确认。"},
+        "protocol-redis-concurrency":{"status":"checked","reason":"删除附件登记/墓碑/会话索引键及续期游标，会话销毁不再枚举附件；claim/fence、取消幂等与固定筛选确认键续期未改。"},
+        "unicode-stream-parsing":{"status":"checked","reason":"仅修改表单 schema、locale 与工具描述文本，SSE 解码、UTF-8 字素截断与流式解析文件未进入本次变更。"},
+        "verification-review":{"status":"checked","reason":"K3 agent-1494 产品 Approved、agent-1495 README/格式化 Ready Yes/Spec✅/Approved；backend test-compile 与 frontend npm run build 通过；r15、2A/F9、en-us-flow 为 HEAD 基线 FAIL 如实保留，真实 E2E/性能/模型/Chromium NOT_RUN。"}
+      }
     }
   ]
 }

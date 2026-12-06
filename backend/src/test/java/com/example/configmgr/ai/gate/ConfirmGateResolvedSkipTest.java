@@ -238,7 +238,8 @@ class ConfirmGateResolvedSkipTest {
 	private static ChatResponse response(String tool) {
 		String callId = "start_export".equals(tool) ? "call-r" : "call-f";
 		String arguments = "start_export".equals(tool) ? "{\"taskId\":7}"
-				: "{\"form\":{\"purpose\":\"GENERAL_CLARIFY\",\"scenario\":\"CLARIFY\",\"fields\":[]}}";
+				: "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\","
+						+ "\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}";
 		AssistantMessage assistant = AssistantMessage.builder()
 			.toolCalls(List.of(new AssistantMessage.ToolCall(callId, "function", tool, arguments)))
 			.build();

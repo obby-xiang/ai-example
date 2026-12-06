@@ -15,6 +15,7 @@ import { ErrorCode } from '@/types/api'
 import { useAiStore } from '@/stores/ai'
 import type { ActiveGenerativeForm } from '@/types/ai'
 import type { FormSpec } from '@/types/form-schema'
+import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -35,17 +36,20 @@ vi.mock('@/router', () => ({
   ROUTE_NAMES: new Proxy({}, { get: (_target, key) => String(key) })
 }))
 
+const LONG_CODES = Array.from({length: 5}, (_, index) => `c${index}${'x'.repeat(1700)}`)
+
 function longForm(): FormSpec {
   return {
-    scenario: 'limit',
+    purpose: 'SELECT_DEFINITIONS',
     title: '超限表单',
-    fields: Array.from({ length: 5 }, (_, index) => ({
-      key: `f${index}`,
-      label: `字段${index}`,
-      type: 'text' as const,
-      variant: 'longText' as const,
-      required: false
-    }))
+    fields: [{
+      key: 'defCodes',
+      label: '配置项',
+      type: 'multi_select',
+      required: true,
+      options: [...LONG_CODES, 'ok'].map((value) => ({value})),
+      defaultValue: []
+    }]
   }
 }
 
@@ -69,14 +73,13 @@ beforeEach(() => {
   }
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.frontendToolResult.mockResolvedValue({})
+  installIdentityFixture()
 })
 
 describe('发送前预检：超限零请求且原值保留', () => {
   it('结构化值 JSON > 8000 字符 ⇒ 不发请求、status 仍 filling、输入完整保留、提示上限', async () => {
     const store = useAiStore()
-    const values = Object.fromEntries(
-      Array.from({ length: 5 }, (_, index) => [`f${index}`, 'x'.repeat(1700)])
-    )
+    const values = {defCodes: LONG_CODES}
     expect(JSON.stringify(values).length).toBeGreaterThan(8000)
     store.activeForm = formOf(longForm(), values)
 
@@ -89,17 +92,45 @@ describe('发送前预检：超限零请求且原值保留', () => {
     expect(store.activeForm?.error).toContain('未发出')
   })
 
+  it('快照大于8KB但普通字段未超限 ⇒ 仍发请求，发送体保留完整快照', async () => {
+    const store = useAiStore()
+    const form: FormSpec = {
+      purpose: 'SELECT_DEFINITIONS',
+      fields: [{
+        key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+        options: [{value: 'A'}], defaultValue: ['A']
+      }]
+    }
+    const snapshot = Array.from({length: 51}, (_, index) => ({
+      code: `D${index}`,
+      name: '说明'.repeat(150),
+      level: 'GLOBAL',
+      description: '',
+      selected: index === 0
+    }))
+    const values = {defCodes: ['A'], definitionDisplaySnapshot: snapshot}
+    expect(JSON.stringify({defCodes: ['A']}).length).toBeLessThan(8000)
+    expect(JSON.stringify(values).length).toBeGreaterThan(8000)
+    store.activeForm = formOf(form, values)
+
+    await store.submitGenerativeForm(values)
+
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+    const posted = api.frontendToolResult.mock.calls[0]![0] as { result?: string }
+    const sent = JSON.parse(posted.result ?? '{}') as { definitionDisplaySnapshot?: unknown[] }
+    expect(sent.definitionDisplaySnapshot).toHaveLength(51)
+    expect(store.activeForm?.status).toBe('submitted')
+  })
+
   it('改小后同一 toolCallId 可重试并成功回灌（值被保留而不是被清空）', async () => {
     const store = useAiStore()
     const form = longForm()
-    const tooLarge = Object.fromEntries(
-      Array.from({ length: 5 }, (_, index) => [`f${index}`, 'x'.repeat(1700)])
-    )
+    const tooLarge = {defCodes: LONG_CODES}
     store.activeForm = formOf(form, tooLarge)
     await store.submitGenerativeForm(tooLarge)
     expect(api.frontendToolResult).not.toHaveBeenCalled()
 
-    const smaller = { f0: 'ok' }
+    const smaller = {defCodes: ['ok']}
     await store.submitGenerativeForm(smaller)
 
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
@@ -114,10 +145,16 @@ describe('后端 FRONTEND_RESULT_TOO_LARGE 的本地分派', () => {
   it('后端返回该码 ⇒ 回到可编辑态、保留输入、不做终态失败', async () => {
     const store = useAiStore()
     const form: FormSpec = {
-      scenario: 'limit',
-      fields: [{ key: 'f0', label: '字段0', type: 'text', required: false }]
+      purpose: 'SELECT_DEFINITIONS',
+      fields: [{
+        key: 'defCodes',
+        label: '配置项',
+        type: 'multi_select',
+        required: true,
+        options: [{value: 'A'}]
+      }]
     }
-    const values = { f0: 'small' }
+    const values = {defCodes: ['A']}
     store.activeForm = formOf(form, values)
     api.frontendToolResult.mockRejectedValueOnce(
       new ApiError('回灌结果过大', 400, ErrorCode.FRONTEND_RESULT_TOO_LARGE, {

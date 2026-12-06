@@ -44,21 +44,21 @@ import java.util.function.Function;
 
 /**
  * 会话活动的<b>按索引分页续期</b>：一次真实用户活动在 {@link #THROTTLE_WINDOW} 内只由一个实例执行，
- * 把会话级键恒续、并按各自的续传游标处理一段 run / 表单 / 附件 / 暂存键。
+ * 把会话级键恒续、并按各自的续传游标处理一段 run / 待决确认 / 暂存键。
  *
  * <h2>状态容量（本轮容量修复）</h2>
  * <ul>
- *   <li><b>不每拍 HGETALL</b>：只 {@code HMGET} 固定的 11 个游标字段（含超容量 run 页的页内偏移）；
- *       表单字段只对"本拍切片内的 run"再 {@code HMGET} 一次（≤ {@link #RUNS_PER_PASS} × 3 个字段）。
+ *   <li><b>不每拍 HGETALL</b>：只 {@code HMGET} 固定的 8 个游标字段（含超容量 run 页的页内偏移）；
+ *       待决确认字段只对"本拍切片内的 run"再 {@code HMGET} 一次（≤ {@link #RUNS_PER_PASS} × 3 个字段）。
  *       字段数有固定上界，读取量不随字段增长。</li>
- *   <li><b>额外轮不建表单游标</b>：触发 run / current run 若不在当前 run 页切片里，只续其 17 条登记键；
- *       表单索引交给全量 run 页处理。表单游标只为"当前切片内、尚未扫完"的 run 保留，
- *       因此同时存在的表单字段 ≤ {@link #RUNS_PER_PASS} × 3。</li>
+ *   <li><b>额外轮不建待决确认游标</b>：触发 run / current run 若不在当前 run 页切片里，只续其 17 条登记键；
+ *       待决条目确认键交给全量 run 页处理。确认游标只为"当前切片内、尚未扫完"的 run 保留，
+ *       因此同时存在的确认字段 ≤ {@link #RUNS_PER_PASS} × 3。</li>
  *   <li><b>pending 有成员与字节上限</b>：每个 pending 最多 {@link #PENDING_MEMBER_CAP} 个成员、
  *       {@link #PENDING_BYTE_CAP} 字节（序列化前检查）。页内剩余成员只在"整页可放入 pending"时持久化。
- *       单次扫描返回超过容量时：附件/暂存/表单页把<b>这一页</b>在本拍按多批 pipeline 消费（不循环追游标，
+ *       单次扫描返回超过容量时：暂存/确认页把<b>这一页</b>在本拍按多批 pipeline 消费（不循环追游标，
  *       下一拍从该页的下一页游标继续）；超容量 run 页则每拍最多处理 {@link #RUNS_PER_PASS} 个 run、
- *       每个 run 最多一次 HSCAN，首个未完成的 run 停止本拍窗口并由 `runsOffset` + 表单游标跨拍续接。
+ *       每个 run 最多一次 HSCAN，首个未完成的 run 停止本拍窗口并由 `runsOffset` + 确认游标跨拍续接。
  *       两条路径都不丢成员、不永久失败；该异常路径以 WARN 记录，属于"单次 Redis 响应"这一自然上界。</li>
  *   <li><b>背压</b>：pending 非空时不再拉取新页，只按配额消费 pending；整页成员全部成功后才推进游标。</li>
  * </ul>
@@ -109,17 +109,12 @@ public class SessionActivityRenewal {
     private static final int ACTIVE_RUNS_PER_PASS = 4;
 
     /**
-     * 附件会话索引每拍最多处理多少件附件（每件 2 条键）。
-     */
-    private static final int ATTACHMENTS_PER_PASS = 24;
-
-    /**
      * 暂存索引每拍最多处理多少个 token（每个 token 1 条键）。
      */
     private static final int STAGING_TOKENS_PER_PASS = 24;
 
     /**
-     * 单个 run 的表单索引每拍最多处理多少条待决条目（每条 2 条键）。
+     * 单个 run 的待决确认每拍最多处理多少条待决条目（每条 1 条确认键）。
      */
     private static final int FORM_ITEMS_PER_PASS = 6;
 
@@ -144,26 +139,6 @@ public class SessionActivityRenewal {
     private static final String INITIAL_CURSOR = "0";
 
     /**
-     * 附件登记键前缀（与会话索引、表单索引共用一个命名空间）。
-     */
-    private static final String ATTACHMENT_PREFIX = "ai:form:att:";
-
-    /**
-     * 附件已消费墓碑前缀。
-     */
-    private static final String ATTACHMENT_CONSUMED_PREFIX = "ai:form:att:used:";
-
-    /**
-     * 附件会话索引前缀。
-     */
-    private static final String ATTACHMENT_INDEX_PREFIX = "ai:form:att:sess:";
-
-    /**
-     * 表单索引前缀。
-     */
-    private static final String FORM_INDEX_PREFIX = "ai:form:att:form:";
-
-    /**
      * 全量 run SET 的游标字段组：当前页起始游标、下一页游标、本页剩余 runId。
      */
     private static final PageFields RUNS_PAGES = new PageFields("runsCursor", "runsNext", "runsPending");
@@ -177,11 +152,6 @@ public class SessionActivityRenewal {
      * 活动 run ZSET 的页起点字段。
      */
     private static final String ACTIVE_PAGE_FIELD = "activePage";
-
-    /**
-     * 附件会话索引的游标字段组。
-     */
-    private static final PageFields ATTACHMENT_PAGES = new PageFields("attachCursor", "attachNext", "attachPending");
 
     /**
      * 暂存索引的游标字段组。
@@ -210,7 +180,6 @@ public class SessionActivityRenewal {
             RUNS_PAGES.cursorField(), RUNS_PAGES.nextField(), RUNS_PAGES.pendingField(),
             RUNS_OFFSET_FIELD,
             ACTIVE_PAGE_FIELD,
-            ATTACHMENT_PAGES.cursorField(), ATTACHMENT_PAGES.nextField(), ATTACHMENT_PAGES.pendingField(),
             STAGING_PAGES.cursorField(), STAGING_PAGES.nextField(), STAGING_PAGES.pendingField());
 
     /**
@@ -344,7 +313,6 @@ public class SessionActivityRenewal {
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
                 plan.keys.addAll(sessionKeys(tenantId, userId, sessionId, dataKey));
                 planRuns(tenantId, userId, sessionId, runId, cursorKey, fixed, plan);
-                planAttachments(tenantId, userId, sessionId, fixed, plan);
                 planStaging(tenantId, userId, sessionId, fixed, plan);
             }
             if (plan.oversized && LogSampling.canAcquire("session-activity-oversized-page")) {
@@ -421,8 +389,8 @@ public class SessionActivityRenewal {
     /**
      * 规划本拍的 run 键：全量 SET 的一页（按 {@link #RUNS_PER_PASS} 分拍）+ 触发/当前 run 的登记键 + 活动 ZSET 一页。
      *
-     * <p>额外轮（触发 run / current run）<b>不</b>建立表单游标：它们不在当前页切片里时只续 17 条登记键，
-     * 表单索引由全量 run 页覆盖，避免不同轮在跨拍期间累积表单字段。
+     * <p>额外轮（触发 run / current run）<b>不</b>建立待决确认游标：它们不在当前页切片里时只续 17 条登记键，
+     * 待决条目确认键由全量 run 页覆盖，避免不同轮在跨拍期间累积确认字段。
      */
     private void planRuns(long tenantId, long userId, String sessionId, String runId, String cursorKey,
                           Map<String, String> fixed, RenewalPlan plan) {
@@ -431,16 +399,16 @@ public class SessionActivityRenewal {
         List<String> slice = List.of();
         if (!page.pending().isEmpty()) {
             plan.updates.put(RUNS_OFFSET_FIELD, "");
-            slice = planRunPageSlice(tenantId, userId, sessionId, cursorKey, page, plan);
+            slice = planRunPageSlice(sessionId, cursorKey, page, plan);
         } else {
             ScanPage fetched = scanSetPage(runsIndexKey(tenantId, userId, sessionId), page.cursor(),
                     SCAN_HINT_COUNT);
             if (fitsPending(fetched.members())) {
                 plan.updates.put(RUNS_OFFSET_FIELD, "");
-                slice = planRunPageSlice(tenantId, userId, sessionId, cursorKey,
+                slice = planRunPageSlice(sessionId, cursorKey,
                         new PageState(page.cursor(), valueOrZero(fetched.nextCursor()), fetched.members()), plan);
             } else {
-                planOversizedRunPage(tenantId, userId, sessionId, cursorKey, page.cursor(), fetched, offset, plan);
+                planOversizedRunPage(sessionId, cursorKey, page.cursor(), fetched, offset, plan);
             }
         }
         Set<String> processed = new LinkedHashSet<>(slice);
@@ -456,7 +424,7 @@ public class SessionActivityRenewal {
      * 保留 `runsOffset` 与该 run 的表单游标，下一拍从同一位置继续。整页所有 run（含表单扫描）
      * 完成后才把 SSCAN 游标推进到下一页。页每拍重新读取一次（单次 SSCAN 响应），不做无界级联扫描。
      */
-    private void planOversizedRunPage(long tenantId, long userId, String sessionId, String cursorKey,
+    private void planOversizedRunPage(String sessionId, String cursorKey,
                                       String pageCursor, ScanPage fetched, long offset, RenewalPlan plan) {
         List<String> members = fetched.members();
         long nextOffset = offset;
@@ -468,7 +436,7 @@ public class SessionActivityRenewal {
         Map<String, String> formState = readFormFields(cursorKey, window);
         for (String runId : window) {
             addRunKeysFor(plan, sessionId, runId);
-            if (!planFormPage(tenantId, userId, sessionId, runId, formState, plan)) {
+            if (!planFormPage(sessionId, runId, formState, plan)) {
                 break;
             }
             nextOffset++;
@@ -487,14 +455,14 @@ public class SessionActivityRenewal {
     /**
      * 正常路径：处理当前页切片（≤ {@link #RUNS_PER_PASS}），表单未完成的 run 留在 pending，整页完成才推进游标。
      */
-    private List<String> planRunPageSlice(long tenantId, long userId, String sessionId, String cursorKey,
+    private List<String> planRunPageSlice(String sessionId, String cursorKey,
                                           PageState page, RenewalPlan plan) {
         List<String> slice = take(page.pending(), RUNS_PER_PASS);
         Map<String, String> formState = readFormFields(cursorKey, slice);
         List<String> remaining = new ArrayList<>();
         for (String pageRunId : slice) {
             addRunKeysFor(plan, sessionId, pageRunId);
-            if (!planFormPage(tenantId, userId, sessionId, pageRunId, formState, plan)) {
+            if (!planFormPage(sessionId, pageRunId, formState, plan)) {
                 remaining.add(pageRunId);
             }
         }
@@ -527,17 +495,16 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 处理切片内某个 run 的表单索引：整页成员按 {@link #FORM_ITEMS_PER_PASS} 分拍消费；
-     * 整页消费完且下一页游标为 {@code 0} 才算该 run 的表单扫描完成。
+     * 处理切片内某个 run 的待决确认：整页成员按 {@link #FORM_ITEMS_PER_PASS} 分拍消费；
+     * 整页消费完且下一页游标为 {@code 0} 才算该 run 的确认扫描完成。
      *
-     * @return {@code true} = 该 run 的表单扫描已完整结束（本拍或更早）
+     * @return {@code true} = 该 run 的确认扫描已完整结束（本拍或更早）
      */
-    private boolean planFormPage(long tenantId, long userId, String sessionId, String runId,
-                                 Map<String, String> formState, RenewalPlan plan) {
+    private boolean planFormPage(String sessionId, String runId, Map<String, String> formState, RenewalPlan plan) {
         PageFields fields = formFields(runId);
         PageState page = readPageState(formState, fields, sessionId);
         if (!page.pending().isEmpty() && !fitsPending(page.pending())) {
-            addFormKeys(plan, tenantId, userId, runId, page.pending());
+            addFormKeys(plan, runId, page.pending());
             boolean finished = INITIAL_CURSOR.equals(page.next());
             recordPage(plan, fields, new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of()));
             plan.oversized = true;
@@ -547,7 +514,7 @@ public class SessionActivityRenewal {
             FormPage fetched = scanHashPage(RunStore.runScopedKey(RunStore.PENDING_PREFIX, runId),
                     page.cursor(), SCAN_HINT_COUNT);
             if (!fitsPending(fetched.toolCallIds())) {
-                addFormKeys(plan, tenantId, userId, runId, fetched.toolCallIds());
+                addFormKeys(plan, runId, fetched.toolCallIds());
                 boolean finished = INITIAL_CURSOR.equals(fetched.nextCursor());
                 recordPage(plan, fields,
                         new PageState(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
@@ -563,7 +530,7 @@ public class SessionActivityRenewal {
             page = new PageState(page.cursor(), valueOrZero(fetched.nextCursor()), fetched.toolCallIds());
         }
         List<String> slice = take(page.pending(), FORM_ITEMS_PER_PASS);
-        addFormKeys(plan, tenantId, userId, runId, slice);
+        addFormKeys(plan, runId, slice);
         boolean consumedAll = slice.size() == page.pending().size();
         boolean finished = consumedAll && INITIAL_CURSOR.equals(page.next());
         recordPage(plan, fields, consumedAll
@@ -573,9 +540,13 @@ public class SessionActivityRenewal {
         return finished;
     }
 
-    private void addFormKeys(RenewalPlan plan, long tenantId, long userId, String runId, List<String> toolCallIds) {
+    /**
+     * 待决前端条目对应的筛选草稿确认键（{@code ai:filter:confirmed:…}）。
+     *
+     * <p>确认键与会话同 TTL；挂起等得久时仍需随活动续期，否则确认事实会在卡被处理前过期。
+     */
+    private void addFormKeys(RenewalPlan plan, String runId, List<String> toolCallIds) {
         for (String toolCallId : toolCallIds) {
-            plan.keys.add(formIndexKey(tenantId, userId, runId, toolCallId));
             plan.keys.add(ExportFilterDraftStore.confirmedKey(runId, toolCallId));
         }
     }
@@ -620,21 +591,6 @@ public class SessionActivityRenewal {
                 addRunKeysFor(plan, sessionId, runId);
             }
         }
-    }
-
-    /**
-     * 附件会话索引一页：按 {@link #ATTACHMENTS_PER_PASS} 分拍消费，整页成功才推进 SSCAN 游标。
-     */
-    private void planAttachments(long tenantId, long userId, String sessionId, Map<String, String> fixed,
-                                 RenewalPlan plan) {
-        String segment = TenantKeyScope.segmentOf(tenantId, userId);
-        planSetFamily(fixed, TenantKeyScope.scoped(ATTACHMENT_INDEX_PREFIX, tenantId, userId, sessionId),
-                ATTACHMENT_PAGES, ATTACHMENTS_PER_PASS, sessionId, plan, fileId -> {
-                    if (StringUtils.isNotBlank(fileId)) {
-                        plan.keys.add(ATTACHMENT_PREFIX + segment + fileId);
-                        plan.keys.add(ATTACHMENT_CONSUMED_PREFIX + segment + fileId);
-                    }
-                });
     }
 
     /**
@@ -751,7 +707,7 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 一页 {@code HSCAN}：用于单个 run 的待决表单索引；返回的成员可以多于 COUNT 提示。
+     * 一页 {@code HSCAN}：用于单个 run 的待决条目；返回的成员可以多于 COUNT 提示。
      */
     private FormPage scanHashPage(String key, String cursor, int count) {
         Object page = this.redis.execute((RedisCallback<Object>) connection -> {
@@ -798,10 +754,6 @@ public class SessionActivityRenewal {
 
     private static PageFields formFields(String runId) {
         return new PageFields(FORM_CURSOR_PREFIX + runId, FORM_NEXT_PREFIX + runId, FORM_PENDING_PREFIX + runId);
-    }
-
-    private static String formIndexKey(long tenantId, long userId, String runId, String toolCallId) {
-        return FORM_INDEX_PREFIX + TenantKeyScope.segmentOf(tenantId, userId) + runId + ":" + toolCallId;
     }
 
     private static <T> List<T> take(List<T> values, int limit) {
@@ -894,7 +846,6 @@ public class SessionActivityRenewal {
         keys.add(TenantKeyScope.scoped("ai:ctx:events:", tenantId, userId, sessionId));
         keys.add(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, tenantId, userId, sessionId));
         keys.add(TenantKeyScope.scoped(ClientRequestRegistry.KEY_PREFIX, tenantId, userId, sessionId));
-        keys.add(TenantKeyScope.scoped(ATTACHMENT_INDEX_PREFIX, tenantId, userId, sessionId));
         keys.add(CreateTaskDraftStore.KEY_PREFIX + "{" + TenantKeyScope.segmentOf(tenantId, userId) + "session:"
                 + SessionKeyCodec.escapedId(sessionId) + "}");
         String memoryKey = "chat:mem:" + TenantKeyScope.segmentOf(tenantId, userId)

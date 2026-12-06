@@ -81,7 +81,16 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
     type: 'frontend_tool_request',
     toolCallId,
     name: 'generative_form',
-    args: JSON.stringify({ form: { scenario: 'export_query', fields: [{ key: 'region', label: '导出范围', type: 'text', required: true }] } }),
+    args: JSON.stringify({ form: {
+      purpose: 'SELECT_DEFINITIONS',
+      fields: [{
+        key: 'defCodes',
+        label: '导出范围',
+        type: 'multi_select',
+        required: true,
+        options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }]
+      }]
+    } }),
     timeoutSeconds: 120,
     runId: 'run-1',
     seq: '2'
@@ -134,7 +143,7 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
 
     const store = useAiStore()
     const assistant = armGenerativeForm(store, 'g1')
-    const submitting = store.submitGenerativeForm({ region: 'HB' })
+    const submitting = store.submitGenerativeForm({ defCodes: ['HB'] })
     await flushPromises()
     expect(store.activeForm?.status).toBe('submitting')
 
@@ -157,7 +166,7 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
       toolCallId: 'g1',
       status: 'succeeded',
       requiresAction: false,
-      submittedValues: { region: 'HB' }
+      submittedValues: { defCodes: ['HB'] }
     })
     // 2A 批（裁决 §3 缺陷①）：GF 提交同样落 decidedAt（数据层记录；卡面不渲染由 AI 面板断言锁）
     expect(typeof part.decidedAt).toBe('number')
@@ -176,8 +185,8 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
   it('正常时序（POST 先应答、结局帧后到）⇒ 提交值照旧写回且不被终帧抹掉', async () => {
     const store = useAiStore()
     const assistant = armGenerativeForm(store, 'g1')
-    await store.submitGenerativeForm({ region: 'HB' })
-    expect(toolPartsOf(assistant)[0]).toMatchObject({ submittedValues: { region: 'HB' } })
+    await store.submitGenerativeForm({ defCodes: ['HB'] })
+    expect(toolPartsOf(assistant)[0]).toMatchObject({ submittedValues: { defCodes: ['HB'] } })
     expect(store.activeForm?.status).toBe('submitted')
 
     store.handleFrame({
@@ -189,7 +198,7 @@ describe('RC-2：GF submittedValues 写回不依赖 activeForm 身份（结局�
       result: '已提交',
       seq: '3'
     })
-    expect(toolPartsOf(assistant)[0]).toMatchObject({ status: 'succeeded', submittedValues: { region: 'HB' } })
+    expect(toolPartsOf(assistant)[0]).toMatchObject({ status: 'succeeded', submittedValues: { defCodes: ['HB'] } })
   })
 })
 
@@ -209,7 +218,7 @@ describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
       name: 'generative_form',
       executed: true,
       status: 'FRONTEND_RESULT',
-      result: '{"region":"HB"}',
+      result: '{"defCodes":["HB"]}',
       seq: '3',
       ...overrides
     } as Parameters<ReturnType<typeof useAiStore>['handleFrame']>[0]
@@ -222,16 +231,16 @@ describe('2A②：GF 结局帧同帧写回 submittedValues', () => {
     expect(toolPartsOf(assistant)[0]).toMatchObject({
       status: 'succeeded',
       requiresAction: false,
-      submittedValues: { region: 'HB' }
+      submittedValues: { defCodes: ['HB'] }
     })
   })
 
   it('已有提交值 first-wins：结局帧不覆盖（POST 已写回的值与帧并存时以先落者为准）', () => {
     const store = useAiStore()
     const assistant = armGenerativeForm(store, 'g1')
-    store.writeSubmittedValues('g1', { region: 'HB' })
-    store.handleFrame(resultFrame({ result: '{"region":"HD"}' }))
-    expect(toolPartsOf(assistant)[0]).toMatchObject({ status: 'succeeded', submittedValues: { region: 'HB' } })
+    store.writeSubmittedValues('g1', { defCodes: ['HB'] })
+    store.handleFrame(resultFrame({ result: '{"defCodes":["HD"]}' }))
+    expect(toolPartsOf(assistant)[0]).toMatchObject({ status: 'succeeded', submittedValues: { defCodes: ['HB'] } })
   })
 
   it('非 GF 前端工具 ⇒ 不写 submittedValues（通用 FRONTEND 结果不是表单值）', () => {
@@ -307,13 +316,13 @@ describe('2A②：writeSubmittedValues 多宿主写回（不错写 / 不漏写�
       requiresAction: false
     })
 
-    store.writeSubmittedValues('g1', { region: 'HB' })
+    store.writeSubmittedValues('g1', { defCodes: ['HB'] })
 
     const firstGf = toolPartsOf(first).find((part) => part.toolCallId === 'g1')!
     const secondGf = toolPartsOf(second).find((part) => part.toolCallId === 'g1')!
     const other = toolPartsOf(second).find((part) => part.toolCallId === 'other')!
-    expect(firstGf).toMatchObject({ submittedValues: { region: 'HB' }, requiresAction: false })
-    expect(secondGf).toMatchObject({ submittedValues: { region: 'HB' }, requiresAction: false })
+    expect(firstGf).toMatchObject({ submittedValues: { defCodes: ['HB'] }, requiresAction: false })
+    expect(secondGf).toMatchObject({ submittedValues: { defCodes: ['HB'] }, requiresAction: false })
     expect(typeof firstGf.decidedAt).toBe('number')
     expect(typeof secondGf.decidedAt).toBe('number')
     expect(other.submittedValues).toBeUndefined()
@@ -329,9 +338,14 @@ describe('2A②：writeSubmittedValues 多宿主写回（不错写 / 不漏写�
 describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
   const GF_ARGS = JSON.stringify({
     form: {
-      scenario: 'export_query',
-      title: '导出参数',
-      fields: [{ key: 'region', label: '导出范围', type: 'text', required: true }]
+      purpose: 'SELECT_DEFINITIONS',
+      fields: [{
+        key: 'defCodes',
+        label: '导出范围',
+        type: 'multi_select',
+        required: true,
+        options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }]
+      }]
     }
   })
 
@@ -368,13 +382,13 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
       name: 'generative_form',
       executed: false,
       status: 'FRONTEND_RESULT',
-      result: '{"region":"HB"}',
+      result: '{"defCodes":["HB"]}',
       seq: '2'
     })
 
     // 非帧宿主也必须拿到值（旧实现只写当前宿主 ⇒ 另一条卡面空）
-    expect(toolPartsOf(first)[0]).toMatchObject({ submittedValues: { region: 'HB' } })
-    expect(toolPartsOf(second)[0]).toMatchObject({ submittedValues: { region: 'HB' } })
+    expect(toolPartsOf(first)[0]).toMatchObject({ submittedValues: { defCodes: ['HB'] } })
+    expect(toolPartsOf(second)[0]).toMatchObject({ submittedValues: { defCodes: ['HB'] } })
     // 无关 toolCallId 不写
     expect(toolPartsOf(untouched)[0]!.submittedValues).toBeUndefined()
   })
@@ -383,7 +397,7 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
     const store = useAiStore()
     store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
     const first = host(store, 'g1')
-    const second = host(store, 'g1', { submittedValues: { region: 'OLD' } })
+    const second = host(store, 'g1', { submittedValues: { defCodes: ['OLD'] } })
 
     store.handleFrame({
       type: 'frontend_tool_result',
@@ -391,22 +405,22 @@ describe('2A② 边缘①：frame-only 多宿主回填（first-wins）', () => {
       name: 'generative_form',
       executed: false,
       status: 'FRONTEND_RESULT',
-      result: '{"region":"HB"}',
+      result: '{"defCodes":["HB"]}',
       seq: '2'
     })
 
     // 帧宿主已有值：不被后到的帧值覆盖
-    expect(toolPartsOf(second)[0]).toMatchObject({ submittedValues: { region: 'OLD' } })
+    expect(toolPartsOf(second)[0]).toMatchObject({ submittedValues: { defCodes: ['OLD'] } })
     // 空宿主按同一 first-wins 结果补齐（不出现两条宿主值不一致）
-    expect(toolPartsOf(first)[0]).toMatchObject({ submittedValues: { region: 'OLD' } })
+    expect(toolPartsOf(first)[0]).toMatchObject({ submittedValues: { defCodes: ['OLD'] } })
   })
 
   it('坏 JSON / 非 GF / 非成功终态：多宿主一个都不写', () => {
     const scenarios: Array<{ name: string; status: string; result: string }> = [
       { name: 'generative_form', status: 'FRONTEND_RESULT', result: 'not-json{' },
       { name: 'generative_form', status: 'FRONTEND_RESULT', result: '["HB"]' },
-      { name: 'generative_form', status: 'REJECTED', result: '{"region":"HB"}' },
-      { name: 'navigate_to', status: 'FRONTEND_RESULT', result: '{"region":"HB"}' }
+      { name: 'generative_form', status: 'REJECTED', result: '{"defCodes":["HB"]}' },
+      { name: 'navigate_to', status: 'FRONTEND_RESULT', result: '{"defCodes":["HB"]}' }
     ]
     for (const scenario of scenarios) {
       setActivePinia(createPinia())
@@ -444,14 +458,14 @@ describe('2A② 边缘②：409 DUPLICATE 不写本地提交值', () => {
   it('先到帧值不被本地值覆盖', async () => {
     const store = useAiStore()
     const assistant = armGenerativeForm(store, 'g1')
-    toolPartsOf(assistant)[0]!.submittedValues = { region: 'HD' } // 他端先提交并已落值
+    toolPartsOf(assistant)[0]!.submittedValues = { defCodes: ['HD'] } // 他端先提交并已落值
     api.frontendToolResult.mockRejectedValue(duplicate409())
 
-    await store.submitGenerativeForm({ region: 'HB' })
+    await store.submitGenerativeForm({ defCodes: ['HB'] })
 
     expect(toolPartsOf(assistant)[0]).toMatchObject({
       status: 'succeeded',
-      submittedValues: { region: 'HD' }
+      submittedValues: { defCodes: ['HD'] }
     })
     expect(store.activeForm?.status).toBe('submitted')
   })
@@ -461,7 +475,7 @@ describe('2A② 边缘②：409 DUPLICATE 不写本地提交值', () => {
     const assistant = armGenerativeForm(store, 'g1')
     api.frontendToolResult.mockRejectedValue(duplicate409())
 
-    await store.submitGenerativeForm({ region: 'HB' })
+    await store.submitGenerativeForm({ defCodes: ['HB'] })
 
     expect(toolPartsOf(assistant)[0]!.status).toBe('succeeded')
     expect(toolPartsOf(assistant)[0]!.submittedValues).toBeUndefined()
@@ -473,9 +487,9 @@ describe('2A② 边缘②：409 DUPLICATE 不写本地提交值', () => {
     const assistant = armGenerativeForm(store, 'g1')
     api.frontendToolResult.mockResolvedValue({})
 
-    await store.submitGenerativeForm({ region: 'HB' })
+    await store.submitGenerativeForm({ defCodes: ['HB'] })
 
-    expect(toolPartsOf(assistant)[0]).toMatchObject({ submittedValues: { region: 'HB' } })
+    expect(toolPartsOf(assistant)[0]).toMatchObject({ submittedValues: { defCodes: ['HB'] } })
   })
 })
 

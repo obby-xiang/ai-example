@@ -26,7 +26,7 @@ import static org.mockito.Mockito.when;
  * <p>锁四件事：①父值 = 层级（大小写/首尾空白归一），只列该层级的定义，顺序稳定
  * （sortOrder, code）；②空 / 未知父值返回<b>空列表</b>，绝不回退成"列出全部定义"——
  * 清空是用户在上层字段上的显式动作，不能靠空串在数据源里被当成"未筛选"；
- * ③输出有上限（与表单内联选项同一口径 {@link GenerativeFormRules#MAX_OPTIONS}），
+ * ③输出有上限（{@link FormOptionSource#MAX_SOURCE_OPTIONS}，固定筛选下拉的预算；
  * 且不产出空 value / 空 label 的选项（非法空值不与显式值混用）；
  * ④读取失败抛出带码异常并只记录安全元数据，不伪装成真实空选项。
  */
@@ -71,17 +71,17 @@ class DefinitionOptionSourceTest {
 	@Test
 	void optionsAreCappedAtTheFormOptionLimit() {
 		List<ConfigDefinition> many = new ArrayList<>();
-		for (int i = 0; i < GenerativeFormRules.MAX_OPTIONS + 10; i++) {
+		for (int i = 0; i < FormOptionSource.MAX_SOURCE_OPTIONS + 10; i++) {
 			many.add(definition(String.format("D%02d", i), "定义" + i, i));
 		}
 		when(this.definitions.findByLevel(ConfigDefinition.ConfigLevel.TAX_UNIT)).thenReturn(many);
 
 		List<Map<String, String>> options = this.source.options("TAX_UNIT");
 
-		assertThat(options).hasSize(GenerativeFormRules.MAX_OPTIONS);
+		assertThat(options).hasSize(FormOptionSource.MAX_SOURCE_OPTIONS);
 		assertThat(options.get(0)).containsEntry("value", "D00");
-		assertThat(options.get(GenerativeFormRules.MAX_OPTIONS - 1)).containsEntry("value",
-				String.format("D%02d", GenerativeFormRules.MAX_OPTIONS - 1));
+		assertThat(options.get(FormOptionSource.MAX_SOURCE_OPTIONS - 1)).containsEntry("value",
+				String.format("D%02d", FormOptionSource.MAX_SOURCE_OPTIONS - 1));
 	}
 
 	@Test

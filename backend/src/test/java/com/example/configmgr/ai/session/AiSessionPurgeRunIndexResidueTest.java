@@ -4,7 +4,6 @@ import java.time.Duration;
 import java.util.List;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.form.FormAttachmentStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -58,11 +57,6 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final FormAttachmentStore attachments = mock(FormAttachmentStore.class);
-
-	private final com.example.configmgr.file.FileStorageService fileStorage = mock(
-			com.example.configmgr.file.FileStorageService.class);
-
 	private final SessionPurgeDatabase database = mock(SessionPurgeDatabase.class);
 
 	private final SessionPurgeGuard guard = new SessionPurgeGuard(this.fake.redis);
@@ -76,7 +70,7 @@ class AiSessionPurgeRunIndexResidueTest {
 			Duration.ofHours(24), this.guard);
 
 	private final AiSessionPurgeService service = new AiSessionPurgeService(this.fake.redis, this.store, this.gate,
-			this.cancellations, this.memory, this.attachments, this.fileStorage, this.database, this.guard,
+			this.cancellations, this.memory, this.database, this.guard,
 			this.pendingStore, this.properties, Duration.ZERO);
 
 	private RequestContextUtils.SafeCloseable identity;
@@ -88,7 +82,6 @@ class AiSessionPurgeRunIndexResidueTest {
 		when(this.cancellations.keyFor(anyString())).thenAnswer(invocation -> "ai:cancel:test:" + invocation.getArgument(0));
 		when(this.cancellations.cancelState(anyString()))
 			.thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		when(this.attachments.findBySessionId(anyString())).thenReturn(List.of());
 		when(this.database.snapshot(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Snapshot(0));
 		when(this.database.delete(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Deleted(0));
 	}
@@ -234,8 +227,7 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	private AiSessionPurgeService serviceWith(RunStore runStore) {
 		return new AiSessionPurgeService(this.fake.redis, runStore, this.gate, this.cancellations, this.memory,
-				this.attachments, this.fileStorage, this.database, this.guard, this.pendingStore, this.properties,
-				Duration.ZERO);
+				this.database, this.guard, this.pendingStore, this.properties, Duration.ZERO);
 	}
 
 	private void seedRun(String runId, String sessionId, String status, boolean indexedForSession) {

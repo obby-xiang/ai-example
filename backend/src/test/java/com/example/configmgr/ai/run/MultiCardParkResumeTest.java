@@ -155,7 +155,7 @@ class MultiCardParkResumeTest {
 	@Test
 	void taskTypeFormCancellationCancelsRunBeforeTheUnresolvedGate() {
 		seedTools(frontendEntry(CALL_1, "generative_form",
-				"{\"form\":{\"purpose\":\"TASK_TYPE\",\"scenario\":\"CLARIFY\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}",
 				PendingToolCall.FRONTEND_CANCELLED), entry(CALL_2, "{\"taskId\":9}", PendingToolCall.PENDING));
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
@@ -193,7 +193,7 @@ class MultiCardParkResumeTest {
 	@Test
 	void selectDefinitionsCancellationUsesTheSameRealTerminalConvergence() {
 		seedTools(frontendEntry(CALL_1, "generative_form",
-				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"scenario\":\"CLARIFY\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}",
 				PendingToolCall.FRONTEND_CANCELLED), entry(CALL_2, "{\"taskId\":9}", PendingToolCall.PENDING));
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
@@ -256,7 +256,7 @@ class MultiCardParkResumeTest {
 	@Test
 	void cancellingTheLastQueuedFormDoesNotDriveOrPromoteAnotherCard() {
 		seedTools(entry(CALL_1, "{\"taskId\":7}", PendingToolCall.APPROVED), frontendEntry(CALL_2, "generative_form",
-				"{\"form\":{\"purpose\":\"TASK_TYPE\",\"scenario\":\"CLARIFY\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}",
 				PendingToolCall.FRONTEND_CANCELLED));
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);

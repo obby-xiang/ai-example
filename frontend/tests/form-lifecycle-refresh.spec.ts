@@ -43,7 +43,14 @@ const SESSION = 'sess-form-lifecycle'
 const INITIAL = [{defCode: 'CURRENCY', conditions: {code: 'USD'}}]
 const FINAL = [{defCode: 'CURRENCY', conditions: {code: 'EUR'}}]
 const FORM_ARGS = JSON.stringify({
-  form: {scenario: 'demo', fields: [{key: 'currency', label: '币种', type: 'text'}]}
+  form: {
+    purpose: 'SELECT_DEFINITIONS',
+    title: '选择配置项',
+    fields: [{
+      key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+      options: [{value: 'A', label: '甲'}, {value: 'B', label: '乙'}], defaultValue: ['A']
+    }]
+  }
 })
 
 function filterArgs(items: unknown = INITIAL): string {
@@ -102,7 +109,6 @@ function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'g
 /** GF 选择卡（唯一的 defCodes/multi_select 字段，options=A/B）。 */
 const SELECTION_FORM_ARGS = JSON.stringify({
   form: {
-    scenario: 'CLARIFY',
     purpose: 'SELECT_DEFINITIONS',
     fields: [{
       key: 'defCodes',

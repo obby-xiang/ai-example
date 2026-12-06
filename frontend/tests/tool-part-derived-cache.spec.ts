@@ -35,40 +35,46 @@ function makeTool(overrides: Partial<ToolPart> = {}): ToolPart {
 const FORM_ARGS = JSON.stringify({
   defCode: 'CUR',
   form: {
-    scenario: 'probe',
-    fields: [{ key: 'currency', label: '币种', type: 'enum', options: [{ value: 'CNY', label: '人民币' }] }]
+    purpose: 'SELECT_DEFINITIONS',
+    fields: [{
+      key: 'defCodes',
+      label: '币种',
+      type: 'multi_select',
+      required: true,
+      options: [{ value: 'CNY', label: '人民币' }]
+    }]
   }
 })
 
 describe('批次7B · ToolPart 派生缓存', () => {
   it('同一段的多条渲染路径合计只解析一次；args 变更新段才重算', () => {
-    const part = makeTool({ args: FORM_ARGS, submittedValues: { currency: 'CNY' } })
+    const part = makeTool({ args: FORM_ARGS, submittedValues: { defCodes: ['CNY'] } })
     const parse = vi.spyOn(JSON, 'parse')
     const before = parse.mock.calls.length
 
     // 一帧内的真实调用面：字段表（普通 + 门卡掩码）、表单定义、卡体判据、一行摘要。
     expect(argRows(part)).toHaveLength(2)
     expect(argRows(part, true)).toHaveLength(2)
-    expect(formSpecOf(part)?.fields.map((field) => field.key)).toEqual(['currency'])
+    expect(formSpecOf(part)?.fields.map((field) => field.key)).toEqual(['defCodes'])
     expect(hasToolBody(part)).toBe(true)
-    expect(toolSummary(part)).toContain('预估数据行数（CUR）')
+    expect(toolSummary(part)).toContain('已完成')
 
     expect(parse.mock.calls.length - before).toBe(1)
 
     // 再取一轮（下一帧同段）：缓存命中，不新增解析。
     expect(argRows(part)).toHaveLength(2)
-    expect(toolSummary(part)).toContain('预估数据行数（CUR）')
+    expect(formSpecOf(part)?.fields.map((field) => field.key)).toEqual(['defCodes'])
     expect(parse.mock.calls.length - before).toBe(1)
 
     // 原地改 args（历史存量写点形态）⇒ 失效一次，且后续派生共用这次解析。
     part.args = JSON.stringify({ beta: 'y' })
-    expect(argRows(part)).toEqual([{ key: 'beta', value: 'y' }])
+    expect(argRows(part)).toEqual([{ key: 'beta', label: 'beta', value: 'y' }])
     expect(formSpecOf(part)).toBeNull()
     expect(parse.mock.calls.length - before).toBe(2)
 
     // 换一个段对象（帧路径 upsert 的形态）⇒ 各自解析一次，不串缓存。
     const next = makeTool({ args: JSON.stringify({ gamma: 'z' }) })
-    expect(argRows(next)).toEqual([{ key: 'gamma', value: 'z' }])
+    expect(argRows(next)).toEqual([{ key: 'gamma', label: 'gamma', value: 'z' }])
     expect(parse.mock.calls.length - before).toBe(3)
 
     parse.mockRestore()

@@ -10,7 +10,7 @@
  * <p><b>L-99 口径变更（2026-10-24）</b>：敏感信息过滤（DLP）整套删除 —— 输入侧不再脱敏、
  * 输出侧不再掩码/阻断、`SENSITIVE_OUTPUT_BLOCKED` 终态与 `done.safety` 段一并消失。
  * 因此 X01/X02/X03/X08 四条<b>反向改写</b>：它们现在锁的是"原文透传 + 那些机制确实不存在"，
- * 而不是"被脱敏/被阻断"。X05（安全头）/X06（context 形状闸）/X12（附件不进模型）/X13（草稿不入库）
+ * 而不是"被脱敏/被阻断"。X05（安全头）/X06（context 形状闸）/X13（草稿不入库）
  * 与 DLP 无关，原样保留。
  *
  * 取证三条通道（都写死在这里，避免"只在 UI 上看一眼"）：
@@ -19,8 +19,6 @@
  *   ③ `ai:safety:<sid>` 台账（Redis 直读）——DLP 已不再写它；该键现仅承载 `kind=sheet_sample`
  *      等非 DLP 条目（本域的断言据此确认"没有 DLP 条目"）。
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import {
   assistantText,
@@ -32,7 +30,6 @@ import {
 import { API, chatFrames, sidOf } from './support/hgta'
 import { newAiSession } from './support/ai-identity'
 import {
-  RUN_DIR,
   allStubRequestText,
   content,
   lastUserTextOf,
@@ -180,33 +177,6 @@ test.describe('@stub X 安全面', () => {
     for (const key of ['inputRejected', 'rateLimited', 'contextDowngraded', 'payloadTruncated'] as const) {
       expect(typeof after[key]).toBe('number')
     }
-  })
-
-  test('E2E-X12 附件内容不进模型：模型侧只见 fileName/fileId/size', async ({ page }) => {
-    const marker = `ATTACH-BODY-${uniq()}`
-    const tmpDir = join(RUN_DIR, 'tmp')
-    mkdirSync(tmpDir, { recursive: true })
-    const filePath = join(tmpDir, 'attachment.txt')
-    writeFileSync(filePath, `${marker} 这一行是文件正文，任何情况下都不应出现在模型上下文里。\n`, 'utf8')
-
-    await openApp(page)
-    await sendMessage(page, `gf-attachment 用例X12-${uniq()}`)
-    await expect(page.locator('[data-testid="gf-fields"]')).toBeVisible({ timeout: 40_000 })
-
-    await page.locator('#gf-field-sheet').setInputFiles(filePath)
-    // 上传完成（文件名回显 + 移除钮在位）
-    await expect(page.getByText('attachment.txt').first()).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('[data-testid="gf-attach-remove-sheet"]')).toBeVisible()
-
-    await page.locator('[data-testid="gf-submit"]').click()
-    await waitRoundSettled(page, 60_000)
-
-    const raw = allStubRequestText()
-    // 模型侧拿到的是元数据，不是文件内容
-    expect(raw).toContain('attachment.txt')
-    expect(raw).toMatch(/fileId/)
-    expect(raw).not.toContain(marker)
-    expect(raw).not.toContain('这一行是文件正文')
   })
 
   test('E2E-X13 草稿只在浏览器：敏感输入不进模型、台账无值', async ({ page }) => {

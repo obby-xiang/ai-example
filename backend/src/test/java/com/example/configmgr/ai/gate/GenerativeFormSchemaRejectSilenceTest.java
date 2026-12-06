@@ -9,7 +9,6 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
-import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
@@ -19,6 +18,7 @@ import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,7 +36,6 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -56,7 +55,7 @@ import static org.mockito.Mockito.when;
  * {@code FORM_SLOTS_ALREADY_KNOWN}）只回执模型：<b>一条会产生卡片的帧都不发</b>
  * （{@code tool_start} / {@code frontend_tool_request} / {@code frontend_tool_result} /
  * {@code suspended} / {@code confirm_request} 全无），条目、日志与模型回执照旧。
- * 后续合法表单照常挂起下发，且<b>只出现一次</b>。用户取消/拒绝<b>合法</b>表单的既有语义不变
+ * 选择卡由宿主确定性下发，模型把 schema 改对也不会让卡片出现；用户取消/拒绝<b>宿主</b>表单的既有语义不变
  * （不在本用例的判据内：它走的是回灌闸门，不经过入参闸门）。
  */
 class GenerativeFormSchemaRejectSilenceTest {
@@ -87,9 +86,10 @@ class GenerativeFormSchemaRejectSilenceTest {
 	private static final String ILLEGAL_ARGS = "{\"form\":{\"scenario\":\"REPORT\",\"purpose\":\"COLLECT_HOLIDAY\","
 			+ "\"title\":7,\"fields\":[{\"key\":\"keyword\",\"label\":\"关键字\",\"type\":\"text\"}]}}";
 
-	/** 合法表单：显式 {@code GENERAL_CLARIFY}（不触发槽位关闭），一个普通文本字段。 */
-	private static final String LEGAL_ARGS = "{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"GENERAL_CLARIFY\","
-			+ "\"title\":\"确认范围\",\"fields\":[{\"key\":\"scope\",\"label\":\"范围\",\"type\":\"text\"}]}}";
+	/** 合法选择表单：schema 过白名单，但模型调用仍被槽位规则拒绝（选择卡只由宿主下发）。 */
+	private static final String LEGAL_ARGS = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择配置项\","
+			+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
+			+ "\"options\":[{\"value\":\"CURRENCY\",\"label\":\"币种\"}]}]}}";
 
 	/** 会产生用户卡片的帧型（本批要求非法 schema 一条都不发）。 */
 	private static final Set<String> CARD_FRAME_TYPES = Set.of("suspended", "tool_start", "frontend_tool_request",
@@ -133,7 +133,7 @@ class GenerativeFormSchemaRejectSilenceTest {
 	}
 
 	@Test
-	void illegalTopLevelPurposeScenarioTitleEmitsNoCardFrameAndTheLaterLegalFormAppearsExactlyOnce() {
+	void illegalAndModelIssuedFormsEmitNoCardFrame() {
 		// ===== 第一轮：非法顶层 purpose/scenario/title ⇒ 系统拒绝只回执模型 =====
 		ToolExecutionResult rejected = manager().executeToolCalls(prompt(), response(ILLEGAL_CALL_ID, ILLEGAL_ARGS));
 
@@ -159,21 +159,25 @@ class GenerativeFormSchemaRejectSilenceTest {
 		assertThat(this.store.pending(RUN_ID, ILLEGAL_CALL_ID).getCode())
 			.isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
 
-		// ===== 第二轮：模型按回执改对 ⇒ 合法表单照常下发，且只出现一次 =====
-		assertThatThrownBy(() -> manager().executeToolCalls(prompt(), response(LEGAL_CALL_ID, LEGAL_ARGS)))
-			.isInstanceOf(RunParkedException.class);
+		// ===== 第二轮：schema 改对了，但模型仍不得下发选择卡（槽位规则拒绝） =====
+		ToolExecutionResult slotRejected = manager().executeToolCalls(
+				prompt(), response(LEGAL_CALL_ID, LEGAL_ARGS));
 
-		List<Map<String, Object>> cardFrames = this.store.events(RUN_ID)
-			.stream()
-			.filter(frame -> CARD_FRAME_TYPES.contains(String.valueOf(frame.get("type"))))
-			.toList();
-		assertThat(cardFrames).as("后续合法表单仍要真的到用户手里（挂起 + 工具卡 + 请求帧）")
-			.hasSize(3);
-		assertThat(cardFrames.toString())
-			.as("三帧必须全属于合法那次调用（suspended 的 id 在 toolCalls[] 里）")
-			.contains(LEGAL_CALL_ID);
-		assertThat(framesText()).as("非法那次调用在帧面没有任何留痕").doesNotContain(ILLEGAL_CALL_ID);
-		assertThat(this.store.pending(RUN_ID, LEGAL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
+		ToolResultEnvelope slotEnvelope = ToolResultEnvelope.fromJson(toolResponseData(slotRejected));
+		assertThat(slotEnvelope.outcome()).isEqualTo("rejected");
+		assertThat(slotEnvelope.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+		assertThat(slotEnvelope.message()).contains("未向前端下发表单").contains("宿主选择卡");
+
+		assertThat(this.store.archivedTypes(RUN_ID))
+			.as("模型下发的选择表单同样不得产生卡片帧")
+			.doesNotContainAnyElementsOf(CARD_FRAME_TYPES);
+		assertThat(framesText()).as("两次调用在帧面都没有留痕")
+			.doesNotContain(ILLEGAL_CALL_ID)
+			.doesNotContain(LEGAL_CALL_ID);
+		assertThat(this.store.pending(RUN_ID, LEGAL_CALL_ID).getStatus())
+			.isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+		assertThat(this.store.pending(RUN_ID, LEGAL_CALL_ID).getCode())
+			.isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────

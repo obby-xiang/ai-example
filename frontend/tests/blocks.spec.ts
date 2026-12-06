@@ -452,9 +452,16 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     const part = makeTool({
       name: 'generative_form',
       kind2: 'FRONTEND',
-      args: JSON.stringify({ form: { scenario: 'FILTER', title: '导出参数', fields: [{ key: 'q', label: '关键字', type: 'text', required: false }] } })
+      args: JSON.stringify({ form: {
+        purpose: 'SELECT_DEFINITIONS',
+        title: '导出参数',
+        fields: [{
+          key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+          options: [{value: 'A', label: '甲'}]
+        }]
+      } })
     })
-    expect(formSpecOf(part)).toMatchObject({ scenario: 'FILTER', title: '导出参数' })
+    expect(formSpecOf(part)).toMatchObject({ purpose: 'SELECT_DEFINITIONS', title: '导出参数' })
     expect(formSpecOf(makeTool({ name: 'generative_form', kind2: 'FRONTEND', args: '{}' }))).toBeNull()
     expect(formSpecOf(makeTool({ name: 'generative_form', kind2: 'FRONTEND', args: 'not-json{' }))).toBeNull()
   })

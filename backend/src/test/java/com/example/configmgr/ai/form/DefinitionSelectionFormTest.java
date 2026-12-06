@@ -53,8 +53,9 @@ import static org.mockito.Mockito.when;
  * <li>新建或既有任务 + 页/步骤是 {@code export}/{@code SELECT_DEFS} 时挂起；导航是否成功、导航到哪都不参与判定
  * （前端导航有等待上限，瞬时边等不到时表单仍须出现）；</li>
  * <li>已知配置（槽位里有 defCodes）作为可编辑表单的预填值，不再绕过人工核对；</li>
- * <li>目录为空/读取失败/超出平铺上限 ⇒ <b>不生成空表单</b>（走既有失败恢复，模型侧照旧）；</li>
- * <li>表单正文仍由既有白名单闸门（{@link GenerativeFormGuard}）与既有回灌/取消路径承认 ——
+ * <li>目录为空/读取失败 ⇒ <b>不生成空表单</b>（走既有失败恢复，模型侧照旧）；目录超过固定筛选下拉的
+ * {@link FormOptionSource#MAX_SOURCE_OPTIONS} 预算时仍下发完整目录（选择卡不受该预算截断）；</li>
+ * <li>表单正文与回灌值走同一份白名单规则（{@link GenerativeFormRules}），与闸门逐条对账 ——
  * 本批不新增表单框架，也不新增中断路径。</li>
  * <li>选择成功后由宿主持久化并直接生成筛选启动卡；保存失败时不生成筛选启动卡。</li>
  * </ol>
@@ -131,7 +132,7 @@ class DefinitionSelectionFormTest {
 		PendingToolCall navigation = captor.getValue().getFirst();
 		assertThat(navigation.getToolCallId()).isEqualTo("host-nav-" + TASK_ID);
 		assertThat(navigation.getName()).isEqualTo(RunContextRefresher.TOOL_NAVIGATE);
-		assertThat(navigation.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":42}");
+		assertThat(navigation.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":\"42\"}");
 	}
 
 	@Test
@@ -151,7 +152,7 @@ class DefinitionSelectionFormTest {
 		JsonNode arguments = parse(pending.getArguments());
 		JsonNode form = arguments.path("form");
 		assertThat(form.path("purpose").asText()).isEqualTo(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS);
-		assertThat(form.path("scenario").asText()).isIn("CLARIFY", "CLARIFY");
+		assertThat(form.has("scenario")).isFalse();
 		JsonNode fields = form.path("fields");
 		assertThat(fields).hasSize(1);
 		JsonNode field = fields.get(0);
@@ -171,23 +172,27 @@ class DefinitionSelectionFormTest {
 
 		// 走既有挂起面：先外置挂起态，再发 suspended + 请求帧（前端据此渲染既有表单卡）
 		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
-				eq(List.of(pending)), any(), eq(this.codec), org.mockito.ArgumentMatchers.isNull());
+				org.mockito.ArgumentMatchers.isNull(), eq(List.of(pending)), any(), eq(this.codec),
+				org.mockito.ArgumentMatchers.isNull());
 		verify(this.emitter).suspended(eq(List.of(pending)), anyString(), anyString(), anyString());
 		verify(this.gate).publishRequestsForParkedBatch(RUN_ID, List.of(pending));
 	}
 
 	@Test
-	void generatedFormIsAcceptedByTheExistingWhitelistGate() {
+	void generatedFormPassesTheSameWhitelistRulesAsTheGate() {
 		this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 		PendingToolCall pending = capturedPending();
 
-		// 下发前：既有白名单 + 槽位放行（配置未知 ⇒ 放行）
-		assertThat(this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME, pending.getArguments(),
-				selectionStepContext(Map.of())).accepted()).isTrue();
-		// 回灌前：既有类型复核接受用户勾选（value = defCode）
-		assertThat(this.guard.inspectResult(RUN_ID, pending.getToolCallId(), pending.getArguments(),
-				"{\"" + DefinitionSelectionForm.FIELD_KEY + "\":[\"CURRENCY\",\"FX_RATE\"]}").accepted()).isTrue();
+		// 宿主表单与模型表单共用同一份 schema 白名单（宿主写坏同样拒绝下发）
+		assertThat(GenerativeFormRules.argumentReasons(parse(pending.getArguments()))).isEmpty();
+		String result = "{\"defCodes\":[\"CURRENCY\",\"FX_RATE\"],\"definitionDisplaySnapshot\":["
+				+ "{\"code\":\"CURRENCY\",\"name\":\"币种\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":true},"
+				+ "{\"code\":\"FX_RATE\",\"name\":\"汇率\",\"level\":\"GLOBAL\",\"description\":\"\",\"selected\":true}]}";
+		assertThat(GenerativeFormRules.resultReasons(parse(pending.getArguments()).path("form"), parse(result)))
+			.isEmpty();
+		assertThat(this.guard.inspectResult(RUN_ID, pending.getToolCallId(), pending.getArguments(), result)
+			.accepted()).isTrue();
 	}
 
 	// ── ② 已知配置保留为可编辑预填 ──────────────────────────────────────────
@@ -232,7 +237,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void acceptedModelSelectionFormDoesNotSkipHostSelectionCard() {		PendingToolCall modelForm = entry("call-own-form", GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK), modelForm), history());
@@ -272,7 +277,7 @@ class DefinitionSelectionFormTest {
 						ToolOutcome.OK)), history());
 
 		assertThat(parked).isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
 	// ── ③ 权威状态判据：导航边不参与；普通浏览 / 别的页面 / 别的步骤 / 别的任务不弹 ──
@@ -321,13 +326,13 @@ class DefinitionSelectionFormTest {
 	}
 
 	@Test
-	void contextPointingAtAnotherTaskNeverPopsTheForm() {
+	void contextPointingAtAnExistingTaskAlsoPopsTheForm() {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, "ACTIVE", Map.of());
 
 		boolean parked = this.form.parkIfDue(RUN_ID, context, List.of(navigateTo(7L, ToolOutcome.OK)), history());
 
-		assertThat(parked).as("上下文任务号不是本轮新建任务 ⇒ 即使页/步骤对也不弹").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		assertThat(parked).as("既有任务停在选择步骤 ⇒ 宿主同样弹表单（k 卡按上下文任务号去重）").isTrue();
+		assertThat(capturedPending().getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(7L));
 	}
 
 	@Test
@@ -338,7 +343,7 @@ class DefinitionSelectionFormTest {
 				history());
 
 		assertThat(parked).isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -349,7 +354,7 @@ class DefinitionSelectionFormTest {
 				history());
 
 		assertThat(parked).isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -363,7 +368,7 @@ class DefinitionSelectionFormTest {
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("同一任务已挂过宿主表单 ⇒ 不重复挂起").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -374,7 +379,7 @@ class DefinitionSelectionFormTest {
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("非 park 装配（阻塞式等待）不引入新中断路径").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
 	// ── ④ 目录空 / 读取失败 / 超上限：不得生成空表单 ─────────────────────────
@@ -387,7 +392,7 @@ class DefinitionSelectionFormTest {
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("目录为空 ⇒ 不生成空表单（走既有失败恢复）").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -401,21 +406,23 @@ class DefinitionSelectionFormTest {
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("目录读取失败 ⇒ 不生成空表单").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
-	void catalogBeyondTheFlatOptionLimitNeverProducesAPartialForm() {
+	void catalogBeyondTheFixedFilterOptionLimitStillProducesTheFullForm() {
 		this.catalogEntries.clear();
-		for (int i = 0; i < GenerativeFormRules.MAX_OPTIONS + 1; i++) {
+		for (int i = 0; i < FormOptionSource.MAX_SOURCE_OPTIONS + 10; i++) {
 			this.catalogEntries.add(new SlotDefinition("DEF_" + i, "定义 " + i, List.of()));
 		}
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
-		assertThat(parked).as("超出平铺上限 ⇒ 不生成残缺表单（宁可交回既有路径）").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		assertThat(parked).as("选择表单承载完整目录，不按固定筛选下拉的 50 项预算截断").isTrue();
+		JsonNode field = parse(capturedPending().getArguments()).path("form").path("fields").get(0);
+		assertThat(field.path("options")).hasSize(FormOptionSource.MAX_SOURCE_OPTIONS + 10);
+		assertThat(field.path("defaultValue")).hasSize(FormOptionSource.MAX_SOURCE_OPTIONS + 10);
 	}
 
 	// ── ⑤ 挂起写失败：不留"看不见的待决条目"（否则续跑会被 PENDING_UNRESOLVED 卡死） ──
@@ -423,7 +430,7 @@ class DefinitionSelectionFormTest {
 	@Test
 	void parkWriteFailureConvergesTheEntryInsteadOfLeavingItPending() {
 		org.mockito.Mockito.doThrow(new IllegalStateException("redis down")).when(this.store)
-			.saveSuspended(anyString(), any(), any(), any(), any(), any());
+			.saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
@@ -444,7 +451,7 @@ class DefinitionSelectionFormTest {
 	@Test
 	void rejectedModelSelectionFormDoesNotSkipHostSelectionCard() {
 		PendingToolCall modelForm = entry("call-model-select", GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.REJECTED);
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(modelForm), history());
@@ -460,12 +467,12 @@ class DefinitionSelectionFormTest {
 	}
 
 	@Test
-	void generalClarifyInSameBatchDoesNotSkipHostSelectionCard() {
-		PendingToolCall clarify = entry("call-clarify", GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"scenario\":\"CLARIFY\",\"title\":\"补充\",\"fields\":[]}}",
+	void modelFormInSameBatchDoesNotSkipHostSelectionCard() {
+		PendingToolCall modelForm = entry("call-model-form", GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(clarify), history());
+		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(modelForm), history());
 
 		assertThat(parked).isTrue();
 		@SuppressWarnings("unchecked")
@@ -478,9 +485,9 @@ class DefinitionSelectionFormTest {
 	}
 
 	@Test
-	void modelFormSquattingHostIdWithGeneralClarifyOkStillPopsHostSelectionCard() {
+	void modelFormSquattingHostIdOkStillPopsHostSelectionCard() {
 		PendingToolCall squat = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"scenario\":\"CLARIFY\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(squat), history());
@@ -494,7 +501,7 @@ class DefinitionSelectionFormTest {
 	@Test
 	void modelFormSquattingHostIdAndRejectedStillPopsHostSelectionCard() {
 		PendingToolCall squat = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.REJECTED);
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(squat), history());
@@ -508,14 +515,14 @@ class DefinitionSelectionFormTest {
 	@Test
 	void realHostFormWithResolvedOkDoesNotPopASecondCard() {
 		PendingToolCall host = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 		host.setHostIssued(true);
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(host), history());
 
 		assertThat(parked).as("真实宿主卡已成功结算 ⇒ 不重复挂卡").isFalse();
-		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any());
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
 	// ── ⑥ 提交值直接保存：不读旧槽位，空值/保存失败不出筛选卡 ────────────────
@@ -562,7 +569,7 @@ class DefinitionSelectionFormTest {
 
 	private static PendingToolCall submittedForm(List<String> codes) {
 		PendingToolCall pending = entry("call-form", GenerativeFormRules.TOOL_NAME,
-				"{\"form\":{\"scenario\":\"CLARIFY\",\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 		String joined = String.join(",", codes.stream().map(code -> "\"" + code + "\"").toList());
 		pending.setResultText("{\"defCodes\":[" + joined + "]}");
@@ -574,7 +581,8 @@ class DefinitionSelectionFormTest {
 	private PendingToolCall capturedPending() {
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<PendingToolCall>> captor = ArgumentCaptor.forClass(List.class);
-		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(), captor.capture(),
+		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), captor.capture(),
 				any(), eq(this.codec), org.mockito.ArgumentMatchers.isNull());
 		assertThat(captor.getValue()).hasSize(1);
 		return captor.getValue().get(0);

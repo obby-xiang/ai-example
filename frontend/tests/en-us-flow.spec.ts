@@ -33,15 +33,11 @@ const api = vi.hoisted(() => ({
   cancel: vi.fn(),
   deleteHistory: vi.fn(),
   confirm: vi.fn(),
-  feedbackSubmit: vi.fn(),
-  uploadFormAttachment: vi.fn(),
-  formOptionSource: vi.fn()
+  feedbackSubmit: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({
-  aiApi: api,
-  uploadFormAttachment: api.uploadFormAttachment,
-  formOptionSource: api.formOptionSource
+  aiApi: api
 }))
 
 const stubs = {

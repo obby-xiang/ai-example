@@ -388,9 +388,6 @@
         "expired": "已失效",
         "unrecoverable": "不可恢复"
       },
-      "scenario": {
-        "clarify": "信息确认"
-      },
       "purpose": {
         "selectDefinitions": "选择配置项"
       },
@@ -413,12 +410,9 @@
       "submit": "提交",
       "submitting": "提交中…",
       "notRetryable": "该表单已无法继续提交，请取消后让 AI 重新发起",
-      "unsupportedType": "字段「{label}」的类型暂不支持，未渲染。请让 AI 重新发起表单。",
-      "cascadeCleared": "已清空「{fields}」（新条件下不再适用）",
       "hintSeparator": "；",
       "hint": {
-        "required": "必填",
-        "format": "格式：{format}"
+        "required": "必填"
       },
       "formats": {
         "email": "电子邮箱",
@@ -426,48 +420,14 @@
         "url": "网址",
         "idcard": "身份证号"
       },
-      "types": {
-        "text": "文本",
-        "number": "数字",
-        "boolean": "是否",
-        "date": "日期",
-        "enum": "单选",
-        "multi_select": "多选",
-        "attachment": "附件"
-      },
-      "attachment": {
-        "choose": "选择文件",
-        "hint": "支持 png/jpg/webp/pdf/txt/csv/xlsx，单件不超过 5MB",
-        "uploading": "上传中…",
-        "remove": "删除",
-        "failed": "附件上传失败，请重试",
-        "unknownName": "已上传附件"
-      },
       "cardError": "表单提交未完成，填写内容仍保留。请核对后重新提交；若仍失败，请取消后让 AI 重新发起。",
       "errors": {
         "VALUE_REQUIRED_MISSING": "「{label}」为必填项",
-        "VALUE_TOO_SHORT": "「{label}」过短（至少 {min} 字符）",
         "VALUE_TOO_LONG": "「{label}」过长（上限 {limit} 字符）",
-        "VALUE_FORMAT_MISMATCH": "「{label}」不符合 {format} 格式",
-        "VALUE_OUT_OF_RANGE": "「{label}」超出允许范围",
-        "VALUE_STEP_MISMATCH": "「{label}」必须按步长取值",
-        "FIELD_STEP_INVALID": "「{label}」的步长设置不可用，请重新生成表单",
-        "FIELD_NUMBER_BOUND_INVALID": "「{label}」的数值范围设置不可用，请重新生成表单",
-        "VALUE_NOT_INTEGER": "「{label}」必须是整数",
-        "VALUE_TOO_FEW_ITEMS": "「{label}」选择过少（至少 {min} 项）",
-        "VALUE_TOO_MANY_ITEMS": "「{label}」选择过多（最多 {max} 项）",
         "VALUE_OUT_OF_OPTIONS": "「{label}」的取值不在选项内",
         "VALUE_DUPLICATE": "「{label}」的取值不得重复",
         "VALUE_TYPE_MISMATCH": "「{label}」的取值类型不符",
-        "VALUE_ATTACHMENT_ID_INVALID": "「{label}」的附件无效，请重新上传",
         "RESULT_UNKNOWN_FIELD": "存在表单之外的字段",
-        "ATTACHMENT_NOT_FOUND": "「{label}」的附件不存在或已过期，请重新上传",
-        "ATTACHMENT_FORBIDDEN": "「{label}」的附件不属于当前表单，请重新上传",
-        "ATTACHMENT_CONSUMED": "「{label}」的附件已被使用，请重新上传",
-        "ATTACHMENT_UNAVAILABLE": "「{label}」的附件校验暂不可用，请稍后重试",
-        "ATTACHMENT_UPLOAD_FAILED": "「{label}」上传失败，请重试",
-        "ATTACHMENT_TOO_LARGE": "「{label}」附件不能超过 5MB，请压缩后重试",
-        "ATTACHMENT_TYPE_UNSUPPORTED": "「{label}」不支持该文件类型，仅支持 png/jpg/webp/pdf/txt/csv/xlsx",
         "UNKNOWN_ERROR": "表单提交未完成，填写内容仍保留。请核对后重新提交；若仍失败，请取消后让 AI 重新发起。"
       }
     },

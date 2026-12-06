@@ -332,7 +332,7 @@ public final class TranscriptEntries {
      * 标题渲染，而不是退回工具名；内部明细不随历史新暴露。
      *
      * <p>{@code submittedValues} 只在<b>成功终态</b>的前端工具结果上写：结果原文必须是<b>整段</b>完整
-     * JSON 文档且根节点是对象，值就是那段原文。普通文本、坏 JSON、尾随内容（含附件元数据后缀）、
+     * JSON 文档且根节点是对象，值就是那段原文。普通文本、坏 JSON、尾随内容、
      * 数组、字符串、数字、布尔与 {@code null} 都不代表提交值，一律省略该键。
      *
      * <p>两端职责：后端唯一 JSON 能力是 {@link AiJsonUtils#OBJECT_MAPPER}（这里派生带
@@ -399,7 +399,6 @@ public final class TranscriptEntries {
      *
      * <p>只有对象能承载"提交值"；数组、标量与 {@code null} 不是表单值，坏 JSON 与普通文本同理。
      * 校验必须覆盖整段原文：{@code readTree} 只认首个根节点，对象后附另一个 JSON 或说明文本
-     * （GF 附件路径会在值后追加元数据后缀，见 {@code GenerativeFormGuard#attachmentMetadata}）
      * 都会被它漏过。故用 {@link AiJsonUtils#OBJECT_MAPPER} 派生、启用
      * {@link DeserializationFeature#FAIL_ON_TRAILING_TOKENS} 的 {@link ObjectReader} 做完整文档校验；
      * 不可解析属正常输入而非错误，故不记录异常。

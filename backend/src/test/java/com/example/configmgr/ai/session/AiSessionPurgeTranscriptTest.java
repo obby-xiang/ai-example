@@ -5,8 +5,6 @@ import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.file.FileStorageService;
-import com.example.configmgr.ai.form.FormAttachmentStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.data.redis.core.RedisCallback;
@@ -35,7 +33,7 @@ class AiSessionPurgeTranscriptTest {
 
 	private final AiSessionPurgeService service = new AiSessionPurgeService(this.redis, mock(RunStore.class),
 			mock(SessionGate.class), mock(CancellationRegistry.class), mock(ChatMemoryRepository.class),
-			mock(FormAttachmentStore.class), mock(FileStorageService.class), mock(SessionPurgeDatabase.class),
+			mock(SessionPurgeDatabase.class),
 			mock(SessionPurgeGuard.class), mock(SessionPurgePendingStore.class), new AiProperties(), Duration.ZERO);
 
 	@Test

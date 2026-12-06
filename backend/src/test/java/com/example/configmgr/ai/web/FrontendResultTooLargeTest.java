@@ -3,6 +3,7 @@ package com.example.configmgr.ai.web;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
+import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -97,6 +98,97 @@ class FrontendResultTooLargeTest {
 		verify(this.runStore, never()).putPending(anyString(), any());
 		assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
 		assertThat(pending.getResultText()).isNull();
+	}
+
+	@Test
+	void legalMaximumSelectionResultPassesTheExtendedSizeGate() throws Exception {
+		SelectionFixture fixture = maximumLegalSelection();
+		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
+				PendingToolCall.PENDING);
+		pending.setArguments(fixture.arguments());
+		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("test-instance");
+		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), any()))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
+					settled(PendingToolCall.FRONTEND_RESULT), true, null));
+		String result = fixture.result();
+		assertThat(result.length()).isGreaterThan(this.limit);
+		var values = this.objectMapper.readTree(result);
+		var ordinary = this.objectMapper.createObjectNode();
+		ordinary.set("defCodes", values.get("defCodes"));
+		assertThat(ordinary.toString()).as("普通字段恰好 8000 字符").hasSize(GenerativeFormRules.MAX_RESULT_CHARS);
+		assertThat(values.path("definitionDisplaySnapshot")).as("快照覆盖全部 1000 行")
+			.hasSize(GenerativeFormRules.MAX_SNAPSHOT_ROWS);
+		assertThat(new com.example.configmgr.ai.form.GenerativeFormGuard()
+			.inspectResult(fixture.arguments(), result).issues())
+			.as("合法普通 8000 + 1000 行快照必须通过真实规则复核").isEmpty();
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(body("r-1", "c-1", result)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.truncated").value(false));
+
+		verify(this.gate).submitFrontendResult("r-1", "c-1", result, null, false, null, null);
+	}
+
+	@Test
+	void selectionCombinedBudgetAcceptsExactlyTheLimitAndRejectsOneCharacterOver() throws Exception {
+		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
+				PendingToolCall.PENDING);
+		pending.setArguments(selectionForm());
+		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("test-instance");
+		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), any()))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
+					settled(PendingToolCall.FRONTEND_RESULT), true, null));
+		int extended = this.limit + GenerativeFormRules.MAX_SNAPSHOT_CHARS + 32;
+		String atLimit = "{\"definitionDisplaySnapshot\":[\"" + "A".repeat(extended - 34) + "\"]}";
+		assertThat(atLimit).hasSize(extended);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(body("r-1", "c-1", atLimit)))
+			.andExpect(status().isOk());
+		String over = "{\"definitionDisplaySnapshot\":[\"" + "A".repeat(extended - 33) + "\"]}";
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(body("r-1", "c-1", over)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"))
+			.andExpect(jsonPath("$.limit").value(extended));
+	}
+
+	private static String selectionForm() {
+		return "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\","
+				+ "\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"
+				+ "\"options\":[{\"value\":\"CURRENCY\"}]}]}}";
+	}
+
+	/**
+	 * 合法上限组合：普通字段恰好 8KB（120 个已选成员）+ 1000 行最大字段宽度快照
+	 * （全部 code ≤64，120 行已选、880 行未选）；表单 options 覆盖全部 1000 行。
+	 */
+	private static SelectionFixture maximumLegalSelection() {
+		java.util.List<String> selected = new java.util.ArrayList<>();
+		for (int index = 0; index < 119; index++) {
+			selected.add(String.format("%03d", index) + "C".repeat(61));
+		}
+		selected.add(String.format("%03d", 119) + "C".repeat(7));
+		java.util.List<String> all = new java.util.ArrayList<>(selected);
+		for (int index = 120; index < GenerativeFormRules.MAX_SNAPSHOT_ROWS; index++) {
+			all.add(String.format("U%03d", index) + "C".repeat(12));
+		}
+		String options = String.join(",", all.stream().map(code -> "{\"value\":\"" + code + "\"}").toList());
+		String defCodes = String.join(",", selected.stream().map(code -> "\"" + code + "\"").toList());
+		String rows = String.join(",", all.stream().map(code -> "{\"code\":\"" + code
+				+ "\",\"name\":\"" + "N".repeat(128) + "\",\"level\":\"" + "L".repeat(16)
+				+ "\",\"description\":\"" + "D".repeat(512) + "\",\"selected\":" + selected.contains(code) + "}")
+			.toList());
+		String arguments = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\","
+				+ "\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[" + options + "]}]}}";
+		return new SelectionFixture(arguments,
+				"{\"defCodes\":[" + defCodes + "],\"definitionDisplaySnapshot\":[" + rows + "]}");
+	}
+
+	private record SelectionFixture(String arguments, String result) {
 	}
 
 	@Test

@@ -202,19 +202,19 @@ function pendingConfirm(toolCallId = 'c6', extra: Record<string, unknown> = {}) 
 /* ── GF 夹具（A3/A4）：三字段 = text / enum / boolean，默认值全部与草稿不同 ───── */
 
 const FORM_SPEC = {
-  scenario: 'FILTER',
+  purpose: 'SELECT_DEFINITIONS',
   title: '筛选导出',
-  fields: [
-    { key: 'currency', label: '币种', type: 'text', required: true, defaultValue: 'USD' },
-    {
-      key: 'region', label: '区域', type: 'enum', required: true, defaultValue: 'CN',
-      options: [{ value: 'CN', label: '中国' }, { value: 'US', label: '美国' }]
-    },
-    { key: 'includeArchived', label: '含归档', type: 'boolean', defaultValue: false }
-  ]
+  fields: [{
+    key: 'defCodes',
+    label: '配置项',
+    type: 'multi_select',
+    required: true,
+    options: [{value: 'A', label: '甲'}, {value: 'B', label: '乙'}, {value: 'ZZ', label: '草稿'}],
+    defaultValue: ['A']
+  }]
 }
 
-const DRAFT_VALUES = { currency: 'CURRENCY', region: 'US', includeArchived: true }
+const DRAFT_VALUES = {defCodes: ['ZZ']}
 
 function gfEntry(toolCallId = 'gf-1', form: unknown = FORM_SPEC, extra: Record<string, unknown> = {}) {
   return {
@@ -412,7 +412,7 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
  * ══════════════════════════════════════════════════════════════════════════════ */
 
 describe('A3（R-09 · P0）：表单半填刷新后逐值相等', () => {
-  it('三字段逐值相等：text / enum / boolean=true（不是 schema 默认的 false）', async () => {
+  it('选择草稿逐值相等：defCodes 草稿不是 schema 默认值', async () => {
     const store = await freshStoreClean()
     store.sessionId = SESSION
     api.history.mockResolvedValue({ sessionId: SESSION, count: 2, messages: gfHistory() })
@@ -433,8 +433,7 @@ describe('A3（R-09 · P0）：表单半填刷新后逐值相等', () => {
     expect(form?.toolCallId).toBe('gf-1')
     expect(form?.status).toBe('filling')
     expect(form?.values).toEqual(DRAFT_VALUES)
-    expect(form?.values.includeArchived).toBe(true)
-    expect(typeof form?.values.includeArchived).toBe('boolean')
+    expect(form?.values.defCodes).toEqual(['ZZ'])
     expect(visiblePendingIds(store)).toEqual(['gf-1'])
     expect(store.suspended).toBe(true)
 
@@ -457,7 +456,7 @@ describe('A3（R-09 · P0）：表单半填刷新后逐值相等', () => {
       runId: 'run-a3b', snapshotStatus: 'SUSPENDED', awaitingExternal: true, pendingEntries: [gfEntry('gf-1')]
     }))
     sessionStorage.setItem(formDraftKey('gf-1'), JSON.stringify(DRAFT_VALUES))
-    sessionStorage.setItem(formDraftKey('gf-OTHER'), JSON.stringify({ currency: 'OTHER' }))
+    sessionStorage.setItem(formDraftKey('gf-OTHER'), JSON.stringify({defCodes: ['OTHER']}))
 
     await store.loadHistory()
 
@@ -469,9 +468,7 @@ describe('A3（R-09 · P0）：表单半填刷新后逐值相等', () => {
     for (const key of Object.keys(DRAFT_VALUES)) {
       expect(values[key]).not.toEqual(defaults.get(key))
     }
-    expect(values.currency).toBe('CURRENCY') // 默认 USD 被草稿覆盖
-    expect(values.region).toBe('US') // 默认 CN 被草稿覆盖
-    expect(values.includeArchived).toBe(true) // 默认 false 被草稿覆盖
+    expect(values.defCodes).toEqual(['ZZ']) // 默认 ['A'] 被草稿覆盖
     // 别的 toolCallId 的草稿不串味
     expect(JSON.stringify(values)).not.toContain('OTHER')
   }, 20_000)
@@ -491,8 +488,8 @@ describe('A3（R-09 · P0）：表单半填刷新后逐值相等', () => {
     expect(api.frontendToolResult).not.toHaveBeenCalled() // 未提交 ⇒ 零回灌
     expect(api.chat).not.toHaveBeenCalled()
     const mirror = JSON.stringify(readMirrorFixture(SESSION) ?? {})
-    expect(mirror).not.toContain('CURRENCY') // 草稿永不入镜像/历史
-    expect(JSON.stringify(store.messages)).not.toContain('CURRENCY')
+    expect(mirror).not.toContain('ZZ') // 草稿永不入镜像/历史
+    expect(JSON.stringify(store.messages)).not.toContain('ZZ')
   }, 20_000)
 })
 
@@ -518,11 +515,9 @@ describe('A4（R-08 · P1）：GF 挂起中刷新的结构重建与提交后续�
     expect(form).not.toBeNull()
     expect(form?.form.title).toBe('筛选导出')
     expect(form?.form.fields.map((field) => [field.key, field.label, field.type])).toEqual([
-      ['currency', '币种', 'text'],
-      ['region', '区域', 'enum'],
-      ['includeArchived', '含归档', 'boolean']
+      ['defCodes', '配置项', 'multi_select']
     ])
-    expect(form?.form.fields[1]?.options?.map((option) => option.value)).toEqual(['CN', 'US'])
+    expect(form?.form.fields[0]?.options?.map((option) => option.value)).toEqual(['A', 'B', 'ZZ'])
     expect(form?.error).toBeNull()
     expect(form?.fieldErrors).toEqual([])
     // 结构上不存在任何"倒计时/到期"字段：去超时裁决后表单只认结局帧与用户取消

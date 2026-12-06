@@ -327,7 +327,7 @@ class ToolDefinitionOverridesTest {
             assertTrue(description.contains("创建不等于执行"), description);
         }
 
-        assertEquals("2026-12-06.1", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
+        assertEquals("2026-12-06.2", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
     }
 
     private static String createTaskDescriptionFromYaml() {

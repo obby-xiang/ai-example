@@ -28,45 +28,6 @@
   "convergence": {
     "maxCallsPerTurn": 6
   },
-  "optionSourcesNote": "`optionsFrom.sourceId` 样例返回的唯一取数点（批次4 后端D）。`definitions` = 配置定义枚举：父值 = 层级（GLOBAL/REGION/PROJECT），选项 = 该层级的配置定义（value=定义编码，label=定义名称，取自 DataSeedRunner 的种子定义）。桩的解析器（stub-upstream.mjs 的 optionSourceOptions）只认这里的层级键：空/未知父值返回空列表，**不**回退成全部层级的并集，也不允许 ALL/* 一类通配键（自检 ⑨-h 断言）。`definition_fields`（父值 = 定义编码 → 字段）的选项在业务数据里，桩不伪造。",
-  "optionSources": {
-    "definitions": {
-      "GLOBAL": [
-        {
-          "value": "CURRENCY",
-          "label": "货币字典"
-        },
-        {
-          "value": "DOC_TYPE",
-          "label": "单据类型"
-        },
-        {
-          "value": "APPROVE_ROLE",
-          "label": "审批角色"
-        }
-      ],
-      "REGION": [
-        {
-          "value": "TAX_RATE",
-          "label": "税率配置"
-        }
-      ],
-      "PROJECT": [
-        {
-          "value": "PROJ_PARAM",
-          "label": "项目参数"
-        },
-        {
-          "value": "PROJ_APPROVE",
-          "label": "项目审批流"
-        },
-        {
-          "value": "PROJ_PRICE",
-          "label": "项目价格表"
-        }
-      ]
-    }
-  },
   "usageShapes": {
     "note": "上下文统计与压缩专项 §5.8 的 usage 形状表（E2E-CTX-1..4 的唯一取数点）。`last` = 改造前桩就发的基线（逐字节不变）；`repeat` = 每块重复同一份；`zero-last` = 中间真值 + 末块 0/0/0；`none` = 整轮不发。verify-e2e.ps1 读同一份文件，桩与用例因此不会漂移。",
     "last": {
@@ -199,26 +160,6 @@
         "note": "路由 GF-DEEP-LINKAGE：四层依赖 ⇒ 超 MAX_LINKAGE_DEPTH",
         "cases": [
           "G-13"
-        ]
-      },
-      "gf-options-from": {
-        "layer": "stub",
-        "value": "route",
-        "default": 0,
-        "note": "路由 GF-OPTIONS-FROM：optionsFrom/defaultFrom",
-        "cases": [
-          "G-11",
-          "G-12"
-        ]
-      },
-      "gf-attachment": {
-        "layer": "stub",
-        "value": "route",
-        "default": 0,
-        "note": "路由 GF-ATTACHMENT：附件两段式",
-        "cases": [
-          "G-14",
-          "G-15"
         ]
       },
       "gf-longtext": {
@@ -585,7 +526,7 @@
     },
     {
       "id": "GF-SEVEN-TYPES",
-      "note": "G-07/G-18 的底座：七型全覆盖（text/number/boolean/date/enum/multi_select/attachment）。attachment 的值由用户上传产生，故不得带 defaultValue（GenerativeFormRules:749）。",
+      "note": "G-07/G-18 的底座：text/number/boolean/date/enum/multi_select 字段形状。",
       "match": {
         "messageAny": [
           "gf-seven-types"
@@ -652,11 +593,6 @@
                   "label": "B"
                 }
               ]
-            },
-            {
-              "key": "f_file",
-              "label": "附件",
-              "type": "attachment"
             }
           ]
         }
@@ -810,162 +746,6 @@
                 "key": "c",
                 "op": "notEmpty"
               }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "GF-OPTIONS-FROM",
-      "note": "G-11/G-12 的底座：B 的选项走 optionsFrom 静态映射（dependsOn=region），C 的初值走 defaultFrom。sourceId 只允许注册值 definition_fields / definitions（闭集与产品 GenerativeFormRules.OPTION_SOURCE_IDS 一致）。",
-      "match": {
-        "messageAny": [
-          "gf-options-from"
-        ],
-        "requiresTools": [
-          "generative_form"
-        ]
-      },
-      "tool": "generative_form",
-      "arguments": {
-        "form": {
-          "scenario": "FILTER",
-          "purpose": "GENERAL_CLARIFY",
-          "title": "级联选项",
-          "fields": [
-            {
-              "key": "region",
-              "label": "区域",
-              "type": "enum",
-              "required": true,
-              "options": [
-                {
-                  "value": "XN",
-                  "label": "XN"
-                },
-                {
-                  "value": "HD",
-                  "label": "HD"
-                }
-              ]
-            },
-            {
-              "key": "city",
-              "label": "城市",
-              "type": "enum",
-              "optionsFrom": {
-                "dependsOn": "region",
-                "map": {
-                  "XN": [
-                    {
-                      "value": "XA",
-                      "label": "XA"
-                    }
-                  ],
-                  "HD": [
-                    {
-                      "value": "HD1",
-                      "label": "HD1"
-                    }
-                  ]
-                }
-              }
-            },
-            {
-              "key": "amount",
-              "label": "金额",
-              "type": "number",
-              "defaultFrom": {
-                "dependsOn": "region",
-                "map": {
-                  "XN": 10,
-                  "HD": 20
-                }
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "GF-DEFINITION-OPTIONS",
-      "note": "批次4 后端D 的底座：optionsFrom.sourceId=definitions（父值 = 层级 → 该层级的配置定义，供先选一个配置项）。样例返回 = optionSources.definitions（唯一取数点）；空 / 未知父值必须是空列表，不得回退全量。",
-      "match": {
-        "messageAny": [
-          "gf-definition-options"
-        ],
-        "requiresTools": [
-          "generative_form"
-        ]
-      },
-      "tool": "generative_form",
-      "arguments": {
-        "form": {
-          "scenario": "FILTER",
-          "purpose": "GENERAL_CLARIFY",
-          "title": "选择配置项",
-          "fields": [
-            {
-              "key": "level",
-              "label": "层级",
-              "type": "enum",
-              "required": true,
-              "options": [
-                {
-                  "value": "GLOBAL",
-                  "label": "全局"
-                },
-                {
-                  "value": "REGION",
-                  "label": "区域"
-                },
-                {
-                  "value": "PROJECT",
-                  "label": "项目"
-                }
-              ]
-            },
-            {
-              "key": "definition",
-              "label": "配置项",
-              "type": "enum",
-              "required": true,
-              "optionsFrom": {
-                "dependsOn": "level",
-                "sourceId": "definitions"
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "GF-ATTACHMENT",
-      "note": "G-14/G-15 的底座：附件两段式上传（第一段发 POST /api/ai/form/attachments 拿 fileId，回灌只带 fileId）。",
-      "match": {
-        "messageAny": [
-          "gf-attachment"
-        ],
-        "requiresTools": [
-          "generative_form"
-        ]
-      },
-      "tool": "generative_form",
-      "arguments": {
-        "form": {
-          "scenario": "CLARIFY",
-          "title": "附件交接",
-          "fields": [
-            {
-              "key": "sheet",
-              "label": "数据文件",
-              "type": "attachment",
-              "required": true
-            },
-            {
-              "key": "memo",
-              "label": "说明",
-              "type": "text"
             }
           ]
         }

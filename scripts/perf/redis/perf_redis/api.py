@@ -51,7 +51,6 @@ class ApiClient:
     # ------------------------------------------------------------------ core
     def _request(self, operation: str, method: str, path: str, *, with_identity: bool = True,
                  json_body: Optional[object] = None, params: Optional[Dict[str, object]] = None,
-                 files: Optional[Dict[str, object]] = None, data: Optional[Dict[str, object]] = None,
                  headers: Optional[Dict[str, str]] = None,
                  timeout: Optional[float] = None) -> Dict[str, object]:
         request_headers: Dict[str, str] = {}
@@ -74,8 +73,6 @@ class ApiClient:
                 "headers": request_headers,
                 "json": json_body,
                 "params": params,
-                "files": files,
-                "data": data,
             }
             if timeout_seconds is not None:
                 import httpx
@@ -156,7 +153,7 @@ class ApiClient:
                 }
                 for item in runs if isinstance(item, dict)
             ] if isinstance(runs, list) else []
-            for key in ("database", "memory", "transcript", "context", "attachments", "session"):
+            for key in ("database", "memory", "transcript", "context", "session"):
                 value = data.get(key)
                 if isinstance(value, dict):
                     out[key] = value
@@ -258,12 +255,6 @@ class ApiClient:
                 out["entries"] = len(data)
                 out["messageIds"] = [item.get("messageId") for item in data if isinstance(item, dict)]
             return out
-        if operation == "upload_attachment":
-            if isinstance(data, dict):
-                out["fileId"] = data.get("fileId")
-                out["fileName"] = data.get("fileName")
-                out["size"] = data.get("size")
-            return out
         if operation == "tenants":
             if isinstance(data, list):
                 out["tenants"] = [
@@ -336,19 +327,6 @@ class ApiClient:
 
     def kb_reload(self, timeout: Optional[float] = None) -> Dict[str, object]:
         return self._request("kb_reload", "POST", "/api/ai/kb/reload", timeout=timeout)
-
-    def upload_attachment(self, run_id: str, tool_call_id: str, session_id: str,
-                          field_key: str, filename: str, content: bytes,
-                          content_type: str = "text/plain") -> Dict[str, object]:
-        files = {"file": (filename, content, content_type)}
-        data = {
-            "runId": run_id,
-            "toolCallId": tool_call_id,
-            "sessionId": session_id,
-            "fieldKey": field_key,
-        }
-        return self._request("upload_attachment", "POST", "/api/ai/form/attachments",
-                             files=files, data=data)
 
     def feedback_create(self, message_id: str, session_id: str, rating: int = 1) -> Dict[str, object]:
         return self._request("feedback_create", "POST", "/api/ai/feedback",

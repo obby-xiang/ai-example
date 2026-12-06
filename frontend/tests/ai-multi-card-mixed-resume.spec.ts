@@ -80,7 +80,13 @@ function formEntry(toolCallId: string): AiRunCurrentEntry {
     entryStatus: 'PENDING',
     kind: 'FRONTEND',
     name: 'generative_form',
-    arguments: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
+    arguments: JSON.stringify({ form: {
+      purpose: 'SELECT_DEFINITIONS',
+      fields: [{
+        key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+        options: [{value: 'A', label: '甲'}]
+      }]
+    } }),
     req: true
   }
 }
@@ -431,7 +437,13 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
       type: 'frontend_tool_request',
       toolCallId: 'g2',
       name: 'generative_form',
-      args: JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } }),
+      args: JSON.stringify({ form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{
+          key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+          options: [{value: 'A', label: '甲'}]
+        }]
+      } }),
       runId: 'run-1',
       seq: '6'
     })

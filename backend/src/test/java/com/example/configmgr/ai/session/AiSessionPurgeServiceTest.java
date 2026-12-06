@@ -1,8 +1,6 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.form.FormAttachmentStore;
-import com.example.configmgr.ai.form.RedisFormAttachmentStore;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
@@ -19,9 +17,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
-import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
-import com.example.configmgr.file.FileStorageService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
@@ -30,8 +26,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.connection.RedisClusterNode;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -55,10 +49,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 会话销毁的编排/存储语义（真 RunStore + 真 Redis 记忆仓储 + 真附件登记簿 + H2 + 进程内 Redis 替身）。
+ * 会话销毁的编排/存储语义（真 RunStore + 真 Redis 记忆仓储 + H2 + 进程内 Redis 替身）。
  *
  * <p>覆盖用户裁决的验收面：A/B 只删 A、合法号前缀相邻安全、业务数据全在、重复删除幂等、
- * 枚举失败不半删、Redis 部分失败如实且可重试、附件只按登记路径删、feedback/chat 删除、
+ * 枚举失败不半删、Redis 部分失败如实且可重试、feedback/chat 删除、
  * 活跃 run 先取消且 13 键延后、销毁后记忆不被写回、本地镜像/草稿给出客户端清理指令。
  */
 class AiSessionPurgeServiceTest {
@@ -115,8 +109,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(result.errors()).isEmpty();
 		assertThat(result.deferred()).isEmpty();
 		assertThat(result.databaseDeleted().feedbackRows()).isEqualTo(1);
-		assertThat(result.attachments().registrationsDeleted()).isEqualTo(1);
-		assertThat(result.attachments().filesDeleted()).isEqualTo(1);
 		assertThat(result.clientCleanup().mirrorKey())
 			.as("镜像键形与身份段一致").isEqualTo("ai-mirror:" + TENANT_A + ":" + USER_A + ":" + SESSION_A);
 
@@ -149,8 +141,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.store.get("run-a")).isNull();
 		assertThat(this.fixture.store.sessionCurrentRunId(SESSION_A)).isNull();
 		assertThat(countFeedback(SESSION_A)).isZero();
-		assertThat(this.fixture.attachments.find(this.fixture.attachmentA.fileId())).isNull();
-		assertThat(Files.exists(this.fixture.fileA)).isFalse();
 
 		// B 的 AI 数据一条都没动
 		for (String key : thirteenKeys("run-b")) {
@@ -163,8 +153,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.zsets.getOrDefault(runListIndexKey(), java.util.Map.of()))
 			.as("B 的 run 仍在身份索引里").containsKey("run-b");
 		assertThat(countFeedback(SESSION_B)).isEqualTo(1);
-		assertThat(this.fixture.attachments.find(this.fixture.attachmentB.fileId())).isNotNull();
-		assertThat(Files.exists(this.fixture.fileB)).isTrue();
 
 		// 业务面：键、文件、表都不得被碰
 		for (String key : businessKeys()) {
@@ -377,7 +365,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(second.errors()).isEmpty();
 		assertThat(second.deferred()).isEmpty();
 		assertThat(second.databaseDeleted().feedbackRows()).isZero();
-		assertThat(second.attachments().registrationsDeleted()).isZero();
 	}
 
 	// ── 失败口径：枚举失败不半删；部分失败如实可重试 ─────────────────────────
@@ -400,7 +387,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-a"));
 		assertThat(this.fixture.fake.hashes).containsKey(this.fixture.store.contextKey(SESSION_A));
 		assertThat(countFeedback(SESSION_A)).isEqualTo(1);
-		assertThat(Files.exists(this.fixture.fileA)).isTrue();
 		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.guard.keyFor(SESSION_A));
 		assertThat(this.fixture.pendingStore.current(SESSION_A))
 			.as("枚举失败必须保留 durable 台账（可重试），但不得装守卫").isNotNull();
@@ -427,7 +413,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(retry.errors()).isEmpty();
 		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
 		assertThat(this.fixture.fake.hashes).doesNotContainKey(RunStore.CONTEXT_PREFIX + SESSION_A);
-		assertThat(Files.exists(this.fixture.fileA)).isFalse();
 	}
 
 	// ── 活跃 run：取消一次 + 13 键延后 + 终态后补删 ─────────────────────────
@@ -554,8 +539,8 @@ class AiSessionPurgeServiceTest {
 			}
 		};
 		AiSessionPurgeService service = new AiSessionPurgeService(this.fixture.fake.redis, this.fixture.store,
-				this.fixture.gate, this.fixture.cancellations, this.fixture.memory, this.fixture.attachments,
-				this.fixture.files, failing, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties, Duration.ZERO);
+				this.fixture.gate, this.fixture.cancellations, this.fixture.memory,
+				failing, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties, Duration.ZERO);
 
 		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
 
@@ -569,7 +554,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-a"));
 		assertThat(this.fixture.fake.hashes).containsKey(this.fixture.store.contextKey(SESSION_A));
 		assertThat(countFeedback(SESSION_A)).isEqualTo(1);
-		assertThat(Files.exists(this.fixture.fileA)).isTrue();
 		assertThat(this.fixture.pendingStore.current(SESSION_A))
 			.as("H2 失败是 durable 失败事实：台账必须保留（可重试），attempts 已记一次").isNotNull();
 		assertThat(this.fixture.pendingStore.current(SESSION_A).attempts()).isPositive();
@@ -577,69 +561,14 @@ class AiSessionPurgeServiceTest {
 			.containsKey(this.fixture.guard.keyFor(SESSION_A));
 	}
 
-	// ── 附件相对键：删前/删后必须同一条 resolve 后的真实路径 ─────────────────
-
-	@Test
-	void relativeStorageKeyDeleteFailureIsReportedAndRegistrationIsKept() throws Exception {
-		Path base = this.tempDir.resolve("relative-store");
-		Files.createDirectories(base);
-		Path realFile = base.resolve("att-rel.pdf");
-		Files.writeString(realFile, "relative-attachment");
-		AppProperties app = new AppProperties();
-		app.getFile().setStoragePath(base.toString());
-		// delete 不真正删：模拟权限/占用等失败，但不依赖 Windows 权限。
-		FileStorageService failing = new FileStorageService(app) {
-			@Override
-			public void delete(String keyOrPath) {
-				// no-op：文件仍在
-			}
-		};
-		AiSessionPurgeService service = serviceWithFiles(failing);
-		FormAttachmentStore.Attachment attachment = this.fixture.attachments.register("run-rel", "call-rel",
-				SESSION_A, "att-rel.pdf", 10L, "application/pdf", "att-rel.pdf");
-
-		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
-
-		assertThat(result.complete()).as("文件删除失败不得报成功").isFalse();
-		assertThat(result.errors()).as("必须留下可重试事实").isNotEmpty();
-		assertThat(result.attachments().failedFileIds()).contains(attachment.fileId());
-		assertThat(this.fixture.attachments.find(attachment.fileId())).as("登记必须保留以便重试").isNotNull();
-		assertThat(Files.exists(realFile)).as("文件仍在（失败事实）").isTrue();
-	}
-
-	@Test
-	void relativeStorageKeySuccessDeletesTheResolvedFile() throws Exception {
-		Path base = this.tempDir.resolve("relative-store-ok");
-		Files.createDirectories(base);
-		Path realFile = base.resolve("att-ok.pdf");
-		Files.writeString(realFile, "relative-attachment");
-		AppProperties app = new AppProperties();
-		app.getFile().setStoragePath(base.toString());
-		AiSessionPurgeService service = serviceWithFiles(new FileStorageService(app));
-		FormAttachmentStore.Attachment attachment = this.fixture.attachments.register("run-ok", "call-ok",
-				SESSION_A, "att-ok.pdf", 10L, "application/pdf", "att-ok.pdf");
-
-		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
-
-		assertThat(result.complete()).isTrue();
-		assertThat(result.attachments().filesDeleted()).isEqualTo(1);
-		assertThat(Files.exists(realFile)).isFalse();
-		assertThat(this.fixture.attachments.find(attachment.fileId())).isNull();
-	}
-
-	private AiSessionPurgeService serviceWithFiles(FileStorageService fileStorage) {
-		return new AiSessionPurgeService(this.fixture.fake.redis, this.fixture.store, this.fixture.gate,
-				this.fixture.cancellations, this.fixture.memory, this.fixture.attachments, fileStorage,
-				this.fixture.database, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties, Duration.ZERO);
-	}
+	// ── 会话→runId 索引：枚举只信本会话索引 ─────────────────────────────────
 
 	private AiSessionPurgeService serviceWithStore(RunStore runStore) {
 		return new AiSessionPurgeService(this.fixture.fake.redis, runStore, this.fixture.gate,
-				this.fixture.cancellations, this.fixture.memory, this.fixture.attachments, this.fixture.files,
-				this.fixture.database, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties, Duration.ZERO);
+				this.fixture.cancellations, this.fixture.memory,
+				this.fixture.database, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties,
+				Duration.ZERO);
 	}
-
-	// ── 会话→runId 索引：枚举只信本会话索引 ─────────────────────────────────
 
 	@Test
 	void sessionRunIndexLimitsEnumerationToThisSessionAndLeavesOthersUntouched() throws Exception {
@@ -914,38 +843,28 @@ class AiSessionPurgeServiceTest {
 
 	private AiSessionPurgeService serviceWithDatabase(SessionPurgeDatabase database) {
 		return new AiSessionPurgeService(this.fixture.fake.redis, this.fixture.store, this.fixture.gate,
-				this.fixture.cancellations, this.fixture.memory, this.fixture.attachments, this.fixture.files,
+				this.fixture.cancellations, this.fixture.memory,
 				database, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties, Duration.ZERO);
 	}
 
 	// ── 身份隔离（租户任务 2）：跨租户同 sessionId ──────────────────────────
 
 	/**
-	 * <b>跨租户相同 sessionId 的销毁隔离</b>：A 的删除只能碰 A 身份下的键/文件/台账。
+	 * <b>跨租户相同 sessionId 的销毁隔离</b>：A 的删除只能碰 A 身份下的键/台账。
 	 *
-	 * <p>覆盖面：会话记录、销毁台账/守卫、附件登记与落盘文件、run 快照与 13 键、浏览器清理指令键形。
+	 * <p>覆盖面：会话记录、销毁台账/守卫、run 快照与 13 键、浏览器清理指令键形。
 	 */
 	@Test
 	void purgeInOneIdentityDoesNotTouchAnotherIdentityWithTheSameSessionId() throws Exception {
-		Path fileA;
-		Path fileB;
-		FormAttachmentStore.Attachment attachmentA;
-		FormAttachmentStore.Attachment attachmentB;
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			seedIdentitySession("run-a", "call-a");
 			this.fixture.jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating, tenant_id, user_id) "
 					+ "VALUES (?, ?, ?, ?, ?)", "msg-a", SESSION_A, 1, TENANT_A, USER_A);
-			fileA = writeFile("att-a.pdf", "attachment-a");
-			attachmentA = this.fixture.attachments.register("run-a", "call-a", SESSION_A, "att-a.pdf", 10L,
-					"application/pdf", fileA.getFileName().toString());
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			seedIdentitySession("run-b", "call-b");
 			this.fixture.jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating, tenant_id, user_id) "
 					+ "VALUES (?, ?, ?, ?, ?)", "msg-b", SESSION_A, -1, TENANT_B, USER_B);
-			fileB = writeFile("att-b.pdf", "attachment-b");
-			attachmentB = this.fixture.attachments.register("run-b", "call-b", SESSION_A, "att-b.pdf", 10L,
-					"application/pdf", fileB.getFileName().toString());
 		}
 
 		AiSessionPurgeService.PurgeResult result;
@@ -963,7 +882,7 @@ class AiSessionPurgeServiceTest {
 			.isEqualTo("cm.ai.form.draft." + TENANT_A + ":" + USER_A + ".");
 		assertThat(result.clientCleanup().draftToolCallIds()).containsExactly("call-a");
 
-		// A 面确实删了（会话记录 / 台账 / 守卫 / run / 附件登记 / 文件）
+		// A 面确实删了（会话记录 / 台账 / 守卫 / run）
 		assertThat(this.fixture.fake.strings)
 			.doesNotContainKey(AiSessionService.keyFor(SESSION_A, TENANT_A, USER_A));
 		// fix4：complete 之后台账仍留一条"记忆面待复核"，且它带 A 的身份（不是 B 的）。
@@ -974,9 +893,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.strings)
 			.containsKey(SessionPurgeGuard.keyFor(SESSION_A, TENANT_A, USER_A));
 		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
-		assertThat(Files.exists(fileA)).as("A 的文件必须删").isFalse();
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.attachmentsRegistrationKey(TENANT_A, USER_A,
-				attachmentA.fileId()));
 
 		// B 面一条都没动（同 sessionId、不同身份）
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
@@ -990,11 +906,7 @@ class AiSessionPurgeServiceTest {
 				.as("B 的销毁台账必须保留")
 				.containsKey(SessionPurgePendingStore.pendingKey(SESSION_A, TENANT_B, USER_B));
 			assertThat(this.fixture.guard.isArmed(SESSION_A)).as("B 的守卫必须仍然 armed").isTrue();
-			assertThat(this.fixture.attachments.find(attachmentB.fileId()))
-				.as("B 的附件登记必须仍然可用")
-				.isNotNull();
 		}
-		assertThat(Files.exists(fileB)).as("B 的文件不得被 A 的销毁删除").isTrue();
 
 		// H2 面的同一口径（V11）：反馈按 sessionId + tenantId + userId 删，跨租户同 sessionId 不误删
 		assertThat(countFeedbackFor(SESSION_A, TENANT_A, USER_A)).as("A 的反馈行必须删").isZero();
@@ -1078,10 +990,6 @@ class AiSessionPurgeServiceTest {
 		this.fixture.guard.arm(SESSION_A, "purge-" + runId, Duration.ofHours(1));
 	}
 
-	private String attachmentsRegistrationKey(long tenantId, long userId, String fileId) {
-		return "ai:form:att:" + tenantId + ":" + userId + ":" + fileId;
-	}
-
 	private LeaseService grantedLease() {
 		LeaseService leases = mock(LeaseService.class);
 		when(leases.acquire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(Duration.class),
@@ -1105,18 +1013,6 @@ class AiSessionPurgeServiceTest {
 		this.fixture.jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating, tenant_id, user_id) "
 				+ "VALUES (?, ?, ?, ?, ?)", "msg-" + sessionId, sessionId, 1, identity.tenantId(),
 				identity.userId());
-		String fileId = sessionId.equals(SESSION_A) ? "att-a" : "att-b";
-		Path file = writeFile(fileId + ".pdf", "attachment-" + fileId);
-		FormAttachmentStore.Attachment stored = this.fixture.attachments.register(runId, toolCallId, sessionId,
-				fileId + ".pdf", 10L, "application/pdf", file.getFileName().toString());
-		if (sessionId.equals(SESSION_A)) {
-			this.fixture.fileA = file;
-			this.fixture.attachmentA = stored;
-		}
-		else {
-			this.fixture.fileB = file;
-			this.fixture.attachmentB = stored;
-		}
 	}
 
 	private void seedContextAndMemory(String sessionId, String runId) {
@@ -1249,13 +1145,13 @@ class AiSessionPurgeServiceTest {
 	}
 
 	/**
-	 * <b>RED（fix4）：崩溃残留只在"到点"后被清掉，且复核只碰记忆面（DB/附件/业务数据全不动）</b>。
+	 * <b>RED（fix4）：崩溃残留只在"到点"后被清掉，且复核只碰记忆面（DB/业务数据全不动）</b>。
 	 *
 	 * <p>崩溃残留直接用"最终键还在"表达（写者已死，没有任何代码再运行）——不依赖 sleep/线程运气；
 	 * 时间由 {@code runner.runOnce(nowMs)} 注入。
 	 */
 	@Test
-	void crashResidueIsRemovedOnlyAfterTheOneShotVerifyAndDbAttachmentsBusinessAreUntouched() throws Exception {
+	void crashResidueIsRemovedOnlyAfterTheOneShotVerifyAndDbAndBusinessAreUntouched() throws Exception {
 		seedFullSession(SESSION_A, "run-a", "call-a");
 		assertThat(this.fixture.service.purge(SESSION_A, "test").complete()).isTrue();
 		// 模拟"RENAME 生效后、finally 复检前 crash"：最终键上留着整窗历史（写者不再运行）
@@ -1459,10 +1355,6 @@ class AiSessionPurgeServiceTest {
 
 		final RedisChatMemoryRepository memory;
 
-		final RedisFormAttachmentStore attachments;
-
-		final FileStorageService files;
-
 		final JdbcTemplate jdbc;
 
 		final JdbcDataSource source;
@@ -1470,14 +1362,6 @@ class AiSessionPurgeServiceTest {
 		final SessionPurgeDatabase database;
 
 		final AiSessionPurgeService service;
-
-		Path fileA;
-
-		Path fileB;
-
-		FormAttachmentStore.Attachment attachmentA;
-
-		FormAttachmentStore.Attachment attachmentB;
 
 		Fixture(Path tempDir) {
 			JdbcDataSource source = new JdbcDataSource();
@@ -1489,18 +1373,11 @@ class AiSessionPurgeServiceTest {
 					+ "message_id VARCHAR(64) NOT NULL, session_id VARCHAR(64) NOT NULL, rating INT NOT NULL, "
 					+ "tenant_id BIGINT NOT NULL DEFAULT 0, user_id BIGINT NOT NULL DEFAULT 0)");
 
-			AppProperties app = new AppProperties();
-			app.getFile().setStoragePath(tempDir.resolve("files").toString());
-			this.files = new FileStorageService(app);
 			this.guard = new SessionPurgeGuard(this.fake.redis);
 			this.pendingStore = new SessionPurgePendingStore(this.fake.redis, this.properties);
 			this.store = new RunStore(this.fake.redis, this.properties);
 			this.memory = new RedisChatMemoryRepository(this.fake.redis, new MessageJsonCodec(),
 					Duration.ofHours(24), this.guard);
-			@SuppressWarnings("unchecked")
-			ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
-			when(provider.getIfAvailable()).thenReturn(this.fake.redis);
-			this.attachments = new RedisFormAttachmentStore(provider);
 			this.database = new SessionPurgeDatabase(this.jdbc, new DataSourceTransactionManager(source));
 
 			when(this.gate.currentRunId(anyString())).thenReturn(null);
@@ -1508,7 +1385,7 @@ class AiSessionPurgeServiceTest {
 					new CancellationRegistry(this.fake.redis, this.properties));
 
 			this.service = new AiSessionPurgeService(this.fake.redis, this.store, this.gate, this.cancellations,
-					this.memory, this.attachments, this.files, this.database, this.guard, this.pendingStore,
+					this.memory, this.database, this.guard, this.pendingStore,
 					this.properties, Duration.ZERO);
 		}
 

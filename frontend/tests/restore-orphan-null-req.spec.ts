@@ -29,7 +29,13 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
 
-const GF_ARGS = JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } })
+const GF_ARGS = JSON.stringify({ form: {
+  purpose: 'SELECT_DEFINITIONS',
+  fields: [{
+    key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
+    options: [{value: 'A', label: '甲'}]
+  }]
+} })
 
 function snapshot(entries: AiRunCurrentEntry[], overrides: Partial<AiRunCurrent> = {}): AiRunCurrent {
   return {

@@ -105,11 +105,6 @@ export function textFormatText(value: unknown): string {
     return translated(`ai.gf.formats.${raw.toLowerCase()}`, raw)
 }
 
-export function formFieldTypeText(value: unknown): string {
-    const raw = enumRaw(value)
-    return translated(`ai.gf.types.${raw.toLowerCase()}`, raw)
-}
-
 export function configFieldTypeText(value: unknown): string {
     const raw = enumRaw(value)
     return translated(`views.definitions.types.${raw.toUpperCase()}`, raw)

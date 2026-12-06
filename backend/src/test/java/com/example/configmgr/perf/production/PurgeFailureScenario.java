@@ -19,7 +19,6 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisSentinelConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-import com.example.configmgr.ai.form.FormAttachmentStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.MemoryTurn;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
@@ -34,7 +33,6 @@ import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.session.SessionPurgePendingStore;
 import com.example.configmgr.ai.session.SessionPurgeRetryRunner;
 import com.example.configmgr.ai.tenant.TenantUser;
-import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.perf.redis.Manifest;
 import com.example.configmgr.perf.redis.RedisSlots;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -398,12 +396,10 @@ final class PurgeFailureScenario {
 			SessionPurgeDatabase database = mock(SessionPurgeDatabase.class);
 			when(database.snapshot(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Snapshot(0));
 			when(database.delete(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Deleted(0));
-			FormAttachmentStore attachments = mock(FormAttachmentStore.class);
-			when(attachments.findBySessionId(anyString())).thenReturn(List.of());
 			SessionGate gate = new SessionGate(support.redis, support.aiProperties);
 			AiSessionPurgeService purge = new AiSessionPurgeService(support.redis, runStore, gate,
-					new CancellationRegistry(support.redis, support.aiProperties), memory, attachments,
-					mock(FileStorageService.class), database, guard, pending, support.aiProperties, Duration.ZERO);
+					new CancellationRegistry(support.redis, support.aiProperties), memory,
+					database, guard, pending, support.aiProperties, Duration.ZERO);
 			return new PurgeFixture(runStore, purge, pending, guard, memory, leases, gate);
 		}
 

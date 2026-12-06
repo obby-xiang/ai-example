@@ -152,7 +152,7 @@ import {
     scheduleFormDraft
 } from '@/utils/form-draft'
 import {workspaceOwnerEvidence} from '@/utils/workspace-owner'
-import {parseFormSchema, checkFormValues} from '@/types/form-schema'
+import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, checkFormIssues} from '@/types/form-schema'
 import {baseErrorCode, buildErrorCard} from '@/utils/error-card'
 import {
     runExpiryAnchorOf,
@@ -11509,21 +11509,25 @@ export const useAiStore = defineStore('ai', {
             // F-1 提交出口：先把合并窗口里的最终值写实再发请求 —— 请求失败/超时回到可填态时，
             // 刷新恢复读到的仍是用户最后填的那份（成功后由下方 clearFormDraft 连同待写值一并清掉）。
             flushFormDraft(form.toolCallId)
-            const problems = checkFormValues(form.form, values)
+            const problems = checkFormIssues(form.form, values).map((issue) => issue.message)
             if (problems.length > 0) {
                 form.error = problems.join('；')
                 return
             }
-            // 结构化回灌体的发送前预检：与后端同一 max-chars（8000）。
+            // 结构化回灌体的发送前预检：普通字段与后端同一 max-chars（8000）。
+            // 选择卡的展示快照按行数/字段上限独立校验，不占普通结果限额；
             // 超限 = 零请求；挂起保持 PENDING、status 仍 filling、完整输入不清空，用户改小后可重试。
-            const resultText = JSON.stringify(values)
-            if (resultText.length > STRUCTURED_RESULT_MAX_CHARS) {
+            const resultForLimit = {...values}
+            delete resultForLimit[DEFINITION_DISPLAY_SNAPSHOT_KEY]
+            const resultTextForLimit = JSON.stringify(resultForLimit)
+            if (resultTextForLimit.length > STRUCTURED_RESULT_MAX_CHARS) {
                 form.error = translate('ai.notice.formResultTooLarge', {
-                    chars: resultText.length,
+                    chars: resultTextForLimit.length,
                     max: STRUCTURED_RESULT_MAX_CHARS
                 })
                 return
             }
+            const resultText = JSON.stringify(values)
             form.status = 'submitting'
             form.error = null
             form.fieldErrors = []

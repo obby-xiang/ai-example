@@ -6,7 +6,6 @@ All builders were derived from the real Java sources:
   ai/memory/RedisChatMemoryRepository, ai/memory/SessionKeyCodec,
   ai/history/ConversationTranscriptStore,
   ai/session/{AiSessionPurgeService, SessionPurgeGuard, SessionPurgePendingStore, SessionGate},
-  ai/form/RedisFormAttachmentStore,
   ai/run/{CreateTaskDraftStore, ClientRequestRegistry, SessionActivityRenewal}.
 
 Do not change a key string here without re-reading those files.
@@ -64,11 +63,6 @@ TRANSCRIPT_PREFIX = "ai:tx:"
 TRANSCRIPT_ORDER_SUFFIX = ":order"
 TRANSCRIPT_META_SUFFIX = ":meta"
 TRANSCRIPT_TRUNCATED_SUFFIX = ":truncated"
-
-ATTACHMENT_PREFIX = "ai:form:att:"
-ATTACHMENT_USED_PREFIX = "ai:form:att:used:"
-ATTACHMENT_SESSION_INDEX_PREFIX = "ai:form:att:sess:"
-ATTACHMENT_FORM_INDEX_PREFIX = "ai:form:att:form:"
 
 PURGE_GUARD_PREFIX = "ai:purge:guard:"
 PURGE_PENDING_PREFIX = "ai:purge:pending:"
@@ -341,22 +335,6 @@ def transcript_meta_key(session_id: str, t: int, u: int) -> str:
 
 def transcript_truncated_key(session_id: str, t: int, u: int) -> str:
     return transcript_data_key(session_id, t, u) + TRANSCRIPT_TRUNCATED_SUFFIX
-
-
-def attachment_registration_key(file_id: str, t: int, u: int) -> str:
-    return ATTACHMENT_PREFIX + segment(t, u) + file_id
-
-
-def attachment_consumed_key(file_id: str, t: int, u: int) -> str:
-    return ATTACHMENT_USED_PREFIX + segment(t, u) + file_id
-
-
-def attachment_session_index_key(session_id: str, t: int, u: int) -> str:
-    return ATTACHMENT_SESSION_INDEX_PREFIX + segment(t, u) + session_id
-
-
-def attachment_form_index_key(run_id: str, tool_call_id: str, t: int, u: int) -> str:
-    return ATTACHMENT_FORM_INDEX_PREFIX + segment(t, u) + run_id + ":" + tool_call_id
 
 
 def purge_guard_key(session_id: str, t: int, u: int) -> str:

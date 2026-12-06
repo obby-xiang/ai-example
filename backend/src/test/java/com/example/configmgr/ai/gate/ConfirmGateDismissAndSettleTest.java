@@ -22,8 +22,6 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -41,10 +39,9 @@ import static org.mockito.Mockito.when;
  * 两帧、两个互相矛盾的结论。正确口径与 {@code doSubmitDecision} 一致：抢到 guard 后复读，
  * 非 {@code PENDING} 就按幂等回 {@code DUPLICATE}，<b>不覆盖、不发第二帧</b>。
  *
- * <h2>② 附件的消费发生在"决策落库之后"</h2>
- * 复核器（{@code inspectResult}）只做只读校验；一次性资源的消费/回收走决策后的
- * {@code settleAcceptedResult} / {@code settleDiscardedResult} 钩子，且<b>只在结论已落库之后</b>调用、
- * 结论未落库（复核被拒 / 重复提交）时一次都不调用。
+ * <h2>② 复核拒绝与重复提交不消费挂起</h2>
+ * {@code inspectResult} 只做只读校验；复核被拒时条目保持 {@code PENDING}、不发结局帧；
+ * 重复提交按幂等返回 {@code DUPLICATE}，不再改写已落库的结论。
  */
 class ConfirmGateDismissAndSettleTest {
 
@@ -90,7 +87,6 @@ class ConfirmGateDismissAndSettleTest {
 		snapshot.setUserId(USER_ID);
 		this.store.save(snapshot);
 		this.store.putPending(RUN_ID, pendingForm());
-		this.guard.store = this.store;
 	}
 
 	@AfterEach
@@ -112,7 +108,6 @@ class ConfirmGateDismissAndSettleTest {
 		assertThat(stored.getResultText()).contains("另一写者写下的结局");
 		assertThat(wire.types()).as("同一张卡不得出现第二帧").doesNotContain("frontend_tool_result");
 		assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("frontend_tool_result");
-		assertThat(this.guard.discarded.get()).as("结论不是本侧写的，回收也不该由本侧做").isZero();
 	}
 
 	// ── 夹具 ────────────────────────────────────────────────────────────────
@@ -128,9 +123,6 @@ class ConfirmGateDismissAndSettleTest {
 		assertThat(stored.getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
 		assertThat(stored.getResultText()).contains("FRONTEND_CANCELLED");
 		assertThat(wire.types().stream().filter("frontend_tool_result"::equals)).as("正常放弃照旧只有一帧").hasSize(1);
-		assertThat(this.guard.discarded.get()).as("放弃后的回收钩子恰一次").isEqualTo(1);
-		assertThat(this.guard.statusAtDiscard).as("回收发生在取消结论落库之后")
-			.containsExactly(PendingToolCall.FRONTEND_CANCELLED);
 	}
 
 	/**
@@ -148,18 +140,7 @@ class ConfirmGateDismissAndSettleTest {
 	}
 
 	@Test
-	void acceptedResultSettlesResourcesOnlyAfterTheDecisionIsPersisted() {
-		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID, CALL_ID, "{\"a\":1}", "http-post",
-				false, "ok");
-
-		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-		assertThat(this.guard.settled.get()).as("接受路径的资源收口恰一次").isEqualTo(1);
-		assertThat(this.guard.statusAtSettle).as("钩子跑在决策落库之后（不是校验阶段）")
-			.containsExactly(PendingToolCall.FRONTEND_RESULT);
-	}
-
-	@Test
-	void rejectedInspectionNeverSettlesResources() {
+	void rejectedInspectionNeverConsumesThePendingEntry() {
 		FrameWire wire = FrameWire.attachTo(this.out);
 		this.guard.reject = true;
 
@@ -167,31 +148,20 @@ class ConfirmGateDismissAndSettleTest {
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
 		assertThat(this.store.pendingRaw(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
-		assertThat(this.guard.settled.get()).as("复核不过：一次性资源一件都不许动").isZero();
 		assertThat(wire.types()).doesNotContain("frontend_tool_result");
 	}
 
 	@Test
-	void duplicateSubmissionDoesNotSettleResourcesAgain() {
+	void duplicateSubmissionKeepsTheFirstDecision() {
 		GateCalls.submit(this.gate, RUN_ID, CALL_ID, "{\"a\":1}", "http-post", false, "ok");
 
 		ConfirmGate.Submission duplicate = GateCalls.submit(this.gate, RUN_ID, CALL_ID, "{\"a\":1}", "http-post",
 				false, "ok");
 
 		assertThat(duplicate.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
-		assertThat(this.guard.settled.get()).as("重复提交不再触发收口").isEqualTo(1);
-	}
-
-	@Test
-	void settleFailureDoesNotChangeTheAlreadyPersistedDecision() {
-		this.guard.throwOnSettle = true;
-
-		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID, CALL_ID, "{\"a\":1}", "http-post",
-				false, "ok");
-
-		assertThat(submission.outcome()).as("收口失败不得改写结论").isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-		assertThat(this.store.pendingRaw(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
-		assertThat(this.guard.settled.get()).isEqualTo(1);
+		assertThat(this.store.pendingRaw(RUN_ID, CALL_ID).getStatus())
+			.isEqualTo(PendingToolCall.FRONTEND_RESULT);
+		assertThat(this.store.pendingRaw(RUN_ID, CALL_ID).getResultText()).isEqualTo("{\"a\":1}");
 	}
 
 	private static PendingToolCall pendingForm() {
@@ -200,26 +170,15 @@ class ConfirmGateDismissAndSettleTest {
 		pending.setName("generative_form");
 		pending.setKind(PendingToolCall.KIND_FRONTEND);
 		pending.setStatus(PendingToolCall.PENDING);
-		pending.setArguments("{\"form\":{\"scenario\":\"CLARIFY\",\"fields\":[]}}");
+		pending.setArguments("{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\","
+				+ "\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}");
 		return pending;
 	}
 
-	/** 记录"决策后钩子"的调用次数与调用时刻的条目状态（次序即断言对象）。 */
+	/** 复核器桩：可按需拒绝结果；本类只关心确认门对挂起条目的结论。 */
 	private static final class RecordingGuard implements FrontendToolGuard {
 
-		private final AtomicInteger settled = new AtomicInteger();
-
-		private final AtomicInteger discarded = new AtomicInteger();
-
-		private final List<String> statusAtSettle = new CopyOnWriteArrayList<>();
-
-		private final List<String> statusAtDiscard = new CopyOnWriteArrayList<>();
-
 		private volatile boolean reject;
-
-		private volatile boolean throwOnSettle;
-
-		private RunStore store;
 
 		@Override
 		public boolean supports(String toolName) {
@@ -243,23 +202,6 @@ class ConfirmGateDismissAndSettleTest {
 				return Verdict.rejectIssues("FORM_RESULT_REJECTED", "模拟复核不过", issues);
 			}
 			return Verdict.accept();
-		}
-
-		@Override
-		public void settleAcceptedResult(String runId, String toolCallId, String argumentsJson, String resultJson) {
-			this.settled.incrementAndGet();
-			if (this.throwOnSettle) {
-				throw new IllegalStateException("模拟收口故障（Redis 抖动）");
-			}
-			this.statusAtSettle.add(this.store == null ? "no-store"
-					: String.valueOf(this.store.pending(runId, toolCallId).getStatus()));
-		}
-
-		@Override
-		public void settleDiscardedResult(String runId, String toolCallId) {
-			this.discarded.incrementAndGet();
-			this.statusAtDiscard.add(this.store == null ? "no-store"
-					: String.valueOf(this.store.pending(runId, toolCallId).getStatus()));
 		}
 
 	}

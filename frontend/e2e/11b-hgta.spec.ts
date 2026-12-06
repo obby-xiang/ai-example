@@ -322,45 +322,6 @@ test.describe('@stub G 生成式表单', () => {
     await expect(page.locator('[data-testid="gf-submit"]')).toBeEnabled()
   })
 
-  test('E2E-G11 optionsFrom 闭集级联：父值决定子选项集', async ({ page, request }) => {
-    await openForm(page, `gf-options-from 用例G11-${uniq()}`)
-    const region = page.locator('#gf-field-region')
-    const city = page.locator('#gf-field-city')
-
-    const optionTexts = async (): Promise<string[]> => city.locator('option').allInnerTexts()
-
-    await region.selectOption('XN')
-    await expect(city).toBeVisible()
-    expect((await optionTexts()).filter((text) => text.includes('XA'))).toHaveLength(1)
-    expect((await optionTexts()).some((text) => text.includes('HD1'))).toBe(false)
-
-    await region.selectOption('HD')
-    expect((await optionTexts()).filter((text) => text.includes('HD1'))).toHaveLength(1)
-    expect((await optionTexts()).some((text) => text.includes('XA'))).toBe(false)
-
-    // 服务端数据源口子只认注册表 id（URL/脚本一律 400）
-    const res = await request.get(
-      `${API}/api/ai/form/option-sources/definition_fields?value=HD`,
-      aiRequestOptions('/api/ai/form/option-sources')
-    )
-    expect(res.ok()).toBe(true)
-    const forged = await request.get(
-      `${API}/api/ai/form/option-sources/https%3A%2F%2Fevil.example?value=HD`,
-      aiRequestOptions('/api/ai/form/option-sources')
-    )
-    expect(forged.status()).toBe(400)
-  })
-
-  test('E2E-G12 defaultFrom：子字段初值来自映射，父值变化即跟随', async ({ page }) => {
-    await openForm(page, `gf-options-from 用例G12-${uniq()}`)
-    const region = page.locator('#gf-field-region')
-    const amount = page.locator('#gf-field-amount')
-    await region.selectOption('XN')
-    await expect(amount).toHaveValue('10')
-    await region.selectOption('HD')
-    await expect(amount).toHaveValue('20')
-  })
-
   test('E2E-G13 依赖深度上限 2：四层联动被拒（fail-closed，不猜）', async ({ request }) => {
     const sid = await newAiSession(API)
     const chat = await chatFrames(request, { sessionId: sid, message: `gf-deep-linkage 用例G13-${uniq()}`, context: { page: 'tasks' } })
@@ -459,7 +420,7 @@ function numberValueOf(field: FormFieldSpec): string {
  * 真模型的字段面不可假设（CI run 39977930803：模型给「范围」生成 `multi_select` + `minItems 1`，
  * 只填关键字的回灌被后端如实拒成 400 `FORM_RESULT_REJECTED` / `VALUE_TOO_FEW_ITEMS`）。
  * 故这里按 schema 逐字段给值：多选至少 `minItems` 项、枚举取首个合法值、文本/数字给合法值；
- * 联动隐藏的字段不渲染 ⇒ 跳过；`attachment`/`date` 不做猜测（真出现就让它红在断言上）。
+ * 联动隐藏的字段不渲染 ⇒ 跳过；未知字段类型不做猜测（真出现就让它红在断言上）。
  *
  * <p>**每个动作都带显式超时**（{@link ACTION_TIMEOUT_MS}）：Playwright 默认 `actionTimeout=0`
  * 会无限等，真模型下"元素永远不可点"就会把整条用例挂到 15 分钟的测试上限上，红得没有任何信息。
@@ -509,7 +470,7 @@ async function fillFormBySchema(
       })
       continue
     }
-    // boolean（缺省 false ⇒ 必填也只能点开）/ attachment（值只能由上传产生）：不猜
+    // 其它未知字段类型：不猜
   }
 }
 

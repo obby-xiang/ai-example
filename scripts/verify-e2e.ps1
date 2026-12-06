@@ -3725,38 +3725,6 @@ function Ai-FormSuspend($sid, $marker, $ctx = @{ page = 'tasks' }) {
 function Ai-FormPost($runId, $toolCallId, $payload) {
     return Invoke-Api 'POST' '/api/ai/frontend-tool-result' @{ runId = $runId; toolCallId = $toolCallId; result = $payload; source = 'aie2e' }
 }
-# 附件两段式上传（第一段）：multipart + runId/toolCallId
-function Ai-FormUpload($runId, $toolCallId, $filePath, $fileName) {
-    $content = New-Object System.Net.Http.MultipartFormDataContent
-    $bytes = [System.IO.File]::ReadAllBytes($filePath)
-    $bc = New-Object System.Net.Http.ByteArrayContent -ArgumentList (,$bytes)
-    # MIME 必须与扩展名一致：产品的附件闸按"扩展名 → 允许 MIME 集"比对（GenerativeFormAttachmentController
-    # 的 ALLOWED 表），.txt 只认 text/plain。这里按浏览器上传时的同一口径给值，不拿
-    # application/octet-stream 去撞闸（那是客户端缺陷，不是产品缺陷）。
-    $mime = switch ([System.IO.Path]::GetExtension($fileName).ToLowerInvariant()) {
-        '.txt' { 'text/plain' }
-        '.csv' { 'text/csv' }
-        '.pdf' { 'application/pdf' }
-        '.png' { 'image/png' }
-        '.jpg' { 'image/jpeg' }
-        '.jpeg' { 'image/jpeg' }
-        '.webp' { 'image/webp' }
-        default { 'application/octet-stream' }
-    }
-    $bc.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse($mime)
-    $content.Add($bc, 'file', $fileName)
-    $content.Add((New-Object System.Net.Http.StringContent($runId)), 'runId')
-    $content.Add((New-Object System.Net.Http.StringContent($toolCallId)), 'toolCallId')
-    $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, ($Base + '/api/ai/form/attachments'))
-    $req.Content = $content
-    Add-AiIdentityHeaders $req | Out-Null
-    $resp = $http.SendAsync($req).Result
-    $text = $resp.Content.ReadAsStringAsync().Result
-    $obj = $null
-    if ($text -and $text.TrimStart().StartsWith('{')) { try { $obj = $text | ConvertFrom-Json } catch { } }
-    return @{ status = [int]$resp.StatusCode; ok = $resp.IsSuccessStatusCode; text = $text; json = $obj }
-}
-
 Add-AiCase 'H-01' 'P1' '单卡批准 → 真实执行（作业创建、confirm_decision 帧、卡转只读的数据面）' {
     $t = Ai-PublishFixture 'AIE2E-H-01-批准'
     $sid = Ai-NewSid 'h01'
@@ -4047,13 +4015,13 @@ Add-AiCase 'H-11' 'P0' '卡快照重建：只对 req=true 建卡、kind 三值�
     return $null
 }
 
-Say '--- 批① · GF 生成式表单（11 条：新能力面 + 结构化 issues） ---'
+Say '--- 批① · GF 生成式表单（7 条：新能力面 + 结构化 issues） ---'
 
 Add-AiCase 'G-04' 'P1' '复核拒绝 → 改值重发：400 带结构化 issues/retryable，状态仍 PENDING' {
     $sid = Ai-NewSid 'g04'
     # 首条 user 文本 = 桩的轮次台账键（fingerprint = 首条 user 文本）：同文本的多条用例会共用
     # "每路由一次"台账，只有消息数严格回退才清零 —— 各用例的标记带括号区分，避免跨用例串账
-    # （同 `gf-linkage（G-10 …）` / `gf-options-from（G-12 …）` 的既有做法；`scenario=FILTER` 子串保留）。
+    # （同 `gf-linkage（G-10 …）` 的既有做法；`scenario=FILTER` 子串保留）。
     $s = Ai-FormSuspend $sid 'scenario=FILTER（G-04 复核拒绝改值）'
     $bad = '{"keyword":"' + ('X' * 400) + '"}'
     $r1 = Ai-FormPost $s.runId $s.toolCallId $bad
@@ -4116,38 +4084,6 @@ Add-AiCase 'G-10' 'P1' 'requiredWhen 条件必填由后端同判（kind=A1 缺 d
     return $null
 }
 
-Add-AiCase 'G-11' 'P1' 'optionsFrom 闭集：级联选项透出且越集值被 400 拒' {
-    $sid = Ai-NewSid 'g11'
-    $s = Ai-FormSuspend $sid 'gf-options-from'
-    $city = $s.form.fields | Where-Object { $_.key -eq 'city' }
-    if (-not $city) { throw '表单缺 city 字段' }
-    if ($null -eq $city.optionsFrom) { throw 'city 的 optionsFrom 在透出链路里丢了' }
-    if ($city.optionsFrom.dependsOn -ne 'region') { throw "optionsFrom.dependsOn=$($city.optionsFrom.dependsOn)，期望 region" }
-    if ($null -eq $city.optionsFrom.map) { throw 'optionsFrom.map 丢失（前端无级联数据）' }
-    $r1 = Ai-FormPost $s.runId $s.toolCallId '{"region":"XN","city":"NOT_IN_MAP","amount":10}'
-    if ($r1.status -ne 400) { throw "越集选项 HTTP $($r1.status)，期望 400（闭集未生效）" }
-    $r2 = Ai-FormPost $s.runId $s.toolCallId '{"region":"XN","city":"XA","amount":10}'
-    if ($r2.status -ne 200) { throw "集内选项 HTTP $($r2.status)" }
-    return $null
-}
-
-Add-AiCase 'G-12' 'P2' 'defaultFrom 映射透出（默认值来源可读、与字段类型一致）' {
-    $sid = Ai-NewSid 'g12'
-    $s = Ai-FormSuspend $sid 'gf-options-from（G-12 defaultFrom）'
-    $amount = $s.form.fields | Where-Object { $_.key -eq 'amount' }
-    if (-not $amount) { throw '表单缺 amount 字段' }
-    if ($null -eq $amount.defaultFrom) { throw 'amount 的 defaultFrom 在透出链路里丢了' }
-    if ($amount.defaultFrom.dependsOn -ne 'region') { throw 'defaultFrom.dependsOn 不是 region' }
-    $map = $amount.defaultFrom.map
-    if ($null -eq $map) { throw 'defaultFrom.map 丢失' }
-    foreach ($p in @($map.PSObject.Properties)) {
-        if ($p.Value -isnot [int] -and $p.Value -isnot [long] -and $p.Value -isnot [double]) {
-            throw "defaultFrom.map[$($p.Name)]=$($p.Value) 与 type=number 不符"
-        }
-    }
-    return $null
-}
-
 Add-AiCase 'G-13' 'P2' '依赖深度上限 2：四层依赖被后端拒（不静默丢字段）' {
     $sid = Ai-NewSid 'g13'
     $frames = New-Object System.Collections.ArrayList
@@ -4178,80 +4114,6 @@ Add-AiCase 'G-13' 'P2' '依赖深度上限 2：四层依赖被后端拒（不静
     if ($reason -notlike '*LINKAGE_DEPTH_EXCEEDED*') {
         throw "超深联动被拒但原因未点名 LINKAGE_DEPTH_EXCEEDED（实收：$reason）"
     }
-    return $null
-}
-
-Add-AiCase 'G-14' 'P1' '附件两段式：上传返 fileId（格式），回灌只带 fileId' {
-    $sid = Ai-NewSid 'g14'
-    # 标记后缀让三条附件用例的提示词互不相同：桩的"每路由一次"台账按提示词指纹分桶
-    # （stub-upstream.mjs 的 turns 表），同文提示词会被判成同一条台账 ⇒ 第二条拿不到卡。
-    $s = Ai-FormSuspend $sid 'gf-attachment（G-14 两段式）'
-    $file = Join-Path $tmp 'aie2e-attach.txt'
-    [IO.File]::WriteAllText($file, 'AIE2E 附件内容：仅用于两段式上传断言。')
-    $up = Ai-FormUpload $s.runId $s.toolCallId $file 'aie2e-attach.txt'
-    if (-not $up.ok) { throw "附件上传 => HTTP $($up.status) $($up.text)" }
-    $fileId = [string]$up.json.data.fileId
-    if ($fileId -notmatch '^att_[A-Za-z0-9_-]{8,64}$') { throw "fileId 形态异常：$fileId" }
-    $payload = '{"sheet":"' + $fileId + '"}'
-    $r = Ai-FormPost $s.runId $s.toolCallId $payload
-    if ($r.status -ne 200) { throw "带 fileId 回灌 HTTP $($r.status) $($r.text)" }
-    $entry = Gf-PendingEntry $s.runId $s.toolCallId
-    if ([string]$entry.resultText -notlike "*$fileId*") { throw '回灌结果里没有 fileId（两段式链路断了）' }
-    return $null
-}
-
-Add-AiCase 'G-15' 'P1' '附件三重校验：一次性消费（同 fileId 二次提交被拒）' {
-    # 设计稿 G-15 的三重校验（① 同号二次提交 ② 跨 runId 引用=归属 ③ 伪造 id），外加消费面：
-    # 每个子面都要一张**挂起中的**表单，而桩的"每路由一次"台账按会话首条 user 文本分桶 ⇒
-    # 同一会话第二轮拿不到第二次卡，故三个子面各用独立会话 + 独立标记。
-    #
-    # 附件件数口径（13db3a92 起）：本表单只有 **1 个**附件字段（fields[*].type=attachment 的
-    # 单附件位），产品的上传口对"在册件数 ≥ 附件字段数"的处置是**顶掉旧件**（前端"重新选择文件"
-    # 就是再传一次，没有删除接口）—— 同一 runId+toolCallId 传第二件会让第一件的 fileId 失效。
-    # 故 ② 的"未消费件"必须由**另一张表单**持有：它未消费、但归属另一轮 runId。
-    $sid = Ai-NewSid 'g15'
-    $s1 = Ai-FormSuspend $sid 'gf-attachment（G-15 一次性消费）'
-    $fileA = Join-Path $tmp 'aie2e-attach2a.txt'
-    [IO.File]::WriteAllText($fileA, 'AIE2E 附件内容：一次性消费断言（A）。')
-    $upA = Ai-FormUpload $s1.runId $s1.toolCallId $fileA 'aie2e-attach2a.txt'
-    if (-not $upA.ok) { throw "附件上传 A => HTTP $($upA.status) $($upA.text)" }
-    $fileIdA = [string]$upA.json.data.fileId
-    # 第二件附件（不消费）：挂在**另一张**表单上，用于 ② 的"归属"面（未消费、但换了 runId）
-    $s1b = Ai-FormSuspend (Ai-NewSid 'g15b') 'gf-attachment（G-15 未消费件归属）'
-    $fileB = Join-Path $tmp 'aie2e-attach2b.txt'
-    [IO.File]::WriteAllText($fileB, 'AIE2E 附件内容：跨轮归属断言（B）。')
-    $upB = Ai-FormUpload $s1b.runId $s1b.toolCallId $fileB 'aie2e-attach2b.txt'
-    if (-not $upB.ok) { throw "附件上传 B => HTTP $($upB.status) $($upB.text)" }
-    $fileIdB = [string]$upB.json.data.fileId
-    $r1 = Ai-FormPost $s1.runId $s1.toolCallId ('{"sheet":"' + $fileIdA + '"}')
-    if ($r1.status -ne 200) {
-        throw "首次提交 HTTP $($r1.status) issues=$((@($r1.json.issues | ForEach-Object { [string]$_.code })) -join ',') text=$($r1.text)"
-    }
-    # ① 同号二次提交：同一 runId+toolCallId 已有结果 ⇒ 重复提交被拒
-    $dup = Ai-FormPost $s1.runId $s1.toolCallId ('{"sheet":"' + $fileIdA + '"}')
-    if ($dup.status -ne 409 -or [string]$dup.json.code -ne 'DUPLICATE_TOOL_CALL_ID') {
-        throw "同号二次提交 HTTP $($dup.status)/code=$($dup.json.code)，期望 409/DUPLICATE_TOOL_CALL_ID"
-    }
-    # ② 跨 runId 引用：B 未被消费（干净），但归属另一张未决表单 ⇒ 归属被拒
-    $s2 = Ai-FormSuspend (Ai-NewSid 'g15c') 'gf-attachment（G-15 跨轮归属）'
-    $cross = Ai-FormPost $s2.runId $s2.toolCallId ('{"sheet":"' + $fileIdB + '"}')
-    if ($cross.status -ne 400) { throw "跨轮引用未消费附件 HTTP $($cross.status)，期望 400" }
-    $crossCodes = @($cross.json.issues | ForEach-Object { [string]$_.code })
-    if ($crossCodes -notcontains 'ATTACHMENT_FORBIDDEN') { throw "跨轮引用被拒但 issues 码=$($crossCodes -join ',')（期望 ATTACHMENT_FORBIDDEN）" }
-    # ②b 已消费的 A 再被别的轮次引用：一次性口径
-    $reuse = Ai-FormPost $s2.runId $s2.toolCallId ('{"sheet":"' + $fileIdA + '"}')
-    if ($reuse.status -ne 400) { throw "已消费附件被跨轮引用 HTTP $($reuse.status)，期望 400" }
-    $reuseCodes = @($reuse.json.issues | ForEach-Object { [string]$_.code })
-    if ($reuseCodes -notcontains 'ATTACHMENT_CONSUMED') { throw "已消费附件被引用但 issues 码=$($reuseCodes -join ',')（期望 ATTACHMENT_CONSUMED）" }
-    # ③ 伪造 id：存在性校验
-    $s3 = Ai-FormSuspend (Ai-NewSid 'g15d') 'gf-attachment（G-15 伪造 id）'
-    $r2 = Ai-FormPost $s3.runId $s3.toolCallId '{"sheet":"att_FAKEFAKEFAKE"}'
-    if ($r2.status -ne 400) { throw "伪造 fileId HTTP $($r2.status)，期望 400" }
-    $codes = @($r2.json.issues | ForEach-Object { [string]$_.code })
-    if ($codes.Count -lt 1) { throw '伪造 fileId 被拒但 issues 为空' }
-    Ai-Cancel $s3.runId | Out-Null
-    Ai-Cancel $s2.runId | Out-Null
-    Ai-Cancel $s1b.runId | Out-Null
     return $null
 }
 
@@ -5424,24 +5286,6 @@ Add-AiCase 'X-11' 'P1' '整表不出域：采样上界与列投影上界可读�
     if ([int]$h.sampleMaxRows -gt 20) { throw "sampleMaxRows=$($h.sampleMaxRows) > 20（整表出域风险）" }
     if ([int]$h.projectionMaxColumns -gt 5) { throw "projectionMaxColumns=$($h.projectionMaxColumns) > 5" }
     if ((Ai-ToolsOf $script:aiSheetCtx) -notcontains 'read_sheet_summary') { throw 'read_sheet_summary 未披露（读路径不可用反而无法验证上界）' }
-    return $null
-}
-
-Add-AiCase 'X-12' 'P1' '附件内容不进模型：回灌结果只带元数据' {
-    $sid = Ai-NewSid 'x12'
-    $s = Ai-FormSuspend $sid 'gf-attachment（X-12 元数据）'
-    $secret = 'AIE2E-SECRET-PAYLOAD-' + ('Z' * 24)
-    $file = Join-Path $tmp 'aie2e-secret.txt'
-    [IO.File]::WriteAllText($file, $secret)
-    $up = Ai-FormUpload $s.runId $s.toolCallId $file 'aie2e-secret.txt'
-    if (-not $up.ok) { throw "附件上传 => HTTP $($up.status) $($up.text)" }
-    $fileId = [string]$up.json.data.fileId
-    $r = Ai-FormPost $s.runId $s.toolCallId ('{"sheet":"' + $fileId + '"}')
-    if ($r.status -ne 200) { throw "回灌 HTTP $($r.status)" }
-    $entry = Gf-PendingEntry $s.runId $s.toolCallId
-    $txt = [string]$entry.resultText
-    if ($txt -like ('*' + $secret + '*')) { throw '文件内容进了回灌结果（会原样进模型上下文）' }
-    if ($txt -notlike ('*' + $fileId + '*')) { throw '回灌结果缺 fileId（元数据通道断了）' }
     return $null
 }
 

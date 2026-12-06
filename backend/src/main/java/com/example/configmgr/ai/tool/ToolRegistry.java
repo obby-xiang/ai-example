@@ -463,8 +463,8 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * 任务状态通常不在这里特判，能否启动作业由既有预检与作业事实裁决。KB 关闭时三个 KB 工具不披露，
      * 直接伪造调用也会被拒绝。
      *
-     * <p>工具级按需披露只过滤回调，不改写其 Schema；generative_form 实际披露时保留
-     * visibleWhen、requiredWhen、disabledWhen、optionsFrom、defaultFrom 及其关联定义。
+     * <p>工具级按需披露只过滤回调，不改写其 Schema；generative_form 的 Schema
+     * 由当前注册定义决定。
      */
     public List<ToolCallback> forContext(AiContext ctx) {
         Set<String> tags = buildTags(ctx);

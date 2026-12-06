@@ -108,9 +108,12 @@ class ParkToolStartOrderConformanceTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("generative_form")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf("generative_form")).thenReturn(ToolMeta.RiskLevel.WRITE);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}
@@ -178,7 +181,8 @@ class ParkToolStartOrderConformanceTest {
 		AssistantMessage assistant = AssistantMessage.builder().content("")
 			.properties(Map.of("reasoningContent", reasoning))
 			.toolCalls(List.of(new AssistantMessage.ToolCall("call-reasoning-only", "function", "generative_form",
-					"{\"form\":{\"scenario\":\"FILTER\"}}")))
+					"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\","
+							+ "\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}")))
 			.build();
 		ChatResponse response = new ChatResponse(List.of(new Generation(assistant)));
 
@@ -304,7 +308,8 @@ class ParkToolStartOrderConformanceTest {
 		List<AssistantMessage.ToolCall> calls = new ArrayList<>();
 		for (String callId : CALLS) {
 			calls.add(new AssistantMessage.ToolCall(callId, "function", "generative_form",
-					"{\"form\":{\"scenario\":\"FILTER\"}}"));
+					"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\","
+							+ "\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}"));
 		}
 		AssistantMessage assistant = AssistantMessage.builder().toolCalls(calls).build();
 		return new ChatResponse(List.of(new Generation(assistant)));

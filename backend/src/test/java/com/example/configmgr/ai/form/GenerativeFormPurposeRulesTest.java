@@ -9,10 +9,10 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 表单用途（{@code purpose}）：宿主按它判断"这张表是来补哪个缺口的"，绝不按标题猜。
+ * 表单用途（{@code purpose}）：收缩后<b>必填且只接受</b> {@code SELECT_DEFINITIONS}。
  *
- * <p>缺省 = {@link GenerativeFormRules#DEFAULT_PURPOSE}（既有调用不带该字段，行为不变）；
- * 非法值走 schema 白名单拒绝（表单不下发）。
+ * <p>用途是宿主识别"这张表在补哪个缺口"的唯一结构化依据，绝不按标题或字段猜；
+ * 缺失或其它值一律走 schema 白名单拒绝（表单不下发）。
  */
 class GenerativeFormPurposeRulesTest {
 
@@ -20,8 +20,8 @@ class GenerativeFormPurposeRulesTest {
 
 	private JsonNode args(String purpose) {
 		String purposeField = purpose == null ? "" : "\"purpose\":\"" + purpose + "\",";
-		String fields = "[{\"key\":\"choice\",\"label\":\"选择\",\"type\":\"text\"}]";
-		String json = "{\"form\":{" + purposeField + "\"scenario\":\"CLARIFY\",\"fields\":" + fields + "}}";
+		String json = "{\"form\":{" + purposeField + "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\","
+				+ "\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}";
 		try {
 			return this.mapper.readTree(json);
 		}
@@ -31,28 +31,31 @@ class GenerativeFormPurposeRulesTest {
 	}
 
 	@Test
-	void purposeIsOptionalAndAcceptsTheWhitelist() {
-		assertThat(GenerativeFormRules.argumentIssues(args(null)))
-			.as("缺省 purpose 必须与既有调用兼容")
+	void selectDefinitionsIsAccepted() {
+		assertThat(GenerativeFormRules.argumentIssues(args(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS)))
 			.isEmpty();
-		assertThat(GenerativeFormRules.purposeOf(args(null).get("form")))
-			.isEqualTo(GenerativeFormRules.DEFAULT_PURPOSE);
-
-		for (String purpose : GenerativeFormRules.FORM_PURPOSES) {
-			assertThat(GenerativeFormRules.argumentIssues(args(purpose)))
-				.as("白名单用途必须可用：" + purpose)
-				.isEmpty();
-		}
+		assertThat(GenerativeFormRules.purposeOf(args(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS).get("form")))
+			.isEqualTo(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS);
 	}
 
 	@Test
-	void unknownPurposeIsRejectedBySchemaWhitelist() {
-		List<FormIssue> issues = GenerativeFormRules.argumentIssues(args("SELECT"));
+	void missingPurposeIsRejected() {
+		List<FormIssue> issues = GenerativeFormRules.argumentIssues(args(null));
 
-		assertThat(issues).isNotEmpty();
-		assertThat(issues).anySatisfy(issue -> {
-			assertThat(issue.code()).isEqualTo(FormIssueCodes.FORM_PURPOSE_INVALID);
-			assertThat(issue.message()).contains("purpose").contains("GENERAL_CLARIFY");
-		});
+		assertThat(issues).extracting(FormIssue::code).contains(FormIssueCodes.FORM_PURPOSE_INVALID);
+		assertThat(GenerativeFormRules.purposeOf(args(null).get("form"))).isNull();
+	}
+
+	@Test
+	void legacyPurposesAreRejected() {
+		for (String legacy : List.of("CLARIFY", "GENERAL_CLARIFY", "FILTER", "SELECT")) {
+			List<FormIssue> issues = GenerativeFormRules.argumentIssues(args(legacy));
+			assertThat(issues).as("旧用途 %s 必须被拒", legacy)
+				.filteredOn(issue -> FormIssueCodes.FORM_PURPOSE_INVALID.equals(issue.code()))
+				.singleElement()
+				.satisfies(issue -> assertThat(issue.message())
+					.contains("purpose")
+					.contains(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS));
+		}
 	}
 }

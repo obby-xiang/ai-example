@@ -100,8 +100,8 @@ public interface FrontendToolGuard {
     /**
      * 回灌前的结果复核（带<b>归属上下文</b>，GF 优化批 G-E）。
      *
-     * <p>默认实现忽略上下文、退回两参版本 —— 既有复核器（UI 原语）零改动。
-     * 生成式表单用它校验 attachment 的"属本表单 + 一次性"（没有 runId/toolCallId 就无从判定归属）。
+     * <p>默认实现忽略上下文、退回两参版本 —— 既有复核器（表格写 / UI 原语）零改动。
+     * 需要归属上下文的复核器可覆写本方法。
      *
      * @param runId         该次挂起所属轮次（可为 null：兼容调用方）
      * @param toolCallId    该次挂起的前端调用 id（可为 null）
@@ -121,52 +121,6 @@ public interface FrontendToolGuard {
             return Verdict.accept();
         }
         return inspectResult(runId, toolCallId, argumentsJson, resultJson);
-    }
-
-    /**
-     * 决策<b>已落库</b>之后的副作用口（校验与消费分离批）。
-     *
-     * <p>为什么必须有这个口：{@link #inspectResult} 发生在"抢决策 guard / 落库"<b>之前</b>，
-     * 那时拒绝是"可修正后重试"，所以它<b>不能有副作用</b> —— 一旦在那里消费掉一次性资源，
-     * 后续任何一步失败（并发写者、Redis 抖动、进程死）都会把"可重试"变成假话：
-     * 用户手里剩下的引用已经全被作废。
-     *
-     * <p>调用时机由框架保证（{@code ConfirmGate}），与实现的实际次序一致：
-     * <b>落库（{@code putPending}）→ 结局帧 → 唤醒</b>之后，park 结算行（若开启）之后、
-     * <b>续跑派发（{@code maybeTriggerResume}）之前</b>调用一次，且在 {@code submitLock} 之外。
-     * 实现方的失败<b>不得</b>抛出，也不得改变已定的结论 —— 至多告警。
-     * 默认空实现 = 该工具没有一次性资源要收。
-     *
-     * @param runId         该次挂起所属轮次
-     * @param toolCallId    该次挂起的前端调用 id
-     * @param argumentsJson 该次调用的入参原文（挂起时外置的那份 schema）
-     * @param resultJson    被接受的回灌原文
-     */
-    default void settleAcceptedResult(String runId, String toolCallId, String argumentsJson, String resultJson) {
-    }
-
-    /**
-     * 用户<b>放弃</b>该前端调用之后的副作用口（同 {@link #settleAcceptedResult} 的时机口径：
-     * 结论已落库之后调用）。
-     *
-     * <p>生成式表单用它回收"用户传了但没提交"的附件（重传后放弃的旧件就是孤儿文件）。
-     * 失败只告警，不得改变已落库的取消结论。
-     */
-    default void settleDiscardedResult(String runId, String toolCallId) {
-    }
-
-    /**
-     * 挂起期<b>续期</b>钩子：确认门每次续期待决条目（心跳/续期链）时对仍 {@code PENDING} 的条目调用一次。
-     *
-     * <p>为什么需要它：复核器可能持有"与表单同寿"的一次性资源（生成式表单的附件登记）。那些登记的
-     * TTL 取 {@code app.ai.session-ttl}，如果没有续期，等得久（&gt; TTL）的表单必然拿到
-     * {@code ATTACHMENT_NOT_FOUND}，而失效文件还没人删 —— 卡的寿命与附件的寿命必须同一条链。
-     *
-     * <p>调用时机：{@code ConfirmGate} 的挂起续期点（与 {@code renewSuspensionTtl} 同拍），且只对
-     * {@code PENDING} 条目调用 —— 决策/放弃之后不再续（已被消费或回收，没有可续的键）。
-     * 失败只告警：续期是养活性维护，不得让确认门心跳中断。
-     */
-    default void touchSuspension(String runId, String toolCallId) {
     }
 
     /**
@@ -223,20 +177,19 @@ public interface FrontendToolGuard {
      */
     record Verdict(@JsonProperty("accepted") boolean accepted, @JsonProperty("code") String code,
                    @JsonProperty("message") String message, @JsonProperty("reasons") List<String> reasons,
-                   @JsonProperty("issues") List<FormIssue> issues, @JsonProperty("resultSuffix") String resultSuffix) {
+                   @JsonProperty("issues") List<FormIssue> issues) {
 
         public Verdict {
             reasons = reasons == null ? List.of() : List.copyOf(reasons);
             issues = issues == null ? List.of() : List.copyOf(issues);
-            resultSuffix = StringUtils.defaultIfBlank(resultSuffix, null);
         }
 
         public static Verdict accept() {
-            return new Verdict(true, null, null, List.of(), List.of(), null);
+            return new Verdict(true, null, null, List.of(), List.of());
         }
 
         public static Verdict reject(String code, String message, List<String> reasons) {
-            return new Verdict(false, code, message, reasons, List.of(), null);
+            return new Verdict(false, code, message, reasons, List.of());
         }
 
         public static Verdict rejectIssues(String code, String message, List<FormIssue> issues) {
@@ -246,17 +199,7 @@ public interface FrontendToolGuard {
                     reasons.add(issue.message());
                 }
             }
-            return new Verdict(false, code, message, reasons, issues, null);
-        }
-
-        /**
-         * 放行时给模型结果补一段<b>元数据</b>（G-E：attachment 只暴露 fileName/fileId/size）。
-         *
-         * <p>为什么由复核器给：文件元数据在登记簿里，只有复核器知道；而"文件内容永不进模型上下文"
-         * 这条边界由同一处把关，补元数据与守边界是同一件事的两面。
-         */
-        public Verdict withResultSuffix(String suffix) {
-            return new Verdict(this.accepted, this.code, this.message, this.reasons, this.issues, suffix);
+            return new Verdict(false, code, message, reasons, issues);
         }
 
         /**

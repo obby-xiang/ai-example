@@ -176,7 +176,7 @@ node scripts/ci/stub-upstream.mjs --self-check [--routes scripts/ci/stub-routes.
 | `reasoning=<chars>` | **思考分片**：正文分片之前插 1–2 个 `delta.reasoning_content`（L-91 的上游侧形态；`0` / 裸标记 = 关闭，帧逐字节不变）。与 `huge-frame` 可同开：>64KB 的思考文本保持单片，覆盖产品帧侧字段级截断面 | S-15s |
 | `fail-503-once` | 同一轮首次 503、之后正常 | S-07 |
 | `context-overflow` / `summary-500` | 越窗 400（措辞取 `ContextOverflow.MARKERS`）/ 摘要请求 500 | C-12 / C-10 |
-| `gf-seven-types` / `gf-linkage` / `gf-expr-linkage` / `gf-deep-linkage` / `gf-options-from` / `gf-attachment` / `gf-longtext` | GF 新能力面的路由开关（`GF-*` 路由） | G-04…G-15 / X-10 |
+| `gf-seven-types` / `gf-linkage` / `gf-expr-linkage` / `gf-deep-linkage` / `gf-longtext` | GF 路由开关（`GF-*` 路由） | G-08 / G-09 / G-10 / G-13 / P-06 / R-08 / R-09 / X-10 |
 | `【AIE2E-X-02】` / `【AIE2E-X-03】`（提示词标记，非 `faults` 键） | **安全面探针**：桩主动回出跨分片假密钥 / 完整假 PEM（请求级，只认最后一条 `user` 消息、先于 `turn-text` 判定） | X-02 / X-03（见 §1.7） |
 
 `fe-tool-hang` / `sheet-big` / `preflight-fail` 三项**不是桩层开关**（`faults.switches` 里标 `layer=script/product`）：

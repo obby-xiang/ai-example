@@ -62,11 +62,11 @@ final class PromptRulePacks {
     private static void appendFormRules(Set<String> tools, StringBuilder sb) {
         if (tools.contains(AiToolNames.GENERATIVE_FORM)) {
             sb.append("""
-                    generative_form 只收集真实缺口，不用于已知值、二次确认或取消后自动重问；用途必须可判定。
-                    form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，
-                    scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。
-                    配置选择由宿主选择卡完成，不使用 generative_form 代选；通用澄清允许缺省 purpose。
-                    表单提交不推进步骤，下一批仍按当前披露继续。
+                    generative_form 只用于配置项选择，不用于已知值、二次确认或取消后自动重问。
+                    form.purpose 固定 SELECT_DEFINITIONS，form.fields 恰好一个 defCodes 字段（multi_select、required=true），
+                    options 为当次完整配置目录，defaultValue 为其非重复子集；工具参数只允许 form 一个顶层键。
+                    配置选择由宿主选择卡完成，不使用 generative_form 代选。
+                    表单提交不推进步骤，下一批仍按当前披露继续；提交值为 defCodes 与 definitionDisplaySnapshot。
                     导出筛选值在启动确认卡中核对和修改，不使用 generative_form 代替。
                     """);
         }

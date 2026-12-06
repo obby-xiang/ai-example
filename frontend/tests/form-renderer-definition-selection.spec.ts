@@ -8,10 +8,6 @@ import type { FormSpec } from '@/types/form-schema'
 
 const api = vi.hoisted(() => ({listDefinitions: vi.fn()}))
 vi.mock('@/api/definitions', () => ({definitionsApi: api}))
-vi.mock('@/api/ai', () => ({
-  formOptionSource: vi.fn(async () => []),
-  uploadFormAttachment: vi.fn()
-}))
 vi.mock('@/utils/log-caught-error', () => ({logCaughtError: vi.fn()}))
 vi.mock('@/components/wizard/DefSelector.vue', async () => {
   const {defineComponent, h} = await import('vue')
@@ -49,7 +45,6 @@ const DEFS = [
 
 function selectionSchema(): FormSpec {
   return {
-    scenario: 'CLARIFY',
     purpose: 'SELECT_DEFINITIONS',
     fields: [
       {
@@ -209,6 +204,42 @@ describe('选择用途复用 DefSelector', () => {
     ])
   })
 
+  it('选择表格/草稿/队列/取消/只读快照保留', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mount(FormRenderer, {
+      props: {schema: selectionSchema(), submitting: false, error: null, toolCallId: 'call-keep'}
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.def-selector-stub').exists()).toBe(true)
+    wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['B'])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('draft')?.at(-1)?.[0]).toEqual({defCodes: ['B']})
+
+    await wrapper.get('[data-testid="gf-cancel"]').trigger('click')
+    expect(wrapper.emitted('cancel')).toHaveLength(1)
+
+    api.listDefinitions.mockClear()
+    const readonlyWrapper = mount(FormRenderer, {
+      props: {
+        schema: selectionSchema(),
+        readonly: true,
+        submitting: false,
+        error: null,
+        initialValues: {
+          defCodes: ['A'],
+          definitionDisplaySnapshot: [
+            {code: 'A', name: '甲', level: 'GLOBAL', description: '', selected: true},
+            {code: 'B', name: '乙', level: 'TAX_UNIT', description: '', selected: false}
+          ]
+        }
+      }
+    })
+    await flushPromises()
+    expect(renderedStub(readonlyWrapper).defs).toEqual(['A', 'B'])
+    expect(api.listDefinitions).not.toHaveBeenCalled()
+  })
+
   it('已决只读卡展示提交时全部行，未选行保留且勾选只读', async () => {
     api.listDefinitions.mockRejectedValue(new Error('must not refetch definitions'))
     const wrapper = mount(FormRenderer, {
@@ -255,19 +286,113 @@ describe('选择用途复用 DefSelector', () => {
   })
 })
 
+describe('完整目录与冻结快照', () => {
+  const many = Array.from({length: 51}, (_, index) => ({
+    code: `D${index}`,
+    name: `定义${index}`,
+    level: 'GLOBAL' as const,
+    description: `说明${index}`,
+    sortOrder: index,
+    fields: []
+  }))
+
+  function manySchema(): FormSpec {
+    return {
+      purpose: 'SELECT_DEFINITIONS',
+      fields: [{
+        key: 'defCodes',
+        label: '配置项',
+        type: 'multi_select',
+        required: true,
+        options: many.map((definition) => ({value: definition.code, label: definition.name})),
+        defaultValue: ['D0']
+      }]
+    }
+  }
+
+  it('51 行快照含未选行：提交全量行，只读恢复仍保留 51 行', async () => {
+    api.listDefinitions.mockResolvedValue(many)
+    const wrapper = mount(FormRenderer, {
+      props: {schema: manySchema(), submitting: false, error: null}
+    })
+    await flushPromises()
+
+    wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['D7'])
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+
+    const submitted = wrapper.emitted('submit')?.[0]?.[0] as Record<string, unknown>
+    const snapshot = submitted.definitionDisplaySnapshot as Array<Record<string, unknown>>
+    expect(submitted.defCodes).toEqual(['D7'])
+    expect(snapshot).toHaveLength(51)
+    expect(snapshot.find((row) => row.code === 'D7')?.selected).toBe(true)
+    expect(snapshot.find((row) => row.code === 'D8')?.selected).toBe(false)
+
+    api.listDefinitions.mockClear()
+    api.listDefinitions.mockRejectedValue(new Error('must not refetch definitions'))
+    const readonlyWrapper = mount(FormRenderer, {
+      props: {
+        schema: manySchema(),
+        readonly: true,
+        submitting: false,
+        error: null,
+        initialValues: {defCodes: ['D7'], definitionDisplaySnapshot: snapshot}
+      }
+    })
+    await flushPromises()
+
+    const rendered = renderedStub(readonlyWrapper)
+    expect(rendered.defs).toHaveLength(51)
+    expect(rendered.value).toEqual(['D7'])
+    expect(rendered.disabled).toBe(true)
+    expect(api.listDefinitions).not.toHaveBeenCalled()
+  })
+
+  it('定义变化不改写已冻结快照', async () => {
+    const frozen = many.slice(0, 2).map((definition, index) => ({
+      code: definition.code,
+      name: `冻结名称${index}`,
+      level: definition.level,
+      description: `冻结描述${index}`,
+      selected: index === 0
+    }))
+    const changed = many.slice(0, 2).map((definition, index) => ({
+      ...definition,
+      name: `新名称${index}`,
+      description: `新描述${index}`
+    }))
+    api.listDefinitions.mockResolvedValue(changed)
+    const wrapper = mount(FormRenderer, {
+      props: {
+        schema: manySchema(),
+        readonly: true,
+        submitting: false,
+        error: null,
+        initialValues: {defCodes: ['D0'], definitionDisplaySnapshot: frozen}
+      }
+    })
+    await flushPromises()
+
+    const rendered = renderedStub(wrapper)
+    expect(rendered.names).toEqual(['冻结名称0', '冻结名称1'])
+    expect(rendered.defs).toEqual(['D0', 'D1'])
+    expect(rendered.value).toEqual(['D0'])
+    expect(api.listDefinitions).not.toHaveBeenCalled()
+  })
+})
+
 describe('只读回放的动态选项', () => {
   it('不反查 optionsFrom 数据源，按提交快照展示已选值', async () => {
     const loader = vi.fn(async () => [{value: 'TU9', label: '重新拉取的选项'}])
     const schema: FormSpec = {
-      scenario: 'FILTER',
       fields: [
         {
           key: 'currency', label: '币种', type: 'enum', required: false, defaultValue: '',
-          optionsFrom: {dependsOn: '', sourceId: 'demo-source'}
+          optionsFrom: {sourceId: 'demo-source'}
         },
         {
           key: 'units', label: '计税单元', type: 'multi_select', required: false, defaultValue: [],
-          optionsFrom: {dependsOn: '', sourceId: 'demo-source'}
+          optionsFrom: {sourceId: 'demo-source'}
         }
       ]
     }
@@ -360,7 +485,7 @@ describe('选择卡默认值、草稿与增量基准', () => {
         schema: selectionSchemaWith(['A']),
         submitting: false,
         error: null,
-        uploadContext: {runId: 'run-1', toolCallId: 'gf-1', signal: new AbortController().signal}
+        toolCallId: 'gf-1'
       }
     })
     await flushPromises()
