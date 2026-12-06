@@ -17,7 +17,7 @@
  *
  * <h2>排序</h2>
  * 当前任务进度优先（用户最可能想知道"我这单到哪了"）；其次按页面/向导给 2–3 条动作。
- * 导入向导按**当前步骤**决定先后：已到执行步 ⇒ 启动在前（下一步就是它）。
+ * AI 不再驱动导入向导，导入页只给通用建议。
  */
 
 /** 单条建议文案的字符上限（中文按字计；窄面板一行一条）。 */
@@ -35,8 +35,6 @@ export interface SuggestionContext {
 export type SuggestionId =
   | 'taskProgress'
   | 'startExport'
-  | 'precheckImport'
-  | 'startImport'
   | 'listDefs'
   | 'workspaceState'
   | 'newExportTask'
@@ -49,9 +47,6 @@ export interface FollowupSuggestion {
   /** 插值参数（目前只有任务号） */
   params?: Record<string, string | number>
 }
-
-/** 导入的后段步（上传/预检查之后）：启动导入更贴近下一步。 */
-const IMPORT_RUN_STEPS = new Set(['IMPORT', 'PUBLISH'])
 
 /**
  * 按上下文给 2–3 条建议。
@@ -73,11 +68,6 @@ export function buildFollowups(context: SuggestionContext): FollowupSuggestion[]
 
   if (context.taskType === 'EXPORT') {
     push('startExport')
-  } else if (context.taskType === 'IMPORT') {
-    const runFirst = context.step !== null && IMPORT_RUN_STEPS.has(context.step)
-    for (const id of runFirst ? (['startImport', 'precheckImport'] as const) : (['precheckImport', 'startImport'] as const)) {
-      push(id)
-    }
   } else if (context.page === 'definitions') {
     push('listDefs')
     push('workspaceState')

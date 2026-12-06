@@ -15816,6 +15816,69 @@
         "unicode-stream-parsing": {"status":"checked","reason":"提交值原文不改写，完整文档校验拒拼接后缀，正文/SSE delta和Unicode处理不变。"},
         "verification-review": {"status":"checked","reason":"宿主三方法、提交值前后端方法、同store/自动工具负例和K3最终Yes，主控前后端构建exit 0；既有provider冻结装配阻塞及真实浏览器NOT_RUN如实保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:abfd0a3052ca7781aa4050b4b0a8122daf7b810d6efb3f46f65ebb383f10d2ae",
+      "status": "reviewed",
+      "reason": "AI对话IMPORT场景移除与0c0b7d4a最终集成逐hunk复核，K3 agent-1466多轮及最终staged复审Ready=Yes。后端test-compile、前端npm run build通过；IDEA Reformat产生的全文件缩进噪声仅撤销未暂存格式变化，保留目标diff。真实服务/浏览器NOT_RUN。",
+      "reviewedAt": "2026-12-06T15:11:30+08:00",
+      "reviewer": "K3.1 Pro agent-1466独立审查与多轮复审 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"AI对话仅保留EXPORT任务创建和导出作业能力，IMPORT创建/预检/导入/发布工具、提示和表单选项移除。","reason":"用户明确当前AI IMPORT是负担，后续再接入；人工IMPORT继续保留。","impact":"模型工具披露、YAML、ALL和create_task均不可达IMPORT，无新增不支持错误卡或旧兼容。"},
+        {"change":"AI前端IMPORT导航、选择、步骤、作业handler、UI事件、恢复、sheet/upload入口及建议移除。","reason":"仅隐藏后端工具仍会留下前端AI执行和回灌入口。","impact":"运行时scope和描述符同步关闭，人工open_page(import)与通用任务扩展点保留。"},
+        {"change":"人工ImportWizardView只删除AI注册/通知/区域，保留上传、编辑、保存、预检、导入、发布和作业跟踪。","reason":"用户明确人工IMPORT不能受影响。","impact":"人工编辑器并发目标补载、发布防双击、finally复位和权威步骤同步测试恢复。"},
+        {"change":"TaskType/TaskSteps/JobService/控制器/仓储及非活动工具名映射保留为后续扩展点。","reason":"删除AI场景不应破坏业务类型或未来重新登记能力。","impact":"扩展点不向模型披露且无生产调用，EXPORT与通用resultView测试不降低。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java","status":"checked","reason":"仅同步活动等人工具数量注释，无配置行为变化。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"删除IMPORT导航映射和openWizard分支，EXPORT宿主选择链保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java","status":"checked","reason":"TASK_TYPE只呈现EXPORT，不再提供IMPORT选项。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java","status":"checked","reason":"创建前引导不再包含IMPORT页面/调用，通用表单守卫保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java","status":"checked","reason":"TASK_TYPE白名单仅EXPORT，表单机制本身保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/RedisFormAttachmentStore.java","status":"checked","reason":"仅更新表单场景注释，不改Redis附件存储行为。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/TaskTypeForm.java","status":"checked","reason":"IMPORT选项和分支移除，缺失/非法类型只接受EXPORT。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"仅同步EXPORT-only确认注释，宿主预检和确认门不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"类型缺失提示改EXPORT，宿主单次回调与真实结局逻辑保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":"仅通用字段场景注释更新，不改pending结构。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"删除IMPORT创建/条件/类型提示，EXPORT创建和确认规则保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"移除IMPORT职责和作业状态提示，保留最新工具收尾、提交值注释及终态配对。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java","status":"checked","reason":"IMPORT活动工具从ALL和scope删除，非活动常量/ConfirmTool扩展映射不披露。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java","status":"checked","reason":"AI页面选择集和页面名不再提供IMPORT，通用上下文结构保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/UiPrimitiveGuard.java","status":"checked","reason":"随ui_request_upload活动工具删除AI-only守卫，无人工业务引用。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"删除IMPORT作业@Tool和分支，create_task仅EXPORT，sheet/upload AI scope同步关闭。"},
+        {"path":"backend/src/main/resources/ai/tools.yaml","status":"checked","reason":"删除IMPORT工具块和描述，不再向模型披露预检/导入/发布。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"删除发布专用AI文案/通知残留，通用卡片和表单恢复保留。"},
+        {"path":"frontend/src/components/AiPanel/cardPresentation.ts","status":"checked","reason":"移除start_import/start_publish图标映射。"},
+        {"path":"frontend/src/components/wizard/DefSelector.vue","status":"checked","reason":"仅将注释示例改export.selectDefs，通用表格组件不变。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"删除AI IMPORT工具、发布和建议英文键，人工views.import保留。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"删除AI IMPORT工具、发布和建议中文键，人工导入文案保留。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"移除IMPORT作业同步、发布watch和成功事件，表单/工具结局及上传扩展点不误删。"},
+        {"path":"frontend/src/stores/task.ts","status":"checked","reason":"任务中心AI刷新只认EXPORT作业事件，通用任务列表保持。"},
+        {"path":"frontend/src/stores/workspace.ts","status":"checked","reason":"删除IMPORT导航探针、select/run_job/import_action分发和发布依赖。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"同步无活动上传工具注释，提交值类型不变。"},
+        {"path":"frontend/src/types/sse.ts","status":"checked","reason":"仅更新通用帧场景注释，无协议形状变化。"},
+        {"path":"frontend/src/types/tools.ts","status":"checked","reason":"移除IMPORT UI事件和运行时工具scope，保留人工WorkspacePageId扩展。"},
+        {"path":"frontend/src/types/workspace.ts","status":"checked","reason":"删除IMPORT AI PageHandlerName，人工页面状态类型保留。"},
+        {"path":"frontend/src/utils/ai-suggestions.ts","status":"checked","reason":"移除IMPORT后续建议，EXPORT建议机制保留。"},
+        {"path":"frontend/src/utils/blocks.ts","status":"checked","reason":"仅同步无活动交接工具注释，通用块恢复逻辑不变。"},
+        {"path":"frontend/src/utils/card-content.ts","status":"checked","reason":"移除PRECHECK/IMPORT/PUBLISH作业类型展示。"},
+        {"path":"frontend/src/utils/definition-codes.ts","status":"checked","reason":"删除import.selectDefs旧注释，编码工具逻辑不变。"},
+        {"path":"frontend/src/utils/frontend-tools.ts","status":"checked","reason":"AI IMPORT导航/handler/UI事件全部阻断，人工底层open_page(import)保留。"},
+        {"path":"frontend/src/utils/publish-links.ts","status":"checked","reason":"删除仅AI start_publish使用的冲突接线文件。"},
+        {"path":"frontend/src/utils/resultview.ts","status":"checked","reason":"保留通用validation_issue结果视图构造器并更新非活动身份注释。"},
+        {"path":"frontend/src/utils/tool-summaries.ts","status":"checked","reason":"删除IMPORT工具/run_job摘要与importMode依赖。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"仅删除与已移除import.selectDefs对称的旧注释，EXPORT行为不变。"},
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"只删除AI handler/区域/通知，人工上传编辑保存作业主链及ensureEditorLoaded并发补载保留。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"纯删除AI IMPORT专用实现并复用现有人工页面/通用任务机制，无新增依赖或替代框架。"},
+        "java-api-style": {"status":"checked","reason":"后端已执行IDEA Reformat并仅保留目标hunk、撤销全文件缩进噪声，test-compile通过；前端未用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"不新增导入不支持错误卡或异常通道，真实EXPORT失败、UNKNOWN和outcome/code保持原语义。"},
+        "toc-interaction": {"status":"checked","reason":"AI不再展示IMPORT工具和建议，人工导入界面及操作反馈完整，无额外技术提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅关闭AI披露/handler/scope，不删除业务API、Redis/数据库结构或人工作业状态机。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批不修改正文、Unicode或SSE分片，仅删除结构化IMPORT工具和交互分支。"},
+        "verification-review": {"status":"checked","reason":"三轮K3及最终staged复审Yes，前后端构建exit 0，关键AI负例和人工并发/发布单方法有证据；真实服务/浏览器NOT_RUN。"}
+      }
     }
   ]
 }

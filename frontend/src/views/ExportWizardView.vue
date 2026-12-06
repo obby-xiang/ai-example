@@ -2911,8 +2911,7 @@ function registerHandlers(): void {
     return `已推进到导出向导步骤「${stepLabel(STEP_KEYS[index])}」`
   })
   registerPageHandler('export.selectDefs', async (payload, lifetime) => {
-    // 只读态不改变所选配置项 —— 与导入侧 `import.selectDefs` 守卫对称；
-    // 只读态下选中集与工作区均不再写入。
+    // 只读态不改变所选配置项：只读态下选中集与工作区均不再写入。
     if (isReadOnly.value) {
       return {ok: false, reason: '任务已结束，仅供查看，未变更所选配置项'}
     }

@@ -178,12 +178,12 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 	}
 
 	private static Verdict preCreateVerdict(String purpose, JsonNode form, Long taskId, String page) {
-		if (taskId != null || !Set.of("tasks", "export", "import").contains(page) || !isCreationCollection(purpose, form)) {
+		if (taskId != null || !Set.of("tasks", "export").contains(page) || !isCreationCollection(purpose, form)) {
 			return null;
 		}
 		List<String> reasons = List.of(
 				"当前尚未绑定任务；先由 create_task 携带已明确的结构化引用，未决项由宿主在创建前收集，真正未提及的配置和条件再由任务向导收集",
-				"下一步：EXPORT 调用 create_task(type=EXPORT, conditions={})；IMPORT 调用 create_task(type=IMPORT)；"
+				"下一步：调用 create_task(type=EXPORT, conditions={})；"
 						+ "defCodes 必传，未提及时传 []，提及时传编码或名称，不要再用表单或文字追问；"
 						+ "字段未知时保留条件并传 fieldCode=null");
 		return new Verdict(false, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN,

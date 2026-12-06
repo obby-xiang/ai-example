@@ -61,8 +61,7 @@ import java.util.stream.Collectors;
  * <li><b>只读</b>：查询定义、任务与作业状态 —— 无副作用，直接执行；</li>
  * <li><b>任务创建</b>：{@code create_task}（{@code @ToolRisk(DANGER)}，进确认门；
  * 宿主幂等 + 单轮上限 1）—— 批准后才落库，返回任务 id（见 {@link #createTask}）；</li>
- * <li><b>作业发起（确认门）</b>：{@code start_export} / {@code start_precheck} / {@code start_import} /
- * {@code start_publish} 四个工具统一为 {@code @ToolRisk(DANGER)} —— 执行前挂起、渲染确认卡片，
+ * <li><b>作业发起（确认门）</b>：{@code start_export} 工具为 {@code @ToolRisk(DANGER)} —— 执行前挂起、渲染确认卡片，
  * 放行才创建作业，拒绝（或历史上的超时记录）以"未执行"语义回填（FR-5.3 明文，
  * 机制见 {@code gate/ConfirmGate}，无需工具名清单）；确认门<b>不再超时</b>
  * ——一直等到用户批准/拒绝/取消；</li>
@@ -448,8 +447,8 @@ public class AiTools {
      * @param openWizard  是否让宿主创建后自动打开向导；省略 = true
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
-    @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出/导入任务时直接调用，不要先用目录查询或文字追问代替创建。"
-            + "需要任务类型 type（EXPORT/IMPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。"
+    @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出任务时直接调用，不要先用目录查询或文字追问代替创建。"
+            + "需要任务类型 type（EXPORT）、可选 title、必传 defCodes 数组（未提及配置时显式传 []）；EXPORT 必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。"
             + "defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时查已披露字段元数据或用既有澄清机制；fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段的兜底，不得省略条件或清空 fields。"
             + "单配置条件 entry 保持 fieldCode/operator/value；多配置专属条件必须额外带属于 defCodes 的 defCode，同配置同字段不得重复；公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置，不支持时必须拒绝。"
             + "公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。"
@@ -463,15 +462,18 @@ public class AiTools {
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
     @ToolCategory(ToolMeta.Category.W)
     public String createTask(
-            @ToolParam(description = "任务类型：EXPORT（导出配置）/ IMPORT（导入配置）") String type,
+            @ToolParam(description = "任务类型：EXPORT（导出配置）") String type,
             @ToolParam(description = "任务标题，不传则按类型生成默认标题", required = false) String title,
             @ToolParam(description = "必传：配置定义编码或名称的结构化数组，例如 [\"CONFIG_CODE\"]；未提及时显式传 []，提及时保留引用并由宿主解析，仅作宿主槽位候选，不在创建时隐式落库", required = true) String[] defCodes,
-            @ToolParam(description = "EXPORT 必传的条件对象；无筛选传 {}，缺失或 null 不表示明确全量。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底；字段未知时查已披露元数据或用既有澄清。IMPORT 不传", required = false) CreateTaskFieldQueryCondition conditions,
+            @ToolParam(description = "EXPORT 必传的条件对象；无筛选传 {}，缺失或 null 不表示明确全量。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底；字段未知时查已披露元数据或用既有澄清", required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "是否另建独立任务；省略或 false 表示可续接当前任务", required = false) Boolean independent,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
             ToolContext toolContext) {
         Task.TaskType taskType = parseTaskType(type);
-        boolean export = taskType == Task.TaskType.EXPORT;
+        if (taskType != Task.TaskType.EXPORT) {
+            throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
+                    "Invalid task type (supported: EXPORT)");
+        }
         String effectiveTitle = TaskService.effectiveCreateTitle(taskType, title);
         boolean shouldOpenWizard = BooleanUtils.isNotFalse(openWizard);
         Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
@@ -483,7 +485,7 @@ public class AiTools {
             TaskService.CreateOutcome outcome = continuationTaskId == null
                     ? taskService.createIdempotent(taskType, effectiveTitle, runId)
                     : taskService.createIdempotent(taskType, effectiveTitle, runId, continuationTaskId);
-            return createTaskOutcomeText(outcome, export, shouldOpenWizard, context);
+            return createTaskOutcomeText(outcome, shouldOpenWizard, context);
         } catch (ConflictException e) {
             throw e;
         } catch (Exception e) {
@@ -497,34 +499,33 @@ public class AiTools {
             return Task.TaskType.valueOf(StringUtils.upperCase(StringUtils.trimToEmpty(type)));
         } catch (IllegalArgumentException e) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                    "Invalid task type (supported: EXPORT / IMPORT)");
+                    "Invalid task type (supported: EXPORT)");
         }
     }
 
-    private static String createTaskOutcomeText(TaskService.CreateOutcome outcome, boolean export,
+    private static String createTaskOutcomeText(TaskService.CreateOutcome outcome,
                                                 boolean shouldOpenWizard, Map<String, Object> context) {
         Task task = outcome.task();
         if (context != null && context.get(PendingToolCall.CREATED_TASK_ID) instanceof AtomicReference<?> holder) {
             ((AtomicReference<Long>) holder).set(task.getId());
         }
-        String nextAction = nextCreateTaskAction(task, export, shouldOpenWizard);
+        String nextAction = nextCreateTaskAction(task, shouldOpenWizard);
         if (outcome.reused()) {
             return String.format("该任务已创建，本次复用任务 #%d（标题：%s，当前步骤：%s）。%s"
                             + "本次调用只复用任务，未启动作业。" + nextAction,
                     task.getId(), task.getTitle(), task.getCurrentStep(), reusedTaskFacts(task));
         }
-        return String.format("已创建%s任务 #%d（标题：%s，当前步骤：%s）。创建不等于执行：尚未启动任何作业；"
+        return String.format("已创建导出任务 #%d（标题：%s，当前步骤：%s）。创建不等于执行：尚未启动任何作业；"
                         + "defCodes 仅用于配置选择卡预选，筛选条件仅进入当前导出草案。"
                         + "用户明确限定创建后停止时可返回任务号收尾。" + nextAction
                         + "配置选择仍需确认，启动导出前还需核对筛选启动确认卡。",
-                export ? "导出" : "导入", task.getId(), task.getTitle(), task.getCurrentStep());
+                task.getId(), task.getTitle(), task.getCurrentStep());
     }
 
-    private static String nextCreateTaskAction(Task task, boolean export, boolean shouldOpenWizard) {
+    private static String nextCreateTaskAction(Task task, boolean shouldOpenWizard) {
         return shouldOpenWizard
-                ? "若原始意图是完整导出/导入，下一步 navigate_to(page=\"" + (export ? "export" : "import")
-                + "\", taskId=" + task.getId() + ") 打开向导，按真实步骤完成所需配置/条件，"
-                + "再经确认启动；挂起等待不是完成。"
+                ? "若原始意图是完整导出，下一步 navigate_to(page=\"export\", taskId=" + task.getId() + ") 打开向导，"
+                + "按真实步骤完成所需配置/条件，再经确认启动；挂起等待不是完成。"
                 : "仅创建，不自动打开向导、代选或配置表单；以后你明确打开或配置时仍可继续。";
     }
 
@@ -601,71 +602,6 @@ public class AiTools {
         }
     }
 
-    /**
-     * 预检查作业发起：与 {@link #startExport} 同一口径 —— 披露范围补 {@code page:tasks}
-     * （导入向导的「检查配置」步同样要有从任务中心出发的入口，否则模型的"检查"意图无处落地，
-     * 会退化成继续 confirm_step 推进步骤 —— S44d 证据 V3-a 实测到了这一退化），
-     * 风险等级同为 {@code DANGER}（确认门；FR-5.3 把"启动检查"与"启动导出/导入/发布"
-     * 并列写进确认清单）。
-     */
-    @Tool(name = AiToolNames.START_PRECHECK, description = "启动预检查作业（需要用户确认）。前置：IMPORT 任务已选配置项且已上传数据文件；无在途作业。",
-            resultConverter = PlainTextToolResultConverter.class)
-    @ToolScope({"page:tasks", AiToolNames.SCOPE_IMPORT_PRECHECK})
-    @ToolRisk(ToolMeta.RiskLevel.DANGER)
-    @ToolCategory(ToolMeta.Category.J)
-    public String startPrecheck(
-            @ToolParam(description = "任务ID") Long taskId, ToolContext toolContext) {
-        // R-137（T6 重抛面）：同 startExport —— 失败/被守卫拒绝抛出，恢复 ok=false 通道
-        Job job = jobService.createAndStart(taskId, Job.JobType.PRECHECK);
-        recordCreatedJobId(job, toolContext);
-        return String.format("预检查已启动（作业 #%d），进度由页面展示", job.getId());
-    }
-
-    public String startPrecheck(Long taskId) {
-        return startPrecheck(taskId, null);
-    }
-
-    /**
-     * 写暂存（导入执行）发起：披露范围保持 {@code task:IMPORT/IMPORT} 不变（不在 S4.4d 放宽的两处之列，
-     * 只有向导走到「导入执行」步才披露）；风险等级 {@code DANGER}（确认门）——
-     * 它会真正写暂存区，人工确认的必要性不低于导出。
-     */
-    @Tool(name = AiToolNames.START_IMPORT, description = "启动导入作业（需要用户确认）。前置：IMPORT 任务有上传文件，且最近一次预检查通过且未过期；无在途作业。",
-            resultConverter = PlainTextToolResultConverter.class)
-    @ToolScope(AiToolNames.SCOPE_IMPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.DANGER)
-    @ToolCategory(ToolMeta.Category.J)
-    public String startImport(
-            @ToolParam(description = "任务ID") Long taskId, ToolContext toolContext) {
-        // R-137（T6 重抛面）：同 startExport —— 失败/被守卫拒绝抛出，恢复 ok=false 通道
-        Job job = jobService.createAndStart(taskId, Job.JobType.IMPORT);
-        recordCreatedJobId(job, toolContext);
-        return String.format("导入作业已启动（作业 #%d），进度由页面展示；发布前可预览暂存数据", job.getId());
-    }
-
-    public String startImport(Long taskId) {
-        return startImport(taskId, null);
-    }
-
-    @Tool(name = AiToolNames.START_PUBLISH, description = "启动发布作业（需要用户确认，不可撤销）。前置：IMPORT 任务、最近一次预检查通过且无同类在途作业；"
-            + "item IMPORTED 或任务 COMPLETED 不等于已发布，只有已有成功 PUBLISH 作业才禁止重复发布，"
-            + "不得仅凭这些状态拒绝合法 start_publish；发布模式由任务设置决定（MERGE/REPLACE），以确认卡上的权威值为准，不以对话文本为准。",
-            resultConverter = PlainTextToolResultConverter.class)
-    @ToolScope(AiToolNames.SCOPE_IMPORT_PUBLISH)
-    @ToolRisk(ToolMeta.RiskLevel.DANGER)
-    @ToolCategory(ToolMeta.Category.P)
-    public String startPublish(
-            @ToolParam(description = "任务ID") Long taskId, ToolContext toolContext) {
-        // R-137（T6 重抛面）：同 startExport —— 失败/被守卫拒绝抛出，恢复 ok=false 通道
-        Job job = jobService.createAndStart(taskId, Job.JobType.PUBLISH);
-        recordCreatedJobId(job, toolContext);
-        return String.format("发布作业已启动（作业 #%d），进度由页面展示", job.getId());
-    }
-
-    public String startPublish(Long taskId) {
-        return startPublish(taskId, null);
-    }
-
     // ==================== 前端指令（副作用在浏览器，后端桩体永不执行） ====================
 
     /**
@@ -724,8 +660,8 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.U)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String navigateTo(
-            @ToolParam(description = "目标页面：tasks（任务中心）/export（导出向导）/import（导入向导）/definitions（配置定义）/data（数据浏览）") String page,
-            @ToolParam(description = "任务ID：打开已有任务的导出/导入向导时必填（可从 list_tasks 或任务中心获得）", required = false) Long taskId) {
+            @ToolParam(description = "目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）") String page,
+            @ToolParam(description = "任务ID：打开已有任务的导出向导时必填（可从 list_tasks 或任务中心获得）", required = false) Long taskId) {
         return FRONTEND_STUB;
     }
 
@@ -733,26 +669,26 @@ public class AiTools {
      * 选择配置项（勾选态写入）。
      *
      * <p><b>风险档 {@code WRITE}</b>：本工具改的是任务的
-     * 工作选择 —— 勾选结果决定后续导出/导入处理哪些配置项。它<b>可逆、可见、可重选</b>，且真正的数据出口
-     * （{@code start_export}/{@code start_import}/{@code start_publish}）各有 DANGER 确认门，
+     * 工作选择 —— 勾选结果决定后续导出处理哪些配置项。它<b>可逆、可见、可重选</b>，且真正的数据出口
+     * （{@code start_export}）有 DANGER 确认门，
      * 因此按实际后果分级为 {@code WRITE}、<b>不进确认门</b>（多弹一次卡只是无意义打扰；
      * 且 FRONTEND 通道优先，DANGER 在这里也只会变成"标注了却不生效"的失真）。
      *
      * <p><b>草案口径</b>：勾选只形成<b>前端草案</b>
      * （AI 对话候选存 Redis 会话），不在调用时写业务条目；导出选择成功后由宿主复用任务服务持久化并
-     * 直接生成筛选启动卡，导入仍由原步骤推进链提交。
+     * 直接生成筛选启动卡。
      *
      * <p><b>下发前的硬校验</b>（{@code ai/tool/WizardActionGuard}）：未知顶层键、空 {@code codes}、
      * 小写/未知 {@code mode}（前端会把 {@code "add"} 静默当成 REPLACE）、不存在的配置定义编码
      * ⇒ <b>不挂起、不下发</b>，只回填逐条原因（fail-closed）。
      */
-    @Tool(name = AiToolNames.SELECT_DEFINITIONS, description = "在工作区勾选配置项（前端执行；导出选择成功后由宿主持久化，导入仍由原下一步链提交）。"
-            + "前置：已打开对应导出/导入向导并绑定 taskId，且当前在「选择配置」步（导出 SELECT_DEFS / 导入 UPLOAD）—— 只在它被披露的步骤调用。"
+    @Tool(name = AiToolNames.SELECT_DEFINITIONS, description = "在工作区勾选配置项（前端执行；导出选择成功后由宿主持久化）。"
+            + "前置：已打开导出向导并绑定 taskId，且当前在「选择配置」步（SELECT_DEFS）—— 只在它被披露的步骤调用。"
             + "选择项优先用本工具，不要用开放式文字询问。用户已明确配置定义时直接调用，不用表单重复询问"
             + "（编码、中文名称/别名、或已用 list_config_defs / get_config_def 确认的映射都算已明确）。"
-            + "导出选择成功后直接生成筛选启动确认卡，不要再调用 confirm_step；导入仍按原步骤推进。"
-            + "勾选后不要声称已写入业务库：导出由宿主在选择成功后持久化，导入由原步骤推进链提交。")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_SELECT_DEFS, AiToolNames.SCOPE_IMPORT_UPLOAD})
+            + "导出选择成功后直接生成筛选启动确认卡，不要再调用 confirm_step。"
+            + "勾选后不要声称已写入业务库：导出由宿主在选择成功后持久化。")
+    @ToolScope(AiToolNames.SCOPE_EXPORT_SELECT_DEFS)
     @ToolRisk(ToolMeta.RiskLevel.WRITE)
     @ToolCategory(ToolMeta.Category.U)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -788,28 +724,26 @@ public class AiTools {
     }
 
     /**
-     * 推进向导步骤。风险等级为 {@code WRITE}：
-     * 导入向导从第 1 步离开时，前端 {@code flushEditors} 会把在线编辑的整表写回服务端文件
-     * （后续预检查/导入读的就是这份文件），因此不能再用 {@code READ} 的“无副作用”语义。
+     * 推进向导步骤。风险等级为 {@code WRITE}：导出结果表格的编辑保存与步骤推进是显式动作。
      *
      * <p>
      * <b>不加确认门</b>：本工具是 {@code FRONTEND} 通道，{@code SpToolCallingManager#kindOf}
      * 通道判定优先于风险等级，WRITE 不会触发后端确认卡；用户点页面「下一步」与 AI 调用
      * {@code confirm_step} 仍是同一条路径。回执必须如实说明实际写回了哪些配置项。
      */
-    @Tool(name = AiToolNames.CONFIRM_STEP, description = "确认并推进向导步骤（前端执行），需已导航到导出/导入向导；本工具只推进步骤，不启动作业。"
-            + "默认不传 step，只前进一步；合法目标步骤仍须完成必经步骤。导出步骤为 SELECT_DEFS/EXPORT，导入步骤为 UPLOAD/PRECHECK/IMPORT/PUBLISH。"
+    @Tool(name = AiToolNames.CONFIRM_STEP, description = "确认并推进向导步骤（前端执行），需已导航到导出向导；本工具只推进步骤，不启动作业。"
+            + "默认不传 step，只前进一步；合法目标步骤仍须完成必经步骤。导出步骤为 SELECT_DEFS/EXPORT。"
             + "前置：当前步骤校验通过。只推进到目标步骤时，目标达成即可收尾；完整执行时下一批按最新披露继续，不要在同一批里连续推进。"
             + "推进失败即停，如实说明原因与当前步骤，不要重试推进或跳步。"
             + "导出选择成功后由宿主直接进入 EXPORT 并生成筛选启动确认卡，不要再为此调用本工具；"
             + "筛选启动确认卡核对当前草案并冻结输入，本工具不代替启动确认。"
             + "本工具必须单独成批，同一批里的其它调用不得与它混用。")
-    @ToolScope({AiToolNames.SCOPE_TASK_EXPORT, AiToolNames.SCOPE_TASK_IMPORT})
+    @ToolScope(AiToolNames.SCOPE_TASK_EXPORT)
     @ToolRisk(ToolMeta.RiskLevel.WRITE)
     @ToolCategory(ToolMeta.Category.U)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String confirmStep(
-            @ToolParam(description = "目标步骤（可选）：导出向导只能 SELECT_DEFS/EXPORT；导入向导只能 UPLOAD/PRECHECK/IMPORT/PUBLISH。不传则推进到下一步", required = false) String step) {
+            @ToolParam(description = "目标步骤（可选）：导出向导只能 SELECT_DEFS/EXPORT。不传则推进到下一步", required = false) String step) {
         return FRONTEND_STUB;
     }
 
@@ -823,7 +757,7 @@ public class AiTools {
     @Tool(name = AiToolNames.GENERATIVE_FORM, description = "在对话内渲染结构化表单并等待用户填写，只用于真实信息缺口，不用于已知信息、预填确认或取消后自动重问。"
             + "form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，"
             + "scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。"
-            + "purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT/IMPORT 单选；导出筛选值在启动确认卡中核对，不使用本工具收集。"
+            + "purpose 必须对应实际用途。TASK_TYPE 只在类型未知时使用单个 EXPORT 单选；导出筛选值在启动确认卡中核对，不使用本工具收集。"
             + "配置项已明确时直接使用 select_definitions。字段类型统一为 text/number/boolean/date/enum/multi_select/attachment，"
             + "禁止 HTML、脚本和自定义属性；attachment 只能由用户上传，不得预填。"
             + "披露时保留完整当前 Schema 和联动能力，高级联动仍受后端白名单与闭集数据源校验。表单只收集值，不推进向导步骤；"
@@ -991,7 +925,7 @@ public class AiTools {
     // ==================== AI 表格操作专项：9 个前端工具（哨兵桩） ====================
 
     /**
-     * 表格工具的公共披露范围：表格只出现在导出结果页（EXPORT/EXPORT）与上传页（IMPORT/UPLOAD）。
+     * 表格工具的公共披露范围：表格只出现在导出结果页（EXPORT/EXPORT）。
      *
      * <p>9 个工具全部是 {@link ToolMeta.Channel#FRONTEND}（副作用在浏览器，**全量**业务行不出浏览器；
      * 进模型的只有投影采样 ≤20 行 / 2000 字符）；
@@ -1004,7 +938,7 @@ public class AiTools {
     @Tool(name = AiToolNames.READ_SHEET_SUMMARY, description = "读取当前激活表格的结构与采样摘要（全量业务行不出浏览器；"
             + "仅投影采样 ≤20 行 / 2000 字符进模型；缺省投影 = 主键列 + 前 4 列，采样逐格带单元格地址如 E15）；"
             + "末尾恒回“共 N 行”。适用于“这表有多少行/某地区几行/有哪些列”")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1022,7 +956,7 @@ public class AiTools {
             + "分组结果默认按首个度量**降序**（Top-N：截断发生在排序之后，故“哪个地区最多”一次可答），"
             + "sort 可改判定口径（metric/metricAsc/labelAsc/labelDesc/none 或某个度量名）；"
             + "兼作写操作的计数级预览引擎（0 行业务数据）。适用于“各地区几行/哪个地区最多/总额/空值率”")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1040,7 +974,7 @@ public class AiTools {
 
     @Tool(name = AiToolNames.INSPECT_COLUMNS, description = "诊断当前表头与字段定义的映射（已匹配/缺失/多余/疑似映射，"
             + "候选最多 20 条），只给建议、不改文件也不改定义")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1050,7 +984,7 @@ public class AiTools {
 
     @Tool(name = AiToolNames.REVIEW_CELLS, description = "对当前表格做本地校验并聚合报告（必填/类型/枚举/主键重复），"
             + "明细最多 20 条、恒回“共 N 处”，明细带单元格地址；只报告不修复，不替代服务端预检")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1065,7 +999,7 @@ public class AiTools {
     @Tool(name = AiToolNames.FIND_ROWS, description = "在当前表格里检索关键字（默认全列 contains，可 equals/prefix），"
             + "回命中行号 + 命中单元格地址（如 E15）+ 采样 ≤20 行，恒回“共 N 行”；"
             + "命中总数不受采样影响，只读不改表格。适用于“哪几行提到某值/这个值在哪一行”")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1083,9 +1017,9 @@ public class AiTools {
 
     @Tool(name = AiToolNames.NORMALIZE_COLUMN, description = "列归一化：commit=false 只出建议（零写入、采样最多 20 行）；"
             + "commit=true 只允许 trim/case/width，且必须由用户在预览卡上确认后应用；"
-            + "改动默认只作用于当前表格，导入向导第 1 步离开（「下一步」/ confirm_step）时会整表写回服务端文件"
+            + "改动默认只作用于当前表格，导出结果表格由「保存编辑到服务端」显式写回"
             + "（导出向导需点「保存编辑到服务端」）")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.WRITE)
     @ToolCategory(ToolMeta.Category.W)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1101,9 +1035,9 @@ public class AiTools {
 
     @Tool(name = AiToolNames.REPLACE_VALUES, description = "按列查找替换（wholeCell/contains/prefix/wildcard/regex），"
             + "必须先给用户看预览（采样最多 20 行）并由用户确认；"
-            + "改动默认只作用于当前表格，导入向导第 1 步离开（「下一步」/ confirm_step）时会整表写回服务端文件"
+            + "改动默认只作用于当前表格，导出结果表格由「保存编辑到服务端」显式写回"
             + "（导出向导需点「保存编辑到服务端」）")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.WRITE)
     @ToolCategory(ToolMeta.Category.W)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1123,9 +1057,9 @@ public class AiTools {
 
     @Tool(name = AiToolNames.UPDATE_ROWS, description = "按条件更新命中行（literal/fillDown/fillSeries/template），"
             + "必须先给用户看预览（采样最多 20 行）并由用户确认；"
-            + "改动默认只作用于当前表格，导入向导第 1 步离开（「下一步」/ confirm_step）时会整表写回服务端文件"
+            + "改动默认只作用于当前表格，导出结果表格由「保存编辑到服务端」显式写回"
             + "（导出向导需点「保存编辑到服务端」）")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.WRITE)
     @ToolCategory(ToolMeta.Category.W)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1155,7 +1089,7 @@ public class AiTools {
     @Tool(name = AiToolNames.UNDO_LAST_SHEET_EDIT, description = "撤销最近一次 AI 对当前表格的修改（反向补丁、最多 3 层；"
             + "执行前由用户在预览卡上确认；回灌说明最多 20 行），不改服务端数据；"
             + "没有可撤销修改时如实回“没有可撤销的 AI 修改”")
-    @ToolScope({AiToolNames.SCOPE_EXPORT_EXECUTION, AiToolNames.SCOPE_IMPORT_UPLOAD})
+    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.WRITE)
     @ToolCategory(ToolMeta.Category.W)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
@@ -1163,24 +1097,7 @@ public class AiTools {
         return FRONTEND_STUB;
     }
 
-    // ── AI 可视可操作专项：上传交接（唯一保留的 UI 工具；哨兵桩，副作用全在浏览器） ─────────
-
-    /**
-     * 上传交接：本专项唯一的「等人」工具（用户手势选文件，永不经手路径）。
-     */
-    @Tool(name = AiToolNames.UI_REQUEST_UPLOAD, description = "需要用户用浏览器手势选一个文件时用：对话内出交接卡"
-            + "（「选择文件」+「放弃」）并高亮页面入口。永不经手文件路径、永不读文件内容——"
-            + "不接受 path/filePath/selector 一类入参；无浏览器支持时回退为「请用户点左侧高亮按钮或拖到高亮区域」。"
-            + "本页没有已注册区域时本工具不披露。")
-    @ToolScope({"ui:on"})
-    @ToolRisk(ToolMeta.RiskLevel.WRITE)
-    @ToolCategory(ToolMeta.Category.H)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String uiRequestUpload(
-            @ToolParam(description = "上传入口的引用（可选；缺省取区域声明的 uploadEntry）", required = false) String ref,
-            @ToolParam(description = "只能收窄页面允许的扩展名：[\"xlsx\"] / [\"zip\"]（可选）", required = false) List<String> accept) {
-        return FRONTEND_STUB;
-    }
+    // ── AI 可视可操作专项：上传交接已移除（无消费者区域） ─────────────────────────
 
     /**
      * update_rows 的单条写入声明（类型化镜像，让 JSON Schema 自带形状）。

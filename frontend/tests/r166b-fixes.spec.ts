@@ -499,19 +499,17 @@ describe('RC-3：前端工具参数错误文案人话化（任何路径不内嵌
     const execution = await executeFrontendTool({ name: 'navigate_to', args: {} })
     expectHumanText(
       execution.result,
-      '页面导航的参数不完整：缺少 page（页面标识：tasks / export / import / definitions / data）'
+      '页面导航的参数不完整：缺少 page（页面标识：tasks / export / definitions / data）'
     )
   })
 
-  it('ui_event 动作参数不符 ⇒ 指名必填字段（set_import_mode / run_job）', async () => {
-    const setMode = await executeFrontendTool({ name: 'set_import_mode', args: {} })
-    expectHumanText(setMode.result, 'set_import_mode 的参数不完整或类型不符，未驱动工作区：缺少 mode 或它不是 MERGE / REPLACE')
+  it('工作区动作参数不符 ⇒ 指名必填字段（select_definitions / restore_task）', async () => {
+    useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 7 })
+    const select = await executeFrontendTool({ name: 'select_definitions', args: {} })
+    expectHumanText(select.result, '选择配置项的参数不完整：缺少 codes（配置项编码列表，不能为空）')
 
-    const runJob = await executeFrontendTool({ name: 'run_job', args: {} })
-    expectHumanText(
-      runJob.result,
-      'run_job 的参数不完整或类型不符，未驱动工作区：缺少 taskId 或 jobType（EXPORT / PRECHECK / IMPORT / PUBLISH）'
-    )
+    const restore = await executeFrontendTool({ name: 'restore_task', args: {} })
+    expectHumanText(restore.result, '恢复任务的参数不完整：缺少 taskId 或它不是数字')
   })
 })
 

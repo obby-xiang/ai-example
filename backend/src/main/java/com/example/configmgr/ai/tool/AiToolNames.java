@@ -49,6 +49,11 @@ public final class AiToolNames {
 
     public static final String START_EXPORT = "start_export";
 
+    /**
+     * 导入类作业发起工具名：已从 AI 注册/披露中移除（{@link #ALL} 不含它们，{@code AiTools} 无对应
+     * {@code @Tool}）。常量与 {@link ConfirmTool} 映射保留为通用作业类型扩展点，供未来重新登记时复用；
+     * 当前模型无法看到或调用它们。
+     */
     public static final String START_PRECHECK = "start_precheck";
 
     public static final String START_IMPORT = "start_import";
@@ -87,10 +92,6 @@ public final class AiToolNames {
 
     public static final String UNDO_LAST_SHEET_EDIT = "undo_last_sheet_edit";
 
-    // ── UI 工具（1）：上传交接；名字同时被 {@code UiPrimitiveGuard} 的判据覆盖 ──
-
-    public static final String UI_REQUEST_UPLOAD = "ui_request_upload";
-
     // ── 知识库三工具（KbTools）：KB 开关注只过滤这三个 ──
 
     public static final String KB_SEARCH = "kb_search";
@@ -113,10 +114,10 @@ public final class AiToolNames {
      * <p>{@code ToolRegistry} 启动时校验本表与已注册回调集合完全一致；增删工具必须同步本表。
      */
     public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_CONFIG_DEF, LIST_TASKS, GET_WORKSPACE_STATE,
-            CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK, START_EXPORT, START_PRECHECK, START_IMPORT, START_PUBLISH,
+            CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK, START_EXPORT,
             OPEN_EXPORT_FILE_EDITOR, DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, SELECT_DEFINITIONS,
             CONFIRM_STEP, GENERATIVE_FORM, READ_SHEET_SUMMARY, AGGREGATE_SHEET, INSPECT_COLUMNS, REVIEW_CELLS,
-            FIND_ROWS, NORMALIZE_COLUMN, REPLACE_VALUES, UPDATE_ROWS, UNDO_LAST_SHEET_EDIT, UI_REQUEST_UPLOAD,
+            FIND_ROWS, NORMALIZE_COLUMN, REPLACE_VALUES, UPDATE_ROWS, UNDO_LAST_SHEET_EDIT,
             KB_SEARCH, KB_READ_DOC, KB_LOOKUP_TERM);
 
     /**
@@ -127,8 +128,6 @@ public final class AiToolNames {
      */
     public static final String SCOPE_TASK_EXPORT = "task:EXPORT";
 
-    public static final String SCOPE_TASK_IMPORT = "task:IMPORT";
-
     /**
      * 步骤级披露标签（{@code task:<type>/<step>}）：步骤名取自 {@link TaskSteps}，不另抄字面量。
      */
@@ -136,20 +135,13 @@ public final class AiToolNames {
 
     public static final String SCOPE_EXPORT_EXECUTION = SCOPE_TASK_EXPORT + "/" + TaskSteps.EXPORT;
 
-    public static final String SCOPE_IMPORT_UPLOAD = SCOPE_TASK_IMPORT + "/" + TaskSteps.UPLOAD;
-
-    public static final String SCOPE_IMPORT_PRECHECK = SCOPE_TASK_IMPORT + "/" + TaskSteps.PRECHECK;
-
-    public static final String SCOPE_IMPORT_EXECUTION = SCOPE_TASK_IMPORT + "/" + TaskSteps.IMPORT;
-
-    public static final String SCOPE_IMPORT_PUBLISH = SCOPE_TASK_IMPORT + "/" + TaskSteps.PUBLISH;
-
     /**
-     * 进确认门、发作业的工具（四个 {@code start_*}）→ 作业类型 / 任务类型。
+     * 进确认门、发作业的工具 → 作业类型 / 任务类型。
      *
      * <p>这份表此前分叉在 {@code ToolPreflightService#jobTypeOf}、{@code ToolTargetResolver#JOB_TOOLS}
      * 与 {@code ToolPreflightService#expectedTaskType} 三处；现在只有这里一份，预检、目标校验、
-     * 资源锁共用。
+     * 资源锁共用。导入类三项已从 AI 注册/披露中移除，仅作为通用作业类型映射保留；
+     * 只有当未来重新登记对应 {@code @Tool} 并加入 {@link #ALL} 时才会对模型可见。
      */
     public enum ConfirmTool {
         START_EXPORT(AiToolNames.START_EXPORT, Job.JobType.EXPORT, Task.TaskType.EXPORT),

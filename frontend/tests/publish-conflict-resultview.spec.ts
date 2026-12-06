@@ -1,17 +1,17 @@
 /**
- * S6 批 2 · 发布冲突的视图通道（设计稿 §5.3 / §6.3-1/2 / §7.2-6）。
+ * S6 批 2 · 通用 tool_result.resultView 视图通道。
  *
- * 锁四件事：
- * 1. `tool_result.resultView` 落段（含历史/镜像恢复：镜像里的段原样读回，刷新不丢表）；
- * 2. 冲突检出时 `attachPublishConflict` 同时写 reason（模型侧口径不变）与 resultView（UI 通道）；
- * 3. 视图的行 = 结构化 issues，列 = 配置/行键/原因，截断三件套同真；
- * 4. 无 issues 的调用（旧调用面）行为逐字不变 —— 只写 reason，不产生 resultView。
+ * 锁三件事：
+ * 1. `tool_result.resultView` 落段；
+ * 2. 无 resultView 的旧帧零变化；
+ * 3. 镜像恢复：v2 镜像里的 resultView 原样读回（刷新不丢表）。
+ *
+ * AI 发布冲突专用断言已随 start_publish 移除；`buildPublishConflictView` 仅保留为通用结果视图构造器。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import type { ResultView } from '@/types/resultview'
-import { clearPublishToolLinks, linkPublishTool } from '@/utils/publish-links'
 import { mirrorStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 
@@ -31,21 +31,10 @@ vi.mock('@/stores/task', () => ({
 
 import { useAiStore } from '@/stores/ai'
 
-const SUMMARY = [
-  '发布作业 #42 校验冲突明细（共 6 处，仅列前 5 条）',
-  '1. CURRENCY#GLOBAL：币种精度与主数据不一致',
-  '2. TAX_RULE#PRJ-07：税率区间重叠'
-].join('\n')
-
 const ISSUES = [
   { jobId: 42, defCode: 'CURRENCY', rowKey: 'GLOBAL', severity: 'ERROR' as const, message: '币种精度与主数据不一致' },
   { jobId: 42, defCode: 'TAX_RULE', rowKey: 'PRJ-07', severity: 'ERROR' as const, message: '税率区间重叠' }
 ]
-
-/** 6 处冲突只展示前 5 条：用 6 条 issues 造与服务端同口径的 total。 */
-const ISSUES_SIX = Array.from({ length: 6 }, (_, index) => ({
-  jobId: 43, defCode: `D${index}`, rowKey: `R${index}`, severity: 'ERROR' as const, message: `冲突 ${index}`
-}))
 
 function buildMessage(toolCallId = 'tc-1'): ChatMessage {
   return {
@@ -55,7 +44,7 @@ function buildMessage(toolCallId = 'tc-1'): ChatMessage {
     parts: [
       { kind: 'text', seg: 0, text: '', streaming: false },
       {
-        kind: 'tool', seg: 1, toolCallId, name: 'start_publish', kind2: 'BACKEND',
+        kind: 'tool', seg: 1, toolCallId, name: 'start_export', kind2: 'BACKEND',
         status: 'failed', args: '{"taskId":3}', result: '发布作业已启动（作业 #42）', requiresAction: false
       }
     ],
@@ -93,7 +82,6 @@ beforeEach(() => {
   api.frontendToolResult.mockReset()
   api.reattachRun.mockReset()
   watchPublishOutcome.mockClear()
-  clearPublishToolLinks()
   installIdentityFixture()
 })
 
@@ -161,8 +149,8 @@ describe('S6 批2 · tool_result.resultView 落段', () => {
         parts: [
           { kind: 'text', seg: 0, text: '', streaming: false },
           {
-            kind: 'tool', seg: 1, toolCallId: 'tc-m', name: 'start_publish', kind2: 'BACKEND',
-            status: 'failed', args: '{"taskId":3}', result: '已启动', reason: SUMMARY,
+            kind: 'tool', seg: 1, toolCallId: 'tc-m', name: 'start_export', kind2: 'BACKEND',
+            status: 'failed', args: '{"taskId":3}', result: '已启动', reason: '导出作业冲突明细',
             requiresAction: false, resultView: view
           }
         ]
@@ -176,56 +164,5 @@ describe('S6 批2 · tool_result.resultView 落段', () => {
 
     await store.loadHistory()
     expect(toolPart(store.messages[0] as ChatMessage, 'tc-m').resultView).toEqual(view)
-  })
-})
-
-describe('S6 批2 · 发布冲突：reason 与 resultView 双写（§5.3）', () => {
-  it('attachPublishConflict 带 issues ⇒ 同段落 reason + kind=table 视图（列=配置/行键/原因）', () => {
-    const store = useAiStore()
-    const message = buildMessage()
-    store.messages = [message]
-    linkPublishTool(42, { toolCallId: 'tc-1', sessionId: store.sessionId })
-
-    expect(store.attachPublishConflict(42, SUMMARY, ISSUES)).toBe(true)
-
-    const part = toolPart(message, 'tc-1')
-    // 模型侧：整串一字不动（P1-4 的"砍不砍"仍是独立的模型侧决策）
-    expect(part.reason).toBe(SUMMARY)
-    const view = part.resultView as ResultView
-    expect(view.kind).toBe('table')
-    expect(view.columns?.map((column) => column.key)).toEqual(['defCode', 'rowKey', 'message'])
-    // 数据单份 + 最小化：行只带列的三个键（jobId/severity 这类内部字段不随视图下发）
-    expect((view.data?.inline as { rows: unknown[] }).rows).toEqual([
-      { defCode: 'CURRENCY', rowKey: 'GLOBAL', message: '币种精度与主数据不一致' },
-      { defCode: 'TAX_RULE', rowKey: 'PRJ-07', message: '税率区间重叠' }
-    ])
-    expect(view.fallback.text).toBe('i18n:resultview.publishConflict.fallback')
-    expect(view.id).toBe('rv-tc-1')
-    expect(view.meta?.source).toBe('validation_issue')
-    expect(message.toolRuns[0]?.reason).toBe(SUMMARY) // 派生投影锁步
-  })
-
-  it('超出 5 条 ⇒ partial + meta.truncated{shownRows,totalRows}', () => {
-    const store = useAiStore()
-    const message = buildMessage()
-    store.messages = [message]
-    linkPublishTool(43, { toolCallId: 'tc-1', sessionId: store.sessionId })
-
-    store.attachPublishConflict(43, SUMMARY, ISSUES_SIX)
-    const view = toolPart(message, 'tc-1').resultView as ResultView
-    expect(view.status).toBe('partial')
-    expect(view.meta?.truncated).toEqual({ shownRows: 5, totalRows: 6 })
-    expect((view.data?.inline as { rows: unknown[] }).rows).toHaveLength(5)
-  })
-
-  it('旧调用面（只给 summary）⇒ 只写 reason，不产生视图（回退路径保留）', () => {
-    const store = useAiStore()
-    const message = buildMessage()
-    store.messages = [message]
-    linkPublishTool(44, { toolCallId: 'tc-1', sessionId: store.sessionId })
-
-    expect(store.attachPublishConflict(44, SUMMARY)).toBe(true)
-    expect(toolPart(message, 'tc-1').reason).toBe(SUMMARY)
-    expect(toolPart(message, 'tc-1').resultView).toBeUndefined()
   })
 })

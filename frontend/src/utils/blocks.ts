@@ -925,8 +925,7 @@ export function hasBodyRows(part: ToolPart): boolean {
  * 非冲突失败（普通错误文案）⇒ rows 为空，reason 原样渲染。
  *
  * **兜底而非死码**：本函数 + {@link ConflictRow} + AiPanel 的反解表分支服务于没有 `resultView`
- * 的段；只有「`start_publish` 的冲突结果 100% 带 `resultView`」且「跨一个发布版本无回退（有视图但
- * 渲不出表格的告警计数为 0）」两条同时成立时才可删除。
+ * 的历史段（镜像/旧帧）；新工具结果若带 `resultView` 则优先走视图渲染。
  */
 export function parsePublishConflicts(reason: string | null | undefined): ConflictRow[] {
     if (isBlankText(reason)) {

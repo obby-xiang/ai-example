@@ -42,7 +42,11 @@ const api = vi.hoisted(() => ({
 }))
 
 /** 编辑区表格桩：记录真实载入（`code:列数`）。 */
-const grids = vi.hoisted(() => ({ loadCalls: [] as string[] }))
+const grids = vi.hoisted(() => ({
+  loadCalls: [] as string[],
+  /** 按 code 挂起载入，模拟"旧批次还在处理时点了新标签"。 */
+  gates: {} as Record<string, Promise<void>>
+}))
 
 vi.mock('element-plus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('element-plus')>()
@@ -86,11 +90,13 @@ vi.mock('@/components/SpreadGrid.vue', () => ({
     name: 'SpreadGrid',
     props: { defCode: { type: String, default: '' } },
     methods: {
-      loadFromXlsx(this: { defCode: string }, _blob: Blob, fields: readonly unknown[]) {
+      async loadFromXlsx(this: { defCode: string }, _blob: Blob, fields: readonly unknown[]) {
+        await grids.gates[this.defCode]
         grids.loadCalls.push(`${this.defCode}:${fields.length}`)
         return { missingHeaders: [] }
       },
-      loadFromJson(this: { defCode: string }, _json: string, fields: readonly unknown[]) {
+      async loadFromJson(this: { defCode: string }, _json: string, fields: readonly unknown[]) {
+        await grids.gates[this.defCode]
         grids.loadCalls.push(`${this.defCode}:${fields.length}`)
       },
       loadData: () => {},
@@ -106,18 +112,26 @@ vi.mock('@/components/SpreadGrid.vue', () => ({
 vi.mock('@/components/JobProgress.vue', () => ({
   default: defineComponent({ name: 'JobProgress', setup: () => () => null })
 }))
-vi.mock('@/components/TaskWizard.vue', () => ({
-  default: defineComponent({
-    name: 'TaskWizard',
-    setup: (_props: unknown, { slots }: { slots: { default?: () => unknown } }) => () => slots.default?.()
-  })
-}))
+vi.mock('@/components/TaskWizard.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return {
+    default: defineComponent({
+      name: 'TaskWizard',
+      emits: ['next'],
+      render(this: { $slots: { default?: () => unknown }; $emit: (event: string) => void }) {
+        return h('div', [
+          this.$slots.default?.(),
+          h('button', { class: 'test-next', onClick: () => this.$emit('next') })
+        ] as never)
+      }
+    })
+  }
+})
 vi.mock('@/components/wizard/DefSelector.vue', () => ({
   default: defineComponent({ name: 'DefSelector', setup: () => () => null })
 }))
 
 import ImportWizardView from '@/views/ImportWizardView.vue'
-import { getPageHandler } from '@/stores/workspace'
 
 const CURRENCY_DEF: ConfigDefinition = {
   code: 'CURRENCY',
@@ -128,6 +142,17 @@ const CURRENCY_DEF: ConfigDefinition = {
   fields: [
     { defCode: 'CURRENCY', code: 'code', label: '编码', fieldType: 'STRING', required: true, key: true, sortOrder: 1 },
     { defCode: 'CURRENCY', code: 'amount', label: '金额', fieldType: 'NUMBER', required: false, key: false, sortOrder: 2 }
+  ]
+}
+
+const COUNTRY_DEF: ConfigDefinition = {
+  code: 'COUNTRY',
+  name: '国家',
+  level: 'GLOBAL',
+  description: '',
+  sortOrder: 2,
+  fields: [
+    { defCode: 'COUNTRY', code: 'code', label: '编码', fieldType: 'STRING', required: true, key: true, sortOrder: 1 }
   ]
 }
 
@@ -161,10 +186,24 @@ async function mountWizard(): Promise<VueWrapper> {
   return wrapper
 }
 
+/** 与 `DefSelector` 的 v-model / 用户手点勾选同一条链。 */
+function selectDefs(codes: string[]): void {
+  mounted.at(-1)!.findComponent({ name: 'DefSelector' }).vm.$emit('update:modelValue', [...codes])
+}
+
+/** 页面的 `<script setup>` 绑定（驱动人工标签切换）。 */
+function onEditorTabChange(code: string): void {
+  const state = (mounted.at(-1)!.vm as unknown as {
+    $: { setupState: { onEditorTabChange: (name: string) => void } }
+  }).$.setupState
+  state.onEditorTabChange(code)
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   grids.loadCalls = []
+  grids.gates = {}
   routeHolder.route.query.taskId = '7'
   api.getTask.mockImplementation((id: number) => Promise.resolve(task(id)))
   api.getFiles.mockResolvedValue([])
@@ -214,13 +253,10 @@ describe('导入编辑区：定义慢加载时等待就绪并自动载入（不�
     await mountWizard()
     expect(grids.loadCalls).toEqual([])
 
-    const nextStep = getPageHandler('import.nextStep')
-    expect(nextStep).not.toBeNull()
-    const reply = await nextStep?.({ step: 'PRECHECK' })
+    await mounted.at(-1)!.find('button.test-next').trigger('click')
     await flushPromises()
 
     // 没有可写回的编辑区（定义不可用 ⇒ 编辑区从未载入）⇒ 不得 PUT 任何文件
-    expect(String(reply)).toContain('未写回服务端文件')
     expect(api.saveFile).not.toHaveBeenCalled()
     expect(grids.loadCalls).toEqual([])
   })
@@ -228,44 +264,6 @@ describe('导入编辑区：定义慢加载时等待就绪并自动载入（不�
   it('定义就绪（相邻正向）⇒ 照常载入 2 列', async () => {
     await mountWizard()
     expect(grids.loadCalls).toEqual(['CURRENCY:2'])
-  })
-
-  it('连续两次工具调用只请求一次定义，第二次在冷却期内快速失败（R3）', async () => {
-    api.listDefinitions.mockRejectedValue(new Error('GET /api/definitions 503'))
-    await mountWizard()
-    // 挂载期唯一一次请求（失败后进入 5s 冷却）
-    expect(api.listDefinitions).toHaveBeenCalledTimes(1)
-
-    const sheet = getPageHandler('sheet.current')
-    expect(sheet).not.toBeNull()
-    const first = await sheet?.({ defCode: 'CURRENCY' })
-    const startedAt = Date.now()
-    const second = await sheet?.({ defCode: 'CURRENCY' })
-    const elapsed = Date.now() - startedAt
-
-    // 修复前（RED）：每次 loadEditors 都重发 GET ⇒ 3 次；第二次调用也不会"快速失败"
-    expect(api.listDefinitions).toHaveBeenCalledTimes(1)
-    expect(first).toMatchObject({ ok: false })
-    expect(second).toMatchObject({ ok: false })
-    expect(elapsed).toBeLessThan(500)
-    expect(grids.loadCalls).toEqual([])
-  })
-
-  it('冷却期内 sheet.current 的失败文案给出可行动成因（定义不可用 / 冷却）', async () => {
-    api.listDefinitions.mockRejectedValue(new Error('GET /api/definitions 503'))
-    await mountWizard()
-
-    const sheet = getPageHandler('sheet.current')
-    expect(sheet).not.toBeNull()
-    const reply = await sheet?.({ defCode: 'CURRENCY' })
-    await flushPromises()
-
-    // 修复前（RED）：只有"编辑区表格未能载入（请重试…）"，模型读不出"定义不可用 / 正在冷却"
-    expect(reply).toMatchObject({ ok: false })
-    const reason = String((reply as { reason?: string }).reason ?? '')
-    expect(reason).toContain('配置定义')
-    expect(reason).toContain('冷却')
-    expect(grids.loadCalls).toEqual([])
   })
 
   it('冷却期内显式换任务可重置 ⇒ 重新尝试定义并自动载入', async () => {
@@ -293,5 +291,31 @@ describe('导入编辑区：定义慢加载时等待就绪并自动载入（不�
 
     // 修复前（RED）：defs 一直是空数组、无任何重试 ⇒ 新任务的编辑区永远不载入
     expect(grids.loadCalls).toEqual(['CURRENCY:2'])
+  })
+})
+
+describe('人工标签切换：旧批次在途时点击新标签仍会补载', () => {
+  it('等待在途载入后按点击 code 复核并补载', async () => {
+    const gate = deferred<void>()
+    grids.gates.CURRENCY = gate.promise
+    api.listDefinitions.mockResolvedValue([CURRENCY_DEF, COUNTRY_DEF])
+    api.getTask.mockResolvedValue({
+      ...task(7),
+      items: [{ id: 1, defCode: 'CURRENCY' }]
+    })
+    await mountWizard()
+
+    // 旧批次正在载入 CURRENCY；用户此时又勾选 COUNTRY 并点了它的标签
+    selectDefs(['CURRENCY', 'COUNTRY'])
+    await flushPromises()
+    onEditorTabChange('COUNTRY')
+    await flushPromises()
+
+    gate.resolve()
+    await flushPromises()
+    await flushPromises()
+
+    expect(grids.loadCalls).toContain('CURRENCY:2')
+    expect(grids.loadCalls).toContain('COUNTRY:1')
   })
 })

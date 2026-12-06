@@ -360,8 +360,6 @@
       "workspaceState": "Show workspace state",
       "taskProgress": "View task #{id} progress",
       "startExport": "Start export job",
-      "precheckImport": "Precheck import data",
-      "startImport": "Start import job",
       "newExportTask": "Create an export task"
     },
     "context": {
@@ -372,15 +370,11 @@
     },
     "hitl": {
       "irreversible": "I understand that {action} cannot be undone",
-      "publishIrreversible": "Confirm starting the publish job: if this run uses replace mode, old data in scope will be deleted and cannot be undone",
       "ackHint": "Tick the box above to continue",
       "createTaskConsequence": {
-        "EXPORT": "This only creates the task; exporting does not start yet.",
-        "IMPORT": "This only creates the task; importing does not start yet."
+        "EXPORT": "This only creates the task; exporting does not start yet."
       },
-      "action": {
-        "start_publish": "starting the publish job"
-      }
+      "action": {}
     },
     "gf": {
       "title": "Please fill in the following",
@@ -965,21 +959,6 @@
       "summary": "Start export job",
       "withTask": "Start export job (task #{taskId})"
     },
-    "start_precheck": {
-      "title": "Start precheck job",
-      "summary": "Start precheck job",
-      "withTask": "Start precheck job (task #{taskId})"
-    },
-    "start_import": {
-      "title": "Start import job",
-      "summary": "Start import job",
-      "withTask": "Start import job (task #{taskId})"
-    },
-    "start_publish": {
-      "title": "Start publish job",
-      "summary": "Start publish job",
-      "withTask": "Start publish job (task #{taskId})"
-    },
     "open_export_file_editor": {
       "title": "Open export file editor",
       "summary": "Open export file editor"
@@ -1085,16 +1064,6 @@
       "title": "Select definitions",
       "summary": "Select definitions",
       "withCount": "Select definitions ({count})"
-    },
-    "set_import_mode": {
-      "title": "Set import mode",
-      "summary": "Set import mode",
-      "withMode": "Set import mode ({mode})"
-    },
-    "run_job": {
-      "title": "Start job",
-      "summary": "Start job",
-      "withTask": "Start job (task #{taskId})"
     },
     "cancel_job": {
       "title": "Cancel job",

@@ -116,7 +116,7 @@ const props = withDefaults(
       /** 只读态：禁止改选与筛选（只读查看用） */
       disabled?: boolean
       /**
-       * AI 标注前缀（形如 `import.selectDefs`）：给出时本组件的搜索框 / 层级单选 /
+       * AI 标注前缀（形如 `export.selectDefs`）：给出时本组件的搜索框 / 层级单选 /
        * 行勾选框才带 `data-ai-*`，缺省不标注（数据浏览等未扩面用途零变化）。
        */
       aiRefPrefix?: string

@@ -11,13 +11,12 @@
  *
  * 全集来源（逐个核名，非凭猜）：
  * - 后端 @Tool（AiTools.java）：list_config_defs / get_config_def / list_tasks /
- *   get_workspace_state / check_job_status / create_task /
- *   start_export / start_precheck / start_import / start_publish / download_export_files /
- *   navigate_to / open_export_file_editor / generative_form / 9 个表格工具
+ *   get_workspace_state / check_job_status / create_task / start_export /
+ *   download_export_files / navigate_to / open_export_file_editor / generative_form /
+ *   9 个表格工具
  * - 前端工具（utils/frontend-tools.ts 执行器）：navigate_to（别名 open_page / restore_task /
  *   goto_step）、open_export_file_editor、download_export_files、generative_form、
- *   select_definitions（别名 select_defs）、confirm_step、
- *   confirm_step、set_import_mode、run_job、cancel_job、download、
+ *   select_definitions（别名 select_defs）、confirm_step、cancel_job、download、
  *   refresh_defs / refresh_data / refresh_tasks
  */
 
@@ -26,7 +25,6 @@ import type { ToolPart, ToolRunStatus } from '@/types/ai'
 import { toolArgsOf } from '@/utils/blocks'
 import {
     configLevelText,
-    importModeText,
     sheetScopeText,
     taskStepText,
     taskTypeText,
@@ -122,12 +120,6 @@ function summaryFor(name: string, args: ToolArgs): string | null {
     }
     case 'start_export':
       return withTask() ?? optional('tool.start_export.summary')
-    case 'start_precheck':
-      return withTask() ?? optional('tool.start_precheck.summary')
-    case 'start_import':
-      return withTask() ?? optional('tool.start_import.summary')
-    case 'start_publish':
-      return withTask() ?? optional('tool.start_publish.summary')
     case 'navigate_to':
     case 'open_page': {
       const page = str(args, 'page')
@@ -162,16 +154,10 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       const count = Array.isArray(codes) ? codes.length : 0
       return count > 0 ? optional(`tool.${name}.withCount`, { count }) : optional(`tool.${name}.summary`)
     }
-    case 'set_import_mode': {
-      const mode = str(args, 'mode')
-      return mode ? optional('tool.set_import_mode.withMode', { mode: importModeText(mode) }) : optional('tool.set_import_mode.summary')
-    }
     case 'confirm_step': {
       const step = str(args, 'step')
       return step ? optional('tool.confirm_step.withStep', { step: taskStepText(step) }) : optional('tool.confirm_step.summary')
     }
-    case 'run_job':
-      return withTask() ?? optional('tool.run_job.summary')
     case 'cancel_job': {
       const jobId = num(args, 'jobId')
       return jobId ? optional('tool.cancel_job.withJob', { jobId }) : optional('tool.cancel_job.summary')

@@ -120,12 +120,8 @@ export function hasInFlightJob(items: readonly TaskSummary[]): boolean {
  * 只认**起作业 / 取消作业**这一类；导航、选配置、设条件不刷新 —— 否则一轮对话能把列表刷十几次。
  */
 export const TASK_CENTER_REFRESH_EVENTS: ReadonlySet<string> = new Set([
-  'run_job',
   'cancel_job',
-  'start_export',
-  'start_precheck',
-  'start_import',
-  'start_publish'
+  'start_export'
 ])
 
 /** 事件名是否在白名单内（视图订阅 `ui_event_result` 时的唯一判据）。 */
@@ -140,7 +136,7 @@ export function isTaskCenterRefreshEvent(event: unknown): event is string {
  * 只按列表判据会把"刚起的那一次"整条丢掉（用户停在任务中心等结果时最需要那一次刷新）。
  */
 export function hasJobEventStartedJob(event: string): boolean {
-  return event === 'run_job' || event.startsWith('start_')
+  return event === 'start_export'
 }
 
 /** 页面可见判据（AR-08 条件③：`document.visibilityState === 'visible'`）。 */

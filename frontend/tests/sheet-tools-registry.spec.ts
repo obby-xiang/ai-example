@@ -20,14 +20,14 @@ beforeEach(() => {
   unregisterPageHandler('sheet.current')
 })
 
-describe('T-19 注册表：前端工具 2 → 10 → 12', () => {
+describe('T-19 注册表：前端工具 2 → 11', () => {
   it('九个表格工具全部登记，写侧风险 WRITE、读侧 READ', () => {
-    // 2 既有 + 9 表格 + 1 上传交接；工具族增加时本计数同步提高（只升不降）
-    expect(FRONTEND_TOOLS).toHaveLength(12)
+    // 2 既有 + 9 表格（上传交接已退出活动注册）；工具族增加时本计数同步提高（只升不降）
+    expect(FRONTEND_TOOLS).toHaveLength(11)
     for (const name of SHEET_TOOL_NAMES) {
       const descriptor = findFrontendTool(name)
       expect(descriptor, `${name} 已登记`).not.toBeNull()
-      expect(descriptor?.scopePatterns).toEqual(['task:EXPORT/EXPORT', 'task:IMPORT/UPLOAD'])
+      expect(descriptor?.scopePatterns).toEqual(['task:EXPORT/EXPORT'])
       const expected = SHEET_WRITE_TOOLS.has(name as never) ? 'WRITE' : 'READ'
       expect(descriptor?.riskLevel, `${name} 风险`).toBe(expected)
       expect(descriptor?.description).toContain('20')
@@ -51,7 +51,7 @@ describe('T-10 三级兜底：页面能力未注册 ⇒ degraded 可行动文案
     })
     expect(execution.outcome).toBe('failed')
     expect(execution.availability).toBe('degraded')
-    expect(execution.result).toContain('请先打开导出结果页或上传页')
+    expect(execution.result).toContain('请先打开导出结果页')
   })
 
   it('注册 handler 后读工具正常执行（回灌纯文本）', async () => {

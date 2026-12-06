@@ -46,17 +46,17 @@ import static org.mockito.Mockito.when;
  * <p>证据面与真机一致：走官方 {@link MethodToolCallbackProvider}（生产注册路径），再看
  * {@code role:tool} 消息里的 {@code message} 首字符 —— 它必须是正文，不是引号。
  *
- * <p>边界（本任务口径）：只给 10 个 BACKEND 业务工具挂 {@link PlainTextToolResultConverter}；
+ * <p>边界（本任务口径）：只给 7 个 BACKEND 业务工具挂 {@link PlainTextToolResultConverter}；
  * 独立的结果回读工具 {@code read_tool_result} 也使用该转换器，但不计入业务工具名单。
- * 22 个 FRONTEND 哨兵工具（{@code @ToolChannel(FRONTEND)}）<b>不机械全挂</b> —— 它们的方法体
+ * 15 个 FRONTEND 哨兵工具（{@code @ToolChannel(FRONTEND)}）<b>不机械全挂</b> —— 它们的方法体
  * 根本不面向模型，结果由前端回灌，维持官方默认转换器。
  */
 class AiToolsToolResultPlainTextTest {
 
-    /** 10 个 BACKEND 业务工具；独立回读工具 read_tool_result 另计。 */
+    /** 7 个 BACKEND 业务工具；独立回读工具 read_tool_result 另计。 */
     private static final Set<String> BACKEND_BUSINESS_TOOLS = Set.of(
             "list_config_defs", "get_config_def", "list_tasks", "get_workspace_state", "check_job_status",
-            "create_task", "start_export", "start_precheck", "start_import", "start_publish");
+            "create_task", "start_export");
 
     private static ToolCallback callback(AiTools tools, String name) {
         return java.util.Arrays.stream(MethodToolCallbackProvider.builder().toolObjects(tools).build()
@@ -152,11 +152,8 @@ class AiToolsToolResultPlainTextTest {
         calls.put("check_job_status", "{\"jobId\":9}");
         calls.put("create_task", "{\"type\":\"EXPORT\",\"title\":\"导出任务\"}");
         calls.put("start_export", exportArguments());
-        calls.put("start_precheck", "{\"taskId\":1}");
-        calls.put("start_import", "{\"taskId\":1}");
-        calls.put("start_publish", "{\"taskId\":1}");
 
-        assertThat(calls.keySet()).as("10 个 BACKEND 业务工具名单必须与审计口径一致")
+        assertThat(calls.keySet()).as("7 个 BACKEND 业务工具名单必须与审计口径一致")
                 .containsExactlyInAnyOrderElementsOf(BACKEND_BUSINESS_TOOLS);
 
         for (Map.Entry<String, String> call : calls.entrySet()) {

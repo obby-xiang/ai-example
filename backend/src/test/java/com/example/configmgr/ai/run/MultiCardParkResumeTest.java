@@ -206,7 +206,7 @@ class MultiCardParkResumeTest {
 
 	@Test
 	void uploadCancellationUsesTheSameRealTerminalConvergence() {
-		seedTools(frontendEntry(CALL_1, "ui_request_upload", "{}", PendingToolCall.FRONTEND_CANCELLED));
+		seedTools(frontendEntry(CALL_1, "generative_form", "{}", PendingToolCall.FRONTEND_CANCELLED));
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 

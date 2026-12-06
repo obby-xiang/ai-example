@@ -348,7 +348,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     const rows = gate.find('[data-testid="gate-rows"]').findAll(':scope > div')
     const rowCells = rows.map((row) => Array.from(row.element.children) as HTMLElement[])
     expect(rowCells.map((cells) => cells[0]!.textContent)).toEqual(['操作', 'taskId'])
-    expect(rows[0]!.text()).toContain('启动发布作业')
+    expect(rows[0]!.text()).toContain('其他操作')
     expect(rows[1]!.text()).toContain('5')
 
     // 按钮文案口径（普通确认仅拒绝/批准，不增加摘要操作）
@@ -1643,7 +1643,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     expect(wrapper.find('[data-testid="tool-card-p1"]').exists()).toBe(false)
     // 卡头：左类型图标 + 中性标题/摘要 + 右状态标签（成功终态默认折叠 ⇒ 摘要可见）；**时间不上卡面**（M1）
     expect(receipt.text()).toContain('已批准')
-    expect(receipt.find('[data-testid="card-title-p1"]').text()).toBe('启动发布作业')
+    expect(receipt.find('[data-testid="card-title-p1"]').text()).toBe('其他操作')
     expect(receipt.find('[data-testid="ro-summary-p1"]').text()).toBe('（任务 #3）')
     expect(receipt.text()).not.toMatch(/\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}/)
     expect(receipt.text()).not.toMatch(/\d{2}:\d{2}/)
@@ -1679,7 +1679,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     const shown = receipt.find('[data-testid="ro-body-p1"]')
     expect(shown.attributes('style') ?? '').not.toContain('display: none')
     expect(receipt.find('[data-testid="ro-toggle-p1"]').attributes('aria-expanded')).toBe('true')
-    expect(shown.text()).toContain('启动发布作业')
+    expect(shown.text()).toContain('其他操作')
     expect(shown.text()).toContain('taskId')
     expect(shown.text()).toContain('3')
     // 参数区字段表原样（字段族双约束 min(280px,35vh)）；零操作按钮；零 JSON 字符
@@ -3711,10 +3711,10 @@ describe('R-163B：视觉对齐 demo v6（样式生效 + 横滚止血）', () =>
   })
 
   it('G5：工具卡头对齐 demo（8px 10px / mono 名 / chevron）+ 摘要去重（映射值=工具名则只显一行）', async () => {
-    // start_import 不带 taskId ⇒ 摘要 =「启动导入作业」= 工具名 ⇒ 去重（摘要位空）
+    // start_export 不带 taskId ⇒ 摘要 =「启动导出作业」= 工具名 ⇒ 去重（摘要位空）
     const wrapper = await mountPanel([
       buildMessage([
-        { kind: 'tool', seg: 0, toolCallId: 'i1', name: 'start_import', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '导入作业已启动', requiresAction: false },
+        { kind: 'tool', seg: 0, toolCallId: 'i1', name: 'start_export', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '导出作业已启动', requiresAction: false },
         { kind: 'tool', seg: 1, toolCallId: 'e1', name: 'start_export', kind2: 'BACKEND', status: 'succeeded', args: '{"taskId":7}', result: '导出作业已启动', requiresAction: false }
       ])
     ])
@@ -6377,8 +6377,9 @@ describe('S6 批2 迁移步④ · 工具卡输出区由 resultView 接管（list
  * 批4-D（用户 2026-10-23 裁决）：**不可撤销** = 确认卡 + 复选框。
  *
  * 口径逐条：
- * - 普通后果确认卡（start_export / start_precheck / start_import）**维持现状**：无复选框、批准立即可点；
+ * - 普通后果确认卡（如 `start_export`）**维持现状**：无复选框、批准立即可点；
  * - 不可撤销（`irreversible=true`，后端 `ToolMeta.Category.P` 透出）才叠加复选框；
+ *   当前注册工具中没有 P 类，本组用带 `irreversible` 的 fixture 段锁机制本身；
  * - 复选框文案动态带动作名（`tool.<name>.title` 中文 / `ai.hitl.action.<tool>` 英文动名词，缺键回落）；
  * - 未勾选 ⇒ **只禁用「批准」**，「拒绝」永远可用；置灰旁给一行提示；
  * - 复选框恒可见（不放进字段内滚区）、默认不勾、变更即复位；
@@ -6406,9 +6407,9 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
     const rows = gate.find('[data-testid="gate-rows"]')
     expect(rows.element.contains(box.element)).toBe(false)
 
-    // 文案：start_publish 必须点名“若本次为整体替换，范围内旧数据会被删除”（不依赖本地模式）
+    // 文案：`ai.hitl.action.start_publish` 已移除 ⇒ 回落工具展示名（已移除工具走「其他操作」）
     const ack = gate.find('[data-testid="gate-ack"]')
-    expect(ack.text()).toContain('确认启动发布作业：若本次为整体替换，范围内旧数据将被删除，执行后无法恢复')
+    expect(ack.text()).toContain('确认其他操作，执行后无法恢复')
     // 字形面零 emoji（同卡面锁口径）
     expect(ack.text()).not.toMatch(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u)
 
@@ -6508,7 +6509,7 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
       const wrapper = await mountPanel([buildMessage([irreversiblePart('pub-en')])])
       const gate = wrapper.find('[data-testid="pending-card-pub-en"]').find('[data-testid="hitl-gate"]')
       expect(gate.find('[data-testid="gate-ack"]').text()).toBe(
-        'Confirm starting the publish job: if this run uses replace mode, old data in scope will be deleted and cannot be undone'
+        'I understand that Other action cannot be undone'
       )
       expect(gate.find('[data-testid="gate-ack-hint"]').text()).toBe('Tick the box above to continue')
       // 批3二 S3：卡面按钮文案随 locale（zh 逐字不变；en 走 ai.panel.reject / approve）

@@ -5311,19 +5311,14 @@ function hasGateAckRequirement(part: ToolPart): boolean {
 /**
  * 勾选文案：「确认{动作}，执行后无法恢复」（中文）/ 英文动名词组（`ai.hitl.action.<tool>`）。
  *
- * <p>R-09 fix round 1：`start_publish` 单独使用 `ai.hitl.publishIrreversible`，点名
- * “若本次为整体替换，范围内旧数据将被删除”——不读本地模式，避免陈旧副本造成误导。
+ * <p>`irreversible` 是后端 `ToolMeta.Category.P` 透出的通用标记；当前注册工具中没有 P 类，
+ * 卡片机制保留供未来登记不可撤销工具时复用。
  *
  * 动作名两段回落，保证"永远有字"：
- * ① `ai.hitl.action.<name>`（仅英文有实质值，中文与 `tool.<name>.title` 同字）；
+ * ① `ai.hitl.action.<name>`（工具专属动名词；缺省按工具展示名）；
  * ② 缺键 ⇒ `tool.<name>.title`（工具展示名，与门卡「操作」行同源）；再缺 ⇒ 业务化通用名称。
  */
 function gateAckText(part: ToolPart): string {
-  // R-09（fix round 1 / I-2）：start_publish 的后果与模式有关，但这里**不读本地模式**
-  // （本地副本可能陈旧）——给出对两种模式都成立的 truthful 提示，由用户按本次实际执行判断。
-  if (part.name === 'start_publish') {
-    return t('ai.hitl.publishIrreversible')
-  }
   const key = `ai.hitl.action.${part.name}`
   const action = t(key)
   return t('ai.hitl.irreversible', {action: action === key ? toolLabel(part.name) : action})

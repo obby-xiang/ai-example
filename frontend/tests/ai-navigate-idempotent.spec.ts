@@ -23,9 +23,7 @@ beforeEach(() => {
   resetAiTestState()
   push.mockClear()
   registerPageHandler('export.nextStep', async () => 'ok')
-  registerPageHandler('import.nextStep', async () => 'ok')
   registerPageHandler('export.taskDetailReady', () => true)
-  registerPageHandler('import.taskDetailReady', () => true)
 })
 
 function enter(pageId: 'tasks' | 'export' | 'import', taskId: number | null = null): void {

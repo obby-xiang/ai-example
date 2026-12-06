@@ -159,7 +159,7 @@ describe('C7-01 全局停用：不可用时发不出去，且原因如实上屏'
 })
 
 describe('C7-02 只读任务：五条写事件 + 跳步骤一律拒执、零 API', () => {
-  it('CANCELLED 任务 ⇒ select_defs / set_import_mode / run_job / cancel_job 全部 fail 且零副作用', async () => {
+  it('CANCELLED 任务 ⇒ select_defs / cancel_job 全部 fail 且零副作用', async () => {
     const workspace = useWorkspaceStore()
     workspace.taskId = '7'
     workspace.taskType = 'EXPORT'
@@ -167,8 +167,6 @@ describe('C7-02 只读任务：五条写事件 + 跳步骤一律拒执、零 API
 
     const cases: Array<{ event: UiEvent; expect: string }> = [
       { event: { type: 'select_defs', task: 'export', defCodes: ['A', 'B'] }, expect: '未变更所选配置项' },
-      { event: { type: 'set_import_mode', mode: 'MERGE' }, expect: '未变更导入模式' },
-      { event: { type: 'run_job', jobType: 'EXPORT', taskId: 7 }, expect: '未启动作业' },
       { event: { type: 'cancel_job', jobId: 11 }, expect: '未取消作业' }
     ]
 

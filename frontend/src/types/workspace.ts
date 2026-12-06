@@ -14,18 +14,11 @@ import type {WorkspacePageId, UiEvent} from './tools'
 export type PageHandlerName =
     | 'export.selectDefs'
     | 'export.nextStep'
-    | 'import.selectDefs'
-    | 'import.startPrecheck'
-    | 'import.startImport'
-    | 'import.startPublish'
-    | 'import.nextStep'
     | 'data.refresh'
     /**
-     * 批 D · D3（问题 6）：AI 触发作业后由页面把作业绑进自己的跟踪面（入参 taskId/jobId）。
-     * 导出侧 = 导出作业，导入侧 = 预检查 / 导入作业（页面按 jobType 落到各自的跟踪位）。
+     * 批 D · D3（问题 6）：AI 触发导出作业后由页面把作业绑进自己的跟踪面（入参 taskId/jobId）。
      */
     | 'export.syncJob'
-    | 'import.syncJob'
 
 /**
  * 一次前端工具执行的**存活标记**（由 `utils/frontend-tools` 的 `runWithBudget` 持有，

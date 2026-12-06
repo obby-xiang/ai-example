@@ -1132,7 +1132,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         typeHistory.add(assistantWithoutText(state.assistant));
         typeHistory.add(ToolResponseMessage.builder()
                 .responses(List.of(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                        "create_task 缺少合法 type（EXPORT/IMPORT），已改为类型表单收集")))
+                        "create_task 缺少合法 type（EXPORT），已改为类型表单收集")))
                 .build());
         String assistantBody = StringUtils.defaultString(state.assistant.getText());
         if (this.taskTypeForm.parkIfCreateTaskMissingType(state.runId, state.context, pending.getArguments(),

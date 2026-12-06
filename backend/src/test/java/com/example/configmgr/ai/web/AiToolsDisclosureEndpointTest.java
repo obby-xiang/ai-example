@@ -30,8 +30,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>端点回答"当前上下文会向模型披露哪些工具"，供 CI 与排障替代"读后端 DEBUG 日志行"的取证手法
  * （TC15 已改用本端点）。本类断言：披露子集与 {@link ToolRegistry#forContext} <b>同源</b>、
- * 关键分隔（{@code page:tasks} 无 {@code start_publish}；{@code task:IMPORT/PUBLISH} 有 {@code start_publish}
- * 且无 {@code start_export}）、无参时给出全部登记工具、以及"调用它不产生任何副作用"（只读/无状态）。
+ * 关键分隔（{@code page:tasks} 无导入启动工具；{@code task:IMPORT/*} 不再披露任何启动工具）、
+ * 无参时给出全部登记工具、以及"调用它不产生任何副作用"（只读/无状态）。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -62,29 +62,33 @@ class AiToolsDisclosureEndpointTest {
     }
 
     @Test
-    void importPublishStepDisclosesStartPublishWithoutStartExport() throws Exception {
-        mockMvc.perform(get("/api/ai/tools").param("taskType", "IMPORT").param("step", "PUBLISH"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.context").value("task:IMPORT/PUBLISH"))
-                .andExpect(jsonPath("$.data.toolNames").value(hasItem("start_publish")))
-                .andExpect(jsonPath("$.data.toolNames").value(not(hasItem("start_export"))));
+    void importStepsDiscloseNoAiStartTools() throws Exception {
+        for (String step : List.of("UPLOAD", "PRECHECK", "IMPORT", "PUBLISH")) {
+            mockMvc.perform(get("/api/ai/tools").param("taskType", "IMPORT").param("step", step))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.context").value("task:IMPORT/" + step))
+                    .andExpect(jsonPath("$.data.toolNames").value(not(hasItem("start_precheck"))))
+                    .andExpect(jsonPath("$.data.toolNames").value(not(hasItem("start_import"))))
+                    .andExpect(jsonPath("$.data.toolNames").value(not(hasItem("start_publish"))))
+                    .andExpect(jsonPath("$.data.toolNames").value(not(hasItem("start_export"))));
+        }
     }
 
     @Test
     void disclosureCarriesRiskAndChannelMetadata() throws Exception {
-        JsonNode tools = fetchData(null, "IMPORT", "PUBLISH").path("tools");
+        JsonNode tools = fetchData(null, "EXPORT", "EXPORT").path("tools");
         assertThat(tools.isArray()).isTrue();
 
-        JsonNode publish = null;
+        JsonNode export = null;
         for (JsonNode tool : tools) {
-            if ("start_publish".equals(tool.path("name").asText())) {
-                publish = tool;
+            if ("start_export".equals(tool.path("name").asText())) {
+                export = tool;
             }
         }
-        assertThat(publish).as("task:IMPORT/PUBLISH 应披露 start_publish").isNotNull();
-        assertThat(publish.path("riskLevel").asText()).isEqualTo("DANGER");
-        assertThat(publish.path("channel").asText()).isEqualTo("BACKEND");
-        assertThat(publish.path("scopePatterns").isArray()).isTrue();
+        assertThat(export).as("task:EXPORT/EXPORT 应披露 start_export").isNotNull();
+        assertThat(export.path("riskLevel").asText()).isEqualTo("DANGER");
+        assertThat(export.path("channel").asText()).isEqualTo("BACKEND");
+        assertThat(export.path("scopePatterns").isArray()).isTrue();
     }
 
     /**
@@ -147,16 +151,13 @@ class AiToolsDisclosureEndpointTest {
 
     /**
      * P1-10 批策略的<b>类别接线</b>：{@code @ToolCategory} 注解经真实 {@link ToolRegistry} 扫描后，
-     * 停走类工具必须落到 W/J/P。这五个名字是批策略的"停走面"，任一注解缺失/写错都会让
+     * 停走类工具必须落到 W/J。这当前是批策略的"停走面"，任一注解缺失/写错都会让
      * 首错即停静默失效（该停的批次继续执行）—— 因此逐名断言，不做集合近似。
      */
     @Test
     void batchStopCategoriesAreWiredFromToolAnnotations() {
         assertThat(toolRegistry.categoryOf("create_task")).isEqualTo(ToolMeta.Category.W);
         assertThat(toolRegistry.categoryOf("start_export")).isEqualTo(ToolMeta.Category.J);
-        assertThat(toolRegistry.categoryOf("start_precheck")).isEqualTo(ToolMeta.Category.J);
-        assertThat(toolRegistry.categoryOf("start_import")).isEqualTo(ToolMeta.Category.J);
-        assertThat(toolRegistry.categoryOf("start_publish")).isEqualTo(ToolMeta.Category.P);
     }
 
     // ───────────────────────── helpers ─────────────────────────

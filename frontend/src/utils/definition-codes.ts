@@ -1,9 +1,7 @@
 /**
  * `select_definitions` 的**编码校验口径**（单点，由页面 handler 调用）。
  *
- * 两个页面入口共用同一套判据与文案：
- * - 导出向导页面能力 `export.selectDefs`；
- * - 导入向导页面能力 `import.selectDefs`。
+ * 页面入口：导出向导页面能力 `export.selectDefs`（人工勾选与 `select_definitions` 共用）。
  *
  * 写类兜底已移除：`dispatchUiEvent` 只认页面能力 handler，页面未挂载即返回「页面未就绪」的
  * 确定性失败，契约层不再替页面落库；校验由页面 handler 负责。

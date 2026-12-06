@@ -102,13 +102,6 @@ describe('E2 规则建议：模板 + 上下文槽位（纯函数）', () => {
     expect(items.length).toBeLessThanOrEqual(3)
   })
 
-  it('导入向导：预检查 + 启动导入', () => {
-    const texts = buildFollowups(ctx({ page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: null })).map(zhTextOf)
-
-    expect(texts).toContain('预检查导入数据')
-    expect(texts).toContain('启动导入作业')
-  })
-
   it('页面不同 ⇒ 建议不同（配置定义页 / 数据浏览页各取所须）', () => {
     const defs = buildFollowups(ctx({ page: 'definitions' })).map(zhTextOf)
     const data = buildFollowups(ctx({ page: 'data' })).map(zhTextOf)
@@ -361,26 +354,19 @@ describe('E2 建议条（DOM 面）', () => {
     wrapper.unmount()
   })
 
-  it('COMPLETED 按任务类型过滤：IMPORT 保留后续动作，EXPORT 不重复启动导出', async () => {
+  it('COMPLETED 按任务类型过滤：EXPORT 不重复启动导出', async () => {
     seedCompletedRound()
     const workspace = useWorkspaceStore()
-    workspace.page = 'import'
-    workspace.pageId = 'import'
-    workspace.taskType = 'IMPORT'
-    workspace.step = 'PUBLISH'
+    workspace.page = 'export'
+    workspace.pageId = 'export'
+    workspace.taskType = 'EXPORT'
+    workspace.step = 'EXPORT'
     workspace.taskId = '7'
     workspace.taskStatus = 'COMPLETED'
     const wrapper = await mountPanel()
     const suggestionIds = () => wrapper.findAll('[data-testid="followup-suggestion"]')
       .map((button) => button.attributes('data-suggestion-id'))
 
-    expect(suggestionIds()).toEqual(expect.arrayContaining(['startImport', 'precheckImport']))
-
-    workspace.page = 'export'
-    workspace.pageId = 'export'
-    workspace.taskType = 'EXPORT'
-    workspace.step = 'EXPORT'
-    await wrapper.vm.$nextTick()
     expect(suggestionIds()).toEqual(expect.arrayContaining(['taskProgress', 'exportEstimate']))
     expect(suggestionIds()).not.toContain('startExport')
     wrapper.unmount()

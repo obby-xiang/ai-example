@@ -765,8 +765,8 @@ export interface ToolPart extends MessagePartBase {
    */
   preflight?: ToolPreflight | ToolPreflightSummary | null
   /**
-   * 该确认**不可撤销**（后端 `ToolMeta.Category.P`，当前唯一 =
-   * `start_publish`）。true ⇒ 门卡在字段区与按钮行之间叠加复选框，未勾选只禁用「批准」。
+   * 该确认**不可撤销**（后端 `ToolMeta.Category.P`；当前注册工具中没有 P 类，
+   * 机制保留为通用确认卡能力）。true ⇒ 门卡在字段区与按钮行之间叠加复选框，未勾选只禁用「批准」。
    *
    * 缺省 = 普通确认卡按真实参数与预检展示必要业务字段和后果，不叠加复选框。
    */

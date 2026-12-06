@@ -105,27 +105,6 @@ describe('页面 handler 未注册：select_defs 零业务写入、零假成功'
     expect(api.selectDefs).not.toHaveBeenCalled()
     expect(workspace.selectedDefs).toEqual(['CURRENCY'])
   })
-
-  it('导入向导同样未注册 ⇒ 失败文案点名导入向导，零 API', async () => {
-    const workspace = useWorkspaceStore()
-    workspace.enterPage({
-      pageId: 'import',
-      page: 'import',
-      taskType: 'IMPORT',
-      step: 'UPLOAD',
-      taskId: 9,
-      taskStatus: 'ACTIVE',
-      selectedDefs: []
-    })
-
-    const result = await dispatchUiEvent({ type: 'select_defs', task: 'import', defCodes: ['CURRENCY'] })
-
-    expect(result.handled).toBe(false)
-    expect(result.message).toContain('导入向导')
-    expect(result.message).toContain('页面未就绪')
-    expect(api.selectDefs).not.toHaveBeenCalled()
-    expect(workspace.selectedDefs).toEqual([])
-  })
 })
 
 describe('页面 handler 未注册：既有守卫先于「未就绪」生效', () => {

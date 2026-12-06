@@ -7,7 +7,7 @@
  *
  * 锁住三条边界：
  * 1. `handled=true` 且属于那六类 ⇒ **不写**回执位；
- * 2. 失败（`handled=false`）与有副作用的成功（`run_job` / `download` …）⇒ **照写**；
+ * 2. 失败（`handled=false`）与有副作用的成功（`download` …）⇒ **照写**；
  * 3. 新轮清槽：上一轮留在槽里的回执不带到下一轮。
  *
  * 底层不动：`dispatchUiEvent` 仍广播 `ui_event_result`（总线订阅者照收）、
@@ -62,10 +62,8 @@ describe('成功即静默：导航 / 恢复 / 切步 / 刷新', () => {
     })
   })
 
-  it('有副作用的成功不静默：run_job / download 仍写回执位', () => {
+  it('有副作用的成功不静默：download 仍写回执位', () => {
     const store = useAiStore()
-    receipt('run_job', true, '作业已启动：EXPORT（作业 #10）')
-    expect(store.lastUiEventResult?.event).toBe('run_job')
     receipt('download', true, '已触发下载 demo.xlsx')
     expect(store.lastUiEventResult?.event).toBe('download')
   })
@@ -81,7 +79,7 @@ describe('成功即静默：导航 / 恢复 / 切步 / 刷新', () => {
 describe('新轮清槽', () => {
   it('send 开新轮 ⇒ 上一轮的回执不带到本轮', async () => {
     const store = useAiStore()
-    receipt('run_job', true, '作业已启动（作业 #10）')
+    receipt('download', true, '已触发下载 demo.xlsx')
     expect(store.lastUiEventResult).not.toBeNull()
 
     api.chat.mockImplementation((_request: unknown, handlers: { onFrame: (frame: unknown) => void }) => {

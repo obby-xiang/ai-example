@@ -6,7 +6,7 @@
  * `confirm_step`、`generative_form`，加上 AI 表格操作专项的 9 个表格工具
  * （读 5 / 写 3 + 撤销 1；`normalize_column` 双档同名）。
  * 所以：
- * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具（12 个：2 个既有 + 9 个表格工具 + 1 个上传交接），
+ * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具（11 个：2 个既有 + 9 个表格工具），
  *   完整实现（表格读工具与撤销经 `sheet.current` 页面能力取适配器；写工具由 store 预览特判）；
  * - 路由 2（兜底直调 `dispatchUiEvent`，与路由 3 是**同一落点**，并非"落回路由 3"）是**补丁②**：把蓝本形态的工作区动作（`navigate_to` /
  *   `select_definitions` / `confirm_step` 及蓝本别名）做成可执行能力表 ——
@@ -16,10 +16,9 @@
  *   AiPanel 渲染 `FormRenderer`，**不走本文件通用执行器**；
  * - 表格写工具（`replace_values` / `update_rows` / `normalize_column(commit=true)`）同族：
  *   store 特判进预览卡（等用户“应用/取消”），**不走**本文件的 60s 预算 —— 那预算包不住“等人”。
- * - **AI 可视可操作专项（仅留存上传交接）**：`ui_request_upload` 是「等人」工具，由
- *   `stores/ai.ts` 特判进交接卡（与 GF 同族），**不走** 60s 预算；它的 scope 为 `ui:on`
- *   （按区域存在性披露；缺失即披露，显式 0 才不披露）：真正的围栏仍在**区域**
- *   （`registerAiRegion`）与**元素**（`data-ai-*`）两层。
+ * - **上传交接（保留的通用扩展点，当前无生产者）**：`ui_request_upload` 已退出后端
+ *   `@Tool` / `ALL` / YAML 与前端描述注册，模型不可见；`stores/ai.ts` 的交接卡链路与
+ *   `UI_HANDOFF_TOOLS` 帧路由集合保留，供未来重新登记同族「等人」工具时复用。
  *   通用界面原语（快照 / 点击 / 填写 / 选择 / 滚动 / 高亮）已整体删除。
  * - **表格读工具**：`find_rows` 全列检索（命中行号 + 单元格地址 + ≤20 行采样），
  *   与其余读工具同 scope、走**路由 1 + 默认执行器**；`aggregate_sheet` 支持分组排序（Top-N）。
@@ -38,7 +37,7 @@
  *    先找页面能力 handler，再落契约层 `dispatchUiEvent`（与用户点击**同一套** action）；
  *    其中 navigate_to 走 {@link runNavigateTo}，`restore_task` 更早一步被前置特判接走；
  * 3. **ui_event 同名动作**（`select_defs` / `goto_step` / `open_page` /
- *    `download` / `run_job` …）：直接经契约层分发（导航类事件同样等页面就绪 + 任务绑定 + 详情应用）；
+ *    `download` …）：直接经契约层分发（导航类事件同样等页面就绪 + 任务绑定 + 详情应用）；
  * 4. **页面能力 handler**（页面经 `registerPageHandler` 反向暴露，名字即 handler 名；
  *    该页未登记时本分支走不到）。
  *
@@ -882,7 +881,7 @@ interface WorkspaceAction {
 const PAGE_READY_PROBES: Record<WorkspacePageId, readonly string[]> = {
     tasks: [],
     export: ['export.nextStep'],
-    import: ['import.nextStep'],
+    import: [],
     definitions: [],
     data: []
 }
@@ -959,7 +958,7 @@ export async function waitForPageReady(page: WorkspacePageId, timeoutMs = PAGE_R
 const TASK_DETAIL_READY_PROBES: Record<WorkspacePageId, string | null> = {
     tasks: null,
     export: 'export.taskDetailReady',
-    import: 'import.taskDetailReady',
+    import: null,
     definitions: null,
     data: null
 }
@@ -1072,10 +1071,8 @@ function delay(ms: number): Promise<void> {
 }
 
 /** `restore_task` 的目标页（任务类型 → 向导页）：类型由服务端给定，不由调用方猜。 */
-function wizardPageOf(taskType: TaskType): { page: WorkspacePageId; label: string } {
-    return taskType === 'IMPORT'
-        ? {page: 'import', label: '导入'}
-        : {page: 'export', label: '导出'}
+function wizardPageOf(taskType: TaskType): { page: WorkspacePageId; label: string } | null {
+    return taskType === 'EXPORT' ? {page: 'export', label: '导出'} : null
 }
 
 /**
@@ -1120,7 +1117,15 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
     if (taskType === null) {
         return taskTypeUnknown(taskId)
     }
-    const {page, label} = wizardPageOf(taskType)
+    const target = wizardPageOf(taskType)
+    if (target === null) {
+        return makeExecution({
+            outcome: 'failed',
+            availability: 'degraded',
+            result: `任务 #${taskId} 不在当前 AI 可导航的向导范围内，本次未导航。请提示用户在任务中心打开该任务。`
+        })
+    }
+    const {page, label} = target
     const workspace = useWorkspaceStore()
     const context = workspace.snapshot()
     if (context.pageId === page && context.taskId === taskId) {
@@ -1161,13 +1166,22 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
  * 导航是**唯一**同时需要"先查权威任务类型、后等页面就绪"的动作，故单独成体，避免与
  * 选配置 / 设条件 / 推进步骤那三条本页动作混在一个分支里。
  *
- * 关键口径：带 taskId 且目标是向导页时，**服务端任务类型优先于模型写的 page** ——
- * 模型写 `page=export` 而该任务是导入任务时，实际进入导入向导并在回执里说明修正。
+ * 关键口径：AI 导航只覆盖 `tasks` / `export` / `definitions` / `data`；`import` 在边界直接
+ * fail-closed（人工导入向导只能在任务中心手动打开）。带 taskId 时以**服务端任务类型**为准：
+ * 非 EXPORT 任务一律不导航并给出通用失败回执。
  * 类型走 {@link resolveAuthoritativeTaskType}（`ensureTaskType`：**缓存优先，未命中拉一次 GET**），
  * 查不到（任务不存在 / 读取失败）就 **fail-closed 不导航** —— 冷缓存下"按列表缓存兜底成 EXPORT"
- * 正是导入任务被送进导出向导的根因。
+ * 正是导入任务被误送进导出向导的根因。
  */
 async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLifetime): Promise<FrontendToolExecution> {
+    const rawPage = typeof args.page === 'string' ? args.page.toLowerCase() : ''
+    if (rawPage === 'import') {
+        return makeExecution({
+            outcome: 'failed',
+            availability: 'degraded',
+            result: '页面 import 不在当前 AI 可导航范围，本次未导航。请提示用户在任务中心打开对应任务。'
+        })
+    }
     const intent = resolveNavigateIntent(args)
     if (!intent) {
         return makeExecution({
@@ -1185,6 +1199,13 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
             return taskTypeUnknown(intent.taskId)
         }
         const target = wizardPageOf(taskType)
+        if (target === null) {
+            return makeExecution({
+                outcome: 'failed',
+                availability: 'degraded',
+                result: `任务 #${intent.taskId} 不在当前 AI 可导航的向导范围内，本次未导航。请提示用户在任务中心打开该任务。`
+            })
+        }
         if (target.page !== page) {
             correction = `（任务 #${intent.taskId} 是${target.label}任务，已按服务端类型进入${target.label}向导）`
             page = target.page
@@ -1244,33 +1265,32 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
     {
         name: 'navigate_to',
         displayName: '页面导航',
-        allowPages: ['tasks', 'export', 'import', 'definitions', 'data'],
+        allowPages: ['tasks', 'export', 'definitions', 'data'],
         allowSteps: [],
         handlerNames: []
     },
     {
         name: 'select_definitions',
         displayName: '选择配置项',
-        allowPages: ['export', 'import'],
-        allowSteps: ['SELECT_DEFS', 'UPLOAD'],
+        allowPages: ['export'],
+        allowSteps: ['SELECT_DEFS'],
         needsTask: true,
-        handlerNames: ['export.selectDefs', 'import.selectDefs'],
+        handlerNames: ['export.selectDefs'],
         toUiEvent: (args) => {
             const codes = toStringList(args.codes ?? args.defCodes)
             if (codes.length === 0) {
                 return null
             }
-            const task = args.task === 'import' ? 'import' : 'export'
-            return {type: 'select_defs', task, defCodes: codes}
+            return {type: 'select_defs', task: 'export', defCodes: codes}
         }
     },
     {
         name: 'confirm_step',
         displayName: '推进向导步骤',
-        allowPages: ['export', 'import'],
+        allowPages: ['export'],
         allowSteps: [],
         needsTask: true,
-        handlerNames: ['export.nextStep', 'import.nextStep'],
+        handlerNames: ['export.nextStep'],
         toUiEvent: (args) => {
             const step = typeof args.step === 'string' ? args.step : ''
             return step === '' ? null : {type: 'goto_step', step}
@@ -1286,7 +1306,7 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
  */
 function resolveNavigateIntent(args: Record<string, unknown>): { page: WorkspacePageId; taskId: string | null } | null {
     const page = typeof args.page === 'string' ? args.page.toLowerCase() : ''
-    if (!isWorkspacePageId(page)) {
+    if (!isWorkspacePageId(page) || page === 'import') {
         return null
     }
     const rawTaskId = args.taskId
@@ -1295,7 +1315,7 @@ function resolveNavigateIntent(args: Record<string, unknown>): { page: Workspace
     if (hasTaskId && taskId === null) {
         return null
     }
-    return {page, taskId: page === 'export' || page === 'import' ? taskId : null}
+    return {page, taskId: page === 'export' ? taskId : null}
 }
 
 /** 蓝本名 / ui_event 名 → 动作名（别名表）；旧条件单条动作与别名不再登记。 */
@@ -1314,7 +1334,7 @@ function findWorkspaceAction(name: string): WorkspaceAction | null {
 
 /** 工作区动作的参数错误提示，不回显原始参数。 */
 const WORKSPACE_ACTION_REQUIRED_ARGS: Readonly<Record<string, string>> = {
-    navigate_to: '缺少 page（页面标识：tasks / export / import / definitions / data）',
+    navigate_to: '缺少 page（页面标识：tasks / export / definitions / data）',
     restore_task: '缺少 taskId 或它不是数字',
     select_definitions: '缺少 codes（配置项编码列表，不能为空）',
     confirm_step: '缺少 step（目标步骤标识）'
@@ -1322,12 +1342,10 @@ const WORKSPACE_ACTION_REQUIRED_ARGS: Readonly<Record<string, string>> = {
 
 /** ui_event 动作的参数错误提示。 */
 const UI_EVENT_REQUIRED_ARGS: Readonly<Record<string, string>> = {
-    open_page: '缺少 page（页面标识：tasks / export / import / definitions / data）',
+    open_page: '缺少 page（页面标识：tasks / export / definitions / data）',
     restore_task: '缺少 taskId 或它不是数字',
     goto_step: '缺少 step 或它是空串',
     select_defs: '缺少 defCodes 或它不是数组',
-    set_import_mode: '缺少 mode 或它不是 MERGE / REPLACE',
-    run_job: '缺少 taskId 或 jobType（EXPORT / PRECHECK / IMPORT / PUBLISH）',
     cancel_job: '缺少 jobId 或它不是数字',
     download: '缺少 url 或它是空串',
     refresh_defs: '参数类型不符',
@@ -1442,9 +1460,8 @@ function toStringList(value: unknown): readonly string[] {
 /**
  * 取当前表格上下文（页面能力 `sheet.current`）。
  *
- * 页面只注册**能力**，AI 侧不 import 任何视图：导出向导与导入向导各自注册同一套 handler，
- * 因此两页共用本函数。未注册 / 结构不合法 / handler 抛错一律给出**可行动**的降级文案
- * （设计稿 §3.6：约定不 reject）。
+ * 页面只注册**能力**，AI 侧不 import 任何视图：当前仅导出向导注册 `sheet.current`。
+ * 未注册 / 结构不合法 / handler 抛错一律给出**可行动**的降级文案（设计稿 §3.6：约定不 reject）。
  */
 export async function resolveSheetContext(
     defCode: unknown
@@ -1453,7 +1470,7 @@ export async function resolveSheetContext(
     if (!handler) {
         return {
             ok: false,
-            reason: '当前页面没有可操作的表格。请先打开导出结果页或上传页（表格只在这两处出现），再重试。'
+            reason: '当前页面没有可操作的表格。请先打开导出结果页（表格只在这里出现），再重试。'
         }
     }
     let raw: unknown
@@ -1689,13 +1706,12 @@ async function waitForUiEventNavigation(event: UiEvent): Promise<UiEventNavigati
     switch (event.type) {
         case 'open_page':
         case 'export_started':
-        case 'import_batch':
-        case 'import_action':
             return {kind: 'ready'}
         case 'restore_task': {
-            const label = event.taskType === 'IMPORT' || event.taskType === 'EXPORT'
-                ? wizardPageOf(event.taskType).label
+            const target = event.taskType === 'IMPORT' || event.taskType === 'EXPORT'
+                ? wizardPageOf(event.taskType)
                 : null
+            const label = target?.label ?? null
             return await waitForTaskIdentityBound(event.taskId)
                 ? {kind: 'ready'}
                 : {kind: 'identity-mismatch', taskId: event.taskId, label}
@@ -1849,21 +1865,8 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
         }
         case 'select_defs': {
             const codes = args.defCodes
-            const task = args.task === 'import' ? 'import' : 'export'
             return Array.isArray(codes)
-                ? {type: 'select_defs', task, defCodes: codes.map((item) => String(item))}
-                : null
-        }
-        case 'set_import_mode': {
-            const mode = args.mode
-            return mode === 'MERGE' || mode === 'REPLACE' ? {type: 'set_import_mode', mode} : null
-        }
-        case 'run_job': {
-            const taskId = toTaskIdText(args.taskId)
-            const jobType = args.jobType
-            const types = ['EXPORT', 'PRECHECK', 'IMPORT', 'PUBLISH']
-            return taskId !== null && typeof jobType === 'string' && types.includes(jobType)
-                ? {type: 'run_job', taskId, jobType: jobType as 'EXPORT' | 'PRECHECK' | 'IMPORT' | 'PUBLISH'}
+                ? {type: 'select_defs', task: 'export', defCodes: codes.map((item) => String(item))}
                 : null
         }
         case 'cancel_job': {

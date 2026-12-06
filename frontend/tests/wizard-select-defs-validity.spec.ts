@@ -1,7 +1,7 @@
 /**
  * AI 向导数据正确性 · 勾选面：`select_definitions` 必须按**当前定义列表**校验编码。
  *
- * 现场：两个向导的 `selectDefs` 页面 handler 直接把模型传来的 `codes` 写进本页选中集并
+ * 现场：导出向导的 `selectDefs` 页面 handler 直接把模型传来的 `codes` 写进本页选中集并
  * 收敛进工作区（`extra.selectedDefs`），从不校验编码是否存在。模型给错编码（拼写、幻觉、
  * 旧定义已删除）时回执是「已选择配置项：NOT_A_DEF」—— 选中集、工作区、后续落库都带着
  * 一个不存在的配置项（`persistStepData` 会把任务项写成一个不可导出的集合）。
@@ -99,7 +99,6 @@ vi.mock('@/components/wizard/ConditionForm.vue', () => ({
 }))
 
 import ExportWizardView from '@/views/ExportWizardView.vue'
-import ImportWizardView from '@/views/ImportWizardView.vue'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
 
 const DEFS: ConfigDefinition[] = [
@@ -142,13 +141,6 @@ async function mountExport(defs: ConfigDefinition[] = DEFS, defCodes: string[] =
   api.listDefinitions.mockResolvedValue(defs)
   api.getTask.mockResolvedValue(task('EXPORT', 'SELECT_DEFS', defCodes))
   mounted.push(mount(ExportWizardView, { attachTo: document.body, global: { plugins: [createPinia()] } }))
-  await flushPromises()
-}
-
-async function mountImport(defs: ConfigDefinition[] = DEFS, defCodes: string[] = ['CURRENCY']): Promise<void> {
-  api.listDefinitions.mockResolvedValue(defs)
-  api.getTask.mockResolvedValue(task('IMPORT', 'UPLOAD', defCodes))
-  mounted.push(mount(ImportWizardView, { attachTo: document.body, global: { plugins: [createPinia()] } }))
   await flushPromises()
 }
 
@@ -241,68 +233,5 @@ describe('导出向导：select_definitions 按当前定义列表校验编码', 
     expect(typeof reply).toBe('string')
     expect(String(reply)).toContain('已选择配置项')
     expect(workspace.selectedDefs).toEqual(['REGION'])
-  })
-})
-
-describe('导入向导：select_definitions 同样按定义列表校验编码', () => {
-  it('ADD 模式含非法编码 ⇒ 整笔失败，原选中集不变（不部分成功）', async () => {
-    await mountImport()
-    const workspace = useWorkspaceStore()
-    expect(workspace.selectedDefs).toEqual(['CURRENCY'])
-
-    const handler = getPageHandler('import.selectDefs')
-    expect(handler).not.toBeNull()
-    const reply = await handler?.({ defCodes: ['REGION', 'NOT_A_DEF'], mode: 'ADD' })
-    await flushPromises()
-
-    expect(reply).toMatchObject({ ok: false })
-    const reason = String((reply as { reason?: string }).reason ?? '')
-    expect(reason).toContain('NOT_A_DEF')
-    expect(reason).toContain('可用编码')
-    expect(workspace.selectedDefs).toEqual(['CURRENCY'])
-    expect(api.selectDefs).not.toHaveBeenCalled()
-  })
-
-  it('合法编码（ADD）⇒ 合并进选中集并同步工作区（相邻正向）', async () => {
-    await mountImport()
-    const workspace = useWorkspaceStore()
-
-    const handler = getPageHandler('import.selectDefs')
-    await handler?.({ defCodes: ['REGION'], mode: 'ADD' })
-    await flushPromises()
-
-    expect(workspace.selectedDefs).toEqual(['CURRENCY', 'REGION'])
-  })
-
-  it('定义列表不可用（空）⇒ 失败、零调用、文案不声称"可用编码：（无）"', async () => {
-    await mountImport([], ['CURRENCY'])
-    const workspace = useWorkspaceStore()
-
-    const handler = getPageHandler('import.selectDefs')
-    const reply = await handler?.({ defCodes: ['REGION'], mode: 'ADD' })
-    await flushPromises()
-
-    expect(reply).toMatchObject({ ok: false })
-    const reason = String((reply as { reason?: string }).reason ?? '')
-    expect(reason).toContain('定义列表')
-    expect(reason).toContain('拿不到可用编码清单')
-    expect(reason).not.toContain('可用编码：（无）')
-    expect(workspace.selectedDefs).toEqual(['CURRENCY'])
-    expect(api.selectDefs).not.toHaveBeenCalled()
-    expect(api.setCondition).not.toHaveBeenCalled()
-  })
-
-  it('codes 为空 ⇒ 结构化失败、零落库、选中集不变', async () => {
-    await mountImport()
-    const workspace = useWorkspaceStore()
-
-    const handler = getPageHandler('import.selectDefs')
-    const reply = await handler?.({ defCodes: [], mode: 'REPLACE' })
-    await flushPromises()
-
-    expect(reply).toMatchObject({ ok: false })
-    expect(String((reply as { reason?: string }).reason ?? '')).toContain('codes 为空')
-    expect(workspace.selectedDefs).toEqual(['CURRENCY'])
-    expect(api.selectDefs).not.toHaveBeenCalled()
   })
 })

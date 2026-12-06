@@ -369,7 +369,7 @@ export function isRenderableView(raw: unknown, documentText?: string | null): bo
     return view !== null && view.status !== 'error'
 }
 
-// ── 发布冲突视图（首个迁移对象，§5.3） ────────────────────────────────────
+// ── 校验冲突视图（通用 validation_issue 表格构造器） ──────────────────────
 
 function labelOrNull(label: string): string | null {
     return containsForbiddenMarkup(label) ? null : label
@@ -378,9 +378,9 @@ function labelOrNull(label: string): string | null {
 /**
  * 发布冲突明细 → `kind=table` 视图。列 = 配置 / 行键 / 原因，行 = 结构化 issues（前 5 条）。
  *
- * 为什么在前端构造：发布是**异步作业**，冲突在作业终态后由前端拉 `/issues` 才发现
- * （后端 `start_publish` 只回「作业已启动」）。这条路径上没有 `tool_result` 帧可挂视图，
- * 所以视图在**检出点**按同一份契约确定性构造，并经 `ToolPart.resultView` 随段持久化。
+ * 通用构造器：把一批 `validation_issue` 转成 `kind=table` 的确定性视图。当前生产链路没有
+ * 调用者（异步作业冲突上报随 AI 导入场景一起移除），保留为结果视图契约的构造/测试入口；
+ * 未来任何"异步发现问题、在检出点补视图"的场景可复用。
  * 后端契约模型仍是口径权威（上限 / 消毒 / 降级判据两侧同值）。
  */
 function publishConflictRows(issues: readonly PublishConflictIssue[]): Array<Record<string, unknown>> {

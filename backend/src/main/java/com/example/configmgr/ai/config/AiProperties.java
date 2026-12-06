@@ -777,8 +777,8 @@ public class AiProperties {
 		 *
 		 * <p><b>哪些工具不读本键</b>（等的是人 ⇒ 无上限）：{@code generative_form}（人填表）、
 		 * 三个表格写工具 {@code replace_values}/{@code update_rows}/{@code normalize_column}、
-		 * {@code undo_last_sheet_edit}、{@code ui_request_upload}（等用户手势给文件句柄）——
-		 * 共 <b>6 个</b>，按工具名集合 {@code ConfirmGate#HUMAN_WAIT_FRONTEND_TOOLS} 区分。
+		 * {@code undo_last_sheet_edit} ——
+		 * 共 <b>5 个</b>，按工具名集合 {@code ConfirmGate#HUMAN_WAIT_FRONTEND_TOOLS} 区分。
 		 * 确认门（等人决策）同样<b>没有上限</b>。
 		 * 区分点只有一个：{@code ConfirmGate#suspendWaitSeconds}（返回 null = 不设上限）。
 		 *

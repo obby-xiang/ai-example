@@ -14,9 +14,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { ElMessage } from 'element-plus'
 import ExportWizardView from '@/views/ExportWizardView.vue'
-import ImportWizardView from '@/views/ImportWizardView.vue'
 import { getPageHandler } from '@/stores/workspace'
-import type { Task } from '@/types/task'
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -114,23 +112,5 @@ describe('export.taskDetailReady：详情未应用 ⇒ false；应用完 ⇒ tru
     await flushPromises()
 
     expect(getPageHandler('export.taskDetailReady')!({})).toBe(false)
-  })
-})
-
-describe('import.taskDetailReady：同一口径（导入页）', () => {
-  it('GET 在途时是 false，回来后是 true', async () => {
-    const pending = deferred<Task>()
-    api.getTask.mockReturnValue(pending.promise)
-    api.getFiles.mockResolvedValue([])
-
-    wrapper = shallowMount(ImportWizardView, { global: { plugins: [createPinia()] } })
-    const probe = getPageHandler('import.taskDetailReady')
-    expect(probe).not.toBeNull()
-    expect(probe!({})).toBe(false)
-
-    pending.resolve({ ...TASK_7, type: 'IMPORT', title: '演示导入任务', status: 'ACTIVE', items: [] })
-    await flushPromises()
-
-    expect(probe!({})).toBe(true)
   })
 })

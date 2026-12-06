@@ -26,13 +26,9 @@ import router, { ROUTE_NAMES } from '@/router'
 import { saveBlob } from '@/api/http'
 import { ElMessage } from 'element-plus'
 import { HTTP_TIMEOUT_MS } from '@/utils/time-constants'
-import { tasksApi } from '@/api/tasks'
 import { jobsApi } from '@/api/jobs'
 import { useTaskStore } from '@/stores/task'
 import { stepLabel } from '@/utils/format'
-import { confirmPublishByMode } from '@/utils/confirm-irreversible'
-import { resolvePublishMode } from '@/utils/publish-mode'
-import { findPublishTool } from '@/utils/publish-links'
 import { listAiRegions } from '@/utils/ai-regions'
 import { translate } from '@/composables/useCopy'
 import { userFacingErrorText } from '@/utils/ui-error'
@@ -86,9 +82,6 @@ const PAGE_LABEL_KEYS: Record<WorkspacePageId, string> = {
   definitions: 'ai.workspace.page.definitions',
   data: 'ai.workspace.page.data'
 }
-
-/** 发布跟踪的轮次 dispose（S4）：run_job 每发起一轮 publish 跟踪先收上一轮，卸载/收尾不留活口。 */
-let publishWatcherDispose: (() => void) | null = null
 
 type WorkspacePageState = Pick<WorkspaceSnapshot,
     'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'selectionInitialized' | 'importMode'>
@@ -433,8 +426,7 @@ const pageHandlers = new Map<string, PageHandler>()
  * （那边 import 本 store，反向依赖会成环），因此直接读注册表。
  */
 const TASK_DETAIL_PROBES: Partial<Record<WorkspacePageId, string>> = {
-  export: 'export.taskDetailReady',
-  import: 'import.taskDetailReady'
+  export: 'export.taskDetailReady'
 }
 
 /**
@@ -529,12 +521,12 @@ export function recordWorkspaceIntent(summary: string): void {
 type DraftWriteEvent = 'select_defs' | 'goto_step'
 
 /** 草案写动作所属向导。 */
-type DraftWizard = 'export' | 'import'
+type DraftWizard = 'export'
 
 /** 草案写动作 → 页面能力名（`registerPageHandler` 的名字即 handler 名）。 */
 const DRAFT_WRITE_HANDLERS: Record<DraftWriteEvent, Record<DraftWizard, string | null>> = {
-  select_defs: { export: 'export.selectDefs', import: 'import.selectDefs' },
-  goto_step: { export: 'export.nextStep', import: 'import.nextStep' }
+  select_defs: { export: 'export.selectDefs' },
+  goto_step: { export: 'export.nextStep' }
 }
 
 /** 回执文案：动作名 / 未落地时如实陈述 / 交给页面且没拿到具体文案时的通用成功语。 */
@@ -548,9 +540,6 @@ const DRAFT_WRITE_LABELS: Record<DraftWriteEvent, { action: string; undone: stri
  * （两者不一致时以任务为准 —— 写错的向导页不可能同时挂载）。
  */
 function draftWizardOf(workspace: { taskType: TaskType | null }, hint?: DraftWizard): DraftWizard | null {
-  if (workspace.taskType === 'IMPORT') {
-    return 'import'
-  }
   if (workspace.taskType === 'EXPORT') {
     return 'export'
   }
@@ -564,7 +553,7 @@ function draftWizardOf(workspace: { taskType: TaskType | null }, hint?: DraftWiz
  * 不得自己写业务后台。任务类型未知（未绑定任务的冷启动）时两种向导都问一次。
  */
 function draftPageHandlerOf(event: DraftWriteEvent, wizard: DraftWizard | null): PageHandler | null {
-  const candidates: DraftWizard[] = wizard === null ? ['export', 'import'] : [wizard]
+  const candidates: DraftWizard[] = wizard === null ? ['export'] : [wizard]
   for (const candidate of candidates) {
     const name = DRAFT_WRITE_HANDLERS[event][candidate]
     const handler = name === null ? null : getPageHandler(name)
@@ -693,11 +682,8 @@ async function isCurrentTaskReadOnly(workspace: ReturnType<typeof useWorkspaceSt
 /** `undefined` 表示非任务作用域事件；`null` 是有效的空任务身份，二者不能合并。 */
 function taskIdentityOfUiEvent(event: UiEvent, currentTaskId: string | null): string | null | undefined {
   switch (event.type) {
-    case 'run_job':
-      return toTaskIdText(event.taskId)
     case 'goto_step':
     case 'select_defs':
-    case 'set_import_mode':
     case 'cancel_job':
       return currentTaskId
     default:
@@ -765,12 +751,6 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
   const taskStore = useTaskStore()
   /** 预算是否已作废（到点后不再写工作区；每个 await 之后各查一次）。 */
   const isAbandoned = (): boolean => lifetime?.abandoned === true
-  /** 任务身份核对：await 之后工作区绑定的仍是发起时的那个任务，才允许写回。 */
-  const isTaskStill = (taskId: number | string): boolean => workspace.taskId === String(taskId)
-  /** 任务已切换的如实回执（不写工作区、不假称已完成）。 */
-  const switched = (taskId: number | string): UiEventResult => fail(
-    `任务已切换（原任务 #${taskId}，当前任务 #${workspace.taskId ?? '（无）'}）：本次动作已提交给原任务，未写入当前工作区`
-  )
   try {
     switch (event.type) {
       case 'open_page': {
@@ -832,7 +812,7 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
         }
         // 编码是否存在于**当前**定义列表由页面 handler 判（`selectDefsProblem`，与用户勾选同口径）；
         // 契约层不再自己落库 —— 页面未挂载时零写、确定性失败（见 {@link DRAFT_WRITE_HANDLERS}）。
-        const wizard = draftWizardOf(workspace, event.task)
+        const wizard = draftWizardOf(workspace)
         const handler = draftPageHandlerOf('select_defs', wizard)
         if (!handler) {
           return draftNotReady('select_defs', wizard)
@@ -843,75 +823,6 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
           'select_defs',
           lifetime
         )
-      }
-      case 'set_import_mode': {
-        const taskId = workspace.taskId
-        if (taskId === null) {
-          return fail('当前没有进行中的任务，无法设置导入模式')
-        }
-        // 只读态守卫，与页面 handler 同口径
-        if (await isCurrentTaskReadOnly(workspace)) {
-          return fail('任务已结束，仅供查看，未变更导入模式')
-        }
-        if (isAbandoned()) {
-          return fail('前端工具预算已到点：本次未变更导入模式')
-        }
-        await tasksApi.setImportMode(taskId, event.mode)
-        if (isAbandoned()) {
-          return fail(`前端工具预算已到点：导入模式已提交给任务 #${taskId}，未写入当前工作区`)
-        }
-        if (!isTaskStill(taskId)) {
-          return switched(taskId)
-        }
-        workspace.setImportMode(event.mode)
-        return ok(`导入模式已设为 ${event.mode === 'MERGE' ? '增量合并' : '整体替换'}`)
-      }
-      case 'run_job': {
-        // 目标任务是当前只读任务时拒绝（与页面 start 系 handler 同口径）；
-        // 其余任务 id 不在当前只读壳语义内，按原路径放行（后端终态守卫另见 R-137 登记）。
-        if (String(event.taskId) === workspace.taskId && (await isCurrentTaskReadOnly(workspace))) {
-          return fail('任务已结束，仅供查看，未启动作业')
-        }
-        // R-09（fix round 1 / C-1）：旧 ui_event 分支与页面同口径 —— 发布模式只认服务端权威值。
-        // 读取失败 / settings 不可解析 ⇒ fail-closed：不弹确认、不建作业，回执明确未启动。
-        if (event.jobType === 'PUBLISH') {
-          const resolution = await resolvePublishMode(event.taskId)
-          if (!resolution.ok) {
-            return fail(`${resolution.reason}。本次未启动发布作业`)
-          }
-          // Minor 2：当前任务的权威模式回写工作区（模型上下文的事实源）；直接赋字段，
-          // 不调用 setImportMode()（那会记一条并不存在的“界面动作”）。
-          if (workspace.taskId === toTaskIdText(event.taskId) && workspace.importMode !== resolution.mode) {
-            workspace.importMode = resolution.mode
-          }
-          const confirmed = await confirmPublishByMode(resolution.mode)
-          if (!confirmed) {
-            return fail('用户取消了发布确认，未启动发布作业', 'PUBLISH_CONFIRM_CANCELLED')
-          }
-        }
-        const job = await jobsApi.createJob(event.taskId, event.jobType)
-        if (event.jobType === 'PUBLISH') {
-          // Q4 / R-94 范围 B：发布冲突是**异步形态**（恒 201），必须等作业终态后查 issues 组明细摘要。
-          // 取消链路 = dispose 形态（唯一机制）：持有 dispose，
-          // 新一轮 publish 发起时先收旧跟踪（轮次收尾），静默、不弹提示。
-          publishWatcherDispose?.()
-          publishWatcherDispose = taskStore.watchPublishOutcome(event.taskId, job.id ?? 0, {
-            // AI 保证通道：明细摘要经 reportUiEventResult（UiEventResult 同形）回灌模型 + 面板回执位
-            onConflict: (summary, issues) => {
-              // R-155：注册表命中（该 jobId 有 start_publish 工具段关联）时把明细写回工具卡 reason；
-              // S6 批 2：同一份结构化 issues 一并落成 resultView（卡面渲表，不再反解 reason）。
-              // 查无关联（run_job 自建作业等）静默走原回执条通道，不报错、不阻断
-              if (findPublishTool(job.id ?? 0)) {
-                void import('@/stores/ai').then(({ useAiStore }) => {
-                  useAiStore().attachPublishConflict(job.id ?? 0, summary, issues)
-                })
-              }
-              reportUiEventResult('run_job', summary, event.taskId)
-            }
-          })
-          return ok(`发布作业已启动（作业 #${job.id}），冲突会在完成后以作业失败 + 问题清单呈现`)
-        }
-        return ok(`作业已启动：${event.jobType}（作业 #${job.id}）`)
       }
       case 'cancel_job': {
         // 只读态守卫 —— 与页面侧「取消作业」守卫同根同口径
@@ -930,21 +841,6 @@ async function runUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<U
           return fail('进入导出向导的导航被中止（浏览器取消或路由守卫拦截）')
         }
         return ok(`已进入导出向导（任务 #${event.taskId}）`)
-      }
-      case 'import_batch': {
-        if (navigationPushFailed(await router.push({
-          name: ROUTE_NAMES.importWizard,
-          query: { taskId: String(event.batchId) }
-        }))) {
-          return fail('进入导入向导的导航被中止（浏览器取消或路由守卫拦截）')
-        }
-        return ok(`已进入导入向导（任务 #${event.batchId}）`)
-      }
-      case 'import_action': {
-        if (navigationPushFailed(await router.push({ name: ROUTE_NAMES.importWizard }))) {
-          return fail('打开导入向导的导航被中止（浏览器取消或路由守卫拦截）')
-        }
-        return ok(`已打开导入向导，请执行：${event.action}`)
       }
       case 'download': {
         const controller = new AbortController()

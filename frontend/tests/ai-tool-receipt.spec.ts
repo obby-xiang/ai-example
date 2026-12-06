@@ -13,7 +13,7 @@ import {
 } from '@/utils/frontend-tools'
 import { beginUiTurn } from '@/utils/ai-dom-tools'
 import { isUiCode, sanitizeUiCode } from '@/utils/ui-receipt'
-import { enterExportPage, enterImportPage, makeRoot, registerRegion, resetAiTestState } from './ai-fixtures'
+import { enterExportPage, resetAiTestState } from './ai-fixtures'
 
 vi.mock('@/router', () => ({
   default: { push: async () => undefined },
@@ -28,19 +28,18 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
-  unregisterFrontendToolExecutor('ui_request_upload')
+  unregisterFrontendToolExecutor('open_export_file_editor')
   unregisterFrontendToolExecutor('download_export_files')
 })
 
-describe('A-08：只读原语预算耗尽 ⇒ timeout + UI_BUDGET_EXHAUSTED', () => {
+describe('A-08：活动前端工具预算耗尽 ⇒ timeout + UI_BUDGET_EXHAUSTED', () => {
   it('不再报「结局未知」', async () => {
     vi.useFakeTimers()
-    enterImportPage()
-    registerRegion(makeRoot('<button data-ai-ref="import.upload.choose">上传</button>'))
-    registerFrontendToolExecutor('ui_request_upload', () => new Promise(() => undefined))
+    enterExportPage()
+    registerFrontendToolExecutor('open_export_file_editor', () => new Promise(() => undefined))
     const pending = executeFrontendTool({
-      name: 'ui_request_upload',
-      args: {},
+      name: 'open_export_file_editor',
+      args: { taskId: 7, defCode: 'DEMO' },
       runId: 'run-a08',
       budgetMs: 1_000
     })
@@ -87,12 +86,11 @@ describe('A-14：机器码闭集（前端侧同一口径）', () => {
 describe('回执造口：三段式（结论 / 原因 / 下一步）单一出口', () => {
   it('超时回执含三段且码随结局上送', async () => {
     vi.useFakeTimers()
-    enterImportPage()
-    registerRegion(makeRoot('<button data-ai-ref="import.upload.choose">上传</button>'))
-    registerFrontendToolExecutor('ui_request_upload', () => new Promise(() => undefined))
+    enterExportPage()
+    registerFrontendToolExecutor('open_export_file_editor', () => new Promise(() => undefined))
     const pending = executeFrontendTool({
-      name: 'ui_request_upload',
-      args: {},
+      name: 'open_export_file_editor',
+      args: { taskId: 7, defCode: 'DEMO' },
       runId: 'run-receipt',
       budgetMs: 1_000
     })

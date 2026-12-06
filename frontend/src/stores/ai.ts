@@ -43,7 +43,7 @@ import {
 } from '@/api/sse'
 import {ElMessage} from 'element-plus'
 import router, {ROUTE_NAMES} from '@/router'
-import {getPageHandler, onWorkspaceEvent, reportUiEventResult, useWorkspaceStore} from '@/stores/workspace'
+import {getPageHandler, onWorkspaceEvent, useWorkspaceStore} from '@/stores/workspace'
 import {useTaskStore} from '@/stores/task'
 import {TaskSteps} from '@/types/task'
 import {aiConfigErrorKey} from '@/constants/ai-settings-copy'
@@ -173,10 +173,7 @@ import {
 } from '@/utils/form-draft'
 import {workspaceOwnerEvidence} from '@/utils/workspace-owner'
 import {parseFormSchema, checkFormValues} from '@/types/form-schema'
-import type {ValidationIssue} from '@/types/job'
-import {clearPublishToolLinks, findPublishTool, linkPublishTool, unlinkPublishTool} from '@/utils/publish-links'
 import {baseErrorCode, buildErrorCard} from '@/utils/error-card'
-import {buildPublishConflictView} from '@/utils/resultview'
 import {
     runExpiryAnchorOf,
     runExpiryRemainingMs,
@@ -359,32 +356,6 @@ let sessionGateFingerprint: string | null = null
 let sessionGateToken = 0
 /** 会话现场代次：复制清理/主动换会话后，旧代次的异步回包与回调一律失效。 */
 let sessionEpoch = 0
-
-interface AiPublishWatch {
-    sessionId: string
-    taskId: string
-    jobId: string
-    dispose: () => void
-    settled: boolean
-    receiptApplied: boolean
-}
-
-const aiPublishWatchers = new Map<string, AiPublishWatch>()
-
-function aiPublishWatchKey(sessionId: string, taskId: string, jobId: string): string {
-    return `${sessionId}\0${taskId}\0${jobId}`
-}
-
-function disposeAiPublishWatchers(sessionId: string): void {
-    for (const [key, watcher] of [...aiPublishWatchers]) {
-        if (watcher.sessionId !== sessionId) {
-            continue
-        }
-        watcher.settled = true
-        watcher.dispose()
-        aiPublishWatchers.delete(key)
-    }
-}
 
 /** 所有权探活只在同一会话、同一现场代次内单飞。 */
 let ownershipProbe: { sessionId: string; epoch: number; task: Promise<void> } | null = null
@@ -1610,9 +1581,7 @@ let workspaceSyncStops: Array<() => void> = []
  * 取消作业后的状态、导入批次/动作后的页面状态）；模型侧要的证明也已由工具结果回灌文本给出。
  *
  * **保留回执的成功结果**（"视口外/异步，页面此刻看不全"）：
- * - `download`：文件落在下载目录，不在视口内；
- * - `run_job`：建作业后的进度虽可见，但发布冲突等**终态明细**是异步回灌的（`reportUiEventResult`
- *   也复用本事件名），回执位不能提前静默。
+ * - `download`：文件落在下载目录，不在视口内。
  *
  * **失败/被拒永远保留**；未知事件（新后端）也保留 —— 不凭名字猜"用户看得见"。
  *
@@ -1624,11 +1593,8 @@ const SILENT_SUCCESS_UI_EVENTS: ReadonlySet<string> = new Set([
     'restore_task',
     'goto_step',
     'select_defs',
-    'set_import_mode',
     'cancel_job',
     'export_started',
-    'import_batch',
-    'import_action',
     'refresh_defs',
     'refresh_data',
     'refresh_tasks'
@@ -2599,18 +2565,12 @@ const DERIVE_FRAME_TYPES: ReadonlySet<string> = new Set([
 /**
  * 批 D · D3（问题 6）：**发起作业类工具 → 页面能力名**。
  *
- * 这三个工具成功后作业在后端已经跑起来了，但向导页的作业面板没有任何人告诉它"该跟哪个作业"
+ * 工具成功后作业在后端已经跑起来了，但向导页的作业面板没有任何人告诉它"该跟哪个作业"
  * —— 用户切过去看到的是一张空面板。映射到页面自己注册的能力（页面侧 = 既有 `resumeJobs()`），
- * 与发布冲突跟踪同体例：AI 侧只给"任务号 + 作业号"，不 import 任何视图。
- *
- * `start_publish`：发布作业同样落在导入向导的作业面板（`import.syncJob` 按 jobType
- * 分派 check / import / publish 三位），发布作业也要进页面跟踪面，否则页面看不到"正在发布"。
+ * AI 侧只给"任务号 + 作业号"，不 import 任何视图。
  */
 const START_JOB_SYNC: Readonly<Record<string, string>> = {
-    start_export: 'export.syncJob',
-    start_precheck: 'import.syncJob',
-    start_import: 'import.syncJob',
-    start_publish: 'import.syncJob'
+    start_export: 'export.syncJob'
 }
 
 /**
@@ -6362,9 +6322,6 @@ export const useAiStore = defineStore('ai', {
                 this.historyError = null
                 this.clearHistoryRecoveryGap()
                 this.historyLoaded = true
-            }
-            if (committed) {
-                this.restorePublishConflictWatches()
             }
             this.reconcileMirrorSheetPreview()
             this.restoreManualRecovery()
@@ -11493,10 +11450,13 @@ export const useAiStore = defineStore('ai', {
             this.sheetApplied = sheetAppliedSummary(resolved.ctx)
         },
 
-        // ── AI 可视可操作专项：上传交接（唯一的「等人」工具） ────────────────────────
+        // ── 上传交接（保留的通用扩展点；当前无后端工具生产者） ──────────────────────
 
         /**
          * `ui_request_upload` 帧到达 → 建交接卡。
+         *
+         * <p>该工具已退出 `@Tool` / `ALL` / YAML 与前端描述注册，当前模型不可见；本链路保留，
+         * 供未来重新登记同族「等人」工具时复用。
          *
          * 与 `openGenerativeForm` 同族：**先校验再挂起**，任何异常路径都**带结局回灌收敛**
          * （绝不让挂起悬空）。三态分流：
@@ -13970,7 +13930,6 @@ export const useAiStore = defineStore('ai', {
             sessionGateToken += 1
             sessionGate = null
             sessionGateFingerprint = null
-            disposeAiPublishWatchers(oldSessionId)
             this.sessionId = nextId
             this.sessionIdentity = scopeIdentity
             // 换会话/换身份 ⇒ 上一次发号失败的结论不带走（新窗口重新判定）。
@@ -14024,8 +13983,6 @@ export const useAiStore = defineStore('ai', {
             this.clearGateSubmissions()
             // 批4④ A5'/D4：折叠展开态随会话清空（防跨会话串味；会话内内存态，不进镜像）
             this.expandedBlocks = {}
-            // R-155：发布冲突 jobId→工具段注册表随会话清空（内存态，与折叠展开态同生命周期口径）
-            clearPublishToolLinks()
             // 轮次级标志一并复位：新会话不该继承上一轮的停止/断流事实（骨架屏见 historyLoaded）
             this.stopped = false
             this.streamInterrupted = false
@@ -14752,9 +14709,7 @@ export const useAiStore = defineStore('ai', {
                     // 补丁③ / DC-14 T1 的终态裁决口径（BLOCKED > REJECTED > outcome 八态）落在段上，见
                     // utils/parts.ts 的 applyFrameToParts —— 本 case 不再有任何投影直写
                     applyFrameToPartsAndClearPlaceholder(message, frame)
-                    // R-155：start_publish 工具结果取号 jobId → 登记并武装发布冲突跟踪
-                    this.armPublishConflictWatch(message, frame)
-                    // 批 D · D3（问题 6）：start_export / start_precheck / start_import 取号 → 同步给向导页
+                    // 批 D · D3（问题 6）：start_export 取号 → 同步给导出向导页
                     this.armStartJobSync(message, frame)
                     break
                 }
@@ -15292,76 +15247,6 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * start_publish 实时结局帧只按结构化 target.jobId 武装发布冲突跟踪。
-         * 结局判定只认 `outcome === 'ok'` —— 旧 `ok` 布尔不再参与（缺 outcome 视为未成功）。
-         */
-        armPublishConflictWatch(message: ChatMessage, frame: Extract<SseFrame, { type: 'tool_result' }>): void {
-            if (frame.name !== 'start_publish' || frame.outcome !== 'ok') {
-                return
-            }
-            const part = findToolPart(message, frame.toolCallId)
-            if (part) {
-                this.armPublishConflictWatchForPart(part)
-            }
-        },
-
-        /** history 恢复只复用段上的结构化事实；旧 history 无 target.jobId 时不产生跟踪。 */
-        restorePublishConflictWatches(): void {
-            for (const message of this.messages) {
-                for (const part of message.parts) {
-                    if (part.kind === 'tool' && part.name === 'start_publish' && part.status === 'succeeded') {
-                        this.armPublishConflictWatchForPart(part, true)
-                    }
-                }
-            }
-        },
-
-        armPublishConflictWatchForPart(part: ToolPart, restoring = false): void {
-            const jobId = jobIdOfToolResult(part.result, part.target ?? null)
-            if (jobId === null) {
-                return
-            }
-            const args = parseToolArgs(part.args)
-            const taskId = args ? toTaskIdText(args.taskId) : null
-            if (taskId === null) {
-                return
-            }
-            const sessionId = this.sessionId
-            const key = aiPublishWatchKey(sessionId, taskId, jobId)
-            if (aiPublishWatchers.has(key)) {
-                return
-            }
-            const watcher: AiPublishWatch = {
-                sessionId,
-                taskId,
-                jobId,
-                dispose: () => {
-                },
-                settled: false,
-                receiptApplied: false
-            }
-            aiPublishWatchers.set(key, watcher)
-            watcher.dispose = useTaskStore().watchPublishOutcome(taskId, jobId, {
-                requireActive: restoring,
-                onDisposed: () => {
-                    watcher.settled = true
-                },
-                onPreflightError: () => {
-                    aiPublishWatchers.delete(key)
-                },
-                onConflict: (summary, issues) => {
-                    if (this.sessionId !== sessionId || watcher.receiptApplied) {
-                        return
-                    }
-                    watcher.receiptApplied = true
-                    this.attachPublishConflict(jobId, summary, issues)
-                    reportUiEventResult('start_publish', summary, taskId)
-                }
-            })
-            linkPublishTool(jobId, {toolCallId: part.toolCallId, sessionId})
-        },
-
-        /**
          * `start_export` 成功且取得真实作业号后导航到该任务的导出向导。
          *
          * <p>以 `toolCallId` 去重：重连/重放同一帧不会重复导航；已停在同一任务时静默。
@@ -15389,10 +15274,9 @@ export const useAiStore = defineStore('ai', {
         /**
          * 批 D · D3（问题 6）：AI 触发作业后把"任务号 + 作业号"同步给工作区页面。
          *
-         * 仿 {@link armPublishConflictWatch} 体例：作业号只读 `target.jobId`，任务号取工具段 args 的
-         * `taskId`，再调页面自己注册的能力
-         * （{@link START_JOB_SYNC}：`export.syncJob` / `import.syncJob`）。
-         * 页面 handler 负责"绑定 + 进跟踪"（既有 `resumeJobs()`），AI 侧不 import 任何视图。
+         * 作业号只读 `target.jobId`，任务号取工具段 args 的 `taskId`，再调页面自己注册的能力
+         * （{@link START_JOB_SYNC}：`export.syncJob`）。页面 handler 负责"绑定 + 进跟踪"
+         * （既有 `resumeJobs()`），AI 侧不 import 任何视图。
          *
          * 两处行为：
          * 1. **AR-08 事件驱动刷新**：只要作业号取到了就通知任务中心（`taskStore.notifyJobEvent`）——
@@ -15465,59 +15349,6 @@ export const useAiStore = defineStore('ai', {
          */
         noticeStartJobSyncFailure(): void {
             setNotice(this, 'ai.notice.startJobSyncFailed', undefined, 'warning')
-        },
-
-        /**
-         * R-155 → S6 批 2（P1-4 承载）：把发布冲突明细落到该 jobId 关联的 start_publish 工具段。
-         *
-         * 写两份、拆两个消费者（设计稿 §5.3 的「依赖倒置」）：
-         * - `reason` = 明细摘要**整串**（模型侧口径一字不动，「reason 是否只留一句」仍是独立的模型侧决策）；
-         * - `resultView` = `kind=table` 视图（列 = 配置 / 行键 / 原因），卡面据此渲表，
-         *   **不再反解 reason**。带 `issues` 时才建视图；旧调用面（只给 summary）行为逐字不变。
-         *
-         * 仿 A4' 收口范式：段唯一写口 upsertToolPart（createIfMissing=false 不新建段）+ 同步派生投影；
-         * 落点 = 末条持该 toolCallId 的宿主消息。命中即注销注册项。
-         * @param issues 结构化校验问题（视图的行来源；缺省 = 只走 reason 旧口径）
-         * @returns 是否落段；查无关联 / 会话已切换 / 段不存在 ⇒ false（调用方静默走原通道）
-         */
-        attachPublishConflict(jobId: number | string, summary: string, issues?: ValidationIssue[]): boolean {
-            const link = findPublishTool(jobId)
-            if (!link) {
-                return false
-            }
-            if (link.sessionId !== this.sessionId) {
-                unlinkPublishTool(jobId)
-                return false
-            }
-            for (let i = this.messages.length - 1; i >= 0; i -= 1) {
-                const message = this.messages[i]
-                if (!message) {
-                    continue
-                }
-                const part = findToolPart(message, link.toolCallId)
-                if (part) {
-                    this.upsertToolPart(message, {
-                        toolCallId: link.toolCallId,
-                        name: part.name,
-                        kind2: part.kind2,
-                        requiresAction: false,
-                        reason: summary,
-                        ...(issues && issues.length > 0
-                            ? {
-                                resultView: buildPublishConflictView({
-                                    id: `rv-${link.toolCallId}`,
-                                    issues,
-                                    total: issues.length
-                                })
-                            }
-                            : {})
-                    }, false)
-                    deriveProjections(message)
-                    unlinkPublishTool(jobId)
-                    return true
-                }
-            }
-            return false
         },
 
         /**

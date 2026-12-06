@@ -21,7 +21,6 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     setActivePinia(createPinia())
     post.mockClear()
     registerPageHandler('export.taskDetailReady', () => true)
-    registerPageHandler('import.taskDetailReady', () => false)
   })
 
   it('同任务 confirm 请求体带 context（页面/步骤/勾选/selectionSynced）', async () => {

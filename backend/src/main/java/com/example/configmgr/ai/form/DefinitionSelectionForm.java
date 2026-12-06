@@ -133,11 +133,6 @@ public class DefinitionSelectionForm extends HostForm {
     static final String EXPORT_PAGE = "export";
 
     /**
-     * 导入向导页（{@link ContextBuilder#SELECTION_PAGE_IDS} 的成员）。
-     */
-    static final String IMPORT_PAGE = "import";
-
-    /**
      * 宿主导航的 {@code toolCallId} 前缀（后接任务号：同一任务只导航一次）。
      */
     public static final String NAVIGATE_TOOL_CALL_ID_PREFIX = "host-nav-";
@@ -192,7 +187,7 @@ public class DefinitionSelectionForm extends HostForm {
      *     再失败不再重发（第二次失败交回模型/UI），旧 run 恢复（本批没有这条失败条目）同样不触发。</li>
      * </ol>
      *
-     * <p>{@code create_task(openWizard=false)} 对 IMPORT 表示只创建，禁止首发自动导航；以后用户明确打开或配置任务时，
+     * <p>{@code create_task(openWizard=false)} 表示只创建，禁止首发自动导航；以后用户明确打开或配置任务时，
      * 既有导航回执与配置链仍可正常使用。EXPORT 的选择向导弹卡是必需流程，不受该参数关闭影响。
      *
      * <p>两个触发点都要求 {@code createdTaskInRun} 与当前 {@code context.taskId} 绑定、任务类型
@@ -362,9 +357,6 @@ public class DefinitionSelectionForm extends HostForm {
         }
         if (Task.TaskType.EXPORT.name().equalsIgnoreCase(taskType.trim())) {
             return EXPORT_PAGE;
-        }
-        if (Task.TaskType.IMPORT.name().equalsIgnoreCase(taskType.trim())) {
-            return IMPORT_PAGE;
         }
         return null;
     }

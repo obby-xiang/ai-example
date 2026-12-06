@@ -46,19 +46,13 @@
         </el-button>
       </el-alert>
 
-      <div ref="aiSelectDefsRef">
-        <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
-                     ai-ref-prefix="import.selectDefs"/>
-      </div>
+      <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"/>
 
       <div
-          ref="aiUploadRowRef"
           class="flex items-center gap-3 my-3"
-          @dragover="onAiDragOver"
-          @drop="onAiDrop"
       >
         <el-button v-if="!isReadOnly" size="small" :disabled="!selectedDefs.length" :loading="busy === 'templates'"
-                   data-ai-ref="import.upload.templates" data-ai-risk="consequential" @click="downloadTemplates">
+                   @click="downloadTemplates">
           {{ t('views.import.downloadTemplate', {format: selectedDefs.length > 1 ? 'zip' : 'xlsx'}) }}
         </el-button>
         <el-upload
@@ -69,13 +63,12 @@
             :disabled="!selectedDefs.length || busy === 'upload'"
             :on-change="handleUpload"
         >
-          <el-button size="small" type="primary" :loading="busy === 'upload'" :disabled="!selectedDefs.length"
-                     data-ai-ref="import.upload.choose" data-ai-risk="consequential">
+          <el-button size="small" type="primary" :loading="busy === 'upload'" :disabled="!selectedDefs.length">
             {{ t('views.import.upload') }}
           </el-button>
         </el-upload>
         <el-button v-if="!isReadOnly" size="small" :disabled="!selectedDefs.length" :loading="busy === 'flush'"
-                   data-ai-ref="import.upload.flush" data-ai-risk="consequential" @click="flushEditors">
+                   @click="flushEditors">
           {{ t('views.import.saveDraft') }}
         </el-button>
         <span class="text-xs text-[#909399]">
@@ -84,17 +77,13 @@
       </div>
 
       <template v-if="editorDefs.length">
-        <div ref="aiGridRef">
+        <div>
           <el-tabs v-model="activeEditorTab" type="border-card" @tab-change="onEditorTabChange">
             <el-tab-pane v-for="def in editorDefs" :key="def.code" :name="def.code">
               <template #label>
                 <span
-                    :data-ai-ref="`import.grid.tab.${def.code}`"
                     role="tab"
                     :aria-selected="activeEditorTab === def.code ? 'true' : 'false'"
-                    data-ai-risk="read"
-                    data-ai-verbs="click,highlight"
-                    :data-ai-label="`${def.name}（${def.code}）`"
                 >{{ def.name }}（{{ def.code }}）</span>
                 <el-tag v-if="uploadedFiles[def.code]" size="small" type="success" class="ml-1">
                   {{ t('views.import.uploaded') }}
@@ -109,8 +98,7 @@
                   :read-only="isReadOnly"
                   :def-code="def.code"
                   :sheet-name="def.name"
-                  @data-changed="onGridChanged(def.code, $event)"
-                  @selection-changed="onGridSelectionChanged(def.code)"
+                  @data-changed="onGridChanged(def.code)"
               />
             </el-tab-pane>
           </el-tabs>
@@ -183,26 +171,18 @@
         <template #header>
           <div class="flex justify-between items-center">
             <span>{{ t('views.import.stagingTitle') }}</span>
-            <div ref="aiModeRowRef" class="flex items-center gap-2">
+            <div class="flex items-center gap-2">
               <el-radio-group v-model="importMode" size="small" :disabled="isReadOnly" @change="onImportModeChange">
                 <el-radio-button
                     value="MERGE"
-                    data-ai-ref="import.mode.merge"
                     role="radio"
                     :aria-checked="importMode === 'MERGE' ? 'true' : 'false'"
-                    data-ai-option="MERGE"
-                    data-ai-risk="consequential"
-                    data-ai-label="增量合并"
                 >{{ t('views.import.mergeMode') }}
                 </el-radio-button>
                 <el-radio-button
                     value="REPLACE"
-                    data-ai-ref="import.mode.replace"
                     role="radio"
                     :aria-checked="importMode === 'REPLACE' ? 'true' : 'false'"
-                    data-ai-option="REPLACE"
-                    data-ai-risk="consequential"
-                    data-ai-label="范围内替换"
                 >{{ t('views.import.replaceMode') }}
                 </el-radio-button>
               </el-radio-group>
@@ -303,7 +283,7 @@ import {useI18n} from 'vue-i18n'
 import {computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {onBeforeRouteLeave, useRoute, useRouter} from 'vue-router'
 import {ElMessage, ElMessageBox, type UploadFile} from 'element-plus'
-import {head, uniq} from 'lodash'
+import {head} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import SpreadGrid from '@/components/SpreadGrid.vue'
@@ -312,9 +292,7 @@ import {definitionsApi} from '@/api/definitions'
 import {jobsApi} from '@/api/jobs'
 import {tasksApi} from '@/api/tasks'
 import {useTaskStore} from '@/stores/task'
-import {registerPageHandler, unregisterPageHandler, useWorkspaceStore} from '@/stores/workspace'
-import {useAiStore} from '@/stores/ai'
-import {noteAiPage, registerAiRegion, unregisterAiRegion} from '@/utils/ai-regions'
+import {useWorkspaceStore} from '@/stores/workspace'
 import {buildTemplateWorkbookJson, downloadBlob, xlsxFileName, type ExcelRowIssue} from '@/utils/excel'
 import {toTaskIdText} from '@/utils/task-id'
 import type {SheetAdapter} from '@/utils/sheet-tools'
@@ -322,10 +300,7 @@ import {watchJob, type JobChannelState} from '@/utils/job-watch'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {confirmIrreversible, confirmPublishByMode} from '@/utils/confirm-irreversible'
-import {uiAbandonGuard, isUiAbandoned, uiAbandonedReply, uiStepAbandonedReply} from '@/utils/ui-lifetime'
 import {resolvePublishMode} from '@/utils/publish-mode'
-import {stepLabel} from '@/utils/format'
-import {definitionCodesProblem, normalizeDefinitionCodes} from '@/utils/definition-codes'
 import {UPLOAD_ACCEPT, checkUploadFile} from '@/constants/upload'
 import type {PublishConflictAsync} from '@/types/api'
 import {parseRowData, type ConfigStagingRow} from '@/types/data'
@@ -376,8 +351,6 @@ const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaceStore()
 const taskStore = useTaskStore()
-/** AI 可视可操作专项：上传交接的成功联动（用户自己点了上传也要收口 AI 的等待）。 */
-const aiStore = useAiStore()
 
 const taskId = ref<string | null>(readTaskId())
 const task = ref<Task | null>(null)
@@ -389,14 +362,6 @@ const jobStartOwners = new Map<'check' | 'import' | 'publish', object>()
 
 const stepIndex = ref(0)
 const selectedDefs = ref<string[]>([])
-/**
- * 任务详情是否已**应用**到本页（选中集 / 导入模式 / 步骤 / 状态已按服务端事实恢复并 `enterPage`）。
- *
- * 与导出页同口径（见 `ExportWizardView.vue` 同名 ref）：契约层经 `import.taskDetailReady`
- * 探针等它变 true 才放行后续动作，避免 `confirm_step` 拿空选中集推进并落库。
- * 置 true 的时点在 `enterPage` 之后，**不等**作业恢复 / 暂存行 / 表格引擎 / 编辑器。
- */
-const taskDetailReady = ref(false)
 const activeEditorTab = ref('')
 const uploadedFiles = reactive<Record<string, string>>({})
 const savedDefs = reactive(new Set<string>())
@@ -555,16 +520,6 @@ function defName(code: string): string {
 
 function fieldsOf(code: string): readonly ConfigField[] {
   return defOf(code)?.fields ?? []
-}
-
-/**
- * `select_definitions` 的编码校验（与导出向导、契约层兜底同源；判据与文案在
- * `utils/definition-codes`）。非法编码不得写进选中集 / 工作区，也不得让回执说"已选择"。
- *
- * @returns `null` = 全部编码可用；否则为可直接回灌的失败原因（点名无效码 + 可用码清单）
- */
-function selectDefsProblem(codes: readonly string[]): string | null {
-  return definitionCodesProblem(codes, defs.value.map((item) => item.code), {loading: defsLoading.value})
 }
 
 /**
@@ -759,27 +714,6 @@ function resetDefinitionsRetryCooldown(): void {
 }
 
 /**
- * 定义不可用时的**可行动成因**（给用户与模型的失败文案用）。
- *
- * 为什么需要：冷却期内编辑区载入会快速失败，但旧文案只有"编辑区表格未能载入（请重试…）"
- * —— 模型读不出"是定义列表读不到 / 正在冷却"，只会原地重试同一调用（并继续撞冷却）。
- */
-function definitionsUnavailableHint(): string | null {
-  if (defs.value.length > 0) {
-    return null
-  }
-  const remainingMs = definitionsRetryBlockedUntil - Date.now()
-  if (remainingMs > 0) {
-    const seconds = Math.max(1, Math.ceil(remainingMs / 1000))
-    return `配置定义列表最近一次读取失败，${seconds} 秒内不再自动重试（冷却中）`
-  }
-  if (defsLoaded.value) {
-    return '配置定义列表为空（服务端没有任何配置定义）'
-  }
-  return '配置定义列表尚未就绪（加载中或读取失败）'
-}
-
-/**
  * 定义到达后的自动恢复：第 1 步有选中项时补载尚未载入的编辑区（`loadEditors` 只补未载入的）。
  */
 async function recoverEditorsAfterDefinitions(): Promise<void> {
@@ -821,18 +755,14 @@ function applyImportTaskState(loaded: Task): void {
 
 async function loadTask(): Promise<void> {
   if (taskId.value === null) {
-    taskDetailReady.value = false
     return
   }
   const generation = taskGeneration
-  // 详情重新起飞：在 `enterPage` 之前一律不认"已应用"
-  taskDetailReady.value = false
   let loaded: Task
   try {
     loaded = await tasksApi.getTask(taskId.value)
   } catch (error) {
     if (generation === taskGeneration) {
-      taskDetailReady.value = false
       ElMessage.error(userFacingErrorText(error, t('views.import.msg.taskLoadFailed')))
     }
     return
@@ -844,7 +774,6 @@ async function loadTask(): Promise<void> {
   // 类型相反 ⇒ 本页不是它的向导：**静默**改投导出向导（不弹提示），否则导入页会拿一条
   // 导出任务恢复上传清单与编辑区（"导出任务显示成导入向导"）。
   if (loaded.type === 'EXPORT') {
-    taskDetailReady.value = false
     await router.replace({name: 'export-wizard', query: {taskId: String(taskId.value)}})
     return
   }
@@ -855,9 +784,6 @@ async function loadTask(): Promise<void> {
     return
   }
   applyImportTaskState(loaded)
-  // 详情已应用：选中集 / 导入模式 / 步骤 / 状态都已按服务端事实恢复并声明进工作区
-  //（**不等**下面的作业恢复与暂存行 —— 它们不影响后续动作的正确性）
-  taskDetailReady.value = true
   await resumeJobs()
   if (generation !== taskGeneration) {
     return
@@ -944,8 +870,6 @@ async function canEnsureFileList(): Promise<boolean> {
  */
 function resetTaskScopedState(): void {
   taskGeneration += 1
-  // 换任务 = 详情重新起飞：新任务的 `enterPage` 之前不认"已应用"（导出页同名口径）
-  taskDetailReady.value = false
   filesOk.value = false
   filesInFlight = null
   editorLoadInFlight = null
@@ -1197,23 +1121,13 @@ async function canConfirmDirtyBeforeUpload(): Promise<boolean> {
   )
 }
 
-/**
- * AI 可视可操作专项：单个文件的上传（`handleUpload` 与上传交接共用的**唯一**链路）。
- *
- * 抽出来后两条入口（用户手点 el-upload / 交接卡所在区域的 `receiveFile`）行为完全一致：
- * 携带当前草案 `defCodes` 上传 → 匹配回填 → 刷新编辑区 → 通知 AI 交接收口。
- * 返回一句页面摘要（**不含路径**），作为 `ui_request_upload` 的回灌素材。
- *
- * <p>上传**不提交选择集**：落库对象是 `task_files` + 文件存储，文件名匹配由后端按请求携带的
- * `defCodes` 完成（选择集的提交点仍是"下一步"）。
- */
+/** 上传成功后的匹配回填：文件名标签、草稿状态与编辑区载入标记按服务端事实重置。 */
 function applyUploadedMatches(matched: Array<{ defCode: string; fileName: string }>): void {
   for (const item of matched) {
     uploadedFiles[item.defCode] = item.fileName
     savedDefs.add(item.defCode)
     editorState.delete(item.defCode)
     dirtyDefs.delete(item.defCode)
-    aiStore.onSheetReloaded(item.defCode)
   }
 }
 
@@ -1228,9 +1142,15 @@ async function showUnmatchedFiles(files: string[] | undefined): Promise<void> {
   )
 }
 
+/**
+ * 单个文件的上传（用户手点 el-upload 的唯一链路）：携带当前草案 `defCodes` 上传 →
+ * 匹配回填 → 只刷新被替换的编辑区 → 返回一句页面摘要（**不含路径**）。
+ *
+ * <p>上传**不提交选择集**：落库对象是 `task_files` + 文件存储，文件名匹配由后端按请求携带的
+ * `defCodes` 完成（选择集的提交点仍是"下一步"）。
+ */
 async function uploadOne(file: File): Promise<string> {
-  // F9：扩展名 / 大小前置拦截。三条入口（手点 el-upload、AI 交接区域 `receiveFile`、
-  // 交接高亮区的拖放）都汇到本函数，因此**只这一处**就覆盖全部入口：
+  // F9：扩展名 / 大小前置拦截。所有手点入口都汇到本函数，因此**只这一处**就覆盖全部入口：
   // - 扩展名：`.xlsx` / `.zip`（常量与选择器 accept 同源，见 constants/upload）；
   // - 大小：后端 `spring.servlet.multipart.max-file-size: 5MB` 的前置镜像 —— 只是提前给
   //   可行动提示，后端仍是权威（放行不等于受理，拒绝也绝不替它补收）。
@@ -1269,10 +1189,7 @@ async function uploadOne(file: File): Promise<string> {
     // **只**重载本次被替换的配置项 —— 整页 `loadEditors(true)` 会把其它配置项
     // 未保存的编辑一并换成服务端旧文件（这正是不该被上传偷偷带走的数据）
     await loadEditors(true, matched.map((item) => item.defCode))
-    const summary = `已上传并匹配 ${matched.length} 个文件`
-    // AI 上传交接联动收口：用户自己点了上传也立即回灌，避免 AI 一直等（无活动交接时是空操作）
-    void aiStore.notifyAiUploadDone(summary)
-    return summary
+    return `已上传并匹配 ${matched.length} 个文件`
   } catch (error) {
     logCaughtError(error, 'views/ImportWizardView.vue:891')
     const message = t('views.import.msg.uploadFailed')
@@ -1295,7 +1212,7 @@ async function handleUpload(uploadFile: UploadFile): Promise<void> {
  * 载入各配置项的编辑区：有 UPLOAD 文件用文件，否则用客户端生成的模板。
  *
  * <p>L-115：并发调用会各扫一遍（同一张表被重复 `fromJSON`），用 `editorLoadInFlight` 并到
- * 同一次载入上 —— 页面能力 `sheet.current` 等待的必须是**这一次真的载入**。
+ * 同一次载入上 —— 手动标签切换等调用方等待的必须是**这一次真的载入**。
  *
  * <p>**前置条件（C1）**：文件清单必须先落定。清单未知时既不能下载（不知道有没有文件），
  * 更不能构造模板（模板会被当成内容写回）。所以这里先 `canEnsureFileList()`；拉不到就不载入，
@@ -1410,8 +1327,6 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
       }
       // 表格里现在是服务端文件（或模板）的字节：脏标记随载入清零
       dirtyDefs.delete(def.code)
-      // 交互专项：程序化载入（新文件/重载）⇒ 旧预览立即失效（硬闸仍是 previewId）
-      aiStore.onSheetReloaded(def.code)
     } catch (error) {
       if (generation === taskGeneration) {
         ElMessage.error(userFacingErrorText(error, t('views.import.msg.editorLoadFailed', {code: def.code})))
@@ -1420,58 +1335,34 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
   }
 }
 
-function onEditorTabChange(name: string | number): void {
-  // B12：换到另一张表才让旧预览计划失效（切回同一张表不动）
-  aiStore.onSheetTabChanged(String(name))
-  void ensureEditorLoaded(String(name))
-}
-
-/** B12：用户换选区 ⇒ 选区作用域的预览计划失效（整表/条件计划不受影响）。 */
-function onGridSelectionChanged(defCode: string): void {
-  aiStore.onSheetSelectionChanged(defCode)
-}
-
 /**
- * 等某个配置项的编辑区**真的载入完成**（L-115：页面能力交出适配器前的关闸）。
+ * 人工标签切换：等待可能已在途的载入后，按**点击的 code**复核；仍不就绪则只补载该标签。
  *
- * <p>返回真实结局而不是静默 void：载入失败时 `editorState` 不会置位，调用方（`sheet.current`）
- * 必须能把失败如实说出来，而不是交出一张空表让工具读成「0 行」。
+ * <p>不能直接 `loadEditors()`：已有在途批次时非 force 调用等待后直接返回，不会重新计算
+ * targets，刚点的新标签可能不在旧批次集合里而一直空白。
  */
-async function ensureEditorLoaded(code: string): Promise<{ ok: boolean; error: string }> {
+async function ensureEditorLoaded(code: string): Promise<void> {
   if (isEditorReady(code)) {
-    return {ok: true, error: ''}
+    return
   }
   await loadEditors()
   if (isEditorReady(code)) {
-    return {ok: true, error: ''}
+    return
   }
-  const hint = definitionsUnavailableHint()
-  return {
-    ok: false,
-    error: `编辑区表格未能载入${hint === null ? '' : `（${hint}）`}（请重试，或重新打开该配置的编辑标签页）`
-  }
+  await loadEditors(false, [code])
 }
 
-function onGridChanged(defCode: string | undefined, origin: 'user' | 'ai' = 'user'): void {
+function onEditorTabChange(name: string | number): void {
+  void ensureEditorLoaded(String(name))
+}
+
+function onGridChanged(defCode: string | undefined): void {
   // 编辑区与「服务端文件」是两回事 —— 记下脏区，重载/换任务/离页前才知道要结算
   if (defCode) {
     dirtyDefs.add(defCode)
   }
-  // 契约联动：导入编辑区的内容改动同步进 AI 上下文（表格类改动只递增版本，避免刷爆动作记录）
-  // 来源按实际写入者记（`origin='ai'` = AI 预览应用后的落笔）：AI 的写入不得冒充用户动作。
-  workspace.touch(
-      origin === 'ai'
-          ? 'AI 已把改动写入导入编辑区（尚未写回服务端文件）'
-          : '导入编辑区内容已修改（尚未写回服务端文件）',
-      origin === 'ai' ? 'AI' : 'UI'
-  )
-  // AI 表格工具治理 §5.4：手改之后重算「AI 改动 / 你的改动」的现算部分（只计数，不记坐标）
-  void useAiStore().refreshSheetApplied(activeEditorCode())
-}
-
-/** 当前编辑区的配置编码（刷新 AI 改动摘要用；无编辑区 ⇒ 空串，摘要保持现状）。 */
-function activeEditorCode(): string {
-  return String(activeEditorTab.value ?? '')
+  // 契约联动：导入编辑区的内容改动同步进 AI 上下文（表格类改动只递增版本，避免刷爆动作记录）。
+  workspace.touch('导入编辑区内容已修改（尚未写回服务端文件）', 'UI')
 }
 
 /**
@@ -1479,8 +1370,8 @@ function activeEditorCode(): string {
  *
  * 本地动态校验有问题的配置项**跳过**写回并提示，避免把明显不合法的数据送进检查。
  *
- * 返回**实际写入的配置项**：`confirm_step` 从第 1 步推进时会把整表写回服务端文件，
- * 回执必须按这份结果如实说明，不能一边写盘一边说"未保存、仅在浏览器内存"。
+ * 返回**实际写入的配置项**：用户点「下一步」离开第 1 步时会把整表写回服务端文件，
+ * 调用方必须按这份结果如实说明，不能一边写盘一边说"未保存、仅在浏览器内存"。
  */
 interface FlushOutcome {
   ok: boolean
@@ -2491,504 +2382,21 @@ async function onImportModeChange(): Promise<void> {
   }
 }
 
-// ── AI 页面能力 ───────────────────────────────────────────────────────────────
-
-const HANDLER_NAMES = [
-  'import.selectDefs',
-  'import.startPrecheck',
-  'import.startImport',
-  'import.startPublish',
-  'import.nextStep',
-  'sheet.current',
-  // AI 触发 start_precheck / start_import 后把作业绑进本页跟踪面
-  'import.syncJob',
-  // 任务详情就绪探针（只读）：契约层导航/幂等判据据此等"选中集/模式/步骤已恢复"
-  'import.taskDetailReady'
-]
-
-/** AI 可视可操作专项：上传区（区域围栏的 root；`data-ai-ref` 挂在其中的三个按钮上）。 */
-const aiUploadRowRef = ref<HTMLElement | null>(null)
-/** 配置项选择区 / 导入模式区 / 编辑区标签页（三个区域的 root）。 */
-const aiSelectDefsRef = ref<HTMLElement | null>(null)
-const aiModeRowRef = ref<HTMLElement | null>(null)
-const aiGridRef = ref<HTMLElement | null>(null)
-
-function registerHandlers(): void {
-  // 任务详情就绪探针（只读，返回布尔）：契约层在导航/幂等早退处等它变 true 才放行后续动作。
-  registerPageHandler('import.taskDetailReady', () => taskDetailReady.value)
-  // AI 触发 start_precheck / start_import 后把作业绑进本页的跟踪面。
-  // 与既有 resumeJobs() 同一条恢复链（刷新/回页也走它）：三种作业各归各位（check/import/publish）；
-  // taskId 对不上就不动本页（别的任务的作业显示在这里 = 说 A 实际给 B）。
-  // `start_publish` 也走本能力（发布作业落同一作业面板），失败分支返回结构化
-  // `{ ok:false, reason }` —— store 侧据此落可见回执（字符串一律按成功解读）。
-  registerPageHandler('import.syncJob', async (payload) => {
-    const jobId = toTaskIdText(payload.jobId)
-    const jobTaskId = toTaskIdText(payload.taskId)
-    if (jobId === null || jobTaskId === null) {
-      return {ok: false, reason: '未同步：作业号无效'}
-    }
-    if (taskId.value === null || taskId.value !== jobTaskId) {
-      return {
-        ok: false,
-        reason: `未同步：该作业属于任务 #${jobTaskId}，当前导入向导绑定的是任务 #${taskId.value ?? '（无）'}`
-      }
-    }
-    // 入口固定任务/代次：resumeJobs 及其挂接是多个 await，期间页面可能已换任务。
-    const generation = taskGeneration
-    const forTask = taskId.value
-    const listOutcome = await resumeJobs()
-    if (generation !== taskGeneration || forTask !== taskId.value) {
-      return {
-        ok: false,
-        reason: `未同步：任务已切换，作业 #${jobId} 的同步未应用到当前页面，请重试`
-      }
-    }
-    if (listOutcome === 'unknown') {
-      // 清单没读回 = 作业同步状态未知；不得用“未找到”这种确定结论。
-      return {
-        ok: false,
-        reason: `未同步：导入作业清单读取失败（${jobsLoadError.value ?? '原因未知'}），作业 #${jobId} 的同步状态未知`
-      }
-    }
-    if (listOutcome === 'stale') {
-      return {
-        ok: false,
-        reason: `未同步：任务已切换或作业清单请求已更新，作业 #${jobId} 的同步状态未知，请重试`
-      }
-    }
-    const bound = [checkJob.value, importJob.value, publishJob.value].find(
-        (job) => job?.id !== undefined && String(job.id) === jobId
-    )
-    if (!bound) {
-      return {ok: false, reason: `已刷新导入作业清单（本任务中未找到作业 #${jobId}）`}
-    }
-    // 作业已在页面绑定：页面步骤/状态以权威任务详情为准（作业创建时后端已写入 currentStep）。
-    // 终态再补结果面（问题清单由 attachJob 按作业拉过；暂存行只在导入完成时才有内容）。
-    const stepState = await refreshTaskSnapshot(generation, forTask)
-    if (generation !== taskGeneration || forTask !== taskId.value) {
-      return {
-        ok: false,
-        reason: `未同步：任务已切换，作业 #${jobId} 的同步未应用到当前页面，请重试`
-      }
-    }
-    if (!isJobRunning(bound) && bound.jobType === 'IMPORT' && bound.status === 'COMPLETED') {
-      await loadStaging()
-    }
-    const stepNote = stepState === 'unconfirmed'
-        ? '；页面步骤未能按任务详情确认（刷新后可恢复）'
-        : stepState === 'synced'
-            ? `；页面已同步到「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」`
-            : ''
-    return `已同步${bound.jobType === 'PRECHECK' ? '预检查' : '导入'}作业 #${jobId}（${bound.status}）到导入向导${stepNote}`
-  })
-
-  // AI 表格操作专项：当前激活编辑标签页的表格适配器（与导出向导同一套 `sheet.current` 契约）。
-  registerPageHandler('sheet.current', async (payload) => {
-    const code = String(payload.defCode ?? activeEditorTab.value ?? '')
-    if (!code) {
-      return {ok: false, reason: '当前没有激活的编辑标签页。请先在第 1 步勾选配置项并打开编辑区。'}
-    }
-    if (code !== activeEditorTab.value) {
-      return {
-        ok: false,
-        reason: `当前激活的表格是 ${activeEditorTab.value || '无'}，不是 ${code}。请先切换到该配置的编辑标签页。`
-      }
-    }
-    // 定义不可用（含补请求冷却）⇒ 先给**成因**：此时编辑区根本没被建立，
-    // 若只说"表格未挂载"，模型只会重复同一调用并继续撞冷却。
-    const definitionProblem = definitionsUnavailableHint()
-    if (definitionProblem !== null) {
-      return {
-        ok: false,
-        reason: `${definitionProblem}：${code} 的编辑区无法建立（未按 0 字段载入）。`
-            + '请稍后重试；若持续失败，请让用户刷新页面重新加载配置定义。'
-      }
-    }
-    const grid = gridRefs[code]
-    if (!grid || typeof grid.getSheetAdapter !== 'function') {
-      return {ok: false, reason: `${code} 的编辑区表格未挂载（请重开该标签页后重试）。`}
-    }
-    // 字段闸（fail-closed）：0 字段 = 没有任何可映射的列，交出适配器等于让工具在空表上
-    // 读写（写进不存在的列 / 读成 0 行）。先如实拒绝。
-    const fieldsProblem = fieldsUnavailableReason(code)
-    if (fieldsProblem !== null) {
-      return {ok: false, reason: `${fieldsProblem}：表格列映射不可用，本次不交出表格能力。请确认定义列表已加载后重试。`}
-    }
-    try {
-      // L-115：编辑区可能还在载入（首次勾选 / 换文件后 `loadEditors` 在飞）—— 等**内容**落定
-      // 再交出适配器，否则工具读到空表（T05 的「0 行」/ T13 的「0 组」）。
-      const loaded = await ensureEditorLoaded(code)
-      if (!loaded.ok) {
-        return {ok: false, reason: `${code} 的${loaded.error}`}
-      }
-      await grid.whenLoaded()
-      return {
-        ok: true,
-        defCode: code,
-        sheetName: defName(code),
-        readOnly: isReadOnly.value,
-        // 表内版本由 `resolveSheetContext` 从适配器取；不得回报全局 `workspace.dataVersion`
-        //（那是工作区计数，与"这张表是否被改过"无关，会把无关 touch 误判成表被改）。
-        fields: defOf(code)?.fields ?? [],
-        adapter: grid.getSheetAdapter()
-      }
-    } catch (error) {
-      logCaughtError(error, 'import-wizard:request')
-      return {ok: false, reason: `${code} 的编辑区表格未就绪，请重试`}
-    }
-  })
-
-  // 补丁②：AI 工作区动作 confirm_step 的页面实现（推进到下一步；与用户点「下一步」同路径）
-  registerPageHandler('import.nextStep', async (payload, lifetime) => {
-    // 只读态拦在 goStep 之前 —— 已结束任务不得借 AI 通道推进步骤（零写）
-    if (isReadOnly.value) {
-      return {ok: false, reason: '任务已结束，仅供查看，不能推进步骤'}
-    }
-    // 预算到点 / 本轮已停止 ⇒ 零写（交回执为确定性失败，不返回字符串）
-    if (isUiAbandoned(lifetime)) {
-      return uiAbandonedReply('推进步骤')
-    }
-    const target = typeof payload.step === 'string' && payload.step !== '' ? payload.step : null
-    const fromIndex = stepIndex.value
-    const index = target ? STEP_KEYS.indexOf(target as (typeof STEP_KEYS)[number]) : stepIndex.value + 1
-    if (index < 0 || index >= STEP_KEYS.length) {
-      return {
-        ok: false,
-        reason: `步骤 ${payload.step ?? index} 不在导入向导范围内（可选：${STEP_KEYS.join('、')}）`
-      }
-    }
-    // I-4 / Minor 3：目标就是当前步 ⇒ 在 goStep 之前短路，既不发起无意义的 PUT /step，
-    // 也不产生一个会被丢弃的 syncWarning。
-    if (index === fromIndex) {
-      return `步骤未改变：当前已在「${stepLabel(STEP_KEYS[index])}」步骤，本次未重复推进，也未触发写回。`
-    }
-    // 回灌文本必须与真实结局一致 —— 未推进就如实说"未推进 + 为什么"，
-    // 否则模型会基于假的成功语义继续往下走（例如直接 start_import，而用户还停在第一步）。
-    // guard：写回服务端文件是 await；期间预算到点/停止 ⇒ goStep 停在原步、不写工作区
-    const advanced = await goStep(index, uiAbandonGuard(lifetime))
-    if (!advanced.ok) {
-      // 作废不是"数据问题" —— 不追加"修正数据/保存草稿"这类错误指引。
-      // `flushEditors` 可能已把若干配置写回服务端文件 —— 这部分事实必须带出。
-      if (isUiAbandoned(lifetime)) {
-        return uiStepAbandonedReply(advanced.reason, advanced.savedDefs ?? [])
-      }
-      const partial = advanced.savedDefs ?? []
-      const partialNote = partial.length > 0
-          ? `其中 ${partial.length} 个配置项（${partial.join('、')}）的编辑内容已写回服务端文件；`
-          : ''
-      // I-3：确定性失败必须返回结构化 `{ok:false}`，否则工具卡会把“未推进”渲染成成功；
-      // Minor：`advanced.reason` 原样带出（底层错误 / 本地校验），不再统一甩锅“保存失败”。
-      return {
-        ok: false,
-        reason: `步骤未推进：当前仍在「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」。`
-            + `${advanced.reason ?? '原因未知'}。`
-            + partialNote
-            + '请提示用户修正编辑区数据（或先点「保存草稿到服务端」）后重试。'
-      }
-    }
-    // I-4：只有“真正从第 1 步往后离开”才可能触发整表写回；回退 / 从第 2 步往后
-    // 都不能套用写回话术（否则会出现“已推进到当前步”“没有可写回内容”两句假话）。
-    if (index < fromIndex) {
-      return `已回退到导入向导步骤「${stepLabel(STEP_KEYS[index])}」，本次未从第 1 步离开，未触发整表写回。`
-    }
-    // 离开第 1 步会 saveFile（整表写回服务端文件）—— 回执必须按实际写入结果说明，
-    // 不能让模型/用户以为改动还停留在浏览器内存里。
-    const saved = advanced.savedDefs ?? []
-    const writeNote = fromIndex === 0
-        ? (saved.length > 0
-            ? `；离开第 1 步前已把 ${saved.length} 个配置项（${saved.join('、')}）的编辑内容写回服务端文件，后续预检查/导入读取的是这份文件`
-            : '；本次未写回服务端文件（没有可写回的编辑区内容）')
-        : '；本次未从第 1 步离开，未触发整表写回'
-    const syncNote = advanced.syncWarning ? `（${advanced.syncWarning}）` : ''
-    return `已推进到导入向导步骤「${stepLabel(STEP_KEYS[index])}」${syncNote}${writeNote}。`
-  })
-
-  registerPageHandler('import.selectDefs', async (payload, lifetime) => {
-    // 只读态不改变所选配置项（含收敛工作区与重载编辑区一并短路）
-    if (isReadOnly.value) {
-      return {ok: false, reason: '任务已结束，仅供查看，未变更所选配置项'}
-    }
-    // 预算到点 / 停止 ⇒ 选中集、工作区、编辑区一律不动
-    if (isUiAbandoned(lifetime)) {
-      return uiAbandonedReply('变更所选配置项')
-    }
-    const codes = normalizeDefinitionCodes(Array.isArray(payload.defCodes) ? payload.defCodes : [])
-    // 编码必须存在于**当前**定义列表（空清单 = 不知道可用编码，同样拒绝）：非法码不写
-    // 选中集、不收敛工作区、不落库
-    const problem = selectDefsProblem(codes)
-    if (problem !== null) {
-      return {ok: false, reason: problem}
-    }
-    selectedDefs.value = payload.mode === 'ADD' ? uniq([...selectedDefs.value, ...codes]) : codes
-    // AI handler 分支同样要显式收敛（来源记 'AI'；watch 随后比较已相等 ⇒ 短路）
-    syncSelectedDefsToWorkspace('AI')
-    // B：下面的写回（标签页 / 编辑区载入 / 回执）要等 watch 与落定 Promise —— 期间可能换任务，
-    // 换过之后旧任务的选中集不得再驱动新任务的编辑区（代次判据与 uploadOne 同源）。
-    const generation = taskGeneration
-    // 取消勾选含脏项时 watch 会先回滚再结算（写回或确认放弃）。这里等它落定再回灌 ——
-    // 否则用户刚点了"不丢弃"，回执却已经说"已选择配置项：B"（说 A 实际给 B）。
-    await nextTick()
-    if (selectionSettle !== null) {
-      await selectionSettle
-    }
-    if (generation !== taskGeneration) {
-      return {ok: false, reason: '任务已切换：本次所选配置项属于原任务，未应用到当前页面的编辑区'}
-    }
-    if (isUiAbandoned(lifetime)) {
-      // 已作废：选中集与工作区已在作废前同步（那一步发生在超时/停止之前），
-      // 但**编辑区切换与载入**是作废之后才要写的页面态 —— 一律不做。
-      return {
-        ok: false,
-        reason: '前端工具预算已到点或本轮已停止：本次未切换/载入编辑区（工作区与选中集以作废前状态为准）'
-      }
-    }
-    // 当前标签页仍被选中就别跳回第一张表；新增的编辑区由 loadEditors() 补齐，
-    // 已载入的**不重载**（整页强制重载会把它们未保存的编辑换成服务端旧文件）
-    if (!selectedDefs.value.includes(activeEditorTab.value)) {
-      activeEditorTab.value = head(selectedDefs.value) ?? ''
-    }
-    void loadEditors()
-    return `已选择配置项：${selectedDefs.value.join('、') || '（空）'}`
-  })
-
-  registerPageHandler('import.startPrecheck', async () => {
-    // 只读态不得 createJob（不许在已结束任务上建新作业）
-    if (isReadOnly.value) {
-      return {ok: false, reason: '任务已结束，仅供查看，未启动预检查作业'}
-    }
-    const started = await startJob('check')
-    if (!started.job) {
-      return {ok: false, reason: started.error ?? '预检查未启动'}
-    }
-    // 作业已建但本页没跟踪（切任务/挂接失败）⇒ 成功形回执 + 明确的"请勿重复发起"
-    const note = jobStartedNote('预检查', started)
-    if (note) {
-      return note
-    }
-    return `预检查作业 #${started.job.id} 已启动${stepSyncNote(started)}`
-  })
-
-  registerPageHandler('import.startImport', async () => {
-    // 只读态不得 createJob
-    if (isReadOnly.value) {
-      return {ok: false, reason: '任务已结束，仅供查看，未启动导入作业'}
-    }
-    const started = await startJob('import')
-    if (!started.job) {
-      return {ok: false, reason: started.error ?? '导入未启动'}
-    }
-    const note = jobStartedNote('导入', started)
-    if (note) {
-      return note
-    }
-    return `导入作业 #${started.job.id} 已启动${stepSyncNote(started)}`
-  })
-
-  registerPageHandler('import.startPublish', async () => {
-    // 与页面按钮、旧 run_job 分支同一套确认语义（REPLACE 复选框 / MERGE 免确认）。
-    // 失败/取消统一返回结构化 `{ok:false}`：工具结局落 failed，避免“卡面成功、正文未启动”。
-    const outcome = await startPublish()
-    if (outcome.kind === 'readonly') {
-      return {ok: false, reason: '任务已结束，仅供查看，未启动发布作业'}
-    }
-    if (outcome.kind === 'cancelled') {
-      return {ok: false, reason: '用户取消了发布确认，未启动发布作业'}
-    }
-    if (outcome.kind === 'switched') {
-      // 没有建任何作业：如实说明"没在哪个任务上发布"，并要求重新确认（不是盲重重发）
-      return {
-        ok: false,
-        reason: `发布确认期间任务已切换（确认的是任务 #${outcome.from}，当前是任务 #${outcome.to ?? '（无）'}）：`
-            + '本次未发起任何发布作业。如仍需发布，请在当前任务上重新发起并再次确认'
-      }
-    }
-    if (outcome.kind === 'failed') {
-      return {ok: false, reason: outcome.reason}
-    }
-    if (outcome.warning) {
-      return {ok: true, result: outcome.warning}
-    }
-    if (outcome.job.id === undefined) {
-      return '发布作业已启动（服务端未返回作业号）；发布结果按异步形态给出（作业终态 + 问题清单）'
-    }
-    return `发布作业 #${outcome.job.id} 已启动；发布结果按异步形态给出（作业终态 + 问题清单）`
-  })
-}
-
-/**
- * "作业已建但本页没跟踪"的回执（成功/信息形）。
- *
- * 为什么不能是 `{ok:false}`：`interpretHandlerOutcome` 把 `{ok:false}` 判成**确定性失败**，
- * 模型会照"失败"重发 —— 而作业其实已经在后端跑（发布作业带 REPLACE 语义会真删行）。
- * 这里的语义是"事情已发生，只是不在这个页面上跟踪"，所以回成功形 + 明确的"请勿重复发起"。
- */
-function jobStartedNote(label: string, started: JobStartOutcome): { ok: true; result: string } | null {
-  if (!started.job || (!started.detached && started.attachError === undefined)) {
-    return null
-  }
-  const where = started.taskId === null ? '原任务' : `任务 #${started.taskId}`
-  const why = started.detached ? '页面已切换到别的任务，本页未跟踪' : '本页未能跟踪该作业'
-  return {
-    ok: true,
-    result: `${label}作业 #${started.job.id ?? ''} 已建在${where}（${why}）。作业仍在后端继续，请勿重复发起。`
-  }
-}
-
-/** 作业已启动但页面步骤未获权威确认时，回执必须如实带出（成功形，不回判失败）。 */
-function stepSyncNote(started: JobStartOutcome): string {
-  return started.job && !started.detached && started.stepSync === 'unconfirmed'
-      ? '；页面步骤未能按任务详情确认（刷新后可恢复）'
-      : ''
-}
-
-/**
- * AI 可视可操作专项（原裁 4 = A）：上传回退的**拖拽**入口。
- *
- * 只在存在活动交接时接管拖放（其余时刻保持页面原有行为，视觉零变化）：
- * 交接卡在浏览器无 `showOpenFilePicker` 时提示「拖到高亮区域」，这里就是那个区域。
- * 拖进来的 `File` 与手势选中的走**同一条** `uploadOne`。
- */
-function onAiDragOver(event: DragEvent): void {
-  if (aiStore.activeUploadHandoff) {
-    event.preventDefault()
-  }
-}
-
-function onAiDrop(event: DragEvent): void {
-  if (!aiStore.activeUploadHandoff) {
-    return
-  }
-  event.preventDefault()
-  const file = head(event.dataTransfer?.files)
-  if (file) {
-    void uploadOne(file)
-  }
-}
+// ── 页面生命周期 ─────────────────────────────────────────────────────────────
 
 onMounted(async () => {
   workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: STEP_KEYS[0], taskId: taskId.value})
-  // AI 可视可操作专项：声明 AI 当前页（换页才推进 epoch），再注册上传区
-  noteAiPage('import')
-  registerHandlers()
-  registerAiUploadRegion()
-  registerAiSelectDefsRegion()
-  registerAiModeRegion()
   await Promise.all([canLoadDefinitions(), loadTask()])
   await loadEditors()
-  // 编辑区标签页是 `v-if` 渲染的：挂载期可能还不存在，出现后再补注册（import.grid）
-  await nextTick()
-  registerAiGridRegion()
 })
 
-/**
- * AI 可视可操作专项：注册上传区（区域围栏的唯一入口）。
- *
- * 三个按钮都显式标 `consequential`（下载模板 = 数据出域；上传 = 交出字节；保存草稿 = 服务端写）
- * ⇒ 上传只能走 `ui_request_upload` 的交接卡，模型不能直接触发它们。
- * 视觉零变化：这里只加属性，不改任何 class / 结构。
- */
-function registerAiUploadRegion(): void {
-  const root = aiUploadRowRef.value
-  if (!root) {
-    return
-  }
-  registerAiRegion({
-    id: 'import.upload',
-    root,
-    risk: 'consequential',
-    page: 'import',
-    label: '上传区（导入向导第 1 步）',
-    uploadEntry: 'import.upload.choose',
-    readOnly: () => isReadOnly.value,
-    receiveFile: (file: File) => uploadOne(file)
-  })
-}
-
-/**
- * 配置项选择区（勾选框 = `mutate-local`，搜索与层级筛选同档）。
- *
- * 勾选只改本页/工作区的选中集，落库发生在推进步骤（`persistStepData`）⇒ 不是后果性动作。
- */
-function registerAiSelectDefsRegion(): void {
-  const root = aiSelectDefsRef.value
-  if (!root) {
-    return
-  }
-  registerAiRegion({
-    id: 'import.selectDefs',
-    root,
-    risk: 'mutate-local',
-    page: 'import',
-    label: '配置项选择（导入向导第 1 步）',
-    readOnly: () => isReadOnly.value
-  })
-}
-
-/**
- * 导入模式单选（MERGE / REPLACE）。
- *
- * **与 42 件 §3.4.3 的登记不同**：那里记的是 `mutate-local`，但本页 `onImportModeChange`
- * 直接 `PUT /tasks/{id}/import-mode`（`ImportWizardView.vue:1075`）—— 是服务端写。
- * 按 `read` = 不产生服务端写的定义，这里必须标 `consequential`：模型不能直接点它，
- * 只能指路注册动作 `set_import_mode`（它进后端确认门）。
- */
-function registerAiModeRegion(): void {
-  const root = aiModeRowRef.value
-  if (!root) {
-    return
-  }
-  registerAiRegion({
-    id: 'import.mode',
-    root,
-    risk: 'consequential',
-    page: 'import',
-    label: '导入模式（导入向导第 4 步）',
-    readOnly: () => isReadOnly.value
-  })
-}
-
-/** 编辑区表格标签页（切 tab = 只改视口，`read`）。 */
-function registerAiGridRegion(): void {
-  const root = aiGridRef.value
-  if (!root) {
-    unregisterAiRegion('import.grid')
-    return
-  }
-  registerAiRegion({
-    id: 'import.grid',
-    root,
-    risk: 'read',
-    page: 'import',
-    label: '编辑区标签页（导入向导第 1 步）',
-    readOnly: () => isReadOnly.value
-  })
-}
-
-// 编辑区随勾选集出现/消失：出现即注册、消失即注销（漏收 = 脏 ref）。
-watch(
-    () => editorDefs.value.length,
-    async () => {
-      await nextTick()
-      registerAiGridRegion()
-    }
-)
-
 onBeforeUnmount(() => {
-  // B12：离开承载表格的页面 ⇒ 预览计划失效（屏幕色同步清），不回灌
-  aiStore.onSheetPageLeft()
   // 卸载/结束：释放全部在途订阅（原 registry.disposeAll 语义；dispose 会经 onDisposed 摘柄，
   // 先拷贝再迭代避免遍历中改表）
   for (const dispose of [...jobWatchDisposes.values()]) {
     dispose()
   }
   jobWatchDisposes.clear()
-  HANDLER_NAMES.forEach(unregisterPageHandler)
-  // AI 可视可操作专项：区域漏收 = 跨页脏 ref（isConnected 拦得住"元素没了"，
-  // 拦不住"ref 指向另一页同名元素"）
-  unregisterAiRegion('import.upload')
-  unregisterAiRegion('import.selectDefs')
-  unregisterAiRegion('import.mode')
-  unregisterAiRegion('import.grid')
 })
 
 // ── 离页保护（导航守卫） ──────────────────────────────────────────────────────
@@ -3041,7 +2449,6 @@ async function canBindTask(id: string): Promise<boolean> {
     return false
   }
   // 交互专项：换任务 ⇒ 旧任务的表格预览一律失效（不允许拿旧计划改新任务的数据）
-  aiStore.onSheetPageLeft()
   // 显式换任务 = 新的重试意图：允许重新尝试定义列表（否则冷却期会把新任务的编辑区也挡掉）
   resetDefinitionsRetryCooldown()
   // 换任务 = 新一代：旧任务的载入态/文件清单/作业跟踪一律作废（否则 A 的字节会写进 B）
@@ -3085,11 +2492,10 @@ async function createAndBindTask(): Promise<void> {
 //    所以先同步回滚勾选（DOM 尚未更新 ⇒ 编辑区仍挂载），结算完再决定应用新勾选还是保持原状。
 //
 // 重入：回滚/复原都会再次触发本 watch（`selectionGuardInFlight` 期间的中间态只同步工作区），
-// 不会二次弹框、也不会形成循环。手动勾选（DefSelector v-model）与 AI `import.selectDefs`
-// 都只改 `selectedDefs`，因此走的是同一条保护；`selectionSettle` 让 AI 回执等结算落定
-// （否则会出现"说已勾选、其实用户刚取消"的失真回执）。
+// 不会二次弹框、也不会形成循环。手动勾选（DefSelector v-model）只改 `selectedDefs`，
+// 因此走的是同一条保护；`selectionSettle` 供需要等结算落定的调用方使用。
 let selectionGuardInFlight = false
-/** 在途的勾选结算（AI handler 在回灌前 await 它）。 */
+/** 在途的勾选结算（需要回灌前等待结算的调用方 await 它）。 */
 let selectionSettle: Promise<void> | null = null
 
 /**
@@ -3147,10 +2553,8 @@ watch(selectedDefs, async (next, previous) => {
 })
 
 /**
- * 契约联动：AI 侧 `navigate_to(page="import", taskId=N)` 经 `restore_task`
- * **只改路由 query**；同一路由记录下本组件不会重建（onMounted 不再执行），任务绑定必须
- * 由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null，
- * 紧随的 `select_definitions` / `set_import_mode` 会被 needsTask 判成"当前没有进行中的任务"。
+ * 路由换任务：同一路由记录下本组件不会重建（onMounted 不再执行），任务绑定必须
+ * 由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null。
  *
  * 先同步绑定 workspace（与 onMounted 同序），再拉任务详情；query 变为无 taskId 时不动绑定。
  */

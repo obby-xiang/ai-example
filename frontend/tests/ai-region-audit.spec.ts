@@ -31,8 +31,7 @@ const SRC_ROOT = join(process.cwd(), 'src')
  * （`ai-ref-prefix="<regionId>"`），由下面的 `每个动态前缀都有视图侧接线` 用例锁死。
  */
 const DYNAMIC_REF_PREFIXES = [
-  { file: 'components/wizard/DefSelector.vue', regions: ['import.selectDefs', 'export.selectDefs'] },
-  { file: 'components/wizard/ConditionForm.vue', regions: ['export.cond'] }
+  { file: 'components/wizard/DefSelector.vue', regions: ['export.selectDefs'] }
 ] as const
 
 function walk(dir: string): string[] {
@@ -147,7 +146,7 @@ describe('范围守卫：O-2 裁决明确不扩的页面不得出现区域注册
 })
 
 describe('B-03：注册即授权 —— 每个区域都必须显式声明 risk', () => {  it('源码里每个 registerAiRegion 调用块都有 risk 字面量', () => {
-    expect(REGION_CALLS.length).toBeGreaterThanOrEqual(6)
+    expect(REGION_CALLS.length).toBeGreaterThanOrEqual(1)
     const missing = REGION_CALLS.filter((call) => riskOf(call.block) === null)
     expect(missing.map((call) => `${call.file}#${idOf(call.block) ?? '?'}`)).toEqual([])
   })
@@ -157,11 +156,9 @@ describe('B-03：注册即授权 —— 每个区域都必须显式声明 risk',
     expect(() => registerAiRegion({ id: 'import.selectDefs', root } as never)).toThrowError(/risk/)
   })
 
-  it('本批五个新区域全部落地（导入 3 + 导出 2）', () => {
+  it('AI 导入区域已移除，仅保留导出选择区域', () => {
     expect(new Set(REGISTERED_IDS).size).toBe(REGISTERED_IDS.length)
-    expect(REGISTERED_IDS).toEqual(
-      expect.arrayContaining(['import.selectDefs', 'import.mode', 'import.grid', 'export.selectDefs', 'export.cond'])
-    )
+    expect(REGISTERED_IDS).toEqual(['export.selectDefs'])
   })
 })
 

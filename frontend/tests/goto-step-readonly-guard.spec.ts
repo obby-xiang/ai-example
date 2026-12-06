@@ -6,7 +6,7 @@
  * select_defs / set_import_mode / run_job / cancel_job）。
  * 只读判据 = stores/workspace.ts 的 isCurrentTaskReadOnly（本批既有函数）：
  * - CANCELLED ⇒ 只读；
- * - COMPLETED ⇒ 按类型核最终作业（IMPORT→PUBLISH、EXPORT→EXPORT 的最新一条 COMPLETED）。
+ * - COMPLETED ⇒ 核导出最终作业（EXPORT→EXPORT 的最新一条 COMPLETED）。
  *
  * <p><b>兜底收口</b>：页面能力 handler 未注册时，`goto_step` **不得** `tasksApi.goToStep`
  * （那会绕过页面的 `persistStepData`：勾选集/条件尚未落库就先报了「已推进」）。
@@ -52,7 +52,6 @@ describe('R-137 · goto_step 只读守卫（workspace.ts dispatchUiEvent）', ()
 
   afterEach(() => {
     unregisterPageHandler('export.nextStep')
-    unregisterPageHandler('import.nextStep')
   })
 
   it('CANCELLED 任务：goto_step 被 fail，不触达 goToStep API', async () => {
@@ -89,23 +88,6 @@ describe('页面 handler 未注册：goto_step 不得直推步骤（不绕 persi
 
   afterEach(() => {
     unregisterPageHandler('export.nextStep')
-    unregisterPageHandler('import.nextStep')
-  })
-
-  it('COMPLETED 但最终作业未成功（预检查后继续导入主路径）：仍 fail「页面未就绪」，零 goToStep', async () => {
-    const workspace = useWorkspaceStore()
-    setTask(workspace, 'COMPLETED', 'IMPORT')
-    api.listJobs.mockResolvedValue([{ jobId: 2, jobType: 'PUBLISH', status: 'FAILED' }])
-    const stepBefore = workspace.step
-
-    const result = await dispatchUiEvent({ type: 'goto_step', step: 'IMPORT' })
-
-    // 修复前（RED）：只读守卫放行后直接 tasksApi.goToStep(1, 'IMPORT') + setStep
-    expect(result.handled).toBe(false)
-    expect(result.message).toContain('页面未就绪')
-    expect(api.goToStep).not.toHaveBeenCalled()
-    expect(workspace.step).toBe(stepBefore)
-    expect(workspace.recentActions.at(-1)).toMatchObject({ source: 'AI' })
   })
 
   it('ACTIVE 任务但页面未挂载：fail「页面未就绪」，零 goToStep、步骤不变', async () => {

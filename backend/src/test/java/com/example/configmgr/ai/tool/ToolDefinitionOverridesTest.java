@@ -261,11 +261,10 @@ class ToolDefinitionOverridesTest {
     void shippedYamlCoversEveryDeclaredTool() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
         List<String> declared = List.of("list_config_defs", "get_config_def", "list_tasks", "get_workspace_state",
-                "check_job_status", "create_task", "start_export", "start_precheck", "start_import",
-                "start_publish", "open_export_file_editor", "download_export_files", "navigate_to",
-                "select_definitions", "confirm_step", "generative_form", "read_sheet_summary",
-                "aggregate_sheet", "inspect_columns", "review_cells", "find_rows", "normalize_column", "replace_values",
-                "update_rows", "undo_last_sheet_edit");
+                "check_job_status", "create_task", "start_export", "open_export_file_editor",
+                "download_export_files", "navigate_to", "select_definitions", "confirm_step", "generative_form",
+                "read_sheet_summary", "aggregate_sheet", "inspect_columns", "review_cells", "find_rows",
+                "normalize_column", "replace_values", "update_rows", "undo_last_sheet_edit");
         for (String tool : declared) {
             assertNotNull(shipped.load().find(tool), "YAML 缺工具条目：" + tool);
             assertEquals("tool." + tool + ".title", shipped.load().find(tool).effectiveTitleKey());

@@ -17,17 +17,15 @@ class ToolRegistryCreateIntentTest {
     @Test
     void legacyCreationIntentDoesNotNarrowDisclosureOrExecution() {
         ToolRegistry registry = registry(AiToolNames.CREATE_TASK, AiToolNames.START_EXPORT,
-                AiToolNames.LIST_CONFIG_DEFS, AiToolNames.NAVIGATE_TO, AiToolNames.UI_REQUEST_UPLOAD);
+                AiToolNames.LIST_CONFIG_DEFS, AiToolNames.NAVIGATE_TO);
         AiContext terminal = AiContext.of("tasks", "EXPORT", null, 898L, "COMPLETED",
                 Map.of("createTaskIntent", Map.of("creationRequested", true, "taskType", "EXPORT")));
 
         assertThat(disclosedNames(registry, terminal)).containsExactly(AiToolNames.CREATE_TASK,
-                AiToolNames.START_EXPORT, AiToolNames.LIST_CONFIG_DEFS, AiToolNames.NAVIGATE_TO,
-                AiToolNames.UI_REQUEST_UPLOAD);
+                AiToolNames.START_EXPORT, AiToolNames.LIST_CONFIG_DEFS, AiToolNames.NAVIGATE_TO);
         assertThat(registry.isContextMatched(AiToolNames.START_EXPORT, terminal)).isTrue();
         assertThat(registry.isContextMatched(AiToolNames.LIST_CONFIG_DEFS, terminal)).isTrue();
         assertThat(registry.isContextMatched(AiToolNames.NAVIGATE_TO, terminal)).isTrue();
-        assertThat(registry.isContextMatched(AiToolNames.UI_REQUEST_UPLOAD, terminal)).isTrue();
     }
 
     private static List<String> disclosedNames(ToolRegistry registry, AiContext context) {

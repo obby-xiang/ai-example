@@ -23,7 +23,7 @@ import java.util.Optional;
 
 /**
  * <b>宿主确定性的任务类型表单</b>：模型发起 {@code create_task} 但缺少或给出非法
- * {@code type} 时，挂起一张单选 {@code EXPORT/IMPORT}（{@code purpose=TASK_TYPE}）。
+ * {@code type} 时，挂起一张单选 {@code EXPORT}（{@code purpose=TASK_TYPE}）。
  *
  * <p>触发依据只是结构化工具参数，不解析用户原文，也不从旧任务页面推断新任务类型。
  * 类型已给出时仍由 {@code create_task} 走正常预检与确认门；宿主只处理明确的类型缺口。
@@ -124,7 +124,7 @@ public class TaskTypeForm extends HostForm {
     }
 
     /**
-     * type 缺失/空白/不在 EXPORT|IMPORT 闭集。
+     * type 缺失/空白/不是 EXPORT。
      */
     public static boolean typeMissingOrInvalid(String argumentsJson) {
         if (StringUtils.isBlank(argumentsJson)) {
@@ -134,14 +134,14 @@ public class TaskTypeForm extends HostForm {
             com.fasterxml.jackson.databind.JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             com.fasterxml.jackson.databind.JsonNode type = node == null ? null : node.get("type");
             String text = type == null || type.isNull() ? "" : type.asText("").trim();
-            return !("EXPORT".equalsIgnoreCase(text) || "IMPORT".equalsIgnoreCase(text));
+            return !"EXPORT".equalsIgnoreCase(text);
         } catch (Exception ex) {
             return true;
         }
     }
 
     /**
-     * 单个 enum 单选 {@code EXPORT/IMPORT}（形状与 {@link FormPurposes#TASK_TYPE} 一致）。
+     * 单个 enum 单选 {@code EXPORT}（形状与 {@link FormPurposes#TASK_TYPE} 一致）。
      */
     private static Map<String, Object> buildForm(ReplyLanguage language) {
         boolean english = language != null && language.english();
@@ -151,8 +151,8 @@ public class TaskTypeForm extends HostForm {
         field.put("type", "enum");
         field.put("required", true);
         field.put("options", english
-                ? List.of(option("EXPORT", "Export"), option("IMPORT", "Import"))
-                : List.of(option("EXPORT", "导出"), option("IMPORT", "导入")));
+                ? List.of(option("EXPORT", "Export"))
+                : List.of(option("EXPORT", "导出")));
 
         Map<String, Object> form = new LinkedHashMap<>();
         form.put("scenario", "CLARIFY");

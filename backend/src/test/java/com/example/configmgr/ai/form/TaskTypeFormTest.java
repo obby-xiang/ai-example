@@ -123,7 +123,7 @@ class TaskTypeFormTest {
 		assertThat(field.path("key").asText()).isEqualTo(TaskTypeForm.FIELD_KEY);
 		assertThat(field.path("type").asText()).as("必须是单选，不能是自由文本或多选").isEqualTo("enum");
 		assertThat(field.path("required").asBoolean()).isTrue();
-		assertThat(field.path("options").findValuesAsText("value")).containsExactly("EXPORT", "IMPORT");
+		assertThat(field.path("options").findValuesAsText("value")).containsExactly("EXPORT");
 		assertThat(field.has("defaultValue")).as("不预填旧任务/猜测的类型").isFalse();
 
 		// 挂起态与帧链：SUSPENDED + 请求帧置位（刷新恢复能重挂这张卡）
@@ -155,11 +155,11 @@ class TaskTypeFormTest {
 	}
 
 	@Test
-	void explicitImportTypeOnTheOldTaskPageDoesNotAsk() {
+	void explicitImportTypeIsTreatedAsInvalidAndAsks() {
 		boolean parked = structuredPark(oldTaskContext(), "{\"type\":\"IMPORT\"}", "创建导入任务");
 
-		assertThat(parked).as("create_task 已给出 IMPORT ⇒ 直接走它，旧页面的 EXPORT 不得改写").isFalse();
-		assertThat(this.store.pendingsLenient(RUN_ID)).isEmpty();
+		assertThat(parked).as("AI 已不支持 IMPORT ⇒ 显式 IMPORT 按非法类型处理，必须弹 EXPORT 单选").isTrue();
+		assertThat(onlyPending().getToolCallId()).isEqualTo(TaskTypeForm.toolCallId(RUN_ID));
 	}
 
 	// ── ④ 同一轮只问一次：提交后都不再来一张 ────────────────────────────────
@@ -167,7 +167,7 @@ class TaskTypeFormTest {
 	@Test
 	void answeringTheFormStopsTheSameRunFromAskingAgain() {
 		assertThat(structuredPark(context(Map.of()), "{\"title\":\"新建\"}", "创建一个任务")).isTrue();
-		GateCalls.submit(this.gate, RUN_ID, TaskTypeForm.toolCallId(RUN_ID), "{\"type\":\"IMPORT\"}",
+		GateCalls.submit(this.gate, RUN_ID, TaskTypeForm.toolCallId(RUN_ID), "{\"type\":\"EXPORT\"}",
 				"unit-test");
 
 		boolean parkedAgain = structuredPark(context(Map.of()), "{\"title\":\"新建\"}", "创建一个任务");
@@ -204,7 +204,7 @@ class TaskTypeFormTest {
 			assertThat(arguments).contains(TaskTypeForm.TITLE_EN)
 				.contains(TaskTypeForm.FIELD_LABEL_EN)
 				.contains("Export")
-				.contains("Import")
+				.doesNotContain("Import")
 				.doesNotContain(TaskTypeForm.TITLE)
 				.doesNotContain(TaskTypeForm.FIELD_LABEL);
 		}

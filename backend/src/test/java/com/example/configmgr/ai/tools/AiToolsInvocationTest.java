@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tools;
 
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
@@ -60,6 +61,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AiToolsInvocationTest {
 
     private static final String SYS_PARAM = "SYS_PARAM";
+
     private static final String ROLE_DICT = "ROLE_DICT";
 
     /** 作业异步执行 + 数据面写库的等待上限（demo 延迟已置 0，正常 1s 内完成）。 */
@@ -143,15 +145,10 @@ class AiToolsInvocationTest {
         assertThat(task.getTitle()).as("缺省标题按类型生成").isEqualTo("导出任务");
         assertThat(task.getCurrentStep()).isEqualTo("SELECT_DEFS");
 
-        String importText = aiTools.createTask("IMPORT", "S5A-AI-导入任务", null, null, ctx("s5a-create-2"));
-        assertThat(importText).contains("导入任务").contains("UPLOAD");
-        assertThat(taskRepository.findById(firstId(importText)).orElseThrow().getCurrentStep())
-                .isEqualTo("UPLOAD");
-
         // 类型非法 → 抛带 ILLEGAL_ARGUMENT 码的业务异常（由统一信封回填，不再伪造成功文本）
         assertThatThrownBy(() -> aiTools.createTask("NOPE", null, null, null, ctx("s5a-create-3")))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("任务类型不合法");
+                .hasMessageContaining("Invalid task type");
     }
 
     @Test
@@ -194,34 +191,6 @@ class AiToolsInvocationTest {
         assertThat(fileStorage.read(file.getStoragePath())).isNotEmpty();
     }
 
-    // ── 用例 5：导入工具链（预检查 → 导入 → 发布）；默认 MERGE = 纯增量 upsert ──
-
-    @Test
-    void importToolChainRunsPrecheckImportAndPublish() throws Exception {
-        long taskId = firstId(aiTools.createTask("IMPORT", "S5A-AI-导入", null, null, ctx("s5a-create-5")));
-        taskService.selectDefs(taskId, List.of(ROLE_DICT));
-        upload(taskId, ROLE_DICT, List.of(
-                row("roleCode", "NEW_R", "roleName", "新角色", "permissionLevel", "3", "builtin", "false")));
-        long publishedBefore = dataRowRepository.countByDefCode(ROLE_DICT);
-
-        assertThat(aiTools.startPrecheck(taskId)).contains("预检查已启动");
-        assertThat(awaitJob(taskId, Job.JobType.PRECHECK).getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-
-        assertThat(aiTools.startImport(taskId)).contains("导入作业已启动");
-        assertThat(awaitJob(taskId, Job.JobType.IMPORT).getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-        assertThat(dataRowRepository.countByDefCode(ROLE_DICT))
-                .as("导入只写暂存，已发布数据不动").isEqualTo(publishedBefore);
-
-        assertThat(aiTools.startPublish(taskId)).contains("发布作业已启动");
-        assertThat(awaitJob(taskId, Job.JobType.PUBLISH).getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-
-        // 默认导入模式是 MERGE：纯增量 upsert（不做差集删除），已发布行只增一行
-        assertThat(dataRowRepository.countByDefCode(ROLE_DICT)).isEqualTo(publishedBefore + 1);
-        assertThat(dataRowRepository.findRow(ROLE_DICT, "GLOBAL", null, "NEW_R")).isPresent();
-
-        assertThat(aiTools.getWorkspaceState(taskId)).contains("COMPLETED").contains("PUBLISH");
-    }
-
     // ── 用例 6：未知配置编码如实回报 ──
 
     @Test
@@ -235,25 +204,13 @@ class AiToolsInvocationTest {
                 .hasMessageContaining("不存在: 999999");
     }
 
-    // ── 用例 7（M1 收尾守卫①的 AI 通道回归）：预检查未通过 → 工具如实回报失败，不起作业 ──
-    // R-137（T6 重抛面）：start_import/start_publish 失败不再以字符串回填（那会让 ok=true
-    // 与失败文案自相矛盾），改为抛出 ConflictException，由 SpToolCallingManager.executeOnce
-    // 捕获置 ok=false 呈给模型（"工具执行失败：<文案>"）。直调断言从 contains 改为异常形态。
-
     @Test
-    void startImportReportsGuardWhenPrecheckNotPassed() {
-        long taskId = firstId(aiTools.createTask("IMPORT", "S5F-AI-守卫", null, null, ctx("s5a-create-6")));
-        taskService.selectDefs(taskId, List.of(ROLE_DICT));
-
-        assertThatThrownBy(() -> aiTools.startImport(taskId))
-                .as("无预检查记录时，守卫异常必须带机器可读码（executeOnce 置 ok=false 呈给模型）")
+    void aiImportToolsAreNotRegisteredAndCreateTaskRejectsImport() {
+        assertThat(AiToolNames.ALL)
+                .doesNotContain(AiToolNames.START_PRECHECK, AiToolNames.START_IMPORT, AiToolNames.START_PUBLISH);
+        assertThatThrownBy(() -> aiTools.createTask("IMPORT", "不应创建的导入任务", new String[0], null, ctx("s-neg-import")))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("PRECHECK_NOT_PASSED");
-        assertThatThrownBy(() -> aiTools.startPublish(taskId))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("PRECHECK_NOT_PASSED");
-        assertThat(jobRepository.findByTaskId(taskId))
-                .as("被守卫拒绝时不得落作业行").isEmpty();
+                .hasMessageContaining("Invalid task type");
     }
 
     // ───────────────────────── helpers ─────────────────────────

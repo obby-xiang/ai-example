@@ -2,13 +2,13 @@
  * 批 D · D3（问题 6）：**AI 触发作业后工作区同步**。
  *
  * <h2>缺陷</h2>
- * AI 经确认门放行 `start_export` / `start_precheck` / `start_import` 后，作业在后端跑起来了，
+ * AI 经确认门放行 `start_export` 后，作业在后端跑起来了，
  * 但向导页自己的作业面板仍是空的（用户切过去看不到进度、也不知道该等哪个作业）——
  * 工具结果只回到对话侧，页面侧没有任何人把"作业号 + 任务号"绑进自己的跟踪面。
  *
  * <h2>口径（仿 R-155 发布冲突跟踪 `armPublishConflictWatch`）</h2>
  * store 在 `tool_result.target` 里取结构化 jobId + 工具段 args 的 taskId，
- * 调页面自己注册的能力 `export.syncJob` / `import.syncJob`（AI 侧不 import 任何视图）；
+ * 调页面自己注册的能力 `export.syncJob`（AI 侧不 import 任何视图）；
  * 页面 handler 在 taskId 匹配时走既有 `resumeJobs()`，终态时再刷一次结果面。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,7 +110,7 @@ function streamingMessage(): ChatMessage {
 /** 走真实帧路径：tool_start（带 args）→ tool_result（带结构化 target 与展示文本）。 */
 function feedJobFrames(
   store: ReturnType<typeof useAiStore>,
-  name: 'start_export' | 'start_precheck' | 'start_import' | 'start_publish',
+  name: 'start_export',
   result: string,
   ok = true,
   args = '{"taskId":"7"}',
@@ -152,7 +152,6 @@ beforeEach(() => {
 
 afterEach(() => {
   unregisterPageHandler('export.syncJob')
-  unregisterPageHandler('import.syncJob')
 })
 
 describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20_000 }, () => {
@@ -169,23 +168,7 @@ describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20
     expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: '7', jobId: '12' }))
   })
 
-  it('start_precheck / start_import ok ⇒ 调 import.syncJob（同一页面能力，作业类型由 jobId 归属）', async () => {
-    const handler = vi.fn().mockResolvedValue('ok')
-    registerPageHandler('import.syncJob', handler)
-    const store = useAiStore()
-    store.messages = [streamingMessage()]
-
-    feedJobFrames(store, 'start_precheck', '预检查已启动（作业 #31），正在检查数据格式和依赖关系…', true, '{"taskId":"7"}', '1')
-    await flushPromises()
-    expect(handler).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: '7', jobId: '31' }))
-
-    feedJobFrames(store, 'start_import', '导入作业已启动（作业 #32），数据将写入暂存区，发布前可预览', true, '{"taskId":"7"}', '3')
-    await flushPromises()
-    expect(handler).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: '7', jobId: '32' }))
-    expect(handler).toHaveBeenCalledTimes(2)
-  })
-
-  it('非三件套 / ok=false / 结果里没有作业号 ⇒ 不调页面能力（不猜、不空调）', async () => {
+  it('非 start_export / ok=false / 结果里没有作业号 ⇒ 不调页面能力（不猜、不空调）', async () => {
     const handler = vi.fn().mockResolvedValue('ok')
     registerPageHandler('export.syncJob', handler)
     const store = useAiStore()
@@ -473,36 +456,19 @@ describe('D3 · 导出向导页：AI 触发 start_export 后 exportJob 绑定并
 
 /**
  * 批次 5B（Task 8）新增面：
- * - `start_publish` 也要进页面作业面板（补进 `START_JOB_SYNC`）；
  * - 页面 handler 的失败**必须可见**（通知槽），不再静默吞掉；
  * - 工具结果成功即通知任务中心（AR-08「事件后」的入口，与页面是否挂载无关）。
  *
  * 本组只写不跑（批次 5B 只跑 `task-center-view.spec.ts` 的一条聚焦用例）。
  */
-describe('批次 5B · start_publish 同步 / 失败回执可见 / AR-08 事件通知', { timeout: 20_000 }, () => {
-  it('start_publish ok ⇒ 调 import.syncJob（发布作业也进导入向导的作业面板）', async () => {
-    const handler = vi.fn().mockResolvedValue('已同步发布作业 #41（RUNNING）到导入向导')
-    registerPageHandler('import.syncJob', handler)
-    const store = useAiStore()
-    store.messages = [streamingMessage()]
-    // 发布冲突跟踪的同源副作用（watchPublishOutcome 会起 300s 墙钟）与本次断言无关，桩掉
-    vi.spyOn(useTaskStore(), 'watchPublishOutcome').mockReturnValue(() => {})
-
-    feedJobFrames(store, 'start_publish', '发布作业已启动（作业 #41），正在将数据写入正式库…')
-    await flushPromises()
-
-    expect(handler).toHaveBeenCalledTimes(1)
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ taskId: '7', jobId: '41' }))
-  })
-
+describe('批次 5B · start_export 同步 / 失败回执可见 / AR-08 事件通知', { timeout: 20_000 }, () => {
   it('页面同步连续失败 ⇒ 自动重试一次后显示定稿，不展示内部 reason', async () => {
-    const handler = vi.fn().mockResolvedValue({ ok: false, reason: '未同步：该作业属于任务 #99，当前导入向导绑定的是任务 #7' })
-    registerPageHandler('import.syncJob', handler)
+    const handler = vi.fn().mockResolvedValue({ ok: false, reason: '未同步：该作业属于任务 #99，当前导出向导绑定的是任务 #7' })
+    registerPageHandler('export.syncJob', handler)
     const store = useAiStore()
     store.messages = [streamingMessage()]
-    vi.spyOn(useTaskStore(), 'watchPublishOutcome').mockReturnValue(() => {})
 
-    feedJobFrames(store, 'start_publish', '发布作业已启动（作业 #41），正在将数据写入正式库…')
+    feedJobFrames(store, 'start_export', '导出作业已启动（作业 #41），请稍后查看进度')
     await flushPromises()
 
     expect(handler).toHaveBeenCalledTimes(2)

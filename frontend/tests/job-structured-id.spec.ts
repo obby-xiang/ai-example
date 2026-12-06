@@ -44,7 +44,7 @@ vi.mock('element-plus', () => ({
   ElMessage: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }
 }))
 
-type StartTool = 'start_export' | 'start_precheck' | 'start_import' | 'start_publish'
+type StartTool = 'start_export'
 
 function streamingMessage(): ChatMessage {
   return {
@@ -88,9 +88,6 @@ beforeEach(() => {
 describe('作业 ID 只走结构化事实', () => {
   it.each([
     ['start_export', 'export.syncJob', '12'],
-    ['start_precheck', 'import.syncJob', '31'],
-    ['start_import', 'import.syncJob', '32'],
-    ['start_publish', 'import.syncJob', '41'],
     ['start_export', 'export.syncJob', '9007199254740993']
   ] as const)('%s 使用 target.jobId 而不是展示文本', (name, handlerName, jobId) => {
     const handler = vi.fn().mockResolvedValue('ok')
@@ -120,17 +117,15 @@ describe('作业 ID 只走结构化事实', () => {
 
   it.each([null, 0, -1, 1.5, 'abc', Number.MAX_SAFE_INTEGER + 1])('非法 jobId=%s 时不回退文本或误关联', async (jobId) => {
     const handler = vi.fn()
-    registerPageHandler('import.syncJob', handler)
-    const watch = vi.spyOn(useTaskStore(), 'watchPublishOutcome')
+    registerPageHandler('export.syncJob', handler)
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    feedJobResult(store, 'start_publish', { jobId }, '1', '发布作业已启动（作业 #41）')
+    feedJobResult(store, 'start_export', { jobId }, '1', '导出作业已启动（作业 #41）')
     await flushPromises()
 
     expect(handler).not.toHaveBeenCalled()
-    expect(watch).not.toHaveBeenCalled()
-    unregisterPageHandler('import.syncJob')
+    unregisterPageHandler('export.syncJob')
   })
 
   it('重复和迟到回执不串到别的作业', () => {
@@ -156,7 +151,7 @@ describe('作业 ID 只走结构化事实', () => {
       text: '',
       runId: 'run-history-job',
       segments: [{ kind: 'tool', toolCallId: 'c-history', seq: '0' }],
-      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":"7"}' }],
+      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_export', arguments: '{"taskId":"7"}' }],
       toolCallStates: {
         'c-history': {
           status: 'EXECUTED', outcome: 'ok', kind: 'CONFIRM',
@@ -166,14 +161,14 @@ describe('作业 ID 只走结构化事实', () => {
     }
     const response: AiHistoryMessage = {
       type: 'TOOL', text: '',
-      toolResponses: [{ id: 'c-history', name: 'start_publish', responseData: '发布作业已启动（作业 #999）' }]
+      toolResponses: [{ id: 'c-history', name: 'start_export', responseData: '导出作业已启动（作业 #999）' }]
     }
 
     const messages = store.buildHistoryMessages([entry, response])
     const part = messages[0]?.parts.find((item): item is ToolPart => item.kind === 'tool')
 
     expect(part?.target).toEqual({ taskId: '7', jobId: '41' })
-    expect(part?.result).toBe('发布作业已启动（作业 #999）')
+    expect(part?.result).toBe('导出作业已启动（作业 #999）')
 
     const legacy = store.buildHistoryMessages([{
       ...entry,
@@ -183,120 +178,4 @@ describe('作业 ID 只走结构化事实', () => {
     expect(legacyPart?.target).toBeUndefined()
   })
 
-  it('history 恢复发布 watcher；旧 history 不武装跟踪', async () => {
-    const watch = vi.spyOn(useTaskStore(), 'watchPublishOutcome').mockReturnValue(() => {})
-    const store = useAiStore()
-    store.sessionId = 's-history-job'
-    const entry: AiHistoryMessage = {
-      type: 'ASSISTANT', text: '', runId: 'run-history-job',
-      segments: [{ kind: 'tool', toolCallId: 'c-history', seq: '0' }],
-      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":"7"}' }],
-      toolCallStates: {
-        'c-history': {
-          status: 'EXECUTED', outcome: 'ok', kind: 'CONFIRM', target: { taskId: '7', jobId: '41' }
-        }
-      }
-    }
-    const response: AiHistoryMessage = {
-      type: 'TOOL', text: '',
-      toolResponses: [{ id: 'c-history', name: 'start_publish', responseData: '发布作业已启动（作业 #999）' }]
-    }
-    api.history.mockResolvedValue({ messages: [entry, response], total: '2', hasMore: false, revision: '1' })
-    api.runsCurrent.mockResolvedValue({ found: false })
-
-    await store.loadHistory()
-
-    expect(watch).toHaveBeenCalledWith('7', '41', expect.any(Object))
-
-    await store.loadHistory()
-    const handlers = watch.mock.calls[0]?.[2] as { onDisposed?: () => void }
-    handlers.onDisposed?.()
-    await store.loadHistory()
-    expect(watch).toHaveBeenCalledTimes(1)
-
-    watch.mockClear()
-    api.history.mockResolvedValue({
-      messages: [{
-        ...entry,
-        toolCallStates: { 'c-history': { status: 'EXECUTED', outcome: 'ok', kind: 'CONFIRM' } }
-      }, response],
-      total: '2',
-      hasMore: false,
-      revision: '2'
-    })
-    await store.loadHistory()
-
-    expect(watch).not.toHaveBeenCalled()
-  })
-
-  it('预检失败删除 AI key，后续 history 可重试武装', async () => {
-    const handlers: Array<{ onPreflightError?: () => void }> = []
-    const watch = vi.spyOn(useTaskStore(), 'watchPublishOutcome').mockImplementation((_taskId, _jobId, options) => {
-      handlers.push(options as { onPreflightError?: () => void })
-      return () => {}
-    })
-    const store = useAiStore()
-    store.sessionId = 's-history-preflight-retry'
-    const entry: AiHistoryMessage = {
-      type: 'ASSISTANT', text: '', runId: 'run-history-job',
-      segments: [{ kind: 'tool', toolCallId: 'c-history', seq: '0' }],
-      toolCalls: [{ id: 'c-history', type: 'function', name: 'start_publish', arguments: '{"taskId":"7"}' }],
-      toolCallStates: {
-        'c-history': {
-          status: 'EXECUTED', outcome: 'ok', kind: 'CONFIRM', target: { taskId: '7', jobId: '41' }
-        }
-      }
-    }
-    const response: AiHistoryMessage = {
-      type: 'TOOL', text: '',
-      toolResponses: [{ id: 'c-history', name: 'start_publish', responseData: '发布作业已启动（作业 #999）' }]
-    }
-    api.history.mockResolvedValue({ messages: [entry, response], total: '2', hasMore: false, revision: '1' })
-    api.runsCurrent.mockResolvedValue({ found: false })
-
-    await store.loadHistory()
-    handlers[0]?.onPreflightError?.()
-    await store.loadHistory()
-
-    expect(watch).toHaveBeenCalledTimes(2)
-  })
-
-  it('切会话 dispose 旧 watcher，旧回执不得写入新会话', async () => {
-    const handlers: Array<{ onConflict: (summary: string) => void }> = []
-    const dispose = vi.fn()
-    vi.spyOn(useTaskStore(), 'watchPublishOutcome').mockImplementation((_taskId, _jobId, options) => {
-      handlers.push(options as { onConflict: (summary: string) => void })
-      return dispose
-    })
-    const store = useAiStore()
-    store.sessionId = 's-old-publish'
-    store.messages = [streamingMessage()]
-    feedJobResult(store, 'start_publish', { jobId: '41' })
-    const attach = vi.spyOn(store, 'attachPublishConflict')
-
-    await store.resetSession()
-    expect(dispose).toHaveBeenCalledTimes(1)
-
-    handlers[0]?.onConflict('旧冲突')
-    expect(attach).not.toHaveBeenCalled()
-    expect(store.lastUiEventResult).toBeNull()
-  })
-
-  it('同一 job 的回执只应用一次', () => {
-    let onConflict: ((summary: string) => void) | undefined
-    vi.spyOn(useTaskStore(), 'watchPublishOutcome').mockImplementation((_taskId, _jobId, options) => {
-      onConflict = (options as { onConflict: (summary: string) => void }).onConflict
-      return () => {}
-    })
-    const store = useAiStore()
-    store.sessionId = 's-publish-receipt'
-    store.messages = [streamingMessage()]
-    feedJobResult(store, 'start_publish', { jobId: '41' })
-    const attach = vi.spyOn(store, 'attachPublishConflict')
-
-    onConflict?.('冲突')
-    onConflict?.('冲突')
-
-    expect(attach).toHaveBeenCalledTimes(1)
-  })
 })

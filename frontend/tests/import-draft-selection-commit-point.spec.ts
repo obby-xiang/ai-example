@@ -100,19 +100,27 @@ vi.mock('@/components/SpreadGrid.vue', () => ({
 vi.mock('@/components/JobProgress.vue', () => ({
   default: defineComponent({ name: 'JobProgress', setup: () => () => null })
 }))
-vi.mock('@/components/TaskWizard.vue', () => ({
-  default: defineComponent({
-    name: 'TaskWizard',
-    setup: (_props: unknown, { slots }: { slots: { default?: () => unknown } }) => () => slots.default?.()
-  })
-}))
+vi.mock('@/components/TaskWizard.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return {
+    default: defineComponent({
+      name: 'TaskWizard',
+      emits: ['next'],
+      render(this: { $slots: { default?: () => unknown }; $emit: (event: string) => void }) {
+        return h('div', [
+          this.$slots.default?.(),
+          h('button', { class: 'test-next', onClick: () => this.$emit('next') })
+        ] as never)
+      }
+    })
+  }
+})
 vi.mock('@/components/wizard/DefSelector.vue', () => ({
   default: defineComponent({ name: 'DefSelector', setup: () => () => null })
 }))
 
+import ElementPlus from 'element-plus'
 import ImportWizardView from '@/views/ImportWizardView.vue'
-import { getPageHandler } from '@/stores/workspace'
-import { getAiRegion } from '@/utils/ai-regions'
 
 const CURRENCY_DEF: ConfigDefinition = {
   code: 'CURRENCY',
@@ -153,7 +161,7 @@ function task(id = 7) {
 const mounted: VueWrapper[] = []
 
 async function mountWizard(): Promise<VueWrapper> {
-  const wrapper = mount(ImportWizardView, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  const wrapper = mount(ImportWizardView, { attachTo: document.body, global: { plugins: [createPinia(), ElementPlus] } })
   mounted.push(wrapper)
   await flushPromises()
   return wrapper
@@ -194,11 +202,13 @@ describe('下载模板只读当前草案：不得先提交选择集', () => {
   it('点「下载模板」⇒ 用当前 selectedDefs 请求模板，零 selectDefs', async () => {
     const wrapper = await mountWizard()
 
-    await wrapper.find('[data-ai-ref="import.upload.templates"]').trigger('click')
+    const templateButton = wrapper.findAll('button').find((button) => button.text().includes('下载模板'))
+    expect(templateButton, '页面上应存在「下载模板」按钮').toBeDefined()
+    await templateButton!.trigger('click')
     await flushPromises()
 
     expect(api.downloadTemplates).toHaveBeenCalledTimes(1)
-    expect(api.downloadTemplates).toHaveBeenCalledWith(7, ['CURRENCY', 'COUNTRY'])
+    expect(api.downloadTemplates).toHaveBeenCalledWith('7', ['CURRENCY', 'COUNTRY'])
     // 修复前（RED）：downloadTemplates 先 persistSelection ⇒ POST /select-defs （选择集被草案动作落库）
     expect(api.selectDefs).not.toHaveBeenCalled()
     expect(excel.downloadBlob).toHaveBeenCalledTimes(1)
@@ -215,9 +225,11 @@ describe('上传文件携带当前草案 defCodes：不得先提交选择集', (
       count: 1
     })
 
-    const region = getAiRegion('import.upload')
-    expect(region?.receiveFile).toBeTypeOf('function')
-    const reply = await region!.receiveFile!(file)
+    const wrapper = mounted.at(-1)!
+    const input = wrapper.find('input[type="file"]')
+    expect(input.exists(), '页面上应存在上传输入').toBe(true)
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+    await input.trigger('change')
     await flushPromises()
 
     expect(api.uploadFile).toHaveBeenCalledTimes(1)
@@ -229,7 +241,6 @@ describe('上传文件携带当前草案 defCodes：不得先提交选择集', (
     expect(sentCodes).toEqual(['CURRENCY', 'COUNTRY'])
     // 修复前（RED）：uploadOne 先 persistSelection ⇒ POST /select-defs
     expect(api.selectDefs).not.toHaveBeenCalled()
-    expect(String(reply)).toContain('已上传并匹配 1 个文件')
   })
 })
 
@@ -237,12 +248,10 @@ describe('下一步仍是选择集的唯一提交点', () => {
   it('从第 1 步推进 ⇒ 先提交当前选择集（persistSelection 契约不变）', async () => {
     await mountWizard()
 
-    const handler = getPageHandler('import.nextStep')
-    expect(handler).not.toBeNull()
-    await handler?.({ step: 'PRECHECK' })
+    await mounted.at(-1)!.find('button.test-next').trigger('click')
     await flushPromises()
 
-    expect(api.selectDefs).toHaveBeenCalledWith(7, ['CURRENCY', 'COUNTRY'])
-    expect(api.goToStep).toHaveBeenCalledWith(7, 'PRECHECK')
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['CURRENCY', 'COUNTRY'])
+    expect(api.goToStep).toHaveBeenCalledWith('7', 'PRECHECK')
   })
 })

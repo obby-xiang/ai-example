@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  * <caption>表单级属性（{@code form}）</caption>
  * <tr><th>属性</th><th>必填</th><th>约束</th></tr>
  * <tr><td>{@code scenario}</td><td>是</td><td>{@code CLARIFY}（询问澄清）</td></tr>
- * <tr><td>{@code purpose}</td><td>否</td><td>{@code SELECT_DEFINITIONS}（收集配置项选择）/ {@code TASK_TYPE}（收集任务类型，固定为单个 enum 单选 EXPORT/IMPORT）/ {@code GENERAL_CLARIFY}（通用澄清）；缺省固定为 GENERAL_CLARIFY，形状约束只对显式 purpose 生效</td></tr>
+ * <tr><td>{@code purpose}</td><td>否</td><td>{@code SELECT_DEFINITIONS}（收集配置项选择）/ {@code TASK_TYPE}（收集任务类型，固定为单个 enum 单选 EXPORT）/ {@code GENERAL_CLARIFY}（通用澄清）；缺省固定为 GENERAL_CLARIFY，形状约束只对显式 purpose 生效</td></tr>
  * <tr><td>{@code title}</td><td>否</td><td>文本 ≤ {@value #MAX_TITLE_CHARS} 字符</td></tr>
  * <tr><td>{@code fields}</td><td>是</td><td>1..{@value #MAX_FIELDS} 个字段</td></tr>
  * </table>
@@ -124,7 +124,7 @@ public final class GenerativeFormRules {
 
     /**
      * 收集<b>任务类型</b>的用途（2026-10-29 闭环批）：只在类型未知时下发，
-     * 形状固定为"单个 enum 单选 {@code EXPORT/IMPORT}"（见 {@link #taskTypeShapeIssues}）——
+     * 形状固定为"单个 enum 单选 {@code EXPORT}"（见 {@link #taskTypeShapeIssues}）——
      * 用自由文本问类型等于把结构化缺口退回文字反问。
      */
     public static final String PURPOSE_TASK_TYPE = FormPurposes.TASK_TYPE;
@@ -139,7 +139,7 @@ public final class GenerativeFormRules {
     /**
      * 任务类型表单的选项闭集（与 {@code Task.TaskType} 同名）。
      */
-    public static final List<String> TASK_TYPES = List.of("EXPORT", "IMPORT");
+    public static final List<String> TASK_TYPES = List.of("EXPORT");
 
     public static final Set<String> FORM_ATTRIBUTES = Set.of("scenario", "purpose", "title", "fields");
 
@@ -579,7 +579,7 @@ public final class GenerativeFormRules {
      * （缺省 purpose 仍固定为 GENERAL_CLARIFY，通用澄清表单不受新形状约束）。
      *
      * <ul>
-     * <li>{@code TASK_TYPE}：恰好 1 个 {@code enum} 字段，选项正好 {@code EXPORT/IMPORT}。</li>
+     * <li>{@code TASK_TYPE}：恰好 1 个 {@code enum} 字段，选项正好 {@code EXPORT}。</li>
      * </ul>
      *
      * <p>形状不合规 = <b>schema 级拒绝</b>（零副作用：表单不下发、不挂起），模型改一版即可用。

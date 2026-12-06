@@ -36,12 +36,12 @@ final class PromptRulePacks {
                 EXPORT 必须显式传 conditions；用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。
                 defCodes 只放配置编码或名称；同时提到配置与数据限定时分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
                 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。
-                字段未知时查已披露字段元数据或用既有澄清机制；fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底；IMPORT 不需要 conditions。
+                字段未知时查已披露字段元数据或用既有澄清机制；fieldCode=null 仅表示目标定义唯一主键，不是任意语义字段兜底。
                 单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带目标 defCode，同配置同字段不得重复。
                 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置。
                 公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名，部分或歧义引用正常澄清，不擅自选择。
                 不得改为目录查询或文字追问。创建仍走确认卡且每轮最多一次；已创建的任务不得重建或重复批准。
-                原始意图是完整导出/导入时，创建确认后必须继续完成所需配置/条件和启动确认，
+                原始意图是完整导出时，创建确认后必须继续完成所需配置/条件和启动确认，
                 SUSPENDED 不得提前 DONE。
                 """);
         if (tools.contains(AiToolNames.NAVIGATE_TO)) {
@@ -84,7 +84,7 @@ final class PromptRulePacks {
                     form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，
                     scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。
                     选择/类型表单按各自要求显式给出 purpose，通用澄清允许缺省。
-                    TASK_TYPE 仅在类型未知时使用单个 EXPORT/IMPORT 单选。表单提交不推进步骤，下一批仍按当前披露继续。
+                    TASK_TYPE 仅在类型未知时使用单个 EXPORT 单选。表单提交不推进步骤，下一批仍按当前披露继续。
                     导出筛选值在启动确认卡中核对和修改，不使用 generative_form 代替。
                     """);
         }

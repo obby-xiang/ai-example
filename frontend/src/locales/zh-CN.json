@@ -360,8 +360,6 @@
       "workspaceState": "查看当前工作区状态",
       "taskProgress": "查看任务 #{id} 进度",
       "startExport": "启动导出作业",
-      "precheckImport": "预检查导入数据",
-      "startImport": "启动导入作业",
       "newExportTask": "新建一个导出任务"
     },
     "context": {
@@ -372,15 +370,11 @@
     },
     "hitl": {
       "irreversible": "确认{action}，执行后无法恢复",
-      "publishIrreversible": "确认启动发布作业：若本次为整体替换，范围内旧数据将被删除，执行后无法恢复",
       "ackHint": "请先勾选上方确认项",
       "createTaskConsequence": {
-        "EXPORT": "仅创建任务，不会立即开始导出。",
-        "IMPORT": "仅创建任务，不会立即开始导入。"
+        "EXPORT": "仅创建任务，不会立即开始导出。"
       },
-      "action": {
-        "start_publish": "启动发布作业"
-      }
+      "action": {}
     },
     "gf": {
       "title": "请填写以下信息",
@@ -965,21 +959,6 @@
       "summary": "启动导出作业",
       "withTask": "启动导出作业（任务 #{taskId}）"
     },
-    "start_precheck": {
-      "title": "启动预检查作业",
-      "summary": "启动预检查作业",
-      "withTask": "启动预检查作业（任务 #{taskId}）"
-    },
-    "start_import": {
-      "title": "启动导入作业",
-      "summary": "启动导入作业",
-      "withTask": "启动导入作业（任务 #{taskId}）"
-    },
-    "start_publish": {
-      "title": "启动发布作业",
-      "summary": "启动发布作业",
-      "withTask": "启动发布作业（任务 #{taskId}）"
-    },
     "open_export_file_editor": {
       "title": "打开导出文件在线编辑器",
       "summary": "打开导出文件在线编辑器"
@@ -1085,16 +1064,6 @@
       "title": "选择配置项",
       "summary": "选择配置项",
       "withCount": "选择配置项（{count} 项）"
-    },
-    "set_import_mode": {
-      "title": "设置导入方式",
-      "summary": "设置导入方式",
-      "withMode": "设置导入方式（{mode}）"
-    },
-    "run_job": {
-      "title": "启动作业",
-      "summary": "启动作业",
-      "withTask": "启动作业（任务 #{taskId}）"
     },
     "cancel_job": {
       "title": "取消作业",

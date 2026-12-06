@@ -31,10 +31,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 多一道确认卡只会变成无意义弹窗（用户 2026-10-25 裁决）；</li>
  * <li><b>披露边界</b>：向导动作按<b>能成功的步骤</b>披露（2026-10-28 步骤披露收口：任务中心只披露
  * 入口动作，{@code select_definitions}/{@code confirm_step} 按步骤收窄到
- * SELECT_DEFS-UPLOAD / 整个任务），非向导页面（配置定义/数据浏览）
- * 与空上下文不披露；同时锁住既有 BACKEND 工具的披露范围不回退（{@code start_import}/
- * {@code start_publish} 仍只在导入任务的对应步骤披露），并显式登记 S4.4d 放宽的两档
- * （{@code start_export}/{@code start_precheck} 增加 {@code page:tasks}）；</li>
+ * SELECT_DEFS / 整个导出任务），非向导页面（配置定义/数据浏览）
+ * 与空上下文不披露；导入任务不再披露任何 AI 启动工具，并显式登记 S4.4d 放宽的
+ * {@code start_export}（增加 {@code page:tasks}）；</li>
  * <li><b>S4.4e + AR-03 三项</b>：{@code create_task} 的披露范围（任务中心 + 两类向导页，其余页面不披露）
  * 与风险（{@code DANGER}，进确认门）；启动类四个工具一律 {@code DANGER}（确认门，FR-5.3）；
  * 任务 COMPLETED 不再单独收窄 {@code start_export}（是否已有成功作业由预检/域层裁决）。</li>
@@ -68,12 +67,8 @@ class ToolRegistryDisclosureTest {
             "inspect_columns", "review_cells", "find_rows", "normalize_column", "replace_values", "update_rows",
             "undo_last_sheet_edit");
 
-    /** 保留的 UI 工具（上传交接）；六个通用界面原语已退役，不再登记。 */
-    private static final List<String> UI_PRIMITIVE_TOOLS = List.of("ui_request_upload");
-
-    /** S4.4e 裁决⑥：必须经确认门的启动类工具（FR-5.3 明文清单）。 */
-    private static final List<String> GATED_START_TOOLS = List.of("start_export", "start_precheck", "start_import",
-            "start_publish");
+    /** S4.4e 裁决⑥：必须经确认门的启动类工具（FR-5.3；导入三类已退出 AI 注册）。 */
+    private static final List<String> GATED_START_TOOLS = List.of("start_export");
 
     @Autowired
     private ToolRegistry toolRegistry;
@@ -134,39 +129,22 @@ class ToolRegistryDisclosureTest {
     }
 
     /**
-     * R3-02 / I-5：三个表格写工具的模型侧描述必须如实交代导入向导第 1 步的整表写回，
-     * 不得再出现“只改浏览器内存 / 不落服务端”的绝对句（模型会把这句话原样转述给用户）。
+     * 三个表格写工具的模型侧描述必须如实交代“改动只作用于当前表格、由导出页显式写回”，
+     * 不得再出现“只改浏览器内存 / 不落服务端”的绝对句，也不得再宣称导入向导写回。
      */
     @Test
-    void sheetWriteToolDescriptionsDiscloseImportStepOneWriteBack() {
+    void sheetWriteToolDescriptionsDiscloseExportWriteBack() {
         for (String name : List.of("normalize_column", "replace_values", "update_rows")) {
             String description = toolRegistry.getCallback(name).getToolDefinition().description();
             assertThat(description).as(name + " 的模型侧描述")
-                    .contains("导入向导第 1 步")
-                    .contains("写回服务端");
+                    .contains("改动默认只作用于当前表格")
+                    .contains("导出结果表格")
+                    .contains("保存编辑到服务端");
             assertThat(description).as(name + " 不得再声称只在浏览器内存")
                     .doesNotContain("只改浏览器内存")
-                    .doesNotContain("不落服务端");
+                    .doesNotContain("不落服务端")
+                    .doesNotContain("导入向导");
         }
-    }
-
-    @Test
-    void uiPrimitiveToolsUseFrontendChannelAndHonestRisk() {
-        for (String name : UI_PRIMITIVE_TOOLS) {
-            assertThat(toolRegistry.channelOf(name)).as("%s 的执行通道", name)
-                    .isEqualTo(ToolMeta.Channel.FRONTEND);
-            assertThat(toolRegistry.getMeta(name)).as("%s 已注册元数据", name).isNotNull();
-            assertThat(toolRegistry.riskOf(name)).as("%s 是写原语（对外部副作用诚实）", name)
-                    .isEqualTo(ToolMeta.RiskLevel.WRITE);
-        }
-        // 披露面 ≠ 可达面：scope 由区域存在性收窄（ToolRegistryUiScopeTest），空上下文仍披露
-        assertThat(toolRegistry.matchesContext("ui_request_upload", AiContext.empty()))
-                .as("空上下文也披露上传交接").isTrue();
-    }
-
-    @Test
-    void uiPrimitiveStubsReturnFrontendStub() {
-        assertThat(aiTools.uiRequestUpload(null, List.of("xlsx"))).isEqualTo(AiTools.FRONTEND_STUB);
     }
 
     @Test
@@ -188,7 +166,7 @@ class ToolRegistryDisclosureTest {
 
     @Test
     void sheetToolsAreDisclosedOnlyWhereATableExists() {
-        // 导出结果步与导入上传步披露；其他步骤/非向导页面不披露（表格只在这两处存在）
+        // 只有导出结果步披露；导入页与非向导页面不披露（AI 表格能力已退出导入向导）
         // 【2026-10-22 语义变更（AI 表格工具治理批）】缺省披露集 = 5 个纯读工具：
         // app.ai.sheet.write-enabled 缺省 false ⇒ 写 3 + 撤销 + normalize 双档不在披露面
         // （"改状态的通道默认关"）。写闸打开后的全量披露见 ToolRegistrySheetGateOnTest。
@@ -196,8 +174,7 @@ class ToolRegistryDisclosureTest {
                 .containsAll(SHEET_READ_TOOLS)
                 .doesNotContainAnyElementsOf(SHEET_WRITE_TOOLS);
         assertThat(namesFor(AiContext.of("import", "IMPORT", "UPLOAD", 1L, Map.of())))
-                .containsAll(SHEET_READ_TOOLS)
-                .doesNotContainAnyElementsOf(SHEET_WRITE_TOOLS);
+                .doesNotContainAnyElementsOf(SHEET_TOOLS);
         assertThat(namesFor(AiContext.of("export", "EXPORT", "SELECT_DEFS", 1L, Map.of())))
                 .doesNotContainAnyElementsOf(SHEET_READ_TOOLS);
         assertThat(namesFor(AiContext.of("import", "IMPORT", "PRECHECK", 1L, Map.of())))
@@ -277,13 +254,12 @@ class ToolRegistryDisclosureTest {
                 .contains("navigate_to", "confirm_step", "start_export")
                 .doesNotContain("select_definitions");
 
-        // 导入：第 1 步（UPLOAD）选配置；条件步骤不适用（前端动作表也不允许）
-        List<String> atUpload = namesFor(AiContext.of("import", "IMPORT", "UPLOAD", 1L, Map.of()));
-        assertThat(atUpload).contains("navigate_to", "select_definitions", "confirm_step");
-        for (String step : List.of("PRECHECK", "IMPORT", "PUBLISH")) {
+        // 导入：AI 已不再驱动导入向导，任何步骤都只保留通用导航入口
+        for (String step : List.of("UPLOAD", "PRECHECK", "IMPORT", "PUBLISH")) {
             assertThat(namesFor(AiContext.of("import", "IMPORT", step, 1L, Map.of()))).as("IMPORT/%s", step)
-                    .contains("navigate_to", "confirm_step")
-                    .doesNotContain("select_definitions");
+                    .contains("navigate_to")
+                    .doesNotContain("select_definitions", "confirm_step", "start_precheck", "start_import",
+                            "start_publish");
         }
     }
 
@@ -294,18 +270,17 @@ class ToolRegistryDisclosureTest {
                 .doesNotContain("start_export");
         assertThat(namesFor(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of())))
                 .contains("start_export");
-        assertThat(namesFor(AiContext.of("import", "IMPORT", "PRECHECK", 1L, Map.of())))
-                .contains("start_precheck");
-        assertThat(namesFor(AiContext.of("import", "IMPORT", "PRECHECK", 1L, Map.of())))
-                .doesNotContain("start_import");
+        // 导入三类启动工具已退出 AI 注册：任何导入步骤都不披露
+        for (String step : List.of("UPLOAD", "PRECHECK", "IMPORT", "PUBLISH")) {
+            assertThat(namesFor(AiContext.of("import", "IMPORT", step, 1L, Map.of()))).as("IMPORT/%s", step)
+                    .doesNotContain("start_precheck", "start_import", "start_publish");
+        }
         // S4.4d 既有工具披露调整①：任务中心（向导入口）也披露 start_export，
         // 使"在任务中心一句话驱动导出"能在同一轮内跑到启动作业（理由见 AiTools#startExport）
         assertThat(namesFor(AiContext.of("tasks", null, null, null, null))).contains("start_export");
-        // 同一口径：导入的「检查配置」步也要能从任务中心触达（理由见 AiTools#startPrecheck）
-        assertThat(namesFor(AiContext.of("tasks", null, null, null, null))).contains("start_precheck");
-        // 写暂存与发布不放宽（发布另有确认门）：任务中心不披露
+        // 导入启动工具不放宽：任务中心不披露
         assertThat(namesFor(AiContext.of("tasks", null, null, null, null)))
-                .doesNotContain("start_import", "start_publish");
+                .doesNotContain("start_precheck", "start_import", "start_publish");
     }
 
     @Test
@@ -345,9 +320,9 @@ class ToolRegistryDisclosureTest {
         assertThat(namesFor(completed)).as("下载/查看已有结果的入口必须保留").contains("download_export_files");
         assertThat(namesFor(active)).as("ACTIVE 任务照旧披露").contains("start_export");
         assertThat(toolRegistry.matchesContext("start_export", active)).isTrue();
-        // 导入任务的 COMPLETED 可能只是"预检查通过"，不得误杀后续导入/发布
+        // 导入任务的任何状态都不披露 AI 启动工具（人工导入不受影响）
         AiContext completedImport = AiContext.of("import", "IMPORT", "IMPORT", 2L, "COMPLETED", Map.of());
-        assertThat(namesFor(completedImport)).contains("start_import");
+        assertThat(namesFor(completedImport)).doesNotContain("start_precheck", "start_import", "start_publish");
     }
 
     @Test
@@ -393,13 +368,11 @@ class ToolRegistryDisclosureTest {
                 AiContext.of("import", "IMPORT", "IMPORT", 1L, Map.of()),
                 AiContext.of("import", "IMPORT", "PUBLISH", 1L, Map.of()));
         List<String> allTools = List.of("list_config_defs", "get_config_def", "list_tasks", "get_workspace_state",
-                "check_job_status", "create_task", "start_export", "start_precheck", "start_import",
-                "start_publish", "open_export_file_editor", "download_export_files", "navigate_to",
-                "select_definitions", "confirm_step",
+                "check_job_status", "create_task", "start_export", "open_export_file_editor",
+                "download_export_files", "navigate_to", "select_definitions", "confirm_step",
                 com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME,
                 "read_sheet_summary", "aggregate_sheet", "inspect_columns", "review_cells", "find_rows",
-                "normalize_column", "replace_values", "update_rows", "undo_last_sheet_edit",
-                "ui_request_upload");
+                "normalize_column", "replace_values", "update_rows", "undo_last_sheet_edit");
 
         for (AiContext context : contexts) {
             List<String> disclosed = namesFor(context);

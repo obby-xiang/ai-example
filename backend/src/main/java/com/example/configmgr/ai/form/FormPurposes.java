@@ -18,7 +18,7 @@ public final class FormPurposes {
 	public static final String SELECT_DEFINITIONS = "SELECT_DEFINITIONS";
 
     /**
-     * 收集任务类型（{@code EXPORT/IMPORT} 单个 enum 单选）。
+     * 收集任务类型（{@code EXPORT} 单个 enum 单选）。
      */
 	public static final String TASK_TYPE = "TASK_TYPE";
 

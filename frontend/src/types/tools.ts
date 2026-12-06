@@ -10,22 +10,22 @@
  * |---|---|---|---|
  * | list_config_defs | `*` | READ | BACKEND |
  * | get_config_def | `*` | READ | BACKEND |
- * | list_tasks | `*`, `page:tasks` | READ | BACKEND |
+ * | list_tasks | `*` | READ | BACKEND |
  * | get_workspace_state | `*` | READ | BACKEND |
- * | check_job_status | `task:*` | READ | BACKEND |
- * | create_task | `page:tasks`, `task:EXPORT`, `task:IMPORT` | WRITE | BACKEND |
+ * | check_job_status | `page:tasks`, `task:*` | READ | BACKEND |
+ * | create_task | `*` | WRITE | BACKEND |
  * | start_export | `page:tasks`, `task:EXPORT/EXPORT` | **DANGER**（确认门） | BACKEND |
- * | start_precheck | `page:tasks`, `task:IMPORT/PRECHECK` | **DANGER**（确认门） | BACKEND |
- * | start_import | `task:IMPORT/IMPORT` | **DANGER**（确认门） | BACKEND |
- * | start_publish | `task:IMPORT/PUBLISH` | **DANGER**（确认门） | BACKEND |
  * | open_export_file_editor | `task:EXPORT/EXPORT` | READ | FRONTEND |
  * | download_export_files | `task:EXPORT/EXPORT` | READ | FRONTEND |
  * | navigate_to | `*` | READ | FRONTEND |
- * | select_definitions | `page:tasks`, `task:EXPORT`, `task:IMPORT` | **WRITE**（勾选即改任务项；不进确认门） | FRONTEND |
- * | confirm_step | `page:tasks`, `task:EXPORT`, `task:IMPORT` | **WRITE**（自动执行，不进确认门） | FRONTEND |
- * | generative_form | `page:tasks`, `task:*` | READ | FRONTEND |
- * | read_sheet_summary / aggregate_sheet / inspect_columns / review_cells / find_rows | `task:EXPORT/EXPORT`, `task:IMPORT/UPLOAD` | READ | FRONTEND |
- * | normalize_column / replace_values / update_rows / undo_last_sheet_edit | `task:EXPORT/EXPORT`, `task:IMPORT/UPLOAD` | WRITE（预览卡人确认） | FRONTEND |
+ * | select_definitions | `task:EXPORT/SELECT_DEFS` | **WRITE**（勾选即改任务项；不进确认门） | FRONTEND |
+ * | confirm_step | `task:EXPORT` | **WRITE**（自动执行，不进确认门） | FRONTEND |
+ * | generative_form | `*` | READ | FRONTEND |
+ * | read_sheet_summary / aggregate_sheet / inspect_columns / review_cells / find_rows | `task:EXPORT/EXPORT` | READ | FRONTEND |
+ * | normalize_column / replace_values / update_rows / undo_last_sheet_edit | `task:EXPORT/EXPORT` | WRITE（预览卡人确认） | FRONTEND |
+ *
+ * 导入任务的三个启动工具（`start_precheck` / `start_import` / `start_publish`）已退出 AI 注册与披露；
+ * 它们只作为通用作业类型扩展点保留在 `AiToolNames` / `ConfirmTool`，模型不可见。
  *
  * 两处**已过期的旧口径**（勿再沿用）：① 四个 `start_*` 曾标 WRITE/BACKEND 且不进确认门，
  * S4.4e 裁决⑥ 已全部升为 `DANGER`（执行前挂起、前端渲染确认卡片，FR-5.3）；
@@ -33,16 +33,15 @@
  * S4.4d 起 `navigate_to`/`select_definitions`/`confirm_step` 也是 FRONTEND，
  * DC-15 起 `generative_form` 亦然（前端接入已落地：GF-B 在 `stores/ai.ts` 对 `frontend_tool_request`
  * 特判 + AiPanel 的 `FormRenderer` 渲染）。
- * ③ `confirm_step` 曾标 READ；R3-02 起按事实标 **WRITE**（导入向导离开第 1 步会整表写回服务端文件）。
+ * ③ `confirm_step` 曾标 READ；R3-02 起按事实标 **WRITE**（推进导出向导时会先结算页面草稿）。
  * `select_definitions` 会改变配置选择，按事实标 WRITE；导出筛选值只在启动确认卡中编辑并冻结。
  * 三者仍是 FRONTEND 通道，通道判定优先于风险等级 ⇒ 不会因此新增确认门；
- * 它们的人围栏就是下游 `start_*` 的 DANGER 确认卡（撤销例外：撤销走前端预览卡确认，
+ * 它们的人围栏就是下游 `start_export` 的 DANGER 确认卡（撤销例外：撤销走前端预览卡确认，
  * 见 `SHEET_PREVIEW_TOOLS`）。
  * 增量执行兜底（DC-14 T1）：越 scope 的调用即使被上游发起，后端也会拦截并回灌结构化错误
  * （帧里 `tool_result.status=BLOCKED`）。
  */
 
-import type {JobType} from './job'
 import type {TaskType} from './task'
 import type {ToolOutcome} from './sse'
 
@@ -116,34 +115,16 @@ export const SHEET_PREVIEW_TOOLS: ReadonlySet<string> = new Set<string>([
 ])
 
 /** 前端工具名（与后端 @Tool(name=...) 严格同名）。 */
-export type FrontendToolName = 'open_export_file_editor' | 'download_export_files' | SheetToolName | UiToolName
+export type FrontendToolName = 'open_export_file_editor' | 'download_export_files' | SheetToolName
 
-/** 表格工具的披露范围：只在“能看到表格”的两个向导步骤（导出结果 / 导入上传后编辑）。 */
-const SHEET_SCOPE_PATTERNS: string[] = ['task:EXPORT/EXPORT', 'task:IMPORT/UPLOAD']
+/** 表格工具的披露范围：只在“能看到表格”的导出结果步骤。 */
+const SHEET_SCOPE_PATTERNS: string[] = ['task:EXPORT/EXPORT']
 
 /**
- * AI 可视可操作专项保留的「上传交接」工具（与后端 `@Tool(name=...)` 严格同名）。
- *
- * `ui_request_upload` 是唯一的「等人」工具（用户手势选文件，永不经手路径）；
- * 通用界面原语（快照 / 点击 / 填写 / 选择 / 滚动 / 高亮）已整体删除。
+ * 交接型前端工具的帧路由集合（当前 AI 工具集已无生产者；保留为未来重新登记时的扩展点，
+ * 不参与 `@Tool` / `ALL` / YAML / 前端工具描述披露）。
  */
-export const UI_TOOL_NAMES = ['ui_request_upload'] as const
-
-export type UiToolName = (typeof UI_TOOL_NAMES)[number]
-
-/** 交接型前端工具（无超时挂起 + 对话内交接卡；唯一入口 = 用户手势）。 */
 export const UI_HANDOFF_TOOLS: ReadonlySet<string> = new Set<string>(['ui_request_upload'])
-
-/**
- * 上传交接工具的披露范围（批 A：从恒真 `*` 收窄为 `ui:on`，D8-①）。
- *
- * `ui:on` 由前端 `matchesScope` 按**本页已注册区域数**判定：有区域 ⇒ 披露；显式 0 ⇒ 不披露；
- * **缺失即披露**（fail-open，旧客户端 / E2E 桩零回归）。后端由 `extra.uiRegionCount` 产同源标签。
- *
- * **披露面 ≠ 可达面**：标签只决定模型看得见 `ui_request_upload`；上传落点仍由区域围栏
- * （`registerAiRegion`）决定，标签永远不能用来授权。
- */
-export const UI_TOOL_SCOPE_PATTERNS: string[] = ['ui:on']
 
 /** 前端工具注册表。 */
 export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
@@ -271,7 +252,7 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
     {
         name: 'normalize_column',
         displayName: '列归一化',
-        description: '列归一化：commit=false 只出建议（零写入、采样最多 20 行）；commit=true 只允许 trim/case/width，且必须由用户确认后应用；导入向导第 1 步离开（「下一步」/ confirm_step）会整表写回服务端文件（导出向导需点「保存编辑到服务端」）',
+        description: '列归一化：commit=false 只出建议（零写入、采样最多 20 行）；commit=true 只允许 trim/case/width，且必须由用户确认后应用；改动只作用于当前表格，导出结果表格需点「保存编辑到服务端」显式写回',
         channel: 'FRONTEND',
         riskLevel: 'WRITE',
         scopePatterns: SHEET_SCOPE_PATTERNS,
@@ -292,7 +273,7 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
     {
         name: 'replace_values',
         displayName: '查找替换',
-        description: '按列查找替换（wholeCell/contains/prefix/wildcard/regex），必须先给用户看预览（采样最多 20 行）并由用户确认；导入向导第 1 步离开（「下一步」/ confirm_step）会整表写回服务端文件（导出向导需点「保存编辑到服务端」）',
+        description: '按列查找替换（wholeCell/contains/prefix/wildcard/regex），必须先给用户看预览（采样最多 20 行）并由用户确认；改动只作用于当前表格，导出结果表格需点「保存编辑到服务端」显式写回',
         channel: 'FRONTEND',
         riskLevel: 'WRITE',
         scopePatterns: SHEET_SCOPE_PATTERNS,
@@ -327,7 +308,7 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
     {
         name: 'update_rows',
         displayName: '条件更新行',
-        description: '按条件更新命中行（literal/fillDown/fillSeries/template），必须先给用户看预览（采样最多 20 行）并由用户确认；导入向导第 1 步离开（「下一步」/ confirm_step）会整表写回服务端文件（导出向导需点「保存编辑到服务端」）',
+        description: '按条件更新命中行（literal/fillDown/fillSeries/template），必须先给用户看预览（采样最多 20 行）并由用户确认；改动只作用于当前表格，导出结果表格需点「保存编辑到服务端」显式写回',
         channel: 'FRONTEND',
         riskLevel: 'WRITE',
         scopePatterns: SHEET_SCOPE_PATTERNS,
@@ -364,21 +345,6 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
         riskLevel: 'WRITE',
         scopePatterns: SHEET_SCOPE_PATTERNS,
         args: [{name: 'defCode', type: 'string', required: true, description: '配置定义编码'}]
-    },
-    // ── AI 可视可操作专项：仅保留上传交接（「等人」工具） ───────────────────────
-    {
-        name: 'ui_request_upload',
-        displayName: '请用户选择文件',
-        description: '需要用户用浏览器手势选一个文件时用：在对话里出交接卡（「选择文件」+「放弃」）并高亮页面入口。'
-            + '永不经手文件路径、永不自己读文件内容；不接受 path/selector 一类入参。'
-            + '若无浏览器支持则回退为「请用户点左侧高亮按钮或拖到高亮区域」。',
-        channel: 'FRONTEND',
-        riskLevel: 'WRITE',
-        scopePatterns: UI_TOOL_SCOPE_PATTERNS,
-        args: [
-            {name: 'ref', type: 'string', required: false, description: '上传入口的引用（缺省取区域声明的 uploadEntry）'},
-            {name: 'accept', type: 'string[]', required: false, description: '只能收窄页面允许的扩展名（xlsx / zip）'}
-        ]
     }
 ] as const
 
@@ -440,18 +406,14 @@ export const WORKSPACE_CONTRACT_VERSION = 1
 /** 可被 AI 驱动的页面标识（与 ToolScope 的 page:* 标签一致）。 */
 export type WorkspacePageId = 'tasks' | 'export' | 'import' | 'definitions' | 'data'
 
-/** 一键恢复向导的目标（任务中心 → 向导）。 */
+/** 一键恢复向导的目标（任务中心 → 导出向导）。 */
 export type UiEvent =
     | { type: 'open_page'; page: WorkspacePageId }
     | { type: 'restore_task'; taskId: number | string; taskType?: TaskType }
     | { type: 'goto_step'; step: string }
-    | { type: 'select_defs'; task: 'export' | 'import'; defCodes: readonly string[] }
-    | { type: 'set_import_mode'; mode: 'MERGE' | 'REPLACE' }
-    | { type: 'run_job'; jobType: JobType; taskId: number | string }
+    | { type: 'select_defs'; task: 'export'; defCodes: readonly string[] }
     | { type: 'cancel_job'; jobId: number | string }
     | { type: 'export_started'; taskId: number | string }
-    | { type: 'import_batch'; batchId: number }
-    | { type: 'import_action'; action: 'check' | 'import' | 'publish'; batchId?: number }
     | { type: 'download'; url: string; filename?: string }
     | { type: 'refresh_defs' }
     | { type: 'refresh_data'; defCode?: string }
@@ -463,12 +425,8 @@ export const UI_EVENT_TYPES: readonly UiEvent['type'][] = [
     'restore_task',
     'goto_step',
     'select_defs',
-    'set_import_mode',
-    'run_job',
     'cancel_job',
     'export_started',
-    'import_batch',
-    'import_action',
     'download',
     'refresh_defs',
     'refresh_data',

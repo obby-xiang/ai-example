@@ -342,7 +342,7 @@ export interface SseToolResultFrame extends SseFrameBase {
   /** 治理 P0-1：目标资源（可选，null = 未声明）；一期仅契约透传 */
   target?: Record<string, unknown> | null
   /**
-   * 信封人读文本（可选；SKIPPED 时由后端给出「未执行：上游 start_import 失败…」一类说明）。
+   * 信封人读文本（可选；SKIPPED 时由后端给出「未执行：上游失败…」一类说明）。
    * 卡面 reason 行在 skipped 时直接展示本字段。
    */
   message?: string | null
@@ -384,8 +384,8 @@ export interface SseConfirmRequestFrame extends SseFrameBase {
   /** H1 确认门预检摘要（可选增量；缺省 = 旧帧，门卡不渲染预检区） */
   preflight?: ToolPreflight | null
   /**
-   * 本次确认**不可撤销**（后端 `ToolMeta.Category.P`，
-   * 当前唯一 = `start_publish`）—— 前端据此在门卡上叠加复选框（勾选才放行「批准」）。
+   * 本次确认**不可撤销**（后端 `ToolMeta.Category.P`；当前注册工具中没有 P 类）——
+   * 前端据此在门卡上叠加复选框（勾选才放行「批准」）。
    *
    * 可选增量：缺省/`false` = 普通确认卡按真实参数与预检展示必要业务字段和后果，
    * 不叠加复选框。

@@ -105,25 +105,20 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   mountPageOnPush()
-  registerPageHandler('import.nextStep', async () => 'ok')
   registerPageHandler('export.nextStep', async () => 'ok')
-  registerPageHandler('import.taskDetailReady', () => true)
   registerPageHandler('export.taskDetailReady', () => true)
 })
 
-describe('restore_task：类型以服务端为准（导入不跳导出）', () => {
-  it('导入任务 ⇒ 进导入向导（不是导出向导）', async () => {
+describe('restore_task：类型以服务端为准（导入任务不再由 AI 导航）', () => {
+  it('导入任务 ⇒ 不导航（AI 已移除导入向导入口）', async () => {
     api.getTask.mockResolvedValue({ id: 7, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
 
     const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 7 }, budgetMs: 8_000 })
 
     expect(api.getTask).toHaveBeenCalledWith('7')
-    expect(push).toHaveBeenCalledTimes(1)
-    expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '7' } })
-    expect(push).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'exportWizard' }))
-    expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已打开任务 #7')
-    expect(execution.result).not.toContain('已绑定')
+    expect(push).not.toHaveBeenCalled()
+    expect(execution.outcome).toBe('failed')
+    expect(execution.result).toContain('不在当前 AI 可导航的向导范围内')
   })
 
   it('类型查不到 ⇒ fail-closed：不导航 + 可行动回执（不兜底 EXPORT）', async () => {
@@ -148,7 +143,7 @@ describe('restore_task：类型以服务端为准（导入不跳导出）', () =
 })
 
 describe('navigate_to(page, taskId)：已知任务类型优先于模型写的页面', () => {
-  it('模型写 page=export 而任务是导入任务 ⇒ 实际进导入向导，并在回执里说明修正', async () => {
+  it('模型写 page=export 而任务是导入任务 ⇒ 不导航，不按服务端类型进导入向导', async () => {
     api.getTask.mockResolvedValue({ id: 7, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
     // 类型"已知"的来源可以是任务中心列表 / 之前 restore_task 的权威查询（这里走后者的同一条缓存）
     await useTaskStore().ensureTaskType(7)
@@ -159,10 +154,9 @@ describe('navigate_to(page, taskId)：已知任务类型优先于模型写的页
       budgetMs: 8_000
     })
 
-    expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '7' } })
-    expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已打开任务 #7')
-    expect(execution.result).toContain('已按服务端类型进入导入向导')
+    expect(push).not.toHaveBeenCalled()
+    expect(execution.outcome).toBe('failed')
+    expect(execution.result).toContain('不在当前 AI 可导航的向导范围内')
   })
 
   it('无 taskId 的纯切页不发类型查询（GET 0 次）', async () => {
@@ -212,12 +206,12 @@ describe('导航后等目标页就绪', () => {
   })
 
   it('restore_task 后页面就绪但任务未绑定 ⇒ degraded（区分"还在加载"与"绑不上"）', async () => {
-    api.getTask.mockResolvedValue({ id: 7, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
+    api.getTask.mockResolvedValue({ id: 7, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
     // 页面挂上了，但绑定的是别的任务
     push.mockImplementation(async () => {
-      useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 99 })
+      useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 99 })
     })
-    expect(getPageHandler('import.nextStep')).not.toBeNull()
+    expect(getPageHandler('export.nextStep')).not.toBeNull()
 
     const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 7 }, budgetMs: 10_000 })
 
@@ -227,7 +221,7 @@ describe('导航后等目标页就绪', () => {
 })
 
 describe('冷缓存：类型缓存优先、未命中查一次、查不到不导航', () => {
-  it('navigate_to(page=export) 而缓存为空 ⇒ 发一次 GET 并按服务端类型进导入向导', async () => {
+  it('navigate_to(page=export) 而缓存为空 ⇒ 发一次 GET，导入任务不导航', async () => {
     api.getTask.mockResolvedValue({ id: 41, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
 
     const execution = await executeFrontendTool({
@@ -237,9 +231,9 @@ describe('冷缓存：类型缓存优先、未命中查一次、查不到不导�
     })
 
     expect(api.getTask).toHaveBeenCalledTimes(1)
-    expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '41' } })
-    expect(execution.result).toContain('已打开任务 #41')
-    expect(execution.result).toContain('已按服务端类型进入导入向导')
+    expect(push).not.toHaveBeenCalled()
+    expect(execution.outcome).toBe('failed')
+    expect(execution.result).toContain('不在当前 AI 可导航的向导范围内')
   })
 
   it('类型查不到 ⇒ navigate_to 也 fail-closed（push 0 次）', async () => {
@@ -256,13 +250,13 @@ describe('冷缓存：类型缓存优先、未命中查一次、查不到不导�
     expect(execution.result).toContain('无法确认任务 #42 的类型')
   })
 
-  it('契约层 restore_task 未带 taskType ⇒ 当场用 ensureTaskType 定页（不按列表兜底 EXPORT）', async () => {
-    api.getTask.mockResolvedValue({ id: 43, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
+  it('契约层 restore_task 未带 taskType ⇒ 当场用 ensureTaskType 定页（不按列表兜底）', async () => {
+    api.getTask.mockResolvedValue({ id: 43, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
 
     const result = await dispatchUiEvent({ type: 'restore_task', taskId: 43 })
 
     expect(result.handled).toBe(true)
-    expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '43' } })
+    expect(push).toHaveBeenCalledWith({ name: 'exportWizard', query: { taskId: '43' } })
   })
 })
 
@@ -446,16 +440,15 @@ describe('ensureTaskType：有限退避（200ms / 400ms，共 3 次）', () => {
     api.getTask
       .mockRejectedValueOnce(new ApiError('网关错误', 502, '502', null))
       .mockRejectedValueOnce(new ApiError('网络不可达', 0, 'NETWORK_ERROR', null))
-      .mockResolvedValueOnce({ id: 61, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
+      .mockResolvedValueOnce({ id: 61, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
 
     const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 61 }, budgetMs: 8_000 })
 
     expect(api.getTask).toHaveBeenCalledTimes(3)
-    expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '61' } })
+    expect(push).toHaveBeenCalledWith({ name: 'exportWizard', query: { taskId: '61' } })
     expect(execution.outcome).toBe('ok')
     expect(execution.result).toBe('已打开任务 #61')
-    expect(execution.result).not.toContain('导入')
-    expect(useTaskStore().knownTaskTypes[61]).toBe('IMPORT')
+    expect(useTaskStore().knownTaskTypes[61]).toBe('EXPORT')
   })
 
   it('确定不存在（404）⇒ 只查 1 次、不导航、不兜底 EXPORT', async () => {
@@ -477,5 +470,39 @@ describe('ensureTaskType：有限退避（200ms / 400ms，共 3 次）', () => {
 
     expect(type).toBe('EXPORT')
     expect(api.getTask).not.toHaveBeenCalled()
+  })
+})
+
+describe('navigate_to / open_page(page=import)：AI 导航边界 fail-closed', () => {
+  it.each([
+    ['navigate_to', { page: 'import' }],
+    ['open_page', { page: 'import' }]
+  ] as const)('%s 无 taskId ⇒ failed、push 0、不发任务查询', async (name, args) => {
+    const execution = await executeFrontendTool({ name, args, budgetMs: 5_000 })
+
+    expect(execution.outcome).toBe('failed')
+    expect(execution.result).toContain('不在当前 AI 可导航范围')
+    expect(push).not.toHaveBeenCalled()
+    expect(api.getTask).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['navigate_to', { page: 'import', taskId: 7 }],
+    ['open_page', { page: 'import', taskId: 7 }]
+  ] as const)('%s 带导入 taskId ⇒ failed、push 0', async (name, args) => {
+    api.getTask.mockResolvedValue({ id: 7, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
+
+    const execution = await executeFrontendTool({ name, args, budgetMs: 5_000 })
+
+    expect(execution.outcome).toBe('failed')
+    expect(execution.result).toContain('不在当前 AI 可导航范围')
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('人工路由不受影响：契约层 open_page(import) 仍按路由进入导入向导', async () => {
+    const result = await dispatchUiEvent({ type: 'open_page', page: 'import' })
+
+    expect(result.handled).toBe(true)
+    expect(push).toHaveBeenCalledWith({ name: 'importWizard' })
   })
 })

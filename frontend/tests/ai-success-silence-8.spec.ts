@@ -64,22 +64,18 @@ beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     mountPageOnPush()
-    registerPageHandler('import.nextStep', async () => 'ok')
     registerPageHandler('export.nextStep', async () => 'ok')
-    registerPageHandler('import.taskDetailReady', () => true)
     registerPageHandler('export.taskDetailReady', () => true)
 })
 
 afterEach(() => {
-    unregisterPageHandler('import.nextStep')
     unregisterPageHandler('export.nextStep')
-    unregisterPageHandler('import.taskDetailReady')
     unregisterPageHandler('export.taskDetailReady')
 })
 
 describe('#8 成功静默', () => {
     it('restore_task 成功只回「已打开任务 #N」', async () => {
-        api.getTask.mockResolvedValue({ id: 7, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
+        api.getTask.mockResolvedValue({ id: 7, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
 
         const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 7 }, budgetMs: 8_000 })
 

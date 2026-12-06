@@ -115,7 +115,6 @@ vi.mock('@/components/wizard/ConditionForm.vue', () => ({
 }))
 
 import ExportWizardView from '@/views/ExportWizardView.vue'
-import ImportWizardView from '@/views/ImportWizardView.vue'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { executeFrontendTool } from '@/utils/frontend-tools'
 import { ElMessage } from 'element-plus'
@@ -156,13 +155,6 @@ async function mountExport(def: ConfigDefinition): Promise<void> {
   api.listDefinitions.mockResolvedValue([def])
   api.getTask.mockResolvedValue(task('EXPORT', 'EXPORT'))
   mounted.push(mount(ExportWizardView, { attachTo: document.body, global: { plugins: [createPinia()] } }))
-  await flushPromises()
-}
-
-async function mountImport(def: ConfigDefinition): Promise<void> {
-  api.listDefinitions.mockResolvedValue([def])
-  api.getTask.mockResolvedValue(task('IMPORT', 'UPLOAD'))
-  mounted.push(mount(ImportWizardView, { attachTo: document.body, global: { plugins: [createPinia()] } }))
   await flushPromises()
 }
 
@@ -236,19 +228,6 @@ describe('定义字段为空：不得按 0 字段成功载入', () => {
     await flushPromises()
 
     // 修复前（RED）：0 字段表格被当作"已载入" ⇒ toXlsxBlob() 空工作簿 PUT 覆盖
-    expect(api.saveFile).not.toHaveBeenCalled()
-  })
-
-  it('导入：离开第 1 步（confirm_step）⇒ 失败且零 saveFile', async () => {
-    await mountImport(demoDef([]))
-    const handler = getPageHandler('import.nextStep')
-    expect(handler).not.toBeNull()
-
-    const reply = await handler?.({ step: 'PRECHECK' })
-    await flushPromises()
-
-    expect(reply).toMatchObject({ ok: false })
-    expect(String((reply as { reason?: string }).reason ?? '')).toContain('字段')
     expect(api.saveFile).not.toHaveBeenCalled()
   })
 

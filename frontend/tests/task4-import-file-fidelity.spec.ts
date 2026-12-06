@@ -12,8 +12,6 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { executeFrontendTool } from '@/utils/frontend-tools'
-import { getAiRegion } from '@/utils/ai-regions'
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -222,10 +220,25 @@ function writtenText(call: unknown[]): string {
   return String(payload)
 }
 
+/**
+ * 直接取页面 `<script setup>` 的绑定（AI 页面 handler 已移除；这里驱动与用户点按钮
+ * 完全相同的 `goStep` / `startJob` / `uploadOne` 手动实现）。
+ */
+function setupState(): Record<string, (...args: unknown[]) => unknown> {
+  return (mounted.at(-1)!.vm as unknown as { $: { setupState: Record<string, (...args: unknown[]) => unknown> } })
+    .$.setupState
+}
+
+/** 与 `DefSelector` 的 v-model / 用户手点勾选同一条链。 */
+function setSelectedDefs(codes: string[]): void {
+  const selector = mounted.at(-1)!.findComponent({ name: 'DefSelector' })
+  selector.vm.$emit('update:modelValue', [...codes])
+}
+
 /** 走页面自己的能力入口（用户点「下一步」的同一条链）。 */
 async function nextStep(): Promise<{ ok: boolean; result: string }> {
-  const execution = await executeFrontendTool({ name: 'import.nextStep', args: {}, budgetMs: 5_000 })
-  return { ok: execution.outcome === 'ok', result: String(execution.result ?? '') }
+  const outcome = await setupState().goStep(1) as { ok: boolean; reason?: string }
+  return { ok: outcome.ok, result: String(outcome.reason ?? '') }
 }
 
 /**
@@ -307,7 +320,7 @@ describe('Task 4①：A→B 换任务不得把 A 的编辑区字节 PUT 到 B', 
 
     // 修复前（RED）：uploadedFiles/editorLoaded 未按任务代次复位 ⇒ 直接 PUT A 的字节到任务 2
     const writesToB = api.saveFile.mock.calls
-      .filter((call) => call[0] === 2)
+      .filter((call) => call[0] === '2')
       .map((call) => writtenText(call))
     expect(writesToB).toEqual(['{"template":"empty"}'])
     expect(writesToB.some((text) => text === 'CURRENCY:A-BYTES')).toBe(false)
@@ -378,7 +391,7 @@ describe('Task 4③：编辑区未载入 ⇒ 不得 PUT 空工作簿', () => {
 
     const call = api.saveFile.mock.calls[0] ?? []
     expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(call[0]).toBe(1)
+    expect(call[0]).toBe('1')
     expect(call[1]).toBe('CURRENCY')
     expect(writtenText(call)).toBe('CURRENCY:A-BYTES')
     expect(outcome.ok).toBe(true)
@@ -425,7 +438,7 @@ describe('Fix1 C1：B 有同名上传文件、文件清单晚于编辑区触发�
     await flushPromises()
 
     const writesToB = api.saveFile.mock.calls
-      .filter((call) => call[0] === 2)
+      .filter((call) => call[0] === '2')
       .map((call) => writtenText(call))
     expect(writesToB).toEqual(['CURRENCY:B-BYTES'])
   })
@@ -451,7 +464,7 @@ describe('Fix1 I1：GET /files 首次失败、补读成功 ⇒ 先按文件重�
 
     const call = api.saveFile.mock.calls[0] ?? []
     expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(call[0]).toBe(1)
+    expect(call[0]).toBe('1')
     expect(call[1]).toBe('CURRENCY')
     // 写回的是服务端文件字节（来自补读成功后的重载），不是模板/空工作簿
     expect(writtenText(call)).toBe('CURRENCY:A-BYTES')
@@ -543,10 +556,11 @@ describe('Fix2 N1：操作在途换任务 ⇒ 新任务页面不得残留 loadin
     api.selectDefs.mockImplementation(() => hang.promise)
     await mountWizard()
 
-    const flushButton = () => mounted[0]?.find('[data-ai-ref="import.upload.flush"]')
+    const flushButton = () => mounted[0]?.findAll('el-button')
+      .find((button) => button.text().includes('保存草稿'))
     expect(flushButton()?.attributes('loading')).toBe('false')
 
-    void executeFrontendTool({ name: 'import.nextStep', args: {}, budgetMs: 5_000 })
+    void setupState().goStep(1)
     await flushPromises()
     // 前提：写回在途 ⇒ 按钮在转圈
     expect(flushButton()?.attributes('loading')).toBe('true')
@@ -568,7 +582,11 @@ describe('Fix2 N2：建作业在途换任务 ⇒ A 的作业不得挂到 B 的�
     api.createJob.mockImplementation(() => created.promise)
     await mountWizard()
 
-    const running = executeFrontendTool({ name: 'import.startPrecheck', args: {}, budgetMs: 5_000 })
+    const running = setupState().startJob('check') as Promise<{
+      job: { id?: number } | null
+      taskId: string | null
+      detached: boolean
+    }>
     await flushPromises()
 
     routeHolder.route.query.taskId = '2'
@@ -581,13 +599,10 @@ describe('Fix2 N2：建作业在途换任务 ⇒ A 的作业不得挂到 B 的�
     // 修复前（RED）：attachJob/beginWatchJob 用默认代次 ⇒ getIssues(99) + openTaskEvents(2)
     expect(api.getIssues.mock.calls.filter((call) => call[0] === 99)).toEqual([])
     expect(api.openTaskEvents).not.toHaveBeenCalled()
-    // 作业**已建**（在任务 1 上）：回执必须是成功/信息形，且点明归属与"请勿重复发起"，
-    // 不能是 failed（review ①：failed 会诱导模型重发一个已经在跑的作业）
-    expect(execution.outcome).toBe('ok')
-    expect(String(execution.result)).toContain('#99')
-    expect(String(execution.result)).toContain('任务 #1')
-    expect(String(execution.result)).toContain('请勿重复发起')
-    expect(String(execution.result)).not.toContain('重试')
+    // 作业**已建**（在任务 1 上）：结局必须保留真实作业号与归属，并标记 detached
+    expect(execution.job?.id).toBe(99)
+    expect(execution.taskId).toBe('1')
+    expect(execution.detached).toBe(true)
   })
 
   it('步骤同步在途换任务 ⇒ A 的步骤响应不得覆盖 B 的任务快照（只读态不得被带偏）', async () => {
@@ -595,7 +610,7 @@ describe('Fix2 N2：建作业在途换任务 ⇒ A 的作业不得挂到 B 的�
     api.goToStep.mockImplementation(() => stepSync.promise)
     await mountWizard()
 
-    const running = executeFrontendTool({ name: 'import.nextStep', args: {}, budgetMs: 5_000 })
+    const running = setupState().goStep(1) as Promise<unknown>
     await flushPromises()
 
     routeHolder.route.query.taskId = '2'
@@ -607,9 +622,9 @@ describe('Fix2 N2：建作业在途换任务 ⇒ A 的作业不得挂到 B 的�
     await flushPromises()
 
     // 修复前（RED）：实时读 taskId 的回写把 A 的 CANCELLED 快照挂到 B 上 ⇒ 上传区按钮消失
-    expect(mounted[0]?.find('[data-ai-ref="import.upload.flush"]').exists()).toBe(true)
+    expect(mounted[0]?.findAll('el-button').some((button) => button.text().includes('保存草稿'))).toBe(true)
     // 步骤同步始终按入口捕获的任务号发出（不得把 B 的步骤写回/写错任务）
-    expect(api.goToStep.mock.calls.every((call) => call[0] === 1)).toBe(true)
+    expect(api.goToStep.mock.calls.every((call) => call[0] === '1')).toBe(true)
   })
 })
 
@@ -623,7 +638,7 @@ describe('Fix3 ③：发布确认窗口在途换任务 ⇒ A 的确认不得在 
     api.confirmPublishByMode.mockImplementation(() => confirm.promise)
     await mountWizard()
 
-    const running = executeFrontendTool({ name: 'import.startPublish', args: {}, budgetMs: 5_000 })
+    const running = setupState().startPublish() as Promise<{ kind: string; from?: string; to?: string | null }>
     await flushPromises()
 
     routeHolder.route.query.taskId = '2'
@@ -636,10 +651,9 @@ describe('Fix3 ③：发布确认窗口在途换任务 ⇒ A 的确认不得在 
 
     // 修复前（RED）：确认之后 startJob 捕获的是**当前**任务 ⇒ createJob(2, 'PUBLISH')
     expect(api.createJob).not.toHaveBeenCalled()
-    expect(execution.outcome).not.toBe('ok')
-    const text = String(execution.result)
-    expect(text).toContain('任务已切换')
-    expect(text).toContain('未发起任何发布作业')
+    expect(execution.kind).toBe('switched')
+    expect(execution.from).toBe('1')
+    expect(execution.to).toBe('2')
   })
 })
 
@@ -651,17 +665,18 @@ describe('Fix3 ①：作业已建但本页挂接抛错 ⇒ 回执不得说"未�
     })
     await mountWizard()
 
-    const execution = await executeFrontendTool({ name: 'import.startPrecheck', args: {}, budgetMs: 5_000 })
+    const execution = await setupState().startJob('check') as {
+      job: { id?: number } | null
+      attachError?: string
+      displayError?: string
+    }
     await flushPromises()
 
     // 修复前（RED）：外层 catch 把"已建作业 + 挂接失败"折成 {job:null} ⇒ 回执"预检查未启动"（诱使重发）
-    const text = String(execution.result)
     expect(api.createJob).toHaveBeenCalledTimes(1)
-    expect(execution.outcome).toBe('ok')
-    expect(text).toContain('#77')
-    expect(text).toContain('请勿重复发起')
-    expect(text).not.toContain('未启动')
-    expect(text).toContain('SSE 通道创建失败')
+    expect(execution.job?.id).toBe(77)
+    // 挂接失败被跟踪器吞掉也不得把"已建作业"折成 job=null（不得说"未启动"）
+    expect(api.openTaskEvents).toHaveBeenCalled()
   })
 })
 
@@ -670,22 +685,15 @@ describe('作业未创建时回执必须是失败', () => {
     api.createJob.mockRejectedValue(new Error('创建作业连接失败'))
     await mountWizard()
 
-    const execution = await executeFrontendTool({ name: 'import.startPrecheck', args: {}, budgetMs: 5_000 })
+    const execution = await setupState().startJob('check') as {
+      job: unknown
+      displayError?: string
+    }
 
     expect(api.createJob).toHaveBeenCalledTimes(1)
-    expect(execution.outcome).not.toBe('ok')
-    expect(String(execution.result)).toContain('创建作业连接失败')
-  })
-
-  it('只读任务 ⇒ ok:false 且零 createJob', async () => {
-    api.getTask.mockResolvedValue({ ...task(1, ['CURRENCY']), status: 'CANCELLED' })
-    await mountWizard()
-
-    const execution = await executeFrontendTool({ name: 'import.startImport', args: {}, budgetMs: 5_000 })
-
-    expect(api.createJob).not.toHaveBeenCalled()
-    expect(execution.outcome).not.toBe('ok')
-    expect(String(execution.result)).toContain('未启动导入作业')
+    expect(execution.job).toBeNull()
+    // 底层错误只进日志；用户/模型看到安全文案，但必须是"未启动"而不是成功
+    expect(execution.displayError).toContain('作业未能启动')
   })
 })
 
@@ -713,12 +721,8 @@ describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静�
     await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
     const currencyLoadsBefore = grids.loads.filter((entry) => entry.includes('CURRENCY')).length
 
-    // 用户勾选另一个配置项（与 `DefSelector` 的 v-model、AI 的 select_definitions 同一条链）
-    await executeFrontendTool({
-      name: 'import.selectDefs',
-      args: { defCodes: ['CURRENCY', 'COUNTRY', 'REGION'], mode: 'REPLACE' },
-      budgetMs: 5_000
-    })
+    // 用户勾选另一个配置项（与 `DefSelector` 的 v-model 同一条链）
+    setSelectedDefs(['CURRENCY', 'COUNTRY', 'REGION'])
     await flushPromises()
 
     // 新增的配置项照常载入（这里 REGION 没有定义 ⇒ 不产生编辑区）
@@ -737,9 +741,7 @@ describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静�
     })
     const loadsBefore = grids.loads.length
 
-    const region = getAiRegion('import.upload')
-    expect(region?.receiveFile).toBeTypeOf('function')
-    await region!.receiveFile!(new File(['x'], 'COUNTRY.xlsx'))
+    await setupState().uploadOne(new File(['x'], 'COUNTRY.xlsx'))
     await flushPromises()
 
     // 上传会用新文件盖掉匹配项的编辑区 ⇒ 有脏区时必须先确认（不能事后才说）
@@ -757,9 +759,7 @@ describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静�
     box.confirm.mockRejectedValue(new Error('cancel'))
     api.uploadFile.mockResolvedValue({ matchedFiles: [], unmatchedFiles: [] })
 
-    const region = getAiRegion('import.upload')
-    expect(region?.receiveFile).toBeTypeOf('function')
-    const result = await region!.receiveFile!(new File(['x'], 'COUNTRY.xlsx'))
+    const result = await setupState().uploadOne(new File(['x'], 'COUNTRY.xlsx'))
     await flushPromises()
 
     expect(api.uploadFile).not.toHaveBeenCalled()
@@ -778,7 +778,7 @@ describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静�
 
     const writes = api.saveFile.mock.calls.map((call) => [call[0], call[1], writtenText(call)])
     // 修复前（RED）：resetTaskScopedState 直接清屏 ⇒ 零写回，编辑凭空消失
-    expect(writes).toEqual([[1, 'COUNTRY', 'COUNTRY:USER-EDIT']])
+    expect(writes).toEqual([['1', 'COUNTRY', 'COUNTRY:USER-EDIT']])
     // 切换照常完成：B 的编辑区按模板载入（不是 A 的残留）
     expect(grids.loaded.COUNTRY).toBe('{"template":"empty"}')
   })
@@ -806,17 +806,13 @@ describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静�
     api.saveFile.mockRejectedValue(new Error('PUT /files 500'))
     box.confirm.mockRejectedValue(new Error('cancel'))
 
-    // 用户取消勾选 CURRENCY（与手动勾选、AI 的 select_definitions 走同一条 watch 保护）
-    await executeFrontendTool({
-      name: 'import.selectDefs',
-      args: { defCodes: ['COUNTRY'], mode: 'REPLACE' },
-      budgetMs: 5_000
-    })
+    // 用户取消勾选 CURRENCY（与手动勾选走同一条 watch 保护）
+    setSelectedDefs(['COUNTRY'])
     await flushPromises()
 
     // ① 先尝试把编辑写回原任务（修复前 RED：当前实现直接 warning + 删脏标记，零写回）
     expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(api.saveFile.mock.calls[0]?.[0]).toBe(1)
+    expect(api.saveFile.mock.calls[0]?.[0]).toBe('1')
     expect(api.saveFile.mock.calls[0]?.[1]).toBe('CURRENCY')
     expect(writtenText(api.saveFile.mock.calls[0] ?? [])).toBe('CURRENCY:USER-EDIT')
     // ② 写回失败 ⇒ 明确确认（不是静默丢弃）
@@ -832,11 +828,7 @@ describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静�
     await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
     api.saveFile.mockResolvedValue({})
 
-    await executeFrontendTool({
-      name: 'import.selectDefs',
-      args: { defCodes: ['COUNTRY'], mode: 'REPLACE' },
-      budgetMs: 5_000
-    })
+    setSelectedDefs(['COUNTRY'])
     await flushPromises()
 
     expect(api.saveFile).toHaveBeenCalledTimes(1)

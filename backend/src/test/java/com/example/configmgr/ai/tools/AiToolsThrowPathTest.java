@@ -64,30 +64,6 @@ class AiToolsThrowPathTest {
                 .hasMessageContaining("TASK_FINALIZED");
     }
 
-    @Test
-    void startPrecheckOnCancelledTaskThrows() {
-        long taskId = cancelledImportTask();
-        assertThatThrownBy(() -> aiTools.startPrecheck(taskId))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("TASK_FINALIZED");
-    }
-
-    @Test
-    void startImportOnCancelledTaskThrows() {
-        long taskId = cancelledImportTask();
-        assertThatThrownBy(() -> aiTools.startImport(taskId))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("TASK_FINALIZED");
-    }
-
-    @Test
-    void startPublishOnFinalizedImportTaskThrows() {
-        long taskId = finalizedImportTask();
-        assertThatThrownBy(() -> aiTools.startPublish(taskId))
-                .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("TASK_FINALIZED");
-    }
-
     // ── P0-1：读路径"未找到"与参数非法都以带码异常浮出（不再吞成字符串） ──
 
     @Test

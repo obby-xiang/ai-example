@@ -219,7 +219,7 @@ public class PendingToolCall {
     private Long createdTaskId;
 
     /**
-     * start_export/start_precheck/start_import/start_publish 已创建作业号（不从 resultText 反解）。
+     * 作业发起工具已创建作业号（当前 = start_export；不从 resultText 反解）。
      */
     @JsonProperty("createdJobId")
     @JsonFormat(shape = JsonFormat.Shape.STRING)
@@ -346,7 +346,8 @@ public class PendingToolCall {
 
     /**
      * 本次确认是否<b>不可撤销</b>
-     * （{@code @ToolCategory(ToolMeta.Category.P)}，当前唯一 = {@code start_publish}）。
+     * （{@code @ToolCategory(ToolMeta.Category.P)}；当前 AI 工具集中没有 P 类作业工具，
+     * 保留该结构化字段作为通用扩展点）。
      *
      * <p>判定点在 {@code SpToolCallingManager#newPendings}（挂起落库<b>之前</b>定型，故刷新恢复
      * 也拿得到）：前端据此在确认卡上叠加复选框（勾选才放行「批准」），可逆确认卡一律不加。

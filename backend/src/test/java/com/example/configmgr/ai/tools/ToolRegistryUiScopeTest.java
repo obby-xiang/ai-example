@@ -15,18 +15,12 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 批 A · A-11 / A-12（后端镜像）：保留的 UI 工具（上传交接）按区域存在性动态披露（D8-①）。
+ * 上传交接与已退役界面原语都不在 AI 注册面。
  *
- * <p>
- * 判据源 = {@code extra.uiRegionCount}：<b>缺失即披露</b>（fail-open，旧客户端 / curl / E2E 桩
- * 不带上报时工具不得静默消失）；<b>显式 0 才不披露</b>（页面确实没有可操作区域，模型不该空转）。
- * 该标签只用于<b>收窄</b>披露面，永远不能凭伪造值获得未披露工具。
+ * <p>{@code ui_request_upload} 已退出 {@code @Tool} / {@code AiToolNames.ALL} / YAML，
+ * 前端保留的交接卡链路是未来重新登记同族工具时的扩展点；当前模型不可见、不可调用。
  *
- * <p>六个通用界面原语（快照 / 点击 / 填值 / 选择 / 滚动 / 高亮）已退役：本类同时锁住
- * "退役工具不在注册表、也不在披露集"。
- *
- * <p><b>证红</b>：把 {@code @ToolScope} 改回 {@code {"*"}} ⇒ 显式 0 用例红；把缺失解析成 0
- * ⇒ fail-open 用例红；把任一退役原语加回 {@code AiToolNames.ALL} ⇒ 退役用例红。
+ * <p>六个通用界面原语（快照 / 点击 / 填值 / 选择 / 滚动 / 高亮）此前已退役。
  */
 @SpringBootTest
 @TestPropertySource(properties = {
@@ -34,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 class ToolRegistryUiScopeTest {
 
-    private static final List<String> UI_TOOLS = List.of(AiToolNames.UI_REQUEST_UPLOAD);
+    private static final String UI_REQUEST_UPLOAD = "ui_request_upload";
 
     private static final List<String> RETIRED_UI_PRIMITIVES = List.of("ui_snapshot", "ui_click", "ui_fill",
             "ui_select", "ui_scroll", "ui_highlight");
@@ -43,51 +37,18 @@ class ToolRegistryUiScopeTest {
     private ToolRegistry toolRegistry;
 
     @Test
-    void explicitZeroRegionCountHidesUiTools() {
-        AiContext ctx = AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", 0));
+    void uploadHandoffIsNotRegisteredOrDisclosed() {
+        assertThat(AiToolNames.ALL).doesNotContain(UI_REQUEST_UPLOAD);
+        assertThat(toolRegistry.getCallback(UI_REQUEST_UPLOAD)).isNull();
+        assertThat(toolRegistry.getMeta(UI_REQUEST_UPLOAD)).isNull();
 
-        assertThat(namesFor(ctx)).as("显式 0：页面没有已注册区域时 ui_* 不在披露名单")
-                .doesNotContainAnyElementsOf(UI_TOOLS);
-        for (String name : UI_TOOLS) {
-            assertThat(toolRegistry.matchesContext(name, ctx))
-                    .as("%s 的披露面与执行兜底同源（显式 0 时都拒绝）", name)
-                    .isFalse();
+        for (AiContext context : List.of(
+                AiContext.empty(),
+                AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", 0)),
+                AiContext.of("import", "IMPORT", "UPLOAD", 1L, Map.of("uiRegionCount", 2)))) {
+            assertThat(namesFor(context)).as("上下文 %s 不得披露上传交接", context.getContextKey())
+                    .doesNotContain(UI_REQUEST_UPLOAD);
         }
-    }
-
-    @Test
-    void missingRegionCountFailsOpen() {
-        AiContext oldClient = AiContext.empty();
-        AiContext definitions = AiContext.of("definitions", null, null, null, Map.of());
-
-        assertThat(namesFor(oldClient)).as("缺失：旧客户端 / E2E 桩不带上报时仍然披露")
-                .containsAll(UI_TOOLS);
-        assertThat(namesFor(definitions)).as("缺失：非空上下文但不带 uiRegionCount 时仍然披露")
-                .containsAll(UI_TOOLS);
-        for (String name : UI_TOOLS) {
-            assertThat(toolRegistry.matchesContext(name, definitions))
-                    .as("%s 在缺失 uiRegionCount 时执行兜底同样放行（与披露集一致）", name)
-                    .isTrue();
-        }
-    }
-
-    @Test
-    void positiveRegionCountDisclosesUiTools() {
-        AiContext ctx = AiContext.of("import", "IMPORT", "UPLOAD", 1L, Map.of("uiRegionCount", 2));
-
-        assertThat(namesFor(ctx)).containsAll(UI_TOOLS);
-        for (String name : UI_TOOLS) {
-            assertThat(toolRegistry.matchesContext(name, ctx)).as("%s 在有区域时披露且可执行", name).isTrue();
-        }
-    }
-
-    @Test
-    void explicitZeroOnlyNarrowsAndNeverWidens() {
-        // 伪造 uiRegionCount 只能"关掉"工具，不能换来任何未披露工具：
-        // 其他工具的披露判定与 uiRegionCount 无关（受 page/task 标签约束的仍然不披露）。
-        AiContext ctx = AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", 99));
-
-        assertThat(namesFor(ctx)).contains("list_config_defs").doesNotContain("create_task");
     }
 
     @Test
