@@ -112,9 +112,11 @@ describe('选择用途复用 DefSelector', () => {
     })
     await flushPromises()
 
-    const legend = wrapper.get('[data-testid="gf-selection-defCodes"] legend')
-    expect(legend.text()).toContain('配置项')
-    expect(legend.text()).not.toContain('codes')
+    const selection = wrapper.get('[data-testid="gf-selection-defCodes"]')
+    expect(selection.find('legend').exists()).toBe(false)
+    expect(selection.attributes('aria-label')).toBe('配置项')
+    expect(selection.attributes('aria-label')).not.toContain('codes')
+    expect(selection.find('.def-selector-stub').exists()).toBe(true)
   })
 
   it('显式空 defaultValue 保持空集，不自动全选', async () => {

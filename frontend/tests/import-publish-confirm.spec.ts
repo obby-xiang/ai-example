@@ -455,7 +455,7 @@ describe('R3-02 confirm_step 离开第 1 步：回执与实际 saveFile 一致',
     const result = String(await handler!({ step: 'PRECHECK' }))
 
     expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(api.saveFile).toHaveBeenCalledWith(3, 'CURRENCY', expect.any(ArrayBuffer))
+    expect(api.saveFile).toHaveBeenCalledWith('3', 'CURRENCY', expect.any(ArrayBuffer))
     // “标 WRITE”不等于“新增确认门”：confirm_step 仍是用户点「下一步」的同一条路径。
     expect(confirmMock).not.toHaveBeenCalled()
     expect(result).toContain('已推进到导入向导步骤')
@@ -465,7 +465,7 @@ describe('R3-02 confirm_step 离开第 1 步：回执与实际 saveFile 一致',
     expect(result).not.toContain('未保存')
   })
 
-  it('saveFile 失败 ⇒ 结构化失败，回执带底层错误，不谎称已写回', async () => {
+  it('saveFile 失败 ⇒ 结构化失败，回执带安全文案且不泄露底层错误，不谎称已写回', async () => {
     api.saveFile.mockRejectedValueOnce(new Error('磁盘写入失败'))
     await mountView(importTask({ currentStep: 'UPLOAD', settingsJson: '{"importMode":"MERGE"}' }))
 
@@ -475,7 +475,8 @@ describe('R3-02 confirm_step 离开第 1 步：回执与实际 saveFile 一致',
     expect(api.saveFile).toHaveBeenCalledTimes(1)
     expect(outcomeOk(raw)).toBe(false)
     expect(result).toContain('步骤未推进')
-    expect(result).toContain('磁盘写入失败')
+    expect(result).toContain('草稿未能保存')
+    expect(result).not.toContain('磁盘写入失败')
     expect(result).not.toContain('已推进到导入向导步骤')
   })
 })
@@ -530,7 +531,7 @@ describe('R3-02 confirm_step：非推进/回退分支不得谎称推进或写回
 })
 
 describe('R3-02 confirm_step：失败必须落 failed 结局并带真实原因', () => {
-  it('saveFile 失败 ⇒ executeFrontendTool 的 outcome=failed，且带出底层错误', async () => {
+  it('saveFile 失败 ⇒ executeFrontendTool 的 outcome=failed，且只带安全文案', async () => {
     api.saveFile.mockRejectedValueOnce(new Error('磁盘写入失败'))
     await mountView(importTask({ currentStep: 'UPLOAD', settingsJson: '{"importMode":"MERGE"}' }))
 
@@ -543,7 +544,8 @@ describe('R3-02 confirm_step：失败必须落 failed 结局并带真实原因',
     expect(execution.outcome).toBe('failed')
     expect(execution.outcome).not.toBe('ok')
     expect(execution.result).toContain('步骤未推进')
-    expect(execution.result).toContain('磁盘写入失败')
+    expect(execution.result).toContain('草稿未能保存')
+    expect(execution.result).not.toContain('磁盘写入失败')
   })
 
   it('部分配置项已写回、另一个本地校验失败 ⇒ 失败回执点名已写回项', async () => {
@@ -559,7 +561,7 @@ describe('R3-02 confirm_step：失败必须落 failed 结局并带真实原因',
 
     expect(outcomeOk(result)).toBe(false)
     expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(api.saveFile).toHaveBeenCalledWith(3, 'CURRENCY', expect.any(ArrayBuffer))
+    expect(api.saveFile).toHaveBeenCalledWith('3', 'CURRENCY', expect.any(ArrayBuffer))
     expect(text).toContain('未推进')
     expect(text).toContain('CURRENCY')
     expect(text).toContain('已写回服务端文件')
@@ -582,5 +584,181 @@ describe('R-09 发布取消不得清掉既有冲突提示', () => {
     expect(api.createJob).not.toHaveBeenCalled()
     expect(view.text()).toContain('发布冲突')
     expect(view.text()).toContain('冲突注入')
+  })
+})
+
+describe('作业清单读取失败：保持未知、唯一重试、阻止重复建作业', () => {
+  it('listJobs 失败 ⇒ 不显示“尚未启动作业”，出现唯一重试入口且启动按钮禁用', async () => {
+    api.listJobs.mockRejectedValue(new Error('jobs down'))
+
+    const view = await mountView()
+
+    expect(view.find('[data-testid="import-jobs-unknown"]').exists()).toBe(true)
+    expect(view.find('[data-testid="import-jobs-retry"]').exists()).toBe(true)
+    expect(view.text()).not.toContain('尚未启动作业')
+    const checkButton = view.findAll('button').find((item) => item.text().includes('启动预检查'))
+    expect(checkButton).toBeDefined()
+    expect(checkButton!.attributes('disabled')).toBeDefined()
+  })
+
+  it('未知期间 handler 启动作业 ⇒ 结构化失败且零 createJob', async () => {
+    api.listJobs.mockRejectedValue(new Error('jobs down'))
+    await mountView()
+    api.createJob.mockClear()
+
+    const raw = await getPageHandler('import.startPrecheck')!({})
+
+    expect(outcomeOk(raw)).toBe(false)
+    expect(outcomeText(raw)).toContain('作业状态未知')
+    expect(api.createJob).not.toHaveBeenCalled()
+  })
+
+  it('重试成功 ⇒ 未知提示消失，作业恢复并解除启动禁用', async () => {
+    api.listJobs.mockRejectedValueOnce(new Error('jobs down'))
+    const view = await mountView()
+    expect(view.find('[data-testid="import-jobs-unknown"]').exists()).toBe(true)
+
+    api.listJobs.mockResolvedValue([{
+      ...PUBLISH_JOB,
+      id: 11,
+      jobType: 'PRECHECK',
+      status: 'RUNNING',
+      progress: 0,
+      total: 1
+    }])
+    await view.get('[data-testid="import-jobs-retry"]').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(view.find('[data-testid="import-jobs-unknown"]').exists()).toBe(false)
+    expect(api.getIssues).toHaveBeenCalledWith(11, 0, 200)
+  })
+})
+
+describe('作业建立后页面步骤由权威任务详情同步', () => {
+  it('import.syncJob ⇒ 页面步骤按任务 currentStep 前进并回复已同步', async () => {
+    const view = await mountView(importTask({ currentStep: 'UPLOAD' }))
+    expect(useWorkspaceStore().step).toBe('UPLOAD')
+
+    api.listJobs.mockResolvedValue([{
+      ...PUBLISH_JOB,
+      id: 42,
+      jobType: 'IMPORT',
+      status: 'COMPLETED',
+      progress: 0,
+      total: 1
+    }])
+    api.getTask.mockResolvedValue(importTask({ currentStep: 'IMPORT' }))
+
+    const reply = await getPageHandler('import.syncJob')?.({ taskId: 3, jobId: 42 })
+    await flushPromises()
+    expect(typeof reply).toBe('string')
+    expect(String(reply)).toContain('已同步导入作业 #42')
+    expect(useWorkspaceStore().step).toBe('IMPORT')
+    expect(view.findComponent({ name: 'JobProgress' }).exists()).toBe(true)
+  })
+})
+
+
+describe('作业清单三态：读取中也不得创建作业', () => {
+  it('首次 listJobs 在途 ⇒ 启动按钮禁用，handler 建作业零 createJob', async () => {
+    let resolveJobs!: (value: unknown[]) => void
+    api.listJobs.mockReturnValue(new Promise((resolve) => {
+      resolveJobs = resolve
+    }))
+    const view = await mountView()
+
+    const labels = ['启动预检查', '启动导入', '确认发布']
+    const startButtons = view.findAll('button').filter((button) =>
+        labels.some((label) => button.text().includes(label))
+    )
+    expect(startButtons).toHaveLength(3)
+    expect(startButtons.every((button) => button.attributes('disabled') !== undefined)).toBe(true)
+    expect(view.find('[data-testid="import-jobs-unknown"]').exists()).toBe(false)
+
+    const reply = await getPageHandler('import.startImport')?.({})
+    expect(reply).toMatchObject({ok: false})
+    expect(String((reply as { reason?: string }).reason ?? '')).toContain('作业清单尚未读取完成')
+    expect(api.createJob).not.toHaveBeenCalled()
+
+    resolveJobs([])
+    await flushPromises()
+    await flushPromises()
+    expect(api.createJob).not.toHaveBeenCalled()
+  })
+
+  it('import.syncJob 清单读取失败 ⇒ 回报同步状态未知，不用“未找到”', async () => {
+    await mountView()
+    api.listJobs.mockRejectedValueOnce(new Error('jobs down'))
+
+    const reply = await getPageHandler('import.syncJob')?.({taskId: 3, jobId: 77})
+    await flushPromises()
+
+    expect(reply).toMatchObject({ok: false})
+    const reason = String((reply as { reason?: string }).reason ?? '')
+    expect(reason).toContain('同步状态未知')
+    expect(reason).not.toContain('未找到')
+  })
+
+  it('建作业成功后按权威任务详情同步步骤', async () => {
+    await mountView(importTask({currentStep: 'UPLOAD'}))
+    expect(useWorkspaceStore().step).toBe('UPLOAD')
+    api.getTask.mockResolvedValue(importTask({currentStep: 'IMPORT'}))
+
+    const reply = await getPageHandler('import.startImport')?.({})
+    await flushPromises()
+
+    expect(typeof reply).toBe('string')
+    expect(String(reply)).toContain('导入作业 #99 已启动')
+    expect(useWorkspaceStore().step).toBe('IMPORT')
+  })
+})
+
+describe('作业清单挂接窗口的代次/请求收口', () => {
+  function pending<T>() {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((done) => {
+      resolve = done
+    })
+    return {promise, resolve}
+  }
+
+  it('挂接在途不提前发布 known；被新清单请求取代的旧调用返回 stale 且不刷新页面', async () => {
+    const view = await mountView()
+    const issues = pending<{content: unknown[]}>()
+    api.listJobs.mockResolvedValue([{
+      ...PUBLISH_JOB,
+      id: 42,
+      jobType: 'PRECHECK',
+      status: 'COMPLETED',
+      progress: 1,
+      total: 1
+    }])
+    api.getIssues.mockImplementationOnce(() => issues.promise).mockResolvedValue({content: []})
+
+    const first = getPageHandler('import.syncJob')?.({taskId: 3, jobId: 42})
+    await flushPromises()
+    expect(api.getIssues).toHaveBeenCalledTimes(1)
+
+    // 挂接（getIssues）在途：创建入口必须仍关闭，不能提前发布 known。
+    const startButtons = view.findAll('button').filter((button) =>
+        ['启动预检查', '启动导入', '确认发布'].some((label) => button.text().includes(label))
+    )
+    expect(startButtons.every((button) => button.attributes('disabled') !== undefined)).toBe(true)
+
+    // 另一次清单请求取代当前调用。
+    const second = getPageHandler('import.syncJob')?.({taskId: 3, jobId: 42})
+    await flushPromises()
+    expect(String(await second)).toContain('已同步预检查作业 #42')
+    const getTaskCalls = api.getTask.mock.calls.length
+
+    issues.resolve({content: []})
+    const firstReply = await first
+    await flushPromises()
+
+    expect(firstReply).toMatchObject({ok: false})
+    expect(String((firstReply as {reason?: string}).reason ?? '')).toContain('状态未知')
+    // 旧调用不得再刷新当前页面（不再读任务详情）。
+    expect(api.getTask.mock.calls.length).toBe(getTaskCalls)
   })
 })

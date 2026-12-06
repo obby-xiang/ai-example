@@ -15,6 +15,21 @@
       @next="nextStep"
       @step-click="viewStep"
   >
+    <el-alert
+        v-if="jobsLoadError !== null"
+        type="error"
+        :closable="false"
+        show-icon
+        class="mb-3"
+        data-testid="import-jobs-unknown"
+    >
+      <div class="text-[13px]">{{ t('views.import.jobsUnknown', { reason: jobsLoadError }) }}</div>
+      <el-button size="small" type="primary" class="mt-2" :loading="retryingJobs"
+                 data-testid="import-jobs-retry" @click="retryJobs">
+        {{ t('views.import.jobsUnknownRetry') }}
+      </el-button>
+    </el-alert>
+
     <!-- ============ 第 1 步：上传配置 ============ -->
     <div v-show="stepIndex === 0">
       <el-alert
@@ -107,13 +122,15 @@
     <!-- ============ 第 2 步：检查配置 ============ -->
     <div v-show="stepIndex === 1">
       <div class="flex items-center gap-3 mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'check'" :disabled="isJobRunning(checkJob)"
+        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'check'"
+                   :disabled="!jobsKnown || isJobRunning(checkJob)"
                    @click="startCheck">
           {{ t('views.import.startPrecheck') }}
         </el-button>
         <span class="text-xs text-[#909399]">{{ t('views.import.precheckHint') }}</span>
       </div>
       <JobProgress
+          v-if="jobsKnown || checkJob"
           :job="checkJob"
           :issues="checkIssues"
           :channel="checkChannel"
@@ -142,13 +159,15 @@
     <!-- ============ 第 3 步：导入配置 ============ -->
     <div v-show="stepIndex === 2">
       <div class="flex items-center gap-3 mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'import'" :disabled="isJobRunning(importJob)"
+        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'import'"
+                   :disabled="!jobsKnown || isJobRunning(importJob)"
                    @click="startImport">
           {{ t('views.import.startImport') }}
         </el-button>
         <span class="text-xs text-[#909399]">{{ t('views.import.importHint') }}</span>
       </div>
       <JobProgress
+          v-if="jobsKnown || importJob"
           :job="importJob"
           :issues="importIssues"
           :channel="importChannel"
@@ -234,7 +253,8 @@
       </el-card>
 
       <div class="flex items-center gap-3 mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'publish'" :disabled="isJobRunning(publishJob)"
+        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'publish'"
+                   :disabled="!jobsKnown || isJobRunning(publishJob)"
                    @click="onStartPublishClick">
           {{ t('views.import.publish') }}
         </el-button>
@@ -255,6 +275,7 @@
       />
 
       <JobProgress
+          v-if="jobsKnown || publishJob"
           :job="publishJob"
           :issues="publishIssues"
           :channel="publishChannel"
@@ -313,7 +334,6 @@ import type {Job, ValidationIssue} from '@/types/job'
 import {readImportMode, TaskSteps, type ImportMode, type Task} from '@/types/task'
 import type {WorkspaceActionSource} from '@/types/tools'
 
-const EMPTY_JOBS: readonly Job[] = Object.freeze([])
 const {t, locale} = useI18n()
 
 interface GridApi {
@@ -391,6 +411,19 @@ const checkChannel = ref<JobChannelState | null>(null)
 const importChannel = ref<JobChannelState | null>(null)
 const publishChannel = ref<JobChannelState | null>(null)
 const publishConflict = ref<PublishConflictAsync | null>(null)
+/**
+ * 作业清单状态：只有**当前代次**的 `listJobs` 成功才是 `known`；默认与换任务后都是 `loading`，
+ * 读取失败为 `unknown`。三个启动按钮与所有 handler 创建入口只认 `known`（fail-closed）。
+ */
+type JobsListState = 'loading' | 'known' | 'unknown'
+
+/** 作业清单不 known 时的说明（失败原因；loading 时为 null）。 */
+const jobsLoadError = ref<string | null>(null)
+const jobsListState = ref<JobsListState>('loading')
+const jobsKnown = computed(() => jobsListState.value === 'known')
+const retryingJobs = ref(false)
+/** 清单请求序号：迟到的旧响应不得覆盖新一次请求的 known/unknown 结局。 */
+let jobsListRequestSeq = 0
 
 const staging = ref<StagingGroup[]>([])
 const stagingLoading = ref(false)
@@ -950,6 +983,10 @@ function resetTaskScopedState(): void {
   publishConflict.value = null
   staging.value = []
   stagingOpen.value = []
+  // 作业清单的“未知”是任务级事实：换任务后默认 loading，只有新任务的 listJobs 成功才 known。
+  jobsListRequestSeq += 1
+  jobsListState.value = 'loading'
+  jobsLoadError.value = null
   // 任务级 loading 标志（N1）：在途操作的 finally 有"仅同代次复位"的守卫，换任务后不会自己清；
   // 不在这里复位，新任务的页面上就是永久转圈的按钮（保存草稿/刷新暂存/发布…直到刷新页面）。
   jobStartOwners.clear()
@@ -959,32 +996,79 @@ function resetTaskScopedState(): void {
 }
 
 /** 恢复未完成的作业（刷新页面后仍能看到进度与明细）。 */
-async function resumeJobs(): Promise<void> {
+type JobsResumeOutcome = 'known' | 'unknown' | 'stale'
+
+async function resumeJobs(): Promise<JobsResumeOutcome> {
   if (taskId.value === null) {
-    return
+    return 'stale'
   }
   const generation = taskGeneration
-  const jobs = await jobsApi.listJobs(taskId.value).catch((error) => {
+  const forTask = taskId.value
+  const requestSeq = jobsListRequestSeq += 1
+  jobsListState.value = 'loading'
+  let jobs: Job[]
+  try {
+    jobs = await jobsApi.listJobs(forTask)
+  } catch (error) {
     logCaughtError(error, 'import-wizard:request')
-    return EMPTY_JOBS
-  })
+    if (isCurrentJobsRequest(generation, requestSeq, forTask)) {
+      jobsListState.value = 'unknown'
+      jobsLoadError.value = userFacingErrorText(error, t('views.import.msg.jobsListLoadFailed'))
+      return 'unknown'
+    }
+    return 'stale'
+  }
   // 旧任务的作业列表晚到：不得挂到新任务的作业面板，更不得为新任务登记旧作业的 watcher（I5）
-  if (generation !== taskGeneration) {
-    return
+  if (!isCurrentJobsRequest(generation, requestSeq, forTask)) {
+    return 'stale'
   }
   const latest = (type: 'PRECHECK' | 'IMPORT' | 'PUBLISH'): Job | undefined =>
       head(jobs.filter((job) => job.jobType === type))
-  const check = latest('PRECHECK')
-  if (check) {
-    await attachJob('check', check, generation)
+  try {
+    const check = latest('PRECHECK')
+    if (check) {
+      await attachJob('check', check, generation)
+    }
+    const importOne = latest('IMPORT')
+    if (importOne) {
+      await attachJob('import', importOne, generation)
+    }
+    const publish = latest('PUBLISH')
+    if (publish) {
+      await attachJob('publish', publish, generation)
+    }
+  } catch (error) {
+    logCaughtError(error, 'import-wizard:jobs-attach')
+    // 恢复未完成不等于“没有作业”：保持 unknown 并给出唯一重试入口，不能发布 known。
+    if (isCurrentJobsRequest(generation, requestSeq, forTask)) {
+      jobsListState.value = 'unknown'
+      jobsLoadError.value = t('views.import.msg.jobsAttachFailed')
+      return 'unknown'
+    }
+    return 'stale'
   }
-  const importOne = latest('IMPORT')
-  if (importOne) {
-    await attachJob('import', importOne, generation)
+  // 挂接是多个 await：期间换任务或被新清单请求取代时，本调用已作废。
+  // 不得发布 known（创建闸保持关闭），也不得把旧作业当成当前页面的恢复结果。
+  if (!isCurrentJobsRequest(generation, requestSeq, forTask)) {
+    return 'stale'
   }
-  const publish = latest('PUBLISH')
-  if (publish) {
-    await attachJob('publish', publish, generation)
+  jobsListState.value = 'known'
+  jobsLoadError.value = null
+  return 'known'
+}
+
+/** 本次清单调用是否仍是当前任务代次下的最新一次请求。 */
+function isCurrentJobsRequest(generation: number, requestSeq: number, forTask: string): boolean {
+  return generation === taskGeneration && requestSeq === jobsListRequestSeq && taskId.value === forTask
+}
+
+/** 作业清单未知时的唯一重试入口。 */
+async function retryJobs(): Promise<void> {
+  retryingJobs.value = true
+  try {
+    await resumeJobs()
+  } finally {
+    retryingJobs.value = false
   }
 }
 
@@ -1862,6 +1946,8 @@ interface JobStartOutcome {
   displayError?: string
   /** 本函数是否已经完成错误提示 */
   errorNotified?: boolean
+  /** 作业创建后按权威任务详情校正步骤的结局（未确认必须真实可见/进回执，不得回判作业失败） */
+  stepSync?: TaskSnapshotOutcome
 }
 
 /**
@@ -1877,6 +1963,25 @@ interface JobStartOutcome {
  */
 async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartOutcome> {
   const modelKind = kind === 'check' ? '预检查' : kind === 'import' ? '导入' : '发布'
+  if (!jobsKnown.value) {
+    // 权威作业状态尚不确定（读取中/读取失败）：不清空旧面板、不按“没有作业”放行新建。
+    if (jobsListState.value === 'loading') {
+      return {
+        job: null,
+        detached: false,
+        taskId: taskId.value,
+        error: `${modelKind}作业清单尚未读取完成，本次未启动新作业`,
+        displayError: t('views.import.msg.jobsLoadingBlocked')
+      }
+    }
+    return {
+      job: null,
+      detached: false,
+      taskId: taskId.value,
+      error: `${modelKind}作业状态未知，本次未启动新作业`,
+      displayError: t('views.import.msg.jobsUnknownBlocked', {reason: jobsLoadError.value ?? ''})
+    }
+  }
   if (jobStartOwners.has(kind)) {
     return {
       job: null,
@@ -1917,8 +2022,15 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
         attachError = `${modelKind}作业已创建，但本页未能跟踪，请勿重复发起`
         displayError = userFacingErrorText(error, t('api.error.safeUnknown'))
       }
+      // 作业已创建（服务端事实）：页面步骤按权威任务详情校正；未确认时如实提示，不回判作业失败。
+      const stepSync = generation === taskGeneration
+          ? await refreshTaskSnapshot(generation, forTask)
+          : 'unconfirmed'
+      if (generation === taskGeneration && stepSync === 'unconfirmed') {
+        ElMessage.warning(t('views.import.msg.jobStepUnconfirmed'))
+      }
       // 挂接期间也可能换了任务：返回值必须与真实归属一致（否则回执会说"在本页已启动"）
-      return {job, detached: generation !== taskGeneration, taskId: forTask, attachError, displayError}
+      return {job, detached: generation !== taskGeneration, taskId: forTask, attachError, displayError, stepSync}
     } catch (error) {
       if (created === null) {
         const displayError = userFacingErrorText(error, t('views.import.msg.jobStartFailed'))
@@ -1954,11 +2066,17 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
 }
 
 async function startCheck(): Promise<void> {
-  await startJob('check')
+  const outcome = await startJob('check')
+  if (!outcome.job && outcome.displayError && !outcome.errorNotified && outcome.taskId === taskId.value) {
+    ElMessage.warning(outcome.displayError)
+  }
 }
 
 async function startImport(): Promise<void> {
-  await startJob('import')
+  const outcome = await startJob('import')
+  if (!outcome.job && outcome.displayError && !outcome.errorNotified && outcome.taskId === taskId.value) {
+    ElMessage.warning(outcome.displayError)
+  }
 }
 
 /** 发布启动结局（按钮 / handler / 旧 run_job 三入口共用同一套确认语义）。 */
@@ -2169,17 +2287,25 @@ function beginWatchJob(
  * 实时读 `taskId.value` 会把 A 的状态写到 B 的任务位（`workspace.setTaskId(B, A 的状态)`），
  * 进而让 B 的 `isReadOnly` 判错（按钮消失/出现）。
  */
+/**
+ * 权威任务快照的校正结局。
+ *
+ * `unconfirmed` = 详情没读回 / currentStep 无法判定 / 任务已切换：调用方必须把它带进
+ * 可见提示或 AI 回执，不能把“没确认”说成“已同步”，也不能据此回判作业失败。
+ */
+type TaskSnapshotOutcome = 'synced' | 'unchanged' | 'unconfirmed'
+
 async function refreshTaskSnapshot(
     generation: number = taskGeneration,
     forTask: string | null = taskId.value
-): Promise<void> {
+): Promise<TaskSnapshotOutcome> {
   if (forTask === null) {
-    return
+    return 'unconfirmed'
   }
   try {
     const snapshot = await tasksApi.getTask(forTask)
     if (generation !== taskGeneration) {
-      return
+      return 'unconfirmed'
     }
     task.value = snapshot
     workspace.setTaskId(forTask, 'IMPORT')
@@ -2187,9 +2313,21 @@ async function refreshTaskSnapshot(
     // 与导出页同一口径：终态后刷新到的 COMPLETED/CANCELLED/FAILED 必须进工作区，
     // 否则下一轮预检与业务展示会使用过期事实。
     workspace.setTaskStatus(snapshot.status)
+    // 作业创建/完成后，页面步骤以权威任务详情的 currentStep 为准（后端在作业推进时写入）。
+    const stepFromServer = STEP_KEYS.indexOf(snapshot.currentStep as (typeof STEP_KEYS)[number])
+    if (stepFromServer < 0) {
+      return 'unconfirmed'
+    }
+    if (stepFromServer === stepIndex.value) {
+      return 'unchanged'
+    }
+    stepIndex.value = stepFromServer
+    workspace.setStep(STEP_KEYS[stepFromServer] ?? null)
+    return 'synced'
   } catch (error) {
     logCaughtError(error, 'import-wizard:request')
-    // 任务快照刷新失败不阻断作业结果的展示
+    // 任务快照刷新失败不阻断作业结果的展示，但结局必须如实标成“未确认”。
+    return 'unconfirmed'
   }
 }
 
@@ -2395,22 +2533,53 @@ function registerHandlers(): void {
         reason: `未同步：该作业属于任务 #${jobTaskId}，当前导入向导绑定的是任务 #${taskId.value ?? '（无）'}`
       }
     }
-    await resumeJobs()
+    // 入口固定任务/代次：resumeJobs 及其挂接是多个 await，期间页面可能已换任务。
+    const generation = taskGeneration
+    const forTask = taskId.value
+    const listOutcome = await resumeJobs()
+    if (generation !== taskGeneration || forTask !== taskId.value) {
+      return {
+        ok: false,
+        reason: `未同步：任务已切换，作业 #${jobId} 的同步未应用到当前页面，请重试`
+      }
+    }
+    if (listOutcome === 'unknown') {
+      // 清单没读回 = 作业同步状态未知；不得用“未找到”这种确定结论。
+      return {
+        ok: false,
+        reason: `未同步：导入作业清单读取失败（${jobsLoadError.value ?? '原因未知'}），作业 #${jobId} 的同步状态未知`
+      }
+    }
+    if (listOutcome === 'stale') {
+      return {
+        ok: false,
+        reason: `未同步：任务已切换或作业清单请求已更新，作业 #${jobId} 的同步状态未知，请重试`
+      }
+    }
     const bound = [checkJob.value, importJob.value, publishJob.value].find(
         (job) => job?.id !== undefined && String(job.id) === jobId
     )
     if (!bound) {
-      return {ok: false, reason: `已刷新导入作业列表（未在本任务的作业中找到 #${jobId}）`}
+      return {ok: false, reason: `已刷新导入作业清单（本任务中未找到作业 #${jobId}）`}
     }
-    // 终态：结果面刷一次（问题清单由 attachJob 按作业拉过；暂存行只在导入完成时才有内容）。
-    // 跑得快的小作业会在结果帧到达前就进入终态 ⇒ 不补这一次，页面会停在空进度上。
-    if (!isJobRunning(bound)) {
-      await refreshTaskSnapshot()
-      if (bound.jobType === 'IMPORT' && bound.status === 'COMPLETED') {
-        await loadStaging()
+    // 作业已在页面绑定：页面步骤/状态以权威任务详情为准（作业创建时后端已写入 currentStep）。
+    // 终态再补结果面（问题清单由 attachJob 按作业拉过；暂存行只在导入完成时才有内容）。
+    const stepState = await refreshTaskSnapshot(generation, forTask)
+    if (generation !== taskGeneration || forTask !== taskId.value) {
+      return {
+        ok: false,
+        reason: `未同步：任务已切换，作业 #${jobId} 的同步未应用到当前页面，请重试`
       }
     }
-    return `已同步${bound.jobType === 'PRECHECK' ? '预检查' : '导入'}作业 #${jobId}（${bound.status}）到导入向导`
+    if (!isJobRunning(bound) && bound.jobType === 'IMPORT' && bound.status === 'COMPLETED') {
+      await loadStaging()
+    }
+    const stepNote = stepState === 'unconfirmed'
+        ? '；页面步骤未能按任务详情确认（刷新后可恢复）'
+        : stepState === 'synced'
+            ? `；页面已同步到「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」`
+            : ''
+    return `已同步${bound.jobType === 'PRECHECK' ? '预检查' : '导入'}作业 #${jobId}（${bound.status}）到导入向导${stepNote}`
   })
 
   // AI 表格操作专项：当前激活编辑标签页的表格适配器（与导出向导同一套 `sheet.current` 契约）。
@@ -2596,7 +2765,7 @@ function registerHandlers(): void {
     if (note) {
       return note
     }
-    return `预检查作业 #${started.job.id} 已启动`
+    return `预检查作业 #${started.job.id} 已启动${stepSyncNote(started)}`
   })
 
   registerPageHandler('import.startImport', async () => {
@@ -2612,7 +2781,7 @@ function registerHandlers(): void {
     if (note) {
       return note
     }
-    return `导入作业 #${started.job.id} 已启动`
+    return `导入作业 #${started.job.id} 已启动${stepSyncNote(started)}`
   })
 
   registerPageHandler('import.startPublish', async () => {
@@ -2663,6 +2832,13 @@ function jobStartedNote(label: string, started: JobStartOutcome): { ok: true; re
     ok: true,
     result: `${label}作业 #${started.job.id ?? ''} 已建在${where}（${why}）。作业仍在后端继续，请勿重复发起。`
   }
+}
+
+/** 作业已启动但页面步骤未获权威确认时，回执必须如实带出（成功形，不回判失败）。 */
+function stepSyncNote(started: JobStartOutcome): string {
+  return started.job && !started.detached && started.stepSync === 'unconfirmed'
+      ? '；页面步骤未能按任务详情确认（刷新后可恢复）'
+      : ''
 }
 
 /**

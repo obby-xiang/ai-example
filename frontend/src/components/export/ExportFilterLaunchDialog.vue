@@ -67,7 +67,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
-import {isEqual} from 'lodash'
+import {cloneDeep, isEqual} from 'lodash'
 import {useI18n} from 'vue-i18n'
 import ExportFilterFields from './ExportFilterFields.vue'
 import ExportFilterForm from './ExportFilterForm.vue'
@@ -84,6 +84,11 @@ const props = withDefaults(defineProps<{
   /** 未取得权威值 = null：保持未初始化并禁止提交，不以 0 占位。 */
   revision?: string | null
   fingerprint?: string
+  /**
+   * 刷新前未提交的本地草稿。仅当服务端返回的 revision + fingerprint 与草稿信封一致时才采用；
+   * 不一致 = 服务端筛选方案已变化，草稿作废（emit `draftRejected` 让父级清存储）。
+   */
+  restoreDraft?: { values: ExportFilterItemInput[]; revision: string; fingerprint: string } | null
   inline?: boolean
   serverError?: string | null
   launchHandler?: (input: ExportJobInput) => Promise<unknown>
@@ -96,6 +101,7 @@ const props = withDefaults(defineProps<{
   currentValues: () => [],
   revision: null,
   fingerprint: '',
+  restoreDraft: null,
   inline: false,
   serverError: null,
   launchHandler: undefined,
@@ -108,6 +114,12 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:open': [value: boolean]
   'update:modelValue': [value: ExportFilterItemInput[]]
+  /** 用户编辑后的非空草稿（与服务端基线不同）；父级据此落浏览器镜像。 */
+  draftChanged: [draft: { values: ExportFilterItemInput[]; revision: string; fingerprint: string }]
+  /** 草稿已回到服务端基线（用户撤销干净）；父级据此清镜像。 */
+  draftCleared: []
+  /** 提供了 restoreDraft，但服务端 revision/fingerprint 已变化；父级据此清镜像。 */
+  draftRejected: []
   launched: [job: Job]
   confirmed: []
   cancel: [input?: ExportJobInput]
@@ -117,10 +129,13 @@ const {t} = useI18n()
 const dialogRef = ref<HTMLDialogElement | null>(null)
 const popperContainer = ref<HTMLElement | null>(null)
 const fieldsRef = ref<InstanceType<typeof ExportFilterFields> | null>(null)
-const draft = ref<ExportFilterItemInput[]>(props.currentValues.map((item) => ({
-  defCode: item.defCode,
-  conditions: {...item.conditions}
-})))
+function cloneItems(items: readonly ExportFilterItemInput[]): ExportFilterItemInput[] {
+  return cloneDeep(items as ExportFilterItemInput[])
+}
+
+const draft = ref<ExportFilterItemInput[]>(cloneItems(props.currentValues))
+/** 服务端返回（或父级提供）的权威值：草稿与它相等即视为“没有未提交编辑”。 */
+const baselineValues = ref<ExportFilterItemInput[]>(cloneItems(props.currentValues))
 const activeSchema = ref<ExportFilterSchema[]>(props.schema ?? [])
 const schemaGeneration = ref(0)
 const activeRevision = ref<string | null>(props.revision ?? null)
@@ -145,10 +160,8 @@ watch(() => props.open, (open) => {
 watch(() => props.taskId, () => {
   schemaLoaded = props.schema !== undefined
   activeSchema.value = props.schema ?? []
-  draft.value = props.currentValues.map((item) => ({
-    defCode: item.defCode,
-    conditions: {...item.conditions}
-  }))
+  baselineValues.value = cloneItems(props.currentValues)
+  draft.value = cloneItems(props.currentValues)
   activeRevision.value = props.revision ?? null
   activeFingerprint.value = props.fingerprint
   launchError.value = ''
@@ -170,16 +183,29 @@ watch(
       }
       schemaLoaded = schema !== undefined
       activeSchema.value = schema ?? []
-      draft.value = currentValues.map((item) => ({
-        defCode: item.defCode,
-        conditions: {...item.conditions}
-      }))
+      baselineValues.value = cloneItems(currentValues)
+      draft.value = cloneItems(currentValues)
       activeRevision.value = revision ?? null
       activeFingerprint.value = fingerprint
       launchError.value = ''
     }
 )
-watch(draft, (value) => emit('update:modelValue', value), {deep: true})
+watch(draft, (value) => {
+  emit('update:modelValue', value)
+  const revision = activeRevision.value
+  if (revision === null) {
+    return
+  }
+  if (isEqual(value, baselineValues.value)) {
+    emit('draftCleared')
+    return
+  }
+  emit('draftChanged', {
+    values: cloneDeep(value),
+    revision,
+    fingerprint: activeFingerprint.value
+  })
+}, {deep: true})
 
 async function initializeSchema(): Promise<void> {
   if (schemaLoaded || props.schema !== undefined || props.inline) {
@@ -194,8 +220,19 @@ async function initializeSchema(): Promise<void> {
       return
     }
     activeSchema.value = response.schema
-    draft.value = response.currentValues
-    activeRevision.value = response.revision ?? null
+    baselineValues.value = cloneItems(response.currentValues)
+    const revision = response.revision ?? null
+    const restore = props.restoreDraft
+    if (restore !== null && revision === restore.revision && response.fingerprint === restore.fingerprint) {
+      draft.value = cloneItems(restore.values)
+    } else {
+      draft.value = cloneItems(response.currentValues)
+      if (restore !== null) {
+        // 服务端筛选方案已变化：草稿不再适用，回落到权威值并让父级清镜像。
+        emit('draftRejected')
+      }
+    }
+    activeRevision.value = revision
     activeFingerprint.value = response.fingerprint
     schemaLoaded = true
     launchError.value = ''

@@ -197,15 +197,10 @@
                 v-else-if="field.type === 'multi_select' && isInteractiveSelection(field)"
                 :data-testid="`gf-selection-${field.key}`"
                 class="m-0 min-w-0 border-0 p-0"
+                :aria-label="fieldLabel(field)"
                 :aria-invalid="fieldIssues(field).length > 0"
                 :aria-describedby="describedBy(field)"
             >
-              <legend
-                  class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
-                  :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
-              >
-                {{ fieldLabel(field) }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
-              </legend>
               <DefSelector
                   :model-value="multiValues(field)"
                   :defs="selectionRowsFor()"

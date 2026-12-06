@@ -122,7 +122,11 @@
       v-if="filterLaunchOpen && taskId !== null"
       :open="filterLaunchOpen"
       :task-id="taskId"
-      @update:open="filterLaunchOpen = $event"
+      :restore-draft="restoredFilterDraft"
+      @update:open="onFilterDialogOpenChanged"
+      @draft-changed="onFilterDraftChanged"
+      @draft-cleared="onFilterDraftCleared"
+      @draft-rejected="onFilterDraftRejected"
       @launched="onFilterLaunched"
   />
 </template>
@@ -154,6 +158,7 @@ import {useTaskStore} from '@/stores/task'
 import {registerPageHandler, unregisterPageHandler, useWorkspaceStore} from '@/stores/workspace'
 import {noteAiPage, registerAiRegion, unregisterAiRegion} from '@/utils/ai-regions'
 import type {ConfigDefinition, ConfigField} from '@/types/definition'
+import type {ExportFilterItemInput} from '@/types/export-filter'
 import type {Job, ValidationIssue} from '@/types/job'
 import {readSelectionInitialized, TaskSteps, type Task, type TaskFile} from '@/types/task'
 import {type WorkspaceActionSource} from '@/types/tools'
@@ -181,6 +186,7 @@ import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {confirmIrreversible} from '@/utils/confirm-irreversible'
 import {uiAbandonGuard, isUiAbandoned, uiAbandonedReply, uiStepAbandonedReply} from '@/utils/ui-lifetime'
+import {clearWizardDraft, loadWizardDraft, saveWizardDraft} from '@/utils/wizard-drafts'
 
 const {t, locale} = useI18n()
 
@@ -236,6 +242,8 @@ const selectedDefs = ref<string[]>([])
  * 默认全选**不**置真，也不写库。显式空集因此能在刷新后保持为空，而不会被再次默认全选。
  */
 const selectionInitialized = ref(false)
+/** 最近一次服务端确认的选中集快照：浏览器镜像据此判断“pending 是否仍建立在该权威之上”。 */
+const confirmedSelection = ref<string[]>([])
 /**
  * 任务详情是否已**应用**到本页（选中集 / 步骤 / 状态已按服务端事实恢复并 `enterPage`）。
  *
@@ -249,6 +257,16 @@ const selectionInitialized = ref(false)
 const taskDetailReady = ref(false)
 const persisting = ref(false)
 const filterLaunchOpen = ref(false)
+/**
+ * 刷新后待恢复的未提交筛选草稿（弹窗重新打开时传给 dialog 做 revision/fingerprint 校验）。
+ *
+ * 只在内存里传递一次；真正落盘的是 {@link onFilterDraftChanged} 写入的 sessionStorage 镜像。
+ */
+const restoredFilterDraft = ref<{
+  values: ExportFilterItemInput[]
+  revision: string
+  fingerprint: string
+} | null>(null)
 const savingFiles = ref(false)
 
 /**
@@ -498,6 +516,103 @@ function sameCodeSnapshot(left: readonly string[], right: readonly string[]): bo
   return left.length === right.length && left.every((code, index) => code === right[index])
 }
 
+/** 集合比较（顺序不敏感）：镜像里的 confirmed 与任务 items 顺序可能不同。 */
+function sameCodeSet(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) {
+    return false
+  }
+  const rightSet = new Set(right)
+  return left.every((code) => rightSet.has(code))
+}
+
+/** 浏览器镜像里的一笔“未确认选择”。 */
+interface SelectionDraftValue {
+  confirmed: string[]
+  pending: string[]
+}
+
+/**
+ * 用户本地改选后**立即**写镜像（不等 500ms 防抖，也不等在途请求）：
+ * 刷新发生在任何一个窗口里，恢复的都是用户最后看到的选择。
+ */
+function saveSelectionDraft(forTask: string, pending: readonly string[]): void {
+  const saved = saveWizardDraft<SelectionDraftValue>('export-selection', forTask, {
+    confirmed: [...confirmedSelection.value],
+    pending: [...pending]
+  })
+  reportDraftMirrorWrite(saved)
+}
+
+/**
+ * 草稿镜像写入失败只提示一次（同一页面），避免每次键入重复打扰；写入成功后重新武装。
+ * 提示的是“刷新可能无法恢复”，不宣称草稿已保存。
+ */
+const draftMirrorWarned = ref(false)
+
+function reportDraftMirrorWrite(saved: boolean): void {
+  if (saved) {
+    draftMirrorWarned.value = false
+    return
+  }
+  if (draftMirrorWarned.value) {
+    return
+  }
+  draftMirrorWarned.value = true
+  ElMessage.warning(t('views.export.msg.draftMirrorUnavailable'))
+}
+
+/**
+ * 服务端确认后的镜像收口：确认快照前进；页面已无更晚编辑则清镜像，否则保留“仍待确认”的最新编辑。
+ *
+ * 服务端始终是唯一权威，镜像只是防刷新的本地兜底，不能反过来覆盖已确认值。
+ */
+function recordSelectionConfirmed(
+    forTask: string,
+    savedCodes: readonly string[],
+    currentCodes: readonly string[]
+): void {
+  if (forTask !== taskId.value) {
+    return
+  }
+  confirmedSelection.value = [...savedCodes]
+  if (sameCodeSet(savedCodes, currentCodes)) {
+    clearWizardDraft('export-selection', forTask)
+    return
+  }
+  saveSelectionDraft(forTask, currentCodes)
+}
+
+/**
+ * 刷新恢复：仅当镜像里的 confirmed 与服务端快照一致时采用 pending。
+ *
+ * 服务端已被别处（另一页签 / AI）改动 ⇒ 以服务端为准并丢弃镜像。显式空集（`pending: []`）
+ * 原样恢复，不会被默认全选覆盖。
+ */
+function readRestoredSelection(serverCodes: readonly string[]): string[] | null {
+  const forTask = taskId.value
+  if (forTask === null) {
+    return null
+  }
+  const envelope = loadWizardDraft<Partial<SelectionDraftValue>>('export-selection', forTask)
+  if (envelope === null) {
+    return null
+  }
+  const confirmed = envelope.value?.confirmed
+  const pending = envelope.value?.pending
+  const valid = Array.isArray(confirmed) && Array.isArray(pending)
+      && confirmed.every((code) => typeof code === 'string')
+      && pending.every((code) => typeof code === 'string')
+  if (!valid) {
+    clearWizardDraft('export-selection', forTask)
+    return null
+  }
+  if (!sameCodeSet(confirmed as string[], serverCodes)) {
+    clearWizardDraft('export-selection', forTask)
+    return null
+  }
+  return [...(pending as string[])]
+}
+
 /** 串行化改选保存；每个排队项固定 task + 代次 + 编码快照。 */
 let selectionSaveChain: Promise<void> = Promise.resolve()
 
@@ -530,6 +645,8 @@ async function persistSelectionSnapshot(
     }
 
     const savedCodes = [...snapshot.codes]
+    // 服务端已确认：镜像的 confirmed 基线前进（若仍有更晚编辑，镜像保留最新 pending）。
+    recordSelectionConfirmed(snapshot.taskId, savedCodes, [...selectedDefs.value])
     // 每个 await 之后再取页面最新值：getTask 期间用户仍可能继续编辑。
     const stateAfter = (): { currentCodes: string[]; hasLaterEdits: boolean } => {
       const currentCodes = [...selectedDefs.value]
@@ -686,13 +803,16 @@ async function waitForSelectionSave(): Promise<void> {
  * 置真后走防抖真实保存；保存失败保留本地编辑并警告（见 `persistStepData`）。
  */
 function onUserSelectionChanged(codes: readonly string[]): void {
-  if (isReadOnly.value || taskId.value === null) {
+  const forTask = taskId.value
+  if (isReadOnly.value || forTask === null) {
     return
   }
   selectedDefs.value = [...codes]
   selectionInitialized.value = true
   workspace.setSelectionInitialized(true)
   syncSelectedDefsToWorkspace()
+  // 刷新兜底：先落本地镜像，再等 500ms 防抖真正落库。
+  saveSelectionDraft(forTask, codes)
   scheduleSelectionSave()
 }
 
@@ -937,8 +1057,14 @@ let inFlightTaskLoad: { generation: number; taskId: string; promise: Promise<Tas
 
 function restoreExportTaskState(loaded: Task): void {
   task.value = loaded
-  selectedDefs.value = (loaded.items ?? []).map((item) => item.defCode)
-  selectionInitialized.value = readSelectionInitialized(loaded) || selectedDefs.value.length > 0
+  const serverCodes = (loaded.items ?? []).map((item) => item.defCode)
+  confirmedSelection.value = [...serverCodes]
+  // 刷新前未确认的选择：服务端仍是同一快照时恢复；服务端已变化则以服务端为准。
+  const pendingCodes = readRestoredSelection(serverCodes)
+  selectedDefs.value = pendingCodes ?? serverCodes
+  selectionInitialized.value = pendingCodes !== null
+      || readSelectionInitialized(loaded)
+      || selectedDefs.value.length > 0
   const restoredStep = STEP_KEYS.indexOf(loaded.currentStep as (typeof STEP_KEYS)[number])
   stepIndex.value = restoredStep >= 0 ? restoredStep : 0
   workspace.enterPage({
@@ -951,6 +1077,118 @@ function restoreExportTaskState(loaded: Task): void {
     selectedDefs: [...selectedDefs.value],
     selectionInitialized: selectionInitialized.value
   })
+  restoreFilterDraftIfDue()
+}
+
+/**
+ * 刷新后恢复未提交的筛选弹窗草稿。
+ *
+ * <p>只在“任务仍停在第 1 步且可编辑”时重开弹窗：已结束/只读任务的草稿没有可提交的落点，
+ * 直接清掉，避免残留一份永远用不上的敏感输入。服务端 revision/fingerprint 是否仍然匹配
+ * 由弹窗在取得 schema 后判定（不匹配会 `draftRejected`，这里随之清理）。
+ */
+function restoreFilterDraftIfDue(): void {
+  restoredFilterDraft.value = null
+  const forTask = taskId.value
+  if (forTask === null) {
+    return
+  }
+  const envelope = loadWizardDraft<ExportFilterItemInput[]>('export-filter', forTask)
+  if (envelope === null || !Array.isArray(envelope.value)) {
+    return
+  }
+  const revision = envelope.revision
+  const fingerprint = envelope.fingerprint
+  if (typeof revision !== 'string' || revision === '' || typeof fingerprint !== 'string' || fingerprint === '') {
+    clearWizardDraft('export-filter', forTask)
+    return
+  }
+  if (isReadOnly.value || stepIndex.value !== 0) {
+    clearWizardDraft('export-filter', forTask)
+    return
+  }
+  restoredFilterDraft.value = {values: envelope.value, revision, fingerprint}
+  filterLaunchOpen.value = true
+}
+
+function onFilterDraftChanged(draft: {
+  values: ExportFilterItemInput[]
+  revision: string
+  fingerprint: string
+}): void {
+  const forTask = taskId.value
+  if (forTask === null) {
+    return
+  }
+  // 写失败（隐私模式/配额）只提示一次“刷新可能无法恢复”，不宣称草稿已保存。
+  reportDraftMirrorWrite(saveWizardDraft('export-filter', forTask, draft.values, {
+    revision: draft.revision,
+    fingerprint: draft.fingerprint
+  }))
+}
+
+function onFilterDraftCleared(): void {
+  const forTask = taskId.value
+  if (forTask !== null) {
+    clearWizardDraft('export-filter', forTask)
+  }
+}
+
+function onFilterDraftRejected(): void {
+  restoredFilterDraft.value = null
+  onFilterDraftCleared()
+}
+
+/**
+ * 弹窗关闭：取消与成功启动都应丢弃草稿；两者都不再有“未提交编辑”。
+ *
+ * 任务切换导致的卸载不走这里（`resetTaskScopedState` 只清内存引用），
+ * 旧任务的草稿因键带 taskId 而保留，回到旧任务时仍可恢复。
+ */
+function onFilterDialogOpenChanged(open: boolean): void {
+  filterLaunchOpen.value = open
+  if (!open) {
+    restoredFilterDraft.value = null
+    onFilterDraftCleared()
+  }
+}
+
+/**
+ * 作业创建/同步后按权威任务详情校正页面步骤。
+ *
+ * <p>服务端在创建导出作业时写入 `currentStep`；页面不能停在旧步骤假装“还没开始”。
+ * 详情请求失败只意味着本次校正未确认 —— 作业本身已绑定，不得回判成作业同步失败。
+ *
+ * @returns `synced` 页面步骤已改；`unchanged` 与服务端一致；`unconfirmed` 未能确认（详情失败/任务切换）
+ */
+async function syncStepFromAuthoritativeTask(
+    generation: number
+): Promise<'synced' | 'unchanged' | 'unconfirmed'> {
+  const forTask = taskId.value
+  if (forTask === null) {
+    return 'unconfirmed'
+  }
+  let refreshed: Task
+  try {
+    refreshed = await tasksApi.getTask(forTask)
+  } catch (error) {
+    logCaughtError(error, 'export-wizard:sync-job-step')
+    return 'unconfirmed'
+  }
+  if (generation !== taskGeneration || forTask !== taskId.value) {
+    return 'unconfirmed'
+  }
+  task.value = refreshed
+  const index = STEP_KEYS.indexOf(refreshed.currentStep as (typeof STEP_KEYS)[number])
+  if (index < 0) {
+    return 'unconfirmed'
+  }
+  if (index === stepIndex.value) {
+    return 'unchanged'
+  }
+  stepIndex.value = index
+  workspace.setStep(STEP_KEYS[index] ?? null)
+  return 'synced'
 }
 
 async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
@@ -987,6 +1225,15 @@ async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
   restoreExportTaskState(loaded)
   taskDetailReady.value = true
   await resumeJobs()
+  // 恢复作业后才知道的只读结局（如 COMPLETED + 已完成导出作业）：已结束任务不能再提交筛选，
+  // 关掉自动重开的弹窗并清掉没有落点的草稿。
+  if (isReadOnly.value && filterLaunchOpen.value && restoredFilterDraft.value !== null) {
+    filterLaunchOpen.value = false
+    restoredFilterDraft.value = null
+    if (taskId.value !== null) {
+      clearWizardDraft('export-filter', taskId.value)
+    }
+  }
   if (generation !== taskGeneration) {
     return {taskOk: false, filesOk: false}
   }
@@ -1162,6 +1409,9 @@ async function retryLoadLists(): Promise<void> {
  */
 function resetTaskScopedState(): void {
   filterLaunchOpen.value = false
+  restoredFilterDraft.value = null
+  confirmedSelection.value = []
+  draftMirrorWarned.value = false
   // 换任务：旧任务的待触发防抖一律作废，不能在新任务上保存旧任务的选择。
   cancelScheduledSelectionSave()
   taskGeneration += 1
@@ -1498,14 +1748,24 @@ async function onFilterLaunched(job: Job): Promise<void> {
     return
   }
   const generation = taskGeneration
-  stepIndex.value = 1
-  workspace.setStep(STEP_KEYS[1])
   jobBatch.value += 1
   const attached = await canAttachJob(job, generation)
   if (!attached || generation !== taskGeneration) {
     return
   }
-  void ensureStepLoaded(1)
+  // 先按权威任务详情收口步骤；详情未确认时才保留本页可见的导出步并明确告知未确认。
+  const stepState = await syncStepFromAuthoritativeTask(generation)
+  if (generation !== taskGeneration) {
+    return
+  }
+  if (stepState === 'unconfirmed') {
+    stepIndex.value = 1
+    workspace.setStep(STEP_KEYS[1])
+    ElMessage.warning(t('views.export.msg.jobStepUnconfirmed'))
+  }
+  if (stepIndex.value === 1) {
+    void ensureStepLoaded(1)
+  }
   // 后台对账：服务端在建作业事务内已写 EXPORT；刷新任务快照与结果面。
   void loadTask().catch((error) => {
     logCaughtError(error, 'export-wizard:request')
@@ -2546,10 +2806,17 @@ function registerHandlers(): void {
     if (!await canAttachJob(job, generation)) {
       return {ok: false, reason: '未同步：任务已切换或作业未绑定到当前导出向导'}
     }
+    // 作业已绑定；页面步骤以服务端任务详情为准（作业创建时后端已写入 EXPORT）。
+    const stepState = await syncStepFromAuthoritativeTask(generation)
     if (job.status === 'COMPLETED') {
       await refreshResults()
     }
-    return `已同步导出作业 #${jobId}（${job.status}）到导出向导`
+    const stepNote = stepState === 'synced'
+        ? `，页面已同步到「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」`
+        : stepState === 'unchanged'
+            ? `，页面步骤保持「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」`
+            : '，页面步骤未能按任务详情校正（作业本身已绑定，刷新后可恢复）'
+    return `已同步导出作业 #${jobId}（${job.status}）到导出向导${stepNote}`
   })
 
   // 补丁②：AI 工作区动作 confirm_step 的页面实现（推进到下一步；与用户点「下一步」同路径）
@@ -2636,6 +2903,8 @@ function registerHandlers(): void {
     selectedDefs.value = snapshotCodes
     selectionInitialized.value = true
     workspace.setSelectionInitialized(true)
+    // 与用户手点同一条刷新兜底：AI 改选先落镜像，再等真实保存确认。
+    saveSelectionDraft(forTask, snapshotCodes)
     // AI 走的是 handler 分支（`runPageHandler` 无 store 副作用），必须显式收敛；
     // 用 'AI' 保住来源（watch 随后比较已相等 ⇒ 短路，不会多记一条"界面"假动作）。
     syncSelectedDefsToWorkspace('AI')

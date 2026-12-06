@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ElMessage } from 'element-plus'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import { executeFrontendTool, PAGE_HANDLER_OPEN_EXPORT_EDITOR } from '@/utils/frontend-tools'
-import { useWorkspaceStore } from '@/stores/workspace'
+import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
 
 const routeHolder = vi.hoisted(() => ({ route: null as unknown as { query: { taskId: string } } }))
 const api = vi.hoisted(() => ({
@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   downloadFile: vi.fn(),
   listJobs: vi.fn(),
   getIssues: vi.fn(),
+  getJob: vi.fn(),
   listDefinitions: vi.fn(),
   saveBlob: vi.fn(),
   downloadBlob: vi.fn()
@@ -47,7 +48,7 @@ vi.mock('@/components/TaskWizard.vue', async () => {
   return { default: defineComponent({ name: 'TaskWizard', setup: () => () => null }) }
 })
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
-vi.mock('@/api/jobs', () => ({ jobsApi: { listJobs: api.listJobs, getIssues: api.getIssues } }))
+vi.mock('@/api/jobs', () => ({ jobsApi: { listJobs: api.listJobs, getIssues: api.getIssues, getJob: api.getJob } }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
 vi.mock('@/api/http', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
@@ -231,5 +232,59 @@ describe('下载与编辑器在 persist 失败时 fail-closed', () => {
     expect(String(execution.result)).toContain('导出文件清单读取失败')
     expect(String(execution.result)).toContain('未触发下载')
     expect(api.downloadBlob).not.toHaveBeenCalled()
+  })
+})
+
+describe('export.syncJob 按权威任务详情同步步骤', () => {
+  const completedJob = {
+    id: 42,
+    taskId: 7,
+    jobType: 'EXPORT',
+    status: 'COMPLETED',
+    progress: 1,
+    total: 1,
+    errorCount: 0,
+    warningCount: 0,
+    items: []
+  }
+
+  it('作业详情与任务 currentStep 已推进时，页面同步到导出步', async () => {
+    await mountWizard()
+    useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 7 })
+    api.getJob.mockResolvedValue(completedJob)
+    api.getTask.mockResolvedValue({ ...TASK_7, currentStep: 'EXPORT' })
+
+    const reply = await getPageHandler('export.syncJob')?.({ taskId: 7, jobId: 42 })
+    await flushPromises()
+
+    expect(typeof reply).toBe('string')
+    expect(String(reply)).toContain('已同步导出作业 #42')
+    expect(String(reply)).toContain('页面已同步到')
+    expect(useWorkspaceStore().step).toBe('EXPORT')
+    // 作业确实已绑进本页（canAttachJob 按作业拉问题清单），不是只换了步骤。
+    expect(api.getIssues).toHaveBeenCalledWith(42)
+  })
+
+  it('任务详情校正失败时如实说明，不把已绑定作业说成失败', async () => {
+    await mountWizard()
+    api.getJob.mockResolvedValue(completedJob)
+    api.getTask.mockRejectedValue(new Error('GET /tasks/7 500'))
+
+    const reply = await getPageHandler('export.syncJob')?.({ taskId: 7, jobId: 42 })
+    await flushPromises()
+
+    expect(typeof reply).toBe('string')
+    expect(String(reply)).toContain('已同步导出作业 #42')
+    expect(String(reply)).toContain('页面步骤未能按任务详情校正')
+  })
+
+  it('作业归属不符时返回结构化失败，不静默成功', async () => {
+    await mountWizard()
+    api.getJob.mockResolvedValue({ ...completedJob, taskId: 8 })
+
+    const reply = await getPageHandler('export.syncJob')?.({ taskId: 7, jobId: 42 })
+
+    expect(reply).toMatchObject({ ok: false })
+    expect(String((reply as { reason?: string }).reason ?? '')).toContain('未同步')
   })
 })

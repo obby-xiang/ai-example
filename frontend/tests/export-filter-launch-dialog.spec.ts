@@ -8,8 +8,10 @@ import ConditionForm from '@/components/wizard/ConditionForm.vue'
 import type { ExportFilterItemInput, ExportFilterOption, ExportFilterSchema, ExportFilterSchemaResponse, TaxUnitOption } from '@/types/export-filter'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import ExportFilterFields from '@/components/export/ExportFilterFields.vue'
-import { ElOption, ElSelect } from 'element-plus'
+import { ElMessage, ElOption, ElSelect } from 'element-plus'
 import { ApiError } from '@/api/http'
+import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
+import { saveWizardDraft, wizardDraftKey } from '@/utils/wizard-drafts'
 
 const api = vi.hoisted(() => ({
   options: vi.fn(),
@@ -1123,5 +1125,193 @@ describe('ExportWizardView fixed filter launch', () => {
     await flushPromises()
     expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(false)
     expect(wizardApi.createJob).not.toHaveBeenCalled()
+  })
+
+  /** 装载完整导出向导（真弹窗、真表单）；身份由用例自行安装。 */
+  function mountWizard() {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    return mount(ExportWizardView, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia],
+        stubs: {
+          DefSelector: true,
+          ConditionForm: true,
+          'el-alert': true,
+          'el-empty': true,
+          'el-card': true,
+          'el-divider': true,
+          'el-checkbox': true,
+          'el-checkbox-group': true,
+          'el-tab-pane': true,
+          'el-tabs': true,
+          'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' }
+        }
+      }
+    })
+  }
+
+  function selectDefsTask() {
+    return {
+      id: 7,
+      type: 'EXPORT',
+      title: '导出任务',
+      status: 'ACTIVE',
+      currentStep: 'SELECT_DEFS',
+      items: [{ taskId: '7', defCode: 'CURRENCY', sortOrder: 1, status: 'READY' }]
+    }
+  }
+
+  function installDraftIdentity() {
+    sessionStorage.clear()
+    resetAiIdentityCache()
+    writeAiIdentity({ tenantId: 7, userId: 71 })
+  }
+
+  it('restores an unsubmitted manual filter draft after refresh and reopens the dialog', async () => {
+    installDraftIdentity()
+    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    api.schema.mockResolvedValue({
+      schema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: '4',
+      fingerprint: 'fp-frozen'
+    })
+
+    const first = mountWizard()
+    await flushPromises()
+    first.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+    await flushPromises()
+    await first.get('[data-testid="filter-CURRENCY-code"]').setValue('USD')
+    await flushPromises()
+
+    const key = wizardDraftKey('export-filter', '7')
+    expect(key).not.toBeNull()
+    expect(sessionStorage.getItem(key ?? '')).toContain('USD')
+    first.unmount()
+
+    const refreshed = mountWizard()
+    await flushPromises()
+    await flushPromises()
+    expect(refreshed.findComponent(ExportFilterLaunchDialog).exists()).toBe(true)
+    expect((refreshed.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value)
+        .toBe('USD')
+  })
+
+  it('discards a restored draft when the server revision changed', async () => {
+    installDraftIdentity()
+    const key = wizardDraftKey('export-filter', '7')
+    expect(key).not.toBeNull()
+    saveWizardDraft('export-filter', '7', [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }], {
+      revision: '3',
+      fingerprint: 'fp-old'
+    })
+    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    api.schema.mockResolvedValue({
+      schema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: '4',
+      fingerprint: 'fp-frozen'
+    })
+
+    const wrapper = mountWizard()
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(true)
+    expect((wrapper.get('[data-testid="filter-CURRENCY-code"]').element as HTMLInputElement).value).toBe('')
+    expect(sessionStorage.getItem(key ?? '')).toBeNull()
+  })
+
+  it('clears the manual filter draft when the dialog is cancelled', async () => {
+    installDraftIdentity()
+    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    api.schema.mockResolvedValue({
+      schema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: '4',
+      fingerprint: 'fp-frozen'
+    })
+
+    const wrapper = mountWizard()
+    await flushPromises()
+    wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+    await flushPromises()
+    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('USD')
+    await flushPromises()
+    const key = wizardDraftKey('export-filter', '7')
+    expect(sessionStorage.getItem(key ?? '')).toContain('USD')
+
+    await wrapper.get('[data-testid="export-filter-cancel"]').trigger('click')
+    await flushPromises()
+    expect(sessionStorage.getItem(key ?? '')).toBeNull()
+  })
+
+  it('草稿存储不可用时只提示一次，不谎称已保存', async () => {
+    installDraftIdentity()
+    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    api.schema.mockResolvedValue({
+      schema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: '4',
+      fingerprint: 'fp-frozen'
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    try {
+      const wrapper = mountWizard()
+      await flushPromises()
+      wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+      await flushPromises()
+
+      await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('USD')
+      await flushPromises()
+      await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('EUR')
+      await flushPromises()
+
+      const warnings = (ElMessage.warning as unknown as { mock: { calls: unknown[][] } }).mock.calls
+          .map((call) => String(call[0] ?? ''))
+      expect(warnings.filter((text) => text.includes('无法暂存')).length).toBe(1)
+    } finally {
+      setItem.mockRestore()
+    }
+  })
+
+  it('clears the manual filter draft after a successful launch', async () => {
+    installDraftIdentity()
+    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    api.schema.mockResolvedValue({
+      schema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: '4',
+      fingerprint: 'fp-frozen'
+    })
+    api.launch.mockResolvedValue({
+      id: 19,
+      taskId: '7',
+      jobType: 'EXPORT',
+      status: 'COMPLETED',
+      progress: 1,
+      total: 1,
+      errorCount: 0,
+      warningCount: 0,
+      items: []
+    })
+
+    const wrapper = mountWizard()
+    await flushPromises()
+    wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+    await flushPromises()
+    await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('USD')
+    await flushPromises()
+    const key = wizardDraftKey('export-filter', '7')
+    expect(sessionStorage.getItem(key ?? '')).toContain('USD')
+
+    await wrapper.get('[data-testid="export-filter-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.launch).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem(key ?? '')).toBeNull()
   })
 })

@@ -9,6 +9,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
+import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
+import { loadWizardDraft, saveWizardDraft } from '@/utils/wizard-drafts'
 
 const routeHolder = vi.hoisted(() => ({ route: null as unknown as { query: { taskId: string } } }))
 const api = vi.hoisted(() => ({
@@ -226,3 +228,95 @@ describe('#1 选择保存串行链', () => {
 function wrapperFor(): VueWrapper {
   return mounted[mounted.length - 1] as VueWrapper
 }
+
+function installDraftIdentity(): void {
+  sessionStorage.clear()
+  resetAiIdentityCache()
+  writeAiIdentity({tenantId: 7, userId: 71})
+}
+
+function selectedModelValue(wrapper: VueWrapper): unknown {
+  return wrapper.findComponent({name: 'DefSelector'}).props('modelValue')
+}
+
+describe('#4 选择 pending 镜像（500ms 防抖 / 在途请求期刷新）', () => {
+  it('500ms 防抖窗口内刷新：未保存的选择从镜像恢复', async () => {
+    installDraftIdentity()
+    const first = await mountWizard()
+    expect(selectedModelValue(first)).toEqual(['DEF_A'])
+
+    selectSelection(first, ['DEF_A', 'DEF_B'])
+    await flushPromises()
+    expect(api.selectDefs).not.toHaveBeenCalled()
+
+    first.unmount()
+    const refreshed = await mountWizard()
+    expect(api.selectDefs).not.toHaveBeenCalled()
+    expect(selectedModelValue(refreshed)).toEqual(['DEF_A', 'DEF_B'])
+  })
+
+  it('保存请求在途期间刷新：仍恢复最新未确认选择', async () => {
+    installDraftIdentity()
+    const first = await mountWizard()
+    vi.useFakeTimers()
+    const inFlight = deferred<unknown>()
+    api.selectDefs.mockImplementationOnce(() => inFlight.promise)
+
+    selectSelection(first, ['DEF_A', 'DEF_B'])
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(600)
+    await flushPromises()
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['DEF_A', 'DEF_B'])
+
+    first.unmount()
+    vi.useRealTimers()
+    const refreshed = await mountWizard()
+    expect(selectedModelValue(refreshed)).toEqual(['DEF_A', 'DEF_B'])
+  })
+
+  it('刷新时服务端选择已变化：以服务端为准并丢弃镜像', async () => {
+    installDraftIdentity()
+    saveWizardDraft('export-selection', '7', {
+      confirmed: ['DEF_A'],
+      pending: ['DEF_A', 'DEF_B']
+    })
+    api.getTask.mockImplementation((id: string) => Promise.resolve(task(String(id), ['DEF_C'])))
+
+    const refreshed = await mountWizard()
+    expect(selectedModelValue(refreshed)).toEqual(['DEF_C'])
+    expect(loadWizardDraft('export-selection', '7')).toBeNull()
+  })
+
+  it('保存确认后清镜像：刷新不再恢复已确认的旧 pending', async () => {
+    installDraftIdentity()
+    const first = await mountWizard()
+    vi.useFakeTimers()
+    selectSelection(first, ['DEF_A', 'DEF_B'])
+    await flushPromises()
+    // 确认前：镜像里明确留着未确认的选择。
+    expect(loadWizardDraft('export-selection', '7')).not.toBeNull()
+
+    await vi.advanceTimersByTimeAsync(600)
+    await flushPromises()
+
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['DEF_A', 'DEF_B'])
+    expect(loadWizardDraft('export-selection', '7')).toBeNull()
+
+    first.unmount()
+    vi.useRealTimers()
+    const refreshed = await mountWizard()
+    expect(selectedModelValue(refreshed)).toEqual(['DEF_A'])
+  })
+
+  it('显式空集在防抖窗口内刷新后仍为空，不被默认全选覆盖', async () => {
+    installDraftIdentity()
+    const first = await mountWizard()
+    selectSelection(first, [])
+    await flushPromises()
+
+    first.unmount()
+    const refreshed = await mountWizard()
+    expect(selectedModelValue(refreshed)).toEqual([])
+    expect(api.selectDefs).not.toHaveBeenCalled()
+  })
+})

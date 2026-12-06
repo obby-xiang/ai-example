@@ -15598,6 +15598,38 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批只改复选框和可访问文案，不涉及正文、Unicode或流式解析。"},
         "verification-review": {"status":"checked","reason":"只读与编辑态逐单方法RED/GREEN有施工证据，K3审查Yes，主控前端生产构建exit 0；修后真实浏览器NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:e09ece6b00ed373bdc521f092fc6ce890529452c3273045ca91ff6ffc403fc01",
+      "status": "reviewed",
+      "reason": "向导文本草稿、作业清单三态、权威步骤同步及选择卡重复提示删除逐hunk复核；K3.1 Pro agent-1462三轮审查最终Ready=Yes，agent-1460对legend删除Ready=Yes。工作簿base64与上传pending过度实现已撤销且仍属未闭环，不在本批宣称完成。前端npm run build通过，真实回归NOT_RUN。",
+      "reviewedAt": "2026-12-06T12:17:09+08:00",
+      "reviewer": "K3.1 Pro agent-1462/1460独立审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"人工筛选文本草稿按页签身份、任务及schema revision/fingerprint恢复，取消或成功启动清除。","reason":"弹窗内存值刷新丢失，但草稿不能跨身份、任务或schema漂移恢复。","impact":"复用原弹窗和sessionStorage，不新增恢复面板；写存储失败给真实可见提示。"},
+        {"change":"配置项选择以服务端confirmed快照为权威，仅在防抖或请求在途期间恢复pending镜像并保留显式空。","reason":"500ms窗口和请求未确认期间刷新会丢最新选择，镜像又不能成为第二权威源。","impact":"confirmed不一致时丢弃pending，服务端已确认选择不被旧镜像覆盖。"},
+        {"change":"导入作业清单使用loading/known/unknown三态，当前代次清单及必要attach完成后才开放建作业。","reason":"初始、换任务及挂接在途窗口可能把未知当空清单并重复建作业。","impact":"失败保持unknown和唯一重试，stale不返known/not-found或刷新新任务。"},
+        {"change":"实际导入/导出建作业入口统一按权威任务同步步骤，作业已创建与步骤未确认分别表达。","reason":"仅syncJob校正步骤会漏人工和AI直接创建路径，清单失败也不能伪装not-found。","impact":"详情失败不回判作业创建失败，页面/AI获得真实步骤同步结局。"},
+        {"change":"删除AI选择卡interactive字段的可见legend，仅用aria-label保留非可见可访问名称。","reason":"用户明确不需要重复的选择提示，卡片标题保持不变。","impact":"表格、选择和校验逻辑不变，无替代可见文案。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"仅interactive selection分支删除可见legend并保留aria-label，DefSelector参数、校验和其他多选分支不变。"},
+        {"path":"frontend/src/components/export/ExportFilterLaunchDialog.vue","status":"checked","reason":"schema恢复同时核验revision/fingerprint，草稿变化/清除/拒绝事件回到原弹窗，取消和启动成功清理。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"补充作业未知、重试、步骤未确认和草稿存储失败英文文案，无技术内部话术。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"补充作业未知、重试、步骤未确认和草稿存储失败中文文案，保持普通用户可理解。"},
+        {"path":"frontend/src/utils/wizard-drafts.ts","status":"checked","reason":"只保留文本草稿最小sessionStorage能力，键含身份和任务并校验信封；base64工作簿与上传标记代码已删除。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"筛选文本草稿、选择confirmed/pending及真实建作业后的权威步骤同步收口，不恢复工作簿草稿扩展。"},
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"作业清单三态、代次/请求序号复核、唯一重试、建作业防闸和权威步骤同步完整，stale不错走not-found。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有sessionStorage、向导组件和任务/作业API，无新增依赖、第二状态机或工作簿序列化旁路。"},
+        "java-api-style": {"status":"not-affected","reason":"本批只改Vue/TypeScript和中英文locale，没有Java代码或后端API形态变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"清单失败、attach异常、存储失败和步骤未确认均真实可见，stale/未知不包装成空清单、not-found或成功。"},
+        "toc-interaction": {"status":"checked","reason":"草稿回到原控件，作业未知仅一个重试入口，选择卡重复可见提示删除；失败和未知仍保留必要出口。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"浏览器文本草稿按身份任务隔离且服务端优先，作业清单按代次防旧请求覆盖；未新增Redis/数据库/协议通道。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只处理结构化选择、筛选和作业状态，不修改正文、Unicode或SSE分片。"},
+        "verification-review": {"status":"checked","reason":"各保留问题族逐单方法RED/GREEN有施工证据，两轮返修后K3最终Yes，主控前端生产构建exit 0；真实服务/浏览器NOT_RUN，工作簿与上传恢复明确未闭环。"}
+      }
     }
   ]
 }
