@@ -314,11 +314,11 @@ class AiControllerHistoryPayloadTest {
 				.create(frameStore, new AiProperties()).of("run-create-task-user-text");
 
 		assertCreateTaskLiveFrame(frameStore, out, "created", 41L, "已创建导出任务 #999", true,
-				"CREATE_TASK_SUCCESS", "任务 #41 已创建，尚未启动作业；后续由你决定是否配置");
+				"CREATE_TASK_SUCCESS", "任务 #41 已创建");
 		assertCreateTaskLiveFrame(frameStore, out, "reused", 42L, "本次复用任务 #998", true,
-				"CREATE_TASK_SUCCESS", "任务 #42 已创建，尚未启动作业；后续由你决定是否配置");
+				"CREATE_TASK_SUCCESS", "任务 #42 已创建");
 		assertCreateTaskLiveFrame(frameStore, out, "create-only", 43L, "Task #997 created without opening the wizard", false,
-				"CREATE_TASK_CREATE_ONLY", "任务 #43 已创建，未自动打开向导，也未启动作业；以后可继续配置");
+				"CREATE_TASK_CREATE_ONLY", "任务 #43 已创建");
 
 		String modelText = "Task #996 was created without opening the wizard";
 		com.example.configmgr.ai.tool.ToolResultEnvelope envelope = new com.example.configmgr.ai.tool.ToolResultEnvelope(
@@ -331,12 +331,42 @@ class AiControllerHistoryPayloadTest {
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
-						.value("CREATE_TASK_CREATE_ONLY"))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode").doesNotExist())
 				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
-						.value("任务 #43 已创建，未自动打开向导，也未启动作业；以后可继续配置"))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].target.taskId").value("43"))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].target.jobId").doesNotExist());
+						.value("Task #996 was created without opening the wizard"));
+	}
+
+	@Test
+	void historyToolProjectionIsOutcomeAwareForSuccessAndUnknown() throws Exception {
+		com.example.configmgr.ai.tool.ToolResultEnvelope ok =
+				new com.example.configmgr.ai.tool.ToolResultEnvelope(true, "UI_ALREADY_ON_PAGE", "ok", false,
+						Map.of(), null, "已打开任务 #7", false, null, 0, 0, null);
+		ToolResponseMessage okMessage = ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse("call-ok", "navigate_to", ok.toJson())))
+				.build();
+		when(this.chatMemory.get("1001")).thenReturn(List.of(okMessage));
+
+		this.mockMvc.perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value("已打开任务 #7"))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode").doesNotExist());
+
+		com.example.configmgr.ai.tool.ToolResultEnvelope unknown =
+				new com.example.configmgr.ai.tool.ToolResultEnvelope(false, "UI_BUDGET_EXHAUSTED", "unknown", false,
+						Map.of(), null, "UI_BUDGET_EXHAUSTED：已滚动/高亮后预算耗尽，不要重复执行。", false, null, 0, 0, null);
+		ToolResponseMessage unknownMessage = ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse("call-unknown", "run_job", unknown.toJson())))
+				.build();
+		when(this.chatMemory.get("1001")).thenReturn(List.of(unknownMessage));
+
+		this.mockMvc.perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value(org.hamcrest.Matchers.containsString("结果尚未确认")))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value(org.hamcrest.Matchers.containsString("先核对")))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+						.value("TOOL_RESULT_UNCERTAIN"));
 	}
 
 	private static void assertCreateTaskLiveFrame(
@@ -371,7 +401,8 @@ class AiControllerHistoryPayloadTest {
 			.properties(Map.of("timestamp", "t1001"))
 			.build();
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "start_publish", "OK")))
+			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "start_publish",
+					com.example.configmgr.ai.tool.ToolResultEnvelope.ok("OK", "{}").toJson())))
 			.metadata(Map.of("timestamp", "ts-2"))
 			.build();
 		when(this.chatMemory.get("1001")).thenReturn(List.of(assistant, toolResponse));
@@ -736,10 +767,22 @@ class AiControllerHistoryPayloadTest {
 			}
 			else if (message instanceof ToolResponseMessage tool) {
 				for (ToolResponseMessage.ToolResponse response : tool.getResponses()) {
-					// 原样放 responseData（信封/模型外壳）：transcriptItem 会走 historyToolResponses
-					// 解包、code→用户文案、resultView 与截断五字段，与实时帧同源。
-					out.add(com.example.configmgr.ai.history.TranscriptEntries.tool(TRANSCRIPT_RUN, atMs, atMs,
-							response.id(), response.name(), null, null, response.responseData()));
+					// 生产 transcript 存用户面原文 + 写入时的 outcome/code/截断事实；这里按同一形状构造，
+					// 不把模型信封留给读取侧二次解包。
+					com.example.configmgr.ai.tool.ToolResultEnvelope envelope = parseEnvelope(response.responseData());
+					String result = envelope == null ? response.responseData() : envelope.message();
+					String code = envelope == null ? null : envelope.code();
+					com.example.configmgr.ai.tool.ToolOutcome outcome = envelope == null ? null
+							: com.example.configmgr.ai.tool.ToolOutcome.fromWire(envelope.outcome());
+					Boolean truncated = envelope != null && envelope.truncated() ? Boolean.TRUE : null;
+					Integer originalChars = truncated == null ? null : envelope.originalChars();
+					Integer returnedChars = truncated == null ? null : envelope.returnedChars();
+					out.add(new com.example.configmgr.ai.history.TranscriptEntry(
+							com.example.configmgr.ai.history.TranscriptEntries.toolEntryId(TRANSCRIPT_RUN, response.id()),
+							"tool", TRANSCRIPT_RUN, atMs, atMs, null, null, null, null, null, null,
+							response.id(), response.name(), "BACKEND", "EXECUTED", result, code,
+							truncated, envelope == null ? null : envelope.strategy(), originalChars, returnedChars,
+							null, null, outcome == null ? null : outcome.wire(), null, null, null, null, null, null, null));
 				}
 			}
 		}
@@ -747,6 +790,14 @@ class AiControllerHistoryPayloadTest {
 	}
 
 	@SuppressWarnings("unchecked")
+	private static com.example.configmgr.ai.tool.ToolResultEnvelope parseEnvelope(String responseData) {
+		try {
+			return com.example.configmgr.ai.tool.ToolResultEnvelope.fromJson(responseData);
+		} catch (RuntimeException ex) {
+			return null;
+		}
+	}
+
 	private static com.example.configmgr.ai.history.TranscriptEntry assistantEntry(AssistantMessage assistant,
 			long atMs) {
 		List<com.example.configmgr.ai.history.TranscriptEntry.ToolCallView> calls = assistant.getToolCalls().stream()

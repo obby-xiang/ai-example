@@ -12,9 +12,12 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -25,6 +28,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -82,6 +86,104 @@ class AiControllerHistoryTranscriptTest {
 	private void stubPage(List<TranscriptEntry> entries, long total, String nextCursor, boolean hasMore) {
 		when(this.transcript.readPage(anyString(), any(), any())).thenReturn(new ConversationTranscriptStore.ReadPage(
 				entries, total, 7L, nextCursor, hasMore, false));
+	}
+
+	@Test
+	void transcriptFromProductionToolEntriesProjectsByAuthoritativeOutcome() throws Exception {
+		PendingToolCall okCreate = transcriptTool("tool-ok-create", "create_task", ToolOutcome.OK, null,
+				"任务 #41 已创建", 41L);
+		TranscriptEntry okCreateEntry = productionToolEntry(okCreate);
+		assertThat(okCreateEntry.outcome()).isEqualTo(ToolOutcome.OK.wire());
+		stubPage(List.of(okCreateEntry), 1L, null, false);
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value("任务 #41 已创建"))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode").doesNotExist());
+
+		PendingToolCall okNoop = transcriptTool("tool-ok-noop", "navigate_to", ToolOutcome.OK,
+				"UI_ALREADY_ON_PAGE", "已打开任务 #7", null);
+		TranscriptEntry okNoopEntry = productionToolEntry(okNoop);
+		assertThat(okNoopEntry.outcome()).isEqualTo(ToolOutcome.OK.wire());
+		stubPage(List.of(okNoopEntry), 1L, null, false);
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value("已打开任务 #7"))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode").doesNotExist());
+
+		PendingToolCall failed = transcriptTool("tool-failed", "start_export", ToolOutcome.FAILED,
+				"FUTURE_CODE", "FUTURE_CODE：raw internal detail", null);
+		TranscriptEntry failedEntry = productionToolEntry(failed);
+		assertThat(failedEntry.outcome()).isEqualTo(ToolOutcome.FAILED.wire());
+		stubPage(List.of(failedEntry), 1L, null, false);
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value("本次操作未完成，请稍后重试或联系管理员。"))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+						.value("TOOL_FAILED_GENERIC"));
+
+		PendingToolCall unknown = transcriptTool("tool-unknown", "run_job", ToolOutcome.UNKNOWN,
+				"UI_BUDGET_EXHAUSTED", "UI_BUDGET_EXHAUSTED：已滚动/高亮后预算耗尽", null);
+		TranscriptEntry unknownEntry = productionToolEntry(unknown);
+		assertThat(unknownEntry.outcome()).isEqualTo(ToolOutcome.UNKNOWN.wire());
+		stubPage(List.of(unknownEntry), 1L, null, false);
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value(org.hamcrest.Matchers.containsString("结果尚未确认")))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value(org.hamcrest.Matchers.containsString("先核对")))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+						.value("TOOL_RESULT_UNCERTAIN"));
+
+		PendingToolCall timeout = transcriptTool("tool-timeout", "run_job", ToolOutcome.TIMEOUT,
+				ToolOutcome.CODE_TOOL_TIMEOUT, "TIMEOUT：raw", null);
+		TranscriptEntry timeoutEntry = productionToolEntry(timeout);
+		assertThat(timeoutEntry.outcome()).isEqualTo(ToolOutcome.TIMEOUT.wire());
+		stubPage(List.of(timeoutEntry), 1L, null, false);
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value(org.hamcrest.Matchers.containsString("结果尚未确认")))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+						.value("TOOL_TIMEOUT"));
+
+		TranscriptEntry missingOutcome = TranscriptEntries.tool("run-a", 1L, 10L, "tool-missing",
+				"navigate_to", "BACKEND", "EXECUTED", "已打开任务 #7");
+		stubPage(List.of(missingOutcome), 1L, null, false);
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value(org.hamcrest.Matchers.containsString("结果尚未确认")))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+						.value("TOOL_RESULT_UNCERTAIN"));
+	}
+
+	private static PendingToolCall transcriptTool(String toolCallId, String name, ToolOutcome outcome, String code,
+	                                              String result, Long taskId) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName(name);
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setExecuted(true);
+		pending.setOutcome(outcome.wire());
+		pending.setCode(code);
+		pending.setResultText(result);
+		pending.setCreatedTaskId(taskId);
+		return pending;
+	}
+
+	private static TranscriptEntry productionToolEntry(PendingToolCall pending) {
+		ToolResponseMessage response = ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
+						pending.getResultText())))
+				.build();
+		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(List.of(response),
+				Map.of(pending.getToolCallId(), pending), "run-a", 1L, true,
+				Map.of(pending.getToolCallId(), "EXECUTED"), id -> true);
+		assertThat(entries).hasSize(1);
+		return entries.getFirst();
 	}
 
 	@Test
@@ -155,7 +257,7 @@ class AiControllerHistoryTranscriptTest {
 				"未执行：本轮工具调用步数已达上限",
 				com.example.configmgr.common.ErrorCodes.TOOL_STEP_LIMIT,
 				true, com.example.configmgr.ai.tool.TruncationContract.STRATEGY_HEAD, 900, 100,
-				null, null, null, null, null, null);
+				null, null, com.example.configmgr.ai.tool.ToolOutcome.SKIPPED.wire(), null, null, null);
 		stubPage(List.of(truncatedTool), 1L, null, false);
 
 		mockMvc().perform(get("/api/ai/history/1001"))

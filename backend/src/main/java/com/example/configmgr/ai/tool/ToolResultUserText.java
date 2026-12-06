@@ -11,27 +11,41 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 工具结果的两份人读文案（2026-10-26 批次 6C / N9）。
+ * 工具结果的两份人读文案（2026-10-26 批次 6C / N9；2026-12-06 任务 3 复核修订）。
  *
  * <p><b>模型面</b>是 {@code ToolResponseMessage} 信封里的 {@code message}：保留可行动指令与排障码，
- * 模型据此收尾或改道。<b>用户面</b>是 {@code tool_result} 帧的 {@code result} 与 {@code /history}
- * 的 {@code responseData}：只回答"发生了什么、接下来怎么办"，不出现 {@code app.ai.*} 配置键、
- * 内部接口路径、实例/轮次标识，也不出现"请直接用已经获得的信息…"这类说给模型的指令。
+ * 模型据此收尾或改道。<b>用户面</b>是 {@code tool_result}/{@code frontend_tool_result} 帧的
+ * {@code result} 与 {@code /history} 的 {@code responseData}：按结构化 {@code outcome} 与
+ * {@code code} 选择安全摘要，只回答"发生了什么、接下来怎么办"。
+ *
+ * <p><b>安全投影</b>：成功（{@code ok}）保留必要业务结果；非 OK 的未映射码不再透传模型/技术原文，
+ * 未知或可能已执行使用"结果尚未确认、先核对再决定是否重试"，确定失败使用已知码的可行动摘要或
+ * 通用失败文案。内部诊断原文仍保留在模型记忆、执行台账与服务端日志。
  *
  * <p>机器可读真值（{@code outcome}/{@code code}/{@code retryable}）不经过本类，仍由
- * {@link ToolResultEnvelope} 原样下发；本类按 {@code code} 与结构化业务事实选择用户摘要，
+ * {@link ToolResultEnvelope} 原样下发；本类按 {@code outcome} 与 {@code code} 选择用户摘要，
  * 并把命中摘要的稳定码作为 {@code userTextCode} 供前端本地化；中文摘要继续作为回退。
- * <b>不认识的码一律回落到原文</b>（业务失败原因不做改写）；{@code create_task} 成功结果
- * 只投影 {@code target.taskId} 与 {@code openWizard}，不从任何语言的回执文本反解任务事实。
- *
- * <p><b>诊断面不丢</b>：原文仍在模型记忆、执行台账与服务端日志里；用户通道不额外挂
- * {@code detail} 字段 —— 内部路径与实例标识不因为"换个字段"就变成可以外发的信息。
+ * {@code create_task} 成功结果只投影 {@code target.taskId}，不从任何语言的回执文本反解任务事实。
  */
 public final class ToolResultUserText {
 
     public static final String CREATE_TASK_SUCCESS = "CREATE_TASK_SUCCESS";
 
     public static final String CREATE_TASK_CREATE_ONLY = "CREATE_TASK_CREATE_ONLY";
+
+    /**
+     * 未映射失败码的通用用户文案码；内部原文仍留在模型记忆、台账与日志。
+     */
+    public static final String TOOL_FAILED_GENERIC = "TOOL_FAILED_GENERIC";
+
+    /**
+     * 未知或可能已执行结局的用户文案码：先核对、不要盲目重复。
+     */
+    public static final String TOOL_RESULT_UNCERTAIN = "TOOL_RESULT_UNCERTAIN";
+
+    private static final String GENERIC_FAILURE_TEXT = "本次操作未完成，请稍后重试或联系管理员。";
+
+    private static final String UNCERTAIN_TEXT = "结果尚未确认，可能已有部分变化；请先核对页面实际状态，再决定是否重试。";
 
     private static final String TOOL_CREATE_TASK = "create_task";
 
@@ -75,6 +89,23 @@ public final class ToolResultUserText {
             Map.entry(WizardActionGuard.REJECTED_CODE,
                     "参数不符合当前向导操作要求，本次未执行；请核对配置项和筛选条件后重试。"),
             Map.entry("CREATE_TASK_REFERENCE_RESOLUTION_FAILED", "本次未创建任务，请稍后重试。"),
+            Map.entry("CREATE_TASK_REFERENCES_UNRESOLVED", "本次未创建任务；请补充或确认配置项与筛选条件。"),
+            Map.entry(ErrorCodes.TARGET_INVALID,
+                    "目标任务不存在或不再可用，本次未执行；请核对或更换目标任务。"),
+            Map.entry(ErrorCodes.PRECHECK_UNAVAILABLE,
+                    "暂时无法完成预检，本次未执行；请稍后重试。"),
+            Map.entry(ErrorCodes.TOOL_RESULT_MISSING,
+                    "这次操作没有返回结果，是否已执行尚不确定；请先核对页面状态，不要直接重复执行。"),
+            Map.entry(ErrorCodes.ILLEGAL_ARGUMENT,
+                    "参数不符合要求，本次未执行；请调整后重试。"),
+            Map.entry(ErrorCodes.RESOURCE_NOT_FOUND,
+                    "目标任务或数据不存在，本次未执行；请核对后重试。"),
+            Map.entry("READ_BEFORE_CREATE_NOT_ALLOWED",
+                    "这一步没有执行；请直接创建任务。"),
+            Map.entry("UI_REF_NOT_SNAPSHOTTED",
+                    "当前页面引用已失效，本次未执行；请回到当前页面重新获取后再操作。"),
+            Map.entry("UI_BUDGET_EXHAUSTED",
+                    "本次操作未完成；请确认页面没有残留变化后再重新执行。"),
             Map.entry("SHEET_ARGUMENTS_REJECTED",
                     "表格参数不完整或超出允许范围，本次未执行；请调整后重试。"),
             Map.entry("UI_PRIMITIVE_ARGUMENTS_REJECTED",
@@ -84,48 +115,58 @@ public final class ToolResultUserText {
     }
 
     /**
-     * 命中用户摘要时复用原机器码作为本地化键；原文透传时没有摘要码。
-     */
-    public static String userTextCode(String code) {
-        if (ErrorCodes.PRECHECK_FAILED.equals(code)) {
-            return code;
-        }
-        return code != null && SUMMARIES.containsKey(code) ? code : null;
-    }
-
-    /**
-     * 创建任务摘要码只认结构化任务号与打开向导参数；复用任务沿用创建成功摘要。
-     */
-    public static String userTextCode(String toolName, String code, Map<String, Object> structuredArgs) {
-        if (TOOL_CREATE_TASK.equals(toolName) && StringUtils.isBlank(code) && positiveTaskId(structuredArgs) != null) {
-            return isCreateOnly(structuredArgs) ? CREATE_TASK_CREATE_ONLY : CREATE_TASK_SUCCESS;
-        }
-        return userTextCode(code);
-    }
-
-    /**
-     * 用户面文案：命中内部码时返回摘要，否则原样返回（{@code null} 也原样）。
+     * 用户文案码：成功返回创建摘要码或 null；未知/超时返回不确定码；其余按结构化码映射。
      *
-     * @param code      信封里的机器可读码（可为 null = 成功/无码）
-     * @param modelText 模型面原文（{@code resultText} / 信封 {@code message}）
+     * @param outcome        信封/待决条目的权威结局；{@code null} 按未知处理
+     * @param structuredArgs 实时帧取 {@code target + userTextArgs}，历史取信封 {@code target}
      */
-    public static String forUser(String code, String modelText) {
-        return forUser(null, code, modelText, null);
+    public static String userTextCode(ToolOutcome outcome, String toolName, String code,
+                                      Map<String, Object> structuredArgs) {
+        ToolOutcome effective = effectiveOutcome(outcome);
+        if (effective == ToolOutcome.OK) {
+            if (TOOL_CREATE_TASK.equals(toolName) && positiveTaskId(structuredArgs) != null) {
+                return isCreateOnly(structuredArgs) ? CREATE_TASK_CREATE_ONLY : CREATE_TASK_SUCCESS;
+            }
+            return null;
+        }
+        if (effective == ToolOutcome.UNKNOWN) {
+            return TOOL_RESULT_UNCERTAIN;
+        }
+        if (effective == ToolOutcome.TIMEOUT) {
+            return SUMMARIES.containsKey(code) ? code : TOOL_RESULT_UNCERTAIN;
+        }
+        if (StringUtils.isBlank(code)) {
+            return TOOL_FAILED_GENERIC;
+        }
+        return ErrorCodes.PRECHECK_FAILED.equals(code) || SUMMARIES.containsKey(code)
+                ? code : TOOL_FAILED_GENERIC;
     }
 
     /**
-     * @param structuredArgs 实时帧取 {@code target + userTextArgs}，历史取信封 {@code target}；
-     *                       缺失时保持通用摘要或原文，不从 {@code modelText} 反解。
+     * 用户面文案：按 outcome 分流；非 OK 的未映射码不回显模型原文，OK 保留必要业务结果，
+     * 内部诊断原文仍保留在模型记忆、台账和日志。
+     *
+     * @param outcome        权威结局；{@code null} 按未知处理
+     * @param code           信封里的机器可读码（可为 null）
+     * @param modelText      模型面原文
+     * @param structuredArgs 实时帧取 {@code target + userTextArgs}，历史取信封 {@code target}
      */
-    public static String forUser(String toolName, String code, String modelText, Map<String, Object> structuredArgs) {
+    public static String forUser(ToolOutcome outcome, String toolName, String code, String modelText,
+                                 Map<String, Object> structuredArgs) {
+        ToolOutcome effective = effectiveOutcome(outcome);
         Long taskId = positiveTaskId(structuredArgs);
-        if (StringUtils.isBlank(code)) {
+        if (effective == ToolOutcome.OK) {
             if (TOOL_CREATE_TASK.equals(toolName) && taskId != null) {
-                return "任务 #" + taskId + (isCreateOnly(structuredArgs)
-                        ? " 已创建，未自动打开向导，也未启动作业；以后可继续配置"
-                        : " 已创建，尚未启动作业；后续由你决定是否配置");
+                return "任务 #" + taskId + " 已创建";
             }
             return modelText;
+        }
+        if (effective == ToolOutcome.UNKNOWN) {
+            return UNCERTAIN_TEXT;
+        }
+        if (effective == ToolOutcome.TIMEOUT) {
+            String summary = SUMMARIES.get(code);
+            return summary == null ? UNCERTAIN_TEXT : summary;
         }
         if (ErrorCodes.CREATE_TASK_TURN_LIMIT.equals(code) && taskId != null) {
             return "本轮已创建任务 #" + taskId + "；同一轮只允许创建一次任务，这一次没有再创建。";
@@ -134,7 +175,11 @@ public final class ToolResultUserText {
             return preflightSummary(structuredArgs);
         }
         String summary = SUMMARIES.get(code);
-        return summary == null ? modelText : summary;
+        return summary == null ? GENERIC_FAILURE_TEXT : summary;
+    }
+
+    private static ToolOutcome effectiveOutcome(ToolOutcome outcome) {
+        return outcome == null ? ToolOutcome.UNKNOWN : outcome;
     }
 
     public static Map<String, Object> preflightUserTextArgs(Map<String, Object> preflight) {

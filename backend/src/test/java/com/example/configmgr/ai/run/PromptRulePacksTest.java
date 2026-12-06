@@ -82,6 +82,15 @@ class PromptRulePacksTest {
     }
 
     @Test
+    void systemPromptForbidsRestatingToolProcessInFinalReply() {
+        assertThat(ResilientChatService.SYSTEM_PROMPT)
+                .contains("工具收尾时不主动复述")
+                .contains("用户明确询问进度或详情时")
+                .contains("直接回答所问")
+                .doesNotContain("用户明确询问时只给必要的任务号");
+    }
+
+    @Test
     void navigationSuccessRulesKeepQuietAndAllowOnlyOpenedTask() {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.NAVIGATE_TO));
 

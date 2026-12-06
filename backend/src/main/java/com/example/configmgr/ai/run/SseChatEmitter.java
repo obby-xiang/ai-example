@@ -3027,8 +3027,8 @@ public class SseChatEmitter {
         displayArgs.putAll(effectiveUserTextArgs);
         // N9/S9：{@code result} 保留中文用户摘要回退，{@code userTextCode} 供前端本地化；
         // 创建任务只读结构化任务号与 openWizard，不反解模型原文。
-        frame.put("result", ToolResultUserText.forUser(pending.getName(), code, result, displayArgs));
-        frame.put("userTextCode", ToolResultUserText.userTextCode(pending.getName(), code, displayArgs));
+        frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, result, displayArgs));
+        frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, displayArgs));
         if (MapUtils.isNotEmpty(effectiveUserTextArgs)) {
             frame.put("userTextArgs", effectiveUserTextArgs);
         }
@@ -3124,8 +3124,8 @@ public class SseChatEmitter {
         }
         frame.put("messageId", toolMessageId(pending));
         // 与 tool_result 同口径：内部码换用户摘要（回灌成功/取消的原文不受影响）。
-        frame.put("result", ToolResultUserText.forUser(pending.getName(), code, result, target));
-        frame.put("userTextCode", ToolResultUserText.userTextCode(pending.getName(), code, target));
+        frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, result, target));
+        frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, target));
         markModelView(frame, pending.getName(), result);
         emit(frame);
     }

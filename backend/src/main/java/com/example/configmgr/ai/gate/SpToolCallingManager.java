@@ -4274,8 +4274,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                     TranscriptEntries.statesFrom(pendings, statuses)));
             for (PendingToolCall pending : pendings) {
                 entries.add(TranscriptEntries.tool(runId, turnStartedAtMs, System.currentTimeMillis(),
-                        pending.getToolCallId(), pending.getName(), pending.getKind(),
-                        statuses.get(pending.getToolCallId()), pending.getResultText()));
+                                pending.getToolCallId(), pending.getName(), pending.getKind(),
+                                statuses.get(pending.getToolCallId()), pending.getResultText())
+                        .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null));
             }
             this.transcript.append(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
                     snapshot.getRunEpoch());
@@ -4384,8 +4385,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                 TranscriptEntries.statesFrom(settledBatch, statuses)));
         for (PendingToolCall pending : settledBatch) {
             entries.add(TranscriptEntries.tool(runId, turnStartedAtMs, atMs, pending.getToolCallId(),
-                    pending.getName(), pending.getKind(), statuses.get(pending.getToolCallId()),
-                    pending.getResultText()));
+                            pending.getName(), pending.getKind(), statuses.get(pending.getToolCallId()),
+                            pending.getResultText())
+                    .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null));
         }
         this.transcript.append(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
                 snapshot.getRunEpoch());

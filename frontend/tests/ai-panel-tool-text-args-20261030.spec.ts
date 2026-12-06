@@ -165,9 +165,9 @@ describe('2026-10-30 复审 I-①：结构化 taskId 驱动 WITH_ID 文案', { t
 
     const outputs = wrapper.findAll('[data-testid="tool-output-text"]')
     expect(outputs).toHaveLength(2)
-    expect(outputs[0]?.text()).toBe('Task #41 was created. You can configure it next.')
+    expect(outputs[0]?.text()).toBe('Task #41 was created.')
     expect(outputs[1]?.text()).toBe(
-      'Task #43 was created. You can configure it later.'
+      'Task #43 was created.'
     )
   })
 })

@@ -532,6 +532,59 @@ class SseChatEmitterFramesTest {
                 .containsEntry("unconfirmed", true);
     }
 
+    @Test
+    void frontendToolResultKeepsIdempotentSuccessAsSuccess() {
+        PendingToolCall ok = frontendOutcome("call-ok", "UI_ALREADY_ON_PAGE", ToolOutcome.OK, "已打开任务 #7");
+
+        this.emitter.frontendToolResult(ok, "已打开任务 #7");
+
+        Map<String, Object> frame = archivedFrames().getLast();
+        assertThat(frame).containsEntry("outcome", "ok")
+                .containsEntry("code", "UI_ALREADY_ON_PAGE");
+        assertThat(frame.get("result")).isEqualTo("已打开任务 #7");
+        assertThat(frame.get("userTextCode")).isNull();
+    }
+
+    @Test
+    void frontendToolResultUnknownOutcomeWarnsToVerifyBeforeRetry() {
+        String raw = "UI_BUDGET_EXHAUSTED：已滚动/高亮后预算耗尽；人工核对实际业务状态后再决定下一步，不要重复执行同一调用。";
+        PendingToolCall unknown = frontendOutcome("call-unknown", "UI_BUDGET_EXHAUSTED", ToolOutcome.UNKNOWN, raw);
+
+        this.emitter.frontendToolResult(unknown, raw);
+
+        Map<String, Object> frame = archivedFrames().getLast();
+        assertThat(String.valueOf(frame.get("result")))
+                .contains("结果尚未确认", "先核对")
+                .doesNotContain("稍后重试", "UI_BUDGET_EXHAUSTED");
+        assertThat(frame).containsEntry("userTextCode", "TOOL_RESULT_UNCERTAIN");
+    }
+
+    @Test
+    void frontendToolResultTargetInvalidKeepsActionableGuidance() {
+        String raw = "TARGET_INVALID：task 7 not found";
+        PendingToolCall blocked = frontendOutcome("call-target", "TARGET_INVALID", ToolOutcome.BLOCKED, raw);
+
+        this.emitter.frontendToolResult(blocked, raw);
+
+        Map<String, Object> frame = archivedFrames().getLast();
+        assertThat(String.valueOf(frame.get("result")))
+                .contains("核对或更换目标任务")
+                .doesNotContain("稍后重试", "TARGET_INVALID");
+        assertThat(frame).containsEntry("userTextCode", "TARGET_INVALID");
+    }
+
+    /** 前端回灌条目：结局/码写入 pending，`result` 走 frontend_tool_result 的用户面投影。 */
+    private static PendingToolCall frontendOutcome(String toolCallId, String code, ToolOutcome outcome, String result) {
+        PendingToolCall pending = pending(toolCallId);
+        pending.setKind(PendingToolCall.KIND_FRONTEND);
+        pending.setStatus(PendingToolCall.EXECUTED);
+        pending.setExecuted(true);
+        pending.setOutcome(outcome.wire());
+        pending.setCode(code);
+        pending.setResultText(result);
+        return pending;
+    }
+
     /** 静默未用到的桩（避免 IDE 提示）：本测试类不校验最后一个订阅者的摘除行为。 */
     @Test
     void subscriberCountTracksAttachment() {

@@ -99,7 +99,8 @@ describe('批次2 · 错误卡派生码与两层文案', () => {
       '未能确定配置项或筛选条件，请补充后再试。'
     )
     expect(card?.code).toBe('CREATE_ENTRY_CLARIFICATION_REQUIRED')
-    expect(card?.summary).toBe('未能确定配置项或筛选条件，请补充后再试。')
+    expect(card?.summary).toBe('未能确定配置项或筛选条件。')
+    expect(card?.summary).not.toContain('请补充后再试')
     expect(card?.title).not.toContain('本轮没有返回内容')
     expect(card?.summary).not.toContain('模型没有返回任何内容')
   })

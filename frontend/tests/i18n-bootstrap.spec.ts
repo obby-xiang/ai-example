@@ -113,10 +113,10 @@ describe('批次 #11 文案：改写精确值 / 保留键快照', () => {
   })
 
   it('#11 创建任务与导出筛选文案', () => {
-    expect(zh['ai.panel.toolResult.CREATE_TASK_SUCCESS']).toBe('任务 #{id} 已创建，可以继续配置')
-    expect(en['ai.panel.toolResult.CREATE_TASK_SUCCESS']).toBe('Task #{id} was created. You can configure it next.')
-    expect(zh['ai.panel.toolResult.CREATE_TASK_CREATE_ONLY']).toBe('任务 #{id} 已创建，可以稍后配置')
-    expect(en['ai.panel.toolResult.CREATE_TASK_CREATE_ONLY']).toBe('Task #{id} was created. You can configure it later.')
+    expect(zh['ai.panel.toolResult.CREATE_TASK_SUCCESS']).toBe('任务 #{id} 已创建')
+    expect(en['ai.panel.toolResult.CREATE_TASK_SUCCESS']).toBe('Task #{id} was created.')
+    expect(zh['ai.panel.toolResult.CREATE_TASK_CREATE_ONLY']).toBe('任务 #{id} 已创建')
+    expect(en['ai.panel.toolResult.CREATE_TASK_CREATE_ONLY']).toBe('Task #{id} was created.')
     expect(zh['exportFilter.commonFilters']).toBe('通用条件')
     expect(en['exportFilter.commonFilters']).toBe('Common conditions')
     expect(zh['exportFilter.launchTitle']).toBe('确认条件并开始导出')

@@ -15753,6 +15753,37 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批只调整工具消息配对和结构化结局，不修改正文、Unicode或流式delta。"},
         "verification-review": {"status":"checked","reason":"8组形状/顺序/结局单方法与K3复审通过，主控test-compile exit 0；施工循环调用偏差已披露，主控未批量执行，真实模型取消续聊NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:06d98ebb8330129105d5392e33097eee621b6c362a90401703775ed3c5420d53",
+      "status": "reviewed",
+      "reason": "模型收尾、工具结果按结局分流及transcript权威outcome投影逐hunk复核；K3.1 Pro agent-1458三轮审查最终Ready=Yes。后端IDEA Reformat/test-compile、前端npm run build通过；生产构造到history关键路径有单方法证据，真实浏览器NOT_RUN。",
+      "reviewedAt": "2026-12-06T13:32:11+08:00",
+      "reviewer": "K3.1 Pro agent-1458独立审查与多轮复审 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"工具用户文案先按权威ToolOutcome分流，OK保留短业务事实，UNKNOWN提示先核对，TIMEOUT和已知失败码给可行动说明。","reason":"统一失败兜底曾把幂等成功改写为失败、把可能已有副作用的未知改写成稍后重试。","impact":"实时、历史、transcript使用同一结局语义，未知不诱导重复执行，未映射技术原文不上屏。"},
+        {"change":"生产工具transcript条目在挂起/结算写入effectiveOutcome，历史按原始entry.result与entry.outcome/code单次投影。","reason":"只给assistant补outcome及非信封预投影会把创建成功和UI_ALREADY_ON_PAGE永久改写为UNKNOWN。","impact":"成功不再被二次投影覆盖，缺失/非法outcome仍fail-closed为UNKNOWN，不做旧数据兼容。"},
+        {"change":"模型工具收尾不主动复述页面过程/绑定/进度，用户明确询问时正常回答；创建成功只留任务已创建。","reason":"内部回执复述和可以继续类尾巴增加普通用户心智负担。","impact":"正常进度/详情回答不受抑制，首帧超时保持结果未知，创建澄清仅去重。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"挂起和结算两处生产transcript写入均携带pending.effectiveOutcome，其他工具循环不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"工具TranscriptEntry构造写入权威outcome，截断五字段与原始结果保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"系统提示只限制主动工具收尾复述，不限制用户明确询问进度/详情；文本块无尾随空白。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"实时tool_result用户文案传权威outcome，帧协议与内部诊断保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java","status":"checked","reason":"OK/FAILED/UNKNOWN/TIMEOUT先分流再按结构化码选安全文案，OK不进失败兜底，UNKNOWN先核对。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"transcript工具响应以原始文本和entry.outcome/code单次投影，模型信封与transcript原文路径分离。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"同步成功创建、未知结局、目标/预检等可行动英文文案和首帧超时证据边界。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"同步中文短业务事实、未知先核对、不可重试码说明及创建澄清去重，无技术原文回显。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有ToolOutcome、TranscriptEntry、ToolResultUserText和i18n，无新增依赖、自然语言路由或第二投影协议。"},
+        "java-api-style": {"status":"checked","reason":"六个后端生产文件已IDEA Reformat且test-compile通过，注释与OK/非OK行为同步；前端未用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"真实结局和内部诊断保留，未知不猜成功，未映射技术原文不向用户泄露，不可重试码不诱导重试。"},
+        "toc-interaction": {"status":"checked","reason":"成功短事实、未知先核对、正常详情回答和首帧证据边界均按普通用户口径，真实失败仍有唯一出口。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅把既有effectiveOutcome贯穿生产transcript和投影，不新增API字段、Redis键、数据库状态或旧数据迁移。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"原始transcript文本只投影一次，截断五字段独立恢复，不修改正文分片或Unicode内容。"},
+        "verification-review": {"status":"checked","reason":"实时/生产写入/transcript/history关键单方法和K3最终Yes，主控前后端构建exit 0；真实模型与浏览器NOT_RUN。"}
+      }
     }
   ]
 }

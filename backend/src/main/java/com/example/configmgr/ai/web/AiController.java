@@ -1,9 +1,7 @@
 package com.example.configmgr.ai.web;
 
 import com.example.configmgr.common.jackson.JsonValues;
-
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
@@ -59,6 +57,7 @@ import com.example.configmgr.ai.tool.SheetSwitches;
 import com.example.configmgr.ai.tool.SheetWriteGuard;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.AiStateUnavailableException;
@@ -2684,25 +2683,17 @@ public class AiController {
     }
 
     private Map<String, Object> transcriptToolResponse(TranscriptEntry entry) {
-        ToolResponseMessage single = ToolResponseMessage.builder()
-                .responses(List.of(new ToolResponseMessage.ToolResponse(entry.toolCallId(), entry.name(),
-                        StringUtils.defaultString(entry.result()))))
-                .build();
-        List<Map<String, Object>> responses = historyToolResponses(single);
-        Map<String, Object> item = !responses.isEmpty() ? responses.getFirst() : new LinkedHashMap<>();
-        if (item.isEmpty()) {
-            item.put("id", entry.toolCallId());
-            item.put("name", entry.name());
-            item.put("responseData", entry.result());
-        }
-        // P2：transcript 只存用户面原文，信封里的 code 与截断事实在写入时另存；
-        // 读取时按它们还原 userTextCode / 截断五字段 —— 与 chat:mem 的信封路径同形。
-        if (StringUtils.isNotBlank(entry.code())) {
-            Map<String, Object> target = item.get("target") instanceof Map<?, ?>
-                    ? AiJsonUtils.OBJECT_MAPPER.convertValue(item.get("target"), Map.class) : Map.of();
-            item.put("responseData", ToolResultUserText.forUser(entry.name(), entry.code(),
-                    item.get("responseData") == null ? null : String.valueOf(item.get("responseData")), target));
-            item.put("userTextCode", ToolResultUserText.userTextCode(entry.name(), entry.code(), target));
+        // transcript 只存用户面原文与写入时的 outcome/code，不是模型信封；按权威结局单次投影，
+        // 不要先当信封解包（非信封文本会被误判为未知并覆盖原文）。
+        ToolOutcome entryOutcome = ToolOutcome.fromWire(entry.outcome());
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", entry.toolCallId());
+        item.put("name", entry.name());
+        item.put("responseData", ToolResultUserText.forUser(entryOutcome, entry.name(), entry.code(),
+                entry.result(), Map.of()));
+        String userTextCode = ToolResultUserText.userTextCode(entryOutcome, entry.name(), entry.code(), Map.of());
+        if (StringUtils.isNotBlank(userTextCode)) {
+            item.put("userTextCode", userTextCode);
         }
         if (Boolean.TRUE.equals(entry.toolTruncated())) {
             item.put(TruncationContract.TRUNCATED_FIELD, true);
@@ -2729,8 +2720,9 @@ public class AiController {
      * 直接透传信封会让卡片里出现一整段 {@code {"ok":...}}。因此先剥壳取 {@code message}，
      * 再按 {@code code} 换成用户摘要（预算/步数/上游失败/资源锁/错入口/关闸/越 scope/超时/
      * 他实例认领）；{@code outcome}/{@code code} 仍由 {@code toolCallStates} 原样回放。
-     * 命中摘要时以同名 {@code userTextCode} 透出原码供前端本地化；非信封结果原样透传，
-     * 模型侧信封原文不受影响（记忆与台账里仍是可排障的文本）。
+     * 命中摘要时以同名 {@code userTextCode} 透出原码供前端本地化；只有真正的模型信封才解包投影，
+     * 非信封结果按安全默认（未知）处理，不把技术原文透给用户。transcript 原文不走本方法，
+     * 由 {@link #transcriptToolResponse(TranscriptEntry)} 按写入的 outcome 单次投影。
      */
     private List<Map<String, Object>> historyToolResponses(ToolResponseMessage message) {
         List<Map<String, Object>> out = new ArrayList<>(message.getResponses().size());
@@ -2739,9 +2731,10 @@ public class AiController {
             item.put("id", response.id());
             item.put("name", response.name());
             EnvelopeDisplayFacts facts = envelopeDisplayFacts(response.responseData());
-            item.put("responseData", ToolResultUserText.forUser(response.name(), facts.code(),
+            item.put("responseData", ToolResultUserText.forUser(facts.outcome(), response.name(), facts.code(),
                     historyMessageText(response.responseData()), facts.target()));
-            item.put("userTextCode", ToolResultUserText.userTextCode(response.name(), facts.code(), facts.target()));
+            item.put("userTextCode", ToolResultUserText.userTextCode(facts.outcome(), response.name(), facts.code(),
+                    facts.target()));
             if (MapUtils.isNotEmpty(facts.target())) {
                 item.put("target", facts.target());
             }
@@ -2774,9 +2767,12 @@ public class AiController {
                 return EnvelopeDisplayFacts.EMPTY;
             }
             JsonNode code = node.get("code");
+            JsonNode outcome = node.get("outcome");
             Map<String, Object> target = node.path("target").isObject()
                     ? AiJsonUtils.OBJECT_MAPPER.convertValue(node.get("target"), Map.class) : Map.of();
-            return new EnvelopeDisplayFacts(code == null || code.isNull() ? null : code.asText(), target);
+            return new EnvelopeDisplayFacts(ToolOutcome.fromWire(
+                    outcome == null || outcome.isNull() ? null : outcome.asText()),
+                    code == null || code.isNull() ? null : code.asText(), target);
         } catch (Exception ex) {
             // 展示增强不得让 /history 500：解析失败按"无码"处理，原文照旧
             if (LogSampling.canAcquire("history-envelope-code-parse")) {
@@ -2786,8 +2782,8 @@ public class AiController {
         }
     }
 
-    private record EnvelopeDisplayFacts(String code, Map<String, Object> target) {
-        private static final EnvelopeDisplayFacts EMPTY = new EnvelopeDisplayFacts(null, Map.of());
+    private record EnvelopeDisplayFacts(ToolOutcome outcome, String code, Map<String, Object> target) {
+        private static final EnvelopeDisplayFacts EMPTY = new EnvelopeDisplayFacts(null, null, Map.of());
     }
 
     /**

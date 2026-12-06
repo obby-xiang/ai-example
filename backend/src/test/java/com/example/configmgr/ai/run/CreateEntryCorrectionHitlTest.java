@@ -1829,9 +1829,11 @@ class CreateEntryCorrectionHitlTest {
         if (modelText != null) {
             assertThat(envelope.message()).isEqualTo(modelText);
         }
-        assertThat(ToolResultUserText.userTextCode(response.name(), envelope.code(), envelope.target())).isEqualTo(code);
-        assertThat(ToolResultUserText.forUser(response.name(), envelope.code(), envelope.message(), envelope.target()))
-                .isEqualTo(userText);
+        ToolOutcome envelopeOutcome = ToolOutcome.fromWire(envelope.outcome());
+        assertThat(ToolResultUserText.userTextCode(envelopeOutcome, response.name(), envelope.code(),
+                envelope.target())).isEqualTo(code);
+        assertThat(ToolResultUserText.forUser(envelopeOutcome, response.name(), envelope.code(),
+                envelope.message(), envelope.target())).isEqualTo(userText);
     }
 
     private void seedCompletedReadForCorrection(String toolCallId, String name) {

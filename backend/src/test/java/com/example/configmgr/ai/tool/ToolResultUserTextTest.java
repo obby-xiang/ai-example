@@ -16,18 +16,26 @@ class ToolResultUserTextTest {
         String frontendModelText = "FRONTEND_CANCELLED：模型侧指令";
         String publishModelText = "模型侧发布取消原文";
 
-        assertThat(ToolResultUserText.forUser("start_export", ErrorCodes.RUN_CANCELLED, activeModelText, null))
-                .isEqualTo("本轮已停止，该操作未执行。");
-        assertThat(ToolResultUserText.forUser("generative_form", ErrorCodes.FRONTEND_CANCELLED,
-                frontendModelText, null)).isEqualTo("已取消，本次操作未完成。");
-        assertThat(ToolResultUserText.forUser("start_publish", ErrorCodes.RUN_CANCELLED, publishModelText, null))
-                .isEqualTo("本轮已停止，该操作未执行。");
-        assertThat(ToolResultUserText.userTextCode("start_export", ErrorCodes.RUN_CANCELLED, null))
-                .isEqualTo("RUN_CANCELLED");
-        assertThat(ToolResultUserText.userTextCode("generative_form", ErrorCodes.FRONTEND_CANCELLED, null))
-                .isEqualTo("FRONTEND_CANCELLED");
-        assertThat(ToolResultUserText.userTextCode("start_publish", ErrorCodes.RUN_CANCELLED, null))
-                .isEqualTo("RUN_CANCELLED");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.CANCELLED, "start_export", ErrorCodes.RUN_CANCELLED,
+                activeModelText, null)).isEqualTo("本轮已停止，该操作未执行。");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.CANCELLED, "generative_form",
+                ErrorCodes.FRONTEND_CANCELLED, frontendModelText, null)).isEqualTo("已取消，本次操作未完成。");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.CANCELLED, "start_publish", ErrorCodes.RUN_CANCELLED,
+                publishModelText, null)).isEqualTo("本轮已停止，该操作未执行。");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.CANCELLED, "start_export",
+                ErrorCodes.RUN_CANCELLED, null)).isEqualTo("RUN_CANCELLED");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.CANCELLED, "generative_form",
+                ErrorCodes.FRONTEND_CANCELLED, null)).isEqualTo("FRONTEND_CANCELLED");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.CANCELLED, "start_publish",
+                ErrorCodes.RUN_CANCELLED, null)).isEqualTo("RUN_CANCELLED");
+    }
+
+    @Test
+    void okOutcomeKeepsIdempotentSuccessAndIgnoresSuccessCode() {
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.OK, "navigate_to", "UI_ALREADY_ON_PAGE", null))
+                .isNull();
+        assertThat(ToolResultUserText.forUser(ToolOutcome.OK, "navigate_to", "UI_ALREADY_ON_PAGE",
+                "已打开任务 #7", null)).isEqualTo("已打开任务 #7");
     }
 
     @Test
@@ -44,13 +52,81 @@ class ToolResultUserTextTest {
 
         assertThat(args).containsEntry("reasons", List.of("MISSING_ITEMS", "MISSING_UPLOAD",
                 "JOB_IN_FLIGHT", "CONDITIONS_UNDECIDED", "PREPARATION_REQUIRED"));
-        assertThat(ToolResultUserText.userTextCode("start_export", ErrorCodes.PRECHECK_FAILED, args))
-                .isEqualTo("PRECHECK_FAILED");
-        assertThat(ToolResultUserText.forUser("start_export", ErrorCodes.PRECHECK_FAILED, modelText, args))
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.FAILED, "start_export",
+                ErrorCodes.PRECHECK_FAILED, args)).isEqualTo("PRECHECK_FAILED");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.FAILED, "start_export",
+                ErrorCodes.PRECHECK_FAILED, modelText, args))
                 .startsWith("本次操作未执行，请先完成以下准备：")
                 .contains("尚未选择配置项", "尚未上传数据文件", "已有作业正在执行", "筛选条件尚未设置")
                 .doesNotContain("HAS_ITEMS", "HAS_UPLOAD", "start_export", "确认门");
         assertThat(modelText).isEqualTo("NOT APPROVED: HAS_ITEMS / HAS_UPLOAD / start_export");
+    }
+
+    @Test
+    void unknownCodesUseSafeGenericUserTextAndKeepRawDiagnosticsOutOfUserChannel() {
+        String raw = "FUTURE_CODE：task 7 not found\nat com.example.configmgr.TaskService.get";
+
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.FAILED, "start_export", "FUTURE_CODE", null))
+                .isEqualTo("TOOL_FAILED_GENERIC");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.FAILED, "start_export", "FUTURE_CODE", raw, null))
+                .isEqualTo("本次操作未完成，请稍后重试或联系管理员。")
+                .doesNotContain("FUTURE_CODE", "com.example", "task 7");
+    }
+
+    @Test
+    void targetInvalidKeepsActionableGuidance() {
+        String raw = "TARGET_INVALID：task 7 not found";
+
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.BLOCKED, "start_export",
+                ToolOutcome.CODE_TARGET_INVALID, null)).isEqualTo("TARGET_INVALID");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.BLOCKED, "start_export",
+                ToolOutcome.CODE_TARGET_INVALID, raw, null))
+                .contains("核对或更换目标任务")
+                .doesNotContain("稍后重试", "TARGET_INVALID", "task 7");
+    }
+
+    @Test
+    void unknownAndTimeoutOutcomesPreferUncertainCopy() {
+        String raw = "UI_BUDGET_EXHAUSTED：已滚动/高亮后预算耗尽，不要重复执行同一调用。";
+
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.UNKNOWN, "run_job", "UI_BUDGET_EXHAUSTED", null))
+                .isEqualTo("TOOL_RESULT_UNCERTAIN");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.UNKNOWN, "run_job", "UI_BUDGET_EXHAUSTED", raw, null))
+                .contains("结果尚未确认", "先核对")
+                .doesNotContain("稍后重试", "UI_BUDGET_EXHAUSTED");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.TIMEOUT, "run_job", "FUTURE_CODE", null))
+                .isEqualTo("TOOL_RESULT_UNCERTAIN");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.TIMEOUT, "run_job", ErrorCodes.TOOL_TIMEOUT, null))
+                .isEqualTo("TOOL_TIMEOUT");
+    }
+
+    @Test
+    void deterministicUiBudgetFailureUsesDistinctCopy() {
+        String raw = "UI_BUDGET_EXHAUSTED：预算耗尽";
+        String text = ToolResultUserText.forUser(ToolOutcome.FAILED, "run_job", "UI_BUDGET_EXHAUSTED", raw, null);
+
+        assertThat(text).isEqualTo("本次操作未完成；请确认页面没有残留变化后再重新执行。")
+                .doesNotContain("结果尚未确认", "UI_BUDGET_EXHAUSTED");
+    }
+
+    @Test
+    void unresolvedCreateReferencesUseActionableUserTextWithoutInternalCode() {
+        String raw = "CREATE_TASK_REFERENCES_UNRESOLVED：创建参数中的配置、字段或枚举引用尚未唯一解析，本次未进入预检或确认门、未执行。";
+        String code = com.example.configmgr.ai.gate.CreateTaskReferenceResolver.UNRESOLVED_CODE;
+
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.BLOCKED, "create_task", code, null))
+                .isEqualTo(code);
+        assertThat(ToolResultUserText.forUser(ToolOutcome.BLOCKED, "create_task", code, raw, null))
+                .isEqualTo("本次未创建任务；请补充或确认配置项与筛选条件。")
+                .doesNotContain("CREATE_TASK_REFERENCES_UNRESOLVED", "预检", "确认门");
+    }
+
+    @Test
+    void createSuccessUserTextKeepsOnlyShortBusinessFact() {
+        assertThat(ToolResultUserText.forUser(ToolOutcome.OK, "create_task", null, "长模型指令",
+                Map.of("taskId", 7))).isEqualTo("任务 #7 已创建");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.OK, "create_task", null, "长模型指令",
+                Map.of("taskId", 7, "openWizard", false))).isEqualTo("任务 #7 已创建");
     }
 
     @Test
@@ -60,7 +136,7 @@ class ToolResultUserTextTest {
                 Map.of("code", "NO_JOB_IN_FLIGHT", "pass", false))));
 
         assertThat(args).containsEntry("reasons", List.of("PREPARATION_REQUIRED"));
-        assertThat(ToolResultUserText.forUser("start_import", ErrorCodes.PRECHECK_FAILED, "raw", args))
-                .doesNotContain("已有作业正在执行");
+        assertThat(ToolResultUserText.forUser(ToolOutcome.FAILED, "start_import",
+                ErrorCodes.PRECHECK_FAILED, "raw", args)).doesNotContain("已有作业正在执行");
     }
 }

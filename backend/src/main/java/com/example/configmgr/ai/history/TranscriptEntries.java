@@ -250,7 +250,7 @@ public final class TranscriptEntries {
                     null, null, null, null, null, null, response.id(),
                     hasText(pending.getName()) ? pending.getName() : response.name(), pending.getKind(), status, result,
                     facts.code(), facts.truncated(), facts.strategy(), facts.originalChars(), facts.returnedChars(),
-                    null, null, null, null, null, null));
+                    null, null, pending.effectiveOutcome().wire(), null, null, null));
         }
         return out.isEmpty() ? List.of() : out;
     }
@@ -349,7 +349,7 @@ public final class TranscriptEntries {
         }
         Map<String, Object> displayArgs = new LinkedHashMap<>(target);
         displayArgs.putAll(userTextArgs);
-        String userTextCode = ToolResultUserText.userTextCode(pending.getName(), code, displayArgs);
+        String userTextCode = ToolResultUserText.userTextCode(pending.effectiveOutcome(), pending.getName(), code, displayArgs);
         if (userTextCode != null) {
             state.put("userTextCode", userTextCode);
         }
