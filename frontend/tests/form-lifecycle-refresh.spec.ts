@@ -1,0 +1,1230 @@
+/**
+ * 生成式表单与确认卡全生命周期恢复：
+ * - 筛选卡提交值必须落段并随镜像回放（不只改显示层）；
+ * - 回包丢失不得立刻回到可重复提交，先有界权威对账；
+ * - 已决条目刷新后保持只读，多卡只补第一张真正未决卡；
+ * - GF 提交回包丢失保持「已提交、结果待确认」。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage, ToolPart } from '@/types/ai'
+import { useAiStore } from '@/stores/ai'
+import { ApiError } from '@/api/http'
+import { ErrorCode } from '@/types/api'
+import { mirrorStorageKey } from '@/utils/ai-identity'
+import { loadFormDraft } from '@/utils/form-draft'
+import { installIdentityFixture } from './ai-identity-fixture'
+import { registerFrontendToolExecutor, unregisterFrontendToolExecutor } from '@/utils/frontend-tools'
+import { useWorkspaceStore } from '@/stores/workspace'
+
+const api = vi.hoisted(() => ({
+  health: vi.fn(),
+  history: vi.fn(),
+  runsCurrent: vi.fn(),
+  getContext: vi.fn(),
+  reattachRun: vi.fn(),
+  frontendToolResult: vi.fn(),
+  chat: vi.fn(),
+  feedbackSubmit: vi.fn(),
+  confirm: vi.fn(),
+  cancel: vi.fn(),
+  deleteHistory: vi.fn()
+}))
+vi.mock('@/api/ai', () => ({aiApi: api}))
+
+const SESSION = 'sess-form-lifecycle'
+const INITIAL = [{defCode: 'CURRENCY', conditions: {code: 'USD'}}]
+const FINAL = [{defCode: 'CURRENCY', conditions: {code: 'EUR'}}]
+const FORM_ARGS = JSON.stringify({
+  form: {scenario: 'demo', fields: [{key: 'currency', label: '币种', type: 'text'}]}
+})
+
+function filterArgs(items: unknown = INITIAL): string {
+  return JSON.stringify({
+    taskId: '7',
+    items,
+    currentValues: items,
+    schema: [{
+      defCode: 'CURRENCY',
+      defName: '币种',
+      level: 'GLOBAL',
+      fields: [{key: 'code', label: '币种编码', control: 'EXACT_TEXT', required: false}]
+    }],
+    revision: '4',
+    fingerprint: 'fp-4'
+  })
+}
+
+function findPart(store: ReturnType<typeof useAiStore>, toolCallId: string): ToolPart | null {
+  const hit = store.messages
+      .flatMap((message) => message.parts)
+      .find((part): part is ToolPart => part.kind === 'tool' && part.toolCallId === toolCallId)
+  return hit ?? null
+}
+
+function armFilterConfirm(store: ReturnType<typeof useAiStore>, toolCallId = 'filter-1'): ChatMessage {
+  store.sessionId = SESSION
+  store.handleFrame({type: 'start', runId: 'run-1', sessionId: SESSION, seq: '1'})
+  const assistant = store.appendAssistantMessage()
+  store.handleFrame({
+    type: 'confirm_request',
+    toolCallId,
+    name: 'start_export',
+    args: filterArgs(),
+    runId: 'run-1',
+    seq: '2'
+  })
+  return assistant
+}
+
+function armGenerativeForm(store: ReturnType<typeof useAiStore>, toolCallId = 'gf-1'): void {
+  store.sessionId = SESSION
+  store.handleFrame({type: 'start', runId: 'run-1', sessionId: SESSION, seq: '1'})
+  store.appendAssistantMessage()
+  store.handleFrame({
+    type: 'frontend_tool_request',
+    toolCallId,
+    name: 'generative_form',
+    args: FORM_ARGS,
+    timeoutSeconds: 120,
+    runId: 'run-1',
+    seq: '2'
+  })
+}
+
+function armTwoGenerativeForms(
+    store: ReturnType<typeof useAiStore>,
+    ids: [string, string] = ['gf-1', 'gf-2']
+): void {
+  store.sessionId = SESSION
+  store.handleFrame({type: 'start', runId: 'run-1', sessionId: SESSION, seq: '1'})
+  store.appendAssistantMessage()
+  ids.forEach((toolCallId, index) => {
+    store.handleFrame({
+      type: 'frontend_tool_request',
+      toolCallId,
+      name: 'generative_form',
+      args: FORM_ARGS,
+      timeoutSeconds: 120,
+      runId: 'run-1',
+      seq: String(index + 2)
+    })
+  })
+}
+
+/** 同轮两张生成式表单的历史投影：历史尚未结算，两张都仍是 PENDING。 */
+function historyGenerativeRound(toolCallIds: string[]): Record<string, unknown> {
+  const states: Record<string, unknown> = {}
+  for (const id of toolCallIds) {
+    states[id] = {status: 'PENDING', kind: 'FRONTEND'}
+  }
+  return {
+    type: 'ASSISTANT',
+    text: '请填写。',
+    runId: 'run-1',
+    entryId: 'entry-gf-run-1',
+    segments: [
+      {kind: 'text', text: '请填写。', seq: '1'},
+      ...toolCallIds.map((id, index) => ({kind: 'tool', toolCallId: id, seq: String(index + 2)}))
+    ],
+    toolCalls: toolCallIds.map((id) => ({
+      id,
+      type: 'function',
+      name: 'generative_form',
+      arguments: FORM_ARGS
+    })),
+    toolCallStates: states
+  }
+}
+
+function generativeEntry(toolCallId: string, entryStatus: string, batchIndex: number): AiRunCurrentEntry {
+  return {
+    toolCallId,
+    entryStatus,
+    kind: 'FRONTEND',
+    name: 'generative_form',
+    arguments: FORM_ARGS,
+    req: true,
+    batchIndex
+  }
+}
+
+function suspendedGenerativeSnapshot(entries: AiRunCurrentEntry[]): AiRunCurrent {
+  return {
+    found: true,
+    runId: 'run-1',
+    snapshotStatus: 'SUSPENDED',
+    pendingEntries: entries,
+    unresolvedExternal: [],
+    awaitingExternal: true,
+    archiveMaxSeq: '3'
+  } as AiRunCurrent
+}
+
+function historyConfirmRound(toolCallIds: string[]): Record<string, unknown> {
+  const states: Record<string, unknown> = {}
+  for (const id of toolCallIds) {
+    states[id] = {status: 'PENDING', kind: 'CONFIRM'}
+  }
+  return {
+    type: 'ASSISTANT',
+    text: '请确认筛选条件。',
+    runId: 'run-1',
+    entryId: 'entry-run-1',
+    segments: [
+      {kind: 'text', text: '请确认筛选条件。', seq: '1'},
+      ...toolCallIds.map((id, index) => ({kind: 'tool', toolCallId: id, seq: String(index + 2)}))
+    ],
+    toolCalls: toolCallIds.map((id) => ({
+      id,
+      type: 'function',
+      name: 'start_export',
+      arguments: filterArgs()
+    })),
+    toolCallStates: states
+  }
+}
+
+beforeEach(() => {
+  sessionStorage.clear()
+  setActivePinia(createPinia())
+  for (const fn of Object.values(api)) {
+    fn.mockReset()
+  }
+  api.health.mockResolvedValue({available: true, code: 'AI_AVAILABLE', model: 'm', baseUrl: 'b'})
+  api.history.mockResolvedValue({sessionId: SESSION, count: 0, messages: []})
+  api.runsCurrent.mockResolvedValue({
+    found: false,
+    runId: null,
+    snapshotStatus: null,
+    pendingEntries: [],
+    unresolvedExternal: [],
+    awaitingExternal: false,
+    archiveMaxSeq: '0'
+  } as AiRunCurrent)
+  api.getContext.mockResolvedValue({
+    sessionId: SESSION,
+    model: 'm',
+    turnNo: 0,
+    measuredAtMs: null,
+    limitTokens: 128000,
+    usedTokens: 0,
+    percent: null,
+    source: 'none',
+    estimated: false,
+    breakdown: [],
+    compaction: {level: 'none', compactedTurns: 0, lostTokens: 0, lastAtMs: null, reason: null, circuit: 'closed', fuseFails: 0}
+  })
+  api.reattachRun.mockImplementation(() => new Promise(() => {}))
+  api.frontendToolResult.mockResolvedValue({accepted: true})
+  installIdentityFixture()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  sessionStorage.clear()
+})
+
+describe('筛选卡提交值落段', () => {
+  it('确认带筛选输入：提交值写入工具段（只读回放来源），决策同时落段', async () => {
+    const store = useAiStore()
+    armFilterConfirm(store)
+    api.confirm.mockResolvedValue({})
+
+    await store.confirm(true, undefined, 'filter-1', {
+      taskId: '7',
+      items: FINAL,
+      revision: '5',
+      fingerprint: 'fp-5'
+    })
+
+    const part = findPart(store, 'filter-1')
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    expect(part).toMatchObject({status: 'running', decision: 'approved', requiresAction: false})
+    expect(part?.decidedAt).toEqual(expect.any(Number))
+    expect(part?.submittedValues).toEqual({
+      taskId: '7',
+      items: FINAL,
+      revision: '5',
+      fingerprint: 'fp-5'
+    })
+  })
+})
+
+describe('确认 POST 回包丢失', () => {
+  it('网络失败不立即回到可重复提交：进入有界对账，按权威快照落真实裁决', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useAiStore()
+      armFilterConfirm(store)
+      api.confirm.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+      api.runsCurrent.mockResolvedValue({
+        found: true,
+        runId: 'run-1',
+        snapshotStatus: 'SUSPENDED',
+        pendingEntries: [{
+          toolCallId: 'filter-1',
+          entryStatus: 'APPROVED',
+          kind: 'CONFIRM',
+          name: 'start_export',
+          arguments: filterArgs(FINAL),
+          req: true
+        }],
+        unresolvedExternal: [],
+        awaitingExternal: true,
+        archiveMaxSeq: '2'
+      } as AiRunCurrent)
+
+      await store.confirm(true, undefined, 'filter-1', {
+        taskId: '7',
+        items: FINAL,
+        revision: '5',
+        fingerprint: 'fp-5'
+      })
+
+      // 不写乐观裁决、也不撤成可重试：段回待决 + 提交态 syncing（按钮禁用）。
+      expect(findPart(store, 'filter-1')).toMatchObject({status: 'pending', requiresAction: true})
+      expect(findPart(store, 'filter-1')?.submittedValues).toBeUndefined()
+      expect(store.gateSubmissionOf('filter-1')?.syncing).toBe(true)
+      expect(api.confirm).toHaveBeenCalledTimes(1)
+
+      // 同 toolCallId 再点被源头防重短路（不回退成可重复提交）。
+      await store.confirm(true, undefined, 'filter-1', {
+        taskId: '7',
+        items: FINAL,
+        revision: '5',
+        fingerprint: 'fp-5'
+      })
+      expect(api.confirm).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(api.runsCurrent).toHaveBeenCalledTimes(1)
+      expect(findPart(store, 'filter-1')).toMatchObject({
+        status: 'running',
+        decision: 'approved',
+        requiresAction: false
+      })
+      expect(store.gateSubmissionOf('filter-1')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('刷新恢复已决确认卡', () => {
+  it('快照已批准 + 历史仍是待决：卡落只读已批准，未决的第二张才重建为可操作', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [
+        {type: 'USER', text: '按币种导出'},
+        historyConfirmRound(['c1', 'c2'])
+      ]
+    })
+    sessionStorage.setItem(mirrorStorageKey(SESSION), JSON.stringify({
+      v: 2,
+      savedAt: 1,
+      lastRunId: 'run-1',
+      inFlight: true,
+      messages: [
+        {
+          id: 'u-1',
+          role: 'user',
+          content: '按币种导出',
+          parts: [{kind: 'text', seg: 0, text: '按币种导出', streaming: false}],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: false,
+          done: true
+        },
+        {
+          id: 'a-1',
+          role: 'assistant',
+          runId: 'run-1',
+          content: '请确认筛选条件。',
+          parts: [
+            {kind: 'text', seg: 0, seq: '1', text: '请确认筛选条件。', streaming: false},
+            {
+              kind: 'tool',
+              seg: 1,
+              seq: '2',
+              toolCallId: 'c1',
+              name: 'start_export',
+              kind2: 'CONFIRM',
+              status: 'running',
+              args: filterArgs(),
+              result: '',
+              decision: 'approved',
+              decidedAt: 1_700_000_000_000,
+              requiresAction: false
+            },
+            {
+              kind: 'tool',
+              seg: 2,
+              seq: '3',
+              toolCallId: 'c2',
+              name: 'start_export',
+              kind2: 'CONFIRM',
+              status: 'pending',
+              args: filterArgs(),
+              result: '',
+              requiresAction: true
+            }
+          ],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: true,
+          done: false
+        }
+      ]
+    }))
+    api.runsCurrent.mockResolvedValue({
+      found: true,
+      runId: 'run-1',
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [
+        {
+          toolCallId: 'c1',
+          entryStatus: 'APPROVED',
+          kind: 'CONFIRM',
+          name: 'start_export',
+          arguments: filterArgs(FINAL),
+          req: true,
+          batchIndex: 0
+        },
+        {
+          toolCallId: 'c2',
+          entryStatus: 'PENDING',
+          kind: 'CONFIRM',
+          name: 'start_export',
+          arguments: filterArgs(),
+          req: true,
+          batchIndex: 1
+        }
+      ],
+      unresolvedExternal: [],
+      awaitingExternal: true,
+      archiveMaxSeq: '3'
+    } as AiRunCurrent)
+
+    await store.loadHistory()
+
+    expect(findPart(store, 'c1')).toMatchObject({
+      status: 'running',
+      decision: 'approved',
+      decidedAt: 1_700_000_000_000,
+      requiresAction: false
+    })
+    expect(findPart(store, 'c1')?.args).toBe(filterArgs(FINAL))
+    expect(findPart(store, 'c2')).toMatchObject({status: 'pending', requiresAction: true})
+    expect(store.pendingConfirms.map((part) => part.toolCallId)).toEqual(['c2'])
+  })
+})
+
+describe('生成式表单提交回包丢失', () => {
+  it('网络失败保持只读已提交，不回到可编辑，也不重复发送', async () => {
+    const store = useAiStore()
+    armGenerativeForm(store)
+    api.frontendToolResult.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.submitGenerativeForm({currency: 'EUR'})
+
+    const part = findPart(store, 'gf-1')
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(part).toMatchObject({status: 'pending', requiresAction: false})
+    expect(part?.submittedValues).toEqual({currency: 'EUR'})
+    expect(part?.reason).toBeTruthy()
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+
+    await store.submitGenerativeForm({currency: 'EUR'})
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('刷新收敛未受理的本地尝试', () => {
+  it('GF 提交回包丢失：权威仍 PENDING ⇒ 恢复可填表单与草稿，镜像回到可重建态', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [
+        {type: 'USER', text: '填一下'},
+        {
+          type: 'ASSISTANT',
+          text: '请填写。',
+          runId: 'run-1',
+          entryId: 'entry-gf',
+          segments: [
+            {kind: 'text', text: '请填写。', seq: '1'},
+            {kind: 'tool', toolCallId: 'gf-1', seq: '2'}
+          ],
+          toolCalls: [{id: 'gf-1', type: 'function', name: 'generative_form', arguments: FORM_ARGS}],
+          toolCallStates: {['gf-1']: {status: 'PENDING', kind: 'FRONTEND'}}
+        }
+      ]
+    })
+    sessionStorage.setItem(mirrorStorageKey(SESSION), JSON.stringify({
+      v: 2,
+      savedAt: 1,
+      lastRunId: 'run-1',
+      inFlight: true,
+      messages: [
+        {
+          id: 'u-1',
+          role: 'user',
+          content: '填一下',
+          parts: [{kind: 'text', seg: 0, text: '填一下', streaming: false}],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: false,
+          done: true
+        },
+        {
+          id: 'a-1',
+          role: 'assistant',
+          runId: 'run-1',
+          content: '请填写。',
+          parts: [
+            {kind: 'text', seg: 0, seq: '1', text: '请填写。', streaming: false},
+            {
+              kind: 'tool',
+              seg: 1,
+              seq: '2',
+              toolCallId: 'gf-1',
+              name: 'generative_form',
+              kind2: 'FRONTEND',
+              status: 'pending',
+              args: FORM_ARGS,
+              result: '',
+              submittedValues: {currency: 'EUR'},
+              decidedAt: 1_700_000_000_000,
+              requiresAction: false
+            }
+          ],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: true,
+          done: false
+        }
+      ]
+    }))
+    api.runsCurrent.mockResolvedValue({
+      found: true,
+      runId: 'run-1',
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [{
+        toolCallId: 'gf-1',
+        entryStatus: 'PENDING',
+        kind: 'FRONTEND',
+        name: 'generative_form',
+        arguments: FORM_ARGS,
+        req: true,
+        batchIndex: 0
+      }],
+      unresolvedExternal: [],
+      awaitingExternal: true,
+      archiveMaxSeq: '2'
+    } as AiRunCurrent)
+
+    await store.loadHistory()
+
+    const part = findPart(store, 'gf-1')
+    expect(part).toMatchObject({status: 'pending', requiresAction: true})
+    expect(part?.submittedValues).toBeUndefined()
+    expect(part?.decidedAt).toBeUndefined()
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-1', status: 'filling'})
+    expect(store.activeForm?.values).toEqual({currency: 'EUR'})
+    expect(loadFormDraft('gf-1')).toEqual({currency: 'EUR'})
+
+    // 刷新写回的镜像不得再带"已提交"快照：下一次载入仍按待填卡重建，而不是永久只读。
+    store.writeMirrorNow()
+    const mirror = JSON.parse(sessionStorage.getItem(mirrorStorageKey(SESSION)) ?? '{}') as {
+      messages?: Array<{parts?: Array<Record<string, unknown>>}>
+    }
+    const mirrored = mirror.messages
+      ?.flatMap((message) => message.parts ?? [])
+      .find((candidate) => candidate.kind === 'tool' && candidate.toolCallId === 'gf-1')
+    expect(mirrored?.submittedValues).toBeUndefined()
+    expect(mirrored?.requiresAction).toBe(true)
+
+    await store.loadHistory()
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-1', status: 'filling'})
+  })
+
+  it('筛选确认回包丢失：权威仍 PENDING ⇒ 决策快照回滚，草稿可再次提交', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [
+        {type: 'USER', text: '按币种导出'},
+        {
+          type: 'ASSISTANT',
+          text: '请确认筛选条件。',
+          runId: 'run-1',
+          entryId: 'entry-filter-pending',
+          segments: [
+            {kind: 'text', text: '请确认筛选条件。', seq: '1'},
+            {kind: 'tool', toolCallId: 'filter-1', seq: '2'}
+          ],
+          toolCalls: [{id: 'filter-1', type: 'function', name: 'start_export', arguments: filterArgs()}],
+          toolCallStates: {['filter-1']: {status: 'PENDING', kind: 'CONFIRM'}}
+        }
+      ]
+    })
+    sessionStorage.setItem(mirrorStorageKey(SESSION), JSON.stringify({
+      v: 2,
+      savedAt: 1,
+      lastRunId: 'run-1',
+      inFlight: true,
+      messages: [
+        {
+          id: 'u-1',
+          role: 'user',
+          content: '按币种导出',
+          parts: [{kind: 'text', seg: 0, text: '按币种导出', streaming: false}],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: false,
+          done: true
+        },
+        {
+          id: 'a-1',
+          role: 'assistant',
+          runId: 'run-1',
+          content: '请确认筛选条件。',
+          parts: [
+            {kind: 'text', seg: 0, seq: '1', text: '请确认筛选条件。', streaming: false},
+            {
+              kind: 'tool',
+              seg: 1,
+              seq: '2',
+              toolCallId: 'filter-1',
+              name: 'start_export',
+              kind2: 'CONFIRM',
+              status: 'running',
+              args: filterArgs(),
+              result: '',
+              decision: 'approved',
+              decidedAt: 1_700_000_000_000,
+              submittedValues: {taskId: '7', items: FINAL, revision: '5', fingerprint: 'fp-5'},
+              exportFilterDraft: FINAL,
+              requiresAction: false
+            }
+          ],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: true,
+          done: false
+        }
+      ]
+    }))
+    api.runsCurrent.mockResolvedValue({
+      found: true,
+      runId: 'run-1',
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [{
+        toolCallId: 'filter-1',
+        entryStatus: 'PENDING',
+        kind: 'CONFIRM',
+        name: 'start_export',
+        arguments: filterArgs(),
+        req: true
+      }],
+      unresolvedExternal: [],
+      awaitingExternal: true,
+      archiveMaxSeq: '2'
+    } as AiRunCurrent)
+
+    await store.loadHistory()
+
+    expect(findPart(store, 'filter-1')).toMatchObject({status: 'pending', requiresAction: true})
+    expect(findPart(store, 'filter-1')?.decision).toBeUndefined()
+    expect(findPart(store, 'filter-1')?.decidedAt).toBeUndefined()
+    expect(findPart(store, 'filter-1')?.submittedValues).toBeUndefined()
+    expect(findPart(store, 'filter-1')?.exportFilterDraft).toEqual(FINAL)
+    expect(store.pendingConfirms.map((pending) => pending.toolCallId)).toEqual(['filter-1'])
+  })
+})
+
+describe('确认 409 / 确定失效的权威校正', () => {
+  it('他端 A / 本端 B 撞 409：不保留 B，按权威入参 A 落只读', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useAiStore()
+      armFilterConfirm(store)
+      const submitted = findPart(store, 'filter-1')
+      if (!submitted) {
+        throw new Error('filter part missing')
+      }
+      // 模拟旧实现/任何路径已把"本端 B"写成提交快照：409 后必须被权威 A 覆盖并清掉。
+      submitted.submittedValues = {
+        taskId: '7',
+        items: FINAL,
+        revision: '5',
+        fingerprint: 'fp-5'
+      }
+      api.confirm.mockRejectedValue(new ApiError(
+        'Conflict', 409, ErrorCode.DUPLICATE_TOOL_CALL_ID, null
+      ))
+      api.runsCurrent.mockResolvedValue({
+        found: true,
+        runId: 'run-1',
+        snapshotStatus: 'SUSPENDED',
+        pendingEntries: [{
+          toolCallId: 'filter-1',
+          entryStatus: 'EXECUTED',
+          kind: 'CONFIRM',
+          name: 'start_export',
+          arguments: filterArgs(INITIAL),
+          req: true
+        }],
+        unresolvedExternal: [],
+        awaitingExternal: true,
+        archiveMaxSeq: '2'
+      } as AiRunCurrent)
+
+      await store.confirm(true, undefined, 'filter-1', {
+        taskId: '7',
+        items: FINAL,
+        revision: '5',
+        fingerprint: 'fp-5'
+      })
+
+      expect(findPart(store, 'filter-1')?.submittedValues).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(3000)
+
+      const part = findPart(store, 'filter-1')
+      expect(part).toMatchObject({status: 'succeeded', decision: 'approved', requiresAction: false})
+      expect(part?.args).toBe(filterArgs(INITIAL))
+      expect(part?.submittedValues).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('409 实时：B 草稿与提交快照都被权威 A 校正', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useAiStore()
+      armFilterConfirm(store)
+      const submitted = findPart(store, 'filter-1')
+      if (!submitted) {
+        throw new Error('filter part missing')
+      }
+      // 真实编辑会同时留下草稿 B 与提交快照 B；权威已按 A 裁决时两者都不得继续展示。
+      submitted.exportFilterDraft = FINAL
+      submitted.submittedValues = {
+        taskId: '7',
+        items: FINAL,
+        revision: '5',
+        fingerprint: 'fp-5'
+      }
+      api.confirm.mockRejectedValue(new ApiError(
+        'Conflict', 409, ErrorCode.DUPLICATE_TOOL_CALL_ID, null
+      ))
+      api.runsCurrent.mockResolvedValue({
+        found: true,
+        runId: 'run-1',
+        snapshotStatus: 'SUSPENDED',
+        pendingEntries: [{
+          toolCallId: 'filter-1',
+          entryStatus: 'EXECUTED',
+          kind: 'CONFIRM',
+          name: 'start_export',
+          arguments: filterArgs(INITIAL),
+          req: true
+        }],
+        unresolvedExternal: [],
+        awaitingExternal: true,
+        archiveMaxSeq: '2'
+      } as AiRunCurrent)
+
+      await store.confirm(true, undefined, 'filter-1', {
+        taskId: '7',
+        items: FINAL,
+        revision: '5',
+        fingerprint: 'fp-5'
+      })
+
+      // 409 刚到时只清提交快照；草稿是用户输入，等权威裁决回来再随只读态收口。
+      expect(findPart(store, 'filter-1')?.submittedValues).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(3000)
+
+      const part = findPart(store, 'filter-1')
+      expect(part).toMatchObject({status: 'succeeded', decision: 'approved', requiresAction: false})
+      expect(part?.args).toBe(filterArgs(INITIAL))
+      expect(part?.submittedValues).toBeUndefined()
+      expect(part?.exportFilterDraft).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('UNKNOWN_TOOL_CALL：清除提交前可能残留的提交快照', async () => {
+    const store = useAiStore()
+    armFilterConfirm(store)
+    const part = findPart(store, 'filter-1')
+    if (!part) {
+      throw new Error('filter part missing')
+    }
+    part.submittedValues = {
+      taskId: '7',
+      items: FINAL,
+      revision: '5',
+      fingerprint: 'fp-5'
+    }
+    api.confirm.mockRejectedValue(new ApiError('Gone', 404, ErrorCode.UNKNOWN_TOOL_CALL, null))
+
+    await store.confirm(true, undefined, 'filter-1', {
+      taskId: '7',
+      items: FINAL,
+      revision: '5',
+      fingerprint: 'fp-5'
+    })
+
+    expect(findPart(store, 'filter-1')).toMatchObject({status: 'expired', requiresAction: false})
+    expect(findPart(store, 'filter-1')?.submittedValues).toBeUndefined()
+  })
+})
+
+describe('GF 取消回包未知', () => {
+  it('活动表单取消网络失败：保持结果待确认与草稿，未收敛前不再发送', async () => {
+    const store = useAiStore()
+    armGenerativeForm(store)
+    store.updateFormDraft({currency: 'EUR'})
+    api.frontendToolResult.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.cancelGenerativeForm()
+
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-1', status: 'submitting'})
+    expect(store.activeForm?.values).toEqual({currency: 'EUR'})
+    expect(String(store.activeForm?.error ?? '')).toContain('取消结果尚未确认')
+    const part = findPart(store, 'gf-1')
+    expect(part).toMatchObject({status: 'pending', requiresAction: true})
+    expect(part?.decision).toBeUndefined()
+    expect(part?.decidedAt).toBeUndefined()
+    expect(loadFormDraft('gf-1')).toEqual({currency: 'EUR'})
+
+    // 未收敛前不得重复发送（提交/取消入口都被现有在途态拦截）。
+    api.frontendToolResult.mockClear()
+    await store.cancelGenerativeForm()
+    await store.submitGenerativeForm({currency: 'EUR'})
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+  })
+
+  it('排队表单取消：回灌在途不重复发送，未知结局保持锁定与排队', async () => {
+    const store = useAiStore()
+    armTwoGenerativeForms(store)
+    let reject!: (reason: unknown) => void
+    api.frontendToolResult.mockImplementationOnce(() => new Promise((_resolve, fail) => {
+      reject = fail
+    }))
+
+    const first = store.cancelGenerativeForm('gf-2')
+    const second = store.cancelGenerativeForm('gf-2')
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+
+    reject(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+    await first
+    await second
+
+    expect(store.queuedForms.map((entry) => entry.toolCallId)).toEqual(['gf-2'])
+    expect(store.activeForm?.toolCallId).toBe('gf-1')
+    const part = findPart(store, 'gf-2')
+    expect(part).toMatchObject({status: 'pending', requiresAction: true})
+    expect(part?.decidedAt).toBeUndefined()
+    expect(part?.reason).toBeTruthy()
+
+    // 未收敛前再次取消：不得重发。
+    await store.cancelGenerativeForm('gf-2')
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
+  it('活动卡取消未知后刷新：权威已取消 ⇒ 原卡落只读取消，排队那张接成唯一可操作卡', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    armTwoGenerativeForms(store, ['gf-a', 'gf-b'])
+    store.updateFormDraft({currency: 'EUR'})
+    api.frontendToolResult.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.cancelGenerativeForm()
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-a', status: 'submitting'})
+    store.writeMirrorNow()
+
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-a', 'gf-b'])]
+    })
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([
+      generativeEntry('gf-a', 'FRONTEND_CANCELLED', 0),
+      generativeEntry('gf-b', 'PENDING', 1)
+    ]))
+
+    // 真实刷新 = 新 store：镜像只带段落事实（pending + requiresAction），权威快照负责纠正。
+    setActivePinia(createPinia())
+    const reloaded = useAiStore()
+    reloaded.sessionId = SESSION
+    await reloaded.loadHistory()
+
+    expect(findPart(reloaded, 'gf-a')).toMatchObject({status: 'cancelled', requiresAction: false})
+    expect(loadFormDraft('gf-a')).toBeNull()
+    expect(reloaded.activeForm).toMatchObject({toolCallId: 'gf-b', status: 'filling'})
+    expect(reloaded.queuedForms).toEqual([])
+    expect(reloaded.hasOtherPendingCards('gf-b')).toBe(false)
+    expect(reloaded.suspended).toBe(true)
+
+    // 再次载入不复活：段已落权威终态、权威仍报取消。
+    await reloaded.loadHistory()
+    expect(findPart(reloaded, 'gf-a')).toMatchObject({status: 'cancelled', requiresAction: false})
+  })
+
+  it('排队卡取消未知后刷新：权威已取消 ⇒ 该卡收口，活动那张不受影响也不再被它拖住', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    armTwoGenerativeForms(store, ['gf-c', 'gf-d'])
+    api.frontendToolResult.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.cancelGenerativeForm('gf-d')
+    expect(findPart(store, 'gf-d')).toMatchObject({status: 'pending', requiresAction: true})
+    store.writeMirrorNow()
+
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-c', 'gf-d'])]
+    })
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([
+      generativeEntry('gf-c', 'PENDING', 0),
+      generativeEntry('gf-d', 'FRONTEND_CANCELLED', 1)
+    ]))
+
+    setActivePinia(createPinia())
+    const reloaded = useAiStore()
+    reloaded.sessionId = SESSION
+    await reloaded.loadHistory()
+
+    expect(findPart(reloaded, 'gf-d')).toMatchObject({status: 'cancelled', requiresAction: false})
+    expect(findPart(reloaded, 'gf-c')).toMatchObject({status: 'pending', requiresAction: true})
+    expect(reloaded.activeForm).toMatchObject({toolCallId: 'gf-c', status: 'filling'})
+    expect(reloaded.hasOtherPendingCards('gf-c')).toBe(false)
+    expect(reloaded.suspended).toBe(true)
+  })
+
+  it('权威仍 PENDING：本地取消未知不得伪记取消，刷新后仍按权威重建为可填卡', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    armGenerativeForm(store, 'gf-e')
+    store.updateFormDraft({currency: 'EUR'})
+    api.frontendToolResult.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.cancelGenerativeForm()
+    store.writeMirrorNow()
+
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-e'])]
+    })
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([generativeEntry('gf-e', 'PENDING', 0)]))
+
+    setActivePinia(createPinia())
+    const reloaded = useAiStore()
+    reloaded.sessionId = SESSION
+    await reloaded.loadHistory()
+
+    expect(findPart(reloaded, 'gf-e')).toMatchObject({status: 'pending', requiresAction: true})
+    expect(findPart(reloaded, 'gf-e')?.decision).toBeUndefined()
+    expect(findPart(reloaded, 'gf-e')?.decidedAt).toBeUndefined()
+    expect(reloaded.activeForm).toMatchObject({toolCallId: 'gf-e', status: 'filling'})
+    expect(reloaded.activeForm?.values).toEqual({currency: 'EUR'})
+  })
+})
+
+describe('同 store 权威仍 PENDING 的再对账', () => {
+  it('未知提交后同 store 再次载入仍 PENDING：活动表单复位可填，可再次提交', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    armGenerativeForm(store, 'gf-r1')
+    store.updateFormDraft({currency: 'EUR'})
+    api.frontendToolResult.mockRejectedValueOnce(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.submitGenerativeForm({currency: 'EUR'})
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r1', status: 'submitted'})
+    expect(findPart(store, 'gf-r1')).toMatchObject({status: 'pending', requiresAction: false})
+
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-r1'])]
+    })
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([generativeEntry('gf-r1', 'PENDING', 0)]))
+
+    await store.loadHistory()
+
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r1', status: 'filling'})
+    expect(store.activeForm?.values).toEqual({currency: 'EUR'})
+    expect(store.activeForm?.error).toBeNull()
+    expect(findPart(store, 'gf-r1')).toMatchObject({status: 'pending', requiresAction: true})
+    expect(findPart(store, 'gf-r1')?.submittedValues).toBeUndefined()
+
+    api.frontendToolResult.mockResolvedValueOnce({accepted: true})
+    await store.submitGenerativeForm({currency: 'EUR'})
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
+  })
+
+  it('未知取消后同 store 再次载入仍 PENDING：活动表单复位可填，可重试取消', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    armGenerativeForm(store, 'gf-r2')
+    store.updateFormDraft({currency: 'EUR'})
+    api.frontendToolResult.mockRejectedValueOnce(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.cancelGenerativeForm()
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r2', status: 'submitting'})
+
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-r2'])]
+    })
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([generativeEntry('gf-r2', 'PENDING', 0)]))
+
+    await store.loadHistory()
+
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r2', status: 'filling'})
+    expect(store.activeForm?.values).toEqual({currency: 'EUR'})
+    expect(String(store.activeForm?.error ?? '')).toBe('')
+    expect(findPart(store, 'gf-r2')).toMatchObject({status: 'pending', requiresAction: true})
+
+    api.frontendToolResult.mockResolvedValueOnce({accepted: true})
+    await store.cancelGenerativeForm()
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
+  })
+
+  it('排队卡未知取消后同 store 再次载入仍 PENDING：清未知在途锁，可重新发起取消', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    armTwoGenerativeForms(store, ['gf-r3', 'gf-r4'])
+    api.frontendToolResult.mockRejectedValueOnce(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.cancelGenerativeForm('gf-r4')
+    expect(store.queuedForms.map((entry) => entry.toolCallId)).toContain('gf-r4')
+    // 未知结局保留在途锁：再次取消被短路，不重发。
+    await store.cancelGenerativeForm('gf-r4')
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-r3', 'gf-r4'])]
+    })
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([
+      generativeEntry('gf-r3', 'PENDING', 0),
+      generativeEntry('gf-r4', 'PENDING', 1)
+    ]))
+
+    await store.loadHistory()
+
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r3', status: 'filling'})
+    expect(store.queuedForms.map((entry) => entry.toolCallId)).toContain('gf-r4')
+    expect(findPart(store, 'gf-r4')).toMatchObject({status: 'pending', requiresAction: true})
+
+    api.frontendToolResult.mockResolvedValueOnce({accepted: true})
+    await store.cancelGenerativeForm('gf-r4')
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
+  })
+
+  it('权威非 PENDING（已取消）时同 store 再载入不改写表单单例：不伪造可填', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    armGenerativeForm(store, 'gf-r5')
+    store.updateFormDraft({currency: 'EUR'})
+    api.frontendToolResult.mockRejectedValueOnce(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+
+    await store.submitGenerativeForm({currency: 'EUR'})
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r5', status: 'submitted'})
+
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-r5'])]
+    })
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([
+      generativeEntry('gf-r5', 'FRONTEND_CANCELLED', 0)
+    ]))
+
+    await store.loadHistory()
+
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r5', status: 'submitted'})
+    expect(findPart(store, 'gf-r5')?.submittedValues).toEqual({currency: 'EUR'})
+  })
+})
+
+/** 自动前端工具（非 GF）的历史投影：权威仍 PENDING。 */
+function historyAutoFrontendRound(toolCallId: string, name: string, args: string): Record<string, unknown> {
+  return {
+    type: 'ASSISTANT',
+    text: '执行中。',
+    runId: 'run-1',
+    entryId: 'entry-auto-run-1',
+    segments: [
+      {kind: 'text', text: '执行中。', seq: '1'},
+      {kind: 'tool', toolCallId, seq: '2'}
+    ],
+    toolCalls: [{id: toolCallId, type: 'function', name, arguments: args}],
+    toolCallStates: {[toolCallId]: {status: 'PENDING', kind: 'FRONTEND'}}
+  }
+}
+
+/**
+ * 自动前端工具执行前的硬互斥（`navigator.locks`）。测试环境没有该能力时执行器一律
+ * fail-closed 走"未知结局"，无法构造"持锁在途"现场；这里只在本文件内装一个最小桩。
+ */
+function installNavigatorLocks(): () => void {
+  const original = (navigator as unknown as {locks?: unknown}).locks
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (
+        name: string,
+        _options: unknown,
+        callback: (lock: unknown) => Promise<unknown>
+      ): Promise<unknown> => callback({name, mode: 'exclusive'})
+    }
+  })
+  return () => {
+    if (original === undefined) {
+      delete (navigator as unknown as {locks?: unknown}).locks
+      return
+    }
+    Object.defineProperty(navigator, 'locks', {configurable: true, value: original})
+  }
+}
+
+function enterExportWorkspace(): void {
+  useWorkspaceStore().enterPage({
+    pageId: 'export',
+    page: 'export',
+    taskType: 'EXPORT',
+    step: 'EXPORT',
+    taskId: 7
+  })
+}
+
+function armAutoFrontendTool(store: ReturnType<typeof useAiStore>, toolCallId: string): void {
+  enterExportWorkspace()
+  store.sessionId = SESSION
+  store.handleFrame({type: 'start', runId: 'run-1', sessionId: SESSION, seq: '1'})
+  store.appendAssistantMessage()
+  store.handleFrame({
+    type: 'frontend_tool_request',
+    toolCallId,
+    name: 'open_export_file_editor',
+    args: '{"taskId":7,"defCode":"A"}',
+    timeoutSeconds: 120,
+    runId: 'run-1',
+    seq: '2'
+  })
+}
+
+function duplicateAutoFrontendFrame(toolCallId: string): Parameters<ReturnType<typeof useAiStore>['handleFrame']>[0] {
+  return {
+    type: 'frontend_tool_request',
+    toolCallId,
+    name: 'open_export_file_editor',
+    args: '{"taskId":7,"defCode":"A"}',
+    timeoutSeconds: 120,
+    runId: 'run-1',
+    seq: '3'
+  }
+}
+
+describe('自动前端工具：PENDING 对账不得碰单飞锁与在途段', () => {
+  it('持锁且权威仍 PENDING：通用对账不改段、不清锁，重复请求帧不二次执行', async () => {
+    const restoreLocks = installNavigatorLocks()
+    let runs = 0
+    registerFrontendToolExecutor('open_export_file_editor', () => {
+      runs += 1
+      return new Promise(() => {})
+    })
+    try {
+      const store = useAiStore()
+      armAutoFrontendTool(store, 'auto-1')
+      await vi.waitFor(() => expect(runs).toBe(1))
+      expect(findPart(store, 'auto-1')).toMatchObject({status: 'running', requiresAction: false})
+
+      store.reconcileUnconfirmedPendingEntry('auto-1')
+
+      expect(findPart(store, 'auto-1')).toMatchObject({status: 'running', requiresAction: false})
+      store.handleFrame(duplicateAutoFrontendFrame('auto-1'))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(runs).toBe(1)
+    } finally {
+      unregisterFrontendToolExecutor('open_export_file_editor')
+      restoreLocks()
+    }
+  })
+
+  it('持锁时同 store 载入快照仍 PENDING：锁保持、不重复执行、段不被打回待人态', async () => {
+    const restoreLocks = installNavigatorLocks()
+    let runs = 0
+    registerFrontendToolExecutor('open_export_file_editor', () => {
+      runs += 1
+      return new Promise(() => {})
+    })
+    try {
+      const store = useAiStore()
+      armAutoFrontendTool(store, 'auto-2')
+      await vi.waitFor(() => expect(runs).toBe(1))
+      // 自动工具-only 的 park 不保持 suspended（产品口径）；复位后进入公共 PENDING 对账循环。
+      store.clearSuspendedIfNoOtherConfirms('auto-2')
+      expect(store.suspended).toBe(false)
+
+      api.history.mockResolvedValue({
+        sessionId: SESSION,
+        count: 2,
+        messages: [
+          {type: 'USER', text: '打开编辑器'},
+          historyAutoFrontendRound('auto-2', 'open_export_file_editor', '{"taskId":7,"defCode":"A"}')
+        ]
+      })
+      api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([{
+        toolCallId: 'auto-2',
+        entryStatus: 'PENDING',
+        kind: 'FRONTEND',
+        name: 'open_export_file_editor',
+        arguments: '{"taskId":7,"defCode":"A"}',
+        req: true,
+        batchIndex: 0
+      }]))
+
+      await store.loadHistory()
+
+      // 锁保持 ⇒ 不会被恢复通道重新排成"未知结局、本页签未执行"；段仍按权威 PENDING 待人。
+      expect(findPart(store, 'auto-2')).toMatchObject({status: 'pending', requiresAction: false})
+      expect(findPart(store, 'auto-2')?.userTextCode).toBeUndefined()
+      store.handleFrame(duplicateAutoFrontendFrame('auto-2'))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(runs).toBe(1)
+    } finally {
+      unregisterFrontendToolExecutor('open_export_file_editor')
+      restoreLocks()
+    }
+  })
+})

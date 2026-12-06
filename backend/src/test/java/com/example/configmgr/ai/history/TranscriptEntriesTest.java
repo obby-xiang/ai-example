@@ -3,6 +3,7 @@ package com.example.configmgr.ai.history;
 import com.example.configmgr.ai.context.RollingSummarizer;
 import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.ErrorCodes;
@@ -332,6 +333,152 @@ class TranscriptEntriesTest {
 		assertThat(display).containsEntry("configSummary", "MERP_HTAX_SS_140（税则配置）")
 				.containsEntry("conditionSummary", "计税单元：0021")
 				.doesNotContainKeys("checks", "reportHash");
+	}
+
+	// ── submittedValues 契约（F-B）：成功终态 + 整段原文是完整 JSON 对象文档才写 ──
+
+	@Test
+	void toolCallStateWritesSubmittedValuesForJsonObjectResult() {
+		String raw = "{\"region\":\"HB\",\"compress\":true}";
+		PendingToolCall pending = frontendResult(raw);
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.FRONTEND_RESULT);
+
+		assertThat(state).containsEntry("submittedValues", raw);
+		assertThat(pending.getResultText())
+				.as("原文保持不变：这里只做门控，不改写结果文本")
+				.isEqualTo(raw);
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForPlainTextResult() {
+		assertThat(stateFor("已提交：导出范围 华北")).doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForMalformedJsonResult() {
+		assertThat(stateFor("{\"region\":\"HB\"")).doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForJsonArrayResult() {
+		assertThat(stateFor("[{\"region\":\"HB\"}]")).doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForJsonScalarResults() {
+		assertThat(stateFor("\"HB\""))
+				.as("JSON 字符串不是提交值对象")
+				.doesNotContainKey("submittedValues");
+		assertThat(stateFor("42"))
+				.as("JSON 数字不是提交值对象")
+				.doesNotContainKey("submittedValues");
+		assertThat(stateFor("true"))
+				.as("JSON 布尔不是提交值对象")
+				.doesNotContainKey("submittedValues");
+		assertThat(stateFor("null"))
+				.as("JSON null 不是提交值对象")
+				.doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForTrailingJsonDocument() {
+		String raw = "{\"region\":\"HB\"}{\"region\":\"SH\"}";
+		PendingToolCall pending = frontendResult(raw);
+
+		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.FRONTEND_RESULT))
+				.as("对象后还跟着第二个 JSON 文档：整段原文不是一份 JSON，不得当成提交值")
+				.doesNotContainKey("submittedValues");
+		assertThat(pending.getResultText()).isEqualTo(raw);
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForTrailingTextAfterObject() {
+		String raw = "{\"region\":\"HB\"}\n已提交，稍后可在卡片中查看";
+		PendingToolCall pending = frontendResult(raw);
+
+		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.FRONTEND_RESULT))
+				.as("对象后附普通文本：整段原文不是一份 JSON，不得当成提交值")
+				.doesNotContainKey("submittedValues");
+		assertThat(pending.getResultText()).isEqualTo(raw);
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForAttachmentMetadataSuffix() {
+		String raw = "{\"fileId\":\"f-1\"}\n附件元数据（仅文件名/大小/fileId，文件内容不在上下文中）："
+				+ "report=月报.xlsx（12 字节，fileId=f-1）";
+		PendingToolCall pending = frontendResult(raw);
+
+		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.FRONTEND_RESULT))
+				.as("GF 附件路径会在值后追加元数据后缀：该原文不是完整 JSON 文档，与前端 JSON.parse 口径一致地省略")
+				.doesNotContainKey("submittedValues");
+		assertThat(pending.getResultText()).isEqualTo(raw);
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForNonSuccessOutcome() {
+		String raw = "{\"region\":\"HB\"}";
+
+		assertThat(stateFor(raw, PendingToolCall.FRONTEND_RESULT, ToolOutcome.FAILED.wire()))
+				.as("失败终态的对象结果不是提交值（与帧路径一致）")
+				.doesNotContainKey("submittedValues");
+		assertThat(stateFor(raw, PendingToolCall.CANCELLED, ToolOutcome.CANCELLED.wire()))
+				.as("取消终态的对象结果不是提交值")
+				.doesNotContainKey("submittedValues");
+		assertThat(stateFor(raw, PendingToolCall.REJECTED, ToolOutcome.REJECTED.wire()))
+				.as("拒绝终态的对象结果不是提交值")
+				.doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void toolCallStateOmitsSubmittedValuesForNonFrontendKind() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("c-confirm");
+		pending.setName("start_export");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setResultText("{\"taskId\":3}");
+
+		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED))
+				.doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void toolEntryKeepsResultTextRaw() {
+		String objectRaw = "{\"region\":\"HB\"}";
+		String textRaw = "已提交：导出范围 华北";
+
+		assertThat(toolEntry(objectRaw).result()).isEqualTo(objectRaw);
+		assertThat(toolEntry(textRaw).result()).isEqualTo(textRaw);
+	}
+
+	private static Map<String, Object> stateFor(String resultText) {
+		return stateFor(resultText, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire());
+	}
+
+	private static Map<String, Object> stateFor(String resultText, String status, String outcome) {
+		return TranscriptEntries.toolCallState(frontendResult(resultText, status, outcome), status);
+	}
+
+	private static PendingToolCall frontendResult(String resultText) {
+		return frontendResult(resultText, PendingToolCall.FRONTEND_RESULT, ToolOutcome.OK.wire());
+	}
+
+	private static PendingToolCall frontendResult(String resultText, String status, String outcome) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("c-form");
+		pending.setName("generative_form");
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(status);
+		pending.setOutcome(outcome);
+		pending.setResultText(resultText);
+		return pending;
+	}
+
+	private static TranscriptEntry toolEntry(String resultText) {
+		return TranscriptEntries.tool("run-a", 100L, 200L, "c-form", "generative_form",
+				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, resultText);
 	}
 
 }

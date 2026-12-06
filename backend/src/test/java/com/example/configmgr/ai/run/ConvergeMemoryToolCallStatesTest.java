@@ -10,6 +10,7 @@ import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -94,6 +95,9 @@ class ConvergeMemoryToolCallStatesTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
+	/** 租户/用户身份上下文：{@code RunStore} 的读写按键要它（同类用例的既有做法）。 */
+	private RequestContextUtils.SafeCloseable identity;
+
 	private ScheduledExecutorService watchdogExecutor;
 
 	private ResilientChatService service;
@@ -102,6 +106,7 @@ class ConvergeMemoryToolCallStatesTest {
 
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(this.runtime));
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -125,6 +130,9 @@ class ConvergeMemoryToolCallStatesTest {
 	void tearDown() {
 		((Logger) LoggerFactory.getLogger(ResilientChatService.class)).detachAppender(this.appender);
 		this.watchdogExecutor.shutdownNow();
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	// ── 终态直写 + T3 kind 携载 ──
@@ -283,10 +291,12 @@ class ConvergeMemoryToolCallStatesTest {
 
 	@Test
 	void frontendResultCarriesSubmittedValuesRawText() {
-		// submittedValues ← resultText 原文（限 kind==FRONTEND；解析与失败兜底在前端）。
+		// submittedValues ← resultText 原文（限 kind==FRONTEND、成功终态 outcome=ok，且整段原文是
+		// 完整 JSON 对象文档；解析与失败兜底在前端）。
 		seed(List.of(new UserMessage("你好"), assistantWithToolCalls("tc-1"), toolResponse("tc-1")),
 				RunSnapshot.RUNNING);
 		PendingToolCall pending = pending("tc-1", PendingToolCall.FRONTEND_RESULT, true, PendingToolCall.KIND_FRONTEND);
+		pending.setOutcome(ToolOutcome.OK.wire());
 		pending.setResultText("{\"region\":\"HB\"}");
 		this.store.seedPending(RUN_ID, pending);
 

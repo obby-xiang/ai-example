@@ -5855,7 +5855,9 @@ public class ResilientChatService {
      * <b>条目态</b>派生（APPROVED → approved / REJECTED、REJECTED_ARGUMENTS → rejected；T2 升格
      * EXECUTED 不抹掉已发生的决策；批G · S13 起 CANCELLED → cancel：用户停止是一次决策，
      * 不写则该卡刷新后又被前端读成「已超时」）；decidedAt ← resolvedAtMs；submittedValues ←
-     * resultText 原文（限 kind==FRONTEND；前端 JSON.parse，失败兜底 null）。kind 无数据不写（禁臆造默认值）。
+     * resultText 原文（限 kind==FRONTEND、outcome==ok，且整段原文是完整 JSON 对象文档；后端用
+     * {@code AiJsonUtils} 派生 reader 做完整文档门控，前端提交值反序列化归口 {@code parts.ts}）。
+     * kind 无数据不写（禁臆造默认值）。
      */
     private static Map<String, Object> toolCallState(PendingToolCall pending, String status) {
         // 唯一投影在 {@link TranscriptEntries}：/history（transcript）与记忆窗口必须同一份口径，

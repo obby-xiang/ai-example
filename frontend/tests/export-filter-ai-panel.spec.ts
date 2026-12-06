@@ -317,7 +317,45 @@ describe('AI export filter terminal rendering', () => {
     expectSameForm(wrapper, true, '执行失败')
   })
 
-  it('shows post execution failure over the pre approved submission without mutating tool facts', async () => {    const current = message('succeeded')
+  it('只读筛选卡优先回放提交快照：历史 args 仍是旧值时也不丢已提交条', async () => {
+    const store = useAiStore()
+    const current = message('running')
+    const part = current.parts[0] as ToolPart
+    part.decision = 'approved'
+    part.requiresAction = false
+    part.submittedValues = {taskId: '7', items: finalItems, revision: '5', fingerprint: 'fp-5'}
+    store.messages = [current]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('已提交')
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+    expect(part.args).toBe(args())
+  })
+
+  it('只读筛选卡：权威 args 优先于残留的本地草稿', async () => {
+    const store = useAiStore()
+    const current = message('succeeded')
+    const part = current.parts[0] as ToolPart
+    part.decision = 'approved'
+    part.requiresAction = false
+    // 本地曾把筛选值编辑为 B：权威已决后只读卡必须展示权威 args A，而不是草稿 B。
+    part.exportFilterDraft = finalItems
+    store.messages = [current]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R1')
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
+  })
+
+  it('shows post execution failure over the pre approved submission without mutating tool facts', async () => {
+    const current = message('succeeded')
     const start = current.parts[0] as ToolPart
     start.args = args(finalItems)
     start.decision = 'approved'

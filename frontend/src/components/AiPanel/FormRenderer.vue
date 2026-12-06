@@ -335,7 +335,7 @@
             </span>
 
             <div
-                v-if="optionStatusOf(field) !== null"
+                v-if="!readonly && optionStatusOf(field) !== null"
                 class="mt-[5px] flex flex-wrap items-center gap-[8px] text-[11.8px] leading-[1.5]"
                 :class="optionStatusOf(field) === 'failed' ? 'text-[#c0392b]' : 'text-[#57606a]'"
             >
@@ -1076,7 +1076,16 @@ function onMultiToggle(key: string, value: string, checked: boolean): void {
 
 /** 选项级联：静态 options → optionsFrom.map 父值分支 → 数据源解析结果（sourceId 分支）。 */
 function optionsOf(field: FormFieldSpec): readonly FormFieldOption[] {
-  return resolveFieldOptions(field, model.value, externalOptions.value)
+  const resolved = resolveFieldOptions(field, model.value, externalOptions.value)
+  if (props.readonly !== true || resolved.length > 0 || field.optionsFrom?.sourceId === undefined) {
+    return resolved
+  }
+  // 只读卡不重取动态选项：按提交快照里的真实值兜底展示，选项源后续变化/不可用都不影响已决内容。
+  const value = model.value[field.key]
+  const values = Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string' && item !== '')
+      : typeof value === 'string' && value !== '' ? [value] : []
+  return values.map((item) => ({value: item}))
 }
 
 /**
@@ -1125,9 +1134,12 @@ async function refreshSourceOptions(field: FormFieldSpec): Promise<void> {
 }
 
 onMounted(() => {
-  for (const field of props.schema.fields) {
-    if (field.optionsFrom?.sourceId) {
-      void refreshSourceOptions(field)
+  // 只读回放卡不反查动态选项：复用提交快照，避免选项源变化/不可用导致已决内容漂移或缺失。
+  if (props.readonly !== true) {
+    for (const field of props.schema.fields) {
+      if (field.optionsFrom?.sourceId) {
+        void refreshSourceOptions(field)
+      }
     }
   }
   if (isSelectionForm.value && props.readonly !== true) {

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.history;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -7,6 +8,10 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.common.ErrorCodes;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -47,6 +52,18 @@ public final class TranscriptEntries {
     private static final String TRUNCATED_KEY = "truncated";
 
     private static final String TOOL_CALL_STATES_KEY = "toolCallStates";
+
+    /**
+     * 完整 JSON 文档读取器：由唯一 mapper 派生并拒绝尾随 token。
+     *
+     * <p>{@code readTree} 只读首个根节点，{@code {"a":1}{"b":2}} 或"对象 + 说明文本"都会被当作对象；
+     * 提交值判定要求整段原文就是一份 JSON 文档，故在这里启用
+     * {@link DeserializationFeature#FAIL_ON_TRAILING_TOKENS}（不改 {@link AiJsonUtils} 冻结基线，
+     * 与 {@code AiConfigService.REQUEST_EXTRA_BODY_READER} 同一派生手法）。
+     */
+    private static final ObjectReader JSON_DOCUMENT_READER = AiJsonUtils.OBJECT_MAPPER
+            .readerFor(JsonNode.class)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     public static final String ERROR_CODE_KEY = "errorCode";
 
@@ -310,6 +327,15 @@ public final class TranscriptEntries {
      *
      * <p>{@code preflight} 只带展示摘要（{@link #displayPreflight}）：终态刷新后卡头仍能按业务
      * 标题渲染，而不是退回工具名；内部明细不随历史新暴露。
+     *
+     * <p>{@code submittedValues} 只在<b>成功终态</b>的前端工具结果上写：结果原文必须是<b>整段</b>完整
+     * JSON 文档且根节点是对象，值就是那段原文。普通文本、坏 JSON、尾随内容（含附件元数据后缀）、
+     * 数组、字符串、数字、布尔与 {@code null} 都不代表提交值，一律省略该键。
+     *
+     * <p>两端职责：后端唯一 JSON 能力是 {@link AiJsonUtils#OBJECT_MAPPER}（这里派生带
+     * {@code FAIL_ON_TRAILING_TOKENS} 的 {@code ObjectReader} 做完整文档校验，判定"是不是提交值对象"）；
+     * 前端 {@code parts.ts#submittedValuesFromResult} 负责提交值反序列化与展示形状校验。两端的
+     * "完整 JSON 文档 + 对象根"口径必须一致。
      */
     public static Map<String, Object> toolCallState(PendingToolCall pending, String status) {
         Map<String, Object> state = new LinkedHashMap<>();
@@ -335,7 +361,8 @@ public final class TranscriptEntries {
         if (pending.getResolvedAtMs() > 0) {
             state.put("decidedAt", pending.getResolvedAtMs());
         }
-        if (PendingToolCall.KIND_FRONTEND.equals(kind) && StringUtils.isNotBlank(pending.getResultText())) {
+        if (PendingToolCall.KIND_FRONTEND.equals(kind) && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK
+                && isJsonObjectDocument(pending.getResultText())) {
             state.put("submittedValues", pending.getResultText());
         }
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
@@ -361,6 +388,31 @@ public final class TranscriptEntries {
             state.put("preflight", preflight);
         }
         return state;
+    }
+
+    /**
+     * {@code resultText} 是否为<b>整段</b>完整 JSON 文档且根节点是对象。
+     *
+     * <p>只有对象能承载"提交值"；数组、标量与 {@code null} 不是表单值，坏 JSON 与普通文本同理。
+     * 校验必须覆盖整段原文：{@code readTree} 只认首个根节点，对象后附另一个 JSON 或说明文本
+     * （GF 附件路径会在值后追加元数据后缀，见 {@code GenerativeFormGuard#attachmentMetadata}）
+     * 都会被它漏过。故用 {@link AiJsonUtils#OBJECT_MAPPER} 派生、启用
+     * {@link DeserializationFeature#FAIL_ON_TRAILING_TOKENS} 的 {@link ObjectReader} 做完整文档校验；
+     * 不可解析属正常输入而非错误，故不记录异常。
+     *
+     * @param text 工具结果原文，可为空
+     * @return 整段原文是 JSON 对象文档时为 {@code true}
+     */
+    private static boolean isJsonObjectDocument(String text) {
+        if (StringUtils.isBlank(text)) {
+            return false;
+        }
+        try {
+            JsonNode node = JSON_DOCUMENT_READER.readValue(text);
+            return node != null && node.isObject();
+        } catch (JsonProcessingException ex) {
+            return false;
+        }
     }
 
     /**

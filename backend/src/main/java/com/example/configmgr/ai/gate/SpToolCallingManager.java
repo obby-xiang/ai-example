@@ -3890,7 +3890,30 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 动态披露：本批请求边界之外的"新披露工具"不在旧 options 的 callbacks 里，官方委托按名字
         // 找不到就会抛 No ToolCallback found —— 用当前披露面的 callbacks 副本保证可解析（集合可随披露面
         // 变化，但不是授权：能否执行仍由防线③与确认门/HITL 决定）。
-        ToolExecutionResult result = this.delegate.executeToolCalls(executionPrompt(prompt, pending.getName()),
+        Prompt execution = executionPrompt(prompt, pending.getName());
+        String runId = runIdOf(execution);
+        if (runId != null && execution.getOptions() instanceof ToolCallingChatOptions options
+                && ObjectUtils.defaultIfNull(options.getToolCallbacks(), List.<ToolCallback>of()).stream()
+                .noneMatch(callback -> callback != null && pending.getName().equals(toolNameOf(callback)))
+                && AiToolNames.START_EXPORT.equals(pending.getName())
+                && PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
+                && PendingToolCall.APPROVED.equals(pending.getStatus())
+                && ExportStartForm.isHostLaunchPending(this.store, runId, pending)) {
+            // 宿主启动卡在 SELECT_DEFS 批准时本就不在披露面；只给这个精确条目补一次可解析回调，
+            // 不写回 options/快照，授权仍由执行前的 HOST 预检与 reportHash 复核裁决。
+            ToolCallback callback = this.toolRegistry.getCallback(pending.getName());
+            if (callback != null) {
+                ToolCallingChatOptions copy = options.copy();
+                if (copy != null) {
+                    List<ToolCallback> callbacks = new ArrayList<>(
+                            ObjectUtils.defaultIfNull(options.getToolCallbacks(), List.<ToolCallback>of()));
+                    callbacks.add(callback);
+                    copy.setToolCallbacks(callbacks);
+                    execution = new Prompt(execution.getInstructions(), copy);
+                }
+            }
+        }
+        ToolExecutionResult result = this.delegate.executeToolCalls(execution,
                 new ChatResponse(List.of(new Generation(single))));
         return result.conversationHistory()
                 .stream()

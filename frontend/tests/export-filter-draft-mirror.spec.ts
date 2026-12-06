@@ -123,6 +123,7 @@ beforeEach(() => {
         type: 'ASSISTANT',
         text: '请确认筛选条件',
         runId: 'run-1',
+        entryId: 'entry-filter-draft',
         segments: [
           {kind: 'text', text: '请确认筛选条件', seq: '1'},
           {kind: 'tool', toolCallId: 'filter-1', seq: '2'}
@@ -181,6 +182,133 @@ describe('未提交筛选草稿的镜像恢复', () => {
     expect(part).toBeDefined()
     expect(part?.exportFilterDraft).toEqual(DRAFT)
     expect(part?.args).toBe(PENDING_ARGS)
+  })
+
+  it('生产形状镜像（正文与段序都带身份）：已决/提交值与草稿仍随镜像保留', async () => {
+    // 本用例只验证镜像覆盖判据：快照明确无在途轮，本地事实不存在"权威仍 PENDING"的收敛前提。
+    api.runsCurrent.mockResolvedValue({
+      found: false,
+      runId: null,
+      snapshotStatus: null,
+      pendingEntries: [],
+      unresolvedExternal: [],
+      awaitingExternal: false,
+      archiveMaxSeq: '0'
+    })
+    const decidedAt = 1_700_000_000_123
+    const submitted = {taskId: '7', items: DRAFT, revision: '1', fingerprint: 'fp-1'}
+    const mirrorPart = {
+      kind: 'tool',
+      seg: 1,
+      seq: '2',
+      toolCallId: 'filter-1',
+      name: 'start_export',
+      kind2: 'CONFIRM',
+      status: 'running',
+      args: PENDING_ARGS,
+      result: '',
+      decision: 'approved',
+      decidedAt,
+      submittedValues: submitted,
+      requiresAction: false,
+      exportFilterDraft: DRAFT
+    }
+    sessionStorage.setItem(mirrorStorageKey(SESSION), JSON.stringify({
+      v: 2,
+      savedAt: 1,
+      lastRunId: 'run-1',
+      inFlight: true,
+      messages: [
+        {
+          id: 'u-1',
+          role: 'user',
+          content: '导出币种',
+          parts: [{kind: 'text', seg: 0, text: '导出币种', streaming: false}],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: false,
+          done: true
+        },
+        {
+          id: 'a-1',
+          role: 'assistant',
+          runId: 'run-1',
+          content: '请确认筛选条件',
+          parts: [
+            {kind: 'text', seg: 0, seq: '1', text: '请确认筛选条件', streaming: false},
+            mirrorPart
+          ],
+          reasoning: '',
+          toolRuns: [],
+          pendingCall: null,
+          streaming: false,
+          done: true
+        }
+      ]
+    }))
+    const store = useAiStore()
+    store.sessionId = SESSION
+
+    await store.loadHistory()
+
+    const part = store.messages
+        .flatMap((message) => message.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'filter-1')
+    expect(part?.exportFilterDraft).toEqual(DRAFT)
+    expect(part?.submittedValues).toEqual(submitted)
+    expect(part?.decision).toBe('approved')
+    expect(part?.decidedAt).toBe(decidedAt)
+    expect(part?.requiresAction).toBe(false)
+    expect(part?.args).toBe(PENDING_ARGS)
+  })
+
+  it('镜像里的 B 草稿不覆盖权威已决 A：刷新与再次刷新都回落到 A', async () => {
+    const AUTHORITY_ARGS = JSON.stringify({
+      taskId: '7',
+      items: [{defCode: 'CURRENCY', conditions: {}}],
+      currentValues: [{defCode: 'CURRENCY', conditions: {}}],
+      revision: '1',
+      fingerprint: 'fp-1',
+      schema: [{defCode: 'CURRENCY', defName: '币种', level: 'GLOBAL', fields: []}]
+    })
+    writeMirror()
+    api.runsCurrent.mockResolvedValue({
+      found: true,
+      runId: 'run-1',
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [{
+        toolCallId: 'filter-1',
+        entryStatus: 'EXECUTED',
+        kind: 'CONFIRM',
+        name: 'start_export',
+        arguments: AUTHORITY_ARGS,
+        req: true
+      }],
+      unresolvedExternal: [],
+      awaitingExternal: true,
+      archiveMaxSeq: '2'
+    })
+    const store = useAiStore()
+    store.sessionId = SESSION
+
+    await store.loadHistory()
+    const first = store.messages
+        .flatMap((message) => message.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'filter-1')
+    expect(first?.args).toBe(AUTHORITY_ARGS)
+    expect(first?.exportFilterDraft).toBeUndefined()
+    expect(first?.submittedValues).toBeUndefined()
+    expect(first?.decision).toBe('approved')
+
+    // 镜像仍在：再次刷新不得把 B 草稿复活成显示值。
+    await store.loadHistory()
+    const second = store.messages
+        .flatMap((message) => message.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'filter-1')
+    expect(second?.args).toBe(AUTHORITY_ARGS)
+    expect(second?.exportFilterDraft).toBeUndefined()
+    expect(second?.submittedValues).toBeUndefined()
   })
 
   it('清镜像后回退初始值，不伪造草稿', async () => {

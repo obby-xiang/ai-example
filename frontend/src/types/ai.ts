@@ -319,8 +319,8 @@ export interface AiHistoryMessage extends MessageTruncationFields {
    * metadata 上随载荷透出）。缺该字段或条目无 status/outcome ⇒ 段落当前 `unknown` 占位
    * （不伪造成功；kind2 保持 'UNKNOWN'）；resume 重建轮（T4）同样无状态，共用该口径。
    * R-160 M1：已决条目增透决策元数据 —— decision（approved/rejected/cancel，条目态派生）/
-   * decidedAt（epoch 毫秒）/ submittedValues（FRONTEND 的 resultText 原文，前端 JSON.parse、
-   * 失败兜底 null）。
+   * decidedAt（epoch 毫秒）/ submittedValues（FRONTEND 的 resultText 原文；后端只在成功终态且整段
+   * 原文是完整 JSON 对象文档时写，解析与形状校验统一在 `utils/parts.ts` 的 submittedValuesFromResult）。
    */
   toolCallStates?: Record<string, {
     status?: string

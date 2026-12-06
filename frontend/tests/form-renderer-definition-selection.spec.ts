@@ -243,3 +243,39 @@ describe('选择用途复用 DefSelector', () => {
     expect(api.listDefinitions).not.toHaveBeenCalled()
   })
 })
+
+describe('只读回放的动态选项', () => {
+  it('不反查 optionsFrom 数据源，按提交快照展示已选值', async () => {
+    const loader = vi.fn(async () => [{value: 'TU9', label: '重新拉取的选项'}])
+    const schema: FormSpec = {
+      scenario: 'FILTER',
+      fields: [
+        {
+          key: 'currency', label: '币种', type: 'enum', required: false, defaultValue: '',
+          optionsFrom: {dependsOn: '', sourceId: 'demo-source'}
+        },
+        {
+          key: 'units', label: '计税单元', type: 'multi_select', required: false, defaultValue: [],
+          optionsFrom: {dependsOn: '', sourceId: 'demo-source'}
+        }
+      ]
+    }
+    const wrapper = mount(FormRenderer, {
+      props: {
+        schema,
+        readonly: true,
+        submitting: false,
+        error: null,
+        initialValues: {currency: 'USD', units: ['TU1', 'TU2']},
+        optionLoader: loader
+      }
+    })
+    await flushPromises()
+
+    expect(loader).not.toHaveBeenCalled()
+    expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('USD')
+    expect(wrapper.text()).toContain('TU1')
+    expect(wrapper.text()).toContain('TU2')
+    expect(wrapper.text()).not.toContain('重新拉取的选项')
+  })
+})

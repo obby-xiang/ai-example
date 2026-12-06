@@ -15784,6 +15784,38 @@
         "unicode-stream-parsing": {"status":"checked","reason":"原始transcript文本只投影一次，截断五字段独立恢复，不修改正文分片或Unicode内容。"},
         "verification-review": {"status":"checked","reason":"实时/生产写入/transcript/history关键单方法和K3最终Yes，主控前后端构建exit 0；真实模型与浏览器NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:8b9ffbc7360557fda05ec6962b4ad77d28f96d94c28705408ad0183751908d52",
+      "status": "reviewed",
+      "reason": "宿主启动单次回调、submittedValues结构化契约和生成式表单全生命周期最终集成逐hunk复核；K3 agent-1465/1464/1467分别最终Ready=Yes。后端IDEA Reformat/test-compile、前端npm run build通过；同store、自动工具单飞及宿主回调有直接单方法，真实浏览器NOT_RUN。",
+      "reviewedAt": "2026-12-06T15:05:20+08:00",
+      "reviewer": "K3.1 Pro agent-1465/1464/1467独立审查与多轮复审 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"delegateSingle仅为精确宿主APPROVED start_export在本次options副本补缺失callback。","reason":"宿主筛选卡批准后SELECT_DEFS披露面无callback，真实启动被No ToolCallback阻断。","impact":"模型披露、@ToolScope、快照和预检不变，非宿主/已有callback不追加，HOST/reportHash复核保留。"},
+        {"change":"submittedValues仅接受成功FRONTEND GF的完整JSON对象文档，拒尾随JSON/文本/附件后缀及非标量根。","reason":"任意resultText和readTree宽松解析会把非提交文本或拼接后缀误当结构化值并触发前端JSON错误。","impact":"AiJsonUtils派生ObjectReader+FAIL_ON_TRAILING_TOKENS，原文保留，历史与帧成功门控一致，不迁移旧数据。"},
+        {"change":"筛选/表单在受理后落提交快照，只读值按提交快照→权威currentValues→草稿，409/权威校正同步清旧草稿。","reason":"本地草稿和空回读会覆盖权威值，提交后刷新丢失或显示未受理内容。","impact":"未受理不伪称已提交，已决卡只读真实值，动态选项不再重拉漂移。"},
+        {"change":"GF未知提交/取消在同store和整页恢复中按权威PENDING复位可填表单；GF-only路径独占单例复位和未知锁清理。","reason":"通用恢复漏activeForm会永久锁卡，而把inflight清理扩到自动工具又会破坏单飞。","impact":"活动/排队GF可恢复，权威非PENDING不重开；自动前端工具段、队列和锁完全走原逻辑。"},
+        {"change":"权威非PENDING GF接受本地pending快照校正并同步清恢复队列/活动排队表单/草稿/对应锁。","reason":"取消已受理但结局帧丢失且同轮其他卡仍挂起时会留下无操作面的永久残卡。","impact":"原卡落只读真实终态，不再计入hasOtherPendingCards，不重复执行。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"delegateSingle精确宿主条件、options/list副本和缺失判定完整，已有callback零追加，原授权链不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"唯一mapper派生reader完整校验JSON对象文档并叠加成功终态，文本/数组/标量/后缀省略，resultText原文不动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"仅同步工具提交值前后端职责注释，无逻辑变化或文本块尾随空白。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"只读筛选卡按提交快照/权威值/草稿顺序显示，同步中阻止业务写入口，待决卡不切步行为保持。"},
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"只读动态选项不重拉数据源，按提交值构造展示，不再显示无关选项状态行。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"提交事实、镜像/权威合并、GF-only恢复/清锁、权威取消校正和统一submittedValues helper完整，自动工具单飞不受影响。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"toolCallStates.submittedValues注释同步为成功结构化GF提交值，不改协议字段。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有ToolRegistry/Prompt options、AiJsonUtils ObjectReader、parts helper和表单镜像，无新增依赖、状态机或存储协议。"},
+        "java-api-style": {"status":"checked","reason":"后端生产文件已IDEA Reformat且test-compile通过，无第二mapper或冻结Jackson修改；前端保持项目格式未用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"未受理/未知不伪成功，真实取消/失败不被重开，坏JSON和尾随内容正常拒绝，自动工具结局不被误改。"},
+        "toc-interaction": {"status":"checked","reason":"已提交卡刷新保留实际值，待决卡可恢复填写，真实失败/未知有唯一出口，动态只读卡不漂移。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"宿主回调仅当次执行装配，GF/自动工具按名单飞，权威快照和代次优先；不新增Redis/DB/API字段或旧数据迁移。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"提交值原文不改写，完整文档校验拒拼接后缀，正文/SSE delta和Unicode处理不变。"},
+        "verification-review": {"status":"checked","reason":"宿主三方法、提交值前后端方法、同store/自动工具负例和K3最终Yes，主控前后端构建exit 0；既有provider冻结装配阻塞及真实浏览器NOT_RUN如实保留。"}
+      }
     }
   ]
 }

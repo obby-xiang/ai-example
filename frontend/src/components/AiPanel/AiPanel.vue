@@ -479,7 +479,7 @@
                                   :open="true"
                                   :task-id="exportFilterPending(part)!.taskId"
                                   :schema="exportFilterPending(part)!.schema"
-                                  :current-values="part.exportFilterDraft ?? exportFilterPending(part)!.currentValues"
+                                  :current-values="readonlyFilterCurrentValues(part)"
                                   :revision="exportFilterPending(part)!.revision"
                                   :fingerprint="exportFilterPending(part)!.fingerprint"
                                   :read-only-reason="readOnlyReasonText(part) || null"
@@ -732,7 +732,7 @@
                                       :revision="exportFilterPending(part)!.revision"
                                       :fingerprint="exportFilterPending(part)!.fingerprint"
                                       :server-error="part.reason"
-                                      :business-write-blocked="ai.businessWriteBlocked"
+                                      :business-write-blocked="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
                                       :launch-handler="(input) => decide(true, part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
                                       @cancel="decide(false, part.toolCallId, $event)"
@@ -1499,7 +1499,7 @@ import {identityFingerprint} from '@/utils/ai-identity'
 import {parseToolArgs} from '@/utils/frontend-tools'
 import type {SheetAppliedSummary} from '@/utils/sheet-tools'
 import type {FormSpec} from '@/types/form-schema'
-import type {ExportJobInput} from '@/types/export-filter'
+import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
 import type {ErrorCardVariant} from '@/utils/error-card'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {takeGraphemePrefix} from '@/utils/graphemes'
@@ -5068,6 +5068,23 @@ function readOnlyFormValues(part: ToolPart): Record<string, unknown> | null {
 }
 
 /**
+ * 只读筛选卡取值：**提交快照优先**（历史 args 在结算前仍是旧值），再退本地草稿与权威当前值。
+ * 取的是同一份 `submittedValues.items`，不另建存储。
+ */
+function readonlyFilterCurrentValues(part: ToolPart): ExportFilterItemInput[] {
+  const submitted = part.submittedValues?.items
+  if (Array.isArray(submitted)) {
+    return submitted as ExportFilterItemInput[]
+  }
+  // 已决只读卡：权威 args 是该卡的唯一显示来源；本地草稿只是未提交编辑，不得覆盖已决入参。
+  const authoritative = exportFilterPending(part)?.currentValues
+  if (Array.isArray(authoritative)) {
+    return authoritative
+  }
+  return part.exportFilterDraft ?? []
+}
+
+/**
  * 发送/会话代次（L-83）：每次 `send()` 领一个自增号，收尾只有**仍是当代**时才可写输入框；
  * 会话或身份变化同步作废旧发送，防止迟到回稿进入新会话。
  *
@@ -5396,7 +5413,8 @@ function formQueueTotal(): number {
  * AR-07：取消**排队里**的那一张（不动正在填的那张）。
  *
  * 走 store 的唯一出口 `cancelGenerativeForm(toolCallId)`（内部转 `cancelQueuedForm`）：
- * 出队清草稿 → 乐观终态 → 记决策时刻 → `cancelled:true` 回灌，失败原因落段可见。
+ * 先发 `cancelled:true` 回灌并独占该 toolCallId 的在途锁；已受理/确定失败才出队清草稿、
+ * 乐观终态并记决策时刻；未知结局保持排队/PENDING、只落原因，未收敛前不会重复回灌。
  */
 function onQueuedFormCancel(toolCallId: string): void {
   if (ai.businessWriteBlocked) {
