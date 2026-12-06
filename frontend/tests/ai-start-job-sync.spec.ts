@@ -17,7 +17,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ElMessage } from 'element-plus'
 import type { ChatMessage } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
-import { registerPageHandler, unregisterPageHandler } from '@/stores/workspace'
+import { getPageHandler, registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { useTaskStore } from '@/stores/task'
 
 const api = vi.hoisted(() => ({
@@ -34,11 +34,19 @@ const api = vi.hoisted(() => ({
   listDefinitions: vi.fn()
 }))
 
+const routeHolder = vi.hoisted(() => ({
+  route: null as unknown as { query: { taskId: string } }
+}))
+
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
+  const { reactive } = await import('vue')
+  if (routeHolder.route === null) {
+    routeHolder.route = reactive({ query: { taskId: '7' } })
+  }
   return {
     ...actual,
-    useRoute: () => ({ query: { taskId: '7' } }),
+    useRoute: () => routeHolder.route,
     useRouter: () => ({ push: vi.fn(), replace: vi.fn() })
   }
 })
@@ -119,10 +127,18 @@ function feedJobFrames(
   })
 }
 
+/** 组件内部可见的 setup 状态（本 spec 的 TaskWizard 是 null stub，批次号只能从 setupState 断言）。 */
+function setupState(wrapper: ReturnType<typeof mount>): Record<string, unknown> {
+  return (wrapper.vm as unknown as {$: {setupState: Record<string, unknown>}}).$.setupState
+}
+
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  if (routeHolder.route !== null) {
+    routeHolder.route.query.taskId = '7'
+  }
   api.getTask.mockResolvedValue(TASK_7)
   api.getFiles.mockResolvedValue([])
   api.listJobs.mockResolvedValue([])
@@ -221,6 +237,211 @@ describe('D3 · 导出向导页：AI 触发 start_export 后 exportJob 绑定并
     expect(api.getIssues).toHaveBeenCalledWith('12')
     // 跟踪：进度通道按该作业建立（taskId 7 / jobId 12，与用户手点「开始导出」同一条链）
     expect(api.openTaskEvents).toHaveBeenCalledWith('7', expect.any(Function), expect.anything())
+    wrapper.unmount()
+  })
+
+  it('真实作业同步成功后才进入 EXPORT；详情未确认时保留本地 EXPORT 并提示', async () => {
+    const selectedTask = {...TASK_7, currentStep: 'SELECT_DEFS'}
+    api.getTask.mockResolvedValue(selectedTask)
+    api.getJob.mockResolvedValue({
+      id: '12', taskId: '7', jobType: 'EXPORT', status: 'RUNNING', progress: 1, total: 2,
+      errorCount: 0, warningCount: 0, items: []
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
+    const wrapper = mount(ExportWizardView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const workspace = useWorkspaceStore()
+    expect(workspace.step).toBe('SELECT_DEFS')
+
+    // 真实作业已经创建，但任务详情读取失败：本地 EXPORT 兜底，并给出真实提示。
+    api.getTask.mockRejectedValue(new Error('detail down'))
+    const store = useAiStore()
+    store.messages = [streamingMessage()]
+    feedJobFrames(store, 'start_export', '导出作业已启动（作业 #12），请稍后查看进度')
+    await flushPromises()
+
+    expect(workspace.step).toBe('EXPORT')
+    expect(ElMessage.error).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('COMPLETED 同步只保留 helper 内一次结果刷新', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
+    const wrapper = mount(ExportWizardView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    api.getTask.mockResolvedValue(TASK_7)
+    api.getJob.mockResolvedValue({
+      id: '12', taskId: '7', jobType: 'EXPORT', status: 'COMPLETED', progress: 1, total: 1,
+      errorCount: 0, warningCount: 0, items: []
+    })
+    api.getFiles.mockClear()
+
+    const handler = getPageHandler('export.syncJob')
+    const reply = await handler?.({taskId: '7', jobId: '12', toolCallId: 'c-completed'})
+    await flushPromises()
+    await flushPromises()
+
+    expect(typeof reply).toBe('string')
+    // helper ensureStepLoaded 一次 + 后台 loadTask 一次；旧 handler 的额外 refreshResults 会是第 3 次。
+    expect(api.getFiles.mock.calls.length).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('loadTask 详情 id 错配零应用，不覆盖当前任务快照/选择/步骤', async () => {
+    const baseTask = {...TASK_7, items: [{defCode: 'DEMO'}]}
+    api.getTask.mockResolvedValue(baseTask)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
+    const wrapper = mount(ExportWizardView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const before = setupState(wrapper)
+    const beforeTaskId = (before.task as {id: number}).id
+    const beforeDefs = [...(before.selectedDefs as string[])]
+    expect(beforeTaskId).toBe(7)
+    expect(beforeDefs).toEqual(['DEMO'])
+
+    api.getTask.mockResolvedValue({
+      ...TASK_7, id: 8, currentStep: 'SELECT_DEFS', items: [{defCode: 'OTHER'}]
+    })
+    api.getJob.mockResolvedValue({
+      id: '12', taskId: '7', jobType: 'EXPORT', status: 'RUNNING', progress: 1, total: 2,
+      errorCount: 0, warningCount: 0, items: []
+    })
+    const handler = getPageHandler('export.syncJob')
+    await handler?.({taskId: '7', jobId: '12', toolCallId: 'c-mismatch'})
+    await flushPromises()
+
+    const after = setupState(wrapper)
+    expect((after.task as {id: number}).id).toBe(beforeTaskId)
+    expect(after.selectedDefs).toEqual(beforeDefs)
+    expect(after.stepIndex).toBe(1)
+    expect(useWorkspaceStore().step).toBe('EXPORT')
+    wrapper.unmount()
+  })
+
+  it('旧任务 AI 同步迟到到新任务：不推进新任务批次，不加载新任务', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
+    const wrapper = mount(ExportWizardView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const workspace = useWorkspaceStore()
+    expect(workspace.step).toBe('EXPORT')
+    api.getTask.mockResolvedValue({...TASK_7, id: 8, currentStep: 'SELECT_DEFS'})
+
+    let resolveJob!: (job: unknown) => void
+    api.getJob.mockReturnValue(new Promise((resolve) => {
+      resolveJob = resolve
+    }))
+    const handler = getPageHandler('export.syncJob')
+    expect(handler).not.toBeNull()
+    const pending = handler?.({taskId: '7', jobId: '12', toolCallId: 'c-old-1'})
+    await flushPromises()
+
+    // 旧任务同步等待 getJob 期间切到任务 8
+    routeHolder.route.query.taskId = '8'
+    await flushPromises()
+    await flushPromises()
+    expect(workspace.step).toBe('SELECT_DEFS')
+    api.getTask.mockClear()
+
+    resolveJob({
+      id: '12', taskId: '7', jobType: 'EXPORT', status: 'COMPLETED', progress: 1, total: 1,
+      errorCount: 0, warningCount: 0, items: []
+    })
+    const reply = await pending
+    await flushPromises()
+
+    expect(reply).toMatchObject({ok: false})
+    expect(api.getTask).not.toHaveBeenCalled()
+    expect((setupState(wrapper).jobBatch)).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('旧任务同步在结果刷新期间被切走：不再对新任务对账或回灌旧任务成功', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
+    const wrapper = mount(ExportWizardView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const workspace = useWorkspaceStore()
+    api.getTask.mockResolvedValue({...TASK_7, id: 8, currentStep: 'SELECT_DEFS'})
+    api.getJob.mockResolvedValue({
+      id: '12', taskId: '7', jobType: 'EXPORT', status: 'COMPLETED', progress: 1, total: 1,
+      errorCount: 0, warningCount: 0, items: []
+    })
+
+    let releaseFiles!: () => void
+    api.getFiles.mockReturnValueOnce(new Promise<void>((resolve) => {
+      releaseFiles = resolve
+    }))
+    const handler = getPageHandler('export.syncJob')
+    expect(handler).not.toBeNull()
+    const pending = handler?.({taskId: '7', jobId: '12', toolCallId: 'c-old-2'})
+    await flushPromises()
+
+    // 旧任务同步停在 ensureStepLoaded → refreshResults(getFiles) 期间切到任务 8
+    routeHolder.route.query.taskId = '8'
+    await flushPromises()
+    await flushPromises()
+    expect(workspace.step).toBe('SELECT_DEFS')
+    api.getTask.mockClear()
+
+    releaseFiles()
+    const reply = await pending
+    await flushPromises()
+
+    expect(reply).toMatchObject({ok: false})
+    expect(api.getTask).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('在途作业同步只推进一次 jobBatch（PENDING/RUNNING）', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
+    const wrapper = mount(ExportWizardView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(useWorkspaceStore().step).toBe('EXPORT')
+    api.getJob.mockResolvedValue({
+      id: '12', taskId: '7', jobType: 'EXPORT', status: 'RUNNING', progress: 1, total: 2,
+      errorCount: 0, warningCount: 0, items: []
+    })
+
+    const handler = getPageHandler('export.syncJob')
+    const reply = await handler?.({taskId: '7', jobId: '12', toolCallId: 'c-once'})
+    await flushPromises()
+
+    expect(typeof reply).toBe('string')
+    expect(setupState(wrapper).jobBatch).toBe(2)
+    expect(setupState(wrapper).resultsBatch).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('同一在途作业重复同步不跳号', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { default: ExportWizardView } = await import('@/views/ExportWizardView.vue')
+    const wrapper = mount(ExportWizardView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    api.getJob.mockResolvedValue({
+      id: '12', taskId: '7', jobType: 'EXPORT', status: 'RUNNING', progress: 1, total: 2,
+      errorCount: 0, warningCount: 0, items: []
+    })
+
+    const handler = getPageHandler('export.syncJob')
+    await handler?.({taskId: '7', jobId: '12', toolCallId: 'c-repeat-1'})
+    await flushPromises()
+    expect(setupState(wrapper).jobBatch).toBe(2)
+
+    await handler?.({taskId: '7', jobId: '12', toolCallId: 'c-repeat-2'})
+    await flushPromises()
+    expect(setupState(wrapper).jobBatch).toBe(2)
     wrapper.unmount()
   })
 

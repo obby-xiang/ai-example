@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
@@ -935,6 +934,23 @@ public class ToolPreflightService {
             } catch (RuntimeException ex) {
                 // 该配置取不到 schema：继续尝试其他候选，不用字段编码冒充标签
             }
+        }
+        if (StringUtils.isNotBlank(entryDefCode)) {
+            // 指明了配置项却查不到：保持 fail-closed，不回退公共筛选。
+            return null;
+        }
+        try {
+            List<ExportFilterDefinition> commonFilters = this.exportFilterSchemaService.commonFilters();
+            if (CollectionUtils.isEmpty(commonFilters)) {
+                return null;
+            }
+            for (ExportFilterDefinition definition : commonFilters) {
+                if (definition != null && fieldCode.equals(definition.key())) {
+                    return definition.label();
+                }
+            }
+        } catch (RuntimeException ex) {
+            // 公共筛选取不到：保持“暂未确定”
         }
         return null;
     }

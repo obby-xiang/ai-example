@@ -15679,6 +15679,32 @@
         "unicode-stream-parsing": {"status":"checked","reason":"归档裁剪和transcript降级单独保留证据及中性提示边界，不与普通可恢复失败混写。"},
         "verification-review": {"status":"checked","reason":"K3初审和五项终审均落实，代码事实HEAD与交付提交消歧；文档不证明施工、测试、真实浏览器或模型PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:21e2c6c1b7b6d54de370991e752461138afd49c7d1bb915f3eef1463cb89447d",
+      "status": "reviewed",
+      "reason": "公共条件摘要与AI真实作业后切步最终集成逐hunk复核；公共摘要K3 agent-1455 Ready=Yes，切步各轮及最终集成由agent-1463/1465审查，v2最终Ready=Yes。后端IDEA Reformat/test-compile、前端npm run build通过；修后真实五时点回归NOT_RUN。",
+      "reviewedAt": "2026-12-06T13:19:24+08:00",
+      "reviewer": "K3.1 Pro agent-1455/1463/1465独立审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"创建条件摘要仅在无entryDefCode且配置候选无标签时回退固定commonFilters，配置专属标签优先。","reason":"defCodes为空时公共计税单元条件被整行折叠成暂未确定。","impact":"仅展示标签变化，指名未选仍fail-closed，reportHash/target/校验/协议不变且无0021特判。"},
+        {"change":"待决或取消的start_export筛选卡不再写workspace.step，AI与人工只在真实Job校验成功后共享进入EXPORT逻辑。","reason":"旧watch把交互待决误当业务步骤证据，导致筛选提交前进入导出配置。","impact":"服务端与页面均保持SELECT_DEFS直到真实作业创建，取消筛选不会提前切步。"},
+        {"change":"真实Job后的共享进入EXPORT逻辑统一任务/代次、批次幂等、详情id和异步后复核。","reason":"旧任务迟到同步、在途批次双推和错配loadTask可能污染新任务或回灌假成功。","impact":"单个在途Job只推进一次；旧代次和错配详情fail-closed，不覆盖新任务选择/步骤或重复加载。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":"conditionFieldLabel在公共条目配置候选未命中时回退commonFilters，entryDefCode非空绝不回退，其他预检事实不变。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"完整删除pendingExportTaskId及watch，不再持有待决筛选卡写EXPORT的旁路。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"AI/人工真实Job后共享enterExportAfterJob，保留权威步骤对账和草稿恢复，任务代次、批次幂等及详情id全链防错配。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有commonFilters、onFilterLaunched/export.syncJob、canAttachJob和runLoadTask，无新增依赖、状态机或协议通道。"},
+        "java-api-style": {"status":"checked","reason":"ToolPreflightService已IDEA Reformat且后端test-compile通过；前端保持项目格式未用IDEA，方法边界和显式护栏清晰。"},
+        "logging-exception-safety": {"status":"checked","reason":"详情失败、任务错配、旧代次和步骤未确认均不伪报成功，真实Job已创建事实不被回判失败。"},
+        "toc-interaction": {"status":"checked","reason":"选择后仍显示筛选卡并保持选择配置节点，真实启动后才进入导出配置；公共条件摘要按固定schema展示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"任务代次与详情id防止跨任务覆盖，在途Job批次推进幂等；未新增API、Redis键、数据库状态或本地跨实例事实。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只修改结构化摘要标签和页面步骤，不涉及正文、Unicode或SSE分片。"},
+        "verification-review": {"status":"checked","reason":"公共摘要及切步直接/竞态/集成场景逐单方法有RED/GREEN证据，最终K3 v2 Yes，主控前后端构建exit 0；真实浏览器/模型NOT_RUN。"}
+      }
     }
   ]
 }

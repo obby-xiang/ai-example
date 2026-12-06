@@ -144,7 +144,7 @@ function expectSameForm(wrapper: VueWrapper, readonly: boolean, statusLabel: str
 }
 
 describe('AI export filter terminal rendering', () => {
-  it('syncs EXPORT only from a matching pending start_export card, including snapshot recovery', async () => {
+  it('待决筛选卡与快照重建不推进工作区步骤：保持 SELECT_DEFS', async () => {
     const store = useAiStore()
     const workspace = useWorkspaceStore()
     workspace.enterPage({
@@ -165,8 +165,8 @@ describe('AI export filter terminal rendering', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(true)
-    expect(workspace.step).toBe('EXPORT')
-    expect(workspace.buildContext().step).toBe('EXPORT')
+    expect(workspace.step).toBe('SELECT_DEFS')
+    expect(workspace.buildContext().step).toBe('SELECT_DEFS')
 
     store.messages = []
     workspace.step = 'SELECT_DEFS'
@@ -182,7 +182,7 @@ describe('AI export filter terminal rendering', () => {
     } as never, 'run-export')
     await flushPromises()
     expect(store.pendingConfirms).toHaveLength(1)
-    expect(workspace.step).toBe('EXPORT')
+    expect(workspace.step).toBe('SELECT_DEFS')
 
     workspace.enterPage({
       pageId: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 99, taskStatus: 'ACTIVE'
@@ -207,6 +207,40 @@ describe('AI export filter terminal rendering', () => {
     })
     await flushPromises()
     expect(workspace.step).toBe('SELECT_DEFS')
+  })
+
+  it('取消待决筛选卡不进入 EXPORT', async () => {
+    const store = useAiStore()
+    const workspace = useWorkspaceStore()
+    workspace.enterPage({
+      pageId: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 7, taskStatus: 'ACTIVE'
+    })
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    mount(AiPanel)
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-terminal',
+      name: 'start_export',
+      args: args(),
+      runId: 'run-export',
+      seq: '1'
+    })
+    await flushPromises()
+    const part = store.messages
+        .flatMap((candidate) => candidate.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'export-terminal')
+    expect(part?.status).toBe('pending')
+    api.confirm.mockResolvedValue({})
+
+    await store.confirm(false, '取消导出', 'export-terminal')
+    await flushPromises()
+
+    expect(workspace.step).toBe('SELECT_DEFS')
+    const decided = store.messages
+        .flatMap((candidate) => candidate.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'export-terminal')
+    expect(decided?.decision).toBe('rejected')
   })
 
   it('keeps pending success rejected cancelled and history forms identical with final values', async () => {

@@ -12,6 +12,7 @@ import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -637,6 +638,37 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
+	void createTaskConditionSummaryFallsBackToCommonFiltersWhenNoDefCodes() {
+		ToolPreflightService service = createSummaryService();
+
+		ToolPreflightService.PreflightReport report = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
+				AiContext.empty());
+
+		assertThat(report.asMap().get("configSummary")).isEqualTo("暂未确定");
+		assertThat(report.conditionSummary()).isEqualTo("计税单元：0021");
+	}
+
+	@Test
+	void createTaskConditionSummaryKeepsConfigLabelPrecedenceAndRejectsNamedUnselected() {
+		ToolPreflightService service = createSummaryService();
+
+		ToolPreflightService.PreflightReport configured = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
+				AiContext.empty());
+		assertThat(configured.conditionSummary()).as("配置专属标签优先于公共筛选标签").isEqualTo("计税单元A：0021");
+
+		ToolPreflightService.PreflightReport namedUnselected = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+						+ "{\"defCode\":\"MERP_HTAX_SS_030\",\"fieldCode\":\"taxCalcCommunityCode\","
+						+ "\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
+				AiContext.empty());
+		assertThat(namedUnselected.conditionSummary()).as("指名但未选的配置项保持 fail-closed").isEqualTo("暂未确定");
+	}
+
+	@Test
 	void createTaskConditionSummaryIsNotDeterminedForUnknownOrMalformedEntries() {
 		ToolPreflightService service = createSummaryService();
 
@@ -736,6 +768,8 @@ class ToolPreflightServiceTest {
 				"taxCalcCommunityCode", "计税单元A", ExportFilterControl.MULTI_SELECT, null, false)));
 		when(schemas.schemaFor("MERP_HTAX_SS_030")).thenReturn(List.of(new ExportFilterDefinition(
 				"taxCalcCommunityCode", "计税单元B", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.commonFilters()).thenReturn(List.of(new ExportFilterDefinition(
+				TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
 		return service;
 	}
 

@@ -1178,6 +1178,10 @@ async function syncStepFromAuthoritativeTask(
   if (generation !== taskGeneration || forTask !== taskId.value) {
     return 'unconfirmed'
   }
+  // 防御跨任务错配：详情必须属于本次请求的任务，不能把别的任务详情应用到当前页。
+  if (String(refreshed.id) !== forTask) {
+    return 'unconfirmed'
+  }
   task.value = refreshed
   const index = STEP_KEYS.indexOf(refreshed.currentStep as (typeof STEP_KEYS)[number])
   if (index < 0) {
@@ -1197,12 +1201,13 @@ async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
     return {taskOk: false, filesOk: false}
   }
   const generation = taskGeneration
+  const forTask = taskId.value
   // 详情重新起飞：在 `enterPage` 之前一律不认"已应用"
   taskDetailReady.value = false
   let loaded = preloaded ?? null
   if (loaded === null) {
     try {
-      loaded = await tasksApi.getTask(taskId.value)
+      loaded = await tasksApi.getTask(forTask)
     } catch (error) {
       if (generation === taskGeneration) {
         taskDetailReady.value = false
@@ -1212,14 +1217,21 @@ async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
     }
   }
   // 旧任务的详情晚到：不得覆盖新任务的标题/步骤/勾选
-  if (generation !== taskGeneration) {
+  if (generation !== taskGeneration || taskId.value !== forTask) {
+    return {taskOk: false, filesOk: false}
+  }
+  // 权威响应必须属于本次请求的任务：错配详情 fail-closed，不应用到当前页。
+  if (String(loaded.id) !== forTask) {
+    logCaughtError(new Error('task detail id mismatch'), 'export-wizard:load-task')
+    taskDetailReady.value = false
+    ElMessage.error(t('views.export.msg.taskLoadFailed'))
     return {taskOk: false, filesOk: false}
   }
   // 类型相反 ⇒ 本页不是它的向导：**静默**改投对应向导（不弹提示、不回灌"打开失败"），
   // 否则导出页会拿一条导入任务恢复自己的选中集/步骤（"导入任务显示成导出向导"）。
   if (loaded.type === 'IMPORT') {
     taskDetailReady.value = false
-    await router.replace({name: 'import-wizard', query: {taskId: String(taskId.value)}})
+    await router.replace({name: 'import-wizard', query: {taskId: forTask}})
     return {taskOk: false, filesOk: false}
   }
   restoreExportTaskState(loaded)
@@ -1736,6 +1748,54 @@ async function persistStepData(
 // ── 第 2 步：筛选启动与导出作业 ────────────────────────────────────────────────
 
 /**
+ * 真实作业绑定成功后进入导出步骤：先按权威任务详情收口页面步骤，详情未确认时才保留本页可见的
+ * 导出步并明确告知未确认；随后后台重读任务对账。AI `export.syncJob` 与人工 `onFilterLaunched`
+ * 共用本函数，不各自维护步骤推进。
+ *
+ * @returns `synced` / `unchanged` / `unconfirmed`；未绑定、旧代次或任务已切换时为 `null`
+ */
+async function enterExportAfterJob(
+    job: Job,
+    generation: number = taskGeneration
+): Promise<'synced' | 'unchanged' | 'unconfirmed' | null> {
+  if (!await canAttachJob(job, generation)) {
+    return null
+  }
+  if (generation !== taskGeneration || taskId.value !== String(job.taskId)) {
+    return null
+  }
+  // 只有在同一任务/代次且真实绑定成功后才推进新任务状态（旧代次迟到必须零写）。
+  // 幂等推进：在途 Job 已在 canAttachJob 内推进过一次，这里取同一语义，避免批次跳号。
+  jobBatch.value = Math.max(jobBatch.value, resultsBatch.value + 1)
+  // 先按权威任务详情收口步骤；详情未确认时才保留本页可见的导出步并明确告知未确认。
+  const stepState = await syncStepFromAuthoritativeTask(generation)
+  if (generation !== taskGeneration || taskId.value !== String(job.taskId)) {
+    return null
+  }
+  if (stepState === 'unconfirmed') {
+    stepIndex.value = 1
+    workspace.setStep(STEP_KEYS[1])
+    ElMessage.warning(t('views.export.msg.jobStepUnconfirmed'))
+  }
+  if (stepIndex.value === 1) {
+    try {
+      await ensureStepLoaded(1)
+    } catch (error) {
+      logCaughtError(error, 'export-wizard:request')
+    }
+  }
+  // 等待结果刷新期间可能已切换任务：仅同代次/同任务才启动权威对账并回灌成功。
+  if (generation !== taskGeneration || taskId.value !== String(job.taskId)) {
+    return null
+  }
+  // 后台对账：服务端在建作业事务内已写 EXPORT；刷新任务快照与结果面。
+  void loadTask().catch((error) => {
+    logCaughtError(error, 'export-wizard:request')
+  })
+  return stepState
+}
+
+/**
  * 筛选弹窗返回**真实 Job** 后才进入执行步骤：关窗、本地切到 EXPORT 并同步工作区、
  * 接入既有作业跟踪，再后台重读任务按服务端状态对账。
  *
@@ -1747,29 +1807,7 @@ async function onFilterLaunched(job: Job): Promise<void> {
       || job.jobType !== 'EXPORT') {
     return
   }
-  const generation = taskGeneration
-  jobBatch.value += 1
-  const attached = await canAttachJob(job, generation)
-  if (!attached || generation !== taskGeneration) {
-    return
-  }
-  // 先按权威任务详情收口步骤；详情未确认时才保留本页可见的导出步并明确告知未确认。
-  const stepState = await syncStepFromAuthoritativeTask(generation)
-  if (generation !== taskGeneration) {
-    return
-  }
-  if (stepState === 'unconfirmed') {
-    stepIndex.value = 1
-    workspace.setStep(STEP_KEYS[1])
-    ElMessage.warning(t('views.export.msg.jobStepUnconfirmed'))
-  }
-  if (stepIndex.value === 1) {
-    void ensureStepLoaded(1)
-  }
-  // 后台对账：服务端在建作业事务内已写 EXPORT；刷新任务快照与结果面。
-  void loadTask().catch((error) => {
-    logCaughtError(error, 'export-wizard:request')
-  })
+  await enterExportAfterJob(job, taskGeneration)
 }
 
 function beginWatchJob(rawJobId: number | string, generation: number = taskGeneration): void {
@@ -2803,13 +2841,9 @@ function registerHandlers(): void {
     if (String(job.taskId) !== jobTaskId || job.jobType !== 'EXPORT') {
       return {ok: false, reason: `未同步：作业 #${jobId} 不属于当前导出任务 #${jobTaskId}`}
     }
-    if (!await canAttachJob(job, generation)) {
+    const stepState = await enterExportAfterJob(job, generation)
+    if (stepState === null || generation !== taskGeneration || taskId.value !== jobTaskId) {
       return {ok: false, reason: '未同步：任务已切换或作业未绑定到当前导出向导'}
-    }
-    // 作业已绑定；页面步骤以服务端任务详情为准（作业创建时后端已写入 EXPORT）。
-    const stepState = await syncStepFromAuthoritativeTask(generation)
-    if (job.status === 'COMPLETED') {
-      await refreshResults()
     }
     const stepNote = stepState === 'synced'
         ? `，页面已同步到「${stepLabel(STEP_KEYS[stepIndex.value] ?? '')}」`

@@ -12,6 +12,7 @@ import { ElMessage, ElOption, ElSelect } from 'element-plus'
 import { ApiError } from '@/api/http'
 import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
 import { saveWizardDraft, wizardDraftKey } from '@/utils/wizard-drafts'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const api = vi.hoisted(() => ({
   options: vi.fn(),
@@ -1019,6 +1020,8 @@ describe('ExportWizardView fixed filter launch', () => {
       fingerprint: 'fp-frozen'
     })
 
+    // 真实作业已创建：任务详情对账为 EXPORT，页面进入执行步骤。
+    wizardApi.getTask.mockResolvedValue({...selectedTask, currentStep: 'EXPORT'})
     launched.resolve({
       id: 19,
       taskId: '7',
@@ -1033,6 +1036,7 @@ describe('ExportWizardView fixed filter launch', () => {
     await flushPromises()
     expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(false)
     expect(wrapper.find('[data-testid="job-progress"]').exists()).toBe(true)
+    expect(useWorkspaceStore().step).toBe('EXPORT')
     expect(wizardApi.createJob).not.toHaveBeenCalled()
   })
 
