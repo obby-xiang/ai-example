@@ -695,7 +695,7 @@ export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
     }
     if (exportFilterPendingOf(part) !== null) {
         if (part.status === 'rejected' && part.decision === 'rejected') {
-            return 'cancelled'
+            return 'rejected'
         }
         if (part.status === 'pending' || part.status === 'running') {
             const decision = decisionReadOnlyState(part)

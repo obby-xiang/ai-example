@@ -46,6 +46,16 @@ function makeReasoning(text = '想了一下', overrides: Partial<ReasoningPart> 
   return { kind: 'reasoning', seg: seq, text, streaming: false, ...overrides } as ReasoningPart
 }
 
+function exportFilterArgs(): string {
+  return JSON.stringify({
+    taskId: '673',
+    revision: '2',
+    fingerprint: 'fp-1',
+    schema: [],
+    currentValues: []
+  })
+}
+
 function makeText(text: string, overrides: Partial<MessagePart> = {}): MessagePart {
   seq += 1
   return { kind: 'text', seg: seq, text, streaming: false, ...overrides } as MessagePart
@@ -327,6 +337,46 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     ]) {
       expect(readOnlyDefaultExpanded(part)).toBe(false)
     }
+  })
+
+  it('export filter 拒绝卡保持 rejected（不得合并为 cancelled）', () => {
+    const part = makeTool({
+      name: 'start_export',
+      kind2: 'CONFIRM',
+      status: 'rejected',
+      decision: 'rejected',
+      args: exportFilterArgs()
+    })
+
+    expect(part.submittedValues).toBeUndefined()
+    expect(readOnlyStateOf(part)).toBe('rejected')
+    expect(cardStatusOf(part)).toMatchObject({ key: 'rejected', label: '提交未通过', tone: 'danger' })
+  })
+
+  it('export filter 取消卡保持 cancelled（与拒绝区分）', () => {
+    const part = makeTool({
+      name: 'start_export',
+      kind2: 'CONFIRM',
+      status: 'cancelled',
+      decision: 'cancel',
+      args: exportFilterArgs()
+    })
+
+    expect(part.submittedValues).toBeUndefined()
+    expect(readOnlyStateOf(part)).toBe('cancelled')
+    expect(cardStatusOf(part)).toMatchObject({ key: 'cancelled', label: '已取消', tone: 'danger' })
+  })
+
+  it('其他 CONFIRM / GF 的拒绝与取消不互相合并', () => {
+    const confirmRejected = makeTool({ kind2: 'CONFIRM', status: 'rejected', decision: 'rejected' })
+    const confirmCancelled = makeTool({ kind2: 'CONFIRM', status: 'cancelled', decision: 'cancel' })
+    const formRejected = makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'rejected' })
+    const formCancelled = makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'cancelled' })
+
+    expect(readOnlyStateOf(confirmRejected)).toBe('rejected')
+    expect(readOnlyStateOf(confirmCancelled)).toBe('cancelled')
+    expect(readOnlyStateOf(formRejected)).toBe('rejected')
+    expect(readOnlyStateOf(formCancelled)).toBe('cancelled')
   })
 
   /**

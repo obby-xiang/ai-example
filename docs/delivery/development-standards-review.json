@@ -15926,6 +15926,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批只处理结构化结局码和固定文案，不涉及正文、Unicode或流式分片。"},
         "verification-review": {"status":"checked","reason":"REJECTED映射、空code MockMvc history 200及相邻单方法通过，K3 Yes，主控test-compile exit 0；真实浏览器拒绝重放NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:552d4c0d22ca72b75ba27405eb27a4da8d3a794df194ab8fae35925464ff5431",
+      "status": "reviewed",
+      "reason": "EXPORT筛选拒绝卡只读状态一行修复逐hunk复核，K3 agent-1469独立审查Ready=Yes。前端npm run build通过，拒绝/取消及其他CONFIRM/GF对照有单方法，真实F5复验NOT_RUN。",
+      "reviewedAt": "2026-12-06T16:35:22+08:00",
+      "reviewer": "K3.1 Pro agent-1469独立静态审查 + 主控最终暂存区逐hunk复核",
+      "specChanges": [
+        {"change":"EXPORT筛选卡status=rejected且decision=rejected时返回rejected只读状态。","reason":"原映射把真实拒绝合并为cancelled，F5卡头误显示已取消。","impact":"拒绝显示提交未通过，取消仍已取消，其他CONFIRM/GF不变，不生成提交值或筛选内容。"}
+      ],
+      "files": [
+        {"path":"frontend/src/utils/blocks.ts","status":"checked","reason":"仅将真实rejected+decision rejected分支从cancelled改为rejected，沿用readOnlyStateOf到cardStatusOf单一映射链。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有只读状态和卡头映射，无新增组件、依赖或状态类型。"},
+        "java-api-style": {"status":"not-affected","reason":"本批仅改TypeScript一处条件返回值，没有Java或API形态变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"真实拒绝不再伪装成取消，取消和其他失败结局不变，无异常吞没。"},
+        "toc-interaction": {"status":"checked","reason":"拒绝与取消文案和卡头状态明确区分，不新增提示或技术话术。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"本批只改历史段的前端展示映射，不修改协议、Redis、数据库或状态机。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批只改固定状态映射，不涉及正文、Unicode或流式解析。"},
+        "verification-review": {"status":"checked","reason":"拒绝/取消/其他卡三项单方法及K3 Yes，主控前端生产构建exit 0；真实F5 NOT_RUN。"}
+      }
     }
   ]
 }
