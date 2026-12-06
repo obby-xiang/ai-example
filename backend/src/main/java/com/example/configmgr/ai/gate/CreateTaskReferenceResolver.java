@@ -474,7 +474,8 @@ public class CreateTaskReferenceResolver {
 
     private SlotDefinition resolveOwner(ObjectNode field, List<SlotDefinition> definitions, int fieldIndex,
                                         List<UnresolvedReference> unresolved) {
-        JsonNode ownerNode = field.get("defCode");
+        JsonNode rawOwner = field.get("defCode");
+        JsonNode ownerNode = rawOwner != null && rawOwner.isNull() ? null : rawOwner;
         if (definitions.size() == 1 && ownerNode == null) {
             return definitions.getFirst();
         }
@@ -505,7 +506,7 @@ public class CreateTaskReferenceResolver {
     }
 
     private static boolean isSharedTaxUnit(ObjectNode field, List<SlotDefinition> definitions) {
-        return definitions.size() > 1 && isTaxUnitField(field) && !field.has("defCode");
+        return definitions.size() > 1 && isTaxUnitField(field) && !field.hasNonNull("defCode");
     }
 
     private void resolveTaxUnitValues(ObjectNode field, int fieldIndex, List<UnresolvedReference> unresolved) {

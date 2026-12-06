@@ -421,7 +421,7 @@ public class ToolPreflightService {
      * 已有条目（含用户清空的空条件）保持权威，不被创建条件覆盖。
      */
     private List<ExportJobInput.Item> mergeCreateConditions(List<ExportJobInput.Item> items,
-                                                           ExportFilterDraftStore.Draft current, AiContext context) {
+                                                            ExportFilterDraftStore.Draft current, AiContext context) {
         Object raw = context == null || context.getExtra() == null ? null
                 : context.getExtra().get(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
         if (raw == null || CollectionUtils.isEmpty(items)) {
@@ -924,9 +924,9 @@ public class ToolPreflightService {
                 ? TaxUnitCatalog.COMMON_FIELD_CODE : fieldCodeNode.asText().trim();
         String operator = ConditionOperators.normalize(operatorNode.asText());
         String entryDefCode = null;
-        if (entry.has("defCode")) {
+        if (entry.hasNonNull("defCode")) {
             JsonNode defCodeNode = entry.get("defCode");
-            if (defCodeNode == null || !defCodeNode.isTextual() || StringUtils.isBlank(defCodeNode.asText())) {
+            if (!defCodeNode.isTextual() || StringUtils.isBlank(defCodeNode.asText())) {
                 return null;
             }
             entryDefCode = defCodeNode.asText().trim();

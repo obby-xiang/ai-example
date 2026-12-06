@@ -543,6 +543,48 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
+    void explicitNullDefCodeOnPublicConditionKeepsOtherConditionsForSingleDefinition() {
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD")));
+        String arguments = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+                + "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"],\"defCode\":null},"
+                + "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}";
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(arguments);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode fields = read(resolution.canonicalArguments()).path("conditions").path("fields");
+        assertThat(fields).hasSize(2);
+        assertThat(fields.get(0).path("fieldCode").asText()).isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(fields.get(0).path("operator").asText()).isEqualTo("IN");
+        assertThat(fields.get(0).path("value")).containsExactly(json("0021"));
+        assertThat(fields.get(1).path("fieldCode").asText()).isEqualTo("code");
+        assertThat(fields.get(1).path("value").asText()).isEqualTo("CNY");
+        assertThat(resolution.discardedConditions()).isEmpty();
+        assertThat(resolution.failureCode()).isNull();
+    }
+
+    @Test
+    void explicitNullDefCodeOnSharedTaxUnitIsRetainedAcrossDefinitions() {
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD"),
+                new SlotDefinition("FX_RATE", "汇率", List.of())));
+        String arguments = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\",\"FX_RATE\"],"
+                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                + "\"value\":[\"0021\"],\"defCode\":null}]}}";
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(arguments);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode canonical = read(resolution.canonicalArguments());
+        assertThat(canonical.path("defCodes")).containsExactly(json("CURRENCY"), json("FX_RATE"));
+        JsonNode fields = canonical.path("conditions").path("fields");
+        assertThat(fields).hasSize(1);
+        assertThat(fields.get(0).path("fieldCode").asText()).isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(fields.get(0).path("operator").asText()).isEqualTo("IN");
+        assertThat(fields.get(0).path("value")).containsExactly(json("0021"));
+        assertThat(resolution.failureCode()).isNull();
+    }
+
+    @Test
     void ownerlessFieldsAcrossMultipleDefinitionsAreDroppedWithoutBlockingCreation() {
         CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD"),
                 new SlotDefinition("FX_RATE", "汇率", List.of())));

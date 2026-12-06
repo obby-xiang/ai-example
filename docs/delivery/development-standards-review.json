@@ -16549,6 +16549,56 @@
           "reason": "K3 agent-1485 Spec✅ 质量 Approved；集成后 9 个直接单方法逐个 PASS；backend test-compile 通过；5 个生产 Java IDEA Reformat 返回 ok；真实 DB 排序 NOT_RUN，前端无变更无需构建。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:730a297ecd936491e9c4d7f96e90e9bd692f74a70ffdca83d66d2af24f4d7e63",
+      "status": "reviewed",
+      "reason": "本次暂存 4 个文件，其中纳管非测试文件 2 个（CreateTaskReferenceResolver、ToolPreflightService），测试 2 个按 v3 排除。逐 hunk 复核：resolveOwner 把显式 null defCode 归一为未指定 owner，isSharedTaxUnit 改用 hasNonNull，conditionSummaryClause 用 hasNonNull 使显式 null 与缺键同义；空白与非文本 defCode 的原有拒绝规则未改。K3 agent-1497 ADDRESSED、Final Spec✅、Approved；3 个新增用例均真实 RED→GREEN；backend -DskipTests test-compile 通过；IDEA Reformat 仅对 ToolPreflightService 产生 1 个空格缩进变化，另一文件无额外变化。真实模型与 Chromium NOT_RUN。",
+      "reviewedAt": "2026-12-07T03:14:56+08:00",
+      "reviewer": "K3 agent-1497 ADDRESSED/Final Spec✅ Approved + 主控交付前逐 hunk 复核",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：resolveOwner 新增 rawOwner 判断，把 NullNode 归一为 null owner；isSharedTaxUnit 改用 hasNonNull(defCode)，使显式 null 与缺键同义；其余 owner 匹配与异常规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：conditionSummaryClause 改用 hasNonNull(defCode)，显式 null 走公共字段摘要；空值与非文本 defCode 的拒绝分支保留；IDEA Reformat 仅 1 个空格缩进变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次只改 null 判断与摘要判据，未引入新依赖、工具或通用筛选面，仍复用既有 TaxUnitCatalog 与 ExportFilterSchemaService。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "两个生产 Java 由 IDEA Reformat 复核，仅 ToolPreflightService 1 个空格缩进变化；resolveOwner 用三元表达式一次赋值满足 lambda effectively-final，无新通配 import。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "显式 null defCode 不再触发非空白字符串异常并清空整批条件；空白字符串与非文本 defCode 仍按原规则拒绝，异常出口未扩大。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "显式 null 公共条件在创建卡摘要显示为公共字段条件，不再回落暂未确定；选择后按实际 defCodes 重建的交互未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 run 快照字段、Redis 键、claim/fence 或并发控制，仅调整条件归属与摘要解析。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 SSE 编解码、UTF-8 字素截断或流式解析，字符串处理只涉及 defCode 的 null/空白判定。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1497 ADDRESSED/Final Spec✅/Approved；3 个用例逐单方法真实 RED→GREEN，摘要 RED 为 计税单元A：0021 vs 暂未确定；backend -DskipTests test-compile 通过；真实模型与 Chromium NOT_RUN。"
+        }
+      }
     }
   ]
 }
