@@ -17,9 +17,8 @@ import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
-import com.example.configmgr.ai.tool.SheetAudit;
-import com.example.configmgr.ai.tool.SheetSwitches;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -48,6 +47,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -89,9 +89,7 @@ import static org.mockito.Mockito.when;
  * 与实例亲和性无关；续跑的"复用结果"分支仍然不发（重挂不放大）。
  *
  * <p>装配：<b>两个"实例"共享同一个 {@link InMemoryRunStore}</b>（= 两进程共享一份 Redis），
- * 各自一套 {@code RunRegistry}/{@code ConfirmGate}/{@code SpToolCallingManager}；
- * {@link SheetAudit} 是进程级计数面 —— 这里共用一个实例，于是"两条 end"必然伴随
- * {@code readCalls=2}，两个面一起被钉住。
+ * 各自一套 {@code RunRegistry}/{@code ConfirmGate}/{@code SpToolCallingManager}。
  */
 class ParkSettlementOwnershipTest {
 
@@ -110,8 +108,8 @@ class ParkSettlementOwnershipTest {
 
 	private static final String AGG_TEXT = "按 decimalPlaces 聚合：共 2 组（默认按 count 降序）\n共 5 行";
 
-	private static final Map<String, Object> AGG_META = Map.of("dataClass", "D1", "totalRows", 5, "sheetVer", 1,
-			"defCode", "CURRENCY");
+	/** 注册表/写出器的本地键按身份拼出：字段初始化前必须先建立本轮身份作用域。 */
+	private final RequestContextUtils.SafeCloseable identityScope = RequestContextUtils.useContext(1L, 1L);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -135,8 +133,6 @@ class ParkSettlementOwnershipTest {
 
 	@SuppressWarnings("unchecked")
 	private final ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
-
-	private SheetAudit audit;
 
 	/** 两个实例共享的"结算观测位"（= 共享一份 Redis 的跨实例仲裁面；进程内退化模式）。 */
 	private final SettlementObservationStore observations = new SettlementObservationStore();
@@ -166,38 +162,37 @@ class ParkSettlementOwnershipTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
-		when(this.toolRegistry.sheetDisabled(anyString())).thenReturn(false);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("blocking_tool")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("blocking_tool")).thenReturn(ToolMeta.RiskLevel.READ);
-		when(this.toolRegistry.channelOf("aggregate_sheet")).thenReturn(ToolMeta.Channel.FRONTEND);
-		when(this.toolRegistry.riskOf("aggregate_sheet")).thenReturn(ToolMeta.RiskLevel.READ);
+		when(this.toolRegistry.channelOf("download_export_files")).thenReturn(ToolMeta.Channel.FRONTEND);
+		when(this.toolRegistry.riskOf("download_export_files")).thenReturn(ToolMeta.RiskLevel.READ);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(1L);
 		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of()).toMap());
 		this.store.save(snapshot);
 		when(this.resumeProvider.getIfAvailable()).thenReturn(this.dispatchedResume);
 		when(this.dispatchedResume.resume(RUN_ID)).thenReturn(new ResumeService.ResumeResult(
 				ResumeService.Outcome.NOT_FOUND, Map.of("runId", RUN_ID)));
-		this.audit = new SheetAudit(new SheetSwitches(this.properties), this.store);
 		// 实例 A：一套 registry/gate/manager（首轮驱动方）
 		RunRegistry registryA = TestRunRegistryFactory.create(this.store, null);
 		this.gateA = new ConfirmGate(this.store, registryA, this.properties, this.cancellations, this.beacon,
 				List.of(), this.resumeProvider, Runnable::run);
-		this.gateA.setSheetAudit(this.audit);
 		this.gateA.setSettlementObservationStore(this.observations);
 		this.managerA = new SpToolCallingManager(this.store, registryA, this.gateA, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
-		this.managerA.setSheetAudit(this.audit);
 		this.managerA.setSettlementObservationStore(this.observations);
 		// 实例 B：共享同一份 store，但<b>没有</b> A 的进程内闸门 —— 与真实跨实例同形
 		RunRegistry registryB = TestRunRegistryFactory.create(this.store, null);
 		this.gateB = new ConfirmGate(this.store, registryB, this.properties, this.cancellations, this.beacon, List.of(),
 				this.resumeProvider, Runnable::run);
-		this.gateB.setSheetAudit(this.audit);
 		this.gateB.setSettlementObservationStore(this.observations);
 	}
 
 	@AfterEach
-	void tearDown() {
+	void tearDown() throws Exception {
+		this.identityScope.close();
 		this.traceLogger.detachAppender(this.appender);
 		AiTrace.clear();
 	}
@@ -210,15 +205,15 @@ class ParkSettlementOwnershipTest {
 	void crossInstanceDecisionDoesNotDoubleSettleWhenTheOriginLoopSettlesLater() throws Exception {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
-			Future<?> driving = worker.submit(() -> this.managerA.executeToolCalls(prompt(), response(
-					call(BACKEND_CALL, "blocking_tool"), call(FRONT_CALL_A, "aggregate_sheet"))));
+			Future<?> driving = submitWithIdentity(worker, () -> this.managerA.executeToolCalls(prompt(), response(
+					call(BACKEND_CALL, "blocking_tool"), call(FRONT_CALL_A, "download_export_files"))));
 			assertThat(this.blockingTool.entered.await(10, TimeUnit.SECONDS))
 				.as("复现前提：首轮已开始跑前序后端工具").isTrue();
 			assertThat(this.store.pending(RUN_ID, FRONT_CALL_A))
 				.as("复现前提：前端卡的请求帧已随整批前移公布（闸门已预登记）").isNotNull();
 
 			ConfirmGate.Submission submission = this.gateB.submitFrontendResult(RUN_ID, FRONT_CALL_A, AGG_TEXT,
-					"aie2e", false, "ok", AGG_META, null);
+					"aie2e", false, "ok", null);
 			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 			assertThat(submission.woke()).as("跨实例：B 没有 A 的闸门").isFalse();
 
@@ -230,8 +225,6 @@ class ParkSettlementOwnershipTest {
 			worker.shutdownNow();
 		}
 
-		assertThat(this.audit.metrics()).as("readCalls 不得被两个执行体各记一次")
-			.containsEntry("readCalls", 1L);
 		assertThat(endsFor(FRONT_CALL_A)).as("同一个 toolCallId 只能一条 tool_call_end（跨实例不得两条）")
 			.hasSize(1);
 		assertThat(this.blockingTool.invocations.get()).as("前序后端工具恰执行一次").isEqualTo(1);
@@ -246,14 +239,14 @@ class ParkSettlementOwnershipTest {
 	void multiCardAnsweredOutOfOrderStillSettlesTheAnsweredCardOnce() throws Exception {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
-			Future<?> driving = worker.submit(() -> this.managerA.executeToolCalls(prompt(), response(
-					call(BACKEND_CALL, "blocking_tool"), call(FRONT_CALL_A, "aggregate_sheet"),
-					call(FRONT_CALL_B, "aggregate_sheet"))));
+			Future<?> driving = submitWithIdentity(worker, () -> this.managerA.executeToolCalls(prompt(), response(
+					call(BACKEND_CALL, "blocking_tool"), call(FRONT_CALL_A, "download_export_files"),
+					call(FRONT_CALL_B, "download_export_files"))));
 			assertThat(this.blockingTool.entered.await(10, TimeUnit.SECONDS))
 				.as("复现前提：首轮已开始跑前序后端工具").isTrue();
 
 			ConfirmGate.Submission submission = this.gateA.submitFrontendResult(RUN_ID, FRONT_CALL_B, AGG_TEXT,
-					"aie2e", false, "ok", AGG_META, null);
+					"aie2e", false, "ok", null);
 			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 			assertThat(submission.woke()).as("复现前提：先答复的第二张卡命中的是预登记闸门").isTrue();
 
@@ -272,13 +265,11 @@ class ParkSettlementOwnershipTest {
 		assertThat(endsFor(FRONT_CALL_B)).as("已答复的卡必须有且只有一条 end（park 摘闸门后无人再结算它）")
 			.hasSize(1);
 		assertThat(endsFor(FRONT_CALL_A)).as("仍未决的卡没有结算行").isEmpty();
-		assertThat(this.audit.metrics()).containsEntry("readCalls", 1L);
 
 		// 续跑的"复用结果"分支不得放大：重挂跑两次仍是一条
 		this.managerA.resolvePending(RUN_ID, prompt(), this.store.pending(RUN_ID, FRONT_CALL_B));
 		this.managerA.resolvePending(RUN_ID, prompt(), this.store.pending(RUN_ID, FRONT_CALL_B));
 		assertThat(endsFor(FRONT_CALL_B)).as("复用分支不是第二个发点").hasSize(1);
-		assertThat(this.audit.metrics()).containsEntry("readCalls", 1L);
 	}
 
 	/**
@@ -377,6 +368,58 @@ class ParkSettlementOwnershipTest {
 	}
 
 	/** 发失败释放后，同一 toolCallId 必须能被重新抢到（否则就是永久 0 条）。 */
+	/**
+	 * <b>抢位之前发行为失败</b>不得让该条结算永久消失：下一次结算必须还能发。
+	 *
+	 * <p>复审 I-1：载荷构造是外部面（结局/码/执行事实都来自条目），可能抛。抛在抢位之前时不得留下
+	 * 占位，否则原本会成功的执行体只会被判"已发过"而静默让位 ⇒ 该 {@code toolCallId} 永久 0 条 end。
+	 * 这里用非表格故障（条目 {@code effectiveCode()} 首次读取抛错）注入，不依赖已删除的审计面。
+	 */
+	@Test
+	void aFailedEmissionReleasesTheMarkerSoALaterSettlementCanRetry() {
+		PendingToolCall pending = settledFrontendEntry(FRONT_CALL_A);
+
+		assertThatThrownBy(() -> ToolCallEndTrace.emitOnce(this.observations, RUN_ID, SESSION_ID, pending,
+				FRONT_CALL_A, "download_export_files", PendingToolCall.KIND_FRONTEND, 1L, 0L, AGG_TEXT))
+			.as("第一次发行为在载荷构造阶段抛（尚未写出任何行）")
+			.isInstanceOf(IllegalStateException.class);
+		assertThat(endsFor(FRONT_CALL_A)).as("抛错前没有写出任何行").isEmpty();
+
+		ToolCallEndTrace.emitOnce(this.observations, RUN_ID, SESSION_ID, pending, FRONT_CALL_A, "download_export_files",
+				PendingToolCall.KIND_FRONTEND, 1L, 0L, AGG_TEXT);
+
+		assertThat(endsFor(FRONT_CALL_A)).as("未留下占位 ⇒ 重试必须真正发一次").hasSize(1);
+	}
+
+	/**
+	 * 已结算的前端条目；{@code effectiveCode()} 首次调用即抛 —— 用来把"发行为失败"钉在
+	 * <b>写出任何行之前</b>（载荷构造阶段），于是"失败后重试"可用行数直接判定。
+	 */
+	private static PendingToolCall settledFrontendEntry(String toolCallId) {
+		PendingToolCall pending = new PendingToolCall() {
+
+			private boolean firstRead = true;
+
+			@Override
+			public String effectiveCode() {
+				if (this.firstRead) {
+					this.firstRead = false;
+					throw new IllegalStateException("模拟观测面在载荷构造时抛错");
+				}
+				return super.effectiveCode();
+			}
+
+		};
+		pending.setToolCallId(toolCallId);
+		pending.setName("download_export_files");
+		pending.setType("function");
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(PendingToolCall.FRONTEND_RESULT);
+		pending.setOutcome("ok");
+		pending.setResultText(AGG_TEXT);
+		return pending;
+	}
+
 	@Test
 	void releaseLetsTheSameSettlementClaimAgain() {
 		FakeObservationRedis fake = new FakeObservationRedis();
@@ -388,53 +431,6 @@ class ParkSettlementOwnershipTest {
 
 		assertThat(fake.hashes.get(store.observedKey(RUN_ID))).doesNotContainKey(FRONT_CALL_A);
 		assertThat(store.claim(RUN_ID, FRONT_CALL_A).claimed()).isTrue();
-	}
-
-	/**
-	 * <b>抢位之后发行为失败</b>不得让该条结算永久消失：释放占位后，下一次结算必须还能发。
-	 *
-	 * <p>复审 I-1：`claim` → `emit` 不在同一临界区，且发行为可能抛（日志/台账都是外部面）。
-	 * 若占位被消费却不释放，原本会成功的执行体只会被判"已发过"而静默让位 ⇒ 该 `toolCallId`
-	 * 永久 0 条 end、`readCalls` 永久 0（比重记更糟的方向）。
-	 */
-	@Test
-	void aFailedEmissionReleasesTheMarkerSoALaterSettlementCanRetry() {
-		PendingToolCall pending = settledFrontendEntry(FRONT_CALL_A);
-
-		assertThatThrownBy(() -> ToolCallEndTrace.emitOnce(this.observations, RUN_ID, SESSION_ID, pending,
-				FRONT_CALL_A, "aggregate_sheet", PendingToolCall.KIND_FRONTEND, 1L, 0L, AGG_TEXT, this.audit))
-			.as("第一次发行为在载荷构造阶段抛（尚未写出任何行）")
-			.isInstanceOf(IllegalStateException.class);
-		assertThat(endsFor(FRONT_CALL_A)).as("抛错前没有写出任何行").isEmpty();
-		assertThat(this.audit.metrics()).containsEntry("readCalls", 0L);
-
-		ToolCallEndTrace.emitOnce(this.observations, RUN_ID, SESSION_ID, pending, FRONT_CALL_A, "aggregate_sheet",
-				PendingToolCall.KIND_FRONTEND, 1L, 0L, AGG_TEXT, this.audit);
-
-		assertThat(this.audit.metrics()).as("占位已释放 ⇒ 重试必须真正发一次").containsEntry("readCalls", 1L);
-		assertThat(endsFor(FRONT_CALL_A)).hasSize(1);
-	}
-
-	/**
-	 * <b>写后失败</b>（R-I-1 的另一半）：行<b>已经</b>写出、审计面随后抛错时，占位<b>不得</b>释放 ——
-	 * 释放会让下一次结算再发一行（同一 {@code toolCallId} 两条 end + 两次计数），把"恰好一次"
-	 * 变成"至多两条"。写前失败才释放（见上一条用例）。
-	 */
-	@Test
-	void auditFailureAfterTheLineIsWrittenKeepsTheMarker() {
-		PendingToolCall pending = plainSettledFrontendEntry(FRONT_CALL_A);
-		ThrowingAudit throwing = new ThrowingAudit(new SheetSwitches(this.properties), this.store);
-
-		assertThatThrownBy(() -> ToolCallEndTrace.emitOnce(this.observations, RUN_ID, SESSION_ID, pending,
-				FRONT_CALL_A, "aggregate_sheet", PendingToolCall.KIND_FRONTEND, 1L, 0L, AGG_TEXT, throwing))
-			.as("审计面在行写出之后抛错").isInstanceOf(IllegalStateException.class);
-		assertThat(endsFor(FRONT_CALL_A)).as("行已写出（这正是不能释放的场景）").hasSize(1);
-		assertThat(throwing.metrics()).containsEntry("readCalls", 1L);
-
-		ToolCallEndTrace.emitOnce(this.observations, RUN_ID, SESSION_ID, pending, FRONT_CALL_A, "aggregate_sheet",
-				PendingToolCall.KIND_FRONTEND, 1L, 0L, AGG_TEXT, throwing);
-		assertThat(endsFor(FRONT_CALL_A)).as("写后失败不释放占位 ⇒ 重试必须让位，不得重复").hasSize(1);
-		assertThat(throwing.metrics()).as("计数也不得翻倍").containsEntry("readCalls", 1L);
 	}
 
 	/**
@@ -506,12 +502,12 @@ class ParkSettlementOwnershipTest {
 		this.gateA.setSettlementObservationStore(blocking);
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		try {
-			Future<?> first = pool.submit(() -> this.gateA.submitFrontendResult(RUN_ID, FRONT_CALL_A, AGG_TEXT,
-					"aie2e", false, "ok", AGG_META, null));
+			Future<?> first = submitWithIdentity(pool, () -> this.gateA.submitFrontendResult(RUN_ID, FRONT_CALL_A, AGG_TEXT,
+					"aie2e", false, "ok", null));
 			assertThat(blocking.entered.await(10, TimeUnit.SECONDS)).as("第一张卡已进入结算观测位").isTrue();
 
-			Future<?> second = pool.submit(() -> this.gateA.submitFrontendResult(RUN_ID, FRONT_CALL_B, AGG_TEXT,
-					"aie2e", false, "ok", AGG_META, null));
+			Future<?> second = submitWithIdentity(pool, () -> this.gateA.submitFrontendResult(RUN_ID, FRONT_CALL_B, AGG_TEXT,
+					"aie2e", false, "ok", null));
 			second.get(2, TimeUnit.SECONDS);
 
 			blocking.release.countDown();
@@ -524,49 +520,18 @@ class ParkSettlementOwnershipTest {
 
 		assertThat(endsFor(FRONT_CALL_A)).hasSize(1);
 		assertThat(endsFor(FRONT_CALL_B)).hasSize(1);
-		assertThat(this.audit.metrics()).containsEntry("readCalls", 2L);
 	}
 
 	/** 直接铺一张"已公布、仍待回灌"的前端卡（不经过首轮，便于单点驱动决策路径）。 */
 	private void seedPendingCard(String toolCallId) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
-		pending.setName("aggregate_sheet");
+		pending.setName("download_export_files");
 		pending.setType("function");
 		pending.setArguments("{\"defCode\":\"CURRENCY\"}");
 		pending.setKind(PendingToolCall.KIND_FRONTEND);
 		pending.setStatus(PendingToolCall.PENDING);
 		this.store.putPending(RUN_ID, pending);
-	}
-
-	/**
-	 * 已结算的前端条目；{@code getSheetMeta()} 首次调用即抛 —— 用来把"发行为失败"钉在
-	 * <b>写出任何行之前</b>（载荷构造阶段），于是"失败后重试"可用行数/计数直接判定。
-	 */
-	private static PendingToolCall settledFrontendEntry(String toolCallId) {
-		PendingToolCall pending = new PendingToolCall() {
-
-			private boolean firstRead = true;
-
-			@Override
-			public Map<String, Object> getSheetMeta() {
-				if (this.firstRead) {
-					this.firstRead = false;
-					throw new IllegalStateException("模拟观测面在载荷构造时抛错");
-				}
-				return super.getSheetMeta();
-			}
-
-		};
-		pending.setToolCallId(toolCallId);
-		pending.setName("aggregate_sheet");
-		pending.setType("function");
-		pending.setKind(PendingToolCall.KIND_FRONTEND);
-		pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-		pending.setOutcome("ok");
-		pending.setResultText(AGG_TEXT);
-		pending.setSheetMeta(AGG_META);
-		return pending;
 	}
 
 	/** claim 在指定 toolCallId 上停住的观测位（其余 toolCallId 直接通行）。 */
@@ -598,42 +563,16 @@ class ParkSettlementOwnershipTest {
 
 	}
 
-	/** 已结算的前端条目（{@code getSheetMeta()} 正常返回）：用于"写后失败"场景。 */
-	private static PendingToolCall plainSettledFrontendEntry(String toolCallId) {
-		PendingToolCall pending = new PendingToolCall();
-		pending.setToolCallId(toolCallId);
-		pending.setName("aggregate_sheet");
-		pending.setType("function");
-		pending.setKind(PendingToolCall.KIND_FRONTEND);
-		pending.setStatus(PendingToolCall.FRONTEND_RESULT);
-		pending.setOutcome("ok");
-		pending.setResultText(AGG_TEXT);
-		pending.setSheetMeta(AGG_META);
-		return pending;
-	}
-
-	/**
-	 * 在<b>行已写出、计数已记</b>之后抛错的审计面：复现"写后失败"（R-I-1 的另一半）。
-	 * 真实 {@code SheetAudit#record} 不会抛（台账写入自吞异常），这里是刻意注入的故障。
-	 */
-	private static final class ThrowingAudit extends SheetAudit {
-
-		private final AtomicInteger records = new AtomicInteger();
-
-		private ThrowingAudit(SheetSwitches switches, InMemoryRunStore store) {
-			super(switches, store);
-		}
-
-		@Override
-		public void record(String sessionId, PendingToolCall pending) {
-			super.record(sessionId, pending);
-			this.records.incrementAndGet();
-			throw new IllegalStateException("模拟观测面在行写出之后的审计阶段抛错");
-		}
-
-	}
-
 	// ── 辅助（原） ───────────────────────────────────────────────────────────
+
+	/** 工作线程不继承 JUnit 线程的身份：提交时显式建立同一身份作用域。 */
+	private static <T> Future<T> submitWithIdentity(ExecutorService executor, Callable<T> task) {
+		return executor.submit(() -> {
+			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 1L)) {
+				return task.call();
+			}
+		});
+	}
 
 	private Prompt prompt() {
 		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()

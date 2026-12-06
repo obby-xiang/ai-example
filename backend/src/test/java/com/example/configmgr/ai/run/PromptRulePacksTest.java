@@ -78,7 +78,7 @@ class PromptRulePacksTest {
         for (Tool annotation : annotations) {
             assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
-        assertThat(yamlSource.version()).isEqualTo("2026-12-04.1");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-06.1");
     }
 
     @Test

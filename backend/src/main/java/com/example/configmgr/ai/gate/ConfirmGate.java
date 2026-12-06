@@ -26,8 +26,6 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
-import com.example.configmgr.ai.tool.SheetAudit;
-import com.example.configmgr.ai.tool.SheetWriteGuard;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorBodyFactory;
@@ -38,7 +36,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
@@ -77,7 +74,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * </ul>
  *
  * <h2>等待没有时限</h2>
- * 确定性操作（确认门）与等**人**的前端工具（{@code generative_form} 与表格写工具，见
+ * 确定性操作（确认门）与等**人**的前端工具（{@code generative_form}，见
  * {@link #HUMAN_WAIT_FRONTEND_TOOLS}）的等待<b>不再有超时</b>：不再有 240s/120s 的死线，
  * 一直等到用户批准 / 拒绝 / 取消（前端另可 {@code cancelled=true} 放弃）。只有<b>其他前端工具</b>
  * （{@code navigate_to} 等即时执行类）保留 {@code app.ai.hitl.frontend-tool-timeout}（默认 120s）
@@ -159,19 +156,11 @@ public class ConfirmGate {
     /**
      * 等**人**的前端工具名单（等待无上限；设计稿 §3.4 / §7-裁 1 选项 A）。
      *
-     * <ul>
-     * <li>{@code generative_form}：等用户填表（DC-15 既有先例）；</li>
-     * <li>{@code replace_values} / {@code update_rows} / {@code normalize_column}：等用户在预览卡上
-     * 点“应用/取消”（AI 表格操作专项）；</li>
-     * <li>{@code undo_last_sheet_edit}：撤销同样走前端、可能等待用户确认上下文（无时限）。</li>
-     * </ul>
-     * <p>
+     * <p>{@code generative_form} 等用户填表（DC-15 既有先例）。
      * 其余前端工具（{@code navigate_to} 等即时执行类）仍用
      * {@code app.ai.hitl.frontend-tool-timeout} 做机器回执兜底。
      */
-    static final Set<String> HUMAN_WAIT_FRONTEND_TOOLS = Set.of(
-            GenerativeFormRules.TOOL_NAME,
-            "replace_values", "update_rows", "normalize_column", "undo_last_sheet_edit");
+    static final Set<String> HUMAN_WAIT_FRONTEND_TOOLS = Set.of(GenerativeFormRules.TOOL_NAME);
 
     private final RunStore store;
 
@@ -472,24 +461,6 @@ public class ConfirmGate {
     }
 
     /**
-     * 表格采样/改动审计面（AI 表格工具治理批）。null = 未注入（轻装配面 / 单元测试）——
-     * 此时只是少了计数与台账，{@code tool_call_end} 照常发射（字段来自条目自身的 {@code sheetMeta}）。
-     *
-     * <p>为什么确认门也要它：park 之后工具的结算发生在<b>决策/放弃的写入方</b>（本类），
-     * 不再经过 {@code SpToolCallingManager} 的内联批循环 —— 观测面必须跟着所有权走
-     * （见 {@link #settleParkedToolCall}）。
-     */
-    private SheetAudit sheetAudit;
-
-    /**
-     * 可选注入（{@code SheetAudit} 是观测面，不是判定面；缺失不影响任何决策语义）。
-     */
-    @Autowired(required = false)
-    public void setSheetAudit(SheetAudit audit) {
-        this.sheetAudit = audit;
-    }
-
-    /**
      * 结算观测位（跨实例恰好一次的仲裁面）。null = 未注入（轻装配/单测）：每个发点各自发一行，
      * 与引入仲裁之前同形（单实例恒等价）。
      */
@@ -566,8 +537,7 @@ public class ConfirmGate {
      *
      * <ul>
      * <li>确认门（{@link PendingToolCall#KIND_CONFIRM}）：等的是人的决策 ⇒ 无上限；</li>
-     * <li>{@code generative_form} 与三个表格写工具（{@code replace_values}/{@code update_rows}/
-     * {@code normalize_column}）及 {@code undo_last_sheet_edit}：等的是人 ⇒ 无上限
+     * <li>{@code generative_form}：等的是人 ⇒ 无上限
      * （与确认门同一路径，按<b>工具名</b>集合 {@link #HUMAN_WAIT_FRONTEND_TOOLS} 区分）；</li>
      * <li>其余前端工具：{@link #frontendToolTimeoutSeconds()}（默认 120s，等机器回执的兜底）。</li>
      * </ul>
@@ -1688,7 +1658,7 @@ public class ConfirmGate {
      *
      * <h2>只收敛"有时限的即时前端工具"</h2>
      * 判据沿用 {@link #suspendWaitSeconds(PendingToolCall)}：确认门 / {@code generative_form} /
-     * 表格写工具都返回 {@code null}（等人，无上限）⇒ 本方法<b>不碰</b>，无限等待语义不变。
+     * 等人型前端工具返回 {@code null}（无上限）⇒ 本方法<b>不碰</b>，无限等待语义不变。
      * 还要求 {@code expiresAt > 0 && expiresAt <= now} 且条目仍是 {@code PENDING}。
      *
      * <h2>只赢一次</h2>
@@ -1740,7 +1710,7 @@ public class ConfirmGate {
         }
         Integer timeoutSeconds = suspendWaitSeconds(pending);
         if (timeoutSeconds == null) {
-            // 确认门 / 表单 / 表格写工具：等的是人，没有上限 —— 到期字段（若有）不作数。
+            // 确认门 / 表单：等的是人，没有上限 —— 到期字段（若有）不作数。
             return false;
         }
         String toolCallId = pending.getToolCallId();
@@ -2258,34 +2228,18 @@ public class ConfirmGate {
 
 
     /**
-     * 前端工具结果回灌的<b>唯一生产入口</b>：显式 {@code outcome} + 可选表格元数据 + 可选机器码。
+     * 前端工具结果回灌的<b>唯一生产入口</b>：显式 {@code outcome} + 可选机器码。
      *
      * <p>表单通过结构化复核并被受理时，缺省 outcome 按真实受理事实记 {@code OK}（含留空）；
      * 其他工具缺失/无法识别仍按 {@link ToolOutcome#UNKNOWN}，显式 UNKNOWN 不改判成功。
-     * {@code sheetMeta} 只承载白名单元数据，{@code code} 由前端自报（{@code UI_*} 闭集，入口已归一）。
+     * {@code code} 由前端自报（{@code UI_*} 闭集，入口已归一）。
      */
     public Submission submitFrontendResult(String runId, String toolCallId, String result, String source,
-                                           boolean cancelled, String outcome, Map<String, Object> sheetMeta, String code) {
-        Submission submission = doSubmitFrontendResult(runId, toolCallId, result, source, cancelled, outcome,
-                sheetMeta, code);
+                                           boolean cancelled, String outcome, String code) {
+        Submission submission = doSubmitFrontendResult(runId, toolCallId, result, source, cancelled, outcome, code);
         traceDecision(runId, toolCallId, cancelled ? "frontend_cancel" : "frontend_result", submission.pending(),
                 String.valueOf(submission.outcome()), "user");
         return submission;
-    }
-
-    /**
-     * 把入口已过白名单的表格元数据落到**当前这份**条目副本上（幂等：重复调用不叠加）。
-     *
-     * <p>必须在每次「重新读条目」之后调用一次 —— 外置存储读出来的是新对象，落值不会跟着走。
-     */
-    private static void applySheetMeta(PendingToolCall pending, Map<String, Object> sheetMeta) {
-        if (pending == null || MapUtils.isEmpty(sheetMeta)) {
-            return;
-        }
-        Map<String, Object> sanitized = SheetAudit.sanitize(sheetMeta);
-        if (!sanitized.isEmpty()) {
-            pending.setSheetMeta(sanitized);
-        }
     }
 
     private boolean emitFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
@@ -2319,7 +2273,7 @@ public class ConfirmGate {
      * 回灌的写入本体（{@link #submitFrontendResult} 去掉结构化留痕的那一层）。
      */
     private Submission doSubmitFrontendResult(String runId, String toolCallId, String result, String source,
-                                              boolean cancelled, String outcome, Map<String, Object> sheetMeta, String code) {
+                                              boolean cancelled, String outcome, String code) {
         PendingToolCall pending = pendingForWrite(runId, toolCallId);
         if (pending == null) {
             return new Submission(Outcome.NOT_FOUND, null, false, null);
@@ -2332,10 +2286,6 @@ public class ConfirmGate {
         if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
-        // AI 表格工具治理批：采样元数据只写过白名单（入口即丢业务值），且不参与任何判定。
-        // 位置刻意在"幂等判定之后、取消分支之前"—— 取消分支也要它（写侧取消计数按 planId 走台账），
-        // 而重复提交在上一行就已返回，故不会覆盖已落的值。
-        applySheetMeta(pending, sheetMeta);
         FrontendToolGuard.Verdict verdict = inspectResult(runId, pending, result, outcome, cancelled);
         if (verdict != null && !verdict.accepted()) {
             // 复核不过<b>不落 guard</b>：状态不变、挂起继续等待，用户修正后还能重试
@@ -2344,7 +2294,7 @@ public class ConfirmGate {
             return new Submission(Outcome.REJECTED, pending, false, verdict);
         }
         if (cancelled) {
-            return dismiss(runId, pending, source, sheetMeta, result);
+            return dismiss(runId, pending, source, result);
         }
         return submitAcceptedFrontendResult(runId, toolCallId, pending, result, source, outcome, code, verdict);
     }
@@ -2509,15 +2459,14 @@ public class ConfirmGate {
      * 取消终态把"用户不打算填了"变成一次明确的、立刻的收敛
      * （且与"没人响应"的超时语义分开，排障时看得清）。
      */
-    private Submission dismiss(String runId, PendingToolCall pending, String source, Map<String, Object> sheetMeta,
-                               String result) {
+    private Submission dismiss(String runId, PendingToolCall pending, String source, String result) {
         pending.setStatus(PendingToolCall.FRONTEND_CANCELLED);
         pending.setOutcome(ToolOutcome.CANCELLED.wire());
         pending.setCode(ToolOutcome.CODE_FRONTEND_CANCELLED);
         pending.setReason("FRONTEND_DISMISSED" + (StringUtils.isBlank(source) ? "" : " source=" + source));
         pending.setExecuted(false);
         pending.setResolvedAtMs(System.currentTimeMillis());
-        String text = cancellationText(pending, result);
+        String text = cancellationText();
         pending.setResultText(text);
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
         if (claim != null && !claim.won()) {
@@ -2542,16 +2491,13 @@ public class ConfirmGate {
         return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
     }
 
-    private String cancellationText(PendingToolCall pending, String result) {
-        if (guardFor(pending.getName()) instanceof SheetWriteGuard) {
-            return StringUtils.defaultString(result);
-        }
+    private String cancellationText() {
         return "FRONTEND_CANCELLED：用户取消了该前端操作（关闭表单/放弃填写），"
                 + "本次调用未获得任何数据；如需继续，请改为向用户询问或换用其它方式。";
     }
 
     /**
-     * <b>park 结算的观测收口</b>：{@code tool_call_end} + 表格审计计数/台账，恰一次。
+     * <b>park 结算的观测收口</b>：{@code tool_call_end}，恰一次。
      *
      * <h2>为什么发在这里</h2>
      * park 之后"等人/等前端"这件事不再占用线程，工具的结算可能发生在决策落库之后的<b>续跑</b>里
@@ -2593,7 +2539,7 @@ public class ConfirmGate {
     private void settleParkedToolCall(String runId, PendingToolCall pending, String text) {
         try {
             ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, snapshotSessionId(runId), pending,
-                    text, this.sheetAudit);
+                    text);
         } catch (RuntimeException ex) {
             log.warn("failed to emit tool_call_end for park settlement (decision unaffected) runId={} toolCallId={}", runId,
                     pending.getToolCallId(), ex);
@@ -2619,8 +2565,7 @@ public class ConfirmGate {
      * 归执行认领（{@code tryClaimExecution}），且它在 {@link ToolCallEndTrace} 里<b>不走仲裁</b>
      * （{@code requiresArbitration=false}）—— 由取消侧补发会变成无条件一条，故必须在入口挡掉；
      * 已终态（回灌/超时/放弃）的条目各有自己的发点，取消不是它们的结论；</li>
-     * <li><b>不为计数虚构元数据</b>：审计只认条目自带的 {@code sheetMeta}。确认卡从来没有 ⇒
-     * 取消/超时的计数为 0 是<b>正确</b>口径；本方法只补"结算行"，不碰计数。</li>
+     * <li><b>只补结算行</b>：不虚构任何未发生的执行事实。</li>
      * </ul>
      *
      * <p>幂等：重复取消仍会走到这里（条目还是 CANCELLED），{@code ai:observed} 的首写者仲裁让

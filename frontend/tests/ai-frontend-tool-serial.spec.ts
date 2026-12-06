@@ -14,7 +14,7 @@
  *
  * 本文件**只写不跑**（批次 5B 只跑 `task-center-view.spec.ts` 的一条聚焦用例）。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
@@ -99,7 +99,7 @@ function streamingMessage(id = 'a-serial'): ChatMessage {
   }
 }
 
-/** 导出向导上下文（`open_export_file_editor` 的 scope = `task:EXPORT/EXPORT`）。 */
+/** 导出向导上下文（`download_export_files` 的 scope = `task:EXPORT/EXPORT`）。 */
 function enterExport(): void {
   useWorkspaceStore().enterPage({
     pageId: 'export',
@@ -120,19 +120,48 @@ function requestFrame(toolCallId: string, name: string, args: Record<string, unk
   }
 }
 
+/** 测试环境没有 `navigator.locks` ⇒ 执行器 fail-closed 走"未知结局"；装最小桩后才能真正串行。 */
+function installNavigatorLocks(): () => void {
+  const original = (navigator as unknown as {locks?: unknown}).locks
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (
+        name: string,
+        _options: unknown,
+        callback: (lock: unknown) => Promise<unknown>
+      ): Promise<unknown> => callback({name, mode: 'exclusive'})
+    }
+  })
+  return () => {
+    if (original === undefined) {
+      delete (navigator as unknown as {locks?: unknown}).locks
+      return
+    }
+    Object.defineProperty(navigator, 'locks', {configurable: true, value: original})
+  }
+}
+
+let restoreLocks: () => void = () => undefined
+
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  restoreLocks = installNavigatorLocks()
   api.getTask.mockResolvedValue({ id: 7, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
+})
+
+afterEach(() => {
+  restoreLocks()
 })
 
 describe('同一助手消息内 frontend_tool_request 串行', () => {
   it('第二个请求在第一个执行返回前不开始（事件序列 start:A → end:A → start:B → end:B）', async () => {
     const events: string[] = []
     let releaseFirst: (() => void) | null = null
-    registerFrontendToolExecutor('open_export_file_editor', async (call) => {
-      const code = String(call.args.defCode)
+    registerFrontendToolExecutor('download_export_files', async (call) => {
+      const code = String((call.args.defCodes as string[])[0])
       events.push(`start:${code}`)
       if (code === 'A') {
         await new Promise<void>((resolve) => {
@@ -146,9 +175,9 @@ describe('同一助手消息内 frontend_tool_request 串行', () => {
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    store.handleFrame(requestFrame('c-1', 'open_export_file_editor', { taskId: 7, defCode: 'A' }))
+    store.handleFrame(requestFrame('c-1', 'download_export_files', { taskId: 7, defCodes: ['A'] }))
     await Promise.resolve()
-    store.handleFrame(requestFrame('c-2', 'open_export_file_editor', { taskId: 7, defCode: 'B' }))
+    store.handleFrame(requestFrame('c-2', 'download_export_files', { taskId: 7, defCodes: ['B'] }))
     await Promise.resolve()
     await Promise.resolve()
 
@@ -159,13 +188,13 @@ describe('同一助手消息内 frontend_tool_request 串行', () => {
     release?.()
     await vi.waitFor(() => expect(events).toEqual(['start:A', 'end:A', 'start:B', 'end:B']))
 
-    unregisterFrontendToolExecutor('open_export_file_editor')
+    unregisterFrontendToolExecutor('download_export_files')
   })
 
   it('前一条失败不阻塞后续（队列不会永久卡死）', async () => {
     const events: string[] = []
-    registerFrontendToolExecutor('open_export_file_editor', async (call) => {
-      const code = String(call.args.defCode)
+    registerFrontendToolExecutor('download_export_files', async (call) => {
+      const code = String((call.args.defCodes as string[])[0])
       events.push(code)
       if (code === 'A') {
         throw new Error('引擎加载失败')
@@ -176,11 +205,11 @@ describe('同一助手消息内 frontend_tool_request 串行', () => {
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    store.handleFrame(requestFrame('c-1', 'open_export_file_editor', { taskId: 7, defCode: 'A' }))
-    store.handleFrame(requestFrame('c-2', 'open_export_file_editor', { taskId: 7, defCode: 'B' }))
+    store.handleFrame(requestFrame('c-1', 'download_export_files', { taskId: 7, defCodes: ['A'] }))
+    store.handleFrame(requestFrame('c-2', 'download_export_files', { taskId: 7, defCodes: ['B'] }))
     await vi.waitFor(() => expect(events).toEqual(['A', 'B']))
 
-    unregisterFrontendToolExecutor('open_export_file_editor')
+    unregisterFrontendToolExecutor('download_export_files')
   })
 
   /**
@@ -192,8 +221,8 @@ describe('同一助手消息内 frontend_tool_request 串行', () => {
   it('停止后排队中的下一条不再执行（零副作用、不回灌）', async () => {
     const events: string[] = []
     let releaseFirst: (() => void) | null = null
-    registerFrontendToolExecutor('open_export_file_editor', async (call) => {
-      const code = String(call.args.defCode)
+    registerFrontendToolExecutor('download_export_files', async (call) => {
+      const code = String((call.args.defCodes as string[])[0])
       events.push(`start:${code}`)
       if (code === 'A') {
         await new Promise<void>((resolve) => {
@@ -207,9 +236,9 @@ describe('同一助手消息内 frontend_tool_request 串行', () => {
     const store = useAiStore()
     store.messages = [streamingMessage()]
 
-    store.handleFrame(requestFrame('c-1', 'open_export_file_editor', { taskId: 7, defCode: 'A' }))
+    store.handleFrame(requestFrame('c-1', 'download_export_files', { taskId: 7, defCodes: ['A'] }))
     await Promise.resolve()
-    store.handleFrame(requestFrame('c-2', 'open_export_file_editor', { taskId: 7, defCode: 'B' }))
+    store.handleFrame(requestFrame('c-2', 'download_export_files', { taskId: 7, defCodes: ['B'] }))
     await Promise.resolve()
     expect(events).toEqual(['start:A'])
 
@@ -227,6 +256,6 @@ describe('同一助手消息内 frontend_tool_request 串行', () => {
     expect(vi.mocked(aiApi.frontendToolResult)).not.toHaveBeenCalled()
     expect(store.stopped).toBe(true)
 
-    unregisterFrontendToolExecutor('open_export_file_editor')
+    unregisterFrontendToolExecutor('download_export_files')
   })
 })

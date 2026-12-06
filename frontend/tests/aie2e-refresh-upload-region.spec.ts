@@ -114,8 +114,6 @@ function refreshedStore() {
   store.sessionId = SESSION
   store.messages = []
   store.activeForm = null
-  store.activePreview = null
-  store.stalePreviewToolCallId = null
   store.activeUploadHandoff = null
   store.suspended = false
   store.loading = false
@@ -211,7 +209,6 @@ describe('B11-②（第三种挂起形态 · ui_request_upload）：挂起中刷
     expect(store.activeRunId).toBe('run-up')
     // 第三种形态不得串到另外两种上
     expect(store.activeForm).toBeNull()
-    expect(store.stalePreviewToolCallId).toBeNull()
     expect(store.pendingConfirms).toEqual([])
     expect(api.frontendToolResult).not.toHaveBeenCalled()
   }, 20_000)

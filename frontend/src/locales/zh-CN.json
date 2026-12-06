@@ -186,7 +186,6 @@
       "startJobSyncFailed": "作业已启动，可重新打开任务查看进度。",
       "startJobSyncFailedReason": "作业 #{jobId} 已启动，但页面未能同步该作业：{reason}",
       "exportStartedNavFailed": "作业已启动，但页面未能打开",
-      "sheetLargePlan": "本次将修改 {rows} 行 / {cells} 格（超过 200 行）：请先勾选「我了解影响范围」再点「应用」。",
       "sessionIssueFailed": "对话暂时无法开始，请重试。",
       "directoryFailed": "暂时无法确认账号身份，请重试。",
       "directoryEmpty": "当前没有可用的用户身份，请联系管理员。",
@@ -583,7 +582,6 @@
       },
       "skippedHuman": "这一步没有执行，AI 会用已有信息继续回答。",
       "internalHuman": "这一步没有正常完成。",
-      "sheetInputHuman": "表格参数不完整或超出允许范围，请调整后重试。",
       "gateExpiredHuman": "已失效，本轮已结束，未执行。",
       "toolKindMismatch": "这一步没有执行，请重新发起这项操作。",
       "formUnavailable": "表单内容不可用",
@@ -676,58 +674,6 @@
       },
       "monthDay": "{month}月{day}日 {time}",
       "yearMonthDay": "{year}年{month}月{day}日 {time}"
-    },
-    "sheetCard": {
-      "title": "写表预览",
-      "discard": "取消",
-      "levelCount": "计数",
-      "levelSample": "看样例",
-      "levelFullDiff": "全量 diff",
-      "distributionTruncatedWrapped": "（{text}）",
-      "noMatches": "没有匹配的单元格。",
-      "prevPage": "上一页",
-      "nextPage": "下一页",
-      "cancel": "取消",
-      "apply": "应用",
-      "applying": "应用中…",
-      "status": {
-        "pending": "待确认",
-        "applying": "应用中",
-        "applied": "已应用",
-        "failed": "应用失败",
-        "cancelled": "已取消",
-        "stale": "已失效"
-      },
-      "statusHint": {
-        "applying": "正在应用改动…",
-        "applied": "改动已应用。",
-        "failed": "应用未完成，请核对当前表格后再继续。",
-        "cancelled": "本次预览已取消，未应用改动。"
-      },
-      "expired": "预览已失效，本次未改动任何单元格。请重新发起写表操作。",
-      "impact": "将影响 {rows} 行 / {cells} 格",
-      "scope": "范围：{scope}",
-      "rules": "规则：{rules}",
-      "scopeValues": {
-        "selection": "{def} 选区",
-        "sheet": "{def} 全表",
-        "columns": "{def} 列 {columns}",
-        "rows": "{def} 行 {rowRange}",
-        "predicate": "{def} 条件命中行"
-      },
-      "ruleValues": {
-        "replace": "{match} · 忽略大小写={ignoreCase} ·「{search}」→「{replace}」",
-        "update": "更新：{updates}",
-        "updateItem": "{columnCode}（{mode}）",
-        "normalize": "列归一化：{rules}"
-      },
-      "overwriteNotice": "应用或撤销都会覆盖当前表格内容；你的手动修改可能被覆盖。",
-      "skipped": "跳过 {count} 格（校验器拒绝）",
-      "distribution": "分布（按 {by}，前 {count} 组）：",
-      "groupItem": "{rows} 行 / {cells} 格",
-      "rowCol": "第 {row} 行 列 {col}「{from}」→「{to}」",
-      "page": "第 {page} / {total} 页（共 {count} 处）",
-      "ackLarge": "我了解影响范围（本次将修改 {rows} 行 / {cells} 格，超过 200 行）"
     },
     "uploadHandoff": {
       "title": "文件上传",
@@ -959,10 +905,6 @@
       "summary": "启动导出作业",
       "withTask": "启动导出作业（任务 #{taskId}）"
     },
-    "open_export_file_editor": {
-      "title": "打开导出文件在线编辑器",
-      "summary": "打开导出文件在线编辑器"
-    },
     "download_export_files": {
       "title": "下载导出文件",
       "summary": "下载导出文件",
@@ -990,54 +932,6 @@
       "title": "确认步骤",
       "summary": "确认当前步骤",
       "withStep": "确认步骤 {step}"
-    },
-    "read_sheet_summary": {
-      "title": "读取表格摘要",
-      "summary": "读取表格摘要",
-      "withDef": "读取表格摘要（{def}）",
-      "withDefScope": "读取表格摘要（{def} · {scope}）",
-      "withScope": "读取表格摘要（{scope}）"
-    },
-    "aggregate_sheet": {
-      "title": "聚合表格",
-      "summary": "聚合表格",
-      "withGroup": "聚合表格（按 {groupBy} 分组）"
-    },
-    "inspect_columns": {
-      "title": "诊断列映射",
-      "summary": "诊断列映射"
-    },
-    "review_cells": {
-      "title": "本地校验摘要",
-      "summary": "本地校验摘要"
-    },
-    "find_rows": {
-      "title": "查找所在行",
-      "summary": "查找所在行",
-      "withSearch": "查找所在行「{search}」"
-    },
-    "normalize_column": {
-      "title": "列归一化",
-      "summary": "列归一化",
-      "withRules": "列归一化（{count} 条规则）",
-      "withRulesPending": "列归一化（{count} 条规则） · 待确认",
-      "withRulesAdvisory": "列归一化（{count} 条规则） · 只出建议",
-      "pending": "列归一化 · 待确认",
-      "advisory": "列归一化 · 只出建议"
-    },
-    "replace_values": {
-      "title": "查找替换",
-      "summary": "查找替换",
-      "withSearch": "查找替换「{search}」→「{replace}」"
-    },
-    "update_rows": {
-      "title": "条件更新行",
-      "summary": "条件更新行",
-      "withCols": "条件更新行（{count} 列）"
-    },
-    "undo_last_sheet_edit": {
-      "title": "撤销 AI 表格修改",
-      "summary": "撤销 AI 表格修改"
     },
     "download_templates": {
       "title": "下载模板"
@@ -1146,23 +1040,6 @@
     }
   },
   "sheet": {
-    "readOnlyWriteBlocked": "任务已结束，仅供查看；写操作未执行，未对表格做任何修改。",
-    "undoScopeSummary": "撤销 plan #{planId} 这一批改动",
-    "undoRulesText": "回退到这次 AI 修改之前的值（本批 {cells} 格；可撤销层数 {layers}）",
-    "undoPreviewBusy": "另有一张表格操作预览卡待你处理（{tool}），本次撤销未建卡、未执行。请先在那张卡上点「应用」或「取消」，再重新发起撤销。",
-    "preview": {
-      "countLevel": "计数级预览：只算总数与分布，不逐格展示。点“看样例”可查看前 3 条（样例会作为工具结果回传）。",
-      "detailPending": "明细未加载（计数级预览）：点「看样例」或「全量 diff」才会逐格计算。",
-      "distribution": "分布（按 {by}，前 {count} 组）：{items}",
-      "distributionOthers": "其余 {count} 组",
-      "distributionTruncated": "组数超过 20，其余不再细分",
-      "distributionItem": "{key} {rows} 行 / {cells} 格",
-      "manualChanges": "其后人工改动 {count} 格",
-      "highlightLegend": "表格里已为待改格临时标色（只影响屏幕，不会写入文件）"
-    },
-    "applied": {
-      "line": "AI 改动 {cells} 格（可撤销最近 {depth} 步中的第 {layer} 步）"
-    },
     "engineLoading": "表格引擎加载中…（SpreadJS 按需加载）",
     "engineRetry": "重新加载表格",
     "engineFailed": "表格引擎加载失败：{error}",

@@ -133,6 +133,20 @@ class ConfirmGateDismissAndSettleTest {
 			.containsExactly(PendingToolCall.FRONTEND_CANCELLED);
 	}
 
+	/**
+	 * 从已删除的表格写控制器流程用例迁移：非表格写前端工具（{@code generative_form}）的放弃
+	 * 仍必须落 {@code FRONTEND_CANCELLED}，并使用既有的固定取消文案。
+	 */
+	@Test
+	void otherFrontendCancellationKeepsTheExistingFixedText() {
+		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID, CALL_ID, null, "http-post", true);
+
+		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		PendingToolCall settled = this.store.pendingRaw(RUN_ID, CALL_ID);
+		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
+		assertThat(settled.getResultText()).startsWith("FRONTEND_CANCELLED：");
+	}
+
 	@Test
 	void acceptedResultSettlesResourcesOnlyAfterTheDecisionIsPersisted() {
 		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID, CALL_ID, "{\"a\":1}", "http-post",

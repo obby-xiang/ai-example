@@ -22,11 +22,10 @@ import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.tool.ContextBuilder;
-import com.example.configmgr.ai.tool.SheetAudit;
-import com.example.configmgr.ai.tool.SheetSwitches;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -131,6 +130,9 @@ class CancelLedgerConformanceTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
+	/** 注册表/写出器的本地键按身份拼出：字段初始化前必须先建立本轮身份作用域。 */
+	private final RequestContextUtils.SafeCloseable identityScope = RequestContextUtils.useContext(1L, 1L);
+
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
 	private ScheduledExecutorService watchdogExecutor;
@@ -168,7 +170,8 @@ class CancelLedgerConformanceTest {
 	}
 
 	@AfterEach
-	void tearDown() {
+	void tearDown() throws Exception {
+		this.identityScope.close();
 		this.watchdogExecutor.shutdownNow();
 		((Logger) LoggerFactory.getLogger(AiTrace.class)).detachAppender(this.logs);
 	}
@@ -253,19 +256,13 @@ class CancelLedgerConformanceTest {
 	 * <p>缺陷形态：park 时没有驱动线程，批循环早在 {@code RunParkedException} 处穿出；
 	 * {@code cancelTerminal} 只做"条目转 CANCELLED + 补裁决帧"，不发结算行 ⇒
 	 * 用户取消在日志里也是"有 start、没有 end"的孤儿调用。
-	 *
-	 * <p>口径边界：超时/取消的<b>计数</b>为 0 是对的（{@code SheetAudit} 只在条目带
-	 * {@code sheetMeta} 时记账，确认卡从来没有），这里断言的是"不得为了计数虚构 sheetMeta"——
-	 * 两条条目都没有元数据面 ⇒ 审计计数一个都不许动。
 	 */
 	@Test
 	void parkedCancelSettlesEveryCancelledCardExactlyOnce() {
 		this.properties.getPark().setEnabled(true);
-		SheetAudit audit = new SheetAudit(new SheetSwitches(this.properties), this.store);
 		SettlementObservationStore observations = new SettlementObservationStore();
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
 				this.beacon, List.of());
-		gate.setSheetAudit(audit);
 		gate.setSettlementObservationStore(observations);
 		this.service.setParkSettlement(gate);
 
@@ -286,10 +283,6 @@ class CancelLedgerConformanceTest {
 			.contains("outcome=cancelled")
 			.contains("code=RUN_CANCELLED"));
 		assertThat(this.store.pendings(RUN_ID)).allMatch(entry -> PendingToolCall.CANCELLED.equals(entry.getStatus()));
-		assertThat(audit.metrics()).as("无 sheetMeta ⇒ 不得为了计数虚构元数据")
-			.containsEntry("readCalls", 0L)
-			.containsEntry("writePlans", 0L)
-			.containsEntry("writeCancelled", 0L);
 
 		// 取消幂等（P-09）：再取消一次不得变成第二条 end —— 仲裁位（ai:observed）由首写者占住
 		this.service.cancelParked(RUN_ID);
@@ -729,7 +722,6 @@ class CancelLedgerConformanceTest {
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
-		when(this.toolRegistry.sheetDisabled(anyString())).thenReturn(false);
 	}
 
 	/** park 结算面已接线的闸门（仲裁位为进程内替身）。 */

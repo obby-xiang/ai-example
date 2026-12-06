@@ -52,9 +52,6 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
-import com.example.configmgr.ai.tool.SheetAudit;
-import com.example.configmgr.ai.tool.SheetSwitches;
-import com.example.configmgr.ai.tool.SheetWriteGuard;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -258,12 +255,6 @@ public class AiController {
     private SessionPurgeGuard sessionPurgeGuard;
 
     /**
-     * AI 表格工具治理批：表格开关（{@code /health.sheet} 的配置面）。未注入时少该键。
-     */
-    @Autowired(required = false)
-    private SheetSwitches sheetSwitches;
-
-    /**
      * 停止闭环：{@code clientRequestId} ↔ run 的关联/取消墓碑。
      *
      * <p>字段注入（构造器签名不变 ⇒ 既有 {@code new AiController(...)} 用例零触碰）；
@@ -271,12 +262,6 @@ public class AiController {
      */
     @Autowired(required = false)
     private ClientRequestRegistry clientRequests;
-
-    /**
-     * AI 表格工具治理批：表格采样/改动计数（{@code /health.sheet.counters}）。未注入时少这一段。
-     */
-    @Autowired(required = false)
-    private SheetAudit sheetAudit;
 
     /**
      * 模型配置专项批①：配置快照（{@code /health} 的 additive 扩展面）。同为**字段注入**：
@@ -1150,8 +1135,7 @@ public class AiController {
         int callbackMaxChars = this.properties.getResultBudget().getCallback().getMaxChars();
         String result = request.result();
         int originalChars = result == null ? 0 : result.length();
-        if (result != null && originalChars > callbackMaxChars && isStructuredOversize(entry, result)
-                && (!cancelled || SheetWriteGuard.SUPPORTED.contains(entry.getName()))) {
+        if (result != null && originalChars > callbackMaxChars && isStructuredOversize(entry, result) && !cancelled) {
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.FRONTEND_RESULT_TOO_LARGE, null, request.runId(),
                     "chars", originalChars, "limit", callbackMaxChars, "name", entry.getName(), "kind", entry.getKind());
             log.info("structured frontend result oversized; rejected without persisting runId={} toolCallId={} tool={} chars={} limit={}",
@@ -1183,10 +1167,9 @@ public class AiController {
                                                         boolean cancelled) {
         AiTrace.bind(request.runId(), null);
         try {
-            Map<String, Object> sheetMeta = SheetAudit.sanitize(request.sheetMeta());
             String uiCode = FrontendToolResultRequest.normalizeCode(request.code());
             return this.confirmGate.submitFrontendResult(request.runId(), request.toolCallId(), result,
-                    request.source(), cancelled, request.outcome(), sheetMeta, uiCode);
+                    request.source(), cancelled, request.outcome(), uiCode);
         } finally {
             AiTrace.clear();
         }
@@ -3040,7 +3023,7 @@ public class AiController {
     }
 
     /**
-     * Redis/租约自检保持现算；未装配的安全与表格指标仍不产键。
+     * Redis/租约自检保持现算；未装配的安全指标仍不产键。
      */
     private void addHealthObservability(Map<String, Object> body) {
         body.put("resilience", Map.of(
@@ -3059,13 +3042,6 @@ public class AiController {
         body.put("jobWatchdog", this.jobWatchdog.metrics());
         if (this.securityEvents != null) {
             body.put("security", this.securityEvents.metrics());
-        }
-        if (this.sheetSwitches != null) {
-            Map<String, Object> sheet = new LinkedHashMap<>(this.sheetSwitches.health());
-            if (this.sheetAudit != null) {
-                sheet.put("counters", this.sheetAudit.metrics());
-            }
-            body.put("sheet", sheet);
         }
     }
 
@@ -3251,7 +3227,7 @@ public class AiController {
      * 非前端 kind（确认门条目）一律<b>不接管</b> —— 它们的既有语义是 409 UNKNOWN/DUPLICATE，
      * 不能被一条新的尺寸判据吞成 400。
      *
-     * <p>判定本体见 {@link FrontendToolGuard#isStructuredResult}：表格写四件按工具名，其余按
+     * <p>判定本体见 {@link FrontendToolGuard#isStructuredResult}：按
      * "能解析成 JSON 对象/数组"的形状。普通超长文本（含以 <code>{</code> 开头但不是 JSON 的）
      * 仍走既有的截断 + 标记路径。
      *

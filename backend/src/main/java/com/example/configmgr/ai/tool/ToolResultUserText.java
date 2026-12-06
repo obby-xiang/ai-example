@@ -69,8 +69,6 @@ public final class ToolResultUserText {
                     "该任务已有作业在执行，本次未执行；请等待作业结束后再试。"),
             Map.entry(ErrorCodes.TOOL_KIND_MISMATCH,
                     "这一步没有执行；该操作需要由当前页面完成。"),
-            Map.entry(ErrorCodes.SHEET_DISABLED,
-                    "表格功能已被管理员关闭，这一步没有执行。"),
             Map.entry(ErrorCodes.SCOPE_NOT_DISCLOSED,
                     "当前页面或步骤不支持这个操作，本次未执行。"),
             Map.entry(ErrorCodes.TOOL_TIMEOUT,
@@ -106,8 +104,6 @@ public final class ToolResultUserText {
                     "当前页面引用已失效，本次未执行；请回到当前页面重新获取后再操作。"),
             Map.entry("UI_BUDGET_EXHAUSTED",
                     "本次操作未完成；请确认页面没有残留变化后再重新执行。"),
-            Map.entry("SHEET_ARGUMENTS_REJECTED",
-                    "表格参数不完整或超出允许范围，本次未执行；请调整后重试。"),
             Map.entry("UI_PRIMITIVE_ARGUMENTS_REJECTED",
                     "上传请求参数不符合要求，本次未执行；请重新发起上传。"));
 

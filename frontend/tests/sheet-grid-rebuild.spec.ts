@@ -10,17 +10,34 @@
  * 单跑因时序不同常绿）。
  *
  * <h2>第二个窗口</h2>
- * 页面把「表格位置」和「表格内容」当同一件事披露：canvas 一挂载 `sheet.current` 就可用，
- * 而 `loadFromXlsx/loadFromJson` 还在路上 ⇒ 工具读到空表（T05 的 0 行 / T13 的 0 组）。
- * `whenLoaded()` 是这条窗口的关闸：页面能力必须等它落定再交出适配器。
+ * 页面把「表格位置」和「表格内容」当同一件事：canvas 一挂载适配器就可用，
+ * 而 `loadFromXlsx/loadFromJson` 还在路上 ⇒ 调用方读到空表。
+ * `whenLoaded()` 是这条窗口的关闸：交出适配器前必须等它落定。
  *
  * <h2>为什么既有用例全绿</h2>
- * `sheet-applied-summary-identity.spec.ts` 的假引擎 `fromJSON()` 是空实现、sheet 实例恒不变，
- * 恰好吃掉了「重建换实例」这条缺陷；本文件让 `fromJSON()` **真的换实例并废弃旧的**（与引擎同形）。
+ * 其它假引擎的 `fromJSON()` 是空实现、sheet 实例恒不变，恰好吃掉了「重建换实例」这条缺陷；
+ * 本文件让 `fromJSON()` **真的换实例并废弃旧的**（与引擎同形）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { field } from './sheet-fixtures'
+import type { ConfigField } from '@/types/definition'
+
+function field(
+  code: string,
+  label: string,
+  extra: Partial<ConfigField> = {}
+): ConfigField {
+  return {
+    defCode: 'DEMO',
+    code,
+    label,
+    fieldType: 'STRING',
+    required: false,
+    key: false,
+    sortOrder: 0,
+    ...extra
+  }
+}
 
 interface SheetRecord {
   disposed: boolean
@@ -230,7 +247,7 @@ describe('L-115 工作表重建：重建前取到的适配器必须跟到活着�
     await grid.loadFromJson('{}', fields)
     expect(engine.rebuilds).toBe(1)
 
-    // 调用方在重建前一瞬取到适配器（真机 T02/T03 的窗口）
+    // 调用方在重建前一瞬取到适配器（真机窗口）
     const stale = grid.getSheetAdapter()
     expect(stale.rowCount()).toBe(3)
     expect(stale.getCell(1, 0)).toBe('USD')
@@ -251,7 +268,7 @@ describe('L-115 工作表重建：重建前取到的适配器必须跟到活着�
     expect(stale.getArray(0, 0, 2, 1)).toEqual([['AUD'], ['BRL']])
   })
 
-  it('重建后 getSheetAdapter() 返回新适配器（撤销栈按表隔离，不跨表串台）', async () => {
+  it('重建后 getSheetAdapter() 返回新适配器（适配器按表身份隔离，不跨表串台）', async () => {
     engine.nextRows = [['code', 'name', 'status'], ['CNY', '人民币', '启用']]
     await grid.loadFromJson('{}', fields)
     const before = grid.getSheetAdapter()
@@ -303,7 +320,7 @@ describe('L-115 载入窗口：whenLoaded() 必须在真数据落定后才放行
       settled = true
     })
     await flushPromises()
-    // 载入还没落定 ⇒ 页面能力不得把"空表"当表格交出去
+    // 载入还没落定 ⇒ 调用方不得把"空表"当表格交出去
     expect(settled).toBe(false)
 
     expect(release).not.toBeNull()

@@ -1,4 +1,4 @@
-version: 2026-12-04.1
+version: 2026-12-06.1
 lang: zh
 tools:
   - toolKey: list_config_defs
@@ -57,20 +57,13 @@ tools:
     description: >-
       启动配置导出作业（需要用户确认）。前置：EXPORT 任务已选配置项；CANCELLED 任务不得启动，
       已有成功 EXPORT 作业不得重复导出；任务 COMPLETED 本身不能替代 EXPORT 作业状态，
-      不得仅凭任务状态拒绝其他合法启动；无同类在途作业。受理不代表完成，以页面真实终态为准。下载或打开编辑器只在用户明确要求时进行（已完成状态本身不是授权）。
-  - toolKey: open_export_file_editor
-    title: 打开导出文件在线编辑器
-    description: >-
-      打开指定配置项的导出文件在线编辑器（前端执行），用于查看或编辑既有文件；不下载文件，也不启动新的导出。
-      前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出查看/编辑导出文件意图时调用；
-      只要保存到本机时改用 download_export_files。任务已完成（COMPLETED）本身不是授权，
-      不要把它当作已完成任务的下一步建议。返回前端打开结果，不把已打开等同于编辑已保存。
+      不得仅凭任务状态拒绝其他合法启动；无同类在途作业。受理不代表完成，以页面真实终态为准。下载只在用户明确要求时进行（已完成状态本身不是授权）。
   - toolKey: download_export_files
     title: 下载导出文件
     description: >-
       下载指定配置项的既有导出文件（前端执行）：1 个编码直出单文件 xlsx，2 个及以上编码打包为单个 zip；
-      不打开在线编辑器，也不启动新的导出。前置：EXPORT 任务已有成功导出作业/导出文件。
-      只在用户明确提出下载/获取文件意图时调用；查看/编辑时改用 open_export_file_editor。
+      不启动新的导出。前置：EXPORT 任务已有成功导出作业/导出文件。
+      只在用户明确提出下载/获取文件意图时调用。
       任务已完成（COMPLETED）本身不是授权，不要用它替代 start_export，也不要仅凭状态自动下载。
       浏览器下载结局未确认时如实说明，不把已发起当作已保存。
   - toolKey: navigate_to
@@ -114,21 +107,3 @@ tools:
       按 toolCallId 分页读取本轮被截断的非 KB 工具结果。offset 从 0 开始，maxChars 默认 4000、范围 2..8000；
       返回 originalChars/returnedChars/nextOffset/content，nextOffset 非空时用它续读。
       只能读取当前 run、当前身份下的既有台账；KB 结果继续使用 kb_read_doc 原生分页。
-  - toolKey: read_sheet_summary
-    title: 读取表格摘要
-  - toolKey: aggregate_sheet
-    title: 聚合表格
-  - toolKey: inspect_columns
-    title: 诊断列映射
-  - toolKey: review_cells
-    title: 本地校验摘要
-  - toolKey: find_rows
-    title: 查找所在行
-  - toolKey: normalize_column
-    title: 列归一化
-  - toolKey: replace_values
-    title: 查找替换
-  - toolKey: update_rows
-    title: 条件更新行
-  - toolKey: undo_last_sheet_edit
-    title: 撤销 AI 表格修改

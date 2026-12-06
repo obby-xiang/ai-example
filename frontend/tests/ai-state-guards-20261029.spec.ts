@@ -291,32 +291,6 @@ describe('M-18 建卡失败 + 回灌（C1：先提交，成功续流）', () => 
     await sending
   })
 
-  it('C1 相邻：写预览建卡失败 + 回灌失败 ⇒ 同样收口挂起（不锁输入区）', async () => {
-    const store = useAiStore()
-    store.sessionId = 'sess-m18-preview'
-    store.historyLoaded = true
-    store.activePreview = { toolCallId: 'prev-preview', tool: 'write_sheet_cells' } as never
-    api.frontendToolResult.mockRejectedValue(new ApiError('down', 503, 'AI_REDIS_UNAVAILABLE', null))
-
-    const { sending, transport, host } = await startRound(store, '撤销上一次表格编辑')
-    transport.emit({
-      type: 'frontend_tool_request',
-      runId: 'run-m18-preview',
-      toolCallId: 'undo-blocked',
-      name: 'undo_last_sheet_edit',
-      args: '{}'
-    } as SseFrame)
-    await flushPromises()
-
-    expect(host.parts.find((item) => item.kind === 'tool' && item.toolCallId === 'undo-blocked'))
-      .toMatchObject({ status: 'failed', requiresAction: false })
-    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
-    expect(store.suspended).toBe(false)
-
-    transport.close({ suspended: true })
-    await sending
-  })
-
   it('C1 相邻：上传交接建卡失败 + 回灌失败 ⇒ 收口挂起', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-m18-upload'

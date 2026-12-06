@@ -20,7 +20,6 @@ import type {
 import type { FormSpec, FormValueIssue } from './form-schema'
 import type { TaskStatus } from './task'
 import type { ResultView } from './resultview'
-import type { SheetToolMeta } from '@/utils/sheet-tools'
 import type { ErrorCard } from '@/utils/error-card'
 import type { ExportFilterItemInput, ExportJobInput } from './export-filter'
 
@@ -134,13 +133,6 @@ export interface FrontendToolResultRequest {
    */
   outcome?: ToolOutcome
   /**
-   * 表格采样元数据（AI 表格工具治理批；additive，可空 = 非表格工具/旧调用方）。
-   *
-   * <p>后端按白名单过滤后才落日志与台账：**任何业务值（单元格原文 / 条件取值 /
-   * scopeSummary）在这里都会被丢弃**，不是靠调用方自觉。
-   */
-  sheetMeta?: SheetToolMeta
-  /**
    * 批 A：前端工具机器码（可选 additive；`UI_*` 闭集）。后端入口只认
    * `^UI_[A-Z_]{2,40}$`，非法值丢弃不报 400；码只进台账/诊断，不进用户可见文案。
    */
@@ -206,29 +198,6 @@ export interface AiHealth {
   defaultModelId?: string | null
   /** 逐 provider 的 key 状态（永不含 key 本身）；合成行 synthetic=true / id=null。 */
   providers?: AiHealthProvider[]
-  /**
-   * 表格工具开关的有效值 + 进程内计数（AI 表格工具治理批，additive）。
-   *
-   * <p>
-   * `sampleMaxRows` / `projectionMaxColumns` 是**生效值**（已按硬顶收敛）：前端据此收紧采样上界
-   * `min(args.limit, sampleMaxRows)`。缺该块（旧后端 / 未装配）⇒ 用硬编码常量兜底，
-   * 与治理批之前的行为逐字等价（不引入"健康检查失败就不能用表格"的新故障面）。
-   */
-  sheet?: AiSheetHealth
-}
-
-/** `/health.sheet`（配置面 + 计数面）。四个配置键与 `AiProperties.Sheet` 同源。 */
-export interface AiSheetHealth {
-  readEnabled: boolean
-  writeEnabled: boolean
-  /** 有效采样行数上界（= min(配置值, 20)） */
-  sampleMaxRows: number
-  /** 有效投影列数上界（= min(配置值, 5)；选区路径不适用） */
-  projectionMaxColumns: number
-  /** 取值来源（当前恒 config） */
-  effectiveFrom?: string
-  /** 进程内计数（多实例下各实例视图；不作审计结论） */
-  counters?: Record<string, number | string>
 }
 
 /**
@@ -773,136 +742,6 @@ export interface ToolPart extends MessagePartBase {
   irreversible?: boolean
 }
 
-// ── AI 表格操作专项：写预览计划（设计稿 §3.3bis / §3.5） ─────────────────────
-
-/** 预览三档：count（0 行业务值）/ sample-diff（≤20 行）/ full-diff（0 行经模型，只在前端卡渲染）。 */
-export type SheetPreviewLevel = 'count' | 'sample-diff' | 'full-diff'
-
-/**
- * 计数档的分布。
- *
- * <p>
- * `rows` 与 `cells` 必须都显示：一 row 多列命中时二者不等，只报格数会低估影响面。
- * 键是<b>业务值</b>（D2），但**只在浏览器渲染、不回灌**（`planAppliedText` 不含本块）——
- * 一旦回灌，模型侧的 D2 体积就多一块，而模型此刻正在等它确认，本就不需要分布。
- */
-export interface SheetDistribution {
-  /** 分组列（字段编码） */
-  by: string
-  /** 字段中文标签（有则显示，无则只显示 code） */
-  byLabel?: string
-  /** 前 5 组（按 rows 降序，同值按键字典序） */
-  groups: { key: string; rows: number; cells: number }[]
-  /** 被折叠的组数（0 = 无折叠；不含「其他」这一组本身） */
-  otherGroups: number
-  /** 组数是否超过内部上限 20（超过即只统计前 20 组，"其余"不再细分） */
-  truncated: boolean
-}
-
-/** 单个单元格改动（预览 / 反向补丁共用的最小单元）。 */
-export interface SheetChange {
-  /** 数据行下标（0 基；文案转 Excel 行号） */
-  row: number
-  /** 列下标（0 基） */
-  col: number
-  oldValue: unknown
-  newValue: unknown
-}
-
-/**
- * 写预览计划：模型只签一张“变更集”（planId + 计数 + 分布），业务行值留在浏览器。
- *
- * `changes` 只供前端卡渲染（P2 全量 diff），**不得**进入回灌文本；
- * `fingerprint` 与 `targetRows` 一一对应（行指纹，应用前逐行复核）。
- */
-export interface SheetWritePlan {
-  planId: string
-  toolCallId: string
-  defCode: string
-  tool: string
-  level: 'small' | 'large'
-  preview: SheetPreviewLevel
-  /**
-   * 预览身份（「同文件后写可覆盖」口径）：
-   * `toolCallId + sheetInstanceId + loadGeneration + scope`。
-   *
-   * <p>上传新文件 / 重跑导出 / 程序化重载（`loadGeneration++`）/ 换任务 / 换选区后，
-   * 这份身份与当前表格对不上 ⇒ 应用与撤销一律拒绝。**不是**逐格 CAS：同一文件内的后续
-   * 手改允许被本次计划覆盖（仍保留既有行指纹）。
-   *
-   * <p>可选只为兼容手搭计划与旧载荷；由 `makePlan` 产出的真实计划恒有值。
-   */
-  previewId?: string
-  /** 生成 `previewId` 时的表格实例身份（诊断/测试；缺省 = 不可判） */
-  sheetInstanceId?: string
-  /** 生成 `previewId` 时的程序化载入代数（诊断/测试；缺省 = 0） */
-  loadGeneration?: number
-  /**
-   * 作用域（B12 收口判据）：`selection` = 用户亲手框选算出来的计划 —— 选区一变，计划即失效；
-   * 其余作用域（sheet / columns / rows / predicate）与选区无关，不得因选区变化被误伤。
-   * 可选：旧载荷 / 手搭计划缺省 = 不可判，收口函数按"非选区"保守处理。
-   */
-  scope?: 'selection' | 'sheet' | 'columns' | 'rows' | 'predicate'
-  scopeSummary: string
-  predicateSummary: string
-  rowsCount: number
-  cellsCount: number
-  skippedCount: number
-  samples: SheetChange[]
-  changes: SheetChange[]
-  targetRows: number[]
-  fingerprint: string[]
-  warnings: string[]
-  rulesText: string
-  /**
-   * `pending` = 可应用；`applied` = 已落笔（**全量或部分**，回执按实际落笔报格/行数与撤销范围；
-   * 部分落笔时被忽略的格已披露；零落笔不判 `applied`）；
-   * `failed` = **部分**落笔后中途异常（已写部分尽力登记撤销，`undoable` 如实回报登记结果；
-   * 同一计划不得重放）；
-   * `cancelled` / `stale` = 用户放弃 / 上下文失效。
-   */
-  status: 'pending' | 'applied' | 'failed' | 'cancelled' | 'stale'
-  /**
-   * 明细粒度（AI 表格工具治理方案 §6.2 的 P0 快路径）：
-   * `none` = 计数档，**没有物化逐格 changes**（`changes` 不承载全量明细）；
-   * 但 `targetRows` / `fingerprint` **仍然有值**（三个写工具的计数档都会记命中行并现算指纹，
-   * 这是预览硬闸的第二道）—— 别把"没有明细"误读成"没有闸"。
-   * `full` = 已物化逐格明细（sample-diff / full-diff）。
-   *
-   * <p>
-   * 为什么必须有这个字段：若 count 档也走"先物化全量再判 10 万上限"，300 万格会先建
-   * 300 万个对象再拒绝。快路径只数不建，但"没有明细"这件事必须显式化 —— 否则
-   * {@code changes.length === 0} 会被误读成"没有命中"，而"应用"会静默改 0 格。
-   */
-  detail: 'none' | 'full'
-  /**
-   * 计数档的分布（§6.3）。`undefined` = 无命中 / 无分组列（不渲染空块）。
-   *
-   * <p>只在卡面渲染，**不进回灌**（P-06）：分布键是业务值，回灌等于白送一块 D2 体积。
-   */
-  distribution?: SheetDistribution
-  /**
-   * 本计划的入参快照（切档重算用）：`setPreviewLevel` 用它把同一份计划重跑成另一档，
-   * `planId` 保持不变（撤销补丁按 planId 绑定，换 id 会让撤销指向不存在的计划）。
-   *
-   * <p><b>只留浏览器</b>：内存与页签级 sessionStorage 镜像可持有，但绝不进回灌、后端或日志。
-   */
-  args?: Record<string, unknown>
-  /** 计划生成时的**表内内容版本**（元数据/诊断；预览硬闸只看 previewId 与行指纹，不比对它）。 */
-  sheetVer?: number
-  /** 所属轮次（store 回灌用；纯函数计划不带） */
-  runId?: string
-}
-
-/** 表格写回执：业务语义只取 kind 与计数，text 仅供卡片和模型阅读。 */
-export interface SheetWriteResult {
-  kind: 'applied' | 'failed' | 'cancelled'
-  text: string
-  cells: number
-  rows: number
-  plan: { cells: number; rows: number }
-}
-
 /**
  * 压缩事件段（B3）：消息 parts 时序里的全宽流程分隔行 `已压缩上下文`。
  *
@@ -1082,8 +921,6 @@ export interface AiSessionMirror {
   contextUsage?: ContextUsage | null
   /** 当前会话尚未发送的输入草稿（additive 可选键；缺省 = 空草稿）。 */
   composerDraft?: string
-  /** 当前活动写预览，按 toolCallId 索引；至多一张且受镜像字符预算约束（additive 可选键）。 */
-  previewPlans?: Record<string, SheetWritePlan>
 }
 
 /**

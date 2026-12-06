@@ -14,11 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 /**
- * AI 表格操作专项 T-20：人工介入型前端工具的等待**没有上限**（设计稿 §3.4 / §7-裁 1 选项 A）。
+ * 人工介入型前端工具的等待**没有上限**（设计稿 §3.4 / §7-裁 1 选项 A）。
  *
  * <p>判据单点 = {@link ConfirmGate#suspendWaitSeconds(PendingToolCall)}：返回 null ⇒ 帧不带
- * {@code timeoutSeconds}，一直等到用户点“应用/取消”。写工具若落回 120s 机器回执兜底，
- * 用户来不及看完 diff 就被判超时（确认是“人围栏”，不是“超时围栏”）。
+ * {@code timeoutSeconds}，一直等到用户填表/放弃。表单若落回 120s 机器回执兜底，
+ * 用户来不及填完就被判超时（确认是“人围栏”，不是“超时围栏”）。
  */
 class ConfirmGateHumanWaitTest {
 
@@ -35,8 +35,7 @@ class ConfirmGateHumanWaitTest {
 
     @Test
     void humanWaitFrontendToolsHaveNoDeadline() {
-        for (String name : new String[] { "generative_form", "replace_values", "update_rows", "normalize_column",
-                "undo_last_sheet_edit" }) {
+        for (String name : new String[] { "generative_form" }) {
             assertThat(gate.suspendWaitSeconds(frontend(name)))
                     .as("%s 等的是人 ⇒ 不设上限", name)
                     .isNull();

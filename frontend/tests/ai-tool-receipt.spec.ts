@@ -11,6 +11,7 @@ import {
   registerFrontendToolExecutor,
   unregisterFrontendToolExecutor
 } from '@/utils/frontend-tools'
+import { registerPageHandler, unregisterPageHandler } from '@/stores/workspace'
 import { beginUiTurn } from '@/utils/ai-dom-tools'
 import { isUiCode, sanitizeUiCode } from '@/utils/ui-receipt'
 import { enterExportPage, resetAiTestState } from './ai-fixtures'
@@ -28,7 +29,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
-  unregisterFrontendToolExecutor('open_export_file_editor')
+  unregisterPageHandler('test.slow')
   unregisterFrontendToolExecutor('download_export_files')
 })
 
@@ -36,10 +37,10 @@ describe('A-08：活动前端工具预算耗尽 ⇒ timeout + UI_BUDGET_EXHAUSTE
   it('不再报「结局未知」', async () => {
     vi.useFakeTimers()
     enterExportPage()
-    registerFrontendToolExecutor('open_export_file_editor', () => new Promise(() => undefined))
+    registerPageHandler('test.slow', () => new Promise(() => undefined))
     const pending = executeFrontendTool({
-      name: 'open_export_file_editor',
-      args: { taskId: 7, defCode: 'DEMO' },
+      name: 'test.slow',
+      args: {},
       runId: 'run-a08',
       budgetMs: 1_000
     })
@@ -51,8 +52,8 @@ describe('A-08：活动前端工具预算耗尽 ⇒ timeout + UI_BUDGET_EXHAUSTE
   })
 })
 
-describe('A-09：下载类超时仍是 unknown（白名单生效）', () => {
-  it('文案含「请勿重复触发」', async () => {
+describe('A-09：下载类预检超时 ⇒ 确定性 timeout（L-82：未触发下载，不伪装成结局未知）', () => {
+  it('文案含「本次未触发下载」', async () => {
     vi.useFakeTimers()
     enterExportPage()
     registerFrontendToolExecutor('download_export_files', () => new Promise(() => undefined))
@@ -64,9 +65,9 @@ describe('A-09：下载类超时仍是 unknown（白名单生效）', () => {
     })
     await vi.advanceTimersByTimeAsync(1_200)
     const execution = await pending
-    expect(execution.outcome).toBe('unknown')
+    expect(execution.outcome).toBe('timeout')
     expect(execution.code).toBe('UI_BUDGET_EXHAUSTED')
-    expect(execution.result).toContain('请勿重复触发')
+    expect(execution.result).toContain('本次未触发下载')
   })
 })
 
@@ -87,10 +88,10 @@ describe('回执造口：三段式（结论 / 原因 / 下一步）单一出口'
   it('超时回执含三段且码随结局上送', async () => {
     vi.useFakeTimers()
     enterExportPage()
-    registerFrontendToolExecutor('open_export_file_editor', () => new Promise(() => undefined))
+    registerPageHandler('test.slow', () => new Promise(() => undefined))
     const pending = executeFrontendTool({
-      name: 'open_export_file_editor',
-      args: { taskId: 7, defCode: 'DEMO' },
+      name: 'test.slow',
+      args: {},
       runId: 'run-receipt',
       budgetMs: 1_000
     })
@@ -122,8 +123,8 @@ describe('定稿：页面能力缺失时只向用户显示手动操作摘要', (
   it('模型保留降级细节，用户投影不含工具名或手动提示模型话术', async () => {
     enterExportPage()
     const execution = await executeFrontendTool({
-      name: 'open_export_file_editor',
-      args: { taskId: 7, defCode: 'DEMO' },
+      name: 'download_export_files',
+      args: { taskId: 7, defCodes: ['DEMO'] },
       runId: 'run-manual'
     })
     expect(execution.result).toContain('本页未注册该能力')

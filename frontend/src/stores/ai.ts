@@ -13,7 +13,7 @@
  */
 
 import {defineStore, getActivePinia} from 'pinia'
-import {markRaw, ref, watch} from 'vue'
+import {markRaw, watch} from 'vue'
 import {head, isEmpty, last, uniq} from 'lodash'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
@@ -51,8 +51,7 @@ import {
     deriveFrontendToolBudgetMs,
     abandonInFlightFrontendTools,
     executeFrontendTool,
-    parseToolArgs,
-    resolveSheetContext
+    parseToolArgs
 } from '@/utils/frontend-tools'
 import {toolStatusOfOutcome} from '@/utils/ui-receipt'
 import {FRONTEND_TOOLS, UI_HANDOFF_TOOLS} from '@/types/tools'
@@ -74,24 +73,6 @@ import {
     type AiRegion
 } from '@/utils/ai-regions'
 import {aiHighlight, clearUiHighlights} from '@/utils/ai-dom-tools'
-import {
-    applySheetPlanAsync,
-    applyUndoPlanAsync,
-    clearPreviewMarks,
-    markPreviewCells,
-    needsSheetPreview,
-    planCancelledText,
-    planPreviewText,
-    planSheetWithLevelAsync,
-    replanSheetAsync,
-    setSheetPolicy,
-    sheetAppliedSummary,
-    sheetReadOnlyWriteBlocked,
-    type SheetAppliedSummary,
-    type SheetContext,
-    type SheetToolLifetime,
-    type SheetToolMeta
-} from '@/utils/sheet-tools'
 import {
     alreadyApplied,
     applyFrameToParts,
@@ -153,9 +134,6 @@ import {
     type MessageTruncationFields,
     type PendingToolCall,
     type SessionPurgeResponse,
-    type SheetPreviewLevel,
-    type SheetWritePlan,
-    type SheetWriteResult,
     type ToolPart,
     type ToolPartPatch,
     type ToolRunStatus
@@ -369,131 +347,6 @@ let healthProbe: Promise<HealthProbeResult> | null = null
 /** 目录加载单飞句柄（`ensureSession` 在需要身份时等待它，而不是让面板阻塞启动）。 */
 let directoryGate: Promise<void> | null = null
 let directoryGateEpoch = -1
-/**
- * 当前预览计划对应的表格上下文（模块级：不进响应式状态）。
- *
- * 为什么单独留一份：预览收口（换选区 / 换页签 / 离开页面 / 换会话 / 停止）必须**同步**清掉
- * 屏幕上的预览色，而 `resolveSheetContext()` 是异步的、且页面卸载后 handler 已经摘掉 ——
- * 那时再解析只会拿到「当前页面没有可操作的表格」。这份引用在**建卡时**取一次，
- * 收口时直接用它把颜色擦掉（与 `activePreview` 同寿，任何清空 activePreview 的路径都同步清它）。
- */
-let previewSheetCtx: SheetContext | null = null
-/**
- * 预览决策单飞令牌：同一张卡的应用/取消/撤销只消费一次。
- *
- * <p>为什么需要它：`confirmWritePreview` 里有 `await resolveSheetContext()`，双击会在第一次
- * 尚未落笔时进来第二次 —— 两次都读到同一个 `activePreview`，就会把同一批写入执行两遍、
- * 回灌两次。令牌在首个 `await` 之前同步置位；第二击直接空操作。它是**模块级**的：
- * 同一页签内多个 store 实例（跨实例重复确认）也共用这一次消费。
- */
-let previewDecisionInFlight: string | null = null
-const previewApplyingToolCallId = ref<string | null>(null)
-
-function previewDecisionKey(plan: SheetWritePlan): string {
-    return plan.previewId ?? `${plan.toolCallId}:${plan.planId}`
-}
-
-/** 尝试占用决策权（false = 同一张卡已有决策在途）。 */
-function canBeginPreviewDecision(plan: SheetWritePlan, applying = false): boolean {
-    const key = previewDecisionKey(plan)
-    if (previewDecisionInFlight === key) {
-        return false
-    }
-    previewDecisionInFlight = key
-    if (applying) {
-        previewApplyingToolCallId.value = plan.toolCallId
-    }
-    return true
-}
-
-function endPreviewDecision(plan: SheetWritePlan): void {
-    if (previewDecisionInFlight === previewDecisionKey(plan)) {
-        previewDecisionInFlight = null
-    }
-    if (previewApplyingToolCallId.value === plan.toolCallId) {
-        previewApplyingToolCallId.value = null
-    }
-}
-
-const SHEET_WRITE_PHASE_CANCELLED = '表格操作已停止或已超时，本次未返回部分计算结果。'
-const sheetWriteLifetimes = new Set<SheetToolLifetime>()
-
-function sheetWriteFailureText(text: string): string {
-    const receipt: SheetWriteResult = {kind: 'failed', text, cells: 0, rows: 0, plan: {cells: 0, rows: 0}}
-    return JSON.stringify(receipt)
-}
-
-type SheetWritePhaseResult<T> = { settled: true; value: T } | { settled: false }
-
-function yieldSheetWritePhase(): Promise<void> {
-    const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler
-    if (typeof scheduler?.yield === 'function') {
-        return scheduler.yield()
-    }
-    return new Promise((resolve) => setTimeout(resolve, 0))
-}
-
-async function runSheetWritePhase<T>(
-    budgetMs: number,
-    operation: (lifetime: SheetToolLifetime) => T | Promise<T>,
-    waitForLateOutcome = false
-): Promise<SheetWritePhaseResult<T>> {
-    const lifetime: SheetToolLifetime = {abandoned: false}
-    sheetWriteLifetimes.add(lifetime)
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const expired = new Promise<{ settled: false }>((resolve) => {
-        timer = setTimeout(() => {
-            lifetime.abandoned = true
-            resolve({settled: false})
-        }, Math.min(budgetMs, 2_147_483_647))
-    })
-    const task = (async (): Promise<SheetWritePhaseResult<T>> => {
-        await yieldSheetWritePhase()
-        if (lifetime.abandoned) {
-            return {settled: false}
-        }
-        return {settled: true, value: await operation(lifetime)}
-    })()
-    try {
-        return waitForLateOutcome ? await task : await Promise.race([task, expired])
-    } finally {
-        if (timer !== null) {
-            clearTimeout(timer)
-        }
-        sheetWriteLifetimes.delete(lifetime)
-    }
-}
-
-function abandonSheetWritePhases(): void {
-    for (const lifetime of sheetWriteLifetimes) {
-        lifetime.abandoned = true
-    }
-    sheetWriteLifetimes.clear()
-}
-
-function sheetWriteBudgetMs(messages: ChatMessage[], toolCallId: string): number {
-    for (const message of messages) {
-        const part = findToolPart(message, toolCallId)
-        if (part) {
-            return deriveFrontendToolBudgetMs(part.timeoutSeconds, part.expiresAt)
-        }
-    }
-    return deriveFrontendToolBudgetMs()
-}
-
-async function clearCountPreviewMarks(
-    defCode: string,
-    isCurrent: () => boolean,
-    applyContext: (ctx: SheetContext) => void
-): Promise<void> {
-    const resolved = await resolveSheetContext(defCode)
-    if (!isCurrent()) {
-        return
-    }
-    if (resolved.ok) {
-        applyContext(resolved.ctx)
-    }
-}
 
 function applyExistingCompactionEvent(
     anchored: ChatMessage | undefined,
@@ -550,51 +403,6 @@ async function prepareDuplicatedTab(
     rememberHandoffOrigin(sourceSessionId, identityAtEntry)
     rotatePageId()
     await ensureSession()
-}
-
-type PreviewReplanOutcome =
-    | { kind: 'aborted' }
-    | { kind: 'failure'; ctx: SheetContext | null; reason: string | null }
-    | { kind: 'success'; plan: SheetWritePlan }
-
-async function replanPreviewLevel(
-    plan: SheetWritePlan,
-    level: SheetPreviewLevel,
-    budgetMs: () => number,
-    isCurrent: () => boolean,
-    onContext: (ctx: SheetContext) => void
-): Promise<PreviewReplanOutcome> {
-    const resolved = await resolveSheetContext(plan.defCode)
-    if (!isCurrent()) {
-        return {kind: 'aborted'}
-    }
-    if (!resolved.ok) {
-        return {kind: 'failure', ctx: null, reason: null}
-    }
-    onContext(resolved.ctx)
-    const phase = await runSheetWritePhase(
-        budgetMs(),
-        (lifetime) => replanSheetAsync(resolved.ctx, plan, level, lifetime)
-    )
-    if (!isCurrent()) {
-        return {kind: 'aborted'}
-    }
-    const replanned = phase.settled ? phase.value : {ok: false as const, reason: SHEET_WRITE_PHASE_CANCELLED}
-    return replanned.ok
-        ? {kind: 'success', plan: replanned.plan}
-        : {kind: 'failure', ctx: resolved.ctx, reason: replanned.reason}
-}
-
-function applyPreviewFailure(
-    outcome: { ctx: SheetContext | null; reason: string | null },
-    onResolveFailure: () => void,
-    onReplanFailure: (reason: string) => void
-): void {
-    if (outcome.reason === null) {
-        onResolveFailure()
-    } else {
-        onReplanFailure(outcome.reason)
-    }
 }
 
 function claimOwnerSession(sessionId: string, identity: AiIdentity | null): void {
@@ -2425,82 +2233,11 @@ function mirrorMessagesForWrite(mirror: AiSessionMirror): ChatMessage[] {
     }) as ChatMessage)
 }
 
-const SHEET_PREVIEW_LEVELS: ReadonlySet<unknown> = new Set(['count', 'sample-diff', 'full-diff'])
-
-function isSheetChangeArray(value: unknown): boolean {
-    return Array.isArray(value) && value.every((change) => {
-        if (typeof change !== 'object' || change === null) {
-            return false
-        }
-        const candidate = change as { row?: unknown; col?: unknown }
-        return typeof candidate.row === 'number' && Number.isFinite(candidate.row)
-            && typeof candidate.col === 'number' && Number.isFinite(candidate.col)
-    })
-}
-
-function isRecoverableSheetWritePlan(value: unknown): value is SheetWritePlan {
-    if (typeof value !== 'object' || value === null) {
-        return false
-    }
-    const plan = value as Partial<SheetWritePlan>
-    return typeof plan.planId === 'string' && plan.planId !== ''
-        && typeof plan.toolCallId === 'string' && plan.toolCallId !== ''
-        && typeof plan.defCode === 'string' && plan.defCode !== ''
-        && typeof plan.tool === 'string' && plan.tool !== ''
-        && (plan.level === 'small' || plan.level === 'large')
-        && SHEET_PREVIEW_LEVELS.has(plan.preview)
-        && (plan.detail === 'none' || plan.detail === 'full')
-        && plan.status === 'pending'
-        && typeof plan.scopeSummary === 'string'
-        && typeof plan.predicateSummary === 'string'
-        && typeof plan.rulesText === 'string'
-        && typeof plan.rowsCount === 'number' && Number.isFinite(plan.rowsCount)
-        && typeof plan.cellsCount === 'number' && Number.isFinite(plan.cellsCount)
-        && typeof plan.skippedCount === 'number' && Number.isFinite(plan.skippedCount)
-        && isSheetChangeArray(plan.samples)
-        && isSheetChangeArray(plan.changes)
-        && Array.isArray(plan.targetRows)
-        && plan.targetRows.every((row) => typeof row === 'number' && Number.isFinite(row))
-        && Array.isArray(plan.fingerprint)
-        && plan.fingerprint.every((fingerprint) => typeof fingerprint === 'string')
-        && Array.isArray(plan.warnings)
-        && plan.warnings.every((warning) => typeof warning === 'string')
-}
-
-function mirrorPreviewPlansForWrite(
-    plans: Record<string, SheetWritePlan> | undefined
-): Record<string, SheetWritePlan> {
-    const plan = plans === undefined ? undefined : Object.values(plans)[0]
-    return isRecoverableSheetWritePlan(plan) ? {[plan.toolCallId]: plan} : {}
-}
-
-function mirrorPreviewPlanFor(
-    mirror: AiSessionMirror | null,
-    toolCallId: string,
-    runId: string
-): SheetWritePlan | null {
-    if (mirror === null || !isCurrentMirror(mirror)) {
-        return null
-    }
-    const plan = mirror.previewPlans?.[toolCallId]
-    if (!isRecoverableSheetWritePlan(plan) || plan.toolCallId !== toolCallId
-        || (plan.runId !== undefined && plan.runId !== runId)) {
-        return null
-    }
-    return {...plan}
-}
-
-function isSheetPreviewToolPart(part: MessagePart): boolean {
-    return part.kind === 'tool' && part.status === 'pending' && part.requiresAction
-        && needsSheetPreview(part.name, parseToolArgs(part.args))
-}
-
 /**
  * 镜像读取侧的 requiresAction 残留收口。
  *
  * <p>只处理 done 的消息：把仍挂 requiresAction 的工具段降级（requiresAction=false；段 status
- * 仍 pending 的一并降为 expired，与空历史的 expired 降级惯例一致）。sheet preview 由权威
- * pending 快照与页签 plan 镜像另行恢复，不在此一刀切。必须在 writeMirror 回写之前执行，
+ * 仍 pending 的一并降为 expired，与空历史的 expired 降级惯例一致）。必须在 writeMirror 回写之前执行，
  * 幂等；返回是否有改动（供调用方决定是否需要回写镜像）。
  *
  * <p>入参契约 = 调用方须已归一 `done`（writeMirror 不落 done 字段）。直接传镜像原始数据
@@ -2510,7 +2247,7 @@ function canSanitizeMirrorResidues(messages: ChatMessage[]): boolean {
     let changed = false
     for (const message of messages) {
         message.parts.forEach((part, index) => {
-            if (part.kind === 'tool' && part.requiresAction && !isSheetPreviewToolPart(part)) {
+            if (part.kind === 'tool' && part.requiresAction) {
                 message.parts.splice(index, 1, {
                     ...part,
                     requiresAction: false,
@@ -2524,12 +2261,10 @@ function canSanitizeMirrorResidues(messages: ChatMessage[]): boolean {
 }
 
 /** 批2 前置 + 批3③a D5③：轮次收尾（done / error 帧）时，消息上仍在等动作的工具段收口——
- * pending 段落 `expired`；非 pending 段（含 unknown 违例段）保持原终态、只收 requiresAction。
- * history 读取失败不是业务终态，该路径保留 sheet preview 的只读待决段。 */
-function expireResidueToolParts(message: ChatMessage, preserveSheetPreview = false): void {
+ * pending 段落 `expired`；非 pending 段（含 unknown 违例段）保持原终态、只收 requiresAction。 */
+function expireResidueToolParts(message: ChatMessage): void {
     message.parts.forEach((part, index) => {
-        if (part.kind === 'tool' && part.requiresAction
-            && !(preserveSheetPreview && isSheetPreviewToolPart(part))) {
+        if (part.kind === 'tool' && part.requiresAction) {
             // 批3③a D5③：与 :233 对齐 —— 非 pending 的残留段（含 unknown 违例段）保持原终态，
             // 只收 requiresAction；不得把 unknown 翻成 expired。
             message.parts.splice(index, 1, {
@@ -2681,7 +2416,6 @@ interface FrontendToolJournalEntry {
     updatedAt: number
     result?: string
     outcome?: ToolOutcome
-    sheetMeta?: SheetToolMeta
     code?: string
 }
 
@@ -2949,7 +2683,7 @@ function isReplaySafeWithoutSnapshotFact(name: string): boolean {
     if (name === 'navigate_to') {
         return true
     }
-    if (name === 'download_export_files' || name === 'open_export_file_editor') {
+    if (name === 'download_export_files') {
         return false
     }
     return FRONTEND_TOOLS.some((tool) => tool.name === name && tool.riskLevel === 'READ')
@@ -3255,7 +2989,6 @@ interface MirrorWriteMemo {
     clientRequestStopped: boolean
     contextUsageJson: string
     composerDraft: string
-    previewPlansJson: string
 }
 
 /** 每个 store 实例一份"上次落盘现场"（WeakMap：新 store / 换会话自然失效）。 */
@@ -3275,8 +3008,7 @@ function mirrorMemoOf(owner: object): MirrorWriteMemo {
             clientRequestId: null,
             clientRequestStopped: false,
             contextUsageJson: 'null',
-            composerDraft: '',
-            previewPlansJson: '{}'
+            composerDraft: ''
         }
         mirrorWriteMemos.set(owner, memo)
     }
@@ -3314,7 +3046,6 @@ function writeMirror(
         clientRequestStopped?: boolean
         contextUsage?: ContextUsage | null
         composerDraft?: string
-        previewPlans?: Record<string, SheetWritePlan>
     } = {}
 ): MirrorWriteOutcome {
     const inFlight = extra.inFlight === true
@@ -3323,21 +3054,13 @@ function writeMirror(
     const clientRequestStopped = extra.clientRequestStopped === true
     const contextUsageJson = JSON.stringify(extra.contextUsage ?? null)
     const composerDraft = extra.composerDraft ?? ''
-    const previewPlans = mirrorPreviewPlansForWrite(extra.previewPlans)
     const memo = mirrorMemoOf(sink)
     let messageJsons: string[] = []
     let runSeqJson = 'null'
-    let previewPlansJson = '{}'
     let payload = ''
     try {
         runSeqJson = JSON.stringify(extra.runSeq ?? null)
         messageJsons = mirrorBoundedMessages(messages)
-        previewPlansJson = JSON.stringify(previewPlans)
-        // 单活动 plan 与消息分别使用同一字符预算；超预算保留旧镜像并复用既有配额提示，不静默截断 diff。
-        if (previewPlansJson.length > MIRROR_MAX_CHARS) {
-            noteMirrorFailure(sink, sessionId)
-            return 'error'
-        }
         if (
             memo.sessionId === sessionId
             && memo.messageCount === messages.length
@@ -3349,14 +3072,13 @@ function writeMirror(
             && memo.clientRequestStopped === clientRequestStopped
             && memo.contextUsageJson === contextUsageJson
             && memo.composerDraft === composerDraft
-            && memo.previewPlansJson === previewPlansJson
             && memo.messages.length === messageJsons.length
             && memo.messages.every((json, index) => json === messageJsons[index])
         ) {
             return 'unchanged'
         }
 
-        // 信封携带版本、运行现场、可选草稿与单活动预览；messages 直接拼
+        // 信封携带版本、运行现场与可选草稿；messages 直接拼
         // **已序列化**的单条 JSON，不再把整棵镜像对象交给一次全量 stringify。
         const envelope = JSON.stringify({
             v: MIRROR_VERSION,
@@ -3368,8 +3090,7 @@ function writeMirror(
             ...(clientRequestId !== null ? {clientRequestId} : {}),
             ...(clientRequestStopped ? {clientRequestStopped: true} : {}),
             ...(extra.contextUsage !== undefined ? {contextUsage: extra.contextUsage} : {}),
-            ...(composerDraft !== '' ? {composerDraft} : {}),
-            ...(Object.keys(previewPlans).length > 0 ? {previewPlans} : {})
+            ...(composerDraft !== '' ? {composerDraft} : {})
         })
         payload = `${envelope.slice(0, -1)},"messages":[${messageJsons.join(',')}]}`
     } catch (error) {
@@ -3397,7 +3118,6 @@ function writeMirror(
         memo.clientRequestStopped = clientRequestStopped
         memo.contextUsageJson = contextUsageJson
         memo.composerDraft = composerDraft
-        memo.previewPlansJson = previewPlansJson
         mirrorFailureNotified.delete(sink)
         // 故障恢复后清掉**自己留下的**降级提示（不误清别的通知）。
         if (sink.noticeCode === MIRROR_STORAGE_NOTICE) {
@@ -4704,7 +4424,6 @@ function isRestorablePendingEntry(entry: AiRunCurrentEntry): boolean {
     }
     return entry.name === GENERATIVE_FORM_TOOL
         || UI_HANDOFF_TOOLS.has(entry.name)
-        || needsSheetPreview(entry.name, parseToolArgs(entry.arguments))
 }
 
 /**
@@ -4808,7 +4527,6 @@ const NOTICE_SEVERITY: Readonly<Record<string, NoticeSeverity>> = {
     'ai.notice.decisionIdempotent': 'warning',
     'ai.notice.ackRequired': 'warning',
     'ai.notice.staleConfirmCard': 'warning',
-    'ai.notice.sheetLargePlan': 'warning',
     'ai.notice.formSubmittedElsewhere': 'warning',
     'ai.notice.formResultTooLarge': 'warning',
     'ai.notice.formResultTooLargeRejected': 'warning',
@@ -5130,24 +4848,6 @@ export const useAiStore = defineStore('ai', {
          */
         queuedForms: [] as QueuedGenerativeForm[],
         /**
-         * AI 表格操作专项：当前待确认的写预览（设计稿 §3.3bis / §3.4）。
-         * 业务行值只留浏览器；活动 plan 进入页签镜像，权威 pending 恢复时按 run/toolCallId 取回。
-         */
-        activePreview: null as SheetWritePlan | null,
-        /**
-         * 旧镜像或缺 plan 的待决写工具（L0 恢复路径会为 PENDING 条目建卡）：
-         * 写工具无超时，若不收口会渲染一张点不动的“应用”卡 —— 面板据此改渲染“预览已失效 + 放弃”。
-         */
-        stalePreviewToolCallId: null as string | null,
-        /**
-         * AI 表格工具治理批（§5.4）：最近一次已应用的 AI 改动摘要（卡面一行 + 撤销深度）。
-         *
-         * <p>
-         * 只活在内存（撤销栈本身是 WeakMap，刷新即失效 —— 与"AI 改动只在本次页面有效"同一口径）。
-         * `manualChanges` 由 {@link refreshSheetApplied} 现算：用户手改后重新取一次，卡面才不说旧数。
-         */
-        sheetApplied: null as SheetAppliedSummary | null,
-        /**
          * 快照恢复时**尚未呈现**的同批待决条目。
          *
          * 串行呈现与实时路径一致（一次只出一张卡）：刷新恢复只建第一张，其余按快照顺序排在这里，
@@ -5158,7 +4858,6 @@ export const useAiStore = defineStore('ai', {
         /**
          * AI 可视可操作专项：上传交接的活动态（设计稿 §3.9）。
          *
-         * 与表格预览是**两种形态**：预览 diff 可从页签镜像恢复，缺 plan 才转 stalePreviewToolCallId；
          * 交接只依赖「页面入口是否还在」，刷新后仍可继续（`status` 由区域是否仍注册决定）。
          * 不进镜像：`toolCallId/runId/ref` 足够重建，卡渲染时再判区域。
          */
@@ -5306,9 +5005,6 @@ export const useAiStore = defineStore('ai', {
     }),
 
     getters: {
-        previewApplyingToolCallId(): string | null {
-            return previewApplyingToolCallId.value
-        },
         /**
          * 会话就绪（后端已发号）。`false` 时**任何** AI 请求都不得发出 ——
          * 这是"不发空 id"的引导门只读标志（真正的闸在 `ensureSession()`）。
@@ -5803,10 +5499,7 @@ export const useAiStore = defineStore('ai', {
                     clientRequestId: preserved === null ? this.pendingClientRequestId : preserved.clientRequestId,
                     clientRequestStopped: preserved === null ? this.clientRequestStopped : preserved.clientRequestStopped,
                     contextUsage: preserved === null ? this.contextUsage : preserved.contextUsage,
-                    composerDraft: this.composerDraft,
-                    previewPlans: preserved === null
-                        ? this.activePreview ? {[this.activePreview.toolCallId]: this.activePreview} : undefined
-                        : preserved.previewPlans
+                    composerDraft: this.composerDraft
                 })
             if (outcome !== 'error') {
                 this.composerDraftMirrorRead = true
@@ -5891,9 +5584,6 @@ export const useAiStore = defineStore('ai', {
             if (result.error === null) {
                 this.health = result.health
                 this.healthError = null
-                // AI 表格工具治理批（§2.5）：把管理员的有效上界下发到前端采样的"下笔之前"。
-                // 取不到 / 旧后端 ⇒ 传 undefined 回到硬顶兜底（20/5），与治理批之前逐字等价。
-                setSheetPolicy(this.health?.sheet ?? null)
                 return
             }
             this.health = null
@@ -6153,7 +5843,6 @@ export const useAiStore = defineStore('ai', {
                 // 镜像里的投影一律按段重算（历史双写期的镜像可能仍留着旧口径的投影）
                 this.messages.forEach((message) => deriveProjections(message))
                 mirrorMessages = this.messages
-                this.reconcileMirrorSheetPreview()
                 if (sanitized) {
                     // 只在"收口过"时回写：无变化时回写会让每次刷新都写盘
                     // （既有幂等断言 `savedAt` 不变即锁这一口径），派生本身是幂等纯函数
@@ -6164,10 +5853,7 @@ export const useAiStore = defineStore('ai', {
                         clientRequestId: this.pendingClientRequestId,
                         clientRequestStopped: this.clientRequestStopped,
                         contextUsage: this.contextUsage,
-                        composerDraft: this.composerDraft,
-                        previewPlans: this.activePreview
-                            ? {[this.activePreview.toolCallId]: this.activePreview}
-                            : mirror.previewPlans
+                        composerDraft: this.composerDraft
                     })
                 }
             }
@@ -6323,7 +6009,6 @@ export const useAiStore = defineStore('ai', {
                 this.clearHistoryRecoveryGap()
                 this.historyLoaded = true
             }
-            this.reconcileMirrorSheetPreview()
             this.restoreManualRecovery()
             this.restoreFollowupFromHistory(mirrorProvesCompleted, mirror?.lastRunId ?? null, mirrorMessages)
         },
@@ -8715,38 +8400,6 @@ export const useAiStore = defineStore('ai', {
             }
         },
 
-        /** 镜像与权威段对账：frame-only 也能恢复 pending plan，已决段不得复活预览。 */
-        reconcileMirrorSheetPreview(): void {
-            const active = this.activePreview
-            if (active) {
-                const pending = this.messages.some((message) => message.parts.some((part) => part.kind === 'tool'
-                    && part.toolCallId === active.toolCallId && isSheetPreviewToolPart(part)
-                    && (active.runId === undefined || message.runId === active.runId)))
-                if (pending) {
-                    return
-                }
-                this.dropSheetPreview('stop')
-            }
-            for (const message of [...this.messages].reverse()) {
-                if (!message.runId) {
-                    continue
-                }
-                const part = [...message.parts].reverse().find((candidate) => candidate.kind === 'tool'
-                    && candidate.requiresAction && isSheetPreviewToolPart(candidate))
-                if (!part || part.kind !== 'tool') {
-                    continue
-                }
-                const plan = mirrorPreviewPlanFor(readMirror(this.sessionId), part.toolCallId, message.runId)
-                if (plan) {
-                    this.activePreview = plan
-                    if (this.stalePreviewToolCallId === part.toolCallId) {
-                        this.stalePreviewToolCallId = null
-                    }
-                }
-                return
-            }
-        },
-
         /**
          * 权威快照仍报 PENDING ⇒ 本地提交值/决策只是**未受理的尝试**，不得当已决事实。
          *
@@ -8971,20 +8624,6 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             deriveProjections(host)
-            // 只有 pending + requiresAction 的权威段允许恢复 plan；已决残留不恢复也不转 stale。
-            const previewPart = findToolPart(host, entry.toolCallId)
-            if (previewPart && isSheetPreviewToolPart(previewPart)) {
-                if (this.activePreview?.toolCallId !== entry.toolCallId) {
-                    this.activePreview = mirrorPreviewPlanFor(readMirror(this.sessionId), entry.toolCallId, runId)
-                }
-                if (this.activePreview?.toolCallId === entry.toolCallId) {
-                    if (this.stalePreviewToolCallId === entry.toolCallId) {
-                        this.stalePreviewToolCallId = null
-                    }
-                } else {
-                    this.stalePreviewToolCallId = entry.toolCallId
-                }
-            }
             // AI 可视可操作专项：上传交接**天然可恢复**（不依赖浏览器中间态）—— 区域仍注册即可继续，
             // 区域不在该页则落 missing（主按钮禁用、只能放弃）。与上面"预览已失效"是两种形态。
             if (UI_HANDOFF_TOOLS.has(entry.name) && this.activeUploadHandoff?.toolCallId !== entry.toolCallId) {
@@ -10827,7 +10466,6 @@ export const useAiStore = defineStore('ai', {
             cancelled = false,
             runId?: string,
             outcome?: ToolOutcome,
-            sheetMeta?: SheetToolMeta,
             code?: string,
             preserveResultOnCancel = false
         ): Promise<{
@@ -10901,8 +10539,6 @@ export const useAiStore = defineStore('ai', {
                             result,
                             source,
                             ...(outcome !== undefined ? {outcome} : {}),
-                            // 治理批：只有表格工具带（旧形态逐字保留，非表格工具不产 undefined 键）
-                            ...(sheetMeta !== undefined ? {sheetMeta} : {}),
                             // 批 A：机器码 additive（非法值在 `makeExecution` 已被闭集丢弃，这里不会产脏码）
                             ...(code !== undefined ? {code} : {})
                         },
@@ -11290,166 +10926,26 @@ export const useAiStore = defineStore('ai', {
         /**
          * 轮终态的"人围栏单例"收口（FE-25）：`done` / `error` 帧到达时调用一次。
          *
-         * <p>收什么：活动表单（默认连同草稿；history 可重试时 flush 后保留）、上传交接单例、表格预览计划 + 失效标记、快照恢复的
-         * 串行队列、界面播报（`uiAnnouncement`）。为什么要一起收：这些单例一旦残留，就等于
+         * <p>收什么：活动表单（默认连同草稿；history 可重试时 flush 后保留）、上传交接单例、
+         * 快照恢复的串行队列、界面播报（`uiAnnouncement`）。为什么要一起收：这些单例一旦残留，就等于
          * "已结束的一轮仍能被界面推动"——上传交接会把 `frontend_tool_result` 打到收口的 run 上、
-         * 预览还能再"应用"一次写入、队列会在换轮前把旧卡补进新现场；播报是**一次性的**
+         * 队列会在换轮前把旧卡补进新现场；播报是**一次性的**
          * aria-live 文案，轮已结束还留着，读屏会把它当成这一轮的新事实念出来。
          * 段侧的 `requiresAction` 由 `expireResidueToolParts` 同口径收掉，故这里只清单例、不碰段。
          */
-        cleanupTerminalInteractionState(preserveFormDrafts = false, preserveSheetPreview = false): void {
+        cleanupTerminalInteractionState(preserveFormDrafts = false): void {
             if (preserveFormDrafts) {
                 this.suspendActiveFormDrafts()
             } else {
                 this.dropActiveForm()
             }
             this.activeUploadHandoff = null
-            const previewToolCallId = this.activePreview?.toolCallId ?? this.stalePreviewToolCallId
-            const keepPendingPreview = preserveSheetPreview && previewToolCallId !== null && previewToolCallId !== undefined
-                && this.messages.some((message) => message.parts.some((part) => part.kind === 'tool'
-                    && part.toolCallId === previewToolCallId && isSheetPreviewToolPart(part)))
-            if (!keepPendingPreview) {
-                this.stalePreviewToolCallId = null
-                // reason='stop'：整轮结束，卡面不再需要"预览已失效"提示（同 stop() 口径）
-                this.dropSheetPreview('stop')
-            }
             this.restoredPendingQueue = []
             this.lastUiEventResult = null
             // 界面播报按轮收口（模块侧与 state 侧同清，否则下一轮 `syncUiRuntimeState`
             // 又能把上一轮的播报读回来）
             clearUiAnnouncement()
             this.uiAnnouncement = null
-        },
-
-        /**
-         * AI 表格操作专项：写工具预览（设计稿 §3.4 选项 A —— 确认落在前端）。
-         *
-         * 与 `openGenerativeForm` 同族：写工具在 `frontend_tool_request` 分支被特判，**不进**
-         * `runFrontendTool`（人工等待不计入执行预算）。计划计算按帧时限折算预算；这里只算 plan、
-         * 建卡，**不回灌**；用户点“应用/取消”后才由 {@link confirmWritePreview} / {@link cancelWritePreview} 回灌。
-         */
-        async openWritePreview(
-            message: ChatMessage,
-            frame: Extract<SseFrame, { type: 'frontend_tool_request' }>
-        ): Promise<void> {
-            const args = parseToolArgs(frame.args)
-            const toolCallId = frame.toolCallId
-            const runId = frame.runId ?? this.activeRunId ?? undefined
-            // B2：解析表格上下文要 await —— 期间的现场留一份，回来若已换会话/停止则不再建卡
-            const roundAtOpen = captureRound(this.sessionId, frame.runId ?? this.activeRunId ?? null)
-            const fail = async (reason: string): Promise<void> => {
-                this.upsertToolPart(message, {
-                    toolCallId,
-                    name: frame.name,
-                    kind2: 'FRONTEND',
-                    status: 'failed',
-                    result: reason,
-                    requiresAction: false
-                }, false)
-                deriveProjections(message)
-                // 建卡失败 ⇒ 段已是 failed + requiresAction=false（无可点卡）。
-                // **先提交后收口** —— 成功路径靠 `parkedAtDecision = this.suspended` 走既有
-                // 「决策后带 lastSeq 重连」；先清 suspended 会把续流判据打成 false（后续帧永远到不了）。
-                // 只有回灌失败（决策没送达）才收口这张卡的挂起语义。
-                const outcome = await this.submitFrontendToolResult(
-                    toolCallId, sheetWriteFailureText(reason), 'frontend-executor', false, runId, 'failed'
-                )
-                if (!outcome.ok) {
-                    this.clearSuspendedIfNoOtherConfirms(toolCallId)
-                }
-            }
-            // 撤销的新卡不得静默挤掉一张仍在等人决策的预览卡（工具安全边界批）：那张卡的 plan 会被覆盖，
-            // 用户再也点不到「应用」，而它的 toolCallId 会悬到超时 —— 宁可拒不建卡，如实让模型先收口。
-            if (frame.name === 'undo_last_sheet_edit' && this.activePreview
-                && this.activePreview.toolCallId !== toolCallId) {
-                // i18n：这条回执同时进用户结果与模型回灌，按当前界面语言取文案（既有
-                // `sheet.readOnlyWriteBlocked` 同模式）；不把新增中文继续堆进残留基线。
-                await fail(translate('sheet.undoPreviewBusy', {tool: this.activePreview.tool}))
-                return
-            }
-            const resolved = await resolveSheetContext(args.defCode)
-            // B2：换会话 / 停止发生在这段 await 里 ⇒ 预览不得在新会话里复活：既不建卡、不上色，
-            // 也不把失败结局回灌到已经收口的旧 run（后端已按取消收尾，回灌只会被幂等拒绝）。
-            if (!isStillSameRound(roundAtOpen, this.sessionId, this.activeRunId ?? null)) {
-                return
-            }
-            if (!resolved.ok) {
-                await fail(resolved.reason)
-                return
-            }
-            if (resolved.ctx.readOnly) {
-                await fail(sheetReadOnlyWriteBlocked())
-                return
-            }
-            // 工具名 → 确定性计划函数（唯一分发点，切档重算也走它 —— 两条路径不可能算出不同的计划）
-            const plannedPhase = await runSheetWritePhase(
-                deriveFrontendToolBudgetMs(frame.timeoutSeconds, frame.expiresAt),
-                (lifetime) => planSheetWithLevelAsync(resolved.ctx, frame.name, args, toolCallId, lifetime)
-            )
-            if (!isStillSameRound(roundAtOpen, this.sessionId, this.activeRunId ?? null)) {
-                return
-            }
-            if (!plannedPhase.settled) {
-                await fail(SHEET_WRITE_PHASE_CANCELLED)
-                return
-            }
-            const planned = plannedPhase.value
-            if (!planned) {
-                await fail(`未识别的表格写工具 ${frame.name}：本次未做任何修改。`)
-                return
-            }
-            if (!planned.ok) {
-                await fail(planned.reason)
-                return
-            }
-            // 旧卡的计划即将被新计划替换：先撤掉旧预览的屏幕色，并把旧 toolCallId 记为"已失效"——
-            // 卡面据此变成「预览已失效 + 放弃」，而放弃键按 part.toolCallId 回灌 cancelled，
-            // 不会出现"plan=null、放弃键点不动、写工具又无超时"的死键挂死（本轮 M2）。
-            const previousPreview = this.activePreview && this.activePreview.toolCallId !== toolCallId
-                ? this.activePreview
-                : null
-            if (previousPreview && previewSheetCtx) {
-                clearPreviewMarks(previewSheetCtx)
-            }
-            this.activePreview = {...planned.plan, runId}
-            // 收口用的上下文引用（见模块级 previewSheetCtx 注释）：与 activePreview 同寿
-            previewSheetCtx = resolved.ctx
-            this.stalePreviewToolCallId = previousPreview ? previousPreview.toolCallId : null
-            // 预览态高亮（L-23）：计数档没有逐格明细 ⇒ 这里通常是 0 格；切到明细档时再上色。
-            markPreviewCells(resolved.ctx, this.activePreview)
-            this.upsertToolPart(message, {
-                toolCallId,
-                name: frame.name,
-                kind2: 'FRONTEND',
-                status: 'pending',
-                args: frame.args,
-                requiresAction: true
-            }, false)
-            deriveProjections(message)
-        },
-
-        /** 预览文案（面板与测试共用的单一口径）。 */
-        previewText(): string {
-            return planPreviewText(this.activePreview)
-        },
-
-        /**
-         * 重算"已应用改动"的现算部分（§5.4）：用户在表格里手改之后调用一次，卡面的
-         * 「其后人工改动 N 格」才不会停在应用瞬间的 0。
-         *
-         * <p>由两个向导的 `onGridChanged` 在 `workspace.bumpVersion()` 之后调用 —— 那里是
-         * "表格内容变了"的唯一信号源。解析不到表格（切标签/未挂载）时静默保持现状。
-         */
-        async refreshSheetApplied(defCode?: string): Promise<void> {
-            const code = defCode ?? this.sheetApplied?.defCode ?? ''
-            if (!code) {
-                return
-            }
-            const resolved = await resolveSheetContext(code)
-            if (!resolved.ok) {
-                return
-            }
-            this.sheetApplied = sheetAppliedSummary(resolved.ctx)
         },
 
         // ── 上传交接（保留的通用扩展点；当前无后端工具生产者） ──────────────────────
@@ -11482,8 +10978,7 @@ export const useAiStore = defineStore('ai', {
                     requiresAction: false
                 }, false)
                 deriveProjections(message)
-                // 先提交后收口（同 openWritePreview.fail）—— 成功靠既有 reconnectSuspendedRun
-                // 续流，失败才收口这张卡的挂起语义。
+                // 先提交后收口 —— 成功靠既有 reconnectSuspendedRun 续流，失败才收口这张卡的挂起语义。
                 const outcome = await this.submitFrontendToolResult(
                     toolCallId, result, 'frontend-executor', false, runId ?? undefined, 'failed'
                 )
@@ -11808,458 +11303,6 @@ export const useAiStore = defineStore('ai', {
             clearUiAnnouncement()
             this.uiAnnouncement = null
             this.activeUploadHandoff = null
-        },
-
-        /**
-         * 切换预览档位（count / sample-diff / full-diff；数据只在前端卡）。
-         *
-         * <p>
-         * AI 表格工具治理批（§6.2）：计数档**没有物化明细**（快路径只数不建），故切到明细档要
-         * 用计划的入参快照 `replanSheetAsync` 重算一次 —— `planId` 不变（撤销补丁按它绑定）。
-         * 重算前的版本比对由 `replanSheetAsync` 负责：表格在预览期间被改动 ⇒ 走 stale，不静默套用旧结果。
-         */
-        async setPreviewLevel(level: SheetPreviewLevel): Promise<void> {
-            const plan = this.activePreview
-            if (!plan || plan.preview === level) {
-                return
-            }
-            // 撤销没有"明细档"（反向补丁本身就是全量明细）⇒ 切档是空操作，不改计划、不动高亮
-            if (plan.tool === 'undo_last_sheet_edit') {
-                return
-            }
-            if (level === 'count' || plan.detail === 'full') {
-                this.activePreview = {...plan, preview: level}
-                if (level === 'count') {
-                    await clearCountPreviewMarks(
-                        plan.defCode,
-                        () => !this.stopped && this.activePreview?.planId === plan.planId,
-                        (ctx) => {
-                            previewSheetCtx = ctx
-                            clearPreviewMarks(ctx)
-                        }
-                    )
-                }
-                return
-            }
-            const outcome = await replanPreviewLevel(
-                plan,
-                level,
-                () => sheetWriteBudgetMs(this.messages, plan.toolCallId),
-                () => !this.stopped && this.activePreview?.planId === plan.planId,
-                (ctx) => {
-                    previewSheetCtx = ctx
-                }
-            )
-            if (outcome.kind === 'aborted') {
-                return
-            }
-            if (outcome.kind === 'failure') {
-                if (outcome.ctx) {
-                    clearPreviewMarks(outcome.ctx)
-                }
-                this.activePreview = null
-                previewSheetCtx = null
-                applyPreviewFailure(
-                    outcome,
-                    () => this.markPreviewStale(plan.toolCallId),
-                    (reason) => {
-                        this.stalePreviewToolCallId = plan.toolCallId
-                        setRawNotice(this, reason)
-                    }
-                )
-                return
-            }
-            this.activePreview = outcome.plan
-            markPreviewCells(previewSheetCtx as SheetContext, outcome.plan)
-        },
-
-        /**
-         * 写工具结局的统一落点：先写段，再回灌（cancelled 走既有 `FRONTEND_CANCELLED` 语义）。
-         *
-         * <p>问题6：停止后的迟到收口一律不写 —— 已取消的段不得被翻成成功，也不得把新动作回灌到
-         * 已停止的轮。已经落笔并写好 succeeded 段的调用不受影响（`stop()` 只收 pending/running）。
-         */
-        async finishSheetTool(input: {
-            toolCallId: string
-            name: string
-            runId?: string
-            status: ToolRunStatus
-            result: string
-            cancelled?: boolean
-            /** 实际写入数与执行计划；规划前失败没有 plan，计数按 0 如实上报。 */
-            sheetWrite?: { plan?: SheetWritePlan; cells?: number; rows?: number }
-            /** 采样元数据（治理批 §4.2）：写侧只报 planId / 预览档 / 样例对数，不报任何单元格值 */
-            sheetMeta?: SheetToolMeta
-        }): Promise<void> {
-            const runId = input.runId ?? this.activeRunId
-            if (this.stopped || (runId !== null && this.stoppedRunId === runId)) {
-                return
-            }
-            for (const item of this.messages) {
-                if (!findToolPart(item, input.toolCallId)) {
-                    continue
-                }
-                this.upsertToolPart(item, {
-                    toolCallId: input.toolCallId,
-                    name: input.name,
-                    kind2: 'FRONTEND',
-                    status: input.status,
-                    result: input.result,
-                    requiresAction: false
-                }, false)
-                deriveProjections(item)
-            }
-            const outcome: ToolOutcome | undefined = input.cancelled === true
-                ? undefined
-                : input.status === 'succeeded' ? 'ok' : 'failed'
-            const receipt: SheetWriteResult = {
-                kind: input.cancelled === true ? 'cancelled' : input.status === 'succeeded' ? 'applied' : 'failed',
-                text: input.result,
-                cells: input.sheetWrite?.cells ?? 0,
-                rows: input.sheetWrite?.rows ?? 0,
-                plan: {
-                    cells: input.sheetWrite?.plan?.cellsCount ?? 0,
-                    rows: input.sheetWrite?.plan?.rowsCount ?? 0
-                }
-            }
-            await this.submitFrontendToolResult(
-                input.toolCallId,
-                JSON.stringify(receipt),
-                'frontend-executor',
-                input.cancelled === true,
-                input.runId,
-                outcome,
-                input.sheetMeta,
-                undefined,
-                true
-            )
-        },
-
-        /** 用户点“应用”：大批量必须先勾选二次确认；应用前复核行指纹。 */
-        async confirmWritePreview(acknowledged = false): Promise<void> {
-            if (this.businessWriteBlocked) {
-                return
-            }
-            const plan = this.activePreview
-            if (!plan) {
-                return
-            }
-            if (plan.level === 'large' && !acknowledged) {
-                setNotice(this, 'ai.notice.sheetLargePlan', {rows: plan.rowsCount, cells: plan.cellsCount})
-                return
-            }
-            // 恰好一次：双击/跨实例重复确认在首个 await 之前就被这里挡住（第二次是空操作）
-            if (!canBeginPreviewDecision(plan, true)) {
-                return
-            }
-            /**
-             * 问题6：应用是一次真实落笔 —— 入队时捕获本轮现场，**每个 await 之后**都重判。
-             * 停止（`roundEpoch` 递增 / `stopped` / 墓碑）后绝不落笔：尚未写的应用就地失效，
-             * 已由 `stop()` 取消的段不再被迟到成功覆盖；已经落笔的副作用保持原样（不回滚、不谎报）。
-             */
-            const roundAtApply = captureRound(this.sessionId, plan.runId ?? this.activeRunId ?? null)
-            const isStillOwnApply = (): boolean => !this.stopped
-                && this.stoppedRunId !== (plan.runId ?? null)
-                && isStillSameRound(roundAtApply, this.sessionId, this.activeRunId ?? null)
-            // 异步期间可能已有新卡到来：只清自己这张
-            const clearOwnPreview = (): void => {
-                if (this.activePreview?.planId === plan.planId) {
-                    this.activePreview = null
-                    previewSheetCtx = null
-                }
-            }
-            try {
-                const resolved = await resolveSheetContext(plan.defCode)
-                if (!isStillOwnApply()) {
-                    return // 停止/换轮：尚未落笔的应用失效（决策令牌在 finally 释放）
-                }
-                if (!resolved.ok) {
-                    clearOwnPreview()
-                    await this.finishSheetTool({
-                        toolCallId: plan.toolCallId,
-                        name: plan.tool,
-                        runId: plan.runId,
-                        status: 'failed',
-                        result: resolved.reason,
-                        sheetWrite: {plan}
-                    })
-                    return
-                }
-                previewSheetCtx = resolved.ctx
-                // 计数档没有逐格新值 ⇒ 落笔前必须先物化明细（§6.2）。这一步是"应用"的必要前提：
-                // 没有它就只能"改 0 格"，那是谎。物化超硬上限 ⇒ 如实回灌失败，不静默降级。
-                let applied = plan
-                if (plan.detail === 'none') {
-                    const materializedPhase = await runSheetWritePhase(
-                        sheetWriteBudgetMs(this.messages, plan.toolCallId),
-                        (lifetime) => replanSheetAsync(resolved.ctx, plan, 'sample-diff', lifetime)
-                    )
-                    if (!isStillOwnApply()) {
-                        return
-                    }
-                    const materialized = materializedPhase.settled
-                        ? materializedPhase.value
-                        : {ok: false as const, reason: SHEET_WRITE_PHASE_CANCELLED}
-                    if (!materialized.ok) {
-                        clearOwnPreview()
-                        await this.finishSheetTool({
-                            toolCallId: plan.toolCallId,
-                            name: plan.tool,
-                            runId: plan.runId,
-                            status: 'failed',
-                            result: materialized.reason,
-                            sheetWrite: {plan}
-                        })
-                        return
-                    }
-                    // 关键：指纹/目标行沿用**预览时**那一份。物化是按"此刻"的表状态重算的，若把重算出的
-                    // 指纹当成预览指纹，就等于把改动后的状态认成预览时的状态 —— 行指纹这道闸会被自己绕过。
-                    applied = {
-                        ...materialized.plan,
-                        targetRows: plan.targetRows,
-                        fingerprint: plan.fingerprint
-                    }
-                    this.activePreview = applied
-                }
-                // 预览色先撤：同一格不该同时挂两种底色（已应用色由 applySheetPlanAsync 上）
-                clearPreviewMarks(resolved.ctx)
-                // 撤销走自己的落笔函数：身份校验（栈顶仍是本计划要撤的那一层）+ 冲突复核 + 反向补丁，
-                // 从而"同一次撤销恰好一次"（applySheetPlanAsync 会反向入栈，撤销不能走它）。
-                const outcomePhase = await runSheetWritePhase(
-                    sheetWriteBudgetMs(this.messages, applied.toolCallId),
-                    (lifetime) => applied.tool === 'undo_last_sheet_edit'
-                        ? applyUndoPlanAsync(resolved.ctx, applied, lifetime)
-                        : applySheetPlanAsync(resolved.ctx, applied, lifetime),
-                    true
-                )
-                if (!isStillOwnApply()) {
-                    return
-                }
-                clearOwnPreview()
-                if (!outcomePhase.settled) {
-                    await this.finishSheetTool({
-                        toolCallId: applied.toolCallId,
-                        name: applied.tool,
-                        runId: applied.runId,
-                        status: 'failed',
-                        result: SHEET_WRITE_PHASE_CANCELLED,
-                        sheetWrite: {plan: applied}
-                    })
-                    return
-                }
-                const outcome = outcomePhase.value
-                if (!outcome.ok) {
-                    await this.finishSheetTool({
-                        toolCallId: applied.toolCallId,
-                        name: applied.tool,
-                        runId: applied.runId,
-                        status: 'failed',
-                        result: outcome.reason,
-                        sheetWrite: {
-                            plan: applied,
-                            cells: outcome.appliedCells ?? 0,
-                            rows: outcome.appliedRows ?? 0
-                        }
-                    })
-                    return
-                }
-                await this.finishSheetTool({
-                    toolCallId: applied.toolCallId,
-                    name: applied.tool,
-                    runId: applied.runId,
-                    status: 'succeeded',
-                    result: outcome.text,
-                    sheetWrite: {plan: applied, cells: outcome.cells, rows: outcome.rows},
-                    // 写侧元数据（§4.2 planId / previewLevel）：样例对数是"回灌了几处业务值"的度量，
-                    // >0 即 D2 —— 写路径本来就是 D2 通道（§0 结论 2）
-                    sheetMeta: {
-                        dataClass: applied.samples.length > 0 ? 'D2' : 'D1',
-                        // 只报"回灌了几处样例"；写侧不回给字符数（没有可靠的度量源，宁缺不造）
-                        sampleRows: applied.samples.length,
-                        planId: applied.planId,
-                        previewLevel: applied.preview,
-                        sheetVer: applied.sheetVer,
-                        defCode: applied.defCode
-                    }
-                })
-                // 卡面一行「AI 改动 N 格（可撤销，深度 3 中第 L 层）」（§5.4；不新增工具，也不新增帧字段）
-                this.sheetApplied = sheetAppliedSummary(resolved.ctx)
-            } finally {
-                endPreviewDecision(plan)
-            }
-        },
-
-        /** 用户点“取消”：零写 + `cancelled=true` ⇒ 后端 `FRONTEND_CANCELLED`。 */
-        async cancelWritePreview(): Promise<void> {
-            if (this.businessWriteBlocked) {
-                return
-            }
-            const plan = this.activePreview
-            if (!plan) {
-                return
-            }
-            // 问题6：停止已经就地取消了这条段（后端 cancel 也在途）——停止后不再补发任何回灌。
-            if (this.stopped) {
-                return
-            }
-            // 与「应用」共用同一张卡的决策权：应用在途时取消不再抢跑（一次决策只有一种结局）
-            if (!canBeginPreviewDecision(plan)) {
-                return
-            }
-            this.activePreview = null
-            previewSheetCtx = null
-            try {
-                const resolved = await resolveSheetContext(plan.defCode)
-                if (resolved.ok) {
-                    clearPreviewMarks(resolved.ctx)
-                }
-                await this.finishSheetTool({
-                    toolCallId: plan.toolCallId,
-                    name: plan.tool,
-                    runId: plan.runId,
-                    status: 'cancelled',
-                    result: planCancelledText(),
-                    cancelled: true,
-                    sheetWrite: {plan}
-                })
-            } finally {
-                endPreviewDecision(plan)
-            }
-        },
-
-        /**
-         * 预览失效收口（设计稿 §3.5）：刷新后本地无 plan 的 PENDING 写工具不得渲染可点的“应用”。
-         */
-        markPreviewStale(toolCallId: string): void {
-            if (this.activePreview?.toolCallId === toolCallId) {
-                // 计划失效 ⇒ 预览色一起撤（卡上说"失效"、屏幕上却还亮着琥珀 = 两套说法）
-                if (previewSheetCtx) {
-                    clearPreviewMarks(previewSheetCtx)
-                }
-                this.activePreview = null
-            }
-            previewSheetCtx = null
-            this.stalePreviewToolCallId = toolCallId
-        },
-
-        // ── B12 预览高亮收口（换选区 / 换页签 / 离开页面 / 换会话 / 停止） ────────────
-
-        /**
-         * 预览收口：清预览色 + 计划归零。**只清 `preview` 色调**（已应用色归撤销链管）。
-         *
-         * @param reason `session` / `stop` = 整轮或整会话结束，卡不再需要"失效"提示；
-         *   其余 = 上下文变了但轮次还在 ⇒ 卡面转「预览已失效（可放弃）」，让用户知道为什么不能应用了。
-         */
-        dropSheetPreview(reason: 'session' | 'page' | 'tab' | 'selection' | 'stop' | 'reload' = 'page'): void {
-            if (reason === 'session' || reason === 'stop') {
-                abandonSheetWritePhases()
-            }
-            const plan = this.activePreview
-            if (reason === 'session' || reason === 'stop') {
-                // 整轮/整会话结束：卡面不再需要「预览已失效」提示，旧失效标记一并清
-                this.stalePreviewToolCallId = null
-            }
-            if (!plan) {
-                previewSheetCtx = null
-                return
-            }
-            if (previewSheetCtx) {
-                clearPreviewMarks(previewSheetCtx)
-            }
-            previewSheetCtx = null
-            this.activePreview = null
-            if (reason !== 'session' && reason !== 'stop') {
-                this.stalePreviewToolCallId = plan.toolCallId
-            }
-        },
-
-        /**
-         * 换选区（B12）：**只有选区作用域的计划**会在选区变化时失效 —— 它本来就是按"当前框选"
-         * 算出来的 diff，选区一换，那份 diff 指的不再是用户眼前选中的行。整表 / 条件 / 列范围
-         * 的计划与选区无关，不得误伤（否则用户点一下单元格就把预览弄没了）。
-         */
-        onSheetSelectionChanged(defCode?: string): void {
-            const plan = this.activePreview
-            if (!plan || plan.scope !== 'selection') {
-                return
-            }
-            if (defCode !== undefined && defCode !== '' && plan.defCode !== defCode) {
-                return
-            }
-            this.dropSheetPreview('selection')
-        },
-
-        /** 换页签（B12）：换到**另一张表**才收口；切回同一张表不动（可能是误触）。 */
-        onSheetTabChanged(defCode: string): void {
-            const plan = this.activePreview
-            if (!plan || plan.defCode === defCode) {
-                return
-            }
-            this.dropSheetPreview('tab')
-        },
-
-        /**
-         * 程序化载入收口：上传新文件 / 重跑导出 / 换任务重载后，
-         * 该配置项的旧预览必须立即失效。
-         *
-         * <p>页面在载入成功后调用；真正的硬闸仍是 `previewId`（loadGeneration + instanceId）——
-         * 即使页面漏调，旧计划也会在应用时被拒。这里做的是"提前把卡面切到失效态"。
-         */
-        onSheetReloaded(defCode: string): void {
-            const plan = this.activePreview
-            if (!plan || plan.defCode !== defCode) {
-                return
-            }
-            this.dropSheetPreview('reload')
-        },
-
-        /**
-         * 离开承载表格的页面（B12）：预览计划已不可达（`sheet.current` handler 随卸载摘掉），
-         * 收口为「预览已失效」，卡面给「放弃」入口；屏幕色同步撤掉（组件卸载前最后一帧）。
-         */
-        onSheetPageLeft(): void {
-            this.dropSheetPreview('page')
-        },
-
-        /**
-         * 用户对“预览已失效”卡点“放弃”：回灌 `cancelled=true`，让模型重新发起。
-         *
-         * @param toolCallId 卡面所属的 toolCallId（卡面显式传入；缺省回落 {@link stalePreviewToolCallId}）。
-         *   必须由卡面传入的原因：多张卡先后失效时单一 `stalePreviewToolCallId` 记不住全部，
-         *   旧卡会变成"plan=null、放弃键点不动"的死键 —— 而写工具等的是人（无超时），一挂就是永久。
-         */
-        async abandonStalePreview(toolCallId?: string): Promise<void> {
-            if (this.businessWriteBlocked) {
-                return
-            }
-            const id = toolCallId && toolCallId !== '' ? toolCallId : this.stalePreviewToolCallId
-            if (!id) {
-                return
-            }
-            const abandonedPlan = this.activePreview?.toolCallId === id ? this.activePreview : undefined
-            if (this.stalePreviewToolCallId === id) {
-                this.stalePreviewToolCallId = null
-            }
-            // 只有"被放弃的就是当前活动计划"时才清活动态（刷新路径）；不得误撤另一张仍在等人的卡
-            if (this.activePreview?.toolCallId === id) {
-                if (previewSheetCtx) {
-                    clearPreviewMarks(previewSheetCtx)
-                }
-                this.activePreview = null
-                previewSheetCtx = null
-            }
-            const part = this.messages
-                .map((item) => findToolPart(item, id))
-                .find((value) => value !== null) ?? null
-            await this.finishSheetTool({
-                toolCallId: id,
-                name: part?.name ?? 'replace_values',
-                runId: this.activeRunId ?? undefined,
-                status: 'cancelled',
-                result: '预览已失效（页面刷新或已被新的表格操作取代），已放弃本次调用，未改动任何单元格。请让 AI 重新发起。',
-                cancelled: true,
-                sheetWrite: {plan: abandonedPlan}
-            })
         },
 
         /**
@@ -13162,7 +12205,7 @@ export const useAiStore = defineStore('ai', {
          * 口径：
          * <ol>
          * <li>**未提交**的 pending/running 工具段 → {@code cancelled}、{@code requiresAction=false}，
-         *     清 activeForm / activePreview / 挂起队列 / suspended ⟹ 输入框立刻解禁、卡变只读；
+         *     清 activeForm / 挂起队列 / suspended ⟹ 输入框立刻解禁、卡变只读；
          *     **未提交表单草稿保留**（停止不是"放弃这张表"，见
          *     {@link suspendActiveFormDrafts}）；**已提交、结果在途**的段（确认门已点过 / 表单
          *     POST 已发出）不伪记取消，保留「已提交/结果待确认」语义；</li>
@@ -13294,10 +12337,6 @@ export const useAiStore = defineStore('ai', {
             // 停止只收起表单卡，**保留未提交草稿**（只有明确放弃才清 —— 见
             // `suspendActiveFormDrafts`）。停掉一轮不该顺手删用户手填的内容。
             this.suspendActiveFormDrafts()
-            // 停止 = 本轮被放弃：预览与高亮一起撤（B12 收口矩阵的「停止本轮」格）。
-            // 用建卡时留的上下文引用同步清色 —— 表格可能在别的页签，异步解析不保证拿得到。
-            this.dropSheetPreview('stop')
-            this.stalePreviewToolCallId = null
             // S1：段级就地收敛（输入框解禁的直接前提：pendingToolCall 由段派生）——
             // 已提交/结果在途的段由该方法跳过（问题5）。
             this.cancelRoundParts()
@@ -13976,8 +13015,6 @@ export const useAiStore = defineStore('ai', {
             this.lastUiEventResult = null
             this.lastRoundOutcome = 'ok'
             this.dropActiveForm()
-            // B12：预览属于旧会话 —— 计划与预览色一起丢弃（"新建对话"不是换个盒子继续改这张表）
-            this.dropSheetPreview('session')
             // AI 可视可操作：高亮 / 播报 / 上传交接随会话收口
             // （resetUiSurfaces 的调用出口是会话切换与页面重置两处）
             this.resetUiSurfaces()
@@ -14762,14 +13799,7 @@ export const useAiStore = defineStore('ai', {
                         this.openGenerativeForm(message, frame)
                         break
                     }
-                    // 写表格工具与 generative_form 同族，等的是**人**：先建预览卡（计数/采样/全量三档），
-                    // 用户点“应用/取消”后才回灌；因此不进 runFrontendTool，也不受 60s 前端工具预算约束。
-                    if (needsSheetPreview(frame.name, parseToolArgs(frame.args))) {
-                        void this.openWritePreview(message, frame)
-                        break
-                    }
-                    // 上传交接是「等人手势」的工具（与 GF 同族，绝不能让 60s 预算兜底：
-                    // showOpenFilePicker 只认用户手势的同步调用栈）。建卡后**不回灌**，等用户选文件/放弃。
+                    // 上传交接是「等人手势」的工具（绝不能让 60s 预算兜底：picker 只认用户手势的同步调用栈）。
                     if (UI_HANDOFF_TOOLS.has(frame.name)) {
                         void this.openUploadHandoff(message, frame)
                         break
@@ -14828,8 +13858,6 @@ export const useAiStore = defineStore('ai', {
                     // M2 / FE-22：只清**这张卡**的挂起语义 —— 同轮还有别的待人卡（确认门 / 另一张前端卡）
                     // 时保持挂起，否则那一张的提交将失去重连判据（`reconnectSuspendedRun` 认 suspended）。
                     this.clearSuspendedIfNoOtherConfirms(frame.toolCallId)
-                    // 结局帧后清除已决旧 plan；同 ID 后续 pending plan 已由上面的补卡路径形成时保留。
-                    this.reconcileMirrorSheetPreview()
                     this.writeMirrorNow()
                     break
                 }
@@ -15214,7 +14242,6 @@ export const useAiStore = defineStore('ai', {
                 // 只有真的写了状态才清占位；占位 unknown 的空写不得先删账。
                 historyPlaceholderStatusIds.delete(toolCallId)
             }
-            this.reconcileMirrorSheetPreview()
             this.writeMirrorNow()
         },
 
@@ -15432,9 +14459,7 @@ export const useAiStore = defineStore('ai', {
             frame: Extract<SseFrame, { type: 'frontend_tool_request' }>,
             round: RoundGuard
         ): Promise<boolean> {
-            const result = needsSheetPreview(frame.name, parseToolArgs(frame.args))
-                ? sheetWriteFailureText(UNCERTAIN_RECOVERY_TEXT)
-                : UNCERTAIN_RECOVERY_TEXT
+            const result = UNCERTAIN_RECOVERY_TEXT
             const submitted = await this.submitFrontendToolResult(
                 frame.toolCallId,
                 result,
@@ -15641,7 +14666,6 @@ export const useAiStore = defineStore('ai', {
                     outcome: completed.outcome ?? 'unknown',
                     availability: 'available',
                     result: completed.result ?? '',
-                    ...(completed.sheetMeta !== undefined ? {sheetMeta: completed.sheetMeta} : {}),
                     ...(completed.code !== undefined ? {code: completed.code} : {})
                 }
                 : isStepAlreadyReached
@@ -15672,7 +14696,6 @@ export const useAiStore = defineStore('ai', {
                 updatedAt: Date.now(),
                 result: execution?.result ?? EXECUTOR_CRASH_TEXT,
                 outcome: execution?.outcome ?? 'failed',
-                ...(execution?.sheetMeta !== undefined ? {sheetMeta: execution.sheetMeta} : {}),
                 ...(execution?.code !== undefined ? {code: execution.code} : {})
             }, identity)
             const isStillHere = (): boolean => isStillSameRound(round, this.sessionId, this.activeRunId ?? null)
@@ -15736,7 +14759,6 @@ export const useAiStore = defineStore('ai', {
                 false,
                 runId,
                 execution.outcome,
-                execution.sheetMeta,
                 execution.code
             )
             // 回灌窗口内可能已停止/换轮：本地已收口的 cancelled（或新轮现场）不得被旧结局覆盖。

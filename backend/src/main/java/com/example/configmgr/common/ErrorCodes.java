@@ -131,8 +131,8 @@ public final class ErrorCodes {
      * （{@code app.ai.result-budget.callback.max-chars}）。
      *
      * <p>与 {@link #MESSAGE_TOO_LONG} 同一姿态（拒绝不截断），但拒绝面不同：普通文本回灌超限
-     * 仍是<b>截断 + 标记</b>（拒绝回灌会让这一轮永久挂起），只有结构化结果（JSON 对象/数组、
-     * 表格写工具的结果文本）超限才走本码 —— 字符级截断会破坏完整 JSON 结构，
+     * 仍是<b>截断 + 标记</b>（拒绝回灌会让这一轮永久挂起），只有结构化结果（JSON 对象/数组）
+     * 超限才走本码 —— 字符级截断会破坏完整 JSON 结构，
      * 半截结果落库比"让客户端改小重试"危险得多。挂起保持 {@code PENDING}、不落任何条目。
      */
     public static final String FRONTEND_RESULT_TOO_LARGE = "FRONTEND_RESULT_TOO_LARGE";
@@ -175,14 +175,6 @@ public final class ErrorCodes {
      * 越 scope（防线③）。
      */
     public static final String SCOPE_NOT_DISCLOSED = "SCOPE_NOT_DISCLOSED";
-    /**
-     * 表格工具被管理员关闸（{@code app.ai.sheet.read-enabled|write-enabled}；AI 表格工具治理批）。
-     *
-     * <p>与 {@link #SCOPE_NOT_DISCLOSED} 刻意分开：两者都是"未执行"，但一个是"你在这个页面不该用"
-     * （模型/用户切页面可解），一个是"管理员把这个功能关了"（切页面无用，只能改配置重启）。
-     * 复用越权码会让卡面显示「不在披露范围内」，把"功能被关"误导成"用户点错了"。
-     */
-    public static final String SHEET_DISABLED = "SHEET_DISABLED";
     /**
      * 确认门超时。
      */

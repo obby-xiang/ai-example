@@ -127,7 +127,7 @@ function hangReattach(): void {
  *
  * <p>为什么需要这一层：`vi.resetModules()` 之后若解析到复用的模块图，`useAiStore()` 可能落回上一条
  * 用例的实例（全量并行时实测，单跑不现）—— 那会让"刷新后的内存态"带着上一例的 `activeForm` /
- * `stalePreviewToolCallId` 等，把断言指向错误的现场。刷新语义本来就是"界面侧全丢"，故这里逐项归零。
+ * `activeUploadHandoff` 等，把断言指向错误的现场。刷新语义本来就是"界面侧全丢"，故这里逐项归零。
  */
 async function freshStoreClean(): Promise<Store> {
   const store = await freshStore()
@@ -138,8 +138,6 @@ async function freshStoreClean(): Promise<Store> {
   store.adoptFreshSession()
   store.historyLoaded = false
   store.activeForm = null
-  store.activePreview = null
-  store.stalePreviewToolCallId = null
   store.activeUploadHandoff = null
   store.contextUsage = null
   store.gateSubmissions = {}
@@ -241,15 +239,6 @@ function gfHistory(toolCallId = 'gf-1', text = '请填写筛选条件。') {
     }
   ]
 }
-
-/** 表格写工具（A6）：预览卡在本地 plan 丢失后必须收口成"预览已失效"。 */
-const SHEET_ARGS = JSON.stringify({
-  defCode: 'DEMO',
-  scope: 'sheet',
-  columnCodes: ['status'],
-  search: '停用',
-  replace: '禁用'
-})
 
 beforeEach(() => {
   sessionStorage.clear()
@@ -698,90 +687,6 @@ describe('A5（R-10 · P1）：轮次结束后刷新不得出现任何"在途"�
 })
 
 /* ══════════════════════════════════════════════════════════════════════════════
- * A6（R-16）· 刷新后表格预览卡失效收口
- * ══════════════════════════════════════════════════════════════════════════════ */
-
-describe('A6（R-16 · P1）：刷新后预览卡失效收口（不得出现可直接应用的旧预览）', () => {
-  function sheetHistory() {
-    return [
-      { type: 'USER', text: '把停用的配置项改成禁用' },
-      {
-        type: 'ASSISTANT',
-        text: '我先算一下影响面。',
-        toolCalls: [{ id: 'p1', type: 'function', name: 'replace_values', arguments: SHEET_ARGS }],
-        toolCallStates: { p1: { status: 'PENDING', kind: 'FRONTEND' } }
-      }
-    ]
-  }
-
-  function sheetEntry() {
-    return {
-      toolCallId: 'p1',
-      entryStatus: 'PENDING',
-      kind: 'FRONTEND',
-      name: 'replace_values',
-      arguments: SHEET_ARGS,
-      req: true
-    }
-  }
-
-  it('刷新后：本地 plan 已丢 ⇒ 卡在但标"预览已失效"，"应用"入口不可用', async () => {
-    const store = await freshStoreClean()
-    store.sessionId = SESSION
-    api.history.mockResolvedValue({ sessionId: SESSION, count: 2, messages: sheetHistory() })
-    api.runsCurrent.mockResolvedValue(snapshot({
-      runId: 'run-a6', snapshotStatus: 'SUSPENDED', awaitingExternal: true, pendingEntries: [sheetEntry()]
-    }))
-
-    await store.loadHistory()
-
-    expect(store.activePreview).toBeNull() // 没有可应用的预览
-    expect(store.stalePreviewToolCallId).toBe('p1') // 而是"已失效"标记
-    expect(store.previewText()).toBe('')
-    expect(visiblePendingIds(store)).toEqual(['p1'])
-
-    // "应用"路径不可达：即便程序化调用也不产生回灌、不改任何单元格
-    await store.confirmWritePreview()
-    expect(api.frontendToolResult).not.toHaveBeenCalled()
-    expect(store.activePreview).toBeNull()
-  }, 20_000)
-
-  it('点"放弃"：带 cancelled=true 回灌 → 卡转终态、挂起收口、随后可继续跑', async () => {
-    const store = await freshStoreClean()
-    store.sessionId = SESSION
-    api.history.mockResolvedValue({ sessionId: SESSION, count: 2, messages: sheetHistory() })
-    api.runsCurrent.mockResolvedValue(snapshot({
-      runId: 'run-a6b', snapshotStatus: 'SUSPENDED', awaitingExternal: true, pendingEntries: [sheetEntry()]
-    }))
-    let first = true
-    api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      if (first) {
-        first = false
-        return new Promise(() => {})
-      }
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-a6b', seq: '13', text: '那我换个说法再试。' }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-a6b', seq: '14', cancelled: false }))
-      return Promise.resolve({ terminal: true })
-    })
-
-    await store.loadHistory()
-    await store.abandonStalePreview()
-
-    expect(api.frontendToolResult).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'run-a6b', toolCallId: 'p1', cancelled: true }),
-      expect.objectContaining({ headers: expect.any(Object) })
-    )
-    expect(store.stalePreviewToolCallId).toBeNull()
-    expect(toolSegments(store.messages[1]).find((part) => part.toolCallId === 'p1'))
-      .toMatchObject({ status: 'cancelled', requiresAction: false })
-    expect(store.suspended).toBe(false)
-    expect(store.loading).toBe(false)
-    expect(store.messages[1]?.content).toContain('那我换个说法再试。')
-    expect(store.canSend).toBe(true)
-  }, 20_000)
-})
-
-/* ══════════════════════════════════════════════════════════════════════════════
  * A7（R-17）· 刷新后附件交接卡两态
  * ══════════════════════════════════════════════════════════════════════════════ */
 
@@ -1041,7 +946,6 @@ describe('B11（第三种挂起形态 · ui_request_upload）：停止与刷新'
     expect(store.suspended).toBe(true)
     expect(store.canSend).toBe(false)
     expect(store.activeForm).toBeNull() // 不误武装成表单
-    expect(store.stalePreviewToolCallId).toBeNull() // 也不误标成表格预览
     expect(api.frontendToolResult).not.toHaveBeenCalled() // 重建不自动回灌（无重试风暴）
   }, 20_000)
 

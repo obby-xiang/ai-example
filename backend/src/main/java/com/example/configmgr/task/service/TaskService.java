@@ -486,7 +486,7 @@ public class TaskService {
 
         // 勾选后的权威步骤回落**该类型的首步**（见 {@link TaskSteps#first}）：EXPORT=SELECT_DEFS，
         // IMPORT=UPLOAD。导入序列里没有 SELECT_DEFS；写成它会让 AI 上下文按
-        // task:IMPORT/SELECT_DEFS 刷新，该步不披露 select_definitions 与表格工具。
+        // task:IMPORT/SELECT_DEFS 刷新，该步不披露 select_definitions。
         task.setCurrentStep(TaskSteps.first(task.getType()));
         settings.put("selectionInitialized", true);
         try {

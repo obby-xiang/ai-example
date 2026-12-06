@@ -804,21 +804,6 @@
                                   </div>
                                 </div>
 
-                                <!-- AI 表格操作专项 §3.3bis：写预览卡（计数 / 采样 diff / 全量 diff 三档）。
-                                     数据只在浏览器渲染，不上送；大批量须勾选“我了解影响范围”。 -->
-                                <div v-else-if="isSheetPreviewPart(part)" class="min-w-0">
-                                  <SheetPreviewCard
-                                      :plan="sheetPreviewFor(part)"
-                                      :applying="isSheetPreviewApplying(part)"
-                                      :applied-summary="appliedSummaryFor(part)"
-                                      :disabled="ai.businessWriteBlocked"
-                                      @apply="onSheetPreviewApply"
-                                      @cancel="onSheetPreviewCancel"
-                                      @abandon="onSheetPreviewAbandon(part.toolCallId)"
-                                      @level="onSheetPreviewLevel"
-                                  />
-                                </div>
-
                                 <!-- AI 可视可操作专项 §3.3.7：上传交接卡（唯一新增的人围栏外观）。
                                      「选择文件」= 用户手势（picker 必须在同步栈里被调）；「放弃」= cancelled=true。
                                      刷新后区域仍注册 ⇒ 可继续；区域不在该页 ⇒ 主按钮禁用 + 只能放弃。 -->
@@ -1469,7 +1454,6 @@ import {isRenderableView} from '@/utils/resultview'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import ResultViewRenderer from '@/components/AiPanel/resultview/ResultViewRenderer.vue'
-import SheetPreviewCard from '@/components/AiPanel/SheetPreviewCard.vue'
 import UploadHandoffCard from '@/components/AiPanel/UploadHandoffCard.vue'
 import ContextPill from '@/components/AiPanel/ContextPill.vue'
 import ReasoningHeader from '@/components/AiPanel/ReasoningHeader.vue'
@@ -1487,17 +1471,14 @@ import {
   type AiLoadErrorView,
   type ChatMessage,
   type MessagePart,
-  type SheetPreviewLevel,
-  type SheetWritePlan,
   type TextPart,
   type ToolPart
 } from '@/types/ai'
 import type {ActiveUploadHandoff} from '@/types/ui-handoff'
-import {SHEET_PREVIEW_TOOLS, UI_HANDOFF_TOOLS} from '@/types/tools'
+import {UI_HANDOFF_TOOLS} from '@/types/tools'
 import {resolveAiRef} from '@/utils/ai-regions'
 import {identityFingerprint} from '@/utils/ai-identity'
 import {parseToolArgs} from '@/utils/frontend-tools'
-import type {SheetAppliedSummary} from '@/utils/sheet-tools'
 import type {FormSpec} from '@/types/form-schema'
 import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
 import type {ErrorCardVariant} from '@/utils/error-card'
@@ -1508,11 +1489,9 @@ import {takeGraphemePrefix} from '@/utils/graphemes'
 const {t, locale} = useI18n()
 const ai = useAiStore()
 const formAttachmentAbort = ref(new AbortController())
-const sheetPreviewSnapshots = ref<Record<string, SheetWritePlan>>({})
 const uploadHandoffSnapshots = ref<Record<string, ActiveUploadHandoff>>({})
 
 watch(() => ai.sessionId, () => {
-  sheetPreviewSnapshots.value = {}
   uploadHandoffSnapshots.value = {}
 })
 
@@ -1532,23 +1511,12 @@ const messageToolCallIdSignature = computed(() => JSON.stringify([...currentMess
 
 watch(messageToolCallIdSignature, () => {
   const retained = currentMessageToolCallIds()
-  for (const toolCallId of Object.keys(sheetPreviewSnapshots.value)) {
-    if (!retained.has(toolCallId)) {
-      delete sheetPreviewSnapshots.value[toolCallId]
-    }
-  }
   for (const toolCallId of Object.keys(uploadHandoffSnapshots.value)) {
     if (!retained.has(toolCallId)) {
       delete uploadHandoffSnapshots.value[toolCallId]
     }
   }
 })
-
-watch(() => ai.activePreview, (plan) => {
-  if (plan) {
-    sheetPreviewSnapshots.value[plan.toolCallId] = {...plan}
-  }
-}, {immediate: true})
 
 watch(() => ai.activeUploadHandoff, (handoff) => {
   if (handoff) {
@@ -2462,7 +2430,7 @@ function isWaitingForAction(message: ChatMessage): boolean {
   return message.parts.some((part) => part.kind === 'tool'
       && part.requiresAction
       && !isFormAwaitingOutcome(part)
-      && (part.kind2 === 'CONFIRM' || part.name === GENERATIVE_FORM_TOOL || isSheetPreviewPart(part) || isUploadHandoffPart(part)))
+      && (part.kind2 === 'CONFIRM' || part.name === GENERATIVE_FORM_TOOL || isUploadHandoffPart(part)))
 }
 
 /**
@@ -3989,7 +3957,6 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
       cardTypeOf(part),
       ai.gateSubmissionOf(part.toolCallId),
       ai.gateAckOf(part.toolCallId),
-      ai.sheetApplied,
       ai.sessionId,
       ai.businessWriteBlocked
   )
@@ -4008,12 +3975,6 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
   }
   if (isUploadHandoffPart(part)) {
     deps.push(ai.activeUploadHandoff, uploadHandoffStatus(part), uploadHandoffAccept(part), uploadHandoffLabel(part), uploadHandoffReason(part), uploadHandoffFileName(part))
-  }
-  if (isSheetPreviewPart(part)) {
-    deps.push(sheetPreviewFor(part), isSheetPreviewApplying(part))
-  }
-  if (appliedSummaryFor(part) !== null) {
-    deps.push(appliedSummaryFor(part))
   }
   return deps
 }
@@ -4095,30 +4056,7 @@ function canShowCardBody(_part: ToolPart): boolean {
   return true
 }
 
-type SheetPreviewTerminalStatus = 'applied' | 'failed' | 'cancelled'
 type UploadHandoffCardStatus = 'waiting' | 'uploading' | 'uploaded' | 'failed' | 'unsupported' | 'missing' | 'cancelled'
-
-function isSheetPreviewTool(part: ToolPart): boolean {
-  return part.kind2 === 'FRONTEND' && SHEET_PREVIEW_TOOLS.has(part.name)
-}
-
-function sheetPreviewTerminalStatus(part: ToolPart): SheetPreviewTerminalStatus | null {
-  if (part.requiresAction) {
-    return null
-  }
-  if (part.status === 'succeeded') {
-    return 'applied'
-  }
-  if (part.status === 'cancelled') {
-    return 'cancelled'
-  }
-  return part.status === 'failed' || part.status === 'rejected' ? 'failed' : null
-}
-
-function isSheetPreviewPart(part: ToolPart): boolean {
-  return isSheetPreviewTool(part)
-      && (part.requiresAction || sheetPreviewFor(part) !== null || appliedSummaryFor(part) !== null)
-}
 
 function isUploadHandoffTool(part: ToolPart): boolean {
   return part.kind2 === 'FRONTEND' && UI_HANDOFF_TOOLS.has(part.name)
@@ -4151,7 +4089,7 @@ function isUploadHandoffPart(part: ToolPart): boolean {
 }
 
 function hasIndependentCardHeader(part: ToolPart): boolean {
-  return isSheetPreviewPart(part) || isUploadHandoffPart(part)
+  return isUploadHandoffPart(part)
 }
 
 function uploadHandoffStatus(part: ToolPart): UploadHandoffCardStatus {
@@ -4204,60 +4142,6 @@ const aiOperating = computed(() => ai.uiAnnouncement !== null && (ai.loading || 
 const uiOperatingText = computed(() => (ai.uiAnnouncement === null
     ? ''
     : t('ai.panel.uiOperating', {text: ai.uiAnnouncement})))
-
-/**
- * 已应用的表格写工具段 → 改动摘要（治理批 §5.4 的卡面一行）。
- *
- * <p>只对"最近一次应用"的那一段显示（`sheetApplied` 是单值），且必须在段上是 succeeded ——
- * 否则会把上一批的摘要挂到这一批失败卡上。
- */
-function appliedSummaryFor(part: ToolPart): SheetAppliedSummary | null {
-  const summary = ai.sheetApplied
-  if (!summary || part.toolCallId !== summary.toolCallId) {
-    return null
-  }
-  return part.status === 'succeeded' ? summary : null
-}
-
-/** 待决卡使用活动计划；终态卡只复用本卡已有快照，不从结果文本反造计划。 */
-function sheetPreviewFor(part: ToolPart): SheetWritePlan | null {
-  const terminal = sheetPreviewTerminalStatus(part)
-  if (terminal) {
-    const snapshot = sheetPreviewSnapshots.value[part.toolCallId]
-        ?? (ai.activePreview?.toolCallId === part.toolCallId ? ai.activePreview : null)
-    return snapshot ? {...snapshot, status: terminal} : null
-  }
-  return ai.activePreview?.toolCallId === part.toolCallId ? ai.activePreview : null
-}
-
-function isSheetPreviewApplying(part: ToolPart): boolean {
-  return ai.previewApplyingToolCallId === part.toolCallId
-}
-
-function onSheetPreviewApply(acknowledged: boolean): void {
-  if (ai.businessWriteBlocked) {
-    return
-  }
-  void ai.confirmWritePreview(acknowledged)
-}
-
-function onSheetPreviewCancel(): void {
-  if (ai.businessWriteBlocked) {
-    return
-  }
-  void ai.cancelWritePreview()
-}
-
-function onSheetPreviewAbandon(toolCallId: string): void {
-  if (ai.businessWriteBlocked) {
-    return
-  }
-  void ai.abandonStalePreview(toolCallId)
-}
-
-function onSheetPreviewLevel(level: SheetPreviewLevel): void {
-  void ai.setPreviewLevel(level)
-}
 
 function onUploadHandoffChoose(): void {
   if (ai.businessWriteBlocked) {
@@ -4338,9 +4222,6 @@ function formCardTitle(part: ToolPart): string {
 /** 卡头只表达短动作或用途；完整业务对象由卡体字段承担。 */
 function cardTitle(part: ToolPart): string {
   return cachedForLocale(cardTitleCache, part, 'cardTitle', [part.name, part.kind2, part.args], () => {
-    if (isSheetPreviewTool(part)) {
-      return t('ai.sheetCard.title')
-    }
     if (isUploadHandoffTool(part)) {
       return t('ai.uploadHandoff.title')
     }
@@ -4400,9 +4281,6 @@ function cardStatusView(part: ToolPart): ReturnType<typeof cardStatusOf> {
 }
 
 function cardIconName(part: ToolPart): string {
-  if (isSheetPreviewTool(part)) {
-    return 'sheet'
-  }
   if (isUploadHandoffTool(part)) {
     return 'upload'
   }
@@ -4418,10 +4296,6 @@ function cardPresentationStatusKey(part: ToolPart): string {
 }
 
 function cardStatusLabel(part: ToolPart): string {
-  const sheetStatus = isSheetPreviewTool(part) ? sheetPreviewTerminalStatus(part) : null
-  if (sheetStatus) {
-    return t(`ai.sheetCard.status.${sheetStatus}`)
-  }
   const uploadStatus = isUploadHandoffTool(part) ? uploadHandoffTerminalStatus(part) : null
   if (uploadStatus) {
     return t(`ai.uploadHandoff.status.${uploadStatus}`)
@@ -4433,9 +4307,7 @@ function cardStatusLabel(part: ToolPart): string {
 }
 
 function cardStatusTone(part: ToolPart): BusinessCardTone {
-  const terminal = isSheetPreviewTool(part)
-      ? sheetPreviewTerminalStatus(part)
-      : isUploadHandoffTool(part) ? uploadHandoffTerminalStatus(part) : null
+  const terminal = isUploadHandoffTool(part) ? uploadHandoffTerminalStatus(part) : null
   if (terminal) {
     return terminal === 'failed' ? 'red' : terminal === 'cancelled' ? 'gray' : 'green'
   }
@@ -4649,8 +4521,7 @@ function reasonText(part: ToolPart): string {
 const DIAGNOSTIC_HUMAN_KEY: Record<PartDiagnostic, string> = {
   skipped: 'ai.panel.skippedHuman',
   staleGate: 'ai.panel.gateExpiredHuman',
-  internal: 'ai.panel.internalHuman',
-  sheetInput: 'ai.panel.sheetInputHuman'
+  internal: 'ai.panel.internalHuman'
 }
 
 function diagnosticOf(part: ToolPart): PartDiagnostic | null {
@@ -4695,9 +4566,6 @@ function faceReasonText(part: ToolPart): string {
   }
   if (kind === 'internal') {
     return t('ai.panel.internalHuman')
-  }
-  if (kind === 'sheetInput') {
-    return t('ai.panel.sheetInputHuman')
   }
   return isBlankText(part.reason) ? '' : displayToolResult(reasonText(part))
 }

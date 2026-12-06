@@ -219,13 +219,13 @@ class SpToolCallingManagerScopeGuardTest {
     void outOfScopeReadFrontendToolIsBlockedWithoutRequestFrame() {
         stubRun();
         when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("tasks", null, null, null, null)));
-        when(this.toolRegistry.channelOf("find_rows")).thenReturn(ToolMeta.Channel.FRONTEND);
-        when(this.toolRegistry.riskOf("find_rows")).thenReturn(ToolMeta.RiskLevel.READ);
-        when(this.toolRegistry.isContextMatched(eq("find_rows"), any(AiContext.class))).thenReturn(false);
-        String args = "{\"defCode\":\"CURRENCY\",\"search\":\"CNY\"}";
+        when(this.toolRegistry.channelOf("download_export_files")).thenReturn(ToolMeta.Channel.FRONTEND);
+        when(this.toolRegistry.riskOf("download_export_files")).thenReturn(ToolMeta.RiskLevel.READ);
+        when(this.toolRegistry.isContextMatched(eq("download_export_files"), any(AiContext.class))).thenReturn(false);
+        String args = "{\"taskId\":1,\"defCodes\":[\"CURRENCY\"]}";
 
-        ToolExecutionResult result = this.manager.executeToolCalls(prompt("find_rows", args),
-                response("find_rows", args));
+        ToolExecutionResult result = this.manager.executeToolCalls(prompt("download_export_files", args),
+                response("download_export_files", args));
 
         ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
         assertThat(envelope.outcome()).isEqualTo(ToolOutcome.BLOCKED.wire());
@@ -356,36 +356,6 @@ class SpToolCallingManagerScopeGuardTest {
         assertThat(envelope.ok()).isTrue();
         verify(this.gate).awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class));
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-    }
-
-    /**
-     * 工具名必须参与复核：{@code update_rows} 漏了 {@code set} 时不得被形状推断成"撤销"而放行。
-     *
-     * <p>旧实现只把 {@code argumentsJson} 交给复核器，{@code SheetWriteGuard} 按"有 search /
-     * 有 set / 有 rules / 其余 = 撤销"反推工具名 —— 少一个必填键就会落到"撤销只要求 defCode"
-     * 的分支并被放行，闸门形同虚设。本用例锁住"按真名复核"这条接线。
-     */
-    @Test
-    void updateRowsWithoutSetIsRejectedInsteadOfBeingGuessedAsUndo() {
-        stubRun();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(AiContext.of("export", "EXPORT", "EXPORT", 7L, null)));
-        when(this.toolRegistry.channelOf("update_rows")).thenReturn(ToolMeta.Channel.FRONTEND);
-        when(this.toolRegistry.riskOf("update_rows")).thenReturn(ToolMeta.RiskLevel.WRITE);
-        when(this.toolRegistry.isContextMatched(eq("update_rows"), any(AiContext.class))).thenReturn(true);
-        var guarded = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
-                this.beacon, this.cancellations, this.limiter,
-                List.of(new com.example.configmgr.ai.tool.SheetWriteGuard()));
-        String args = "{\"defCode\":\"CURRENCY\"}";
-
-        ToolExecutionResult result = guarded.executeToolCalls(prompt("update_rows", args),
-                response("update_rows", args));
-
-        ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
-        assertThat(envelope.ok()).isFalse();
-        assertThat(envelope.code()).isEqualTo("SHEET_ARGUMENTS_REJECTED");
-        assertThat(envelope.message()).contains("set");
-        verify(this.gate, never()).awaitFrontendResult(anyString(), any(PendingToolCall.class));
-        assertThat(capturedPending().getStatus()).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
     }
 
     // ── 桩与辅助 ────────────────────────────────────────────────────────────

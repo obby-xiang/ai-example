@@ -2,9 +2,8 @@
  * Task 5 / FE-25 + PK-12：**终态残留**与多卡共用单例。
  *
  * 缺陷（审查口径）：
- * - 轮终态（`done` / `error`）只收 `activeForm`：`activeUploadHandoff` / `activePreview` /
- *   `stalePreviewToolCallId` 全部留在状态里 ⇒ 已结束的轮仍能被 `notifyAiUploadDone` /
- *   `confirmWritePreview` / `chooseUploadFile` 推动（回灌打到已收口的 run），「unavailable
+ * - 轮终态（`done` / `error`）只收 `activeForm`：`activeUploadHandoff` 留在状态里 ⇒
+ *   已结束的轮仍能被 `chooseUploadFile` 推动（回灌打到已收口的 run），「unavailable
  *   （任务已结束，仅供查看）」这一态没有任何生产者。
  * - 上传交接是**单例**：两张交接卡同屏时，任一张的「放弃」取消的是单例里那张
  *   （"点了这张、断的是那张"）。
@@ -20,7 +19,6 @@ import { useAiStore } from '@/stores/ai'
 import { applyFrameToParts } from '@/utils/parts'
 import { aiSnapshot } from '@/utils/ai-dom-tools'
 import { registerAiRegion } from '@/utils/ai-regions'
-import type { SheetWritePlan } from '@/types/ai'
 import { enterImportPage, makeRoot, resetAiTestState } from './ai-fixtures'
 
 const api = vi.hoisted(() => ({
@@ -114,33 +112,6 @@ describe('终态（done/error）必须收口人围栏单例', () => {
     expect(store.uploadHandoffAvailability()).toBeNull()
     api.frontendToolResult.mockClear()
     await store.notifyAiUploadDone('用户已在页面上传完 a.xlsx')
-    expect(api.frontendToolResult).not.toHaveBeenCalled()
-  })
-
-  it('error：表格预览计划与失效标记一并清（不再能应用/放弃已收口轮的写计划）', async () => {
-    enterImportPage()
-    const store = useAiStore()
-    store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
-    store.appendAssistantMessage()
-    // 直接装一个活动预览计划（建真实 plan 需要 SpreadJS 引擎，与本缺陷无关）
-    const plan = {
-      toolCallId: 'sheet-1',
-      planId: 'p1',
-      tool: 'replace_values',
-      runId: 'run-1',
-      defCode: 'D1',
-      preview: 'cells',
-      scope: 'all'
-    } as unknown as SheetWritePlan
-    ;(store as unknown as { activePreview: SheetWritePlan | null }).activePreview = plan
-    ;(store as unknown as { stalePreviewToolCallId: string | null }).stalePreviewToolCallId = 'sheet-old'
-
-    store.handleFrame({ type: 'error', runId: 'run-1', code: 'UPSTREAM', message: '上游异常', seq: '9' })
-
-    expect(store.activePreview).toBeNull()
-    expect(store.stalePreviewToolCallId).toBeNull()
-    api.frontendToolResult.mockClear()
-    await store.confirmWritePreview()
     expect(api.frontendToolResult).not.toHaveBeenCalled()
   })
 

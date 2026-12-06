@@ -12,10 +12,9 @@
  * 全集来源（逐个核名，非凭猜）：
  * - 后端 @Tool（AiTools.java）：list_config_defs / get_config_def / list_tasks /
  *   get_workspace_state / check_job_status / create_task / start_export /
- *   download_export_files / navigate_to / open_export_file_editor / generative_form /
- *   9 个表格工具
+ *   download_export_files / navigate_to / generative_form
  * - 前端工具（utils/frontend-tools.ts 执行器）：navigate_to（别名 open_page / restore_task /
- *   goto_step）、open_export_file_editor、download_export_files、generative_form、
+ *   goto_step）、download_export_files、generative_form、
  *   select_definitions（别名 select_defs）、confirm_step、cancel_job、download、
  *   refresh_defs / refresh_data / refresh_tasks
  */
@@ -25,7 +24,6 @@ import type { ToolPart, ToolRunStatus } from '@/types/ai'
 import { toolArgsOf } from '@/utils/blocks'
 import {
     configLevelText,
-    sheetScopeText,
     taskStepText,
     taskTypeText,
     workspacePageText
@@ -131,8 +129,6 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       const step = str(args, 'step')
       return step ? optional('tool.goto_step.withStep', { step: taskStepText(step) }) : optional('tool.goto_step.summary')
     }
-    case 'open_export_file_editor':
-      return optional('tool.open_export_file_editor.summary')
     case 'download_export_files': {
       const codes = args['defCodes']
       const count = Array.isArray(codes) ? codes.length : 0
@@ -178,58 +174,6 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       const term = str(args, 'term')
       return term ? optional('tool.kb_lookup_term.summary', { term }) : optional('tool.kb_lookup_term.title')
     }
-    case 'read_sheet_summary': {
-      const defCode = str(args, 'defCode')
-      const scope = str(args, 'scope')
-      const scopeLabel = sheetScopeText(scope)
-            if (defCode && scope) return optional('tool.read_sheet_summary.withDefScope', {
-                def: defCode,
-                scope: scopeLabel
-            })
-      if (defCode) return optional('tool.read_sheet_summary.withDef', { def: defCode })
-      if (scope) return optional('tool.read_sheet_summary.withScope', { scope: scopeLabel })
-      return optional('tool.read_sheet_summary.summary')
-    }
-    case 'aggregate_sheet': {
-      const groupBy = str(args, 'groupBy')
-      return groupBy
-        ? optional('tool.aggregate_sheet.withGroup', { groupBy })
-        : optional('tool.aggregate_sheet.summary')
-    }
-    case 'inspect_columns':
-      return optional('tool.inspect_columns.summary')
-    case 'review_cells':
-      return optional('tool.review_cells.summary')
-    case 'find_rows': {
-      const search = str(args, 'search')
-      return search ? optional('tool.find_rows.withSearch', { search }) : optional('tool.find_rows.summary')
-    }
-    case 'normalize_column': {
-      const rules = args['rules']
-      const count = Array.isArray(rules) ? rules.length : 0
-      const commit = args['commit'] === true
-      if (count > 0) {
-        return optional(commit ? 'tool.normalize_column.withRules' : 'tool.normalize_column.withRulesAdvisory', {
-          count
-        })
-      }
-      return optional(commit ? 'tool.normalize_column.summary' : 'tool.normalize_column.advisory')
-    }
-    case 'replace_values': {
-      const search = str(args, 'search')
-      const replace = str(args, 'replace')
-            return search ? optional('tool.replace_values.withSearch', {
-                search,
-                replace
-            }) : optional('tool.replace_values.summary')
-    }
-    case 'update_rows': {
-      const set = args['set']
-      const count = Array.isArray(set) ? set.length : 0
-      return count > 0 ? optional('tool.update_rows.withCols', { count }) : optional('tool.update_rows.summary')
-    }
-    case 'undo_last_sheet_edit':
-      return optional('tool.undo_last_sheet_edit.summary')
     default:
       return null
   }

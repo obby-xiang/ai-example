@@ -111,7 +111,6 @@
                 :def-code="item.defCode"
                 :sheet-name="defName(item.defCode)"
                 @data-changed="onGridChanged"
-                @selection-changed="onGridSelectionChanged(item.defCode)"
             />
           </el-tab-pane>
         </el-tabs>
@@ -172,12 +171,10 @@ import {
   DOWNLOAD_PREFLIGHT_TIMEOUT_MS,
   makeExecution,
   registerFrontendToolExecutor,
-  unregisterFrontendToolExecutor,
-  PAGE_HANDLER_OPEN_EXPORT_EDITOR
+  unregisterFrontendToolExecutor
 } from '@/utils/frontend-tools'
 import {toTaskIdText} from '@/utils/task-id'
 import {formatUiReceipt} from '@/utils/ui-receipt'
-import type {SheetAdapter} from '@/utils/sheet-tools'
 import {useAiStore} from '@/stores/ai'
 import {stepLabel} from '@/utils/format'
 import {definitionCodesProblem, normalizeDefinitionCodes} from '@/utils/definition-codes'
@@ -201,8 +198,6 @@ interface GridApi {
   toXlsxBlob(): Promise<Blob>
 
   validateLocal(): ExcelRowIssue[]
-
-  getSheetAdapter(): SheetAdapter
 
   /** L-115：等表格内容落定（载入在途时挂起，无在途载入立即结算） */
   whenLoaded(): Promise<void>
@@ -1443,7 +1438,7 @@ function resetTaskScopedState(): void {
   checkedDefs.value = []
   activeTab.value = ''
   loadedGrids.clear()
-  // 在途载入也是任务级：旧任务的下载/解析不能给新任务的 `sheet.current` 交底（L-115）。
+  // 在途载入也是任务级：旧任务的下载/解析不能给新任务的表格交底（L-115）。
   // 旧 promise 仍会自行收尾（finally 里有 `gridLoads.get(code) === run` 身份守卫），不会误删新条目。
   gridLoads.clear()
   // 在途集合也是任务级状态：跨任务改绑后残留的是**旧任务**的编码，AI 侧 preflight 读到它会把
@@ -1493,8 +1488,6 @@ let inFlightBinding: { taskId: string; promise: Promise<TaskLoadOutcome> } | nul
  * 在紧随的动作里等待。
  */
 async function applyTaskBinding(id: string, preloaded?: Task): Promise<TaskLoadOutcome> {
-  // 交互专项：换任务 ⇒ 旧任务的表格预览一律失效（不允许拿旧计划改新任务的数据）
-  useAiStore().onSheetPageLeft()
   resetTaskScopedState()
   stopJobWatchForTaskSwitch()
   taskId.value = id
@@ -1945,16 +1938,10 @@ async function cancelJob(): Promise<void> {
 // ── 结果表格（懒加载 + 编辑） ──────────────────────────────────────────────────
 
 /**
- * S2-1：本函数**返回真实结局**，不再把失败只吞进 `ElMessage` —— 调用方
- * `PAGE_HANDLER_OPEN_EXPORT_EDITOR` 的 handler 必须据此回灌，否则引擎加载失败时会向模型
- * 谎报"已打开在线编辑器"（B-07 让 `waitForReady` 必结算后，这条吞错路径由不可达变可达）。
+ * S2-1：本函数**返回真实结局**，不再把失败只吞进 `ElMessage` —— 标签懒加载必须据此判定
+ * "表格是否可编辑"，引擎加载失败时不能谎报已就绪。
  * `error` 使用安全 i18n 兜底，异常原文只进脱敏日志。
  * `ElMessage.error`（用户可见）与 `loadedGrids` 回滚（允许重试）保留不变。
- *
- * 与预算的关系（S2-2 后同值，如实登记）：`SpreadGrid` 的就绪看门狗同为 60s
- * （`READY_TIMEOUT_MS`），而前端工具预算折算后也是 60s（120s − 60s）——两者同值时预算可能
- * 先到，那次回灌会是**通用超时文案**（同样声明"结局未知"、不谎报），本函数的失败结局来不及
- * 被回灌；只有预算后到时才会回灌下面 handler 产出的"表格未就绪 + 安全兜底"。
  *
  * <p>**L-115 并发去重**：并发调用会拿到"已加载"的假肯定 —— 后来者若据此提前放行，读到的是
  * 还没载入的空表。故这里按 code 记住在途 promise：后来者**等同一个结局**，而不是提前放行；
@@ -2026,8 +2013,6 @@ async function loadGrid(code: string): Promise<{ ok: boolean; error: string }> {
     if (missingHeaders.length > 0) {
       ElMessage.warning(t('views.export.msg.missingHeaders', {code, headers: missingHeaders.join(', ')}))
     }
-    // 交互专项：重跑导出 / 换任务重载 ⇒ 旧预览立即失效（硬闸仍是 previewId）
-    useAiStore().onSheetReloaded(code)
     return {ok: true, error: ''}
   } catch (error) {
     if (generation === taskGeneration) {
@@ -2041,14 +2026,7 @@ async function loadGrid(code: string): Promise<{ ok: boolean; error: string }> {
 }
 
 function onTabChange(name: string | number): void {
-  // B12：换到另一张表 ⇒ 旧预览计划失效（切回同一张表不动）
-  useAiStore().onSheetTabChanged(String(name))
   void ensureGridLoaded(String(name))
-}
-
-/** B12：用户换选区 ⇒ 选区作用域的预览计划失效（整表/条件计划不受影响）。 */
-function onGridSelectionChanged(defCode: string): void {
-  useAiStore().onSheetSelectionChanged(defCode)
 }
 
 /**
@@ -2079,8 +2057,6 @@ function onGridChanged(origin: 'user' | 'ai' = 'user'): void {
     // 之前只有 AI 写过，现在用户也改了：补一条「界面」来源，别让用户改动挂在 AI 名下
     workspace.touch('导出结果表格内容已修改（尚未保存到服务端文件）', 'UI')
   }
-  // AI 表格工具治理 §5.4：手改之后重算「AI 改动 / 你的改动」的现算部分（只计数，不记坐标）
-  void useAiStore().refreshSheetApplied(activeTab.value)
 }
 
 /**
@@ -2599,8 +2575,6 @@ async function saveEdits(): Promise<SaveOutcome> {
 const HANDLER_NAMES = [
   'export.selectDefs',
   'export.nextStep',
-  PAGE_HANDLER_OPEN_EXPORT_EDITOR,
-  'sheet.current',
   // AI 触发 start_export 后把作业绑进本页跟踪面
   'export.syncJob',
   // 任务详情就绪探针（只读）：契约层导航/幂等判据据此等"选中集/步骤已恢复"
@@ -2676,11 +2650,6 @@ function filesLoadFailedMessage(taskId: string): string {
 }
 
 /** 目标任务里没有该配置的导出结果时的可区分文案（带上究竟是哪个任务、现有结果有哪些）。 */
-function noResultMessage(defCode: string): string {
-  const existing = exportResults.value.map((item) => item.defCode).join('、')
-  return `任务 #${taskId.value} 里没有 ${defCode} 的导出结果文件（该任务现有导出结果：${existing || '（无）'}）`
-}
-
 /**
  * 下载槽的中文口径（**送模型**的回执文本用；C5：不随 UI 语言变）。
  *
@@ -2972,114 +2941,6 @@ function registerHandlers(): void {
         + `${currentCodes.join('、') || '（空）'}（尚未保存）`
   })
 
-  // AI 表格操作专项：把**当前激活结果标签页**的表格适配器反向暴露给 AI 工具。
-  // 只作用于当前标签页（设计稿 §7-裁 5）；非激活/未挂载一律给出可行动文案，不代开标签。
-  registerPageHandler('sheet.current', async (payload) => {
-    const code = String(payload.defCode ?? activeTab.value ?? '')
-    if (!code) {
-      return {ok: false, reason: '当前没有激活的表格标签页。请先切到导出结果步骤并打开对应配置的标签。'}
-    }
-    if (code !== activeTab.value) {
-      return {
-        ok: false,
-        reason: `当前激活的表格是 ${activeTab.value || '无'}，不是 ${code}。请先切换到该配置的结果标签页。`
-      }
-    }
-    // 字段闸（fail-closed）：0 字段 = 表格没有任何可映射的列，交出适配器等于让工具在"空表"上
-    // 读成 0 行、写进不存在的列。先如实拒绝。
-    const fieldsProblem = fieldsUnavailableReason(code)
-    if (fieldsProblem !== null) {
-      return {ok: false, reason: `${fieldsProblem}：表格列映射不可用，本次不交出表格能力。请确认定义列表已加载后重试。`}
-    }
-    const grid = gridRefs[code]
-    if (!grid || typeof grid.getSheetAdapter !== 'function') {
-      return {ok: false, reason: `${code} 的结果表格未挂载（请重开该标签页后重试）。`}
-    }
-    try {
-      // L-115：表格可能仍在载入（首次进入该步 / 换任务重载）—— 必须等**内容**落定再交出适配器，
-      // 否则工具读到空表（T05 的「0 行」/ T13 的「0 组」）。`ensureGridLoaded` 会并入同一在途载入，
-      // 不会重复下载；`whenLoaded()` 覆盖"已过下载、还在 fromJSON/写行"的那一段。
-      const loaded = await ensureGridLoaded(code)
-      if (!loaded.ok) {
-        return {ok: false, reason: `${code} 的结果表格未就绪：${loaded.error}`}
-      }
-      await grid.whenLoaded()
-      return {
-        ok: true,
-        defCode: code,
-        sheetName: defName(code),
-        readOnly: isReadOnly.value,
-        // 表内版本由 `resolveSheetContext` 从适配器取（`contentVersion` / loadGeneration 派生）；
-        // 这里**不得**回报 `workspace.dataVersion` —— 全局工作区计数会把无关 touch 误判成表被改。
-        fields: fieldsOf(code),
-        adapter: grid.getSheetAdapter()
-      }
-    } catch (error) {
-      logCaughtError(error, 'export-wizard:request')
-      return {ok: false, reason: `${code} 的表格未就绪，请重试`}
-    }
-  })
-
-  registerPageHandler(PAGE_HANDLER_OPEN_EXPORT_EDITOR, async (payload, lifetime) => {
-    const defCode = String(payload.defCode ?? '')
-    // 预算到点 / 停止 ⇒ 不切步骤、不切标签页（本次执行已回灌为超时/已停止）
-    if (isUiAbandoned(lifetime)) {
-      return uiAbandonedReply('打开在线编辑器')
-    }
-    if (!defCode) {
-      // 参数错误必须结构化失败 —— 字符串会被 `interpretHandlerOutcome` 当成功（假成功）。
-      // 其它刻意信息型回执（如只读态的「任务已结束，仅供查看…」）保持字符串不动。
-      return {ok: false, reason: '缺少 defCode，无法打开在线编辑器（未执行）'}
-    }
-    // payload.taskId 可能不是当前绑定的任务，先把目标任务绑定好再读 exportResults
-    const gate = await ensureTaskBoundForTool(payload.taskId)
-    if (!gate.ok) {
-      throw new Error(`${gate.message}。${defCode} 的在线编辑器未打开`)
-    }
-    // 绑定可能是 await 的（在途绑定 / 换任务）—— 恢复后先复查作废，
-    // 不得在"已回灌超时/已停止"之后再去切标签页（activeTab 是页面态写）。
-    if (isUiAbandoned(lifetime)) {
-      return uiAbandonedReply('打开在线编辑器')
-    }
-    if (!exportResults.value.some((item) => item.defCode === defCode)) {
-      throw new Error(`${noResultMessage(defCode)}。请在任务 #${taskId.value} 上完成 ${defCode} 的导出后重试，或核对传入的 taskId 与 defCode；本次未打开在线编辑器`)
-    }
-    // 切页同 `preflightDownload` —— 只读态走零写的 `viewStep`，非只读态取 goStep 结局
-    if (stepIndex.value !== 1) {
-      if (isReadOnly.value) {
-        await viewStep(1)
-      } else {
-        // persist 失败阻断推进时结构化如实上报，
-        // 不得谎报"已打开在线编辑器"。
-        const advanced = await goStep(1, uiAbandonGuard(lifetime))
-        if (!advanced.ok) {
-          return {
-            ok: false,
-            reason: `无法推进到导出结果步骤：${advanced.reason}。${defCode} 的在线编辑器未打开。`
-          }
-        }
-      }
-    }
-    activeTab.value = defCode
-    await nextTick()
-    // 回灌前校验真实结局 —— 引擎加载失败时 `ensureGridLoaded` 如实返回失败，
-    // 不能再无条件回灌"已打开在线编辑器"（`waitForReady` 必结算后，这条吞错路径
-    // 由不可达变为可达）。`loadedGrids` 命中即"已加载成功"的等价判据：引擎一旦失败过，
-    // 再要成功必须重挂组件，而重挂会重建本页状态、`loadedGrids` 随之清空。
-    const loaded = await ensureGridLoaded(defCode)
-    if (!loaded.ok) {
-      // 这是**确定性失败**（引擎加载失败，可判定未完成）——结构化 {ok:false}
-      // 原样上报（文案逐字保留），不得再经字符串兼容支被包装层折成"已成功"。
-      return {
-        ok: false,
-        reason: `${defCode} 的在线编辑器表格未就绪（任务 #${taskId.value}）：${loaded.error}。`
-            + '导出结果步骤与该配置标签已切到前台，但表格位置是加载错误提示，没有可编辑的数据；'
-            + '请提示用户核对网络后重试，在此之前不要假设编辑器可用。'
-      }
-    }
-    return `已打开任务 #${taskId.value} 的 ${defCode} 在线编辑器（导出结果表格）`
-  })
-
   // 前端工具 download_export_files：副作用在浏览器，必须由页面执行器完成（单工具按数量分流）
   //
   // 即发即回：AI 侧只等**前置校验**（{@link preflightDownload}：
@@ -3192,8 +3053,6 @@ function registerAiExportRegions(): void {
 onBeforeUnmount(() => {
   // 离开页面后不再按旧任务补发改选保存（在途请求仍会自行收口）。
   cancelScheduledSelectionSave()
-  // B12：离开承载表格的页面 ⇒ 预览计划失效（屏幕色同步清），不回灌（用户没点应用/取消）
-  useAiStore().onSheetPageLeft()
   stopWatchJob?.()
   stopWatchJob = null
   HANDLER_NAMES.forEach(unregisterPageHandler)

@@ -188,7 +188,7 @@ class AiControllerSuspendedTouchTest {
 		ConfirmGate.Submission accepted = new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, false,
 				null, ConfirmGate.ResumeTrigger.notApplicable());
 		when(this.confirmGate.submitDecision(any(), any(), any(Boolean.class), any())).thenReturn(accepted);
-		when(this.confirmGate.submitFrontendResult(any(), any(), any(), any(), any(Boolean.class), any(), any(), any()))
+		when(this.confirmGate.submitFrontendResult(any(), any(), any(), any(), any(Boolean.class), any(), any()))
 			.thenReturn(accepted);
 		when(this.runStore.instanceId()).thenReturn("inst-test");
 	}
