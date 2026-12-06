@@ -87,9 +87,11 @@ export interface FormFieldSpec {
   linkageInvalid?: true
 }
 
-/** 表单级白名单属性（GFa §2.1：scenario 必填、fields 必填 1..20、title 可选）。 */
+/** 表单级白名单属性（GFa §2.1：scenario 必填、fields 必填 1..20、purpose/title 可选）。 */
 export interface FormSpec {
   scenario: string
+  /** 表单用途（后端 `purpose`）：选择用途据此复用领域选择控件。 */
+  purpose?: string
   title?: string
   fields: FormFieldSpec[]
 }
@@ -99,6 +101,11 @@ export const TEXT_FORMATS = ['email', 'tel', 'url', 'idcard'] as const
 export type TextFormat = (typeof TEXT_FORMATS)[number]
 
 export const CONDITION_OPS: readonly FormConditionOp[] = ['eq', 'in', 'notIn', 'empty', 'notEmpty', 'between']
+
+/** 选择用途：提交值可并列携带仅用于展示的定义快照。 */
+export const SELECTION_FORM_PURPOSE = 'SELECT_DEFINITIONS'
+/** 选择提交的展示快照键（不是表单字段，不参与业务校验）。 */
+export const DEFINITION_DISPLAY_SNAPSHOT_KEY = 'definitionDisplaySnapshot'
 
 /** 上限常量（与后端同名同值：前端先校验的上限来源）。 */
 export const MAX_FORM_FIELDS = 20
@@ -409,6 +416,7 @@ export function parseFormSchema(raw: unknown): FormSpec | null {
   }
   return {
     scenario: raw.scenario,
+    ...(typeof raw.purpose === 'string' && raw.purpose !== '' ? { purpose: raw.purpose } : {}),
     ...(typeof raw.title === 'string' && raw.title !== '' ? { title: raw.title } : {}),
     fields
   }
@@ -895,6 +903,10 @@ function hasStepMismatch(field: FormFieldSpec, value: DecimalValue): boolean {
 export function checkFormIssues(spec: FormSpec, values: Record<string, unknown>): FormValueIssue[] {
   const issues: FormValueIssue[] = []
   const knownKeys = new Set(spec.fields.map((field) => field.key))
+  if (spec.purpose === SELECTION_FORM_PURPOSE) {
+    // 展示元数据与 defCodes 并列提交，只做展示；业务校验仍只认 defCodes。
+    knownKeys.add(DEFINITION_DISPLAY_SNAPSHOT_KEY)
+  }
   for (const key of Object.keys(values)) {
     if (!knownKeys.has(key)) {
       issues.push({ key, code: 'RESULT_UNKNOWN_FIELD', message: `存在 schema 之外的字段：${key}` })

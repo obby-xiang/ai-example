@@ -76,7 +76,7 @@ public class ConversationTranscriptStore {
 			    newer.preflight = previous.preflight
 			    return
 			  end
-			  for _, key in ipairs({'target', 'impact', 'conditionSummary', 'publishMode'}) do
+			  for _, key in ipairs({'target', 'impact', 'configSummary', 'conditionSummary', 'publishMode'}) do
 			    if newer.preflight[key] == nil then newer.preflight[key] = previous.preflight[key] end
 			  end
 			end

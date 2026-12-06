@@ -97,24 +97,80 @@ class TaskSlotResolverTest {
     }
 
     @Test
-    void pageSelectionWinsOverCandidates() {
-        Map<String, Object> candidates = new LinkedHashMap<>();
-        candidates.put(TaskSlotResolver.CREATE_TASK_DEF_CODES_KEY, List.of("CURRENCY"));
-        candidates.put(TaskSlotResolver.CREATE_TASK_TASK_ID_KEY, TASK_ID);
-        Map<String, Object> selected = new LinkedHashMap<>(candidates);
-        selected.putAll(Map.of("pageId", "export", "selectedDefs", List.of("ROLE_DICT"), "selectionSynced", true));
-        AiContext workspace = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, selected);
-        Map<String, Object> reselected = new LinkedHashMap<>(candidates);
-        reselected.putAll(Map.of("pageId", "export", "selectedDefs", List.of("CURRENCY"), "selectionSynced", true));
-        AiContext replaced = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, reselected);
+    void pageSelectionNoLongerSuppliesAuthorityForUnpersistedSelection() {
+        when(this.taskService.findById(any())).thenReturn(taskWithItems());
+        AiContext page = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
+                Map.of("pageId", "export", "selectedDefs", List.of("ROLE_DICT"), "selectionSynced", true));
 
-        assertThat(this.resolver.resolve(workspace, null, List.of()).defCodes()).containsExactly("ROLE_DICT");
-        assertThat(this.resolver.resolve(replaced, null, List.of()).defCodes()).containsExactly("CURRENCY");
+        TaskSlots slots = this.withTasks.resolve(page, null, List.of());
+
+        assertThat(slots.defCodes()).isEmpty();
+        assertThat(slots.selectionInitialized()).isFalse();
+    }
+
+    @Test
+    void persistedDraftWinsOverPageSelection() {
+        when(this.taskService.findById(any())).thenReturn(taskWithItems("CURRENCY"));
+        AiContext page = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
+                Map.of("pageId", "export", "selectedDefs", List.of("ROLE_DICT"), "selectionSynced", true));
+
+        TaskSlots slots = this.withTasks.resolve(page, null, List.of());
+
+        assertThat(slots.defCodes()).containsExactly("CURRENCY");
+        assertThat(slots.selectionInitialized()).isTrue();
+    }
+
+    @Test
+    void explicitEmptyPersistedSelectionWinsOverPageAndCandidates() {
+        when(this.taskService.findById(any())).thenReturn(taskWithSelectionInitialized());
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put(TaskSlotResolver.CREATE_TASK_DEF_CODES_KEY, List.of("ROLE_DICT"));
+        extra.put(TaskSlotResolver.CREATE_TASK_TASK_ID_KEY, TASK_ID);
+        extra.put("pageId", "export");
+        extra.put("selectedDefs", List.of("CURRENCY"));
+        extra.put("selectionSynced", true);
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
+
+        TaskSlots slots = this.withTasks.resolve(context, null, List.of());
+
+        assertThat(slots.defCodes()).isEmpty();
+        assertThat(slots.selectionInitialized()).isTrue();
+    }
+
+    @Test
+    void explicitEmptyPersistedSelectionSurvivesEnrich() {
+        when(this.taskService.findById(any())).thenReturn(taskWithSelectionInitialized());
+
+        AiContext enriched = this.withTasks.enrich(
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()), null, List.of());
+
+        assertThat(enriched.getExtra()).containsKey(TaskSlots.EXTRA_KEY);
+        assertThat(TaskSlots.fromExtra(enriched.getExtra()).selectionInitialized()).isTrue();
+    }
+
+    @Test
+    void createTaskCandidatesApplyBeforeFirstPersistence() {
+        when(this.taskService.findById(any())).thenReturn(taskWithItems());
+
+        TaskSlots slots = this.withTasks.resolve(createTaskContext(TASK_ID, "CURRENCY"), null, List.of());
+
+        assertThat(slots.defCodes()).containsExactly("CURRENCY");
+        assertThat(slots.selectionInitialized()).isFalse();
+    }
+
+    @Test
+    void emptyCreateTaskCandidatesStayUninitialized() {
+        when(this.taskService.findById(any())).thenReturn(taskWithItems());
+
+        TaskSlots slots = this.withTasks.resolve(createTaskContext(TASK_ID), null, List.of());
+
+        assertThat(slots.defCodes()).isEmpty();
+        assertThat(slots.selectionInitialized()).isFalse();
     }
 
     @Test
     void taskItemsFillWhenPageHasNotSynced() {
-        when(this.taskService.findById(any())).thenReturn(task("CURRENCY"));
+        when(this.taskService.findById(any())).thenReturn(taskWithItems("CURRENCY"));
 
         AiContext notHydrated = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
                 Map.of("pageId", "export", "selectedDefs", List.of(), "selectionSynced", false));
@@ -129,14 +185,14 @@ class TaskSlotResolverTest {
     }
 
     @Test
-    void explicitEmptyPageSelectionIsAuthoritativeAndDoesNotResurrectTaskItems() {
-        when(this.taskService.findById(any())).thenReturn(task("CURRENCY"));
+    void emptyPageSelectionCannotClearPersistedTaskItems() {
+        when(this.taskService.findById(any())).thenReturn(taskWithItems("CURRENCY"));
         AiContext workspace = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
                 Map.of("pageId", "export", "selectedDefs", List.of(), "selectionSynced", true));
 
         TaskSlots slots = this.withTasks.resolve(workspace, null, List.of());
 
-        assertThat(slots.defCodes()).isEmpty();
+        assertThat(slots.defCodes()).containsExactly("CURRENCY");
     }
 
     @Test
@@ -182,16 +238,24 @@ class TaskSlotResolverTest {
         return AiContext.of("export", "EXPORT", "SELECT_DEFS", taskId, extra);
     }
 
-    private static Task task(String defCode) {
+    private static Task taskWithItems(String... defCodes) {
         Task task = new Task();
         task.setId(TASK_ID);
         task.setType(Task.TaskType.EXPORT);
         task.setCurrentStep("SELECT_DEFS");
         task.setStatus(Task.TaskStatus.ACTIVE);
-        TaskItem item = new TaskItem();
-        item.setTaskId(TASK_ID);
-        item.setDefCode(defCode);
-        task.getItems().add(item);
+        for (String defCode : defCodes) {
+            TaskItem item = new TaskItem();
+            item.setTaskId(TASK_ID);
+            item.setDefCode(defCode);
+            task.getItems().add(item);
+        }
+        return task;
+    }
+
+    private static Task taskWithSelectionInitialized() {
+        Task task = taskWithItems();
+        task.setSettingsJson("{\"selectionInitialized\":true}");
         return task;
     }
 

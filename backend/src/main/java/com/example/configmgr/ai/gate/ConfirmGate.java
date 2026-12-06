@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
@@ -2026,7 +2027,8 @@ public class ConfirmGate {
                 new ExportFilterDraftStore.Draft(input.items(), input.revision()));
         RunSnapshot snapshot = this.store.get(runId);
         AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-        ToolPreflightService.PreflightReport report = this.preflight.inspect(pending.getName(), candidate, context);
+        ToolPreflightService.PreflightReport report = this.preflight.inspect(pending.getName(), candidate, context,
+                exportStepPolicy(runId, pending));
         if (report == null || !report.pass()) {
             throw new IllegalArgumentException("Export filter submission values are invalid");
         }
@@ -2039,7 +2041,17 @@ public class ConfirmGate {
         }
         RunSnapshot snapshot = this.store.get(runId);
         AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-        this.preflight.refreshConfirmedExport(pending, context, written);
+        this.preflight.refreshConfirmedExport(pending, context, written, exportStepPolicy(runId, pending));
+    }
+
+    /**
+     * 只有服务端 RunStore 中身份精确匹配的宿主启动卡，才允许配置选择后仍停留 {@code SELECT_DEFS}
+     * 直接进入筛选/启动；其余（含模型直调）一律只认执行步骤。
+     */
+    private ToolPreflightService.ExportStepPolicy exportStepPolicy(String runId, PendingToolCall pending) {
+        return ExportStartForm.isHostLaunchPending(this.store, runId, pending)
+                ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
+                : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
     }
 
     private record ExportSubmission(long taskId, String sessionId, ExportFilterDraftStore.Draft written) {

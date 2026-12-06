@@ -54,13 +54,13 @@ public final class TranscriptEntries {
 
     /**
      * 预检报告里属于<b>展示面</b>的键：target（卡头业务标题）、impact（影响面）、
-     * conditionSummary（条件摘要）、publishMode（权威发布模式）。
+     * configSummary（创建配置摘要）、conditionSummary（条件摘要）、publishMode（权威发布模式）。
      *
      * <p>{@code checks}（含文件指纹等内部结论）与 {@code reportHash} 是内部预检明细，
      * <b>不落展示历史</b> —— 实时帧里的完整报告口径不变。
      */
-    private static final List<String> PREFLIGHT_DISPLAY_KEYS = List.of("target", "impact", "conditionSummary",
-            "publishMode");
+    private static final List<String> PREFLIGHT_DISPLAY_KEYS = List.of("target", "impact", "configSummary",
+            "conditionSummary", "publishMode");
 
     private TranscriptEntries() {
     }

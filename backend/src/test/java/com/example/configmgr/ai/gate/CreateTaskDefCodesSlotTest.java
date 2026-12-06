@@ -13,6 +13,9 @@ import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -79,6 +82,42 @@ class CreateTaskDefCodesSlotTest {
 			.as("未传 defCodes 时不得凭空产生候选").isFalse();
 		assertThat(this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME, SELECT_DEFINITIONS_FORM, withoutDefs)
 			.accepted()).as("未知配置仍可用选择表单收集").isTrue();
+	}
+
+	@Test
+	void createTaskCandidatesDoNotOverridePersistedExplicitEmptySelection() {
+		Task persisted = task(TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE);
+		persisted.setSettingsJson("{\"selectionInitialized\":true}");
+		when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(persisted));
+		Map<String, Object> extra = new LinkedHashMap<>();
+		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of(), false, true).toMap());
+		AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", extra);
+
+		AiContext next = this.refresher.next(current,
+				settledCreateTask("{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"]}")).orElseThrow();
+
+		TaskSlots slots = TaskSlots.fromExtra(next.getExtra());
+		assertThat(slots.defCodes()).as("an explicitly persisted empty selection wins over new candidates").isEmpty();
+		assertThat(slots.selectionInitialized()).isTrue();
+	}
+
+	@Test
+	void createTaskCandidatesDoNotOverridePersistedItems() {
+		Task persisted = task(TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE);
+		com.example.configmgr.task.entity.TaskItem item = new com.example.configmgr.task.entity.TaskItem();
+		item.setTaskId(TASK_ID);
+		item.setDefCode("CURRENCY");
+		persisted.getItems().add(item);
+		when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(persisted));
+		AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+		AiContext next = this.refresher.next(current,
+				settledCreateTask("{\"type\":\"EXPORT\",\"defCodes\":[\"ROLE_DICT\"]}")).orElseThrow();
+
+		assertThat(TaskSlots.fromExtra(next.getExtra()).defCodes())
+				.as("persisted task items must not be replaced by the new candidate slots").isEmpty();
+		assertThat(next.getExtra().get(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES))
+				.as("the candidate is still recorded as a server-side fact").isEqualTo(List.of("ROLE_DICT"));
 	}
 
 	private static PendingToolCall settledCreateTask(String arguments) {

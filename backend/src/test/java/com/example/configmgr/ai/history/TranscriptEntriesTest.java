@@ -317,4 +317,21 @@ class TranscriptEntriesTest {
 			.containsExactlyElementsOf(first.stream().map(TranscriptEntry::entryId).toList());
 	}
 
+	@Test
+	void displayPreflightCarriesConfigSummaryButNotInternalCheckDetails() {
+		Map<String, Object> preflight = Map.of(
+				"target", Map.of("type", "EXPORT", "title", "月报"),
+				"impact", "将创建 EXPORT 任务",
+				"configSummary", "MERP_HTAX_SS_140（税则配置）",
+				"conditionSummary", "计税单元：0021",
+				"checks", List.of(Map.of("code", "CREATE_TYPE")),
+				"reportHash", "hash");
+
+		Map<String, Object> display = TranscriptEntries.displayPreflight(preflight);
+
+		assertThat(display).containsEntry("configSummary", "MERP_HTAX_SS_140（税则配置）")
+				.containsEntry("conditionSummary", "计税单元：0021")
+				.doesNotContainKeys("checks", "reportHash");
+	}
+
 }

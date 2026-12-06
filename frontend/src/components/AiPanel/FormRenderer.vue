@@ -4,7 +4,8 @@
       :data-testid="`gf-form-${scope}`"
       class="min-w-0"
   >
-    <div :class="['min-w-0 max-h-[min(320px,45vh)] overflow-y-auto p-1', SCROLLBAR_CLASS]" data-testid="gf-fields">
+    <div :class="['min-w-0 p-1', isSelectionForm ? 'overflow-visible' : 'max-h-[min(320px,45vh)] overflow-y-auto', SCROLLBAR_CLASS]"
+         data-testid="gf-fields">
       <div class="flex flex-col gap-[8px]">
         <p v-if="fullTitle"
            class="m-0 break-words text-[12.6px] font-semibold leading-[1.55] text-[#1f2328] [overflow-wrap:anywhere]"
@@ -193,6 +194,43 @@
                 @update:model-value="setValue(field.key, $event)"
             />
             <fieldset
+                v-else-if="field.type === 'multi_select' && isInteractiveSelection(field)"
+                :data-testid="`gf-selection-${field.key}`"
+                class="m-0 min-w-0 border-0 p-0"
+                :aria-invalid="fieldIssues(field).length > 0"
+                :aria-describedby="describedBy(field)"
+            >
+              <legend
+                  class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
+                  :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
+              >
+                {{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
+              </legend>
+              <DefSelector
+                  :model-value="multiValues(field)"
+                  :defs="selectionRowsFor()"
+                  :loading="!props.readonly && selectionLoading"
+                  :disabled="isDisabled(field)"
+                  :show-meta="false"
+                  :show-index="true"
+                  @update:model-value="setValue(field.key, $event)"
+              />
+              <div
+                  v-if="selectionError && props.readonly !== true"
+                  class="mt-[5px] flex flex-wrap items-center gap-[8px] text-[11.8px] leading-[1.5] text-[#c0392b]"
+                  data-testid="gf-selection-error"
+              >
+                <span role="alert">{{ t('ai.gf.definitionSelection.unavailable') }}</span>
+                <button
+                    type="button"
+                    data-testid="gf-selection-retry"
+                    :class="['min-h-[24px] rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[8px] py-[2px] text-[11.8px] text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50', GF_FOCUS]"
+                    :disabled="selectionLoading"
+                    @click="loadSelectionDefinitions"
+                >{{ t('ai.gf.options.retry') }}</button>
+              </div>
+            </fieldset>
+            <fieldset
                 v-else-if="field.type === 'multi_select'"
                 :id="controlId(field)"
                 class="m-0 min-w-0 border-0 p-0"
@@ -360,7 +398,7 @@
           type="button"
           data-testid="gf-submit"
           :class="GF_SUBMIT"
-          :disabled="disabled || businessWriteBlocked"
+          :disabled="disabled || businessWriteBlocked || selectionSubmitBlocked"
           @click="onSubmit"
       >
         <span
@@ -377,14 +415,17 @@
 /**
  * 生成式表单卡体。宿主统一提供业务卡头与卡片外壳。
  * 取值、校验、级联、草稿和附件提交沿用 form-schema 与 store 契约；
- * 控件使用原生元素，字段区是唯一纵向滚动区。
+ * 控件使用原生元素：普通表单由 `gf-fields` 承担唯一纵向滚动；选择用途下移除其限高滚动，
+ * 由 DefSelector 承担唯一纵向滚动。
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {
+  DEFINITION_DISPLAY_SNAPSHOT_KEY,
   EMPTY_FORM_FIELD_OPTIONS,
   MAX_LONGTEXT_VALUE_CHARS,
   MAX_TEXT_VALUE_CHARS,
+  SELECTION_FORM_PURPOSE,
   applyDefaultFrom,
   buildInitialValues,
   checkFormIssues,
@@ -408,9 +449,12 @@ import {MASKED_VALUE} from '@/utils/blocks'
 import {nextReadonlyFormScope} from '@/utils/form-scope'
 import {flushFormDraft} from '@/utils/form-draft'
 import {uploadFormAttachment, formOptionSource} from '@/api/ai'
+import {definitionsApi} from '@/api/definitions'
 import {formFieldTypeText, textFormatText} from '@/utils/card-content'
 import {logCaughtError} from '@/utils/log-caught-error'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
+import DefSelector from '@/components/wizard/DefSelector.vue'
+import type {ConfigDefinition, ConfigLevel} from '@/types/definition'
 
 /** 七型取值并集（number 以十进制字符串承载，"未填"用 undefined 表示；attachment 的值是 fileId 字符串）。 */
 type FormModelValue = string | boolean | undefined | string[]
@@ -826,6 +870,138 @@ function isTaxUnitField(field: FormFieldSpec): boolean {
   return field.optionsFrom?.sourceId === 'tax-units'
 }
 
+/** 选择用途下的 `defCodes/multi_select` 字段（不新增卡，只替换该字段控件）。 */
+const selectionField = computed<FormFieldSpec | null>(() => {
+  if (props.schema.purpose !== SELECTION_FORM_PURPOSE) {
+    return null
+  }
+  return props.schema.fields.find((field) => field.key === 'defCodes' && field.type === 'multi_select') ?? null
+})
+const isSelectionForm = computed(() => selectionField.value !== null)
+
+function isSelectionField(field: FormFieldSpec): boolean {
+  return selectionField.value !== null && field.key === selectionField.value.key
+}
+
+const selectionRows = ref<ConfigDefinition[]>([])
+const selectionLoading = ref(false)
+const selectionLoaded = ref(false)
+const selectionError = ref(false)
+let selectionLoadSeq = 0
+
+/** 已决只读卡：只用提交时冻结的快照，不实时反查定义。 */
+const readonlySnapshotRows = computed<ConfigDefinition[]>(() => {
+  if (props.readonly !== true || !isSelectionForm.value) {
+    return []
+  }
+  const raw = props.initialValues?.[DEFINITION_DISPLAY_SNAPSHOT_KEY]
+  if (!Array.isArray(raw)) {
+    return []
+  }
+  const rows: ConfigDefinition[] = []
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== 'object') {
+      continue
+    }
+    const item = entry as Record<string, unknown>
+    if (typeof item.code !== 'string' || item.code === '') {
+      continue
+    }
+    rows.push({
+      code: item.code,
+      name: typeof item.name === 'string' ? item.name : '',
+      level: (typeof item.level === 'string' && item.level !== '' ? item.level : 'GLOBAL') as ConfigLevel,
+      description: typeof item.description === 'string' ? item.description : '',
+      sortOrder: rows.length,
+      fields: []
+    })
+  }
+  return rows
+})
+
+const useSnapshotTable = computed(() => props.readonly === true && isSelectionForm.value
+    && readonlySnapshotRows.value.length > 0)
+
+function isInteractiveSelection(field: FormFieldSpec): boolean {
+  return isSelectionField(field) && (props.readonly !== true || useSnapshotTable.value)
+}
+
+function selectionRowsFor(): readonly ConfigDefinition[] {
+  return props.readonly === true ? readonlySnapshotRows.value : selectionRows.value
+}
+
+/**
+ * 加载与人工导出同源的定义，并校验加载集合覆盖表单 options 与当前选中项。
+ * 失败/不覆盖时保留错误提示并禁用提交，不回退胶囊列表。
+ */
+async function loadSelectionDefinitions(): Promise<void> {
+  const field = selectionField.value
+  if (field === null || props.readonly === true) {
+    return
+  }
+  const seq = ++selectionLoadSeq
+  selectionLoading.value = true
+  selectionLoaded.value = false
+  selectionError.value = false
+  try {
+    const all = await definitionsApi.listDefinitions()
+    if (seq !== selectionLoadSeq) {
+      return
+    }
+    const byCode = new Map(all.map((definition) => [definition.code, definition]))
+    const options = field.options ?? []
+    const rows = options
+        .map((option) => byCode.get(option.value))
+        .filter((definition): definition is ConfigDefinition => definition !== undefined)
+    selectionRows.value = rows
+    const covered = options.length > 0
+        && rows.length === options.length
+        && multiValues(field).every((code) => byCode.has(code))
+    selectionLoaded.value = covered
+    selectionError.value = !covered
+  } catch (error) {
+    if (seq !== selectionLoadSeq) {
+      return
+    }
+    logCaughtError(error, 'components/AiPanel/FormRenderer.vue:selection-defs')
+    selectionRows.value = []
+    selectionError.value = true
+  } finally {
+    if (seq === selectionLoadSeq) {
+      selectionLoading.value = false
+    }
+  }
+}
+
+/** 定义未加载/加载失败/不覆盖表单选项时禁用提交（选择卡不能带残缺集合提交）。 */
+const selectionSubmitBlocked = computed(() => isSelectionForm.value && props.readonly !== true
+    && (!selectionLoaded.value || selectionLoading.value || selectionError.value))
+
+/** 按 defCodes 顺序冻结仅所选条目的展示元数据；缺项返回 null（fail-closed）。 */
+function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<string, unknown>> | null {
+  const field = selectionField.value
+  if (field === null) {
+    return null
+  }
+  const raw = values[field.key]
+  const codes = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
+  const byCode = new Map(selectionRows.value.map((definition) => [definition.code, definition]))
+  const snapshot: Array<Record<string, unknown>> = []
+  for (const code of codes) {
+    const definition = byCode.get(code)
+    if (definition === undefined) {
+      return null
+    }
+    snapshot.push({
+      code: definition.code,
+      name: definition.name ?? '',
+      level: definition.level,
+      description: definition.description ?? ''
+    })
+  }
+  return snapshot
+}
+
 function multiValues(field: FormFieldSpec): string[] {
   const value = model.value[field.key]
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
@@ -936,6 +1112,9 @@ onMounted(() => {
     if (field.optionsFrom?.sourceId) {
       void refreshSourceOptions(field)
     }
+  }
+  if (isSelectionForm.value && props.readonly !== true) {
+    void loadSelectionDefinitions()
   }
   void nextTick(resizeLongTextareas)
 })
@@ -1199,7 +1378,7 @@ function onCancel(): void {
 }
 
 function onSubmit(): void {
-  if (disabled.value || props.businessWriteBlocked === true) {
+  if (disabled.value || props.businessWriteBlocked === true || selectionSubmitBlocked.value) {
     return
   }
   const issues = checkFormIssues(props.schema, model.value)
@@ -1213,6 +1392,16 @@ function onSubmit(): void {
   if (draftToolCallId) {
     flushFormDraft(draftToolCallId)
   }
-  emit('submit', visibleValues(props.schema, {...model.value}))
+  const values = visibleValues(props.schema, {...model.value})
+  if (isSelectionForm.value && props.readonly !== true) {
+    // 展示元数据只进最终提交结果，不改变 defCodes 的形状与业务校验。
+    const snapshot = freezeSelectionSnapshot(values)
+    if (snapshot === null) {
+      selectionError.value = true
+      return
+    }
+    values[DEFINITION_DISPLAY_SNAPSHOT_KEY] = snapshot
+  }
+  emit('submit', values)
 }
 </script>

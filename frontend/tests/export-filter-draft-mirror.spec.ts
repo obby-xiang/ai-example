@@ -1,0 +1,198 @@
+/**
+ * #6：未提交的筛选草稿写在 `part.exportFilterDraft`，历史/镜像对账必须保留它；
+ * 服务端 pending args 不被未提交编辑改写。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import type { ChatMessage, ToolPart } from '@/types/ai'
+import { useAiStore } from '@/stores/ai'
+import { installIdentityFixture } from './ai-identity-fixture'
+import { mirrorStorageKey } from '@/utils/ai-identity'
+
+const api = vi.hoisted(() => ({
+  health: vi.fn(),
+  history: vi.fn(),
+  runsCurrent: vi.fn(),
+  getContext: vi.fn(),
+  reattachRun: vi.fn(),
+  frontendToolResult: vi.fn(),
+  chat: vi.fn(),
+  feedbackSubmit: vi.fn(),
+  confirm: vi.fn(),
+  cancel: vi.fn(),
+  deleteHistory: vi.fn()
+}))
+vi.mock('@/api/ai', () => ({aiApi: api}))
+
+const SESSION = 'sess-export-filter-draft'
+
+/** 服务端 pending args：任务 7、初始条件为空。 */
+const PENDING_ARGS = JSON.stringify({
+  taskId: '7',
+  items: [{defCode: 'CURRENCY', conditions: {}}],
+  currentValues: [{defCode: 'CURRENCY', conditions: {}}],
+  revision: '0',
+  fingerprint: 'fp-0',
+  schema: [{defCode: 'CURRENCY', defName: '币种', level: 'GLOBAL', fields: []}]
+})
+
+/** 用户未提交的本地编辑。 */
+const DRAFT = [{defCode: 'CURRENCY', conditions: {code: 'USD'}}]
+
+function draftPart(): ToolPart {
+  return {
+    kind: 'tool',
+    seg: 1,
+    seq: '2',
+    toolCallId: 'filter-1',
+    name: 'start_export',
+    kind2: 'CONFIRM',
+    status: 'pending',
+    args: PENDING_ARGS,
+    result: '',
+    requiresAction: true,
+    exportFilterDraft: DRAFT
+  }
+}
+
+function mirrorMessages(): ChatMessage[] {
+  return [
+    {
+      id: 'u-1',
+      role: 'user',
+      content: '导出币种',
+      parts: [{kind: 'text', seg: 0, text: '导出币种', streaming: false}],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    },
+    {
+      id: 'a-1',
+      role: 'assistant',
+      runId: 'run-1',
+      content: '请确认筛选条件（本地未提交编辑）',
+      parts: [{kind: 'text', seg: 0, text: '请确认筛选条件（本地未提交编辑）', streaming: false}, draftPart()],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }
+  ]
+}
+
+function writeMirror(): void {
+  sessionStorage.setItem(mirrorStorageKey(SESSION), JSON.stringify({
+    v: 2,
+    savedAt: 1,
+    lastRunId: 'run-1',
+    inFlight: true,
+    messages: mirrorMessages()
+  }))
+}
+
+beforeEach(() => {
+  sessionStorage.clear()
+  setActivePinia(createPinia())
+  installIdentityFixture()
+  api.health.mockResolvedValue({
+    available: true,
+    code: 'AI_AVAILABLE',
+    model: 'm',
+    baseUrl: 'b',
+    memoryBackend: 'redis',
+    sessionTtl: '1h',
+    frontendToolTimeoutSeconds: 120,
+    suspendPoolSize: 4,
+    activeSuspendGates: 0,
+    heldSessions: 0,
+    sessionLockRenewals: 0,
+    resumeOnStartup: false,
+    instanceId: 'i',
+    checkedAt: '2026-01-01T00:00:00Z'
+  })
+  api.history.mockResolvedValue({
+    sessionId: SESSION,
+    count: 2,
+    total: 2,
+    messages: [
+      {type: 'USER', text: '导出币种'},
+      {
+        type: 'ASSISTANT',
+        text: '请确认筛选条件',
+        runId: 'run-1',
+        segments: [
+          {kind: 'text', text: '请确认筛选条件', seq: '1'},
+          {kind: 'tool', toolCallId: 'filter-1', seq: '2'}
+        ],
+        toolCalls: [{id: 'filter-1', type: 'function', name: 'start_export', arguments: PENDING_ARGS}],
+        toolCallStates: {['filter-1']: {status: 'PENDING', kind: 'CONFIRM'}}
+      }
+    ]
+  })
+  api.runsCurrent.mockResolvedValue({
+    found: true,
+    runId: 'run-1',
+    snapshotStatus: 'SUSPENDED',
+    pendingEntries: [{
+      toolCallId: 'filter-1',
+      entryStatus: 'PENDING',
+      kind: 'CONFIRM',
+      name: 'start_export',
+      arguments: PENDING_ARGS,
+      req: true
+    }],
+    unresolvedExternal: [],
+    awaitingExternal: true,
+    archiveMaxSeq: '2'
+  })
+  api.getContext.mockResolvedValue({
+    sessionId: SESSION,
+    model: 'm',
+    turnNo: 0,
+    measuredAtMs: null,
+    limitTokens: 128000,
+    usedTokens: 0,
+    percent: null,
+    source: 'none',
+    estimated: false,
+    breakdown: [],
+    compaction: {level: 'none', compactedTurns: 0, lostTokens: 0, lastAtMs: null, reason: null, circuit: 'closed', fuseFails: 0}
+  })
+})
+
+afterEach(() => {
+  sessionStorage.clear()
+})
+
+describe('未提交筛选草稿的镜像恢复', () => {
+  it('历史对账保留镜像里的 exportFilterDraft，且不改写 pending args', async () => {
+    writeMirror()
+    const store = useAiStore()
+    store.sessionId = SESSION
+
+    await store.loadHistory()
+
+    const part = store.messages
+        .flatMap((message) => message.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'filter-1')
+    expect(part).toBeDefined()
+    expect(part?.exportFilterDraft).toEqual(DRAFT)
+    expect(part?.args).toBe(PENDING_ARGS)
+  })
+
+  it('清镜像后回退初始值，不伪造草稿', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+
+    await store.loadHistory()
+
+    const part = store.messages
+        .flatMap((message) => message.parts)
+        .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'filter-1')
+    expect(part?.exportFilterDraft).toBeUndefined()
+    expect(part?.args).toBe(PENDING_ARGS)
+  })
+})

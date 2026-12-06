@@ -8,13 +8,15 @@
       clearable
       collapse-tags
       collapse-tags-tooltip
-      :tag-tooltip="{ teleported: true }"
+      :tag-tooltip="tagTooltip"
       :max-collapse-tags="1"
       popper-class="tax-unit-select__dropdown"
       :remote="false"
       :filter-method="filterOptions"
       :disabled="disabled"
-      :teleported="false"
+      :teleported="true"
+      :append-to="appendTo"
+      :popper-options="popperOptions"
       @update:model-value="updateValue"
   >
     <el-option
@@ -37,9 +39,23 @@ const props = withDefaults(defineProps<{
   modelValue: readonly string[]
   options: readonly ExportFilterOption[]
   disabled?: boolean
+  appendTo?: string | HTMLElement
 }>(), {
-  disabled: false
+  disabled: false,
+  appendTo: 'body'
 })
+
+const popperOptions = {
+  strategy: 'fixed' as const,
+  modifiers: [
+    {
+      name: 'flip',
+      options: {fallbackPlacements: ['top', 'bottom', 'top-start', 'bottom-start', 'top-end', 'bottom-end']}
+    },
+    {name: 'preventOverflow', options: {boundary: 'viewport', padding: 8, altAxis: true}}
+  ]
+}
+const tagTooltip = computed(() => ({teleported: true, appendTo: props.appendTo}))
 
 const emit = defineEmits<{
   'update:modelValue': [value: string[]]
@@ -130,6 +146,15 @@ function updateValue(values: string[]): void {
 .tax-unit-select__dropdown {
   margin-top: 4px !important;
   border-radius: 6px;
+}
+
+.tax-unit-select__dropdown,
+.tax-unit-select__dropdown .el-select-dropdown__wrap {
+  max-height: min(240px, 40vh);
+}
+
+.tax-unit-select__dropdown .el-select-dropdown__wrap {
+  overflow-y: auto;
 }
 
 .tax-unit-select__dropdown .el-select-dropdown__item {

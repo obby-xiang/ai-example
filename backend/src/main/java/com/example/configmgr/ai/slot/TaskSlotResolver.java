@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.slot;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
@@ -8,6 +9,7 @@ import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -24,12 +26,12 @@ import java.util.Map;
  * 槽位解析器（小型、可测试，不引入新框架）。
  *
  * <p><b>自然语言信任边界（2026-10-30 确定性工作流）</b>：任务推进与条件放行不解析用户原话，
- * 只认任务条目、工作区选择和结构化回灌。
+ * 只认任务已持久化选择与结构化回灌。
  *
- * <p><b>与 {@code ContextBuilder} 同一套两态</b>：页面上报的 {@code selectedDefs} 非空时它是权威值；
- * 显式空列表（任务条目也为空、例如刚建好尚未落条目的新任务）时以本轮结构化
- * {@code create_task(defCodes=…)} 的候选为准；页面<b>从未同步</b>（无该键 / 不在拥有选中集的向导页上）
- * 则回落任务条目。候选是用户原话经模型工具调用产出的结构化事实，宿主不再解析文本。
+ * <p><b>权威顺序</b>：任务已持久化选择（含 {@code selectionInitialized=true} 的显式空集）优先；
+ * 仅当任务尚未首次持久化时使用本轮结构化 {@code create_task(defCodes=…)} 的非空候选；
+ * 仍未初始化则由消费方按默认全选处理。页面/工作区的瞬时选中集只承载编辑与展示，
+ * 不参与权威裁决，也不得覆盖已保存草稿。
  *
  * <p>解析结果写入 {@code AiContext.extra[taskSlots]}（{@link TaskSlots#EXTRA_KEY}），
  * 随 run 快照传递，并由 {@link ContextBuilder} 展示给模型。
@@ -101,25 +103,14 @@ public class TaskSlotResolver {
             }
             return TaskSlots.unavailable(taskType);
         }
-        // 自然语言不经这里：可信事实只有任务条目、工作区选择和 create_task 结构化候选。
-        PageSelection pageSelection = pageSelection(ctx);
-        List<String> pageDefCodes = pageSelection.defCodes();
+        // 自然语言不经这里：可信事实只有任务已持久化选择与 create_task 结构化候选。
+        // 页面选择只承载编辑与展示，不得覆盖已保存草稿。
         List<String> taskDefCodes = taskDefCodes(task);
-        List<String> createTaskDefCodes = createTaskDefCodes(ctx);
-        // 权威顺序：页面非空勾选 > 任务已存条目（页面未同步）> create_task 候选。
-        // 页面同步了空集合 = 用户清空，仍压过任务条目；只有任务还没有任何条目
-        // （刚建好、尚未 select_definitions）时，空页面只表示"向导里还没勾"，
-        // 以本轮结构化 create_task(defCodes=…) 候选为准 —— 那是用户原话经模型工具调用
-        // 给出的已知事实，不是宿主编造。
-        List<String> authoritativeDefCodes;
-        if (pageSelection.isPresent() && !pageDefCodes.isEmpty()) {
-            authoritativeDefCodes = pageDefCodes;
-        } else if (!taskDefCodes.isEmpty()) {
-            authoritativeDefCodes = pageSelection.isPresent() ? List.of() : taskDefCodes;
-        } else {
-            authoritativeDefCodes = createTaskDefCodes;
-        }
-        return new TaskSlots(taskType, authoritativeDefCodes);
+        boolean persisted = hasPersistedSelection(task);
+        // 权威顺序：任务已持久化选择（含显式空）> 尚未首次持久化时的 create_task 候选 > 未初始化默认全选。
+        // 默认全选由消费方（表单/页面）处理，这里保持空集与未初始化标记。
+        List<String> authoritativeDefCodes = persisted ? taskDefCodes : createTaskDefCodes(ctx);
+        return new TaskSlots(taskType, authoritativeDefCodes, false, persisted);
     }
 
     /**
@@ -207,9 +198,35 @@ public class TaskSlotResolver {
     }
 
     /**
-     * 任务已存条目（页面未同步时的权威来源；没有任务 = 空）。
+     * 任务是否已持久化过选择：显式标记为 true，或已有非空条目。
      */
-    private List<String> taskDefCodes(Task task) {
+    public static boolean hasPersistedSelection(Task task) {
+        return task != null && (isSelectionInitialized(task) || !taskDefCodes(task).isEmpty());
+    }
+
+    private static boolean isSelectionInitialized(Task task) {
+        if (StringUtils.isBlank(task.getSettingsJson())) {
+            return false;
+        }
+        try {
+            Map<String, Object> settings = AiJsonUtils.OBJECT_MAPPER.readValue(task.getSettingsJson(),
+                    new TypeReference<LinkedHashMap<String, Object>>() {
+                    });
+            return settings != null && settings.get("selectionInitialized") instanceof Boolean value
+                    && BooleanUtils.isTrue(value);
+        } catch (Exception ex) {
+            if (LogSampling.canAcquire("task-selection-settings-read")) {
+                log.warn("could not read the selection marker of task #{}; treating the selection as uninitialized",
+                        task.getId(), ex);
+            }
+            return false;
+        }
+    }
+
+    /**
+     * 任务已存条目（已持久化时的权威来源；没有任务 = 空）。
+     */
+    private static List<String> taskDefCodes(Task task) {
         if (task == null || task.getItems() == null) {
             return List.of();
         }

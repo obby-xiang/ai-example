@@ -123,6 +123,11 @@ export interface ToolPreflightSummary {
   /** 真实业务影响说明；创建任务不直接展示这段开发流程向文本。 */
   impact?: string | null
   /**
+   * 创建摘要的配置行（additive 可选键）：后端按实际参数顺序渲染 `编码（名称）`；
+   * 缺失/空/不可识别时后端给“暂未确定”。前端只用它覆盖裸 `defCodes` 行，不反推初始化或“全部配置项”。
+   */
+  configSummary?: string | null
+  /**
    * AR-02：结构化条件的**后端可读摘要**（预检阶段算好，additive 可选键）。
    * 缺省 = 旧载荷 / 无此信息 ⇒ 不渲染条件行；前端不得用 args/模型文本自行反解。
    */
@@ -354,7 +359,7 @@ export interface SseToolResultFrame extends SseFrameBase {
    * <p>为什么结局帧也要带：刷新恢复的全量帧重放对"已决"确认工具会跳过
    * `suspended` / `confirm_request`（挂起语义不重放），结局帧是唯一还会被应用的帧；
    * 它若不带摘要，重建出的卡就退回工具名并丢掉必要的后果说明。
-   * 只含 target / impact / conditionSummary / publishMode（内部 checks / reportHash 不下发）。
+   * 只含 target / impact / configSummary / conditionSummary / publishMode（内部 checks / reportHash 不下发）。
    */
   preflight?: ToolPreflightSummary | null
 }

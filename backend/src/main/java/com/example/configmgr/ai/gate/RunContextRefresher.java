@@ -254,15 +254,13 @@ public class RunContextRefresher {
                     settled.getToolCallId());
             return;
         }
-        Long previousTaskId = base.getTaskId();
         Task task = requireTask(taskId);
-        boolean sameTask = taskId.equals(previousTaskId);
         applyTask(runId, base, task);
         // applyTask 已在切换任务时清空旧任务槽位与页面事实；同一任务的幂等重放/跨 run 继续
-        // 必须保留这些事实，只替换本次 create_task 的候选，不重复触发收集。
+        // 必须保留这些事实，只记录本次 create_task 的候选，不重复触发收集。
         clearCreateTaskCandidates(base);
         bindCreateTaskCandidates(runId, base, taskId);
-        applyCreateTaskDefCodes(base, settled, sameTask);
+        applyCreateTaskDefCodes(base, settled, task);
         try {
             persistExportFilterDraft(runId, settled);
         } catch (RuntimeException ex) {
@@ -295,15 +293,15 @@ public class RunContextRefresher {
      * {@code FORM_SLOTS_ALREADY_KNOWN} 零副作用拒绝，模型直接 {@code select_definitions}；
      * 未传 {@code defCodes} 时这里什么都不写，宿主仍只弹一次配置表。
      */
-    private static void applyCreateTaskDefCodes(AiContext base, PendingToolCall settled, boolean sameTask) {
+    private static void applyCreateTaskDefCodes(AiContext base, PendingToolCall settled, Task task) {
         List<String> defCodes = defCodesOf(parse(settled.getArguments()));
         if (defCodes.isEmpty()) {
             return;
         }
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_CREATE_TASK_DEF_CODES, defCodes);
-        TaskSlots existing = TaskSlots.fromExtra(extra);
-        if (!sameTask || !defCodes.equals(existing.defCodes())) {
+        // 候选只在任务尚未首次持久化时生效；已保存草稿（含显式空）优先，不得被候选覆盖。
+        if (!TaskSlotResolver.hasPersistedSelection(task)) {
             extra.put(TaskSlots.EXTRA_KEY, new TaskSlots(base.getTaskType(), defCodes).toMap());
         }
         base.setExtra(extra);
@@ -456,8 +454,8 @@ public class RunContextRefresher {
      * 任务作用域的服务端 extra：换任务/新建任务后一律作废（槽位由 resolver 按目标任务重算）。
      *
      * <p>同时清掉页面勾选事实（{@code selectedDefs}/{@code selectionSynced}）：它们属于旧任务的
-     * 向导页面，留着会让 {@link TaskSlotResolver} 把旧任务的勾选当成新任务的"页面权威值"。
-     * 清掉后 resolver 按目标任务条目/本次 create_task 候选重算，等客户端上报新页勾选再覆盖。
+     * 向导页面，留着会把旧任务的瞬时勾选展示到新任务上。清掉后 resolver 按目标任务已持久化选择
+     * 与本次 create_task 候选重算，等客户端上报新页勾选再展示。
      */
     public static void clearTaskScopedExtra(AiContext base) {
         Map<String, Object> extra = base.getExtra();

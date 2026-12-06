@@ -3027,7 +3027,7 @@ public class SseChatEmitter {
         if (resultView != null) {
             frame.put("resultView", resultView.toMap());
         }
-        // 预检展示摘要（additive 可选键，白名单 target/impact/conditionSummary/publishMode）：
+        // 预检展示摘要（additive 可选键，白名单 target/impact/configSummary/conditionSummary/publishMode）：
         // 刷新恢复走全量帧重放时，已决确认工具的 suspended/confirm_request 帧会被"已决"闸跳过，
         // 只有结局帧能把卡头业务标题与条件/影响面重建回来。无预检的工具不产该键 —— 帧形状不变。
         Map<String, Object> preflight = TranscriptEntries.displayPreflight(pending.getPreflight());

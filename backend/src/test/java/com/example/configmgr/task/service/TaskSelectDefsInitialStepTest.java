@@ -1,6 +1,9 @@
 package com.example.configmgr.task.service;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
@@ -11,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -75,6 +79,49 @@ class TaskSelectDefsInitialStepTest {
     }
 
     @Test
+    void selectDefsMarksSelectionInitializedAndKeepsOtherSettings() throws Exception {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-选择已初始化");
+        Task stored = this.taskRepository.findById(task.getId()).orElseThrow();
+        stored.setSettingsJson("{\"aiCreateKey\":\"key-1\",\"aiCreateRun\":\"run-1\",\"importMode\":\"MERGE\"}");
+        this.taskRepository.save(stored);
+
+        this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM"));
+
+        Map<String, Object> settings = settingsOf(task.getId());
+        assertThat(settings)
+                .containsEntry("aiCreateKey", "key-1")
+                .containsEntry("aiCreateRun", "run-1")
+                .containsEntry("importMode", "MERGE")
+                .containsEntry("selectionInitialized", true);
+    }
+
+    @Test
+    void emptySelectionAlsoMarksSelectionInitialized() throws Exception {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-显式清空");
+
+        Task updated = this.taskService.selectDefs(task.getId(), List.of());
+
+        assertThat(updated.getItems()).isEmpty();
+        assertThat(settingsOf(task.getId())).containsEntry("selectionInitialized", true);
+    }
+
+    @Test
+    void unreadableSettingsFailAndLeaveSelectionUntouched() {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-设置不可读");
+        Task stored = this.taskRepository.findById(task.getId()).orElseThrow();
+        stored.setSettingsJson("{not-json");
+        this.taskRepository.save(stored);
+
+        assertThatThrownBy(() -> this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM")))
+                .isInstanceOfSatisfying(CodedIllegalStateException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.TASK_SETTINGS_UNREADABLE));
+
+        Task reloaded = this.taskService.findById(task.getId());
+        assertThat(reloaded.getItems()).as("settings failure must roll back the item rewrite").isEmpty();
+        assertThat(reloaded.getSettingsJson()).isEqualTo("{not-json");
+    }
+
+    @Test
     void cancelledTaskRejectsSelectionAndStepReset() {
         Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-CANCELLED-选择变更");
         task.setStatus(Task.TaskStatus.CANCELLED);
@@ -119,5 +166,11 @@ class TaskSelectDefsInitialStepTest {
                 .as("COMPLETED（导出成功）任务不得被选择变更回落到 SELECT_DEFS")
                 .isEqualTo("EXPORT");
         assertThat(reloaded.getItems()).isEmpty();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> settingsOf(Long taskId) throws Exception {
+        String json = this.taskService.findById(taskId).getSettingsJson();
+        return AiJsonUtils.OBJECT_MAPPER.readValue(json, Map.class);
     }
 }

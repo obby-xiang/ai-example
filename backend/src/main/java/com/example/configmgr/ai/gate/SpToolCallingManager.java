@@ -18,6 +18,7 @@ import com.example.configmgr.ai.context.TurnBudgetPlan;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
+import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.form.GenerativeFormRules;
@@ -3188,6 +3189,16 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
+    /**
+     * 只有服务端 RunStore 中身份精确匹配的宿主启动卡，才允许配置选择后仍停留 {@code SELECT_DEFS}
+     * 直接进入筛选/启动；其余（含模型直调）一律只认执行步骤。
+     */
+    private ToolPreflightService.ExportStepPolicy exportStepPolicy(String runId, PendingToolCall pending) {
+        return ExportStartForm.isHostLaunchPending(this.store, runId, pending)
+                ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
+                : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
+    }
+
     private String applyConfirmedExportInput(String runId, PendingToolCall pending, AiContext context) {
         if (!AiToolNames.START_EXPORT.equals(pending.getName())
                 || !PendingToolCall.APPROVED.equals(pending.getStatus())) {
@@ -3207,7 +3218,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (this.preflight == null) {
                 pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
             } else {
-                this.preflight.refreshConfirmedExport(pending, context, confirmed);
+                this.preflight.refreshConfirmedExport(pending, context, confirmed,
+                        exportStepPolicy(runId, pending));
             }
             return null;
         } catch (RuntimeException ex) {
@@ -4937,7 +4949,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         ToolPreflightService.PreflightReport fresh;
         try {
-            fresh = this.preflight.inspect(pending.getName(), pending.getArguments(), context);
+            fresh = this.preflight.inspect(pending.getName(), pending.getArguments(), context,
+                    exportStepPolicy(runId, pending));
         } catch (RuntimeException ex) {
             log.error("failed to recheck preflight report before execution (not executed; reconfirmation required) runId={} tool={} toolCallId={}", runId,
                     pending.getName(), pending.getToolCallId(), ex);

@@ -52,9 +52,29 @@ class DefinitionSelectionFormDefaultTest {
         assertThat(specified.path("type").asText()).isEqualTo("multi_select");
     }
 
+    @Test
+    void persistedExplicitEmptySelectionYieldsEmptyDefault() throws Exception {
+        DefinitionCatalog catalog = () -> List.of(
+                new SlotDefinition("DEF_1", "配置 1", List.of()),
+                new SlotDefinition("DEF_2", "配置 2", List.of()));
+        RunStore store = mock(RunStore.class);
+        when(store.pendingsLenient(anyString())).thenReturn(List.of());
+        DefinitionSelectionForm form = new DefinitionSelectionForm(store, mock(RunRegistry.class), mock(ConfirmGate.class),
+                new MessageJsonCodec(), new AiProperties(), catalog);
+
+        JsonNode field = selectedField(form, new TaskSlots("EXPORT", List.of(), false, true));
+
+        assertThat(field.path("options")).hasSize(2);
+        assertThat(field.path("defaultValue")).as("an explicitly cleared selection must stay empty").isEmpty();
+    }
+
     private JsonNode selectedField(DefinitionSelectionForm form, List<String> defCodes) throws Exception {
+        return selectedField(form, new TaskSlots("EXPORT", defCodes));
+    }
+
+    private JsonNode selectedField(DefinitionSelectionForm form, TaskSlots slots) throws Exception {
         Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", defCodes).toMap());
+        extra.put(TaskSlots.EXTRA_KEY, slots.toMap());
         extra.put("pageId", "export");
         extra.put("selectionSynced", true);
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE", extra);

@@ -7,7 +7,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { PAGE_READY_TIMEOUT_MS, executeFrontendTool } from '@/utils/frontend-tools'
-import { useWorkspaceStore } from '@/stores/workspace'
+import { registerPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { useTaskStore } from '@/stores/task'
 import { resetAiTestState } from './ai-fixtures'
 
@@ -22,6 +22,10 @@ beforeEach(() => {
   setActivePinia(createPinia())
   resetAiTestState()
   push.mockClear()
+  registerPageHandler('export.nextStep', async () => 'ok')
+  registerPageHandler('import.nextStep', async () => 'ok')
+  registerPageHandler('export.taskDetailReady', () => true)
+  registerPageHandler('import.taskDetailReady', () => true)
 })
 
 function enter(pageId: 'tasks' | 'export' | 'import', taskId: number | null = null): void {
@@ -41,7 +45,7 @@ function enter(pageId: 'tasks' | 'export' | 'import', taskId: number | null = nu
 }
 
 describe('A-01 / A-02：同页同参幂等直返（push 0 次）', () => {
-  it('无 taskId：已在目标页 ⇒ ok + 「已在目标页」', async () => {
+  it('无 taskId：已在目标页 ⇒ ok + 「已打开目标页面」', async () => {
     enter('export')
     const execution = await executeFrontendTool({
       name: 'navigate_to',
@@ -50,11 +54,11 @@ describe('A-01 / A-02：同页同参幂等直返（push 0 次）', () => {
       budgetMs: 5_000
     })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已在目标页')
+    expect(execution.result).toContain('已打开目标页面')
     expect(push).toHaveBeenCalledTimes(0)
   })
 
-  it('带 taskId 且已绑定该任务 ⇒ ok + 「任务 #579 已绑定」', async () => {
+  it('带 taskId 且已绑定该任务 ⇒ ok + 「已打开任务 #579」', async () => {
     enter('export', 579)
     const execution = await executeFrontendTool({
       name: 'navigate_to',
@@ -63,8 +67,8 @@ describe('A-01 / A-02：同页同参幂等直返（push 0 次）', () => {
       budgetMs: 5_000
     })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已在目标页')
-    expect(execution.result).toContain('任务 #579 已绑定')
+    expect(execution.result).toContain('已打开任务 #579')
+    expect(execution.result).not.toContain('已绑定')
     expect(push).toHaveBeenCalledTimes(0)
   })
 })
@@ -85,7 +89,7 @@ describe('A-03：同页但任务不同 ⇒ 不直返，正常派发', () => {
       await vi.advanceTimersByTimeAsync(PAGE_READY_TIMEOUT_MS + 500)
       const execution = await pending
       expect(push).toHaveBeenCalledTimes(1)
-      expect(execution.result).not.toContain('已在目标页')
+      expect(execution.result).not.toContain('已打开任务 #579')
     } finally {
       vi.useRealTimers()
     }
@@ -134,7 +138,7 @@ describe('A-05：同 run 同参去重（第二次回执「本轮已执行过」�
     })
     const first = await call()
     expect(first.outcome).toBe('ok')
-    expect(first.code).toBe('UI_ALREADY_ON_PAGE')
+    expect(first.result).toBe('已打开目标页面')
 
     const second = await call()
     expect(second.result).toContain('本轮已执行过')

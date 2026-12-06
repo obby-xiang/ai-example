@@ -114,7 +114,7 @@ describe('L-69-② 错误卡（error-card.ts）随语言，detail 不被翻译',
     expect(buildErrorCard('content_filter', 'blocked')?.title).toBe('Content blocked by safety policy')
     expect(buildErrorCard('context_length_exceeded', 'too long')?.title).toBe('Context length exceeded')
     expect(buildErrorCard('AI_RUN_FAILED', 'boom')).toMatchObject({
-      variant: 'generic', title: 'Something went wrong this turn', action: '', guide: ''
+      variant: 'generic', title: 'This round did not finish', action: '', guide: ''
     })
   })
 

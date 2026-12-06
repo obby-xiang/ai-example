@@ -119,6 +119,24 @@ export interface TaskOverview {
     files: TaskFile[]
 }
 
+/**
+ * 读取任务是否已持久化过配置项选择（`settingsJson.selectionInitialized`）。
+ *
+ * 只反映服务端事实；非空条目本身也代表已持久化，由调用方一并判断。
+ */
+export function readSelectionInitialized(task: Pick<Task, 'settingsJson'>): boolean {
+  if (!task.settingsJson) {
+    return false
+  }
+  try {
+    const parsed = JSON.parse(task.settingsJson) as { selectionInitialized?: unknown }
+    return parsed.selectionInitialized === true
+  } catch (error) {
+    logCaughtError(error, 'types/task.ts:150')
+    return false
+  }
+}
+
 /** 读取任务级设置里的导入模式。 */
 export function readImportMode(task: Pick<Task, 'settingsJson'>): ImportMode | null {
     if (!task.settingsJson) {

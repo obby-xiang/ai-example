@@ -249,7 +249,7 @@ public class TaskService {
             return Optional.empty();
         }
         Task existing = found.get();
-        Map<String, Object> settings = readCreateSettings(existing);
+        Map<String, Object> settings = readSettings(existing);
         List<String> continuationRuns = continuationRuns(settings, existing.getId());
         boolean eligible = isContinuationEligible(existing, type, normalizedTitle);
         if (continuationRuns.contains(runToken)) {
@@ -302,7 +302,7 @@ public class TaskService {
         return task.getType() == type && normalizeCreateName(task.getTitle()).equals(normalizedTitle);
     }
 
-    private Map<String, Object> readCreateSettings(Task task) {
+    private Map<String, Object> readSettings(Task task) {
         if (StringUtils.isBlank(task.getSettingsJson())) {
             return new LinkedHashMap<>();
         }
@@ -312,14 +312,14 @@ public class TaskService {
                     });
             if (settings == null) {
                 throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
-                        "Task settings are unreadable; the creation slot cannot be reused safely");
+                        "Task settings are unreadable; the task cannot be updated safely");
             }
             return settings;
         } catch (CodedIllegalStateException ex) {
             throw ex;
         } catch (Exception ex) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
-                    "Task settings are unreadable; the creation slot cannot be reused safely", ex);
+                    "Task settings are unreadable; the task cannot be updated safely", ex);
         }
     }
 
@@ -461,6 +461,8 @@ public class TaskService {
         // 选择变更会回落权威步骤，终态任务上做这件事等于把已结束的任务重新拉回向导。
         // 只拦"选择变更"，不改在途作业语义（FAILED/ACTIVE 照旧）。
         assertTaskNotFinalized(task);
+        // 设置不可解析时先失败：选择初始化事实必须与其他设置键同源，不能丢弃后重建。
+        Map<String, Object> settings = readSettings(task);
 
         // Remove items not in new selection
         if (!defCodes.isEmpty()) {
@@ -487,6 +489,13 @@ public class TaskService {
         // IMPORT=UPLOAD。导入序列里没有 SELECT_DEFS；写成它会让 AI 上下文按
         // task:IMPORT/SELECT_DEFS 刷新，该步不披露 select_definitions 与表格工具。
         task.setCurrentStep(TaskSteps.first(task.getType()));
+        settings.put("selectionInitialized", true);
+        try {
+            task.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
+        } catch (Exception ex) {
+            throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
+                    "Could not serialize the selection initialization marker", ex);
+        }
         // 必须先 flush 再 refresh：refresh 会以库里的状态覆盖内存，未 flush 的改动会被丢弃；
         // flush 后 refresh 仍按原意重读 EAGER 的 items 快照。
         task = taskRepository.saveAndFlush(task);

@@ -92,6 +92,10 @@ public final class FormIssueCodes {
 	public static final String RESULT_SCHEMA_UNAVAILABLE = "RESULT_SCHEMA_UNAVAILABLE";
 	public static final String RESULT_TOO_LARGE = "RESULT_TOO_LARGE";
 	public static final String RESULT_UNKNOWN_FIELD = "RESULT_UNKNOWN_FIELD";
+	/**
+	 * 选择用途的展示快照形状/编码对应不合法（不是表单字段）。
+	 */
+	public static final String RESULT_DISPLAY_SNAPSHOT_INVALID = "RESULT_DISPLAY_SNAPSHOT_INVALID";
 	public static final String VALUE_REQUIRED_MISSING = "VALUE_REQUIRED_MISSING";
 	public static final String VALUE_TYPE_MISMATCH = "VALUE_TYPE_MISMATCH";
 	public static final String VALUE_TOO_LONG = "VALUE_TOO_LONG";

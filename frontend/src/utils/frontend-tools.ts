@@ -1127,8 +1127,8 @@ function taskDetailNotReady(label: string | null, taskId: number | string): Fron
         code: 'UI_PAGE_NOT_READY',
         result: formatUiReceipt({
             tool: label === null ? '任务向导' : `${label}向导`,
-            conclusion: `页面已打开、任务 #${taskId} 已绑定，但任务详情在等待上界内仍未应用（选中的配置项 / 查询条件 / 步骤尚未恢复）`,
-            reason: '详情读取慢或读取失败，此时页面上的勾选集为空；路由已经落位，无需重新导航',
+            conclusion: `已打开任务 #${taskId}，但详情仍在加载（选中的配置项 / 查询条件 / 步骤尚未恢复）`,
+            reason: '详情读取慢或读取失败，此时页面上的勾选集为空；路由已经落位，本轮不要重复导航',
             next: '本轮不要再设置条件或推进步骤；请稍后重试或提示用户手动打开该任务'
         })
     })
@@ -1150,7 +1150,7 @@ function restoreTaskWaitResult(
         return makeExecution({
             outcome: 'ok',
             availability: 'available',
-            result: `${message}（页面已就绪，任务 #${taskId} 已绑定且详情已加载；类型以服务端为准：${label}任务）`
+            result: `已打开任务 #${taskId}`
         })
     }
     if (wait.pageReady && wait.taskBound) {
@@ -1202,7 +1202,7 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
             outcome: 'ok',
             availability: 'available',
             code: 'UI_ALREADY_ON_PAGE',
-            result: `已在任务 #${taskId} 的${label}向导（任务 #${taskId} 已绑定），这一步不用再做。`
+            result: `已打开任务 #${taskId}`
         })
     }
     const outcome = await dispatchUiEvent({type: 'restore_task', taskId, taskType}, lifetime)
@@ -1285,11 +1285,10 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
         if (intent.taskId !== null && !wait.detailReady) {
             return taskDetailNotReady(taskLabel, intent.taskId)
         }
-        const bound = intent.taskId === null ? '' : `，任务 #${intent.taskId} 已绑定`
         return makeExecution({
             outcome: 'ok',
             availability: 'available',
-            result: `已在目标页（${page}）${bound}，无需重复导航。`
+            result: intent.taskId === null ? '已打开目标页面' : `已打开任务 #${intent.taskId}`
         })
     }
     const event: UiEvent = intent.taskId === null
@@ -1309,11 +1308,10 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
         ? {pageReady: await waitForPageReady(page), taskBound: true, detailReady: true}
         : await waitForTaskBound(page, intent.taskId)
     if (wait.pageReady && wait.taskBound && wait.detailReady) {
-        const bound = intent.taskId === null ? '' : `，任务 #${intent.taskId} 已绑定`
         return makeExecution({
             outcome: 'ok',
             availability: 'available',
-            result: `${outcome.message}（页面已就绪${bound}，可继续执行本页动作）${correction}`
+            result: (intent.taskId === null ? '已打开目标页面' : `已打开任务 #${intent.taskId}`) + correction
         })
     }
     if (wait.pageReady && wait.taskBound && intent.taskId !== null) {
@@ -1884,7 +1882,7 @@ async function runUiEventAction(
         return makeExecution({
             outcome: 'ok',
             availability: 'available',
-            result: wait.kind === 'ready' ? `${outcome.message}（页面已就绪，可继续执行本页动作）` : outcome.message
+            result: outcome.message
         })
     } catch (error) {
         logCaughtError(error, 'frontend-tool:execute')

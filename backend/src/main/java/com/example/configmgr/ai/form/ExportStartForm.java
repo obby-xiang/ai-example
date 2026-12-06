@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -78,7 +79,7 @@ public class ExportStartForm extends HostForm {
                 return ParkResult.NOT_DUE;
             }
             Task task = this.taskService.findById(taskId);
-            if (!isExportReady(task)) {
+            if (!isExportReady(task, definitionSelectionCompleted)) {
                 return ParkResult.NOT_DUE;
             }
             List<PendingToolCall> pendings = this.store.pendings(runId);
@@ -93,7 +94,11 @@ public class ExportStartForm extends HostForm {
             }
             String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
                     "{\"taskId\":\"" + taskId + "\"}", context);
-            ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context);
+            ToolPreflightService.ExportStepPolicy policy = definitionSelectionCompleted
+                    ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
+                    : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
+            ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments,
+                    context, policy);
             if (!report.pass()) {
                 log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
                         report.failures().stream().map(ToolPreflightService.PreflightReport.Check::code).toList());
@@ -134,19 +139,60 @@ public class ExportStartForm extends HostForm {
             return ParkResult.NOT_DUE;
         }
         Long taskId = context.getTaskId();
-        this.taskService.selectDefs(taskId, defCodes);
-        Task export = this.taskService.goToStep(taskId, TaskSteps.EXPORT);
-        if (export == null) {
-            throw new IllegalStateException("Task step transition returned no task after definition selection");
+        Task selected = this.taskService.selectDefs(taskId, defCodes);
+        if (selected == null) {
+            throw new IllegalStateException("Task selection returned no task after definition selection");
         }
-        AiContext exportContext = AiContext.of(context.getPage(), export.getType().name(), export.getCurrentStep(),
-                export.getId(), export.getStatus().name(), context.getExtra());
-        return parkIfDueAtExportResult(runId, exportContext, history, true);
+        // 作业尚未创建：任务保持 SELECT_DEFS，由 JobService 在真实启动后再写 EXPORT。
+        AiContext selectContext = AiContext.of(context.getPage(), selected.getType().name(),
+                selected.getCurrentStep(), selected.getId(), selected.getStatus().name(), context.getExtra());
+        return parkIfDueAtExportResult(runId, selectContext, history, true);
     }
 
-    private static boolean isExportReady(Task task) {
-        return task != null && task.getType() == Task.TaskType.EXPORT && TaskSteps.isExportExecutionStep(task.getCurrentStep())
-                && CollectionUtils.isNotEmpty(task.getItems());
+    /**
+     * 宿主身份：只有服务端 RunStore 中精确匹配本次 run/task 的 {@code host-start-export-<run>-<task>}
+     * 确认条目，才允许 SELECT_DEFS 步骤下的窄放行；前缀相近或仅任务号相同都不算。
+     *
+     * <p>权威条目必须用 {@link RunStore#pending(String, String)} 按精确 toolCallId 读取；读回后
+     * 完整核验 stored 自身的 id/name/kind/arguments.taskId，并与此处传入的目标逐项一致。
+     * 批准后执行复核仍走同一判据（不因 status=APPROVED 放宽）。
+     */
+    public static boolean isHostLaunchPending(RunStore store, String runId, PendingToolCall pending) {
+        if (store == null || StringUtils.isBlank(runId) || pending == null
+                || !AiToolNames.START_EXPORT.equals(pending.getName())
+                || !PendingToolCall.KIND_CONFIRM.equals(pending.getKind())) {
+            return false;
+        }
+        JsonNode arguments = parseJson(pending.getArguments());
+        Long taskId = JsonValues.longValueExact(arguments == null ? null : arguments.get("taskId"));
+        if (taskId == null) {
+            return false;
+        }
+        String expected = toolCallId(runId, taskId);
+        if (!expected.equals(pending.getToolCallId())) {
+            return false;
+        }
+        PendingToolCall stored = store.pending(runId, expected);
+        if (stored == null
+                || !expected.equals(stored.getToolCallId())
+                || !AiToolNames.START_EXPORT.equals(stored.getName())
+                || !PendingToolCall.KIND_CONFIRM.equals(stored.getKind())) {
+            return false;
+        }
+        JsonNode storedArguments = parseJson(stored.getArguments());
+        Long storedTaskId = JsonValues.longValueExact(
+                storedArguments == null ? null : storedArguments.get("taskId"));
+        return storedTaskId != null && storedTaskId.equals(taskId);
+    }
+
+    private static boolean isExportReady(Task task, boolean definitionSelectionCompleted) {
+        if (task == null || task.getType() != Task.TaskType.EXPORT || CollectionUtils.isEmpty(task.getItems())) {
+            return false;
+        }
+        if (TaskSteps.isExportExecutionStep(task.getCurrentStep())) {
+            return true;
+        }
+        return definitionSelectionCompleted && TaskSteps.SELECT_DEFS.equals(task.getCurrentStep());
     }
 
     public static boolean hasContinuationIntent(List<PendingToolCall> pendings, Long taskId) {

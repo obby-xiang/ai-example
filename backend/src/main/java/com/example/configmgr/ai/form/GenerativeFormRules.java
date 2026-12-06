@@ -236,6 +236,22 @@ public final class GenerativeFormRules {
 
     public static final int MAX_FORM_CHARS = 8000;
 
+    /**
+     * 选择用途提交值的展示快照键；不是表单字段，只做展示。
+     */
+    private static final String DISPLAY_SNAPSHOT_KEY = "definitionDisplaySnapshot";
+
+    /**
+     * 展示快照沿用配置定义实体的既有列宽，不新增业务上限。
+     */
+    private static final int SNAPSHOT_CODE_MAX_CHARS = 64;
+
+    private static final int SNAPSHOT_NAME_MAX_CHARS = 128;
+
+    private static final int SNAPSHOT_LEVEL_MAX_CHARS = 16;
+
+    private static final int SNAPSHOT_DESCRIPTION_MAX_CHARS = 512;
+
     public static final int MAX_RESULT_CHARS = 8000;
 
     /**
@@ -433,16 +449,24 @@ public final class GenerativeFormRules {
                             + "出现此情形说明入参在挂起后被改动"));
             return issues;
         }
+        boolean selection = PURPOSE_SELECT_DEFINITIONS.equals(FormPurposes.resolve(form));
         int size = values.toString().length();
         if (size > MAX_RESULT_CHARS) {
             issues.add(FormIssue.form(FormIssueCodes.RESULT_TOO_LARGE,
                     "回灌结果过大：" + size + " 字符（上限 " + MAX_RESULT_CHARS + "）"));
         }
         for (String name : names(values)) {
+            if (selection && DISPLAY_SNAPSHOT_KEY.equals(name)) {
+                // 展示元数据只在选择用途放行；业务校验仍只认 defCodes。
+                continue;
+            }
             if (!fields.get().containsKey(name)) {
                 issues.add(FormIssue.form(FormIssueCodes.RESULT_UNKNOWN_FIELD,
                         "未知字段：" + name + "（表单字段：" + String.join(", ", fields.get().keySet()) + "）"));
             }
+        }
+        if (selection) {
+            issues.addAll(displaySnapshotIssues(values));
         }
         for (Map.Entry<String, JsonNode> entry : fields.get().entrySet()) {
             String key = entry.getKey();
@@ -463,6 +487,76 @@ public final class GenerativeFormRules {
             issues.addAll(valueIssues(key, field, value, required, values));
         }
         return issues;
+    }
+
+    /**
+     * 选择用途的展示快照：与 {@code defCodes} 等长、顺序一致，每项只含
+     * {@code code/name/level/description} 四个文本字段；空/缺省视为"没有快照"，不报错。
+     */
+    private static List<FormIssue> displaySnapshotIssues(JsonNode values) {
+        JsonNode snapshot = values.get(DISPLAY_SNAPSHOT_KEY);
+        if (snapshot == null || snapshot.isNull()) {
+            return List.of();
+        }
+        JsonNode defCodes = values.get("defCodes");
+        if (!snapshot.isArray() || defCodes == null || !defCodes.isArray()) {
+            return List.of(snapshotInvalid("definitionDisplaySnapshot 必须是数组，并与 defCodes 一一对应"));
+        }
+        List<FormIssue> issues = new ArrayList<>();
+        if (snapshot.size() != defCodes.size()) {
+            issues.add(snapshotInvalid("definitionDisplaySnapshot 条目数必须与 defCodes 一致"));
+            return issues;
+        }
+        for (int index = 0; index < snapshot.size(); index++) {
+            JsonNode item = snapshot.get(index);
+            if (!item.isObject()) {
+                issues.add(snapshotInvalid("definitionDisplaySnapshot 第 " + (index + 1) + " 条必须是对象"));
+                continue;
+            }
+            issues.addAll(snapshotItemIssues(item, defCodes.get(index), index));
+        }
+        return issues;
+    }
+
+    private static List<FormIssue> snapshotItemIssues(JsonNode item, JsonNode expectedCode, int index) {
+        List<FormIssue> issues = new ArrayList<>();
+        String where = "definitionDisplaySnapshot 第 " + (index + 1) + " 条";
+        if (!item.has("code") || !item.has("name") || !item.has("level") || !item.has("description")
+                || item.size() != 4) {
+            issues.add(snapshotInvalid(where + "必须只含 code/name/level/description 四个字段"));
+            return issues;
+        }
+        String code = snapshotText(item.get("code"), SNAPSHOT_CODE_MAX_CHARS, where + ".code", issues);
+        snapshotText(item.get("name"), SNAPSHOT_NAME_MAX_CHARS, where + ".name", issues);
+        String level = snapshotText(item.get("level"), SNAPSHOT_LEVEL_MAX_CHARS, where + ".level", issues);
+        snapshotText(item.get("description"), SNAPSHOT_DESCRIPTION_MAX_CHARS, where + ".description", issues);
+        if (code != null && StringUtils.isBlank(code)) {
+            issues.add(snapshotInvalid(where + ".code 不得为空"));
+        }
+        if (level != null && StringUtils.isBlank(level)) {
+            issues.add(snapshotInvalid(where + ".level 不得为空"));
+        }
+        String expected = expectedCode != null && expectedCode.isTextual() ? expectedCode.asText() : null;
+        if (code != null && !code.equals(expected)) {
+            issues.add(snapshotInvalid(where + ".code 与 defCodes 第 " + (index + 1) + " 项不一致"));
+        }
+        return issues;
+    }
+
+    private static String snapshotText(JsonNode node, int maxChars, String where, List<FormIssue> issues) {
+        if (node == null || !node.isTextual()) {
+            issues.add(snapshotInvalid(where + " 必须是文本"));
+            return null;
+        }
+        String text = node.asText();
+        if (text.length() > maxChars) {
+            issues.add(snapshotInvalid(where + " 过长：" + text.length() + " 字符（上限 " + maxChars + "）"));
+        }
+        return text;
+    }
+
+    private static FormIssue snapshotInvalid(String message) {
+        return FormIssue.form(FormIssueCodes.RESULT_DISPLAY_SNAPSHOT_INVALID, message);
     }
 
     // ── purpose 专属的表单形状（2026-10-29 闭环批） ─────────────────────────

@@ -5,7 +5,7 @@
       v-bind="inline
       ? { 'data-testid': 'export-filter-inline' }
       : {
-        class: 'w-[min(680px,calc(100vw-32px))] rounded-[10px] border border-solid border-[#e3e6ea] p-[16px]',
+        class: 'w-[min(680px,calc(100vw-32px))] max-h-[calc(100vh-32px)] overflow-visible rounded-[10px] border border-solid border-[#e3e6ea] p-[16px]',
         'aria-labelledby': 'export-filter-launch-title',
         closedby: 'closerequest'
       }"
@@ -14,6 +14,7 @@
     <h1 v-if="!inline" id="export-filter-launch-title" class="pb-[12px] text-[16px] font-semibold text-[#1f2328]">
       {{ t('exportFilter.launchTitle') }}
     </h1>
+    <div v-if="!inline" ref="popperContainer" data-testid="export-filter-popper"></div>
     <ExportFilterForm
         v-if="inline"
         :key="`${activeRevision}:${schemaGeneration}`"
@@ -29,7 +30,14 @@
         @cancel="cancel"
     />
     <form v-else class="flex flex-col" @submit.prevent="submit">
-      <ExportFilterFields ref="fieldsRef" v-model="draft" :schema="activeSchema"/>
+      <div class="max-h-[calc(100vh-200px)] overflow-y-auto" data-testid="export-filter-scroll">
+        <ExportFilterFields
+            ref="fieldsRef"
+            v-model="draft"
+            :schema="activeSchema"
+            :append-to="popperContainer ?? 'body'"
+        />
+      </div>
       <p
           v-if="visibleLaunchError !== ''"
           class="pt-[10px] text-[12.5px] text-[#c0392b]"
@@ -107,6 +115,7 @@ const emit = defineEmits<{
 
 const {t} = useI18n()
 const dialogRef = ref<HTMLDialogElement | null>(null)
+const popperContainer = ref<HTMLElement | null>(null)
 const fieldsRef = ref<InstanceType<typeof ExportFilterFields> | null>(null)
 const draft = ref<ExportFilterItemInput[]>(props.currentValues.map((item) => ({
   defCode: item.defCode,

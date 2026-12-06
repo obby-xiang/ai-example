@@ -343,7 +343,7 @@ export interface AiHistoryMessage extends MessageTruncationFields {
     target?: Record<string, unknown>
     /**
      * 已结算工具仍保留的预检**展示摘要**（后端在挂起写点与终态写点同源落进 toolCallStates，
-     * `/history` 原样透出）。只含 target / impact / conditionSummary / publishMode；
+     * `/history` 原样透出）。只含 target / impact / configSummary / conditionSummary / publishMode；
      * `checks` / `reportHash` 属内部预检明细，不从历史新暴露。
      *
      * 缺省 = 旧载荷 / 无预检的工具 ⇒ 卡头回落工具名；同 entryId 重写时后端保证只增不减。

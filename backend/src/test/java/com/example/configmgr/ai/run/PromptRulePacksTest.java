@@ -81,4 +81,14 @@ class PromptRulePacksTest {
         assertThat(yamlSource.version()).isEqualTo("2026-12-04.1");
     }
 
+    @Test
+    void navigationSuccessRulesKeepQuietAndAllowOnlyOpenedTask() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.NAVIGATE_TO));
+
+        assertThat(rules).contains("打开/恢复成功后即收尾")
+                .contains("不描述页面、绑定、详情或恢复过程")
+                .contains("最多一句“已打开任务 #N”")
+                .doesNotContain("页面、任务绑定与详情就绪后即可收尾");
+    }
+
 }

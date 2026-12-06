@@ -812,34 +812,33 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
     // D-C8：默认折叠（v-show 隐藏；wrapper.text() 含隐藏文本，须看 style）
     expect(wrapper.find('[data-testid="reasoning-body-a-1:reasoning-0"]').attributes('style')).toContain('display: none')
     const toggle = wrapper.find('[data-testid="reasoning-toggle-a-1:reasoning-0"]')
-    // R-165 S2：思考卡对齐 demo v7 `.reason` —— 卡容器 bg-#f6f7f9/1px #e3e6ea/圆角 10；
-    // 卡头 = 圆环图标 +「思考过程」12.4px#57606a + chevron；字数与展开/收起文字已清退；
-    // 展开体 = 左竖线 border-l-2 #e3e6ea + pl-10px/pr-11px/pb-10px，正文 12.6px/1.7/#57606a。
+    // 思考卡：卡容器 bg-#f6f7f9 / 1px #e3e6ea / 圆角 10；卡头 = svg 图标 +「思考过程」12px；
+    // 展开体 = 左竖线 border-l-2 #e3e6ea + px-10px/pb-10px，正文 12.6px/1.7/#57606a。
     expect(toggle.element.tagName).toBe('BUTTON')
-    expect(toggle.classes()).toEqual(expect.arrayContaining(['flex', 'items-center', 'gap-[8px]', 'px-[10px]', 'py-[7px]', 'border-0', 'bg-transparent']))
+    expect(toggle.classes()).toEqual(expect.arrayContaining(['flex', 'items-center', 'gap-[6px]', 'px-[10px]', 'py-[8px]', 'border-0', 'bg-transparent']))
     const rcard = toggle.element.parentElement as HTMLElement
     expect(rcard.className).toContain('bg-[#f6f7f9]')
     expect(rcard.className).toContain('rounded-[10px]')
     expect(rcard.className).toContain('border-[#e3e6ea]')
     const ric = toggle.element.firstElementChild as HTMLElement
-    // R-166 口径⑦：思考卡字形由 demo 的 `✦`(U+2726) 改 `⋆`(U+22C6) —— 原字落在本批 emoji
-    // 复扫的判废区间（U+2600-27BF）内，改取同形数学星号；同时锁"字形面零 emoji 码位"。
-    expect(ric.textContent).toBe('⋆')
-    expect(ric.textContent).not.toMatch(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u)
-    expect(ric.className).toContain('border-[1.2px]')
-    expect(ric.className).toContain('border-solid') // preflight 关闭：环须显式 solid（R-165 S1 §5①）
-    expect(ric.className).toContain('rounded-[50%]')
-    expect(ric.className).toContain('w-[15px]')
+    expect(ric.tagName).toBe('SPAN')
+    expect(ric.querySelector('svg')).not.toBeNull()
+    expect(ric.className).toContain('h-[24px]')
+    expect(ric.className).toContain('w-[24px]')
+    expect(ric.textContent).toBe('')
     expect(toggle.text()).toContain('思考过程')
     expect(toggle.text()).not.toContain('共 13 字')
     expect(toggle.text()).not.toContain('点击展开')
     const rsum = wrapper.find('[data-testid="reasoning-title-a-1:reasoning-0"]')
-    expect(rsum.classes()).toEqual(expect.arrayContaining(['text-[12.4px]', 'text-[#57606a]']))
-    expect(toggle.find('.tchev').exists()).toBe(true) // chevron（R-165 S5c 起旋转由 [&.is-open]:rotate-90 工具类承载）
+    expect(rsum.classes()).toEqual(expect.arrayContaining(['text-[12px]', 'text-[#57606a]']))
+    expect(toggle.findAll('svg')).toHaveLength(2) // 思考图标 + chevron
     await toggle.trigger('click')
+    const expandedToggle = wrapper.find('[data-testid="reasoning-toggle-a-1:reasoning-0"]')
+    expect(expandedToggle.attributes('aria-expanded')).toBe('true')
+    expect(expandedToggle.findAll('svg')[1]!.classes()).toContain('rotate-90')
     expect(wrapper.find('[data-testid="reasoning-body-a-1:reasoning-0"]').attributes('style') ?? '').not.toContain('display: none')
     const rbody = wrapper.find('[data-testid="reasoning-body-a-1:reasoning-0"]')
-    expect(rbody.classes()).toEqual(expect.arrayContaining(['pl-[10px]', 'pr-[11px]', 'pb-[10px]', 'border-l-2', 'border-solid', 'border-[#e3e6ea]']))
+    expect(rbody.classes()).toEqual(expect.arrayContaining(['px-[10px]', 'pb-[10px]', 'border-l-2', 'border-solid', 'border-[#e3e6ea]']))
     expect(wrapper.find('[data-testid="reasoning-toggle-a-1:reasoning-0"]').text()).not.toContain('点击收起')
     wrapper.unmount()
 
@@ -4955,14 +4954,16 @@ describe('R-165 S4：常驻操作行 / 用户长消息折叠 / 间距分派 / �
     const wrapper = await mountPanel([msg])
     const head = wrapper.find('[data-testid="reasoning-toggle-a-1:reasoning-0"]')
     expect(head.exists()).toBe(true)
-    expect(head.find('.tchev').exists()).toBe(true) // 卡头折叠机制保留
+    expect(head.attributes('aria-expanded')).toBe('false') // 卡头折叠机制保留
     await head.trigger('click')
+    expect(wrapper.get('[data-testid="reasoning-toggle-a-1:reasoning-0"]').attributes('aria-expanded')).toBe('true')
     const body = wrapper.find('[data-testid="reasoning-body-a-1:reasoning-0"]')
     expect(body.exists()).toBe(true)
     const scroll = wrapper.find('[data-testid="reasoning-scroll-a-1:reasoning-0"]')
     expect(scroll.exists()).toBe(true)
-    expect(scroll.classes()).toEqual(expect.arrayContaining(['max-h-[min(280px,35vh)]', 'overflow-y-auto', 'whitespace-pre-wrap', 'break-words']))
+    expect(scroll.classes()).toEqual(expect.arrayContaining(['md-body', 'max-h-[min(280px,35vh)]', 'overflow-y-auto', 'break-words']))
     expect(scroll.classes()).not.toContain('whitespace-nowrap')
+    expect(scroll.find('p').exists()).toBe(true)
     expect(scroll.attributes('style')).toBeUndefined() // 零行内 style
     expect(scroll.text()).toContain('想很久')
     // 无二次折叠钮（展开体不再出现「显示更多 / 展开全高」）
@@ -5450,7 +5451,7 @@ describe('R-165 S5c：错误卡族（三变体分派 + 内联位置 + 动作钮�
     expect(buildErrorCard('context_length_exceeded', '超限')).toMatchObject({
       variant: 'context', title: '上下文长度超限', action: '开新会话', detail: '超限'
     })
-    expect(buildErrorCard('AI_RUN_FAILED', 'boom')).toMatchObject({ variant: 'generic', title: '本轮出错', action: '', guide: '' })
+    expect(buildErrorCard('AI_RUN_FAILED', 'boom')).toMatchObject({ variant: 'generic', title: '本轮未完成', action: '', guide: '' })
   })
 
   it('A10 新 9 码 + 派生码 + key 码都有专属卡（不再是未分类通用卡），码仍保留在 card.code', async () => {
@@ -6947,6 +6948,141 @@ describe('Task 5 fixed export filter confirmation', () => {
     })
     expect(store.messages[0]!.stopped).not.toBe(true)
     consoleError.mockRestore()
+    wrapper.unmount()
+  })
+})
+
+// ── #14 思考正文复用 Markdown 管线 ───────────────────────────────────────────
+
+describe('#14 思考正文复用 Markdown 管线', () => {
+  function reasoningMessage(
+    id: string,
+    text: string,
+    partStreaming: boolean,
+    messageStreaming: boolean
+  ): ChatMessage {
+    const message = buildMessage(
+      [{kind: 'reasoning', seg: 1, text, streaming: partStreaming}],
+      null,
+      messageStreaming
+    )
+    message.id = id
+    return message
+  }
+
+  async function mountReasoning(
+    id: string,
+    text: string,
+    partStreaming: boolean,
+    messageStreaming: boolean
+  ): Promise<ReturnType<typeof mount>> {
+    const wrapper = await mountPanel([reasoningMessage(id, text, partStreaming, messageStreaming)])
+    await wrapper.get(`[data-testid="reasoning-toggle-${id}:reasoning-1"]`).trigger('click')
+    await wrapper.vm.$nextTick()
+    return wrapper
+  }
+
+  function bodyOf(wrapper: ReturnType<typeof mount>, id: string) {
+    return wrapper.get(`[data-testid="reasoning-scroll-${id}:reasoning-1"]`)
+  }
+
+  it('#14 思考正文渲染粗体、行内代码、围栏代码与列表', async () => {
+    const text = '**粗体** 与 `行内`\n\n- 项一\n- 项二\n\n```js\nconst a = 1\n```'
+    const wrapper = await mountReasoning('a-14-md', text, false, false)
+    const body = bodyOf(wrapper, 'a-14-md')
+    expect(body.find('strong').text()).toBe('粗体')
+    expect(body.findAll('code').some((code) => code.text() === '行内')).toBe(true)
+    expect(body.find('pre').exists()).toBe(true)
+    expect(body.get('pre').text()).toContain('const a = 1')
+    expect(body.findAll('li')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('#14 思考正文经 DOMPurify 净化且保留安全链接', async () => {
+    const text = '[正常](https://example.com) [恶意](javascript:alert(1))\n\n'
+      + '<script>alert(1)</script><img src="x" onerror="alert(1)"><iframe src="https://evil"></iframe>'
+    const wrapper = await mountReasoning('a-14-sanitize', text, false, false)
+    const body = bodyOf(wrapper, 'a-14-sanitize')
+    expect(body.find('a[href="https://example.com"]').exists()).toBe(true)
+    expect(body.find('script').exists()).toBe(false)
+    expect(body.find('iframe').exists()).toBe(false)
+    expect(body.find('img').attributes('onerror')).toBeUndefined()
+    expect(body.html()).not.toContain('onerror')
+    expect(body.html()).not.toContain('href="javascript:')
+    wrapper.unmount()
+  })
+
+  it('#14 思考正文标准 Markdown 换行：单换行不保留 pre-wrap', async () => {
+    const wrapper = await mountReasoning('a-14-newline', '第一行\n第二行', false, false)
+    const body = bodyOf(wrapper, 'a-14-newline')
+    expect(body.classes()).not.toContain('whitespace-pre-wrap')
+    expect(body.findAll('p')).toHaveLength(1)
+    expect(body.get('p').text().replace(/\s+/g, ' ')).toBe('第一行 第二行')
+    expect(body.findAll('br')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('#14 未闭合围栏在 part 流式时保持纯文本且不触发 Mermaid', async () => {
+    const text = '**粗体**\n```js\nconst a = 1\nconst b'
+    const wrapper = await mountReasoning('a-14-open', text, true, true)
+    const body = bodyOf(wrapper, 'a-14-open')
+    expect(body.find('strong').text()).toBe('粗体')
+    expect(body.html()).not.toContain('language-js')
+    expect(body.html()).not.toContain('hljs')
+    expect(body.html()).not.toContain('language-mermaid')
+    expect(body.find('.mmdc').exists()).toBe(false)
+    expect(body.text()).toContain('const b')
+    wrapper.unmount()
+  })
+
+  it('#14 part.streaming=false 时即使 message 在流式也按历史渲染', async () => {
+    const text = '```js\nconst a = 1\nconst b'
+    const wrapper = await mountReasoning('a-14-part-sealed', text, false, true)
+    const body = bodyOf(wrapper, 'a-14-part-sealed')
+    expect(body.find('pre').exists()).toBe(true)
+    expect(body.html()).toContain('language-js')
+    expect(body.text()).toContain('const a = 1')
+    wrapper.unmount()
+  })
+
+  it('#14 part.streaming=true 时即使 message 已收尾也按流式渲染', async () => {
+    const text = '**粗体**\n```js\nconst a = 1\nconst b'
+    const wrapper = await mountReasoning('a-14-part-live', text, true, false)
+    const body = bodyOf(wrapper, 'a-14-part-live')
+    expect(body.find('strong').text()).toBe('粗体')
+    expect(body.html()).not.toContain('language-js')
+    expect(body.html()).not.toContain('hljs')
+    expect(body.text()).toContain('const b')
+    wrapper.unmount()
+  })
+
+  it('#14 闭合 Mermaid 围栏复用既有源码块与登记管线', async () => {
+    const text = '```mermaid\ngraph TD; A-->B;\n```'
+    const wrapper = await mountReasoning('a-14-mermaid', text, false, false)
+    await flushPromises()
+    const body = bodyOf(wrapper, 'a-14-mermaid')
+    expect(body.find('.mmdc').exists()).toBe(true)
+    expect(body.text()).toContain('流程图')
+    wrapper.unmount()
+  })
+
+  it('#14 同一 75ms 窗口连续追加后，flush 末帧必须进入思考正文', async () => {
+    const wrapper = await mountReasoning('a-14-flush', '初始思考', true, true)
+    const part = useAiStore().messages
+      .find((message) => message.id === 'a-14-flush')?.parts
+      .find((item) => item.kind === 'reasoning')
+    if (part?.kind !== 'reasoning') throw new Error('reasoning part missing')
+
+    part.text += ' 第一次追加'
+    await wrapper.vm.$nextTick()
+    part.text += ' 第二次追加'
+    part.text += ' 第三次追加'
+
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+
+    expect(bodyOf(wrapper, 'a-14-flush').text()).toContain('第三次追加')
     wrapper.unmount()
   })
 })

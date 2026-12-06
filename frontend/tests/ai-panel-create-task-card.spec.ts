@@ -165,4 +165,36 @@ describe('create_task 确认卡：预检 target 无任务号 ⇒ 用「创建」
     expect(title).not.toContain('undefined')
     wrapper.unmount()
   })
+
+  it('创建卡用 configSummary/conditionSummary 覆盖裸 defCodes/conditions', async () => {
+    const wrapper = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-create-summary',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: JSON.stringify({
+          type: 'EXPORT',
+          title: '月报',
+          defCodes: ['MERP_HTAX_SS_140'],
+          conditions: {fields: [{fieldCode: 'taxCalcCommunityCode', operator: 'IN', value: ['0021']}]}
+        }),
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...CREATE_PREFLIGHT,
+          configSummary: 'MERP_HTAX_SS_140（税则配置）',
+          conditionSummary: '计税单元：0021'
+        } as unknown as ToolPreflight
+      })
+    ])
+
+    const rows = wrapper.get('[data-testid="gate-rows"]').text()
+    expect(rows).toContain('MERP_HTAX_SS_140（税则配置）')
+    expect(rows).toContain('计税单元：0021')
+    expect(rows).not.toContain('fieldCode')
+    expect(rows).not.toContain('taxCalcCommunityCode')
+  })
 })

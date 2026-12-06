@@ -54,8 +54,8 @@ import java.util.Set;
  * 两者都没有 ⇒ 交回模型路径，不猜页面；去重仍靠"同一任务只挂一次"的确定性
  * {@code toolCallId}（最后一条）；</li>
  * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号非空、权威步骤 {@code SELECT_DEFS}；</li>
- * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填，用户明确给出的配置替换默认项；
- * 未明确时默认选中完整目录；已知候选也必须显示，
+ * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填 —— 已持久化选择（含显式空集）
+ * 精确使用；尚未初始化时的非空候选精确预选；两者都不成立才默认选中完整目录。已知候选也必须显示，
  * 不再经 {@code select_definitions} 自动代选；{@code unavailable=true} 是读取失败，不得生成新表；</li>
  * <li><b>目录可枚举</b>：目录非空、可读，且条数不超过平铺上限
  * （{@link GenerativeFormRules#MAX_OPTIONS}）。空目录/读取失败/超上限一律<b>不生成残缺表单</b> ——
@@ -563,7 +563,8 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     /**
-     * 本批配置选择成功后，持久化最终选中集、在内部推进到 {@code EXPORT}，再挂起既有筛选启动卡。
+     * 本批配置选择成功后，持久化最终选中集并在任务仍停留于 {@code SELECT_DEFS} 时挂起既有筛选启动卡；
+     * 作业由确认后的真实启动创建，步骤也由 {@code JobService} 写入 {@code EXPORT}。
      * 不再要求模型或宿主另发一次 {@code confirm_step}；旧推进待决条目仍由原通道完成，避免重复推进。
      */
     public boolean parkAdvanceIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
@@ -636,18 +637,18 @@ public class DefinitionSelectionForm extends HostForm {
         if (hasIssued(runId, toolCallId(taskId))) {
             return Optional.empty();
         }
-        return buildArguments(taskId, slots.defCodes());
+        return buildArguments(taskId, slots.defCodes(), slots.selectionInitialized());
     }
 
     /**
      * 平铺多选的表单正文（<b>纯函数</b>）：选项就是 {@link DefinitionCatalog} 的配置项。
      *
-     * <p>{@code defaultValue} 取当前上下文的明确候选；未指定时取完整目录，不读取任务条目或手工页面默认规则；
-     * 不生成 {@code optionsFrom}（不需要 {@code dependsOn} 层级：选项平铺）。
+     * <p>{@code defaultValue}：已持久化选择（含显式空）精确使用；尚未初始化且候选非空时精确预选；
+     * 两者都不成立时取完整目录。不生成 {@code optionsFrom}（不需要 {@code dependsOn} 层级：选项平铺）。
      *
      * @return {@code empty} = 目录为空 / 不可枚举 / 超出平铺上限（<b>不得</b>下发空表或残表）
      */
-    private Optional<String> buildArguments(Long taskId, List<String> selectedCodes) {
+    private Optional<String> buildArguments(Long taskId, List<String> selectedCodes, boolean selectionInitialized) {
         List<SlotDefinition> definitions;
         try {
             definitions = this.catalog == null ? List.of() : this.catalog.list();
@@ -686,7 +687,8 @@ public class DefinitionSelectionForm extends HostForm {
         field.put("type", "multi_select");
         field.put("required", true);
         field.put("options", options);
-        List<String> defaults = CollectionUtils.isEmpty(selectedCodes) ? List.copyOf(seen) : List.copyOf(selectedCodes);
+        List<String> defaults = selectionInitialized || CollectionUtils.isNotEmpty(selectedCodes)
+                ? List.copyOf(selectedCodes) : List.copyOf(seen);
         field.put("defaultValue", defaults);
 
         Map<String, Object> form = new LinkedHashMap<>();
