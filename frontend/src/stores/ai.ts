@@ -726,13 +726,17 @@ function recordRunSeq(runSeqs: Record<string, string>, runId: string, seq: strin
 }
 
 /**
- * 本页签该 run **实际已应用**的最大帧序号（回放锚点）。
+ * 本页签该 run 的**已应用**最大帧序号（回放锚点的"已应用"部分）。
  *
  * <p>为什么不能用服务端 `runs/current.archiveMaxSeq`：那是"归档里最大的号"，不是"本页签收到的号"。
  * 刷新/重挂时以它当 `lastSeq`，服务端会跳过本端从未收到的 `suspended` / `confirm_request` /
  * `frontend_tool_request` —— 挂起卡恢复不出来、无卡的自动前端工具永远不执行（后端只能等超时）。
  * 本函数只回答"本页签确实处理过哪些帧"：`runSeq`（按 run 记录的应用台账，随镜像落盘）+ 各消息的
  * `appliedSeqs`（同一份事实的按消息视图，取最大值即可 —— 帧去重仍按单帧序号判定）。
+ *
+ * <p>**有效重放锚点 = 已应用 ∪ 持久历史完整物化**：`resumeSnapshotStream` 在入口再与
+ * {@link persistentMaterializedToolSeq} 取大。历史转录在工具段整批落盘时，该段 seq 之前的文本已完整
+ * 写入；只按"已应用"重放会把已物化的尾巴再追加一遍，并在工具段之后另起一段（C193-2）。
  *
  * @returns null = 本端锚点未知；调用方不得因此清空既有段或把旧请求帧当成首次执行
  */
@@ -747,6 +751,34 @@ function appliedSeqOfRun(runSeq: Record<string, string>, messages: ChatMessage[]
         }
     }
     return applied
+}
+
+/**
+ * 持久历史**完整物化**的重放边界（窄口径，只服务 `resumeSnapshotStream`）。
+ *
+ * <p>触发场景（C193-2）：镜像 `runSeq` 停在思考段最后一个 delta 之前（如 66），而历史转录已在
+ * 挂起写点整批落盘（工具段 `seq=68`，段前 536 字符思考文本完整）。从 66 重放时
+ * `delta(67)` 到达宿主末尾是工具段，`openStreamPart` 只续写末尾段 ⇒ 同一段思考被拆成第二张卡。
+ *
+ * <p>只认**宿主 runId 匹配**且**带持久 `entryId`** 的工具段：这类段的 seq 来自服务端转录
+ * （= suspended 帧号），段前文本已完整物化；镜像段（无 entryId）与实时段不构成物化证据。
+ * `transcriptDegraded` / `truncated` / `recoveryGap` 任一为真时历史并非"完整物化"，
+ * 保持调用方原锚点（返回 null）。
+ *
+ * @returns 持久物化边界；null = 不抬高（保持原 lastSeq）
+ */
+function persistentMaterializedToolSeq(host: ChatMessage | undefined, runId: string): string | null {
+    if (!host || host.runId !== runId
+        || host.transcriptDegraded === true || host.truncated === true || host.recoveryGap === true) {
+        return null
+    }
+    let materialized: string | null = null
+    for (const part of host.parts) {
+        if (part.kind === 'tool' && partEntryId(part) !== null) {
+            materialized = maxSeq(materialized, partSeq(part))
+        }
+    }
+    return materialized
 }
 
 /**
@@ -7551,7 +7583,14 @@ export const useAiStore = defineStore('ai', {
             this.writeMirrorNow()
         },
 
-        /** 在途轮续收只补有序差量；既有历史/镜像段永不清空后重放。 */
+        /**
+         * 在途轮续收只补有序差量；既有历史/镜像段永不清空后重放。
+         *
+         * <p>边界（C193-2 窄方案）：本入口**不**把锚点抬到持久物化边界 ——
+         * `persistentMaterializedToolSeq` 只在 {@link resumeSnapshotStream} 生效。这里没有快照补卡，
+         * 宿主末尾仍是文本段时重放 delta 走 `openStreamPart` 的续写口径；保持原 `appliedSeq` 锚点，
+         * 不扩大行为面。
+         */
         async restoreInFlightRound(current: AiRunCurrent): Promise<void> {
             const runId = current.runId
             if (!runId) {
@@ -8916,6 +8955,16 @@ export const useAiStore = defineStore('ai', {
                 }
                 return
             }
+            // C193-2 窄方案：有效重放锚点 = 已应用 ∪ 持久历史完整物化（只认宿主 runId 匹配、
+            // 带持久 entryId 的工具段）。在 canJoin 之前算一次，三处消费保持同一个号：
+            // ①并入分支的 runSeq（单调闸）②新连接的 runSeq（单调闸）③reattach 的 lastSeq。
+            const anchorHost = hostMessageId
+                ? this.messages.find((item) => item.id === hostMessageId)
+                : undefined
+            const materialized = persistentMaterializedToolSeq(anchorHost, runId)
+            const effectiveLastSeq = materialized !== null && compareSeq(materialized, lastSeq) > 0
+                ? materialized
+                : lastSeq
             // M08（single-flight）：同一 runId 只允许一条活动 SSE。已有连接正在写这一轮时**并入**它 ——
             // 不新建连接、不换轮次身份（换身份会让在跑连接的登记与回调一起失效），锚点统一为
             // 「已收最大序号」。两个恢复入口并发（reattachActive + resumeSnapshotStream）因此
@@ -8924,7 +8973,7 @@ export const useAiStore = defineStore('ai', {
                 if (pendingAttachRunId === runId) {
                     pendingAttachRunId = null
                 }
-                this.runSeq = recordRunSeq(this.runSeq, runId, lastSeq)
+                this.runSeq = recordRunSeq(this.runSeq, runId, effectiveLastSeq)
                 this.loading = true
                 this.streamInterrupted = false
                 const joined = hostMessageId ? this.messages.find((item) => item.id === hostMessageId) : null
@@ -8947,7 +8996,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const previous = currentAbort
-            this.runSeq = recordRunSeq(this.runSeq, runId, lastSeq)
+            this.runSeq = recordRunSeq(this.runSeq, runId, effectiveLastSeq)
             this.loading = true
             this.streamInterrupted = false
             // 新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该
@@ -9040,7 +9089,7 @@ export const useAiStore = defineStore('ai', {
                             }
                         }
                     },
-                    {signal: controller.signal, lastSeq, awaitingInput}
+                    {signal: controller.signal, lastSeq: effectiveLastSeq, awaitingInput}
                 )
             } finally {
                 if (pendingAttachRunId === runId) {

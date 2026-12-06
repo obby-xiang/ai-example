@@ -15403,6 +15403,28 @@
         "unicode-stream-parsing": {"status":"checked","reason":"tree模型原样保留空格、换行、制表和纯空白delta，不再经String deserializer裁剪。"},
         "verification-review": {"status":"checked","reason":"空白保真、四个失败边界及归档/cancel相关用例均逐单方法验证；主控编译通过，独立复审Yes；真实A/C193 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:647ce3f46f3ccc267dd7a9b5098a146db262e2db04597f0696896fdc78be49ae",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核C193-2重放锚点：仅持久entryId工具段且同run宿主可提供物化边界，degraded/truncated/recoveryGap保持原锚点；resumeSnapshotStream三处统一effectiveLastSeq，不改openStreamPart或restoreInFlightRound。K3.1 Pro agent-1452独立审查Ready=Yes。",
+      "reviewedAt": "2026-12-06T01:38:14+08:00",
+      "reviewer": "K3.1 Pro agent-1452 独立审查 + 主控最终暂存区逐 hunk 复核",
+      "specChanges": [
+        {"change":"快照恢复重连可将lastSeq推进到已持久物化的工具段边界。","reason":"C193-2从66重放已被历史完整包含的delta67，末尾工具段使其误开第二张思考卡。","impact":"66→68跳过已物化尾巴；无持久entryId、降级、截断或恢复缺口不推进，合法message_start第二段保持。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"新增持久物化边界helper并在快照恢复统一请求锚点和runSeq单调闸，其他恢复入口行为不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用partSeq/partEntryId/maxSeq/compareSeq，无新依赖或全局分段旁路。"},
+        "java-api-style": {"status":"checked","reason":"前端保持项目格式未用IDEA，注释同步物化边界和restoreInFlightRound未覆盖范围。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志、异常或用户错误处理，降级/缺口仍失败可见。"},
+        "toc-interaction": {"status":"checked","reason":"避免同一连续思考重复拆卡且保留真实第二段，真实浏览器场景NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"只在持久完整物化证据下推进重放游标，请求lastSeq和本地runSeq一致，不改SSE协议或服务端。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"跳过的是已在历史完整保留的重放分片，不删除文本或修改Unicode内容。"},
+        "verification-review": {"status":"checked","reason":"主场景与守卫/合法第二段逐单方法RED/GREEN，两个相邻单方法及npm run build通过；真实C193浏览器/SSE NOT_RUN。"}
+      }
     }
   ]
 }

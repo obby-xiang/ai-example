@@ -22,8 +22,9 @@
  * 修 2 之后"找不到本轮宿主"只允许新建（绝不触碰已收尾的上一轮）。
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import type { ChatMessage, MessagePart } from '@/types/ai'
+import type { ChatMessage, MessagePart, ToolPart } from '@/types/ai'
 import { reopenRecoveredStreamPart } from '@/utils/parts'
+import { compareSeq } from '@/types/sse'
 import { mirrorStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 
@@ -743,4 +744,129 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
     expect(host.streaming).toBe(true)
     expect(host.done).toBe(false)
   })
+})
+
+/**
+ * C193-2 窄方案：重放锚点 = 已应用 ∪ 持久历史完整物化。
+ *
+ * <p>现场：镜像 `runSeq=66`，但历史转录已在挂起写点整批落盘（`reasoning seq=3` 完整 536 字符 +
+ * `tool seq=68`，工具段带持久 `entryId`）。旧实现以 66 重放，`delta(seq=67, 265 字符)` 到达时宿主
+ * 末尾是工具段，`openStreamPart` 只续写末尾段 ⇒ 同一段思考被拆成第二张卡（536 + 265）。
+ * 新实现把锚点抬到持久物化边界 68：delta 67 不再重放；合法的新段仍由 `message_start seq=90` 开启。
+ *
+ * <p>边界：`restoreInFlightRound` 不改（无快照补卡，宿主末尾仍是文本段时走既有续写口径），
+ * 持久物化抬高只在 `resumeSnapshotStream` 生效；降级 / 截断 / 恢复缺口任一为真时保持原锚点。
+ */
+describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () => {
+  /** 历史条目 [1] 的形态：完整 536 字符思考段 + seq=68 的持久工具段（同 `entryId`）。 */
+  const PERSISTED_REASONING = '持久思考'.repeat(134)
+  const REPLAY_TAIL = '重放尾巴'.repeat(67).slice(0, 265)
+
+  function persistedHost(
+    messageExtra: Partial<ChatMessage> = {},
+    toolExtra: Partial<ToolPart> = {}
+  ): ChatMessage {
+    return assistantFixture([
+      {
+        kind: 'reasoning',
+        seg: 0,
+        text: PERSISTED_REASONING,
+        streaming: false,
+        seq: '3',
+        entryId: 'run-2:assistant:call_1'
+      },
+      {
+        kind: 'tool',
+        seg: 1,
+        toolCallId: 'call_1',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{}',
+        requiresAction: true,
+        seq: '68',
+        entryId: 'run-2:assistant:call_1',
+        ...toolExtra
+      }
+    ], {id: 'a-2', runId: 'run-2', streaming: true, done: false, ...messageExtra})
+  }
+
+  /** 服务端差量回放契约：只投 `seq > lastSeq` 的帧（与 SseChatEmitter 同口径）。 */
+  function replayOnlyNewer(frames: Array<Record<string, unknown>>): void {
+    api.reattachRun.mockImplementation(
+      (runId: string, handlers: { onFrame: (incoming: unknown) => void },
+        options?: { lastSeq?: string }) => {
+        const anchor = options?.lastSeq ?? '0'
+        for (const frame of frames) {
+          if (compareSeq(String(frame.seq), anchor) > 0) {
+            handlers.onFrame({...frame, runId, messageId: 'assistant-run-2'})
+          }
+        }
+        return new Promise(() => {})
+      }
+    )
+  }
+
+  async function resumeWith(host: ChatMessage): Promise<{
+    store: Awaited<ReturnType<typeof freshStore>>
+    lastSeq: string | undefined
+  }> {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    store.tabOwnership = 'owner'
+    store.messages = [host]
+    void store.resumeSnapshotStream('run-2', '66', 'a-2')
+    await flush()
+    const options = api.reattachRun.mock.calls[0]?.[2] as {lastSeq?: string} | undefined
+    return {store, lastSeq: options?.lastSeq}
+  }
+
+  it('重放锚点抬到持久工具段 seq：delta 67 不在 seq>lastSeq 里，思考卡唯一 536 字符', async () => {
+    const host = persistedHost()
+    replayOnlyNewer([
+      {type: 'delta', kind: 'reasoning', text: REPLAY_TAIL, seq: '67', atMs: 3000}
+    ])
+
+    const {store, lastSeq} = await resumeWith(host)
+
+    expect(lastSeq).toBe('68')
+    // 单调闸的锚点同步为 68：即使服务端误投 seq=67，也会被 `appliedAnchor` 丢弃。
+    expect(store.runSeq['run-2']).toBe('68')
+    const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoningParts).toHaveLength(1)
+    expect(reasoningParts[0].text).toHaveLength(536)
+    expect(reasoningParts[0]).toMatchObject({kind: 'reasoning', seq: '3', text: PERSISTED_REASONING})
+    expect(host.parts.map((part) => part.kind)).toEqual(['reasoning', 'tool'])
+  }, 20_000)
+
+  it('持久物化守卫：无 entryId / 降级 / 截断 / 缺口任一为真时保持原 lastSeq', async () => {
+    const variants: Array<{name: string; message?: Partial<ChatMessage>; tool?: Partial<ToolPart>}> = [
+      {name: '无 entryId', tool: {entryId: undefined}},
+      {name: 'transcriptDegraded', message: {transcriptDegraded: true}},
+      {name: 'truncated', message: {truncated: true}},
+      {name: 'recoveryGap', message: {recoveryGap: true}}
+    ]
+    for (const variant of variants) {
+      api.reattachRun.mockReset()
+      replayOnlyNewer([])
+      const {lastSeq} = await resumeWith(persistedHost(variant.message ?? {}, variant.tool ?? {}))
+      expect(lastSeq, variant.name).toBe('66')
+    }
+  }, 30_000)
+
+  it('合法 message_start seq 90 仍开第二段思考（锚点只挡已物化的重放尾巴）', async () => {
+    const host = persistedHost()
+    replayOnlyNewer([
+      {type: 'message_start', kind: 'reasoning', seq: '90', atMs: 4000},
+      {type: 'delta', kind: 'reasoning', text: '第二段思考', seq: '91', atMs: 4100}
+    ])
+
+    const {lastSeq} = await resumeWith(host)
+
+    expect(lastSeq).toBe('68')
+    const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoningParts).toHaveLength(2)
+    expect(reasoningParts[0]).toMatchObject({seq: '3', text: PERSISTED_REASONING})
+    expect(reasoningParts[1]).toMatchObject({text: '第二段思考'})
+  }, 20_000)
 })
