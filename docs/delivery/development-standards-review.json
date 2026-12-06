@@ -16155,6 +16155,26 @@
         "unicode-stream-parsing":{"status":"checked","reason":"合并不改变正文、Unicode或SSE分片；代码按UTF-8保存，无冲突标记和尾随空白。"},
         "verification-review":{"status":"checked","reason":"K3整体Approved，冲突契约单方法、人工恢复测试及前后端构建通过；真实合并后模型/Chromium回归待当次执行。"}
       }
+    },
+    {
+      "fingerprint":"sha256:14207a4186c68b90befec35a5c9a39cfe1006459c21ade6d0b48f2533dc2864d",
+      "status":"reviewed",
+      "reason":"list_config_defs最终回答展示提示词单文件复核，K3 agent-1481 Ready Yes；仅YAML描述与版本变化，Tool业务逻辑、计数和数据不变，YAML覆盖单方法通过。",
+      "reviewedAt":"2026-12-06T22:38:07+08:00",
+      "reviewer":"K3.1 Pro agent-1481独立静态审查 + 主控暂存区复核",
+      "specChanges":[],
+      "files":[
+        {"path":"backend/src/main/resources/ai/tools.yaml","status":"checked","reason":"版本升2026-12-06.2；仅要求列出全部时逐项展示本次返回的编码、名称、层级和完整说明，不改变权威计数或后续删除50上限的分析边界。"}
+      ],
+      "domains":{
+        "dependency-reuse":{"status":"not-affected","reason":"仅修改既有YAML工具描述，无代码、依赖或新组件。"},
+        "java-api-style":{"status":"not-affected","reason":"未修改Java或前端源码，无需IDEA格式化。"},
+        "logging-exception-safety":{"status":"not-affected","reason":"仅约束最终回答完整展示，不改变异常、日志或执行结局。"},
+        "toc-interaction":{"status":"checked","reason":"用户要求全部目录时获得全部条目及完整说明，避免省略说明或只展示部分。"},
+        "protocol-redis-concurrency":{"status":"not-affected","reason":"不修改协议、Redis、数据库或并发逻辑。"},
+        "unicode-stream-parsing":{"status":"checked","reason":"YAML继续以UTF-8保存，版本和文本结构有效，不涉及SSE分片。"},
+        "verification-review":{"status":"checked","reason":"K3 Ready Yes；ToolDefinitionOverridesTest#shippedYamlCoversEveryDeclaredTool单方法通过，真实模型回答效果待重启后复测。"}
+      }
     }
   ]
 }
