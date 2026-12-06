@@ -45,9 +45,9 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     Optional<Task> findFirstByAiCreateKeyOrderByIdAsc(String aiCreateKey);
 
     /**
-     * createdAt 相同（同秒批量创建）时按 id 兜底，保证跨页顺序稳定（Q16①）。
+     * 按任务记录更新时间倒序；同一时间按 id 兜底，保证跨页顺序稳定。
      */
-    @Query("SELECT t FROM Task t ORDER BY t.createdAt DESC, t.id DESC")
+    @Query("SELECT t FROM Task t ORDER BY t.updatedAt DESC, t.id DESC")
     List<Task> findAllOrdered();
 
     /**

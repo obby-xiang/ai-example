@@ -16463,6 +16463,92 @@
           "reason": "K3 agent-1496 Spec✅ 质量 Approved；backend -DskipTests test-compile 与 frontend npm run build 通过；11 个后端生产 Java IDEA Reformat 返回 ok；真实模型与 Chromium NOT_RUN，Task4 基线测试红未计为本批 PASS/FAIL。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1997372a0430d77e79b91d218cfc63fa347a0ef06986c671ba7e87748d219cc9",
+      "status": "reviewed",
+      "reason": "本批 6 个纳管非测试文件逐文件逐 hunk 复核：AiTools 删除 list_config_defs 专用 50 常量/后缀/limit/>50 分支并改为完整目录统计，list_tasks 改 20；TaskRepository 仅改 findAllOrdered 为 updatedAt DESC,id DESC；DefinitionService/ListTasksResultViewProvider/ResultViews 仅同步注释；tools.yaml 升 2026-12-06.3 并保留最新 main 的 create_task 宽松解析、GF 单 defCodes、无 start_export 与 list_config_defs 完整说明提示词。K3 agent-1485 Spec✅ 质量 Approved；集成后 9 个直接单方法逐个 PASS；backend test-compile 通过；5 个生产 Java IDEA Reformat 返回 ok；真实 DB 排序 NOT_RUN，前端无变更无需构建。",
+      "reviewedAt": "2026-12-07T02:56:28+08:00",
+      "reviewer": "K3 agent-1485 Spec✅ 质量 Approved + 主控交付前逐文件逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "list_config_defs 删除专用 50 条输出截断，始终返回完整目录、权威总数、本次返回数和层级分布。",
+          "reason": "生产配置目录固定小于 50，专用上限不节省查询且截断分支丢失统计；通用 200 行/20k 总闸仍保留。",
+          "impact": "工具输出可能变大但仍受通用结果预算约束；不再有 50 条专用上限和截断告知。"
+        },
+        {
+          "change": "list_tasks 上限由 50 改为 20，findAllOrdered 排序改为任务记录 updatedAt DESC、id DESC。",
+          "reason": "模型只需最近任务工作集，按任务记录更新时间倒序更符合查找最近使用；任务中心 search 的 createdAt 语义不变。",
+          "impact": "list_tasks、结果视图与历史投影按最近 20 条；任务中心检索不受影响。"
+        },
+        {
+          "change": "tools.yaml 版本升为 2026-12-06.3，同步 list_config_defs/list_tasks 描述。",
+          "reason": "描述必须与删除目录上限、list_tasks 最近更新 20 条的当前契约为同一口径。",
+          "impact": "模型披露文本变化；最新 main 的 create_task、GF 单 defCodes 和无 start_export 条目保留。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除 LIST_CONFIG_DEFS_MAX_ROWS、LIST_CONFIG_DEFS_TOTAL_SUFFIX、limit 与 >50 分支，listConfigDefs 恒返回完整目录/总数/本次返回数/层级分布；LIST_TASKS_MAX_ROWS 改 20 且 listTasks 描述改为按任务记录更新时间倒序；create_task、GF 等共享方法未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅 findAllOrdered 的 ORDER BY 改为 t.updatedAt DESC,t.id DESC；search 的 createdAt DESC 排序与筛选逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/service/DefinitionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅 findAll 的 Javadoc 移除“仅显示前 50 个”口径，改为完整目录/层级分布；方法体与排序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅类注改为按任务记录更新时间倒序的前 LIST_TASKS_MAX_ROWS 条；行裁逻辑继续复用常量，未改视图结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅 table 造口注释改为 list_tasks 只取最近 20 条；MAX_ROWS/MAX_BYTES 与行/字节预算实现未改。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "逐 hunk 核对：version 为 2026-12-06.3；list_config_defs 删除前 50 并保留全部条目完整说明提示词；list_tasks 改为更新时间倒序/最近 20 条；create_task 宽松解析、GF 单 defCodes、无 start_export 条目保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；仅复用现有 Collectors/StringUtils、JPA 查询注解与 AssertJ，无第二套工具库或门禁框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "5 个生产 Java 文件经 IDEA Reformat 返回 ok；listConfigDefs/listTasks 未新增方法，常量与注释符合现有风格，无通配 import，查询注解参数未改。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批无日志、异常或对外错误语义变化；只改无参只读工具的输出上限/排序、JPQL ORDER BY 与注释，错误路径保持原样。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "无前端代码变更；list_tasks 行格式未变，只把上限与排序说明改为最近 20 条/任务记录更新时间，前端无需构建或交互调整。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis、SSE、确认门、租约或并发逻辑；仅改任务列表只读查询排序与两个工具输出上限，不新增状态或键。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批无 UTF-8 编解码、代理对、字素截断或 SSE 流式解析代码变更。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1485 Spec✅ 质量 Approved；集成后 9 个直接单方法逐个 PASS；backend test-compile 通过；5 个生产 Java IDEA Reformat 返回 ok；真实 DB 排序 NOT_RUN，前端无变更无需构建。"
+        }
+      }
     }
   ]
 }

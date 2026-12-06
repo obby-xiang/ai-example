@@ -72,7 +72,7 @@ class ListTasksHistoryProjectionTest {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> truncated = (Map<String, Object>) ((Map<String, Object>) map.get("meta")).get("truncated");
 		assertThat(truncated)
-				.as("截断三件套必须是当时的数字（75 条 / 显示 50 条），不得随当前库重算")
+				.as("截断三件套必须是当时的数字（75 条 / 显示 20 条），不得随当前库重算")
 				.containsEntry("shownRows", AiTools.LIST_TASKS_MAX_ROWS)
 				.containsEntry("totalRows", 75);
 		verify(this.taskService, never()).findAll();
@@ -145,7 +145,7 @@ class ListTasksHistoryProjectionTest {
 	void producerTextKeepsItsExactShape() {
 		when(this.taskService.findAll()).thenReturn(List.of(currentTask(7L, "出口报关导出")));
 		assertThat(aiTools().listTasks())
-				.isEqualTo("- #7 [EXPORT] 出口报关导出 步骤:EXPORT 状态:ACTIVE");
+				.isEqualTo("（共 1 条，本次返回 1 条，完整列表）\n- #7 [EXPORT] 出口报关导出 步骤:EXPORT 状态:ACTIVE");
 
 		when(this.taskService.findAll()).thenReturn(List.of());
 		assertThat(aiTools().listTasks())
@@ -159,7 +159,7 @@ class ListTasksHistoryProjectionTest {
 		String truncated = aiTools().listTasks();
 		assertThat(truncated.lines().count()).isEqualTo(AiTools.LIST_TASKS_MAX_ROWS + 1);
 		assertThat(truncated)
-				.endsWith("\n（共 51 条，仅显示前 50 条）")
+				.endsWith("\n（共 21 条，仅显示前 20 条）")
 				.startsWith("- #0 [EXPORT] 任务 0 步骤:EXPORT 状态:ACTIVE");
 	}
 
