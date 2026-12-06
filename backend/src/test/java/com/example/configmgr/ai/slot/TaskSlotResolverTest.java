@@ -56,7 +56,7 @@ class TaskSlotResolverTest {
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of());
 
         AiContext enriched = this.withTasks.enrich(context, null, List.of());
-        boolean accepted = new GenerativeFormGuard()
+        boolean accepted = new GenerativeFormGuard(() -> List.of())
                 .inspectArguments(GenerativeFormRules.TOOL_NAME,
                         "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":["
                                 + "{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\","

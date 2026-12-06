@@ -110,7 +110,7 @@ class GenerativeFormSchemaRejectSilenceTest {
 	private final AiProperties properties = new AiProperties();
 
 	/** 生产形态的复核器（真实白名单规则），不是桩：被钉住的正是"真 schema 被拒后的帧面"。 */
-	private final GenerativeFormGuard guard = new GenerativeFormGuard();
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(() -> List.of());
 
 	@BeforeEach
 	@SuppressWarnings("unchecked")

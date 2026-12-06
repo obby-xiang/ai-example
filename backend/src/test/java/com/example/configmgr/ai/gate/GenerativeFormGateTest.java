@@ -50,7 +50,8 @@ import static org.mockito.Mockito.when;
  * <li><b>下发前</b>（{@link SpToolCallingManager}）：schema 不合白名单 ⇒
  * <b>不挂起</b>（确认门/前端等待的入口一次都没被调用）、不下发前端，只把
  * {@code FORM_SCHEMA_REJECTED} + 原因清单回填模型，条目不留在 {@code PENDING}；
- * schema 合法但由模型下发 ⇒ 槽位规则拒绝（{@code FORM_SLOTS_ALREADY_KNOWN}，选择卡只由宿主下发）；</li>
+ * schema 合法但未初始化/错误上下文时由槽位规则拒绝（{@code FORM_SLOTS_ALREADY_KNOWN}，
+ * 首次选择只由宿主下发）；已初始化导出选择步且选项与完整目录一致才允许增量重开；</li>
  * <li><b>回灌前</b>（{@link ConfirmGate}）：值不合 schema ⇒ {@code Outcome.REJECTED}、
  * <b>状态不变、不发帧、不唤醒</b>（可修正后重试）；值合规 ⇒ 既有回灌语义（{@code FRONTEND_RESULT}）；
  * 用户取消 ⇒ {@link PendingToolCall#FRONTEND_CANCELLED}（明确终态，不悬置）；
@@ -105,7 +106,7 @@ class GenerativeFormGateTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard();
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(() -> List.of());
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 

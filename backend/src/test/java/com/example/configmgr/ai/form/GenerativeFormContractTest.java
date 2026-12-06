@@ -33,7 +33,7 @@ class GenerativeFormContractTest {
 	/** 服务依赖传 null：本类只读方法签名（生成 Schema），不调用任何工具方法体。 */
 	private final AiTools aiTools = new AiTools(null, null, null);
 
-	private final GenerativeFormGuard guard = new GenerativeFormGuard();
+	private final GenerativeFormGuard guard = new GenerativeFormGuard(() -> List.of());
 
 	private static final String VALID_ARGS = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择配置项\","
 			+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,"

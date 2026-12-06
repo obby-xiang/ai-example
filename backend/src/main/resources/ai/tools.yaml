@@ -1,4 +1,4 @@
-version: 2026-12-06.3
+version: 2026-12-07.1
 lang: zh
 tools:
   - toolKey: list_config_defs
@@ -28,7 +28,8 @@ tools:
   - toolKey: get_workspace_state
     title: 读取工作区状态
     description: >-
-      读取当前工作区绑定任务的状态快照，返回任务 ID、标题、类型、当前步骤、状态及已选配置项状态。
+      读取当前工作区绑定任务的状态快照，返回任务 ID、标题、类型、当前步骤、状态、选择是否已初始化及已保存配置项。
+      选择已初始化且当前集合为空时明确返回“空，已明确清空”；未初始化时返回“未初始化”。
       任务上下文由宿主提供；未打开任务时返回提示，不自动创建或选择任务。
       需要查找已有任务时改用 list_tasks；需要作业进度时改用 check_job_status。本工具只读，不推进步骤或启动作业。
   - toolKey: check_job_status
@@ -74,9 +75,13 @@ tools:
       在对话内渲染配置项选择表单并等待用户选择。form.purpose 固定 SELECT_DEFINITIONS，
       form.fields 恰好一个 defCodes 字段（multi_select、required=true），options 为当次完整配置目录，
       defaultValue 为其非重复子集；工具参数只允许 form 一个顶层键。
-      配置选择由宿主选择卡完成，模型不使用本工具重复收集，也不用于已知配置、二次确认或取消后自动重问；
-      用户提交值为 defCodes 非空去重集合与全量 definitionDisplaySnapshot；导出筛选值在启动确认卡中核对和修改，不使用本工具；
-      表单提交不推进向导步骤，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。
+      只在任务选择已初始化、仍在导出 SELECT_DEFS，且用户在本轮新消息明确要求新增/删除/改选时使用；
+      先调用 get_workspace_state 读取已保存 defCodes 与 selectionInitialized；若结构化工作区已有同步后的页面
+      selectedDefs（含未提交编辑和空集）优先，否则用工具已保存 defCodes。
+      按 REPLACE/ADD 并集去重/REMOVE 差集计算最终非空集合写入 defaultValue，不新增 operation 字段；
+      REMOVE 结果为空时不得开卡、不得保存，说明至少保留 1 项。首次/未初始化仍由宿主选择卡负责；
+      不用于无新增/删除/改选意图的已知配置复述或二次确认，也不在取消后自动重问；用户提交值为 defCodes 非空去重集合与全量 definitionDisplaySnapshot；
+      导出筛选值在启动确认卡中核对和修改，不使用本工具；表单提交不推进向导步骤，取消为 outcome=cancelled，schema 不合规则 rejected 且未下发。
   - toolKey: read_tool_result
     title: 读取截断工具结果
     description: >-

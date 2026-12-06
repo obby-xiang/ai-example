@@ -299,6 +299,8 @@ public class DefinitionSelectionForm extends HostForm {
     private static Optional<List<String>> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : ObjectUtils.defaultIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.resolved()
+                    || !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
+                    || !PendingToolCall.FRONTEND_RESULT.equals(pending.getStatus())
                     || pending.effectiveOutcome() != ToolOutcome.OK) {
                 continue;
             }
@@ -484,15 +486,19 @@ public class DefinitionSelectionForm extends HostForm {
         if (taskId == null) {
             return Optional.empty();
         }
-        if (hostSelectionFormHandled(settledBatch, taskId)) {
-            return Optional.empty();
-        }
         if (!EXPORT_PAGE.equals(context.getPage()) || !SELECT_DEFS_STEP.equals(context.getStep())) {
             return Optional.empty();
         }
         TaskSlots slots = TaskSlots.fromExtra(context.getExtra());
         if (slots.isUnavailable()) {
             // 读取不可用 ≠ 配置缺失：不得据此生成新的收集动作
+            return Optional.empty();
+        }
+        if (hostSelectionFormHandled(settledBatch, taskId)) {
+            return Optional.empty();
+        }
+        if (slots.selectionInitialized() && selectionFormSettled(settledBatch)) {
+            // 模型已用选择 GF 承接本次增量（OK/取消/拒绝）：宿主不再自动补第二张卡
             return Optional.empty();
         }
         if (hasIssued(runId, toolCallId(taskId))) {
@@ -511,6 +517,23 @@ public class DefinitionSelectionForm extends HostForm {
             if (pending != null && pending.isHostIssued() && GenerativeFormRules.TOOL_NAME.equals(pending.getName())
                     && expected.equals(pending.getToolCallId()) && pending.resolved()
                     && pending.effectiveOutcome() == ToolOutcome.OK) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 本批是否已有模型选择 GF 的结算记录（OK/取消/拒绝均可）；只认 SELECT_DEFINITIONS 用途。
+     */
+    private static boolean selectionFormSettled(List<PendingToolCall> settledBatch) {
+        for (PendingToolCall pending : ObjectUtils.defaultIfNull(settledBatch, List.<PendingToolCall>of())) {
+            if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.resolved()) {
+                continue;
+            }
+            JsonNode arguments = parseJson(pending.getArguments());
+            if (arguments != null && GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS.equals(
+                    arguments.path("form").path("purpose").asText())) {
                 return true;
             }
         }
