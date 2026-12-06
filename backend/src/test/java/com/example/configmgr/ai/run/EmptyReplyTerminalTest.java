@@ -655,11 +655,11 @@ class EmptyReplyTerminalTest {
 
 	@Test
 	void writeToolAfterEmptyLengthBlocksRecovery() {
-		declareTool("replace_values", ToolMeta.RiskLevel.WRITE);
+		declareTool("select_definitions", ToolMeta.RiskLevel.WRITE);
 		AtomicLong started = new AtomicLong();
 		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
 		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
-			seedExecutedTool("replace_values");
+			seedExecutedTool("select_definitions");
 			started.set(1L);
 			return Flux.just(reasoning("写工具后的推理"), terminal("length"));
 		});
@@ -673,11 +673,11 @@ class EmptyReplyTerminalTest {
 
 	@Test
 	void writeToolAndVisiblePrefixLengthFailsWithoutRecovery() {
-		declareTool("replace_values", ToolMeta.RiskLevel.WRITE);
+		declareTool("select_definitions", ToolMeta.RiskLevel.WRITE);
 		AtomicLong started = new AtomicLong();
 		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
 		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
-			seedExecutedTool("replace_values");
+			seedExecutedTool("select_definitions");
 			started.set(1L);
 			return Flux.just(chunk("已处理部分内容"), terminal("length"));
 		});

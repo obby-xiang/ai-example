@@ -19,8 +19,6 @@ final class PromptRulePacks {
         appendNavigationRules(disclosedTools, sb);
         appendFormRules(disclosedTools, sb);
         appendExportRules(disclosedTools, sb);
-        appendSheetReadRules(disclosedTools, sb);
-        appendSheetWriteRules(disclosedTools, sb);
         return SECTION_OPEN + sb + SECTION_CLOSE;
     }
 
@@ -29,7 +27,6 @@ final class PromptRulePacks {
             return;
         }
         sb.append("""
-
                 创建任务：用户明确新建时直接 create_task，不先用列表摸底，也不复用旧任务参数。
                 已知配置、条件与任务类型直接复用；只有真实缺失或歧义才补充，不得猜测。
                 defCodes 必传；未提及时传 []，提及时传编码或名称。
@@ -55,7 +52,6 @@ final class PromptRulePacks {
     private static void appendNavigationRules(Set<String> tools, StringBuilder sb) {
         if (tools.contains(AiToolNames.NAVIGATE_TO)) {
             sb.append("""
-
                     navigate_to 只负责打开目标页面或向导，不与同批其他动作混用；打开/恢复成功后即收尾，
                     不描述页面、绑定、详情或恢复过程；用户明确要求时最多一句“已打开任务 #N”。
                     完整执行时按最新披露和权威步骤继续，不要求用户重复原始意图。
@@ -63,13 +59,11 @@ final class PromptRulePacks {
         }
         if (tools.contains(AiToolNames.SELECT_DEFINITIONS)) {
             sb.append("""
-
                     配置定义已明确时直接 select_definitions，不弹选择表单，也不要求用户重复提供已知值。
                     """);
         }
         if (tools.contains(AiToolNames.CONFIRM_STEP)) {
             sb.append("""
-
                     confirm_step 必须单独成批，每次只确认当前一步，不得擅自跳步，合法目标步骤仍遵守必经步骤；只推进到目标步骤时，
                     目标达成即可收尾。完整执行时按最新披露和权威步骤继续。
                     """);
@@ -79,7 +73,6 @@ final class PromptRulePacks {
     private static void appendFormRules(Set<String> tools, StringBuilder sb) {
         if (tools.contains(AiToolNames.GENERATIVE_FORM)) {
             sb.append("""
-
                     generative_form 只收集真实缺口，不用于已知值、二次确认或取消后自动重问；用途必须可判定。
                     form.scenario 只能是 CLARIFY，不得使用 FILTER 或其它值；工具参数只允许 form 一个顶层键，
                     scenario/purpose/title/fields 全部放在 form 内，不得添加其它顶层键。
@@ -93,39 +86,16 @@ final class PromptRulePacks {
     private static void appendExportRules(Set<String> tools, StringBuilder sb) {
         if (tools.contains(AiToolNames.START_EXPORT)) {
             sb.append("""
-
                     start_export 必须先发起确认卡，由用户批准后才真正启动；本 run 已有 start_export 条目时不得重复调用。
                     旧任务、openWizard=false 后明确启动、park 未启用或宿主未生成条目时，模型仍按披露调用。
                     成功启动后结束本轮，进度由页面展示，只有用户明确询问时才查询一次。受理不代表完成，以页面真实终态为准。已有成功 EXPORT 作业的任务不得重复导出，任务 COMPLETED 本身不能替代 EXPORT 作业状态，
-                    不得仅凭任务状态拒绝其他合法启动；成功后不得自动下载或打开编辑器，任务或作业完成状态本身不是下载授权。
+                    不得仅凭任务状态拒绝其他合法启动；成功后不得自动下载，任务或作业完成状态本身不是下载授权。
                     """);
         }
         if (tools.contains(AiToolNames.DOWNLOAD_EXPORT_FILES)) {
             sb.append("""
-
-                    只有用户明确提出下载导出文件意图时才调用 download_export_files；查看或编辑导出文件不等于下载，不得因此调用下载工具；
-                    任务或作业完成状态本身不是授权，不得自动下载或打开编辑器。
-                    """);
-        }
-    }
-
-    private static void appendSheetReadRules(Set<String> tools, StringBuilder sb) {
-        if (tools.contains(AiToolNames.AGGREGATE_SHEET) || tools.contains(AiToolNames.READ_SHEET_SUMMARY)
-                || tools.contains(AiToolNames.INSPECT_COLUMNS) || tools.contains(AiToolNames.REVIEW_CELLS)
-                || tools.contains(AiToolNames.FIND_ROWS)) {
-            sb.append("""
-
-                    表格问题优先 aggregate_sheet 等聚合工具；行采样只用于定位异常，样本不得冒充全量结论。
-                    """);
-        }
-    }
-
-    private static void appendSheetWriteRules(Set<String> tools, StringBuilder sb) {
-        if (tools.contains(AiToolNames.NORMALIZE_COLUMN) || tools.contains(AiToolNames.REPLACE_VALUES)
-                || tools.contains(AiToolNames.UPDATE_ROWS) || tools.contains(AiToolNames.UNDO_LAST_SHEET_EDIT)) {
-            sb.append("""
-
-                    表格写入与撤销必须先给 count 档影响行数预览并经用户确认，未确认不得宣称已修改。
+                    只有用户明确提出下载导出文件意图时才调用 download_export_files；查看导出文件不等于下载，不得因此调用下载工具；
+                    任务或作业完成状态本身不是授权，不得自动下载。
                     """);
         }
     }

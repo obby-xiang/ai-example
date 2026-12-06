@@ -83,15 +83,6 @@ function seed(runStatus: 'SUSPENDED' | 'RUNNING'): { store: ReturnType<typeof us
     values: { kept: true },
     fieldErrors: []
   } as ActiveGenerativeForm
-  store.upsertToolPart(host, {
-    toolCallId: 'preview-1',
-    name: 'replace_values',
-    kind2: 'FRONTEND',
-    status: 'pending',
-    args: '{}',
-    requiresAction: true
-  })
-  store.activePreview = { toolCallId: 'preview-1' } as never
   store.loading = runStatus === 'RUNNING'
   store.suspended = runStatus === 'SUSPENDED'
   store.writeMirrorNow()
@@ -152,7 +143,6 @@ describe('恢复读取失败不伪造业务终态', () => {
     expect(pendingPart(host)).toMatchObject({ status: 'pending', requiresAction: true })
     expect(store.suspended).toBe(true)
     expect(store.activeForm?.values).toEqual({ kept: true })
-    expect(store.activePreview).toMatchObject({ toolCallId: 'preview-1' })
     expect(mirror().inFlight).toBe(true)
     expect(pendingPart(mirror().messages?.[0] as ChatMessage)).toMatchObject({ status: 'pending', requiresAction: true })
 
@@ -206,7 +196,6 @@ describe('恢复读取失败不伪造业务终态', () => {
     expect(pendingPart(host)).toMatchObject({ status: 'pending', requiresAction: true })
     expect(store.suspended).toBe(true)
     expect(store.activeForm?.values).toEqual({ kept: true })
-    expect(store.activePreview).toMatchObject({ toolCallId: 'preview-1' })
     expect(mirror().inFlight).toBe(true)
   })
 
@@ -245,7 +234,6 @@ describe('恢复读取失败不伪造业务终态', () => {
     expect(pendingPart(host)).toMatchObject({ status: 'expired', requiresAction: false })
     expect(store.suspended).toBe(false)
     expect(store.activeForm).toBeNull()
-    expect(store.activePreview).toBeNull()
   })
 })
 
@@ -322,9 +310,8 @@ describe('loadHistory 完整组合恢复', () => {
 
   it('空 history + current found=false + probe 确认无活动仍按原路径收口', async () => {
     const { store } = refreshedSeed('SUSPENDED')
-    // 本对照只验原有无活动收口，不把表单/预览的在途事实混入判据。
+    // 本对照只验原有无活动收口，不把表单的在途事实混入判据。
     store.activeForm = null
-    store.activePreview = null
     store.suspended = true
     store.writeMirrorNow()
     store.suspended = false
@@ -410,18 +397,16 @@ describe('loadHistory 完整组合恢复', () => {
     expect(current).toMatchObject({ done: false, streaming: true })
     expect(pendingPart(current)).toMatchObject({ status: 'pending', requiresAction: true })
     expect(store.activeForm?.values).toEqual({ kept: true })
-    expect(store.activePreview).toMatchObject({ toolCallId: 'preview-1' })
     expect(mirror().inFlight).toBe(true)
   })
 
-  it('取消仍清理表格预览、表单和待决段，镜像不留在途', async () => {
+  it('取消仍清理表单和待决段，镜像不留在途', async () => {
     const { store, host } = seed('SUSPENDED')
 
     await store.stop()
 
     expect(host).toMatchObject({ done: true, streaming: false, stopped: true })
     expect(pendingPart(host)).toMatchObject({ status: 'cancelled', requiresAction: false })
-    expect(store.activePreview).toBeNull()
     expect(store.activeForm).toBeNull()
     expect(store.suspended).toBe(false)
     expect(mirror().inFlight).toBe(false)

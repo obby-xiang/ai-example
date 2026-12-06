@@ -211,16 +211,14 @@ export function reopenRecoveredStreamPart(message: ChatMessage): void {
  *
  * 业务失败说明照常展示；只有明确的机器标记、异常类名或内部标识才归入技术诊断。
  */
-export type PartDiagnostic = 'skipped' | 'staleGate' | 'internal' | 'sheetInput'
+export type PartDiagnostic = 'skipped' | 'staleGate' | 'internal'
 
 /** 机器向文本的判据（稳定机器码、异常类名、内部标识或路径；不按中文措辞猜语义）。 */
 const INTERNAL_MARKER_RE = /(?:^|[^A-Za-z0-9_])(?:TOOL_BUDGET_EXHAUSTED|TOOL_STEP_LIMIT|TOOL_KIND_MISMATCH|RESOURCE_LOCKED|SCOPE_NOT_DISCLOSED|UPSTREAM_FAILED|TOOL_ALREADY_CLAIMED|CREATE_TASK_TURN_LIMIT|UNKNOWN_TOOL_CALL|UNKNOWN_RUN)(?:[^A-Za-z0-9_]|$)|app\.ai\.[a-z]|\/api\/ai\/frontend-tool-result|toolCallId=|runId\/toolCallId/
 const TECHNICAL_ERROR_RE = /\b[A-Za-z_$][\w$]*(?:Error|Exception)\b\s*[:：]?|\b(?:error|exception)\s*[:：]|\b(?:runId|toolCallId|fileId|sessionId)\s*[=:]|[A-Za-z]:\\|\/(?:home|var|usr|etc|opt|tmp|private)\//i
-const SHEET_INPUT_RE = /^(?:rowRange 需要|scope=predicate|columnCodes )/m
 
 function hasInternalMarker(part: ToolPart): boolean {
   return INTERNAL_MARKER_RE.test(`${part.reason ?? ''}\n${part.result ?? ''}`)
-    || SHEET_INPUT_RE.test(part.result ?? '')
 }
 
 function hasTechnicalFailure(part: ToolPart): boolean {
@@ -240,15 +238,12 @@ export function partDiagnosticOf(part: MessagePart): PartDiagnostic | null {
   if (part.status === 'skipped') {
     return 'skipped'
   }
-  if (part.status === 'failed' && SHEET_INPUT_RE.test(part.result ?? '')) {
-    return 'sheetInput'
-  }
   return part.status === 'blocked' || hasTechnicalFailure(part) ? 'internal' : null
 }
 
 /** 该段的 `result` 自身是否就是机器向文本（`true` ⇒ 卡面「输出」位让位给诊断详情，不同屏双显）。 */
 export function isPartResultInternal(part: MessagePart): boolean {
-  return part.kind === 'tool' && (INTERNAL_MARKER_RE.test(part.result ?? '') || TECHNICAL_ERROR_RE.test(part.result ?? '') || SHEET_INPUT_RE.test(part.result ?? ''))
+  return part.kind === 'tool' && (INTERNAL_MARKER_RE.test(part.result ?? '') || TECHNICAL_ERROR_RE.test(part.result ?? ''))
 }
 
 /**
@@ -263,7 +258,7 @@ export function partDiagnosticText(part: MessagePart): string | null {
   const values = [part.reason, part.result]
     .filter((value): value is string => typeof value === 'string'
       && value.trim() !== ''
-      && (INTERNAL_MARKER_RE.test(value) || SHEET_INPUT_RE.test(value)))
+      && INTERNAL_MARKER_RE.test(value))
   const unique = uniq(values)
   return unique.length > 0 ? unique.join('\n\n') : null
 }

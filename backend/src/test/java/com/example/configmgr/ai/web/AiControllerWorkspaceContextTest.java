@@ -100,12 +100,12 @@ class AiControllerWorkspaceContextTest {
 		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("inst-a");
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
-					false, null, null, null, context()))))
+					false, null, null, context()))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
@@ -166,17 +166,17 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
-					false, null, null, null, otherTaskContext()))))
+					false, null, null, otherTaskContext()))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
-		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 	}
 
 	@Test

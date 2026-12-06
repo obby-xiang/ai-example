@@ -1,27 +1,21 @@
 /**
  * 前端工具执行器（规格 §2「契约窄接口」/ §3 前端工具回灌）。
  *
- * **后端口径核对（通用界面原语删除后复核）**：后端 `AiTools` 仍按 `@ToolChannel(FRONTEND)`
- * 披露 `open_export_file_editor`、`download_export_files`、`navigate_to`、`select_definitions`、
- * `confirm_step`、`generative_form`，加上 AI 表格操作专项的 9 个表格工具
- * （读 5 / 写 3 + 撤销 1；`normalize_column` 双档同名）。
- * 所以：
- * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具（11 个：2 个既有 + 9 个表格工具），
- *   完整实现（表格读工具与撤销经 `sheet.current` 页面能力取适配器；写工具由 store 预览特判）；
+ * **后端口径核对（AI 导出交互减法后复核）**：后端 `AiTools` 按 `@ToolChannel(FRONTEND)`
+ * 披露 `download_export_files`、`navigate_to`、`select_definitions`、`confirm_step`、
+ * `generative_form`。在线导出文件编辑器与 AI 表格工具已整体退场。所以：
+ * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具（当前只有 `download_export_files`，
+ *   由导出向导页面注册执行器）；
  * - 路由 2（兜底直调 `dispatchUiEvent`，与路由 3 是**同一落点**，并非"落回路由 3"）是**补丁②**：把蓝本形态的工作区动作（`navigate_to` /
  *   `select_definitions` / `confirm_step` 及蓝本别名）做成可执行能力表 ——
  *   这 4 个后端已标为 FRONTEND 并披露，故今天经任何 `frontend_tool_request` 帧或契约层驱动
  *   即可生效，前端零改动（见 `WORKSPACE_ACTIONS`）；
  * - `generative_form` 前端执行接入已落地（GF-B）：`stores/ai.ts` 对 `frontend_tool_request` 特判 +
  *   AiPanel 渲染 `FormRenderer`，**不走本文件通用执行器**；
- * - 表格写工具（`replace_values` / `update_rows` / `normalize_column(commit=true)`）同族：
- *   store 特判进预览卡（等用户“应用/取消”），**不走**本文件的 60s 预算 —— 那预算包不住“等人”。
  * - **上传交接（保留的通用扩展点，当前无生产者）**：`ui_request_upload` 已退出后端
  *   `@Tool` / `ALL` / YAML 与前端描述注册，模型不可见；`stores/ai.ts` 的交接卡链路与
  *   `UI_HANDOFF_TOOLS` 帧路由集合保留，供未来重新登记同族「等人」工具时复用。
  *   通用界面原语（快照 / 点击 / 填写 / 选择 / 滚动 / 高亮）已整体删除。
- * - **表格读工具**：`find_rows` 全列检索（命中行号 + 单元格地址 + ≤20 行采样），
- *   与其余读工具同 scope、走**路由 1 + 默认执行器**；`aggregate_sheet` 支持分组排序（Top-N）。
  * - **`restore_task` 前置特判**（{@link runRestoreTask}：按**服务端**任务类型
  *   恢复向导，导入任务不跳导出）；`navigate_to` 的执行体抽成 {@link runNavigateTo}
  *   （带 taskId 时同样以服务端类型为准 —— `ensureTaskType` 缓存优先、未命中拉一次 GET，
@@ -59,8 +53,6 @@
 import {HTTP_TIMEOUT_MS} from '@/utils/time-constants'
 import {toSafeEpochMs} from '@/utils/safe-time'
 import {
-    SHEET_TOOL_NAMES,
-    SHEET_WRITE_TOOLS,
     UI_EVENT_TYPES,
     findFrontendTool,
     type FrontendToolDescriptor,
@@ -78,22 +70,8 @@ import {currentAiEpoch, listAiRegions} from '@/utils/ai-regions'
 import {formatUiReceipt, sanitizeUiCode} from '@/utils/ui-receipt'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {toTaskIdText} from '@/utils/task-id'
-import type {ConfigField} from '@/types/definition'
 import type {TaskType} from '@/types/task'
 import type {WorkspaceSnapshot} from '@/types/workspace'
-import {
-    aggregateSheetAsync,
-    findRowsAsync,
-    inspectColumns,
-    normalizeSuggestAsync,
-    readSheetSummaryAsync,
-    reviewCellsAsync,
-    sheetReadOnlyWriteBlocked,
-    sheetContentVersionOf,
-    type SheetAdapter,
-    type SheetContext,
-    type SheetToolOutcome
-} from '@/utils/sheet-tools'
 
 /** 前端工具执行上下文（args 已解析为对象）。 */
 export interface FrontendToolCall {
@@ -131,9 +109,6 @@ interface FrontendToolLifetime extends UiEventLifetime {
     browserSideEffect?: boolean
 }
 
-/** 页面 handler 名：打开导出文件在线编辑器（由导出向导页面注册）。 */
-export const PAGE_HANDLER_OPEN_EXPORT_EDITOR = 'export.openEditor'
-
 const executors = new Map<string, FrontendToolExecutor>()
 
 /** 注册/覆盖某个前端工具的执行器。 */
@@ -159,7 +134,6 @@ export function makeExecution(input: {
     result: string
     reason?: string
     code?: string
-    sheetMeta?: FrontendToolExecution['sheetMeta']
     userTextCode?: string
     userTextArgs?: Record<string, string | number>
 }): FrontendToolExecution {
@@ -174,9 +148,6 @@ export function makeExecution(input: {
     }
     if (input.reason !== undefined) {
         execution.reason = input.reason
-    }
-    if (input.sheetMeta !== undefined) {
-        execution.sheetMeta = input.sheetMeta
     }
     if (input.userTextCode !== undefined) {
         execution.userTextCode = input.userTextCode
@@ -816,15 +787,6 @@ async function dispatchFrontendToolInner(
     if (call.name === 'restore_task') {
         return await runRestoreTask(call.args, lifetime)
     }
-    // 设计稿 §3.1 / §7-裁 7：`delete_rows` 留批③待裁，未上线时调用必须明确“不可用”，
-    // 不能落到“未知前端工具”的模糊文案。
-    if (call.name === 'delete_rows') {
-        return makeExecution({
-            outcome: 'failed',
-            availability: 'unavailable',
-            result: '当前不支持按条件删除行（该能力未上线）；可用 review_cells 查看重复/问题明细，或由用户手动删除。本次未做任何修改。'
-        })
-    }
     // 路由 2：工作区动作表（补丁②：导航 / 选配置 / 填条件 / 推进步骤 + 蓝本别名）
     const action = findWorkspaceAction(call.name)
     if (action) {
@@ -1457,151 +1419,6 @@ function toStringList(value: unknown): readonly string[] {
     return Array.isArray(value) ? value.map((item) => String(item)).filter((item) => item !== '') : EMPTY_STRING_LIST
 }
 
-/**
- * 取当前表格上下文（页面能力 `sheet.current`）。
- *
- * 页面只注册**能力**，AI 侧不 import 任何视图：当前仅导出向导注册 `sheet.current`。
- * 未注册 / 结构不合法 / handler 抛错一律给出**可行动**的降级文案（设计稿 §3.6：约定不 reject）。
- */
-export async function resolveSheetContext(
-    defCode: unknown
-): Promise<{ ok: true; ctx: SheetContext } | { ok: false; reason: string }> {
-    const handler = getPageHandler('sheet.current')
-    if (!handler) {
-        return {
-            ok: false,
-            reason: '当前页面没有可操作的表格。请先打开导出结果页（表格只在这里出现），再重试。'
-        }
-    }
-    let raw: unknown
-    try {
-        raw = await handler({defCode})
-    } catch (error) {
-        logCaughtError(error, 'frontend-tool:execute')
-        return {ok: false, reason: `读取表格失败：${error instanceof Error ? error.message : String(error)}`}
-    }
-    if (!raw || typeof raw !== 'object') {
-        return {ok: false, reason: '表格能力返回了无法识别的结果（页面可能刚卸载），请重试。'}
-    }
-    const value = raw as {
-        ok?: unknown
-        reason?: unknown
-        defCode?: unknown
-        sheetName?: unknown
-        readOnly?: unknown
-        adapter?: unknown
-        fields?: unknown
-    }
-    if (value.ok === false) {
-        return {
-            ok: false,
-            reason: typeof value.reason === 'string' && value.reason !== '' ? value.reason : '表格当前不可用。'
-        }
-    }
-    if (typeof value.defCode !== 'string' || !Array.isArray(value.fields) || !value.adapter || typeof value.adapter !== 'object') {
-        return {ok: false, reason: '表格能力返回的结构不完整（缺少 defCode/fields/adapter），请重新打开该表格后重试。'}
-    }
-    return {
-        ok: true,
-        ctx: {
-            defCode: value.defCode,
-            sheetName: typeof value.sheetName === 'string' ? value.sheetName : value.defCode,
-            readOnly: value.readOnly === true,
-            adapter: value.adapter as SheetAdapter,
-            fields: value.fields as ConfigField[],
-            // 表内内容版本（不是页面回报的全局 `workspace.dataVersion`）：无关 touch 不改它，
-            // 也不参与预览硬闸（硬闸 = previewId + 行指纹，见 sheet-tools 的 replanSheet / applySheetPlan）。
-            version: sheetContentVersionOf(value.adapter as SheetAdapter)
-        }
-    }
-}
-
-/** 表格工具 → 纯函数（读侧 5 档 + 撤销；写侧预览由 store 特判，不走本执行器）。 */
-async function runSheetTool(
-    name: string,
-    args: Record<string, unknown>,
-    lifetime?: UiEventLifetime
-): Promise<FrontendToolExecution> {
-    const resolved = await resolveSheetContext(args.defCode)
-    if (!resolved.ok) {
-        return makeExecution({outcome: 'failed', availability: 'degraded', result: resolved.reason})
-    }
-    const ctx = resolved.ctx
-    // 只读壳只拦**写**路径：读工具（摘要/聚合/诊断/校验）与 normalize 建议档照常可用。
-    const writeCall = SHEET_WRITE_TOOLS.has(name) && (name !== 'normalize_column' || args.commit === true)
-    if (ctx.readOnly && writeCall) {
-        return makeExecution({
-            outcome: 'failed',
-            availability: 'degraded',
-            result: sheetReadOnlyWriteBlocked()
-        })
-    }
-    let outcome: SheetToolOutcome
-    try {
-        switch (name) {
-            case 'read_sheet_summary':
-                outcome = await readSheetSummaryAsync(ctx, args, lifetime)
-                break
-            case 'aggregate_sheet':
-                outcome = await aggregateSheetAsync(ctx, args, lifetime)
-                break
-            case 'inspect_columns':
-                outcome = inspectColumns(ctx, args)
-                break
-            case 'review_cells':
-                outcome = await reviewCellsAsync(ctx, args, lifetime)
-                break
-            case 'find_rows':
-                outcome = await findRowsAsync(ctx, args, lifetime)
-                break
-            case 'normalize_column':
-                outcome = args.commit === true
-                    ? {ok: false, reason: '写操作（commit=true）必须经用户确认后由预览卡应用，本次未做任何修改。'}
-                    : await normalizeSuggestAsync(ctx, args, lifetime)
-                break
-            case 'undo_last_sheet_edit':
-                // 撤销会覆盖当前表格数据 ⇒ 必须经用户在预览卡上确认。
-                // 帧路径已由 needsSheetPreview 特判到 openWritePreview；走到这里说明有人绕过了确认面
-                // （旧客户端 / 直接调用执行器）—— fail-closed，一格都不写。
-                outcome = {
-                    ok: false,
-                    reason: '撤销会覆盖当前表格数据，必须由用户在预览卡上确认后执行（本次未做任何修改）。'
-                        + '请重新发起 undo_last_sheet_edit，用户点「应用」后才会写回。'
-                }
-                break
-            default:
-                outcome = {ok: false, reason: `未知的表格工具 ${name}。`}
-        }
-    } catch (error) {
-        if (lifetime?.abandoned) {
-            return makeExecution({
-                outcome: 'failed',
-                availability: 'degraded',
-                result: '表格操作已停止或已超时，本次未返回部分计算结果。'
-            })
-        }
-        logCaughtError(error, 'frontend-tool:execute')
-        throw error
-    }
-    // 表格采样元数据（治理批 §4.2）：只有成功读数才有"出域体积"可言 —— 失败路径不带，
-    // 免得把"没读到"记成"读了 0 行"（那是另一种失真）。
-    return outcome.ok
-        ? makeExecution({
-            outcome: 'ok',
-            availability: 'available',
-            result: outcome.text,
-            sheetMeta: outcome.meta
-                ? {
-                    ...outcome.meta,
-                    defCode: typeof args.defCode === 'string' ? args.defCode : undefined,
-                    // 台账定位用的页面 id（只进台账，不进日志面）
-                    page: useWorkspaceStore().snapshot().page
-                }
-                : undefined
-        })
-        : makeExecution({outcome: 'failed', availability: 'degraded', result: outcome.reason})
-}
-
 /** 路由 1：登记在册的前端工具（参数校验 + scope 校验 + 执行器）。 */
 async function runRegisteredTool(
     descriptor: FrontendToolDescriptor,
@@ -1632,7 +1449,7 @@ async function runRegisteredTool(
         })
     }
 
-    const executor = executors.get(descriptor.name) ?? defaultExecutor(descriptor.name)
+    const executor = executors.get(descriptor.name)
     if (!executor) {
         return makeExecution({
             outcome: 'failed',
@@ -1671,12 +1488,8 @@ function normalizeExecutorReturn(value: string | FrontendToolExecution): Fronten
         result: value.result,
         reason: value.reason,
         // 机器码（UI_* 闭集）必须穿过这一层：本函数是执行器返回值的**重新包装**点，
-        // 丢了它 = 原语在围栏处给出的码到不了 store / 回灌，台账只剩结局文本（同一类
-        // "三面同源"失明，与下面的 sheetMeta 完全同理）。
+        // 丢了它 = 原语在围栏处给出的码到不了 store / 回灌，台账只剩结局文本。
         code: value.code,
-        // 表格采样元数据必须穿过这一层：本函数是执行器返回值的**重新包装**点，
-        // 丢了它 = 后端永远收不到采样事实（日志/台账/计数三面同时失明）
-        sheetMeta: value.sheetMeta,
         userTextCode: value.userTextCode,
         userTextArgs: value.userTextArgs
     })
@@ -1901,38 +1714,3 @@ function isWorkspacePageId(page: string): page is WorkspacePageId {
 }
 
 const PAGE_IDS: readonly WorkspacePageId[] = ['tasks', 'export', 'import', 'definitions', 'data']
-
-/** 契约层自带的默认执行器（页面未覆盖时使用）。 */
-function defaultExecutor(name: FrontendToolName): FrontendToolExecutor | null {
-    if ((SHEET_TOOL_NAMES as readonly string[]).includes(name)) {
-        return (call, lifetime) => runSheetTool(name, call.args, lifetime)
-    }
-    if (name === 'open_export_file_editor') {
-        return async (call, lifetime) => {
-            const handler = getPageHandler(PAGE_HANDLER_OPEN_EXPORT_EDITOR)
-            if (!handler) {
-                return makeExecution({
-                    outcome: 'failed',
-                    availability: 'degraded',
-                    result: '打开导出文件在线编辑器当前不可用（本页未注册该能力）。请改用其他方式，或由用户手动操作。',
-                    userTextCode: 'MANUAL_ACTION'
-                })
-            }
-            // 页面 handler 同样拿得到存活标记（打开编辑器前的 await 链可能跨过预算/停止）
-            const outcome = await handler({taskId: call.args.taskId, defCode: call.args.defCode}, lifetime)
-            // 批3③a A5：不再自吞 handler 结局 —— 结构化失败原样透传（由 runRegisteredTool 的
-            // normalizeExecutorReturn 落 failed）；字符串保持成功兼容解读。
-            const interpreted = interpretHandlerOutcome(outcome, `已请求打开 ${String(call.args.defCode)} 的在线编辑器`)
-            if (interpreted.outcome === 'failed') {
-                return makeExecution({
-                    outcome: 'failed',
-                    availability: 'degraded',
-                    result: interpreted.result,
-                    reason: interpreted.reason
-                })
-            }
-            return interpreted.result
-        }
-    }
-    return null
-}

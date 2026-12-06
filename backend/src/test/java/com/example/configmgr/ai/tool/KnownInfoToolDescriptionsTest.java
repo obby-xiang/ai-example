@@ -142,7 +142,7 @@ class KnownInfoToolDescriptionsTest {
     @Test
     void toolsVersionBumpedForKnownInfoDescriptions() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-        assertEquals("2026-12-04.1", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
+        assertEquals("2026-12-06.1", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
         assertTrue(!shipped.load().find("list_config_defs").description().contains("level 可收窄"));
     }
 }

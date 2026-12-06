@@ -112,8 +112,8 @@ let pendingLoad: { fields: readonly ConfigField[]; rows: readonly Record<string,
  * 在途载入计数（L-115）。
  *
  * <p>用计数而不是布尔：`loadFromXlsx → loadFromJson` 会嵌套，二者各持一层。
- * `whenLoaded()` 靠它把「表格位置已挂载」与「表格内容已就绪」分开 —— 页面能力（`sheet.current`）
- * 必须在它归零后才交出适配器，否则工具读到的是空表（E2E-T05 的「0 行」/ E2E-T13 的「0 组」）。
+ * `whenLoaded()` 靠它把「表格位置已挂载」与「表格内容已就绪」分开 —— 交出适配器前
+ * 必须等它归零，否则读到的是空表。
  */
 let loadDepth = 0
 let loadIdleWaiters: Array<() => void> = []
@@ -144,7 +144,7 @@ function abandonLoads(): void {
 }
 
 /**
- * 等表格**内容**落定（页面能力 `sheet.current` 用）。
+ * 等表格**内容**落定。
  *
  * <p>无在途载入时立即结算 —— 对"表格确实是空的（0 行）"不制造假等待；
  * 只有真有一次载入在飞时才等它，从而区分「空表」与「还没载入」。
@@ -538,13 +538,12 @@ function selectionOf(
 }
 
 /**
- * 适配器按工作表实例缓存（L-74）：`sheet-tools.ts` 的撤销栈与 `sheetAppliedSummary()` 都是
- * **按适配器身份**存取的 WeakMap。每次解析上下文都新建对象 ⇒ 应用时入的栈下一次就取不到，
- * 卡面「AI 改动 N 格」恒为空、`undo_last_sheet_edit` 恒回「没有可撤销」。
+ * 适配器按工作表实例缓存（L-74）：适配器必须与**工作表实例**同寿——每次解析上下文都新建对象，
+ * 页面侧持有的适配器就会指向已废弃的引擎实例，读到空表或直接抛错。
  *
  * <p>
- * 用工作表实例作键而不是"组件实例一个单例"：同一组件换工作表时身份随之更换，各表的撤销栈
- * 不会串台；`fields` 由 {@link buildSheetAdapter} 闭包读**当前变量**，重载定义不会留旧列数。
+ * 用工作表实例作键而不是"组件实例一个单例"：同一组件换工作表时身份随之更换，各表不会串台；
+ * `fields` 由 {@link buildSheetAdapter} 闭包读**当前变量**，重载定义不会留旧列数。
  *
  * <p>
  * **L-115**：缓存的键必须是「当前活着的 worksheet」。`workbook.fromJSON()` 会重建工作表集

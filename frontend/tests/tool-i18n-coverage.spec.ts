@@ -19,20 +19,11 @@ const LEGACY_TITLES: Record<string, string> = {
   get_workspace_state: '读取工作区状态',
   check_job_status: '查询作业状态',
   start_export: '启动导出作业',
-  open_export_file_editor: '打开导出文件在线编辑器',
   download_export_files: '下载导出文件',
   navigate_to: '跳转页面',
   generative_form: '生成式表单',
   select_definitions: '选择配置项',
   confirm_step: '确认步骤',
-  read_sheet_summary: '读取表格摘要',
-  aggregate_sheet: '聚合表格',
-  inspect_columns: '诊断列映射',
-  review_cells: '本地校验摘要',
-  normalize_column: '列归一化',
-  replace_values: '查找替换',
-  update_rows: '条件更新行',
-  undo_last_sheet_edit: '撤销 AI 表格修改',
   download_templates: '下载模板'
 }
 
@@ -52,7 +43,6 @@ const LEGACY_SUMMARIES: Array<[string, string, string]> = [
   ['open_page', '{"page":"data"}', '跳转页面（data）'],
   ['restore_task', '{"taskId":9}', '恢复任务 #9'],
   ['goto_step', '{"step":"EXPORT"}', '跳转到步骤 EXPORT'],
-  ['open_export_file_editor', '{}', '打开导出文件在线编辑器'],
   ['download_export_files', '{"defCodes":["A","B"]}', '下载导出文件（2 个配置项）'],
   ['download', '{"filename":"a.xlsx"}', '下载文件 a.xlsx'],
   ['generative_form', '{}', '生成式表单（待填写）'],
@@ -62,17 +52,7 @@ const LEGACY_SUMMARIES: Array<[string, string, string]> = [
   ['cancel_job', '{"jobId":8}', '取消作业 #8'],
   ['refresh_defs', '{}', '刷新配置定义列表'],
   ['refresh_data', '{}', '刷新配置数据'],
-  ['refresh_tasks', '{}', '刷新任务列表'],
-  ['read_sheet_summary', '{"defCode":"CURRENCY"}', '读取表格摘要（CURRENCY）'],
-  ['aggregate_sheet', '{"groupBy":"level"}', '聚合表格（按 level 分组）'],
-  ['inspect_columns', '{}', '诊断列映射'],
-  ['review_cells', '{}', '本地校验摘要'],
-  ['normalize_column', '{"rules":[{},{}],"commit":true}', '列归一化（2 条规则） · 待确认'],
-  ['normalize_column', '{"rules":[{},{}]}', '列归一化（2 条规则） · 只出建议'],
-  ['normalize_column', '{"commit":true}', '列归一化 · 待确认'],
-  ['replace_values', '{"search":"甲","replace":"乙"}', '查找替换「甲」→「乙」'],
-  ['update_rows', '{"set":[{"a":1},{"b":2}]}', '条件更新行（2 列）'],
-  ['undo_last_sheet_edit', '{}', '撤销 AI 表格修改']
+  ['refresh_tasks', '{}', '刷新任务列表']
 ]
 
 function part(name: string, args: string, status: ToolPart['status'] = 'running'): ToolPart {
@@ -130,21 +110,21 @@ describe('工具摘要 zh 逐字快照（C1）', () => {
   })
 })
 
-describe('批B 新增工具文案（find_rows）：zh/en 双语齐备且摘要不落原始工具名', () => {
+describe('批C 新增工具文案：zh/en 摘要不落原始工具名', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     useLocaleStore().setLocale('zh-CN')
   })
 
   it('zh 标题与摘要', () => {
-    expect(i18n.global.t('tool.find_rows.title')).toBe('查找所在行')
-    expect(toolSummary(part('find_rows', '{"search":"华东"}'))).toBe('查找所在行「华东」')
-    expect(toolSummary(part('find_rows', '{}'))).toBe('查找所在行')
+    expect(i18n.global.t('tool.download_export_files.title')).toBe('下载导出文件')
+    expect(toolSummary(part('download_export_files', '{"defCodes":["A"]}'))).toBe('下载导出文件（1 个配置项）')
+    expect(toolSummary(part('download_export_files', '{}'))).toBe('下载导出文件')
   })
 
   it('en 标题与摘要', () => {
     useLocaleStore().setLocale('en-US')
-    expect(i18n.global.t('tool.find_rows.title', {}, { locale: 'en-US' })).toBe('Find rows')
-    expect(toolSummary(part('find_rows', '{"search":"East"}'))).toBe('Find rows matching East')
+    expect(i18n.global.t('tool.download_export_files.title', {}, { locale: 'en-US' })).toBe('Download export files')
+    expect(toolSummary(part('download_export_files', '{"defCodes":["A","B"]}'))).toBe('Download export files (2 definitions)')
   })
 })

@@ -320,8 +320,7 @@ class FrontendResultToolStartConformanceTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private ConfirmGate.Submission submitResult() {
-		return this.gate.submitFrontendResult(RUN_ID, CALL_ID, "{\"keyword\":\"E2E\"}", "http-post", false, null,
-				java.util.Map.of(), null);
+		return this.gate.submitFrontendResult(RUN_ID, CALL_ID, "{\"keyword\":\"E2E\"}", "http-post", false, null, null);
 	}
 
 	/** 首轮 park，且原实例死在 {@code tool_start} 落档之前（归档里只有 suspended + frontend_tool_request）。 */

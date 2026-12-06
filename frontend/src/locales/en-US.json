@@ -186,7 +186,6 @@
       "startJobSyncFailed": "The job has started. Reopen the task to check its progress.",
       "startJobSyncFailedReason": "Job #{jobId} started, but the page could not sync it: {reason}",
       "exportStartedNavFailed": "The job has started, but the page could not be opened",
-      "sheetLargePlan": "This changes {rows} rows / {cells} cells (more than 200 rows): tick \"I understand the impact\" before applying.",
       "sessionIssueFailed": "The conversation cannot start right now. Please retry.",
       "directoryFailed": "Your account identity cannot be confirmed right now. Please retry.",
       "directoryEmpty": "No user identity is available. Contact your administrator.",
@@ -583,7 +582,6 @@
       },
       "skippedHuman": "This step was not executed; the assistant will continue with what it already has.",
       "internalHuman": "This step did not complete normally.",
-      "sheetInputHuman": "The spreadsheet parameters are incomplete or outside the allowed range. Adjust them and retry.",
       "gateExpiredHuman": "Expired. This turn has ended and the action was not executed.",
       "toolKindMismatch": "This step was not executed. Please start the action again.",
       "formUnavailable": "Form content is unavailable",
@@ -676,58 +674,6 @@
       },
       "monthDay": "{month}/{day} {time}",
       "yearMonthDay": "{year}/{month}/{day} {time}"
-    },
-    "sheetCard": {
-      "title": "Spreadsheet write preview",
-      "discard": "Cancel",
-      "levelCount": "Count",
-      "levelSample": "View samples",
-      "levelFullDiff": "Full diff",
-      "distributionTruncatedWrapped": " ({text})",
-      "noMatches": "No matching cells.",
-      "prevPage": "Previous",
-      "nextPage": "Next",
-      "cancel": "Cancel",
-      "apply": "Apply",
-      "applying": "Applying…",
-      "status": {
-        "pending": "Awaiting confirmation",
-        "applying": "Applying",
-        "applied": "Applied",
-        "failed": "Application failed",
-        "cancelled": "Cancelled",
-        "stale": "Expired"
-      },
-      "statusHint": {
-        "applying": "Applying changes…",
-        "applied": "Changes applied.",
-        "failed": "The changes were not fully applied. Check the current sheet before continuing.",
-        "cancelled": "Preview cancelled; no changes were applied."
-      },
-      "expired": "This preview has expired and no cells were changed. Start the write operation again.",
-      "impact": "Affects {rows} rows / {cells} cells",
-      "scope": "Scope: {scope}",
-      "rules": "Rules: {rules}",
-      "scopeValues": {
-        "selection": "{def}, current selection",
-        "sheet": "{def}, entire sheet",
-        "columns": "{def}, columns {columns}",
-        "rows": "{def}, rows {rowRange}",
-        "predicate": "{def}, rows matching filters"
-      },
-      "ruleValues": {
-        "replace": "{match} · ignore case={ignoreCase} · \"{search}\" → \"{replace}\"",
-        "update": "Updates: {updates}",
-        "updateItem": "{columnCode} ({mode})",
-        "normalize": "Normalize columns: {rules}"
-      },
-      "overwriteNotice": "Applying or undoing overwrites the current sheet; your manual edits may be overwritten.",
-      "skipped": "{count} cells skipped (rejected by the validator)",
-      "distribution": "Distribution (by {by}, top {count} groups):",
-      "groupItem": "{rows} rows / {cells} cells",
-      "rowCol": "Row {row}, column {col}: \"{from}\" → \"{to}\"",
-      "page": "Page {page} / {total} ({count} changes)",
-      "ackLarge": "I understand the impact (this changes {rows} rows / {cells} cells, more than 200 rows)"
     },
     "uploadHandoff": {
       "title": "File upload",
@@ -959,10 +905,6 @@
       "summary": "Start export job",
       "withTask": "Start export job (task #{taskId})"
     },
-    "open_export_file_editor": {
-      "title": "Open export file editor",
-      "summary": "Open export file editor"
-    },
     "download_export_files": {
       "title": "Download export files",
       "summary": "Download export files",
@@ -990,54 +932,6 @@
       "title": "Confirm step",
       "summary": "Confirm current step",
       "withStep": "Confirm step {step}"
-    },
-    "read_sheet_summary": {
-      "title": "Read sheet summary",
-      "summary": "Read sheet summary",
-      "withDef": "Read sheet summary ({def})",
-      "withDefScope": "Read sheet summary ({def} · {scope})",
-      "withScope": "Read sheet summary ({scope})"
-    },
-    "aggregate_sheet": {
-      "title": "Aggregate sheet",
-      "summary": "Aggregate sheet",
-      "withGroup": "Aggregate sheet (group by {groupBy})"
-    },
-    "inspect_columns": {
-      "title": "Inspect column mapping",
-      "summary": "Inspect column mapping"
-    },
-    "review_cells": {
-      "title": "Local validation summary",
-      "summary": "Local validation summary"
-    },
-    "find_rows": {
-      "title": "Find rows",
-      "summary": "Find rows",
-      "withSearch": "Find rows matching {search}"
-    },
-    "normalize_column": {
-      "title": "Normalize column",
-      "summary": "Normalize column",
-      "withRules": "Normalize column ({count} rules)",
-      "withRulesPending": "Normalize column ({count} rules) · pending",
-      "withRulesAdvisory": "Normalize column ({count} rules) · advisory only",
-      "pending": "Normalize column · pending",
-      "advisory": "Normalize column · advisory only"
-    },
-    "replace_values": {
-      "title": "Find and replace",
-      "summary": "Find and replace",
-      "withSearch": "Find and replace \"{search}\" → \"{replace}\""
-    },
-    "update_rows": {
-      "title": "Update rows",
-      "summary": "Update rows",
-      "withCols": "Update rows ({count} columns)"
-    },
-    "undo_last_sheet_edit": {
-      "title": "Undo AI sheet edit",
-      "summary": "Undo AI sheet edit"
     },
     "download_templates": {
       "title": "Download templates"
@@ -1146,23 +1040,6 @@
     }
   },
   "sheet": {
-    "readOnlyWriteBlocked": "Task finished; read-only. Write actions were not executed and the sheet was not modified.",
-    "undoScopeSummary": "Undo the changes in plan #{planId}",
-    "undoRulesText": "Restore the values from before this AI edit ({cells} cells in this batch; {layers} undo levels available)",
-    "undoPreviewBusy": "Another sheet preview card is waiting for your action ({tool}); this undo did not create a card and did not run. Apply or cancel that card first, then retry the undo.",
-    "preview": {
-      "countLevel": "Count-only preview: totals and distribution only, no per-cell listing. Click \"View samples\" to see the first 3 (samples are returned as tool results).",
-      "detailPending": "Details not loaded (count-only preview): click \"View samples\" or \"Full diff\" to compute them cell by cell.",
-      "distribution": "Distribution (by {by}, top {count} groups): {items}",
-      "distributionOthers": "{count} more groups",
-      "distributionTruncated": "more than 20 groups; the rest are not itemised",
-      "distributionItem": "{key} {rows} rows / {cells} cells",
-      "manualChanges": "your edits since: {count} cells",
-      "highlightLegend": "Pending cells are tinted in the sheet for review (screen only, never written to the file)"
-    },
-    "applied": {
-      "line": "AI changed {cells} cells (undo step {layer} of {depth})"
-    },
     "engineLoading": "Loading the spreadsheet engine… (SpreadJS is loaded on demand)",
     "engineRetry": "Reload spreadsheet",
     "engineFailed": "Failed to load the spreadsheet engine: {error}",

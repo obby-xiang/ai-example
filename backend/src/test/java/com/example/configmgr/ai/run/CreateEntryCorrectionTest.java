@@ -183,7 +183,7 @@ class CreateEntryCorrectionTest {
     void completedWriteToolStillSuppressesCreateEntryCorrection() {
         PendingToolCall write = pending(PendingToolCall.EXECUTED);
         write.setToolCallId("call-write");
-        write.setName("replace_values");
+        write.setName(AiToolNames.SELECT_DEFINITIONS);
         write.setKind(PendingToolCall.KIND_BACKEND);
         write.setOutcome(ToolOutcome.OK.wire());
         write.setExecuted(true);
@@ -192,10 +192,10 @@ class CreateEntryCorrectionTest {
         write.setResolvedAtMs(2L);
         write.setExecutedAtMs(2L);
         com.example.configmgr.ai.tool.ToolMeta meta = new com.example.configmgr.ai.tool.ToolMeta();
-        meta.setName("replace_values");
+        meta.setName(AiToolNames.SELECT_DEFINITIONS);
         meta.setRiskLevel(com.example.configmgr.ai.tool.ToolMeta.RiskLevel.WRITE);
         meta.setChannel(com.example.configmgr.ai.tool.ToolMeta.Channel.BACKEND);
-        when(this.toolRegistry.getMeta("replace_values")).thenReturn(meta);
+        when(this.toolRegistry.getMeta(AiToolNames.SELECT_DEFINITIONS)).thenReturn(meta);
 
         assertThat(this.service.needsCreateEntryCorrection(true, tasks("EXPORT"), true,
                 List.of(unresolved(), write), List.of(), false)).isFalse();

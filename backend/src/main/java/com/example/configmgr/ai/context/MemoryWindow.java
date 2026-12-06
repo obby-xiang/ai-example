@@ -18,7 +18,7 @@ import java.util.Set;
  * <h2>它补的是哪一段</h2>
  * 此前窗口只有条数一个维度（{@code MessageWindowChatMemory#maxMessages=40}）。条数在
  * "短消息为主"的会话里够用，在"长工具结果为主"的会话里却是失真的：40 条可以在一次
- * {@code read_sheet_summary} 之后就吃掉 3 万 token，也可以在纯寒暄里只占 2 千 token ——
+ * 大结果工具调用之后就吃掉 3 万 token，也可以在纯寒暄里只占 2 千 token ——
  * 同一个数字，两种体量。本类把窗口的主判据换成 <b>token 预算</b>，条数退化为兜底（上限 + 下限）。
  *
  * <h2>与压缩谱系（L1/L2/L3）的分工（B1：工具结果清理只有一个 mutator）</h2>

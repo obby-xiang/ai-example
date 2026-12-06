@@ -1133,8 +1133,8 @@ function armAutoFrontendTool(store: ReturnType<typeof useAiStore>, toolCallId: s
   store.handleFrame({
     type: 'frontend_tool_request',
     toolCallId,
-    name: 'open_export_file_editor',
-    args: '{"taskId":7,"defCode":"A"}',
+    name: 'download_export_files',
+    args: '{"taskId":7,"defCodes":["A"]}',
     timeoutSeconds: 120,
     runId: 'run-1',
     seq: '2'
@@ -1145,8 +1145,8 @@ function duplicateAutoFrontendFrame(toolCallId: string): Parameters<ReturnType<t
   return {
     type: 'frontend_tool_request',
     toolCallId,
-    name: 'open_export_file_editor',
-    args: '{"taskId":7,"defCode":"A"}',
+    name: 'download_export_files',
+    args: '{"taskId":7,"defCodes":["A"]}',
     timeoutSeconds: 120,
     runId: 'run-1',
     seq: '3'
@@ -1157,7 +1157,7 @@ describe('自动前端工具：PENDING 对账不得碰单飞锁与在途段', ()
   it('持锁且权威仍 PENDING：通用对账不改段、不清锁，重复请求帧不二次执行', async () => {
     const restoreLocks = installNavigatorLocks()
     let runs = 0
-    registerFrontendToolExecutor('open_export_file_editor', () => {
+    registerFrontendToolExecutor('download_export_files', () => {
       runs += 1
       return new Promise(() => {})
     })
@@ -1175,7 +1175,7 @@ describe('自动前端工具：PENDING 对账不得碰单飞锁与在途段', ()
       await Promise.resolve()
       expect(runs).toBe(1)
     } finally {
-      unregisterFrontendToolExecutor('open_export_file_editor')
+      unregisterFrontendToolExecutor('download_export_files')
       restoreLocks()
     }
   })
@@ -1183,7 +1183,7 @@ describe('自动前端工具：PENDING 对账不得碰单飞锁与在途段', ()
   it('持锁时同 store 载入快照仍 PENDING：锁保持、不重复执行、段不被打回待人态', async () => {
     const restoreLocks = installNavigatorLocks()
     let runs = 0
-    registerFrontendToolExecutor('open_export_file_editor', () => {
+    registerFrontendToolExecutor('download_export_files', () => {
       runs += 1
       return new Promise(() => {})
     })
@@ -1199,16 +1199,16 @@ describe('自动前端工具：PENDING 对账不得碰单飞锁与在途段', ()
         sessionId: SESSION,
         count: 2,
         messages: [
-          {type: 'USER', text: '打开编辑器'},
-          historyAutoFrontendRound('auto-2', 'open_export_file_editor', '{"taskId":7,"defCode":"A"}')
+          {type: 'USER', text: '下载导出文件'},
+          historyAutoFrontendRound('auto-2', 'download_export_files', '{"taskId":7,"defCodes":["A"]}')
         ]
       })
       api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([{
         toolCallId: 'auto-2',
         entryStatus: 'PENDING',
         kind: 'FRONTEND',
-        name: 'open_export_file_editor',
-        arguments: '{"taskId":7,"defCode":"A"}',
+        name: 'download_export_files',
+        arguments: '{"taskId":7,"defCodes":["A"]}',
         req: true,
         batchIndex: 0
       }]))
@@ -1223,7 +1223,7 @@ describe('自动前端工具：PENDING 对账不得碰单飞锁与在途段', ()
       await Promise.resolve()
       expect(runs).toBe(1)
     } finally {
-      unregisterFrontendToolExecutor('open_export_file_editor')
+      unregisterFrontendToolExecutor('download_export_files')
       restoreLocks()
     }
   })

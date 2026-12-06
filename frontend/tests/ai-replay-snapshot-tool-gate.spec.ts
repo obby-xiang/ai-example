@@ -341,17 +341,17 @@ describe('③ 快照条目不可用：有副作用工具保守不执行 + 可恢
     })
     store.upsertToolPart(host, {
       toolCallId: 'tc-read',
-      name: 'read_sheet_summary',
+      name: 'navigate_to',
       kind2: 'FRONTEND',
       status: 'running',
-      args: '{"defCode":"DEMO"}',
+      args: '{"page":"export"}',
       requiresAction: false
     })
 
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
       handlers.onFrame({ type: 'start', runId, sessionId: 's-untrusted', seq: '1' })
       handlers.onFrame(requestFrame('tc-write', 'set_condition', runId, '2', '{"defCode":"DEMO","conditions":{}}'))
-      handlers.onFrame(requestFrame('tc-read', 'read_sheet_summary', runId, '4', '{"defCode":"DEMO"}'))
+      handlers.onFrame(requestFrame('tc-read', 'navigate_to', runId, '4', '{"page":"export"}'))
       return new Promise(() => {})
     })
 

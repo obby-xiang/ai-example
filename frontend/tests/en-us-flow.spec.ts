@@ -197,8 +197,8 @@ describe('C11-03 en-US 工具文案：标题 / 摘要 / 状态词在卡面成链
     const store = useAiStore(pinia)
     store.messages = [buildMessage([
       {
-        kind: 'tool', seg: 0, toolCallId: 't-sheet', name: 'read_sheet_summary', kind2: 'FRONTEND',
-        status: 'succeeded', args: '{"defCode":"CURRENCY"}', result: 'rows: 3', requiresAction: false
+        kind: 'tool', seg: 0, toolCallId: 't-export', name: 'list_config_defs', kind2: 'BACKEND',
+        status: 'succeeded', args: '{"level":"GLOBAL"}', result: 'defs: 1', requiresAction: false
       },
       {
         kind: 'tool', seg: 1, toolCallId: 't-kb', name: 'kb_search', kind2: 'BACKEND',
@@ -208,11 +208,11 @@ describe('C11-03 en-US 工具文案：标题 / 摘要 / 状态词在卡面成链
     store.historyLoaded = true
     const wrapper = await mountPanel()
 
-    expect(wrapper.find('[data-testid="card-title-t-sheet"]').text()).toBe('Read sheet summary')
-    expect(wrapper.find('[data-testid="tool-summary-t-sheet"]').text()).toContain('CURRENCY')
+    expect(wrapper.find('[data-testid="card-title-t-export"]').text()).toBe('List definitions')
+    expect(wrapper.find('[data-testid="tool-summary-t-export"]').text()).toContain('GLOBAL')
     // 状态词链：摘要/兜底侧（tool-summaries）与**卡头徽标**同随语言（L-69：blocks.ts 的 19 个
     // 状态词已迁入 `ai.card.*`；本断言随 L-69 落地由「已成功」改为英文）
-    expect(wrapper.find('[data-testid="card-status-t-sheet"]').text()).toBe('Succeeded')
+    expect(wrapper.find('[data-testid="card-status-t-export"]').text()).toBe('Succeeded')
     // 知识库三工具此前无标题键（卡头回落裸工具名）—— 本批补齐后必须是英文标题 + 摘要模板
     expect(wrapper.find('[data-testid="card-title-t-kb"]').text()).toBe('Search knowledge base')
     // 卡头摘要去重：标题已说过的部分不重复 ⇒ 摘要只留参数残段（与语言无关的那一侧另测）
@@ -220,8 +220,8 @@ describe('C11-03 en-US 工具文案：标题 / 摘要 / 状态词在卡面成链
 
     applyLocale('zh-CN')
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="card-title-t-sheet"]').text()).toBe('读取表格摘要')
-    expect(wrapper.find('[data-testid="card-status-t-sheet"]').text()).toBe('已成功')
+    expect(wrapper.find('[data-testid="card-title-t-export"]').text()).toBe('列出配置定义')
+    expect(wrapper.find('[data-testid="card-status-t-export"]').text()).toBe('已成功')
     expect(wrapper.find('[data-testid="card-title-t-kb"]').text()).toBe('检索知识库')
     expect(wrapper.find('[data-testid="tool-summary-t-kb"]').text()).toBe('（expense）')
     expect(i18n.global.t('tool.status.succeeded')).toBe('已完成')

@@ -4,7 +4,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ElMessage } from 'element-plus'
 import ExportWizardView from '@/views/ExportWizardView.vue'
-import { executeFrontendTool, PAGE_HANDLER_OPEN_EXPORT_EDITOR } from '@/utils/frontend-tools'
+import { executeFrontendTool } from '@/utils/frontend-tools'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
 
 const routeHolder = vi.hoisted(() => ({ route: null as unknown as { query: { taskId: string } } }))
@@ -199,20 +199,6 @@ describe('下载与编辑器在 persist 失败时 fail-closed', () => {
     expect(execution.result).toContain('无法切换')
     expect(execution.outcome).not.toBe('ok')
     expect(api.downloadBlob).not.toHaveBeenCalled()
-  })
-
-  it('openEditor 被 persist 阻断 ⇒ 结局 failed', async () => {
-    api.getFiles.mockResolvedValue([{ fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 1 }])
-    await mountWizard()
-    api.selectDefs.mockRejectedValue(new Error('selectDefs 注入失败'))
-
-    const execution = await executeFrontendTool({
-      name: PAGE_HANDLER_OPEN_EXPORT_EDITOR,
-      args: { taskId: 7, defCode: 'DEMO' },
-      budgetMs: 5_000
-    })
-    expect(execution.outcome).not.toBe('ok')
-    expect(execution.result).toContain('操作未完成')
   })
 
   it('getFiles reject ⇒ 回执点名清单读取失败且零下载', async () => {

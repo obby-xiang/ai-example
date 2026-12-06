@@ -65,7 +65,7 @@ import java.util.stream.Collectors;
  * 放行才创建作业，拒绝（或历史上的超时记录）以"未执行"语义回填（FR-5.3 明文，
  * 机制见 {@code gate/ConfirmGate}，无需工具名清单）；确认门<b>不再超时</b>
  * ——一直等到用户批准/拒绝/取消；</li>
- * <li><b>前端指令</b>：{@code open_export_file_editor} / {@code download_export_files} /
+ * <li><b>前端指令</b>：{@code download_export_files} /
  * {@code navigate_to} / {@code select_definitions} / {@code confirm_step} / {@code generative_form}
  * （{@code @ToolChannel(FRONTEND)}）—— 副作用在浏览器里，后端方法体是哨兵桩，
  * 由 {@code SpToolCallingManager} 挂起并由 {@code POST /api/ai/frontend-tool-result} 回灌结果。
@@ -88,7 +88,7 @@ import java.util.stream.Collectors;
  *     预检/目标校验/资源锁共用）；{@code @ToolScope} 的步骤级标签也由该表的常量组合，</li>
  * <li>步骤名与序列 → {@code TaskSteps}（见 {@link ToolParam} 描述里的 step 枚举），</li>
  * <li>表单用途 → {@code FormPurposes}（{@code GenerativeFormRules#purposeOf} 是同一入口），</li>
- * <li>算子闭集 → {@link ConditionOperators}（{@code ConditionEvaluator}、向导守卫、表格写守卫、
+ * <li>算子闭集 → {@link ConditionOperators}（{@code ConditionEvaluator}、向导守卫、
  *     预检摘要共用；{@code @ToolParam} 描述引用 {@link ConditionOperators#JOINED_NAMES}，类初始化对账）。</li>
  * </ul>
  * 配置定义目录（{@link #listConfigDefs}）遵循<b>有界披露 + 总数 + 稳定顺序</b>；未知编码
@@ -570,7 +570,7 @@ public class AiTools {
      */
     @Tool(name = AiToolNames.START_EXPORT, description = "启动配置导出作业（需要用户确认）。前置：EXPORT 任务已选配置项；"
             + "CANCELLED 任务不得启动，已有成功 EXPORT 作业不得重复导出；任务 COMPLETED 本身不能替代 EXPORT 作业状态，"
-            + "不得仅凭任务状态拒绝其他合法启动；无同类在途作业。受理不代表完成，以页面真实终态为准。下载或打开编辑器只在用户明确要求时进行（已完成状态本身不是授权）。",
+            + "不得仅凭任务状态拒绝其他合法启动；无同类在途作业。受理不代表完成，以页面真实终态为准。下载只在用户明确要求时进行（已完成状态本身不是授权）。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope({"page:tasks", AiToolNames.SCOPE_EXPORT_EXECUTION})
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
@@ -612,19 +612,6 @@ public class AiTools {
      */
     static final String FRONTEND_STUB = "FRONTEND_STUB_SHOULD_NOT_RUN";
 
-    @Tool(name = AiToolNames.OPEN_EXPORT_FILE_EDITOR, description = "打开指定配置项的导出文件在线编辑器（前端执行），用于查看或编辑既有文件；不下载文件，也不启动新的导出。"
-            + "前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出查看/编辑导出文件意图时调用；只要保存到本机时改用 download_export_files。"
-            + "任务已完成（COMPLETED）本身不是授权，不要把它当作已完成任务的下一步建议。返回前端打开结果，不把已打开等同于编辑已保存。")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.U)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String openExportFileEditor(
-            @ToolParam(description = "任务ID") Long taskId,
-            @ToolParam(description = "配置定义编码") String defCode) {
-        return FRONTEND_STUB;
-    }
-
     /**
      * 批量下载（R-156 / issue #9）。**单工具按数量分流**，避免模型逐个调用触发浏览器的
      * 连续下载拦截（Chrome/Edge 默认阻止自动连续下载）：
@@ -634,8 +621,8 @@ public class AiTools {
      * <li>码不在当前可导出清单里 ⇒ 整体失败并回执可用码清单，不静默丢弃。</li>
      * </ul>
      */
-    @Tool(name = AiToolNames.DOWNLOAD_EXPORT_FILES, description = "下载指定配置项的既有导出文件（前端执行）：1 个编码直出单文件 xlsx，2 个及以上编码打包为单个 zip；不打开在线编辑器，也不启动新的导出。"
-            + "前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出下载/获取文件意图时调用；查看/编辑时改用 open_export_file_editor。"
+    @Tool(name = AiToolNames.DOWNLOAD_EXPORT_FILES, description = "下载指定配置项的既有导出文件（前端执行）：1 个编码直出单文件 xlsx，2 个及以上编码打包为单个 zip；不启动新的导出。"
+            + "前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出下载/获取文件意图时调用。"
             + "任务已完成（COMPLETED）本身不是授权，不要用它替代 start_export，也不要仅凭状态自动下载。浏览器下载结局未确认时如实说明，不把已发起当作已保存。")
     @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)
@@ -706,14 +693,6 @@ public class AiTools {
     }
 
     /**
-     * 表格查询工具条件对象 —— 前端契约 {@code frontend/src/types/condition.ts#FieldQueryCondition} 的逐字段镜像。
-     */
-    public record FieldQueryCondition(
-            @JsonProperty("scopeKeys") @ToolParam(description = "范围过滤：国家地区/计税单元编码列表（GLOBAL 级配置忽略）；省略表示全部范围", required = false) List<String> scopeKeys,
-            @JsonProperty("fields") @ToolParam(description = "字段级过滤条件（多条之间 AND），省略表示不按字段过滤", required = false) List<FieldCondition> fields) {
-    }
-
-    /**
      * 单字段条件。
      */
     public record FieldCondition(
@@ -724,7 +703,7 @@ public class AiTools {
     }
 
     /**
-     * 推进向导步骤。风险等级为 {@code WRITE}：导出结果表格的编辑保存与步骤推进是显式动作。
+     * 推进向导步骤。风险等级为 {@code WRITE}：步骤推进是显式动作。
      *
      * <p>
      * <b>不加确认门</b>：本工具是 {@code FRONTEND} 通道，{@code SpToolCallingManager#kindOf}
@@ -920,202 +899,6 @@ public class AiTools {
     public record FormOption(
             @ToolParam(description = "选项值（≤100 字符）") String value,
             @ToolParam(description = "选项展示文本（可选，≤100 字符，缺省用 value）", required = false) String label) {
-    }
-
-    // ==================== AI 表格操作专项：9 个前端工具（哨兵桩） ====================
-
-    /**
-     * 表格工具的公共披露范围：表格只出现在导出结果页（EXPORT/EXPORT）。
-     *
-     * <p>9 个工具全部是 {@link ToolMeta.Channel#FRONTEND}（副作用在浏览器，**全量**业务行不出浏览器；
-     * 进模型的只有投影采样 ≤20 行 / 2000 字符）；
-     * 写侧 3 个工具额外由前端“人围栏”预览确认（{@code stores/ai.ts} 特判），后端只挂起与回灌。
-     * 方法体一律 {@link #FRONTEND_STUB}；入参由 {@code SheetWriteGuard} 在下发前复核。
-     *
-     * <p>回灌契约（设计稿 §4.2）：读工具恒带“共 N 行/处/组”；写工具成功文本必含“用户已确认”与
-     * “未保存/可撤销”；工具描述里写死“最多 20 行”，与前端常量同源。
-     */
-    @Tool(name = AiToolNames.READ_SHEET_SUMMARY, description = "读取当前激活表格的结构与采样摘要（全量业务行不出浏览器；"
-            + "仅投影采样 ≤20 行 / 2000 字符进模型；缺省投影 = 主键列 + 前 4 列，采样逐格带单元格地址如 E15）；"
-            + "末尾恒回“共 N 行”。适用于“这表有多少行/某地区几行/有哪些列”")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.R)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String readSheetSummary(
-            @ToolParam(description = "配置定义编码") String defCode,
-            @ToolParam(description = "范围：selection（默认）/sheet/columns/rows", required = false) String scope,
-            @ToolParam(description = "投影列（字段编码，最多 5 列）", required = false) String[] columnCodes,
-            @ToolParam(description = "scope=rows 时的 Excel 行号区间，例如 2-41（表头为第 1 行）", required = false) String rowRange,
-            @ToolParam(description = "字段条件（FieldQueryCondition：scopeKeys + fields[{fieldCode,operator,value}]）", required = false) FieldQueryCondition predicate,
-            @ToolParam(description = "采样行数 1..20，默认 5", required = false) Integer limit) {
-        return FRONTEND_STUB;
-    }
-
-    @Tool(name = AiToolNames.AGGREGATE_SHEET, description = "按条件/分组聚合当前表格（最多 20 组），只回聚合值不回原始行；"
-            + "分组结果默认按首个度量**降序**（Top-N：截断发生在排序之后，故“哪个地区最多”一次可答），"
-            + "sort 可改判定口径（metric/metricAsc/labelAsc/labelDesc/none 或某个度量名）；"
-            + "兼作写操作的计数级预览引擎（0 行业务数据）。适用于“各地区几行/哪个地区最多/总额/空值率”")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.R)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String aggregateSheet(
-            @ToolParam(description = "配置定义编码") String defCode,
-            @ToolParam(description = "字段条件（FieldQueryCondition）", required = false) FieldQueryCondition predicate,
-            @ToolParam(description = "分组列（字段编码）", required = false) String groupBy,
-            @ToolParam(description = "度量列（字段编码）", required = false) String columnCode,
-            @ToolParam(description = "指标：count/distinct/blankRate/min/max/sum（默认 count）", required = false) String[] metrics,
-            @ToolParam(description = "分组排序：metric（默认，按首个度量降序）/metricAsc/labelAsc/labelDesc/none，"
-                    + "或 metrics 里的度量名（如 sum = 按 sum 降序）", required = false) String sort,
-            @ToolParam(description = "分组显示上限 1..20（默认 20；排序后取前 N 组）", required = false) Integer limit) {
-        return FRONTEND_STUB;
-    }
-
-    @Tool(name = AiToolNames.INSPECT_COLUMNS, description = "诊断当前表头与字段定义的映射（已匹配/缺失/多余/疑似映射，"
-            + "候选最多 20 条），只给建议、不改文件也不改定义")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.R)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String inspectColumns(@ToolParam(description = "配置定义编码") String defCode) {
-        return FRONTEND_STUB;
-    }
-
-    @Tool(name = AiToolNames.REVIEW_CELLS, description = "对当前表格做本地校验并聚合报告（必填/类型/枚举/主键重复），"
-            + "明细最多 20 条、恒回“共 N 处”，明细带单元格地址；只报告不修复，不替代服务端预检")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.R)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String reviewCells(
-            @ToolParam(description = "配置定义编码") String defCode,
-            @ToolParam(description = "范围：sheet（默认）/selection", required = false) String scope,
-            @ToolParam(description = "字段条件（FieldQueryCondition）", required = false) FieldQueryCondition predicate,
-            @ToolParam(description = "明细条数 1..20（默认 5）", required = false) Integer limit) {
-        return FRONTEND_STUB;
-    }
-
-    @Tool(name = AiToolNames.FIND_ROWS, description = "在当前表格里检索关键字（默认全列 contains，可 equals/prefix），"
-            + "回命中行号 + 命中单元格地址（如 E15）+ 采样 ≤20 行，恒回“共 N 行”；"
-            + "命中总数不受采样影响，只读不改表格。适用于“哪几行提到某值/这个值在哪一行”")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.R)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String findRows(
-            @ToolParam(description = "配置定义编码") String defCode,
-            @ToolParam(description = "要查找的文字（必填非空）") String search,
-            @ToolParam(description = "检索列（字段编码；缺省 = 全部列）", required = false) String[] columnCodes,
-            @ToolParam(description = "匹配方式：contains（默认）/equals/prefix", required = false) String match,
-            @ToolParam(description = "是否忽略大小写（默认 true）", required = false) Boolean ignoreCase,
-            @ToolParam(description = "范围：sheet（默认）/selection/columns/rows/predicate", required = false) String scope,
-            @ToolParam(description = "字段条件（FieldQueryCondition）", required = false) FieldQueryCondition predicate,
-            @ToolParam(description = "采样行数 1..20（默认 5）", required = false) Integer limit) {
-        return FRONTEND_STUB;
-    }
-
-    @Tool(name = AiToolNames.NORMALIZE_COLUMN, description = "列归一化：commit=false 只出建议（零写入、采样最多 20 行）；"
-            + "commit=true 只允许 trim/case/width，且必须由用户在预览卡上确认后应用；"
-            + "改动默认只作用于当前表格，导出结果表格由「保存编辑到服务端」显式写回"
-            + "（导出向导需点「保存编辑到服务端」）")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.WRITE)
-    @ToolCategory(ToolMeta.Category.W)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String normalizeColumn(
-            @ToolParam(description = "配置定义编码") String defCode,
-            @ToolParam(description = "要归一化的列（字段编码，最多 5 列）") String[] columnCodes,
-            @ToolParam(description = "规则：trim/case/width（可执行）；space/number/date（仅建议），最多 3 条") String[] rules,
-            @ToolParam(description = "rule=case 时取值 upper/lower", required = false) String caseMode,
-            @ToolParam(description = "默认 false（只建议）；true = 提交执行（必须经用户确认）", required = false) Boolean commit,
-            @ToolParam(description = "预览档：count（默认）/sample-diff/full-diff", required = false) String preview) {
-        return FRONTEND_STUB;
-    }
-
-    @Tool(name = AiToolNames.REPLACE_VALUES, description = "按列查找替换（wholeCell/contains/prefix/wildcard/regex），"
-            + "必须先给用户看预览（采样最多 20 行）并由用户确认；"
-            + "改动默认只作用于当前表格，导出结果表格由「保存编辑到服务端」显式写回"
-            + "（导出向导需点「保存编辑到服务端」）")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.WRITE)
-    @ToolCategory(ToolMeta.Category.W)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String replaceValues(
-            @ToolParam(description = "配置定义编码") String defCode,
-            @ToolParam(description = "范围：selection（默认）/sheet/columns/rows/predicate", required = false) String scope,
-            @ToolParam(description = "字段条件（FieldQueryCondition）", required = false) FieldQueryCondition predicate,
-            @ToolParam(description = "目标列（字段编码，1..5 列）") String[] columnCodes,
-            @ToolParam(description = "匹配方式：wholeCell（默认）/contains/prefix/wildcard/regex（wildcard 与 regex 互斥）", required = false) String match,
-            @ToolParam(description = "是否忽略大小写（默认 true）", required = false) Boolean ignoreCase,
-            @ToolParam(description = "查找原文（regex 时为正则原文）") String search,
-            @ToolParam(description = "替换为（可为空串 = 删除子串）", required = false) String replace,
-            @ToolParam(description = "预览档：count（默认）/sample-diff/full-diff", required = false) String preview,
-            @ToolParam(description = "分布分组列（字段编码；缺省 = 谓词首字段，无谓词则投影首列）", required = false) String distributionBy) {
-        return FRONTEND_STUB;
-    }
-
-    @Tool(name = AiToolNames.UPDATE_ROWS, description = "按条件更新命中行（literal/fillDown/fillSeries/template），"
-            + "必须先给用户看预览（采样最多 20 行）并由用户确认；"
-            + "改动默认只作用于当前表格，导出结果表格由「保存编辑到服务端」显式写回"
-            + "（导出向导需点「保存编辑到服务端」）")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.WRITE)
-    @ToolCategory(ToolMeta.Category.W)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String updateRows(
-            @ToolParam(description = "配置定义编码") String defCode,
-            @ToolParam(description = "范围：predicate（默认）/selection/sheet/rows", required = false) String scope,
-            @ToolParam(description = "字段条件（FieldQueryCondition；scope=predicate 时必填）", required = false) FieldQueryCondition predicate,
-            @ToolParam(description = "要写入的列与写法（最多 5 条）：columnCode + mode（literal/fillDown/fillSeries/template）+ value|template|start|step") List<SheetSetItem> set,
-            @ToolParam(description = "预览档：count（默认）/sample-diff/full-diff", required = false) String preview,
-            @ToolParam(description = "分布分组列（字段编码；缺省 = 谓词首字段，无谓词则首个 set 列）", required = false) String distributionBy) {
-        return FRONTEND_STUB;
-    }
-
-    /**
-     * 撤销最近一次 AI 表格修改（前端有撤销栈，深度 3）。
-     *
-     * <p><b>风险档 {@code WRITE} + 必须经前端预览卡确认</b>：
-     * 撤销会覆盖当前表格数据（反向补丁），不能当成"无后果"的动作。它走的是本仓既有的
-     * <b>人围栏</b>（{@code frontend_tool_request} → 预览卡「应用/取消」，与三个写工具同一条链）——
-     * 未经用户点「应用」<b>不写任何一格</b>；用户取消则以 {@code cancelled=true} 收口。
-     * 契约层直接调用（{@code frontend-tools.ts} 的执行器）一律拒执，堵住"绕过确认"的旁路。
-     *
-     * <p>为什么不做成后端确认门：本工具是 {@code FRONTEND} 通道，后端方法体是哨兵桩，
-     * 确认门放行后只会执行桩体（{@link #FRONTEND_STUB}）—— 对前端写操作而言那是一张只有打扰、
-     * 没有保护力的卡（{@code kindOf} 的通道优先判定即为此）。
-     */
-    @Tool(name = AiToolNames.UNDO_LAST_SHEET_EDIT, description = "撤销最近一次 AI 对当前表格的修改（反向补丁、最多 3 层；"
-            + "执行前由用户在预览卡上确认；回灌说明最多 20 行），不改服务端数据；"
-            + "没有可撤销修改时如实回“没有可撤销的 AI 修改”")
-    @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
-    @ToolRisk(ToolMeta.RiskLevel.WRITE)
-    @ToolCategory(ToolMeta.Category.W)
-    @ToolChannel(ToolMeta.Channel.FRONTEND)
-    public String undoLastSheetEdit(@ToolParam(description = "配置定义编码") String defCode) {
-        return FRONTEND_STUB;
-    }
-
-    // ── AI 可视可操作专项：上传交接已移除（无消费者区域） ─────────────────────────
-
-    /**
-     * update_rows 的单条写入声明（类型化镜像，让 JSON Schema 自带形状）。
-     *
-     * @param columnCode 目标列（字段编码）
-     * @param mode       literal / fillDown / fillSeries / template
-     * @param value      mode=literal 时的值
-     * @param template   mode=template 时的模板（如 {@code ${code}-${name}}）
-     * @param start      mode=fillSeries 时的起点
-     * @param step       mode=fillSeries 时的步长
-     */
-    public record SheetSetItem(
-            @ToolParam(description = "目标列（字段编码）") String columnCode,
-            @ToolParam(description = "literal/fillDown/fillSeries/template") String mode,
-            @ToolParam(description = "mode=literal 时的值", required = false) Object value,
-            @ToolParam(description = "mode=template 时的模板，引用同表列如 ${code}", required = false) String template,
-            @ToolParam(description = "mode=fillSeries 时的起点", required = false) Object start,
-            @ToolParam(description = "mode=fillSeries 时的步长", required = false) Object step) {
     }
 
 }

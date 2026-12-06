@@ -5,7 +5,7 @@
  * <ol>
  * <li>排队中的前端工具在停止/换会话后仍执行（副作用、回灌旧 run）；</li>
  * <li>await 回来的旧现场被挂进新会话（已删除轮次入口的迟到分支）；</li>
- * <li>await 回来的旧现场在新会话里"复活"（表格写预览建卡 / 取消卡被失败回退改回待决 /
+ * <li>await 回来的旧现场在新会话里"复活"（取消卡被失败回退改回待决 /
  *     迟到交接收口摘掉新卡）；</li>
  * <li>序号台账无界（`runSeq` 全量累积、`appliedSeqs` 无窗口）。</li>
  * </ol>
@@ -16,9 +16,7 @@ import type { ChatMessage } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import type { ActiveUploadHandoff } from '@/types/ui-handoff'
 import { useAiStore } from '@/stores/ai'
-import { registerPageHandler } from '@/stores/workspace'
 import { APPLIED_SEQ_WINDOW, alreadyApplied, markApplied } from '@/utils/parts'
-import { field, makeFakeSheet } from './sheet-fixtures'
 import { resetAiTestState } from './ai-fixtures'
 
 const api = vi.hoisted(() => ({
@@ -133,62 +131,6 @@ describe('B2-02 confirm：提交失败不得把已取消的卡改回待决', () 
     const part = toolPartOf(assistant, 'c1')
     expect(part?.status).toBe('pending')
     expect(part?.requiresAction).toBe(true)
-  })
-})
-
-describe('B2-03 写预览：await 期间换会话 ⇒ 预览不在新会话复活', () => {
-  const args = {
-    defCode: 'DEMO',
-    scope: 'sheet',
-    columnCodes: ['status'],
-    search: '停用',
-    replace: '禁用',
-    preview: 'sample-diff'
-  }
-
-  it('解析表格上下文在途时换会话 ⇒ 不建卡、不上色、不回灌', async () => {
-    const sheet = makeFakeSheet({
-      fields: [field('code', '编码', { required: true, key: true }), field('status', '状态')],
-      rows: [
-        { code: 'CNY', status: '启用' },
-        { code: 'USD', status: '停用' }
-      ]
-    })
-    const gate = defer()
-    registerPageHandler('sheet.current', async () => {
-      await gate.promise
-      return {
-        ok: true,
-        defCode: 'DEMO',
-        sheetName: sheet.ctx.sheetName,
-        readOnly: false,
-        version: sheet.ctx.version,
-        fields: sheet.ctx.fields,
-        adapter: sheet.ctx.adapter
-      }
-    })
-
-    const store = useAiStore()
-    const message = makeMessage()
-    store.messages = [message]
-    const frame = {
-      type: 'frontend_tool_request',
-      toolCallId: 't1',
-      name: 'replace_values',
-      args: JSON.stringify(args),
-      runId: 'run-1',
-      seq: '2'
-    } as Extract<SseFrame, { type: 'frontend_tool_request' }>
-
-    const pending = store.openWritePreview(message, frame)
-    await Promise.resolve()
-    store.adoptFreshSession()
-    gate.release()
-    await pending
-
-    expect(store.activePreview).toBeNull()
-    expect(toolPartOf(message, 't1')).toBeNull()
-    expect(api.frontendToolResult).not.toHaveBeenCalled()
   })
 })
 

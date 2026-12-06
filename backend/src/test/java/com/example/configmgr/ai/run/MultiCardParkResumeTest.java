@@ -180,9 +180,8 @@ class MultiCardParkResumeTest {
 	}
 
 	@Test
-	void sheetCancellationUsesTheSameRunTermination() {
-		seedTools(frontendEntry(CALL_1, "replace_values", "{\"sheetId\":7}",
-				PendingToolCall.FRONTEND_CANCELLED));
+	void frontendCancellationUsesTheSameRunTermination() {
+		seedTools(frontendEntry(CALL_1, "generative_form", "{}", PendingToolCall.FRONTEND_CANCELLED));
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
@@ -276,7 +275,8 @@ class MultiCardParkResumeTest {
 		assertThat(this.store.pendingsLenient(RUN_ID)).noneMatch(pending ->
 				PendingToolCall.PENDING.equals(pending.getStatus()));
 		assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request", "frontend_tool_request");
-		verify(this.chatService).cancelParked(RUN_ID);
+		verify(this.chatService).cancelParkedForDecision(RUN_ID);
+		verify(this.chatService, org.mockito.Mockito.never()).cancelParked(RUN_ID);
 		verify(this.chatService, org.mockito.Mockito.never()).driveResumed(any(), any(), any(), any(), any());
 		verify(this.toolCallingManager, org.mockito.Mockito.never()).resolvePending(any(), any(), any());
 	}

@@ -47,8 +47,6 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
-import com.example.configmgr.ai.tool.SheetAudit;
-import com.example.configmgr.ai.tool.SheetSwitches;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -381,26 +379,12 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 表格采样/改动审计面（AI 表格工具治理批）。null = 未注入（轻装配面 / 单元测试）——
-     * 此时只是少了计数与台账，日志字段照常发射（字段来自条目自身的 {@code sheetMeta}）。
-     */
-    private SheetAudit sheetAudit;
-
-    /**
      * 结果视图投影器（S6 批 2）：{@code tool_result} 帧的 {@code resultView} 由它们按工具名自认领。
      *
      * <p>与 {@code FrontendToolGuard} 同体例：本类对"哪个工具有视图"零知识；空列表 = 一律不出视图
      * （帧上连 {@code resultView} 键都不出现，旧卡面零变化）。
      */
     private List<ToolResultViewProvider> resultViewProviders = List.of();
-
-    /**
-     * 可选注入（{@code SheetAudit} 是观测面，不是判定面；缺失不影响任何工具的执行语义）。
-     */
-    @Autowired(required = false)
-    public void setSheetAudit(SheetAudit audit) {
-        this.sheetAudit = audit;
-    }
 
     /**
      * 结算观测位（跨实例恰好一次的仲裁面）。null = 未注入（轻装配/单测）——
@@ -1515,9 +1499,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private String dispatchLiveTool(ToolBatchState state, PendingToolCall pending) {
         if (!this.toolRegistry.isContextMatched(pending.getName(), state.context)) {
-            return this.toolRegistry.isSheetDisabled(pending.getName())
-                    ? blockSheetDisabled(state.runId, state.context, pending)
-                    : blockOutOfScope(state.runId, state.context, pending);
+            return blockOutOfScope(state.runId, state.context, pending);
         }
         return switch (pending.getKind()) {
             case PendingToolCall.KIND_FRONTEND -> awaitFrontend(state.runId, pending, state.context);
@@ -1532,7 +1514,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         long totalToolMs = System.currentTimeMillis() - startedAt;
         ToolCallEndTrace.emitOnce(this.settlementObservations, state.runId, state.snapshot.getSessionId(), source,
                 pending.getToolCallId(), pending.getName(), pending.getKind(), totalToolMs,
-                execMsOf(source, totalToolMs), text, this.sheetAudit);
+                execMsOf(source, totalToolMs), text);
         refreshRunContext(state.runId, source);
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(source, text, state.modelBudget)));
@@ -2687,12 +2669,17 @@ public class SpToolCallingManager implements ToolCallingManager {
             settled = pending;
         }
         PendingToolCall source = settled;
+        // 用户拒绝是"该动作被否"，不是"整轮被停止"：结算行必须保留 rejected，与 park 决策路径同口径。
+        boolean rejected = PendingToolCall.REJECTED.equals(source.getStatus());
+        boolean runCancelled = cancelled && !rejected;
+        String outcome = rejected ? ToolOutcome.REJECTED.wire()
+                : runCancelled ? ToolOutcome.CANCELLED.wire() : ToolOutcome.FAILED.wire();
+        String code = rejected ? ToolOutcome.CODE_REJECTED
+                : runCancelled ? ToolOutcome.CODE_RUN_CANCELLED : CODE_TOOL_EXECUTION_THREW;
         Runnable line = () -> AiTrace.eventOn(runId, sessionId, "tool_call_end", "toolCallId",
                 pending.getToolCallId(), "tool", pending.getName(), "kind", pending.getKind(), "ms", ms, "execMs", ms,
-                "skipped", false, "ok", false, "outcome",
-                cancelled ? ToolOutcome.CANCELLED.wire() : ToolOutcome.FAILED.wire(), "code",
-                cancelled ? ToolOutcome.CODE_RUN_CANCELLED : CODE_TOOL_EXECUTION_THREW, "executed", source.isExecuted(),
-                "chars", 0, "cancelled", cancelled);
+                "skipped", false, "ok", false, "outcome", outcome, "code", code, "executed", source.isExecuted(),
+                "chars", 0, "cancelled", runCancelled);
         if (PendingToolCall.PENDING.equals(source.getStatus())) {
             line.run();
         } else {
@@ -2827,55 +2814,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 表格开关拦截（AI 表格工具治理方案 §2.4）：该工具被管理员关闸 ——<b>不执行、不认领、不记台账</b>，
-     * 回填结构化失败（{@code outcome=failed}、{@code code=SHEET_DISABLED}）。
-     *
-     * <p>
-     * 与 {@link #blockOutOfScope} 的三点差异都是刻意的：
-     * <ol>
-     * <li><b>码不同</b>：{@code SHEET_DISABLED} 不复用 {@code SCOPE_NOT_DISCLOSED} —— 后者在前端卡面
-     * 渲染成「不在披露范围内」，会把"功能被关了"误导成"用户点错了页面"；</li>
-     * <li><b>文案不同</b>：读闸关说"未读任何数据"（防模型编造行数），写闸关说"未做任何修改"
-     * （与既有写侧失败文案同句式）；</li>
-     * <li><b>模型侧多一句可行动提示</b>："不要重试；请让用户联系管理员…" —— 开关是进程内一次绑定，
-     * 换参数重试必然同样失败，与"首错即停"同姿态。</li>
-     * </ol>
-     * 状态用 {@link PendingToolCall#SHEET_DISABLED}（单列）而不是 {@code BLOCKED}：前者在
-     * {@code tool_result} 帧上落 {@code outcome=failed} 分支，前端零改动即可显示完整原因。
-     */
-    private String blockSheetDisabled(String runId, AiContext context, PendingToolCall pending) {
-        String name = pending.getName();
-        // 「哪侧被关」以开关的真实状态为准；拿不到（未装配 / 未受治理）才回落按工具分类二分。
-        String gate = this.toolRegistry.sheetDisabledGate(name);
-        boolean readSide = gate == null
-                ? SheetSwitches.READ_TOOLS.contains(name)
-                : "read-enabled".equals(gate);
-        String human = readSide ? SheetSwitches.readDisabledText() : SheetSwitches.writeDisabledText();
-        String text = ToolOutcome.CODE_SHEET_DISABLED + "：工具 " + name + " 未执行 —— " + human
-                + "（管理员关闭了 app.ai.sheet." + (readSide ? "read-enabled" : "write-enabled")
-                + "；当前上下文 " + describeContext(context) + "）。"
-                + "不要重试；请让用户联系管理员开启表格" + (readSide ? "读取" : "写入")
-                + (readSide ? "，或改用导出后自行查看。" : "，或改用导出后自行编辑。");
-        pending.setStatus(PendingToolCall.SHEET_DISABLED);
-        pending.setOutcome(ToolOutcome.FAILED.wire());
-        pending.setCode(ToolOutcome.CODE_SHEET_DISABLED);
-        pending.setReason(ToolOutcome.CODE_SHEET_DISABLED);
-        pending.setExecuted(false);
-        pending.setExecutedBy(null);
-        pending.setResolvedAtMs(System.currentTimeMillis());
-        pending.setResultText(text);
-        this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, false, text);
-        if (this.sheetAudit != null) {
-            // 应恒 0；非 0 = 有旧缓存调用或在途残留（方案 §4.4 的告警口径）
-            this.sheetAudit.disabledReject();
-        }
-        log.warn("sheet tool blocked by switch runId={} tool={} context={} (not executed, not claimed, not recorded in ledger)",
-                runId, name, describeContext(context));
-        return text;
-    }
-
-    /**
      * 上下文的人读形态（错误文本与日志共用）。
      */
     private static String describeContext(AiContext context) {
@@ -2927,7 +2865,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         for (FrontendToolGuard guard : this.frontendGuards) {
             if (guard.isSupported(pending.getName())) {
                 // 工具安全边界批：按**真名**复核 —— 只传 json 会让复核器靠"入参形状"猜工具名，
-                // 少一个必填键就会落到别的分支被放行（update_rows 漏 set ⇒ 被当成撤销）。
+                // 少一个必填键就会落到别的分支被放行。
                 return guard.inspectArguments(pending.getName(), pending.getArguments(), context);
             }
         }
@@ -3495,7 +3433,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         if (settleObservation) {
             ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh,
-                    execution.text(), this.sheetAudit);
+                    execution.text());
         }
     }
 
@@ -3702,8 +3640,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.store.completeExecution(runId, fresh, claimedEpoch, claimedBy);
         this.registry.of(runId).toolResult(fresh, false, frameText(text));
         if (settleObservation) {
-            ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh, text,
-                    this.sheetAudit);
+            ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh, text);
         }
         log.warn("tool not-executed outcome settled (executed=false; turn continues) runId={} tool={} toolCallId={} code={}", runId,
                 pending.getName(), pending.getToolCallId(), fresh.getCode());
@@ -4050,7 +3987,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 前端结果/放弃的结算行由写入方（{@code ConfirmGate} 的决策/放弃胜者）发，后端执行的结算行由
      * {@link #executeOnce} 在<b>认领胜者</b>那一支发 —— 于是"挂起一次 ⇒ 一条 end"与所有权一一对应。
      * 上面那个"复用 {@code resultText}"的兜底分支刻意不补：重挂/重试会反复经过它，
-     * 在那里记账会把 {@code SheetAudit} 计数放大成"重挂次数"（park 缺陷的反向坑）。
+     * 在那里记账会把结算行放大成"重挂次数"（park 缺陷的反向坑）。
      *
      * @return 该条目对应的工具结果文本（用于重建 {@code role:tool} 消息）
      */

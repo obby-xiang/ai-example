@@ -15,29 +15,28 @@
  * | check_job_status | `page:tasks`, `task:*` | READ | BACKEND |
  * | create_task | `*` | WRITE | BACKEND |
  * | start_export | `page:tasks`, `task:EXPORT/EXPORT` | **DANGER**（确认门） | BACKEND |
- * | open_export_file_editor | `task:EXPORT/EXPORT` | READ | FRONTEND |
  * | download_export_files | `task:EXPORT/EXPORT` | READ | FRONTEND |
  * | navigate_to | `*` | READ | FRONTEND |
  * | select_definitions | `task:EXPORT/SELECT_DEFS` | **WRITE**（勾选即改任务项；不进确认门） | FRONTEND |
  * | confirm_step | `task:EXPORT` | **WRITE**（自动执行，不进确认门） | FRONTEND |
  * | generative_form | `*` | READ | FRONTEND |
- * | read_sheet_summary / aggregate_sheet / inspect_columns / review_cells / find_rows | `task:EXPORT/EXPORT` | READ | FRONTEND |
- * | normalize_column / replace_values / update_rows / undo_last_sheet_edit | `task:EXPORT/EXPORT` | WRITE（预览卡人确认） | FRONTEND |
+ *
+ * 在线导出文件编辑器（`open_export_file_editor`）与 AI 表格工具（读 5 / 写 3 + 撤销 1）已退出
+ * AI 注册与披露：人工 SpreadGrid、人工编辑与下载不受影响。
  *
  * 导入任务的三个启动工具（`start_precheck` / `start_import` / `start_publish`）已退出 AI 注册与披露；
  * 它们只作为通用作业类型扩展点保留在 `AiToolNames` / `ConfirmTool`，模型不可见。
  *
  * 两处**已过期的旧口径**（勿再沿用）：① 四个 `start_*` 曾标 WRITE/BACKEND 且不进确认门，
  * S4.4e 裁决⑥ 已全部升为 `DANGER`（执行前挂起、前端渲染确认卡片，FR-5.3）；
- * ② `open_export_file_editor`/`download_export_files` 曾被写成"唯一两个 FRONTEND 工具"，
+ * ② `download_export_files` 曾被写成"唯一两个 FRONTEND 工具"之一，
  * S4.4d 起 `navigate_to`/`select_definitions`/`confirm_step` 也是 FRONTEND，
  * DC-15 起 `generative_form` 亦然（前端接入已落地：GF-B 在 `stores/ai.ts` 对 `frontend_tool_request`
  * 特判 + AiPanel 的 `FormRenderer` 渲染）。
  * ③ `confirm_step` 曾标 READ；R3-02 起按事实标 **WRITE**（推进导出向导时会先结算页面草稿）。
  * `select_definitions` 会改变配置选择，按事实标 WRITE；导出筛选值只在启动确认卡中编辑并冻结。
  * 三者仍是 FRONTEND 通道，通道判定优先于风险等级 ⇒ 不会因此新增确认门；
- * 它们的人围栏就是下游 `start_export` 的 DANGER 确认卡（撤销例外：撤销走前端预览卡确认，
- * 见 `SHEET_PREVIEW_TOOLS`）。
+ * 它们的人围栏就是下游 `start_export` 的 DANGER 确认卡。
  * 增量执行兜底（DC-14 T1）：越 scope 的调用即使被上游发起，后端也会拦截并回灌结构化错误
  * （帧里 `tool_result.status=BLOCKED`）。
  */
@@ -80,45 +79,8 @@ export interface FrontendToolDescriptor {
     args: ToolArgSpec[]
 }
 
-/** 表格工具名（与后端 @Tool(name=...) 严格同名；设计稿 §3.1）。 */
-export const SHEET_TOOL_NAMES = [
-    'read_sheet_summary',
-    'aggregate_sheet',
-    'inspect_columns',
-    'review_cells',
-    'find_rows',
-    'normalize_column',
-    'replace_values',
-    'update_rows',
-    'undo_last_sheet_edit'
-] as const
-
-export type SheetToolName = (typeof SHEET_TOOL_NAMES)[number]
-
-/** 写侧工具（含撤销）：供 store 特判与风险断言使用。 */
-export const SHEET_WRITE_TOOLS: ReadonlySet<string> = new Set<SheetToolName>([
-    'normalize_column',
-    'replace_values',
-    'update_rows',
-    'undo_last_sheet_edit'
-])
-
-/**
- * 需要“人围栏”预览的写工具（`normalize_column` 仅 commit=true 档；撤销**也**预览）：
- * 它会覆盖当前表格数据，不能当"无后果的即时动作"。
- */
-export const SHEET_PREVIEW_TOOLS: ReadonlySet<string> = new Set<string>([
-    'replace_values',
-    'update_rows',
-    'normalize_column',
-    'undo_last_sheet_edit'
-])
-
 /** 前端工具名（与后端 @Tool(name=...) 严格同名）。 */
-export type FrontendToolName = 'open_export_file_editor' | 'download_export_files' | SheetToolName
-
-/** 表格工具的披露范围：只在“能看到表格”的导出结果步骤。 */
-const SHEET_SCOPE_PATTERNS: string[] = ['task:EXPORT/EXPORT']
+export type FrontendToolName = 'download_export_files'
 
 /**
  * 交接型前端工具的帧路由集合（当前 AI 工具集已无生产者；保留为未来重新登记时的扩展点，
@@ -129,24 +91,10 @@ export const UI_HANDOFF_TOOLS: ReadonlySet<string> = new Set<string>(['ui_reques
 /** 前端工具注册表。 */
 export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
     {
-        name: 'open_export_file_editor',
-        displayName: '打开导出文件在线编辑器',
-        description: '打开指定配置项的导出文件在线编辑器（前端执行），用于查看或编辑既有文件；不下载文件，也不启动新的导出。'
-            + '前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出查看/编辑导出文件意图时调用；只要保存到本机时改用 download_export_files。'
-            + '任务已完成（COMPLETED）本身不是授权，不要把它当作已完成任务的下一步建议。返回前端打开结果，不把已打开等同于编辑已保存。',
-        channel: 'FRONTEND',
-        riskLevel: 'READ',
-        scopePatterns: ['task:EXPORT/EXPORT'],
-        args: [
-            {name: 'taskId', type: 'number', required: true, description: '任务ID'},
-            {name: 'defCode', type: 'string', required: true, description: '配置定义编码'}
-        ]
-    },
-    {
         name: 'download_export_files',
         displayName: '下载导出文件',
         description: '下载指定配置项的既有导出文件（前端执行）：1 个编码直出单文件 xlsx，2 个及以上编码打包为单个 zip；不打开在线编辑器，也不启动新的导出。'
-            + '前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出下载/获取文件意图时调用；查看/编辑时改用 open_export_file_editor。'
+            + '前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出下载/获取文件意图时调用。'
             + '任务已完成（COMPLETED）本身不是授权，不要用它替代 start_export，也不要仅凭状态自动下载。浏览器下载结局未确认时如实说明，不把已发起当作已保存。',
         channel: 'FRONTEND',
         riskLevel: 'READ',
@@ -155,196 +103,6 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
             {name: 'taskId', type: 'number', required: true, description: '任务ID'},
             {name: 'defCodes', type: 'string[]', required: true, description: '配置定义编码列表（必填非空）'}
         ]
-    },
-    // ── AI 表格操作专项：9 个工具（读侧 5 + 写侧 3 + 撤销 1，normalize 双档） ──
-    {
-        name: 'read_sheet_summary',
-        displayName: '读取表格摘要',
-        description: '读取当前表格的结构与采样摘要（全量业务行不出浏览器；仅投影采样 ≤20 行 / 2000 字符进模型；缺省投影 = 主键列 + 前 4 列，'
-            + '采样逐格带单元格地址如 E15）；末尾恒回“共 N 行”',
-        channel: 'FRONTEND',
-        riskLevel: 'READ',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [
-            {name: 'defCode', type: 'string', required: true, description: '配置定义编码'},
-            {name: 'scope', type: 'string', required: false, description: 'selection（默认）/sheet/columns/rows'},
-            {name: 'columnCodes', type: 'string[]', required: false, description: '投影列（≤5）'},
-            {
-                name: 'rowRange',
-                type: 'string',
-                required: false,
-                description: 'scope=rows 时的 Excel 行号区间（字符串，如 2-41）'
-            },
-            {name: 'predicate', type: 'object', required: false, description: 'FieldQueryCondition 条件'},
-            {name: 'limit', type: 'number', required: false, description: '采样行数 1..20'}
-        ]
-    },
-    {
-        name: 'aggregate_sheet',
-        displayName: '聚合表格',
-        description: '按条件/分组聚合当前表格（最多 20 组），只回聚合值不回原始行；分组默认按首个度量降序（Top-N，可答“哪个地区最多”），'
-            + 'sort 可改判定口径；兼作写操作的计数级预览引擎',
-        channel: 'FRONTEND',
-        riskLevel: 'READ',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [
-            {name: 'defCode', type: 'string', required: true, description: '配置定义编码'},
-            {name: 'predicate', type: 'object', required: false, description: 'FieldQueryCondition 条件'},
-            {name: 'groupBy', type: 'string', required: false, description: '分组列（字段编码）'},
-            {name: 'columnCode', type: 'string', required: false, description: '度量列（字段编码）'},
-            {name: 'metrics', type: 'string[]', required: false, description: 'count/distinct/blankRate/min/max/sum'},
-            {
-                name: 'sort',
-                type: 'string',
-                required: false,
-                description: 'metric（默认，首个度量降序）/metricAsc/labelAsc/labelDesc/none，或度量名（如 sum 降序）'
-            },
-            {name: 'limit', type: 'number', required: false, description: '分组显示上限 1..20（排序后取前 N 组）'}
-        ]
-    },
-    {
-        name: 'inspect_columns',
-        displayName: '诊断列映射',
-        description: '诊断当前表头与字段定义的映射（已匹配/缺失/多余/疑似映射，候选最多 20 条），只建议不改文件',
-        channel: 'FRONTEND',
-        riskLevel: 'READ',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [{name: 'defCode', type: 'string', required: true, description: '配置定义编码'}]
-    },
-    {
-        name: 'review_cells',
-        displayName: '本地校验摘要',
-        description: '对当前表格做本地校验并聚合报告（必填/类型/枚举/主键重复），明细最多 20 条、恒回“共 N 处”，明细带单元格地址',
-        channel: 'FRONTEND',
-        riskLevel: 'READ',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [
-            {name: 'defCode', type: 'string', required: true, description: '配置定义编码'},
-            {name: 'scope', type: 'string', required: false, description: 'sheet（默认）/selection'},
-            {name: 'predicate', type: 'object', required: false, description: 'FieldQueryCondition 条件'},
-            {name: 'limit', type: 'number', required: false, description: '明细条数 1..20'}
-        ]
-    },
-    {
-        name: 'find_rows',
-        displayName: '查找所在行',
-        description: '在当前表格里检索关键字（默认全列 contains，可 equals/prefix），回命中行号 + 单元格地址 + 采样 ≤20 行，'
-            + '恒回“共 N 行”；命中总数不受采样影响，只读不改表格',
-        channel: 'FRONTEND',
-        riskLevel: 'READ',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [
-            {name: 'defCode', type: 'string', required: true, description: '配置定义编码'},
-            {name: 'search', type: 'string', required: true, description: '要查找的文字（必填非空）'},
-            {name: 'columnCodes', type: 'string[]', required: false, description: '检索列（缺省 = 全部列）'},
-            {name: 'match', type: 'string', required: false, description: 'contains（默认）/equals/prefix'},
-            {name: 'ignoreCase', type: 'boolean', required: false, description: '默认 true'},
-            {
-                name: 'scope',
-                type: 'string',
-                required: false,
-                description: 'sheet（默认）/selection/columns/rows/predicate'
-            },
-            {name: 'predicate', type: 'object', required: false, description: 'FieldQueryCondition 条件'},
-            {name: 'limit', type: 'number', required: false, description: '采样行数 1..20（默认 5）'}
-        ]
-    },
-    {
-        name: 'normalize_column',
-        displayName: '列归一化',
-        description: '列归一化：commit=false 只出建议（零写入、采样最多 20 行）；commit=true 只允许 trim/case/width，且必须由用户确认后应用；改动只作用于当前表格，导出结果表格需点「保存编辑到服务端」显式写回',
-        channel: 'FRONTEND',
-        riskLevel: 'WRITE',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [
-            {name: 'defCode', type: 'string', required: true, description: '配置定义编码'},
-            {name: 'columnCodes', type: 'string[]', required: true, description: '要归一化的列（≤5）'},
-            {
-                name: 'rules',
-                type: 'string[]',
-                required: true,
-                description: 'trim/case/width（可执行）；space/number/date（仅建议）'
-            },
-            {name: 'caseMode', type: 'string', required: false, description: 'rule=case 时 upper/lower'},
-            {name: 'commit', type: 'boolean', required: false, description: '默认 false（只建议）'},
-            {name: 'preview', type: 'string', required: false, description: 'count/sample-diff/full-diff'}
-        ]
-    },
-    {
-        name: 'replace_values',
-        displayName: '查找替换',
-        description: '按列查找替换（wholeCell/contains/prefix/wildcard/regex），必须先给用户看预览（采样最多 20 行）并由用户确认；改动只作用于当前表格，导出结果表格需点「保存编辑到服务端」显式写回',
-        channel: 'FRONTEND',
-        riskLevel: 'WRITE',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [
-            {name: 'defCode', type: 'string', required: true, description: '配置定义编码'},
-            {
-                name: 'scope',
-                type: 'string',
-                required: false,
-                description: 'selection（默认）/sheet/columns/rows/predicate'
-            },
-            {name: 'predicate', type: 'object', required: false, description: 'FieldQueryCondition 条件'},
-            {name: 'columnCodes', type: 'string[]', required: true, description: '目标列（1..5）'},
-            {
-                name: 'match',
-                type: 'string',
-                required: false,
-                description: 'wholeCell（默认）/contains/prefix/wildcard/regex'
-            },
-            {name: 'ignoreCase', type: 'boolean', required: false, description: '默认 true'},
-            {name: 'search', type: 'string', required: true, description: '查找原文'},
-            {name: 'replace', type: 'string', required: false, description: '替换为（可为空串）'},
-            {name: 'preview', type: 'string', required: false, description: 'count（默认）/sample-diff/full-diff'},
-            {
-                name: 'distributionBy',
-                type: 'string',
-                required: false,
-                description: '分布分组列（字段编码；缺省 = 谓词首字段，无谓词则投影首列）'
-            }
-        ]
-    },
-    {
-        name: 'update_rows',
-        displayName: '条件更新行',
-        description: '按条件更新命中行（literal/fillDown/fillSeries/template），必须先给用户看预览（采样最多 20 行）并由用户确认；改动只作用于当前表格，导出结果表格需点「保存编辑到服务端」显式写回',
-        channel: 'FRONTEND',
-        riskLevel: 'WRITE',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [
-            {name: 'defCode', type: 'string', required: true, description: '配置定义编码'},
-            {name: 'scope', type: 'string', required: false, description: 'predicate（默认）/selection/sheet/rows'},
-            {
-                name: 'predicate',
-                type: 'object',
-                required: false,
-                description: 'FieldQueryCondition 条件（scope=predicate 必填）'
-            },
-            {
-                name: 'set',
-                type: 'object[]',
-                required: true,
-                description: '每项 {columnCode, mode, value|template|start|step}（≤5）'
-            },
-            {name: 'preview', type: 'string', required: false, description: 'count（默认）/sample-diff/full-diff'},
-            {
-                name: 'distributionBy',
-                type: 'string',
-                required: false,
-                description: '分布分组列（字段编码；缺省 = 谓词首字段，无谓词则首个 set 列）'
-            }
-        ]
-    },
-    {
-        name: 'undo_last_sheet_edit',
-        displayName: '撤销 AI 表格修改',
-        description: '撤销最近一次 AI 对当前表格的修改（反向补丁，最多 3 层；执行前由用户在预览卡上确认；'
-            + '回灌最多 20 行说明）；不改服务端数据',
-        channel: 'FRONTEND',
-        riskLevel: 'WRITE',
-        scopePatterns: SHEET_SCOPE_PATTERNS,
-        args: [{name: 'defCode', type: 'string', required: true, description: '配置定义编码'}]
     }
 ] as const
 
@@ -389,13 +147,6 @@ export interface FrontendToolExecution {
     /** 用户摘要与模型 result 分离，不随前端结果回灌。 */
     userTextCode?: string
     userTextArgs?: Record<string, string | number>
-    /**
-     * 表格工具的采样元数据（AI 表格工具治理批；可选）：随回灌体上送，供后端
-     * `tool_call_end` 的 additive 字段、`ai:safety:` 台账与 `/health.sheet` 计数使用。
-     *
-     * <p>只有计数与标识（行数/字符数/列数/版本号/planId），**没有业务值** —— 类型面就不留位置。
-     */
-    sheetMeta?: import('@/utils/sheet-tools').SheetToolMeta
 }
 
 // ── ui_event 协议（AI → 工作区，deepseek 蓝本 workspaceContract 的形态 + 版本号） ──

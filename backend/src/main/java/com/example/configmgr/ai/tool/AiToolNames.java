@@ -24,7 +24,7 @@ import java.util.Optional;
  * 但 {@code ToolRegistry#applyOverrides} 会拒绝指向未注册工具的 toolKey —— 两侧因此仍收敛到本表。
  *
  * <h2>范围</h2>
- * 本表登记<b>全部</b>后端 {@code @Tool} 名：{@code AiTools} 的业务/向导/表单/表格/UI 工具与
+ * 本表登记<b>全部</b>后端 {@code @Tool} 名：{@code AiTools} 的业务/向导/表单/UI 工具与
  * {@code KbTools} 的知识库三工具。{@link #ALL} 的顺序与声明顺序一致，{@code ToolRegistry} 在启动时
  * 校验它和实际注册的回调集合完全一致 —— 增删工具必须同时改这里，否则启动失败。
  */
@@ -60,8 +60,6 @@ public final class AiToolNames {
 
     public static final String START_PUBLISH = "start_publish";
 
-    public static final String OPEN_EXPORT_FILE_EDITOR = "open_export_file_editor";
-
     public static final String DOWNLOAD_EXPORT_FILES = "download_export_files";
 
     public static final String NAVIGATE_TO = "navigate_to";
@@ -71,26 +69,6 @@ public final class AiToolNames {
     public static final String CONFIRM_STEP = "confirm_step";
 
     public static final String GENERATIVE_FORM = "generative_form";
-
-    // ── AI 表格工具（9）：名字同时被 {@code SheetSwitches} 的披露闸引用 ──
-
-    public static final String READ_SHEET_SUMMARY = "read_sheet_summary";
-
-    public static final String AGGREGATE_SHEET = "aggregate_sheet";
-
-    public static final String INSPECT_COLUMNS = "inspect_columns";
-
-    public static final String REVIEW_CELLS = "review_cells";
-
-    public static final String FIND_ROWS = "find_rows";
-
-    public static final String NORMALIZE_COLUMN = "normalize_column";
-
-    public static final String REPLACE_VALUES = "replace_values";
-
-    public static final String UPDATE_ROWS = "update_rows";
-
-    public static final String UNDO_LAST_SHEET_EDIT = "undo_last_sheet_edit";
 
     // ── 知识库三工具（KbTools）：KB 开关注只过滤这三个 ──
 
@@ -115,9 +93,8 @@ public final class AiToolNames {
      */
     public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_CONFIG_DEF, LIST_TASKS, GET_WORKSPACE_STATE,
             CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK, START_EXPORT,
-            OPEN_EXPORT_FILE_EDITOR, DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, SELECT_DEFINITIONS,
-            CONFIRM_STEP, GENERATIVE_FORM, READ_SHEET_SUMMARY, AGGREGATE_SHEET, INSPECT_COLUMNS, REVIEW_CELLS,
-            FIND_ROWS, NORMALIZE_COLUMN, REPLACE_VALUES, UPDATE_ROWS, UNDO_LAST_SHEET_EDIT,
+            DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, SELECT_DEFINITIONS,
+            CONFIRM_STEP, GENERATIVE_FORM,
             KB_SEARCH, KB_READ_DOC, KB_LOOKUP_TERM);
 
     /**

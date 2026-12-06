@@ -633,8 +633,7 @@ public final class TranscriptEntries {
                 || PendingToolCall.CANCELLED.equals(status)
                 || PendingToolCall.BLOCKED.equals(status)
                 || PendingToolCall.SKIPPED.equals(status)
-                || PendingToolCall.PRECHECK_FAILED.equals(status)
-                || PendingToolCall.SHEET_DISABLED.equals(status);
+                || PendingToolCall.PRECHECK_FAILED.equals(status);
     }
 
     /**

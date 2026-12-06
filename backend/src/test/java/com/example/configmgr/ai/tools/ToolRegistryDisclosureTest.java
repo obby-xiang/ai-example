@@ -51,21 +51,10 @@ class ToolRegistryDisclosureTest {
      */
     private static final List<String> SCOPED_WIZARD_TOOLS = List.of("select_definitions", "confirm_step");
 
-    /** 前端通道工具（2 个既有 + 4 个工作区动作 + DC-15 的 generative_form；仅 confirm_step = WRITE）。 */
-    private static final List<String> FRONTEND_TOOLS = List.of("open_export_file_editor", "download_export_files",
+    /** 前端通道工具（既有 + 3 个工作区动作 + DC-15 的 generative_form；仅 confirm_step = WRITE）。 */
+    private static final List<String> FRONTEND_TOOLS = List.of("download_export_files",
             "navigate_to", "select_definitions", "confirm_step",
             com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME);
-
-    /** AI 表格操作专项的 9 个工具（读侧 5 / 写侧 3 + 撤销；normalize 双档同名）。 */
-    private static final List<String> SHEET_READ_TOOLS = List.of("read_sheet_summary", "aggregate_sheet",
-            "inspect_columns", "review_cells", "find_rows");
-
-    private static final List<String> SHEET_WRITE_TOOLS = List.of("replace_values", "update_rows",
-            "normalize_column", "undo_last_sheet_edit");
-
-    private static final List<String> SHEET_TOOLS = List.of("read_sheet_summary", "aggregate_sheet",
-            "inspect_columns", "review_cells", "find_rows", "normalize_column", "replace_values", "update_rows",
-            "undo_last_sheet_edit");
 
     /** S4.4e 裁决⑥：必须经确认门的启动类工具（FR-5.3；导入三类已退出 AI 注册）。 */
     private static final List<String> GATED_START_TOOLS = List.of("start_export");
@@ -122,85 +111,30 @@ class ToolRegistryDisclosureTest {
     void wizardActionGuardIsWiredAndClaimsEachToolExactlyOnce() {
         assertThat(this.frontendGuards).as("生产装配里的前端复核器")
                 .anyMatch(com.example.configmgr.ai.tool.WizardActionGuard.class::isInstance);
-        for (String name : List.of("select_definitions", "undo_last_sheet_edit")) {
-            long claims = this.frontendGuards.stream().filter(guard -> guard.supports(name)).count();
-            assertThat(claims).as("%s 的复核器数量", name).isEqualTo(1);
-        }
+        long claims = this.frontendGuards.stream().filter(guard -> guard.supports("select_definitions")).count();
+        assertThat(claims).as("select_definitions 的复核器数量").isEqualTo(1);
     }
 
     /**
-     * 三个表格写工具的模型侧描述必须如实交代“改动只作用于当前表格、由导出页显式写回”，
-     * 不得再出现“只改浏览器内存 / 不落服务端”的绝对句，也不得再宣称导入向导写回。
+     * B3-3：AI 在线编辑器与 9 个表格工具不再注册、不再披露；人工下载与业务主链工具保留。
      */
     @Test
-    void sheetWriteToolDescriptionsDiscloseExportWriteBack() {
-        for (String name : List.of("normalize_column", "replace_values", "update_rows")) {
-            String description = toolRegistry.getCallback(name).getToolDefinition().description();
-            assertThat(description).as(name + " 的模型侧描述")
-                    .contains("改动默认只作用于当前表格")
-                    .contains("导出结果表格")
-                    .contains("保存编辑到服务端");
-            assertThat(description).as(name + " 不得再声称只在浏览器内存")
-                    .doesNotContain("只改浏览器内存")
-                    .doesNotContain("不落服务端")
-                    .doesNotContain("导入向导");
+    void sheetToolsAndEditorAreNotDisclosed() {
+        List<String> removed = List.of("open_export_file_editor", "read_sheet_summary", "aggregate_sheet",
+                "inspect_columns", "review_cells", "find_rows", "normalize_column", "replace_values", "update_rows",
+                "undo_last_sheet_edit");
+        List<String> disclosed = namesFor(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of()));
+        for (String name : removed) {
+            assertThat(toolRegistry.getMeta(name)).as("%s 不应注册元数据", name).isNull();
+            assertThat(toolRegistry.getCallback(name)).as("%s 不应注册回调", name).isNull();
+            assertThat(com.example.configmgr.ai.tool.AiToolNames.ALL).as("%s 不应在唯一注册表", name)
+                    .doesNotContain(name);
+            assertThat(disclosed).as("%s 不应被披露", name).doesNotContain(name);
         }
-    }
-
-    @Test
-    void sheetToolsUseFrontendChannelAndExpectedRisk() {
-        for (String name : SHEET_READ_TOOLS) {
-            assertThat(toolRegistry.channelOf(name)).as("%s 的执行通道", name)
-                    .isEqualTo(ToolMeta.Channel.FRONTEND);
-            assertThat(toolRegistry.riskOf(name)).as("%s 是只读工具", name)
-                    .isEqualTo(ToolMeta.RiskLevel.READ);
-        }
-        for (String name : SHEET_WRITE_TOOLS) {
-            assertThat(toolRegistry.channelOf(name)).as("%s 的执行通道", name)
-                    .isEqualTo(ToolMeta.Channel.FRONTEND);
-            // 通道优先于风险：写工具即使标 WRITE，也不会进后端确认门；确认落在前端预览卡。
-            assertThat(toolRegistry.riskOf(name)).as("%s 是写工具", name)
-                    .isEqualTo(ToolMeta.RiskLevel.WRITE);
-        }
-    }
-
-    @Test
-    void sheetToolsAreDisclosedOnlyWhereATableExists() {
-        // 只有导出结果步披露；导入页与非向导页面不披露（AI 表格能力已退出导入向导）
-        // 【2026-10-22 语义变更（AI 表格工具治理批）】缺省披露集 = 5 个纯读工具：
-        // app.ai.sheet.write-enabled 缺省 false ⇒ 写 3 + 撤销 + normalize 双档不在披露面
-        // （"改状态的通道默认关"）。写闸打开后的全量披露见 ToolRegistrySheetGateOnTest。
-        assertThat(namesFor(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of())))
-                .containsAll(SHEET_READ_TOOLS)
-                .doesNotContainAnyElementsOf(SHEET_WRITE_TOOLS);
-        assertThat(namesFor(AiContext.of("import", "IMPORT", "UPLOAD", 1L, Map.of())))
-                .doesNotContainAnyElementsOf(SHEET_TOOLS);
-        assertThat(namesFor(AiContext.of("export", "EXPORT", "SELECT_DEFS", 1L, Map.of())))
-                .doesNotContainAnyElementsOf(SHEET_READ_TOOLS);
-        assertThat(namesFor(AiContext.of("import", "IMPORT", "PRECHECK", 1L, Map.of())))
-                .doesNotContainAnyElementsOf(SHEET_READ_TOOLS);
-        assertThat(namesFor(AiContext.of("data", null, null, null, null)))
-                .doesNotContainAnyElementsOf(SHEET_TOOLS);
-    }
-
-    @Test
-    void sheetToolBodiesAreSentinelStubs() {
-        assertThat(aiTools.readSheetSummary("CURRENCY", "sheet", new String[] { "code" }, null, null, 5))
-                .isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.aggregateSheet("CURRENCY", null, "region", "code", new String[] { "count" }, "metric", 20))
-                .isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.inspectColumns("CURRENCY")).isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.reviewCells("CURRENCY", "sheet", null, 5)).isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.findRows("CURRENCY", "华东", null, "contains", true, "sheet", null, 5))
-                .isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.normalizeColumn("CURRENCY", new String[] { "code" }, new String[] { "trim" }, null, false, null))
-                .isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.replaceValues("CURRENCY", "sheet", null, new String[] { "status" }, "wholeCell", true,
-                "停用", "禁用", "count", null)).isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.updateRows("CURRENCY", "sheet", null,
-                List.of(new AiTools.SheetSetItem("status", "literal", "禁用", null, null, null)), "count", null))
-                .isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.undoLastSheetEdit("CURRENCY")).isEqualTo(AiTools.FRONTEND_STUB);
+        assertThat(disclosed).as("人工下载与业务主链保留")
+                .contains("download_export_files", "navigate_to", "create_task",
+                        com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME);
+        assertThat(toolRegistry.getMeta("download_export_files")).isNotNull();
     }
 
     /**
@@ -368,11 +302,9 @@ class ToolRegistryDisclosureTest {
                 AiContext.of("import", "IMPORT", "IMPORT", 1L, Map.of()),
                 AiContext.of("import", "IMPORT", "PUBLISH", 1L, Map.of()));
         List<String> allTools = List.of("list_config_defs", "get_config_def", "list_tasks", "get_workspace_state",
-                "check_job_status", "create_task", "start_export", "open_export_file_editor",
+                "check_job_status", "create_task", "start_export",
                 "download_export_files", "navigate_to", "select_definitions", "confirm_step",
-                com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME,
-                "read_sheet_summary", "aggregate_sheet", "inspect_columns", "review_cells", "find_rows",
-                "normalize_column", "replace_values", "update_rows", "undo_last_sheet_edit");
+                com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME);
 
         for (AiContext context : contexts) {
             List<String> disclosed = namesFor(context);

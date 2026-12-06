@@ -53,7 +53,7 @@ describe('批3③a T8：makeExecution 工厂 —— outcome 单一权威（D1）
   })
 })
 
-describe('批3③a T5：runPageHandler 结局解读（A3）+ defaultExecutor 结构化透传（A5/D2）', () => {
+describe('批3③a T5：runPageHandler 结局解读（A3）', () => {
   it('handler 返回结构化 {ok:false, reason} ⇒ outcome failed（确定性失败，D2）', async () => {
     registerPageHandler('probe.structured-fail', () => ({ ok: false, reason: '表格引擎加载失败' }))
     const execution = await executeFrontendTool({ name: 'probe.structured-fail', args: {}, budgetMs: 5_000 })
@@ -70,22 +70,6 @@ describe('批3③a T5：runPageHandler 结局解读（A3）+ defaultExecutor 结
     unregisterPageHandler('probe.string-ok')
   })
 
-  it('defaultExecutor（open_export_file_editor 工具名路径）透传 handler 的结构化失败 ⇒ failed', async () => {
-    // 经注册工具路由（路由 1）：无显式执行器 ⇒ defaultExecutor 直调 export.openEditor handler。
-    // scope 校验需 workspace 处于 task:EXPORT/EXPORT 上下文。
-    const workspace = useWorkspaceStore()
-    workspace.enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })
-    registerPageHandler('export.openEditor', () => ({ ok: false, reason: 'DEMO 的在线编辑器表格未就绪（引擎加载失败）' }))
-    const execution = await executeFrontendTool({
-      name: 'open_export_file_editor',
-      args: { taskId: 7, defCode: 'DEMO' },
-      budgetMs: 5_000
-    })
-    expect(execution.outcome).not.toBe('ok')
-    expect(execution.outcome).toBe('failed')
-    expect(execution.result).toContain('表格未就绪')
-    unregisterPageHandler('export.openEditor')
-  })
 })
 
 describe('批3③a T6：执行器返回 FrontendToolExecution 的结构化解读（A4）', () => {

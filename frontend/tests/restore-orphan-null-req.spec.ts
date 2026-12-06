@@ -6,11 +6,9 @@
  * ① `req` 缺失视为可建卡（单卡重建后可直接批准，成功路径不写任何提示）；
  * ② 串行呈现：一次只出一张待决卡，决完一张下一张自动出现（复用快照条目的本地队列，
  *    与实时路径「一次一帧一张卡」一致），全部决完后挂起态正常收口；
- * ③ 表格写预览卡：本地 plan 刷新即丢 —— 仍建卡，但按既有「预览已失效 + 放弃」呈现
- *    （`stalePreviewToolCallId`），放弃后下一张卡继续出现；
- * ④ 表单卡：`req` 缺失同样重新武装 `activeForm`，取消后下一张卡继续出现；
- * ⑤ 上传交接卡：`req` 缺失同样重建 `activeUploadHandoff`（区域不在该页则 missing）；
- * ⑥ 活轮（`req=true` + 尚未发帧的 `req=false`）行为不变：仍只重建已发帧那张，
+ * ③ 表单卡：`req` 缺失同样重新武装 `activeForm`，取消后下一张卡继续出现；
+ * ④ 上传交接卡：`req` 缺失同样重建 `activeUploadHandoff`（区域不在该页则 missing）；
+ * ⑤ 活轮（`req=true` + 尚未发帧的 `req=false`）行为不变：仍只重建已发帧那张，
  *    未发帧条目等实时帧到达；多卡批次中间态不产生任何「同步中/失败」提示。
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
@@ -32,13 +30,6 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api/ai', () => ({ aiApi: api }))
 
 const GF_ARGS = JSON.stringify({ form: { scenario: 'demo', fields: [{ key: 'k', label: 'K', type: 'text' }] } })
-const SHEET_ARGS = JSON.stringify({
-  defCode: 'DEMO',
-  scope: 'sheet',
-  columnCodes: ['status'],
-  search: '停用',
-  replace: '禁用'
-})
 
 function snapshot(entries: AiRunCurrentEntry[], overrides: Partial<AiRunCurrent> = {}): AiRunCurrent {
   return {
@@ -61,10 +52,6 @@ function orphanConfirm(toolCallId: string, extra: Partial<AiRunCurrentEntry> = {
 
 function orphanGf(toolCallId: string): AiRunCurrentEntry {
   return { toolCallId, entryStatus: 'PENDING', kind: 'FRONTEND', name: 'generative_form', arguments: GF_ARGS }
-}
-
-function orphanSheet(toolCallId: string): AiRunCurrentEntry {
-  return { toolCallId, entryStatus: 'PENDING', kind: 'FRONTEND', name: 'replace_values', arguments: SHEET_ARGS }
 }
 
 async function freshStore() {
@@ -161,29 +148,6 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
     // 串行重建全部落在同一宿主消息里：不新增空气泡
     expect(store.messages.length).toBe(bubbleCount)
     expect(api.confirm).toHaveBeenCalledTimes(3)
-  }, 15000)
-
-  it('③ 表格写预览卡：req 缺键仍建卡但按「预览已失效 + 放弃」呈现，放弃后下一张出现', async () => {
-    const store = await freshStore()
-    store.sessionId = 'sess-m2b-sheet'
-    store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([orphanSheet('p1'), orphanConfirm('c2')]))
-
-    await store.restoreSuspendedSnapshot(() => true)
-
-    expect(visiblePendingIds(store.messages)).toEqual(['p1'])
-    expect(store.activePreview).toBeNull()
-    expect(store.stalePreviewToolCallId).toBe('p1')
-
-    await store.abandonStalePreview()
-
-    expect(api.frontendToolResult).toHaveBeenCalledWith(
-      expect.objectContaining({ toolCallId: 'p1', cancelled: true }),
-      expect.objectContaining({ headers: expect.any(Object) })
-    )
-    expect(store.stalePreviewToolCallId).toBeNull()
-    expect(visiblePendingIds(store.messages)).toEqual(['c2'])
-    expect(store.notice).toBeNull()
   }, 15000)
 
   it('④ 表单卡：req 缺键重新武装 activeForm，取消后下一张出现并重新武装', async () => {

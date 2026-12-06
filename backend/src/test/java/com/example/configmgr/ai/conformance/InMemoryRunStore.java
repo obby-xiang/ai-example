@@ -6,6 +6,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.ai.chat.messages.Message;
@@ -1143,6 +1144,8 @@ public class InMemoryRunStore extends RunStore {
 				continue;
 			}
 			pending.setStatus(PendingToolCall.CANCELLED);
+			pending.setOutcome(ToolOutcome.CANCELLED.wire());
+			pending.setCode(ToolOutcome.CODE_RUN_CANCELLED);
 			pending.setReason("RUN_CANCELLED");
 			pending.setExecuted(false);
 			pending.setResolvedAtMs(System.currentTimeMillis());
@@ -1151,6 +1154,16 @@ public class InMemoryRunStore extends RunStore {
 			changed++;
 		}
 		return changed;
+	}
+
+	@Override
+	public boolean cancelPending(String runId, PendingToolCall pending) {
+		PendingToolCall stored = pendingLenient(runId, pending.getToolCallId());
+		if (!cancellableBeforeExecution(runId, stored)) {
+			return false;
+		}
+		putPending(runId, pending);
+		return true;
 	}
 
 	// ── 帧归档（心跳不落档 + 末帧取号 + 发放序号登记，与真实实现同语义） ──

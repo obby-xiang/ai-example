@@ -424,7 +424,7 @@ describe('B1：sse.ts 不再为挂起收流自动重连', () => {
 /**
  * B1 收口修 C-1（复审 DS-Flash Critical，审查锚 `973e4a32`）：挂起收流后，即时前端工具
  * （`navigate_to` / `select_definitions` / `set_condition` / `confirm_step` /
- * `open_export_file_editor` / `download_export_files`）的执行通常**晚于**收流。
+ * `download_export_files`）的执行通常**晚于**收流。
  *
  * 旧守卫以 `currentAbort === controllerAtStart` 判"旧轮"，而挂起收流会在 `send()` 的
  * `finally` 里把 `currentAbort` 置 null ⇒ 慢工具被误杀：不写段终态、不回灌 POST，
