@@ -18,20 +18,36 @@ class PromptDelimitersTest {
 	private static final Pattern TOOL_RESULT = PromptDelimiters.closingTags("tool_result");
 
 	@Test
-	void closingTagsTolerateCaseWhitespaceAndUnicodeSeparators() {
-		assertThat(PromptDelimiters.neutralizeClosing("</tool_result>", TOOL_RESULT)).isEqualTo("＜/tool_result＞");
-		assertThat(PromptDelimiters.neutralizeClosing("</TOOL_RESULT>", TOOL_RESULT)).isEqualTo("＜/TOOL_RESULT＞");
-		assertThat(PromptDelimiters.neutralizeClosing("</\u00A0tool_result\u3000>", TOOL_RESULT))
-			.isEqualTo("＜/tool_result＞");
-		assertThat(PromptDelimiters.neutralizeClosing("</ tool_result >", TOOL_RESULT)).isEqualTo("＜/tool_result＞");
-		assertThat(PromptDelimiters.neutralizeClosing("< / tool_result >", TOOL_RESULT)).isEqualTo("＜/tool_result＞");
-	}
+	void contextBuilderNeutralizesTagEdgesWithoutChangingLength() {
+		String nbsp = "</\u00A0workspace_state\u3000>";
+		assertThat(ContextBuilder.neutralizeClosingDelimiters(nbsp))
+			.isEqualTo("＜/\u00A0workspace_state\u3000＞")
+			.hasSameSizeAs(nbsp)
+			.doesNotContain(nbsp);
 
-	@Test
-	void canonicalNeutralizationMatchesContextBuilderOutput() {
-		assertThat(PromptDelimiters.neutralizeClosing("</ workspace_state >", PromptDelimiters.closingTags(
-				"workspace_state", "tool_result", "knowledge"))).isEqualTo("＜/workspace_state＞");
-		assertThat(ContextBuilder.neutralizeClosingDelimiters("</\u2007workspace_state>")).isEqualTo("＜/workspace_state＞");
+		String spaces = "</ workspace_state >";
+		assertThat(ContextBuilder.neutralizeClosingDelimiters(spaces))
+			.isEqualTo("＜/ workspace_state ＞")
+			.hasSameSizeAs(spaces)
+			.doesNotContain(spaces);
+
+		String split = "< / workspace_state >";
+		assertThat(ContextBuilder.neutralizeClosingDelimiters(split))
+			.isEqualTo("＜ / workspace_state ＞")
+			.hasSameSizeAs(split)
+			.doesNotContain(split);
+
+		String unicode = "</\u2007workspace_state>";
+		assertThat(ContextBuilder.neutralizeClosingDelimiters(unicode))
+			.isEqualTo("＜/\u2007workspace_state＞")
+			.hasSameSizeAs(unicode)
+			.doesNotContain(unicode);
+
+		String upper = "</WORKSPACE_STATE>";
+		assertThat(ContextBuilder.neutralizeClosingDelimiters(upper))
+			.isEqualTo("＜/WORKSPACE_STATE＞")
+			.hasSameSizeAs(upper)
+			.doesNotContain(upper);
 	}
 
 	@Test

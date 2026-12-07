@@ -12,11 +12,9 @@ import java.util.Optional;
  * AI 工具名的<b>唯一注册定义</b>（后端所有消费方共用这一份字面量）。
  *
  * <h2>为什么要有它</h2>
- * 同一个工具名此前至少抄在四处：{@code @Tool(name=…)}、{@code resources/ai/tools.yaml} 的
- * {@code toolKey}、闸门/预检里的常量（{@code ToolPreflightService.TOOL_* }、
- * {@code ToolTargetResolver.TOOL_* }、{@code RunContextRefresher.TOOL_*}）、
- * {@code GenerativeFormRules.TOOL_NAME} 与各前端工具守卫的
- * {@code SUPPORTED} 集合。副本漂移时，守卫按旧名放行/拦截一个已改名的工具 —— 不报错，
+ * 工具名同时出现在 {@code @Tool(name=…)}、{@code resources/ai/tools.yaml} 的
+ * {@code toolKey}、闸门/预检常量、{@code GenerativeFormRules.TOOL_NAME} 与各前端守卫的
+ * {@code SUPPORTED} 集合里。副本漂移时，守卫按旧名放行/拦截一个已改名的工具 —— 不报错，
  * 只表现为"某些调用静默不生效"。
  *
  * <p>注解要求编译期常量，故这里用 {@code public static final String}
@@ -50,9 +48,8 @@ public final class AiToolNames {
     public static final String START_EXPORT = "start_export";
 
     /**
-     * 导入类作业发起工具名：已从 AI 注册/披露中移除（{@link #ALL} 不含它们，{@code AiTools} 无对应
-     * {@code @Tool}）。常量与 {@link ConfirmTool} 映射保留为通用作业类型扩展点，供未来重新登记时复用；
-     * 当前模型无法看到或调用它们。
+     * 导入类作业发起工具名：不注册为模型工具（{@link #ALL} 不含它们，{@code AiTools} 无对应
+     * {@code @Tool}），仅用于 {@link ConfirmTool} 的作业类型映射。
      */
     public static final String START_PRECHECK = "start_precheck";
 
@@ -96,24 +93,20 @@ public final class AiToolNames {
      * 披露标签里的<b>页面/任务类型前缀</b>（{@code task:<type>}）。
      *
      * <p>任务类型的字面量只有这里一份：类型名等于 {@code Task.TaskType} 的枚举名，但注解要求编译期常量，
-     * 不能写 {@code Task.TaskType.EXPORT.name()}；故落成常量并由 {@link #SCOPE_*} 组合。
+     * 不能写 {@code Task.TaskType.EXPORT.name()}；故落成常量并由 {@link #SCOPE_TASK_EXPORT} 组合。
      */
     public static final String SCOPE_TASK_EXPORT = "task:EXPORT";
 
     /**
      * 步骤级披露标签（{@code task:<type>/<step>}）：步骤名取自 {@link TaskSteps}，不另抄字面量。
      */
-    public static final String SCOPE_EXPORT_SELECT_DEFS = SCOPE_TASK_EXPORT + "/" + TaskSteps.SELECT_DEFS;
-
     public static final String SCOPE_EXPORT_EXECUTION = SCOPE_TASK_EXPORT + "/" + TaskSteps.EXPORT;
 
     /**
      * 进确认门、发作业的工具 → 作业类型 / 任务类型。
      *
-     * <p>这份表此前分叉在 {@code ToolPreflightService#jobTypeOf}、{@code ToolTargetResolver#JOB_TOOLS}
-     * 与 {@code ToolPreflightService#expectedTaskType} 三处；现在只有这里一份，预检、目标校验、
-     * 资源锁共用。导入类三项已从 AI 注册/披露中移除，仅作为通用作业类型映射保留；
-     * 只有当未来重新登记对应 {@code @Tool} 并加入 {@link #ALL} 时才会对模型可见。
+     * <p>预检、目标校验与资源锁共用这一份映射。导入类三项不注册为模型工具，
+     * 仅保留作业类型映射。
      */
     public enum ConfirmTool {
         START_EXPORT(AiToolNames.START_EXPORT, Job.JobType.EXPORT, Task.TaskType.EXPORT),
