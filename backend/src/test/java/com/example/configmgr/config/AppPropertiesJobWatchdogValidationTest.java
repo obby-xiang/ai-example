@@ -122,4 +122,60 @@ class AppPropertiesJobWatchdogValidationTest {
                 .hasMessageContaining("heartbeat-interval")
                 .satisfies(ex -> assertThat(ex.getCause()).isInstanceOf(ArithmeticException.class));
     }
+
+    @Test
+    void nullTaskSseFailsFast() {
+        AppProperties properties = new AppProperties();
+        properties.getTask().setSse(null);
+
+        assertThatThrownBy(properties::verifyTaskSseEmitterTimeout)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("app.task.sse");
+        assertThatThrownBy(properties::verifyTaskSseWriteTimeout)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("app.task.sse");
+    }
+
+    @Test
+    void nullJobWatchdogFailsFast() {
+        AppProperties properties = new AppProperties();
+        properties.getJob().setWatchdog(null);
+
+        assertThatThrownBy(properties::verifyJobWatchdogKeys)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("app.job.watchdog");
+    }
+
+    @Test
+    void nonPositiveBatchSizeFailsFast() {
+        AppProperties properties = new AppProperties();
+        properties.getJob().setBatchSize(0);
+        assertThatThrownBy(properties::verifyJobBatchKeys)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("app.job.batch-size");
+
+        properties.getJob().setBatchSize(-5);
+        assertThatThrownBy(properties::verifyJobBatchKeys)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("app.job.batch-size");
+    }
+
+    @Test
+    void negativeDemoBatchDelayFailsFast() {
+        AppProperties properties = new AppProperties();
+        properties.getJob().setDemoBatchDelayMs(-1);
+
+        assertThatThrownBy(properties::verifyJobBatchKeys)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("app.job.demo-batch-delay-ms");
+    }
+
+    @Test
+    void defaultBatchKeysPass() {
+        AppProperties properties = new AppProperties();
+        assertThatCode(properties::verifyJobBatchKeys).doesNotThrowAnyException();
+
+        properties.getJob().setDemoBatchDelayMs(0);
+        assertThatCode(properties::verifyJobBatchKeys).doesNotThrowAnyException();
+    }
 }

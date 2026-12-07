@@ -304,6 +304,22 @@ class FlywayStartupLockTest {
                 .hasMessageContaining("丢失");
     }
 
+    @Test
+    void unsupportedDialectMessageDoesNotLeakTheJdbcUrl() {
+        String url = "jdbc:mysql://user:secret@db.example.com:3306/config";
+
+        assertThatThrownBy(() -> FlywayStartupLock.dialectOf(url))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(ex -> assertThat(ex.getMessage())
+                        .doesNotContain("user", "secret", "db.example.com", url));
+    }
+
+    @Test
+    void detectsTheSupportedDialects() {
+        assertThat(FlywayStartupLock.dialectOf("jdbc:h2:mem:test")).isEqualTo("h2");
+        assertThat(FlywayStartupLock.dialectOf("jdbc:postgresql://db:5432/config")).isEqualTo("postgresql");
+    }
+
     private static PgMock pgMock(boolean unlockResult) throws SQLException {
         DataSource dataSource = org.mockito.Mockito.mock(DataSource.class);
         Connection connection = org.mockito.Mockito.mock(Connection.class);

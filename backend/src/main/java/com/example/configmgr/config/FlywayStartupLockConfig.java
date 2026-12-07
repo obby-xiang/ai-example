@@ -21,7 +21,7 @@ import javax.sql.DataSource;
  * 本类不改 {@code PostgresMigrationConfig}（PG 只禁 Java 迁移、使用 db/postgresql 方言副本）。
  */
 @Configuration
-@Profile({ "h2tcp", "postgresql" })
+@Profile({"h2tcp", "postgresql"})
 class FlywayStartupLockConfig {
 
     @Bean
@@ -34,13 +34,13 @@ class FlywayStartupLockConfig {
             @Qualifier("dataSource") DataSource primaryDataSource, FlywayConnectionPin pin) {
         FlywayConnectionPin.PinnedDataSource pinned = new FlywayConnectionPin.PinnedDataSource(primaryDataSource,
                 pin);
-        // 必须排在其他 customizer 之后执行也无妨：它们改的是 locations/Java 迁移，不碰 DataSource。
+        // 其他 customizer 只改 locations/Java 迁移，不碰 DataSource，执行顺序不影响本项。
         return configuration -> configuration.dataSource(pinned);
     }
 
     @Bean
     FlywayStartupLock flywayStartupLock(@Qualifier("dataSource") DataSource primaryDataSource,
-            FlywayConnectionPin pin) {
+                                        FlywayConnectionPin pin) {
         return new FlywayStartupLock(primaryDataSource, pin);
     }
 

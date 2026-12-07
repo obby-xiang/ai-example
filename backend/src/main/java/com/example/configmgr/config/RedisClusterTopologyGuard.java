@@ -2,12 +2,14 @@ package com.example.configmgr.config;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * {@code cluster} profile 的<b>启动前闸门</b>。
@@ -32,41 +34,41 @@ import java.util.List;
 @Profile("cluster")
 public class RedisClusterTopologyGuard {
 
-	/**
-	 * 种子节点属性名（与 {@code application-cluster.yml} 同键）。
-	 */
-	public static final String NODES_PROPERTY = "spring.data.redis.cluster.nodes";
+    /**
+     * 种子节点属性名（与 {@code application-cluster.yml} 同键）。
+     */
+    public static final String NODES_PROPERTY = "spring.data.redis.cluster.nodes";
 
-	/**
-	 * 本 profile 期望的 env 变量（报错文案里点名它，运维才知道该配什么）。
-	 */
-	public static final String NODES_ENV = "AI_REDIS_CLUSTER_NODES";
+    /**
+     * 本 profile 期望的 env 变量（报错文案里点名它，运维才知道该配什么）。
+     */
+    public static final String NODES_ENV = "AI_REDIS_CLUSTER_NODES";
 
-	/**
-	 * {@code host:port} 形状（host 非空白、port 为纯数字；不做 DNS/端口范围校验 —— 那是建连的事）。
-	 */
-	static final java.util.regex.Pattern HOST_PORT = java.util.regex.Pattern.compile("^\\S+:\\d+$");
+    /**
+     * {@code host:port} 形状（host 非空白、port 为纯数字；不做 DNS/端口范围校验 —— 那是建连的事）。
+     */
+    static final Pattern HOST_PORT = Pattern.compile("^\\S+:\\d+$");
 
-	public RedisClusterTopologyGuard(Environment environment) {
-		List<String> nodes = Binder.get(environment)
-			.bind(NODES_PROPERTY, org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
-			.orElse(List.of());
-		if (CollectionUtils.isEmpty(nodes)) {
-			throw new IllegalStateException("cluster profile has no Redis seed nodes; configure environment variable "
-					+ NODES_ENV + " as a comma-separated host:port list for " + NODES_PROPERTY);
-		}
-		for (String node : nodes) {
-			if (StringUtils.isBlank(node) || node.contains("${")) {
-				throw new IllegalStateException("cluster profile has an unresolved Redis seed node (current = " + node
-						+ "); configure environment variable " + NODES_ENV + " as a comma-separated host:port list");
-			}
-			// host:port 形状校验：漏端口的条目（如 "10.0.0.11"）也是"配置错"，
-			// 但如果不在这里挡，它要到建连时才炸，报错是一句 "Unable to connect"，运维看不出是漏写端口。
-			if (!HOST_PORT.matcher(node.trim()).matches()) {
-				throw new IllegalStateException("Invalid Redis seed node for cluster profile: '" + node
-						+ "'; expected host:port (for example, 10.0.0.11:6379); check environment variable " + NODES_ENV);
-			}
-		}
-	}
+    public RedisClusterTopologyGuard(Environment environment) {
+        List<String> nodes = Binder.get(environment)
+                .bind(NODES_PROPERTY, Bindable.listOf(String.class))
+                .orElse(List.of());
+        if (CollectionUtils.isEmpty(nodes)) {
+            throw new IllegalStateException("cluster profile has no Redis seed nodes; configure environment variable "
+                    + NODES_ENV + " as a comma-separated host:port list for " + NODES_PROPERTY);
+        }
+        for (String node : nodes) {
+            if (StringUtils.isBlank(node) || node.contains("${")) {
+                throw new IllegalStateException("cluster profile has an unresolved Redis seed node (current = " + node
+                        + "); configure environment variable " + NODES_ENV + " as a comma-separated host:port list");
+            }
+            // host:port 形状校验：漏端口的条目（如 "10.0.0.11"）也是"配置错"，
+            // 但如果不在这里挡，它要到建连时才炸，报错是一句 "Unable to connect"，运维看不出是漏写端口。
+            if (!HOST_PORT.matcher(StringUtils.trim(node)).matches()) {
+                throw new IllegalStateException("Invalid Redis seed node for cluster profile: '" + node
+                        + "'; expected host:port (for example, 10.0.0.11:6379); check environment variable " + NODES_ENV);
+            }
+        }
+    }
 
 }

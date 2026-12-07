@@ -5,6 +5,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
 
 import javax.sql.DataSource;
+import java.io.PrintWriter;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
@@ -69,12 +72,12 @@ final class FlywayConnectionPin {
         }
 
         @Override
-        public java.io.PrintWriter getLogWriter() throws SQLException {
+        public PrintWriter getLogWriter() throws SQLException {
             return this.delegate.getLogWriter();
         }
 
         @Override
-        public void setLogWriter(java.io.PrintWriter out) throws SQLException {
+        public void setLogWriter(PrintWriter out) throws SQLException {
             this.delegate.setLogWriter(out);
         }
 
@@ -110,7 +113,7 @@ final class FlywayConnectionPin {
     interface NonClosingConnection {
 
         static Connection wrap(Connection target) {
-            return (Connection) java.lang.reflect.Proxy.newProxyInstance(
+            return (Connection) Proxy.newProxyInstance(
                     NonClosingConnection.class.getClassLoader(), new Class<?>[]{Connection.class},
                     (proxy, method, args) -> {
                         String name = method.getName();
@@ -126,7 +129,7 @@ final class FlywayConnectionPin {
                         }
                         try {
                             return method.invoke(target, args);
-                        } catch (java.lang.reflect.InvocationTargetException e) {
+                        } catch (InvocationTargetException e) {
                             LogThrottler.warn(log, "FlywayConnectionPin.invocation", "Pinned JDBC method invocation failed", e);
                             throw e.getCause();
                         }

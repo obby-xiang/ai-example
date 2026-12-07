@@ -34,21 +34,16 @@ public class AppProperties {
     /**
      * 启动期校验 {@code app.task.sse.emitter-timeout} 必须为正。
      *
-     * <p>
-     * 读的是<b>绑定后</b>的值：{@code ConfigurationPropertiesBindingPostProcessor} 在
-     * {@code @PostConstruct} 之前完成绑定，与 {@link com.example.configmgr.ai.config.AiProperties}
-     * 的容量联动校验同口径（同一处失败面：属性 bean 自身的初始化）。{@code 0} ⇒ 该订阅者没有生命周期
-     * 超时：卡住的写在 15s 写预算之后只剩容器写超时（{@code server.tomcat.connection-timeout}，
-     * 缺省 120s，随连接配置漂移）兜底，滞留在连接上的写线程与投递上下文的清理时刻也随之漂移 ——
-     * 正是本包要消除的最弱一档。
-     *
-     * <p>
-     * 这里 <b>fail-fast</b>（不是只告警）：与容量联动校验不同，本项配错没有"性能降级"这种解释空间，
-     * 它直接废掉"每条流有终期"这一前提。
+     * <p>读的是绑定后的值（绑定先于 {@code @PostConstruct}）。{@code 0} 表示订阅者没有生命周期
+     * 超时，卡住的写只能等容器连接超时兜底，释放时刻随连接配置漂移，因此非正值直接 fail-fast。
      */
     @PostConstruct
     void verifyTaskSseEmitterTimeout() {
-        Duration emitterTimeout = this.task.getSse().getEmitterTimeout();
+        Task.Sse sse = this.task.getSse();
+        if (sse == null) {
+            throw new IllegalStateException("app.task.sse must be configured; set app.task.sse.emitter-timeout");
+        }
+        Duration emitterTimeout = sse.getEmitterTimeout();
         if (emitterTimeout == null || emitterTimeout.isZero() || emitterTimeout.isNegative()) {
             throw new IllegalStateException("app.task.sse.emitter-timeout must be > 0 (current = " + emitterTimeout
                     + "); zero or a negative value disables the subscriber lifetime timeout, leaving blocked writes"
@@ -60,21 +55,16 @@ public class AppProperties {
     /**
      * 启动期校验 {@code app.task.sse.write-timeout} 必须为正。
      *
-     * <p>
-     * 与 {@link #verifyTaskSseEmitterTimeout()} 同姿态、同失败面：{@code SseWriteBudget.on} 对
-     * <b>非正</b>预算会<b>静默回落</b>缺省 15s（{@code timeoutMillis > 0 ? timeoutMillis : DEFAULT}）。
-     * 于是运维显式配 {@code write-timeout: 0s}（意图"取消写预算"）、或负值/笔误，
-     * <b>没有任何告警</b>就把运行行为挪到了 15s —— 配置文件与运行行为不符，排障时误导；
-     * 而同一个属性 bean 里的 {@code emitter-timeout} 却 fail-fast，是同一处两种守卫姿态。
-     *
-     * <p>
-     * 读的同样是<b>绑定后</b>的值，且与 AI 通道（{@link com.example.configmgr.ai.config.AiProperties}
-     * 上的 write-timeout 守卫）同款校验、对称覆盖。这里也<b>fail-fast</b>
-     * （不是只告警）：0/负值没有"性能降级"这种解释空间，它只会让配置面与运行面说两套话。
+     * <p>非正值会被 {@code SseWriteBudget.on} 静默回落成缺省 15s，使配置面与运行面不一致，
+     * 因此与 {@code emitter-timeout} 一样 fail-fast。
      */
     @PostConstruct
     void verifyTaskSseWriteTimeout() {
-        Duration writeTimeout = this.task.getSse().getWriteTimeout();
+        Task.Sse sse = this.task.getSse();
+        if (sse == null) {
+            throw new IllegalStateException("app.task.sse must be configured; set app.task.sse.write-timeout");
+        }
+        Duration writeTimeout = sse.getWriteTimeout();
         if (writeTimeout == null || writeTimeout.isZero() || writeTimeout.isNegative()) {
             throw new IllegalStateException("app.task.sse.write-timeout must be > 0 (current = " + writeTimeout
                     + "); zero or a negative value silently falls back to SseWriteBudget's default of 15s,"
@@ -84,24 +74,21 @@ public class AppProperties {
     }
 
     /**
-     * 启动期校验作业看门狗四键：{@code app.job.heartbeat-interval} /
-     * {@code app.job.watchdog.scan-period} / {@code app.job.watchdog.dead-multiplier} /
-     * {@code app.job.max-execution-time} 必须<b>均为正</b>，且满足上限关系
-     * {@code heartbeat-interval × dead-multiplier < max-execution-time}
-     * （判死窗必须显著小于绝对上限，否则所有作业都会在"心跳失联"之前先被判超时，
-     * dead-multiplier 形同虚设）。
+     * 启动期校验作业看门狗四键均为正，且 {@code heartbeat-interval × dead-multiplier < max-execution-time}。
      *
-     * <p>
-     * 与 {@link #verifyTaskSseEmitterTimeout()} 同姿态、同失败面：{@code ConfigurationProperties}
-     * 绑定先于 {@code @PostConstruct}，读的是绑定后的值；0/负值没有"性能降级"的解释空间 ——
-     * 心跳间隔为 0 等于"每个分片边界都失联"，绝对上限为 0 等于"一切作业立刻判超时" ——
-     * 故<b>fail-fast</b>（{@link IllegalStateException}），不让配置面与运行面说两套话。
+     * <p>判死窗必须小于绝对上限，否则作业会先被判超时，dead-multiplier 失去意义；非正值没有降级
+     * 解释空间，故 fail-fast。
      */
     @PostConstruct
     void verifyJobWatchdogKeys() {
         Duration heartbeatInterval = this.job.getHeartbeatInterval();
-        Duration scanPeriod = this.job.getWatchdog().getScanPeriod();
-        int deadMultiplier = this.job.getWatchdog().getDeadMultiplier();
+        Job.Watchdog watchdog = this.job.getWatchdog();
+        if (watchdog == null) {
+            throw new IllegalStateException("app.job.watchdog must be configured; set app.job.watchdog.scan-period"
+                    + " and app.job.watchdog.dead-multiplier");
+        }
+        Duration scanPeriod = watchdog.getScanPeriod();
+        int deadMultiplier = watchdog.getDeadMultiplier();
         Duration maxExecutionTime = this.job.getMaxExecutionTime();
         if (heartbeatInterval == null || heartbeatInterval.isZero() || heartbeatInterval.isNegative()) {
             throw new IllegalStateException("app.job.heartbeat-interval must be > 0 (current = " + heartbeatInterval
@@ -138,6 +125,25 @@ public class AppProperties {
         }
     }
 
+    /**
+     * 启动期校验 {@code app.job.batch-size} 与 {@code app.job.demo-batch-delay-ms}。
+     *
+     * <p>批大小必须为正：作业分片以它为模数推进，0 会抛 {@link ArithmeticException}，负值会破坏
+     * 分片边界；演示延迟必须非负：{@link Thread#sleep(long)} 对负值抛 {@link IllegalArgumentException}。
+     * 缺省 100/300 不变。
+     */
+    @PostConstruct
+    void verifyJobBatchKeys() {
+        if (this.job.getBatchSize() <= 0) {
+            throw new IllegalStateException("app.job.batch-size must be > 0 (current = " + this.job.getBatchSize()
+                    + "); job runners use it as a modulo divisor for batch boundaries");
+        }
+        if (this.job.getDemoBatchDelayMs() < 0) {
+            throw new IllegalStateException("app.job.demo-batch-delay-ms must be >= 0 (current = "
+                    + this.job.getDemoBatchDelayMs() + "); a negative value makes Thread.sleep fail on every batch");
+        }
+    }
+
     @Getter
     @Setter
     public static class Job {
@@ -145,13 +151,9 @@ public class AppProperties {
         private int batchSize = 100;
 
         /**
-         * 作业心跳间隔（{@code app.job.heartbeat-interval}，缺省 30s）：作业执行器在
-         * {@link com.example.configmgr.job.service.JobProgressService} 的每个分片边界续期一次。
-         * 取值依据 = 业界依据 §12「心跳 30–60s」下沿（K8s 缺省 periodSeconds 10s × failureThreshold 3
-         * ≈ 30s 同量级；判死窗 90s）。
+         * 作业心跳间隔（{@code app.job.heartbeat-interval}，缺省 30s）：执行器在每个分片边界续期一次。
          *
-         * <p>{@code @DurationUnit(SECONDS)}：裸数字按<b>秒</b>解释
-         * （{@code heartbeat-interval: 30} = 30s），不带后缀的运维覆盖不会退化成毫秒级误杀；
+         * <p>{@code @DurationUnit(SECONDS)}：裸数字按秒解释，避免无单位覆盖退化成毫秒级误杀；
          * 带后缀写法（{@code 30s} / {@code 500ms}）行为不变。
          */
         @DurationUnit(ChronoUnit.SECONDS)
@@ -164,10 +166,9 @@ public class AppProperties {
 
         /**
          * 作业绝对上限（{@code app.job.max-execution-time}，缺省 30m）：到点即判超时 FAILED。
-         * 取值依据 = Hangfire {@code InvisibilityTimeout} 官方缺省 30min、业界依据 §12 推荐 30–60min
-         * 下沿；{@code demo-batch-delay-ms} 装饰节拍不计入（生产口径）。
+         * 演示节拍（{@code demo-batch-delay-ms}）不计入生产口径。
          *
-         * <p>{@code @DurationUnit(SECONDS)}：裸数字按<b>秒</b>解释。
+         * <p>{@code @DurationUnit(SECONDS)}：裸数字按秒解释。
          */
         @DurationUnit(ChronoUnit.SECONDS)
         private Duration maxExecutionTime = Duration.ofMinutes(30);
@@ -177,19 +178,16 @@ public class AppProperties {
         public static class Watchdog {
             /**
              * 扫描周期（{@code app.job.watchdog.scan-period}，缺省 10s）：看门狗每周期扫一遍
-             * PENDING/RUNNING 作业。判死窗 90s 需可被 E2E/前端在秒级观测（业界依据 §12 的
-             * 「1 分钟扫表」对本项目极小表规模偏保守；E2E {@code Wait-Job} 窗口 120s =
-             * 90s + 10s + 20s 余量由此派生）。
+             * PENDING/RUNNING 作业。判死最坏发现延迟 = 判死窗 + 一个扫描周期。
              *
-             * <p>{@code @DurationUnit(SECONDS)}：裸数字按<b>秒</b>解释。
+             * <p>{@code @DurationUnit(SECONDS)}：裸数字按秒解释。
              */
             @DurationUnit(ChronoUnit.SECONDS)
             private Duration scanPeriod = Duration.ofSeconds(10);
 
             /**
              * 判死倍数（{@code app.job.watchdog.dead-multiplier}，缺省 3）：失联超过
-             * {@code heartbeat-interval × dead-multiplier} 判死。取值依据 = K8s
-             * {@code failureThreshold} 缺省 3 / TIBCO「约 3.5×心跳」（业界依据 §12）。
+             * {@code heartbeat-interval × dead-multiplier} 判死。
              */
             private int deadMultiplier = 3;
         }
@@ -224,46 +222,31 @@ public class AppProperties {
         private Sse sse = new Sse();
 
         /**
-         * 任务级 SSE 通道（{@code GET /api/tasks/{id}/events}）的写侧预算（包②：SSE 写侧超时预算）。
+         * 任务级 SSE 通道（{@code GET /api/tasks/{id}/events}）的写侧预算。
          *
-         * <p>
-         * 与 AI 通道（{@code app.ai.sse.write-timeout}）取同一缺省 —— 两条通道的写侧是同一形态的
-         * 阻塞式 servlet 写，预算口径必须一致（判据与实测见
-         * {@link com.example.configmgr.common.sse.SseWriteBudget}）。
+         * <p>写侧是阻塞式 servlet 写，与 AI 通道取同一缺省 15s
+         * （见 {@link com.example.configmgr.common.sse.SseWriteBudget}）。
          */
         @Getter
         @Setter
         public static class Sse {
 
             /**
-             * 单帧写出的超时预算（缺省 15s）。超预算即摘除该订阅者并记 WARN，
-             * 调用线程（作业线程 / 取消接口的 HTTP 线程）按预算脱身。
+             * 单帧写出的超时预算（缺省 15s）。超预算即摘除该订阅者并记 WARN，调用线程按预算脱身。
              *
-             * <p>
-             * <b>必须 &gt; 0</b>：非正值会被 {@code SseWriteBudget.on} 静默回落成缺省 15s，
-             * 故改由启动期 {@link AppProperties#verifyTaskSseWriteTimeout()} 拦下（与
-             * {@code emitter-timeout} 同一 fail-fast 姿态）。
+             * <p>必须 &gt; 0：非正值会被 {@code SseWriteBudget.on} 静默回落成缺省 15s，
+             * 故由启动期 {@link AppProperties#verifyTaskSseWriteTimeout()} 拦下。
              */
             private Duration writeTimeout = Duration.ofMillis(SseWriteBudget.DEFAULT_TIMEOUT_MILLIS);
 
             /**
-             * 订阅者（{@code SseEmitter}）的<b>生命周期</b>超时，必须 &gt; 0（{@code 0L} = 永不过期；
+             * 订阅者（{@code SseEmitter}）的生命周期超时，必须 &gt; 0（{@code 0L} = 永不过期；
              * 启动期由 {@link AppProperties#verifyTaskSseEmitterTimeout()} 强制）。
              *
-             * <p>
-             * 作用不是"限制一帧写多久"（那是 write-timeout），而是给这条流一个<b>终期</b>：到点容器关闭
-             * 连接 ⇒ 阻塞写抛 IOException ⇒ 线程退出。注意它<b>不是</b>写侧唯一的释放手段 —— 本配置下
-             * 卡住的写通常更早被容器的 120s 写超时（{@code server.tomcat.connection-timeout} 派生）以
-             * {@code SocketTimeoutException} 收场；{@code 0L} 的语义因此是"少这一层、释放时刻随连接配置
-             * 漂移"，而<b>不是</b>"连接永无释放手段"。取值 5 分钟是任务通道自己的流寿命口径
-             * （AI 通道<b>不设</b>传输层死线：{@code new SseEmitter(-1L)}，因为确认门/表单
-             * 等人没有上限；它的机器预算由 {@code StreamWatchdog} 判，与传输层无关 —— 两条通道
-             * 不再对齐同一个 emitter 生命周期）。
-             *
-             * <p>
-             * 前端代价已论证可接受：{@code openTaskEvents} 用 {@code EventSource}（断线按 retry 自动
-             * 重连），{@code utils/job-watch.ts} 另有固定间隔的快照轮询兜底（"EventSource 断线/代理抖动时
-             * 业务不能停在假进度上"）—— 周期性重连不丢业务状态。
+             * <p>作用不是限制一帧写多久（那是 write-timeout），而是给这条流一个终期：到点容器关闭连接，
+             * 阻塞写抛 IOException 后线程退出。它不是写侧唯一的释放手段：卡住的写通常更早被容器连接
+             * 写超时收场；{@code 0L} 只是少这一层，释放时刻随连接配置漂移。缺省 5 分钟；
+             * 前端 EventSource 断线会自动重连，快照轮询兜底。
              */
             private Duration emitterTimeout = Duration.ofMinutes(5);
         }
