@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.db.AiProviderModel;
 import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -13,6 +14,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -40,7 +42,7 @@ import java.util.Optional;
  *
  * <h2>并发双启动</h2>
  * {@code count==0} 判据 + {@code code} 唯一约束兜底：两个实例同时启动时，后提交的一方拿到
- * {@link DataIntegrityViolationException}，按"别人已经种好了"记 INFO —— 不向外抛（启动不能因此失败）。
+ * {@link DataIntegrityViolationException}，按"别人已经种好了"记 WARN —— 不向外抛（启动不能因此失败）。
  */
 @Slf4j
 @Component
@@ -64,8 +66,8 @@ public class AiConfigSeeder implements ApplicationRunner {
     private final AiConfigIdGenerator idGenerator;
 
     public AiConfigSeeder(AiProviderRepository providerRepository, AiProviderModelRepository modelRepository,
-            AiConfigService configService, AiProperties properties, PlatformTransactionManager transactionManager,
-            AiConfigVersionPublisher versions, AiConfigIdGenerator idGenerator) {
+                          AiConfigService configService, AiProperties properties, PlatformTransactionManager transactionManager,
+                          AiConfigVersionPublisher versions, AiConfigIdGenerator idGenerator) {
         this.providerRepository = providerRepository;
         this.modelRepository = modelRepository;
         this.configService = configService;
@@ -79,8 +81,7 @@ public class AiConfigSeeder implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         try {
             seed();
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             // 种子失败绝不能让应用起不来：表空 + 无种子 = /health 503（与今天无 key 等价）
             log.warn("AI config seeding incomplete (startup unaffected, AI endpoints degrade by availability)", ex);
         }
@@ -109,8 +110,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             if (existing == 0) {
                 log.info("AI config seeding skipped: ai_provider empty and no AI_API_KEY/DEEPSEEK_API_KEY configured"
                         + " (/health degrades to 503 AI_UNAVAILABLE)");
-            }
-            else {
+            } else {
                 log.info("AI config seeding skipped: no env key configured (seed-force only re-seeds existing ENV_SEED rows)");
             }
             return false;
@@ -133,11 +133,10 @@ public class AiConfigSeeder implements ApplicationRunner {
             this.versions.publishAfterCommit();
             log.info("AI config seeded: provider={} key_ref=ENV (env key not persisted)", AiConfigService.ENV_PROVIDER_CODE);
             return true;
-        }
-        catch (DataIntegrityViolationException | org.hibernate.exception.ConstraintViolationException ex) {
+        } catch (DataIntegrityViolationException | ConstraintViolationException ex) {
             // 唯一约束兜底：另一实例在同一瞬间种好了。重载快照让对方写的那行生效
             // （对方的 DB 版本递增在提交后可见，本实例的周期版本比对也会补上）。
-            log.info("AI config seeding raced with another instance (already written, nothing to do)", ex);
+            log.warn("AI config seeding raced with another instance (already written, nothing to do)", ex);
             this.configService.reload();
             return false;
         }
@@ -166,12 +165,12 @@ public class AiConfigSeeder implements ApplicationRunner {
         String modelId = this.configService.resolveEnvModelId();
         Long providerId = provider.getId();
         AiProviderModel model = this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
-            .orElseGet(() -> {
-                AiProviderModel fresh = this.configService.envSeedModel();
-                fresh.setId(this.idGenerator.nextModelId());
-                fresh.setProviderId(providerId);
-                return fresh;
-            });
+                .orElseGet(() -> {
+                    AiProviderModel fresh = this.configService.envSeedModel();
+                    fresh.setId(this.idGenerator.nextModelId());
+                    fresh.setProviderId(providerId);
+                    return fresh;
+                });
         model.setDefault(true);
         model.setEnabled(true);
         model.setRequestExtraBody(this.configService.envSeedModel().getRequestExtraBody());
@@ -227,21 +226,25 @@ public class AiConfigSeeder implements ApplicationRunner {
      * 那种情况必须补齐（否则实例永远拿不到可用模型）。
      */
     private boolean isSeedAlreadyLanded(AiProvider provider) {
-        if (!java.util.Objects.equals(provider.getDisplayName(), AiConfigService.ENV_PROVIDER_DISPLAY_NAME)
-                || !java.util.Objects.equals(provider.getBaseUrl(), this.configService.resolveEnvBaseUrl())
-                || !java.util.Objects.equals(provider.getCompletionsPath(),
-                        this.configService.resolveEnvCompletionsPath())
-                || !java.util.Objects.equals(provider.getKeyLast4(),
-                        AiKeyCipher.last4(this.configService.envApiKey()))) {
+        if (!Objects.equals(provider.getDisplayName(), AiConfigService.ENV_PROVIDER_DISPLAY_NAME)
+                || !Objects.equals(provider.getBaseUrl(), this.configService.resolveEnvBaseUrl())
+                || !Objects.equals(provider.getCompletionsPath(), this.configService.resolveEnvCompletionsPath())
+                || !Objects.equals(provider.getKeyLast4(),
+                AiKeyCipher.last4(this.configService.envApiKey()))) {
             return false;
         }
         Long providerId = provider.getId();
         String modelId = this.configService.resolveEnvModelId();
-        AiProviderModel model = this.modelRepository.findByProviderIdAndModelId(providerId, modelId).orElse(null);
-        if (model == null || !model.isEnabled() || !model.isDefault()
-                || !java.util.Objects.equals(model.getRequestExtraBody(),
-                        this.configService.envSeedModel().getRequestExtraBody())) {
-            // 目标模型行缺失/停用/非默认/扩展不一致 ⇒ 数据不齐，仍要补（并 bump）
+        Optional<AiProviderModel> existingModel = this.modelRepository.findByProviderIdAndModelId(providerId, modelId);
+        if (existingModel.isEmpty()) {
+            // 目标模型行缺失 ⇒ 数据不齐，仍要补（并 bump）
+            return false;
+        }
+        AiProviderModel model = existingModel.get();
+        if (!model.isEnabled() || !model.isDefault()
+                || !Objects.equals(model.getRequestExtraBody(),
+                this.configService.envSeedModel().getRequestExtraBody())) {
+            // 目标模型行停用/非默认/扩展不一致 ⇒ 数据不齐，仍要补（并 bump）
             return false;
         }
         for (AiProviderModel other : this.modelRepository.findByProviderId(providerId)) {
