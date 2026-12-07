@@ -11,7 +11,6 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import lombok.RequiredArgsConstructor;
-import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -29,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -85,6 +85,10 @@ public class TaskController {
 
     @PostMapping
     public ResponseEntity<ApiResponse<Task>> create(@RequestBody Map<String, String> body) {
+        if (body == null) {
+            throw new CodedIllegalArgumentException(ErrorCodes.TASK_TYPE_INVALID,
+                    "Task type must be EXPORT or IMPORT");
+        }
         String rawType = body.get("type");
         if (StringUtils.isBlank(rawType)) {
             throw new CodedIllegalArgumentException(ErrorCodes.TASK_TYPE_INVALID,
@@ -164,9 +168,26 @@ public class TaskController {
 
     @PostMapping("/{id}/select-defs")
     public ApiResponse<Task> selectDefs(@PathVariable Long id, @RequestBody Map<String, Object> body) {
-        @SuppressWarnings("unchecked")
-        List<String> codes = (List<String>) body.get("defCodes");
-        return ApiResponse.ok(taskService.selectDefs(id, ObjectUtils.getIfNull(codes, List::of)));
+        if (body == null) {
+            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                    "defCodes must be a list of non-blank strings");
+        }
+        Object rawCodes = body.get("defCodes");
+        List<String> codes = new ArrayList<>();
+        if (rawCodes != null) {
+            if (!(rawCodes instanceof List<?> rawList)) {
+                throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                        "defCodes must be a list of non-blank strings");
+            }
+            for (Object item : rawList) {
+                if (!(item instanceof String code) || StringUtils.isBlank(code)) {
+                    throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                            "defCodes must be a list of non-blank strings");
+                }
+                codes.add(code);
+            }
+        }
+        return ApiResponse.ok(taskService.selectDefs(id, codes));
     }
 
     @PutMapping("/{id}/step")

@@ -34370,6 +34370,77 @@
           "reason": "DeepSeek 与 K3 均 APPROVED；新增测试已实际 git add，blob 0bbf3e0d 与归档 new file 段一致，暂存 4 文件/+228−49（差值仅为 SeedLock 的 }/catch 合并）；三单方法 1/0/0 与主 RED 副本保留；package EXIT=0；真实 H2/PG/多实例/交叉组合与全量测试 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b9931475cc235f7febdaeab1ff2c209f4580b8c5ab960b916bafaba6597e6c26",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B21 的 4 个生产文件（4 个测试文件按 v3 规则排除出指纹，其中两个新测试已实际 git add）：① TaskController.create 在解引用前增加 body==null → 既有 CodedIllegalArgumentException(TASK_TYPE_INVALID) → HTTP 400；空白/未知 type 分支与正常 EXPORT/IMPORT 201 不变。② TaskController.selectDefs 删除 unchecked cast：body==null、defCodes 非 List、元素非 String（含 null）或空白字符串统一抛 ILLEGAL_ARGUMENT 400；defCodes 缺失/null 仍为空列表；正常字符串列表的值、顺序与重复元素原样传给 taskService.selectDefs（不 trim/不去重）。③ TaskSteps 全部 Tab/混合缩进改 4 空格并删除无生产消费者的 isStepName 及 IterableUtils import；唯一测试消费者 ExportStartFormTest 的断言等价改为对 EXPORT/IMPORT 分别断言 isKnownFor(...,QUERY_COND)==false（枚举恰两种、覆盖等价，K3 已明确接受该测试-only 偏差）；SEQUENCES/first/isKnownFor/indexOf/isBefore/isAtOrAfter 逐字未变。④ TaskSummary 为 4 个 record 组件补同名 @JsonProperty（task/itemCount/fileCount/latestJob），组件名/类型/顺序与 Long 字符串输出不变。⑤ TaskSseSchedulerConfig 纯格式：Tab→4 空格，且 IDEA Reformat 把 close() 中的 } 与 catch 合并到同一行（git diff -w 仅剩该换行合并）；线程数 2、daemon、removeOnCancel、停机策略、TTL 包装、Bean 名/destroyMethod、关闭等待与中断恢复均未改。冻结：TaskEventDispatchConfig、TaskEventBus、repository、list/page/size/筛选/排序/delete/files 零 diff；toSummary N+1 仅分析未施工、性能缺口未关闭。新增测试 blob：TaskStepsTest ea2dc5a4、TaskSummaryJsonTest 2e41e62b，与归档 new file 段一致。格式化后暂存 8 文件/+270−137（批准 +271−137，差值即 scheduler 的 }/catch 合并少 1 行），4 生产文件去空白 token 流与格式化前一致、无 Tab、git diff --check 干净；最终 -DskipTests package（不 clean、不跑测试）EXIT=0。证据边界：7 个单方法中 4 个有持久 Surefire XML 1/0/0（selectDefsKeepsStringList、taskSummaryJsonNamesRemainUnchanged、sequencesAndFirstRemainUnchanged、legacyConditionStepAndSetConditionsAreNotDisclosed），createRejectsNullAndIllegalType、selectDefsRejectsNonStringAndBlankElements、createKeepsExportAndImport201 仅施工记录；真实 Redis/Cluster/HTTP/SSE/多实例与全量测试 NOT_RUN。",
+      "reviewedAt": "2026-12-08T07:46:36+08:00",
+      "reviewer": "施工：DeepSeek（worktree std-biz-b21）；独立复审：DeepSeek APPROVED；独立复核：K3.1 Pro 终审 APPROVED（明确接受 isStepName 测试-only 适配）；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际 package",
+      "specChanges": [
+        {
+          "change": "TaskController.create 对 null body 返回 TASK_TYPE_INVALID 400；TaskController.selectDefs 显式校验 body/defCodes 列表与元素，拒绝 null body、非 List、非 String（含 null）与空白元素并返回 ILLEGAL_ARGUMENT 400。",
+          "reason": "外部非法输入此前会在 body.get 处 NPE 或在服务层迭代时抛 ClassCastException → 500；应在控制器边界以既有带码异常统一收口为 400。",
+          "impact": "正常 EXPORT/IMPORT 创建仍返回 201；defCodes 缺失/null 仍视为空列表；正常字符串列表的值、顺序与重复元素原样传递（不 trim/不去重）；未新增 repository/服务调用、错误码或全局异常处理变更。"
+        },
+        {
+          "change": "TaskSteps 删除无生产消费者的公共方法 isStepName(String) 及随之无用的 IterableUtils import；唯一测试消费者改为对 EXPORT/IMPORT 分别断言 isKnownFor(...,QUERY_COND)==false。",
+          "reason": "isStepName 生产零引用；项目未上线，废弃/无消费者方法直接删除，不留兼容委托。",
+          "impact": "步骤序列、first、isKnownFor、indexOf、isBefore、isAtOrAfter 与 DONE 语义不变；原测试输入 QUERY_COND 在两种任务类型下均非已知步骤，断言等价且未降低；K3 已明确接受该测试-only 适配。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/config/TaskSseSchedulerConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 Tab→4 空格与 IDEA Reformat 的 }/catch 换行合并；线程数、daemon、removeOnCancelPolicy、停机策略、TTL 包装、Bean 名/destroyMethod 与关闭等待/中断恢复逐字未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除未使用 ObjectUtils import、新增 ArrayList import、create 的 null body guard 与 selectDefs 的显式列表/元素校验；其余方法与正常 201/字符串列表路径未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskSummary.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 4 个 record 组件补同名 @JsonProperty；组件名/类型/顺序与既有隐式 JSON 名一致，Long 仍按唯一 mapper 输出字符串。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSteps.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Tab/混合缩进改空格与 isStepName 删除；SEQUENCES、first、isKnownFor、indexOf、isBefore/isAtOrAfter 逻辑逐字未改，无残留引用。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 CodedIllegalArgumentException/ErrorCodes、StringUtils 与 JDK ArrayList；删除无用的 Commons IterableUtils 引用，未新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除零生产消费者的静态方法并清理 import；record 使用显式 @JsonProperty；4 个生产文件 IDEA Reformat 后无 Tab，去空白 token 流与格式化前一致，方法规模未超限。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法输入从 NPE/CCE 的 500 出口改为既有带码异常的 400 出口，异常类型与错误码复用既有约定；未新增吞异常、降级或静默分支。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "TaskSummary 的 JSON 字段名与顺序显式化后与变更前一致，前端契约未变；未改其他 API/JSON 形状或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/SSE/锁/并发语义；TaskEventBus 与 TaskEventDispatchConfig 零 diff，scheduler 仅缩进与换行变化，线程数/停机策略未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均 APPROVED；两个新测试 blob ea2dc5a4/2e41e62b 与归档一致并已暂存；暂存 8 文件/+270−137（差值仅为 scheduler 的 }/catch 合并）；4 个持久单方法 XML 1/0/0，其余 3 个仅施工记录；package EXIT=0；toSummary N+1 未关闭、真实环境 NOT_RUN。"
+        }
+      }
     }
   ]
 }
