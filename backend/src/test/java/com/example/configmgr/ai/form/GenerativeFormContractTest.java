@@ -11,10 +11,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -128,6 +130,21 @@ class GenerativeFormContractTest {
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}", context(List.of()));
 
 		assertRejected(verdict, GenerativeFormRules.SCHEMA_REJECTED);
+	}
+
+	@Test
+	void providedOptionValuesTreatsEmptyFieldsAsNoOptions() throws Exception {
+		Method method = GenerativeFormGuard.class.getDeclaredMethod("providedOptionValues", JsonNode.class);
+		method.setAccessible(true);
+		@SuppressWarnings("unchecked")
+		Set<String> values = (Set<String>) method.invoke(this.guard,
+				this.mapper.readTree("{\"form\":{\"fields\":[]}}"));
+		@SuppressWarnings("unchecked")
+		Set<String> nonArray = (Set<String>) method.invoke(this.guard,
+				this.mapper.readTree("{\"form\":{\"fields\":{}}}"));
+
+		assertThat(values).isEmpty();
+		assertThat(nonArray).isEmpty();
 	}
 
 	@Test

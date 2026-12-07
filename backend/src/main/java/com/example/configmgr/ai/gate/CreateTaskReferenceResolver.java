@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.gate;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
@@ -13,7 +14,6 @@ import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.example.configmgr.export.filter.TaxUnitOption;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
@@ -40,7 +40,6 @@ public class CreateTaskReferenceResolver {
     private static final Set<String> CONDITION_FIELD_KEYS = Set.of("fieldCode", "operator", "value", "defCode");
 
     private final DefinitionCatalog catalog;
-
 
     private final DefinitionService definitionService;
 
@@ -170,7 +169,8 @@ public class CreateTaskReferenceResolver {
         JsonNode fields = root.path("conditions").get("fields");
         if (!(fields instanceof ArrayNode array)) {
             clearConditions(root);
-            return List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE", fields.toString()));
+            return List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE",
+                    fields == null ? "null" : fields.toString()));
         }
         List<DiscardedCondition> discarded = new ArrayList<>();
         ArrayNode retained = AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode();
@@ -607,7 +607,8 @@ public class CreateTaskReferenceResolver {
     }
 
     private void resolvePrimaryKeyValue(ObjectNode field, SlotDefinition definition, ObjectNode conditions) {
-        if (!canResolvePrimaryKeyValue(field, definition)) {
+        if (this.definitionService == null || this.dataRowRepository == null
+                || !canResolvePrimaryKeyValue(field, definition)) {
             return;
         }
         ConfigDefinition authoritative = this.definitionService.findByCode(definition.code());

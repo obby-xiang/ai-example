@@ -18,11 +18,13 @@ import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 
@@ -320,6 +322,31 @@ class CreateTaskReferenceResolverTest {
 
         assertResolvedUnchanged(result, arguments);
         verifyNoInteractions(definitions, rows);
+    }
+
+    @Test
+    void primaryKeyWithMissingRepositoriesPreservesOriginalValue() {
+        String arguments = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
+                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"cny\"}]}}";
+
+        CreateTaskReferenceResolver.Resolution result = resolver(() -> List.of(currency())).resolve(arguments);
+
+        assertResolvedUnchanged(result, arguments);
+    }
+
+    @Test
+    void nullConditionFieldsProduceADiscardedStructureWithoutNpe() throws Exception {
+        ObjectNode root = this.mapper.createObjectNode();
+        Method method = CreateTaskReferenceResolver.class.getDeclaredMethod("discardInvalidFields",
+                ObjectNode.class, List.class);
+        method.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<CreateTaskReferenceResolver.DiscardedCondition> discarded =
+                (List<CreateTaskReferenceResolver.DiscardedCondition>) method.invoke(
+                        new CreateTaskReferenceResolver(() -> List.of()), root, List.of());
+
+        assertThat(discarded).hasSize(1);
+        assertThat(discarded.getFirst().originalCondition()).isEqualTo("null");
     }
 
     @Test

@@ -59,7 +59,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 确认门状态机（S4.2 §2 {@code gate/ConfirmGate}）：放行 / 拒绝（原因回填）。
@@ -82,11 +81,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * 区分点只有一个：{@link #suspendWaitSeconds(PendingToolCall)}（返回 null = 不设上限）。
  * 等待期的时间不计入 {@code app.ai.resilience.total-budget}（人机预算分离，见
  * {@link ToolActivityBeacon#gateWaitMs}）。
- *
- * <h2>历史兼容</h2>
- * 已存在的 {@code TIMEOUT} 记录（旧轮的 {@code CONFIRM_TIMEOUT}）仍然可读：结局/码的推导照旧，
- * 前端"已超时"展示态不受影响；<b>新逻辑不再产生</b>确认门的超时帧
- * （{@code confirm_decision decision=timeout} 不再发出）。
  *
  * <h2>状态在哪、唤醒在哪（硬规范①）</h2>
  * 决策状态一律先写 Redis（{@link RunStore}），进程内的 {@link Latch} 只承担"唤醒"职责 ——
@@ -141,8 +135,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * <li><b>决策 guard</b>（{@code ai:decided:} 的 {@code HSETNX}）：两个实例并发提交同一张卡时
  * 恰一个 {@code ACCEPTED}、恰一个 {@code DUPLICATE}、回执帧恰一次。</li>
  * </ul>
- * 无租约设施（6/8 参兼容构造、无 Redis 的降级装配）时全部退回批②b 之前的口径：
- * 进程内互斥 + 原死卡兜底。
+ * 无租约设施（轻装配/单测、无 Redis 的降级装配）时退回进程内互斥 + 原死卡兜底。
  */
 @Slf4j
 @Component
@@ -288,12 +281,11 @@ public class ConfirmGate {
      *
      * <p><b>键 = 身份 + runId</b>（{@link LocalRunKey}）：A 的重派发失败次数不得吃光 B 的同名轮次预算。
      */
-    private final Map<String, java.util.concurrent.atomic.AtomicInteger> dispatchRetries =
-            new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> dispatchRetries = new ConcurrentHashMap<>();
 
     /**
-     * 续跑权租约设施（B23L1 批②b）。<b>可为 null</b>：6/8 参兼容构造器（单测、局部装配）
-     * 不注入它 —— 此时走"无租约降级"：派发不带租约、由 {@code ResumeService} 的进程内互斥兜底
+     * 续跑权租约设施。<b>可为 null</b>：轻装配/单测构造器不注入它 —— 此时走"无租约降级"：
+     * 派发不带租约、由 {@code ResumeService} 的进程内互斥兜底
      * （单实例仍然正确；跨实例由批②a 的 {@code RunStore} fence 写与认领兜底）。
      *
      * <p>与 {@code RunStore} 注入的是<b>同一个 bean</b>：fence 写（{@code RunStore#save}）读
@@ -344,7 +336,7 @@ public class ConfirmGate {
     }
 
     /**
-     * 兼容构造（6 参：既有单测）：无续跑通路、无租约设施。
+     * 轻装配构造（6 参：单测等无续跑通路场景）：无续跑通路、无租约设施。
      */
     public ConfirmGate(RunStore store, RunRegistry registry, AiProperties properties,
                        CancellationRegistry cancellations, ToolActivityBeacon beacon, List<FrontendToolGuard> frontendGuards) {
@@ -353,7 +345,7 @@ public class ConfirmGate {
     }
 
     /**
-     * 兼容构造（8 参，T3-6a）：有续跑通路、<b>无</b>租约设施 ⇒ 无租约降级
+     * 轻装配构造（8 参）：有续跑通路、<b>无</b>租约设施 ⇒ 无租约降级
      * （派发走 {@code resume(runId)}，由 {@code ResumeService} 自抢或进程内互斥）。
      */
     public ConfirmGate(RunStore store, RunRegistry registry, AiProperties properties,
@@ -1221,9 +1213,8 @@ public class ConfirmGate {
      * 的"落库 → 发回执帧 → 唤醒"共享同一互斥，因此"读到的已决"一定伴随已经写出去的回执帧）：
      * <ol>
      * <li><b>已决则不发</b>：条目状态已非 {@code PENDING} ⇒ 返回该条目，调用方直接消费既有决策
-     *     （批准 → 执行；拒绝 → 未执行回填；前端结果 → 用既有 resultText），<b>不发请求帧、不断流</b>
-     *     —— 旧行为在这里无条件 {@code confirmRequest}/{@code frontendToolRequest} + {@code completeSubscriptions}，
-     *     前端会把一张早已收敛的卡瞬时复活；</li>
+     *     （批准 → 执行；拒绝 → 未执行回填；前端结果 → 用既有 resultText），<b>不发请求帧、不断流</b>，
+     *     避免前端把一张早已收敛的卡瞬时复活；</li>
      * <li><b>未决则置位</b>：{@link RunStore#markRequestEmitted} 在 Redis 条目上落 {@code req=true} + 时刻，
      *     随后 {@code await} 才发帧。刷新恢复据此只重建"真的发过请求帧"的卡。</li>
      * </ol>
@@ -1827,7 +1818,7 @@ public class ConfirmGate {
                              @JsonProperty("resumeTrigger") ResumeTrigger resumeTrigger) {
 
         /**
-         * 兼容构造（非 ACCEPTED 分支与既有调用方）：不涉及续跑触发。
+         * 非续跑分支的便捷构造：不涉及续跑触发。
          */
         public Submission(Outcome outcome, PendingToolCall pending, boolean woke, FrontendToolGuard.Verdict verdict) {
             this(outcome, pending, woke, verdict, ResumeTrigger.notApplicable());
@@ -2445,9 +2436,9 @@ public class ConfirmGate {
      * 的内联批循环与 abort 结算、续跑认领胜者共抢
      * {@code ai:observed:<tenantId>:<userId>:<runId>} 的同一 field，抢到者发一行并记一次审计。
      *
-     * <p><b>覆盖边界（如实登记）</b>：发点现已覆盖 <b>已决 / 放弃 / 整轮取消 / 前端回执到期（park 后
-     * 的 {@code expireFrontend} 收敛，见 {@link #scheduleParkedFrontendExpiry}）/ 执行认领</b> 五类 ——
-     * 超时与取消不再缺席（历史注释曾把它们写成"存量缺口"，已过时）。仍缺席的只有两条存量形态：
+     * <p><b>覆盖边界（如实登记）</b>：发点覆盖 <b>已决 / 放弃 / 整轮取消 / 前端回执到期（park 后
+     * 的 {@code expireFrontend} 收敛，见 {@link #scheduleParkedFrontendExpiry}）/ 执行认领</b> 五类，
+     * 超时与取消不再缺席。仍缺席的只有两条形态：
      * ①{@code convergeOnDecided}（决策 guard 已被别的写者持有）<b>刻意不补</b> —— 发点归 guard 持有者，
      * 胜者若死在"落库 → 结算"之间，该条仍是 0 行；②非 park 且全集群都没有等待方（进程死在等待中、
      * 尚未续跑），那一行仍缺席，与 park 缺陷之前的存量口径一致。
@@ -2623,7 +2614,7 @@ public class ConfirmGate {
         // 都已在本方法之前完成，这里只决定"要不要把续跑派出去"。
         LeaseService leases = leases();
         if (leases == null) {
-            // 无租约设施（6/8 参兼容构造、单测、无 Redis 降级装配）：原逻辑派发，不带租约。
+            // 无租约设施（轻装配/单测、无 Redis 降级装配）：原逻辑派发，不带租约。
             // 单实例仍然正确（进程内互斥）；跨实例由批②a 的 fence 写与 claimExecution 兜底。
             return dispatchResume(runId, snapshot, null, false);
         }
@@ -2752,8 +2743,8 @@ public class ConfirmGate {
         if (max <= 0) {
             return;
         }
-        java.util.concurrent.atomic.AtomicInteger counter = this.dispatchRetries
-                .computeIfAbsent(LocalRunKey.of(runId), ignored -> new java.util.concurrent.atomic.AtomicInteger());
+        AtomicInteger counter = this.dispatchRetries
+                .computeIfAbsent(LocalRunKey.of(runId), ignored -> new AtomicInteger());
         int attempt = counter.incrementAndGet();
         if (attempt > max) {
             // 钉死（不 remove）：并发链/后续拍看到的是同一份"已耗尽"，不会 computeIfAbsent 出
@@ -3111,17 +3102,13 @@ public class ConfirmGate {
     /**
      * 唤醒本进程内正在等待该 toolCallId 的闸门；无等待方返回 false（不报错）。
      */
-    public boolean isSignaled(String runId, String toolCallId) {
+    public boolean signal(String runId, String toolCallId) {
         Latch latch = this.latches.get(key(runId, toolCallId));
         if (latch == null) {
             return false;
         }
         latch.signal();
         return true;
-    }
-
-    public boolean signal(String runId, String toolCallId) {
-        return isSignaled(runId, toolCallId);
     }
 
     /**

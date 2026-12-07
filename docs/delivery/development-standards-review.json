@@ -31273,6 +31273,86 @@
           "reason": "K3.1 Pro 终审 APPROVED；DeepSeek 复审通过；3 个直接测试证据沿用（AppProperties watchdog 校验、CorsExposedHeaders、FlywayStartupLock），未重跑；历史 RED 循环违规保留为记录不作为通过证据；backend test-compile exit 0；真实 profile/PG 缺密码/Redis/Cluster/模型/服务 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:590d32e10bf6014528bc9048c5c9ff49ef752ee79cccc85805cb1ecb3c84c055",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B07 的 8 个生产 Java：FormOptionSource 增加空值/注册约束说明，FormOptionSourceRegistry 对 null/空白 source id 记录 WARN 并保持未注册不可用，FormPurposes/GenerativeFormGuard/HostForm/ContextFieldGate/CreateTaskReferenceResolver 仅清理过程注释、收敛 import/FQN 并补空值守卫；ConfirmGate 的 HSETNX/回执/epoch/fence/key/TTL/DB 边界未改，新增守卫不影响合法路径。5 个测试中 HostFormParkAllTest 已按 K3 阻断补 @BeforeEach 建立身份、@AfterEach 关闭并置空，避免跨测试身份残留；其余 4 个测试只新增边界断言，未降低既有断言。8 个生产 Java 已 IDEA Reformat，与格式化前比较仅 Tab→空格/换行；K3 顶部最终复核 APPROVED（原 B07-1 已闭合）；7 个新增分支测试与原证据沿用、未重跑，ConfirmGateArmTest 身份前置 ERROR 如实保留；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 Redis/SSE/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:02:48+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 复审 + K3.1 Pro 最终复核 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增接口职责/空值约束说明；id/options 签名与来源不可用语义未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSourceRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核对 null 或空白 source id 的 WARN 与跳过、未注册 id 的 WARN，仍保持 registered 闭集与未注册返回空列表；正常注册/解析路径与顺序未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释/常量说明清理；用途闭集与查询语义未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释与空值守卫；表单 schema 校验、拒绝原因与放行路径未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释/import 与空值处理；宿主表单 park/恢复与字段语义未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 HSETNX、回执、epoch/fence、key/TTL、DB 边界与 park/决策/回灌/重试路径未改；新增空值守卫只覆盖非法入参，合法路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核上下文 page/taskType/step/taskId/taskStatus/extra 的降级理由与闭集校验未变；仅清理注释/import 并保持未知值降级。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释/空值守卫与 import；任务引用解析、候选选择与拒绝语义未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用既有 Spring/Commons/JDK 能力与项目 mapper，未新增手搓工具或第二套解析器。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "收敛 FQN/import、补空值守卫且未改变合法路径；无新增违规 Null 注解；8 个生产 Java 已 IDEA Reformat，格式化后仅空白/换行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未改既有异常/日志语义，新增 WARN 只含 source id/降级字段，不输出敏感原文；未新增空 catch 或对外异常文本。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见业务文案；表单/上下文内部守卫不改变合法交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "ConfirmGate 的 Redis HSETNX、key/TTL、epoch/fence、park/决策/回灌状态机未改；模型并发与租户边界未变；真实 Redis/SSE/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本批仅表单/上下文/确认门守卫与注释。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终复核 APPROVED，HostForm 测试身份作用域 B07-1 已闭合；DeepSeek 复审通过；7 个新增分支测试与原证据沿用、未重跑，ConfirmGateArmTest 身份前置 ERROR 保留；backend test-compile exit 0；真实 Redis/SSE/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }

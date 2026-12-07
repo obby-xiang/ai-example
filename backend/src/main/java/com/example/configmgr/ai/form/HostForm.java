@@ -56,7 +56,6 @@ import java.util.Optional;
 @Slf4j
 abstract class HostForm {
 
-
     protected final RunStore store;
 
     protected final RunRegistry registry;
@@ -292,16 +291,20 @@ abstract class HostForm {
             // 快照那一步失败时条目会留在 Redis 里；前端没有请求帧、用户看不到卡，而后续续跑会被
             // 既有 PENDING_UNRESOLVED 前置挡住 —— 一轮就此卡死）。这里尽力把它收敛成终态。
             for (PendingToolCall pending : pendings) {
-                convergeAfterParkFailure(runId, pending, ex);
+                if (pending != null) {
+                    convergeAfterParkFailure(runId, pending, ex);
+                }
             }
             return false;
         }
     }
 
     private static List<String> toolCallIds(List<PendingToolCall> pendings) {
-        List<String> ids = new java.util.ArrayList<>(pendings.size());
+        List<String> ids = new ArrayList<>(pendings.size());
         for (PendingToolCall pending : pendings) {
-            ids.add(pending.getToolCallId());
+            if (pending != null) {
+                ids.add(pending.getToolCallId());
+            }
         }
         return ids.isEmpty() ? List.of() : ids;
     }
