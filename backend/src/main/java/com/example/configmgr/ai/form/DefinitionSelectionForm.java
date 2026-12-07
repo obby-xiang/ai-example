@@ -51,7 +51,7 @@ import java.util.Set;
  * <li><b>页面归属证据</b>：{@code page}/{@code taskId}/{@code step} 的判定（见下一条）来自权威
  * 上下文；"当前页属于当前任务"可由本 run 成功导航到该任务的 {@code navigate_to} 回执证明，
  * 也可由回灌时持久化的 {@code pageId + selectionSynced} 当前页面事实证明（手工切任务没有导航条目）。
- * 两者都没有 ⇒ 交回模型路径，不猜页面；去重仍靠"同一任务只挂一次"的确定性
+ * 两者都没有 ⇒ 交回模型路径，不猜页面；去重仍靠"同一 run 同一任务只挂一次"的确定性
  * {@code toolCallId}（最后一条）；</li>
  * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号非空、权威步骤 {@code SELECT_DEFS}；</li>
  * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填 —— 已持久化选择（含显式空集）
@@ -60,8 +60,8 @@ import java.util.Set;
  * <li><b>目录可枚举</b>：目录非空且可读，配置项编码完整（非空、不超长、不重复）。
  * 空目录/读取失败/编码不可平铺一律<b>不生成残缺表单</b> ——
  * 交回既有失败恢复与模型侧路径，绝不下发一张"选了也没用"的空表；</li>
- * <li><b>本批没有自己处理</b>：条目里已经有 {@code generative_form} 时不重复；同一任务也只挂一次
- * （{@link #toolCallId(long)}）。</li>
+ * <li><b>本批没有自己处理</b>：条目里已经有 {@code generative_form} 时不重复；同一 run 的同一任务
+ * 也只挂一次（{@link #toolCallId(String, long)}）。</li>
  * </ol>
  *
  * <h2>复用的是既有机制，不新增中断路径</h2>
@@ -118,7 +118,8 @@ public class DefinitionSelectionForm extends HostForm {
     public static final String FIELD_LABEL = "配置项";
 
     /**
-     * 宿主表单的 {@code toolCallId} 前缀（后接任务号：同一任务只会挂起一次）。
+     * 宿主表单的 {@code toolCallId} 前缀（后接 {@code <runId>-<taskId>}）：同一 run 内稳定幂等，
+     * 跨 run 不复用同 ID。
      */
     public static final String TOOL_CALL_ID_PREFIX = "host-def-form-";
 
@@ -133,12 +134,14 @@ public class DefinitionSelectionForm extends HostForm {
     static final String EXPORT_PAGE = "export";
 
     /**
-     * 宿主导航的 {@code toolCallId} 前缀（后接任务号：同一任务只导航一次）。
+     * 宿主导航的 {@code toolCallId} 前缀（后接 {@code <runId>-<taskId>}）：同一 run 内稳定幂等，
+     * 跨 run 不复用同 ID。
      */
     public static final String NAVIGATE_TOOL_CALL_ID_PREFIX = "host-nav-";
 
     /**
-     * 首次宿主导航非 OK 终结后的<b>唯一一次</b>重试后缀（{@code host-nav-<taskId>-r2}）。
+     * 首次宿主导航非 OK 终结后的<b>唯一一次</b>重试后缀
+     * （{@code host-nav-<runId>-<taskId>-r2}）。
      */
     public static final String NAVIGATE_RETRY_SUFFIX = "-r2";
 
@@ -159,10 +162,13 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     /**
-     * 宿主为某个任务生成的表单 {@code toolCallId}（确定性 = 天然去重）。
+     * 宿主为某个任务生成的表单 {@code toolCallId}：同一 run 内稳定（天然去重），跨 run 不同。
      */
-    public static String toolCallId(long taskId) {
-        return TOOL_CALL_ID_PREFIX + taskId;
+    public static String toolCallId(String runId, long taskId) {
+        if (StringUtils.isBlank(runId)) {
+            throw new IllegalArgumentException("Host form toolCallId requires a non-blank runId");
+        }
+        return TOOL_CALL_ID_PREFIX + runId + "-" + taskId;
     }
 
     /**
@@ -171,12 +177,12 @@ public class DefinitionSelectionForm extends HostForm {
      * <p><b>两个触发点（都只看当前 {@code settledBatch}）</b>：
      * <ol>
      * <li><b>本批成功结算 {@code create_task}</b>（{@code outcome=OK} 且回执带真实任务号）—— 首发
-     *     {@code host-nav-<taskId>}。台账里"曾经建过任务"不算，否则无在飞工具的旧 run 恢复时会仅凭
+     *     {@code host-nav-<runId>-<taskId>}。台账里"曾经建过任务"不算，否则无在飞工具的旧 run 恢复时会仅凭
      *     历史台账把用户拉回向导页；页面相等也不作为"新任务已打开"的证据（旧任务 A 的 {@code export}
      *     页可能正开着）。本批已有成功或仍未决的导航时不重复；模型同批导航已失败时，创建现已成功，
      *     宿主用同一个确定性 id 接管一次，避免"批准前导航不存在任务"的失败永久截断后续宿主链；</li>
-     * <li><b>本批里第一次宿主导航 {@code host-nav-<taskId>} 刚以非 OK 终态结算</b> —— 只重发一次
-     *     {@code host-nav-<taskId>-r2}。这是"首次导航失败后没有 OK 证据、确定性 id 又永久去重"
+     * <li><b>本批里第一次宿主导航 {@code host-nav-<runId>-<taskId>} 刚以非 OK 终态结算</b> —— 只重发一次
+     *     {@code host-nav-<runId>-<taskId>-r2}。这是"首次导航失败后没有 OK 证据、确定性 id 又永久去重"
      *     的唯一有界恢复：{@code PENDING} 不重发、模型自发导航或其它导航失败不触发、{@code -r2}
      *     再失败不再重发（第二次失败交回模型/UI），旧 run 恢复（本批没有这条失败条目）同样不触发。</li>
      * </ol>
@@ -201,11 +207,11 @@ public class DefinitionSelectionForm extends HostForm {
                 // 不是本轮新建并已绑定的任务：不改既有页面（旧 run 恢复同口径）
                 return false;
             }
-            NavigationDecision decision = resolveNavigation(context, settledBatch, createdTaskId);
+            NavigationDecision decision = resolveNavigation(runId, context, settledBatch, createdTaskId);
             if (decision == null) {
                 return false;
             }
-            String toolCallId = NAVIGATE_TOOL_CALL_ID_PREFIX + createdTaskId
+            String toolCallId = NAVIGATE_TOOL_CALL_ID_PREFIX + runId + "-" + createdTaskId
                     + (decision.isRetry() ? NAVIGATE_RETRY_SUFFIX : "");
             if (hasIssued(runId, toolCallId)) {
                 // 首发已发过；重试 id 只允许一次（-r2 再失败不会再发）
@@ -227,7 +233,8 @@ public class DefinitionSelectionForm extends HostForm {
         }
     }
 
-    private NavigationDecision resolveNavigation(AiContext context, List<PendingToolCall> settledBatch, long createdTaskId) {
+    private NavigationDecision resolveNavigation(String runId, AiContext context,
+                                                 List<PendingToolCall> settledBatch, long createdTaskId) {
         PendingToolCall created = settledCreateTask(settledBatch);
         if (created != null) {
             Long createdInBatch = created.getCreatedTaskId();
@@ -242,9 +249,9 @@ public class DefinitionSelectionForm extends HostForm {
                 // 成功或仍在等待的导航不重复；非 OK 终态由宿主在创建成功后接管一次
                 return null;
             }
-            return new NavigationDecision(failedFirstHostNavigation(settledBatch, createdTaskId) != null, page);
+            return new NavigationDecision(failedFirstHostNavigation(runId, settledBatch, createdTaskId) != null, page);
         }
-        PendingToolCall failed = failedFirstHostNavigation(settledBatch, createdTaskId);
+        PendingToolCall failed = failedFirstHostNavigation(runId, settledBatch, createdTaskId);
         if (failed == null) {
             // 本批没有"刚失败的第一次宿主导航"：不因历史台账/旧失败把用户拉回页面
             return null;
@@ -370,13 +377,15 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     /**
-     * 本批里"第一次宿主导航"（{@code host-nav-<taskId>}）以<b>非 OK 终态</b>结算的那一条；没有 = {@code null}。
+     * 本批里"第一次宿主导航"（{@code host-nav-<runId>-<taskId>}）以<b>非 OK 终态</b>结算的那一条；
+     * 没有 = {@code null}。
      *
      * <p>只认确定性的首发 id（后缀必须是纯数字）：{@code PENDING} 不算（{@code resolved()} 为假），
      * {@code -r2} 重试条目不算，模型自发的 {@code navigate_to}（别的 toolCallId）也不算 ——
      * 因此第二次失败不会再触发，模型/其它导航失败也不会被宿主误判为"该重试"。
      */
-    private static PendingToolCall failedFirstHostNavigation(List<PendingToolCall> settledBatch, long taskId) {
+    private static PendingToolCall failedFirstHostNavigation(String runId, List<PendingToolCall> settledBatch,
+                                                             long taskId) {
         if (settledBatch == null) {
             return null;
         }
@@ -386,7 +395,7 @@ public class DefinitionSelectionForm extends HostForm {
                     || !settled.resolved() || settled.effectiveOutcome() == ToolOutcome.OK) {
                 continue;
             }
-            Long idTask = firstHostNavigationTaskId(settled.getToolCallId());
+            Long idTask = firstHostNavigationTaskId(runId, settled.getToolCallId());
             if (idTask == null || idTask != taskId) {
                 continue;
             }
@@ -401,13 +410,14 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     /**
-     * {@code host-nav-<taskId>}（不含 {@code -r2}）里的任务号；非该形态 = {@code null}。
+     * {@code host-nav-<runId>-<taskId>}（不含 {@code -r2}）里的任务号；非本 run 或非该形态 = {@code null}。
      */
-    private static Long firstHostNavigationTaskId(String toolCallId) {
-        if (toolCallId == null || !toolCallId.startsWith(NAVIGATE_TOOL_CALL_ID_PREFIX)) {
+    private static Long firstHostNavigationTaskId(String runId, String toolCallId) {
+        String expectedPrefix = NAVIGATE_TOOL_CALL_ID_PREFIX + runId + "-";
+        if (toolCallId == null || !toolCallId.startsWith(expectedPrefix)) {
             return null;
         }
-        String suffix = toolCallId.substring(NAVIGATE_TOOL_CALL_ID_PREFIX.length());
+        String suffix = toolCallId.substring(expectedPrefix.length());
         if (suffix.isEmpty()) {
             return null;
         }
@@ -463,7 +473,7 @@ public class DefinitionSelectionForm extends HostForm {
             if (arguments.isEmpty()) {
                 return false;
             }
-            return shouldPark(runId, history, frontendForm(toolCallId(context.getTaskId()), arguments.get()));
+            return shouldPark(runId, history, frontendForm(toolCallId(runId, context.getTaskId()), arguments.get()));
         } catch (RuntimeException ex) {
             // fail-safe：这是"让交互确定"的增强，不是这一轮的判定面 —— 任何读库/写库/发帧异常
             // 都只 WARN，交回既有路径（模型照常决定），绝不把一轮正常续跑变成失败。
@@ -477,7 +487,7 @@ public class DefinitionSelectionForm extends HostForm {
      *
      * <p>判据<b>按任务状态驱动</b>：上下文带任务号、
      * 页面归属有本 run 导航回执或已同步页面事实、页/步骤是导出向导的 {@code SELECT_DEFS}、
-     * 本批未被处理、同一任务未挂过。明确槽位候选用于预填，未指定候选默认选中完整目录。
+     * 本批未被处理、同一 run 的同一任务未挂过。明确槽位候选用于预填，未指定候选默认选中完整目录。
      *
      * @return {@code empty} = 不该由宿主发这张表单
      */
@@ -494,14 +504,14 @@ public class DefinitionSelectionForm extends HostForm {
             // 读取不可用 ≠ 配置缺失：不得据此生成新的收集动作
             return Optional.empty();
         }
-        if (hostSelectionFormHandled(settledBatch, taskId)) {
+        if (hostSelectionFormHandled(runId, settledBatch, taskId)) {
             return Optional.empty();
         }
         if (slots.selectionInitialized() && selectionFormSettled(settledBatch)) {
             // 模型已用选择 GF 承接本次增量（OK/取消/拒绝）：宿主不再自动补第二张卡
             return Optional.empty();
         }
-        if (hasIssued(runId, toolCallId(taskId))) {
+        if (hasIssued(runId, toolCallId(runId, taskId))) {
             return Optional.empty();
         }
         return buildArguments(taskId, slots.defCodes(), slots.selectionInitialized());
@@ -511,8 +521,8 @@ public class DefinitionSelectionForm extends HostForm {
      * 本批是否已经处理过<b>当前任务真实宿主选择卡</b>：只认确定性 toolCallId 且已成功结算。
      * 模型自发的选择表/通用澄清/失败或取消的表单都不算。
      */
-    private static boolean hostSelectionFormHandled(List<PendingToolCall> settledBatch, long taskId) {
-        String expected = toolCallId(taskId);
+    private static boolean hostSelectionFormHandled(String runId, List<PendingToolCall> settledBatch, long taskId) {
+        String expected = toolCallId(runId, taskId);
         for (PendingToolCall pending : ObjectUtils.defaultIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending != null && pending.isHostIssued() && GenerativeFormRules.TOOL_NAME.equals(pending.getName())
                     && expected.equals(pending.getToolCallId()) && pending.resolved()

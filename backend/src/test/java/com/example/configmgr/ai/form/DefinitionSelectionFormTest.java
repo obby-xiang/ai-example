@@ -65,6 +65,8 @@ class DefinitionSelectionFormTest {
 
 	private static final String RUN_ID = "run-def-form";
 
+	private static final String OTHER_RUN_ID = "run-def-form-other";
+
 	private static final long TASK_ID = 42L;
 
 	private final RunStore store = mock(RunStore.class);
@@ -131,7 +133,7 @@ class DefinitionSelectionFormTest {
 				org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), eq(this.codec),
 				org.mockito.ArgumentMatchers.isNull());
 		PendingToolCall navigation = captor.getValue().getFirst();
-		assertThat(navigation.getToolCallId()).isEqualTo("host-nav-" + TASK_ID);
+		assertThat(navigation.getToolCallId()).isEqualTo("host-nav-" + RUN_ID + "-" + TASK_ID);
 		assertThat(navigation.getName()).isEqualTo(RunContextRefresher.TOOL_NAVIGATE);
 		assertThat(navigation.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":\"42\"}");
 	}
@@ -147,8 +149,8 @@ class DefinitionSelectionFormTest {
 		assertThat(pending.getName()).isEqualTo(GenerativeFormRules.TOOL_NAME);
 		assertThat(pending.getKind()).isEqualTo(PendingToolCall.KIND_FRONTEND);
 		assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
-		// 同一个任务只会挂起一张宿主表单（toolCallId 由任务号决定，重导航不重弹）
-		assertThat(pending.getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(TASK_ID));
+		// 同一 run 的同一个任务只会挂起一张宿主表单（toolCallId 由 runId+任务号决定，重导航不重弹）
+		assertThat(pending.getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID));
 
 		JsonNode arguments = parse(pending.getArguments());
 		JsonNode form = arguments.path("form");
@@ -299,7 +301,7 @@ class DefinitionSelectionFormTest {
 				org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), eq(this.codec),
 				org.mockito.ArgumentMatchers.isNull());
 		PendingToolCall pending = captor.getValue().get(0);
-		assertThat(pending.getToolCallId()).isEqualTo("host-def-form-42");
+		assertThat(pending.getToolCallId()).isEqualTo("host-def-form-" + RUN_ID + "-" + TASK_ID);
 		JsonNode field = parse(pending.getArguments()).path("form").path("fields").get(0);
 		assertThat(field.path("defaultValue")).hasSize(1);
 		assertThat(field.path("defaultValue").get(0).asText()).isEqualTo("CURRENCY");
@@ -311,7 +313,7 @@ class DefinitionSelectionFormTest {
 				List.of(navigateTo(7L, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("判据看权威上下文（page/taskId/step），导航到哪个任务不参与判定").isTrue();
-		assertThat(capturedPending().getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(TASK_ID));
+		assertThat(capturedPending().getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID));
 	}
 
 	@Test
@@ -333,7 +335,7 @@ class DefinitionSelectionFormTest {
 		boolean parked = this.form.parkIfDue(RUN_ID, context, List.of(navigateTo(7L, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("既有任务停在选择步骤 ⇒ 宿主同样弹表单（k 卡按上下文任务号去重）").isTrue();
-		assertThat(capturedPending().getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(7L));
+		assertThat(capturedPending().getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(RUN_ID, 7L));
 	}
 
 	@Test
@@ -360,7 +362,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void theSameTaskNeverPopsASecondForm() {
-		PendingToolCall already = entry(DefinitionSelectionForm.toolCallId(TASK_ID),
+		PendingToolCall already = entry(DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID),
 				GenerativeFormRules.TOOL_NAME, "{}", PendingToolCall.KIND_FRONTEND, null);
 		already.setHostIssued(true);
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(already));
@@ -368,7 +370,7 @@ class DefinitionSelectionFormTest {
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
-		assertThat(parked).as("同一任务已挂过宿主表单 ⇒ 不重复挂起").isFalse();
+		assertThat(parked).as("同一 run 的同一任务已挂过宿主表单 ⇒ 不重复挂起").isFalse();
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
@@ -464,7 +466,7 @@ class DefinitionSelectionFormTest {
 				org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), eq(this.codec),
 				org.mockito.ArgumentMatchers.isNull());
 		assertThat(captor.getValue()).singleElement().satisfies(
-				pending -> assertThat(pending.getToolCallId()).isEqualTo("host-def-form-" + TASK_ID));
+				pending -> assertThat(pending.getToolCallId()).isEqualTo("host-def-form-" + RUN_ID + "-" + TASK_ID));
 	}
 
 	@Test
@@ -482,12 +484,12 @@ class DefinitionSelectionFormTest {
 				org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), eq(this.codec),
 				org.mockito.ArgumentMatchers.isNull());
 		assertThat(captor.getValue()).singleElement().satisfies(
-				pending -> assertThat(pending.getToolCallId()).isEqualTo("host-def-form-" + TASK_ID));
+				pending -> assertThat(pending.getToolCallId()).isEqualTo("host-def-form-" + RUN_ID + "-" + TASK_ID));
 	}
 
 	@Test
 	void modelFormSquattingHostIdOkStillPopsHostSelectionCard() {
-		PendingToolCall squat = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
+		PendingToolCall squat = entry(DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID), GenerativeFormRules.TOOL_NAME,
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 
@@ -501,7 +503,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void modelFormSquattingHostIdAndRejectedStillPopsHostSelectionCard() {
-		PendingToolCall squat = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
+		PendingToolCall squat = entry(DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID), GenerativeFormRules.TOOL_NAME,
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.REJECTED);
 
@@ -515,7 +517,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void realHostFormWithResolvedOkDoesNotPopASecondCard() {
-		PendingToolCall host = entry(DefinitionSelectionForm.toolCallId(TASK_ID), GenerativeFormRules.TOOL_NAME,
+		PendingToolCall host = entry(DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID), GenerativeFormRules.TOOL_NAME,
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 		host.setHostIssued(true);
@@ -633,6 +635,85 @@ class DefinitionSelectionFormTest {
 				.hasMessageContaining("save failed");
 	}
 
+	// ── ⑦ 宿主 ID 的 run 归属（跨 run 不同、同 run 稳定） ─────────────────────
+
+	@Test
+	void runScopedSelectionFormIdIsStableWithinRunAndDifferentAcrossRuns() {
+		stubRun(OTHER_RUN_ID);
+
+		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history())).isTrue();
+		assertThat(this.form.parkIfDue(OTHER_RUN_ID, selectionStepContext(Map.of()),
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history())).isTrue();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<PendingToolCall>> captor = ArgumentCaptor.forClass(List.class);
+		verify(this.store, times(2)).saveSuspended(anyString(), any(), any(), captor.capture(), any(), any(), any());
+		List<String> ids = captor.getAllValues().stream()
+			.map(pendings -> pendings.getFirst().getToolCallId())
+			.toList();
+		assertThat(ids).containsExactly("host-def-form-" + RUN_ID + "-" + TASK_ID,
+				"host-def-form-" + OTHER_RUN_ID + "-" + TASK_ID);
+	}
+
+	@Test
+	void secondParkInTheSameRunIsSuppressedByItsOwnRunScopedId() {
+		PendingToolCall already = entry("host-def-form-" + RUN_ID + "-" + TASK_ID,
+				GenerativeFormRules.TOOL_NAME, "{}", PendingToolCall.KIND_FRONTEND, null);
+		already.setHostIssued(true);
+		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(already));
+
+		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history())).isFalse();
+		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void priorRunHostFormSettlementDoesNotSuppressCurrentRunCard() {
+		PendingToolCall priorHost = entry("host-def-form-" + OTHER_RUN_ID + "-" + TASK_ID,
+				GenerativeFormRules.TOOL_NAME,
+				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
+		priorHost.setHostIssued(true);
+
+		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(priorHost), history()))
+			.isTrue();
+		assertThat(capturedPending().getToolCallId()).isEqualTo("host-def-form-" + RUN_ID + "-" + TASK_ID);
+	}
+
+	@Test
+	void navigationIdsAreRunScopedAndTheRetryFiresAtMostOnce() {
+		Map<String, Object> createRecord = createTaskRecord(TASK_ID);
+		createRecord.put(PendingToolCall.CREATED_TASK_ID, TASK_ID);
+		when(this.store.ledger(RUN_ID)).thenReturn(List.of(createRecord));
+
+		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
+				List.of(createdTask()), history())).isTrue();
+		assertThat(capturedPending().getToolCallId()).isEqualTo("host-nav-" + RUN_ID + "-" + TASK_ID);
+
+		PendingToolCall firstFailed = entry("host-nav-" + RUN_ID + "-" + TASK_ID,
+				RunContextRefresher.TOOL_NAVIGATE, "{\"page\":\"export\",\"taskId\":" + TASK_ID + "}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.FAILED);
+		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
+				List.of(firstFailed), history())).isTrue();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<PendingToolCall>> captor = ArgumentCaptor.forClass(List.class);
+		verify(this.store, times(2)).saveSuspended(anyString(), any(), any(), captor.capture(), any(), any(), any());
+		assertThat(captor.getAllValues().get(1).getFirst().getToolCallId())
+			.isEqualTo("host-nav-" + RUN_ID + "-" + TASK_ID + "-r2");
+
+		PendingToolCall retryFailed = entry("host-nav-" + RUN_ID + "-" + TASK_ID + "-r2",
+				RunContextRefresher.TOOL_NAVIGATE, "{\"page\":\"export\",\"taskId\":" + TASK_ID + "}",
+				PendingToolCall.KIND_FRONTEND, ToolOutcome.FAILED);
+		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
+				List.of(retryFailed), history())).isFalse();
+		verify(this.store, times(2)).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
+	}
+
 	private static PendingToolCall submittedForm(List<String> codes) {
 		PendingToolCall pending = entry("call-form", GenerativeFormRules.TOOL_NAME,
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
@@ -652,6 +733,25 @@ class DefinitionSelectionFormTest {
 				any(), eq(this.codec), org.mockito.ArgumentMatchers.isNull());
 		assertThat(captor.getValue()).hasSize(1);
 		return captor.getValue().get(0);
+	}
+
+	private static PendingToolCall createdTask() {
+		PendingToolCall created = new PendingToolCall();
+		created.setToolCallId("call-create");
+		created.setName(RunContextRefresher.TOOL_CREATE_TASK);
+		created.setKind(PendingToolCall.KIND_CONFIRM);
+		created.setStatus(PendingToolCall.EXECUTED);
+		created.setOutcome(ToolOutcome.OK.wire());
+		created.setArguments("{\"type\":\"EXPORT\"}");
+		created.setCreatedTaskId(TASK_ID);
+		return created;
+	}
+
+	private void stubRun(String runId) {
+		when(this.registry.of(runId)).thenReturn(this.emitter);
+		when(this.store.runKey(runId)).thenReturn("ai:run:" + runId);
+		when(this.store.pendingKey(runId)).thenReturn("ai:pending:" + runId);
+		when(this.store.pendingsLenient(runId)).thenReturn(List.of());
 	}
 
 	private static List<Message> history() {

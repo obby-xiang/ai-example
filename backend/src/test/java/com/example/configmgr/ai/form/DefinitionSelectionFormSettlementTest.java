@@ -157,12 +157,12 @@ class DefinitionSelectionFormSettlementTest {
 		assertThat(restored.getStatus()).isEqualTo(PendingToolCall.PENDING);
 		assertThat(restored.getReq()).as("请求帧已置位 ⇒ 刷新/重挂后卡片可恢复").isTrue();
 		assertThat(restored.getReqAtMs()).isPositive();
-		assertThat(restored.getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(TASK_ID));
+		assertThat(restored.getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID));
 		// 快照是合法的恢复态：SUSPENDED + in-flight 恰好这张表
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(snapshot.getInFlightToolCalls()).extracting(PendingToolCall::getToolCallId)
-			.containsExactly(DefinitionSelectionForm.toolCallId(TASK_ID));
+			.containsExactly(DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID));
 	}
 
 	// ── ② 提交：走既有 frontend-tool-result 回灌（值 = 配置项编码） ──────────
@@ -173,7 +173,7 @@ class DefinitionSelectionFormSettlementTest {
 		String values = selectionResult("CURRENCY", "ROLE_DICT");
 
 		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID,
-				DefinitionSelectionForm.toolCallId(TASK_ID), values, "unit-test");
+				DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID), values, "unit-test");
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 		PendingToolCall settled = onlyPending();
@@ -191,7 +191,7 @@ class DefinitionSelectionFormSettlementTest {
 		assertThat(park()).isTrue();
 
 		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID,
-				DefinitionSelectionForm.toolCallId(TASK_ID), "", "unit-test", true);
+				DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID), "", "unit-test", true);
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 		PendingToolCall settled = onlyPending();
@@ -207,7 +207,7 @@ class DefinitionSelectionFormSettlementTest {
 		assertThat(park()).isTrue();
 
 		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID,
-				DefinitionSelectionForm.toolCallId(TASK_ID),
+				DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID),
 				"{\"" + DefinitionSelectionForm.FIELD_KEY + "\":[\"NOT_A_DEFINITION\"]}", "unit-test");
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
@@ -223,7 +223,7 @@ class DefinitionSelectionFormSettlementTest {
 		assertThat(park()).isTrue();
 
 		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID,
-				DefinitionSelectionForm.toolCallId(TASK_ID), "{}", "unit-test");
+				DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID), "{}", "unit-test");
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
 		assertThat(onlyPending().getStatus()).isEqualTo(PendingToolCall.PENDING);
@@ -236,7 +236,7 @@ class DefinitionSelectionFormSettlementTest {
 	@Test
 	void theSameTaskNeverGetsASecondFormEvenAfterTheFirstOneWasAnswered() {
 		assertThat(park()).isTrue();
-		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID),
+		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID),
 				selectionResult("CURRENCY"), "unit-test");
 
 		// 模型可能再次导航到同一任务：宿主不得再弹一张（同一缺口只问一次）
@@ -261,7 +261,7 @@ class DefinitionSelectionFormSettlementTest {
 	void cancelledDefinitionFormDoesNotPersistOrAdvance() {
 		installExportStartForm();
 		assertThat(park()).isTrue();
-		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID), "", "unit-test", true);
+		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID), "", "unit-test", true);
 		PendingToolCall cancelled = onlyPending();
 
 		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(cancelled),
@@ -274,7 +274,7 @@ class DefinitionSelectionFormSettlementTest {
 	@Test
 	void historicalSelectionDoesNotPersistOrParkAnotherCard() {
 		assertThat(park()).isTrue();
-		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID),
+		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID),
 				"{\"defCodes\":[\"CURRENCY\"]}", "unit-test");
 		PendingToolCall historicalSelection = new PendingToolCall();
 		historicalSelection.setToolCallId("call-historical-select");
@@ -304,7 +304,7 @@ class DefinitionSelectionFormSettlementTest {
 			submitted = submittedModelForm("call-model-form", codes);
 		} else {
 			assertThat(park()).isTrue();
-			GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(TASK_ID),
+			GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID),
 					selectionResult(codes.toArray(String[]::new)), "unit-test");
 			submitted = onlyPending();
 		}
