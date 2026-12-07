@@ -151,8 +151,6 @@ export type UiEvent =
     | { type: 'cancel_job'; jobId: number | string }
     | { type: 'export_started'; taskId: number | string }
     | { type: 'download'; url: string; filename?: string }
-    | { type: 'refresh_defs' }
-    | { type: 'refresh_data'; defCode?: string }
     | { type: 'refresh_tasks' }
 
 /** ui_event 的 type 白名单（运行时校验用）。 */
@@ -162,8 +160,6 @@ export const UI_EVENT_TYPES: readonly UiEvent['type'][] = [
     'cancel_job',
     'export_started',
     'download',
-    'refresh_defs',
-    'refresh_data',
     'refresh_tasks'
 ]
 

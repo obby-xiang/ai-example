@@ -33915,6 +33915,112 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED，功能逻辑变化逐项批准；批准差异 31fcfab0 逐字节应用，格式化后为 7833715e（11 文件/50 hunks/+1475−1337），8 文件 token 流一致；3 个单方法 1/0/0；backend test-compile EXIT=0；RED 未独立留存；真实 Redis/Cluster/H2/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:571b980a940d6f75b1c9a2b52421bc22e8c5e893ec1a237263efdab4375c2ed1",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核前端 B07 的 9 个生产文件（7 个测试文件按 v3 规则排除出指纹），34 hunks/+208−82，与批准归档 8031c444 逐字节一致，无新增/删除文件：① F14 删除已退出固定协议的死事件 refresh_defs/refresh_data——UiEvent 联合、UI_EVENT_TYPES、UI_EVENT_REQUIRED_ARGS、toUiEvent 分支、tool-summaries 摘要、SILENT_SUCCESS_UI_EVENTS、workspace 两个 case 与只服务它们的 recordWorkspaceIntent、两个 locale 键全部移除，不再产生无订阅者的假成功 ok；refresh_tasks 仍真实 await taskStore.load()，其他 UiEvent 不变。② F16 删除无消费者 fetchTaskType；restoreWizard 返回 RouteLocationRaw|null，显式类型或 ensureTaskType 权威读取都未知时返回 null，不再 ?? EXPORT；TaskCenterView 行点击与创建后两个入口遇 null 均 ElMessage.warning 且不 router.push，创建后保留“任务已创建”成功提示、不伪报 createFailed、不回滚、不重复创建；ensureTaskType 的缓存/404/200ms+400ms 有限退避与已知 IMPORT/EXPORT 路由未改。③ F33 只对历史/上下文两个请求代次 Map 在旧指针不可恢复的终点回收：adoptFreshSession 在 !keepSessionPointer && oldSessionId !== '' 时删除，takeOverSession 在 previous !== '' && previous !== sessionId 时删除；其余 Map、24h 停止墓碑、历史分页/恢复预算/终态 first-wins 未改，响应落地仍按 sessionId+代次双校验拒绝旧响应。④ contextSummary 步骤文案由固定中文 stepLabel 改为随 locale 的 taskStepText；setStep/recentActions 与送模型上下文仍固定中文，页面/任务/数量拼接不变。⑤ F11 七个 if 只补显式 {}，赋值语义不变；F41 markdown.ts 零改动、75ms 首帧/flush/块级 key 保留并登记 lodash debounce 例外；F15 download 分支/类型/文案完全冻结未改。前端未使用 IDEA Reformat，保持现有格式与工具链，无格式化差异。最终暂存内容实测 npm run typecheck、npm run lint、npm run build 均 exit 0（非测试）。证据边界：9 个定向单点来自验证报告，F16 store 与 contextSummary 有 RED→GREEN，F33 两例修复前后均通过、只证明回收未引入 ABA，F16 创建后视图首次失败为 el-dialog footer 测试桩、不冒充产品 RED；未跑整 spec/全量测试；真实浏览器/模型/SSE/Redis/Cluster/人工交互 NOT_RUN，F15 未验证。",
+      "reviewedAt": "2026-12-08T00:56:13+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-frontend-b07）；独立复审：DeepSeek 终审 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + typecheck/lint/build",
+      "specChanges": [
+        {
+          "change": "删除已退出固定协议的死事件 refresh_defs 与 refresh_data：联合类型、运行时白名单、参数错误表、解析分支、摘要、静默成功集合、workspace 分支、recordWorkspaceIntent、locale 键与测试引用。",
+          "reason": "后端 tools.yaml 与前端类型均不再包含这两个事件，保留只会产生“没有订阅者却返回 ok”的误导性成功回执；项目未上线，废弃协议直接删除。",
+          "impact": "refresh_tasks 仍真实刷新任务列表；open_page/restore_task/cancel_job/export_started/download 的解析、分发与回执不变；未知事件仍不会被猜成静默成功。"
+        },
+        {
+          "change": "restoreWizard 在类型来源全部未知时返回 null（fail-closed），删除无消费者 fetchTaskType；任务中心行点击与创建后入口遇 null 只提示、不导航。",
+          "reason": "未知类型回落 EXPORT 会把导入任务送进导出向导；未知必须 fail-closed，由调用方提示可行动信息。",
+          "impact": "显式 taskType 或 ensureTaskType 成功时 IMPORT/EXPORT 路由不变；ensureTaskType 缓存、404 收口与 200/400ms 有限退避不变；创建成功事实保留，只追加“向导未打开”warning，不伪报创建失败。"
+        },
+        {
+          "change": "F33 对 historyRequestGenerations 与 contextRequestGenerations 两个按会话累积且无删除的 Map，在 adoptFreshSession（!keepSessionPointer）与 takeOverSession（旧 id 被覆盖）终点回收旧 sessionId 键。",
+          "reason": "两个 Map 只增不减会随长页签换会话持续累积；回收点选在旧会话指针已不可恢复的终点，不会破坏恢复路径。",
+          "impact": "请求代次自增与响应落地的 sessionId+代次双校验不变；keepSessionPointer 路径保留代次避免 ABA；其他 Map、停止墓碑、历史分页/nextCursor/truncated/unconfirmed 与恢复预算不变。"
+        },
+        {
+          "change": "workspace.contextSummary 的 UI 步骤文案由固定中文 stepLabel 改为随 locale 的 taskStepText。",
+          "reason": "contextSummary 是 UI 展示 getter，步骤文案应随界面语言；模型侧 recentActions 与送模型上下文必须保持固定中文，两者不能混为一谈。",
+          "impact": "page/任务/已选数量拼接与模板键不变；setStep 写入时间线仍用 stepLabel；模型上下文拼接与 recentActions 不变；该 getter 当前无生产消费者，不宣称页面可见行为已修复。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 tool.refresh_defs/tool.refresh_data 两组键，并在 views.tasks.msg 新增 restoreUnavailable 英文文案；其余键未改，与 zh-CN 逐键对应。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 tool.refresh_defs/tool.refresh_data 两组键，并在 views.tasks.msg 新增 restoreUnavailable 中文文案；键序与英文一致，无其他文案变化。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核静默集合注释与两项删除、adoptFreshSession 与 takeOverSession 两处代次 Map 回收；回收条件仅覆盖旧指针不可恢复的终点，请求代次校验、历史/上下文加载、停止与恢复逻辑未改。"
+        },
+        {
+          "path": "frontend/src/stores/task.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 restoreWizard 返回类型改为 RouteLocationRaw|null 并在 ensureTaskType 返回 null 时直接返回 null，删除无消费者 fetchTaskType；ensureTaskType 的缓存/404/有限退避与 IMPORT/EXPORT 路由未改。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 taskStepText import 与 contextSummary 步骤来源切换、patchWorkspacePage 七个 if 补大括号、删除 recordWorkspaceIntent 与两个死事件 case；refresh_tasks 的 taskStore.load() 路径、enterPage 与 buildContext 六键未改。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 UiEvent 联合与 UI_EVENT_TYPES 删除 refresh_defs/refresh_data 两个成员；restore_task/cancel_job/export_started/download/refresh_tasks 类型与 order 未改。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 UI_EVENT_REQUIRED_ARGS 删除两项、toUiEvent 删除两个 case；refresh_tasks 与 default:null 保留，工具预算/去重/导航与 download 路径未改。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核文件头工具清单与 summaryFor 删除两个死事件 case；其他摘要键与参数处理未改。"
+        },
+        {
+          "path": "frontend/src/views/TaskCenterView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核行点击与 createTask 两个入口对 restoreWizard 返回 null 的 warning+return；创建成功提示、finally 复位、删除/取消/刷新路径未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖，未改 lockfile；复用既有 taskStepText、ElMessage、i18n translate 与 lodash 现用集合；F41 保留 75ms 块级合帧并登记 debounce 例外，未引入第二套工具库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为前端 TypeScript/Vue，无 Java 代码或后端 API 签名变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "F16 未知类型不再静默回落 EXPORT，而是返回 null 并由视图 warning 提示；创建成功后导航失败不伪报 createFailed；F14 删除空成功回执，错误与未知结局不再被包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "contextSummary 步骤文案随 locale、restoreUnavailable 中英文案同步、任务中心两个入口的提示与不导航行为已逐 hunk 核对；未改其他交互文案或动态字段契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE 帧处理、Redis 访问、锁/TTL 或跨实例协议；F33 仅回收本页签内存中的请求代次 Map，响应校验仍为 sessionId+代次，无新增持久化或并发状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本批仅涉及事件协议收敛、向导路由与内存 Map 生命周期。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED；16 文件/34 hunks/+208−82 与归档 8031c444 一致；9 个定向单点、typecheck/lint/build 记录在验证报告，最终暂存内容实测 typecheck/lint/build 均 exit 0；F33 两例修复前后均通过、F16 视图桩失败均未冒充产品 RED；真实浏览器/模型/SSE/Redis/Cluster/人工交互 NOT_RUN。"
+        }
+      }
     }
   ]
 }

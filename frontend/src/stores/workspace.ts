@@ -29,6 +29,7 @@ import { HTTP_TIMEOUT_MS } from '@/utils/time-constants'
 import { jobsApi } from '@/api/jobs'
 import { useTaskStore } from '@/stores/task'
 import { stepLabel } from '@/utils/format'
+import { taskStepText } from '@/utils/card-content'
 import { listAiRegions } from '@/utils/ai-regions'
 import { translate } from '@/composables/useCopy'
 import { userFacingErrorText } from '@/utils/ui-error'
@@ -103,13 +104,27 @@ function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
 }
 
 function patchWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
-  if (init.taskType !== undefined) store.taskType = init.taskType
-  if (init.step !== undefined) store.step = init.step
-  if (init.taskId !== undefined) store.taskId = init.taskId == null ? null : toTaskIdText(init.taskId)
-  if (init.taskStatus !== undefined) store.taskStatus = init.taskStatus
-  if (init.selectedDefs !== undefined) store.selectedDefs = [...init.selectedDefs]
-  if (init.selectionInitialized !== undefined) store.selectionInitialized = init.selectionInitialized
-  if (init.importMode !== undefined) store.importMode = init.importMode
+  if (init.taskType !== undefined) {
+    store.taskType = init.taskType
+  }
+  if (init.step !== undefined) {
+    store.step = init.step
+  }
+  if (init.taskId !== undefined) {
+    store.taskId = init.taskId == null ? null : toTaskIdText(init.taskId)
+  }
+  if (init.taskStatus !== undefined) {
+    store.taskStatus = init.taskStatus
+  }
+  if (init.selectedDefs !== undefined) {
+    store.selectedDefs = [...init.selectedDefs]
+  }
+  if (init.selectionInitialized !== undefined) {
+    store.selectionInitialized = init.selectionInitialized
+  }
+  if (init.importMode !== undefined) {
+    store.importMode = init.importMode
+  }
 }
 
 export const useWorkspaceStore = defineStore('workspace', {
@@ -168,7 +183,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         parts.push(translate('ai.workspace.task', { id: state.taskId }))
       }
       if (state.step) {
-        parts.push(translate('ai.workspace.step', { label: stepLabel(state.step) }))
+        parts.push(translate('ai.workspace.step', { label: taskStepText(state.step) }))
       }
       if (state.selectedDefs.length > 0) {
         parts.push(translate('ai.workspace.defsSelected', { count: state.selectedDefs.length }))
@@ -505,11 +520,6 @@ export function emitWorkspaceEvent(topic: 'ui_event_result', payload?: unknown):
   }
 }
 
-/** 把一个 AI 侧的工作区意图写入时间线（随下一轮请求回到模型）。 */
-export function recordWorkspaceIntent(summary: string): void {
-  const workspace = useWorkspaceStore()
-  workspace.touch(summary, 'AI')
-}
 
 // ── ui_event 统一分发（AI → 业务，与用户点击同一套 action） ───────────────────
 
@@ -715,20 +725,6 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
           }
         })()
         return ok(`已发起下载 ${event.filename ?? event.url}`)
-      }
-      case 'refresh_defs': {
-        // W-09（文案改实）：本动作只记工作区时间线，没有任何页面订阅它去重新拉取数据 ——
-        // "已通知配置定义页刷新"是空回执。这里改为如实陈述。
-        recordWorkspaceIntent('AI 请求刷新配置定义')
-        return ok('已记录刷新意图（AI 请求刷新配置定义）：当前没有任何页面订阅该事件并重新拉取数据，配置定义页的数据不会因此变化；'
-          + '如需最新定义，请让用户在界面上重新打开该页，或稍后重新查询。')
-      }
-      case 'refresh_data': {
-        // W-09（文案改实）：同 `refresh_defs` —— 空回执改为如实陈述（无页面订阅者）。
-        recordWorkspaceIntent('AI 请求刷新数据浏览')
-        return ok(`已记录刷新意图（AI 请求刷新数据浏览${event.defCode ? `：${event.defCode}` : ''}）：`
-          + '当前没有任何页面订阅该事件并重新拉取数据，数据浏览页的数据不会因此变化；'
-          + '如需最新数据，请让用户在界面上重新打开该页，或稍后重新查询。')
       }
       case 'refresh_tasks': {
         await taskStore.load()

@@ -646,11 +646,16 @@ export const useTaskStore = defineStore('task', {
 
     /**
      * 一键恢复向导：按任务类型跳到对应向导页。
-     * 类型未知时按提交的 taskType 兜底，仍未知则先拉一次任务详情再定。
-     * （R-94：原 `currentTask?.type` 读点随死字段删除 —— 该值恒 null 恒走兜底，功能等效死码。）
+     *
+     * <p>类型来源：显式传入 → `ensureTaskType` 的权威读取。两者都未知时返回 `null`（fail-closed），
+     * **不得**回落 EXPORT —— 那会把导入任务送进导出向导；调用方必须提示且不导航。
+     * 已知 IMPORT/EXPORT 的既有路由不变。
      */
-    async restoreWizard(taskId: number | string, taskType?: TaskType): Promise<RouteLocationRaw> {
-      const type = taskType ?? (await this.ensureTaskType(taskId)) ?? 'EXPORT'
+    async restoreWizard(taskId: number | string, taskType?: TaskType): Promise<RouteLocationRaw | null> {
+      const type = taskType ?? (await this.ensureTaskType(taskId))
+      if (type === null) {
+        return null
+      }
       if (type === 'IMPORT') {
         return { name: ROUTE_NAMES.importWizard, query: { taskId: String(taskId) } }
       }
@@ -734,10 +739,6 @@ export const useTaskStore = defineStore('task', {
         }
       }
       return null
-    },
-
-    async fetchTaskType(taskId: number | string): Promise<TaskType> {
-      return (await this.ensureTaskType(taskId)) ?? 'EXPORT'
     },
 
     /** 当前任务在向导中的步骤 key 序列（步进条与 AI 上下文共用）。 */

@@ -917,14 +917,6 @@
       "summary": "Download file",
       "withName": "Download file {filename}"
     },
-    "refresh_defs": {
-      "title": "Refresh definitions",
-      "summary": "Refresh definitions"
-    },
-    "refresh_data": {
-      "title": "Refresh data",
-      "summary": "Refresh data"
-    },
     "refresh_tasks": {
       "title": "Refresh tasks",
       "summary": "Refresh tasks"
@@ -1566,6 +1558,7 @@
         "deleteFailed": "The task was not deleted. The task and its related results are preserved; refresh and retry.",
         "createFailed": "The task was not created. Your entries are preserved; review them and retry.",
         "created": "Task \"{title}\" created",
+        "restoreUnavailable": "The task type could not be confirmed, so the wizard was not opened. Refresh the task list and try again.",
         "loadFailed": "The task list could not be loaded. Your filters are preserved; click Refresh to retry.",
         "cancelRequested": "Cancellation requested for job #{jobId}",
         "jobAlreadyFinal": "Job #{jobId} is already in a terminal state; nothing to cancel",

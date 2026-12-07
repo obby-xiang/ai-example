@@ -176,8 +176,12 @@ describe('L-69-④ 工作区事件：summary 固定中文（display 镜像已移
     expect(record?.summary).toBe('进入任务中心')
     expect(record).not.toHaveProperty('display')
     expect(workspace.contextSummary).toBe('Task Center')
+    workspace.enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS' })
+    expect(workspace.recentActions.at(-1)?.summary).toBe('进入导出向导')
+    expect(workspace.contextSummary).toContain('Select definitions')
     applyLocale('zh-CN')
-    expect(workspace.contextSummary).toBe('任务中心')
+    expect(workspace.contextSummary).toContain('选择配置')
+    expect(workspace.recentActions.at(-1)?.summary).toBe('进入导出向导')
   })
 
   it('选中集 / 绑定任务 / 导入模式的 summary 文案', () => {

@@ -675,7 +675,7 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     expect(argRows('{"defCodes":[]}')).toEqual([{key: 'defCodes', label: '配置项', value: '（空）'}])
     expect(argRows('{"codes":[]}')).toEqual([{key: 'codes', label: '配置项', value: '（空）'}])
     expect(argRows(makeTool({
-      name: 'refresh_data',
+      name: 'sample_tool',
       args: '{"conditions":{"fields":[]},"codes":[]}'
     }))).toEqual([
       {key: 'conditions', label: '筛选条件', value: '全部数据（无条件）'},

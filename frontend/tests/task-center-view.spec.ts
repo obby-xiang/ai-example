@@ -17,12 +17,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, type PropType, type VNode } from 'vue'
 
-const api = vi.hoisted(() => ({ listTasks: vi.fn(), deleteTask: vi.fn(), cancelJob: vi.fn() }))
+const api = vi.hoisted(() => ({ listTasks: vi.fn(), deleteTask: vi.fn(), cancelJob: vi.fn(), createTask: vi.fn() }))
+const push = vi.hoisted(() => vi.fn())
 const confirmMock = vi.hoisted(() => vi.fn())
 
-vi.mock('@/api/tasks', () => ({ tasksApi: { listTasks: api.listTasks, deleteTask: api.deleteTask } }))
+vi.mock('@/api/tasks', () => ({ tasksApi: { listTasks: api.listTasks, deleteTask: api.deleteTask, createTask: api.createTask } }))
 vi.mock('@/api/jobs', () => ({ jobsApi: { cancelJob: api.cancelJob } }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('@/router', () => ({
   default: { push: vi.fn() },
   ROUTE_NAMES: {
@@ -166,6 +167,8 @@ beforeEach(() => {
   api.deleteTask.mockReset()
   api.cancelJob.mockReset()
   api.cancelJob.mockResolvedValue({ cancelled: true })
+  api.createTask.mockReset()
+  push.mockReset()
   vi.mocked(ElMessage.error).mockReset()
   confirmMock.mockReset()
   confirmMock.mockResolvedValue(undefined)
@@ -434,6 +437,53 @@ describe('views/TaskCenterView.vue · 全静止 + 手动刷新（M1+F2）', () =
     expect(useTaskStore().loadError).toContain('网络中断')
     expect(wrapper.find('.alert-render').text()).toContain('任务列表加载失败')
     expect(wrapper.text()).toContain('任务 1') // 失败不改写已有列表
+    wrapper.unmount()
+  })
+})
+
+describe('F16 恢复向导 fail-closed：null 不导航', () => {
+  it('行点击：restoreWizard 返回 null ⇒ 不 push 且提示', async () => {
+    api.listTasks.mockResolvedValue(pageOf([makeSummary(7, 'RUNNING')]))
+    const store = useTaskStore()
+    vi.spyOn(store, 'restoreWizard').mockResolvedValue(null)
+    const wrapper = mount(TaskCenterView, { global: { stubs } })
+    await flushPromises()
+
+    const title = wrapper.findAll('button').find((button) => button.text() === '任务 7')
+    expect(title).toBeTruthy()
+    await title!.trigger('click')
+    await flushPromises()
+
+    expect(push).not.toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('创建后：restoreWizard 返回 null ⇒ 不 push、不伪报创建失败且提示', async () => {
+    api.createTask.mockResolvedValue({id: 11, type: 'EXPORT', title: '任务 11', status: 'ACTIVE', items: []})
+    const store = useTaskStore()
+    vi.spyOn(store, 'restoreWizard').mockResolvedValue(null)
+    const wrapper = mount(TaskCenterView, {
+      global: {
+        stubs: {
+          ...stubs,
+          // el-dialog 桩默认只渲染默认插槽；本用例需要底栏「创建」按钮。
+          'el-dialog': { template: '<div><slot /><slot name="footer" /></div>' }
+        }
+      }
+    })
+    await flushPromises()
+
+    const createButtons = wrapper.findAll('button').filter((button) => button.text().includes('创建'))
+    expect(createButtons.length).toBeGreaterThan(0)
+    await createButtons[createButtons.length - 1]!.trigger('click')
+    await flushPromises()
+
+    expect(api.createTask).toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(ElMessage.success).toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalled()
+    expect(ElMessage.error).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

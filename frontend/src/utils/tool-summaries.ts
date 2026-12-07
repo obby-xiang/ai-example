@@ -14,8 +14,7 @@
  *   get_workspace_state / check_job_status / create_task / start_export /
  *   download_export_files / navigate_to / generative_form
  * - 前端工具（utils/frontend-tools.ts 执行器）：navigate_to（别名 open_page / restore_task）、
- *   download_export_files、generative_form、cancel_job、download、
- *   refresh_defs / refresh_data / refresh_tasks
+ *   download_export_files、generative_form、cancel_job、download、refresh_tasks
  */
 
 import { translate, type CopyArgs } from '@/composables/useCopy'
@@ -128,10 +127,6 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       const jobId = num(args, 'jobId')
       return jobId ? optional('tool.cancel_job.withJob', { jobId }) : optional('tool.cancel_job.summary')
     }
-    case 'refresh_defs':
-      return optional('tool.refresh_defs.summary')
-    case 'refresh_data':
-      return optional('tool.refresh_data.summary')
     case 'refresh_tasks':
       return optional('tool.refresh_tasks.summary')
     case 'kb_search': {

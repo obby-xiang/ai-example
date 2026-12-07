@@ -1388,7 +1388,7 @@ let workspaceSyncStops: Array<() => void> = []
  * 成功即**不回执位**的 ui_event（"结果已在工具卡/业务页体现"）。
  *
  * 这些写类动作的成功都能在页面上直接看见（导航换页、取消作业后的状态、导入批次/动作后的
- * 页面状态、定义/数据/任务列表刷新）；模型侧要的证明也已由工具结果回灌文本给出。
+ * 页面状态、任务列表刷新）；模型侧要的证明也已由工具结果回灌文本给出。
  *
  * **保留回执的成功结果**（"视口外/异步，页面此刻看不全"）：
  * - `download`：文件落在下载目录，不在视口内。
@@ -1403,8 +1403,6 @@ const SILENT_SUCCESS_UI_EVENTS: ReadonlySet<string> = new Set([
     'restore_task',
     'cancel_job',
     'export_started',
-    'refresh_defs',
-    'refresh_data',
     'refresh_tasks'
 ])
 
@@ -13200,6 +13198,14 @@ export const useAiStore = defineStore('ai', {
             // 自动恢复的排期与预算同属旧会话现场（不得把旧会话的轮接进新会话）
             cancelAutoRecovery()
             clearTerminalHistoryState(oldSessionId)
+            // 旧会话指针已抹掉（keepSessionPointer=false ⇒ 本页签不会再恢复该会话）：
+            // 回收按 sessionId 累积的历史/上下文请求代次，避免长页签每次换会话都留一条永不删除的键。
+            // keepSessionPointer 的启动补入仍可能恢复旧会话，保留其代次以防旧在途响应与
+            // 新请求同代次（ABA）。
+            if (!options.keepSessionPointer && oldSessionId !== '') {
+                historyRequestGenerations.delete(oldSessionId)
+                contextRequestGenerations.delete(oldSessionId)
+            }
             this.autoRecoveryUsed = {}
             clearRecoveryOperations(this)
             // ui_event 回执 / 上一轮结局都是**上一会话的现场** ——
@@ -13585,6 +13591,12 @@ export const useAiStore = defineStore('ai', {
             this.sessionId = sessionId
             this.sessionIdentity = this.identity
             this.sessionIssueFailed = false
+            // 接手让渡会话 = 放弃本页签的空白旧会话（指针已被新会话覆盖，旧 id 不再可恢复）：
+            // 回收其请求代次，避免每次接手让渡都留下一条永不删除的 sessionId 键。
+            if (previous !== '' && previous !== sessionId) {
+                historyRequestGenerations.delete(previous)
+                contextRequestGenerations.delete(previous)
+            }
             if (this.noticeCode === 'ai.notice.sessionIssueFailed') {
                 clearNotice(this)
             }
