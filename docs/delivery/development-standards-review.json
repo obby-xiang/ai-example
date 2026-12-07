@@ -29589,6 +29589,57 @@
           "reason": "K3 agent-1507 Spec✅/Approved；TDD 逐单方法 RED→GREEN（9 个 preflight、2 个 refresher、1 个 TaskService 归一用例及协议面签名/版本同步），18 个回归单方法逐个 PASS；5 Java IDEA Reformat ok，-DskipTests test-compile BUILD SUCCESS；真实 DeepSeek/浏览器联调 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f592b0ee524cf6a022a538d70aa76dd5bd7a1b2c5b0b05d3900361802f2bf2f1",
+      "status": "reviewed",
+      "reason": "逐 hunk 核对暂存区唯一变更 AGENTS.md 第 36 行核心施工红线：按用户新增施工约束，将代码修改方式限定为内置 Read + Edit 精确替换并逐文件、逐 hunk 可审查，禁止 Python、Shell、Node、PowerShell、sed/awk/perl、正则替换、Edit replace_all、自动重构、codemod 及 IDEA apply_patch，Grep 仅用于定位，合并冲突也用 Edit 逐项解决，后端 IDEA Reformat 仅用于提交前格式化且格式化差异仍逐 hunk 复核。本次为文档-only 变更，未修改任何代码、构建文件或其他文档；standards 与 pre-commit 门禁实际运行，测试、构建、服务启动与真实模型调用均 NOT_RUN。",
+      "reviewedAt": "2026-12-07T15:32:30+08:00",
+      "reviewer": "K3.1 Pro 主控静态复核",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 核心施工红线新增代码修改方式约束：代码修改必须使用内置 Read + Edit 精确替换并逐文件、逐 hunk 可审查；禁止 Python、Shell、Node、PowerShell、sed/awk/perl、正则替换、Edit replace_all、自动重构或 codemod 修改源代码，禁止 IDEA apply_patch；Grep 仅用于定位，合并冲突也必须用 Edit 逐项解决；后端 IDEA Reformat 仅用于提交前格式化，格式化差异仍须逐 hunk 审查。",
+          "reason": "用户新增施工约束，明确禁止脚本、正则、批量替换和 codemod 绕过逐 hunk 审查，要求所有代码修改保留可审计的读写记录。",
+          "impact": "后续所有代码修改只能通过 Read + Edit 精确替换完成；脚本与正则只能用于定位或分析，不得改动源文件；合并冲突同样用 Edit 处理；后端 IDEA Reformat 仅作为提交前格式化，格式化后仍逐 hunk 复核。本次仅修改 AGENTS.md 规范文本，未改动任何代码、生产线、协议或配置。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "已逐 hunk 核对唯一变更：核心施工红线原“禁止自写脚本或正则解析器分析、批量替换、自动重构源代码；静态分析使用项目批准的 Checkstyle/PMD，修改必须逐文件、逐 hunk 可审查”扩展为 Read + Edit 精确替换及禁止工具清单；其余红线条款、章节和其他文档均未改动。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅修改 AGENTS.md 施工规范文本，未改动任何构建文件、依赖清单或锁文件，未新增或升级依赖，Apache Commons、Guava、Spring、Tailwind 与 lodash 复用顺序均不涉及。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次未修改 Java 或其他源代码，仅补充代码修改方式约束；方法规模、圈复杂度、集合空返回、getFirst/getLast 和 import 规则均未触及。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次未修改生产日志、异常处理、错误映射或脱敏实现；AGENTS.md 新条款只约束修改代码的工具方式，不改变任何运行时日志或异常行为。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次仅修改根级 AGENTS.md 红线文本，未涉及前端卡片、滚动、样式、i18n、界面渲染或终端用户交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本次未修改 API、SSE、Redis 键/TTL、取消状态机、代次 fence 或模型调用路径；仅规范施工工具选择，不产生协议或并发行为变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次未修改 UTF-8 解码、SSE 帧切分、字素簇截断或流式 JSON/Markdown 解析实现，仅追加规范条文。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐 hunk 核对 AGENTS.md 唯一变更行并实际运行 standards 与 pre-commit 两道门禁；本次为文档-only 提交，无代码编译对象，测试、构建、服务启动与真实模型联调均 NOT_RUN。"
+        }
+      }
     }
   ]
 }
