@@ -122,6 +122,38 @@ class TaskSlotResolverTest {
     }
 
     @Test
+    void continuationSelectionUpdatePrefersMergedCandidateOverPersistedItems() {
+        when(this.taskService.findById(any())).thenReturn(taskWithItems("ORDER"));
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put(TaskSlotResolver.CREATE_TASK_DEF_CODES_KEY, List.of("ORDER", "ROLE"));
+        extra.put(TaskSlotResolver.CREATE_TASK_TASK_ID_KEY, TASK_ID);
+        extra.put("createTaskSelectionUpdate", true);
+        extra.put("pageId", "export");
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
+
+        TaskSlots slots = this.withTasks.resolve(context, null, List.of());
+
+        assertThat(slots.defCodes()).containsExactly("ORDER", "ROLE");
+        assertThat(slots.selectionInitialized()).isFalse();
+    }
+
+    @Test
+    void continuationEmptyFinalSetYieldsExplicitEmptySelection() {
+        when(this.taskService.findById(any())).thenReturn(taskWithItems("ORDER"));
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put(TaskSlotResolver.CREATE_TASK_DEF_CODES_KEY, List.of());
+        extra.put(TaskSlotResolver.CREATE_TASK_TASK_ID_KEY, TASK_ID);
+        extra.put(TaskSlotResolver.CREATE_TASK_SELECTION_UPDATE_KEY, true);
+        extra.put("pageId", "export");
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
+
+        TaskSlots slots = this.withTasks.resolve(context, null, List.of());
+
+        assertThat(slots.defCodes()).isEmpty();
+        assertThat(slots.selectionInitialized()).isTrue();
+    }
+
+    @Test
     void explicitEmptyPersistedSelectionWinsOverPageAndCandidates() {
         when(this.taskService.findById(any())).thenReturn(taskWithSelectionInitialized());
         Map<String, Object> extra = new LinkedHashMap<>();

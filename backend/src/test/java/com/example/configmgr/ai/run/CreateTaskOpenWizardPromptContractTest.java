@@ -30,6 +30,9 @@ class CreateTaskOpenWizardPromptContractTest {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
         assertThat(rules).contains("用户明确新建时直接 create_task")
+                .contains("NEW 必须显式传 defCodes")
+                .contains("NEW EXPORT 必须显式传 conditions")
+                .contains("续接可省略/null=不改")
                 .doesNotContain(CREATION_IS_NOT_CREATE_ONLY)
                 .doesNotContain(DEFAULT_CONTINUATION)
                 .doesNotContain(EXPLICIT_CREATE_ONLY)
@@ -39,25 +42,30 @@ class CreateTaskOpenWizardPromptContractTest {
     @Test
     void toolDefinitionsShareTheDefaultAndParameterOnlyDescribesItsShape() throws NoSuchMethodException {
         ToolDefinitionOverride override = new YamlToolDefinitionSource().load().find(AiToolNames.CREATE_TASK);
-        Method method = AiTools.class.getMethod("createTask", String.class, String.class, String[].class,
-                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
+        Method method = AiTools.class.getMethod("createTask", String.class, String[].class,
+                AiTools.CreateTaskFieldQueryCondition.class, Long.class, Boolean.class, ToolContext.class);
         Tool tool = method.getAnnotation(Tool.class);
 
         for (String description : List.of(override.description(), tool.description())) {
-            assertThat(description).contains(CREATION_IS_NOT_CREATE_ONLY)
-                    .contains(DEFAULT_CONTINUATION)
-                    .contains(EXPLICIT_CREATE_ONLY)
-                    .contains("宿主不得自动导航、代选或发配置表单");
+            assertThat(description).contains("默认新建")
+                    .contains("只有用户明确要求继续当前导出任务时才传 continuationOfTaskId")
+                    .contains("标题不是续接身份")
+                    .contains(DEFAULT_CONTINUATION);
         }
 
-        Parameter openWizard = method.getParameters()[5];
+        Parameter continuation = method.getParameters()[3];
+        ToolParam continuationParam = continuation.getAnnotation(ToolParam.class);
+        assertThat(continuationParam.required()).isFalse();
+        assertThat(continuationParam.description()).contains("续接当前导出任务时")
+                .contains("当前任务号")
+                .contains("不传=新建");
+
+        Parameter openWizard = method.getParameters()[4];
         ToolParam param = openWizard.getAnnotation(ToolParam.class);
         assertThat(param.required()).isFalse();
         assertThat(param.description()).contains("是否打开向导")
                 .contains("省略或 true 表示打开")
-                .contains("明确限定创建后停止时传 false")
-                .doesNotContain(CREATION_IS_NOT_CREATE_ONLY)
-                .doesNotContain(EXPLICIT_CREATE_ONLY);
-        assertThat(new YamlToolDefinitionSource().version()).isEqualTo("2026-10-27.42");
+                .contains("明确限定创建后停止时传 false");
+        assertThat(new YamlToolDefinitionSource().version()).isEqualTo("2026-12-07.3");
     }
 }

@@ -428,7 +428,12 @@ public class AiTools {
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
     @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出任务时直接调用，不要先用目录查询或文字追问代替创建。"
-            + "固定创建 EXPORT 任务；可选 title、必传 defCodes 数组（未提及配置时显式传 []）；必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。"
+            + "默认新建：不因当前页已绑定任务或标题相同而续接；只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号。"
+            + "续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。"
+            + "续接的 defCodes：省略/null=不改配置；显式数组=用户期望的最终完整集合（先读最新任务计算，覆盖增删改）；显式 []=空候选，选择卡 0 勾且提交禁用。不得把新数组当成并集。"
+            + "续接的 conditions：省略/null=不改条件；{}=清空全部；非空时只对明确点名的 defCode 整体替换其完整条件，未点名配置保留；省略字段视为删除。"
+            + "续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。"
+            + "固定创建 EXPORT 任务；NEW 时可选 title、必须显式传 defCodes 数组（未提及配置时显式传 []），必须显式传 conditions（无筛选传 {}）；续接可省略 defCodes/conditions 或传 null 表示不修改。"
             + "defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。"
             + "单配置条件 entry 保持 fieldCode/operator/value；多配置专属条件必须额外带属于 defCodes 的 defCode，同配置同字段不得重复；公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置，不支持时必须拒绝。"
             + "公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。"
@@ -443,9 +448,9 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.W)
     public String createTask(
             @ToolParam(description = "任务标题，不传则按导出任务生成默认标题", required = false) String title,
-            @ToolParam(description = "必传：配置定义编码或名称的结构化数组，例如 [\"CONFIG_CODE\"]；未提及时显式传 []，提及时保留引用并由宿主解析，仅作宿主槽位候选，不在创建时隐式落库", required = true) String[] defCodes,
-            @ToolParam(description = "EXPORT 必传的条件对象；无筛选传 {}，缺失或 null 不表示明确全量。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
-            @ToolParam(description = "是否另建独立任务；省略或 false 表示可续接当前任务", required = false) Boolean independent,
+            @ToolParam(description = "新建必传：配置定义编码或名称的结构化数组；未提及时显式传 []。续接时可省略或传 null = 不改配置；显式数组 = 用户期望的最终完整集合，必须先读最新任务计算，覆盖增/删/改；显式 [] = 空候选，选择卡 0 勾且提交禁用。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
+            @ToolParam(description = "新建必传条件对象；无筛选传 {}。续接时：省略或 null = 不改条件；{} = 清空全部；非空时只对明确点名的 defCode 整体替换其条件，未点名配置保留；同一配置须给出完整目标条件，省略字段视为删除。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
+            @ToolParam(description = "续接当前导出任务时才传当前任务号；不传=新建。只有当前上下文绑定的同类型未完成 EXPORT 任务可续接；标题不作为续接身份", required = false) Long continuationOfTaskId,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
             ToolContext toolContext) {
         Task.TaskType taskType = Task.TaskType.EXPORT;
@@ -454,13 +459,18 @@ public class AiTools {
         Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
         String runId = context == null ? null : stringOf(context.get("runId"));
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(context);
-        Long continuationTaskId = Boolean.TRUE.equals(independent) || envelope == null ? null
-                : JsonValues.longValueExact(envelope.context().get("taskId"));
+        Long currentTaskId = envelope == null ? null : JsonValues.longValueExact(envelope.context().get("taskId"));
         try {
-            TaskService.CreateOutcome outcome = continuationTaskId == null
+            if (continuationOfTaskId != null
+                    && (continuationOfTaskId <= 0L || !continuationOfTaskId.equals(currentTaskId))) {
+                throw new ConflictException(ErrorCodes.TARGET_INVALID,
+                        "Task #" + continuationOfTaskId
+                                + " is not the task bound to the current context; no task was created or continued");
+            }
+            TaskService.CreateOutcome outcome = continuationOfTaskId == null
                     ? taskService.createIdempotent(taskType, effectiveTitle, runId)
-                    : taskService.createIdempotent(taskType, effectiveTitle, runId, continuationTaskId);
-            return createTaskOutcomeText(outcome, shouldOpenWizard, context);
+                    : taskService.createIdempotent(taskType, effectiveTitle, runId, continuationOfTaskId);
+            return createTaskOutcomeText(outcome, shouldOpenWizard, context, continuationOfTaskId != null);
         } catch (ConflictException e) {
             throw e;
         } catch (Exception e) {
@@ -470,16 +480,20 @@ public class AiTools {
     }
 
     private static String createTaskOutcomeText(TaskService.CreateOutcome outcome,
-                                                boolean shouldOpenWizard, Map<String, Object> context) {
+                                                boolean shouldOpenWizard, Map<String, Object> context,
+                                                boolean continued) {
         Task task = outcome.task();
         if (context != null && context.get(PendingToolCall.CREATED_TASK_ID) instanceof AtomicReference<?> holder) {
             ((AtomicReference<Long>) holder).set(task.getId());
         }
         String nextAction = nextCreateTaskAction(task, shouldOpenWizard);
         if (outcome.reused()) {
-            return String.format("该任务已创建，本次复用任务 #%d（标题：%s，当前步骤：%s）。%s"
-                            + "本次调用只复用任务，未启动作业。" + nextAction,
-                    task.getId(), task.getTitle(), task.getCurrentStep(), reusedTaskFacts(task));
+            String action = continued
+                    ? "本次显式续接任务 #" + task.getId() + "，新的配置或条件会合并到当前草稿并刷新选择/筛选卡，"
+                    + "用户提交后继续；尚未启动作业。"
+                    : "该任务已创建，本次复用任务 #" + task.getId() + "；尚未启动作业。";
+            return String.format("%s（标题：%s，当前步骤：%s）。%s%s",
+                    action, task.getTitle(), task.getCurrentStep(), reusedTaskFacts(task), nextAction);
         }
         return String.format("已创建导出任务 #%d（标题：%s，当前步骤：%s）。创建不等于执行：尚未启动任何作业；"
                         + "defCodes 仅用于配置选择卡预选，筛选条件仅进入当前导出草案。"

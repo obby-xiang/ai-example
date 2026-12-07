@@ -70,6 +70,16 @@ class AiToolsInvocationTest {
         return new ToolContext(Map.of("runId", runId));
     }
 
+    private static ToolContext ctx(String runId, long boundTaskId) {
+        return new ToolContext(Map.of(
+                "runId", runId,
+                "executionEnvelope", Map.of(
+                        "runId", runId,
+                        "createdBy", "test",
+                        "requestExtraBodyPresent", false,
+                        "context", Map.of("taskId", boundTaskId))));
+    }
+
     @Autowired
     private AiTools aiTools;
     @Autowired
@@ -145,6 +155,26 @@ class AiToolsInvocationTest {
     }
 
     @Test
+    void createTaskWithBoundTaskButNoContinuationCreatesNewTask() {
+        Task existing = taskService.create(Task.TaskType.EXPORT, "导出任务");
+        long createdId = firstId(aiTools.createTask("导出任务", null, null, null, null,
+                ctx("run-new-with-bound", existing.getId())));
+
+        assertThat(createdId).isNotEqualTo(existing.getId());
+    }
+
+    @Test
+    void createTaskRejectsContinuationTargetThatIsNotTheBoundTask() {
+        Task bound = taskService.create(Task.TaskType.EXPORT, "导出任务");
+        Task other = taskService.create(Task.TaskType.EXPORT, "另一个导出任务");
+
+        assertThatThrownBy(() -> aiTools.createTask("导出任务", null, null, other.getId(), null,
+                ctx("run-continuation-mismatch", bound.getId())))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("not the task bound");
+    }
+
+    @Test
     void createTaskSchemaHasNoTypeAndWizardToolsAreNotRegistered() throws Exception {
         ToolCallback create = java.util.Arrays.stream(MethodToolCallbackProvider.builder().toolObjects(aiTools).build()
                         .getToolCallbacks())
@@ -171,7 +201,7 @@ class AiToolsInvocationTest {
         assertThatThrownBy(() -> aiTools.createTask("同轮另一个标题", null, null, null, null, ctx("run-idem-1")))
             .as("同轮不同键 = 明确冲突，不是静默丢弃")
             .isInstanceOf(ConflictException.class)
-            .hasMessageContaining("同一轮只允许创建一次");
+            .hasMessageContaining("already created in this turn");
 
         String nextTurn = aiTools.createTask("同轮幂等任务", null, null, null, null, ctx("run-idem-2"));
         assertThat(firstId(nextTurn)).as("新一轮可再创建（幂等按轮作用域）").isNotEqualTo(firstId);
