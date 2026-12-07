@@ -39,8 +39,8 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
         seedSnapshot(RunSnapshot.RUNNING, 0L);
         Map<String, Object> frame = frame("delta", 7L, "same");
 
-        FrameStore.AppendResult first = this.store.appendAndGetSeq(RUN_ID, frame, payloadFactory());
-        FrameStore.AppendResult retry = this.store.appendAndGetSeq(RUN_ID, frame, payloadFactory());
+        FrameStore.AppendResult first = this.store.appendAndGetSeq(RUN_ID, frame, payloadFactory(), -1L);
+        FrameStore.AppendResult retry = this.store.appendAndGetSeq(RUN_ID, frame, payloadFactory(), -1L);
 
         assertThat(first.seq()).isEqualTo(7L);
         assertThat(retry.seq()).isEqualTo(7L);
@@ -51,10 +51,10 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
     @Test
     void fakeExactWriteRejectsDifferentPayloadAtSameSeq() {
         seedSnapshot(RunSnapshot.RUNNING, 0L);
-        this.store.appendAndGetSeq(RUN_ID, frame("delta", 7L, "first"), payloadFactory());
+        this.store.appendAndGetSeq(RUN_ID, frame("delta", 7L, "first"), payloadFactory(), -1L);
 
         FrameStore.AppendResult conflict = this.store.appendAndGetSeq(RUN_ID, frame("delta", 7L, "different"),
-                payloadFactory());
+                payloadFactory(), -1L);
 
         assertThat(conflict.seq()).isZero();
         assertThat(this.redis.streamIds(this.store.streamKey(RUN_ID))).containsExactly("7-0");
@@ -63,10 +63,10 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
     @Test
     void fakeExactWriteRejectsSeqBehindTail() {
         seedSnapshot(RunSnapshot.RUNNING, 0L);
-        this.store.appendAndGetSeq(RUN_ID, frame("delta", 7L, "first"), payloadFactory());
+        this.store.appendAndGetSeq(RUN_ID, frame("delta", 7L, "first"), payloadFactory(), -1L);
 
         FrameStore.AppendResult behind = this.store.appendAndGetSeq(RUN_ID, frame("delta", 6L, "behind"),
-                payloadFactory());
+                payloadFactory(), -1L);
 
         assertThat(behind.seq()).isZero();
         assertThat(this.redis.streamIds(this.store.streamKey(RUN_ID))).containsExactly("7-0");
@@ -74,11 +74,11 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
 
     @Test
     void fakeTerminalGateRejectsOrdinaryFrameAfterTerminal() {
-        this.store.appendAndAllocateSeq(RUN_ID, terminal("done", 1L), payloadFactory());
+        this.store.appendAndAllocateSeq(RUN_ID, terminal("done", 1L), payloadFactory(), 0L);
         seedSnapshot(RunSnapshot.DONE, 0L);
 
         FrameStore.AppendResult after = this.store.appendAndGetSeq(RUN_ID, frame("delta", 2L, "after"),
-                payloadFactory());
+                payloadFactory(), -1L);
 
         assertThat(after.seq()).isEqualTo(1L);
         assertThat(after.outcome()).isEqualTo(FrameStore.AppendOutcome.TERMINAL_AFTER);
@@ -97,7 +97,7 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
         seedRawTail("{\"seq\":1}");
 
         FrameStore.AppendResult result = this.store.appendAndAllocateSeq(RUN_ID, frame("delta", 2L, "after"),
-                payloadFactory());
+                payloadFactory(), 0L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.streamIds(this.store.streamKey(RUN_ID))).containsExactly("1-0");
@@ -108,7 +108,7 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
         seedRawTail("{\"type\":1,\"seq\":1}");
 
         FrameStore.AppendResult result = this.store.appendAndAllocateSeq(RUN_ID, frame("delta", 2L, "after"),
-                payloadFactory());
+                payloadFactory(), 0L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.streamIds(this.store.streamKey(RUN_ID))).containsExactly("1-0");
@@ -129,7 +129,7 @@ class RedisFrameStoreFakeTerminalAtomicityTest {
         seedSnapshot(RunSnapshot.RUNNING, 0L);
 
         FrameStore.AppendResult result = this.store.appendAndAllocateSeq(RUN_ID, frame("delta", 5L, "string-seq"),
-                payloadFactory());
+                payloadFactory(), 0L);
 
         assertThat(result.seq()).isPositive();
         String archived = new String(result.payload(), java.nio.charset.StandardCharsets.UTF_8);

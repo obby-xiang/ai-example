@@ -202,9 +202,9 @@ class RedisFrameStoreTest {
 		RedisFrameStore confirm = store(redis);
 
 		FrameStore.AppendResult driverFrame = driver.appendAndAllocateSeq(RUN_ID, frame("delta", 0L),
-				payloadFactory());
+				payloadFactory(), 0L);
 		FrameStore.AppendResult confirmFrame = confirm.appendAndAllocateSeq(RUN_ID, frame("tool_result", 0L),
-				payloadFactory());
+				payloadFactory(), 0L);
 		assertThat(driverFrame.seq()).as("两实例共享同一号源（Redis 脚本原子定号）").isEqualTo(1L);
 		assertThat(confirmFrame.seq()).isEqualTo(2L);
 
@@ -278,7 +278,7 @@ class RedisFrameStoreTest {
 		long legacySeq = store.nextSeq(RUN_ID);
 		seedAutoIdEntry(redis, store.streamKey(RUN_ID), legacySeq, "{\"type\":\"delta\",\"seq\":1}");
 
-		FrameStore.AppendResult archived = store.appendAndAllocateSeq(RUN_ID, frame("delta", 0L), payloadFactory());
+		FrameStore.AppendResult archived = store.appendAndAllocateSeq(RUN_ID, frame("delta", 0L), payloadFactory(), 0L);
 
 		assertThat(redis.stream(store.streamKey(RUN_ID))).as("表尾是墙钟 ID 时也不得丢帧").hasSize(2);
 		// 第 0 条是刻意铺的旧形态记录（它本就违反 ID == seq）；新落档的第 1 条必须符合不变量。

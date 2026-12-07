@@ -34,7 +34,7 @@ class RedisFrameStoreTerminalKeyTest {
             frame.put("type", "delta");
 
             FrameStore.AppendResult result = store.appendAndAllocateSeq("run-slot", frame,
-                    RedisFrameStoreTerminalKeyTest::payload);
+                    RedisFrameStoreTerminalKeyTest::payload, 0L);
 
             assertThat(result.seq()).isEqualTo(1L);
             assertThat(scriptKeys.get()).containsExactly(store.seqKey("run-slot"), store.streamKey("run-slot"),

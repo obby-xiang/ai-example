@@ -32775,6 +32775,117 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；19 hunks 与 diff SHA-256 26765859… 一致；CSV 负向与唯一性/exact500/guard 逐单证据沿用未重跑；backend test-compile exit 0；真实 NFS/共享卷/多实例/大文件/HTTP/事务 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:bc4949407a7ba0a6805f5983cc52790777e628c76301b08ddfe894e68cb3f213",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B15 的 10 个生产文件 + 25 个测试（原 140 hunks / +691−326，SHA-256 3c8f0ca5…）：FrameStore 删除全部 default 方法、2/3 参 ReadResult 便捷构造及 append(3)/appendAndGetSeq(2/3/4)/3 参 appendAndAllocateSeq，仅保留 5 参 ReadResult 与 4 参原子落档抽象；RedisFrameStore 仅删除接口已移除的 overload/override，保留包内 4 参 appendAndGetSeq 显式 seq 写口（append(2) 生产路径）；SseChatEmitter 仅两处 Javadoc 链接改 4 参；FrameWakeListener 目标抛 Error 时按桶身份解除单飞后原样上抛；CancelledRunFinalizer.shutdown 对 shutdownNow 的 RuntimeException 记 WARN 后仍清理本地状态，其余为 import/大括号/过程注释；CreateTaskDraftStore 删除无消费者 1 参构造、Spring Nullness + properties/session TTL 显式 fail-fast；ClientRequestRegistry/DispatchRetryBackoff/FrameSizeLimiter/InstanceId 仅注释/大括号清理；测试 25 文件为抽象方法补齐、ReadResult 5 参、allocate 4 参、显式 seq 4 参调用及两个针对性新测试，断言未降低。IDEA Reformat 将 7 个历史 Tab 文件统一为空格并整理大括号/续行，最终 127 hunks / +2532−2190；去空白 token 流 10 文件一致，另将 CreateTaskDraftStore 的 Lua 文本块内 1 个残留制表符改为空格（Lua 空白无语义），无 Tab。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；11 个逐单方法施工记录 exit 0（9 个有现存 XML，2 个被同类覆盖），3 个既有失败保留；真实 Redis/Cluster/多实例/停机 NOT_RUN。",
+      "reviewedAt": "2026-12-07T22:25:02+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "FrameStore 收敛为纯抽象接口：删除全部 default 方法、2/3 参 ReadResult 便捷构造、append(3)、appendAndGetSeq(2/3/4) 与 3 参 appendAndAllocateSeq；ReadResult 只保留 5 参构造，原子落档只保留 4 参抽象。",
+          "reason": "测试专用便捷构造/默认实现没有生产消费者，且兼容 default 会掩盖实现遗漏；接口应只保留核心 SPI 与真实生产消费方法。",
+          "impact": "分配序==归档序==交付序的 4 参原子落档不变；RedisFrameStore 的包内 4 参 appendAndGetSeq 保留为 append(2) 与显式 seq 写口；B16/B17 后续必须 rebase 组合，禁止整文件覆盖或回退接口删除。"
+        },
+        {
+          "change": "FrameWakeListener 在目标 onWake 抛 Error 时按桶身份清除 wakeDispatching 后原样上抛。",
+          "reason": "原实现会把单飞标志永久留在 true，导致该桶后续唤醒被静默跳过。",
+          "impact": "Error 不被吞、不清继任桶；桶键、代次、订阅/退订、确认者提升与跨实例 Redis 协调未改。"
+        },
+        {
+          "change": "CancelledRunFinalizer.shutdown 捕获自管 retryExecutor.shutdownNow 的 RuntimeException，WARN 后仍清 inFlight/attempts/keysByRunId。",
+          "reason": "停机时释放失败不应阻断本地簿记清理，否则重入会看到永久 inFlight。",
+          "impact": "取消事实仍在 Redis，后续入口可重触发；去重、重试预算、租约与终态分派未改；Error 级停机保障仍 NOT_RUN。"
+        },
+        {
+          "change": "CreateTaskDraftStore 删除无消费者 1 参构造，Nullness 改 Spring 并对 properties/session TTL 显式 requireNonNull。",
+          "reason": "1 参构造用 new AiProperties() 兜底会绕过 Spring 配置；装配期应 fail-fast。",
+          "impact": "现存调用均为 3 参构造；save/read/sessionKey、CAS、键 ai:ctdraft: 与 TTL 未改；空/normal 路径语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 shutdown 异常保序、import/大括号/注释；去重/重试/租约/终态未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 sessionKey 注释改为 fail-closed；Lua/键/TTL/墓碑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 1 参构造、构造 fail-fast、FQN 短名；CAS/键/TTL 未改；Lua 文本块制表符改空格无语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/DispatchRetryBackoff.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除历史叙述；首档/翻倍/封顶语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameSizeLimiter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核注释/大括号清理；整帧 UTF-8 口径、转义预算、字素边界与失败关闭未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核无 default、5 参 ReadResult、4 参原子落档抽象与删除的便捷 overload；接口契约符合 B16/B17 基线要求。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeListener.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Error 解闩/重抛与注释；桶键/代次/订阅生命周期未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/InstanceId.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除批次过程叙述；实例标识取值未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除接口已移除 overload/override，保留包内 4 参 appendAndGetSeq 显式 seq 写口；原子落档生产实现未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅两处 Javadoc 链接改 4 参签名；出帧实现无 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 GraphemeText、Commons、LogThrottler、唯一 mapper 与 Redis 脚本；未新增依赖、第二切分器或第二状态源。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "接口纯抽象化、Nullness 统一 Spring、删除死构造/过程注释；10 个生产文件 IDEA Reformat 后无 Tab，token 流一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "shutdown 异常记 WARN 后继续清理；FrameWakeListener 不吞 Error 且原样上抛；未把失败包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、结果卡展示或交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "FrameStore 接口收敛不写键/TTL；ClientRequestRegistry/CreateTaskDraftStore 的键/Lua/TTL/墓碑未改；真实 Redis/Cluster/多实例/停机 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "FrameSizeLimiter 的 UTF-8 整帧口径、转义字节切分与 GraphemeText 字素边界无逻辑 hunk；真实长字素/代理对 NOT_RUN。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 APPROVED、DeepSeek APPROVED；140 hunks 与 diff SHA-256 3c8f0ca5… 一致，Reformat 后 127 hunks 且 token 流一致；11 个逐单方法沿用未重跑（9 个现存 XML）；3 个既有失败保留；backend test-compile exit 0；真实 Redis/Cluster/停机 NOT_RUN。"
+        }
+      }
     }
   ]
 }

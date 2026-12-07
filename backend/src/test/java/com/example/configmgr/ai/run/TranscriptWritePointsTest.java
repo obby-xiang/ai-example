@@ -493,7 +493,7 @@ class TranscriptWritePointsTest {
 		out.toolStart(pending);
 		FrameStore truncated = mock(FrameStore.class);
 		when(truncated.readFromWithStatus(anyString(), any(Long.class), any(Integer.class)))
-			.thenReturn(new FrameStore.ReadResult(List.of(), false, true));
+			.thenReturn(new FrameStore.ReadResult(List.of(), false, true, 0L, 0L));
 		ReflectionTestUtils.setField(out, "frames", truncated);
 
 		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,

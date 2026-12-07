@@ -64,7 +64,7 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 6000);
 		RedisFrameStore other = new RedisFrameStore(redis.redis, this.properties, 6000);
-		FrameStore.AppendResult competing = other.appendAndAllocateSeq(RUN_ID, frame("tool_result"), payloadFactory());
+		FrameStore.AppendResult competing = other.appendAndAllocateSeq(RUN_ID, frame("tool_result"), payloadFactory(), 0L);
 		assertThat(competing.seq()).as("另一实例先归档（1 号）").isEqualTo(1L);
 
 		FakeWakeBus bus = new FakeWakeBus();
@@ -109,7 +109,7 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 6000);
 		FrameStore.AppendResult seeded = frames.appendAndGetSeq(RUN_ID, frame("delta", 999_999_999_999L),
-				payloadFactory());
+				payloadFactory(), -1L);
 		assertThat(seeded.seq()).as("预置 12 位号").isEqualTo(999_999_999_999L);
 
 		SseChatEmitter out = emitter(frames, maxFrameBytes);

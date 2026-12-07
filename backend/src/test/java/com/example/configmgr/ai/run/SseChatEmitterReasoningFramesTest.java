@@ -323,7 +323,7 @@ class SseChatEmitterReasoningFramesTest {
 	@Test
 	void archiveTimelineDegradedTerminatesAfterSingleReadWithoutBackoff() {
 		ControllableFrameStore controlled = new ControllableFrameStore();
-		controlled.respond(() -> new FrameStore.ReadResult(archivedReasoningAndTool("call-degraded"), true, false));
+		controlled.respond(() -> new FrameStore.ReadResult(archivedReasoningAndTool("call-degraded"), true, false, 0L, 0L));
 		SseChatEmitter emitter = newEmitter(controlled);
 
 		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
@@ -345,7 +345,7 @@ class SseChatEmitterReasoningFramesTest {
 	@Test
 	void archiveTimelineTruncatedTerminatesAfterSingleReadWithoutBackoff() {
 		ControllableFrameStore controlled = new ControllableFrameStore();
-		controlled.respond(() -> new FrameStore.ReadResult(archivedReasoningAndTool("call-truncated"), false, true));
+		controlled.respond(() -> new FrameStore.ReadResult(archivedReasoningAndTool("call-truncated"), false, true, 0L, 0L));
 		SseChatEmitter emitter = newEmitter(controlled);
 
 		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
@@ -391,7 +391,7 @@ class SseChatEmitterReasoningFramesTest {
 		ControllableFrameStore controlled = new ControllableFrameStore();
 		List<Map<String, Object>> frames = new java.util.ArrayList<>(archivedReasoningAndTool("call-invalid-seq"));
 		frames.add(frame(Map.of("type", "delta", "text", "bad", "seq", 0L)));
-		controlled.respond(() -> new FrameStore.ReadResult(frames, false));
+		controlled.respond(() -> new FrameStore.ReadResult(frames, false, false, 0L, 0L));
 		SseChatEmitter emitter = newEmitter(controlled);
 
 		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments;
@@ -627,6 +627,12 @@ class SseChatEmitterReasoningFramesTest {
 		}
 
 		@Override
+		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+				long expectedEpoch) {
+			return this.delegate.appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
+		}
+
+		@Override
 		public List<Map<String, Object>> readFrom(String runId, long afterSeq, int limit) {
 			return this.delegate.readFrom(runId, afterSeq, limit);
 		}
@@ -640,7 +646,9 @@ class SseChatEmitterReasoningFramesTest {
 		public FrameStore.ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
 			this.statusReads.incrementAndGet();
 			java.util.function.Supplier<FrameStore.ReadResult> response = this.statusResponse;
-			return response == null ? FrameStore.super.readFromWithStatus(runId, afterSeq, limit) : response.get();
+			return response == null
+					? new FrameStore.ReadResult(readFrom(runId, afterSeq, limit), false, false, 0L, 0L)
+					: response.get();
 		}
 
 		/**
@@ -652,10 +660,15 @@ class SseChatEmitterReasoningFramesTest {
 			this.statusReads.incrementAndGet();
 			java.util.function.Supplier<FrameStore.ReadResult> response = this.statusResponse;
 			if (response == null) {
-				return FrameStore.super.replayMeta(runId, afterSeq);
+				return new FrameStore.ReadResult(List.of(), false, false, 0L, 0L);
 			}
 			FrameStore.ReadResult result = response.get();
-			return result == null ? new FrameStore.ReadResult(List.of(), true, true) : result;
+			return result == null ? new FrameStore.ReadResult(List.of(), true, true, 0L, 0L) : result;
+		}
+
+		@Override
+		public java.util.OptionalLong lastSeqIfKnown(String runId) {
+			return this.delegate.lastSeqIfKnown(runId);
 		}
 
 		@Override
@@ -666,6 +679,16 @@ class SseChatEmitterReasoningFramesTest {
 			}
 			FrameStore.ReadResult result = response.get();
 			return result == null ? null : rawFramesOf(result.frames());
+		}
+
+		@Override
+		public FrameStore.RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return this.delegate.readRawAfterEntry(runId, afterEntryId, limit);
+		}
+
+		@Override
+		public void forget(String runId) {
+			this.delegate.forget(runId);
 		}
 
 		private static List<FrameStore.RawFrame> rawFramesOf(List<Map<String, Object>> frames) {

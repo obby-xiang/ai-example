@@ -118,6 +118,22 @@ class CreateTaskDraftStoreTest {
         assertThat(this.store.read("run-missing", TASK_ID)).isNull();
     }
 
+    @Test
+    void constructorRejectsMissingPropertiesAndSessionTtl() {
+        ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
+        ObjectProvider<RunStore> runStoreProvider = mock(ObjectProvider.class);
+
+        assertThatThrownBy(() -> new CreateTaskDraftStore(redisProvider, null, runStoreProvider))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("properties");
+
+        AiProperties missingTtl = mock(AiProperties.class);
+        when(missingTtl.getEffectiveSessionTtl()).thenReturn(null);
+        assertThatThrownBy(() -> new CreateTaskDraftStore(redisProvider, missingTtl, runStoreProvider))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("session TTL");
+    }
+
     private static RunStore.SnapshotOwner owner(String sessionId) {
         return new RunStore.SnapshotOwner(RunStore.SnapshotOwner.State.ATTRIBUTED, sessionId);
     }

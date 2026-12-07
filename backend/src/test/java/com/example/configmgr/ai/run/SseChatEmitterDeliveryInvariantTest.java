@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -340,8 +341,8 @@ class SseChatEmitterDeliveryInvariantTest {
 		first.put("text", "第一帧（落不了档）");
 		Map<String, Object> second = new LinkedHashMap<>(first);
 		second.put("text", "第二帧（落不了档）");
-		FrameStore.AppendResult one = frames.appendAndAllocateSeq(RUN_ID, first, payloadFactory());
-		FrameStore.AppendResult two = frames.appendAndAllocateSeq(RUN_ID, second, payloadFactory());
+		FrameStore.AppendResult one = frames.appendAndAllocateSeq(RUN_ID, first, payloadFactory(), 0L);
+		FrameStore.AppendResult two = frames.appendAndAllocateSeq(RUN_ID, second, payloadFactory(), 0L);
 
 		assertThat(one.seq()).isZero();
 		assertThat(two.seq()).isZero();
@@ -568,7 +569,7 @@ class SseChatEmitterDeliveryInvariantTest {
 			catch (Exception ex) {
 				throw new IllegalStateException(ex);
 			}
-		});
+		}, -1L);
 		assertThat(result.seq()).as("预置归档必须真的落档（seq=%d）", seq).isEqualTo(seq);
 	}
 
@@ -599,12 +600,13 @@ class SseChatEmitterDeliveryInvariantTest {
 		}
 
 		@Override
-		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory) {
+		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+				long expectedEpoch) {
 			String type = String.valueOf(frame.get("type"));
 			if ("done".equals(type) || "error".equals(type)) {
 				return AppendResult.skipped();
 			}
-			return FrameStore.super.appendAndAllocateSeq(runId, frame, payloadFactory);
+			return this.delegate.appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
 		}
 
 		@Override
@@ -615,6 +617,36 @@ class SseChatEmitterDeliveryInvariantTest {
 		@Override
 		public long lastSeq(String runId) {
 			return this.delegate.lastSeq(runId);
+		}
+
+		@Override
+		public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			return this.delegate.readFromWithStatus(runId, afterSeq, limit);
+		}
+
+		@Override
+		public ReadResult replayMeta(String runId, long afterSeq) {
+			return this.delegate.replayMeta(runId, afterSeq);
+		}
+
+		@Override
+		public OptionalLong lastSeqIfKnown(String runId) {
+			return this.delegate.lastSeqIfKnown(runId);
+		}
+
+		@Override
+		public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			return this.delegate.readRawFrom(runId, afterSeq, limit);
+		}
+
+		@Override
+		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return this.delegate.readRawAfterEntry(runId, afterEntryId, limit);
+		}
+
+		@Override
+		public void forget(String runId) {
+			this.delegate.forget(runId);
 		}
 
 	}
@@ -641,11 +673,12 @@ class SseChatEmitterDeliveryInvariantTest {
 		}
 
 		@Override
-		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory) {
+		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+				long expectedEpoch) {
 			if (this.calls.incrementAndGet() == 1) {
 				return AppendResult.skipped();
 			}
-			return FrameStore.super.appendAndAllocateSeq(runId, frame, payloadFactory);
+			return this.delegate.appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
 		}
 
 		@Override
@@ -656,6 +689,36 @@ class SseChatEmitterDeliveryInvariantTest {
 		@Override
 		public long lastSeq(String runId) {
 			return this.delegate.lastSeq(runId);
+		}
+
+		@Override
+		public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			return this.delegate.readFromWithStatus(runId, afterSeq, limit);
+		}
+
+		@Override
+		public ReadResult replayMeta(String runId, long afterSeq) {
+			return this.delegate.replayMeta(runId, afterSeq);
+		}
+
+		@Override
+		public OptionalLong lastSeqIfKnown(String runId) {
+			return this.delegate.lastSeqIfKnown(runId);
+		}
+
+		@Override
+		public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			return this.delegate.readRawFrom(runId, afterSeq, limit);
+		}
+
+		@Override
+		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return this.delegate.readRawAfterEntry(runId, afterEntryId, limit);
+		}
+
+		@Override
+		public void forget(String runId) {
+			this.delegate.forget(runId);
 		}
 
 	}

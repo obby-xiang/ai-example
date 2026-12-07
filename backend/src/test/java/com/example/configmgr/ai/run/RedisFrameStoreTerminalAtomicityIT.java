@@ -80,12 +80,12 @@ class RedisFrameStoreTerminalAtomicityIT {
             Future<FrameStore.AppendResult> left = pool.submit(() -> {
                 ready.countDown();
                 start.await(5, TimeUnit.SECONDS);
-                return this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory());
+                return this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory(), 0L);
             });
             Future<FrameStore.AppendResult> right = pool.submit(() -> {
                 ready.countDown();
                 start.await(5, TimeUnit.SECONDS);
-                return other.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 101L), payloadFactory());
+                return other.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 101L), payloadFactory(), 0L);
             });
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
@@ -93,9 +93,9 @@ class RedisFrameStoreTerminalAtomicityIT {
             FrameStore.AppendResult rightResult = right.get(10, TimeUnit.SECONDS);
 
             FrameStore.AppendResult conflict = other.appendAndAllocateSeq(this.runId,
-                    terminal("error", "AI_UPSTREAM_ERROR", 102L), payloadFactory());
+                    terminal("error", "AI_UPSTREAM_ERROR", 102L), payloadFactory(), 0L);
             FrameStore.AppendResult after = other.appendAndAllocateSeq(this.runId, ordinary("delta", 103L),
-                    payloadFactory());
+                    payloadFactory(), 0L);
 
             assertThat(rightResult.seq()).as("重复同终帧回执已胜出的序号，而不是另发一帧")
                     .isEqualTo(leftResult.seq());
@@ -122,9 +122,9 @@ class RedisFrameStoreTerminalAtomicityIT {
         RedisFrameStore other = new RedisFrameStore(this.redis, new AiProperties());
 
         FrameStore.AppendResult first = this.store.appendAndAllocateSeq(this.runId, ordinary("delta", 100L),
-                payloadFactory());
+                payloadFactory(), 0L);
         FrameStore.AppendResult second = other.appendAndAllocateSeq(this.runId, ordinary("message_end", 101L),
-                payloadFactory());
+                payloadFactory(), 0L);
 
         assertThat(first.seq()).isEqualTo(1L);
         assertThat(second.seq()).isEqualTo(2L);
@@ -156,7 +156,7 @@ class RedisFrameStoreTerminalAtomicityIT {
         seedRawTail("1-0", "{not-json");
 
         FrameStore.AppendResult result = this.store.appendAndAllocateSeq(this.runId,
-                terminal("done", "DONE", 100L), payloadFactory());
+                terminal("done", "DONE", 100L), payloadFactory(), 0L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.opsForValue().get(this.store.seqKey(this.runId))).isNull();
@@ -168,13 +168,13 @@ class RedisFrameStoreTerminalAtomicityIT {
         seedRunState(RunSnapshot.DONE, 0L);
 
         FrameStore.AppendResult messageEnd = this.store.appendAndAllocateSeq(this.runId,
-                ordinary("message_end", 100L), payloadFactory());
+                ordinary("message_end", 100L), payloadFactory(), 0L);
         FrameStore.AppendResult transcriptError = this.store.appendAndAllocateSeq(this.runId,
-                terminal("error", "AI_TRANSCRIPT_INCOMPLETE", 101L), payloadFactory());
+                terminal("error", "AI_TRANSCRIPT_INCOMPLETE", 101L), payloadFactory(), 0L);
         FrameStore.AppendResult lateDone = this.store.appendAndAllocateSeq(this.runId,
-                terminal("done", "DONE", 102L), payloadFactory());
+                terminal("done", "DONE", 102L), payloadFactory(), 0L);
         FrameStore.AppendResult lateOrdinary = this.store.appendAndAllocateSeq(this.runId, ordinary("delta", 103L),
-                payloadFactory());
+                payloadFactory(), 0L);
 
         assertThat(messageEnd.seq()).as("DONE 快照之后的既有 message_end 必须先于终帧保留").isEqualTo(1L);
         assertThat(transcriptError.seq()).as("归档尚无终帧时 transcript 降级 error 仍可补写").isEqualTo(2L);
@@ -191,7 +191,7 @@ class RedisFrameStoreTerminalAtomicityIT {
         this.redis.opsForValue().set(this.store.streamKey(this.runId), "not-a-stream");
 
         FrameStore.AppendResult result = this.store.appendAndAllocateSeq(this.runId,
-                terminal("done", "DONE", 100L), payloadFactory());
+                terminal("done", "DONE", 100L), payloadFactory(), 0L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.opsForValue().get(this.store.seqKey(this.runId))).isNull();
@@ -201,7 +201,7 @@ class RedisFrameStoreTerminalAtomicityIT {
     @Test
     void higherEpochAndRunningCannotContinueAfterTerminal() {
         FrameStore.AppendResult historical = this.store.appendAndAllocateSeq(this.runId,
-                terminal("done", "DONE", 100L), payloadFactory());
+                terminal("done", "DONE", 100L), payloadFactory(), 0L);
         assertThat(historical.seq()).isEqualTo(1L);
         seedRunState(RunSnapshot.RUNNING, 1L);
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, this.runId), "2");
@@ -254,7 +254,7 @@ class RedisFrameStoreTerminalAtomicityIT {
 
     @Test
     void corruptRunSnapshotCannotReopenTerminal() {
-        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory());
+        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory(), 0L);
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, this.runId), RunSnapshot.RUNNING);
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.RUN_PREFIX, this.runId), "{not-json");
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, this.runId), "2");
@@ -269,7 +269,7 @@ class RedisFrameStoreTerminalAtomicityIT {
 
     @Test
     void missingRunEpochCannotReopenTerminal() {
-        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory());
+        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory(), 0L);
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, this.runId), RunSnapshot.RUNNING);
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.RUN_PREFIX, this.runId),
                 "{\"status\":\"RUNNING\"}");
@@ -285,7 +285,7 @@ class RedisFrameStoreTerminalAtomicityIT {
 
     @Test
     void appendRejectsOrdinaryFrameAfterTerminal() {
-        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory());
+        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory(), 0L);
         seedRunState(RunSnapshot.DONE, 0L);
         Map<String, Object> late = ordinary("delta", 101L);
         late.put("seq", 2L);
@@ -296,13 +296,13 @@ class RedisFrameStoreTerminalAtomicityIT {
     }
 
     @Test
-    void twoArgAppendAndGetSeqRejectsOrdinaryFrameAfterTerminal() {
-        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory());
+    void explicitSeqAppendRejectsOrdinaryFrameAfterTerminal() {
+        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory(), 0L);
         seedRunState(RunSnapshot.DONE, 0L);
         Map<String, Object> late = ordinary("delta", 101L);
         late.put("seq", 2L);
 
-        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, late);
+        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, late, null, -1L);
 
         assertThat(result.seq()).isEqualTo(1L);
         assertThat(outcome(result)).isEqualTo("TERMINAL_AFTER");
@@ -310,13 +310,13 @@ class RedisFrameStoreTerminalAtomicityIT {
     }
 
     @Test
-    void threeArgAppendAndGetSeqRejectsOrdinaryFrameAfterTerminal() {
-        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory());
+    void explicitSeqAppendWithPayloadRejectsOrdinaryFrameAfterTerminal() {
+        this.store.appendAndAllocateSeq(this.runId, terminal("done", "DONE", 100L), payloadFactory(), 0L);
         seedRunState(RunSnapshot.DONE, 0L);
         Map<String, Object> late = ordinary("delta", 101L);
         late.put("seq", 2L);
 
-        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, late, payloadFactory());
+        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, late, payloadFactory(), -1L);
 
         assertThat(result.seq()).isEqualTo(1L);
         assertThat(outcome(result)).isEqualTo("TERMINAL_AFTER");
@@ -336,26 +336,26 @@ class RedisFrameStoreTerminalAtomicityIT {
     }
 
     @Test
-    void twoArgAppendAndGetSeqRejectsStaleFence() {
+    void explicitSeqAppendRejectsStaleFence() {
         seedRunState(RunSnapshot.RUNNING, 1L);
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, this.runId), "2");
         Map<String, Object> stale = ordinary("delta", 101L);
         stale.put("seq", 1L);
 
-        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, stale);
+        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, stale, null, -1L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.opsForStream().size(this.store.streamKey(this.runId))).isZero();
     }
 
     @Test
-    void threeArgAppendAndGetSeqRejectsStaleFence() {
+    void explicitSeqAppendWithPayloadRejectsStaleFence() {
         seedRunState(RunSnapshot.RUNNING, 1L);
         this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, this.runId), "2");
         Map<String, Object> stale = ordinary("delta", 101L);
         stale.put("seq", 1L);
 
-        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, stale, payloadFactory());
+        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, stale, payloadFactory(), -1L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.opsForStream().size(this.store.streamKey(this.runId))).isZero();
@@ -369,12 +369,12 @@ class RedisFrameStoreTerminalAtomicityIT {
 
         this.store.append(this.runId, frame);
         this.store.append(this.runId, frame);
-        FrameStore.AppendResult twoArg = this.store.appendAndGetSeq(this.runId, frame);
-        FrameStore.AppendResult threeArg = this.store.appendAndGetSeq(this.runId, frame, payloadFactory());
+        FrameStore.AppendResult withoutFactory = this.store.appendAndGetSeq(this.runId, frame, null, -1L);
+        FrameStore.AppendResult withFactory = this.store.appendAndGetSeq(this.runId, frame, payloadFactory(), -1L);
 
-        assertThat(twoArg.seq()).isEqualTo(7L);
-        assertThat(threeArg.seq()).isEqualTo(7L);
-        assertThat(outcome(threeArg)).isEqualTo("IDEMPOTENT");
+        assertThat(withoutFactory.seq()).isEqualTo(7L);
+        assertThat(withFactory.seq()).isEqualTo(7L);
+        assertThat(outcome(withFactory)).isEqualTo("IDEMPOTENT");
         assertThat(this.store.readFrom(this.runId, 0L, 0)).hasSize(1);
     }
 
@@ -386,7 +386,6 @@ class RedisFrameStoreTerminalAtomicityIT {
         frame.put("seq", 1L);
 
         FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, frame, payloadFactory(), 1L);
-        this.store.append(this.runId, frame, 1L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.opsForStream().size(this.store.streamKey(this.runId))).isZero();
@@ -423,7 +422,7 @@ class RedisFrameStoreTerminalAtomicityIT {
         Map<String, Object> frame = ordinary("delta", 100L);
         frame.put("seq", 1L);
 
-        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, frame, payloadFactory());
+        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, frame, payloadFactory(), -1L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.opsForStream().size(this.store.streamKey(this.runId))).isZero();
@@ -446,7 +445,7 @@ class RedisFrameStoreTerminalAtomicityIT {
         Map<String, Object> frame = ordinary("delta", 100L);
         frame.put("seq", 1L);
 
-        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, frame, payloadFactory());
+        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, frame, payloadFactory(), -1L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.opsForStream().size(this.store.streamKey(this.runId))).isZero();
@@ -459,7 +458,7 @@ class RedisFrameStoreTerminalAtomicityIT {
         Map<String, Object> frame = ordinary("delta", 100L);
         frame.put("seq", 1L);
 
-        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, frame, payloadFactory());
+        FrameStore.AppendResult result = this.store.appendAndGetSeq(this.runId, frame, payloadFactory(), -1L);
 
         assertThat(result.seq()).isZero();
         assertThat(this.redis.opsForStream().size(this.store.streamKey(this.runId))).isZero();
@@ -468,11 +467,11 @@ class RedisFrameStoreTerminalAtomicityIT {
     @Test
     void cancelledDoneConflictsWithAnAlreadyWinningSuccessfulDone() {
         FrameStore.AppendResult done = this.store.appendAndAllocateSeq(this.runId,
-                terminal("done", "DONE", 100L), payloadFactory());
+                terminal("done", "DONE", 100L), payloadFactory(), 0L);
         Map<String, Object> cancelled = terminal("done", "DONE", 101L);
         cancelled.put("cancelled", true);
 
-        FrameStore.AppendResult conflict = this.store.appendAndAllocateSeq(this.runId, cancelled, payloadFactory());
+        FrameStore.AppendResult conflict = this.store.appendAndAllocateSeq(this.runId, cancelled, payloadFactory(), 0L);
 
         assertThat(done.seq()).isEqualTo(1L);
         assertThat(conflict.seq()).isEqualTo(1L);
@@ -483,11 +482,11 @@ class RedisFrameStoreTerminalAtomicityIT {
     @Test
     void unconfirmedErrorConflictsWithFailureAtTheSameCode() {
         FrameStore.AppendResult failure = this.store.appendAndAllocateSeq(this.runId,
-                terminal("error", "AI_REDIS_UNAVAILABLE", 100L), payloadFactory());
+                terminal("error", "AI_REDIS_UNAVAILABLE", 100L), payloadFactory(), 0L);
         Map<String, Object> unconfirmed = terminal("error", "AI_REDIS_UNAVAILABLE", 101L);
         unconfirmed.put("unconfirmed", true);
 
-        FrameStore.AppendResult conflict = this.store.appendAndAllocateSeq(this.runId, unconfirmed, payloadFactory());
+        FrameStore.AppendResult conflict = this.store.appendAndAllocateSeq(this.runId, unconfirmed, payloadFactory(), 0L);
 
         assertThat(failure.seq()).isEqualTo(1L);
         assertThat(conflict.seq()).isEqualTo(1L);

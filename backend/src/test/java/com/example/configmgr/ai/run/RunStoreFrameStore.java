@@ -5,6 +5,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 
 /**
  * 把进程内 {@link InMemoryRunStore} 的归档面适配成 {@link FrameStore}（测试专用）。
@@ -45,6 +46,51 @@ final class RunStoreFrameStore implements FrameStore {
 	@Override
 	public void append(String runId, Map<String, Object> frame) {
 		this.store.appendEvent(runId, frame);
+	}
+
+	@Override
+	public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+			long expectedEpoch) {
+		long seq = nextSeq(runId);
+		if (seq <= 0L) {
+			return AppendResult.skipped();
+		}
+		frame.put("seq", seq);
+		byte[] payload = payloadFactory == null ? null : payloadFactory.payload(frame);
+		if (payloadFactory != null && payload == null) {
+			return AppendResult.skipped();
+		}
+		append(runId, frame);
+		return new AppendResult(seq, payload);
+	}
+
+	@Override
+	public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+		return new ReadResult(readFrom(runId, afterSeq, limit), false, false, 0L, 0L);
+	}
+
+	@Override
+	public ReadResult replayMeta(String runId, long afterSeq) {
+		return new ReadResult(List.of(), false, false, 0L, 0L);
+	}
+
+	@Override
+	public OptionalLong lastSeqIfKnown(String runId) {
+		return OptionalLong.of(lastSeq(runId));
+	}
+
+	@Override
+	public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+		return List.of();
+	}
+
+	@Override
+	public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+		return null;
+	}
+
+	@Override
+	public void forget(String runId) {
 	}
 
 	@Override

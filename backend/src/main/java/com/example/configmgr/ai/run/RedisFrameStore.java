@@ -867,29 +867,7 @@ public class RedisFrameStore implements FrameStore {
 
     @Override
     public void append(String runId, Map<String, Object> frame) {
-        append(runId, frame, UNSPECIFIED_EPOCH);
-    }
-
-    @Override
-    public void append(String runId, Map<String, Object> frame, long expectedEpoch) {
-        appendAndGetSeq(runId, frame, null, expectedEpoch);
-    }
-
-    /**
-     * 落档并返回<b>实际落档号 + 归档的帧体原文</b>。
-     *
-     * <p>号就是帧体里的 {@code seq}（本实现<b>不改号</b>）：被表尾越过时该帧<b>不落档</b>
-     * （{@link AppendResult#skipped()}），因为"归档序严格递增"是唤醒差量与订阅者游标的前提。
-     * 回传的 {@code payload} 是<b>写进 Stream 的那一份字节</b>，出帧方据此让实时字节与归档逐字节一致。
-     */
-    @Override
-    public AppendResult appendAndGetSeq(String runId, Map<String, Object> frame) {
-        return appendAndGetSeq(runId, frame, null, UNSPECIFIED_EPOCH);
-    }
-
-    @Override
-    public AppendResult appendAndGetSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory) {
-        return appendAndGetSeq(runId, frame, payloadFactory, UNSPECIFIED_EPOCH);
+        appendAndGetSeq(runId, frame, null, UNSPECIFIED_EPOCH);
     }
 
     /**
@@ -898,9 +876,8 @@ public class RedisFrameStore implements FrameStore {
      * <p>expectedEpoch 是调用方实际持有的写权限事实，直接进入 {@link #APPEND_BODY}；
      * 未显式给出时，仅允许既有 runEpoch=0 且 fence=0 的 lease-less 快照，绝不从快照借取新 epoch。
      */
-    @Override
-    public AppendResult appendAndGetSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
-                                        long expectedEpoch) {
+    AppendResult appendAndGetSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+                                 long expectedEpoch) {
         String type = String.valueOf(frame.get("type"));
         if (RunStore.HEARTBEAT_TYPE.equals(type)) {
             return AppendResult.skipped();
@@ -923,7 +900,7 @@ public class RedisFrameStore implements FrameStore {
     /**
      * <b>原子落档</b>：最终号分配与 Stream 归档在同一次 Redis 脚本里完成（见 {@link #APPEND_BODY}）。
      *
-     * <p>口径（Task 2 的核心，缺一条即错）：
+     * <p>口径（缺一条即错）：
      * <ol>
      * <li><b>一次脚本</b>：定号（{@code INCR} + 表尾单调保险 + 计数器重建重锚）与 {@code XADD} 同一拍，
      *     于是"分配序 == 归档序"，不再有"先取低号、被越过后改高号"的窗口；</li>
@@ -941,11 +918,6 @@ public class RedisFrameStore implements FrameStore {
      *
      * @return 归档号 + 归档字节；{@link AppendResult#skipped()} = 本次没有归档（不得交付）
      */
-    @Override
-    public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory) {
-        return appendAndAllocateSeq(runId, frame, payloadFactory, 0L);
-    }
-
     @Override
     public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
                                              long expectedEpoch) {

@@ -73,7 +73,7 @@ import java.util.concurrent.locks.LockSupport;
  *
  * <p>
  * <b>Task 2（2026-10-30）落档号收口：号与归档同一拍</b>：出帧只用
- * {@link FrameStore#appendAndAllocateSeq(String, java.util.Map, FrameStore.PayloadFactory)} ——
+ * {@link FrameStore#appendAndAllocateSeq(String, java.util.Map, FrameStore.PayloadFactory, long)} ——
  * 实现在<b>一次 Redis 脚本</b>里定最终号并追加 {@code <seq>-0}，于是
  * <b>分配序 == 归档序 == 交付序</b>，不再有"先取低号、被越过后改高号"的中间态（那一形态会让
  * 实时流与回放两个号，并让"低号后到"的帧被所有已越过它的游标永久跳过）。
@@ -4813,7 +4813,7 @@ public class SseChatEmitter {
      * <b>锁内顺序不可调换</b>：原子落档（定号 + 归档；截断在号占位下完成）→ 入队。
      * 落档与入队必须拿到同一份字节（否则事件日志里躺着未截断帧、或实时与回放分叉）。
      * <b>Task 2</b>：截断做成负载工厂交给
-     * {@link FrameStore#appendAndAllocateSeq(String, java.util.Map, FrameStore.PayloadFactory)}，
+     * {@link FrameStore#appendAndAllocateSeq(String, java.util.Map, FrameStore.PayloadFactory, long)}，
      * 实现在<b>最宽号占位</b>下跑工厂、归档前把真号拼进去 —— 实时字节 == 归档字节，
      * 且号比占位更窄，贴上限的帧也不会被号宽顶出去。
      * <b>只有归档成功才交付</b>：返回"未归档"时本帧不扇出、不推进游标、不发唤醒。
