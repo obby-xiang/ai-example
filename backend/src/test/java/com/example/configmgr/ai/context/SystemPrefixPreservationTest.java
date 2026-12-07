@@ -99,4 +99,10 @@ class SystemPrefixPreservationTest {
 		assertThat(plan.messages()).noneMatch(message -> message.getMessageType() == MessageType.SYSTEM);
 	}
 
+	@Test
+	void missingHistoryProducesAnEmptyBodyInsteadOfNull() {
+		assertThat(SystemMessages.body(null)).isEmpty();
+		assertThat(SystemMessages.reattach(null, null)).isEmpty();
+	}
+
 }
