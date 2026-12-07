@@ -142,23 +142,23 @@ public class FileStorageMultiInstanceGuard {
                     + STORAGE_PATH_ENV);
         }
         if (value.contains("${")) {
-            throw new IllegalStateException(STORAGE_PATH_PROPERTY + " is unresolved (current = " + value
-                    + ", trigger: " + reason + "); multi-instance deployment requires an explicit absolute path"
-                    + " via environment variable " + STORAGE_PATH_ENV);
+            throw new IllegalStateException(STORAGE_PATH_PROPERTY + " is unresolved (trigger: " + reason
+                    + "); multi-instance deployment requires an explicit absolute path via environment variable "
+                    + STORAGE_PATH_ENV);
         }
         Path path;
         try {
             path = Path.of(value);
-        } catch (InvalidPathException e) {
-            LogThrottler.warn(log, "FileStorageMultiInstanceGuard.invalidPath", "Invalid file storage path", e);
-            throw new IllegalStateException(STORAGE_PATH_PROPERTY + " is not a valid path (current = " + value
-                    + ", trigger: " + reason + ")", e);
+        } catch (InvalidPathException ignored) {
+            LogThrottler.warn(log, "FileStorageMultiInstanceGuard.invalidPath",
+                    "File storage path is not a valid path (property={}, trigger={})", STORAGE_PATH_PROPERTY, reason);
+            throw new IllegalStateException(STORAGE_PATH_PROPERTY + " is not a valid path (trigger: " + reason + ")");
         }
         if (!path.isAbsolute()) {
             throw new IllegalStateException("Multi-instance deployment requires an absolute " + STORAGE_PATH_PROPERTY
-                    + " (current = " + value + ", trigger: " + reason + "); relative paths resolve against each"
-                    + " instance's JVM working directory, so the same storage key can point to different directories."
-                    + " Configure an absolute path or environment variable " + STORAGE_PATH_ENV
+                    + " (trigger: " + reason + "); relative paths resolve against each instance's JVM working"
+                    + " directory, so the same storage key can point to different directories. Configure an absolute"
+                    + " path or environment variable " + STORAGE_PATH_ENV
                     + "; single-instance local development can keep the default profile.");
         }
     }

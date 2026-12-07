@@ -31,7 +31,7 @@ class FileStorageMultiInstanceGuardStartupTest {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure())
                 .as("h2tcp 意味着库已跨进程共享，文件路径不能再相对")
-                .hasStackTraceContaining("绝对路径");
+                .hasStackTraceContaining("absolute");
         });
     }
 
@@ -63,7 +63,7 @@ class FileStorageMultiInstanceGuardStartupTest {
                 assertThat(context.getStartupFailure())
                     .as("仅 H2 TCP（无任何 profile）也意味着库跨进程共享，文件必须共享")
                     .hasStackTraceContaining("jdbc:h2:tcp:")
-                    .hasStackTraceContaining("绝对路径");
+                    .hasStackTraceContaining("absolute");
             });
     }
 
