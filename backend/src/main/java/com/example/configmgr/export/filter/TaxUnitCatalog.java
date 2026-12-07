@@ -1,6 +1,7 @@
 package com.example.configmgr.export.filter;
 
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
 import java.io.BufferedReader;
@@ -12,6 +13,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -39,7 +41,8 @@ public class TaxUnitCatalog {
         return this.enabledUnits;
     }
 
-    public void assertEnabledCodes(Collection<String> selected) {
+    public void assertEnabledCodes(@NonNull Collection<String> selected) {
+        Objects.requireNonNull(selected, "selected");
         for (String code : selected) {
             if (!this.enabledCodes.contains(code)) {
                 throw new IllegalArgumentException("Unknown or disabled tax unit code");

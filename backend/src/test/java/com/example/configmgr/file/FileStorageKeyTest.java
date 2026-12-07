@@ -69,7 +69,7 @@ class FileStorageKeyTest {
 
         assertThatThrownBy(() -> storage.resolve(outside.toAbsolutePath().toString()))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("绝对路径");
+            .hasMessageContaining("absolute path");
         assertThatThrownBy(() -> storage.read(outside.toAbsolutePath().toString()))
             .as("绝对路径不得绕过基目录解析")
             .isInstanceOf(IllegalArgumentException.class);
@@ -166,7 +166,7 @@ class FileStorageKeyTest {
 
         assertThatThrownBy(() -> storage.write(outside, "x".getBytes(StandardCharsets.UTF_8)))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("存储目录");
+            .hasMessageContaining("storage directory");
     }
 
     private List<Path> storedFiles() throws IOException {

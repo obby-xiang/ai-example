@@ -32714,6 +32714,67 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；9 hunks 与 diff SHA-256 e0ced26a… 一致，Reformat 后 8 hunks 且 token 流一致；新测试 RED→GREEN 与 4 个回归证据沿用未重跑；两个既有身份前置失败保留且不计通过；backend test-compile exit 0；真实 SSE/跨实例/status 超时 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e7ac4301c4aad792417a98a0225cd630090e82a6f761b8c94f6d083bd76bc8a0",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B12 的 2 个生产文件 + 4 个测试（19 hunks / +217−21，SHA-256 26765859…）：FileStorageMultiInstanceGuard.validateAbsolute 在未解析占位符、非法路径与相对路径三个失败分支中删除配置值回显，非法路径不再记录/挂接 InvalidPathException，WARN 只含属性名与安全 trigger，抛出无 cause 的 IllegalStateException；多实例判据（显式开关/profile/H2 TCP/SSL/PG 前缀/空值/占位/非绝对/默认相对放行）未改。TaxUnitCatalog.assertEnabledCodes 增加 Spring @NonNull 与 Objects.requireNonNull，null 显式 NPE、空集成功、未知/禁用/null 元素仍 IAE，500 行 exact/唯一/不可变未改。4 个测试文件新增 CSV 坏表头/499/501 行/坏行/重复编码与 validateUnique 三组互不短路的 code/name/alias 负例、null/空集断言、guard 路径不回显与无 cause/WARN 无 Throwable 断言，并把既有中文消息断言对齐当前英文契约，未降低产品断言。生产 2 文件 IDEA Reformat 无变化、无 Tab；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；3 个 guard RED→GREEN、12 个逐单 GREEN、CSV 负向与 exact500/唯一性/guard 回归证据沿用未重跑；真实 NFS/共享卷/多实例/大文件/HTTP/事务 NOT_RUN。",
+      "reviewedAt": "2026-12-07T22:09:22+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "FileStorageMultiInstanceGuard 的失败消息、抛出的 IllegalStateException cause 与非法路径 WARN 不再包含配置值或原始 InvalidPathException。",
+          "reason": "配置路径属部署敏感信息，多实例启动失败消息/堆栈/日志不得回显本机路径。",
+          "impact": "仅保留属性名、安全 trigger 与环境变量名；非法路径仍有安全 WARN 可观测且抛无 cause 异常；全部多实例判据、失败方向与单实例默认行为不变。"
+        },
+        {
+          "change": "TaxUnitCatalog.assertEnabledCodes 增加 Spring @NonNull 与显式 Objects.requireNonNull(selected)。",
+          "reason": "null 集合必须显式失败，不能依赖 JDK helpful NPE 文案，也不得静默当成用户明确清空。",
+          "impact": "null 仍为 NullPointerException fail-fast；空集合成功；未知/禁用/null 元素仍抛 IllegalArgumentException；500 行 exact、唯一性与不可变集合未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/TaxUnitCatalog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Nullness/Objects 与 assertEnabledCodes 显式失败；加载/唯一性/不可变语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileStorageMultiInstanceGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核三个失败分支去值、无 cause 与 WARN 无 Throwable；多实例判据与单实例默认行为未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Spring @NonNull/Objects、既有 LogThrottler 与测试侧 Mockito/ReflectionTestUtils/Logback；未新增生产依赖、第二套路径解析或资源注入接口。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Nullness 只用 Spring；删除消息拼接中的配置值并保留当前英文契约；2 个生产文件 IDEA Reformat 无变化、无 Tab。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法路径仍有安全 WARN；原始异常不再作为 cause 或日志 Throwable，避免路径经堆栈泄露；无吞错或把失败包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、筛选卡交互或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/并发协议；文件存储与税单元为本地/共享卷边界，真实 NFS/共享卷/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改文件读写流、UTF-8 文件名或字节边界；CSV 负向测试按 UTF-8 内存字节流驱动，真实大文件/磁盘边界 NOT_RUN。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；19 hunks 与 diff SHA-256 26765859… 一致；CSV 负向与唯一性/exact500/guard 逐单证据沿用未重跑；backend test-compile exit 0；真实 NFS/共享卷/多实例/大文件/HTTP/事务 NOT_RUN。"
+        }
+      }
     }
   ]
 }
