@@ -529,7 +529,7 @@ AI 卡显示精确列集，表头全选、行选、序号、筛选隐藏后保�
 思考计时只改本批组件：
 
 - `thinkingLive`：`思考中…` / `Thinking…`
-- `thinkingSeconds` 统一使用 `timerText = Math.max(0, Math.ceil(elapsed / 1000))`；`0ms→0`、`1ms→1`、`1000ms→1`、`1001ms→2`。
+- `thinkingSeconds` 统一使用 `timerText = Math.max(1, Math.ceil(elapsed / 1000))`；所有非 null 耗时均至少 1 秒，`0ms→1`、`1ms→1`、`1000ms→1`、`1001ms→2`（live/completed 一致，无 0 秒）。
 - 删除零秒特殊分支，不新增 `thinkingLessThanSecond` 或任何特殊计时 locale 键；完成态取固定 `endedAt` 后不再增长。
 - 不改其他计时组件。
 
@@ -546,7 +546,7 @@ AI 卡显示精确列集，表头全选、行选、序号、筛选隐藏后保�
 
 ### 单点验证
 
-组件级固定时钟断言 `0ms→0`、`1ms→1`、`1000ms→1`、`1001ms→2`，全部经 `thinkingSeconds`；完成态取固定 `endedAt` 后不继续增长。成功恢复不出现绑定/详情话术；0 行下载说明不显示“真实空结果”。其余保留键做快照，确保导入列文案、停止/取消和未知提示未误改。
+组件级固定时钟断言 `0ms→1`、`1ms→1`、`1000ms→1`、`1001ms→2`，全部经 `thinkingSeconds`，live/completed 均不出现 0 秒；完成态取固定 `endedAt` 后不继续增长。成功恢复不出现绑定/详情话术；0 行下载说明不显示“真实空结果”。其余保留键做快照，确保导入列文案、停止/取消和未知提示未误改。
 
 ---
 

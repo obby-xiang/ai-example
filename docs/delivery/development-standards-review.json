@@ -16735,6 +16735,72 @@
           "reason": "K3 agent-1499 Spec ✅/质量 Approved；Important 用例真实 RED→GREEN，2 个空集用例复跑 PASS，4 个边界方法为表征 PASS，全部逐单方法执行，最终 -DskipTests test-compile 通过，5 个生产 Java IDEA Reformat ok；workspaceStateHintsWhenNoTask 基线红与 @Nested Tests run 0 记为 NOT_RUN，真实模型 Chromium 回归 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e4811fd76d6b8cba9848f71946a6f194b98a439123f36df8592a15b28c1f345a",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 2 个前端生产文件与 2 个非测试文档：ReasoningHeader 计时下限改为 Math.max(1, Math.ceil(elapsed/1000))，sse.ts 的 probeReattach 以局部 jsonReadSucceeded 控制 body.cancel；开发规范与设计 §11 同步计时口径。K3 agent-1504 Spec✅/Approved；TDD 单方法与 npm run build 为当次证据，真实 Chromium NOT_RUN。",
+      "reviewedAt": "2026-12-07T10:22:56+08:00",
+      "reviewer": "K3 agent-1504 独立复核（Spec✅/Approved）",
+      "specChanges": [
+        {
+          "change": "思考计时统一为 Math.max(1, Math.ceil(elapsed / 1000))，0ms→1，live/completed 均不显示 0 秒。",
+          "reason": "development-standards §5.2 与 2026-12-05 设计 §11 原口径为 Math.max(0, ...) 且 0ms→0，与本批完成态不应显示 0 秒的要求冲突；按 K3 裁决同步两处文档与单点验证。",
+          "impact": "ReasoningHeader.vue 的 elapsedSeconds 最小值为 1 秒；固定时钟测试为 0ms→1、1ms→1、1000ms→1、1001ms→2；不新增计时 locale 键，null 仍不显示。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "§5.2 计时条目由“向上取整（0ms→0）”改为“所有非 null 计时 Math.max(1, Math.ceil(elapsed / 1000))（0ms→1），live/completed 均不显示 0 秒”；同条滚动与呼吸规则、文案键约束未动。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-05-ai-export-interaction-remediation-design.md",
+          "status": "checked",
+          "reason": "§11 的 thinkingSeconds 映射与单点验证同步为 Math.max(1, ...)、0ms→1，并注明 live/completed 一致无 0 秒；保留原 try/catch、零秒特殊分支删除与文案键约束。"
+        },
+        {
+          "path": "frontend/src/api/sse.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 probeReattach 200 分支：新增局部 jsonReadSucceeded，仅在 await response.json() 成功后置真；公共 body.cancel() 改为 !jsonReadSucceeded 时执行，原 try/catch 与 logCaughtError 保留。JSON 成功不 cancel，解析失败恢复 cancel，非 JSON 仍 cancel；202/404/非 2xx/网络/abort 路径未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ReasoningHeader.vue",
+          "status": "checked",
+          "reason": "elapsedSeconds 由 Math.max(0, Math.ceil(...)) 改为 Math.max(1, Math.ceil(...))，非 null elapsed 最小显示 1 秒；null 仍不显示，ticker、标题与折叠模板未动。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增依赖或公共库；测试复用既有 vitest、Response、Headers，生产改动只是条件分支与最小值常量，未引入第二套工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 源文件、Javadoc、record 或接口签名变更，仅前端 TS/Vue 与非测试 Markdown。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "probeReattach 的 JSON 解析失败仍进入既有 catch 并 logCaughtError，cancel 失败仍在原 try/catch 记录后忽略；新增 jsonReadSucceeded 不改变异常可见性，也未新增空 catch 或降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "思考计时仅非 null 时显示且最小 1 秒，live/completed 均无 0 秒，避免完成态残留无意义计时；折叠、卡内滚动与输入区交互未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE 帧类型、工具字段、Redis 键、run 世代或 claim/fence；probeReattach 只调整 200 响应体的清理时机。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；jsonReadSucceeded 只表示 JSON 读取是否成功。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1504 Spec✅/Approved；计时 0ms live/completed 先 RED 后 GREEN，1/1000/1001/null 与钟差逐单方法回归 PASS；probe 成功 JSON 零 cancel、解析失败与非 JSON 各 cancel 一次，202/404/503/网络 reject/挂起逐单方法回归 PASS；npm run build 通过；真实 Chromium 复验 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -18,7 +18,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import type { ChatMessage, MessagePart, ReasoningPart } from '@/types/ai'
+import type { ChatMessage, MessagePart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import ReasoningHeader from '@/components/AiPanel/ReasoningHeader.vue'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -868,8 +868,8 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       await wrapper.vm.$nextTick()
 
       const timer = () => wrapper.find('[data-testid^="reasoning-timer-"]')
-      // 开始时长为 0；若裸减（now - startedAt）会错误显示 5 秒
-      expect(timer().text()).toContain('0 秒')
+      // 最小时长按 1 秒显示；若裸减（now - startedAt）会错误显示 5 秒
+      expect(timer().text()).toContain('1 秒')
       expect(timer().text()).not.toContain('5 秒')
       vi.advanceTimersByTime(2_000)
       await wrapper.vm.$nextTick()
@@ -880,27 +880,42 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
     }
   })
 
-  it('#11 思考计时按秒向上取整，固定 endedAt 后不再增长', async () => {
+  function withFrozenNow(run: () => void): void {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(T0)
-      const streamingPart = (elapsedMs: number): ReasoningPart => ({
-        kind: 'reasoning',
-        seg: 1,
-        text: '思考',
-        streaming: true,
-        startedAt: T0,
-        lastFrameAt: T0,
-        lastFrameLocalAt: T0 - elapsedMs
-      })
-      const cases: Array<[number, string]> = [[0, '0 秒'], [1, '1 秒'], [1_000, '1 秒'], [1_001, '2 秒']]
-      for (const [elapsedMs, expected] of cases) {
-        const wrapper = mount(ReasoningHeader, {
-          props: { part: streamingPart(elapsedMs), blockId: 'timer', expanded: false, truncatedTitle: '' }
-        })
-        expect(wrapper.get('[data-testid="reasoning-timer-timer"]').text()).toBe(expected)
-        wrapper.unmount()
+      run()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  function liveTimer(elapsedMs: number): { wrapper: ReturnType<typeof mount>; text: () => string } {
+    const wrapper = mount(ReasoningHeader, {
+      props: {
+        part: {
+          kind: 'reasoning',
+          seg: 1,
+          text: '思考',
+          streaming: true,
+          startedAt: T0,
+          lastFrameAt: T0,
+          lastFrameLocalAt: T0 - elapsedMs
+        },
+        blockId: 'timer',
+        expanded: false,
+        truncatedTitle: ''
       }
+    })
+    return { wrapper, text: () => wrapper.get('[data-testid="reasoning-timer-timer"]').text() }
+  }
+
+  it('0ms live/completed 均显示 1 秒，不显示 0 秒', () => {
+    withFrozenNow(() => {
+      const live = liveTimer(0)
+      expect(live.text()).toBe('1 秒')
+      expect(live.text()).not.toContain('0 秒')
+      live.wrapper.unmount()
 
       const completed = mount(ReasoningHeader, {
         props: {
@@ -910,21 +925,57 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
             text: '思考',
             streaming: false,
             startedAt: T0,
-            lastFrameAt: T0 + 1_500,
-            endedAt: T0 + 1_500
+            lastFrameAt: T0,
+            endedAt: T0
           },
           blockId: 'timer',
           expanded: false,
           truncatedTitle: ''
         }
       })
-      expect(completed.get('[data-testid="reasoning-timer-timer"]').text()).toBe('2 秒')
+      expect(completed.get('[data-testid="reasoning-timer-timer"]').text()).toBe('1 秒')
       vi.advanceTimersByTime(5_000)
-      await completed.vm.$nextTick()
-      expect(completed.get('[data-testid="reasoning-timer-timer"]').text()).toBe('2 秒')
+      expect(completed.get('[data-testid="reasoning-timer-timer"]').text()).toBe('1 秒')
       completed.unmount()
-    } finally {
-      vi.useRealTimers()
-    }
+    })
+  })
+
+  it('1ms live 显示 1 秒', () => {
+    withFrozenNow(() => {
+      const live = liveTimer(1)
+      expect(live.text()).toBe('1 秒')
+      live.wrapper.unmount()
+    })
+  })
+
+  it('1000ms live 显示 1 秒', () => {
+    withFrozenNow(() => {
+      const live = liveTimer(1_000)
+      expect(live.text()).toBe('1 秒')
+      live.wrapper.unmount()
+    })
+  })
+
+  it('1001ms live 显示 2 秒', () => {
+    withFrozenNow(() => {
+      const live = liveTimer(1_001)
+      expect(live.text()).toBe('2 秒')
+      live.wrapper.unmount()
+    })
+  })
+
+  it('缺少起点（elapsed 为 null）不显示计时', () => {
+    withFrozenNow(() => {
+      const wrapper = mount(ReasoningHeader, {
+        props: {
+          part: { kind: 'reasoning', seg: 1, text: '思考', streaming: false },
+          blockId: 'timer',
+          expanded: false,
+          truncatedTitle: ''
+        }
+      })
+      expect(wrapper.find('[data-testid="reasoning-timer-timer"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
   })
 })
