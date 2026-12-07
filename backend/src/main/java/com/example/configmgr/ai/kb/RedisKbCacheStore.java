@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.kb;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -10,6 +9,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,7 +25,6 @@ import java.util.concurrent.TimeUnit;
  * <p>任何 Redis 访问异常都转 {@link KbCacheException}：由 {@code CachedKbSource} 降级直连知识源
  * （单实例仍可用），不让缓存设施成为知识问答的单点。
  */
-@Slf4j
 @RequiredArgsConstructor
 public class RedisKbCacheStore implements KbCacheStore {
 
@@ -170,8 +169,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             Map<String, String> result = new LinkedHashMap<>();
             raw.forEach((field, value) -> result.put(String.valueOf(field), String.valueOf(value)));
             return result.isEmpty() ? Map.of() : result;
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to read cache HASH", key, e);
         }
     }
@@ -181,16 +179,15 @@ public class RedisKbCacheStore implements KbCacheStore {
         try {
             Object value = this.redis.opsForHash().get(key, field);
             return value == null ? null : String.valueOf(value);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to read cache HASH field", key, e);
         }
     }
 
     @Override
     public boolean hashPutAllIfGenerationAtMost(String key, String generationField, long generation,
-            Map<String, String> values) {
-        List<String> args = new java.util.ArrayList<>(3 + values.size() * 2);
+                                                Map<String, String> values) {
+        List<String> args = new ArrayList<>(3 + values.size() * 2);
         args.add(generationField);
         args.add(String.valueOf(generation));
         values.forEach((field, value) -> {
@@ -201,16 +198,15 @@ public class RedisKbCacheStore implements KbCacheStore {
         try {
             Long written = this.redis.execute(PUT_HASH_IF_GENERATION_AT_MOST, List.of(key), args.toArray());
             return written != null && written > 0;
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to write cache HASH by generation", key, e);
         }
     }
 
     @Override
     public boolean hashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
-            String generationField, long generation, Map<String, String> values) {
-        List<String> args = new java.util.ArrayList<>(4 + values.size() * 2);
+                                                        String generationField, long generation, Map<String, String> values) {
+        List<String> args = new ArrayList<>(4 + values.size() * 2);
         args.add(token);
         args.add(generationField);
         args.add(String.valueOf(generation));
@@ -223,8 +219,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             Long written = this.redis.execute(PUT_HASH_IF_LEASE_AND_GENERATION_AT_MOST,
                     List.of(key, lockKey), args.toArray());
             return written != null && written > 0;
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to publish cache manifest by lease and generation", key, e);
         }
     }
@@ -234,7 +229,7 @@ public class RedisKbCacheStore implements KbCacheStore {
         if (MapUtils.isEmpty(values)) {
             return;
         }
-        List<String> args = new java.util.ArrayList<>(1 + values.size() * 2);
+        List<String> args = new ArrayList<>(1 + values.size() * 2);
         values.forEach((field, value) -> {
             args.add(field);
             args.add(value);
@@ -242,8 +237,7 @@ public class RedisKbCacheStore implements KbCacheStore {
         args.add(ttlMillis());
         try {
             this.redis.execute(PUT_INDEX_FIELDS_IF_GENERATION_AT_MOST, List.of(key), args.toArray());
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to write cache index by generation", key, e);
         }
     }
@@ -254,8 +248,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             Long updated = this.redis.execute(PUT_FIELD_IF_PRESENT_AND_GENERATION_AT_MOST, List.of(key), field,
                     String.valueOf(generation), ttlMillis());
             return updated != null && updated > 0;
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to advance cached document generation", key, e);
         }
     }
@@ -270,8 +263,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             // 单条 HDEL：单键、无跨槽问题；不用 KEYS/SCAN
             Long removed = this.redis.opsForHash().delete(key, fields.toArray());
             return ObjectUtils.defaultIfNull(removed, 0L);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to delete cache HASH fields", key, e);
         }
     }
@@ -280,8 +272,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     public String get(String key) {
         try {
             return this.redis.opsForValue().get(key);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to read cache", key, e);
         }
     }
@@ -290,8 +281,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     public void touch(String key) {
         try {
             this.redis.expire(key, CACHE_TTL);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to renew cache TTL", key, e);
         }
     }
@@ -301,8 +291,7 @@ public class RedisKbCacheStore implements KbCacheStore {
         try {
             Long value = this.redis.execute(INCR_AND_EXPIRE, List.of(key), ttlMillis());
             return ObjectUtils.defaultIfNull(value, 0L);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to increment cache version", key, e);
         }
     }
@@ -312,8 +301,7 @@ public class RedisKbCacheStore implements KbCacheStore {
         try {
             Boolean acquired = this.redis.opsForValue().setIfAbsent(key, value, ttl);
             return Boolean.TRUE.equals(acquired);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to acquire cache lock", key, e);
         }
     }
@@ -323,8 +311,7 @@ public class RedisKbCacheStore implements KbCacheStore {
         try {
             Long deleted = this.redis.execute(COMPARE_DELETE, List.of(key), value);
             return deleted != null && deleted > 0;
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to release cache lock", key, e);
         }
     }
@@ -335,8 +322,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             Long renewed = this.redis.execute(COMPARE_EXPIRE, List.of(key), value,
                     String.valueOf(Math.max(1L, ttl.toMillis())));
             return renewed != null && renewed > 0;
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to renew cache lock", key, e);
         }
     }
@@ -345,8 +331,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     public void delete(String key) {
         try {
             this.redis.delete(key);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to delete cache key", key, e);
         }
     }
@@ -357,8 +342,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             Long deleted = this.redis.execute(DELETE_DOC_IF_GENERATION_AT_MOST, List.of(key), generationField,
                     String.valueOf(generation));
             return deleted != null && deleted > 0;
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to retire cached document by generation", key, e);
         }
     }
@@ -369,8 +353,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             Long deleted = this.redis.execute(DELETE_INDEX_IF_GENERATION_AT_MOST, List.of(key), field,
                     String.valueOf(generation));
             return deleted != null && deleted > 0;
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to retire cache index by generation", key, e);
         }
     }
@@ -380,8 +363,7 @@ public class RedisKbCacheStore implements KbCacheStore {
         try {
             Long millis = this.redis.getExpire(key, TimeUnit.MILLISECONDS);
             return millis == null ? null : Duration.ofMillis(millis);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw failure("Failed to read cache TTL", key, e);
         }
     }

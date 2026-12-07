@@ -97,7 +97,7 @@ public class KbTools {
     private IllegalStateException notReady() {
         String reason = this.kbService.status().lastError();
         if (StringUtils.isNotBlank(reason)) {
-            log.warn("KB index unavailable");
+            log.warn("KB index unavailable: {}", reason);
         }
         return new IllegalStateException(UNAVAILABLE_TEXT);
     }
@@ -288,8 +288,7 @@ public class KbTools {
         sb.append(result.text()).append('\n');
         if (result.truncated()) {
             sb.append("[truncated=true next_offset=").append(result.nextOffset()).append("]\n");
-        }
-        else {
+        } else {
             sb.append("[truncated=false 已到末尾]\n");
         }
         return sb.toString();

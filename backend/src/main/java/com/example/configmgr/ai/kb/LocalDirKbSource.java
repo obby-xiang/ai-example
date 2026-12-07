@@ -9,7 +9,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 本地目录知识源（默认形态）：{@code <dir>/manifest.json} + 各文档文件。
@@ -61,8 +63,7 @@ public class LocalDirKbSource implements KbSource {
         byte[] raw;
         try {
             raw = FileUtils.readFileToByteArray(manifestPath.toFile());
-        }
-        catch (IOException e) {
+        } catch (IOException e) {
             throw new KbSourceException("Failed to read manifest.json", e);
         }
         if (budget != null) {
@@ -71,7 +72,7 @@ public class LocalDirKbSource implements KbSource {
         KbManifest manifest = KbManifest.parse(raw);
         manifest.validate();
         List<KbDocMeta> resolved = new ArrayList<>(manifest.docs().size());
-        java.util.Map<String, String> contents = new java.util.LinkedHashMap<>();
+        Map<String, String> contents = new LinkedHashMap<>();
         for (KbDocMeta meta : manifest.docs()) {
             ResolvedDoc doc = resolveDoc(meta, budget);
             resolved.add(doc.meta());
@@ -96,8 +97,7 @@ public class LocalDirKbSource implements KbSource {
         byte[] body;
         try {
             body = FileUtils.readFileToByteArray(file.toFile());
-        }
-        catch (IOException e) {
+        } catch (IOException e) {
             throw new KbSourceException("Failed to read knowledge document: " + meta.id(), e);
         }
         if (budget != null) {
@@ -135,8 +135,7 @@ public class LocalDirKbSource implements KbSource {
                 budget.check();
             }
             return content;
-        }
-        catch (IOException e) {
+        } catch (IOException e) {
             throw new KbSourceException("Failed to read knowledge document: " + meta.id(), e);
         }
     }
