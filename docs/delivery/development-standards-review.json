@@ -30312,6 +30312,81 @@
           "reason": "DeepSeek 独立复审最终 APPROVED；K3.1 Pro 独立终审 APPROVED；施工报告提供 11 个逐单方法 Tests run:1/Failures:0/Errors:0/Skipped:0 证据，本交付按要求未重复运行；最终 diff 与归档 biz-B03.diff 逐字一致；2 个生产 Java IDEA Reformat 无额外变化；IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 HTTP/Redis/Cluster、端到端 BigDecimal/Long 往返与全量测试 NOT_RUN，未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3c30b4c9f9f552eeb6d62ccb6b5e4cbd303ad16f225ad591ddbb62384708c6b9",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 B04 的 7 个生产 Java：ContextBreakdownService 用 MapUtils.getInteger(categories, INPUT, 0) 消除 Integer 缺键拆箱并清理过程注释；ContextCompactor 在 previousRunMessages 增加 runId 为空或 messages 为空集合时的空列表归一，消除 runId 非空且 messages=null 的 NPE，另将 ToolResponseMessage/AtomicBoolean 的 FQN 改为 import 短名并更新 framePayload/压缩阶段注释；ContextLimitResolver 删除无消费者的 ResolveResult.known()，保留有测试消费者的 isKnown()；ContextEstimator/ContextMeter/ContextOverflow/ContextState 仅清理批次/日期过程标签，ContextState.providerId 注释改为当前 (providerId, model) 精确取行、null=未知语义。token 估算公式、L1/L2/L3、滞回、pin、chunk 预算、压缩顺序、状态迁移、失败熔断、JSON 字段与 Redis key/TTL 均未变。7 个生产 Java 已逐个执行 IDEA Reformat；与格式化前内容按空白忽略对比，差异仅为 Tab→空格、`}\\nelse`/`}\\ncatch` 合并、record 组件换行与缩进，无 token/语义变化。DeepSeek 独立复审 APPROVED；K3 agent-1547 终审 APPROVED；3 个直接单方法测试证据见 ai-B04-tests-single.log，本交付未重复运行；从 backend 执行 IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实后端/前端、真实模型、真实 Redis/Cluster 与多实例 NOT_RUN，未写成通过。",
+      "reviewedAt": "2026-12-07T18:00:09+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3 agent-1547 终审 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdownService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 MapUtils import 与 categories.get(INPUT)==0 改为 MapUtils.getInteger(categories, INPUT, 0)==0：键缺失/值为 null 时按 0，正常键存在且为 0/正数/负数时结果与原实现一致；同时删除专项批①、B1、批③过程标签。IDEA Reformat 后与格式化前比较仅空白变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 previousRunMessages 条件增加 CollectionUtils.isEmpty(request.messages())，null 经 ObjectUtils.defaultIfNull 归一为空列表，非空且 runId 非空路径仍走原 stream 过滤；ToolResponseMessage 与 AtomicBoolean 由 FQN 改 import 短名；framePayload、L1/L2/L3、滞回、前缀守卫、摘要、提交与日志注释清理过程标签并保留当前约束。IDEA Reformat 后与格式化前仅空白/换行差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextEstimator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除类注中的专项批①标签；CJK 1.7/其他 4 的估算公式、estimateMessages 跳过 SYSTEM、工具 schema 求和均未变。IDEA Reformat 后与格式化前仅空白及 `}\\nelse` 合并差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextLimitResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除无消费者的 ResolveResult.known()，保留 @JsonIgnore 的 isKnown() 及其测试消费者；类注仅删除专项批①标签；resolve/resolveDetailed 的 LIMIT_UNKNOWN 与异常降级路径未变。IDEA Reformat 后与格式化前仅空白及 `}\\ncatch` 合并差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextMeter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除类注与字段/方法注释中的专项批①、B1 过程标签；accept 的 R1–R6、prompt 回退护栏、合法下降、lastPromptTokens 与 usage 输出未变。IDEA Reformat 后与格式化前仅空白及 `}\\nelse` 合并差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextOverflow.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除类注中的专项批③标签；isMatched 的上游越窗措辞匹配与 Locale 处理未变，不用于业务意图识别。IDEA Reformat 后与格式化前仅空白变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextState.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除批③/B1 过程标签，providerId 注释改为按 (providerId, model) 精确取行、null=上限未知，与 ContextLimitResolver 当前 guard 一致；record 组件、@JsonProperty、Redis 字段、withUsage/withCompaction/withFuse 与宽松解析未变。IDEA Reformat 后与格式化前差异仅缩进、Tab→空格、record 组件换行与 `}\\ncatch` 合并。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "新增 MapUtils 来自项目已有 commons-collections4 4.5.0，未新增或升级依赖；空值归一复用 Commons CollectionUtils/ObjectUtils/MapUtils，未手写同义工具，未新增第二 mapper 或数值实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "MapUtils.getInteger 消除 Integer 缺键拆箱；previousRunMessages 用 CollectionUtils.isEmpty + ObjectUtils.defaultIfNull 覆盖 null/空集合；3 处 FQN 收敛为 import；删除无消费者 known()；改动方法均 ≤50 行、CC≤20；7 个生产 Java 逐个 IDEA Reformat，格式化后逐 hunk 复核为空白/换行变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或改变日志级别与异常 cause；两处 log.debug 仍在既有 isDebugEnabled 守卫内；未新增空 catch、吞错或对前端暴露异常；注释清理未删除异常语义或非显然约束。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见业务文案；context 帧字段与载荷未改，本次仅空值防御、死代码、FQN 与注释。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "压缩触发/顺序、状态迁移、L1/L2/L3、失败熔断、ContextState 字段与 Redis key/TTL 未改；未新增数据库访问或模型调用；静态调用链核对 plan/commit/readState/resolveLimit 入口未变，真实 Redis/Cluster 与多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧或文本截断；ContextEstimator 的 CJK/其他字符估算公式与 ContextState 字符串解析未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 独立复审 APPROVED；K3 agent-1547 独立终审 APPROVED；3 个直接单方法测试（unmeasuredSessionReportsNone、breakdownServiceBuildsTheSevenPartPayload、nullMessagesWithRunIdDoNotThrow）证据见 ai-B04-tests-single.log，按要求未重复运行，历史整类/逗号列表未作为逐单证据；4 条 ContextCompactorTest 基线失败已记录且未修；最终从 backend 执行 IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实服务/Redis/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }

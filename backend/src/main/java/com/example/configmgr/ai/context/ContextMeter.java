@@ -10,7 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * usage 计量器（上下文统计与压缩专项批①；设计稿 §3.1 的 R1–R6）。
+ * usage 计量器（设计稿 §3.1 的 R1–R6）。
  *
  * <p>
  * <b>为什么不能直读末帧</b>（现状的两个失真面，类注已记在 {@code ResilientChatService.Accumulator}）：
@@ -52,192 +52,191 @@ import java.util.Map;
  */
 public final class ContextMeter {
 
-		/**
-	 * 真值来源标记：上游给了 usage。
-	 */
-	public static final String SOURCE_STREAM = "stream";
+    /**
+     * 真值来源标记：上游给了 usage。
+     */
+    public static final String SOURCE_STREAM = "stream";
 
-		/**
-	 * 真值来源标记：回退到估算器（前端据此显示 {@code ≈}）。
-	 */
-	public static final String SOURCE_ESTIMATE = "estimate";
+    /**
+     * 真值来源标记：回退到估算器（前端据此显示 {@code ≈}）。
+     */
+    public static final String SOURCE_ESTIMATE = "estimate";
 
-	private int promptTokens;
+    private int promptTokens;
 
-	private int completionTokens;
+    private int completionTokens;
 
-	private int totalTokens;
+    private int totalTokens;
 
-	private boolean measured;
+    private boolean measured;
 
-	private int frames;
+    private int frames;
 
-	private int dirty;
+    private int dirty;
 
-	private Object nativeUsage;
+    private Object nativeUsage;
 
-	private String model;
+    private String model;
 
-		/**
-	 * 最后一个非空帧的 {@code prompt_tokens}（不论 R4 是否采纳；B1 诊断/合法下降用）。
-	 */
-	private int lastPromptTokens;
+    /**
+     * 最后一个非空帧的 {@code prompt_tokens}（不论 R4 是否采纳；诊断/合法下降用）。
+     */
+    private int lastPromptTokens;
 
-	private boolean lastMeasured;
+    private boolean lastMeasured;
 
-	/**
-	 * 是否允许 prompt 合法下降（B1）。
-	 *
-	 * <p>默认关闭 —— R4 仍是"同一测量内回退即脏帧"的护栏（C-05 冻结）。只有调用方<b>明确知道</b>
-	 * 本轮开始前发生过上下文压缩时（{@code ContextCompactor} 已改写历史、上游可能补发压缩前的
-	 * 旧 prompt 帧）才打开：此时"后到的更小 prompt"是新的合法基线，不是脏帧，采纳最后一个值。
-	 * <b>不</b>做成全局开关：那会让真正的抖动帧把真值拉小。
-	 */
-	private boolean promptDeclineAllowed;
+    /**
+     * 是否允许 prompt 合法下降。
+     *
+     * <p>默认关闭 —— R4 仍是"同一测量内回退即脏帧"的护栏（C-05 冻结）。只有调用方<b>明确知道</b>
+     * 本轮开始前发生过上下文压缩时（{@code ContextCompactor} 已改写历史、上游可能补发压缩前的
+     * 旧 prompt 帧）才打开：此时"后到的更小 prompt"是新的合法基线，不是脏帧，采纳最后一个值。
+     * <b>不</b>做成全局开关：那会让真正的抖动帧把真值拉小。
+     */
+    private boolean promptDeclineAllowed;
 
-	/**
-	 * 采集一个上游响应（R1–R4）。
-	 *
-	 * @param response 流式聚合产出的单个响应；{@code null} 直接忽略（防御性，不影响语义）
-	 */
-	public void accept(ChatResponse response) {
-		if (response == null) {
-			return;
-		}
-		if (this.model == null && response.getMetadata() != null) {
-			this.model = response.getMetadata().getModel();
-		}
-		Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
-		if (usage == null) {
-			return;
-		}
-		Integer prompt = usage.getPromptTokens();
-		Integer completion = usage.getCompletionTokens();
-		Integer total = usage.getTotalTokens();
-		if (prompt == null && completion == null && total == null) {
-			return;
-		}
-		int pv = ObjectUtils.defaultIfNull(prompt, 0);
-		int cv = ObjectUtils.defaultIfNull(completion, 0);
-		int tv = ObjectUtils.defaultIfNull(total, 0);
-		// R1：空帧（0/0/0）不参与 —— 这是"末帧 0/0/0"失真的第一道闸
-		if (pv <= 0 && cv <= 0 && tv <= 0) {
-			return;
-		}
-		this.frames++;
-		// B1：记录"最后一个非空帧"的原值（诊断面；R4 采纳值另存一份）
-		this.lastPromptTokens = pv;
-		this.lastMeasured = true;
-		// R2：与已采纳值三维全等 ⇒ 重复帧，不重复计（治"每个 chunk 都挂同一份 usage"）
-		if (this.measured && pv == this.promptTokens && cv == this.completionTokens && tv == this.totalTokens) {
-			return;
-		}
-		// R4：prompt 回退 ⇒ 默认判脏帧。保留已采纳的较大值、计数，绝不抛错（计量不能打断轮次）。
-		// B1：调用方明确声明"本轮开始前压缩过"时，更小的 prompt 是压缩后的新基线 ⇒ 采纳最后一个值、不计脏帧。
-		if (this.measured && pv < this.promptTokens && !this.promptDeclineAllowed) {
-			this.dirty++;
-			return;
-		}
-		// R3：采纳"最后一个非空"候选
-		this.promptTokens = pv;
-		this.completionTokens = cv;
-		this.totalTokens = tv;
-		this.measured = true;
-		this.nativeUsage = usage.getNativeUsage();
-	}
+    /**
+     * 采集一个上游响应（R1–R4）。
+     *
+     * @param response 流式聚合产出的单个响应；{@code null} 直接忽略（防御性，不影响语义）
+     */
+    public void accept(ChatResponse response) {
+        if (response == null) {
+            return;
+        }
+        if (this.model == null && response.getMetadata() != null) {
+            this.model = response.getMetadata().getModel();
+        }
+        Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
+        if (usage == null) {
+            return;
+        }
+        Integer prompt = usage.getPromptTokens();
+        Integer completion = usage.getCompletionTokens();
+        Integer total = usage.getTotalTokens();
+        if (prompt == null && completion == null && total == null) {
+            return;
+        }
+        int pv = ObjectUtils.defaultIfNull(prompt, 0);
+        int cv = ObjectUtils.defaultIfNull(completion, 0);
+        int tv = ObjectUtils.defaultIfNull(total, 0);
+        // R1：空帧（0/0/0）不参与 —— 这是"末帧 0/0/0"失真的第一道闸
+        if (pv <= 0 && cv <= 0 && tv <= 0) {
+            return;
+        }
+        this.frames++;
+        // 记录"最后一个非空帧"的原值（诊断面；R4 采纳值另存一份）
+        this.lastPromptTokens = pv;
+        this.lastMeasured = true;
+        // R2：与已采纳值三维全等 ⇒ 重复帧，不重复计（治"每个 chunk 都挂同一份 usage"）
+        if (this.measured && pv == this.promptTokens && cv == this.completionTokens && tv == this.totalTokens) {
+            return;
+        }
+        // R4：prompt 回退 ⇒ 默认判脏帧。保留已采纳的较大值、计数，绝不抛错（计量不能打断轮次）。
+        // 调用方明确声明"本轮开始前压缩过"时，更小的 prompt 是压缩后的新基线 ⇒ 采纳最后一个值、不计脏帧。
+        if (this.measured && pv < this.promptTokens && !this.promptDeclineAllowed) {
+            this.dirty++;
+            return;
+        }
+        // R3：采纳"最后一个非空"候选
+        this.promptTokens = pv;
+        this.completionTokens = cv;
+        this.totalTokens = tv;
+        this.measured = true;
+        this.nativeUsage = usage.getNativeUsage();
+    }
 
-	public boolean measured() {
-		return this.measured;
-	}
+    public boolean measured() {
+        return this.measured;
+    }
 
-	/**
-	 * 最后一个非空 usage 帧的 prompt（B1：诊断/R4 合法下降的对照值；无帧 ⇒ 0）。
-	 *
-	 * <p>与 {@link #promptTokens()} 的区别：后者是 R4 采纳后的值（默认不回退），本值是上游最后
-	 * 一次真正说了什么 —— 二者不同只可能是 R4 拦下了回退帧。
-	 */
-	public int lastPromptTokens() {
-		return this.lastMeasured ? this.lastPromptTokens : 0;
-	}
+    /**
+     * 最后一个非空 usage 帧的 prompt（诊断/R4 合法下降的对照值；无帧 ⇒ 0）。
+     *
+     * <p>与 {@link #promptTokens()} 的区别：后者是 R4 采纳后的值（默认不回退），本值是上游最后
+     * 一次真正说了什么 —— 二者不同只可能是 R4 拦下了回退帧。
+     */
+    public int lastPromptTokens() {
+        return this.lastMeasured ? this.lastPromptTokens : 0;
+    }
 
-		/**
-	 * 是否至少见过一个非空 usage 帧（含被 R4 判脏的帧）。
-	 */
-	public boolean lastMeasured() {
-		return isLastMeasured();
-	}
+    /**
+     * 是否至少见过一个非空 usage 帧（含被 R4 判脏的帧）。
+     */
+    public boolean lastMeasured() {
+        return isLastMeasured();
+    }
 
-	@JsonIgnore
-	public boolean isLastMeasured() {
-		return this.lastMeasured;
-	}
+    @JsonIgnore
+    public boolean isLastMeasured() {
+        return this.lastMeasured;
+    }
 
-	/**
-	 * 允许 prompt 合法下降（B1）：只在"本轮开始前真的压缩过"时由调用方打开。
-	 *
-	 * <p>见 {@link #promptDeclineAllowed} 的注释 —— 它不是"放宽 R4"，而是声明一个新的测量基线。
-	 */
-	public void allowPromptDecline() {
-		this.promptDeclineAllowed = true;
-	}
+    /**
+     * 允许 prompt 合法下降：只在"本轮开始前真的压缩过"时由调用方打开。
+     *
+     * <p>见 {@link #promptDeclineAllowed} 的注释 —— 它不是"放宽 R4"，而是声明一个新的测量基线。
+     */
+    public void allowPromptDecline() {
+        this.promptDeclineAllowed = true;
+    }
 
-	public int promptTokens() {
-		return this.measured ? this.promptTokens : 0;
-	}
+    public int promptTokens() {
+        return this.measured ? this.promptTokens : 0;
+    }
 
-	public int completionTokens() {
-		return this.measured ? this.completionTokens : 0;
-	}
+    public int completionTokens() {
+        return this.measured ? this.completionTokens : 0;
+    }
 
-		/**
-	 * 采集到的非空 usage 帧数（诊断面：{@code done.usage.frames}）。
-	 */
-	public int frames() {
-		return this.frames;
-	}
+    /**
+     * 采集到的非空 usage 帧数（诊断面：{@code done.usage.frames}）。
+     */
+    public int frames() {
+        return this.frames;
+    }
 
-		/**
-	 * 被判脏的帧数（{@code prompt} 回退）。
-	 */
-	public int dirty() {
-		return this.dirty;
-	}
+    /**
+     * 被判脏的帧数（{@code prompt} 回退）。
+     */
+    public int dirty() {
+        return this.dirty;
+    }
 
-		/**
-	 * 上游给出的模型名（取<b>首个非空 metadata</b> 的 model：流式聚合的后续帧常不带它，末帧取会丢）。
-	 */
-	public String model() {
-		return this.model;
-	}
+    /**
+     * 上游给出的模型名（取<b>首个非空 metadata</b> 的 model：流式聚合的后续帧常不带它，末帧取会丢）。
+     */
+    public String model() {
+        return this.model;
+    }
 
-	/**
-	 * {@code done.usage} 的载荷（三维 + R1–R5 的增量键）。
-	 *
-	 * @param fallbackEstimate 全轮无有效 usage 时的回退估算值（由调用方按<b>本轮请求</b>估算：
-	 *                         system + tools + 历史 + 本轮输入）；有真值时该参数不起作用
-	 */
-	public Map<String, Object> usage(int fallbackEstimate) {
-		Map<String, Object> out = new LinkedHashMap<>();
-		if (this.measured) {
-			out.put("promptTokens", this.promptTokens);
-			out.put("completionTokens", this.completionTokens);
-			out.put("totalTokens", this.totalTokens);
-			out.put("est", false);
-			out.put("source", SOURCE_STREAM);
-			// T8：可选维度（cachedTokens / reasoningTokens）—— 取不到即省略
-			UsageDetails.enrich(out, this.nativeUsage);
-		}
-		else {
-			int estimate = Math.max(0, fallbackEstimate);
-			out.put("promptTokens", estimate);
-			out.put("completionTokens", 0);
-			out.put("totalTokens", estimate);
-			out.put("est", true);
-			out.put("source", SOURCE_ESTIMATE);
-		}
-		out.put("frames", this.frames);
-		out.put("dirty", this.dirty);
-		return out;
-	}
+    /**
+     * {@code done.usage} 的载荷（三维 + R1–R5 的增量键）。
+     *
+     * @param fallbackEstimate 全轮无有效 usage 时的回退估算值（由调用方按<b>本轮请求</b>估算：
+     *                         system + tools + 历史 + 本轮输入）；有真值时该参数不起作用
+     */
+    public Map<String, Object> usage(int fallbackEstimate) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (this.measured) {
+            out.put("promptTokens", this.promptTokens);
+            out.put("completionTokens", this.completionTokens);
+            out.put("totalTokens", this.totalTokens);
+            out.put("est", false);
+            out.put("source", SOURCE_STREAM);
+            // T8：可选维度（cachedTokens / reasoningTokens）—— 取不到即省略
+            UsageDetails.enrich(out, this.nativeUsage);
+        } else {
+            int estimate = Math.max(0, fallbackEstimate);
+            out.put("promptTokens", estimate);
+            out.put("completionTokens", 0);
+            out.put("totalTokens", estimate);
+            out.put("est", true);
+            out.put("source", SOURCE_ESTIMATE);
+        }
+        out.put("frames", this.frames);
+        out.put("dirty", this.dirty);
+        return out;
+    }
 
 }
