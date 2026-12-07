@@ -1,28 +1,20 @@
 name: CI 门禁
 
-# S5.d：门禁骨架 = 后端编译 + 后端单测 + 前端类型检查/构建。
-# M2-T1.2：新增 e2e job（桩上游 + services:redis 容器，跑满 35 用例）。
-#   口径补注（设计草案 §4.3，只补注不改判定）：CI 内的 GFSKIP=0 由构造保证——桩按路由表下发
-#   生成式表单，"模型未触发/schema 漂移"两条 SKIP 分支不可达，故它只证明"桩给出的表单被产品链路
-#   正确消费"，不证明"模型服从率"。真模型的 E2E 维持本地手动；
-#   真实模型证据线的归属见 M2 排期 T4（nightly 真 key job 评估项）。
-#   GF6 入参闸门用例在桩模式启用并进主计数，其非法 schema 由
-#   桩的 --violate-form-type（请求级，仅 GF6 提示词触发）构造保证 —— 故"桩模式零容忍"口径不变：
-#   GF6 的 SKIP 分支在桩下不可达（未产出即 FAIL），GFSKIP=0 仍由构造保证。
-# **脱敏扫描分口径** ——
-#   历史 blob 扫描（scan-history job）降级为**报告制非阻断**（命中照常全量输出 + 上传 artifact +
-#   step summary 标注，但 job 不让 CI 红；历史命中无法靠改工作树消除，改写历史需用户专项授权）；
-#   工作树口径的阻断面不变 = docs job（断言 ⑤ 命名纪律按 git ls-files 全量扫描；断言 ① 盘符路径
-#   只覆盖 4 个导航/口径入口文档）与 pre-commit（本机暂存区）—— 各 job 的门禁/报告属性见各自节头标注。
-#
-# A 期（选择性测试落地方案 §5.2/§5.3，2026-10-23）：**CI 按变更集跳 job**。
-#   - 新增 `changes` job 计算三面（backend/frontend/e2e）是否需要跑；backend/frontend/e2e 各加 `if:`；
-#     `docs` 与 `scan-history` 保持无条件（它们是"永远会跑"的必需检查）。
-#   - **只用 job 级 if，不启用 workflow 级 paths/paths-ignore**：paths 过滤会让检查停在 Pending，
-#     而 job 级 skip 会报 Success —— 后者才是真风险（假绿），靠末尾 `summary` job 显式写出
-#     "skipped 及原因"来对冲（§5.3）。
-#   - **跳过的 job 一律不作为 required check**；required 建议只设 `docs` + `summary`。
-#   - 被选中执行的后端/前端 job **仍是全量**（CI 不使用测试选择器，§5.1 L3）。
+# 门禁组成：
+#   - changes：按事件与变更文件计算 backend/frontend/e2e 三面，分类规则唯一取数点 =
+#     scripts/ci/changed-files.mjs；backend/frontend/e2e 只在对应面命中时执行（执行即全量，
+#     CI 不使用测试选择器），跳过的 job 由 summary 写出原因（job 级 skip 会报 Success，不能当成通过）。
+#   - docs / redis-guard / scan-history：无条件执行。docs 与 redis-guard 阻断；scan-history
+#     只报告历史 blob 命中（改写历史需用户专项授权），扫描器未完成才让 job 红。
+#   - summary：逐 job 记录 result；任一失败、结果未知或变更集输出为空即红（防假绿）。
+# 不用 workflow 级 paths/paths-ignore：paths 过滤会让检查停在 Pending；跳过的 job 也不作为
+#   required check，建议 required 只设 docs + summary。
+# E2E 口径：CI 内 GFSKIP=0 由构造保证——桩按路由表下发"生成式表单"，"模型未触发/schema 漂移"
+#   两条 SKIP 分支不可达；GF6 在桩模式启用并计入主计数，其非法 schema 由桩的 --violate-form-type
+#   （请求级、仅 GF6 提示词触发）构造，未产出即 FAIL。它只证明"桩给出的表单被产品链路正确消费"，
+#   不证明模型服从率；真模型 E2E 见 e2e-real.yml。
+# 脱敏口径：工作树阻断面在 docs（断言 ⑤ 命名纪律按 git ls-files 全量；断言 ① 盘符路径只覆盖
+#   4 个导航/口径入口文档）与 pre-commit（本机暂存区）。
 on:
   push:
     branches: [main]
@@ -35,13 +27,13 @@ permissions:
 
 jobs:
   # ============================================================
-  # 变更集计算（A 期：CI 按变更集跳 job，设计稿 §5.2 / §7.1）
-  #   - 分类规则**唯一取数点** = scripts/ci/changed-files.mjs 的 RULES 表；workflow 内不重复写路径
-  #     模式，避免"两处规则漂移"。规则自检（--self-check）在本 job 先跑：规则被改窄/改错在这里先红。
-  #   - diff 基准按事件区分（§5.2 原文）：pull_request 用 github.event.pull_request.base.sha；
-  #     push 用 **github.event.before**（推送前一个提交）——不写这条，push 到 main 时基准会算错，
-  #     进而跳过本该跑的 job。before 为空/全零（新分支、强推）或本地不可解析 ⇒ **全跑**。
-  #   - 输出为空（本 job 红/被取消）时 summary job 必须红：空字符串会被误读成"无改动"（§5.3 第三行）。
+  # 变更集计算（决定 backend/frontend/e2e 是否执行）
+  #   - 分类规则唯一取数点 = scripts/ci/changed-files.mjs 的 RULES 表；workflow 内不重复写路径
+  #     模式，避免规则漂移。规则自检（--self-check）先跑：规则被改窄/改错在本 job 先红。
+  #   - diff 基准按事件区分：pull_request 用 github.event.pull_request.base.sha；
+  #     push 用 github.event.before（推送前一个提交）。before 为空/全零（新分支、强推）或
+  #     不可解析 ⇒ 全跑。
+  #   - 输出为空（本 job 红/被取消）时 summary 必须红：空字符串会被误读成"无改动"。
   # ============================================================
   changes:
     name: 变更集计算（决定 backend/frontend/e2e 是否执行）
@@ -63,7 +55,7 @@ jobs:
           # （PR 的 base.sha 因 merge commit 的父提交可达而通常可解析，但不依赖这一点）。
           fetch-depth: 0
 
-      # 与全仓 actions 主版本口径一致：不依赖 runner 镜像预装 node 的偶然可用性。
+      # ci.yml 内 actions 统一取 v5；显式安装 Node，不依赖 runner 镜像预装版本。
       - name: 安装 Node 22
         uses: actions/setup-node@v5
         with:
@@ -92,8 +84,8 @@ jobs:
 
   backend:
     name: 后端编译与单测
-    # A 期（§5.2）：变更集不含后端面则整 job 跳过。**跳过会报 Success**，故原因由 summary job
-    #   显式写出（§5.3），且本 job 不作为 required check。
+    # 变更集不含后端面则整 job 跳过。跳过会报 Success，故原因由 summary 显式写出，
+    #   且本 job 不作为 required check。
     needs: [changes]
     if: ${{ needs.changes.outputs.backend == 'true' }}
     # 用例形态：以 @SpringBootTest（真实 Spring 上下文 + H2 内存库 + Flyway 迁移）为主，
@@ -120,7 +112,7 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
-      # 用例数随棒次增长（计数随测试演进，以 mvn test 输出为准），故步骤名不再写死数字。
+      # 用例数以 mvn test 输出为准，步骤名不写死数字。
       # JaCoCo（backend/pom.xml）：prepare-agent 在 initialize 注入，report 绑 test 阶段 ⇒
       #   本步骤结束时 target/site/jacoco/{jacoco.xml,index.html} 已产出（只观测，无阈值，不改红绿）。
       - name: 编译并运行单测（mvn test，全量用例）
@@ -154,8 +146,8 @@ jobs:
           if-no-files-found: warn
 
   # ============================================================
-  # Redis Cluster / 5.0 安全守卫（Cluster 迁移专项 §十 批次 4）
-  #   - 无条件执行、零依赖、秒级：只 grep backend/src/main 的 Redis 调用形态与配置面。
+  # Redis Cluster / 5.0 安全守卫
+  #   - 无条件执行、零依赖、秒级：扫描 backend/src/main 的 Redis 调用形态与配置面。
   #   - 禁止项：database: / SELECT / KEYS / FLUSHDB / FLUSHALL / SCAN。
   #   - 脚本先跑 --self-check（命中样例 + SQL / runner.scan(true) / 小写 select 反例），
   #     规则被改窄或改宽都在这里先红，避免"守卫绿着但什么都没查"。
@@ -180,7 +172,7 @@ jobs:
 
   frontend:
     name: 前端类型检查与构建
-    # A 期（§5.2）：变更集不含前端面则跳过（原因同 backend：由 summary job 写出）。
+    # 变更集不含前端面则跳过（原因由 summary 写出）。
     needs: [changes]
     if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
@@ -219,10 +211,10 @@ jobs:
         run: yarn build
 
   # ============================================================
-  # E2E 全流程（M2-T1.2）：路线 a —— services:redis 容器 + 本机桩上游，零密钥、零外网。
+  # E2E 全流程：services:redis 容器 + 本机桩上游，零密钥、零外网。
   #   - 阻塞门禁：push→main 与 pull_request→main 均触发（桩的确定性支撑）
-  #   - needs: backend：后端单测红时不浪费 E2E 机时。A 期起还多一道门：job 级 if
-  #     （`needs.backend.result == 'success'` + 变更集 e2e 面），见 e2e 节头。
+  #   - needs: backend：后端单测红时不浪费 E2E 机时；job 级 if 还要求
+  #     needs.backend.result == 'success' 且变更集命中 e2e 面。
   #   - AI_API_KEY 是固定占位串而非密钥：后端可用性判据只看 key 是否非空（AiAvailability），
   #     故 workflow 内不存在任何仓库密钥引用
   #   - 跑的是**打包 jar**而非 mvn spring-boot:run：stdout 可整条重定向给 -BackendLog，
@@ -231,35 +223,31 @@ jobs:
   #   - 证据目录取 backend/target/e2e-artifacts：target 已被 .gitignore 排除，
   #     故 job 结束后 git status --porcelain 仍为空（验收 #5）；且路径在 workspace 内，
   #     满足 upload-artifact 只能归档 workspace 内文件的限制
-  #   - T3-9（A17）：redis service 显式 --maxmemory-policy noeviction ——
+  #   - redis service 显式 --maxmemory-policy noeviction ——
   #     AI 键（ai:run/ai:events/ai:seq）"宁报错不丢帧"：淘汰策略一旦生效，归档帧会无声消失
   #     （回放少帧 = seq 洞）。与本地 Memurai 的 CONFIG SET 实跑口径一致。
   #     该参数是 redis-server 的服务端参数，只能写在 services.redis.command：runner 会把
   #     command 追加在镜像名之后（docker create redis:7.2.16 --maxmemory-policy noeviction），
   #     由官方镜像 entrypoint 兜底成 redis-server 参数；services.redis.options 只接受
   #     docker create 参数，混入会以 exit 125 使「Initialize containers」直接失败
-  #     （2026-10-09 实证：命令行含该 flag 即 exit 125）。
-  #   - **限流不在 E2E 覆盖面，由单测覆盖**
-  #     （AiRateLimiterTest 锁滑动窗口语义与降级；AiControllerChatGateTest 锁 20/21、429 形状与
-  #     归一化/长度闸）。E2E 的后端启动参数因此把 app.ai.limit.* 显式抬到实际不可达量级
-  #     （session 200/分、ip 2000/分），使本 job 的失败只归因于产品，而不是"用例数增长后撞限流"。
-  #   - 依赖合规（2026-10-22）：镜像 tag **钉到 `7.2.16`**，不再浮动。理由 = Redis 自 7.4 起
+  #     （实测：命令行含该 flag 即 exit 125）。
+  #   - **应用级限流已移除**：AiRateLimiterRemovedTest 锁限流类/字段不存在；
+  #     AiControllerChatGateTest 锁长度闸/归一化闸，不再有 429/RATE_LIMITED。
+  #     启动参数中的 app.ai.limit.* 为遗留项，另批清理；本批保持命令行不变。
+  #   - 依赖合规：镜像 tag 钉到 `7.2.16`，不浮动。理由 = Redis 自 7.4 起
   #     由 BSD-3-Clause 改为 `RSALv2 OR SSPLv1` 双许可，浮动 tag `7` 会把 ≥7.4 的镜像拉进 CI
-  #     环境；`7.2.16` 是 7.2.x（最后一个 BSD-3-Clause 线）的最新补丁号（Docker Hub 复核
-  #     2026-10-22）。升 tag 前须先确认目标版本许可未换。
+  #     环境；`7.2.16` 是 7.2.x（最后一个 BSD-3-Clause 线）的最新补丁号（Docker Hub 复核）。
+  #     升 tag 前须先确认目标版本许可未换。
   # ============================================================
   e2e:
     name: E2E 全流程（35 用例 · 桩上游 + redis）
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # A 期（§5.2 + 验收④）：
-    #   ① `!cancelled()` 是**状态函数**，出现在 if 里就会关掉 needs 的隐式 success 检查
-    #      （GitHub 口径：if 含状态函数后，作业不再自动要求 needs 成功）—— 因此 backend 的结果必须
-    #      **显式**写进条件，否则"backend 必红"的演练里 e2e 仍会启动，白跑 25 分钟（验收④不成立），
-    #      docs-only PR 上 e2e 也会因 backend **skipped** 而误启动（验收①被破坏）。
-    #      设计稿 §5.2 的示例 `!cancelled() && needs.changes.outputs.e2e == 'true'` 缺这一项，
-    #      照抄不满足验收④；此处补 `needs.backend.result == 'success'`。
-    #   ② `!cancelled()` 而非 `always()`：workflow 被取消时不应再拉起 e2e（官方推荐的替换式）。
+    # ① `!cancelled()` 是状态函数，出现在 if 里会关掉 needs 的隐式 success 检查
+    #    （GitHub 口径：if 含状态函数后，作业不再自动要求 needs 成功）—— 因此 backend 的结果
+    #    必须显式写进条件，否则 backend 必红时 e2e 仍会启动，docs-only PR 上 e2e 也会因
+    #    backend skipped 而误启动。
+    # ② `!cancelled()` 而非 `always()`：workflow 被取消时不再拉起 e2e。
     needs: [changes, backend]
     if: ${{ !cancelled() && needs.backend.result == 'success' && needs.changes.outputs.e2e == 'true' }}
     env:
@@ -288,8 +276,7 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
-      # 固定 Node 版本：桩是纯 ESM 零依赖单文件，但不应依赖 runner 镜像预装版本的
-      # 偶然可用性（R7 镜像迁移风险）——与全仓 actions 主版本口径一致。
+      # 固定 Node 版本：桩是纯 ESM 零依赖单文件，但不应依赖 runner 镜像预装版本。
       - name: 安装 Node 22
         uses: actions/setup-node@v5
         with:
@@ -330,11 +317,9 @@ jobs:
           curl -sS -m 5 http://127.0.0.1:18399/probe
 
       - name: 启动后端（占位 key + 桩上游 + 工作目录在仓库外）
-        # 安全防护批①（裁决 I3，2026-10-21）：**限流不在 E2E 覆盖面，由单测覆盖**
-        #   （AiRateLimiterTest 锁窗口语义、AiControllerChatGateTest 锁 20/21 与 429 形状）。
-        #   E2E 只关心"对话链路不回归"，而 /chat 共 21 次、限流默认 60 次/分/IP —— 本可跑通，
-        #   但一旦将来用例数增长或同机并跑，就会以 429 变成"看似产品坏"的假红。
-        #   故显式抬高到实际不可达的量级（会话 200/分、IP 2000/分），让 E2E 的失败只归因于产品。
+        # 应用级限流已移除（AiRateLimiterRemovedTest 锁不存在；AiControllerChatGateTest 锁
+        #   长度/归一化闸，不再有 429）。下方 app.ai.limit.* 启动参数为遗留项，另批清理，
+        #   本批保持原命令行不变。
         working-directory: ${{ github.workspace }}
         run: |
           mkdir -p "$RUNNER_TEMP/e2e-run"
@@ -369,7 +354,8 @@ jobs:
           echo "::error::后端 90s 内未就绪（/api/ai/health 未同时满足 available 与 redis.available）"
           tail -n 80 backend/target/e2e-artifacts/boot.log
           exit 1
-      # T12-E#8：health 双 true 只证明 AI 链路可用，不证明种子已提交（seedIfAbsent 带 @Transactional，日志行早于提交），故以 TC1 判据轮询。
+      # health 双 true 只证明 AI 链路可用，不证明种子已提交（seedIfAbsent 带 @Transactional，
+      # 日志行早于提交），故以 TC1 判据轮询。
       - name: 种子就绪等待（/api/definitions 的 data 长度 ≥ 15）
         working-directory: ${{ github.workspace }}
         run: |
@@ -396,9 +382,8 @@ jobs:
 
       # 失败归因三件套：boot.log（产品日志）+ stub/req-*.json（桩收到的原请求与判定）+ gfc-*（脚本实收帧）。
       # 与"CI 运行日志不归档"的对象不同（那是匿名取作业日志需 admin 权限），不构成翻案。
-      # 版本核对（2026-10-08）：本仓其余 actions 一律取 v5（仓库现行 major 口径，设计草案 §2.1），
-      #   故此处也取 v5；upload-artifact 自身的最新 major 是 v7（v1/v2/v3 已弃用，v5 不在其列），
-      #   若要跟随该 action 自身最新 major，只改这一行即可。
+      # ci.yml 内 actions 统一取 v5（e2e-real.yml 的 actions/cache@v4 是例外）；
+      # 若要跟随 upload-artifact 自身最新 major，只改这一行。
       - name: 归档证据（失败也归档，保留 7 天）
         if: always()
         uses: actions/upload-artifact@v5
@@ -418,7 +403,7 @@ jobs:
           done
 
   # ============================================================
-  # 文档一致性 + 统一开发规范审查记录门禁（DOC#5 / M2 排期条目 18；M2-T4 T4-7a-2 接线）
+  # 文档一致性 + 统一开发规范审查记录门禁
   #   **本 job = 阻断门禁**（含工作树口径的阻断面：断言 ⑤ 命名纪律按 `git ls-files` 全量逐文件；
   #   统一规范按 base..head 逐提交核对全变更指纹和新增审查记录，不把历史确认或未执行检查当成通过。
   #   断言 ① 盘符路径只覆盖 4 个导航/口径入口文档 —— 与"历史 blob 扫描"的报告制口径相区分，见 scan-history job）。
@@ -451,7 +436,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.before }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -470,31 +455,25 @@ jobs:
           # PR 必须检查真实 head，不检查无审查记录的自动 merge 提交。
           node scripts/ci/check-d6-sync.mjs --standards --base "$base" --head "$head"
 
-      # i18n S7-③（批3二）：残留中文扫描。**报告制**（脚本默认不阻断）——
-      # 现网仍有上千行（语言包未覆盖的业务/模型侧文案）⇒ 按 L-49 口径「只能最后一个开闸」。
+      # i18n 残留中文扫描：**报告制**（脚本默认不阻断）——语言包尚未覆盖全部业务/模型侧文案。
       # 收口动作 = 把本步骤改成 `--strict`（棘轮：超 scripts/ci/i18n-residue-baseline.json 即红）。
       - name: i18n 残留中文扫描（报告制，不阻断）
         run: node scripts/ci/check-i18n-residue.mjs
 
   # ============================================================
-  # 全历史脱敏扫描（DC-08 兜底；M2-T4 T4-7a-3 接线）
+  # 全历史脱敏扫描（DC-08 兜底）
   #   scripts/githooks/scan-history.sh 扫 git rev-list --objects --all 可达的全部唯一 blob
   #   （含历史版本中被改掉/删掉的内容），与 pre-commit 共用 scan-lib.sh 的 SECRET/PATH/USER 规则。
   #
-  #   ★ 口径｜**本 job = 报告制，不计门禁**：
-  #     - 首跑实测：工作树/暂存区口径 0 命中，但**历史 blob** 有 278 处 PATH 命中（CI 模拟口径）。
-  #     - ★ 两口径换算（勿混读）：278 = CI 模拟时点实测（施工报告 §14#1；其 USER 规则未生效，含仅存于
-  #       历史的 9 个路径）；302 = 当前 HEAD 全量实跑（302 处 / 40 个历史路径
-  #       = 278 PATH + 24 USER，其中 10 个路径仅存于历史、不在工作树）。
-  #     - 历史内容删不掉 —— 唯一手段是历史改写（filter-repo/BFG + 凭据轮换评估），该专项需用户专项授权
-  #       → 本周期不动，已在排期去向表登记为观察项。
-  #     - 故"命中"（脚本退出码 1）**不使本 job 红**：报告全量输出、上传 artifact、写 step summary，
-  #       另留 `::warning::` 标注；而"扫描器未完成"（退出码 2 = 环境/参数错误，非命中）仍为红
-  #       —— 那是门禁失效而非命中，不能静默放过。
-  #     - **工作树口径的阻断面不在本 job**：由 `docs` job（断言 ⑤ 命名纪律按 `git ls-files` 全量；
-  #       断言 ① 盘符路径只覆盖 4 个导航/口径入口文档）与 `pre-commit`（本机暂存区）承担，二者保持阻断（口径未削弱）。
-  #     - 独立 job、不 needs、不阻塞主路径；触发面随 workflow 现有 push(main) + pull_request
-  #       （脱敏是入库前纪律，PR 仍要留证）；fetch-depth: 0 保证 rev-list --all 拿到完整历史。
+  #   本 job = 报告制，不计门禁：
+  #     - 命中（退出码 1）不使 job 红：报告全量输出、上传 artifact、写 step summary，并留
+  #       ::warning:: 标注。历史内容只能靠历史改写（filter-repo/BFG + 凭据轮换评估）消除，
+  #       该专项需用户授权，本周期不动。
+  #     - 扫描器未完成（退出码 2 = 环境/参数错误，非命中）仍为红：那是门禁失效，不能静默放过。
+  #     - 工作树口径的阻断面在 docs job（断言 ⑤ 命名纪律按 git ls-files 全量；断言 ① 盘符路径
+  #       只覆盖 4 个导航/口径入口文档）与 pre-commit（本机暂存区），二者保持阻断。
+  #     - 独立 job、不 needs、不阻塞主路径；触发面随 workflow 的 push(main) + pull_request，
+  #       fetch-depth: 0 保证 rev-list --all 拿到完整历史。
   # ============================================================
   scan-history:
     name: 全历史脱敏扫描（报告制 · 不计门禁）
@@ -556,13 +535,13 @@ jobs:
           if-no-files-found: warn
 
   # ============================================================
-  # 门禁汇总（A 期防假绿，设计稿 §5.3）
-  #   - **本 job 必须无条件执行**（`!cancelled()`）：职责就是"把 skipped 与原因写出来"。
-  #     若它也带 `if: success()`，上游一红它就跟着跳过，汇总就变成永远绿（§5.3 第二行）。
+  # 门禁汇总（防假绿）
+  #   - 本 job 必须无条件执行（`!cancelled()`）：职责是把 skipped 与原因写出来。若它也带
+  #     `if: success()`，上游一红它就跟着跳过，汇总就变成永远绿。
   #     `!cancelled()` 是状态函数 ⇒ needs 的隐式 success 检查被关掉，恰好是本 job 要的语义：
   #     上游红/跳都要进来如实记账，再自己判红。
   #   - 上游任一 job 红 ⇒ 本 job 红（逐个 `needs.*.result` 判定），不指望"被跳过的 job 报 Success"。
-  #   - `changes` 输出为空（该 job 红/取消）⇒ 直接红：空串不得当成"无改动"（§5.3 第三行）。
+  #   - `changes` 输出为空（该 job 红/取消）⇒ 直接红：空串不得当成"无改动"。
   #   - **required check 只建议设 `docs` + 本 job**（二者永远会跑）；backend/frontend/e2e 被跳过
   #     后会报 Success，设成 required 只会在"该跑没跑"时给绿灯。
   #   - `scan-history` 是报告制（历史命中不使它红），此处只区分"扫描器未完成"（failure ⇒ 红）。

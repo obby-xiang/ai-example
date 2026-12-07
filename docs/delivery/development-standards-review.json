@@ -30196,6 +30196,72 @@
           "reason": "3 个文档逐 hunk 复核并记录，standards 记录与暂存内容指纹一致；纯文档变更不执行编译，真实服务/接口/Redis 运行 NOT_RUN，未伪造 PASS。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:eeabbe904a8453850042bfb0c1495dfaf8ce323e28718c4f1a426f98563d6fd2",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D01 最终 diff（3 个 workflow，354 行，与 diff/scripts-D01.diff 逐字一致）：ci.yml 把 docs job 的 PUSH_BEFORE_SHA 由无效 github.before 改为 github.event.before，并清理与现行行为不符的批次/日期/历史计数注释；e2e-real.yml 不再回显可能指向内网的 AI_BASE_URL，并把步数注释纠正为 11 步；redis-5-smoke.yml 只修正 actions 版本注释。PyYAML 结构对比显示仅有 2 处语义差异：docs 的 PUSH_BEFORE_SHA 与 e2e-real 的注入自检 run；触发分支、job 依赖、permissions、concurrency、timeout、端口、Redis 镜像 tag、归档保留期与测试命令均未变。.gitignore、cluster-3node.yml、nightly.yml 只读复核未改。DeepSeek 独立复审最终 APPROVED；K3 agent-1546 最终 Approved；GitHub Actions 实际运行 NOT_RUN，未把静态解析写成 CI 通过。",
+      "reviewedAt": "2026-12-07T17:28:23+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3 agent-1546 最终 Approved",
+      "specChanges": [
+        {
+          "change": "ci.yml 的 docs job 在 push 事件下使用 github.event.before 作为 PUSH_BEFORE_SHA，替代不存在的 github.before。",
+          "reason": "github 上下文没有 before 属性，未定义属性求值为空串；docs job 收到空 base 后按既有逻辑 exit 2，导致 push 上的统一规范门禁无法取得可靠基准。",
+          "impact": "push 的 docs job 恢复可靠 base；空/全零 base 仍失败关闭，PR 仍使用 base.sha/head.sha；构建、测试、job 选择、权限、超时与端口不变。"
+        },
+        {
+          "change": "e2e-real.yml 的注入面自检不再打印 AI_BASE_URL 的值，只输出「已注入」或「<unset>」。",
+          "reason": "AI_BASE_URL 可能指向内网端点，原样写入 CI 日志会泄露服务器内部地址。",
+          "impact": "日志不再包含端点值；AI_API_KEY 非空断言、AI_MODEL 输出、secret/vars 注入方式、Playwright 命令与服务配置不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "status": "checked",
+          "reason": "逐 hunk 复核：唯一 YAML 语义变更是 jobs.docs.steps PUSH_BEFORE_SHA 的 github.before→github.event.before；其余为文件头/changes/backend/frontend/redis-guard/e2e/docs/scan-history/summary 注释清理，删除 S5.d、M2-T1.2、A 期、T3-9、T12-E#8、DOC#5、S7-③ 等过程编号与历史计数，保留 GFSKIP=0、GF6、scan-history 退出码、required check、noeviction/exit 125 等约束；8 个 job、触发、权限、needs、timeout、Redis tag 7.2.16 未变。"
+        },
+        {
+          "path": ".github/workflows/e2e-real.yml",
+          "status": "checked",
+          "reason": "逐 hunk 复核：注入面自检的 AI_BASE_URL 输出改为只写是否注入，保留 AI_API_KEY 非空断言与 AI_MODEL 输出；步数注释由 9 步纠正为 11 步；PyYAML 结构对比仅 /jobs/e2e-real/steps/8/run 一处语义差异，Playwright 命令、secret 注入、services、permissions、timeout 未变。"
+        },
+        {
+          "path": ".github/workflows/redis-5-smoke.yml",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 2 行注释：把 actions 版本口径改为「本 workflow 与 ci.yml 统一 v5，e2e-real 的 actions/cache@v4 为例外」；PyYAML 结构差异为 0，workflow_dispatch、permissions、concurrency、bash -n、redis:5.0.14 断言与 14 天归档均未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未改 action 主版本、Redis 镜像 tag 或任何包；checkout/setup/upload 仍为 v5，Redis 仍为 7.2.16，仅修正与这些事实不一致的注释。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批只改 GitHub Actions YAML，无 Java/前端源码、record、Lombok、集合访问或方法规模变化；按 brief 不执行 IDEA Reformat。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "e2e-real 的 AI_BASE_URL 不再写入 CI 日志，避免输出可能为内网的端点；未新增密钥、原始报文、凭据或异常体输出；AI_MODEL 为模型名，保留排障价值；错误提示仍只写 Environment 名称与 secret 名称。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见业务文案；workflow 的 job 名称与运行输出文案未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改应用 API/SSE 协议、Redis key/TTL、模型并发上限或状态机；workflow 的触发分支、job 依赖、permissions、concurrency、timeout、端口、Redis service command 与镜像 tag 均保持不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或 JSON 帧解析；本次仅 CI YAML 注释、上下文变量与日志脱敏。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 独立复审最终 APPROVED；K3 agent-1546 最终 Approved；最终 diff 与已审 scripts-D01.diff 逐字一致；实际执行 git diff --check、PyYAML 解析与 HEAD/工作区结构递归对比，语义差异仅 PUSH_BEFORE_SHA 与注入自检 run；端点不回显用 shell 片段验证；GitHub Actions 实际运行、真实 Environment secrets/vars 与 actionlint 均 NOT_RUN，未写成通过。"
+        }
+      }
     }
   ]
 }
