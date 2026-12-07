@@ -12,11 +12,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -293,7 +295,7 @@ public class SessionPurgePendingStore {
 
     private final AiProperties properties;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public SessionPurgePendingStore(StringRedisTemplate redis, AiProperties properties) {
         this.redis = redis;
         this.properties = properties;
@@ -482,7 +484,7 @@ public class SessionPurgePendingStore {
             return null;
         }
         if (value instanceof byte[] bytes) {
-            return org.apache.commons.codec.binary.StringUtils.newStringUtf8(bytes);
+            return new String(bytes, StandardCharsets.UTF_8);
         }
         return String.valueOf(value);
     }
@@ -671,7 +673,7 @@ public class SessionPurgePendingStore {
         }
         if (pending.nextAtMs() > nowMs) {
             if (pending.attempts() >= MAX_AUTO_ATTEMPTS) {
-                // 已耗尽的台账：durable 事实保留，但不再占全局发现面（C-37）。
+                // 已耗尽的台账：durable 事实保留，但不再占全局发现面。
                 // 这条分支兜住"退役时 ZREM 失败 / 并发重新 ZADD"的残留成员；
                 // 手工 DELETE 经 register 会把它重置为 now 并重新写回。
                 removeDueMember(member);
@@ -708,14 +710,14 @@ public class SessionPurgePendingStore {
     }
 
     /**
-     * <b>fix4：把"删除主体已完成"的台账改排成一次记忆面复核</b>（owner-CAS，<b>复核阶段重开自己的有界预算</b>）。
+     * <b>把"删除主体已完成"的台账改排成一次记忆面复核</b>（owner-CAS，<b>复核阶段重开自己的有界预算</b>）。
      *
      * <p>为什么必须保留台账而不是直接 {@code complete}：写者在 RENAME 生效后、复检完成前 crash 时，
      * 那份历史会留在 {@code chat:mem:*} 上，而销毁侧已经报过 complete —— 没有台账就没有任何人
      * 会再清它。排程一次短期复核把"事后补偿"接到既有 runner 上，失败沿用
      * {@link #recordFailure} 的有限退避与 {@code MAX_ATTEMPTS}（耗尽后只重排、不再自动执行）。
      *
-     * <p><b>fix5：{@code attempts} 从 0 重开</b>。删除主体与"记忆复核"是两个阶段：主体可能已经耗光
+     * <p><b>{@code attempts} 从 0 重开</b>。删除主体与"记忆复核"是两个阶段：主体可能已经耗光
      * 自动尝试（deferred / Redis 抖动）之后，才被一次手动 {@code DELETE} 做成；若沿用旧计数，
      * {@code SessionPurgeRetryRunner#runOnce} 的 {@code attempts >= MAX_ATTEMPTS} 短路排在复核分支
      * <b>之前</b> —— 复核一次都跑不到，崩溃残留只能等记忆键自身 TTL，pending/守卫/到期项在停止活动后到期。
@@ -735,7 +737,7 @@ public class SessionPurgePendingStore {
         if (pending == null || !purgeId.equals(pending.purgeId())) {
             return false;
         }
-        // fix5：复核是新阶段 —— 预算从 0 起；沿用主体阶段的旧计数会被 MAX_ATTEMPTS 短路在复核分支之前。
+        // 复核是新阶段 —— 预算从 0 起；沿用主体阶段的旧计数会被 MAX_ATTEMPTS 短路在复核分支之前。
         String key = pending.key();
         Pending next = new Pending(sessionId, purgeId, pending.requestedBy(), 0, verifyAtMs,
                 pending.createdAtMs(), pending.lastError(), verifyAtMs, pending.tenantId(), pending.userId(), pending.executionOwner(), pending.executionEpoch(), pending.leaseExpiresAtMs(),
@@ -755,7 +757,7 @@ public class SessionPurgePendingStore {
     /**
      * 记录一次失败并退避（purgeId 条件；旧重试不得改写新 pending）。
      *
-     * <p><b>fix4</b>：复核失败必须保留 {@code verifyAtMs} —— 否则下一次到点会退化成"整轮 retry"
+     * <p>复核失败必须保留 {@code verifyAtMs} —— 否则下一次到点会退化成"整轮 retry"
      * （再删一遍会话数据），而本意只是记忆面复核。
      *
      * @return true = 本条 pending 仍归该 purgeId 且已更新
@@ -835,7 +837,7 @@ public class SessionPurgePendingStore {
     }
 
     /**
-     * <b>耗尽项退役</b>：把 durable 台账推到有界未来，并<b>摘掉全局 due 成员</b>（C-37）。
+     * <b>耗尽项退役</b>：把 durable 台账推到有界未来，并<b>摘掉全局 due 成员</b>。
      *
      * <p>为什么只摘发现项、<b>不</b>删台账：pending 同时是守卫的一部分（{@code SessionPurgeGuard#isArmed}
      * 读它）和"这次销毁到底做没做成"的 durable 事实。删它等于把一次<b>没做成</b>的销毁伪装成完成，
@@ -908,7 +910,7 @@ public class SessionPurgePendingStore {
      * 到期项补回发现面；已退役（耗尽）的记录保持摘除，<b>不二次 ZREM、也绝不重新 ZADD</b>。
      *
      * <p>为什么不能无条件按 {@code latest.nextAtMs} 补回：CAS 失败最常见的原因就是"另一个实例刚把同一条
-     * 台账退役了"，对方的 {@code nextAt} 是长未来，照它补回等于把刚摘掉的成员原样放回去（C-37 复现）。
+     * 台账退役了"，对方的 {@code nextAt} 是长未来，照它补回等于把刚摘掉的成员原样放回去。
      * 反之，手工 DELETE 把同一 purgeId 重置成 {@code attempts=0 / nextAt=now} 时，必须立刻补回，
      * 否则用户的手工恢复会卡到下一次登记。
      */
@@ -941,7 +943,7 @@ public class SessionPurgePendingStore {
      * 才把到期项补回；仍是退役态则保持摘除。
      *
      * <p>为什么不能无条件补回：退役的 nextAt 是"长未来"，照它补回等于把刚摘掉的成员又放回去
-     * （C-37 原样复现）。手工 DELETE 的 nextAt 是 now、新台账的 purgeId 不同，两者都会在这里重排。
+     * （手工 DELETE 的 nextAt 是 now、新台账的 purgeId 不同，两者都会在这里重排）。
      *
      * <p>退役态<b>只返回、不再 ZREM</b>：调用方在进入本方法前已经摘过一次；这里再摘会误删
      * 重读之后并发手工 {@link #register} 刚补回的到期项。
@@ -961,7 +963,7 @@ public class SessionPurgePendingStore {
             return;
         }
         // "仍是退役态"的判据不比较具体 nextAt：并发另一实例退役同一台账时会取不同的 nowMs，
-        // 按值比较会把刚摘掉的成员又按未来分数放回去（C-37 原样复现）。耗尽即退役态。
+        // 按值比较会把刚摘掉的成员又按未来分数放回去。耗尽即退役态。
         // 也不再要求 nextAt 在未来：并发的失败记录可能把 nextAt 留在过去，耗尽记录同样不该回到发现面。
         boolean stillRetired = purgeId.equals(latest.purgeId()) && latest.attempts() >= MAX_AUTO_ATTEMPTS;
         if (stillRetired) {

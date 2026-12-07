@@ -1,10 +1,10 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit;
  * purgeId 加竖线的前缀完全一致时移除两个标记，保留锚点其他字段和剩余 TTL，旧 owner 不得清除新 owner。
  * 正常完成后由 {@link #retainOrArmIfOwner} 进入有限保留期；完成后的保留守卫不被历史查询续期。
  *
- * <h2>身份隔离（2026-10-30）</h2>
+ * <h2>身份隔离</h2>
  * 守卫键 = {@code ai:purge:guard:<tenantId>:<userId>:<sessionId>}，pending 键同口径
  * （{@link TenantKeyScope}）。跨租户/跨用户即使 sessionId 相同，也<b>不是同一个墓碑</b>：
  * 一个身份的销毁不会让另一个身份的写回被拒，也不会被另一个身份的 pending 误判成"已销毁"。
@@ -49,10 +49,10 @@ import java.util.concurrent.TimeUnit;
  *
  * <h2>失败口径：销毁场景 fail-closed</h2>
  * {@link #isArmed(String)} 读失败<b>不再</b>返回 {@code false}，而是抛出
- * {@link com.example.configmgr.common.AiStateUnavailableException}：
+ * {@link AiStateUnavailableException}：
  * "读不出来"不等于"没装守卫"。若按未装守卫放行，正在收尾的旧轮/历史写口就可能在本会话
  * 刚被销毁后把数据写回来 —— 这正是守卫要防的事。抛出让写口<b>拒绝本次写入</b>，
- * 调用方（记忆收敛会吞掉并 WARN；历史写口按 agent-39 的约定不吞）自行决定可观测性，
+ * 调用方（记忆收敛会吞掉并 WARN；历史写口不吞）自行决定可观测性，
  * 但没有任何一条路径能在守卫状态不可知时"悄悄复活"数据。
  * 销毁流程自己的 {@link #arm(String, String, Duration)} 失败仍如实抛出，由服务中止删除
  * （见 {@code AiSessionPurgeService} 的"先装守卫、再删数据"顺序）；{@code disarmQuietly}
@@ -122,7 +122,7 @@ public class SessionPurgeGuard {
     private final StringRedisTemplate redis;
 
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public SessionPurgeGuard(StringRedisTemplate redis) {
         this.redis = redis;
     }
@@ -190,7 +190,7 @@ public class SessionPurgeGuard {
             }
             return anchor;
         } catch (Exception ex) {
-            throw new com.example.configmgr.common.AiStateUnavailableException(
+            throw new AiStateUnavailableException(
                     "Cannot read session anchor sessionId=" + sessionId, ex);
         }
     }
@@ -200,7 +200,7 @@ public class SessionPurgeGuard {
             Long remaining = this.redis.getExpire(key, TimeUnit.MILLISECONDS);
             return remaining == null || remaining <= 0L ? fallback : Duration.ofMillis(remaining);
         } catch (RuntimeException ex) {
-            throw new com.example.configmgr.common.AiStateUnavailableException("Cannot read session anchor TTL", ex);
+            throw new AiStateUnavailableException("Cannot read session anchor TTL", ex);
         }
     }
 
@@ -208,18 +208,18 @@ public class SessionPurgeGuard {
         try {
             this.redis.opsForValue().set(key, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(anchor), ttl);
         } catch (Exception ex) {
-            throw new com.example.configmgr.common.AiStateUnavailableException("Cannot write session anchor", ex);
+            throw new AiStateUnavailableException("Cannot write session anchor", ex);
         }
     }
 
     /**
      * 该会话是否处于"已销毁/正在销毁"状态。
      *
-     * @throws com.example.configmgr.common.AiStateUnavailableException 读失败：
-     *                                                                  <b>销毁场景 fail-closed</b> —— 不得当作"未装守卫"继续写回（见类注释）。
+     * @throws AiStateUnavailableException 读失败：
+     *                                     <b>销毁场景 fail-closed</b> —— 不得当作"未装守卫"继续写回（见类注释）。
      */
     public boolean isArmed(String sessionId) {
-        TenantUser identity = com.example.configmgr.ai.tenant.RequestContextUtils.require();
+        TenantUser identity = RequestContextUtils.require();
         return isArmed(sessionId, identity.tenantId(), identity.userId());
     }
 
@@ -246,7 +246,7 @@ public class SessionPurgeGuard {
             return purging.booleanValue();
         } catch (RuntimeException ex) {
             log.warn("Failed to read session purge guard sessionId={} (fail-closed)", sessionId, ex);
-            throw new com.example.configmgr.common.AiStateUnavailableException(
+            throw new AiStateUnavailableException(
                     "Cannot confirm session purge guard state (fail-closed) sessionId=" + sessionId, ex);
         }
     }
@@ -255,7 +255,7 @@ public class SessionPurgeGuard {
      * 删除全部完成后的守卫收尾：续/装有限保留期 TTL，且只允许当前 purgeId 的 owner 操作。
      *
      * @return true = 已续期/已装；false = 守卫已被另一个 purgeId 接管（旧重试不得改新守卫）
-     * @throws com.example.configmgr.common.AiStateUnavailableException Redis 不可用（不得 blind 继续）
+     * @throws AiStateUnavailableException Redis 不可用（不得 blind 继续）
      */
     public boolean retainOrArmIfOwner(String sessionId, String purgeId, String actor, Duration ttl) {
         return isRetainedOrArmedIfOwner(sessionId, purgeId, actor, ttl);
@@ -273,7 +273,7 @@ public class SessionPurgeGuard {
                     String.valueOf(effective.toMillis()));
             return result != null && result > 0L;
         } catch (RuntimeException ex) {
-            throw new com.example.configmgr.common.AiStateUnavailableException(
+            throw new AiStateUnavailableException(
                     "Failed to finalize session purge guard sessionId=" + sessionId, ex);
         }
     }

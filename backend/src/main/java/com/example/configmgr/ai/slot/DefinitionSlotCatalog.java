@@ -9,6 +9,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -28,7 +29,7 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
     private final DefinitionService definitionService;
 
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public DefinitionSlotCatalog(DefinitionService definitionService) {
         this.definitionService = definitionService;
     }
