@@ -60,322 +60,318 @@ import java.util.function.Consumer;
 @Slf4j
 public class StreamWatchdog implements AutoCloseable {
 
-		/**
-	 * 判定节拍（毫秒）：静默/段预算判定的分辨率，也是取消轮询的周期（两者共用同一常量）。
-	 */
-	public static final long TICK_MILLIS = 1000L;
+    /**
+     * 判定节拍（毫秒）：静默/段预算判定的分辨率，也是取消轮询的周期（两者共用同一常量）。
+     */
+    public static final long TICK_MILLIS = 1000L;
 
-	private final String runId;
+    private final String runId;
 
-	private final AiProperties.Resilience config;
+    private final AiProperties.Resilience config;
 
-	private final ToolActivityBeacon beacon;
+    private final ToolActivityBeacon beacon;
 
-	private final CancellationRegistry cancellations;
+    private final CancellationRegistry cancellations;
 
-	/**
-	 * 段起点的<b>播种值</b>，与单次 attempt 的上游静默起点分开。
-	 *
-	 * <p>语义变更（2026-10-21 决策看板 {@code :14}）：本参数以前是"轮开始"，现在只是
-	 * {@link ToolActivityBeacon#segmentStartedAtMs(String, long)} 的兜底 —— 真正的段锚点由信标持有，
-	 * 恢复点（决策/回灌/续跑）会在工具循环线程上把它前移。看门狗每拍重读一次，因此运行中的段重置
-	 * 立刻生效；attempt 重试不重置此值，也不会获得新的段预算。
-	 */
-	private final long segmentSeedAtMs;
+    /**
+     * 段起点的<b>播种值</b>，与单次 attempt 的上游静默起点分开。
+     *
+     * <p>语义变更（2026-10-21 决策看板 {@code :14}）：本参数以前是"轮开始"，现在只是
+     * {@link ToolActivityBeacon#segmentStartedAtMs(String, long)} 的兜底 —— 真正的段锚点由信标持有，
+     * 恢复点（决策/回灌/续跑）会在工具循环线程上把它前移。看门狗每拍重读一次，因此运行中的段重置
+     * 立刻生效；attempt 重试不重置此值，也不会获得新的段预算。
+     */
+    private final long segmentSeedAtMs;
 
-	private final Consumer<StreamViolationException> onViolation;
+    private final Consumer<StreamViolationException> onViolation;
 
-	private final AtomicLong lastUpstreamAtMs = new AtomicLong();
+    private final AtomicLong lastUpstreamAtMs = new AtomicLong();
 
-	private final AtomicInteger upstreamEvents = new AtomicInteger();
+    private final AtomicInteger upstreamEvents = new AtomicInteger();
 
-	private final AtomicBoolean fired = new AtomicBoolean();
+    private final AtomicBoolean fired = new AtomicBoolean();
 
-	private final AtomicInteger ticks = new AtomicInteger();
+    private final AtomicInteger ticks = new AtomicInteger();
 
-	private final AtomicReference<Disposable> subscription = new AtomicReference<>();
+    private final AtomicReference<Disposable> subscription = new AtomicReference<>();
 
-	private final AtomicReference<String> firedCode = new AtomicReference<>();
+    private final AtomicReference<String> firedCode = new AtomicReference<>();
 
-	private final AutoCloseable cancelListener;
+    private final AutoCloseable cancelListener;
 
-	private final ScheduledFuture<?> future;
+    private final ScheduledFuture<?> future;
 
-	/**
-	 * 取消轮询的<b>专用</b>调度器；{@code null} = 与判定节拍共用（测试/轻装配）。
-	 *
-	 * <p>生产装配（{@code aiCancelPoll}）下 1Hz 的 Redis 取消读跑在这里，判定节拍只读
-	 * {@link #lastCancelState}（T-01）；两者共用时没有第二条时间线，取消读内联在节拍里。
-	 */
-	private final ScheduledExecutorService cancelPollScheduler;
+    /**
+     * 取消轮询的<b>专用</b>调度器；{@code null} = 与判定节拍共用（测试/轻装配）。
+     *
+     * <p>生产装配（{@code aiCancelPoll}）下 1Hz 的 Redis 取消读跑在这里，判定节拍只读
+     * {@link #lastCancelState}（T-01）；两者共用时没有第二条时间线，取消读内联在节拍里。
+     */
+    private final ScheduledExecutorService cancelPollScheduler;
 
-		/**
-	 * 取消轮询的周期任务（仅独立调度器时存在；{@link #close()} 一并取消）。
-	 */
-	private final ScheduledFuture<?> cancelPollFuture;
+    /**
+     * 取消轮询的周期任务（仅独立调度器时存在；{@link #close()} 一并取消）。
+     */
+    private final ScheduledFuture<?> cancelPollFuture;
 
-	/**
-	 * 最近一次取消轮询看到的权威态（只由取消轮询线程写）。
-	 *
-	 * <p>初值 {@code UNKNOWN}：首拍之前判定节拍按"未取消 + 计数继续"处理（C2），
-	 * 不把"还没读"伪装成"未取消"以外的任何结论。
-	 */
-	private final AtomicReference<CancellationRegistry.CancelState> lastCancelState =
-			new AtomicReference<>(CancellationRegistry.CancelState.UNKNOWN);
+    /**
+     * 最近一次取消轮询看到的权威态（只由取消轮询线程写）。
+     *
+     * <p>初值 {@code UNKNOWN}：首拍之前判定节拍按"未取消 + 计数继续"处理（C2），
+     * 不把"还没读"伪装成"未取消"以外的任何结论。
+     */
+    private final AtomicReference<CancellationRegistry.CancelState> lastCancelState =
+            new AtomicReference<>(CancellationRegistry.CancelState.UNKNOWN);
 
-	/**
-	 * 建立时的本轮身份（看门狗节拍与取消轮询都跑在调度线程上，那里没有请求身份）。
-	 *
-	 * <p>{@code null} = 建立时就没有身份（旧轮次/轻装配面）—— 节拍照常工作，只是不建立作用域；
-	 * 任何需要身份的下游读取仍按 fail-closed 处理。
-	 */
-	private final TenantUser identity;
+    /**
+     * 建立时的本轮身份（看门狗节拍与取消轮询都跑在调度线程上，那里没有请求身份）。
+     *
+     * <p>{@code null} = 建立时就没有身份（旧轮次/轻装配面）—— 节拍照常工作，只是不建立作用域；
+     * 任何需要身份的下游读取仍按 fail-closed 处理。
+     */
+    private final TenantUser identity;
 
-	public StreamWatchdog(String runId, ScheduledExecutorService scheduler, AiProperties.Resilience config,
-			ToolActivityBeacon beacon, CancellationRegistry cancellations, long segmentStartedAtMs,
-			Consumer<StreamViolationException> onViolation) {
-		this(runId, scheduler, null, config, beacon, cancellations, segmentStartedAtMs, segmentStartedAtMs, onViolation);
-	}
+    public StreamWatchdog(String runId, ScheduledExecutorService scheduler, AiProperties.Resilience config,
+                          ToolActivityBeacon beacon, CancellationRegistry cancellations, long segmentStartedAtMs,
+                          Consumer<StreamViolationException> onViolation) {
+        this(runId, scheduler, null, config, beacon, cancellations, segmentStartedAtMs, segmentStartedAtMs, onViolation);
+    }
 
-	/**
-	 * @param cancelPollScheduler 取消轮询的专用调度器；{@code null} 或与 {@code scheduler} 相同 ⇒
-	 *        取消读内联在判定节拍里（测试/轻装配，行为不变）
-	 */
-	public StreamWatchdog(String runId, ScheduledExecutorService scheduler, ScheduledExecutorService cancelPollScheduler,
-			AiProperties.Resilience config, ToolActivityBeacon beacon, CancellationRegistry cancellations,
-			long segmentStartedAtMs, Consumer<StreamViolationException> onViolation) {
-		this(runId, scheduler, cancelPollScheduler, config, beacon, cancellations, segmentStartedAtMs,
-				segmentStartedAtMs, onViolation);
-	}
+    /**
+     * @param cancelPollScheduler 取消轮询的专用调度器；{@code null} 或与 {@code scheduler} 相同 ⇒
+     *                            取消读内联在判定节拍里（测试/轻装配，行为不变）
+     */
+    public StreamWatchdog(String runId, ScheduledExecutorService scheduler, ScheduledExecutorService cancelPollScheduler,
+                          AiProperties.Resilience config, ToolActivityBeacon beacon, CancellationRegistry cancellations,
+                          long segmentStartedAtMs, Consumer<StreamViolationException> onViolation) {
+        this(runId, scheduler, cancelPollScheduler, config, beacon, cancellations, segmentStartedAtMs,
+                segmentStartedAtMs, onViolation);
+    }
 
-	/**
-	 * @param segmentStartedAtMs 当前段预算的兜底起点，attempt 重试不得前移
-	 * @param attemptStartedAtMs 本次 attempt 首包及事件间静默的起始锚点
-	 */
-	public StreamWatchdog(String runId, ScheduledExecutorService scheduler, ScheduledExecutorService cancelPollScheduler,
-			AiProperties.Resilience config, ToolActivityBeacon beacon, CancellationRegistry cancellations,
-			long segmentStartedAtMs, long attemptStartedAtMs, Consumer<StreamViolationException> onViolation) {
-		this.runId = runId;
-		this.config = config;
-		this.beacon = beacon;
-		this.cancellations = cancellations;
-		this.segmentSeedAtMs = segmentStartedAtMs;
-		this.onViolation = onViolation;
-		// 同一调度器时不另排 1Hz 任务：否则测试/轻装配会多一条时间线，且与"内联读"等价
-		this.cancelPollScheduler = (cancelPollScheduler == null || cancelPollScheduler == scheduler)
-				? null : cancelPollScheduler;
-		// 身份在建立看门狗时（驱动线程）抓取，节拍线程回放 —— 调度器本身不做传播
-		this.identity = RequestContextUtils.currentOrNull();
-		this.lastUpstreamAtMs.set(attemptStartedAtMs);
-		// 同进程取消的加速通道：监听者只做"当场判定"，权威态仍在 Redis
-		this.cancelListener = cancellations.onCancel(runId, () -> fire(StreamViolationException.CANCELLED,
-				"turn cancelled (cancel flag set); upstream connection closed immediately"));
-		this.future = scheduler.scheduleAtFixedRate(AiTrace.wrap(this::tick), TICK_MILLIS, TICK_MILLIS,
-				TimeUnit.MILLISECONDS);
-		this.cancelPollFuture = this.cancelPollScheduler == null ? null
-				: this.cancelPollScheduler.scheduleAtFixedRate(AiTrace.wrap(this::cancelTick), TICK_MILLIS, TICK_MILLIS,
-						TimeUnit.MILLISECONDS);
-	}
+    /**
+     * @param segmentStartedAtMs 当前段预算的兜底起点，attempt 重试不得前移
+     * @param attemptStartedAtMs 本次 attempt 首包及事件间静默的起始锚点
+     */
+    public StreamWatchdog(String runId, ScheduledExecutorService scheduler, ScheduledExecutorService cancelPollScheduler,
+                          AiProperties.Resilience config, ToolActivityBeacon beacon, CancellationRegistry cancellations,
+                          long segmentStartedAtMs, long attemptStartedAtMs, Consumer<StreamViolationException> onViolation) {
+        this.runId = runId;
+        this.config = config;
+        this.beacon = beacon;
+        this.cancellations = cancellations;
+        this.segmentSeedAtMs = segmentStartedAtMs;
+        this.onViolation = onViolation;
+        // 同一调度器时不另排 1Hz 任务：否则测试/轻装配会多一条时间线，且与"内联读"等价
+        this.cancelPollScheduler = (cancelPollScheduler == null || cancelPollScheduler == scheduler)
+                ? null : cancelPollScheduler;
+        // 身份在建立看门狗时（驱动线程）抓取，节拍线程回放 —— 调度器本身不做传播
+        this.identity = RequestContextUtils.currentOrNull();
+        this.lastUpstreamAtMs.set(attemptStartedAtMs);
+        // 同进程取消的加速通道：监听者只做"当场判定"，权威态仍在 Redis
+        this.cancelListener = cancellations.onCancel(runId, () -> fire(StreamViolationException.CANCELLED,
+                "turn cancelled (cancel flag set); upstream connection closed immediately"));
+        this.future = scheduler.scheduleAtFixedRate(AiTrace.wrap(this::tick), TICK_MILLIS, TICK_MILLIS,
+                TimeUnit.MILLISECONDS);
+        this.cancelPollFuture = this.cancelPollScheduler == null ? null
+                : this.cancelPollScheduler.scheduleAtFixedRate(AiTrace.wrap(this::cancelTick), TICK_MILLIS, TICK_MILLIS,
+                TimeUnit.MILLISECONDS);
+    }
 
-		/**
-	 * 绑定本次尝试的订阅，便于判定成立时立刻断开上游。
-	 */
-	public void bind(Disposable disposable) {
-		this.subscription.set(disposable);
-	}
+    /**
+     * 绑定本次尝试的订阅，便于判定成立时立刻断开上游。
+     */
+    public void bind(Disposable disposable) {
+        this.subscription.set(disposable);
+    }
 
-		/**
-	 * 每收到一个上游事件调一次（事件边界）。
-	 */
-	public void onUpstreamEvent() {
-		this.upstreamEvents.incrementAndGet();
-		this.lastUpstreamAtMs.set(System.currentTimeMillis());
-	}
+    /**
+     * 每收到一个上游事件调一次（事件边界）。
+     */
+    public void onUpstreamEvent() {
+        this.upstreamEvents.incrementAndGet();
+        this.lastUpstreamAtMs.set(System.currentTimeMillis());
+    }
 
-	public int upstreamEvents() {
-		return this.upstreamEvents.get();
-	}
+    public int upstreamEvents() {
+        return this.upstreamEvents.get();
+    }
 
-	public int ticks() {
-		return this.ticks.get();
-	}
+    public int ticks() {
+        return this.ticks.get();
+    }
 
-		/**
-	 * 判定成立时的 code（未成立返回 null）。
-	 */
-	public String firedCode() {
-		return this.firedCode.get();
-	}
+    /**
+     * 判定成立时的 code（未成立返回 null）。
+     */
+    public String firedCode() {
+        return this.firedCode.get();
+    }
 
-		/**
-	 * 供日志/证据：本次尝试的静默锚点。
-	 */
-	public long lastUpstreamAtMs() {
-		return this.lastUpstreamAtMs.get();
-	}
+    /**
+     * 供日志/证据：本次尝试的静默锚点。
+     */
+    public long lastUpstreamAtMs() {
+        return this.lastUpstreamAtMs.get();
+    }
 
-	private void tick() {
-		// 调度线程没有请求身份：每拍按建立时的本轮身份重建作用域（不依赖调度器传播）
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
-			tickOnce();
-		}
-		catch (Exception ex) {
-			if (LogSampling.canAcquire("watchdog-identity-scope")) {
-				log.warn("watchdog identity scope failed runId={}", this.runId, ex);
-			}
-		}
-	}
+    private void tick() {
+        // 调度线程没有请求身份：每拍按建立时的本轮身份重建作用域（不依赖调度器传播）
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+            tickOnce();
+        } catch (Exception ex) {
+            if (LogSampling.canAcquire("watchdog-identity-scope")) {
+                log.warn("watchdog identity scope failed runId={}", this.runId, ex);
+            }
+        }
+    }
 
-	private void tickOnce() {
-		try {
-			long now = System.currentTimeMillis();
-			this.ticks.incrementAndGet();
-			if (this.fired.get()) {
-				return;
-			}
-			// ① 取消（Redis 为准；同进程时监听者可能已提前触发，CAS 保证只生效一次）
-			// 独立取消调度器（生产，T-01）：节拍只读内存快照，不在判定线程上做同步 Redis GET；
-			// 同一调度器（测试/轻装配）：没有第二条时间线，内联读。
-			// C2：UNKNOWN（Redis 读失败/退避）在看门狗里按"未取消 + 计数继续" —— 看门狗没有不可逆动作，
-			// 不能让一次读抖动静默停摆段预算/首包/静默判据；A5 计数已由 CancellationRegistry 落。
-			CancellationRegistry.CancelState cancelState = this.cancelPollScheduler != null
-					? this.lastCancelState.get() : this.cancellations.cancelState(this.runId);
-			if (cancelState == CancellationRegistry.CancelState.CANCELLED) {
-				fire(StreamViolationException.CANCELLED, "turn cancelled (cancel flag set)");
-				return;
-			}
-			// ② 段预算（决策看板 :14「段级预算重置式」）：判据 = 当前段起点，不跨段累计。
-			// 挂起点（确认门 / 无超时工具 suspend）段已结束 ⇒ 等待期<b>不判</b>；
-			// 恢复点（决策/回灌/续跑）由 ToolActivityBeacon#endGateWait / markSegmentStart 重置段起点，
-			// 于是每段各自重新拥有 app.ai.resilience.total-budget。code 名沿用 TOTAL_BUDGET（码名保留）。
-			if (!this.beacon.isInGateWait(this.runId)) {
-				long segmentStart = this.beacon.segmentStartedAtMs(this.runId, this.segmentSeedAtMs);
-				// 轻装配面（mock/无锚点）读回 0 ⇒ 按播种值算（否则"没有锚点"会当场判成预算耗尽）
-				if (segmentStart <= 0L) {
-					segmentStart = this.segmentSeedAtMs;
-				}
-				long segmentElapsedMs = now - segmentStart;
-				if (segmentElapsedMs >= this.config.getTotalBudget().toMillis()) {
-					fire(StreamViolationException.TOTAL_BUDGET, "segment budget " + this.config.getTotalBudget()
-							+ " exhausted (app.ai.resilience.total-budget, segment-level; used " + segmentElapsedMs
-							+ "ms, manual in-turn wait " + this.beacon.gateWaitMs(this.runId) + "ms not counted)");
-					return;
-				}
-			}
-			// ③ 硬规范①：工具执行期间不计静默（挂起等待本质上就是上游静默）
-			if (this.beacon.isActive(this.runId)) {
-				return;
-			}
-			long anchor = Math.max(this.lastUpstreamAtMs.get(), this.beacon.lastActivityAtMs(this.runId));
-			long silenceMs = now - anchor;
-			if (this.upstreamEvents.get() == 0) {
-				if (silenceMs > this.config.getFirstByteTimeout().toMillis()) {
-					fire(StreamViolationException.FIRST_BYTE_TIMEOUT, "upstream silent " + silenceMs + "ms before first packet (threshold "
-							+ this.config.getFirstByteTimeout() + ")");
-				}
-				return;
-			}
-			if (silenceMs > this.config.getInterEventTimeout().toMillis()) {
-				fire(StreamViolationException.SILENT_TIMEOUT, "upstream inter-event silence " + silenceMs + "ms (threshold "
-						+ this.config.getInterEventTimeout() + ")");
-			}
-		}
-		catch (Exception ex) {
-			if (LogSampling.canAcquire("watchdog-tick")) {
-				log.warn("watchdog tick failed runId={}", this.runId, ex);
-			}
-		}
-	}
+    private void tickOnce() {
+        try {
+            long now = System.currentTimeMillis();
+            this.ticks.incrementAndGet();
+            if (this.fired.get()) {
+                return;
+            }
+            // ① 取消（Redis 为准；同进程时监听者可能已提前触发，CAS 保证只生效一次）
+            // 独立取消调度器（生产，T-01）：节拍只读内存快照，不在判定线程上做同步 Redis GET；
+            // 同一调度器（测试/轻装配）：没有第二条时间线，内联读。
+            // C2：UNKNOWN（Redis 读失败/退避）在看门狗里按"未取消 + 计数继续" —— 看门狗没有不可逆动作，
+            // 不能让一次读抖动静默停摆段预算/首包/静默判据；A5 计数已由 CancellationRegistry 落。
+            CancellationRegistry.CancelState cancelState = this.cancelPollScheduler != null
+                    ? this.lastCancelState.get() : this.cancellations.cancelState(this.runId);
+            if (cancelState == CancellationRegistry.CancelState.CANCELLED) {
+                fire(StreamViolationException.CANCELLED, "turn cancelled (cancel flag set)");
+                return;
+            }
+            // ② 段预算（决策看板 :14「段级预算重置式」）：判据 = 当前段起点，不跨段累计。
+            // 挂起点（确认门 / 无超时工具 suspend）段已结束 ⇒ 等待期<b>不判</b>；
+            // 恢复点（决策/回灌/续跑）由 ToolActivityBeacon#endGateWait / markSegmentStart 重置段起点，
+            // 于是每段各自重新拥有 app.ai.resilience.total-budget。code 名沿用 TOTAL_BUDGET（码名保留）。
+            if (!this.beacon.isInGateWait(this.runId)) {
+                long segmentStart = this.beacon.segmentStartedAtMs(this.runId, this.segmentSeedAtMs);
+                // 轻装配面（mock/无锚点）读回 0 ⇒ 按播种值算（否则"没有锚点"会当场判成预算耗尽）
+                if (segmentStart <= 0L) {
+                    segmentStart = this.segmentSeedAtMs;
+                }
+                long segmentElapsedMs = now - segmentStart;
+                if (segmentElapsedMs >= this.config.getTotalBudget().toMillis()) {
+                    fire(StreamViolationException.TOTAL_BUDGET, "segment budget " + this.config.getTotalBudget()
+                            + " exhausted (app.ai.resilience.total-budget, segment-level; used " + segmentElapsedMs
+                            + "ms, manual in-turn wait " + this.beacon.gateWaitMs(this.runId) + "ms not counted)");
+                    return;
+                }
+            }
+            // ③ 硬规范①：工具执行期间不计静默（挂起等待本质上就是上游静默）
+            if (this.beacon.isActive(this.runId)) {
+                return;
+            }
+            long anchor = Math.max(this.lastUpstreamAtMs.get(), this.beacon.lastActivityAtMs(this.runId));
+            long silenceMs = now - anchor;
+            if (this.upstreamEvents.get() == 0) {
+                if (silenceMs > this.config.getFirstByteTimeout().toMillis()) {
+                    fire(StreamViolationException.FIRST_BYTE_TIMEOUT, "upstream silent " + silenceMs + "ms before first packet (threshold "
+                            + this.config.getFirstByteTimeout() + ")");
+                }
+                return;
+            }
+            if (silenceMs > this.config.getInterEventTimeout().toMillis()) {
+                fire(StreamViolationException.SILENT_TIMEOUT, "upstream inter-event silence " + silenceMs + "ms (threshold "
+                        + this.config.getInterEventTimeout() + ")");
+            }
+        } catch (Exception ex) {
+            if (LogSampling.canAcquire("watchdog-tick")) {
+                log.warn("watchdog tick failed runId={}", this.runId, ex);
+            }
+        }
+    }
 
-	/**
-	 * 本段"计入预算"的已用时长（毫秒）= 墙钟 − 段起点。
-	 *
-	 * <p>段起点由信标持有（{@link ToolActivityBeacon#segmentStartedAtMs(String, long)}），恢复点会在
-	 * 工具循环线程上把它前移；这里每拍现读，因此运行中的段重置立刻生效。
-	 */
-	long segmentElapsedMs(long nowMs) {
-		long start = this.beacon.segmentStartedAtMs(this.runId, this.segmentSeedAtMs);
-		return nowMs - (start <= 0L ? this.segmentSeedAtMs : start);
-	}
+    /**
+     * 本段"计入预算"的已用时长（毫秒）= 墙钟 − 段起点。
+     *
+     * <p>段起点由信标持有（{@link ToolActivityBeacon#segmentStartedAtMs(String, long)}），恢复点会在
+     * 工具循环线程上把它前移；这里每拍现读，因此运行中的段重置立刻生效。
+     */
+    long segmentElapsedMs(long nowMs) {
+        long start = this.beacon.segmentStartedAtMs(this.runId, this.segmentSeedAtMs);
+        return nowMs - (start <= 0L ? this.segmentSeedAtMs : start);
+    }
 
-	/**
-	 * 取消轮询（独立调度器上的 1Hz 任务，线程治理·T-01）。
-	 *
-	 * <p>这条任务存在的唯一理由：把一次<b>同步 Redis GET</b> 从判定线程挪走。读到
-	 * {@code CANCELLED} 当拍就 {@link #fire(String, String)}（不必再等下一拍判定）——
-	 * 跨进程取消的时效同为 ≤1 个 {@link #TICK_MILLIS}。
-	 * {@code UNKNOWN} 只更新快照：读抖动不触发任何不可逆动作（C2），段预算/静默判据照常推进。
-	 */
-	private void cancelTick() {
-		// 与判定节拍同一份身份：调度线程没有请求身份，按建立时的本轮身份重建作用域
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
-			if (this.fired.get()) {
-				return;
-			}
-			CancellationRegistry.CancelState state = this.cancellations.cancelState(this.runId);
-			this.lastCancelState.set(state);
-			if (state == CancellationRegistry.CancelState.CANCELLED) {
-				fire(StreamViolationException.CANCELLED, "turn cancelled (cancel flag set)");
-			}
-		}
-		catch (Exception ex) {
-			if (LogSampling.canAcquire("watchdog-cancel-poll")) {
-				log.warn("watchdog cancel poll failed runId={}", this.runId, ex);
-			}
-		}
-	}
+    /**
+     * 取消轮询（独立调度器上的 1Hz 任务，线程治理·T-01）。
+     *
+     * <p>这条任务存在的唯一理由：把一次<b>同步 Redis GET</b> 从判定线程挪走。读到
+     * {@code CANCELLED} 当拍就 {@link #fire(String, String)}（不必再等下一拍判定）——
+     * 跨进程取消的时效同为 ≤1 个 {@link #TICK_MILLIS}。
+     * {@code UNKNOWN} 只更新快照：读抖动不触发任何不可逆动作（C2），段预算/静默判据照常推进。
+     */
+    private void cancelTick() {
+        // 与判定节拍同一份身份：调度线程没有请求身份，按建立时的本轮身份重建作用域
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+            if (this.fired.get()) {
+                return;
+            }
+            CancellationRegistry.CancelState state = this.cancellations.cancelState(this.runId);
+            this.lastCancelState.set(state);
+            if (state == CancellationRegistry.CancelState.CANCELLED) {
+                fire(StreamViolationException.CANCELLED, "turn cancelled (cancel flag set)");
+            }
+        } catch (Exception ex) {
+            if (LogSampling.canAcquire("watchdog-cancel-poll")) {
+                log.warn("watchdog cancel poll failed runId={}", this.runId, ex);
+            }
+        }
+    }
 
-	private void fire(String code, String message) {
-		if (!this.fired.compareAndSet(false, true)) {
-			return;
-		}
-		this.firedCode.set(code);
-		if (StreamViolationException.CANCELLED.equals(code)) {
-			log.info("turn judged terminal runId={} code={} upstreamEvents={} ticks={}: {}", this.runId, code,
-					this.upstreamEvents.get(), this.ticks.get(), message);
-		}
-		else {
-			log.warn("turn judged terminal runId={} code={} upstreamEvents={} ticks={}: {}", this.runId, code,
-					this.upstreamEvents.get(), this.ticks.get(), message);
-		}
-		Disposable current = this.subscription.get();
-		if (current != null && !current.isDisposed()) {
-			try {
-				current.dispose();
-			}
-			catch (Exception ex) {
-				if (LogSampling.canAcquire("watchdog-upstream-dispose")) {
-					log.warn("upstream subscription dispose failed runId={}", this.runId, ex);
-				}
-			}
-		}
-		this.onViolation.accept(new StreamViolationException(code, message));
-	}
+    private void fire(String code, String message) {
+        if (!this.fired.compareAndSet(false, true)) {
+            return;
+        }
+        this.firedCode.set(code);
+        if (StreamViolationException.CANCELLED.equals(code)) {
+            log.info("turn judged terminal runId={} code={} upstreamEvents={} ticks={}: {}", this.runId, code,
+                    this.upstreamEvents.get(), this.ticks.get(), message);
+        } else {
+            log.warn("turn judged terminal runId={} code={} upstreamEvents={} ticks={}: {}", this.runId, code,
+                    this.upstreamEvents.get(), this.ticks.get(), message);
+        }
+        Disposable current = this.subscription.get();
+        if (current != null && !current.isDisposed()) {
+            try {
+                current.dispose();
+            } catch (Exception ex) {
+                if (LogSampling.canAcquire("watchdog-upstream-dispose")) {
+                    log.warn("upstream subscription dispose failed runId={}", this.runId, ex);
+                }
+            }
+        }
+        this.onViolation.accept(new StreamViolationException(code, message));
+    }
 
-	@Override
-	public void close() {
-		try {
-			if (this.cancelPollFuture != null) {
-				this.cancelPollFuture.cancel(false);
-			}
-		}
-		catch (RuntimeException ex) {
-			if (LogSampling.canAcquire("watchdog-cancel-poll-close")) log.warn("cancel poll task close failed runId={}", this.runId, ex);
-		}
-		try {
-			this.future.cancel(false);
-		}
-		catch (RuntimeException ex) {
-			if (LogSampling.canAcquire("watchdog-future-close")) log.warn("watchdog task close failed runId={}", this.runId, ex);
-		}
-		try {
-			this.cancelListener.close();
-		}
-		catch (Exception ex) {
-			if (LogSampling.canAcquire("watchdog-cancel-listener-close")) {
-				log.warn("cancel listener deregistration failed runId={}", this.runId, ex);
-			}
-		}
-	}
+    @Override
+    public void close() {
+        try {
+            if (this.cancelPollFuture != null) {
+                this.cancelPollFuture.cancel(false);
+            }
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("watchdog-cancel-poll-close")) {
+                log.warn("cancel poll task close failed runId={}", this.runId, ex);
+            }
+        }
+        try {
+            this.future.cancel(false);
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("watchdog-future-close")) {
+                log.warn("watchdog task close failed runId={}", this.runId, ex);
+            }
+        }
+        try {
+            this.cancelListener.close();
+        } catch (Exception ex) {
+            if (LogSampling.canAcquire("watchdog-cancel-listener-close")) {
+                log.warn("cancel listener deregistration failed runId={}", this.runId, ex);
+            }
+        }
+    }
 
 }

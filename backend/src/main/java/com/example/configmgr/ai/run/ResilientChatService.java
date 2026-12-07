@@ -1398,8 +1398,7 @@ public class ResilientChatService {
             return AttemptStep.RETURN;
         }
         emitFirstByte(state.attempt, round.startedAtMs, round.accumulator);
-        UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(error,
-                round.watchdog.upstreamEvents());
+        UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(error);
         StreamViolationException violation = asViolation(error, outcome);
         if (StreamViolationException.CANCELLED.equals(violation.getCode())) {
             stopKeepalive(state.keepalive);
@@ -1812,7 +1811,7 @@ public class ResilientChatService {
      * 取消/挂起等路径靠它带着 code 继续走）。
      *
      * <p>分类本身在 {@link UpstreamErrorClassifier}（先异常类型/HTTP 状态，再看 finishReason 之外的
-     * 两个文本特例）；这里只负责给非 {@code StreamViolationException} 的原始异常挂上诊断文本 ——
+     * 一个文本特例（上下文越窗）；这里只负责给非 {@code StreamViolationException} 的原始异常挂上诊断文本 ——
      * 该文本只进日志/台账，用户面由 {@link #messageFor(String)} 白名单化。
      */
     private StreamViolationException asViolation(Throwable error, UpstreamErrorClassifier.Outcome outcome) {

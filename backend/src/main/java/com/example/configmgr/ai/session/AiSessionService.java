@@ -107,7 +107,6 @@ public class AiSessionService {
 
     private final StringRedisTemplate redis;
 
-
     private final AiProperties properties;
 
     @Autowired(required = false)

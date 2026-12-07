@@ -585,6 +585,23 @@ final class PurgeFakeRedis {
 			}
 			return new LinkedHashSet<>(ordered.subList(from, to + 1));
 		});
+		when(this.zsetOps.rangeWithScores(anyString(), anyLong(), anyLong())).thenAnswer(invocation -> {
+			List<String> ordered = orderedMembers(invocation.getArgument(0));
+			int size = ordered.size();
+			long start = invocation.getArgument(1);
+			long stop = invocation.getArgument(2);
+			int from = (int) (start < 0 ? Math.max(0, size + start) : Math.min(start, size));
+			int to = (int) (stop < 0 ? size + stop : Math.min(stop, size - 1));
+			if (from > to || from >= size) {
+				return Set.of();
+			}
+			Map<String, Double> members = this.zsets.get(invocation.getArgument(0));
+			Set<ZSetOperations.TypedTuple<String>> out = new LinkedHashSet<>();
+			for (String member : ordered.subList(from, to + 1)) {
+				out.add(new org.springframework.data.redis.core.DefaultTypedTuple<>(member, members.get(member)));
+			}
+			return out;
+		});
 		when(this.zsetOps.rangeByScore(anyString(), anyDouble(), anyDouble())).thenAnswer(invocation ->
 				rangeByScore(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
 						Long.MAX_VALUE));

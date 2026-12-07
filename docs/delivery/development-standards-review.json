@@ -33728,6 +33728,92 @@
           "reason": "K3 终审 APPROVED、DeepSeek 终审 APPROVED，I-1/I-2/I-3 已闭合；8 文件 35 hunks、+172/−210，格式化后 git diff SHA-256 与批准归档 3bd2c3a7 逐字节一致；最终合规证据仅单方法 contextBuilderNeutralizesTagEdgesWithoutChangingLength 1/0/0（XML 00:11:31 晚于源码 00:10:37），旧 7 类/59 项违规批量只作诊断；5 个既有红测仍非通过；backend test-compile exit 0；真实模型/SSE/Redis/H2 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f3b385f6e60554ef9bd32a8c166f0dfe785f592ec6f1793e837db89b17b8a40b",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B18 的 7 个生产文件（2 个测试文件按 v3 规则排除出指纹）：① UpstreamErrorClassifier 空流分类收窄——删除 upstreamEvents==0 的 conversationId 文案特判与随后的泛化 IAE 特判，只保留已结构化的 StreamViolationException.INCOMPLETE 等断流事实；无关/裸 IAE 落 UPSTREAM_STREAM_ERROR、retryable=false；HTTP 状态优先级、400 上下文越窗、网络族、Transient/NonTransient 与未知异常出口及重试四关不变。② classify(Throwable,int) 收缩为 classify(Throwable)：删除死形参与 @param，唯一生产调用 ResilientChatService:1401 与 23 处测试调用同步，无旧重载/兼容委托，round.watchdog.upstreamEvents() 观测保留，ResilientChatService:1814 注释改为一个文本特例（上下文越窗）。③ 删除无消费者 deleteKey/PurgeContinuationException/isMessageContains，11 处判断块补花括号，AiSessionService 删多余空行，均等价。④ 测试替身 PurgeFakeRedis 仅补 rangeWithScores，产品 purge 未改。⑤ IDEA Reformat 仅 7 个生产文件：ResilientChatService/StartupResumeRunner/AiSessionPurgeService/AiSessionService 无变化；StreamWatchdog/ToolActivityBeacon/UpstreamErrorClassifier 历史 Tab 统一为 4 空格并把行首 }/catch、}/else 合并，最终 9 文件/32 hunks/+1055−1033（批准差异为 9 文件/34 hunks/+104−72，格式化后 diff SHA-256 由 316d479f 变为 bd681511）；7 个文件去空白 token 流格式化前后逐一相同、无 Tab、git diff --check 干净，格式化前后 git diff -w 的差异只有上述换行合并。backend 使用 IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile，EXIT=0。证据边界：指定最终单方法 UpstreamErrorClassifierTest#unrelatedIllegalArgumentExceptionBeforeFirstEventIsNotRetried 为 1/0/0；其他 XML 仅证明各自单方法，整类/全量与真实环境 NOT_RUN。",
+      "reviewedAt": "2026-12-08T00:40:26+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-ai-b18）；独立复审：DeepSeek 终审 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际编译",
+      "specChanges": [
+        {
+          "change": "UpstreamErrorClassifier 空流分类从供应商文案/泛化 IllegalArgumentException 推断，收窄为只认结构化 StreamViolationException 断流事实。",
+          "reason": "IllegalArgumentException 的通用语义是参数/调用错误，零事件也不能证明上游流曾建立或故障瞬时；把确定性参数错误转成可重试断流会触发无意义重试，四关不能修正误分类。",
+          "impact": "无关/裸 IAE 落 UPSTREAM_STREAM_ERROR、retryable=false；显式 StreamViolationException.INCOMPLETE 仍可重试；HTTP 状态、400 上下文越窗、网络、Transient/NonTransient、未知异常不重试的优先级与出口及重试四关不变。"
+        },
+        {
+          "change": "UpstreamErrorClassifier.classify(Throwable,int) 收缩为 classify(Throwable)，删除无消费者的 upstreamEvents 形参与 @param。",
+          "reason": "方法体已完全不读取该参数；项目未上线，禁止为旧签名保留死参数或兼容重载。",
+          "impact": "唯一生产调用 ResilientChatService:1401 与 23 处测试调用只删第二实参，夹具/错误码/retryable 断言未变；无旧重载或兼容委托；round.watchdog.upstreamEvents() 在日志/重试帧/AiTrace 的观测用途保留；运行时分类顺序不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 classify 调用改为单实参，以及 asViolation 注释由两个文本特例改为一个文本特例（上下文越窗）；其余 6500 余行无改动，重试四关与观测帧未动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 7 处判断块只补显式花括号（身份跳过 debug、ScanFlight 两处关闭 WARN、sweep 任务/执行器关闭 WARN、租约/订阅读取失败 WARN）；条件、顺序、返回值与扫描预算/租约/公平轮转未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StreamWatchdog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核取消轮询与判定任务关闭 WARN 各补一处花括号；节拍/首包/静默/段预算/取消轮询逻辑未改，IDEA Reformat 把历史 Tab 统一为 4 空格并合并 }/catch 行，token 流与格式化前一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ToolActivityBeacon.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核工具结束 debug 日志补花括号；信标进入/脉冲/预算/段起点等状态语义未改，Reformat 仅把历史 Tab 统一为 4 空格，token 流一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 conversationId 文案特判、泛化 IAE 空流特判与 isMessageContains，classify 收缩为单参并同步类注释/@param；HTTP 状态、byStatus、ContextOverflow 文本判据、网络族、Transient/NonTransient、未知异常出口未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除零引用私有 deleteKey 与 PurgeContinuationException、existence pipeline 失败 debug 补花括号；枚举/H2 先删/取消等待/Redis 删除/发现键/anchor 顺序、phase/aborted/deferred、幂等与错误文案未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除字段之间的一处多余空行，无逻辑改动；会话 TTL、键形、purge 守卫与注册语义未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；删除的 deleteKey/PurgeContinuationException/isMessageContains 均为零引用私有成员，测试替身补桩复用既有 DefaultTypedTuple 与 Mockito，未手写公共能力替代品。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "public static classify 收敛为唯一单参签名，无旧重载/委托/@param；删除零引用私有方法、内部异常类与空行；11 处判断块补显式花括号；7 个生产文件 IDEA Reformat 后无 Tab，去空白 token 流逐文件与格式化前一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "空流判据不再把泛化 IAE 当可重试断流，避免无意义重试；日志仅补花括号，日志级别、采样键、异常最后参数与文案未变；异常出口除已批准的 IAE 分类收窄外与 HTTP/网络/Transient/NonTransient/未知不重试一致。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端文案、交互、动态字段或 API/JSON 字段名；本批只涉及后端分类器、看门狗日志花括号、会话销毁与启动扫描，无前端契约变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "产品侧 Redis/租约/扫描/销毁 phase 顺序未改；仅测试替身 PurgeFakeRedis 补 rangeWithScores，未改 TTL、键形、脚本、并发上限或 DB 删除面。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；看门狗节拍、首包/静默/段预算与取消轮询时序均未改，仅补日志花括号与缩进。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 终审与 K3 终审均 APPROVED，功能逻辑变化 4 项逐项批准；批准差异 316d479f（9 文件/34 hunks/+104−72）逐字节应用，格式化后为 bd681511（9 文件/32 hunks/+1055−1033），7 文件 token 流一致；指定单方法 1/0/0；backend test-compile EXIT=0；真实 Redis/Cluster/H2/多实例/模型流 NOT_RUN。"
+        }
+      }
     }
   ]
 }
