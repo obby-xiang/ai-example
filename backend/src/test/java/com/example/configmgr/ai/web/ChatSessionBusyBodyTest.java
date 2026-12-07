@@ -73,7 +73,7 @@ class ChatSessionBusyBodyTest {
 	void busyResponseCarriesTheRunIdWithoutReattachPath() {
 		when(this.sessionGate.acquire(any(), any())).thenReturn(new SessionGate.Busy("run-holder", true));
 
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 		Map<String, Object> body = (Map<String, Object>) response.getBody();
@@ -94,7 +94,7 @@ class ChatSessionBusyBodyTest {
 		when(clientRequests.boundRunId(SESSION, "req-1")).thenReturn("run-duplicate");
 
 		ResponseEntity<?> response = this.controller.chat(
-				new AiChatRequest(SESSION, "你好", null, null, null, null, "req-1"));
+				new AiChatRequest(SESSION, "你好", null, null, null, null, "req-1", null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 		Map<String, Object> body = (Map<String, Object>) response.getBody();
@@ -114,7 +114,7 @@ class ChatSessionBusyBodyTest {
 	void nonBusyRequestCarriesNoBusyHints() {
 		when(this.sessionGate.acquire(any(), any())).thenReturn(null);
 
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 		assertThat(response.getBody()).isNotInstanceOf(Map.class);

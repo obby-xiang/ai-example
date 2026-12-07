@@ -33581,6 +33581,67 @@
           "reason": "K3 APPROVED、DeepSeek APPROVED；26 hunks 与 SHA-256 99bbb3ad… 一致，Reformat 无变化；六个单方法沿用未重跑（4 个 XML，2 个被覆盖）；编译 RED 未留档已披露；backend test-compile exit 0；真实 HTTP/Redis/DB NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a006a6b5696a37bb5b19c57ade78474a00b4fedd7643b1aaea2385c704753d9e",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B23 的 2 个生产文件 + 32 个测试（含新增 AiToolsControllerTest，已实际暂存 A，blob e479737f）：功能逻辑变化清单逐项确认——① AiChatRequest 删除顶层 7/5/3 参兼容构造器，仅保留 8 组件 canonical；Context 五参构造器、Params、@JsonProperty、未知字段降级与 toString 未改，31 个既有测试按原委托语义显式全参迁移（3 参补五个 null；5 参补 providerId/clientRequestId/displayText 三处 null；7 参补 displayText null），AiChatRequestCompatTest 改为断言唯一 public 构造器；② AiToolsController 的 scopePatterns=null 由 List.of(null array) NPE 改为 ArrayUtils.nullToEmpty 空数组，meta==null 仍为 [\"*\"]，正常非空数组内容/顺序/元素 null 拒绝语义不变；③ 新增 data 层测试直接调用 controller 断言 tools[0].scopePatterns=[]，真实 HTTP 200 未实测。IDEA Reformat 仅调整 AiToolsController 参数续行对齐，最终 34 文件；token 流 2 文件一致、无 Tab。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；两个 RED 无独立产物、canonical GREEN 仅施工记录、nullScope/legacyBody 有现存 XML；start_export 旧期望失败为独立清理项且未恢复工具；真实 HTTP/SSE/Redis/DB NOT_RUN。",
+      "reviewedAt": "2026-12-08T00:25:33+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED_FIX（报告措辞已修正）",
+      "specChanges": [
+        {
+          "change": "AiChatRequest 删除顶层 7/5/3 参公共兼容构造器，仅保留 8 组件 canonical 构造入口；Context 内部构造器不动。",
+          "reason": "项目未上线，已确认废弃的顶层兼容委托直接删除，不保留 @Deprecated 或平行入口。",
+          "impact": "请求/响应 JSON 字段名与可选性、Context/Params 结构、未知字段降级、控制器 8 参值传递与 toString 均不变；仓库内 31 个测试调用按原委托语义补 null 后编译通过；Context 五参构造器保持。"
+        },
+        {
+          "change": "AiToolsController 对非空 meta 的 null scopePatterns 由 NPE 改为空数组。",
+          "reason": "可空外部/可变元数据必须安全处理；空 scope 表示不匹配任何上下文，不能改成 \"*\"。",
+          "impact": "meta==null 仍回退 [\"*\"]；正常非空数组内容/顺序/不可变性不变；数组中的 null 元素仍由 List.of 拒绝；路径/信封/其他字段未改；真实 HTTP 200 未实测。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除顶层 7/5/3 参构造器与旧 Javadoc；canonical 8 组件、Context/Params、JSON 注解与 toString 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiToolsController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 ArrayUtils.nullToEmpty 与续行对齐；meta==null 的 [\"*\"] 与正常数组语义未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Commons Lang ArrayUtils，无新依赖；测试迁移复用原有构造调用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除顶层兼容构造器、record canonical 唯一；2 个生产文件 IDEA Reformat 后无 Tab，token 流一致。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常类型/出口或对外错误文案。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端文案、动态字段或交互；JSON/API 字段不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE/Redis/并发/状态机；仅 Java 构造契约与工具 scope 空值处理。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 APPROVED_FIX、DeepSeek APPROVED；34 文件 80 hunks 与 SHA-256 897e2cb9… 一致；新增测试实际暂存 A；两个 RED 无独立产物、canonical GREEN 仅记录、nullScope/legacyBody 有 XML；start_export 旧期望失败单列；backend test-compile exit 0；真实 HTTP/SSE/Redis/DB NOT_RUN。"
+        }
+      }
     }
   ]
 }

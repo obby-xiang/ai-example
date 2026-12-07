@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.common.ApiResponse;
+import org.apache.commons.lang3.ArrayUtils;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -50,9 +51,9 @@ public class AiToolsController {
 
     @GetMapping("/tools")
     public ApiResponse<Map<String, Object>> tools(@RequestParam(required = false) String page,
-                                                 @RequestParam(required = false) String taskType,
-                                                 @RequestParam(required = false) String step,
-                                                 @RequestParam(required = false) Long taskId) {
+                                                  @RequestParam(required = false) String taskType,
+                                                  @RequestParam(required = false) String step,
+                                                  @RequestParam(required = false) Long taskId) {
         AiContext ctx = AiContext.of(page, taskType, step, taskId, null);
         List<ToolCallback> disclosed = toolRegistry.forContext(ctx);
 
@@ -74,7 +75,7 @@ public class AiToolsController {
             item.put("lang", meta == null || meta.getLang() == null ? "zh" : meta.getLang());
             item.put("riskLevel", toolRegistry.riskOf(name).name());
             item.put("channel", toolRegistry.channelOf(name).name());
-            item.put("scopePatterns", meta == null ? List.of("*") : List.of(meta.getScopePatterns()));
+            item.put("scopePatterns", meta == null ? List.of("*") : List.of(ArrayUtils.nullToEmpty(meta.getScopePatterns())));
             tools.add(item);
         }
 

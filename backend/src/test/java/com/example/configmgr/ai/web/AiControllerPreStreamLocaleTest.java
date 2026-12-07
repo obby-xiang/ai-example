@@ -335,7 +335,7 @@ class AiControllerPreStreamLocaleTest {
 		allowChat();
 		LocaleContextHolder.setLocale(Locale.US);
 		try {
-			this.controller.chat(new AiChatRequest(SESSION, "hello", null));
+			this.controller.chat(new AiChatRequest(SESSION, "hello", null, null, null, null, null, null));
 			verify(this.chatService, timeout(2000)).chat(anyString(), any(AiChatRequest.class),
 					any(SseChatEmitter.class));
 		}

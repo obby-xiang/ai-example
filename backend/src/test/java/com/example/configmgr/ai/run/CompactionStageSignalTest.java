@@ -260,7 +260,7 @@ class CompactionStageSignalTest {
 	private FrameWire runTurn() {
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null), out);
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
 		return wire;
 	}
 

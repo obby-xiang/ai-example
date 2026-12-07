@@ -291,7 +291,7 @@ class MemoryWindowWiringTest {
 
 	private void runChat() {
 		SseChatEmitter out = this.registry.of(RUN_ID);
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null), out);
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
 	}
 
 	private void stubFluentChain() {

@@ -26,10 +26,6 @@ import java.util.Map;
  * 可选且部署顺序是"后端先上"。旧前端（不带这两个键）在新后端上照旧工作：两个字段为 null，
  * 解析口径退化成批③ 之前的同一条链（行为等价由 {@code AiChatTargetResolutionTest} 锁）。
  *
- * <p>
- * 三参构造器是<b>刻意保留</b>的：既有的 24 处 {@code new AiChatRequest(...)}（控制器归一化换新
- * record + 23 处测试）不必因为新增字段而改动。
- *
  * @param sessionId       页签会话 id（记忆窗口的 CONVERSATION_ID）：必须是正十进制 {@code long}
  *                        字符串，由 {@code AiSessionService#requireValidSessionId} 在入口校验；
  *                        空白、花括号、非数字、0/负数或越界一律 400
@@ -47,28 +43,6 @@ public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
                             @JsonProperty("params") Params params,
                             @JsonProperty("clientRequestId") String clientRequestId,
                             @JsonProperty("displayText") String displayText) {
-
-    /**
-     * 旧调用方没有独立展示文本时，展示历史与模型输入共用 message。
-     */
-    public AiChatRequest(String sessionId, String message, Context context, String modelId, Long providerId,
-                         Params params, String clientRequestId) {
-        this(sessionId, message, context, modelId, providerId, params, clientRequestId, null);
-    }
-
-    /**
-     * 兼容构造器：批③ 之前的调用点（含控制器归一化后的换新 record）无需改动。
-     */
-    public AiChatRequest(String sessionId, String message, Context context) {
-        this(sessionId, message, context, null, null, null, null);
-    }
-
-    /**
-     * 兼容构造器：批③ 的 5 参调用点（不含停止闭环字段）。
-     */
-    public AiChatRequest(String sessionId, String message, Context context, String modelId, Params params) {
-        this(sessionId, message, context, modelId, null, params, null);
-    }
 
     @Override
     public String toString() {
