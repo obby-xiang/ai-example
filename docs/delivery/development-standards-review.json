@@ -29589,6 +29589,92 @@
           "reason": "K3 agent-1507 Spec✅/Approved；TDD 逐单方法 RED→GREEN（9 个 preflight、2 个 refresher、1 个 TaskService 归一用例及协议面签名/版本同步），18 个回归单方法逐个 PASS；5 Java IDEA Reformat ok，-DskipTests test-compile BUILD SUCCESS；真实 DeepSeek/浏览器联调 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:946589b837edd2fe6f90a35bc4883c64695e7eea95ccee28934b27225c9f02f6",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 复核 7 个前端非测试文件：job-watch 删除任务事件 SSE 主通道与帧空闲看门狗，改为启动即 3s 作业快照轮询（终态仍以 GET /api/jobs/{jobId} 快照为准），保留 hidden 停表/visible 错峰补刷/在途守卫+dirty 收尾/终态自收/dispose 幂等；两个向导移除仅由 SSE 帧驱动的 onProgress，ImportWizardView 删除随之闲置的 jobOf；JobProgress 删除不可达的 realtime 分支并把通道提示改为真实轮询口径，两侧 locale 同步；polling.ts 删除无生产消费者的 refreshNow/setIntervals/suspendTimers/resumeTimers 及其 suspended/armedMs/换节奏/停用态分支，并在 invoke 保留 paused 守卫。K3 agent-1510 Spec✅/Approved；TDD 逐单方法 RED→GREEN 与相关回归逐条 PASS，npm run build 通过；前端未使用 IDEA Reformat。真实浏览器联调 NOT_RUN；另有一次全量 vitest 执行违反“禁止整 spec/批量/循环”约束，结果 95 files/403 tests 失败，抽查未触及且不导入 job-watch 的 spec 单独运行同样失败，属基线既有红，未作为 PASS 证据。",
+      "reviewedAt": "2026-12-07T15:55:15+08:00",
+      "reviewer": "K3 agent-1510 独立复核（Spec✅/Approved）",
+      "specChanges": [
+        {
+          "change": "任务进度入口由 SSE 事件驱动 + 3s 兜底轮询改为直接 3s 作业快照轮询；删除任务事件 EventSource、帧空闲看门狗与 onProgress 行级进度直驱。",
+          "reason": "浏览器 EventSource 不能携带身份头，后端 TenantIdentityFilter 对 /api/tasks 全子树要求身份头，GET /api/tasks/{id}/events 必然 400；任务快照 GET /api/jobs/{jobId} 始终携带身份头且是终态权威。",
+          "impact": "进度/完成/失败统一由作业快照驱动，终态仍以 isJobFinal 为准；3s 间隔、hidden 停表、visible 错峰补刷、在途守卫 + dirty 收尾、onFinal/onDisposed 一次性均保留；tasks.ts 的 openTaskEvents 能力保留但无生产调用方。"
+        },
+        {
+          "change": "轮询控制器删除 refreshNow、setIntervals、suspendTimers、resumeTimers 及只服务它们的 suspended/armedMs/换节奏/停用态分支；invoke 保留 paused 守卫（hidden 期只置 dirty、不发请求）。",
+          "reason": "唯一生产消费方 job-watch 改为纯轮询后不再需要事件驱动的即时刷新、运行时换节奏与停用/恢复入口；保留无消费者的能力面违反“确认废弃直接删除”。",
+          "impact": "控制器只保留 start/stop、单节奏 tick、可见性纪律、错峰补刷与 dirty 收尾；hidden 期在途落地不清 dirty，回 visible 的错峰补刷恰好消费一次；无其他模块引用被删方法。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/JobProgress.vue",
+          "status": "checked",
+          "reason": "删除 channelHint 的 realtime 分支（JobChannelState 只剩 polling，该分支不可达），通道提示读取 job.channelPolling；进度条、问题明细、取消按钮与只读壳逻辑未改。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "job.channelPolling 改为 Progress polling，删除已无模式产生的 job.channelRealtime；其余 key 未动，与 zh-CN 仍成对。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "job.channelPolling 改为“（任务进度轮询中）”，删除 job.channelRealtime；避免轮询成为唯一模式后仍显示“实时通道已降级”的误导文案。"
+        },
+        {
+          "path": "frontend/src/utils/job-watch.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核：删除 tasksApi/SSE 相关导入、FRAME_IDLE_WATCHDOG_MS、frameIdleWatchdogMs 与 onProgress；启动即 poller.start() 并 onChannel('polling')；syncSnapshot 仍按 toTaskIdText 归一后的 jobId 取快照，disposed 双面复检、终态 onFinal 一次、dispose 幂等与 abort 在途均保持；3s 间隔、hidden/visible、在途守卫与 dirty 收尾未改。"
+        },
+        {
+          "path": "frontend/src/utils/polling.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核：删除 refreshNow/setIntervals/suspendTimers/resumeTimers 及 suspended/armedMs 状态、换节奏 tick 分支与停用态 catchup 判断；保留 start/stop 幂等、单节奏 tick、hidden 停表、visible 0~250ms 错峰补刷、在途守卫与 dirty 收尾；invoke 在 !started 后新增 paused 守卫（dirty=true 后返回），hidden 期在途落地不补发，回 visible 补刷消费一次。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "仅删除 watchJob 的 onProgress 回调块（SSE 帧专用）；onSnapshot/onFinal/onChannel、作业绑定与恢复链未改。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "删除 watchJob 的 onProgress 回调块与被其独占的 jobOf()；beginWatchJob 的同 kind 先回收、onSnapshot/onFinal/onDisposed、代次校验与 setChannel 接线未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未改 package.json/lock；轮询复用既有 utils/polling.ts，ID 归一复用 utils/task-id，日志复用 logCaughtError，无同义手搓工具或新公共库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅前端 TS/Vue/JSON，未改 Java/Spring 方法、record、Lombok 或 JDK 集合 API；前端未使用 IDEA Reformat，保持项目既有格式。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "快照失败仍经 logCaughtError + onError 透传，dispose 后迟到失败不再回调（既有复检保留）；未新增空 catch、吞错、静默降级或把未知结局包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "轮询成为唯一模式后不再显示“实时通道已降级”的误导提示，改为中性“任务进度轮询中”；未新增技术话术、重复确认或额外交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改后端 SSE 协议、Redis 键/TTL、并发 fence 或作业接口；仅停止前端任务事件消费者，GET /api/jobs/{jobId} 快照契约不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本批仅前端快照轮询、控制器瘦身与通道文案。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1510 Spec✅/Approved；TDD 逐单方法 RED→GREEN（直接轮询 7 个、hidden-dirty-visible 时序 1 个），polling-controller 9 个、job-watch-channel 4 个及相关 job-watch 正控逐条 PASS；npm run build（vue-tsc + Vite）通过；前端未使用 IDEA Reformat；真实浏览器联调 NOT_RUN；全量 vitest 一次执行违反逐单约束，95 files/403 tests 失败，未触及且不导入 job-watch 的 spec 单独运行同样失败，属基线既有红，未作为通过证据。"
+        }
+      }
     }
   ]
 }

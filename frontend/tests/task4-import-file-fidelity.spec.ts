@@ -79,6 +79,8 @@ vi.mock('@/utils/confirm-irreversible', async (importOriginal) => ({
 
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: api }))
+// 作业跟踪改为直接轮询后不再有 SSE 构造面；"登记 watcher 抛错"由 spy 桩模拟。
+vi.mock('@/utils/job-watch', { spy: true })
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
 // 模板 JSON 走桩：本 spec 只关心"页面拿什么字节去 PUT"，SpreadJS 生成模板不在断言面内。
 vi.mock('@/utils/excel', async (importOriginal) => ({
@@ -147,6 +149,7 @@ vi.mock('@/components/wizard/DefSelector.vue', async () => {
 })
 
 import ImportWizardView from '@/views/ImportWizardView.vue'
+import { watchJob } from '@/utils/job-watch'
 import { useTaskStore } from '@/stores/task'
 
 const CURRENCY_FIELD = {
@@ -292,9 +295,8 @@ beforeEach(() => {
   api.goToStep.mockImplementation((id: number) => Promise.resolve(task(id, ['CURRENCY'])))
   api.listJobs.mockResolvedValue([])
   api.getIssues.mockResolvedValue({ content: [] })
-  // 作业跟踪（SSE 主通道 + 轮询兜底）：给一个不发声的假 EventSource
+  // 作业跟踪（直接轮询作业快照）：默认返回一个不终态的作业
   api.getJob.mockResolvedValue({ id: 31, jobType: 'PRECHECK', status: 'RUNNING', progress: 0, total: 0 })
-  api.openTaskEvents.mockReturnValue({ onopen: null, onerror: null, readyState: 1, close: vi.fn() })
   api.confirmPublishByMode.mockResolvedValue(true)
   api.listDefinitions.mockResolvedValue([CURRENCY_DEF])
   api.buildTemplate.mockResolvedValue('{"template":"empty"}')
@@ -508,7 +510,8 @@ describe('Fix1 I5：旧任务的作业列表晚到 ⇒ 不得挂到新任务的�
     await flushPromises()
 
     expect(api.getIssues.mock.calls.filter((call) => call[0] === 31)).toEqual([])
-    expect(api.openTaskEvents.mock.calls.filter((call) => call[1] === 31)).toEqual([])
+    // 旧 watcher 未登记：A 的作业不会被轮询（否则旧作业快照会写回新任务的展示位）
+    expect(api.getJob.mock.calls.filter((call) => call[0] === '31' || call[0] === 31)).toEqual([])
   })
 })
 
@@ -660,8 +663,8 @@ describe('Fix3 ③：发布确认窗口在途换任务 ⇒ A 的确认不得在 
 describe('Fix3 ①：作业已建但本页挂接抛错 ⇒ 回执不得说"未启动"', () => {
   it('createJob 成功、登记 watcher 抛错 ⇒ 成功形回执 + 作业号 + 请勿重复发起', async () => {
     api.createJob.mockResolvedValue({ id: 77, taskId: 1, jobType: 'PRECHECK', status: 'RUNNING', progress: 0, total: 0 })
-    api.openTaskEvents.mockImplementation(() => {
-      throw new Error('SSE 通道创建失败')
+    vi.mocked(watchJob).mockImplementationOnce(() => {
+      throw new Error('watcher 挂接失败')
     })
     await mountWizard()
 
@@ -676,7 +679,7 @@ describe('Fix3 ①：作业已建但本页挂接抛错 ⇒ 回执不得说"未�
     expect(api.createJob).toHaveBeenCalledTimes(1)
     expect(execution.job?.id).toBe(77)
     // 挂接失败被跟踪器吞掉也不得把"已建作业"折成 job=null（不得说"未启动"）
-    expect(api.openTaskEvents).toHaveBeenCalled()
+    expect(execution.attachError).toBe('预检查作业已创建，但本页未能跟踪，请勿重复发起')
   })
 })
 

@@ -2117,15 +2117,6 @@ function beginWatchJob(
         jobWatchDisposes.delete(kind)
       }
     },
-    onProgress: (payload) => {
-      if (generation !== taskGeneration) {
-        return
-      }
-      const current = jobOf(kind)
-      if (current) {
-        setJob(kind, {...current, status: 'RUNNING', progress: payload.processed, total: payload.total})
-      }
-    },
     onSnapshot: (job) => {
       if (generation !== taskGeneration) {
         return
@@ -2226,10 +2217,6 @@ async function refreshTaskSnapshot(
     // 任务快照刷新失败不阻断作业结果的展示，但结局必须如实标成“未确认”。
     return 'unconfirmed'
   }
-}
-
-function jobOf(kind: 'check' | 'import' | 'publish'): Job | null {
-  return kind === 'check' ? checkJob.value : kind === 'import' ? importJob.value : publishJob.value
 }
 
 function setJob(kind: 'check' | 'import' | 'publish', job: Job): void {

@@ -149,7 +149,6 @@ beforeEach(() => {
   api.getIssues.mockResolvedValue({ content: [] })
   // 轮询快照永不结算：本用例的换批由页面能力驱动，不让 3s 兜底表插一手
   api.getJob.mockReturnValue(new Promise(() => {}))
-  api.openTaskEvents.mockReturnValue({ onopen: null, onerror: null, readyState: 1, close: vi.fn() })
   api.zipBlobs.mockImplementation(async (entries: Array<{ name: string; blob: Blob }>) => new Blob([`zip:${entries.length}`]))
 })
 

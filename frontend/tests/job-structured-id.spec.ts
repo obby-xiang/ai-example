@@ -82,7 +82,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.listJobs.mockResolvedValue([])
   api.getIssues.mockResolvedValue({ content: [] })
-  api.openTaskEvents.mockReturnValue({ onopen: null, onerror: null, readyState: 1, close: vi.fn() })
 })
 
 describe('作业 ID 只走结构化事实', () => {

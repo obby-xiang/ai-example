@@ -1814,14 +1814,6 @@ function beginWatchJob(rawJobId: number | string, generation: number = taskGener
   stopWatchJob = watchJob({
     taskId: forTask,
     jobId,
-    onProgress: (payload) => {
-      if (generation !== taskGeneration || exportJob.value?.id !== jobId) {
-        return
-      }
-      if (exportJob.value) {
-        exportJob.value = {...exportJob.value, status: 'RUNNING', progress: payload.processed, total: payload.total}
-      }
-    },
     onSnapshot: (job) => {
       if (generation !== taskGeneration || exportJob.value?.id !== jobId) {
         return

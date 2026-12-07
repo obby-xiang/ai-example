@@ -162,7 +162,7 @@ describe('R-02 JobProgress 状态 / 严重度 / 进度 / 通道提示走 locale'
     expect(wrapper.text()).toContain('Running')
     expect(wrapper.text()).toContain('Error')
     expect(wrapper.text()).toContain('Processing · 3 rows processed (total pending)')
-    expect(wrapper.text()).toContain('Realtime channel degraded to polling')
+    expect(wrapper.text()).toContain('Progress polling')
     expect(wrapper.text()).not.toMatch(/[\u4e00-\u9fff]/)
 
     applyLocale('zh-CN')
@@ -170,7 +170,7 @@ describe('R-02 JobProgress 状态 / 严重度 / 进度 / 通道提示走 locale'
     expect(wrapper.text()).toContain('运行中')
     expect(wrapper.text()).toContain('错误')
     expect(wrapper.text()).toContain('处理中 · 已处理 3 行（总量待定）')
-    expect(wrapper.text()).toContain('（实时通道已降级为轮询）')
+    expect(wrapper.text()).toContain('（任务进度轮询中）')
     wrapper.unmount()
   })
 })

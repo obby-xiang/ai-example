@@ -21,10 +21,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ getJob: vi.fn(), openTaskEvents: vi.fn() }))
+const api = vi.hoisted(() => ({ getJob: vi.fn() }))
 
 vi.mock('@/api/jobs', () => ({ jobsApi: { getJob: api.getJob } }))
-vi.mock('@/api/tasks', () => ({ tasksApi: { openTaskEvents: api.openTaskEvents } }))
 
 import { watchJob, JOB_FALLBACK_POLL_MS } from '@/utils/job-watch'
 import type { Job, JobStatus } from '@/types/job'
@@ -43,11 +42,7 @@ function makeJob(id: number, status: JobStatus): Job {
   }
 }
 
-/** watchJob 只用到 EventSource 的 onopen/onerror/close/readyState 这几个面。 */
-function fakeSource(): { onopen: (() => void) | null; onerror: (() => void) | null; readyState: number; close: () => void } {
-  return { onopen: null, onerror: null, readyState: 1, close: vi.fn() }
-}
-
+/** watchJob 只取作业快照（直接轮询）。 */
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve!: (value: T) => void
   let reject!: (reason: unknown) => void
@@ -74,7 +69,6 @@ function disposeAllDirect(): void {
 
 beforeEach(() => {
   api.getJob.mockReset()
-  api.openTaskEvents.mockReset().mockImplementation(() => fakeSource())
   vi.useFakeTimers()
 })
 
@@ -99,19 +93,19 @@ describe('job-watch 直调回收 · 同 kind 回收 / 不同 kind 并存（R-148
     await vi.advanceTimersByTimeAsync(JOB_FALLBACK_POLL_MS * 3)
     const polled = api.getJob.mock.calls.map(([jobId]) => jobId)
     expect(polled.length).toBeGreaterThan(0)
-    expect(polled.every((jobId) => jobId === 102)).toBe(true)
+    expect(polled.every((jobId) => jobId === '102')).toBe(true)
   })
 
   it('inflight-resolve-not-written-back：同 kind 回收后旧 job 的在途 getJob resolve ⇒ 不写回、不弹旧终态', async () => {
     const slowA = deferred<Job>()
     const slowB = deferred<Job>()
-    api.getJob.mockImplementation((jobId: number) => (jobId === 201 ? slowA.promise : slowB.promise))
+    api.getJob.mockImplementation((jobId: string) => (jobId === '201' ? slowA.promise : slowB.promise))
 
     const onSnapshotA = vi.fn()
     const onFinalA = vi.fn()
     // watcher A：getJob 挂住（在途）
     const disposeA = watchJob({ taskId: 1, jobId: 201, onSnapshot: onSnapshotA, onFinal: onFinalA })
-    expect(api.getJob).toHaveBeenCalledWith(201)
+    expect(api.getJob).toHaveBeenCalledWith('201', expect.anything())
 
     const onSnapshotB = vi.fn()
     beginDirect('import', disposeA)
@@ -145,7 +139,7 @@ describe('job-watch 直调回收 · 同 kind 回收 / 不同 kind 并存（R-148
     api.getJob.mockClear()
     await vi.advanceTimersByTimeAsync(JOB_FALLBACK_POLL_MS * 2)
     const ids = new Set(api.getJob.mock.calls.map(([jobId]) => jobId))
-    expect(ids).toEqual(new Set([301, 302, 303]))
+    expect(ids).toEqual(new Set(['301', '302', '303']))
   })
 
   it('unmount-collects-all：卸载回收全部（每个恰好 1 次），之后无残留计时器与取数', async () => {
@@ -208,7 +202,7 @@ describe('job-watch 直调回收 · 同 kind 回收 / 不同 kind 并存（R-148
     const onError = vi.fn()
     const onSnapshot = vi.fn()
     const dispose = watchJob({ taskId: 1, jobId: 601, onError, onSnapshot })
-    expect(api.getJob).toHaveBeenCalledWith(601)
+    expect(api.getJob).toHaveBeenCalledWith('601', expect.anything())
 
     dispose() // 在途期间被回收（同 kind 重跑/卸载）
 

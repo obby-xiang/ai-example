@@ -1057,8 +1057,7 @@
       "INFO": "Info"
     },
     "progressUnknown": "Processing · {processed} rows processed (total pending)",
-    "channelPolling": "Realtime channel degraded to polling",
-    "channelRealtime": "Realtime channel connected"
+    "channelPolling": "Progress polling"
   },
   "api": {
     "error": {

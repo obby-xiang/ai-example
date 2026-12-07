@@ -7,9 +7,10 @@
  * - **没有** `resync`（F2 冷进入升级的消费者已不存在）与 `isPaused`（hidden 停表状态无读取方）；
  * - **可见性纪律保留**：`hidden` 停表（不取消在途 run）、`visible` 先按 0~250ms 随机错峰补刷一次
  *   再重置节奏，**不补偿 hidden 期间错过的 tick**（hidden 期零请求）；
- * - **`refreshNow`**：立即跑一次 + **重置 interval 起点**；撞在途守卫记 dirty flag，
- *   在途结束后**补发恰好 1 次**（多次叠加合并 1 次）；stop() 后不 invoke；
- * - **`setIntervals`**：运行时换节奏（job-watch 通道降级 3s⇄N s 用），切换即重排表、起点重置；
+ * - **在途守卫 + 收尾补发**：`run` 返回 promise 时以落地为"本次结束"；到期撞在途只记 dirty，
+ *   落地后**补发恰好 1 次**（多次合并 1 次）；
+ * - **已退休的控制器入口**：`refreshNow` / `setIntervals` / `suspendTimers` / `resumeTimers`
+ *   随 SSE 事件驱动面一起删除，不再存在（由 `contract-slimmed` 锁定）；
  * - **幂等**：重复 `start()` 不产生第二个 interval、重复 `stop()` 不抛错且卸载监听。
  *
  * 桩件口径：`document.hidden` 在 jsdom 里只读 ⇒ 用 `Object.defineProperty` 覆写自身属性
@@ -103,13 +104,17 @@ afterEach(() => {
 })
 
 describe('utils/polling.ts · 单节奏可见性纪律控制器（S2 契约）', () => {
-  it('contract-slimmed：无 resync / isPaused / shouldRun 双速面（M2 + F1 删除项）', () => {
+  it('contract-slimmed：无 resync / isPaused / shouldRun 双速面，且即时刷新/换节奏/停用恢复入口已退休', () => {
     const { controller } = makeHarness()
     const face = controller as unknown as Record<string, unknown>
     expect(face.resync).toBeUndefined()
     expect(face.isPaused).toBeUndefined()
     expect('resync' in controller).toBe(false)
     expect('isPaused' in controller).toBe(false)
+    expect('refreshNow' in controller).toBe(false)
+    expect('setIntervals' in controller).toBe(false)
+    expect('suspendTimers' in controller).toBe(false)
+    expect('resumeTimers' in controller).toBe(false)
   })
 
   it('single-rhythm-tick：单节奏起表，按 intervalMs 周期触发', async () => {
@@ -175,24 +180,6 @@ describe('utils/polling.ts · 单节奏可见性纪律控制器（S2 契约）',
     expect(count()).toBe(4)
   })
 
-  it('refreshnow-resets-interval：refreshNow() 后 interval 起点重置——紧接着推进不足一个周期的时长不再触发，到下一个完整周期点才触发', async () => {
-    const { controller, count } = makeHarness()
-    started(controller)
-
-    await vi.advanceTimersByTimeAsync(3000) // t=3000：原表下一跳本在 t=4000
-    expect(count()).toBe(0)
-
-    controller.refreshNow() // 立即跑一次 + 起点重置到 t=3000
-    expect(count()).toBe(1)
-
-    await vi.advanceTimersByTimeAsync(1000) // t=4000：不重置的话原 tick 会在此刻双发
-    expect(count()).toBe(1)
-    await vi.advanceTimersByTimeAsync(2999) // t=6999
-    expect(count()).toBe(1)
-    await vi.advanceTimersByTimeAsync(1) // t=7000 = 刷新时刻 + 一个完整周期
-    expect(count()).toBe(2)
-  })
-
   it('catchup-jitter-window：Math.random 桩下 visible 补刷延时落在 0~250ms；同一假时钟口径下"推进 ≤250ms 窗口内观测恰好 1 次 run"', async () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.999) // ⇒ ≈249.75ms（窗口上界侧）
     const upper = makeHarness()
@@ -243,6 +230,38 @@ describe('utils/polling.ts · 单节奏可见性纪律控制器（S2 契约）',
     expect(settled).toBe(true) // 在途那一发不被取消，照常 resolve
   })
 
+  it('hidden-inflight-dirty-visible-catchup：第一跳在途、第二跳撞在途置 dirty；hidden 后 resolve 不补发也不推进周期；visible+jitter 恰好补 1 次并恢复周期', async () => {
+    const first = deferred<void>()
+    const run = vi.fn<() => void | Promise<void>>()
+    run.mockReturnValueOnce(first.promise).mockReturnValue(undefined)
+    const { controller, count } = makeHarness({ run })
+    started(controller)
+
+    await vi.advanceTimersByTimeAsync(BASE_MS) // 第一跳：在途
+    expect(count()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(BASE_MS) // 第二跳：撞在途 ⇒ 只置 dirty（不并发）
+    expect(count()).toBe(1)
+
+    hide() // hidden：停表
+    first.resolve() // 在途落地：dirty 仍在，但 hidden 不得发请求
+    await vi.advanceTimersByTimeAsync(0)
+    expect(count()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(5 * BASE_MS) // hidden 期推进多个周期：仍 0 新请求
+    expect(count()).toBe(1)
+
+    show()
+    expect(count()).toBe(1) // 补刷不在 visible 同步栈抢跑
+    await vi.advanceTimersByTimeAsync(JITTER_MS)
+    expect(count()).toBe(2) // 恰好消费 dirty 一次
+
+    await vi.advanceTimersByTimeAsync(BASE_MS)
+    expect(count()).toBe(3) // 周期恢复
+    await vi.advanceTimersByTimeAsync(BASE_MS)
+    expect(count()).toBe(4)
+  })
+
   it('start-stop-idempotent：重复 start 不产第二个 interval（run 调用频率不变）、重复 stop 不抛错', async () => {
     const { controller, count } = makeHarness()
     started(controller)
@@ -263,87 +282,5 @@ describe('utils/polling.ts · 单节奏可见性纪律控制器（S2 契约）',
     show()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(count()).toBe(3) // 监听器已卸载：停表状态不再翻转
-  })
-
-  it('setIntervals-runtime-switch：运行时换节奏（job-watch 通道降级用）；切换即重排表、起点重置，不双发', async () => {
-    const { controller, count } = makeHarness({ intervalMs: 3000 })
-    started(controller)
-
-    await vi.advanceTimersByTimeAsync(3000)
-    expect(count()).toBe(1) // 3s 兜底节奏
-
-    controller.setIntervals({ intervalMs: 60_000 }) // 切慢档（realtime 保底的形态）
-    await vi.advanceTimersByTimeAsync(59_999)
-    expect(count()).toBe(1) // 旧 3s 表已清，新表未到期
-    await vi.advanceTimersByTimeAsync(1)
-    expect(count()).toBe(2) // t=63000：切换后恰好一个完整新周期
-
-    controller.setIntervals({ intervalMs: 3000 }) // 切回 3s
-    await vi.advanceTimersByTimeAsync(2999)
-    expect(count()).toBe(2)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(count()).toBe(3) // 切换瞬间重排：不双发
-  })
-
-  it('paused-refreshnow-only-dirties：hidden 期事件驱动 refreshNow 只置 dirty 不发请求；回 visible 恰好补 1 次（F1）', async () => {
-    const { controller, count } = makeHarness()
-    started(controller)
-    hide()
-
-    // hidden 期间事件帧驱动三次 refreshNow（模拟收帧路径）：一律不得打后端
-    controller.refreshNow()
-    controller.refreshNow()
-    controller.refreshNow()
-    await vi.advanceTimersByTimeAsync(10 * BASE_MS)
-    expect(count()).toBe(0) // hidden 期收帧 0 请求
-
-    show()
-    await vi.advanceTimersByTimeAsync(JITTER_MS)
-    expect(count()).toBe(1) // 回 visible 恰好 1 次补刷（dirty 合并，不补发错过的 tick）
-    await vi.advanceTimersByTimeAsync(BASE_MS)
-    expect(count()).toBe(2) // 随后按当前节奏
-  })
-
-  it('stopped-refreshnow-no-invoke：stop() 后 refreshNow 不再 invoke（契约级闸，F1/m7）', async () => {
-    const { controller, count } = makeHarness()
-    started(controller)
-    await vi.advanceTimersByTimeAsync(BASE_MS)
-    expect(count()).toBe(1)
-
-    controller.stop()
-    controller.refreshNow()
-    controller.refreshNow()
-    await vi.advanceTimersByTimeAsync(5 * BASE_MS)
-    expect(count()).toBe(1) // stop 后 refreshNow 不 invoke、不留待办
-  })
-
-  it('dirty-flag-refreshnow-path：run 在途（返回受控 pending promise）时 refreshNow() → 在途 resolve 后补发恰好 1 次（再在途再 refreshNow 多次合并仍为 1 次）', async () => {
-    const first = deferred<void>()
-    const second = deferred<void>()
-    const run = vi.fn<() => void | Promise<void>>()
-    run.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValue(undefined)
-    const { controller, count } = makeHarness({ run })
-    started(controller)
-
-    await vi.advanceTimersByTimeAsync(BASE_MS) // 第 1 发：在途
-    expect(count()).toBe(1)
-
-    controller.refreshNow()
-    controller.refreshNow()
-    controller.refreshNow()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(count()).toBe(1) // 撞在途守卫：不并发打后端
-
-    first.resolve()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(count()).toBe(2) // 收尾补发恰好 1 次（三连合并）；这一发仍在途
-
-    controller.refreshNow() // 撞在第 2 发的在途守卫上
-    controller.refreshNow()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(count()).toBe(2)
-    second.resolve()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(count()).toBe(3) // 再在途再叠加：仍只补 1 次
   })
 })
