@@ -13,7 +13,7 @@ import org.apache.commons.lang3.StringUtils;
  * <ul>
  * <li>{@link #key}：字段键（表单级 / 参数级问题为空串；无法确定字段时用 {@code fields[i]} 定位）；</li>
  * <li>{@link #code}：机器可读码（见 {@link FormIssueCodes}，前端据此决定字段红框与是否可重试）；</li>
- * <li>{@link #message}：人读说明（与旧 {@code schemaReasons/resultReasons} 的文案逐条同源，既有断言不降）。</li>
+ * <li>{@link #message}：人读说明。</li>
  * </ul>
  *
  * <p><b>不变量</b>：{@code message} 永远是给人/模型看的那一句；{@code code} 一旦发布就不再改名
@@ -24,25 +24,25 @@ import org.apache.commons.lang3.StringUtils;
  * @param message 人读说明
  */
 public record FormIssue(@JsonProperty("key") String key, @JsonProperty("code") String code,
-        @JsonProperty("message") String message) {
+                        @JsonProperty("message") String message) {
 
-	public FormIssue {
-		key = StringUtils.defaultString(key);
-		message = StringUtils.defaultString(message);
-	}
+    public FormIssue {
+        key = StringUtils.defaultString(key);
+        message = StringUtils.defaultString(message);
+    }
 
-	/**
-	 * 表单级（无字段归属）问题。
-	 */
-	public static FormIssue form(String code, String message) {
-		return new FormIssue("", code, message);
-	}
+    /**
+     * 表单级（无字段归属）问题。
+     */
+    public static FormIssue form(String code, String message) {
+        return new FormIssue("", code, message);
+    }
 
-	/**
-	 * 字段级问题。
-	 */
-	public static FormIssue field(String key, String code, String message) {
-		return new FormIssue(key, code, message);
-	}
+    /**
+     * 字段级问题。
+     */
+    public static FormIssue field(String key, String code, String message) {
+        return new FormIssue(key, code, message);
+    }
 
 }

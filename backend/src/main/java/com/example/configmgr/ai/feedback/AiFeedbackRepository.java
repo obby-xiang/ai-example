@@ -5,9 +5,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import java.util.List;
 
 /**
- * R-163 T5：赞踩反馈仓储——{@code (tenant_id, user_id, message_id)} 唯一支撑<b>身份内</b>幂等 upsert。
+ * 赞踩反馈仓储：{@code (tenant_id, user_id, message_id)} 唯一约束支撑<b>身份内</b>幂等 upsert。
  *
- * <p>所有查询都必须带 {@code tenantId/userId}（租户任务 2 收尾组 / V11）：反馈是会话数据，
+ * <p>所有查询都必须带 {@code tenantId/userId}：反馈是会话数据，
  * 只按 {@code messageId} 查会把别人的行读出来并覆盖（跨租户同 messageId 是合法的）。
  * 刻意<b>不</b>提供无身份的重载 —— 那等于给"跨身份读写"留一条最短路径。
  */

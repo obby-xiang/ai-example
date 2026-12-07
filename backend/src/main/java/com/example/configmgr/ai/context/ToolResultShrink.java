@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 越窗时的最后一刀：把<b>最新、未受保护</b>的工具结果<b>收窄</b>（C13 第 3 项）。
+ * 越窗时的最后一刀：把<b>最新、未受保护</b>的工具结果<b>收窄</b>。
  *
  * <h2>为什么需要它（与 L1 的分工）</h2>
  * L1（{@link ToolResultClearing}）只清 {@code keep-tool-pairs} 之外的<b>旧</b>结果；最近的几对一律不碰
@@ -41,241 +41,239 @@ import java.util.Set;
  */
 public final class ToolResultShrink {
 
-		/**
-	 * 收窄事件原因（trace/日志同一字符串）。
-	 */
-	public static final String REASON_REMAINING_WINDOW = "turn_remaining_window_shrink";
+    /**
+     * 收窄事件原因（trace/日志同一字符串）。
+     */
+    public static final String REASON_REMAINING_WINDOW = "turn_remaining_window_shrink";
 
-	/**
-	 * 单条结果收窄后至少保留的 token 估算。
-	 *
-	 * <p>再小就只剩标记：模型既看不懂是什么，也不知道要不要重查。收窄只是"让这一跳发得出去"的
-	 * 最后手段，真正的信息保底仍是台账全文。
-	 */
-	public static final int MIN_KEEP_TOKENS = 200;
+    /**
+     * 单条结果收窄后至少保留的 token 估算。
+     *
+     * <p>再小就只剩标记：模型既看不懂是什么，也不知道要不要重查。收窄只是"让这一跳发得出去"的
+     * 最后手段，真正的信息保底仍是台账全文。
+     */
+    public static final int MIN_KEEP_TOKENS = 200;
 
-	/**
-	 * 一条被收窄的结果。
-	 *
-	 * @param toolCallId 调用 id（回取台账全文的键）
-	 * @param name       工具名
-	 * @param beforeTokens 收窄前估算
-	 * @param afterTokens  收窄后估算
-	 */
-	public record Shrunk(String toolCallId, String name, int beforeTokens, int afterTokens) {
-	}
+    /**
+     * 一条被收窄的结果。
+     *
+     * @param toolCallId   调用 id（回取台账全文的键）
+     * @param name         工具名
+     * @param beforeTokens 收窄前估算
+     * @param afterTokens  收窄后估算
+     */
+    public record Shrunk(String toolCallId, String name, int beforeTokens, int afterTokens) {
+    }
 
-	/**
-	 * 收窄方案。
-	 *
-	 * @param messages    收窄后的消息列表（{@link #changed()} 为 false 时与原列表同引用）
-	 * @param shrunk      被收窄的条目（按"最新优先"）
-	 * @param savedTokens 省下的估算 token
-	 */
-	public record Plan(List<Message> messages, List<Shrunk> shrunk, int savedTokens) {
+    /**
+     * 收窄方案。
+     *
+     * @param messages    收窄后的消息列表（{@link #changed()} 为 false 时与原列表同引用）
+     * @param shrunk      被收窄的条目（按"最新优先"）
+     * @param savedTokens 省下的估算 token
+     */
+    public record Plan(List<Message> messages, List<Shrunk> shrunk, int savedTokens) {
 
-		public boolean changed() {
-			return !this.shrunk.isEmpty();
-		}
+        public boolean changed() {
+            return !this.shrunk.isEmpty();
+        }
 
-		public List<String> shrunkIds() {
-			return this.shrunk.stream().map(Shrunk::toolCallId).toList();
-		}
+        public List<String> shrunkIds() {
+            return this.shrunk.stream().map(Shrunk::toolCallId).toList();
+        }
 
-	}
+    }
 
-	private ToolResultShrink() {
-	}
+    private ToolResultShrink() {
+    }
 
-	/**
-	 * 规划一次收窄（纯函数）。
-	 *
-	 * <p><b>目标 = {@code limit − 1}（不是 {@code limit − reserve}）</b>：越窗判据是
-	 * {@code nextEst >= limit}，收到"恰好等于窗口"仍算越窗 —— 旧目标在 {@code reserve = 0} 时
-	 * 正好削到 {@code limit}，白削一刀还照样失败。留 1 token 余量之后，这一跳真的落在窗口内；
-	 * 随后按既有 95% 规则 WRAP_UP / arm（收尾指令本身也占 token，这是有意的安全后果）。
-	 *
-	 * @param messages              当前历史（原消息对象不被修改）
-	 * @param currentTokens         当前判据值（{@code nextEst}）
-	 * @param limitTokens           实际窗口
-	 * @param protectedToolCallIds  未决 HITL 条目（{@code null} = 读不到保护集 ⇒ 不生效）
-	 * @param limiter               裁剪器（截断判定与模型侧写入口同一份）
-	 */
-	public static Plan plan(List<Message> messages, int currentTokens, int limitTokens,
-			Set<String> protectedToolCallIds, ToolResultLimiter limiter) {
-		if (CollectionUtils.isEmpty(messages) || limiter == null || protectedToolCallIds == null) {
-			return new Plan(messages == null ? List.of() : messages, List.of(), 0);
-		}
-		int target = Math.max(0, limitTokens - 1);
-		int needToSave = currentTokens - target;
-		if (needToSave <= 0) {
-			return new Plan(messages, List.of(), 0);
-		}
-		List<Slot> candidates = candidates(messages, protectedToolCallIds);
-		if (candidates.isEmpty()) {
-			return new Plan(messages, List.of(), 0);
-		}
-		ShrinkPlan shrink = planShrink(candidates, needToSave, limiter);
-		if (shrink.shrunk().isEmpty()) {
-			return new Plan(messages, List.of(), 0);
-		}
-		List<Message> out = applyShrink(messages, shrink.replacements());
-		return new Plan(out, List.copyOf(shrink.shrunk()), shrink.savedTokens());
-	}
+    /**
+     * 规划一次收窄（纯函数）。
+     *
+     * <p><b>目标 = {@code limit − 1}（不是 {@code limit − reserve}）</b>：越窗判据是
+     * {@code nextEst >= limit}，收到"恰好等于窗口"仍算越窗 —— 旧目标在 {@code reserve = 0} 时
+     * 正好削到 {@code limit}，白削一刀还照样失败。留 1 token 余量之后，这一跳真的落在窗口内；
+     * 随后按既有 95% 规则 WRAP_UP / arm（收尾指令本身也占 token，这是有意的安全后果）。
+     *
+     * @param messages             当前历史（原消息对象不被修改）
+     * @param currentTokens        当前判据值（{@code nextEst}）
+     * @param limitTokens          实际窗口
+     * @param protectedToolCallIds 未决 HITL 条目（{@code null} = 读不到保护集 ⇒ 不生效）
+     * @param limiter              裁剪器（截断判定与模型侧写入口同一份）
+     */
+    public static Plan plan(List<Message> messages, int currentTokens, int limitTokens,
+                            Set<String> protectedToolCallIds, ToolResultLimiter limiter) {
+        if (CollectionUtils.isEmpty(messages) || limiter == null || protectedToolCallIds == null) {
+            return new Plan(messages == null ? List.of() : messages, List.of(), 0);
+        }
+        int target = Math.max(0, limitTokens - 1);
+        int needToSave = currentTokens - target;
+        if (needToSave <= 0) {
+            return new Plan(messages, List.of(), 0);
+        }
+        List<Slot> candidates = candidates(messages, protectedToolCallIds);
+        if (candidates.isEmpty()) {
+            return new Plan(messages, List.of(), 0);
+        }
+        ShrinkPlan shrink = planShrink(candidates, needToSave, limiter);
+        if (shrink.shrunk().isEmpty()) {
+            return new Plan(messages, List.of(), 0);
+        }
+        List<Message> out = applyShrink(messages, shrink.replacements());
+        return new Plan(out, List.copyOf(shrink.shrunk()), shrink.savedTokens());
+    }
 
-	private static ShrinkPlan planShrink(List<Slot> candidates, int needToSave, ToolResultLimiter limiter) {
-		List<Shrunk> shrunk = new ArrayList<>();
-		Map<Integer, Map<Integer, String>> replacements = new HashMap<>();
-		int savedTokens = 0;
-		int remainingNeed = needToSave;
-		for (Slot slot : candidates) {
-			if (remainingNeed <= 0) {
-				break;
-			}
-			SlotRewrite rewrite = shrinkSlot(slot, remainingNeed, limiter);
-			if (rewrite.afterTokens() >= rewrite.beforeTokens()) {
-				continue;
-			}
-			replacements.computeIfAbsent(slot.messageIndex(), key -> new HashMap<>()).put(slot.responseIndex(),
-					rewrite.data());
-			shrunk.add(new Shrunk(slot.toolCallId(), slot.name(), rewrite.beforeTokens(), rewrite.afterTokens()));
-			savedTokens += rewrite.beforeTokens() - rewrite.afterTokens();
-			remainingNeed = Math.max(0, remainingNeed - (rewrite.beforeTokens() - rewrite.afterTokens()));
-		}
-		return new ShrinkPlan(shrunk, replacements, savedTokens);
-	}
+    private static ShrinkPlan planShrink(List<Slot> candidates, int needToSave, ToolResultLimiter limiter) {
+        List<Shrunk> shrunk = new ArrayList<>();
+        Map<Integer, Map<Integer, String>> replacements = new HashMap<>();
+        int savedTokens = 0;
+        int remainingNeed = needToSave;
+        for (Slot slot : candidates) {
+            if (remainingNeed <= 0) {
+                break;
+            }
+            SlotRewrite rewrite = shrinkSlot(slot, remainingNeed, limiter);
+            if (rewrite.afterTokens() >= rewrite.beforeTokens()) {
+                continue;
+            }
+            replacements.computeIfAbsent(slot.messageIndex(), key -> new HashMap<>()).put(slot.responseIndex(),
+                    rewrite.data());
+            shrunk.add(new Shrunk(slot.toolCallId(), slot.name(), rewrite.beforeTokens(), rewrite.afterTokens()));
+            savedTokens += rewrite.beforeTokens() - rewrite.afterTokens();
+            remainingNeed = Math.max(0, remainingNeed - (rewrite.beforeTokens() - rewrite.afterTokens()));
+        }
+        return new ShrinkPlan(shrunk, replacements, savedTokens);
+    }
 
-	private static SlotRewrite shrinkSlot(Slot slot, int remainingNeed, ToolResultLimiter limiter) {
-		int dataTokens = slot.tokens();
-		int before = dataTokens;
-		String data = slot.data();
-		for (int attempt = 0; attempt < 3 && remainingNeed > 0; attempt++) {
-			// 防御：这一条是我们自己拼出来的（必然合法），但收窄是"最后一道救场"，
-			// 解析异常也不能把整轮恢复弄崩 —— 跳过它、让后面的条目/硬截断接手。
-			ToolResultEnvelope envelope;
-			try {
-				envelope = ToolResultEnvelope.fromJson(data);
-			}
-			catch (RuntimeException ex) {
-				break;
-			}
-			if (envelope == null) {
-				break;
-			}
-			// 额度算在 message 上（信封外壳/字段不参与"还能留多少正文"），否则第二轮会算出
-			// "刚好等于当前长度"的额度而原地打转。
-			int messageTokens = ContextEstimator.estimate(envelope.message());
-			int take = Math.min(remainingNeed, Math.max(0, messageTokens - MIN_KEEP_TOKENS));
-			if (take <= 0) {
-				break;
-			}
-			int capChars = ToolResultLimiter.charsForRemainingTokens(messageTokens - take);
-			if (capChars <= 0 || envelope.message().length() <= capChars) {
-				break;
-			}
-			ToolResultLimiter.Truncation truncation = limiter.forModel(slot.name(), envelope.message(), capChars);
-			if (!truncation.truncated()) {
-				break;
-			}
-			// I6：再收缩不得把<b>首次</b>的 originalChars 改写成"这次看到的长度"。
-			// 已被裁过的结果（如 originalChars=20000 / message≈5100）再收一刀时，forModel 只看得见
-			// 现在这份文本；沿用更大的那个才是"原文有多长"的事实（取两值最大，不新造字段）。
-			truncation = keepLargerOriginalChars(truncation, envelope.originalChars());
-			String rewritten = envelope.withTruncation(truncation).toModelJsonWith(truncation);
-			int after = ContextEstimator.estimate(rewritten);
-			if (after >= dataTokens) {
-				break;
-			}
-			data = rewritten;
-			remainingNeed = Math.max(0, remainingNeed - (dataTokens - after));
-			dataTokens = after;
-		}
-		return new SlotRewrite(data, before, dataTokens);
-	}
+    private static SlotRewrite shrinkSlot(Slot slot, int remainingNeed, ToolResultLimiter limiter) {
+        int dataTokens = slot.tokens();
+        int before = dataTokens;
+        String data = slot.data();
+        for (int attempt = 0; attempt < 3 && remainingNeed > 0; attempt++) {
+            // 防御：这一条是我们自己拼出来的（必然合法），但收窄是"最后一道救场"，
+            // 解析异常也不能把整轮恢复弄崩 —— 跳过它、让后面的条目/硬截断接手。
+            ToolResultEnvelope envelope;
+            try {
+                envelope = ToolResultEnvelope.fromJson(data);
+            } catch (RuntimeException ex) {
+                break;
+            }
+            if (envelope == null) {
+                break;
+            }
+            // 额度算在 message 上（信封外壳/字段不参与"还能留多少正文"），否则第二轮会算出
+            // "刚好等于当前长度"的额度而原地打转。
+            int messageTokens = ContextEstimator.estimate(envelope.message());
+            int take = Math.min(remainingNeed, Math.max(0, messageTokens - MIN_KEEP_TOKENS));
+            if (take <= 0) {
+                break;
+            }
+            int capChars = ToolResultLimiter.charsForRemainingTokens(messageTokens - take);
+            if (capChars <= 0 || envelope.message().length() <= capChars) {
+                break;
+            }
+            ToolResultLimiter.Truncation truncation = limiter.forModel(slot.name(), envelope.message(), capChars);
+            if (!truncation.truncated()) {
+                break;
+            }
+            // 再收缩不得把<b>首次</b>的 originalChars 改写成"这次看到的长度"。
+            // 已被裁过的结果（如 originalChars=20000 / message≈5100）再收一刀时，forModel 只看得见
+            // 现在这份文本；沿用更大的那个才是"原文有多长"的事实（取两值最大，不新造字段）。
+            truncation = keepLargerOriginalChars(truncation, envelope.originalChars());
+            String rewritten = envelope.withTruncation(truncation).toModelJsonWith(truncation);
+            int after = ContextEstimator.estimate(rewritten);
+            if (after >= dataTokens) {
+                break;
+            }
+            data = rewritten;
+            remainingNeed = Math.max(0, remainingNeed - (dataTokens - after));
+            dataTokens = after;
+        }
+        return new SlotRewrite(data, before, dataTokens);
+    }
 
-	private static List<Message> applyShrink(List<Message> messages, Map<Integer, Map<Integer, String>> replacements) {
-		List<Message> out = new ArrayList<>(messages.size());
-		for (int i = 0; i < messages.size(); i++) {
-			Map<Integer, String> patch = replacements.get(i);
-			out.add(patch == null ? messages.get(i) : rebuild((ToolResponseMessage) messages.get(i), patch));
-		}
-		return out;
-	}
+    private static List<Message> applyShrink(List<Message> messages, Map<Integer, Map<Integer, String>> replacements) {
+        List<Message> out = new ArrayList<>(messages.size());
+        for (int i = 0; i < messages.size(); i++) {
+            Map<Integer, String> patch = replacements.get(i);
+            out.add(patch == null ? messages.get(i) : rebuild((ToolResponseMessage) messages.get(i), patch));
+        }
+        return out;
+    }
 
-	private record ShrinkPlan(List<Shrunk> shrunk, Map<Integer, Map<Integer, String>> replacements, int savedTokens) {
-	}
+    private record ShrinkPlan(List<Shrunk> shrunk, Map<Integer, Map<Integer, String>> replacements, int savedTokens) {
+    }
 
-	private record SlotRewrite(String data, int beforeTokens, int afterTokens) {
-	}
+    private record SlotRewrite(String data, int beforeTokens, int afterTokens) {
+    }
 
-	/**
-	 * 保留更大的 {@code originalChars}（I6）：二次/多次收缩时，"早先那份原文有多长"不能被覆盖成
-	 * "这次看到的长度" —— 否则信封字段与台账全文自相矛盾。
-	 */
-	private static ToolResultLimiter.Truncation keepLargerOriginalChars(ToolResultLimiter.Truncation truncation,
-			int previousOriginalChars) {
-		int original = Math.max(truncation.originalChars(), previousOriginalChars);
-		if (original == truncation.originalChars()) {
-			return truncation;
-		}
-		return new ToolResultLimiter.Truncation(truncation.truncated(), truncation.strategy(), original,
-				truncation.returnedChars(), truncation.notice(), truncation.text());
-	}
+    /**
+     * 保留更大的 {@code originalChars}：二次/多次收缩时，"早先那份原文有多长"不能被覆盖成
+     * "这次看到的长度" —— 否则信封字段与台账全文自相矛盾。
+     */
+    private static ToolResultLimiter.Truncation keepLargerOriginalChars(ToolResultLimiter.Truncation truncation,
+                                                                        int previousOriginalChars) {
+        int original = Math.max(truncation.originalChars(), previousOriginalChars);
+        if (original == truncation.originalChars()) {
+            return truncation;
+        }
+        return new ToolResultLimiter.Truncation(truncation.truncated(), truncation.strategy(), original,
+                truncation.returnedChars(), truncation.notice(), truncation.text());
+    }
 
-	/**
-	 * 可收窄的条目（<b>最新优先</b>）：跳过受保护的、已清除的、以及不像信封（解析失败）的结果。
-	 *
-	 * <p>解析失败的那类通常来自更早的实现或非工具通道（裸文本），改写成信封会换掉形态 ——
-	 * 宁可少省一点，也不要给模型一份结构变了的"历史"。
-	 */
-	private static List<Slot> candidates(List<Message> messages, Set<String> protectedIds) {
-		List<Slot> candidates = new ArrayList<>();
-		for (int i = messages.size() - 1; i >= 0; i--) {
-			if (!(messages.get(i) instanceof ToolResponseMessage toolResponse)) {
-				continue;
-			}
-			List<ToolResponseMessage.ToolResponse> responses = toolResponse.getResponses();
-			for (int j = responses.size() - 1; j >= 0; j--) {
-				ToolResponseMessage.ToolResponse response = responses.get(j);
-				String data = response.responseData();
-				if (StringUtils.isEmpty(data) || ToolResultClearing.isAlreadyCleared(data)) {
-					continue;
-				}
-				if (response.id() != null && protectedIds.contains(response.id())) {
-					continue;
-				}
-				ToolResultEnvelope envelope;
-				try {
-					envelope = ToolResultEnvelope.fromJson(data);
-				}
-				catch (RuntimeException ex) {
-					continue;
-				}
-				if (envelope == null || StringUtils.isEmpty(envelope.message())) {
-					continue;
-				}
-				candidates.add(new Slot(i, j, response.id(), response.name(), ContextEstimator.estimate(data), data));
-			}
-		}
-		return candidates;
-	}
+    /**
+     * 可收窄的条目（<b>最新优先</b>）：跳过受保护的、已清除的、以及不像信封（解析失败）的结果。
+     *
+     * <p>解析失败的那类通常来自更早的实现或非工具通道（裸文本），改写成信封会换掉形态 ——
+     * 宁可少省一点，也不要给模型一份结构变了的"历史"。
+     */
+    private static List<Slot> candidates(List<Message> messages, Set<String> protectedIds) {
+        List<Slot> candidates = new ArrayList<>();
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if (!(messages.get(i) instanceof ToolResponseMessage toolResponse)) {
+                continue;
+            }
+            List<ToolResponseMessage.ToolResponse> responses = toolResponse.getResponses();
+            for (int j = responses.size() - 1; j >= 0; j--) {
+                ToolResponseMessage.ToolResponse response = responses.get(j);
+                String data = response.responseData();
+                if (StringUtils.isEmpty(data) || ToolResultClearing.isAlreadyCleared(data)) {
+                    continue;
+                }
+                if (response.id() != null && protectedIds.contains(response.id())) {
+                    continue;
+                }
+                ToolResultEnvelope envelope;
+                try {
+                    envelope = ToolResultEnvelope.fromJson(data);
+                } catch (RuntimeException ex) {
+                    continue;
+                }
+                if (envelope == null || StringUtils.isEmpty(envelope.message())) {
+                    continue;
+                }
+                candidates.add(new Slot(i, j, response.id(), response.name(), ContextEstimator.estimate(data), data));
+            }
+        }
+        return candidates;
+    }
 
-	private static ToolResponseMessage rebuild(ToolResponseMessage original, Map<Integer, String> patch) {
-		List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>(original.getResponses());
-		for (Map.Entry<Integer, String> entry : patch.entrySet()) {
-			ToolResponseMessage.ToolResponse existing = responses.get(entry.getKey());
-			responses.set(entry.getKey(),
-					new ToolResponseMessage.ToolResponse(existing.id(), existing.name(), entry.getValue()));
-		}
-		ToolResponseMessage.Builder builder = ToolResponseMessage.builder().responses(responses);
-		if (MapUtils.isNotEmpty(original.getMetadata())) {
-			builder.metadata(original.getMetadata());
-		}
-		return builder.build();
-	}
+    private static ToolResponseMessage rebuild(ToolResponseMessage original, Map<Integer, String> patch) {
+        List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>(original.getResponses());
+        for (Map.Entry<Integer, String> entry : patch.entrySet()) {
+            ToolResponseMessage.ToolResponse existing = responses.get(entry.getKey());
+            responses.set(entry.getKey(),
+                    new ToolResponseMessage.ToolResponse(existing.id(), existing.name(), entry.getValue()));
+        }
+        ToolResponseMessage.Builder builder = ToolResponseMessage.builder().responses(responses);
+        if (MapUtils.isNotEmpty(original.getMetadata())) {
+            builder.metadata(original.getMetadata());
+        }
+        return builder.build();
+    }
 
-	private record Slot(int messageIndex, int responseIndex, String toolCallId, String name, int tokens,
-			String data) {
-	}
+    private record Slot(int messageIndex, int responseIndex, String toolCallId, String name, int tokens,
+                        String data) {
+    }
 
 }

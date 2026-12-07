@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.form;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
@@ -20,6 +21,7 @@ import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSteps;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -33,8 +35,15 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
+/**
+ * 宿主导出的筛选与启动确认表单：在真实启动前挂起确认卡，复用既有确认门与续跑链路。
+ *
+ * <p>筛选卡与启动卡只在 park 装配下生效；非严格入口不满足条件时静默跳过，严格入口在配置
+ * 选择已保存后使用，任何不满足条件都抛出，避免续跑在没有启动卡时继续。
+ */
 @Slf4j
 @Component
 public class ExportStartForm extends HostForm {
@@ -65,10 +74,16 @@ public class ExportStartForm extends HostForm {
         return TOOL_CALL_ID_PREFIX + (runId == null ? "" : runId + "-") + taskId;
     }
 
+    /**
+     * 非严格入口：不满足挂起条件时静默返回 {@link ParkResult#NOT_DUE}。
+     */
     public ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history) {
         return parkIfDueAtExportResult(runId, context, history, false, false);
     }
 
+    /**
+     * 严格路径在配置选择已保存后使用：任何不满足条件都抛出，避免续跑在没有启动卡时继续。
+     */
     private ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history,
                                                boolean definitionSelectionCompleted, boolean strict) {
         if (runId == null || context == null || history == null || !isParkEnabled()) {
@@ -76,26 +91,7 @@ public class ExportStartForm extends HostForm {
         }
         try {
             Long taskId = context.getTaskId();
-            if (taskId == null || this.taskService == null || this.preflight == null) {
-                if (strict) {
-                    throw new IllegalStateException("Export launch dependencies are unavailable runId=" + runId);
-                }
-                return ParkResult.NOT_DUE;
-            }
-            if (RunContextRefresher.hasExportFilterDraftWriteFailure(context)) {
-                log.warn("export filter draft write failed; no empty launch confirmation parked runId={} taskId={}", runId, taskId);
-                if (strict) {
-                    throw new IllegalStateException("Export filter draft write failed runId=" + runId
-                            + " taskId=" + taskId);
-                }
-                return ParkResult.NOT_DUE;
-            }
-            Task task = this.taskService.findById(taskId);
-            if (!isExportReady(task, definitionSelectionCompleted)) {
-                if (strict) {
-                    throw new IllegalStateException("Task is not ready for export launch confirmation runId=" + runId
-                            + " taskId=" + taskId);
-                }
+            if (!isLaunchContextReady(runId, taskId, context, definitionSelectionCompleted, strict)) {
                 return ParkResult.NOT_DUE;
             }
             List<PendingToolCall> pendings = this.store.pendings(runId);
@@ -103,58 +99,116 @@ public class ExportStartForm extends HostForm {
                 return ParkResult.NOT_DUE;
             }
             String toolCallId = toolCallId(runId, taskId);
-            if (strict) {
-                // 严格路径只复用“精确宿主身份 + 当前可接受的待决/批准”条目；其余旧卡一律失败，
-                // 不得按同 id/同 taskId 猜测成幂等成功。
-                if (reusableHostLaunch(pendings, runId, toolCallId) != null) {
-                    return ParkResult.PARKED;
-                }
-                if (hasConflictingStartExport(pendings, taskId, toolCallId)) {
-                    throw new IllegalStateException("Existing start_export entry cannot be reused as the host launch card runId="
-                            + runId + " taskId=" + taskId);
-                }
-            } else if (hasStartExport(pendings, taskId, toolCallId)) {
-                return ParkResult.NOT_DUE;
+            Optional<ParkResult> existing = existingLaunchResult(runId, taskId, pendings, toolCallId, strict);
+            if (existing.isPresent()) {
+                return existing.get();
             }
-            if (hasIssued(runId, toolCallId)
-                    || !ObjectUtils.defaultIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
-                    || hasJobConflict(taskId)) {
-                return ParkResult.NOT_DUE;
-            }
-            String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
-                    "{\"taskId\":\"" + taskId + "\"}", context);
-            ToolPreflightService.ExportStepPolicy policy = definitionSelectionCompleted
-                    ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
-                    : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
-            ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments,
-                    context, policy);
-            if (!report.pass()) {
-                log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
-                        report.failures().stream().map(ToolPreflightService.PreflightReport.Check::code).toList());
-                if (strict) {
-                    throw new IllegalStateException("Export launch preflight failed runId=" + runId
-                            + " taskId=" + taskId);
-                }
-                return ParkResult.NOT_DUE;
-            }
-            return park(runId, history, confirm(toolCallId, arguments, report));
+            return prepareLaunch(runId, taskId, toolCallId, context, definitionSelectionCompleted, strict)
+                    .map(pending -> park(runId, history, pending))
+                    .orElse(ParkResult.NOT_DUE);
         } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
-            RunSnapshot snapshot = this.store.get(runId);
-            if (snapshot != null) {
-                snapshot.setContext(ex.context().toMap());
-                this.store.save(snapshot);
-            }
-            log.warn("export filter draft write failed; blocked context saved and no launch confirmation parked runId={}", runId, ex);
-            if (strict) {
-                throw ex;
-            }
-            return ParkResult.NOT_DUE;
+            return handleDraftWriteFailure(runId, ex, strict);
         } catch (RuntimeException ex) {
             log.warn("host start_export confirmation was not parked (continue on existing path) runId={}", runId, ex);
             if (strict) {
                 throw ex;
             }
             return ParkResult.NOT_DUE;
+        }
+    }
+
+    private boolean isLaunchContextReady(String runId, Long taskId, AiContext context,
+                                         boolean definitionSelectionCompleted, boolean strict) {
+        if (taskId == null || this.taskService == null || this.preflight == null) {
+            if (strict) {
+                throw new IllegalStateException("Export launch dependencies are unavailable runId=" + runId);
+            }
+            return false;
+        }
+        if (RunContextRefresher.hasExportFilterDraftWriteFailure(context)) {
+            log.warn("export filter draft write failed; no empty launch confirmation parked runId={} taskId={}", runId, taskId);
+            if (strict) {
+                throw new IllegalStateException("Export filter draft write failed runId=" + runId
+                        + " taskId=" + taskId);
+            }
+            return false;
+        }
+        Task task = this.taskService.findById(taskId);
+        if (!isExportReady(task, definitionSelectionCompleted)) {
+            if (strict) {
+                throw new IllegalStateException("Task is not ready for export launch confirmation runId=" + runId
+                        + " taskId=" + taskId);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private Optional<ParkResult> existingLaunchResult(String runId, long taskId, List<PendingToolCall> pendings,
+                                                      String toolCallId, boolean strict) {
+        if (strict) {
+            // 严格路径只复用“精确宿主身份 + 当前可接受的待决/批准”条目；其余旧卡一律失败，
+            // 不得按同 id/同 taskId 猜测成幂等成功。
+            if (reusableHostLaunch(pendings, runId, toolCallId) != null) {
+                return Optional.of(ParkResult.PARKED);
+            }
+            if (hasConflictingStartExport(pendings, taskId, toolCallId)) {
+                throw new IllegalStateException("Existing start_export entry cannot be reused as the host launch card runId="
+                        + runId + " taskId=" + taskId);
+            }
+            return Optional.empty();
+        }
+        return hasStartExport(pendings, taskId, toolCallId) ? Optional.of(ParkResult.NOT_DUE) : Optional.empty();
+    }
+
+    private Optional<PendingToolCall> prepareLaunch(String runId, long taskId, String toolCallId, AiContext context,
+                                                    boolean definitionSelectionCompleted, boolean strict) {
+        if (hasIssued(runId, toolCallId)
+                || !ObjectUtils.defaultIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
+                || hasJobConflict(taskId)) {
+            return Optional.empty();
+        }
+        String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
+                exportArguments(taskId), context);
+        ToolPreflightService.ExportStepPolicy policy = definitionSelectionCompleted
+                ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
+                : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
+        ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments,
+                context, policy);
+        if (!report.pass()) {
+            log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
+                    report.failures().stream().map(ToolPreflightService.PreflightReport.Check::code).toList());
+            if (strict) {
+                throw new IllegalStateException("Export launch preflight failed runId=" + runId
+                        + " taskId=" + taskId);
+            }
+            return Optional.empty();
+        }
+        return Optional.of(confirm(toolCallId, arguments, report));
+    }
+
+    private ParkResult handleDraftWriteFailure(String runId, RunContextRefresher.ExportFilterDraftWriteException ex,
+                                               boolean strict) {
+        RunSnapshot snapshot = this.store.get(runId);
+        if (snapshot != null) {
+            snapshot.setContext(ex.context().toMap());
+            this.store.save(snapshot);
+        }
+        log.warn("export filter draft write failed; blocked context saved and no launch confirmation parked runId={}", runId, ex);
+        if (strict) {
+            throw ex;
+        }
+        return ParkResult.NOT_DUE;
+    }
+
+    /**
+     * 启动卡预检入参：taskId 按十进制字符串写入，与 {@link AiJsonUtils} 的 Long 序列化口径一致。
+     */
+    private static String exportArguments(long taskId) {
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(Map.of("taskId", taskId));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize export task arguments", ex);
         }
     }
 

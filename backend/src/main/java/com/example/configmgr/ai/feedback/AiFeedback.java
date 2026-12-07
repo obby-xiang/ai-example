@@ -16,10 +16,10 @@ import org.hibernate.annotations.UpdateTimestamp;
 import java.time.LocalDateTime;
 
 /**
- * R-163 T5：AI 回复赞踩反馈条目（ai_feedback，net-new 表——parts[] 持久化不动的并列面）。
- * message_id 在<b>身份内</b>唯一 ⇒ 同一消息反复上报 = 幂等 upsert；rating=0（取消）在端点层翻译为删行。
+ * AI 回复赞踩反馈条目（ai_feedback）。message_id 在<b>身份内</b>唯一 ⇒ 同一消息反复上报 =
+ * 幂等 upsert；rating=0（取消）在端点层翻译为删行。
  *
- * <p><b>身份隔离（当前协议）</b>：反馈是<b>会话数据</b>，必须按
+ * <p><b>身份隔离</b>：反馈是<b>会话数据</b>，必须按
  * {@code tenant_id + user_id} 隔离 —— 两个身份可以用同一个 sessionId / messageId 而互不覆盖、
  * 互不可见、互不误删。
  * <ul>
@@ -34,7 +34,7 @@ import java.time.LocalDateTime;
 @ToString(onlyExplicitlyIncluded = true)
 @Entity
 @Table(name = "ai_feedback",
-		uniqueConstraints = @UniqueConstraint(columnNames = { "tenant_id", "user_id", "message_id" }))
+        uniqueConstraints = @UniqueConstraint(columnNames = {"tenant_id", "user_id", "message_id"}))
 public class AiFeedback {
 
     @Id
