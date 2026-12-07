@@ -46,6 +46,16 @@ class KbLocalSourceTest {
     }
 
     @Test
+    void nullOrEmptyManifestBytesAreRejectedAsSourceFailure() {
+        assertThatThrownBy(() -> KbManifest.parse(null))
+                .isInstanceOf(KbSourceException.class)
+                .hasMessageContaining("missing or empty");
+        assertThatThrownBy(() -> KbManifest.parse(new byte[0]))
+                .isInstanceOf(KbSourceException.class)
+                .hasMessageContaining("missing or empty");
+    }
+
+    @Test
     void missingManifestFailsWithActionableMessage() throws Exception {
         Path root = KbTestSupport.tempDir("kb-nomanifest-");
         assertThatThrownBy(() -> new LocalDirKbSource(root).fetchManifest(null))

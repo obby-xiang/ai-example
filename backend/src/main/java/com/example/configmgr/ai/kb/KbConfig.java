@@ -7,6 +7,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.nio.file.Path;
+
 /**
  * 知识源装配（追加 2/3）：按配置选择 local / http，并在其外套一层 Redis cache-aside。
  *
@@ -31,7 +33,7 @@ public class KbConfig {
             base = new HttpKbSource(http.getBaseUrl(), http.getConnectTimeout(), http.getReadTimeout(),
                     http.getAuthEnv());
         } else {
-            base = new LocalDirKbSource(java.nio.file.Path.of(kb.getDir()));
+            base = new LocalDirKbSource(Path.of(kb.getDir()));
         }
         if (!kb.getCache().isEnabled()) {
             return base;

@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Comparator;
 import java.util.stream.Stream;
 
 /**
@@ -69,7 +70,6 @@ public final class KbSampleSeeder {
 
     private final Path targetDir;
 
-
     private final ClassLoader loader;
 
     public KbSampleSeeder(Path targetDir) {
@@ -108,8 +108,7 @@ public final class KbSampleSeeder {
         }
         try {
             Files.createDirectories(parent);
-        }
-        catch (IOException e) {
+        } catch (IOException e) {
             log.warn("Failed to create KB dir (startup unaffected; loading as-is): {}", parent, e);
             return false;
         }
@@ -125,8 +124,7 @@ public final class KbSampleSeeder {
                 return false;
             }
             return isSeedWritten(parent);
-        }
-        catch (IOException e) {
+        } catch (IOException e) {
             log.warn("KB sample seed lock unavailable (startup unaffected; loading as-is)", e);
             return false;
         }
@@ -138,8 +136,7 @@ public final class KbSampleSeeder {
     private static FileLock tryLock(FileChannel channel) throws IOException {
         try {
             return channel.tryLock();
-        }
-        catch (OverlappingFileLockException e) {
+        } catch (OverlappingFileLockException e) {
             return null;
         }
     }
@@ -170,8 +167,7 @@ public final class KbSampleSeeder {
             log.info("KB samples seeded from classpath: dir={} docs={} (source classpath:{}/)", this.targetDir,
                     manifest.docs().size(), CLASSPATH_ROOT);
             return true;
-        }
-        catch (Exception e) {
+        } catch (Exception e) {
             if (staging != null) {
                 deleteQuietly(staging);
             }
@@ -198,8 +194,7 @@ public final class KbSampleSeeder {
                         + "(avoids mixing with existing content): {}", this.targetDir);
                 return false;
             }
-        }
-        catch (IOException e) {
+        } catch (IOException e) {
             log.warn("Failed to inspect KB dir; skip sample seeding: {}", this.targetDir, e);
             return false;
         }
@@ -213,8 +208,7 @@ public final class KbSampleSeeder {
         }
         try {
             Files.move(staging, this.targetDir, StandardCopyOption.ATOMIC_MOVE);
-        }
-        catch (AtomicMoveNotSupportedException e) {
+        } catch (AtomicMoveNotSupportedException e) {
             Files.move(staging, this.targetDir);
         }
     }
@@ -231,16 +225,14 @@ public final class KbSampleSeeder {
 
     private static void deleteQuietly(Path path) {
         try (Stream<Path> walk = Files.walk(path)) {
-            walk.sorted(java.util.Comparator.reverseOrder()).forEach(item -> {
+            walk.sorted(Comparator.reverseOrder()).forEach(item -> {
                 try {
                     Files.deleteIfExists(item);
-                }
-                catch (IOException ignored) {
+                } catch (IOException ignored) {
                     // 清理失败留待下轮；staging 目录名不参与知识源扫描
                 }
             });
-        }
-        catch (IOException ignored) {
+        } catch (IOException ignored) {
             // 同上
         }
     }

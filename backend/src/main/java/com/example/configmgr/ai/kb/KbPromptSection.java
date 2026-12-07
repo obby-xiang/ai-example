@@ -11,12 +11,6 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class KbPromptSection {
 
-    static final String CITATION_DOC_ID = "region-tariff";
-    static final String CITATION_TITLE = "区域费率管理口径（样例）";
-    static final String CITATION_SECTION = CITATION_TITLE + " > 1 定义";
-    static final String CITATION_EXAMPLE = "[" + CITATION_DOC_ID + " §" + CITATION_SECTION + "]";
-    static final int CATALOG_MAX_CHARS = 4000;
-
     static final String RULES = """
             ### 知识库使用规则
             1. 只查某个术语的含义、定义或别名（正式术语、简称、口头叫法）时先调用 kb_lookup_term；未命中再调用 kb_search。

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.kb;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.lang3.ObjectUtils;
 
 import java.util.List;
@@ -11,7 +12,10 @@ import java.util.List;
  * 实例（{@code withMeta} 只换元数据，chunks/sections 引用不变）—— 这就是"sha 变才重建该 doc"的
  * 可观测形态（用例按实例引用断言）。
  */
-public record KbDoc(KbDocMeta meta, String content, List<KbSection> sections, List<KbChunk> chunks) {
+public record KbDoc(@JsonProperty("meta") KbDocMeta meta,
+                    @JsonProperty("content") String content,
+                    @JsonProperty("sections") List<KbSection> sections,
+                    @JsonProperty("chunks") List<KbChunk> chunks) {
 
     public KbDoc {
         sections = List.copyOf(ObjectUtils.defaultIfNull(sections, List.of()));

@@ -31849,6 +31849,92 @@
           "reason": "DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；5 文件 diff 与送审快照 SHA256 一致；集成后 frontend npm run build exit 0；2 个受影响单方法证据沿用未重跑；真实浏览器/E2E NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:17ea379f2a4af886f84909468fcbbf0c61e92c80328388f22c2fb99902a85a6f",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B10 的 7 个生产 Java：KbChunk 7 个组件与 KbDoc 4 个组件补同名 @JsonProperty，KbDoc compact constructor 空集合归一/不可变副本/withMeta 引用语义未变；KbConfig 仅 Path.of FQN 收敛；KbHashing 用 JDK HexFormat.of().formatHex 替代私有 toHex，默认无分隔符/小写/两位/前导零与原实现等价，SHA-256/UTF-8/CRLF→LF/单 BOM 口径未变；KbManifest 删除无消费者 empty()，parse 对 null/空字节在 mapper 前抛 KbSourceException，坏 JSON/JSON null 仍失败，validate 空 docs/id/重复 id/空 title 校验未变；KbPromptSection 删除无消费者 citation/catalog 常量但 RULES/render 未改；KbSampleSeeder 仅 Comparator import/空行与 tryLock/原子换入/幂等路径未变。7 个生产 Java 已 IDEA Reformat；K3 顶部最终 APPROVED；4 个直接单方法证据沿用未重跑；两个既有规格冲突（sha 不符时实算覆盖 vs fail-fast、prompt citation 示例 vs 占位规则）保持真实、未改断言；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 HTTP/Redis/Cluster NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:55:35+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "KbManifest.parse 对 null 或空字节 manifest 抛 KbSourceException，不再可能返回空 manifest；删除无消费者 empty()。",
+          "reason": "空/缺失 manifest 是数据源失败，必须可判定失败关闭，不能变成空知识库。",
+          "impact": "调用方仍 parse→validate，异常向上保留旧索引/WARN 或 stale-if-error；坏 JSON 与 JSON null 行为未变；正常 manifest 解析/校验未变。"
+        },
+        {
+          "change": "KbChunk/KbDoc 全部组件显式声明同名 @JsonProperty，KbHashing 改用 JDK HexFormat 输出小写十六进制。",
+          "reason": "固定 JSON 字段名不依赖隐式推导；JDK HexFormat 与手写十六进制等价且删除死工具。",
+          "impact": "JSON 字段名/顺序/类型、SHA-256 小写十六进制、UTF-8/LF/BOM 归一与 KB 缓存/sha 口径未变；无第二 mapper 或新依赖。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbChunk.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 7 个组件补同名 @JsonProperty；组件顺序/类型/构造契约未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 Path.of FQN 收敛；http/local、cache 开关与 Redis 缺失处理/装配顺序未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbDoc.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 4 个组件补同名 @JsonProperty；compact constructor 空集合归一/不可变副本与 withMeta 引用复用未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbHashing.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 HexFormat 替换 toHex、删除死方法；SHA-256、UTF-8、CRLF/CR→LF、单 BOM 与 hash 口径未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbManifest.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 empty()、null/空字节失败关闭、import 收敛；parse→validate、空 docs/id/重复 id/title 校验与唯一 mapper 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbPromptSection.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除无消费者 citation/catalog 常量；RULES 文本与 render 未改，未把 citation 规格冲突伪装成修复。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSampleSeeder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 Comparator import/空行与 FQN；tryLock、staging、逐文档守卫、UTF-8/LF、ATOMIC_MOVE 回退、非空目录不覆盖与幂等未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "使用 JDK HexFormat/Path/Comparator 与现有 AiJsonUtils mapper；未新增依赖、第二 mapper 或手搓十六进制工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "record 组件显式 @JsonProperty、删除死方法/常量、FQN 收敛；未新增违规 Null 注解；7 个生产 Java 已 IDEA Reformat，格式化后仅空白/brace 合并。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "manifest 空/坏 JSON 以 KbSourceException 失败关闭；seed WARN 保留异常对象；未新增敏感输出、空 catch 或把失败包装成空成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；本批为知识库实体/manifest/hash/播种内部实现。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "KB 缓存/租约/原子换入/锁与播种并发路径未改；未新增 Redis key/TTL、数据库访问或模型并发；真实 Redis/Cluster NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "UTF-8 读写、CRLF/CR→LF、单 BOM 剥离与 SHA 文本口径未变；未改 SSE 流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED；DeepSeek 复核 APPROVED；4 个直接单方法证据沿用未重跑（manifest 边界仅施工报告 exit 0，未伪称留存 XML）；两个既有规格冲突保持真实、未改断言；backend test-compile exit 0；真实 HTTP/Redis/Cluster NOT_RUN。"
+        }
+      }
     }
   ]
 }
