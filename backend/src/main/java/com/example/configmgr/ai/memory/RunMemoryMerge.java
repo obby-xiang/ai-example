@@ -50,11 +50,6 @@ import org.springframework.ai.chat.messages.UserMessage;
 public final class RunMemoryMerge {
 
     /**
-     * 身份串分隔符（NUL；正文里不可能出现）。
-     */
-    private static final char NUL = (char) 0;
-
-    /**
      * 消息 metadata 里的轮次归属键。
      */
     public static final String RUN_ID_KEY = "runId";
@@ -99,7 +94,7 @@ public final class RunMemoryMerge {
             return false;
         }
         Object flag = message.getMetadata().get(COMPACTED_KEY);
-        return Boolean.TRUE.equals(flag) || "true".equalsIgnoreCase(String.valueOf(flag));
+        return Boolean.TRUE.equals(flag) || StringUtils.equalsIgnoreCase("true", String.valueOf(flag));
     }
 
     private static List<Message> selectDigests(List<Message> incoming, List<Message> current, boolean replacePrefix) {
@@ -127,7 +122,8 @@ public final class RunMemoryMerge {
      * 消息所属的 run（无归属 = {@code null}）。
      */
     public static String runIdOf(Message message) {
-        Object value = message == null ? null : message.getMetadata().get(RUN_ID_KEY);
+        Map<String, Object> metadata = message == null ? null : message.getMetadata();
+        Object value = metadata == null ? null : metadata.get(RUN_ID_KEY);
         return value instanceof String text && StringUtils.isNotBlank(text) ? text : null;
     }
 
@@ -135,7 +131,8 @@ public final class RunMemoryMerge {
      * 消息携带的本轮起点（缺省 0）。
      */
     public static long turnStartedAtOf(Message message) {
-        Object value = message == null ? null : message.getMetadata().get(TURN_STARTED_AT_KEY);
+        Map<String, Object> metadata = message == null ? null : message.getMetadata();
+        Object value = metadata == null ? null : metadata.get(TURN_STARTED_AT_KEY);
         if (value instanceof Number number) {
             return number.longValue();
         }
@@ -160,7 +157,8 @@ public final class RunMemoryMerge {
         if (message == null || turn == null || runIdOf(message) != null || isCompactionDigest(message)) {
             return message;
         }
-        Map<String, Object> metadata = new LinkedHashMap<>(message.getMetadata());
+        Map<String, Object> metadata = message.getMetadata() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(message.getMetadata());
         metadata.put(RUN_ID_KEY, turn.runId());
         metadata.put(TURN_STARTED_AT_KEY, turn.turnStartedAtMs());
         return rebuild(message, metadata);
