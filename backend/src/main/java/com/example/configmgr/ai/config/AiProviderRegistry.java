@@ -158,7 +158,7 @@ public class AiProviderRegistry {
      * 按解析结果取（或重建）实例。
      */
     public ProviderRuntime runtimeFor(AiConfigService.ResolvedProvider resolved) {
-        long version = ensureConfigVersion();
+        ensureConfigVersion();
         String key = resolved.runtimeKey();
         ProviderRuntime cached = this.runtimes.get(key);
         if (cached != null && cached.modelId().equals(resolved.modelId())) {
@@ -307,7 +307,7 @@ public class AiProviderRegistry {
      * 与默认完全一致（模型相同、无覆盖）时直接返回缓存实例，避免每轮多建两个对象。
      */
     public ProviderRuntime forRequest(AiConfigService.ResolvedProvider resolved, String modelId,
-            Overrides overrides) {
+                                      Overrides overrides) {
         ensureConfigVersion();
         ProviderRuntime base = runtimeFor(resolved);
         String effectiveModel = StringUtils.isNotBlank(modelId) ? modelId.trim() : base.modelId();
@@ -340,20 +340,13 @@ public class AiProviderRegistry {
      * <p>与 {@code forRequest} 同一条纪律：<b>不读写运行态 options 缓存</b>（一次性运行态，复用 HTTP 客户端），
      * 因此续跑轮的模型/参数不会污染默认路径，也不会让缓存条目数随轮次增长。
      *
-     * @param frozen 冻结的生效参数；null = 三值全空（等价于全 null 冻结，而不是"不冻结"）
-     * @param requestExtraBody 冻结的目标扩展；present=true 时 null/空 Map 同样是有效冻结值
+     * @param frozen                  冻结的生效参数；null = 三值全空（等价于全 null 冻结，而不是"不冻结"）
+     * @param requestExtraBody        冻结的目标扩展；present=true 时 null/空 Map 同样是有效冻结值
      * @param requestExtraBodyPresent 是否存在冻结扩展字段（当前协议恒为 true；false 即非法失败）
      */
     public ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
-            Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent,
-            String reasoningEffort, Boolean reasoningReplayEnabled) {
-        return forFrozenRequest(resolved, modelId, frozen, requestExtraBody, requestExtraBodyPresent, reasoningEffort,
-                reasoningReplayEnabled, true);
-    }
-
-    private ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
-            Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent,
-            String reasoningEffort, Boolean reasoningReplayEnabled, boolean reasoningEffortPresent) {
+                                            Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent,
+                                            String reasoningEffort, Boolean reasoningReplayEnabled) {
         if (!requestExtraBodyPresent) {
             throw new IllegalStateException("Frozen request-extension presence is required for resume (run resume must not "
                     + "inherit the current global/target extension); modelId=" + modelId);
@@ -367,9 +360,7 @@ public class AiProviderRegistry {
         options.setTemperature(frozen == null ? null : frozen.temperature());
         options.setTopP(frozen == null ? null : frozen.topP());
         options.setMaxTokens(frozen == null ? null : frozen.maxTokens());
-        if (reasoningEffortPresent) {
-            options.setReasoningEffort(reasoningEffort);
-        }
+        options.setReasoningEffort(reasoningEffort);
         ChatModel model = newModel(api, options, resolved.providerId(), reasoningReplayEnabled);
         ChatClient client = ChatClient.builder(model).defaultAdvisors(this.memoryAdvisor).build();
         return new ProviderRuntime(resolved.providerId(), resolved.providerCode(), effectiveModel, resolved.baseUrl(),
@@ -397,8 +388,7 @@ public class AiProviderRegistry {
         long version;
         try {
             version = this.configService.current().version();
-        }
-        catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
             // 读不到版本时对齐到 MIN_VALUE：下一次取用会再清一次（空表清空是幂等的），不会漏淘汰。
             version = Long.MIN_VALUE;
             log.warn("cannot read config version while clearing provider runtimes (next use realigns)", ex);
@@ -485,32 +475,22 @@ public class AiProviderRegistry {
                 providerId, replayEnabled);
     }
 
-
     /**
-     * 默认选项 = 今天 {@code spring.ai.openai.chat.options} 的逐值副本 + 解析出的模型名。
+     * 默认选项 = {@code spring.ai.openai.chat.options} 的逐值副本 + 解析出的模型名，再叠本轮覆盖。
      *
      * <p>
-     * 基底刻意取 {@link OpenAiChatProperties#getOptions()}（而不是自己写一套默认值）：
-     * "空表 + env" 下与今天<b>逐值等价</b>（temperature 0.2 / max-tokens 8192 / stream-usage true）
-     * 就是批① 的验收基线。{@code ai_setting} 里的全局默认（批② 写入）在这里覆盖。
+     * 基底取 {@link OpenAiChatProperties#getOptions()}（而不是自己写一套默认值）：空表 + env 下与
+     * 官方默认逐值等价；{@code ai_setting} 里的全局默认在这里覆盖。
      *
      * <p>
-     * <b>脏值容错（M3）</b>：{@code ai_setting} 是人工可写入的键值表（设置页/直接改库/未来导入），
-     * 一个 {@code default.temperature="hot"} 不该让整条 AI 链路 500 —— 解析失败/非有限值/
-     * 非正的 maxTokens 一律 WARN + <b>忽略该项</b>（沿用 {@code spring.ai.openai.*} 的缺省），
-     * 其余项照常生效。
-     */
-    /**
-     * 逐请求 options：全局默认（{@code ai_setting}）之上叠<b>本轮请求的覆盖</b>。
+     * 脏值容错：{@code ai_setting} 是人工可写入的键值表，一个 {@code default.temperature="hot"}
+     * 不该让整条 AI 链路 500 —— 解析失败/非有限值/非正的 maxTokens 一律 WARN + 忽略该项
+     * （沿用 {@code spring.ai.openai.*} 的缺省），其余项照常生效。
      *
      * <p>
-     * 覆盖值的容错与 {@code ai_setting} 同一条纪律（M3）：越界/非有限/非正一律 WARN + <b>忽略该项</b>，
-     * 其余项照常生效 —— 控制器已按 400 {@code INVALID_PARAM} 拦过一遍，这里是"并发改配置/旁路调用"
-     * 的窄窗口兜底，不让一条脏值把整轮打成 500。
-     *
-     * <p>
-     * {@code streamUsage} 由基底保证为 true（全局默认段），覆盖只碰三值，<b>永远不动它</b> ——
-     * {@code done.usage} 的来源不能因为用户调了 temperature 而消失。
+     * 逐请求覆盖的容错与 {@code ai_setting} 相同：越界/非有限/非正一律 WARN + 忽略该项，其余项照常生效。
+     * {@code streamUsage} 由基底保证为 true，覆盖只碰三值，永远不动它 —— {@code done.usage} 的来源
+     * 不能因为用户调了 temperature 而消失。
      */
     OpenAiChatOptions buildOptions(String modelId, Overrides overrides) {
         OpenAiChatOptions base = this.chatProperties.getOptions();
@@ -521,11 +501,11 @@ public class AiProviderRegistry {
         }
         options.setModel(modelId);
         this.configService.setting(AiSetting.DEFAULT_TEMPERATURE)
-            .ifPresent(value -> applyDouble(AiSetting.DEFAULT_TEMPERATURE, value, options::setTemperature));
+                .ifPresent(value -> applyDouble(AiSetting.DEFAULT_TEMPERATURE, value, options::setTemperature));
         this.configService.setting(AiSetting.DEFAULT_TOP_P)
-            .ifPresent(value -> applyDouble(AiSetting.DEFAULT_TOP_P, value, options::setTopP));
+                .ifPresent(value -> applyDouble(AiSetting.DEFAULT_TOP_P, value, options::setTopP));
         this.configService.setting(AiSetting.DEFAULT_MAX_TOKENS)
-            .ifPresent(value -> applyMaxTokens(AiSetting.DEFAULT_MAX_TOKENS, value, options::setMaxTokens));
+                .ifPresent(value -> applyMaxTokens(AiSetting.DEFAULT_MAX_TOKENS, value, options::setMaxTokens));
         if (overrides != null && !overrides.isEmpty()) {
             if (overrides.temperature() != null) {
                 applyRange("request.temperature", overrides.temperature(), 0d, 2d, options::setTemperature);
@@ -563,8 +543,7 @@ public class AiProviderRegistry {
                         ? copyMap(existingMap) : new LinkedHashMap<>();
                 deepMerge(nested, copyMap(sourceMap));
                 target.put(entry.getKey(), nested);
-            }
-            else {
+            } else {
                 target.put(entry.getKey(), value);
             }
         }
@@ -577,7 +556,7 @@ public class AiProviderRegistry {
     }
 
     private void applyRange(String label, double value, double min, double max,
-            Consumer<Double> setter) {
+                            Consumer<Double> setter) {
         if (!Double.isFinite(value) || value < min || value > max) {
             log.warn("value {} for {} out of range [{},{}]: ignoring it and keeping the global default", label, value, min, max);
             return;
@@ -601,8 +580,7 @@ public class AiProviderRegistry {
                 throw new NumberFormatException("non-finite value");
             }
             setter.accept(value);
-        }
-        catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
             log.warn("ai_setting[{}] value \"{}\" is unusable: ignoring it and keeping the spring.ai.openai.* default",
                     settingKey, abbreviate(raw), ex);
         }
@@ -615,8 +593,7 @@ public class AiProviderRegistry {
                 throw new NumberFormatException("must be a positive integer");
             }
             setter.accept(value);
-        }
-        catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
             log.warn("ai_setting[{}] value \"{}\" is unusable: ignoring it and keeping the spring.ai.openai.* default",
                     settingKey, abbreviate(raw), ex);
         }

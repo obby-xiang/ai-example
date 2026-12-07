@@ -30055,6 +30055,81 @@
           "reason": "DeepSeek 独立复审最终 APPROVED；K3 agent-1544 Spec✅/Approved；TDD 逐单 14 GREEN→4 RED→4 GREEN，4 条 @NonNull 非法路径逐单 RED 后仅复跑 4 条 GREEN；3 个生产 Java IDEA Reformat ok；最终 -DskipTests package rc=0；真实 HTTP/容器 JSON 与 Spring 启动 NOT_RUN；全量回归未执行，未作为通过证据。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:edc177b2aac0850fc28b1fb676be138c111007dfb6ce77eea481f33e89ef7887",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 B01 的 7 个 AI 配置生产文件：AiConfigWriter.checkBaseUrl/sealKey 转译异常保留原 cause，originOf 改用 StringUtils.isBlank；AiConfigService/AiConfigWriter/AiConnectionProbe 删除同包自引用并把 Objects、JsonProcessingException、Autowired 收敛为 import；AiModelConfig 的 SessionPurgeGuard 改短名并清理 Q2/批次/退役索引叙述；AiProperties 清理批①/批②/批③/B23L1/G5 等过程标签，保留 chunk-tokens<reserveTokens、13K 预留与窗口收口、TTL、线程池、SSE、租约与 KB 校验及调研/看板依据；AiProviderRegistry 删除 runtimeFor 未用局部变量、仅传 true 的私有 forFrozenRequest 重载、永真 reasoningEffortPresent 分支与 buildOptions 重复 Javadoc。AiJsonUtils 基线未改；配置版本、可用性码、种子、加解密、REST 字段、Redis key/TTL 与模型并发语义不变。DeepSeek 施工，不同 DeepSeek 最终 APPROVED，K3 agent-1545 独立复核 Spec✅/Approved；TDD 逐单方法先 RED 后 GREEN；7 个生产 Java 已 IDEA Reformat 且格式化后逐 hunk 复核；最终 -DskipTests test-compile BUILD SUCCESS；真实服务、真实模型与真实 Redis 运行 NOT_RUN。",
+      "reviewedAt": "2026-12-07T17:15:31+08:00",
+      "reviewer": "DeepSeek 施工 + 不同 DeepSeek 最终 APPROVED + K3 agent-1545 独立复核（Spec✅/Approved）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiAvailability.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核类注改为当前四档判据、硬绑定与未绑定时的 own-model 选择规则；isAvailable/code/reason 仍委托 AiConfigService.availability()，无代码与公开签名变化；IDEA Reformat 仅把制表符改为空格。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除同包 AiJsonUtils 自引用、新增 Objects 与 JsonProcessingException import；loadOnce 的 Objects::nonNull 和 requestExtraBody 的 catch 仅由 FQN 改短名；快照加载/版本比对/availability/resolveKey 语义与可选值处理未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 checkBaseUrl/sealKey 先构造同 code/message 的 AiConfigException 再 initCause 保留 GuardException/KeyCipherException；originOf 的 !isNotBlank 改为 isBlank；删除同包 AiJsonUtils 自引用并把 Autowired、JsonProcessingException 收敛为 import；写路径 code、HTTP 状态、审计 key last4 与事务边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除同包 AiJsonUtils 自引用与多余空行；探活 URL 闸、响应体截断、401/403 与 2xx 状态码翻译、模型 id 解析和异常到 UNREACHABLE 的映射均未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 SessionPurgeGuard import 并把 chatMemoryRepository 参数由 FQN 改短名；类注删除 Q2/批①/退役索引历史叙述并保留无条件装配、身份绑定与 spring.ai.model.*=none 约束；线程池与调度器 bean 配置未改，IDEA Reformat 只调整缩进、空行与换行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除批①/批②/批③/B23L1/G5/S3-1/R1/R3/R4/A4/B1/C13/M-1/I3/F2/F3/S2-1/S2-8/DC-12/DC-14/ADR-5/N1/N3/A9/A19/包②等过程标签；保留 chunk-tokens<reserveTokens、reserveTokens 的 min(本值,窗口/2) 收口、min/max 条数与 token 预算、TTL、线程池容量联动、SSE 写超时、租约 fencing 与 KB 校验，以及调研 §①/Q4、NUMSPEC、§13.2、决策看板 :14/:16 和 M2-T3-5 证据路径；字段默认值与 @PostConstruct 校验未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 runtimeFor 删除未使用局部变量但保留 ensureConfigVersion() 副作用；forFrozenRequest 删除仅以 true 调用的私有 8 参重载与永真 reasoningEffortPresent 分支，公开 7 参签名与 null 冻结语义不变；buildOptions 合并重复 Javadoc；RuntimeKey 仍为 providerId|fingerprint|baseUrl|completionsPath，不含明文 key；缓存淘汰与版本闸未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖，未改 pom/锁文件；继续复用 Commons Lang3 StringUtils/ObjectUtils/BooleanUtils、Jackson AiJsonUtils.OBJECT_MAPPER 与 Spring 既有类型，未新增手搓工具、第二 ObjectMapper 或并行实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "改动方法均不超过 50 行、圈复杂度低于 20；补全空值/空白判定并消除双重否定；删除同包自引用和内联 FQN；record、Lombok、@JsonProperty 与 long/Long 字符串契约未改；7 个生产 Java 已 IDEA Reformat，格式化后逐 hunk diff 复核，仅缩进/空行/换行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "AiConfigWriter 两处异常转译新增 cause 链且保留原 code/message；未新增日志或改变日志级别，未输出明文 key、密文、指纹或上游响应体；AiKeyCipher 异常消息与 KeyResolution/ResolvedProvider 安全 toString 未改。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端组件、SSE 帧内容或用户可见文案；AiAvailability 的 503 code/reason 文案与端点返回时机保持不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 REST/SSE 字段、config.version 语义、可用性码、种子、模型 allowlist、Redis key/TTL、租约或模型并发上限；AiProviderRegistry 仅删除未使用局部变量与私有恒真分支，版本闸和缓存淘汰路径不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；AiConnectionProbe 仍按字节截断后再解码，本次仅删除导入与空行。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "不同 DeepSeek 独立复审最终 APPROVED；K3 agent-1545 独立复核 Spec✅/Approved；TDD 对 checkBaseUrl/sealKey/requestExtraBody/loadOnce/runtimeFor/forFrozenRequest 等改动方法逐单方法执行，两个 cause 用例先 RED 后 GREEN，其余单方法 GREEN；7 个生产 Java 已 IDEA Reformat 并逐 hunk 复核；最终 -DskipTests test-compile BUILD SUCCESS；真实后端/前端启动、真实模型、真实 Redis 与多实例运行 NOT_RUN，未写成通过。"
+        }
+      }
     }
   ]
 }

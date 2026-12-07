@@ -17,12 +17,8 @@ import java.util.Map;
  * AI Runtime 运行参数（规格书 S4.2 §4 配置键表，逐键对应）。
  *
  * <p>
- * <b>唯一绑定</b>：{@code app.ai} 前缀只由本类绑定。基座那套
- * {@code AppProperties.Ai}（max-iterations / session-ttl-minutes / hitl-timeout-minutes /
- * thinking-disabled）已删除：{@code thinking-disabled} 在新运行时不再生效；仅 env 种子目标通过
- * {@code seedRequestExtraBody} 显式设置 {@code thinking.type=enabled}，不全局发送该扩展，
- * {@code max-iterations} 由官方循环的退出条件取代，
- * 两个 ttl/timeout 键则被本类的 Duration 形态取代。
+ * <b>唯一绑定</b>：{@code app.ai} 前缀只由本类绑定。{@code thinking.type=enabled} 只由 env 种子目标
+ * 通过 {@code seedRequestExtraBody} 显式设置，不全局发送该扩展。
  *
  * <p>
  * 模型侧参数不在这里，走官方 {@code spring.ai.openai.*}（DC-01 全配置化）。
@@ -87,7 +83,7 @@ public class AiProperties {
     private ResultBudget resultBudget = new ResultBudget();
 
     /**
-     * Redis 事件日志/轮次索引的<b>容量治理</b>（Redis 容量专项 A；{@code app.ai.stream.*}）。
+     * Redis 事件日志/轮次索引的<b>容量治理</b>（{@code app.ai.stream.*}）。
      */
     private Stream stream = new Stream();
 
@@ -104,11 +100,11 @@ public class AiProperties {
     private Kb kb = new Kb();
 
     /**
-     * 模型配置的读写开关（模型配置专项批①；设计稿 §3.3 / §3.4 / §3.5）。
+     * 模型配置的读写开关（设计稿 §3.3 / §3.4 / §3.5）。
      *
      * <p>
-     * 批①：{@link #seedForce}（strict seed 的显式运维逃生门）与 {@link #reloadInterval}
-     * （读路径版本比对的最小间隔）。批②：{@link #allowPrivateEndpoints}（URL 闸的私网开关）、
+     * {@link #seedForce}（strict seed 的显式运维逃生门）与 {@link #reloadInterval}
+     * （读路径版本比对的最小间隔）；{@link #allowPrivateEndpoints}（URL 闸的私网开关）、
      * {@link #probeTimeout}（{@code /test} 与拉取模型的超时）、{@link #modelsCacheTtl}（远端模型清单缓存）。
      */
     @Getter
@@ -176,7 +172,7 @@ public class AiProperties {
     }
 
     /**
-     * 启动期校验 {@code app.ai.sse.write-timeout} 必须为正（2026-10-10 复核 S3-1 收口：守卫对称化）。
+     * 启动期校验 {@code app.ai.sse.write-timeout} 必须为正。
      *
      * <p>
      * {@code SseWriteBudget.on} 对<b>非正</b>预算会<b>静默回落</b>缺省 15s：运维显式配
@@ -223,7 +219,7 @@ public class AiProperties {
     }
 
     /**
-     * 启动期校验 {@code app.ai.resume.zombie-age} 必须 ≥ "配置允许的合法静默 + 余量"（R1-09 / I-1）。
+     * 启动期校验 {@code app.ai.resume.zombie-age} 必须 ≥ "配置允许的合法静默 + 余量"。
      *
      * <p>
      * 两类合法静默：工具执行上限 {@code app.ai.tool.exec-timeout}（工具跑着时不出业务帧）与
@@ -276,7 +272,7 @@ public class AiProperties {
     }
 
     /**
-     * 启动期校验 {@code app.ai.result-budget.*}（G5 双通道对齐批）。
+     * 启动期校验 {@code app.ai.result-budget.*}。
      *
      * <p>
      * 这里的坏值都不是"性能降级"，而是<b>静默关闸或两侧口径分叉</b>：
@@ -323,7 +319,7 @@ public class AiProperties {
         }
         ResultBudget.Ui ui = budget.getUi();
         if (ui == null || ui.getMaxFrameBytes() < ResultBudget.Ui.MIN_FRAME_BYTES) {
-            // 拆帧专项：低于 1KiB 不是"更省"，而是帧数爆炸（一条正文切成成百上千片）或正文被清空
+            // 低于 1KiB 不是"更省"，而是帧数爆炸（一条正文切成成百上千片）或正文被清空
             // （连最小合法帧外壳都装不下）。故下限与 >0 合并成同一条 fail-fast，并点名下限值。
             throw new IllegalStateException("app.ai.result-budget.ui.max-frame-bytes must be >= "
                     + ResultBudget.Ui.MIN_FRAME_BYTES + " (current = "
@@ -340,7 +336,7 @@ public class AiProperties {
     }
 
     /**
-     * 启动期校验 {@code app.ai.stream.*}（Redis 容量专项 A；与 {@link #verifyResultBudget()} 同一姿态）。
+     * 启动期校验 {@code app.ai.stream.*}（与 {@link #verifyResultBudget()} 同一姿态）。
      *
      * <p>两个键的坏值都<b>不是</b>"性能降级"：
      * <ul>
@@ -369,14 +365,14 @@ public class AiProperties {
     }
 
     /**
-     * 启动期校验 {@code app.ai.context.*}（上下文统计与压缩专项批①；与上面两个守卫同一姿态）。
+     * 启动期校验 {@code app.ai.context.*}（与上面两个守卫同一姿态）。
      *
      * <p>
      * 这里的每个坏值都不是"性能降级"，而是<b>判定被静默改写</b>：
      * <ul>
      * <li>{@code reserve <= 0} ⇒ 触发线与上下文上限重合，输出空间被压缩判定吃掉；</li>
      * <li>{@code l1/l2/l3} 非单调 ⇒ 谱系倒挂（L2 比 L1 先到 = 最轻的一级永远不触发）；</li>
-     * <li>{@code chunk-tokens >= reserve} ⇒ 摘要请求自身就可能越窗（批③ 的失败路径）；</li>
+     * <li>{@code chunk-tokens >= reserve} ⇒ 摘要请求自身就可能越窗；</li>
      * <li>{@code fuse-threshold <= 0} ⇒ 第一次失败即永久熔断（L2/L3 再也不会尝试）。</li>
      * </ul>
      * 因此启动即失败并点名键与值。
@@ -419,7 +415,7 @@ public class AiProperties {
                     + "); zero-sized summary chunks cause unbounded recursion");
         }
         if (context.getChunkTokens() >= context.getReserveTokens()) {
-            // M-1 收口：类注与 NUMSPEC 都承诺"分块 < 预留"，无闸则承诺与实现不一致。
+            // 类注与 NUMSPEC 都承诺"分块 < 预留"，无闸则承诺与实现不一致。
             // 摘要本身也是一次模型请求：分块 ≥ 预留时，摘要请求会挤掉输出空间（越窗 ⇒ 失败 ⇒ 熔断）。
             throw new IllegalStateException("app.ai.context.chunk-tokens (" + context.getChunkTokens()
                     + ") must be smaller than reserve-tokens (" + context.getReserveTokens()
@@ -442,7 +438,7 @@ public class AiProperties {
     }
 
     /**
-     * 启动期校验 {@code app.ai.memory.*}（记忆窗口批；与 {@link #verifyContext()} 同一姿态）。
+     * 启动期校验 {@code app.ai.memory.*}（与 {@link #verifyContext()} 同一姿态）。
      *
      * <p>
      * 这里的每个坏值都不是"性能降级"，而是<b>窗口判定被静默改写</b>：
@@ -452,7 +448,7 @@ public class AiProperties {
      * <li>{@code token-budget < 0} ⇒ 每一轮都判"越线"，历史被钉死在最近几条上；</li>
      * <li>{@code min-messages <= 0} ⇒ 没有下限，预算可以把窗口压到只剩最后一个 turn（失忆）。</li>
      * </ul>
-     * {@code token-budget = 0} 是<b>合法</b>的逃生门：关闭预算、只按条数（回到记忆窗口批之前的语义）。
+     * {@code token-budget = 0} 是<b>合法</b>的逃生门：关闭预算、只按条数。
      */
     @PostConstruct
     void verifyMemory() {
@@ -478,9 +474,9 @@ public class AiProperties {
                     + "); conflicting bounds disable the upper limit and leave only the token budget");
         }
         if (memory.getMinMessages() == memory.getMaxMessages()) {
-            // A4：默认 min = max = 40 不是坏配置（条数钉死是明确口径），但必须诚实告知它的实际语义：
+            // 默认 min = max = 40 不是坏配置（条数钉死是明确口径），但必须诚实告知它的实际语义：
             // token 预算只能推动工具结果清理（ContextCompactor 的 L1），按 turn 整轮淘汰不可达。
-            // 不在这里擅自降低下限（那会改变用户可见工作上下文的轮数，属另一批的展示历史分离）。
+            // 不在这里擅自降低下限（那会改变用户可见工作上下文的轮数）。
             log.warn("app.ai.memory.min-messages == max-messages ({}): message count is pinned, so the token budget can only reach"
                     + " tool-result cleanup (ContextCompactor L1) and whole-turn eviction is unreachable; set min-messages below"
                     + " max-messages to enable turn trimming", memory.getMinMessages());
@@ -590,7 +586,7 @@ public class AiProperties {
         /**
          * 条数上限（官方 {@code MessageWindowChatMemory} 的窗口大小；默认 40）。
          *
-         * <p>记忆窗口批起它退化为<b>兜底</b>：主判据是 {@link #tokenBudget}，本键负责"预算没越线时
+         * <p>它作为<b>兜底</b>：主判据是 {@link #tokenBudget}，本键负责"预算没越线时
          * 也别无限长"这一半（40 与调研区间 40–60 的下沿一致，取小 = 省 token 优先且不放大既有窗口）。
          */
         private int maxMessages = 40;
@@ -618,7 +614,7 @@ public class AiProperties {
          * 结果还留着原文）。业界调研区间"保留最近 3–8 轮"是按轮算，本仓按条计（一轮提问+回答 = 2 条），
          * 40 条 ≈ 20 轮 ≈ 调研区间上限的 2–6 倍 —— 48k 预算才是真正起作用的那个维度。
          *
-         * <p><b>B1 诚实化</b>：工具结果清理已经收敛到 {@code ContextCompactor}（唯一的
+         * <p>工具结果清理已经收敛到 {@code ContextCompactor}（唯一的
          * mutator），{@code MemoryWindow} 不再清内容、只做整轮淘汰；因此 min = max 时 token 预算
          * <b>只能触发一次 L1 清理</b>，按轮淘汰确实不可达。默认值保持不变（不降 12、
          * 不新开放额外裁轮行为），启动期由 {@link #verifyMemory()} WARN 一次。
@@ -633,11 +629,11 @@ public class AiProperties {
     public static class Suspend {
 
         /**
-         * 挂起专用有界平台线程池大小（DC-12：禁用虚拟线程；ADR-2 重审 N1：池容量即挂起并发上限）。
+         * 挂起专用有界平台线程池大小（禁用虚拟线程；池容量即挂起并发上限）。
          *
          * <p>
          * BLOCKING 形态下每次挂起实际占用本池 1 条 + 官方硬编码的 {@code boundedElastic} 1 条；
-         * 容量联动约束为「专用池 × 2 + 投递池 ≤ boundedElastic 容量」（T3-1 投递池
+         * 容量联动约束为「专用池 × 2 + 投递池 ≤ boundedElastic 容量」（投递池
          * {@link Sse#getDeliveryPoolSize()}，§13.2 #2 压测范围）。
          */
         private int poolSize = 20;
@@ -725,7 +721,7 @@ public class AiProperties {
         private Duration totalBudget = Duration.ofSeconds(300);
 
         /**
-         * 工具调用步数上限（超时面治理批② 第 2 项；决策看板 {@code :14} 的「步数笼」）。
+         * 工具调用步数上限（决策看板 {@code :14} 的「步数笼」）。
          *
          * <p><b>累计、跨挂起不重置</b>（LangGraph 口径）：段级预算重置式让"每段 300s"成立，
          * 若同时放开步数，一轮可以靠反复挂起无限续命 —— 故看板把本键定为段预算的<b>强制配套</b>
@@ -739,7 +735,7 @@ public class AiProperties {
     }
 
     /**
-     * 后端工具执行面（超时面治理批② 第 3 项）。
+     * 后端工具执行面。
      */
     @Getter
     @Setter
@@ -766,7 +762,7 @@ public class AiProperties {
      *
      * <h2>为什么</h2>
      * 确认门 / {@code generative_form} / 上传交接都是"等人或等前端"的等待：
-     * 卡送达后 SSE 已按 B1 收流（{@code completeSubscriptions}），人可能在几秒后、也可能在几天后
+     * 卡送达后 SSE 已收流（{@code completeSubscriptions}），人可能在几秒后、也可能在几天后
      * 才动。让一条 {@code aiRunExecutor} 线程<b>驻留</b>在 {@code ConfirmGate#await} 里会带来：
      * 同时每 2s 心跳、续期卡片数据、续租、看门狗继续判定 —— 挂起并发上限因此等于线程池容量，
      * 而且"一直有心跳"会让会话门/僵尸判据把**没人管**的轮当活轮。
@@ -801,7 +797,7 @@ public class AiProperties {
          * <p>为什么必须有：决策一旦落库，"推进这一轮"的责任就从等待方转给了派发方；
          * 池饱和时如果只记一条日志，用户已经批准的卡会停在"已决 + 无人执行"。
          *
-         * <p><b>I3：次数必须覆盖一次正常轮的收尾窗口</b>。一轮可持续到
+         * <p><b>次数必须覆盖一次正常轮的收尾窗口</b>。一轮可持续到
          * {@code app.ai.resilience.total-budget}（300s），固定 500ms×3 的窗口（1.5s）覆盖不到
          * 任何一次真实轮次的收尾 ⇒ 等于"批准了但永久不执行"。改用<b>指数退避</b>
          * （{@link #dispatchRetryDelay} 起、按 {@link #dispatchRetryMaxDelay} 封顶），
@@ -828,11 +824,11 @@ public class AiProperties {
     @ToString
     public static class Resume {
         /**
-         * 启动自动续跑（N3/N8）：应用就绪后扫描 {@link com.example.configmgr.ai.run.RunStore}
+         * 启动自动续跑：应用就绪后扫描 {@link com.example.configmgr.ai.run.RunStore}
          * 里仍存活的轮次，把"已有人类决策/后端工具在飞"的那些自动续跑。
          *
          * <p>
-         * <b>两个缺省不一致是刻意的（超时面治理批① 第 8⑤ 项钉明）</b>：
+         * <b>两个缺省不一致是刻意的</b>：
          * <b>代码缺省 = false</b>（保守：自动补执行破坏性工具需谨慎），而<b>出厂
          * {@code application.yml} 显式配 true</b>（运维可在部署面关掉）。因此线上行为以 yml 为准：
          * 未改配置 = 自动续跑<b>开启</b>；单测/非 Spring 装配（只 new 本类）= 关闭。
@@ -870,10 +866,10 @@ public class AiProperties {
         private Duration scanLeaseTtl = Duration.ofSeconds(60);
 
         /**
-         * 僵尸判定：状态 {@code RUNNING} 且<b>最后一条非心跳业务帧</b>超过本值 ⇒ 判为僵尸轮并接管（N3）。
+         * 僵尸判定：状态 {@code RUNNING} 且<b>最后一条非心跳业务帧</b>超过本值 ⇒ 判为僵尸轮并接管。
          *
          * <p>
-         * <b>R1-09：必须大于"配置允许的合法静默"</b> —— 后端工具执行上限
+         * <b>必须大于"配置允许的合法静默"</b> —— 后端工具执行上限
          * {@code app.ai.tool.exec-timeout}（缺省 120s）与上游事件间静默上限
          * {@code app.ai.resilience.inter-event-timeout}（缺省 90s）。阈值比它们短时，正在跑长工具 /
          * 慢吐字的活轮会被跨实例判死并接管（同一轮执行两遍）。出厂值 = 180s
@@ -910,8 +906,8 @@ public class AiProperties {
          * <p>与 {@code max-on-startup} 的分工：
          * <ul>
          * <li>{@code max-on-startup} 是<b>产出预算</b>（真正受理/收尾/收敛的轮数）—— 报告口径不变；</li>
-         * <li>本值是<b>动作尝试预算</b>：取消收尾（F3）、park 到期收敛（F2）、续跑每次都算一次，
-         *     <b>失败/无果也算</b>。没有它时"F2 每轮试一次但 converged=0"这类路径不计预算，
+         * <li>本值是<b>动作尝试预算</b>：取消收尾、park 到期收敛、续跑每次都算一次，
+         *     <b>失败/无果也算</b>。没有它时"每轮试一次但 converged=0"这类路径不计预算，
          *     单拍的动作数会随候选数无界增长（审计：单拍无界）。</li>
          * </ul>
          *
@@ -950,12 +946,12 @@ public class AiProperties {
         private Duration runtimeSweepInterval = Duration.ofMinutes(2);
 
         /**
-         * 续跑触发池（T3-6a / A9 的"轻量执行器"）工作线程数。
+         * 续跑触发池（轻量执行器）工作线程数。
          *
          * <p>承载的动作很短：一次 {@code ResumeService.resume} 调用（读快照/台账/待决 + 重建历史 +
          * 转投挂起池）—— 它<b>不</b>跑模型、不阻塞等外部输入，故 2 条线程足够（同一时刻通常只有
          * 一两次外部输入到来）。<b>不得</b>并入挂起池：{@code resume} 内部还要向挂起池提交一次，
-         * 同池提交即嵌套占用（R4/A9）。
+         * 同池提交即嵌套占用。
          */
         private int triggerPoolSize = 2;
 
@@ -982,9 +978,8 @@ public class AiProperties {
              * 会话锁的有效期（缺省 10m）。
              *
              * <p>
-             * <b>语义（超时面治理批① 第 8③ 项订正）</b>：这是<b>互斥窗口的上界</b>，不是"一轮的预算上限"。
-             * 早先的自述写作"TTL = 轮上限（ADR-5）"，容易被读成"等于
-             * {@code app.ai.resilience.total-budget} 300s" —— 两者不是一回事：
+             * <b>语义</b>：这是<b>互斥窗口的上界</b>，不是"一轮的预算上限"，也不等于
+             * {@code app.ai.resilience.total-budget} 300s：
              * <ul>
              * <li>一轮的<b>机器预算</b>是 {@code total-budget}（300s，含流式/工具/重试，扣除挂起等待）；</li>
              * <li>锁 TTL 约束的是"<b>持锁进程死了以后，别人多久能接管这条会话</b>"：watchdog 每
@@ -996,7 +991,7 @@ public class AiProperties {
             private Duration ttl = Duration.ofMinutes(10);
 
             /**
-             * watchdog 续期间隔（ADR-5 补记 CH-P4：锁须带续期）。
+             * watchdog 续期间隔（锁须带续期）。
              */
             private Duration watchdog = Duration.ofSeconds(30);
         }
@@ -1028,11 +1023,11 @@ public class AiProperties {
     }
 
     /**
-     * SSE 扇出投递参数（T3-1 慢订阅者隔离）。
+     * SSE 扇出投递参数（慢订阅者隔离）。
      *
      * <p>
-     * 容量联动（S2-8）：{@code 专用池 × 2 + 投递池 ≤ boundedElastic 容量}，纳入 §13.2 #2
-     * 压测（T3-5 场景 E：N 挂起 × M 慢订阅者争抢 boundedElastic 的最坏态）。
+     * 容量联动：{@code 专用池 × 2 + 投递池 ≤ boundedElastic 容量}，纳入 §13.2 #2
+     * 压测（场景：N 挂起 × M 慢订阅者争抢 boundedElastic 的最坏态）。
      */
     @Getter
     @Setter
@@ -1040,7 +1035,7 @@ public class AiProperties {
     public static class Sse {
 
         /**
-         * 共享有界投递池的<b>工作线程数</b>（R3 语义：池"容量"即线程数）。
+         * 共享有界投递池的<b>工作线程数</b>（池"容量"即线程数）。
          *
          * <p>
          * 每订阅者一条<b>实时段有界</b>队列（回放初始批豁免，闸按实时段计数判定）+ CAS drain
@@ -1048,7 +1043,7 @@ public class AiProperties {
          * 池任务队列满时提交被拒 ⇒ 摘除触发本次提交的订阅者（显式 complete，前端重挂补帧）。
          *
          * <p>
-         * <b>T3-5 压测定值（2026-10-09）：8</b>；依据
+         * <b>压测定值（2026-10-09）：8</b>；依据
          * {@code docs/evidence/M2-T3-5-压测证据-DS-V4-Flash.md} §S1.2/S5；判定等式为
          * <b>不被饿死 ⟺ 慢连接数 &lt; 池容量</b>（{@code M == 池容量} 时全部工作线程被慢连接占满，
          * 同轮健康订阅者含心跳一并停投）。原初值 4 的边界：同轮出现 ≥ 4 条慢连接即饿死全部
@@ -1060,12 +1055,11 @@ public class AiProperties {
          * 每订阅者<b>实时</b>投递队列容量的缺省值（<b>单一事实源</b>）。
          *
          * <p>
-         * 写出器与注册表都引用本常量（S3-1 修复批：此前 256 同时写在本类与 {@code SseChatEmitter}
-         * 两处，改坏一处不必然变红）。R1 不变量：本值 &lt; 归档窗口
+         * 写出器与注册表都引用本常量。本值 &lt; 归档窗口
          * {@code RedisFrameStore#STREAM_WINDOW}（只约束实时段，回放初始批豁免）。
          *
          * <p>
-         * <b>T3-5 压测定值（2026-10-09）：维持 256</b>；双向实测依据见
+         * <b>压测定值（2026-10-09）：维持 256</b>；双向实测依据见
          * {@code docs/evidence/M2-T3-5-压测证据-DS-V4-Flash.md} §S5.2（不误摘：3000 帧回放 backlog
          * 在队 + 100 条实时心跳不摘除，第 257 条才摘；及时摘：真实 TCP 背压下慢客户端 414 ms 内摘除）。
          */
@@ -1075,16 +1069,16 @@ public class AiProperties {
          * 每订阅者<b>实时</b>投递队列容量（缺省 {@link #DEFAULT_DELIVERY_QUEUE_CAPACITY}）。
          *
          * <p>
-         * R1 不变量：队列容量 &lt; Stream 归档窗口（只约束实时段）；回放初始批豁免本容量，
+         * 不变量：队列容量 &lt; Stream 归档窗口（只约束实时段）；回放初始批豁免本容量，
          * 上界 = 归档窗口 {@code RedisFrameStore#STREAM_WINDOW}。溢出即摘除（主动断连）+ complete。
-         * <b>判据口径（修复批第 2 轮）</b>：闸判「该订阅者队列中的<b>实时</b>帧条数」，
+         * <b>判据口径</b>：闸判「该订阅者队列中的<b>实时</b>帧条数」，
          * <b>不</b>判队列绝对长度 —— 回放批与实时帧共用同一条队列（单队列 FIFO 混合序），
          * 回放帧不计入本容量。
          */
         private int deliveryQueueCapacity = DEFAULT_DELIVERY_QUEUE_CAPACITY;
 
         /**
-         * 单帧 SSE 写出的<b>超时预算</b>（包②：SSE 写侧超时预算；缺省
+         * 单帧 SSE 写出的<b>超时预算</b>（缺省
          * {@link com.example.configmgr.common.sse.SseWriteBudget#DEFAULT_TIMEOUT_MILLIS}）。
          *
          * <p>
@@ -1094,7 +1088,7 @@ public class AiProperties {
          * 人工输入没有上限，{@code AiController} 用 {@code new SseEmitter(-1L)} 建流；
          * 机器预算 {@code app.ai.resilience.total-budget} 仍由 {@code StreamWatchdog} 判）。
          * 超预算即摘除该订阅者（主动断连，前端 onerror/onclose 带 lastSeq 重挂差量补发），
-         * 不静默丢帧（与 S2-1 溢出摘除同口径）。
+         * 不静默丢帧（与溢出摘除同口径）。
          *
          * <p>
          * <b>必须 &gt; 0</b>：非正值会被 {@code SseWriteBudget.on} 静默回落成缺省 15s，
@@ -1105,7 +1099,7 @@ public class AiProperties {
     }
 
     /**
-     * <b>双通道结果预算的单一配置对象</b>（G5 双通道对齐批；{@code app.ai.result-budget.*}）。
+     * <b>双通道结果预算的单一配置对象</b>（{@code app.ai.result-budget.*}）。
      *
      * <h2>为什么收敛成一个对象</h2>
      * 同一份工具结果有两个消费者：模型（{@code role:tool} 消息）与前端（SSE {@code tool_result} 帧 +
@@ -1127,7 +1121,7 @@ public class AiProperties {
      *
      * <h2>0 的语义</h2>
      * {@code model.max-rows / default-max-chars / fallback-max-chars} 取 0 表示<b>不限制</b>
-     * （沿用 DC-14 T2 的既有口径，压测对照要用）；负值启动失败。{@code ui.max-frame-bytes} 与
+     * （压测对照要用）；负值启动失败。{@code ui.max-frame-bytes} 与
      * {@code callback.max-chars} 必须 &gt; 0 —— 它们不是"性能参数"，而是"宁可截断也不产坏帧/坏链路"
      * 的安全阀，配成 0 等于静默关闸。
      */
@@ -1156,7 +1150,7 @@ public class AiProperties {
             private int maxRows = 200;
 
             /**
-             * 具名工具的默认字符上限（0 = 不限；G5 由 8000 提到 20000）。
+             * 具名工具的默认字符上限（0 = 不限；默认 20000）。
              */
             private int defaultMaxChars = 20_000;
 
@@ -1185,7 +1179,7 @@ public class AiProperties {
             public static final int DEFAULT_MAX_FRAME_BYTES = 64 * 1024;
 
             /**
-             * {@code max-frame-bytes} 的<b>启动下限</b>（拆帧专项发现；1KiB）。
+             * {@code max-frame-bytes} 的<b>启动下限</b>（1KiB）。
              *
              * <p>低于本值时：① 拆帧会把一条正常正文切成成百上千片（帧数爆炸、前端逐帧渲染成本失控，
              * 事件日志窗口也会被碎片帧迅速吃满）；② 极小值（如 64B）连一个最小合法帧的 JSON 外壳
@@ -1200,12 +1194,12 @@ public class AiProperties {
             /**
              * 单帧 JSON 的 UTF-8 字节上限（64KB）。
              *
-             * <p>判定口径（A19）：<b>整帧 JSON 的 UTF-8 字节数</b>；超限时对 {@code text}/{@code result}
+             * <p>判定口径：<b>整帧 JSON 的 UTF-8 字节数</b>；超限时对 {@code text}/{@code result}
              * 的值做<b>字段级</b>降采样（普通文本头部截断；JSON 整体标记）+ 统一截断字段，
              * <b>严禁</b>帧字节级截断 —— 后者破坏 JSON，坏帧在回放读路径（{@code RunStore#events}）
              * 被静默忽略，表现为 seq 洞。
              *
-             * <p><b>拆帧口径（拆帧专项）</b>：{@code delta} / {@code reasoning} 类正文帧<b>可分片</b>
+             * <p><b>拆帧口径</b>：{@code delta} / {@code reasoning} 类正文帧<b>可分片</b>
              * （按本值切成多帧连续投递，帧型不变），{@code result} 仍<b>只</b>做字段级降采样
              * （不做跨帧分片/引用句柄）。故本键是"分片粒度/降采样阈值"，下限
              * {@link #MIN_FRAME_BYTES}（1KiB）—— 再小会把正文切碎或清空（见该常量注）。
@@ -1230,7 +1224,7 @@ public class AiProperties {
 
 
     /**
-     * 事件日志与轮次索引的容量治理（Redis 容量专项 A）。
+     * 事件日志与轮次索引的容量治理。
      *
      * <h2>为什么需要它</h2>
      * {@code ai:xevents:<runId>} 只有<b>条数</b>预算（{@code XADD MAXLEN ~ 6000}）：单帧上限 64KB
@@ -1283,9 +1277,9 @@ public class AiProperties {
     }
 
     /**
-     * 租约（fencing）设施参数（B23L1 批②a；设计稿 §2.2）。
+     * 租约（fencing）设施参数（设计稿 §2.2）。
      *
-     * <p>与本专项的 B3（续跑权 fencing）和 L1（目标资源互斥）共用同一组原语：run 租约的 epoch 由
+     * <p>续跑权 fencing 与 L1（目标资源互斥）共用同一组原语：run 租约的 epoch 由
      * <b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{run:<runId>}}）在抢租脚本内
      * {@code INCR+SET} 发放（与 fence 同面同寿；号与占用必然同序）；资源锁仍用全局
      * {@code ai:lease:epoch}，只作 token 编号、不参与 fencing。租约键带 TTL 并由持有者续租。
@@ -1351,7 +1345,7 @@ public class AiProperties {
     }
 
     /**
-     * 输入闸门（安全防护专项批①；{@code 调研-AI输入输出安全防护业界惯例-2026-10-21.md} §5.1 #1
+     * 输入闸门（{@code 调研-AI输入输出安全防护业界惯例-2026-10-21.md} §5.1 #1
      * + {@code 调研-AI上下文数据最小化业界惯例-2026-10-21.md} R5）。
      *
      * <p>
@@ -1379,7 +1373,7 @@ public class AiProperties {
     }
 
     /**
-     * 上下文计量与压缩（上下文统计与压缩专项批①）。
+     * 上下文计量与压缩。
      *
      * <p>
      * <b>键名纪律（NUMSPEC）</b>：本段每个数字都在 {@code docs/evidence/补档-NUMSPEC-清单总账.md}
@@ -1394,9 +1388,7 @@ public class AiProperties {
      * 0/负值不是"性能降级"而是语义被静默改写。
      *
      * <p>
-     * <b>已删键（AR-11）</b>：{@code app.ai.context.summary-model} 的<b>绑定与出厂 yml 空值行都已删除</b>
-     * —— 压缩只使用本轮同一供应商、同一模型（{@code ProviderRuntime}），<b>不存在</b>独立摘要模型分支，
-     * 也不会再加回来。
+     * <b>摘要模型</b>：压缩只使用本轮同一供应商、同一模型（{@code ProviderRuntime}），不存在独立摘要模型配置。
      */
     @Getter
     @Setter
@@ -1410,7 +1402,7 @@ public class AiProperties {
          * + 一轮工具回环余量。比例阈值对 {@code limit − reserve} 取比；128K 下 L3@95% 在 13K
          * 预留之外仍余 5.75K，预留本身覆盖默认输出空间。
          *
-         * <p><b>C13：实际生效值是"按窗口收口后"的值</b> —— 判定侧一律经
+         * <p><b>实际生效值是"按窗口收口后"的值</b> —— 判定侧一律经
          * {@code ContextTrigger#effectiveReserve(limit, reserve)} 取 {@code min(本值, 窗口/2)}。
          * 理由：本值是<b>绝对额度</b>，在窗口只比它大一点的小模型上（如 15000）会把分母压成 2000，
          * 任何请求都判成越线（退化分母）。128K 下收口前后逐字相同（{@code min(13000, 64000)}）。
@@ -1423,18 +1415,18 @@ public class AiProperties {
         private int l1Percent = 70;
 
         /**
-         * L2（滑窗 + 递归摘要）触发线（批③ 已消费）。
+         * L2（滑窗 + 递归摘要）触发线。
          */
         private int l2Percent = 80;
 
         /**
-         * L3（硬截断兜底）触发线（批③ 已消费）。
+         * L3（硬截断兜底）触发线。
          */
         private int l3Percent = 95;
 
         /**
          * 滞回线（默认 60）：压缩完成后<b>可压缩历史</b>占 {@code limit − 有效预留} 的比例 &lt; 60%
-         * 才允许再次触发（C13：先扣掉不可压缩的 system + tools，且分母与触发同一口径 ——
+         * 才允许再次触发（先扣掉不可压缩的 system + tools，且分母与触发同一口径 ——
          * 否则大固定前缀会把 L2/L3 永久锁死，见 {@code ContextTrigger#hysteresisUnlocked}）。
          *
          * <p>依据 = 调研 Q4"压缩到 60% 以下才允许再次触发"；防的是"压一次不够、立刻再压"的抖动链
@@ -1448,27 +1440,27 @@ public class AiProperties {
         private int keepToolPairs = 5;
 
         /**
-         * 最近多少轮逐字保留（L2 的 pin；调研"保留最近 6–8 轮"取下限 = 省 token 优先；批③ 已消费）。
+         * 最近多少轮逐字保留（L2 的 pin；调研"保留最近 6–8 轮"取下限 = 省 token 优先）。
          */
         private int keepRecentTurns = 6;
 
         /**
-         * 摘要分块大小（token；批③ 已消费）。必须小于 {@link #reserveTokens}，保证摘要请求自身不越窗。
+         * 摘要分块大小（token）。必须小于 {@link #reserveTokens}，保证摘要请求自身不越窗。
          */
         private int chunkTokens = 8000;
 
         /**
-         * 一次摘要请求的硬上限（批③ 已消费；失败即熔断路径，不回退到截断）。
+         * 一次摘要请求的硬上限（失败即熔断路径，不回退到截断）。
          */
         private Duration summaryTimeout = Duration.ofSeconds(60);
 
         /**
-         * 连续失败多少次熔断（批③ 已消费；调研 §①"连续失败 3 次熔断"）。
+         * 连续失败多少次熔断（调研 §①"连续失败 3 次熔断"）。
          */
         private int fuseThreshold = 3;
 
         /**
-         * 熔断冷却窗（批③ 已消费；到点半开重试一次，失败重新计数 —— 不升指数，避免长尾锁死）。
+         * 熔断冷却窗（到点半开重试一次，失败重新计数 —— 不升指数，避免长尾锁死）。
          */
         private Duration fuseCooldown = Duration.ofMinutes(10);
 
