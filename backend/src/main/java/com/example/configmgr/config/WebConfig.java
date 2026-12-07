@@ -2,6 +2,7 @@ package com.example.configmgr.config;
 
 import com.example.configmgr.ai.tenant.TenantIdentityFilter;
 import com.example.configmgr.ai.web.AiController;
+import com.google.common.net.InternetDomainName;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -34,7 +35,7 @@ public class WebConfig implements WebMvcConfigurer {
     private String allowedOrigins = DEFAULT_ALLOWED_ORIGINS;
 
     /**
-     * CORS（I5）：必须<b>显式注册且排在身份过滤器之前</b>。
+     * CORS：必须<b>显式注册且排在身份过滤器之前</b>。
      *
      * <p>
      * 裸 {@code Filter} Bean 的注册顺序是 {@code LOWEST_PRECEDENCE}，排在身份过滤器之后 ——
@@ -59,12 +60,14 @@ public class WebConfig implements WebMvcConfigurer {
     /**
      * CORS 配置本体（包内可见：用例要断言"自定义响应头可被前端读到"）。
      *
-     * <p><b>允许源（SEC-03）</b>：来自 {@code app.web.cors.allowed-origins}（逗号分隔的 Spring
+     * <p><b>允许源</b>：来自 {@code app.web.cors.allowed-origins}（逗号分隔的 Spring
      * origin pattern），默认只放行本机开发前端；部署 profile 必须显式配置真实前端源。
-     * 因为 {@code allowCredentials(true)}，任何位置出现裸 {@code *} 都直接拒绝启动，
+     * 因为 {@code allowCredentials(true)}，裸 {@code *}、host 仅由通配/点组成、通配不是完整最左
+     * 标签（如 {@code *example.com}）、通配后不足两个固定域标签（如 {@code *.com}）、或通配后缀
+     * 本身是公共后缀（如 {@code *.co.uk}、{@code *.blogspot.com}）的 pattern 都直接拒绝启动，
      * 不允许"credentials + 通配源"的组合。空白项被丢弃，空列表等价于不开放跨源。
      *
-     * <p><b>exposedHeaders（C-1）</b>：浏览器只把 {@code Access-Control-Expose-Headers} 里列出的
+     * <p><b>exposedHeaders</b>：浏览器只把 {@code Access-Control-Expose-Headers} 里列出的
      * 自定义响应头交给 JS。reattach 用 {@code archive-trimmed/archive-from/archive-to} 告知
      * "归档缺口"，不加这一项时后端发了、跨源前端 {@code headers.get(...)} 恒为 null
      * （静默降级成"永远没有裁剪"）。前端走 fetch 消费 SSE，因此这里是契约的一部分。
@@ -87,15 +90,45 @@ public class WebConfig implements WebMvcConfigurer {
         if (parts != null) {
             for (String origin : parts) {
                 if (StringUtils.isNotBlank(origin)) {
-                    origins.add(origin.strip());
+                    String value = origin.strip();
+                    if (isAnyHostPattern(value)) {
+                        throw new IllegalStateException("app.web.cors.allowed-origins must not contain '*' or a"
+                                + " host pattern that is too broad while credentials are enabled: " + value);
+                    }
+                    origins.add(value);
                 }
             }
         }
-        if (origins.contains("*")) {
-            throw new IllegalStateException(
-                    "app.web.cors.allowed-origins must not contain '*' while credentials are enabled");
-        }
         return List.copyOf(origins);
+    }
+
+    private static boolean isAnyHostPattern(String pattern) {
+        int schemeSeparator = pattern.indexOf("://");
+        String hostAndPort = schemeSeparator < 0 ? pattern : pattern.substring(schemeSeparator + 3);
+        int portSeparator = hostAndPort.lastIndexOf(':');
+        String host = portSeparator < 0 ? hostAndPort : hostAndPort.substring(0, portSeparator);
+        if (!StringUtils.contains(host, '*')) {
+            return false;
+        }
+        if (!StringUtils.startsWith(host, "*.")) {
+            return true;
+        }
+        String suffix = host.substring(2);
+        if (StringUtils.contains(suffix, '*')
+                || StringUtils.startsWith(suffix, ".")
+                || StringUtils.endsWith(suffix, ".")
+                || StringUtils.contains(suffix, "..")) {
+            return true;
+        }
+        String[] labels = StringUtils.split(suffix, '.');
+        if (labels == null || labels.length < 2) {
+            return true;
+        }
+        try {
+            return InternetDomainName.from(suffix).isPublicSuffix();
+        } catch (IllegalArgumentException ex) {
+            return true;
+        }
     }
 
     /**
@@ -114,7 +147,7 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     /**
-     * 租户/用户身份边界（2026-10-30）：{@code /api/ai/*} 对话数据面与 {@code /api/tasks/*} 任务业务面读取
+     * 租户/用户身份边界：{@code /api/ai/*} 对话数据面与 {@code /api/tasks/*} 任务业务面读取
      * {@code X-Tenant-Id}/{@code X-User-Id} 并建立上下文；模型配置/健康/工具/身份目录除外
      * （见 {@code TenantIdentityFilter#shouldNotFilter}）。排在安全响应头之后。
      */

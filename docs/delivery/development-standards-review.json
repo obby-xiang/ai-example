@@ -31182,6 +31182,97 @@
           "reason": "K3.1 Pro 终审 APPROVED；DeepSeek 复审通过；3 个直接测试证据沿用（ContextSummaryClientTest fatal Error、SystemPrefixPreservationTest null 入参、RunStoreContextEventsTest PendingCompaction null 组件），未重跑；backend test-compile exit 0；真实 Redis/Cluster/模型/Spring 停机 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b9bb8eddfd490c7bb3880f6404834f618a1ddca2c33cfe9478fec929a0ae035b",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B05 的 8 个生产 Java：AppProperties 为 Task.Sse/Job.Watchdog 读取加空守卫，新增 batch-size>0 与 demo-batch-delay-ms>=0 启动校验，其余默认值与注释收敛；AsyncConfig 仅注释清理，池参数/AbortPolicy/关闭流程未变；FlywayConnectionPin 仅 FQN import 收敛；FlywayStartupLock 的不支持方言异常不再拼接 JDBC URL，锁获取/释放与 URL 脱敏外行为未变；FlywayStartupLockConfig 仅注释与格式；RedisClusterTopologyGuard 仅 import/去 Tab 并用 StringUtils.trim 替代 node.trim；SecurityHeadersFilter 仅注释与 Tab→空格；WebConfig 使用 Guava InternetDomainName.isPublicSuffix 拒绝 `*.com`/`*.co.uk` 等公共后缀并保留合法 `*.example.com`、localhost/127.0.0.1 与无通配普通源。8 个生产 Java 已 IDEA Reformat；K3.1 Pro 终审 APPROVED；3 个直接测试证据沿用，未重跑；历史 RED 循环违规保留为记录，不作为通过证据；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 profile/PG/Redis/Cluster 与真实服务 NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:59:59+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 复审 + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "CORS 通配源后缀校验使用 Guava InternetDomainName.isPublicSuffix() 拒绝公共后缀。",
+          "reason": "`*.com`、`*.co.uk`、`*.blogspot.com` 等公共后缀通配会放行任意第三方域，必须拒绝。",
+          "impact": "`*.example.com`、`*.example.co.uk` 等结构合法且非公共后缀的源仍允许；裸 `*`、`*.*`、`*example.com`、非法点结构与 localhost/127.0.0.1 现有行为不变；新增 `CorsExposedHeadersTest` 断言。"
+        },
+        {
+          "change": "FlywayStartupLock 对不支持的 JDBC 方言抛出固定英文消息，不再拼接 JDBC URL。",
+          "reason": "JDBC URL 可能含服务器地址/端口，异常消息不应输出连接串。",
+          "impact": "方言识别与 fail-closed 顺序不变；H2/PostgreSQL 正常锁路径未改；异常消息不再含 URL。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AppProperties.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 emitter/write timeout 的 Task.Sse 空守卫、Job.Watchdog 空守卫与 batch-size>0/demo-batch-delay>=0 启动校验；默认 batch=100、delay=300ms、heartbeat 30s、scan 10s、dead 3、max 30m、write 15s、emitter 5m 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AsyncConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释清理；池 4/8/200、线程名、AbortPolicy、上下文装饰器、等待完成、30s 关停与 initialize 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/FlywayConnectionPin.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 PrintWriter/InvocationTargetException/Proxy import 并替换 FQN；pin/current、ThreadLocal 恢复、代理非关闭与异常解包逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/FlywayStartupLock.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核类注清理与不支持方言异常去 URL；migrate try/catch/finally、H2 行锁、PG advisory lock/unlock、releaseConnection 的 abort/close/suppressed 与 fail-closed 顺序未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/FlywayStartupLockConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 customizer/装配注释与 IDEA Reformat 的注解/参数格式；h2tcp/postgresql profile、PinnedDataSource、startup lock 与 migration strategy 装配未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/RedisClusterTopologyGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Bindable/Pattern import、Tab→空格与 StringUtils.trim(node)；isBlank 已先拒绝 null/空白，其余空列表/残文/host:port 正则与错误文案未变，不宣称真实 Cluster 验证。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/SecurityHeadersFilter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释收敛与 Tab→空格；CSP Report-Only、X-Content-Type-Options、Referrer-Policy 与 filter chain 调用逐字保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Guava InternetDomainName import 与 validatedOrigins 的 host 结构/公共后缀校验；isAnyHostPattern、* 前缀、localhost/127.0.0.1、exposed headers、注册顺序与身份边界 filter 未回退。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "CORS 公共后缀校验复用项目已有 Guava 33.4.0 InternetDomainName，未新增依赖；其余为既有 Spring/JDK/Commons 能力，未手写 PSL 或第二套工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "FQN 收敛为 import、Tab→空格、StringUtils.trim 复用；新增启动校验有真实消费方；未新增 Null 性注解越界；8 个生产 Java 已 IDEA Reformat，格式化后无逻辑差异。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "Flyway 不支持方言异常不再输出 JDBC URL；配置校验失败仅点名键与当前值；未新增敏感日志、空 catch 或对外原始连接串。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；CORS 与安全头影响浏览器策略但未改 UI 文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis Cluster 拓扑校验、Flyway 启动锁、异步池与 SSE 超时参数未改；未新增数据库迁移或 Redis key/TTL；真实 PG/Redis/Cluster/profile 启动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本批仅配置装配、锁、CORS 与安全头。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3.1 Pro 终审 APPROVED；DeepSeek 复审通过；3 个直接测试证据沿用（AppProperties watchdog 校验、CorsExposedHeaders、FlywayStartupLock），未重跑；历史 RED 循环违规保留为记录不作为通过证据；backend test-compile exit 0；真实 profile/PG 缺密码/Redis/Cluster/模型/服务 NOT_RUN。"
+        }
+      }
     }
   ]
 }

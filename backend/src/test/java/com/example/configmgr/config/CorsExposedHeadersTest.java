@@ -107,4 +107,42 @@ class CorsExposedHeadersTest {
 			});
 	}
 
+	@Test
+	void anyHostPatternIsRejectedWithCredentials() {
+		assertThatThrownBy(() -> WebConfig.corsConfiguration("http://*"))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("credentials");
+		assertThatThrownBy(() -> WebConfig.corsConfiguration("https://*:*"))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("credentials");
+	}
+
+	@Test
+	void localAndSubdomainPatternsRemainAllowed() {
+		CorsConfiguration config = WebConfig.corsConfiguration(
+				"http://localhost:*,https://*.example.com,https://*.example.co.uk");
+
+		assertThat(config.getAllowedOriginPatterns())
+			.containsExactly("http://localhost:*", "https://*.example.com", "https://*.example.co.uk");
+	}
+
+	@Test
+	void overBroadHostPatternsAreRejectedWithCredentials() {
+		assertThatThrownBy(() -> WebConfig.corsConfiguration("http://*.*"))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("credentials");
+		assertThatThrownBy(() -> WebConfig.corsConfiguration("http://*.com"))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("credentials");
+		assertThatThrownBy(() -> WebConfig.corsConfiguration("http://*example.com"))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("credentials");
+		assertThatThrownBy(() -> WebConfig.corsConfiguration("http://*.co.uk"))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("credentials");
+		assertThatThrownBy(() -> WebConfig.corsConfiguration("http://*.blogspot.com"))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("credentials");
+	}
+
 }

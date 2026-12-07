@@ -18,29 +18,24 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Flyway <b>启动期</b>单飞：在 Flyway 创建/读取 {@code flyway_schema_history} 之前拿到跨 JVM 互斥。
+ * Flyway 启动期单飞：在 Flyway 创建/读取 {@code flyway_schema_history} 之前拿到跨 JVM 互斥。
  *
  * <h2>为什么不能在 Flyway 之后加锁</h2>
- * Flyway 11 的 {@code Flyway.migrate()} 在回调 {@code BEFORE_MIGRATE} 之前就已
- * {@code SchemaHistory.create(false)}（字节码：{@code Flyway.migrate → SchemaHistory.create → new DbMigrate}）。
- * 三实例同时冷启动时，两个实例都看到“历史表已存在且为空”，其中一个尝试 baseline 即报
- * {@code Unable to baseline schema history table ... already exists, and is empty}。
- * 故互斥必须包住整个 {@code migrate()}，不能放在 Flyway 回调或 SeedLock 里。
+ * Flyway 在 {@code BEFORE_MIGRATE} 回调之前就会创建/读取 history 表；三实例同时冷启动时，
+ * 并发 baseline 会报 history 表已存在且为空。互斥必须包住整个 {@code migrate()}，
+ * 不能放在 Flyway 回调或 SeedLock 里。
  *
  * <h2>方言与连接</h2>
  * <ul>
- * <li><b>PostgreSQL</b>：会话级 {@code pg_advisory_lock(bigint)}；锁连接与 Flyway 的
- * migrate <b>同一物理连接</b>（{@link FlywayConnectionPin} 钉住）；等待上界
- * {@code SET lock_timeout='60000ms'}。解锁失败/返回 false 一律上抛，并 abort 物理连接，
- * 绝不把仍带锁的池连接还回池。</li>
- * <li><b>H2 TCP</b>：H2 2.3.232/2.5.252 <b>都没有</b> MySQL 的 {@code GET_LOCK}/{@code RELEASE_LOCK}
- * （实机 {@code CALL GET_LOCK('x',1)} 返回 {@code Function "GET_LOCK" not found}；全量类检索也没有）。
- * H2 也没有“跨提交保持”的会话级锁（{@code SET EXCLUSIVE} 会拒绝新连接且不可中断）。
- * 这里在<b>业务库的独立 schema {@code FLYWAY_LOCK}</b> 建行锁：
- * {@code SET LOCK_TIMEOUT} + {@code SELECT ... FOR UPDATE}，有界等待，rollback/close 释放；
- * 锁表独立 schema 不会让 Flyway 把 PUBLIC 判成非空而 baseline。
- * <b>H2 侧锁连接是独立连接（不是 Flyway 的物理连接）</b>——这是 H2 缺少会话级命名锁的硬边界；
- * 迁移结束后用 holder token + {@code isValid} 复核锁仍属本次运行，锁连接中途失效则启动失败。</li>
+ * <li><b>PostgreSQL</b>：会话级 {@code pg_advisory_lock(bigint)}；锁连接与 Flyway 的 migrate
+ * 使用同一物理连接（{@link FlywayConnectionPin} 钉住）；等待上界
+ * {@code SET lock_timeout='60000ms'}。解锁失败或返回 false 一律上抛，并 abort 物理连接，
+ * 不把仍带锁的池连接还回池。</li>
+ * <li><b>H2</b>：没有 {@code GET_LOCK} 或可跨提交保持的会话级锁，因此在业务库的独立 schema
+ * {@code FLYWAY_LOCK} 建行锁：{@code SET LOCK_TIMEOUT} + {@code SELECT ... FOR UPDATE}，
+ * 有界等待，rollback/close 释放；独立 schema 不会让 Flyway 把 PUBLIC 判成非空而 baseline。
+ * H2 的锁连接是独立连接（不是 Flyway 的物理连接）；迁移结束后用 holder token + {@code isValid}
+ * 复核锁仍属本次运行，锁连接中途失效则启动失败。</li>
  * </ul>
  *
  * <p>默认 profile 不装配本类（见 {@link FlywayStartupLockConfig}），单实例 H2 文件库行为不变。
@@ -271,6 +266,7 @@ public class FlywayStartupLock {
         if (normalized.startsWith("jdbc:postgresql:")) {
             return "postgresql";
         }
-        throw new IllegalStateException("Flyway startup lock supports only H2 and PostgreSQL; current URL=" + url);
+        throw new IllegalStateException("Flyway startup lock supports only H2 and PostgreSQL;"
+                + " got an unsupported JDBC URL");
     }
 }
