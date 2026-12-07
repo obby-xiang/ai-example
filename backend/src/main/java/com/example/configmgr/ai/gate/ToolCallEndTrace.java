@@ -62,9 +62,10 @@ final class ToolCallEndTrace {
         Object[] payload = pairs(settled, toolCallId, tool, kind, ms, execMs, text);
         SettlementObservationStore.ClaimHandle claim = observations.claim(runId, toolCallId);
         if (!claim.claimed()) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("settlement row already emitted by another executor; skipping runId={} toolCallId={} tool={} kind={}", runId, toolCallId,
                         tool, kind);
+            }
             return;
         }
         try {
@@ -105,8 +106,9 @@ final class ToolCallEndTrace {
         }
         SettlementObservationStore.ClaimHandle claim = observations.claim(runId, toolCallId);
         if (!claim.claimed()) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("settlement row already emitted by another executor; skipping runId={} toolCallId={} kind={}", runId, toolCallId, kind);
+            }
             return;
         }
         try {

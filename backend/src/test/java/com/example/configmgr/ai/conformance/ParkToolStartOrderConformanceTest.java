@@ -4,6 +4,7 @@ import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
@@ -266,7 +267,7 @@ class ParkToolStartOrderConformanceTest {
 	private SpToolCallingManager manager() {
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
-		return new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry, this.codec, this.beacon,
+		return SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry, this.codec, this.beacon,
 				this.cancellations, new ToolResultLimiter(this.properties), List.of());
 	}
 

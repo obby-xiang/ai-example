@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -109,7 +110,7 @@ class ResumeProviderGoneTerminalTest {
 			((Runnable) invocation.getArgument(0)).run();
 			return null;
 		}).when(executor).execute(any(Runnable.class));
-		SpToolCallingManager toolCallingManager = new SpToolCallingManager(this.store, this.registry,
+		SpToolCallingManager toolCallingManager = SpToolCallingManagerTestFactory.create(this.store, this.registry,
 				mock(com.example.configmgr.ai.gate.ConfirmGate.class), mock(com.example.configmgr.ai.tool.ToolRegistry.class),
 				this.codec, mock(ToolActivityBeacon.class), mock(CancellationRegistry.class),
 				new ToolResultLimiter(this.properties), List.of());

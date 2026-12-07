@@ -146,7 +146,7 @@ class SpToolCallingManagerDynamicDisclosureTest {
 
         when(this.store.snapshotOwner(RUN_ID)).thenReturn(new RunStore.SnapshotOwner(
                 RunStore.SnapshotOwner.State.ATTRIBUTED, "session-dyn"));
-        this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
+        this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
                 this.beacon, this.cancellations, this.limiter, List.of());
         // 既有构造签名不动：刷新器走可选 setter 注入（轻装配面不注入 = 不刷新）
         RunContextRefresher refresher = new RunContextRefresher(this.taskService);

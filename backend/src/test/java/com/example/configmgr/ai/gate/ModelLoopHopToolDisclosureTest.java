@@ -143,7 +143,7 @@ class ModelLoopHopToolDisclosureTest {
         when(this.taskService.findByIdRaw(any())).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get())
             .filter(task -> task.getId() != null && task.getId().equals(invocation.getArgument(0))));
 
-        this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
+        this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
                 this.beacon, this.cancellations, this.limiter, List.of());
         when(this.store.snapshotOwner(RUN_ID)).thenReturn(new RunStore.SnapshotOwner(
                 RunStore.SnapshotOwner.State.ATTRIBUTED, "sess-model-loop"));

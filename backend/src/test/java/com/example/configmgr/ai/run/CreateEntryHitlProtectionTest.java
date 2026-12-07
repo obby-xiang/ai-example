@@ -10,6 +10,8 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.CreateTaskReferenceResolver;
 import com.example.configmgr.ai.gate.InputSanitizer;
+import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
+import com.example.configmgr.ai.gate.ToolPreflightServiceTestFactory;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.ToolPreflightService;
@@ -253,7 +255,7 @@ class CreateEntryHitlProtectionTest {
         this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
                 this.beacon, List.of(), resumes, Runnable::run);
         this.gate.setExportFilterDraftStore(this.exportDraftStore);
-        this.preflight = org.mockito.Mockito.spy(new ToolPreflightService(this.jobService, mock(TaskFileRepository.class),
+        this.preflight = org.mockito.Mockito.spy(ToolPreflightServiceTestFactory.create(this.jobService, mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), this.definitionService));
         this.preflight.setExportFilterSchemaService(this.exportSchemaService);
         this.preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
@@ -278,7 +280,7 @@ class CreateEntryHitlProtectionTest {
                 new ExportFilterDefinition("taxRuleCode", "税则编码", ExportFilterControl.EXACT_TEXT, null, false)));
         this.preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         this.preflight.setExportFilterDraftStore(this.exportDraftStore);
-        this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, toolRegistry,
+        this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, toolRegistry,
                 this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of(),
                 preflight, null, null, null, this.properties);
         this.manager.setExportFilterDraftStore(this.exportDraftStore);
@@ -855,8 +857,8 @@ class CreateEntryHitlProtectionTest {
         String invalid = ARGUMENTS;
         ToolPreflightService.PreflightReport failure = new ToolPreflightService.PreflightReport(false,
                 Map.of("type", "EXPORT"), List.of(new ToolPreflightService.PreflightReport.Check(
-                        "forced preflight failure", false, "ordinary preflight failure may continue")),
-                "forced", "", null, "forced-report");
+                        "TASK_EXISTS", "forced preflight failure", false, "ordinary preflight failure may continue", Map.of())),
+                "forced", null, "", null, "forced-report");
         org.mockito.Mockito.doReturn(failure).when(this.preflight)
                 .inspect(org.mockito.ArgumentMatchers.eq(AiToolNames.CREATE_TASK),
                         org.mockito.ArgumentMatchers.eq(invalid), any(AiContext.class));

@@ -83,7 +83,7 @@ class SpToolCallingManagerPendingArgumentsTest {
         this.toolRegistry = mock(ToolRegistry.class);
         this.codec = mock(MessageJsonCodec.class);
         this.preflightProbe = mock(ToolPreflightService.class);
-        this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry,
+        this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry,
                 this.codec, mock(ToolActivityBeacon.class), mock(CancellationRegistry.class),
                 new ToolResultLimiter(new AiProperties()), List.of(), this.preflightProbe);
         DefinitionService definitionService = mock(DefinitionService.class);
@@ -93,7 +93,7 @@ class SpToolCallingManagerPendingArgumentsTest {
             }
             throw new ResourceNotFoundException("unknown definition");
         });
-        this.preflight = new ToolPreflightService(mock(JobService.class), mock(TaskFileRepository.class),
+        this.preflight = ToolPreflightServiceTestFactory.create(mock(JobService.class), mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), definitionService);
     }
 
@@ -421,8 +421,8 @@ class SpToolCallingManagerPendingArgumentsTest {
 
     private static ToolPreflightService.PreflightReport failingReport() {
         return new ToolPreflightService.PreflightReport(false, Map.of("type", "EXPORT"), List.of(
-                new ToolPreflightService.PreflightReport.Check("configuration references", false, "stop after capture")),
-                "stop after capture", "", null, "reference-test");
+                new ToolPreflightService.PreflightReport.Check("CREATE_DEF_CODES", "configuration references", false, "stop after capture", Map.of())),
+                "stop after capture", null, "", null, "reference-test");
     }
 
     private static SlotDefinition currencySlot() {

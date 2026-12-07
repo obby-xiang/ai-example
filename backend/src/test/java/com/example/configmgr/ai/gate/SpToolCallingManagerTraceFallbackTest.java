@@ -36,7 +36,7 @@ class SpToolCallingManagerTraceFallbackTest {
 		RunStore store = mock(RunStore.class);
 		when(store.pendingLenient(anyString(), anyString()))
 			.thenThrow(new AiStateUnavailableException("模拟 Redis 读失败"));
-		SpToolCallingManager manager = new SpToolCallingManager(store, null, null, null, null, null,
+		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(store, null, null, null, null, null,
 				mock(CancellationRegistry.class), new ToolResultLimiter(new AiProperties()), List.of());
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-1");

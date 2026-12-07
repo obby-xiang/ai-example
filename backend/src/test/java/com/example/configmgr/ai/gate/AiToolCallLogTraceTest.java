@@ -104,7 +104,7 @@ class AiToolCallLogTraceTest {
 		this.registry = TestRunRegistryFactory.create(this.store, null);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
-		this.manager = new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry, this.codec,
+		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of(), null, null, null, null,
 				this.properties);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);

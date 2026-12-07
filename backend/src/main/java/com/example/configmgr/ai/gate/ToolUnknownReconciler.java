@@ -49,111 +49,104 @@ import java.util.Map;
 @Component
 public class ToolUnknownReconciler {
 
-	private final RunStore store;
+    private final RunStore store;
 
-	private final ToolResourceLocks resourceLocks;
+    private final ToolResourceLocks resourceLocks;
 
-	public ToolUnknownReconciler(RunStore store, ToolResourceLocks resourceLocks) {
-		this.store = store;
-		this.resourceLocks = resourceLocks;
-	}
+    public ToolUnknownReconciler(RunStore store, ToolResourceLocks resourceLocks) {
+        this.store = store;
+        this.resourceLocks = resourceLocks;
+    }
 
-	/**
-	 * 对一条 outcome=unknown 的条目做三跳判定。
-	 *
-	 * @return 对账结论；{@code null} = 不参与（前端通道），调用方保持原样
-	 */
-	public Reconciliation reconcile(String runId, PendingToolCall pending) {
-		if (pending == null) {
-			return null;
-		}
-		if (PendingToolCall.KIND_FRONTEND.equals(pending.getKind())) {
-			if (log.isDebugEnabled()) log.debug("UNKNOWN reconciliation skips frontend channel runId={} toolCallId={}", runId, pending.getToolCallId());
-			return null;
-		}
-		String toolCallId = pending.getToolCallId();
+    /**
+     * 对一条 outcome=unknown 的条目做三跳判定。
+     *
+     * @return 对账结论；{@code null} = 不参与（前端通道），调用方保持原样
+     */
+    public Reconciliation reconcile(String runId, PendingToolCall pending) {
+        if (pending == null) {
+            return null;
+        }
+        if (PendingToolCall.KIND_FRONTEND.equals(pending.getKind())) {
+            if (log.isDebugEnabled()) {
+                log.debug("UNKNOWN reconciliation skips frontend channel runId={} toolCallId={}", runId, pending.getToolCallId());
+            }
+            return null;
+        }
+        String toolCallId = pending.getToolCallId();
 
-		// ① 台账：唯一能给出确定结局的一跳（空表 = 没查到，不是"命中一条空记录"）
-		Map<String, Object> ledger = this.store.idemFor(runId, toolCallId);
-		if (MapUtils.isEmpty(ledger)) {
-			// 旧读口兜底：真实 idemFor 内部已回落，这里只覆盖只桩了 ledgerFor 的轻装配面
-			ledger = this.store.ledgerFor(runId, toolCallId);
-		}
-		if (MapUtils.isNotEmpty(ledger)) {
-			String executedBy = textOf(ledger.get("executedBy"));
-			ToolOutcome outcome = ToolOutcome.fromWire(textOf(ledger.get("outcome")));
-			String resultText = textOf(ledger.get("resultText"));
-			if (outcome != null && outcome != ToolOutcome.UNKNOWN) {
-				log.info("UNKNOWN reconciliation hit the ledger runId={} toolCallId={} outcome={}", runId, toolCallId,
-						outcome.wire());
-				return new Reconciliation(true, outcome, textOf(ledger.get("code")),
-						StringUtils.defaultString(resultText), executedBy);
-			}
-			// 台账命中但结局本身就是 unknown：保持 UNKNOWN（不能把"没判定出来"写成成功）
-			String text = StringUtils.defaultIfBlank(resultText,
-					"台账记录存在但结局为 UNKNOWN：无法判定该调用是否已执行，需人工对账。");
-			log.warn("UNKNOWN reconciliation hit the ledger but the outcome is still unknown (stays UNKNOWN) runId={} toolCallId={}", runId,
-					toolCallId);
-			return new Reconciliation(true, ToolOutcome.UNKNOWN, null, text, executedBy);
-		}
+        // ① 台账：唯一能给出确定结局的一跳（空表 = 没查到，不是"命中一条空记录"）
+        Map<String, Object> ledger = this.store.idemFor(runId, toolCallId);
+        if (MapUtils.isNotEmpty(ledger)) {
+            String executedBy = textOf(ledger.get("executedBy"));
+            ToolOutcome outcome = ToolOutcome.fromWire(textOf(ledger.get("outcome")));
+            String resultText = textOf(ledger.get("resultText"));
+            if (outcome != null && outcome != ToolOutcome.UNKNOWN) {
+                log.info("UNKNOWN reconciliation hit the ledger runId={} toolCallId={} outcome={}", runId, toolCallId,
+                        outcome.wire());
+                return new Reconciliation(true, outcome, textOf(ledger.get("code")),
+                        StringUtils.defaultString(resultText), executedBy);
+            }
+            // 台账命中但结局本身就是 unknown：保持 UNKNOWN（不能把"没判定出来"写成成功）
+            String text = StringUtils.defaultIfBlank(resultText,
+                    "台账记录存在但结局为 UNKNOWN：无法判定该调用是否已执行，需人工对账。");
+            log.warn("UNKNOWN reconciliation hit the ledger but the outcome is still unknown (stays UNKNOWN) runId={} toolCallId={}", runId,
+                    toolCallId);
+            return new Reconciliation(true, ToolOutcome.UNKNOWN, null, text, executedBy);
+        }
 
-		// ② 认领：有人拿了执行权、尚未交付
-		String claimedBy = this.store.claimedBy(runId, toolCallId);
-		if (claimedBy != null) {
-			log.warn("UNKNOWN reconciliation hit an in-flight claim (stays UNKNOWN) runId={} toolCallId={} claimedBy={}", runId,
-					toolCallId, claimedBy);
-			return unknown("该调用已由实例 " + claimedBy + " 认领，已在执行中；结果尚未落台账，"
-					+ "本次保持 UNKNOWN，需人工对账。");
-		}
+        // ② 认领：有人拿了执行权、尚未交付
+        String claimedBy = this.store.claimedBy(runId, toolCallId);
+        if (claimedBy != null) {
+            log.warn("UNKNOWN reconciliation hit an in-flight claim (stays UNKNOWN) runId={} toolCallId={} claimedBy={}", runId,
+                    toolCallId, claimedBy);
+            return unknown("该调用已由实例 " + claimedBy + " 认领，已在执行中；结果尚未落台账，"
+                    + "本次保持 UNKNOWN，需人工对账。");
+        }
 
-		// ③ 资源锁：目标资源上是否还有动作在跑
-		Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
-		String jobType = ToolTargetResolver.jobTypeOf(pending.getName()) == null ? null
-				: ToolTargetResolver.jobTypeOf(pending.getName()).name();
-		if (taskId != null && this.resourceLocks != null && this.resourceLocks.isHeld(taskId, jobType)) {
-			log.warn("UNKNOWN reconciliation: target task still held by a resource lock (stays UNKNOWN) runId={} toolCallId={} taskId={}", runId,
-					toolCallId, taskId);
-			return unknown("目标任务上仍有作业在执行（资源锁被占用），无法判定，需人工对账；"
-					+ "本次保持 UNKNOWN。");
-		}
+        // ③ 资源锁：目标资源上是否还有动作在跑
+        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+        String jobType = ToolTargetResolver.jobTypeOf(pending.getName()) == null ? null
+                : ToolTargetResolver.jobTypeOf(pending.getName()).name();
+        if (taskId != null && this.resourceLocks != null && this.resourceLocks.isHeld(taskId, jobType)) {
+            log.warn("UNKNOWN reconciliation: target task still held by a resource lock (stays UNKNOWN) runId={} toolCallId={} taskId={}", runId,
+                    toolCallId, taskId);
+            return unknown("目标任务上仍有作业在执行（资源锁被占用），无法判定，需人工对账；"
+                    + "本次保持 UNKNOWN。");
+        }
 
-		log.warn("UNKNOWN reconciliation found no execution trace (stays UNKNOWN; manual reconciliation required) runId={} toolCallId={}", runId, toolCallId);
-		return unknown("台账与认领记录里都没有该调用的执行痕迹，无法判定，需人工对账。");
-	}
+        log.warn("UNKNOWN reconciliation found no execution trace (stays UNKNOWN; manual reconciliation required) runId={} toolCallId={}", runId, toolCallId);
+        return unknown("台账与认领记录里都没有该调用的执行痕迹，无法判定，需人工对账。");
+    }
 
-	private static Reconciliation unknown(String text) {
-		return new Reconciliation(false, ToolOutcome.UNKNOWN, null, text, null);
-	}
+    private static Reconciliation unknown(String text) {
+        return new Reconciliation(false, ToolOutcome.UNKNOWN, null, text, null);
+    }
 
-	private static String textOf(Object value) {
-		return ObjectUtils.toString(value, (String) null);
-	}
+    private static String textOf(Object value) {
+        return ObjectUtils.toString(value, (String) null);
+    }
 
-	/**
-	 * 对账结论。
-	 *
-	 * @param ledgerHit 是否命中台账（唯一可能"收敛为确定结局"的一跳）
-	 * @param outcome 结论结局（只有 {@code ledgerHit && outcome != UNKNOWN} 时才可写回条目）
-	 * @param code 结论码（取自台账，可空）
-	 * @param text 人读文案（台账原文，或"保持 UNKNOWN + 为什么"的如实措辞）
-	 * @param executedBy 台账里的执行者（未命中为空）
-	 */
-	public record Reconciliation(boolean ledgerHit, ToolOutcome outcome, String code, String text,
-			String executedBy) {
+    /**
+     * 对账结论。
+     *
+     * @param ledgerHit  是否命中台账（唯一可能"收敛为确定结局"的一跳）
+     * @param outcome    结论结局（只有 {@code ledgerHit && outcome != UNKNOWN} 时才可写回条目）
+     * @param code       结论码（取自台账，可空）
+     * @param text       人读文案（台账原文，或"保持 UNKNOWN + 为什么"的如实措辞）
+     * @param executedBy 台账里的执行者（未命中为空）
+     */
+    public record Reconciliation(boolean ledgerHit, ToolOutcome outcome, String code, String text,
+                                 String executedBy) {
 
-		/**
-		 * 是否收敛为确定结局（只有这一种情况允许覆盖条目的 outcome）。
-		 */
-		@JsonIgnore
-		public boolean isAdopted() {
-			return this.ledgerHit && this.outcome != null && this.outcome != ToolOutcome.UNKNOWN;
-		}
+        /**
+         * 是否收敛为确定结局（只有这一种情况允许覆盖条目的 outcome）。
+         */
+        @JsonIgnore
+        public boolean isAdopted() {
+            return this.ledgerHit && this.outcome != null && this.outcome != ToolOutcome.UNKNOWN;
+        }
 
-		@JsonIgnore
-		public boolean adopted() {
-			return isAdopted();
-		}
-
-	}
+    }
 
 }

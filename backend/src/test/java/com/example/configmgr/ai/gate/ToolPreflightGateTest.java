@@ -102,7 +102,7 @@ class ToolPreflightGateTest {
 
 	private final ToolPreflightService preflight = mock(ToolPreflightService.class);
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 			List.of(), this.preflight);
 
@@ -400,8 +400,8 @@ class ToolPreflightGateTest {
 		target.put("type", "EXPORT");
 		target.put("title", null);
 		return new ToolPreflightService.PreflightReport(true, target, List.of(
-				new ToolPreflightService.PreflightReport.Check("创建类型合法", true, "")),
-				"将创建 EXPORT 任务（创建≠执行，不启动作业）", "无筛选条件（创建任务）", null, "c0ffee01");
+				new ToolPreflightService.PreflightReport.Check("CREATE_TYPE", "创建类型合法", true, "", Map.of())),
+				"将创建 EXPORT 任务（创建≠执行，不启动作业）", null, "无筛选条件（创建任务）", null, "c0ffee01");
 	}
 
 	private Prompt prompt(Object toolObject, String tool, String args) {
@@ -450,11 +450,12 @@ class ToolPreflightGateTest {
 
 	private static ToolPreflightService.PreflightReport passingReport() {
 		return new ToolPreflightService.PreflightReport(true, target(), checks(true), "将发布 1 个配置定义 · 影响 12,480 行数据",
-				REPORT_HASH);
+				null, null, null, REPORT_HASH);
 	}
 
 	private static ToolPreflightService.PreflightReport failingReport() {
-		return new ToolPreflightService.PreflightReport(false, target(), checks(false), "影响面暂不可估", REPORT_HASH);
+		return new ToolPreflightService.PreflightReport(false, target(), checks(false), "影响面暂不可估",
+				null, null, null, REPORT_HASH);
 	}
 
 	private static Map<String, Object> target() {
@@ -467,11 +468,11 @@ class ToolPreflightGateTest {
 	}
 
 	private static List<ToolPreflightService.PreflightReport.Check> checks(boolean pass) {
-		return List.of(new ToolPreflightService.PreflightReport.Check("任务存在", true, ""),
-				new ToolPreflightService.PreflightReport.Check("类型匹配", true, ""),
-				new ToolPreflightService.PreflightReport.Check("无在途作业", pass, pass ? ""
-						: "任务 #7 已有同类作业在途：作业 #4221 [PUBLISH] 状态 RUNNING"),
-				new ToolPreflightService.PreflightReport.Check("预检指纹新鲜", true, "3a9f…"));
+		return List.of(new ToolPreflightService.PreflightReport.Check("TASK_EXISTS", "任务存在", true, "", Map.of()),
+				new ToolPreflightService.PreflightReport.Check("TYPE_MATCH", "类型匹配", true, "", Map.of()),
+				new ToolPreflightService.PreflightReport.Check("NO_JOB_IN_FLIGHT", "无在途作业", pass, pass ? ""
+						: "任务 #7 已有同类作业在途：作业 #4221 [PUBLISH] 状态 RUNNING", Map.of()),
+				new ToolPreflightService.PreflightReport.Check("FRESH_PRECHECK", "预检指纹新鲜", true, "3a9f…", Map.of()));
 	}
 
 	private Prompt promptWithTools() {

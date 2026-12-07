@@ -71,7 +71,7 @@ class ConfirmGateExportRejectionTest {
                 .thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.draftStore.read(SESSION_ID, RUN_ID)).thenReturn(this.current);
         when(this.preflight.inspect(anyString(), anyString(), any())).thenReturn(
-                new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", "", null, "valid"));
+                new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
         when(this.draftStore.write(org.mockito.ArgumentMatchers.eq(SESSION_ID),
                 org.mockito.ArgumentMatchers.eq(RUN_ID), org.mockito.ArgumentMatchers.anyList()))
                 .thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 5L));
@@ -81,7 +81,7 @@ class ConfirmGateExportRejectionTest {
             target.setArguments(ToolPreflightService.confirmedExportArguments(target.getArguments(), draft));
             target.setPreflight(Map.of("target", Map.of("taskId", TASK_ID)));
             return null;
-        }).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any());
+        }).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any(), any());
         this.gate.setExportFilterDraftStore(this.draftStore);
         this.gate.setPreflight(this.preflight);
     }
@@ -177,9 +177,9 @@ class ConfirmGateExportRejectionTest {
         PendingToolCall pending = this.store.pending(RUN_ID, TOOL_CALL_ID);
         String originalArguments = pending.getArguments();
         ToolPreflightService.PreflightReport invalid = new ToolPreflightService.PreflightReport(false, Map.of(),
-                List.of(), "invalid", "", null, "invalid");
+                List.of(), "invalid", null, "", null, "invalid");
         ToolPreflightService.PreflightReport valid = new ToolPreflightService.PreflightReport(true, Map.of(),
-                List.of(), "valid", "", null, "valid");
+                List.of(), "valid", null, "", null, "valid");
         when(this.draftStore.read(SESSION_ID, RUN_ID)).thenAnswer(invocation -> this.current);
         when(this.draftStore.write(org.mockito.ArgumentMatchers.eq(SESSION_ID),
                 org.mockito.ArgumentMatchers.eq(RUN_ID), org.mockito.ArgumentMatchers.anyList()))
@@ -201,7 +201,7 @@ class ConfirmGateExportRejectionTest {
             }
             target.setPreflight(report.asMap());
             return null;
-        }).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any());
+        }).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any(), any());
 
         assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
                 .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class);

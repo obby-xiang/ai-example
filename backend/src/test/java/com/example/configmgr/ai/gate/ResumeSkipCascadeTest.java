@@ -85,7 +85,8 @@ class ResumeSkipCascadeTest {
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
     private final SpToolCallingManager toolCallingManager = new SpToolCallingManager(this.store, this.registry,
-            this.gate, this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of()) {
+            this.gate, this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of(),
+            null, null, null, null, new AiProperties(), null) {
 
         @Override
         String delegateSingle(Prompt prompt, PendingToolCall pending) {

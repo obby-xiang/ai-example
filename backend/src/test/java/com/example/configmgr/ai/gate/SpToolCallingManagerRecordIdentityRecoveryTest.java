@@ -121,7 +121,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		when(this.toolRegistry.categoryOf("navigate_to")).thenReturn(ToolMeta.Category.J);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
-		this.manager = new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry, this.codec,
+		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
 	}
 

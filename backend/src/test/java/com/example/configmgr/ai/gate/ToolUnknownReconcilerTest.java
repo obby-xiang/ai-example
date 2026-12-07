@@ -81,7 +81,7 @@ class ToolUnknownReconcilerTest {
 
 	private final ToolUnknownReconciler reconciler = new ToolUnknownReconciler(this.store, this.locks);
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 			List.of(), null, null, null, this.reconciler);
 
@@ -105,7 +105,7 @@ class ToolUnknownReconcilerTest {
 
 		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pendingBackend());
 
-		assertThat(result.adopted()).isTrue();
+		assertThat(result.isAdopted()).isTrue();
 		assertThat(result.outcome()).isEqualTo(ToolOutcome.FAILED);
 		assertThat(result.code()).isEqualTo(ToolOutcome.CODE_TOOL_EXECUTION_FAILED);
 		assertThat(result.text()).isEqualTo("执行失败：文件损坏");
@@ -121,7 +121,7 @@ class ToolUnknownReconcilerTest {
 		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pendingBackend());
 
 		assertThat(result.ledgerHit()).isTrue();
-		assertThat(result.adopted()).as("不能把'没判定出来'收敛成成功").isFalse();
+		assertThat(result.isAdopted()).as("不能把'没判定出来'收敛成成功").isFalse();
 		assertThat(result.outcome()).isEqualTo(ToolOutcome.UNKNOWN);
 		assertThat(result.text()).contains("UNKNOWN").contains("需人工对账");
 	}
@@ -134,7 +134,7 @@ class ToolUnknownReconcilerTest {
 
 		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pendingBackend());
 
-		assertThat(result.adopted()).isFalse();
+		assertThat(result.isAdopted()).isFalse();
 		assertThat(result.outcome()).isEqualTo(ToolOutcome.UNKNOWN);
 		assertThat(result.text()).contains("已在执行中").contains("instance-other").contains("需人工对账");
 	}
@@ -145,7 +145,7 @@ class ToolUnknownReconcilerTest {
 	void noTracesKeepsUnknownWithManualReconciliationText() {
 		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pendingBackend());
 
-		assertThat(result.adopted()).isFalse();
+		assertThat(result.isAdopted()).isFalse();
 		assertThat(result.outcome()).isEqualTo(ToolOutcome.UNKNOWN);
 		assertThat(result.text()).contains("无法判定，需人工对账");
 	}
@@ -156,7 +156,7 @@ class ToolUnknownReconcilerTest {
 
 		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pendingBackend());
 
-		assertThat(result.adopted()).isFalse();
+		assertThat(result.isAdopted()).isFalse();
 		assertThat(result.outcome()).isEqualTo(ToolOutcome.UNKNOWN);
 		assertThat(result.text()).contains("资源锁").contains("无法判定，需人工对账");
 	}

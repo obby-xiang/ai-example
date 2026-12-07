@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
+import com.example.configmgr.ai.gate.ToolPreflightServiceTestFactory;
 import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -356,7 +357,7 @@ class DefinitionSelectionFormSettlementTest {
 			return this.task;
 		});
 		when(this.jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(this.task));
-		ToolPreflightService preflight = new ToolPreflightService(this.jobService, mock(TaskFileRepository.class),
+		ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(this.jobService, mock(TaskFileRepository.class),
 				mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
 		ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
 		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);

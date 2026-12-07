@@ -88,6 +88,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -108,6 +109,7 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 官方循环内的工具执行扩展点（S4.2 §2 {@code gate/SpToolCallingManager}）。
@@ -316,7 +318,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     /**
      * F5 只读预检器（确认门<b>之前</b>问"能不能做"）。null = 不预检 —— 只有单元测试的轻装配面
-     * 会传 null（生产由容器注入唯一实例）；预检只对 {@link ToolPreflightService#supports(String)} 的工具生效。
+     * 会传 null（生产由容器注入唯一实例）；预检只对 {@link ToolPreflightService#isSupported(String)} 的工具生效。
      */
     private final ToolPreflightService preflight;
 
@@ -460,37 +462,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.createTaskReferenceResolver = resolver;
     }
 
-    public SpToolCallingManager(RunStore store, RunRegistry registry, ConfirmGate gate, ToolRegistry toolRegistry,
-                                MessageJsonCodec codec, ToolActivityBeacon beacon, CancellationRegistry cancellations,
-                                ToolResultLimiter limiter, List<FrontendToolGuard> frontendGuards) {
-        this(store, registry, gate, toolRegistry, codec, beacon, cancellations, limiter, frontendGuards, null);
-    }
-
-    public SpToolCallingManager(RunStore store, RunRegistry registry, ConfirmGate gate, ToolRegistry toolRegistry,
-                                MessageJsonCodec codec, ToolActivityBeacon beacon, CancellationRegistry cancellations,
-                                ToolResultLimiter limiter, List<FrontendToolGuard> frontendGuards, ToolPreflightService preflight) {
-        this(store, registry, gate, toolRegistry, codec, beacon, cancellations, limiter, frontendGuards, preflight,
-                null, null, null);
-    }
-
-    public SpToolCallingManager(RunStore store, RunRegistry registry, ConfirmGate gate, ToolRegistry toolRegistry,
-                                MessageJsonCodec codec, ToolActivityBeacon beacon, CancellationRegistry cancellations,
-                                ToolResultLimiter limiter, List<FrontendToolGuard> frontendGuards, ToolPreflightService preflight,
-                                ToolResourceLocks resourceLocks, ToolTargetResolver targetResolver,
-                                ToolUnknownReconciler unknownReconciler) {
-        this(store, registry, gate, toolRegistry, codec, beacon, cancellations, limiter, frontendGuards, preflight,
-                resourceLocks, targetResolver, unknownReconciler, new AiProperties());
-    }
-
-    public SpToolCallingManager(RunStore store, RunRegistry registry, ConfirmGate gate, ToolRegistry toolRegistry,
-                                MessageJsonCodec codec, ToolActivityBeacon beacon, CancellationRegistry cancellations,
-                                ToolResultLimiter limiter, List<FrontendToolGuard> frontendGuards, ToolPreflightService preflight,
-                                ToolResourceLocks resourceLocks, ToolTargetResolver targetResolver,
-                                ToolUnknownReconciler unknownReconciler, AiProperties properties) {
-        this(store, registry, gate, toolRegistry, codec, beacon, cancellations, limiter, frontendGuards, preflight,
-                resourceLocks, targetResolver, unknownReconciler, properties, null);
-    }
-
     @Autowired
     public SpToolCallingManager(RunStore store, RunRegistry registry, ConfirmGate gate, ToolRegistry toolRegistry,
                                 MessageJsonCodec codec, ToolActivityBeacon beacon, CancellationRegistry cancellations,
@@ -499,7 +470,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                 ToolUnknownReconciler unknownReconciler, AiProperties properties,
                                 @Qualifier("aiToolTimeoutExecutor") ExecutorService toolTimeoutExecutor) {
         this.delegate = ToolCallingManager.builder()
-                // P0-1：让工具异常浮出到 executeOnce 的 catch（默认 alwaysThrow=false 会把失败吞成
+                // 让工具异常浮出到 executeOnce 的 catch（默认 alwaysThrow=false 会把失败吞成
                 // "ok=true 的文本"——start_* 的 ConflictException 因此不可见）。包内 ToolExecutionException
                 // 保留 cause，catch 侧按 cause 链取 ConflictException/ResourceNotFoundException 的码。
                 .toolExecutionExceptionProcessor(DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(true).build())
@@ -692,8 +663,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                 return prompt;
             }
             copy.setToolCallbacks(merged);
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("filled in callbacks for currently disclosed tools at execution time (disclosed after this batch's request boundary) runId={} tool={} callbacks={}", runId, toolName, merged.size());
+            }
             return new Prompt(prompt.getInstructions(), copy);
         } catch (RuntimeException ex) {
             log.warn("failed to fill in tool callbacks at execution time; executing with original options tool={}", toolName, ex);
@@ -1684,8 +1656,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     private boolean isCreateTaskLimitResultArchived(String runId, PendingToolCall pending, CreateTaskInRun prior, String message) {
         // 前端插值契约（additive）：单轮上限命中时把"本轮已创建的任务号"以结构化形式带上，
         // 与 userTextCode 同一帧；没有 taskId（idUnknown/同批未结算）时不发该键。
-        java.util.Map<String, Object> userTextArgs = prior.taskId() == null ? null
-                : java.util.Map.of("taskId", String.valueOf(prior.taskId()));
+        Map<String, Object> userTextArgs = prior.taskId() == null ? null
+                : Map.of("taskId", String.valueOf(prior.taskId()));
         return this.registry.of(runId).isToolResultArchivedInternal(pending, false, message, null, userTextArgs);
     }
 
@@ -1746,7 +1718,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static Long createdTaskIdOf(Object raw) {
-        if (raw instanceof java.util.concurrent.atomic.AtomicReference<?> holder) {
+        if (raw instanceof AtomicReference<?> holder) {
             raw = holder.get();
         }
         if (raw instanceof Number number) {
@@ -2464,7 +2436,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 未决 HITL 条目的 toolCallId（工具结果永不清除：用户还要在卡片上复核"批的是什么"）。
      */
-    private java.util.Optional<Set<String>> pendingToolCallIds(String runId) {
+    private Optional<Set<String>> pendingToolCallIds(String runId) {
         try {
             Set<String> ids = new HashSet<>();
             for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
@@ -2475,13 +2447,13 @@ public class SpToolCallingManager implements ToolCallingManager {
                     ids.add(pending.getToolCallId());
                 }
             }
-            return java.util.Optional.of(ids);
+            return Optional.of(ids);
         } catch (RuntimeException ex) {
             // 读不出来 ⇒ 本次不清（宁可不省 token，也不清掉用户可能正在复核的那一条）
             if (LogSampling.canAcquire("pending-tool-call-ids-read")) {
                 log.warn("could not read pending entries (skipping L1 clearing this time) runId={}", runId, ex);
             }
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
     }
 
@@ -3236,13 +3208,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 认领（三态）通过后的执行段。
      *
-     * <p>认领<b>首次即走三态口</b> {@link RunStore#tryClaimExecution}（B23L1 批③b 复审 M-4）：
-     * 一次调用同时拿到结论、epoch 与 fence，不再"先布尔口、失败后再补一次三态口"（那会把
-     * {@code HSETNX} 与 fence 的 {@code GET} 各做两遍）。布尔口 {@link RunStore#claimExecution}
-     * 仍保留给既有装配面/用例，但本路径不再依赖它。
-     *
-     * <p>轻装配面（Mockito 底座只桩了布尔口）从三态口读回 null —— 这不是生产形态（两个实现都返回非 null），
-     * 回落到布尔口只是为了不改动既有的 mock 用例。
+     * <p>认领<b>只走三态口</b> {@link RunStore#tryClaimExecution}：一次调用同时拿到结论、epoch 与 fence，
+     * 避免 {@code HSETNX} 与 fence 的 {@code GET} 各做两遍。
      *
      * <p><b>观测面的 exactly-once 就是这里</b>：只有认领胜者真正执行了工具，故只有它发
      * {@code tool_call_end}（{@code settleObservation=true} 时）。重挂/重试走到认领失败——
@@ -3289,11 +3256,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         RunStore.ClaimResult claim = this.store.tryClaimExecution(runId, pending.getToolCallId(),
                 this.store.instanceId());
-        if (claim == null) {
-            claim = this.store.isExecutionClaimed(runId, pending.getToolCallId(), this.store.instanceId())
-                    ? new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L)
-                    : new RunStore.ClaimResult(RunStore.ClaimOutcome.LOST, 0L, 0L);
-        }
         if (claim.outcome() == RunStore.ClaimOutcome.CANCELLED) {
             String cancelled = settleIfCancelledBeforeClaim(runId, pending);
             if (cancelled != null) {
@@ -3422,8 +3384,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         Map<String, Object> context = options.getToolContext();
         if (context != null
-                && context.get(PendingToolCall.CREATED_JOB_ID) instanceof java.util.concurrent.atomic.AtomicReference<?> holder) {
-            ((java.util.concurrent.atomic.AtomicReference<Long>) holder).set(jobId);
+                && context.get(PendingToolCall.CREATED_JOB_ID) instanceof AtomicReference<?> holder) {
+            ((AtomicReference<Long>) holder).set(jobId);
         }
     }
 
@@ -3554,7 +3516,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (job == null || job.getJobType() != Job.JobType.EXPORT || job.getCreatedAt() == null) {
                 continue;
             }
-            long createdAtMs = job.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+            long createdAtMs = job.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
             if (createdAtMs >= claimedAtMs) {
                 fresh.add(job);
             }
@@ -3571,7 +3533,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return null;
         }
         Object value = context.get(PendingToolCall.CREATED_JOB_ID);
-        if (value instanceof java.util.concurrent.atomic.AtomicReference<?> holder
+        if (value instanceof AtomicReference<?> holder
                 && holder.get() instanceof Long jobId) {
             return jobId;
         }
@@ -3685,7 +3647,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private record JobExecutionScope(Prompt prompt, java.util.concurrent.atomic.AtomicReference<Long> createdJobId) {
+    private record JobExecutionScope(Prompt prompt, AtomicReference<Long> createdJobId) {
 
         private Long takeCreatedJobId() {
             return this.createdJobId == null ? null : this.createdJobId.getAndSet(null);
@@ -3702,8 +3664,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (copy == null) {
             return new JobExecutionScope(prompt, null);
         }
-        Map<String, Object> context = new LinkedHashMap<>(options.getToolContext());
-        java.util.concurrent.atomic.AtomicReference<Long> holder = new java.util.concurrent.atomic.AtomicReference<>();
+        Map<String, Object> toolContext = options.getToolContext();
+        Map<String, Object> context = toolContext == null ? new LinkedHashMap<>() : new LinkedHashMap<>(toolContext);
+        AtomicReference<Long> holder = new AtomicReference<>();
         context.put(PendingToolCall.CREATED_JOB_ID, holder);
         copy.setToolContext(context);
         return new JobExecutionScope(new Prompt(prompt.getInstructions(), copy), holder);
@@ -3980,19 +3943,12 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 台账读口：{@code idemFor}（O(1) 索引）优先，未命中回落 {@code ledgerFor}（全表扫描 / 索引不完整）。
-     *
-     * <p>为什么两跳都要：真实实现的 {@code idemFor} 内部已经回落过一次，这里的第二跳只保护
-     * <b>轻装配面</b>（只桩了旧读口的单元底座），语义上"台账才是判据"也因此只有一个出口。
+     * 台账读口：{@code idemFor}（O(1) 索引，内部已回落全表读口）。
      * 空表按未命中处理 —— 一条台账记录至少带 {@code atMs/toolCallId/name/outcome} 四键。
      */
     private Map<String, Object> ledgerOf(String runId, String toolCallId) {
         Map<String, Object> indexed = this.store.idemFor(runId, toolCallId);
-        if (MapUtils.isNotEmpty(indexed)) {
-            return indexed;
-        }
-        Map<String, Object> scanned = this.store.ledgerFor(runId, toolCallId);
-        return MapUtils.isEmpty(scanned) ? null : scanned;
+        return MapUtils.isEmpty(indexed) ? null : indexed;
     }
 
     /**
@@ -4302,9 +4258,10 @@ public class SpToolCallingManager implements ToolCallingManager {
             ensureCreateTaskLimitResultBeforeSettlement(runId, pending);
         }
         String text = StringUtils.defaultString(pending.getResultText());
-        if (log.isDebugEnabled())
+        if (log.isDebugEnabled()) {
             log.debug("resume settlement reuses result runId={} toolCallId={} status={} executedBy={}", runId, pending.getToolCallId(),
                     status, pending.getExecutedBy());
+        }
         return text;
     }
 
@@ -4358,7 +4315,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 把一次 UNKNOWN 对账的结论写回条目并返回回填文本。
      *
-     * <p>只有 {@link ToolUnknownReconciler.Reconciliation#adopted()}（台账命中且结局非 unknown）才覆盖
+     * <p>只有 {@link ToolUnknownReconciler.Reconciliation#isAdopted()}（台账命中且结局非 unknown）才覆盖
      * {@code outcome/code/executedBy}；其余情况保持 UNKNOWN，只更新人读文案 —— 不确定性不能被对账器
      * "猜"成成功。
      */
@@ -4470,16 +4427,18 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         // R4：toolCallId 缺失 ⇒ 整批不写（与结算写点同一口径）：不产出无归属卡。
         if (pendings.stream().anyMatch(pending -> pending == null || pending.getToolCallId() == null)) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("transcript park entry skipped: batch has an entry without toolCallId runId={}", runId);
+            }
             return;
         }
         // 轮次已终态（取消/完成/失败）⇒ 不写：挂起写点若在取消终态之后执行，会把 CANCELLED 覆盖回
         // PENDING/APPROVED。终态写点负责最终展示历史。
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("transcript park entry skipped: turn already terminal runId={} status={} (terminal write owns it)", runId,
                         snapshot.getStatus());
+            }
             return;
         }
         try {
@@ -4580,9 +4539,10 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (latest == null) {
                 // 读不全（Redis 降级/条目被清）⇒ <b>整批不写</b>：缺状态的 toolCallId 留在 assistant 的
                 // toolCalls 里会被前端占位成 succeeded，比"暂缺一次更新"更假。等终态写点补。
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("transcript batch rewrite skipped: pending entries read incomplete runId={} batch={} fresh={}", runId,
                             batch.size(), fresh.size());
+                }
                 return SettledBatchRead.incomplete();
             }
             settledBatch.add(latest);
@@ -4630,16 +4590,18 @@ public class SpToolCallingManager implements ToolCallingManager {
         // R1：轮次已终态（取消/完成/失败）⇒ 不写。终态写点（finish/cancel/fail）负责最终展示历史，
         // 这里若在取消终态之后补写，会把已经写好的 CANCELLED 覆盖回 APPROVED/PENDING。
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("transcript batch rewrite skipped: turn already terminal runId={} status={} (terminal write owns it)", runId,
                         snapshot.getStatus());
+            }
             return;
         }
         // R4：toolCallId 缺失的条目无法形成有归属的卡（statuses/states 都以 id 为键）⇒ 整批不写，
         // 不产出无归属卡（否则 assistant 里会留一个没有状态的调用，前端占位成 succeeded）。
         if (batch.stream().anyMatch(pending -> pending == null || pending.getToolCallId() == null)) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("transcript batch rewrite skipped: batch has an entry without toolCallId runId={}", runId);
+            }
             return;
         }
         try {
@@ -4786,8 +4748,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             fresh.setContext(after.toMap());
             this.store.save(fresh);
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("run context refreshed after tool batch runId={} tool={} page={} taskId={} taskType={} step={} status={}", runId, settled.getName(), after.getPage(), after.getTaskId(), after.getTaskType(), after.getStep(), after.getTaskStatus());
+            }
         } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
             if (fresh != null) {
                 fresh.setContext(ex.context().toMap());

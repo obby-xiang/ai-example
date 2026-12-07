@@ -89,7 +89,7 @@ class SpToolCallingManagerScopeGuardTest {
 
     private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
-    private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
+    private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
             this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of());
 
     /**
@@ -181,7 +181,7 @@ class SpToolCallingManagerScopeGuardTest {
         Map<String, Object> ledger = new LinkedHashMap<>();
         ledger.put("resultText", big);
         ledger.put("executedBy", "instance-old");
-        when(this.store.ledgerFor(RUN_ID, TOOL_CALL_ID)).thenReturn(ledger);
+        when(this.store.idemFor(RUN_ID, TOOL_CALL_ID)).thenReturn(ledger);
 
         ToolExecutionResult result = this.manager.executeToolCalls(prompt("list_tasks", "{}"),
                 response("list_tasks", "{}"));

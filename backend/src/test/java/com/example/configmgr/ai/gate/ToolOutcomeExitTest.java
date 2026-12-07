@@ -32,6 +32,8 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -79,8 +81,8 @@ class ToolOutcomeExitTest {
 
 	private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
-			this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of());
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry,
+			this.gate, this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of());
 
 	@BeforeEach
 	void stubRun() {
@@ -90,9 +92,12 @@ class ToolOutcomeExitTest {
 		when(this.store.pendingKey(RUN_ID)).thenReturn("ai:pending:" + RUN_ID);
 		when(this.store.instanceId()).thenReturn("test-instance");
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		when(this.store.ledgerFor(eq(RUN_ID), anyString())).thenReturn(null);
+		when(this.store.idemFor(eq(RUN_ID), anyString())).thenReturn(null);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
-		when(this.store.claimExecution(eq(RUN_ID), eq(CALL_ID), anyString())).thenReturn(true);
+		when(this.store.tryClaimExecution(eq(RUN_ID), eq(CALL_ID), anyString()))
+				.thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
+		when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
+				anyLong(), anyString(), anyBoolean())).thenReturn(true);
 	}
 
 	@Test
@@ -100,7 +105,8 @@ class ToolOutcomeExitTest {
 		when(this.toolRegistry.channelOf("list_tasks")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("list_tasks")).thenReturn(ToolMeta.RiskLevel.READ);
 		SpToolCallingManager missing = new SpToolCallingManager(this.store, this.registry, this.gate,
-				this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of()) {
+				this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of(),
+				null, null, null, null, new AiProperties(), null) {
 			@Override
 			String delegateSingle(Prompt prompt, PendingToolCall pending) {
 				return null;

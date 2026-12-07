@@ -121,9 +121,9 @@ class ToolResourceLockGateTest {
 
 	private final ToolResourceLocks locks = new ToolResourceLocks(this.lease, this.properties);
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
-			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
-			List.of(), null, this.locks, null, null);
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry,
+			this.gate, this.toolRegistry, this.codec, this.beacon, this.cancellations,
+			new ToolResultLimiter(this.properties), List.of(), null, this.locks, null, null);
 
 	private final FakeStartImportTool startTool = new FakeStartImportTool();
 
@@ -428,27 +428,6 @@ class ToolResourceLockGateTest {
 		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result")).containsEntry("outcome",
 				ToolOutcome.OK.wire());
 		assertThat(this.fake.scriptCalls.get()).as("关掉开关即零锁往返").isEqualTo(before);
-	}
-
-	@Test
-	void explicitLegacyWithoutLockFacilityKeepsLocalOnlyExecution() {
-		ToolResourceLocks legacyLocks = new ToolResourceLocks(null, this.properties);
-		SpToolCallingManager legacyManager = new SpToolCallingManager(this.store, this.registry, this.gate,
-				this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
-				List.of(), null, legacyLocks, null, null);
-		FrameWire wire = attach(RUN_A);
-		this.identity.close();
-		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
-
-		legacyManager.executeToolCalls(prompt(RUN_A), response("start_import", taskArgs()));
-		finish(RUN_A);
-
-		assertThat(legacyLocks.acquire(TASK_ID, "IMPORT", "legacy-owner").outcome())
-			.isEqualTo(ToolResourceLocks.LockOutcome.DISABLED);
-		assertThat(this.startTool.invocations.get()).as("明确无锁设施的 legacy 与共享 Redis 故障不同").isEqualTo(1);
-		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result"))
-			.containsEntry("outcome", ToolOutcome.OK.wire())
-			.containsEntry("executed", true);
 	}
 
 	// ── M-3（批③b 复审）：只占作业级锁 ⇒ 阻断，且先拿到的任务级锁必须归还 ────

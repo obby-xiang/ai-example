@@ -103,7 +103,7 @@ class ToolIdempotencyTest {
 		this.registry = TestRunRegistryFactory.create(runStore, null);
 		ConfirmGate gate = new ConfirmGate(runStore, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
-		this.manager = new SpToolCallingManager(runStore, this.registry, gate, this.toolRegistry, this.codec,
+		this.manager = SpToolCallingManagerTestFactory.create(runStore, this.registry, gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
 		RunSnapshot snapshot = runStore.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());

@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
@@ -475,7 +476,7 @@ class TranscriptWritePointsTest {
 		ReflectionTestUtils.setField(out, "deliveryIdentity",
 				new com.example.configmgr.ai.tenant.TenantUser(TENANT, USER));
 		when(runRegistry.find(RUN_ID)).thenReturn(out);
-		SpToolCallingManager manager = new SpToolCallingManager(this.store, runRegistry,
+		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, runRegistry,
 				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
 		manager.setConversationTranscriptStore(this.transcript);
@@ -522,7 +523,7 @@ class TranscriptWritePointsTest {
 		ReflectionTestUtils.setField(out, "deliveryIdentity",
 				new com.example.configmgr.ai.tenant.TenantUser(TENANT, USER));
 		when(runRegistry.find(RUN_ID)).thenReturn(out);
-		SpToolCallingManager manager = new SpToolCallingManager(this.store, runRegistry,
+		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, runRegistry,
 				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
 		manager.setConversationTranscriptStore(this.transcript);
@@ -604,7 +605,7 @@ class TranscriptWritePointsTest {
 
 	@Test
 	void suspendWritesThePendingToolCardToo() {
-		SpToolCallingManager manager = new SpToolCallingManager(this.store, mock(RunRegistry.class),
+		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, mock(RunRegistry.class),
 				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
 		manager.setConversationTranscriptStore(this.transcript);
@@ -688,7 +689,7 @@ class TranscriptWritePointsTest {
 		when(runRegistry.of(RUN_ID)).thenReturn(out);
 		ConfirmGate gate = mock(ConfirmGate.class);
 		when(gate.canPublishRequestsAheadOfLoop()).thenReturn(false);
-		SpToolCallingManager manager = new SpToolCallingManager(this.store, runRegistry, gate,
+		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, runRegistry, gate,
 				mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
 		manager.setConversationTranscriptStore(this.transcript);

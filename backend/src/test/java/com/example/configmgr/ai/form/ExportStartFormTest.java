@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.ToolPreflightService;
+import com.example.configmgr.ai.gate.ToolPreflightServiceTestFactory;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -135,8 +136,8 @@ class ExportStartFormTest {
         Task task = exportTask();
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
-        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -206,8 +207,8 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         Task task = exportTask();
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
-        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterSchemaService(schemaService);
@@ -268,8 +269,8 @@ class ExportStartFormTest {
     void legacyConditionIsNeverReadWhenCurrentDraftIsMissing() {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
-        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -292,8 +293,8 @@ class ExportStartFormTest {
     void emptyDedicatedFieldsAreOmittedFromLaunchSchemaButItemsRemain() {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
-        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -315,8 +316,8 @@ class ExportStartFormTest {
     void currentDraftReadFailureCannotBecomeAnEmptyForm() {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
-        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -338,8 +339,8 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         Task task = exportTask();
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
-        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -573,7 +574,7 @@ class ExportStartFormTest {
                 .thenReturn("{\"taskId\":\"" + TASK_ID + "\"}");
         when(preflight.inspect(eq(AiToolNames.START_EXPORT), anyString(), any(AiContext.class), any()))
                 .thenReturn(new ToolPreflightService.PreflightReport(true, Map.of(), List.of(),
-                        "ok", "", null, "report"));
+                        "ok", null, "", null, "report"));
         ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
                 new MessageJsonCodec(), this.properties, taskService, mock(JobService.class), preflight);
         stubHostParking();
@@ -817,7 +818,8 @@ class ExportStartFormTest {
 
         assertThat(host.getPreflight()).as("the host card keeps a passing refreshed report").isNotNull();
         PendingToolCall modelDirect = hostStartExport("call-model-42", "42", PendingToolCall.KIND_CONFIRM);
-        assertThatThrownBy(() -> preflight.refreshConfirmedExport(modelDirect, context, draft))
+        assertThatThrownBy(() -> preflight.refreshConfirmedExport(modelDirect, context, draft,
+                ToolPreflightService.ExportStepPolicy.EXPORT_ONLY))
                 .as("a model-direct refresh must still reject the SELECT_DEFS step")
                 .isInstanceOf(IllegalStateException.class);
     }
@@ -825,8 +827,8 @@ class ExportStartFormTest {
     private ToolPreflightService hostPreflight(JobService jobService, Task task,
                                                ExportFilterDraftStore.Draft current) {
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
-        ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterSchemaService(schemaService);

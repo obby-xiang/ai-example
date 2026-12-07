@@ -101,7 +101,7 @@ class SpToolCallingManagerRecoveryTest {
 
 	private final ToolPreflightService preflight = mock(ToolPreflightService.class);
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 			List.of(), this.preflight);
 
@@ -445,8 +445,8 @@ class SpToolCallingManagerRecoveryTest {
 
 	private static ToolPreflightService.PreflightReport passingReport() {
 		return new ToolPreflightService.PreflightReport(true, Map.of("taskId", 7L, "title", "订单配置导入"),
-				List.of(new ToolPreflightService.PreflightReport.Check("任务存在", true, "")),
-				"将发布 1 个配置定义 · 影响 12,480 行数据", REPORT_HASH);
+				List.of(new ToolPreflightService.PreflightReport.Check("TASK_EXISTS", "任务存在", true, "", Map.of())),
+				"将发布 1 个配置定义 · 影响 12,480 行数据", null, null, null, REPORT_HASH);
 	}
 
 	/** 纯读替身：证明不可恢复路径下 READ+BACKEND 仍可执行。 */

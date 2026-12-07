@@ -9,6 +9,7 @@ import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
@@ -734,7 +735,7 @@ class CancelLedgerConformanceTest {
 
 	/** 本轮工具调用批的处理器（9 参轻装配：无预检/无资源锁）；仲裁位与闸门<b>同一个</b>（生产同为单例）。 */
 	private SpToolCallingManager manager(ConfirmGate gate, SettlementObservationStore observations) {
-		SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry,
+		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry,
 				this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
 		manager.setSettlementObservationStore(observations);
 		return manager;

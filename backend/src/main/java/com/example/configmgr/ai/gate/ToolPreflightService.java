@@ -38,6 +38,7 @@ import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -59,6 +60,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -98,7 +100,7 @@ import java.util.Set;
  * <h2>覆盖范围</h2>
  * 只认五个进确认门的工具（{@link AiToolNames.ConfirmTool} 的四个 {@code start_*} + {@code create_task}）。
  * 判定靠<b>工具名</b>而不是风险等级：测试/未来新增的 DANGER 工具不该被这里"顺手"改写行为
- * （{@link #supports(String)} 为 false 即完全跳过）。
+ * （{@link #isSupported(String)} 为 false 即完全跳过）。
  */
 @Slf4j
 @Component
@@ -230,7 +232,7 @@ public class ToolPreflightService {
     private static final String EXPORT_FILE_TYPE = "EXPORT";
 
     private static final ObjectWriter CANONICAL_JSON = AiJsonUtils.OBJECT_MAPPER.writer()
-            .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+            .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
     /**
      * 检查项里按 Long ID 规范化输出的键（值必须是数学精确整数，见 {@link #argsOf}）。
@@ -289,17 +291,6 @@ public class ToolPreflightService {
     }
 
     /**
-     * 兼容构造器（既有直调用例只构造三个协作者）：<b>不带定义校验器</b>。
-     *
-     * <p>带 {@code defCodes} 的预检在该构造器下会 fail-closed（"校验不可用 ⇒ 不得创建"），
-     * 生产装配永远走四参构造器 —— 于是"少了校验器"不会静默变成"跳过校验"。
-     */
-    public ToolPreflightService(JobService jobService, TaskFileRepository taskFileRepository,
-                                ConfigStagingRowRepository stagingRowRepository) {
-        this(jobService, taskFileRepository, stagingRowRepository, null);
-    }
-
-    /**
      * 该工具是否走预检（{@link AiToolNames.ConfirmTool} 的四个作业工具 + {@code create_task}）。
      */
     public static boolean isSupported(String toolName) {
@@ -307,10 +298,6 @@ public class ToolPreflightService {
             return true;
         }
         return TOOL_CREATE_TASK.equals(toolName);
-    }
-
-    public static boolean supports(String toolName) {
-        return isSupported(toolName);
     }
 
     public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context) {
@@ -401,11 +388,6 @@ public class ToolPreflightService {
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to update confirmed export filter values", ex);
         }
-    }
-
-    public void refreshConfirmedExport(PendingToolCall pending, AiContext context,
-                                       ExportFilterDraftStore.Draft confirmed) {
-        refreshConfirmedExport(pending, context, confirmed, ExportStepPolicy.EXPORT_ONLY);
     }
 
     public void refreshConfirmedExport(PendingToolCall pending, AiContext context,
@@ -519,18 +501,7 @@ public class ToolPreflightService {
     }
 
     /**
-     * 跑一次只读预检。调用方只对 {@link #supports(String)} 为真的工具调用本方法。
-     *
-     * @param toolName      工具名（决定作业类型与影响面口径）
-     * @param argumentsJson 工具入参原文（取 {@code taskId}）
-     * @return 预检报告（{@link PreflightReport#pass()} 为 false 时不得进入确认门）
-     */
-    public PreflightReport inspect(String toolName, String argumentsJson) {
-        return inspect(toolName, argumentsJson, null);
-    }
-
-    /**
-     * 跑一次只读预检（带本轮工作区上下文）。
+     * 跑一次只读预检（带本轮工作区上下文）。调用方只对 {@link #isSupported(String)} 为真的工具调用本方法。
      *
      * @param context 本轮冻结的工作区上下文；{@code null} = 无工作区（旧调用点/直调测试）。
      *                用于"目标一致"检查：任务 {@code taskId} 必须与工作区绑定任务一致，
@@ -554,7 +525,7 @@ public class ToolPreflightService {
         boolean english = isEnglish();
         AiToolNames.ConfirmTool confirmTool = AiToolNames.ConfirmTool.of(toolName)
                 .orElseThrow(() -> new CodedIllegalArgumentException(ErrorCodes.TOOL_NOT_PREFLIGHTABLE,
-                        "Tool " + toolName + " is outside the preflight scope (see supports)"));
+                        "Tool " + toolName + " is outside the preflight scope (see isSupported)"));
         Job.JobType jobType = confirmTool.jobType();
         Long taskId = taskIdOf(argumentsJson);
         Optional<Task> task = jobService.findTask(taskId);
@@ -619,7 +590,7 @@ public class ToolPreflightService {
      * {@code TaskService#createIdempotent} 负责（模型重试/并发/重复确认都收敛到同一结果）。
      * 预检本身仍只读：不建任务、不写库。
      *
-     * <h2>结构化 {@code defCodes} 必须由宿主校验（2026-10-30 复审项）</h2>
+     * <h2>结构化 {@code defCodes} 必须由宿主校验</h2>
      * {@code create_task} 的 {@code defCodes} 会经 {@code RunContextRefresher} 写成
      * "配置选择卡预选候选"（{@code taskSlots.defCodes}）。若候选来自模型拼出的编码而未校验，
      * 等于让<b>模型参数直接成为宿主事实</b>（不存在的编码会一路成为"已知"，直到保存才 400）。
@@ -1654,7 +1625,7 @@ public class ToolPreflightService {
                                        MessageDigest protectedDigest) {
         Map<String, Set<String>> keptKeysByScope = new LinkedHashMap<>();
         LocalDateTime importedAt = staged.stream().map(ConfigStagingRow::getCreatedAt)
-                .filter(java.util.Objects::nonNull).min(LocalDateTime::compareTo).orElse(null);
+                .filter(Objects::nonNull).min(LocalDateTime::compareTo).orElse(null);
         for (ConfigStagingRow row : staged) {
             keptKeysByScope.computeIfAbsent(row.getScopeKey(), key -> new LinkedHashSet<>()).add(row.getRowKey());
         }
@@ -1935,22 +1906,6 @@ public class ToolPreflightService {
                                   String reportHash) {
 
         /**
-         * 兼容构造器：不含 {@code configSummary} 的调用点（非创建工具的历史/测试构造）。
-         */
-        public PreflightReport(boolean pass, Map<String, Object> target, List<Check> checks, String impact,
-                               String conditionSummary, String publishMode, String reportHash) {
-            this(pass, target, checks, impact, null, conditionSummary, publishMode, reportHash);
-        }
-
-        /**
-         * 只给影响面与指纹的构造点（非创建工具/测试夹具）。
-         */
-        public PreflightReport(boolean pass, Map<String, Object> target, List<Check> checks, String impact,
-                               String reportHash) {
-            this(pass, target, checks, impact, null, null, null, reportHash);
-        }
-
-        /**
          * 单项检查。
          *
          * <ul>
@@ -1968,39 +1923,6 @@ public class ToolPreflightService {
                 // 不用 Map.copyOf：它会拒绝 null 值并丢掉顺序（taskId 可为 null）。
                 args = args == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(args));
             }
-
-            /**
-             * 兼容构造器：只给名称的旧调用点（码按名称反查，查不到用名称本身）。
-             */
-            public Check(String name, boolean pass, String detail) {
-                this(codeOfName(name), name, pass, detail, Map.of());
-            }
-        }
-
-        /**
-         * 按当前或旧版中英文名称反查检查码（兼容构造器用；名称改词不影响已登记的码路径）。
-         */
-        private static String codeOfName(String name) {
-            for (CheckCode code : CheckCode.values()) {
-                if (code.label(false).equals(name) || code.label(true).equals(name)) {
-                    return code.code();
-                }
-            }
-            if (name == null) {
-                return null;
-            }
-            return switch (name) {
-                case "类型匹配", "Type matches" -> CheckCode.TYPE_MATCH.code();
-                case "无在途作业", "No job in flight" -> CheckCode.NO_JOB_IN_FLIGHT.code();
-                case "预检指纹新鲜", "Precheck fingerprint fresh" -> CheckCode.FRESH_PRECHECK.code();
-                case "配置项齐备", "Definitions selected" -> CheckCode.HAS_ITEMS.code();
-                case "目标一致", "Target consistent" -> CheckCode.TARGET_CONSISTENT.code();
-                case "条件已决定", "Conditions decided" -> CheckCode.CONDITIONS_DECIDED.code();
-                case "创建类型合法", "Create type valid" -> CheckCode.CREATE_TYPE.code();
-                case "创建配置项合法", "Create definitions valid" -> CheckCode.CREATE_DEF_CODES.code();
-                case "创建条件合法", "Create conditions valid" -> CheckCode.CREATE_CONDITIONS.code();
-                default -> name;
-            };
         }
 
         /**

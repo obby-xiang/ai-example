@@ -113,7 +113,7 @@ class CorrectionPrefixTurnBudgetTest {
         when(this.toolRegistry.categoryOf(TOOL)).thenReturn(ToolMeta.Category.R);
         this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry,
                 this.codec, new ToolActivityBeacon(), this.cancellations, this.limiter, List.of(), null, null, null,
-                null, this.properties) {
+                null, this.properties, null) {
             @Override
             String delegateSingle(Prompt prompt, PendingToolCall pending) {
                 CorrectionPrefixTurnBudgetTest.this.executed.add(pending.getToolCallId());

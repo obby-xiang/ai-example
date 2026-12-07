@@ -57,8 +57,8 @@ class ToolPreflightServiceTest {
 
 	private final ConfigStagingRowRepository stagingRowRepository = mock(ConfigStagingRowRepository.class);
 
-	private final ToolPreflightService service = new ToolPreflightService(this.jobService,
-			this.taskFileRepository, this.stagingRowRepository);
+	private final TestService service = new TestService(this.jobService,
+			this.taskFileRepository, this.stagingRowRepository, null);
 
 	// ── 通过路径 ────────────────────────────────────────────────────────────
 
@@ -352,7 +352,7 @@ class ToolPreflightServiceTest {
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("NOT_REAL"))
 				.thenThrow(ResourceNotFoundException.of("Configuration definition", "NOT_REAL"));
-		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService validated = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 
 		ToolPreflightService.PreflightReport unknownDef = validated.inspect("create_task",
@@ -471,7 +471,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("REGION")).thenReturn(new ConfigDefinition());
-		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService validated = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
 				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
@@ -530,7 +530,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
-		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService validated = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
 		validated.setExportFilterSchemaService(schemas);
@@ -692,7 +692,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("ORDER")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
-		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService validated = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0)));
@@ -711,7 +711,7 @@ class ToolPreflightServiceTest {
 	void continuationReplaceDefCodesUsesTheExactFinalSet() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
-		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService validated = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0)));
@@ -744,7 +744,7 @@ class ToolPreflightServiceTest {
 	void continuationRemoveDefCodesUsesTheExactFinalSet() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("ORDER")).thenReturn(new ConfigDefinition());
-		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService validated = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0), item("ROLE", 1)));
@@ -830,7 +830,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("REGION")).thenReturn(new ConfigDefinition());
-		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService validated = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
@@ -864,7 +864,8 @@ class ToolPreflightServiceTest {
 		String oldHash = String.valueOf(pending.getPreflight().get("reportHash"));
 
 		validated.refreshConfirmedExport(pending, context,
-				new ExportFilterDraftStore.Draft(List.of(new ExportJobInput.Item("CURRENCY", Map.of())), 2L));
+				new ExportFilterDraftStore.Draft(List.of(new ExportJobInput.Item("CURRENCY", Map.of())), 2L),
+				ToolPreflightService.ExportStepPolicy.EXPORT_ONLY);
 
 		assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo("不筛选（全部数据）");
 		assertThat(pending.getPreflight().get("reportHash")).isNotEqualTo(oldHash);
@@ -1342,7 +1343,7 @@ class ToolPreflightServiceTest {
 	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas,
 			ExportFilterOptionService options, Task task) {
 		when(this.jobService.findTask(42L)).thenReturn(Optional.of(task));
-		ToolPreflightService preflight = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService preflight = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, mock(DefinitionService.class));
 		preflight.setExportFilterSchemaService(schemas);
 		preflight.setExportFilterOptionService(options);
@@ -1377,7 +1378,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("MERP_HTAX_SS_140")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("MERP_HTAX_SS_030")).thenReturn(new ConfigDefinition());
-		ToolPreflightService service = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService service = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
 		this.summarySchemas = schemas;
@@ -1396,7 +1397,7 @@ class ToolPreflightServiceTest {
 	private ToolPreflightService createConditionValidationService() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
-		ToolPreflightService validated = new ToolPreflightService(this.jobService, this.taskFileRepository,
+		TestService validated = new TestService(this.jobService, this.taskFileRepository,
 				this.stagingRowRepository, definitions);
 		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
 				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
@@ -1464,6 +1465,18 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport.Check check = check(report, name);
 		assertThat(check.pass()).as(name + " 应失败").isFalse();
 		return check.detail();
+	}
+
+	private static final class TestService extends ToolPreflightService {
+
+		private TestService(JobService jobService, TaskFileRepository taskFileRepository,
+							ConfigStagingRowRepository stagingRowRepository, DefinitionService definitionService) {
+			super(jobService, taskFileRepository, stagingRowRepository, definitionService);
+		}
+
+		private PreflightReport inspect(String toolName, String argumentsJson) {
+			return super.inspect(toolName, argumentsJson, null);
+		}
 	}
 
 }

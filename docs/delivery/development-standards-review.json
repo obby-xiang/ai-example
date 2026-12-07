@@ -31611,6 +31611,97 @@
           "reason": "K3 返修后最终 APPROVED，fields:[null] 400 阻断闭合；DeepSeek 复审通过；5 个测试文件/13 个逐单方法证据沿用，未重跑；新增方法覆盖 POST/PUT 400、无落库与 PUT 原值不变；backend test-compile exit 0；真实后端/H2/PG/HTTP/Flyway/导入发布/GLOBAL 唯一性 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b574d16a6d25259c5db5785ce64ef53c4bc544c0983e103939462a932c5149a1",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B08 的 8 个生产 Java（全 diff 64 文件/177 hunks）：InputSanitizer 删除 changed 兼容委托与过程注释，保留按码点剥格式/控制字符与 NFKC 收敛；RunContextRefresher 删除仅测试使用的两参 next 兼容入口，保留三参现行入口、isSupported 与短路顺序；SpToolCallingManager 收敛 15 参构造器、import/FQN、tryClaimExecution/idemFor 路径，null toolContext 归一为空 LinkedHashMap 并保留 CREATED_JOB_ID holder；ToolCallEndTrace 仅给 DEBUG 分支补显式大括号；ToolPreflightService 删除 3 参装配/supports/3 参 refreshConfirmedExport/2 参 inspect/codeOfName 等无消费者入口，保留唯一 CANONICAL_JSON 与 4 参 check；ToolResourceLocks 删除 local-only null 分支并保留锁顺序/TTL/逆序释放；ToolTargetResolver/ToolUnknownReconciler 仅注释/import。测试面 56 文件（含 3 个新增工厂/用例）同步调用三参 next、4 参构造器与新 API，新增 nullToolContext 覆盖。8 个生产 Java 已 IDEA Reformat；K3 顶部返修后最终 APPROVED（两参 next 与 supports 残留已闭合）；13 个直接逐单测试及 CreateTaskDefCodesSlotTest 3 方法证据沿用，未重跑；ToolOutcomeExitTest#missingDelegateResultBecomesFailedEnvelope 当前非通过、基线归属 NOT_RUN 未确认，未写 PASS、未改断言；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实服务/Redis/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:19:52+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 复审 + K3.1 Pro 返修后最终 APPROVED",
+      "specChanges": [
+        {
+          "change": "删除 RunContextRefresher 两参 next(AiContext, PendingToolCall) 兼容入口及 supports 残留引用，测试改走三参 next 并显式传 null runId。",
+          "reason": "两参入口生产零调用、仅测试使用，属确认废弃的兼容委托；supports 已由 isSupported 取代。",
+          "impact": "生产调用三参入口不变；CreateTaskDefCodesSlotTest 4 处调用显式传 null，断言语义不变；无第二套委托或行为分支。"
+        },
+        {
+          "change": "null toolContext 统一归一为空 LinkedHashMap，非 null 时保持原顺序复制并放置 CREATED_JOB_ID holder。",
+          "reason": "执行链需要可变上下文承载创建作业 ID；null 不应导致后续写入 NPE。",
+          "impact": "正常非空 toolContext 内容/顺序不变；null 路径得到空可变上下文并可记录 job id；未改工具暴露、执行顺序或台账字段。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/InputSanitizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 changed 委托与批次/日期注释；isChanged/lengthDelta、按码点剥离、孤立代理/控制字符处理与 NFKC 收敛未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除两参 next 兼容入口，三参 next、isSupported、短路顺序与刷新语义未变；Javadoc 指向 isSupported。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 15 参构造器、import/FQN、日志大括号、tryClaimExecution/idemFor 路径；null toolContext 空 map 归一与非 null 复制顺序、CREATED_JOB_ID holder 正确。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolCallEndTrace.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 DEBUG 分支补显式大括号；claim/release、载荷 pairs、字段顺序与 exactly-once 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除无消费者兼容构造/方法/工厂，保留唯一 CANONICAL_JSON、isSupported 与 4 参 check；异常文本已改 see isSupported。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolResourceLocks.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 local-only null 分支与重复 null 判断；锁获取顺序、失败关闭、task→job key、TTL 与逆序逐项释放未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释/import 与空值守卫；目标解析优先级与拒绝语义未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释/import 与空值守卫；未知工具对账、SKIPPED 结算与台账字段未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用既有 Spring/Commons/Jackson 与项目 mapper，未新增手搓工具或第二套解析/锁实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除兼容委托与死 API、收敛 FQN/import、补显式大括号；未新增违规 Null 注解；8 个生产 Java 已 IDEA Reformat，格式化后仅空白/换行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增敏感输出或吞错；preflight 异常文本改 see isSupported；DEBUG 大括号不改变日志内容；执行失败/跳过仍真实结算。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；本批为工具执行/预检内部 API 与守卫。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "工具披露、执行顺序、SKIPPED 结算、资源锁 key/TTL/顺序、台账/帧字段与 DB 边界未改；未新增 Redis 键或模型并发路径；真实 Redis/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "InputSanitizer 仍按码点剥离格式/控制字符、保留合法代理对并 NFKC 收敛；未改 SSE 分帧或 UTF-8 解码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 返修后最终 APPROVED，两参 next/supports 残留闭合；13 个直接逐单测试与 CreateTaskDefCodesSlotTest 3 方法证据沿用，未重跑；ToolOutcomeExitTest#missingDelegateResultBecomesFailedEnvelope 当前非通过且基线归属 NOT_RUN 未确认，未写 PASS、未改断言；backend test-compile exit 0；真实服务/Redis/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }

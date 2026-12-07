@@ -113,7 +113,7 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of(), null, null, null,
-			null, this.properties) {
+			null, this.properties, null) {
 
 		@Override
 		String delegateSingle(Prompt prompt, PendingToolCall pending) {
@@ -329,7 +329,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.manager.setContextLimitResolver(new ContextLimitResolver((providerId, modelId) -> 15000));
 		SpToolCallingManager big = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry,
 				this.codec, this.beacon, this.cancellations, this.limiter, List.of(), null, null, null, null,
-				this.properties) {
+				this.properties, null) {
 
 			@Override
 			String delegateSingle(Prompt prompt, PendingToolCall pending) {
@@ -828,7 +828,8 @@ class SpToolCallingManagerTurnBudgetTest {
 		// 轻装配面（既有单测/未注入分母）必须一字不变：不判比例、不清结果、不加收尾指令
 		ToolActivityBeacon bareBeacon = new ToolActivityBeacon();
 		SpToolCallingManager bare = new SpToolCallingManager(this.store, this.registry, this.gate,
-				this.toolRegistry, this.codec, bareBeacon, this.cancellations, this.limiter, List.of()) {
+				this.toolRegistry, this.codec, bareBeacon, this.cancellations, this.limiter, List.of(),
+				null, null, null, null, new AiProperties(), null) {
 
 			@Override
 			String delegateSingle(Prompt prompt, PendingToolCall pending) {

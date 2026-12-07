@@ -74,7 +74,7 @@ class KnowledgeReadDeduplicationTest {
 
     private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
             this.toolRegistry, new MessageJsonCodec(), this.beacon, this.cancellations,
-            new ToolResultLimiter(this.properties), List.of()) {
+            new ToolResultLimiter(this.properties), List.of(), null, null, null, null, new AiProperties(), null) {
         @Override
         String delegateSingle(Prompt prompt, PendingToolCall pending) {
             KnowledgeReadDeduplicationTest.this.executions.add(pending.getToolCallId());
