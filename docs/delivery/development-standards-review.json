@@ -32643,6 +32643,77 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；31 hunks 与 diff SHA-256 7a0e28c1… 一致；新增 schema/Static/QueryMapper/Launch 单方法与 5 个回归证据沿用未重跑；NON_NULL 既有冲突保留且不计通过；backend test-compile exit 0；真实 Redis/Cluster/HTTP/事务 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:507b7179e6c0200f3c11e7a18a7dbd89a5e9c8137b1444a87df2558628a5b82c",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B14 的 3 个生产文件 + 1 个测试（原 9 hunks / +33−18，SHA-256 e0ced26a…）：ResultViews.bytesOf 由 writeValueAsString(...).getBytes(UTF_8).length 改为同一 AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(...).length，UTF-8 字节口径、MAX_BYTES/二分收缩、0 行 EMPTY、JSON 字段与列类型未改；AiSseDeliveryResource.shutdown 改为 Guava MoreExecutors.shutdownAndAwaitTermination，总等待以 awaitMillis 为界、强制关闭后经 LogThrottler 记 WARN，close 仍对投递池与保活调度器逐项独立释放，队列容量/线程数/AbortPolicy/保活周期未改；CancellationRegistry.status 展示优先级改为本地 flag/降级取消事实 → CANCELLED，再 Redis 读失败 → UNKNOWN、命中 → CANCELLED、否则 NOT_CANCELLED，与 cancelState 三态一致；Nullness 改 Spring 并对 getEffectiveSessionTtl 加 requireNonNull；测试新增 statusKeepsLocalCancellationDuringRedisOutage。IDEA Reformat 将 CancellationRegistry 的 413 行历史 Tab 统一为空格并合并 } catch/else，最终 8 hunks / +486−476；去空白 token 流 3 文件一致，diff -w 仅剩上述语义与空行变化，无 Tab。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；新测试 RED→GREEN 与 4 个回归证据沿用未重跑（GREEN XML 已被后续单方法覆盖）；两个既有身份前置失败保留；真实 SSE/跨实例/status 超时 NOT_RUN。",
+      "reviewedAt": "2026-12-07T21:33:31+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "ResultViews.bytesOf 改用同一 mapper 的 writeValueAsBytes，删除中间 String 与 StandardCharsets import。",
+          "reason": "原实现先 writeValueAsString 再按 UTF-8 编码，产生中间 String 与额外编码数组。",
+          "impact": "Jackson UTF-8 字节与 String.getBytes(UTF_8) 等价；MAX_BYTES/byteBudget/largestFitting、行列表、OK/PARTIAL/EMPTY 与 fallback 均不变；仍只用唯一 mapper。"
+        },
+        {
+          "change": "AiSseDeliveryResource.shutdown 复用 Guava MoreExecutors.shutdownAndAwaitTermination，并对强制关闭后残留记有界 WARN。",
+          "reason": "手写 shutdown/await/shutdownNow/中断恢复与项目既有 Guava 能力重复。",
+          "impact": "总等待仍以 awaitMillis 为界，强制关闭点由满额等待后提前到半程；中断标记恢复；close 两项资源独立释放、前项失败不阻断后项；队列/线程数/拒绝策略/保活周期未改。"
+        },
+        {
+          "change": "CancellationRegistry.status 的 cancelState 展示优先级改为本地确定取消优先，并补 TTL requireNonNull 与 Spring @NonNull。",
+          "reason": "原顺序先判 Redis 读失败，会把本进程已确定取消误报为 UNKNOWN，与 cancelState 口径冲突。",
+          "impact": "本地 flag/降级取消 → CANCELLED，否则读失败 → UNKNOWN、命中 → CANCELLED、否则 NOT_CANCELLED；Redis 读失败仍不折成 NOT_CANCELLED；诊断字段全部保留；键/TTL/降级表/取消幂等未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 bytesOf 字节口径与 import 删除；限制、二分、0 行语义、JSON 字段未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/AiSseDeliveryResource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Guava 关闭、残留 WARN 与 Javadoc；队列/线程池/保活/多资源释放语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 status 优先级、TTL fail-fast、Nullness 与 Tab→空格格式化；cancelState/取消幂等/键与降级表未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Guava MoreExecutors、LogThrottler、ObjectUtils 与唯一 mapper；未新增依赖、第二 mapper 或第二套关闭/取消协议。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Nullness 统一 Spring @NonNull 并保留显式检查；writeValueAsBytes 为 Jackson 当前 API；3 个生产文件 IDEA Reformat 后无 Tab，token 流一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "强制关闭残留经 LogThrottler 有界 WARN；close 多资源异常 addSuppressed 后统一 WARN；未吞错、未把残留包装成关闭成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "结果卡 JSON 字段/状态/列类型与 0 行 EMPTY 成功终态未改；展示解析不阻断语义保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "取消键/hash tag、TTL、降级表 120s/4096、写失败计数与 cancelState 三态未改；status 仅修正展示优先级；真实 SSE/跨实例/status 超时 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；bytesOf 仅换等价字节输出。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；9 hunks 与 diff SHA-256 e0ced26a… 一致，Reformat 后 8 hunks 且 token 流一致；新测试 RED→GREEN 与 4 个回归证据沿用未重跑；两个既有身份前置失败保留且不计通过；backend test-compile exit 0；真实 SSE/跨实例/status 超时 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.sse.SseWriteBudget;
+import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -144,6 +145,7 @@ public class AiSseDeliveryResource implements DisposableBean, AutoCloseable {
 
     /**
      * 优雅关闭：投递池与调度器各自 shutdown → 有限等待 → 必要时 shutdownNow。
+     * 强制关闭后仍未终止的执行器记 WARN，残留状态保持可观测。
      *
      * <p>两项释放相互独立：前一项失败不得阻断后一项；释放异常只记 WARN（异常对象为最后参数），
      * 不向容器抛出以免阻断其他 Bean 的销毁。
@@ -174,16 +176,9 @@ public class AiSseDeliveryResource implements DisposableBean, AutoCloseable {
         if (executor == null) {
             return;
         }
-        executor.shutdown();
-        try {
-            if (!executor.awaitTermination(awaitMillis, TimeUnit.MILLISECONDS)) {
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            executor.shutdownNow();
-            Thread.currentThread().interrupt();
-            LogThrottler.warn(log, "AiSseDeliveryResource.interrupted",
-                    "AI SSE delivery resource shutdown interrupted", ex);
+        if (!MoreExecutors.shutdownAndAwaitTermination(executor, awaitMillis, TimeUnit.MILLISECONDS)) {
+            LogThrottler.warn(log, "AiSseDeliveryResource.shutdown",
+                    "AI SSE executor still running after grace period and forced shutdown");
         }
     }
 }
