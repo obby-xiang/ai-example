@@ -14,9 +14,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class TimestampIdGenerator implements IdGenerator {
 
-	@Override
-	public long nextId() {
-		return System.currentTimeMillis();
-	}
+    @Override
+    public long nextId() {
+        return System.currentTimeMillis();
+    }
 
 }

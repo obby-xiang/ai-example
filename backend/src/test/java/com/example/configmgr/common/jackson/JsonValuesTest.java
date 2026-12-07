@@ -82,4 +82,30 @@ class JsonValuesTest {
         assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("18446744073709551621")))
                 .isNull();
     }
+
+    @Test
+    void integerTextAndFloatingTextKeepTheirContract() {
+        assertThat(JsonValues.longValue("1")).isEqualTo(1L);
+        assertThatThrownBy(() -> JsonValues.longValue("1.0"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(JsonValues.longValueExact((Object) "1")).isEqualTo(1L);
+        assertThat(JsonValues.longValueExact((Object) "1.0")).isNull();
+        assertThat(JsonValues.longValueExact((Object) "1.9")).isNull();
+    }
+
+    @Test
+    void jsonNodeNullAndMissingAreTreatedAsMissing() throws Exception {
+        assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("null"))).isNull();
+        assertThat(JsonValues.longValueExact(AiJsonUtils.OBJECT_MAPPER.readTree("{}").path("taskId"))).isNull();
+    }
+
+    @Test
+    void bigDecimalStripsTrailingZerosInBothDirections() throws Exception {
+        String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(new BigDecimal("1.2300"));
+        assertThat(json).isEqualTo("\"1.23\"");
+
+        BigDecimal parsed = AiJsonUtils.OBJECT_MAPPER.readValue("\"1.2300\"", BigDecimal.class);
+        assertThat(parsed).isEqualByComparingTo("1.23");
+        assertThat(parsed.scale()).isEqualTo(2);
+    }
 }
