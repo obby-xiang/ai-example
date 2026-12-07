@@ -33114,6 +33114,57 @@
           "reason": "K3 APPROVED、DeepSeek APPROVED；11 hunks 与 diff SHA-256 d8596329… 一致，Reformat 后 12 hunks 且 token 流一致；3 新增 + 6 回归沿用未重跑（5 个现存 XML）；backend test-compile exit 0；真实 SIGTERM/Redis/LB/HTTP/配置绑定 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:de03b5a81262b03229ce5effaa36d6b313e42874008106956f97425acca2e96b",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AGENTS.md 新增段（+2 行）：要求派发任何子智能体时，提示词必须显式提供仓库根目录、目标 worktree、brief、施工报告、审查报告、diff/stat、测试日志及其他所需证据的完整绝对路径，并说明哪个路径是实际施工/审查对象；禁止只给相对路径、目录别名或让子智能体自行猜测、搜索工作区；子智能体开始前必须核对绝对路径与目标 worktree，路径缺失或不一致时明确报告主控，不得改读主仓、其他 worktree 或同名目录；审查结论必须基于目标 worktree 的当前实际 diff 与指定证据，路径错误形成的结论无效。该段与既有 K3.1 Pro/DeepSeek 调度、独立审查及逐 hunk 规则一致，未修改其他正文。文档-only 变更，无需代码编译或测试；真实子智能体派发与路径校验行为 NOT_RUN。",
+      "reviewedAt": "2026-12-07T22:53:25+08:00",
+      "reviewer": "Kimi Code Desktop（主控）静态逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 新增子智能体派发的完整绝对路径强制要求。",
+          "reason": "避免子智能体只拿到相对路径、目录别名或错误 worktree，导致审查/施工基于非目标目录与过期或错误证据。",
+          "impact": "后续所有子智能体提示词必须列出仓库根、目标 worktree、brief、施工/审查报告、diff/stat、测试日志的绝对路径并指明实际对象；路径缺失或不一致须报告主控，不得自行搜索或改读其他目录；基于错误路径的审查结论无效。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增绝对路径与路径核对要求段，未改既有调度、独立审查、DeepSeek 复核或施工规则。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及依赖、Commons/Guava/Spring 或前端工具链。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及 Java 代码、方法规模、Nullness 或 JSON 形态。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及日志、异常或对外错误文案。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及 ToC 文案、卡片或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及 API/SSE/Redis/并发或状态机。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及 UTF-8、帧切分或字素处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "新增规则强化独立审查的证据路径完整性：要求绝对路径、开始前核对目标 worktree、路径不一致时报告而非自行搜索，并规定路径错误结论无效；未改既有逐 hunk、NOT_RUN 与 append-only 门禁。"
+        }
+      }
     }
   ]
 }
