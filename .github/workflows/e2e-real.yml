@@ -31,7 +31,8 @@ jobs:
     name: UI 层 E2E（桩上游 · Chromium）
     if: ${{ inputs.suite == 'stub' || inputs.suite == 'both' }}
     runs-on: ubuntu-latest
-    # 9 步 = 主栈切片 + 8 个域专用档（每步各起一套 JVM/vite）；35 分钟不够全量
+    # 11 步 = 主栈切片 + 10 个域专用档（MDO 两组、KQC 三档；每步各起一套 JVM/vite）；
+    # 35 分钟不够全量
     timeout-minutes: 60
     services:
       redis:
@@ -260,11 +261,15 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
-      # 先证明注入面存在（只断言非空，不打印任何密钥值）
+      # 先证明注入面存在；端点可能指向内网，日志只写是否注入，不回显值
       - name: 注入面自检（只判非空）
         run: |
           test -n "$AI_API_KEY" || { echo "::error::Environment e2e-real 未提供 secret E2E_AI_API_KEY"; exit 1; }
-          echo "AI_BASE_URL=${AI_BASE_URL:-<unset>}"
+          if [ -n "${AI_BASE_URL:-}" ]; then
+            echo "AI_BASE_URL=已注入"
+          else
+            echo "AI_BASE_URL=<unset>"
+          fi
           echo "AI_MODEL=${AI_MODEL:-<unset>}"
 
       - name: 真机 E2E（真模型 · 自起后端 + 前端）

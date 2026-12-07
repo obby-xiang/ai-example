@@ -54,8 +54,8 @@ jobs:
             echo '::warning::未生成 summary.md（脚本可能未启动或证据目录被清理）' >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # 版本核对（2026-10-24）：本仓 actions 取 v5（仓库现行 major 口径）；
-      # upload-artifact 也取 v5，与 ci.yml / e2e-real.yml 一致。
+      # 版本核对：本 workflow 与 ci.yml 的 actions 统一取 v5；e2e-real.yml 的
+      # actions/cache@v4 为例外。upload-artifact 也取 v5。
       - name: 归档证据（失败也归档，保留 14 天）
         if: always()
         uses: actions/upload-artifact@v5
