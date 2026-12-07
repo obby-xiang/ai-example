@@ -30947,6 +30947,66 @@
           "reason": "DeepSeek 最终 APPROVED；K3.1 Pro 终审 APPROVED；27 次独立单方法执行沿用 biz-B02-tests-single.log（26 条单方法 + 1 条参数化 3 例，均 0 失败），未重跑；PrecheckFingerprint 7 方法、部分 PrecheckGate/EXPORT、R01 与真实 HTTP/Redis/多实例保持 NOT_RUN，未越界修 seed/fixture/R01；backend test-compile exit 0。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b1394016b62239a30aee69780b99a28d33960909dcb71308aacaa4ea5872db47",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B06 的 4 个生产文件：ConfigDataRow 9 个字段、ConfigStagingRow 11 个字段、QueryCondition 外层与 FieldCondition 共 5 个字段全部补同名 @JsonProperty，注解名与 Lombok getter 推导名逐字一致，不产生重复 JSON 键；ConfigStagingRow 删除无引用的 UniqueConstraint import；ConfigStagingRowRepository 新增事务归属 Javadoc，三条 DELETE 的 JPQL/参数/void 返回未变；ConfigDataRowRepository 零 diff。未改 JPA 映射、字段类型/可空性、mapper 配置、分页/条件解析或正常 REST JSON。GLOBAL scope_key IS NULL 唯一性、DDL 注释与 PG 映射验证继续交 R02，未伪写已修复，未清理重复数据。4 个生产 Java 已 IDEA Reformat（Repository 仅补空行）；DeepSeek 复审 APPROVED；K3.1 Pro 终审 APPROVED；3 个直接测试证据沿用（2 项保留 XML、1 项报告结果），未重跑；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 H2/PG/并发/GLOBAL 与 R02 NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:52:53+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/entity/ConfigDataRow.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 JsonProperty import 与 9/9 实例字段同名注解；@Id/@Column/@Version/@CreationTimestamp/@UpdateTimestamp、字段类型、scopeKey 可空性与 UniqueConstraint import 未变，JSON 名与原 getter 推导一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/entity/ConfigStagingRow.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 JsonProperty import、删除无引用的 UniqueConstraint import，11/11 字段补同名注解；@Table 无唯一约束、JPA 列映射与字段类型未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/repo/ConfigStagingRowRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增事务归属 Javadoc 与 IDEA Reformat 的查询方法空行；deleteByTaskIdAndDefCode/deleteByTaskId/deleteByDefCode 的 @Modifying、JPQL、参数、void 返回与事务入口未变，未新增 flush/clear 或第二套事务风格。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/QueryCondition.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 JsonProperty import，外层 scopeKeys/fields 与 FieldCondition.fieldCode/operator/value 共 5/5 补同名注解；record/嵌套类型、可空性与条件解析契约未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未改 POM/锁文件；仅复用既有 Jackson @JsonProperty、JPA 注解与 Lombok getter/setter。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "字段 JSON 名全部显式 @JsonProperty 且与 getter 推导一致；删除死 import；未新增 Null 性注解；4 个生产 Java 已 IDEA Reformat，格式化后仅 Repository 空行差异，无逻辑变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常、脱敏或对外错误文案；本批仅实体 JSON 注解、死 import 与仓储 Javadoc。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；实体 JSON 属性名与既有 camelCase 契约一致。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 SQL/JPQL、迁移、事务行为、分页或条件解析；ConfigDataRowRepository 的 null-safe scope 查询未动；GLOBAL scope_key IS NULL 唯一性缺口继续由 R02 处理，真实 H2/PG 并发 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、流式分帧、字素截断或 JSON 值解析；本次仅字段注解与仓储注释。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 复审 APPROVED；K3.1 Pro 终审 APPROVED；3 个直接测试证据沿用（DataListConditionTest 两项、JobControllerTest 一项），其中首项保留 XML 被覆盖的边界已如实记录，未重跑；PublishedQueryConditionTest 既有失败未修；backend test-compile exit 0；GLOBAL 唯一性、H2/PG 映射、并发与真实服务均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

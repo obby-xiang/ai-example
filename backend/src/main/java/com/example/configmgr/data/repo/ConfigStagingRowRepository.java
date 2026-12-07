@@ -8,10 +8,20 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 
+/**
+ * 暂存行仓储。
+ *
+ * <p>{@link Modifying} 删除方法不自行开启事务，调用方必须处于写事务中：
+ * {@code ImportJobRunner#run}、{@code TaskService#delete}、{@code DefinitionService#delete}
+ * 均带 {@code @Transactional}。
+ */
 public interface ConfigStagingRowRepository extends JpaRepository<ConfigStagingRow, Long> {
     List<ConfigStagingRow> findByTaskIdAndDefCode(Long taskId, String defCode);
+
     List<ConfigStagingRow> findByTaskId(Long taskId);
+
     List<ConfigStagingRow> findByTaskIdOrderByIdAsc(Long taskId);
+
     long countByTaskIdAndDefCode(Long taskId, String defCode);
 
     @Modifying
