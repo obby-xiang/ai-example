@@ -29885,6 +29885,51 @@
           "reason": "K3 agent-1509 Spec✅/Approved；TDD 逐单方法 RED→GREEN：ConfirmGateLeaseTest#parkExitReleasesTheCreatorHandleAndTheDecisionAcquiresANewEpoch、#parkExitReleaseFailureFailsClosed、#parkExitFailsClosedWhenTheCreatorHandleIsGoneButTheWaiterStillOwnsCreation、FirstTurnDriveOwnershipTest#lateFirstTurnReleaseAfterHandoffDoesNotStopOrDeleteTheNewDriversLease；状态序列回归锁 #firstTurnReleaseInsideTheParkWindowStillLeavesAFreshEpochForTheDecision、#parkExitDoesNotTouchAValidLeaseHeldByAnotherInstance；G1、取消释放、C1 超时交棒、首轮终态、首轮取消、ParkExitRace 两方法逐条单独 PASS；续租两拍 renewCalls=before+2、活跃任务 1、Redis freshEpoch|inst-a、TTL=配置值；2 个生产 Java IDEA Reformat ok；-DskipTests test-compile BUILD SUCCESS。真实 Redis、多实例运行时与真实 barrier 交错 NOT_RUN；预存在失败 ConfirmGateLeaseTest#lateReleaseFromTheWaiterDoesNotDeleteTheNewHoldersLease（无 fence tryAcquire）与 ResilientChatServiceParkTest#parkedTurnEndsSilentlyWithoutTerminalFrameOrRetry（缺身份上下文）在改动代码执行前抛出，未修也未作为通过证据。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:427246a9d88d597eb8a58dbb1e52444621e49a2a62fd74f8122302933b6846f2",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核唯一变更：删除无消费者的 frontend/scripts/i18n/codemod.mjs（254 行整文件，单 hunk）。该脚本以正则 TEMPLATE_TEXT/STATIC_ATTR 识别并用 fs.writeFileSync 批量覆盖 frontend/src/**/*.vue，lines.join('\\n') 还会统一行尾/丢尾换行，违反规范 §2.3 与 AGENTS.md 第 36 条；删除前已用 git grep 与 package.json/CI/githooks 检索确认无 import、script、CI、pre-commit、README 消费者，frontend/scripts/i18n 空目录同步移除。frontend/scripts/build.mjs 未改，仍为 package.json build 与 CI yarn build 的唯一构建入口。DeepSeek 独立复审 APPROVED，K3 agent-1542 Spec✅/Approved；实际执行 node --check frontend/scripts/build.mjs 通过、cd frontend && yarn build 通过（vue-tsc --noEmit + vite build，✓ built in 1m 27s，退出 0）；未启停服务，真实杀毒锁场景 NOT_RUN。",
+      "reviewedAt": "2026-12-07T16:22:00+08:00",
+      "reviewer": "DeepSeek 独立复审 APPROVED；K3 agent-1542 Spec✅/Approved",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/scripts/i18n/codemod.mjs",
+          "status": "checked",
+          "reason": "删除整文件 254 行；删除前 Read 全文并核对无 export 导入方、无 package.json script、无 ci.yml/nightly.yml、无 husky/pre-commit、无 README 运行指引；删除后仅剩 docs 历史证据引用，非可执行消费者。空目录 frontend/scripts/i18n 一并移除，未留说明文件。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未改 package.json、yarn.lock 或 pom.xml；删除的 codemod 仅使用 node:fs/node:path/node:url 内置模块，无第三方包或同义手搓工具新增。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅删除一个前端 Node ESM 脚本，未改 Java/Spring 方法、record、Lombok、JDK 集合 API 或 IDEA Reformat 面；build.mjs 保持既有 2 空格格式。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "删除的 codemod 仅 console.log/console.error 输出迁移清单，不属于生产日志或异常处理路径；本批未新增空 catch、吞错、静默降级或把未知结局包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改任何前端界面、组件、文案或用户交互；codemod 从未进入运行时构建链。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改后端 SSE 协议、Redis 键/TTL、并发 fence、线程池或作业接口；本批仅删除前端源码改写工具。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "删除的 codemod 用 CJK 正则扫描源码文本，但不属于生产 UTF-8 解码、SSE 分帧、字素截断或流式解析路径；本批未改这些能力。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 独立复审 APPROVED，K3 agent-1542 Spec✅/Approved；实际执行 node --check frontend/scripts/build.mjs 通过；cd frontend && yarn build 通过（vue-tsc --noEmit 通过后 vite build ✓ built in 1m 27s，Done in 137.06s.，退出 0）；git diff --check 退出 0；git diff --stat = 1 file changed, 254 deletions(-)；git grep 复核无代码/CI/package 消费者。未启停服务、未跑单元/E2E、未验证 Windows 杀毒锁场景、未运行 codemod，均 NOT_RUN，未作为通过证据。"
+        }
+      }
     }
   ]
 }
