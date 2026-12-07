@@ -10,6 +10,7 @@ import java.util.Optional;
 
 public interface ConfigDefinitionRepository extends JpaRepository<ConfigDefinition, Long> {
     Optional<ConfigDefinition> findByCode(String code);
+
     boolean existsByCode(String code);
 
     @Query("SELECT d FROM ConfigDefinition d ORDER BY d.sortOrder, d.code")
@@ -17,6 +18,4 @@ public interface ConfigDefinitionRepository extends JpaRepository<ConfigDefiniti
 
     @Query("SELECT d FROM ConfigDefinition d WHERE d.level = :level ORDER BY d.sortOrder, d.code")
     List<ConfigDefinition> findByLevelOrdered(@Param("level") ConfigDefinition.ConfigLevel level);
-
-    List<ConfigDefinition> findByLevel(ConfigDefinition.ConfigLevel level);
 }

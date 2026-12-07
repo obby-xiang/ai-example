@@ -31525,6 +31525,92 @@
           "reason": "DeepSeek 最终 APPROVED；K3.1 Pro 终审 APPROVED；5 文件 diff 与报告一致；集成后 frontend npm run build exit 0；S1 单方法证据沿用未重跑；真实浏览器/E2E/全量测试 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e157bedf4850b5d1ba2c4228e05c6e80ac568473d10c42176ad57ef794dbacf3",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B08 的 7 个生产 Java（26 hunks）：DefinitionController 在 create/update 前清空客户端 id/defCode，并对 fields 中的 null 元素直接抛固定文案 IllegalArgumentException，由既有 GlobalExceptionHandler 映射为 400 ILLEGAL_ARGUMENT，fields==null/空列表仍允许；ConfigDefinition/ConfigField 为字段补显式同名 @JsonProperty（isKey 仍映射 JSON key），JPA 映射/列名/时间格式未变；删除无消费者的 ConfigDefinitionRepository.findByLevel 与 ConfigFieldRepository 派生删除；ConfigRowIdentity 使用 Spring @NonNull 与 null fields/元素失败关闭，ConfigScope 对 definition/level/row 显式防御并保持 GLOBAL null row/scopeKey 与 COUNTRY/TAX_UNIT 键。正常批量清理、合法创建/更新、字段顺序与服务端标识清理未变。7 个生产 Java 已 IDEA Reformat；K3 顶部返修后最终 APPROVED（fields:[null] 400 阻断已闭合）；DeepSeek 复审通过；5 个测试文件/13 个逐单方法证据沿用，未重跑；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实后端/H2/PG/HTTP/Flyway/导入发布/GLOBAL 唯一性 NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:09:28+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 复审 + K3.1 Pro 返修后最终 APPROVED",
+      "specChanges": [
+        {
+          "change": "POST/PUT definitions 对 fields 中的 null 元素返回 400 ILLEGAL_ARGUMENT，且在进入 DefinitionService 前拒绝。",
+          "reason": "fields:[null] 是合法 JSON 形状但非法业务输入，原路径会在 validateFields 解引用 NPE 并落为 500；必须在外部输入边界失败关闭且无副作用。",
+          "impact": "POST 不落库、PUT 既有定义不变；错误由既有全局处理器映射为 400/success=false/ILLEGAL_ARGUMENT；fields==null 或空列表仍按允许空定义的既有语义处理；合法字段顺序与服务端 id/defCode 清理不变。"
+        },
+        {
+          "change": "ConfigDefinition/ConfigField 全部字段显式声明同名 @JsonProperty，并删除两个无消费者的仓储查询方法。",
+          "reason": "显式固定 JSON 字段名（含 isKey→key），消除隐式推导；死查询无生产消费者。",
+          "impact": "JSON 字段名、Long 字符串口径、JPA 列/级联/顺序未变；前端/导入导出契约不变；删除的方法无调用方。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/controller/DefinitionController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 XLSX 常量、StringUtils.contains 关键词判断、create/update 接入 clearServerManagedIdentifiers；null 字段元素抛固定 ILLEGAL_ARGUMENT、合法字段只清 id/defCode，未过滤或静默移除非法元素。IDEA Reformat 后逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/entity/ConfigDefinition.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 id/code/name/level/description/sortOrder/fields/createdAt/updatedAt 显式同名注解；EAGER/cascade/orphanRemoval/JoinColumn/OrderBy、READ_ONLY 与 JsonFormat 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/entity/ConfigField.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 11 个字段显式 @JsonProperty，isKey 保持 JSON key；DB 列、Lombok 与字段类型未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/repo/ConfigDefinitionRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除无消费者的 findByLevel，保留 findByCode/existsByCode/findByLevelOrdered；IDEA Reformat 仅加空行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/repo/ConfigFieldRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除无消费者的派生删除，保留字段排序与反引用查询；IDEA Reformat 仅 import 空行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/service/ConfigRowIdentity.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Spring @NonNull、null fields/元素失败关闭与无主键业务异常；内部写入契约未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/service/ConfigScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 definition/level/row 显式防御；GLOBAL null row/scopeKey 与 COUNTRY/TAX_UNIT 键语义保持。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Spring @NonNull、Commons CollectionUtils/StringUtils 与 Jackson @JsonProperty；未新增依赖、第二 mapper 或手搓判空工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "显式 JSON 字段名、Spring Null 注解、null 元素显式 400；删除死查询；7 个生产 Java 已 IDEA Reformat，格式化后仅空行/缩进差异，无逻辑变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "fields:[null] 不再落为未捕获 NPE/500，改由既有 400 ILLEGAL_ARGUMENT 安全映射；固定英文技术文案不直出用户；未新增空 catch、副作用或敏感输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；接口 400 错误码沿用既有稳定码。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "定义 CRUD 的 REST 形状、合法请求/响应、JPA 映射与事务语义未变；未改 Redis/并发/数据库边界；真实 HTTP/H2/PG/Flyway/并发 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本批仅定义控制器/实体/仓储/内部 scope 校验。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 返修后最终 APPROVED，fields:[null] 400 阻断闭合；DeepSeek 复审通过；5 个测试文件/13 个逐单方法证据沿用，未重跑；新增方法覆盖 POST/PUT 400、无落库与 PUT 原值不变；backend test-compile exit 0；真实后端/H2/PG/HTTP/Flyway/导入发布/GLOBAL 唯一性 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -37,6 +37,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DefinitionUpdateTest {
 
     private static final String CODE = "S44F_EDIT";
+    private static final String COPY = "S44F_COPY";
+    private static final String NULL_FIELD_CODE = "S44F_NULL_FIELD";
 
     @Autowired
     private MockMvc mockMvc;
@@ -48,6 +50,7 @@ class DefinitionUpdateTest {
     @AfterEach
     void cleanup() {
         definitionRepository.findByCode(CODE).ifPresent(definitionRepository::delete);
+        definitionRepository.findByCode(NULL_FIELD_CODE).ifPresent(definitionRepository::delete);
     }
 
     @Test
@@ -141,6 +144,60 @@ class DefinitionUpdateTest {
 
         assertThat(definitionService.findByCode(CODE).getFields())
                 .as("校验失败不留半成品：仍是原 3 字段").hasSize(3);
+    }
+
+    @Test
+    void postIgnoresClientSuppliedDefinitionAndFieldIdentifiers() throws Exception {
+        create();
+        ConfigDefinition source = definitionService.findByCode(CODE);
+        Long sourceId = source.getId();
+        Long sourceFieldId = source.getFields().getFirst().getId();
+        String body = """
+                {"id":%d,"code":"%s","name":"复制体","level":"GLOBAL",
+                 "fields":[{"id":%d,"defCode":"%s","code":"code","label":"编码","fieldType":"STRING","required":true,"key":true}]}
+                """.formatted(sourceId, COPY, sourceFieldId, CODE);
+        try {
+            mockMvc.perform(post("/api/definitions").contentType(APPLICATION_JSON).content(body))
+                    .andExpect(status().isCreated());
+
+            ConfigDefinition copy = definitionService.findByCode(COPY);
+            assertThat(copy.getId()).isNotEqualTo(sourceId);
+            assertThat(copy.getFields()).hasSize(1);
+            assertThat(copy.getFields().getFirst().getId()).isNotEqualTo(sourceFieldId);
+            assertThat(copy.getFields().getFirst().getDefCode()).isEqualTo(COPY);
+        } finally {
+            definitionRepository.findByCode(COPY).ifPresent(definitionRepository::delete);
+        }
+    }
+
+    @Test
+    void listWithUnknownLevelReturns400() throws Exception {
+        mockMvc.perform(get("/api/definitions").param("level", "UNKNOWN"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ILLEGAL_ARGUMENT"));
+    }
+
+    @Test
+    void postAndPutWithNullFieldEntryReturn400IllegalArgument() throws Exception {
+        create();
+        String postBody = """
+                {"code":"%s","name":"空字段","level":"GLOBAL","fields":[null]}
+                """.formatted(NULL_FIELD_CODE);
+        mockMvc.perform(post("/api/definitions").contentType(APPLICATION_JSON).content(postBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value("ILLEGAL_ARGUMENT"));
+
+        String putBody = """
+                {"code":"%s","name":"空字段更新","level":"GLOBAL","fields":[null]}
+                """.formatted(CODE);
+        mockMvc.perform(put("/api/definitions/{code}", CODE).contentType(APPLICATION_JSON).content(putBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value("ILLEGAL_ARGUMENT"));
+
+        assertThat(definitionRepository.findByCode(NULL_FIELD_CODE)).isEmpty();
+        assertThat(definitionService.findByCode(CODE).getName()).isEqualTo("S44F 编辑基座");
     }
 
     private void create() throws Exception {

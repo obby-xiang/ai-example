@@ -2,9 +2,11 @@ package com.example.configmgr.definition.controller;
 
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelTemplateBuilder;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -30,6 +32,11 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class DefinitionController {
 
+    private static final MediaType XLSX_MEDIA_TYPE =
+            MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    private static final String NULL_FIELD_MESSAGE =
+            "Configuration definition fields must not contain null entries";
+
     private final DefinitionService definitionService;
     private final ExcelTemplateBuilder templateBuilder;
 
@@ -42,7 +49,7 @@ public class DefinitionController {
                 : definitionService.findAll();
         if (StringUtils.isNotBlank(keyword)) {
             defs = defs.stream().filter(d ->
-                    d.getCode().contains(keyword) || d.getName().contains(keyword)
+                    StringUtils.contains(d.getCode(), keyword) || StringUtils.contains(d.getName(), keyword)
                             || StringUtils.contains(d.getKeyword(), keyword)).toList();
         }
         return ApiResponse.ok(defs);
@@ -55,12 +62,14 @@ public class DefinitionController {
 
     @PostMapping
     public ResponseEntity<ApiResponse<ConfigDefinition>> create(@RequestBody ConfigDefinition definition) {
+        clearServerManagedIdentifiers(definition);
         return ResponseEntity.status(201).body(ApiResponse.ok(definitionService.save(definition)));
     }
 
     @PutMapping("/{code}")
     public ApiResponse<ConfigDefinition> update(@PathVariable String code,
                                                 @RequestBody ConfigDefinition definition) {
+        clearServerManagedIdentifiers(definition);
         return ApiResponse.ok(definitionService.update(code, definition));
     }
 
@@ -88,7 +97,18 @@ public class DefinitionController {
         String filename = URLEncoder.encode(code + "_" + def.getName() + ".xlsx", StandardCharsets.UTF_8);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)
-                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .contentType(XLSX_MEDIA_TYPE)
                 .body(bytes);
+    }
+
+    private static void clearServerManagedIdentifiers(ConfigDefinition definition) {
+        definition.setId(null);
+        for (ConfigField field : CollectionUtils.emptyIfNull(definition.getFields())) {
+            if (field == null) {
+                throw new IllegalArgumentException(NULL_FIELD_MESSAGE);
+            }
+            field.setId(null);
+            field.setDefCode(null);
+        }
     }
 }

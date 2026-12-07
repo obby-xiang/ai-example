@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @TestPropertySource(properties = "spring.datasource.url=jdbc:h2:mem:htax-scope;DB_CLOSE_DELAY=-1")
@@ -52,5 +53,27 @@ class HtaxScopeTest {
         assertThat(taxUnit.getScopeKey()).isEqualTo("TU-001");
         String taxUnitScope = ReflectionTestUtils.invokeMethod(ToolPreflightService.class, "scopeTypeOf", definition);
         assertThat(taxUnitScope).isEqualTo("TAX_UNIT");
+    }
+
+    @Test
+    void scopeNullBoundariesFailFastAndGlobalAcceptsNullRow() {
+        assertThatThrownBy(() -> ConfigScope.scopeType(null))
+                .isInstanceOf(NullPointerException.class);
+        ConfigDefinition noLevel = new ConfigDefinition();
+        assertThatThrownBy(() -> ConfigScope.scopeType(noLevel))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> ConfigScope.scopeKey(null, Map.of()))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> ConfigScope.scopeKey(noLevel, Map.of()))
+                .isInstanceOf(NullPointerException.class);
+
+        ConfigDefinition global = new ConfigDefinition();
+        global.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+        assertThat(ConfigScope.scopeKey(global, null)).isNull();
+
+        ConfigDefinition country = new ConfigDefinition();
+        country.setLevel(ConfigDefinition.ConfigLevel.COUNTRY);
+        assertThatThrownBy(() -> ConfigScope.scopeKey(country, null))
+                .isInstanceOf(NullPointerException.class);
     }
 }
