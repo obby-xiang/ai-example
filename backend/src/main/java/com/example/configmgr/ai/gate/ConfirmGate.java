@@ -1013,7 +1013,8 @@ public class ConfirmGate {
      * <ul>
      * <li>锁内复读<b>已决</b> ⇒ 返回该条目：调用方按"决策到达"口径交棒并继续驱动 ——
      *     恰一个驱动方，决策侧 {@code woke=true} 的跳过因此是正确的；</li>
-     * <li>锁内复读<b>未决</b> ⇒ 先还租、再摘本 run 全部闸门，返回 {@code null}，调用方 park。
+     * <li>锁内复读<b>未决</b> ⇒ 先归还这一任（按 {@code key + owner + epoch} 取回<b>创建者句柄</b>）、
+     *     再摘本 run 全部闸门，返回 {@code null}，调用方 park。
      *     顺序不可交换：先摘闸门再还租，决策方会以同 owner 重入抢到本线程手里的租约并派发，
      *     随后本线程的还租又把这任租约删掉（fencing 被削弱）。两步同在锁内，决策要么看到
      *     "闸门还在"（signal 命中 ⇒ 本线程接手），要么看到"闸门已摘"（signal 必 miss ⇒
@@ -1027,9 +1028,47 @@ public class ConfirmGate {
             if (fresh != null && fresh.resolved()) {
                 return fresh;
             }
-            releaseWaitingLease(lease, runId);
+            releaseCreatorLease(lease, runId);
             clearWaiterLatches(runId);
             return null;
+        }
+    }
+
+    /**
+     * 未决 park 出口的还租：按<b>谁创建谁释放</b>归还这一任的<b>原始创建者句柄</b>。
+     *
+     * <p>等待方若以同 owner 重入复用了别的驱动方创建的那一任，手里这份句柄 {@code created=false}
+     * （没有释放权），直接还它不会删 Redis 里的租约；创建者随后收尾时再还，就可能在决策侧
+     * 复用同一 epoch 派发之后把它删掉（续跑校验 {@code LOST}、run 停在 SUSPENDED）。
+     * 因此按 {@code key + owner + epoch} 从进程内视图取回创建者句柄并归还。
+     *
+     * <p>创建者句柄缺失（已释放/已过期）⇒ 按等待方句柄自己的创建权收尾：
+     * {@code created=false} 幂等无操作；{@code created=true} 必须直接尝试归还，
+     * 失败/结果未知即<b>失败关闭</b> —— 不得伪造创建权，也不得带着"谁在驱动"不明的租约进入 park。
+     * 句柄在但归还失败/结果未知同样失败关闭。
+     */
+    private void releaseCreatorLease(LeaseService.Lease lease, String runId) {
+        LeaseService leases = leases();
+        if (leases == null || lease == null) {
+            return;
+        }
+        LeaseService.Lease creator = leases.heldLease(lease.key(), lease.owner())
+                .filter(held -> held.epoch() == lease.epoch())
+                .orElse(null);
+        if (creator == null) {
+            if (!lease.created()) {
+                releaseWaitingLease(lease, runId);
+                return;
+            }
+            if (!leases.isReleased(lease)) {
+                throw new AiStateUnavailableException("Cannot release the resume lease created for the parked run runId="
+                        + runId + " epoch=" + lease.epoch());
+            }
+            return;
+        }
+        if (!leases.isReleased(creator)) {
+            throw new AiStateUnavailableException("Cannot release the resume lease created for the parked run runId="
+                    + runId + " epoch=" + creator.epoch());
         }
     }
 

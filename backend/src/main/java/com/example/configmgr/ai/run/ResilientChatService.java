@@ -1021,6 +1021,10 @@ public class ResilientChatService {
      * <p>登记摘除同样是<b>条件删除</b>（按本次令牌）：同一 {@code 身份 + runId} 可能已被后一个驱动方
      * 重新登记；无条件 {@code remove(key)} 会删掉新登记，令其续租判据变假、租约被提前停掉。
      * 令牌不匹配时连租约也不还 —— 本线程已经不是这一轮当前的驱动方。
+     *
+     * <p><b>epoch 也是条件</b>：park 退出可能已把本线程创建的那一任还掉、决策侧随后取得新 epoch
+     * 并接管续租。此时停续租会停掉新驱动的心跳、释放会删掉新租约（续跑校验 {@code LOST}）。
+     * 只有进程内当前那一任仍是本次取得的 epoch 才停心跳并归还。
      */
     private void releaseDriveOwnership(String runId, DriveOwnership ownership) {
         boolean stillOwner = ownership != null && ownership.drivingToken() != null
@@ -1034,11 +1038,12 @@ public class ResilientChatService {
             return;
         }
         try {
+            if (this.store.heldRunEpoch(runId) != lease.epoch()) {
+                return;
+            }
             // 先停心跳：还租成功时它已自行停（release 会停续租任务），这里兜住"已被别人还掉"的窗口
             leases.stopDriving(lease.key(), lease.owner());
-            if (this.store.heldRunEpoch(runId) == lease.epoch()) {
-                this.store.releaseRunLease(runId);
-            }
+            this.store.releaseRunLease(runId);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
                 log.warn("first-turn lease return failed runId={} epoch={} (wait TTL; terminal state unaffected)", runId, lease.epoch(), ex);
