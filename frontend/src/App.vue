@@ -85,12 +85,11 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import AiPanel from '@/components/AiPanel/AiPanel.vue'
-import { ROUTE_NAMES } from '@/router'
+import { applyDocumentTitle, ROUTE_NAMES } from '@/router'
 import { EXPANDED_KEY, useAiStore } from '@/stores/ai'
 import { useLocaleStore } from '@/stores/locale'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { logCaughtError } from '@/utils/log-caught-error'
-
 
 const { t } = useI18n()
 const ai = useAiStore()
@@ -98,7 +97,15 @@ const workspace = useWorkspaceStore()
 const localeStore = useLocaleStore()
 const route = useRoute()
 
-/** 菜单项只有 3 条（任务中心/配置定义/数据浏览）：两向导页无独立菜单项，高亮归算到任务中心。 */
+/** 标题由路由 afterEach 写入；语言切换不改变路由，需按当前路由重算一次。 */
+watch(
+  () => localeStore.locale,
+  () => {
+    applyDocumentTitle(route)
+  },
+)
+
+/** 两向导页无独立菜单项；进入后高亮归算到任务中心，AI 设置/反馈各有独立菜单项。 */
 const MENU_FALLBACK_NAMES: string[] = [ROUTE_NAMES.exportWizard, ROUTE_NAMES.importWizard]
 const activeRoute = computed(() => {
   const name = String(route.name ?? ROUTE_NAMES.taskCenter)
@@ -121,7 +128,9 @@ const maxPanelWidth = computed(() => Math.max(
   Math.min(MAX_AI_PANEL_WIDTH, viewportWidth.value - 720),
 ))
 const expandedPanelWidth = computed(() => {
-  if (viewportWidth.value <= 720) return viewportWidth.value
+  if (viewportWidth.value <= 720) {
+    return viewportWidth.value
+  }
   return Math.min(
     maxPanelWidth.value,
     Math.max(MIN_AI_PANEL_WIDTH, preferredPanelWidth.value),
@@ -140,15 +149,16 @@ function persistPanelWidth() {
   try {
     window.localStorage.setItem(AI_PANEL_WIDTH_STORAGE_KEY, String(preferredPanelWidth.value))
   } catch (error) {
-      logCaughtError(error, 'App.vue:62')
-    return
+    logCaughtError(error, 'App.vue:persistPanelWidth')
   }
 }
 
 function restorePanelWidth() {
   try {
     const storedWidth = window.localStorage.getItem(AI_PANEL_WIDTH_STORAGE_KEY)
-    if (storedWidth === null) return
+    if (storedWidth === null) {
+      return
+    }
     const parsedWidth = Number(storedWidth)
     if (Number.isFinite(parsedWidth)) {
       preferredPanelWidth.value = Math.min(
@@ -157,8 +167,7 @@ function restorePanelWidth() {
       )
     }
   } catch (error) {
-      logCaughtError(error, 'App.vue:78')
-    return
+    logCaughtError(error, 'App.vue:restorePanelWidth')
   }
 }
 
@@ -168,13 +177,17 @@ function handleWindowResize() {
 
 function handleStorage(event: StorageEvent) {
   if (event.key === AI_PANEL_WIDTH_STORAGE_KEY) {
-    if (isResizing.value) return
+    if (isResizing.value) {
+      return
+    }
     if (event.newValue === null) {
       preferredPanelWidth.value = getDefaultPanelWidth()
       return
     }
     const remoteWidth = Number(event.newValue)
-    if (!Number.isFinite(remoteWidth)) return
+    if (!Number.isFinite(remoteWidth)) {
+      return
+    }
     preferredPanelWidth.value = Math.min(
       MAX_AI_PANEL_WIDTH,
       Math.max(MIN_AI_PANEL_WIDTH, remoteWidth),
@@ -187,7 +200,9 @@ function handleStorage(event: StorageEvent) {
 }
 
 function startPanelResize(event: PointerEvent) {
-  if (event.button !== 0 || !canResizePanel.value) return
+  if (event.button !== 0 || !canResizePanel.value) {
+    return
+  }
   event.preventDefault()
   const handle = event.currentTarget as HTMLElement
   handle.blur()
@@ -199,7 +214,9 @@ function startPanelResize(event: PointerEvent) {
 }
 
 function resizePanel(event: PointerEvent) {
-  if (!isResizing.value || !canResizePanel.value || event.pointerId !== resizePointerId) return
+  if (!isResizing.value || !canResizePanel.value || event.pointerId !== resizePointerId) {
+    return
+  }
   const nextWidth = resizeStartWidth + resizeStartX - event.clientX
   preferredPanelWidth.value = Math.min(
     maxPanelWidth.value,
@@ -208,23 +225,31 @@ function resizePanel(event: PointerEvent) {
 }
 
 function finishPanelResize() {
-  if (!isResizing.value) return
+  if (!isResizing.value) {
+    return
+  }
   isResizing.value = false
   resizePointerId = null
   persistPanelWidth()
 }
 
 function stopPanelResize(event: PointerEvent) {
-  if (!isResizing.value || event.pointerId !== resizePointerId) return
+  if (!isResizing.value || event.pointerId !== resizePointerId) {
+    return
+  }
   finishPanelResize()
 }
 
 watch(canResizePanel, (canResize) => {
-  if (!canResize) finishPanelResize()
+  if (!canResize) {
+    finishPanelResize()
+  }
 })
 
 function handlePanelResizeKeydown(event: KeyboardEvent) {
-  if (!canResizePanel.value || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+  if (!canResizePanel.value || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) {
+    return
+  }
   event.preventDefault()
   const offset = event.key === 'ArrowLeft' ? 16 : -16
   preferredPanelWidth.value = Math.min(

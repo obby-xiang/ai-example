@@ -29930,6 +29930,76 @@
           "reason": "DeepSeek 独立复审 APPROVED，K3 agent-1542 Spec✅/Approved；实际执行 node --check frontend/scripts/build.mjs 通过；cd frontend && yarn build 通过（vue-tsc --noEmit 通过后 vite build ✓ built in 1m 27s，Done in 137.06s.，退出 0）；git diff --check 退出 0；git diff --stat = 1 file changed, 254 deletions(-)；git grep 复核无代码/CI/package 消费者。未启停服务、未跑单元/E2E、未验证 Windows 杀毒锁场景、未运行 codemod，均 NOT_RUN，未作为通过证据。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ef2cf5da40209887789c6d2f2c3e3d489478d9bfb412d37dd5b8f95e367a4906",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 6 个前端生产文件：main.ts 显式图标导入/注册与插件别名；App.vue 语言切换标题重算与 if 大括号；router/locales/stores 的注释、格式化与无消费者导出清理；http.ts 仅保留 F28 上传 boundary 与 AxiosResponse 原地拆包，F29 已按复审要求撤回。DeepSeek 独立复审 APPROVED，K3 agent-1543 Spec✅/Approved；npm run typecheck、npm run lint、npm run build 均通过；真实浏览器/上传/断网 NOT_RUN；执行边界偏差与既有 locale 失败已如实写入 verification-review。",
+      "reviewedAt": "2026-12-07T16:44:29+08:00",
+      "reviewer": "DeepSeek 独立复审 APPROVED；K3 agent-1543 Spec✅/Approved",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/main.ts",
+          "status": "checked",
+          "reason": "显式导入并注册 @element-plus/icons-vue 2.3.2 的 293 个图标，删除 namespace import；用 typeof import 类型约束保证图标集合完整；Element Plus 插件改名为 ElementPlusPlugin 避开图标 ElementPlus 重名；注册循环、pinia/router/i18n 初始化顺序未改。"
+        },
+        {
+          "path": "frontend/src/App.vue",
+          "status": "checked",
+          "reason": "新增 watch(localeStore.locale) 调用 applyDocumentTitle(route)，切语言后重算 document.title；补齐 expandedPanelWidth、persistPanelWidth/restorePanelWidth、handleStorage、startPanelResize/resizePanel/finishPanelResize/stopPanelResize、canResizePanel watch、handlePanelResizeKeydown 的无大括号分支；修正 catch 缩进和日志 key；菜单注释与模板真实 5 项菜单对齐。"
+        },
+        {
+          "path": "frontend/src/router/index.ts",
+          "status": "checked",
+          "reason": "仅更新文件头注释为业务五页加 AI 设置/反馈两页，并说明 afterEach 与 App.vue 语言监听两次触发标题；路由表、ROUTE_NAMES、meta.pageId、afterEach 注册未改。"
+        },
+        {
+          "path": "frontend/src/locales/index.ts",
+          "status": "checked",
+          "reason": "修正 readStoredLocale/applyLocale 的 catch 缩进，日志 key 由行号改为 locales:readStoredLocale 与 locales:applyLocale；删除无消费者的 initLocale() 和多余空行；SUPPORTED_LOCALES、DEFAULT_LOCALE、cm.locale、默认 zh-CN 与 missingWarn/fallbackWarn 未改。"
+        },
+        {
+          "path": "frontend/src/stores/locale.ts",
+          "status": "checked",
+          "reason": "删除无消费者的 availableLocales getter 和 SUPPORTED_LOCALES 导入；state.locale、elLocale、isEnglish、init/setLocale/toggle、dayjs 与 Element Plus 联动未改。"
+        },
+        {
+          "path": "frontend/src/api/http.ts",
+          "status": "checked",
+          "reason": "仅保留 F28：upload 删除手设 multipart Content-Type，由 axios 依据 FormData 生成 boundary；响应拦截器 success 时改为 resp.data=body.data 并返回原 resp，保留 AxiosResponse 语义。ApiError、normalizeError 与 success:false 的 message 已恢复 HEAD，F29 未在本批关闭。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未改 package.json 或 yarn.lock；图标仍用既有 @element-plus/icons-vue 2.3.2，上传继续用既有 axios，未引入 lodash 或第二套工具库，也未改 tailwind.config.js。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅前端 TS/Vue；未改 Java/Spring 方法、record、Lombok、JDK 集合 API；前端按规范禁用 IDEA Reformat/Inspect，未在 IDEA 中格式化或重构任何前端文件。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "App.vue 与 locales/index.ts 的 catch 只调整缩进和稳定日志 key，仍调用 logCaughtError，未新增空 catch、吞错、静默降级或日志噪声；http.ts 撤回 F29 后未改错误文案契约；真实浏览器错误路径 NOT_RUN。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "App.vue 标题随语言切换重算，菜单注释与模板真实 5 项菜单一致；未改面板拖拽阈值 360/640/48、720/1079，未改文案键或引入技术话术；F21 的 scoped 菜单 CSS 保留原样。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API 路径、SSE、Redis、并发、状态机或作业协议；http.ts 仅改上传头与 AxiosResponse 拆包，baseURL /api、Accept-Language 与身份头优先级未变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、代理对/字素截断或流式解析；本批仅图标注册、标题重算、上传头与本地错误归一。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 独立复审 APPROVED，K3 agent-1543 Spec✅/Approved；npm run typecheck、npm run lint、npm run build 均通过；按单 spec 运行 a10-copy-closure（7 passed/3 failed，3 条为 HEAD locale 文案漂移）、locale-store（6/6）、api-tasks-upload-defcodes（1/1）；真实浏览器、真实上传与断网 NOT_RUN。执行边界偏差如实记录：曾对 node_modules/@element-plus/icons-vue 的 .d.ts 用 grep/awk 只读整理导出名，未解析或修改项目源码；复审返修前曾一条命令合并运行 5 个 spec，复审后改为逐 spec；临时 node_modules junction 仅用于 typecheck/lint/build，已删除。既有 locale 失败未修复、未作为通过证据。"
+        }
+      }
     }
   ]
 }

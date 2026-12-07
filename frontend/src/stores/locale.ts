@@ -15,7 +15,6 @@ import 'dayjs/locale/zh-cn'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
 import {
-  SUPPORTED_LOCALES,
   activeLocale,
   applyLocale,
   readStoredLocale,
@@ -34,7 +33,6 @@ export const useLocaleStore = defineStore('locale', {
   }),
 
   getters: {
-    availableLocales: (): readonly AppLocale[] => SUPPORTED_LOCALES,
     /** Element Plus 的 locale 对象（`<el-config-provider :locale>` 唯一来源）。 */
     elLocale: (state) => (state.locale === 'en-US' ? en : zhCn),
     isEnglish: (state): boolean => state.locale === 'en-US'
