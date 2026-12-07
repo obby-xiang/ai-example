@@ -31007,6 +31007,91 @@
           "reason": "DeepSeek 复审 APPROVED；K3.1 Pro 终审 APPROVED；3 个直接测试证据沿用（DataListConditionTest 两项、JobControllerTest 一项），其中首项保留 XML 被覆盖的边界已如实记录，未重跑；PublishedQueryConditionTest 既有失败未修；backend test-compile exit 0；GLOBAL 唯一性、H2/PG 映射、并发与真实服务均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2e98bda600fe401c0cd0b7c3cbc3c3dbd3e76ea657c7aa741a37dc1dcdd2e226",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B06 的 9 个生产 Java：ToolResultShrink/TurnBudgetPlan/AiExecutorConfig/AiFeedback/AiFeedbackRepository/FormIssue 清理批次/过程标签并收敛 TimeUnit/FQN import，线程池/队列/停机预算、轮内预算、反馈身份唯一性与表单不变量未改；ExcerptGuard 类注释改为共享高置信凭据判定并明确 AiController 反馈归档与 ResilientChatService 日志正文脱敏两个消费者，isEmpty→isBlank 对纯空白仍返回 false；DefinitionSelectionForm 删除未用 import、收敛 TaskSteps FQN 并把 catch 收窄到 JsonProcessingException，JSON 异常仍 WARN+empty；ExportStartForm 把主流程拆为 isLaunchContextReady 与 5 个私有 helper，保留依赖→草稿→任务就绪顺序、严格/非严格结果、续接/复用/去重/ledger/job 冲突、prepare/inspect/park 与序列化异常收口，使用 AiJsonUtils 唯一 mapper。9 个生产 Java 已 IDEA Reformat，与格式化前比较仅 Tab→空格、brace 合并、参数换行等空白变化。K3 顶部最终复核 APPROVED（原 ExcerptGuard 注释阻断已闭合）；DeepSeek 复审通过；15 个直接测试证据沿用，未重跑；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实服务/Redis/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:55:01+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 复审 + K3.1 Pro 最终复核 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除 C13/I6 过程标签，保留目标 limit−1、首次 originalChars、保护集 null 不生效与纯函数语义；IDEA Reformat 仅 Tab→空格与 catch brace 合并。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/TurnBudgetPlan.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅清理批次/N1/B1/C13 标签，轮内事件不推进谱系、turn_ 前缀、maxOutputTokens 预留与失败码区分代码未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 TimeUnit import、清理类/空闲回收/看门狗/取消轮询/续跑池/停机注释并说明 purge 调度与 DelayedWorkQueue 有界性；平台线程、池容量、409/503、TTL 与关闭策略未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedback.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅清理历史标签；身份唯一键、幂等 upsert 与 rating=0 删除语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedbackRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅清理历史标签；所有查询仍带 tenant/user 边界，未新增无界读或跨租户查询。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/ExcerptGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核类注释已改为共享高置信凭据判定，明确反馈归档与日志正文脱敏两个当前消费者且替换文本由调用方决定；isEmpty→isBlank 对空/纯空白仍返回 false，其他匹配与不产出掩码/不记 id 的语义未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除未用 RunContextRefresher/BooleanUtils import、新增 TaskSteps/JsonProcessingException import、TaskSteps.SELECT_DEFS FQN 短名化、catch 收窄到 JsonProcessingException；JSON 异常仍 WARN+empty，其他 RuntimeException 仍上抛既有外层。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核主流程委托 isLaunchContextReady，5 个私有 helper 承接原逻辑；依赖→草稿→任务就绪顺序、严格/非严格、续接/复用/冲突/去重/ledger/job、prepare/inspect/park 与序列化异常收口未变；唯一 mapper 仍为 AiJsonUtils。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormIssue.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除旧 schemaReasons/resultReasons 叙述；key/code/message 与不变量未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用项目已有 TimeUnit、AiJsonUtils.OBJECT_MAPPER、Commons CollectionUtils/StringUtils 与 Jackson 类型；未新增依赖、第二 mapper 或手搓同义工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "清理 FQN/未用 import、收窄 catch 并抽取职责单一的私有 helper；未新增 Null 性注解；9 个生产 Java 已 IDEA Reformat，格式化后仅空白/brace 合并，无 token 变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ExcerptGuard 注释准确说明反馈归档与日志脱敏两个消费者；DefinitionSelectionForm 仅收窄 JSON 异常 catch 且保留 WARN+empty；ExportStartForm 保持序列化异常收口；未新增空 catch、敏感输出或日志刷屏。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；ExportStartForm 的表单流程与结果语义保持不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "线程池/队列/停机预算、轮内预算与轮次谱系未改；表单导出流程的 job/ledger/去重顺序未变；未改 Redis key/TTL、模型并发或 API 协议；真实服务/Redis/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；ExcerptGuard 仅高置信凭据判定与注释。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终复核 APPROVED，原 ExcerptGuard 注释阻断闭合；DeepSeek 复审通过；15 个直接测试证据沿用，未重跑；最终 diff 与 ai-B06.diff SHA256 一致；backend test-compile exit 0；真实服务/Redis/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }

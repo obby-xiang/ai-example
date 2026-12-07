@@ -3,7 +3,6 @@ package com.example.configmgr.ai.form;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
-import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -17,10 +16,11 @@ import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.service.TaskSteps;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
@@ -126,7 +126,7 @@ public class DefinitionSelectionForm extends HostForm {
     /**
      * 配置选择步骤（唯一注册定义见 {@code TaskSteps}；此处只是既有调用点的别名）。
      */
-    static final String SELECT_DEFS_STEP = com.example.configmgr.task.service.TaskSteps.SELECT_DEFS;
+    static final String SELECT_DEFS_STEP = TaskSteps.SELECT_DEFS;
 
     /**
      * 导出向导页（{@link ContextBuilder#SELECTION_PAGE_IDS} 的成员）。
@@ -351,7 +351,7 @@ public class DefinitionSelectionForm extends HostForm {
     private static Optional<String> toJson(Map<String, Object> arguments) {
         try {
             return Optional.of(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments));
-        } catch (Exception ex) {
+        } catch (JsonProcessingException ex) {
             log.warn("could not serialize host frontend tool arguments; not sent this time", ex);
             return Optional.empty();
         }
