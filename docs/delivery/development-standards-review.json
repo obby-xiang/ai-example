@@ -30473,6 +30473,87 @@
           "reason": "DeepSeek 二次复审最终 APPROVED；K3.1 Pro 终审 APPROVED；3 个直接单方法测试（settingToStringKeepsOnlyKeyAndTimestamp、reasonIsUserFacingWhileLastErrorStaysASafeCategory、nullPongIsClassifiedWithoutInternalDetails）见 ai-B03-tests-single.log，按要求未重复运行，历史整类/逗号列表未作为逐单证据；2 条 AiConfigServiceTest 基线失败已记录未修；最终 backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实服务/Redis/Cluster NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ed961aa0aee113ab9db10311060b464f5e9fe6e141450ebf149cd43c6249a64c",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 frontend B02 的 5 个生产文件：tasks.ts 删除 openTaskEvents 完整死代码簇（函数、TaskEventsOptions/TaskEventSubscription/TaskEventSubscriber/SharedTaskEvents、taskEventStreams、tasksApi 成员及 TaskEventFrame/logCaughtError import），其余任务 CRUD/上传/下载/模板与 14 个 tasksApi 成员未变；masterdata.ts 整文件删除（masterDataApi/listRegions/listProjects 全仓零生产消费者）；types/api.ts 删除零消费者 PageQuery 与 OperationLogEntry；jobs.ts 删除重复的 JOB_FINAL_STATUSES 及 JobStatus import，终态仍由 types/job.ts 的 isJobFinal 提供；sse.ts 仅修 12 处 logCaughtError 缩进、5 组注释当前化，并在 onReconnect/onPreparing 回调增加异常隔离，重连预算、45s/15s/40s 看门狗、终帧/缺终帧判流、lastSeq/probe=1、归档裁剪头均未改。两个测试文件只删除已无模块可 mock 的 masterdata 占位与 setup，未改产品断言；openTaskEvents 的 mock 与 not.toHaveBeenCalled 回归锁保留。最终集成后 frontend npm run build exit 0；DeepSeek 第 2 轮 APPROVED；K3.1 Pro 终审 APPROVED Spec✅；9 个逐单 vitest 证据沿用施工报告未重复运行；真实 SSE/浏览器/服务与 Redis NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:15:25+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED（Spec✅）",
+      "specChanges": [
+        {
+          "change": "删除 frontend/src/api/tasks.ts 的 openTaskEvents、taskEventStreams、TaskEventsOptions/TaskEventSubscription/TaskEventSubscriber/SharedTaskEvents 及 tasksApi.openTaskEvents 成员。",
+          "reason": "全仓零生产消费者，job-watch 已改为任务快照轮询；浏览器 EventSource 不能携带身份头，该通道对后端身份过滤器必然 400；历史 ledger 亦记录“保留但无生产调用方”。",
+          "impact": "生产不再建立任务级 EventSource，每 taskId 一条共享连接的语义随入口消失；测试 mock 与 not.toHaveBeenCalled 断言保留，继续锁住不建任务事件流。types/sse.ts 的 TaskEventType/JobDonePayload/JobProgressPayload/TaskEventFrame 失去唯一消费者，移交前端 B03 删除或证明新消费者。"
+        },
+        {
+          "change": "删除 frontend/src/api/masterdata.ts（masterDataApi、listRegions、listProjects）。",
+          "reason": "frontend/src 无任何 import/调用，测试仅提供未被断言的 mock；属无消费者 client。",
+          "impact": "前端不再暴露主数据 client，后端 /master 端点不变；两个测试的 mock 与未使用 setup 精确清理，产品断言未变。types/masterdata.ts 的 Region/Project 失去消费者，移交前端 B04 删除或证明新消费者。"
+        },
+        {
+          "change": "删除 frontend/src/types/api.ts 的 PageQuery 与 OperationLogEntry。",
+          "reason": "src/tests 零引用，属无消费者的公开类型。",
+          "impact": "类型导出面缩小；PageResult、ApiResponse、ErrorCode、错误体契约与 totalElements/id 的 Long 字符串口径未变，不影响 B1/B5/B7 消费面。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/jobs.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 JOB_FINAL_STATUSES 及随之失效的 JobStatus import；创建、列表、快照、取消、issues、diff 路径/方法/参数与 jobsApi 六个成员未变；终态唯一判断仍由 types/job.ts 的 isJobFinal 提供。"
+        },
+        {
+          "path": "frontend/src/api/masterdata.ts",
+          "status": "checked",
+          "reason": "整文件删除，原 19 行仅 masterDataApi/listRegions/listProjects 与类型 import；删除前复核 src 零 import/调用，tests 仅未断言 mock；未改后端端点或其他 client。"
+        },
+        {
+          "path": "frontend/src/api/sse.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 12 处 logCaughtError 缩进与 5 组注释更新；onReconnect/onPreparing 回调新增异常隔离，reportCallbackError/notifyError 仍隔离 onError，回调抛错后仍执行既有 open()/settle 路径；重连 4 次、1/2/4/8s±25%、45s/15s/40s 看门狗、终帧与归档裁剪头未变。"
+        },
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 openTaskEvents 函数、相关局部类型/共享 Map/订阅者类型、tasksApi 成员及 TaskEventFrame/logCaughtError import；任务 CRUD、配置选择、步骤、导入模式、文件列表、上传、下载、保存、模板与其他 14 个 tasksApi 成员保持 HEAD；无残留引用。"
+        },
+        {
+          "path": "frontend/src/types/api.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 PageQuery 与 OperationLogEntry 两段及注释；ApiResponse、PageResult（totalElements 仍 number|string）、ErrorCode、冲突/错误响应类型与 PublishConflictAsync 未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增、升级或删除依赖，未改 package.json/lock；删除的是零消费者 client/type，lodash、Vue、构建工具版本与既有复用关系未变。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为前端 TypeScript，无 Java 源码、record、Lombok、集合访问或方法规模变更；按要求未执行 IDEA Reformat（前端禁止）。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "sse.ts 回调异常经 reportCallbackError/notifyError 隔离，不吞掉重连/收尾流程；未新增原始异常体或敏感信息上屏；删除 tasks.ts 的 logCaughtError 仅为死代码簇服务，其他日志调用未改。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未改用户可见文案或卡片刻意；删除无消费者的任务事件入口不改变现行轮询交互；onReconnect/onPreparing 异常隔离避免 Promise 悬挂，不改变正常 202/重连/收口文案与流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 协议契约未变：fetch+ReadableStream、lastSeq/probe=1、终帧/缺终帧判流、4 次重连与 1/2/4/8s±25% 抖动、45s/15s/40s 看门狗、归档裁剪响应头均保持；未改 Redis 或后端并发上限，任务级 EventSource 入口删除后仅剩既有轮询链路。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "sse.ts 仅缩进、注释与回调异常隔离，未改 UTF-8 增量解码、SSE 帧边界、BigInt 序号比较、代理对/字素处理或归档裁剪解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 第 2 轮独立复审 APPROVED；K3.1 Pro 终审 APPROVED、Spec✅；最终集成后 frontend npm run build exit 0；9 个逐单 vitest（-t 单方法）证据沿用 frontend-B02-impl.md，未重复运行，历史批量 spec/8 条既有失败为 NOT_RUN；真实 409/404/202/归档裁剪/断网/浏览器与后端 Redis 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

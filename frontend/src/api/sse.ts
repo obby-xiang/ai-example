@@ -413,7 +413,7 @@ export function parseSseFrame(text: string): SseFrame | null {
   try {
     return toSseFrame(JSON.parse(payload))
   } catch (error) {
-      logCaughtError(error, 'api/sse.ts:419')
+    logCaughtError(error, 'api/sse.ts:419')
     return null
   }
 }
@@ -505,7 +505,7 @@ async function toResponseError(response: Response): Promise<ApiError> {
   try {
     body = await response.json()
   } catch (error) {
-      logCaughtError(error, 'api/sse.ts:510')
+    logCaughtError(error, 'api/sse.ts:510')
     body = null
   }
   if (body && typeof body === 'object') {
@@ -688,14 +688,14 @@ async function readStream(
       try {
         await reader.cancel()
       } catch (error) {
-          logCaughtError(error, 'api/sse.ts:669')
+        logCaughtError(error, 'api/sse.ts:669')
         // 已关闭 / 不可取消：不影响终帧的正常清理
       }
     }
     try {
       reader.releaseLock()
     } catch (error) {
-        logCaughtError(error, 'api/sse.ts:675')
+      logCaughtError(error, 'api/sse.ts:675')
       // releaseLock 在已关闭的流上可能抛错，忽略
     }
   }
@@ -737,7 +737,7 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
       try {
         body = await response.json()
       } catch (error) {
-          logCaughtError(error, 'api/sse.ts:719')
+        logCaughtError(error, 'api/sse.ts:719')
         body = null
       }
       if (body && typeof body === 'object' && (body as { preparing?: unknown }).preparing === true) {
@@ -783,7 +783,7 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
           }
         }
       } catch (error) {
-          logCaughtError(error, 'api/sse.ts:750')
+        logCaughtError(error, 'api/sse.ts:750')
         terminalFacts = {}
       }
     }
@@ -791,13 +791,13 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
       try {
         await response.body?.cancel()
       } catch (error) {
-          logCaughtError(error, 'api/sse.ts:756')
+        logCaughtError(error, 'api/sse.ts:756')
         // 已关闭 / 不可取消：忽略
       }
     }
     return { status: response.status, preparing: null, ...terminalFacts }
   } catch (error) {
-      logCaughtError(error, 'api/sse.ts:760')
+    logCaughtError(error, 'api/sse.ts:760')
     return { status: 0, preparing: null }
   } finally {
     unlink()
@@ -836,7 +836,7 @@ function openLiveStream(
     try {
       controller.abort()
     } catch (error) {
-        logCaughtError(error, 'api/sse.ts:798')
+      logCaughtError(error, 'api/sse.ts:798')
       // 已中止/不可中止：忽略
     }
   }
@@ -856,7 +856,7 @@ function openLiveStream(
         try {
           await response.body?.cancel()
         } catch (error) {
-            logCaughtError(error, 'api/sse.ts:817')
+          logCaughtError(error, 'api/sse.ts:817')
           // 已关闭：忽略
         }
         return
@@ -880,7 +880,7 @@ function openLiveStream(
         try {
           await response.body?.cancel()
         } catch (error) {
-            logCaughtError(error, 'api/sse.ts:840')
+          logCaughtError(error, 'api/sse.ts:840')
           // 已关闭/不可取消：忽略
         }
         handlers.onFailure('重挂连接中断')
@@ -924,7 +924,7 @@ function openLiveStream(
         try {
           reader.releaseLock()
         } catch (error) {
-            logCaughtError(error, 'api/sse.ts:883')
+          logCaughtError(error, 'api/sse.ts:883')
           // 已在关闭的流上释放：忽略
         }
       }
@@ -956,7 +956,7 @@ function openLiveStream(
  * <p>覆盖范围（I-1 修完之后）：走 `errorBody()/localize()` 的码**与**5 个专门 helper
  * （超长 / 限流 / 池饱和 / AI 不可用 / Redis 不可用）以及 `/context` 的 503 都由后端按同一
  * locale 出文案 —— 前端拿到的 `error.message` 已是目标语言，不再需要在模板里二次拼接。
- * 未覆盖项：`EventSource` reattach 通道读不到响应体，其 `reason` 文案仍是本地前端字符串。
+ * 未覆盖项：reattach 通道不读取错误响应体，其 `reason` 文案仍是本地前端字符串。
  */
 export async function streamChat(
   request: AiChatRequest,
@@ -1092,12 +1092,12 @@ async function tryReattach(
 /**
  * reattach：重挂进行中/刚结束的那一轮（GET /api/ai/events/{runId}）。
  *
- * EventSource 会在连接断开时自行重连，这里接管该行为以便：限制重连次数、
+ * 通道本身不会在连接断开时自动重连，这里实现有界重连以便：限制重连次数、
  * 走指数退避、并在收到终帧或重连耗尽时明确收尾（避免"静默重连"把断流掩盖成挂起）。
  *
  * 两只看门狗（缺一不可）：
- * - **建连看门狗**（`connectTimer`，R-03）：覆盖 `open()` 到 `onopen` 之间的窗口 —— 原生
- *   `EventSource` 在这段没有任何计时器，连接迟迟不 open 也不 error 时 `settle` 原本无可达路径；
+ * - **建连看门狗**（`connectTimer`，R-03）：覆盖 `open()` 到 `onopen` 之间的窗口 —— fetch 版
+ *   在这段没有任何计时器，连接迟迟不 open 也不 error 时 `settle` 原本无可达路径；
  * - **帧间看门狗**（`idleTimer`）：原有行为，`onopen` / 每帧刷新，静默超过 `idleTimeoutMs` 判断流。
  *
  * 本函数**只 resolve、不 reject**（错误一律经 `onClose` 的 `terminal=false` + `reason` 表达），
@@ -1125,7 +1125,7 @@ export async function reattach(
     let attempts = 0
     let settled = false
     let connectionEstablished = false
-    /** 本次 EventSource 连接是否已做过 202 准备中探测（每次 open 重置，避免重复探测）。 */
+    /** 本次连接是否已做过 202 准备中探测（每次 open 重置，避免重复探测）。 */
     let probedThisConnection = false
     /** Task 3：归档截断只通报一次（重连拿到同一个头不重复登记）。 */
     let archiveTrimAnnounced = false
@@ -1209,7 +1209,7 @@ export async function reattach(
     /**
      * 建连看门狗（R-03 / 前端篇 B-03）：覆盖 `open()` 之后到 `onopen` 之间的窗口。
      *
-     * 修掉的缺陷：`EventSource` 从构造到 `onopen` 之间原本**没有任何计时器**，
+     * 修掉的缺陷：fetch 版从 `open()` 到 `onopen` 之间原本**没有任何计时器**，
      * `idleTimer` 只在 `onopen` 里 `startIdle()` 才武装 ⇒ 连接迟迟不 open 也不 error 时
      * （TCP 已建但响应头不 commit / 代理黑洞 / 静默挂起），`settle` 无可达路径，promise 永不
      * settle，调用方（`stores/ai.ts` 的 send / reattachActive / resumeSnapshotStream）的
@@ -1270,7 +1270,11 @@ export async function reattach(
         // C1：`onReconnect` 是**用户通告**，只随"确实要开新连接"发出 ——
         // 排期在断流当刻就已开始，但探测命中 202/404 会把排期连同这句通告一起撤销，
         // 用户因此不会看到一条不会发生的重试（旧行为在 arm 时就通告，notice 会残留）。
-        handlers.onReconnect?.(attempt, delay)
+        try {
+          handlers.onReconnect?.(attempt, delay)
+        } catch (error) {
+          reportCallbackError(handlers, error, 'onReconnect')
+        }
         open()
       }, delay)
     }
@@ -1377,7 +1381,11 @@ export async function reattach(
             return
           }
           if (probe.preparing) {
-            handlers.onPreparing?.(probe.preparing)
+            try {
+              handlers.onPreparing?.(probe.preparing)
+            } catch (error) {
+              reportCallbackError(handlers, error, 'onPreparing')
+            }
             settle(false, '准备中（快照未建，可重试）')
             return
           }

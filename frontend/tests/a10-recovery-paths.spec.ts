@@ -14,9 +14,7 @@ const api = vi.hoisted(() => ({
   listProviders: vi.fn(),
   getDefaults: vi.fn(),
   listDefinitions: vi.fn(),
-  listData: vi.fn(),
-  listRegions: vi.fn(),
-  listProjects: vi.fn()
+  listData: vi.fn()
 }))
 
 const spread = vi.hoisted(() => ({
@@ -42,9 +40,6 @@ vi.mock('@/api/aiConfig', () => ({
 }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
 vi.mock('@/api/data', () => ({ dataApi: { listData: api.listData } }))
-vi.mock('@/api/masterdata', () => ({
-  masterDataApi: { listRegions: api.listRegions, listProjects: api.listProjects }
-}))
 vi.mock('@/stores/workspace', () => ({ useWorkspaceStore: () => ({ enterPage: vi.fn() }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/router', () => ({ ROUTE_NAMES: {}, default: { push: vi.fn() } }))
@@ -173,8 +168,6 @@ beforeEach(() => {
     allowUserParams: true,
     version: 4
   })
-  api.listRegions.mockResolvedValue([])
-  api.listProjects.mockResolvedValue([])
   api.listData.mockResolvedValue({ content: [], totalElements: 0 })
   spread.mode = 'reject'
   spread.resolveFn = null
