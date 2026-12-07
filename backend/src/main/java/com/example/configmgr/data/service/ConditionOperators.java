@@ -20,7 +20,7 @@ import java.util.Set;
  * <ul>
  * <li>{@code CONTAINS} 与 {@code LIKE} 在求值器里等价（文本包含），但两者都是线上合法取值，故都登记；</li>
  * <li>{@code EMPTY}/{@code NOT_EMPTY} 不带值（带值说明模型在猜语义）；</li>
- * <li>范围键（{@code scopeKeys}）不是字段算子，单独用 {@link #SCOPE} 表示 —— 它只出现在摘要渲染里。</li>
+ * <li>范围键（{@code scopeKeys}）不是字段算子，不进入本枚举。</li>
  * </ul>
  *
  * <p><b>注解常量对账</b>：{@code @ToolParam(description=…)} 要求编译期常量，故保留
@@ -28,11 +28,6 @@ import java.util.Set;
  * 避免"描述里写着 12 枚、白名单里只剩 11 枚"。
  */
 public final class ConditionOperators {
-
-    /**
-     * 范围键的伪算子（只用于人读摘要：{@code scopeKeys} 不是字段条件）。
-     */
-    public static final String SCOPE = "SCOPE";
 
     /**
      * 算子枚举：{@code wire} = 线上大写名，{@code takesValue} = 是否必须带值，{@code zh/en} = 人读标签。

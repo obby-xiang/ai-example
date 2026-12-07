@@ -31702,6 +31702,82 @@
           "reason": "K3 返修后最终 APPROVED，两参 next/supports 残留闭合；13 个直接逐单测试与 CreateTaskDefCodesSlotTest 3 方法证据沿用，未重跑；ToolOutcomeExitTest#missingDelegateResultBecomesFailedEnvelope 当前非通过且基线归属 NOT_RUN 未确认，未写 PASS、未改断言；backend test-compile exit 0；真实服务/Redis/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:901b7b1601860d2daea1fca1c760e683be2ac671c33ee4ca0ca08d85a607b998",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B07 的 4 个生产 Java：ConditionEvaluator 的 6 处 toUpperCase 统一 Locale.ROOT，直接 matches 字段循环在 fc.getOperator() 前拒绝 null 并抛 CONDITION_JSON_INVALID；ConditionOperators 删除无消费者的 SCOPE 常量与过期链接；ConfigDataService 删除无消费者的 findAll/findPaged，分页 from/to 用 long offset 与 min 防溢出，scopeType 用 StringUtils.defaultIfBlank(…, GLOBAL) 同时用于查询与落库，parseCondition 顺序未变；DataController 仅捕获定义不存在的 ResourceNotFoundException 降级 GLOBAL，数据库/其他 RuntimeException 不再被吞，list 仍先 parseCondition。4 个测试文件同步 B02 安全中文断言（HTTP 400/success=false/CONDITION_OPERATOR_UNKNOWN，message 精确“未知的查询条件操作符”且不含 BETWEEN/paramKey），并补分页/typed condition 覆盖，未降低断言。4 个生产 Java 已 IDEA Reformat；K3 顶部最终集成短复核 APPROVED；直接 RED/GREEN 与 7 个集成逐单证据沿用未重跑；PublishedQueryConditionTest#unknownOperatorIsRejected 与 ConditionOperatorGuardTest#exportJobFailsInsteadOfWideningScope 两个既有前置失败保留；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 H2/PG/HTTP/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:28:29+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 复审 + K3.1 Pro 最终集成短复核 APPROVED",
+      "specChanges": [
+        {
+          "change": "未知操作符的 REST 400 message 适配为安全中文“未知的查询条件操作符”，不再回显 BETWEEN/paramKey 等内部值。",
+          "reason": "B02 错误出口只保留含中文的安全业务文案；内部操作符/字段名不应进入用户 message。",
+          "impact": "HTTP 400、success=false、code=CONDITION_OPERATOR_UNKNOWN 不变；message 精确安全中文且不含内部值；直接异常测试的异常类型/业务码/内部技术消息断言未变。"
+        },
+        {
+          "change": "scopeType 空/空白统一归一为 GLOBAL，并同时用于查询键与落库值；DataController 只对定义不存在降级 GLOBAL。",
+          "reason": "原空 scopeType 可能在查询与落库之间分叉；数据库/其他 RuntimeException 不应被吞成 GLOBAL。",
+          "impact": "null/空串/全空白均按 GLOBAL 查询与写入；非空 scopeType 与定义存在时按 level 推导的正常路径不变；DB 故障等异常按原调用链冒泡。"
+        },
+        {
+          "change": "删除 ConditionOperators.SCOPE 与 ConfigDataService.findAll/findPaged 无消费者入口。",
+          "reason": "全仓 Java 搜索无消费者；项目不考虑仓外旧实现兼容。",
+          "impact": "操作符闭集/对账、分页与条件求值正常路径未变；无兼容委托残留。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/controller/DataController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 ResourceNotFoundException import、仅捕获定义不存在降级 GLOBAL、注释清理；非空 scopeType/定义存在路径与 list 先 parseCondition 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConditionEvaluator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 6 处 Locale.ROOT 大写转换与 null 字段条件失败关闭；未知操作符仍抛 CONDITION_OPERATOR_UNKNOWN，正常匹配/类型校验/范围求值未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConditionOperators.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 SCOPE 常量与过期注释；Operator 闭集/OPERATORS/NAMES/VALUELESS/JOINED_NAMES/启动对账未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConfigDataService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 findAll/findPaged，分页 long offset/min 防溢出，scopeType defaultIfBlank GLOBAL 同源用于查询与落库，parseCondition/乐观锁/范围删除未变；IDEA Reformat 仅删 import 空行。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Spring/Commons StringUtils/BlankText 与 Jackson AiJsonUtils；未新增依赖、第二 mapper 或手搓工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除死常量/方法、Locale.ROOT 统一、null 条件失败关闭、scopeType 同源归一；未新增违规 Null 注解；4 个生产 Java 已 IDEA Reformat，格式化后无逻辑差异。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未知操作符 400 message 使用安全中文，不回显 BETWEEN/paramKey；直接异常测试仍锁内部技术消息；DataController 不再吞 DB/其他 RuntimeException。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户可见 400 message 适配 B02 安全中文，HTTP 状态/业务码不变；未新增技术话术或改前端字段。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "REST 条件/分页语义、scope 键与落库一致、乐观锁/范围删除未变；未改 Redis/并发/数据库边界；真实 H2/PG/HTTP NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "ConditionEvaluator 的操作符大写统一 Locale.ROOT，避免 Turkish 等默认 Locale 误转换；未改 UTF-8 解码、帧解析或字素切分。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终集成短复核 APPROVED，生产 hunk 与 rebase 前一致、仅 REST 安全中文断言适配；直接 RED/GREEN 与 7 个集成逐单证据沿用未重跑；两个既有前置失败保留；backend test-compile exit 0；真实 H2/PG/HTTP/E2E NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -1,12 +1,16 @@
 package com.example.configmgr.data.service;
 
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigField;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -108,8 +112,32 @@ class ConditionEvaluatorParityTest {
     @Test
     void unknownOperatorThrowsInsteadOfSilentlyWidening() {
         assertThatThrownBy(() -> ConditionEvaluator.matches(rows().get(0), condition("code", "BETWEEN", "1"), TYPES))
+                .isInstanceOf(CodedIllegalArgumentException.class)
+                .hasMessageContaining("BETWEEN")
+                .extracting(ex -> ((CodedIllegalArgumentException) ex).getCode())
+                .isEqualTo(ErrorCodes.CONDITION_OPERATOR_UNKNOWN);
+    }
+
+    @Test
+    void nullFieldConditionIsRejectedInsteadOfNpe() {
+        QueryCondition condition = new QueryCondition();
+        condition.setFields(Collections.singletonList(null));
+
+        assertThatThrownBy(() -> ConditionEvaluator.matches(rows().get(0), condition, TYPES))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("未知的查询条件操作符");
+                .hasMessageContaining("Invalid query condition structure");
+    }
+
+    @Test
+    void lowercaseOperatorIsRecognizedUnderTurkishLocale() {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertThat(hits(condition("region", "in", List.of("XN"))))
+                    .containsExactly("人民币", "离岸");
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 
     @Test

@@ -92,7 +92,7 @@ public final class ConditionEvaluator {
             if (BlankText.hasBoundaryWhitespace(fieldCode) || BlankText.hasBoundaryWhitespace(operator)) {
                 throw invalidCondition();
             }
-            String op = operator.toUpperCase();
+            String op = operator.toUpperCase(Locale.ROOT);
             if (!OPERATORS.contains(op)) {
                 throw unknownOperator(op, fieldCode);
             }
@@ -172,7 +172,7 @@ public final class ConditionEvaluator {
                 continue;
             }
             ConfigField.FieldType type = fieldTypes.get(fc.getFieldCode());
-            String op = fc.getOperator().toUpperCase();
+            String op = fc.getOperator().toUpperCase(Locale.ROOT);
             if (type == null || !TYPED_VALUE_OPERATORS.contains(op)) {
                 continue;
             }
@@ -237,7 +237,7 @@ public final class ConditionEvaluator {
                     || BlankText.hasBoundaryWhitespace(fc.getFieldCode()) || BlankText.hasBoundaryWhitespace(fc.getOperator())) {
                 throw invalidCondition();
             }
-            String op = fc.getOperator().toUpperCase();
+            String op = fc.getOperator().toUpperCase(Locale.ROOT);
             if (!OPERATORS.contains(op)) {
                 throw unknownOperator(op, fc.getFieldCode());
             }
@@ -333,6 +333,10 @@ public final class ConditionEvaluator {
         // 2. 字段级过滤（AND）
         if (cond.getFields() != null) {
             for (QueryCondition.FieldCondition fc : cond.getFields()) {
+                if (fc == null) {
+                    // 非法条件必须失败关闭；跳过 null 条件会把范围放宽
+                    throw invalidCondition();
+                }
                 if (StringUtils.isBlank(fc.getOperator())) {
                     continue;
                 }
@@ -358,7 +362,7 @@ public final class ConditionEvaluator {
     }
 
     private static boolean isNumberMatch(Object val, QueryCondition.FieldCondition fc) {
-        String op = fc.getOperator().toUpperCase();
+        String op = fc.getOperator().toUpperCase(Locale.ROOT);
         if (!TYPED_VALUE_OPERATORS.contains(op)) {
             return isOperatorMatch(val, fc);
         }
@@ -383,7 +387,7 @@ public final class ConditionEvaluator {
     }
 
     private static boolean isDateMatch(Object val, QueryCondition.FieldCondition fc) {
-        String op = fc.getOperator().toUpperCase();
+        String op = fc.getOperator().toUpperCase(Locale.ROOT);
         if (!TYPED_VALUE_OPERATORS.contains(op)) {
             return isOperatorMatch(val, fc);
         }
@@ -455,7 +459,7 @@ public final class ConditionEvaluator {
     }
 
     private static boolean isOperatorMatch(Object val, QueryCondition.FieldCondition fc) {
-        String op = fc.getOperator().toUpperCase();
+        String op = fc.getOperator().toUpperCase(Locale.ROOT);
         String s = Objects.toString(val, null);
         String expect = Objects.toString(fc.getValue(), null);
 

@@ -1,7 +1,6 @@
 package com.example.configmgr.data.service;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.common.BlankText;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
@@ -51,19 +50,6 @@ public class ConfigDataService {
     private final ConfigDataRowRepository dataRowRepository;
     private final DefinitionService definitionService;
 
-    public List<ConfigDataRow> findAll(String defCode, String scopeType, String scopeKey) {
-        return dataRowRepository.findRowsInScope(defCode,
-                ObjectUtils.defaultIfNull(scopeType, "GLOBAL"), scopeKey);
-    }
-
-    public Page<ConfigDataRow> findPaged(String defCode, String scopeType, String scopeKey, int page, int size) {
-        return dataRowRepository.findRowsInScopePaged(
-                defCode,
-                ObjectUtils.defaultIfNull(scopeType, "GLOBAL"),
-                scopeKey,
-                PageRequest.of(page, size));
-    }
-
     /**
      * 带查询条件的分页列表。
      *
@@ -82,14 +68,15 @@ public class ConfigDataService {
         List<ConfigDataRow> matched = filterRows(defCode, scopeKey, condition, fieldTypes);
         PageRequest pageable = PageRequest.of(page, size);
         int from = (int) Math.min(pageable.getOffset(), matched.size());
-        int to = (int) Math.min(from + pageable.getPageSize(), matched.size());
+        long requestedEnd = (long) from + pageable.getPageSize();
+        int to = (int) Math.min(requestedEnd, matched.size());
         return new PageImpl<>(matched.subList(from, to), pageable, matched.size());
     }
 
     /**
      * 条件 JSON（可为空）→ {@link QueryCondition}；解析失败或操作符未登记即 400（口径与导出作业一致）。
      *
-     * <p>M1 收尾守卫③：这里在<b>逐行求值之前</b>做操作符白名单校验（{@link ConditionEvaluator#validate}），
+     * <p>这里在<b>逐行求值之前</b>做操作符白名单校验（{@link ConditionEvaluator#validate}），
      * 故"未知操作符"不依赖行数据是否命中即可得到 400（行数为 0 时同样失败），
      * 也不会被 {@link #filterRows} 的逐行兜底吞掉。
      */
@@ -155,12 +142,13 @@ public class ConfigDataService {
                               String rowKey, Map<String, Object> data) throws Exception {
         ConfigRowIdentity.requireWritable(definitionService.findByCode(defCode));
         String dataJson = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(data);
+        String effectiveScopeType = StringUtils.defaultIfBlank(scopeType, "GLOBAL");
         Optional<ConfigDataRow> existing = dataRowRepository
-                .findRow(defCode, ObjectUtils.defaultIfNull(scopeType, "GLOBAL"), scopeKey, rowKey);
+                .findRow(defCode, effectiveScopeType, scopeKey, rowKey);
 
         ConfigDataRow row = existing.orElseGet(ConfigDataRow::new);
         row.setDefCode(defCode);
-        row.setScopeType(ObjectUtils.defaultIfNull(scopeType, "GLOBAL"));
+        row.setScopeType(effectiveScopeType);
         row.setScopeKey(scopeKey);
         row.setRowKey(rowKey);
         row.setDataJson(dataJson);
@@ -190,7 +178,7 @@ public class ConfigDataService {
                 .collect(Collectors.joining("|"));
     }
 
-    // ────────────── 发布路径（ADR-7 / Q14：行级 upsert + 范围差集删除）──────────────
+    // ────────────── 发布路径（行级 upsert + 范围差集删除）──────────────
 
     /**
      * 行级 upsert：按「配置项 × 业务键（含范围维度）」定位已发布行。
