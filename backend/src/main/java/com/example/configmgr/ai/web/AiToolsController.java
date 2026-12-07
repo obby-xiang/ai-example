@@ -65,9 +65,7 @@ public class AiToolsController {
             ToolMeta meta = toolRegistry.getMeta(name);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("name", name);
-            // E9：展示名不再取 description（改模型文案会连带改 UI）；缺省 = 工具名，
-            // 外置定义（YAML title）在时用 title。titleKey 是前端的权威取值。
-            item.put("displayName", meta == null || meta.getDisplayName() == null ? name : meta.getDisplayName());
+            // 展示名唯一来源是前端 i18n `tool.<name>.title`；本端点只回 titleKey 与可选 title。
             item.put("titleKey", meta == null ? "tool." + name + ".title" : meta.getTitleKey());
             if (meta != null && meta.getTitle() != null) {
                 item.put("title", meta.getTitle());

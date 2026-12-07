@@ -57,11 +57,6 @@ public enum ToolOutcome {
     public static final String CODE_TOOL_RESULT_MISSING = ErrorCodes.TOOL_RESULT_MISSING;
 
     /**
-     * 业务对象不存在（{@code ResourceNotFoundException} 的默认码）。
-     */
-    public static final String CODE_RESOURCE_NOT_FOUND = ErrorCodes.RESOURCE_NOT_FOUND;
-
-    /**
      * 参数非法（工具入参的类型/取值不合法）。
      */
     public static final String CODE_ILLEGAL_ARGUMENT = ErrorCodes.ILLEGAL_ARGUMENT;
@@ -157,11 +152,6 @@ public enum ToolOutcome {
     public static final String CODE_CREATE_TASK_TURN_LIMIT = ErrorCodes.CREATE_TASK_TURN_LIMIT;
 
     /**
-     * 同一轮创建幂等键冲突（宿主拒绝二次创建）。
-     */
-    public static final String CODE_CREATE_TASK_CONFLICT = ErrorCodes.CREATE_TASK_CONFLICT;
-
-    /**
      * 错入口批准（入口 kind 校验批）：{@code kind=FRONTEND} 的条目被写成 {@code APPROVED}
      * （历史假批准 / 旧代码不校验入口时留下的数据）。<b>后端不执行前端工具的桩体、不写执行台账</b>，
      * 结局 {@link #BLOCKED}、{@code executed=false}，不可重试（要重来得走前端回灌入口）。
@@ -200,7 +190,7 @@ public enum ToolOutcome {
     /**
      * 是否可重试。
      *
-     * <p>表（B23L1 批③a 起）：{@link #BLOCKED} 只有 {@link #CODE_RESOURCE_LOCKED} 为 true
+     * <p>可重试表：{@link #BLOCKED} 只有 {@link #CODE_RESOURCE_LOCKED} 为 true
      * （等锁 = 等前一个动作收尾，锁的寿命由 TTL 界定；{@link #CODE_TARGET_INVALID} 仍是 false ——
      * 目标不成立时重试同一个调用结论不变）；
      * {@link #FAILED} 只有"改数据后可重试"的码为 true；其余结局一律 false，语义与批②之前一致。

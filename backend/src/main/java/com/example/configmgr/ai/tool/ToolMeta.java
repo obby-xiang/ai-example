@@ -4,9 +4,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
-import org.springframework.ai.tool.ToolCallback;
-
-import java.util.List;
 
 /**
  * Metadata for a registered tool.
@@ -18,10 +15,8 @@ public class ToolMeta {
     @JsonProperty("name")
     @ToString.Include
     private String name;
-    @JsonProperty("displayName")
-    private String displayName; // 兼容字段：不再由 description 截断派生（见 ToolRegistry#applyOverrides）
     /**
-     * UI 用 i18n key（`tool.<toolKey>.title`）；前端据此渲染，displayName 只作诊断兜底。
+     * UI 用 i18n key（`tool.<toolKey>.title`）；前端据此渲染工具标题。
      */
     @JsonProperty("titleKey")
     private String titleKey;
@@ -46,8 +41,6 @@ public class ToolMeta {
     @JsonProperty("category")
     @ToString.Include
     private Category category;
-    @JsonProperty("callback")
-    private ToolCallback callback;
 
     public enum RiskLevel {
         READ,      // auto-execute, no side effects

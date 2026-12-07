@@ -34021,6 +34021,92 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED；16 文件/34 hunks/+208−82 与归档 8031c444 一致；9 个定向单点、typecheck/lint/build 记录在验证报告，最终暂存内容实测 typecheck/lint/build 均 exit 0；F33 两例修复前后均通过、F16 视图桩失败均未冒充产品 RED；真实浏览器/模型/SSE/Redis/Cluster/人工交互 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:993963aacbb14246991923104cbee36af04e365d443000494fca1cd524486e7a",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B22 的 5 个生产文件（4 个测试与 1 个验证脚本按 v3 规则排除出指纹），批准差异 5e0c9056 共 10 文件/31 hunks/+60−61：① ToolResultLimiter.cutChars 由“只防代理对”的 substring 改为 GraphemeText.precedingBoundary，预算仍为 UTF-16 字符上限且返回长度恒 ≤ budget，预算落在组合字素或 ZWJ 簇内部时退到前一个字素边界，短文本原样返回；maxRows/maxChars、截断标记计入预算、结构化 JSON 整体标记、originalChars/returnedChars 与 forModel 两档判定未改。② 删除无消费者公共别名 forModel(String) 与 truncated(String)，保留 forModel(String,String)/(String,String,int) 与唯一 isTruncated。③ 删除 ToolMeta.displayName（@JsonProperty）与从未赋值的 callback 字段、ToolRegistry 两处 setDisplayName，并删除 /api/ai/tools 每个工具项的 displayName 输出；这是本批唯一 API 可见字段面变化，已在 specChanges 披露：仓内前端无该字段读取，工具标题唯一来源是 i18n tool.<name>.title（AiPanel.vue 与 tool-summaries.ts），titleKey/title/lang/riskLevel/channel/scopePatterns 与披露集合保持。④ 删除 ToolOutcome 的 CODE_RESOURCE_NOT_FOUND/CODE_CREATE_TASK_CONFLICT（全仓 0 引用，值仍在 ErrorCodes），retryable/fromWire 不变。⑤ 验证脚本 ai-progressive-disclosure-eval.mjs 移除 displayName 必填校验、保留 titleKey/lang/riskLevel/channel/scopePatterns 校验。集成核对：主仓已含 B23 的 scopePatterns=null→ArrayUtils.nullToEmpty，本批应用后该行与 import 仍保留，AiToolsController 既有 displayName 删除也生效；实时 git diff 与批准归档的差异仅为该文件 index 行与 hunk 行号偏移（B23 新增 import 所致），hunk 内容逐字一致，未用旧分片覆盖主线。IDEA Reformat 仅对 5 个生产文件执行，均返回无变化（原本无 Tab、格式合规），token 流一致、git diff --check 干净。最终纳管代码 backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile EXIT=0；node --check scripts/verification/ai-progressive-disclosure-eval.mjs EXIT=0。证据边界：五个最终树单方法各自 1/0/0（cutChars 组合字素与 family ZWJ、标记计入预算、注册表覆盖、端点无 displayName、双通道截断），日志/XML 在 results/ai-B22-final-tests；既有 ToolResultEnvelopeTest#targetIsNull... 与 AiToolsDisclosureEndpointTest 的 start_export 两例仍为基线非通过、本批未修；真实模型/浏览器/SSE/Redis/Cluster/多实例与脚本实跑 NOT_RUN。",
+      "reviewedAt": "2026-12-08T01:01:48+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-ai-b22）；独立复审：DeepSeek APPROVED（前一轮差异，Important 证据项由最终树补齐）；独立复核：K3.1 Pro 终审 APPROVED（最终差异 5e0c9056）；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际编译 + 脚本语法检查",
+      "specChanges": [
+        {
+          "change": "ToolResultLimiter.cutChars 由仅防代理对的截断改为按字素边界截断（GraphemeText.precedingBoundary），预算仍为 UTF-16 字符上限。",
+          "reason": "截断不得拆开组合字符或 emoji ZWJ 字素簇，否则模型与用户看到的文本会变形；复用项目既有 GraphemeText，不新造边界工具。",
+          "impact": "返回值长度恒 ≤ budget；预算落在代理对或字素簇内部时退到前一个字素边界；文本 ≤ budget 时原样返回；maxRows/maxChars、截断标记计入预算、结构化 JSON 标记、originalChars/returnedChars 与两档 forModel 判定不变。"
+        },
+        {
+          "change": "删除 ToolMeta.displayName、ToolMeta.callback、ToolRegistry 两处 setDisplayName，并从 /api/ai/tools 每个工具项的 JSON 中删除 displayName 字段。",
+          "reason": "仓内后端/前端/脚本均无该字段的生产消费者；前端工具标题唯一来源是 i18n tool.<name>.title（AiPanel.vue 与 tool-summaries.ts 按工具名构造同名键），displayName 属旧协议兼容字段；callback 从未赋值，属死字段。",
+          "impact": "这是本批唯一 API 可见字段面变化：/api/ai/tools 单项不再含 displayName，titleKey/title/lang/riskLevel/channel/scopePatterns 与披露集合、schema、工具执行均不变；仓外消费者不在已验证范围，验证脚本已同步移除该字段必填校验。"
+        },
+        {
+          "change": "删除无消费者公共别名 ToolResultLimiter.forModel(String) 与重复别名 truncated(String)。",
+          "reason": "forModel(String) 是“无工具名⇒兜底档”的兼容委托，main/test 无调用；truncated 与 isTruncated 同实现，属重复 API；项目禁止保留无消费者的兼容口。",
+          "impact": "保留 forModel(String,String)、forModel(String,String,int) 与唯一 isTruncated；执行器、信封、SSE 与续跑均走带工具名的重载；调用点只改方法名，断言未变。"
+        },
+        {
+          "change": "删除 ToolOutcome 的 CODE_RESOURCE_NOT_FOUND 与 CODE_CREATE_TASK_CONFLICT 两个常量。",
+          "reason": "两个常量全仓 0 引用，对应字符串值仍在 ErrorCodes，调用方直接使用 ErrorCodes。",
+          "impact": "retryable 表、wire、fromWire 与其余 CODE_* 常量不变，工具结局语义与错误出口不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolMeta.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 displayName 与 callback 字段及 ToolCallback/List import，titleKey 注释改为前端据此渲染工具标题；其余 @JsonProperty 字段、Lombok @ToString 白名单与枚举未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolOutcome.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除两个 0 引用错误码常量并清理批次号注释；retryable 表、wire/fromWire 与其他常量未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 createToolMeta 与 applyOverrides 删除 setDisplayName，以及 L-94/日期/阶段 A 注释清理；注册、schema 归一、披露、forContext 与启动期不变量未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultLimiter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 cutChars 改用 GraphemeText.precedingBoundary、删除 forModel(String) 与 truncated(String)、注释去批次号；预算、标记、结构化与双通道判定未改，未新增依赖或第二套边界工具。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiToolsController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除 displayName 投影并更新注释；name/titleKey/title/lang/riskLevel/channel/scopePatterns 保持不变，且 B23 的 scopePatterns=ArrayUtils.nullToEmpty 与 import 仍保留，未被旧分片覆盖。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；字素边界复用项目既有 GraphemeText，判空与集合仍用 Commons 工具，JSON 仍走唯一 AiJsonUtils；未手写第二套边界或 mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除 2 个无消费者公共方法与 4 个无引用常量/字段别名，未保留兼容委托；5 个生产文件 IDEA Reformat 无变化、无 Tab，token 流一致，未新增废弃 API 或单行 Javadoc。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志级别、异常类型/出口或错误文案；ToolOutcome 删除的常量无调用方，retryable 判定不变。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "displayName 删除影响工具标题展示面的 API 字段，但仓内前端不读取该字段，标题唯一来源是 i18n tool.<name>.title；titleKey/title 仍下发，前端展示链路的键未断，故不涉及前端交互改写。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE/Redis/锁/TTL/状态机或并发上限；仅工具元数据字段、结果截断边界与常量清理。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "cutChars 改为字素边界截断，预算仍为 UTF-16 字符上限且不超预算，代理对与 family ZWJ 均不退化成半个字素；未改 UTF-8 解码、SSE 分帧或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均 APPROVED（K3 终审针对最终差异 5e0c9056 并核对 ZWJ 与五个最终树单方法）；实时 diff 与批准差异仅 index/行号偏移；test-compile EXIT=0、node --check EXIT=0；五个单方法 1/0/0；基线红测与真实环境 NOT_RUN 边界保留。"
+        }
+      }
     }
   ]
 }

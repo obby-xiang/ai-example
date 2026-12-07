@@ -87,7 +87,7 @@ class ToolResultClearingTest {
 			.doesNotContain("ai:ledger")
 			.doesNotContain("原文见台账");
 		ToolResultLimiter limiter = new ToolResultLimiter(new com.example.configmgr.ai.config.AiProperties());
-		assertThat(limiter.truncated(placeholder)).as("不得复用截断标记（语义不同）").isFalse();
+		assertThat(limiter.isTruncated(placeholder)).as("不得复用截断标记（语义不同）").isFalse();
 		assertThat(placeholder).doesNotContain(ToolResultLimiter.TRUNCATION_MARKER);
 	}
 
