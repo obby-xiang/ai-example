@@ -1,11 +1,10 @@
 /**
  * resultView 的前端契约工具（设计稿 §3 / §4 / §7.2）。
  *
- * 四组能力，全部是**纯函数**（可快照对账、可在测试里直接钉）：
- * 1. {@link buildPublishConflictView}：发布冲突 → `kind=table` 视图（确定性构造，首个迁移对象）；
- * 2. {@link normalizeResultView}：入站视图的白名单归一化 + 规模收敛 + **未知一律降级**；
- * 3. {@link resolveViewRows} / {@link resolveJsonPointer}：`data.ref`（RFC6901）与 `data.inline` 求值；
- * 4. {@link sanitizeResultViewText}：出端消毒（HTML 标签 / 事件处理器 / `javascript:`）。
+ * 三组能力，全部是**纯函数**（可快照对账、可在测试里直接钉）：
+ * 1. {@link normalizeResultView}：入站视图的白名单归一化 + 规模收敛 + **未知一律降级**；
+ * 2. {@link resolveViewRows} / {@link resolveJsonPointer}：`data.ref`（RFC6901）与 `data.inline` 求值；
+ * 3. {@link sanitizeResultViewText}：出端消毒（HTML 标签 / 事件处理器 / `javascript:`）。
  *
  * 另加一条派生判据 {@link isRenderableView}：卡面「视图接管 / 回落旧卡」的唯一分界（迁移步④）。
  *
@@ -45,9 +44,6 @@ export const RESULTVIEW_GENERIC_FALLBACK = 'i18n:resultview.fallback.generic'
  */
 export const RESULTVIEW_EMPTY_TEXT = 'i18n:resultview.empty.generic'
 
-/** 发布冲突视图只展示前 5 条（与旧摘要 `slice(0, 5)` 及模型侧口径一致）。 */
-export const PUBLISH_CONFLICT_SHOWN_ROWS = 5
-
 /** v1 已实现的 kind（未知一律走 fallback；`text` 只用于降级错误视图）。 */
 const IMPLEMENTED_KINDS: readonly ResultViewKind[] = ['table', 'text']
 
@@ -71,13 +67,6 @@ export interface NormalizedResultView {
     view: ResultView | null
     /** 降级文案（视图自带 `fallback.text` 优先，缺省用通用兜底 key）。 */
     fallbackText: string
-}
-
-/** 发布冲突明细的一行（来源 = 后端 `ValidationIssue` 的结构化字段）。 */
-export interface PublishConflictIssue {
-    defCode: string
-    rowKey?: string | null
-    message: string
 }
 
 // ── 消毒 ──────────────────────────────────────────────────────────────────
@@ -367,76 +356,4 @@ export function normalizeResultView(raw: unknown, documentText?: string | null):
 export function isRenderableView(raw: unknown, documentText?: string | null): boolean {
     const view = normalizeResultView(raw, documentText).view
     return view !== null && view.status !== 'error'
-}
-
-// ── 校验冲突视图（通用 validation_issue 表格构造器） ──────────────────────
-
-function labelOrNull(label: string): string | null {
-    return containsForbiddenMarkup(label) ? null : label
-}
-
-/**
- * 发布冲突明细 → `kind=table` 视图。列 = 配置 / 行键 / 原因，行 = 结构化 issues（前 5 条）。
- *
- * 通用构造器：把一批 `validation_issue` 转成 `kind=table` 的确定性视图。当前生产链路没有
- * 调用者（异步作业冲突上报随 AI 导入场景一起移除），保留为结果视图契约的构造/测试入口；
- * 未来任何"异步发现问题、在检出点补视图"的场景可复用。
- * 后端契约模型仍是口径权威（上限 / 消毒 / 降级判据两侧同值）。
- */
-function publishConflictRows(issues: readonly PublishConflictIssue[]): Array<Record<string, unknown>> {
-    return issues.slice(0, PUBLISH_CONFLICT_SHOWN_ROWS).map((issue) => ({
-        defCode: sanitizeResultViewText(issue.defCode),
-        rowKey: sanitizeResultViewText(issue.rowKey ?? '-') || '-',
-        message: sanitizeResultViewText(issue.message)
-    }))
-}
-
-function publishConflictColumns(): ResultViewColumn[] {
-    return [
-        {
-            key: 'defCode',
-            type: 'string',
-            label: labelOrNull('i18n:resultview.publishConflict.col.defCode') ?? undefined,
-            width: 4
-        },
-        {
-            key: 'rowKey',
-            type: 'string',
-            label: labelOrNull('i18n:resultview.publishConflict.col.rowKey') ?? undefined,
-            width: 3
-        },
-        {
-            key: 'message',
-            type: 'string',
-            label: labelOrNull('i18n:resultview.publishConflict.col.message') ?? undefined,
-            width: 5
-        }
-    ]
-}
-
-export function buildPublishConflictView(input: {
-    id: string
-    issues: PublishConflictIssue[]
-    total: number
-}): ResultView {
-    const shown = publishConflictRows(input.issues)
-    const totalRows = Math.max(input.total, input.issues.length)
-    const truncated = totalRows > shown.length ? {shownRows: shown.length, totalRows} : undefined
-    return {
-        version: RESULTVIEW_VERSION,
-        id: input.id,
-        revision: 1,
-        kind: 'table',
-        title: labelOrNull('i18n:resultview.publishConflict.title') ?? undefined,
-        status: truncated ? 'partial' : 'ok',
-        data: {inline: {rows: shown}},
-        columns: publishConflictColumns(),
-        a11y: {label: 'i18n:resultview.publishConflict.label', role: 'table'},
-        fallback: {text: 'i18n:resultview.publishConflict.fallback', format: 'plain'},
-        meta: {
-            catalogId: RESULTVIEW_CATALOG_ID,
-            source: 'validation_issue',
-            ...(truncated ? {truncated} : {})
-        }
-    }
 }
