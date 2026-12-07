@@ -39,52 +39,51 @@ import java.util.List;
 @RequiredArgsConstructor
 public class SeedLock {
 
-	/**
-	 * 种子单飞的锁名（{@code app_lock.lock_name}）。
-	 */
-	public static final String SEED_LOCK = "seed";
+    /**
+     * 种子单飞的锁名（{@code app_lock.lock_name}）。
+     */
+    public static final String SEED_LOCK = "seed";
 
-	private static final String HOLDER = holder();
+    private static final String HOLDER = holder();
 
-	private final JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbcTemplate;
 
-	/**
-	 * 在调用方事务内抢 {@code app_lock.lock_name} 的行锁；抢到后清点持有者，返回即代表进入临界区。
-	 *
-	 * @param lockName 锁名（当前只有 {@link #SEED_LOCK}）
-	 * @throws IllegalStateException 不在事务内，或锁行不存在（当前空库基线未应用）
-	 */
-	public void lock(String lockName) {
-		if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-			throw new IllegalStateException("SeedLock must be called within a transaction (" + lockName + "): "
-					+ "autocommit releases the FOR UPDATE lock when the statement ends, leaving the operation unprotected");
-		}
-		List<String> rows = this.jdbcTemplate.queryForList(
-				"SELECT lock_name FROM app_lock WHERE lock_name = ? FOR UPDATE", String.class, lockName);
-		if (rows.isEmpty()) {
-			throw new IllegalStateException("app_lock row '" + lockName + "' is missing; the V1__schema baseline has not been applied "
-					+ "(H2: classpath:db/migration; PostgreSQL: classpath:db/postgresql), so seed single-flight cannot be enforced");
-		}
-		this.jdbcTemplate.update(
-				"UPDATE app_lock SET holder = ?, acquired_at = CURRENT_TIMESTAMP WHERE lock_name = ?",
-				HOLDER, lockName);
-		log.info("Seed single-flight lock acquired lockName={} holder={}", lockName, HOLDER);
-	}
+    /**
+     * 在调用方事务内抢 {@code app_lock.lock_name} 的行锁；抢到后清点持有者，返回即代表进入临界区。
+     *
+     * @param lockName 锁名（当前只有 {@link #SEED_LOCK}）
+     * @throws IllegalStateException 不在事务内，或锁行不存在（当前空库基线未应用）
+     */
+    public void lock(String lockName) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("SeedLock must be called within a transaction (" + lockName + "): "
+                    + "autocommit releases the FOR UPDATE lock when the statement ends, leaving the operation unprotected");
+        }
+        List<String> rows = this.jdbcTemplate.queryForList(
+                "SELECT lock_name FROM app_lock WHERE lock_name = ? FOR UPDATE", String.class, lockName);
+        if (rows.isEmpty()) {
+            throw new IllegalStateException("app_lock row '" + lockName + "' is missing; the V1__schema baseline has not been applied "
+                    + "(H2: classpath:db/migration; PostgreSQL: classpath:db/postgresql), so seed single-flight cannot be enforced");
+        }
+        this.jdbcTemplate.update(
+                "UPDATE app_lock SET holder = ?, acquired_at = CURRENT_TIMESTAMP WHERE lock_name = ?",
+                HOLDER, lockName);
+        log.info("Seed single-flight lock acquired lockName={} holder={}", lockName, HOLDER);
+    }
 
-	/**
-	 * 持有者标识（pid@host）：只进 app_lock.holder 与日志，用于回答"这轮种子是哪台播的"。
-	 */
-	private static String holder() {
-		try {
-			String name = ManagementFactory.getRuntimeMXBean().getName();
-			if (StringUtils.isNotBlank(name)) {
-				return StringUtils.left(name, 128);
-			}
-		}
-		catch (RuntimeException ignored) {
-			// 取不到就用固定占位（holder 只作观测，不参与判定）
-		}
-		return "unknown";
-	}
+    /**
+     * 持有者标识（pid@host）：只进 app_lock.holder 与日志，用于回答"这轮种子是哪台播的"。
+     */
+    private static String holder() {
+        try {
+            String name = ManagementFactory.getRuntimeMXBean().getName();
+            if (StringUtils.isNotBlank(name)) {
+                return StringUtils.left(name, 128);
+            }
+        } catch (RuntimeException ignored) {
+            // 取不到就用固定占位（holder 只作观测，不参与判定）
+        }
+        return "unknown";
+    }
 
 }

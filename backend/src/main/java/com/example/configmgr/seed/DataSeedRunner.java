@@ -18,7 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 @Slf4j
 @Component
@@ -106,12 +109,39 @@ public class DataSeedRunner implements ApplicationRunner {
     }
 
     private boolean isBusinessRowsComplete() {
-        List<ConfigDataRow> missing = HtaxBusinessData.rows().stream()
-                .filter(row -> this.dataRowRepository.findRow(row.getDefCode(), row.getScopeType(),
-                        row.getScopeKey(), row.getRowKey()).isEmpty())
+        List<ConfigDataRow> expected = HtaxBusinessData.rows();
+        List<String> defCodes = expected.stream().map(ConfigDataRow::getDefCode).distinct().toList();
+        List<String> scopeTypes = expected.stream().map(ConfigDataRow::getScopeType).distinct().toList();
+        List<String> scopeKeys = expected.stream().map(ConfigDataRow::getScopeKey)
+                .filter(Objects::nonNull).distinct().toList();
+        boolean hasNullScopeKey = expected.stream().anyMatch(row -> row.getScopeKey() == null);
+        Set<RowIdentity> present = new HashSet<>();
+        if (hasNullScopeKey) {
+            for (ConfigDataRow row : this.dataRowRepository
+                    .findByDefCodeInAndScopeTypeInAndScopeKeyIsNull(defCodes, scopeTypes)) {
+                present.add(RowIdentity.of(row));
+            }
+        }
+        if (!scopeKeys.isEmpty()) {
+            for (ConfigDataRow row : this.dataRowRepository
+                    .findByDefCodeInAndScopeTypeInAndScopeKeyIn(defCodes, scopeTypes, scopeKeys)) {
+                present.add(RowIdentity.of(row));
+            }
+        }
+        List<ConfigDataRow> missing = expected.stream()
+                .filter(row -> !present.contains(RowIdentity.of(row)))
                 .toList();
-        this.dataRowRepository.saveAll(missing);
+        if (!missing.isEmpty()) {
+            this.dataRowRepository.saveAll(missing);
+        }
         return missing.isEmpty();
+    }
+
+    private record RowIdentity(String defCode, String scopeType, String scopeKey, String rowKey) {
+
+        private static RowIdentity of(ConfigDataRow row) {
+            return new RowIdentity(row.getDefCode(), row.getScopeType(), row.getScopeKey(), row.getRowKey());
+        }
     }
 
     private Region region(String code, String name) {

@@ -7,14 +7,15 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
 public interface ConfigDataRowRepository extends JpaRepository<ConfigDataRow, Long> {
 
     /**
-     * 注意：scope_key 在 GLOBAL 级为 NULL，派生查询的 "=" 无法匹配 NULL，
-     * 因此所有带 scopeKey 的查询都用下面的 null-safe JPQL 实现。
+     * 注意：scope_key 在 GLOBAL 级为 NULL，派生查询的 "=" 无法匹配 NULL。
+     * 单行查询使用下面的 null-safe JPQL；批量查询按非空 IN 与 IsNull 分开。
      */
     @Query("SELECT r FROM ConfigDataRow r WHERE r.defCode = :defCode AND r.scopeType = :scopeType "
             + "AND ((:scopeKey IS NULL AND r.scopeKey IS NULL) OR r.scopeKey = :scopeKey) "
@@ -23,6 +24,18 @@ public interface ConfigDataRowRepository extends JpaRepository<ConfigDataRow, Lo
                                     @Param("scopeType") String scopeType,
                                     @Param("scopeKey") String scopeKey,
                                     @Param("rowKey") String rowKey);
+
+    /**
+     * 批量读取一批定义在指定 scopeType 与非空 scopeKey 集合下的行。
+     */
+    List<ConfigDataRow> findByDefCodeInAndScopeTypeInAndScopeKeyIn(
+            Collection<String> defCodes, Collection<String> scopeTypes, Collection<String> scopeKeys);
+
+    /**
+     * 批量读取一批定义在指定 scopeType 且 scopeKey 为 NULL（GLOBAL）的行。
+     */
+    List<ConfigDataRow> findByDefCodeInAndScopeTypeInAndScopeKeyIsNull(
+            Collection<String> defCodes, Collection<String> scopeTypes);
 
     @Query("SELECT r FROM ConfigDataRow r WHERE r.defCode = :defCode AND r.scopeType = :scopeType "
             + "AND ((:scopeKey IS NULL AND r.scopeKey IS NULL) OR r.scopeKey = :scopeKey) "
