@@ -33398,6 +33398,57 @@
           "reason": "K3 APPROVED、DeepSeek APPROVED；12 hunks 与 diff SHA-256 44d9a585… 一致，Reformat 后 13 hunks；4 RED→GREEN + 3 回归沿用未重跑；暂存行与 judgedJobIds 顺序保持；backend test-compile exit 0；真实 Redis/Cluster/多实例/成功路径共享状态 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:cc1764552c078cdc2fc6447f9fc554f7f83329eba9a112183441b93f20ae1b5f",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AGENTS.md 新增段（+2 行）：每片施工报告必须设置独立的“功能逻辑变化清单”；凡输入校验、对外文案、状态机、异常类型/出口、重试、超时、并发、锁、事务、TTL、Redis 脚本、数据库访问、API/JSON 契约或前端交互发生变化，都必须逐项写明变更前行为→变更后行为、修改理由、保持不变的正常路径与直接测试证据；没有变化则明确写“无功能逻辑变化”；不得把变化埋入 specChanges、注释或 diff 统计，也不得在有变化时声称纯规范/非功能整改。派给 DeepSeek 与 K3.1 Pro 的复审提示必须显式指向该清单并要求逐项独立核对，主控交付前必须确认清单与实际 diff、ledger 和测试证据一致。该段与既有 specChanges、逐 hunk 与 NOT_RUN 规则一致，未修改其他正文。文档-only 变更，无需代码编译或测试；真实执行行为 NOT_RUN。",
+      "reviewedAt": "2026-12-07T23:41:37+08:00",
+      "reviewer": "Kimi Code Desktop（主控）静态逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 新增每片施工报告必须提供独立“功能逻辑变化清单”的强制要求。",
+          "reason": "避免功能逻辑变化被 specChanges、注释或 diff 统计掩盖，或把有行为变化的整改误称为纯规范/非功能。",
+          "impact": "后续每片施工报告须逐项列出变化前→后、理由、不变正常路径与直接测试证据，无变化明确声明；DeepSeek/K3.1 Pro 复审提示须指向该清单逐项核对，主控交付前确认清单与 diff、ledger、测试证据一致。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增功能逻辑变化清单要求段，未改子智能体绝对路径、调度、独立审查或施工规则。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及依赖、Commons/Guava/Spring 或前端工具链。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及 Java 代码、方法规模、Nullness 或 JSON 形态。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及日志、异常或对外错误文案。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及 ToC 文案、卡片或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及 API/SSE/Redis/并发或状态机。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未涉及 UTF-8、帧切分或字素处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "新增清单把输入校验、文案、状态机、异常出口、重试/超时/并发/锁/事务/TTL/脚本/DB/API/前端交互的变化与直接证据显式化，要求双审逐项核对；强化现有逐 hunk 与证据真实性门禁，未改其结构。"
+        }
+      }
     }
   ]
 }
