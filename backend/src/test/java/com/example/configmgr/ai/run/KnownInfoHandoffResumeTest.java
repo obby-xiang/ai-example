@@ -93,7 +93,7 @@ class KnownInfoHandoffResumeTest {
 
 	private static final String CALL_NAVIGATE = "call-navigate";
 
-	private static final String DEF_FORM = DefinitionSelectionForm.toolCallId(TASK_ID);
+	private static final String DEF_FORM = DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID);
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
@@ -299,7 +299,7 @@ class KnownInfoHandoffResumeTest {
 	private void assertDefinitionFormParked(String... expectedDefaults) {
 		PendingToolCall form = this.store.pending(RUN_ID, DEF_FORM);
 		assertThat(form).as("已知配置仍必须显示可编辑选择卡").isNotNull();
-		assertThat(form.getToolCallId()).isEqualTo("host-def-form-" + TASK_ID);
+		assertThat(form.getToolCallId()).isEqualTo(DEF_FORM);
 		assertThat(form.getName()).isEqualTo(GenerativeFormRules.TOOL_NAME);
 		try {
 			com.fasterxml.jackson.databind.JsonNode args = this.mapper.readTree(form.getArguments());

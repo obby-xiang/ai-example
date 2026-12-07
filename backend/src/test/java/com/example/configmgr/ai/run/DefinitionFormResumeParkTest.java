@@ -26,12 +26,23 @@ import com.example.configmgr.ai.tool.ToolCategory;
 import com.example.configmgr.ai.tool.ToolChannel;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskItem;
+import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.ai.gate.ToolPreflightService;
+import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -41,6 +52,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -107,7 +119,11 @@ class DefinitionFormResumeParkTest {
 
 	private static final String CALL_SELECT = "call-select";
 
-	private static final String CALL_FORM = DefinitionSelectionForm.toolCallId(NEW_TASK_ID);
+	private static final String CALL_FORM = DefinitionSelectionForm.toolCallId(RUN_ID, NEW_TASK_ID);
+
+	private static final String PRIOR_FORM_ID = "host-def-form-prior-run-" + NEW_TASK_ID;
+
+	private static final String PRIOR_RESULT = "{\"ok\":false,\"outcome\":\"cancelled\",\"message\":\"prior\"}";
 
 	private InMemoryRunStore store = new InMemoryRunStore();
 
@@ -157,6 +173,10 @@ class DefinitionFormResumeParkTest {
 
 	private ExportStartForm exportStartForm;
 
+	private ConfirmGate gate;
+
+	private DefinitionSelectionForm selectionForm;
+
 	private RequestContextUtils.SafeCloseable identity;
 
 	@BeforeEach
@@ -204,11 +224,13 @@ class DefinitionFormResumeParkTest {
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
 				this.beacon, List.of(new GenerativeFormGuard(() -> List.of())));
+		this.gate = gate;
 		this.exportStartForm = mock(ExportStartForm.class);
 		when(this.exportStartForm.parkAfterSubmittedSelection(anyString(), any(), anyList(), any()))
 				.thenReturn(ExportStartForm.ParkResult.PARKED);
 		DefinitionSelectionForm selectionForm = new DefinitionSelectionForm(this.store, this.registry, gate,
 				this.codec, this.properties, this.catalog);
+		this.selectionForm = selectionForm;
 		selectionForm.setExportStartForm(this.exportStartForm);
 		this.service.setDefinitionSelectionForm(selectionForm);
 		// 条件表在真实链路上是同一次交棒前的最后一个宿主动作；桩只回答"该不该挂起"，候选用例不在本类。
@@ -579,6 +601,182 @@ class DefinitionFormResumeParkTest {
 		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), eq(this.emitter));
 	}
 
+	// ── ⑦ 真实终态配对：取消重发卡 / 提交后拒绝筛选 ─────────────────────────
+
+	@Test
+	void cancelledReissuedCardUsesRealTerminalPairing() {
+		this.store.setDeepCopyPending(true);
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		seedCreatedTask(NEW_TASK_ID);
+		seedSuspendedRun(List.of(navigateEntry(NEW_TASK_ID)), "重新打开", exportSelectionContext());
+		seedPriorRunPair();
+
+		this.service.resume(RUN_ID);
+		assertThat(this.store.pending(RUN_ID, CALL_FORM)).isNotNull();
+		assertThat(this.store.pending(RUN_ID, CALL_FORM).getStatus()).isEqualTo(PendingToolCall.PENDING);
+
+		ConfirmGate.Submission cancelled = this.gate.submitFrontendResult(RUN_ID, CALL_FORM, "", "unit-test", true, null, null);
+		assertThat(cancelled.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		assertThat(this.store.pending(RUN_ID, CALL_FORM).getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
+		assertThat(this.store.pending(RUN_ID, CALL_FORM).effectiveOutcome()).isEqualTo(ToolOutcome.CANCELLED);
+		assertThat(this.store.pending(RUN_ID, CALL_FORM).isExecuted()).isFalse();
+
+		terminalCancel();
+		RunSnapshot terminal = this.store.get(RUN_ID);
+		assertThat(terminal.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		List<Message> history = this.codec.deserializeAll(terminal.getMessageJson());
+		assertExactlyOnePair(history, CALL_FORM);
+		assertResponseOutcome(history, CALL_FORM, ToolOutcome.CANCELLED.wire(), ToolOutcome.CODE_FRONTEND_CANCELLED);
+		assertPriorPairUnchanged(history);
+		assertStrictlyPaired(history);
+		assertNoStopped(history);
+	}
+
+	@Test
+	void submittedSelectionThenRejectedFilterUsesRealResumeAndTerminalPairing() {
+		this.store.setDeepCopyPending(true);
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		seedCreatedTask(NEW_TASK_ID);
+		installRealExportStartForm();
+		seedSuspendedRun(List.of(formEntry(PendingToolCall.FRONTEND_RESULT,
+				"{\"defCodes\":[\"CURRENCY\"]}", ToolOutcome.OK.wire())), "选择配置", exportSelectionContext());
+		seedPriorRunPair();
+
+		this.service.resume(RUN_ID);
+		assertThat(this.store.pending(RUN_ID, CALL_FORM).getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
+		assertThat(this.store.pending(RUN_ID, CALL_FORM).effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+		assertThat(this.store.pending(RUN_ID, CALL_FORM).isExecuted()).isFalse();
+		String launchId = ExportStartForm.toolCallId(RUN_ID, NEW_TASK_ID);
+		PendingToolCall launch = this.store.pending(RUN_ID, launchId);
+		assertThat(launch).isNotNull();
+		assertThat(launch.getStatus()).isEqualTo(PendingToolCall.PENDING);
+
+		ConfirmGate.Submission rejected = this.gate.submitDecision(RUN_ID, launchId, false, "unit-test reject");
+		assertThat(rejected.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		assertThat(this.store.pending(RUN_ID, launchId).getStatus()).isEqualTo(PendingToolCall.REJECTED);
+		assertThat(this.store.pending(RUN_ID, launchId).effectiveOutcome()).isEqualTo(ToolOutcome.REJECTED);
+		assertThat(this.store.pending(RUN_ID, launchId).isExecuted()).isFalse();
+
+		terminalCancel();
+		RunSnapshot terminal = this.store.get(RUN_ID);
+		assertThat(terminal.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		List<Message> history = this.codec.deserializeAll(terminal.getMessageJson());
+		assertExactlyOnePair(history, CALL_FORM);
+		assertExactlyOnePair(history, launchId);
+		assertResponseOutcome(history, CALL_FORM, ToolOutcome.OK.wire(), null);
+		assertResponseOutcome(history, launchId, ToolOutcome.REJECTED.wire(), ToolOutcome.CODE_REJECTED);
+		assertPriorPairUnchanged(history);
+		assertStrictlyPaired(history);
+		assertNoStopped(history);
+	}
+
+	private static AiContext exportSelectionContext() {
+		return AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE",
+				Map.of("pageId", "export", "selectionSynced", true));
+	}
+
+	private void seedPriorRunPair() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		AssistantMessage priorAssistant = AssistantMessage.builder().content("").toolCalls(List.of(
+				new AssistantMessage.ToolCall(PRIOR_FORM_ID, "function", GenerativeFormRules.TOOL_NAME, "{}"))).build();
+		ToolResponseMessage priorResponse = ToolResponseMessage.builder().responses(List.of(
+				new ToolResponseMessage.ToolResponse(PRIOR_FORM_ID, GenerativeFormRules.TOOL_NAME,
+						PRIOR_RESULT))).build();
+		snapshot.setMessageJson(this.codec.serializeAll(List.of(
+				new SystemMessage(SYSTEM_TEXT), new UserMessage("之前的任务"), priorAssistant, priorResponse,
+				new UserMessage("当前任务"))));
+		this.store.save(snapshot);
+	}
+
+	private void terminalCancel() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		ResilientChatService chat = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+				this.codec, this.store, this.registry, mock(ToolRegistry.class), mock(ContextBuilder.class),
+				mock(AiSessionService.class), this.properties, this.cancellations, this.beacon,
+				mock(ScheduledExecutorService.class));
+		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
+				snapshot, "", false);
+	}
+
+	private static void assertExactlyOnePair(List<Message> history, String toolCallId) {
+		int assistantIndex = -1;
+		int responseIndex = -1;
+		for (int i = 0; i < history.size(); i++) {
+			Message message = history.get(i);
+			if (message instanceof AssistantMessage assistant
+					&& assistant.getToolCalls().stream().anyMatch(call -> toolCallId.equals(call.id()))) {
+				assertThat(assistantIndex).as("assistant for " + toolCallId + " must be unique").isEqualTo(-1);
+				assistantIndex = i;
+			}
+			if (message instanceof ToolResponseMessage toolResponse
+					&& toolResponse.getResponses().stream().anyMatch(response -> toolCallId.equals(response.id()))) {
+				assertThat(responseIndex).as("response for " + toolCallId + " must be unique").isEqualTo(-1);
+				responseIndex = i;
+			}
+		}
+		assertThat(assistantIndex).as("assistant for " + toolCallId).isGreaterThanOrEqualTo(0);
+		assertThat(responseIndex).as("response for " + toolCallId).isEqualTo(assistantIndex + 1);
+	}
+
+	private static void assertPriorPairUnchanged(List<Message> history) {
+		assertExactlyOnePair(history, PRIOR_FORM_ID);
+		ToolResponseMessage.ToolResponse response = responseFor(history, PRIOR_FORM_ID);
+		assertThat(response.responseData()).isEqualTo(PRIOR_RESULT);
+	}
+
+	private static void assertResponseOutcome(List<Message> history, String toolCallId, String outcome,
+			String expectedCode) {
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(responseFor(history, toolCallId).responseData());
+		assertThat(envelope).as("tool response envelope for " + toolCallId).isNotNull();
+		assertThat(envelope.outcome()).isEqualTo(outcome);
+		if (expectedCode != null) {
+			assertThat(envelope.code()).isEqualTo(expectedCode);
+		}
+	}
+
+	private static ToolResponseMessage.ToolResponse responseFor(List<Message> history, String toolCallId) {
+		return history.stream().filter(ToolResponseMessage.class::isInstance)
+				.map(ToolResponseMessage.class::cast)
+				.flatMap(message -> message.getResponses().stream())
+				.filter(response -> toolCallId.equals(response.id()))
+				.findFirst()
+				.orElseThrow();
+	}
+
+	private static void assertStrictlyPaired(List<Message> history) {
+		java.util.Set<String> declared = null;
+		java.util.Set<String> allCalls = new java.util.LinkedHashSet<>();
+		java.util.Set<String> allResponses = new java.util.LinkedHashSet<>();
+		for (Message message : history) {
+			if (message instanceof AssistantMessage assistant) {
+				java.util.Set<String> calls = new java.util.LinkedHashSet<>();
+				for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+					assertThat(allCalls.add(call.id())).as("duplicate tool call: " + call.id()).isTrue();
+					calls.add(call.id());
+				}
+				declared = calls;
+			} else if (message instanceof ToolResponseMessage toolResponse) {
+				for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
+					assertThat(allResponses.add(response.id())).as("duplicate tool response: " + response.id())
+							.isTrue();
+					assertThat(declared).as("tool response must follow its declaring assistant: " + response.id())
+							.contains(response.id());
+				}
+			} else if (message instanceof UserMessage || message instanceof SystemMessage) {
+				declared = null;
+			}
+		}
+		assertThat(allResponses).as("every tool call needs exactly one response").containsExactlyInAnyOrderElementsOf(allCalls);
+	}
+
+	private static void assertNoStopped(List<Message> history) {
+		for (Message message : history) {
+			if (message instanceof AssistantMessage assistant && assistant.getMetadata() != null) {
+				assertThat(assistant.getMetadata().get("stopped")).isNotEqualTo(Boolean.TRUE);
+			}
+		}
+	}
+
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
 
 	private static final String SYSTEM_TEXT = "PERSONA 行\n\n## 当前工作区状态\n<workspace_state>\n页面：任务中心\n"
@@ -597,6 +795,39 @@ class DefinitionFormResumeParkTest {
 				"{\"type\":\"EXPORT\"}", PendingToolCall.KIND_CONFIRM, PendingToolCall.EXECUTED, ToolOutcome.OK.wire());
 		createTask.setResultText("已创建导出任务 #" + taskId + "（当前步骤：SELECT_DEFS）");
 		this.store.appendLedger(RUN_ID, createTask, createTask.getResultText());
+	}
+
+	private void installRealExportStartForm() {
+		JobService jobService = mock(JobService.class);
+		ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
+				mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+		ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterSchemaService(schemaService);
+		preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemaService,
+				mock(ExportFilterOptionService.class)));
+		preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
+		preflight.setExportFilterDraftStore(draftStore);
+		when(schemaService.schemaFor(anyString())).thenReturn(List.of());
+		when(draftStore.write(anyString(), anyString(), anyList())).thenAnswer(invocation ->
+				new ExportFilterDraftStore.Draft(invocation.getArgument(2), 1L));
+		when(this.taskService.selectDefs(eq(NEW_TASK_ID), anyList())).thenAnswer(invocation -> {
+			List<String> codes = invocation.getArgument(1);
+			Task selected = task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE);
+			List<TaskItem> items = new ArrayList<>();
+			for (String code : codes) {
+				TaskItem item = new TaskItem();
+				item.setTaskId(NEW_TASK_ID);
+				item.setDefCode(code);
+				items.add(item);
+			}
+			selected.setItems(items);
+			this.taskState.set(selected);
+			return selected;
+		});
+		when(jobService.findTask(NEW_TASK_ID)).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get()));
+		this.selectionForm.setExportStartForm(new ExportStartForm(this.store, this.registry, this.gate,
+				this.codec, this.properties, this.taskService, jobService, preflight));
 	}
 
 	private void seedSuspendedRun(List<PendingToolCall> inFlight, String userMessage) {
