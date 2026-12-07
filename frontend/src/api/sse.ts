@@ -755,14 +755,19 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
       }
       return { status: response.status, preparing: null }
     }
-    // 200 = 就绪（`ready=true` 的轻量 JSON）：读 `status` 判 park（SUSPENDED ⇒ 服务端会 park 收流），
-    // 读完即收流，不留挂起的响应体。非 JSON 应答（中间层 / 旧端点 / 无 content-type）一律按
-    // "未证明 park" 处理 —— 绝不为了一个可选判据去读一条可能是事件流的响应体。
+    // 200 = 就绪（`ready=true` 的轻量 JSON）：读 `status` 判 park（SUSPENDED ⇒ 服务端会 park 收流）。
+    // `jsonReadSucceeded` 只在 `await response.json()` 成功后置真：成功消费的 body 已被锁定，
+    // 再 cancel 会稳定抛 `TypeError: Cannot cancel a locked stream`；非 JSON 与 JSON 解析失败
+    // 都保留原有的收流尝试（解析失败时 body 可能已锁，由下面的既有 try/catch 记录并忽略）。
+    // 非 JSON 应答（中间层 / 旧端点 / 无 content-type）一律按 "未证明 park" 处理 ——
+    // 绝不为了一个可选判据去读一条可能是事件流的响应体。
     let terminalFacts: AuthoritativeTerminalFacts = {}
+    let jsonReadSucceeded = false
     const contentType = response.headers.get('content-type') ?? ''
     if (contentType.includes('application/json')) {
       try {
         const body = await response.json() as Record<string, unknown> | null
+        jsonReadSucceeded = true
         if (body) {
           const text = (key: string): string | null => typeof body[key] === 'string' && body[key] !== '' ? body[key] as string : null
           const flag = (key: string): boolean | undefined => typeof body[key] === 'boolean' ? body[key] as boolean : undefined
@@ -782,11 +787,13 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
         terminalFacts = {}
       }
     }
-    try {
-      await response.body?.cancel()
-    } catch (error) {
-        logCaughtError(error, 'api/sse.ts:756')
-      // 已关闭 / 不可取消：忽略
+    if (!jsonReadSucceeded) {
+      try {
+        await response.body?.cancel()
+      } catch (error) {
+          logCaughtError(error, 'api/sse.ts:756')
+        // 已关闭 / 不可取消：忽略
+      }
     }
     return { status: response.status, preparing: null, ...terminalFacts }
   } catch (error) {

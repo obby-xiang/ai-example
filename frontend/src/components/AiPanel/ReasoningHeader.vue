@@ -43,7 +43,7 @@ onBeforeUnmount(stopTicker)
 
 const elapsedSeconds = computed(() => {
   const elapsed = reasoningElapsedMs(props.part, nowMs.value)
-  return elapsed === null ? null : Math.max(0, Math.ceil(elapsed / 1000))
+  return elapsed === null ? null : Math.max(1, Math.ceil(elapsed / 1000))
 })
 
 const timerText = computed(() => {

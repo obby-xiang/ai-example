@@ -110,6 +110,62 @@ describe('M08 · 探测端点与请求头', () => {
   })
 })
 
+describe('M08 · 200 JSON 读取后不再取消已锁 body', () => {
+  it('成功读取 JSON 后不对 body 调 cancel（body.locked=true 不触发 TypeError）', async () => {
+    const cancel = vi.fn()
+    const response = {
+      status: 200,
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      body: { locked: true, cancel },
+      json: async () => ({ ready: true, preparing: false, runId: 'run-locked', status: 'RUNNING' })
+    } as unknown as Response
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response))
+
+    const probe = await probeReattach('run-locked')
+
+    expect(probe.status).toBe(200)
+    expect(probe.snapshotStatus).toBe('RUNNING')
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it('非 JSON 的 200 响应仍取消未消费的 body', async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined)
+    const json = vi.fn()
+    const response = {
+      status: 200,
+      headers: new Headers({ 'Content-Type': 'text/plain' }),
+      body: { locked: false, cancel },
+      json
+    } as unknown as Response
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response))
+
+    const probe = await probeReattach('run-plain')
+
+    expect(probe.status).toBe(200)
+    expect(probe.preparing).toBeNull()
+    expect(json).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('JSON 解析失败仍 cancel 一次，按未证明 park 返回', async () => {
+    const cancel = vi.fn().mockRejectedValue(new TypeError('Cannot cancel a locked stream'))
+    const response = {
+      status: 200,
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      body: { locked: true, cancel },
+      json: async () => { throw new SyntaxError('Unexpected token') }
+    } as unknown as Response
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response))
+
+    const probe = await probeReattach('run-broken-json')
+
+    expect(probe.status).toBe(200)
+    expect(probe.preparing).toBeNull()
+    expect(probe.snapshotStatus).toBeUndefined()
+    expect(cancel).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('M08 · 探测不得推迟退避（C1：通告只随真实重连）', () => {
   it('探测挂起时首次重连仍在 1s 到点开第二条连接，且通告在到点时才发', async () => {
     installHangingProbe()
