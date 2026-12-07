@@ -175,8 +175,9 @@ http.interceptors.response.use(
       if (!body.success) {
         return Promise.reject(new ApiError(body.message ?? translate('api.error.request'), resp.status, body.code ?? String(resp.status), body))
       }
-      // 信封已拆：调用方拿到的即 data
-      return { ...resp, data: body.data } as unknown as typeof resp
+      // 信封已拆：调用方拿到的即 data；原地改 data 保留 AxiosResponse 语义
+      resp.data = body.data
+      return resp
     }
     return resp
   },
@@ -213,9 +214,9 @@ export async function getBlob(url: string, config?: AxiosRequestConfig): Promise
   return resp.data as Blob
 }
 
-/** 上传类请求：multipart/form-data。 */
+/** 上传类请求：multipart/form-data（边界由 axios 依据 FormData 自动生成）。 */
 export async function upload<T>(url: string, form: FormData): Promise<T> {
-  const resp = await http.post(url, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+  const resp = await http.post(url, form)
   return resp.data as T
 }
 

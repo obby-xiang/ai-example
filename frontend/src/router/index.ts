@@ -1,5 +1,6 @@
 /**
- * 路由：五页齐备（FR-1.1 任务中心 / 导出向导 / 导入向导 / 配置定义 / 数据浏览）。
+ * 路由：业务五页（FR-1.1 任务中心 / 导出向导 / 导入向导 / 配置定义 / 数据浏览）
+ * 加 AI 设置与反馈两页。
  *
  * 裁剪性（ADR-10 回归用例）：隐藏 AI 栏后全部业务功能仍可用 —— 路由与页面
  * 都不依赖 AiPanel 的挂载（AI 侧只经由 stores/workspace 的窄接口联动）。
@@ -74,7 +75,8 @@ const router = createRouter({
 
 /**
  * 文档标题跟随路由 + 语言：title 以 `meta.titleKey` 存 key（不存译文），
- * 切换语言后由本钩子重算 —— 否则标题会停留在进入页面时的语言。
+ * `afterEach` 在路由切换时调用；`App.vue` 监听语言变化后按当前路由再调用一次，
+ * 否则标题会停留在进入页面时的语言。
  */
 export function applyDocumentTitle(to: { meta: Record<string | number | symbol, unknown> }): void {
   const key = to.meta.titleKey
