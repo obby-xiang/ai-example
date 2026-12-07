@@ -1,6 +1,6 @@
 package com.example.configmgr.common;
 
-import com.example.configmgr.common.ErrorCodes;
+import lombok.NonNull;
 
 /**
  * 业务对象不存在（HTTP 404）。默认携带机器可读码 {@value #DEFAULT_CODE}；
@@ -19,7 +19,7 @@ public class ResourceNotFoundException extends RuntimeException {
         this(DEFAULT_CODE, message);
     }
 
-    public ResourceNotFoundException(String code, String message) {
+    public ResourceNotFoundException(@NonNull String code, @NonNull String message) {
         super(message);
         this.code = code;
     }

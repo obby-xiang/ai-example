@@ -29885,6 +29885,61 @@
           "reason": "K3 agent-1509 Spec✅/Approved；TDD 逐单方法 RED→GREEN：ConfirmGateLeaseTest#parkExitReleasesTheCreatorHandleAndTheDecisionAcquiresANewEpoch、#parkExitReleaseFailureFailsClosed、#parkExitFailsClosedWhenTheCreatorHandleIsGoneButTheWaiterStillOwnsCreation、FirstTurnDriveOwnershipTest#lateFirstTurnReleaseAfterHandoffDoesNotStopOrDeleteTheNewDriversLease；状态序列回归锁 #firstTurnReleaseInsideTheParkWindowStillLeavesAFreshEpochForTheDecision、#parkExitDoesNotTouchAValidLeaseHeldByAnotherInstance；G1、取消释放、C1 超时交棒、首轮终态、首轮取消、ParkExitRace 两方法逐条单独 PASS；续租两拍 renewCalls=before+2、活跃任务 1、Redis freshEpoch|inst-a、TTL=配置值；2 个生产 Java IDEA Reformat ok；-DskipTests test-compile BUILD SUCCESS。真实 Redis、多实例运行时与真实 barrier 交错 NOT_RUN；预存在失败 ConfirmGateLeaseTest#lateReleaseFromTheWaiterDoesNotDeleteTheNewHoldersLease（无 fence tryAcquire）与 ResilientChatServiceParkTest#parkedTurnEndsSilentlyWithoutTerminalFrameOrRetry（缺身份上下文）在改动代码执行前抛出，未修也未作为通过证据。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2208a552c77a02d6ceb4a694a6e2f24c14f98316492da534811224c5240041ec",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 3 个生产文件：ApiResponse 为 success/message/code/args/data 增加显式 @JsonProperty，字段名与改动前 Lombok getter 隐式名逐字一致，原始 JSON 单次出现断言防重复；ConflictException 与 ResourceNotFoundException 构造器 code/message 改用 Lombok @NonNull，null 码从“409/404 缺 code”改为构造期 fail-fast；ResourceNotFoundException 删除同包冗余 ErrorCodes import，of() 文案形状不变。DeepSeek 独立复审最终 APPROVED；K3 agent-1544 Spec✅/Approved；TDD 14 GREEN→4 RED→4 GREEN；3 个生产 Java IDEA Reformat ok；-DskipTests package rc=0；真实 HTTP/容器序列化 NOT_RUN。",
+      "reviewedAt": "2026-12-07T16:57:09+08:00",
+      "reviewer": "K3 agent-1544 独立复核（Spec✅/Approved）；DeepSeek 独立复审 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ApiResponse.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 5 个字段 success/message/code/args/data 各加同值 @JsonProperty；显式名与改动前 Lombok getter 隐式名逐字一致，未改 @Getter/@Setter、@JsonInclude(NON_NULL)、4 个静态工厂和字段可见性；args 注释改为 null 省略，空 Map 仍输出 {}；新增测试断言原始 JSON 属性名只出现一次，防字段与 getter 双写。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ConflictException.java",
+          "status": "checked",
+          "reason": "构造器 code/message 加 Lombok @NonNull；逐 hunk 核对只收紧 null 非法输入，非空路径构造、getCode 与类注释删过程叙述不变；32 处生产 new ConflictException 的 code 均为 ErrorCodes/ToolOutcome 常量、message 为非空字面量或拼接；KbSearchResult 规范构造器把 error 归一为空串。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ResourceNotFoundException.java",
+          "status": "checked",
+          "reason": "删除同包冗余 import；两参构造 code/message 加 @NonNull，单参构造经 this(DEFAULT_CODE,message) 同样受检；DEFAULT_CODE、of() 的 entity + \" not found: \" + id 文案、getCode 未改；独立复核 22 个外部入口、23 个构造点均传业务 id/编码或 ErrorCodes 常量。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖，未改 pom/lock；判空复用项目已有 Lombok @NonNull，JSON 复用 Jackson 注解，未引入第二套判空库、同义工具或集合处理实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "3 个生产 Java 增加显式 @JsonProperty 或 @NonNull；字段名与既有隐式名一致，无重复属性；删除同包冗余 import；未改方法签名、集合返回、首尾访问或 50 行/复杂度边界；3 个生产 Java 已 IDEA Reformat ok 并逐 hunk 复核。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未改日志与统一异常出口；@NonNull 使 null code/message 在异常构造点 fail-fast，不再生成缺 code 的 409/404 信封；NPE 落入既有 500 兜底，未新增吞错、降级或对外技术原文。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端、SSE 帧、卡片、用户文案或 i18n；ApiResponse 字段名保持不变，前端 success/message/code/data 契约不受影响。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API 状态码、SSE 协议、Redis 键/TTL、并发 fence、取消或恢复逻辑；仅响应实体字段名显式化与异常构造参数收紧，正常成功/错误响应状态码与字段集合不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；仅 common 响应注解与异常构造校验。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 独立复审最终 APPROVED；K3 agent-1544 Spec✅/Approved；TDD 逐单 14 GREEN→4 RED→4 GREEN，4 条 @NonNull 非法路径逐单 RED 后仅复跑 4 条 GREEN；3 个生产 Java IDEA Reformat ok；最终 -DskipTests package rc=0；真实 HTTP/容器 JSON 与 Spring 启动 NOT_RUN；全量回归未执行，未作为通过证据。"
+        }
+      }
     }
   ]
 }
