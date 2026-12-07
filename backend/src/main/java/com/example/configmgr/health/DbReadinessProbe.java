@@ -45,7 +45,11 @@ class DbReadinessProbe implements ReadinessProbe {
         long startedAt = System.nanoTime();
         try {
             Integer one = this.jdbcTemplate.queryForObject("SELECT 1", Integer.class);
-            if (one == null || one != 1) {
+            // 先判 null 再拆箱：驱动未返回行时不得因 one != 1 触发 NPE。
+            if (one == null) {
+                return ProbeResult.down("SELECT 1 返回 null");
+            }
+            if (one != 1) {
                 return ProbeResult.down("SELECT 1 返回 " + one);
             }
             return ProbeResult.up("SELECT 1 正常（" + elapsedMs(startedAt) + "ms）");

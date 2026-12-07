@@ -1,6 +1,7 @@
 package com.example.configmgr.health;
 
 import com.example.configmgr.common.LogThrottler;
+import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -8,6 +9,7 @@ import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -43,8 +45,9 @@ import java.util.concurrent.TimeoutException;
  * 因此 {@code threads} 应 ≥ 探针维度数，队列只是吸收抖动。
  *
  * <h2>生命周期</h2>
- * 由 Spring 以 {@code destroyMethod=close} 管理；关闭先 {@code shutdown()} 并在固定上限内等待，
- * 超时或中断才 {@code shutdownNow()}；关闭后 {@link #probe(List)} 不再提交，
+ * 由 Spring 以 {@code destroyMethod=close} 管理；关闭复用 Guava 的
+ * {@code MoreExecutors.shutdownAndAwaitTermination}：在固定总上限内等待，未终止即
+ * {@code shutdownNow()} 并继续等待剩余时间，中断标记会被恢复；关闭后 {@link #probe(List)} 不再提交，
  * 全部维度记 DOWN（端点仍能响应，只是不再宣布就绪）。
  */
 @Slf4j
@@ -60,7 +63,7 @@ public final class ReadinessProbeRunner implements AutoCloseable {
     public static final int DEFAULT_QUEUE_CAPACITY = 8;
 
     /**
-     * 关闭时等待在飞探测收尾的固定上限（秒；超时或中断才强制 shutdownNow）。
+     * 关闭总等待上限（秒）：Guava 先等待一半，未终止即 {@code shutdownNow()} 并再等剩余一半。
      */
     private static final long SHUTDOWN_WAIT_SECONDS = 2L;
 
@@ -115,6 +118,7 @@ public final class ReadinessProbeRunner implements AutoCloseable {
      * @return 与入参同序的结果（每个探针一条）；探针为 {@code null} 时按 DOWN 处理
      */
     public List<Outcome> probe(List<ReadinessProbe> probes) {
+        Objects.requireNonNull(probes, "probes");
         if (probes.isEmpty()) {
             return List.of();
         }
@@ -219,14 +223,9 @@ public final class ReadinessProbeRunner implements AutoCloseable {
 
     @Override
     public void close() {
-        this.executor.shutdown();
-        try {
-            if (!this.executor.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                this.executor.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            this.executor.shutdownNow();
-            Thread.currentThread().interrupt();
+        if (!MoreExecutors.shutdownAndAwaitTermination(this.executor, SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
+            LogThrottler.warn(log, "ReadinessProbeRunner.close",
+                    "Readiness probe executor still running after grace period and forced shutdown");
         }
         if (log.isDebugEnabled()) {
             log.debug("Readiness probe runner closed threads={} queue={}", this.threads, this.queueCapacity);

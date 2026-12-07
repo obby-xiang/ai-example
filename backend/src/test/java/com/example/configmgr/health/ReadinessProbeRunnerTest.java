@@ -121,6 +121,23 @@ class ReadinessProbeRunnerTest {
 				.hasMessageContaining("probe-threads");
 	}
 
+	@Test
+	void nullProbeListIsRejectedExplicitly() {
+		try (ReadinessProbeRunner runner = ReadinessProbeRunner.defaults()) {
+			assertThatThrownBy(() -> runner.probe(null))
+					.as("null 探针列表是装配错误，必须显式失败，不能按“无探针”报告就绪")
+					.isInstanceOf(NullPointerException.class)
+					.hasMessage("probes");
+		}
+	}
+
+	@Test
+	void emptyProbeListReturnsEmptyOutcomes() {
+		try (ReadinessProbeRunner runner = ReadinessProbeRunner.defaults()) {
+			assertThat(runner.probe(List.of())).as("合法的空列表仍是成功的空结果").isEmpty();
+		}
+	}
+
 	// ---------- helpers ----------
 
 	private static ReadinessProbe up(String name) {

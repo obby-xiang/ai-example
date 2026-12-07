@@ -32886,6 +32886,67 @@
           "reason": "K3 APPROVED、DeepSeek APPROVED；140 hunks 与 diff SHA-256 3c8f0ca5… 一致，Reformat 后 127 hunks 且 token 流一致；11 个逐单方法沿用未重跑（9 个现存 XML）；3 个既有失败保留；backend test-compile exit 0；真实 Redis/Cluster/停机 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:892aecc5a3c17b9ef8ab91e3c7e8285aecc3e240781a3ddc1102d598bef62ae5",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B13 的 2 个生产文件 + 1 个测试（8 hunks / +32−12，SHA-256 6cd0f7e2…）：DbReadinessProbe.check 将 one == null || one != 1 展开为先判 null 再拆箱，null 的 DOWN detail 仍为「SELECT 1 返回 null」，非 1/UP 文案、SELECT 1、2s query timeout 与异常只回类名均未改；ReadinessProbeRunner.probe 增加 Objects.requireNonNull(probes, \"probes\")，null 显式 NPE、合法空列表仍返回空结果、null 元素仍按 DOWN，五态与 futures/immediate 索引未改；close 改复用 Guava MoreExecutors.shutdownAndAwaitTermination，总等待仍 2s、未终止半程 shutdownNow、中断标记恢复，false 时经 LogThrottler 记有界 WARN；测试新增 null 列表显式失败与空列表成功两个单方法，未降低既有断言。2 个生产文件 IDEA Reformat 无变化、无 Tab；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；7 个直接单方法证据沿用未重跑（3 个现存 XML，4 个被同类覆盖）；真实 DB/Tomcat/HTTP/LB/长阻塞关闭 NOT_RUN。",
+      "reviewedAt": "2026-12-07T22:33:17+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "DbReadinessProbe.check 对 SELECT 1 的 Integer 结果先判 null 再执行 one != 1，null 走独立 DOWN 分支。",
+          "reason": "显式化空值安全条件，避免后续改写依赖短路顺序而误拆箱。",
+          "impact": "与原 one == null || one != 1 逐分支等价；null detail 仍为「SELECT 1 返回 null」，非 1/UP 文案、SELECT 1、2s 超时与异常只回类名未改；该 null 分支无专测，NOT_RUN。"
+        },
+        {
+          "change": "ReadinessProbeRunner.probe 对 null 探针列表显式 Objects.requireNonNull，close 复用 Guava 有界关闭。",
+          "reason": "null 列表是装配错误，不能返回空结果让 ready=true；手写 shutdown/await/shutdownNow 与既有 Guava 能力重复。",
+          "impact": "null 稳定 NPE；空列表仍成功空结果；关闭总等待 2s、未终止半程强制、中断标记恢复，残留经 WARN 可观测；池参数、五态与端点 200/503/no-store/JSON 形状未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/DbReadinessProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 null 分支显式化与文案；SQL/超时/UP/异常诊断未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessProbeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 null 列表 fail-fast、Guava 关闭、Javadoc/常量注释；五态、池参数、deadline 与关闭后 DOWN 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Guava MoreExecutors.shutdownAndAwaitTermination、LogThrottler 与 Objects；未新增依赖或第二套关闭流程。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "显式 requireNonNull 与 Guava 当前 API；2 个生产文件 IDEA Reformat 无变化、无 Tab，公共签名未改。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "关闭残留经 LogThrottler 有界 WARN；中断标记由 Guava 恢复；null 列表不被包装成空结果成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、结果卡或交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "探针线程池 core=max/ArrayBlockingQueue/AbortPolicy/daemon 与关闭语义未改；健康端点 200/503、no-store 与 JSON 形状未改；真实 DB/Tomcat/LB/长阻塞关闭 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 APPROVED、DeepSeek APPROVED；8 hunks 与 diff SHA-256 6cd0f7e2… 一致；7 个直接单方法沿用未重跑（3 个现存 XML）；DB null 分支无专测；backend test-compile exit 0；真实 DB/Tomcat/HTTP/LB NOT_RUN。"
+        }
+      }
     }
   ]
 }
