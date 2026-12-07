@@ -54,7 +54,7 @@ class UpstreamErrorClassifierTest {
 			"200, UPSTREAM_STREAM_ERROR, false"
 	})
 	void httpStatusDecidesRetryability(int status, String code, boolean retryable) {
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(status), 0);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(status));
 
 		assertThat(outcome.code()).isEqualTo(code);
 		assertThat(outcome.retryable()).isEqualTo(retryable);
@@ -69,7 +69,7 @@ class UpstreamErrorClassifierTest {
 					.getBytes(StandardCharsets.UTF_8),
 				StandardCharsets.UTF_8);
 
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(error, 0);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(error);
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.CONTEXT_OVERFLOW);
 		assertThat(outcome.retryable()).isFalse();
@@ -79,7 +79,7 @@ class UpstreamErrorClassifierTest {
 
 	@Test
 	void rateLimitCarriesRetryAfterSeconds() {
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(429, "2"), 0);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(429, "2"));
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_RATE_LIMITED);
 		assertThat(outcome.retryable()).isTrue();
@@ -88,7 +88,7 @@ class UpstreamErrorClassifierTest {
 
 	@Test
 	void rateLimitWithoutRetryAfterStillRetriesWithNormalBackoff() {
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(429), 0);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(429));
 
 		assertThat(outcome.retryable()).isTrue();
 		assertThat(outcome.retryAfterMillis()).isNull();
@@ -96,14 +96,14 @@ class UpstreamErrorClassifierTest {
 
 	@Test
 	void rateLimitWithUnparseableRetryAfterFallsBackToBackoff() {
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(429, "soon"), 0);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(429, "soon"));
 
 		assertThat(outcome.retryAfterMillis()).isNull();
 	}
 
 	@Test
 	void retryAfterIsIgnoredForServerErrors() {
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(503, "2"), 0);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(http(503, "2"));
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_UNAVAILABLE);
 		assertThat(outcome.retryAfterMillis()).as("本轮只要求 429 遵守 Retry-After").isNull();
@@ -128,7 +128,7 @@ class UpstreamErrorClassifierTest {
 
 	@Test
 	void ioFailureIsNetworkAndRetriesEvenWithoutAnyKnownMessage() {
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(new IOException(), 0);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(new IOException());
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_CONNECTION_BROKEN);
 		assertThat(outcome.retryable()).isTrue();
@@ -137,7 +137,7 @@ class UpstreamErrorClassifierTest {
 	@Test
 	void socketTimeoutIsNetworkEvenThoughItIsAFlavourOfIo() {
 		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
-			.classify(new SocketTimeoutException("Read timed out"), 0);
+			.classify(new SocketTimeoutException("Read timed out"));
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_CONNECTION_BROKEN);
 		assertThat(outcome.retryable()).isTrue();
@@ -146,7 +146,7 @@ class UpstreamErrorClassifierTest {
 	@Test
 	void springClientResourceAccessIsNetwork() {
 		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
-			.classify(new ResourceAccessException("I/O error on POST"), 0);
+			.classify(new ResourceAccessException("I/O error on POST"));
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_CONNECTION_BROKEN);
 		assertThat(outcome.retryable()).isTrue();
@@ -155,7 +155,7 @@ class UpstreamErrorClassifierTest {
 	@Test
 	void wrappedIoFailureIsStillNetwork() {
 		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
-			.classify(new IllegalStateException("stream aborted", new IOException("premature close")), 0);
+			.classify(new IllegalStateException("stream aborted", new IOException("premature close")));
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_CONNECTION_BROKEN);
 		assertThat(outcome.retryable()).isTrue();
@@ -165,7 +165,7 @@ class UpstreamErrorClassifierTest {
 	@ValueSource(strings = { "Connection reset by peer", "Response has been closed", "channel closed", "EOF" })
 	void messageSubstringsAloneDoNotMakeAnErrorRetryable(String message) {
 		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
-			.classify(new IllegalStateException(message), 0);
+			.classify(new IllegalStateException(message));
 
 		assertThat(outcome.code()).as("未识别的异常类型不因 closed/reset 子串而被重试")
 			.isEqualTo(ErrorCodes.UPSTREAM_STREAM_ERROR);
@@ -175,9 +175,9 @@ class UpstreamErrorClassifierTest {
 	@Test
 	void springAiTransientAndNonTransientExceptionsUseTheirDeclaredSemantics() {
 		UpstreamErrorClassifier.Outcome transientOutcome = UpstreamErrorClassifier
-			.classify(new TransientAiException("upstream 503"), 0);
+			.classify(new TransientAiException("upstream 503"));
 		UpstreamErrorClassifier.Outcome nonTransientOutcome = UpstreamErrorClassifier
-			.classify(new NonTransientAiException("upstream 400"), 0);
+			.classify(new NonTransientAiException("upstream 400"));
 
 		assertThat(transientOutcome.code()).isEqualTo(ErrorCodes.UPSTREAM_UNAVAILABLE);
 		assertThat(transientOutcome.retryable()).isTrue();
@@ -188,19 +188,38 @@ class UpstreamErrorClassifierTest {
 	@Test
 	void unknownExceptionIsNotRetried() {
 		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
-			.classify(new IllegalStateException("upstream exploded"), 0);
+			.classify(new IllegalStateException("upstream exploded"));
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_STREAM_ERROR);
 		assertThat(outcome.retryable()).as("只有 408/429/5xx/network 才有界重试").isFalse();
 	}
 
 	@Test
-	void emptyStreamArtifactStillCountsAsIncomplete() {
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
-			.classify(new IllegalStateException("conversationId cannot be null"), 0);
+	void unrelatedIllegalArgumentExceptionBeforeFirstEventIsNotRetried() {
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(
+			new IllegalStateException("request assembly failed",
+				new IllegalArgumentException("invalid model parameter")));
 
-		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_STREAM_INCOMPLETE);
-		assertThat(outcome.retryable()).isTrue();
+		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_STREAM_ERROR);
+		assertThat(outcome.retryable()).isFalse();
+	}
+
+	@Test
+	void emptyStreamArtifactWithoutStructuredViolationIsNotRetried() {
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
+			.classify(new IllegalArgumentException("conversationId cannot be null or empty"));
+
+		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_STREAM_ERROR);
+		assertThat(outcome.retryable()).as("裸 IAE 不能证明空流，不得当作可重试断流").isFalse();
+	}
+
+	@Test
+	void vendorMessageAloneDoesNotClassifyEmptyStream() {
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
+			.classify(new IllegalStateException("conversationId cannot be null"));
+
+		assertThat(outcome.code()).as("上游/库的消息文本不是分类判据").isEqualTo(ErrorCodes.UPSTREAM_STREAM_ERROR);
+		assertThat(outcome.retryable()).isFalse();
 	}
 
 	/**
@@ -229,7 +248,7 @@ class UpstreamErrorClassifierTest {
 		instance.setAccessible(true);
 		Throwable error = (Throwable) instance.get(null);
 
-		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(error, 0);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(error);
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_CONNECTION_BROKEN);
 		assertThat(outcome.retryable()).as("已知瞬态（开流前零副作用可重试）").isTrue();
@@ -243,7 +262,7 @@ class UpstreamErrorClassifierTest {
 	@Test
 	void unlistedRuntimeFailureStaysInTheClosedBucket() {
 		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier
-			.classify(new UnsupportedOperationException("某个未登记的运行时错误"), 5);
+			.classify(new UnsupportedOperationException("某个未登记的运行时错误"));
 
 		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_STREAM_ERROR);
 		assertThat(outcome.retryable()).isFalse();
@@ -258,10 +277,21 @@ class UpstreamErrorClassifierTest {
 		StreamViolationException unknown = new StreamViolationException(StreamViolationException.STREAM_ERROR,
 				"未知流错误");
 
-		assertThat(UpstreamErrorClassifier.classify(broken, 3).retryable()).isTrue();
-		assertThat(UpstreamErrorClassifier.classify(cancelled, 3).retryable()).isFalse();
-		assertThat(UpstreamErrorClassifier.classify(unknown, 3).retryable())
+		assertThat(UpstreamErrorClassifier.classify(broken).retryable()).isTrue();
+		assertThat(UpstreamErrorClassifier.classify(cancelled).retryable()).isFalse();
+		assertThat(UpstreamErrorClassifier.classify(unknown).retryable())
 			.as("未定性的 STREAM_ERROR 不再靠兜底码重试").isFalse();
+	}
+
+	@Test
+	void explicitIncompleteStreamViolationRemainsRetryable() {
+		StreamViolationException incomplete = new StreamViolationException(
+			StreamViolationException.INCOMPLETE, "流结束但未出现终帧");
+
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(incomplete);
+
+		assertThat(outcome.code()).isEqualTo(ErrorCodes.UPSTREAM_STREAM_INCOMPLETE);
+		assertThat(outcome.retryable()).as("显式结构化断流事实仍可重试").isTrue();
 	}
 
 	// ── finishReason 矩阵 ────────────────────────────────────────────────────

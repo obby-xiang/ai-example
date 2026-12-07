@@ -786,7 +786,9 @@ public class AiSessionPurgeService {
             }
             return out;
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled()) log.debug("Session purge existence pipeline failed; using ordered reads", ex);
+            if (log.isDebugEnabled()) {
+                log.debug("Session purge existence pipeline failed; using ordered reads", ex);
+            }
             return null;
         }
     }
@@ -1418,15 +1420,6 @@ public class AiSessionPurgeService {
         return deleted;
     }
 
-    private int deleteKey(String key, List<String> errors, String label) {
-        try {
-            return Boolean.TRUE.equals(this.redis.delete(key)) ? 1 : 0;
-        } catch (RuntimeException ex) {
-            errors.add(label + "[" + key + "]: " + safeFailure());
-            return 0;
-        }
-    }
-
     /**
      * 草稿、请求映射与会话活动续期游标删除。会话锚点不在本阶段处理：只有最终 complete=true 才由
      * {@link #deleteSessionAnchor} 删除，半删除时 purging 标记及其剩余 TTL 必须保留。
@@ -1632,12 +1625,6 @@ public class AiSessionPurgeService {
 
     private enum TerminalConvergence {
         CONVERGED, ABSENT, UNKNOWN
-    }
-
-    private static final class PurgeContinuationException extends RuntimeException {
-        private PurgeContinuationException(String message) {
-            super(message);
-        }
     }
 
     private static final class PurgeBudgetExceededException extends RuntimeException {
