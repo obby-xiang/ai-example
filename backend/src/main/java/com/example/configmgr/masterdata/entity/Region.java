@@ -1,9 +1,16 @@
 package com.example.configmgr.masterdata.entity;
 
-import jakarta.persistence.*;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.CreationTimestamp;
+
 import java.time.LocalDateTime;
 
 @Getter
@@ -14,15 +21,19 @@ public class Region {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @JsonProperty("id")
     private Long id;
 
     @Column(nullable = false, unique = true, length = 32)
+    @JsonProperty("code")
     private String code;
 
     @Column(nullable = false, length = 64)
+    @JsonProperty("name")
     private String name;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
+    @JsonProperty("createdAt")
     private LocalDateTime createdAt;
 }

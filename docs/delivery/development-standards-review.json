@@ -34193,6 +34193,61 @@
           "reason": "DeepSeek 与 K3 最终均 APPROVED；批准差异 74425e9e 逐 hunk 应用，格式化后 3b8d8278（7 文件/24 hunks/+388−71），代码 token 一致；test-compile EXIT=0；C1/C2 XML 覆盖、grace 静态、null pipeline 无专测、H2 FK RED 与真实 Cluster/多实例/SSE NOT_RUN 均保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:88aee322c978022e4d08e78cfe1358c34ff6fc510afef695f34d06babdc801ad",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B19 的 3 个生产文件，批准差异 8eb8b14a 共 3 文件/6 hunks/+29−5，全部为等价整改、无功能逻辑变化：① MasterDataController 的 Spring Web 通配 import 精确展开为 GetMapping/RequestMapping/RequestParam/RestController；② org.springframework.util.StringUtils.hasText(regionCode) 换成既有 Commons Lang StringUtils.isNotBlank(regionCode)，对 null/空串/纯空白均走 findAll()，非空白仍以未 trim、未改大小写的原值调用 findByRegionCode，分支与返回包装不变；③ Project 为 id/code/name/regionCode/createdAt、Region 为 id/code/name/createdAt 添加与 Lombok 隐式名逐字相同的 @JsonProperty，字段名/声明顺序/类型/JPA 列与约束/主键/时间戳未改，jakarta.persistence 通配 import 同步展开；④ ProjectRepository/RegionRepository 零改动，findAll() 仍无分页，未新增 page/size/Pageable 或响应包装。格式化：IDEA Reformat 仅 3 个生产文件；MasterDataController 无变化，Project/Region 仅在 hibernate import 与 java.time 之间补一个空行（IDEA 的 java 分组），3 文件去空白 token 流与格式化前一致、无 Tab、git diff --check 干净；最终 3 文件/6 hunks/+31−5，diff SHA-256 由 8eb8b14a 变为 26e2a59f，git diff -w 与批准差异仅差 index/行号。最终纳管代码 backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile EXIT=0。证据边界：K3 建议的六个单方法在 backend/src/test 不存在，未运行也未伪造 PASS；真实 H2/PostgreSQL、真实 HTTP /api/master/regions|projects、Jackson 运行时字段顺序与 Long 字符串、种子后读取均 NOT_RUN；施工 package 仅作编译证据，本次已在格式化后的最终代码上重新编译。",
+      "reviewedAt": "2026-12-08T07:20:40+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-biz-b19）；独立复审：DeepSeek APPROVED（静态/编译范围）；独立复核：K3.1 Pro 终审 APPROVED（静态逐 hunk + 编译证据）；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际编译",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/masterdata/controller/MasterDataController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 import 展开与 hasText→isNotBlank；null/空/空白与含非空白两类输入的分支、repository 调用、未 trim 原值透传与 ApiResponse 包装均未变，无新 endpoint 或分页参数。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/masterdata/entity/Project.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 jakarta.persistence 通配 import 展开与 5 个同名字段 @JsonProperty；字段名/顺序/类型、JPA 列名/约束/主键、Lombok 与 createdAt 语义未改；Reformat 仅补 import 分组空行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/masterdata/entity/Region.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 jakarta.persistence 通配 import 展开与 4 个同名字段 @JsonProperty；字段名/顺序/类型、JPA 列名/约束/主键、Lombok 与 createdAt 语义未改；Reformat 仅补 import 分组空行。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖：判空改用既有 Commons Lang StringUtils，Jackson @JsonProperty 与 jakarta.persistence 均为既有依赖；未新增/升级依赖或自写工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "通配 import 展开为实际使用类型，字段补显式同名字段注解，无未使用 import 或重复注解；3 个文件 IDEA Reformat 后无 Tab、token 流一致，未新增废弃 API 或单行 Javadoc。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常类型/出口、错误文案或降级路径；本批仅 import、判空等价替换与序列化注解。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "JSON 字段名与隐式名逐字相同、字段声明顺序未变，Long id 仍由全局 mapper 输出字符串；前端主数据契约与交互未改，无新字段或响应包装。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis、SSE、锁、TTL、状态机或并发；本批不涉及运行期共享状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均在静态逐 hunk + 编译范围 APPROVED；批准差异 8eb8b14a 逐 hunk 应用，格式化后 26e2a59f（3 文件/6 hunks/+31−5），token 流一致；test-compile EXIT=0；六个建议单方法不存在、动态 H2/PG/HTTP/种子读取 NOT_RUN 均保留。"
+        }
+      }
     }
   ]
 }
