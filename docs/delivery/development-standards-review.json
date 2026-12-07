@@ -33332,6 +33332,72 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；73 hunks 与 diff SHA-256 2234feca… 一致，Reformat 后 72 hunks 且 token 流一致；新测试实际暂存 A；原 9 方法 + 返修 4 方法沿用未重跑；backend test-compile exit 0；真实 Redis/Cluster/多实例/HTTP NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:21ac7ab22d00b2300b5367caad23344a37527d0813b41e9daddf9c90cad226c4",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B16 的 3 个生产文件 + 2 个测试（原 12 hunks / +125−11，SHA-256 44d9a585…）：ImportJobRunner.run 将 dependencyResolver.sort、totalRows 与 markRunning 移入既有 try，A↔B 多节点环异常由原 catch 收敛为 FAILED 终态且不逃出 run，空 items/成功/取消/回滚兜底/processItems/handleItemFailure 未改；AsyncJobExecutor.finally 对 endRunner→clear→unregister 逐项隔离 RuntimeException，WARN 含阶段/jobId/Throwable，顺序、四类型 switch、@Async 与外层 catch 未改；JobWatchdog 仅类注删除侦察过程叙述，judgedJobIds 先登记后写终态与判死/租约/停机代码未改。测试新增真实 A↔B 环用例与 endRunner/clear/unregister 三个清理隔离用例，断言未降低；暂存行保留（B16-DATA-01）与判重顺序（B16-STATE-01）保持。IDEA Reformat 仅将 AsyncJobExecutor 类注释空行改为 <p> 段落分隔，最终 13 hunks / +126−12；生产文件无 Tab。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；4 个 RED→GREEN 与 3 个回归证据沿用未重跑（2 个 GREEN 与 3 个回归有现存 XML）；真实 Redis/Cluster/多实例/成功路径共享状态 NOT_RUN。",
+      "reviewedAt": "2026-12-07T23:34:38+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "ImportJobRunner.run 将 dependencyResolver.sort 及 totalRows/markRunning 纳入既有 try/catch。",
+          "reason": "原 sort 在 try 外，多节点依赖环抛出的 CodedIllegalStateException 会逃出 @Transactional run，只能依赖回滚/看门狗兜底。",
+          "impact": "环异常走既有 catch，ERROR 日志/errorCount/terminalWriter FAILED/return 逐字保留；不执行 markRunning 与条目处理；正常排序、空 items、成功/取消终态与回滚收敛未改；无 190 特判。"
+        },
+        {
+          "change": "AsyncJobExecutor.finally 对 endRunner、clear、unregister 三段清理逐项捕获 RuntimeException。",
+          "reason": "任一清理阶段异常不应跳过后续阶段或从 execute 逃逸。",
+          "impact": "调用顺序仍 endRunner→clear→unregister；WARN 含阶段/jobId/Throwable；不 catch Error、不吞异常、不新增终态写或重试；四类型 switch 与 @Async 边界未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/AsyncJobExecutor.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核三段清理隔离与 Javadoc <p>；顺序/switch/@Async/外层 catch 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ImportJobRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 sort/totalRows/markRunning 移入 try；catch、回滚收敛、空 items、processItems 与暂存行边界未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobWatchdog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅类注过程叙述删除；judgedJobIds 判重顺序、租约/终态/停机代码未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 DependencyResolver、JobTerminalWriter、Log 与测试 Mockito；未新增依赖、线程池、Redis key 或配置校验。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "try/catch 隔离与注释当前化符合风格；ImportJobRunner 方法规模未超限；3 个生产文件 IDEA Reformat 后无 Tab。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "清理失败 WARN 含阶段/jobId/Throwable；Import 环异常既有 ERROR+FAILED 日志保留；未空吞、未把失败包装成成功、未 catch Error。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、结果卡或交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改心跳/取消/看门狗租约与 Redis 协议；仅 finally 异常隔离与环 FAILED 收敛；真实 Redis/Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 APPROVED、DeepSeek APPROVED；12 hunks 与 diff SHA-256 44d9a585… 一致，Reformat 后 13 hunks；4 RED→GREEN + 3 回归沿用未重跑；暂存行与 judgedJobIds 顺序保持；backend test-compile exit 0；真实 Redis/Cluster/多实例/成功路径共享状态 NOT_RUN。"
+        }
+      }
     }
   ]
 }

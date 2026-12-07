@@ -5,6 +5,8 @@ import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.definition.service.DependencyResolver;
 import com.example.configmgr.excel.ExcelWriter;
@@ -34,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -110,6 +113,8 @@ class ImportFlowJobTest {
     private DefinitionService definitionService;
     @Autowired
     private DependencyResolver dependencyResolver;
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
     @Autowired
     private ExcelWriter excelWriter;
     @Autowired
@@ -394,6 +399,46 @@ class ImportFlowJobTest {
         return issueRepository.findByJobIdAndDefCode(jobId, defCode).stream()
                 .map(ValidationIssue::getMessage)
                 .toList();
+    }
+
+    @Test
+    @Order(99)
+    void dependencyCycleFailsJobWithoutEscapingRunner() {
+        ConfigDefinition a = cycleDefinition("B16_CYCLE_A", "B16_CYCLE_B");
+        ConfigDefinition b = cycleDefinition("B16_CYCLE_B", "B16_CYCLE_A");
+        definitionRepository.saveAll(List.of(a, b));
+        Task task = taskService.create(Task.TaskType.IMPORT, "B16 依赖环");
+        taskService.selectDefs(task.getId(), List.of(a.getCode(), b.getCode()));
+        Job job = new Job();
+        job.setTaskId(task.getId());
+        job.setJobType(Job.JobType.IMPORT);
+        job.setStatus(Job.JobStatus.PENDING);
+        Job saved = jobRepository.save(job);
+        Long jobId = saved.getId();
+
+        assertThatCode(() -> importJobRunner.run(saved)).doesNotThrowAnyException();
+
+        Job finished = jobRepository.findById(jobId).orElseThrow();
+        assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.FAILED);
+        assertThat(finished.getFinishedAt()).isNotNull();
+        assertThat(stagingRowRepository.findByTaskId(task.getId())).isEmpty();
+    }
+
+    private static ConfigDefinition cycleDefinition(String code, String refCode) {
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode(code);
+        definition.setName(code);
+        definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+        ConfigField field = new ConfigField();
+        field.setDefCode(code);
+        field.setCode("ref");
+        field.setLabel("ref");
+        field.setFieldType(ConfigField.FieldType.REFERENCE);
+        field.setRefDefCode(refCode);
+        field.setRequired(false);
+        field.setKey(false);
+        definition.setFields(List.of(field));
+        return definition;
     }
 
     private ConfigDataRow published(String defCode, String scopeType, String scopeKey, String rowKey) {

@@ -77,10 +77,10 @@ public class ImportJobRunner {
             return;
         }
         List<String> defCodes = items.stream().map(i -> i.getDefCode()).toList();
-        List<String> sorted = dependencyResolver.sort(defCodes);
-        state.totalRows = JobProgressTotals.denominator(0, 0, sorted.size());
-        progressService.markRunning(jobId, state.totalRows);
         try {
+            List<String> sorted = dependencyResolver.sort(defCodes);
+            state.totalRows = JobProgressTotals.denominator(0, 0, sorted.size());
+            progressService.markRunning(jobId, state.totalRows);
             processItems(job, sorted, state);
         } catch (Exception e) {
             log.error("Import job failed", e);
