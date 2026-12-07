@@ -1104,7 +1104,7 @@
          白底 shell + 整盒 focus-within 蓝环；盒内底栏左工具位虚线占位、右 28×28 圆形发送/停止钮。
          行为：生成、挂起、表单、自动工具与健康异常时 textarea 始终可编辑，发送闸独立拦截；
          普通 Enter 空闲走 send，流式中 preventDefault 后静默；Shift+Enter 不拦截；
-         IME 组合期（isComposing / keyCode 229 / compositionend 约 30ms）不误发；失焦复位组合态。 -->
+         IME 组合期（isComposing / compositionend 约 30ms）不误发；失焦复位组合态。 -->
     <div
         class="border-0 border-t border-solid border-[#eef0f3] bg-white px-[14px] py-[10px]"
     >
@@ -1350,8 +1350,8 @@
  *   （旧会话由 `DELETE /api/ai/session/{sessionId}` 完整销毁）—— 蓝本无"重开"入口；
  * - 逐条复制（苞 B 项 2）：消息 hover/聚焦时显现「复制」，复制正文与可见工具卡摘要；
  *   不含思考链、工具原始参数/结果诊断及普通 skipped 卡；
- *   因 `vite.config.ts` 的 `host: '0.0.0.0'` 存在经内网 http 访问的**非安全上下文**面
- *   （`navigator.clipboard` 为 undefined），保留 `document.execCommand('copy')` 回退；
+ *   统一走 Clipboard API；不可用或权限拒绝时不复制：消息复制显示 copyFailed 提示，
+ *   代码块 / mermaid 注入式复制钮仅不显示成功绿勾（沿用既有反馈，不新增提示）；
  * - 历史对账期骨架屏（苞 B 项 4）：消费 store 的 `historyLoaded`，与空态互斥 —— 蓝本无骨架屏。
  *
  * 裁剪性：本组件只依赖 stores/ai 与 stores/workspace 的窄接口；App.vue 收起 AI 栏
@@ -2329,7 +2329,7 @@ function onComposerKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || event.shiftKey) {
     return
   }
-  if (event.isComposing || event.keyCode === 229 || composerComposing) {
+  if (event.isComposing || composerComposing) {
     return
   }
   if (
@@ -2913,10 +2913,10 @@ function cachedForLocale<T>(
 /**
  * R-163B G4 → R-165 S5a 项 7 → S5b：v-html 注入内容的点击委托 —— 代码块复制图标钮 / mermaid 卡内
  * 四钮（源码态复制源码、双态 tab 切换、预览复位、全屏查看）。不在注入 HTML 内联脚本；
- * 剪贴板走既有 canLegacyCopy 回退链。复制成功反馈统一为 v7 口径：钮挂 `is-copied`（绿勾 + 绿字，
+ * 剪贴板统一走 Clipboard API。复制成功反馈统一为 v7 口径：钮挂 `is-copied`（绿勾 + 绿字，
  * 见 COPY_STATE_CLASS），2s 后复原。
  */
-function onMdBodyClick(event: MouseEvent): void {
+async function onMdBodyClick(event: MouseEvent): Promise<void> {
   const target = event.target as HTMLElement | null
   if (!target) {
     return
@@ -2925,7 +2925,7 @@ function onMdBodyClick(event: MouseEvent): void {
   if (copyBtn) {
     const pre = copyBtn.parentElement?.parentElement?.querySelector('pre')
     const text = pre?.textContent ?? ''
-    const ok = canLegacyCopy(text)
+    const ok = await copyToClipboard(text)
     flashCopied(copyBtn, ok)
     return
   }
@@ -2933,7 +2933,7 @@ function onMdBodyClick(event: MouseEvent): void {
   const srcCopy = target.closest('.mmdc .mmdc-copy')
   if (srcCopy) {
     const code = srcCopy.closest('.mmdc')?.querySelector('.mmdc-src')
-    flashCopied(srcCopy, canLegacyCopy(code?.textContent ?? ''))
+    flashCopied(srcCopy, await copyToClipboard(code?.textContent ?? ''))
     return
   }
   const tab = target.closest('.mmdc .mmdc-tab')
@@ -3379,8 +3379,8 @@ function closeMmdViewer(): void {
 }
 
 /** 查看器「复制源码」：绿勾反馈与卡内复制钮同一机制（`is-copied` + COPY_STATE_CLASS），状态走响应式。 */
-function copyMmdViewerSource(): void {
-  mmdViewerCopied.value = canLegacyCopy(mmdViewerSource.value)
+async function copyMmdViewerSource(): Promise<void> {
+  mmdViewerCopied.value = await copyToClipboard(mmdViewerSource.value)
   if (mmdViewerCopyTimer !== null) {
     clearTimeout(mmdViewerCopyTimer)
   }
@@ -5006,32 +5006,22 @@ function stop(): void {
 }
 
 /**
- * `document.execCommand('copy')` 回退（苞 B 项 2）。
+ * 统一复制入口（苞 B 项 2）：只用 Clipboard API。
  *
- * 为什么需要：`navigator.clipboard` 只在**安全上下文**（https / localhost）可用，而
- * `vite.config.ts` 的 `host: '0.0.0.0'` 让本仓存在「经内网 IP + http 访问」的真实面，
- * 那里 `navigator.clipboard` 是 `undefined`；没有回退就是"点了没反应"的静默失败。
- * 走临时 textarea（只读、离屏）+ `select()` + `execCommand`，结束即移除。
- *
- * @returns 是否复制成功（失败必须有可见反馈，见 `copyMessage`）。
+ * 不可用（非安全上下文）或权限拒绝 ⇒ `false`，由调用方分别处理：
+ * 消息复制显示 `copyFailed` 提示；代码块 / mermaid 注入式复制钮仅不显示成功绿勾。
  */
-function canLegacyCopy(text: string): boolean {
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.top = '-1000px'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  try {
-    area.select()
-    area.setSelectionRange(0, text.length)
-    return document.execCommand('copy')
-  } catch (error) {
-    logCaughtError(error, 'components/AiPanel/AiPanel.vue:3591')
+async function copyToClipboard(text: string): Promise<boolean> {
+  const clipboard = navigator.clipboard
+  if (!clipboard?.writeText) {
     return false
-  } finally {
-    document.body.removeChild(area)
+  }
+  try {
+    await clipboard.writeText(text)
+    return true
+  } catch (error) {
+    logCaughtError(error, 'components/AiPanel/AiPanel.vue:clipboard')
+    return false
   }
 }
 
@@ -5062,18 +5052,7 @@ async function copyText(id: string, text: string): Promise<void> {
     setCopyFeedback(id, false, true)
     return
   }
-  let ok: boolean
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      ok = true
-    } catch (error) {
-      logCaughtError(error, 'components/AiPanel/AiPanel.vue:3631')
-      ok = canLegacyCopy(text)
-    }
-  } else {
-    ok = canLegacyCopy(text)
-  }
+  const ok = await copyToClipboard(text)
   setCopyFeedback(id, ok)
 }
 

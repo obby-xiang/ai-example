@@ -6,7 +6,7 @@
  * 2. 无 resultView 的旧帧零变化；
  * 3. 镜像恢复：v2 镜像里的 resultView 原样读回（刷新不丢表）。
  *
- * AI 发布冲突专用断言已随 start_publish 移除；`buildPublishConflictView` 仅保留为通用结果视图构造器。
+ * AI 发布冲突专用断言已随 start_publish 移除。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'

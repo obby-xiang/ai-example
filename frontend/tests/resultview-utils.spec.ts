@@ -1,14 +1,12 @@
 /**
  * S6 批 2 · resultView 契约（设计稿 §3/§4/§7.2）的前端纯函数锁。
  *
- * 三组判据：
- * - **契约构造**（发布冲突）：确定性、列=配置/行键/原因、截断三件套、必填 fallback；
+ * 两组判据：
  * - **白名单降级**：未知 kind / 未知列类型 / major 不兼容 / data 解不出 ⇒ 一律 fallback，不抛错；
  * - **规模上限**：>200 行 / >50 列由归一化收敛，且与后端同值（{@link RESULTVIEW_LIMITS}）。
  */
 import { describe, expect, it } from 'vitest'
 import {
-  buildPublishConflictView,
   containsForbiddenMarkup,
   isRenderableView,
   normalizeResultView,
@@ -50,59 +48,6 @@ describe('resultview · 契约常量与消毒', () => {
     expect(sanitizeResultViewText('配置 onerror = alert(1)')).toContain(RESULTVIEW_REDACTED)
     expect(containsForbiddenMarkup('<iframe src=//x>')).toBe(true)
     expect(containsForbiddenMarkup('正常原因文本')).toBe(false)
-  })
-})
-
-describe('resultview · 发布冲突视图构造（§5.3）', () => {
-  const issues = [
-    { defCode: 'CURRENCY', rowKey: 'GLOBAL', message: '币种精度与主数据不一致' },
-    { defCode: 'TAX_RULE', rowKey: 'PRJ-07', message: '税率区间重叠' }
-  ]
-
-  it('列=配置/行键/原因，data 指向结构化 issues，fallback 必填', () => {
-    const built = buildPublishConflictView({ id: 'rv-call_1', issues, total: 2 })
-    expect(built.version).toBe('1.0')
-    expect(built.kind).toBe('table')
-    expect(built.status).toBe('ok')
-    expect(built.columns?.map((column) => column.key)).toEqual(['defCode', 'rowKey', 'message'])
-    expect(built.columns?.map((column) => column.label)).toEqual([
-      'i18n:resultview.publishConflict.col.defCode',
-      'i18n:resultview.publishConflict.col.rowKey',
-      'i18n:resultview.publishConflict.col.message'
-    ])
-    expect(built.data?.inline).toEqual({ rows: issues })
-    expect(built.fallback.text).toBe('i18n:resultview.publishConflict.fallback')
-    expect(built.a11y?.label).toBe('i18n:resultview.publishConflict.label')
-    expect(built.meta?.source).toBe('validation_issue')
-    expect(built.meta?.catalogId).toBe('configmgr/resultview/v1')
-    expect(built.title).toBe('i18n:resultview.publishConflict.title')
-  })
-
-  it('同一输入 ⇒ 同一载荷（可快照对账）', () => {
-    const a = buildPublishConflictView({ id: 'rv-1', issues, total: 9 })
-    const b = buildPublishConflictView({ id: 'rv-1', issues, total: 9 })
-    expect(JSON.stringify(b)).toBe(JSON.stringify(a))
-  })
-
-  it('只展示前 5 条；超出即 partial + meta.truncated{shownRows,totalRows}', () => {
-    const many = Array.from({ length: 9 }, (_, index) => ({
-      defCode: `D${index}`, rowKey: `R${index}`, message: `冲突 ${index}`
-    }))
-    const built = buildPublishConflictView({ id: 'rv-1', issues: many, total: 9 })
-    expect((built.data?.inline as { rows: unknown[] }).rows).toHaveLength(5)
-    expect(built.status).toBe('partial')
-    expect(built.meta?.truncated).toEqual({ shownRows: 5, totalRows: 9 })
-  })
-
-  it('rowKey 缺失渲占位横线（与旧摘要同口径），脏文本被消毒', () => {
-    const built = buildPublishConflictView({
-      id: 'rv-1',
-      issues: [{ defCode: 'A', rowKey: null, message: '<script>alert(1)</script>' }],
-      total: 1
-    })
-    const rows = (built.data?.inline as { rows: Record<string, string>[] }).rows
-    expect(rows[0].rowKey).toBe('-')
-    expect(JSON.stringify(built)).not.toContain('<script')
   })
 })
 

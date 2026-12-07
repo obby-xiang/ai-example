@@ -3,12 +3,12 @@ import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BusinessCardHeader from '@/components/AiPanel/BusinessCardHeader.vue'
 import { UPLOAD_ACCEPT, UPLOAD_MAX_BYTES } from '@/constants/upload'
+import type { UploadHandoffDisplayStatus } from '@/types/ui-handoff'
 
-type UploadHandoffStatus = 'waiting' | 'uploading' | 'uploaded' | 'failed' | 'unsupported' | 'missing' | 'cancelled'
 type HeaderTone = 'neutral' | 'blue' | 'green' | 'amber' | 'red' | 'purple' | 'gray'
 
 const props = withDefaults(defineProps<{
-  status: UploadHandoffStatus
+  status: UploadHandoffDisplayStatus
   accept?: string[] | string | null
   label?: string | null
   reason?: string | null

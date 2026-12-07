@@ -3857,10 +3857,10 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     return message
   }
 
-  /** 真实键盘事件（preventDefault 须可观察；isComposing/keyCode 用 defineProperty 兜住 jsdom 差异）。 */
+  /** 真实键盘事件（preventDefault 须可观察；isComposing 用 defineProperty 兜住 jsdom 差异）。 */
   function fireEnter(
     el: HTMLTextAreaElement,
-    options: { shiftKey?: boolean; repeat?: boolean; isComposing?: boolean; keyCode?: number } = {}
+    options: { shiftKey?: boolean; repeat?: boolean; isComposing?: boolean } = {}
   ): KeyboardEvent {
     const event = new KeyboardEvent('keydown', {
       key: 'Enter',
@@ -3872,9 +3872,6 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     })
     if (options.isComposing !== undefined) {
       Object.defineProperty(event, 'isComposing', { value: options.isComposing })
-    }
-    if (options.keyCode !== undefined) {
-      Object.defineProperty(event, 'keyCode', { value: options.keyCode })
     }
     el.dispatchEvent(event)
     return event
@@ -4157,7 +4154,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     wrapper.unmount()
   })
 
-  it('composer v2 Enter：IME 组合期（isComposing / keyCode 229）不误拦', async () => {
+  it('composer v2 Enter：IME 组合期（isComposing）不误拦', async () => {
     const { store, wrapper } = await mountPhase1({ loading: true })
     const box = wrapper.find('[data-testid="composer-input"]')
     const el = box.element as HTMLTextAreaElement
@@ -4170,12 +4167,8 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     expect(sendSpy).not.toHaveBeenCalled()
     expect(store.notice).toBeNull()
 
-    // 组合已结束的独立场景：keyCode 229（Safari 乱序确认 Enter）
+    // 收尾复位本地组合态，避免测试级状态泄漏到后续用例。
     el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
-    const safari = fireEnter(el, { keyCode: 229 })
-    expect(safari.defaultPrevented).toBe(false)
-    expect(sendSpy).not.toHaveBeenCalled()
-    expect(store.notice).toBeNull()
     wrapper.unmount()
   })
 
@@ -4750,8 +4743,7 @@ describe('R-165 S4：常驻操作行 / 用户长消息折叠 / 间距分派 / �
  */
 describe('R-165 S5a：复制两态反馈 / 滚动条 / 聚焦环 / 表格双区标记', () => {
   beforeEach(() => {
-    // 剪贴板回退链在 jsdom 下没有 execCommand ⇒ 桩成成功，专测"反馈两态"本身上报
-    document.execCommand = vi.fn(() => true)
+    // jsdom 无 Clipboard API ⇒ 桩成成功，专测"反馈两态"本身上报
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true })
   })
 
@@ -4768,7 +4760,9 @@ describe('R-165 S5a：复制两态反馈 / 滚动条 / 聚焦环 / 表格双区�
       expect(btn.querySelector('.tip')).toBeTruthy() // tip 气泡随钮携带
       expect(btn.classList.contains('is-copied')).toBe(false)
       await wrapper.find('.md-body figure.code .cpbtn').trigger('click')
-      expect(document.execCommand).toHaveBeenCalledWith('copy')
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(navigator.clipboard.writeText).toHaveBeenCalled()
       expect(btn.classList.contains('is-copied')).toBe(true)
       vi.advanceTimersByTime(2100)
       expect(btn.classList.contains('is-copied')).toBe(false) // 2s 复原
@@ -4842,7 +4836,6 @@ const MMD_FENCE = '```mermaid\ngraph LR; A-->B;\n```\n'
 
 describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', () => {
   beforeEach(() => {
-    document.execCommand = vi.fn(() => true)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true })
   })
 
@@ -4967,7 +4960,9 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
     vi.useFakeTimers()
     try {
       copy.click()
-      expect(document.execCommand).toHaveBeenCalledWith('copy')
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(navigator.clipboard.writeText).toHaveBeenCalled()
       expect(copy.classList.contains('is-copied')).toBe(true)
       vi.advanceTimersByTime(2100)
       expect(copy.classList.contains('is-copied')).toBe(false)
@@ -5057,7 +5052,9 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
     expect(svg.element.getAttribute('class')).toContain('select-text')
     // 查看器「复制源码」：同一绿勾机制（响应式 is-copied）
     await wrapper.find('[data-testid="mmd-copy"]').trigger('click')
-    expect(document.execCommand).toHaveBeenCalledWith('copy')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(navigator.clipboard.writeText).toHaveBeenCalled()
     expect(wrapper.find('[data-testid="mmd-copy"]').element.className).toContain('is-copied')
     // 关闭钮
     await wrapper.find('[data-testid="mmd-close"]').trigger('click')

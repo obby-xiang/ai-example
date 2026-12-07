@@ -34492,6 +34492,87 @@
           "reason": "新增 ERROR/异常堆栈审查要求与既有 verification-review（§8 第 6 条）日志验收一致；本记录按 standards 流程追加，指纹与暂存内容匹配。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:07ab441cc873273d58d1d4139e43a9b85aa1bcd5ac66584c3e5857b2ecbab134",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核前端 B08 的 4 个生产文件（3 个测试文件按 v3 规则排除出指纹），批准差异 71c15dc4 共 7 文件/29 hunks/+49−206，与归档逐字节一致，无新增文件：① F03 AiPanel.onComposerKeydown 仅删除 keyCode===229，保留 event.isComposing、composerComposing、compositionend 30ms 守卫、blur 复位与 Enter/Shift+Enter/repeat/loading 路径，模板头注释同步去掉 keyCode 229。② F04 删除 canLegacyCopy 临时 textarea + document.execCommand('copy') 回退，新增统一 copyToClipboard(text)（只读 navigator.clipboard，缺失或 writeText 缺失返回 false，writeText 抛错经 logCaughtError 后返回 false）；onMdBodyClick/copyMmdViewerSource/copyText 均 await 真实结果；消息复制失败仍显示 copyFailed，代码块/mermaid 注入式钮仅不挂成功绿勾（不新增 toast），无伪成功分支。③ F45 BusinessCardHeader 增加 defineOptions({inheritAttrs:false})，根按钮显式接 class 与 data-testid、icon span 接 data-icon-type，data-card-* 仍只在原 span；testid 名称/目标与卡头行为未改。④ F40 删除无生产消费者的 buildPublishConflictView 及 PUBLISH_CONFLICT_SHOWN_ROWS/PublishConflictIssue/labelOrNull/publishConflictRows/publishConflictColumns 与专属测试，resultView 归一化/求值/消毒/isRenderableView 未改。⑤ F43 UploadHandoffCard 删除本地七态联合，复用 @/types/ui-handoff 的 UploadHandoffDisplayStatus；七态运行时、文案、按钮、默认展开与 TOOL_STATUSES 未改。F05(window.confirm/editMessage)、F32(AiPanel 架构)、AiPanel.vue:4049 范围外七态与 types/ui-handoff.ts 均冻结未改；全仓 execCommand/canLegacyCopy/keyCode===229/buildPublishConflictView 零残留。前端未使用 IDEA Reformat，保持现有格式；git diff --check 干净。最终暂存内容实测 npm run typecheck、npm run lint、npm run build 均 exit 0（非测试）。证据边界：单 `it` 证据来自验证报告（F03 IME 返修后单跑 1 passed/231 skipped；F04 代码块与查看器复制、F40 合法视图、F43 waiting 渲染均 PASS）；F45 动态唯一性与卡头属性、Clipboard 不可用/权限拒绝、真实浏览器/IME/非安全上下文/人工交互、全量 vitest 均 NOT_RUN；施工前既有红色用例与本批无关、未修复未掩盖。",
+      "reviewedAt": "2026-12-08T07:51:28+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-frontend-b08）；独立复审：DeepSeek 返修后最终 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + typecheck/lint/build",
+      "specChanges": [
+        {
+          "change": "AiPanel 的 Enter 拦截删除 keyCode===229，仅保留 isComposing 与本地 composerComposing；compositionend 30ms 守卫与失焦复位不变。",
+          "reason": "keyCode 已废弃，组合期判断应使用标准 isComposing；删除废弃 API 且不保留兼容分支。",
+          "impact": "普通 Enter 发送、Shift+Enter、流式中静默、repeat 与提交闸不变；IME 组合期仍不误发；Safari 乱序场景不再由 229 单独拦截，改由标准组合态覆盖，真实 IME 未实测（NOT_RUN）。"
+        },
+        {
+          "change": "删除 document.execCommand('copy') 回退与 canLegacyCopy，新增统一 copyToClipboard 只走 Clipboard API；三个复制入口均 await 真实结果，失败不伪成功。",
+          "reason": "execCommand 已废弃，项目未上线且不保留非安全上下文兼容；复制结果必须真实反馈。",
+          "impact": "成功路径仍 2s 绿勾；消息复制失败显示 copyFailed，代码块/mermaid 注入式按钮失败仅不显示绿勾（无 toast）；Clipboard 缺失/权限拒绝时返回 false、不复制；复制内容与调用点不变。"
+        },
+        {
+          "change": "BusinessCardHeader 设置 inheritAttrs:false，根按钮只显式接 class 与 data-testid，data-icon-type 落到 icon span，data-card-* 仅保留在原有 span。",
+          "reason": "保证外部 attrs/testid 单一落点，避免同一属性同时出现在根按钮与显式 span。",
+          "impact": "testid 名称、目标元素、卡头标题/状态/图标文案与 toggle 行为不变；若后续代码按根按钮读取 data-icon-type 需同步调整（当前 src 无此读取）。"
+        },
+        {
+          "change": "删除无生产消费者的 buildPublishConflictView 及其专属常量/类型/helper 与测试；UploadHandoffCard 改用共享 UploadHandoffDisplayStatus 类型。",
+          "reason": "死入口清理与类型复用，消除本地枚举漂移。",
+          "impact": "resultView 归一化/求值/消毒/isRenderableView 与上传交接七态运行时、文案、按钮、默认展开不变；未改 types/ui-handoff.ts 或 API。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 keyCode 229 删除、canLegacyCopy 删除与 copyToClipboard 统一入口、三个调用点 await、注释口径；Enter/IME/复制成功与失败反馈的其余路径未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/BusinessCardHeader.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 inheritAttrs:false、根按钮 class/data-testid 显式绑定、icon span 的 data-icon-type；testid 名称/目标与卡头行为未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/UploadHandoffCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除本地七态联合并改用 UploadHandoffDisplayStatus；七态取值、HeaderTone、默认展开、按钮/文案与 accept/limit 逻辑未改。"
+        },
+        {
+          "path": "frontend/src/utils/resultview.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除发布冲突构造器及其专属常量/类型/helper 与文件头能力说明；normalizeResultView/resolveViewRows/resolveJsonPointer/sanitizeResultViewText/isRenderableView 与契约常量未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复制统一用浏览器 Clipboard API，类型复用既有 @/types/ui-handoff，未自写剪贴板工具或第二套类型。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为前端 Vue/TypeScript，无 Java 代码或后端 API 签名变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "Clipboard 写失败经 logCaughtError 记录并返回 false，调用方按真实结果反馈；未新增吞异常或伪成功，消息复制失败仍显示 copyFailed。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复制两态反馈、卡头 attrs 落点、上传交接七态与文案均逐 hunk 核对；成功绿勾与失败提示口径明确，未新增用户可见技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE/Redis/锁/TTL/状态机或并发；本批为组件交互与纯函数清理。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "F03 仅删除 keyCode 229、保留 isComposing/compositionend 组合守卫，未改 UTF-8 解码、流式解析或字素截断；真实 IME 顺序未实测。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED；批准差异 71c15dc4 逐字节应用；暂存 4 生产文件覆盖；typecheck/lint/build 最终 exit 0；单 it 与 NOT_RUN 边界保留，未把既有红测写成回归或修复。"
+        }
+      }
     }
   ]
 }

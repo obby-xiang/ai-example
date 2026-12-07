@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { cardIconPaths, type BusinessCardTone } from './cardPresentation'
 
+defineOptions({ inheritAttrs: false })
+
 const props = withDefaults(defineProps<{
   icon: string
   title: string
@@ -32,6 +34,8 @@ const statusClass = computed(() => ({
   <button
     type="button"
     class="@container flex w-full cursor-pointer items-center gap-[6px] whitespace-nowrap border-0 bg-transparent px-[10px] py-[8px] text-left font-[inherit] transition-colors duration-[150ms] hover:bg-[#f6f7f9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563eb]/40 motion-reduce:transition-none"
+    :class="$attrs.class"
+    :data-testid="$attrs['data-testid']"
     :aria-expanded="expanded"
     :aria-controls="controls"
     @click="emit('toggle')"
@@ -39,6 +43,7 @@ const statusClass = computed(() => ({
     <span
       class="flex h-[24px] w-[24px] flex-none items-center justify-center text-[#57606a]"
       :data-testid="$attrs['data-card-icon-testid']"
+      :data-icon-type="$attrs['data-icon-type']"
       aria-hidden="true"
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
