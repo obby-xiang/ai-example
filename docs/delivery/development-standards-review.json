@@ -34304,6 +34304,72 @@
           "reason": "DeepSeek 与 K3 均 APPROVED；批准差异 23287791 逐字节应用；指定单方法 GREEN 1/0/0、RED 仅施工记录；package EXIT=0 且 jar 内资源哈希一致；真实启动/HTTP locale/配置生效与真实中间件 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:15cbc3c47212d9e29e79e95db07802e7e6a446643ce72d47e1ba06af2cdc40d8",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B20 的 3 个生产文件（新增测试 DataSeedRunnerTest 按 v3 规则排除出指纹，但已实际 git add）：① DataSeedRunner.isBusinessRowsComplete 从“23 行逐行 findRow + 无条件 saveAll(missing)”改为“固定取 expected 后去重提取 defCodes/scopeTypes/非空 scopeKeys，仅在有 null scopeKey 时调用 ...ScopeKeyIsNull、仅在非空 scopeKeys 时调用 ...ScopeKeyIn（当前 23 行固定 2 次批量查询），结果映射为私有 record RowIdentity(defCode,scopeType,scopeKey,rowKey) 的 Set 并按 expected 原顺序求差；missing 为空直接返回 true 且不调用 saveAll，非空才 saveAll(missing) 并返回 false”。全存在 SKIP、部分缺失只补缺失、空库补全部 23 行、missing 顺序与最终种子数据不变；run 的事务/SeedLock/四个 completeness 检查顺序/markAfterCommit 未改。② ConfigDataRowRepository 仅新增两个只读派生查询（非空 scopeKey 的 IN 与 null scopeKey 的 IsNull）并同步 findRow 上方注释；既有 findRow 的 null-safe JPQL、分页/排序查询、实体、DDL、索引、约束未改。③ SeedLock 为纯格式：43 行 Tab→4 空格，且 IDEA Reformat 额外把 holder() 中的 } 与 catch 合并到同一行（git diff -w 仅剩此换行合并），事务判据、SELECT FOR UPDATE、锁行缺失 fail-fast、holder 更新、异常文案/日志逐字未改。④ 新增测试 137 行 blob 0bbf3e0dd0b1afff827cbdad5274c4b5a69aa56b 与归档 new file 段一致，含主方法 RED→GREEN、部分缺失、空库三个单方法。冻结项：HtaxCatalog 27 定义、HtaxBusinessData 23 行、definition190、SeedStatus、SeedConcurrencyTest 均零改动。格式化后最终暂存 4 文件/+228−49（批准为 +229−49，差值即 SeedLock 的 }/catch 合并少 1 行），其余与归档逐字节一致；3 生产文件去空白 token 流与格式化前一致、无 Tab、git diff --check 干净。最终 -DskipTests package（不 clean、不跑测试）EXIT=0。证据边界：三个单方法各自独立 XML/TXT 1/0/0，主 RED 报告以 .RED 副本保留；anyCollection 未捕获查询参数内容、def×scopeType×scopeKey 交叉组合、真实 H2/PostgreSQL、GLOBAL null 唯一约束、多实例种子单飞、definition190 真实排序、SeedConcurrencyTest 14/23 漂移与全量测试均 NOT_RUN。",
+      "reviewedAt": "2026-12-08T07:28:44+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-biz-b20）；独立复审：DeepSeek APPROVED（内容批准，交付前已实际 git add 新增测试并核对 blob）；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际 package",
+      "specChanges": [
+        {
+          "change": "DataSeedRunner.isBusinessRowsComplete 的种子完整性检查由 23 次逐行 findRow 改为至多 2 次有界批量查询（非空 scopeKey 的 IN + null scopeKey 的 IsNull），用 null-safe RowIdentity 集合按 expected 顺序求差，且仅在缺失非空时调用 saveAll。",
+          "reason": "消除已确认的 N+1 查询，并去掉全存在时的无意义 saveAll(empty) 写事务；null 必须单独用 IsNull，不能放入 IN 或转空串。",
+          "impact": "全存在→SKIP、部分缺失→只补缺失→DONE、空库→补全部 23 行→DONE 的对外语义、missing 顺序与最终种子数据不变；run 的事务/锁/四个检查顺序/markAfterCommit 未改；查询数不随 expected 行数增长。"
+        },
+        {
+          "change": "ConfigDataRowRepository 新增两个只读派生查询：findByDefCodeInAndScopeTypeInAndScopeKeyIn 与 findByDefCodeInAndScopeTypeInAndScopeKeyIsNull。",
+          "reason": "为批量完整性检查提供一次读取能力，避免逐行查询；null 与非 null scopeKey 必须分开查询。",
+          "impact": "既有 findRow/findRowsInScope/findRowsInScopePaged/findByDefCodeOrderByRowKey/countByDefCode、实体、DDL、索引与唯一约束不变；新方法只读不写。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/repo/ConfigDataRowRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Collection import、两个只读派生查询与注释同步；非空 scopeKey 用 IN、null 用 IsNull，既有方法签名/JPQL/排序/分页与实体映射未改；Reformat 无变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/DataSeedRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核批量查询、RowIdentity record 与按 expected 顺序求差、条件 saveAll；全存在/部分缺失/空库三条路径与 SKIP/DONE 语义、事务/锁/检查顺序未改；方法约 28 行、决策点约 6；Reformat 无变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/SeedLock.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 Tab→4 空格与 IDEA Reformat 的 }/catch 换行合并；锁名、事务判据、SELECT FOR UPDATE、锁行缺失 fail-fast、holder 更新、异常文案与日志逐字未改，无行为变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Spring Data JPA 派生查询与既有 ConfigDataRow 实体，未新增依赖、未自写查询工具或第二套数据访问。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增私有 record RowIdentity 承载不可变身份，批量查询返回 List；方法规模 ≤50 行、决策点 ≤20；3 个生产文件 IDEA Reformat 后无 Tab，去空白 token 流与格式化前一致。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常类型/出口或降级路径；批量查询异常仍按原样向上传播，无新增吞异常。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端文案、交互、API/JSON 契约；种子内容与对外行为不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/SSE/并发或状态机；SeedLock 的数据库行锁语义未变（仅缩进与换行），事务边界不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均 APPROVED；新增测试已实际 git add，blob 0bbf3e0d 与归档 new file 段一致，暂存 4 文件/+228−49（差值仅为 SeedLock 的 }/catch 合并）；三单方法 1/0/0 与主 RED 副本保留；package EXIT=0；真实 H2/PG/多实例/交叉组合与全量测试 NOT_RUN。"
+        }
+      }
     }
   ]
 }
