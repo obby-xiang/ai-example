@@ -1,7 +1,6 @@
 package com.example.configmgr.task.service;
 
 import com.example.configmgr.task.entity.Task;
-import org.apache.commons.collections4.IterableUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.LinkedHashMap;
@@ -14,82 +13,71 @@ import java.util.Map;
  */
 public final class TaskSteps {
 
-	public static final String SELECT_DEFS = "SELECT_DEFS";
+    public static final String SELECT_DEFS = "SELECT_DEFS";
 
-	public static final String EXPORT = "EXPORT";
+    public static final String EXPORT = "EXPORT";
 
-	public static final String UPLOAD = "UPLOAD";
+    public static final String UPLOAD = "UPLOAD";
 
-	public static final String PRECHECK = "PRECHECK";
+    public static final String PRECHECK = "PRECHECK";
 
-	public static final String IMPORT = "IMPORT";
+    public static final String IMPORT = "IMPORT";
 
-	public static final String PUBLISH = "PUBLISH";
+    public static final String PUBLISH = "PUBLISH";
 
-	public static final String DONE = "DONE";
+    public static final String DONE = "DONE";
 
-	private static final Map<Task.TaskType, List<String>> SEQUENCES = sequences();
+    private static final Map<Task.TaskType, List<String>> SEQUENCES = sequences();
 
-	private TaskSteps() {
-	}
+    private TaskSteps() {
+    }
 
-	private static Map<Task.TaskType, List<String>> sequences() {
-		Map<Task.TaskType, List<String>> map = new LinkedHashMap<>();
+    private static Map<Task.TaskType, List<String>> sequences() {
+        Map<Task.TaskType, List<String>> map = new LinkedHashMap<>();
         map.put(Task.TaskType.EXPORT, List.of(SELECT_DEFS, EXPORT));
-		map.put(Task.TaskType.IMPORT, List.of(UPLOAD, PRECHECK, IMPORT, PUBLISH));
-		return Map.copyOf(map);
-	}
+        map.put(Task.TaskType.IMPORT, List.of(UPLOAD, PRECHECK, IMPORT, PUBLISH));
+        return Map.copyOf(map);
+    }
 
-	public static List<String> sequence(Task.TaskType type) {
-		return type == null ? List.of() : SEQUENCES.getOrDefault(type, List.of());
-	}
+    public static List<String> sequence(Task.TaskType type) {
+        return type == null ? List.of() : SEQUENCES.getOrDefault(type, List.of());
+    }
 
-	public static String first(Task.TaskType type) {
-		List<String> steps = sequence(type);
-		return steps.isEmpty() ? SELECT_DEFS : steps.getFirst();
-	}
+    public static String first(Task.TaskType type) {
+        List<String> steps = sequence(type);
+        return steps.isEmpty() ? SELECT_DEFS : steps.getFirst();
+    }
 
-	public static String normalize(String step) {
-		return StringUtils.trimToEmpty(step).toUpperCase(Locale.ROOT);
-	}
+    public static String normalize(String step) {
+        return StringUtils.trimToEmpty(step).toUpperCase(Locale.ROOT);
+    }
 
-	public static boolean isStepName(String step) {
-		String normalized = normalize(step);
-		if (normalized.isEmpty()) {
-			return false;
-		}
-		if (DONE.equals(normalized)) {
-			return true;
-		}
-		return IterableUtils.matchesAny(SEQUENCES.values(), steps -> steps.contains(normalized));
-	}
+    public static boolean isKnownFor(Task.TaskType type, String step) {
+        String normalized = normalize(step);
+        if (normalized.isEmpty()) {
+            return false;
+        }
+        return DONE.equals(normalized) || sequence(type).contains(normalized);
+    }
 
-	public static boolean isKnownFor(Task.TaskType type, String step) {
-		String normalized = normalize(step);
-		if (normalized.isEmpty()) {
-			return false;
-		}
-		return DONE.equals(normalized) || sequence(type).contains(normalized);
-	}
+    public static int indexOf(Task.TaskType type, String step) {
+        return sequence(type).indexOf(normalize(step));
+    }
 
-	public static int indexOf(Task.TaskType type, String step) {
-		return sequence(type).indexOf(normalize(step));
-	}
+    public static boolean isBefore(Task.TaskType type, String step, String reference) {
+        int current = indexOf(type, step);
+        int target = indexOf(type, reference);
+        return current >= 0 && target >= 0 && current < target;
+    }
 
-	public static boolean isBefore(Task.TaskType type, String step, String reference) {
-		int current = indexOf(type, step);
-		int target = indexOf(type, reference);
-		return current >= 0 && target >= 0 && current < target;
-	}
+    public static boolean isAtOrAfter(Task.TaskType type, String step, String reference) {
+        int current = indexOf(type, step);
+        int target = indexOf(type, reference);
+        return current >= 0 && target >= 0 && current >= target;
+    }
 
-	public static boolean isAtOrAfter(Task.TaskType type, String step, String reference) {
-		int current = indexOf(type, step);
-		int target = indexOf(type, reference);
-		return current >= 0 && target >= 0 && current >= target;
-	}
-
-	public static boolean isExportExecutionStep(String step) {
-		return EXPORT.equals(normalize(step));
-	}
+    public static boolean isExportExecutionStep(String step) {
+        return EXPORT.equals(normalize(step));
+    }
 
 }

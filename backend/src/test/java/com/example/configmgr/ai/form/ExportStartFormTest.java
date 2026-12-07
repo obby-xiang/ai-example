@@ -99,7 +99,8 @@ class ExportStartFormTest {
     @Test
     void legacyConditionStepAndSetConditionsAreNotDisclosed() {
         assertThat(TaskSteps.sequence(Task.TaskType.EXPORT)).containsExactly(TaskSteps.SELECT_DEFS, TaskSteps.EXPORT);
-        assertThat(TaskSteps.isStepName("QUERY_COND")).isFalse();
+        assertThat(TaskSteps.isKnownFor(Task.TaskType.EXPORT, "QUERY_COND")).isFalse();
+        assertThat(TaskSteps.isKnownFor(Task.TaskType.IMPORT, "QUERY_COND")).isFalse();
         assertThat(AiToolNames.ALL).doesNotContain("set_conditions");
         assertThat(com.example.configmgr.ai.tools.AiTools.class.getDeclaredMethods())
                 .noneMatch(method -> method.getName().equals("setConditions"));
