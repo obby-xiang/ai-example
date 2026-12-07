@@ -1,10 +1,12 @@
 package com.example.configmgr.excel;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
-import com.example.configmgr.ai.config.AiJsonUtils;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -26,29 +28,27 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-@Slf4j
 @Service
-
 public class ExcelTemplateBuilder {
-
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public ExcelTemplateBuilder() {
-    }
-
 
     /**
      * Generate a template xlsx for a config definition.
      * Includes header row, data validation, _meta hidden sheet, _dict hidden sheet.
      */
     public byte[] build(ConfigDefinition def) throws Exception {
+        List<ConfigField> fields = def.getFields();
+        if (fields == null) {
+            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                    "Definition fields must not be null");
+        }
+        List<List<Map<String, String>>> enumOptions = parseEnumOptions(fields);
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             XSSFSheet dataSheet = wb.createSheet(def.getName());
-            List<ConfigField> fields = def.getFields();
 
             // Header row
             XSSFRow header = dataSheet.createRow(0);
@@ -73,10 +73,10 @@ public class ExcelTemplateBuilder {
             }
 
             // Add _dict sheet for ENUM options (hidden)
-            addDictSheet(wb, fields);
+            addDictSheet(wb, fields, enumOptions);
 
             // Data validation for ENUM fields
-            addDataValidations(wb, dataSheet, fields);
+            addDataValidations(wb, dataSheet, enumOptions);
 
             // Add _meta sheet (hidden)
             addMetaSheet(wb, fields, def.getCode());
@@ -87,35 +87,37 @@ public class ExcelTemplateBuilder {
         }
     }
 
-    private void addDictSheet(XSSFWorkbook wb, List<ConfigField> fields) throws Exception {
+    private void addDictSheet(XSSFWorkbook wb, List<ConfigField> fields,
+                              List<List<Map<String, String>>> enumOptions) {
         XSSFSheet dict = wb.createSheet("_dict");
         wb.setSheetHidden(wb.getSheetIndex("_dict"), true);
         int col = 0;
-        for (ConfigField f : fields) {
-            if (f.getFieldType() == ConfigField.FieldType.ENUM && f.getOptionsJson() != null) {
-                @SuppressWarnings("unchecked")
-                List<Map<String, String>> opts = AiJsonUtils.OBJECT_MAPPER.readValue(f.getOptionsJson(), List.class);
-                XSSFRow labelRow = dict.getRow(0);
-                if (labelRow == null) {
-                    labelRow = dict.createRow(0);
-                }
-                labelRow.createCell(col).setCellValue(f.getCode());
-                for (int i = 0; i < opts.size(); i++) {
-                    XSSFRow row = dict.getRow(i + 1);
-                    if (row == null) {
-                        row = dict.createRow(i + 1);
-                    }
-                    Map<String, String> option = opts.get(i);
-                    Object val = ObjectUtils.getIfNull(
-                            option.get("label"), () -> option.get("value"));
-                    row.createCell(col).setCellValue(Objects.toString(val, ""));
-                }
-                col++;
+        for (int fieldIndex = 0; fieldIndex < fields.size(); fieldIndex++) {
+            List<Map<String, String>> opts = enumOptions.get(fieldIndex);
+            if (opts == null) {
+                continue;
             }
+            ConfigField f = fields.get(fieldIndex);
+            XSSFRow labelRow = dict.getRow(0);
+            if (labelRow == null) {
+                labelRow = dict.createRow(0);
+            }
+            labelRow.createCell(col).setCellValue(f.getCode());
+            for (int i = 0; i < opts.size(); i++) {
+                XSSFRow row = dict.getRow(i + 1);
+                if (row == null) {
+                    row = dict.createRow(i + 1);
+                }
+                Map<String, String> option = opts.get(i);
+                Object val = ObjectUtils.getIfNull(option.get("label"), () -> option.get("value"));
+                row.createCell(col).setCellValue(Objects.toString(val, ""));
+            }
+            col++;
         }
     }
 
-    private void addDataValidations(XSSFWorkbook wb, XSSFSheet dataSheet, List<ConfigField> fields) throws Exception {
+    private void addDataValidations(XSSFWorkbook wb, XSSFSheet dataSheet,
+                                    List<List<Map<String, String>>> enumOptions) {
         XSSFSheet dict = wb.getSheet("_dict");
         if (dict == null) {
             return;
@@ -123,27 +125,61 @@ public class ExcelTemplateBuilder {
         XSSFDataValidationHelper dvHelper = new XSSFDataValidationHelper(dataSheet);
 
         int dictCol = 0;
-        for (int c = 0; c < fields.size(); c++) {
-            ConfigField f = fields.get(c);
-            if (f.getFieldType() == ConfigField.FieldType.ENUM && f.getOptionsJson() != null) {
-                @SuppressWarnings("unchecked")
-                List<Map<String, String>> opts = AiJsonUtils.OBJECT_MAPPER.readValue(f.getOptionsJson(), List.class);
-                int optCount = opts.size();
-                String dictSheetName = "_dict";
-                String formula = "'" + dictSheetName + "'!$" + CellReference.convertNumToColString(dictCol)
-                        + "$2:$" + CellReference.convertNumToColString(dictCol) + "$" + (optCount + 1);
-
-                CellRangeAddressList addressList = new CellRangeAddressList(1, 1000, c, c);
-                XSSFDataValidationConstraint constraint = (XSSFDataValidationConstraint)
-                        dvHelper.createFormulaListConstraint(formula);
-                XSSFDataValidation dv = (XSSFDataValidation) dvHelper.createValidation(constraint, addressList);
-                dv.setSuppressDropDownArrow(false);
-                dv.setShowErrorBox(true);
-                dv.createErrorBox("无效值", "请从下拉列表中选择有效值");
-                dataSheet.addValidationData(dv);
-                dictCol++;
+        for (int c = 0; c < enumOptions.size(); c++) {
+            List<Map<String, String>> opts = enumOptions.get(c);
+            if (opts == null) {
+                continue;
             }
+            int optCount = opts.size();
+            String dictSheetName = "_dict";
+            String formula = "'" + dictSheetName + "'!$" + CellReference.convertNumToColString(dictCol)
+                    + "$2:$" + CellReference.convertNumToColString(dictCol) + "$" + (optCount + 1);
+
+            CellRangeAddressList addressList = new CellRangeAddressList(1, 1000, c, c);
+            XSSFDataValidationConstraint constraint = (XSSFDataValidationConstraint)
+                    dvHelper.createFormulaListConstraint(formula);
+            XSSFDataValidation dv = (XSSFDataValidation) dvHelper.createValidation(constraint, addressList);
+            dv.setSuppressDropDownArrow(false);
+            dv.setShowErrorBox(true);
+            dv.createErrorBox("无效值", "请从下拉列表中选择有效值");
+            dataSheet.addValidationData(dv);
+            dictCol++;
         }
+    }
+
+    private static List<List<Map<String, String>>> parseEnumOptions(List<ConfigField> fields) {
+        List<List<Map<String, String>>> parsed = new ArrayList<>(fields.size());
+        for (ConfigField field : fields) {
+            parsed.add(parseEnumOptions(field));
+        }
+        return parsed;
+    }
+
+    /**
+     * 解析一次 ENUM 的 optionsJson，供 _dict 与 validation 共用；null = 非 ENUM 或未配置。
+     */
+    private static List<Map<String, String>> parseEnumOptions(ConfigField field) {
+        if (field.getFieldType() != ConfigField.FieldType.ENUM || field.getOptionsJson() == null) {
+            return null;
+        }
+        try {
+            List<Map<String, String>> options = AiJsonUtils.OBJECT_MAPPER.readValue(field.getOptionsJson(),
+                    new TypeReference<List<Map<String, String>>>() {
+                    });
+            if (options == null || options.contains(null)) {
+                throw invalidOptions(field, null);
+            }
+            return options;
+        } catch (JsonProcessingException ex) {
+            throw invalidOptions(field, ex);
+        }
+    }
+
+    private static CodedIllegalArgumentException invalidOptions(ConfigField field, Throwable cause) {
+        String message = "optionsJson must be a JSON array of objects: " + field.getCode();
+        return cause == null
+                ? new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT, message)
+                : new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT, message, cause);
     }
 
     private void addMetaSheet(XSSFWorkbook wb, List<ConfigField> fields, String defCode) {

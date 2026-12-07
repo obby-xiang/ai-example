@@ -4,10 +4,6 @@ import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.example.configmgr.ai.config.AiJsonUtils;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -26,16 +22,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-@Slf4j
 @Service
-
 public class ExcelReader {
-
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public ExcelReader() {
-    }
-
 
     /**
      * Read rows from an Excel file. Returns list of data maps keyed by field code.
@@ -44,6 +32,11 @@ public class ExcelReader {
     public List<Map<String, Object>> read(ConfigDefinition def, byte[] fileBytes) throws Exception {
         List<Map<String, Object>> result = new ArrayList<>();
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(fileBytes))) {
+            Sheet dataSheet = findDataSheet(wb);
+            if (dataSheet == null) {
+                throw new CodedIllegalArgumentException(ErrorCodes.EXCEL_SHEET_NOT_FOUND, "Data worksheet not found");
+            }
+
             // Try to find column mapping from _meta sheet
             MetaSheet meta = readMetaSheet(wb);
             List<String> fieldCodes = meta == null ? null : meta.fieldCodes();
@@ -51,17 +44,11 @@ public class ExcelReader {
                 requireMetaDefCode(def, meta.defCode());
             }
             if (fieldCodes == null) {
-                fieldCodes = readHeaderRow(wb, def);
+                fieldCodes = readHeaderRow(dataSheet, def);
             }
             if (CollectionUtils.isEmpty(fieldCodes)) {
                 throw new CodedIllegalArgumentException(ErrorCodes.EXCEL_COLUMN_MAPPING_INVALID,
                         "Unable to resolve file column mapping; check the file format");
-            }
-
-            // Read data sheet (first non-hidden, non-meta sheet)
-            Sheet dataSheet = findDataSheet(wb);
-            if (dataSheet == null) {
-                throw new CodedIllegalArgumentException(ErrorCodes.EXCEL_SHEET_NOT_FOUND, "Data worksheet not found");
             }
 
             FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
@@ -147,11 +134,7 @@ public class ExcelReader {
     private record MetaSheet(List<String> fieldCodes, String defCode) {
     }
 
-    private List<String> readHeaderRow(XSSFWorkbook wb, ConfigDefinition def) {
-        Sheet dataSheet = findDataSheet(wb);
-        if (dataSheet == null) {
-            return List.of();
-        }
+    private List<String> readHeaderRow(Sheet dataSheet, ConfigDefinition def) {
         Row header = dataSheet.getRow(0);
         if (header == null) {
             return List.of();
@@ -180,7 +163,7 @@ public class ExcelReader {
                 return wb.getSheetAt(i);
             }
         }
-        return wb.getSheetAt(0);
+        return null;
     }
 
     private Object getCellValue(Cell cell, DataFormatter fmt, FormulaEvaluator evaluator) {
