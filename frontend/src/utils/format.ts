@@ -1,9 +1,10 @@
 /**
- * 展示格式化与中文标签（全中文 UI 的集中来源，DC-06①）。
+ * 展示格式化与中文标签。
+ *
+ * <p>UI 文案必须走 i18n；本文件的步骤中文仅用于模型回执、工作区动作和诊断。
  */
 
 import dayjs from 'dayjs'
-import type { TaskType } from '@/types/task'
 import type { ProgressView } from '@/types/job'
 import { formatJobProgress } from '@/types/job'
 import { translate } from '@/composables/useCopy'
@@ -32,25 +33,6 @@ export function formatDateTime(value: string | null | undefined, fallback = '—
   return parsed ? parsed.format(BACKEND_DATETIME_FORMAT) : fallback
 }
 
-/** 相对时间（任务中心"最近更新"列）。 */
-export function formatFromNow(value: string | null | undefined, fallback = '—'): string {
-  const parsed = parseBackendTime(value)
-  if (!parsed) {
-    return fallback
-  }
-  const diffSeconds = dayjs().diff(parsed, 'second')
-  if (diffSeconds < 60) {
-    return '刚刚'
-  }
-  if (diffSeconds < 3600) {
-    return `${Math.floor(diffSeconds / 60)} 分钟前`
-  }
-  if (diffSeconds < 86400) {
-    return `${Math.floor(diffSeconds / 3600)} 小时前`
-  }
-  return `${Math.floor(diffSeconds / 86400)} 天前`
-}
-
 /**
  * R-162 M2：AI 面板的渐进时间格式（元信息行时间戳 / HITL 回执 decidedAt；纯展示层）。
  * 判级**先 diff 后年**，切分一律本地自然日 0 点（startOf('day') 差值，不受时分秒影响）：
@@ -68,7 +50,7 @@ export function formatProgressiveTs(ts: unknown, now?: number | Date): string {
   if (!parsed.isValid()) {
     return ''
   }
-  const ref = now === undefined ? dayjs() : typeof now === 'number' ? dayjs(now) : dayjs(now)
+  const ref = now === undefined ? dayjs() : dayjs(now)
   const time = parsed.format('HH:mm')
   const diff = ref.startOf('day').diff(parsed.startOf('day'), 'day')
   if (diff <= 0) {
@@ -86,12 +68,11 @@ export function formatProgressiveTs(ts: unknown, now?: number | Date): string {
   return translate('ai.time.yearMonthDay', { year: parsed.year(), month: parsed.month() + 1, day: parsed.date(), time })
 }
 
-export const TASK_TYPE_LABELS: Record<TaskType, string> = {
-  EXPORT: '导出',
-  IMPORT: '导入'
-}
-
-/** 步骤 key → 中文（与后端 @ToolScope 标签一致）。 */
+/**
+ * 步骤 key → 模型回执、工作区动作和诊断用中文（与后端 @ToolScope 标签一致）。
+ *
+ * <p>不得直接用于 UI locale 文案；UI 步骤文案使用 `taskStepText` 的 i18n 键。
+ */
 export const STEP_LABELS: Record<string, string> = {
   SELECT_DEFS: '选择配置项',
   EXPORT: '导出执行',
@@ -102,7 +83,11 @@ export const STEP_LABELS: Record<string, string> = {
   DONE: '完成'
 }
 
-/** 步骤 key → 中文（未知 key 原样返回，便于发现后端新增步骤）。 */
+/**
+ * 步骤 key → 模型/诊断中文（未知 key 原样返回，便于发现后端新增步骤）。
+ *
+ * <p>仅用于模型回执、工作区动作和诊断；UI 展示必须使用 i18n 步骤文案入口。
+ */
 export function stepLabel(step: string | null | undefined): string {
   if (!step) {
     return '—'

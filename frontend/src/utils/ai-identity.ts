@@ -86,7 +86,7 @@ export function readAiIdentity(): AiIdentity | null {
     }
     return normalizeIdentity(JSON.parse(raw))
   } catch (error) {
-      logCaughtError(error, 'utils/ai-identity.ts:85')
+    logCaughtError(error, 'utils/ai-identity.ts:85')
     return null
   }
 }
@@ -125,7 +125,7 @@ export function writeAiIdentity(identity: AiIdentity | null): void {
       sessionStorage.removeItem(AI_IDENTITY_KEY)
     }
   } catch (error) {
-      logCaughtError(error, 'utils/ai-identity.ts:120')
+    logCaughtError(error, 'utils/ai-identity.ts:120')
     // 忽略：本页签内存态照常生效
   }
 }
