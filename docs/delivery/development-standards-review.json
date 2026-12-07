@@ -32542,6 +32542,107 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；19 hunks 与 diff SHA-256 d024689a… 一致；严格 true 负例 RED→GREEN 与两个回归证据沿用未重跑，GREEN Surefire 覆盖边界如实记录；deleteStagingKeys(null)/null metadata 空分支 NOT_RUN；backend test-compile exit 0；真实 Redis/Cluster/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:00ae62ae2e5f8d95b74bc4429115f8ea9af3d112ef32a9f7fac424734f155eff",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B11 的 7 个生产文件 + 3 个测试（31 hunks / +204−17，SHA-256 7a0e28c1…）：ExportFilterQueryMapper 补 rowFields/definition/source 元素 null 边界，公共计税单元无执行字段时返回 null，mapped scopeKeys 用 ArrayList 复制并保留 null/空集区别，映射与 operator/value 未改；ExportFilterSchemaService 新增启动期固定表对账（未知引用→重复引用→孤儿顺序），核心为包可见静态纯函数、类加载入口以固定表委托，定义 fields null/元素 null 防御与 declared null 失败关闭，040/050/090 内容/顺序/公共末位未改；ExportFilterSchemaResponse 与 ExportJobInput 的 record 组件、JSON 与深拷贝未改，仅 Lombok Nullness 换 Spring 并补显式检查；ExportJobInputStore 构造器/confirmed 检查，FREEZE_SCRIPT、三态、fingerprint、键、runner TTL、失败包装未改；ExportLaunchService 两个 launch 重载加 @Transactional，validate 先 lockForUpdate 任务行再读条目，校验项与 201/freeze 回调未改；StaticExportFilterOptionProvider 对 null 列表/元素显式 NPE，不过滤、顺序与 List.copyOf 不变。测试 3 文件新增 schema 正常/未知/重复/孤儿、Static null 两负例与合法顺序、QueryMapper null/复制、Launch 先锁后读，均为直接断言。IDEA Reformat 仅 ExportFilterSchemaService 续行缩进与 ExportJobInputStore 一个 import 空行，token 流 7 文件一致、无 Tab；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；新增/回归逐单证据沿用未重跑；NON_NULL 测试冲突保留；真实 Redis/Cluster/HTTP/事务 NOT_RUN。",
+      "reviewedAt": "2026-12-07T21:30:15+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "7 个生产文件的 Nullness 注解由 Lombok @NonNull 改为 Spring @NonNull，并在原边界补 Objects.requireNonNull。",
+          "reason": "项目红线要求 Nullness 只用 Spring 注解；显式检查保持原 Lombok 生成的 NPE fail-fast。",
+          "impact": "QueryMapper definition、SchemaResponse 外层/内层组件、SchemaService 构造器与 defCode/fieldCode、ExportJobInput items/fingerprint/Item、InputStore 构造器/confirmed、Launch submitted/onJobCreated、Static values/元素均在入口或构造时 NPE；可空字段与 JSON 形状不变。"
+        },
+        {
+          "change": "ExportFilterQueryMapper.queryKey/forDefinition 增加 null 边界与 mapped scopeKeys 防御复制。",
+          "reason": "rowFields 无上下文时公共字段不应 NPE 或误映射；mapped 条件不得与 source 共享可变列表。",
+          "impact": "普通字段原样返回；公共 taxCalcCommunityCode 在无 rowFields 时返回 null；null definition 在需要映射时 NPE；definition/source null 元素跳过；taxCalcCommunityCode→taxUnitCode、operator/value 未改；null/空集区别保留。"
+        },
+        {
+          "change": "ExportFilterSchemaService 增加启动期固定表对账，并提取为可传参包可见纯函数。",
+          "reason": "CONFIGURATION_FILTER_KEYS 与 FILTER_DEFINITIONS 不一致会在 declared.key() 处产生偶然 NPE，需启动期明确失败。",
+          "impact": "未知引用/重复引用/孤儿 definition 均抛 IllegalStateException；固定 040/050/090 内容、顺序与公共末位不变，catalog 每次现读；schemaFor 对 declared null 失败关闭。"
+        },
+        {
+          "change": "ExportLaunchService 两个 launch 重载加 @Transactional，validate 先 lockForUpdate 任务行再读任务条目。",
+          "reason": "选择变更与启动校验需同一任务行协调点，避免 TOCTOU。",
+          "impact": "复用既有 TaskService 行锁与 JobService 同事务重入；提交条目数量/归属/重复校验、freeze 回调、精确 jobId 回调与合法 201 路径不变。"
+        },
+        {
+          "change": "ExportJobInputStore 构造器/confirmed 与 StaticExportFilterOptionProvider values/元素显式 fail-fast。",
+          "reason": "原 Lombok 生成检查需保留；Static 的 null 元素在 Map.of 前需明确失败。",
+          "impact": "FREEZE_SCRIPT、三态、fingerprint、revision 复用、键 job:export:input:{tenant:user:job:<jobId>}、runner TTL、异常包装未改；Static 不过滤 null、不替换空串，value=label/顺序/不可变副本不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterQueryMapper.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 queryKey null 边界、forDefinition null/fail-fast、null 元素跳过与 scopeKeys 防御复制；映射语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaResponse.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Spring Nullness 与 record 外层/内层显式检查；组件顺序、JSON、List.copyOf 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核启动对账纯函数、defCode/fields null 防御与 declared 失败；固定 schema 内容/顺序/公共末位未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInput.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 items/fingerprint/Item 检查；深拷贝、null value、数组转列表、JSON 字段与签名未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核构造器/confirmed 检查与 import 空行；FREEZE_SCRIPT、键/TTL/三态/fingerprint 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 @Transactional 与任务行锁顺序；校验项、回调与 201 路径未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/StaticExportFilterOptionProvider.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 null 列表/元素显式 NPE；options 顺序、value=label、List.copyOf 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 CollectionUtils/Objects、Spring Transactional/TaskService 与唯一 mapper；未新增依赖、第二 mapper 或第二套锁/筛选协议。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Nullness 统一 Spring @NonNull 并保留显式检查；record 组件与公开签名不变；7 个生产文件 IDEA Reformat 仅 2 处空白差异，token 流一致、无 Tab。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "启动对账失败为明确 IllegalStateException；未吞异常、未降级为空 schema；InputStore Redis 失败包装与 Launch 事务回滚语义未改。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、筛选卡交互或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "InputStore 仍为单键 EVAL/GET/SET 与 runner-active TTL，键/hash tag/fingerprint/revision 未改；Launch 复用任务行锁与同一事务；真实 Redis/Cluster/多实例/事务隔离 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；31 hunks 与 diff SHA-256 7a0e28c1… 一致；新增 schema/Static/QueryMapper/Launch 单方法与 5 个回归证据沿用未重跑；NON_NULL 既有冲突保留且不计通过；backend test-compile exit 0；真实 Redis/Cluster/HTTP/事务 NOT_RUN。"
+        }
+      }
     }
   ]
 }

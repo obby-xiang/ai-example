@@ -1,20 +1,20 @@
 package com.example.configmgr.export.filter;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.fasterxml.jackson.databind.ObjectWriter;
-import lombok.NonNull;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 
 @Component
 public class ExportJobInputStore {
@@ -39,14 +39,16 @@ public class ExportJobInputStore {
 
     @org.springframework.beans.factory.annotation.Autowired
     public ExportJobInputStore(@NonNull StringRedisTemplate redis, @NonNull AppProperties properties) {
-        this.redis = redis;
+        this.redis = Objects.requireNonNull(redis, "redis");
         this.canonicalWriter = AiJsonUtils.OBJECT_MAPPER.writer()
                 .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
-        this.ttl = JobHeartbeatRegistry.runnerActiveTtlFor(properties.getJob().getMaxExecutionTime());
+        this.ttl = JobHeartbeatRegistry.runnerActiveTtlFor(
+                Objects.requireNonNull(properties, "properties").getJob().getMaxExecutionTime());
     }
 
     public ExportJobInput freeze(long tenantId, long userId, long jobId, long taskId,
                                  @NonNull ExportFilterDraftStore.Draft confirmed) {
+        Objects.requireNonNull(confirmed, "confirmed");
         ExportJobInput input = new ExportJobInput(taskId, confirmed.items(), confirmed.revision(),
                 fingerprint(taskId, confirmed));
         try {

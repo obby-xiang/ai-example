@@ -3,15 +3,18 @@ package com.example.configmgr.export.filter;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
-import lombok.NonNull;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 @Service
 public class ExportFilterSchemaService {
@@ -52,10 +55,35 @@ public class ExportFilterSchemaService {
                     "050.enableFlag"),
             "MERP_HTAX_SS_090", List.of("090.taxRateCode", "090.taxRateCodeName", "090.enableFlag"));
 
+    static {
+        validateFilterTables(FILTER_DEFINITIONS, CONFIGURATION_FILTER_KEYS);
+    }
+
+    static void validateFilterTables(Map<String, ExportFilterDefinition> definitions,
+                                     Map<String, List<String>> configurationFilterKeys) {
+        Set<String> referenced = new HashSet<>();
+        for (Map.Entry<String, List<String>> entry : configurationFilterKeys.entrySet()) {
+            for (String filterKey : entry.getValue()) {
+                if (!definitions.containsKey(filterKey)) {
+                    throw new IllegalStateException("Configuration " + entry.getKey()
+                            + " references unknown export filter: " + filterKey);
+                }
+                if (!referenced.add(filterKey)) {
+                    throw new IllegalStateException("Export filter is referenced more than once: " + filterKey);
+                }
+            }
+        }
+        for (String filterKey : definitions.keySet()) {
+            if (!referenced.contains(filterKey)) {
+                throw new IllegalStateException("Export filter is not referenced by any configuration: " + filterKey);
+            }
+        }
+    }
+
     private final DefinitionCatalog catalog;
 
     public ExportFilterSchemaService(@NonNull DefinitionCatalog catalog) {
-        this.catalog = catalog;
+        this.catalog = Objects.requireNonNull(catalog, "catalog");
     }
 
     public List<ExportFilterDefinition> commonFilters() {
@@ -63,24 +91,34 @@ public class ExportFilterSchemaService {
     }
 
     public String executionQueryKey(@NonNull String defCode, @NonNull String fieldCode) {
+        Objects.requireNonNull(defCode, "defCode");
+        Objects.requireNonNull(fieldCode, "fieldCode");
         SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
         List<String> rowFields = definition == null ? List.of()
-                : definition.fields().stream().map(SlotField::code).toList();
+                : CollectionUtils.emptyIfNull(definition.fields()).stream()
+                .filter(Objects::nonNull).map(SlotField::code).toList();
         return ExportFilterQueryMapper.queryKey(rowFields, fieldCode);
     }
 
     public List<ExportFilterDefinition> schemaFor(@NonNull String defCode) {
+        Objects.requireNonNull(defCode, "defCode");
         SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
         if (definition == null) {
             return List.of();
         }
         Map<String, SlotField> fields = new LinkedHashMap<>();
-        for (SlotField field : definition.fields()) {
+        for (SlotField field : CollectionUtils.emptyIfNull(definition.fields())) {
+            if (field == null) {
+                continue;
+            }
             fields.put(field.code(), field);
         }
         List<ExportFilterDefinition> schema = new ArrayList<>();
         for (String filterKey : CONFIGURATION_FILTER_KEYS.getOrDefault(defCode, List.of())) {
             ExportFilterDefinition declared = FILTER_DEFINITIONS.get(filterKey);
+            if (declared == null) {
+                throw new IllegalStateException("Unknown export filter definition: " + filterKey);
+            }
             SlotField field = fields.get(declared.key());
             if (field != null) {
                 schema.add(new ExportFilterDefinition(declared.key(),
@@ -93,11 +131,13 @@ public class ExportFilterSchemaService {
     }
 
     public String displayNameFor(@NonNull String defCode) {
+        Objects.requireNonNull(defCode, "defCode");
         SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
         return definition == null ? defCode : StringUtils.defaultIfBlank(definition.name(), defCode);
     }
 
     public String levelFor(@NonNull String defCode) {
+        Objects.requireNonNull(defCode, "defCode");
         SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
         return definition == null ? null : definition.level();
     }

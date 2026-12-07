@@ -8,6 +8,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 
 public final class ExportFilterQueryMapper {
 
@@ -20,6 +21,9 @@ public final class ExportFilterQueryMapper {
         if (!TaxUnitCatalog.COMMON_FIELD_CODE.equals(fieldCode)) {
             return fieldCode;
         }
+        if (rowFields == null) {
+            return null;
+        }
         return rowFields.contains(TAX_UNIT_ROW_FIELD) ? TAX_UNIT_ROW_FIELD : null;
     }
 
@@ -27,10 +31,15 @@ public final class ExportFilterQueryMapper {
         if (source == null || source.getFields() == null) {
             return source;
         }
+        Objects.requireNonNull(definition, "definition");
         List<String> rowFields = CollectionUtils.emptyIfNull(definition.getFields()).stream()
+                .filter(Objects::nonNull)
                 .map(ConfigField::getCode).toList();
         List<QueryCondition.FieldCondition> fields = new ArrayList<>(source.getFields().size());
         for (QueryCondition.FieldCondition field : source.getFields()) {
+            if (field == null) {
+                continue;
+            }
             String mappedFieldCode = queryKey(rowFields, field.getFieldCode());
             if (mappedFieldCode == null) {
                 continue;
@@ -42,7 +51,7 @@ public final class ExportFilterQueryMapper {
             fields.add(mapped);
         }
         QueryCondition mapped = new QueryCondition();
-        mapped.setScopeKeys(source.getScopeKeys());
+        mapped.setScopeKeys(source.getScopeKeys() == null ? null : new ArrayList<>(source.getScopeKeys()));
         mapped.setFields(fields);
         return mapped;
     }
