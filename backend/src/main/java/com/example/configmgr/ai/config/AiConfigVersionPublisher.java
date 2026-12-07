@@ -2,6 +2,7 @@ package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -15,6 +16,7 @@ import java.util.Optional;
  * 是唯一真源。写路径（{@link AiConfigWriter}）与 env 种子（{@link AiConfigSeeder}）共用本类：
  * 数据行与版本在同一事务提交，提交后刷新本实例并淘汰运行态缓存。
  */
+@Slf4j
 @Component
 public class AiConfigVersionPublisher {
 
@@ -28,7 +30,7 @@ public class AiConfigVersionPublisher {
     private final AiProviderRegistry runtimeRegistry;
 
     public AiConfigVersionPublisher(AiSettingRepository settingRepository, AiConfigService configService,
-            AiProviderRegistry runtimeRegistry) {
+                                    AiProviderRegistry runtimeRegistry) {
         this.settingRepository = settingRepository;
         this.configService = configService;
         this.runtimeRegistry = runtimeRegistry;
@@ -80,8 +82,8 @@ public class AiConfigVersionPublisher {
         }
         try {
             return Long.parseLong(raw.trim());
-        }
-        catch (NumberFormatException ex) {
+        } catch (NumberFormatException ex) {
+            log.warn("config.version is not a numeric value; resetting to 0", ex);
             return 0L;
         }
     }

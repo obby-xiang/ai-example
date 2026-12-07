@@ -30604,6 +30604,91 @@
           "reason": "DeepSeek 最终复审 APPROVED；K3.1 Pro 独立终审 APPROVED；3 个新增直接 SSE 测试（directCallbackFailuresDoNotEscapeOrPoisonTheBudget、interruptedCallerCancelsTheWriteAndRestoresTheInterruptFlag、closeRestoresInterruptFlagWhileReleasingBothResources）见 biz-B04-tests-single.log，均为 Tests run:1/0/0/0 + BUILD SUCCESS，按要求未重复运行；历史整类/逗号列表未作为逐单证据；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实慢 socket/SSE/Redis/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:41f037f5e5147fe617b127fb27026a0ad974ba1d9b7c5b2bed224e879a497576",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B02 的 9 个生产 Java：AiConfigException/AiUnavailableException 用项目已有 Lombok @Getter 替代手写 getCode/getReason，构造器与 HTTP/稳定 code 映射不变；AiConfigSeeder 收敛 Hibernate ConstraintViolationException 与 java.util.Objects import，种子并发竞争日志由 INFO 升为 WARN 且保留异常对象，isSeedAlreadyLanded 的 orElse(null) 改为 Optional.isEmpty 显式分支，模型缺失仍在原位置返回 false 并触发补齐；AiConfigVersionPublisher 新增 @Slf4j，非数字版本仍回退 0L 但记录 WARN+Throwable；AiModelCatalog 仅删除同包 AiJsonUtils import、新增 TypeReference import 并把匿名 TypeReference FQN 改短名，保留 Lombok NonNull 与 null→空列表语义，Nullness 迁移由 std-nullness-followup 唯一负责；AiModelResolver/AiRetryConfig/AiRetryDefaults/ProviderRuntime 只清理过程注释并校正 Spring Retry 2.0.12 事实。正常 strict seed、no-op 不 bump、重试次数/退避、模型解析优先级、Redis key/TTL、异常 code/HTTP 状态与 ProviderRuntime record 未变。9 个生产 Java 已 IDEA Reformat，与格式化前比较仅 Tab→空格、brace 合并、参数/record 换行等空白变化。DeepSeek 审查 APPROVED；K3.1 Pro 终审 APPROVED；27 个逐单测试证据为 21 通过 + 6 非通过真实边界，未重跑、未写 PASS；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实服务/Redis/模型 NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:32:09+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 lombok.Getter import 与类级 @Getter，删除手写 getCode；code 字段、构造器 super(message) 与 getStatus 的 400/404/409 映射未变；IDEA Reformat 仅调整 switch 分支换行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 ConstraintViolationException/Objects 改 import，种子并发竞争与版本竞争 WARN 保留 Throwable，不向外抛、不阻断启动；isSeedAlreadyLanded 改为 Optional.isEmpty 显式分支后，模型缺失/停用/非默认/扩展不一致的补齐语义与仓储调用次数不变；strict seed/seedForce/no-op 不 bump 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigVersionPublisher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 @Slf4j 与 parseVersion 非数字 WARN+Throwable；仍回退 0L，bumpInTransaction 仍锁 DB 版本行后加 1，未引入本地版本事实源；组件装配与 publishAfterCommit 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除同包 AiJsonUtils import、新增 com.fasterxml.jackson.core.type.TypeReference import，并把匿名 TypeReference 的 FQN 改为短名；泛型 List<String>、AiJsonUtils.OBJECT_MAPPER、缓存 key/TTL 与异常降级未变；保留 Lombok NonNull 与 null→List.of() 语义，未新增 Spring @NonNull/Objects.requireNonNull，Nullness 迁移归 std-nullness-followup。IDEA Reformat 后纯空白对齐。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅清理专项/批次过程叙述与 Javadoc 措辞；explicit→is_default→首个 enabled→setting→env 的优先级与 resolve 实现未变，无逻辑分支变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiRetryConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅更新注释；@Configuration/@Bean retryTemplate 与 AiRetryDefaults.retryTemplate() 装配未变，@ConditionalOnMissingBean 关系描述与当前事实一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiRetryDefaults.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核只更新 Spring Retry 2.0.12 事实、MAX_BACKOFF_MS 基数/抖动上界、WebClientRequestException 可 import、同步 BackOffPolicy 与可注入抖动说明；MAX_ATTEMPTS/INITIAL_BACKOFF_MS/MULTIPLIER/JITTER_RATIO、策略、算式、sleep 与中断恢复代码未变。IDEA Reformat 将 Tab 改为空格并合并 brace，无 token 变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiUnavailableException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 lombok.Getter 与类级 @Getter，删除手写 getCode/getReason；code/reason 字段与构造器 super(reason) 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/ProviderRuntime.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅清理过程注释并说明 options 为生效参数；record 组件、RuntimeKey、toString 与复用 HTTP 客户端语义未变；IDEA Reformat 仅参数换行。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用项目已有 Lombok @Getter/@Slf4j、JDK Objects/Optional 与 Spring Retry 2.0.12；未新增或升级依赖，未手写同义 getter/工具，未新增第二 mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Lombok 仅用于无隐式 equals/hashCode 的 @Getter/@Slf4j；未使用 @Data/@Value；Optional.isEmpty 显式判空；无新增 Null 性注解；9 个生产 Java 已 IDEA Reformat，格式化后逐 hunk 复核为空白/换行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "种子并发竞争与版本解析失败改为 WARN 并保留异常对象作为最后 Throwable；未新增空 catch、吞错或敏感输出；异常 code/HTTP 映射与对外文案未变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；本批只涉及后端配置装配、重试注释与异常 getter。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "模型清单缓存 key/TTL、配置版本权威、种子并发兜底与重试次数/退避时间线未变；未改 Redis key、模型并发上限、数据库表或跨实例协调；真实 Redis/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本批仅配置/重试/异常注释与 getter。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 审查 APPROVED；K3.1 Pro 终审 APPROVED；27 个逐单测试证据为 21 个 Tests run:1/0/0/0 + 6 个真实非通过（含 5 个 legacy providerId 与 health 形状问题），未重跑、未把非通过写成 PASS；最终 backend test-compile exit 0；真实服务/Redis/模型 NOT_RUN。"
+        }
+      }
     }
   ]
 }

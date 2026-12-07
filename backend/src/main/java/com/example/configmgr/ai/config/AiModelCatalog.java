@@ -3,7 +3,7 @@ package com.example.configmgr.ai.config;
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -96,7 +96,7 @@ public class AiModelCatalog {
                 this.redis.delete(key);
                 return Optional.empty();
             }
-            return Optional.of(AiJsonUtils.OBJECT_MAPPER.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {
+            return Optional.of(AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<List<String>>() {
             }));
         } catch (Exception ex) {
             if (LogSampling.canAcquire("model-catalog-cache-read")) {

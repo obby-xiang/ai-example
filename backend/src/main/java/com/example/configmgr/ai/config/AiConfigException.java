@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.config;
 
+import lombok.Getter;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -10,6 +11,7 @@ import org.springframework.http.HttpStatus;
  * 404 = 目标不存在，409 = 与现状冲突（重名/仍被引用/不可原地改）。前端只认 {@code code}，
  * {@code message} 是给日志与 curl 的英文兜底（i18n 口径：文案由前端按 code 查表）。
  */
+@Getter
 public class AiConfigException extends RuntimeException {
 
     private final String code;
@@ -19,10 +21,6 @@ public class AiConfigException extends RuntimeException {
         this.code = code;
     }
 
-    public String getCode() {
-        return this.code;
-    }
-
     /**
      * code → HTTP 状态（未知 code 按 400：宁可客户端少重试，也不落 500）。
      */
@@ -30,8 +28,7 @@ public class AiConfigException extends RuntimeException {
         return switch (this.code) {
             case AiConfigWriter.CODE_PROVIDER_NOT_FOUND, AiConfigWriter.CODE_MODEL_NOT_FOUND -> HttpStatus.NOT_FOUND;
             case AiConfigWriter.CODE_PROVIDER_IN_USE, AiConfigWriter.CODE_PROVIDER_EXISTS,
-                    AiConfigWriter.CODE_MODEL_EXISTS, AiConfigWriter.CODE_CODE_IMMUTABLE ->
-                HttpStatus.CONFLICT;
+                 AiConfigWriter.CODE_MODEL_EXISTS, AiConfigWriter.CODE_CODE_IMMUTABLE -> HttpStatus.CONFLICT;
             default -> HttpStatus.BAD_REQUEST;
         };
     }
