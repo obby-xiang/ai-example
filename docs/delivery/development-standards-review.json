@@ -34573,6 +34573,77 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED；批准差异 71c15dc4 逐字节应用；暂存 4 生产文件覆盖；typecheck/lint/build 最终 exit 0；单 it 与 NOT_RUN 边界保留，未把既有红测写成回归或修复。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e82480b44b386201d53b7033c06ecfb62da0dc79a75379c62a95a5ce8a0c553c",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B22 的 4 个生产文件（3 个测试文件按 v3 规则排除出指纹），批准差异 afc7f829 共 7 文件/24 hunks/+180−15：① FileController 五处 Locale 修正——上传 originalName 的 .zip/.xlsx 判断与 ZIP entry 的 .xlsx 判断改为 toLowerCase(Locale.ROOT)，matchDefCode 的文件名基准与每个 defCode 改为 toUpperCase(Locale.ROOT)；tr-TR 下大写 I 不再转 dotless ı，合法 .ZIP/大写扩展名可被识别；上传分支顺序、最长前缀/分隔符、异常码与文案、ZIP 解压/存储、下载、save、buildZip 未改。② Task/TaskFile/TaskItem 共 24 个 JSON 可见字段补充同名 @JsonProperty（Task 10、TaskFile 9、TaskItem 5），字段名/类型/顺序、JPA、Lombok、@Version、EAGER/cascade 未变；aiCreateRun/aiCreateKey/storagePath/originalPath 的 @JsonIgnore 保留。③ 测试夹具：FileDownloadByteIdentityTest 上传 helper 补 defCodes、上传与 GET 补 X-Tenant-Id/X-User-Id、taskWithDefs 按需创建 CURRENCY/DOC_TYPE 定义，原下载/JSON/字节/ZIP 断言未改；FileUploadDefCodesContractTest 新增 tr-TR 单方法（大写 .XLSX 与 .ZIP entry，finally 恢复默认 Locale）；新增 TaskEntityJsonContractTest 仅用 AiJsonUtils.OBJECT_MAPPER 校验字段集与四个敏感字段缺席。上述 test-only 夹具扩展已由 K3 明确接受。格式：IDEA Reformat 仅 4 个生产文件，FileController 调整 import 分组与参数对齐、ZipFileEntry record 大括号换行，Task 补 import 分组空行并拆分两个枚举声明，TaskFile/TaskItem 调整 @Table 续行缩进；4 文件去空白 token 流与格式化前逐一相同、无 Tab、git diff --check 干净；最终暂存 7 文件/+196−28（批准 +180−15，差值即上述纯格式换行/对齐），新测试 blob 65dfdd88 与归档 new file 段一致，其余语义与批准一致。最终 -DskipTests package（不 clean、不跑测试）EXIT=0。冻结项：ZIP 条目数/单条与总解压大小/文件名长度、save(@RequestBody byte[]) 请求体上限、buildZip 同名 entry 策略均未改、风险未关闭。证据边界：六个单方法中多码下载、实体 JSON、既有 ZIP 匹配三项有持久 XML 1/0/0，Locale、单码下载、文件列表三项为控制台/退出码证据；真实 multipart/大文件/zip bomb、真实 HTTP/文件系统/H2/PG、多实例、全量测试与 E2E NOT_RUN。",
+      "reviewedAt": "2026-12-08T07:56:04+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-biz-b22）；独立复审：DeepSeek 返修后最终 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际 package",
+      "specChanges": [
+        {
+          "change": "FileController 的扩展名与 defCode 大小写归一统一使用 Locale.ROOT：三处 toLowerCase(Locale.ROOT)（.zip、.xlsx、ZIP entry .xlsx）与 matchDefCode 两处 toUpperCase(Locale.ROOT)。",
+          "reason": "默认 Locale 下 tr-TR 等区域规则会把大写 I 转成 dotless ı，导致合法 .ZIP/大写扩展名被误判为不支持类型或编码匹配失败；固定区域规则保证确定性。",
+          "impact": "既有小写 .xlsx/.zip 与正常匹配路径不变；上传分支顺序、最长前缀/分隔符规则、异常码/文案、ZIP 解压/存储、下载字节、save 与 buildZip 均未改。"
+        },
+        {
+          "change": "Task/TaskFile/TaskItem 的 24 个 JSON 可见字段补充同名 @JsonProperty，固定 REST JSON 字段契约；四个敏感字段继续 @JsonIgnore。",
+          "reason": "把隐式字段名显式化，避免序列化策略或重构导致字段漂移；敏感路径不得进入对外 JSON。",
+          "impact": "字段名/类型/顺序、JPA 映射、Lombok、@Version、EAGER/cascade 不变；aiCreateRun/aiCreateKey/storagePath/originalPath 仍不出现在 JSON；repository 与 API 路径未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核五处 Locale.ROOT 与 import；上传顺序、requireMatchDefCodes、异常、ZIP/存储/下载/save/buildZip 未改；Reformat 仅 import 分组、参数对齐与 record 大括号换行，token 流一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 10 个同名字段注解与 aiCreateRun/aiCreateKey 的 @JsonIgnore 保留；字段/顺序/JPA/Lombok/@Version/cascade 不变；Reformat 仅 import 分组与枚举声明换行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskFile.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 9 个同名字段注解与 storagePath/originalPath 的 @JsonIgnore 保留；字段/顺序/JPA/唯一约束不变；Reformat 仅 import 分组与 @Table 续行缩进。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskItem.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 5 个同名字段注解；字段/顺序/JPA/唯一约束不变；Reformat 仅 @Table 续行缩进。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅使用 JDK Locale 与既有 Jackson 注解，未新增依赖或自写大小写/JSON 工具；测试仍复用 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "24 个字段显式同名注解、5 处 Locale 固定；未新增死代码；4 个生产文件 IDEA Reformat 后无 Tab，去空白 token 流与格式化前一致。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常类型/出口或错误文案；上传/下载异常码与消息保持原样。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "实体 JSON 字段名显式化后与既有契约一致，四个敏感路径字段继续隐藏；前端/API 字段面未变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/SSE/锁/并发或状态机；本批为文件控制器大小写归一与实体 JSON 注解。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "Locale.ROOT 固定 ASCII 扩展名与 defCode 的大小写归一，消除 tr-TR 等区域规则的 Unicode 大小写差异；未改 UTF-8 解码、解压或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED；批准差异逐字节应用，格式化后暂存 7 文件/+196−28（差值纯格式）；新测试 blob 一致；package EXIT=0；六个单方法证据与 FROZEN/NOT_RUN 边界保留。"
+        }
+      }
     }
   ]
 }

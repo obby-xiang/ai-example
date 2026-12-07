@@ -2,7 +2,6 @@ package com.example.configmgr.task.controller;
 
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
@@ -45,6 +44,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.zip.ZipEntry;
@@ -75,18 +75,18 @@ public class FileController {
     @PostMapping("/upload")
     @Transactional
     public ApiResponse<Map<String, Object>> upload(@PathVariable Long taskId,
-                                                    @RequestParam("file") MultipartFile file,
-                                                    @RequestParam(value = "defCodes", required = false) List<String> defCodes)
+                                                   @RequestParam("file") MultipartFile file,
+                                                   @RequestParam(value = "defCodes", required = false) List<String> defCodes)
             throws Exception {
         List<String> matchCodes = requireMatchDefCodes(defCodes);
         lockTask(taskId);
         String originalName = StringUtils.defaultString(file.getOriginalFilename(), "upload.xlsx");
 
-        if (originalName.toLowerCase().endsWith(".zip")) {
+        if (originalName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
             return uploadZip(taskId, file, matchCodes);
         }
 
-        if (!originalName.toLowerCase().endsWith(".xlsx")) {
+        if (!originalName.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
             throw new CodedIllegalArgumentException(ErrorCodes.FILE_TYPE_UNSUPPORTED,
                     "Only .xlsx or .zip files are supported");
         }
@@ -128,7 +128,7 @@ public class FileController {
         try {
             for (ZipFileEntry entry : entries) {
                 String name = entry.name();
-                if (!name.toLowerCase().endsWith(".xlsx")) {
+                if (!name.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
                     unmatched.add(name + "（非 Excel 文件）");
                     continue;
                 }
@@ -216,11 +216,12 @@ public class FileController {
         return result;
     }
 
-    private record ZipFileEntry(String name, byte[] content) {}
+    private record ZipFileEntry(String name, byte[] content) {
+    }
 
     @GetMapping("/{defCode}")
     public ResponseEntity<byte[]> download(@PathVariable Long taskId,
-                                             @PathVariable String defCode) throws Exception {
+                                           @PathVariable String defCode) throws Exception {
         Optional<TaskFile> fileOpt = taskFileRepository
                 .findByTaskIdAndDefCodeAndFileType(taskId, defCode, "EXPORT");
         if (fileOpt.isEmpty()) {
@@ -241,8 +242,8 @@ public class FileController {
     @PutMapping("/{defCode}")
     @Transactional
     public ApiResponse<?> save(@PathVariable Long taskId,
-                                @PathVariable String defCode,
-                                @RequestBody byte[] data) throws Exception {
+                               @PathVariable String defCode,
+                               @RequestBody byte[] data) throws Exception {
         lockTask(taskId);
         Optional<TaskFile> fileOpt = taskFileRepository
                 .findByTaskIdAndDefCodeAndFileType(taskId, defCode, "EXPORT");
@@ -316,7 +317,7 @@ public class FileController {
      */
     @GetMapping("/download")
     public ResponseEntity<byte[]> downloadSelected(@PathVariable Long taskId,
-                                                     @RequestParam List<String> codes) throws Exception {
+                                                   @RequestParam List<String> codes) throws Exception {
         List<TaskFile> selected = selectOnePerCode(taskFileRepository.findByTaskId(taskId), codes);
         if (selected.isEmpty()) {
             throw ResourceNotFoundException.of("Export file", String.join(",", codes));
@@ -379,7 +380,7 @@ public class FileController {
 
     @GetMapping("/templates")
     public ResponseEntity<byte[]> downloadTemplates(@PathVariable Long taskId,
-                                                      @RequestParam(required = false) List<String> codes) throws Exception {
+                                                    @RequestParam(required = false) List<String> codes) throws Exception {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
         List<TaskItem> items = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
@@ -464,12 +465,12 @@ public class FileController {
     }
 
     private String matchDefCode(List<String> defCodes, String filename) {
-        String base = filename.replaceAll("(?i)\\.xlsx?$", "").toUpperCase();
+        String base = filename.replaceAll("(?i)\\.xlsx?$", "").toUpperCase(Locale.ROOT);
         // Match by code prefix in filename（取最长前缀匹配，避免 PROJECT_PRICE 被 PROJECT 抢先命中）
         String best = null;
         int bestLen = 0;
         for (String defCode : defCodes) {
-            String code = defCode.toUpperCase();
+            String code = defCode.toUpperCase(Locale.ROOT);
             if (base.equals(code) || base.startsWith(code + "_") || base.startsWith(code + "-")) {
                 if (code.length() > bestLen) {
                     best = defCode;

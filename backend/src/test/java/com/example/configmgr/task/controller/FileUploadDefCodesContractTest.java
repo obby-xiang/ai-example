@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -148,6 +149,33 @@ class FileUploadDefCodesContractTest {
                 .as("两个匹配项各自落一份 task_files")
                 .hasSize(2);
         assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(taskId)).isEmpty();
+    }
+
+    @Test
+    void uppercaseExtensionsAndDefCodeMatchingUseRootLocale() throws Exception {
+        String code = "locale_title";
+        define(code);
+        long singleTask = importTask("tr-TR 单文件");
+        MockMultipartFile single = new MockMultipartFile("file", "LOCALE_TITLE_2026.XLSX", XLSX,
+                "x".getBytes(StandardCharsets.UTF_8));
+        long zipTask = importTask("tr-TR ZIP");
+        MockMultipartFile zip = new MockMultipartFile("file", "BATCH_TR_UPPER.ZIP", "application/zip",
+                zipOf("LOCALE_TITLE_2026.XLSX"));
+
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+
+            this.mockMvc.perform(uploadRequest(singleTask).file(single).param("defCodes", code))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.defCode").value(code));
+
+            this.mockMvc.perform(uploadRequest(zipTask).file(zip).param("defCodes", code))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.matchedFiles[0].defCode").value(code));
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 
     @Test
