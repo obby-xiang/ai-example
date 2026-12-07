@@ -3059,6 +3059,9 @@ watch(selectedDefs, () => {
  * AI 选择卡提交后的只读同步：`stores/ai.ts` 把后端已写入的权威任务选择镜像进
  * `workspace.selectedDefs`，页面在这里跟随该值 —— **不**反向落库、不触发自动保存。
  *
+ * 页面只有系统默认（候选/全选）时 `selectionInitialized` 仍为 false：系统默认不是用户选择，
+ * 此时外部权威值直接采纳并清掉可能已写入的默认 pending 镜像。
+ *
  * 页面存在更晚的未保存编辑（当前选择 ≠ 已确认快照）时不覆盖页面值：用户提交后仍在页面上改选，
  * 更晚的人工编辑优先。但权威基线必须前进到本次同步值，并按新基线重写 pending 草稿 ——
  * 否则刷新时 `readRestoredSelection` 会因草稿 confirmed 仍是旧值而丢弃用户更新后的 pending。
@@ -3067,9 +3070,16 @@ watch(() => workspace.selectedDefs, (codes) => {
   if (sameCodeSet(selectedDefs.value, codes)) {
     return
   }
+  const forTask = taskId.value
+  if (!selectionInitialized.value && forTask !== null && codes.length > 0) {
+    selectedDefs.value = [...codes]
+    confirmedSelection.value = [...codes]
+    selectionInitialized.value = true
+    clearWizardDraft('export-selection', forTask)
+    return
+  }
   if (!sameCodeSet(selectedDefs.value, confirmedSelection.value)) {
     confirmedSelection.value = [...codes]
-    const forTask = taskId.value
     if (forTask !== null) {
       saveSelectionDraft(forTask, selectedDefs.value)
     }

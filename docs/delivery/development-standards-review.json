@@ -16735,6 +16735,51 @@
           "reason": "K3 agent-1499 Spec ✅/质量 Approved；Important 用例真实 RED→GREEN，2 个空集用例复跑 PASS，4 个边界方法为表征 PASS，全部逐单方法执行，最终 -DskipTests test-compile 通过，5 个生产 Java IDEA Reformat ok；workspaceStateHintsWhenNoTask 基线红与 @Nested Tests run 0 记为 NOT_RUN，真实模型 Chromium 回归 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8311defd144fa56bb68b26d962ef75514d0895125169c0a38c6ebdefb27020f7",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 ExportWizardView.vue 的 workspace.selectedDefs 同步 watch：同值早退后、未保存编辑 guard 前新增权威采纳分支；K3 agent-1502 Spec✅/Approved；RED→GREEN 与 npm run build 为当次证据，真实 Chromium 复验 NOT_RUN。",
+      "reviewedAt": "2026-12-07T10:15:49+08:00",
+      "reviewer": "K3 agent-1502 独立复核（Spec✅/Approved）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核唯一生产改动：watch 内新增 `!selectionInitialized && forTask !== null && codes.length > 0` 分支，采纳权威 codes 到 selectedDefs/confirmedSelection、置 initialized、clearWizardDraft('export-selection', forTask) 后返回；不调用 selectDefs、不新增状态/存储，既有未保存编辑 guard 与跨任务 forTask 判据保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增依赖或工具；复用既有 clearWizardDraft 与 workspace 状态，无新公共库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未改 Java 源文件、Javadoc 或接口签名，本次仅前端 Vue 变更。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改异常、日志或吞错路径；分支只做状态采纳与镜像清理，无新增静默失败。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "页面在系统默认（候选/全选）后跟随 AI 权威选择；用户真实未保存编辑仍优先；空集同步不采纳、不清镜像。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改协议、SSE、Redis 键或并发/fence；forTask 非空判据保留，跨任务不采纳。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 字素截断或流式解析；集合仅按编码比较与复制。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1502 Spec✅/Approved；候选默认/全选默认/镜像清除 3 条 RED→GREEN、保护用例 GREEN，7 条相关单方法回归 PASS，npm run build 通过；真实 Chromium 复验 NOT_RUN。"
+        }
+      }
     }
   ]
 }
