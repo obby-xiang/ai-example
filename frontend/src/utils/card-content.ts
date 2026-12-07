@@ -35,6 +35,12 @@ export function jobTypeText(value: unknown): string {
     switch (raw.toUpperCase()) {
         case 'EXPORT':
             return translate('tool.start_export.title')
+        case 'PRECHECK':
+            return translate('tool.import.startPrecheck.title')
+        case 'IMPORT':
+            return translate('tool.import.startImport.title')
+        case 'PUBLISH':
+            return translate('tool.import.startPublish.title')
         default:
             return unknownEnumText(raw)
     }

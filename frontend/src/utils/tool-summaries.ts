@@ -20,26 +20,12 @@
 
 import { translate, type CopyArgs } from '@/composables/useCopy'
 import type { ToolPart, ToolRunStatus } from '@/types/ai'
-import { toolArgsOf } from '@/utils/blocks'
+import { TOOL_STATUSES, toolArgsOf } from '@/utils/blocks'
 import {
     configLevelText,
     taskTypeText,
     workspacePageText
 } from '@/utils/card-content'
-
-/** 状态词全集（10 态）；兜底摘要与右状态标签共用同一份译文。 */
-export const TOOL_STATUSES: readonly ToolRunStatus[] = [
-  'pending',
-  'running',
-  'succeeded',
-  'failed',
-  'rejected',
-  'blocked',
-  'expired',
-  'cancelled',
-  'unknown',
-  'skipped'
-]
 
 /** 当前语言下的状态词。 */
 export function toolStatusWord(status: ToolRunStatus): string {
