@@ -91,7 +91,7 @@ public final class KbText {
             int type = Character.getType(cp);
             boolean keep = cp == '\n' || cp == '\t'
                     || (type != Character.CONTROL && type != Character.FORMAT
-                            && type != Character.SURROGATE && type != Character.UNASSIGNED);
+                    && type != Character.SURROGATE && type != Character.UNASSIGNED);
             if (keep) {
                 out.appendCodePoint(cp);
             }
@@ -111,8 +111,8 @@ public final class KbText {
         if (raw == null) {
             return "";
         }
-        String text = Normalizer.normalize(raw, Normalizer.Form.NFKC).trim();
-        return text.replaceAll("\\s+", " ").toLowerCase();
+        String text = Normalizer.normalize(raw, Normalizer.Form.NFKC);
+        return StringUtils.normalizeSpace(text).toLowerCase();
     }
 
     /**
@@ -120,7 +120,7 @@ public final class KbText {
      */
     public static String snippet(String body, List<String> terms, int maxChars) {
         if (maxChars < 0) {
-            throw new StringIndexOutOfBoundsException("maxChars must be >= 0: " + maxChars);
+            throw new IllegalArgumentException("maxChars must be >= 0: " + maxChars);
         }
         String text = sanitize(body);
         if (text.isEmpty()) {
@@ -212,10 +212,10 @@ public final class KbText {
      * 查询词分析结果的最少展示形态（去重、去空白、最多 10 个）。
      */
     public static List<String> distinctTerms(List<String> terms) {
-        List<String> out = new ArrayList<>();
         if (terms == null) {
-            return out.isEmpty() ? List.of() : out;
+            return List.of();
         }
+        List<String> out = new ArrayList<>();
         for (String term : terms) {
             if (StringUtils.isBlank(term)) {
                 continue;

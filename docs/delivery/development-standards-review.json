@@ -32006,6 +32006,62 @@
           "reason": "K3 顶部最终 APPROVED；DeepSeek APPROVED；4 个新增+5 个回归逐单证据沿用未重跑，现存 Surefire 覆盖边界如实记录；KbHttpSourceTest 既有文案漂移与响应体上限保持待规格；真实 HTTP/Redis/Cluster/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:440f44d1b9aaee79bdf8b45434643807363a32b7b1211fe3ff263ec71d396633",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B11 的 KbText 4 hunks：normalizeTerm 改为 NFKC 后 StringUtils.normalizeSpace + toLowerCase，null 仍返回空串，去首尾/合并内部空白语义与 Javadoc 一致；snippet 的 maxChars<0 改抛 IllegalArgumentException（保留英文消息），sanitize/命中窗口/long 溢出保护/字素边界/省略号与 maxChars=0 行为未改；distinctTerms null 直接返回 List.of() 后再创建 ArrayList，删除恒真 isEmpty 判断，isBlank 跳过/strip/按序去重/最多 10 项未变。KbTextTest 仅把负值异常期望同步为 IllegalArgumentException，maxChars=0 断言保留，未用弱断言制造 GREEN。KbText 已 IDEA Reformat，格式化新增 1 个仅缩进 hunk（sanitize 布尔续行），复核无逻辑差异；K3 顶部最终 APPROVED；3 个直接单方法证据沿用未重跑（负值用例 RED/GREEN 的 Surefire 覆盖边界如实记录）；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 Lucene/Redis/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T20:01:16+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "KbText.snippet 对 maxChars<0 抛 IllegalArgumentException，替代原 StringIndexOutOfBoundsException。",
+          "reason": "负值是参数校验错误，IllegalArgumentException 语义正确；原异常类型属实现细节。",
+          "impact": "负值调用方从 SIOOBE 改为 IAE；消息文本不变；maxChars=0 仍返回“…”；sanitize/命中窗口/字素截断/省略号与 long 溢出保护未变。"
+        },
+        {
+          "change": "normalizeTerm 改用 StringUtils.normalizeSpace 完成去首尾与内部空白合并，distinctTerms 对 null 先返回空列表。",
+          "reason": "复用 Commons 能力，删除手写 replaceAll/恒真分支。",
+          "impact": "null→空串、NFKC→空白归一→小写顺序不变；对极少数 NFKC 未归一的 Unicode/控制空白可能更积极清理，符合当前“去首尾、合并内部空白”契约；去重/最多 10 项/空结果未变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbText.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 normalizeTerm/snippet/distinctTerms 三处修复；8000 字符闸、MARKER_RESERVE、sanitize 中和/控制字符过滤、bodyBudget、wrap/fits/canFit/plain 与字素边界未变。IDEA Reformat 仅缩进。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "空白归一复用已有 Commons Lang StringUtils.normalizeSpace，删除手写 replaceAll；未新增依赖或第二套文本工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "参数校验异常类型更准确、删除恒真分支与手写空白处理；未新增违规 Null 注解；KbText 已 IDEA Reformat，格式化后无逻辑差异。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志或对外错误文案；仅参数校验异常类型与文本归一实现。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；本批为 KB 文本处理内部方法。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "KbService 的刷新/调度/版本/BM25 与 KB 缓存/Redis 路径未改；8000 字符闸与 bodyBudget 未变；真实 Lucene/Redis/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "NFKC、控制/格式/代理/未分配码点过滤、字素边界与 sanitize 中和未变；仅空白归一改由 normalizeSpace 完成。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED；DeepSeek APPROVED；3 个直接单方法证据沿用未重跑；两个 GREEN 有现存 XML，负值用例最终 Surefire 覆盖边界如实记录；backend test-compile exit 0；真实 Lucene/Redis/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }
