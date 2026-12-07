@@ -10,9 +10,12 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -47,6 +50,33 @@ class ConfigDataServiceTypedConditionTest {
                 .isInstanceOf(CodedIllegalArgumentException.class)
                 .hasMessageContaining("DATE");
         verify(rows, never()).findByDefCodeOrderByRowKey(anyString());
+    }
+
+    @Test
+    void blankScopeTypeIsNormalizedToGlobalOnSave() throws Exception {
+        ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
+        DefinitionService definitions = mock(DefinitionService.class);
+        ConfigDefinition definition = definition();
+        definition.getFields().getFirst().setKey(true);
+        when(definitions.findByCode("D")).thenReturn(definition);
+        when(rows.findRow(anyString(), anyString(), any(), anyString())).thenReturn(Optional.empty());
+        when(rows.save(any(ConfigDataRow.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        ConfigDataService service = new ConfigDataService(rows, definitions);
+
+        ConfigDataRow saved = service.save("D", "  ", null, "k", Map.of("code", "1"));
+
+        assertThat(saved.getScopeType()).isEqualTo("GLOBAL");
+        verify(rows).findRow("D", "GLOBAL", null, "k");
+    }
+
+    @Test
+    void hugePageSizeAfterFilteringDoesNotOverflow() {
+        ConfigDataService service = serviceWithRows(row("10", "2026/10/1", "001"));
+
+        var page = service.findPagedFiltered("D", null, cond("amount", "GT", "0"), 1, Integer.MAX_VALUE);
+
+        assertThat(page.getContent()).isEmpty();
+        assertThat(page.getTotalElements()).isEqualTo(1);
     }
 
     private static ConfigDataService serviceWithRows(ConfigDataRow row) {

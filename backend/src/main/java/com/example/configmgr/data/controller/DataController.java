@@ -2,6 +2,7 @@ package com.example.configmgr.data.controller;
 
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.service.ConfigDataService;
@@ -38,8 +39,8 @@ public class DataController {
         }
         try {
             return definitionService.findByCode(defCode).getLevel().name();
-        } catch (Exception e) {
-            LogThrottler.warn(log, "DataController.scopeFallback", "Definition scope lookup failed; using GLOBAL", e);
+        } catch (ResourceNotFoundException e) {
+            LogThrottler.warn(log, "DataController.scopeFallback", "Definition not found; using GLOBAL", e);
             return "GLOBAL";
         }
     }
@@ -47,7 +48,7 @@ public class DataController {
     /**
      * 数据列表（分页）。
      *
-     * <p>新增 {@code conditions} 入参（{@link QueryCondition} 的 JSON）：无条件时走 DB 分页
+     * <p>{@code conditions} 入参（{@link QueryCondition} 的 JSON）：无条件时走 DB 分页
      * （scopeType + scopeKey 收窄），有条件时按同口径逐行求值后再分页，
      * 故前端不再需要"只筛当前页"的镜像求值器。
      *

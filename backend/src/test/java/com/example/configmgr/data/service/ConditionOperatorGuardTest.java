@@ -1,5 +1,7 @@
 package com.example.configmgr.data.service;
 
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
@@ -27,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -100,8 +103,10 @@ class ConditionOperatorGuardTest {
     @Test
     void validateRejectsUnknownOperatorIndependentOfRowData() {
         assertThatThrownBy(() -> ConditionEvaluator.validate(cond("BETWEEN", "1")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("未知的查询条件操作符");
+                .isInstanceOf(CodedIllegalArgumentException.class)
+                .hasMessageContaining("BETWEEN")
+                .extracting(ex -> ((CodedIllegalArgumentException) ex).getCode())
+                .isEqualTo(ErrorCodes.CONDITION_OPERATOR_UNKNOWN);
     }
 
     // ── REST 通道：列表 / 计数端点 → 400 ──
@@ -111,7 +116,10 @@ class ConditionOperatorGuardTest {
         mockMvc.perform(get("/api/data/{def}", DEF).param("conditions", betweenJson()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.message").value(containsString("未知的查询条件操作符")));
+                .andExpect(jsonPath("$.code").value(ErrorCodes.CONDITION_OPERATOR_UNKNOWN))
+                .andExpect(jsonPath("$.message").value("未知的查询条件操作符"))
+                .andExpect(jsonPath("$.message").value(not(containsString("BETWEEN"))))
+                .andExpect(jsonPath("$.message").value(not(containsString("paramKey"))));
     }
 
     @Test
