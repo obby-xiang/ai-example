@@ -100,7 +100,7 @@ class ResumeProviderGoneDispatchTest {
 		}).when(executor).execute(any(Runnable.class));
 		ResumeService resumeService = new ResumeService(this.store, this.registry, this.codec,
 				mock(ResilientChatService.class), mock(SpToolCallingManager.class), executor,
-				mock(StringRedisTemplate.class), this.properties, mock(CancellationRegistry.class),
+				this.properties, mock(CancellationRegistry.class),
 				mock(ToolResultLimiter.class));
 		ReflectionTestUtils.setField(resumeService, "aiConfigService", this.configService);
 

@@ -431,7 +431,7 @@ class ConfirmGateLeaseTest {
 		}).when(executor).execute(any(Runnable.class));
 		AtomicReference<ResumeService.ResumeResult> observed = new AtomicReference<>();
 		ResumeService realResume = new ResumeService(this.store, this.registry, codec,
-				chatService, mock(SpToolCallingManager.class), executor, this.fake.redis, this.properties,
+				chatService, mock(SpToolCallingManager.class), executor, this.properties,
 				this.cancellations, mock(com.example.configmgr.ai.tool.ToolResultLimiter.class)) {
 			@Override
 			public ResumeResult resume(String runId, boolean forceTakeover, LeaseService.Lease lease) {

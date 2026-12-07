@@ -33,4 +33,20 @@ class PendingToolCallTest {
         assertThat(Arrays.stream(PendingToolCall.class.getMethods()).map(Method::getName))
                 .doesNotContain("getDraftDefCode", "setDraftDefCode");
     }
+
+    @Test
+    void preflightPresentHasSingleJsonAnnotationAndSerializesOnce() throws Exception {
+        PendingToolCall call = new PendingToolCall();
+        call.setPreflight(java.util.Map.of("target", "CURRENCY"));
+
+        String json = this.mapper.writeValueAsString(call);
+        assertThat(org.apache.commons.lang3.StringUtils.countMatches(json, "\"preflightPresent\"")).isEqualTo(1);
+        assertThat(this.mapper.readTree(json).path("preflightPresent").asBoolean()).isTrue();
+
+        boolean fieldAnnotated = PendingToolCall.class.getDeclaredField("preflightPresent")
+                .isAnnotationPresent(com.fasterxml.jackson.annotation.JsonProperty.class);
+        boolean getterAnnotated = PendingToolCall.class.getMethod("isPreflightPresent")
+                .isAnnotationPresent(com.fasterxml.jackson.annotation.JsonProperty.class);
+        assertThat(fieldAnnotated ^ getterAnnotated).as("只能保留一处 @JsonProperty").isTrue();
+    }
 }

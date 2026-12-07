@@ -35,7 +35,7 @@ class RunListPagingContractTest {
 	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	private final ResumeService service = new ResumeService(this.store, null, this.codec, null, null, null,
-			this.fake.redis, this.properties, new CancellationRegistry(this.fake.redis, this.properties), null);
+			this.properties, new CancellationRegistry(this.fake.redis, this.properties), null);
 
 	private RequestContextUtils.SafeCloseable identity;
 

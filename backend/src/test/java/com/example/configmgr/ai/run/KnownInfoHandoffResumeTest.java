@@ -173,7 +173,7 @@ class KnownInfoHandoffResumeTest {
 		}).when(this.executor).execute(any(Runnable.class));
 
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 		this.service.setContextRefresher(new RunContextRefresher(this.taskService));
 		this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,

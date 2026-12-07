@@ -343,7 +343,7 @@ class FirstTurnDriveOwnershipTest {
 
 			ResumeService takeover = new ResumeService(this.store, this.registry, this.codec, this.service,
 					mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class),
-					mock(StringRedisTemplate.class), this.properties, this.cancellations,
+					this.properties, this.cancellations,
 					mock(ToolResultLimiter.class));
 			ResumeService.ResumeResult result = takeover.resume(RUN_ID, true);
 			assertThat(result.outcome()).as("同实例的僵尸接管必须被'驱动还活着'驳回（否则一轮两个驱动方）")
@@ -385,7 +385,7 @@ class FirstTurnDriveOwnershipTest {
 
 			ResumeService takeover = new ResumeService(this.store, this.registry, this.codec, this.service,
 					mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class),
-					mock(StringRedisTemplate.class), this.properties, this.cancellations,
+					this.properties, this.cancellations,
 					mock(ToolResultLimiter.class));
 			ResumeService.ResumeResult result = takeover.resume(RUN_ID, true);
 			assertThat(result.outcome()).as("legacy 活跃首轮不得被僵尸复核重复驱动")

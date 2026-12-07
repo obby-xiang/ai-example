@@ -214,7 +214,7 @@ class DefinitionFormResumeParkTest {
 					ToolCallingChatOptions.builder().build()));
 
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 		RunContextRefresher refresher = new RunContextRefresher(this.taskService);
 		RunStore owners = mock(RunStore.class);
 		when(owners.snapshotOwner(anyString())).thenReturn(new RunStore.SnapshotOwner(

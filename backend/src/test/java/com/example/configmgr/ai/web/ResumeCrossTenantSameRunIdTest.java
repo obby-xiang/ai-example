@@ -118,7 +118,7 @@ class ResumeCrossTenantSameRunIdTest {
 		@SuppressWarnings("unchecked")
 		ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
 		this.resumeService = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.suspendExecutor, this.fake.redis, this.properties, this.cancellations,
+				this.toolCallingManager, this.suspendExecutor, this.properties, this.cancellations,
 				new ToolResultLimiter(this.properties));
 		when(resumeProvider.getIfAvailable()).thenReturn(this.resumeService);
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,

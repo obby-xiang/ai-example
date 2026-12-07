@@ -350,7 +350,6 @@ public class PendingToolCall {
     @JsonProperty("hostIssued")
     private boolean hostIssued;
 
-    @JsonProperty("preflightPresent")
     public boolean isPreflightPresent() {
         return this.preflightPresent;
     }

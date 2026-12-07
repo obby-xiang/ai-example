@@ -243,7 +243,7 @@ class ParkToolStartOrderConformanceTest {
 		}).when(this.executor).execute(any(Runnable.class));
 
 		ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService, manager,
-				this.executor, this.redis, this.properties, this.cancellations,
+				this.executor, this.properties, this.cancellations,
 				new ToolResultLimiter(this.properties));
 		ResumeService.ResumeResult result = service.resume(RUN_ID);
 

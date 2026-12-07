@@ -376,7 +376,7 @@ class ResilientChatServiceMemoryWriteTest {
 				new ContextLimitResolver((providerId, modelId) -> 128000), contextStore, null));
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 		ResumeService resume = new ResumeService(this.store, this.registry, this.codec, this.service,
-				mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class), mock(StringRedisTemplate.class),
+				mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class),
 				this.properties, this.cancellations, new ToolResultLimiter(this.properties));
 
 		ResumeService.ResumeResult result = resume.resume(RUN_ID);

@@ -32947,6 +32947,92 @@
           "reason": "K3 APPROVED、DeepSeek APPROVED；8 hunks 与 diff SHA-256 6cd0f7e2… 一致；7 个直接单方法沿用未重跑（3 个现存 XML）；DB null 分支无专测；backend test-compile exit 0；真实 DB/Tomcat/HTTP/LB NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b7523ea54f83718aa2e62b2bd79e60a53474ec3686c951dcd52e0e8ccfb8e8d7",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B16 的 6 个生产文件 + 49 个测试（原 136 hunks / +320−187，SHA-256 b470dc08…，已 rebase 到含 B15 的 24f895b4）：LeaseService 仅 Spring Nullness 与 isRenewed 注释当前化；PendingToolCall 删除 getter 上重复的 @JsonProperty，字段注解保留；RedisFrameStore 仅 Nullness 与 4 处日志 NeedBraces，B15 的纯抽象接口/5 参 ReadResult/4 参 appendAndAllocateSeq 与包内 4 参 appendAndGetSeq 委托链完整保留；RedisFrameWakeBus 3 处 NeedBraces；ResilientChatService 38 处、ResumeService 50 处 NeedBraces，ResumeService 删除死 StringRedisTemplate 字段/参数形成唯一 9 参构造器，49 个测试文件共 53 处构造点删除原第 7 个 Redis 实参并新增 PendingToolCall 单注解序列化测试，断言未降低。IDEA Reformat 将 LeaseService（1427 行）与 RedisFrameWakeBus（369 行）历史 Tab 统一为空格，最终 135 hunks / +2239−2130；去空白 token 流 6 文件一致，无 Tab；B15 不变量（无 default、ReadResult 5 参、allocate 4 参、包内 appendAndGetSeq 4 参）与 B16 不变量（95 处大括号、唯一 9 参构造器、单 JSON 注解）逐项复核保留。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；5 个最终组合单方法证据沿用未重跑（4 个现存 XML）；3 条 RED 当前非通过、基线归属未确认，未计为 PASS；真实 Redis/Cluster/HTTP NOT_RUN。",
+      "reviewedAt": "2026-12-07T22:47:51+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED（集成已复核）",
+      "specChanges": [
+        {
+          "change": "ResumeService 删除无读取者的 StringRedisTemplate 字段、构造参数与赋值，形成唯一 9 参构造器；53 处测试构造点适配。",
+          "reason": "续跑锁早已并入租约，Redis 字段无读取者，保留 10 参仅为兼容会继续误导装配面。",
+          "impact": "续跑准入、历史重建、租约/fence、幂等、会话门、取消与交棒语义未改；无第二构造器或测试专用重载；测试仅删除实参，断言未降。"
+        },
+        {
+          "change": "PendingToolCall 删除 getter 上重复的 @JsonProperty(\"preflightPresent\")，仅保留字段注解。",
+          "reason": "同一属性重复声明会随序列化器配置产生歧义，字段注解已足够固定 JSON 名。",
+          "impact": "JSON 属性名与 setPreflight 值语义不变；新增单方法锁定只序列化一次且仅一处注解。"
+        },
+        {
+          "change": "ResumeService/ResilientChatService/RedisFrameStore/RedisFrameWakeBus 共 95 处控制块补齐大括号；LeaseService/RedisFrameStore 的 Nullness 改 Spring 并更新注释。",
+          "reason": "项目要求控制块显式大括号、Nullness 只用 Spring，且注释需描述当前行为。",
+          "impact": "条件文本、短路顺序、else 归属、return/throw/continue 方向与块内语句未变；Lua 文本未误改；帧 append/read/replay、seq、key、TTL 未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Nullness 与注释；租约获取/续租/释放、epoch/fence、同槽 Lua、key/TTL 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除 getter 重复注解；字段 JSON 名与值语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 Nullness 与 4 处日志大括号；未恢复 B15 删除的死 overload，包内 4 参 appendAndGetSeq 保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameWakeBus.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 3 处 NeedBraces；连接工厂/关闭分支条件与资源释放顺序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 38 处 NeedBraces 与注释当前化；对话流/重试/取消/终帧/usage/transcript 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 50 处 NeedBraces、9 参构造器与注释；续跑准入/历史/租约/fence/幂等/取消未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Spring Nullness、LogSampling、既有工具与唯一 mapper；未新增依赖、第二状态源或兼容构造器。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "95 处 NeedBraces、Nullness 统一 Spring、删除死字段/重复注解；6 个生产文件 IDEA Reformat 后无 Tab，token 流一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仅补齐日志控制块大括号，日志条件与限频键未改；未吞异常或改变错误分支。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、结果卡或交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "租约 epoch/fence/同槽 Lua、帧 key/TTL/seq、续跑幂等与会话门未改；真实 Redis/Cluster/多实例/HTTP NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "ResilientChatService 的流式解析、重试与终帧控制流仅有大括号变化；SSE 字段与顺序未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 集成已复核 APPROVED、DeepSeek APPROVED；136 hunks 与 diff SHA-256 b470dc08… 一致，Reformat 后 135 hunks 且 token 流一致；B15/B16 不变量保留；5 个单方法沿用未重跑；3 条 RED 当前非通过且基线归属未确认；backend test-compile exit 0；真实 Redis/Cluster/HTTP NOT_RUN。"
+        }
+      }
     }
   ]
 }

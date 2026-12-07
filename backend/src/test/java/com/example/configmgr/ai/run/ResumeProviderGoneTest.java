@@ -89,7 +89,7 @@ class ResumeProviderGoneTest {
 			return null;
 		}).when(executor).execute(any(Runnable.class));
 		this.service = new ResumeService(this.store, mock(RunRegistry.class), this.codec, this.chatService,
-				mock(SpToolCallingManager.class), executor, mock(StringRedisTemplate.class), this.properties,
+				mock(SpToolCallingManager.class), executor, this.properties,
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties));
 		ReflectionTestUtils.setField(this.service, "aiConfigService", this.configService);
 		// 复核 Critical-1 之后的默认口径：刷新成功 + 行级声明也没有（= "确定不可用"）才判死

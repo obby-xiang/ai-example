@@ -109,7 +109,7 @@ class ScheduledResumeIdentityTest {
 	private ResumeService realResumeService() {
 		CancellationRegistry cancellations = new CancellationRegistry(this.fake.redis, this.properties);
 		return new ResumeService(this.store, null, new MessageJsonCodec(), null, null, null,
-				this.fake.redis, this.properties, cancellations, null);
+				this.properties, cancellations, null);
 	}
 
 	private static AiAvailability alwaysAvailable() {

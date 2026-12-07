@@ -120,7 +120,7 @@ class OrphanResumePendingUnresolvedExperimentTest {
 	OrphanResumePendingUnresolvedExperimentTest() {
 		this.store.useLeaseFacility(this.leases);
 		this.recordingResume = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.suspendExecutor, this.redis, this.properties, this.cancellations,
+				this.toolCallingManager, this.suspendExecutor, this.properties, this.cancellations,
 				this.limiter) {
 
 			@Override

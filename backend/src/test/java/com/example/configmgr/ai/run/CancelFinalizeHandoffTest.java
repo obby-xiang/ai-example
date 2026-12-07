@@ -542,7 +542,7 @@ class CancelFinalizeHandoffTest {
 		this.resumeService = new ResumeService(this.store, this.registry, this.codec, this.service,
 				mock(SpToolCallingManager.class),
 				mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class),
-				mock(org.springframework.data.redis.core.StringRedisTemplate.class), this.properties,
+				this.properties,
 				this.cancellations, new ToolResultLimiter(this.properties));
 		ReflectionTestUtils.setField(this.resumeService, "sessionGate", this.sessionGate);
 

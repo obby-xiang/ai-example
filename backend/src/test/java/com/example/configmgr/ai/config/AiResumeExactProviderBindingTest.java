@@ -369,7 +369,7 @@ class AiResumeExactProviderBindingTest {
 			return null;
 		}).when(executor).execute(any(Runnable.class));
 		ResumeService resume = new ResumeService(this.store, mock(RunRegistry.class), this.codec, this.chatService,
-				mock(SpToolCallingManager.class), executor, mock(StringRedisTemplate.class), this.properties,
+				mock(SpToolCallingManager.class), executor, this.properties,
 				mock(CancellationRegistry.class), mock(ToolResultLimiter.class));
 		ReflectionTestUtils.setField(resume, "aiConfigService", config);
 		return resume;

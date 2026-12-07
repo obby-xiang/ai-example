@@ -66,7 +66,7 @@ class ResumeServiceZombieThresholdTest {
 
 	private final ResumeService service = new ResumeService(this.store, mock(RunRegistry.class),
 			mock(MessageJsonCodec.class), mock(ResilientChatService.class), mock(SpToolCallingManager.class),
-			mock(ThreadPoolTaskExecutor.class), mock(StringRedisTemplate.class), this.properties, this.cancellations,
+			mock(ThreadPoolTaskExecutor.class), this.properties, this.cancellations,
 			mock(ToolResultLimiter.class));
 
 	ResumeServiceZombieThresholdTest() {

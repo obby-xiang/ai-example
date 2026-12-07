@@ -101,7 +101,7 @@ class ResumeZombieTakeoverRecheckTest {
 	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
 	private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-			mock(SpToolCallingManager.class), this.executor, mock(StringRedisTemplate.class), this.properties,
+			mock(SpToolCallingManager.class), this.executor, this.properties,
 			this.cancellations, mock(ToolResultLimiter.class));
 
 	@BeforeEach

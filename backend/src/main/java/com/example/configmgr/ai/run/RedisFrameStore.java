@@ -6,7 +6,6 @@ import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
-import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -17,6 +16,7 @@ import org.springframework.data.redis.connection.stream.ByteRecord;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.lang.NonNull;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -884,7 +884,9 @@ public class RedisFrameStore implements FrameStore {
         }
         long seq = seqOf(frame);
         if (seq <= 0L) {
-            if (log.isDebugEnabled()) log.debug("event log skipping frame without seq runId={} type={}", runId, type);
+            if (log.isDebugEnabled()) {
+                log.debug("event log skipping frame without seq runId={} type={}", runId, type);
+            }
             return AppendResult.skipped();
         }
         byte[] payload = producePayload(runId, type, frame, payloadFactory);
@@ -1067,8 +1069,9 @@ public class RedisFrameStore implements FrameStore {
             log.warn("event log archive failed runId={} type={} (frame not archived/delivered, "
                     + "cursor not advanced; further same failures only counted)", runId, type);
         } else {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("event log archive failed runId={} type={} (already counted, no duplicate warning this turn)", runId, type);
+            }
         }
         return AppendResult.skipped();
     }
@@ -1271,8 +1274,9 @@ public class RedisFrameStore implements FrameStore {
         if (stream.degraded()) {
             // 结果可能仍非空（例如末号探测失败但 XRANGE 成功）——但它是"降级读"，不是完整差量。
             // 计数已在 streamTailSeq / streamFramesAbove 落；这里把信号继续传给调用方（API 层可拒绝）。
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("event log delta read degraded runId={} afterSeq={} (read failure counted; result may be incomplete)", runId, afterSeq);
+            }
         }
         List<Map<String, Object>> result = stream.frames();
         if (limit > 0 && result.size() > limit) {
@@ -1384,9 +1388,10 @@ public class RedisFrameStore implements FrameStore {
         if (truncated) {
             // 可聚合观测：本次回放确实跳过了不可回放的区间（每次读只计一次；含义 = 有缺口，不是"读失败"）。
             RedisDegradation.record(RedisDegradation.C1_STREAM_REPLAY_GAP);
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("event log replay skipping non-replayable range runId={} afterSeq={} gap={}..{} effective window={}", runId, afterSeq,
                         gapFrom, gapTo, window);
+            }
         }
         return new FrameStore.ReadResult(frames, false, truncated, gapFrom, gapTo);
     }

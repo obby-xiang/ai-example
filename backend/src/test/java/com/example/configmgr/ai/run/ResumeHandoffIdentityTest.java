@@ -84,7 +84,7 @@ class ResumeHandoffIdentityTest {
 			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), eq(this.emitter));
 
 		ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：调用线程模拟定时扫描，无身份").isNull();
 

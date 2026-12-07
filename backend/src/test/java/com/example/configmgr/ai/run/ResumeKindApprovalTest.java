@@ -135,7 +135,7 @@ class ResumeKindApprovalTest {
 	void resumeSettlesALegacyApprovedFrontendAsBlockedAndStillHandsOff() {
 		seedSuspendedRun();
 		ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.manager, this.executor, mock(StringRedisTemplate.class), this.properties, this.cancellations,
+				this.manager, this.executor, this.properties, this.cancellations,
 				new ToolResultLimiter(this.properties));
 
 		ResumeService.ResumeResult result = service.resume(RUN);
