@@ -25,7 +25,7 @@ spring:
       enabled: false
 
   messages:
-    # 只两份（zh / en）：区域变体靠 messages_zh_CN → messages_zh → messages 链回落。
+    # 两种语言（zh / en），另有 messages.properties 兜底：区域变体靠 messages_zh_CN → messages_zh → messages 链回落。
     # 兜底口径见 common/ErrorBodyFactory：zh 一律用调用方原文（E2E 中文断言逐字不变），
     # en 才查 error.<CODE>；缺键回落原文，绝不回显裸 key。
     basename: messages
@@ -76,7 +76,7 @@ spring:
     # 关掉 baseline-on-migrate，避免"库里有别人的对象"时被静默 baseline（迁移未真正执行却记成成功）。
     baseline-on-migrate: false
 
-  # Redis：AI 会话记忆外置（S4.2 M2）。Memurai 兼容，只用到普通数据结构（LIST/SET/EXPIRE）。
+  # Redis：AI 会话及运行状态外置（S4.2 M2）。Memurai 兼容。
   # 连接/命令超时 2s —— Redis 不可用时 AI 端点由 RedisAvailability 前置探活
   #   直接 503 AI_REDIS_UNAVAILABLE（≤2s），不再让 5 次串行 Redis 操作各等 3s（实测 15.1s）。
   data:
@@ -193,7 +193,6 @@ app:
       # 熔断：连续 3 次失败 open；冷却 10m 后半开重试一次。
       fuse-threshold: 3
       fuse-cooldown: 10m
-      # 已删键（AR-11）：summary-model 不再存在（绑定 + 本行空值一并删除）。
       # 压缩只使用本轮主模型（同供应商 / 同模型 / 同 options），没有独立摘要模型分支。
     hitl:
       # 挂起等待上限：
@@ -298,16 +297,16 @@ app:
         watchdog: 30s
     # ── 代码缺省键（本文件**不显式写出**：值取 @ConfigurationProperties 字段初值；改键须同改出处）──
     # 键                                  缺省值  出处（backend/src/main/java/.../ai/config/AiProperties.java）
-    # app.ai.lease.ttl                     30s     Lease#ttl（:567）   续跑权有效期 = 续租间隔 ×3
-    # app.ai.lease.renew-interval          10s     Lease#renewInterval（:570）  持有者续租间隔（TTL/3）
-    # app.ai.lease.retry-delay             35s     Lease#retryDelay（:573）     抢租失败退避（TTL + 5s 余量）
-    # app.ai.lease.resource-ttl            60s     Lease#resourceTtl（:588）    L1 资源互斥锁有效期（不续租）
-    # app.ai.lock.enabled                  true    Lock#enabled（:603）         资源互斥总开关（关掉只该用于单实例对照）
-    # app.ai.session.purge-retry.periodic-enabled  true  Session#purgeRetry / PurgeRetry#periodicEnabled（:983 / :1000）
+    # app.ai.lease.ttl                     30s     Lease#ttl   续跑权有效期 = 续租间隔 ×3
+    # app.ai.lease.renew-interval          10s     Lease#renewInterval  持有者续租间隔（TTL/3）
+    # app.ai.lease.retry-delay             35s     Lease#retryDelay     抢租失败退避（TTL + 5s 余量）
+    # app.ai.lease.resource-ttl            60s     Lease#resourceTtl    L1 资源互斥锁有效期（不续租）
+    # app.ai.lock.enabled                  true    Lock#enabled         资源互斥总开关（关掉只该用于单实例对照）
+    # app.ai.session.purge-retry.periodic-enabled  true  Session#purgeRetry / PurgeRetry#periodicEnabled
     #   ↑ 只控"会话销毁 pending 的 30s 自动重试**是否注册**"（台账 = 到期 ZSET，不设 LIST 队列、无 SCAN
     #     兜底）；runOnce() 同步入口不受它影响。单测在 test classpath 置 false（src/test/resources/application.properties）。
-    # app.ai.sse.delivery-pool-size        8       Sse#deliveryPoolSize（:479） 共享投递池线程数（T3-5 压测定值）
-    # app.ai.sse.delivery-queue-capacity   256     Sse#deliveryQueueCapacity（:506）  每订阅者实时队列容量
+    # app.ai.sse.delivery-pool-size        8       Sse#deliveryPoolSize 共享投递池线程数（T3-5 压测定值）
+    # app.ai.sse.delivery-queue-capacity   256     Sse#deliveryQueueCapacity  每订阅者实时队列容量
     # 说明：这 8 个键不在配置面出现，运维无从发现"租约 30s / 续租 10s"这类
     #   时间口径；**本段只做说明，不写出值**（写出来就等于给配置面加了第二份事实源，改键要改两处）。
     # ── 业务知识库（业务知识问答 v1）───────────────────────────────────────────
@@ -504,7 +503,7 @@ app:
 
 logging:
   level:
-    com.example.configmgr: DEBUG
+    com.example.configmgr: INFO
     org.springframework.ai: INFO
     org.hibernate.SQL: WARN
   # AI 日志链路：把 MDC 里的本轮锚点渲染到每一行行首。

@@ -13,12 +13,12 @@ spring:
       on-profile: postgresql
 
   datasource:
-    # **故意不写默认值**：漏配 APP_DB_URL 时占位符解析失败发生在绑定阶段，启动直接 fail-fast，
-    # 而不是悄悄回落到 application.yml 的 H2 文件库（那会变成"生产起了一份本地库"的假绿）。
+    # **故意不设默认值**：URL、用户名、密码漏配任一变量时，占位符解析失败发生在绑定阶段，
+    # 启动直接 fail-fast，而不是悄悄回落到 application.yml 的 H2 文件库（那会变成"生产起了一份本地库"的假绿）。
     url: ${APP_DB_URL}
     driver-class-name: org.postgresql.Driver
     username: ${APP_DB_USER}
-    password: ${APP_DB_PASSWORD:}
+    password: ${APP_DB_PASSWORD}
     hikari:
       # 与 application.yml 同口径：池上限取 HikariCP 官方默认 10（不按并发数放大）。
       # 多实例时**库侧总连接数 = 实例数 × 10**，须与该库的 max_connections（含运维预留）一并核对。
@@ -53,7 +53,7 @@ spring:
 
   h2:
     console:
-      # H2 控制台在生产 profile 下一律关闭（它是 H2 专属入口，且默认允许远端访问）。
+      # H2 控制台在生产 profile 下一律关闭：它是 H2 专属入口，postgresql profile 保持关闭。
       enabled: false
 
   lifecycle:
