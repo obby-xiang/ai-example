@@ -30,13 +30,6 @@ export interface PageResult<T> {
     empty: boolean
 }
 
-/** 分页查询入参（各域 client 的公共部分）。 */
-export interface PageQuery {
-    /** 0 基页号 */
-    page?: number
-    size?: number
-}
-
 /**
  * 前端归一化后的接口错误（axios 拦截器抛出）。
  * `code` 优先取响应体 `code`（业务冲突/AI 端点），否则为 HTTP 状态码的字符串形式。
@@ -324,28 +317,4 @@ export interface PublishConflictAsync {
     issueKeys: string[]
     /** 冲突文案（由 issues 的第一条 ERROR 提供） */
     message: string
-}
-
-/**
- * 操作流水（FR-4.4 前端形态）。
- *
- * 后端现状：无 AuditLog 表，删除等动作以结构化日志行落地（TaskService#delete 注释与 ADR-11b；
- * 手动刷新批 S5 起 TASK_CHANGED 事件链已摘除，流水不再伴随事件推送）。此处定义前端展示用的
- * 流水条目形态，落库的 AuditLog 表属 DC-10 P2 —— 见证据文档【待裁决】。
- */
-export interface OperationLogEntry {
-    /** 动作，如 CREATE_TASK / DELETE_TASK / START_JOB / PUBLISH */
-    action: string
-    /** 对象类型，如 task / job / definition / data */
-    objectType: string
-    /** 对象标识（id 或 defCode） */
-    objectId: string | number
-    /** 前值摘要（自由文本，后端日志同口径） */
-    beforeSummary?: string
-    /**
-     * 来源数据码：`UI`（界面）/ `API` / `AI`。
-     */
-    source: 'UI' | 'API' | 'AI'
-    /** 时刻（ISO 字符串） */
-    at: string
 }

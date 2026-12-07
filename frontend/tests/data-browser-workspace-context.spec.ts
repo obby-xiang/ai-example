@@ -16,16 +16,11 @@ import { defineComponent } from 'vue'
 
 const api = vi.hoisted(() => ({
   listDefinitions: vi.fn(),
-  listData: vi.fn(),
-  listRegions: vi.fn(),
-  listProjects: vi.fn()
+  listData: vi.fn()
 }))
 
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
 vi.mock('@/api/data', () => ({ dataApi: { listData: api.listData } }))
-vi.mock('@/api/masterdata', () => ({
-  masterDataApi: { listRegions: api.listRegions, listProjects: api.listProjects }
-}))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
 // `@/stores/workspace` 会 import 真实 router（PAGE_ROUTES 用 ROUTE_NAMES）⇒ vue-router 被换掉后
 // 它不能在模块初始化期真的 createRouter（与 a10 恢复路径同一处理）。
@@ -83,12 +78,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   api.listDefinitions.mockReset()
   api.listData.mockReset()
-  api.listRegions.mockReset()
-  api.listProjects.mockReset()
   api.listDefinitions.mockResolvedValue([{ code: 'DEMO', name: '演示配置', level: 'GLOBAL', fields: [] }])
   api.listData.mockResolvedValue({ content: [], totalElements: 0 })
-  api.listRegions.mockResolvedValue([])
-  api.listProjects.mockResolvedValue([])
 })
 
 describe('批次5A 数据页：进页即复位任务态，保留本页声明', () => {
