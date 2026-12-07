@@ -825,7 +825,9 @@ public class AiController {
      *     且快照状态为 {@code SUSPENDED}。未知/错 kind/DUPLICATE/RUNNING/终态一律<b>不写</b>
      *     —— 入口拒绝必须保持零副作用，也不能给在跑轮换上下文（整对象写、后写者赢）。</li>
      * <li><b>任务不一致先拒绝</b>：快照与 entry 证据必须同值，且原任务与请求任务必须一致，否则返回
-     *     {@code TASK_CONTEXT_MISMATCH}；只有 create_task 可在两者都为空时按创建前处理，其它无证据场景失败关闭。</li>
+     *     {@code TASK_CONTEXT_MISMATCH}；唯一例外是前端通道 {@code navigate_to} 且 entry 目标任务等于本次
+     *     context 目标任务（允许旧快照任务 A→导航目标 B）。只有 create_task 可在两者都为空时按创建前处理，
+     *     其它无证据场景失败关闭。</li>
      * <li><b>证据读取失败关闭</b>：快照读取、上下文或 entry 证据解析异常同样返回
      *     {@code TASK_CONTEXT_MISMATCH}，不得带着未知任务绑定继续决策。</li>
      * <li><b>写回失败只 WARN</b>：页面事实是"让续跑更准"的增强，不是决策/授权面 —— 合并或保存失败不得让
@@ -852,13 +854,9 @@ public class AiController {
                 return null;
             }
             server = AiContext.fromMap(snapshot.getContext());
-            Long originalTaskId = originalTaskId(server, entry);
-            if (originalTaskId == null && !AiToolNames.CREATE_TASK.equals(entry.getName())
-                    || originalTaskId != null && !originalTaskId.equals(effective.taskId())) {
-                deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
-                        "reason", "workspace_task_mismatch");
-                return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.TASK_CONTEXT_MISMATCH,
-                        "当前任务已切换，请返回原任务后再处理"));
+            ResponseEntity<?> taskRejection = workspaceTaskRejection(runId, server, entry, effective, expectedKind);
+            if (taskRejection != null) {
+                return taskRejection;
             }
         } catch (RuntimeException ex) {
             deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
@@ -868,10 +866,13 @@ public class AiController {
         }
         try {
             AiContext merged = mergeWorkspaceFacts(runId, server, effective);
-            snapshot.setContext(merged.toMap());
-            this.runStore.save(snapshot);
-            log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}", runId,
-                    merged.getPage(), merged.getTaskId(), merged.getStep());
+            Map<String, Object> mergedContext = merged.toMap();
+            if (!mergedContext.equals(snapshot.getContext())) {
+                snapshot.setContext(mergedContext);
+                this.runStore.save(snapshot);
+                log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
+                        runId, merged.getPage(), merged.getTaskId(), merged.getStep());
+            }
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("workspace-context-writeback")) {
                 log.warn("workspace context write-back during suspension failed (ignored; resume falls back to previous context) runId={}",
@@ -881,13 +882,42 @@ public class AiController {
         return null;
     }
 
-    private Long originalTaskId(AiContext server, PendingToolCall entry) {
+    /**
+     * 任务一致性判定：只有前端通道的 navigate_to、且 entry 目标与本次 context 目标一致时，
+     * 才允许“旧快照任务 A → 导航目标 B”；其余 snapshot 与 entry 不一致一律显式拒绝。
+     */
+    private ResponseEntity<?> workspaceTaskRejection(String runId, AiContext server, PendingToolCall entry,
+                                                     AiChatRequest.Context effective, String expectedKind) {
         Long snapshotTaskId = server.getTaskId();
         Long entryTaskId = pendingTaskId(entry);
-        if (snapshotTaskId != null && entryTaskId != null && !snapshotTaskId.equals(entryTaskId)) {
-            throw new IllegalStateException("snapshot and pending tool task evidence differ");
+        boolean intendedNavigation = isIntendedNavigateSwitch(expectedKind, entry, entryTaskId, effective);
+        if (!intendedNavigation && snapshotTaskId != null && entryTaskId != null
+                && !snapshotTaskId.equals(entryTaskId)) {
+            return workspaceTaskMismatch(runId);
         }
-        return snapshotTaskId != null ? snapshotTaskId : entryTaskId;
+        Long originalTaskId = intendedNavigation ? entryTaskId
+                : snapshotTaskId != null ? snapshotTaskId : entryTaskId;
+        if (originalTaskId == null && !AiToolNames.CREATE_TASK.equals(entry.getName())
+                || originalTaskId != null && !originalTaskId.equals(effective.taskId())) {
+            return workspaceTaskMismatch(runId);
+        }
+        return null;
+    }
+
+    private static boolean isIntendedNavigateSwitch(String expectedKind, PendingToolCall entry,
+                                                    Long entryTaskId, AiChatRequest.Context effective) {
+        return PendingToolCall.KIND_FRONTEND.equals(expectedKind)
+                && PendingToolCall.KIND_FRONTEND.equals(entry.getKind())
+                && AiToolNames.NAVIGATE_TO.equals(entry.getName())
+                && entryTaskId != null
+                && entryTaskId.equals(effective.taskId());
+    }
+
+    private ResponseEntity<?> workspaceTaskMismatch(String runId) {
+        deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
+                "reason", "workspace_task_mismatch");
+        return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.TASK_CONTEXT_MISMATCH,
+                "当前任务已切换，请返回原任务后再处理"));
     }
 
     private Long pendingTaskId(PendingToolCall entry) {

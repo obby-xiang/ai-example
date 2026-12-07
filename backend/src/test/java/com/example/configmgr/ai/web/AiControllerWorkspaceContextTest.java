@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -470,6 +471,254 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(jsonPath("$.accepted").value(true));
 
 		verify(this.gate).submitDecision(RUN, CALL, true, null);
+	}
+
+	// ── 导航切换任务：仅 navigate_to 的目标任务可覆盖旧快照 ─────────────────
+
+	@Test
+	void navigateToTaskSwitchFromModelUpdatesSnapshotAndProceeds() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = navigatePending(PendingToolCall.KIND_FRONTEND, CALL, 43L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(43L);
+		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra().get("selectedDefs")).isEqualTo(List.of());
+		verify(this.runStore).save(snapshot);
+		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+	}
+
+	@Test
+	void navigateToTaskSwitchFromHostUpdatesSnapshotAndProceeds() throws Exception {
+		String hostCall = "host-nav-r-ws-ctx-43";
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = navigatePending(PendingToolCall.KIND_FRONTEND, hostCall, 43L);
+		pending.setHostIssued(true);
+		when(this.runStore.pendingLenient(RUN, hostCall)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(hostCall), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(hostCall, taskContext(43L)))))
+			.andExpect(status().isOk());
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(43L);
+		verify(this.gate).submitFrontendResult(eq(RUN), eq(hostCall), eq("ok"), any(), eq(false), any(), any());
+	}
+
+	@Test
+	void navigateToTaskSwitchRejectsDifferentTargetContext() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = navigatePending(PendingToolCall.KIND_FRONTEND, CALL, 43L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(44L)))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+	}
+
+	@Test
+	void navigateToTaskSwitchRejectsNullTargetContext() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = navigatePending(PendingToolCall.KIND_FRONTEND, CALL, 43L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, contextWithTask(null)))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+	}
+
+	@Test
+	void downloadWithDifferentTaskStillRejected() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		pending.setName("download_export_files");
+		pending.setArguments("{\"taskId\":43}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+	}
+
+	@Test
+	void generativeFormWithDifferentTaskStillRejected() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		pending.setArguments("{\"taskId\":43}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+	}
+
+	@Test
+	void confirmFakeNavigateNameStillRejected() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = navigatePending(PendingToolCall.KIND_CONFIRM, CALL, 43L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, taskContext(43L)))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	/**
+	 * 连续两次导航各用独立 toolCallId 与 pending：A→B 结算后第一条进入终态，
+	 * 第二条仍 PENDING 指向 C；最终快照 taskId=C、save 两次，每条各结算一次。
+	 */
+	@Test
+	void navigateToTaskSwitchChainUpdatesSnapshotTwice() throws Exception {
+		String firstCall = "c-ws-ctx-nav-a";
+		String secondCall = "c-ws-ctx-nav-b";
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall first = navigatePending(PendingToolCall.KIND_FRONTEND, firstCall, 43L);
+		PendingToolCall second = navigatePending(PendingToolCall.KIND_FRONTEND, secondCall, 44L);
+		when(this.runStore.pendingLenient(RUN, firstCall)).thenReturn(first);
+		when(this.runStore.pendingLenient(RUN, secondCall)).thenReturn(second);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(firstCall), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(first));
+		when(this.gate.submitFrontendResult(eq(RUN), eq(secondCall), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(second));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(firstCall, taskContext(43L)))))
+			.andExpect(status().isOk());
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(43L);
+		// 第一次结算落库后第一条为终态，第二条仍 PENDING 等待 C 的导航结果。
+		first.setStatus(PendingToolCall.APPROVED);
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(secondCall, taskContext(44L)))))
+			.andExpect(status().isOk());
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(44L);
+		assertThat(first.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":43}");
+		assertThat(second.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":44}");
+		assertThat(second.getStatus()).isEqualTo(PendingToolCall.PENDING);
+		verify(this.runStore, times(2)).save(snapshot);
+		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(firstCall), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(secondCall), eq("ok"), any(), eq(false), any(), any());
+	}
+
+	@Test
+	void purePageNavigationWithoutContextKeepsOptionalFieldSemantics() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		pending.setName("navigate_to");
+		pending.setArguments("{\"page\":\"settings_ai\"}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, null))))
+			.andExpect(status().isOk());
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+	}
+
+	@Test
+	void unchangedNavigateContextDoesNotSaveSnapshotTwice() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = navigatePending(PendingToolCall.KIND_FRONTEND, CALL, 43L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
+			.andExpect(status().isOk());
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
+			.andExpect(status().isOk());
+
+		verify(this.runStore, times(1)).save(snapshot);
+	}
+
+	/**
+	 * 已处理过的导航结果（非 PENDING）走幂等拒绝：409 {@code DUPLICATE_TOOL_CALL_ID}，
+	 * 不写快照，也不再触发第二次结算。
+	 */
+	@Test
+	void processedNavigateResultIsRejectedAsDuplicateWithoutSettlement() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall processed = navigatePending(PendingToolCall.KIND_FRONTEND, CALL, 43L);
+		processed.setStatus(PendingToolCall.APPROVED);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(processed);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, processed, false, null));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("DUPLICATE_TOOL_CALL_ID"))
+			.andExpect(jsonPath("$.duplicate").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+	}
+
+	private static PendingToolCall navigatePending(String kind, String callId, long targetTaskId) {
+		PendingToolCall pending = pending(kind);
+		pending.setToolCallId(callId);
+		pending.setName("navigate_to");
+		pending.setArguments("{\"page\":\"export\",\"taskId\":" + targetTaskId + "}");
+		return pending;
+	}
+
+	private static FrontendToolResultRequest frontendResult(String callId, AiChatRequest.Context context) {
+		return new FrontendToolResultRequest(RUN, callId, "ok", null, false, null, null, context);
+	}
+
+	private static AiChatRequest.Context taskContext(long taskId) {
+		return contextWithTask(taskId);
+	}
+
+	private static AiChatRequest.Context contextWithTask(Long taskId) {
+		Map<String, Object> extra = new LinkedHashMap<>();
+		extra.put("pageId", "export");
+		extra.put("selectedDefs", List.of());
+		extra.put("selectionSynced", true);
+		return new AiChatRequest.Context("export", "EXPORT", "EXPORT", taskId, "ACTIVE", extra);
 	}
 
 	// ── 夹具 ────────────────────────────────────────────────────────────────

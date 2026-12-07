@@ -29589,6 +29589,57 @@
           "reason": "K3 agent-1507 Spec✅/Approved；TDD 逐单方法 RED→GREEN（9 个 preflight、2 个 refresher、1 个 TaskService 归一用例及协议面签名/版本同步），18 个回归单方法逐个 PASS；5 Java IDEA Reformat ok，-DskipTests test-compile BUILD SUCCESS；真实 DeepSeek/浏览器联调 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4bc16ac58730d7e9796b57e9bafbf0538f19f2167207ceb50b9998b5c9f11214",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AiController 导航任务切换修复：applyWorkspaceContext 在合并前调用 workspaceTaskRejection，仅前端 navigate_to 且 entry 目标任务等于本次 context 目标任务时允许旧快照任务 A→B，其余任务不一致显式 409 TASK_CONTEXT_MISMATCH（reason=workspace_task_mismatch）；写回仅在合并结果与快照不同时 save，重复结果不双写；模型与宿主导航共用同一结构化判据，无 hostIssued/前缀或文本意图分支。K3 agent-1511 Spec✅/Approved；TDD 逐单方法 RED→GREEN，-DskipTests test-compile BUILD SUCCESS；生产文件 IDEA Reformat ok；真实 DeepSeek/浏览器联调 NOT_RUN。",
+      "reviewedAt": "2026-12-07T15:51:54+08:00",
+      "reviewer": "K3 agent-1511 独立复核（Spec✅/Approved）",
+      "specChanges": [
+        {
+          "change": "任务上下文冲突口径明确为：前端 navigate_to 且 entry 目标任务等于请求 context 目标任务时，允许快照旧任务切换到导航目标；其余快照/条目/请求任务不一致一律 409 TASK_CONTEXT_MISMATCH。",
+          "reason": "修复带 taskId 的导航切换在挂起续跑时被旧快照任务判定为冲突、返回 409 的问题；旧实现把合法的导航目标切换也归入任务不一致。",
+          "impact": "未新增协议字段、存储键或前端改动；非导航工具、CONFIRM 伪名、目标不一致或 taskId 缺失仍失败关闭；同内容重复结果不再重复 save。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "applyWorkspaceContext 改为先调用 workspaceTaskRejection：新增 isIntendedNavigateSwitch 仅放行前端 navigate_to 且 entry 目标=context 目标的任务切换，原任务取导航目标；其余 snapshot/entry 不一致返回显式 409；写回比较 merged.toMap 与快照后再 save；Javadoc 同步例外口径；方法均 ≤50 行，无新增依赖或废弃 API。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖；任务证据解析仍复用既有 pendingTaskId/AiJsonUtils，错误与日志复用既有 deny/errorBody/log。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅改 AiController 生产文件，IDEA Reformat ok；applyWorkspaceContext 47 行、workspaceTaskRejection 约 22 行，判断块显式花括号，Javadoc 与当前行为一致，无废弃 API。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "任务不一致显式 deny 并记录 reason=workspace_task_mismatch，不再抛通用异常；非法 JSON/快照读取异常仍由原 catch 失败关闭；写回失败保持 WARN 不影响决策，未吞掉未知状态。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "切换判定只使用结构化字段 kind/name/taskId，不匹配文本或模型措辞；冲突文案提示返回原任务，无新增确认或技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE 帧、Redis 键/TTL、run 世代或并发 fence；仅在既有 409 响应内区分任务冲突原因，未新增协议字段。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本次只调整任务一致性判定与写回条件。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1511 Spec✅/Approved；TDD 逐单方法 RED→GREEN（导航正例/负例与关键回归各自单独执行），-DskipTests test-compile BUILD SUCCESS；生产文件 IDEA Reformat ok；真实 DeepSeek/浏览器联调 NOT_RUN。"
+        }
+      }
     }
   ]
 }
