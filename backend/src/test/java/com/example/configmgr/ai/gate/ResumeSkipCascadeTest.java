@@ -98,7 +98,7 @@ class ResumeSkipCascadeTest {
     };
 
     private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-            this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+            this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
     @BeforeEach
     void setUp() {

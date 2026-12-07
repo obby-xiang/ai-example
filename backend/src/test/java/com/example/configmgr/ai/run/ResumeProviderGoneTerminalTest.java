@@ -115,7 +115,7 @@ class ResumeProviderGoneTerminalTest {
 				this.codec, mock(ToolActivityBeacon.class), mock(CancellationRegistry.class),
 				new ToolResultLimiter(this.properties), List.of());
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				toolCallingManager, executor, mock(StringRedisTemplate.class), this.properties,
+				toolCallingManager, executor, this.properties,
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties));
 		ReflectionTestUtils.setField(this.service, "aiConfigService", this.configService);
 		// 硬否定：库里真的没有这一行（强制重载<b>成功</b>之后仍为空，且行级声明也没有）

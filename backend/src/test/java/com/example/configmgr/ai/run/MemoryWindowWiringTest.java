@@ -160,7 +160,7 @@ class MemoryWindowWiringTest {
 
 		this.emitter = mock(SseChatEmitter.class);
 		this.resumeService = new ResumeService(this.store, this.resumeRegistry, this.codec, this.resumedChatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
 		this.traceLogger = (Logger) LoggerFactory.getLogger(AiTrace.class);
 		this.appender = new ListAppender<>();

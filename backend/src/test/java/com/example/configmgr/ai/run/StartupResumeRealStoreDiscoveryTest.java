@@ -145,7 +145,7 @@ class StartupResumeRealStoreDiscoveryTest {
 	/** 真实 {@code ResumeService}（{@code listRuns} 走真实 {@link RunStore}；续跑入口由用例 spy 观测）。 */
 	private ResumeService realResumeService() {
 		CancellationRegistry cancellations = new CancellationRegistry(this.fake.redis, this.properties);
-		return new ResumeService(this.store, null, this.codec, null, null, null, this.fake.redis, this.properties,
+		return new ResumeService(this.store, null, this.codec, null, null, null, this.properties,
 				cancellations, null);
 	}
 

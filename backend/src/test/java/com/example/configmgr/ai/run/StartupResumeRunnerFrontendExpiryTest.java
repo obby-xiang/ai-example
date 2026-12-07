@@ -89,7 +89,7 @@ class StartupResumeRunnerFrontendExpiryTest {
 		// （死卡兜底的派发动作不是本用例的被测对象）。
 		this.resumeService = org.mockito.Mockito.spy(new ResumeService(this.store, this.registry, this.codec,
 				mock(ResilientChatService.class), mock(SpToolCallingManager.class),
-				mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class), this.redis,
+				mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class),
 				this.properties, this.cancellations, new ToolResultLimiter(this.properties)));
 		org.mockito.Mockito.doReturn(new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of()))
 			.when(this.resumeService).resume(anyString());

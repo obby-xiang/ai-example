@@ -457,13 +457,13 @@ public class ResilientChatService {
     }
 
     /**
-     * 兼容构造器：多一个 {@link ChatMemoryRepository}，写回走按轮合并（{@code upsertRun}）。
+     * 重载构造器：多一个 {@link ChatMemoryRepository}，写回走按轮合并（{@code upsertRun}）。
      *
-     * <p>保留 13 参重载只为不动既有直接 {@code new} 的单测（部分用 {@link ChatMemoryRepository} 观察写入；
+     * <p>13 参重载供需要观察写入的用例使用（部分用 {@link ChatMemoryRepository} 观察写入；
      * 12 参重载转投到这里并传 {@code null}）。<b>生产路径走下面的 14 参构造器</b>。
      *
      * <p>非 Spring 装配（直接 {@code new}）：取消轮询与判定节拍共用 {@code aiStreamWatchdog}
-     * （等价于旧行为，取消读内联在节拍里）；生产走下面带 {@code aiCancelPoll} 的构造器。
+     * （取消读内联在节拍里）；生产走下面带 {@code aiCancelPoll} 的构造器。
      */
     public ResilientChatService(AiProviderRegistry providerRegistry, ChatMemory chatMemory,
                                 ChatMemoryRepository chatMemoryRepository, MessageJsonCodec codec, RunStore store, RunRegistry registry,
@@ -710,8 +710,9 @@ public class ResilientChatService {
         SpToolCallingManager.TurnTextCapture turnTextBody = new SpToolCallingManager.TurnTextCapture();
         runAttempts(runId, setup.sessionId(), setup.turnStartedAtMs(), out, turn, keepalive, setup.context(),
                 setup.request().message(), "", "", turnTextBody, (attempt, retryHistory) -> {
-                    if (log.isDebugEnabled())
+                    if (log.isDebugEnabled()) {
                         log.debug("assembling request for attempt {} runId={} sessionId={} (request rebuilt each turn)", attempt, runId, setup.sessionId());
+                    }
                     return Flux.defer(() -> {
                         if (attempt > 1) {
                             List<Message> requestHistory = retryHistory == null ? execution.fullHistory() : retryHistory;
@@ -794,8 +795,9 @@ public class ResilientChatService {
             try {
                 AiTrace.clear();
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-outer-trace-clear"))
+                if (LogSampling.canAcquire("resume-outer-trace-clear")) {
                     log.warn("resumed turn trace cleanup failed runId={}", runId, ex);
+                }
             }
         }
     }
@@ -837,9 +839,10 @@ public class ResilientChatService {
             runAttempts(runId, sessionId, turnStartedAtMs, out, turn, keepalive, context, lastUserText,
                     resumeFullText, correctionResume.pendingSegment(), turnTextBody, (attempt, retryHistory) -> {
                         List<Message> requestHistory = retryHistory == null ? modelHistory : retryHistory;
-                        if (log.isDebugEnabled())
+                        if (log.isDebugEnabled()) {
                             log.debug("rebuilding full history for attempt {} runId={} sessionId={} historyEntries={}", attempt, runId,
                                     sessionId, requestHistory.size());
+                        }
                         Prompt prompt = buildResumedPrompt(runtime, runId, sessionId, context, requestHistory, snapshot,
                                 out == null ? this.store.lastIssuedSeq(runId) : out.lastIssuedSeq(), turnTextBody);
                         return runtime.chatModel().stream(prompt);
@@ -883,30 +886,41 @@ public class ResilientChatService {
         try {
             closeKeepalive(keepalive);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("turn-keepalive-close"))
+            if (LogSampling.canAcquire("turn-keepalive-close")) {
                 log.warn("turn keepalive close failed runId={}", runId, ex);
+            }
         }
         try {
-            if (ownership != null) releaseDriveOwnership(runId, ownership);
+            if (ownership != null) {
+                releaseDriveOwnership(runId, ownership);
+            }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("turn-drive-release"))
+            if (LogSampling.canAcquire("turn-drive-release")) {
                 log.warn("turn drive ownership release failed runId={}", runId, ex);
+            }
         }
         try {
-            if (registered) this.cancellations.unregister(runId);
+            if (registered) {
+                this.cancellations.unregister(runId);
+            }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("turn-cancel-unregister"))
+            if (LogSampling.canAcquire("turn-cancel-unregister")) {
                 log.warn("turn cancellation cleanup failed runId={}", runId, ex);
+            }
         }
         try {
             this.beacon.clear(runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("turn-beacon-clear")) log.warn("turn beacon cleanup failed runId={}", runId, ex);
+            if (LogSampling.canAcquire("turn-beacon-clear")) {
+                log.warn("turn beacon cleanup failed runId={}", runId, ex);
+            }
         }
         try {
             AiTrace.clear();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("turn-trace-clear")) log.warn("turn trace cleanup failed runId={}", runId, ex);
+            if (LogSampling.canAcquire("turn-trace-clear")) {
+                log.warn("turn trace cleanup failed runId={}", runId, ex);
+            }
         }
     }
 
@@ -1045,8 +1059,9 @@ public class ResilientChatService {
             leases.stopDriving(lease.key(), lease.owner());
             this.store.releaseRunLease(runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("first-turn lease return failed runId={} epoch={} (wait TTL; terminal state unaffected)", runId, lease.epoch(), ex);
+            }
         }
     }
 
@@ -1109,9 +1124,10 @@ public class ResilientChatService {
         try {
             return runtimeForSnapshot(runId, resumeSnapshot(runId));
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("resume compaction failed to read turn state runId={} "
                         + "(summary unavailable, history unchanged)", runId, ex);
+            }
             return null;
         }
     }
@@ -1482,15 +1498,18 @@ public class ResilientChatService {
         try {
             round.watchdog.close();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("attempt-watchdog-close")) log.warn("attempt watchdog close failed", ex);
+            if (LogSampling.canAcquire("attempt-watchdog-close")) {
+                log.warn("attempt watchdog close failed", ex);
+            }
         }
         try {
             if (round.subscription != null && !round.subscription.isDisposed()) {
                 round.subscription.dispose();
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("attempt-subscription-dispose"))
+            if (LogSampling.canAcquire("attempt-subscription-dispose")) {
                 log.warn("attempt subscription dispose failed", ex);
+            }
         }
     }
 
@@ -1674,14 +1693,16 @@ public class ResilientChatService {
         long remaining = config.getTotalBudget().toMillis() - segmentElapsedMs(runId, turnStartedAtMs);
         long delay = RetryBackoff.delayMsWithRetryAfter(retryNo, remaining, retryAfterMillis);
         if (delay <= 0) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("retry backoff skipped runId={} retry={} remaining={}ms Retry-After={} (no wait)", runId, retryNo,
                         remaining, retryAfterMillis);
+            }
             return false;
         }
-        if (log.isDebugEnabled())
+        if (log.isDebugEnabled()) {
             log.debug("retry backoff runId={} retry={} wait={}ms remaining={}ms Retry-After={}", runId, retryNo, delay, remaining,
                     retryAfterMillis);
+        }
         long deadline = System.currentTimeMillis() + delay;
         while (true) {
             long slice = Math.min(250L, deadline - System.currentTimeMillis());
@@ -2099,24 +2120,27 @@ public class ResilientChatService {
         try {
             this.beacon.clearRun(runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("terminal cleanup of tool activity anchor failed runId={}", runId, ex);
+            }
         }
         try {
             if (this.parkSettlement != null) {
                 this.parkSettlement.clearRunState(runId);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("terminal cleanup of confirmation-gate redispatch counter failed runId={}", runId, ex);
+            }
         }
         try {
             if (this.cancelFinalizer != null) {
                 this.cancelFinalizer.forget(runId);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("terminal cleanup of cancel handoff dedup flag failed runId={}", runId, ex);
+            }
         }
         completeClientRequest(runId, terminalSnapshot);
     }
@@ -2149,9 +2173,10 @@ public class ResilientChatService {
                 // 兼容兜底：调用方交不出快照时才复读（键按当前线程身份拼，可能需要身份的收尾线程）。
                 snapshot = readSnapshotQuietly(runId);
                 if (snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus())) {
-                    if (log.isDebugEnabled())
+                    if (log.isDebugEnabled()) {
                         log.debug("terminal completion skipped: reread snapshot not terminal runId={} status={} (completion not written)", runId,
                                 snapshot.getStatus());
+                    }
                     return;
                 }
             }
@@ -2163,17 +2188,19 @@ public class ResilientChatService {
             String clientRequestId = snapshot.getClientRequestId();
             String sessionId = snapshot.getSessionId();
             if (StringUtils.isBlank(clientRequestId) || StringUtils.isBlank(sessionId)) {
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("terminal completion skipped: no clientRequestId/sessionId this turn runId={} status={}", runId,
                             snapshot.getStatus());
+                }
                 return;
             }
             boolean completed = this.clientRequests.isCompleted(snapshot.getTenantId(), snapshot.getUserId(), sessionId,
                     clientRequestId, runId);
             if (completed) {
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("clientRequestId moved to completed runId={} sessionId={} status={} (snapshot source={})", runId, sessionId,
                             snapshot.getStatus(), fallbackRead ? "reread" : "terminal exit");
+                }
             } else {
                 // 条件写未命中：绑定已不是 RUN:<runId>（过期回收后重绑到新 run / 已取消墓碑 / 已是
                 // 完成态），或键与身份不符。前几种是正常让位；最后一种会留下 RUN 字段，用 info 记录
@@ -2206,8 +2233,9 @@ public class ResilientChatService {
         try {
             return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("cancel check before success terminal unreadable runId={} (continuing as not cancelled)", runId, ex);
+            }
             return false;
         }
     }
@@ -2229,8 +2257,9 @@ public class ResilientChatService {
         try {
             return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("cancel recheck unreadable runId={} (continuing as not cancelled)", runId, ex);
+            }
             return false;
         }
     }
@@ -2249,8 +2278,9 @@ public class ResilientChatService {
         try {
             return this.clientRequests.isCancelled(sessionId, clientRequestId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("clientRequestId cancel recheck unreadable sessionId={} (continuing as not cancelled)", sessionId, ex);
+            }
             return false;
         }
     }
@@ -2263,9 +2293,10 @@ public class ResilientChatService {
                 this.store.save(snapshot);
             } catch (RuntimeException ex) {
                 retryableFailure = isRetryableRedisFailure(ex);
-                if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+                if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                     log.warn("terminal snapshot save attempt failed runId={} attempt={} retryable={}", runId, attempt + 1,
                             retryableFailure, ex);
+                }
             }
             persisted = readSnapshotQuietly(runId);
             if (isCancelledSnapshot(persisted)) {
@@ -2293,12 +2324,14 @@ public class ResilientChatService {
                 return new TerminalTranscriptResult(ex.errorCode());
             } catch (RuntimeException ex) {
                 if (!isRetryableRedisFailure(ex)) {
-                    if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+                    if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                         log.warn("terminal transcript failed permanently runId={}", runId, ex);
+                    }
                     return new TerminalTranscriptResult(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
                 }
-                if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+                if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                     log.warn("terminal transcript attempt failed runId={} attempt={}", runId, attempt + 1, ex);
+                }
             }
             if (attempt >= 2 || !isPauseTerminalRetry(attempt)) {
                 break;
@@ -2357,8 +2390,9 @@ public class ResilientChatService {
         try {
             return this.store.get(runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("post-write snapshot reread failed runId={} (continuing as unknown)", runId, ex);
+            }
             return null;
         }
     }
@@ -2429,8 +2463,10 @@ public class ResilientChatService {
                                           Map<String, Object> extra, int closeTextLength) {
         Boolean archived = out.terminalFrameArchivedSinceDriveStart();
         if (Boolean.TRUE.equals(archived)) {
-            if (log.isDebugEnabled()) log.debug("failure terminal frame already archived for this drive, skipping "
-                    + "duplicate error runId={} code={} (at most one per drive)", runId, code);
+            if (log.isDebugEnabled()) {
+                log.debug("failure terminal frame already archived for this drive, skipping "
+                        + "duplicate error runId={} code={} (at most one per drive)", runId, code);
+            }
             return false;
         }
         if (archived == null) {
@@ -3140,8 +3176,9 @@ public class ResilientChatService {
         try {
             return this.registry.of(runId).terminalFrameArchived();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("cancel terminal archive probe failed runId={}", runId, ex);
+            }
             return null;
         }
     }
@@ -3848,8 +3885,9 @@ public class ResilientChatService {
                 return;
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("transcript write authority check failed runId={} (user entry not written this turn)", runId, ex);
+            }
             return;
         }
         try {
@@ -4813,8 +4851,9 @@ public class ResilientChatService {
             // 这里只补已持久化的工具条目；失败正文与错误事实由 recordFailureTerminal 统一写入。
             isRecordTranscript(runId, sessionId, this.codec.deserializeAll(snapshot.getMessageJson()), false);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("transcript terminal history read failed runId={} (close unaffected)", runId, ex);
+            }
         }
     }
 
@@ -4827,8 +4866,9 @@ public class ResilientChatService {
                 }
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("transcript tool entries read failed runId={} (falling back to raw history)", runId, ex);
+            }
         }
         return pendings;
     }
@@ -4947,10 +4987,6 @@ public class ResilientChatService {
     }
 
     /**
-     * 兼容口（无 runId）：装配层/单测直接调用时的旧签名，<b>不做续跑权判定</b>
-     * （没有 runId 就无从判定，猜一个 runId 去判是更糟的错）。
-     */
-    /**
      * <b>RT-20：持久面（快照 / 记忆窗口）的续跑权闸</b>。
      *
      * <p>丢租（LOST）、不可确认（UNAVAILABLE）、以及 {@code HELD-but-fence-ahead}（续跑权已被
@@ -4958,7 +4994,7 @@ public class ResilientChatService {
      * 一旦写回就是"旧答案盖新答案"，且刷新后用户看到的是作废的那一份。
      * 判定本身读不出来 ⇒ 按不可知处理（不写）。
      *
-     * @param runId 本轮 id；{@code null}/{@code blank} = 调用方没有 run 语义（兼容口），放行
+     * @param runId 本轮 id；{@code null}/{@code blank} = 调用方没有 run 语义，持久面放行
      */
     private boolean isPersistAllowed(String runId, String stage) {
         if (StringUtils.isBlank(runId) || this.store == null) {
@@ -5881,8 +5917,9 @@ public class ResilientChatService {
             return snapshot != null && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
                     && CollectionUtils.isNotEmpty(snapshot.getInFlightToolCalls());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("parked-run predicate snapshot read failed runId={} (continuing as not parked)", runId, ex);
+            }
             return false;
         }
     }
@@ -6030,8 +6067,9 @@ public class ResilientChatService {
                 collectPendingIds(ids, current);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("current turn read failed sessionId={}", sessionId, ex);
+            }
         }
         // B1 / I6：同会话其他活跃 run 的未决条目同样不得清除（用户可能正在那张卡上复核）
         for (String active : protectedActiveRunIds(runId, sessionId)) {
@@ -6047,8 +6085,9 @@ public class ResilientChatService {
         try {
             ids.addAll(this.store.activeRunIds(sessionId));
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("session active run read failed sessionId={}", sessionId, ex);
+            }
         }
         if (StringUtils.isNotBlank(runId)) {
             ids.add(runId);
@@ -6066,8 +6105,9 @@ public class ResilientChatService {
                 }
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch"))
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
                 log.warn("pending entries read failed runId={}", runId, ex);
+            }
         }
     }
 

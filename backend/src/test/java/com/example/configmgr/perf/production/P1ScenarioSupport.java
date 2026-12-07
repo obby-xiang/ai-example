@@ -246,7 +246,7 @@ final class P1ScenarioSupport {
 			StringRedisTemplate redis) {
 		CancellationRegistry cancellations = new CancellationRegistry(redis, properties);
 		return new ResumeService(store, null, new MessageJsonCodec(), null, null, null,
-				redis, properties, cancellations, null);
+				properties, cancellations, null);
 	}
 
 	static AiAvailability available() {

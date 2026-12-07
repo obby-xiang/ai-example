@@ -51,7 +51,6 @@ import org.springframework.context.MessageSource;
 import org.springframework.context.NoSuchMessageException;
 import org.springframework.context.i18n.LocaleContext;
 import org.springframework.context.i18n.LocaleContextHolder;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
@@ -97,7 +96,7 @@ import java.util.stream.Collectors;
  * <li>仍有 {@code PENDING} 的<b>外部</b>挂起项（确认门/前端工具）→ 409 {@code PENDING_UNRESOLVED}，
  * 不改任何状态、不发模型请求；</li>
  * <li><b>续跑权租约</b>（B23L1 批②b，取代 {@code ai:resume:lock:}）：{@code ai:lease:run:<runId>}
- * 的持有者才是本轮的续跑主人。旧签名自抢（抢不到 ⇒ {@code LEASE_HELD_ELSEWHERE}）；带租约重载
+ * 的持有者才是本轮的续跑主人。自抢重载由本类取租（抢不到 ⇒ {@code LEASE_HELD_ELSEWHERE}）；带租约重载
  * 只校验归属（调用方就是持有者）—— 见 {@link #resume(String, boolean, LeaseService.Lease)}。
  * 进程内 {@code resuming} 表保留：同进程并发续跑仍然只有一个能进（{@code IN_PROGRESS}）。</li>
  * <li><b>写权限权威判定</b>（续租 fencing 收口批）：入口先问
@@ -183,14 +182,6 @@ public class ResumeService {
 
     private final ThreadPoolTaskExecutor suspendExecutor;
 
-    /**
-     * <b>保留仅为构造器兼容，锁已摘除</b>（M5）：{@code ai:resume:lock:} 在批②b 整体并入续跑权租约
-     * （GET-比对-DEL 那条非原子释放会删掉别人的锁）；本字段已无任何读取者，留着是为了不动 10 参
-     * 兼容构造器（{@code ResumeSkipCascadeTest}/{@code ResumeEnvelopeShapeTest} 等既有用例零改动）。
-     * 下一次可以改签名的窗口应直接删掉它。
-     */
-    private final StringRedisTemplate redis;
-
     private final AiProperties properties;
 
     private final CancellationRegistry cancellations;
@@ -203,8 +194,7 @@ public class ResumeService {
     /**
      * 上下文压缩统一入口（上下文统计与压缩专项批①）。
      *
-     * <p><b>字段注入</b>：{@link #ResumeService} 的构造器被四份既有用例直接 {@code new}
-     * （{@code ResumeServiceLeaseTest} / {@code ResumeEnvelopeShapeTest} 等），改签名等于要求它们跟改。
+     * <p><b>字段注入</b>：压缩器是可选旁路能力，不进入生产构造器。
      * 未注入时续跑不压缩（"未装配"而不是"永远压不动"）。
      */
     @Autowired(required = false)
@@ -223,8 +213,8 @@ public class ResumeService {
     /**
      * 模型配置快照（批③ 的 {@code PROVIDER_GONE} 判据）。
      *
-     * <p>同为<b>字段注入</b>：四份既有用例直接 {@code new ResumeService(...)}，改构造器签名等于要求
-     * 它们跟改。未注入时不做 provider 存在性判定（"没有配置设施"→ 走默认口径，与批③ 之前等价）。
+     * <p>同为<b>字段注入</b>：配置快照是可选依赖，不进入生产构造器。
+     * 未注入时不做 provider 存在性判定（"没有配置设施"→ 走默认口径）。
      */
     @Autowired(required = false)
     private AiConfigService aiConfigService;
@@ -236,7 +226,7 @@ public class ResumeService {
      * 恢复方（本类）必须<b>重新 acquire</b>，否则"用户在停等期间又发了一轮"会与本轮并发。
      * 抢不到（被另一轮占着）⇒ {@link Outcome#SESSION_BUSY}，由派发方有界重派发，绝不静默丢决策。
      *
-     * <p>字段注入而非构造器参数：本类构造器被多份既有用例直接 {@code new}。
+     * <p>字段注入而非构造器参数：会话门是可选依赖，不进入生产构造器。
      */
     @Autowired(required = false)
     private SessionGate sessionGate;
@@ -244,7 +234,7 @@ public class ResumeService {
     /**
      * 用户面白名单文案的 locale 来源（I-5）。
      *
-     * <p>字段注入与既有可选依赖同姿态（不改 10 参构造器）。未注入（直接 {@code new} 的单测）时，
+     * <p>字段注入与既有可选依赖同姿态（不进入生产构造器）。未注入时，
      * en 回落 {@link #AI_RESUME_FAILED_MESSAGE_EN}，仍不暴露异常原文。
      */
     @Autowired(required = false)
@@ -256,7 +246,7 @@ public class ResumeService {
      * <p>为什么续跑侧必须有它：生产 {@code app.ai.park.enabled=true} 时 {@code create_task} /
      * {@code navigate_to} 都在 {@code SpToolCallingManager} 执行循环的
      * <b>唯一刷新点之前</b>挂起，刷新一次都跑不到 —— 续跑随后拿"请求边界"的旧 {@link AiContext}
-     * 构造下一跳，导出能力永远不披露。字段注入保持 10 参构造器与既有直接 new 的用例零改动；
+     * 构造下一跳，导出能力永远不披露。字段注入保持生产构造器不变；
      * 缺席时不刷新，但会留一条 WARN。
      */
     @Autowired(required = false)
@@ -274,7 +264,7 @@ public class ResumeService {
      * 任务槽位解析器（可选）：续跑交棒前按<b>最新</b>上下文重算 {@code extra[taskSlots]} ——
      * 挂起期用户在向导里改了步骤/勾选后，旧槽位不得继续把模型引回旧选择（显式空仍是权威空）。
      *
-     * <p>字段注入保持 10 参构造器与既有直接 new 的用例零改动；未注入时只跳过重算（旧槽位原样保留）。
+     * <p>字段注入保持生产构造器不变；未注入时只跳过重算（旧槽位原样保留）。
      */
     private com.example.configmgr.ai.slot.TaskSlotResolver taskSlotResolver;
 
@@ -294,7 +284,7 @@ public class ResumeService {
      * 模型再次被问之前的<b>唯一</b>确定点就在这里（既不改前端，也不新增中断路径）。
      * 判据按任务状态而非导航瞬时成功（前端导航超时不再挡住表单）。
      *
-     * <p>字段注入与既有可选依赖同姿态（不改 10 参构造器）；缺席 = 不挂起。
+     * <p>字段注入与既有可选依赖同姿态（不进入生产构造器）；缺席 = 不挂起。
      */
     private com.example.configmgr.ai.form.DefinitionSelectionForm definitionSelectionForm;
 
@@ -320,15 +310,13 @@ public class ResumeService {
 
     public ResumeService(RunStore store, RunRegistry registry, MessageJsonCodec codec, ResilientChatService chatService,
                          SpToolCallingManager toolCallingManager, @Qualifier("aiRunExecutor") ThreadPoolTaskExecutor suspendExecutor,
-                         StringRedisTemplate redis, AiProperties properties, CancellationRegistry cancellations,
-                         ToolResultLimiter limiter) {
+                         AiProperties properties, CancellationRegistry cancellations, ToolResultLimiter limiter) {
         this.store = store;
         this.registry = registry;
         this.codec = codec;
         this.chatService = chatService;
         this.toolCallingManager = toolCallingManager;
         this.suspendExecutor = suspendExecutor;
-        this.redis = redis;
         this.properties = properties;
         this.cancellations = cancellations;
         this.limiter = limiter;
@@ -621,8 +609,9 @@ public class ResumeService {
         CancellationRegistry.CancelState cancelState = this.cancellations.cancelState(runId);
         boolean cancelled = cancelState == CancellationRegistry.CancelState.CANCELLED;
         if (cancelState == CancellationRegistry.CancelState.UNKNOWN) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("discovery: cancel state unknown, continuing as not cancelled runId={}", runId);
+            }
         }
         long activeAtMs = activeAtMs(snapshot);
         // I-4 / M-3：SUSPENDED 等人期间没有业务帧，心跳才是"还在等"的证据。
@@ -673,8 +662,9 @@ public class ResumeService {
         CancellationRegistry.CancelState cancelState = this.cancellations.cancelState(runId);
         if (cancelState == CancellationRegistry.CancelState.UNKNOWN) {
             // 与列表面同一口径：UNKNOWN 按"未取消"继续，但绝不当成"已确认未取消"写回任何状态。
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("discovery: cancel state unknown, continuing scan as not cancelled runId={}", runId);
+            }
         }
         long activeAtMs = activeAtMs(snapshot);
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
@@ -881,7 +871,7 @@ public class ResumeService {
     }
 
     /**
-     * 续跑（幂等 + 互斥 + 取消优先 + 可选僵尸接管）—— <b>旧签名</b>：自抢续跑权租约。
+     * 续跑（幂等 + 互斥 + 取消优先 + 可选僵尸接管）—— <b>自抢重载</b>：由本类取得续跑权租约。
      *
      * <p>既有调用方（{@code StartupResumeRunner} 的启动/僵尸扫描、{@code AiController} 的运维端点）
      * <b>零改动</b>即获得 fencing：
@@ -1064,8 +1054,9 @@ public class ResumeService {
                 leaseHeld = facility.isHeld(this.store.runLeaseKey(runId));
             } catch (RuntimeException ex) {
                 // 探针读不出来 ≠ 没人持有：按"有人持有"处理，把结论交给抢租脚本（它会给出权威答案）
-                if (LogSampling.canAcquire("resume-pre-takeover-catch"))
+                if (LogSampling.canAcquire("resume-pre-takeover-catch")) {
                     log.warn("pre-takeover lease read failed runId={} (left to acquire decision)", runId, ex);
+                }
                 leaseHeld = true;
             }
             if (leaseHeld) {
@@ -1077,8 +1068,9 @@ public class ResumeService {
             snapshot = this.store.get(runId);
         } catch (RuntimeException ex) {
             // 读不出来不是"可以接管"：交给常规入口的 STATE_UNKNOWN 等既有分支处理（这里不改变方向）
-            if (LogSampling.canAcquire("resume-pre-takeover-catch"))
+            if (LogSampling.canAcquire("resume-pre-takeover-catch")) {
                 log.warn("pre-takeover snapshot read failed runId={} (falling back to normal entry)", runId, ex);
+            }
             return null;
         }
         if (snapshot == null || !RunSnapshot.RUNNING.equals(snapshot.getStatus())) {
@@ -1128,7 +1120,7 @@ public class ResumeService {
      * 设施不可用则继续到 authorityResumeResult，在任何工具重建/驱动前失败关闭。
      *
      * <p>租约的收尾职责在<b>调用方</b>：本方法不 {@code markDriving}、不 {@code release}
-     * （确认门在 {@code runResume} 里做；旧签名在自己那一层做）。
+     * （确认门在 {@code runResume} 里做；自抢重载在自己那一层做）。
      *
      * @param lease 调用方持有的租约；{@code null} = 无租约降级（单测/无 Redis 装配），
      *              此时只由进程内互斥排他 —— 与批②b 之前的语义一致
@@ -1197,8 +1189,9 @@ public class ResumeService {
             try {
                 return this.messageSource.getMessage("error." + ErrorCodes.AI_RESUME_FAILED, null, Locale.ENGLISH);
             } catch (NoSuchMessageException ex) {
-                if (LogSampling.canAcquire("resume-message-bundle-catch"))
+                if (LogSampling.canAcquire("resume-message-bundle-catch")) {
                     log.warn("messages_en missing error.{}, falling back to en whitelist", ErrorCodes.AI_RESUME_FAILED, ex);
+                }
             }
         }
         return AI_RESUME_FAILED_MESSAGE_EN;
@@ -1217,16 +1210,26 @@ public class ResumeService {
         ResumeState state = new ResumeState(runId, resumeKey, lease, freshLease, resumeReason, replyLocale);
         try {
             ResumeResult result = loadResume(state);
-            if (result != null) return result;
+            if (result != null) {
+                return result;
+            }
             result = checkResumeAdmission(state, forceTakeover);
-            if (result != null) return result;
+            if (result != null) {
+                return result;
+            }
             restoreResumeHistory(state);
             result = rebuildResumeTools(state);
-            if (result != null) return result;
+            if (result != null) {
+                return result;
+            }
             result = parkResumeIfDue(state);
-            if (result != null) return result;
+            if (result != null) {
+                return result;
+            }
             result = compactResumeHistory(state);
-            if (result != null) return result;
+            if (result != null) {
+                return result;
+            }
             return completeResumeHandoff(state);
         } finally {
             finishResume(state);
@@ -1287,21 +1290,37 @@ public class ResumeService {
 
     private ResumeResult checkResumeAdmission(ResumeState state, boolean forceTakeover) {
         ResumeResult result = cancelStateOutcome(state.runId, state.body);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         result = terminalResumeResult(state);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         result = liveDriverResumeResult(state);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         result = runningResumeResult(state, forceTakeover);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         result = userDecisionResumeResult(state);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         result = providerResumeResult(state);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         result = unresolvedResumeResult(state);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         result = sessionGateResumeResult(state);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         return authorityResumeResult(state);
     }
 
@@ -1385,7 +1404,9 @@ public class ResumeService {
             return new ResumeResult(Outcome.ALREADY_RUNNING, state.body);
         }
         ResumeResult denied = activityResumeResult(state, driverAlive, activeAtMs, activeAgeMs, zombieAgeMs);
-        if (denied != null) return denied;
+        if (denied != null) {
+            return denied;
+        }
         log.warn("zombie run takeover runId={} sessionId={} inactive {}ms (snapshot {}ms / last business frame {}ms, threshold {})",
                 state.runId, state.sessionId, System.currentTimeMillis() - activeAtMs,
                 System.currentTimeMillis() - state.snapshot.getUpdatedAtMs(),
@@ -1543,9 +1564,15 @@ public class ResumeService {
         try {
             for (PendingToolCall item : state.snapshot.getInFlightToolCalls()) {
                 RebuildItem rebuilt = rebuildResumeTool(state, prompt, item, haltedBy);
-                if (rebuilt.abort() != null) return rebuilt.abort();
-                if (rebuilt.response() != null) responses.add(rebuilt.response());
-                if (rebuilt.label() != null) state.rebuilt.add(rebuilt.label());
+                if (rebuilt.abort() != null) {
+                    return rebuilt.abort();
+                }
+                if (rebuilt.response() != null) {
+                    responses.add(rebuilt.response());
+                }
+                if (rebuilt.label() != null) {
+                    state.rebuilt.add(rebuilt.label());
+                }
                 if (rebuilt.source() != null) {
                     state.settledInBatch.add(rebuilt.source());
                     if (this.toolCallingManager.isBatchHalted(rebuilt.source())) {
@@ -1593,7 +1620,9 @@ public class ResumeService {
                     effective.getToolCallId(), effective.getName());
         }
         ResumeResult cancel = cancelStateOutcome(state.runId, state.body);
-        if (cancel != null) return new RebuildItem(cancel, null, null, null);
+        if (cancel != null) {
+            return new RebuildItem(cancel, null, null, null);
+        }
         String text;
         try {
             text = this.toolCallingManager.resolvePending(state.runId, prompt, effective);
@@ -1608,13 +1637,17 @@ public class ResumeService {
             state.body.put("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
             return new RebuildItem(new ResumeResult(Outcome.STATE_UNKNOWN, state.body), null, null, null);
         } catch (StreamViolationException ex) {
-            if (!StreamViolationException.STATE_UNAVAILABLE.equals(ex.getCode())) throw ex;
+            if (!StreamViolationException.STATE_UNAVAILABLE.equals(ex.getCode())) {
+                throw ex;
+            }
             log.warn("cancel state unknown during resume rebuild, closing with UNKNOWN outcome runId={} toolCallId={}",
                     state.runId, effective.getToolCallId(), ex);
             return new RebuildItem(cancelUnknownOutcome(state.body), null, null, null);
         }
         cancel = cancelStateOutcome(state.runId, state.body);
-        if (cancel != null) return new RebuildItem(cancel, null, null, null);
+        if (cancel != null) {
+            return new RebuildItem(cancel, null, null, null);
+        }
         PendingToolCall settled = this.store.pending(state.runId, effective.getToolCallId());
         PendingToolCall source = ObjectUtils.defaultIfNull(settled, effective);
         ToolResponseMessage.ToolResponse response = new ToolResponseMessage.ToolResponse(effective.getToolCallId(),
@@ -1671,7 +1704,9 @@ public class ResumeService {
 
     private ResumeResult parkResumeIfDue(ResumeState state) {
         ResumeResult result = parkDefinitionForms(state);
-        if (result != null) return result;
+        if (result != null) {
+            return result;
+        }
         return parkExportStart(state);
     }
 
@@ -1721,8 +1756,12 @@ public class ResumeService {
             state.history = rebuiltHistory;
             MemoryWindowContext window = buildMemoryWindow(state);
             CompactionAttempt compacted = compactResumeAttempt(state, window, attempt);
-            if (compacted.abort() != null) return compacted.abort();
-            if (compacted.isRetry()) continue;
+            if (compacted.abort() != null) {
+                return compacted.abort();
+            }
+            if (compacted.isRetry()) {
+                continue;
+            }
             state.compaction = compacted.compaction();
             return null;
         }
@@ -1752,7 +1791,9 @@ public class ResumeService {
                     MemoryTurn.of(state.runId, state.snapshot.getCreatedAtMs()), true, 0, activeRunIds);
             input = new ArrayList<>();
             for (Message message : state.history) {
-                if (message.getMessageType() == MessageType.SYSTEM) input.add(message);
+                if (message.getMessageType() == MessageType.SYSTEM) {
+                    input.add(message);
+                }
             }
             input.addAll(merged);
         }
@@ -1775,9 +1816,10 @@ public class ResumeService {
                     .filter(message -> message.getMessageType() != MessageType.SYSTEM)
                     .toList();
             if (!this.chatService.replaceMemoryWindow(state.runId, state.sessionId, memoryWindow, window.snapshot())) {
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("resume memory CAS conflict, rereading and rebuilding runId={} attempt={}",
                             state.runId, attempt + 1);
+                }
                 return new CompactionAttempt(null, true, null);
             }
             state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
@@ -1788,8 +1830,9 @@ public class ResumeService {
             }
         }
         ContextCompactor.Outcome outcome = this.contextCompactor.commit(planned.request(), planned.plan());
-        if (outcome.changed()) state.body.put("contextCompaction", outcome.levelWire());
-        else {
+        if (outcome.changed()) {
+            state.body.put("contextCompaction", outcome.levelWire());
+        } else {
             state.body.put("contextCompaction", "none");
             state.body.put("contextCompactionReason", outcome.reason());
         }
@@ -1821,10 +1864,14 @@ public class ResumeService {
                     ContextCompactor.lastToolCallId(input));
             ContextCompactor.Plan plan = this.contextCompactor.plan(request,
                     () -> this.store.touchBusinessActivity(state.runId, System.currentTimeMillis()), onSummaryStart);
-            if (keepalive != null) keepalive.phase(TurnKeepalive.PHASE_STREAMING);
+            if (keepalive != null) {
+                keepalive.phase(TurnKeepalive.PHASE_STREAMING);
+            }
             return new CompactionPlanContext(request, plan);
         } finally {
-            if (keepalive != null) keepalive.close();
+            if (keepalive != null) {
+                keepalive.close();
+            }
         }
     }
 
@@ -1836,7 +1883,9 @@ public class ResumeService {
         state.body.put("resumedBy", this.store.instanceId());
         SseChatEmitter out = this.registry.of(state.runId);
         ResumeResult cancel = cancelStateOutcome(state.runId, state.body);
-        if (cancel != null) return cancel;
+        if (cancel != null) {
+            return cancel;
+        }
         emitResumeCompaction(state, out);
         List<Message> resumeHistory = state.history;
         final AiContext handoffContext = state.nextHopContext;
@@ -1871,8 +1920,11 @@ public class ResumeService {
 
     private void driveResumedTask(ResumeState state, AiContext handoffContext, List<Message> resumeHistory,
                                   SseChatEmitter out) {
-        if (state.replyLocale == null) LocaleContextHolder.resetLocaleContext();
-        else LocaleContextHolder.setLocale(state.replyLocale);
+        if (state.replyLocale == null) {
+            LocaleContextHolder.resetLocaleContext();
+        } else {
+            LocaleContextHolder.setLocale(state.replyLocale);
+        }
         try {
             this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out);
         } catch (Exception ex) {
@@ -1883,20 +1935,23 @@ public class ResumeService {
             try {
                 LocaleContextHolder.resetLocaleContext();
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-locale-reset"))
+                if (LogSampling.canAcquire("resume-locale-reset")) {
                     log.warn("resume locale cleanup failed runId={}", state.runId, ex);
+                }
             }
             try {
                 this.resuming.remove(state.resumeKey);
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-mutex-remove"))
+                if (LogSampling.canAcquire("resume-mutex-remove")) {
                     log.warn("resume mutex cleanup failed runId={}", state.runId, ex);
+                }
             }
             try {
                 this.registry.close(state.runId);
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-registry-close"))
+                if (LogSampling.canAcquire("resume-registry-close")) {
                     log.warn("resume registry close failed runId={}", state.runId, ex);
+                }
             }
             try {
                 if (this.sessionGate != null && state.gateHeld.get()) {
@@ -1904,14 +1959,16 @@ public class ResumeService {
                     state.gateHeld.set(false);
                 }
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-gate-release"))
+                if (LogSampling.canAcquire("resume-gate-release")) {
                     log.warn("resume session gate release failed runId={}", state.runId, ex);
+                }
             }
             try {
                 AiTrace.clear();
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-trace-clear"))
+                if (LogSampling.canAcquire("resume-trace-clear")) {
                     log.warn("resume trace cleanup failed runId={}", state.runId, ex);
+                }
             }
         }
     }
@@ -1922,8 +1979,9 @@ public class ResumeService {
                 this.resuming.remove(state.resumeKey);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-mutex-remove"))
+            if (LogSampling.canAcquire("resume-mutex-remove")) {
                 log.warn("resume mutex cleanup failed runId={}", state.runId, ex);
+            }
         }
         try {
             if (!state.handedOff && this.sessionGate != null && state.gateHeld.getAndSet(false)
@@ -1931,21 +1989,24 @@ public class ResumeService {
                 this.sessionGate.release(state.gateSessionId, state.runId, state.gateToken);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-gate-release"))
+            if (LogSampling.canAcquire("resume-gate-release")) {
                 log.warn("resume session gate release failed runId={}", state.runId, ex);
+            }
         }
         try {
             AiTrace.clear();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-trace-clear"))
+            if (LogSampling.canAcquire("resume-trace-clear")) {
                 log.warn("resume trace cleanup failed runId={}", state.runId, ex);
+            }
         }
         if (state.identityScope != null) {
             try {
                 state.identityScope.close();
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-identity-close"))
+                if (LogSampling.canAcquire("resume-identity-close")) {
                     log.warn("resume identity close failed runId={}", state.runId, ex);
+                }
             }
         }
     }
@@ -2351,8 +2412,9 @@ public class ResumeService {
     private void emitFailureErrorUnlessArchived(SseChatEmitter out, String code, String message) {
         Boolean archived = out.terminalFrameArchivedSinceDriveStart();
         if (Boolean.TRUE.equals(archived)) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("failure terminal frame already archived for this drive, skipping duplicate error code={} (at most one per drive)", code);
+            }
             return;
         }
         out.error(code, message);
@@ -2602,15 +2664,17 @@ public class ResumeService {
         try {
             this.resuming.remove(resumeKey);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-mutex-remove"))
+            if (LogSampling.canAcquire("resume-mutex-remove")) {
                 log.warn("cancel finalize mutex cleanup failed runId={}", runId, ex);
+            }
         }
         if (identityScope != null) {
             try {
                 identityScope.close();
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-identity-close"))
+                if (LogSampling.canAcquire("resume-identity-close")) {
                     log.warn("cancel finalize identity close failed runId={}", runId, ex);
+                }
             }
         }
     }
@@ -2648,8 +2712,9 @@ public class ResumeService {
         try {
             leases.isReleased(lease);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-runtime-catch"))
+            if (LogSampling.canAcquire("resume-runtime-catch")) {
                 log.warn("cancel finalize lease release failed key={} epoch={}", lease.key(), lease.epoch(), ex);
+            }
         }
     }
 
@@ -2827,8 +2892,9 @@ public class ResumeService {
                 out.completeSubscriptions();
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-runtime-catch"))
+            if (LogSampling.canAcquire("resume-runtime-catch")) {
                 log.warn("resume deferred stream close failed runId={}", runId, ex);
+            }
         }
     }
 
@@ -2992,8 +3058,9 @@ public class ResumeService {
             try {
                 return this.messageSource.getMessage("error." + ErrorCodes.AI_PROVIDER_GONE, null, Locale.ENGLISH);
             } catch (NoSuchMessageException ex) {
-                if (LogSampling.canAcquire("resume-message-bundle-catch"))
+                if (LogSampling.canAcquire("resume-message-bundle-catch")) {
                     log.warn("messages_en missing error.{}, falling back to en whitelist", ErrorCodes.AI_PROVIDER_GONE, ex);
+                }
             }
         }
         return PROVIDER_GONE_MESSAGE_EN;

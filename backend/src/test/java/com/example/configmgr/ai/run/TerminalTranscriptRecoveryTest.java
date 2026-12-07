@@ -117,7 +117,7 @@ class TerminalTranscriptRecoveryTest {
         RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文");
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
         ResumeService resumeService = new ResumeService(this.store, this.registry,
-                new MessageJsonCodec(), this.chatService, null, null, null, new AiProperties(),
+                new MessageJsonCodec(), this.chatService, null, null, new AiProperties(),
                 mock(CancellationRegistry.class), null);
 
         ResumeService.ResumeResult result;
@@ -1436,7 +1436,7 @@ class TerminalTranscriptRecoveryTest {
         RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文");
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
         ResumeService resumeService = new ResumeService(this.store, this.registry,
-                new MessageJsonCodec(), this.chatService, null, null, null, new AiProperties(),
+                new MessageJsonCodec(), this.chatService, null, null, new AiProperties(),
                 mock(CancellationRegistry.class), null);
         SessionPurgeGuard purgeGuard = mock(SessionPurgeGuard.class);
         when(purgeGuard.isArmed("s-transcript-recovery")).thenReturn(true);

@@ -79,7 +79,7 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 
 		ResumeService realService = new ResumeService(this.store, mock(RunRegistry.class), this.codec,
 				mock(ResilientChatService.class), mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class),
-				mock(StringRedisTemplate.class), this.properties, this.cancellations,
+				this.properties, this.cancellations,
 				new ToolResultLimiter(this.properties));
 		ResumeService service = spy(realService);
 		List<TenantUser> resumedIdentities = new ArrayList<>();

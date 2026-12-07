@@ -541,7 +541,7 @@ class MemoryCompactionWriteBackTest {
 			return null;
 		}).when(executor).execute(any(Runnable.class));
 		ResumeService resumeService = new ResumeService(this.store, this.registry, this.codec, this.service,
-				org.mockito.Mockito.mock(com.example.configmgr.ai.gate.SpToolCallingManager.class), executor, this.fake.redis,
+				org.mockito.Mockito.mock(com.example.configmgr.ai.gate.SpToolCallingManager.class), executor,
 				this.properties, this.cancellations, new com.example.configmgr.ai.tool.ToolResultLimiter(this.properties));
 		ReflectionTestUtils.setField(resumeService, "contextCompactor", this.compactor);
 		return resumeService.resume(RUN_ID);

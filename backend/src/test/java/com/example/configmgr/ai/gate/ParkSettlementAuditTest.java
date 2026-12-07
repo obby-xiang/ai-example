@@ -179,7 +179,7 @@ class ParkSettlementAuditTest {
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
 		this.manager.setSettlementObservationStore(this.observations);
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService, this.manager,
-				this.taskExecutor, this.redis, this.properties, this.cancellations,
+				this.taskExecutor, this.properties, this.cancellations,
 				new ToolResultLimiter(this.properties));
 		doAnswer(invocation -> {
 			invocation.getArgument(0, Runnable.class).run();

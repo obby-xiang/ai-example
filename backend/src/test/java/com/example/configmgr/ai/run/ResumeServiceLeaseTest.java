@@ -113,7 +113,7 @@ class ResumeServiceLeaseTest {
 	ResumeServiceLeaseTest() {
 		this.store.useLeaseFacility(this.leases);
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 	}
 
 	@BeforeEach
@@ -369,7 +369,7 @@ class ResumeServiceLeaseTest {
 		racing.useLeaseFacility(this.leases);
 		seedResumableRun(racing);
 		ResumeService racingService = new ResumeService(racing, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
 		// 胜方的驱动被按住：等到"败方已返回"再放行 —— 这是本用例确定性的来源
 		CountDownLatch winnerEnteredDriver = new CountDownLatch(1);
@@ -463,7 +463,7 @@ class ResumeServiceLeaseTest {
 		racing.useLeaseFacility(this.leases);
 		seedResumableRun(racing);
 		ResumeService racingService = new ResumeService(racing, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 		// 胜方的驱动卡住：进入 driveResumed = 已在互斥内
 		doAnswer(invocation -> {
 			winnerInsideMutex.countDown();

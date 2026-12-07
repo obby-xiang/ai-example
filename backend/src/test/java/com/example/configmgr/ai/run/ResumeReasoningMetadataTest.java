@@ -102,7 +102,7 @@ class ResumeReasoningMetadataTest {
 	private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
 	private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-			this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+			this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
 	/** 有推理元数据（含未知/嵌套键）：续跑重建的 assistant 必须逐键保真，配对不变。 */
 	@Test

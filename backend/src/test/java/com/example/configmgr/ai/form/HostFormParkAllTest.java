@@ -205,7 +205,7 @@ class HostFormParkAllTest {
 			return null;
 		}).when(this.executor).execute(any(Runnable.class));
 		return new ResumeService(this.store, this.registry, this.codec, this.chatService, this.toolCallingManager,
-				this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.executor, this.properties, this.cancellations, this.limiter);
 	}
 
 	private void seedRun(InMemoryRunStore target) {

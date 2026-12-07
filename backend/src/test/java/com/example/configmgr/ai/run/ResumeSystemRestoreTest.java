@@ -90,7 +90,7 @@ class ResumeSystemRestoreTest {
 	private final AiConfigService configService = mock(AiConfigService.class);
 
 	private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-			this.toolCallingManager, this.executor, mock(StringRedisTemplate.class), this.properties,
+			this.toolCallingManager, this.executor, this.properties,
 			this.cancellations, this.limiter);
 
 	@BeforeEach

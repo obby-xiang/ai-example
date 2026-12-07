@@ -133,7 +133,7 @@ class StartupResumeRunnerRuntimeSweepTest {
 	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
 	private final ResumeService service = new ResumeService(this.store, mock(RunRegistry.class), this.codec,
-			this.chatService, mock(SpToolCallingManager.class), this.executor, mock(StringRedisTemplate.class),
+			this.chatService, mock(SpToolCallingManager.class), this.executor,
 			this.properties, this.cancellations, new ToolResultLimiter(this.properties));
 
 	private final AiAvailability availability = mock(AiAvailability.class);

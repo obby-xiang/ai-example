@@ -332,7 +332,7 @@ class CreateEntryHitlProtectionTest {
             return null;
         }).when(suspendExecutor).execute(any(Runnable.class));
         this.resumeService = new ResumeService(this.store, this.registry, this.codec, this.service, manager,
-                suspendExecutor, mock(StringRedisTemplate.class), this.properties, this.cancellations,
+                suspendExecutor, this.properties, this.cancellations,
                 new ToolResultLimiter(this.properties));
         this.resumeService.setContextRefresher(new RunContextRefresher(this.taskService));
         this.resumeService.setTaskSlotResolver(new TaskSlotResolver());

@@ -102,7 +102,7 @@ class StartupResumeRunnerCanceledRunTest {
 		this.service = new ResumeService(this.store, mock(RunRegistry.class), this.codec, this.chatService,
 				mock(SpToolCallingManager.class),
 				mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class),
-				mock(StringRedisTemplate.class), this.properties, this.cancellations,
+				this.properties, this.cancellations,
 				new ToolResultLimiter(this.properties));
 		this.runner = new StartupResumeRunner(this.service, this.store, this.properties, this.availability);
 	}

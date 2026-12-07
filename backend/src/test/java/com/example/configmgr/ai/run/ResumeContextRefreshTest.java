@@ -167,7 +167,7 @@ class ResumeContextRefreshTest {
 		}).when(this.executor).execute(any(Runnable.class));
 
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 		// 可选注入：与生产装配同一个刷新器（轻装配面不注入 = 不刷新，既有用例语义不变）
 		this.service.setContextRefresher(contextRefresher());
 	}
@@ -176,7 +176,7 @@ class ResumeContextRefreshTest {
 	private void useStore(InMemoryRunStore replacement) {
 		this.store = replacement;
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.toolCallingManager, this.executor, this.redis, this.properties, this.cancellations, this.limiter);
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 		this.service.setContextRefresher(contextRefresher());
 	}
 
