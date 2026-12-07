@@ -1,7 +1,5 @@
 package com.example.configmgr.ai.config;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
@@ -12,6 +10,7 @@ import com.example.configmgr.ai.config.db.AiSettingRepository;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
@@ -31,6 +30,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -340,7 +340,7 @@ public class AiConfigService {
 
     private ConfigSnapshot loadOnce() {
         List<AiProvider> providers = this.providerRepository.findAllByOrderBySortOrderAscIdAsc();
-        List<Long> ids = providers.stream().map(AiProvider::getId).filter(java.util.Objects::nonNull).toList();
+        List<Long> ids = providers.stream().map(AiProvider::getId).filter(Objects::nonNull).toList();
         List<AiProviderModel> models = ids.isEmpty() ? List.of()
                 : this.modelRepository.findByProviderIdInOrderBySortOrderAscIdAsc(ids);
         Map<String, String> settings = new LinkedHashMap<>();
@@ -566,7 +566,7 @@ public class AiConfigService {
                 throw new IllegalArgumentException("Configured requestExtraBody must be a JSON object");
             }
             return body;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+        } catch (JsonProcessingException ex) {
             throw new IllegalArgumentException("Configured requestExtraBody must be a JSON object", ex);
         }
     }

@@ -11,11 +11,12 @@ import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -182,7 +183,7 @@ public class AiConfigWriter {
      */
     private final AiConfigVersionPublisher versions;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public AiConfigWriter(AiProviderRepository providerRepository, AiProviderModelRepository modelRepository,
                           AiSettingRepository settingRepository, AiConfigAuditRepository auditRepository, AiKeyCipher cipher,
                           AiEndpointGuard guard, PlatformTransactionManager transactionManager,
@@ -500,7 +501,7 @@ public class AiConfigWriter {
         }
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(requestExtraBody);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+        } catch (JsonProcessingException ex) {
             throw invalidParam("requestExtraBody must be serializable as a JSON object");
         }
     }
@@ -838,7 +839,9 @@ public class AiConfigWriter {
         try {
             return this.guard.checkForWrite(baseUrl);
         } catch (AiEndpointGuard.GuardException ex) {
-            throw new AiConfigException(ex.getCode(), ex.getMessage());
+            AiConfigException translated = new AiConfigException(ex.getCode(), ex.getMessage());
+            translated.initCause(ex);
+            throw translated;
         }
     }
 
@@ -852,7 +855,7 @@ public class AiConfigWriter {
      * 合法 origin 不等 ⇒ 走"必须重录 key"的保守分支，不会静默放行）。
      */
     private static String originOf(String baseUrl) {
-        if (!StringUtils.isNotBlank(baseUrl)) {
+        if (StringUtils.isBlank(baseUrl)) {
             return "";
         }
         try {
@@ -889,7 +892,9 @@ public class AiConfigWriter {
             return new KeyMaterial(envelope, AiKeyCipher.last4(apiKey), fingerprint, AiProvider.KEY_REF_DB, "set");
         } catch (AiKeyCipher.KeyCipherException ex) {
             // 稳定 code 原样上抛（AI_SECRET_KEK_MISSING / KEY_EMPTY），控制器按 400 落
-            throw new AiConfigException(ex.getCode(), ex.getMessage());
+            AiConfigException translated = new AiConfigException(ex.getCode(), ex.getMessage());
+            translated.initCause(ex);
+            throw translated;
         }
     }
 

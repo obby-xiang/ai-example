@@ -136,6 +136,7 @@ class AiConfigWriterTest {
 		assertThatThrownBy(() -> writer.createProvider(provider("custom-1", "https://api.deepseek.com",
 				"probe-key-1234abcd")))
 			.isInstanceOf(AiConfigException.class)
+			.hasCauseInstanceOf(AiKeyCipher.KeyCipherException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiKeyCipher.CODE_KEK_MISSING);
 
@@ -196,6 +197,7 @@ class AiConfigWriterTest {
 		assertThatThrownBy(() -> writer(AiConfigTestFixture.KEK_A)
 			.createProvider(provider("custom-1", "api.deepseek.com", null)))
 			.isInstanceOf(AiConfigException.class)
+			.hasCauseInstanceOf(AiEndpointGuard.GuardException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiEndpointGuard.CODE_INVALID_BASE_URL);
 	}
