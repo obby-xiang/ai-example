@@ -5,12 +5,14 @@ import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.util.AbstractSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -23,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -123,6 +126,173 @@ class JobHeartbeatTickerLifecycleTest {
         } finally {
             registry.stopTicker();
         }
+    }
+
+    /**
+     * Cluster pipeline 不支持跨 slot/节点时，本实例的心跳续期必须退化为逐条单键 Lua：
+     * 异常与畸形结果形状都要为每个 job 依次写 active、beat，键/TTL 与原语义一致。
+     */
+    @Test
+    void pipelineFailureOrShapeMismatchFallsBackToPerKeyGenerationWrites() {
+        JobHeartbeatRegistry registry = new JobHeartbeatRegistry(this.redis.redis, "redis", properties(),
+                this.jobRepository, mock(JobCancellationRegistry.class));
+        String activeKey = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + JOB_ID;
+        String beatKey = JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID;
+        try {
+            assertThat(registry.beginRunner(JOB_ID)).isTrue();
+
+            when(this.redis.redis.executePipelined(any(RedisCallback.class)))
+                    .thenThrow(new IllegalStateException("cluster pipeline unsupported"));
+            removeBeatKeys(activeKey, beatKey);
+            registry.tickOnce();
+            assertThat(this.redis.get(activeKey)).as("pipeline 异常后退化为单键 active 写").isNotNull();
+            assertThat(this.redis.ttl(activeKey)).isEqualTo(registry.runnerActiveTtl());
+            assertThat(this.redis.get(beatKey)).as("pipeline 异常后退化为单键 beat 写").isNotNull();
+            assertThat(this.redis.ttl(beatKey)).isEqualTo(registry.beatTtl());
+
+            removeBeatKeys(activeKey, beatKey);
+            when(this.redis.redis.executePipelined(any(RedisCallback.class))).thenReturn(List.of(1L));
+            registry.tickOnce();
+            assertThat(this.redis.get(activeKey)).as("畸形结果形状退化为单键 active 写").isNotNull();
+            assertThat(this.redis.ttl(activeKey)).isEqualTo(registry.runnerActiveTtl());
+            assertThat(this.redis.get(beatKey)).as("畸形结果形状退化为单键 beat 写").isNotNull();
+            assertThat(this.redis.ttl(beatKey)).isEqualTo(registry.beatTtl());
+        } finally {
+            registry.stopTicker();
+        }
+    }
+
+    /**
+     * C1：候选构造后 runner 被替换时，退化必须使用候选自带的旧 generation/value；
+     * 旧代写被新代 Redis 值拒绝，不得覆盖新 runner，也不得阻止新代后续同代续写。
+     */
+    @Test
+    void pipelineFallbackKeepsGenerationAndValueBoundWhenRunnerIsReplaced() {
+        JobHeartbeatRegistry registry = new JobHeartbeatRegistry(this.redis.redis, "redis", properties(),
+                this.jobRepository, mock(JobCancellationRegistry.class));
+        String activeKey = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + JOB_ID;
+        String beatKey = JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID;
+        String oldActive = null;
+        try {
+            assertThat(registry.beginRunner(JOB_ID)).isTrue();
+            registry.stopTicker();
+            oldActive = this.redis.get(activeKey);
+            String oldBeat = this.redis.get(beatKey);
+            assertThat(oldActive).isNotNull();
+            assertThat(oldBeat).isNotNull();
+            String oldPrefix = oldActive.substring(0, oldActive.lastIndexOf('|') + 1);
+
+            when(this.redis.redis.executePipelined(any(RedisCallback.class)))
+                    .thenThrow(new IllegalStateException("cluster pipeline unsupported"));
+            removeBeatKeys(activeKey, beatKey);
+            registry.tickOnce();
+            assertThat(this.redis.get(activeKey)).as("稳定同代 fallback 仍按候选 generation 续写")
+                    .startsWith(oldPrefix);
+            assertThat(this.redis.get(beatKey)).startsWith(oldPrefix);
+            assertThat(this.redis.ttl(activeKey)).isEqualTo(registry.runnerActiveTtl());
+            assertThat(this.redis.ttl(beatKey)).isEqualTo(registry.beatTtl());
+
+            String[] newValues = new String[2];
+            AtomicBoolean replaced = new AtomicBoolean();
+            when(this.redis.redis.executePipelined(any(RedisCallback.class))).thenAnswer(invocation -> {
+                if (replaced.compareAndSet(false, true)) {
+                    assertThat(registry.beginRunner(JOB_ID)).isTrue();
+                    newValues[0] = this.redis.get(activeKey);
+                    newValues[1] = this.redis.get(beatKey);
+                }
+                throw new IllegalStateException("pipeline failed after generation replacement");
+            });
+            registry.tickOnce();
+            assertThat(newValues[0]).as("替换阶段必须写入新代 active").isNotNull().isNotEqualTo(oldActive);
+            assertThat(newValues[1]).isNotNull().isNotEqualTo(oldBeat);
+            assertThat(this.redis.get(activeKey))
+                    .as("旧候选不得以新 prefix + 旧 value 覆盖新 runner")
+                    .isEqualTo(newValues[0]);
+            assertThat(this.redis.get(beatKey)).isEqualTo(newValues[1]);
+            assertThat(this.redis.ttl(activeKey)).isEqualTo(registry.runnerActiveTtl());
+            assertThat(this.redis.ttl(beatKey)).isEqualTo(registry.beatTtl());
+
+            String newActivePrefix = newValues[0].substring(0, newValues[0].lastIndexOf('|') + 1);
+            when(this.redis.redis.executePipelined(any(RedisCallback.class)))
+                    .thenThrow(new IllegalStateException("cluster pipeline unsupported again"));
+            registry.tickOnce();
+            assertThat(this.redis.get(activeKey)).as("新代后续同代 fallback 仍可续写")
+                    .startsWith(newActivePrefix);
+            assertThat(this.redis.get(beatKey)).startsWith(newActivePrefix);
+            assertThat(this.redis.ttl(activeKey)).isEqualTo(registry.runnerActiveTtl());
+            assertThat(this.redis.ttl(beatKey)).isEqualTo(registry.beatTtl());
+        } finally {
+            registry.stopTicker();
+        }
+    }
+
+    /**
+     * C2：候选构造后真实 endRunner 结束 runner，再进入 fallback；旧候选不得把已结束的
+     * active/beat 复活为活跃值。同代正常 fallback 对照仍可续写。
+     */
+    @Test
+    void pipelineFallbackDoesNotReviveRunnerAfterEndRunner() {
+        JobHeartbeatRegistry registry = new JobHeartbeatRegistry(this.redis.redis, "redis", properties(),
+                this.jobRepository, mock(JobCancellationRegistry.class));
+        String activeKey = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + JOB_ID;
+        String beatKey = JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID;
+        try {
+            assertThat(registry.beginRunner(JOB_ID)).isTrue();
+            registry.stopTicker();
+            String oldActive = this.redis.get(activeKey);
+            String oldBeat = this.redis.get(beatKey);
+            assertThat(oldActive).isNotNull();
+            assertThat(oldBeat).isNotNull();
+            String oldPrefix = oldActive.substring(0, oldActive.lastIndexOf('|') + 1);
+
+            AtomicInteger pipelineCalls = new AtomicInteger();
+            when(this.redis.redis.executePipelined(any(RedisCallback.class))).thenAnswer(invocation -> {
+                if (pipelineCalls.getAndIncrement() == 0) {
+                    throw new IllegalStateException("heartbeat pipeline unsupported");
+                }
+                return List.of(1L);
+            });
+            removeBeatKeys(activeKey, beatKey);
+            registry.tickOnce();
+            assertThat(this.redis.get(activeKey)).as("同代正常 fallback 仍续写 active").startsWith(oldPrefix);
+            assertThat(this.redis.get(beatKey)).startsWith(oldPrefix);
+            assertThat(this.redis.ttl(activeKey)).isEqualTo(registry.runnerActiveTtl());
+            assertThat(this.redis.ttl(beatKey)).isEqualTo(registry.beatTtl());
+            assertThat(pipelineCalls.get()).as("同代续期仍进入 host index pipeline").isEqualTo(2);
+
+            AtomicInteger endCalls = new AtomicInteger();
+            AtomicBoolean ended = new AtomicBoolean();
+            when(this.redis.redis.executePipelined(any(RedisCallback.class))).thenAnswer(invocation -> {
+                endCalls.incrementAndGet();
+                if (ended.compareAndSet(false, true)) {
+                    registry.endRunner(JOB_ID);
+                }
+                throw new IllegalStateException("heartbeat pipeline failed after endRunner");
+            });
+            registry.tickOnce();
+            String endedActive = this.redis.get(activeKey);
+            String endedBeat = this.redis.get(beatKey);
+            assertThat(endedActive).as("旧候选不得复活结束后的 active")
+                    .isNotNull().startsWith("REVOKED|-1|").isNotEqualTo(oldActive);
+            assertThat(endedBeat).as("旧候选不得复活结束后的 beat")
+                    .isNotNull().startsWith("REVOKED|-1|").isNotEqualTo(oldBeat);
+            assertThat(this.redis.ttl(activeKey)).isEqualTo(registry.runnerActiveTtl());
+            assertThat(this.redis.ttl(beatKey)).isEqualTo(registry.runnerActiveTtl());
+            assertThat(registry.readSharedBeat(JOB_ID, 1_000L).state())
+                    .isEqualTo(JobHeartbeatRegistry.SharedBeatState.ABSENT);
+            assertThat(endCalls.get()).as("旧候选不得进入 host index pipeline").isEqualTo(1);
+        } finally {
+            registry.stopTicker();
+        }
+    }
+
+    private void removeBeatKeys(String activeKey, String beatKey) {
+        this.redis.strings.remove(activeKey);
+        this.redis.strings.remove(beatKey);
+        this.redis.deadlines.remove(activeKey);
+        this.redis.deadlines.remove(beatKey);
+        this.redis.ttls.remove(activeKey);
+        this.redis.ttls.remove(beatKey);
     }
 
     private static void awaitTicks(AtomicInteger ticks, int expected) throws InterruptedException {

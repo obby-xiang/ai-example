@@ -133,6 +133,13 @@ final class FakeJobRedis {
                     || String.valueOf(args[0]).contains("REVOKED")) {
                 return null;
             }
+            String generationPrefix = String.valueOf(args[0]);
+            String currentValue = live(key);
+            if (text != null && text.contains("string.len(ARGV[1])")
+                    && currentValue != null && !currentValue.startsWith(generationPrefix)) {
+                // 真实 WRITE_GENERATION_LUA：当前值属于另一代时拒绝写入。
+                return 0L;
+            }
             put(key, String.valueOf(args[1]), Duration.ofMillis(Long.parseLong(String.valueOf(args[2]))));
             return 1L;
         });

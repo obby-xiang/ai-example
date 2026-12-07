@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -166,21 +167,8 @@ public class JobHeartbeatRegistry {
             redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
             return 1
             """;
-    private static final String DELETE_GENERATION_LUA = """
-            local current = redis.call('GET', KEYS[1])
-            if not current then
-              return 1
-            end
-            if string.sub(current, 1, string.len(ARGV[1])) ~= ARGV[1] then
-              return 0
-            end
-            redis.call('DEL', KEYS[1])
-            return 1
-            """;
     private static final RedisScript<Long> WRITE_GENERATION_SCRIPT =
             new DefaultRedisScript<>(WRITE_GENERATION_LUA, Long.class);
-    private static final RedisScript<Long> DELETE_GENERATION_SCRIPT =
-            new DefaultRedisScript<>(DELETE_GENERATION_LUA, Long.class);
     private static final RedisScript<Long> WRITE_MONOTONIC_FENCE_SCRIPT = new DefaultRedisScript<>("""
             local current = redis.call('GET', KEYS[1])
             if current and string.sub(current, 1, 8) == 'REVOKED|' then
@@ -211,14 +199,24 @@ public class JobHeartbeatRegistry {
     private static final String LOCAL_HOST = hostName();
     private static final String INSTANCE_ID = "runner-" + LOCAL_HOST + "-pid"
             + ProcessHandle.current().pid() + "-" + UUID.randomUUID().toString().substring(0, 6);
+    /**
+     * 本代 runner 正常结束的 tombstone 值：{@code REVOKED|-1|<instance>}。
+     *
+     * <p>{@code -1} 低于所有合法 DB cancelVersion；后续真实撤销可用
+     * {@link #WRITE_MONOTONIC_FENCE_SCRIPT} 覆盖。该值不是活跃 runner，读取侧已按
+     * {@link #REVOKED_VALUE_PREFIX} 归类为非存活。
+     */
+    private static final String END_TOMBSTONE_VALUE = REVOKED_VALUE_PREFIX + "-1|" + INSTANCE_ID;
 
     private final ConcurrentMap<Long, Long> lastBeatAtMs = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, String> runnerGenerations = new ConcurrentHashMap<>();
 
-    /** 处于「心跳判死豁免」中的作业：hold 期间<b>本实例</b>看门狗的
-     *  心跳失联判据对该作业恒为 false；30min 绝对上限判据不受影响。
-     *  <b>不写入共享态、不延长共享 TTL</b>（跨实例豁免必须有上界；进程死亡后
-     *  共享心跳在 ≤ 判死窗内过期，对端按 STALE 接管）。 */
+    /**
+     * 处于「心跳判死豁免」中的作业：hold 期间<b>本实例</b>看门狗的
+     * 心跳失联判据对该作业恒为 false；30min 绝对上限判据不受影响。
+     * <b>不写入共享态、不延长共享 TTL</b>（跨实例豁免必须有上界；进程死亡后
+     * 共享心跳在 ≤ 判死窗内过期，对端按 STALE 接管）。
+     */
     private final Set<Long> heldJobIds = ConcurrentHashMap.newKeySet();
 
     /**
@@ -405,8 +403,8 @@ public class JobHeartbeatRegistry {
             redis.opsForValue().set(beatKey(jobId), value, beatTtl);
         } catch (RuntimeException e) {
             log.error("Runner active key registration failed, job must not run jobId={}", jobId, e);
-            deleteIfGeneration(key(jobId), jobId);
-            deleteIfGeneration(beatKey(jobId), jobId);
+            endIfGeneration(key(jobId), jobId);
+            endIfGeneration(beatKey(jobId), jobId);
             this.runnerGenerations.remove(jobId, generation);
             return false;
         }
@@ -418,7 +416,7 @@ public class JobHeartbeatRegistry {
     }
 
     /**
-     * 迟到 end 只能清自己的 generation，不能删除撤销 tombstone 或继任者状态。
+     * 迟到 end 只能结束自己的 generation，不能删除撤销 tombstone 或继任者状态。
      */
     public void endRunner(Long jobId) {
         this.activeRunners.remove(jobId);
@@ -620,21 +618,21 @@ public class JobHeartbeatRegistry {
     }
 
     /**
-     * 应用关闭：取消周期任务并优雅关闭池（有界等待，超时强制关闭）。
+     * 应用关闭：取消周期任务并复用 Guava 的有界关闭流程。
+     *
+     * <p>Guava 把总预算分成前后两半：约一半后强制关闭，再用剩余预算等待终止；
+     * 与手写“等满 2s 再 shutdownNow”不是逐时序等价，但同为优雅停止、有限总等待、必要时强制关闭并恢复中断。
      */
     @PreDestroy
     void stopTicker() {
         synchronized (this) {
             cancelTickerTask();
         }
-        this.ticker.shutdown();
-        try {
-            if (!this.ticker.awaitTermination(TICKER_SHUTDOWN_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
-                this.ticker.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            this.ticker.shutdownNow();
-            Thread.currentThread().interrupt();
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(
+                this.ticker, TICKER_SHUTDOWN_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        if (!terminated) {
+            log.warn("Shared heartbeat ticker did not terminate within {}ms after forced shutdown",
+                    TICKER_SHUTDOWN_WAIT_MILLIS);
         }
     }
 
@@ -1032,20 +1030,18 @@ public class JobHeartbeatRegistry {
             return true;
         }
         long now = this.clock.millis();
-        List<Long> candidates = new ArrayList<>(jobIds.size());
-        List<String> values = new ArrayList<>(jobIds.size());
+        List<HeartbeatCandidate> candidates = new ArrayList<>(jobIds.size());
         for (Long jobId : jobIds) {
-            String prefix = generationPrefix(jobId);
-            if (prefix != null && activeRunners.contains(jobId) && !revokedJobIds.contains(jobId)) {
-                candidates.add(jobId);
-                values.add(generationValue(jobId, now));
+            String generation = generationPrefix(jobId);
+            if (generation != null && activeRunners.contains(jobId) && !revokedJobIds.contains(jobId)) {
+                candidates.add(new HeartbeatCandidate(jobId, generation, generation + now));
             }
         }
         if (candidates.isEmpty()) {
             return true;
         }
         try {
-            List<Object> activeResults = writeActiveHeartbeatBatch(candidates, values);
+            List<Object> activeResults = writeActiveHeartbeatBatch(candidates);
             if (activeResults == null || activeResults.size() != candidates.size() * 2) {
                 log.warn("Generation-fenced heartbeat result shape mismatch; host index renewal skipped");
                 return false;
@@ -1055,8 +1051,9 @@ public class JobHeartbeatRegistry {
             for (int i = 0; i < candidates.size(); i++) {
                 Object activeResult = activeResults.get(i * 2);
                 if (activeResult instanceof Number number && number.longValue() > 0L) {
-                    indexJobIds.add(candidates.get(i));
-                    indexValues.add(values.get(i));
+                    HeartbeatCandidate candidate = candidates.get(i);
+                    indexJobIds.add(candidate.jobId());
+                    indexValues.add(candidate.value());
                 }
             }
             if (indexJobIds.isEmpty()) {
@@ -1070,19 +1067,59 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    private List<Object> writeActiveHeartbeatBatch(List<Long> candidates, List<String> values) {
-        return ObjectUtils.getIfNull(redis.executePipelined((RedisCallback<Object>) connection -> {
-            for (int i = 0; i < candidates.size(); i++) {
-                Long jobId = candidates.get(i);
-                byte[] value = bytes(values.get(i));
-                byte[] generation = bytes(generationPrefix(jobId));
-                connection.eval(bytes(WRITE_GENERATION_LUA), ReturnType.INTEGER, 1,
-                        bytes(key(jobId)), generation, value, bytes(Long.toString(runnerActiveTtl.toMillis())));
-                connection.eval(bytes(WRITE_GENERATION_LUA), ReturnType.INTEGER, 1,
-                        bytes(beatKey(jobId)), generation, value, bytes(Long.toString(beatTtl.toMillis())));
+    /**
+     * 单次批量续期：优先一次 pipeline；跨 slot/节点 pipeline 不可用或结果形状异常时，
+     * 退化为按原顺序逐条单键 Lua。候选已绑定 generation/value，执行期不再重读当前代次。
+     */
+    private List<Object> writeActiveHeartbeatBatch(List<HeartbeatCandidate> candidates) {
+        try {
+            List<Object> pipelined = redis.executePipelined((RedisCallback<Object>) connection -> {
+                for (HeartbeatCandidate candidate : candidates) {
+                    byte[] value = bytes(candidate.value());
+                    byte[] generation = bytes(candidate.generation());
+                    connection.eval(bytes(WRITE_GENERATION_LUA), ReturnType.INTEGER, 1,
+                            bytes(key(candidate.jobId())), generation, value,
+                            bytes(Long.toString(runnerActiveTtl.toMillis())));
+                    connection.eval(bytes(WRITE_GENERATION_LUA), ReturnType.INTEGER, 1,
+                            bytes(beatKey(candidate.jobId())), generation, value,
+                            bytes(Long.toString(beatTtl.toMillis())));
+                }
+                return null;
+            });
+            if (pipelined != null && pipelined.size() == candidates.size() * 2) {
+                return pipelined;
             }
-            return null;
-        }), List::of);
+            log.warn("Generation-fenced heartbeat pipeline returned an unexpected shape, degrading to per-key writes expected={} actual={}",
+                    candidates.size() * 2, pipelined == null ? -1 : pipelined.size());
+        } catch (RuntimeException ex) {
+            log.warn("Generation-fenced heartbeat pipeline failed, degrading to per-key writes candidates={}",
+                    candidates.size(), ex);
+        }
+        return writeActiveHeartbeatOneByOne(candidates);
+    }
+
+    /**
+     * 逐条退化：每个候选依次写 active、beat，返回顺序与 pipeline 形态一致（每 job 两个结果）。
+     * 候选的 generation/value 在构造时已绑定；换代后的旧候选由 Redis Lua 前缀守卫拒绝。
+     */
+    private List<Object> writeActiveHeartbeatOneByOne(List<HeartbeatCandidate> candidates) {
+        List<Object> results = new ArrayList<>(candidates.size() * 2);
+        for (HeartbeatCandidate candidate : candidates) {
+            results.add(redis.execute(WRITE_GENERATION_SCRIPT, List.of(key(candidate.jobId())),
+                    candidate.generation(), candidate.value(),
+                    Long.toString(runnerActiveTtl.toMillis())));
+            results.add(redis.execute(WRITE_GENERATION_SCRIPT, List.of(beatKey(candidate.jobId())),
+                    candidate.generation(), candidate.value(),
+                    Long.toString(beatTtl.toMillis())));
+        }
+        return results;
+    }
+
+    /**
+     * 一次续期批次的候选快照：generation 与 value 在构造时由同一次 prefix 读取派生，
+     * 执行期（pipeline / 逐条退化）不再重读 {@link #runnerGenerations}。
+     */
+    private record HeartbeatCandidate(Long jobId, String generation, String value) {
     }
 
     private boolean isRunnerIndexBatchWritten(List<Long> indexJobIds, List<String> indexValues) {
@@ -1139,17 +1176,24 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    private DeleteOutcome deleteIfGeneration(String redisKey, Long jobId) {
+    /**
+     * 本代 runner 的逻辑结束：用现有 generation 前缀守卫把键写为结束 tombstone。
+     *
+     * <p>键缺失也会写入结束标记，防止已在飞的旧候选在删除后经“缺失键可写”分支复活；
+     * 当前值属于新代或已有别的撤销值时 Lua 返回 0，不覆盖继任者/撤销 fence。
+     */
+    private EndOutcome endIfGeneration(String redisKey, Long jobId) {
         String prefix = generationPrefix(jobId);
         if (prefix == null) {
-            return DeleteOutcome.DELETED;
+            return EndOutcome.NOT_OWNER;
         }
         try {
-            Long deleted = redis.execute(DELETE_GENERATION_SCRIPT, List.of(redisKey), prefix);
-            return deleted != null && deleted > 0L ? DeleteOutcome.DELETED : DeleteOutcome.NOT_OWNER;
+            Long written = redis.execute(WRITE_GENERATION_SCRIPT, List.of(redisKey), prefix,
+                    END_TOMBSTONE_VALUE, Long.toString(runnerActiveTtl.toMillis()));
+            return written != null && written > 0L ? EndOutcome.ENDED : EndOutcome.NOT_OWNER;
         } catch (RuntimeException ex) {
-            log.warn("Generation-fenced runner delete failed jobId={}", jobId, ex);
-            return DeleteOutcome.ERROR;
+            log.warn("Generation-fenced runner end marker write failed jobId={}", jobId, ex);
+            return EndOutcome.ERROR;
         }
     }
 
@@ -1166,23 +1210,46 @@ public class JobHeartbeatRegistry {
                 : new SharedBeat(SharedBeatState.STALE, INSTANCE_ID);
     }
 
+    /**
+     * 结束本代共享键：按 beat → active 顺序写逻辑结束 tombstone，保留错误归因。
+     */
     private void clearSharedRunnerState(Long jobId) {
         if (!redisMode || redis == null) {
             return;
         }
-        if (deleteIfGeneration(beatKey(jobId), jobId) == DeleteOutcome.ERROR) {
-            log.warn("Shared heartbeat delete failed, runner-active anchor kept jobId={}", jobId);
+        if (endIfGeneration(beatKey(jobId), jobId) == EndOutcome.ERROR) {
+            log.warn("Shared heartbeat end marker write failed, runner-active anchor kept jobId={}", jobId);
             return;
         }
-        if (deleteIfGeneration(key(jobId), jobId) == DeleteOutcome.ERROR) {
+        if (endIfGeneration(key(jobId), jobId) == EndOutcome.ERROR) {
             rearmSharedBeatForGrace(jobId);
         }
     }
 
+    /**
+     * active 结束标记写入失败时，把已写下的 beat 结束标记按值撤销并恢复短 TTL 心跳。
+     * 只有 beat 当前值仍是本次结束 tombstone 才删除；新代或其他撤销值一律不覆盖。
+     */
     private void rearmSharedBeatForGrace(Long jobId) {
-        if (isGenerationWritten(beatKey(jobId), jobId, beatTtl)) {
-            log.warn("runner-active anchor delete failed, short-TTL heartbeat rewritten beatTtl={} jobId={}",
+        String prefix = generationPrefix(jobId);
+        if (prefix == null) {
+            log.warn("Grace heartbeat not restored, runner generation missing jobId={}", jobId);
+            return;
+        }
+        try {
+            Long removed = redis.execute(DELETE_IF_VALUE_SCRIPT, List.of(beatKey(jobId)), END_TOMBSTONE_VALUE);
+            if (removed == null || removed <= 0L) {
+                log.warn("Grace heartbeat end marker not removed (value changed or missing) jobId={}", jobId);
+                return;
+            }
+            if (!isGenerationWritten(beatKey(jobId), jobId, beatTtl)) {
+                log.warn("Grace heartbeat restore failed after removing end marker jobId={}", jobId);
+                return;
+            }
+            log.warn("runner-active end marker failed, short-TTL heartbeat restored beatTtl={} jobId={}",
                     beatTtl, jobId);
+        } catch (RuntimeException ex) {
+            log.warn("Grace heartbeat restore failed jobId={}", jobId, ex);
         }
     }
 
@@ -1198,8 +1265,8 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    private enum DeleteOutcome {
-        DELETED,
+    private enum EndOutcome {
+        ENDED,
         NOT_OWNER,
         ERROR
     }

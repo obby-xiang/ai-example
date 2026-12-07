@@ -78,6 +78,20 @@ class JobProgressTotalsTest {
         assertThat(JobProgressTotals.denominator(0, 0, 0)).as("空作业不产生分母").isZero();
     }
 
+    @Test
+    void denominatorSaturatesInsteadOfWrappingAtIntBoundary() {
+        assertThat(JobProgressTotals.denominator(0, Integer.MAX_VALUE, 1))
+                .as("正数相加越界时不得回绕为负数/0，必须饱和到 Integer.MAX_VALUE")
+                .isEqualTo(Integer.MAX_VALUE);
+        assertThat(JobProgressTotals.denominator(500, Integer.MAX_VALUE - 1, 5))
+                .isEqualTo(Integer.MAX_VALUE);
+        assertThat(JobProgressTotals.denominator(Integer.MAX_VALUE, Integer.MAX_VALUE, 1))
+                .isEqualTo(Integer.MAX_VALUE);
+        assertThat(JobProgressTotals.denominator(0, 10, -3))
+                .as("负的未开工项仍按 0 预留，正常值不变")
+                .isEqualTo(10);
+    }
+
     private static int percent(int processed, int total) {
         return total > 0 ? processed * 100 / total : 0;
     }

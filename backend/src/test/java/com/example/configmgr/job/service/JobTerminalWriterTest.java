@@ -12,10 +12,12 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import java.util.Map;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -140,5 +142,48 @@ class JobTerminalWriterTest {
         verify(this.taskService).applyJobOutcome(50L, Job.JobStatus.COMPLETED);
         verify(this.taskService, never()).writeCompletionStep(anyLong(), anyString());
         verify(this.taskSseService, times(1)).publish(50L, "JOB_DONE", Map.of());
+    }
+
+    /**
+     * 首次 JOB_DONE 发布失败：任务联动已提交，但发布结局未知；不得再次 sync/publish，
+     * 发布调用总数必须恰为 1，异常真实上抛。
+     */
+    @Test
+    void firstPublishFailureIsPropagatedWithoutSecondPublish() {
+        Job job = new Job();
+        job.setId(7L);
+        job.setTaskId(70L);
+        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+                .thenReturn(true);
+        doThrow(new IllegalStateException("first publish failed"))
+                .doThrow(new IllegalStateException("second publish failed"))
+                .when(this.taskSseService).publish(70L, "JOB_DONE", Map.of());
+
+        assertThatThrownBy(() -> this.writer.complete(job, Job.JobStatus.COMPLETED, 0, 0, 10, 10, Map.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("publish outcome is unknown");
+
+        verify(this.taskSseService, times(1)).publish(70L, "JOB_DONE", Map.of());
+        verify(this.taskService, times(1)).applyJobOutcome(70L, Job.JobStatus.COMPLETED);
+    }
+
+    /**
+     * 任务联动失败（首次发布之前）：保留一次联动补偿 + 一次 JOB_DONE 发布；正常补偿路径不变。
+     */
+    @Test
+    void taskLinkageFailureGetsOneCompensationAndOnePublish() {
+        Job job = new Job();
+        job.setId(8L);
+        job.setTaskId(80L);
+        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+                .thenReturn(true);
+        doThrow(new IllegalStateException("task sync failed"))
+                .doNothing()
+                .when(this.taskService).applyJobOutcome(80L, Job.JobStatus.COMPLETED);
+
+        this.writer.complete(job, Job.JobStatus.COMPLETED, 0, 0, 10, 10, Map.of());
+
+        verify(this.taskService, times(2)).applyJobOutcome(80L, Job.JobStatus.COMPLETED);
+        verify(this.taskSseService, times(1)).publish(80L, "JOB_DONE", Map.of());
     }
 }
