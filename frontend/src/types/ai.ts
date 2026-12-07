@@ -73,6 +73,13 @@ export interface AiChatContext {
   extra?: Record<string, unknown>
 }
 
+/** 一轮对话的三项参数覆盖（键名与后端 `AiChatRequest.Params` 的 record 组件名逐字一致）。 */
+export interface AiChatParams {
+  temperature?: number | null
+  topP?: number | null
+  maxTokens?: number | null
+}
+
 /** 一轮对话请求体（POST /api/ai/chat）。 */
 export interface AiChatRequest {
   /** 页签会话 id（记忆窗口 CONVERSATION_ID）：sessionStorage 级，跨刷新保持、跨页签不同 */
@@ -84,6 +91,15 @@ export interface AiChatRequest {
    * "未拿到 runId 的停止"精确关联（取消/取消墓碑）。**不是 runId**，不能用来指定别人的轮。
    */
   clientRequestId?: string
+  /**
+   * 模型覆盖（可选）：缺省按后端默认解析链（is_default → 首个 enabled → 全局默认 → env）；
+   * 显式 modelId 必须同时携带所属 providerId。当前对话界面不发送本键。
+   */
+  modelId?: string
+  /** modelId 的所属 provider；不改写、不补造后端默认模型身份。 */
+  providerId?: number | string
+  /** 三项参数覆盖；缺省用全局默认。当前对话界面不发送本参数。 */
+  params?: AiChatParams
 }
 
 /** HITL 确认/拒绝请求体（POST /api/ai/confirm）。 */
@@ -198,6 +214,10 @@ export interface AiHealth {
   defaultModelId?: string | null
   /** 逐 provider 的 key 状态（永不含 key 本身）；合成行 synthetic=true / id=null。 */
   providers?: AiHealthProvider[]
+  /** 是否允许用户参数覆盖（`ai_setting['allow.userParams']`；缺省 = true）。 */
+  allowedParams?: boolean
+  /** 全局默认参数（null = 该项未设置）。 */
+  defaultParams?: AiChatParams
 }
 
 /**
@@ -362,7 +382,6 @@ export interface AiHistoryMessage extends MessageTruncationFields {
   reasoningContent?: string
 }
 
-/** 会话历史响应（GET /api/ai/history/{sessionId} 的 data）。 */
 /** 已提交压缩事实（B3；`/history.events`）。位置按 `runId` + `anchorToolCallId` 恢复到 parts。 */
 export interface AiHistoryCompactionEvent {
   eventId: string
@@ -372,6 +391,7 @@ export interface AiHistoryCompactionEvent {
   anchorToolCallId?: string | null
 }
 
+/** 会话历史响应（GET /api/ai/history/{sessionId} 的 data）。 */
 export interface AiHistory {
   sessionId: string
   count: number
@@ -1209,45 +1229,4 @@ export interface ContextSnapshot {
   source: 'stream' | 'estimate' | 'none' | string
   estimated: boolean
   compaction: ContextCompaction
-}
-
-/* ────────────────────────────────────────────────────────────────────────────
- * 尾部追加的对话面板契约。
- *
- * 与表格专项共享同一文件；新增可选字段用同名 interface 合并落在文件末尾，
- * 类型面与"就地加可选字段"等价，且不改动文件中部已有声明。
- * ──────────────────────────────────────────────────────────────────────────── */
-
-/** 一轮对话的三项参数覆盖（键名与后端 `AiChatRequest.Params` 的 record 组件名逐字一致）。 */
-export interface AiChatParams {
-  temperature?: number | null
-  topP?: number | null
-  maxTokens?: number | null
-}
-
-/**
- * `POST /api/ai/chat` 的批③ 增量（可选）。
- *
- * - `modelId` 缺省 ⇒ 后端按默认解析链（`is_default` → 首个 enabled → 全局默认 → env）；
- * - 显式 `modelId` 必须同时携带所属 `providerId`，缺省模型不补造 provider 身份；
- * - `params` 缺省 ⇒ 全部用全局默认。
- *
- * <p><b>批 F · F1</b>：两个键都只是<b>后端能力</b>的镜像 —— 界面已无模型选择与参数弹层，
- * 前端请求体<b>既不带 `modelId` 也不带 `params`</b>（字段保留，重做选择器/调参时零后端改动）。
- */
-export interface AiChatRequest {
-  modelId?: string
-  providerId?: number | string
-  params?: AiChatParams
-}
-
-/**
- * `/health` 的批③ 增量（additive）。
- *
- * - `allowedParams`：`ai_setting['allow.userParams']`，缺省 = true；
- * - `defaultParams`：全局默认三值（null = 该项未设置）。
- */
-export interface AiHealth {
-  allowedParams?: boolean
-  defaultParams?: AiChatParams
 }
