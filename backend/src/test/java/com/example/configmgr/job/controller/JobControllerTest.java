@@ -16,6 +16,8 @@ import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.example.configmgr.export.filter.TaxUnitOption;
 import com.example.configmgr.job.entity.Job;
+import com.example.configmgr.job.entity.JobItem;
+import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
@@ -104,6 +106,56 @@ class JobControllerTest {
                 .isEqualTo("税制配置");
         assertThat(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(json).path("schema").get(0).path("level").asText())
                 .isEqualTo("TAX_UNIT");
+    }
+
+    @Test
+    void jobEntityJsonFieldNamesStayExplicit() throws Exception {
+        Job job = new Job();
+        job.setId(1L);
+        job.setTaskId(2L);
+        job.setJobType(Job.JobType.EXPORT);
+        job.setStatus(Job.JobStatus.RUNNING);
+        job.setProgress(3);
+        job.setTotal(4);
+        job.setErrorCount(5);
+        job.setWarningCount(6);
+        job.setResultJson("{}");
+        job.setCreatedAt(java.time.LocalDateTime.now());
+        job.setStartedAt(java.time.LocalDateTime.now());
+        job.setFinishedAt(java.time.LocalDateTime.now());
+        job.setCancelVersion(7L);
+        JobItem item = new JobItem();
+        item.setId(8L);
+        item.setJobId(2L);
+        item.setDefCode("DEMO");
+        item.setStatus("RUNNING");
+        item.setProcessed(9);
+        item.setTotal(10);
+        job.setItems(List.of(item));
+        ValidationIssue issue = new ValidationIssue();
+        issue.setId(11L);
+        issue.setJobId(2L);
+        issue.setDefCode("DEMO");
+        issue.setRowKey("A");
+        issue.setFieldCode("code");
+        issue.setSeverity(ValidationIssue.Severity.ERROR);
+        issue.setMessage("bad");
+        issue.setRowIndex(3);
+
+        var mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
+        var jobNode = mapper.readTree(mapper.writeValueAsString(job));
+        for (String field : List.of("id", "taskId", "jobType", "status", "progress", "total", "errorCount",
+                "warningCount", "resultJson", "items", "createdAt", "startedAt", "finishedAt", "cancelVersion")) {
+            assertThat(jobNode.has(field)).as("Job JSON field %s", field).isTrue();
+        }
+        var itemNode = jobNode.path("items").get(0);
+        for (String field : List.of("id", "jobId", "defCode", "status", "processed", "total")) {
+            assertThat(itemNode.has(field)).as("JobItem JSON field %s", field).isTrue();
+        }
+        var issueNode = mapper.readTree(mapper.writeValueAsString(issue));
+        for (String field : List.of("id", "jobId", "defCode", "rowKey", "fieldCode", "severity", "message", "rowIndex")) {
+            assertThat(issueNode.has(field)).as("ValidationIssue JSON field %s", field).isTrue();
+        }
     }
 
     @Test

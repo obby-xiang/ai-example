@@ -20,10 +20,8 @@ public interface JobRepository extends JpaRepository<Job, Long> {
      */
     List<Job> findByTaskIdOrderByCreatedAtDescIdDesc(Long taskId);
 
-    Optional<Job> findTopByTaskIdAndJobTypeOrderByCreatedAtDesc(Long taskId, Job.JobType jobType);
-
     /**
-     * 最近一次该类作业（同刻创建时按 id 兜底）；预检查阻断守卫据此判定（M1 收尾守卫①）。
+     * 最近一次该类作业（同刻创建时按 id 兜底）。
      */
     Optional<Job> findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(Long taskId, Job.JobType jobType);
 
@@ -31,7 +29,7 @@ public interface JobRepository extends JpaRepository<Job, Long> {
      * 该任务该类型尚未到终态的作业（互斥守卫判定用，M1 收尾守卫②）。
      */
     Optional<Job> findFirstByTaskIdAndJobTypeAndStatusInOrderByIdDesc(Long taskId, Job.JobType jobType,
-                                                                     Collection<Job.JobStatus> statuses);
+                                                                      Collection<Job.JobStatus> statuses);
 
     List<Job> findByTaskId(Long taskId);
 
