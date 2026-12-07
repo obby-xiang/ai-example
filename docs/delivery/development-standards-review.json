@@ -30749,6 +30749,67 @@
           "reason": "DeepSeek 独立复审 APPROVED；K3.1 Pro 终审 APPROVED；6 个逐单测试（4 个 CommonExceptionContractTest null 参数 + AiConnectionProbeTest/AiModelCatalogTest 正常路径）证据见施工报告，按要求未重复运行；两个 record 的 models==null 运行时测试 NOT_RUN，结论来自源码与新旧字节码对照；AI B02 与专项组合后的 AiModelCatalog 已逐 hunk 复核；backend test-compile exit 0；真实模型/接口 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c96c3e4c47784aa0c22617b901edaf4ccedf97ed135875074f5eb69adc46983a",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D02 的 2 个配置 XML：backend/pom.xml 仅删除 commons-math3:3.6.1、commons-text:1.10.0、commons-digester:2.1 三段直接依赖声明（15 行），无版本替换、exclusion、scope 或插件变化；commons-math3 仍由 poi-ooxml→poi 传递并存在于 fat jar，text/digester 不在依赖树与 fat jar。backend/quality/checkstyle.xml 仅在 TreeWalker 新增 NeedBraces 与 SingleLineJavadoc(ignoreInlineTags=false) 4 行，既有 MethodLength/CyclomaticComplexity/import 规则与插件生命周期绑定未变。显式 checkstyle:check 仍为 rc=1、244 条存量违规（61 既有 + 180 NeedBraces + 3 SingleLineJavadoc），本批未批量修 Java、未删规则或降阈值，不伪报 PASS。DeepSeek 复审 APPROVED；K3.1 Pro 路径纠正版终审 APPROVED；最终 -DskipTests test-compile 与 -DskipTests package 均 rc=0；真实服务/运行期 NoClassDefFoundError/PMD/CI NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:40:04+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 路径纠正版终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "删除 backend/pom.xml 中 commons-math3、commons-text、commons-digester 三个直接依赖声明。",
+          "reason": "生产/测试源码无 org.apache.commons.math3/text/digester 引用；三者中 text/digester 已不在依赖树与 fat jar，math3 仅由 POI 传递。",
+          "impact": "只消除冗余直接声明；commons-math3 仍随 poi-ooxml→poi 传递并存在于 fat jar，不是运行期移除；commons-text/digester 不在最终依赖树与 fat jar；未改 POI 版本或增加 exclusion。"
+        },
+        {
+          "change": "backend/quality/checkstyle.xml 新增 NeedBraces 与 SingleLineJavadoc(ignoreInlineTags=false) 两条规则。",
+          "reason": "将开发规范 §3.3 的显式大括号与禁止单行 Javadoc 固化为可执行静态规则。",
+          "impact": "显式 checkstyle:check 由 61 条既有违规增至 244 条（新增 180 NeedBraces + 3 SingleLineJavadoc），保持 rc=1 红色并留待后续批次清理；规则未绑定默认 mvn test/package 生命周期，不改变正常构建与运行。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/pom.xml",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除三个各五行依赖块，无新增行；commons-collections4/commons-io/commons-codec/guava/POI 等相邻依赖与版本未变，插件段、finalName、profile 未变；dependency tree 与 fat jar 证据表明 math3 仍由 POI 传递，text/digester 不存在。"
+        },
+        {
+          "path": "backend/quality/checkstyle.xml",
+          "status": "checked",
+          "reason": "逐 hunk 复核 TreeWalker 仅新增 NeedBraces 与带 ignoreInlineTags=false 的 SingleLineJavadoc；既有 MethodLength/CyclomaticComplexity/AvoidStarImport/AvoidStaticImport/RedundantImport/UnusedImports 保留；Checkstyle 插件无 executions/phase，新增规则不会自动进入默认 test/package。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "删除无源码消费者的三个直接依赖声明，未新增/升级依赖或版本；math3 仍由项目已有 POI 传递，text/digester 已不在依赖树；未引入第二套工具库或手搓替代。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 Checkstyle 规则对应显式大括号与多行 Javadoc 规范；本批未改任何 Java 源码、测试、record 或注解；244 条存量 Java 违规只记录不扩散修复，未批量改写或降低断言。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常、脱敏或对外错误文案；本次仅依赖声明与 Checkstyle 规则 XML。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；本批仅后端构建与静态分析配置。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE 协议、Redis key/TTL、并发上限、状态机或数据库访问；依赖与 Checkstyle 变更不影响运行时协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、流式分帧、字素截断或 JSON 解析；本批仅 POM 与 Checkstyle XML。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 复审 APPROVED；K3.1 Pro 路径纠正版终审 APPROVED（取代先前误读主仓 POM 的 CHANGES_REQUIRED）；2 个 XML 最终 diff 与归档逐行一致；checkstyle-result.xml 独立核对 244=61+180+3，rc=1 真实保留；最终 -DskipTests test-compile 与 -DskipTests package rc=0；全量/批量测试、PMD、真实服务、运行期 NoClassDefFoundError、真实 CI NOT_RUN。"
+        }
+      }
     }
   ]
 }
