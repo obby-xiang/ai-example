@@ -29,6 +29,17 @@ class ContextFieldGateTest {
 	}
 
 	@Test
+	void importAndSettingsPagesAreKept() {
+		for (String page : new String[]{"import", "settings_ai", "settings_ai_feedback"}) {
+			ContextFieldGate.Result result = gate.sanitize(
+					new AiChatRequest.Context(page, null, null, null, null));
+
+			assertThat(result.context().page()).isEqualTo(page);
+			assertThat(result.downgraded()).isZero();
+		}
+	}
+
+	@Test
 	void unknownPageBecomesUnknownSentinelAndNeverEchoesTheRawValue() {
 		ContextFieldGate.Result result = gate.sanitize(
 				new AiChatRequest.Context("<script>alert(1)</script>", null, null, null, null));

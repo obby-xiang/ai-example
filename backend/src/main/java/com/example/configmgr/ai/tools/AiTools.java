@@ -6,6 +6,7 @@ import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.PlainTextToolResultConverter;
 import com.example.configmgr.ai.tool.ToolCategory;
 import com.example.configmgr.ai.tool.ToolChannel;
@@ -28,6 +29,7 @@ import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.service.TaskService;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -251,6 +253,11 @@ public class AiTools {
     public static final int LIST_TASKS_MAX_ROWS = 20;
 
     /**
+     * {@code get_workspace_state} 最多展示的导出文件编码数；超出部分只给省略数量。
+     */
+    public static final int WORKSPACE_FILES_MAX_CODES = 50;
+
+    /**
      * {@code list_tasks} 结果行格式（{@code - #7 [EXPORT] 标题 步骤:SELECT_DEFS 状态:ACTIVE}）。
      *
      * <p><b>为什么把格式点亮出来</b>：历史归档的 {@code list_tasks} 卡面必须显示<b>当时</b>的结果
@@ -311,11 +318,14 @@ public class AiTools {
         return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + tasks.size() + LIST_TASKS_TOTAL_SUFFIX;
     }
 
-    @Tool(name = AiToolNames.GET_WORKSPACE_STATE, description = "读取当前工作区绑定任务的状态快照，"
-            + "返回任务 ID、标题、类型、当前步骤、状态、选择是否已初始化及已保存配置项。"
+    @Tool(name = AiToolNames.GET_WORKSPACE_STATE, description = "读取当前页面与工作区绑定任务的状态快照：第一行是当前页面；"
+            + "有任务时返回任务 ID、标题、类型、当前步骤、状态、最近一条作业（id/类型/状态/进度/错误数）、"
+            + "EXPORT 导出文件数量与编码、选择是否已初始化及已保存配置项；无作业/无文件时明确返回“无作业/无导出文件”。"
             + "选择已初始化且当前集合为空时明确返回“空，已明确清空”；未初始化时返回“未初始化”。"
-            + "任务上下文由宿主提供；未打开任务时返回提示，不自动创建或选择任务。"
-            + "需要查找已有任务时改用 list_tasks；需要作业进度时改用 check_job_status。本工具只读，不推进步骤或启动作业。",
+            + "未打开任务时只返回页面与提示，不查询任务、作业或文件。"
+            + "只输出最近一条作业和文件数量/编码，不输出 storagePath、全部历史作业或文件内容。"
+            + "任务上下文由宿主提供；不自动创建或选择任务。"
+            + "需要查找已有任务时改用 list_tasks；需要单个作业详情时改用 check_job_status。本工具只读，不推进步骤或启动作业。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
@@ -326,7 +336,9 @@ public class AiTools {
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(
                 toolContext == null ? null : toolContext.getContext());
         Long currentTaskId = envelope == null ? taskId : JsonValues.longValueExact(envelope.context().get("taskId"));
-        return workspaceState(currentTaskId);
+        Object pageValue = envelope == null ? null : envelope.context().get("page");
+        String page = pageValue instanceof String text ? text : null;
+        return workspaceState(currentTaskId, page);
     }
 
     public String getWorkspaceState(Long taskId) {
@@ -334,16 +346,61 @@ public class AiTools {
     }
 
     private String workspaceState(Long taskId) {
+        return workspaceState(taskId, "tasks");
+    }
+
+    String workspaceState(Long taskId, String page) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("页面：").append(ContextBuilder.pageLabel(page)).append("\n");
         if (taskId == null) {
-            return "当前未打开任何任务，请先创建或选择一个任务";
+            sb.append("当前未打开任何任务，请先创建或选择一个任务");
+            return sb.toString();
         }
         Task task = taskService.findById(taskId);
-        boolean initialized = TaskSlotResolver.hasPersistedSelection(task);
-        List<String> savedCodes = TaskSlotResolver.savedDefCodes(task);
-        StringBuilder sb = new StringBuilder();
         sb.append("任务 #").append(task.getId()).append(": ").append(task.getTitle()).append("\n");
         sb.append("类型: ").append(task.getType()).append("，步骤: ").append(task.getCurrentStep())
                 .append("，状态: ").append(task.getStatus()).append("\n");
+        appendLatestJob(sb, taskId);
+        appendExportFiles(sb, taskId);
+        appendSelection(sb, task);
+        return sb.toString();
+    }
+
+    private void appendLatestJob(StringBuilder sb, Long taskId) {
+        List<Job> jobs = this.jobService.findByTaskId(taskId);
+        if (CollectionUtils.isEmpty(jobs)) {
+            sb.append("最近作业: 无作业\n");
+            return;
+        }
+        Job job = jobs.getFirst();
+        sb.append(String.format("最近作业: 作业 #%d [%s] 状态:%s 进度:%d/%d 错误:%d",
+                job.getId(), job.getJobType(), job.getStatus(),
+                job.getProgress(), job.getTotal(), job.getErrorCount())).append("\n");
+    }
+
+    private void appendExportFiles(StringBuilder sb, Long taskId) {
+        List<TaskFile> files = this.taskService.getFiles(taskId);
+        List<String> codes = files == null ? List.of() : files.stream()
+                .filter(file -> "EXPORT".equals(file.getFileType()))
+                .map(TaskFile::getDefCode)
+                .filter(StringUtils::isNotBlank)
+                .toList();
+        if (codes.isEmpty()) {
+            sb.append("导出文件: 无导出文件\n");
+            return;
+        }
+        sb.append("导出文件: ").append(codes.size()).append(" 个（")
+                .append(codes.stream().limit(WORKSPACE_FILES_MAX_CODES).collect(Collectors.joining(", ")));
+        int omitted = codes.size() - WORKSPACE_FILES_MAX_CODES;
+        if (omitted > 0) {
+            sb.append("，… 等 ").append(omitted).append(" 个");
+        }
+        sb.append("）\n");
+    }
+
+    private void appendSelection(StringBuilder sb, Task task) {
+        boolean initialized = TaskSlotResolver.hasPersistedSelection(task);
+        List<String> savedCodes = TaskSlotResolver.savedDefCodes(task);
         sb.append("已初始化选择: ").append(initialized).append("\n");
         if (!savedCodes.isEmpty()) {
             sb.append("已保存配置项: ").append(String.join(", ", savedCodes)).append("\n");
@@ -352,11 +409,12 @@ public class AiTools {
         } else {
             sb.append("已保存配置项: （未初始化）\n");
         }
-        return sb.toString();
     }
 
     @Tool(name = AiToolNames.CHECK_JOB_STATUS, description = "按作业 ID 查询单个已有作业的类型、状态、进度和错误数，"
-            + "用于作业启动后的状态核对。jobId 必须来自已启动作业返回的作业编号或已有作业信息，不要用任务 ID 代替。"
+            + "用于作业启动后的状态核对。jobId 必须来自已启动作业返回的作业编号或已有作业信息，不要用任务 ID 代替；"
+            + "没有 jobId 时先调用 get_workspace_state 读取最近作业，不得据此断言没有作业或没有文件。"
+            + "FAILED/COMPLETED 只表示作业状态，不是导出文件数量、可下载性或下载授权；"
             + "本工具只读，不启动、取消或重试作业，也不表示导出文件已经下载；任务步骤改用 list_tasks 或 get_workspace_state。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope({"page:tasks", "task:*"})
@@ -430,10 +488,11 @@ public class AiTools {
     @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出任务时直接调用，不要先用目录查询或文字追问代替创建。"
             + "默认新建：不因当前页已绑定任务或标题相同而续接；只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号。"
             + "续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。"
-            + "续接的 defCodes：省略/null=不改配置；显式数组=用户期望的最终完整集合（先读最新任务计算，覆盖增删改）；显式 []=空候选，选择卡 0 勾且提交禁用。不得把新数组当成并集。"
-            + "续接的 conditions：省略/null=不改条件；{}=清空全部；非空时只对明确点名的 defCode 整体替换其完整条件，未点名配置保留；省略字段视为删除。"
+            + "续接未明确修改配置时必须整个省略 defCodes，不得传 null，也不得以 [] 表示不修改；只有用户明确清空全部配置时才传 []。"
+            + "续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。"
+            + "续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。"
             + "续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。"
-            + "固定创建 EXPORT 任务；NEW 时可选 title、必须显式传 defCodes 数组（未提及配置时显式传 []），必须显式传 conditions（无筛选传 {}）；续接可省略 defCodes/conditions 或传 null 表示不修改。"
+            + "固定创建 EXPORT 任务；NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须在数组中包含其编码或名称且不得为空；只有用户完全未指定配置时才传 []。NEW EXPORT 必须显式传 conditions（无筛选传 {}）。"
             + "defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。"
             + "单配置条件 entry 保持 fieldCode/operator/value；多配置专属条件必须额外带属于 defCodes 的 defCode，同配置同字段不得重复；公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置，不支持时必须拒绝。"
             + "公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。"
@@ -448,8 +507,8 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.W)
     public String createTask(
             @ToolParam(description = "任务标题，不传则按导出任务生成默认标题", required = false) String title,
-            @ToolParam(description = "新建必传：配置定义编码或名称的结构化数组；未提及时显式传 []。续接时可省略或传 null = 不改配置；显式数组 = 用户期望的最终完整集合，必须先读最新任务计算，覆盖增/删/改；显式 [] = 空候选，选择卡 0 勾且提交禁用。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
-            @ToolParam(description = "新建必传条件对象；无筛选传 {}。续接时：省略或 null = 不改条件；{} = 清空全部；非空时只对明确点名的 defCode 整体替换其条件，未点名配置保留；同一配置须给出完整目标条件，省略字段视为删除。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
+            @ToolParam(description = "NEW 必传：配置定义编码或名称的结构化数组；用户点名或引用的配置必须包含且不得为空，只有完全未指定配置才传 []。续接未明确修改配置时整个省略 defCodes，不得传 null，也不得以 [] 表示不修改；只有明确清空全部配置才传 []；明确修改传最终完整集合。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
+            @ToolParam(description = "NEW 必传条件对象；无筛选传 {}。续接未明确修改条件时整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有明确清空全部条件才传 {}；非清空修改传最终完整条件，只对明确点名的 defCode 整体替换其条件，未点名配置保留。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "续接当前导出任务时才传当前任务号；不传=新建。只有当前上下文绑定的同类型未完成 EXPORT 任务可续接；标题不作为续接身份", required = false) Long continuationOfTaskId,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
             ToolContext toolContext) {
@@ -541,8 +600,10 @@ public class AiTools {
      * </ul>
      */
     @Tool(name = AiToolNames.DOWNLOAD_EXPORT_FILES, description = "下载指定配置项的既有导出文件（前端执行）：1 个编码直出单文件 xlsx，2 个及以上编码打包为单个 zip；不启动新的导出。"
-            + "前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出下载/获取文件意图时调用。"
-            + "任务已完成（COMPLETED）本身不是新导出或下载授权，也不要仅凭状态自动下载。浏览器下载结局未确认时如实说明，不把已发起当作已保存。")
+            + "前置：任务已有导出文件（包括 FAILED 任务已生成的部分文件）；作业成功不是唯一前提，以可用导出文件清单/回执为准。"
+            + "任务或作业状态不是文件存在性、可下载性或下载授权；FAILED/COMPLETED 本身都不授权下载。"
+            + "只在用户明确提出下载/获取文件意图时调用；查看文件列表不等于下载。"
+            + "浏览器下载结局未确认时如实说明，不把已发起当作已保存。")
     @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.F)
@@ -559,15 +620,17 @@ public class AiTools {
      * 页面导航。披露范围为 {@code *}：它是任意页面进入向导的唯一入口动作，
      * 目标页面的合法性由前端动作表白名单（{@code allowPages}）兜底校验。
      */
-    @Tool(name = AiToolNames.NAVIGATE_TO, description = "跳转页面并绑定任务（前端执行）。前置：目标页面存在；create_task 返回任务 id 后用它打开该任务向导。"
+    @Tool(name = AiToolNames.NAVIGATE_TO, description = "跳转页面（前端执行）。目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）；"
+            + "settings_ai（AI 设置）/settings_ai_feedback（AI 反馈）/import（导入向导）是纯页面目标，不绑定任务、不读取设置表单、不恢复 AI 导入。"
+            + "export 可带 taskId 打开已有任务向导；create_task 返回任务 id 后用它打开该任务。"
             + "只打开任务时，页面、任务绑定与详情就绪后即可收尾；完整执行时下一批按最新披露继续，不要在同一批里并排调用后续动作。同一目标页不要重复导航。")
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.U)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String navigateTo(
-            @ToolParam(description = "目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）") String page,
-            @ToolParam(description = "任务ID：打开已有任务的导出向导时必填（可从 list_tasks 或任务中心获得）", required = false) Long taskId) {
+            @ToolParam(description = "目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）；settings_ai/settings_ai_feedback/import 为纯页面目标，不绑定任务") String page,
+            @ToolParam(description = "任务ID：打开已有任务的导出向导时必填（可从 list_tasks 或任务中心获得）；纯页面目标忽略", required = false) Long taskId) {
         return FRONTEND_STUB;
     }
 

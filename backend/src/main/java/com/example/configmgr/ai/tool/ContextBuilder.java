@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.task.entity.Task;
@@ -132,8 +131,11 @@ public class ContextBuilder {
     public static final Map<String, String> PAGE_LABELS = Map.of(
             "tasks", "任务中心",
             "export", "导出向导",
+            "import", "导入向导",
             "definitions", "配置定义",
-            "data", "数据浏览");
+            "data", "数据浏览",
+            "settings_ai", "AI 设置",
+            "settings_ai_feedback", "AI 反馈");
 
     /**
      * 单个 extra 值序列化后的上限（字符）。
@@ -372,7 +374,7 @@ public class ContextBuilder {
      * <p>裸 id（旧形态 {@code 页面: export}）对模型没有语义，故与 {@link #PAGE_LABELS} 同步露出中文名；
      * 同时保留括号里的 id，避免"文案变了但排查口径跟着变"。
      */
-    static String pageLabel(String page) {
+    public static String pageLabel(String page) {
         if (StringUtils.isBlank(page)) {
             return "任务中心";
         }

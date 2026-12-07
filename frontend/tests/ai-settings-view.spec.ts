@@ -515,16 +515,16 @@ describe('F3 按 code 映射文案（不显示后端中文）', () => {
 })
 
 describe('批次5A 页面上下文：设置页进页即声明并复位工作区', () => {
-  it('挂载即声明默认页 + 全部任务态中性值（不继承上一页向导上下文）', async () => {
+  it('挂载即声明真实 settings_ai + 全部任务态中性值（不继承上一页向导上下文）', async () => {
     await mountView()
 
-    // 声明即全集：设置页不属于五页工作区（后端 page 白名单只有 tasks/export/import/
-    // definitions/data）⇒ 复位到默认页，且七个页面级字段逐项显式中性。
-    // 未声明的字段由 store 复位（`tests/workspace-page-context-reset.spec.ts` 锁该语义）。
+    // 声明即全集：设置页使用真实页面 id（路由 meta / WorkspacePageId / PAGE_ROUTES 同源），
+    // 七个页面级字段逐项显式中性；未声明的字段由 store 复位
+    //（`tests/workspace-page-context-reset.spec.ts` 锁该语义）。
     expect(workspaceEnterPage).toHaveBeenCalledTimes(1)
     expect(workspaceEnterPage).toHaveBeenCalledWith({
-      pageId: 'tasks',
-      page: 'tasks',
+      pageId: 'settings_ai',
+      page: 'settings_ai',
       taskType: null,
       step: null,
       taskId: null,

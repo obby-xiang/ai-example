@@ -60,18 +60,15 @@ export interface WorkspaceSnapshot {
     /**
      * 当前页面标签（ToolScope 的 page:* 口径）：上报给后端的页面维度，
      * **实现上与 `pageId` 同值**（路由页 id 的镜像，见 `stores/workspace.ts#enterPage` 的回退）；
-     * 合法值域 = tasks / export / import / definitions / data。
+     * 合法值域 = tasks / export / import / definitions / data / settings_ai / settings_ai_feedback。
      *
-     * <p><b>设置类页面（AI 设置 / AI 反馈）不上报 `settings`</b>：后端 page 是
-     * **闭集** —— `ContextFieldGate#page` 只放行 `ContextBuilder.PAGE_LABELS` 里的五个 id，未知值会被
-     * 降级成 `unknown`（每轮一条降级日志、提示词渲染成「未知页面」）。故这两页按「不在工作区内」处理：
-     * 复位到默认页 `tasks` + 任务态中性，**不虚增页面 id**（要真加 `settings`，须后端白名单、
-     * `PAGE_LABELS` 与 ToolScope 同批改，并同步本文件与 `stores/workspace.ts` 的映射表）。
+     * <p>设置类页面使用真实 id（`settings_ai` / `settings_ai_feedback`），不再复位成任务中心；
+     * 后端 page 白名单需同批登记这两个 id（未同步时按未知页降级属联调边界）。
      */
     page: string
     /**
      * 页面 id（路由级）；AI 侧判定"在哪个页面"请用本字段（`page` 只是它的镜像）。
-     * 设置类页面同样复位到默认页 `tasks`（理由见 {@link WorkspaceSnapshot.page}）。
+     * 设置类页面同样使用真实 id（见 {@link WorkspaceSnapshot.page}）。
      */
     pageId: WorkspacePageId
     /** 任务类型 */

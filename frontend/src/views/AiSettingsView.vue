@@ -377,22 +377,19 @@ async function load(): Promise<void> {
  *
  * <p>为什么必须声明：从导出/导入向导点进设置页时，工作区仍停在上一页 ——
  * `taskType + step` 让后端按 `task:*` 披露工具（模型以为用户还在向导里），旧 `taskId` /
- * `taskStatus` 还会让只读守卫拿别的任务的终态误拒写事件。设置页不属于五页工作区，
- * 这里把工作区**复位到默认页（任务中心，同时也是后端 `page` 白名单的默认口径）**并清空全部任务态。
+ * `taskStatus` 还会让只读守卫拿别的任务的终态误拒写事件。设置页有自己的页面身份，
+ * 这里声明真实 `settings_ai` 并清空全部任务态。
  *
- * <p>为什么是「任务中心」而不是一个 `settings` 页 id：后端 page 是**闭集**（`ContextFieldGate` 的
- * 白名单 = `ContextBuilder.PAGE_LABELS` 的 tasks / export / import / definitions / data，两侧须同改），
- * 未知 id 会被降级成 `unknown`（每轮一条降级日志、提示词里变成「未知页面」）。故设置类页面
- * （AI 设置 / AI 反馈）统一复位到默认页 —— **不虚增页面 id**；要真加 `settings`，须后端白名单、
- * `PAGE_LABELS` 与 ToolScope 同批改，并同步 `types/workspace.ts#WorkspaceSnapshot.page` 的登记。
+ * <p>身份口径：`settings_ai` 是真实页面 id（路由 meta、`WorkspacePageId`、`PAGE_ROUTES` 同源）；
+ * 后端页面白名单需同批登记该 id，未同步前后端会按未知页降级——这是联调边界，不在本页兜底成别的页。
  *
  * <p>边界：只复位页面级事实；任务身份实际变化时由 store 作废旧任务 `recentActions`，
  * 身份不变时保留；`dataVersion` 与契约版本始终保留（见 `stores/workspace.ts#enterPage`）。
  */
 function declareWorkspaceContext(): void {
   workspace.enterPage({
-    pageId: 'tasks',
-    page: 'tasks',
+    pageId: 'settings_ai',
+    page: 'settings_ai',
     taskType: null,
     step: null,
     taskId: null,
