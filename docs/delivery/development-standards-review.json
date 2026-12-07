@@ -34248,6 +34248,62 @@
           "reason": "DeepSeek 与 K3 均在静态逐 hunk + 编译范围 APPROVED；批准差异 8eb8b14a 逐 hunk 应用，格式化后 26e2a59f（3 文件/6 hunks/+31−5），token 流一致；test-compile EXIT=0；六个建议单方法不存在、动态 H2/PG/HTTP/种子读取 NOT_RUN 均保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f5e453df90a41ca456d629b1b08f6760b46600cfea55a4ab8be337e1fd03aed0",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核资源 R01 的 2 个 messages 资源文件，批准差异 23287791 共 2 文件/4 hunks/+12−0：messages_zh.properties 与 messages_en.properties 各新增 6 个既有错误码的明确文案——TASK_TYPE_INVALID、TASK_TITLE_EMPTY（位于 TASK_JOB_SET_CHANGED 之后、DEFINITION_CODE_DUPLICATE 之前）与 DEFINITION_CODE_EMPTY、DEFINITION_NAME_EMPTY、DEFINITION_FIELD_LABEL_EMPTY、DEFINITION_FIELD_TYPE_EMPTY（位于 DEFINITION_FIELD_CODE_DUPLICATE 之后、DEFINITION_FIELD_REFERENCE_INCOMPLETE 之前），中文与英文文案逐字符合 K3 预审。这是唯一可观察变化：六个既有 ErrorCodes 从缺键兜底变为明确中英文案；错误码本身、HTTP 400、异常类型、校验条件、args、API/JSON 形状与正常成功路径不变，未新增错误码或改 Java 调用链。既有键/文案/顺序未改，两份文件仍为 UTF-8 无 BOM、CRLF（zh 148 行、en 145 行，均无 lone LF），messages.properties 仍为 11 行零键 CRLF 基座，5 个 application*.yml、AI 段、datasource/Flyway/CORS/池配置与 cluster 行尾零 diff。未使用 IDEA 格式化或任何前端工具；git diff --check 干净。最终 package（不 clean、不跑测试）EXIT=0；首次执行因主仓残留的 config-mgr.jar 本地服务进程占用 jar 导致 repackage 无法重命名，终止这两个仅运行 config-mgr.jar 的残留 java 进程后重跑成功，未触碰 IDE/Maven 进程；jar 内 BOOT-INF/classes 的两份 messages 与源文件 SHA-256 逐一相同。证据边界：指定 i18n 单方法 ErrorCodesContractTest#messagesCoverEveryCodeInBothLocales GREEN 1/0/0，修复前 RED 仅保留在施工记录（Surefire 已被 GREEN 覆盖）；该单方法只证明双 locale 键集与 ErrorCodes.ALL 一致，不证明文案逐字或真实 HTTP locale；真实启动/HTTP Accept-Language/缓存与配置生效、Redis/Cluster/H2/PG、全量测试均 NOT_RUN。",
+      "reviewedAt": "2026-12-08T07:24:43+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-biz-r01）；独立复审：DeepSeek APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + 实际 package",
+      "specChanges": [
+        {
+          "change": "为六个既有错误码在 messages_zh.properties / messages_en.properties 补齐明确的中英文案：TASK_TYPE_INVALID、TASK_TITLE_EMPTY、DEFINITION_CODE_EMPTY、DEFINITION_NAME_EMPTY、DEFINITION_FIELD_LABEL_EMPTY、DEFINITION_FIELD_TYPE_EMPTY。",
+          "reason": "六个码已在 ErrorCodes 登记且有调用方，但双 locale 缺键：中文回落通用兜底，英文回落调用方原文（部分可能携带原始类型值或字段编码）；补齐 ErrorCodes.ALL 与消息资源的键集契约，提供明确、安全、可理解的校验提示。",
+          "impact": "仅这六个码的本地化文案由缺键兜底变为明确文案；错误码、HTTP 400、异常类型、校验条件、args、API/JSON 形状与正常成功路径不变；已有键/文案/顺序与 CRLF 行尾不变，messages.properties 零键基座和全部 YAML/AI 配置零改动。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增 6 行英文文案，插入位置符合 K3 顺序；既有 139 行键/文案/顺序未改，仍为 UTF-8 无 BOM、CRLF（145 行、无 lone LF）；jar 内资源与源文件 SHA-256 一致。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增 6 行中文文案，插入位置符合 K3 顺序；既有 142 行键/文案/顺序未改，仍为 UTF-8 无 BOM、CRLF（148 行、无 lone LF）；jar 内资源与源文件 SHA-256 一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅改两个 properties 资源，未新增/升级依赖，未改 Java 代码或工具链。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java 代码改动；未做 IDEA 格式化，未改 import、签名或注释。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "六个既有错误码的本地化消息由缺键兜底变为明确文案；错误码、HTTP 400、异常类型/出口与 args 未改，未新增吞异常或降级路径。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "六条用户可见校验文案补齐中英文；错误码与前端码表未改，API/JSON 形状不变，未新增交互或字段。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis、SSE、锁、TTL、状态机或并发配置；cluster 配置行尾也未改动。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "两份资源保持 UTF-8 无 BOM 与 CRLF（145/148 行，无 lone LF），未引入编码或行尾噪声；未改流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均 APPROVED；批准差异 23287791 逐字节应用；指定单方法 GREEN 1/0/0、RED 仅施工记录；package EXIT=0 且 jar 内资源哈希一致；真实启动/HTTP locale/配置生效与真实中间件 NOT_RUN。"
+        }
+      }
     }
   ]
 }
