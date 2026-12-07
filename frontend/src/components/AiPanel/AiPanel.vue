@@ -4898,20 +4898,29 @@ function readOnlyFormValues(part: ToolPart): Record<string, unknown> | null {
 }
 
 /**
- * 只读筛选卡取值：**提交快照优先**（历史 args 在结算前仍是旧值），再退本地草稿与权威当前值。
- * 取的是同一份 `submittedValues.items`，不另建存储。
+ * 只读筛选卡取值：**提交快照优先**；本端刚提交且批准帧/回包尚未衔接快照的窗口用本地 draft；
+ * 其余（409 syncing、他端、拒绝/取消、无 submission）一律回退 pending 的权威 currentValues。
+ * 取的是同一份 `submittedValues.items`/`exportFilterDraft`，不另建存储。
  */
 function readonlyFilterCurrentValues(part: ToolPart): ExportFilterItemInput[] {
   const submitted = part.submittedValues?.items
   if (Array.isArray(submitted)) {
     return submitted as ExportFilterItemInput[]
   }
+  // 仅本端提交在途（gateSubmission approved 且非 syncing、段 approved+running+非待动作）才用 draft；
+  // pending/同步中/已拒绝不得把本地草稿当成已提交事实。
+  const gate = ai.gateSubmissions[part.toolCallId]
+  if (gate?.decision === 'approved' && gate.syncing === false
+      && part.decision === 'approved' && part.status === 'running' && part.requiresAction === false
+      && Array.isArray(part.exportFilterDraft)) {
+    return part.exportFilterDraft
+  }
   // 已决只读卡：权威 args 是该卡的唯一显示来源；本地草稿只是未提交编辑，不得覆盖已决入参。
   const authoritative = exportFilterPending(part)?.currentValues
   if (Array.isArray(authoritative)) {
     return authoritative
   }
-  return part.exportFilterDraft ?? []
+  return []
 }
 
 /**

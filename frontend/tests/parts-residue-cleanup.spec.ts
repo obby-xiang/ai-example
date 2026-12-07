@@ -1559,3 +1559,240 @@ describe('R-144：history 载荷 toolCallStates 读真态（T1 映射 / T3 kind 
     expect(toolPartsOf(message)[0]?.status).toBe('succeeded')
   })
 })
+
+describe('批准帧早于 POST：筛选提交值衔接（K3 契约）', () => {
+  const pendingItems = [{
+    defCode: 'MERP_HTAX_SS_040',
+    conditions: { taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001'] }
+  }]
+  const draftItems = [{
+    defCode: 'MERP_HTAX_SS_040',
+    conditions: { taxRegimeCode: 'R2', taxCalcCommunityCode: ['TU0002'] }
+  }]
+  const filterArgs = JSON.stringify({
+    taskId: '7',
+    items: pendingItems,
+    currentValues: pendingItems,
+    revision: '4',
+    fingerprint: 'fp-4',
+    schema: [{
+      defCode: 'MERP_HTAX_SS_040',
+      defName: '税制配置',
+      level: 'TAX_UNIT',
+      fields: [
+        { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
+        { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+      ]
+    }]
+  })
+
+  function filterMessage(): ChatMessage {
+    return {
+      id: 'filter-message',
+      role: 'assistant',
+      content: '',
+      parts: [{
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c1',
+        name: 'start_export',
+        kind2: 'CONFIRM',
+        status: 'running',
+        args: filterArgs,
+        requiresAction: false,
+        decision: 'approved',
+        exportFilterDraft: draftItems
+      }],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false,
+      runId: 'run-1'
+    }
+  }
+
+  function partOf(store: ReturnType<typeof useAiStore>): ToolPart {
+    return soleToolPart(store.messages[0] as ChatMessage)
+  }
+
+  it('正常非 syncing 本端批准帧：用 draft 与 pending 身份衔接 submittedValues 并清 submission', () => {
+    const store = useAiStore()
+    store.messages = [filterMessage()]
+    store.activeRunId = 'run-1'
+    store.gateSubmissions = { c1: { decision: 'approved', submittedAt: 1, syncing: false } }
+
+    store.handleFrame({
+      type: 'confirm_decision', toolCallId: 'c1', name: 'start_export',
+      decision: 'approve', status: 'APPROVED', runId: 'run-1'
+    })
+
+    expect(partOf(store).submittedValues).toEqual({
+      taskId: '7', items: draftItems, revision: '4', fingerprint: 'fp-4'
+    })
+    expect(store.gateSubmissions.c1).toBeUndefined()
+  })
+
+  it('syncing/409 批准帧：不写 submittedValues，只清 submission', () => {
+    const store = useAiStore()
+    store.messages = [filterMessage()]
+    store.activeRunId = 'run-1'
+    store.gateSubmissions = { c1: { decision: 'approved', submittedAt: 1, syncing: false } }
+    store.markGateSyncing('c1', { name: 'start_export', kind: 'CONFIRM' })
+
+    store.handleFrame({
+      type: 'confirm_decision', toolCallId: 'c1', name: 'start_export',
+      decision: 'approve', status: 'APPROVED', runId: 'run-1'
+    })
+
+    expect(partOf(store).submittedValues).toBeUndefined()
+    expect(store.gateSubmissions.c1).toBeUndefined()
+  })
+
+  it('无本端 submission（他端）批准帧：不写 submittedValues', () => {
+    const store = useAiStore()
+    store.messages = [filterMessage()]
+    store.activeRunId = 'run-1'
+
+    store.handleFrame({
+      type: 'confirm_decision', toolCallId: 'c1', name: 'start_export',
+      decision: 'approve', status: 'APPROVED', runId: 'run-1'
+    })
+
+    expect(partOf(store).submittedValues).toBeUndefined()
+  })
+
+  it('拒绝帧：不写 submittedValues', () => {
+    const store = useAiStore()
+    const message = filterMessage()
+    ;(message.parts[0] as ToolPart).decision = 'rejected'
+    ;(message.parts[0] as ToolPart).status = 'rejected'
+    store.messages = [message]
+    store.activeRunId = 'run-1'
+    store.gateSubmissions = { c1: { decision: 'rejected', submittedAt: 1, syncing: false } }
+
+    store.handleFrame({
+      type: 'confirm_decision', toolCallId: 'c1', name: 'start_export',
+      decision: 'reject', status: 'REJECTED', runId: 'run-1'
+    })
+
+    expect(partOf(store).submittedValues).toBeUndefined()
+  })
+})
+
+describe('K3 返修1：停止轮与矛盾结局帧的筛选提交值（逐单方法）', () => {
+  const pendingItems = [{
+    defCode: 'MERP_HTAX_SS_040',
+    conditions: { taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001'] }
+  }]
+  const draftItems = [{
+    defCode: 'MERP_HTAX_SS_040',
+    conditions: { taxRegimeCode: 'R2', taxCalcCommunityCode: ['TU0002'] }
+  }]
+  const filterArgs = JSON.stringify({
+    taskId: '7',
+    items: pendingItems,
+    currentValues: pendingItems,
+    revision: '4',
+    fingerprint: 'fp-4',
+    schema: [{
+      defCode: 'MERP_HTAX_SS_040',
+      defName: '税制配置',
+      level: 'TAX_UNIT',
+      fields: [
+        { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
+        { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+      ]
+    }]
+  })
+
+  function filterMessage(): ChatMessage {
+    return {
+      id: 'filter-message',
+      role: 'assistant',
+      content: '',
+      parts: [{
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c1',
+        name: 'start_export',
+        kind2: 'CONFIRM',
+        status: 'running',
+        args: filterArgs,
+        requiresAction: false,
+        decision: 'approved',
+        exportFilterDraft: draftItems
+      }],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false,
+      runId: 'run-1'
+    }
+  }
+
+  function partOf(store: ReturnType<typeof useAiStore>): ToolPart {
+    return soleToolPart(store.messages[0] as ChatMessage)
+  }
+
+  it('停止轮批准帧：本端 approved 非 syncing 仍用 draft 衔接提交快照', () => {
+    const store = useAiStore()
+    store.messages = [filterMessage()]
+    store.activeRunId = 'run-1'
+    store.stopped = true
+    store.gateSubmissions = { c1: { decision: 'approved', submittedAt: 1, syncing: false } }
+
+    store.handleFrame({
+      type: 'confirm_decision', toolCallId: 'c1', name: 'start_export',
+      decision: 'approve', status: 'APPROVED', runId: 'run-1'
+    })
+
+    expect(partOf(store).submittedValues).toEqual({
+      taskId: '7', items: draftItems, revision: '4', fingerprint: 'fp-4'
+    })
+  })
+
+  it('停止轮 syncing 批准帧：不写提交快照', () => {
+    const store = useAiStore()
+    store.messages = [filterMessage()]
+    store.activeRunId = 'run-1'
+    store.stopped = true
+    store.gateSubmissions = { c1: { decision: 'approved', submittedAt: 1, syncing: true } }
+
+    store.handleFrame({
+      type: 'confirm_decision', toolCallId: 'c1', name: 'start_export',
+      decision: 'approve', status: 'APPROVED', runId: 'run-1'
+    })
+
+    expect(partOf(store).submittedValues).toBeUndefined()
+  })
+
+  it('批准 decision 但 status REJECTED：不得写提交快照', () => {
+    const store = useAiStore()
+    store.messages = [filterMessage()]
+    store.activeRunId = 'run-1'
+    store.gateSubmissions = { c1: { decision: 'approved', submittedAt: 1, syncing: false } }
+
+    store.handleFrame({
+      type: 'confirm_decision', toolCallId: 'c1', name: 'start_export',
+      decision: 'approve', status: 'REJECTED', runId: 'run-1'
+    })
+
+    expect(partOf(store).submittedValues).toBeUndefined()
+  })
+
+  it('批准 decision 但 status CANCELLED：不得写提交快照', () => {
+    const store = useAiStore()
+    store.messages = [filterMessage()]
+    store.activeRunId = 'run-1'
+    store.gateSubmissions = { c1: { decision: 'approved', submittedAt: 1, syncing: false } }
+
+    store.handleFrame({
+      type: 'confirm_decision', toolCallId: 'c1', name: 'start_export',
+      decision: 'approve', status: 'CANCELLED', runId: 'run-1'
+    })
+
+    expect(partOf(store).submittedValues).toBeUndefined()
+  })
+})

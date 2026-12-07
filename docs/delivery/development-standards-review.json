@@ -16846,6 +16846,71 @@
           "reason": "K3 agent-1504 Spec✅/Approved；计时 0ms live/completed 先 RED 后 GREEN，1/1000/1001/null 与钟差逐单方法回归 PASS；probe 成功 JSON 零 cancel、解析失败与非 JSON 各 cancel 一次，202/404/503/网络 reject/挂起逐单方法回归 PASS；npm run build 通过；真实 Chromium 复验 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e1162c70e0836cfddbaa1a76a6a69666256568606331838e36143a977ad65097",
+      "status": "reviewed",
+      "reason": "5 个前端生产文件逐 hunk 复核：筛选只读取值仅在本端 approved 非 syncing 且段 approved/running/非待动作时用 draft，否则回退 pending 权威值；批准帧早于 POST 时正常/停止轮均用 draft+pending 身份衔接 submittedValues，矛盾结局/409/他端不写；只读同 revision 水合；只读 options opt-in 且 provider 在途单飞、settle 删除；label 严格 code - name。K3 agent-1505 Spec✅/Approved；全部 RED→GREEN 与防线回归逐单方法通过；npm run build 通过；真实 Chromium NOT_RUN；前端未使用 IDEA。",
+      "reviewedAt": "2026-12-07T10:35:55+08:00",
+      "reviewer": "K3 agent-1505 独立复核（Spec✅/Approved）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 readonlyFilterCurrentValues：submittedValues.items 优先；仅本端 gateSubmission approved+syncing=false、段 approved+running+requiresAction=false、draft 为数组时返回 draft；否则 pending currentValues，无 pending 返回空，不回退残留草稿。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "新增 readonlyOptions 默认 false；onMounted 仅非只读或显式 opt-in 时加载 optionsFrom；只读 GF/定义选择的既有 skip 与选择定义加载守卫保持。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterForm.vue",
+          "status": "checked",
+          "reason": "显式传 readonly-options；模块级 provider 在途表共享 Promise，then 双分支 settle 即删、无长期缓存与自动重试；tax-units label 严格 code - name，名称空白只输出编码，失败由 FormRenderer 既有 sourceFailed 诊断承接。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "只读实例在 revision 相同但 currentValues 变化时重新水合 draft/baseline/fingerprint；可编辑实例的本地草稿保护分支未改。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "新增 reconcileEarlyFilterSubmission：仅 approve 帧、本端 submission approved+非 syncing、start_export 且落定后段 approved/running/requiresAction=false 时，用 draft 与 pending 字符串 taskId/revision/fingerprint 写 submittedValues；正常与停止轮分支均在 clearGateSubmission 前调用，409/拒绝/取消/他端不写。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 gateSubmissions、writeSubmittedValues、submittedValues/draft 段字段与 lodash isEqual，未新增依赖或存储。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本轮仅改前端 Vue/TS 与测试，未改 Java；前端按项目既有格式与工具链，未使用 IDEA。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "选项加载失败保持 reject 由 FormRenderer 既有 logCaughtError/sourceFailed 承接并回退编码；helper 缺参数/矛盾结局直接返回，不吞异常、不伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "提交瞬态只读卡稳定显示本次条件，不再闪空；完成/刷新 tag 严格 code - name；只读失败只显示编码且不渲染可见诊断，不新增技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 SSE 帧、后端字段、Redis 键或 claim/fence；submittedValues 仍为既有前端段快照，provider 单飞仅前端在途 Promise。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；label 仅为字符串拼接。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1505 Spec✅/Approved；在途 draft、早帧、停止轮、矛盾 REJECTED/CANCELLED、syncing/他端、同 revision、opt-in、provider 单飞、严格 label、只读失败/缺码与失败重载均先 RED 后 GREEN，防线回归逐单方法 PASS；npm run build 通过；真实 Chromium 复验 NOT_RUN。"
+        }
+      }
     }
   ]
 }

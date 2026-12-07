@@ -426,3 +426,71 @@ describe('AI export filter terminal rendering', () => {
     expect(mirrored?.args).toBe(args())
   }, 20_000)
 })
+
+describe('筛选中提交态取值（K3 契约）', () => {
+  it('提交在途：本端 approved + syncing=false 时只读卡显示 draft 混合条件', async () => {
+    const store = useAiStore()
+    const current = message('running')
+    const part = current.parts[0] as ToolPart
+    part.decision = 'approved'
+    part.requiresAction = false
+    part.exportFilterDraft = [{
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'R2', taxCalcCommunityCode: ['TU0002'] }
+    }]
+    store.messages = [current]
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    store.gateSubmissions = {
+      'export-terminal': { decision: 'approved', submittedAt: 1, syncing: false }
+    }
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+  })
+
+  it('无本端 submission：残留 draft 不得覆盖权威 currentValues', async () => {
+    const store = useAiStore()
+    const current = message('running')
+    const part = current.parts[0] as ToolPart
+    part.decision = 'approved'
+    part.requiresAction = false
+    part.exportFilterDraft = [{
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'R2', taxCalcCommunityCode: ['TU0002'] }
+    }]
+    store.messages = [current]
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R1')
+  })
+
+  it('409 syncing：同步中不得用 draft', async () => {
+    const store = useAiStore()
+    const current = message('running')
+    const part = current.parts[0] as ToolPart
+    part.decision = 'approved'
+    part.requiresAction = false
+    part.exportFilterDraft = [{
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'R2', taxCalcCommunityCode: ['TU0002'] }
+    }]
+    store.messages = [current]
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    store.gateSubmissions = {
+      'export-terminal': { decision: 'approved', submittedAt: 1, syncing: true }
+    }
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R1')
+  })
+})

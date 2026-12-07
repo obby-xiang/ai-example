@@ -1360,3 +1360,56 @@ describe('ExportWizardView fixed filter launch', () => {
     expect(sessionStorage.getItem(key ?? '')).toBeNull()
   })
 })
+
+describe('只读筛选卡同 revision 水合（K3 契约）', () => {
+  const initialValues = [{
+    defCode: 'MERP_HTAX_SS_040',
+    conditions: { taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001'] }
+  }]
+  const submittedValues = [{
+    defCode: 'MERP_HTAX_SS_040',
+    conditions: { taxRegimeCode: 'R2', taxCalcCommunityCode: ['TU0002'] }
+  }]
+
+  it('只读实例：同 revision 的 currentValues 变化也重新水合', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        open: true,
+        inline: true,
+        readonly: true,
+        taskId: '7',
+        schema: htaxSchema,
+        currentValues: initialValues,
+        revision: '4',
+        fingerprint: 'fp-4'
+      }
+    })
+    await flushPromises()
+    expect((wrapper.get('[data-testid$="-def0_taxRegimeCode"]').element as HTMLInputElement).value).toBe('R1')
+
+    await wrapper.setProps({ currentValues: submittedValues })
+    await flushPromises()
+    expect((wrapper.get('[data-testid$="-def0_taxRegimeCode"]').element as HTMLInputElement).value).toBe('R2')
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+  })
+
+  it('可编辑实例：同 revision 的 currentValues 变化不得覆盖本地草稿', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        open: true,
+        inline: true,
+        taskId: '7',
+        schema: htaxSchema,
+        currentValues: initialValues,
+        revision: '4',
+        fingerprint: 'fp-4'
+      }
+    })
+    await flushPromises()
+    expect((wrapper.get('[data-testid$="-def0_taxRegimeCode"]').element as HTMLInputElement).value).toBe('R1')
+
+    await wrapper.setProps({ currentValues: submittedValues })
+    await flushPromises()
+    expect((wrapper.get('[data-testid$="-def0_taxRegimeCode"]').element as HTMLInputElement).value).toBe('R1')
+  })
+})

@@ -9903,6 +9903,41 @@ export const useAiStore = defineStore('ai', {
             }
         },
 
+        /**
+         * 正常非 syncing 的本端批准帧可能早于 confirm POST 回包：用本端 draft 与 pending 的
+         * taskId/revision/fingerprint 先衔接提交快照，避免只读卡在回包前回退旧 currentValues。
+         *
+         * 只认本端 gateSubmission（approved 且非 syncing）；409/syncing、拒绝/取消、他端一律不写。
+         */
+        reconcileEarlyFilterSubmission(frame: SseConfirmDecisionFrame, message: ChatMessage): void {
+            const submission = this.gateSubmissions[frame.toolCallId]
+            if (frame.decision !== 'approve' || submission?.decision !== 'approved' || submission.syncing) {
+                return
+            }
+            const part = findToolPart(message, frame.toolCallId)
+            if (!part || part.name !== 'start_export' || !Array.isArray(part.exportFilterDraft)) {
+                return
+            }
+            if (part.decision !== 'approved' || part.status !== 'running' || part.requiresAction !== false) {
+                return
+            }
+            const args = parseToolArgs(part.args)
+            const taskId = args.taskId
+            const revision = args.revision
+            const fingerprint = args.fingerprint
+            if (typeof taskId !== 'string' || taskId === ''
+                || typeof revision !== 'string' || revision === ''
+                || typeof fingerprint !== 'string' || fingerprint === '') {
+                return
+            }
+            this.writeSubmittedValues(frame.toolCallId, {
+                taskId,
+                items: part.exportFilterDraft,
+                revision,
+                fingerprint
+            })
+        },
+
         /** 撤某挂起条目的提交态（结局落定 / 失败回退）。 */
         clearGateSubmission(toolCallId: string): void {
             disarmGateSync(toolCallId)
@@ -13756,6 +13791,10 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 applyFrameToPartsAndClearPlaceholder(message, frame)
+                if (frame.type === 'confirm_decision') {
+                    // 停止轮同样可能在 POST 不再回写快照时先收到批准帧：本端 approved 非 syncing 时衔接。
+                    this.reconcileEarlyFilterSubmission(frame, message)
+                }
                 this.clearGateSubmission(frame.toolCallId)
                 this.clearGateAck(frame.toolCallId)
                 deriveProjections(message)
@@ -13929,6 +13968,8 @@ export const useAiStore = defineStore('ai', {
                     // approved → running、rejected → rejected 的段裁决在 applyFrameToParts；
                     // 挂起卡随 requiresAction=false 派生为 null（结局由工具卡承载）
                     applyFrameToPartsAndClearPlaceholder(message, frame)
+                    // 批准帧可能早于 confirm POST 回包：本端非 syncing 时先用 draft 衔接提交快照。
+                    this.reconcileEarlyFilterSubmission(frame, message)
                     // R-166 口径③：结局帧到达即撤提交在途态（409 瞬态的就地收敛口）
                     this.clearGateSubmission(frame.toolCallId)
                     // 批4-D：结局落定 ⇒ 勾选态复位（变更即复位：这一版卡的同意不外溢）
