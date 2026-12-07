@@ -71,11 +71,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link StaleJobRecoveryRunner} 已定案口径：重跑由用户显式发起）。
  *
  * <h2>调度</h2>
- * 仓内无 {@code @EnableScheduling}/{@code @Scheduled}（侦察实测 0 命中），故自建单线程
- * <b>daemon</b> 调度器（构造期创建、{@code @PostConstruct} 只挂周期任务、{@code @PreDestroy}
- * 优雅关闭）；<b>不复用</b> {@code AsyncConfig} 作业池（避免观察者与被观察者
- * 互相饿死，侦察报告 §5-R1）。扫描只取 PENDING/RUNNING（{@link JobRepository#findByStatusIn}
- * 派生查询，不 {@code findAll()} 全表，风险 R4）。
+ * 仓内未启用 {@code @EnableScheduling}/{@code @Scheduled}，故使用自管单线程 <b>daemon</b> 调度器
+ * （构造期创建、{@code @PostConstruct} 只挂周期任务、{@code @PreDestroy} 优雅关闭）；
+ * <b>不复用</b> {@code AsyncConfig} 作业池，避免观察者与被观察者互相饿死。扫描只取
+ * PENDING/RUNNING（{@link JobRepository#findByStatusIn} 派生查询，不 {@code findAll()} 全表）。
  */
 @Slf4j
 @Component

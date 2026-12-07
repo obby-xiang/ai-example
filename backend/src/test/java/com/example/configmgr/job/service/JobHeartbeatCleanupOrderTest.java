@@ -7,6 +7,7 @@ import com.example.configmgr.job.repo.ValidationIssueRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
@@ -21,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -37,6 +40,9 @@ import static org.mockito.Mockito.when;
  *     才可能判死"（有界延迟），而不是立刻按 STALE 误杀；</li>
  * <li>TTL 仍是短 TTL，不引入永久豁免或无限 TTL。</li>
  * </ul>
+ *
+ * <p>另含 {@link AsyncJobExecutor} 的清理隔离用例：{@code endRunner} / {@code clear} / {@code unregister}
+ * 任一项抛 {@link RuntimeException} 都不得跳过后续项，也不得让异常逃出 {@code execute}。
  */
 class JobHeartbeatCleanupOrderTest {
 
@@ -52,6 +58,11 @@ class JobHeartbeatCleanupOrderTest {
     private final JobTerminalWriter terminalWriter = mock(JobTerminalWriter.class);
     private final JobCancellationRegistry cancellationRegistry = mock(JobCancellationRegistry.class);
     private final ValidationIssueRepository issueRepository = mock(ValidationIssueRepository.class);
+    private final JobHeartbeatRegistry heartbeatRegistry = mock(JobHeartbeatRegistry.class);
+    private final ExportJobRunner exportJobRunner = mock(ExportJobRunner.class);
+    private final PrecheckJobRunner precheckJobRunner = mock(PrecheckJobRunner.class);
+    private final ImportJobRunner importJobRunner = mock(ImportJobRunner.class);
+    private final PublishJobRunner publishJobRunner = mock(PublishJobRunner.class);
 
     private final JobHeartbeatRegistry runner = registry();
     private final JobHeartbeatRegistry peer = registry();
@@ -168,7 +179,54 @@ class JobHeartbeatCleanupOrderTest {
         assertThat(this.peerWatchdog.metrics().get("judgedDeadTotal")).isEqualTo(0L);
     }
 
+    // ── AsyncJobExecutor：清理三阶段逐项隔离 ────────────────────────────────
+
+    @Test
+    void endRunnerFailureKeepsCleanupOrderAndUnregisters() {
+        Job job = runningJob();
+        AsyncJobExecutor executor = executor();
+        doThrow(new RuntimeException("endRunner boom")).when(this.heartbeatRegistry).endRunner(JOB_ID);
+
+        assertThatCode(() -> executor.execute(job)).doesNotThrowAnyException();
+
+        InOrder order = inOrder(this.heartbeatRegistry, this.cancellationRegistry);
+        order.verify(this.heartbeatRegistry).endRunner(JOB_ID);
+        order.verify(this.heartbeatRegistry).clear(JOB_ID);
+        order.verify(this.cancellationRegistry).unregister(JOB_ID);
+    }
+
+    @Test
+    void clearFailureDoesNotSkipUnregister() {
+        Job job = runningJob();
+        AsyncJobExecutor executor = executor();
+        doThrow(new RuntimeException("clear boom")).when(this.heartbeatRegistry).clear(JOB_ID);
+
+        assertThatCode(() -> executor.execute(job)).doesNotThrowAnyException();
+
+        verify(this.heartbeatRegistry).endRunner(JOB_ID);
+        verify(this.heartbeatRegistry).clear(JOB_ID);
+        verify(this.cancellationRegistry).unregister(JOB_ID);
+    }
+
+    @Test
+    void unregisterFailureDoesNotEscapeExecute() {
+        Job job = runningJob();
+        AsyncJobExecutor executor = executor();
+        doThrow(new RuntimeException("unregister boom")).when(this.cancellationRegistry).unregister(JOB_ID);
+
+        assertThatCode(() -> executor.execute(job)).doesNotThrowAnyException();
+
+        verify(this.heartbeatRegistry).endRunner(JOB_ID);
+        verify(this.heartbeatRegistry).clear(JOB_ID);
+        verify(this.cancellationRegistry).unregister(JOB_ID);
+    }
+
     // ───────────────────────── helpers ─────────────────────────
+
+    private AsyncJobExecutor executor() {
+        return new AsyncJobExecutor(this.exportJobRunner, this.precheckJobRunner,
+                this.importJobRunner, this.publishJobRunner, this.cancellationRegistry, this.heartbeatRegistry);
+    }
 
     /** 当前构造器把时钟固定为 systemUTC；用例用反射注入可变时钟，让 TTL 边界可确定推进。 */
     private JobHeartbeatRegistry registry() {
