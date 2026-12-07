@@ -243,6 +243,9 @@ class ContextAndSafetyKeyIdentityTest {
 			}
 			String body = script.getScriptAsString();
 			String key = String.valueOf(keys.get(0));
+			if (body.contains("APPEND_SAFETY_EVENT")) {
+				return appendSafetyEvent(key, args);
+			}
 			if (body.contains("lastCompactionId")) {
 				return casWrite(key, args);
 			}
@@ -284,6 +287,19 @@ class ContextAndSafetyKeyIdentityTest {
 					}
 				}
 			}
+			list.add(0, payload);
+			while (list.size() > limit) {
+				list.remove(list.size() - 1);
+			}
+			touch(key, ttl);
+			return 1L;
+		}
+
+		private long appendSafetyEvent(String key, Object[] args) {
+			String payload = String.valueOf(args[0]);
+			int limit = Integer.parseInt(String.valueOf(args[1]));
+			long ttl = Long.parseLong(String.valueOf(args[2]));
+			List<String> list = this.lists.computeIfAbsent(key, ignored -> new ArrayList<>());
 			list.add(0, payload);
 			while (list.size() > limit) {
 				list.remove(list.size() - 1);

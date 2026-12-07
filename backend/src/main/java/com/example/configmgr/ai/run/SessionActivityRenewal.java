@@ -812,15 +812,26 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 解析页内剩余成员；损坏的值按空页处理（游标未推进，下一拍会重新读取同一页）。
+     * 解析页内剩余成员：JSON {@code null} 或损坏值 ⇒ 无 pending；列表内 {@code null}/空白成员逐个过滤，
+     * 合法成员保持原顺序。调用方（{@link #planRuns}）在本拍从已存游标重读当前页，游标只在整拍成功后推进。
      */
     private List<String> decodeIds(String raw, String sessionId) {
         if (StringUtils.isBlank(raw)) {
             return new ArrayList<>();
         }
         try {
-            return new ArrayList<>(AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<List<String>>() {
-            }));
+            List<String> decoded = AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<List<String>>() {
+            });
+            List<String> ids = new ArrayList<>();
+            if (decoded == null) {
+                return ids;
+            }
+            for (String id : decoded) {
+                if (!StringUtils.isBlank(id)) {
+                    ids.add(id);
+                }
+            }
+            return ids;
         } catch (JsonProcessingException ex) {
             if (LogSampling.canAcquire("session-activity-cursor-decode")) {
                 log.warn("session activity cursor page is unreadable (re-read from the stored cursor) sessionId={}",
