@@ -158,7 +158,8 @@ export function makeExecution(input: {
 }
 
 /** @ToolScope 标签匹配（'*' / 'page:tasks' / 'task:EXPORT' / 'task:EXPORT/EXPORT' / 'task:*'）。
- *  page:* 的合法值域 = 路由页 id 镜像（tasks / export / import / definitions / data）；
+ *  page:* 的合法值域 = 路由页 id 镜像（tasks / export / import / definitions / data /
+ *  settings_ai / settings_ai_feedback）；
  *  `page:export` / `page:import` 为保留粒度，当前无任何工具使用（向导页披露由 taskType+step 承担）。 */
 export function matchesScope(
     patterns: readonly string[],
@@ -844,7 +845,9 @@ const PAGE_READY_PROBES: Record<WorkspacePageId, readonly string[]> = {
     export: ['export.taskDetailReady'],
     import: [],
     definitions: [],
-    data: []
+    data: [],
+    settings_ai: [],
+    settings_ai_feedback: []
 }
 
 /** 页面就绪等待上限（毫秒）：超过即如实告知"仍在加载"，不无限等。 */
@@ -921,7 +924,9 @@ const TASK_DETAIL_READY_PROBES: Record<WorkspacePageId, string | null> = {
     export: 'export.taskDetailReady',
     import: null,
     definitions: null,
-    data: null
+    data: null,
+    settings_ai: null,
+    settings_ai_feedback: null
 }
 
 /**
@@ -1126,22 +1131,14 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
  *
  * 导航是**唯一**同时需要"先查权威任务类型、后等页面就绪"的动作，故单独成体。
  *
- * 关键口径：AI 导航只覆盖 `tasks` / `export` / `definitions` / `data`；`import` 在边界直接
- * fail-closed（人工导入向导只能在任务中心手动打开）。带 taskId 时以**服务端任务类型**为准：
- * 非 EXPORT 任务一律不导航并给出通用失败回执。
+ * 关键口径：AI 导航覆盖 `tasks` / `export` / `import` / `definitions` / `data` /
+ * `settings_ai` / `settings_ai_feedback`；`import` 与两个设置页是**纯页面导航**（不绑定任务）。
+ * 带 taskId 时以**服务端任务类型**为准：非 EXPORT 任务一律不导航并给出通用失败回执。
  * 类型走 {@link resolveAuthoritativeTaskType}（`ensureTaskType`：**缓存优先，未命中拉一次 GET**），
  * 查不到（任务不存在 / 读取失败）就 **fail-closed 不导航** —— 冷缓存下"按列表缓存兜底成 EXPORT"
  * 正是导入任务被误送进导出向导的根因。
  */
 async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLifetime): Promise<FrontendToolExecution> {
-    const rawPage = typeof args.page === 'string' ? args.page.toLowerCase() : ''
-    if (rawPage === 'import') {
-        return makeExecution({
-            outcome: 'failed',
-            availability: 'degraded',
-            result: '页面 import 不在当前 AI 可导航范围，本次未导航。请提示用户在任务中心打开对应任务。'
-        })
-    }
     const intent = resolveNavigateIntent(args)
     if (!intent) {
         return makeExecution({
@@ -1226,7 +1223,7 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
     {
         name: 'navigate_to',
         displayName: '页面导航',
-        allowPages: ['tasks', 'export', 'definitions', 'data'],
+        allowPages: ['tasks', 'export', 'import', 'definitions', 'data', 'settings_ai', 'settings_ai_feedback'],
         allowSteps: [],
         handlerNames: []
     }
@@ -1240,7 +1237,7 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
  */
 function resolveNavigateIntent(args: Record<string, unknown>): { page: WorkspacePageId; taskId: string | null } | null {
     const page = typeof args.page === 'string' ? args.page.toLowerCase() : ''
-    if (!isWorkspacePageId(page) || page === 'import') {
+    if (!isWorkspacePageId(page)) {
         return null
     }
     const rawTaskId = args.taskId
@@ -1265,13 +1262,13 @@ function findWorkspaceAction(name: string): WorkspaceAction | null {
 
 /** 工作区动作的参数错误提示，不回显原始参数。 */
 const WORKSPACE_ACTION_REQUIRED_ARGS: Readonly<Record<string, string>> = {
-    navigate_to: '缺少 page（页面标识：tasks / export / definitions / data）',
+    navigate_to: '缺少 page（页面标识：tasks / export / import / definitions / data / settings_ai / settings_ai_feedback）',
     restore_task: '缺少 taskId 或它不是数字'
 }
 
 /** ui_event 动作的参数错误提示。 */
 const UI_EVENT_REQUIRED_ARGS: Readonly<Record<string, string>> = {
-    open_page: '缺少 page（页面标识：tasks / export / definitions / data）',
+    open_page: '缺少 page（页面标识：tasks / export / import / definitions / data / settings_ai / settings_ai_feedback）',
     restore_task: '缺少 taskId 或它不是数字',
     cancel_job: '缺少 jobId 或它不是数字',
     download: '缺少 url 或它是空串',
@@ -1654,4 +1651,4 @@ function isWorkspacePageId(page: string): page is WorkspacePageId {
     return (PAGE_IDS as readonly string[]).includes(page)
 }
 
-const PAGE_IDS: readonly WorkspacePageId[] = ['tasks', 'export', 'import', 'definitions', 'data']
+const PAGE_IDS: readonly WorkspacePageId[] = ['tasks', 'export', 'import', 'definitions', 'data', 'settings_ai', 'settings_ai_feedback']

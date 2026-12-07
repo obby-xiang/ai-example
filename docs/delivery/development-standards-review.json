@@ -16846,6 +16846,112 @@
           "reason": "K3 agent-1504 Spec✅/Approved；计时 0ms live/completed 先 RED 后 GREEN，1/1000/1001/null 与钟差逐单方法回归 PASS；probe 成功 JSON 零 cancel、解析失败与非 JSON 各 cancel 一次，202/404/503/网络 reject/挂起逐单方法回归 PASS；npm run build 通过；真实 Chromium 复验 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1b7fe036aab2472f1f13704035e47dbf7af1fe3b84b01440cdc692224d3e9701",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 11 个非测试前端源码：WorkspacePageId、router meta、PAGE_ROUTES/PAGE_LABELS/PAGE_LABEL_KEYS 增加 settings_ai 与 settings_ai_feedback；AiSettingsView/AiFeedbackView 的 enterPage 声明真实页面 id 并清空任务态；ImportWizardView 新增 resetToPureImport、canBindTask 去除提前绑定、loadTask 捕获 forTask 并拦截迟到响应，导入页失败/清空 query 统一回纯 import；frontend-tools 放开设置/import 纯页面导航与同页幂等；locale 与 ai-dom-tools 页面名同步。K3 agent-1506 Spec✅/Approved；TDD 逐单 RED→GREEN、导入/导航回归与 npm run build 为当次证据；真实后端页面枚举联调 NOT_RUN。",
+      "reviewedAt": "2026-12-07T12:19:59+08:00",
+      "reviewer": "K3 agent-1506 独立复核（Spec✅/Approved）",
+      "specChanges": [
+        {
+          "change": "工作区页面 id 增加 settings_ai/settings_ai_feedback，设置/反馈页声明真实身份，import 页保持纯页面身份；navigate_to 允许 settings_ai/settings_ai_feedback/import 纯页面导航（不绑定任务、同页幂等）。",
+          "reason": "用户批准纯页面导航到设置/导入页；原实现把设置页复位为 tasks、import 导航 fail-closed，模型与页面无法识别真实页面。",
+          "impact": "前端 page 上报改为真实 id；后端 ContextBuilder.PAGE_LABELS/ContextFieldGate 需同批登记，未同步前按未知页降级，真实联调 NOT_RUN。"
+        },
+        {
+          "change": "导入页任务读取失败或 query 清空时统一 resetToPureImport：结算脏区、递增 taskGeneration、清任务作用域与绑定并声明纯 import；canBindTask 只在有效 IMPORT 详情应用后绑定，loadTask 用 forTask+generation 拦截迟到响应。",
+          "reason": "旧实现失败后保留 URL 任务号、canBindTask 提前 setTaskId，迟到详情会写回错误任务；K3 阻断项要求统一复位与后置绑定。",
+          "impact": "无效/迟到任务不再污染工作区；有效 A→无效 B、延迟清空 query、A→延迟 B 三个单方法 RED→GREEN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "ai.workspace.page 新增 settings_ai=AI settings、settings_ai_feedback=AI feedback 两条英文文案，未改其它键。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "ai.workspace.page 新增 settings_ai=AI 设置、settings_ai_feedback=AI 反馈 两条中文文案，未改其它键。"
+        },
+        {
+          "path": "frontend/src/router/index.ts",
+          "status": "checked",
+          "reason": "两个设置路由 meta.pageId 由 settings 改为真实 settings_ai / settings_ai_feedback，路径与组件未动。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "PAGE_ROUTES/PAGE_LABELS/PAGE_LABEL_KEYS 增加两设置页映射，enterPage 汇总逻辑复用；注释值域同步为七个页面 id。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "WorkspacePageId 联合类型增加 settings_ai、settings_ai_feedback，open_page 事件与其余类型未改。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "WorkspaceSnapshot.page/pageId 注释值域更新为七个真实 id，删除“设置页复位 tasks”旧口径，无字段增删。"
+        },
+        {
+          "path": "frontend/src/utils/ai-dom-tools.ts",
+          "status": "checked",
+          "reason": "UI 快照 PAGE_LABELS 增加 settings_ai/settings_ai_feedback 中文名，快照结构与区域匹配逻辑未改。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "PAGE_IDS、WORKSPACE_ACTIONS.allowPages、缺参文案、PAGE_READY_PROBES/TASK_DETAIL_READY_PROBES 增加两设置页；resolveNavigateIntent 允许 import 与设置页并删除 import fail-closed；runNavigateTo 的 pageId 同页幂等沿用，任务绑定仍只对 export 生效。"
+        },
+        {
+          "path": "frontend/src/views/AiFeedbackView.vue",
+          "status": "checked",
+          "reason": "enterPage 由 tasks 改为真实 settings_ai_feedback，taskType/step/taskId/taskStatus/selectedDefs/importMode 全中性；数据加载逻辑未动。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "enterPage 由 tasks 改为真实 settings_ai，任务态全中性；provider/model 设置表单读取与保存路径未改。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "onMounted 先声明纯 import；新增 resetToPureImport 结算脏区并递增 taskGeneration、清 selectedDefs/stepIndex/activeEditorTab 等任务作用域；canBindTask 删除提前 workspace.setTaskId，仅详情应用后绑定；loadTask 捕获 forTask 并以 generation+forTask 拦截迟到响应，读失败回纯 import；query 清空走同一复位，取消结算时还原地址栏。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增依赖或公共库；复用既有 vue-router、pinia、lodash 与 workspace store，页面映射只是既有 Record 表新增键。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 源文件、Javadoc、record 或接口签名变更，仅前端 TS/Vue 与 locale JSON。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ImportWizardView 读取失败仍走既有 ElMessage 错误提示并复位，无新增空 catch；loadTask 的迟到响应只按代次/目标返回，不吞真实异常；其它 logCaughtError 路径未改。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "纯页面导航保持同页幂等且不读取/修改设置表单；导入页切换前仍执行既有脏区结算与确认，用户取消时还原地址栏；未新增弹窗或技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 SSE 帧、工具字段、Redis 键或 run 世代；taskGeneration 仍是页面内加载代次，用于丢弃迟到详情/清单，不引入跨实例状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；locale 仅新增两条固定键值。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1506 Spec✅/Approved；新方法逐单 RED→GREEN（设置/反馈身份、import 纯身份、A→无效 B、延迟响应清空 query、A→延迟 B 绑定时序、三目标纯导航与同页幂等），导航/导入回归逐条 PASS，npm run build 通过；真实后端页面枚举联调 NOT_RUN。"
+        }
+      }
     }
   ]
 }

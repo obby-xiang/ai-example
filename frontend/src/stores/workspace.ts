@@ -59,7 +59,9 @@ const PAGE_ROUTES: Record<WorkspacePageId, string> = {
   export: ROUTE_NAMES.exportWizard,
   import: ROUTE_NAMES.importWizard,
   definitions: ROUTE_NAMES.definitions,
-  data: ROUTE_NAMES.dataBrowser
+  data: ROUTE_NAMES.dataBrowser,
+  settings_ai: ROUTE_NAMES.aiSettings,
+  settings_ai_feedback: ROUTE_NAMES.aiFeedback
 }
 
 /** 页面 id 的中文名（**回灌给模型的说明文本用**；C5 红线：切 en 后仍须是中文）。 */
@@ -68,7 +70,9 @@ const PAGE_LABELS: Record<WorkspacePageId, string> = {
   export: '导出向导',
   import: '导入向导',
   definitions: '配置定义',
-  data: '数据浏览'
+  data: '数据浏览',
+  settings_ai: 'AI 设置',
+  settings_ai_feedback: 'AI 反馈'
 }
 
 /**
@@ -80,7 +84,9 @@ const PAGE_LABEL_KEYS: Record<WorkspacePageId, string> = {
   export: 'ai.workspace.page.export',
   import: 'ai.workspace.page.import',
   definitions: 'ai.workspace.page.definitions',
-  data: 'ai.workspace.page.data'
+  data: 'ai.workspace.page.data',
+  settings_ai: 'ai.workspace.page.settings_ai',
+  settings_ai_feedback: 'ai.workspace.page.settings_ai_feedback'
 }
 
 type WorkspacePageState = Pick<WorkspaceSnapshot,
@@ -112,7 +118,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     contractVersion: WORKSPACE_CONTRACT_VERSION,
     /**
      * 页面标签（ToolScope 的 page:* 口径）：**与 pageId 同值**，即路由页 id 的镜像 ——
-     * tasks / export / import / definitions / data。
+     * tasks / export / import / definitions / data / settings_ai / settings_ai_feedback。
      * 向导页的披露权威是 taskType+step（ToolScope.java 的 `task:*`）；
      * `page:export` / `page:import` 是保留粒度，当前无任何工具使用。
      */

@@ -119,8 +119,8 @@ describe('C5-07 无任务：任务中心零行时给行动提示，表体不崩'
   })
 })
 
-describe('批次5A 设置类页面：AI 反馈进页即声明/复位工作区（与 AI 设置同口径）', () => {
-  it('从导出向导（任务 7，已取消）进入反馈页 ⇒ 复位到默认页、任务态全中性', async () => {
+describe('批次5A 设置类页面：AI 反馈进页即声明真实页面身份并清空任务态（与 AI 设置同口径）', () => {
+  it('从导出向导（任务 7，已取消）进入反馈页 ⇒ 声明 settings_ai_feedback、任务态全中性', async () => {
     const workspace = useWorkspaceStore()
     workspace.enterPage({
       pageId: 'export',
@@ -138,9 +138,9 @@ describe('批次5A 设置类页面：AI 反馈进页即声明/复位工作区（
     const wrapper = mount(AiFeedbackView, { global: { stubs: viewStubs } })
     await flushPromises()
 
-    // 设置类页面不上报 settings（后端 page 闭集）⇒ 复位到默认页 tasks
-    expect(workspace.pageId).toBe('tasks')
-    expect(workspace.page).toBe('tasks')
+    // 真实页面身份（后端 page 白名单需同批登记 settings_ai_feedback），任务态全中性
+    expect(workspace.pageId).toBe('settings_ai_feedback')
+    expect(workspace.page).toBe('settings_ai_feedback')
     expect(workspace.taskType).toBeNull()
     expect(workspace.step).toBeNull()
     expect(workspace.taskId).toBeNull()

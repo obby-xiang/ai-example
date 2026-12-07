@@ -753,38 +753,41 @@ function applyImportTaskState(loaded: Task): void {
 }
 
 async function loadTask(): Promise<void> {
-  if (taskId.value === null) {
+  const generation = taskGeneration
+  const forTask = taskId.value
+  if (forTask === null) {
     return
   }
-  const generation = taskGeneration
   let loaded: Task
   try {
-    loaded = await tasksApi.getTask(taskId.value)
+    loaded = await tasksApi.getTask(forTask)
   } catch (error) {
-    if (generation === taskGeneration) {
+    // 只有仍是同一代次、同一目标任务时才收口；迟到的失败不得改写已切换后的现场。
+    if (generation === taskGeneration && forTask === taskId.value) {
       ElMessage.error(userFacingErrorText(error, t('views.import.msg.taskLoadFailed')))
+      await resetToPureImport(null)
     }
     return
   }
-  // 旧任务的详情晚到：不得覆盖新任务的标题/步骤/勾选（I5）
-  if (generation !== taskGeneration) {
+  // 旧任务的详情晚到：不得覆盖新任务的标题/步骤/勾选（I5）；目标任务号也必须仍是当前任务。
+  if (generation !== taskGeneration || forTask !== taskId.value) {
     return
   }
   // 类型相反 ⇒ 本页不是它的向导：**静默**改投导出向导（不弹提示），否则导入页会拿一条
   // 导出任务恢复上传清单与编辑区（"导出任务显示成导入向导"）。
   if (loaded.type === 'EXPORT') {
-    await router.replace({name: 'export-wizard', query: {taskId: String(taskId.value)}})
+    await router.replace({name: 'export-wizard', query: {taskId: String(forTask)}})
     return
   }
   task.value = loaded
   // 清单先落定：编辑区的"文件 / 模板"分支只能基于已知清单决定
   await canEnsureFileList()
-  if (generation !== taskGeneration) {
+  if (generation !== taskGeneration || forTask !== taskId.value) {
     return
   }
   applyImportTaskState(loaded)
   await resumeJobs()
-  if (generation !== taskGeneration) {
+  if (generation !== taskGeneration || forTask !== taskId.value) {
     return
   }
   if (stepIndex.value === 3) {
@@ -872,6 +875,10 @@ function resetTaskScopedState(): void {
   filesOk.value = false
   filesInFlight = null
   editorLoadInFlight = null
+  // 选择集与步骤也是任务作用域：换任务/回纯 import 时不得把 A 的勾选与步骤留给下一页
+  selectedDefs.value = []
+  stepIndex.value = 0
+  activeEditorTab.value = ''
   for (const code of Object.keys(uploadedFiles)) {
     delete uploadedFiles[code]
   }
@@ -2384,7 +2391,9 @@ async function onImportModeChange(): Promise<void> {
 // ── 页面生命周期 ─────────────────────────────────────────────────────────────
 
 onMounted(async () => {
-  workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: STEP_KEYS[0], taskId: taskId.value})
+  // 先声明纯页面身份：任务未读取成功前不得把 URL/上一页的任务当成当前任务。
+  // 任务读取成功由 restoreImportTaskState 再声明完整导入上下文（taskType+step+taskId）。
+  workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
   await Promise.all([canLoadDefinitions(), loadTask()])
   await loadEditors()
 })
@@ -2431,12 +2440,38 @@ onBeforeRouteLeave(async () => {
 })
 
 /**
- * 绑定任务（**唯一**的改绑入口）：结算脏区 → 换代次 → 复位页面态 → 同步工作区 → 拉详情/清单/作业。
+ * 回到纯 import 页面身份：结算旧任务脏区 → 递增代次并清空任务作用域 → 清本地绑定 → 声明纯页面上下文。
+ *
+ * <p>任务读取失败、路由 query 清空都走这里；`taskGeneration` 自增使在途详情/清单的迟到响应失效。
+ *
+ * @returns false = 用户在脏区结算时选择留在原任务（调用方必须还原地址栏）
+ */
+async function resetToPureImport(from: string | null): Promise<boolean> {
+  const generation = taskGeneration
+  if (from !== null && !(await canSettleDirtyBeforeSwitch(from))) {
+    return false
+  }
+  // 结算期间现场已被别的改绑/复位推进：本次不再重复复位
+  if (from !== null && (generation !== taskGeneration || taskId.value !== from)) {
+    return true
+  }
+  resetTaskScopedState()
+  taskId.value = null
+  task.value = null
+  workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
+  return true
+}
+
+/**
+ * 绑定任务（**唯一**的改绑入口）：结算脏区 → 换代次 → 复位页面态 → 声明纯 import → 拉详情/清单/作业。
  *
  * 路由换任务、新建任务两条入口都走这里 —— 之前 `createAndBindTask` 自己赋值 `taskId` 再
  * `router.replace`，而路由 watch 见到 `id === taskId.value` 直接 return ⇒ 既不复位也不换代次，
  * 旧任务的 `uploadedFiles` / `filesOk` / `importMode` 会残留到新任务（新任务里勾同名配置时
  * 会去下载根本不存在的文件，编辑区永远载不进来）。
+ *
+ * <p>绑定口径：这里**不**提前把目标 id 写进工作区；只有 `loadTask` 成功应用有效 IMPORT 详情后
+ * 才由 `applyImportTaskState` 绑定。详情未回来/读取失败期间，工作区保持纯 import 页面身份。
  *
  * @returns false = 用户在有未保存编辑时选择「留在原任务」（调用方不得改地址栏/继续建任务流程）
  */
@@ -2453,7 +2488,8 @@ async function canBindTask(id: string): Promise<boolean> {
   // 换任务 = 新一代：旧任务的载入态/文件清单/作业跟踪一律作废（否则 A 的字节会写进 B）
   resetTaskScopedState()
   taskId.value = id
-  workspace.setTaskId(id, 'IMPORT', null)
+  // 详情回来前只声明纯 import 身份：不提前绑定目标任务（防止无效任务/迟到响应污染工作区）
+  workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
   await loadTask()
   return true
 }
@@ -2555,13 +2591,27 @@ watch(selectedDefs, async (next, previous) => {
  * 路由换任务：同一路由记录下本组件不会重建（onMounted 不再执行），任务绑定必须
  * 由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null。
  *
- * 先同步绑定 workspace（与 onMounted 同序），再拉任务详情；query 变为无 taskId 时不动绑定。
+ * 先同步绑定 workspace（与 onMounted 同序），再拉任务详情；query 变为无 taskId 时
+ * 回到纯 import 页面身份并清空任务绑定，避免把上一个任务留在上下文里。
  */
 watch(
     () => route.query.taskId,
     async (raw) => {
       const id = toTaskIdText(raw)
-      if (id === null || id === taskId.value) {
+      if (id === null) {
+        const from = taskId.value
+        if (from === null) {
+          workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
+          return
+        }
+        const reset = await resetToPureImport(from)
+        if (!reset && toTaskIdText(route.query.taskId) === null) {
+          // 用户选择留在原任务：地址栏已清空，必须还原 —— 否则刷新/复制链接会丢掉任务
+          await router.replace({name: 'import-wizard', query: {taskId: String(from)}})
+        }
+        return
+      }
+      if (id === taskId.value) {
         return
       }
       const from = taskId.value

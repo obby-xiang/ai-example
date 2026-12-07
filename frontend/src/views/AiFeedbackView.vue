@@ -33,22 +33,20 @@ async function load(): Promise<void> {
 /**
  * 进页即声明工作区上下文（与「AI 设置」页同口径）。
  *
- * <p>为什么必须声明：本页与设置页一样**不属于五页工作区**，不调用 `enterPage` 时，
+ * <p>为什么必须声明：本页与设置页一样有独立页面身份，不调用 `enterPage` 时，
  * 从导出/导入向导点进来，工作区仍停在上一页的 `taskType + step`（后端按 `task:*` 披露工具）、
  * 旧 `taskId` / 终态 `taskStatus`（只读守卫会拿别的任务的终态误拒写事件）。
  *
- * <p>为什么声明成默认页 `tasks` 而**不是**虚增一个 `settings` 页 id：后端 page 是**闭集**
- * （`ContextFieldGate` + `ContextBuilder.PAGE_LABELS` 只有 tasks / export / import / definitions / data，
- * 两侧须同改），未知 id 会被降级成 `unknown`（每轮一条降级日志、提示词变「未知页面」）。
- * 故设置类页面（AI 设置 / AI 反馈）统一复位到默认页，避免虚增页面 id。
+ * <p>身份口径：声明真实 `settings_ai_feedback` 并清空任务态；后端页面白名单需同批登记，
+ * 未同步前按未知页降级属联调边界，不在本页兜底成任务中心。
  *
  * <p>边界：只复位页面级事实；任务身份实际变化时由 store 作废旧任务 `recentActions`，
  * 身份不变时保留；`dataVersion` 与契约版本始终保留（见 `stores/workspace.ts#enterPage`）。
  */
 function declareWorkspaceContext(): void {
   workspace.enterPage({
-    pageId: 'tasks',
-    page: 'tasks',
+    pageId: 'settings_ai_feedback',
+    page: 'settings_ai_feedback',
     taskType: null,
     step: null,
     taskId: null,
