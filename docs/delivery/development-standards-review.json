@@ -33520,6 +33520,67 @@
           "reason": "K3 APPROVED、DeepSeek APPROVED；批准 10 hunks 与 SHA-256 283f2c7a… 一致，Reformat 后 9 hunks 且 token 流一致；5 个单方法沿用未重跑（2 个 XML）；K3 Minor 输入分区覆盖缺口保留；backend test-compile exit 0；真实多线程/HTTP/Redis Cluster NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:cd0ab591cf80bb08b43c0fd1d15efb369b83eb8de52dd39999f26c8e71853bf0",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B24 的 2 个生产文件 + 4 个测试（26 hunks / +24−44，SHA-256 99bbb3ad…）：功能逻辑变化清单逐项确认——① ConfirmRequest 删除 4 参数与 5 参数兼容构造器，仅保留 canonical 6 组件入口；@JsonProperty、JSON 字段/可选性、approved 的 Boolean null 语义、toString 白名单均未改，4/5 参数 Java 调用不再可编译；② FrontendToolResultRequest 删除 7 参数兼容构造器，仅保留 canonical 8 组件入口；cancelled null、outcome 兜底、result 原文、code normalizeCode、context 可选与 toString 未改；③ 四个测试文件仅按原委托语义补参：4 参数补 null,null、5 参数末尾补 input=null、7 参数末尾补 context=null，19 个 WorkspaceContext 调用无参数换位或断言变化；FetchModelsView/ProviderView/TenantDirectoryController/ClientRequestCancelRequest/其他 DTO/前端零 diff。IDEA Reformat 对 2 个生产文件返回无变化（原本无 Tab），最终仍 26 hunks；token 流一致、diff --check 通过。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；六个直接单方法证据沿用未重跑（4 个现存 XML，2 个被覆盖仅施工记录）；无运行时 RED，编译 RED 未留档为已披露证据边界；真实 HTTP/JSON 端到端/Redis/DB NOT_RUN。",
+      "reviewedAt": "2026-12-08T00:20:53+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "ConfirmRequest 删除 4 参数与 5 参数兼容构造器，仅保留 canonical 6 组件构造入口。",
+          "reason": "项目未上线，已确认废弃的兼容委托应直接删除，不保留 @Deprecated 或平行入口。",
+          "impact": "HTTP/JSON 字段名与可选性不变；approved==null 语义不变；省略 context/input 仍由 Jackson 解析为 null；toString 仍只输出 runId/toolCallId/approved；仓库内 4/5 参数 Java 调用已全部迁移为 6 参。"
+        },
+        {
+          "change": "FrontendToolResultRequest 删除 7 参数兼容构造器，仅保留 canonical 8 组件构造入口。",
+          "reason": "同上，兼容委托无继续保留必要。",
+          "impact": "JSON 字段/可选性、cancelled null 缺省、outcome 兜底、result 原文、code normalizeCode、context 可选与安全 toString 未改；仓库内 7 参数调用已迁移为 8 参。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/ConfirmRequest.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除 4/5 参数构造器与 Javadoc；canonical 6 组件、JSON 注解、Boolean null 与 toString 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/FrontendToolResultRequest.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除 7 参数构造器；canonical 8 组件、normalizeCode、context 可选与 toString 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增/升级依赖，未引入新工具；仅删除 Java 兼容构造器并适配现有测试调用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "record canonical 构造器成为唯一入口，符合“删除兼容委托”；JSON 注解/字段/可选性未改；2 个生产文件 IDEA Reformat 无变化、无 Tab。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常类型/出口或对外错误文案。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端文案、动态字段或交互；HTTP/JSON 契约不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/并发/状态机；仅 Java 构造契约收缩，真实 HTTP/Redis/DB NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 APPROVED、DeepSeek APPROVED；26 hunks 与 SHA-256 99bbb3ad… 一致，Reformat 无变化；六个单方法沿用未重跑（4 个 XML，2 个被覆盖）；编译 RED 未留档已披露；backend test-compile exit 0；真实 HTTP/Redis/DB NOT_RUN。"
+        }
+      }
     }
   ]
 }

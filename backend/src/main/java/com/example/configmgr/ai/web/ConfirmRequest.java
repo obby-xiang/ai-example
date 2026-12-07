@@ -22,18 +22,6 @@ public record ConfirmRequest(@JsonProperty("runId") String runId,
                              @JsonProperty("context") AiChatRequest.Context context,
                              @JsonProperty("input") ExportJobInput input) {
 
-    /**
-     * 兼容构造器：不带工作区上下文和编辑输入的旧调用点（含既有单测）无需改动。
-     */
-    public ConfirmRequest(String runId, String toolCallId, Boolean approved, String reason) {
-        this(runId, toolCallId, approved, reason, null, null);
-    }
-
-    public ConfirmRequest(String runId, String toolCallId, Boolean approved, String reason,
-                          AiChatRequest.Context context) {
-        this(runId, toolCallId, approved, reason, context, null);
-    }
-
     @Override
     public String toString() {
         return "ConfirmRequest[runId=" + this.runId + ", toolCallId=" + this.toolCallId

@@ -32,14 +32,6 @@ public record FrontendToolResultRequest(@JsonProperty("runId") String runId,
                                         @JsonProperty("code") String code,
                                         @JsonProperty("context") AiChatRequest.Context context) {
 
-    /**
-     * 不携带工作区上下文的构造器。
-     */
-    public FrontendToolResultRequest(String runId, String toolCallId, String result, String source,
-                                     Boolean cancelled, String outcome, String code) {
-        this(runId, toolCallId, result, source, cancelled, outcome, code, null);
-    }
-
     @Override
     public String toString() {
         return "FrontendToolResultRequest[runId=" + this.runId + ", toolCallId=" + this.toolCallId
