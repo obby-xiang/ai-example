@@ -30387,6 +30387,92 @@
           "reason": "DeepSeek 独立复审 APPROVED；K3 agent-1547 独立终审 APPROVED；3 个直接单方法测试（unmeasuredSessionReportsNone、breakdownServiceBuildsTheSevenPartPayload、nullMessagesWithRunIdDoNotThrow）证据见 ai-B04-tests-single.log，按要求未重复运行，历史整类/逗号列表未作为逐单证据；4 条 ContextCompactorTest 基线失败已记录且未修；最终从 backend 执行 IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实服务/Redis/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9eba55e048d3544dad09dc3da6f1d112529a5d651331e849d52bb8e16df52e40",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B03 的 7 个生产文件：RedisAvailability 把 /health 的 lastError 由异常简单类名改为稳定分类 PROBE_ERROR，并把空 PONG 改为 PING_WITHOUT_PONG，服务端 WARN 仍带原始 Throwable，503 describeForResponse 仍不含 lastError；AiSetting 的 @ToString 改为 onlyExplicitlyIncluded，仅保留 settingKey/updatedAt，valueJson 不再进入 toString；删除 6 个无生产消费者的仓储查询并同步测试夹具与断言；AiConfigAudit/AiConfigAuditRepository 删除批次历史叙述；AiController 仅同步 redisUnavailable 的 Javadoc 为稳定分类契约。保留 findByCode、配置快照全量排序读、模型批量/唯一键读、setting 读写与 JPA save；未改表名/列名/唯一约束/JSON 字段/Long 字符串/Redis key/TTL，未触碰会话数据表。7 个生产 Java 已逐个 IDEA Reformat；与格式化前比较仅 RedisAvailability 存在 Tab→空格与 `}\\nelse/catch/finally` 合并，其余文件为纯空白或仅注释变化，无 token/语义变化。DeepSeek 二次复审最终 APPROVED；K3.1 Pro 终审 APPROVED；3 个直接单方法测试见 ai-B03-tests-single.log，未重复运行；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实服务/Redis/Cluster NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:09:10+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "/health 的 redis.lastError 由异常简单类名/空 PING 文本改为稳定失败分类 PROBE_ERROR / PING_WITHOUT_PONG。",
+          "reason": "健康面不得输出异常类名或内部连接地址；原始异常与地址仅保留在服务端 Throwable 日志中。",
+          "impact": "仅 /health 的 lastError 取值面变化；503 响应体仍不含 lastError，code/reason 与用户文案不变；运维诊断仍可通过服务端 WARN 堆栈获得。"
+        },
+        {
+          "change": "AiSetting.toString 改为仅输出 settingKey 与 updatedAt，valueJson 不再进入字符串输出。",
+          "reason": "valueJson 可能包含配置敏感值，类级 toString 不应默认输出。",
+          "impact": "仅影响日志/调试字符串；JSON 的 valueJson 字段与数据库列映射不变，未发现依赖实体整体 toString 的日志调用。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/RedisAvailability.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核两处失败分类写入改为 PING_WITHOUT_PONG/PROBE_ERROR，成功仍清空 lastError；recordFailure 翻转告警、异常作为最后 Throwable 参数、single-flight CAS/finally 完成 future 与中断恢复未变；describe 只增加安全分类与降级计数，describeForResponse 仍无 lastError、地址或异常类名。IDEA Reformat 后仅空白与 brace 合并差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiConfigAudit.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除批①/批②历史叙述，保留同事务审计、ACTION_ 常量集合、target_type 与 diffJson 的 last4 纪律；实体字段、注解、表映射未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiConfigAuditRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除无生产消费者的 findAllByOrderByIdDesc 与 findByTargetTypeOrderByIdDesc 及 List import，保留 JpaRepository 写能力；Javadoc 改为当前写路径且不提供自定义无界读，无其他仓储新增。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProviderModelRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除仅测试使用/无消费者的两个按 provider 排序查询；保留快照批量读 findByProviderIdInOrderBySortOrderAscIdAsc、唯一键读 findByProviderIdAndModelId 与 Seeder/Writer 使用的 findByProviderId，生产调用面无缺失。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProviderRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 findByEnabledTrueOrderBySortOrderAscIdAsc 与 countByCode；保留 findByCode 与 findAllByOrderBySortOrderAscIdAsc 的配置快照排序读，未新增无界业务读或租户越界查询。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiSetting.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 @ToString 改为 onlyExplicitlyIncluded，settingKey 与 updatedAt 加 @ToString.Include，valueJson 不再输出；@Id/@Column/@JsonProperty/@UpdateTimestamp 与键值常量未变，JSON 与 DB 契约保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅修改 redisUnavailable 的 Javadoc，改为 /health lastError 只含 PROBE_ERROR/PING_WITHOUT_PONG、不含异常类名与地址；code/message/redis 子对象组装未改，属直接消费者注释同步，无控制流变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；复用已有 Lombok @ToString(onlyExplicitlyIncluded)/@ToString.Include 与 Spring Data JpaRepository.findAll(Sort)，测试替代查询未手写同义工具，未新增第二 mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "AiSetting 使用 Lombok 白名单 toString，未手写 getter/toString；删除 6 个无消费者仓储方法与 List import；实体 record/注解/JSON 字段未改；未新增 Null 性注解；7 个生产 Java 已逐个 IDEA Reformat，格式化后逐 hunk 复核为空白/换行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "/health lastError 不再输出异常类名或地址，503 仍无 lastError；服务端 WARN 继续以异常对象为最后 Throwable 参数；AiSetting.toString 不再输出 valueJson；未新增空 catch、吞错或原始异常体对外返回。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见业务文案；503 code/reason 与用户提示未变，本次只收敛 /health 诊断分类与 toString。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis PING、single-flight CAS、负缓存 TTL、等待上限与中断恢复未变；未新增/修改 Redis key、TTL、Lua 或 pipeline；模型配置表与审计表访问面未扩展，未触碰 AI 会话/运行数据表；真实 Redis/Cluster NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本批仅模型配置实体/仓储、Redis 探活诊断分类与注释。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 二次复审最终 APPROVED；K3.1 Pro 终审 APPROVED；3 个直接单方法测试（settingToStringKeepsOnlyKeyAndTimestamp、reasonIsUserFacingWhileLastErrorStaysASafeCategory、nullPongIsClassifiedWithoutInternalDetails）见 ai-B03-tests-single.log，按要求未重复运行，历史整类/逗号列表未作为逐单证据；2 条 AiConfigServiceTest 基线失败已记录未修；最终 backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实服务/Redis/Cluster NOT_RUN。"
+        }
+      }
     }
   ]
 }

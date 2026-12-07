@@ -107,8 +107,6 @@ final class AiConfigTestFixture {
 			}
 			return copyProviders(sortedProviders(this.providers, false));
 		});
-		when(this.providerRepository.findByEnabledTrueOrderBySortOrderAscIdAsc())
-			.thenAnswer(invocation -> copyProviders(sortedProviders(this.providers, true)));
 		when(this.providerRepository.count()).thenAnswer(invocation -> (long) this.providers.size());
 		when(this.providerRepository.findById(any())).thenAnswer(invocation -> this.providers.stream()
 			.filter(provider -> provider.getId().equals(invocation.getArgument(0)))
@@ -139,15 +137,6 @@ final class AiConfigTestFixture {
 					.filter(model -> ids.contains(model.getProviderId()))
 					.toList()));
 			});
-		when(this.modelRepository.findByProviderIdOrderBySortOrderAscIdAsc(any()))
-			.thenAnswer(invocation -> copyModels(sortedModels(this.models.stream()
-				.filter(model -> model.getProviderId().equals(invocation.getArgument(0)))
-				.toList())));
-		when(this.modelRepository.findByProviderIdAndEnabledTrueOrderBySortOrderAscIdAsc(any()))
-			.thenAnswer(invocation -> sortedModels(this.models.stream()
-				.filter(model -> model.getProviderId().equals(invocation.getArgument(0)))
-				.filter(AiProviderModel::isEnabled)
-				.toList()));
 		when(this.modelRepository.findByProviderId(any())).thenAnswer(invocation -> this.models.stream()
 			.filter(model -> model.getProviderId().equals(invocation.getArgument(0)))
 			.toList());
@@ -226,8 +215,6 @@ final class AiConfigTestFixture {
 			this.audits.add(audit);
 			return audit;
 		});
-		when(this.auditRepository.findAllByOrderByIdDesc())
-			.thenAnswer(invocation -> List.copyOf(this.audits.reversed()));
 	}
 
 	// ── 数据 ────────────────────────────────────────────────────────────────

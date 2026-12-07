@@ -3188,8 +3188,9 @@ public class AiController {
      *
      * <p>I-1：用户面的 {@code message} 走 {@code localize()}（{@code AI_REDIS_UNAVAILABLE} 已有 en 文案）；
      * {@code redis} 子对象是**安全事实面**（available/probes/failures/时间锚点）。R-11 残留收口：
-     * 这里<b>不再带</b> {@code lastError}；{@code /health} 的 {@code redis.lastError} 仅含异常简单类名
-     * 或空 PING 分类，连接细节仅记录在服务端 Throwable 日志中。
+     * 这里<b>不再带</b> {@code lastError}；{@code /health} 的 {@code redis.lastError} 仅含稳定失败分类
+     * （{@code PROBE_ERROR} / {@code PING_WITHOUT_PONG}），不含异常类名与地址；连接细节仅记录在服务端
+     * Throwable 日志中。
      */
     private Map<String, Object> redisUnavailable() {
         Map<String, Object> body = new LinkedHashMap<>();

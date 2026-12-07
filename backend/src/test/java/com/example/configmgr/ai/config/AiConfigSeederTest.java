@@ -133,7 +133,7 @@ class AiConfigSeederTest {
 		assertThat(this.jdbcTemplate.queryForList("SELECT key_cipher FROM ai_provider", String.class))
 			.containsExactly((String) null);
 
-		List<AiProviderModel> models = this.modelRepository.findByProviderIdOrderBySortOrderAscIdAsc(provider.getId());
+		List<AiProviderModel> models = this.modelRepository.findByProviderId(provider.getId());
 		assertThat(models).hasSize(1);
 		AiProviderModel model = models.get(0);
 		assertThat(model.getModelId()).isEqualTo("seed-model");
