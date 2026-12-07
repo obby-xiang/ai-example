@@ -220,7 +220,6 @@ beforeEach(() => {
 
   api.createJob.mockResolvedValue({ id: 31, jobType: 'PRECHECK', status: 'PENDING', progress: 0, total: 0 })
   api.cancelJob.mockResolvedValue({})
-  api.openTaskEvents.mockReturnValue({ onopen: null, onerror: null, readyState: 1, close: vi.fn() })
   api.getJob.mockResolvedValue({ id: 31, jobType: 'PRECHECK', status: 'RUNNING', progress: 0, total: 0 })
 })
 

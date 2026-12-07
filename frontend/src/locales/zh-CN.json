@@ -1057,8 +1057,7 @@
       "INFO": "提示"
     },
     "progressUnknown": "处理中 · 已处理 {processed} 行（总量待定）",
-    "channelPolling": "（实时通道已降级为轮询）",
-    "channelRealtime": "（实时通道已连接）"
+    "channelPolling": "（任务进度轮询中）"
   },
   "api": {
     "error": {

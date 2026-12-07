@@ -146,10 +146,6 @@ const PUBLISH_JOB = {
   items: []
 }
 
-function fakeSource(): { onopen: (() => void) | null; onerror: (() => void) | null; readyState: number; close: () => void } {
-  return { onopen: null, onerror: null, readyState: 1, close: vi.fn() }
-}
-
 let wrapper: VueWrapper | null = null
 
 async function mountView(task: Record<string, unknown> = importTask()): Promise<VueWrapper> {
@@ -207,7 +203,6 @@ beforeEach(() => {
   api.saveFile.mockResolvedValue(undefined)
   api.createJob.mockResolvedValue(PUBLISH_JOB)
   api.getJob.mockResolvedValue(PUBLISH_JOB)
-  api.openTaskEvents.mockImplementation(() => fakeSource())
 })
 
 afterEach(() => {

@@ -148,7 +148,6 @@ beforeEach(() => {
   api.selectDefs.mockResolvedValue({})
   api.setCondition.mockResolvedValue({})
   api.goToStep.mockResolvedValue(TASK_7)
-  api.openTaskEvents.mockReturnValue({ onopen: null, onerror: null, readyState: 1, close: vi.fn() })
 })
 
 afterEach(() => {
@@ -213,7 +212,7 @@ describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20
 })
 
 describe('D3 · 导出向导页：AI 触发 start_export 后 exportJob 绑定并进入跟踪', { timeout: 20_000 }, () => {
-  it('作业号进页面：exportJob = 作业 #12，且开始跟踪（getJob → getIssues → openTaskEvents 按 job 12 / task 7 建链）', async () => {
+  it('作业号进页面：exportJob = 作业 #12，直接轮询跟踪（getJob → getIssues 按 job 12 绑定，不建任务事件流）', async () => {
     api.getJob.mockResolvedValue({
       id: '12', taskId: '7', jobType: 'EXPORT', status: 'RUNNING', progress: 3, total: 10, errorCount: 0, warningCount: 0, items: []
     })
@@ -233,8 +232,8 @@ describe('D3 · 导出向导页：AI 触发 start_export 后 exportJob 绑定并
     // 绑定：页面按 job 12 读取并绑进 exportJob，再拉问题清单
     expect(api.getJob).toHaveBeenCalledWith('12')
     expect(api.getIssues).toHaveBeenCalledWith('12')
-    // 跟踪：进度通道按该作业建立（taskId 7 / jobId 12，与用户手点「开始导出」同一条链）
-    expect(api.openTaskEvents).toHaveBeenCalledWith('7', expect.any(Function), expect.anything())
+    // 跟踪：任务进度改为直接轮询作业快照（getJob 已按 job 12 拉取）；旧任务事件流不再由本页发起
+    expect(api.openTaskEvents).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -452,7 +451,7 @@ describe('D3 · 导出向导页：AI 触发 start_export 后 exportJob 绑定并
     const wrapper = mount(ExportWizardView, { global: { plugins: [createPinia()] } })
     await flushPromises()
     // 挂载期 resumeJobs 已按本任务恢复过现场；本用例只断言 handler 的 taskId 闸
-    api.openTaskEvents.mockClear()
+    api.getJob.mockClear()
     api.getIssues.mockClear()
     const handler = getPageHandler('export.syncJob')
     expect(handler).not.toBeNull()
@@ -462,7 +461,7 @@ describe('D3 · 导出向导页：AI 触发 start_export 后 exportJob 绑定并
     // 批次 5B：失败分支改为结构化 `{ ok:false, reason }`（store 侧据此出可见回执）
     expect(reply).toMatchObject({ ok: false })
     expect(String((reply as { reason?: string }).reason)).toContain('未同步')
-    expect(api.openTaskEvents).not.toHaveBeenCalled()
+    expect(api.getJob).not.toHaveBeenCalled()
     expect(api.getIssues).not.toHaveBeenCalled()
     wrapper.unmount()
     expect(ElMessage.error).not.toHaveBeenCalled()

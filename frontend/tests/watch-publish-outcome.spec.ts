@@ -2,8 +2,8 @@
  * 手动刷新批（S4，M4 + F4）→ R-94 范围 B：`watchPublishOutcome` 复用 `utils/job-watch.ts`，
  * 原 Q4 `publishConflict/issues` 死字段族清除，发布冲突改走双通道落点。
  *
- * 本 spec 锁的契约（假时钟 + 受控 http.get + EventSource 全局桩）：
- * - **事件驱动**：发布跟踪 = watchJob（SSE 主通道 + 3s 兜底 + 帧空闲看门狗），终态判定以快照为准；
+ * 本 spec 锁的契约（假时钟 + 受控 http.get）：
+ * - **直接轮询**：发布跟踪 = watchJob（3s 作业快照；不再建任务事件流），终态判定以快照为准；
  * - **360s 墙钟 = 独立定时器**：非终态到达 ⇒ 提示恰好 1 次 + 收摊；终态到达 ⇒ 墙钟**即清**；
  * - **watchingJobId 闸（F4）**：旧作业晚到的终态不覆盖/清空新作业的冲突出口；
  * - **注册表归属单一**：同 taskId+jobId 的 publish watcher 不得双开；
@@ -42,33 +42,6 @@ vi.mock('element-plus', () => ({ ElMessage: toast }))
 import { PUBLISH_WATCH_WALL_CLOCK_MS, useTaskStore } from '@/stores/task'
 import type { Job, JobStatus } from '@/types/job'
 
-/** EventSource 全局桩（watchJob 构造时 new；本批多数用例不需要帧，终态靠开局快照）。 */
-class EventSourceStub {
-  static instances: EventSourceStub[] = []
-  static readonly OPEN = 1
-  static readonly CONNECTING = 0
-  static readonly CLOSED = 2
-  readyState = EventSourceStub.CONNECTING
-  closed = false
-  onopen: ((ev: Event) => void) | null = null
-  onmessage: ((ev: MessageEvent<string>) => void) | null = null
-  onerror: ((ev: Event) => void) | null = null
-  constructor(readonly url: string) {
-    EventSourceStub.instances.push(this)
-  }
-  close(): void {
-    this.closed = true
-    this.readyState = EventSourceStub.CLOSED
-  }
-  emit(type: string, data: unknown = {}): void {
-    this.onmessage?.({ data: JSON.stringify({ type, data }) } as MessageEvent<string>)
-  }
-  fireOpen(): void {
-    this.readyState = EventSourceStub.OPEN
-    this.onopen?.(new Event('open'))
-  }
-}
-
 function makeJob(status: JobStatus, id = 9): Job {
   return {
     id,
@@ -102,14 +75,11 @@ beforeEach(() => {
   tasksApiMock.getTask.mockResolvedValue({ type: 'EXPORT' })
   tasksApiMock.listTasks.mockReset()
   tasksApiMock.listTasks.mockResolvedValue({ content: [], totalElements: 0 })
-  EventSourceStub.instances = []
-  ;(globalThis as unknown as { EventSource: unknown }).EventSource = EventSourceStub
   vi.useFakeTimers()
 })
 
 afterEach(() => {
   vi.useRealTimers()
-  delete (globalThis as unknown as { EventSource?: unknown }).EventSource
 })
 
 describe('stores/task.ts · watchPublishOutcome 复用 watchJob（M4：无裸轮询）→ R-94 双通道出口', () => {
@@ -197,8 +167,7 @@ describe('stores/task.ts · watchPublishOutcome 复用 watchJob（M4：无裸轮
     expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('等待超时'))
 
     const pollsAtExit = jobPollCount()
-    lastSource().emit('JOB_DONE', { jobId: 9, status: 'COMPLETED' }) // 已收摊：帧不再驱动取数
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(10_000) // 已收摊：不再取数
     expect(jobPollCount()).toBe(pollsAtExit)
   })
 
@@ -242,7 +211,7 @@ describe('stores/task.ts · watchPublishOutcome 复用 watchJob（M4：无裸轮
       await vi.advanceTimersByTimeAsync(0)
       expect(seen).toEqual([]) // 不上抛（void 调用点无 unhandled rejection）
       expect(toast.warning).not.toHaveBeenCalled() // dispose 静默收摊，不弹"已取消"
-      expect(EventSourceStub.instances[0]?.closed).toBe(true) // 跟踪真收摊
+      expect(vi.getTimerCount()).toBe(0) // 跟踪真收摊（轮询表 + 墙钟一并清）
 
       const polls = jobPollCount()
       await vi.advanceTimersByTimeAsync(10_000) // 收摊后兜底表停摆
@@ -306,7 +275,7 @@ describe('stores/task.ts · watchPublishOutcome 复用 watchJob（M4：无裸轮
     expect(onConflict).not.toHaveBeenCalled()
     expect(onDisposed).toHaveBeenCalledTimes(1)
     expect(http.get.mock.calls.filter(([url]) => String(url).includes('/issues'))).toHaveLength(0)
-    expect(EventSourceStub.instances).toHaveLength(0)
+    expect(jobPollCount()).toBe(1) // 仅预检一发；终态作业不重新激活轮询
   })
 
   it('requireActive-slow-preflight-generation：A 慢预检不得抢回 B 的闸位，B 冲突仍只应用一次', async () => {
@@ -365,7 +334,7 @@ describe('stores/task.ts · watchPublishOutcome 复用 watchJob（M4：无裸轮
     const recovered = store.watchPublishOutcome(3, 9, { requireActive: true, onConflict })
     await vi.advanceTimersByTimeAsync(0)
 
-    expect(EventSourceStub.instances).toHaveLength(1)
+    expect(jobPollCount()).toBe(3) // 首次预检（失败）+ 恢复后预检 + 首拉
     expect(onConflict).not.toHaveBeenCalled()
     recovered()
   })
@@ -379,16 +348,7 @@ describe('stores/task.ts · watchPublishOutcome 复用 watchJob（M4：无裸轮
     await vi.advanceTimersByTimeAsync(0)
 
     expect(second).toBe(first) // 同一注册项：不双开
-    expect(EventSourceStub.instances).toHaveLength(1)
     expect(jobPollCount()).toBe(1) // 只有一份开局快照
     first()
   })
 })
-
-function lastSource(): EventSourceStub {
-  const source = EventSourceStub.instances.at(-1)
-  if (!source) {
-    throw new Error('EventSource 桩未创建')
-  }
-  return source
-}

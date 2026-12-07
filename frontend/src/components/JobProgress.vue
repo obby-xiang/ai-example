@@ -76,7 +76,7 @@ import { useI18n } from 'vue-i18n'
  * - total 未知（后端约定 -1）→ 不显示百分比，走 indeterminate 的"处理中"形态；
  * - 明细展开：按配置项分组展示 `GET /api/jobs/{id}/issues` 的行级校验问题
  *   （发布冲突的 Q4 文案也从这里读，见 ImportWizardView 第 4 步）；
- * - `channel` 显示实时通道状态（SSE 实时 / 已降级为轮询），让"进度停了"可解释。
+ * - `channel` 显示进度通道状态（当前固定为轮询），让"进度停了"可解释。
  */
 import { computed } from 'vue'
 import type { Job, JobStatus, Severity, ValidationIssue } from '@/types/job'
@@ -90,7 +90,7 @@ const props = withDefaults(
     job: Job | null
     /** 该作业的校验问题（行级明细来源） */
     issues?: readonly ValidationIssue[]
-    /** 实时通道状态（SSE 主通道 / 轮询兜底） */
+    /** 进度通道状态（轮询） */
     channel?: JobChannelState | null
     /** 作业失败时的错误文案（无 issue 时兜底） */
     errorMessage?: string | null
@@ -125,13 +125,7 @@ const channelHint = computed(() => {
   if (!running.value) {
     return ''
   }
-  if (props.channel === 'polling') {
-    return t('job.channelPolling')
-  }
-  if (props.channel === 'realtime') {
-    return t('job.channelRealtime')
-  }
-  return ''
+  return props.channel === 'polling' ? t('job.channelPolling') : ''
 })
 
 const items = computed(() =>
