@@ -29640,6 +29640,57 @@
           "reason": "已逐 hunk 核对 AGENTS.md 唯一变更行并实际运行 standards 与 pre-commit 两道门禁；本次为文档-only 提交，无代码编译对象，测试、构建、服务启动与真实模型联调均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c96e0ca31b127a3d958cfbeb0aac0705ab97d2e9fee56d829bbc98d91239e8fe",
+      "status": "reviewed",
+      "reason": "逐 hunk 通读新增的 94 行全仓整改计划：Task 1 冻结统一基线并生成四份 inventory 分片 brief，Task 2/3 覆盖后端 AI 与业务、资源批次，Task 4 覆盖前端，Task 5 覆盖脚本、CI、配置与 spike，Task 6 做全仓独立审查与交付；四份 inventory 文件均实际存在且按互斥文件清单分片，共享大文件单独成批。计划明确每片由 DeepSeek 施工、不同 DeepSeek 上下文独立逐 hunk 复审、批准后才交 K3，并固定仅 Read + Edit、严格判空、逐单方法测试、实际编译/构建和 NOT_RUN 真实边界。本次仅新增计划文档，未改任何代码、配置或其他文档，测试、构建、服务启动与真实联调均 NOT_RUN。",
+      "reviewedAt": "2026-12-07T15:41:08+08:00",
+      "reviewer": "K3.1 Pro 主控静态复核",
+      "specChanges": [
+        {
+          "change": "新增全仓开发规范整改计划：以四份互斥 inventory 为分片事实源，覆盖全部纳管生产代码、非测试脚本、CI 配置和非测试文档；每片由 DeepSeek 施工并逐 hunk 独立复审，DeepSeek 批准后才交 K3 门禁，最终由未参与施工的 DeepSeek 与 K3 做全仓独立审查和交付。",
+          "reason": "用户要求对整个仓库执行全量规范审查与整改，并澄清严格判空（字符串、集合、Map、数组、Boolean、包装类型和外部结果必须显式处理 null、空值、空白值和拆箱边界）以及精确 Edit（仅 Read + Edit，禁止脚本、正则、replace_all、codemod、IDEA apply_patch）的施工口径。",
+          "impact": "后续分片施工、复核和提交按该计划执行；当前产品功能、API、协议、配置和运行时行为不变。本次仅新增计划文档，未改代码；全局模型并发闸与规范 §6.3 的口径冲突保留为待用户裁决项，不擅自新增。测试、构建、服务与真实模型调用均 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/superpowers/plans/2026-12-07-full-development-standards-remediation.md",
+          "status": "checked",
+          "reason": "已逐节核对 94 行计划：目标、架构、Global Constraints、Review Focus 及 Task 1–6 的执行顺序、文件分片、DeepSeek 独立复审→K3 门禁、Read + Edit 精确修改、严格判空和验证约束均具体可执行；四份 inventory 均存在且批次文件互斥，共享大文件单独成批。核对发现 Task 2 引用“A01–A24”而 backend-ai-inventory 实际标 B01–B24，Task 5 引用“S01–S14”而 scripts-config-inventory 实际标 D01–D14，Task 4 已明确 B1–B11 重命名为 F01–F11；实施时应以 inventory 批次表路径为事实源，计划正文本次未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅新增计划文档，未改 pom.xml、package.json、锁文件或任何依赖清单；计划重申 Apache Commons→Guava→Spring→项目现有成熟组件→手搓的顺序及前端 lodash 复用，并禁止未经批准新增或升级依赖，属后续施工约束。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次未修改任何 Java 源文件；计划将方法规模、圈复杂度、集合非空、getFirst/getLast、Lombok/record、废弃引用和死代码列入后续逐文件整改范围，本批尚未施工。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次未修改日志、异常处理或错误映射实现；计划把敏感日志、异常原文、fail-closed 和资源释放列为后续分片审查项，当前运行时行为未变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次仅新增计划文档，未改前端组件、卡片、样式、i18n 或终端用户文案；Task 4 的前端规范整改属后续施工，不构成本批交互变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本次未修改 API、SSE、Redis 键/TTL、取消状态机、代次 fence 或模型调用路径；计划要求沿真实调用链核对 Redis Cluster、多实例和资源释放，并将全局模型并发闸保留为待用户裁决项，尚未实施。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次未修改 UTF-8 解码、SSE 帧切分、字素簇截断或流式 JSON/Markdown 解析实现，新增计划仅在盘点与后续审查范围中引用这些领域。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐 hunk 通读 94 行新计划并核对四份 inventory 的实际存在、批次结构与共享文件说明；standards 与 pre-commit 门禁实际运行，本次为文档-only 提交，无代码编译对象，测试、构建、服务启动与真实模型联调均 NOT_RUN。"
+        }
+      }
     }
   ]
 }
