@@ -381,7 +381,7 @@ public class ConversationTranscriptStore {
             return false;
         }
         List<String> ids = new ArrayList<>();
-        for (String entryId : entryIds) {
+        for (String entryId : CollectionUtils.emptyIfNull(entryIds)) {
             if (StringUtils.isNotBlank(entryId) && !ids.contains(entryId)) {
                 ids.add(entryId);
             }

@@ -75,8 +75,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     public String cachedCorpusVersion() {
         try {
             return this.cache.corpusVersion();
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             noteCacheDown(e);
             return null;
         }
@@ -98,8 +97,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             throws KbSourceException {
         try {
             return refresh(previousEtag, force, budget);
-        }
-        catch (KbCacheException e) {
+        } catch (KbCacheException e) {
             noteCacheDown(e);
             KbSource.ManifestFetch direct = fetchDirect(previousEtag, force, budget);
             this.reconcileAfterDirect = true;
@@ -129,8 +127,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         Optional<KbCache.DocEntry> cached;
         try {
             cached = this.cache.doc(meta.id());
-        }
-        catch (KbCacheException e) {
+        } catch (KbCacheException e) {
             noteCacheDown(e);
             String content = this.delegate.fetchContent(meta, budget);
             withComputedSha(meta, content);
@@ -146,8 +143,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         KbDocMeta effective = withComputedSha(meta, content);
         try {
             cacheDoc(effective, content, this.cache.nextGeneration());
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             noteCacheDown(e);
             this.reconcileAfterDirect = true;
         }
@@ -187,8 +183,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         KbSource.ManifestFetch remote;
         try {
             remote = this.delegate.fetchManifest(previousEtag, true, budget);
-        }
-        catch (KbSourceException e) {
+        } catch (KbSourceException e) {
             if (!isHttp() || this.reconcileAfterDirect) {
                 throw e;
             }
@@ -212,8 +207,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         }
         try {
             return syncToCache(remote.manifest(), remote.etag(), remote.contents(), lease, budget);
-        }
-        catch (KbCacheException e) {
+        } catch (KbCacheException e) {
             throw new KbSourceException("Failed to publish KB cache; keeping the previous index", e);
         }
     }
@@ -233,8 +227,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 this.lastRemoteCheck = Instant.now();
                 try {
                     return syncToCache(remote.manifest(), remote.etag(), remote.contents(), lease, budget);
-                }
-                catch (KbCacheException e) {
+                } catch (KbCacheException e) {
                     throw new KbSourceException("Knowledge cache is empty and cache publication failed", e);
                 }
             }
@@ -269,12 +262,10 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         }
         try {
             return new Lease(token, ttl);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             try {
                 this.cache.unlock(token);
-            }
-            catch (RuntimeException ignored) {
+            } catch (RuntimeException ignored) {
                 // 锁按 TTL 过期。
             }
             throw e;
@@ -287,7 +278,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     }
 
     private KbSource.ManifestFetch syncToCache(KbManifest sourceManifest, String sourceEtag,
-            Map<String, String> sourceContents, Lease lease, KbSource.RefreshBudget budget) throws KbSourceException {
+                                               Map<String, String> sourceContents, Lease lease, KbSource.RefreshBudget budget) throws KbSourceException {
         sourceManifest.validate();
         lease.requireValid(budget);
         long generation = this.cache.nextGeneration();
@@ -306,7 +297,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     }
 
     private SyncRound collectRound(KbManifest sourceManifest, Map<String, String> sourceContents, long generation,
-            Lease lease, KbSource.RefreshBudget budget) throws KbSourceException {
+                                   Lease lease, KbSource.RefreshBudget budget) throws KbSourceException {
         List<KbDocMeta> effectiveDocs = new ArrayList<>(sourceManifest.docs().size());
         List<String> fetchedContents = new ArrayList<>(sourceManifest.docs().size());
         Map<String, String> roundContents = new java.util.LinkedHashMap<>();
@@ -324,8 +315,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 effectiveDocs.add(withComputedSha(declared, content));
                 fetchedContents.add(null);
                 roundContents.put(declared.id(), content);
-            }
-            else {
+            } else {
                 String content = sourceContents.get(declared.id());
                 if (content == null) {
                     content = this.delegate.fetchContent(declared, budget);
@@ -353,15 +343,14 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 if (!this.cache.markDocGeneration(effective.id(), generation)) {
                     throw new KbSourceException("Cached KB content was reclaimed before publication; keeping the previous manifest and retrying: " + effective.id());
                 }
-            }
-            else {
+            } else {
                 cacheDoc(effective, content, generation);
             }
         }
     }
 
     private KbSource.ManifestFetch publishRound(KbManifest sourceManifest, String sourceEtag, SyncRound round,
-            Set<String> known, Set<String> current, long generation, Lease lease, KbSource.RefreshBudget budget)
+                                                Set<String> known, Set<String> current, long generation, Lease lease, KbSource.RefreshBudget budget)
             throws KbSourceException {
         List<KbDocMeta> canonicalDocs = round.effectiveDocs().stream()
                 .sorted(java.util.Comparator.comparing(KbDocMeta::id))
@@ -370,8 +359,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         String json;
         try {
             json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(effectiveManifest);
-        }
-        catch (Exception e) {
+        } catch (Exception e) {
             throw new KbSourceException("Failed to serialize knowledge manifest", e);
         }
         String etag = isBlank(sourceEtag) ? KbHashing.sha256Hex(json) : sourceEtag;
@@ -388,7 +376,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     }
 
     private record SyncRound(List<KbDocMeta> effectiveDocs, List<String> fetchedContents,
-            Map<String, String> roundContents) {
+                             Map<String, String> roundContents) {
     }
 
     private void putDocIdsBatched(Set<String> ids, long generation, Lease lease, KbSource.RefreshBudget budget)
@@ -418,8 +406,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                     .docs().stream()
                     .map(KbDocMeta::id)
                     .collect(Collectors.toUnmodifiableSet());
-        }
-        catch (Exception e) {
+        } catch (Exception e) {
             log.warn("Failed to parse previous KB manifest; retirement uses the global doc index only", e);
             return Set.of();
         }
@@ -460,14 +447,13 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             Set<String> known = new LinkedHashSet<>(indexed);
             known.addAll(current);
             pruneRemovedDocs(known, current, generation, lease, budget);
-        }
-        catch (Exception e) {
-            // 退休索引协调失败时留待下一轮。
+        } catch (Exception e) {
+            log.warn("KB cache retirement reconciliation failed; retrying next round", e);
         }
     }
 
     private void pruneRemovedDocs(Set<String> known, Set<String> current, long generation, Lease lease,
-            KbSource.RefreshBudget budget) {
+                                  KbSource.RefreshBudget budget) {
         int visited = 0;
         for (String docId : known) {
             if (current.contains(docId)) {
@@ -479,16 +465,14 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             if (++visited % CACHE_BATCH_SIZE == 0) {
                 try {
                     lease.requireValid(budget);
-                }
-                catch (Exception e) {
+                } catch (Exception e) {
                     return;
                 }
             }
             final boolean deleted;
             try {
                 deleted = this.cache.deleteDoc(docId, generation);
-            }
-            catch (RuntimeException e) {
+            } catch (RuntimeException e) {
                 log.warn("KB cache failed to delete retired doc (index entry kept) docId={}", docId, e);
                 continue;
             }
@@ -497,8 +481,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             }
             try {
                 this.cache.removeDocId(docId, generation);
-            }
-            catch (RuntimeException e) {
+            } catch (RuntimeException e) {
                 log.warn("Retired doc deleted but its index entry remains docId={}", docId, e);
             }
         }
@@ -512,8 +495,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         KbManifest manifest;
         try {
             manifest = KbManifest.parse(entry.json().getBytes(StandardCharsets.UTF_8));
-        }
-        catch (KbSourceException e) {
+        } catch (KbSourceException e) {
             throw new KbSourceException("Failed to parse cached manifest", e);
         }
         manifest.validate();
@@ -561,8 +543,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         long bounded = Math.min(millis, Math.max(1L, budget.remaining().toMillis()));
         try {
             Thread.sleep(bounded);
-        }
-        catch (InterruptedException e) {
+        } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new KbSourceException("KB refresh wait interrupted", e);
         }
@@ -573,9 +554,8 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             try {
                 return KbManifest.parse(entry.json().getBytes(StandardCharsets.UTF_8))
                         .docs().stream().map(KbDocMeta::id).collect(Collectors.toSet());
-            }
-            catch (Exception e) {
-                return Set.<String>of();
+            } catch (Exception e) {
+                throw new KbCacheException("Failed to parse cached KB manifest for doc ids", e);
             }
         }).orElse(Set.of());
     }
@@ -616,8 +596,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 if (!CachedKbSource.this.cache.renewLock(this.token, this.ttl)) {
                     this.valid.set(false);
                 }
-            }
-            catch (RuntimeException e) {
+            } catch (RuntimeException e) {
                 this.valid.set(false);
             }
         }
@@ -636,8 +615,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             this.valid.set(false);
             try {
                 CachedKbSource.this.cache.unlock(this.token);
-            }
-            catch (RuntimeException e) {
+            } catch (RuntimeException e) {
                 // 租约已失效，释放失败由服务端 TTL 收口。
             }
         }

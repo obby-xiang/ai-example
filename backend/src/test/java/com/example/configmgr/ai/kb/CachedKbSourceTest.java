@@ -14,6 +14,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 追加 3 矩阵：冷启动从缓存重建、单飞、版本号传播、stale-if-error、
@@ -75,6 +76,21 @@ class CachedKbSourceTest {
         assertThat(this.cache.ttl(KbCache.docKey("region-tariff"))).isEqualTo(Duration.ofMinutes(30));
         assertThat(this.cache.ttl(KbCache.DOC_IDS_KEY)).isEqualTo(Duration.ofMinutes(30));
         assertThat(this.cache.ttl(KbCache.MANIFEST_KEY)).isEqualTo(Duration.ofMinutes(30));
+    }
+
+    @Test
+    void cachedDocIdsRejectsMalformedCachedManifest() {
+        CachedKbSource source = cached(new FakeKbSource());
+        try {
+            long generation = this.cache.nextGeneration();
+            assertThat(this.cache.tryLock("bad-token", Duration.ofSeconds(30))).isTrue();
+            assertThat(this.cache.publishManifest(new KbCache.ManifestEntry("etag", "cv-bad", "{not-json"),
+                    generation, "bad-token")).isTrue();
+
+            assertThatThrownBy(source::cachedDocIds).isInstanceOf(KbCacheException.class);
+        } finally {
+            source.close();
+        }
     }
 
     @Test
