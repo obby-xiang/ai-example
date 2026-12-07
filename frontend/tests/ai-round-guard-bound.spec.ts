@@ -29,7 +29,8 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
   frontendToolResult: vi.fn(),
   confirm: vi.fn(),
-  feedbackSubmit: vi.fn()
+  feedbackSubmit: vi.fn(),
+  getContext: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -76,6 +77,7 @@ beforeEach(() => {
   api.reattachRun.mockImplementation(() => new Promise(() => undefined))
   api.frontendToolResult.mockResolvedValue({ ok: true, duplicate: false })
   api.cancel.mockResolvedValue({})
+  api.getContext.mockResolvedValue({ source: 'none' })
 })
 
 describe('B2-02 confirm：提交失败不得把已取消的卡改回待决', () => {
@@ -199,5 +201,80 @@ describe('B2-05 序号台账有界', () => {
 
     store.adoptFreshSession()
     expect(store.runSeq).toEqual({})
+  })
+})
+
+describe('F33 换会话回收请求代次（旧在途响应不得落入新会话）', () => {
+  function contextSnapshot(usedTokens: number) {
+    return {
+      sessionId: 'unused',
+      model: null,
+      turnNo: 1,
+      measuredAtMs: null,
+      limitTokens: 1_000,
+      usedTokens,
+      percent: usedTokens / 10,
+      source: 'stream',
+      estimated: false,
+      compaction: {
+        level: 'none',
+        compactedTurns: 0,
+        lostTokens: 0,
+        lastAtMs: null,
+        reason: null,
+        circuit: 'closed',
+        fuseFails: 0
+      }
+    }
+  }
+
+  it('历史代次：旧会话在途响应不写入新会话', async () => {
+    const store = useAiStore()
+    store.sessionId = 'b07-h1'
+    const gate = defer()
+    api.history.mockImplementationOnce(async () => {
+      await gate.promise
+      return { messages: [] }
+    })
+    api.runsCurrent.mockResolvedValue({ found: false })
+
+    const old = store.loadHistory()
+    await vi.waitFor(() => expect(api.history).toHaveBeenCalledTimes(1))
+
+    store.adoptFreshSession()
+    expect(store.sessionId).toBe('')
+    store.sessionId = 'b07-h2'
+    api.history.mockResolvedValueOnce({ messages: [] })
+    await store.loadHistory()
+    expect(store.historyLoaded).toBe(true)
+
+    gate.release()
+    await old
+
+    expect(store.sessionId).toBe('b07-h2')
+    expect(store.historyError).toBeNull()
+  })
+
+  it('上下文代次：旧会话在途响应不覆盖新会话', async () => {
+    const store = useAiStore()
+    store.sessionId = 'b07-c1'
+    const gate = defer()
+    api.getContext.mockImplementationOnce(async () => {
+      await gate.promise
+      return contextSnapshot(7)
+    })
+
+    const old = store.loadContext()
+    await vi.waitFor(() => expect(api.getContext).toHaveBeenCalledTimes(1))
+
+    store.adoptFreshSession()
+    store.sessionId = 'b07-c2'
+    api.getContext.mockResolvedValueOnce(contextSnapshot(42))
+    await store.loadContext()
+    expect(store.contextUsage?.usedTokens).toBe(42)
+
+    gate.release()
+    await old
+    expect(store.contextUsage?.usedTokens).toBe(42)
   })
 })

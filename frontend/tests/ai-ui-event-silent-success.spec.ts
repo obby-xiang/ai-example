@@ -46,7 +46,7 @@ function receipt(event: string, handled: boolean, message: string): void {
 describe('成功即静默：导航 / 恢复 / 取消 / 刷新', () => {
   it('静默集合 handled=true ⇒ 回执位保持为空', () => {
     const store = useAiStore()
-    for (const event of ['open_page', 'restore_task', 'cancel_job', 'refresh_defs', 'refresh_data', 'refresh_tasks']) {
+    for (const event of ['open_page', 'restore_task', 'cancel_job', 'refresh_tasks']) {
       receipt(event, true, `已执行 ${event}`)
       expect(store.lastUiEventResult).toBeNull()
     }

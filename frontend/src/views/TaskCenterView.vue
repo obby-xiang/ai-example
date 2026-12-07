@@ -341,6 +341,10 @@ function canCancel(row: TaskSummary): boolean {
 
 async function restoreWizard(row: TaskSummary): Promise<void> {
   const target = await taskStore.restoreWizard(row.task.id ?? 0, row.task.type)
+  if (target === null) {
+    ElMessage.warning(t('views.tasks.msg.restoreUnavailable'))
+    return
+  }
   await router.push(target)
 }
 
@@ -424,7 +428,13 @@ async function createTask(): Promise<void> {
     createDialogVisible.value = false
     createForm.title = ''
     ElMessage.success(t('views.tasks.msg.created', { title: task.title }))
-    await router.push(await taskStore.restoreWizard(task.id, task.type))
+    const target = await taskStore.restoreWizard(task.id, task.type)
+    if (target === null) {
+      // 任务已真实创建（成功提示已给出）；这里只说明向导未打开，不得伪报创建失败或重复创建。
+      ElMessage.warning(t('views.tasks.msg.restoreUnavailable'))
+      return
+    }
+    await router.push(target)
   } finally {
     creating.value = false
   }

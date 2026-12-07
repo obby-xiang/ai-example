@@ -44,8 +44,6 @@ const LEGACY_SUMMARIES: Array<[string, string, string]> = [
   ['download', '{"filename":"a.xlsx"}', '下载文件 a.xlsx'],
   ['generative_form', '{}', '生成式表单（待填写）'],
   ['cancel_job', '{"jobId":8}', '取消作业 #8'],
-  ['refresh_defs', '{}', '刷新配置定义列表'],
-  ['refresh_data', '{}', '刷新配置数据'],
   ['refresh_tasks', '{}', '刷新任务列表']
 ]
 

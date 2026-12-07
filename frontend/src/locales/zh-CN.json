@@ -917,14 +917,6 @@
       "summary": "下载文件",
       "withName": "下载文件 {filename}"
     },
-    "refresh_defs": {
-      "title": "刷新配置定义列表",
-      "summary": "刷新配置定义列表"
-    },
-    "refresh_data": {
-      "title": "刷新配置数据",
-      "summary": "刷新配置数据"
-    },
     "refresh_tasks": {
       "title": "刷新任务列表",
       "summary": "刷新任务列表"
@@ -1566,6 +1558,7 @@
         "deleteFailed": "任务未能删除，任务及关联结果仍保留。请刷新后重试。",
         "createFailed": "任务未能创建，已填写的内容保留。请检查后重试。",
         "created": "任务「{title}」已创建",
+        "restoreUnavailable": "未能确认任务类型，未打开向导；请刷新任务列表后重试。",
         "loadFailed": "任务列表未能加载，当前筛选条件已保留。请点击「刷新」重试。",
         "cancelRequested": "已请求取消作业 #{jobId}",
         "jobAlreadyFinal": "作业 #{jobId} 已是终态，无需取消",

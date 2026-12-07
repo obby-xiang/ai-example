@@ -132,6 +132,15 @@ describe('restore_task：类型以服务端为准（导入任务不再由 AI 导
     expect(execution.result).toContain('list_tasks')
   })
 
+  it('restoreWizard：类型未知 ⇒ 返回 null，不生成 EXPORT 路由', async () => {
+    api.getTask.mockRejectedValue(new ApiError('任务不存在', 404, 'RESOURCE_NOT_FOUND', null))
+
+    const target = await useTaskStore().restoreWizard(80)
+
+    expect(target).toBeNull()
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('缺 taskId ⇒ unavailable 且指名缺参（不回显参数对象）', async () => {
     const execution = await executeFrontendTool({ name: 'restore_task', args: {}, budgetMs: 5_000 })
 

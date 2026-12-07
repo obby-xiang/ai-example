@@ -1272,8 +1272,6 @@ const UI_EVENT_REQUIRED_ARGS: Readonly<Record<string, string>> = {
     restore_task: '缺少 taskId 或它不是数字',
     cancel_job: '缺少 jobId 或它不是数字',
     download: '缺少 url 或它是空串',
-    refresh_defs: '参数类型不符',
-    refresh_data: 'defCode 不是字符串',
     refresh_tasks: '参数类型不符'
 }
 
@@ -1633,12 +1631,6 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
                 ? {type: 'download', url, filename: args.filename}
                 : {type: 'download', url}
         }
-        case 'refresh_defs':
-            return {type: 'refresh_defs'}
-        case 'refresh_data':
-            return typeof args.defCode === 'string'
-                ? {type: 'refresh_data', defCode: args.defCode}
-                : {type: 'refresh_data'}
         case 'refresh_tasks':
             return {type: 'refresh_tasks'}
         default:
