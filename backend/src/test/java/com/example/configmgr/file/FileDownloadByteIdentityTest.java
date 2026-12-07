@@ -1,5 +1,7 @@
 package com.example.configmgr.file;
 
+import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
@@ -73,6 +75,9 @@ class FileDownloadByteIdentityTest {
     @Autowired
     private TaskItemRepository taskItemRepository;
 
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
+
     @AfterAll
     static void removeStorageRoot() throws IOException {
         if (!Files.exists(STORAGE_ROOT)) {
@@ -89,10 +94,13 @@ class FileDownloadByteIdentityTest {
     void singleCodeDownloadReturnsTheStoredFileBytesNotAZipEnvelope() throws Exception {
         long taskId = taskWithDefs("CURRENCY");
         byte[] uploaded = payload("CURRENCY", 512);
-        upload(taskId, "CURRENCY.xlsx", uploaded);
+        upload(taskId, "CURRENCY", "CURRENCY.xlsx", uploaded);
 
         var response = this.mockMvc
-                .perform(get("/api/tasks/{taskId}/files/download", taskId).param("codes", "CURRENCY"))
+                .perform(get("/api/tasks/{taskId}/files/download", taskId)
+                        .param("codes", "CURRENCY")
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse();
         byte[] body = response.getContentAsByteArray();
@@ -113,9 +121,11 @@ class FileDownloadByteIdentityTest {
     void fileListHidesStoragePathsWithoutChangingMetadataOrDownload() throws Exception {
         long taskId = taskWithDefs("CURRENCY");
         byte[] uploaded = payload("CURRENCY", 512);
-        upload(taskId, "CURRENCY.xlsx", uploaded);
+        upload(taskId, "CURRENCY", "CURRENCY.xlsx", uploaded);
 
-        String json = this.mockMvc.perform(get("/api/tasks/{taskId}/files", taskId))
+        String json = this.mockMvc.perform(get("/api/tasks/{taskId}/files", taskId)
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         com.fasterxml.jackson.databind.JsonNode file = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
@@ -128,7 +138,10 @@ class FileDownloadByteIdentityTest {
         assertThat(file.path("fileName").asText()).isEqualTo("CURRENCY.xlsx");
 
         byte[] downloaded = this.mockMvc
-                .perform(get("/api/tasks/{taskId}/files/download", taskId).param("codes", "CURRENCY"))
+                .perform(get("/api/tasks/{taskId}/files/download", taskId)
+                        .param("codes", "CURRENCY")
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
         assertThat(sha256(downloaded)).isEqualTo(sha256(uploaded));
@@ -137,11 +150,14 @@ class FileDownloadByteIdentityTest {
     @Test
     void multipleCodesStillReturnAZipWithOneEntryPerCode() throws Exception {
         long taskId = taskWithDefs("CURRENCY", "DOC_TYPE");
-        upload(taskId, "CURRENCY.xlsx", payload("CURRENCY", 300));
-        upload(taskId, "DOC_TYPE.xlsx", payload("DOC_TYPE", 300));
+        upload(taskId, "CURRENCY", "CURRENCY.xlsx", payload("CURRENCY", 300));
+        upload(taskId, "DOC_TYPE", "DOC_TYPE.xlsx", payload("DOC_TYPE", 300));
 
         var response = this.mockMvc
-                .perform(get("/api/tasks/{taskId}/files/download", taskId).param("codes", "CURRENCY", "DOC_TYPE"))
+                .perform(get("/api/tasks/{taskId}/files/download", taskId)
+                        .param("codes", "CURRENCY", "DOC_TYPE")
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse();
 
@@ -161,6 +177,14 @@ class FileDownloadByteIdentityTest {
         long taskId = this.taskRepository.save(task).getId();
         int sort = 0;
         for (String defCode : defCodes) {
+            if (!this.definitionRepository.existsByCode(defCode)) {
+                ConfigDefinition definition = new ConfigDefinition();
+                definition.setCode(defCode);
+                definition.setName("下载字节一致性-" + defCode);
+                definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+                definition.setSortOrder(sort);
+                this.definitionRepository.save(definition);
+            }
             TaskItem item = new TaskItem();
             item.setTaskId(taskId);
             item.setDefCode(defCode);
@@ -170,9 +194,13 @@ class FileDownloadByteIdentityTest {
         return taskId;
     }
 
-    private void upload(long taskId, String filename, byte[] content) throws Exception {
+    private void upload(long taskId, String defCode, String filename, byte[] content) throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", filename, XLSX, content);
-        this.mockMvc.perform(multipart("/api/tasks/{taskId}/files/upload", taskId).file(file))
+        this.mockMvc.perform(multipart("/api/tasks/{taskId}/files/upload", taskId)
+                        .file(file)
+                        .param("defCodes", defCode)
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101"))
                 .andExpect(status().isOk());
     }
 

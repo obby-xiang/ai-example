@@ -1,6 +1,7 @@
 package com.example.configmgr.task.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.ConstraintMode;
@@ -22,6 +23,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
+
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,24 +38,30 @@ import java.util.List;
 })
 public class Task {
 
+    @JsonProperty("id")
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @JsonProperty("type")
     @Column(nullable = false, length = 32)
     @Enumerated(EnumType.STRING)
     private TaskType type;
 
+    @JsonProperty("title")
     @Column(nullable = false, length = 256)
     private String title;
 
+    @JsonProperty("currentStep")
     @Column(name = "current_step", nullable = false, length = 64)
     private String currentStep;
 
+    @JsonProperty("status")
     @Column(nullable = false, length = 32)
     @Enumerated(EnumType.STRING)
     private TaskStatus status = TaskStatus.ACTIVE;
 
+    @JsonProperty("settingsJson")
     @Column(name = "settings_json", columnDefinition = "CLOB")
     private String settingsJson;
 
@@ -75,10 +83,12 @@ public class Task {
     @Column(name = "ai_create_key", length = 64)
     private String aiCreateKey;
 
+    @JsonProperty("version")
     @Version
     private Long version = 1L;
 
     // 单向一对多：task_items.task_id = tasks.id（同 ConfigDefinition 原因，不用 mappedBy 标量）
+    @JsonProperty("items")
     @OneToMany(fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @JoinColumn(name = "task_id", referencedColumnName = "id",
             insertable = false, updatable = false,
@@ -86,14 +96,17 @@ public class Task {
     @OrderBy("sortOrder ASC")
     private List<TaskItem> items = new ArrayList<>();
 
+    @JsonProperty("createdAt")
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 
+    @JsonProperty("updatedAt")
     @UpdateTimestamp
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
-    public enum TaskType { EXPORT, IMPORT }
-    public enum TaskStatus { ACTIVE, COMPLETED, CANCELLED, FAILED }
+    public enum TaskType {EXPORT, IMPORT}
+
+    public enum TaskStatus {ACTIVE, COMPLETED, CANCELLED, FAILED}
 }
