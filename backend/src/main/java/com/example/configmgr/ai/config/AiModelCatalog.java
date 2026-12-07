@@ -4,16 +4,17 @@ import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
-import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -136,7 +137,7 @@ public class AiModelCatalog {
                                 @JsonProperty("message") String message) {
 
         public CatalogResult {
-            models = models == null ? List.of() : List.copyOf(models);
+            models = List.copyOf(Objects.requireNonNull(models, "models must not be null"));
         }
     }
 

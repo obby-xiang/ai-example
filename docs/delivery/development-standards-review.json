@@ -30689,6 +30689,66 @@
           "reason": "DeepSeek 审查 APPROVED；K3.1 Pro 终审 APPROVED；27 个逐单测试证据为 21 个 Tests run:1/0/0/0 + 6 个真实非通过（含 5 个 legacy providerId 与 health 形状问题），未重跑、未把非通过写成 PASS；最终 backend test-compile exit 0；真实服务/Redis/模型 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7249f09da3c35ecdaf6c81d2db0a87452e4baa8603bc63a630c2c77abc7d57f4",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 Null 性注解专项的 4 个生产文件：ConflictException/ResourceNotFoundException 把 lombok.NonNull 改为 org.springframework.lang.NonNull，并在两参构造器用 Objects.requireNonNull 显式拒绝 null code/message，保留 super(message) 第一句与拒绝顺序；AiConnectionProbe 的 ProbeResult、AiModelCatalog 的 CatalogResult 的 record 组件改为 Spring @NonNull，紧凑构造器改为 List.copyOf(Objects.requireNonNull(models, \"models must not be null\"))，不恢复 null→空列表分支，null 元素仍由 List.copyOf 拒绝。AiModelCatalog 与 AI B02 集成后同时保留 B02 的 TypeReference 单一 import 与 new TypeReference<List<String>>()、删除同包 AiJsonUtils import，以及本专项的 Spring @NonNull/Objects import 与 compact constructor；未用任一分支整文件覆盖。正常非空构造、JSON @JsonProperty、异常类型/时机与 record 不可变副本语义不变；NPE message 文本由 Lombok 文案变为 must not be null，已在报告中登记。4 个生产 Java 已 IDEA Reformat；DeepSeek 审查 APPROVED；K3.1 Pro 终审 APPROVED；6 个逐单测试证据见报告，未重复运行（两个 record 的 models==null 运行时测试 NOT_RUN，结论来自源码与新旧字节码）；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实模型/接口/NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:35:31+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ConflictException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 lombok.NonNull → org.springframework.lang.NonNull，新增 java.util.Objects；两参构造器保持 super(message) 第一句，随后 code、message 依次 Objects.requireNonNull，code final 字段与 getCode 未变；null 仍构造期 NPE，仅 message 文本改为 must not be null。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ResourceNotFoundException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 lombok.NonNull → Spring NonNull 并新增 Objects；两参构造器显式拒绝 null code/message，单参构造仍委托默认码，of 工厂与 DEFAULT_CODE/getCode 未变；null message 仍经两参构造拒绝。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 import lombok.NonNull → Spring NonNull；ProbeResult 的 models 组件保留 @JsonProperty 并改用 Spring @NonNull，紧凑构造器改为 List.copyOf(Objects.requireNonNull(...))，删除 Lombok 下不可达的 null→List.of 分支；探活、截断、错误分档与 java.util.Objects 既有 import 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核集成结果：保留 B02 的 com.fasterxml.jackson.core.type.TypeReference 单一 import 与 new TypeReference<List<String>>()，不恢复同包 AiJsonUtils import；保留本专项 Spring org.springframework.lang.NonNull、java.util.Objects import 与 CatalogResult 的 @NonNull models；compact constructor 为 List.copyOf(Objects.requireNonNull(models, \"models must not be null\"))，不恢复 null→空列表；缓存 key/TTL、JSON 读取与拉取编排未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅改用项目已有 Spring Framework org.springframework.lang.NonNull 与 JDK Objects.requireNonNull，删除 Lombok Null 性注解；未新增依赖，未引入 JetBrains/JSpecify/SpotBugs 或第二套注解体系。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "符合 Null 性注解只能用 Spring 的新规，并以 Objects.requireNonNull 落实实际校验；record 组件/JSON 字段/异常契约未变；未手写 getter 或同义工具；4 个生产 Java 已 IDEA Reformat，格式化后无逻辑差异。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "NPE 仍为构造期失败关闭，异常类型/拒绝对象/时机不变，仅 message 文本改为 must not be null；未新增日志、吞错或敏感输出；未把 null 静默转换为空列表或成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；本专项仅调整后端异常与 record 的空值校验注解/构造器。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis key/TTL、模型并发、接口协议或状态机；AiConnectionProbe 探活与 AiModelCatalog 缓存编排未变，仅 record 构造边界拒绝 null。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本次仅 Null 性注解与构造期校验。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 独立复审 APPROVED；K3.1 Pro 终审 APPROVED；6 个逐单测试（4 个 CommonExceptionContractTest null 参数 + AiConnectionProbeTest/AiModelCatalogTest 正常路径）证据见施工报告，按要求未重复运行；两个 record 的 models==null 运行时测试 NOT_RUN，结论来自源码与新旧字节码对照；AI B02 与专项组合后的 AiModelCatalog 已逐 hunk 复核；backend test-compile exit 0；真实模型/接口 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -1,6 +1,8 @@
 package com.example.configmgr.common;
 
-import lombok.NonNull;
+import org.springframework.lang.NonNull;
+
+import java.util.Objects;
 
 /**
  * 业务对象不存在（HTTP 404）。默认携带机器可读码 {@value #DEFAULT_CODE}；
@@ -21,7 +23,8 @@ public class ResourceNotFoundException extends RuntimeException {
 
     public ResourceNotFoundException(@NonNull String code, @NonNull String message) {
         super(message);
-        this.code = code;
+        this.code = Objects.requireNonNull(code, "code must not be null");
+        Objects.requireNonNull(message, "message must not be null");
     }
 
     public static ResourceNotFoundException of(String entity, Object id) {

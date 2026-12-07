@@ -4,10 +4,10 @@ import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
-import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -287,7 +287,7 @@ public class AiConnectionProbe {
                               @JsonProperty("models") @NonNull List<String> models) {
 
         public ProbeResult {
-            models = models == null ? List.of() : List.copyOf(models);
+            models = List.copyOf(Objects.requireNonNull(models, "models must not be null"));
         }
     }
 }
