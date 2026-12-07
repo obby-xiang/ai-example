@@ -646,7 +646,7 @@ export function aiSnapshot(args: Record<string, unknown> = {}): UiToolOutcome {
         + `  区域 ${selected.length} 个（${selected.map((region) => region.id).join(' / ') || '无'}）  共 ${total} 个元素`
     // 文本段只在模型**主动付成本**时采集（text=true）：缺省不遍历文本节点，既有快照逐字不变。
     const textSection = text ? collectRegionText(selected) : null
-    const built = capUiSnapshot(head, rows, total, limit, selected.length, textSection)
+    const built = capUiSnapshot(head, rows, total, limit, textSection)
     snapshotCache = {key: cacheKey, text: built}
     return ok(built)
 }
@@ -890,7 +890,6 @@ export function capUiSnapshot(
     rows: readonly string[],
     total: number,
     limit: number,
-    regionCount: number,
     text?: UiTextSection | null
 ): string {
     let lines = [...rows]
@@ -932,8 +931,6 @@ export function capUiSnapshot(
         }
     }
 
-    // regionCount 参与头行构造（保留参数语义：头行里的区域数由调用方写死，此处仅做兜底校验）
-    void regionCount
     return control
 }
 

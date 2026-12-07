@@ -31778,6 +31778,77 @@
           "reason": "K3 顶部最终集成短复核 APPROVED，生产 hunk 与 rebase 前一致、仅 REST 安全中文断言适配；直接 RED/GREEN 与 7 个集成逐单证据沿用未重跑；两个既有前置失败保留；backend test-compile exit 0；真实 H2/PG/HTTP/E2E NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9dff514068189b436318d8341d24ee742f23e84f5f5915ea4e097f51d705e75c",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核前端 B05 的 4 个生产文件：ai-dom-tools 删除 UI snapshot 辅助函数的 regionCount 死参数及失实注释，头行仍由调用方使用 selected.length；blocks 从 @/types/form-schema 引入现有 DEFINITION_DISPLAY_SNAPSHOT_KEY 并删除本地同值常量，删除恒 false 的 readOnlyDefaultExpanded 与死链接，defaultExpanded 等价简化为 part.kind==='tool' && part.requiresAction，TOOL_STATUSES 从 TOOL_STATUS_TONE 的 Record 键集派生且十态顺序与原数组一致；card-content 的 jobTypeText 补齐 PRECHECK/IMPORT/PUBLISH 三个既有 i18n 键；tool-summaries 从 blocks 引入 TOOL_STATUSES，删除本地十态数组。blocks.spec.ts 仅把恒 false helper 断言改为直接断言 groupParts(...).defaultExpanded，未减少样本/断言。4 个生产文件未使用 IDEA 格式化；集成后 frontend npm run build exit 0；K3 顶部最终 APPROVED；2 个受影响单方法证据沿用、未重跑；F46 announcement 展示面未改；真实浏览器/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:38:49+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "删除 ai-dom-tools 快照辅助函数的 regionCount 参数，blocks 删除恒 false 的 readOnlyDefaultExpanded，并把默认展开判定收敛为 requiresAction 工具卡。",
+          "reason": "这些参数/分支无实际作用或为死代码；默认展开的真实规则就是 requiresAction 工具卡。",
+          "impact": "快照行/文本/标签上限与裁切顺序未变；requiresAction 强制展开、manual 与 defaultExpanded 优先级、待决门卡行为未变；B08 不需新增展开策略。"
+        },
+        {
+          "change": "TOOL_STATUSES 改由 blocks 的 TOOL_STATUS_TONE Record 键集派生，tool-summaries 复用该导出；jobTypeText 补齐 PRECHECK/IMPORT/PUBLISH 映射。",
+          "reason": "消除重复十态数组与本地快照键；JobType 全集需要对应 i18n 标题。",
+          "impact": "十态顺序与原数组一致，状态 tone/文案键未变；四个 JobType 使用既有 tool.* 键，未新增第二套词表；未知值降级未变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/utils/ai-dom-tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 regionCount 参数/void 语句/失实注释；调用点、selected.length 头行与快照上限/裁切顺序未变。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核快照键改 import、删除 readOnlyDefaultExpanded 与死链接、defaultExpanded 等价简化、TOOL_STATUSES 由 tone Record 派生；resolveBlockExpanded 优先级与十态顺序未变。"
+        },
+        {
+          "path": "frontend/src/utils/card-content.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 jobTypeText 新增 PRECHECK/IMPORT/PUBLISH case，均使用既有 locale 键；EXPORT、enumRaw、未知值降级未变。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除本地十态数组并从 blocks 引入 TOOL_STATUSES 与 toolArgsOf；toolStatusWord/Set 构造与摘要模板未变，无循环导入。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增/升级依赖；复用既有 types/form-schema 常量、blocks 导出与 locale 键，未手写第二套状态/词表。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为前端 TypeScript，无 Java 源码、record、Lombok 或方法规模变化；按要求未执行 IDEA Reformat。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常或对外错误文案；仅前端展示辅助函数、状态全集与 JobType 文案映射。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "卡片默认展开、tool 状态 tone/文案与 JobType 标题行为已核对；未改 F46 announcement 展示面，未新增用户文案或技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE 帧、API 协议、Redis 或并发；仅前端类型/展示辅助与状态全集派生。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、流式分帧、字素截断或 Markdown 解析；快照文本截断上限与顺序未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；5 文件 diff 与送审快照 SHA256 一致；集成后 frontend npm run build exit 0；2 个受影响单方法证据沿用未重跑；真实浏览器/E2E NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -14,7 +14,7 @@
 import {last} from 'lodash'
 import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
 import type {SseExportFilterPending} from '@/types/sse'
-import {parseFormSchema, type FormSpec} from '@/types/form-schema'
+import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, type FormSpec} from '@/types/form-schema'
 import {conditionSummaryText, conditionSummaryView, isConditionEmpty, type ConditionOperator, type ConditionSummaryView, type FieldQueryCondition} from '@/types/condition'
 import {translate} from '@/composables/useCopy'
 import {cardFieldLabel, localizedCardFieldValue, canShowCardField} from '@/utils/card-content'
@@ -35,7 +35,7 @@ export interface Block {
     kind: 'text' | 'activity' | 'event'
     /** 恒 1 个元素（R-154 #13+14：每段一卡；B3 事件段也独立成块） */
     parts: MessagePart[]
-    /** requiresAction 段 true（强制展开）；已决 HITL 多态一律折叠（见 {@link readOnlyDefaultExpanded}）；其余 false */
+    /** requiresAction 段 true（强制展开）；其余一律 false */
     defaultExpanded: boolean
 }
 
@@ -56,13 +56,11 @@ function isActivityPart(part: MessagePart): part is ActivityPart {
 /**
  * defaultExpanded 判定：
  * ① requiresAction === true ⇒ true（强制展开，R4-5 + D-C6，手动收起不生效）；
- * ② 已决 HITL 段（{@link readOnlyDefaultExpanded}）⇒ 多态一律折叠；
- * ③ 其余（含 reason 非空、pending/running 进行中、纯 reasoning 段）一律 false。
+ * ② 其余（含已决 HITL、reason 非空、pending/running 进行中、纯 reasoning 段）一律 false。
  * 当前轮操作后的显式展开由 AiPanel 的 keepCurrentCardExpanded 记录。
  */
 export function isDefaultExpanded(parts: ActivityPart[]): boolean {
-    return parts.some((part) => part.kind === 'tool'
-        && (part.requiresAction || (isReadOnlyCard(part) && readOnlyDefaultExpanded(part))))
+    return parts.some((part) => part.kind === 'tool' && part.requiresAction)
 }
 
 /**
@@ -404,8 +402,6 @@ function argValueText(key: string, value: unknown): string {
     }
     return localizedCardFieldValue(key, value) ?? readableValue(value)
 }
-
-const DEFINITION_DISPLAY_SNAPSHOT_KEY = 'definitionDisplaySnapshot'
 
 /** 可展示的编码/字段名：仅非空字符串；其它类型一律视为不可展示。 */
 function displayableCode(value: unknown): string | null {
@@ -867,11 +863,6 @@ export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
     return decisionReadOnlyState(part) ?? statusReadOnlyState(part)
 }
 
-/** 历史已决卡默认折叠；当前轮操作由 AiPanel 记录显式展开。 */
-export function readOnlyDefaultExpanded(_part: ToolPart): boolean {
-    return false
-}
-
 /* 卡片类型与状态的单一来源：交互决定走只读判据，普通工具直接走段状态。 */
 
 export type CardType = 'tool' | 'hitl' | 'form'
@@ -906,6 +897,9 @@ const TOOL_STATUS_TONE: Record<ToolRunStatus, CardTone> = {
     unknown: 'neutral',
     skipped: 'neutral'
 }
+
+/** 工具状态全集：从完整 Record 的 key 派生，避免第二份十态清单。 */
+export const TOOL_STATUSES: readonly ToolRunStatus[] = Object.keys(TOOL_STATUS_TONE) as ToolRunStatus[]
 
 /**
  * 已决只读态文案（2A 批 §9 K2 / §10 F6 原样；批G · S13 起门卡的 `cancelled` 不再被折叠成

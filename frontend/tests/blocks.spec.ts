@@ -20,7 +20,6 @@ import {
   isReadOnlyCard,
   parsePublishConflicts,
   readableValue,
-  readOnlyDefaultExpanded,
   readOnlyStateOf,
   reasonHeadline,
   resolveBlockExpanded,
@@ -328,15 +327,15 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
       key: 'failed', label: '执行失败', tone: 'danger'
     })
     // 默认展开：r15 裁决 —— 六态一律折叠（回合结束后只留卡头摘要行）
-    expect(readOnlyDefaultExpanded(makeTool({ kind2: 'CONFIRM', status: 'succeeded', decision: 'approved' }))).toBe(false)
-    expect(readOnlyDefaultExpanded(makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded' }))).toBe(false)
+    expect(groupParts([makeTool({ kind2: 'CONFIRM', status: 'succeeded', decision: 'approved' })], 'm')[0]!.defaultExpanded).toBe(false)
+    expect(groupParts([makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded' })], 'm')[0]!.defaultExpanded).toBe(false)
     for (const part of [
       makeTool({ kind2: 'CONFIRM', status: 'rejected', decision: 'rejected' }),
       makeTool({ kind2: 'CONFIRM', status: 'expired' }),
       makeTool({ kind2: 'CONFIRM', status: 'failed', decision: 'approved' }),
       makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'cancelled' })
     ]) {
-      expect(readOnlyDefaultExpanded(part)).toBe(false)
+      expect(groupParts([part], 'm')[0]!.defaultExpanded).toBe(false)
     }
   })
 
@@ -427,7 +426,7 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     for (const status of ['pending', 'blocked', 'unknown'] as const) {
       const part = makeTool({ kind2: 'CONFIRM', status, requiresAction: false })
       expect(isReadOnlyCard(part)).toBe(false)
-      expect(readOnlyDefaultExpanded(part)).toBe(false)
+      expect(groupParts([part], 'm')[0]!.defaultExpanded).toBe(false)
     }
     const gate = makeTool({ kind2: 'CONFIRM', status: 'pending', requiresAction: true })
     expect(isReadOnlyCard(gate)).toBe(false)
