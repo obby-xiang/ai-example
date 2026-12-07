@@ -54,201 +54,194 @@ import java.util.List;
 @Component
 public class ToolResourceLocks {
 
-	/**
-	 * 抢锁结论（见类注"三态与降级"）。
-	 */
-	public enum LockOutcome {
+    /**
+     * 抢锁结论（见类注"三态与降级"）。
+     */
+    public enum LockOutcome {
 
-		/**
-		 * 拿到（含同 owner 重入）。
-		 */
-		ACQUIRED,
+        /**
+         * 拿到（含同 owner 重入）。
+         */
+        ACQUIRED,
 
-		/**
-		 * 被别人持有：调用方按 blocked/RESOURCE_LOCKED 结算，不执行。
-		 */
-		HELD_ELSEWHERE,
+        /**
+         * 被别人持有：调用方按 blocked/RESOURCE_LOCKED 结算，不执行。
+         */
+        HELD_ELSEWHERE,
 
-		/**
-		 * 设施不可用：调用方必须失败关闭，留 WARN。
-		 */
-		UNAVAILABLE,
+        /**
+         * 设施不可用：调用方必须失败关闭，留 WARN。
+         */
+        UNAVAILABLE,
 
-		/**
-		 * 未启用 / 无可锁目标：整段跳过。
-		 */
-		DISABLED
+        /**
+         * 未启用 / 无可锁目标：整段跳过。
+         */
+        DISABLED
 
-	}
+    }
 
-	/**
-	 * 一次抢锁的句柄（{@code try-with-resources} 或 finally 关闭）。
-	 *
-	 * @param outcome 结论
-	 * @param created 本次<b>创建</b>的租约（只有它们有释放权；重入的那把不在其中）
-	 * @param facility 归还时用的设施（{@code DISABLED}/{@code UNAVAILABLE} 为 null）
-	 */
-	public record LockHandle(LockOutcome outcome, List<Lease> created, ToolResourceLocks facility)
-			implements AutoCloseable {
+    /**
+     * 一次抢锁的句柄（{@code try-with-resources} 或 finally 关闭）。
+     *
+     * @param outcome  结论
+     * @param created  本次<b>创建</b>的租约（只有它们有释放权；重入的那把不在其中）
+     * @param facility 归还时用的设施（{@code DISABLED}/{@code UNAVAILABLE} 为 null）
+     */
+    public record LockHandle(LockOutcome outcome, List<Lease> created, ToolResourceLocks facility)
+            implements AutoCloseable {
 
-		/**
-		 * 无需释放的空句柄。
-		 */
-		public static LockHandle none(LockOutcome outcome) {
-			return new LockHandle(outcome, List.of(), null);
-		}
+        /**
+         * 无需释放的空句柄。
+         */
+        public static LockHandle none(LockOutcome outcome) {
+            return new LockHandle(outcome, List.of(), null);
+        }
 
-		/**
-		 * 是否被别人持有（调用方据此走 blocked）。
-		 */
-		@JsonIgnore
-		public boolean isHeldElsewhere() {
-			return this.outcome == LockOutcome.HELD_ELSEWHERE;
-		}
+        /**
+         * 是否被别人持有（调用方据此走 blocked）。
+         */
+        @JsonIgnore
+        public boolean isHeldElsewhere() {
+            return this.outcome == LockOutcome.HELD_ELSEWHERE;
+        }
 
-		@Override
-		public void close() {
-			if (this.facility != null) {
-				this.facility.release(this.created);
-			}
-		}
+        @Override
+        public void close() {
+            if (this.facility != null) {
+                this.facility.release(this.created);
+            }
+        }
 
-	}
+    }
 
-	private final LeaseService leaseService;
+    private final LeaseService leaseService;
 
-	private final AiProperties properties;
+    private final AiProperties properties;
 
-	@Autowired
-	public ToolResourceLocks(LeaseService leaseService, AiProperties properties) {
-		this.leaseService = leaseService;
-		this.properties = properties;
-	}
+    @Autowired
+    public ToolResourceLocks(LeaseService leaseService, AiProperties properties) {
+        this.leaseService = leaseService;
+        this.properties = properties;
+    }
 
-	/**
-	 * 是否启用资源互斥（{@code app.ai.lock.enabled}）。
-	 */
-	public boolean isEnabled() {
-		return this.properties.getLock().isEnabled();
-	}
+    /**
+     * 是否启用资源互斥（{@code app.ai.lock.enabled}）。
+     */
+    public boolean isEnabled() {
+        return this.properties.getLock().isEnabled();
+    }
 
-	/**
-	 * 该工具是否走资源互斥（四个作业发起工具：它们以 taskId 定位一个可锁的业务对象）。
-	 */
-	public static boolean isSupported(String toolName) {
-		return ToolTargetResolver.jobTypeOf(toolName) != null;
-	}
+    /**
+     * 该工具是否走资源互斥（四个作业发起工具：它们以 taskId 定位一个可锁的业务对象）。
+     */
+    public static boolean isSupported(String toolName) {
+        return ToolTargetResolver.jobTypeOf(toolName) != null;
+    }
 
-	/**
-	 * 抢任务级 + 作业级两把锁（固定顺序）。
-	 *
-	 * @param taskId 目标任务（&gt; 0；调用方已由 {@link ToolTargetResolver} 校验过）
-	 * @param jobType 作业类型（{@code EXPORT}/{@code PRECHECK}/{@code IMPORT}/{@code PUBLISH}）
-	 * @param owner 持有者（{@code instanceId:runId:toolCallId}）—— 同一实例内的不同调用也是不同 owner
-	 */
-	public LockHandle acquire(long taskId, String jobType, String owner) {
-		if (!isEnabled()) {
-			return LockHandle.none(LockOutcome.DISABLED);
-		}
-		if (this.leaseService == null) {
-			if (log.isDebugEnabled()) log.debug("resource lock facility not wired; using explicit local-only legacy mode taskId={} job={} owner={}", taskId, jobType, owner);
-			return LockHandle.none(LockOutcome.DISABLED);
-		}
-		Duration ttl = this.properties.getLease().getResourceTtl();
-		List<Lease> created = new ArrayList<>(2);
-		boolean degraded = false;
-		// ① 任务级
-		AcquireResult taskLock = acquireQuietly(LeaseKeys.task(taskId), ttl, owner);
-		if (taskLock != null && taskLock.outcome() == AcquireOutcome.HELD_ELSEWHERE) {
-			return LockHandle.none(LockOutcome.HELD_ELSEWHERE);
-		}
-		if (taskLock == null || taskLock.outcome() == AcquireOutcome.UNAVAILABLE
-				|| taskLock.outcome() == AcquireOutcome.ACQUIRED && taskLock.lease() == null) {
-			degraded = true;
-		}
-		else if (taskLock.created()) {
-			created.add(taskLock.lease());
-		}
-		// ② 作业级（同一任务上不同类型的作业可以并行）
-		if (StringUtils.isNotBlank(jobType)) {
-			AcquireResult jobLock = acquireQuietly(LeaseKeys.job(taskId, jobType), ttl, owner);
-			if (jobLock != null && jobLock.outcome() == AcquireOutcome.HELD_ELSEWHERE) {
-				// 被拒就不该白占任务级锁：就地归还本次创建的那把
-				release(created);
-				return LockHandle.none(LockOutcome.HELD_ELSEWHERE);
-			}
-			if (jobLock == null || jobLock.outcome() == AcquireOutcome.UNAVAILABLE
-					|| jobLock.outcome() == AcquireOutcome.ACQUIRED && jobLock.lease() == null) {
-				degraded = true;
-			}
-			else if (jobLock.created()) {
-				created.add(jobLock.lease());
-			}
-		}
-		if (degraded) {
-			release(created);
-			log.warn("resource lock facility unavailable; refusing execution taskId={} job={} owner={}", taskId, jobType, owner);
-			return LockHandle.none(LockOutcome.UNAVAILABLE);
-		}
-		return new LockHandle(LockOutcome.ACQUIRED, List.copyOf(created), this);
-	}
+    /**
+     * 抢任务级 + 作业级两把锁（固定顺序）。
+     *
+     * @param taskId  目标任务（&gt; 0；调用方已由 {@link ToolTargetResolver} 校验过）
+     * @param jobType 作业类型（{@code EXPORT}/{@code PRECHECK}/{@code IMPORT}/{@code PUBLISH}）
+     * @param owner   持有者（{@code instanceId:runId:toolCallId}）—— 同一实例内的不同调用也是不同 owner
+     */
+    public LockHandle acquire(long taskId, String jobType, String owner) {
+        if (!isEnabled()) {
+            return LockHandle.none(LockOutcome.DISABLED);
+        }
+        Duration ttl = this.properties.getLease().getResourceTtl();
+        List<Lease> created = new ArrayList<>(2);
+        boolean degraded = false;
+        // ① 任务级
+        AcquireResult taskLock = acquireQuietly(LeaseKeys.task(taskId), ttl, owner);
+        if (taskLock != null && taskLock.outcome() == AcquireOutcome.HELD_ELSEWHERE) {
+            return LockHandle.none(LockOutcome.HELD_ELSEWHERE);
+        }
+        if (taskLock == null || taskLock.outcome() == AcquireOutcome.UNAVAILABLE
+                || taskLock.outcome() == AcquireOutcome.ACQUIRED && taskLock.lease() == null) {
+            degraded = true;
+        } else if (taskLock.created()) {
+            created.add(taskLock.lease());
+        }
+        // ② 作业级（同一任务上不同类型的作业可以并行）
+        if (StringUtils.isNotBlank(jobType)) {
+            AcquireResult jobLock = acquireQuietly(LeaseKeys.job(taskId, jobType), ttl, owner);
+            if (jobLock != null && jobLock.outcome() == AcquireOutcome.HELD_ELSEWHERE) {
+                // 被拒就不该白占任务级锁：就地归还本次创建的那把
+                release(created);
+                return LockHandle.none(LockOutcome.HELD_ELSEWHERE);
+            }
+            if (jobLock == null || jobLock.outcome() == AcquireOutcome.UNAVAILABLE
+                    || jobLock.outcome() == AcquireOutcome.ACQUIRED && jobLock.lease() == null) {
+                degraded = true;
+            } else if (jobLock.created()) {
+                created.add(jobLock.lease());
+            }
+        }
+        if (degraded) {
+            release(created);
+            log.warn("resource lock facility unavailable; refusing execution taskId={} job={} owner={}", taskId, jobType, owner);
+            return LockHandle.none(LockOutcome.UNAVAILABLE);
+        }
+        return new LockHandle(LockOutcome.ACQUIRED, List.copyOf(created), this);
+    }
 
-	/**
-	 * 目标资源上是否还挂着锁（<b>只读</b>；对账器 {@code ToolUnknownReconciler} 的第三跳）。
-	 *
-	 * <p>不判 owner：对账问的是"这个任务上还有没有动作在进行"，而不是"是不是我"。
-	 */
-	public boolean isHeld(long taskId, String jobType) {
-		if (!isEnabled() || this.leaseService == null || taskId <= 0L) {
-			return false;
-		}
-		try {
-			if (this.leaseService.isHeld(LeaseKeys.task(taskId))) {
-				return true;
-			}
-			return StringUtils.isNotBlank(jobType) && this.leaseService.isHeld(LeaseKeys.job(taskId, jobType));
-		}
-		catch (RuntimeException ex) {
-			if (LogSampling.canAcquire("resource-lock-read-probe")) {
-				log.warn("resource lock read-only probe failed taskId={} job={}", taskId, jobType, ex);
-			}
-			return false;
-		}
-	}
+    /**
+     * 目标资源上是否还挂着锁（<b>只读</b>；对账器 {@code ToolUnknownReconciler} 的第三跳）。
+     *
+     * <p>不判 owner：对账问的是"这个任务上还有没有动作在进行"，而不是"是不是我"。
+     */
+    public boolean isHeld(long taskId, String jobType) {
+        if (!isEnabled() || taskId <= 0L) {
+            return false;
+        }
+        try {
+            if (this.leaseService.isHeld(LeaseKeys.task(taskId))) {
+                return true;
+            }
+            return StringUtils.isNotBlank(jobType) && this.leaseService.isHeld(LeaseKeys.job(taskId, jobType));
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("resource-lock-read-probe")) {
+                log.warn("resource lock read-only probe failed taskId={} job={}", taskId, jobType, ex);
+            }
+            return false;
+        }
+    }
 
-	/**
-	 * 归还本句柄创建的锁（反向：先作业级、后任务级；只放自己创建的那一任）。
-	 */
-	void release(List<Lease> created) {
-		if (CollectionUtils.isEmpty(created) || this.leaseService == null) {
-			return;
-		}
-		for (int i = created.size() - 1; i >= 0; i--) {
-			Lease lease = created.get(i);
-			try {
-				if (!this.leaseService.isReleased(lease)) {
-					if (log.isDebugEnabled()) log.debug("resource lock release missed (expired or owner changed) key={} epoch={}", lease.key(), lease.epoch());
-				}
-			}
-			catch (RuntimeException ex) {
-				if (LogSampling.canAcquire("resource-lock-release")) {
-					log.warn("failed to release resource lock (clears itself at TTL) key={}", lease.key(), ex);
-				}
-			}
-		}
-	}
+    /**
+     * 归还本句柄创建的锁（反向：先作业级、后任务级；只放自己创建的那一任）。
+     */
+    void release(List<Lease> created) {
+        if (CollectionUtils.isEmpty(created)) {
+            return;
+        }
+        for (int i = created.size() - 1; i >= 0; i--) {
+            Lease lease = created.get(i);
+            try {
+                if (!this.leaseService.isReleased(lease)) {
+                    if (log.isDebugEnabled()) {
+                        log.debug("resource lock release missed (expired or owner changed) key={} epoch={}", lease.key(), lease.epoch());
+                    }
+                }
+            } catch (RuntimeException ex) {
+                if (LogSampling.canAcquire("resource-lock-release")) {
+                    log.warn("failed to release resource lock (clears itself at TTL) key={}", lease.key(), ex);
+                }
+            }
+        }
+    }
 
-	/**
-	 * 抢一把；设施异常一律折算成 {@code UNAVAILABLE}（调用方失败关闭）。
-	 */
-	private AcquireResult acquireQuietly(String key, Duration ttl, String owner) {
-		try {
-			return this.leaseService.acquire(key, ttl, owner);
-		}
-		catch (RuntimeException ex) {
-			log.warn("resource lock acquisition failed; refusing execution key={} owner={}", key, owner, ex);
-			return null;
-		}
-	}
+    /**
+     * 抢一把；设施异常一律折算成 {@code UNAVAILABLE}（调用方失败关闭）。
+     */
+    private AcquireResult acquireQuietly(String key, Duration ttl, String owner) {
+        try {
+            return this.leaseService.acquire(key, ttl, owner);
+        } catch (RuntimeException ex) {
+            log.warn("resource lock acquisition failed; refusing execution key={} owner={}", key, owner, ex);
+            return null;
+        }
+    }
 
 }

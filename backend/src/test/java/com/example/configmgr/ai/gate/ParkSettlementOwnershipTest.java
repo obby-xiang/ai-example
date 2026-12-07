@@ -180,7 +180,7 @@ class ParkSettlementOwnershipTest {
 		this.gateA = new ConfirmGate(this.store, registryA, this.properties, this.cancellations, this.beacon,
 				List.of(), this.resumeProvider, Runnable::run);
 		this.gateA.setSettlementObservationStore(this.observations);
-		this.managerA = new SpToolCallingManager(this.store, registryA, this.gateA, this.toolRegistry, this.codec,
+		this.managerA = SpToolCallingManagerTestFactory.create(this.store, registryA, this.gateA, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
 		this.managerA.setSettlementObservationStore(this.observations);
 		// 实例 B：共享同一份 store，但<b>没有</b> A 的进程内闸门 —— 与真实跨实例同形

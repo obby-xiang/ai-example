@@ -120,7 +120,7 @@ class GenerativeFormGateTest {
 	/** 前端通道的等待入口做成桩：本类关心的是"闸门放行与否"，不是挂起等待本身。 */
 	private final ConfirmGate gateForSuspension = mock(ConfirmGate.class);
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry,
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry,
 			this.gateForSuspension, this.toolRegistry, this.codec, this.beacon, this.cancellations,
 			new ToolResultLimiter(this.properties), List.of(this.guard));
 

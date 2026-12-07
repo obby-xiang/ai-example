@@ -120,7 +120,7 @@ class FrontendGuardPreSuspendTest {
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of(), provider, Runnable::run, null, (ConfirmGate.RetryScheduler) null);
-		return new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry,
+		return SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry,
 				mock(MessageJsonCodec.class), this.beacon, this.cancellations,
 				new ToolResultLimiter(this.properties), List.of(guard));
 	}

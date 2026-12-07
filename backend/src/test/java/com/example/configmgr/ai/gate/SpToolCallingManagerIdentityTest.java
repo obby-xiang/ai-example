@@ -76,7 +76,7 @@ class SpToolCallingManagerIdentityTest {
 
 	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of(), null, null, null,
-			null, this.properties) {
+			null, this.properties, null) {
 
 		@Override
 		String delegateSingle(Prompt prompt, PendingToolCall pending) {

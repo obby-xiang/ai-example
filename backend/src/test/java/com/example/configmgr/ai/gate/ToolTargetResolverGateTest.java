@@ -91,7 +91,7 @@ class ToolTargetResolverGateTest {
 
 	private final ToolTargetResolver resolver = new ToolTargetResolver(this.tasks);
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 			List.of(), null, null, this.resolver, null);
 

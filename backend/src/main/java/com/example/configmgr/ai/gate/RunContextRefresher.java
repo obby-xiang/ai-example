@@ -152,22 +152,9 @@ public class RunContextRefresher {
         return TOOL_NAVIGATE.equals(toolName) || TOOL_CREATE_TASK.equals(toolName);
     }
 
-    public static boolean supports(String toolName) {
-        return isSupported(toolName);
-    }
-
     public static boolean hasExportFilterDraftWriteFailure(AiContext context) {
         return context != null && context.getExtra() != null
                 && Boolean.TRUE.equals(context.getExtra().get(EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED));
-    }
-
-    /**
-     * 按一条<b>已结算</b>工具结果算下一份运行上下文（不带 runId 的兼容入口）。
-     *
-     * @see #next(String, AiContext, PendingToolCall)
-     */
-    public Optional<AiContext> next(AiContext current, PendingToolCall settled) {
-        return next(null, current, settled);
     }
 
     /**
@@ -181,7 +168,7 @@ public class RunContextRefresher {
      * @throws IllegalStateException 权威任务读不到/读取失败（调用方必须保留旧上下文）
      */
     public Optional<AiContext> next(String runId, AiContext current, PendingToolCall settled) {
-        if (settled == null || !supports(settled.getName())) {
+        if (settled == null || !isSupported(settled.getName())) {
             return Optional.empty();
         }
         // 已结算 + 成功，二者缺一不可：只有"前端真的做了/后端真的建了"才是页面事实
@@ -203,7 +190,7 @@ public class RunContextRefresher {
      * {@code taskType / step / taskStatus}（页面与 extra 不动）。
      *
      * <p><b>为什么必须有</b>：挂起期内用户可以在向导里手动改步骤/状态；而续跑批里可能没有任何
-     * {@code navigate_to / create_task} 结算（{@link #supports} 全不命中）
+     * {@code navigate_to / create_task} 结算（{@link #isSupported(String)} 全不命中）
      * ⇒ 批间刷新什么都不做，下一跳永远带挂起那一刻的旧步骤。调用方（{@code ResumeService}）
      * 只在<b>交棒前</b>用它，批内判定用的上下文仍冻结在批首。
      *

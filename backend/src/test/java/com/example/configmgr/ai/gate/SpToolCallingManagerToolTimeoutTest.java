@@ -98,7 +98,7 @@ class SpToolCallingManagerToolTimeoutTest {
 	/** 执行替身：慢工具睡 5s（可被 interrupt 打断），快工具立即返回。 */
 	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of(), null, null, null,
-			null, this.properties) {
+			null, this.properties, null) {
 
 		@Override
 		String delegateSingle(Prompt prompt, PendingToolCall pending) {

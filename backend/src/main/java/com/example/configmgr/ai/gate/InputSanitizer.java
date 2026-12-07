@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import java.text.Normalizer;
 
 /**
- * 用户输入归一化（安全防护专项批① §5.1 #2；{@code 调研-AI输入输出安全防护业界惯例} §4.5）。
+ * 用户输入归一化（{@code 调研-AI输入输出安全防护业界惯例} §4.5）。
  *
  * <h2>做什么</h2>
  * <ol>
@@ -28,7 +28,7 @@ import java.text.Normalizer;
  * 归一 = 一个不动点：{@code sanitize(sanitize(x)) == sanitize(x)}。实现为此做了收敛循环
  * （剥字符可能让原本被隔开的基字符与组合符相邻，从而产生新的可组合序列，需要再归一一次）。
  *
- * <h2>作用域与 fail-closed 边界（复审 M3 登记，2026-10-21；N5 扩展，2026-10-27）</h2>
+ * <h2>作用域与 fail-closed 边界</h2>
  * 本类处理的是<b>自由文本</b>：{@code /chat} 的 {@code message} 与 {@code /confirm} 的 {@code reason}。
  * {@code AiChatRequest.context} 的各字段
  * （{@code page} / {@code taskType} / {@code step} / {@code taskId} / {@code extra}）<b>不经过</b>本类 ——
@@ -42,100 +42,92 @@ import java.text.Normalizer;
  * 否则本类提供的"编码平整"会被 {@code context} 这条侧路绕过。
  *
  * <p>
- * 入口覆盖现状：{@code /confirm} 的 {@code reason} 已在入口复用本类 —— 1024 长度闸本就在，
- * 缺的只是归一化；N5 起<b>先归一化、再按归一后的文本量长度</b>，落进 pending 与回灌模型的
- * 也是归一后的那份（空 / 纯不可见文本按 null 交给确认门，沿用其默认文案）。
- * {@code /frontend-tool-result} 的载荷仍<b>没有</b>归一化（复审 M4，留防护批②③）——
+ * 入口覆盖现状：{@code /confirm} 的 {@code reason} 在入口复用本类，<b>先归一化、再按归一后的
+ * 文本量长度</b>，落进 pending 与回灌模型的也是归一后的那份（空 / 纯不可见文本按 null 交给确认门，
+ * 沿用其默认文案）。{@code /frontend-tool-result} 的载荷仍<b>没有</b>归一化，
  * 本类的存在不代表全入口已受控。
  */
 @Component
 public class InputSanitizer {
 
-	/**
-	 * 收敛循环上限：剥字符 + NFKC 的实际收敛轮数是 1–2，3 只作防死循环的上界。
-	 */
-	private static final int MAX_PASSES = 3;
+    /**
+     * 收敛循环上限：剥字符 + NFKC 的实际收敛轮数是 1–2，3 只作防死循环的上界。
+     */
+    private static final int MAX_PASSES = 3;
 
-	/**
-	 * 归一结果：{@code text} 是唯一下游可见的产物，其余字段只用于日志与观测（不含原文）。
-	 *
-	 * @param rewritten {@code text} 是否与原文不同（剥字符、NFKC 替换任一即 true ——
-	 * 注意 NFKC 可能是<b>等长</b>替换，故不能只看长度）
-	 */
-	public record Result(String text, int originalLength, int removedFormat, int removedControl, boolean rewritten) {
+    /**
+     * 归一结果：{@code text} 是唯一下游可见的产物，其余字段只用于日志与观测（不含原文）。
+     *
+     * @param rewritten {@code text} 是否与原文不同（剥字符、NFKC 替换任一即 true ——
+     *                  注意 NFKC 可能是<b>等长</b>替换，故不能只看长度）
+     */
+    public record Result(String text, int originalLength, int removedFormat, int removedControl, boolean rewritten) {
 
-		/**
-		 * 内容是否被改动。
-		 */
-		@JsonIgnore
-		public boolean isChanged() {
-			return this.rewritten;
-		}
+        /**
+         * 内容是否被改动。
+         */
+        @JsonIgnore
+        public boolean isChanged() {
+            return this.rewritten;
+        }
 
-		@JsonIgnore
-		public boolean changed() {
-			return isChanged();
-		}
+        /**
+         * 归一前后的字符数差（负数 = 变短）。
+         */
+        public int lengthDelta() {
+            return this.text.length() - this.originalLength;
+        }
 
-		/**
-		 * 归一前后的字符数差（负数 = 变短）。
-		 */
-		public int lengthDelta() {
-			return this.text.length() - this.originalLength;
-		}
+    }
 
-	}
+    /**
+     * 归一 {@code raw}（{@code null} 按空串处理；空串原样返回，不建对象）。
+     */
+    public Result sanitize(String raw) {
+        if (raw == null) {
+            return new Result("", 0, 0, 0, false);
+        }
+        int removedFormat = 0;
+        int removedControl = 0;
+        String current = raw;
+        for (int pass = 0; pass < MAX_PASSES; pass++) {
+            int[] counts = new int[2];
+            String stripped = stripInvisible(current, counts);
+            removedFormat += counts[0];
+            removedControl += counts[1];
+            String normalized = Normalizer.normalize(stripped, Normalizer.Form.NFKC);
+            boolean stable = normalized.equals(current);
+            current = normalized;
+            if (stable) {
+                break;
+            }
+        }
+        return new Result(current, raw.length(), removedFormat, removedControl, !current.equals(raw));
+    }
 
-	/**
-	 * 归一 {@code raw}（{@code null} 按空串处理；空串原样返回，不建对象）。
-	 */
-	public Result sanitize(String raw) {
-		if (raw == null) {
-			return new Result("", 0, 0, 0, false);
-		}
-		int removedFormat = 0;
-		int removedControl = 0;
-		String current = raw;
-		for (int pass = 0; pass < MAX_PASSES; pass++) {
-			int[] counts = new int[2];
-			String stripped = stripInvisible(current, counts);
-			removedFormat += counts[0];
-			removedControl += counts[1];
-			String normalized = Normalizer.normalize(stripped, Normalizer.Form.NFKC);
-			boolean stable = normalized.equals(current);
-			current = normalized;
-			if (stable) {
-				break;
-			}
-		}
-		return new Result(current, raw.length(), removedFormat, removedControl, !current.equals(raw));
-	}
-
-	/**
-	 * 单趟剥离：按<b>码点</b>遍历（{@code Character.getType(int)}），故合法的增补平面字符
-	 * （emoji 等代理对）原样保留，只有<b>孤立</b>代理项会被当作垃圾剥掉。
-	 *
-	 * @param counts 出参：{@code [0]} = 剥离的格式/孤立代理字符数，{@code [1]} = 剥离的控制字符数
-	 */
-	private static String stripInvisible(String text, int[] counts) {
-		StringBuilder out = new StringBuilder(text.length());
-		for (int i = 0; i < text.length();) {
-			int codePoint = text.codePointAt(i);
-			int type = Character.getType(codePoint);
-			boolean format = type == Character.FORMAT || type == Character.SURROGATE;
-			boolean control = type == Character.CONTROL && codePoint != '\n' && codePoint != '\t';
-			if (format) {
-				counts[0]++;
-			}
-			else if (control) {
-				counts[1]++;
-			}
-			else {
-				out.appendCodePoint(codePoint);
-			}
-			i += Character.charCount(codePoint);
-		}
-		return out.toString();
-	}
+    /**
+     * 单趟剥离：按<b>码点</b>遍历（{@code Character.getType(int)}），故合法的增补平面字符
+     * （emoji 等代理对）原样保留，只有<b>孤立</b>代理项会被当作垃圾剥掉。
+     *
+     * @param counts 出参：{@code [0]} = 剥离的格式/孤立代理字符数，{@code [1]} = 剥离的控制字符数
+     */
+    private static String stripInvisible(String text, int[] counts) {
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); ) {
+            int codePoint = text.codePointAt(i);
+            int type = Character.getType(codePoint);
+            boolean format = type == Character.FORMAT || type == Character.SURROGATE;
+            boolean control = type == Character.CONTROL && codePoint != '\n' && codePoint != '\t';
+            if (format) {
+                counts[0]++;
+            } else if (control) {
+                counts[1]++;
+            } else {
+                out.appendCodePoint(codePoint);
+            }
+            i += Character.charCount(codePoint);
+        }
+        return out.toString();
+    }
 
 }

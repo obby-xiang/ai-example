@@ -175,7 +175,7 @@ class ParkSettlementAuditTest {
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of(), this.resumeProvider, Runnable::run);
 		this.gate.setSettlementObservationStore(this.observations);
-		this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
+		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
 		this.manager.setSettlementObservationStore(this.observations);
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService, this.manager,

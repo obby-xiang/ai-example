@@ -73,7 +73,7 @@ class SuspendDisconnectGateTest {
 	private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
 			this.beacon, List.of());
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
 			this.toolRegistry, mock(MessageJsonCodec.class), this.beacon, this.cancellations,
 			new ToolResultLimiter(new AiProperties()), List.of());
 

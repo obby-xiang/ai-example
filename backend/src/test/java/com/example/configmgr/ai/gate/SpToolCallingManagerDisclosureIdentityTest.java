@@ -90,7 +90,7 @@ class SpToolCallingManagerDisclosureIdentityTest {
 		this.toolContext.registerBean(ToolRegistry.class);
 		this.toolContext.refresh();
 		this.toolRegistry = this.toolContext.getBean(ToolRegistry.class);
-		this.manager = new SpToolCallingManager(this.store, this.registry, mock(ConfirmGate.class), this.toolRegistry,
+		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, mock(ConfirmGate.class), this.toolRegistry,
 				this.codec, new ToolActivityBeacon(), mock(CancellationRegistry.class),
 				new ToolResultLimiter(this.properties), List.of());
 	}

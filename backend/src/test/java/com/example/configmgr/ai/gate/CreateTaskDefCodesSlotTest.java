@@ -59,7 +59,7 @@ class CreateTaskDefCodesSlotTest {
 				task(TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE)));
 
 		// ── 上半：用户本轮明确"货币字典" ⇒ 模型在 create_task 里给出结构化候选 ──
-		AiContext withDefs = this.refresher.next(AiContext.empty(),
+		AiContext withDefs = this.refresher.next(null, AiContext.empty(),
 				settledCreateTask("{\"defCodes\":[\"CURRENCY\"]}")).orElseThrow();
 
 		assertThat(TaskSlots.fromExtra(withDefs.getExtra()).defCodes())
@@ -74,7 +74,7 @@ class CreateTaskDefCodesSlotTest {
 		assertThat(blocked.render()).contains("CURRENCY").contains("宿主的配置选择卡");
 
 		// ── 下半：用户没提配置 ⇒ 没有候选，表单照常可用（宿主只弹一次） ──
-		AiContext withoutDefs = this.refresher.next(AiContext.empty(),
+		AiContext withoutDefs = this.refresher.next(null, AiContext.empty(),
 				settledCreateTask("{}")).orElseThrow();
 
 		assertThat(TaskSlots.fromExtra(withoutDefs.getExtra()).hasDefCodes())
@@ -92,7 +92,7 @@ class CreateTaskDefCodesSlotTest {
 		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of(), false, true).toMap());
 		AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", extra);
 
-		AiContext next = this.refresher.next(current,
+		AiContext next = this.refresher.next(null, current,
 				settledCreateTask("{\"defCodes\":[\"CURRENCY\"]}")).orElseThrow();
 
 		TaskSlots slots = TaskSlots.fromExtra(next.getExtra());
@@ -110,7 +110,7 @@ class CreateTaskDefCodesSlotTest {
 		when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(persisted));
 		AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
 
-		AiContext next = this.refresher.next(current,
+		AiContext next = this.refresher.next(null, current,
 				settledCreateTask("{\"defCodes\":[\"ROLE_DICT\"]}")).orElseThrow();
 
 		assertThat(TaskSlots.fromExtra(next.getExtra()).defCodes())

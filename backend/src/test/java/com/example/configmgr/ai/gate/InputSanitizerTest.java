@@ -54,7 +54,7 @@ class InputSanitizerTest {
 		InputSanitizer.Result result = this.sanitizer.sanitize(raw);
 
 		assertThat(result.text()).as("汉字与增补平面字符（emoji 代理对）原样保留").isEqualTo(raw);
-		assertThat(result.changed()).as("未改动 ⇒ 不触发 INFO 日志").isFalse();
+		assertThat(result.isChanged()).as("未改动 ⇒ 不触发 INFO 日志").isFalse();
 		assertThat(result.lengthDelta()).isZero();
 	}
 
@@ -105,7 +105,7 @@ class InputSanitizerTest {
 		InputSanitizer.Result result = this.sanitizer.sanitize(null);
 
 		assertThat(result.text()).isEmpty();
-		assertThat(result.changed()).isFalse();
+		assertThat(result.isChanged()).isFalse();
 	}
 
 }

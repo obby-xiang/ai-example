@@ -131,8 +131,9 @@ class ParkedFrontendExpiryIdentityTest {
 		ConfirmGate.RetryScheduler retryScheduler = identityLessScheduler();
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of(), provider, Runnable::run, null, retryScheduler);
-		SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry,
-				this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
+		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate,
+				this.toolRegistry, this.codec, this.beacon, this.cancellations,
+				new ToolResultLimiter(this.properties), List.of());
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 				RECORD_IDENTITY.userId())) {
@@ -207,7 +208,7 @@ class ParkedFrontendExpiryIdentityTest {
 			};
 			ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
 					this.beacon, List.of(), provider, Runnable::run, null, retryScheduler);
-			SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, gate,
+			SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate,
 					this.toolRegistry, this.codec, this.beacon, this.cancellations,
 					new ToolResultLimiter(this.properties), List.of());
 

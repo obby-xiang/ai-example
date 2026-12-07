@@ -82,7 +82,8 @@ class SpToolCallingManagerStepLimitTest {
 	private final List<String> executed = new ArrayList<>();
 
 	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
-			this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of()) {
+			this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of(),
+			null, null, null, null, new AiProperties(), null) {
 
 		@Override
 		String delegateSingle(Prompt prompt, PendingToolCall pending) {

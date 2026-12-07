@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -75,7 +76,7 @@ class ResumeKindApprovalTest {
 	private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
 			mock(com.example.configmgr.ai.run.ToolActivityBeacon.class), List.of());
 
-	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
+	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, mock(com.example.configmgr.ai.run.ToolActivityBeacon.class),
 			this.cancellations, new ToolResultLimiter(this.properties), List.of());
 

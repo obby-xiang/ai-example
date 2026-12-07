@@ -218,7 +218,7 @@ class ConfirmGateResolvedSkipTest {
 		when(tools.channelOf("start_export")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(tools.riskOf("start_export")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(tools.channelOf("generative_form")).thenReturn(ToolMeta.Channel.FRONTEND);
-		return new SpToolCallingManager(this.store, this.registry, this.gate, tools, mock(MessageJsonCodec.class),
+		return SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, tools, mock(MessageJsonCodec.class),
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
 	}
 

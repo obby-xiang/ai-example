@@ -135,7 +135,7 @@ class HumanWaitParkTest {
 		java.util.concurrent.Executor syncTrigger = Runnable::run;
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of(), provider, syncTrigger, null, ToolExecutionExecutors.retryScheduler());
-		this.manager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry,
+		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry,
 				mock(MessageJsonCodec.class), this.beacon, this.cancellations,
 				new ToolResultLimiter(this.properties), List.of(),
 				null, null, null, null, this.properties, ToolExecutionExecutors.identityPropagating());

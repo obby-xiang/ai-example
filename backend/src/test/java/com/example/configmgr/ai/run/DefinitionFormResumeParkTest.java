@@ -14,6 +14,7 @@ import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.gate.ToolPreflightServiceTestFactory;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
@@ -799,7 +800,7 @@ class DefinitionFormResumeParkTest {
 
 	private void installRealExportStartForm() {
 		JobService jobService = mock(JobService.class);
-		ToolPreflightService preflight = new ToolPreflightService(jobService, mock(TaskFileRepository.class),
+		ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService, mock(TaskFileRepository.class),
 				mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
 		ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
 		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
