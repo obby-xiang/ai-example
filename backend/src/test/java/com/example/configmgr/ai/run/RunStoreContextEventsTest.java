@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.context.ContextState;
 import com.example.configmgr.ai.context.RedisContextStateStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -81,6 +83,16 @@ class RunStoreContextEventsTest {
 			assertThat(events.get(0)).containsEntry("eventId", "r:c1");
 			verify(this.listOps).range(anyString(), eq(0L), eq(199L));
 		}
+	}
+
+	@Test
+	void pendingCompactionRejectsNullComponentsBeforeRedis() {
+		assertThatThrownBy(() -> this.store.commitCompaction("s-1", "c-1", ContextState.EMPTY, null, Map.of()))
+			.isInstanceOf(NullPointerException.class)
+			.hasMessageContaining("ledgerEvents must not be null");
+		assertThatThrownBy(() -> this.store.commitCompaction("s-1", "c-1", ContextState.EMPTY, List.of(), null))
+			.isInstanceOf(NullPointerException.class)
+			.hasMessageContaining("event must not be null");
 	}
 
 }

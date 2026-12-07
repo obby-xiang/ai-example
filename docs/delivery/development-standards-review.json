@@ -31092,6 +31092,96 @@
           "reason": "K3 顶部最终复核 APPROVED，原 ExcerptGuard 注释阻断闭合；DeepSeek 复审通过；15 个直接测试证据沿用，未重跑；最终 diff 与 ai-B06.diff SHA256 一致；backend test-compile exit 0；真实服务/Redis/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ebdb60eceac630a2cc9c07bc24b6f5d87cfa39fe7bc790ed9682e263a78bb824",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B05 的 10 个生产 Java：ContextSummaryClient 对 ExecutionException 的 cause 为 Error 时原样传播，其他未知 Throwable 才包装 AI_SUMMARY_UNAVAILABLE，关闭路径明确 2 秒等待后再取消（不改用 Guava 以保留等满语义）；SystemMessages 对 null leading/body/reattach 归一为 0/空列表且正常引用/子列表视图不变；RollingSummarizer 摘要失败按固定类别采样 WARN 且仍返回 summary_failed，不吞 Error；RedisContextStateStore 的 PendingCompaction 改用 Spring @NonNull + Objects.requireNonNull，ledgerEvents/event 在触达 Redis 前 fail-fast，两处读取/touch 日志采样只写 sessionId 不泄露完整 key，Lua/key/TTL/CAS/JSON/上限未变；MemoryWindow 仅 import 简化，HardTrim/ConversationTurns/ToolResultClearing 仅注释清理且裁剪/pin/HITL/活跃 run 保护未变；CompactionFuse/ContextTrigger 仅去批次标签。10 个生产 Java 已 IDEA Reformat（Lua 文本块内 Tab 保留），与格式化前比较仅空白/换行；K3.1 Pro 终审 APPROVED；3 个直接测试证据沿用，未重跑；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 Redis/Cluster/模型/停机 NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:57:22+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 复审 + K3.1 Pro 终审 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除类注批次标记；三态、冷却、失败计数与 onSuccess/onFailure/halfOpen 逻辑未变。IDEA Reformat 仅 Tab→空格。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Error cause 原样传播、其他 Throwable 包装固定 message 且保留 cause；2 秒 shutdown/await/shutdownNow、队列 Future 取消、中断恢复与 queued/active 摘要未变；Javadoc 准确说明不改用 Guava 的原因。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅类注去批次标记；阈值、预留、滞回与兼容别名未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅类注去批次标记；Turn 切分、活跃 run/HITL 保护未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅类注去批次标记；L3 连续可裁前缀与 SYSTEM/摘要/pin 保护未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增 IntPredicate/ToIntFunction import 替换 FQN；token/条数双预算、摘要固定、SYSTEM 复位与整轮淘汰未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 PendingCompaction 组件改 Spring @NonNull，Objects.requireNonNull 在 writeState/Redis 前拒绝 null 并保持 List/Map 副本语义；读取与 TTL touch 失败按固定类别采样 WARN、只写 sessionId；Lua/key/TTL/CAS/JSON/20/200 上限未变。Lua 文本块内 Tab 为脚本内容，保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核摘要异常 WARN 采样使用异常对象，随后仍返回 changed=false/summary_failed；提示词、分块、合并与失败返回未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 leadingCount(null)=0、leading(null)=空列表、body/reattach 用 ObjectUtils.defaultIfNull 归一；正常非空 body 同引用/子列表视图与 system→body 顺序未变；未新增 addAll(null)。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释清理；不原地修改入参、pin/HITL/活跃 run 保护与 responses/metadata 复制重建未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；显式评估 Guava 关闭能力后因 2 秒等满语义不匹配而保留现有实现并在 Javadoc 说明，未复制库源码或新增同义工具；mapper 仍为 AiJsonUtils。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "RedisContextStateStore 使用 Spring @NonNull + Objects.requireNonNull；FQN 收敛为 import；未新增手写 getter/同义工具；10 个生产 Java 已 IDEA Reformat，格式化后仅空白/换行（Lua 文本块 Tab 属内容）。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "摘要失败与 Redis 读取/TTL touch 失败按固定类别采样 WARN，异常对象为最后参数；不输出完整 Redis key/租户段/上游响应体；fatal Error 原样传播不被包装成可重试失败。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；本次仅上下文摘要/状态存储与消息裁剪内部实现。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis key/前缀/TTL/20/200 上限/Lua/CAS 三态/JSON pending 与同槽语义未改；摘要线程池仍 4、2 秒关闭与取消路径未改；未新增数据库访问或模型并发；真实 Redis/Cluster/多实例/停机 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；SystemMessages/RollingSummarizer 文本拼接与边界未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3.1 Pro 终审 APPROVED；DeepSeek 复审通过；3 个直接测试证据沿用（ContextSummaryClientTest fatal Error、SystemPrefixPreservationTest null 入参、RunStoreContextEventsTest PendingCompaction null 组件），未重跑；backend test-compile exit 0；真实 Redis/Cluster/模型/Spring 停机 NOT_RUN。"
+        }
+      }
     }
   ]
 }

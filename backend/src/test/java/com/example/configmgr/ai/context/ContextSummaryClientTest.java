@@ -659,6 +659,22 @@ class ContextSummaryClientTest {
 		}
 	}
 
+	/** JVM 级错误不是"摘要不可用"：必须原样抛出，不能被包装成可重试的业务失败。 */
+	@Test
+	void fatalErrorFromModelCallIsRethrownAsIs() {
+		ContextSummaryClient client = new ContextSummaryClient(this.properties, (system, user, runtime) -> {
+			throw new AssertionError("fatal");
+		});
+		try {
+			assertThatThrownBy(() -> client.summarize("系统", "用户", TestProviderRuntime.runtime()))
+				.isInstanceOf(AssertionError.class)
+				.hasMessage("fatal");
+		}
+		finally {
+			client.close();
+		}
+	}
+
 	private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
 
 	/**

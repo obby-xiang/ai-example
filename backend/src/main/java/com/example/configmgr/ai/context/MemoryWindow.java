@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntPredicate;
+import java.util.function.ToIntFunction;
 
 /**
  * 记忆窗口（记忆窗口批）：<b>token 预算为主 + 条数兜底</b>。
@@ -229,8 +231,8 @@ public final class MemoryWindow {
      * @param measure   度量函数（token 或条数）
      * @param stillOver 该度量的越线判据
      */
-    private static Drop dropOldestTurns(List<Message> messages, java.util.function.ToIntFunction<List<Message>> measure,
-                                        java.util.function.IntPredicate stillOver, int floorMessages, Set<String> protectedRunIds) {
+    private static Drop dropOldestTurns(List<Message> messages, ToIntFunction<List<Message>> measure,
+                                        IntPredicate stillOver, int floorMessages, Set<String> protectedRunIds) {
         List<ConversationTurns.Segment> segments = ConversationTurns.split(messages);
         if (segments.size() <= 1) {
             return new Drop(messages, 0);
