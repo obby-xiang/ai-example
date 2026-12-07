@@ -33165,6 +33165,77 @@
           "reason": "新增规则强化独立审查的证据路径完整性：要求绝对路径、开始前核对目标 worktree、路径不一致时报告而非自行搜索，并规定路径错误结论无效；未改既有逐 hunk、NOT_RUN 与 append-only 门禁。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:34e337a124791dbc13edc361254504a12835efc6953dbd17170679846140041e",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B15 的 4 个生产文件 + 1 个测试（原 9 hunks / +86−3，SHA-256 aff6b083…）：Job 为 14 个字段、JobItem 为 6 个字段、ValidationIssue 为 8 个字段增加显式同名 @JsonProperty，字段名与既有隐式 Jackson 名逐字一致，EAGER/CLOB/cascade/orphanRemoval、JobItem String 状态与唯一约束、ValidationIssue severity @Enumerated(STRING) 均未改；JobRepository 删除无消费者的 findTopByTaskIdAndJobTypeOrderByCreatedAtDesc，保留 ...IdDesc 供 JobService.latestPrecheck，注释为合规多行 Javadoc，条件 UPDATE/keyset/findByIdForUpdate/空 IN 调用边界未改；测试新增 jobEntityJsonFieldNamesStayExplicit，用唯一 AiJsonUtils.OBJECT_MAPPER 锁定 14/6/8 字段名，未改既有断言。IDEA Reformat 补充 import 空行、枚举常量空格/空行及续行对齐，最终 11 hunks / +93−8；去空白 token 流 4 文件一致、无 Tab。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；7 个直接单方法证据沿用未重跑（6 个现存 XML）；真实 H2/PG、多实例/并发、EAGER 容量 NOT_RUN。",
+      "reviewedAt": "2026-12-07T23:13:08+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "Job/JobItem/ValidationIssue 的全部 14/6/8 个 JSON 字段增加显式同名 @JsonProperty。",
+          "reason": "REST 实体字段名不应依赖 Jackson 隐式推导，显式注解固定前端契约。",
+          "impact": "所有注解值等于原隐式名，JSON 字段名/顺序与前端 types/job.ts、JobProgress.vue 契约不变；EAGER/CLOB/cascade、JobItem String 状态、ValidationIssue 枚举持久化与表列定义未改。"
+        },
+        {
+          "change": "JobRepository 删除无消费者的 findTopByTaskIdAndJobTypeOrderByCreatedAtDesc，保留 ...IdDesc 版本。",
+          "reason": "旧重载全仓无引用；保留版本同刻创建时按 id 倒序兜底，仍服务 latestPrecheck。",
+          "impact": "保留查询的签名、条件 UPDATE、keyset 投影、PESSIMISTIC_WRITE、clearAutomatically/flushAutomatically 与空集合调用边界未改；注释改为合规多行 Javadoc。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/Job.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 14 个显式同名字段注解与格式化；EAGER/CLOB/cascade/枚举/默认值未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/JobItem.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 6 个显式同名字段注解与续行对齐；String 状态与唯一约束未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/ValidationIssue.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 8 个显式同名字段注解与枚举空格；severity 持久化与长度未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/repo/JobRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核死方法删除、多行 Javadoc 与续行对齐；条件 UPDATE/keyset/锁/空 IN 边界未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Jackson @JsonProperty 与唯一 AiJsonUtils.OBJECT_MAPPER；未新增依赖或第二 mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "JSON 字段显式命名、Javadoc 多行块、枚举/缩进符合格式；4 个生产文件 IDEA Reformat 后无 Tab，token 流一致。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常或对外错误文案；仅实体注解、死方法删除与契约测试。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "Job/JobItem/ValidationIssue JSON 字段名与前端 JobProgress/类型契约保持一致，未改名或新增字段。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "条件 UPDATE、cancelVersion 围栏、keyset、PESSIMISTIC_WRITE、空 IN 调用边界与状态机未改；真实 H2/PG/多实例/并发 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；9 hunks 与 diff SHA-256 aff6b083… 一致，Reformat 后 11 hunks 且 token 流一致；7 个单方法沿用未重跑（6 个现存 XML）；backend test-compile exit 0；真实 H2/PG/多实例/EAGER 容量 NOT_RUN。"
+        }
+      }
     }
   ]
 }
