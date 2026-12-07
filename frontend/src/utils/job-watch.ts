@@ -99,7 +99,7 @@ export function watchJob(options: JobWatchOptions): () => void {
             .catch((error) => logCaughtError(error, `job-watch:final:${finalJob.id ?? 0}`))
         }
       } catch (error) {
-          logCaughtError(error, 'utils/job-watch.ts:250')
+        logCaughtError(error, 'utils/job-watch.ts:250')
         // F8：与 resolve 面的 disposed 复检对称 —— dispose 后迟到失败不许再透传 onError
         // （此时回调已被回收语义作废，透传会把死跟踪的错误弹到新作业的展示位上）。
         if (!disposed) {

@@ -149,7 +149,7 @@
           @click="addRow"
       >{{ t('wizard.condition.add') }}
       </el-button>
-      <span class="text-xs text-[#c0c4cc]">{{ hint }}</span>
+      <span v-if="hint" class="text-xs text-[#c0c4cc]">{{ hint }}</span>
     </div>
   </div>
 </template>
@@ -198,7 +198,7 @@ const props = withDefaults(
       error?: string
     }>(),
     {
-      hint: '不设置条件表示导出全部数据',
+      hint: '',
       disabled: false,
       error: ''
     }
@@ -322,9 +322,9 @@ function optionsOf(code: string) {
 
 function valuePlaceholder(row: DraftRow): string {
   if (!hasOperatorValueRequirement(row.operator)) {
-    return '该操作符不需要值'
+    return t('wizard.condition.noValue')
   }
-  return row.operator === 'IN' ? '多个值用英文逗号分隔' : '值'
+  return row.operator === 'IN' ? t('wizard.condition.multiValue') : t('wizard.condition.value')
 }
 
 function addRow(): void {

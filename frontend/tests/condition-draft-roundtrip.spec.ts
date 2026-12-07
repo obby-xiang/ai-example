@@ -1,13 +1,12 @@
 /**
  * 条件草案 → 条件结局的边界：正常展开、显式清空与非法空输入。
  *
- * 数据浏览与 `ConditionForm` 共用 `buildConditionOutcome` / `buildQueryCondition`：
+ * 数据浏览与 `ConditionForm` 共用 `buildConditionOutcome`：
  * `cleared` 表示用户没有条件（全部数据），`invalid` 表示填了但取值不完整，两者不得混用。
  */
 import { describe, expect, it } from 'vitest'
 import {
   buildConditionOutcome,
-  buildQueryCondition,
   draftContentEqual,
   emptyDraftModel,
   isConditionEmpty
@@ -24,14 +23,13 @@ describe('条件结局：ok / cleared / invalid', () => {
     expect(outcome.condition?.fields).toEqual([{ fieldCode: 'code', operator: 'IN', value: ['CNY', 'USD'] }])
   })
 
-  it('空模型 → cleared，buildQueryCondition 返回 null 且 isConditionEmpty 为真', () => {
+  it('空模型 → cleared，condition 为 null 且 isConditionEmpty 为真', () => {
     const model = emptyDraftModel()
 
     const outcome = buildConditionOutcome(model)
 
     expect(outcome.status).toBe('cleared')
     expect(outcome.condition).toBeNull()
-    expect(buildQueryCondition(model)).toBeNull()
     expect(isConditionEmpty(outcome.condition)).toBe(true)
   })
 

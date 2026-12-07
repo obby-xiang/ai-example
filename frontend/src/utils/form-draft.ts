@@ -15,6 +15,9 @@
  * 不做任何长度裁剪。</li>
  * </ul>
  *
+ * <p>lodash {@code debounce} 不能等价表达本文件的“每键独立 leading 同步写 + 失败保留 pending +
+ * 出口 flush 重试 + 写失败清节流账”组合，故保留现有状态机；不得为套用库改变首次落盘/重试语义。
+ *
  * <p>为什么不用 localStorage：草稿是"这一次填写"的临时态，跨页签/跨天恢复会带来
  * "打开表单看到上次的脏值"的困惑，也扩大了敏感输入在本机的驻留面。
  */
@@ -39,7 +42,7 @@ function storage(): Storage | null {
   try {
     return globalThis.sessionStorage ?? null
   } catch (error) {
-      logCaughtError(error, 'utils/form-draft.ts:40')
+    logCaughtError(error, 'utils/form-draft.ts:40')
     // 隐私模式/被禁用：草稿能力静默降级（表单照常可填，只是刷新不恢复）
     return null
   }
@@ -289,7 +292,7 @@ export function clearFormDraft(toolCallId: string): void {
   try {
     target.removeItem(key)
   } catch (error) {
-      logCaughtError(error, 'utils/form-draft.ts:296')
+    logCaughtError(error, 'utils/form-draft.ts:296')
     // 同上：清理失败不影响主流程
   }
 }
@@ -347,7 +350,7 @@ export function pruneFormDrafts(present: Iterable<string>): number {
       lastWriteAt.delete(key)
     })
   } catch (error) {
-      logCaughtError(error, 'utils/form-draft.ts:346')
+    logCaughtError(error, 'utils/form-draft.ts:346')
     // 隐私模式/配额：清理失败不影响主流程（孤儿键只是卫生问题）
     return 0
   }

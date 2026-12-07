@@ -81,7 +81,16 @@ vi.mock('@/components/SpreadGrid.vue', () => ({
       toXlsxBlob: async () => new Blob(['xlsx']),
       validateLocal(this: { defCode?: string }) {
         return this.defCode === gridState.invalidDef
-          ? [{ rowIndex: 1, columnCode: 'code', reason: '本地校验注入失败' }]
+          ? [{
+              kind: 'validation',
+              rowIndex: 1,
+              fieldCode: 'code',
+              fieldLabel: '编码',
+              value: '',
+              code: 'REQUIRED',
+              params: {fieldLabel: '编码'},
+              reason: '必填字段 [编码] 不能为空'
+            }]
           : []
       },
       getSheetAdapter: () => ({}),
@@ -418,6 +427,33 @@ describe('R3-02 人工 goStep：同一步 / 回退 / 写回失败', () => {
     expect(outcome.reason).toContain('存在未写回的编辑内容')
     expect(api.saveFile).toHaveBeenCalledTimes(1)
     expect(api.goToStep).not.toHaveBeenCalled()
+  })
+
+  it('本地校验用户提示走 excel.issue locale，模型 reason 保留中文', async () => {
+    gridState.invalidDef = 'CURRENCY'
+    const view = await mountView(importTask({ currentStep: 'UPLOAD' }))
+
+    const outcome = await goStep(view, 1)
+
+    expect(outcome.ok).toBe(false)
+    expect(outcome.reason).toContain('必填字段 [编码] 不能为空')
+    const warnings = vi.mocked(ElMessage.warning).mock.calls.map((call) => String(call[0]))
+    expect(warnings.some((text) => text.includes('「编码」为必填项'))).toBe(true)
+    expect(warnings.some((text) => text.includes('本地校验注入失败'))).toBe(false)
+  })
+
+  it('脏区结算的本地校验明细同样走 excel.issue locale', async () => {
+    gridState.invalidDef = 'CURRENCY'
+    const view = await mountView(importTask({ currentStep: 'UPLOAD' }))
+    const state = (view.vm as unknown as {
+      $: { setupState: { flushDirtyDefs: (task: string, codes: string[], generation: number) => Promise<{ ok: boolean; reason?: string }> } }
+    }).$.setupState
+
+    const outcome = await state.flushDirtyDefs('3', ['CURRENCY'], 0)
+
+    expect(outcome.ok).toBe(false)
+    expect(outcome.reason).toContain('「编码」为必填项')
+    expect(outcome.reason).not.toContain('必填字段 [编码]')
   })
 })
 

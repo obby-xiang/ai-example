@@ -278,7 +278,7 @@ import {useI18n} from 'vue-i18n'
  *    因此在线编辑的结果必须先 `PUT /tasks/{id}/files/{defCode}` 写回（本页在离开第 1 步前自动 flush）；
  * 2. 发布冲突按 **Q4 异步形态**处理：`POST .../jobs` 恒 201，冲突表现为作业 FAILED +
  *    `GET /jobs/{id}/issues` 文案 —— 前端只盯作业终态，绝不按同步错误判错；
- * 3. 进度通道 SSE（JOB_PROGRESS/JOB_DONE）+ 轮询兜底；蓝本是纯轮询。
+ * 3. 作业进度按任务快照直接轮询（GET /jobs/{id}）；不建立任务事件通道。
  */
 import {computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {onBeforeRouteLeave, useRoute, useRouter} from 'vue-router'
@@ -293,7 +293,7 @@ import {jobsApi} from '@/api/jobs'
 import {tasksApi} from '@/api/tasks'
 import {useTaskStore} from '@/stores/task'
 import {useWorkspaceStore} from '@/stores/workspace'
-import {buildTemplateWorkbookJson, downloadBlob, xlsxFileName, type ExcelRowIssue} from '@/utils/excel'
+import {buildTemplateWorkbookJson, downloadBlob, excelIssueText, xlsxFileName, type ExcelRowIssue} from '@/utils/excel'
 import {toTaskIdText} from '@/utils/task-id'
 import type {SheetAdapter} from '@/utils/sheet-tools'
 import {watchJob, type JobChannelState} from '@/utils/job-watch'
@@ -1300,7 +1300,7 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
     const fieldsProblem = fieldsUnavailableReason(def.code)
     if (fieldsProblem !== null) {
       if (generation === taskGeneration) {
-        ElMessage.error(`${fieldsProblem}：编辑区本次未载入（按 0 字段载入会产出空文件并覆盖服务端文件）`)
+        ElMessage.error(t('views.import.msg.editorFieldsUnavailable', {code: def.code}))
       }
       continue
     }
@@ -1409,7 +1409,7 @@ async function flushEditors(): Promise<FlushOutcome> {
       if (!listed) {
         const reason = `任务 #${forTask} 的服务端文件清单读取失败（GET /files），本次未写回任何文件`
             + '（否则会用空模板覆盖服务端已有文件）'
-        ElMessage.error(reason)
+        ElMessage.error(t('views.import.msg.fileListUnreadable', {taskId: forTask}))
         return {ok: false, savedDefs: [], reason}
       }
       // 清单刚补到：编辑区必须按文件重来（若按"无文件"构造过模板，那内容不是服务端文件）
@@ -1436,7 +1436,7 @@ async function flushEditors(): Promise<FlushOutcome> {
       if (fieldsProblem !== null) {
         ok = false
         const fieldsReason = `${def.code}：${fieldsProblem}（本次未写回，避免空文件覆盖服务端文件）`
-        ElMessage.warning(fieldsReason)
+        ElMessage.warning(t('views.import.msg.editorFieldsUnavailable', {code: def.code}))
         failureReason = failureReason ? `${failureReason}；${fieldsReason}` : fieldsReason
         continue
       }
@@ -1458,7 +1458,7 @@ async function flushEditors(): Promise<FlushOutcome> {
           code: def.code,
           count: issues.length,
           row: first?.rowIndex ?? '',
-          reason: first?.reason ?? ''
+          reason: first ? excelIssueText(first, t) : ''
         }))
         ok = false
         failureReason = `${def.code} 存在 ${issues.length} 处本地校验问题（如第 ${first?.rowIndex ?? ''} 行：${first?.reason ?? ''}）`
@@ -1481,7 +1481,7 @@ async function flushEditors(): Promise<FlushOutcome> {
       ok = false
       const skippedReason = `${skipped.join('、')} 的编辑区未载入（文件读取失败或载入未完成），本次未写回`
           + ' —— 请先重试打开对应编辑区，再推进'
-      ElMessage.warning(skippedReason)
+      ElMessage.warning(t('views.import.msg.editorsNotLoaded', {codes: skipped.join('、')}))
       failureReason = failureReason ? `${failureReason}；${skippedReason}` : skippedReason
     }
     if (ok) {
@@ -1539,7 +1539,7 @@ async function flushDirtyDefs(
       // 字段闸（fail-closed）：0 字段的表写回去就是空文件（覆盖服务端真实文件）
       const fieldsProblem = fieldsUnavailableReason(code)
       if (fieldsProblem !== null) {
-        failed.push(`${code}：${fieldsProblem}（未写回，避免空文件覆盖服务端文件）`)
+        failed.push(t('views.import.msg.editorFieldsUnavailable', {code}))
         continue
       }
       const state = editorState.get(code)
@@ -1557,7 +1557,7 @@ async function flushDirtyDefs(
           code,
           count: issues.length,
           row: first?.rowIndex ?? '',
-          reason: first?.reason ?? ''
+          reason: first ? excelIssueText(first, t) : ''
         }))
         continue
       }

@@ -77,6 +77,9 @@ const defaultsForm = reactive({
   allowUserParams: true
 })
 
+const manualNumberErrors = reactive({maxContext: false, maxOutput: false})
+const defaultsNumberErrors = reactive({temperature: false, topP: false, maxTokens: false})
+
 /** env 兜底合成行（M5）：表为空但 env 有 key 时 /health 会多出这一行。 */
 const syntheticProviders = computed(() => (health.value?.providers ?? []).filter((p) => p.synthetic === true))
 
@@ -706,24 +709,48 @@ async function addFetched(modelId: string): Promise<void> {
   })
 }
 
+type NumberFieldResult =
+  | { kind: 'empty' }
+  | { kind: 'valid'; value: number }
+  | { kind: 'invalid' }
+
+/** 文本数字入口：空串仍是“未填写”，非空必须是有限数；非法值不得折成 null 静默清空。 */
+function parseNumberField(raw: string): NumberFieldResult {
+  const trimmed = raw.trim()
+  if (trimmed === '') {
+    return {kind: 'empty'}
+  }
+  const parsed = Number(trimmed)
+  return Number.isFinite(parsed) ? {kind: 'valid', value: parsed} : {kind: 'invalid'}
+}
+
 async function addManualModel(): Promise<void> {
   const provider = selectedProvider.value
   if (!provider) {
     return
   }
+  const maxContext = parseNumberField(manualForm.maxContext)
+  const maxOutput = parseNumberField(manualForm.maxOutput)
+  manualNumberErrors.maxContext = maxContext.kind === 'invalid'
+  manualNumberErrors.maxOutput = maxOutput.kind === 'invalid'
+  if (maxContext.kind === 'invalid' || maxOutput.kind === 'invalid') {
+    return
+  }
   await withBusy('manual', async () => {
     try {
       const body: Record<string, unknown> = { modelId: manualForm.modelId.trim() }
-      if (manualForm.maxContext.trim() !== '') {
-        body.maxContext = Number(manualForm.maxContext)
+      if (maxContext.kind === 'valid') {
+        body.maxContext = maxContext.value
       }
-      if (manualForm.maxOutput.trim() !== '') {
-        body.maxOutput = Number(manualForm.maxOutput)
+      if (maxOutput.kind === 'valid') {
+        body.maxOutput = maxOutput.value
       }
       await aiConfigApi.addModel(provider.id, body)
       manualForm.modelId = ''
       manualForm.maxContext = ''
       manualForm.maxOutput = ''
+      manualNumberErrors.maxContext = false
+      manualNumberErrors.maxOutput = false
       await refreshProviders()
     } catch (error) {
       logCaughtError(error, 'ai-settings:request')
@@ -781,27 +808,30 @@ async function removeModelRow(model: AiModelRow): Promise<void> {
 
 // ── 默认参数 ───────────────────────────────────────────────────────────────
 
-function numberOrNull(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (trimmed === '') {
-    return null
-  }
-  const parsed = Number(trimmed)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
 async function saveDefaults(): Promise<void> {
+  const temperature = parseNumberField(defaultsForm.temperature)
+  const topP = parseNumberField(defaultsForm.topP)
+  const maxTokens = parseNumberField(defaultsForm.maxTokens)
+  defaultsNumberErrors.temperature = temperature.kind === 'invalid'
+  defaultsNumberErrors.topP = topP.kind === 'invalid'
+  defaultsNumberErrors.maxTokens = maxTokens.kind === 'invalid'
+  if (temperature.kind === 'invalid' || topP.kind === 'invalid' || maxTokens.kind === 'invalid') {
+    return
+  }
   await withBusy('defaults', async () => {
     try {
       const target = splitDefaultTarget(defaultsForm.target)
       defaults.value = await aiConfigApi.updateDefaults({
         providerId: target.providerId,
         modelId: target.modelId,
-        temperature: numberOrNull(defaultsForm.temperature),
-        topP: numberOrNull(defaultsForm.topP),
-        maxTokens: numberOrNull(defaultsForm.maxTokens),
+        temperature: temperature.kind === 'valid' ? temperature.value : null,
+        topP: topP.kind === 'valid' ? topP.value : null,
+        maxTokens: maxTokens.kind === 'valid' ? maxTokens.value : null,
         allowUserParams: defaultsForm.allowUserParams
       })
+      defaultsNumberErrors.temperature = false
+      defaultsNumberErrors.topP = false
+      defaultsNumberErrors.maxTokens = false
       fillDefaults()
       ElMessage.success(T.saved)
     } catch (error) {
@@ -1069,11 +1099,13 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
               <span class="text-[#909399]">{{ T.maxContext }}</span>
               <input v-model="manualForm.maxContext" :placeholder="T.manualMaxContextPlaceholder" class="w-full border border-solid border-[#dcdfe6] rounded px-2 py-1" data-testid="manual-model-context" />
               <span class="text-[11px] text-[#909399]">{{ T.maxContextHint }}</span>
+              <span v-if="manualNumberErrors.maxContext" class="text-[11px] text-[#f56c6c]" data-testid="manual-model-context-error">{{ T.maxContext }}：{{ t('ai.settings.errors.INVALID_PARAM') }}</span>
             </label>
             <label class="flex flex-col gap-1">
               <span class="text-[#909399]">{{ T.maxOutput }}</span>
               <input v-model="manualForm.maxOutput" :placeholder="T.manualMaxOutputPlaceholder" class="w-full border border-solid border-[#dcdfe6] rounded px-2 py-1" data-testid="manual-model-output" />
               <span class="text-[11px] text-[#909399]">{{ T.maxOutputHint }}</span>
+              <span v-if="manualNumberErrors.maxOutput" class="text-[11px] text-[#f56c6c]" data-testid="manual-model-output-error">{{ T.maxOutput }}：{{ t('ai.settings.errors.INVALID_PARAM') }}</span>
             </label>
             <button class="px-2 py-1 rounded bg-[#409eff] text-white" :disabled="!selectedProvider || isBusy('manual')" data-testid="manual-model-submit" @click="addManualModel">
               {{ T.addModel }}
@@ -1120,14 +1152,17 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
           <label class="flex items-center gap-2">
             <span class="text-[#909399] w-24 shrink-0">{{ T.temperature }}</span>
             <input v-model="defaultsForm.temperature" class="flex-1 border border-solid border-[#dcdfe6] rounded px-2 py-1" data-testid="default-temperature" />
+            <span v-if="defaultsNumberErrors.temperature" class="text-[11px] text-[#f56c6c]" data-testid="default-temperature-error">{{ T.temperature }}：{{ t('ai.settings.errors.INVALID_PARAM') }}</span>
           </label>
           <label class="flex items-center gap-2">
             <span class="text-[#909399] w-24 shrink-0">{{ T.topP }}</span>
             <input v-model="defaultsForm.topP" class="flex-1 border border-solid border-[#dcdfe6] rounded px-2 py-1" data-testid="default-top-p" />
+            <span v-if="defaultsNumberErrors.topP" class="text-[11px] text-[#f56c6c]" data-testid="default-top-p-error">{{ T.topP }}：{{ t('ai.settings.errors.INVALID_PARAM') }}</span>
           </label>
           <label class="flex items-center gap-2">
             <span class="text-[#909399] w-24 shrink-0">{{ T.maxTokens }}</span>
             <input v-model="defaultsForm.maxTokens" class="flex-1 border border-solid border-[#dcdfe6] rounded px-2 py-1" data-testid="default-max-tokens" />
+            <span v-if="defaultsNumberErrors.maxTokens" class="text-[11px] text-[#f56c6c]" data-testid="default-max-tokens-error">{{ T.maxTokens }}：{{ t('ai.settings.errors.INVALID_PARAM') }}</span>
           </label>
           <label class="flex items-center gap-2">
             <input v-model="defaultsForm.allowUserParams" type="checkbox" data-testid="default-allow-user-params" />

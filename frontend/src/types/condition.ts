@@ -292,17 +292,6 @@ export function buildConditionOutcome(model: ConditionDraftModel): ConditionBuil
         : {status: 'cleared', condition: null, issues: []}
 }
 
-/**
- * 兼容入口：`invalid` 与 `cleared` 都返回 null。
- *
- * <p>**唯一正确的查询分派入口是 {@link buildConditionOutcome}**：调用方先看 `status`，
- * `invalid` 必须展示/保留 `issues` 并阻断本次查询；只有 `cleared` 才表示"无条件 = 全部数据"。
- * 本函数不得用于新查询，也不得把 null 当"无条件"；删除需与页面分派接线同集成。
- */
-export function buildQueryCondition(model: ConditionDraftModel): FieldQueryCondition | null {
-    return buildConditionOutcome(model).condition
-}
-
 /** 条件草案的本地校验问题（`ConditionForm` 的 `role=alert` 面据此成文）。 */
 export type ConditionIssueCode = 'NUMBER' | 'DATE' | 'RANGE'
 

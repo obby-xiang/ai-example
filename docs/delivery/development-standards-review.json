@@ -32315,6 +32315,152 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；16 hunks 与 diff SHA-256 a0a410de… 一致，Reformat 后 43 hunks 且 token 流一致；12 个直接逐单证据沿用未重跑；3 个 notReady 漂移分开登记且不计入 PASS；backend test-compile exit 0；真实 Redis/Cluster/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c3f2896a881bfa268d6b628e27e76bc2eaabe3848721d7c63ecb6a80f1d96a22",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核前端 B06+B09+B11 同一原子单元 19 文件 65 hunks（SHA-256 8346345b…，+344−81）：B06 — excel.ts 为 validateCell/validateRows 引入稳定码+结构化参数，保留中文 reason 给模型/诊断，新增 excelIssueText 用户展示入口；form-draft.ts 仅补 lodash 例外依据注释与 3 处日志缩进；job-watch.ts 仅 catch 缩进。B09 — DataBrowserView 改用 buildConditionOutcome 三态，invalid 阻断 listData 并展示 issues、cleared 省略 conditions、ok 才序列化；AiSettingsView 以 parseNumberField 区分空/合法/非法，五字段非法值在 busy/API 前阻断并显示字段级错误；AiFeedbackView 改用 formatDateTime；DefinitionsView 改用 ROUTE_NAMES.dataBrowser；JobProgress 改用 orderBy/findLast；types/condition.ts 删除 buildQueryCondition 兼容出口。B11 — ConditionForm hint 默认空且空值不渲染、placeholder 走 locale；DefSelector 在 emit 后 nextTick 清 pending，父级拒绝回到原 props；SpreadGrid 用 sortBy 局部稳定排序；ImportWizard 两处 Excel 用户展示点接 excelIssueText、F09 提示改 locale 且模型/诊断中文 reason 保留、旧 SSE 注释改为直接轮询事实；zh/en 各仅新增 14 键、同占位符、无既有键改名。测试 4 文件为新增/适配直接断言，未降低。前端未执行 IDEA Reformat（符合禁令）；最终集成 frontend npm run build exit 0；13 个行为单方法与 i18n B1/B3 证据沿用未重跑；F17 无运行绿测，ai-settings-view 既有失败保留；真实导入/Excel/SpreadJS/浏览器/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-07T21:07:12+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "F07：DataBrowser 改用 buildConditionOutcome 三态，invalid 阻断查询并展示 issues，cleared 才表示无条件=全部数据；删除 buildQueryCondition 兼容出口。",
+          "reason": "原入口把 invalid 与 cleared 都折成 null，非法空值会被当成无条件查询。",
+          "impact": "invalid 不发 listData、旧在途失效、loading 收口、草案与既有行保留；cleared 省略 conditions；ok 仅序列化本次条件；合法 0 行仍为空态成功；全仓零 buildQueryCondition 引用。"
+        },
+        {
+          "change": "F25：validateCell/validateRows 返回稳定码+结构化参数并保留中文 reason；ImportWizard 两处用户展示点改用 excelIssueText 按 locale 成文。",
+          "reason": "中文原因不应直接上屏；模型/诊断仍需中文事实回执。",
+          "impact": "required/NUMBER finite/DATE 格式与非法日期/ENUM 六项预览/BOOLEAN 全集/REFERENCE 不本地校验/重复主键首次行号规则不变；用户 toast 与脏区明细走 excel.issue.*，failureReason 仍为中文。"
+        },
+        {
+          "change": "F17：新增 parseNumberField 区分空/合法/非法，手填 maxContext/maxOutput 与默认 temperature/topP/maxTokens 的非法有限数在 busy/API 前阻断。",
+          "reason": "原 numberOrNull/Number() 把非法输入折成 null 后静默提交或清空。",
+          "impact": "空值仍表示未填写，合法 0/小数/负值原样提交；非法值不请求并显示字段级错误，成功清错；F17 无运行绿测，仅静态与 typecheck/build。"
+        },
+        {
+          "change": "F08/F09/F35：ConditionForm 删除中文默认 hint 并改用 wizard.condition.*；ImportWizard 指定用户提示改 locale；zh/en 各新增 14 键。",
+          "reason": "用户面不得硬编码中文或技术词，缺键会因 missingWarn:false 静默。",
+          "impact": "两侧键名、层级、占位符一致，无既有键改名/删除；操作符白名单、IN/BETWEEN、写回闸与状态机不变；技术细节只留在模型/诊断 reason。"
+        },
+        {
+          "change": "F36：DefSelector 在 emit 后调度 nextTick 清理 pending，父级拒绝时回滚到 props.modelValue。",
+          "reason": "父组件不采纳 update:modelValue 时乐观选中会永久滞留。",
+          "impact": "同 tick 连续选择仍累积；筛选隐藏行保留已选、全选只作用可见行、disabled 与 data-ai-* 语义不变。"
+        },
+        {
+          "change": "F24/F27/F22：JobProgress 用 orderBy/findLast、SpreadGrid 用 sortBy、AiFeedback 用 formatDateTime、Definitions 用 ROUTE_NAMES.dataBrowser。",
+          "reason": "复用既有 lodash 与项目工具，删除手写同义逻辑与硬编码路由名。",
+          "impact": "按 defCode 升序/首个 RUNNING/最后已处理、连续行合并与写回落笔、反馈时间展示、路由 name/query 语义均不变；无新依赖。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/JobProgress.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 orderBy 稳定升序与 findLast 最后已处理；首个 RUNNING 仍对原始列表 find，展示语义未变。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 sortBy 生成局部有序 bucket，不原地改 Map 数组；byColumn/连续行判定/setArray/失败停止/不 throw 未改。"
+        },
+        {
+          "path": "frontend/src/components/wizard/ConditionForm.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 hint 默认空与 v-if、placeholder 走 locale；条件模型/IN/BETWEEN/watch/expose 未改。"
+        },
+        {
+          "path": "frontend/src/components/wizard/DefSelector.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 nextTick 清 pending 与两处 toggle 接线；props 权威、筛选/全选/data-ai-* 语义未改。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增 14 键、无删除/改名，占位符与 zh 同名同数。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增同一组 14 键、无删除/改名，与 en 键集和插值参数一致。"
+        },
+        {
+          "path": "frontend/src/types/condition.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核完整删除 buildQueryCondition 兼容出口及注释；三态 outcome 与 schema 未改。"
+        },
+        {
+          "path": "frontend/src/utils/excel.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核稳定码/参数/reason 与 excelIssueText；校验规则、模板/meta/dict、OOXML、ZIP、文件名规则未改。"
+        },
+        {
+          "path": "frontend/src/utils/form-draft.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 lodash 例外依据注释与 3 处日志缩进；per-key leading、250ms、pending/flush 重试状态机未改。"
+        },
+        {
+          "path": "frontend/src/utils/job-watch.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 catch 缩进；直接任务快照轮询、3s 兜底、可视性纪律与 dispose 语义未改。"
+        },
+        {
+          "path": "frontend/src/views/AiFeedbackView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 formatDateTime(item.updatedAt, '')；空值空显示、接口、排序与只读列表未改。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 parseNumberField、五字段 API 前阻断、字段级错误与成功清错；空值/合法数/密钥/删除确认语义未改。"
+        },
+        {
+          "path": "frontend/src/views/DataBrowserView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核三态分派、invalid 零请求与 issues 成文、cleared 省略条件、0 行成功；范围/页码/草案语义未改。"
+        },
+        {
+          "path": "frontend/src/views/DefinitionsView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 ROUTE_NAMES.dataBrowser 替换字符串路由；query 与模板下载等逻辑未改。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核两个 Excel 用户面接 excelIssueText、F09 提示 locale、模型中文 reason 保留、SSE 注释改为直接轮询；步骤/代次/写回闸/上传/作业状态机未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 lodash orderBy/findLast/sortBy、formatDateTime、ROUTE_NAMES 与既有 locale 结构；package/lockfile 零差异，未新增依赖或第二套工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为前端 TypeScript/Vue，无 Java 源码、record 或 Lombok 变化；按要求禁止 IDEA Reformat，未执行格式化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未改日志/异常控制流；form-draft/job-watch 仅缩进；用户提示改 locale，模型/诊断中文 reason 保留，未吞错或扩大降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户面文案与错误展示按受众分流：Excel 本地校验走 locale、模型 reason 保持中文；invalid 条件显示 issues 并阻断查询，0 行仍为成功空态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE/Redis/并发协议；ImportWizard 与 job-watch 仍为任务快照直接轮询，仅修正过时注释。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、流式分帧、字素截断或 Markdown 解析；locale 仅新增键值。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek APPROVED、K3 顶部最终 APPROVED；19 文件 65 hunks 与 diff SHA-256 8346345b… 一致；B06/B09 原批准切片逐字纳入；13 个行为单方法与 i18n B1/B3 证据沿用未重跑；F17 无绿测、ai-settings-view 既有失败保留；最终集成 frontend npm run build exit 0；真实导入/Excel/SpreadJS/浏览器/E2E NOT_RUN。"
+        }
+      }
     }
   ]
 }

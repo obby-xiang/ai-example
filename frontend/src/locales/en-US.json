@@ -795,6 +795,11 @@
     "fieldValue": "{field} {op} {value}",
     "clauseJoin": "; ",
     "valueJoin": ", ",
+    "issues": {
+      "title": "Fix these condition inputs first:",
+      "emptyValue": "\"{field}\" requires a value",
+      "emptyIn": "\"{field}\" IN requires at least one value"
+    },
     "op": {
       "eq": "equals",
       "ne": "not equals",
@@ -990,6 +995,17 @@
     "engineUnmounted": "The spreadsheet engine is not mounted (component unmounted). Reopen the online editor.",
     "engineNotReady": "The spreadsheet engine is not ready (component unmounted). Reopen the online editor."
   },
+  "excel": {
+    "issue": {
+      "REQUIRED": "\"{fieldLabel}\" is required",
+      "NUMBER": "\"{fieldLabel}\" must be a number (got \"{value}\")",
+      "DATE_FORMAT": "\"{fieldLabel}\" must be a date in yyyy-MM-dd (got \"{value}\")",
+      "DATE_INVALID": "\"{fieldLabel}\" is not a valid date: \"{value}\"",
+      "ENUM": "\"{fieldLabel}\" value \"{value}\" is not in the allowed options ({allowedText}{allowedMoreText})",
+      "BOOLEAN": "\"{fieldLabel}\" must be a boolean (true/false or yes/no), got \"{value}\"",
+      "DUPLICATE_KEY": "Duplicate key: {keyText} (already on row {firstRow})"
+    }
+  },
   "resultview": {
     "fallback": {
       "generic": "This result cannot be shown as a structured view",
@@ -1082,6 +1098,8 @@
       "option": "Option",
       "optionMulti": "Options (multi-select)",
       "value": "Value",
+      "noValue": "This operator takes no value",
+      "multiValue": "Separate multiple values with commas",
       "date": "Date",
       "yes": "Yes (true)",
       "no": "No (false)",
@@ -1434,6 +1452,8 @@
         "fileListRequired": "The file list could not be read, so the editor cannot be loaded yet. Your edits are preserved; retry later or click \"Save draft to server\".",
         "editorUnmounted": "{code}: the editor is not mounted",
         "editorSourceUnknown": "{code}: the editor content source is unknown (load not finished)",
+        "editorFieldsUnavailable": "Fields for \"{code}\" are unavailable; it was not loaded/written back. Retry or contact an administrator.",
+        "editorsNotLoaded": "The editors for these definitions were not loaded and were not written back: {codes}. Retry opening the editors before continuing.",
         "localIssuesDetail": "{code} has {count} local validation issue(s) (e.g. row {row}: {reason})",
         "writeBackFailedFor": "{code}: write-back failed ({reason})",
         "uploadCancelledUnsaved": "Not uploaded: the editor has unsaved edits and the user cancelled this upload",

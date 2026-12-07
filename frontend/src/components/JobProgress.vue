@@ -79,6 +79,7 @@ import { useI18n } from 'vue-i18n'
  * - `channel` 显示进度通道状态（当前固定为轮询），让"进度停了"可解释。
  */
 import { computed } from 'vue'
+import { findLast, orderBy } from 'lodash'
 import type { Job, JobStatus, Severity, ValidationIssue } from '@/types/job'
 import { progressView } from '@/utils/format'
 import type { JobChannelState } from '@/utils/job-watch'
@@ -129,7 +130,7 @@ const channelHint = computed(() => {
 })
 
 const items = computed(() =>
-  [...(props.job?.items ?? [])].sort((a, b) => (a.defCode > b.defCode ? 1 : a.defCode < b.defCode ? -1 : 0))
+  orderBy(props.job?.items ?? [], [(item) => item.defCode], ['asc'])
 )
 
 /** 正在处理的配置项（取第一个 RUNNING 的条目，没有则取最后一个已处理的）。 */
@@ -139,7 +140,7 @@ const currentDefCode = computed(() => {
   if (running) {
     return running.defCode
   }
-  const done = [...list].reverse().find((item) => item.processed > 0)
+  const done = findLast(list, (item) => item.processed > 0)
   return done?.defCode ?? ''
 })
 

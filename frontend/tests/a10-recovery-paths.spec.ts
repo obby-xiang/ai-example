@@ -370,6 +370,40 @@ describe('C-1 数据浏览查询/刷新不得重置范围、条件与页码', ()
     expect(api.listDefinitions).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
+
+  it('F07 非法条件不发 listData 并收口 loading', async () => {
+    const wrapper = await mountRegionBrowser()
+    const state = dataBrowserState(wrapper)
+    api.listData.mockClear()
+    state.draftModel = {
+      scopeKeys: [],
+      fields: { code: { operator: 'EQ', value: '', value2: '' } }
+    }
+
+    await (state.reloadData as () => Promise<void>)()
+    await flushPromises()
+
+    expect(api.listData).not.toHaveBeenCalled()
+    expect(state.loading).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('F07 cleared 省略 conditions；合法 0 行仍是成功终态', async () => {
+    const wrapper = await mountRegionBrowser()
+    const state = dataBrowserState(wrapper)
+    api.listData.mockClear()
+    api.listData.mockResolvedValue({ content: [], totalElements: 0 })
+    state.draftModel = { scopeKeys: [], fields: {} }
+
+    await (state.reloadData as () => Promise<void>)()
+    await flushPromises()
+
+    expect(lastDataParams()).not.toHaveProperty('conditions')
+    expect(state.rows).toEqual([])
+    expect(state.total).toBe(0)
+    expect(state.loading).toBe(false)
+    wrapper.unmount()
+  })
 })
 
 describe('Y-57 表格引擎失败可重试并复位状态', () => {
