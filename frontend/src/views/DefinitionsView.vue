@@ -267,6 +267,7 @@ import {computed, onMounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import {Plus, Refresh} from '@element-plus/icons-vue'
+import {ROUTE_NAMES} from '@/router'
 import {definitionsApi} from '@/api/definitions'
 import {useWorkspaceStore} from '@/stores/workspace'
 import {userFacingErrorText} from '@/utils/ui-error'
@@ -409,7 +410,7 @@ function openDetail(def: ConfigDefinition): void {
 }
 
 function openData(def: ConfigDefinition): void {
-  void router.push({name: 'data-browser', query: {defCode: def.code}})
+  void router.push({name: ROUTE_NAMES.dataBrowser, query: {defCode: def.code}})
 }
 
 async function downloadTemplate(def: ConfigDefinition): Promise<void> {

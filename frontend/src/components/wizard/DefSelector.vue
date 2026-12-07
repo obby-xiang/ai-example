@@ -101,7 +101,7 @@ import {useI18n} from 'vue-i18n'
  * AI 标注（visop 批 B）：传入 `aiRefPrefix`（区域 id）时，搜索框 / 层级单选 / 行勾选框
  * 带 `data-ai-*`；行勾选框与表头全选由本组件渲染，选中集以 `modelValue` 为权威。
  */
-import {computed, ref, watch} from 'vue'
+import {computed, nextTick, ref, watch} from 'vue'
 import type {ConfigDefinition, ConfigLevel} from '@/types/definition'
 
 const {t} = useI18n()
@@ -169,7 +169,8 @@ const keyword = ref('')
 
 /**
  * 同一渲染周期内连续勾选的本地事实：多次 change 先累积在这里，
- * 父组件落地新的 `modelValue` 后清空，`props` 仍是最终权威。
+ * 父组件采纳新的 `modelValue` 前用于同 tick 连续选择；当前渲染周期结束后清空，
+ * 若父级未采纳则自然回滚到 `props.modelValue`。`props` 始终是最终权威。
  */
 const pendingSelection = ref<readonly string[] | null>(null)
 
@@ -178,6 +179,13 @@ const effectiveSelection = computed<readonly string[]>(() => pendingSelection.va
 watch(() => props.modelValue, () => {
   pendingSelection.value = null
 })
+
+/** 当前渲染周期结束后丢弃 pending：父级采纳时 props 已是新值，拒绝时回滚到原 props。 */
+function clearPendingAfterRender(): void {
+  void nextTick(() => {
+    pendingSelection.value = null
+  })
+}
 
 const selectedSet = computed(() => new Set(effectiveSelection.value))
 
@@ -223,6 +231,7 @@ function toggleRow(row: ConfigDefinition): void {
       : [...current, row.code]
   pendingSelection.value = next
   emit('update:modelValue', next)
+  clearPendingAfterRender()
 }
 
 /** 表头全选：只作用于当前可见行；隐藏行保留原状态。 */
@@ -235,6 +244,7 @@ function toggleAllVisible(): void {
   const next = allVisibleSelected.value ? kept : [...kept, ...visibleCodes.value]
   pendingSelection.value = next
   emit('update:modelValue', next)
+  clearPendingAfterRender()
 }
 
 /** 依赖：REFERENCE 字段引用的配置编码（去重、排除自身） */

@@ -39,7 +39,7 @@ import { useI18n } from 'vue-i18n'
  * 失败态提供「重新加载表格」重试（重跑 `loadSpreadCore`），旧一轮晚到结果由代数闸丢弃。
  */
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { head } from 'lodash'
+import { head, sortBy } from 'lodash'
 import type GC from '@grapecity/spread-sheets'
 import {
   applyColumnsToSheet,
@@ -698,8 +698,8 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
           bucket.push(update)
           byColumn.set(update.col, bucket)
         }
-        for (const [col, bucket] of byColumn) {
-          bucket.sort((left, right) => left.row - right.row)
+        for (const [col, updatesForColumn] of byColumn) {
+          const bucket = sortBy(updatesForColumn, 'row')
           let runStart = 0
           for (let index = 1; index <= bucket.length; index += 1) {
             const prev = bucket[index - 1]

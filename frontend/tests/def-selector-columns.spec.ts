@@ -5,6 +5,7 @@
  * - 人工导出：无字段数/依赖，无序号。
  */
 import { describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import DefSelector from '@/components/wizard/DefSelector.vue'
@@ -91,5 +92,18 @@ describe('DefSelector 列集开关', () => {
 
     const emitted = wrapper.emitted('update:modelValue') as string[][][]
     expect(emitted.at(-1)![0]).toEqual([])
+  })
+
+  it('父级不采纳 update:modelValue 时下一渲染周期回滚到 props', async () => {
+    const wrapper = await mountSelector({modelValue: ['CURRENCY']})
+    const boxes = wrapper.findAllComponents({name: 'ElCheckbox'})
+    boxes[1]!.vm.$emit('change', false)
+
+    const emitted = wrapper.emitted('update:modelValue') as string[][][]
+    expect(emitted.at(-1)![0]).toEqual([])
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.props('modelValue')).toEqual(['CURRENCY'])
+    expect(wrapper.find('.el-checkbox.is-checked').exists()).toBe(true)
   })
 })

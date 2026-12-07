@@ -57,6 +57,7 @@
     </el-card>
 
     <el-alert
+        v-if="conditionOutcome.status !== 'invalid'"
         type="info"
         :closable="false"
         show-icon
@@ -64,6 +65,19 @@
         :title="t('views.data.scopeHint')"
         :description="browserNote"
     />
+
+    <div
+        v-if="conditionIssues.length > 0"
+        role="alert"
+        aria-live="polite"
+        class="mb-3 rounded-[6px] border border-[#f56c6c] bg-[#fef0f0] px-3 py-2 text-xs leading-5 text-[#f56c6c]"
+        data-testid="data-condition-issues"
+    >
+      <div class="font-semibold">{{ t('conditions.issues.title') }}</div>
+      <ul class="mt-1 list-disc pl-4">
+        <li v-for="issue in conditionIssues" :key="`${issue.fieldCode}:${issue.code}`">{{ inputIssueText(issue) }}</li>
+      </ul>
+    </div>
 
     <el-table v-loading="loading" :data="rows" border>
       <el-table-column type="expand">
@@ -155,14 +169,14 @@ import {definitionsApi} from '@/api/definitions'
 import {useWorkspaceStore} from '@/stores/workspace'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {
-  buildQueryCondition,
+  buildConditionOutcome,
   conditionSummaryText,
   conditionSummaryView,
   displayFieldValue,
   emptyDraftModel,
-  isConditionEmpty,
   stringifyCondition,
-  type ConditionDraftModel
+  type ConditionDraftModel,
+  type ConditionInputIssue
 } from '@/types/condition'
 import {parseRowData, type ConfigDataRow, type DataQuery, type ScopeType} from '@/types/data'
 import type {ConfigDefinition, ConfigField} from '@/types/definition'
@@ -193,14 +207,22 @@ const loading = ref(false)
 const currentDef = computed(() => defs.value.find((item) => item.code === defCode.value) ?? null)
 const currentFields = computed<readonly ConfigField[]>(() => currentDef.value?.fields ?? [])
 
-const condition = computed(() => buildQueryCondition(draftModel.value))
+const conditionOutcome = computed(() => buildConditionOutcome(draftModel.value))
+
+const conditionIssues = computed<readonly ConditionInputIssue[]>(() =>
+  conditionOutcome.value.status === 'invalid' ? conditionOutcome.value.issues : []
+)
 
 const browserNote = computed(() => {
-  if (isConditionEmpty(condition.value)) {
+  const outcome = conditionOutcome.value
+  if (outcome.status === 'invalid') {
+    return ''
+  }
+  if (outcome.status === 'cleared') {
     return t('views.data.conditionNone')
   }
   return t('views.data.conditionApplied', {
-    summary: conditionSummaryText(conditionSummaryView(condition.value), t),
+    summary: conditionSummaryText(conditionSummaryView(outcome.condition), t),
     total: total.value
   })
 })
@@ -216,6 +238,13 @@ function scopeTypeLabel(scopeType: ScopeType | string): string {
     default:
       return t('ai.value.unknown')
   }
+}
+
+/** 非法条件输入的成文；词条 `conditions.issues.*` 由 B11 locale 同集成提供，不显示技术码。 */
+function inputIssueText(issue: ConditionInputIssue): string {
+  const field = currentFields.value.find((item) => item.code === issue.fieldCode)?.label ?? issue.fieldCode
+  const key = issue.code === 'EMPTY_IN' ? 'conditions.issues.emptyIn' : 'conditions.issues.emptyValue'
+  return t(key, {field})
 }
 
 function dataOf(row: ConfigDataRow): Readonly<Record<string, unknown>> {
@@ -274,6 +303,13 @@ async function loadData(): Promise<void> {
   if (!defCode.value) {
     return
   }
+  const outcome = buildConditionOutcome(draftModel.value)
+  if (outcome.status === 'invalid') {
+    // 非法空输入不得发查询：使旧在途请求失效并收口 loading，保留用户草案与既有行。
+    loadSeq += 1
+    loading.value = false
+    return
+  }
   const seq = ++loadSeq
   const forDef = defCode.value
   loading.value = true
@@ -288,8 +324,8 @@ async function loadData(): Promise<void> {
     if (scopeKey.value) {
       params.scopeKey = scopeKey.value
     }
-    if (!isConditionEmpty(condition.value)) {
-      params.conditions = stringifyCondition(condition.value)
+    if (outcome.status === 'ok') {
+      params.conditions = stringifyCondition(outcome.condition)
     }
     const result = await dataApi.listData(forDef, params)
     if (seq !== loadSeq) {

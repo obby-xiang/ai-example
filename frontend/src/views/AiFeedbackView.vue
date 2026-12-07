@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n'
 import { onMounted, ref } from 'vue'
 import { aiApi, type AiFeedbackEntry } from '@/api/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { formatDateTime } from '@/utils/format'
 import { userFacingErrorText } from '@/utils/ui-error'
 
 const { t } = useI18n()
@@ -101,7 +102,7 @@ function summaryOf(item: AiFeedbackEntry): string {
       </thead>
       <tbody>
         <tr v-for="item in items" :key="item.messageId" class="border-t border-solid border-[#ebeef5]" data-testid="ai-feedback-row">
-          <td class="py-1.5 pr-3 text-[#606266] whitespace-nowrap">{{ item.updatedAt?.replace('T', ' ').slice(0, 19) }}</td>
+          <td class="py-1.5 pr-3 text-[#606266] whitespace-nowrap">{{ formatDateTime(item.updatedAt, '') }}</td>
           <td class="py-1.5 pr-3 text-[#606266] max-w-[280px]">
             <div class="truncate" :title="summaryOf(item)">{{ summaryOf(item) }}</div>
           </td>

@@ -53,15 +53,42 @@ export function safeSheetName(name: string | null | undefined): string {
 
 // ── 动态校验器 ────────────────────────────────────────────────────────────────
 
+/** 稳定问题码：用户界面按码取 locale 文案；中文 reason 不作为展示键。 */
+export type ExcelIssueCode =
+  | 'REQUIRED'
+  | 'NUMBER'
+  | 'DATE_FORMAT'
+  | 'DATE_INVALID'
+  | 'ENUM'
+  | 'BOOLEAN'
+  | 'DUPLICATE_KEY'
+
+/** 结构化参数：只含已批准的业务字段；ENUM 选项最多 6 个。 */
+export interface ExcelIssueParams {
+  fieldLabel?: string
+  value?: string
+  allowed?: string[]
+  allowedMore?: boolean
+  keyText?: string
+  firstRow?: number
+}
+
+/** 单单元格问题：code/params 供用户 locale 展示；reason 保留给模型/诊断。 */
+export interface ExcelCellIssue {
+  code: ExcelIssueCode
+  params: ExcelIssueParams
+  /** 中文原因：供模型回执/诊断/日志；B11 接线后用户界面改用 {@link excelIssueText}。 */
+  reason: string
+}
+
 /** 单条行级校验问题（与后端 ValidationIssue 同口径，供前端本地预检展示）。 */
-export interface ExcelRowIssue {
+export interface ExcelRowIssue extends ExcelCellIssue {
   kind: 'validation' | 'duplicateKey'
   /** Excel 行号（1 基，含表头行） */
   rowIndex: number
   fieldCode: string
   fieldLabel: string
   value: string
-  reason: string
 }
 
 /**
@@ -118,7 +145,8 @@ export function enumValues(field: ConfigField): readonly string[] {
 /**
  * 单字段校验（按字段定义生成规则）。
  *
- * 返回 null 表示通过，否则返回中文原因。规则：
+ * 返回 null 表示通过；否则返回稳定码 + 结构化参数 + 中文原因。中文 reason 保留给模型/诊断，
+ * B11 接线后用户界面用 {@link excelIssueText} 按码取 locale 文案。规则：
  * - required 非空（必填）；
  * - NUMBER 必须可解析为有限数字；
  * - DATE 必须为 `yyyy-MM-dd`（或可被 Date 解析的常见写法）；
@@ -126,38 +154,50 @@ export function enumValues(field: ConfigField): readonly string[] {
  * - BOOLEAN 必须为 true/false/是/否/1/0/y/n；
  * - REFERENCE 不做本地校验（引用完整性由后端预检查的 DependencyResolver 把关）。
  */
-export function validateCell(field: ConfigField, rawValue: unknown): string | null {
+export function validateCell(field: ConfigField, rawValue: unknown): ExcelCellIssue | null {
   const value = rawValue === null || rawValue === undefined ? '' : String(rawValue).trim()
   if (value === '') {
-    return field.required ? `必填字段 [${field.label}] 不能为空` : null
+    return field.required
+      ? { code: 'REQUIRED', params: { fieldLabel: field.label }, reason: `必填字段 [${field.label}] 不能为空` }
+      : null
   }
   switch (field.fieldType) {
     case 'NUMBER': {
       const num = Number(value)
-      return Number.isFinite(num) ? null : `字段 [${field.label}] 应为数字，实际为「${value}」`
+      return Number.isFinite(num)
+        ? null
+        : { code: 'NUMBER', params: { fieldLabel: field.label, value }, reason: `字段 [${field.label}] 应为数字，实际为「${value}」` }
     }
     case 'DATE': {
       const normalized = value.replace(/\//g, '-')
       if (!/^\d{4}-\d{1,2}-\d{1,2}$/.test(normalized)) {
-        return `字段 [${field.label}] 应为日期（yyyy-MM-dd），实际为「${value}」`
+        return { code: 'DATE_FORMAT', params: { fieldLabel: field.label, value }, reason: `字段 [${field.label}] 应为日期（yyyy-MM-dd），实际为「${value}」` }
       }
       const parsed = Date.parse(`${normalized}T00:00:00`)
-      return Number.isNaN(parsed) ? `字段 [${field.label}] 日期不合法：「${value}」` : null
+      return Number.isNaN(parsed)
+        ? { code: 'DATE_INVALID', params: { fieldLabel: field.label, value }, reason: `字段 [${field.label}] 日期不合法：「${value}」` }
+        : null
     }
     case 'ENUM': {
       const allowed = enumValues(field)
       if (allowed.length === 0) {
         return null
       }
-      return allowed.includes(value)
-        ? null
-        : `字段 [${field.label}] 取值「${value}」不在可选范围（${allowed.slice(0, 6).join('、')}${allowed.length > 6 ? '…' : ''}）`
+      if (allowed.includes(value)) {
+        return null
+      }
+      const shown = allowed.slice(0, 6)
+      return {
+        code: 'ENUM',
+        params: { fieldLabel: field.label, value, allowed: shown, allowedMore: allowed.length > 6 },
+        reason: `字段 [${field.label}] 取值「${value}」不在可选范围（${shown.join('、')}${allowed.length > 6 ? '…' : ''}）`
+      }
     }
     case 'BOOLEAN': {
       if (isTruthyText(value) || isFalsyText(value)) {
         return null
       }
-      return `字段 [${field.label}] 应为布尔值（true/false 或 是/否），实际为「${value}」`
+      return { code: 'BOOLEAN', params: { fieldLabel: field.label, value }, reason: `字段 [${field.label}] 应为布尔值（true/false 或 是/否），实际为「${value}」` }
     }
     default:
       return null
@@ -178,15 +218,17 @@ export function validateRows(fields: readonly ConfigField[], rows: readonly Reco
   rows.forEach((row, index) => {
     const rowIndex = excelRowNumber(index)
     for (const field of fields) {
-      const reason = validateCell(field, row[field.code])
-      if (reason) {
+      const issue = validateCell(field, row[field.code])
+      if (issue) {
         issues.push({
           kind: 'validation',
           rowIndex,
           fieldCode: field.code,
           fieldLabel: field.label,
           value: row[field.code] === null || row[field.code] === undefined ? '' : String(row[field.code]),
-          reason
+          code: issue.code,
+          params: issue.params,
+          reason: issue.reason
         })
       }
     }
@@ -201,6 +243,8 @@ export function validateRows(fields: readonly ConfigField[], rows: readonly Reco
             fieldCode: keyFields.map((field) => field.code).join('+'),
             fieldLabel: keyFields.map((field) => field.label).join('+'),
             value: keyText,
+            code: 'DUPLICATE_KEY',
+            params: { keyText, firstRow: first },
             reason: `主键重复: ${keyText}（第 ${first} 行已存在）`
           })
         } else {
@@ -210,6 +254,27 @@ export function validateRows(fields: readonly ConfigField[], rows: readonly Reco
     }
   })
   return issues
+}
+
+/** 用户界面展示入口：按稳定码取 locale 文案；中文 reason 不直接展示。 */
+export type ExcelIssueTranslate = (key: string, params?: Record<string, string | number>) => string
+
+/**
+ * 把行级问题转成用户 locale 文案。
+ *
+ * <p>B11 需补 {@code excel.issue.<CODE>} 词条；ENUM 使用 {@code allowedText} 与
+ * {@code allowedMoreText}，DUPLICATE_KEY 使用 {@code keyText} 与 {@code firstRow}。
+ */
+export function excelIssueText(issue: ExcelRowIssue, translate: ExcelIssueTranslate): string {
+  const allowed = issue.params.allowed ?? []
+  return translate(`excel.issue.${issue.code}`, {
+    fieldLabel: issue.params.fieldLabel ?? issue.fieldLabel,
+    value: issue.params.value ?? issue.value,
+    keyText: issue.params.keyText ?? issue.value,
+    firstRow: issue.params.firstRow ?? '',
+    allowedText: allowed.join(', '),
+    allowedMoreText: issue.params.allowedMore === true ? '…' : ''
+  })
 }
 
 /** 表头归一化匹配：trim、剥 `*` 前缀、全角括号转半角、小写。 */

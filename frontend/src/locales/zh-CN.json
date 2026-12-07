@@ -795,6 +795,11 @@
     "fieldValue": "{field} {op} {value}",
     "clauseJoin": "；",
     "valueJoin": "、",
+    "issues": {
+      "title": "条件输入有误，请先修正：",
+      "emptyValue": "「{field}」需要填写取值",
+      "emptyIn": "「{field}」的 IN 条件至少需要一个取值"
+    },
     "op": {
       "eq": "等于",
       "ne": "不等于",
@@ -990,6 +995,17 @@
     "engineUnmounted": "表格引擎未挂载（组件已卸载），请重新打开在线编辑",
     "engineNotReady": "表格引擎未就绪（组件已卸载），请重新打开在线编辑"
   },
+  "excel": {
+    "issue": {
+      "REQUIRED": "「{fieldLabel}」为必填项",
+      "NUMBER": "「{fieldLabel}」应为数字，实际为「{value}」",
+      "DATE_FORMAT": "「{fieldLabel}」应为日期（yyyy-MM-dd），实际为「{value}」",
+      "DATE_INVALID": "「{fieldLabel}」日期不合法：「{value}」",
+      "ENUM": "「{fieldLabel}」取值「{value}」不在可选范围（{allowedText}{allowedMoreText}）",
+      "BOOLEAN": "「{fieldLabel}」应为布尔值（true/false 或 是/否），实际为「{value}」",
+      "DUPLICATE_KEY": "主键重复：{keyText}（第 {firstRow} 行已存在）"
+    }
+  },
   "resultview": {
     "fallback": {
       "generic": "该结果暂不支持结构化展示",
@@ -1082,6 +1098,8 @@
       "option": "选项",
       "optionMulti": "选项（可多选）",
       "value": "取值",
+      "noValue": "该操作符不需要值",
+      "multiValue": "多个值用英文逗号分隔",
       "date": "日期",
       "yes": "是（true）",
       "no": "否（false）",
@@ -1434,6 +1452,8 @@
         "fileListRequired": "文件清单未能读取，编辑区暂不能载入。已填写的内容保留，请稍后重试或点击「保存草稿到服务端」。",
         "editorUnmounted": "{code} 的编辑区未挂载",
         "editorSourceUnknown": "{code} 的编辑区内容来源不明（载入未完成）",
+        "editorFieldsUnavailable": "「{code}」的配置字段不可用，本次未载入/未写回；请重试或联系管理员。",
+        "editorsNotLoaded": "以下配置项的编辑区未载入，本次未写回：{codes}。请先重试打开对应编辑区，再继续。",
         "localIssuesDetail": "{code} 存在 {count} 处本地校验问题（如第 {row} 行：{reason}）",
         "writeBackFailedFor": "{code} 写回失败（{reason}）",
         "uploadCancelledUnsaved": "未上传：编辑区有未保存的编辑内容，用户取消了本次上传",
