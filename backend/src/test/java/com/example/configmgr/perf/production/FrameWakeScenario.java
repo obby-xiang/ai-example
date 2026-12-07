@@ -55,7 +55,7 @@ final class FrameWakeScenario {
 					}
 					FrameStore.AppendResult result = store.appendAndAllocateSeq(runId,
 							new java.util.LinkedHashMap<>(Map.of("type", "delta", "text", "hot-" + i)),
-							FrameScenarioSupport.payload(support.mapper));
+							FrameScenarioSupport.payload(support.mapper), 0L);
 					if (fault && i == 64) {
 						support.requireFaultsDrained(dataset, "frame_injected_append_consumed");
 						support.faults.clear();
@@ -98,7 +98,7 @@ final class FrameWakeScenario {
 			support.stage(dataset, "frame_trim_seed_256", () -> support.identity(() -> {
 				for (int i = 0; i < 256; i++) {
 					store.appendAndAllocateSeq(runId, new java.util.LinkedHashMap<>(Map.of("type", "delta", "text", "trim-" + i)),
-							FrameScenarioSupport.payload(support.mapper));
+							FrameScenarioSupport.payload(support.mapper), 0L);
 				}
 			}));
 			support.stage(dataset, "frame_exact_window_fixture", () -> support.identity(() ->

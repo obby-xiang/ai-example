@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -396,6 +397,36 @@ class SseChatEmitterDeliveryTest {
 		@Override
 		public long lastSeq(String runId) {
 			return this.delegate.lastSeq(runId);
+		}
+
+		@Override
+		public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			return this.delegate.readFromWithStatus(runId, afterSeq, limit);
+		}
+
+		@Override
+		public ReadResult replayMeta(String runId, long afterSeq) {
+			return this.delegate.replayMeta(runId, afterSeq);
+		}
+
+		@Override
+		public OptionalLong lastSeqIfKnown(String runId) {
+			return this.delegate.lastSeqIfKnown(runId);
+		}
+
+		@Override
+		public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			return this.delegate.readRawFrom(runId, afterSeq, limit);
+		}
+
+		@Override
+		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return this.delegate.readRawAfterEntry(runId, afterEntryId, limit);
+		}
+
+		@Override
+		public void forget(String runId) {
+			this.delegate.forget(runId);
 		}
 
 		@Override

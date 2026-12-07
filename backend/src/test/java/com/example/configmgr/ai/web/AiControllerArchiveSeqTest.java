@@ -45,7 +45,7 @@ class AiControllerArchiveSeqTest {
 
         FrameStore frameStore = mock(FrameStore.class);
         when(frameStore.readFromWithStatus("r-1", 0L, 1))
-                .thenReturn(new FrameStore.ReadResult(List.of(Map.of("seq", "42")), false));
+                .thenReturn(new FrameStore.ReadResult(List.of(Map.of("seq", "42")), false, false, 0L, 0L));
 
         AiController controller = new AiController(mock(AiAvailability.class), provider(), resumeProvider, provider(),
                 mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),

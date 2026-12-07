@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * B23L1 批① · 唤醒监听的生命周期与扇出（M8/M10）。
@@ -99,6 +101,28 @@ class FrameWakeListenerTest {
 		this.bus.publish(RUN_ID, 3L, false);
 
 		assertThat(healthy.wakes).as("一个目标抛异常不影响其他目标").containsExactly(3L);
+	}
+
+	@Test
+	void anErrorFromOneTargetDoesNotLatchWakeDispatch() {
+		AtomicBoolean firstCall = new AtomicBoolean(true);
+		RecordingTarget fatal = new RecordingTarget("fatal") {
+			@Override
+			public void onWake(String runId, long upperBoundSeq) {
+				if (firstCall.compareAndSet(true, false)) {
+					throw new AssertionError("目标以 Error 失败");
+				}
+			}
+		};
+		RecordingTarget healthy = new RecordingTarget("healthy");
+		register(RUN_ID, fatal);
+		register(RUN_ID, healthy);
+
+		assertThatThrownBy(() -> this.bus.publish(RUN_ID, 1L, false)).isInstanceOf(AssertionError.class);
+
+		this.bus.publish(RUN_ID, 2L, false);
+
+		assertThat(healthy.wakes).as("目标抛 Error 不得把本桶的唤醒分发永久闩死").containsExactly(2L);
 	}
 
 	@Test

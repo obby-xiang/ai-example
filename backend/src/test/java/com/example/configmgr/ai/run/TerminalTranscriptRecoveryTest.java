@@ -1221,7 +1221,7 @@ class TerminalTranscriptRecoveryTest {
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
         FrameStore truncated = mock(FrameStore.class);
         when(truncated.readFromWithStatus(anyString(), any(Long.class), any(Integer.class)))
-                .thenReturn(new FrameStore.ReadResult(List.of(), false, true));
+                .thenReturn(new FrameStore.ReadResult(List.of(), false, true, 0L, 0L));
         ReflectionTestUtils.setField(out, "frames", truncated);
 
         Object result = recover(snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文"));
@@ -2171,7 +2171,7 @@ class TerminalTranscriptRecoveryTest {
         ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
         FrameStore truncated = mock(FrameStore.class);
         when(truncated.readFromWithStatus(anyString(), any(Long.class), any(Integer.class)))
-                .thenReturn(new FrameStore.ReadResult(List.of(), false, true));
+                .thenReturn(new FrameStore.ReadResult(List.of(), false, true, 0L, 0L));
         ReflectionTestUtils.setField(out, "frames", truncated);
         return new PersistedTimelineFixture(snapshot, fresh, persistedAssistant);
     }

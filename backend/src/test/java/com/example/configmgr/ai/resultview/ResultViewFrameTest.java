@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -47,7 +48,7 @@ class ResultViewFrameTest {
 	private final SseChatEmitter emitter;
 
 	{
-		when(this.frames.appendAndAllocateSeq(anyString(), anyMap(), any())).thenAnswer(invocation -> {
+		when(this.frames.appendAndAllocateSeq(anyString(), anyMap(), any(), anyLong())).thenAnswer(invocation -> {
 			Map<String, Object> frame = invocation.getArgument(1);
 			long value = this.seq.incrementAndGet();
 			frame.put("seq", value);
@@ -122,7 +123,7 @@ class ResultViewFrameTest {
 	@SuppressWarnings("unchecked")
 	private Map<String, Object> lastFrame() {
 		ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
-		verify(this.frames, atLeastOnce()).appendAndAllocateSeq(eq(RUN_ID), captor.capture(), any());
+		verify(this.frames, atLeastOnce()).appendAndAllocateSeq(eq(RUN_ID), captor.capture(), any(), anyLong());
 		List<Map<String, Object>> all = captor.getAllValues();
 		return all.getLast();
 	}

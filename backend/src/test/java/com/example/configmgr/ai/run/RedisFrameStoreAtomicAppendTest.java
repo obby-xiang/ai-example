@@ -80,7 +80,7 @@ class RedisFrameStoreAtomicAppendTest {
 						for (int i = 0; i < perWriter; i++) {
 							FrameStore.AppendResult result = writer.appendAndAllocateSeq(RUN_ID,
 									frame("delta", "w" + writer.streamKey(RUN_ID).hashCode() + "-" + i),
-									payloadFactory());
+									payloadFactory(), 0L);
 							if (result.seq() <= 0L || result.payload() == null) {
 								failures.add(new IllegalStateException("原子落档返回未归档：" + result.seq()));
 								return;
@@ -157,12 +157,12 @@ class RedisFrameStoreAtomicAppendTest {
 		long tentative = lagging.nextSeq(RUN_ID);
 		assertThat(tentative).as("只取号、尚未归档（低号）").isEqualTo(1L);
 		FrameStore.AppendResult leadingResult = leading.appendAndAllocateSeq(RUN_ID,
-				frame("tool_result", "高号先归档"), payloadFactory());
+				frame("tool_result", "高号先归档"), payloadFactory(), 0L);
 		assertThat(leadingResult.seq()).as("另一实例的帧先归档（原子落档给出更高号）").isEqualTo(2L);
 
 		Map<String, Object> late = frame("delta", "低号后到");
 		late.put("seq", tentative);
-		FrameStore.AppendResult lateResult = lagging.appendAndGetSeq(RUN_ID, late, payloadFactory());
+		FrameStore.AppendResult lateResult = lagging.appendAndGetSeq(RUN_ID, late, payloadFactory(), -1L);
 
 		assertThat(lateResult.seq()).as("号被表尾越过 ⇒ 不落档（不改号、不自动 ID）").isZero();
 		assertThat(lateResult.payload()).isNull();
@@ -192,7 +192,7 @@ class RedisFrameStoreAtomicAppendTest {
 		RedisFrameStore store = store(redis);
 		redis.failAppendReplyTimes = 1;
 
-		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包丢了"), payloadFactory());
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包丢了"), payloadFactory(), 0L);
 
 		assertThat(result.seq()).as("重试拿到的是已经落档的那个号（不是新号）").isEqualTo(1L);
 		assertThat(redis.streamIds(store.streamKey(RUN_ID))).as("同一次出帧只归档一条（幂等）").containsExactly("1-0");
@@ -203,7 +203,7 @@ class RedisFrameStoreAtomicAppendTest {
 
 		// 幂等的范围是"这一次出帧"：内容相同的新帧是一条新帧，必须拿到新号（跳号正常）。
 		FrameStore.AppendResult second = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包丢了"),
-				payloadFactory());
+				payloadFactory(), 0L);
 		assertThat(second.seq()).as("内容相同 ≠ 同一帧：新的一次出帧要拿新号").isEqualTo(2L);
 		assertThat(redis.streamIds(store.streamKey(RUN_ID))).containsExactly("1-0", "2-0");
 	}
@@ -227,7 +227,7 @@ class RedisFrameStoreAtomicAppendTest {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		RedisFrameStore store = store(redis);
 
-		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "ack 键"), payloadFactory());
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "ack 键"), payloadFactory(), 0L);
 		assertThat(result.seq()).isEqualTo(1L);
 
 		List<String> keys = redis.lastAppendScriptKeys;
@@ -275,7 +275,7 @@ class RedisFrameStoreAtomicAppendTest {
 
 		Map<String, Object> frame = frame("tool_result", "嵌套 seq 字段");
 		frame.put("usage", Map.of("seq", Long.MAX_VALUE, "promptTokens", 1));
-		FrameStore.AppendResult archived = store.appendAndAllocateSeq(RUN_ID, frame, payloadFactory());
+		FrameStore.AppendResult archived = store.appendAndAllocateSeq(RUN_ID, frame, payloadFactory(), 0L);
 
 		assertThat(archived.seq()).as("任何生产帧都走原子落档并拿到号").isEqualTo(1L);
 		assertThat(redis.atomicAppendCalls).as("没有退化路径：原子落档脚本被调用").isEqualTo(1);
@@ -287,7 +287,7 @@ class RedisFrameStoreAtomicAppendTest {
 
 		redis.failXadd = true;
 		Map<String, Object> failing = frame("delta", "落档失败");
-		FrameStore.AppendResult skipped = store.appendAndAllocateSeq(RUN_ID, failing, payloadFactory());
+		FrameStore.AppendResult skipped = store.appendAndAllocateSeq(RUN_ID, failing, payloadFactory(), 0L);
 		assertThat(skipped.seq()).as("落不了档 ⇒ 不交付").isZero();
 		assertThat(failing).as("失败的帧体不得残留占位号（否则调用方会拿着一个假号继续走）")
 			.doesNotContainKey("seq");
@@ -355,7 +355,7 @@ class RedisFrameStoreAtomicAppendTest {
 		redis.failAppendReplyTimes = 1;
 		redis.clearExpiriesOnLostReply = true;
 
-		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包丢了"), payloadFactory());
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包丢了"), payloadFactory(), 0L);
 
 		assertThat(result.seq()).as("幂等命中：回传的是已归档的号").isEqualTo(1L);
 		assertThat(redis.expiry(store.streamKey(RUN_ID))).as("事件日志 TTL 必须在幂等命中时续上")
@@ -385,7 +385,7 @@ class RedisFrameStoreAtomicAppendTest {
 		redis.expiries.remove(store.seqKey(RUN_ID));
 		redis.failTailRead = true;
 
-		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "拒绝"), payloadFactory());
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "拒绝"), payloadFactory(), 0L);
 
 		assertThat(result.seq()).as("无法证明唯一的号不交出去（该帧不落档）").isZero();
 		assertThat(redis.expiry(store.seqKey(RUN_ID))).as("拒绝路径也必须给刚 INCR 出来的键补 TTL（否则永久驻留）")
@@ -417,7 +417,7 @@ class RedisFrameStoreAtomicAppendTest {
 		for (int i = 1; i <= 5; i++) {
 			// 用生产写路径（原子落档）：只有这条路径会在 XADD 前后观察幸存首条。
 			FrameStore.AppendResult archived = store.appendAndAllocateSeq(RUN_ID, frame("delta", "第" + i + "帧"),
-					payloadFactory());
+					payloadFactory(), 0L);
 			assertThat(archived.seq()).isEqualTo(i);
 		}
 
@@ -479,7 +479,7 @@ class RedisFrameStoreAtomicAppendTest {
 		frame.put("atMs", 1_700_000_000_000L);
 		frame.put("result", "{\"nested\":[1,2,3],\"t\":\"中文 \"}");
 		frame.put("usage", Map.of("seq", 9223372036854775807L));
-		FrameStore.AppendResult archived = store.appendAndAllocateSeq(RUN_ID, frame, payloadFactory());
+		FrameStore.AppendResult archived = store.appendAndAllocateSeq(RUN_ID, frame, payloadFactory(), 0L);
 
 		List<FrameStore.RawFrame> raw = store.readRawFrom(RUN_ID, 0L, 10);
 
@@ -507,7 +507,7 @@ class RedisFrameStoreAtomicAppendTest {
 		RedisFrameStore store = store(redis);
 		redis.failAppendReplyTimes = 5;
 
-		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包一直丢"), payloadFactory());
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包一直丢"), payloadFactory(), 0L);
 
 		assertThat(result.seq()).as("第二次用同一 token 认出已归档 ⇒ 正常交付那一个号").isEqualTo(1L);
 		assertThat(redis.atomicAppendCalls).as("原样一次 + 最多一次重试（不得持锁重试三次）").isEqualTo(2);
@@ -575,7 +575,7 @@ class RedisFrameStoreAtomicAppendTest {
 				RedisFrameStore.FIELD_FRAME.getBytes(utf8), "{\"type\":\"delta\"}".getBytes(utf8));
 		// 只追加两条：两次落档时"幸存首条"都还是那条没有 seq 的异常记录（窗口 2 条）。
 		for (int i = 2; i <= 3; i++) {
-			store.appendAndAllocateSeq(RUN_ID, frame("delta", "第" + i + "帧"), payloadFactory());
+			store.appendAndAllocateSeq(RUN_ID, frame("delta", "第" + i + "帧"), payloadFactory(), 0L);
 		}
 
 		assertThat(redis.counters).as("首条没有业务 seq ⇒ 无法确认水位，不得用 ID 毫秒段顶替")
@@ -696,7 +696,7 @@ class RedisFrameStoreAtomicAppendTest {
 		frame.put("atMs", 1_700_000_000_000L);
 		frame.put("text", text);
 		frame.put("seq", seq);
-		FrameStore.AppendResult result = store.appendAndGetSeq(RUN_ID, frame, payloadFactory());
+		FrameStore.AppendResult result = store.appendAndGetSeq(RUN_ID, frame, payloadFactory(), -1L);
 		assertThat(result.seq()).as("预置归档必须真的落档（seq=%d）", seq).isEqualTo(seq);
 	}
 

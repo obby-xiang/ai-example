@@ -130,6 +130,51 @@ class ResumeToolStartBackfillConformanceTest {
 			}
 			return out;
 		}
+
+		@Override
+		public FrameStore.AppendResult appendAndAllocateSeq(String runId, java.util.Map<String, Object> frame,
+				FrameStore.PayloadFactory payloadFactory, long expectedEpoch) {
+			long seq = nextSeq(runId);
+			if (seq <= 0L) {
+				return FrameStore.AppendResult.skipped();
+			}
+			frame.put("seq", seq);
+			byte[] payload = payloadFactory == null ? null : payloadFactory.payload(frame);
+			if (payloadFactory != null && payload == null) {
+				return FrameStore.AppendResult.skipped();
+			}
+			append(runId, frame);
+			return new FrameStore.AppendResult(seq, payload);
+		}
+
+		@Override
+		public FrameStore.ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			return new FrameStore.ReadResult(readFrom(runId, afterSeq, limit), false, false, 0L, 0L);
+		}
+
+		@Override
+		public FrameStore.ReadResult replayMeta(String runId, long afterSeq) {
+			return new FrameStore.ReadResult(java.util.List.of(), false, false, 0L, 0L);
+		}
+
+		@Override
+		public java.util.OptionalLong lastSeqIfKnown(String runId) {
+			return java.util.OptionalLong.of(lastSeq(runId));
+		}
+
+		@Override
+		public java.util.List<FrameStore.RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			return java.util.List.of();
+		}
+
+		@Override
+		public FrameStore.RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return null;
+		}
+
+		@Override
+		public void forget(String runId) {
+		}
 	};
 
 	private SseChatEmitter emitter;

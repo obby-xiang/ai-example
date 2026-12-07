@@ -147,7 +147,7 @@ class CancelTranscriptRecoveryTest {
 		String callId = "call-truncated";
 		FrameStore frames = mock(FrameStore.class);
 		when(frames.readFromWithStatus(anyString(), anyLong(), anyInt()))
-			.thenReturn(new FrameStore.ReadResult(List.of(), false, true));
+			.thenReturn(new FrameStore.ReadResult(List.of(), false, true, 0L, 0L));
 		SseChatEmitter emitter = emitter(frames);
 		recordLocalTool(emitter, callId, "create_task", 4L);
 		RunSnapshot snapshot = snapshot(List.of(new UserMessage("原话"), assistant(callId, "create_task",

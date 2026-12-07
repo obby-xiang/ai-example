@@ -129,6 +129,56 @@ class SessionBusyFrameIsolationConformanceTest {
 			}
 			return out;
 		}
+
+		@Override
+		public com.example.configmgr.ai.run.FrameStore.AppendResult appendAndAllocateSeq(String runId,
+				java.util.Map<String, Object> frame, com.example.configmgr.ai.run.FrameStore.PayloadFactory payloadFactory,
+				long expectedEpoch) {
+			long seq = nextSeq(runId);
+			if (seq <= 0L) {
+				return com.example.configmgr.ai.run.FrameStore.AppendResult.skipped();
+			}
+			frame.put("seq", seq);
+			byte[] payload = payloadFactory == null ? null : payloadFactory.payload(frame);
+			if (payloadFactory != null && payload == null) {
+				return com.example.configmgr.ai.run.FrameStore.AppendResult.skipped();
+			}
+			append(runId, frame);
+			return new com.example.configmgr.ai.run.FrameStore.AppendResult(seq, payload);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.FrameStore.ReadResult readFromWithStatus(String runId, long afterSeq,
+				int limit) {
+			return new com.example.configmgr.ai.run.FrameStore.ReadResult(readFrom(runId, afterSeq, limit), false, false,
+					0L, 0L);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.FrameStore.ReadResult replayMeta(String runId, long afterSeq) {
+			return new com.example.configmgr.ai.run.FrameStore.ReadResult(java.util.List.of(), false, false, 0L, 0L);
+		}
+
+		@Override
+		public java.util.OptionalLong lastSeqIfKnown(String runId) {
+			return java.util.OptionalLong.of(lastSeq(runId));
+		}
+
+		@Override
+		public java.util.List<com.example.configmgr.ai.run.FrameStore.RawFrame> readRawFrom(String runId, long afterSeq,
+				int limit) {
+			return java.util.List.of();
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.FrameStore.RawEntryPage readRawAfterEntry(String runId, String afterEntryId,
+				int limit) {
+			return null;
+		}
+
+		@Override
+		public void forget(String runId) {
+		}
 	};
 
 	private final SessionGate sessionGate;

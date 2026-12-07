@@ -147,7 +147,7 @@ class SseChatEmitterFrameStoreTest {
 	void terminalDegradedReplaySendsTypedErrorThenCompletes() {
 		InMemoryRunStore store = new InMemoryRunStore();
 		FrameStore frames = mock(FrameStore.class);
-		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.ReadResult(List.of(), true));
+		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.ReadResult(List.of(), true, false, 0L, 0L));
 		SseChatEmitter out = emitter(store, frames);
 		FrameWire wire = new FrameWire();
 
@@ -168,7 +168,7 @@ class SseChatEmitterFrameStoreTest {
 	void nonTerminalDegradedReplayAlsoCompletesWithTypedError() {
 		InMemoryRunStore store = new InMemoryRunStore();
 		FrameStore frames = mock(FrameStore.class);
-		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.ReadResult(List.of(), true));
+		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.ReadResult(List.of(), true, false, 0L, 0L));
 		SseChatEmitter out = emitter(store, frames);
 		FrameWire wire = new FrameWire();
 
@@ -185,7 +185,7 @@ class SseChatEmitterFrameStoreTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		FrameStore frames = mock(FrameStore.class);
 		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.ReadResult(
-				List.of(Map.of("type", "done", "seq", 1L)), true));
+				List.of(Map.of("type", "done", "seq", 1L)), true, false, 0L, 0L));
 		SseChatEmitter out = emitter(store, frames);
 		FrameWire wire = new FrameWire();
 
@@ -204,7 +204,7 @@ class SseChatEmitterFrameStoreTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		FrameStore frames = mock(FrameStore.class);
 		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.ReadResult(
-				List.of(Map.of("type", "error", "code", "UPSTREAM_STREAM_ERROR", "seq", 1L)), true));
+				List.of(Map.of("type", "error", "code", "UPSTREAM_STREAM_ERROR", "seq", 1L)), true, false, 0L, 0L));
 		SseChatEmitter out = emitter(store, frames);
 		FrameWire wire = new FrameWire();
 
@@ -534,7 +534,7 @@ class SseChatEmitterFrameStoreTest {
 	@Test
 	void transcriptArchiveReadUsesRawFramesAndPreservesWhitespace() throws Exception {
 		FrameStore textStore = mock(FrameStore.class);
-		when(textStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false));
+		when(textStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false, 0L, 0L));
 		when(textStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(3L));
 		List<FrameStore.RawFrame> textRaw = List.of(
 				new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"kind\":\"text\",\"seq\":\"1\",\"text\":\"  A\"}"),
@@ -562,7 +562,7 @@ class SseChatEmitterFrameStoreTest {
 		assertThat(tree.toString()).as("tree 读取保留原文").isEqualTo("  A \t B  ");
 
 		FrameStore reasoningStore = mock(FrameStore.class);
-		when(reasoningStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false));
+		when(reasoningStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false, 0L, 0L));
 		when(reasoningStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(5L));
 		when(reasoningStore.readRawFrom(RUN_ID, 0L, SseChatEmitter.ARCHIVE_SCAN_BUDGET)).thenReturn(List.of(
 				new FrameStore.RawFrame(1L, "{\"type\":\"message_start\",\"kind\":\"reasoning\",\"seq\":1}"),
@@ -583,7 +583,7 @@ class SseChatEmitterFrameStoreTest {
 		assertThat(segments.getFirst().text()).isEqualTo("  R\nS  ");
 
 		FrameStore emptyStore = mock(FrameStore.class);
-		when(emptyStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false));
+		when(emptyStore.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false, 0L, 0L));
 		when(emptyStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(5L));
 		when(emptyStore.readRawFrom(RUN_ID, 0L, SseChatEmitter.ARCHIVE_SCAN_BUDGET)).thenReturn(List.of());
 		SseChatEmitter emptyOut = emitter(new InMemoryRunStore(), emptyStore);
@@ -660,7 +660,7 @@ class SseChatEmitterFrameStoreTest {
 
 	private String rawArchiveText(long lastSeq, List<FrameStore.RawFrame> raw) {
 		FrameStore store = mock(FrameStore.class);
-		when(store.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false));
+		when(store.replayMeta(RUN_ID, 0L)).thenReturn(new FrameStore.ReadResult(List.of(), false, false, 0L, 0L));
 		when(store.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(lastSeq));
 		when(store.readRawFrom(RUN_ID, 0L, SseChatEmitter.ARCHIVE_SCAN_BUDGET)).thenReturn(raw);
 		return emitter(new InMemoryRunStore(), store).archivedTranscriptFullText();

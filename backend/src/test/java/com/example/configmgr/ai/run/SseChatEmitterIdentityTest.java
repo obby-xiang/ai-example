@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -484,6 +485,51 @@ class SseChatEmitterIdentityTest {
 				}
 			}
 			return last;
+		}
+
+		@Override
+		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+				long expectedEpoch) {
+			long seq = nextSeq(runId);
+			if (seq <= 0L) {
+				return AppendResult.skipped();
+			}
+			frame.put("seq", seq);
+			byte[] payload = payloadFactory == null ? null : payloadFactory.payload(frame);
+			if (payloadFactory != null && payload == null) {
+				return AppendResult.skipped();
+			}
+			append(runId, frame);
+			return new AppendResult(seq, payload);
+		}
+
+		@Override
+		public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			return new ReadResult(readFrom(runId, afterSeq, limit), false, false, 0L, 0L);
+		}
+
+		@Override
+		public ReadResult replayMeta(String runId, long afterSeq) {
+			return new ReadResult(List.of(), false, false, 0L, 0L);
+		}
+
+		@Override
+		public OptionalLong lastSeqIfKnown(String runId) {
+			return OptionalLong.of(lastSeq(runId));
+		}
+
+		@Override
+		public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			return List.of();
+		}
+
+		@Override
+		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return null;
+		}
+
+		@Override
+		public void forget(String runId) {
 		}
 
 	}
