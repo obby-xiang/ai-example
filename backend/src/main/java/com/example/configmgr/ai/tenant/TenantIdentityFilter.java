@@ -47,117 +47,120 @@ import java.util.Set;
  */
 public class TenantIdentityFilter extends OncePerRequestFilter {
 
-	public static final String HEADER_TENANT_ID = "X-Tenant-Id";
+    public static final String HEADER_TENANT_ID = "X-Tenant-Id";
 
-	public static final String HEADER_USER_ID = "X-User-Id";
+    public static final String HEADER_USER_ID = "X-User-Id";
 
-	private static final String AI_ROOT = "/api/ai";
+    private static final String AI_ROOT = "/api/ai";
 
-	private static final String AI_PREFIX = AI_ROOT + "/";
+    private static final String AI_PREFIX = AI_ROOT + "/";
 
-	private static final String TASK_ROOT = "/api/tasks";
+    private static final String TASK_ROOT = "/api/tasks";
 
-	private static final String TASK_PREFIX = TASK_ROOT + "/";
+    private static final String TASK_PREFIX = TASK_ROOT + "/";
 
-	/**
-	 * 不纳入租户边界的<b>精确路径</b>（不做子路径匹配）：健康面、静态工具清单、身份目录。
-	 *
-	 * <p>
-	 * 只认精确路径是有意的：若按前缀放行，任何新增的 {@code /api/ai/tools/...} 之类
-	 * <b>数据</b>接口都会静默逃出身份边界。子路径默认仍受保护，新增路由必须显式分类。
-	 *
-	 * <p>
-	 * {@code startup-resume}（读取报告 / 手工扫描）<b>不在这里</b>：它的语义是"当前身份的轮次"，
-	 * 不是"全租户运维面"；身份来自请求头。
-	 */
-	private static final Set<String> EXCLUDED_EXACT = Set.of("/api/ai/health", "/api/ai/tools",
-			"/api/ai/tenants");
+    /**
+     * 不纳入租户边界的<b>精确路径</b>（不做子路径匹配）：健康面、静态工具清单、身份目录。
+     *
+     * <p>
+     * 只认精确路径是有意的：若按前缀放行，任何新增的 {@code /api/ai/tools/...} 之类
+     * <b>数据</b>接口都会静默逃出身份边界。子路径默认仍受保护，新增路由必须显式分类。
+     *
+     * <p>
+     * {@code startup-resume}（读取报告 / 手工扫描）<b>不在这里</b>：它的语义是"当前身份的轮次"，
+     * 不是"全租户运维面"；身份来自请求头。
+     */
+    private static final Set<String> EXCLUDED_EXACT = Set.of("/api/ai/health", "/api/ai/tools",
+            "/api/ai/tenants");
 
-	/**
-	 * 模型配置命名空间（{@code AiConfigController}）：整个子树不做租户隔离
-	 * （provider/model/setting 的读写与其子资源）。
-	 */
-	private static final List<String> CONFIG_SUBTREES = List.of("/api/ai/providers", "/api/ai/models",
-			"/api/ai/settings");
+    /**
+     * 模型配置命名空间（{@code AiConfigController}）：整个子树不做租户隔离
+     * （provider/model/setting 的读写与其子资源）。
+     */
+    private static final List<String> CONFIG_SUBTREES = List.of("/api/ai/providers", "/api/ai/models",
+            "/api/ai/settings");
 
+    /**
+     * 对外安全兜底消息：用户可见文案由前端按业务码查 i18n，这里不输出头名、解析规则或账号说明。
+     */
+    private static final String IDENTITY_REQUIRED_MESSAGE = "Tenant identity required";
 
-	@Override
-	protected boolean shouldNotFilter(HttpServletRequest request) {
-		// CORS 预检不携带真实头值（只有 Access-Control-Request-Headers），
-		// 必须放行给 CorsFilter 处理，否则所有跨域 AI 调用在预检阶段就 400。
-		if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
-			return true;
-		}
-		String path = request.getRequestURI();
-		if (path == null) {
-			return true;
-		}
-		String contextPath = request.getContextPath();
-		if (StringUtils.isNotBlank(contextPath) && path.startsWith(contextPath)) {
-			path = path.substring(contextPath.length());
-		}
-		if (path.equals(TASK_ROOT) || path.startsWith(TASK_PREFIX)) {
-			return false;
-		}
-		// /api/ai 本身也明确纳入边界（缺头 = 400），不静默跳过。
-		if (!path.equals(AI_ROOT) && !path.startsWith(AI_PREFIX)) {
-			return true;
-		}
-		String normalized = path.length() > 1 ? StringUtils.removeEnd(path, "/") : path;
-		if (EXCLUDED_EXACT.contains(normalized)) {
-			return true;
-		}
-		for (String configSubtree : CONFIG_SUBTREES) {
-			if (normalized.equals(configSubtree) || normalized.startsWith(configSubtree + "/")) {
-				return true;
-			}
-		}
-		return false;
-	}
+    private static final String IDENTITY_UNKNOWN_MESSAGE = "Tenant identity unknown";
 
-	@Override
-	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
-			throws ServletException, IOException {
-		String rawTenant = request.getHeader(HEADER_TENANT_ID);
-		String rawUser = request.getHeader(HEADER_USER_ID);
-		if (!StringUtils.isNotBlank(rawTenant) || !StringUtils.isNotBlank(rawUser)) {
-			reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, "缺少身份请求头 X-Tenant-Id / X-User-Id");
-			return;
-		}
-		long tenantId;
-		long userId;
-		try {
-			tenantId = Long.parseLong(rawTenant.trim());
-			userId = Long.parseLong(rawUser.trim());
-		}
-		catch (NumberFormatException ex) {
-			reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, "身份请求头必须是 long 整数");
-			return;
-		}
-		if (tenantId <= 0L) {
-			reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, "tenantId 必须是正数");
-			return;
-		}
-		if (userId <= 0L) {
-			reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED,
-					userId == RequestContextUtils.SYSTEM_USER_ID ? "系统账号（userId=-1）仅限系统任务，HTTP 请求不得使用"
-							: "userId 必须是正数");
-			return;
-		}
-		if (!TenantUserDirectory.isRegistered(tenantId, userId)) {
-			reject(response, ErrorCodes.TENANT_IDENTITY_UNKNOWN, "未登记的租户/用户组合");
-			return;
-		}
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
-			chain.doFilter(request, response);
-		}
-	}
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        // CORS 预检不携带真实头值（只有 Access-Control-Request-Headers），
+        // 必须放行给 CorsFilter 处理，否则所有跨域 AI 调用在预检阶段就 400。
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            return true;
+        }
+        String path = request.getRequestURI();
+        if (path == null) {
+            return true;
+        }
+        String contextPath = request.getContextPath();
+        if (StringUtils.isNotBlank(contextPath) && path.startsWith(contextPath)) {
+            path = path.substring(contextPath.length());
+        }
+        if (path.equals(TASK_ROOT) || path.startsWith(TASK_PREFIX)) {
+            return false;
+        }
+        // /api/ai 本身也明确纳入边界（缺头 = 400），不静默跳过。
+        if (!path.equals(AI_ROOT) && !path.startsWith(AI_PREFIX)) {
+            return true;
+        }
+        String normalized = path.length() > 1 ? StringUtils.removeEnd(path, "/") : path;
+        if (EXCLUDED_EXACT.contains(normalized)) {
+            return true;
+        }
+        for (String configSubtree : CONFIG_SUBTREES) {
+            if (normalized.equals(configSubtree) || normalized.startsWith(configSubtree + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
 
-	private void reject(HttpServletResponse response, String code, String message) throws IOException {
-		response.setStatus(HttpStatus.BAD_REQUEST.value());
-		response.setCharacterEncoding("UTF-8");
-		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-		response.getWriter().write(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(ApiResponse.error(code, message)));
-	}
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        String rawTenant = request.getHeader(HEADER_TENANT_ID);
+        String rawUser = request.getHeader(HEADER_USER_ID);
+        if (StringUtils.isBlank(rawTenant) || StringUtils.isBlank(rawUser)) {
+            reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
+            return;
+        }
+        long tenantId;
+        long userId;
+        try {
+            tenantId = Long.parseLong(rawTenant.trim());
+            userId = Long.parseLong(rawUser.trim());
+        } catch (NumberFormatException ex) {
+            reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
+            return;
+        }
+        if (tenantId <= 0L) {
+            reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
+            return;
+        }
+        if (userId <= 0L) {
+            reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
+            return;
+        }
+        if (!TenantUserDirectory.isRegistered(tenantId, userId)) {
+            reject(response, ErrorCodes.TENANT_IDENTITY_UNKNOWN, IDENTITY_UNKNOWN_MESSAGE);
+            return;
+        }
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
+            chain.doFilter(request, response);
+        }
+    }
+
+    private void reject(HttpServletResponse response, String code, String message) throws IOException {
+        response.setStatus(HttpStatus.BAD_REQUEST.value());
+        response.setCharacterEncoding("UTF-8");
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.getWriter().write(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(ApiResponse.error(code, message)));
+    }
 
 }

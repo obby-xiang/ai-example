@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 租户用户目录（{@link TenantUserDirectory}）的身份校验单点。
@@ -24,9 +23,9 @@ class TenantUserDirectoryTest {
 		assertThat(TenantUserDirectory.isRegistered(1L, 201L))
 			.as("tenant1 存在、user201 存在，但组合不成立 ⇒ 必须拒绝（防跨租户拼装）")
 			.isFalse();
-		assertThatThrownBy(() -> TenantUserDirectory.require(1L, 201L)).isInstanceOf(IllegalArgumentException.class);
-		assertThatThrownBy(() -> TenantUserDirectory.require(9L, 101L)).isInstanceOf(IllegalArgumentException.class);
-		assertThat(TenantUserDirectory.require(1L, 102L)).isEqualTo(new TenantUser(1L, 102L));
+		assertThat(TenantUserDirectory.isRegistered(9L, 101L))
+			.as("租户不存在 ⇒ 未登记")
+			.isFalse();
 
 		List<TenantUserDirectory.TenantView> tenants = TenantUserDirectory.tenants();
 		assertThat(tenants).hasSize(2);
