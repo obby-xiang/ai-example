@@ -219,7 +219,7 @@ function readToolResultPage(text: string): EnvelopeRead {
       end
     }
   } catch (error) {
-      logCaughtError(error, 'utils/display-text.ts:214')
+    logCaughtError(error, 'utils/display-text.ts:214')
     return { status: 'notProtocol', end }
   }
 }
@@ -246,7 +246,7 @@ function readEnvelope(text: string): EnvelopeRead {
     }
     return { status: 'valid', display: projectDisplayText(value.message as string), end }
   } catch (error) {
-      logCaughtError(error, 'utils/display-text.ts:240')
+    logCaughtError(error, 'utils/display-text.ts:240')
     return { status: 'notProtocol', end }
   }
 }

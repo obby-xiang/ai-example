@@ -4,7 +4,19 @@
  * 上传交接只依赖"页面入口是否还在"，刷新后**可以继续**（`status` 由区域是否仍注册决定）。
  *
  * 只活在浏览器内存（不进镜像）：`toolCallId/runId` 是重建所需的全部身份信息。
+ *
+ * <p>活动态只有四种；`uploaded/failed/cancelled` 是 ToolPart 的展示派生态，由 B08 组件通过
+ * `UploadHandoffDisplayStatus` 呈现，不写入本接口或 store。
  */
+export type ActiveUploadHandoffStatus = 'waiting' | 'uploading' | 'unsupported' | 'missing'
+
+/** 上传交接的展示态：活动四态 + 只从 ToolPart 派生的终态。 */
+export type UploadHandoffDisplayStatus =
+  | ActiveUploadHandoffStatus
+  | 'uploaded'
+  | 'failed'
+  | 'cancelled'
+
 export interface ActiveUploadHandoff {
     toolCallId: string
     runId: string | null
@@ -24,7 +36,7 @@ export interface ActiveUploadHandoff {
      * - unsupported：浏览器不支持 picker（主按钮禁用）
      * - missing：刷新后区域已不在该页（主按钮禁用，只能放弃）
      */
-    status: 'waiting' | 'uploading' | 'unsupported' | 'missing'
+    status: ActiveUploadHandoffStatus
     /** 状态原因（展示给用户的一句话） */
     reason: string | null
     /** 已选文件名（只回 basename，≤64 字符） */

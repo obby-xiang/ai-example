@@ -31444,6 +31444,87 @@
           "reason": "DeepSeek 与 K3 均最终 APPROVED；7 文件 diff 与报告一致；集成后 frontend npm run build exit 0；真实浏览器/E2E/vitest NOT_RUN，未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b8903edc8b1e038c8fbfbc5d37bcc1639fa3a6e793fb580f4508e3507c1d04d6",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核前端 B04 的 5 个文件：masterdata.ts 整文件删除零消费者的 Region/Project；ui-handoff.ts 新增 ActiveUploadHandoffStatus 四态与 UploadHandoffDisplayStatus 七态，ActiveUploadHandoff.status 仅使用活动四态，展示终态不写回活动交接，F43 待 B08 组件接线；ai-identity.ts/display-text.ts 仅把 logCaughtError 缩进 6→4，日志 key、身份/协议降级与代码区间保护未变；format.ts 删除无消费者的 formatFromNow/TASK_TYPE_LABELS 与未用 TaskType import，重复 dayjs 三元简化为等价表达式，STEP_LABELS/stepLabel 语义不变，F10 待 B07 把 UI contextSummary 接 taskStepText。未改依赖、stores/卡组件/locale/后端；集成后 frontend npm run build exit 0；DeepSeek 最终 APPROVED；K3.1 Pro 终审 APPROVED；S1 单方法证据沿用，未重跑；真实浏览器/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:06:51+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "删除 frontend/src/types/masterdata.ts 的 Region/Project 死类型。",
+          "reason": "B02 已删除 masterdata client，frontend/src/tests/e2e 对该类型零 import。",
+          "impact": "前端类型导出面缩小；后端主数据端点与地区/项目业务概念未改。"
+        },
+        {
+          "change": "新增 ActiveUploadHandoffStatus（waiting/uploading/unsupported/missing）与 UploadHandoffDisplayStatus（活动四态 + uploaded/failed/cancelled），ActiveUploadHandoff.status 使用活动四态。",
+          "reason": "统一上传交接活动态与展示七态的边界，避免展示终态写回活动交接。",
+          "impact": "活动交接字段/协议未变；B08 必须让 UploadHandoffCard/AiPanel 改用 UploadHandoffDisplayStatus 并删除本地重复七态，F43 在接线前不关闭。"
+        },
+        {
+          "change": "删除 format.ts 的 formatFromNow、TASK_TYPE_LABELS 与未用 TaskType import，简化 dayjs 重复三元。",
+          "reason": "三类代码在 src/tests/e2e 零消费者；三元对 number/Date/undefined 等价。",
+          "impact": "stepLabel/STEP_LABELS、dayjs 其他时间函数与 i18n 文案未变；F10 待 B07 将 stores/workspace.ts 的 UI contextSummary 接现有 taskStepText，接线前不宣称关闭。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/types/masterdata.ts",
+          "status": "checked",
+          "reason": "整文件删除 21 行 Region/Project 类型及注释；复核 frontend/src/tests/e2e 无 types/masterdata import，未保留兼容委托。"
+        },
+        {
+          "path": "frontend/src/types/ui-handoff.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增活动四态/展示七态类型，ActiveUploadHandoff.status 收窄为活动四态；toolCallId/runId/ref/accept/reason/filename 名称/类型/可选性未变；B08 接线边界保留。"
+        },
+        {
+          "path": "frontend/src/utils/ai-identity.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 logCaughtError 缩进 6→4；日志 key、返回值、异常降级、身份头/指纹/存储键与 /tasks+/ai 身份域未变。"
+        },
+        {
+          "path": "frontend/src/utils/display-text.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅两处 logCaughtError 缩进 6→4；日志 key、notProtocol/end 传播、JSON 信封白名单、分页校验与 Markdown 代码区间保护未变。"
+        },
+        {
+          "path": "frontend/src/utils/format.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 formatFromNow/TASK_TYPE_LABELS 与未用 TaskType import、简化重复 dayjs 三元；toSafeEpochMs/startOf('day')/未来与跨年、STEP_LABELS 七 key 与 stepLabel 未知 key 原样返回未变；B07 接 taskStepText 边界保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增/升级依赖；lodash/dayjs 为项目既有依赖，本次只删除未用 TaskType import 与死工具，无第二套工具库或相对时间词表。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为前端 TypeScript，无 Java 源码、record、Lombok 或方法规模变化；按要求未执行 IDEA Reformat。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ai-identity/display-text 仅日志调用缩进变化，日志 key 与降级返回未变；未新增吞错、敏感输出或改变异常结局。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "上传交接活动/展示态边界与 stepLabel 模型/诊断边界已核对；未改 UI 文案/i18n 或卡片组件，F43 交 B08、F10 交 B07 接线。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "身份域、SSE/协议投影与回灌语义未变；未改 Redis/并发/API 协议；删除的是零消费者前端类型与工具。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "display-text 的协议投影、未闭合/未完成降级与 Markdown code span 保护未变；未改 UTF-8 解码、字素切分或流式帧解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 最终 APPROVED；K3.1 Pro 终审 APPROVED；5 文件 diff 与报告一致；集成后 frontend npm run build exit 0；S1 单方法证据沿用未重跑；真实浏览器/E2E/全量测试 NOT_RUN。"
+        }
+      }
     }
   ]
 }
