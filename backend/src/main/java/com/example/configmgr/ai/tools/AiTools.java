@@ -488,7 +488,7 @@ public class AiTools {
     @Tool(name = AiToolNames.CREATE_TASK, description = "用户明确要新建导出任务时直接调用，不要先用目录查询或文字追问代替创建。"
             + "默认新建：不因当前页已绑定任务或标题相同而续接；只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号。"
             + "续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。"
-            + "续接未明确修改配置时必须整个省略 defCodes，不得传 null，也不得以 [] 表示不修改；只有用户明确清空全部配置时才传 []。"
+            + "续接未明确修改配置时 defCodes 可省略/null/[]，均表示无修改；只有用户明确清空全部配置时才传 clearDefinitions=true。"
             + "续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。"
             + "续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。"
             + "续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。"
@@ -507,8 +507,9 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.W)
     public String createTask(
             @ToolParam(description = "任务标题，不传则按导出任务生成默认标题", required = false) String title,
-            @ToolParam(description = "NEW 必传：配置定义编码或名称的结构化数组；用户点名或引用的配置必须包含且不得为空，只有完全未指定配置才传 []。续接未明确修改配置时整个省略 defCodes，不得传 null，也不得以 [] 表示不修改；只有明确清空全部配置才传 []；明确修改传最终完整集合。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
+            @ToolParam(description = "NEW 必传：配置定义编码或名称的结构化数组；用户点名或引用的配置必须包含且不得为空，只有完全未指定配置才传 []。续接未明确修改配置时可省略/null/[]，均表示无修改；明确修改传最终完整集合；明确清空传 clearDefinitions=true。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
             @ToolParam(description = "NEW 必传条件对象；无筛选传 {}。续接未明确修改条件时整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有明确清空全部条件才传 {}；非清空修改传最终完整条件，只对明确点名的 defCode 整体替换其条件，未点名配置保留。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
+            @ToolParam(description = "仅续接时明确清空全部配置才传 true；默认 false。false/省略且 defCodes 缺失/null/[] 表示不修改；true 时 defCodes 必须缺失/null/[]，非空冲突。NEW 不得传 true", required = false) Boolean clearDefinitions,
             @ToolParam(description = "续接当前导出任务时才传当前任务号；不传=新建。只有当前上下文绑定的同类型未完成 EXPORT 任务可续接；标题不作为续接身份", required = false) Long continuationOfTaskId,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
             ToolContext toolContext) {

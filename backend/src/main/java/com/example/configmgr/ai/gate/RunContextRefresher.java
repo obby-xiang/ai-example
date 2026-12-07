@@ -293,23 +293,25 @@ public class RunContextRefresher {
      * 供 {@code TaskSlotResolver}/表单放行判定当作"已知配置"使用。
      *
      * <p><b>不落任务条目</b>：条目由宿主配置选择卡提交后经 {@code TaskService.selectDefs} 保存
-     * （创建≠选配置项）。{@code defCodes} 缺失/null = 未修改；显式数组（含空数组）是用户给出的
-     * 最终集合，空数组也必须写成 0 勾选的显式候选，不能回落默认全选。
+     * （创建≠选配置项）。{@code defCodes} 缺失/null/空数组且未清空 = 未修改，仍以任务最新集合为权威；
+     * 只有 {@code clearDefinitions=true} 才写成 0 勾选的显式空候选，明确修改则精确使用最终集合。
      */
     private static void applyCreateTaskDefCodes(AiContext base, PendingToolCall settled, Task task) {
-        List<String> requested = defCodesOrNull(parse(settled.getArguments()));
-        List<String> defCodes = TaskService.continuationDefCodes(task, requested);
-        if (defCodes.isEmpty() && requested == null) {
+        JsonNode args = parse(settled.getArguments());
+        List<String> requested = defCodesOrNull(args);
+        boolean clear = clearDefinitions(args);
+        List<String> defCodes = TaskService.effectiveDefinitionCodes(task, requested, clear);
+        if (defCodes.isEmpty() && requested == null && !clear) {
             return;
         }
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_CREATE_TASK_DEF_CODES, defCodes);
         boolean selectionUpdate = isContinuation(settled, task.getId())
-                && requested != null
-                && (defCodes.isEmpty() || !defCodes.equals(TaskSlotResolver.savedDefCodes(task)));
+                && (clear || (requested != null && !requested.isEmpty()
+                && !defCodes.equals(TaskSlotResolver.savedDefCodes(task))));
         if (selectionUpdate) {
-            // 续接的 defCodes 是用户期望的最终集合：选择卡精确预填，提交后写回任务。
-            // 显式空集也必须 0 勾选（selectionInitialized=true），不能回落成默认全选。
+            // 续接的明确修改/清空是用户期望的最终集合：选择卡精确预填，提交后写回任务。
+            // 明确清空必须 0 勾选（selectionInitialized=true），不能回落成默认全选。
             extra.put(EXTRA_CREATE_TASK_SELECTION_UPDATE, true);
             extra.put(TaskSlots.EXTRA_KEY,
                     new TaskSlots(base.getTaskType(), defCodes, false, defCodes.isEmpty()).toMap());
@@ -356,13 +358,19 @@ public class RunContextRefresher {
      */
     private void persistExportFilterDraft(String runId, PendingToolCall settled, Task task) {
         JsonNode args = parse(settled.getArguments());
+        if (clearDefinitions(args)) {
+            // 明确清空配置：不保留任何旧筛选草案，避免重新勾选同一配置后旧字段/公共计税单元复活。
+            writeExportFilterDraft(runId, List.of());
+            return;
+        }
         JsonNode conditions = args == null ? null : args.get("conditions");
         if (conditions == null || conditions.isNull()) {
             return;
         }
-        List<String> defCodes = TaskService.continuationDefCodes(task, defCodesOrNull(args));
+        List<String> defCodes = TaskService.effectiveDefinitionCodes(task, defCodesOrNull(args), false);
         if (defCodes.isEmpty()) {
-            // 显式空候选也要清掉当前 run 草案，避免重新勾选同一配置后旧字段/公共计税单元复活。
+            // 归一后的有效最终集合为空（任务本身没有配置项）：没有条目可承载条件，清掉当前 run 草案，
+            // 避免重新勾选同一配置后旧字段/公共计税单元复活；明确清空已在上方单独处理。
             writeExportFilterDraft(runId, List.of());
             return;
         }
@@ -498,7 +506,9 @@ public class RunContextRefresher {
         if (store == null || runId == null || task == null || task.getId() == null) {
             return;
         }
-        List<String> defCodes = TaskService.continuationDefCodes(task, defCodesOrNull(parse(settled.getArguments())));
+        JsonNode args = parse(settled.getArguments());
+        List<String> defCodes = TaskService.effectiveDefinitionCodes(task, defCodesOrNull(args),
+                clearDefinitions(args));
         if (defCodes.isEmpty()) {
             return;
         }
@@ -655,7 +665,15 @@ public class RunContextRefresher {
     }
 
     /**
-     * {@code defCodes} 的三态：缺失/null = 未修改；数组（含空数组）= 用户给出的最终集合。
+     * {@code clearDefinitions}：缺省或非布尔 = false；{@code true} 才表示明确清空（预检负责拒绝非布尔）。
+     */
+    private static boolean clearDefinitions(JsonNode args) {
+        return args != null && args.has("clearDefinitions") && args.get("clearDefinitions").isBoolean()
+                && args.get("clearDefinitions").asBoolean();
+    }
+
+    /**
+     * {@code defCodes}：缺失/null/空数组 = 未修改（配合 {@code clearDefinitions} 区分清空）；非空数组 = 最终集合。
      */
     private static List<String> defCodesOrNull(JsonNode args) {
         if (args == null || !args.has("defCodes")) {
