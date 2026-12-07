@@ -44,19 +44,34 @@ class TenantIdentityFilterTest {
 		JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
 		assertThat(body.path("success").asBoolean()).isFalse();
 		assertThat(body.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
+		assertThat(body.path("message").asText())
+			.as("对外只给安全英文兜底，不泄露头名/解析规则")
+			.isEqualTo("Tenant identity required")
+			.doesNotContain("X-Tenant-Id")
+			.doesNotContain("userId")
+			.doesNotContain("long");
 		assertThatThrownBy(RequestContextUtils::getTenantId).isInstanceOf(IllegalStateException.class);
 	}
 
 	@Test
 	void systemUserAndNonPositiveTenantAreRejectedOverHttp() throws Exception {
+		MockHttpServletResponse systemUser = new MockHttpServletResponse();
 		new TenantIdentityFilter()
-			.doFilter(request("POST", "/api/ai/chat", "1", "-1"), new MockHttpServletResponse(), failIfCalled());
+			.doFilter(request("POST", "/api/ai/chat", "1", "-1"), systemUser, failIfCalled());
 
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		new TenantIdentityFilter()
 			.doFilter(request("POST", "/api/ai/chat", "0", "101"), response, failIfCalled());
 
+		JsonNode systemBody = this.mapper.readTree(systemUser.getContentAsByteArray());
+		assertThat(systemUser.getStatus()).isEqualTo(400);
+		assertThat(systemBody.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
+		assertThat(systemBody.path("message").asText())
+			.as("不得说明系统账号规则").isEqualTo("Tenant identity required").doesNotContain("系统账号");
 		assertThat(response.getStatus()).as("tenantId 必须是正数").isEqualTo(400);
+		JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
+		assertThat(body.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
+		assertThat(body.path("message").asText()).isEqualTo("Tenant identity required");
 	}
 
 	@Test
@@ -71,6 +86,8 @@ class TenantIdentityFilterTest {
 		assertThat(response.getStatus()).isEqualTo(400);
 		JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
 		assertThat(body.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_UNKNOWN);
+		assertThat(body.path("message").asText())
+			.as("不输出未登记组合的技术说明").isEqualTo("Tenant identity unknown").doesNotContain("未登记");
 	}
 
 	@Test
@@ -122,6 +139,7 @@ class TenantIdentityFilterTest {
 		assertThat(response.getStatus()).isEqualTo(400);
 		JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
 		assertThat(body.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
+		assertThat(body.path("message").asText()).isEqualTo("Tenant identity required");
 		assertThat(RequestContextUtils.currentOrNull()).isNull();
 	}
 

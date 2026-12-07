@@ -33449,6 +33449,77 @@
           "reason": "新增清单把输入校验、文案、状态机、异常出口、重试/超时/并发/锁/事务/TTL/脚本/DB/API/前端交互的变化与直接证据显式化，要求双审逐项核对；强化现有逐 hunk 与证据真实性门禁，未改其结构。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4c7f957265b3275fcbb8ff404a07b0a3210a69b2904f1f428ecb8d8794ac84b9",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B20 的 3 个生产文件 + 2 个测试（批准差异 10 hunks / +35−26，SHA-256 283f2c7a…）：功能逻辑变化清单逐项确认——① TenantUserDirectory 删除仓内零调用的 public static require(long,long) 及其 Javadoc，保留 tenants()/isRegistered()，HTTP 边界仍用 isRegistered，无兼容委托；② TenantIdentityFilter 六处中文技术 message（缺/空白头、long 解析失败、tenantId 非正、系统账号、userId 非正、未登记组合）归并为 IDENTITY_REQUIRED_MESSAGE「Tenant identity required」与 IDENTITY_UNKNOWN_MESSAGE「Tenant identity unknown」，400、TENANT_IDENTITY_REQUIRED/UNKNOWN、各分支 return、chain 不执行、reject JSON 写出与 shouldNotFilter 排除面均未改，前端仍按既有 code 映射 i18n；③ !isNotBlank 改 isBlank（null/空串/纯空白等价）、RunKeyScope 注释 12→13 键（与实际 13 键 DEL 一致）、测试仅适配删除 require 并新增 message 安全断言。IDEA Reformat 将 3 个历史 Tab 生产文件统一为空格，最终 5 文件 / 9 hunks / +366−360；去空白 token 流 3 文件一致，diff -w 仅剩批准变化与 } catch 换行合并，无 Tab。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；5 个直接单方法证据沿用未重跑（仅 2 个现存 XML，其余 3 个 IMPL_REPORTED_PASS/XML_NOT_RETAINED）；K3 Minor 非数字/单侧/纯空白头未全部动态覆盖，保留边界；真实多线程 TTL/HTTP 容器/Redis Cluster/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T23:55:49+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "TenantIdentityFilter 的六处中文技术身份 message 归并为两个固定安全英文兜底（Tenant identity required / Tenant identity unknown）。",
+          "reason": "错误响应不得向客户端泄露头名、long/正数规则、系统账号说明或未登记组合等技术细节；用户文案由前端按业务码查既有 i18n。",
+          "impact": "缺/空白头、解析失败、tenantId<=0、userId<=0（含系统账号）仍 400 + TENANT_IDENTITY_REQUIRED；未登记组合仍 400 + TENANT_IDENTITY_UNKNOWN；各分支 return、chain 不执行、reject JSON、shouldNotFilter 排除面未改；未新增 i18n 键。"
+        },
+        {
+          "change": "删除 TenantUserDirectory.require(long,long) 死方法。",
+          "reason": "仓内生产零调用，仅测试使用；项目不保留无消费者兼容入口。",
+          "impact": "保留 tenants()/isRegistered() 与目录数据；HTTP 边界仍使用 isRegistered；测试移除 require 断言并保留/新增 isRegistered 组合隔离与 tenants 内容断言。"
+        },
+        {
+          "change": "TenantIdentityFilter 的 !StringUtils.isNotBlank 改为 StringUtils.isBlank；RunKeyScope 类注 12→13 键。",
+          "reason": "isBlank 与双否定等价且更直接；注释需与实际 13 键 DEL 清单一致。",
+          "impact": "null/空串/纯空白判断与 OR 短路/分支顺序不变；键形/hash tag/同槽/删除逻辑未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核注释 12→13 与 Tab→空格/} catch 合并；tag/scoped/indexMember 键语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核两个消息常量、isBlank 等价与六处替换；400/code/分支/过滤面未改，无 Tab。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantUserDirectory.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 require 删除与 Tab→空格；tenants/isRegistered 未改，无残留调用。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Spring/请求过滤器与 Commons StringUtils；未新增依赖、i18n 键或第二身份判定。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除死方法、isBlank 等价简化与多行 Javadoc；3 个生产文件 IDEA Reformat 后无 Tab，token 流一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "对外 message 只保留固定安全英文兜底，不输出动态请求值/技术规则；reject 仍统一 400 JSON，未吞错。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端仍按 TENANT_IDENTITY_REQUIRED/UNKNOWN 映射既有 ai.card.error.tenantIdentity.*，用户可见文案与交互未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改身份传播、TTL holder、Redis 键/tag/同槽或删除链；真实 Redis Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 APPROVED、DeepSeek APPROVED；批准 10 hunks 与 SHA-256 283f2c7a… 一致，Reformat 后 9 hunks 且 token 流一致；5 个单方法沿用未重跑（2 个 XML）；K3 Minor 输入分区覆盖缺口保留；backend test-compile exit 0；真实多线程/HTTP/Redis Cluster NOT_RUN。"
+        }
+      }
     }
   ]
 }
