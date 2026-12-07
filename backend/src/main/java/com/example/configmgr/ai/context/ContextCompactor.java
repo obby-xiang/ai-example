@@ -11,6 +11,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -22,16 +23,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 压缩统一入口（上下文统计与压缩专项批①/②/③；设计稿 §3.5 / §6.4）。
+ * 压缩统一入口（设计稿 §3.5 / §6.4）。
  *
  * <p>
  * <b>一处入口、两个调用点同源</b>：首轮（{@code ResilientChatService#chat} 取记忆之后）与续跑
  * （{@code ResumeService#resume} 重建历史之后）都必须经本类 —— 否则首轮/续跑的口径会分叉，
  * 表现为"同一会话换个入口进来就不压了"。
  *
- * <h2>B1：规划与提交分开（提交只发生在记忆 CAS 成功之后）</h2>
+ * <h2>规划与提交分开（提交只发生在记忆 CAS 成功之后）</h2>
  * <ul>
  * <li>{@link #plan} 完成判定、L1/L2/L3 内容变换与摘要调用；除冷却到点时用 version CAS
  * 抢占一次 half-open 名额外，不写台账、事件或压缩结果；</li>
@@ -48,10 +50,10 @@ import java.util.Set;
  * <li><b>L3</b> {@link HardTrim}：按 Turn 丢最旧；丢完仍超就照发，让上游如实报错。</li>
  * </ul>
  * 升级一格而不是一步到 L3：每级都会改写前缀、让上游缓存整段 miss（调研 Q3），
- * 而"升一级后够不够"只有下一轮的真值才能回答。B1 额外保证：<b>滞回只锁同级重复</b>
+ * 而"升一级后够不够"只有下一轮的真值才能回答。滞回<b>只锁同级重复</b>
  * （{@link ContextTrigger#upgradeAllowed} / {@link ContextTrigger#hardOverflow} 可逃逸）。
  *
- * <h2>B1：L2 读未清除的工具结果</h2>
+ * <h2>L2 读未清除的工具结果</h2>
  * 若先做 L1（把工具结果换成占位符）再摘要 —— 摘要模型看到的是"已清除"的空壳，资源 ID /
  * 参数 / 未决事项全丢。L2 的摘要输入因此是<b>原历史</b>；L1 只作用于摘要后<b>保留的后缀</b>，
  * 两件事的记账也分开（{@code lostTokens} 只含 L2/L3 的折叠/丢弃量）。
@@ -71,7 +73,7 @@ import java.util.Set;
 public final class ContextCompactor {
 
     /**
-     * 已实现的最高级别（批③ 升到 L3；配置 l1/l2/l3-percent 与它对齐）。
+     * 已实现的最高级别（配置 l1/l2/l3-percent 与它对齐）。
      */
     public static final ContextTrigger.Level MAX_LEVEL = ContextTrigger.Level.L3;
 
@@ -157,7 +159,7 @@ public final class ContextCompactor {
      * @param runtime                 本轮运行态（摘要的 provider/model/options 唯一来源；null = 摘要不可用）
      * @param protectedRunIds         活跃 run（L1 不得清其工具结果、L3 不得裁掉，防止迟到写回复活旧块；
      *                                本 run 由实现自行剔除）
-     * @param maxOutputTokens         本轮请求的生效 {@code max_tokens}（B1：与轮内预算同一预留公式；
+     * @param maxOutputTokens         本轮请求的生效 {@code max_tokens}（与轮内预算同一预留公式；
      *                                {@code <=0} = 未声明）
      * @param l1Due                   {@code MemoryWindow} 在绝对 token 预算下报告"淘汰到下限仍越线" ⇒
      *                                即使未到模型 L1 线也执行一次 L1（不因此升级到 L2）
@@ -262,8 +264,8 @@ public final class ContextCompactor {
 
     /**
      * {@code context} 帧的载荷（<b>两个调用点共用这一份</b>：首轮 {@code chat()} 与续跑
-     * {@code ResumeService}）。B3 起 additive {@code eventId/committed/cause/anchorToolCallId/runId/atMs}；
-     * B5 移除无消费者的 {@code savedTokens/clearedPairs}，{@code est} 改用真实基线来源。
+     * {@code ResumeService}）。载荷含稳定事实标识 {@code eventId/committed/cause/anchorToolCallId/runId/atMs}，
+     * 不含 {@code savedTokens/clearedPairs}；{@code est} 使用真实基线来源。
      * {@code turns/lostTokens} 在 L1 如实为 0，在 L2/L3 为折叠/丢弃的轮数与移除的 token 估算。
      */
     public static Map<String, Object> framePayload(Outcome outcome) {
@@ -274,10 +276,10 @@ public final class ContextCompactor {
         payload.put("turns", outcome.turns());
         payload.put("lostTokens", outcome.lostTokens());
         payload.put("reason", outcome.reason());
-        // B5：est 用真实基线来源（压缩后是估算基线），不再硬编码 false。
+        // est 使用真实基线来源（压缩后是估算基线）。
         payload.put("est", outcome.est());
-        // B5：savedTokens/clearedPairs 无前端消费者，移出 context 帧（台账/日志仍保留）。
-        // B3（additive）：稳定事实身份 + 归属/位置；不新增帧型。
+        // savedTokens/clearedPairs 只保留在台账/日志，不进 context 帧。
+        // 稳定事实身份 + 归属/位置；不新增帧型。
         payload.put("eventId", outcome.eventId());
         payload.put("committed", outcome.committed());
         payload.put("cause", outcome.cause());
@@ -389,7 +391,7 @@ public final class ContextCompactor {
     }
 
     private static List<Message> previousRunMessages(Request request) {
-        if (request.runId() == null) {
+        if (request.runId() == null || CollectionUtils.isEmpty(request.messages())) {
             return ObjectUtils.defaultIfNull(request.messages(), List.of());
         }
         return request.messages().stream()
@@ -439,7 +441,7 @@ public final class ContextCompactor {
     private DecisionContext decideTarget(Request request, ContextState state, int previousTokens, int frameBefore,
                                          int limit, int maxOutput, ContextTrigger trigger, long now) {
         ContextTrigger.Level lineage = ContextTrigger.Level.fromWire(state.level());
-        // C13 / I3：滞回判"可压缩历史"，先扣掉本轮不可压缩的 system + tools（否则大前缀永久锁死 L2/L3）
+        // 滞回判"可压缩历史"，先扣掉本轮不可压缩的 system + tools（否则大前缀永久锁死 L2/L3）
         int fixedPrefix = Math.max(0, request.systemTokens()) + Math.max(0, request.toolsTokens());
         boolean unlocked = trigger.hysteresisUnlocked(state.usedTokens(), fixedPrefix, limit,
                 state.hasEverCompacted(), maxOutput);
@@ -448,7 +450,7 @@ public final class ContextCompactor {
         // 当前 run 已有消息时，usage 归属不可证明只能算旧 run，保守弃用；没有当前消息时 usage 只能属于旧 run。
         int usedPrompt = currentRunMessages(request).isEmpty() ? request.usedTokens() : 0;
         int lastCompletion = currentRunMessages(request).isEmpty() ? request.completionTokens() : 0;
-        // B1 / I1：先算"原始判定"（阈值视为已武装），只用于判断是否允许升级或硬越窗逃逸。
+        // 先算"原始判定"（阈值视为已武装），只用于判断是否允许升级或硬越窗逃逸。
         // 滞回只抑制同级重复：rawLevel 更高 ⇒ 照常升级；nextEst >= limit ⇒ 硬越窗必须逃逸。
         ContextTrigger.Decision raw = trigger.decide(limit, usedPrompt, lastCompletion,
                 0, request.toolResultsSinceMeasure(), wholeRequest, true, maxOutput);
@@ -497,7 +499,7 @@ public final class ContextCompactor {
                                       int maxOutput) {
         AiProperties.Context config = this.properties.getContext();
         int limit = decision.limitTokens();
-        // N3：前缀主导守卫 —— system + tools 本身就过 L2 线时，L2/L3 压不动它（只能丢历史），
+        // 前缀主导守卫 —— system + tools 本身就过 L2 线时，L2/L3 压不动它（只能丢历史），
         // 而触发线看整条请求 ⇒ 会每轮判 L3、每轮空截一次。此时只留 L1。
         int prefixTokens = Math.max(0, request.systemTokens()) + Math.max(0, request.toolsTokens());
         int l2 = config.getL2Percent() <= 0 ? 80 : config.getL2Percent();
@@ -516,7 +518,7 @@ public final class ContextCompactor {
                                  ToolResultClearing.Plan clear, Set<String> otherActiveRuns, ContextState[] summaryState,
                                  boolean[] summaryAttempted, int before, Runnable onSummaryProgress, Runnable onSummaryStart, long now) {
         AiProperties.Context config = this.properties.getContext();
-        // 2026-10-29 压缩阶段信号批：摘要是唯一"真在压缩上下文"的动作 —— 只在第一次真正调用
+        // 摘要是唯一"真在压缩上下文"的动作 —— 只在第一次真正调用
         // 摘要模型之前公告阶段。L1/L3（本地操作）、摘要器缺席、没有可摘要旧轮都静默。
         RollingSummarizer.Summarizer summarizer = withStart(
                 withProgress(this.summarizer, onSummaryProgress), onSummaryStart);
@@ -525,11 +527,11 @@ public final class ContextCompactor {
         }
         if (summarizer == null || request.runtime() == null) {
             // 摘要只使用本轮 provider/model/options：没有本轮 runtime 就不压，绝不回落全局默认。
-            // B1：这不是一次"摘要尝试"（没有调用模型）⇒ 不推进熔断计数。
+            // 这不是一次"摘要尝试"（没有调用模型）⇒ 不推进熔断计数。
             return ActionResult.early(noopPlan(request, summaryState[0], before, decision, REASON_SUMMARY_UNAVAILABLE));
         }
         summaryAttempted[0] = true;
-        // B1 / I2：摘要输入 = 未清除的工具结果（L1 不能先污染摘要的输入）
+        // 摘要输入 = 未清除的工具结果（L1 不能先污染摘要的输入）
         RollingSummarizer.Plan summary = RollingSummarizer.plan(original, config.getKeepRecentTurns(),
                 config.getChunkTokens(), request.protectedToolCallIds(), request.runtime(), summarizer, now);
         if (!summary.changed()) {
@@ -541,7 +543,7 @@ public final class ContextCompactor {
             return ActionResult.of(clear, ContextTrigger.Level.L1, REASON_L1, summaryState[0]);
         }
         List<Message> current = summary.messages();
-        // B1：L1 只作用于摘要后保留的后缀（折叠掉的旧轮已进摘要，不需要再清）
+        // L1 只作用于摘要后保留的后缀（折叠掉的旧轮已进摘要，不需要再清）
         ToolResultClearing.Plan suffix = ToolResultClearing.plan(current, config.getKeepToolPairs(),
                 request.protectedToolCallIds(), otherActiveRuns);
         return new ActionResult(suffix.messages(), suffix, ContextTrigger.Level.L2, summary.summarizedTurns(),
@@ -565,7 +567,7 @@ public final class ContextCompactor {
             return ActionResult.of(clear, ContextTrigger.Level.L1, REASON_L1, state);
         }
         if (trim.changed()) {
-            // N-C：按<b>清 + 裁后</b>估算判 —— 清 + 裁都放不下时，这一刀只丢历史、
+            // 按<b>清 + 裁后</b>估算判 —— 清 + 裁都放不下时，这一刀只丢历史、
             // 换不回可用请求（下一发照样 400），不做。
             int afterTrim = afterClear - trim.lostTokens();
             if (afterTrim + completionReserve > decision.limitTokens()) {
@@ -624,7 +626,7 @@ public final class ContextCompactor {
             return outcome(plan, request, plan.state(), true);
         }
         ContextState state = plan.state();
-        // B3：事件 atMs = 提交时刻（不是规划时刻；L2 摘要可能耗时很久）
+        // 事件 atMs = 提交时刻（不是规划时刻；L2 摘要可能耗时很久）
         long now = System.currentTimeMillis();
         String compactionId = compactionId(request, plan);
         try {
@@ -659,7 +661,7 @@ public final class ContextCompactor {
 
     private ContextState compactedState(Request request, Plan plan, ContextState state, long now) {
         // 压缩成功后基线置为"压缩后规模估算"，等下一次真值回填。
-        // C13：这条基线必须<b>含 system + tools</b> —— 上游真值（promptTokens）本就包含这两项，
+        // 这条基线必须<b>含 system + tools</b> —— 上游真值（promptTokens）本就包含这两项，
         // 基线只写历史估算会让下一轮 nextEst 永远少算前缀，小窗口上"看着没满、一发就 400"。
         // 台账/帧的 before/after 仍是消息口径（与轮首同账），只有基线补齐前缀。
         int baseline = plan.after() + Math.max(0, request.systemTokens())
@@ -703,7 +705,7 @@ public final class ContextCompactor {
                 request.runId(), plan.action().wire(), eventId, request.cause(), request.anchorToolCallId(),
                 plan.before(), plan.after(), plan.turns(), plan.lostTokens(), plan.clear().cleared().size(),
                 plan.summaryChars(), plan.reason(), String.format(Locale.ROOT, "%.3f", plan.decision().ratio()));
-        // 日志链路批：压缩是"这一轮为什么变了/省了多少"的唯一解释项（与上面那行同源，字段可聚合）
+        // 压缩是"这一轮为什么变了/省了多少"的唯一解释项（与上面那行同源，字段可聚合）
         AiTrace.eventOn(request.runId(), request.sessionId(), "compaction", "level", plan.action().wire(),
                 "reason", plan.reason(), "before", plan.before(), "after", plan.after(), "savedTokens",
                 plan.savedTokens(), "lostTokens", plan.lostTokens(), "turns", plan.turns(), "clearedPairs",
@@ -740,14 +742,14 @@ public final class ContextCompactor {
     }
 
     /**
-     * 输入历史里最后一条工具结果的 toolCallId（无工具 ⇒ null；B3 锚点）。
+     * 输入历史里最后一条工具结果的 toolCallId（无工具 ⇒ null）。
      */
     public static String lastToolCallId(List<Message> messages) {
         if (messages == null) {
             return null;
         }
         for (int i = messages.size() - 1; i >= 0; i--) {
-            if (messages.get(i) instanceof org.springframework.ai.chat.messages.ToolResponseMessage tool) {
+            if (messages.get(i) instanceof ToolResponseMessage tool) {
                 for (int j = tool.getResponses().size() - 1; j >= 0; j--) {
                     String id = tool.getResponses().get(j).id();
                     if (StringUtils.isNotBlank(id)) {
@@ -936,7 +938,7 @@ public final class ContextCompactor {
         if (delegate == null) {
             return null;
         }
-        java.util.concurrent.atomic.AtomicBoolean reservedOnce = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicBoolean reservedOnce = new AtomicBoolean();
         return (systemPrompt, userPrompt, runtime) -> {
             if (reservedOnce.compareAndSet(false, true)) {
                 ContextState reserved = this.store.compareAndSet(request.sessionId(),
@@ -964,7 +966,7 @@ public final class ContextCompactor {
         if (delegate == null || hook == null) {
             return delegate;
         }
-        java.util.concurrent.atomic.AtomicBoolean announced = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicBoolean announced = new AtomicBoolean();
         return (systemPrompt, userPrompt, runtime) -> {
             if (announced.compareAndSet(false, true)) {
                 try {

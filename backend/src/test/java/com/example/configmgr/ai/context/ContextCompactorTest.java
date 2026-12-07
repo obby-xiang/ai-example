@@ -108,6 +108,17 @@ class ContextCompactorTest {
 	}
 
 	@Test
+	void nullMessagesWithRunIdDoNotThrow() {
+		ContextCompactor.Request request = new ContextCompactor.Request(SESSION_ID, RUN_ID, "deepseek-flash", 1L,
+				null, 0, 0, 0, 0, 3000, 4000, Set.of(), TestProviderRuntime.runtime(), Set.of(), 4096, false, null, null);
+
+		ContextCompactor.Plan plan = this.compactor.plan(request, null, null);
+
+		assertThat(plan.changed()).isFalse();
+		assertThat(plan.messages()).isEmpty();
+	}
+
+	@Test
 	void currentRunTokensDoNotTriggerPreviousHistoryCompaction() {
 		List<Message> messages = new ArrayList<>(turns(6));
 		AssistantMessage currentAssistant = AssistantMessage.builder().content("")
