@@ -2,6 +2,7 @@ package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.context.ContextEstimator;
+import com.example.configmgr.common.GraphemeText;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,8 +11,7 @@ import org.springframework.stereotype.Component;
 import java.util.function.Supplier;
 
 /**
- * 工具结果回填模型的裁剪器（DC-14 T2 / R10-1；G5 起预算收敛到
- * {@code app.ai.result-budget.model.*}）。
+ * 工具结果回填模型的裁剪器；预算来自 {@code app.ai.result-budget.model.*}。
  *
  * <h2>两条通道分离，但截断判定同源</h2>
  * <ul>
@@ -27,7 +27,7 @@ import java.util.function.Supplier;
  *
  * <h2>预算分档（{@code app.ai.result-budget.model.*}）</h2>
  * 具名工具走 {@code default-max-chars}（20000）；{@code per-tool} 逐工具覆盖；
- * <b>拿不到工具名/未知工具</b>走 {@code fallback-max-chars}（8000，旧口径兜底）。
+ * <b>拿不到工具名/未知工具</b>走 {@code fallback-max-chars}（8000 兜底档）。
  * 行数上限 200 仍然先行施加（JSON 转义形态的 {@code \n} 也计行）。
  *
  * <h2>截断必须可被模型看见，且不破坏结构</h2>
@@ -117,7 +117,7 @@ public class ToolResultLimiter {
     /**
      * 模型侧的预算快照（行/字符）—— <b>单一事实源</b>仍是 {@code app.ai.result-budget.model.*}，
      * 这里只是把 {@link #forModel} 实际会用到的两个数暴露出来，供"分页类工具"按同一口径
-     * 派生页大小（L-87：{@code kb_read_doc} 的一页必须整页可见，否则截断会丢结构尾巴）。
+     * 派生页大小（如 {@code kb_read_doc} 的一页必须整页可见，否则截断会丢结构尾巴）。
      *
      * @param maxRows  行数上限（0 = 不限）
      * @param maxChars 字符上限（0 = 不限；已按工具名解析 per-tool/default/fallback 三档）
@@ -144,7 +144,7 @@ public class ToolResultLimiter {
     }
 
     /**
-     * 剩余窗口（token）折算成<b>字符</b>额度（C13；保守口径）。
+     * 剩余窗口（token）折算成<b>字符</b>额度（保守口径）。
      *
      * <p>估算器是"字符 → token"（CJK 1.7 字符/token，其余 4 字符/token）。反算必须取两者中
      * <b>更保守</b>的一侧：{@code tokens × 1.7}。对拉丁文本这会算得比真实容量小（宁可多裁一点，
@@ -170,7 +170,7 @@ public class ToolResultLimiter {
     }
 
     /**
-     * 按配置<b>且</b>按剩余窗口裁剪一份给模型看的工具结果文本（C13）。
+     * 按配置<b>且</b>按剩余窗口裁剪一份给模型看的工具结果文本。
      *
      * <h2>为什么要有窗口这一档</h2>
      * 配置档是"单份结果的静态上限"（默认 20000 字符）。它不知道这一轮还剩多少窗口：15000 的模型上
@@ -246,21 +246,10 @@ public class ToolResultLimiter {
     }
 
     /**
-     * 兼容口（无工具名 ⇒ 兜底档）。
-     */
-    public String forModel(String text) {
-        return forModel(null, text).text();
-    }
-
-    /**
-     * 是否被裁剪过（供诊断/帧字段标注；判据只认标记，避免"恰好等长"的误判）。
+     * 是否被裁剪过（判据只认标记，避免"恰好等长"的误判）。
      */
     public boolean isTruncated(String text) {
         return StringUtils.contains(text, TRUNCATION_MARKER);
-    }
-
-    public boolean truncated(String text) {
-        return isTruncated(text);
     }
 
     private int maxCharsFor(String toolName, AiProperties.ResultBudget.Model model) {
@@ -407,7 +396,7 @@ public class ToolResultLimiter {
     }
 
     /**
-     * 按字符截断到 budget（不切断代理对）。
+     * 按字符截断到 budget（不切断代理对与字素簇，返回值长度 ≤ budget）。
      */
     private static String cutChars(String text, int budget) {
         if (text == null || budget <= 0) {
@@ -416,11 +405,7 @@ public class ToolResultLimiter {
         if (text.length() <= budget) {
             return text;
         }
-        int end = budget;
-        if (Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
-        return text.substring(0, end);
+        return text.substring(0, GraphemeText.precedingBoundary(text, budget));
     }
 
 }

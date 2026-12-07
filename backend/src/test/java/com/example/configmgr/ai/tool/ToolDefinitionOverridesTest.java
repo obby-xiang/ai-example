@@ -142,7 +142,7 @@ class ToolDefinitionOverridesTest {
             assertEquals("\"ok:A\"", callback.call("{\"code\":\"A\"}"), "执行路径原样委托（官方回调对字符串返回值做 JSON 编码）");
 
             ToolMeta meta = registry.getMeta("sample_tool");
-            assertEquals("示例工具", meta.getDisplayName(), "展示名来自 title，不再是描述截断");
+            assertEquals("示例工具", meta.getTitle(), "外置 title 进入元数据 title");
             assertEquals("tool.sample_tool.title", meta.getTitleKey());
             assertEquals(1, source.loads, "请求/装配期只加载一次快照（E4 零重复 IO）");
         }
@@ -165,7 +165,7 @@ class ToolDefinitionOverridesTest {
             ToolCallback callback = registry.getCallback("sample_tool");
             assertEquals("示例工具：读取某物的摘要", callback.getToolDefinition().description(),
                     "无覆盖 ⇒ 注解描述一字不动");
-            assertEquals("sample_tool", registry.getMeta("sample_tool").getDisplayName());
+            assertEquals("sample_tool", registry.getMeta("sample_tool").getName());
         }
     }
 

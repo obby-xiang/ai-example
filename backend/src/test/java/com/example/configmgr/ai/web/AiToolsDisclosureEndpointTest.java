@@ -160,6 +160,22 @@ class AiToolsDisclosureEndpointTest {
         assertThat(toolRegistry.categoryOf("start_export")).isEqualTo(ToolMeta.Category.J);
     }
 
+    /**
+     * 元数据字段面：展示名唯一来源是前端 i18n（{@code titleKey}），不再下发已退役的 displayName。
+     */
+    @Test
+    void disclosureCarriesTitleKeyWithoutRetiredDisplayName() throws Exception {
+        JsonNode tools = fetchData(null, "EXPORT", "EXPORT").path("tools");
+        assertThat(tools.isArray()).isTrue();
+        assertThat(tools.size()).isGreaterThan(0);
+        for (JsonNode tool : tools) {
+            assertThat(tool.has("displayName"))
+                    .as("%s 不得再下发 displayName", tool.path("name").asText()).isFalse();
+            assertThat(tool.path("titleKey").asText()).startsWith("tool.");
+            assertThat(tool.path("lang").asText()).isNotBlank();
+        }
+    }
+
     // ───────────────────────── helpers ─────────────────────────
 
     private JsonNode fetchData(String page, String taskType, String step) throws Exception {

@@ -37,7 +37,7 @@ import java.util.stream.Collectors;
  * enriches with @ToolScope for progressive disclosure.
  *
  * <p>
- * <b>启动失败 vs. 少工具（L-94）</b>：扫描期<b>工具 bean 创建失败必须启动失败</b>（收集全部失败
+ * <b>启动失败 vs. 少工具</b>：扫描期<b>工具 bean 创建失败必须启动失败</b>（收集全部失败
  * bean 名后一次性抛出，消息点名到 bean）。理由 = 本类自述的"少工具比启动失败更难查"：构造期依赖环
  * 让整批工具静默消失时，应用看起来"正常启动"，症状只剩模型少了一组工具。非工具 bean 的创建失败
  * 仍按扫描噪音跳过（Spring 在真正用到它时照旧失败）。
@@ -156,7 +156,6 @@ public class ToolRegistry implements SmartInitializingSingleton {
         ToolCategory categoryAnn = method.getAnnotation(ToolCategory.class);
         ToolMeta meta = new ToolMeta();
         meta.setName(name);
-        meta.setDisplayName(name);
         meta.setTitleKey("tool." + name + ".title");
         meta.setLang("zh");
         meta.setScopePatterns(scopeAnn != null ? scopeAnn.value() : new String[]{"*"});
@@ -281,7 +280,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     /**
-     * <b>L-94</b>：该 bean 的<b>声明</b>类型里有没有 {@code @Tool} 方法 —— 只看 BeanDefinition，
+     * 该 bean 的<b>声明</b>类型里有没有 {@code @Tool} 方法 —— 只看 BeanDefinition，
      * 绝不实例化（要判定的恰恰是"创建不出来"的那些 bean）。
      *
      * <p>
@@ -360,7 +359,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     /**
-     * 注册期 schema 归一化（2026-10-22 回归修复）：{@code MethodToolCallbackProvider} 之后、
+     * 注册期 schema 归一化：{@code MethodToolCallbackProvider} 之后、
      * 入 {@code callbackMap} 之前，把参数级 {@code $defs} 提升到文档根，保证
      * {@code #/$defs/X} 形态的 {@code $ref} 可解析。
      *
@@ -391,7 +390,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     /**
-     * 应用外置定义（YAML 阶段 A）：只换送模型的 definition 与 UI 标题，**执行路径不动**。
+     * 应用外置定义（YAML）：只换送模型的 definition 与 UI 标题，**执行路径不动**。
      *
      * <p>
      * 三条校验（只对"写了覆盖"的条目生效）：
@@ -423,9 +422,6 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 meta.setTitleKey(override.effectiveTitleKey());
                 meta.setTitle(override.title());
                 meta.setLang(StringUtils.defaultString(override.lang(), "zh"));
-                if (StringUtils.isNotBlank(override.title())) {
-                    meta.setDisplayName(override.title());
-                }
             }
             ToolDefinition reflected = original.getToolDefinition();
             String schema = reflected.inputSchema();

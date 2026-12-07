@@ -1159,8 +1159,8 @@ function toolsDisclosureProblem(payload) {
     if (!isRecord(tool) || typeof tool.name !== 'string' || tool.name.length === 0 || tool.name !== data.toolNames[index]) {
       return `tools[${index}].name must match toolNames[${index}]`
     }
-    if (typeof tool.displayName !== 'string' || (tool.titleKey !== null && typeof tool.titleKey !== 'string') || typeof tool.lang !== 'string') {
-      return `tools[${index}] has invalid displayName/titleKey/lang fields`
+    if ((tool.titleKey !== null && typeof tool.titleKey !== 'string') || typeof tool.lang !== 'string') {
+      return `tools[${index}] has invalid titleKey/lang fields`
     }
     if (typeof tool.riskLevel !== 'string' || tool.riskLevel.length === 0 || typeof tool.channel !== 'string' || tool.channel.length === 0) {
       return `tools[${index}] must include riskLevel and channel`

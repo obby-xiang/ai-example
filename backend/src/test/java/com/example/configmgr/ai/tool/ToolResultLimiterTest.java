@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,7 +103,7 @@ class ToolResultLimiterTest {
         assertThat(truncation.text()).contains(ToolResultLimiter.TRUNCATION_MARKER)
             .contains("原 250 行")
             .contains("仅前 200 行");
-        assertThat(this.limiter.truncated(truncation.text())).isTrue();
+        assertThat(this.limiter.isTruncated(truncation.text())).isTrue();
     }
 
     /**
@@ -156,7 +157,7 @@ class ToolResultLimiterTest {
         assertThat(small.text()).isEqualTo("15 个定义");
         assertThat(small.strategy()).isNull();
         assertThat(small.notice()).isNull();
-        assertThat(this.limiter.truncated("15 个定义")).isFalse();
+        assertThat(this.limiter.isTruncated("15 个定义")).isFalse();
         assertThat(this.limiter.forModel(TOOL, null).text()).isEmpty();
 
         this.properties.getResultBudget().getModel().setMaxRows(0);
@@ -301,6 +302,26 @@ class ToolResultLimiterTest {
         assertThat(TruncationContract.ORIGINAL_CHARS_FIELD).isEqualTo("originalChars");
         assertThat(TruncationContract.RETURNED_CHARS_FIELD).isEqualTo("returnedChars");
         assertThat(TruncationContract.NOTICE_FIELD).isEqualTo("notice");
+    }
+
+    @Test
+    void cutCharsDoesNotSplitCombiningGraphemes() throws Exception {
+        Method cutChars = ToolResultLimiter.class.getDeclaredMethod("cutChars", String.class, int.class);
+        cutChars.setAccessible(true);
+        String text = "e\u0301".repeat(100);
+
+        String cut = (String) cutChars.invoke(null, text, 3);
+
+        assertThat(cut).as("预算落在组合字符（基字符 + 重音）中间 ⇒ 退到字素边界，不拆开字素簇")
+            .isEqualTo("e\u0301");
+        assertThat(cut.length()).isLessThanOrEqualTo(3);
+        assertThat((String) cutChars.invoke(null, "\uD83D\uDE00x", 1)).as("代理对仍不切断").isEmpty();
+
+        String family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67\u200D\uD83D\uDC66";
+        assertThat((String) cutChars.invoke(null, "a" + family + "b", 1 + family.length() - 1))
+            .as("预算落在 family ZWJ 中间 ⇒ 退到簇前完整边界，不拆字素且不超预算")
+            .isEqualTo("a")
+            .hasSizeLessThanOrEqualTo(1 + family.length() - 1);
     }
 
     private static String rows(int count) {
