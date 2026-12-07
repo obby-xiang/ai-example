@@ -202,7 +202,7 @@ class FirstTurnCompactionStageTest {
 		FrameWire wire = FrameWire.attachTo(out);
 		this.store.framesAtCreate = wire::size;
 
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null), out);
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
 
 		List<Map<String, Object>> frames = wire.frames();
 		assertThat(FrameContract.types(frames))
@@ -260,7 +260,7 @@ class FirstTurnCompactionStageTest {
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null), out);
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
 
 		assertThat(this.store.get(RUN_ID).getStatus()).as("压缩期间取消 ⇒ 最小 CANCELLED 快照")
 			.isEqualTo(RunSnapshot.CANCELLED);

@@ -257,7 +257,7 @@ class RunStoreFirstSnapshotWriteTest {
 		SseChatEmitter out = this.chatRegistry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 
-		assertThatThrownBy(() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null),
+		assertThatThrownBy(() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null),
 				out)).as("首笔快照写失败必须上抛（由环外出口写 FAILED + error），不得静默继续")
 			.isInstanceOf(AiStateUnavailableException.class);
 

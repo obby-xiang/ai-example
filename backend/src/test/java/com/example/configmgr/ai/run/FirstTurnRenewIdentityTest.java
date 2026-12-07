@@ -171,7 +171,7 @@ class FirstTurnRenewIdentityTest {
 				// 请求线程携带的本轮身份（HTTP 边界建立；此后一律按记录恢复）
 				try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
 						REQUEST_IDENTITY.tenantId(), REQUEST_IDENTITY.userId())) {
-					this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null), out);
+					this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
 				}
 			});
 			assertThat(modelEntered.await(10, TimeUnit.SECONDS)).as("首轮必须走到模型调用那一拍").isTrue();

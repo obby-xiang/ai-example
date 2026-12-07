@@ -146,7 +146,7 @@ class ResilientChatServiceDriveIsolationTest {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
 			Future<?> turn = worker.submit(() -> as(A, () -> {
-				this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null), out);
+				this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
 				return null;
 			}));
 			assertThat(modelCalled.await(10, TimeUnit.SECONDS)).as("首轮必须走到模型调用").isTrue();

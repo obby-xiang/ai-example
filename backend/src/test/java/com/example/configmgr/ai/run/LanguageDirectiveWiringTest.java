@@ -217,7 +217,7 @@ class LanguageDirectiveWiringTest {
 		clearInvocations(this.requestSpec);
 
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "你好",
-				new AiChatRequest.Context("chat", null, null, null, Map.of()), null, null);
+				new AiChatRequest.Context("chat", null, null, null, Map.of()), null, null, null, null, null);
 		SseChatEmitter out = this.registry.of(runId);
 
 		// 控制器在 HTTP 线程取请求 locale，提交任务时放到工作线程（见 AiController#chat）；

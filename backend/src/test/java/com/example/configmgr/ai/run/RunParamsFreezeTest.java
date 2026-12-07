@@ -377,7 +377,7 @@ class RunParamsFreezeTest {
 		this.store.seedRun("run-chat-freeze", SESSION_ID);
 
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "你好", null,
-				null, new AiChatRequest.Params(0.9d, 0.2d, 1024));
+				null, null, new AiChatRequest.Params(0.9d, 0.2d, 1024), null, null);
 		this.service.chat("run-chat-freeze", request, this.registry.of("run-chat-freeze"));
 
 		RunSnapshot snapshot = this.store.get("run-chat-freeze");

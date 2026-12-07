@@ -85,7 +85,7 @@ class ChatSessionBusyUnknownHolderTest {
 	void unknownHolderYieldsNoFabricatedStreamPointer() {
 		when(this.sessionGate.acquire(any(), any())).thenReturn(new SessionGate.Busy(null, true, true));
 
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).as("状态码不变：仍是「被占用」").isEqualTo(HttpStatus.CONFLICT);
 		Map<String, Object> body = (Map<String, Object>) response.getBody();
@@ -105,7 +105,7 @@ class ChatSessionBusyUnknownHolderTest {
 	void knownHolderStillCarriesOnlyTheRunId() {
 		when(this.sessionGate.acquire(any(), any())).thenReturn(new SessionGate.Busy("run-holder", true));
 
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 		Map<String, Object> body = (Map<String, Object>) response.getBody();

@@ -515,7 +515,7 @@ class MemoryCompactionWriteBackTest {
 	}
 
 	private void runChat() {
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null), this.registry.of(RUN_ID));
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), this.registry.of(RUN_ID));
 	}
 
 	private void seedSuspendedResume() {

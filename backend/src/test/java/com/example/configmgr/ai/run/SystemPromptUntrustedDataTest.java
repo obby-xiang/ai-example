@@ -189,7 +189,7 @@ class SystemPromptUntrustedDataTest {
 
 	private String runTurnAndCaptureSystemText() {
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "你好",
-				new AiChatRequest.Context("tasks", null, null, TASK_ID, Map.of()), null, null);
+				new AiChatRequest.Context("tasks", null, null, TASK_ID, Map.of()), null, null, null, null, null);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.chat(RUN_ID, request, out);
