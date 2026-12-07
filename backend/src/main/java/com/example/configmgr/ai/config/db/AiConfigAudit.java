@@ -22,10 +22,9 @@ import java.time.LocalDateTime;
  * 配置变更审计（{@code ai_config_audit}，设计稿 §3.1 P2）。
  *
  * <p>
- * <b>现状（批② 起）</b>：写路径每次变更都落一行 —— {@code AiConfigWriter} 在"数据行 + 版本号"
- * 的<b>同一个事务</b>里写审计，动作见 {@code ACTION_} 常量（PROVIDER_CREATE/UPDATE/DELETE、
- * MODEL_ADD/UPDATE/DELETE、DEFAULTS_UPDATE），{@code target_type = provider|model|setting}。
- * 只建表不写数据的时期（批①）已结束。
+ * 写路径每次变更都落一行：{@code AiConfigWriter} 在"数据行 + 版本号"的<b>同一个事务</b>里写审计，
+ * 动作见 {@code ACTION_} 常量（PROVIDER_CREATE/UPDATE/DELETE、MODEL_ADD/UPDATE/DELETE、
+ * DEFAULTS_UPDATE），{@code target_type = provider|model|setting}。
  *
  * <p>
  * 纪律（调研 §3.1e）：{@link #diffJson} 对 key 只写 {@code {"key":"updated","last4":"ab12"}}，

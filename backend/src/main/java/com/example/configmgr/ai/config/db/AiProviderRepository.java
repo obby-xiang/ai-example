@@ -16,11 +16,4 @@ public interface AiProviderRepository extends JpaRepository<AiProvider, Long> {
      * 设置页/快照的全量口径：稳定排序（sort_order 升序，同序按 id）。
      */
     List<AiProvider> findAllByOrderBySortOrderAscIdAsc();
-
-    /**
-     * 可用性判据的输入：只看启用的 provider。
-     */
-    List<AiProvider> findByEnabledTrueOrderBySortOrderAscIdAsc();
-
-    long countByCode(String code);
 }

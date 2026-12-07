@@ -11,10 +11,6 @@ import java.util.Optional;
  */
 public interface AiProviderModelRepository extends JpaRepository<AiProviderModel, Long> {
 
-    List<AiProviderModel> findByProviderIdOrderBySortOrderAscIdAsc(Long providerId);
-
-    List<AiProviderModel> findByProviderIdAndEnabledTrueOrderBySortOrderAscIdAsc(Long providerId);
-
     /**
      * 快照一次性取全量，避免 N+1（读路径每请求只读内存，不逐 provider 查表）。
      */

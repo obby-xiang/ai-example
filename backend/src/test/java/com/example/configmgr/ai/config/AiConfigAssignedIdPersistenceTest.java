@@ -6,6 +6,7 @@ import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
 import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
+import com.example.configmgr.ai.config.db.AiSetting;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.TestPropertySource;
 
@@ -85,7 +87,7 @@ class AiConfigAssignedIdPersistenceTest {
         assertThat(first.getProviderId()).isEqualTo(provider.getId());
         assertThat(second.getProviderId()).isEqualTo(provider.getId());
         assertThat(first.getId()).isNotEqualTo(second.getId());
-        List<Long> auditIds = this.auditRepository.findAllByOrderByIdDesc()
+        List<Long> auditIds = this.auditRepository.findAll(Sort.by(Sort.Direction.DESC, "id"))
                 .stream().map(AiConfigAudit::getId).toList();
         assertThat(auditIds).hasSize(3).isSortedAccordingTo((left, right) -> right.compareTo(left));
 
@@ -95,6 +97,18 @@ class AiConfigAssignedIdPersistenceTest {
         JsonNode modelJson = this.mapper.valueToTree(first);
         assertThat(modelJson.path("providerId").isTextual()).isTrue();
         assertThat(modelJson.path("providerId").asText()).isEqualTo(provider.getId().toString());
+    }
+
+    @Test
+    void settingToStringKeepsOnlyKeyAndTimestamp() {
+        AiSetting setting = new AiSetting();
+        setting.setSettingKey(AiSetting.DEFAULT_MODEL_ID);
+        setting.setValueJson("{\"apiKey\":\"plain-secret\"}");
+
+        assertThat(setting.toString())
+                .contains(AiSetting.DEFAULT_MODEL_ID)
+                .doesNotContain("plain-secret")
+                .doesNotContain("valueJson");
     }
 
     private static AiConfigWriter.ModelCommand modelCommand(String modelId, boolean isDefault) {

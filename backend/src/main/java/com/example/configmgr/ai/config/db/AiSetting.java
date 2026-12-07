@@ -16,13 +16,13 @@ import java.time.LocalDateTime;
  * 全局配置键值（{@code ai_setting}，单行 = 一个键）。
  *
  * <p>
- * 首期键：{@code default.providerId} / {@code default.modelId} / {@code default.temperature} /
+ * 当前键：{@code default.providerId} / {@code default.modelId} / {@code default.temperature} /
  * {@code default.topP} / {@code default.maxTokens} / {@code allow.userParams} / {@code config.version}。
  * V1 空库基线预置 {@code config.version=1}。
  */
 @Getter
 @Setter
-@ToString
+@ToString(onlyExplicitlyIncluded = true)
 @Entity
 @Table(name = "ai_setting")
 public class AiSetting {
@@ -56,6 +56,7 @@ public class AiSetting {
 
     public static final String ALLOW_USER_PARAMS = "allow.userParams";
 
+    @ToString.Include
     @Id
     @Column(name = "setting_key", length = 64)
     @JsonProperty("settingKey")
@@ -65,6 +66,7 @@ public class AiSetting {
     @JsonProperty("valueJson")
     private String valueJson;
 
+    @ToString.Include
     @UpdateTimestamp
     @Column(name = "updated_at")
     @JsonProperty("updatedAt")
