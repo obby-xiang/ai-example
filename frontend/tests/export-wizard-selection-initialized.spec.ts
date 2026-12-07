@@ -306,3 +306,51 @@ describe('筛选真实作业返回后才进入 EXPORT', () => {
     expect(api.goToStep).not.toHaveBeenCalled()
   })
 })
+
+describe('AI 权威集合同步（P1/P7）', () => {
+  function pageCodes(wrapper: VueWrapper): string[] {
+    return wrapper.findComponent({name: 'DefSelector'}).props('modelValue') as string[]
+  }
+
+  it('AI 权威同步优先于 create_task 默认候选（系统默认不算用户编辑）', async () => {
+    const wrapper = await mountWizard(exportTask(), [createTaskMessage(['DEF_A'])])
+    const workspace = useWorkspaceStore()
+    expect(pageCodes(wrapper)).toEqual(['DEF_A'])
+    expect(workspace.selectionInitialized).toBe(false)
+
+    workspace.selectedDefs = ['DEF_B']
+    workspace.setSelectionInitialized(true)
+    await flushPromises()
+
+    expect(pageCodes(wrapper)).toEqual(['DEF_B'])
+    expect(api.selectDefs).not.toHaveBeenCalled()
+  })
+
+  it('AI 权威同步优先于默认全选', async () => {
+    const wrapper = await mountWizard(exportTask())
+    const workspace = useWorkspaceStore()
+    expect(pageCodes(wrapper)).toEqual(['DEF_A', 'DEF_B'])
+    expect(workspace.selectionInitialized).toBe(false)
+
+    workspace.selectedDefs = ['DEF_A']
+    workspace.setSelectionInitialized(true)
+    await flushPromises()
+
+    expect(pageCodes(wrapper)).toEqual(['DEF_A'])
+    expect(api.selectDefs).not.toHaveBeenCalled()
+  })
+
+  it('用户真实未保存编辑不被 AI 权威同步覆盖', async () => {
+    const wrapper = await mountWizard(exportTask({items: [{defCode: 'DEF_A'}]}))
+    const workspace = useWorkspaceStore()
+    wrapper.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['DEF_A', 'DEF_B'])
+    await flushPromises()
+    expect(pageCodes(wrapper)).toEqual(['DEF_A', 'DEF_B'])
+
+    workspace.selectedDefs = ['DEF_A']
+    workspace.setSelectionInitialized(true)
+    await flushPromises()
+
+    expect(pageCodes(wrapper)).toEqual(['DEF_A', 'DEF_B'])
+  })
+})

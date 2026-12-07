@@ -320,3 +320,26 @@ describe('#4 选择 pending 镜像（500ms 防抖 / 在途请求期刷新）', (
     expect(api.selectDefs).not.toHaveBeenCalled()
   })
 })
+
+describe('#4 选择镜像：AI 权威同步（P1/P7）', () => {
+  it('AI 权威同步后清除默认 pending 镜像，刷新按权威恢复', async () => {
+    installDraftIdentity()
+    api.getTask.mockImplementation((id: string) => Promise.resolve(task(String(id), [])))
+    const first = await mountWizard()
+    expect(selectedModelValue(first)).toEqual(['DEF_A', 'DEF_B', 'DEF_C'])
+    const workspace = useWorkspaceStore()
+    expect(workspace.selectionInitialized).toBe(false)
+
+    workspace.selectedDefs = ['DEF_A']
+    workspace.setSelectionInitialized(true)
+    await flushPromises()
+
+    expect(selectedModelValue(first)).toEqual(['DEF_A'])
+    expect(loadWizardDraft('export-selection', '7')).toBeNull()
+
+    first.unmount()
+    api.getTask.mockImplementation((id: string) => Promise.resolve(task(String(id), ['DEF_A'])))
+    const refreshed = await mountWizard()
+    expect(selectedModelValue(refreshed)).toEqual(['DEF_A'])
+  })
+})
