@@ -25,7 +25,7 @@ import java.util.Map;
 /**
  * 槽位解析器（小型、可测试，不引入新框架）。
  *
- * <p><b>自然语言信任边界（2026-10-30 确定性工作流）</b>：任务推进与条件放行不解析用户原话，
+ * <p><b>自然语言信任边界</b>：任务推进与条件放行不解析用户原话，
  * 只认任务已持久化选择与结构化回灌。
  *
  * <p><b>权威顺序</b>：任务已持久化选择（含 {@code selectionInitialized=true} 的显式空集）优先；
@@ -157,8 +157,7 @@ public class TaskSlotResolver {
         if (extra == null) {
             return PageSelection.absent();
         }
-        // 类型口径与 ContextBuilder#pageSelectedDefs 统一为 String.valueOf（此前 instanceof String
-        // 会让同一份上下文在两侧得出不同结论）。
+        // 类型口径与 ContextBuilder#pageSelectedDefs 统一为 String.valueOf。
         Object pageId = extra.get("pageId");
         if (pageId == null || !ContextBuilder.SELECTION_PAGE_IDS.contains(String.valueOf(pageId))) {
             return PageSelection.absent();
@@ -174,7 +173,7 @@ public class TaskSlotResolver {
         }
         if (codes.isEmpty() && !(extra.get(ContextBuilder.SELECTION_SYNCED_KEY) instanceof Boolean synced
                 && BooleanUtils.isTrue(synced))) {
-            // 未水合 / 旧客户端：[] 不代表"用户清空"，按未同步处理（允许回落任务条目/历史）
+            // 未水合：[] 不代表"用户清空"，按未同步处理（允许回落任务条目/历史）
             return PageSelection.absent();
         }
         return PageSelection.present(codes);

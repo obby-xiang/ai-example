@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -66,7 +67,10 @@ class SessionGateBusyUnknownTest {
 		lockHeldBySomebodyButHolderUnreadable();
 		SessionGate gate = new SessionGate(this.redis, this.properties);
 
-		SessionGate.Busy busy = gate.acquire(SESSION, MY_RUN);
+		SessionGate.Busy busy;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			busy = gate.acquire(SESSION, MY_RUN);
+		}
 
 		assertThat(busy).as("另一轮持有 ⇒ 必须有 Busy").isNotNull();
 		assertThat(busy.runId())

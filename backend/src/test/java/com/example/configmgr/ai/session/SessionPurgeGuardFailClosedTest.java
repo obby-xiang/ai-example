@@ -3,6 +3,7 @@ package com.example.configmgr.ai.session;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -33,9 +34,11 @@ class SessionPurgeGuardFailClosedTest {
 		when(this.redis.hasKey(anyString())).thenThrow(new IllegalStateException("Redis 抖动"));
 		SessionPurgeGuard guard = new SessionPurgeGuard(this.redis);
 
-		assertThatThrownBy(() -> guard.isArmed("s-1"))
-			.as("销毁场景：读不出来必须拒绝写回，不能按未装守卫放行")
-			.isInstanceOf(AiStateUnavailableException.class);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			assertThatThrownBy(() -> guard.isArmed("s-1"))
+				.as("销毁场景：读不出来必须拒绝写回，不能按未装守卫放行")
+				.isInstanceOf(AiStateUnavailableException.class);
+		}
 	}
 
 	@Test

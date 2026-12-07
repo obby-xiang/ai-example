@@ -33814,6 +33814,107 @@
           "reason": "DeepSeek 终审与 K3 终审均 APPROVED，功能逻辑变化 4 项逐项批准；批准差异 316d479f（9 文件/34 hunks/+104−72）逐字节应用，格式化后为 bd681511（9 文件/32 hunks/+1055−1033），7 文件 token 流一致；指定单方法 1/0/0；backend test-compile EXIT=0；真实 Redis/Cluster/H2/多实例/模型流 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:66ecb89fd33c290af69e9e0d75bcdc2624bb6d378b7e6ee08ecd0eabff6f975d",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B19 的 8 个生产文件（3 个测试文件按 v3 规则排除出指纹）：① SessionGate 看门狗代次绑定——Holder 新增 watchdogGeneration，startWatchdog 在 synchronized(holder) 内取消旧任务、清 degraded、递增代次并安装新 future；旧任务续期返回 0 或抛异常时在同一临界区先校验代次，不符直接返回，不取消新 future、不置降级、不增 lockLost；锁 key/TTL、SET PX/PEXPIRE/DEL 单键 Lua、runId|token、同 run 接管、强释放、Busy 三态与线程池未改。接受诊断边界：takeLock 成功后、startWatchdog 安装前的窗口内旧任务仍可能累计一次 lockLost/WARN 并短暂置 degraded，但不会取消新 future，安装时清除降级并递增代次；该窗口与续期异常分支动态 NOT_RUN。② SessionPurgeDatabase.count 私有签名由 (table,...) 收紧为 (sessionId,...)，SQL 固定 FEEDBACK_TABLE=ai_feedback；唯一 snapshot 调用同步，delete 与 REQUIRES_NEW 未变，DB 删除面未扩大。③ SessionPurgeRetryRunner.recordOutcome 由 else if(complete) 改为 BooleanUtils.isTrue(complete)，null 前置 skipped 与 true/false 分流不变。④ SessionPurgePendingStore 的 byte[] 分支由 Commons Codec newStringUtf8 改为 new String(bytes, StandardCharsets.UTF_8)，解码与非法字节替换等价。⑤ FQN 改 import（AiStateUnavailableException、TransactionDefinition、Autowired）、过程标签注释清理，均等价。⑥ 两个目标测试仅在方法内 useContext(1L,101L) 建立局部身份并以 try-with-resources 关闭，原故障注入与断言未改（测试文件不在指纹）。IDEA Reformat 仅 8 个生产文件：SessionGate/SessionPurgeDatabase/SessionPurgeRetryRunner 历史 Tab 统一为 4 空格，SessionPurgeGuard 与前三者还把行首 }/catch、}/finally 合并、单行 if 体换行、Javadoc 续行缩进；SessionPurgePendingStore/DefinitionSlotCatalog/SlotDefinition/TaskSlotResolver 无变化。最终 11 文件/50 hunks/+1475−1337（批准差异 11 文件/62 hunks/+250−107，格式化后 diff SHA-256 由 31fcfab0 变为 7833715e）；8 个生产文件去空白 token 流格式化前后逐一相同、无 Tab、git diff --check 干净，格式化前后 git diff -w 的差异只有上述换行合并与单行语句展开。backend 使用 IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile，EXIT=0。证据边界：3 个最终单方法 SessionGateLeaseTokenTest#staleWatchdogCannotCancelOrDegradeTheNewHoldersWatchdog、SessionGateBusyUnknownTest#unknownHolderIsNeverReportedAsTheCallersOwnRun、SessionPurgeGuardFailClosedTest#readFailureThrowsInsteadOfPretendingNotArmed 均 1/0/0；修复前 RED 未独立留存；其他 GREEN XML 为同类覆盖、仅证明各自单方法；真实 Redis/Cluster/H2/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-08T00:49:11+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-ai-b19）；独立复审：DeepSeek 终审 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际编译",
+      "specChanges": [
+        {
+          "change": "SessionGate 看门狗续期任务绑定 holder 代次：旧任务在取消/降级前校验 watchdogGeneration，同 run 新 token 接管后旧任务不得取消新 future 或把新持有置为降级。",
+          "reason": "原实现中旧任务用旧锁值续期失败后会取消 holder.watchdog 的当前值（已是新 future）并置 degraded，新 token 的锁因此失去续期、按 TTL 到期，破坏跨实例串行化。",
+          "impact": "锁 key/TTL、SET PX/PEXPIRE/DEL 单键 Lua、runId|token、同 run 接管、强释放、Busy 三态、身份恢复与线程池不变；takeLock 成功后到 startWatchdog 安装前的窗口内旧任务仍可能累计一次 lockLost/WARN 并短暂置 degraded，但不会取消新 future，随后安装清除降级并递增代次；该窗口与续期异常分支动态 NOT_RUN。"
+        },
+        {
+          "change": "SessionPurgeDatabase.count 私有签名由 count(String table, ...) 收紧为 count(String sessionId, ...)，计数 SQL 固定 FEEDBACK_TABLE=ai_feedback。",
+          "reason": "删除可传入任意表名的私有入口，锁死只操作 ai_feedback 的 DB 边界。",
+          "impact": "唯一 snapshot 调用的计数 SQL 与结果不变；delete 仍只删 ai_feedback，PROPAGATION_REQUIRES_NEW 独立事务不变，未新增表或事务面。"
+        },
+        {
+          "change": "SessionPurgeRetryRunner.recordOutcome 的 Boolean 条件由 else if(complete) 改为 else if(BooleanUtils.isTrue(complete))；SessionPurgePendingStore 的 byte[] 解码由 Commons Codec newStringUtf8 改为 new String(bytes, StandardCharsets.UTF_8)。",
+          "reason": "按规范用 BooleanUtils 判空避免隐式拆箱，并复用 JDK 标准 UTF-8 解码能力。",
+          "impact": "complete == null 仍先记 skipped，非 null 的 true/false 分流不变；byte[] 分支非空，UTF-8 解码、空数组与非法字节替换语义等价。"
+        },
+        {
+          "change": "SessionGateBusyUnknownTest#unknownHolderIsNeverReportedAsTheCallersOwnRun 与 SessionPurgeGuardFailClosedTest#readFailureThrowsInsteadOfPretendingNotArmed 在方法内建立局部 tenant/user 身份 (1L, 101L) 并在退出时关闭。",
+          "reason": "两个目标方法进入原场景前缺少身份上下文导致失败；补测试夹具以恢复原意。",
+          "impact": "仅测试夹具，生产代码、故障注入与 Busy/AiStateUnavailableException 断言不变；两个方法各自单独运行 1/0/0，未加整类身份夹具。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核看门狗代次绑定（watchdogGeneration、synchronized(holder) 内安装与校验）、cancelWatchdogLocked 提取、过程标签注释清理；锁 key/TTL/单键 Lua/token 接管/Busy 三态未改；Reformat 把历史 Tab 统一为 4 空格并合并 }/catch、}/finally 行，token 流一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeDatabase.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 TransactionDefinition import 与短名、count 签名收紧为 sessionId 且 SQL 固定 FEEDBACK_TABLE、snapshot 调用同步、类注释改为只删 ai_feedback；delete/REQUIRES_NEW 与三元组计数未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 AiStateUnavailableException 与 RequestContextUtils 改 import 短名、@Autowired 短名、身份隔离/agent-39 注释清理；guard/pending 键形、TTL、owner CAS、fail-closed 异常类型与消息未改；Reformat 仅合并 }/catch 与 Javadoc 缩进，token 流一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 @Autowired 与 StandardCharsets import、byte[] 分支改 new String(..., UTF_8)、fix4/fix5/C-37 过程标签清理；pending 键/TTL、CAS/DEL、due ZSET、退役与复核竞态语义未改；Reformat 无变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeRetryRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 BooleanUtils import 与 recordOutcome 判定、C-62/fix4 注释标签清理；30s 周期、候选/尝试上限、24h+抖动退役、租约存活判据与身份恢复未改；Reformat 把历史 Tab 统一为 4 空格并展开单行方法体，token 流一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增 Autowired import 并把全限定注解改短名；list/toSlot/options 的空目录、字段快照与解析失败采样 WARN 逻辑未改；Reformat 无变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/SlotDefinition.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除 name/label 上的历史子串与双字词门槛叙述；record 组件、@JsonProperty、compact 构造 copyOf 与 keyFields 语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 2026-10-30 日期标签与“此前 instanceof”历史句；resolve/enrich/pageSelection 的权威顺序、页面三态、候选绑定与空集语义未改，Reformat 无变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖：BooleanUtils 与 TransactionDefinition 为既有 Commons Spring 能力，byte[] 解码改用 JDK StandardCharsets；删除的只是 FQN 重复书写，未引入自写工具或新包。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "count 私有签名收紧为固定表名，8 处 FQN 改 import 短名，Boolean 条件改用 BooleanUtils.isTrue，过程标签注释清理；8 个生产文件 IDEA Reformat 后无 Tab，去空白 token 流逐文件与格式化前一致，未新增废弃 API 或单行 Javadoc。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "看门狗代次校验只阻止旧任务取消新 future/置降级，日志级别、文案、lockLost 计数语义与异常出口未改；isArmed 读失败仍抛 AiStateUnavailableException（fail-closed），未新增吞异常或降级。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端文案、交互、动态字段或 API/JSON 字段名；本批只涉及会话锁、销毁守卫/DB、pending 与槽位解析。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SessionGate 锁 key/TTL、SET PX/PEXPIRE/DEL 单键 Lua、runId|token、同 run 接管与 Busy 三态未改，新增代次绑定保证旧续期任务不破坏新 holder；guard/pending 键形、CAS、TTL、due ZSET 与销毁顺序未改；H2 仍只删 ai_feedback 且 REQUIRES_NEW。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 流式分帧、字素截断或 SSE 解析；byte[] 分支的 UTF-8 解码改为 JDK 标准实现且语义等价，输入仍是 Redis 返回的完整字节数组。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED，功能逻辑变化逐项批准；批准差异 31fcfab0 逐字节应用，格式化后为 7833715e（11 文件/50 hunks/+1475−1337），8 文件 token 流一致；3 个单方法 1/0/0；backend test-compile EXIT=0；RED 未独立留存；真实 Redis/Cluster/H2/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }

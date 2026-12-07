@@ -11,6 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -122,6 +125,46 @@ class SessionGateLeaseTokenTest {
 		assertThat(this.gate.release(SESSION, RUN_ID, "token-resume")).isTrue();
 		assertThat(this.fake.scripts).contains(FakeSessionRedis.ACQUIRE_MARK, FakeSessionRedis.RELEASE_MARK);
 		assertThat(this.fake.plainWrites()).isZero();
+	}
+
+	/**
+	 * 旧 watchdog 已暂停在续期时完成同 run 新 token 接管：旧任务收尾不得取消新 future，
+	 * 也不得把新持有置为降级；新 watchdog 必须继续续期。
+	 */
+	@Test
+	void staleWatchdogCannotCancelOrDegradeTheNewHoldersWatchdog() throws Exception {
+		AiProperties props = new AiProperties();
+		props.getSession().getLock().setWatchdog(Duration.ofMillis(50));
+		SessionGate gate = new SessionGate(this.fake.template, props);
+		CountDownLatch oldEntered = new CountDownLatch(1);
+		CountDownLatch releaseOld = new CountDownLatch(1);
+		CountDownLatch newOnce = new CountDownLatch(1);
+		CountDownLatch newTwice = new CountDownLatch(1);
+		this.fake.blockRenew(RUN_ID + "|token-old", oldEntered, releaseOld);
+		this.fake.countRenew(RUN_ID + "|token-new", newOnce, newTwice);
+		try {
+			assertThat(gate.acquire(SESSION, RUN_ID, "token-old")).isNull();
+			assertThat(oldEntered.await(2, TimeUnit.SECONDS)).as("旧 watchdog 已进入续期并被暂停").isTrue();
+
+			long lockLostBefore = gate.lockLost();
+			assertThat(gate.acquire(SESSION, RUN_ID, "token-new")).isNull();
+			assertThat(this.fake.value(LOCK_KEY)).isEqualTo(RUN_ID + "|token-new");
+
+			releaseOld.countDown();
+			assertThat(newOnce.await(2, TimeUnit.SECONDS)).as("旧任务收尾后新 watchdog 已开始续期").isTrue();
+			assertThat(newTwice.await(2, TimeUnit.SECONDS))
+				.as("旧任务收尾后新 watchdog 仍在续期（新 future 未被取消）").isTrue();
+
+			assertThat(gate.degradedSessions()).as("旧任务不得把新持有置为降级").isZero();
+			assertThat(gate.lockLost()).as("旧任务不得计为新锁丢失").isEqualTo(lockLostBefore);
+			assertThat(gate.heldSessions()).isEqualTo(1);
+			assertThat(this.fake.value(LOCK_KEY)).isEqualTo(RUN_ID + "|token-new");
+			assertThat(gate.release(SESSION, RUN_ID, "token-new")).isTrue();
+		}
+		finally {
+			releaseOld.countDown();
+			gate.shutdown();
+		}
 	}
 
 	/** watchdog 续期前同值校验：锁已换主就不续（否则在替别人保锁）。 */
@@ -375,6 +418,20 @@ class SessionGateLeaseTokenTest {
 
 		private String swapOnNextAccess;
 
+		private String blockedRenewValue;
+
+		private CountDownLatch blockedRenewEntered;
+
+		private CountDownLatch blockedRenewRelease;
+
+		private String countedRenewValue;
+
+		private CountDownLatch countedRenewFirst;
+
+		private CountDownLatch countedRenewSecond;
+
+		private final Map<String, AtomicInteger> renewCounts = new ConcurrentHashMap<>();
+
 		private long nowMs = 1_000_000L;
 
 		final StringRedisTemplate template;
@@ -419,13 +476,30 @@ class SessionGateLeaseTokenTest {
 				return true;
 			});
 			when(this.template.execute(any(RedisScript.class), anyList(), any(Object[].class)))
-				.thenAnswer(invocation -> handleScript(invocation.getArgument(0), invocation.getArgument(1),
-						trailingArguments(invocation.getArguments())));
+				.thenAnswer(invocation -> {
+					RedisScript<?> script = invocation.getArgument(0);
+					List<?> keys = invocation.getArgument(1);
+					List<Object> args = trailingArguments(invocation.getArguments());
+					beforeScript(script, args);
+					return handleScript(script, keys, args);
+				});
 		}
 
 		/** 确定性换主：下一次访问（GET 之后 / 脚本执行之前）把锁值换成 {@code value}。 */
 		void swapOnNextAccess(String value) {
 			this.swapOnNextAccess = value;
+		}
+
+		void blockRenew(String expectedValue, CountDownLatch entered, CountDownLatch release) {
+			this.blockedRenewValue = expectedValue;
+			this.blockedRenewEntered = entered;
+			this.blockedRenewRelease = release;
+		}
+
+		void countRenew(String expectedValue, CountDownLatch first, CountDownLatch second) {
+			this.countedRenewValue = expectedValue;
+			this.countedRenewFirst = first;
+			this.countedRenewSecond = second;
 		}
 
 		void advance(Duration duration) {
@@ -443,6 +517,35 @@ class SessionGateLeaseTokenTest {
 
 		int plainWrites() {
 			return this.bareSets + this.bareDeletes + this.bareExpires;
+		}
+
+		/** 进入串行脚本语义之前先处理确定性暂停/计数，避免阻塞替身的监视器。 */
+		private void beforeScript(RedisScript<?> script, List<Object> args) {
+			if (args.isEmpty() || !script.getScriptAsString().contains(RENEW_MARK)) {
+				return;
+			}
+			String expected = str(args.get(0));
+			if (expected.equals(this.blockedRenewValue)) {
+				this.blockedRenewEntered.countDown();
+				try {
+					if (!this.blockedRenewRelease.await(5, TimeUnit.SECONDS)) {
+						throw new IllegalStateException("timed out waiting to release the blocked renew");
+					}
+				}
+				catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+					throw new IllegalStateException("interrupted while blocking renew", ex);
+				}
+			}
+			if (expected.equals(this.countedRenewValue)) {
+				int count = this.renewCounts.computeIfAbsent(expected, key -> new AtomicInteger()).incrementAndGet();
+				if (this.countedRenewFirst != null) {
+					this.countedRenewFirst.countDown();
+				}
+				if (count >= 2 && this.countedRenewSecond != null) {
+					this.countedRenewSecond.countDown();
+				}
+			}
 		}
 
 		private synchronized Object handleScript(RedisScript<?> script, List<?> keys, List<Object> args) {
