@@ -14,3 +14,7 @@ spring:
       path: /h2-console
       settings:
         web-allow-others: false
+
+logging:
+  level:
+    com.example.configmgr: DEBUG

@@ -30810,6 +30810,72 @@
           "reason": "DeepSeek 复审 APPROVED；K3.1 Pro 路径纠正版终审 APPROVED（取代先前误读主仓 POM 的 CHANGES_REQUIRED）；2 个 XML 最终 diff 与归档逐行一致；checkstyle-result.xml 独立核对 244=61+180+3，rc=1 真实保留；最终 -DskipTests test-compile 与 -DskipTests package rc=0；全量/批量测试、PMD、真实服务、运行期 NoClassDefFoundError、真实 CI NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b92c10f6fa0a744a319ef638e1a1be57dd3ed9b7847cf7166235967f9563e7b5",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D03 的 3 个配置：application.yml 默认 com.example.configmgr 日志由 DEBUG 收窄为 INFO，并清理 messages 两份→三份、Redis 数据结构清单、summary-model 已删键注记与 8 处 AiProperties 源码行号；application-local.yml 在显式 local profile 文档新增 com.example.configmgr: DEBUG；application-postgresql.yml 把 password 由 ${APP_DB_PASSWORD:} 改为无默认 ${APP_DB_PASSWORD}，同步 URL/用户名/密码任一漏配即绑定失败的注释，并修正 H2 控制台理由。DeepSeek 最终 APPROVED；K3.1 Pro 终审 APPROVED；comment-only 返修后最终在 worktree backend 重跑 -DskipTests package 与 -DskipTests test-compile，均 rc=0；真实 profile 启动、PG 缺 APP_DB_PASSWORD fail-fast、Redis/Cluster 与真实模型 NOT_RUN；DeepSeek API key/base-url/completions-path/thinking/temperature/max-tokens/stream-usage 配置未改。",
+      "reviewedAt": "2026-12-07T18:43:22+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "默认 profile 的 com.example.configmgr 日志级别由 DEBUG 改为 INFO，application-local.yml 在显式 local profile 下新增 DEBUG。",
+          "reason": "默认/部署面不应输出项目 DEBUG；本地开发需要保留显式 DEBUG 口径。",
+          "impact": "默认与部署 profile 只保留 INFO/WARN/ERROR，local profile 通过 spring.config.activate.on-profile=local 显式开启 DEBUG；日志 pattern、org.springframework.ai、org.hibernate.SQL 级别与业务日志内容未变。"
+        },
+        {
+          "change": "application-postgresql.yml 的 datasource.password 由 ${APP_DB_PASSWORD:} 改为 ${APP_DB_PASSWORD}，取消空默认值。",
+          "reason": "PG profile 漏配密码时不应以空密码继续连接，应在占位符解析/绑定阶段 fail-fast，避免误回落到 H2 形成假绿。",
+          "impact": "URL、用户名、密码三者任一漏配都会在绑定阶段失败；正常提供 APP_DB_PASSWORD 时连接参数不变，URL/用户名/driver/Hikari/lock_timeout/Flyway 未改。真实缺变量启动仍为 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "逐 hunk 复核默认 com.example.configmgr 由 DEBUG 改 INFO；messages 注释改为三份资源加 components 兜底；Redis 注释删除已不符的 LIST/SET/EXPIRE 清单；删除 summary-model 已删键历史注记；删除 8 处 AiProperties 源码行号但保留键名/缺省值/约束。Redis、Flyway、端口、线程池、TTL、探针等值未改，DeepSeek 配置未改。"
+        },
+        {
+          "path": "backend/src/main/resources/application-local.yml",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅在 local profile 文档末尾新增 logging.level.com.example.configmgr: DEBUG；H2 console 与 web-allow-others 等既有 local 配置未动，未拆出无激活条件的全局 DEBUG 文档。"
+        },
+        {
+          "path": "backend/src/main/resources/application-postgresql.yml",
+          "status": "checked",
+          "reason": "逐 hunk 复核 password 删除空默认值并同步 URL/用户名/密码 fail-fast 注释；H2 控制台注释改为 postgresql profile 保持关闭；URL、driver、username、Hikari、lock_timeout、Flyway 未变，无其他 profile 或真实密钥改动。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增、升级或删除依赖，未改 POM/锁文件；本次仅日志级别、密码占位符与注释。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未改任何 Java 源码、测试、record、注解或 Null 性规则；本批仅 3 个 YAML 配置。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "默认项目日志由 DEBUG 收窄为 INFO，避免部署面过度日志；local profile 显式保留 DEBUG；org.springframework.ai INFO、org.hibernate.SQL WARN 与 logging.pattern.level 未变，未关闭 WARN/ERROR、未掩盖失败，未新增敏感输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 键值或用户可见业务文案；messages 仅修正注释，资源文件未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis host/port/timeout/lettuce、线程池/队列、会话 TTL、探针与模型并发均未改；PG 仅收紧密码缺失 fail-fast；未改 API/SSE 协议或状态机。真实 Redis/Cluster 与 PG 启动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、流式分帧、字素截断或 JSON 解析；本次仅配置值与注释。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 最终复审 APPROVED；K3.1 Pro 终审 APPROVED；comment-only 返修后对最终内容在 backend 重跑 IDEA Maven -o -q -s maven-settings.xml -DskipTests package 与 -DskipTests test-compile，均 rc=0；真实默认/local/postgresql/cluster/h2tcp 启动、PG 缺密码 fail-fast、Redis/Cluster、真实模型与密钥验证 NOT_RUN，未写成 PASS。"
+        }
+      }
     }
   ]
 }
