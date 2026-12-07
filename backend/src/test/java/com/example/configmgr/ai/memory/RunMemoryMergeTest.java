@@ -419,6 +419,23 @@ class RunMemoryMergeTest {
 		assertThat(texts(trimmed)).contains("A1", "A2").contains("B1", "B2");
 	}
 
+	/** 摘要标记只认 Boolean true 或字符串 "true"（忽略大小写），不得接受 Commons 的真值别名。 */
+	@Test
+	void compactionDigestOnlyAcceptsBooleanTrueOrExactTrueText() {
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted("yes"))).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted("on"))).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted("y"))).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted("t"))).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted("1"))).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted(1))).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withoutCompactedFlag())).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted(Boolean.FALSE))).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted("false"))).isFalse();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted(Boolean.TRUE))).isTrue();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted("true"))).isTrue();
+		assertThat(RunMemoryMerge.isCompactionDigest(withCompacted("TRUE"))).isTrue();
+	}
+
 	// ───────────────────────── 辅助 ─────────────────────────
 
 	private static List<Message> history(String question, String answer) {
@@ -482,6 +499,14 @@ class RunMemoryMergeTest {
 	/** 压缩摘要（与 {@code RollingSummarizer} 写出的形态一致：UserMessage + {@code compacted=true}）。 */
 	private static Message digest(String text) {
 		return UserMessage.builder().text(text).metadata(Map.of(RunMemoryMerge.COMPACTED_KEY, true)).build();
+	}
+
+	private static Message withCompacted(Object value) {
+		return UserMessage.builder().text("x").metadata(Map.of(RunMemoryMerge.COMPACTED_KEY, value)).build();
+	}
+
+	private static Message withoutCompactedFlag() {
+		return UserMessage.builder().text("x").metadata(Map.of()).build();
 	}
 
 	private static Message digestAt(String text, long atMs) {

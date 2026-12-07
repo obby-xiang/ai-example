@@ -32461,6 +32461,87 @@
           "reason": "DeepSeek APPROVED、K3 顶部最终 APPROVED；19 文件 65 hunks 与 diff SHA-256 8346345b… 一致；B06/B09 原批准切片逐字纳入；13 个行为单方法与 i18n B1/B3 证据沿用未重跑；F17 无绿测、ai-settings-view 既有失败保留；最终集成 frontend npm run build exit 0；真实导入/Excel/SpreadJS/浏览器/E2E NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9de1794642a3e3bcca5470991052f640cdfda1bb5229a14174862208166be9c7",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B13 的 3 个生产文件 + 1 个测试（原 19 hunks / +57−48，SHA-256 d024689a…）：RedisChatMemoryRepository 11 hunks — 删除 1.1.x/官方 2.0/DC-05/全局索引等历史叙述，SCAN 失败口径改为与实现一致的 AiStateUnavailableException，deleteStagingKeys 用 CollectionUtils.isEmpty 统一 null/空列表；RunMemoryMerge 5 hunks — 删除死常量 NUL，isCompactionDigest 改用 Boolean.TRUE 或 StringUtils.equalsIgnoreCase(\"true\") 的严格口径（不接受 yes/on/y/t/1 或数值 1），runIdOf/turnStartedAtOf/stamp 增加 null metadata 防御；LogSampling 1 hunk — 补 category 必须有限常量的 Javadoc；测试 2 hunks — 新增严格正负例与辅助。IDEA Reformat 将 RedisChatMemoryRepository（776 行）与 LogSampling（11 行）的历史 Tab 统一为空格并整理 import 空行，最终 13 hunks / +893−894；去空白 token 流 3 文件完全一致，diff -w 仅剩上述语义/注释与空行变化，无 Tab。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；严格 true 负例 RED→GREEN 与两个回归证据沿用未重跑（GREEN Surefire 已被后续回归覆盖）；deleteStagingKeys(null)、null metadata 防御分支、真实 Redis/Cluster/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T21:16:24+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "RunMemoryMerge.isCompactionDigest 恢复严格 Boolean.TRUE 或字符串 \"true\"（忽略大小写）语义，不接受 Commons 真值别名与数值 1。",
+          "reason": "首轮 BooleanUtils.toBoolean 会把 yes/on/y/t/1 判真，与正文摘要标记契约及 ContextBreakdown.isCompacted 口径不一致。",
+          "impact": "null/无标记/Boolean.FALSE/\"false\"/别名/数值 1 均为 false；Boolean.TRUE 与任意大小写 \"true\" 为 true；生产写入仍为 Boolean true，正常摘要路径不变。"
+        },
+        {
+          "change": "RunMemoryMerge 的 runIdOf/turnStartedAtOf/stamp 对 null metadata 防御；删除无消费者 NUL 常量。",
+          "reason": "非标准 Message 可能返回 null metadata；NUL 无任何读取。",
+          "impact": "正常 Spring AI 消息路径不变；null metadata 返回 null/0 或新建 Map，不再 NPE；run 块 key、消息正文与 metadata 序列化形状未改。"
+        },
+        {
+          "change": "RedisChatMemoryRepository.deleteStagingKeys 用 CollectionUtils.isEmpty 将 null 与空列表统一为空返回。",
+          "reason": "原 keys.isEmpty() 对 null NPE；复用 Commons 判空。",
+          "impact": "既有唯一调用方传非 null batch；64 条分批、归属前缀校验、STAGING_DISCARD 与 TTL 未改；null 分支无单测，NOT_RUN。"
+        },
+        {
+          "change": "RedisChatMemoryRepository 注释清理历史叙述，SCAN 失败口径改为抛 AiStateUnavailableException。",
+          "reason": "注释必须描述当前行为；RedisClusterScanSupport 在失败/预算超限时确实抛错而非返回部分集合。",
+          "impact": "仅 Javadoc；findConversationIds 方法体、SCAN_COUNT/预算、key/hash tag、CAS/TTL/staging/MEMORY_CLEAR 脚本均未改。"
+        },
+        {
+          "change": "LogSampling.canAcquire 补 Javadoc，限定 category 为编译期有限常量。",
+          "reason": "LIMITERS 为无上限 ConcurrentMap，动态 category 会导致无界增长；容量阈值属规格问题未擅定。",
+          "impact": "仅注释；Guava RateLimiter、computeIfAbsent/tryAcquire 控制流与现有调用点不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核历史注释清理、SCAN 失败口径、deleteStagingKeys 判空及 Tab→空格格式化；key/TTL/CAS/staging/SCAN/脚本未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 NUL 删除、严格 true 判定、null metadata 防御；合并/去重/裁剪/摘要/占位语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/LogSampling.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增 category 契约 Javadoc 与 Tab→空格；限流控制流未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 StringUtils/CollectionUtils/ObjectUtils 与 Redis 脚本；未新增依赖、第二 mapper 或第二套扫描原语。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "严格 true 判定改用 StringUtils.equalsIgnoreCase，删除死常量与历史注释；3 个生产文件 IDEA Reformat 将历史 Tab 统一为空格并整理 import，无 Tab，公共签名未改。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未改日志/异常控制流；SCAN 失败注释与实现一致（抛 AiStateUnavailableException），未把失败包装成部分结果；无吞错或降级。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、交互文案或空集语义。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "key/hash tag、TTL、CAS 代次、staging/RENAME、MERGE_CLEAR 脚本、SCAN 预算未改；真实 Redis/Cluster/多实例并发 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或消息 JSON 字段。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；19 hunks 与 diff SHA-256 d024689a… 一致；严格 true 负例 RED→GREEN 与两个回归证据沿用未重跑，GREEN Surefire 覆盖边界如实记录；deleteStagingKeys(null)/null metadata 空分支 NOT_RUN；backend test-compile exit 0；真实 Redis/Cluster/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }
