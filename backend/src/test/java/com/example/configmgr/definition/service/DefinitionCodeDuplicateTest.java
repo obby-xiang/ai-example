@@ -17,7 +17,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -26,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * M1 收尾守卫④（S5.b §6.2 待裁决 #2 裁决"采纳"）的回归用例：
  * <b>重复编码创建定义 → 409 + 机器可读码 {@code DEFINITION_CODE_DUPLICATE}</b>，
- * 不再返回 500 且不再回显原始 JDBC/SQL 报文。
+ * message 取码级中文，不回显定义编码、英文技术原文或原始 JDBC/SQL 报文。
  *
  * <p>实测原状（S5.b §6.2）：唯一约束命中抛 {@code DataIntegrityViolationException} → 全局处理器
  * 的 500 分支，报文含 {@code insert into config_definitions ... [23505-232]}。
@@ -59,10 +58,14 @@ class DefinitionCodeDuplicateTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.code").value("DEFINITION_CODE_DUPLICATE"))
-                .andExpect(jsonPath("$.message").value(containsString(CODE)))
+                .andExpect(jsonPath("$.message").value("配置定义编码重复"))
                 .andReturn();
 
         String text = dup.getResponse().getContentAsString();
+        assertThat(text).as("响应体不得回显定义编码或英文技术原文")
+                .doesNotContain(CODE)
+                .doesNotContain("already exists")
+                .doesNotContain("Configuration definition code");
         assertThat(text).as("响应体不得泄漏 SQL/JDBC 报文")
                 .doesNotContainIgnoringCase("insert into")
                 .doesNotContain("Unique index")

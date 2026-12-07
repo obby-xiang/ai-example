@@ -2,6 +2,8 @@ package com.example.configmgr.common;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -587,8 +589,8 @@ public final class ErrorCodes {
 
     static {
         Set<String> all = new LinkedHashSet<>();
-        for (java.lang.reflect.Field field : ErrorCodes.class.getDeclaredFields()) {
-            if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())
+        for (Field field : ErrorCodes.class.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers())
                     || field.getType() != String.class) {
                 continue;
             }

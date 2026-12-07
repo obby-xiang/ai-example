@@ -1,16 +1,13 @@
 package com.example.configmgr.common;
 
 import jakarta.annotation.PreDestroy;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+/**
+ * 进程关闭时刷新日志节流窗口，让被抑制的计数在退出前落日志。
+ */
 @Component
 public class LogThrottlerFlusher {
-
-    @Scheduled(fixedDelayString = "PT1M")
-    public void flush() {
-        LogThrottler.flush();
-    }
 
     @PreDestroy
     public void close() {

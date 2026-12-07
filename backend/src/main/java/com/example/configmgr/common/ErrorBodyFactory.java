@@ -4,8 +4,12 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContext;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -17,8 +21,9 @@ import java.util.Map;
  * 错误响应体的唯一出口：把 {@code code} + 参数 + locale 变成"给前端/脚本看的 message"。
  *
  * <p>
- * 中文 locale 使用调用方已确认安全的原文和动态业务文案，保留任务号、定义编码、字段编码等标识；
- * 非中文 locale 优先取 {@code messages_en.properties} 的 {@code error.<CODE>}，缺键才回落安全原文。
+ * 中文 locale 保留调用方含中文的安全动态业务文案（任务号、定义编码、字段编码等标识）；
+ * 英文技术异常消息不直出，改取 {@code messages_zh.properties} 的 {@code error.<CODE>}，缺键回退通用安全中文。
+ * 非中文 locale 优先取 {@code messages_en.properties} 的 {@code error.<CODE>}，缺键才回落调用方文案。
  * 底层异常消息只能由调用方按类型和安全白名单显式传入，工厂不做任意异常原文透出。
  *
  * <p>
@@ -32,9 +37,12 @@ public class ErrorBodyFactory {
      */
     public static final String KEY_PREFIX = "error.";
 
-    private final ObjectProvider<org.springframework.context.MessageSource> messageSource;
+    @NonNull
+    private static final String SAFE_ZH_MESSAGE = "请求无法完成，请稍后重试。";
 
-    public ErrorBodyFactory(ObjectProvider<org.springframework.context.MessageSource> messageSource) {
+    private final ObjectProvider<MessageSource> messageSource;
+
+    public ErrorBodyFactory(ObjectProvider<MessageSource> messageSource) {
         this.messageSource = messageSource;
     }
 
@@ -53,7 +61,7 @@ public class ErrorBodyFactory {
         ApiResponse<Object> body = ApiResponse.error(code,
                 message(code, fallbackMessage, locale, localizeByCode));
         if (MapUtils.isNotEmpty(args)) {
-            body.setArgs(args);
+            body.setArgs(new LinkedHashMap<>(args));
         }
         return body;
     }
@@ -69,7 +77,7 @@ public class ErrorBodyFactory {
     }
 
     /**
-     * 本地化 message；中文保留调用方安全动态文案，非中文缺键时回落同一安全文案。
+     * 本地化 message；中文只在调用方文案含中文时保留，非中文缺键时回落安全文案。
      *
      * <p>结构化参数由 {@link #envelope}/{@link #problem} 原样回填，不参与文案本地化。
      */
@@ -81,18 +89,29 @@ public class ErrorBodyFactory {
      * 同上；{@code localizeByCode=false} 用于按 HTTP 状态等独立语义选择的本地化文案。
      */
     public String message(String code, String fallbackMessage, Locale locale, boolean localizeByCode) {
-        if (isChinese(locale) || !localizeByCode) {
+        if (!localizeByCode) {
             return StringUtils.defaultString(fallbackMessage);
+        }
+        if (isChinese(locale) && containsHan(fallbackMessage)) {
+            return fallbackMessage;
         }
         String localized = lookup(KEY_PREFIX + code, locale);
         if (localized != null) {
             return localized;
+        }
+        if (isChinese(locale)) {
+            return SAFE_ZH_MESSAGE;
         }
         return StringUtils.defaultString(fallbackMessage);
     }
 
     static boolean isChinese(Locale locale) {
         return locale == null || "zh".equalsIgnoreCase(locale.getLanguage());
+    }
+
+    private static boolean containsHan(String text) {
+        return text != null && text.codePoints()
+                .anyMatch(codePoint -> Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN);
     }
 
     /**
@@ -141,8 +160,7 @@ public class ErrorBodyFactory {
      * 直接构造 controller 的调用（无 locale 上下文）也得到中文安全动态文案。
      */
     public static Locale requestLocale() {
-        org.springframework.context.i18n.LocaleContext context =
-                org.springframework.context.i18n.LocaleContextHolder.getLocaleContext();
+        LocaleContext context = LocaleContextHolder.getLocaleContext();
         Locale locale = context == null ? null : context.getLocale();
         return ObjectUtils.defaultIfNull(locale, Locale.SIMPLIFIED_CHINESE);
     }

@@ -44,6 +44,13 @@ class WebI18nLanguageFallbackTest {
 	}
 
 	@Test
+	void zeroWeightLanguageIsNotResurrectedByFallback() {
+		assertEquals(Locale.SIMPLIFIED_CHINESE, resolve("en;q=0"));
+		assertEquals(Locale.SIMPLIFIED_CHINESE, resolve("en-US;q=0"));
+		assertEquals(Locale.SIMPLIFIED_CHINESE, resolve("de-DE,en;q=0"));
+	}
+
+	@Test
 	void languageOnlyAndRegionalChineseMapToSimplifiedChinese() {
 		assertEquals(Locale.SIMPLIFIED_CHINESE, resolve("zh"));
 		assertEquals(Locale.SIMPLIFIED_CHINESE, resolve("zh-Hans"));

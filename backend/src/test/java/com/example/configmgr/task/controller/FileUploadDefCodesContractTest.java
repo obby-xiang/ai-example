@@ -34,6 +34,7 @@ import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -160,7 +161,8 @@ class FileUploadDefCodesContractTest {
                         .param("defCodes", "DEFCODES_UNKNOWN"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
-                .andExpect(jsonPath("$.message").value(containsString("DEFCODES_UNKNOWN")));
+                .andExpect(jsonPath("$.message").value("请求参数不合法"))
+                .andExpect(jsonPath("$.message").value(not(containsString("DEFCODES_UNKNOWN"))));
 
         assertThat(taskFileRepository.findByTaskId(taskId)).as("非法编码不得落任何文件行").isEmpty();
         assertEmptyStorage();
@@ -198,14 +200,16 @@ class FileUploadDefCodesContractTest {
         this.mockMvc.perform(uploadRequest(taskId).file(file))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
-                .andExpect(jsonPath("$.message").value(containsString("defCodes is required")));
+                .andExpect(jsonPath("$.message").value("请求参数不合法"))
+                .andExpect(jsonPath("$.message").value(not(containsString("defCodes is required"))));
 
         this.mockMvc.perform(uploadRequest(taskId)
                         .file(file)
                         .param("defCodes", "  "))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
-                .andExpect(jsonPath("$.message").value(containsString("blank")));
+                .andExpect(jsonPath("$.message").value("请求参数不合法"))
+                .andExpect(jsonPath("$.message").value(not(containsString("blank"))));
 
         assertThat(taskFileRepository.findByTaskId(taskId)).as("缺省 defCodes 不得落任何文件行").isEmpty();
         assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(taskId))

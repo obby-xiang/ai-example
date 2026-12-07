@@ -16,8 +16,10 @@ import org.springframework.web.servlet.LocaleResolver;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -76,7 +78,7 @@ class GlobalExceptionHandlerTest {
         ResponseEntity<?> response = handlerWithMessages().handleIllegalArg(
                 new IllegalArgumentException("字段编码不能为空"), request);
         ApiResponse<?> body = assertInstanceOf(ApiResponse.class, response.getBody());
-        assertEquals("字段编码不能为空", body.getMessage(),
+        assertEquals("请求参数不合法", body.getMessage(),
                 "无 Accept-Language 时默认 zh，不得随 JVM 默认 locale 取 en");
 
         ResponseEntity<?> conflict = handlerWithMessages().handleConflict(
@@ -91,7 +93,7 @@ class GlobalExceptionHandlerTest {
         ApiResponse<?> body = assertInstanceOf(ApiResponse.class, response.getBody());
         assertEquals(400, response.getStatusCode().value());
         assertEquals(ErrorCodes.ILLEGAL_ARGUMENT, body.getCode(), "无码异常必须落到类型缺省码");
-        assertEquals("字段编码不能为空", body.getMessage(), "zh 文案必须逐字不变");
+        assertEquals("请求参数不合法", body.getMessage(), "无码异常只回通用安全中文");
     }
 
     @Test
@@ -99,7 +101,7 @@ class GlobalExceptionHandlerTest {
         ResponseEntity<?> response = handler.handleIllegalState(new IllegalStateException("状态不允许"), new MockHttpServletRequest());
         ApiResponse<?> body = assertInstanceOf(ApiResponse.class, response.getBody());
         assertEquals(ErrorCodes.ILLEGAL_STATE, body.getCode());
-        assertEquals("状态不允许", body.getMessage());
+        assertEquals("请求无法完成，请稍后重试。", body.getMessage());
     }
 
     @Test
@@ -112,6 +114,54 @@ class GlobalExceptionHandlerTest {
         assertEquals("目标步骤不在该任务类型的步骤序列内：PUBLISH", body.getMessage());
         // is-a 关系不变：既有按 IllegalArgumentException 分支的调用方零改动
         assertInstanceOf(IllegalArgumentException.class, error);
+    }
+
+    /**
+     * 英文技术异常消息不得作为中文用户文案：带码异常的 fallback 改为按码取 messages_zh。
+     */
+    @Test
+    void codedTechnicalMessagesAreNotExposedToChineseClients() {
+        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+
+        ResponseEntity<?> argument = handlerWithMessages().handleIllegalArg(
+                new CodedIllegalArgumentException(ErrorCodes.LEASE_KEY_INVALID,
+                        "taskId must be > 0 (actual=-1)"),
+                new MockHttpServletRequest("GET", "/api/x"));
+        ApiResponse<?> argumentBody = assertInstanceOf(ApiResponse.class, argument.getBody());
+        assertEquals(ErrorCodes.LEASE_KEY_INVALID, argumentBody.getCode());
+        assertEquals("租约键参数非法", argumentBody.getMessage());
+
+        ResponseEntity<?> conflict = handlerWithMessages().handleConflict(
+                new ConflictException(ErrorCodes.JOB_ALREADY_RUNNING,
+                        "Task #1 already has job #2 in flight"),
+                new MockHttpServletRequest("POST", "/api/jobs"));
+        ApiResponse<?> conflictBody = assertInstanceOf(ApiResponse.class, conflict.getBody());
+        assertEquals(ErrorCodes.JOB_ALREADY_RUNNING, conflictBody.getCode());
+        assertEquals("作业已在运行", conflictBody.getMessage());
+
+        ResponseEntity<?> notFound = handlerWithMessages().handleNotFound(
+                new ResourceNotFoundException("Task not found: 7"),
+                new MockHttpServletRequest("GET", "/api/tasks/7"));
+        ApiResponse<?> notFoundBody = assertInstanceOf(ApiResponse.class, notFound.getBody());
+        assertEquals(ErrorCodes.RESOURCE_NOT_FOUND, notFoundBody.getCode());
+        assertEquals("资源不存在", notFoundBody.getMessage());
+    }
+
+    /**
+     * 响应体持有调用方参数的独立副本：构造后再改入参不得改变已返回的错误体。
+     */
+    @Test
+    void envelopeCopiesArgsBeforeReturningTheBody() {
+        var factory = new ErrorBodyFactory(new org.springframework.beans.factory.support.DefaultListableBeanFactory()
+                .getBeanProvider(org.springframework.context.MessageSource.class));
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("taskId", 7);
+
+        ApiResponse<Object> body = factory.envelope(ErrorCodes.TASK_FINALIZED, "任务已终态", args,
+                Locale.SIMPLIFIED_CHINESE);
+
+        args.put("taskId", 8);
+        assertEquals(7, body.getArgs().get("taskId"));
     }
 
     /**
@@ -182,12 +232,15 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void chineseLocaleKeepsOriginalTextEvenWhenMessagesHasKey() {
+    void chineseLocaleKeepsCodedOriginalTextEvenWhenMessagesHasKey() {
         LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
         ResponseEntity<?> response = handlerWithMessages().handleIllegalArg(
-                new IllegalArgumentException("字段编码不能为空"), new MockHttpServletRequest("GET", "/api/x"));
+                new CodedIllegalArgumentException(ErrorCodes.STEP_NOT_IN_SEQUENCE,
+                        "目标步骤不在该任务类型的步骤序列内：PUBLISH"),
+                new MockHttpServletRequest("GET", "/api/x"));
         ApiResponse<?> body = assertInstanceOf(ApiResponse.class, response.getBody());
-        assertEquals("字段编码不能为空", body.getMessage(), "zh 一律用调用方原文（E2E 逐字不变）");
+        assertEquals("目标步骤不在该任务类型的步骤序列内：PUBLISH", body.getMessage(),
+                "zh 保留含中文的调用方安全动态文案（E2E 逐字不变）");
     }
 
     @Test

@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -23,12 +24,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * M1 收尾守卫②（S5.a §5 待裁决 #2 / S5.b §6.6 裁决"采纳"）的回归用例：
  * <b>同任务 + 同类型已有在途（PENDING/RUNNING）作业 → 409 {@code JOB_ALREADY_RUNNING}</b>。
  *
- * <p>动机（S5.a §5#2 实测）：无互斥时两个导出会并发写同一 {@code task_files(task, def, EXPORT)} 行
- * （后发者覆盖前者的文件记录），且进度互不感知。守卫落在 {@link JobService#createAndStart}，
+ * <p>动机（S5.a §5#2 实测）：无互斥时同类作业会并发写同一任务的数据（后发者覆盖前者的记录），
+ * 且进度互不感知。守卫落在 {@link JobService#createAndStart}，
  * 与 DC-11 的 409 串行化同一个风格（机器可读码 + 中文可读文案）。
  *
  * <p>覆盖：PENDING/RUNNING 被拒（且不落新作业行）、终态（COMPLETED/CANCELLED）放行、
- * 不同类型互不影响、不同任务互不影响、被拒文案带在途作业号（便于排障）。
+ * 不同类型互不影响、不同任务互不影响、被拒文案为码级安全中文（不回显作业号/状态等内部细节）。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -51,14 +52,15 @@ class JobMutexGuardTest {
     @Test
     void pendingSameTypeJobBlocksNewOne() throws Exception {
         long taskId = exportTask("S5F-互斥-PENDING");
-        Job inFlight = jobRow(taskId, Job.JobType.EXPORT, Job.JobStatus.PENDING);
+        Job inFlight = jobRow(taskId, Job.JobType.PRECHECK, Job.JobStatus.PENDING);
         long before = jobRepository.count();
 
-        mockMvc.perform(startJob(taskId, "EXPORT"))
+        mockMvc.perform(startJob(taskId, "PRECHECK"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.code").value("JOB_ALREADY_RUNNING"))
-                .andExpect(jsonPath("$.message").value(containsString("#" + inFlight.getId())));
+                .andExpect(jsonPath("$.message").value("作业已在运行"))
+                .andExpect(jsonPath("$.message").value(not(containsString("#" + inFlight.getId()))));
 
         assertThat(jobRepository.count()).as("被拒的请求不得留作业行").isEqualTo(before);
     }
@@ -66,9 +68,9 @@ class JobMutexGuardTest {
     @Test
     void runningSameTypeJobBlocksNewOne() throws Exception {
         long taskId = exportTask("S5F-互斥-RUNNING");
-        jobRow(taskId, Job.JobType.EXPORT, Job.JobStatus.RUNNING);
+        jobRow(taskId, Job.JobType.PRECHECK, Job.JobStatus.RUNNING);
 
-        mockMvc.perform(startJob(taskId, "EXPORT"))
+        mockMvc.perform(startJob(taskId, "PRECHECK"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("JOB_ALREADY_RUNNING"));
     }
@@ -89,19 +91,19 @@ class JobMutexGuardTest {
     @Test
     void terminalJobsDoNotBlockNewOne() throws Exception {
         long completed = exportTask("S5F-互斥-已完成后");
-        jobRow(completed, Job.JobType.EXPORT, Job.JobStatus.COMPLETED);
-        mockMvc.perform(startJob(completed, "EXPORT"))
+        jobRow(completed, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED);
+        mockMvc.perform(startJob(completed, "PRECHECK"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.jobType").value("EXPORT"));
+                .andExpect(jsonPath("$.data.jobType").value("PRECHECK"));
 
         long cancelled = exportTask("S5F-互斥-已取消后");
-        jobRow(cancelled, Job.JobType.EXPORT, Job.JobStatus.CANCELLED);
-        mockMvc.perform(startJob(cancelled, "EXPORT"))
+        jobRow(cancelled, Job.JobType.PRECHECK, Job.JobStatus.CANCELLED);
+        mockMvc.perform(startJob(cancelled, "PRECHECK"))
                 .andExpect(status().isCreated());
 
         long failed = exportTask("S5F-互斥-失败后");
-        jobRow(failed, Job.JobType.EXPORT, Job.JobStatus.FAILED);
-        mockMvc.perform(startJob(failed, "EXPORT"))
+        jobRow(failed, Job.JobType.PRECHECK, Job.JobStatus.FAILED);
+        mockMvc.perform(startJob(failed, "PRECHECK"))
                 .andExpect(status().isCreated());
     }
 
@@ -123,7 +125,7 @@ class JobMutexGuardTest {
         long free = exportTask("S5F-互斥-另一任务");
         jobRow(busy, Job.JobType.EXPORT, Job.JobStatus.PENDING);
 
-        mockMvc.perform(startJob(free, "EXPORT"))
+        mockMvc.perform(startJob(free, "PRECHECK"))
                 .andExpect(status().isCreated());
     }
 
@@ -144,6 +146,8 @@ class JobMutexGuardTest {
 
     private MockHttpServletRequestBuilder startJob(long taskId, String jobType) {
         return post("/api/tasks/{id}/jobs", taskId)
+                .header("X-Tenant-Id", "1")
+                .header("X-User-Id", "101")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"jobType\":\"" + jobType + "\"}");
     }
