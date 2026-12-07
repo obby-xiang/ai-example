@@ -32244,6 +32244,77 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；24 hunks 与 diff SHA-256 773212cd… 一致，Reformat 后 25 hunks；新增/回归逐单证据沿用未重跑；TaxUnitConditionValidatorTest 既有 1 failure 保留并明确非本批；backend test-compile exit 0；真实 Redis/Cluster/多实例/续期/LogThrottler 观测 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d97bbba106190c84d8794a8c67215df17c0b4e96d52fe75427fae6aa7b859b4b",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B12 的 4 个生产文件（原 16 hunks / +16−19；IDEA Reformat 将 } else/catch 合并同行并调整续行对齐，最终 43 hunks / +53−86，去空白 token 流逐文件一致）：KbTools.notReady 的 WARN 补上 status().lastError() 摘要，仍只抛公开 UNAVAILABLE_TEXT，工具结果/分页/8000 闸未改；LocalDirKbSource 仅收敛 Map/LinkedHashMap 的 FQN 与 import，读取/路径闸/sha 校验未改；MarkdownChunker 删除从未读取的 Block.atomic 字段及构造参数、删除 scanHeadings 未使用局部 lineStart，围栏/表格/段落/路径/分块边界不变；RedisKbCacheStore 删除未使用 @Slf4j 及 import，3 处 new java.util.ArrayList 改简单名，9 个 Lua 脚本/TTL/key/代次参数未改。测试无变更；12 个直接逐单证据沿用未重跑（7 个有现存 XML/TXT，5 个按施工报告），3 个 notReady 漂移用例分开登记（1 个报告 FAIL、2 个静态识别 NOT_RUN），不计入 12 PASS。IDEA Reformat 后无 Tab；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 Redis/Cluster/多实例/后端启动 NOT_RUN。",
+      "reviewedAt": "2026-12-07T21:02:00+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "KbTools.notReady 的服务端 WARN 增加 status().lastError() 安全摘要。",
+          "reason": "原固定文案无法区分索引不可用原因；lastError 只包含固定预算/中断/清理摘要，不含堆栈、URL 或密钥。",
+          "impact": "仅服务端日志可观测性增强；返回的 IllegalStateException(UNAVAILABLE_TEXT)、公开工具结果、分页与 8000 字符定界不变。"
+        },
+        {
+          "change": "删除 MarkdownChunker.Block.atomic 及构造参数、scanHeadings 未使用局部变量，RedisKbCacheStore 未使用 @Slf4j，收敛 LocalDirKbSource/RedisKbCacheStore 的 FQN 与 import。",
+          "reason": "死代码与未使用导入清理，复用已 import 的简单类型名。",
+          "impact": "字段从未被读取、所有调用点原值恒为 true，分块文本/顺序/边界、Lua/TTL/key/代次、LocalDir 读取与 sha 校验均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 notReady WARN 参数与格式化；异常/工具结果/分页/KbText 8000 闸未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/LocalDirKbSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Map/LinkedHashMap import 与简单名替换及格式化；manifest/路径逃逸防护/UTF-8/sha 校验未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/MarkdownChunker.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Block.atomic 删除、lineStart 删除及格式化；围栏/表格/段落/标题/路径/分块边界与顺序未改，去空白 token 流一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/RedisKbCacheStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 @Slf4j/import 删除、ArrayList 简单名与格式化；9 个 Lua 脚本、TTL、key、租约/代次参数、异常包装未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "继续复用 StringUtils/CollectionUtils/MapUtils/ObjectUtils 与既有 Redis 脚本；删除未使用 Lombok @Slf4j，无新增依赖、第二 mapper 或第二套限长。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除死字段/死参数/未使用局部变量与未使用 import，FQN 收敛为 import 简单名；4 个生产文件 IDEA Reformat 后 } else/catch 与续行对齐统一、无 Tab；未改 Nullness 注解或公共签名。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "notReady WARN 只增加安全 lastError 摘要，仍抛公开通用异常；未吞异常或改变 Redis 失败包装；删除无 log 调用的 @Slf4j 不影响日志。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、筛选卡或交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "RedisKbCacheStore 仅改类型名与格式化，Lua 脚本/TTL/key/租约/代次/双键调用未变；真实 Redis/Cluster/多实例与租约竞争 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "MarkdownChunker 仅删死字段与局部变量，围栏/表格/段落/UTF-8 文本与分块边界未变；真实长文/语料重建 NOT_RUN。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；16 hunks 与 diff SHA-256 a0a410de… 一致，Reformat 后 43 hunks 且 token 流一致；12 个直接逐单证据沿用未重跑；3 个 notReady 漂移分开登记且不计入 PASS；backend test-compile exit 0；真实 Redis/Cluster/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }
