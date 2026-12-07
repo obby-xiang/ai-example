@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 停机时 {@code /health/ready} 的 <b>draining 窗口</b>必须真实存在（多实例验收用例
@@ -142,6 +144,44 @@ class ReadinessDrainWindowTest {
         finally {
             runner.close();
         }
+    }
+
+    @Test
+    void zeroDrainWindowReturnsImmediatelyAfterMarkingDraining() {
+        ReadinessProperties properties = new ReadinessProperties();
+        properties.setDrainWindow(Duration.ZERO);
+        ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+        try {
+            ReadinessService readiness = new ReadinessService(List.of(), runner);
+            ShutdownDrainGate gate = new ShutdownDrainGate(readiness, properties);
+
+            long startedAt = System.nanoTime();
+            gate.drainBeforeConnectorStops();
+            long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L;
+
+            assertThat(elapsedMs).as("0 窗口不得进入 sleep 循环").isLessThan(100L);
+            assertThat(readiness.isDraining()).as("即使不等待，draining 也必须已置位").isTrue();
+        }
+        finally {
+            runner.close();
+        }
+    }
+
+    @Test
+    void drainWindowConfigurationRejectsNegativeAndOverSixtySeconds() {
+        ReadinessProperties negative = new ReadinessProperties();
+        negative.setDrainWindow(Duration.ofSeconds(-1));
+        assertThatThrownBy(negative::verify).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("drain-window");
+
+        ReadinessProperties tooLong = new ReadinessProperties();
+        tooLong.setDrainWindow(Duration.ofSeconds(61));
+        assertThatThrownBy(tooLong::verify).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("drain-window");
+
+        ReadinessProperties zero = new ReadinessProperties();
+        zero.setDrainWindow(Duration.ZERO);
+        assertThatCode(zero::verify).doesNotThrowAnyException();
     }
 
     /**

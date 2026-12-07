@@ -26,40 +26,40 @@ import org.springframework.stereotype.Component;
 @Component
 class RedisReadinessProbe implements ReadinessProbe {
 
-	static final String NAME = "redis";
+    static final String NAME = "redis";
 
-	private final RedisAvailability redisAvailability;
+    private final RedisAvailability redisAvailability;
 
-	RedisReadinessProbe(RedisAvailability redisAvailability) {
-		this.redisAvailability = redisAvailability;
-	}
+    RedisReadinessProbe(RedisAvailability redisAvailability) {
+        this.redisAvailability = redisAvailability;
+    }
 
-	@Override
-	public String name() {
-		return NAME;
-	}
+    @Override
+    public String name() {
+        return NAME;
+    }
 
-	/**
-	 * 降级维度：DOWN 只影响 AI capability 与观测面，不影响 ready（见类注）。
-	 */
-	@Override
-	public boolean required() {
-		return false;
-	}
+    /**
+     * 降级维度：DOWN 只影响 AI capability 与观测面，不影响 ready（见类注）。
+     */
+    @Override
+    public boolean required() {
+        return false;
+    }
 
-	/**
-	 * 本维度承载 AI 传输面：DOWN 时只有 {@code capabilities.ai.degraded} 会点亮。
-	 */
-	@Override
-	public String capability() {
-		return CAPABILITY_AI;
-	}
+    /**
+     * 本维度承载 AI 传输面：DOWN 时只有 {@code capabilities.ai.degraded} 会点亮。
+     */
+    @Override
+    public String capability() {
+        return CAPABILITY_AI;
+    }
 
-	@Override
-	public ProbeResult check() {
-		boolean available = this.redisAvailability.isAvailable();
-		return available ? ProbeResult.up("PING 正常")
-				: ProbeResult.down("Redis is unavailable");
-	}
+    @Override
+    public ProbeResult check() {
+        boolean available = this.redisAvailability.isAvailable();
+        return available ? ProbeResult.up("PING 正常")
+                : ProbeResult.down("Redis is unavailable");
+    }
 
 }

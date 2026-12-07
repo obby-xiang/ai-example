@@ -45,46 +45,45 @@ import java.time.Duration;
 @Component
 class ShutdownDrainGate {
 
-	/**
-	 * 等待切片：让 Ctrl-C/编排器信号能及时打断，不用一个长 sleep 卡死。
-	 */
-	private static final long SLICE_MS = 100L;
+    /**
+     * 等待切片：让 Ctrl-C/编排器信号能及时打断，不用一个长 sleep 卡死。
+     */
+    private static final long SLICE_MS = 100L;
 
-	private final ReadinessService readiness;
+    private final ReadinessService readiness;
 
-	private final Duration drainWindow;
+    private final Duration drainWindow;
 
-	ShutdownDrainGate(ReadinessService readiness, ReadinessProperties properties) {
-		this.readiness = readiness;
-		this.drainWindow = properties.getDrainWindow();
-	}
+    ShutdownDrainGate(ReadinessService readiness, ReadinessProperties properties) {
+        this.readiness = readiness;
+        this.drainWindow = properties.getDrainWindow();
+    }
 
-	@EventListener(ContextClosedEvent.class)
-	@Order(Ordered.HIGHEST_PRECEDENCE)
-	public void drainBeforeConnectorStops() {
-		this.readiness.markDraining();
-		if (this.drainWindow == null || this.drainWindow.isZero() || this.drainWindow.isNegative()) {
-			return;
-		}
-		log.info("Draining window started: {} (/health/ready=503, connector still accepting while LB drains)",
-		        this.drainWindow);
-		long deadline = System.nanoTime() + this.drainWindow.toNanos();
-		while (true) {
-			long remainingNanos = deadline - System.nanoTime();
-			if (remainingNanos <= 0) {
-				break;
-			}
-			try {
-				Thread.sleep(Math.min(SLICE_MS, Math.max(1L, Duration.ofNanos(remainingNanos).toMillis())));
-			}
-			catch (InterruptedException interrupted) {
-				// 停机被外部打断（例如第二次信号）：立即交给后续的 graceful shutdown，不吞中断标记
-				Thread.currentThread().interrupt();
-				log.warn("Draining window interrupted, shutting down now (visible 503s are not reverted)", interrupted);
-				return;
-			}
-		}
-		log.info("Draining window elapsed, handing over to graceful shutdown");
-	}
+    @EventListener(ContextClosedEvent.class)
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    public void drainBeforeConnectorStops() {
+        this.readiness.markDraining();
+        if (this.drainWindow == null || this.drainWindow.isZero() || this.drainWindow.isNegative()) {
+            return;
+        }
+        log.info("Draining window started: {} (/health/ready=503, connector still accepting while LB drains)",
+                this.drainWindow);
+        long deadline = System.nanoTime() + this.drainWindow.toNanos();
+        while (true) {
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0) {
+                break;
+            }
+            try {
+                Thread.sleep(Math.min(SLICE_MS, Math.max(1L, Duration.ofNanos(remainingNanos).toMillis())));
+            } catch (InterruptedException interrupted) {
+                // 停机被外部打断（例如第二次信号）：立即交给后续的 graceful shutdown，不吞中断标记
+                Thread.currentThread().interrupt();
+                log.warn("Draining window interrupted, shutting down now (visible 503s are not reverted)", interrupted);
+                return;
+            }
+        }
+        log.info("Draining window elapsed, handing over to graceful shutdown");
+    }
 
 }
