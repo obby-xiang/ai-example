@@ -11,7 +11,7 @@ package com.example.configmgr.ai.run;
  * 也不是阻塞线程）。{@code SpToolCallingManager} 在官方工具循环边界只捕获本异常，
  * 记录 park 标记并转换为不带工具结果的 {@code returnDirect} 正常收流；
  * {@link ResilientChatService} 在正常收流后识别该标记并直接退出（不重试、不发终帧、不写失败态）。
- * 没有捕获器的兼容装配仍保留原异常传播。
+ * 没有捕获器的装配按普通运行时异常传播。
  *
  * <p>捕获方只允许做三件事：<b>不动</b>快照（保持 SUSPENDED，pending/req/decided/帧归档即恢复状态）、
  * 释放驱动租约（由 await 出口完成）、结束线程。任何"顺手收尾成 done/error"都会把

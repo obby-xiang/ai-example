@@ -13,15 +13,15 @@ import java.util.function.Function;
  * 会话级键族的<b>唯一登记表</b>（超时面治理批① 第 11 项）。
  *
  * <h2>为什么要有这张表</h2>
- * 到批① 为止，"哪些 Redis 键活多久、由谁续期"散在三处：{@link RunStore#renewSuspensionTtl}
+ * "哪些 Redis 键活多久、由谁续期"涉及三处：{@link RunStore#renewSuspensionTtl}
  * （挂起数据自有 TTL 面，5 类）、{@link RunStore#touchActiveRun}（用户读/决策追加 5 类）、
- * {@link CancellationRegistry}（取消标志，TTL 自己算 `total-budget × 2`）。三个地方各写各的
- * ⇒ 新增一个"与会话同寿"的键时必然漏一处（取消标志就是漏掉的那一处：会话 24h、取消信号只有 10min）。
+ * {@link CancellationRegistry}（取消标志，TTL 自己算 `total-budget × 2`）。分散维护时，
+ * 新增一个"与会话同寿"的键必然漏一处（取消标志就是漏掉的那一处：会话 24h、取消信号只有 10min）。
  * 本表把"键族 → 作用域 → 续期面 → 说明"一次登记，续期动作只从本表派生。
  *
  * <h2>三档续期面（口径固定；改档 = 改语义，须同步用例）</h2>
  * <ul>
- * <li>{@link Renewal#HEARTBEAT}：挂起数据自有 TTL 面，仅供明确用户读侧的兼容续期路径使用；
+ * <li>{@link Renewal#HEARTBEAT}：挂起数据自有 TTL 面，仅供明确用户读侧的续期路径使用；
  * ConfirmGate 后台心跳不调用。<b>键数 = 5</b>（快照 / 轻量状态 / 待决 / seq / 事件 Stream）；
  * {@code RunStoreSlidingTtlTest} 断言<b>每个应续的键都续到了</b>（L-139 后不再锁调用次数形态，
  * 因为逐键 try 下"某键失败"不应改变其余键的续期）。</li>
@@ -35,7 +35,7 @@ import java.util.function.Function;
  *
  * <h2>显式不进本表（分类而不遗漏）</h2>
  * <ul>
- * <li><b>全局键</b>：{@code ai:lease:epoch}（旧全局计数，<b>已不参与 fencing</b>，只剩资源锁 token 编号）；</li>
+ * <li><b>全局键</b>：{@code ai:lease:epoch}（全局计数，<b>不参与 fencing</b>，只作资源锁 token 编号）；</li>
  * <li><b>短命协调键</b>：{@code ai:lock:task|job:* } 与 {@code ai:lease:run:*}（短临界区/租约，不随会话续期）。</li>
  * </ul>
  *
@@ -80,192 +80,192 @@ import java.util.function.Function;
  */
 public final class SessionKeyRegistry {
 
-		/**
-	 * 续期面。
-	 */
-	public enum Renewal {
+    /**
+     * 续期面。
+     */
+    public enum Renewal {
 
-				/**
-		 * 挂起数据自有 TTL 面（5 类）；只由明确用户读侧的兼容路径使用。
-		 */
-		HEARTBEAT,
+        /**
+         * 挂起数据自有 TTL 面（5 类）；只由明确用户读侧的续期路径使用。
+         */
+        HEARTBEAT,
 
-		/**
-	 * 读/决策触发的续期（<b>心跳面之上追加</b>：契约位 2 + fence + 取号计数器 + 取消信号 = 5；
-	 * 与心跳面不重叠）。取号计数器必须跟 fence 同面：号一旦比 fence 先过期，新租约就会从 1 起算
-	 * 并被残留 fence 拒死。
-	 */
-		READ,
+        /**
+         * 读/决策触发的续期（<b>心跳面之上追加</b>：契约位 2 + fence + 取号计数器 + 取消信号 = 5；
+         * 与心跳面不重叠）。取号计数器必须跟 fence 同面：号一旦比 fence 先过期，新租约就会从 1 起算
+         * 并被残留 fence 拒死。
+         */
+        READ,
 
-				/**
-		 * 随写续期（只登记，不进上面两面）。
-		 */
-		WRITE
+        /**
+         * 随写续期（只登记，不进上面两面）。
+         */
+        WRITE
 
-	}
+    }
 
-		/**
-	 * 作用域：run 级（键名带 runId）或 session 级（键名带 sessionId）。
-	 */
-	public enum Scope {
+    /**
+     * 作用域：run 级（键名带 runId）或 session 级（键名带 sessionId）。
+     */
+    public enum Scope {
 
-		RUN,
+        RUN,
 
-		SESSION
+        SESSION
 
-	}
+    }
 
-	/**
-	 * 一条登记。
-	 *
-	 * @param prefix 键前缀（文档/grep 的锚点）
-	 * @param sample 样例键名（`<runId>` / `<sessionId>` 占位）
-	 * @param scope 作用域
-	 * @param renewals 参与哪些续期面（只含 WRITE = 只在写路径续期）
-	 * @param note 一句话语义
-	 */
-	public record Entry(String prefix, String sample, Scope scope, List<Renewal> renewals, String note) {
+    /**
+     * 一条登记。
+     *
+     * @param prefix   键前缀（文档/grep 的锚点）
+     * @param sample   样例键名（`<runId>` / `<sessionId>` 占位）
+     * @param scope    作用域
+     * @param renewals 参与哪些续期面（只含 WRITE = 只在写路径续期）
+     * @param note     一句话语义
+     */
+    public record Entry(String prefix, String sample, Scope scope, List<Renewal> renewals, String note) {
 
-		boolean renews(Renewal renewal) {
-			return this.renewals.contains(renewal);
-		}
+        boolean renews(Renewal renewal) {
+            return this.renewals.contains(renewal);
+        }
 
-	}
+    }
 
-		/**
-	 * run 级键的键名装配器（与 {@link RunStore} / {@link CancellationRegistry} 的公开键方法一一对应）。
-	 */
-	private record RunKey(String prefix, Function<String, String> builder, List<Renewal> renewals, String note) {
+    /**
+     * run 级键的键名装配器（与 {@link RunStore} / {@link CancellationRegistry} 的公开键方法一一对应）。
+     */
+    private record RunKey(String prefix, Function<String, String> builder, List<Renewal> renewals, String note) {
 
-	}
+    }
 
-	private static final List<RunKey> RUN_KEYS = runKeys();
+    private static final List<RunKey> RUN_KEYS = runKeys();
 
-	private static final List<Entry> ENTRIES = buildEntries();
+    private static final List<Entry> ENTRIES = buildEntries();
 
-		/**
-	 * run 级登记条数（16：5 心跳 + 5 读侧追加〔含取号计数器〕+ 6 随写）。
-	 */
-	public static final int RUN_KEY_COUNT = RUN_KEYS.size();
+    /**
+     * run 级登记条数（16：5 心跳 + 5 读侧追加〔含取号计数器〕+ 6 随写）。
+     */
+    public static final int RUN_KEY_COUNT = RUN_KEYS.size();
 
-	private SessionKeyRegistry() {
-	}
+    private SessionKeyRegistry() {
+    }
 
-	private static List<RunKey> runKeys() {
-		List<RunKey> keys = new ArrayList<>();
-		// 1) 挂起期心跳面（5 类）：会话活着，卡的后台数据就活着
-		keys.add(new RunKey(RunStore.RUN_PREFIX, runId -> RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
-				List.of(Renewal.HEARTBEAT), "轮快照（含挂起中的 assistant(tool_calls)）"));
-		keys.add(new RunKey(RunStore.RUN_STATE_PREFIX,
-				runId -> RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, runId), List.of(Renewal.HEARTBEAT),
-				"轻量状态键（判活/取消优先守卫；与快照同槽同寿）"));
-		keys.add(new RunKey(RunStore.PENDING_PREFIX, runId -> RunStore.runScopedKey(RunStore.PENDING_PREFIX, runId),
-				List.of(Renewal.HEARTBEAT), "待决条目（人的决策落点）"));
-		keys.add(new RunKey(RunStore.SEQ_PREFIX, runId -> RunStore.runScopedKey(RunStore.SEQ_PREFIX, runId),
-				List.of(Renewal.HEARTBEAT), "已发放序号（差量补发锚点，与 RedisFrameStore#seqKey 同键）"));
-		keys.add(new RunKey(RunStore.XEVENTS_PREFIX, runId -> RunStore.runScopedKey(RunStore.XEVENTS_PREFIX, runId),
-				List.of(Renewal.HEARTBEAT), "事件日志 Stream（回放真值，与 RedisFrameStore#streamKey 同键）"));
-		// 2) 读侧续期面追加（契约位 / 决策 guard / fence / 取消信号）
-		keys.add(new RunKey(RunStore.REQ_PREFIX, runId -> RunStore.runScopedKey(RunStore.REQ_PREFIX, runId),
-				List.of(Renewal.READ), "请求帧已发位（L0 契约位）"));
-		keys.add(new RunKey(RunStore.DECIDED_PREFIX, runId -> RunStore.runScopedKey(RunStore.DECIDED_PREFIX, runId),
-				List.of(Renewal.READ), "决策 guard / WAL"));
-		keys.add(new RunKey(RunStore.FENCE_RUN_PREFIX,
-				runId -> RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, runId), List.of(Renewal.READ),
-				"fence 号（与快照同寿、同槽，防号被推回）"));
-		keys.add(new RunKey(LeaseService.EPOCH_PREFIX,
-				runId -> RunStore.runScopedKey(LeaseService.EPOCH_PREFIX, runId), List.of(Renewal.READ),
-				"取号计数器（per-run、与租约键同槽；与 fence 同面同寿）"));
-		keys.add(new RunKey(CancellationRegistry.CANCEL_PREFIX, CancellationRegistry::cancelKey, List.of(Renewal.READ),
-				"取消标志（带身份段；随会话共亡）"));
-		// 3) 随写续期（只登记）
-		keys.add(new RunKey(RunStore.BEAT_PREFIX,
-				runId -> TenantKeyScope.scoped(RunStore.BEAT_PREFIX, runId), List.of(Renewal.WRITE),
-				"心跳活动戳（裸前缀 + 身份段，与 RunStore#beatKey 同键）"));
-		keys.add(new RunKey(RunStore.ACTIVITY_PREFIX,
-				runId -> TenantKeyScope.scoped(RunStore.ACTIVITY_PREFIX, runId), List.of(Renewal.WRITE),
-				"业务活动锚点（非心跳；裸前缀 + 身份段，与 RunStore#activityKey 同键）"));
-		keys.add(new RunKey(RunStore.LEDGER_PREFIX, runId -> RunStore.runScopedKey(RunStore.LEDGER_PREFIX, runId),
-				List.of(Renewal.WRITE), "工具执行台账（与幂等索引同槽；只追加、永不 LTRIM）"));
-		keys.add(new RunKey(RunStore.IDEM_PREFIX, runId -> RunStore.runScopedKey(RunStore.IDEM_PREFIX, runId),
-				List.of(Renewal.WRITE), "幂等索引（与台账同槽；同一 HASH 内承载计数用元数据投影 ~meta:）"));
-		keys.add(new RunKey(RunStore.CLAIM_PREFIX, runId -> RunStore.runScopedKey(RunStore.CLAIM_PREFIX, runId),
-				List.of(Renewal.WRITE), "工具执行认领位（持久执行证据；随会话续期，不是短租约）"));
-		keys.add(new RunKey(SettlementObservationStore.KEY_PREFIX,
-				runId -> TenantKeyScope.scoped(SettlementObservationStore.KEY_PREFIX, runId), List.of(Renewal.WRITE),
-				"工具结算观测位（裸前缀 + 身份段；随会话续期）"));
-		return List.copyOf(keys);
-	}
+    private static List<RunKey> runKeys() {
+        List<RunKey> keys = new ArrayList<>();
+        // 1) 挂起期心跳面（5 类）：会话活着，卡的后台数据就活着
+        keys.add(new RunKey(RunStore.RUN_PREFIX, runId -> RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
+                List.of(Renewal.HEARTBEAT), "轮快照（含挂起中的 assistant(tool_calls)）"));
+        keys.add(new RunKey(RunStore.RUN_STATE_PREFIX,
+                runId -> RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, runId), List.of(Renewal.HEARTBEAT),
+                "轻量状态键（判活/取消优先守卫；与快照同槽同寿）"));
+        keys.add(new RunKey(RunStore.PENDING_PREFIX, runId -> RunStore.runScopedKey(RunStore.PENDING_PREFIX, runId),
+                List.of(Renewal.HEARTBEAT), "待决条目（人的决策落点）"));
+        keys.add(new RunKey(RunStore.SEQ_PREFIX, runId -> RunStore.runScopedKey(RunStore.SEQ_PREFIX, runId),
+                List.of(Renewal.HEARTBEAT), "已发放序号（差量补发锚点，与 RedisFrameStore#seqKey 同键）"));
+        keys.add(new RunKey(RunStore.XEVENTS_PREFIX, runId -> RunStore.runScopedKey(RunStore.XEVENTS_PREFIX, runId),
+                List.of(Renewal.HEARTBEAT), "事件日志 Stream（回放真值，与 RedisFrameStore#streamKey 同键）"));
+        // 2) 读侧续期面追加（契约位 / 决策 guard / fence / 取消信号）
+        keys.add(new RunKey(RunStore.REQ_PREFIX, runId -> RunStore.runScopedKey(RunStore.REQ_PREFIX, runId),
+                List.of(Renewal.READ), "请求帧已发位（L0 契约位）"));
+        keys.add(new RunKey(RunStore.DECIDED_PREFIX, runId -> RunStore.runScopedKey(RunStore.DECIDED_PREFIX, runId),
+                List.of(Renewal.READ), "决策 guard / WAL"));
+        keys.add(new RunKey(RunStore.FENCE_RUN_PREFIX,
+                runId -> RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, runId), List.of(Renewal.READ),
+                "fence 号（与快照同寿、同槽，防号被推回）"));
+        keys.add(new RunKey(LeaseService.EPOCH_PREFIX,
+                runId -> RunStore.runScopedKey(LeaseService.EPOCH_PREFIX, runId), List.of(Renewal.READ),
+                "取号计数器（per-run、与租约键同槽；与 fence 同面同寿）"));
+        keys.add(new RunKey(CancellationRegistry.CANCEL_PREFIX, CancellationRegistry::cancelKey, List.of(Renewal.READ),
+                "取消标志（带身份段；随会话共亡）"));
+        // 3) 随写续期（只登记）
+        keys.add(new RunKey(RunStore.BEAT_PREFIX,
+                runId -> TenantKeyScope.scoped(RunStore.BEAT_PREFIX, runId), List.of(Renewal.WRITE),
+                "心跳活动戳（裸前缀 + 身份段，与 RunStore#beatKey 同键）"));
+        keys.add(new RunKey(RunStore.ACTIVITY_PREFIX,
+                runId -> TenantKeyScope.scoped(RunStore.ACTIVITY_PREFIX, runId), List.of(Renewal.WRITE),
+                "业务活动锚点（非心跳；裸前缀 + 身份段，与 RunStore#activityKey 同键）"));
+        keys.add(new RunKey(RunStore.LEDGER_PREFIX, runId -> RunStore.runScopedKey(RunStore.LEDGER_PREFIX, runId),
+                List.of(Renewal.WRITE), "工具执行台账（与幂等索引同槽；只追加、永不 LTRIM）"));
+        keys.add(new RunKey(RunStore.IDEM_PREFIX, runId -> RunStore.runScopedKey(RunStore.IDEM_PREFIX, runId),
+                List.of(Renewal.WRITE), "幂等索引（与台账同槽；同一 HASH 内承载计数用元数据投影 ~meta:）"));
+        keys.add(new RunKey(RunStore.CLAIM_PREFIX, runId -> RunStore.runScopedKey(RunStore.CLAIM_PREFIX, runId),
+                List.of(Renewal.WRITE), "工具执行认领位（持久执行证据；随会话续期，不是短租约）"));
+        keys.add(new RunKey(SettlementObservationStore.KEY_PREFIX,
+                runId -> TenantKeyScope.scoped(SettlementObservationStore.KEY_PREFIX, runId), List.of(Renewal.WRITE),
+                "工具结算观测位（裸前缀 + 身份段；随会话续期）"));
+        return List.copyOf(keys);
+    }
 
-	private static List<Entry> buildEntries() {
-		List<Entry> all = new ArrayList<>();
-		for (RunKey key : RUN_KEYS) {
-			all.add(new Entry(key.prefix(), sampleKey(key.prefix()), Scope.RUN, key.renewals(), key.note()));
-		}
-		// session 级：键名带 sessionId（不是 runId），续期随各自写/读路径
-		all.add(new Entry(RunStore.SESSION_CURRENT_PREFIX, RunStore.SESSION_CURRENT_PREFIX + "<sessionId>",
-				Scope.SESSION, List.of(Renewal.WRITE), "session → 当前挂起轮索引"));
-		all.add(new Entry(RunStore.CONTEXT_PREFIX, RunStore.CONTEXT_PREFIX + "<sessionId>", Scope.SESSION,
-				List.of(Renewal.WRITE), "上下文真值 HASH"));
-		all.add(new Entry(RunStore.CONTEXT_LEDGER_PREFIX, RunStore.CONTEXT_LEDGER_PREFIX + "<sessionId>",
-				Scope.SESSION, List.of(Renewal.WRITE), "压缩事件台账 LIST"));
-		all.add(new Entry(RunStore.SAFETY_PREFIX, RunStore.SAFETY_PREFIX + "<sessionId>", Scope.SESSION,
-				List.of(Renewal.WRITE), "安全事件台账 LIST"));
-		all.add(new Entry(CreateTaskDraftStore.KEY_PREFIX,
-				CreateTaskDraftStore.KEY_PREFIX + "{<tenantId>:<userId>:session:<sessionId>}", Scope.SESSION,
-				List.of(Renewal.WRITE), "create_task 候选草案 HASH（字段 = taskId；会话销毁按同一键删除）"));
-		all.add(new Entry(SessionActivityRenewal.SHARD_CURSOR_PREFIX,
-				SessionActivityRenewal.SHARD_CURSOR_PREFIX + "<sessionId>", Scope.SESSION, List.of(Renewal.WRITE),
-				"会话活动续期游标 HASH（run/暂存各一页游标及按 run 的表单游标字段；SessionActivityRenewal 单键脚本推进并续期，会话销毁删除）"));
-		return Collections.unmodifiableList(all);
-	}
+    private static List<Entry> buildEntries() {
+        List<Entry> all = new ArrayList<>();
+        for (RunKey key : RUN_KEYS) {
+            all.add(new Entry(key.prefix(), sampleKey(key.prefix()), Scope.RUN, key.renewals(), key.note()));
+        }
+        // session 级：键名带 sessionId（不是 runId），续期随各自写/读路径
+        all.add(new Entry(RunStore.SESSION_CURRENT_PREFIX, RunStore.SESSION_CURRENT_PREFIX + "<sessionId>",
+                Scope.SESSION, List.of(Renewal.WRITE), "session → 当前挂起轮索引"));
+        all.add(new Entry(RunStore.CONTEXT_PREFIX, RunStore.CONTEXT_PREFIX + "<sessionId>", Scope.SESSION,
+                List.of(Renewal.WRITE), "上下文真值 HASH"));
+        all.add(new Entry(RunStore.CONTEXT_LEDGER_PREFIX, RunStore.CONTEXT_LEDGER_PREFIX + "<sessionId>",
+                Scope.SESSION, List.of(Renewal.WRITE), "压缩事件台账 LIST"));
+        all.add(new Entry(RunStore.SAFETY_PREFIX, RunStore.SAFETY_PREFIX + "<sessionId>", Scope.SESSION,
+                List.of(Renewal.WRITE), "安全事件台账 LIST"));
+        all.add(new Entry(CreateTaskDraftStore.KEY_PREFIX,
+                CreateTaskDraftStore.KEY_PREFIX + "{<tenantId>:<userId>:session:<sessionId>}", Scope.SESSION,
+                List.of(Renewal.WRITE), "create_task 候选草案 HASH（字段 = taskId；会话销毁按同一键删除）"));
+        all.add(new Entry(SessionActivityRenewal.SHARD_CURSOR_PREFIX,
+                SessionActivityRenewal.SHARD_CURSOR_PREFIX + "<sessionId>", Scope.SESSION, List.of(Renewal.WRITE),
+                "会话活动续期游标 HASH（run/暂存各一页游标及按 run 的表单游标字段；SessionActivityRenewal 单键脚本推进并续期，会话销毁删除）"));
+        return Collections.unmodifiableList(all);
+    }
 
-	/**
-	 * 登记样例键（<b>静态生成，不读线程身份</b>）：类加载发生在任意线程上，不能调用按当前上下文
-	 * 拼键的真实入口；这里用固定身份占位，只服务文档/断言里的键形展示。
-	 */
-	private static String sampleKey(String prefix) {
-		if (RunStore.BEAT_PREFIX.equals(prefix) || RunStore.ACTIVITY_PREFIX.equals(prefix)
-				|| SettlementObservationStore.KEY_PREFIX.equals(prefix)) {
-			return TenantKeyScope.scoped(prefix, 1L, 1L, "<runId>");
-		}
-		return RunKeyScope.scoped(prefix, 1L, 1L, "<runId>");
-	}
+    /**
+     * 登记样例键（<b>静态生成，不读线程身份</b>）：类加载发生在任意线程上，不能调用按当前上下文
+     * 拼键的真实入口；这里用固定身份占位，只服务文档/断言里的键形展示。
+     */
+    private static String sampleKey(String prefix) {
+        if (RunStore.BEAT_PREFIX.equals(prefix) || RunStore.ACTIVITY_PREFIX.equals(prefix)
+                || SettlementObservationStore.KEY_PREFIX.equals(prefix)) {
+            return TenantKeyScope.scoped(prefix, 1L, 1L, "<runId>");
+        }
+        return RunKeyScope.scoped(prefix, 1L, 1L, "<runId>");
+    }
 
-	/**
-	 * 全部登记（run 级 16 条 + session 级 6 条）。
-	 */
-	public static List<Entry> entries() {
-		return ENTRIES;
-	}
+    /**
+     * 全部登记（run 级 16 条 + session 级 6 条）。
+     */
+    public static List<Entry> entries() {
+        return ENTRIES;
+    }
 
-	/**
-	 * 某一续期面的 run 级键装配器（顺序稳定 = 心跳 5 类先、读侧追加在后）。
-	 *
-	 * <p>只返回 run 级：session 级键（`*:<sessionId>`）在续期点由调用方单独处理
-	 * （{@code RunStore#renewSessionCurrent}），因为它的入参是 sessionId 而不是 runId。
-	 */
-	public static List<Function<String, String>> renewalKeys(Renewal renewal) {
-		List<Function<String, String>> keys = new ArrayList<>();
-		for (RunKey key : RUN_KEYS) {
-			if (key.renewals().contains(renewal)) {
-				keys.add(key.builder());
-			}
-		}
-		return List.copyOf(keys);
-	}
+    /**
+     * 某一续期面的 run 级键装配器（顺序稳定 = 心跳 5 类先、读侧追加在后）。
+     *
+     * <p>只返回 run 级：session 级键（`*:<sessionId>`）在续期点由调用方单独处理
+     * （{@code RunStore#renewSessionCurrent}），因为它的入参是 sessionId 而不是 runId。
+     */
+    public static List<Function<String, String>> renewalKeys(Renewal renewal) {
+        List<Function<String, String>> keys = new ArrayList<>();
+        for (RunKey key : RUN_KEYS) {
+            if (key.renewals().contains(renewal)) {
+                keys.add(key.builder());
+            }
+        }
+        return List.copyOf(keys);
+    }
 
-		/**
-	 * 某续期面的键前缀清单（断言用：心跳面必须恰好 5 条）。
-	 */
-	public static List<String> renewalPrefixes(Renewal renewal) {
-		List<String> prefixes = new ArrayList<>();
-		for (Entry entry : ENTRIES) {
-			if (entry.scope() == Scope.RUN && entry.renews(renewal)) {
-				prefixes.add(entry.prefix());
-			}
-		}
-		return List.copyOf(prefixes);
-	}
+    /**
+     * 某续期面的键前缀清单（断言用：心跳面必须恰好 5 条）。
+     */
+    public static List<String> renewalPrefixes(Renewal renewal) {
+        List<String> prefixes = new ArrayList<>();
+        for (Entry entry : ENTRIES) {
+            if (entry.scope() == Scope.RUN && entry.renews(renewal)) {
+                prefixes.add(entry.prefix());
+            }
+        }
+        return List.copyOf(prefixes);
+    }
 
 }

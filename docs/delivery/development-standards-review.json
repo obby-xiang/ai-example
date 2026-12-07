@@ -33236,6 +33236,102 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；9 hunks 与 diff SHA-256 aff6b083… 一致，Reformat 后 11 hunks 且 token 流一致；7 个单方法沿用未重跑（6 个现存 XML）；backend test-compile exit 0；真实 H2/PG/多实例/EAGER 容量 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4bc8bb24ccf89212cde763ac3f840ee3234cca95882d8e605604f690aeee9acf",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B17 的 8 个生产文件 + 3 个测试（原 73 hunks / +290−120，SHA-256 2234feca…，已 rebase 到含 B15 的 24f895b4）：RetryBackoff 默认抖动源由 new Random() 改 ThreadLocalRandom，区间/预算/Retry-After 未改；RunStore 新增单键 APPEND_SAFETY_EVENT_SCRIPT（LPUSH→LTRIM 20→PEXPIRE 同脚本），appendSafetyEvent 单次 execute、null 回包按未确认 WARN，删除分步 opsForList/touchContextTtl；SessionActivityRenewal.decodeIds 将 JSON null/空白成员过滤为空页并修正注释；SseChatEmitter 删除无引用的 isToolStartEnsured、类级出帧顺序改为落档→本地扇出→锁外 PUBLISH、术语与历史注释清理；RunParkedException/RunRegistry/RunSnapshot/SessionKeyRegistry 仅注释当前化。测试新增 RunStoreSafetyLedgerTest（真实暂存 A，单键脚本/TTL/20 条/回包丢失/执行前失败/无分步回退）、jsonNull pending 单方法与安全台账脚本替身分支，断言未降低。IDEA Reformat 将 RetryBackoff/RunSnapshot/SessionKeyRegistry 历史 Tab 统一为空格，最终 72 hunks / +1066−896；去空白 token 流 8 文件一致、无 Tab；B15 纯抽象 FrameStore/5 参 ReadResult/4 参 allocate 与单键 Lua 均保留。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；原 9 方法 + K3 返修 4 方法证据沿用未重跑；真实 Redis/Cluster/多实例/HTTP NOT_RUN。",
+      "reviewedAt": "2026-12-07T23:28:26+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "RunStore.appendSafetyEvent 改为单键 Lua：LPUSH + LTRIM 20 + PEXPIRE 会话 TTL 同一次脚本执行，删除分步写入与 touchContextTtl。",
+          "reason": "分步 LPUSH/LTRIM/PEXPIRE 在回包丢失或 PEXPIRE 失败时可留下无 TTL 的永久 Redis 键。",
+          "impact": "键名 ai:safety:、20 条上限与 effectiveSessionTtl 不变；单键无跨槽；脚本已执行但回包丢失时列表/裁剪/TTL 同拍成立，执行前失败只 WARN；真实 Redis EVAL/TTL NOT_RUN。"
+        },
+        {
+          "change": "SessionActivityRenewal.decodeIds 将 JSON null 视为空页并逐个过滤 null/空白成员。",
+          "reason": "readValue 对 JSON 字面 null 返回 null，原 new ArrayList<>(null) 会 NPE 并让整拍续期失败。",
+          "impact": "损坏/null pending 不再阻断 60s 节流下的 24h 滑动续期；合法成员保序、游标仍只在整拍成功后推进；JsonProcessingException 既有 WARN 处理未改。"
+        },
+        {
+          "change": "RetryBackoff 默认抖动源改用 ThreadLocalRandom.current()；清理历史/兼容注释并删除 SseChatEmitter 无引用方法。",
+          "reason": "每次 new Random() 创建独立种子实例且有争用；注释需描述当前行为，死方法无消费者。",
+          "impact": "退避区间 [0.75,1.25]×基线、预算收缩与 Retry-After 取 max 未改；run 状态机/fence/SSE 帧类型与序号/256 实时闸/24h/60s 未改；保留 ensureToolStart 与 B15 4 参调用链。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RetryBackoff.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 ThreadLocalRandom 替换与 Tab→空格；区间/预算/clamp 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunParkedException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅异常传播注释当前化；控制流/不采堆栈未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核两处历史注释清理；连接缓存/回收条件未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核注释假设式改写与 Tab→空格；presence/JSON/终态判定未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核单键 Lua 安全台账、删除分步路径与注释清理；状态机/fence/keyset/SCAN/其他 TTL 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 decodeIds null/空白过滤与注释；节流/游标/分页/超容量/部分失败未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核历史叙述清理与 Tab→空格；16 run + 6 session 登记与续期面未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核死方法删除、出帧顺序/术语/历史注释清理；帧类型/序号/回放/256 闸/终帧与 B15 4 参调用未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 JDK ThreadLocalRandom、既有 RedisScript/唯一 mapper/Commons StringUtils；未新增依赖、数据库访问或第二 mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除死方法、注释当前化、单键脚本与循环过滤符合风格；8 个生产文件 IDEA Reformat 后无 Tab，token 流一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "安全台账失败仅 WARN 且 turn 不受影响；回包丢失/执行前失败可区分；decodeIds 损坏值按空页并保留采样 WARN；无吞错或伪成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、结果卡或交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "安全台账单键 EVAL 消除无 TTL 键风险；run 状态机/fence/终态/取消优先、SSE 帧契约/256 闸、24h 滑动与 60s 节流未改；真实 Redis/Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "SseChatEmitter 的 SSE 帧顺序/回放/UTF-8 交付未改，仅注释与死方法删除；真实流式端到端 NOT_RUN。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；73 hunks 与 diff SHA-256 2234feca… 一致，Reformat 后 72 hunks 且 token 流一致；新测试实际暂存 A；原 9 方法 + 返修 4 方法沿用未重跑；backend test-compile exit 0；真实 Redis/Cluster/多实例/HTTP NOT_RUN。"
+        }
+      }
     }
   ]
 }

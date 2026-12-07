@@ -208,7 +208,7 @@ public class RunRegistry {
      * 建一个写出器，并装配装配期的可选能力。
      *
      * <p><b>F1</b>：只有注入该资源的装配（Spring 生产路径）才启用"非驱动方 attach 连接"的本地保活；
-     * 非 Spring/单测路径不传资源，行为与修复前逐字一致（不起定时器）。保活调度器由
+     * 非 Spring/单测路径不传资源，不起定时器。保活调度器由
      * {@link AiSseDeliveryResource#attachKeepaliveScheduler()} 提供（单守护线程）。
      */
     private SseChatEmitter newEmitter(String runId, int queueCapacity, int maxFrameBytes) {
@@ -275,7 +275,7 @@ public class RunRegistry {
      * <b>不做</b>全表遍历，也不依赖调用线程的当前身份。
      *
      * <p>供启动/运行期扫描这类<b>没有请求身份</b>的线程使用：它已经知道候选 run 的记录身份
-     * （扫描侧从快照/索引取），直接问"这个身份的这一轮在本进程有没有活连接"即可，避免旧口径在
+     * （扫描侧从快照/索引取），直接问"这个身份的这一轮在本进程有没有活连接"即可，避免在
      * 无身份线程上退化为 O(全部 emitter)。
      *
      * <p><b>身份不可用（0/0）</b>：没有可查的无身份桶，直接回答"没有活订阅者"（不猜身份）。

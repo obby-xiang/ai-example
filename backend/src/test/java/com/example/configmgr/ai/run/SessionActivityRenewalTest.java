@@ -113,6 +113,24 @@ class SessionActivityRenewalTest {
     }
 
     /**
+     * 游标状态里的 pending 字段若是 JSON {@code null}（损坏值），按空页处理：
+     * 本拍照常续期，不把整拍判失败，也不把损坏字段留在游标里。
+     */
+    @Test
+    void jsonNullPendingPageIsTreatedAsEmptyAndThePassStillRenews() {
+        RenewalFake fake = new RenewalFake();
+        fake.setIndex(runsKey(), List.of("run-a"), 8);
+        fake.cursorState.put("runsPending", "null");
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+
+        assertThat(fake.renewed).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-a"));
+        assertThat(fake.cursorState).as("按空页处理后清掉损坏的 pending 字段").doesNotContainKey("runsPending");
+    }
+
+    /**
      * C-1：全量 run 页只有"页内所有 run（含待决确认）都续期成功"才推进 SSCAN 游标；
      * 页内确认键未扫完时保留页内未完成列表，下一拍继续，多拍并集覆盖整页与后续页。
      */

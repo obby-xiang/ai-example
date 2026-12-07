@@ -69,8 +69,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>
  * <b>无绝对上限</b>：每次写键/心跳都把该键重新养满一个 TTL，
  * 挂起等待期间的心跳按<b>约 60s 的资源档</b>续期（2s 那一拍只管心跳帧/取消发现/租约）——
- * 会话活着，卡的后台数据就活着。原 T3-8 的
- * "创建时刻 + session-ttl 绝对封顶"已退役。
+ * 会话活着，卡的后台数据就活着。
  * <p><b>hash tag（B23L1 批① Cluster 硬阻断；租户任务2 起 tag 含身份）</b>：run 级键的"一轮 13 键"<b>全部</b>带
  * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}），
  * 见 {@link #runTag(String)} —— 身份不可用时拼键直接失败，不存在无身份 run 键；
@@ -269,8 +268,7 @@ public class RunStore {
      * 安全事件台账前缀（防护批③ B3-7；{@code ai:safety:<sessionId>}）。
      *
      * <p>
-     * 与 {@code ai:ctx:ledger:} 同一形态（LIST、新→旧、TTL 同会话），但<b>键族与写入方法都是新的</b>
-     * —— 上下文批的台账方法一个字都不动（改旧方法会在合流时变成同 hunk 冲突）。
+     * 与 {@code ai:ctx:ledger:} 同一形态（LIST、新→旧、TTL 同会话），但<b>键族与写入方法相互独立</b>。
      * 条目只记 {@code atMs / runId / turnNo / ruleId / offset / length / action}，<b>无原文</b>。
      */
     public static final String SAFETY_PREFIX = "ai:safety:";
@@ -819,6 +817,27 @@ public class RunStore {
             """, Long.class);
 
     /**
+     * 安全台账单键原子追加：{@code LPUSH + LTRIM + PEXPIRE} 在同一次脚本执行。
+     *
+     * <p>
+     * 脚本只有一个键（{@code ai:safety:<tenantId>:<userId>:<sessionId>}），不引入跨槽问题。
+     * 即使客户端丢失回包，只要脚本已经执行，列表写入、{@link #SAFETY_LEDGER_MAX} 条裁剪与会话 TTL
+     * 就同时成立，不会留下没有 TTL 的新键。
+     *
+     * @param KEYS[1] 安全台账 LIST 键
+     * @param ARGV[1] 事件 JSON
+     * @param ARGV[2] 保留条数上限（{@link #SAFETY_LEDGER_MAX}）
+     * @param ARGV[3] TTL（毫秒，{@code app.ai.session-ttl}）
+     */
+    private static final RedisScript<Long> APPEND_SAFETY_EVENT_SCRIPT = new DefaultRedisScript<>("""
+            -- APPEND_SAFETY_EVENT
+            redis.call('LPUSH', KEYS[1], ARGV[1])
+            redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[2]) - 1)
+            redis.call('PEXPIRE', KEYS[1], ARGV[3])
+            return 1
+            """, Long.class);
+
+    /**
      * 业务活动锚点的<b>单键原子 max + 续期</b>（R1-09 / I-3）：{@code ai:activity:<runId>}。
      *
      * <p>
@@ -826,7 +845,7 @@ public class RunStore {
      * A（旧帧 1000）读到 0，B（新帧 2000）先 SET，A 再 SET 1000，锚点被旧帧回拨。读取侧虽然还会与
      * 事件日志尾部取 max 兜底，但尾部只探有限条；落后时钟的实例连续写旧帧时，最新帧会滑出探测窗。
      * 单键脚本在 Redis 的串行执行语义下"比较 + 写 + 续期"一次完成，既单调又只要 <b>1 次往返</b>
-     * （流式热路径每个 delta 都走这里，原先 2 次 RTT 会翻倍 emitLock 的持锁时间）。
+     * （流式热路径每个 delta 都走这里，2 次 RTT 会翻倍 emitLock 的持锁时间）。
      *
      * <p>
      * <b>坏值覆盖</b>（复审 M-4）：{@code tonumber} 失败按 0 处理，本次 {@code atMs} 正常写入 ——
@@ -1187,7 +1206,7 @@ public class RunStore {
      * 一次状态写要落到轻量状态键上的值。
      *
      * <p>{@code cancelled=true} 时即使 {@code status} 不是 {@code CANCELLED} 也记 {@code CANCELLED}：
-     * 守卫的旧判据是"status=CANCELLED <b>或</b> cancelled=true"，状态键必须保住同一口径，
+     * 守卫的判据是"status=CANCELLED <b>或</b> cancelled=true"，状态键必须保住同一口径，
      * 否则一条 {@code cancelled=true + status=RUNNING} 的中间态会让后续写把取消翻案。
      */
     private static String stateOf(RunSnapshot snapshot) {
@@ -1275,11 +1294,10 @@ public class RunStore {
      * 本方法只是给"按 runId 取键"的调用方（deleteRun / 续期 / 运维面）一个入口；
      * 两者一致由 {@code ClusterSlotTest} 直接断言，避免各拼一份。
      *
-     * <h2>迁移口径</h2>
+     * <h2>取号与 fence 的对账</h2>
      * 抢租脚本是<b>三键</b>的（租约 / 计数器 / fence）：取号时会与 fence 对账，号 ≤ fence 就抬到
-     * {@code fence+1}。所以<b>搬运方不需要预置任何计数/全局 epoch</b> —— 哪怕只搬 fence 而计数器是空的
-     * （或反之），下一次 acquire 都会当场自愈。想彻底避开这条自愈路径，最省事的做法仍是
-     * "fence 与计数器都不搬"（两者都从 0 起，无跨对象不变量）。
+     * {@code fence+1}。计数器为空或落后于 fence 时，下一次 acquire 会当场抬到合法号，
+     * 因此不存在需要外部预置"全局 epoch"的初始化步骤。
      */
     public String runLeaseEpochKey(String runId) {
         return runScopedKey(LeaseService.EPOCH_PREFIX, runId);
@@ -1474,13 +1492,13 @@ public class RunStore {
      * 也不执行后面的会话索引 / 租约副作用）；<b>状态键缺失</b>时才回退 {@code cjson} 解析<b>当前</b>快照
      * （判 {@code status=CANCELLED} 或 {@code cancelled=true}，快照口径不变），两者都不可读则按
      * "可用性优先"照常写。持租分支用 {@link #FENCED_TERMINAL_SET_SCRIPT}
-     * （原来的 fence 比较逐字保留，且在同一脚本内），无租约分支用
+     * （fence 比较在同一脚本内），无租约分支用
      * {@link #TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT}；两条脚本都在<b>同一步里把快照与状态键一起写入</b>
      * （同 TTL），状态键因此不会与快照分叉，并随快照<b>同生同死</b>（{@link #deleteRun} 一并删）。
      * fence 语义不变；{@code CANCELLED} 自己的写不受限（幂等重写取消态照常落库）。
      *
      * <p><b>为什么 RUNNING / SUSPENDED 也在守卫内</b>：续跑入口都是先检查取消、
-     * 再把快照写成 RUNNING —— 检查与写之间取消可能恰好落库。旧口径只守终态，这条
+     * 再把快照写成 RUNNING —— 检查与写之间取消可能恰好落库；只守终态时，这条
      * CANCELLED → RUNNING 的翻案会把用户已停止的轮重新驱动起来（比 FAILED 翻案更危险：
      * 前端会重挂到一条不该再跑的轮上）。<b>不变量：任何状态写入都不得从 CANCELLED 转出。</b>
      *
@@ -1698,10 +1716,10 @@ public class RunStore {
             }
         }
         // T2b-D#1：快照持久化成功后联动 session → current 轮索引（全部走本方法这一唯一通道，
-        // 不会漏分支）。批G · G1：**RUNNING 也写** —— 纯文本轮从不 SUSPENDED，旧口径下
-        // `/runs/current` 对该轮恒 `found:false`，刷新后前端没有任何"这一轮还在跑"的可发现面
-        // （实证 A/A3/B/C2：整条回答静默消失）。终态照旧清除（取消后不留索引）。
-        // T3-7（A14）：终态分支改调统一判定函数（不再散点比对字面量）。
+        // 不会漏分支）。批G · G1：**RUNNING 也写** —— 纯文本轮从不 SUSPENDED，若只按 SUSPENDED
+        // 建索引，`/runs/current` 对该轮恒 `found:false`，刷新后前端没有任何"这一轮还在跑"的可发现面
+        // （否则整条回答静默消失）。终态照旧清除（取消后不留索引）。
+        // 终态分支统一走判定函数（不散点比对字面量）。
         afterSnapshotWrite(snapshot, runId);
         return true;
     }
@@ -2104,8 +2122,8 @@ public class RunStore {
 
     /**
      * 取消优先终态的无租约写（E3 plain 分支）：同一原子步内"当前快照已是取消态 ⇒ 拒写"，否则写快照
-     * 并把轻量状态键一并刷新（同 TTL）。不持租的路径原先没有任何原状态检查（也是 W-30 现场 wipe 掉
-     * CANCELLED 的那一条）；守卫先读状态键、缺失才解析快照，因此状态键缺失时仍按快照判据收敛。
+     * 并把轻量状态键一并刷新（同 TTL）。不持租的路径没有别的原状态检查：守卫先读状态键、
+     * 缺失才解析快照，因此状态键缺失时仍按快照判据收敛。
      *
      * <p>也服务 FAILED（失败出口三条共用 {@link #saveTerminalUnlessCancelled}）。
      *
@@ -2243,8 +2261,8 @@ public class RunStore {
      * 本会话所有非终态 runId（记忆窗口/压缩的裁剪 pin）。
      *
      * <h2>轻量读取 + 批量（性能/可靠性专项）</h2>
-     * 只读整份快照的路径对每个候选 {@code get(runId)}：整窗 {@code messageJson} 反序列化成对象图，
-     * 只为回答"是不是终态"。现改为：
+     * 若只读整份快照（对每个候选 {@code get(runId)}，整窗 {@code messageJson} 反序列化成对象图），
+     * 只为回答"是不是终态"，代价过大。本方法改为：
      * <ol>
      * <li><b>一次 Cluster 安全 pipeline</b> 读候选的轻量状态键 {@code ai:runstate:<runId>}
      *     （不同 runId 落在不同槽也没关系：Lettuce 集群管道按槽分派，脚本/命令都不跨键，
@@ -2576,7 +2594,7 @@ public class RunStore {
      * 续期"会话 → 全部 runId"索引（{@code ai:session:runs:<...>:<sessionId>}）。
      *
      * <p>为什么需要它：这个索引是会话销毁的<b>唯一发现面</b>，它的 TTL 由写入路径和明确用户读侧的
-     * 兼容续期路径推进。ConfirmGate 后台心跳不调用本方法，避免把进程存活冒充成用户活动。
+     * 续期路径推进。ConfirmGate 后台心跳不调用本方法，避免把进程存活冒充成用户活动。
      *
      * <p><b>单键 SISMEMBER + PEXPIRE Lua</b>（Cluster 安全；不引入 {@code CROSSSLOT}）：只有 runId
      * 仍是成员才续期，不为无关 run 续期，也不重建已消失的索引。身份取<b>当前线程上下文</b>；
@@ -2664,7 +2682,7 @@ public class RunStore {
     }
 
     private RunSnapshot fallbackActiveRun(String sessionId, String runId) {
-        // ===== 老会话一次性回退：SMEMBERS + 逐个快照（与升级前逐字同形）=====
+        // ===== 回退：SMEMBERS + 逐个快照（current 索引缺失时）=====
         Set<String> index;
         try {
             index = sessionRunIds(sessionId);
@@ -2796,7 +2814,7 @@ public class RunStore {
      * （10m）：锁 TTL 只约束"一轮的互斥窗口"，不是"进程死后索引该活多久"。进程在挂起期崩溃后，
      * 心跳随进程一起停摆；索引若只活 10m，就会比同轮的快照/归档（24h）先消失，
      * 重启后的 {@code GET /api/ai/runs/current} 于是报"无当前轮"——正是"索引孤儿"。
-     * 取值因此与会话同寿：仅明确用户读侧的兼容续期路径调用
+     * 取值因此与会话同寿：仅明确用户读侧的续期路径调用
      * {@link #renewSessionCurrent(String, String)}，ConfirmGate 后台心跳不调用；轮落到终态由
      * {@link #clearSessionCurrent(String, String)} 主动删除。
      */
@@ -3543,8 +3561,8 @@ public class RunStore {
      * 请求面列表的<b>有界分页</b>（按 score 升序，{@code updatedAtMs} 小者在前）。
      *
      * <h2>为什么必须有界</h2>
-     * 旧读口对 {@code ai:runs:<t>:<u>} 做整键 {@code ZRANGE 0 -1}，随后逐条读整份快照、待决与台账
-     * 投影 —— 单次列表请求的代价随用户全部轮次线性放大。现在单页最多
+     * 若对 {@code ai:runs:<t>:<u>} 做整键 {@code ZRANGE 0 -1}，再逐条读整份快照、待决与台账
+     * 投影 —— 单次列表请求的代价会随用户全部轮次线性放大。现在单页最多
      * {@value #RUN_LIST_PAGE_MAX} 条（默认 {@value #RUN_LIST_PAGE_SIZE}），
      * 调用方必须原样使用返回的 {@link RunListPage#nextOffset()} 续页（不得按条目数推算）。
      *
@@ -4222,7 +4240,7 @@ public class RunStore {
             pending.setCode(com.example.configmgr.ai.tool.ToolOutcome.CODE_RUN_CANCELLED);
         }
         // 结算时刻取 guard 里记的 atMs（有的话）：它是"决策真正发生的时刻"，比读侧此刻更准。
-        // 段式兼容：status|atMs|instanceId / status|atMs / 裸 status —— 有第二个 | 取中间段，
+        // 值形可以是 status|atMs|instanceId、status|atMs 或裸 status —— 有第二个 | 取中间段，
         // 否则取余段；空值或非数字只缺时间，不影响已成立的状态。
         if (sep >= 0) {
             try {
@@ -4372,9 +4390,9 @@ public class RunStore {
      * {@code executedAtMs} = 执行完成时刻（由调用方在执行返回后写），两者不再互相覆写。
      *
      * <p>
-     * <b>B23L1 批②a</b>：值升级为 {@code <epoch>|<instanceId>}（认领能与续跑权对账），
+     * <b>B23L1 批②a</b>：值形为 {@code <epoch>|<instanceId>}（认领能与续跑权对账），
      * 原子排他语义不变；读口 {@link #claimedBy} 剥前缀，对调用方返回的仍是实例标识。
-     * 认领所用 epoch 同时写进条目的 {@link PendingToolCall#getClaimedEpoch()}（additive）。
+     * 认领所用 epoch 同时写进条目的 {@link PendingToolCall#getClaimedEpoch()}。
      *
      * @return true = 本次由当前实例认领（可以执行）；false = 已被他实例认领或本实例已失去续跑权
      * （<b>不得</b>执行）。批③a 起两者可用 {@link #tryClaimExecution} 区分（{@code LOST} /
@@ -5422,7 +5440,7 @@ public class RunStore {
     /**
      * <b>轮内预算 armed 的持久化</b>。
      *
-     * <p>armed 原先只活在 {@code ToolActivityBeacon}（进程内加速态）：park 退出与续跑入口都会清信标，
+     * <p>armed 若只活在 {@code ToolActivityBeacon}（进程内加速态），park 退出与续跑入口都会清信标，
      * 于是"挂起后恢复 = 预算重新开始"，与"本轮预算"（步数类预算一律<b>继续累计</b>、绝不重置）的
      * 口径相反。这里把两个事实写进<b>已有的</b>轮次快照（同一键族、同一 TTL、不新增键、不碰 DB）：
      * <ul>
@@ -5465,7 +5483,7 @@ public class RunStore {
 
     /**
      * 挂起数据自有 TTL 面：轮快照、轻量状态、待决条目、事件日志和已发放序号。
-     * 仅供明确用户读侧的兼容续期路径使用；ConfirmGate 后台心跳不得调用本方法续期 24 小时会话数据。
+     * 仅供明确用户读侧的续期路径使用；ConfirmGate 后台心跳不得调用本方法续期 24 小时会话数据。
      *
      * <p>Redis {@code EXPIRE} 对不存在的键是无操作（不报错），故本方法对"尚未写出"的键安全。
      * 单个键失败已在 {@link #renew} 内逐键隔离（I-3：连接类失败提前收手），本方法不再整面抛出。
@@ -6082,11 +6100,15 @@ public class RunStore {
         }
         String key = TenantKeyScope.scoped(SAFETY_PREFIX, sessionId);
         try {
-            this.redis.opsForList().leftPush(key, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(event));
-            this.redis.opsForList().trim(key, 0, SAFETY_LEDGER_MAX - 1);
-            touchContextTtl(key);
+            Long stored = this.redis.execute(APPEND_SAFETY_EVENT_SCRIPT, List.of(key),
+                    AiJsonUtils.OBJECT_MAPPER.writeValueAsString(event),
+                    String.valueOf(SAFETY_LEDGER_MAX),
+                    String.valueOf(this.properties.getEffectiveSessionTtl().toMillis()));
+            if (stored == null) {
+                throw new IllegalStateException("Safety ledger append was not acknowledged");
+            }
         } catch (Exception ex) {
-            log.warn("safety ledger write failed sessionId={} (turn unaffected)", sessionId, ex);
+            log.warn("safety ledger append failed sessionId={} (turn unaffected)", sessionId, ex);
         }
     }
 
@@ -6119,16 +6141,6 @@ public class RunStore {
      */
     public String contextEventsKey(String sessionId) {
         return TenantKeyScope.scoped(CONTEXT_EVENTS_PREFIX, sessionId);
-    }
-
-    private void touchContextTtl(String key) {
-        try {
-            this.redis.expire(key, this.properties.getEffectiveSessionTtl());
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("context-key-renew")) {
-                log.warn("context key renew failed key={}", key, ex);
-            }
-        }
     }
 
 }
