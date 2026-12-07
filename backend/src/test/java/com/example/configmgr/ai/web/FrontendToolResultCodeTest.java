@@ -91,7 +91,7 @@ class FrontendToolResultCodeTest {
 
 	private String body(String runId, String toolCallId, String result, String code) throws Exception {
 		return this.objectMapper.writeValueAsString(
-				new FrontendToolResultRequest(runId, toolCallId, result, "http-post", false, null, code));
+				new FrontendToolResultRequest(runId, toolCallId, result, "http-post", false, null, code, null));
 	}
 
 	private static ConfirmGate.Submission accepted() {

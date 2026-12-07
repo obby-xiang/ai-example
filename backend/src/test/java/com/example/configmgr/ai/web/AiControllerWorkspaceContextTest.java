@@ -79,7 +79,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
@@ -127,7 +127,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, null, null))))
 			.andExpect(status().isOk());
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getStep()).isEqualTo("SELECT_DEFS");
@@ -147,7 +147,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"))
 			.andExpect(jsonPath("$.message").value("The task has changed. Return to the original task and try again."));
@@ -191,7 +191,7 @@ class AiControllerWorkspaceContextTest {
 				Map.of("pageId", "tasks", "selectedDefs", List.of(), "selectionSynced", false));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, switched))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, switched, null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
@@ -212,7 +212,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
@@ -235,7 +235,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isOk());
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
@@ -253,7 +253,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
@@ -282,7 +282,7 @@ class AiControllerWorkspaceContextTest {
 				extra);
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, bound))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, bound, null))))
 			.andExpect(status().isOk());
 
 		AiContext stored = AiContext.fromMap(snapshot.getContext());
@@ -305,7 +305,7 @@ class AiControllerWorkspaceContextTest {
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.NOT_FOUND, null, false, null));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isConflict());
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
@@ -324,7 +324,7 @@ class AiControllerWorkspaceContextTest {
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, processed, false, null));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isConflict());
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
@@ -339,7 +339,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.instanceId()).thenReturn("inst-a");
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isConflict());
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
@@ -360,7 +360,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isOk());
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
@@ -376,7 +376,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
@@ -394,7 +394,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
@@ -414,7 +414,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
@@ -430,7 +430,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
@@ -448,7 +448,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
@@ -466,7 +466,7 @@ class AiControllerWorkspaceContextTest {
 		org.mockito.Mockito.doThrow(new IllegalStateException("snapshot save failed")).when(this.runStore).save(snapshot);
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context()))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
@@ -587,7 +587,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, taskContext(43L)))))
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, taskContext(43L), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 

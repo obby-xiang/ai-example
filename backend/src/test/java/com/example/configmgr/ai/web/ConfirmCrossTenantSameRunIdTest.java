@@ -125,7 +125,7 @@ class ConfirmCrossTenantSameRunIdTest {
 
 		ResponseEntity<?> response;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			response = controller().confirm(new ConfirmRequest(RUN_ID, TOOL_CALL_ID, true, "B 同意"));
+			response = controller().confirm(new ConfirmRequest(RUN_ID, TOOL_CALL_ID, true, "B 同意", null, null));
 		}
 
 		assertThat(response.getStatusCode().value()).as("不属于当前身份的待决条目必须按不存在拒绝").isEqualTo(409);
@@ -154,7 +154,7 @@ class ConfirmCrossTenantSameRunIdTest {
 
 		ResponseEntity<?> forA;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			forA = controller().confirm(new ConfirmRequest(RUN_ID, TOOL_CALL_ID, true, "A 同意"));
+			forA = controller().confirm(new ConfirmRequest(RUN_ID, TOOL_CALL_ID, true, "A 同意", null, null));
 		}
 		assertThat(forA.getStatusCode().value()).as("本人身份的确认必须受理").isEqualTo(200);
 		assertThat(bodyOf(forA)).containsEntry("status", PendingToolCall.APPROVED);
@@ -170,7 +170,7 @@ class ConfirmCrossTenantSameRunIdTest {
 
 		ResponseEntity<?> forB;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			forB = controller().confirm(new ConfirmRequest(RUN_ID, TOOL_CALL_ID, false, "B 拒绝"));
+			forB = controller().confirm(new ConfirmRequest(RUN_ID, TOOL_CALL_ID, false, "B 拒绝", null, null));
 		}
 		assertThat(forB.getStatusCode().value()).as("B 自己那一轮的确认同样受理").isEqualTo(200);
 		assertThat(bodyOf(forB)).containsEntry("status", PendingToolCall.REJECTED);

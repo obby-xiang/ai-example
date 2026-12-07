@@ -340,7 +340,7 @@ class AiControllerToolKindEntryTest {
 	}
 
 	private String confirmBody(boolean approved, String reason) throws Exception {
-		return this.objectMapper.writeValueAsString(new ConfirmRequest(RUN, CALL, approved, reason));
+		return this.objectMapper.writeValueAsString(new ConfirmRequest(RUN, CALL, approved, reason, null, null));
 	}
 
 	private String frontendBody(String result, boolean cancelled) throws Exception {
