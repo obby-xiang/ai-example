@@ -1,18 +1,17 @@
 package com.example.configmgr.ai.tool;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.lang3.StringUtils;
 
 /**
- * 单个工具的**可选覆盖项**（来自 YAML / 未来的 DB 版本表）。
+ * 单个工具的**可选覆盖项**（来自 YAML 定义源）。
  *
  * <p>
  * 契约：**注解是缺省，YAML 是可选覆盖**。因此除 {@code toolKey} 外全部可空：
  * <ul>
  * <li>{@code description} 为空 ⇒ 用 {@code @Tool(description)}（模型侧文案一字不动）；</li>
  * <li>{@code inputSchema} 为空 ⇒ 用反射生成的 schema，且**不做对账**（没有覆盖就没有漂移面）；</li>
- * <li>{@code title}/{@code titleKey} 为空 ⇒ 展示名回落工具名（不再"取 description 前 20 字"）；</li>
+ * <li>{@code title}/{@code titleKey} 为空 ⇒ 展示名回落工具名；</li>
  * </ul>
  *
  * <p>
@@ -43,11 +42,6 @@ public record ToolDefinitionOverride(
     @JsonProperty("published")
     public boolean isPublished() {
         return StringUtils.isBlank(status) || "published".equalsIgnoreCase(status);
-    }
-
-    @JsonIgnore
-    public boolean published() {
-        return isPublished();
     }
 
     /**

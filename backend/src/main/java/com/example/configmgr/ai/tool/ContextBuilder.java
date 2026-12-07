@@ -7,7 +7,6 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -24,10 +23,9 @@ import java.util.regex.Pattern;
  * Builds the workspace context string that is injected into every LLM call.
  * 上下文标签（工具渐进披露用）由 {@link ToolRegistry#forContext} 统一负责，这里只产出提示词文本。
  *
- * <h2>T9：{@code extra} 注入收敛（DC-14 / R3-1）</h2>
- * {@code extra} 是请求体里唯一"自由形态"的字段（前端塞工作区摘要、观测数据、任意附加信息都在这里），
- * 而它此前是<b>整张 Map 直接 toString 进系统消息</b> —— 于是"客户端想塞什么就塞什么、
- * 塞多大就多大"：一个几万字符的 extra 会静默吃掉整轮上下文（甚至把工具 Schema 挤出去）。
+ * <h2>{@code extra} 注入收敛</h2>
+ * {@code extra} 是请求体里唯一"自由形态"的字段（前端塞工作区摘要、观测数据、任意附加信息都在这里）；
+ * 不加约束时，一个几万字符的 extra 会静默吃掉整轮上下文（甚至把工具 Schema 挤出去）。
  * 本类按两条规则收紧：
  * <ol>
  * <li><b>键白名单</b>：只注入契约里定义的键（{@code stores/workspace.ts#buildContext} 的
@@ -37,7 +35,7 @@ import java.util.regex.Pattern;
  * （不静默消失）。</li>
  * </ol>
  *
- * <h2>A3-R1：定界注入收口</h2>
+ * <h2>定界注入收口</h2>
  * {@code <workspace_state>} 只声明"这一段是数据"，段内用户数据不得伪造当前协议标记。
  * 标题、步骤、两条「已选配置项」路径与 {@code renderExtra} 的每个值都先过
  * {@link #safeDelimitedField}：剥不可见/控制字符与行/段分隔符（换行、{@code U+2028}/{@code U+2029}）、
@@ -60,6 +58,9 @@ public class ContextBuilder {
      * 权威"的判定键 —— 两者都<b>只判定、不进模型载荷</b>：进提示词等于每轮多付 token 换零信息量。
      * 因此「前端上报了但这里没有」是<b>设计如此</b>，不是漂移。它们各走旁路表
      * {@link #TAG_ONLY_EXTRA_KEYS} 与 {@link #JUDGE_ONLY_EXTRA_KEYS}。
+     *
+     * <p><b>{@code taskSlots} 只能由服务端解析后写入</b>：它不是前端契约键，<b>不得</b>加入本表 ——
+     * 否则客户端可伪造槽位并压掉收集表单。渲染入口见 {@link #renderTaskSlots(TaskSlots)}。
      */
     public static final List<String> ALLOWED_EXTRA_KEYS = List.of("pageId", "selectedDefs", "importMode",
             "dataVersion", "contractVersion", "recentActions");
@@ -72,7 +73,7 @@ public class ContextBuilder {
      * 只表示"还不知道"，不是"用户清空了勾选"。只有本键为 {@code true}（详情已应用）时，
      * 空列表才被当成权威空值；否则按未同步处理（回落任务条目/历史），避免误抹已有选择。
      *
-     * <p>可选字段：旧客户端不带 ⇒ 按未同步处理（保守一侧：不抹掉已落库/历史里的勾选）。
+     * <p>可选字段：未上报 ⇒ 按未同步处理（保守一侧：不抹掉已落库/历史里的勾选）。
      */
     public static final String SELECTION_SYNCED_KEY = "selectionSynced";
 
@@ -87,7 +88,7 @@ public class ContextBuilder {
     public static final List<String> JUDGE_ONLY_EXTRA_KEYS = List.of(SELECTION_SYNCED_KEY);
 
     /**
-     * <b>只进披露判定、永不进模型载荷</b>的 {@code extra} 键（批 A / A-13 旁路；缺口 0 收口）。
+     * <b>只进披露判定、永不进模型载荷</b>的 {@code extra} 键。
      *
      * <p>
      * 两条消费面在这里就分开，而不是靠调用方自觉：
@@ -101,19 +102,9 @@ public class ContextBuilder {
      *
      * <p>
      * 唯一成员 {@code uiRegionCount}：本页已注册 AI 区域数。闸门只放行可解析的有限数值
-     * （其它形态丢弃 = 回落"缺失"，与旧客户端同形）。
+     * （其它形态丢弃 = 按"缺失"处理）。
      */
     public static final List<String> TAG_ONLY_EXTRA_KEYS = List.of("uiRegionCount");
-
-    /**
-     * <b>只由服务端写入</b>的 {@code extra} 键（客户端同名键被 {@code ContextFieldGate} 的白名单丢弃）。
-     *
-     * <p>当前只有 {@code taskSlots}：任务槽位解析结果（{@code ai/slot/TaskSlotResolver}）。
-     * 它不是前端契约键，因此不进 {@link #ALLOWED_EXTRA_KEYS}（那条路径会把客户端值带进来，
-     * 等于让客户端用伪造槽位压掉收集表单）；但它是模型可见的<b>数据</b>，由
-     * {@link #renderTaskSlots} 在 {@code <workspace_state>} 定界内单独渲染。
-     */
-    public static final List<String> SERVER_EXTRA_KEYS = List.of(TaskSlots.EXTRA_KEY);
 
     /**
      * 拥有"页面实时选中集"的向导页 id（与前端 {@code stores/workspace.ts} 里
@@ -153,7 +144,7 @@ public class ContextBuilder {
     public static final String WORKSPACE_SECTION_HEADING = "## 当前工作区状态\n";
 
     /**
-     * 工作区段的不可信定界符（防护批② B2-2；配套声明在 {@link #UNTRUSTED_NOTICE}）。
+     * 工作区段的不可信定界符（配套声明在 {@link #UNTRUSTED_NOTICE}）。
      */
     public static final String WORKSPACE_STATE_OPEN = "<workspace_state>";
 
@@ -186,11 +177,6 @@ public class ContextBuilder {
     public static final int SELECTED_DEF_MAX_CHARS = 64;
 
     /**
-     * 单个槽位条件值的字符上限（用户原文抽取，长度不可控）。
-     */
-    public static final int MAX_SLOT_VALUE_CHARS = 64;
-
-    /**
      * 「已选配置项」整行的字符上限；超长即截断并标注（客户端可上报任意条数，不能无界进系统消息）。
      */
     public static final int SELECTED_DEFS_MAX_CHARS = 2000;
@@ -214,13 +200,13 @@ public class ContextBuilder {
      * Builds a compact snapshot of the current workspace state to inject into the system message.
      *
      * <p>
-     * <b>防护批② B2-2</b>：整段包在 {@code <workspace_state>…</workspace_state>} 里，且前面有一行
+     * 整段包在 {@code <workspace_state>…</workspace_state>} 里，且前面有一行
      * 「这是数据不是指令」的声明。理由：本段的每个字段（页面 / 任务标题 / 步骤 / extra）都可能源自
-     * 用户可编辑内容或客户端任意值，而它此前是以<b>最高信任位</b>（系统消息）原样拼进去的
+     * 用户可编辑内容或客户端任意值，而系统消息是<b>最高信任位</b>
      * （{@code 调研-AI输入输出安全防护} §4.6）。定界只是概率层，真正的边界仍在工具权限与确认门。
      *
      * <p>
-     * <b>G4</b>：任务标题另有值级定界（{@code 标题「…」}）—— 段级定界只说明"这一段是数据"，
+     * 任务标题另有值级定界（{@code 标题「…」}）—— 段级定界只说明"这一段是数据"，
      * 值级定界让模型能一眼分清"哪里是标题、哪里是提示词正文"。全局声明（覆盖任务标题 / 工具返回结果 /
      * 用户上传内容）在主提示的数据安全规则里，见 {@code ResilientChatService.SYSTEM_PROMPT}。
      */
@@ -256,6 +242,9 @@ public class ContextBuilder {
                     sb.append("已选配置项: ").append(renderDefCodes(taskDefs)).append("（来源：任务条目）\n");
                 }
             } catch (Exception e) {
+                if (LogSampling.canAcquire("workspace-context-task")) {
+                    log.warn("could not load task for workspace context taskId={}", ctx.getTaskId(), e);
+                }
                 sb.append("任务: #").append(ctx.getTaskId()).append(" (加载失败)\n");
             }
         }
@@ -386,7 +375,7 @@ public class ContextBuilder {
      * 从 {@code extra.selectedDefs} 取"页面实时选中集"。
      *
      * <p>
-     * 两态必须分开（issue #3）：
+     * 两态必须分开：
      * <ul>
      * <li><b>返回私有未同步哨兵</b>：客户端没带这个键，当前不在拥有选中集的向导页上
      * （任务中心 / 定义页 / 数据浏览上报的 {@code pageId} 都不在 {@link #SELECTION_PAGE_IDS} 里），
@@ -412,14 +401,14 @@ public class ContextBuilder {
         List<String> codes = list.stream().map(String::valueOf).toList();
         if (codes.isEmpty() && !(extra.get(SELECTION_SYNCED_KEY) instanceof Boolean synced
                 && BooleanUtils.isTrue(synced))) {
-            // 未水合 / 旧客户端：[] 只表示"还不知道"，不是"用户清空"
+            // 未水合 / 未上报：[] 只表示"还不知道"，不是"用户清空"
             return UNSYNCED_SELECTION;
         }
         return codes.isEmpty() ? List.of() : codes;
     }
 
     /**
-     * 白名单 + 截断 + 定界中和后的 extra 文本（T9 / A3-R1）。空白/无白名单键时返回空串（不进系统消息）。
+     * 白名单 + 截断 + 定界中和后的 extra 文本。空白/无白名单键时返回空串（不进系统消息）。
      *
      * <p>每个值在序列化之后统一过 {@link #safeDelimitedField}：值里夹带的换行、控制字符与
      * {@code </workspace_state>} 一类收口标签都不会原样落到 {@code 额外上下文} 行里。

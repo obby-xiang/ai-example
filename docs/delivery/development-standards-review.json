@@ -33642,6 +33642,92 @@
           "reason": "K3 APPROVED_FIX、DeepSeek APPROVED；34 文件 80 hunks 与 SHA-256 897e2cb9… 一致；新增测试实际暂存 A；两个 RED 无独立产物、canonical GREEN 仅记录、nullScope/legacyBody 有 XML；start_export 旧期望失败单列；backend test-compile exit 0；真实 HTTP/SSE/Redis/DB NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1116abe798b4b53a86969d0dd94b698c63f7a4e5bca8083eebf7cd93b780c33c",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B21 的 7 个生产文件（另 1 个测试文件按 v3 规则排除出指纹）：① 删除无消费者成员 FrontendToolGuard.structuredResult 与 Verdict.retryable、ToolDefinitionOverride.published、OverriddenToolCallback.delegate、PromptDelimiters.neutralizeClosing、ContextBuilder.SERVER_EXTRA_KEYS 与 MAX_SLOT_VALUE_CHARS、AiToolNames.SCOPE_EXPORT_SELECT_DEFS，保留 isStructuredResult/isRetryable/isPublished、OverriddenToolCallback 两个 call 重载与 neutralizeTagEdges/neutralizeTag，ToolDefinitionOverride 的 published JSON 字段仍由 @JsonProperty 标注的 isPublished 输出；② ContextBuilder 任务加载失败 catch 在 LogSampling.canAcquire(workspace-context-task) 内新增 log.warn，异常对象为最后一个参数、业务标量仅 taskId，失败文案与成功路径逐字不变；③ 其余为 FQN 改 import、删除未使用的 CollectionUtils/JsonIgnore import、过程标签注释清理与生产行 Tab→4 空格，git diff -w 无逻辑差异。IDEA Reformat 对 7 个生产文件执行后无任何改动，token 流 7 文件全部一致、无 Tab、git diff --check 干净；格式化后 git diff 与批准归档 SHA-256 3bd2c3a7 逐字节一致。backend 使用 IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile，exit 0。证据边界：最终合规测试仅 PromptDelimitersTest#contextBuilderNeutralizesTagEdgesWithoutChangingLength 1/0/0（Surefire XML 2026-12-08T00:11:31 晚于源码/测试 00:10:37）；施工者此前 7 类/59 项批量运行违规，只作诊断；5 个既有红测当前仍非通过、本批未修；真实模型/SSE/Redis/Cluster/H2/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-08T00:31:46+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-ai-b21）；独立复审：DeepSeek 终审 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际编译",
+      "specChanges": [
+        {
+          "change": "删除无生产/测试消费者的公共成员：FrontendToolGuard.structuredResult 与 Verdict.retryable、ToolDefinitionOverride.published、OverriddenToolCallback.delegate、PromptDelimiters.neutralizeClosing、ContextBuilder.SERVER_EXTRA_KEYS 与 MAX_SLOT_VALUE_CHARS、AiToolNames.SCOPE_EXPORT_SELECT_DEFS。",
+          "reason": "项目尚未上线且这些成员在 main/test 均无引用；按开发规范确认废弃后直接删除，不保留兼容委托或平行入口。",
+          "impact": "保留的 isStructuredResult/isRetryable/isPublished、OverriddenToolCallback 两个 call 重载、neutralizeTagEdges/neutralizeTag 与 closingTags 逻辑不变；ToolDefinitionOverride 的 published JSON 字段仍由 @JsonProperty 标注的 isPublished 输出；ALLOWED_EXTRA_KEYS 六键不变，taskSlots 仍不进客户端白名单。"
+        },
+        {
+          "change": "ContextBuilder 任务加载失败分支新增 LogSampling.canAcquire(workspace-context-task) 采样 WARN，记录 taskId 与异常对象。",
+          "reason": "原 catch 静默吞掉异常，任务段加载失败完全不可观测；按规范错误必须真实可观测、可追踪。",
+          "impact": "提示词失败文案仍为 任务: #<id> (加载失败)，异常不向上传播，任务成功路径与槽位渲染不变；WARN 为进程内 1 次/60 秒采样，不改变返回文本或异常出口。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 3 个注释段改为当前行为并删除无消费者的 SCOPE_EXPORT_SELECT_DEFS；工具名字面量、ALL、KB_TOOLS、SCOPE_TASK_EXPORT、SCOPE_EXPORT_EXECUTION 与 ConfirmTool 映射均未改，AiTools/KbTools 注册集合不受影响。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除未使用 CollectionUtils import、无消费者 SERVER_EXTRA_KEYS 与 MAX_SLOT_VALUE_CHARS、过程标签注释；ALLOWED_EXTRA_KEYS Javadoc 迁入 taskSlots 仅服务端写入、不得加入白名单、防伪造槽位压掉收集表单的依据；任务加载失败 catch 新增 LogSampling 采样 WARN。六键白名单、safeField/safeDelimitedField、提示词标签与顺序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 AiJsonUtils import 替换完全限定名、删除 structuredResult 与 Verdict.retryable 别名、删除过程标签注释并去掉写死的前端工具数量；isStructuredResult/isRetryable 判定逻辑、Verdict 组件与 render 输出未改，SpToolCallingManager/AiController 消费点不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/OverriddenToolCallback.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除无消费者的 delegate() 访问器；getToolDefinition 返回覆盖定义、getToolMetadata 与两个 call 重载仍委托原回调，ToolRegistry 的覆盖与披露路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/PlainTextToolResultConverter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核类注释修正与生产行 Tab→4 空格；convert 对 CharSequence 直通、其余委托官方 JSON 编码器的逻辑与 null 处理未改，仍不创建第二个 ObjectMapper。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/PromptDelimiters.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除无生产消费者的 neutralizeClosing 及对应注释、中和形态注释由三种改为两种、生产行 Tab→4 空格；closingTags/anyTag 正则、GAP 空白面、FULLWIDTH 常量、neutralizeTagEdges/neutralizeTag 与 alternatives 校验逐字未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolDefinitionOverride.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除无消费者 published() 与 JsonIgnore import、注释去掉未来 DB 版本表与历史叙述；8 个 @JsonProperty 组件与 isPublished/hasDescription/hasSchema/effectiveModelName/effectiveTitleKey 逻辑不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖：仅删除未使用的 commons-collections4 CollectionUtils 与 Jackson JsonIgnore import，新增引用的 AiJsonUtils 为仓内既有类，继续复用唯一 OBJECT_MAPPER；未用自写工具替代公共能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除 5 个无消费者方法与 3 个无消费者常量、2 个未使用 import，未改保留方法与 record 可见性；完全限定名改为 import；7 个生产文件 IDEA Reformat 无改动、无 Tab、去空白 token 流逐文件一致，未新增废弃 API 或单行 Javadoc。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "任务加载失败 catch 新增 LogSampling.canAcquire 内 log.warn，异常对象为最后参数、业务标量仅 taskId，1 次/60 秒采样；失败文案仍为 任务: #id (加载失败)，异常不向上传播，成功路径不进入该分支，未新增吞异常、降级或包装成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端文案、交互、动态字段或 JSON 字段名；ToolDefinitionOverride 的 published JSON 字段仍由 isPublished 输出，API 与前端契约不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE/Redis/锁/事务/TTL/状态机或并发上限；neutralize 正则与工具结果 JSON 契约不变，删除成员均无生产消费者，未新增存储或协议分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、流式分帧或字素截断；PromptDelimiters 的 GAP（\\s 与 \\p{Z}）与全角尖括号常量、等长中和实现逐字未改，测试覆盖 NBSP/U+2007/U+3000 变体但产品逻辑不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 终审 APPROVED、DeepSeek 终审 APPROVED，I-1/I-2/I-3 已闭合；8 文件 35 hunks、+172/−210，格式化后 git diff SHA-256 与批准归档 3bd2c3a7 逐字节一致；最终合规证据仅单方法 contextBuilderNeutralizesTagEdgesWithoutChangingLength 1/0/0（XML 00:11:31 晚于源码 00:10:37），旧 7 类/59 项违规批量只作诊断；5 个既有红测仍非通过；backend test-compile exit 0；真实模型/SSE/Redis/H2 NOT_RUN。"
+        }
+      }
     }
   ]
 }

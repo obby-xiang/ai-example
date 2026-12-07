@@ -7,11 +7,11 @@ import org.springframework.lang.Nullable;
 import java.lang.reflect.Type;
 
 /**
- * String 返回型工具的文本结果转换器（L-88）。
+ * String 返回型工具的文本结果转换器。
  *
  * <h2>为什么需要它</h2>
  * 官方 {@link DefaultToolCallResultConverter} 只特判 {@code void} 与图片，其余一律
- * {@code JsonParser.toJson(result)} —— 对 {@code String} 返回值会<b>再套一层 JSON 字符串</b>：
+ * {@code JsonParser.toJson(result)} —— 非 JSON 文本的 {@code String} 返回值会被<b>再套一层 JSON 字符串</b>：
  * 正文首尾多一对引号、换行变字面 {@code \n}，模型看到的 {@code role:tool} 消息是
  * {@code "\"<knowledge>\\n…"}（需再 parse 一次才是正文）。后果是 token 成本翻倍，
  * 且与"工具结果是文本不是 JSON"的契约不符。
@@ -28,17 +28,17 @@ import java.lang.reflect.Type;
  */
 public class PlainTextToolResultConverter implements ToolCallResultConverter {
 
-	/**
-	 * 非文本返回型的官方编码器（结构化对象仍然走 JSON）。
-	 */
-	private static final DefaultToolCallResultConverter JSON = new DefaultToolCallResultConverter();
+    /**
+     * 非文本返回型的官方编码器（结构化对象仍然走 JSON）。
+     */
+    private static final DefaultToolCallResultConverter JSON = new DefaultToolCallResultConverter();
 
-	@Override
-	public String convert(@Nullable Object result, @Nullable Type returnType) {
-		if (result instanceof CharSequence text) {
-			return text.toString();
-		}
-		return JSON.convert(result, returnType);
-	}
+    @Override
+    public String convert(@Nullable Object result, @Nullable Type returnType) {
+        if (result instanceof CharSequence text) {
+            return text.toString();
+        }
+        return JSON.convert(result, returnType);
+    }
 
 }

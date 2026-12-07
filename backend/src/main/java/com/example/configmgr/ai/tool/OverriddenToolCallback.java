@@ -13,7 +13,7 @@ import org.springframework.ai.tool.metadata.ToolMetadata;
  * （{@code call(String)} 与 {@code call(String, ToolContext)}）。本仓用 ToolContext 传递
  * {@code runId}/{@code sessionId}（挂起续跑与台账都靠它）。**只覆写单参重载**会编译通过、
  * 单测也可能通过，但被调两参重载时 ToolContext 静默丢失 —— 表现为"工具拿不到 runId"，
- * 是典型的潜伏缺陷。故两个重载都显式委托（E8 用例钉死）。
+ * 是典型的潜伏缺陷。故两个重载都显式委托。
  */
 public final class OverriddenToolCallback implements ToolCallback {
 
@@ -43,12 +43,5 @@ public final class OverriddenToolCallback implements ToolCallback {
     @Override
     public String call(String toolInput, ToolContext toolContext) {
         return delegate.call(toolInput, toolContext);
-    }
-
-    /**
-     * 原回调（测试断言"执行路径未被替换"用）。
-     */
-    public ToolCallback delegate() {
-        return delegate;
     }
 }

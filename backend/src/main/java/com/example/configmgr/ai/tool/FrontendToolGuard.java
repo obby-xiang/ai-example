@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.form.FormIssue;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -11,12 +12,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 前端通道工具的"下发前 / 回灌前"复核扩展点（DC-15 的安全闸）。
+ * 前端通道工具的"下发前 / 回灌前"复核扩展点（安全闸）。
  *
  * <h2>为什么需要它</h2>
  * 通道为 {@link ToolMeta.Channel#FRONTEND} 的工具，后端方法体永不执行（哨兵桩），
  * 参数一路直达前端 —— 于是"模型给前端的入参"这条路径上原本<b>没有任何后端校验点</b>：
- * 合法性与安全性全靠前端自己把关。DC-15 的生成式表单把"模型生成的 UI 描述"引入这条路径，
+ * 合法性与安全性全靠前端自己把关。生成式表单把"模型生成的 UI 描述"引入这条路径，
  * 因此必须在<b>下发给前端之前</b>与<b>采用前端回灌之前</b>各设一道后端闸门。
  *
  * <h2>两道闸门的位置（都在挂起机制里，不在工具方法体里）</h2>
@@ -35,7 +36,7 @@ import java.util.List;
  * —— 它们只读 {@code @ToolChannel}/{@code @ToolRisk} 元数据（见 {@code AiTools} 的类注释）。
  * 复核属于"某个工具自己的参数契约"，因此做成<b>按工具名自认领</b>的扩展点（{@link #supports}）：
  * 新增需要复核的工具只需再加一个实现 Bean，挂起机制一行不改。
- * <b>未声明复核的工具一律不受影响</b>（既有 6 个前端工具的"任意文本结果"语义原样保留）。
+ * <b>未声明复核的工具一律不受影响</b>（其余前端工具的"任意文本结果"语义原样保留）。
  */
 public interface FrontendToolGuard {
 
@@ -61,7 +62,7 @@ public interface FrontendToolGuard {
     }
 
     /**
-     * 下发前的入参复核（带<b>工具名</b>，工具安全边界批）。
+     * 下发前的入参复核（带<b>工具名</b>）。
      *
      * <p>默认实现忽略工具名、退回单参版本（既有复核器零改动）。新/改复核器应覆写本方法
      * 并按真名分支；框架侧无条件调用本方法。
@@ -74,7 +75,7 @@ public interface FrontendToolGuard {
     }
 
     /**
-     * 下发前的入参复核（带<b>上下文</b>，槽位放行批）。
+     * 下发前的入参复核（带<b>上下文</b>）。
      *
      * <p>默认实现忽略上下文、退回带工具名的两参版本 —— 既有复核器（UI 原语 / 向导动作）
      * 零改动。生成式表单用它判断"这张表要补的槽位是否已经被任务/工作区或用户明确值填满"：
@@ -98,7 +99,7 @@ public interface FrontendToolGuard {
     Verdict inspectResult(String argumentsJson, String resultJson);
 
     /**
-     * 回灌前的结果复核（带<b>归属上下文</b>，GF 优化批 G-E）。
+     * 回灌前的结果复核（带<b>归属上下文</b>）。
      *
      * <p>默认实现忽略上下文、退回两参版本 —— 既有复核器（表格写 / UI 原语）零改动。
      * 需要归属上下文的复核器可覆写本方法。
@@ -124,7 +125,7 @@ public interface FrontendToolGuard {
     }
 
     /**
-     * 回灌结果是否按<b>结构化</b>整体处置（结构化回灌超限拒绝批）。
+     * 回灌结果是否按<b>结构化</b>整体处置。
      *
      * <p>用途只有一个：回灌端点（{@code AiController#frontendToolResult}）在超限时决定
      * "截断 + 标记"还是"400 拒绝"。判据是<b>明确的 JSON 形状</b>（能解析成对象/数组）：
@@ -149,22 +150,18 @@ public interface FrontendToolGuard {
             return false;
         }
         try {
-            JsonNode root = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(resultJson);
+            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(resultJson);
             return root != null && (root.isObject() || root.isArray());
         } catch (Exception notJson) {
-            // 坏 JSON / 超深嵌套 / 超长字符串：一律按普通文本处理（旧路径仍可用）
+            // 坏 JSON / 超深嵌套 / 超长字符串：一律按普通文本处理
             return false;
         }
-    }
-
-    static boolean structuredResult(String toolName, String resultJson) {
-        return isStructuredResult(toolName, resultJson);
     }
 
     /**
      * 复核结论：放行 / 拒绝 + 机器可读码 + 原因清单。
      *
-     * <p><b>GF 优化批（G-A）</b>：除人读 {@code reasons} 外，另带<b>结构化清单</b>
+     * <p>除人读 {@code reasons} 外，另带<b>结构化清单</b>
      * {@code issues}（{@code {key, code, message}}）—— 前端据此点亮具体字段、按码决定是否可重试，
      * 模型据此精准修复。旧的三参 {@link #reject(String, String, List)} 仍可用（结构化清单为空），
      * 因此既有复核器（UI 原语）行为一字不变。
@@ -211,11 +208,6 @@ public interface FrontendToolGuard {
             return this.accepted || StringUtils.endsWith(this.code, "_RESULT_REJECTED");
         }
 
-        @JsonIgnore
-        public boolean retryable() {
-            return isRetryable();
-        }
-
         /**
          * 回填模型 / 写进 HTTP 错误体的说明文本：机器可读码 + 人读说明 + 编号原因清单。
          *
@@ -234,7 +226,7 @@ public interface FrontendToolGuard {
                     sb.append("\n").append(i + 1).append(". ").append(this.reasons.get(i));
                 }
             }
-            // G-A：机器可读清单（与上面的人读清单同源）—— 模型可据此精准定位字段与问题类别
+            // 机器可读清单（与上面的人读清单同源）—— 模型可据此精准定位字段与问题类别
             if (CollectionUtils.isNotEmpty(this.issues)) {
                 sb.append("\n机器可读：");
                 for (int i = 0; i < this.issues.size(); i++) {
