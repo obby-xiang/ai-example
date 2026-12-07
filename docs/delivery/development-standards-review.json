@@ -33033,6 +33033,87 @@
           "reason": "K3 集成已复核 APPROVED、DeepSeek APPROVED；136 hunks 与 diff SHA-256 b470dc08… 一致，Reformat 后 135 hunks 且 token 流一致；B15/B16 不变量保留；5 个单方法沿用未重跑；3 条 RED 当前非通过且基线归属未确认；backend test-compile exit 0；真实 Redis/Cluster/HTTP NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:852c1530a5c2501a2c5aa25e6fe3e42a8f6612dfafaab8c45dd78c705ba51b04",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B14 的 6 个生产文件 + 2 个测试（原 11 hunks / +225−151，SHA-256 d8596329…）：ReadinessService.check 将 probe 名称解析抽为 nameOf，probe 为 null 或 name() 为 null/空串/纯空白时统一记 unknown，正常名称不 trim、checks 插入顺序与 down/degraded 聚合顺序不变，ready = !draining && down.isEmpty() 未改；ReadinessProperties/ReadinessRunnerConfig/RedisReadinessProbe/SeedReadinessProbe/ShutdownDrainGate 为历史 Tab→4 空格，SeedReadinessProbe 另将 */@Component 拆行，四项配置校验/60s 上界/默认 2s/4/8/0s、required=false+capability=ai、draining 双检锁与关闭事件顺序、切片等待/中断恢复均未改；测试新增 null 名 unknown、0 窗口快速返回、drain 配置负例/边界，未降低既有断言。IDEA Reformat 仅删除 ReadinessProperties 一个 import 空行并合并 ShutdownDrainGate 的 } catch，最终 12 hunks / +224−152；去空白 token 流 6 文件一致、无 Tab。backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；3 个新增 + 6 个回归逐单证据沿用未重跑（5 个现存 XML）；真实 SIGTERM/Redis/LB/HTTP/配置绑定 NOT_RUN。",
+      "reviewedAt": "2026-12-07T22:50:45+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "ReadinessService 将 probe 名称解析抽为 nameOf：probe null、name() null/空白统一返回 unknown。",
+          "reason": "原实现只处理 probe null，name() 返回 null 时会把 null 键写入 checks、把 null 放进 down/degraded。",
+          "impact": "null/空白名不再进入响应键；正常名称原样返回，checks 插入顺序与 down/degraded 聚合顺序不变；draining 快路径、ready 判定、AI capability 点亮规则未改。"
+        },
+        {
+          "change": "ReadinessProperties/ReadinessRunnerConfig/RedisReadinessProbe/SeedReadinessProbe/ShutdownDrainGate 历史 Tab 改为 4 空格；Seed 的 */@Component 拆行。",
+          "reason": "代码文件必须使用空格缩进，注解不应与 Javadoc 结束符同行。",
+          "impact": "配置校验/60s 上界/默认值、Bean 装配、Redis 降级能力、Seed 脱敏、draining 事件顺序/切片/中断恢复均未改；转换后 7 个生产文件无 Tab。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessProperties.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Tab→空格与 import 空行；四项校验/60s 上界/默认值未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessRunnerConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核纯缩进；@Bean(destroyMethod=close) 与 threads/queue/timeout 接线未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 nameOf 与 check 接线；draining/ready/capability 聚合未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/RedisReadinessProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核纯缩进；required=false/capability=ai/共享 RedisAvailability 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/SeedReadinessProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核注解拆行与缩进；describe 防御与 failures 固定脱敏未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ShutdownDrainGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核缩进与 } catch 合并；事件顺序/0 窗口/切片 sleep/中断恢复未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Commons StringUtils、LogThrottler 与 Spring 事件/配置能力；未新增依赖或第二套关闭流程。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "控制块大括号、空格缩进与注解独立成行；nameOf 为短小私有方法；6 个生产文件 IDEA Reformat 后无 Tab，token 流一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "draining 中断仍恢复标记并 WARN；Seed failures 固定脱敏；nameOf 不吞探针失败，DOWN 仍参与聚合。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、结果卡或交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis 探针只读共享可用性结论；draining 终态与关闭事件顺序未改；真实 SIGTERM/Redis 抖动/LB 摘流 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 APPROVED、DeepSeek APPROVED；11 hunks 与 diff SHA-256 d8596329… 一致，Reformat 后 12 hunks 且 token 流一致；3 新增 + 6 回归沿用未重跑（5 个现存 XML）；backend test-compile exit 0；真实 SIGTERM/Redis/LB/HTTP/配置绑定 NOT_RUN。"
+        }
+      }
     }
   ]
 }

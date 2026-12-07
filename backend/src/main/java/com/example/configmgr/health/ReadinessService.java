@@ -5,6 +5,7 @@ import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.ContextClosedEvent;
@@ -154,7 +155,7 @@ public class ReadinessService {
             for (ReadinessProbeRunner.Outcome outcome : this.runner.probe(this.probes)) {
                 ReadinessProbe probe = outcome.probe();
                 ProbeResult result = outcome.result();
-                String name = probe == null ? "unknown" : probe.name();
+                String name = nameOf(probe);
                 Map<String, Object> entry = new LinkedHashMap<>();
                 entry.put("status", result.up() ? "UP" : "DOWN");
                 if (result.detail() != null) {
@@ -191,6 +192,17 @@ public class ReadinessService {
                 aiCapability(degradedCapabilities.contains(ReadinessProbe.CAPABILITY_AI))));
         body.put("checkedAt", Instant.now().toString());
         return new Snapshot(ready, body);
+    }
+
+    /**
+     * 响应键：探针缺失或未声明名字时统一记 {@code unknown}，不让 null 键进入 {@code checks}/{@code down}。
+     */
+    private static String nameOf(ReadinessProbe probe) {
+        if (probe == null) {
+            return "unknown";
+        }
+        String name = probe.name();
+        return StringUtils.isBlank(name) ? "unknown" : name;
     }
 
     /**

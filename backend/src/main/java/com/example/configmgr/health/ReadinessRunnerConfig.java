@@ -13,10 +13,10 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 class ReadinessRunnerConfig {
 
-	@Bean(destroyMethod = "close")
-	ReadinessProbeRunner readinessProbeRunner(ReadinessProperties properties) {
-		return new ReadinessProbeRunner(properties.getProbeThreads(), properties.getProbeQueueCapacity(),
-				properties.getProbeTimeout());
-	}
+    @Bean(destroyMethod = "close")
+    ReadinessProbeRunner readinessProbeRunner(ReadinessProperties properties) {
+        return new ReadinessProbeRunner(properties.getProbeThreads(), properties.getProbeQueueCapacity(),
+                properties.getProbeTimeout());
+    }
 
 }

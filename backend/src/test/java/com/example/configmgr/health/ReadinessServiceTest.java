@@ -177,6 +177,27 @@ class ReadinessServiceTest {
 	}
 
 	@Test
+	void nullProbeNameIsReportedAsUnknownInsteadOfANullKey() {
+		ReadinessProbe nameless = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return null;
+			}
+
+			@Override
+			public ProbeResult check() {
+				return ProbeResult.down("x");
+			}
+		};
+
+		ReadinessService.Snapshot snapshot = new ReadinessService(List.of(nameless)).check();
+
+		assertThat(snapshot.ready()).isFalse();
+		assertThat(down(snapshot)).as("null 名字不得进入 down 列表").containsExactly("unknown");
+		assertThat(check(snapshot, "unknown")).containsEntry("status", "DOWN");
+	}
+
+	@Test
 	void aiAvailabilityIsCapabilityOnly() {
 		AiConfigService configService = mock(AiConfigService.class);
 		when(configService.availability())
