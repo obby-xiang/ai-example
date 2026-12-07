@@ -1,4 +1,5 @@
 import {logCaughtError} from '@/utils/log-caught-error'
+import {map} from 'lodash'
 /**
  * 配置定义契约。
  *
@@ -22,9 +23,8 @@ export interface ConfigFieldOption {
 /**
  * 配置字段。
  *
- * Q3 教训：主键标志的 JSON 字段名是 **`key`**，不是 `isKey`。
- * 后端实体字段为 `private boolean isKey`，Lombok 生成 getter `isKey()`，
- * Jackson 去掉 `is` 前缀后属性名即为 `key`（写类型前已核对实体与 S4.2 约定）。
+ * 主键标志的 JSON 字段名是 **`key`**，不是 `isKey`：后端实体字段为 `private boolean isKey`，
+ * Lombok 生成 getter `isKey()`，Jackson 去掉 `is` 前缀后属性名即为 `key`。
  */
 export interface ConfigField {
     id?: number | string
@@ -72,8 +72,6 @@ export interface DefinitionQuery {
     /** 关键词（后端按 code/name/keyword contains 过滤） */
     keyword?: string
 }
-
-import {map} from 'lodash'
 
 export const EMPTY_FIELD_OPTIONS: readonly ConfigFieldOption[] = Object.freeze([])
 

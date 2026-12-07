@@ -13,26 +13,18 @@
  * | list_tasks | `*` | READ | BACKEND |
  * | get_workspace_state | `*` | READ | BACKEND |
  * | check_job_status | `page:tasks`, `task:*` | READ | BACKEND |
- * | create_task | `*` | WRITE | BACKEND |
+ * | read_tool_result | `*` | READ | BACKEND |
+ * | create_task | `*` | DANGER | BACKEND |
  * | download_export_files | `task:EXPORT/EXPORT` | READ | FRONTEND |
  * | navigate_to | `*` | READ | FRONTEND |
  * | generative_form | `*` | READ | FRONTEND |
  *
- * 在线导出文件编辑器（`open_export_file_editor`）与 AI 表格工具（读 5 / 写 3 + 撤销 1）已退出
- * AI 注册与披露：人工 SpreadGrid、人工编辑与下载不受影响。
+ * 在线导出文件编辑器、AI 表格工具与导入启动工具（`start_precheck` / `start_import` / `start_publish`）
+ * 均已退出 AI 注册与披露，模型不可见；人工 SpreadGrid、人工编辑与下载不受影响。
  *
- * 导入任务的三个启动工具（`start_precheck` / `start_import` / `start_publish`）已退出 AI 注册与披露；
- * 它们只作为通用作业类型扩展点保留在 `AiToolNames` / `ConfirmTool`，模型不可见。
- *
- * 两处**已过期的旧口径**（勿再沿用）：① 四个 `start_*` 曾标 WRITE/BACKEND 且不进确认门，
- * S4.4e 裁决⑥ 已全部升为 `DANGER`（执行前挂起、前端渲染确认卡片，FR-5.3）；
- * ② `download_export_files` 曾被写成"唯一两个 FRONTEND 工具"之一；后续 `navigate_to` 与
- * `generative_form` 也是 FRONTEND（前端接入在 `stores/ai.ts` 对 `frontend_tool_request` 特判 +
- * AiPanel 的 `FormRenderer` 渲染）。在线导出文件编辑器与 AI 表格工具已整体退场。
- * ③ 模型代选与步骤推进工具已删除：选择经 GF 卡提交并由后端 `TaskService.selectDefs` 写入，
- * 人工 `nextStep`/`goStep`/`selectDefs` 保留。导出筛选值只在启动确认卡中编辑并冻结；
- * 人围栏是下游 `start_export` 的 DANGER 确认卡。
- * 增量执行兜底（DC-14 T1）：越 scope 的调用即使被上游发起，后端也会拦截并回灌结构化错误
+ * 选择经 GF 卡提交并由后端 `TaskService.selectDefs` 写入；导出筛选值只在启动确认卡中编辑并冻结，
+ * 下游 `start_export` 的 DANGER 确认卡是人工围栏。
+ * 增量执行兜底：越 scope 的调用即使被上游发起，后端也会拦截并回灌结构化错误
  * （帧里 `tool_result.status=BLOCKED`）。
  */
 
@@ -78,8 +70,8 @@ export interface FrontendToolDescriptor {
 export type FrontendToolName = 'download_export_files'
 
 /**
- * 交接型前端工具的帧路由集合（当前 AI 工具集已无生产者；保留为未来重新登记时的扩展点，
- * 不参与 `@Tool` / `ALL` / YAML / 前端工具描述披露）。
+ * 交接型前端工具的帧路由集合：用于识别历史/在途 `ui_request_upload` 帧，
+ * 不参与 `@Tool` / `ALL` / YAML / 前端工具描述披露。
  */
 export const UI_HANDOFF_TOOLS: ReadonlySet<string> = new Set<string>(['ui_request_upload'])
 

@@ -90,9 +90,7 @@ export interface ProgressView {
 /**
  * 行级进度 → 展示文案。
  *
- * 规格口径：total 未知（后端约定 -1）→ 显示"处理中"，不显示百分比。
- * 实测提醒：当前后端（S4.1~S4.3）未出现 total=-1 的产出点（grep 无命中），
- * 此处为按规格做的容错实现，见证据文档【待裁决】。
+ * total <= 0 表示总量未知（后端约定 -1）：只显示"处理中"，不显示百分比。
  */
 export function formatJobProgress(progress: number, total: number): ProgressView {
   if (total <= 0) {

@@ -31353,6 +31353,97 @@
           "reason": "K3 顶部最终复核 APPROVED，HostForm 测试身份作用域 B07-1 已闭合；DeepSeek 复审通过；7 个新增分支测试与原证据沿用、未重跑，ConfirmGateArmTest 身份前置 ERROR 保留；backend test-compile exit 0；真实 Redis/SSE/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1f07db6f1f372d25a8a687f5112fbb4204eec0fc6d1d8d1f16b5417e27363108",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核前端 B03 的 7 个类型文件：ai.ts 合并重复的 AiChatParams/AiChatRequest/AiHealth 声明，字段逐项一致；condition.ts 删除 OperatorOption.label/@deprecated 并同步 operatorOption 参数与调用点，operatorsForFieldType 集合/顺序/needsValue/BETWEEN 未变；definition.ts 把 lodash map import 移至头部，parseFieldOptions 空值/非数组/非法 JSON 仍返回共享空常量；sse.ts 删除无消费者的 TaskEventType/JobDonePayload/JobProgressPayload/TaskEventFrame，16 类 AI 帧与 seqIdentityOf/frameSeq/compareSeq/maxSeq 未变；job.ts/data.ts 仅注释；tools.ts 修正工具表与 UI_HANDOFF_TOOLS 注释，类型/常量未动。F07 明确未关闭，buildQueryCondition 保留并交 B09 原子接线，未擅自删除。最终集成后 frontend npm run build exit 0；DeepSeek/K3 均最终 APPROVED；真实浏览器/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:04:52+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "删除 frontend/src/types/sse.ts 的 TaskEventType、JobDonePayload、JobProgressPayload、TaskEventFrame 死类型簇。",
+          "reason": "B02 已删除唯一 openTaskEvents client，四类型在 frontend/src 无残留消费者。",
+          "impact": "任务事件类型导出面消失；16 类 AI SSE 帧类型、序号身份/比较与 BigInt 语义未变。"
+        },
+        {
+          "change": "合并 ai.ts 中重复的 AiChatParams/AiChatRequest/AiHealth 声明，并删除 OperatorOption.label 与 @deprecated 注释，operatorOption 参数改为 value、needsValue、range?、labelCode?。",
+          "reason": "消除重复 interface 与死 label 字段；UI 只读 value 与 labelCode。",
+          "impact": "AiChatRequest/AiHealth 字段逐项不变；OperatorOption 类型收窄，ENUM/REFERENCE 的 inMulti/containsText 等操作符与顺序未变；所有调用点同步。"
+        },
+        {
+          "change": "F07 保持未关闭：buildQueryCondition 保留，仅强化 buildConditionOutcome 三态分派注释。",
+          "reason": "唯一正确入口与 invalid 阻断约束需与 B09 页面接线原子集成，B03 不单方面改行为。",
+          "impact": "buildQueryCondition 签名与行为未变；invalid 阻断查询、cleared 才无条件的既有语义保留；B09 必须接线后才能关闭 F07。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 AiChatParams 合并、AiChatRequest/AiHealth 单一声明与字段逐项一致；历史/压缩注释归属正确，ChatMessage.parts、reasoning/toolRuns/pendingCall 与 Long 字符串口径未变。"
+        },
+        {
+          "path": "frontend/src/types/condition.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 OperatorOption 仅保留 value/labelCode/needsValue/range，operatorOption 参数与调用同步，operatorsForFieldType 操作符集合/顺序/needsValue/BETWEEN 未错位；buildQueryCondition 保留，F07 交 B09。"
+        },
+        {
+          "path": "frontend/src/types/data.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除 DataQuery.conditions 注释过程编号；conditions?: string 与分页/范围参数未变。"
+        },
+        {
+          "path": "frontend/src/types/definition.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 lodash map import 移至头部且无重复；parseFieldOptions 行为不变；ConfigField 字段名与 optionsJson 类型未改，仅清理注释。"
+        },
+        {
+          "path": "frontend/src/types/job.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅更新 total<=0 展示规则注释；JobType 联合、进度计算与返回类型未变。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 TaskEvent 死类型簇及头注引用；SseFrameTypes 仍 16 项，seqIdentityOf/frameSeq/compareSeq/maxSeq 的十进制字符串身份与 BigInt 比较未变。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅修正工具全集表与 UI_HANDOFF_TOOLS 注释；ToolRiskLevel/ToolChannel/FrontendToolName/FRONTEND_TOOLS/UiEvent/UI_EVENT_TYPES/动作上限未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增/升级依赖；lodash 为项目既有依赖，本次仅把 map import 移到文件头部，无第二套工具库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为前端 TypeScript，无 Java 源码、record、Lombok 或方法规模变化；按要求未执行 IDEA Reformat。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常或对外错误文案；仅类型声明/注释与死类型删除。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "类型契约变化已核对 UI 消费者：OperatorOption 只读 value/labelCode；F07 未关闭并交 B09 接线；未改用户可见文案或卡片行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 帧类型仍 16 项、seq 身份/比较/裁剪语义未变；删除的是无消费者的任务 EventSource 类型；未改 Redis/并发/API 协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "seq 仍以十进制字符串身份、BigInt 仅比较，未改 UTF-8 解码、帧边界、代理对/字素或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均最终 APPROVED；7 文件 diff 与报告一致；集成后 frontend npm run build exit 0；真实浏览器/E2E/vitest NOT_RUN，未写成通过。"
+        }
+      }
     }
   ]
 }

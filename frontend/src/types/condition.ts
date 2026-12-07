@@ -74,15 +74,12 @@ export interface FieldQueryCondition {
 /**
  * 操作符选项（**i18n code** + 需要值的形态）。
  *
- * <p>UI 只用 `labelCode`（`t(labelCode)`，词条在 `conditions.op.*`）；
- * `label` 保留为**送模型/诊断**的中文名（C5 红线：送模型的串不随 UI 语言变），界面不得再直接用它。
+ * <p>UI 只用 `labelCode`（`t(labelCode)`，词条在 `conditions.op.*`）。
  */
 export interface OperatorOption {
     value: DraftOperator
     /** 界面标签的 i18n code（`conditions.op.*`）—— 组件用 `t(labelCode)` 渲染 */
     labelCode: string
-    /** @deprecated 中文名（送模型/诊断用）；界面请用 {@link OperatorOption.labelCode} */
-    label: string
     /** 是否需要用户填值（EMPTY/NOT_EMPTY 不需要） */
     needsValue: boolean
     /** 是否双值（BETWEEN） */
@@ -91,10 +88,9 @@ export interface OperatorOption {
 
 const OP_NEEDS_NO_VALUE: readonly ConditionOperator[] = ['EMPTY', 'NOT_EMPTY']
 
-/** 操作符选项装配（`labelCode` 与中文名同源，避免两套表漂移）。 */
+/** 操作符选项装配（`labelCode` 的唯一来源，避免两套表漂移）。 */
 function operatorOption(
     value: DraftOperator,
-    label: string,
     needsValue: boolean,
     range?: boolean,
     labelCode?: string
@@ -102,7 +98,6 @@ function operatorOption(
     return {
         value,
         labelCode: labelCode ?? operatorLabelCode(value),
-        label,
         needsValue,
         ...(range ? {range: true} : {})
     }
@@ -114,38 +109,38 @@ export function operatorsForFieldType(type: FieldType): OperatorOption[] {
         case 'NUMBER':
         case 'DATE':
             return [
-                operatorOption('EQ', '等于', true),
-                operatorOption('NE', '不等于', true),
-                operatorOption('BETWEEN', '介于', true, true),
-                operatorOption('GT', '大于', true),
-                operatorOption('GTE', '大于等于', true),
-                operatorOption('LT', '小于', true),
-                operatorOption('LTE', '小于等于', true)
+                operatorOption('EQ', true),
+                operatorOption('NE', true),
+                operatorOption('BETWEEN', true, true),
+                operatorOption('GT', true),
+                operatorOption('GTE', true),
+                operatorOption('LT', true),
+                operatorOption('LTE', true)
             ]
         case 'ENUM':
         case 'REFERENCE':
             // 枚举/引用面的 IN 与 CONTAINS 语义不同（多选命中 vs 文本包含），下拉标签必须消歧：
             // 用本类型专属词条（`conditions.op.inMulti` / `containsText`），摘要仍用中性的 `conditions.op.in/contains`。
             return [
-                operatorOption('EQ', '等于', true),
-                operatorOption('NE', '不等于', true),
-                operatorOption('IN', '包含于（多选）', true, false, 'conditions.op.inMulti'),
-                operatorOption('CONTAINS', '包含文本', true, false, 'conditions.op.containsText')
+                operatorOption('EQ', true),
+                operatorOption('NE', true),
+                operatorOption('IN', true, false, 'conditions.op.inMulti'),
+                operatorOption('CONTAINS', true, false, 'conditions.op.containsText')
             ]
         case 'BOOLEAN':
             return [
-                operatorOption('EQ', '等于', true),
-                operatorOption('NE', '不等于', true)
+                operatorOption('EQ', true),
+                operatorOption('NE', true)
             ]
         case 'STRING':
         default:
             return [
-                operatorOption('EQ', '等于', true),
-                operatorOption('NE', '不等于', true),
-                operatorOption('CONTAINS', '包含', true),
-                operatorOption('STARTS_WITH', '以…开头', true),
-                operatorOption('EMPTY', '为空', false),
-                operatorOption('NOT_EMPTY', '不为空', false)
+                operatorOption('EQ', true),
+                operatorOption('NE', true),
+                operatorOption('CONTAINS', true),
+                operatorOption('STARTS_WITH', true),
+                operatorOption('EMPTY', false),
+                operatorOption('NOT_EMPTY', false)
             ]
     }
 }
@@ -300,8 +295,9 @@ export function buildConditionOutcome(model: ConditionDraftModel): ConditionBuil
 /**
  * 兼容入口：`invalid` 与 `cleared` 都返回 null。
  *
- * **不得**把 null 直接当"无条件 = 全部数据"：要区分"非法空输入"和"显式清空"必须看
- * {@link buildConditionOutcome}。
+ * <p>**唯一正确的查询分派入口是 {@link buildConditionOutcome}**：调用方先看 `status`，
+ * `invalid` 必须展示/保留 `issues` 并阻断本次查询；只有 `cleared` 才表示"无条件 = 全部数据"。
+ * 本函数不得用于新查询，也不得把 null 当"无条件"；删除需与页面分派接线同集成。
  */
 export function buildQueryCondition(model: ConditionDraftModel): FieldQueryCondition | null {
     return buildConditionOutcome(model).condition
