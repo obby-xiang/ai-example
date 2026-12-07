@@ -480,6 +480,47 @@ class ExportStartFormTest {
     }
 
     @Test
+    void submittedSelectionClearsContinuationCandidatesAndPendingFlag() {
+        Task task = exportTaskAtSelectDefs();
+        task.setItems(List.of());
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, task, null);
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY"))).thenAnswer(invocation -> {
+            TaskItem item = new TaskItem();
+            item.setDefCode("CURRENCY");
+            item.setStatus("READY");
+            task.setItems(List.of(item));
+            return task;
+        });
+        when(taskService.findById(TASK_ID)).thenReturn(task);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
+        stubHostParking();
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of("CURRENCY", "ROLE"), false, false).toMap());
+        extra.put(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES, List.of("CURRENCY", "ROLE"));
+        extra.put(RunContextRefresher.EXTRA_CREATE_TASK_TASK_ID, String.valueOf(TASK_ID));
+        extra.put(RunContextRefresher.EXTRA_CREATE_TASK_SELECTION_UPDATE, true);
+        extra.put(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS, "{\"fields\":[]}");
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", extra);
+
+        ExportStartForm.ParkResult result = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        ArgumentCaptor<RunSnapshot> saved = ArgumentCaptor.forClass(RunSnapshot.class);
+        verify(this.store).save(saved.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> savedExtra = (Map<String, Object>) saved.getValue().getContext().get("extra");
+        assertThat(savedExtra).doesNotContainKeys(
+                RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES,
+                RunContextRefresher.EXTRA_CREATE_TASK_TASK_ID,
+                RunContextRefresher.EXTRA_CREATE_TASK_SELECTION_UPDATE,
+                RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+    }
+
+    @Test
     void emptySubmittedSelectionDoesNotSaveOrPark() {
         TaskService taskService = mock(TaskService.class);
         ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),

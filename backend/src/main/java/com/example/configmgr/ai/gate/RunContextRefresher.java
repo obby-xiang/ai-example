@@ -16,6 +16,7 @@ import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
@@ -26,7 +27,9 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 
@@ -105,6 +108,12 @@ public class RunContextRefresher {
      * 随 run 快照的 context extra 存储，不新增独立存储。
      */
     public static final String EXTRA_CREATE_TASK_CONDITIONS = "createTaskConditions";
+
+    /**
+     * 显式续接带来新 defCodes：选择卡预填用候选覆盖旧持久化集合，用户提交后清除。
+     */
+    public static final String EXTRA_CREATE_TASK_SELECTION_UPDATE =
+            TaskSlotResolver.CREATE_TASK_SELECTION_UPDATE_KEY;
 
     private final TaskService taskService;
 
@@ -257,11 +266,11 @@ public class RunContextRefresher {
         applyCreateTaskDefCodes(base, settled, task);
         bindCreateTaskConditions(base, settled);
         try {
-            persistExportFilterDraft(runId, settled);
+            persistExportFilterDraft(runId, settled, task);
         } catch (RuntimeException ex) {
             throw markExportFilterDraftWriteFailure(runId, base, ex);
         }
-        persistCreateTaskDraft(runId, taskId, settled);
+        persistCreateTaskDraft(runId, task, settled);
         if (openWizard(settled.getArguments()) && (StringUtils.isBlank(base.getPage()))) {
             applyPage(base, pageOf(task.getType()));
         }
@@ -284,20 +293,44 @@ public class RunContextRefresher {
      * 供 {@code TaskSlotResolver}/表单放行判定当作"已知配置"使用。
      *
      * <p><b>不落任务条目</b>：条目由宿主配置选择卡提交后经 {@code TaskService.selectDefs} 保存
-     * （创建≠选配置项）。未传 {@code defCodes} 时这里什么都不写，宿主仍只弹一次配置表。
+     * （创建≠选配置项）。{@code defCodes} 缺失/null = 未修改；显式数组（含空数组）是用户给出的
+     * 最终集合，空数组也必须写成 0 勾选的显式候选，不能回落默认全选。
      */
     private static void applyCreateTaskDefCodes(AiContext base, PendingToolCall settled, Task task) {
-        List<String> defCodes = defCodesOf(parse(settled.getArguments()));
-        if (defCodes.isEmpty()) {
+        List<String> requested = defCodesOrNull(parse(settled.getArguments()));
+        List<String> defCodes = TaskService.continuationDefCodes(task, requested);
+        if (defCodes.isEmpty() && requested == null) {
             return;
         }
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_CREATE_TASK_DEF_CODES, defCodes);
-        // 候选只在任务尚未首次持久化时生效；已保存草稿（含显式空）优先，不得被候选覆盖。
-        if (!TaskSlotResolver.hasPersistedSelection(task)) {
-            extra.put(TaskSlots.EXTRA_KEY, new TaskSlots(base.getTaskType(), defCodes).toMap());
+        boolean selectionUpdate = isContinuation(settled, task.getId())
+                && requested != null
+                && (defCodes.isEmpty() || !defCodes.equals(TaskSlotResolver.savedDefCodes(task)));
+        if (selectionUpdate) {
+            // 续接的 defCodes 是用户期望的最终集合：选择卡精确预填，提交后写回任务。
+            // 显式空集也必须 0 勾选（selectionInitialized=true），不能回落成默认全选。
+            extra.put(EXTRA_CREATE_TASK_SELECTION_UPDATE, true);
+            extra.put(TaskSlots.EXTRA_KEY,
+                    new TaskSlots(base.getTaskType(), defCodes, false, defCodes.isEmpty()).toMap());
+        } else {
+            extra.remove(EXTRA_CREATE_TASK_SELECTION_UPDATE);
+            // 新任务尚未首次持久化时才用候选；续接无修改时仍以任务最新集合为权威。
+            if (!TaskSlotResolver.hasPersistedSelection(task)) {
+                extra.put(TaskSlots.EXTRA_KEY, new TaskSlots(base.getTaskType(), defCodes).toMap());
+            }
         }
         base.setExtra(extra);
+    }
+
+    /**
+     * 本次 create_task 的显式续接目标是否就是该任务。
+     */
+    private static boolean isContinuation(PendingToolCall settled, long taskId) {
+        JsonNode args = parse(settled.getArguments());
+        Long continuationTaskId = args == null ? null
+                : JsonValues.longValueExact(args.get("continuationOfTaskId"));
+        return continuationTaskId != null && continuationTaskId == taskId;
     }
 
     /**
@@ -317,31 +350,107 @@ public class RunContextRefresher {
     /**
      * 创建阶段的条件只用于预填：按固定 schema 宽松重建草案，解析失败按无条件处理，
      * 不因条件形状或取值不可用阻断创建后的筛选卡。
+     *
+     * <p>续接先读任务最新条目与当前 run 草案，再把本次条件合并进去；只覆盖本次明确给出的
+     * 配置项条件，其他已有条目的条件保留，不用旧 run 快照。
      */
-    private void persistExportFilterDraft(String runId, PendingToolCall settled) {
+    private void persistExportFilterDraft(String runId, PendingToolCall settled, Task task) {
         JsonNode args = parse(settled.getArguments());
         JsonNode conditions = args == null ? null : args.get("conditions");
         if (conditions == null || conditions.isNull()) {
             return;
         }
-        List<String> defCodes = defCodesOf(args);
-        if (!conditions.isObject() || conditions.isEmpty()) {
-            writeExportFilterDraft(runId, emptyDraftItems(defCodes));
+        List<String> defCodes = TaskService.continuationDefCodes(task, defCodesOrNull(args));
+        if (defCodes.isEmpty()) {
+            // 显式空候选也要清掉当前 run 草案，避免重新勾选同一配置后旧字段/公共计税单元复活。
+            writeExportFilterDraft(runId, List.of());
             return;
         }
-        if (this.exportFilterConditionValidator == null) {
-            throw new IllegalStateException("Export filter validation is unavailable");
-        }
-        writeExportFilterDraft(runId,
-                this.exportFilterConditionValidator.buildDraftItems(defCodes, conditions));
+        List<ExportJobInput.Item> items = mergedDraftItems(runId, task, defCodes, conditions);
+        writeExportFilterDraft(runId, items);
     }
 
-    private static List<ExportJobInput.Item> emptyDraftItems(List<String> defCodes) {
-        List<ExportJobInput.Item> items = new ArrayList<>();
+    private List<ExportJobInput.Item> mergedDraftItems(String runId, Task task, List<String> defCodes,
+                                                       JsonNode conditions) {
+        Map<String, Map<String, Object>> conditionsByCode = new LinkedHashMap<>();
+        for (TaskItem item : ObjectUtils.defaultIfNull(task.getItems(), List.<TaskItem>of())) {
+            if (item != null && StringUtils.isNotBlank(item.getDefCode())) {
+                conditionsByCode.put(item.getDefCode(), Map.of());
+            }
+        }
+        ExportFilterDraftStore.Draft current = readExportFilterDraft(runId);
+        if (current != null) {
+            for (ExportJobInput.Item item : current.items()) {
+                if (item != null) {
+                    conditionsByCode.put(item.defCode(), item.conditions());
+                }
+            }
+        }
+        if (!conditions.isObject() || conditions.isEmpty()) {
+            for (String defCode : defCodes) {
+                conditionsByCode.put(defCode, Map.of());
+            }
+        } else {
+            if (this.exportFilterConditionValidator == null) {
+                throw new IllegalStateException("Export filter validation is unavailable");
+            }
+            Set<String> named = namedDefCodes(conditions);
+            Map<String, Map<String, Object>> built = new LinkedHashMap<>();
+            for (ExportJobInput.Item item : this.exportFilterConditionValidator.buildDraftItems(defCodes, conditions)) {
+                if (item != null) {
+                    built.put(item.defCode(), item.conditions());
+                }
+            }
+            for (String defCode : defCodes) {
+                Map<String, Object> existing = conditionsByCode.getOrDefault(defCode, Map.of());
+                Map<String, Object> target = built.getOrDefault(defCode, Map.of());
+                if (named.contains(defCode)) {
+                    conditionsByCode.put(defCode, target);
+                } else {
+                    Map<String, Object> merged = new LinkedHashMap<>(existing);
+                    merged.putAll(target);
+                    conditionsByCode.put(defCode, merged);
+                }
+            }
+        }
+        List<ExportJobInput.Item> items = new ArrayList<>(defCodes.size());
         for (String defCode : defCodes) {
-            items.add(new ExportJobInput.Item(defCode, Map.of()));
+            items.add(new ExportJobInput.Item(defCode, conditionsByCode.getOrDefault(defCode, Map.of())));
         }
         return items;
+    }
+
+    /**
+     * 本次条件明确点名的配置项：只有这些配置整体替换条件；未点名配置保留已有条件，
+     * 公共字段条目按合并方式叠加，不清掉其他字段。
+     */
+    private static Set<String> namedDefCodes(JsonNode conditions) {
+        Set<String> named = new LinkedHashSet<>();
+        if (conditions == null || !conditions.isObject() || conditions.isEmpty()) {
+            return named;
+        }
+        JsonNode fields = conditions.get("fields");
+        if (fields == null || !fields.isArray()) {
+            return named;
+        }
+        for (JsonNode entry : fields) {
+            if (entry == null || !entry.isObject()) {
+                continue;
+            }
+            String owner = text(entry.get("defCode"));
+            if (owner != null) {
+                named.add(owner);
+            }
+        }
+        return named;
+    }
+
+    private ExportFilterDraftStore.Draft readExportFilterDraft(String runId) {
+        RunStore.SnapshotOwner owner = this.runStore.snapshotOwner(runId);
+        if (owner.state() != RunStore.SnapshotOwner.State.ATTRIBUTED || StringUtils.isBlank(owner.sessionId())) {
+            throw new IllegalStateException("Cannot resolve the current session for the export filter draft");
+        }
+        return this.exportFilterDraftStore.read(owner.sessionId(), runId);
     }
 
     private void writeExportFilterDraft(String runId, List<ExportJobInput.Item> items) {
@@ -384,20 +493,21 @@ public class RunContextRefresher {
     /**
      * 配置项候选按会话与任务号保存，供后续轮次预选；筛选条件只进入当前 run 的导出草案。
      */
-    private void persistCreateTaskDraft(String runId, Long taskId, PendingToolCall settled) {
+    private void persistCreateTaskDraft(String runId, Task task, PendingToolCall settled) {
         CreateTaskDraftStore store = this.draftStore;
-        if (store == null || runId == null || taskId == null) {
+        if (store == null || runId == null || task == null || task.getId() == null) {
             return;
         }
-        List<String> defCodes = defCodesOf(parse(settled.getArguments()));
+        List<String> defCodes = TaskService.continuationDefCodes(task, defCodesOrNull(parse(settled.getArguments())));
         if (defCodes.isEmpty()) {
             return;
         }
         try {
-            store.save(runId, taskId, defCodes);
+            store.save(runId, task.getId(), defCodes);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("run-context-create-task-draft")) {
-                log.warn("create_task definition candidates could not be written to the session draft taskId={}", taskId, ex);
+                log.warn("create_task definition candidates could not be written to the session draft taskId={}",
+                        task.getId(), ex);
             }
         }
     }
@@ -459,6 +569,7 @@ public class RunContextRefresher {
         extra.remove(EXTRA_CREATE_TASK_TASK_ID);
         extra.remove(EXTRA_CREATE_TASK_RUN_ID);
         extra.remove(EXTRA_CREATE_TASK_CONDITIONS);
+        extra.remove(EXTRA_CREATE_TASK_SELECTION_UPDATE);
         extra.remove(EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED);
     }
 
@@ -541,6 +652,23 @@ public class RunContextRefresher {
             return true;
         }
         return raw.isBoolean() && raw.asBoolean();
+    }
+
+    /**
+     * {@code defCodes} 的三态：缺失/null = 未修改；数组（含空数组）= 用户给出的最终集合。
+     */
+    private static List<String> defCodesOrNull(JsonNode args) {
+        if (args == null || !args.has("defCodes")) {
+            return null;
+        }
+        JsonNode raw = args.get("defCodes");
+        if (raw == null || raw.isNull()) {
+            return null;
+        }
+        if (!raw.isArray()) {
+            return List.of();
+        }
+        return defCodesOf(args);
     }
 
     private static List<String> defCodesOf(JsonNode args) {

@@ -16735,6 +16735,117 @@
           "reason": "K3 agent-1499 Spec ✅/质量 Approved；Important 用例真实 RED→GREEN，2 个空集用例复跑 PASS，4 个边界方法为表征 PASS，全部逐单方法执行，最终 -DskipTests test-compile 通过，5 个生产 Java IDEA Reformat ok；workspaceStateHintsWhenNoTask 基线红与 @Nested Tests run 0 记为 NOT_RUN，真实模型 Chromium 回归 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:27612460a8305a4d760cab87c4fd6aacb4cc376f4c55aec075116065f3244922",
+      "status": "reviewed",
+      "reason": "create_task 新建/续接契约最终交付：逐文件逐 hunk 复核 7 个生产 Java、tools.yaml 与 2 个 locale；默认 NEW、显式 continuationOfTaskId 续接、defCodes 最终集合、conditions 点名配置整体替换/未点名保留、空候选清空草案、每 run key 映射与 NEW 必传均由 preflight 强制。K3 agent-1507 Spec ✅/Approved；相关单方法 RED→GREEN/回归通过，7 个生产 Java 的 IDEA Reformat 均 ok，-DskipTests test-compile 通过；前端因 locale 变更使用主仓 node_modules junction 执行 npm run build 通过；真实模型 Chromium 回归 NOT_RUN。用户续接裁决已写入规格变化。",
+      "reviewedAt": "2026-12-07T12:17:40+08:00",
+      "reviewer": "K3 agent-1507 独立复核（Spec ✅ / Approved）",
+      "specChanges": [
+        {
+          "change": "create_task 默认 NEW，只有显式 continuationOfTaskId 才续接当前 ACTIVE EXPORT 任务",
+          "reason": "用户续接裁决覆盖此前 fail-closed 建议：正常内容差异不得拒绝，必须刷新最新草稿并通过双卡更新继续。",
+          "impact": "不传 taskId 绝不复用；显式续接只允许当前上下文同类型未完成 EXPORT 任务，其他目标阻断。"
+        },
+        {
+          "change": "续接 defCodes 表示用户期望的最终完整集合，支持 ADD/REMOVE/REPLACE；显式空数组为空候选",
+          "reason": "不能再用并集或标题身份；模型必须先读最新任务计算最终集合。",
+          "impact": "选择卡精确预填；空候选 0 勾且提交禁用，不保存空、不进筛选，重新勾选后旧普通字段/公共计税单元不复活。"
+        },
+        {
+          "change": "续接 conditions 三态：null 不改、{} 清空全部、非空按点名 defCode 整体替换，未点名保留",
+          "reason": "避免误清其他配置，同时允许用户完整替换某一配置的条件。",
+          "impact": "公共字段按合并叠加；被省略字段视为删除；筛选草案按当前 run 与最新任务合并。"
+        },
+        {
+          "change": "aiCreateRuns 改为 run→key 对象并逐 run 比较；NEW 的 defCodes/conditions 由 preflight 强制",
+          "reason": "跨 run 续接不能只比较最后一次 key；续接可省略，NEW 仍必须显式传 defCodes/conditions。",
+          "impact": "同 run 同 key 复用、异 key 冲突；交错 run 各自保留 key；不新增数据库/Redis 键，不兼容旧 list 格式。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核选择提交后清除 createTask 候选、任务号、runId、selectionUpdate 与 conditions，保留任务选择权威与双卡链路。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 defCodes 三态、显式空候选写空草案、条件点名替换/未点名保留/公共字段合并、run 级候选与 pending 标记。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 NEW 必传 defCodes/conditions、续接显式目标边界、最终集合摘要、空候选摘要与 target 仅保留 taskId。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 NEW 必传、续接可省略、defCodes 最终集合与 conditions 三态文案；未新增意图识别或关键字分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核续接 pending 候选覆盖已持久化选择、空终集 selectionInitialized=true、无 pending 时仍以任务选择为权威。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 continuationOfTaskId 参数、执行侧当前任务核验、默认 NEW 回执与工具描述/参数 required 收敛。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核续接资格、显式目标优先于 inRun、aiCreateRuns run→key 映射、同 run 同/异 key 与跨 run 交错语义；旧 list 失败关闭。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "逐 hunk 复核 version 2026-12-07.3 与 create_task NEW 必传、续接可省略、defCodes 最终集合、conditions 三态文案一致。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "仅改 createTaskConsequence.EXPORT 为通用“Exporting does not start yet.”，避免续接时“仅创建任务”矛盾。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "仅改 createTaskConsequence.EXPORT 为通用“不会立即开始导出。”，与 en-US 和续接语义一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖；前端 build 复用主仓现有 node_modules junction，未安装依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "7 个生产 Java 已逐 hunk 复核，方法/Javadoc/花括号与集合判空符合现有风格；7 个生产 Java 的 IDEA Reformat 均 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "aiCreateRuns 非对象/非法条目按 TASK_SETTINGS_UNREADABLE 失败关闭，续接目标非法按 TARGET_INVALID 阻断，未新增静默降级或吞错。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "空候选 0 勾且提交禁用，不保存空、不进筛选；正常更新仍走选择卡/筛选卡，用户提交后继续，不直接启动导出。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "aiCreateRuns 在既有 task settings 内改 run→key，不新增数据库/Redis 键；任务行锁与同 run 幂等保留，交错 run 各自比较 key。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 字素截断、SSE 编解码或流式解析；本次只涉及任务契约、草稿合并与 locale 文案。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1507 Spec ✅/Approved；相关单方法 RED→GREEN/回归通过，-DskipTests test-compile 通过，7 个生产 Java IDEA Reformat ok，前端 npm run build 通过；真实模型 Chromium 回归 NOT_RUN。"
+        }
+      }
     }
   ]
 }

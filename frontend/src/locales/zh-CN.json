@@ -373,7 +373,7 @@
       "irreversible": "确认{action}，执行后无法恢复",
       "ackHint": "请先勾选上方确认项",
       "createTaskConsequence": {
-        "EXPORT": "仅创建任务，不会立即开始导出。"
+        "EXPORT": "不会立即开始导出。"
       },
       "action": {}
     },

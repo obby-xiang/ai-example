@@ -1,4 +1,4 @@
-version: 2026-12-07.1
+version: 2026-12-07.3
 lang: zh
 tools:
   - toolKey: list_config_defs
@@ -42,7 +42,12 @@ tools:
     title: 创建任务
     description: >-
       用户明确要新建导出任务时直接调用 create_task，不以 list_config_defs 或 get_config_def 作为创建前置。
-      固定创建 EXPORT 任务；可选 title、必传 defCodes 数组（未提及配置时显式传 []）；必须显式传 conditions，用户没有提出数据限定时传 conditions={}，缺失或 null 不表示明确全量。
+      默认新建：不因当前页已绑定任务或标题相同而续接；只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号。
+      续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。
+      续接的 defCodes：省略/null=不改配置；显式数组=用户期望的最终完整集合，必须先读最新任务计算，覆盖增/删/改；显式 []=空候选，选择卡 0 勾且提交禁用；不得按并集处理。
+      续接的 conditions：省略/null=不改条件；{}=清空全部；非空时只对明确点名的 defCode 整体替换其完整条件，未点名配置保留；省略字段视为删除。
+      续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。
+      固定创建 EXPORT 任务；NEW 时可选 title、必须显式传 defCodes 数组（未提及配置时显式传 []），必须显式传 conditions（无筛选传 {}）；续接可省略 defCodes/conditions 或传 null 表示不修改。
       defCodes 只放配置编码或名称；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
       先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。
       字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。

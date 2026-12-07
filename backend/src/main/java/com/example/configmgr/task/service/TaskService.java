@@ -25,6 +25,7 @@ import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -46,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -164,13 +166,12 @@ public class TaskService {
     }
 
     /**
-     * 带当前任务槽位的创建：跨 run 继续同一意图时复用槽位任务，不重复创建。
-     * 只有任务仍是 ACTIVE、类型与规范化标题一致、且本身带 AI 创建幂等事实时才可复用；
-     * 手工任务、不同意图与明确的新建仍走原创建路径。
+     * 带显式续接目标的创建：{@code continuationTaskId} 非空才复用当前 EXPORT 任务。
+     * 续接资格只认“任务存在、仍是 ACTIVE、同类型 EXPORT”；标题不参与身份判断。
+     * 目标不成立时抛 {@link ConflictException}（{@code TARGET_INVALID}），绝不回退成新建。
      *
-     * <p>续跑 run 记录在原任务 {@code settings_json.aiCreateRuns}，不改写原始
-     * {@code ai_create_run}/{@code ai_create_key}。任务行锁让跨实例的同槽位续跑串行，
-     * 因而同一续跑 run 的第二个不同意图仍由单轮上限拒绝。
+     * <p>续跑 run→key 记录在原任务 {@code settings_json.aiCreateRuns}，每个 run 独立比较 key；
+     * 不改写原始 {@code ai_create_run}/{@code ai_create_key}。任务行锁让跨实例的同槽位续跑串行。
      */
     public CreateOutcome createIdempotent(Task.TaskType type, String title, String runId, Long continuationTaskId) {
         String normalizedTitle = normalizeCreateName(title);
@@ -200,16 +201,19 @@ public class TaskService {
         if (runToken != null) {
             Optional<Task> inRun = this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(runToken);
             if (inRun.isPresent()) {
+                if (continuationTaskId != null && !inRun.get().getId().equals(continuationTaskId)) {
+                    throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
+                            "Task #" + inRun.get().getId() + " was already created in this turn; "
+                                    + "the explicit continuation target #" + continuationTaskId
+                                    + " cannot reuse it");
+                }
                 return reuseOrConflict(inRun.get(), key, runToken);
             }
-            if (continuationTaskId != null && continuationTaskId > 0L) {
-                Optional<CreateOutcome> continued = continueCurrentTask(type, normalizedTitle, runToken,
-                        continuationTaskId);
-                if (continued.isPresent()) {
-                    return continued.get();
-                }
-            }
-        } else {
+        }
+        if (continuationTaskId != null) {
+            return continueCurrentTask(type, runToken, key, continuationTaskId);
+        }
+        if (runToken == null) {
             Optional<Task> sameKey = this.taskRepository.findFirstByAiCreateKeyOrderByIdAsc(key);
             if (sameKey.isPresent()) {
                 Task existing = sameKey.get();
@@ -241,38 +245,90 @@ public class TaskService {
         return new CreateOutcome(saved, false);
     }
 
-    private Optional<CreateOutcome> continueCurrentTask(Task.TaskType type, String normalizedTitle, String runToken,
-                                                        Long continuationTaskId) {
+    private CreateOutcome continueCurrentTask(Task.TaskType type, String runToken, String key,
+                                              Long continuationTaskId) {
         Optional<Task> found = this.taskRepository.findByIdForUpdate(continuationTaskId);
         if (found.isEmpty()) {
-            return Optional.empty();
+            throw continuationInvalid(continuationTaskId, "does not exist");
         }
         Task existing = found.get();
+        if (!isContinuationEligible(existing, type)) {
+            throw continuationInvalid(continuationTaskId,
+                    existing.getStatus() != Task.TaskStatus.ACTIVE
+                            ? "is " + existing.getStatus()
+                            : "is not an ACTIVE EXPORT task");
+        }
+        if (runToken == null) {
+            return new CreateOutcome(existing, true);
+        }
         Map<String, Object> settings = readSettings(existing);
-        List<String> continuationRuns = continuationRuns(settings, existing.getId());
-        boolean eligible = isContinuationEligible(existing, type, normalizedTitle);
-        if (continuationRuns.contains(runToken)) {
-            if (eligible) {
-                return Optional.of(new CreateOutcome(existing, true));
+        Map<String, String> runKeys = continuationRunKeys(settings, existing.getId());
+        String priorKey = runKeys.get(runToken);
+        if (priorKey != null) {
+            if (priorKey.equals(key)) {
+                log.info("create_task continuation same-run key hit taskId={} runId={}", existing.getId(), runToken);
+                return new CreateOutcome(existing, true);
             }
             throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
-                    "Task #" + existing.getId() + " was already continued in this turn; no task was created. "
-                            + "Use navigate_to to open the existing task, or start a new turn.");
+                    "Task #" + existing.getId() + " was already continued in this turn with a different key; "
+                            + "no task was created or continued");
         }
-        if (!eligible) {
-            return Optional.empty();
-        }
-        continuationRuns.add(runToken);
-        settings.put("aiCreateRuns", continuationRuns);
+        runKeys.put(runToken, key);
+        settings.put("aiCreateRuns", runKeys);
         try {
             existing.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
         } catch (Exception ex) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                     "Could not serialize the task continuation marker", ex);
         }
-        Task saved = this.taskRepository.saveAndFlush(existing);
-        log.info("create_task continuation slot reused taskId={} runId={}", saved.getId(), runToken);
-        return Optional.of(new CreateOutcome(saved, true));
+        existing = this.taskRepository.saveAndFlush(existing);
+        log.info("create_task continuation target reused taskId={} runId={}", existing.getId(), runToken);
+        return new CreateOutcome(existing, true);
+    }
+
+    private static ConflictException continuationInvalid(Long taskId, String reason) {
+        return new ConflictException(ErrorCodes.TARGET_INVALID,
+                "Task #" + taskId + " " + reason + "; no task was created or continued");
+    }
+
+    /**
+     * 显式续接的请求/执行共用资格：任务存在、ACTIVE、同类型 EXPORT。
+     */
+    public static boolean isContinuationEligible(Task task, Task.TaskType type) {
+        return task != null && task.getStatus() == Task.TaskStatus.ACTIVE
+                && task.getType() == Task.TaskType.EXPORT
+                && type == Task.TaskType.EXPORT;
+    }
+
+    /**
+     * 续接的最终配置集合：{@code requestedDefCodes == null} = 未修改，沿用任务最新条目；
+     * 非 null（含空数组）= 用户期望的最终完整集合，按请求精确使用，不做并集。
+     * 只读任务当前值，不读旧 run 快照；不写任务条目。
+     */
+    public static List<String> continuationDefCodes(Task task, List<String> requestedDefCodes) {
+        if (requestedDefCodes == null) {
+            return savedDefCodes(task);
+        }
+        LinkedHashSet<String> finalCodes = new LinkedHashSet<>();
+        for (String code : requestedDefCodes) {
+            if (StringUtils.isNotBlank(code)) {
+                finalCodes.add(code);
+            }
+        }
+        return List.copyOf(finalCodes);
+    }
+
+    private static List<String> savedDefCodes(Task task) {
+        if (task == null) {
+            return List.of();
+        }
+        List<String> codes = new ArrayList<>();
+        for (TaskItem item : CollectionUtils.emptyIfNull(task.getItems())) {
+            if (item != null && StringUtils.isNotBlank(item.getDefCode())) {
+                codes.add(item.getDefCode());
+            }
+        }
+        return List.copyOf(codes);
     }
 
     public static String effectiveCreateTitle(Task.TaskType type, String title) {
@@ -286,19 +342,6 @@ public class TaskService {
             return "导入任务";
         }
         return "未命名任务";
-    }
-
-    /**
-     * 预检与执行共用的续用资格：只有同意图且仍活跃的 AI 创建任务才可续用。
-     */
-    public static boolean isContinuationEligible(Task task, Task.TaskType type, String title) {
-        return task != null && task.getStatus() == Task.TaskStatus.ACTIVE
-                && StringUtils.isNotBlank(task.getAiCreateKey())
-                && isSameCreateIntent(task, type, normalizeCreateName(title));
-    }
-
-    private static boolean isSameCreateIntent(Task task, Task.TaskType type, String normalizedTitle) {
-        return task.getType() == type && normalizeCreateName(task.getTitle()).equals(normalizedTitle);
     }
 
     private Map<String, Object> readSettings(Task task) {
@@ -322,28 +365,31 @@ public class TaskService {
         }
     }
 
-    private static List<String> continuationRuns(Map<String, Object> settings, Long taskId) {
+    /**
+     * {@code aiCreateRuns} 的 run→key 映射：同一任务跨多个 run 续接时，每个 run 各自记住本次 key。
+     * 不用旧 list 格式兼容；旧格式视为不可读，避免“只比较最后一次 key”。
+     */
+    private static Map<String, String> continuationRunKeys(Map<String, Object> settings, Long taskId) {
         Object raw = settings.get("aiCreateRuns");
         if (raw == null) {
-            return new ArrayList<>();
+            return new LinkedHashMap<>();
         }
-        if (!(raw instanceof List<?> values)) {
+        if (!(raw instanceof Map<?, ?> values)) {
             throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
-                    "Task #" + taskId + " has a non-array aiCreateRuns value; "
+                    "Task #" + taskId + " has a non-object aiCreateRuns value; "
                             + "the creation slot cannot be reused safely");
         }
-        List<String> runs = new ArrayList<>();
-        for (Object value : values) {
-            if (!(value instanceof String run) || run.isBlank()) {
+        Map<String, String> runKeys = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : values.entrySet()) {
+            if (!(entry.getKey() instanceof String run) || run.isBlank()
+                    || !(entry.getValue() instanceof String key) || key.isBlank()) {
                 throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
                         "Task #" + taskId + " has an invalid aiCreateRuns entry; "
                                 + "the creation slot cannot be reused safely");
             }
-            if (!runs.contains(run)) {
-                runs.add(run);
-            }
+            runKeys.put(run, key);
         }
-        return runs;
+        return runKeys;
     }
 
     /**

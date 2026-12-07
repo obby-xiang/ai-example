@@ -135,7 +135,8 @@ public class ToolPreflightService {
         CONDITIONS_DECIDED("筛选条件已确认", "Filter conditions confirmed"),
         CREATE_TYPE("任务类型可用", "Task type valid"),
         CREATE_DEF_CODES("配置项可用", "Configuration items valid"),
-        CREATE_CONDITIONS("筛选条件可用", "Filter conditions valid");
+        CREATE_CONDITIONS("筛选条件可用", "Filter conditions valid"),
+        CREATE_CONTINUATION("续接目标可用", "Continuation target valid");
 
         private final String zh;
 
@@ -233,7 +234,7 @@ public class ToolPreflightService {
     /**
      * 检查项里按 Long ID 规范化输出的键（值必须是数学精确整数，见 {@link #argsOf}）。
      */
-    private static final Set<String> ID_ARG_KEYS = Set.of("taskId", "jobId", "workspaceTaskId");
+    private static final Set<String> ID_ARG_KEYS = Set.of("taskId", "jobId", "workspaceTaskId", "continuationOfTaskId");
 
     private final JobService jobService;
 
@@ -626,13 +627,13 @@ public class ToolPreflightService {
      * <li>全部存在 ⇒ 通过，且编码写进 {@code target.defCodes}、{@code CREATE_DEF_CODES.args}、
      *     影响面文案与报告指纹（确认卡上看到的就是被校验过的那一组）；</li>
      * <li>任一不存在/形状非法/校验器缺失 ⇒ <b>预检失败</b>，不进入确认门、不创建（fail-closed）；</li>
-     * <li>未传 {@code defCodes} ⇒ 不产生该项检查（宿主仍只弹一次配置表，行为不变）。</li>
+     * <li>NEW 未传 {@code defCodes} ⇒ <b>预检失败</b>；续接未传 ⇒ 不修改、不产生检查；显式空数组 ⇒ 无候选可校验。</li>
      * </ul>
      * 执行前复核（{@code verifyApprovedReport}）会重跑本方法：批准与执行之间定义被删 ⇒ 指纹变化 ⇒
      * 要求重新确认，不会带着过期候选创建。
      *
      * <p>{@code openWizard} 以省略 = true 归一化后写入 target 与 reportHash，批准与执行看到的是同一份
-     * 自动续接意图；非布尔值按 false 处理，不把未知值当成允许自动续接。
+     * 自动打开意图；非布尔值按 false 处理，不把未知值当成允许自动打开。
      */
     private PreflightReport inspectCreate(String argumentsJson, AiContext context) {
         boolean english = isEnglish();
@@ -641,25 +642,30 @@ public class ToolPreflightService {
         String title = argumentText(argumentsJson, "title");
         boolean typeValid = "EXPORT".equalsIgnoreCase(type) || "IMPORT".equalsIgnoreCase(type);
         Task.TaskType requestedType = typeValid ? Task.TaskType.valueOf(type.trim().toUpperCase(Locale.ROOT)) : null;
-        String effectiveTitle = TaskService.effectiveCreateTitle(requestedType, title);
         target.put("type", typeValid ? type.trim().toUpperCase(Locale.ROOT) : null);
         target.put("title", title);
         target.put("openWizard", RunContextRefresher.openWizard(argumentsJson));
-        Task continuationTask = continuationTask(argumentsJson, context, requestedType, effectiveTitle);
+        ContinuationRequest continuationRequest = continuationRequest(argumentsJson);
+        ContinuationTarget continuation = continuationTarget(continuationRequest, context, requestedType, english);
+        Task continuationTask = continuation.task();
         if (continuationTask != null) {
             target.put("taskId", String.valueOf(continuationTask.getId()));
             target.put("type", continuationTask.getType().name());
             target.put("title", continuationTask.getTitle());
         }
-        List<PreflightReport.Check> checks = new ArrayList<>(2);
+        List<PreflightReport.Check> checks = new ArrayList<>(3);
         checks.add(PreflightReport.check(CheckCode.CREATE_TYPE, typeValid, argsOf("type", type),
                 typeValid ? "" : english
                         ? "Illegal task type: " + type + " (EXPORT / IMPORT only)"
                         : "任务类型不合法：" + type + "（只支持 EXPORT / IMPORT）"));
+        if (continuationRequest.present()) {
+            checks.add(PreflightReport.check(CheckCode.CREATE_CONTINUATION, continuation.failure().isEmpty(),
+                    argsOf("continuationOfTaskId", continuationRequest.taskId()), continuation.failure()));
+        }
 
         DefCodes requested = defCodesOf(argumentsJson);
         List<String> defCodes = requested.codes();
-        PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested, english);
+        PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested, continuationRequest.present(), english);
         if (defCodeCheck != null) {
             if (!defCodes.isEmpty() || requested.invalid()) {
                 target.put("defCodes", defCodes);
@@ -671,11 +677,19 @@ public class ToolPreflightService {
         if (requestedConditions.present()) {
             target.put("conditions", conditionsMap(requestedConditions.node()));
         }
+        if (!continuationRequest.present() && "EXPORT".equalsIgnoreCase(type) && !requestedConditions.present()) {
+            checks.add(PreflightReport.check(CheckCode.CREATE_CONDITIONS, false, argsOf(),
+                    english
+                            ? "NEW EXPORT create_task must pass conditions explicitly (use {} when there is no filter)"
+                            : "NEW 导出任务必须显式传 conditions（无筛选传 {}）"));
+        }
 
+        List<String> summaryDefCodes = continuationTask == null ? defCodes
+                : TaskService.continuationDefCodes(continuationTask, requested.present() ? defCodes : null);
         CreateImpact impact = renderCreateImpact(argumentsJson, type, title, defCodes, requestedConditions,
                 continuationTask, english);
         String configSummary = createConfigSummary(requested, continuationTask, english);
-        String conditionSummary = createConditionSummary(requestedConditions, continuationTask, type, defCodes, english);
+        String conditionSummary = createConditionSummary(requestedConditions, type, summaryDefCodes, english);
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(TOOL_CREATE_TASK, target, checks, impact.fact(), impact.conditionFact(), null);
         return new PreflightReport(pass, target, checks, impact.text(), configSummary, conditionSummary, null,
@@ -746,10 +760,24 @@ public class ToolPreflightService {
                         : english ? "The precheck is stale; run precheck again" : "预检已过期，请重新预检");
     }
 
-    private PreflightReport.Check checkCreateDefCodes(DefCodes requested, boolean english) {
+    private PreflightReport.Check checkCreateDefCodes(DefCodes requested, boolean continuationRequested, boolean english) {
         // 结构化 defCodes：宿主校验通过后才允许成为"已知配置"候选
         List<String> defCodes = requested.codes();
-        if (requested.present() && !requested.invalid()) {
+        if (!requested.present()) {
+            if (continuationRequested) {
+                // 续接省略/null = 不修改配置。
+                return null;
+            }
+            return PreflightReport.check(CheckCode.CREATE_DEF_CODES, false, argsOf("defCodes", "missing"),
+                    english
+                            ? "NEW create_task must pass defCodes explicitly (use [] when none)"
+                            : "NEW 创建任务必须显式传 defCodes（没有配置时传 []）");
+        }
+        if (!requested.invalid() && defCodes.isEmpty()) {
+            // 显式空数组 = 本次没有配置候选（续接时为空候选），没有可校验项。
+            return null;
+        }
+        if (!requested.invalid()) {
             List<String> missing = new ArrayList<>();
             boolean valid = true;
             String detail = "";
@@ -810,10 +838,12 @@ public class ToolPreflightService {
     private CreateImpact renderContinuationImpact(Task task, ConditionView continued, boolean english) {
         String title = task.getTitle();
         String text = english
-                ? "Will reuse " + task.getType() + " task #" + task.getId()
+                ? "Will continue " + task.getType() + " task #" + task.getId()
                 + (StringUtils.isBlank(title) ? "" : " \"" + title.trim() + "\"")
-                : "将复用 " + task.getType() + " 任务 #" + task.getId()
-                + (StringUtils.isBlank(title) ? "" : "「" + title.trim() + "」");
+                + "; configuration or condition differences will be merged into the selection and filter cards"
+                : "将续接 " + task.getType() + " 任务 #" + task.getId()
+                + (StringUtils.isBlank(title) ? "" : "「" + title.trim() + "」")
+                + "；本次配置/条件更新会刷新选择与筛选卡，提交后继续";
         String fact = "continue:" + task.getType() + ":" + task.getId() + ":" + StringUtils.defaultString(title);
         return new CreateImpact(text, fact, continued.fact());
     }
@@ -834,24 +864,31 @@ public class ToolPreflightService {
     }
 
     /**
-     * 创建摘要的配置行：只按实际参数顺序展示编码（名称）；无事实时统一“暂未确定”。
-     * 不推断“全部配置项”，也不读页面选择状态。
+     * 创建摘要的配置行：新建按本次参数，续接展示当前集合与本次最终候选。
+     * 无事实时统一“暂未确定”；不推断“全部配置项”，也不读页面选择状态。
      */
     private String createConfigSummary(DefCodes requested, Task continuationTask, boolean english) {
-        List<String> codes = new ArrayList<>();
-        if (continuationTask != null) {
-            for (TaskItem item : CollectionUtils.emptyIfNull(continuationTask.getItems())) {
-                if (item != null && StringUtils.isNotBlank(item.getDefCode())) {
-                    codes.add(item.getDefCode());
-                }
-            }
-        } else {
-            if (requested.invalid()) {
-                return notDetermined(english);
-            }
-            codes.addAll(requested.codes());
+        if (requested.invalid()) {
+            return notDetermined(english);
         }
-        if (codes.isEmpty()) {
+        List<String> requestedCodes = requested.codes();
+        if (continuationTask == null) {
+            return renderConfigCodes(requestedCodes, english);
+        }
+        List<String> currentCodes = taskDefCodes(continuationTask);
+        String current = renderConfigCodes(currentCodes, english);
+        if (!requested.present()) {
+            return (english ? "Current: " : "当前：") + current;
+        }
+        List<String> candidate = TaskService.continuationDefCodes(continuationTask, requestedCodes);
+        String candidateText = candidate.isEmpty() ? (english ? "(empty)" : "（空）")
+                : renderConfigCodes(candidate, english);
+        return (english ? "Current: " : "当前：") + current
+                + (english ? "; this request: " : "；本次候选：") + candidateText;
+    }
+
+    private String renderConfigCodes(List<String> codes, boolean english) {
+        if (CollectionUtils.isEmpty(codes)) {
             return notDetermined(english);
         }
         List<String> parts = new ArrayList<>(codes.size());
@@ -859,6 +896,16 @@ public class ToolPreflightService {
             parts.add(configSummaryPart(code, english));
         }
         return String.join("、", parts);
+    }
+
+    private static List<String> taskDefCodes(Task task) {
+        List<String> codes = new ArrayList<>();
+        for (TaskItem item : CollectionUtils.emptyIfNull(task.getItems())) {
+            if (item != null && StringUtils.isNotBlank(item.getDefCode())) {
+                codes.add(item.getDefCode());
+            }
+        }
+        return codes;
     }
 
     private String configSummaryPart(String code, boolean english) {
@@ -884,9 +931,9 @@ public class ToolPreflightService {
      * 创建摘要的条件行：只读 {@code {fields:[{fieldCode,operator,value,defCode?}]}} 的展示解析。
      * 不做 normalize、不新增通过/拒绝结论；缺失、空、未知字段/算子或畸形值统一“暂未确定”。
      */
-    private String createConditionSummary(ConditionsRequest requested, Task continuationTask, String type,
+    private String createConditionSummary(ConditionsRequest requested, String type,
                                           List<String> defCodes, boolean english) {
-        if (continuationTask != null || !"EXPORT".equalsIgnoreCase(type) || !requested.present()) {
+        if (!"EXPORT".equalsIgnoreCase(type) || !requested.present()) {
             return notDetermined(english);
         }
         JsonNode node = requested.node();
@@ -1024,19 +1071,87 @@ public class ToolPreflightService {
         return english ? "Not determined" : "暂未确定";
     }
 
-    private Task continuationTask(String argumentsJson, AiContext context, Task.TaskType requestedType,
-                                  String effectiveTitle) {
+    /**
+     * {@code continuationOfTaskId} 的存在性与合法值：缺省 = 新建；显式给值才可能续接。
+     */
+    private record ContinuationRequest(boolean present, Long taskId) {
+
+        static ContinuationRequest absent() {
+            return new ContinuationRequest(false, null);
+        }
+    }
+
+    /**
+     * 续接目标：{@code task} 非空 = 可续接；否则 {@code failure} 是可读的阻断原因。
+     */
+    private record ContinuationTarget(Task task, String failure) {
+
+        static ContinuationTarget failed(String failure) {
+            return new ContinuationTarget(null, failure);
+        }
+    }
+
+    private static ContinuationRequest continuationRequest(String argumentsJson) {
         JsonNode arguments = parseObject(argumentsJson);
-        if (arguments != null && arguments.path("independent").asBoolean(false)) {
-            return null;
+        if (arguments == null || !arguments.has("continuationOfTaskId")) {
+            return ContinuationRequest.absent();
         }
-        Long taskId = context == null ? null : context.getTaskId();
+        JsonNode raw = arguments.get("continuationOfTaskId");
+        if (raw == null || raw.isNull()) {
+            return ContinuationRequest.absent();
+        }
+        return new ContinuationRequest(true, JsonValues.longValueExact(raw));
+    }
+
+    /**
+     * 显式续接只允许<b>当前上下文同类型 EXPORT 未完成任务</b>。
+     * 任务不存在、已完成、类型不符或不是当前任务都 fail-closed，绝不回退成新建。
+     */
+    private ContinuationTarget continuationTarget(ContinuationRequest request, AiContext context,
+                                                  Task.TaskType requestedType, boolean english) {
+        if (!request.present()) {
+            return new ContinuationTarget(null, "");
+        }
+        Long taskId = request.taskId();
         if (taskId == null || taskId <= 0L) {
-            return null;
+            return ContinuationTarget.failed(english
+                    ? "continuationOfTaskId must be a decimal task id within Long range"
+                    : "continuationOfTaskId 必须是有效的任务号");
         }
-        return this.jobService.findTask(taskId)
-                .filter(task -> TaskService.isContinuationEligible(task, requestedType, effectiveTitle))
-                .orElse(null);
+        Long currentTaskId = context == null ? null : context.getTaskId();
+        if (currentTaskId == null || !currentTaskId.equals(taskId)) {
+            return ContinuationTarget.failed(english
+                    ? "Task #" + taskId + " is not the task bound to the current context; nothing was continued"
+                    : "任务 #" + taskId + " 不是当前上下文绑定的任务，本次未续接");
+        }
+        if (requestedType != Task.TaskType.EXPORT) {
+            return ContinuationTarget.failed(english
+                    ? "create_task can continue only an EXPORT task"
+                    : "create_task 只能续接 EXPORT 任务");
+        }
+        Optional<Task> found = this.jobService.findTask(taskId);
+        if (found.isEmpty()) {
+            return ContinuationTarget.failed(english
+                    ? "Task #" + taskId + " does not exist; nothing was continued"
+                    : "任务 #" + taskId + " 不存在，本次未续接");
+        }
+        Task task = found.get();
+        if (task.getType() != Task.TaskType.EXPORT) {
+            return ContinuationTarget.failed(english
+                    ? "Task #" + taskId + " is not an EXPORT task; nothing was continued"
+                    : "任务 #" + taskId + " 不是 EXPORT 任务，本次未续接");
+        }
+        if (task.getStatus() != Task.TaskStatus.ACTIVE) {
+            return ContinuationTarget.failed(english
+                    ? "Task #" + taskId + " is " + task.getStatus() + "; only ACTIVE EXPORT tasks can be continued"
+                    : "任务 #" + taskId + " 已是 " + task.getStatus() + "，只能续接未完成的 EXPORT 任务");
+        }
+        if (!TaskService.isContinuationEligible(task, requestedType)) {
+            return ContinuationTarget.failed(english
+                    ? "Task #" + taskId + " is not eligible for continuation; nothing was continued"
+                    : "任务 #" + taskId + " 不满足续接条件，本次未续接");
+        }
+        return new ContinuationTarget(task, "");
     }
 
     /**

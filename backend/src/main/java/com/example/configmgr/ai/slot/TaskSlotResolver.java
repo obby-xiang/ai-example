@@ -51,6 +51,12 @@ public class TaskSlotResolver {
     public static final String CREATE_TASK_TASK_ID_KEY = "createTaskTaskId";
 
     /**
+     * 显式续接且本次请求带来新的 defCodes：候选是用户草稿更新，选择卡预填必须用它覆盖已持久化集合。
+     * 用户提交选择后由 {@code ExportStartForm} 清除。
+     */
+    public static final String CREATE_TASK_SELECTION_UPDATE_KEY = "createTaskSelectionUpdate";
+
+    /**
      * 页面选择三态：presence=false 表示未同步，defCodes 始终非空。
      */
     public record PageSelection(boolean isPresent, List<String> defCodes) {
@@ -107,10 +113,12 @@ public class TaskSlotResolver {
         // 页面选择只承载编辑与展示，不得覆盖已保存草稿。
         List<String> taskDefCodes = taskDefCodes(task);
         boolean persisted = hasPersistedSelection(task);
-        // 权威顺序：任务已持久化选择（含显式空）> 尚未首次持久化时的 create_task 候选 > 未初始化默认全选。
-        // 默认全选由消费方（表单/页面）处理，这里保持空集与未初始化标记。
-        List<String> authoritativeDefCodes = persisted ? taskDefCodes : createTaskDefCodes(ctx);
-        return new TaskSlots(taskType, authoritativeDefCodes, false, persisted);
+        // 显式续接带来的草稿更新优先于旧持久化集合：选择卡必须预填“最新集合 + 本次新增”，
+        // 用户提交后才写回任务；无本次更新时仍以任务持久化选择为权威。
+        boolean selectionUpdate = selectionUpdatePending(ctx);
+        List<String> authoritativeDefCodes = persisted && !selectionUpdate ? taskDefCodes : createTaskDefCodes(ctx);
+        boolean initialized = selectionUpdate ? authoritativeDefCodes.isEmpty() : persisted;
+        return new TaskSlots(taskType, authoritativeDefCodes, false, initialized);
     }
 
     /**
@@ -170,6 +178,20 @@ public class TaskSlotResolver {
             return PageSelection.absent();
         }
         return PageSelection.present(codes);
+    }
+
+    /**
+     * 本次续接是否带着新的 defCodes（候选覆盖旧持久化集合的预填信号）。
+     * 必须同时绑定当前任务，旧任务的更新标记不得污染新任务。
+     */
+    private static boolean selectionUpdatePending(AiContext context) {
+        if (context == null || context.getExtra() == null
+                || !(context.getExtra().get(CREATE_TASK_SELECTION_UPDATE_KEY) instanceof Boolean pending)
+                || !BooleanUtils.isTrue(pending)) {
+            return false;
+        }
+        Long boundTaskId = JsonValues.longValueExact(context.getExtra().get(CREATE_TASK_TASK_ID_KEY));
+        return boundTaskId != null && boundTaskId.equals(context.getTaskId());
     }
 
     /**

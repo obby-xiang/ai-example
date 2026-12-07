@@ -373,7 +373,7 @@
       "irreversible": "I understand that {action} cannot be undone",
       "ackHint": "Tick the box above to continue",
       "createTaskConsequence": {
-        "EXPORT": "This only creates the task; exporting does not start yet."
+        "EXPORT": "Exporting does not start yet."
       },
       "action": {}
     },

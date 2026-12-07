@@ -29,6 +29,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -196,9 +197,16 @@ public class ExportStartForm extends HostForm {
         context.setTaskType(selected.getType().name());
         context.setStep(selected.getCurrentStep());
         context.setTaskStatus(selected.getStatus().name());
-        Map<String, Object> extra = context.getExtra();
+        Map<String, Object> extra = ObjectUtils.getIfNull(context.getExtra(), LinkedHashMap::new);
+        // 选择已持久化：续接候选与“预填覆盖”标记到此结束，后续以任务选择为权威。
+        extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES);
+        extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_TASK_ID);
+        extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_RUN_ID);
+        extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_SELECTION_UPDATE);
+        extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
         extra.put(TaskSlots.EXTRA_KEY,
                 new TaskSlots(selected.getType().name(), savedCodes, false, true).toMap());
+        context.setExtra(extra);
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot != null) {
             snapshot.setContext(context.toMap());
