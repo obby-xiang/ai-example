@@ -29589,6 +29589,62 @@
           "reason": "K3 agent-1507 Spec✅/Approved；TDD 逐单方法 RED→GREEN（9 个 preflight、2 个 refresher、1 个 TaskService 归一用例及协议面签名/版本同步），18 个回归单方法逐个 PASS；5 Java IDEA Reformat ok，-DskipTests test-compile BUILD SUCCESS；真实 DeepSeek/浏览器联调 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:534c87f188d49f1342435d303c898aa70e2812af5ef32bc239d243d580c9129f",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 2 个后端生产文件：ConfirmGate 未决 park 出口新增 releaseCreatorLease，按 key+owner+epoch 从进程内视图取回原始创建者句柄并释放；creator 缺失时 created=false 幂等无操作、created=true 直接 isReleased 且 false 抛 AiStateUnavailableException，异常发生在 clearWaiterLatches 之前，不摘闸门、不 park、不伪造创建权。ResilientChatService.releaseDriveOwnership 在 stopDriving 前核对 heldRunEpoch 仍是本次取得的 epoch，避免首轮迟到释放停掉决策侧新续租或删除新租约。K3 agent-1509 Spec✅/Approved；TDD 逐单方法 RED→GREEN（4 个新增用例）与 2 个状态序列回归锁、7 个相邻方法逐条 PASS；续租两拍 renewCalls=before+2、活跃任务 1、Redis freshEpoch|inst-a、TTL 正确；2 个生产 Java IDEA Reformat ok；-DskipTests test-compile BUILD SUCCESS；真实 Redis、多实例运行时与真实 barrier 交错 NOT_RUN；预存在失败已如实记录且未作为通过证据。",
+      "reviewedAt": "2026-12-07T15:59:45+08:00",
+      "reviewer": "K3 agent-1509 独立复核（Spec✅/Approved）",
+      "specChanges": [
+        {
+          "change": "未决 park 出口由等待方句柄释放改为归还原始创建者句柄；首轮收尾释放增加 epoch 条件。",
+          "reason": "同 owner 重入复用使等待方句柄 created=false，无法释放 Redis 租约；决策侧随后复用同一 epoch 派发，首轮收尾再按 heldRunEpoch==epoch 删除，导致续跑 verifyHeld=LOST 且 LEASE_HELD_ELSEWHERE 不重试。",
+          "impact": "park 退出后决策侧 acquireFenced 走 Lua 新建、取得严格更大的 epoch 与 fresh=true；首轮迟到释放不停新续租、不删新租约；creator 缺失且 created=true 时失败关闭；正常终态、取消与超时交棒语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 switchParkedLifecycle 未决出口改为 releaseCreatorLease：在 submitLock 内、clearWaiterLatches 前按 key+owner+epoch 从 heldLease 取创建者句柄并 isReleased；creator 缺失时 created=false 走原 epoch scoped 无操作、created=true 直接 isReleased 且 false 抛 AiStateUnavailableException；已决出口、取消与前端超时交棒路径未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 releaseDriveOwnership：把 heldRunEpoch==lease.epoch 核对前移到 stopDriving 之前，新 epoch 或已清空时直接返回，不再停新驱动续租或调用 releaseRunLease；仍为本任时 stopDriving→releaseRunLease 的顺序与正常终态语义不变，驱动令牌条件摘除与 created=false 不还租未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未改 pom/lock；仅复用现有 LeaseService.heldLease/isReleased 与 RunStore.heldRunEpoch，无新公共库、同义手搓工具或集合处理重复实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增私有方法 releaseCreatorLease（24 行）与调整后的 releaseDriveOwnership（约 26 行），均不超过 50 行、圈复杂度低；未改公开 API、record、Lombok 或 JDK 集合访问方式；复用 Optional.filter/orElse 与既有 Lease 访问器；2 个生产 Java 已 IDEA Reformat ok，格式化后逐 hunk diff 复核。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "失败关闭新增 AiStateUnavailableException（code=AI_REDIS_UNAVAILABLE），未新增空 catch、吞错、静默降级或降级放行；creator 缺失且 created=true 释放失败时不摘闸门、不 park；原有释放失败 WARN/DEBUG 日志与终态写语义保留。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端界面、SSE 帧、卡片状态或用户可见文案；本次仅调整后端租约释放句柄与 epoch 条件。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键名/TTL、Lua 脚本或重试白名单，也未把 LEASE_HELD_ELSEWHERE 加入重试；变更只影响同 owner 重入时的释放句柄选择与释放 epoch 条件，保持 epoch/fence 单调与跨实例 single-flight；跨实例有效租约回归用例通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；变更仅涉及租约释放与续租条件。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1509 Spec✅/Approved；TDD 逐单方法 RED→GREEN：ConfirmGateLeaseTest#parkExitReleasesTheCreatorHandleAndTheDecisionAcquiresANewEpoch、#parkExitReleaseFailureFailsClosed、#parkExitFailsClosedWhenTheCreatorHandleIsGoneButTheWaiterStillOwnsCreation、FirstTurnDriveOwnershipTest#lateFirstTurnReleaseAfterHandoffDoesNotStopOrDeleteTheNewDriversLease；状态序列回归锁 #firstTurnReleaseInsideTheParkWindowStillLeavesAFreshEpochForTheDecision、#parkExitDoesNotTouchAValidLeaseHeldByAnotherInstance；G1、取消释放、C1 超时交棒、首轮终态、首轮取消、ParkExitRace 两方法逐条单独 PASS；续租两拍 renewCalls=before+2、活跃任务 1、Redis freshEpoch|inst-a、TTL=配置值；2 个生产 Java IDEA Reformat ok；-DskipTests test-compile BUILD SUCCESS。真实 Redis、多实例运行时与真实 barrier 交错 NOT_RUN；预存在失败 ConfirmGateLeaseTest#lateReleaseFromTheWaiterDoesNotDeleteTheNewHoldersLease（无 fence tryAcquire）与 ResilientChatServiceParkTest#parkedTurnEndsSilentlyWithoutTerminalFrameOrRetry（缺身份上下文）在改动代码执行前抛出，未修也未作为通过证据。"
+        }
+      }
     }
   ]
 }

@@ -1466,7 +1466,8 @@ public final class FakeLeaseRedis {
 		return this.strings.get(key);
 	}
 
-	Duration expiry(String key) {
+	/** 键当前记录的 TTL（未设置返回 null；续租会写回配置的租约 TTL）。 */
+	public Duration expiry(String key) {
 		return this.expiries.get(key);
 	}
 

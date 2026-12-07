@@ -8,8 +8,10 @@ import com.example.configmgr.ai.run.FakeRenewScheduler;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import org.junit.jupiter.api.BeforeEach;
@@ -778,7 +780,169 @@ class ConfirmGateLeaseTest {
 		assertThat(this.fake.scriptDeletes.get()).as("一次都没删").isZero();
 	}
 
+	// ── 租约交接：park 退出必须归还创建者句柄，决策侧才能取得新 epoch ────────
+
+	/**
+	 * <b>D→V→A</b>：首轮驱动先取得 epoch=1（{@code created=true}），等待方在 park 里以同 owner
+	 * 重入复用同一任（{@code created=false}）。未决 park 出口必须按"谁创建谁释放"归还
+	 * <b>原始创建者句柄</b>；否则决策侧随后的抢租会复用 epoch=1，首轮收尾再把它删掉
+	 * （真实现场的 {@code LEASE_HELD_ELSEWHERE} / run 停在 SUSPENDED）。
+	 */
+	@Test
+	void parkExitReleasesTheCreatorHandleAndTheDecisionAcquiresANewEpoch() throws Exception {
+		this.properties.getPark().setEnabled(true);
+		seedSuspended(PendingToolCall.PENDING);
+		long firstTurnEpoch = this.store.tryAcquireRunLease(RUN_ID).orElseThrow().epoch();
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).isEqualTo(firstTurnEpoch + "|inst-a");
+
+		AtomicReference<Throwable> parked = parkUntilRunParked();
+
+		assertThat(parked.get()).isInstanceOf(RunParkedException.class);
+		assertThat(this.fake.scriptDeletes.get()).as("park 退出必须归还原始创建者句柄（不得留到首轮收尾）")
+			.isEqualTo(1);
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).isNull();
+		assertThat(this.store.heldRunEpoch(RUN_ID)).isZero();
+
+		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+
+		assertThat(submission.resumeTrigger().outcome()).as("决策侧必须能派发（不是 LEASE_HELD_ELSEWHERE）")
+			.isEqualTo("SCHEDULED");
+		assertThat(this.dispatched).hasSize(1);
+		drainDispatch();
+		ArgumentCaptor<LeaseService.Lease> lease = ArgumentCaptor.forClass(LeaseService.Lease.class);
+		verify(this.resumeService).resume(eq(RUN_ID), eq(false), lease.capture());
+		assertThat(lease.getValue().epoch()).as("续跑取得严格更大的 epoch").isGreaterThan(firstTurnEpoch);
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID)))
+			.isEqualTo(lease.getValue().epoch() + "|inst-a");
+		assertThat(this.renewScheduler.activeCount()).as("续跑方接管续租").isEqualTo(1);
+		// 生产登记（ACCEPTED → handleResumeOutcome → markDrivingGuarded）：两拍各续一次
+		int renewalsBefore = this.fake.renewCalls.get();
+		assertThat(this.renewScheduler.tick()).as("第一拍续租任务数").isEqualTo(1);
+		assertThat(this.renewScheduler.tick()).as("第二拍续租任务数").isEqualTo(1);
+		assertThat(this.fake.renewCalls.get()).as("两拍恰各续一次").isEqualTo(renewalsBefore + 2);
+		assertThat(this.renewScheduler.activeCount()).as("两拍后续租任务仍在").isEqualTo(1);
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID)))
+			.isEqualTo(lease.getValue().epoch() + "|inst-a");
+		assertThat(this.fake.expiry(this.store.runLeaseKey(RUN_ID))).as("续租写回配置的租约 TTL")
+			.isEqualTo(this.properties.getLease().getTtl());
+	}
+
+	/** <b>D→F→V</b>：首轮收尾在 park 窗口内先归还 epoch=1；park 退出不得再删（也没有可删的）。 */
+	@Test
+	void firstTurnReleaseInsideTheParkWindowStillLeavesAFreshEpochForTheDecision() throws Exception {
+		this.properties.getPark().setEnabled(true);
+		seedSuspended(PendingToolCall.PENDING);
+		long firstTurnEpoch = this.store.tryAcquireRunLease(RUN_ID).orElseThrow().epoch();
+		LeaseService.Lease creator = this.leases
+			.heldLease(this.store.runLeaseKey(RUN_ID), "inst-a")
+			.orElseThrow();
+		java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+		when(this.cancellations.onCancel(eq(RUN_ID), any())).thenAnswer(invocation -> {
+			if (released.compareAndSet(false, true)) {
+				assertThat(this.leases.isReleased(creator)).as("首轮收尾在 park 窗口内归还 epoch=1").isTrue();
+			}
+			return (AutoCloseable) () -> {
+			};
+		});
+
+		AtomicReference<Throwable> parked = parkUntilRunParked();
+
+		assertThat(parked.get()).isInstanceOf(RunParkedException.class);
+		assertThat(released.get()).isTrue();
+		assertThat(this.fake.scriptDeletes.get()).as("只发生首轮收尾那一次删除").isEqualTo(1);
+		assertThat(this.store.heldRunEpoch(RUN_ID)).isZero();
+
+		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+		assertThat(submission.resumeTrigger().outcome()).isEqualTo("SCHEDULED");
+		assertThat(this.store.heldRunEpoch(RUN_ID)).isGreaterThan(firstTurnEpoch);
+	}
+
+	/** 创建者句柄在、但归还失败/结果未知 ⇒ 不得带着"谁在驱动"不明的租约进入 park（失败关闭）。 */
+	@Test
+	void parkExitReleaseFailureFailsClosed() {
+		this.properties.getPark().setEnabled(true);
+		LeaseService refusing = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
+			@Override
+			public boolean isReleased(LeaseService.Lease lease) {
+				return false;
+			}
+		};
+		this.store.useLeaseFacility(refusing);
+		seedSuspended(PendingToolCall.PENDING);
+		this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
+		ConfirmGate failingGate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
+				this.beacon, List.of(), this.provider, this.dispatched::add, refusing, this.retry);
+
+		org.assertj.core.api.Assertions
+			.assertThatThrownBy(() -> failingGate.awaitDecision(RUN_ID, pendingEntry(PendingToolCall.PENDING)))
+			.isInstanceOf(AiStateUnavailableException.class);
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("不得假装已归还").isNotNull();
+	}
+
+	/**
+	 * creator 句柄已不在、但等待方自己仍有创建权（{@code created=true}）：直接按本句柄归还；
+	 * 失败/结果未知必须失败关闭 —— 不得摘闸门、不得正常 park，也不得伪造创建权。
+	 */
+	@Test
+	void parkExitFailsClosedWhenTheCreatorHandleIsGoneButTheWaiterStillOwnsCreation() throws Exception {
+		this.properties.getPark().setEnabled(true);
+		seedSuspended(PendingToolCall.PENDING);
+		java.util.concurrent.atomic.AtomicBoolean applied = new java.util.concurrent.atomic.AtomicBoolean();
+		when(this.cancellations.onCancel(eq(RUN_ID), any())).thenAnswer(invocation -> {
+			if (applied.compareAndSet(false, true)) {
+				long epoch = this.store.heldRunEpoch(RUN_ID);
+				this.fake.dropKey(this.store.runLeaseKey(RUN_ID));
+				assertThat(this.leases.verifyHeld(this.store.runLeaseKey(RUN_ID), epoch))
+					.as("丢掉键并让进程内视图一起丢失（creator 句柄不可再取）")
+					.isEqualTo(LeaseService.Hold.LOST);
+			}
+			return (AutoCloseable) () -> {
+			};
+		});
+
+		AtomicReference<Throwable> parked = parkUntilRunParked();
+
+		assertThat(parked.get()).isInstanceOf(AiStateUnavailableException.class);
+		assertThat(this.gate.hasActiveLatch(RUN_ID)).as("失败关闭不得摘闸门或正常 park").isTrue();
+	}
+
+	/** 跨实例有效租约不得被 park 退出强抢/删除。 */
+	@Test
+	void parkExitDoesNotTouchAValidLeaseHeldByAnotherInstance() throws Exception {
+		this.properties.getPark().setEnabled(true);
+		seedSuspended(PendingToolCall.PENDING);
+		long heldByOther = this.otherLeases
+			.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+					this.properties.getLease().getTtl())
+			.orElseThrow()
+			.epoch();
+
+		AtomicReference<Throwable> parked = parkUntilRunParked();
+
+		assertThat(parked.get()).isInstanceOf(RunParkedException.class);
+		assertThat(this.fake.scriptDeletes.get()).as("别人那一任不得强抢/删除").isZero();
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).isEqualTo(heldByOther + "|inst-b");
+	}
+
 	// ───────────────────────── helpers ─────────────────────────
+
+	/** 在 park 模式下把等待方跑到 {@link RunParkedException} 出口，返回它看到的异常。 */
+	private AtomicReference<Throwable> parkUntilRunParked() throws InterruptedException {
+		AtomicReference<Throwable> parked = new AtomicReference<>();
+		Thread waiter = new Thread(() -> {
+			try {
+				this.gate.awaitDecision(RUN_ID, pendingEntry(PendingToolCall.PENDING));
+			}
+			catch (Throwable error) {
+				parked.set(error);
+			}
+		}, "lease-handoff-park");
+		waiter.setDaemon(true);
+		waiter.start();
+		waiter.join(5_000L);
+		assertThat(waiter.isAlive()).as("park 必须交还线程").isFalse();
+		return parked;
+	}
 
 	private void seedSuspended(String status) {
 		seedSuspended(status, PendingToolCall.KIND_CONFIRM, "start_publish");

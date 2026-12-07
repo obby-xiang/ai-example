@@ -431,6 +431,63 @@ class FirstTurnDriveOwnershipTest {
 		assertThat(this.renewScheduler.activeCount()).as("不得留下仍在续租的僵尸任务").isZero();
 	}
 
+	/**
+	 * <b>D→V→A→F</b>：park 退出已把首轮创建的 epoch=1 归还、决策侧取得 epoch=2 并接管续租之后，
+	 * 首轮收尾的 {@code releaseDriveOwnership} 才执行。它必须只释放<b>本线程这一任</b>：
+	 * 已不是自己的那一任 ⇒ 不停新驱动的续租、不删新租约（否则续跑校验 LOST、run 停在 SUSPENDED）。
+	 */
+	@Test
+	void lateFirstTurnReleaseAfterHandoffDoesNotStopOrDeleteTheNewDriversLease() throws Exception {
+		CountDownLatch modelEntered = new CountDownLatch(1);
+		CountDownLatch releaseModel = new CountDownLatch(1);
+		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> {
+			modelEntered.countDown();
+			assertThat(releaseModel.await(10, TimeUnit.SECONDS)).isTrue();
+			return Flux.error(new RunParkedException(RUN_ID, "call-park", "CONFIRM"));
+		});
+
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		ExecutorService worker = Executors.newSingleThreadExecutor();
+		try {
+			Future<?> turn = worker.submit(
+					() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null), out));
+			assertThat(modelEntered.await(10, TimeUnit.SECONDS)).as("首轮必须走到模型调用").isTrue();
+			long firstEpoch = this.store.heldRunEpoch(RUN_ID);
+			assertThat(firstEpoch).isPositive();
+			assertThat(this.renewScheduler.activeCount()).as("首轮续租在跑").isEqualTo(1);
+
+			// V：park 退出归还首轮创建者句柄
+			LeaseService.Lease creator = this.leases
+				.heldLease(this.store.runLeaseKey(RUN_ID), "inst-a")
+				.orElseThrow();
+			assertThat(this.leases.isReleased(creator)).isTrue();
+			// A：决策侧取得新 epoch 并接管续租
+			LeaseService.Lease fresh = this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
+			assertThat(fresh.epoch()).isGreaterThan(firstEpoch);
+			this.leases.markDriving(fresh, () -> true);
+			assertThat(this.renewScheduler.activeCount()).isEqualTo(1);
+			int renewalsBefore = this.fake.renewCalls.get();
+
+			releaseModel.countDown();
+			turn.get(15, TimeUnit.SECONDS);
+
+			assertThat(this.store.heldRunEpoch(RUN_ID)).as("首轮迟到的释放不得删新租约").isEqualTo(fresh.epoch());
+			assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).isEqualTo(fresh.epoch() + "|inst-a");
+			assertThat(this.renewScheduler.activeCount()).as("首轮迟到的释放不得停新续租").isEqualTo(1);
+			assertThat(this.renewScheduler.tick()).as("第一拍续租任务数").isEqualTo(1);
+			assertThat(this.renewScheduler.tick()).as("第二拍续租任务数").isEqualTo(1);
+			assertThat(this.fake.renewCalls.get()).as("两拍恰各续一次").isEqualTo(renewalsBefore + 2);
+			assertThat(this.renewScheduler.activeCount()).as("两拍后续租任务仍在").isEqualTo(1);
+			assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).isEqualTo(fresh.epoch() + "|inst-a");
+			assertThat(this.fake.expiry(this.store.runLeaseKey(RUN_ID))).as("续租写回配置的租约 TTL")
+				.isEqualTo(this.properties.getLease().getTtl());
+		}
+		finally {
+			releaseModel.countDown();
+			worker.shutdownNow();
+		}
+	}
+
 	private void stubFluentChain() {
 		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
 		when(this.requestSpec.system(any(String.class))).thenReturn(this.requestSpec);
