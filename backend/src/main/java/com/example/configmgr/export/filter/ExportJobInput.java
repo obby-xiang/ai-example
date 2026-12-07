@@ -2,7 +2,7 @@ package com.example.configmgr.export.filter;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.NonNull;
+import org.springframework.lang.NonNull;
 
 import java.lang.reflect.Array;
 import java.util.ArrayList;
@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public record ExportJobInput(@JsonProperty("taskId") @JsonFormat(shape = JsonFormat.Shape.STRING) long taskId,
                              @JsonProperty("items") @NonNull List<Item> items,
@@ -17,6 +18,8 @@ public record ExportJobInput(@JsonProperty("taskId") @JsonFormat(shape = JsonFor
                              @JsonProperty("fingerprint") @NonNull String fingerprint) {
 
     public ExportJobInput {
+        Objects.requireNonNull(items, "items");
+        Objects.requireNonNull(fingerprint, "fingerprint");
         items = List.copyOf(items);
     }
 
@@ -24,6 +27,8 @@ public record ExportJobInput(@JsonProperty("taskId") @JsonFormat(shape = JsonFor
                        @JsonProperty("conditions") @NonNull Map<String, Object> conditions) {
 
         public Item {
+            Objects.requireNonNull(defCode, "defCode");
+            Objects.requireNonNull(conditions, "conditions");
             Map<String, Object> copy = new LinkedHashMap<>();
             for (Map.Entry<String, Object> entry : conditions.entrySet()) {
                 copy.put(entry.getKey(), immutableValue(entry.getValue()));

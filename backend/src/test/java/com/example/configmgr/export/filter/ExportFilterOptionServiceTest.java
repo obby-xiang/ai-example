@@ -6,6 +6,7 @@ import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -85,6 +86,21 @@ class ExportFilterOptionServiceTest {
 		fields.set(List.of(new SlotField("category", "单据分类", false, List.of("SALES"))));
 		assertThat(service.options("static:DOC_TYPE.category")).containsExactly(
 				Map.of("value", "SALES", "label", "SALES"));
+	}
+
+	@Test
+	void staticProviderRejectsNullValuesAndNullElements() {
+		assertThatThrownBy(() -> new StaticExportFilterOptionProvider(null))
+				.isInstanceOf(NullPointerException.class);
+		List<String> withNull = new ArrayList<>();
+		withNull.add("PURCHASE");
+		withNull.add(null);
+		assertThatThrownBy(() -> new StaticExportFilterOptionProvider(withNull))
+				.isInstanceOf(NullPointerException.class);
+		assertThat(new StaticExportFilterOptionProvider(List.of("PURCHASE", "SALES")).options())
+				.containsExactly(
+						Map.of("value", "PURCHASE", "label", "PURCHASE"),
+						Map.of("value", "SALES", "label", "SALES"));
 	}
 
 }

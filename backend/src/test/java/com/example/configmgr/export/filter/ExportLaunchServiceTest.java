@@ -23,6 +23,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -69,6 +71,30 @@ class ExportLaunchServiceTest {
         assertThat(frozen.items().getFirst().conditions()).isEqualTo(Map.of("fields", List.of(
                 Map.of("fieldCode", "code", "operator", "EQ", "value", "CNY"))));
         assertThat(frozen.items().getLast().conditions()).isEmpty();
+    }
+
+    @Test
+    void locksTaskRowBeforeReadingTaskSelection() {
+        LaunchFixture fixture = new LaunchFixture();
+        AtomicBoolean locked = new AtomicBoolean(false);
+        TaskItem selected = new TaskItem();
+        selected.setTaskId(42L);
+        selected.setDefCode("CURRENCY");
+        when(fixture.taskService.lockForUpdate(42L)).thenAnswer(invocation -> {
+            locked.set(true);
+            return null;
+        });
+        when(fixture.taskItemRepository.findByTaskIdOrderBySortOrder(42L)).thenAnswer(invocation -> {
+            assertThat(locked).as("task row lock must be held before reading selection").isTrue();
+            return List.of(selected);
+        });
+        fixture.schema("CURRENCY");
+        ExportJobInput submitted = new ExportJobInput(42L,
+                List.of(new ExportJobInput.Item("CURRENCY", Map.of())), 1L, "old");
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            fixture.launchService.launch(submitted);
+        }
     }
 
     @Test
@@ -178,6 +204,7 @@ class ExportLaunchServiceTest {
     private static final class LaunchFixture {
         private final JobRepository jobRepository = mock(JobRepository.class);
         private final TaskItemRepository taskItemRepository = mock(TaskItemRepository.class);
+        private final TaskService taskService = mock(TaskService.class);
         private final JobHeartbeatRegistry heartbeatRegistry = mock(JobHeartbeatRegistry.class);
         private final AsyncJobExecutor asyncJobExecutor = mock(AsyncJobExecutor.class);
         private final ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
@@ -190,12 +217,11 @@ class ExportLaunchServiceTest {
         private Job created;
 
         private LaunchFixture() {
-            TaskService taskService = mock(TaskService.class);
             Task task = new Task();
             task.setId(42L);
             task.setType(Task.TaskType.EXPORT);
             task.setStatus(Task.TaskStatus.ACTIVE);
-            when(taskService.findByIdRaw(42L)).thenReturn(Optional.of(task));
+            when(this.taskService.findByIdRaw(42L)).thenReturn(Optional.of(task));
             when(this.jobRepository.save(any(Job.class))).thenAnswer(invocation -> {
                 Job job = invocation.getArgument(0);
                 job.setId(501L);
@@ -215,12 +241,12 @@ class ExportLaunchServiceTest {
             when(this.heartbeatRegistry.beginRunner(501L)).thenReturn(true);
             this.jobService = new JobService(this.jobRepository, mock(ValidationIssueRepository.class),
                     mock(TaskSseService.class), mock(JobCancellationRegistry.class), this.heartbeatRegistry,
-                    mock(JobTerminalWriter.class), this.asyncJobExecutor, taskService, this.taskItemRepository,
+                    mock(JobTerminalWriter.class), this.asyncJobExecutor, this.taskService, this.taskItemRepository,
                     mock(JobItemRepository.class), mock(TaskFileRepository.class), mock(FileStorageService.class),
                     mock(PlatformTransactionManager.class));
             this.launchService = new ExportLaunchService(
                     new ExportFilterConditionValidator(this.schemaService, this.optionService), this.inputStore,
-                    this.taskItemRepository, this.jobService);
+                    this.taskItemRepository, this.jobService, this.taskService);
         }
 
         private void select(String... defCodes) {
