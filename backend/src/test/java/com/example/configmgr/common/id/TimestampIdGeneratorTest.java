@@ -20,4 +20,15 @@ class TimestampIdGeneratorTest {
 		assertThat(id).as("nextId 必须直接取 System.currentTimeMillis()").isBetween(before, after);
 	}
 
+	@Test
+	void nextIdNeverMovesBackwardsAcrossRepeatedCalls() {
+		TimestampIdGenerator generator = new TimestampIdGenerator();
+
+		long first = generator.nextId();
+		long second = generator.nextId();
+
+		assertThat(second).as("同毫秒撞号是既定语义，发号只需不回退").isGreaterThanOrEqualTo(first);
+		assertThat(second).isLessThanOrEqualTo(System.currentTimeMillis());
+	}
+
 }
