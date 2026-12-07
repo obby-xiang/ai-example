@@ -4,6 +4,7 @@ import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.definition.controller.DefinitionController;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
@@ -87,6 +88,20 @@ class DefinitionValidationTest {
     }
 
     @Test
+    void referenceFieldWithoutTargetIsRejectedBeforeRepositoryCall() {
+        ConfigField field = field("currencyCode", "币种", ConfigField.FieldType.REFERENCE);
+        field.setRefDefCode("CURRENCY");
+        ConfigDefinition definition = definition("CODE", "名称");
+        definition.setFields(List.of(field));
+
+        assertThatThrownBy(() -> this.service.save(definition))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> org.assertj.core.api.Assertions.assertThat(ex.getCode())
+                                .isEqualTo(ErrorCodes.DEFINITION_FIELD_REFERENCE_INCOMPLETE));
+        verifyNoRepositoryInteractions();
+    }
+
+    @Test
     void blankUpdateNameIsRejectedBeforeLookup() {
         ConfigDefinition update = definition("CODE", "   ");
 
@@ -95,6 +110,31 @@ class DefinitionValidationTest {
                         ex -> org.assertj.core.api.Assertions.assertThat(ex.getCode())
                                 .isEqualTo(ErrorCodes.DEFINITION_NAME_EMPTY));
         verifyNoRepositoryInteractions();
+    }
+
+    @Test
+    void controllerUpdateClearsServerManagedIdentifiersBeforeDelegating() {
+        DefinitionService service = mock(DefinitionService.class);
+        DefinitionController controller = new DefinitionController(
+                service, mock(com.example.configmgr.excel.ExcelTemplateBuilder.class));
+        ConfigDefinition update = definition("CODE", "名称");
+        update.setId(99L);
+        ConfigField field = field("code", "编码", ConfigField.FieldType.STRING);
+        field.setId(77L);
+        field.setDefCode("OTHER");
+        update.setFields(List.of(field));
+        org.mockito.Mockito.when(service.update(org.mockito.ArgumentMatchers.eq("CODE"),
+                org.mockito.ArgumentMatchers.any(ConfigDefinition.class))).thenReturn(update);
+
+        controller.update("CODE", update);
+
+        org.mockito.ArgumentCaptor<ConfigDefinition> captor =
+                org.mockito.ArgumentCaptor.forClass(ConfigDefinition.class);
+        org.mockito.Mockito.verify(service).update(org.mockito.ArgumentMatchers.eq("CODE"), captor.capture());
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().getId()).isNull();
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().getFields().getFirst().getId()).isNull();
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().getFields().getFirst().getDefCode()).isNull();
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().getFields().getFirst().getCode()).isEqualTo("code");
     }
 
     private static ConfigDefinition definition(String code, String name) {

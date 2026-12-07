@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -31,5 +32,52 @@ class ConfigDefinitionTimeJsonTest {
 
         assertThat(parsed.getCreatedAt()).isNull();
         assertThat(parsed.getUpdatedAt()).isNull();
+    }
+
+    @Test
+    void configFieldKeyIsExplicitAndUsesKeyJsonName() throws Exception {
+        ConfigField field = new ConfigField();
+        field.setCode("code");
+        field.setLabel("编码");
+        field.setFieldType(ConfigField.FieldType.STRING);
+        field.setKey(true);
+
+        String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(field);
+
+        assertThat(json).contains("\"key\":true");
+        assertThat(json).doesNotContain("\"isKey\"");
+        ConfigField parsed = AiJsonUtils.OBJECT_MAPPER.readValue(
+                "{\"code\":\"code\",\"key\":true}", ConfigField.class);
+        assertThat(parsed.isKey()).isTrue();
+    }
+
+    @Test
+    void configDefinitionKeepsJsonNamesAndDeclarationOrder() throws Exception {
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setId(1L);
+        definition.setCode("CODE");
+        definition.setName("名称");
+        definition.setLevel(ConfigDefinition.ConfigLevel.COUNTRY);
+        definition.setDescription("描述");
+        definition.setSortOrder(7);
+        definition.setDeps("CURRENCY");
+        definition.setKeyword("kw");
+        ConfigField field = new ConfigField();
+        field.setCode("code");
+        field.setLabel("编码");
+        field.setFieldType(ConfigField.FieldType.STRING);
+        field.setKey(true);
+        definition.setFields(List.of(field));
+        definition.setCreatedAt(LocalDateTime.of(2026, 1, 2, 3, 4, 5));
+        definition.setUpdatedAt(LocalDateTime.of(2026, 1, 2, 3, 4, 6));
+
+        String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(definition);
+
+        assertThat(json).containsSubsequence(
+                "\"id\"", "\"code\"", "\"name\"", "\"level\"", "\"description\"",
+                "\"sortOrder\"", "\"deps\"", "\"keyword\"", "\"fields\"",
+                "\"createdAt\"", "\"updatedAt\"");
+        assertThat(json).contains("\"key\":true");
+        assertThat(json).doesNotContain("\"isKey\"");
     }
 }

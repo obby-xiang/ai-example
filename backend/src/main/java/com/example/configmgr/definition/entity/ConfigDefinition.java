@@ -32,23 +32,29 @@ import java.util.List;
 @Table(name = "config_definitions")
 public class ConfigDefinition {
 
+    @JsonProperty("id")
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @JsonProperty("code")
     @Column(nullable = false, unique = true, length = 64)
     private String code;
 
+    @JsonProperty("name")
     @Column(nullable = false, length = 128)
     private String name;
 
+    @JsonProperty("level")
     @Column(nullable = false, length = 16)
     @Enumerated(EnumType.STRING)
     private ConfigLevel level;
 
+    @JsonProperty("description")
     @Column(length = 512)
     private String description;
 
+    @JsonProperty("sortOrder")
     @Column(name = "sort_order")
     private int sortOrder = 0;
 
@@ -63,6 +69,7 @@ public class ConfigDefinition {
     // 单向一对多：config_fields.def_code = config_definitions.code。
     // 不能用 mappedBy（mappedBy 只能指向实体关联属性，指向标量字段会导致
     // Hibernate 6.6 集合加载时参数类型推断错误）；FK 由业务代码显式写入 def_code。
+    @JsonProperty("fields")
     @OneToMany(fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @JoinColumn(name = "def_code", referencedColumnName = "code",
             insertable = false, updatable = false,
@@ -71,13 +78,13 @@ public class ConfigDefinition {
     private List<ConfigField> fields = new ArrayList<>();
 
     @CreationTimestamp
-    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @JsonProperty(value = "createdAt", access = JsonProperty.Access.READ_ONLY)
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 
     @UpdateTimestamp
-    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @JsonProperty(value = "updatedAt", access = JsonProperty.Access.READ_ONLY)
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;

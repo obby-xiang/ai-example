@@ -20,6 +20,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -108,6 +109,24 @@ class HtaxNoKeyWriteTest {
         assertNoKeyFailure(() -> ReflectionTestUtils.invokeMethod(this.publishJobRunner, "processStagingRows",
                 job, noKey, noKey.getCode(), rows, 1L, state));
         assertThat(this.dataRowRepository.countByDefCode(noKey.getCode())).isZero();
+    }
+
+    @Test
+    void requireWritableRejectsNullDefinitionAndNullFieldCollections() {
+        assertThatThrownBy(() -> ConfigRowIdentity.requireWritable(null))
+                .isInstanceOf(NullPointerException.class);
+
+        ConfigDefinition nullFields = new ConfigDefinition();
+        nullFields.setFields(null);
+        assertThatThrownBy(() -> ConfigRowIdentity.requireWritable(nullFields))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(ErrorCodes.DEFINITION_PRIMARY_KEY_REQUIRED);
+                    assertThat(ex.getMessage()).isEqualTo("该配置定义未设置主键，无法写入数据");
+                });
+
+        ConfigDefinition nullElement = new ConfigDefinition();
+        nullElement.setFields(Collections.singletonList(null));
+        assertNoKeyFailure(() -> ConfigRowIdentity.requireWritable(nullElement));
     }
 
     private ConfigDefinition definition(String code, boolean keyed) {
