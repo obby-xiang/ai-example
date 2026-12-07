@@ -1,11 +1,23 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
+import ExportFilterForm from '@/components/export/ExportFilterForm.vue'
+import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {
   createExportFilterFormPlan,
   exportFilterItems
 } from '@/utils/export-filter-form'
 import type { ExportFilterSchema } from '@/types/export-filter'
+import type { FormSpec } from '@/types/form-schema'
+
+const efApi = vi.hoisted(() => ({ taxUnits: vi.fn(), options: vi.fn() }))
+vi.mock('@/api/export-filter', () => ({ exportFilterApi: efApi }))
+
+beforeEach(() => {
+  efApi.taxUnits.mockReset()
+  efApi.options.mockReset()
+})
 
 const labels = { commonTitle: '公共筛选' }
 const commonField = { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT' as const, required: false }
@@ -175,5 +187,248 @@ describe('export filter FormRenderer adapter', () => {
       { defCode: 'MERP_HTAX_SS_010', conditions: {} },
       { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['0001', '0002'] } }
     ])
+  })
+})
+
+describe('只读 options opt-in 与 provider 单飞（K3 契约）', () => {
+  const taxSchema: ExportFilterSchema[] = [{
+    defCode: 'MERP_HTAX_SS_040',
+    defName: '税制配置',
+    level: 'TAX_UNIT',
+    fields: [
+      { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+    ]
+  }]
+
+  it('只读 optionsFrom 默认不加载，固定筛选显式 opt-in 才加载', async () => {
+    const schema: FormSpec = {
+      fields: [{
+        key: 'tax', label: '计税单元', type: 'multi_select', required: false,
+        optionsFrom: { sourceId: 'tax-units' }
+      }]
+    }
+    const loader = vi.fn().mockResolvedValue([{ value: 'TU0001', label: 'TU0001 - 名称' }])
+    const off = mount(FormRenderer, {
+      props: {
+        schema,
+        submitting: false,
+        error: null,
+        readonly: true,
+        initialValues: { tax: ['TU0001'] },
+        optionLoader: loader
+      }
+    })
+    await flushPromises()
+    expect(loader).not.toHaveBeenCalled()
+    off.unmount()
+
+    const on = mount(FormRenderer, {
+      props: {
+        schema,
+        submitting: false,
+        error: null,
+        readonly: true,
+        readonlyOptions: true,
+        initialValues: { tax: ['TU0001'] },
+        optionLoader: loader
+      }
+    })
+    await flushPromises()
+    expect(loader).toHaveBeenCalledWith('tax-units')
+    on.unmount()
+  })
+
+  it('固定筛选只读标签严格 code - name，缺名只显示编码', async () => {
+    efApi.taxUnits.mockResolvedValue([{
+      taxCalcCommunityCode: 'TU0001',
+      taxCalcCommunityName: 'Synthetic Tax Unit 0001',
+      taxCalcCommunityNameAlias: '示例计税单元0001',
+      territoryCode: 'CN',
+      enableFlag: 'Y',
+      effectiveDate: '2026-01-01',
+      disableDate: ''
+    }, {
+      taxCalcCommunityCode: 'TU0002',
+      taxCalcCommunityName: '   ',
+      taxCalcCommunityNameAlias: '空名',
+      territoryCode: 'HK',
+      enableFlag: 'Y',
+      effectiveDate: '2026-01-01',
+      disableDate: ''
+    }])
+    const wrapper = mount(ExportFilterForm, {
+      props: {
+        schema: taxSchema,
+        readonly: true,
+        modelValue: [{
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] }
+        }]
+      }
+    })
+    await flushPromises()
+
+    const options = wrapper.findComponent(TaxUnitMultiSelect).props('options') as Array<{ value: string, label: string }>
+    expect(options.find((option) => option.value === 'TU0001')?.label).toBe('TU0001 - Synthetic Tax Unit 0001')
+    expect(options.find((option) => option.value === 'TU0002')?.label).toBe('TU0002')
+    for (const option of options) {
+      expect(option.label).not.toContain('·')
+      expect(option.label).not.toContain('示例计税单元0001')
+      expect(option.label).not.toContain('CN')
+    }
+  })
+
+  it('provider 在途共享 Promise，settle 后可重新请求', async () => {
+    let resolveOptions!: (value: Array<{ value: string, label: string }>) => void
+    const pending = new Promise<Array<{ value: string, label: string }>>((resolve) => {
+      resolveOptions = resolve
+    })
+    efApi.options.mockReturnValue(pending)
+    const schema: ExportFilterSchema[] = [{
+      defCode: 'A',
+      fields: [{ key: 'a', label: 'A', control: 'SINGLE_SELECT', required: false, optionProvider: 'shared' }]
+    }, {
+      defCode: 'B',
+      fields: [{ key: 'b', label: 'B', control: 'SINGLE_SELECT', required: false, optionProvider: 'shared' }]
+    }]
+    const modelValue = [
+      { defCode: 'A', conditions: {} },
+      { defCode: 'B', conditions: {} }
+    ]
+
+    const first = mount(ExportFilterForm, { props: { schema, modelValue } })
+    await nextTick()
+    await nextTick()
+    expect(efApi.options).toHaveBeenCalledTimes(1)
+
+    const second = mount(ExportFilterForm, { props: { schema, modelValue } })
+    await nextTick()
+    await nextTick()
+    expect(efApi.options).toHaveBeenCalledTimes(1)
+
+    resolveOptions([{ value: 'ON', label: '启用' }])
+    await flushPromises()
+    expect(first.text()).toContain('启用')
+    expect(second.text()).toContain('启用')
+    first.unmount()
+    second.unmount()
+
+    const third = mount(ExportFilterForm, { props: { schema, modelValue } })
+    await nextTick()
+    await nextTick()
+    expect(efApi.options).toHaveBeenCalledTimes(2)
+    third.unmount()
+  })
+
+  it('选项失败/缺码只显示编码并保留诊断', async () => {
+    efApi.taxUnits.mockRejectedValue(new Error('catalog down'))
+    const failed = mount(ExportFilterForm, {
+      props: {
+        schema: taxSchema,
+        modelValue: [{
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { taxCalcCommunityCode: ['TU0001'] }
+        }]
+      }
+    })
+    await flushPromises()
+    expect(failed.find('[data-testid$="-options-failed"]').exists()).toBe(true)
+    expect(failed.text()).toContain('TU0001')
+    failed.unmount()
+
+    efApi.taxUnits.mockResolvedValue([])
+    const unknown = mount(ExportFilterForm, {
+      props: {
+        schema: taxSchema,
+        modelValue: [{
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { taxCalcCommunityCode: ['TU9999'] }
+        }]
+      }
+    })
+    await flushPromises()
+    expect(unknown.text()).toContain('TU9999')
+    unknown.unmount()
+  })
+})
+
+describe('K3 返修1：只读失败/缺码与失败后重新加载（逐单方法）', () => {
+  const taxSchema: ExportFilterSchema[] = [{
+    defCode: 'MERP_HTAX_SS_040',
+    defName: '税制配置',
+    level: 'TAX_UNIT',
+    fields: [
+      { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+    ]
+  }]
+
+  it('只读失败/缺码只显示编码且不渲染可见诊断', async () => {
+    efApi.taxUnits.mockRejectedValue(new Error('catalog down'))
+    const failed = mount(ExportFilterForm, {
+      props: {
+        schema: taxSchema,
+        readonly: true,
+        modelValue: [{
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { taxCalcCommunityCode: ['TU0001'] }
+        }]
+      }
+    })
+    await flushPromises()
+    const failedOptions = failed.findComponent(TaxUnitMultiSelect).props('options') as Array<{ value: string, label: string }>
+    expect(failedOptions.find((option) => option.value === 'TU0001')?.label ?? failedOptions.find((option) => option.value === 'TU0001')?.value).toBe('TU0001')
+    expect(failed.text()).toContain('TU0001')
+    expect(failed.find('[data-testid$="-options-failed"]').exists()).toBe(false)
+    failed.unmount()
+
+    efApi.taxUnits.mockResolvedValue([])
+    const unknown = mount(ExportFilterForm, {
+      props: {
+        schema: taxSchema,
+        readonly: true,
+        modelValue: [{
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { taxCalcCommunityCode: ['TU9999'] }
+        }]
+      }
+    })
+    await flushPromises()
+    const unknownOptions = unknown.findComponent(TaxUnitMultiSelect).props('options') as Array<{ value: string, label: string }>
+    expect(unknownOptions.find((option) => option.value === 'TU9999')?.label ?? unknownOptions.find((option) => option.value === 'TU9999')?.value).toBe('TU9999')
+    expect(unknown.text()).toContain('TU9999')
+    unknown.unmount()
+  })
+
+  it('失败后下一批重新加载（settle 删除、不长期缓存）', async () => {
+    efApi.taxUnits
+        .mockRejectedValueOnce(new Error('catalog down'))
+        .mockResolvedValueOnce([{
+          taxCalcCommunityCode: 'TU0001',
+          taxCalcCommunityName: 'Synthetic Tax Unit 0001',
+          taxCalcCommunityNameAlias: '示例计税单元0001',
+          territoryCode: 'CN',
+          enableFlag: 'Y',
+          effectiveDate: '2026-01-01',
+          disableDate: ''
+        }])
+    const props = {
+      schema: taxSchema,
+      readonly: true,
+      modelValue: [{
+        defCode: 'MERP_HTAX_SS_040',
+        conditions: { taxCalcCommunityCode: ['TU0001'] }
+      }]
+    }
+    const first = mount(ExportFilterForm, { props })
+    await flushPromises()
+    expect(efApi.taxUnits).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    const second = mount(ExportFilterForm, { props })
+    await flushPromises()
+    expect(efApi.taxUnits).toHaveBeenCalledTimes(2)
+    const options = second.findComponent(TaxUnitMultiSelect).props('options') as Array<{ value: string, label: string }>
+    expect(options.find((option) => option.value === 'TU0001')?.label).toBe('TU0001 - Synthetic Tax Unit 0001')
+    second.unmount()
   })
 })

@@ -339,6 +339,13 @@ const props = withDefaults(defineProps<{
   businessWriteBlocked?: boolean
   /** 只读态回填值 / 待填态草稿值。 */
   initialValues?: Record<string, unknown> | null
+  /**
+   * 只读态是否加载 `optionsFrom` 选项源（opt-in，默认 false）。
+   *
+   * <p>只有固定筛选（`ExportFilterForm`）开启：已决筛选卡需要用现有 provider 还原
+   * 编码→名称；普通 GF/定义选择只读保持不加载，避免历史多卡各发一次全量请求。
+   */
+  readonlyOptions?: boolean
   /** 交互卡的轮次归属：DOM 作用域与草稿键。 */
   toolCallId?: string
   /** 长标题在字段主滚动区内完整显示。 */
@@ -354,6 +361,7 @@ const props = withDefaults(defineProps<{
   disabled: false,
   businessWriteBlocked: false,
   initialValues: null,
+  readonlyOptions: false,
   toolCallId: undefined,
   fullTitle: '',
   readOnlyReason: null,
@@ -784,7 +792,7 @@ async function refreshSourceOptions(field: FormFieldSpec): Promise<void> {
 }
 
 onMounted(() => {
-  if (props.readonly !== true) {
+  if (props.readonly !== true || props.readonlyOptions === true) {
     for (const field of props.schema.fields) {
       if (field.optionsFrom?.sourceId) {
         void refreshSourceOptions(field)
