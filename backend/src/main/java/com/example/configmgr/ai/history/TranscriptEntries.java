@@ -2,7 +2,6 @@ package com.example.configmgr.ai.history;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.context.ToolResultClearing;
-import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -17,7 +16,6 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -43,10 +41,6 @@ import java.util.function.Predicate;
  * 来源只存于转录条目，公开历史载荷不透出该来源或摘要的内部 reasoning。
  */
 public final class TranscriptEntries {
-
-    private static final String RUN_ID_KEY = RunMemoryMerge.RUN_ID_KEY;
-
-    private static final String TURN_STARTED_KEY = RunMemoryMerge.TURN_STARTED_AT_KEY;
 
     private static final String REASONING_KEY = "reasoningContent";
 
@@ -206,11 +200,13 @@ public final class TranscriptEntries {
     public static String visibleReasoning(AssistantMessage assistant, List<TranscriptEntry.ToolCallView> calls,
                                           Map<String, Object> states) {
         String reasoning = stringOf(assistant.getMetadata(), REASONING_KEY);
-        if (reasoning == null || calls.isEmpty()) {
+        List<TranscriptEntry.ToolCallView> effectiveCalls = calls == null ? List.of() : calls;
+        if (reasoning == null || effectiveCalls.isEmpty()) {
             return reasoning;
         }
-        for (TranscriptEntry.ToolCallView call : calls) {
-            Object state = call == null ? null : states.get(call.id());
+        Map<String, Object> effectiveStates = MapUtils.emptyIfNull(states);
+        for (TranscriptEntry.ToolCallView call : effectiveCalls) {
+            Object state = call == null ? null : effectiveStates.get(call.id());
             if (!(state instanceof Map<?, ?> values)
                     || !Boolean.FALSE.equals(values.get("transcriptReasoningVisible"))) {
                 return reasoning;
@@ -743,20 +739,6 @@ public final class TranscriptEntries {
         }
         Object value = metadata.get(key);
         return Objects.toString(value, null);
-    }
-
-    private static long longOf(Map<String, Object> metadata, String key, long fallback) {
-        if (metadata == null) {
-            return fallback;
-        }
-        Object value = metadata.get(key);
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value instanceof String text) {
-            return NumberUtils.toLong(StringUtils.trim(text), fallback);
-        }
-        return fallback;
     }
 
     @SuppressWarnings("unchecked")

@@ -27,6 +27,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TranscriptEntriesTest {
 
 	@Test
+	void visibleReasoningToleratesNullCallsAndStates() {
+		AssistantMessage assistant = AssistantMessage.builder().content("")
+			.properties(Map.of("reasoningContent", "模型思考")).build();
+		assertThat(TranscriptEntries.visibleReasoning(assistant, null, null)).isEqualTo("模型思考");
+		assertThat(TranscriptEntries.visibleReasoning(assistant,
+			List.of(new TranscriptEntry.ToolCallView("c-1", "function", "list_tasks", "{}")), null))
+			.isEqualTo("模型思考");
+	}
+
+	@Test
 	void toolResultPrefersPendingOriginalOverClearedHistory() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("c-1");

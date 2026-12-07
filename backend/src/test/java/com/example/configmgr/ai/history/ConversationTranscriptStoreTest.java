@@ -231,6 +231,11 @@ class ConversationTranscriptStoreTest {
 	}
 
 	@Test
+	void removeWithNullEntryIdsIsNoOp() {
+		assertThat(this.store.remove("s-null", TENANT, USER, null, 1L)).isTrue();
+	}
+
+	@Test
 	void appendsIdempotentlyByEntryId() {
 		TranscriptEntry pending = TranscriptEntries.tool("run-a", 100L, 1_000L, "c-1", "list_tasks",
 				PendingToolCall.KIND_BACKEND, PendingToolCall.PENDING, null);

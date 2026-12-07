@@ -54,6 +54,13 @@ class SyntheticMessagesTest {
     }
 
     @Test
+    void withoutCorrectionInstructionDropsNullElements() {
+        Message realUser = new UserMessage("真实用户");
+        assertThat(SyntheticMessages.withoutCorrectionInstruction(java.util.Arrays.<Message>asList(null, realUser)))
+                .containsExactly(realUser);
+    }
+
+    @Test
     void legacySummaryPlaceholderAliasIsRemoved() {
         assertThat(java.util.Arrays.stream(com.example.configmgr.ai.context.RollingSummarizer.class.getDeclaredFields()))
                 .noneMatch(field -> "SUMMARY_PLACEHOLDER".equals(field.getName()));

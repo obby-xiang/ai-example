@@ -31935,6 +31935,77 @@
           "reason": "K3 顶部最终 APPROVED；DeepSeek 复核 APPROVED；4 个直接单方法证据沿用未重跑（manifest 边界仅施工报告 exit 0，未伪称留存 XML）；两个既有规格冲突保持真实、未改断言；backend test-compile exit 0；真实 HTTP/Redis/Cluster NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d918b3cadb2ea8c69515f914581a6616e7d70de3955e134395318b95e4ff2cdd",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B09 的 4 个生产 Java（14 hunks）：ConversationTranscriptStore.remove 用 CollectionUtils.emptyIfNull 归一 null entryIds，空集合直接 no-op，正常删除/去重/身份失败/瞬时异常重抛未变；SyntheticMessages.withoutCorrectionInstruction 丢弃 null 元素，CORRECTION 仍按结构化 origin/kind/messageId 识别；TranscriptEntries 删除无消费者 RUN_ID_KEY/TURN_STARTED_KEY/longOf/import，visibleReasoning 对 null calls/states 归一空集合并保持默认可见/短路语义；CachedKbSource 的 retirement 协调失败改为带异常 WARN 并保留下轮重试，cachedDocIds 对非法 cached manifest 抛 KbCacheException 而不是伪装空缓存，Optional.empty 仍返回空集。4 个测试文件只新增边界断言。4 个生产 Java 已 IDEA Reformat；K3 顶部最终 APPROVED；4 个新增+5 个回归逐单证据沿用未重跑；KbHttpSourceTest 既有文案漂移与响应体上限保持待规格、未擅设；真实 HTTP/Redis/Cluster NOT_RUN。",
+      "reviewedAt": "2026-12-07T19:58:33+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "CachedKbSource.cachedDocIds 对非法 cached manifest 抛 KbCacheException；retirement 协调失败改为带 Throwable 的 WARN 并保留下一轮重试。",
+          "reason": "非法缓存 manifest 不应伪装成合法空缓存；清理失败必须真实可观测但不能中断后续重试。",
+          "impact": "Optional.empty 仍返回空集，合法 manifest 解析/id 收集不变；非法数据在公开读取处失败关闭并保留 cause；未新增缓存 key/TTL 或第二套缓存。"
+        },
+        {
+          "change": "TranscriptEntries/SyntheticMessages/ConversationTranscriptStore 对 null transcript 输入做空归一并删除死常量/死方法。",
+          "reason": "null entryIds/calls/states/message 不应 NPE 或进入删除/展示；私有常量与方法无消费者。",
+          "impact": "正常去重/身份失败/删除返回值、CORRECTION 结构识别、reasoning 默认可见与短路、消息相对顺序未变；null 输入变为真实 no-op 或空集合。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 remove 仅改用 CollectionUtils.emptyIfNull；空集合在 purge guard/Redis 前 no-op，正常删除/去重/身份 false/异常重抛未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/SyntheticMessages.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 withoutCorrectionInstruction 仅在 message!=null 时加入输出；CORRECTION 识别、空列表返回与其他消息过滤顺序未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除死常量/longOf/import；visibleReasoning 对 null calls/states 归一空集合并保留默认可见/短路语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 retirement 失败 WARN 带异常且保留重试，cachedDocIds 非法 manifest 抛 KbCacheException；Optional.empty 与合法 manifest 路径未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Commons CollectionUtils.emptyIfNull 与既有 StringUtils/Optional；未新增依赖、第二 mapper 或手搓判空/缓存工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "null 归一使用公共工具、删除私有死代码、异常 cause 保留；未新增违规 Null 注解；4 个生产 Java 已 IDEA Reformat，格式化后无逻辑差异。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "CachedKbSource 清理失败改为带 Throwable 的 WARN，非法 manifest 抛异常保留 cause；未输出完整 key/manifest/URL；未新增吞错或伪成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧、卡片、i18n 或用户可见文案；本批为 transcript/KB 缓存内部行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "transcript remove/purge guard/Redis Lua/TTL 与 KB 缓存 key/租约未改；null 输入 no-op 与非法 manifest 失败关闭不改变正常并发/缓存路径；真实 Redis/Cluster NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；transcript 消息投影与 KB manifest 解析未改文本边界。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED；DeepSeek APPROVED；4 个新增+5 个回归逐单证据沿用未重跑，现存 Surefire 覆盖边界如实记录；KbHttpSourceTest 既有文案漂移与响应体上限保持待规格；真实 HTTP/Redis/Cluster/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }
