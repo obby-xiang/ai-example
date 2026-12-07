@@ -1,6 +1,7 @@
 package com.example.configmgr.common.sse;
 
 import com.example.configmgr.common.LogThrottler;
+import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -135,15 +136,10 @@ public class SseWriteResource implements DisposableBean, AutoCloseable {
     }
 
     private static void shutdown(ExecutorService executor, long awaitMillis) {
-        executor.shutdown();
-        try {
-            if (!executor.awaitTermination(awaitMillis, TimeUnit.MILLISECONDS)) {
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            executor.shutdownNow();
-            Thread.currentThread().interrupt();
-            LogThrottler.warn(log, "SseWriteResource.interrupted", "SSE write resource shutdown interrupted", ex);
+        boolean interruptedBefore = Thread.currentThread().isInterrupted();
+        MoreExecutors.shutdownAndAwaitTermination(executor, awaitMillis, TimeUnit.MILLISECONDS);
+        if (!interruptedBefore && Thread.currentThread().isInterrupted()) {
+            LogThrottler.warn(log, "SseWriteResource.interrupted", "SSE write resource shutdown interrupted");
         }
     }
 }

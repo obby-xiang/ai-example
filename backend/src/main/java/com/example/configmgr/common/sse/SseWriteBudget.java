@@ -291,7 +291,7 @@ public final class SseWriteBudget {
     private static void notifyDone(Consumer<Result> onDone, Result result) {
         try {
             onDone.accept(result);
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             LogThrottler.error(log, "SseWriteBudget.callback",
                     "SSE write completion callback failed, further delivery on this connection may stall", ex);
         }

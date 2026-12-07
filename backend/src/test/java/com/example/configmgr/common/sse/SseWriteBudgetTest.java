@@ -16,9 +16,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -153,6 +155,58 @@ class SseWriteBudgetTest {
         assertThat(threw).isTrue();
         assertThat(failed.outcome()).isEqualTo(SseWriteBudget.Outcome.FAILED);
         assertThat(failed.failure()).isInstanceOf(IllegalStateException.class);
+    }
+
+    // ── 完成回调隔离：RuntimeException 与 Error 都不得交回调用方 ──────────────
+
+    @Test
+    void directCallbackFailuresDoNotEscapeOrPoisonTheBudget() {
+        SseWriteBudget budget = SseWriteBudget.direct();
+        AtomicInteger callbacks = new AtomicInteger();
+
+        assertThatCode(() -> budget.writeAsync(() -> {
+        }, result -> {
+            callbacks.incrementAndGet();
+            throw new IllegalStateException("runtime callback failure");
+        })).doesNotThrowAnyException();
+        assertThatCode(() -> budget.writeAsync(() -> {
+        }, result -> {
+            callbacks.incrementAndGet();
+            throw new AssertionError("error callback failure");
+        })).doesNotThrowAnyException();
+
+        assertThat(callbacks).hasValue(2);
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        assertThat(budget.write(() -> {
+        }).outcome()).isEqualTo(SseWriteBudget.Outcome.SENT);
+    }
+
+    // ── 调用线程中断：取消在飞写并恢复中断位 ────────────────────────────────
+
+    @Test
+    void interruptedCallerCancelsTheWriteAndRestoresTheInterruptFlag() {
+        ExecutorService writer = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "budget-test-interrupted");
+            thread.setDaemon(true);
+            return thread;
+        });
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            SseWriteBudget budget = SseWriteBudget.on(writer, scheduler, 30_000L);
+
+            Thread.currentThread().interrupt();
+            SseWriteBudget.Result result = budget.write(() -> release.await(5, TimeUnit.SECONDS));
+
+            assertThat(result.outcome()).isEqualTo(SseWriteBudget.Outcome.INTERRUPTED);
+            assertThat(Thread.currentThread().isInterrupted()).as("中断位由预算恢复").isTrue();
+        }
+        finally {
+            release.countDown();
+            Thread.interrupted();
+            writer.shutdownNow();
+            scheduler.shutdownNow();
+        }
     }
 
     // ── 取值对齐：两条通道同源（机器可查的锚点） ─────────────────────────────

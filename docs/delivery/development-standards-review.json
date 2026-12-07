@@ -30554,6 +30554,56 @@
           "reason": "DeepSeek 第 2 轮独立复审 APPROVED；K3.1 Pro 终审 APPROVED、Spec✅；最终集成后 frontend npm run build exit 0；9 个逐单 vitest（-t 单方法）证据沿用 frontend-B02-impl.md，未重复运行，历史批量 spec/8 条既有失败为 NOT_RUN；真实 409/404/202/归档裁剪/断网/浏览器与后端 Redis 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5f302472cd341da0f37a6572f357a21194b062246cd965d2c7323789b442b8da",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B04 的 2 个生产 Java：SseWriteBudget.notifyDone 的 catch 由 RuntimeException 扩展为 RuntimeException | Error，确保完成回调抛 Error 时不逃出隔离层杀死写出池/调度器线程；日志 key、ERROR 级别、英文消息、异常实参、Result/Outcome 与写出结果均未改。SseWriteResource.shutdown 改用手写 shutdown→awaitTermination→shutdownNow 为项目已有 Guava MoreExecutors.shutdownAndAwaitTermination，保留有界总预算、必要时强制关闭、中断恢复、双资源独立释放与 close() 抑制异常；仅增加 interruptedBefore 避免重复记录调用前已存在的中断。写池 0/64、SynchronousQueue、AbortPolicy、60s 回收、单线程超时调度器、budget() 共享实例均未变。ObjectMapperCustomizers 与 AiJsonUtils 已退出生产 diff，Jackson 唯一 mapper 配置与 JSON 形状未改。2 个生产 Java 已 IDEA Reformat，与格式化前比较为纯空白；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；DeepSeek 终审 APPROVED；K3.1 Pro APPROVED；3 个新增直接 SSE 测试见 biz-B04-tests-single.log，未重复运行；真实慢 socket/容器/SSE/Redis/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:22:55+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/sse/SseWriteBudget.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核唯一变更 catch (RuntimeException ex) → catch (RuntimeException | Error ex)：覆盖 Consumer.accept 可抛的非受检失败，不修改传入 Result，不把 FAILED/TIMED_OUT/SATURATED/INTERRUPTED 改写为 SENT；LogThrottler 仍以 ERROR、原 key 和异常对象记录，正常 RuntimeException 行为不变。IDEA Reformat 无额外变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/sse/SseWriteResource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Guava MoreExecutors import，shutdown 委托 shutdownAndAwaitTermination：先 shutdown、等待半额预算、未终止则 shutdownNow 再等另一半、中断恢复并强制关闭；新增 interruptedBefore 仅在关闭期间新发生中断时记 WARN。双资源 close() 顺序、首异常保留/次异常 addSuppressed、写池与调度器构造参数、destroy/budget 未改。IDEA Reformat 无额外变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用项目已有 Guava 33.4.0 MoreExecutors.shutdownAndAwaitTermination，删除手写同义 shutdown 流程；未新增或升级依赖，未新增线程池或第二套关闭工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "notifyDone 仍为短小静态方法，catch 多类型不增加控制流；shutdown 方法保持有界参数与显式大括号；未新增 Null 性注解或手写工具；2 个生产 Java 已 IDEA Reformat，格式化后与已审内容仅空白差异。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "notifyDone 捕获 Error 后仍以 ERROR 和异常对象记录，不吞成成功；shutdown 的中断 WARN 有界且仅在关闭期间新中断时记录，恢复中断位；未新增敏感输出、空 catch 或原始异常体对外返回。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端页面、SSE 帧内容、卡片、i18n 或用户可见文案；本次仅完成回调隔离与资源关闭方式。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SseWriteBudget 五态 Outcome、Result、同步/异步写出、CAS 回调去重、超时与饱和语义未改；SseWriteResource 写池/调度器有界参数、共享 budget、destroy/close 公开行为未改；未改 Redis key/TTL 或模型并发；真实慢 socket/池饱和/容器停机 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本次只涉及完成回调异常隔离与执行器关闭。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 最终复审 APPROVED；K3.1 Pro 独立终审 APPROVED；3 个新增直接 SSE 测试（directCallbackFailuresDoNotEscapeOrPoisonTheBudget、interruptedCallerCancelsTheWriteAndRestoresTheInterruptFlag、closeRestoresInterruptFlagWhileReleasingBothResources）见 biz-B04-tests-single.log，均为 Tests run:1/0/0/0 + BUILD SUCCESS，按要求未重复运行；历史整类/逗号列表未作为逐单证据；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实慢 socket/SSE/Redis/多实例 NOT_RUN。"
+        }
+      }
     }
   ]
 }

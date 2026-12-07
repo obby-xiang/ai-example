@@ -96,4 +96,14 @@ class AiJsonUtilsTest {
         assertThat(StringUpperCaseConverter.INSTANCE.convert(1)).isNull();
         assertThat(StringUpperCaseConverter.INSTANCE.convert(null)).isNull();
     }
+
+    @Test
+    void unknownPropertiesAreIgnored() throws Exception {
+        KnownField value = AiJsonUtils.OBJECT_MAPPER.readValue("{\"name\":\"a\",\"unknown\":1}", KnownField.class);
+
+        assertThat(value.name()).isEqualTo("a");
+    }
+
+    private record KnownField(String name) {
+    }
 }

@@ -64,6 +64,36 @@ class SseWriteResourceTest {
         resource.close();
     }
 
+    @Test
+    void closeRestoresInterruptFlagWhileReleasingBothResources() throws Exception {
+        SseWriteResource resource = new SseWriteResource();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        resource.writerPool().execute(() -> {
+            started.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            Thread.currentThread().interrupt();
+            resource.close();
+
+            assertThat(Thread.currentThread().isInterrupted()).as("中断位由关闭流程恢复").isTrue();
+            assertThat(resource.writerPool().isShutdown()).as("写池已关闭").isTrue();
+            assertThat(resource.timeoutScheduler().isShutdown()).as("超时调度器已关闭").isTrue();
+        }
+        finally {
+            release.countDown();
+            Thread.interrupted();
+            resource.writerPool().shutdownNow();
+        }
+    }
+
     /**
      * 故障注入：第一项（写池）释放抛出异常时，第二项（超时调度器）仍必须执行释放。
      */
