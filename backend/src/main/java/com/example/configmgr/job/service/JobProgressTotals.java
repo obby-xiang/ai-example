@@ -29,12 +29,16 @@ public final class JobProgressTotals {
     }
 
     /**
-     * @param estimatedRows 开工前的预估总行数；无便宜来源时传 0
+     * @param estimatedRows  开工前的预估总行数；无便宜来源时传 0
      * @param discoveredRows 已开工配置项的行数合计（分母下界，单调不减）
      * @param unstartedItems 尚未开工的配置项数（各预留 1 行）
+     *
+     *                       <p>分母用 {@code long} 中间计算；超过 {@link Integer#MAX_VALUE} 时饱和到该值，
+     *                       保持"分母不为负、不低估已发现工作量"的下界语义。真实行数超过该上限时现有 API 无法精确表示。
      */
     public static int denominator(int estimatedRows, int discoveredRows, int unstartedItems) {
-        int reserved = discoveredRows + Math.max(unstartedItems, 0);
-        return Math.max(estimatedRows, reserved);
+        long reserved = (long) discoveredRows + Math.max(unstartedItems, 0);
+        long total = Math.max((long) estimatedRows, reserved);
+        return total > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
     }
 }

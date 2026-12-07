@@ -34107,6 +34107,92 @@
           "reason": "DeepSeek 与 K3 均 APPROVED（K3 终审针对最终差异 5e0c9056 并核对 ZWJ 与五个最终树单方法）；实时 diff 与批准差异仅 index/行号偏移；test-compile EXIT=0、node --check EXIT=0；五个单方法 1/0/0；基线红测与真实环境 NOT_RUN 边界保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c70203f143cb8ef916435f5c40e4745324690a781c008ed216b72457018e7bc9",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B17 的 3 个生产文件（4 个测试文件按 v3 规则排除出指纹），批准差异 74425e9e 共 7 文件/23 hunks/+377−62：① JobHeartbeatRegistry.writeActiveHeartbeatBatch 保留正常 pipeline；捕获 RuntimeException 或返回 null/形状不等于 candidates×2 时记录有界 WARN 并按原顺序逐条执行单键 WRITE_GENERATION_SCRIPT（每 job 先 active 后 beat，结果仍 [active0,beat0,…]），逐条异常继续上抛由既有 isHeartbeatBatchWritten 记录并返回 false，不伪造整批成功。② C1：候选构造时只读一次 generationPrefix 并派生 value，封装为 HeartbeatCandidate(jobId,generation,value)；pipeline、逐条退化与 host index 续期共用该候选，执行期不再重读 runnerGenerations，换代后旧候选由 Redis Lua 前缀守卫返回 0 拒绝，不覆盖新代、不续 host index。③ C2：endRunner 与 beginRunner 失败清理从物理 DEL 改为 endIfGeneration 复用 WRITE_GENERATION_SCRIPT，把本代 active/beat 条件写为 REVOKED|-1|<instance>，TTL 均为 runnerActiveTtl，缺失键也写结束标记，新代/已有撤销值不覆盖；active 结束失败时 grace 先 DELETE_IF_VALUE_SCRIPT 按值撤销本次 beat 结束标记，再以当前 generation+beatTtl 恢复，未命中/回写失败/异常均 WARN。④ stopTicker 改 MoreExecutors.shutdownAndAwaitTermination(2000ms)，Guava 约在半预算强制关闭再等待剩余预算，非逐时序等价，未终止记 WARN。⑤ JobProgressTotals.denominator 用 long 中间计算并饱和 Integer.MAX_VALUE，正常 int 范围逐值不变、负未开工仍按 0。⑥ JobTerminalWriter.apply 新增 publishAttempted：首次发布异常不再二次 sync/publish，抛 JOB_DONE 发布结局未知；任务联动失败（首次发布前）仍保留一次补偿+一次发布，正常完成恰一次发布。冻结不变量：beginRunner 首次 SET、同代续期、beat 自然过期重建、WRITE_MONOTONIC_FENCE_SCRIPT 与真实 cancelVersion 撤销、键名/TTL/32 批/时间预算/周期、JobProgressService 与 RunnerActiveKeyCleanupRunner 零 hunk。格式化：IDEA Reformat 仅 3 个生产文件；JobHeartbeatRegistry 仅把一处 Javadoc 改为标准块（新增行首 * 与独立 */，去空白 token 流因此变化，逐行 diff 仅注释行），JobProgressTotals 仅 @param 对齐与 p 续行缩进，JobTerminalWriter 仅构造参数对齐与 { false }→{false}；三者代码 token 序列与格式化前一致、无 Tab、git diff --check 干净；最终 7 文件/24 hunks/+388−71，diff SHA-256 由 74425e9e 变为 3b8d8278。最终纳管代码 backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile EXIT=0。证据边界：C1/C2 专门方法的 XML 已被后续同类单方法覆盖，仅施工报告控制台记录；grace 仅静态批准；pipeline==null 无专门测试；H2 FK RED（JobProgressServiceTerminalGuardTest#finishCommitsIndependentlyWhenCallerTransactionRollsBack）仍为当前非通过、基线归属未确认；真实 3 主 3 从 Cluster/多实例/grace 真实恢复/跨实例 SSE/真实 H2 与全量测试 NOT_RUN。",
+      "reviewedAt": "2026-12-08T07:17:26+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-biz-b17）；独立复审：DeepSeek 最终 APPROVED（C1/C2 返修后）；独立复核：K3.1 Pro 最终 APPROVED；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际编译",
+      "specChanges": [
+        {
+          "change": "心跳批量续期在 pipeline 抛异常、返回 null 或结果数不等于 candidates×2 时，退化为按原顺序逐条单键 generation-fenced Lua 写；正常 pipeline 路径保留。",
+          "reason": "Cluster 下不同 job、不同前缀的键不保证同 slot/同节点，pipeline 不能当跨键事务；tick 续期失败会导致共享心跳过期、看门狗误判活作业死亡。",
+          "impact": "单机/单节点 pipeline 的键名、值、TTL、结果顺序、host index 续期、32 批大小、时间预算与 ticker 周期不变；逐条写每 job 先 active 后 beat，结果顺序仍两项一组；逐条异常仍由外层 WARN+false 处理，不吞错伪成功。"
+        },
+        {
+          "change": "C1：心跳候选在构造时一次性绑定 generation 与 value（HeartbeatCandidate），pipeline/逐条退化/host index 续期共用，执行期不再重读 runnerGenerations。",
+          "reason": "原实现候选构造与执行期各读一次代次，同 job 被 beginRunner 重登记时可能形成“新 prefix + 旧 value”，被 Lua 前缀守卫放行后覆盖新 runner。",
+          "impact": "稳定同代的 key/value/TTL/顺序/结果形状不变；旧代候选以自洽旧 prefix/value 执行，由现有 Lua fence 返回 0 拒绝，不覆盖新代、不续 host index；同代幂等退化仍可写，未新增第二次本地校验、锁或重试。"
+        },
+        {
+          "change": "C2：endRunner 与 beginRunner 失败清理从 generation-fenced 物理 DEL 改为同代条件写 REVOKED|-1|<instance> 结束 tombstone（active/beat 均用 runnerActiveTtl）；active 结束失败时 grace 按值撤销 beat 结束标记并恢复短 TTL 心跳。",
+          "reason": "物理 DEL 后，已在飞的旧候选会经 Lua 的缺失键分支把已结束 runner 复活为活跃值；逻辑结束标记可让旧候选被 fence 拒绝。",
+          "impact": "beginRunner 首次 SET（可覆盖结束标记）、同代续期、beat 自然过期重建、真实 cancelVersion 单调撤销、键名与正常 TTL 不变；缺失键也写结束标记，新代/其他 REVOKED 不覆盖；grace 未命中、回写失败或异常均 WARN 且不误删他人值；未新增无 TTL 状态或第二套状态机。"
+        },
+        {
+          "change": "stopTicker 改用 Guava MoreExecutors.shutdownAndAwaitTermination，总预算仍 2000ms，但强制关闭时点由“等满 2s”变为“约一半预算”。",
+          "reason": "项目已有 Guava 33.4.0，手写 shutdown/awaitTermination/shutdownNow/中断恢复属同义重复。",
+          "impact": "锁内先取消周期任务、有限总等待、必要时强制关闭、中断恢复与未终止 WARN 保留；真实停机与长阻塞 tick 时序 NOT_RUN，不得表述为逐时序等价。"
+        },
+        {
+          "change": "JobProgressTotals.denominator 用 long 中间计算并饱和到 Integer.MAX_VALUE。",
+          "reason": "两个正 int 相加可回绕为负数或 0，破坏“分母不小于真实工作量”的下界。",
+          "impact": "正常数学结果在 int 范围内逐值不变；unstartedItems<0 仍按 0；超过上限的真实行数只能饱和，不宣称精确总行数；无新增 I/O、配置或调用方特判。"
+        },
+        {
+          "change": "JobTerminalWriter.apply 新增 publishAttempted：首次 JOB_DONE 发布异常后不再二次 sync+publish；任务联动失败仍一次补偿+一次发布。",
+          "reason": "首次发布失败无法区分未发送与部分发送后失败，盲目补偿会造成重复可见 JOB_DONE，并可能触发 self-suppression。",
+          "impact": "正常完成路径仍只发布一次；terminalWritten=false 仍抛未提交异常；首次发布后异常抛“已提交但发布结局未知”；任务联动失败保留一次 syncTaskOutcome 补偿+一次 publish，再失败仍 addSuppressed 上抛；仅为单次 apply 的至多一次发布尝试，不是分布式 exactly-once。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobHeartbeatRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 DELETE_GENERATION_LUA/SCRIPT 与 DeleteOutcome、新增 END_TOMBSTONE_VALUE/HeartbeatCandidate/endIfGeneration/writeActiveHeartbeatOneByOne、pipeline 退化、C1 候选绑定、C2 结束 tombstone 与 grace、Guava 关闭；键名/TTL/32 批/预算/撤销与 begin 语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobProgressTotals.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 denominator 改 long 中间计算并饱和 Integer.MAX_VALUE；unstartedItems<0 仍按 0、正常值不变，纯函数无副作用；Reformat 仅 Javadoc 对齐。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobTerminalWriter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 publishAttempted 三态归因；正常完成恰一次发布、terminalWritten=false 语义、任务联动失败补偿一次+发布一次、addSuppressed 上抛均保留；Reformat 仅参数对齐与空数组空格。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Guava MoreExecutors.shutdownAndAwaitTermination 与 Spring Data Redis/Lua 能力；未新增依赖、未自写同义关闭流程或第二套状态机。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增私有 record HeartbeatCandidate 承载不可变候选，删除未使用的 DELETE_GENERATION 脚本与枚举值；3 个生产文件 IDEA Reformat 后无 Tab，代码 token 与格式化前一致，未新增废弃 API 或单行 Javadoc。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "pipeline 退化与 grace 各失败分支均有有界 WARN 且不吞错；逐条写异常继续上抛；JOB_DONE 首次发布异常明确抛“结局未知”，不包装成成功；未新增静默降级或吞异常。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端心跳/进度/终态写入，未改前端文案、交互、API/JSON 契约或动态字段。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "键名/正常 TTL/32 批/时间预算/ticker 周期/deadjudge 租约/host index TTL 未改；pipeline 退化保持 generation-fenced Lua 与结果顺序；C1 候选绑定防止跨代覆盖；C2 结束 tombstone 与 grace 按值恢复不覆盖新代或已有撤销值；WRITE_MONOTONIC_FENCE 与 cancelVersion 未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本批不涉及文本处理路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 最终均 APPROVED；批准差异 74425e9e 逐 hunk 应用，格式化后 3b8d8278（7 文件/24 hunks/+388−71），代码 token 一致；test-compile EXIT=0；C1/C2 XML 覆盖、grace 静态、null pipeline 无专测、H2 FK RED 与真实 Cluster/多实例/SSE NOT_RUN 均保留。"
+        }
+      }
     }
   ]
 }

@@ -45,9 +45,9 @@ public class JobTerminalWriter {
     private final TransactionTemplate requiresNew;
 
     public JobTerminalWriter(JobProgressService progressService,
-                            TaskService taskService,
-                            TaskSseService taskSseService,
-                            PlatformTransactionManager transactionManager) {
+                             TaskService taskService,
+                             TaskSseService taskSseService,
+                             PlatformTransactionManager transactionManager) {
         this.progressService = progressService;
         this.taskService = taskService;
         this.taskSseService = taskSseService;
@@ -102,7 +102,8 @@ public class JobTerminalWriter {
 
     private void apply(Job job, Job.JobStatus jobStatus, int errorCount, int warningCount,
                        int processed, int total, Map<String, Object> doneEvent, String successStep) {
-        final boolean[] terminalWritten = { false };
+        final boolean[] terminalWritten = {false};
+        final boolean[] publishAttempted = {false};
         try {
             // R-152：仅当 finish 实际落写终态（作业仍 PENDING/RUNNING）才联动任务态并推 JOB_DONE。
             // 迟到终态写被先到者胜守卫拦下时（作业已 CANCELLED/其它终态），不得 applyJobOutcome——
@@ -126,6 +127,7 @@ public class JobTerminalWriter {
                 return wrote;
             }));
             if (wroteTerminal) {
+                publishAttempted[0] = true;
                 taskSseService.publish(job.getTaskId(), "JOB_DONE", doneEvent);
             } else {
                 log.info("Job terminal write dropped (already terminal, first writer wins), no task sync and no JOB_DONE jobId={} taskId={} expected={}",
@@ -136,9 +138,17 @@ public class JobTerminalWriter {
                 throw new IllegalStateException("Job terminal write failed before terminal state was committed jobId="
                         + job.getId(), failure);
             }
+            if (publishAttempted[0]) {
+                // 任务联动已随终态事务提交；首次 JOB_DONE 发布结局未知（可能已部分送达）。
+                // 不得再次 sync/publish，也不得吞错返回成功。
+                throw new IllegalStateException("Job terminal state and task outcome committed but JOB_DONE publish outcome is unknown jobId="
+                        + job.getId(), failure);
+            }
             try {
-                // 作业终态已提交时只补一次任务联动与通知；仍失败必须向上传播，不能留下静默分叉。
+                // 作业终态已提交、首次发布尚未开始（任务联动失败）：只补一次任务联动与一次发布；
+                // 仍失败必须向上传播，不能留下静默分叉。
                 requiresNew.executeWithoutResult(status -> syncTaskOutcome(job, jobStatus, successStep));
+                publishAttempted[0] = true;
                 taskSseService.publish(job.getTaskId(), "JOB_DONE", doneEvent);
             } catch (Exception recoveryFailure) {
                 failure.addSuppressed(recoveryFailure);
