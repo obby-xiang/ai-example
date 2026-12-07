@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -101,6 +102,33 @@ class ExportFilterDraftStoreTest {
     }
 
     @Test
+    void confirmUsesOneAtomicDoubleKeyScriptWithSharedRunTagAndSameTtl() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        AiProperties properties = new AiProperties();
+        properties.setSessionTtl(Duration.ofMinutes(5));
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, properties);
+        List<ExportJobInput.Item> items = List.of(item("CURRENCY", "CNY"));
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            store.write("session-1", "run-1", items);
+            ExportFilterDraftStore.Draft confirmed = store.confirm("session-1", "run-1", "tool-1");
+
+            assertThat(confirmed).isNotNull();
+            assertThat(fake.confirmScriptCalls).hasValue(1);
+            List<String> keys = fake.confirmScriptKeys.getFirst();
+            assertThat(keys).containsExactly(
+                    ExportFilterDraftStore.draftKey("session-1", "run-1"),
+                    ExportFilterDraftStore.confirmedKey("run-1", "tool-1"));
+            assertThat(hashTag(keys.get(0))).isEqualTo(hashTag(keys.get(1)));
+            assertThat(fake.ttls)
+                    .containsEntry(keys.get(0), Duration.ofMinutes(5))
+                    .containsEntry(keys.get(1), Duration.ofMinutes(5));
+            assertThat(store.read("session-1", "run-1")).isEqualTo(confirmed);
+            assertThat(store.readConfirmed("run-1", "tool-1")).isEqualTo(confirmed);
+        }
+    }
+
+    @Test
     void deletesDraftAndConfirmationByTheirOwners() {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
         ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new AiProperties());
@@ -149,6 +177,14 @@ class ExportFilterDraftStoreTest {
         }
     }
 
+    private static String hashTag(String key) {
+        int start = key.indexOf('{');
+        int end = key.indexOf('}');
+        assertThat(start).isGreaterThanOrEqualTo(0);
+        assertThat(end).isGreaterThan(start);
+        return key.substring(start, end + 1);
+    }
+
     private static ExportJobInput.Item item(String defCode, String value) {
         Map<String, Object> field = new LinkedHashMap<>();
         field.put("fieldCode", "code");
@@ -167,6 +203,10 @@ final class ExportFilterRedisFake {
     final Map<String, String> strings = new ConcurrentHashMap<>();
 
     final Map<String, Duration> ttls = new ConcurrentHashMap<>();
+
+    final AtomicLong confirmScriptCalls = new AtomicLong();
+
+    final List<List<String>> confirmScriptKeys = new CopyOnWriteArrayList<>();
 
     private final Map<String, Long> deadlines = new ConcurrentHashMap<>();
 
@@ -237,6 +277,19 @@ final class ExportFilterRedisFake {
         checkAlive();
         String body = script.getScriptAsString();
         Object[] args = java.util.Arrays.copyOfRange(invocationArgs, 2, invocationArgs.length);
+        if (body.contains("EXPORT_DRAFT_CONFIRM")) {
+            this.confirmScriptCalls.incrementAndGet();
+            this.confirmScriptKeys.add(List.copyOf(keys));
+            String source = live(keys.get(0));
+            if (source == null) {
+                return null;
+            }
+            Duration ttl = Duration.ofMillis(Long.parseLong(String.valueOf(args[0])));
+            put(keys.get(1), source, ttl);
+            this.ttls.put(keys.get(0), ttl);
+            this.deadlines.put(keys.get(0), this.clockMs.get() + ttl.toMillis());
+            return source;
+        }
         String key = keys.getFirst();
         if (body.contains("EXPORT_DRAFT_WRITE")) {
             String current = live(key);

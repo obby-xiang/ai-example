@@ -32153,6 +32153,97 @@
           "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；26 hunks 与 diff SHA-256 c5272783… 一致；7 RED→GREEN + 6 回归 + 4 边界逐单证据沿用未重跑；新增 ExcelWriterTest 已实际暂存；SYS_PARAM 前置失败未计为通过；backend test-compile exit 0；真实 POI/H2/PG/HTTP/Htax190 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ca30a3fa00f952fb3bdb67db0cde31ace882f53f99462a1fe5b59b590c107486",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B10 的 5 个生产文件（原 5 个生产 hunk：SessionActivityRenewal 注释 1 + Validator 6 + Definition 1 + DraftStore 6 + OptionService 3；IDEA Reformat 在 SessionActivityRenewal 新增两处续行缩进调整并合并为 2 个 hunk，最终 25 hunks / +192−54）：SessionActivityRenewal.java:544 仅把注释旧前缀 ai:filter:confirmed 修正为 ai:export:confirmed，A 组续期/计划/身份/pipeline/TTL 未改；ExportFilterConditionValidator 将 Lombok @NonNull 换为 Spring @NonNull 并以 Objects.requireNonNull 保留构造器与 item 的 fail-fast，declaredFieldsOrEmpty/draftValue 改用 LogThrottler 聚合 WARN 且保留异常与降级范围，启动严格校验与 values/selected.isEmpty 语义未改；ExportFilterDefinition 换 Spring @NonNull 并在 compact constructor 显式检查 key/label/control，record 组件与 JSON 形状不变；ExportFilterDraftStore 新增单次 EVAL 的 CONFIRM_SCRIPT（GET→nil 返回→SET PX→PEXPIRE 同 TTL），draft/confirmed 键经 RunKeyScope 共享 {tenant:user:run:<runId>} 同槽 tag，WRITE_SCRIPT/revision/TTL/Draft 公共签名不变；ExportFilterOptionService 改为按 providerKey 定向解析，service:definitions:* 不读 catalog，其他 key 最多一次快照且每次现读，fields null/元素 null 防御，未知/空白/URL 仍失败关闭。测试 2 文件 7 hunks 覆盖单次双键同 tag 同 TTL、null fields 可解析、固定 definitions 不读 catalog、动态 catalog 每次现读及既有失败关闭断言。IDEA Reformat 仅 SessionActivityRenewal 两处缩进，diff -w 无逻辑差异、无 Tab；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；逐单证据沿用未重跑，TaxUnitConditionValidatorTest 既有 1 failure 保留，真实 Redis/Cluster/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T20:22:25+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "B10 生产文件 Nullness 注解由 Lombok @NonNull 改为 Spring @NonNull，并在原边界补 Objects.requireNonNull。",
+          "reason": "项目红线要求 Nullness 只用 Spring 注解；显式检查保持原 Lombok 生成的 NPE fail-fast 语义。",
+          "impact": "Validator 构造器与 normalizeLaunchItem、Definition record key/label/control、DraftStore 构造器/write.items/Draft.items、OptionService 构造器与 providerKey 均在入口或构造时 NPE；异常类型与可空字段契约不变。"
+        },
+        {
+          "change": "ExportFilterConditionValidator 的 schema 读取失败与不可用预填 WARN 改用 LogThrottler 聚合。",
+          "reason": "逐字段 WARN 会刷屏；聚合键使用 defCode/字段 key 安全标量。",
+          "impact": "仍保留异常对象与堆栈，降级范围仍为返回空字段集/丢弃该字段；不吞异常、不扩大宽松边界，启动严格校验未变。"
+        },
+        {
+          "change": "ExportFilterDraftStore.confirm 改为单次双键 Lua（GET→SET PX→PEXPIRE），draft/confirmed 键改由 RunKeyScope 生成共享 run hash tag。",
+          "reason": "原 read→SET→EXPIRE 非原子；两键需要 Cluster 同槽且 TTL 一致。",
+          "impact": "source 缺失仍返回 null；confirmed 复制 source 原文，两键同一 TTL；revision/WRITE_SCRIPT/Draft JSON/公共键方法签名不变；真实 Redis/Cluster/多实例 NOT_RUN。"
+        },
+        {
+          "change": "ExportFilterOptionService 由每次构建完整 provider Map 改为按 providerKey 定向解析。",
+          "reason": "减少全量 catalog 读取与 lambda 构建，并对 fields null/null 元素防御。",
+          "impact": "service:definitions:GLOBAL/COUNTRY/TAX_UNIT 不读 catalog；其他 key 每次最多一次快照且不缓存；未知/空白/URL 仍抛既有 IllegalArgumentException，provider 自身异常原样传播。"
+        },
+        {
+          "change": "SessionActivityRenewal 注释前缀由 ai:filter:confirmed 修正为 ai:export:confirmed。",
+          "reason": "注释需描述当前实际键形；B10 已改变 confirmed 键的 run tag/suffix。",
+          "impact": "仅 Javadoc comment-only；续期计划、身份作用域、pipeline、TTL 与 A 组逻辑未变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅注释前缀修正与两处续行缩进；无 addFormKeys、续期计划、身份作用域、pipeline、TTL 变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Nullness 迁移、构造器/item fail-fast、LogThrottler 聚合；宽松预填与严格启动边界、values/selected.isEmpty 语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDefinition.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Spring @NonNull 与 compact constructor 的 key/label/control 检查；record 组件顺序、@JsonProperty、optionProvider 可空性、required 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 CONFIRM_SCRIPT 单次双键 EVAL、同 TTL、RunKeyScope 共享 tag、构造器/items 检查；WRITE_SCRIPT、revision、TTL、Draft 不可变副本与公共签名未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterOptionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核定向 resolveProvider、definitions 闭集不读 catalog、动态快照、fields null 防御与失败关闭；provider key/选项内容顺序不变、无永久缓存。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 LogThrottler、RunKeyScope、CollectionUtils/StringUtils/Objects 与 AiJsonUtils.OBJECT_MAPPER；未新增依赖、第二 mapper 或并行日志工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Nullness 统一 Spring @NonNull；import 收敛、record compact constructor 与 Objects 校验符合当前 API 风格；新增私有方法短小、块显式花括号；5 个生产文件 IDEA Reformat 仅 SessionActivityRenewal 两处缩进，无 Tab。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "LogThrottler 保留异常对象与堆栈，不吞异常、不扩大降级；confirm Redis 异常仍包装为 IllegalStateException；启动严格路径未新增 catch 或提前返回。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、筛选卡交互或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "confirm 为单次双键 EVAL，两键共享 {tenant:user:run:<runId>} hash tag 且 TTL 同源；未用 pipeline 冒充事务，续期/销毁走公共键方法；真实 Redis/Cluster/多实例/交错 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改字符集、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；24 hunks 与 diff SHA-256 773212cd… 一致，Reformat 后 25 hunks；新增/回归逐单证据沿用未重跑；TaxUnitConditionValidatorTest 既有 1 failure 保留并明确非本批；backend test-compile exit 0；真实 Redis/Cluster/多实例/续期/LogThrottler 观测 NOT_RUN。"
+        }
+      }
     }
   ]
 }
