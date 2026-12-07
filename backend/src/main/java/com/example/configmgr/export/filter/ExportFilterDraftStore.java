@@ -1,19 +1,20 @@
 package com.example.configmgr.export.filter;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.example.configmgr.ai.config.AiJsonUtils;
-import lombok.NonNull;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 
 @Component
 public class ExportFilterDraftStore {
@@ -51,6 +52,17 @@ public class ExportFilterDraftStore {
             return revision
             """, Long.class);
 
+    private static final RedisScript<String> CONFIRM_SCRIPT = new DefaultRedisScript<>("""
+            -- EXPORT_DRAFT_CONFIRM
+            local source = redis.call('GET', KEYS[1])
+            if not source then
+              return nil
+            end
+            redis.call('SET', KEYS[2], source, 'PX', ARGV[1])
+            redis.call('PEXPIRE', KEYS[1], ARGV[1])
+            return source
+            """, String.class);
+
     private final StringRedisTemplate redis;
 
 
@@ -58,11 +70,12 @@ public class ExportFilterDraftStore {
 
     @org.springframework.beans.factory.annotation.Autowired
     public ExportFilterDraftStore(@NonNull StringRedisTemplate redis, @NonNull AiProperties properties) {
-        this.redis = redis;
-        this.ttl = properties.getEffectiveSessionTtl();
+        this.redis = Objects.requireNonNull(redis, "redis");
+        this.ttl = Objects.requireNonNull(properties, "properties").getEffectiveSessionTtl();
     }
 
     public Draft write(String sessionId, String runId, @NonNull List<ExportJobInput.Item> items) {
+        Objects.requireNonNull(items, "items");
         String key = draftKey(sessionId, runId);
         try {
             Long revision = this.redis.execute(WRITE_SCRIPT, List.of(key), writeValue(items),
@@ -88,18 +101,16 @@ public class ExportFilterDraftStore {
     }
 
     public Draft confirm(String sessionId, String runId, String toolCallId) {
-        Draft confirmed = read(sessionId, runId);
-        if (confirmed == null) {
-            return null;
-        }
         String sourceKey = draftKey(sessionId, runId);
+        String raw;
         try {
-            this.redis.opsForValue().set(confirmedKey(runId, toolCallId), writeValue(confirmed), this.ttl);
-            this.redis.expire(sourceKey, this.ttl);
-            return confirmed;
+            String targetKey = confirmedKey(runId, toolCallId);
+            raw = this.redis.execute(CONFIRM_SCRIPT, List.of(sourceKey, targetKey),
+                    Long.toString(this.ttl.toMillis()));
         } catch (RuntimeException ex) {
             throw new IllegalStateException("Failed to confirm export filter draft", ex);
         }
+        return raw == null ? null : readValue(raw, Draft.class, "export filter draft");
     }
 
     public Draft readConfirmed(String runId, String toolCallId) {
@@ -132,16 +143,14 @@ public class ExportFilterDraftStore {
         if (StringUtils.isBlank(sessionId) || StringUtils.isBlank(runId)) {
             throw new IllegalArgumentException("sessionId and runId must not be blank");
         }
-        return DRAFT_PREFIX + "{" + TenantKeyScope.currentSegment() + "session:" + escape(sessionId)
-                + ":run:" + escape(runId) + "}";
+        return RunKeyScope.scoped(DRAFT_PREFIX, runId) + ":session:" + escape(sessionId);
     }
 
     public static String confirmedKey(String runId, String toolCallId) {
         if (StringUtils.isBlank(runId) || StringUtils.isBlank(toolCallId)) {
             throw new IllegalArgumentException("runId and toolCallId must not be blank");
         }
-        return CONFIRMED_PREFIX + "{" + TenantKeyScope.currentSegment() + "run:" + escape(runId)
-                + ":toolCall:" + escape(toolCallId) + "}";
+        return RunKeyScope.scoped(CONFIRMED_PREFIX, runId) + ":toolCall:" + escape(toolCallId);
     }
 
     private static String escape(String value) {
@@ -172,6 +181,7 @@ public class ExportFilterDraftStore {
                         @JsonProperty("revision") @JsonFormat(shape = JsonFormat.Shape.STRING) long revision) {
 
         public Draft {
+            Objects.requireNonNull(items, "items");
             items = List.copyOf(items);
         }
 

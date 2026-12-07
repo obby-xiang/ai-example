@@ -536,12 +536,12 @@ public class SessionActivityRenewal {
         recordPage(plan, fields, consumedAll
                 ? new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of())
                 : new PageState(page.cursor(), page.next(), page.pending().subList(slice.size(),
-                        page.pending().size())));
+                page.pending().size())));
         return finished;
     }
 
     /**
-     * 待决前端条目对应的筛选草稿确认键（{@code ai:filter:confirmed:…}）。
+     * 待决前端条目对应的筛选草稿确认键（{@code ai:export:confirmed:…}）。
      *
      * <p>确认键与会话同 TTL；挂起等得久时仍需随活动续期，否则确认事实会在卡被处理前过期。
      */
@@ -643,7 +643,7 @@ public class SessionActivityRenewal {
         recordPage(plan, fields, consumedAll
                 ? new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of())
                 : new PageState(page.cursor(), page.next(), page.pending().subList(slice.size(),
-                        page.pending().size())));
+                page.pending().size())));
     }
 
     /**

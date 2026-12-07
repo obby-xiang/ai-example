@@ -4,16 +4,19 @@ import com.example.configmgr.ai.form.FormOptionSourceRegistry;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
-import lombok.NonNull;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class ExportFilterOptionService {
+
+    private static final List<String> SERVICE_DEFINITION_LEVELS = List.of("GLOBAL", "COUNTRY", "TAX_UNIT");
 
     private final DefinitionCatalog catalog;
 
@@ -24,9 +27,9 @@ public class ExportFilterOptionService {
     public ExportFilterOptionService(@NonNull DefinitionCatalog catalog,
                                      @NonNull FormOptionSourceRegistry businessOptions,
                                      @NonNull TaxUnitCatalog taxUnitCatalog) {
-        this.catalog = catalog;
-        this.businessOptions = businessOptions;
-        this.taxUnitCatalog = taxUnitCatalog;
+        this.catalog = Objects.requireNonNull(catalog, "catalog");
+        this.businessOptions = Objects.requireNonNull(businessOptions, "businessOptions");
+        this.taxUnitCatalog = Objects.requireNonNull(taxUnitCatalog, "taxUnitCatalog");
     }
 
     public List<TaxUnitOption> taxUnits() {
@@ -38,44 +41,57 @@ public class ExportFilterOptionService {
     }
 
     public List<Map<String, String>> options(@NonNull String providerKey) {
-        ExportFilterOptionProvider provider = providers().get(providerKey);
+        Objects.requireNonNull(providerKey, "providerKey");
+        ExportFilterOptionProvider provider = resolveProvider(providerKey);
         if (provider == null) {
             throw new IllegalArgumentException("Unknown export filter option provider");
         }
         return provider.options();
     }
 
-    private Map<String, ExportFilterOptionProvider> providers() {
-        Map<String, ExportFilterOptionProvider> registered = new LinkedHashMap<>();
-        registerDefinitionProviders(registered, this.catalog.list(), this.businessOptions);
-        for (String level : List.of("GLOBAL", "COUNTRY", "TAX_UNIT")) {
-            registered.put("service:definitions:" + level,
-                    () -> this.businessOptions.options("definitions", level));
+    private ExportFilterOptionProvider resolveProvider(String providerKey) {
+        if (StringUtils.isBlank(providerKey)) {
+            return null;
         }
-        return Map.copyOf(registered);
-    }
-
-    private void registerDefinitionProviders(Map<String, ExportFilterOptionProvider> registered,
-                                             List<SlotDefinition> definitions, FormOptionSourceRegistry businessOptions) {
-        if (CollectionUtils.isEmpty(definitions)) {
-            return;
+        ExportFilterOptionProvider service = serviceDefinitionProvider(providerKey);
+        if (service != null) {
+            return service;
         }
-        for (SlotDefinition definition : definitions) {
-            String defCode = definition.code();
-            registered.put("service:definition_fields:" + defCode,
-                    () -> businessOptions.options("definition_fields", defCode));
-            for (SlotField field : definition.fields()) {
-                registerStaticProvider(registered, defCode, field);
+        for (SlotDefinition definition : CollectionUtils.emptyIfNull(this.catalog.list())) {
+            if (definition == null) {
+                continue;
+            }
+            if (providerKey.equals("service:definition_fields:" + definition.code())) {
+                String defCode = definition.code();
+                return () -> this.businessOptions.options("definition_fields", defCode);
+            }
+            ExportFilterOptionProvider staticProvider = staticFieldProvider(definition, providerKey);
+            if (staticProvider != null) {
+                return staticProvider;
             }
         }
+        return null;
     }
 
-    private void registerStaticProvider(Map<String, ExportFilterOptionProvider> registered, String defCode,
-                                        SlotField field) {
-        if (CollectionUtils.isNotEmpty(field.optionValues())) {
-            registered.put("static:" + defCode + "." + field.code(),
-                    new StaticExportFilterOptionProvider(field.optionValues()));
+    private ExportFilterOptionProvider serviceDefinitionProvider(String providerKey) {
+        for (String level : SERVICE_DEFINITION_LEVELS) {
+            if (providerKey.equals("service:definitions:" + level)) {
+                return () -> this.businessOptions.options("definitions", level);
+            }
         }
+        return null;
+    }
+
+    private static ExportFilterOptionProvider staticFieldProvider(SlotDefinition definition, String providerKey) {
+        for (SlotField field : CollectionUtils.emptyIfNull(definition.fields())) {
+            if (field == null || CollectionUtils.isEmpty(field.optionValues())) {
+                continue;
+            }
+            if (providerKey.equals("static:" + definition.code() + "." + field.code())) {
+                return new StaticExportFilterOptionProvider(field.optionValues());
+            }
+        }
+        return null;
     }
 
 }
