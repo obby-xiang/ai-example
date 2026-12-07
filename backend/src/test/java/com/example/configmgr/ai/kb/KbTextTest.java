@@ -12,7 +12,7 @@ class KbTextTest {
     @Test
     void snippetRejectsNegativeMaxCharsAndKeepsZeroBehavior() {
         assertThatThrownBy(() -> KbText.snippet("ae\u0301Z", List.of(), -1))
-                .isInstanceOf(StringIndexOutOfBoundsException.class);
+                .isInstanceOf(IllegalArgumentException.class);
         assertThat(KbText.snippet("ae\u0301Z", List.of(), 0)).isEqualTo("…");
     }
 
