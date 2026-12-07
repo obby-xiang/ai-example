@@ -29508,6 +29508,87 @@
           "reason": "K3 agent-1508 Spec✅/Approved；后端页面/工作区事实/导航/提示词/ create_task 文案逐单 RED→GREEN，前端合入相关单方法回归 PASS；3 Java IDEA Reformat ok，后端 -DskipTests test-compile 与前端 npm run build 通过；真实 DeepSeek/Chromium 联调 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9bec89d39ce9f60b881db5edd8f9961decfc45a97c2370bd0a33bb6b44e116ae",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 5 个后端 Java 与 ai/tools.yaml：create_task 新增可选 clearDefinitions，续接 defCodes 缺失/null/[] 统一为无修改，明确清空只由 clearDefinitions=true 表达，NEW 的 [] 仍默认全选；TaskService 归一规则收敛为 effectiveDefinitionCodes，preflight 摘要、选择卡 pending 与筛选草案共用；inspectCreate 拆为 6 个 ≤50 行私有方法（检查项顺序、target 写入时机与三路失败文案不变）；RunContextRefresher 的 defCodes.isEmpty 分支注释改为“有效最终集合为空”。用户裁定续接空数组按无修改处理（用户空数组可靠性裁决）。K3 agent-1507 Spec✅/Approved；TDD 逐单方法 RED→GREEN，5 Java IDEA Reformat ok，-DskipTests test-compile BUILD SUCCESS，真实 DeepSeek/浏览器联调 NOT_RUN。",
+      "reviewedAt": "2026-12-07T14:28:03+08:00",
+      "reviewer": "K3 agent-1507 独立复核（Spec✅/Approved）",
+      "specChanges": [
+        {
+          "change": "续接 create_task 的 defCodes 缺失/null/空数组统一视为无修改；明确清空改由新参数 clearDefinitions=true 表达，且只允许续接、不得与非空 defCodes 并存；NEW 传 true 拒绝，非布尔失败关闭；NEW 的空数组仍默认全选。",
+          "reason": "模型在续接无修改时常传 []，旧契约把 [] 当成明确空候选，用户看到 0 勾选且无法提交；用户裁定以“空数组=无修改”为可靠默认，清空必须显式参数表达（用户空数组可靠性裁决）。",
+          "impact": "preflight 摘要、选择卡 pending 与筛选草案共用 TaskService.effectiveDefinitionCodes；无修改 target 不含 clearDefinitions、明确清空含 true，两者 reportHash 不同；conditions 语义与 target.mode 均不变，未新增意图识别。"
+        },
+        {
+          "change": "tools.yaml 升至 2026-12-07.6，PromptRulePacks 与 AiTools @Tool/@ToolParam 文案同步为“续接可省略/null/[] 均无修改，明确清空传 clearDefinitions=true；明确修改传最终完整集合”。",
+          "reason": "旧文案要求续接必须整个省略、不得传 null 或 []，与模型实际输出冲突，只能靠失败或空候选兜底；新契约需要一处可达的显式清空入口。",
+          "impact": "三处文案同口径；无关键词/正则/示例值分支，未新增工具、字段或第二套状态机。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "解析 clearDefinitions 并改用 effectiveDefinitionCodes：续接 [] /null/缺失不再写 selectionInitialized 与 pending，明确清空才 0 勾选；persistExportFilterDraft 的清空分支直接写空草案，defCodes.isEmpty 分支注释改为“有效最终集合为空（任务无配置项）”，条件合并仍按归一后集合；创建任务 draft 同样使用 effective 集合。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "新增 CREATE_CLEAR_DEFINITIONS 与 ClearDefinitions 解析（缺省 false、非布尔 fail-closed）；inspectCreate 拆为 createInputs/createTargetChecks/applyCreateDefCodeCheck/applyClearDefinitionsCheck/clearDefinitionsFailure/applyCreateConditionsCheck，方法体均 ≤50 行且检查项顺序、target 写入时机、三路失败文案逐字不变；createConfigSummary 区分无修改/明确空/精确集合；摘要集合改用 effectiveDefinitionCodes。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "createTask 新增 Boolean clearDefinitions（conditions 后、continuationOfTaskId 前），@Tool 与 defCodes 参数文案改为“续接可省略/null/[] 均无修改，明确清空传 clearDefinitions=true”；NEW 与 conditions 文案、其余工具未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "删除“续接必须整个省略 defCodes、不得传 null 或 []”的否定约束，改为 [] / null / 省略均无修改、只有明确清空才传 clearDefinitions=true；续接条件、最终集合与向导文案保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "删除 continuationDefCodes，改为 effectiveDefinitionCodes(Task, List<String>, boolean)：clear=true 返回空集；requested 为 null 或空数组且未清空时沿用任务最新条目；非空去重保序精确使用；只读任务条目、不写库，无兼容委托。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "version 2026-12-07.5 → 2026-12-07.6，create_task 描述与 AiTools/PromptRulePacks 同口径；未新增工具、字段或示例值。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖；归一逻辑复用既有 TaskService、TaskSlotResolver、AiJsonUtils，preflight/refresher 复用既有记录与工具方法，无新公共库或同义手搓工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "5 个后端 Java 已由 IDEA Reformat 格式化；inspectCreate 拆分后各方法体 ≤50 行、判断块显式花括号，CreateInputs 用 record 承载解析结果，Javadoc 与当前行为一致，无废弃 API 或兼容分支。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增空 catch、吞错或降级；非布尔 clearDefinitions 预检 fail-closed 并产出可读检查项，NEW/冲突/非续接分别给出明确失败原因，不把未知状态包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "无修改与明确清空靠结构化参数区分，未按文本、关键词或模型措辞识别意图；“尚未初始化的空集”（NEW [] 默认全选）与“用户明确清空的空集”（clearDefinitions=true 0 勾选）在选择卡状态上分开。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 SSE 帧、Redis 键/TTL、run 世代或并发 fence；reportHash 因 target 新增 clearDefinitions 而变化属既有预检指纹机制，未新增存储或协议字段。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；本次仅新增参数解析、集合归一与中文文案。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1507 Spec✅/Approved；TDD 逐单方法 RED→GREEN（9 个 preflight、2 个 refresher、1 个 TaskService 归一用例及协议面签名/版本同步），18 个回归单方法逐个 PASS；5 Java IDEA Reformat ok，-DskipTests test-compile BUILD SUCCESS；真实 DeepSeek/浏览器联调 NOT_RUN。"
+        }
+      }
     }
   ]
 }

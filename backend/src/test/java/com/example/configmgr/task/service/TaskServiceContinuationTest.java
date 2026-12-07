@@ -171,6 +171,23 @@ class TaskServiceContinuationTest {
         verify(this.taskRepository, never()).saveAndFlush(any(Task.class));
     }
 
+    @Test
+    void effectiveDefinitionCodesSharesEmptyAndClearRules() {
+        Task task = task(7L, Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+        com.example.configmgr.task.entity.TaskItem item = new com.example.configmgr.task.entity.TaskItem();
+        item.setTaskId(7L);
+        item.setDefCode("MERP_HTAX_SS_140");
+        task.setItems(java.util.List.of(item));
+
+        assertThat(TaskService.effectiveDefinitionCodes(task, java.util.List.of(), false))
+                .containsExactly("MERP_HTAX_SS_140");
+        assertThat(TaskService.effectiveDefinitionCodes(task, null, false))
+                .containsExactly("MERP_HTAX_SS_140");
+        assertThat(TaskService.effectiveDefinitionCodes(task, java.util.List.of(), true)).isEmpty();
+        assertThat(TaskService.effectiveDefinitionCodes(task,
+                java.util.List.of("MERP_HTAX_SS_030"), false)).containsExactly("MERP_HTAX_SS_030");
+    }
+
     private TaskService service() {
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());

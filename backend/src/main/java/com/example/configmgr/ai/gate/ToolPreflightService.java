@@ -136,7 +136,8 @@ public class ToolPreflightService {
         CREATE_TYPE("任务类型可用", "Task type valid"),
         CREATE_DEF_CODES("配置项可用", "Configuration items valid"),
         CREATE_CONDITIONS("筛选条件可用", "Filter conditions valid"),
-        CREATE_CONTINUATION("续接目标可用", "Continuation target valid");
+        CREATE_CONTINUATION("续接目标可用", "Continuation target valid"),
+        CREATE_CLEAR_DEFINITIONS("清空配置参数可用", "Clear-definitions flag valid");
 
         private final String zh;
 
@@ -622,12 +623,13 @@ public class ToolPreflightService {
      * {@code create_task} 的 {@code defCodes} 会经 {@code RunContextRefresher} 写成
      * "配置选择卡预选候选"（{@code taskSlots.defCodes}）。若候选来自模型拼出的编码而未校验，
      * 等于让<b>模型参数直接成为宿主事实</b>（不存在的编码会一路成为"已知"，直到保存才 400）。
-     * 因此本方法逐个调 {@link DefinitionService#findByCode}：
+     * 因此创建预检逐个调 {@link DefinitionService#findByCode}（见 {@code checkCreateDefCodes}）：
      * <ul>
      * <li>全部存在 ⇒ 通过，且编码写进 {@code target.defCodes}、{@code CREATE_DEF_CODES.args}、
      *     影响面文案与报告指纹（确认卡上看到的就是被校验过的那一组）；</li>
      * <li>任一不存在/形状非法/校验器缺失 ⇒ <b>预检失败</b>，不进入确认门、不创建（fail-closed）；</li>
-     * <li>NEW 未传 {@code defCodes} ⇒ <b>预检失败</b>；续接未传 ⇒ 不修改、不产生检查；显式空数组 ⇒ 无候选可校验。</li>
+     * <li>NEW 未传 {@code defCodes} ⇒ <b>预检失败</b>；续接缺失/null/空数组且未清空 ⇒ 不修改、不产生检查；
+     *     只有 {@code clearDefinitions=true} 才是明确空候选（无候选可校验）。</li>
      * </ul>
      * 执行前复核（{@code verifyApprovedReport}）会重跑本方法：批准与执行之间定义被删 ⇒ 指纹变化 ⇒
      * 要求重新确认，不会带着过期候选创建。
@@ -636,12 +638,38 @@ public class ToolPreflightService {
      * 自动打开意图；非布尔值按 false 处理，不把未知值当成允许自动打开。
      */
     private PreflightReport inspectCreate(String argumentsJson, AiContext context) {
+        CreateInputs create = createInputs(argumentsJson, context);
+        List<PreflightReport.Check> checks = createTargetChecks(create);
+        DefCodes requested = applyCreateDefCodeCheck(argumentsJson, create, checks);
+        boolean clear = applyClearDefinitionsCheck(argumentsJson, create, requested, checks);
+        ConditionsRequest requestedConditions = applyCreateConditionsCheck(argumentsJson, create, checks);
+        List<String> defCodes = requested.codes();
+        List<String> summaryDefCodes = create.continuationTask() == null ? defCodes
+                : TaskService.effectiveDefinitionCodes(create.continuationTask(),
+                requested.present() ? defCodes : null, clear);
+        CreateImpact impact = renderCreateImpact(argumentsJson, create.type(), create.title(), defCodes,
+                requestedConditions, create.continuationTask(), create.english());
+        String configSummary = createConfigSummary(requested, create.continuationTask(), clear, create.english());
+        String conditionSummary = createConditionSummary(requestedConditions, create.type(), summaryDefCodes,
+                create.english());
+        boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
+        String reportHash = reportHash(TOOL_CREATE_TASK, create.target(), checks, impact.fact(),
+                impact.conditionFact(), null);
+        return new PreflightReport(pass, create.target(), checks, impact.text(), configSummary, conditionSummary,
+                null, reportHash);
+    }
+
+    /**
+     * 解析创建参数并解析续接目标：续接成功时类型/标题/taskId 以目标任务为准。
+     */
+    private CreateInputs createInputs(String argumentsJson, AiContext context) {
         boolean english = isEnglish();
         Map<String, Object> target = new LinkedHashMap<>();
         String type = argumentText(argumentsJson, "type");
         String title = argumentText(argumentsJson, "title");
         boolean typeValid = "EXPORT".equalsIgnoreCase(type) || "IMPORT".equalsIgnoreCase(type);
-        Task.TaskType requestedType = typeValid ? Task.TaskType.valueOf(type.trim().toUpperCase(Locale.ROOT)) : null;
+        Task.TaskType requestedType = typeValid
+                ? Task.TaskType.valueOf(type.trim().toUpperCase(Locale.ROOT)) : null;
         target.put("type", typeValid ? type.trim().toUpperCase(Locale.ROOT) : null);
         target.put("title", title);
         target.put("openWizard", RunContextRefresher.openWizard(argumentsJson));
@@ -653,47 +681,91 @@ public class ToolPreflightService {
             target.put("type", continuationTask.getType().name());
             target.put("title", continuationTask.getTitle());
         }
-        List<PreflightReport.Check> checks = new ArrayList<>(3);
-        checks.add(PreflightReport.check(CheckCode.CREATE_TYPE, typeValid, argsOf("type", type),
-                typeValid ? "" : english
-                        ? "Illegal task type: " + type + " (EXPORT / IMPORT only)"
-                        : "任务类型不合法：" + type + "（只支持 EXPORT / IMPORT）"));
-        if (continuationRequest.present()) {
-            checks.add(PreflightReport.check(CheckCode.CREATE_CONTINUATION, continuation.failure().isEmpty(),
-                    argsOf("continuationOfTaskId", continuationRequest.taskId()), continuation.failure()));
-        }
+        return new CreateInputs(english, target, type, title, typeValid, continuationRequest, continuation,
+                continuationTask);
+    }
 
+    /**
+     * 类型与续接目标检查；两者决定 target 的身份，必须先于配置/条件事实进入报告。
+     */
+    private List<PreflightReport.Check> createTargetChecks(CreateInputs create) {
+        List<PreflightReport.Check> checks = new ArrayList<>(3);
+        checks.add(PreflightReport.check(CheckCode.CREATE_TYPE, create.typeValid(), argsOf("type", create.type()),
+                create.typeValid() ? "" : create.english()
+                        ? "Illegal task type: " + create.type() + " (EXPORT / IMPORT only)"
+                        : "任务类型不合法：" + create.type() + "（只支持 EXPORT / IMPORT）"));
+        if (create.continuationRequest().present()) {
+            checks.add(PreflightReport.check(CheckCode.CREATE_CONTINUATION,
+                    create.continuation().failure().isEmpty(),
+                    argsOf("continuationOfTaskId", create.continuationRequest().taskId()),
+                    create.continuation().failure()));
+        }
+        return checks;
+    }
+
+    private DefCodes applyCreateDefCodeCheck(String argumentsJson, CreateInputs create,
+                                             List<PreflightReport.Check> checks) {
         DefCodes requested = defCodesOf(argumentsJson);
-        List<String> defCodes = requested.codes();
-        PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested, continuationRequest.present(), english);
+        PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested,
+                create.continuationRequest().present(), create.english());
         if (defCodeCheck != null) {
-            if (!defCodes.isEmpty() || requested.invalid()) {
-                target.put("defCodes", defCodes);
+            if (!requested.codes().isEmpty() || requested.invalid()) {
+                create.target().put("defCodes", requested.codes());
             }
             checks.add(defCodeCheck);
         }
+        return requested;
+    }
 
+    /**
+     * 明确清空只允许续接、且不能与非空 defCodes 同时出现；返回归一后的清空标志。
+     */
+    private boolean applyClearDefinitionsCheck(String argumentsJson, CreateInputs create, DefCodes requested,
+                                               List<PreflightReport.Check> checks) {
+        ClearDefinitions clearDefinitions = clearDefinitionsOf(argumentsJson);
+        boolean clear = clearDefinitions.present() && clearDefinitions.value();
+        if (clear) {
+            create.target().put("clearDefinitions", true);
+        }
+        if (clearDefinitions.invalid() || clear) {
+            String failure = clearDefinitionsFailure(clearDefinitions, create, requested);
+            checks.add(PreflightReport.check(CheckCode.CREATE_CLEAR_DEFINITIONS, failure.isEmpty(),
+                    argsOf("clearDefinitions", clear), failure));
+        }
+        return clear;
+    }
+
+    private String clearDefinitionsFailure(ClearDefinitions clearDefinitions, CreateInputs create,
+                                           DefCodes requested) {
+        boolean english = create.english();
+        if (clearDefinitions.invalid()) {
+            return english ? "clearDefinitions must be a boolean" : "clearDefinitions 必须是布尔值";
+        }
+        if (!create.continuationRequest().present()) {
+            return english ? "clearDefinitions is only allowed when continuing an existing task"
+                    : "clearDefinitions 只允许在续接当前任务时使用";
+        }
+        if (requested.present() && !requested.codes().isEmpty()) {
+            return english ? "clearDefinitions=true conflicts with non-empty defCodes"
+                    : "clearDefinitions=true 与非空 defCodes 冲突";
+        }
+        return "";
+    }
+
+    private ConditionsRequest applyCreateConditionsCheck(String argumentsJson, CreateInputs create,
+                                                         List<PreflightReport.Check> checks) {
         ConditionsRequest requestedConditions = conditionsOf(argumentsJson);
         if (requestedConditions.present()) {
-            target.put("conditions", conditionsMap(requestedConditions.node()));
+            create.target().put("conditions", conditionsMap(requestedConditions.node()));
         }
-        if (!continuationRequest.present() && "EXPORT".equalsIgnoreCase(type) && !requestedConditions.present()) {
+        if (!create.continuationRequest().present() && "EXPORT".equalsIgnoreCase(create.type())
+                && !requestedConditions.present()) {
             checks.add(PreflightReport.check(CheckCode.CREATE_CONDITIONS, false, argsOf(),
-                    english
+                    create.english()
                             ? "NEW EXPORT create_task must pass conditions explicitly (use {} when there is no filter)"
                             : "NEW 导出任务必须显式传 conditions（无筛选传 {}）"));
         }
-
-        List<String> summaryDefCodes = continuationTask == null ? defCodes
-                : TaskService.continuationDefCodes(continuationTask, requested.present() ? defCodes : null);
-        CreateImpact impact = renderCreateImpact(argumentsJson, type, title, defCodes, requestedConditions,
-                continuationTask, english);
-        String configSummary = createConfigSummary(requested, continuationTask, english);
-        String conditionSummary = createConditionSummary(requestedConditions, type, summaryDefCodes, english);
-        boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
-        String reportHash = reportHash(TOOL_CREATE_TASK, target, checks, impact.fact(), impact.conditionFact(), null);
-        return new PreflightReport(pass, target, checks, impact.text(), configSummary, conditionSummary, null,
-                reportHash);
+        return requestedConditions;
     }
 
     private PreflightReport.Check typeMatchCheck(Long taskId, Optional<Task> task,
@@ -765,7 +837,7 @@ public class ToolPreflightService {
         List<String> defCodes = requested.codes();
         if (!requested.present()) {
             if (continuationRequested) {
-                // 续接省略/null = 不修改配置。
+                // 续接省略/null = 不修改配置（空数组在下方同样不产生检查）。
                 return null;
             }
             return PreflightReport.check(CheckCode.CREATE_DEF_CODES, false, argsOf("defCodes", "missing"),
@@ -774,7 +846,7 @@ public class ToolPreflightService {
                             : "NEW 创建任务必须显式传 defCodes（没有配置时传 []）");
         }
         if (!requested.invalid() && defCodes.isEmpty()) {
-            // 显式空数组 = 本次没有配置候选（续接时为空候选），没有可校验项。
+            // 空数组没有可校验项；NEW 由选择卡默认全选，续接按无修改处理（清空只由 clearDefinitions 表达）。
             return null;
         }
         if (!requested.invalid()) {
@@ -822,6 +894,14 @@ public class ToolPreflightService {
     private record CreateImpact(String text, String fact, String conditionFact) {
     }
 
+    /**
+     * {@code create_task} 预检的已解析入参：target 在三类检查间共享，续接时身份以目标任务为准。
+     */
+    private record CreateInputs(boolean english, Map<String, Object> target, String type, String title,
+                                boolean typeValid, ContinuationRequest continuationRequest,
+                                ContinuationTarget continuation, Task continuationTask) {
+    }
+
     private CreateImpact renderCreateImpact(String argumentsJson, String type, String title, List<String> defCodes,
                                             ConditionsRequest requestedConditions, Task continuationTask, boolean english) {
         ConditionView continued = continuationTask == null ? null : continuationConditionViewOf(continuationTask);
@@ -867,7 +947,7 @@ public class ToolPreflightService {
      * 创建摘要的配置行：新建按本次参数，续接展示当前集合与本次最终候选。
      * 无事实时统一“暂未确定”；不推断“全部配置项”，也不读页面选择状态。
      */
-    private String createConfigSummary(DefCodes requested, Task continuationTask, boolean english) {
+    private String createConfigSummary(DefCodes requested, Task continuationTask, boolean clear, boolean english) {
         if (requested.invalid()) {
             return notDetermined(english);
         }
@@ -877,10 +957,11 @@ public class ToolPreflightService {
         }
         List<String> currentCodes = taskDefCodes(continuationTask);
         String current = renderConfigCodes(currentCodes, english);
-        if (!requested.present()) {
+        if (!clear && (!requested.present() || requestedCodes.isEmpty())) {
             return (english ? "Current: " : "当前：") + current;
         }
-        List<String> candidate = TaskService.continuationDefCodes(continuationTask, requestedCodes);
+        List<String> candidate = TaskService.effectiveDefinitionCodes(continuationTask,
+                requested.present() ? requestedCodes : null, clear);
         String candidateText = candidate.isEmpty() ? (english ? "(empty)" : "（空）")
                 : renderConfigCodes(candidate, english);
         return (english ? "Current: " : "当前：") + current
@@ -1082,6 +1163,16 @@ public class ToolPreflightService {
     }
 
     /**
+     * {@code clearDefinitions} 的三态：缺省 = false；显式布尔才有效；非布尔失败关闭。
+     */
+    private record ClearDefinitions(boolean present, boolean value, boolean invalid) {
+
+        static ClearDefinitions absent() {
+            return new ClearDefinitions(false, false, false);
+        }
+    }
+
+    /**
      * 续接目标：{@code task} 非空 = 可续接；否则 {@code failure} 是可读的阻断原因。
      */
     private record ContinuationTarget(Task task, String failure) {
@@ -1089,6 +1180,18 @@ public class ToolPreflightService {
         static ContinuationTarget failed(String failure) {
             return new ContinuationTarget(null, failure);
         }
+    }
+
+    private static ClearDefinitions clearDefinitionsOf(String argumentsJson) {
+        JsonNode arguments = parseObject(argumentsJson);
+        if (arguments == null || !arguments.has("clearDefinitions")) {
+            return ClearDefinitions.absent();
+        }
+        JsonNode raw = arguments.get("clearDefinitions");
+        if (raw == null || !raw.isBoolean()) {
+            return new ClearDefinitions(true, false, true);
+        }
+        return new ClearDefinitions(true, raw.asBoolean(), false);
     }
 
     private static ContinuationRequest continuationRequest(String argumentsJson) {

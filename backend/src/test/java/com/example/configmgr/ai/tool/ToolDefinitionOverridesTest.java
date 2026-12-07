@@ -316,7 +316,7 @@ class ToolDefinitionOverridesTest {
         for (String description : List.of(yaml, annotation)) {
             assertTrue(description.contains("固定创建 EXPORT 任务"), description);
             assertTrue(description.contains("必须显式传 conditions"), description);
-            assertTrue(description.contains("用户没有提出数据限定时传 conditions={}"), description);
+            assertTrue(description.contains("无筛选传 {}"), description);
             assertTrue(description.contains("不得把限定词拼入 defCodes"), description);
             assertTrue(description.contains("先按用户语义选择字段，再规范化值"), description);
             assertTrue(description.contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析"), description);
@@ -327,7 +327,7 @@ class ToolDefinitionOverridesTest {
             assertTrue(description.contains("创建不等于执行"), description);
         }
 
-        assertEquals("2026-12-07.1", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
+        assertEquals("2026-12-07.6", new YamlToolDefinitionSource().version(), "改描述必须发新 version");
     }
 
     private static String createTaskDescriptionFromYaml() {
@@ -341,13 +341,15 @@ class ToolDefinitionOverridesTest {
         try {
             java.lang.reflect.Method method = com.example.configmgr.ai.tools.AiTools.class
                 .getMethod("createTask", String.class, String[].class,
-                        com.example.configmgr.ai.tools.AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
+                        com.example.configmgr.ai.tools.AiTools.CreateTaskFieldQueryCondition.class,
+                        Boolean.class, Long.class, Boolean.class, ToolContext.class);
             Tool tool = method.getAnnotation(Tool.class);
             assertNotNull(tool, "AiTools#createTask 必须带 @Tool");
             return tool.description();
         }
         catch (NoSuchMethodException ex) {
-            throw new AssertionError("AiTools#createTask(String,String[],FieldQueryCondition,Boolean,Boolean,ToolContext) 不存在", ex);
+            throw new AssertionError("AiTools#createTask(String,String[],FieldQueryCondition,"
+                    + "Boolean clearDefinitions,Long continuationOfTaskId,Boolean openWizard,ToolContext) 不存在", ex);
         }
     }
 

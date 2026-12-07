@@ -301,12 +301,20 @@ public class TaskService {
     }
 
     /**
-     * 续接的最终配置集合：{@code requestedDefCodes == null} = 未修改，沿用任务最新条目；
-     * 非 null（含空数组）= 用户期望的最终完整集合，按请求精确使用，不做并集。
-     * 只读任务当前值，不读旧 run 快照；不写任务条目。
+     * 配置集合的唯一归一规则（NEW / 续接 / 预检 / 上下文刷新共用）：
+     * <ul>
+     * <li>{@code clearDefinitions=true}：最终集合为空；</li>
+     * <li>{@code requestedDefCodes == null} 或空数组且未清空：沿用任务最新条目（无修改）；</li>
+     * <li>非空数组且未清空：按请求精确使用，去重保序，不做并集。</li>
+     * </ul>
+     * NEW 的空任务沿用空集，由选择卡按“未初始化”默认全选；只读任务当前值，不写条目。
      */
-    public static List<String> continuationDefCodes(Task task, List<String> requestedDefCodes) {
-        if (requestedDefCodes == null) {
+    public static List<String> effectiveDefinitionCodes(Task task, List<String> requestedDefCodes,
+                                                        boolean clearDefinitions) {
+        if (clearDefinitions) {
+            return List.of();
+        }
+        if (requestedDefCodes == null || requestedDefCodes.isEmpty()) {
             return savedDefCodes(task);
         }
         LinkedHashSet<String> finalCodes = new LinkedHashSet<>();

@@ -34,7 +34,8 @@ class CreateTaskOpenWizardPromptContractTest {
                 .contains("用户点名或引用的配置必须在数组中包含其编码或名称且不得为空")
                 .contains("只有用户完全未指定配置时才传 []")
                 .contains("NEW EXPORT 必须显式传 conditions")
-                .contains("续接未明确修改配置时必须整个省略 defCodes")
+                .contains("续接未明确修改配置时 defCodes 可省略/null/[]")
+                .contains("只有用户明确清空全部配置时才传 clearDefinitions=true")
                 .contains("续接未明确修改条件时必须整个省略 conditions")
                 .doesNotContain(CREATION_IS_NOT_CREATE_ONLY)
                 .doesNotContain(DEFAULT_CONTINUATION)
@@ -46,7 +47,8 @@ class CreateTaskOpenWizardPromptContractTest {
     void toolDefinitionsShareTheDefaultAndParameterOnlyDescribesItsShape() throws NoSuchMethodException {
         ToolDefinitionOverride override = new YamlToolDefinitionSource().load().find(AiToolNames.CREATE_TASK);
         Method method = AiTools.class.getMethod("createTask", String.class, String[].class,
-                AiTools.CreateTaskFieldQueryCondition.class, Long.class, Boolean.class, ToolContext.class);
+                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
+                ToolContext.class);
         Tool tool = method.getAnnotation(Tool.class);
 
         for (String description : List.of(override.description(), tool.description())) {
@@ -56,7 +58,7 @@ class CreateTaskOpenWizardPromptContractTest {
                     .contains(DEFAULT_CONTINUATION);
         }
 
-        Parameter continuation = method.getParameters()[3];
+        Parameter continuation = method.getParameters()[4];
         ToolParam continuationParam = continuation.getAnnotation(ToolParam.class);
         assertThat(continuationParam.required()).isFalse();
         assertThat(continuationParam.description()).contains("续接当前导出任务时")
@@ -66,20 +68,27 @@ class CreateTaskOpenWizardPromptContractTest {
         Parameter defCodes = method.getParameters()[1];
         assertThat(defCodes.getAnnotation(ToolParam.class).description())
                 .contains("用户点名或引用的配置必须包含且不得为空")
-                .contains("续接未明确修改配置时整个省略")
-                .doesNotContain("省略或传 null");
+                .contains("续接未明确修改配置时可省略/null/[]")
+                .contains("clearDefinitions=true")
+                .doesNotContain("不得传 null");
+
+        Parameter clearDefinitions = method.getParameters()[3];
+        ToolParam clearParam = clearDefinitions.getAnnotation(ToolParam.class);
+        assertThat(clearParam.required()).isFalse();
+        assertThat(clearParam.description()).contains("明确清空全部配置才传 true")
+                .contains("defCodes 必须缺失/null/[]");
 
         Parameter conditions = method.getParameters()[2];
         assertThat(conditions.getAnnotation(ToolParam.class).description())
                 .contains("续接未明确修改条件时整个省略")
                 .doesNotContain("省略或 null");
 
-        Parameter openWizard = method.getParameters()[4];
+        Parameter openWizard = method.getParameters()[5];
         ToolParam param = openWizard.getAnnotation(ToolParam.class);
         assertThat(param.required()).isFalse();
         assertThat(param.description()).contains("是否打开向导")
                 .contains("省略或 true 表示打开")
                 .contains("明确限定创建后停止时传 false");
-        assertThat(new YamlToolDefinitionSource().version()).isEqualTo("2026-12-07.5");
+        assertThat(new YamlToolDefinitionSource().version()).isEqualTo("2026-12-07.6");
     }
 }

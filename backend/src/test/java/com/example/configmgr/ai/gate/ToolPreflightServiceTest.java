@@ -559,6 +559,135 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
+	void continuationEmptyDefCodesWithoutClearIsNoModification() {
+		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("CURRENCY", 0)));
+		stubTask(task);
+		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
+
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.target()).doesNotContainKey("clearDefinitions");
+		assertThat(report.configSummary()).isEqualTo("当前：CURRENCY").doesNotContain("本次候选");
+	}
+
+	@Test
+	void continuationMissingDefCodesWithoutClearIsNoModification() {
+		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("CURRENCY", 0)));
+		stubTask(task);
+		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
+
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}", context);
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.configSummary()).isEqualTo("当前：CURRENCY").doesNotContain("本次候选");
+	}
+
+	@Test
+	void continuationEmptyDefCodesWithClearIsExplicitEmpty() {
+		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("CURRENCY", 0)));
+		stubTask(task);
+		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
+
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
+						+ "\"defCodes\":[],\"conditions\":{}}", context);
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.target()).containsEntry("clearDefinitions", true);
+		assertThat(report.configSummary()).isEqualTo("当前：CURRENCY；本次候选：（空）");
+	}
+
+	@Test
+	void continuationMissingDefCodesWithClearIsExplicitEmpty() {
+		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("CURRENCY", 0)));
+		stubTask(task);
+		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
+
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
+						+ "\"conditions\":{}}", context);
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.configSummary()).contains("本次候选：（空）");
+	}
+
+	@Test
+	void continuationClearWithNonEmptyDefCodesIsRejected() {
+		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("CURRENCY", 0)));
+		stubTask(task);
+		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
+
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
+						+ "\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}", context);
+
+		assertThat(report.pass()).isFalse();
+		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+				.contains("CREATE_CLEAR_DEFINITIONS");
+	}
+
+	@Test
+	void newCreateWithClearDefinitionsIsRejected() {
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"clearDefinitions\":true,\"defCodes\":[],\"conditions\":{}}",
+				AiContext.empty());
+
+		assertThat(report.pass()).isFalse();
+		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+				.contains("CREATE_CLEAR_DEFINITIONS");
+	}
+
+	@Test
+	void clearDefinitionsMustBeBoolean() {
+		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("CURRENCY", 0)));
+		stubTask(task);
+		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
+
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":\"true\","
+						+ "\"defCodes\":[],\"conditions\":{}}", context);
+
+		assertThat(report.pass()).isFalse();
+		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+				.contains("CREATE_CLEAR_DEFINITIONS");
+	}
+
+	@Test
+	void noModificationAndClearHaveDifferentReportHashes() {
+		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("CURRENCY", 0)));
+		stubTask(task);
+		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
+
+		ToolPreflightService.PreflightReport noModification = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
+		ToolPreflightService.PreflightReport clear = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
+						+ "\"defCodes\":[],\"conditions\":{}}", context);
+
+		assertThat(noModification.reportHash()).isNotEqualTo(clear.reportHash());
+	}
+
+	@Test
+	void newEmptyDefCodesStillDefaultsToAll() {
+		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.configSummary()).isEqualTo("暂未确定");
+		assertThat(report.target()).doesNotContainKey("clearDefinitions");
+	}
+
+	@Test
 	void continuationAddDefCodesUsesTheExactFinalSet() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("ORDER")).thenReturn(new ConfigDefinition());

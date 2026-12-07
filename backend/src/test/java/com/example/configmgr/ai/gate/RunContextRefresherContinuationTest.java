@@ -116,15 +116,33 @@ class RunContextRefresherContinuationTest {
     }
 
     @Test
-    void emptyFinalSetWithEmptyConditionsClearsStaleDraft() {
+    void emptyDefCodesWithoutClearDoesNotSetSelectionPending() {
         stubTask("ORDER");
         stubDraft(item("ORDER", Map.of("code", "CNY")));
 
         AiContext next = next("[]", "{}");
 
+        assertThat(next.getExtra()).doesNotContainKey(TaskSlotResolver.CREATE_TASK_SELECTION_UPDATE_KEY);
+        assertThat(next.getExtra()).containsEntry(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES, List.of("ORDER"));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ExportJobInput.Item>> captor = ArgumentCaptor.forClass(List.class);
+        verify(this.draftStore).write(org.mockito.ArgumentMatchers.eq("session-1"),
+                org.mockito.ArgumentMatchers.eq(RUN_ID), captor.capture());
+        assertThat(captor.getValue()).extracting(ExportJobInput.Item::defCode).containsExactly("ORDER");
+        assertThat(captor.getValue()).extracting(ExportJobInput.Item::conditions).containsExactly(Map.of());
+    }
+
+    @Test
+    void clearDefinitionsTrueCreatesEmptyPendingCandidateAndClearsDraft() {
+        stubTask("ORDER");
+        stubDraft(item("ORDER", Map.of("code", "CNY")));
+
+        AiContext next = nextWithClear("[]", "{}");
+
         TaskSlots slots = TaskSlots.fromExtra(next.getExtra());
         assertThat(slots.defCodes()).isEmpty();
         assertThat(slots.selectionInitialized()).isTrue();
+        assertThat(next.getExtra()).containsEntry(TaskSlotResolver.CREATE_TASK_SELECTION_UPDATE_KEY, true);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ExportJobInput.Item>> captor = ArgumentCaptor.forClass(List.class);
         verify(this.draftStore).write(org.mockito.ArgumentMatchers.eq("session-1"),
@@ -153,6 +171,12 @@ class RunContextRefresherContinuationTest {
         return this.refresher.next(RUN_ID, context(), settled("{\"type\":\"EXPORT\","
                 + "\"continuationOfTaskId\":5,\"defCodes\":" + defCodes + ",\"conditions\":" + conditions + "}"))
                 .orElseThrow();
+    }
+
+    private AiContext nextWithClear(String defCodes, String conditions) {
+        return this.refresher.next(RUN_ID, context(), settled("{\"type\":\"EXPORT\","
+                + "\"continuationOfTaskId\":5,\"clearDefinitions\":true,\"defCodes\":" + defCodes
+                + ",\"conditions\":" + conditions + "}")).orElseThrow();
     }
 
     private List<ExportJobInput.Item> write(String defCodes, String conditions) {
