@@ -1,12 +1,15 @@
 package com.example.configmgr.ai.kb;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 知识库 manifest（{@code manifest.json}）：一次刷新里"有哪些文档、各自版本是什么"的唯一事实源。
@@ -27,22 +30,20 @@ public record KbManifest(
         docs = List.copyOf(ObjectUtils.defaultIfNull(docs, List.of()));
     }
 
-    public static KbManifest empty() {
-        return new KbManifest("", "", List.of());
-    }
-
     /**
-     * 解析 manifest 原文；任何结构问题（坏 JSON / docs 为空 / id 重复）都视为源不可用。
+     * 解析 manifest 原文；任何结构问题（坏 JSON / 空字节 / docs 为空 / id 重复）都视为源不可用。
      */
     public static KbManifest parse(byte[] json) throws KbSourceException {
+        if (json == null || json.length == 0) {
+            throw new KbSourceException("manifest.json is missing or empty; expected an object");
+        }
         try {
-            KbManifest manifest = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(json, KbManifest.class);
+            KbManifest manifest = AiJsonUtils.OBJECT_MAPPER.readValue(json, KbManifest.class);
             if (manifest == null) {
                 throw new KbSourceException("manifest.json parsed as null; expected an object");
             }
             return manifest;
-        }
-        catch (IOException e) {
+        } catch (IOException e) {
             throw new KbSourceException("Failed to parse manifest.json", e);
         }
     }
@@ -56,7 +57,7 @@ public record KbManifest(
             // 调用方按源不可用处理（保留旧索引 + WARN），就绪态不得成立。
             throw new KbSourceException("manifest.json contains no documents; treating the source as unavailable and keeping the previous index");
         }
-        java.util.Set<String> seen = new java.util.HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (KbDocMeta doc : docs) {
             if (doc == null || StringUtils.isBlank(doc.id())) {
                 throw new KbSourceException("manifest.json contains a document entry without an id");

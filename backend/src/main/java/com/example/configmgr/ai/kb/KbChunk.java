@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.kb;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 /**
  * 索引切块（检索与引用的最小单位）。
  *
@@ -15,6 +17,11 @@ package com.example.configmgr.ai.kb;
  * @param endOffset   在文档正文中的终点
  * @param indexText   入索引文本（路径前缀 + body）
  */
-public record KbChunk(String docId, String sectionPath, int ordinal, String body,
-        int startOffset, int endOffset, String indexText) {
+public record KbChunk(@JsonProperty("docId") String docId,
+                      @JsonProperty("sectionPath") String sectionPath,
+                      @JsonProperty("ordinal") int ordinal,
+                      @JsonProperty("body") String body,
+                      @JsonProperty("startOffset") int startOffset,
+                      @JsonProperty("endOffset") int endOffset,
+                      @JsonProperty("indexText") String indexText) {
 }

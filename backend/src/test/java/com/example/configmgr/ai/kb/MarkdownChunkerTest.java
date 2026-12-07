@@ -1,7 +1,10 @@
 package com.example.configmgr.ai.kb;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,6 +17,25 @@ class MarkdownChunkerTest {
     private static final int MIN = 300;
 
     private static final int MAX = 800;
+
+    @Test
+    void chunkAndDocExposeExplicitJsonFieldNames() {
+        KbChunk chunk = new KbChunk("doc-1", "标题 > 小节", 0, "正文", 0, 2, "标题 > 小节\n正文");
+        KbDocMeta meta = new KbDocMeta("doc-1", "标题", "", List.of(), List.of(), "", "", "",
+                List.of(), List.of());
+        KbDoc doc = new KbDoc(meta, "正文", List.of(), List.of(chunk));
+
+        assertThat(names(AiJsonUtils.OBJECT_MAPPER.valueToTree(chunk))).containsExactlyInAnyOrder(
+                "docId", "sectionPath", "ordinal", "body", "startOffset", "endOffset", "indexText");
+        assertThat(names(AiJsonUtils.OBJECT_MAPPER.valueToTree(doc))).containsExactlyInAnyOrder(
+                "meta", "content", "sections", "chunks");
+    }
+
+    private static List<String> names(JsonNode node) {
+        List<String> names = new ArrayList<>();
+        node.fieldNames().forEachRemaining(names::add);
+        return names;
+    }
 
     @Test
     void splitsBySectionAndKeepsChunksWithinMax() {
