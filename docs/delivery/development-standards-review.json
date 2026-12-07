@@ -34441,6 +34441,57 @@
           "reason": "DeepSeek 与 K3 均 APPROVED；两个新测试 blob ea2dc5a4/2e41e62b 与归档一致并已暂存；暂存 8 文件/+270−137（差值仅为 scheduler 的 }/catch 合并）；4 个持久单方法 XML 1/0/0，其余 3 个仅施工记录；package EXIT=0；toSummary N+1 未关闭、真实环境 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:bda93d1c09bf81826b3b7318ec9eed290151bfa2fddead2a8e53295b7d3024ed",
+      "status": "reviewed",
+      "reason": "逐个新增条款复核 docs/delivery/development-standards.md 的 §4.1 日志：仅新增 2 条规范文字，未改任何运行代码、测试、AGENTS.md 或其他文档，未新增依赖或配置。新增条款一：日志采样/限频是否启用必须依据 logger 实际生效的配置级别而非单条调用级别——配置低于 INFO（DEBUG/TRACE）时不得启用、保证诊断日志完整，只有配置 INFO 及以上才允许启用；禁止用单条 DEBUG/TRACE 调用反向绕过，禁止把“控制刷屏”误写成任何级别都必须限流；同时保留敏感信息保护、异常可观测与禁止掩盖错误的既有要求。新增条款二：审查启动/运行/验证日志的 ERROR 与异常堆栈时必须分析触发路径是否属于正常业务流程；正常流程通常不应产生报错日志，确有特例须单独说明业务依据、触发场景与审查结论，不得仅因可复现、预期内或不阻断流程就视为正常；无法解释的按问题处理，并与 verification-review（§8 第 6 条）的既有日志验收要求一致。文档 diff 为 +2/−0，git diff --check 干净；本次为文档-only 规范更新，无编译/测试/格式化门禁。",
+      "reviewedAt": "2026-12-08T07:48:43+08:00",
+      "reviewer": "用户指令（主控按最新要求更新开发规范）；文档-only 变更，主控逐条复核新增条款",
+      "specChanges": [
+        {
+          "change": "docs/delivery/development-standards.md §4.1 日志新增两条审查/日志规范：① 日志采样/限频的启用依据 logger 实际生效的配置级别（低于 INFO 不得启用，INFO 及以上才允许），禁止用单条 DEBUG/TRACE 调用反向绕过，也不得把控制刷屏误解为任何级别都必须限流；② 审查启动/运行/验证日志的 ERROR 与异常堆栈时必须分析触发路径是否属于正常业务流程，正常流程通常不应产生报错日志，特例须单独说明业务依据/场景/结论，无法解释的按问题处理。",
+          "reason": "用户最新指令要求补充日志采样/限频的配置级别判据，以及 ERROR/异常堆栈的业务流程归因审查要求，避免在低配置级别下丢失诊断日志、避免以“控制刷屏”为由错误限流，也避免把正常流程中的报错默认为正常。",
+          "impact": "仅新增审查/日志规范文字，未改任何运行代码、测试、AGENTS.md、ledger 结构或其他文档，不影响编译、构建与运行行为；与 §4.1 既有敏感信息、异常可观测、禁止掩盖错误条款及 verification-review（§8 第 6 条）日志验收条款保持一致。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐句复核 §4.1 仅新增两条：采样/限频依据实际配置日志级别（低于 INFO 不得启用、INFO 及以上才允许，禁止单条 DEBUG/TRACE 反向绕过与“任何级别都必须限流”的误读），以及 ERROR/异常堆栈触发路径须按正常业务流程归因、特例单独说明；既有条款未改，diff +2−0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "文档-only 变更，未新增或升级依赖，未改代码或配置。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未改 Java 代码、签名、import 或注释；文档-only。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增日志采样/限频的配置级别判据与 ERROR/异常堆栈业务流程归因要求，保留敏感信息、异常可观测与禁止掩盖错误的既有条款，未改任何日志实现代码。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端文案、交互或 API/JSON 契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/SSE/并发/状态机规范或实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 Unicode/流式解析规范或实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "新增 ERROR/异常堆栈审查要求与既有 verification-review（§8 第 6 条）日志验收一致；本记录按 standards 流程追加，指纹与暂存内容匹配。"
+        }
+      }
     }
   ]
 }
