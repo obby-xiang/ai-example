@@ -1,6 +1,7 @@
 package com.example.configmgr.job.service;
 
 import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
@@ -20,6 +21,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.util.List;
 import java.util.Map;
@@ -27,6 +29,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -141,8 +144,7 @@ class PrecheckGateGuardTest {
 
         assertThat(failed.getErrorCount()).isEqualTo(5);
         assertThat(passed.getErrorCount()).isZero();
-        mockMvc.perform(post("/api/tasks/{id}/jobs", taskId)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"IMPORT\"}"))
+        mockMvc.perform(jobRequest(taskId, "IMPORT"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.jobType").value("IMPORT"));
     }
@@ -158,11 +160,11 @@ class PrecheckGateGuardTest {
         writeUpload(taskId, SYS_PARAM);
         precheckJob(taskId, Job.JobStatus.COMPLETED, 0);   // 无 resultJson 的历史形态
 
-        mockMvc.perform(post("/api/tasks/{id}/jobs", taskId)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"IMPORT\"}"))
+        mockMvc.perform(jobRequest(taskId, "IMPORT"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PRECHECK_STALE"))
-                .andExpect(jsonPath("$.message").value(containsString("PRECHECK_STALE")));
+                .andExpect(jsonPath("$.message").value("预检结果已过期"))
+                .andExpect(jsonPath("$.message").value(not(containsString("PRECHECK_STALE"))));
         assertThat(jobRepository.findByTaskId(taskId))
                 .as("被拒的请求不得留下任何作业行")
                 .noneMatch(job -> job.getJobType() == Job.JobType.IMPORT);
@@ -198,7 +200,8 @@ class PrecheckGateGuardTest {
 
         assertThatThrownBy(() -> jobService.createAndStart(task.getId(), Job.JobType.IMPORT))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("PRECHECK_NOT_PASSED");
+                .satisfies(e -> assertThat(((ConflictException) e).getCode())
+                        .isEqualTo(ErrorCodes.PRECHECK_NOT_PASSED));
     }
 
     // ───────────────────────── helpers ─────────────────────────
@@ -259,11 +262,19 @@ class PrecheckGateGuardTest {
     }
 
     private void expectRejected(long taskId, String jobType) throws Exception {
-        mockMvc.perform(post("/api/tasks/{id}/jobs", taskId)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"" + jobType + "\"}"))
+        mockMvc.perform(jobRequest(taskId, jobType))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.code").value("PRECHECK_NOT_PASSED"))
-                .andExpect(jsonPath("$.message").value(containsString("PRECHECK_NOT_PASSED")));
+                .andExpect(jsonPath("$.message").value("预检查未通过"))
+                .andExpect(jsonPath("$.message").value(not(containsString("PRECHECK_NOT_PASSED"))));
+    }
+
+    private MockHttpServletRequestBuilder jobRequest(long taskId, String jobType) {
+        return post("/api/tasks/{id}/jobs", taskId)
+                .header("X-Tenant-Id", "1")
+                .header("X-User-Id", "101")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"jobType\":\"" + jobType + "\"}");
     }
 }

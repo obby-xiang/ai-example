@@ -30876,6 +30876,77 @@
           "reason": "DeepSeek 最终复审 APPROVED；K3.1 Pro 终审 APPROVED；comment-only 返修后对最终内容在 backend 重跑 IDEA Maven -o -q -s maven-settings.xml -DskipTests package 与 -DskipTests test-compile，均 rc=0；真实默认/local/postgresql/cluster/h2tcp 启动、PG 缺密码 fail-fast、Redis/Cluster、真实模型与密钥验证 NOT_RUN，未写成 PASS。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e1841bb1d3216bf61fcc407ced8fe463d4c446a80af6f5c3fc80869bb4b115e4",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B02 的 4 个生产文件：ErrorBodyFactory 用 MessageSource/LocaleContext/Spring NonNull 收敛 import，args 改防御性 LinkedHashMap 复制；中文仅在调用方文案含 Han 时保留，否则先查 error.<CODE>，缺键回退通用安全中文，英文仍查 messages_en 后回落；新增 containsHan 仅按 Unicode Han script 判断，不做业务关键字匹配。ErrorCodes 只把反射 FQN 收敛为 import；LogThrottlerFlusher 删除死 @Scheduled flush 与无消费者 public flush，保留 @PreDestroy close；WebI18nConfig 语言级回退跳过 q=0 的语言，正常权重路径不变。9 个直接测试只增强安全断言/清理 fixture，未降低 code/status/副作用断言；seed/fixture/R01 的缺口保持 NOT_RUN，未扩散修复。4 个生产 Java 已 IDEA Reformat；DeepSeek 最终 APPROVED；K3.1 Pro 终审 APPROVED；27 次逐单单方法证据沿用（26 条 Tests run:1 + 1 条参数化 3 例，均 0 失败），PrecheckFingerprint 等缺口 NOT_RUN；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；真实 HTTP/Redis/多实例 NOT_RUN。",
+      "reviewedAt": "2026-12-07T18:50:42+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "中文错误 message 只在调用方 fallback 文案包含 Han 字符时保留；否则先查 error.<CODE> 中文资源，缺键回退通用安全中文，不再直出英文技术异常。",
+          "reason": "带码异常的技术 getMessage() 可能含任务号、作业号或英文内部标识，直接作为 zh 用户文案会泄露内部细节。",
+          "impact": "IAE/404/409 等无中文技术消息改为码级安全文案或通用中文；含中文的已确认动态业务文案继续逐字保留；en 查表/缺键回退、code、status、响应头与 JSON 形状不变。messages 缺键时不静默补键，回退通用中文。"
+        },
+        {
+          "change": "WebI18nConfig 的语言级回退跳过 q=0 的 Locale.LanguageRange。",
+          "reason": "q=0 表示客户端明确拒绝该语言，不能在语言级回退中重新选中。",
+          "impact": "en;q=0、en-US;q=0、de-DE,en;q=0 不再回退为英文；正常 q>0 与 zh/en/en-GB 协商不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorBodyFactory.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 import 收敛、SAFE_ZH_MESSAGE 使用 Spring @NonNull、args 空判后防御性复制、message locale/fallback 分支重写与 containsHan 的 UnicodeScript.HAN 判断；ResponseStatusException 的 localizeByCode=false 仍只取状态级安全文案。IDEA Reformat 后无逻辑变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅把 java.lang.reflect.Field/Modifier 的 FQN 改为 import；静态 ALL 仍只收集声明顺序中的 static String 字段，集合不可变与异常日志未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/LogThrottlerFlusher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 @Scheduled(fixedDelayString=PT1M) 与无消费者 public flush，保留 @PreDestroy close 直接调用 LogThrottler.flush；未启用全局 scheduling，关闭刷新路径仍在。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/WebI18nConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅在语言级回退循环增加 range.getWeight()==0.0 跳过；Locale.lookup 主匹配、畸形/缺失头、正常 en/zh 回退路径与 LocaleContextHolder 单一取值点未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用项目已有 Spring MessageSource/LocaleContext、Commons MapUtils/StringUtils/ObjectUtils 与 JDK UnicodeScript；未新增依赖、第二 mapper 或手搓 i18n/排序工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅使用 Spring @NonNull；args 先 MapUtils.isNotEmpty 再 LinkedHashMap 防御复制；containsHan 无共享状态；4 个生产 Java 已 IDEA Reformat，格式化后无逻辑差异；未新增无大括号分支。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "zh 不再直出英文技术 getMessage 与内部标识，改为码级安全文案或通用中文；en 查表行为保留；未新增原始异常体、地址或密钥输出；LogThrottler 关闭刷新仍在，未吞异常。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户可见错误 message 按上述安全口径收窄，含中文已确认业务文案保留；code/status/响应形状不变，未新增技术话术或改变前端消费字段。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE 状态机、Redis key/TTL、模型并发或数据库访问；B02 仅错误文案、i18n 协商、反射 import 与死定时器删除。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "containsHan 使用 Character.UnicodeScript.HAN 判断中文，未用正则/关键字；未改 UTF-8 解码、SSE 分帧或字素截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 最终 APPROVED；K3.1 Pro 终审 APPROVED；27 次独立单方法执行沿用 biz-B02-tests-single.log（26 条单方法 + 1 条参数化 3 例，均 0 失败），未重跑；PrecheckFingerprint 7 方法、部分 PrecheckGate/EXPORT、R01 与真实 HTTP/Redis/多实例保持 NOT_RUN，未越界修 seed/fixture/R01；backend test-compile exit 0。"
+        }
+      }
     }
   ]
 }

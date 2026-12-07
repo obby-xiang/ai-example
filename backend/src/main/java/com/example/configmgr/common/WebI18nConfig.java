@@ -79,6 +79,10 @@ public class WebI18nConfig {
             // 口径仍是"单一取值点"：该 resolver 写入 `LocaleContextHolder`，`ErrorBodyFactory` 与
             // `ReplyLanguage` 都从那里读，不另造第二源。
             for (Locale.LanguageRange range : ranges) {
+                // q=0 表示客户端明确不接受该语言，不得在语言级回退里重新选中
+                if (range.getWeight() == 0.0) {
+                    continue;
+                }
                 Locale byLanguage = byLanguage(range.getRange());
                 if (byLanguage != null) {
                     return byLanguage;

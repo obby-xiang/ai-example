@@ -149,14 +149,14 @@ class WebExceptionFamilyMappingTest {
         assertEquals(ErrorCodes.RESOURCE_NOT_FOUND, body.getCode());
     }
 
-    // ── ResponseStatusException：状态与 reason 透出 ───────────────────────
+    // ── ResponseStatusException：状态透出、reason 不透出 ──────────────────
 
     @Test
-    void responseStatusExceptionKeepsItsStatusAndReason() throws Exception {
+    void responseStatusExceptionKeepsStatusButDoesNotEchoReason() throws Exception {
         this.mockMvc.perform(get("/api/test/conflict-status"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value(ErrorCodes.BAD_REQUEST))
-                .andExpect(jsonPath("$.message").value("已经存在"));
+                .andExpect(jsonPath("$.message").value("请求与当前状态冲突"));
     }
 
     @Test

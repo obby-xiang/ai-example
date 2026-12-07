@@ -26,6 +26,7 @@ import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -34,8 +35,8 @@ import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -84,16 +85,12 @@ class TaskDeleteInFlightGuardTest {
     void pendingJobBlocksDeleteWithoutCascade() throws Exception {
         Fixture fixture = seed(Job.JobStatus.PENDING, "R113-PENDING");
 
-        mockMvc.perform(delete("/api/tasks/{id}", fixture.taskId()))
+        mockMvc.perform(taskDelete(fixture.taskId()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.code").value("JOB_ALREADY_RUNNING"))
-                .andExpect(jsonPath("$.message").value(allOf(
-                        containsString("#" + fixture.taskId()),
-                        containsString("#" + fixture.jobId()),
-                        containsString("PENDING"),
-                        containsString("取消"),
-                        containsString("JOB_ALREADY_RUNNING"))));
+                .andExpect(jsonPath("$.message").value("作业已在运行"))
+                .andExpect(jsonPath("$.message").value(not(containsString("#"))));
 
         assertNothingDeleted(fixture);
     }
@@ -102,12 +99,11 @@ class TaskDeleteInFlightGuardTest {
     void runningJobBlocksDeleteWithoutCascade() throws Exception {
         Fixture fixture = seed(Job.JobStatus.RUNNING, "R113-RUNNING");
 
-        mockMvc.perform(delete("/api/tasks/{id}", fixture.taskId()))
+        mockMvc.perform(taskDelete(fixture.taskId()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("JOB_ALREADY_RUNNING"))
-                .andExpect(jsonPath("$.message").value(allOf(
-                        containsString("#" + fixture.jobId()),
-                        containsString("RUNNING"))));
+                .andExpect(jsonPath("$.message").value("作业已在运行"))
+                .andExpect(jsonPath("$.message").value(not(containsString("#"))));
 
         assertNothingDeleted(fixture);
     }
@@ -117,7 +113,7 @@ class TaskDeleteInFlightGuardTest {
     void terminalJobDoesNotBlockDeleteAndCascades(Job.JobStatus status) throws Exception {
         Fixture fixture = seed(status, "R113-" + status);
 
-        mockMvc.perform(delete("/api/tasks/{id}", fixture.taskId()))
+        mockMvc.perform(taskDelete(fixture.taskId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
@@ -147,7 +143,7 @@ class TaskDeleteInFlightGuardTest {
         long taskId = fixture.taskId();
         long jobId = fixture.jobId();
 
-        mockMvc.perform(delete("/api/tasks/{id}", taskId))
+        mockMvc.perform(taskDelete(taskId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
@@ -190,7 +186,7 @@ class TaskDeleteInFlightGuardTest {
     void englishDeleteConflictUsesMessagesEn() throws Exception {
         Fixture fixture = seed(Job.JobStatus.RUNNING, "R113-EN-API");
 
-        mockMvc.perform(delete("/api/tasks/{id}", fixture.taskId())
+        mockMvc.perform(taskDelete(fixture.taskId())
                         .header("Accept-Language", "en-US"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("JOB_ALREADY_RUNNING"))
@@ -218,6 +214,12 @@ class TaskDeleteInFlightGuardTest {
     }
 
     // ───────────────────────── helpers ─────────────────────────
+
+    private MockHttpServletRequestBuilder taskDelete(long taskId) {
+        return delete("/api/tasks/{id}", taskId)
+                .header("X-Tenant-Id", "1")
+                .header("X-User-Id", "101");
+    }
 
     private record Fixture(long taskId, long jobId, Path physicalFile) {
     }
