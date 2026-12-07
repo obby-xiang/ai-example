@@ -21,9 +21,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -254,11 +256,19 @@ public class DefinitionService {
      */
     private void validateFields(ConfigDefinition definition) {
         List<ConfigField> fields = definition.getFields();
-        if (CollectionUtils.isEmpty(fields)) {
+        if (fields == null) {
+            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                    "fields must not be null; use an empty list for an empty definition");
+        }
+        if (fields.isEmpty()) {
             return; // 允许空定义（后续再补字段）
         }
-        java.util.Set<String> codes = new java.util.HashSet<>();
+        Set<String> codes = new HashSet<>();
         for (ConfigField f : fields) {
+            if (f == null) {
+                throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                        "fields must not contain null entries");
+            }
             if (StringUtils.isBlank(f.getCode())) {
                 throw new CodedIllegalArgumentException(ErrorCodes.DEFINITION_FIELD_CODE_EMPTY,
                         "Field code must not be blank");

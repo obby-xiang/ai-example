@@ -1,5 +1,7 @@
 package com.example.configmgr.excel;
 
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.entity.ConfigField.FieldType;
@@ -11,6 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ExcelTemplateBuilderTest {
 
@@ -44,6 +47,42 @@ class ExcelTemplateBuilderTest {
                     .contains("主键: 是")
                     .contains("引用: STATUS_DICT.statusCode");
             assertThat(workbook.getSheet("文档").getDataValidations().size()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void invalidOptionsJsonFailsInsteadOfGeneratingEmptyDictionary() {
+        ConfigField field = new ConfigField();
+        field.setDefCode("DOC");
+        field.setCode("status");
+        field.setLabel("状态");
+        field.setFieldType(FieldType.ENUM);
+        field.setOptionsJson("{\"value\":\"A\"}");
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode("DOC");
+        definition.setName("文档");
+        definition.setFields(List.of(field));
+
+        assertThatThrownBy(() -> builder.build(definition))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.ILLEGAL_ARGUMENT));
+    }
+
+    @Test
+    void emptyFieldListStillBuildsTemplate() throws Exception {
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode("EMPTY");
+        definition.setName("空定义");
+        definition.setFields(List.of());
+
+        byte[] bytes = builder.build(definition);
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            assertThat(workbook.getSheet("空定义")).isNotNull();
+            assertThat((Object) workbook.getSheet("空定义").getRow(0)).isNotNull();
+            assertThat(workbook.getSheet("_dict")).isNotNull();
+            assertThat(workbook.getSheet("_meta")).isNotNull();
+            assertThat(workbook.getSheet("_meta").getRow(1).getCell(0).getStringCellValue()).isEqualTo("EMPTY");
         }
     }
 

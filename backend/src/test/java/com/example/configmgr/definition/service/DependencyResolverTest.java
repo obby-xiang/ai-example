@@ -38,6 +38,27 @@ class DependencyResolverTest {
                 .hasMessageContaining("Circular dependency");
     }
 
+    @Test
+    void selfReferenceAloneIsIgnoredInsteadOfFormingACycle() {
+        ConfigDefinition self = new ConfigDefinition();
+        self.setCode("SELF");
+        self.setFields(List.of(field("SELF", "SELF")));
+        when(repository.findAllOrdered()).thenReturn(List.of(self));
+
+        assertThat(resolver.sort(List.of("SELF"))).containsExactly("SELF");
+    }
+
+    @Test
+    void selfReferenceDoesNotHideExternalDependencyOrdering() {
+        ConfigDefinition dependent = new ConfigDefinition();
+        dependent.setCode("A");
+        dependent.setFields(List.of(field("A", "A"), field("A", "B")));
+        ConfigDefinition base = definition("B", null);
+        when(repository.findAllOrdered()).thenReturn(List.of(dependent, base));
+
+        assertThat(resolver.sort(List.of("A", "B"))).containsExactly("B", "A");
+    }
+
     private static ConfigDefinition definition(String code, String refDefCode) {
         ConfigDefinition definition = new ConfigDefinition();
         definition.setCode(code);

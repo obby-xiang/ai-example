@@ -13,11 +13,17 @@ import com.example.configmgr.task.repo.TaskItemRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class DefinitionValidationTest {
 
@@ -102,6 +108,41 @@ class DefinitionValidationTest {
     }
 
     @Test
+    void nullFieldsAreRejectedBeforeAnyRepositoryCall() {
+        ConfigDefinition definition = definition("CODE", "名称");
+        definition.setFields(null);
+
+        assertThatThrownBy(() -> this.service.save(definition))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.ILLEGAL_ARGUMENT));
+        verifyNoRepositoryInteractions();
+    }
+
+    @Test
+    void nullFieldsOnUpdateAreRejectedBeforeLookup() {
+        ConfigDefinition update = definition("CODE", "名称");
+        update.setFields(null);
+
+        assertThatThrownBy(() -> this.service.update("CODE", update))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.ILLEGAL_ARGUMENT));
+        verifyNoRepositoryInteractions();
+    }
+
+    @Test
+    void nullFieldEntryIsRejectedBeforeAnyRepositoryCall() {
+        ConfigDefinition definition = definition("CODE", "名称");
+        List<ConfigField> fields = new ArrayList<>();
+        fields.add(null);
+        definition.setFields(fields);
+
+        assertThatThrownBy(() -> this.service.save(definition))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.ILLEGAL_ARGUMENT));
+        verifyNoRepositoryInteractions();
+    }
+
+    @Test
     void blankUpdateNameIsRejectedBeforeLookup() {
         ConfigDefinition update = definition("CODE", "   ");
 
@@ -135,6 +176,35 @@ class DefinitionValidationTest {
         org.assertj.core.api.Assertions.assertThat(captor.getValue().getFields().getFirst().getId()).isNull();
         org.assertj.core.api.Assertions.assertThat(captor.getValue().getFields().getFirst().getDefCode()).isNull();
         org.assertj.core.api.Assertions.assertThat(captor.getValue().getFields().getFirst().getCode()).isEqualTo("code");
+    }
+
+    @Test
+    void emptyFieldListStillCreatesEmptyDefinition() {
+        ConfigDefinition definition = definition("CODE", "名称");
+        definition.setFields(List.of());
+        when(this.definitionRepository.save(any(ConfigDefinition.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        ConfigDefinition saved = this.service.save(definition);
+
+        assertThat(saved.getFields()).isEmpty();
+        verify(this.definitionRepository).save(definition);
+    }
+
+    @Test
+    void emptyFieldListOnUpdateClearsFields() {
+        ConfigDefinition existing = definition("CODE", "旧名称");
+        existing.setFields(new ArrayList<>(List.of(field("amount", "金额", ConfigField.FieldType.NUMBER))));
+        when(this.definitionRepository.findByCode("CODE")).thenReturn(Optional.of(existing));
+        when(this.definitionRepository.save(existing)).thenReturn(existing);
+
+        ConfigDefinition update = definition("CODE", "新名称");
+        update.setFields(List.of());
+
+        ConfigDefinition saved = this.service.update("CODE", update);
+
+        assertThat(saved.getFields()).isEmpty();
+        verify(this.definitionRepository).save(existing);
     }
 
     private static ConfigDefinition definition(String code, String name) {

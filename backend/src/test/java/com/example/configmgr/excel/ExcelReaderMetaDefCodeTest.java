@@ -71,6 +71,28 @@ class ExcelReaderMetaDefCodeTest {
         }
     }
 
+    private static byte[] withoutDataSheet(byte[] template, String sheetName) throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(template))) {
+            int index = wb.getSheetIndex(sheetName);
+            if (index >= 0) {
+                wb.removeSheetAt(index);
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            wb.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    @Test
+    void workbookWithoutAnyDataSheetFailsWithSheetNotFound() throws Exception {
+        ConfigDefinition currency = definition("CURRENCY", "货币字典", "currencyCode", "货币代码");
+        byte[] onlyMetaAndDict = withoutDataSheet(templateBuilder.build(currency), currency.getName());
+
+        assertThatThrownBy(() -> reader.read(currency, onlyMetaAndDict))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.EXCEL_SHEET_NOT_FOUND));
+    }
+
     @Test
     void metaDefCodeMismatchFailsWithColumnMappingInvalid() throws Exception {
         ConfigDefinition currency = definition("CURRENCY", "货币字典", "currencyCode", "货币代码");

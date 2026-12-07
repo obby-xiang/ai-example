@@ -32062,6 +32062,97 @@
           "reason": "K3 顶部最终 APPROVED；DeepSeek APPROVED；3 个直接单方法证据沿用未重跑；两个 GREEN 有现存 XML，负值用例最终 Surefire 覆盖边界如实记录；backend test-compile exit 0；真实 Lucene/Redis/多实例 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2a0fdaed9a30aead70cc63a4cf13642445eb4e5b7413587c2580e168de2f5aff",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI B09 的 5 个生产文件（原 17 hunks，IDEA Reformat 新增 DependencyResolver 导入空行删除 1 个纯空白 hunk，共 18 hunks）：DefinitionService.validateFields 在任何仓储调用前拒绝 null fields 与 null 元素并抛 ILLEGAL_ARGUMENT，显式 [] 仍走空定义/清空路径，原字段校验顺序与专用码未改；DependencyResolver.buildDependencies 通用忽略 code->code 自身边，外部依赖边保留，多节点环仍由拓扑排序抛 DEFINITION_DEPENDENCY_CYCLE；ExcelReader 先确定唯一可见非下划线数据表，无合格表抛 EXCEL_SHEET_NOT_FOUND，readHeaderRow 复用已选表，findDataSheet 不再回退 sheet 0，_meta 优先/表头回退/def_code 错配语义保留；ExcelTemplateBuilder 用唯一 AiJsonUtils.OBJECT_MAPPER 与 TypeReference 每字段只解析一次 optionsJson，非法语法/非数组/非对象/null 项/null 数组均带 cause 抛 ILLEGAL_ARGUMENT，null fields 明确失败，空 fields 仍生成模板，_dict/validation 结构未改；ExcelWriter 无 parent 时跳过 createDirectories，SXSSFWorkbook 纳入 try-with-resources，输出流独立关闭。测试 5 文件 8 hunks + 新增 ExcelWriterTest 1 hunk 均为直接断言、未降低、无禁用/跳过；IDEA Reformat 只删除 1 个 import 空行且无 Tab；backend IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile exit 0；7 RED→GREEN + 6 回归 + 4 边界逐单证据沿用未重跑，SYS_PARAM 前置失败未计入通过；真实 POI/大文件/H2/PG/HTTP/Htax190 联合排序 NOT_RUN。",
+      "reviewedAt": "2026-12-07T20:10:54+08:00",
+      "reviewer": "DeepSeek 施工 + DeepSeek 独立复审 APPROVED + K3.1 Pro 终审 APPROVED",
+      "specChanges": [
+        {
+          "change": "DefinitionService.validateFields 对 fields==null 与列表元素 null 前置抛 ILLEGAL_ARGUMENT；显式空列表仍合法。",
+          "reason": "原实现 null fields 会流到 save 的 saved.getFields().size() 触发 NPE，update 中可能被 emptyIfNull 静默清空；null 元素在 f.getCode() 处 NPE。",
+          "impact": "save/update 共用入口在任何仓储调用前失败；[] 的 create 空定义与 update 清空语义保留；正常字段校验顺序、重复 code、REFERENCE 校验与专用错误码不变。"
+        },
+        {
+          "change": "DependencyResolver.buildDependencies 忽略 code->code 定义级自身边。",
+          "reason": "自引用不提供跨定义先后信息，原实现会把自身边计入 indegree 形成假环。",
+          "impact": "自引用定义可正常排序；self+外部依赖时外部边保留且仍先排序；A->B->A 等多节点环仍抛 DEFINITION_DEPENDENCY_CYCLE；无 Htax/190 特判。"
+        },
+        {
+          "change": "ExcelReader 先确定数据表，无合格表抛 EXCEL_SHEET_NOT_FOUND，findDataSheet 不再回退 sheet 0。",
+          "reason": "原回退会把 _meta/_dict 或错误 sheet 当数据表读出伪 0 行，掩盖文件结构错误。",
+          "impact": "仅 _meta/_dict 或零数据表时失败关闭；_meta 映射优先、表头回退、def_code 错配、合法 0 行空列表语义保留。"
+        },
+        {
+          "change": "ExcelTemplateBuilder 每字段只解析一次 optionsJson 并复用；非法结构带 cause 失败；null fields 明确拒绝。",
+          "reason": "原实现 _dict 与 validation 两次 List.class 解析且非法 JSON 直接抛原始 Jackson 异常或静默空字典。",
+          "impact": "合法 ENUM 的 _dict/validation/批注结构不变；optionsJson==null 仍无字典/validation；空 fields 仍生成模板；非数组/非对象/null 项/null 数组抛 ILLEGAL_ARGUMENT。"
+        },
+        {
+          "change": "ExcelWriter 支持无父目录相对路径，workbook 改为 try-with-resources 关闭。",
+          "reason": "原 Files.createDirectories(p.getParent()) 在相对文件名时 NPE；仅 finally dispose 不保证 workbook/临时文件关闭。",
+          "impact": "有目录路径行为不变；无 parent 可直接写入；输出流仍独立关闭，关闭异常按 suppressed 保留；0 行表头/meta/字段顺序与窗口 100 不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/service/DefinitionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 import 收敛与 validateFields 的 null 集合/null 元素前置失败；save/update/mergeFields 主流程、字段校验顺序与错误码未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/service/DependencyResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核自身边忽略条件；外部依赖仍建边、多节点环仍失败、空输入早退未改；IDEA Reformat 仅删除 1 个 import 空行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelReader.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核数据表先行选择、无表失败关闭、readHeaderRow 复用表、findDataSheet 不回退，以及死 import/注解/空构造器删除；映射与读行逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelTemplateBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 optionsJson 单次 typed 解析、非法结构失败、null fields 拒绝与 _dict/validation 索引推进；唯一 mapper、无新依赖、模板结构未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelWriter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 parent null 守卫与 workbook try-with-resources；输出流独立关闭、0 行/meta/字段顺序未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用已有 StringUtils/CollectionUtils/ObjectUtils 与 AiJsonUtils.OBJECT_MAPPER；optionsJson 使用 Jackson TypeReference；删除未使用 import、@Slf4j、空 @Autowired 构造器；未新增依赖或第二 mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "import 收敛（Set/HashSet/TypeReference）、删除 @Slf4j/@RequiredArgsConstructor；新增 parseEnumOptions/invalidOptions 短小且块显式使用花括号；5 个生产文件 IDEA Reformat 后仅 1 个 import 空行差异、无 Tab。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除未使用的 @Slf4j；参数与 JSON 错误均抛带稳定码的 CodedIllegalArgumentException 并保留 cause；SXSSFWorkbook 与 OutputStream 嵌套 try-with-resources，关闭异常按 suppressed 保留，无吞错或降级。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改 ToC 前端/接口、交互文案或空集语义。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 REST/SSE/Redis/租约/并发；Excel 读写为同步本地调用，未新增共享状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "Excel 字节流读取改为先选定数据表、无合格表失败关闭，写出改用 workbook try-with-resources；未改字符集、单元格格式或流式分帧；真实 POI 大文件/故障注入 NOT_RUN。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 顶部最终 APPROVED、DeepSeek APPROVED；26 hunks 与 diff SHA-256 c5272783… 一致；7 RED→GREEN + 6 回归 + 4 边界逐单证据沿用未重跑；新增 ExcelWriterTest 已实际暂存；SYS_PARAM 前置失败未计为通过；backend test-compile exit 0；真实 POI/H2/PG/HTTP/Htax190 NOT_RUN。"
+        }
+      }
     }
   ]
 }

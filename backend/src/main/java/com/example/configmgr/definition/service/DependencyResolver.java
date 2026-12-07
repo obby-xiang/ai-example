@@ -2,7 +2,6 @@ package com.example.configmgr.definition.service;
 
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
-
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
 import lombok.RequiredArgsConstructor;
@@ -57,7 +56,9 @@ public class DependencyResolver {
                 continue;
             }
             def.getFields().forEach(f -> {
-                if (f.getRefDefCode() != null && defCodes.contains(f.getRefDefCode())) {
+                // 定义级自引用不提供跨定义先后信息；自身边忽略，多节点环仍由拓扑排序失败。
+                if (f.getRefDefCode() != null && !code.equals(f.getRefDefCode())
+                        && defCodes.contains(f.getRefDefCode())) {
                     deps.get(code).add(f.getRefDefCode());
                 }
             });

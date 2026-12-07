@@ -2,9 +2,6 @@ package com.example.configmgr.excel;
 
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
-import com.example.configmgr.ai.config.AiJsonUtils;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.FillPatternType;
@@ -23,18 +20,14 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-@Slf4j
 @Service
-@RequiredArgsConstructor
 public class ExcelWriter {
-
 
     /**
      * Write a list of data rows to an Excel file at storagePath.
      */
     public void write(ConfigDefinition def, List<Map<String, Object>> rows, String storagePath) throws IOException {
-        SXSSFWorkbook wb = new SXSSFWorkbook(100);
-        try {
+        try (SXSSFWorkbook wb = new SXSSFWorkbook(100)) {
             Sheet sheet = wb.createSheet(def.getName());
             List<ConfigField> fields = def.getFields();
 
@@ -65,12 +58,13 @@ public class ExcelWriter {
             addMetaSheet(wb, fields, def.getCode());
 
             Path p = Path.of(storagePath);
-            Files.createDirectories(p.getParent());
+            Path parent = p.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
             try (OutputStream os = new FileOutputStream(storagePath)) {
                 wb.write(os);
             }
-        } finally {
-            wb.dispose();
         }
     }
 
