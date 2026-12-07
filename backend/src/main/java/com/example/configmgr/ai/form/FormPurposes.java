@@ -22,9 +22,10 @@ public final class FormPurposes {
      * 表单是否显式声明为配置项选择。
      */
     public static boolean isSelection(JsonNode form) {
-        return form != null && form.isObject()
-                && form.has("purpose")
-                && form.get("purpose").isTextual()
-                && SELECT_DEFINITIONS.equals(form.get("purpose").asText());
+        if (form == null || !form.isObject()) {
+            return false;
+        }
+        JsonNode purpose = form.get("purpose");
+        return purpose != null && purpose.isTextual() && SELECT_DEFINITIONS.equals(purpose.asText());
     }
 }

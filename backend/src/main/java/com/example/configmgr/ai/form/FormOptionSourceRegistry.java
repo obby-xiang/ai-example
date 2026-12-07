@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.form;
 
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -20,45 +21,35 @@ import java.util.Set;
 @Component
 public class FormOptionSourceRegistry {
 
-	/**
-	 * 已注册数据源 id 的编译期闭集（与实现 Bean 漂移时启动日志告警、调用侧按未注册处理）。
-	 */
-	public static final Set<String> REGISTERED_SOURCE_IDS = Set.of("definition_fields", "definitions");
+    /**
+     * 已注册数据源 id 的编译期闭集（与实现 Bean 漂移时启动日志告警、调用侧按未注册处理）。
+     */
+    public static final Set<String> REGISTERED_SOURCE_IDS = Set.of("definition_fields", "definitions");
 
-	private final Map<String, FormOptionSource> sources = new LinkedHashMap<>();
+    private final Map<String, FormOptionSource> sources = new LinkedHashMap<>();
 
-	public FormOptionSourceRegistry(List<FormOptionSource> registered) {
-		if (registered != null) {
-			for (FormOptionSource source : registered) {
-				this.sources.put(source.id(), source);
-				if (!REGISTERED_SOURCE_IDS.contains(source.id())) {
-					log.warn("option source {} is not registered in FormOptionSourceRegistry.REGISTERED_SOURCE_IDS; it stays unavailable", source.id());
-				}
-			}
-		}
-	}
+    public FormOptionSourceRegistry(List<FormOptionSource> registered) {
+        if (registered != null) {
+            for (FormOptionSource source : registered) {
+                if (source == null || StringUtils.isBlank(source.id())) {
+                    log.warn("option source with no id is ignored; it stays unavailable");
+                    continue;
+                }
+                String sourceId = source.id();
+                this.sources.put(sourceId, source);
+                if (!REGISTERED_SOURCE_IDS.contains(sourceId)) {
+                    log.warn("option source {} is not registered in FormOptionSourceRegistry.REGISTERED_SOURCE_IDS; it stays unavailable", sourceId);
+                }
+            }
+        }
+    }
 
-	/**
-	 * 已注册的数据源 id（顺序稳定，供排障/用例断言）。
-	 */
-	public List<String> ids() {
-		return List.copyOf(this.sources.keySet());
-	}
-
-	/**
-	 * 按 id 解析选项；未注册返回空列表（调用方按"未知数据源"处理，绝不回落到任何外部来源）。
-	 */
-	public List<Map<String, String>> options(String sourceId, String parentValue) {
-		FormOptionSource source = this.sources.get(sourceId);
-		return source == null ? List.of() : source.options(parentValue);
-	}
-
-	public boolean supports(String sourceId) {
-		return isSupported(sourceId);
-	}
-
-	public boolean isSupported(String sourceId) {
-		return this.sources.containsKey(sourceId);
-	}
+    /**
+     * 按 id 解析选项；未注册返回空列表（调用方按"未知数据源"处理，绝不回落到任何外部来源）。
+     */
+    public List<Map<String, String>> options(String sourceId, String parentValue) {
+        FormOptionSource source = this.sources.get(sourceId);
+        return source == null ? List.of() : source.options(parentValue);
+    }
 
 }

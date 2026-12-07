@@ -11,12 +11,15 @@ import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -27,14 +30,17 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -55,6 +61,8 @@ class HostFormParkAllTest {
 	private static final String CALL_1 = "call-draft-1";
 
 	private static final String CALL_2 = "call-draft-2";
+
+	private RequestContextUtils.SafeCloseable identity;
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
@@ -86,10 +94,19 @@ class HostFormParkAllTest {
 
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.properties.getPark().setEnabled(true);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		this.form = new TestHostForm(this.store, this.registry, this.gate, this.codec, this.properties);
 		seedRun(this.store);
+	}
+
+	@AfterEach
+	void tearDown() {
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
 	}
 
 	@Test
@@ -149,6 +166,31 @@ class HostFormParkAllTest {
 			.noneMatch(pending -> PendingToolCall.PENDING.equals(pending.getStatus()));
 		verify(this.emitter, never()).suspended(any(), anyString(), anyString(), anyString());
 		verify(this.gate, never()).publishRequestsForParkedBatch(anyString(), any());
+	}
+
+	@Test
+	void nullPendingEntryIsSkippedWhenParkingAndLoggingIds() {
+		RunStore mockStore = mock(RunStore.class);
+		when(mockStore.get(RUN_ID)).thenReturn(new RunSnapshot());
+		TestHostForm nullEntryForm = new TestHostForm(mockStore, this.registry, this.gate, this.codec, this.properties);
+		List<PendingToolCall> pendings = new ArrayList<>();
+		pendings.add(null);
+
+		assertThat(nullEntryForm.parkBatch(RUN_ID, history(), pendings)).isTrue();
+	}
+
+	@Test
+	void nullPendingEntryIsSkippedWhenConvergingAfterParkFailure() {
+		RunStore failingStore = mock(RunStore.class);
+		when(failingStore.get(RUN_ID)).thenReturn(new RunSnapshot());
+		doThrow(new IllegalStateException("redis down")).when(failingStore).saveSuspended(
+				anyString(), any(), any(), anyList(), anyList(), eq(this.codec), any());
+		TestHostForm failingForm = new TestHostForm(failingStore, this.registry, this.gate, this.codec,
+				this.properties);
+		List<PendingToolCall> pendings = new ArrayList<>();
+		pendings.add(null);
+
+		assertThat(failingForm.parkBatch(RUN_ID, history(), pendings)).isFalse();
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

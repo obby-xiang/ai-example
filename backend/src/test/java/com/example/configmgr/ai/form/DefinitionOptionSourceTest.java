@@ -111,6 +111,28 @@ class DefinitionOptionSourceTest {
 		}
 	}
 
+	@Test
+	void registrySkipsNullAndBlankSourcesAndKeepsTheValidOne() {
+		FormOptionSource valid = mock(FormOptionSource.class);
+		when(valid.id()).thenReturn("definitions");
+		when(valid.options("GLOBAL")).thenReturn(List.of(Map.of("value", "D1", "label", "定义1")));
+		FormOptionSource noId = mock(FormOptionSource.class);
+		FormOptionSource blankId = mock(FormOptionSource.class);
+		when(blankId.id()).thenReturn("  ");
+		List<FormOptionSource> sources = new ArrayList<>();
+		sources.add(null);
+		sources.add(noId);
+		sources.add(blankId);
+		sources.add(valid);
+
+		FormOptionSourceRegistry registry = new FormOptionSourceRegistry(sources);
+
+		assertThat(registry.options("definitions", "GLOBAL"))
+				.containsExactly(Map.of("value", "D1", "label", "定义1"));
+		assertThat(registry.options(null, "GLOBAL")).isEmpty();
+		assertThat(registry.options("  ", "GLOBAL")).isEmpty();
+	}
+
 	private static ConfigDefinition definition(String code, String name, int sortOrder) {
 		ConfigDefinition definition = new ConfigDefinition();
 		definition.setCode(code);

@@ -140,7 +140,11 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 
     private static Set<String> providedOptionValues(JsonNode arguments) {
         Set<String> values = new LinkedHashSet<>();
-        JsonNode options = arguments.path("form").path("fields").get(0).path("options");
+        JsonNode fields = arguments.path("form").path("fields");
+        if (!fields.isArray() || fields.isEmpty()) {
+            return values;
+        }
+        JsonNode options = fields.get(0).path("options");
         if (options.isArray()) {
             for (JsonNode option : options) {
                 if (option != null && option.path("value").isTextual()

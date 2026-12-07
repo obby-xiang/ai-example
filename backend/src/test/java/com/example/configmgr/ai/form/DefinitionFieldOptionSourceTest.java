@@ -12,6 +12,7 @@ import com.example.configmgr.definition.service.DefinitionService;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -31,6 +32,21 @@ class DefinitionFieldOptionSourceTest {
 	void knownDefinitionReturnsFieldsInDeclaredOrder() {
 		ConfigDefinition definition = new ConfigDefinition();
 		definition.setFields(List.of(field("currency_code", "币种编码"), field("status", null)));
+		when(this.definitions.findByCode("CURRENCY")).thenReturn(definition);
+
+		assertThat(this.source.options("CURRENCY")).containsExactly(
+				Map.of("value", "currency_code", "label", "币种编码"),
+				Map.of("value", "status", "label", "status"));
+	}
+
+	@Test
+	void nullFieldElementIsSkippedWithoutBreakingTheRemainingOptions() {
+		ConfigDefinition definition = new ConfigDefinition();
+		List<ConfigField> fields = new ArrayList<>();
+		fields.add(field("currency_code", "币种编码"));
+		fields.add(null);
+		fields.add(field("status", null));
+		definition.setFields(fields);
 		when(this.definitions.findByCode("CURRENCY")).thenReturn(definition);
 
 		assertThat(this.source.options("CURRENCY")).containsExactly(

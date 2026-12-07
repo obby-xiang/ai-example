@@ -89,6 +89,9 @@ public interface FormOptionSource {
                 return out.isEmpty() ? List.of() : out;
             }
             for (var field : definition.getFields()) {
+                if (field == null) {
+                    continue;
+                }
                 Map<String, String> option = new LinkedHashMap<>();
                 option.put("value", field.getCode());
                 option.put("label", StringUtils.isBlank(field.getLabel())
