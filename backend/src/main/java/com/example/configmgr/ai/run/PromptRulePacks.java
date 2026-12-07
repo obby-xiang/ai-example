@@ -19,6 +19,7 @@ final class PromptRulePacks {
         appendNavigationRules(disclosedTools, sb);
         appendFormRules(disclosedTools, sb);
         appendExportRules(disclosedTools, sb);
+        appendFactRules(disclosedTools, sb);
         return SECTION_OPEN + sb + SECTION_CLOSE;
     }
 
@@ -30,12 +31,13 @@ final class PromptRulePacks {
                 创建任务：用户明确新建时直接 create_task，不先用列表摸底；默认就是新建，不因当前页已有任务或标题相同而续接。
                 只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号；不得自行把创建改写成续接。
                 续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。
-                续接的 defCodes：省略/null=不改配置；显式数组=用户期望的最终完整集合，必须先读最新任务计算，覆盖增/删/改；显式 []=空候选，选择卡 0 勾且提交禁用；不得按并集处理。
-                续接的 conditions：省略/null=不改条件；{}=清空全部；非空时只对明确点名的 defCode 整体替换其完整条件，未点名配置保留；省略字段视为删除。
+                续接未明确修改配置时必须整个省略 defCodes，不得传 null，也不得以 [] 表示不修改；只有用户明确清空全部配置时才传 []。
+                续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。
+                续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。
                 续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。
                 已知配置与条件直接复用；只有真实缺失或歧义才补充，不得猜测。任务固定为 EXPORT。
-                NEW 必须显式传 defCodes；未提及时传 []，提及时传编码或名称。续接可省略/null=不改。
-                NEW EXPORT 必须显式传 conditions；用户没有提出数据限定时传 conditions={}。续接可省略/null=不改。
+                NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须在数组中包含其编码或名称且不得为空；只有用户完全未指定配置时才传 []。
+                NEW EXPORT 必须显式传 conditions；用户没有提出数据限定时传 conditions={}。
                 defCodes 只放配置编码或名称；同时提到配置与数据限定时分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
                 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。
                 字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用由创建后的选择卡收集。
@@ -71,6 +73,7 @@ final class PromptRulePacks {
                     form.purpose 固定 SELECT_DEFINITIONS，form.fields 恰好一个 defCodes 字段（multi_select、required=true），
                     options 为当次完整配置目录，defaultValue 为其非重复子集；工具参数只允许 form 一个顶层键。
                     只有任务选择已初始化、仍在导出 SELECT_DEFS，且用户在本轮新消息明确要求新增/删除/改选时才使用。
+                    用户说继续这个任务、让我选择、重新选择配置，均视为明确选择请求：已初始化用 generative_form，未初始化由宿主选择卡负责。
                     先调用 get_workspace_state 读取已保存 defCodes 与 selectionInitialized；若结构化工作区已有同步后的页面
                     selectedDefs（含未提交编辑和空集）优先，否则用工具已保存 defCodes。
                     按用户意图计算最终非空集合：REPLACE 整体替换、ADD 并集去重、REMOVE 差集；用最终集合写 defaultValue，
@@ -86,7 +89,23 @@ final class PromptRulePacks {
         if (tools.contains(AiToolNames.DOWNLOAD_EXPORT_FILES)) {
             sb.append("""
                     只有用户明确提出下载导出文件意图时才调用 download_export_files；查看导出文件不等于下载，不得因此调用下载工具；
-                    任务或作业完成状态本身不是授权，不得自动下载。
+                    任务或作业完成状态本身不是授权，不得自动下载；FAILED 任务已生成的部分导出文件仍可能可下载，以导出文件清单/回执为准。
+                    """);
+        }
+    }
+
+    private static void appendFactRules(Set<String> tools, StringBuilder sb) {
+        if (tools.contains(AiToolNames.GET_WORKSPACE_STATE) || tools.contains(AiToolNames.CHECK_JOB_STATUS)) {
+            sb.append("""
+                    任务当前集合、步骤、最近作业、导出文件数量与编码，必须先调用 get_workspace_state；需要单个作业详情时用 check_job_status 并传真实 jobId。
+                    不得仅凭历史、旧快照或任务状态推断这些事实；也不得把任务 ID 当作 jobId。
+                    FAILED/COMPLETED 只表示任务或作业状态，不等于文件数量、可下载性或下载授权；FAILED 任务已生成的部分导出文件仍可能可下载。
+                    用户批准启动的作业属于用户决定，不得描述为“执行偏差”；需要归因时引用实际 decision。
+                    """);
+        }
+        if (tools.contains(AiToolNames.NAVIGATE_TO)) {
+            sb.append("""
+                    scope 拒绝时先说明当前页不支持，不得自行 navigate_to 换页；只有用户明确要求或创建/恢复流程必需时才导航。
                     """);
         }
     }

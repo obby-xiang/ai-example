@@ -473,30 +473,31 @@ describe('ensureTaskType：有限退避（200ms / 400ms，共 3 次）', () => {
   })
 })
 
-describe('navigate_to / open_page(page=import)：AI 导航边界 fail-closed', () => {
+describe('navigate_to / open_page(page=import)：纯页面导航', () => {
   it.each([
     ['navigate_to', { page: 'import' }],
     ['open_page', { page: 'import' }]
-  ] as const)('%s 无 taskId ⇒ failed、push 0、不发任务查询', async (name, args) => {
+  ] as const)('%s 无 taskId ⇒ ok、push 导入向导、不发任务查询', async (name, args) => {
     const execution = await executeFrontendTool({ name, args, budgetMs: 5_000 })
 
-    expect(execution.outcome).toBe('failed')
-    expect(execution.result).toContain('不在当前 AI 可导航范围')
-    expect(push).not.toHaveBeenCalled()
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toBe('已打开目标页面')
+    expect(push).toHaveBeenCalledWith({ name: 'importWizard' })
     expect(api.getTask).not.toHaveBeenCalled()
   })
 
   it.each([
     ['navigate_to', { page: 'import', taskId: 7 }],
     ['open_page', { page: 'import', taskId: 7 }]
-  ] as const)('%s 带导入 taskId ⇒ failed、push 0', async (name, args) => {
+  ] as const)('%s 带导入 taskId ⇒ 纯页面导航、忽略 taskId、零任务查询', async (name, args) => {
     api.getTask.mockResolvedValue({ id: 7, type: 'IMPORT', status: 'IN_PROGRESS', items: [], currentStep: 'UPLOAD' })
 
     const execution = await executeFrontendTool({ name, args, budgetMs: 5_000 })
 
-    expect(execution.outcome).toBe('failed')
-    expect(execution.result).toContain('不在当前 AI 可导航范围')
-    expect(push).not.toHaveBeenCalled()
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toBe('已打开目标页面')
+    expect(push).toHaveBeenCalledWith({ name: 'importWizard' })
+    expect(api.getTask).not.toHaveBeenCalled()
   })
 
   it('人工路由不受影响：契约层 open_page(import) 仍按路由进入导入向导', async () => {

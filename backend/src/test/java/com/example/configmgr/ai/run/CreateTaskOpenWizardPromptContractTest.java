@@ -30,9 +30,12 @@ class CreateTaskOpenWizardPromptContractTest {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
         assertThat(rules).contains("用户明确新建时直接 create_task")
-                .contains("NEW 必须显式传 defCodes")
+                .contains("NEW（未传 continuationOfTaskId）必须显式传 defCodes")
+                .contains("用户点名或引用的配置必须在数组中包含其编码或名称且不得为空")
+                .contains("只有用户完全未指定配置时才传 []")
                 .contains("NEW EXPORT 必须显式传 conditions")
-                .contains("续接可省略/null=不改")
+                .contains("续接未明确修改配置时必须整个省略 defCodes")
+                .contains("续接未明确修改条件时必须整个省略 conditions")
                 .doesNotContain(CREATION_IS_NOT_CREATE_ONLY)
                 .doesNotContain(DEFAULT_CONTINUATION)
                 .doesNotContain(EXPLICIT_CREATE_ONLY)
@@ -60,12 +63,23 @@ class CreateTaskOpenWizardPromptContractTest {
                 .contains("当前任务号")
                 .contains("不传=新建");
 
+        Parameter defCodes = method.getParameters()[1];
+        assertThat(defCodes.getAnnotation(ToolParam.class).description())
+                .contains("用户点名或引用的配置必须包含且不得为空")
+                .contains("续接未明确修改配置时整个省略")
+                .doesNotContain("省略或传 null");
+
+        Parameter conditions = method.getParameters()[2];
+        assertThat(conditions.getAnnotation(ToolParam.class).description())
+                .contains("续接未明确修改条件时整个省略")
+                .doesNotContain("省略或 null");
+
         Parameter openWizard = method.getParameters()[4];
         ToolParam param = openWizard.getAnnotation(ToolParam.class);
         assertThat(param.required()).isFalse();
         assertThat(param.description()).contains("是否打开向导")
                 .contains("省略或 true 表示打开")
                 .contains("明确限定创建后停止时传 false");
-        assertThat(new YamlToolDefinitionSource().version()).isEqualTo("2026-12-07.3");
+        assertThat(new YamlToolDefinitionSource().version()).isEqualTo("2026-12-07.5");
     }
 }

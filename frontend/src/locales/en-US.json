@@ -218,7 +218,9 @@
         "export": "Export wizard",
         "import": "Import wizard",
         "definitions": "Definitions",
-        "data": "Data browser"
+        "data": "Data browser",
+        "settings_ai": "AI settings",
+        "settings_ai_feedback": "AI feedback"
       },
       "task": "Task #{id}",
       "step": "Step {label}",

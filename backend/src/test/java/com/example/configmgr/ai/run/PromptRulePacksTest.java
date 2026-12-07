@@ -21,7 +21,12 @@ class PromptRulePacksTest {
         assertThat(rules).contains("用户明确新建时直接 create_task")
                 .contains("不先用列表摸底")
                 .contains("已知")
-                .contains("defCodes 必传；未提及时传 []，提及时传编码或名称")
+                .contains("NEW（未传 continuationOfTaskId）必须显式传 defCodes")
+                .contains("用户点名或引用的配置必须在数组中包含其编码或名称且不得为空")
+                .contains("只有用户完全未指定配置时才传 []")
+                .contains("续接未明确修改配置时必须整个省略 defCodes")
+                .contains("不得传 null，也不得以 [] 表示不修改")
+                .contains("只有用户明确清空全部配置时才传 []")
                 .contains("EXPORT 必须显式传 conditions")
                 .contains("用户没有提出数据限定时传 conditions={}")
                 .contains("不得把限定词拼入 defCodes")
@@ -70,7 +75,7 @@ class PromptRulePacksTest {
         List<ToolDefinitionOverride> overrides = List.of(yamlSource.load().find(AiToolNames.CREATE_TASK));
         List<Tool> annotations = List.of(
                 AiTools.class.getMethod("createTask", String.class, String[].class,
-                        AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class,
+                        AiTools.CreateTaskFieldQueryCondition.class, Long.class, Boolean.class,
                         org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class));
 
         for (ToolDefinitionOverride override : overrides) {
@@ -84,7 +89,7 @@ class PromptRulePacksTest {
         for (Tool annotation : annotations) {
             assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
-        assertThat(yamlSource.version()).isEqualTo("2026-12-07.1");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-07.5");
     }
 
     @Test
@@ -106,4 +111,39 @@ class PromptRulePacksTest {
                 .doesNotContain("页面、任务绑定与详情就绪后即可收尾");
     }
 
+    @Test
+    void factFirstRulesCoverJobsFilesAttributionAndScopeNavigation() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.GET_WORKSPACE_STATE,
+                AiToolNames.CHECK_JOB_STATUS, AiToolNames.DOWNLOAD_EXPORT_FILES,
+                AiToolNames.NAVIGATE_TO, AiToolNames.GENERATIVE_FORM));
+
+        assertThat(rules).contains("先调用 get_workspace_state")
+                .contains("不得仅凭历史、旧快照或任务状态推断")
+                .contains("FAILED/COMPLETED 只表示任务或作业状态")
+                .contains("不等于文件数量、可下载性或下载授权")
+                .contains("FAILED 任务已生成的部分导出文件仍可能可下载")
+                .contains("用户批准启动的作业属于用户决定，不得描述为“执行偏差”")
+                .contains("继续这个任务、让我选择、重新选择配置，均视为明确选择请求")
+                .contains("scope 拒绝时先说明当前页不支持，不得自行 navigate_to 换页");
+    }
+
+    @Test
+    void navigateToAllowsPureSettingsAndImportPageTargets() throws NoSuchMethodException {
+        YamlToolDefinitionSource yamlSource = new YamlToolDefinitionSource();
+        ToolDefinitionOverride override = yamlSource.load().find(AiToolNames.NAVIGATE_TO);
+        Tool annotation = AiTools.class.getMethod("navigateTo", String.class, Long.class)
+                .getAnnotation(Tool.class);
+
+        assertThat(override.description()).contains("settings_ai")
+                .contains("settings_ai_feedback")
+                .contains("import")
+                .contains("纯页面")
+                .contains("不绑定任务");
+        assertThat(annotation.description()).contains("settings_ai")
+                .contains("settings_ai_feedback")
+                .contains("import")
+                .contains("纯页面")
+                .contains("不绑定任务");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-07.5");
+    }
 }

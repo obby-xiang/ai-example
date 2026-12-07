@@ -218,7 +218,9 @@
         "export": "导出向导",
         "import": "导入向导",
         "definitions": "配置定义",
-        "data": "数据浏览"
+        "data": "数据浏览",
+        "settings_ai": "AI 设置",
+        "settings_ai_feedback": "AI 反馈"
       },
       "task": "任务 #{id}",
       "step": "步骤 {label}",

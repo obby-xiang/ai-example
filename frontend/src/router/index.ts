@@ -56,13 +56,13 @@ const routes: RouteRecordRaw[] = [
     path: '/settings/ai',
     name: ROUTE_NAMES.aiSettings,
     component: () => import('@/views/AiSettingsView.vue'),
-    meta: { titleKey: 'route.aiSettings', pageId: 'settings' }
+    meta: { titleKey: 'route.aiSettings', pageId: 'settings_ai' }
   },
   {
     path: '/settings/ai-feedback',
     name: ROUTE_NAMES.aiFeedback,
     component: () => import('@/views/AiFeedbackView.vue'),
-    meta: { titleKey: 'route.aiFeedback', pageId: 'settings' }
+    meta: { titleKey: 'route.aiFeedback', pageId: 'settings_ai_feedback' }
   },
   { path: '/:pathMatch(.*)*', redirect: { name: ROUTE_NAMES.taskCenter } }
 ]

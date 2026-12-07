@@ -150,7 +150,7 @@ export interface FrontendToolExecution {
 export const WORKSPACE_CONTRACT_VERSION = 1
 
 /** 可被 AI 驱动的页面标识（与 ToolScope 的 page:* 标签一致）。 */
-export type WorkspacePageId = 'tasks' | 'export' | 'import' | 'definitions' | 'data'
+export type WorkspacePageId = 'tasks' | 'export' | 'import' | 'definitions' | 'data' | 'settings_ai' | 'settings_ai_feedback'
 
 /** 一键恢复向导的目标（任务中心 → 导出向导）。 */
 export type UiEvent =

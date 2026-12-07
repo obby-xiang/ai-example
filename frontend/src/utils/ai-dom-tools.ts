@@ -485,7 +485,9 @@ const PAGE_LABELS: Readonly<Record<string, string>> = {
     export: '导出向导',
     tasks: '任务中心',
     definitions: '配置定义',
-    data: '数据浏览'
+    data: '数据浏览',
+    settings_ai: 'AI 设置',
+    settings_ai_feedback: 'AI 反馈'
 }
 
 function pageLabelOf(pageId: string | null): string {
