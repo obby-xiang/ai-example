@@ -3,7 +3,6 @@ package com.example.configmgr.ai.resultview;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import org.apache.commons.lang3.StringUtils;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -194,7 +193,7 @@ public final class ResultViews {
                 inlineData(rows.subList(0, shown)), columns, null, null, a11y("table", title),
                 fallback(fallback), meta(source, truncated), shown);
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(candidate.toMap()).getBytes(StandardCharsets.UTF_8).length;
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(candidate.toMap()).length;
         } catch (Exception ex) {
             return Integer.MAX_VALUE;
         }

@@ -64,6 +64,23 @@ class CancellationRegistryFailClosedTest {
 	}
 
 	@Test
+	void statusKeepsLocalCancellationDuringRedisOutage() {
+		StringRedisTemplate redis = mock(StringRedisTemplate.class);
+		ValueOperations<String, String> values = mock(ValueOperations.class);
+		when(redis.opsForValue()).thenReturn(values);
+		when(values.get(anyString())).thenReturn(null);
+		CancellationRegistry registry = new CancellationRegistry(redis, this.properties);
+		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+			registry.register(RUN_ID);
+			registry.cancel(RUN_ID, "inst-a");
+			when(values.get(anyString())).thenThrow(new IllegalStateException("模拟 Redis 读失败"));
+
+			assertThat(registry.status(RUN_ID).get("cancelState")).isEqualTo("CANCELLED");
+		}
+	}
+
+	@Test
 	void cancelFlagTtlIsCappedAtTheUnifiedSessionTtl() {
 		StringRedisTemplate redis = mock(StringRedisTemplate.class);
 		ValueOperations<String, String> values = mock(ValueOperations.class);
