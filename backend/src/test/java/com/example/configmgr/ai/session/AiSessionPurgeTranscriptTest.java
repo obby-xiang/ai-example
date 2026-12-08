@@ -33,7 +33,6 @@ class AiSessionPurgeTranscriptTest {
 
 	private final AiSessionPurgeService service = new AiSessionPurgeService(this.redis, mock(RunStore.class),
 			mock(SessionGate.class), mock(CancellationRegistry.class), mock(ChatMemoryRepository.class),
-			mock(SessionPurgeDatabase.class),
 			mock(SessionPurgeGuard.class), mock(SessionPurgePendingStore.class), new AiProperties(), Duration.ZERO);
 
 	@Test

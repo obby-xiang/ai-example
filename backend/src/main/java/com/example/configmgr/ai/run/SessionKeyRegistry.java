@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
@@ -215,6 +216,9 @@ public final class SessionKeyRegistry {
                 Scope.SESSION, List.of(Renewal.WRITE), "压缩事件台账 LIST"));
         all.add(new Entry(RunStore.SAFETY_PREFIX, RunStore.SAFETY_PREFIX + "<sessionId>", Scope.SESSION,
                 List.of(Renewal.WRITE), "安全事件台账 LIST"));
+        all.add(new Entry(RedisFeedbackStore.KEY_PREFIX,
+                RedisFeedbackStore.KEY_PREFIX + "<tenantId>:<userId>:<sessionId>", Scope.SESSION,
+                List.of(Renewal.WRITE), "对话内赞踩反馈 HASH（field=messageId；写时内容 TTL，会话销毁精确删除）"));
         all.add(new Entry(CreateTaskDraftStore.KEY_PREFIX,
                 CreateTaskDraftStore.KEY_PREFIX + "{<tenantId>:<userId>:session:<sessionId>}", Scope.SESSION,
                 List.of(Renewal.WRITE), "create_task 候选草案 HASH（字段 = taskId；会话销毁按同一键删除）"));
@@ -237,7 +241,7 @@ public final class SessionKeyRegistry {
     }
 
     /**
-     * 全部登记（run 级 17 条 + session 级 6 条）。
+     * 全部登记（run 级 17 条 + session 级 7 条）。
      */
     public static List<Entry> entries() {
         return ENTRIES;

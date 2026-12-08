@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
@@ -27,7 +28,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Files;
@@ -108,7 +108,7 @@ class AiSessionPurgeServiceTest {
 		assertThat(result.found()).isTrue();
 		assertThat(result.errors()).isEmpty();
 		assertThat(result.deferred()).isEmpty();
-		assertThat(result.databaseDeleted().feedbackRows()).isEqualTo(1);
+		assertThat(countFeedback(SESSION_A)).as("反馈 HASH 一并删净").isZero();
 		assertThat(result.clientCleanup().mirrorKey())
 			.as("镜像键形与身份段一致").isEqualTo("ai-mirror:" + TENANT_A + ":" + USER_A + ":" + SESSION_A);
 
@@ -362,7 +362,7 @@ class AiSessionPurgeServiceTest {
 		assertThat(second.found()).as("第二次什么也没有").isFalse();
 		assertThat(second.errors()).isEmpty();
 		assertThat(second.deferred()).isEmpty();
-		assertThat(second.databaseDeleted().feedbackRows()).isZero();
+		assertThat(countFeedback(SESSION_A)).as("反馈 HASH 已随首轮删除").isZero();
 	}
 
 	// ── 失败口径：枚举失败不半删；部分失败如实可重试 ─────────────────────────
@@ -399,8 +399,6 @@ class AiSessionPurgeServiceTest {
 
 		assertThat(partial.complete()).isFalse();
 		assertThat(partial.errors()).as("部分失败必须如实列出").isNotEmpty();
-		assertThat(partial.databaseDeleted().feedbackRows()).isEqualTo(1);
-		assertThat(countFeedback(SESSION_A)).as("H2 已先删").isZero();
 		assertThat(this.fixture.fake.strings).as("Redis 键仍在（可重试）")
 			.containsKey(this.fixture.store.runKey("run-a"));
 
@@ -526,45 +524,12 @@ class AiSessionPurgeServiceTest {
 			.doesNotContainKey(this.fixture.memory.keyFor(SESSION_A));
 	}
 
-	@Test
-	void databaseFailureAbortsBeforeAnyRedisDeletionAndKeepsDurableState() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
-		SessionPurgeDatabase failing = new SessionPurgeDatabase(this.fixture.jdbc,
-				new DataSourceTransactionManager(this.fixture.source)) {
-			@Override
-			public Deleted delete(String sessionId, long tenantId, long userId) {
-				throw new IllegalStateException("模拟 H2 删除失败");
-			}
-		};
-		AiSessionPurgeService service = new AiSessionPurgeService(this.fixture.fake.redis, this.fixture.store,
-				this.fixture.gate, this.fixture.cancellations, this.fixture.memory,
-				failing, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties, Duration.ZERO);
-
-		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
-
-		assertThat(result.complete()).isFalse();
-		assertThat(result.phase()).isEqualTo("database");
-		assertThat(this.fixture.fake.deleted).as("H2 失败时 Redis 数据面一个键都不许删")
-			.noneMatch(key -> key.contains(":run:") || key.contains(":ctx:") || key.contains("chat:mem:")
-					|| key.contains("ai:session:"));
-		assertThat(this.fixture.fake.deleted).doesNotContain(this.fixture.store.runKey("run-a"),
-				this.fixture.store.contextKey(SESSION_A));
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-a"));
-		assertThat(this.fixture.fake.hashes).containsKey(this.fixture.store.contextKey(SESSION_A));
-		assertThat(countFeedback(SESSION_A)).isEqualTo(1);
-		assertThat(this.fixture.pendingStore.current(SESSION_A))
-			.as("H2 失败是 durable 失败事实：台账必须保留（可重试），attempts 已记一次").isNotNull();
-		assertThat(this.fixture.pendingStore.current(SESSION_A).attempts()).isPositive();
-		assertThat(this.fixture.fake.strings).as("守卫在 H2 之前已装（本会话在销毁中），不得当作成功 disarm")
-			.containsKey(this.fixture.guard.keyFor(SESSION_A));
-	}
-
 	// ── 会话→runId 索引：枚举只信本会话索引 ─────────────────────────────────
 
 	private AiSessionPurgeService serviceWithStore(RunStore runStore) {
 		return new AiSessionPurgeService(this.fixture.fake.redis, runStore, this.fixture.gate,
 				this.fixture.cancellations, this.fixture.memory,
-				this.fixture.database, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties,
+				this.fixture.guard, this.fixture.pendingStore, this.fixture.properties,
 				Duration.ZERO);
 	}
 
@@ -745,57 +710,6 @@ class AiSessionPurgeServiceTest {
 	// ── 重复 DELETE：复用第一轮的 durable 义务（不得被后续中止抹掉） ─────────
 
 	@Test
-	void secondPurgeDatabaseFailureKeepsFirstRoundPendingAttemptsAndGuard() throws Exception {
-		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
-		seedPending("run-a", "call-a");
-		seedMemory(SESSION_A);
-		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
-
-		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge(SESSION_A, "test");
-		assertThat(first.complete()).isFalse();
-		SessionPurgePendingStore.Pending firstPending = this.fixture.pendingStore.current(SESSION_A);
-		assertThat(firstPending).isNotNull();
-		assertThat(firstPending.attempts()).isPositive();
-		String firstPurgeId = firstPending.purgeId();
-
-		// 第二次 DELETE：枚举成功、H2 删除失败（真实成因：DB 重启/锁超时）。旧实现会在这里
-		// completePendingQuietly + disarmQuietly，把第一轮的 pending 与守卫一起抹掉。
-		AiSessionPurgeService failing = serviceWithDatabase(new SessionPurgeDatabase(this.fixture.jdbc,
-				new DataSourceTransactionManager(this.fixture.source)) {
-			@Override
-			public Deleted delete(String sessionId, long tenantId, long userId) {
-				throw new IllegalStateException("模拟 H2 删除失败");
-			}
-		});
-		AiSessionPurgeService.PurgeResult second = failing.purge(SESSION_A, "test");
-
-		assertThat(second.complete()).isFalse();
-		assertThat(second.phase()).isEqualTo("database");
-		assertThat(second.purgeId()).as("重复销毁必须复用第一轮 purgeId（不重开一轮）").isEqualTo(firstPurgeId);
-		SessionPurgePendingStore.Pending secondPending = this.fixture.pendingStore.current(SESSION_A);
-		assertThat(secondPending).as("中止回滚不得删除第一轮登记的 pending").isNotNull();
-		assertThat(secondPending.purgeId()).isEqualTo(firstPurgeId);
-		assertThat(secondPending.attempts()).as("每轮失败都如实记一次 attempts（不重置、也不掩盖）")
-			.isEqualTo(firstPending.attempts() + 1);
-		assertThat(this.fixture.guard.isArmed(SESSION_A)).as("不得 disarm 第一轮装的守卫").isTrue();
-		assertThat(this.fixture.fake.strings.get(this.fixture.guard.keyFor(SESSION_A)))
-			.startsWith(firstPurgeId + "|");
-		assertThat(this.fixture.fake.strings).as("第一轮 deferred 的 run 13 键必须还在")
-			.containsKey(this.fixture.store.runKey("run-a"));
-
-		// 第一轮的 deferred 仍能由调度收尾
-		writeSnapshot("run-a", SESSION_A, RunSnapshot.CANCELLED);
-		SessionPurgeRetryRunner runner = new SessionPurgeRetryRunner(this.fixture.pendingStore,
-				this.fixture.service, grantedLease());
-		SessionPurgeRetryRunner.RetryReport report = runner.runOnce(System.currentTimeMillis() + 3_600_000L);
-
-		assertThat(report.completed()).isEqualTo(1);
-		// fix4：同上 —— 保留一次性记忆复核台账。
-		assertThat(this.fixture.pendingStore.current(SESSION_A)).isNotNull();
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
-	}
-
-	@Test
 	void secondPurgeEnumerateFailureKeepsFirstRoundPendingAndGuard() throws Exception {
 		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
 		seedPending("run-a", "call-a");
@@ -839,12 +753,6 @@ class AiSessionPurgeServiceTest {
 		assertThat(result.errors()).isEmpty();
 	}
 
-	private AiSessionPurgeService serviceWithDatabase(SessionPurgeDatabase database) {
-		return new AiSessionPurgeService(this.fixture.fake.redis, this.fixture.store, this.fixture.gate,
-				this.fixture.cancellations, this.fixture.memory,
-				database, this.fixture.guard, this.fixture.pendingStore, this.fixture.properties, Duration.ZERO);
-	}
-
 	// ── 身份隔离（租户任务 2）：跨租户同 sessionId ──────────────────────────
 
 	/**
@@ -856,13 +764,13 @@ class AiSessionPurgeServiceTest {
 	void purgeInOneIdentityDoesNotTouchAnotherIdentityWithTheSameSessionId() throws Exception {
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			seedIdentitySession("run-a", "call-a");
-			this.fixture.jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating, tenant_id, user_id) "
-					+ "VALUES (?, ?, ?, ?, ?)", "msg-a", SESSION_A, 1, TENANT_A, USER_A);
+			this.fixture.fake.hashes.put(RedisFeedbackStore.keyFor(SESSION_A, TENANT_A, USER_A),
+					new LinkedHashMap<>(Map.of("msg-a", "{\"r\":1}")));
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			seedIdentitySession("run-b", "call-b");
-			this.fixture.jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating, tenant_id, user_id) "
-					+ "VALUES (?, ?, ?, ?, ?)", "msg-b", SESSION_A, -1, TENANT_B, USER_B);
+			this.fixture.fake.hashes.put(RedisFeedbackStore.keyFor(SESSION_A, TENANT_B, USER_B),
+					new LinkedHashMap<>(Map.of("msg-b", "{\"r\":-1}")));
 		}
 
 		AiSessionPurgeService.PurgeResult result;
@@ -887,7 +795,7 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.strings)
 			.containsKey(SessionPurgePendingStore.pendingKey(SESSION_A, TENANT_A, USER_A));
 		assertThat(this.fixture.fake.strings.get(SessionPurgePendingStore.pendingKey(SESSION_A, TENANT_A, USER_A)))
-			.contains("\"tenantId\":1", "\"userId\":101", "\"verifyAtMs\"");
+			.contains("\"tenantId\":\"1\"", "\"userId\":\"101\"", "\"verifyAtMs\"");
 		assertThat(this.fixture.fake.strings)
 			.containsKey(SessionPurgeGuard.keyFor(SESSION_A, TENANT_A, USER_A));
 		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
@@ -906,16 +814,15 @@ class AiSessionPurgeServiceTest {
 			assertThat(this.fixture.guard.isArmed(SESSION_A)).as("B 的守卫必须仍然 armed").isTrue();
 		}
 
-		// H2 面的同一口径（V11）：反馈按 sessionId + tenantId + userId 删，跨租户同 sessionId 不误删
-		assertThat(countFeedbackFor(SESSION_A, TENANT_A, USER_A)).as("A 的反馈行必须删").isZero();
-		assertThat(countFeedbackFor(SESSION_A, TENANT_B, USER_B)).as("B 的反馈行不得被 A 的销毁误删").isEqualTo(1);
+		// 反馈面同一口径：反馈按 sessionId + tenantId + userId 精确键删，跨租户同 sessionId 不误删
+		assertThat(countFeedbackFor(SESSION_A, TENANT_A, USER_A)).as("A 的反馈 HASH 必须删").isZero();
+		assertThat(countFeedbackFor(SESSION_A, TENANT_B, USER_B)).as("B 的反馈 HASH 不得被 A 的销毁误删").isEqualTo(1);
 	}
 
 	private int countFeedbackFor(String sessionId, long tenantId, long userId) {
-		Integer rows = this.fixture.jdbc.queryForObject(
-				"SELECT COUNT(*) FROM ai_feedback WHERE session_id = ? AND tenant_id = ? AND user_id = ?",
-				Integer.class, sessionId, tenantId, userId);
-		return rows == null ? 0 : rows;
+		Map<String, String> hash = this.fixture.fake.hashes.get(
+				RedisFeedbackStore.keyFor(sessionId, tenantId, userId));
+		return hash == null ? 0 : hash.size();
 	}
 
 	/**
@@ -1008,9 +915,8 @@ class AiSessionPurgeServiceTest {
 		this.fixture.fake.strings.put(AiSessionService.keyFor(sessionId), "{}");
 		this.fixture.fake.strings.put(this.fixture.store.sessionCurrentKey(sessionId), runId);
 		TenantUser identity = RequestContextUtils.require();
-		this.fixture.jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating, tenant_id, user_id) "
-				+ "VALUES (?, ?, ?, ?, ?)", "msg-" + sessionId, sessionId, 1, identity.tenantId(),
-				identity.userId());
+		this.fixture.fake.hashes.put(RedisFeedbackStore.keyFor(sessionId, identity.tenantId(), identity.userId()),
+				new LinkedHashMap<>(Map.of("msg-" + sessionId, "{\"r\":1}")));
 	}
 
 	private void seedContextAndMemory(String sessionId, String runId) {
@@ -1111,8 +1017,8 @@ class AiSessionPurgeServiceTest {
 	}
 
 	private int countFeedback(String sessionId) {
-		return this.fixture.jdbc.queryForObject("SELECT COUNT(*) FROM ai_feedback WHERE session_id = ?",
-				Integer.class, sessionId);
+		TenantUser identity = RequestContextUtils.require();
+		return countFeedbackFor(sessionId, identity.tenantId(), identity.userId());
 	}
 
 	// ── fix4：complete 之后的一次有界"记忆面"复核（crash 残留补偿） ────────────
@@ -1158,9 +1064,11 @@ class AiSessionPurgeServiceTest {
 		this.fixture.fake.lists.put(this.fixture.memory.keyFor(SESSION_A), new ArrayList<>(lateHistory));
 		Path businessFile = writeFile("business-fix4.bin", "keep");
 		this.fixture.fake.strings.put("jobs", "business");
-		// 复核前后可能还有新的 DB 行（例如别的写口）：复核绝不能再删/增它们
-		this.fixture.jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating) VALUES (?, ?, ?)",
-				"msg-after-" + SESSION_A, SESSION_A, 1);
+		// 复核前后可能还有新的反馈 field：复核绝不能再删/增它们
+		this.fixture.fake.hashes
+			.computeIfAbsent(RedisFeedbackStore.keyFor(SESSION_A, TENANT_A, USER_A),
+					ignored -> new LinkedHashMap<>())
+			.put("msg-after-" + SESSION_A, "{\"r\":1}");
 		int feedbackBefore = countFeedback(SESSION_A);
 
 		SessionPurgeRetryRunner runner = new SessionPurgeRetryRunner(this.fixture.pendingStore,
@@ -1177,7 +1085,7 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.lists).as("到点后崩溃残留必须删净")
 			.doesNotContainKey(this.fixture.memory.keyFor(SESSION_A));
 		assertThat(this.fixture.pendingStore.current(SESSION_A)).as("复核成功后台账才移除").isNull();
-		assertThat(countFeedback(SESSION_A)).as("复核不得再删 DB（行数不变）").isEqualTo(feedbackBefore);
+		assertThat(countFeedback(SESSION_A)).as("复核不得再删反馈（字段数不变）").isEqualTo(feedbackBefore);
 		assertThat(Files.exists(businessFile)).as("复核不得碰业务文件").isTrue();
 		assertThat(this.fixture.fake.strings).as("复核不得碰业务键").containsKey("jobs");
 		assertThat(this.fixture.guard.isArmed(SESSION_A)).as("复核后守卫仍按保留期 armed").isTrue();
@@ -1283,7 +1191,7 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.lists).as("到点后崩溃残留必须删净").doesNotContainKey(
 				this.fixture.memory.keyFor(SESSION_A));
 		assertThat(this.fixture.pendingStore.current(SESSION_A)).as("复核成功后台账才移除（不永久驻留）").isNull();
-		assertThat(countFeedback(SESSION_A)).as("复核不得再删 DB").isEqualTo(feedbackAfterPurge);
+		assertThat(countFeedback(SESSION_A)).as("复核不得再删反馈").isEqualTo(feedbackAfterPurge);
 	}
 
 	/**
@@ -1320,7 +1228,7 @@ class AiSessionPurgeServiceTest {
 			.doesNotContainKey(SessionPurgePendingStore.pendingKey(SESSION_A, TENANT_A, USER_A));
 		assertThat(this.fixture.fake.lists).as("不得执行 retry：记忆仍在")
 			.containsKey(this.fixture.memory.keyFor(SESSION_A));
-		assertThat(countFeedback(SESSION_A)).as("不得执行 retry：DB 行仍在").isEqualTo(1);
+		assertThat(countFeedback(SESSION_A)).as("不得执行 retry：反馈 HASH 仍在").isEqualTo(1);
 		assertThat(this.fixture.fake.strings).as("没有成功销毁就不得装墓碑（守卫只因 pending 仍 armed）")
 			.doesNotContainKey(this.fixture.guard.keyFor(SESSION_A));
 
@@ -1357,8 +1265,6 @@ class AiSessionPurgeServiceTest {
 
 		final JdbcDataSource source;
 
-		final SessionPurgeDatabase database;
-
 		final AiSessionPurgeService service;
 
 		Fixture(Path tempDir) {
@@ -1367,23 +1273,19 @@ class AiSessionPurgeServiceTest {
 			source.setUser("sa");
 			this.source = source;
 			this.jdbc = new JdbcTemplate(source);
-			this.jdbc.execute("CREATE TABLE ai_feedback (id BIGINT AUTO_INCREMENT PRIMARY KEY, "
-					+ "message_id VARCHAR(64) NOT NULL, session_id VARCHAR(64) NOT NULL, rating INT NOT NULL, "
-					+ "tenant_id BIGINT NOT NULL DEFAULT 0, user_id BIGINT NOT NULL DEFAULT 0)");
 
 			this.guard = new SessionPurgeGuard(this.fake.redis);
 			this.pendingStore = new SessionPurgePendingStore(this.fake.redis, this.properties);
 			this.store = new RunStore(this.fake.redis, this.properties);
 			this.memory = new RedisChatMemoryRepository(this.fake.redis, new MessageJsonCodec(),
 					Duration.ofHours(24), this.guard);
-			this.database = new SessionPurgeDatabase(this.jdbc, new DataSourceTransactionManager(source));
 
 			when(this.gate.currentRunId(anyString())).thenReturn(null);
 			this.cancellations = org.mockito.Mockito.spy(
 					new CancellationRegistry(this.fake.redis, this.properties));
 
 			this.service = new AiSessionPurgeService(this.fake.redis, this.store, this.gate, this.cancellations,
-					this.memory, this.database, this.guard, this.pendingStore,
+					this.memory, this.guard, this.pendingStore,
 					this.properties, Duration.ZERO);
 		}
 

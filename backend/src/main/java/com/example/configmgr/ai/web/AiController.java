@@ -27,9 +27,8 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.ContextFieldGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.gate.RunContextRefresher;
-import com.example.configmgr.ai.feedback.AiFeedback;
 import com.example.configmgr.ai.feedback.ExcerptGuard;
-import com.example.configmgr.ai.feedback.AiFeedbackRepository;
+import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
@@ -213,11 +212,17 @@ public class AiController {
     private final JobWatchdog jobWatchdog;
 
     /**
-     * R-163 T5：赞踩反馈仓储。**字段注入**（非构造器）——只有赞踩端点需要该仓储，
-     * 构造器签名不变 ⇒ 既有 AiController 全部测试（@WebMvcTest 等）零触碰。
+     * 赞踩反馈存储（R2：每会话 Redis HASH）。**字段注入**（非构造器）——只有赞踩端点需要该存储，
+     * 构造器签名不变 ⇒ 既有 AiController 全部测试零触碰。
      */
-    @Autowired
-    private AiFeedbackRepository aiFeedbackRepository;
+    @Autowired(required = false)
+    private RedisFeedbackStore feedbackStore;
+
+    /**
+     * 严格会话锚点读（R2 反馈防孤儿）：字段注入保持构造器签名不变；未注入时反馈端点按 503 失败关闭。
+     */
+    @Autowired(required = false)
+    private AiSessionService aiSessionService;
 
     /**
      * B23L1 批①：事件日志（{@code archiveMaxSeq} 的真值源）。字段注入保持构造器签名不变；
@@ -3448,7 +3453,7 @@ public class AiController {
     private static final long NO_TRANSPORT_DEADLINE = -1L;
 
     /**
-     * 确认门 {@code reason} 的字符上限（防护批③ B2-6；与 {@code ai_feedback.reason} 同尺）。
+     * 确认门 {@code reason} 的字符上限（防护批③ B2-6；与反馈 {@code reason} 同尺）。
      */
     public static final int REASON_MAX_CHARS = 1024;
 
@@ -3468,19 +3473,20 @@ public class AiController {
         return ApiResponse.ok(items.isEmpty() ? List.of() : items);
     }
 
-    // ── R-163 T5：赞踩反馈（ai_feedback net-new 表，parts[] 持久化不动） ──
+    // ── 对话内赞踩反馈（R2：每会话 Redis HASH；无列表/GET） ──
 
     private static final int FEEDBACK_ID_MAX_CHARS = 64;
 
     /**
-     * POST /api/ai/feedback —— 赞踩上报（<b>身份内</b>幂等 upsert：(tenant_id,user_id,message_id) 唯一；
-     * rating=0 = 取消=删行）。请求体 {@code {messageId, sessionId, rating∈1/-1/0, reason?}}；
-     * 校验失败 400 携可读 message。
+     * POST /api/ai/feedback —— 对话内赞踩（每会话 HASH，field=messageId；rating=0 = 取消该 field）。
+     * 请求体 {@code {messageId, sessionId, rating∈1/-1/0, reason?, excerpt?}}；校验失败 400。
      *
-     * <p><b>身份（租户任务 2 收尾组 / V11）</b>：反馈是会话数据 ⇒ 写入固化当前
-     * {@code tenant_id/user_id}、{@code created_by = userId}，查找/删除都限定在本身份内
-     * （跨租户同 messageId 各自一行，不互相覆盖）。<b>无身份 fail-closed</b>：不写、不改、不删，
-     * 400 {@link ErrorCodes#TENANT_IDENTITY_REQUIRED}（生产入口由 {@code TenantIdentityFilter} 保证有身份）。
+     * <p><b>防孤儿顺序</b>：身份/入参校验 → 销毁 guard（410/503）→ 严格锚点（400/503）→ 单键写/取消
+     * → 写后复检（销毁开始或锚点消失则精确删除本会话反馈键并返回 410/400；检查/清理不可知 503）
+     * → 统一活动续期（只影响 TTL，不改变已成功的 200）。
+     *
+     * <p>反馈是会话数据：键含 {@code tenantId/userId}，跨身份同 messageId 不互相覆盖；
+     * 每次 POST 是该 field 的完整新值（未携 reason/excerpt 即不保存旧值）。无身份 fail-closed。
      */
     @PostMapping("/feedback")
     public ResponseEntity<?> feedback(@RequestBody Map<String, Object> body) {
@@ -3504,10 +3510,79 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
                     "messageId 和 sessionId 长度均不得超过 " + FEEDBACK_ID_MAX_CHARS + " 个字符"));
         }
-        if (input.rating() == 0) {
-            return cancelFeedback(input.messageId(), identity.tenantId(), identity.userId());
+        RedisFeedbackStore store = this.feedbackStore;
+        AiSessionService sessions = this.aiSessionService;
+        if (store == null || sessions == null) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
-        return upsertFeedback(input, identity);
+        ResponseEntity<?> purgeRejection = sessionPurgeRejection(input.sessionId());
+        if (purgeRejection != null) {
+            return purgeRejection;
+        }
+        try {
+            if (!sessions.anchorExists(input.sessionId(), identity.tenantId(), identity.userId())) {
+                return feedbackMissingSession();
+            }
+            boolean saved = false;
+            boolean cancelled = false;
+            if (input.rating() == 0) {
+                cancelled = store.cancel(input.sessionId(), input.messageId(), identity.tenantId(), identity.userId());
+            } else {
+                saved = store.upsert(input.sessionId(), input.messageId(), input.rating(),
+                        StringUtils.left(input.reason(), 1024), safeFeedbackExcerpt(input.excerpt()),
+                        identity.tenantId(), identity.userId());
+            }
+            ResponseEntity<?> postWriteRejection = feedbackPostWriteRejection(input.sessionId(), identity);
+            if (postWriteRejection != null) {
+                return postWriteRejection;
+            }
+            renewSessionActivity(input.sessionId(), null);
+            return ResponseEntity.ok(ApiResponse.ok(Map.of("saved", saved, "cancelled", cancelled)));
+        } catch (AiStateUnavailableException ex) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+    }
+
+    /**
+     * 写后复检：销毁已开始或锚点已消失 ⇒ 精确删除本会话反馈键，并按 410/400 返回；
+     * 检查或清理不可知 ⇒ 503（不得假成功）。
+     */
+    private ResponseEntity<?> feedbackPostWriteRejection(String sessionId, TenantUser identity) {
+        boolean armed;
+        try {
+            armed = this.sessionPurgeGuard != null
+                    && this.sessionPurgeGuard.isArmed(sessionId, identity.tenantId(), identity.userId());
+        } catch (AiStateUnavailableException ex) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        boolean anchored;
+        try {
+            anchored = this.aiSessionService.anchorExists(sessionId, identity.tenantId(), identity.userId());
+        } catch (AiStateUnavailableException ex) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        if (!armed && anchored) {
+            return null;
+        }
+        try {
+            this.feedbackStore.deleteSession(sessionId, identity.tenantId(), identity.userId());
+        } catch (AiStateUnavailableException ex) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        return armed ? json(HttpStatus.GONE, sessionPurged(sessionId)) : feedbackMissingSession();
+    }
+
+    private ResponseEntity<?> feedbackMissingSession() {
+        return json(HttpStatus.BAD_REQUEST,
+                errorBody(ErrorCodes.BAD_REQUEST, "会话不存在或已过期，反馈未保存"));
+    }
+
+    private static String safeFeedbackExcerpt(String excerpt) {
+        if (excerpt == null) {
+            return null;
+        }
+        String safe = ExcerptGuard.isSensitive(excerpt) ? "[已隐去]" : excerpt;
+        return StringUtils.left(safe, 200);
     }
 
     private static FeedbackInput feedbackInput(Map<String, Object> body) {
@@ -3535,72 +3610,7 @@ public class AiController {
         }
     }
 
-    private ResponseEntity<?> cancelFeedback(String messageId, long tenantId, long userId) {
-        AiFeedback existing = this.aiFeedbackRepository.findByMessageIdAndTenantIdAndUserId(messageId, tenantId, userId);
-        if (existing != null) {
-            this.aiFeedbackRepository.delete(existing);
-        }
-        return ResponseEntity.ok(ApiResponse.ok(Map.of("saved", false, "cancelled", existing != null)));
-    }
-
-    /**
-     * 摘录命中高置信凭据时整条隐去，再按原上限入库。
-     */
-    private ResponseEntity<?> upsertFeedback(FeedbackInput input, TenantUser identity) {
-        long tenantId = identity.tenantId();
-        long userId = identity.userId();
-        AiFeedback entry = this.aiFeedbackRepository.findByMessageIdAndTenantIdAndUserId(input.messageId(), tenantId,
-                userId);
-        boolean saved = entry == null;
-        if (entry == null) {
-            entry = new AiFeedback();
-            entry.setMessageId(input.messageId());
-        }
-        entry.setTenantId(tenantId);
-        entry.setUserId(userId);
-        entry.setCreatedBy(String.valueOf(userId));
-        entry.setSessionId(input.sessionId());
-        entry.setRating(input.rating());
-        if (input.reason() != null) {
-            entry.setReason(StringUtils.left(input.reason(), 1024));
-        }
-        if (input.excerpt() != null) {
-            String safeExcerpt = ExcerptGuard.isSensitive(input.excerpt()) ? "[已隐去]" : input.excerpt();
-            entry.setMessageExcerpt(StringUtils.left(safeExcerpt, 200));
-        }
-        this.aiFeedbackRepository.save(entry);
-        return ResponseEntity.ok(ApiResponse.ok(Map.of("saved", saved, "cancelled", false)));
-    }
-
     private record FeedbackInput(String messageId, String sessionId, Integer rating, String reason, String excerpt) {
-    }
-
-    /**
-     * GET /api/ai/feedback —— 设置页「AI 反馈」查看列表（时间/消息摘要/rating/reason，
-     * <b>仅当前租户/用户</b>；上限 100 条，按更新时间倒序）。
-     *
-     * <p>无身份 fail-closed：返回错误信封（{@code TENANT_IDENTITY_REQUIRED}），<b>不</b>回落到"全表"。
-     */
-    @GetMapping("/feedback")
-    public ApiResponse<List<Map<String, Object>>> feedbackList() {
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        if (identity == null) {
-            return ApiResponse.error(ErrorCodes.TENANT_IDENTITY_REQUIRED, "缺少租户/用户身份上下文，反馈不可跨身份读取");
-        }
-        List<Map<String, Object>> items = new ArrayList<>();
-        for (AiFeedback entry : this.aiFeedbackRepository
-                .findTop100ByTenantIdAndUserIdOrderByUpdatedAtDesc(identity.tenantId(), identity.userId())) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("messageId", entry.getMessageId());
-            item.put("sessionId", entry.getSessionId());
-            item.put("rating", entry.getRating());
-            item.put("reason", entry.getReason());
-            item.put("excerpt", entry.getMessageExcerpt());
-            item.put("createdAt", entry.getCreatedAt());
-            item.put("updatedAt", entry.getUpdatedAt());
-            items.add(item);
-        }
-        return ApiResponse.ok(items.isEmpty() ? List.of() : items);
     }
 
     private static String stringOf(Object value) {

@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -434,6 +435,8 @@ class SessionActivityRenewalTest {
         String gate = TenantKeyScope.scoped("ai:session:", TENANT, USER, SESSION);
         assertThat(fake.ttlMillisByKey.get(gate)).as("口子 = 24h").isEqualTo(Duration.ofHours(24).toMillis());
         assertThat(fake.ttlMillisByKey.get(DATA_KEY)).as("内容 = 26h").isEqualTo(Duration.ofHours(26).toMillis());
+        assertThat(fake.ttlMillisByKey.get(RedisFeedbackStore.keyFor(SESSION, TENANT, USER)))
+                .as("反馈 HASH 同属会话内容 = 26h").isEqualTo(Duration.ofHours(26).toMillis());
         assertThat(fake.ttlMillisByKey.get(RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-a")))
                 .as("run 内容 = 26h").isEqualTo(Duration.ofHours(26).toMillis());
         assertThat(fake.renewed).as("口子在最后才续").endsWith(gate);

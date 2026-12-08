@@ -1,20 +1,16 @@
 package com.example.configmgr.ai.tenant;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
-import com.example.configmgr.ai.session.SessionPurgeDatabase;
 import org.assertj.core.api.SoftAssertions;
-import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 import java.time.Duration;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -29,7 +25,7 @@ import static org.mockito.Mockito.when;
  * <ol>
  * <li>{@code ai:cancel:<runId>}：两个身份各自生成同一个 runId 是合法的，取消旗标必须<b>各自一份</b>；</li>
  * <li>{@code ai:observed:<runId>}：结算观测位同理（跨身份共享会让别人的结算行被永久让位）；</li>
- * <li>{@code ai_feedback}：两个身份用同一个 sessionId，销毁 A 的会话<b>不得</b>删掉 B 的反馈行。</li>
+ * <li>{@code ai:fb}：两个身份用同一个 sessionId，销毁 A 的会话<b>不得</b>删掉 B 的反馈 HASH。</li>
  * </ol>
  *
  * <p>三条断言用软断言汇总：一次红跑就能看全<b>三个</b>面的串身份事实，而不是只看到第一条。
@@ -88,30 +84,20 @@ class TenantCancelAndFeedbackIsolationTest {
 	}
 
 	private void assertFeedbackPurgeDoesNotCrossTenants(SoftAssertions softly) {
-		JdbcDataSource source = new JdbcDataSource();
-		source.setURL("jdbc:h2:mem:tenant-feedback-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
-		source.setUser("sa");
-		JdbcTemplate jdbc = new JdbcTemplate(source);
-		jdbc.execute("CREATE TABLE ai_feedback (id BIGINT AUTO_INCREMENT PRIMARY KEY, "
-				+ "message_id VARCHAR(64) NOT NULL, session_id VARCHAR(64) NOT NULL, rating INT NOT NULL, "
-				+ "tenant_id BIGINT NOT NULL DEFAULT 0, user_id BIGINT NOT NULL DEFAULT 0)");
-		jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating, tenant_id, user_id) "
-				+ "VALUES (?, ?, ?, ?, ?)", "m-a", SESSION_ID, 1, TENANT_A.tenantId(), TENANT_A.userId());
-		jdbc.update("INSERT INTO ai_feedback (message_id, session_id, rating, tenant_id, user_id) "
-				+ "VALUES (?, ?, ?, ?, ?)", "m-b", SESSION_ID, -1, TENANT_B.tenantId(), TENANT_B.userId());
-		SessionPurgeDatabase database = new SessionPurgeDatabase(jdbc, new DataSourceTransactionManager(source));
+		String keyA = RedisFeedbackStore.keyFor(SESSION_ID, TENANT_A.tenantId(), TENANT_A.userId());
+		String keyB = RedisFeedbackStore.keyFor(SESSION_ID, TENANT_B.tenantId(), TENANT_B.userId());
+		softly.assertThat(keyA).as("跨租户同 sessionId 必须落在不同反馈键").isNotEqualTo(keyB);
 
-		SessionPurgeDatabase.Deleted deleted = database.delete(SESSION_ID, TENANT_A.tenantId(), TENANT_A.userId());
+		Map<String, Boolean> present = new ConcurrentHashMap<>(Map.of(keyA, true, keyB, true));
+		StringRedisTemplate template = mock(StringRedisTemplate.class);
+		when(template.delete(anyString())).thenAnswer(invocation -> present.remove(invocation.getArgument(0)) != null);
+		RedisFeedbackStore store = new RedisFeedbackStore(template, new AiProperties());
 
-		softly.assertThat(deleted.feedbackRows()).as("只删本身份的反馈行").isEqualTo(1);
-		softly.assertThat(countOf(jdbc, TENANT_A)).as("A 的行已删").isZero();
-		softly.assertThat(countOf(jdbc, TENANT_B)).as("B 的反馈行不得被跨租户同 sessionId 的销毁误删").isEqualTo(1);
-	}
+		boolean deleted = store.deleteSession(SESSION_ID, TENANT_A.tenantId(), TENANT_A.userId());
 
-	private static int countOf(JdbcTemplate jdbc, TenantUser identity) {
-		Integer rows = jdbc.queryForObject("SELECT COUNT(*) FROM ai_feedback WHERE session_id = ? AND tenant_id = ? "
-				+ "AND user_id = ?", Integer.class, SESSION_ID, identity.tenantId(), identity.userId());
-		return rows == null ? 0 : rows;
+		softly.assertThat(deleted).as("只删本身份的反馈 HASH").isTrue();
+		softly.assertThat(present).as("A 的键已删").doesNotContainKey(keyA);
+		softly.assertThat(present).as("B 的反馈键不得被跨租户同 sessionId 的销毁误删").containsKey(keyB);
 	}
 
 	@SuppressWarnings("unchecked")

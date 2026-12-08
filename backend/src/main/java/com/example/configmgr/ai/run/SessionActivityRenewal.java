@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
@@ -1083,6 +1084,7 @@ public class SessionActivityRenewal {
         keys.add(TenantKeyScope.scoped("ai:ctx:events:", tenantId, userId, sessionId));
         keys.add(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, tenantId, userId, sessionId));
         keys.add(TenantKeyScope.scoped(ClientRequestRegistry.KEY_PREFIX, tenantId, userId, sessionId));
+        keys.add(RedisFeedbackStore.keyFor(sessionId, tenantId, userId));
         keys.add(CreateTaskDraftStore.KEY_PREFIX + "{" + TenantKeyScope.segmentOf(tenantId, userId) + "session:"
                 + SessionKeyCodec.escapedId(sessionId) + "}");
         String memoryKey = "chat:mem:" + TenantKeyScope.segmentOf(tenantId, userId)
