@@ -192,6 +192,35 @@ class LeaseServiceTest {
 		assertThat(this.service.heldEpoch(KEY)).isZero();
 	}
 
+	/**
+	 * 同 (key, owner) 跨 epoch：新任务替换旧任务；旧 tick 即使已取消后被强制执行，也不能停新任务。
+	 */
+	@Test
+	void markDrivingReplacesOlderEpochWithoutOldTickStoppingNewTask() {
+		CapturingRenewScheduler capturing = new CapturingRenewScheduler();
+		LeaseService epochService = new LeaseService(this.fake.redis, this.properties, capturing, "inst-a");
+		LeaseService.Lease oldLease = epochService.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
+		epochService.markDriving(oldLease);
+		Runnable oldTick = capturing.task(0);
+
+		this.fake.dropKey(KEY);
+		assertThat(epochService.verifyHeld(KEY, oldLease.epoch(), oldLease.owner()))
+			.as("旧 epoch 已丢租并清掉本地视图").isEqualTo(LeaseService.Hold.LOST);
+		LeaseService.Lease newLease = epochService.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
+		assertThat(newLease.epoch()).isGreaterThan(oldLease.epoch());
+		epochService.markDriving(newLease);
+		assertThat(capturing.activeCount()).as("同 (key, owner) 只保留新 epoch 一个任务").isEqualTo(1);
+
+		oldTick.run();
+		assertThat(capturing.activeCount()).as("旧 tick 不得停掉新任务").isEqualTo(1);
+		assertThat(epochService.heldEpoch(KEY)).isEqualTo(newLease.epoch());
+		assertThat(epochService.authority(KEY)).isEqualTo(LeaseService.LeaseAuthority.LOST);
+
+		capturing.runActive();
+		assertThat(this.fake.renewCalls.get()).as("新 epoch 的 tick 用新 token 续租").isPositive();
+		assertThat(epochService.authority(KEY)).as("成功续租清掉旧 LOST 墓碑").isEqualTo(LeaseService.LeaseAuthority.HELD);
+	}
+
 	/** L10：markDriving 按 renewInterval 续租，release 之后停。 */
 	@Test
 	void markDrivingRenewsOnTheConfiguredIntervalUntilRelease() {
@@ -212,6 +241,54 @@ class LeaseServiceTest {
 		this.scheduler.tick();
 		assertThat(this.fake.renewCalls.get()).as("释放之后不再续租").isEqualTo(1);
 		assertThat(this.scheduler.activeCount()).isZero();
+	}
+
+	/** 可强制运行已取消旧任务的调度替身（跨 epoch 迟到 tick）。 */
+	private static final class CapturingRenewScheduler implements LeaseService.RenewScheduler {
+
+		private final java.util.List<Task> tasks = new java.util.ArrayList<>();
+
+		@Override
+		public AutoCloseable schedule(Runnable runnable, Duration interval) {
+			Task task = new Task(runnable);
+			this.tasks.add(task);
+			return () -> task.cancelled = true;
+		}
+
+		Runnable task(int index) {
+			return this.tasks.get(index).runnable;
+		}
+
+		int activeCount() {
+			int active = 0;
+			for (Task task : this.tasks) {
+				if (!task.cancelled) {
+					active++;
+				}
+			}
+			return active;
+		}
+
+		void runActive() {
+			for (Task task : this.tasks) {
+				if (!task.cancelled) {
+					task.runnable.run();
+				}
+			}
+		}
+
+		private static final class Task {
+
+			private final Runnable runnable;
+
+			private boolean cancelled;
+
+			private Task(Runnable runnable) {
+				this.runnable = runnable;
+			}
+
+		}
+
 	}
 
 }

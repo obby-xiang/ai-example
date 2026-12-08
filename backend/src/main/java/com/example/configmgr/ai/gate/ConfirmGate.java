@@ -58,6 +58,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -1128,6 +1129,20 @@ public class ConfirmGate {
         // 判据在<b>续租线程</b>上执行：身份随租约携带（记录身份），不是"那一拍线程碰巧是谁"。
         TenantUser identity = recordIdentityNow(runId);
         holder.markDriving(lease, () -> isStillDriving(runId, lease, identity), identity);
+    }
+
+    /**
+     * 排队期续租：in-flight 标记覆盖“已入池但 runResume 尚未收尾”；ACCEPTED 后不能只靠该标记，
+     * 否则任务 finally 清 false 会误停已交棒的驱动续租，故用 OR 组合既有交棒判据。
+     */
+    private void markDrivingForDispatch(LeaseService.Lease lease, String runId, AtomicBoolean dispatchInFlight) {
+        LeaseService holder = leases();
+        if (holder == null || lease == null || runId == null) {
+            return;
+        }
+        TenantUser identity = recordIdentityNow(runId);
+        holder.markDriving(lease, () -> dispatchInFlight.get() || hasActiveLatch(runId)
+                || isStillDriving(runId, lease, identity), identity);
     }
 
     /**
@@ -2650,6 +2665,18 @@ public class ConfirmGate {
         // I-5 / 4B：在提交线程（决策回灌的 HTTP 线程；租约重试则是调度线程）取好 locale。
         // 工作线程不继承请求上下文 —— 不显式搬运，en 用户的确认门续跑仍会落到 zh 白名单。
         Locale replyLocale = ErrorBodyFactory.requestLocale();
+        AtomicBoolean dispatchInFlight = new AtomicBoolean(fresh && lease != null);
+        if (fresh && lease != null) {
+            try {
+                // 入池前登记：排队可能超过租约 TTL，执行完才登记会把这一任等丢。
+                markDrivingForDispatch(lease, runId, dispatchInFlight);
+            } catch (RuntimeException ex) {
+                dispatchInFlight.set(false);
+                releaseLeaseQuietly(lease, runId, fresh);
+                log.warn("dead-card resume queue renewal registration failed runId={}", runId, ex);
+                return ResumeTrigger.skipped("DISPATCH_FAILED", "Resume dispatch failed");
+            }
+        }
         try {
             this.resumeTriggerExecutor.execute(() -> {
                 // 触发池线程没有请求身份（决策来自 HTTP/定时重试两条入口）：按本轮记录身份建立作用域。
@@ -2662,13 +2689,20 @@ public class ConfirmGate {
                     } finally {
                         LocaleContextHolder.resetLocaleContext();
                     }
+                } catch (RuntimeException ex) {
+                    releaseLeaseQuietly(lease, runId, fresh);
+                    throw ex;
+                } finally {
+                    dispatchInFlight.set(false);
                 }
             });
         } catch (RejectedExecutionException ex) {
+            dispatchInFlight.set(false);
             releaseLeaseQuietly(lease, runId, fresh);
             log.warn("dead-card resume not dispatched (trigger pool saturated) runId={}", runId, ex);
             return ResumeTrigger.skipped("EXECUTOR_SATURATED", "续跑触发池已饱和，本次未派发");
         } catch (RuntimeException ex) {
+            dispatchInFlight.set(false);
             releaseLeaseQuietly(lease, runId, fresh);
             log.warn("dead-card resume dispatch failed runId={}", runId, ex);
             return ResumeTrigger.skipped("DISPATCH_FAILED", "Resume dispatch failed");
@@ -2992,7 +3026,32 @@ public class ConfirmGate {
             // 那是"确认没人接管"的两条路径（与 ResumeService 池饱和同口径的红线）。
             releaseLeaseQuietly(lease, runId, fresh);
         } else if (result == null) {
+            stopQueuedRenewal(lease, runId, fresh);
             log.warn("dead-card resume returned no outcome (treated as taken over: lease not returned, wait at most the TTL) runId={}", runId);
+        } else if (result.outcome() != ResumeService.Outcome.IN_PROGRESS) {
+            // 未交棒且不能归还的结局（典型为 LEASE_HELD_ELSEWHERE）：停续租等 TTL，
+            // 不把 fresh 租约留给本 dispatch 永久续着。
+            stopQueuedRenewal(lease, runId, fresh);
+        }
+    }
+
+    /**
+     * 停止本 dispatch 在入池前登记的续租，不释放租约：让未交棒的 fresh 租约按 TTL 自然过期。
+     */
+    private void stopQueuedRenewal(LeaseService.Lease lease, String runId, boolean fresh) {
+        if (!fresh || lease == null) {
+            return;
+        }
+        LeaseService leases = leases();
+        if (leases == null) {
+            return;
+        }
+        try {
+            leases.stopDriving(lease);
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("confirm-resume-lease-stop")) {
+                log.warn("dispatch path failed to stop resume lease renewal runId={} epoch={}", runId, lease.epoch(), ex);
+            }
         }
     }
 
@@ -3071,11 +3130,23 @@ public class ConfirmGate {
         if (leases == null) {
             return;
         }
+        boolean released = false;
+        RuntimeException failure = null;
         try {
-            leases.isReleased(lease);
-        } catch (Exception ex) {
-            if (LogSampling.canAcquire("confirm-resume-lease-release")) {
-                log.warn("dispatch path failed to release resume lease runId={} epoch={}", runId, lease.epoch(), ex);
+            released = leases.isReleased(lease);
+        } catch (RuntimeException ex) {
+            failure = ex;
+        }
+        if (!released) {
+            // 释放未确认时 held 视图可能仍在，续租判据会持续为真；必须显式停本 epoch 的续租，
+            // Redis 键按 TTL 收敛，不能靠 supplier 转假（renewTick false 会直接 release）。
+            leases.stopDriving(lease);
+            if (failure != null) {
+                log.warn("dispatch path resume lease release not confirmed (renewal stopped; wait TTL) runId={} epoch={}",
+                        runId, lease.epoch(), failure);
+            } else {
+                log.warn("dispatch path resume lease release not confirmed (renewal stopped; wait TTL) runId={} epoch={}",
+                        runId, lease.epoch());
             }
         }
     }

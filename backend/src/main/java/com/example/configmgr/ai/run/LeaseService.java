@@ -445,11 +445,17 @@ public class LeaseService {
     private final Map<String, Lease> held = new ConcurrentHashMap<>();
 
     /**
-     * 正在续租的租约句柄（{@code key + "\0" + owner} → 关闭器）。
+     * 正在续租的租约任务（{@code key + "\0" + owner} → epoch + 关闭器）。
+     *
+     * <p>同一 {@code (key, owner)} 只能有一个任务；epoch 不同的新登记替换旧任务，
+     * 迟到的旧 tick 只能按自己的 epoch 停止自己，不得停掉新任务。
      */
-    private final Map<String, AutoCloseable> driving = new ConcurrentHashMap<>();
+    private final Map<String, DrivingTask> driving = new ConcurrentHashMap<>();
 
     private final Object drivingLock = new Object();
+
+    private record DrivingTask(long epoch, AutoCloseable handle) {
+    }
 
     private static final int MAX_DRIVING_TASKS = 1024;
 
@@ -1224,14 +1230,18 @@ public class LeaseService {
         Duration interval = this.properties.getLease().getRenewInterval();
         String viewKey = viewKey(lease.key(), lease.owner());
         synchronized (this.drivingLock) {
-            if (this.driving.containsKey(viewKey)) {
+            DrivingTask existing = this.driving.get(viewKey);
+            if (existing != null && existing.epoch() == lease.epoch()) {
                 return;
             }
-            if (this.driving.size() >= MAX_DRIVING_TASKS) {
+            if (existing == null && this.driving.size() >= MAX_DRIVING_TASKS) {
                 throw new IllegalStateException("Renew task capacity exhausted (max=" + MAX_DRIVING_TASKS + ")");
             }
             AutoCloseable handle = this.scheduler.schedule(() -> renewTick(lease, throttled, identity, renewTtl), interval);
-            this.driving.put(viewKey, handle);
+            this.driving.put(viewKey, new DrivingTask(lease.epoch(), handle));
+            if (existing != null) {
+                closeHandle(existing.handle(), viewKey);
+            }
         }
     }
 
@@ -1309,16 +1319,41 @@ public class LeaseService {
 
     private void stopDrivingExact(String viewKey) {
         synchronized (this.drivingLock) {
-            AutoCloseable handle = viewKey == null ? null : this.driving.remove(viewKey);
-            if (handle == null) {
+            DrivingTask task = viewKey == null ? null : this.driving.remove(viewKey);
+            if (task == null) {
                 return;
             }
-            try {
-                handle.close();
-            } catch (Exception ex) {
-                if (LogSampling.canAcquire("lease-stop-renew")) {
-                    log.warn("stop renew task failed key={}", viewKey, ex);
-                }
+            closeHandle(task.handle(), viewKey);
+        }
+    }
+
+    /**
+     * 只有当前登记仍属于该 {@link Lease} 的 epoch 才停止；旧 epoch 的迟到 tick 不得停掉新任务。
+     */
+    public void stopDriving(Lease lease) {
+        if (lease == null || lease.key() == null) {
+            return;
+        }
+        String viewKey = viewKey(lease.key(), lease.owner());
+        synchronized (this.drivingLock) {
+            DrivingTask task = this.driving.get(viewKey);
+            if (task == null || task.epoch() != lease.epoch()) {
+                return;
+            }
+            this.driving.remove(viewKey, task);
+            closeHandle(task.handle(), viewKey);
+        }
+    }
+
+    private void closeHandle(AutoCloseable handle, String viewKey) {
+        if (handle == null) {
+            return;
+        }
+        try {
+            handle.close();
+        } catch (Exception ex) {
+            if (LogSampling.canAcquire("lease-stop-renew")) {
+                log.warn("stop renew task failed key={}", viewKey, ex);
             }
         }
     }
@@ -1348,7 +1383,7 @@ public class LeaseService {
                                 + "owner={} epoch={} (driver gone: terminal/thread cleanup)",
                         lease.key(), lease.owner(), lease.epoch());
                 release(lease);
-                stopDriving(lease.key(), lease.owner());
+                stopDriving(lease);
                 return;
             }
             Duration ttl = renewTtl == null || renewTtl.isZero() || renewTtl.isNegative()
@@ -1361,7 +1396,7 @@ public class LeaseService {
                 log.warn("renew failed, dropping local lease view key={} owner={} epoch={} (another instance took over; read-only)",
                         lease.key(), lease.owner(), lease.epoch());
                 this.held.remove(viewKey(lease.key(), lease.owner()), lease);
-                stopDriving(lease.key(), lease.owner());
+                stopDriving(lease);
                 return;
             }
             // UNAVAILABLE：不知道租约还在不在 —— 视图与续租任务都保留（下一拍续上即可复工），

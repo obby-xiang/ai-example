@@ -8,6 +8,7 @@ import com.example.configmgr.ai.run.LeaseService.Lease;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -132,6 +133,72 @@ class ResumeServiceLeaseTest {
 		}).when(this.executor).execute(any(Runnable.class));
 	}
 
+	// ── 准备期续租 ───────────────────────────────────────────────────────
+
+	@Test
+	void freshLeaseRenewsBeforePreparation() throws Exception {
+		java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+		java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+		java.util.concurrent.atomic.AtomicBoolean block = new java.util.concurrent.atomic.AtomicBoolean();
+		InMemoryRunStore blockingStore = new InMemoryRunStore() {
+			@Override
+			public RunSnapshot get(String runId) {
+				if (RUN_ID.equals(runId) && block.compareAndSet(true, false)) {
+					entered.countDown();
+					awaitQuietly(release, 5_000L);
+				}
+				return super.get(runId);
+			}
+		};
+		blockingStore.useLeaseFacility(this.leases);
+		seedResumableRun(blockingStore);
+		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+			.thenReturn("SYSTEM");
+		block.set(true);
+		ResumeService blockingService = new ResumeService(blockingStore, this.registry, this.codec, this.chatService,
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
+
+		AtomicReference<ResumeService.ResumeResult> result = new AtomicReference<>();
+		AtomicReference<Throwable> failure = new AtomicReference<>();
+		Thread thread = new Thread(() -> {
+			try {
+				result.set(blockingService.resume(RUN_ID));
+			} catch (Throwable ex) {
+				failure.set(ex);
+			}
+		}, "fresh-lease-renew");
+		thread.start();
+
+		assertThat(entered.await(5, TimeUnit.SECONDS)).as("准备动作已阻塞").isTrue();
+		String leaseKey = blockingStore.runLeaseKey(RUN_ID);
+		assertThat(this.fake.string(leaseKey)).as("fresh 租约已创建").isNotNull();
+		assertThat(this.renewScheduler.activeCount()).as("准备动作之前已登记续租").isEqualTo(1);
+		int renewalsBefore = this.fake.renewCalls.get();
+		assertThat(this.renewScheduler.tick()).as("准备阻塞时续租任务可执行").isEqualTo(1);
+		assertThat(this.fake.renewCalls.get()).as("准备阻塞期间确实续租").isEqualTo(renewalsBefore + 1);
+
+		release.countDown();
+		thread.join(10_000L);
+		assertThat(thread.isAlive()).isFalse();
+		assertThat(failure.get()).isNull();
+		assertThat(result.get().outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		this.leases.releaseIfHeld(leaseKey);
+
+		LeaseService.RenewScheduler failingScheduler = (task, interval) -> {
+			throw new IllegalStateException("renew registration unavailable");
+		};
+		LeaseService failingLeases = new LeaseService(this.fake.redis, this.properties, failingScheduler, "inst-a");
+		InMemoryRunStore failingStore = new InMemoryRunStore();
+		failingStore.useLeaseFacility(failingLeases);
+		seedResumableRun(failingStore);
+		ResumeService failingService = new ResumeService(failingStore, this.registry, this.codec, this.chatService,
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> failingService.resume(RUN_ID))
+			.as("登记失败必须失败关闭")
+			.isInstanceOf(IllegalStateException.class);
+		assertThat(this.fake.string(failingStore.runLeaseKey(RUN_ID))).as("fresh 租约按所有权归还").isNull();
+	}
+
 	// ── 旧签名：自抢 ───────────────────────────────────────────────────────
 
 	@Test
@@ -207,6 +274,125 @@ class ResumeServiceLeaseTest {
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID, true);
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.LEASE_HELD_ELSEWHERE);
+		verify(this.executor, never()).execute(any(Runnable.class));
+	}
+
+	@Test
+	void freshReleaseUsesTheCreatedEpochInsteadOfCurrentHeld() {
+		java.util.concurrent.atomic.AtomicReference<Long> releasedEpoch = new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.atomic.AtomicReference<Long> createdEpoch = new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.atomic.AtomicReference<LeaseService.Lease> replacement = new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.atomic.AtomicBoolean armed = new java.util.concurrent.atomic.AtomicBoolean();
+		java.util.concurrent.atomic.AtomicBoolean broadRelease = new java.util.concurrent.atomic.AtomicBoolean();
+		LeaseService recording = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
+			@Override
+			public boolean isReleased(Lease lease) {
+				releasedEpoch.set(lease.epoch());
+				return super.isReleased(lease);
+			}
+		};
+		InMemoryRunStore interleaved = new InMemoryRunStore() {
+			@Override
+			public RunSnapshot get(String runId) {
+				if (RUN_ID.equals(runId) && armed.compareAndSet(true, false)) {
+					String key = runLeaseKey(RUN_ID);
+					LeaseService.Lease current = recording.heldLease(key).orElseThrow();
+					createdEpoch.set(current.epoch());
+					fake.dropKey(key);
+					recording.verifyHeld(key, current.epoch(), current.owner());
+					LeaseService.Lease newer = recording.acquireFenced(key, fenceKey(RUN_ID),
+							properties.getLease().getTtl(), null).lease();
+					recording.renewState(newer, properties.getLease().getTtl());
+					replacement.set(newer);
+				}
+				return super.get(runId);
+			}
+
+			@Override
+			public void releaseRunLease(String runId) {
+				broadRelease.set(true);
+				super.releaseRunLease(runId);
+			}
+		};
+		interleaved.useLeaseFacility(recording);
+		seedResumableRun(interleaved);
+		armed.set(true);
+		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+			.thenReturn("SYSTEM");
+		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
+			.thenThrow(new IllegalStateException("preparation failed"));
+		ResumeService interleavedService = new ResumeService(interleaved, this.registry, this.codec, this.chatService,
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
+
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> interleavedService.resume(RUN_ID))
+			.isInstanceOf(IllegalStateException.class);
+
+		LeaseService.Lease newer = replacement.get();
+		String leaseKey = interleaved.runLeaseKey(RUN_ID);
+		assertThat(newer).as("准备期已换成新 epoch").isNotNull();
+		assertThat(releasedEpoch.get()).as("只对本次创建的 epoch 发条件释放").isEqualTo(createdEpoch.get());
+		assertThat(releasedEpoch.get()).isNotEqualTo(newer.epoch());
+		assertThat(broadRelease).as("不得按 runId 释放当前 held").isFalse();
+		assertThat(this.fake.string(leaseKey)).isEqualTo(newer.epoch() + "|inst-a");
+		assertThat(recording.heldEpoch(leaseKey)).as("新 epoch 的本地视图不受影响").isEqualTo(newer.epoch());
+	}
+
+	@Test
+	void lostLeaseIsNotHandedOff() {
+		java.util.concurrent.atomic.AtomicBoolean lost = new java.util.concurrent.atomic.AtomicBoolean();
+		LeaseService handoffLeases = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
+			@Override
+			public Hold verifyHeld(String key, long epoch, String owner) {
+				return lost.get() ? Hold.LOST : super.verifyHeld(key, epoch, owner);
+			}
+		};
+		InMemoryRunStore handoffStore = new InMemoryRunStore();
+		handoffStore.useLeaseFacility(handoffLeases);
+		seedResumableRun(handoffStore);
+		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+			.thenReturn("SYSTEM");
+		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
+			.thenAnswer(invocation -> {
+				lost.set(true);
+				return new Prompt(List.of());
+			});
+		LeaseService.Lease lease = handoffLeases.acquireFenced(handoffStore.runLeaseKey(RUN_ID),
+				handoffStore.fenceKey(RUN_ID), this.properties.getLease().getTtl(), null).lease();
+		ResumeService handoffService = new ResumeService(handoffStore, this.registry, this.codec, this.chatService,
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
+
+		ResumeService.ResumeResult result = handoffService.resume(RUN_ID, false, lease);
+
+		assertThat(result.outcome()).as("交棒前已丢租 ⇒ 不提交驱动任务").isEqualTo(ResumeService.Outcome.LEASE_HELD_ELSEWHERE);
+		assertThat(result.body()).containsEntry("resumed", false).containsEntry("reason", "LEASE_HELD_ELSEWHERE");
+		verify(this.executor, never()).execute(any(Runnable.class));
+		handoffLeases.release(lease);
+
+		java.util.concurrent.atomic.AtomicBoolean unavailable = new java.util.concurrent.atomic.AtomicBoolean();
+		LeaseService unavailableLeases = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
+			@Override
+			public Hold verifyHeld(String key, long epoch, String owner) {
+				return unavailable.get() ? Hold.UNAVAILABLE : super.verifyHeld(key, epoch, owner);
+			}
+		};
+		InMemoryRunStore unavailableStore = new InMemoryRunStore();
+		unavailableStore.useLeaseFacility(unavailableLeases);
+		seedResumableRun(unavailableStore);
+		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
+			.thenAnswer(invocation -> {
+				unavailable.set(true);
+				return new Prompt(List.of());
+			});
+		LeaseService.Lease unavailableLease = unavailableLeases.acquireFenced(unavailableStore.runLeaseKey(RUN_ID),
+				unavailableStore.fenceKey(RUN_ID), this.properties.getLease().getTtl(), null).lease();
+		ResumeService unavailableService = new ResumeService(unavailableStore, this.registry, this.codec, this.chatService,
+				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
+
+		ResumeService.ResumeResult unavailableResult = unavailableService.resume(RUN_ID, false, unavailableLease);
+
+		assertThat(unavailableResult.outcome()).as("设施不可确认 ⇒ 不提交驱动任务").isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+		assertThat(unavailableResult.body()).containsEntry("resumed", false).containsEntry("reason", "LEASE_UNAVAILABLE")
+			.containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
 		verify(this.executor, never()).execute(any(Runnable.class));
 	}
 

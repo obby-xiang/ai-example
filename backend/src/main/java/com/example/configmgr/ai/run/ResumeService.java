@@ -959,8 +959,8 @@ public class ResumeService {
             try {
                 result = resumeInternal(runId, resumeKey, forceTakeover, lease, fresh, resumeReason, replyLocale);
             } catch (RuntimeException ex) {
-                if (fresh) {
-                    this.store.releaseRunLease(runId);
+                if (fresh && leases != null) {
+                    leases.isReleased(lease);
                 }
                 throw ex;
             }
@@ -994,7 +994,7 @@ public class ResumeService {
                 // 再按"本进程仍有该轮驱动登记 && 快照非终态"起续租 —— 驱动收尾后下一拍即停续租并还租。
                 // 置位必须早于下面两步：stopDriving 之后的任何异常都不再走"按所有权归还"（见 catch）。
                 rearmed = true;
-                leases.stopDriving(lease.key(), lease.owner());
+                leases.stopDriving(lease);
                 leases.markDriving(lease, () -> this.chatService != null && this.chatService.isDriving(runId)
                         && isSnapshotNotTerminal(runId, identity), identity);
                 log.info("resume authority reattached to live driver in this process "
@@ -1004,14 +1004,15 @@ public class ResumeService {
                 // L-19：只有"确认无人会接手"的结局才还租。IN_PROGRESS = 本进程已有胜方在跑 ——
                 // 创建者输掉 resuming 互斥时，它手里这份租约仍是胜者落库前用的那一任，
                 // 还了就把胜方的 fencing 写打回 plain SET（fence 键不再推进）。
-                this.store.releaseRunLease(runId);
+                // 按本调用创建的那一任精确释放，不能删 current held 上可能已换代的新租约。
+                leases.isReleased(lease);
             }
         } catch (RuntimeException ex) {
             if (!rearmed) {
-                // 本次创建（fresh=true）且未重挂的租约没交成续租任务：按<b>所有权</b>归还后再抛
-                // （releaseIfHeld 只在仍是本实例那一任时才删，不碰别人的租约）。留着等 TTL
+                // 本次创建（fresh=true）且未重挂的租约没交成续租任务：按<b>本调用这一任</b>精确归还后再抛
+                // （token 条件删除，不碰 current held 上可能已换代的新租约）。留着等 TTL
                 // 会多出一段"无人续租、也没人知道它已无主"的窗口。
-                this.store.releaseRunLease(runId);
+                leases.isReleased(lease);
                 log.warn("resume renew registration failed, returning created lease runId={} epoch={}", runId,
                         lease == null ? -1L : lease.epoch(), ex);
             } else {
@@ -1209,6 +1210,7 @@ public class ResumeService {
         }
         ResumeState state = new ResumeState(runId, resumeKey, lease, freshLease, resumeReason, replyLocale);
         try {
+            registerFreshLeaseRenewal(state);
             ResumeResult result = loadResume(state);
             if (result != null) {
                 return result;
@@ -1234,6 +1236,23 @@ public class ResumeService {
         } finally {
             finishResume(state);
         }
+    }
+
+    /**
+     * fresh 租约在准备动作前登记续租；登记失败由外层 fresh 所有权归还路径收口。
+     */
+    private void registerFreshLeaseRenewal(ResumeState state) {
+        if (!state.freshLease || state.lease == null) {
+            return;
+        }
+        LeaseService leases = this.store.leaseService();
+        if (leases == null) {
+            return;
+        }
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        leases.markDriving(state.lease,
+                () -> this.resuming.containsKey(state.resumeKey) && isSnapshotNotTerminal(state.runId, identity),
+                identity);
     }
 
     private ResumeResult verifyResumeLease(String runId, LeaseService.Lease lease) {
@@ -1886,6 +1905,10 @@ public class ResumeService {
         if (cancel != null) {
             return cancel;
         }
+        ResumeResult leaseDenied = handoffLeaseDenied(state);
+        if (leaseDenied != null) {
+            return leaseDenied;
+        }
         emitResumeCompaction(state, out);
         List<Message> resumeHistory = state.history;
         final AiContext handoffContext = state.nextHopContext;
@@ -1904,6 +1927,29 @@ public class ResumeService {
             return new ResumeResult(Outcome.POOL_SATURATED, state.body);
         }
         return new ResumeResult(Outcome.ACCEPTED, state.body);
+    }
+
+    /**
+     * 交棒前复核租约：LOST/UNAVAILABLE 都不提交驱动任务，避免在已丢租时产生新的外部副作用。
+     */
+    private ResumeResult handoffLeaseDenied(ResumeState state) {
+        if (state.lease == null) {
+            return null;
+        }
+        LeaseService leases = this.store.leaseService();
+        LeaseService.Hold hold = leases == null ? LeaseService.Hold.UNAVAILABLE
+                : leases.verifyHeld(state.lease.key(), state.lease.epoch(), state.lease.owner());
+        if (hold == LeaseService.Hold.HELD) {
+            return null;
+        }
+        state.body.put("resumed", false);
+        if (hold == LeaseService.Hold.LOST) {
+            state.body.put("reason", "LEASE_HELD_ELSEWHERE");
+            return new ResumeResult(Outcome.LEASE_HELD_ELSEWHERE, state.body);
+        }
+        state.body.put("reason", "LEASE_UNAVAILABLE");
+        state.body.put("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
+        return new ResumeResult(Outcome.STATE_UNKNOWN, state.body);
     }
 
     private void emitResumeCompaction(ResumeState state, SseChatEmitter out) {

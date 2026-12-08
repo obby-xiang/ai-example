@@ -36084,6 +36084,39 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审通过、风险抽样与构建通过；基线红和未覆盖分支如实保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:729dc6fe09bb7af7fe6af2069621e37340a78902846c929171850bd6239f2f8a",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核续跑准备/排队续租与精确所有权：ResumeService fresh租约准备前登记、交棒前verifyHeld；ConfirmGate入池前登记dispatch级in-flight续租，release false/异常精确停止；LeaseService DrivingTask携带epoch，同key/owner跨epoch替换且旧tick不能停新任务，新增按完整Lease精确停止；ResumeService三处fresh释放改leases.isReleased(lease)，避免误还新epoch。最终6文件含3生产+3测试，diff SHA-256=8347329e9a40531365e45e616f89a00164fd8e2e190818132ff810c78f1f2a73，与最新主线交付分支一致；DeepSeek scoped和K3交付确认APPROVED。新增/回归测试逐单RED/GREEN及最终test-compile日志位于<RUNTIME_LOG_DIR>/task2-resume-renewal/。旧epoch晚登记、ACCEPTED后清理异常释放和shutdown丢弃已接受任务三个非阻断边界保留；真实多实例/Cluster NOT_RUN。主线交付前对3个生产Java执行IDEA Reformat并复核增量。",
+      "reviewedAt": "2026-12-08T12:39:20+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek scoped APPROVED；K3.1 Pro 交付确认 APPROVED；主控核对最新主线diff与格式门禁",
+      "specChanges": [
+        {
+          "change": "续跑准备和ConfirmGate排队期间由可能丢租改为显式续租，交棒前仅HELD提交。",
+          "reason": "准备或排队超过30s会被其他实例接管，丢租后提交会产生重复驱动风险。",
+          "impact": "正常结果协议不变；登记/提交失败按既有typed outcome失败关闭，created=false不触碰他人所有权。"
+        },
+        {
+          "change": "续租登记和停止按epoch区分，fresh释放按调用方完整Lease执行。",
+          "reason": "旧任务/释放可能误停或误删同owner的新epoch。",
+          "impact": "同epoch幂等，跨epoch替换且旧tick仅停自己；释放失败有WARN并等待TTL，不新增永久续租。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"入池前dispatch续租、in-flight OR判据和精确释放兜底，未改执行器。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java","status":"checked","reason":"DrivingTask携带epoch、跨代登记替换与完整Lease精确停止，无新线程池/键。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java","status":"checked","reason":"准备前续租、交棒验租和三处fresh精确释放，正常结果协议不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有LeaseService/调度器，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"3个生产Java交付前执行IDEA Reformat并审查增量，测试不格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"LOST/UNAVAILABLE及释放失败真实可观测，不伪报ACCEPTED或吞异常。"},
+        "toc-interaction": {"status":"not-affected","reason":"不新增用户提示或交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"按epoch保护跨实例续租和释放，不扩大所有权，不新增锁或永久标记。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、JSON或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审通过，单点RED/GREEN与编译日志齐全；三个残余和真实环境NOT_RUN保留。"}
+      }
     }
   ]
 }
