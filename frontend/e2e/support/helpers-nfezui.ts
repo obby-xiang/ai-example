@@ -6,7 +6,7 @@
  * **不改 support/helpers.ts**（同族并行写别的 spec，共享文件只读）。
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
-import { aiRequestOptions, pageSessionId } from './ai-identity'
+import { aiRequestOptions, identityFingerprint, pageSessionId } from './ai-identity'
 
 export const NFEZUI_API = process.env.E2E_API_BASE ?? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '19130'}`
 export const NFEZUI_DEGRADED_API = process.env.E2E_DEGRADED_API_BASE
@@ -125,16 +125,27 @@ export async function historyOf(request: APIRequestContext, sid: string): Promis
   return apiGet<AiHistory>(request, `/api/ai/history/${encodeURIComponent(sid)}`)
 }
 
-export interface FeedbackEntry {
-  messageId: string
-  rating: number
-  excerpt?: string | null
-  createdAt?: string
-  sessionId?: string
+/**
+ * 对话内反馈 HASH 键（R2：{@code ai:fb:<tenant>:<user>:<sessionId>}，身份段与页面一致）。
+ * 只保留对话内 POST；没有列表/GET 面，E2E 直接读该精确键。
+ */
+export function feedbackHashKey(sessionId: string): string {
+  return `ai:fb:${identityFingerprint()}:${sessionId}`
 }
 
-export async function feedbackList(request: APIRequestContext): Promise<FeedbackEntry[]> {
-  return apiGet<FeedbackEntry[]>(request, '/api/ai/feedback')
+export interface FeedbackHashValue {
+  r?: number
+  q?: string | null
+  x?: string | null
+}
+
+/** 读该会话反馈 HASH 的一个 field（不存在返回 null；RESP bulk 原文解析）。 */
+export async function feedbackOf(sessionId: string, messageId: string): Promise<FeedbackHashValue | null> {
+  const reply = (await redisEval(NFEZUI_REDIS_DB, ['HGET', feedbackHashKey(sessionId), messageId])).trim()
+  if (reply === '' || reply === '$-1') return null
+  const sep = reply.indexOf('\r\n')
+  const raw = sep >= 0 ? reply.slice(sep + 2).replace(/\r\n$/, '') : reply
+  return JSON.parse(raw) as FeedbackHashValue
 }
 
 /** 切到英文（真点 `data-test="locale-toggle"`；钮上写的是**目标语言**：未切时显示 EN）。 */

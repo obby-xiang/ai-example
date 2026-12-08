@@ -37103,6 +37103,31 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审最终批准，43绿41方法、6失败迭代和376/817编译真实，E2E/真实环境NOT_RUN及后续残留明确。"}
       }
+    },
+    {
+      "fingerprint": "sha256:2ceb36390b10d588afe64301315bd21e47e6d2d404af9403c7b5217dd4e23836",
+      "status": "reviewed",
+      "reason": "R2残留清理：E2E改Redis HASH精确键/值断言，移除GET列表/database.feedbackRows/已删页面测试；feedbackHashKey复用动态身份；四文档同步Redis-only/26h/POST-only/V8和AI配置4表。DeepSeek与K3最终APPROVED。身份POST与navigate单点日志含明确COMMAND/TEST，typecheck/lint/build通过；Playwright仅--list收集42测试未执行。9段87+/119-，SHA263acb09c2bb4078ad6865f328981cb00d68be283891dea9a8ca2bab1f435d64。真实E2E/服务/Redis/Cluster/多实例/自然过期/完整回归NOT_RUN。",
+      "reviewedAt": "2026-12-08T18:57:55+08:00",
+      "reviewer": "施工：DeepSeek agent-301；独立复审：DeepSeek agent-294；K3.1 Pro agent-1636终审APPROVED；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/App.vue","status":"checked","reason":"仅清理反馈页旧注释。"},
+        {"path":"frontend/src/router/index.ts","status":"checked","reason":"仅清理反馈页旧注释。"},
+        {"path":"docs/02-需求设计文档-v2.2-冻结版.md","status":"checked","reason":"反馈规格改Redis-only、26h、POST-only、V8删表。"},
+        {"path":"docs/03-技术方案文档-v2.1.md","status":"checked","reason":"反馈技术方案同步Redis HASH与无列表。"},
+        {"path":"docs/AI对话日志链路追踪手册.md","status":"checked","reason":"日志链路删除反馈DB旧口径。"},
+        {"path":"docs/delivery/06-新项目复用与落地指南.md","status":"checked","reason":"现行AI配置4表，V1历史5表经V8删反馈表的说明准确。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"无新增依赖或产品逻辑。"},
+        "java-api-style": {"status":"not-affected","reason":"仅测试/文档与两注释，前端未用IDEA。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改产品日志或异常出口。"},
+        "toc-interaction": {"status":"not-affected","reason":"无新增用户交互变化，R2既定页面删除口径不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"E2E替身与生产身份隔离HASH一致，文档TTL/POST/purge口径准确；真实环境NOT_RUN。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，构建与明确单点真实，--list不冒充E2E执行，归档一致。"}
+      }
     }
   ]
 }

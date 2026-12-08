@@ -19,7 +19,8 @@ import {
   assistantBubbles,
   cjkHits,
   computed,
-  feedbackList,
+  feedbackHashKey,
+  feedbackOf,
   fulfillTruncatedStream,
   historyOf,
   openPanel,
@@ -33,7 +34,6 @@ import {
   waitSettled
 } from './support/helpers-nfezui'
 import {
-  newAiSession,
   seedSessionStorage,
   sessionContextKey,
   sessionMemoryKey,
@@ -108,9 +108,9 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
       .replace('msg-bubble-', '')
     await page.locator(`[data-testid="feedback-up-${messageId}"]`).click()
-    await expect.poll(async () => (await feedbackList(request)).filter((item) => item.sessionId === sid).length, {
+    await expect.poll(async () => (await feedbackOf(sid, messageId))?.r ?? 0, {
       timeout: 15_000
-    }).toBeGreaterThan(0)
+    }).toBe(1)
     // 会话面/记忆面/上下文面的真键确实在位（Redis DB 13，本域独占）
     // 键形带身份段：`ai:session:1:101:<sid>` / `chat:mem:1:101:{<sid>}` / `ai:ctx:1:101:<sid>`
     // （后端 `TenantKeyScope`；裸键是 legacy 命名空间，带身份的读写永不触及）。
@@ -126,7 +126,7 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     // 契约来源：`AiController` 的 DELETE 已统一委托 `AiSessionPurgeService`（完整会话销毁）——
     // 删该会话全部 AI 数据（记忆 / run 13 键 / 上下文 / 反馈 / 会话索引），
     // 业务数据不碰；旧 `/history` 只是兼容路径，**没有第二套"只清记忆窗口"的语义**。
-    // 数据库面只剩反馈（`database.feedbackRows/feedbackDeleted`）：ai_chat_message 与完整历史端点已移除。
+    // 反馈是每会话 Redis HASH（`ai:fb:<t>:<u>:<sid>`），随会话销毁精确删除；不再有 DB 面。
     const removed = (await first.json()) as {
       complete?: boolean
       found?: boolean
@@ -140,10 +140,6 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
       runs?: Array<{ runId: string; deleted?: boolean; deferred?: boolean }>
       context?: { deletedKeys?: number }
       session?: { currentDeleted?: boolean; recordDeleted?: boolean }
-      database?: {
-        feedbackRows?: number
-        feedbackDeleted?: number
-      }
     }
     // 销毁完整性：不是"删了点东西就算成功"，而是各面都交代清楚且无残留/无延后
     expect(removed.complete).toBe(true)
@@ -157,8 +153,8 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     expect(removed.memory?.deleted).toBe(true)
     expect(removed.runs?.every((run) => run.deleted && !run.deferred)).toBe(true)
     expect(removed.context?.deletedKeys ?? 0).toBeGreaterThan(0)
-    expect(removed.database?.feedbackRows ?? 0).toBeGreaterThan(0)
-    expect(removed.database?.feedbackDeleted).toBe(removed.database?.feedbackRows)
+    expect(await redisInt(NFEZUI_REDIS_DB, ['EXISTS', feedbackHashKey(sid)]))
+      .as('反馈 HASH 随会话销毁').toBe(0)
 
     // ② 销毁后：记忆窗口、反馈、上下文计量、会话/记忆/上下文键全部归零/不可读
     expect((await historyOf(request, sid)).count).toBe(0)
@@ -170,7 +166,7 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     // 而不是把旧值留着假装"这轮还很满"。
     expect(ctxAfter.usedTokens).toBe(0)
     expect(ctxAfter.source).toBe('none')
-    expect((await feedbackList(request)).filter((item) => item.sessionId === sid)).toEqual([])
+    expect(await feedbackOf(sid, messageId)).as('销毁后反馈 field 不存在').toBeNull()
     // 四个键一律按身份段取（裸键是 legacy 命名空间，本就不该有 —— 查裸键会"因为不存在而永远通过"）。
     for (const key of [
       sessionRecordKey(sid),
@@ -387,9 +383,10 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
 })
 
 test.describe('@stub 13a · F 反馈与消息操作', () => {
-  test('E2E-F01 赞全链：按钮选中 + POST 200 + GET /feedback 出现 rating=1', async ({ page }) => {
+  test('E2E-F01 赞全链：按钮选中 + POST 200 + Redis HASH rating=1', async ({ page }) => {
     await openPanel(page)
     await seedRound(page, 'F01')
+    const sid = await sessionIdOf(page)
     const bubbleId = (await assistantBubbles(page).last().getAttribute('data-testid')) ?? ''
     const messageId = bubbleId.replace('msg-bubble-', '')
     const up = page.locator(`[data-testid="feedback-up-${messageId}"]`)
@@ -401,15 +398,13 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
     expect((await post).status()).toBe(200)
 
     await expect(up).toHaveAttribute('aria-pressed', 'true')
-    await expect.poll(async () => {
-      const list = await feedbackList(page.request)
-      return list.find((item) => item.messageId === messageId)?.rating ?? 0
-    }, { timeout: 15_000 }).toBe(1)
+    await expect.poll(async () => (await feedbackOf(sid, messageId))?.r ?? 0, { timeout: 15_000 }).toBe(1)
   })
 
   test('E2E-F02 踩 + 正文快照：rating=-1、excerpt 为正文前 200 字（非 ID 片段）', async ({ page }) => {
     await openPanel(page)
     await seedRound(page, 'F02')
+    const sid = await sessionIdOf(page)
     const content = (await assistantBubbles(page).last().innerText()).trim()
     const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
       .replace('msg-bubble-', '')
@@ -418,19 +413,18 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
     await down.click()
     await expect(down).toHaveAttribute('aria-pressed', 'true')
 
-    await expect.poll(async () => (await feedbackList(page.request)).some((item) => item.messageId === messageId),
-      { timeout: 15_000 }).toBe(true)
-    const saved = (await feedbackList(page.request)).find((item) => item.messageId === messageId)
-    expect(saved?.rating).toBe(-1)
-    expect(saved?.excerpt ?? '').toBe(content.slice(0, 200))
-    expect(saved?.excerpt ?? '').not.toBe(messageId.slice(0, 8))
-    // 后端支持的 reason 字段：面板尚未提供原因入口（发现项 F-02，见施工报告）
-    expect(saved?.reason ?? null).toBeNull()
+    await expect.poll(async () => (await feedbackOf(sid, messageId))?.r, { timeout: 15_000 }).toBe(-1)
+    const saved = await feedbackOf(sid, messageId)
+    expect(saved?.x ?? '').toBe(content.slice(0, 200))
+    expect(saved?.x ?? '').not.toBe(messageId.slice(0, 8))
+    // 面板尚未提供原因入口：未携 q 即不保存（每次 POST 是该 field 的完整新值）
+    expect(saved?.q ?? null).toBeNull()
   })
 
   test('E2E-F03 反馈幂等/重复提交：同一 messageId 只有一条记录，重复点不双发', async ({ page }) => {
     await openPanel(page)
     await seedRound(page, 'F03')
+    const sid = await sessionIdOf(page)
     const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
       .replace('msg-bubble-', '')
     const up = page.locator(`[data-testid="feedback-up-${messageId}"]`)
@@ -443,62 +437,18 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
 
     await up.click()
     await expect(up).toHaveAttribute('aria-pressed', 'true')
-    // 再点一次 = 取消（rating=0 ⇒ 删行）；随后改踩
+    // 再点一次 = 取消（rating=0 ⇒ 删 field）；随后改踩
     await up.click()
     await expect(up).toHaveAttribute('aria-pressed', 'false')
     await down.click()
     await expect(down).toHaveAttribute('aria-pressed', 'true')
 
     expect(posts).toBe(3)
-    await expect.poll(async () => (await feedbackList(page.request)).filter((i) => i.messageId === messageId).length,
-      { timeout: 15_000 }).toBe(1)
-    const saved = (await feedbackList(page.request)).find((item) => item.messageId === messageId)
-    expect(saved?.rating).toBe(-1)
+    await expect.poll(async () => (await feedbackOf(sid, messageId))?.r, { timeout: 15_000 }).toBe(-1)
+    const saved = await feedbackOf(sid, messageId)
+    expect(saved?.r).toBe(-1)
     // 本地态互斥：赞不同时选中
     await expect(up).toHaveAttribute('aria-pressed', 'false')
-  })
-
-  test('E2E-F04 反馈页列表渲染：时间/摘要/rating/原因四列齐；无数据显空态', async ({ page, request }) => {
-    // 夹具：三条反馈（API 直造，避免依赖面板操作顺序）；会话号走**后端发号**（不造本地号）
-    const feedbackSession = await newAiSession(NFEZUI_API)
-    for (const rating of [1, -1, 1]) {
-      const messageId = `nfezui-f04-${rating}-${unique('m')}`
-      const res = await apiRaw(request, 'post', '/api/ai/feedback', {
-        messageId,
-        sessionId: feedbackSession,
-        rating,
-        excerpt: `反馈页夹具 ${messageId}`
-      })
-      expect(res.status()).toBe(200)
-    }
-
-    await page.goto('/settings/ai-feedback', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid="ai-feedback-view"]')).toBeVisible({ timeout: 30_000 })
-    const table = page.locator('[data-testid="ai-feedback-table"]')
-    await expect(table).toBeVisible({ timeout: 20_000 })
-    const headers = await table.locator('thead th').allInnerTexts()
-    expect(headers.map((text) => text.trim())).toEqual(['时间', '消息摘要', '评价', '原因'])
-    const rows = page.locator('[data-testid="ai-feedback-row"]')
-    await expect(rows.first()).toBeVisible()
-    expect(await rows.count()).toBeGreaterThanOrEqual(3)
-    const first = await rows.first().innerText()
-    expect(first).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)
-    const all = await table.innerText()
-    expect(all).toContain('赞')
-    expect(all).toContain('踩')
-    expect(all).toContain('—')
-
-    // 空态：接口回空列表（真空表的渲染面，不与「有数据」互串）
-    await page.route('**/api/ai/feedback', async (route) => {
-      if (route.request().method() === 'GET') {
-        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [] }) })
-        return
-      }
-      await route.continue()
-    })
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid="ai-feedback-table"]')).toHaveCount(0)
-    await expect(page.locator('[data-testid="ai-feedback-view"]')).toContainText('暂无')
   })
 
   test('E2E-F06 编辑用户消息（2026-10-30 直裁：只回填）：非空草稿先确认、全空白草稿不弹确认、不删其后消息；随后发送是普通新消息', async ({ page }) => {
@@ -632,6 +582,7 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
   test('E2E-F10 反馈提交失败不假成功：不写服务端记录、刷新后不残留选中态', async ({ page }) => {
     await openPanel(page)
     await seedRound(page, 'F10')
+    const sid = await sessionIdOf(page)
     const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
       .replace('msg-bubble-', '')
 
@@ -650,8 +601,8 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
     const up = page.locator(`[data-testid="feedback-up-${messageId}"]`)
     await up.click()
     await page.waitForTimeout(800)
-    // 服务端没有这条记录（失败不落库）
-    expect((await feedbackList(page.request)).some((item) => item.messageId === messageId)).toBe(false)
+    // 服务端没有这条记录（失败不落库；反馈 HASH 无该 field）
+    expect(await feedbackOf(sid, messageId)).toBeNull()
 
     // 刷新后不残留「已反馈」选中态（本地态不持久化）
     await page.unroute('**/api/ai/feedback')

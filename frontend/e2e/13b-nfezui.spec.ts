@@ -348,20 +348,7 @@ test.describe('@stub 13b · E 空态与错误卡族', () => {
     texts.session = ((await page.locator('[data-testid="empty-state"]').innerText()) ?? '').trim()
     expect(texts.session.length).toBeGreaterThan(0)
 
-    // ② 反馈页空态（接口回空）
-    await page.route('**/api/ai/feedback', async (route) => {
-      if (route.request().method() === 'GET') {
-        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [] }) })
-        return
-      }
-      await route.continue()
-    })
-    await page.goto('/settings/ai-feedback', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid="ai-feedback-view"]')).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('[data-testid="ai-feedback-view"]')).toContainText('暂无反馈记录')
-    texts.feedback = '暂无反馈记录'
-
-    // ③ 设置页空态（没有 provider 的降级面：拦 /api/ai/providers 回空）
+    // ② 设置页空态（没有 provider 的降级面：拦 /api/ai/providers 回空）
     await page.route('**/api/ai/providers', async (route) => {
       if (route.request().method() === 'GET') {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [] }) })
@@ -375,7 +362,7 @@ test.describe('@stub 13b · E 空态与错误卡族', () => {
       texts.settings = ((await settingsEmpty.innerText()) ?? '').trim()
     }
 
-    // ④ 建议区缺省：出错轮不出建议（"没有建议"这一态的可见面 = 区域不渲染）
+    // ③ 建议区缺省：出错轮不出建议（"没有建议"这一态的可见面 = 区域不渲染）
     await openPanel(page)
     await failChatWith(page, MARK.generic, 500, { success: false, code: 'NFEZUI_UNKNOWN', message: 'e13-generic' })
     await send(page, `${MARK.generic} 用例-E13`)
@@ -386,7 +373,8 @@ test.describe('@stub 13b · E 空态与错误卡族', () => {
 
     const distinct = new Set(Object.values(texts))
     expect(distinct.size).toBe(Object.keys(texts).length)
-    expect(Object.keys(texts).length).toBeGreaterThanOrEqual(2)
+    // 反馈页已随 R2 删除，空态矩阵保留会话空态；设置页空态可见时一并比较（不伪造新页面）。
+    expect(Object.keys(texts).length).toBeGreaterThanOrEqual(1)
   })
 })
 
