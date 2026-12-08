@@ -6,6 +6,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -127,6 +128,53 @@ class RunStoreFencedWriteTest {
 		assertThat(this.fake.string(FENCE_KEY)).as("被拒的写不得推进 fence").isEqualTo(String.valueOf(leaseB.epoch()));
 		assertThat(this.appender.list).as("拒绝必须可观测（STALE_EPOCH）")
 				.anySatisfy(event -> assertThat(event.getFormattedMessage()).contains("STALE_EPOCH"));
+	}
+
+	/**
+	 * F2：持租 fenced 写成功后不得再执行 plain 重写。
+	 *
+	 * <p>缺陷形态：{@code isPersistInScope} 的条件在 {@code persistFenced} 成功时进入 {@code else}，
+	 * 于是 fenced 写（已在同一脚本内落快照 + fence + 状态键）之后又执行一次无 fence 的 plain 写，
+	 * 并在同一条路径上触发 {@code lease-less write} 告警 —— 持租轮的首笔写就会 WARN，
+	 * 且旧视图有机会覆盖接管者刚写入的新 JSON。
+	 *
+	 * <p>红线：fenced 成功只允许这一条写脚本、写后联动只执行一次；{@code epoch==0} 的 plain 路径不变。
+	 */
+	@Test
+	void fencedSuccessDoesNotPlainRewrite() {
+		LeaseService.Lease lease = this.storeA.tryAcquireRunLease(RUN_ID).orElseThrow();
+		this.fake.scriptBodies.clear();
+		this.appender.list.clear();
+
+		RunSnapshot snapshot = load();
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setFinalText("fenced-only");
+		this.storeA.save(snapshot);
+
+		List<String> snapshotWrites = this.fake.scriptBodies.stream()
+			.filter(body -> body.contains(FakeLeaseRedis.FENCED_TERMINAL_SET_MARK)
+					|| body.contains(FakeLeaseRedis.TERMINAL_SET_IF_NOT_CANCELLED_MARK))
+			.map(body -> body.contains(FakeLeaseRedis.FENCED_TERMINAL_SET_MARK) ? "fenced" : "plain")
+			.toList();
+		long fenced = snapshotWrites.stream().filter("fenced"::equals).count();
+		long plain = snapshotWrites.stream().filter("plain"::equals).count();
+		long sessionRunsRegistrations = this.fake.scriptBodies.stream()
+			.filter(body -> body.contains(FakeLeaseRedis.SESSION_RUNS_REGISTER_MARK)).count();
+		boolean leaseLessWarned = this.appender.list.stream()
+			.anyMatch(event -> event.getFormattedMessage().contains("lease-less"));
+
+		SoftAssertions soft = new SoftAssertions();
+		soft.assertThat(snapshotWrites).as("持租写脚本序：fenced 成功后不得追加 plain 重写").containsExactly("fenced");
+		soft.assertThat(fenced).as("fenced 写一次").isEqualTo(1L);
+		soft.assertThat(plain).as("plain 写零次").isZero();
+		soft.assertThat(sessionRunsRegistrations).as("写后联动（会话→run 索引）只执行一次").isEqualTo(1L);
+		soft.assertThat(leaseLessWarned).as("持租路径不得出现 lease-less 告警").isFalse();
+		soft.assertAll();
+
+		RunSnapshot stored = load();
+		assertThat(stored.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(stored.getFinalText()).isEqualTo("fenced-only");
+		assertThat(stored.getRunEpoch()).as("快照由 fenced 写落库（epoch 与租约一致）").isEqualTo(lease.epoch());
 	}
 
 	/**

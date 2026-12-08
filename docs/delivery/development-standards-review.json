@@ -35740,6 +35740,57 @@
           "reason": "两份文档逐 hunk 复核且 diff check 通过；无代码变更，编译/测试不适用，不宣称运行验证。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:dd7fce00a6861b617bcffddc514b588f53203fbd7439a4dbbd0ed30c28e5027c",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 RunStore 持租快照写由 fenced 成功后追加 plain 双写改为 fenced/plain 互斥：epoch>0 时 fenced 失败仍拒写，成功直接进入唯一一次 afterSnapshotWrite；epoch==0 的 plain、取消守卫和 lease-less 观测不变。批准差异与主线交付前两个文件 diff 的 SHA-256 均为 e23379684ba8f1e8e09efc1e4d44e66cf57628d26c76e53a36833e67f7bd4c01，逐字节一致；DeepSeek scoped 与 K3 终审 APPROVED。主线对 RunStore 执行 IDEA Reformat Code 返回 ok、零格式增量，随后离线 test-compile EXIT=0。新增单方法 fencedSuccessDoesNotPlainRewrite 在施工分支真实 RED（fenced→plain、plain=1、WARN）后 GREEN（fenced一次、plain零次、索引联动一次、无WARN），另有三个单方法回归通过；原始测试与编译证据边界见施工报告。交错owner注入、CANCELLED脚本序、epoch=0正向WARN未覆盖；真实首轮、多实例接管和全量测试 NOT_RUN。",
+      "reviewedAt": "2026-12-08T11:54:02+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek scoped APPROVED；K3.1 Pro 终审 APPROVED；主线交付：主控逐字节核对批准 diff + RunStore IDEA Reformat 零变化 + test-compile",
+      "specChanges": [
+        {
+          "change": "持租快照保存由 fenced→plain 双写改为仅 fenced 一次，删除第二笔无 fence 写及其失败异常出口和旧视图覆盖窗口。",
+          "reason": "第二笔 plain 写没有 fence，可能覆盖接管者新快照，并在首轮产生 lease-less WARN。",
+          "impact": "正常状态、TTL、索引联动和拒写语义保持；hybrid cancelled=true且status非CANCELLED的旧plain拒绝日志及false返回变为单次fenced成功、无该日志并返回true，该分支无直接测试，已披露。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "仅 isPersistInScope 的持租/无租分支互斥及两句当前行为注释；脚本、TTL、索引、还租、API/DB不变，主线IDEA Reformat零变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增依赖或工具类，仅调整既有分支。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "RunStore 保持显式大括号与既有风格，主线 IDEA Reformat 返回 ok 且无差异。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除第二笔plain的异常出口和hybrid旧拒绝日志已在specChanges披露；fenced异常、plain取消守卫和其他WARN不静音。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改用户文案、页面或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅消除持租成功后的无fence第二写；fence脚本、epoch==0路径、单次索引联动和终态还租不变，不新增锁或状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改编码、JSON结构或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "批准diff与主线逐字节一致，双审通过，IDEA零变化和test-compile通过；单方法RED/GREEN及未覆盖/真实环境NOT_RUN均如实保留。"
+        }
+      }
     }
   ]
 }

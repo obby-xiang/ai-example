@@ -1693,9 +1693,14 @@ public class RunStore {
         // CANCELLED 自己不受限（幂等重写取消态照常落库）；不变量 = 任何状态写入不得从 CANCELLED 转出。
         boolean guardedStatus = isGuardedStatus(snapshot.getStatus());
         String state = stateOf(snapshot);
-        if (epoch > 0L && !persistFenced(runId, snapshot, guardedStatus, json, epoch, state)) {
-            return false;
+        if (epoch > 0L) {
+            // 持租：fenced 脚本已在同一步落快照 + fence + 状态键（取消态由脚本自身拒写），
+            // 成功即完成本次写入 —— 不得再执行无 fence 的 plain 重写，否则旧视图会覆盖接管者的新 JSON。
+            if (!persistFenced(runId, snapshot, guardedStatus, json, epoch, state)) {
+                return false;
+            }
         } else {
+            // 无租约（NEVER_HELD）：保留 plain 写与取消守卫；lease-less 观测只属于这一支。
             warnIfFenceIsAhead(runId);
             try {
                 if (guardedStatus) {
