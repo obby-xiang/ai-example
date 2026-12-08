@@ -35209,6 +35209,97 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED；归档 diff/stat 哈希逐字节复现；Reformat 增量经逐 hunk/token 核对为纯布局；离线 package EXIT=0；真实 Redis/模型/日志输出/TTL/SMEMBERS/saveAll/验证脚本 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:79cb11903987431e9b7366a52a863c47fcdfa3698f506a46c1786fd370007680",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 B10 前端导出链路：归档差异 fe-B10.diff SHA-256 为 3750b56a…458d、fe-B10.stat SHA-256 为 ce1e6a08…89e8，与任务给定一致；在主仓基于 6efd3a7d 新建交付分支应用后，git diff 复算 SHA-256 仍为 3750b56a…458d，7 文件（5 生产 + 2 测试）/13 hunks/+152−37，git apply --check 与 git diff --check 均干净。生产差异逐处核对：ExportFilterFields.validate() 先清空 fieldErrors 再按当前 schema 重算，删除两处按当前键删除的旧逻辑，已移除字段旧键不再残留；loadOptions 空 catch 改为 logCaughtError(error,'export-filter-fields:load-options',{dedupe:false}) 后仍置 state.error；log-caught-error.ts 新增可选 options.dedupe（默认 true，全部既有调用行为不变），仅该调用点显式 false，安全投影仍只有 name/脱敏 stack/code/status；ExportFilterLaunchDialog 仅删除提交按钮 @click，保留 type=submit 与表单 @submit.prevent，submit/校验/launchOwner 幂等未改；TaxUnitMultiSelect 仅删除 EP 2.14.7 或全局 reset 已提供的冗余 CSS 并去掉无对手的 !important，弹层 prop 与逻辑未动；ExportWizardView 仅新增 excelIssueText import 并把本地校验 reason 由 first?.reason 改为 first ? excelIssueText(first, t) : ''，状态机/下载/作业守卫未改。0 字段 fail-closed、0 行成功导出、B23 空选均未改/未进入本批。前端未执行 IDEA Reformat。验证：交付阶段在 frontend 执行 npm run typecheck、npm run lint、npm run build，三者 EXIT=0（build ✓ built in 34.71s）；单 it 证据与 typecheck/lint 记录沿用验证报告，未重跑测试。证据边界：真实浏览器、真实单文件 xlsx/多文件 zip/0 行导出、dialog 顶层弹层与视觉、GF 真实表现、F34 运行时文案、全量/整 spec/E2E/真实后端联调均 NOT_RUN。",
+      "reviewedAt": "2026-12-08T08:19:50+08:00",
+      "reviewer": "施工：K3.1 Pro；独立复审：DeepSeek 最终 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + typecheck/lint/build（前端未格式化）",
+      "specChanges": [
+        {
+          "change": "F18：ExportFilterFields.validate() 每次先清空客户端 fieldErrors，再按当前 props.schema 与公共计税单元重新计算并填充。",
+          "reason": "旧实现只删除当前 schema 内字段的错误键，schema 移除字段后旧键永久残留，导致 Object.keys(fieldErrors).length 永不为 0、筛选无法提交。",
+          "impact": "已移除字段的旧错误键消失；当前必填/选项合法性与公共计税单元校验、错误展示、aria-invalid 与提交身份不变；组件内无服务端字段错误写入方，重建不丢失外部错误。"
+        },
+        {
+          "change": "F18 诊断：loadOptions 的空 catch 接入既有 logCaughtError；共享工具新增可选 options.dedupe（默认 true），仅此调用点传 {dedupe: false}。",
+          "reason": "空 catch 不可观测；且既有 5 秒同 key 去重会在 DEBUG/TRACE 场景静默聚合连续失败，违反“仅 INFO+ 允许限流”。",
+          "impact": "该调用点每次失败都产生一条安全投影（name/脱敏 stack/code/status，不含原始 message/响应体）；state.error、重试与 requestSeq 竞态不变；其余全部既有调用方去重行为逐字不变。"
+        },
+        {
+          "change": "F19：删除 ExportFilterLaunchDialog 提交按钮的 @click，仅保留表单 @submit.prevent 与按钮 type=submit。",
+          "reason": "click 与 submit 双入口在真实浏览器会触发两次提交（第二次被 launchOwner 短路），属重复提交来源。",
+          "impact": "单次按钮激活只经表单提交一次；submit()、校验、launching/launchOwner 幂等、launch 参数身份、inline/GF 与成功/失败出口不变。"
+        },
+        {
+          "change": "F20：TaxUnitMultiSelect 删除 EP 或全局 reset 已提供的冗余 CSS，并移除 margin-top 上无对手的 !important。",
+          "reason": "手写 EP 覆写含冗余声明与 !important；删除项均有 EP 2.14.7 同值规则或全局 border-box 依据，保留项无法证明可删。",
+          "impact": "选择器范围与保留样式值不变；appendTo/teleported/popperOptions/tagTooltip/popper-class 与组件逻辑未动；未改 EP 全局主题、未引入第二套样式系统、未 Tailwind 化重写。"
+        },
+        {
+          "change": "F34：ExportWizardView.saveEdits 的本地校验问题原因由 ExcelRowIssue.reason 改为复用 excelIssueText(first, t)。",
+          "reason": "复用既有用户文案出口，避免在导出页复制映射或新增平行格式化器。",
+          "impact": "本地校验失败提示改为既有 locale 模板（excel.issue.*，中英文键已存在）；行号、条数、跳过写回、脏标记与失败结局不变；状态机/下载/作业/步骤守卫未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/export/ExportFilterFields.vue",
+          "status": "checked",
+          "reason": "validate() 重建错误表；loadOptions 空 catch 接入安全诊断并显式 dedupe:false；其余校验与 UI 读取未变。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "仅删除提交按钮 @click 一行；表单 submit、校验与 launchOwner 幂等未改。"
+        },
+        {
+          "path": "frontend/src/components/export/TaxUnitMultiSelect.vue",
+          "status": "checked",
+          "reason": "仅删除有 EP/全局依据的冗余 CSS 与无对手 !important；弹层配置与组件逻辑未动。"
+        },
+        {
+          "path": "frontend/src/utils/log-caught-error.ts",
+          "status": "checked",
+          "reason": "新增可选 dedupe 参数，默认 true；仅 dedupe===false 跳过 5 秒去重；安全投影与既有调用行为不变。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "仅新增 excelIssueText import 并替换 saveEdits 一处 reason 文案来源；状态机/下载/作业守卫未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增/升级依赖，package.json 与锁文件零 diff；继续使用既有 lodash cloneDeep/isEqual/head，语义未变。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为前端 Vue/TS/CSS，不涉及 Java 代码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "空 catch 接入 logCaughtError 安全投影（仅 name/脱敏 stack/code/status，无 message/响应体）；默认去重不变，仅必须逐次可观测的调用点显式 bypass。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "F19 收敛为单一表单提交，F34 错误原因复用既有 locale 模板；未新增技术话术或额外确认，正常导出交互与文案键集合不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/JSON 契约、SSE、Redis 或并发逻辑。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流式解析、编码或分帧逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED；归档 diff/stat 哈希逐字节复现；交付阶段 typecheck/lint/build EXIT=0；单 it 证据沿用验证报告；真实浏览器/导出/视觉/GF NOT_RUN。"
+        }
+      }
     }
   ]
 }

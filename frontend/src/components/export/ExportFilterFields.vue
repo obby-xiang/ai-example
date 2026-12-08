@@ -159,6 +159,7 @@ import {computed, onMounted, reactive, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {exportFilterApi} from '@/api/export-filter'
+import {logCaughtError} from '@/utils/log-caught-error'
 import type {
   ExportFilterField,
   ExportFilterItemInput,
@@ -273,7 +274,9 @@ async function loadOptions(defCode: string, field: ExportFilterField): Promise<v
     if (state.requestSeq === requestSeq) {
       state.options = options
     }
-  } catch {
+  } catch (error) {
+    // 每次失败都要可观测：显式绕开同 key 的 5 秒去重，避免连续失败被聚合成一条。
+    logCaughtError(error, 'export-filter-fields:load-options', {dedupe: false})
     if (state.requestSeq === requestSeq) {
       state.error = true
     }
@@ -347,13 +350,16 @@ function fieldError(defCode: string, key: string): string {
 }
 
 function validate(): boolean {
+  // 按当前 schema 重建客户端校验错误表：已移除字段的旧键不得残留，当前字段错误随本轮重新计算。
+  for (const key of Object.keys(fieldErrors)) {
+    delete fieldErrors[key]
+  }
   for (const entry of props.schema) {
     for (const field of entry.fields) {
       if (isTaxUnitField(field)) {
         continue
       }
       const stateKey = `${entry.defCode}:${field.key}`
-      delete fieldErrors[stateKey]
       const text = textValue(entry.defCode, field.key)
       const selected = multiValue(entry.defCode, field.key)
       if (field.required && (field.control === 'MULTI_SELECT' ? selected.length === 0 : text.trim() === '')) {
@@ -374,7 +380,6 @@ function validate(): boolean {
   if (commonTaxUnitField.value) {
     const field = commonTaxUnitField.value
     const stateKey = `__common__:${field.key}`
-    delete fieldErrors[stateKey]
     const selected = commonTaxUnitValue()
     if (field.required && selected.length === 0) {
       fieldErrors[stateKey] = t('exportFilter.required', {label: field.label})

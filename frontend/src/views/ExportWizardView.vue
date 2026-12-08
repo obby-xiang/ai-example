@@ -163,6 +163,7 @@ import {readSelectionInitialized, TaskSteps, type Task, type TaskFile} from '@/t
 import {type WorkspaceActionSource} from '@/types/tools'
 import {
   downloadBlob,
+  excelIssueText,
   xlsxFileName,
   zipBlobs,
   type ExcelRowIssue
@@ -2508,7 +2509,7 @@ async function saveEdits(): Promise<SaveOutcome> {
           code: item.defCode,
           count: issues.length,
           row: first?.rowIndex ?? '',
-          reason: first?.reason ?? ''
+          reason: first ? excelIssueText(first, t) : ''
         }))
         continue
       }

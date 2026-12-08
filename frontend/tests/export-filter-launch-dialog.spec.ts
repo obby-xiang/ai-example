@@ -872,6 +872,7 @@ describe('ExportFilterLaunchDialog', () => {
     const launched = deferred<{ id: number }>()
     api.launch.mockReturnValue(launched.promise)
     const wrapper = mount(ExportFilterLaunchDialog, {
+      attachTo: document.body,
       props: {
         open: true,
         taskId: '7',
@@ -881,20 +882,59 @@ describe('ExportFilterLaunchDialog', () => {
         fingerprint: 'fp-initial'
       }
     })
-    const button = wrapper.get('[data-testid="export-filter-submit"]')
-    await button.trigger('click')
-    await button.trigger('click')
-    expect(api.launch).toHaveBeenCalledTimes(1)
-    expect(api.launch).toHaveBeenCalledWith('7', {
-      taskId: '7',
-      items: [{ defCode: 'CURRENCY', conditions: {} }],
-      revision: '0',
-      fingerprint: 'fp-initial'
-    })
+    try {
+      const button = wrapper.get('[data-testid="export-filter-submit"]')
+      await button.trigger('click')
+      await button.trigger('click')
+      expect(api.launch).toHaveBeenCalledTimes(1)
+      expect(api.launch).toHaveBeenCalledWith('7', {
+        taskId: '7',
+        items: [{ defCode: 'CURRENCY', conditions: {} }],
+        revision: '0',
+        fingerprint: 'fp-initial'
+      })
 
-    launched.resolve({ id: 19 })
-    await flushPromises()
-    expect(wrapper.emitted('launched')).toHaveLength(1)
+      launched.resolve({ id: 19 })
+      await flushPromises()
+      expect(wrapper.emitted('launched')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('单次提交按钮激活只启动一个作业', async () => {
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        taskId: '7',
+        schema: [{ defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: false }] }],
+        currentValues: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+        revision: '0',
+        fingerprint: 'fp-single',
+        launchHandler
+      }
+    })
+    try {
+      await wrapper.vm.$nextTick()
+
+      const button = wrapper.get('[data-testid="export-filter-submit"]')
+      expect(button.attributes('type')).toBe('submit')
+      await button.trigger('click')
+      await flushPromises()
+
+      expect(launchHandler).toHaveBeenCalledTimes(1)
+      expect(launchHandler).toHaveBeenCalledWith({
+        taskId: '7',
+        items: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+        revision: '0',
+        fingerprint: 'fp-single'
+      })
+      expect(wrapper.emitted('launched')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
   })
 })
 
