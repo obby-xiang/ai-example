@@ -3,6 +3,7 @@ package com.example.spike.tools;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.ai.tool.annotation.Tool;
@@ -31,7 +32,7 @@ public class SpikeTools {
                             @ToolParam(description = "运算符，取值 add、subtract、multiply 或 divide") String operator,
                             @ToolParam(description = "第二个操作数") double b) {
         this.calculateCalls.incrementAndGet();
-        double result = switch (operator) {
+        double result = switch (Objects.toString(operator, "")) {
             case "add" -> a + b;
             case "subtract" -> a - b;
             case "multiply" -> a * b;

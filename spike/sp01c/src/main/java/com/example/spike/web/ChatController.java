@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.example.spike.memory.MessageJsonCodec;
 import com.example.spike.memory.RedisChatMemoryRepository;
@@ -21,6 +22,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -70,7 +72,7 @@ public class ChatController {
     @PostMapping("/chat")
     public ChatReply chat(@RequestBody ChatRequest request) {
         var spec = this.chatClient.prompt().user(request.message());
-        if (request.system() != null && !request.system().isBlank()) {
+        if (StringUtils.hasText(request.system())) {
             spec = spec.system(request.system());
         }
         ChatResponse response = spec.toolCallbacks(this.toolCallbackProvider)
@@ -202,7 +204,7 @@ public class ChatController {
         out.put("type", this.redis.type(redisKey));
         out.put("ttlSeconds", this.redis.getExpire(redisKey));
         out.put("length", rawValues == null ? 0 : rawValues.size());
-        out.put("values", rawValues == null ? List.of() : rawValues);
+        out.put("values", Objects.requireNonNullElse(rawValues, List.of()));
         return out;
     }
 

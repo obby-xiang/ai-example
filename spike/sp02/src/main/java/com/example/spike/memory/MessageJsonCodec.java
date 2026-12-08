@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -63,9 +64,7 @@ public final class MessageJsonCodec {
 
     public String serialize(Message message) {
         Map<String, Object> metadata = new LinkedHashMap<>();
-        if (message.getMetadata() != null) {
-            metadata.putAll(message.getMetadata());
-        }
+        metadata.putAll(Objects.requireNonNullElse(message.getMetadata(), Map.of()));
         String timestamp = metadata.get(FIELD_TIMESTAMP) instanceof String existing ? existing
                 : Instant.now().toString();
         metadata.put(FIELD_TIMESTAMP, timestamp);
@@ -85,9 +84,7 @@ public final class MessageJsonCodec {
      */
     public String canonicalJson(Message message) {
         Map<String, Object> metadata = new LinkedHashMap<>();
-        if (message.getMetadata() != null) {
-            metadata.putAll(message.getMetadata());
-        }
+        metadata.putAll(Objects.requireNonNullElse(message.getMetadata(), Map.of()));
         metadata.remove(FIELD_TIMESTAMP);
         ObjectNode node = toNode(message, metadata);
         node.remove("timestamp");

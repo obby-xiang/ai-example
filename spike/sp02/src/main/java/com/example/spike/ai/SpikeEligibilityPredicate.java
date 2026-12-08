@@ -7,6 +7,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.model.tool.DefaultToolExecutionEligibilityPredicate;
 import org.springframework.ai.model.tool.ToolExecutionEligibilityPredicate;
+import org.springframework.util.CollectionUtils;
 
 /**
  * 运行时可切换的「工具执行 eligibility」判定：
@@ -51,7 +52,7 @@ public class SpikeEligibilityPredicate implements ToolExecutionEligibilityPredic
             return false;
         }
         var output = response.getResult() == null ? null : response.getResult().getOutput();
-        if (output == null || output.getToolCalls() == null || output.getToolCalls().isEmpty()) {
+        if (output == null || CollectionUtils.isEmpty(output.getToolCalls())) {
             return false;
         }
         List<String> names = output.getToolCalls().stream().map(tc -> tc.name()).toList();

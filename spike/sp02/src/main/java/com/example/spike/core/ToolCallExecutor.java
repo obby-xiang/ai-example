@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.example.spike.config.SpikeProperties;
 import com.example.spike.tools.ToolRegistry;
@@ -18,6 +19,7 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.model.tool.ToolExecutionResult;
+import org.springframework.util.StringUtils;
 
 /**
  * 单个工具调用的“结算器”：阻塞式（进程内挂起）与续跑式（重启后只读 Redis）两条路径共用同一段结算逻辑，
@@ -79,10 +81,8 @@ public class ToolCallExecutor {
             runtime.clearConfirmGate(pending.toolCallId);
         }
 
-        PendingToolCall fresh = this.store.pending(runId, pending.toolCallId);
-        if (fresh == null) {
-            fresh = pending;
-        }
+        PendingToolCall fresh = Objects.requireNonNullElse(
+                this.store.pending(runId, pending.toolCallId), pending);
         if (PendingToolCall.PENDING.equals(fresh.status)) {
             // 超时：把“未获得输入”这一结局也写进外置状态，语义随工具类别而定
             fresh.status = PendingToolCall.TIMEOUT;
@@ -264,7 +264,7 @@ public class ToolCallExecutor {
      */
     private String delegateSingle(Prompt prompt, PendingToolCall pending) {
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall(pending.toolCallId,
-                pending.type == null ? "function" : pending.type, pending.name, pending.arguments);
+                Objects.requireNonNullElse(pending.type, "function"), pending.name, pending.arguments);
         AssistantMessage single = AssistantMessage.builder().toolCalls(List.of(call)).build();
         ToolExecutionResult result = this.delegate.executeToolCalls(prompt,
                 new ChatResponse(List.of(new Generation(single))));
@@ -297,7 +297,7 @@ public class ToolCallExecutor {
             PendingToolCall item = new PendingToolCall();
             item.toolCallId = call.id();
             item.name = call.name();
-            item.type = call.type() == null ? "function" : call.type();
+            item.type = Objects.requireNonNullElse(call.type(), "function");
             item.kind = ToolRegistry.kindOf(call.name()).name();
             item.arguments = call.arguments();
             item.status = PendingToolCall.PENDING;
@@ -308,7 +308,7 @@ public class ToolCallExecutor {
     }
 
     private String truncate(String text) {
-        if (text == null) {
+        if (!StringUtils.hasLength(text)) {
             return "";
         }
         return text.length() > 800 ? text.substring(0, 800) + "…" : text;

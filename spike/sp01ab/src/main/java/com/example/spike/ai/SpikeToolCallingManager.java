@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.example.spike.bus.EventHub;
 import com.example.spike.config.SpikeProperties;
@@ -24,6 +25,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.util.StringUtils;
 
 /**
  * 核心构件：包装官方 {@code DefaultToolCallingManager}，在官方循环的工具执行扩展点上做两类挂起。
@@ -140,7 +142,7 @@ public class SpikeToolCallingManager implements ToolCallingManager {
             return new ToolResponseMessage.ToolResponse(call.id(), name, msg);
         }
 
-        String result = String.valueOf(payload.getOrDefault("result", ""));
+        String result = Objects.toString(payload.get("result"), "");
         Map<String, Object> res = data();
         res.put("toolCallId", call.id());
         res.put("name", name);
@@ -221,7 +223,7 @@ public class SpikeToolCallingManager implements ToolCallingManager {
                     .filter(ToolResponseMessage.class::isInstance)
                     .map(ToolResponseMessage.class::cast)
                     .flatMap(message -> message.getResponses().stream())
-                    .filter(response -> call.id() != null && call.id().equals(response.id()))
+                    .filter(response -> call.id() != null && Objects.equals(call.id(), response.id()))
                     .map(ToolResponseMessage.ToolResponse::responseData)
                     .findFirst()
                     .orElse("");
@@ -260,7 +262,7 @@ public class SpikeToolCallingManager implements ToolCallingManager {
     }
 
     private Map<String, Object> parseArgs(String argsJson) {
-        if (argsJson == null || argsJson.isBlank()) {
+        if (!StringUtils.hasText(argsJson)) {
             return new LinkedHashMap<>();
         }
         try {
@@ -272,7 +274,7 @@ public class SpikeToolCallingManager implements ToolCallingManager {
     }
 
     private String truncate(String text) {
-        if (text == null) {
+        if (!StringUtils.hasLength(text)) {
             return "";
         }
         return text.length() > 800 ? text.substring(0, 800) + "…" : text;

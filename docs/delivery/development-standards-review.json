@@ -36117,6 +36117,53 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、JSON或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审通过，单点RED/GREEN与编译日志齐全；三个残余和真实环境NOT_RUN保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c9b5c21e07f8cf06741f7f26c7b73d74e0bcfae1c0eaab18b4a000e0c29aa7a0",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核P12/P13 spike公共工具整改：49个K3批准项，46个机械等价替换，C3/C12/C18三项独立功能变化单列；22个生产Java、1个验证脚本和1个单方法测试，REJECT/HOLD及POM/YAML/MJS/SH默认集合未扩。最终diff SHA-256=a6190b52b0dcf449eecb80913180a81ec248dff0a9a1b93320962906e32fe0a7，与最新主线交付分支一致；DeepSeek和K3交付确认均APPROVED。C3真实模型E场景、C12 F/G独立HTTP、C18同一JUnit方法均有RED/GREEN checks/summary/日志，runAll恢复A-D，仓外ObjectMapper探针已删除。4个spike模块package通过，正常非空结果、合法sessionId正常路径及完整实验/真实模型长链NOT_RUN。无新增依赖；主线交付前对22个生产Java执行IDEA Reformat并逐hunk复核格式增量。",
+      "reviewedAt": "2026-12-08T12:38:57+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 交付确认 APPROVED；主控核对最新主线diff与格式门禁",
+      "specChanges": [
+        {"change":"sp01ab前端回灌result:null的工具正文由字面量null改为空正文。","reason":"显式JSON null不应伪装成文本。","impact":"缺键和非空值不变，已有真实模型E场景RED/GREEN。"},
+        {"change":"sp01ab frontend-tool-result与confirm的sessionId缺失/空/空白由NPE/旧查找改为400。","reason":"外部必填标识应在Map查找前校验。","impact":"合法不存在仍404，F/G独立HTTP证据齐全。"},
+        {"change":"sp01c计算工具null operator由NPE改为既有不支持运算符IAE。","reason":"与未知运算符既有失败分支一致。","impact":"合法运算和除零逻辑不变，单方法RED/GREEN。"}
+      ],
+      "files": [
+        {"path":"spike/sp01ab/scripts/sp01ab-verify.mjs","status":"checked","reason":"仅新增可独立选择E/F/G，默认all仍A-D。"},
+        {"path":"spike/sp01ab/src/main/java/com/example/spike/ai/SpikeToolCallingManager.java","status":"checked","reason":"公共工具替换及C3 null正文变化，id守卫保留。"},
+        {"path":"spike/sp01ab/src/main/java/com/example/spike/bus/SessionEvents.java","status":"checked","reason":"null data默认值复用JDK Objects。"},
+        {"path":"spike/sp01ab/src/main/java/com/example/spike/tools/SpikeTools.java","status":"checked","reason":"operator空值转字符串复用JDK Objects。"},
+        {"path":"spike/sp01ab/src/main/java/com/example/spike/web/SpikeController.java","status":"checked","reason":"公共工具替换及C12入口400校验，合法404保留。"},
+        {"path":"spike/sp01c/src/main/java/com/example/spike/memory/RedisChatMemoryRepository.java","status":"checked","reason":"集合判空复用Spring CollectionUtils，清理语义不变。"},
+        {"path":"spike/sp01c/src/main/java/com/example/spike/tools/SpikeTools.java","status":"checked","reason":"C18 null operator进入既有IAE。"},
+        {"path":"spike/sp01c/src/main/java/com/example/spike/web/ChatController.java","status":"checked","reason":"仅批准system/集合工具替换，C20/C21a/C22未动。"},
+        {"path":"spike/sp01c/src/test/java/com/example/spike/tools/SpikeToolsTest.java","status":"checked","reason":"新增唯一nullOperatorThrowsUnsupported单方法，RED/GREEN及Surefire证据完整，无批量测试。"},
+        {"path":"spike/sp01d/src/main/java/com/example/spike/core/FrontendToolLoop.java","status":"checked","reason":"批准字符串/集合公共工具替换。"},
+        {"path":"spike/sp01d/src/main/java/com/example/spike/core/ResilientChatService.java","status":"checked","reason":"批准默认值/字符串工具替换，协议不变。"},
+        {"path":"spike/sp01d/src/main/java/com/example/spike/tools/SpikeTools.java","status":"checked","reason":"批准字符串工具替换。"},
+        {"path":"spike/sp01d/src/main/java/com/example/spike/tools/ToolExecutionLog.java","status":"checked","reason":"仅批准计数工具替换，P13-11拒绝项未动。"},
+        {"path":"spike/sp01d/src/main/java/com/example/spike/web/ChatController.java","status":"checked","reason":"批准空值工具替换，HTTP语义不变。"},
+        {"path":"spike/sp01d/src/main/java/com/example/spike/web/DevController.java","status":"checked","reason":"批准集合工具替换。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/ai/Sp02ToolCallingManager.java","status":"checked","reason":"批准字符串/集合工具替换。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/ai/SpikeEligibilityPredicate.java","status":"checked","reason":"批准字符串工具替换。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/core/ExplicitLoopRunner.java","status":"checked","reason":"批准空值/集合工具替换。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/core/RunRuntime.java","status":"checked","reason":"批准默认值工具替换。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/core/RunStore.java","status":"checked","reason":"批准集合/默认值工具替换，P13-22拒绝项未动。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/core/ToolCallExecutor.java","status":"checked","reason":"批准字符串工具替换。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/memory/MessageJsonCodec.java","status":"checked","reason":"批准空值工具替换。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/tools/SpikeTools.java","status":"checked","reason":"批准字符串工具替换。"},
+        {"path":"spike/sp02/src/main/java/com/example/spike/web/Sp02Controller.java","status":"checked","reason":"批准字符串工具替换，mode默认语义不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"仅JDK/Spring现有公开能力，无新增Commons/lodash或其他依赖。"},
+        "java-api-style": {"status":"checked","reason":"交付前对22个生产Java执行IDEA Reformat并复核增量，无废弃引用。"},
+        "logging-exception-safety": {"status":"checked","reason":"三项功能变化显式披露，其他异常/HTTP语义不变，无错误静音。"},
+        "toc-interaction": {"status":"not-affected","reason":"仅spike实验代码，无C端新提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"实验协议和默认all集合不变，仅C12明确入口校验变化。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或SSE解析。"},
+        "verification-review": {"status":"checked","reason":"双审通过，C3/C12/C18原始RED/GREEN证据齐全；其他运行边界NOT_RUN。"}
+      }
     }
   ]
 }

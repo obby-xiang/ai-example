@@ -1,5 +1,6 @@
 package com.example.spike.tools;
 
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.ai.tool.annotation.Tool;
@@ -28,7 +29,7 @@ public class SpikeTools {
                             @ToolParam(description = "运算符：add/subtract/multiply/divide") String operator,
                             @ToolParam(description = "右操作数") int b) {
         this.calculateCalls.incrementAndGet();
-        int result = switch (operator == null ? "" : operator) {
+        int result = switch (Objects.toString(operator, "")) {
             case "add" -> a + b;
             case "subtract" -> a - b;
             case "multiply" -> a * b;

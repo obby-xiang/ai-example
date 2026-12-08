@@ -22,6 +22,7 @@ import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -32,6 +33,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -155,7 +157,7 @@ public class ResilientChatService {
                     "maxAttempts", props.getStream().getMaxAttempts(),
                     "totalBudgetMs", props.getStream().getTotalBudget().toMillis()));
 
-            switch (strategy == null ? "guarded" : strategy) {
+            switch (Objects.requireNonNullElse(strategy, "guarded")) {
                 case "plain" -> runPlain(s, emitter, message, systemPrompt);
                 case "ref" -> runRef(s, emitter, message, systemPrompt, chatClient, "ref");
                 case "refbare" -> runRef(s, emitter, message, systemPrompt, bareChatClient, "refbare");
@@ -206,7 +208,7 @@ public class ResilientChatService {
         long t0 = System.currentTimeMillis();
         AtomicInteger upstreamSubs = new AtomicInteger();
         Prompt prompt = new Prompt(
-                List.of(new SystemMessage(sys == null || sys.isBlank() ? DEFAULT_SYSTEM : sys),
+                List.of(new SystemMessage(StringUtils.hasText(sys) ? sys : DEFAULT_SYSTEM),
                         new UserMessage(msg)),
                 modelOptions(s));
         try {
@@ -355,7 +357,7 @@ public class ResilientChatService {
 
     private ChatClient.ChatClientRequestSpec baseRequest(ChatClient client, Session s, String msg, String sys) {
         return client.prompt()
-                .system(sys == null || sys.isBlank() ? DEFAULT_SYSTEM : sys)
+                .system(StringUtils.hasText(sys) ? sys : DEFAULT_SYSTEM)
                 .user(msg)
                 .toolCallbacks(toolCallbacks)
                 .toolContext(Map.of("runId", s.runId, "sessionId", s.sessionId))
@@ -388,7 +390,7 @@ public class ResilientChatService {
             }
         }
         String delta = out.getText();
-        if (delta != null && !delta.isEmpty()) {
+        if (StringUtils.hasLength(delta)) {
             s.emittedAny = true;
             s.deltas.incrementAndGet();
             s.content.append(delta);
@@ -419,7 +421,7 @@ public class ResilientChatService {
     }
 
     private static String classify(String reason) {
-        String r = reason == null ? "" : reason;
+        String r = Objects.toString(reason, "");
         if (r.contains("Timeout") || r.contains("timeout")) {
             return "UPSTREAM_SILENT_TIMEOUT";
         }
@@ -556,7 +558,7 @@ public class ResilientChatService {
             m.put("cancelFlagValue", cancelled.get());
             m.put("refSubscriptions", refSubscriptions);
             m.put("toolExecutionsForRun", toolExecLog.all().stream()
-                    .filter(e -> runId.equals(e.get("runId"))).toList());
+                    .filter(e -> Objects.equals(runId, e.get("runId"))).toList());
             return m;
         }
     }

@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 官方 @Tool 注解工具（Schema 由 Spring AI 自动生成）。
@@ -59,7 +60,7 @@ public class SpikeTools {
 
         long start = System.currentTimeMillis();
         String runId = runId(toolContext);
-        boolean coop = cooperative == null || cooperative;
+        boolean coop = Objects.requireNonNullElse(cooperative, Boolean.TRUE);
         int slices = 0;
         beacon.enter(runId, "longTask", "seconds=" + seconds + ",cooperative=" + coop);
 
@@ -109,6 +110,6 @@ public class SpikeTools {
         }
         Map<String, Object> ctx = toolContext.getContext();
         Object v = ctx == null ? null : ctx.get("runId");
-        return v == null ? "unknown" : String.valueOf(v);
+        return Objects.toString(v, "unknown");
     }
 }

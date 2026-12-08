@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.util.CollectionUtils;
 
 /**
  * 挂起态的 Redis 外置存储（SP-02 的“外置”本体）。
@@ -216,7 +217,7 @@ public class RunStore {
     public List<Map<String, Object>> ledger(String runId) {
         List<String> raw = this.redis.opsForList().range(ledgerKey(runId), 0, -1);
         List<Map<String, Object>> out = new ArrayList<>();
-        if (raw == null) {
+        if (CollectionUtils.isEmpty(raw)) {
             return out;
         }
         for (String item : raw) {
@@ -269,7 +270,7 @@ public class RunStore {
     public List<Map<String, Object>> events(String runId) {
         List<String> raw = this.redis.opsForList().range(eventsKey(runId), 0, -1);
         List<Map<String, Object>> out = new ArrayList<>();
-        if (raw == null) {
+        if (CollectionUtils.isEmpty(raw)) {
             return out;
         }
         boolean verbose = log.isDebugEnabled() || log.isTraceEnabled();

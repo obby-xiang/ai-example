@@ -15,12 +15,14 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -98,8 +100,8 @@ public class FrontendToolLoop {
         String runId = "ftl-" + runSeq.incrementAndGet();
         Run r = new Run(runId, sessionId);
         runs.put(runId, r);
-        r.messages.add(new SystemMessage(systemPrompt == null || systemPrompt.isBlank()
-                ? "你必须调用工具来完成任务。回复使用中文。" : systemPrompt));
+        r.messages.add(new SystemMessage(StringUtils.hasText(systemPrompt)
+                ? systemPrompt : "你必须调用工具来完成任务。回复使用中文。"));
         r.messages.add(new UserMessage(message));
         callModel(r);
         Map<String, Object> out = state(runId);
@@ -247,7 +249,7 @@ public class FrontendToolLoop {
         out.put("submitted", new LinkedHashMap<>(r.submitted));
         out.put("submissions", new ArrayList<>(r.submissions));
         out.put("messageSequence", messageSeq(r));
-        out.put("toolExecLogForRun", execLog.all().stream().filter(e -> runId.equals(e.get("runId"))).toList());
+        out.put("toolExecLogForRun", execLog.all().stream().filter(e -> Objects.equals(runId, e.get("runId"))).toList());
         return out;
     }
 

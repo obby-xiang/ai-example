@@ -8,6 +8,7 @@ import java.util.Set;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.util.CollectionUtils;
 
 /**
  * 基于 Spring Data Redis 普通数据结构实现的官方 {@link ChatMemoryRepository} SPI 扩展（SP-01c）。
@@ -91,7 +92,7 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
     @Override
     public List<String> findConversationIds() {
         Set<String> stored = this.redis.opsForSet().members(CONVERSATION_IDS_KEY);
-        if (stored == null || stored.isEmpty()) {
+        if (CollectionUtils.isEmpty(stored)) {
             return List.of();
         }
         List<String> live = new ArrayList<>(stored.size());
@@ -112,7 +113,7 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
     @Override
     public List<Message> findByConversationId(String conversationId) {
         List<String> rawMessages = this.redis.opsForList().range(key(conversationId), 0, -1);
-        if (rawMessages == null || rawMessages.isEmpty()) {
+        if (CollectionUtils.isEmpty(rawMessages)) {
             return List.of();
         }
         return this.codec.deserializeAll(rawMessages);
@@ -122,7 +123,7 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
     public void saveAll(String conversationId, List<Message> messages) {
         String redisKey = key(conversationId);
         this.redis.delete(redisKey);
-        if (messages == null || messages.isEmpty()) {
+        if (CollectionUtils.isEmpty(messages)) {
             this.redis.opsForSet().remove(CONVERSATION_IDS_KEY, conversationId);
             return;
         }

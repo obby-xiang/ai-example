@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -45,7 +46,7 @@ public class SessionEvents {
         envelope.put("ts", OffsetDateTime.now().format(TS));
         envelope.put("sessionId", this.sessionId);
         envelope.put("event", event);
-        envelope.put("data", data == null ? Map.of() : data);
+        envelope.put("data", Objects.requireNonNullElse(data, Map.of()));
         this.timeline.add(envelope);
         return envelope;
     }
