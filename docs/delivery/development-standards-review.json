@@ -36368,6 +36368,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或JSON。"},
         "verification-review": {"status":"checked","reason":"双审通过、编译通过；新文案真实模型NOT_RUN，历史改判真实。"}
       }
+    },
+    {
+      "fingerprint": "sha256:94762ddff6e449f8cbb2652a105b30251da0ad344dfaf9de0fe38cf6e8a8a524",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核新租约原子推进fence：仅ACQUIRE_SCRIPT真正创建分支在epoch定稿后同脚本先SET fence=new epoch、再SET租约，fence与计数器同TTL；有效租约同主/他主命中不推号不写fence，takeoverPreCheck、renew/release和跨epoch续租不变。最终4文件含1生产+3测试，diff SHA-256=a651cf5f7156fffab6f423d2055f86bdacda1535f6c95d06a463206a947e1948，与最新主线交付分支一致；DeepSeek和K3终审APPROVED。单方法RED/GREEN及三回归、最终test-compile日志在<RUNTIME_LOG_DIR>/task6-acquire-fence/；旧E写门和fenced save被拒、新E+1可写、同主重入不推号均有证据。fence先写的失败关闭及24h计数器TTL经K3确认；真实Redis/Cluster和SET故障注入NOT_RUN。主线交付前对LeaseService执行IDEA Reformat。",
+      "reviewedAt": "2026-12-08T13:21:55+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控核对最新主线diff",
+      "specChanges": [
+        {"change":"新租约创建成功即在同脚本推进fence，而非等新owner首写。","reason":"新owner已取号未首写时旧owner仍可能通过写门。","impact":"旧epoch更早失败关闭，新epoch同值可写，同主重入不变；租约SET部分失败时宁可暂无新租约也不让旧owner续写。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java","status":"checked","reason":"仅ACQUIRE_SCRIPT创建分支及当前Javadoc，Java续租/释放算法和epoch TTL取值不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"复用既有Redis Lua三键同槽结构，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"LeaseService交付前执行IDEA Reformat并审查增量。"},
+        "logging-exception-safety": {"status":"checked","reason":"失败方向为拒写，不伪装新租约成功或掩盖旧owner写。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户提示或交互变化。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同脚本推进fence和租约，旧epoch拒写，新epoch允许，无跨槽变化。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或JSON。"},
+        "verification-review": {"status":"checked","reason":"双审通过、单点RED/GREEN及回归/编译日志齐全，真实故障注入NOT_RUN。"}
+      }
     }
   ]
 }

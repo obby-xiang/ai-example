@@ -1203,7 +1203,8 @@ public final class FakeLeaseRedis {
 	 */
 	/**
 	 * {@code -- LEASE_ACQUIRE}（<b>三键</b>：租约 / 计数器 / fence）：逐行复刻产品的自愈语义
-	 * （评审 N-1）—— 有效租约直返并补计数器、陈旧租约被 fence+1 替换、缺键按 0 处理。
+	 * （评审 N-1）—— 有效租约直返并补计数器（<b>不写 fence</b>）、陈旧租约被 fence+1 替换、
+	 * 缺键按 0 处理；<b>真正创建新租约时在同一同步块把 fence 推到新 epoch（与计数器同 TTL）</b>。
 	 */
 	private String acquireFenced(String key, String epochKey, String fenceKey, String owner, Duration ttl,
 			Duration epochTtl) {
@@ -1228,6 +1229,9 @@ public final class FakeLeaseRedis {
 			this.strings.put(epochKey, String.valueOf(epoch));
 		}
 		touchTtl(epochKey, epochTtl);
+		// 与生产脚本同序：先写 fence（与计数器同 TTL），再写租约；命中分支不写。
+		this.strings.put(fenceKey, String.valueOf(epoch));
+		touchTtl(fenceKey, epochTtl);
 		String value = epoch + "|" + owner;
 		this.strings.put(key, value);
 		touchTtl(key, ttl);

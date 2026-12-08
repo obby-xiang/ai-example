@@ -1,8 +1,10 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -61,9 +63,19 @@ class LeaseEpochPerRunTest {
 
 	private final RunStore storeB = new RunStore(this.fake.redis, this.properties, this.leasesB);
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void clusterOn() {
 		this.fake.enableClusterMode();
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	// ── I-1：迟到者不得用更小的号占租 ───────────────────────────────────────
@@ -84,18 +96,20 @@ class LeaseEpochPerRunTest {
 			.as("租约已过期 ⇒ 条件删除不命中（只为清掉进程内视图，等价于进程重启后的空视图）").isFalse();
 
 		// ③ A 的重试请求"还在路上"：脚本落地前，B 抢到更高号、写了 fence、随后也崩了（租约过期）
+		long[] fenceBeforeLate = new long[1];
 		this.fake.beforeAcquire = () -> {
 			this.storeB.tryAcquireRunLease(RUN_ID).orElseThrow();
 			this.storeB.save(snapshot(RunSnapshot.RUNNING));
 			this.fake.expireKey(this.storeB.runLeaseKey(RUN_ID));
+			fenceBeforeLate[0] = fence();
 		};
 		LeaseService.Lease late = this.storeA.acquireRunLease(RUN_ID).lease();
 
 		assertThat(late).as("键已被 B 的租约占过且已过期 ⇒ A 仍能抢到").isNotNull();
 		assertThat(late.epoch())
 			.as("迟到者不得用小于已落库 fence（%d）的 epoch（%d）占租：那会让这一轮永久写不进去",
-					fence(), late.epoch())
-			.isGreaterThan(fence());
+					fenceBeforeLate[0], late.epoch())
+			.isGreaterThan(fenceBeforeLate[0]);
 
 		// ④ 不再卡死：写回成功，fence 推进到 A 这一任
 		this.storeA.save(snapshot(RunSnapshot.RUNNING));
@@ -160,11 +174,13 @@ class LeaseEpochPerRunTest {
 		assertThat(this.fake.string(this.storeB.runLeaseEpochKey(RUN_ID))).isNull();
 
 		// ③ 新接管者抢租：号必须被抬到 fence 之上，而不是从 1 重来
+		long fenceBeforeTakeover = fence();
 		RunStore taker = newStore("inst-c");
 		LeaseService.Lease takeover = taker.tryAcquireRunLease(RUN_ID).orElseThrow();
 		assertThat(takeover.epoch())
 			.as("计数器先死 ⇒ 取号必须自愈到 fence+1（否则这一轮永久 500）")
-			.isGreaterThan(fence());
+			.isGreaterThan(fenceBeforeTakeover);
+		assertThat(fence()).as("新租约创建即把 fence 推到接管者的号").isEqualTo(takeover.epoch());
 		assertThat(this.fake.string(this.storeA.runLeaseEpochKey(RUN_ID)))
 			.as("计数器已按自愈结果写回").isEqualTo(String.valueOf(takeover.epoch()));
 
@@ -221,7 +237,9 @@ class LeaseEpochPerRunTest {
 		assertThat(lease.epoch()).isEqualTo(1L);
 		assertThat(this.fake.string(this.storeA.runLeaseEpochKey(RUN_ID))).isEqualTo("1");
 		assertThat(this.fake.string(this.storeA.fenceKey(RUN_ID)))
-			.as("取号不写 fence（fence 只由 save 推进）").isNull();
+			.as("缺键按 0 起，新租约创建即把 fence 推到 1").isEqualTo("1");
+		assertThat(this.fake.expiry(this.storeA.fenceKey(RUN_ID)))
+			.as("fence TTL 与计数器一致").isEqualTo(this.fake.expiry(this.storeA.runLeaseEpochKey(RUN_ID)));
 	}
 
 	// ── P-1：epoch == fence 是"可写的最小边界"，活租约不得被抢 ────────────────
@@ -307,6 +325,8 @@ class LeaseEpochPerRunTest {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId("session-" + RUN_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setStatus(status);
 		return snapshot;
 	}

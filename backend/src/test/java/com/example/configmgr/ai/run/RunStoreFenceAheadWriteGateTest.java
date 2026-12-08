@@ -127,6 +127,70 @@ class RunStoreFenceAheadWriteGateTest {
 		assertThat(this.storeA.lastIssuedSeq(RUN_ID)).isEqualTo(7L);
 	}
 
+	/**
+	 * <b>acquire 原子推 fence</b>：新租约创建成功的那一刻，旧 epoch 即被围栏。
+	 *
+	 * <p>旧行为只在旧主首写/新主 save 时才推进 fence；新主已取号但尚未首写的窗口里，旧主仍能
+	 * 通过写门。本用例把「取号与 fence 同一脚本步」钉死：旧 E 写门/fenced save 被拒，新 E+1
+	 * 可写，同主重入不推进。
+	 */
+	@Test
+	void newLeaseRaisesFenceAtomically() {
+		seed();
+		LeaseService.Lease oldOwner = this.storeA.tryAcquireRunLease(RUN_ID).orElseThrow();
+		RunSnapshot beforeTakeover = this.storeA.get(RUN_ID);
+		beforeTakeover.setStatus(RunSnapshot.SUSPENDED);
+		assertThat(this.storeA.isStatusSavedUnlessCancelled(beforeTakeover))
+			.as("旧主先写一次，建立 fence = E").isTrue();
+		assertThat(this.storeA.fenceEpoch(RUN_ID)).isEqualTo(oldOwner.epoch());
+
+		this.fake.dropKey(this.storeA.runLeaseKey(RUN_ID));
+		LeaseService.Lease newOwner = this.storeB.tryAcquireRunLease(RUN_ID).orElseThrow();
+		assertThat(newOwner.epoch()).as("新租约号 = E+1").isEqualTo(oldOwner.epoch() + 1);
+		assertThat(this.storeB.fenceEpoch(RUN_ID))
+			.as("创建新租约即把 fence 推到新 epoch").isEqualTo(newOwner.epoch());
+		assertThat(this.fake.expiry(this.storeB.fenceKey(RUN_ID)))
+			.as("fence TTL 与计数器 TTL 一致")
+			.isEqualTo(this.fake.expiry(this.storeB.runLeaseEpochKey(RUN_ID)));
+
+		assertThat(this.storeA.runLeaseAuthority(RUN_ID))
+			.as("旧主的进程内视图仍是 HELD（正是旧实现可继续写的窗口）")
+			.isEqualTo(LeaseService.LeaseAuthority.HELD);
+		assertThat(this.storeA.isWritePermitted(RUN_ID, "old epoch"))
+			.as("fence 已越过旧 epoch ⇒ 写门拒绝").isFalse();
+		RunSnapshot staleWrite = this.storeA.get(RUN_ID);
+		staleWrite.setStatus(RunSnapshot.RUNNING);
+		assertThat(this.storeA.isStatusSavedUnlessCancelled(staleWrite))
+			.as("旧 E 的 fenced save 被拒").isFalse();
+		assertThat(this.storeA.get(RUN_ID).getStatus())
+			.as("被拒写不得落库").isEqualTo(RunSnapshot.SUSPENDED);
+
+		RunSnapshot freshWrite = this.storeB.get(RUN_ID);
+		freshWrite.setStatus(RunSnapshot.RUNNING);
+		assertThat(this.storeB.isWritePermitted(RUN_ID, "new epoch"))
+			.as("新 E+1 在 fence 之内 ⇒ 可写").isTrue();
+		assertThat(this.storeB.isStatusSavedUnlessCancelled(freshWrite))
+			.as("新 E+1 的 fenced save 成功").isTrue();
+
+		LeaseService.Lease reentrant = this.storeB.tryAcquireRunLease(RUN_ID).orElseThrow();
+		LeaseService.Lease sameOwnerHit = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(), "inst-b")
+			.tryAcquireFenced(this.storeB.runLeaseKey(RUN_ID), this.storeB.fenceKey(RUN_ID),
+				this.properties.getLease().getTtl()).orElseThrow();
+		LeaseService.AcquireResult otherOwnerHit = new LeaseService(this.fake.redis, this.properties,
+				new FakeRenewScheduler(), "inst-c")
+			.acquireFenced(this.storeB.runLeaseKey(RUN_ID), this.storeB.fenceKey(RUN_ID),
+				this.properties.getLease().getTtl());
+		assertThat(reentrant.epoch()).as("同主重入不推进").isEqualTo(newOwner.epoch());
+		assertThat(sameOwnerHit.epoch()).as("有效租约脚本命中不推进").isEqualTo(newOwner.epoch());
+		assertThat(otherOwnerHit.outcome()).as("他主命中有效租约 ⇒ 只能看到占用")
+			.isEqualTo(LeaseService.AcquireOutcome.HELD_ELSEWHERE);
+		assertThat(otherOwnerHit.created()).isFalse();
+		assertThat(this.storeB.fenceEpoch(RUN_ID))
+			.as("重入/命中都不得推进 fence").isEqualTo(newOwner.epoch());
+		assertThat(this.fake.string(this.storeB.runLeaseEpochKey(RUN_ID)))
+			.as("重入/命中都不得改号").isEqualTo(String.valueOf(newOwner.epoch()));
+	}
+
 	@Test
 	void storeWithoutLeaseFacilityKeepsThePlainWritePath() {
 		// E3 红线：无租约设施（单测/降级装配）不读 fence、不拒写。
