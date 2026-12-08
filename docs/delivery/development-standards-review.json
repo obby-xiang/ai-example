@@ -37321,6 +37321,26 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，单it RED/GREEN与构建真实，真实浏览器回归待合并后DeepSeek执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:b0f5b6077dd11a019a2edfa574af9369be54abc301be464f6bc3053c1cefe8bb",
+      "status": "reviewed",
+      "reason": "R06仅将sessionExpiryPrompted及原注释从Pinia actions移入state，去重键、32条上限、清理、提示、不持久化均不变，不加防御掩盖。DeepSeek独立审查与K3终审APPROVED_FOR_MERGE；结构用例自然RED→GREEN，ALIVE/EXPIRED/PURGED/清理四项为移动前已绿的回归锁，typecheck/lint/build通过。真实浏览器devtools验证NOT_RUN。",
+      "reviewedAt": "2026-12-09T00:00:07+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293；K3.1 Pro agent-1640终审APPROVED_FOR_MERGE",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"过期提示去重数组移入state，原行为逻辑和注释不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"无新增依赖或工具方法变化。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Pinia状态归属调整，未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"消除devtools包装后filter/includes类型错误根因，无异常掩盖。"},
+        "toc-interaction": {"status":"checked","reason":"提示文案、去重与按页签内存态保持，不新增用户提示。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改Redis、TTL、协议或跨实例行为。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，结构RED/GREEN与构建真实，行为回归性质和浏览器NOT_RUN如实。"}
+      }
     }
   ]
 }

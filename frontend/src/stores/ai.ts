@@ -4920,6 +4920,8 @@ export const useAiStore = defineStore('ai', {
 
         /** 会话过期的本地展示状态（仅本页签；不持久化、不跨页签共享）。 */
         sessionExpiryState: 'unknown' as 'unknown' | 'alive' | 'expired' | 'purged',
+        /** 被动检查发现过期后的单条提示（本页签按会话去重；不持久化、不跨页签共享）。 */
+        sessionExpiryPrompted: [] as string[],
         /**
          * 快照恢复时**尚未呈现**的同批待决条目。
          *
@@ -13074,9 +13076,6 @@ export const useAiStore = defineStore('ai', {
                 clearNotice(this)
             }
         },
-
-        /** 被动检查发现过期后的单条提示（本页签按会话去重；不持久化、不跨页签共享）。 */
-        sessionExpiryPrompted: [] as string[],
 
         /** SSE 重连/重挂时补一次只读检查（过期只提示，不自动重置、不自动重发）。 */
         async checkSessionExpiryOnReconnect(): Promise<void> {
