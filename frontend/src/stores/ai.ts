@@ -13033,7 +13033,7 @@ export const useAiStore = defineStore('ai', {
             if (sessionId === '') {
                 return 'ALIVE'
             }
-            const probe = (aiApi as { sessionStatus?: (id: string) => Promise<'ALIVE' | 'EXPIRED' | 'PURGED'> })
+            const probe = (aiApi as { sessionStatus?: (id: string) => Promise<'ALIVE' | 'EXPIRED' | 'PURGED' | 'UNKNOWN'> })
                 .sessionStatus
             if (typeof probe !== 'function') {
                 return 'UNKNOWN'

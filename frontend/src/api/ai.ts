@@ -273,9 +273,23 @@ export const aiApi = {
 /** 会话权威状态（只读，不续 TTL）：EXPIRED/PURGED 需要用户显式新建，UNKNOWN 不得当作过期。 */
 export type SessionStatus = 'ALIVE' | 'EXPIRED' | 'PURGED'
 
-/** GET /api/ai/session/{sessionId}/status（只读投影；网络/服务异常向上抛，由调用方归为 UNKNOWN）。 */
-export function sessionStatus(sessionId: string): Promise<SessionStatus> {
-    return get<SessionStatus>(`/ai/session/${encodeURIComponent(sessionId)}/status`)
+/**
+ * GET /api/ai/session/{sessionId}/status（只读投影）。
+ *
+ * <p>
+ * 业务端点回 `{success,data:{state}}` 信封：先用 {@link unwrapApiData} 拆包，再只接受
+ * ALIVE/EXPIRED/PURGED 三态；非法/缺失一律 UNKNOWN（网络/服务异常照旧向上抛，由调用方归 UNKNOWN），
+ * 不把 503 或畸形响应当成过期。
+ */
+export function sessionStatus(sessionId: string): Promise<SessionStatus | 'UNKNOWN'> {
+    return get<unknown>(`/ai/session/${encodeURIComponent(sessionId)}/status`).then((body) => {
+        const data = unwrapApiData(body)
+        const state = isObjectLike(data) ? (data as { state?: unknown }).state : undefined
+        if (state === 'ALIVE' || state === 'EXPIRED' || state === 'PURGED') {
+            return state
+        }
+        return 'UNKNOWN'
+    })
 }
 
 /** R-163 T5：赞踩上报（rating ∈ 1/-1/0，0=取消；后端幂等 upsert）。 */
