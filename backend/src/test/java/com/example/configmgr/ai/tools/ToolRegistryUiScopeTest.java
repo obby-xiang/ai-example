@@ -2,17 +2,23 @@ package com.example.configmgr.ai.tools;
 
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 上传交接与已退役界面原语都不在 AI 注册面。
@@ -61,6 +67,58 @@ class ToolRegistryUiScopeTest {
             assertThat(toolRegistry.getMeta(retired)).as("%s 不得再有元数据", retired).isNull();
             assertThat(namesFor(withRegions)).as("%s 不得出现在任何披露集", retired).doesNotContain(retired);
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void uiRegionCountRequiresFinitePositiveNumber() {
+        Map<String, Object> nullValue = new LinkedHashMap<>();
+        nullValue.put("uiRegionCount", null);
+        List<AiContext> disabled = List.of(
+                AiContext.empty(),
+                AiContext.of("definitions", null, null, null, nullValue),
+                AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", "2")),
+                AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", 0)),
+                AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", -1)),
+                AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", Double.NaN)),
+                AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", Double.POSITIVE_INFINITY)));
+        for (AiContext context : disabled) {
+            assertThat(uiOn(context)).as("no UI regions: %s", context.getExtra()).isFalse();
+        }
+        assertThat(uiOn(AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", 1)))).isTrue();
+        assertThat(uiOn(AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", 2.5)))).isTrue();
+
+        String probeName = "probe.ui-tool";
+        ToolCallback callback = mock(ToolCallback.class);
+        ToolDefinition definition = mock(ToolDefinition.class);
+        when(definition.name()).thenReturn(probeName);
+        when(callback.getToolDefinition()).thenReturn(definition);
+        ToolMeta meta = new ToolMeta();
+        meta.setName(probeName);
+        meta.setScopePatterns(new String[]{"ui:on"});
+        Map<String, ToolCallback> callbacks =
+                (Map<String, ToolCallback>) ReflectionTestUtils.getField(toolRegistry, "callbackMap");
+        Map<String, ToolMeta> metas =
+                (Map<String, ToolMeta>) ReflectionTestUtils.getField(toolRegistry, "metaMap");
+        callbacks.put(probeName, callback);
+        metas.put(probeName, meta);
+        try {
+            AiContext withUi = AiContext.of("definitions", null, null, null, Map.of("uiRegionCount", 1));
+            AiContext withoutUi = AiContext.empty();
+            assertThat(namesFor(withUi)).contains(probeName);
+            assertThat(namesFor(withoutUi)).doesNotContain(probeName);
+            assertThat(toolRegistry.forContext(withUi)).contains(callback);
+            assertThat(toolRegistry.forContext(withoutUi)).doesNotContain(callback);
+            assertThat(toolRegistry.matchesContext(probeName, withUi)).isTrue();
+            assertThat(toolRegistry.matchesContext(probeName, withoutUi)).isFalse();
+        } finally {
+            callbacks.remove(probeName);
+            metas.remove(probeName);
+        }
+    }
+
+    private static boolean uiOn(AiContext context) {
+        return Boolean.TRUE.equals(ReflectionTestUtils.invokeMethod(ToolRegistry.class, "hasUiRegions", context));
     }
 
     private List<String> namesFor(AiContext context) {

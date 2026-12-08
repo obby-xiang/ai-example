@@ -1439,8 +1439,6 @@ function gateReceiptOfStatus(status: unknown): {
             return {decision: 'approved', status: 'running'}
         case 'EXECUTED':
             return {decision: 'approved', status: 'succeeded'}
-        case 'SUCCEEDED':
-            return {decision: 'approved', status: 'succeeded'}
         case 'REJECTED':
         case 'REJECTED_ARGUMENTS':
             return {decision: 'rejected', status: 'rejected'}
@@ -2309,9 +2307,9 @@ const START_JOB_SYNC: Readonly<Record<string, string>> = {
 /**
  * 页面同步 handler 的**失败**结局（失败回执必须可见，不得静默）。
  *
- * 页面 handler 的约定形态：成功回说明字符串 / 不返回值；失败回结构化
- * `{ ok: false, reason }`。这里只认结构化失败 —— 字符串一律视为成功（与
- * `utils/frontend-tools.ts#interpretHandlerOutcome` 的兼容解读同口径）。
+ * 页面 handler 的约定形态：成功回说明字符串；失败回结构化 `{ ok: false, reason }`。
+ * 本函数只认严格 `ok === false`：字符串、缺省与其它畸形形态均不产生失败回执（按“无失败”处理）。
+ * 通用执行器 `interpretHandlerOutcome` 对畸形形态落 `unknown`，两者不是同一口径，不得互相套用。
  *
  * @returns `{ reason }`（`reason === null` = 页面没给原因）；`null` = 成功
  */
@@ -4302,9 +4300,8 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
  * status 到 pendingCall 终态的唯一翻译层，漏一支就会被 handler 的兜底（置 null）吞成"卡片消失"。
  * 导出仅为批3③b D9 防漂移一致性锁（表驱动单测与 parts.ts#frontendResultStatus 对账）。
  *
- * 批3③b D9（R-141④）防漂移注记：与 parts.ts `frontendResultStatus` 的**唯一真实分叉 =
- * `SUCCEEDED`**（本表不收录、返回 null —— SUCCEEDED 非本响应体实发值；帧路表收录以覆盖
- * ConfirmGate#cancel 竞态）。实发交集七值两表同映射；`CANCELLED` 的 run-cancel 依据注释见下。
+ * 批3③b D9（R-141④）防漂移注记：旧 `SUCCEEDED` 已零生产者并删除映射，本表与
+ * parts.ts `frontendResultStatus` 在实发交集七值上同映射；`CANCELLED` 的 run-cancel 依据注释见下。
  * 契约增量（skipped）：`SKIPPED` 显式登记为 null —— 它不经本表的翻译语义（skipped 段只由
  * tool_result 早分支落；409 里见到 SKIPPED 时该段已终态、无待收敛投影），
  * 两表同返回 null ⇒ 不构成新分叉，见 case 内注。
@@ -14973,7 +14970,10 @@ export const useAiStore = defineStore('ai', {
                 requiresAction: false
             })
             deriveProjections(message)
-            if (execution.availability === 'degraded' || execution.availability === 'unavailable') {
+            // unknown 只保留内部结局（段 status/result 已落），不产生用户可见通知；
+            // failed/unavailable 等确定失败仍照常提示。
+            if (execution.outcome !== 'unknown'
+                && (execution.availability === 'degraded' || execution.availability === 'unavailable')) {
                 if (execution.userTextCode) {
                     setNotice(this, `ai.panel.toolResult.${execution.userTextCode}`, execution.userTextArgs)
                 } else {

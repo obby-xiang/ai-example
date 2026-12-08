@@ -94,8 +94,8 @@ public class ContextBuilder {
      * 两条消费面在这里就分开，而不是靠调用方自觉：
      * <ul>
      * <li><b>披露判定面</b> = {@code ToolRegistry#buildTags} 读 {@code AiContext.extra} ——
-     * 这张表里的键必须活到上下文里（否则闸门一丢，{@code ui:on} 恒见"缺失" ⇒ 恒 fail-open，
-     * 显式 0 永远收不窄披露面）；</li>
+     * 这张表里的键必须活到上下文里（否则闸门一丢，{@code ui:on} 恒见"缺失" ⇒ 不产标签；
+     * 缺失与显式 0 在新语义下同义，都不视为"有 UI"）；</li>
      * <li><b>模型载荷面</b> = {@link #buildContextMessage} 的 {@code extra} 段 —— 只渲染
      * {@link #ALLOWED_EXTRA_KEYS}，故本表里的键<b>结构上</b>进不了提示词（不是"记得别加"的约定）。</li>
      * </ul>

@@ -167,8 +167,9 @@ public class ContextFieldGate {
                 }
             } else if (ContextBuilder.TAG_ONLY_EXTRA_KEYS.contains(entry.getKey())) {
                 // 标签专用旁路（缺口 0）：这些键不进模型载荷（ContextBuilder 的载荷白名单不含它们），
-                // 但披露判定（ToolRegistry#buildTags）必须看得见 —— 在此丢弃等于 ui:on 恒失败开放。
-                // 只放行可解析的有限数值；其它形态按"缺失"处理（与旧客户端同形，不制造新的拒执面）。
+                // 但披露判定（ToolRegistry#buildTags）必须看得见 —— 在此丢弃等于 ui:on 恒不产标签
+                // （缺失不再 fail-open）。只放行可解析为有限数值的标量；ToolRegistry 仍只接受 Number，
+                // 字符串形态不会因此变成“有 UI”。其它形态按"缺失"处理（不制造新的拒执面）。
                 Object value = tagValue(entry.getValue());
                 if (value == null) {
                     dropped++;

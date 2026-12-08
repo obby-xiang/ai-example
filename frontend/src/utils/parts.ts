@@ -552,33 +552,30 @@ export function insertCompactionEvent(message: ChatMessage, event: CompactionEve
  * - `TIMEOUT`（`ConfirmGate#expire`，前端回执超时）；
  * - `REJECTED_ARGUMENTS`（`SpToolCallingManager#rejectFrontendArguments`，入参被闸门拒）。
  *
- * `SUCCEEDED` / `REJECTED` / `BLOCKED` 该帧型实测不发（分别走 FRONTEND_RESULT、
- * confirm_decision/tool_result、tool_result），此处一并同形映射：既与 store 侧
- * `frameStatusToPendingStatus`（stores/ai.ts）的穷举口径对齐，也覆盖 `ConfirmGate#cancel`
- * "发帧不受 PENDING 守卫"的竞态（条目已被他端落定时会带出已决状态）。
+ * `REJECTED` / `BLOCKED` 该帧型实测不发（分别走 confirm_decision/tool_result、tool_result），
+ * 此处一并同形映射：既与 store 侧 `frameStatusToPendingStatus`（stores/ai.ts）的穷举口径对齐，
+ * 也覆盖 `ConfirmGate#cancel` "发帧不受 PENDING 守卫"的竞态（条目已被他端落定时会带出已决状态）。
  *
  * 返回 null = 帧未给可翻译终态（status 缺失/未知），由调用方按真实失败（failed）兜底。
  *
  * 导出仅为批3③b D9 防漂移一致性锁（表驱动单测直译两表，见 frontend-tool-result-terminal.spec.ts）；
  * 生产调用点仍只有 applyFrameToParts 一处。
  *
- * 批3③b D9（R-141④）防漂移注记（**四对**，不得擅自"对齐"；第③对为 R-144 增表后补）：
- * ① 本表 vs `frameStatusToPendingStatus`（stores/ai.ts）——**唯一真实分叉 = `SUCCEEDED`**
- *   （本表收录：覆盖 ConfirmGate#cancel 竞态带出的已决值；响应体表不翻译 ⇒ null。实发交集
+ * 批3③b D9（R-141④）防漂移注记（**三对**）：
+ * ① 本表 vs `frameStatusToPendingStatus`（stores/ai.ts）——实发交集
  *   FRONTEND_RESULT/FRONTEND_CANCELLED/CANCELLED/TIMEOUT/REJECTED_ARGUMENTS/REJECTED/BLOCKED
- *   两表同映射）；台账原"后者缺 CANCELLED 依据注释"系误述（ai.ts:347-349 注释实存）。
+ *   两表同映射；旧 `SUCCEEDED` 已零生产者并删除；
  * ② 段侧终态枚举 `localTerminal`（本文件 `frontend_tool_result` case 内）vs store 侧 `isFrameDecidedPendingStatus`
  *   （ai.ts）——同 8 态（succeeded/rejected/blocked/expired/cancelled/unknown/failed/skipped）、
  *   **无共享常量**（parts.ts 不依赖 store 的纯函数层约束），漂移由 D9 表驱动一致性锁兜底。
  * ③ 本表 + `historyToolCallStatus`（下方，R-144 history 载荷面单表）——分叉逐条见
- *   `historyToolCallStatus` 头注（EXECUTED / APPROVED→running·PENDING→pending / DONE / 不收录 SUCCEEDED 四条），
+ *   `historyToolCallStatus` 头注（EXECUTED / APPROVED→running·PENDING→pending / DONE 三条），
  *   有意分叉、禁对齐；两表实发交集（FRONTEND_RESULT/FRONTEND_CANCELLED/CANCELLED/TIMEOUT/
  *   REJECTED_ARGUMENTS/REJECTED/BLOCKED）同映射，漂移由 D9 表驱动一致性锁兜底。
  */
 export function frontendResultStatus(status: unknown): ToolRunStatus | null {
   switch (status) {
     case 'FRONTEND_RESULT':
-    case 'SUCCEEDED':
       return 'succeeded'
     case 'FRONTEND_CANCELLED':
     case 'CANCELLED':
@@ -637,7 +634,7 @@ export function isSystemRejectPhantom(name: unknown, code?: string | null): bool
  *    与 confirm_decision 的实时形状一致，执行终态仍由 outcome / 后续结果恢复；
  *    `frontendResultStatus` 对这两码返回 null —— 响应面它们瞬态不存在，历史面是合法兜底态；
  * ③ `DONE → succeeded`（快照态兜底落点；帧/响应面无此码）；
- * ④ 本表**不收录** `SUCCEEDED`（后端 10 码无此值，旧载荷兜底不走本表）。
+ * 旧 `SUCCEEDED` / `SHEET_DISABLED` 已零生产者并删除映射，不保留旧协议兼容。
  * `FRONTEND_RESULT → succeeded` 为**定稿修正**（已回灌结果即成功终码，非瞬态）——
  * 与 `frontendResultStatus` 同映射，非分叉。
  * 契约增量：`SKIPPED → skipped`（上游失败导致未执行；历史载荷通道的 status 实发值）。
@@ -664,8 +661,6 @@ export function historyToolCallStatus(status: unknown): ToolRunStatus | null {
     case 'SKIPPED':
       return 'skipped'
     case 'PRECHECK_FAILED':
-    case 'SHEET_DISABLED':
-      // 表格开关关掉的终态（治理批）：缺这条映射会让刷新后的段落成 unknown 占位
       return 'failed'
     case 'APPROVED':
       return 'running'

@@ -1461,7 +1461,6 @@ import {
   isBusinessCardDefaultExpanded,
   businessCardStatusTone,
   hasUnknownReviewRequirement,
-  isUnknownUnrecoverable,
   type BusinessCardFamily,
   type BusinessCardTone
 } from '@/components/AiPanel/cardPresentation'
@@ -3651,10 +3650,9 @@ function shouldShowToolPart(part: ToolPart): boolean {
   if (part.status === 'skipped') {
     return part.decision !== undefined || part.requiresAction
   }
-  const recoveryText = `${part.userTextCode ?? ''}\n${part.reason ?? ''}\n${part.result ?? ''}`
   return part.status !== 'blocked'
       || part.decision !== undefined
-      || !recoveryText.includes('TOOL_ALREADY_CLAIMED')
+      || part.userTextCode !== 'TOOL_ALREADY_CLAIMED'
 }
 
 /** blocksOf 与 messageMemo 共用有界 LRU；仅在 parts 引用或逐段签名变化时重新分块。 */
@@ -4261,8 +4259,9 @@ function cardStatusLabel(part: ToolPart): string {
   if (uploadStatus) {
     return t(`ai.uploadHandoff.status.${uploadStatus}`)
   }
-  if (cardPresentationStatusKey(part) === 'unknown' && isUnknownUnrecoverable(part)) {
-    return t('ai.card.status.unrecoverable')
+  if (cardPresentationStatusKey(part) === 'unknown') {
+    // 结局未知保留在 part.status 供模型/排障使用；卡面不显示未知状态标签或额外提示。
+    return ''
   }
   return cardStatusView(part).label
 }
