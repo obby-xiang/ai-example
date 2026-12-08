@@ -22,6 +22,7 @@
 
 import type {ConfigField, FieldType} from './definition'
 import {parseFieldOptions} from './definition'
+import {compact, find, isEmpty, isNil} from 'lodash'
 
 /**
  * 操作符白名单（ConditionEvaluator.matchesOp 的 case 全量，含 LIKE）。
@@ -237,8 +238,8 @@ function expandFields(model: ConditionDraftModel): {
             // 表单以逗号串承载多选（`ConditionForm` 的 placeholder 同口径），但后端 IN 的口径是
             // **数组**（`ConditionEvaluator.matchesOp` 的 List 分支）：压成单个字符串会退化成
             // "整串等于行值"（几乎必不命中）。这里拆回数组，空列表仍判非法（不得静默变全量）。
-            const values = draft.value.split(',').map((item) => item.trim()).filter((item) => item !== '')
-            if (values.length === 0) {
+            const values = compact(draft.value.split(',').map((item) => item.trim()))
+            if (isEmpty(values)) {
                 issues.push({fieldCode, operator, code: 'EMPTY_IN', value: ''})
                 continue
             }
@@ -280,11 +281,11 @@ export function buildConditionOutcome(model: ConditionDraftModel): ConditionBuil
         return {status: 'invalid', condition: null, issues}
     }
     const condition: FieldQueryCondition = {}
-    const scopeKeys = model.scopeKeys.map((key) => key.trim()).filter((key) => key !== '')
-    if (scopeKeys.length > 0) {
+    const scopeKeys = compact(model.scopeKeys.map((key) => key.trim()))
+    if (!isEmpty(scopeKeys)) {
         condition.scopeKeys = scopeKeys
     }
-    if (conditions.length > 0) {
+    if (!isEmpty(conditions)) {
         condition.fields = conditions
     }
     return condition.scopeKeys || condition.fields
@@ -376,8 +377,7 @@ export function isConditionEmpty(condition: FieldQueryCondition | null | undefin
     if (!condition) {
         return true
     }
-    return (!condition.scopeKeys || condition.scopeKeys.length === 0)
-        && (!condition.fields || condition.fields.length === 0)
+    return isEmpty(condition.scopeKeys) && isEmpty(condition.fields)
 }
 
 /** 条件 JSON 字符串（数据浏览等 conditions 入参）。 */
@@ -474,7 +474,7 @@ export function conditionSummaryView(condition: FieldQueryCondition | null | und
         operator: field.operator,
         values: Array.isArray(field.value)
             ? field.value.map((item) => String(item))
-            : field.value === undefined || field.value === null
+            : isNil(field.value)
                 ? []
                 : [String(field.value)]
     }))
@@ -511,7 +511,7 @@ export function conditionSummaryText(view: ConditionSummaryView, t: ConditionTra
         // 空串值（`EQ ""` / 多值里的空项）不参与展示：否则 `"{field} {op} {value}"` 会留一个
         // 尾随空格（并让"没有值"看起来像"值为空"）。全空 ⇒ 走无值词条。
         const shown = field.values.filter((value) => value !== '')
-        if (shown.length === 0) {
+        if (isEmpty(shown)) {
             clauses.push(t('conditions.field', {field: field.fieldCode, op: operator}))
             continue
         }
@@ -528,12 +528,12 @@ export function conditionSummaryText(view: ConditionSummaryView, t: ConditionTra
 
 /** 行数据按定义字段做中文标签展示（数据浏览页表头）。 */
 export function displayFieldValue(field: ConfigField, value: unknown): string {
-    if (value === null || value === undefined) {
+    if (isNil(value)) {
         return ''
     }
     if (field.fieldType === 'ENUM') {
         const options = parseFieldOptions(field)
-        const hit = options.find((option) => option.value === String(value))
+        const hit = find(options, (option) => option.value === String(value))
         return hit ? hit.label : String(value)
     }
     if (field.fieldType === 'BOOLEAN') {

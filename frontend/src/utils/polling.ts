@@ -1,4 +1,5 @@
 import { logCaughtError } from '@/utils/log-caught-error'
+import { isFunction } from 'lodash'
 /**
  * 轮询治理：**单节奏**可见性纪律定时器封装。
  *
@@ -119,7 +120,7 @@ export function createPollingController(options: PollingControllerOptions): Poll
       return
     }
     const pending = result as Promise<void> | undefined
-    if (pending !== undefined && typeof pending.then === 'function') {
+    if (pending !== undefined && isFunction(pending.then)) {
       // 两侧都按"本次结束"处理：tick 路径不产生未捕获 rejection（run 的错误由 run 自己的出口承担）。
       pending.then(settleRun, settleRun)
       return

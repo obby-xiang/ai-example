@@ -36026,6 +36026,37 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审通过、13单it和构建通过，基线红与真实环境NOT_RUN如实保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:eef3cdfedf9803c2b3a834961b42f3cc013e636a50b4246debe29379446a2857",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核P11 G1-G5：12个前端生产文件76个批准点复用lodash集合、类型和空值能力，draftContentEqual、boxed name/status/stack、原生some/filter等REJECT均未触碰；新增3个单it表征测试。当前交付分支15文件、147/−96，与已审查源文件和测试内容一致，DeepSeek/K3均APPROVED，无功能逻辑变化。各focused单it逐条通过，lint/build EXIT=0；a11首屏摘要用例为基线陈旧testid红灯，display-text无直测缺口已披露，全量/E2E/真实浏览器NOT_RUN。差集测试纠正K3示例算术而未改产品迎合；无新增依赖，前端未用IDEA。",
+      "reviewedAt": "2026-12-08T12:33:07+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控核对最新主线暂存diff",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/components/wizard/ConditionForm.vue","status":"checked","reason":"trim字符串compact和真实数组判空，IN重复与外部校验不变。"},
+        {"path":"frontend/src/types/condition.ts","status":"checked","reason":"批准集合/判空工具替换，draftContentEqual保持JSON.stringify。"},
+        {"path":"frontend/src/types/data.ts","status":"checked","reason":"JSON根对象isPlainObject，数组/null/原始值拒绝不变。"},
+        {"path":"frontend/src/types/form-schema.ts","status":"checked","reason":"JSON形状/字符串/重复检测工具化，0/false/对象已填语义不变。"},
+        {"path":"frontend/src/utils/definition-codes.ts","status":"checked","reason":"difference/uniq保持左侧重复与顺序，错误文案不变。"},
+        {"path":"frontend/src/utils/display-text.ts","status":"checked","reason":"JSON域类型工具替换，协议fallback和白名单不变，无直测缺口披露。"},
+        {"path":"frontend/src/utils/log-caught-error.ts","status":"checked","reason":"仅:28 isObjectLike，boxed name/status/stack原生typeof保留。"},
+        {"path":"frontend/src/utils/polling.ts","status":"checked","reason":"仅then函数判断工具化，undefined/null差别不变。"},
+        {"path":"frontend/src/utils/publish-mode.ts","status":"checked","reason":"null/字符串判断工具化，白名单和fail-closed不变。"},
+        {"path":"frontend/src/utils/resultview.ts","status":"checked","reason":"批准JSON视图工具替换，RFC6901/fallback/数组行不变。"},
+        {"path":"frontend/src/utils/wizard-drafts.ts","status":"checked","reason":"storage/JSON工具替换，taskId和异常出口不变。"},
+        {"path":"frontend/src/utils/workspace-owner.ts","status":"checked","reason":"来源优先级与JSON解析不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有lodash，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"TS/Vue保持现有格式，前端未用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"错误投影/脱敏和失败出口不变。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案或交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改API、状态机或Redis。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审通过、单it与构建通过；基线红和覆盖缺口如实保留。"}
+      }
     }
   ]
 }

@@ -1,3 +1,4 @@
+import {isPlainObject} from 'lodash'
 import {logCaughtError} from '@/utils/log-caught-error'
 /**
  * 数据面契约（已发布行 / 导入暂存行）。
@@ -62,7 +63,7 @@ export const EMPTY_ROW_DATA: Readonly<Record<string, unknown>> = Object.freeze({
 export function parseRowData(row: Pick<ConfigDataRow | ConfigStagingRow, 'dataJson'>): Readonly<Record<string, unknown>> {
     try {
         const parsed: unknown = JSON.parse(row.dataJson)
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (isPlainObject(parsed)) {
             return parsed as Record<string, unknown>
         }
         return EMPTY_ROW_DATA

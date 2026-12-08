@@ -6,7 +6,7 @@
       `aria-live="polite"` 让读屏与模型都能读到"为什么不行"，不再只有一闪而过的 ElMessage。
     -->
     <div
-        v-if="issues.length > 0 || props.error"
+        v-if="!isEmpty(issues) || props.error"
         role="alert"
         aria-live="polite"
         class="mb-2 rounded-[6px] border border-[#f56c6c] bg-[#fef0f0] px-3 py-2 text-xs leading-5 text-[#f56c6c]"
@@ -145,7 +145,7 @@
       <el-button
           size="small"
           :icon="Plus"
-          :disabled="props.disabled || fields.length === 0"
+          :disabled="props.disabled || isEmpty(fields)"
           @click="addRow"
       >{{ t('wizard.condition.add') }}
       </el-button>
@@ -165,7 +165,7 @@ import {useI18n} from 'vue-i18n'
  * - 取值为空即视为"该字段未填 → 不提交"（EMPTY/NOT_EMPTY 例外，本就不带值）。
  */
 import {computed, ref, watch} from 'vue'
-import {head} from 'lodash'
+import {compact, head, isEmpty} from 'lodash'
 import {Delete, Plus} from '@element-plus/icons-vue'
 import {
   buildFieldConditions,
@@ -280,12 +280,12 @@ function isMultiValueOperator(operator: DraftOperator): boolean {
 
 /** 草案里的 `value` 对 `IN` 是逗号串（后端按字符串比较的承载约定），多选控件在此双向转换。 */
 function multiValuesOf(row: DraftRow): string[] {
-  return row.value.split(',').map((item) => item.trim()).filter((item) => item !== '')
+  return compact(row.value.split(',').map((item) => item.trim()))
 }
 
 function setMultiValues(row: DraftRow, values: unknown): void {
   const list = Array.isArray(values) ? values.map((item) => String(item)) : String(values ?? '').split(',')
-  row.value = list.map((item) => item.trim()).filter((item) => item !== '').join(',')
+  row.value = compact(list.map((item) => item.trim())).join(',')
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { AiRunCurrentContext, AiRunCurrentEntry, ToolPart } from '@/types/ai'
 import { toTaskIdText } from '@/utils/task-id'
+import { isEmpty, isNil, isString } from 'lodash'
 
 export interface WorkspaceOwnerEvidence {
   known: boolean
@@ -15,7 +16,7 @@ interface PendingOwnerEvidence {
 }
 
 function pendingTaskId(candidate: PendingOwnerEvidence | null | undefined): string | null {
-  if (!candidate) {
+  if (isNil(candidate)) {
     return null
   }
   const direct = toTaskIdText(candidate.preflight?.target?.taskId) ?? toTaskIdText(candidate.target?.taskId)
@@ -23,7 +24,7 @@ function pendingTaskId(candidate: PendingOwnerEvidence | null | undefined): stri
     return direct
   }
   const raw = candidate.arguments ?? candidate.args
-  if (typeof raw === 'string' && raw.trim() !== '') {
+  if (isString(raw) && !isEmpty(raw.trim())) {
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>
       return toTaskIdText(parsed.taskId) ?? toTaskIdText(parsed.draftTaskId)

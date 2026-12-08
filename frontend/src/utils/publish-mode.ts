@@ -16,6 +16,7 @@ import { tasksApi } from '@/api/tasks'
 import type { ImportMode } from '@/types/task'
 import { translate } from '@/composables/useCopy'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { isNil, isString } from 'lodash'
 
 export type PublishModeResolution =
   | { ok: true; mode: ImportMode }
@@ -29,11 +30,11 @@ export type PublishModeResolution =
  * `reason` 仅供中文模型回执，`displayReason` 仅供用户界面。
  */
 export function parsePublishMode(settingsJson: string | null | undefined): PublishModeResolution {
-  if (settingsJson === null || settingsJson === undefined) {
+  if (isNil(settingsJson)) {
     return { ok: true, mode: 'MERGE' }
   }
   // API 契约破坏时（数字/对象等）不得 TypeError 直穿到点击路径：明确 fail-closed。
-  if (typeof settingsJson !== 'string') {
+  if (!isString(settingsJson)) {
     return {
       ok: false,
       reason: '任务设置格式无效',
@@ -48,7 +49,7 @@ export function parsePublishMode(settingsJson: string | null | undefined): Publi
     const raw = parsed?.importMode
     return {
       ok: true,
-      mode: typeof raw === 'string' && raw.toUpperCase() === 'REPLACE' ? 'REPLACE' : 'MERGE'
+      mode: isString(raw) && raw.toUpperCase() === 'REPLACE' ? 'REPLACE' : 'MERGE'
     }
   } catch (error) {
     logCaughtError(error, 'utils/publish-mode.ts:47')

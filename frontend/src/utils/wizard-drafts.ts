@@ -16,6 +16,7 @@
 
 import { currentAiIdentity, identityFingerprint } from '@/utils/ai-identity'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { isEmpty, isNumber, isPlainObject, isString } from 'lodash'
 
 export const WIZARD_DRAFT_PREFIX = 'cm.wizard.draft.'
 
@@ -103,11 +104,11 @@ export function loadWizardDraft<T>(
   }
   try {
     const raw = target.getItem(key)
-    if (!raw) {
+    if (!isString(raw) || isEmpty(raw)) {
       return null
     }
     const parsed: unknown = JSON.parse(raw)
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isPlainObject(parsed)) {
       return null
     }
     const envelope = parsed as Partial<WizardDraftEnvelope<T>>
@@ -116,7 +117,7 @@ export function loadWizardDraft<T>(
     }
     return {
       taskId,
-      at: typeof envelope.at === 'number' ? envelope.at : 0,
+      at: isNumber(envelope.at) ? envelope.at : 0,
       value: envelope.value as T,
       revision: envelope.revision ?? null,
       fingerprint: envelope.fingerprint ?? null
