@@ -11,63 +11,66 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class Gate<T> {
 
-	private final String toolCallId;
+    private final String toolCallId;
 
-	private final String toolName;
+    private final String toolName;
 
-	private final CountDownLatch latch = new CountDownLatch(1);
+    private final CountDownLatch latch = new CountDownLatch(1);
 
-	private final AtomicReference<T> value = new AtomicReference<>();
+    private final AtomicReference<T> value = new AtomicReference<>();
 
-	private final long createdAt = System.currentTimeMillis();
+    private final long createdAt = System.currentTimeMillis();
 
-	private volatile long releasedAt;
+    private volatile long releasedAt;
 
-	public Gate(String toolCallId, String toolName) {
-		this.toolCallId = toolCallId;
-		this.toolName = toolName;
-	}
+    public Gate(String toolCallId, String toolName) {
+        this.toolCallId = toolCallId;
+        this.toolName = toolName;
+    }
 
-	public String toolCallId() {
-		return this.toolCallId;
-	}
+    public String toolCallId() {
+        return this.toolCallId;
+    }
 
-	public String toolName() {
-		return this.toolName;
-	}
+    public String toolName() {
+        return this.toolName;
+    }
 
-	/** 阻塞等待：返回 null 表示超时（调用方按各自语义处理）。 */
-	public T await(int seconds) {
-		try {
-			if (!this.latch.await(seconds, TimeUnit.SECONDS)) {
-				return null;
-			}
-		}
-		catch (InterruptedException ex) {
-			Thread.currentThread().interrupt();
-			return null;
-		}
-		return this.value.get();
-	}
+    /**
+     * 阻塞等待：返回 null 表示超时（调用方按各自语义处理）。
+     */
+    public T await(int seconds) {
+        try {
+            if (!this.latch.await(seconds, TimeUnit.SECONDS)) {
+                return null;
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        return this.value.get();
+    }
 
-	/** 释放门；重复调用返回 false。 */
-	public boolean complete(T result) {
-		if (this.latch.getCount() == 0L) {
-			return false;
-		}
-		this.value.set(result);
-		this.releasedAt = System.currentTimeMillis();
-		this.latch.countDown();
-		return true;
-	}
+    /**
+     * 释放门；重复调用返回 false。
+     */
+    public boolean complete(T result) {
+        if (this.latch.getCount() == 0L) {
+            return false;
+        }
+        this.value.set(result);
+        this.releasedAt = System.currentTimeMillis();
+        this.latch.countDown();
+        return true;
+    }
 
-	public boolean isDone() {
-		return this.latch.getCount() == 0L;
-	}
+    public boolean isDone() {
+        return this.latch.getCount() == 0L;
+    }
 
-	public long waitedMs() {
-		long end = this.releasedAt == 0L ? System.currentTimeMillis() : this.releasedAt;
-		return end - this.createdAt;
-	}
+    public long waitedMs() {
+        long end = this.releasedAt == 0L ? System.currentTimeMillis() : this.releasedAt;
+        return end - this.createdAt;
+    }
 
 }

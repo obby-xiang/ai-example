@@ -34947,6 +34947,106 @@
           "reason": "DeepSeek 与 K3 均 APPROVED；批准差异 28dca342 逐字节应用；v3 口径与脚本常量/规范 §9.1 一致；check-docs/CI/测试/构建/历史原始证据 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:135008bef0a6d1c0e9d3f90d5d505623794e6b15aa9b064e74e2af522612fb77",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D11 的 12 个 spike Java 文件：批准差异 3cc71fdc 仅行首 Tab→4 空格（12 文件/+1016−1016，git diff -w 为空），应用后逐字节一致；随后按交付要求对这 12 个文件执行 IDEA Reformat，产生额外纯格式变化——Javadoc 单行注释展开为标准块（新增行首 *）、多处 } 与 catch/finally 合并到同一行、方法参数与链式调用续行对齐、import 分组空行移除；未改任何代码 token、字符串、注释文字内容、import 集合或行数语义。核对：SpikeController.SYSTEM_PROMPT 文本块（内容行与结束定界符 12 空格前缀）格式化前后逐字节相同，文本块运行时字符串语义不变；12 文件全部无 Tab；git diff -w 的剩余差异仅为上述注释/换行布局；git diff --check 干净；最终暂存 12 文件/+1040−1022、16 hunks（相对批准 +1016−1016/12 hunks 的增量即 Reformat 布局变化），未复用批准指纹。冻结项：SpikeConfig 的 ObjectMapper Bean 注入、SessionState 的 static ThreadLocal、SpikeController 的 Thread.sleep(500) 收流、spikeExecutor 线程池均未改，风险未关闭；pom/application.yml/三个验证抓包脱敏脚本与 ConfirmDecision 零 diff；本批未改产品代码。验证：在 spike/sp01ab 执行离线 IDEA Maven -o -q -DskipTests package，EXIT=0，jar 生成于 08:11:22（仅编译/打包证据）。证据边界：真实模型/SSE/sp01ab 启动/验证脚本/证据 JSON 逐字节/文本块运行时字符串/池化线程与 sleep 时序均 NOT_RUN；离线 package 不外推为 spike 行为通过。",
+      "reviewedAt": "2026-12-08T08:11:29+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-scripts-d11）；独立复审：DeepSeek APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk/token 复核 + IDEA Reformat + 离线 package",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/SpikeApplication.java",
+          "status": "checked",
+          "reason": "仅缩进与 Reformat 布局；无逻辑/字符串/import 变化，无 Tab。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/ai/SpikeToolCallingManager.java",
+          "status": "checked",
+          "reason": "Tab→空格、参数/链式续行对齐、}/catch 合并与 Javadoc 展开；ObjectMapper 解析、官方委托与门控逻辑逐字未变。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/bus/EventHub.java",
+          "status": "checked",
+          "reason": "仅缩进与 import 空行；CHM 会话表与接口未变。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/bus/Heartbeat.java",
+          "status": "checked",
+          "reason": "仅缩进与 import 空行；心跳调度与挂起类型输出未变。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/bus/SessionEvents.java",
+          "status": "checked",
+          "reason": "Tab→空格、}/catch 合并与 Javadoc 展开；timeline/SSE 扇出/seq 逻辑未变。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/config/SpikeConfig.java",
+          "status": "checked",
+          "reason": "仅缩进与 import 空行；ObjectMapper 注入与线程池 Bean 接线未改，风险 FROZEN。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/config/SpikeProperties.java",
+          "status": "checked",
+          "reason": "仅缩进；三个超时/心跳字段与 getter/setter 未变。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/hitl/Gate.java",
+          "status": "checked",
+          "reason": "Tab→空格、}/catch 合并与 Javadoc 展开；latch/超时/重复 complete 语义未变。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/hitl/SessionState.java",
+          "status": "checked",
+          "reason": "仅缩进与 Javadoc 展开；static ThreadLocal 与计数器未改，风险 FROZEN。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/tools/SpikeTools.java",
+          "status": "checked",
+          "reason": "Tab→空格、参数对齐与类 Javadoc 续行缩进；三类工具/桩标记/计数器未变。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/tools/ToolRegistry.java",
+          "status": "checked",
+          "reason": "Tab→空格与枚举 Javadoc 展开；工具分类/枚举值未变。"
+        },
+        {
+          "path": "spike/sp01ab/src/main/java/com/example/spike/web/SpikeController.java",
+          "status": "checked",
+          "reason": "Tab→空格、响应式链缩进、}/catch/finally 合并与 Javadoc 展开；SYSTEM_PROMPT 文本块格式化前后逐字节相同，Thread.sleep(500)/SSE/端点逻辑未改，sleep 风险 FROZEN。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅格式变化，未新增/升级依赖或改 pom。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "12 个 Java 文件 Tab→空格并经 IDEA Reformat 布局统一；无 Tab；代码 token、import 集合、方法签名与行数语义未变；Javadoc 为多行块。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常类型/出口或错误文案；仅 }/catch 行合并的格式变化。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端 UI、文案或 API/JSON 契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/SSE/线程池参数或运行时并发配置；ThreadLocal/sleep/线程池风险保持 FROZEN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "SYSTEM_PROMPT 文本块内容行与结束定界符前缀格式化前后逐字节相同，最小公共缩进剥离结果不变；未改流式分帧逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均 APPROVED；批准差异逐字节应用；Reformat 增量经逐 hunk/token 核对为纯布局；离线 package EXIT=0；真实模型/SSE/JSON/池化线程 NOT_RUN。"
+        }
+      }
     }
   ]
 }

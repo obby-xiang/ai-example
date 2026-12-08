@@ -5,7 +5,6 @@ import com.example.spike.bus.EventHub;
 import com.example.spike.tools.SpikeTools;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.observation.ObservationRegistry;
-
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatProperties;
 import org.springframework.ai.model.tool.ToolCallingManager;
@@ -34,59 +33,59 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 @EnableConfigurationProperties(SpikeProperties.class)
 public class SpikeConfig {
 
-	@Bean
-	public SpikeTools spikeTools() {
-		return new SpikeTools();
-	}
+    @Bean
+    public SpikeTools spikeTools() {
+        return new SpikeTools();
+    }
 
-	@Bean
-	public ToolCallback[] spikeToolCallbacks(SpikeTools tools) {
-		return MethodToolCallbackProvider.builder().toolObjects(tools).build().getToolCallbacks();
-	}
+    @Bean
+    public ToolCallback[] spikeToolCallbacks(SpikeTools tools) {
+        return MethodToolCallbackProvider.builder().toolObjects(tools).build().getToolCallbacks();
+    }
 
-	@Bean
-	public SpikeToolCallingManager spikeToolCallingManager(ToolCallbackResolver toolCallbackResolver,
-			ToolExecutionExceptionProcessor exceptionProcessor, ObjectProvider<ObservationRegistry> observationRegistry,
-			EventHub hub, SpikeProperties properties, ObjectMapper mapper) {
-		ToolCallingManager delegate = ToolCallingManager.builder()
-			.toolCallbackResolver(toolCallbackResolver)
-			.toolExecutionExceptionProcessor(exceptionProcessor)
-			.observationRegistry(observationRegistry.getIfAvailable(() -> ObservationRegistry.NOOP))
-			.build();
-		return new SpikeToolCallingManager(delegate, hub, properties, mapper);
-	}
+    @Bean
+    public SpikeToolCallingManager spikeToolCallingManager(ToolCallbackResolver toolCallbackResolver,
+                                                           ToolExecutionExceptionProcessor exceptionProcessor, ObjectProvider<ObservationRegistry> observationRegistry,
+                                                           EventHub hub, SpikeProperties properties, ObjectMapper mapper) {
+        ToolCallingManager delegate = ToolCallingManager.builder()
+                .toolCallbackResolver(toolCallbackResolver)
+                .toolExecutionExceptionProcessor(exceptionProcessor)
+                .observationRegistry(observationRegistry.getIfAvailable(() -> ObservationRegistry.NOOP))
+                .build();
+        return new SpikeToolCallingManager(delegate, hub, properties, mapper);
+    }
 
-	@Bean
-	@Primary
-	public OpenAiChatModel spikeChatModel(OpenAiApi openAiApi, OpenAiChatProperties properties,
-			SpikeToolCallingManager hooks, ObjectProvider<RetryTemplate> retryTemplate,
-			ObjectProvider<ObservationRegistry> observationRegistry) {
-		OpenAiChatOptions options = OpenAiChatOptions.builder()
-			.model(properties.getOptions().getModel())
-			.temperature(properties.getOptions().getTemperature())
-			.build();
-		return OpenAiChatModel.builder()
-			.openAiApi(openAiApi)
-			.defaultOptions(options)
-			.toolCallingManager(hooks)
-			.retryTemplate(retryTemplate.getIfAvailable(RetryTemplate::new))
-			.observationRegistry(observationRegistry.getIfAvailable(() -> ObservationRegistry.NOOP))
-			.build();
-	}
+    @Bean
+    @Primary
+    public OpenAiChatModel spikeChatModel(OpenAiApi openAiApi, OpenAiChatProperties properties,
+                                          SpikeToolCallingManager hooks, ObjectProvider<RetryTemplate> retryTemplate,
+                                          ObjectProvider<ObservationRegistry> observationRegistry) {
+        OpenAiChatOptions options = OpenAiChatOptions.builder()
+                .model(properties.getOptions().getModel())
+                .temperature(properties.getOptions().getTemperature())
+                .build();
+        return OpenAiChatModel.builder()
+                .openAiApi(openAiApi)
+                .defaultOptions(options)
+                .toolCallingManager(hooks)
+                .retryTemplate(retryTemplate.getIfAvailable(RetryTemplate::new))
+                .observationRegistry(observationRegistry.getIfAvailable(() -> ObservationRegistry.NOOP))
+                .build();
+    }
 
-	@Bean
-	public ChatClient spikeChatClient(OpenAiChatModel chatModel) {
-		return ChatClient.builder(chatModel).build();
-	}
+    @Bean
+    public ChatClient spikeChatClient(OpenAiChatModel chatModel) {
+        return ChatClient.builder(chatModel).build();
+    }
 
-	@Bean("spikeExecutor")
-	public TaskExecutor spikeExecutor() {
-		ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-		executor.setCorePoolSize(4);
-		executor.setMaxPoolSize(8);
-		executor.setQueueCapacity(32);
-		executor.setThreadNamePrefix("spike-agent-");
-		return executor;
-	}
+    @Bean("spikeExecutor")
+    public TaskExecutor spikeExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(32);
+        executor.setThreadNamePrefix("spike-agent-");
+        return executor;
+    }
 
 }

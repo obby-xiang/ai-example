@@ -6,7 +6,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import com.example.spike.config.SpikeProperties;
 import com.example.spike.hitl.SessionState;
-
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -18,28 +17,28 @@ import org.springframework.stereotype.Component;
 @Component
 public class Heartbeat {
 
-	private final EventHub hub;
+    private final EventHub hub;
 
-	private final AtomicLong ticks = new AtomicLong();
+    private final AtomicLong ticks = new AtomicLong();
 
-	public Heartbeat(EventHub hub, SpikeProperties properties) {
-		this.hub = hub;
-	}
+    public Heartbeat(EventHub hub, SpikeProperties properties) {
+        this.hub = hub;
+    }
 
-	@Scheduled(fixedRateString = "${spike.heartbeat-ms:2000}")
-	public void tick() {
-		long n = this.ticks.incrementAndGet();
-		for (SessionState session : this.hub.all()) {
-			int subscribers = session.events().subscriberCount();
-			if (subscribers == 0) {
-				continue;
-			}
-			Map<String, Object> data = new LinkedHashMap<>();
-			data.put("tick", n);
-			data.put("pending", session.pendingKind());
-			data.put("subscribers", subscribers);
-			session.events().emit("ping", data);
-		}
-	}
+    @Scheduled(fixedRateString = "${spike.heartbeat-ms:2000}")
+    public void tick() {
+        long n = this.ticks.incrementAndGet();
+        for (SessionState session : this.hub.all()) {
+            int subscribers = session.events().subscriberCount();
+            if (subscribers == 0) {
+                continue;
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("tick", n);
+            data.put("pending", session.pendingKind());
+            data.put("subscribers", subscribers);
+            session.events().emit("ping", data);
+        }
+    }
 
 }
